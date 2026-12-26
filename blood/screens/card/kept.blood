@@ -76,7 +76,7 @@ pub fn Screen.unsent(s: Screen) -> Vec<Kept> {
         if one.notes is .Some(text) { out[at].notes = .Some(text.clone()) }
     }
     if s.known is .Some(k) {
-        if s.title is .Some(t) && t.is_new() { let at = place_in(mut out, k.card.board_id, k.card.id); out[at].title = .Some(t.field.value.clone()) }
+        if s.new_title() is .Some(now) { let at = place_in(mut out, k.card.board_id, k.card.id); out[at].title = .Some(now) }
         if s.notes.text != s.notes_was { let at = place_in(mut out, k.card.board_id, k.card.id); out[at].notes = .Some(s.notes.text.clone()) }
     }
     let aside: Vec<Aside> = [it.clone() for it in s.aside]

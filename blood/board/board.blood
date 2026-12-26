@@ -98,6 +98,9 @@ pub enum In {
     Import { col: u64 }
     /// The field that is open.
     Field { what: kit.FieldIn }
+    /// The box of a card's title, and the keyboard that comes to it.
+    Title { heard: kit.composer.Heard }
+    ToTitle
 }
 
 /// What a card's menu has, or a column's.
@@ -179,6 +182,12 @@ pub struct Board {
     editing: Option<Editing> = .None
     /// What is typed in the field.
     name: kit.NameEdit
+    /// AppKit's box, which a card's title is typed in: it grows with its text, and Blood's own field has one line. A column's name is typed in that.
+    title: kit.composer.Draft
+    /// Where that box is among the window's.
+    pub slot: u32 = 0
+    /// It is new, so it doesn't know yet how it looks.
+    undressed: bool = false
     attempts: u64 = 0
     /// Cards the claw has, and the time as of the last layout.
     flights: Vec<Flight> = []
@@ -228,7 +237,7 @@ priv fn rows_across(move widths: Vec<f32>) -> Vec<f32> {
 pub fn Board.new(at: ui.Id, move cols: Vec<Column>) -> Board {
     let lanes: Vec<Lane> = [lane(c) for c in cols]
     let across = kit.Scroll.new(rows_across([width(c, 1.0) for c in cols]), .Across)
-    Board { at, cols: move cols, across: move across, lanes: move lanes, name: kit.NameEdit.new() }
+    Board { at, cols: move cols, across: move across, lanes: move lanes, name: kit.NameEdit.new(), title: kit.composer.Draft { name: "Card title", plain: true } }
 }
 
 /// How far it is scrolled to the side.
@@ -258,7 +267,11 @@ pub fn Board.show(mut b: Board, move cols: Vec<Column>) {
         if ends { one.list.to_end() }
         b.lanes.push(move one)
     }
-    b.editing = if b.editing is .Some(e) { b.moved_field(e, old) } else { .None }
+    if b.editing is .Some(e) {
+        b.editing = b.moved_field(e, old)
+        // Its card or column is gone.
+        if b.editing is .None && !(e is .Name { of: .Header { .. } }) { b.shuts_title() }
+    }
     b.keep(.None)
     b.send_off(move leaving)
     let .Some(h) = held else { return }
@@ -497,6 +510,8 @@ pub fn Board.put_down(mut b: Board, mut cmds: ui.Cmds<In>) {
     if !(b.drag is .Idle | .Landing { .. }) { b.let_go(true, mut cmds) }
     b.settle()
     if b.editing is .Some(.Name { .. }) { b.stop_editing(true) }
+    // Words for a new card wait in their box: that it loses the keyboard now is no answer to it.
+    b.title.focused = false
 }
 
 /// Ends a landing now, as its data moved already: the row gets its size back.
@@ -630,6 +645,10 @@ priv fn Board.rename(mut b: Board, on: Part, mut cmds: ui.Cmds<In>) {
     let name = match on { .Card { at } => b.cols[at.col].cards[at.ix].title.clone(), .Header { col } => b.cols[col].title.clone() }
     if on is .Card { at } { b.end_flight(b.cols[at.col].cards[at.ix].id.clone()) }
     b.name.begin(name)
+    if on is .Card { .. } {
+        b.opens_title()
+        b.title.select_all()
+    }
     b.editing = .Some(.Name { of: on })
     cmds.focus(b.field_id(.Name { of: on }))
 }
@@ -638,6 +657,11 @@ priv fn Board.rename(mut b: Board, on: Part, mut cmds: ui.Cmds<In>) {
 priv fn Board.stop_editing(mut b: Board, save: bool) {
     let .Some(what) = b.editing else { return }
     b.editing = .None
+    if !(what is .Name { of: .Header { .. } }) { b.shuts_title() }
+    b.takes_name(what, save)
+}
+
+priv fn Board.takes_name(mut b: Board, what: Editing, save: bool) {
     let .Some(typed) = b.name.end(save) else { return }
     let name = typed.trim().clone()
     if name == "" { return }
@@ -666,6 +690,7 @@ priv fn Board.add(mut b: Board, col: u64, mut cmds: ui.Cmds<In>) {
     b.stop_editing(true)
     b.collapse(col, false)
     b.name.begin("")
+    b.opens_title()
     b.editing = .Some(.NewCard { col })
     b.lanes[col].list.to_end()
     cmds.focus(b.field_id(.NewCard { col }))
@@ -684,6 +709,7 @@ pub fn Board.write(mut b: Board, column: str, words: str) -> bool {
     b.collapse(col, false)
     b.name.begin("")
     b.name.text.set(words)
+    b.opens_title()
     b.editing = .Some(.NewCard { col })
     b.lanes[col].list.to_end()
     true
@@ -694,9 +720,12 @@ priv fn Board.typed(mut b: Board, what: kit.FieldIn, mut cmds: ui.Cmds<In>) {
         .Change { change } => { let _ = b.name.text.apply_change(change) }
         // The field for new cards stays, so that several can be written in a row.
         .Submit => if b.editing is .Some(.NewCard { col }) {
-            let more = b.name.text.value.trim() != ""
-            b.stop_editing(true)
-            if more { b.add(col, mut cmds) }
+            if b.name.text.value.trim_view().is_empty() { return b.stop_editing(true) }
+            // The same box goes on with the next one, so the keyboard stays where it is.
+            b.takes_name(.NewCard { col }, true)
+            b.name.begin("")
+            b.title.set("")
+            b.lanes[col].list.to_end()
         } else {
             let on = b.editing
             b.stop_editing(true)
@@ -710,6 +739,67 @@ priv fn Board.typed(mut b: Board, what: kit.FieldIn, mut cmds: ui.Cmds<In>) {
         .Leave => b.stop_editing(true)
     }
 }
+
+/// The box starts on the name as it is, with nothing to undo.
+priv fn Board.opens_title(mut b: Board) {
+    b.title.set(b.name.text.value)
+    b.undressed = true
+}
+
+priv fn Board.shuts_title(mut b: Board) {
+    b.title.leave()
+    b.title.focused = false
+    b.undressed = false
+}
+
+/// What to do to the box since the last time this was asked. A board that has no theme yet asks for nothing.
+pub fn Board.box_orders(mut b: Board, t: kit.Theme) -> Vec<kit.composer.Order> {
+    if std.mem.replace(mut b.undressed, false) { b.title.dress("Card title", t) }
+    b.title.take_orders()
+}
+
+/// The window or the board goes, and the box with it. What was typed for a new card is in `written` until then.
+pub fn Board.closes_title(mut b: Board) {
+    if !b.has_title() { return }
+    b.shuts_title()
+    b.editing = .None
+    let _ = b.name.end(false)
+}
+
+/// The theme or the size of all text is another one.
+pub fn Board.redress(mut b: Board) { b.undressed = b.has_title() }
+
+/// Whether a card's title is typed, or one for a new card.
+fn Board.has_title(b: Board) -> bool { b.editing is .Some(what) && !(what is .Name { of: .Header { .. } }) }
+
+/// A title is one line however many it takes to show it: Return saves, and pasted lines become one.
+priv fn Board.heard_title(mut b: Board, heard: kit.composer.Heard, mut cmds: ui.Cmds<In>) {
+    let .Some(what) = b.editing else { return }
+    if !b.has_title() { return }
+    match heard {
+        .Return | .Submit | .Steer => return b.typed(.Submit, mut cmds)
+        .Escape => return b.typed(.Escape, mut cmds)
+        .Blur => {
+            // The board went out of sight, and the words wait.
+            if !std.mem.replace(mut b.title.focused, false) { return }
+            return b.typed(.Leave, mut cmds)
+        }
+        .NewLine | .Up | .Down | .Tab | .Files { .. } => return
+        .Paste { text } => b.title.insert(in_one_line(text))
+        other => {
+            // Tab goes on from there when it leaves the box.
+            if other is .Focus { cmds.focus(b.field_id(what)) }
+            let _ = b.title.hear(other.clone(), false)
+        }
+    }
+    let typed = in_one_line(b.title.text)
+    if b.name.text.value == typed { return }
+    b.name.text.set(typed)
+    // What is added to at the end of a column stays in sight as it grows.
+    if what is .NewCard { col } { b.lanes[col].list.to_end() }
+}
+
+priv fn in_one_line(text: str) -> str { std.text.join([line.clone() for line in text.split("\n")], " ") }
 
 /// The focus goes back to what was named.
 priv fn Board.back_to(b: Board, was: Option<Editing>, mut cmds: ui.Cmds<In>) {
@@ -833,5 +923,7 @@ pub fn Board.on(mut b: Board, move input: In, mut cmds: ui.Cmds<In>) {
         .Add { col } => if b.is_free() && col < b.cols.len() { b.add(col, mut cmds) }
         .Import { col } => if b.is_free() && col < b.cols.len() { b.outs.push(.Imports { column: b.cols[col].id.clone() }) }
         .Field { what } => b.typed(what, mut cmds)
+        .Title { heard } => b.heard_title(heard, mut cmds)
+        .ToTitle => b.title.focus()
     }
 }

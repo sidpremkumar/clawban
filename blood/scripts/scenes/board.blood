@@ -9,7 +9,14 @@ pub fn read_board(folder: str) -> Vec<board.Column> needs { std.sys.Fs } fails {
     try { parse(text)? } catch { _ => fail NoData { why: "board.json isn't as data.py writes it" } }
 }
 
-pub fn board_of(move cols: Vec<board.Column>) -> board.Board { board.Board.new(ui.key("window").child("place").child("scene").child("board"), move cols) }
+/// The box of a card's title, which no chat here has.
+pub const TITLE_SLOT: u32 = 700
+
+pub fn board_of(move cols: Vec<board.Column>) -> board.Board {
+    let b = board.Board.new(ui.key("window").child("place").child("scene").child("board"), move cols)
+    b.slot = TITLE_SLOT
+    b
+}
 
 pub fn draw_board(t: kit.Theme, b: board.Board, mut v: ui.View<Msg>) {
     v.col("place", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: LIGHTS } }) { mut v =>
@@ -18,8 +25,9 @@ pub fn draw_board(t: kit.Theme, b: board.Board, mut v: ui.View<Msg>) {
 }
 
 /// What the board wants done, for the main loop.
-pub fn board_asks(mut b: board.Board) -> Vec<shell.Ask<Win, Msg>> {
+pub fn board_asks(mut b: board.Board, t: kit.Theme) -> Vec<shell.Ask<Win, Msg>> {
     let out: Vec<shell.Ask<Win, Msg>> = []
+    for order in b.box_orders(t) { out.push(.Box { win: .Main, slot: b.slot, order: order.clone() }) }
     for ask in std.mem.replace(mut b.asks, []) {
         out.push(match ask {
             .CardMenu { at, x, y } => .Menu { win: .Main, x, y, menu: b.card_menu(at, { what => Msg.Board { what: what.clone() } }) }

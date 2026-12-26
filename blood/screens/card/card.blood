@@ -53,8 +53,7 @@ pub enum Out {
 
 pub enum In {
     Close, OpenIssue, ShowParent, EditTitle, Fold, ClearDue
-    Title { what: kit.FieldIn }
-    /// What was done in a native box, and that Tab came to it: `at` is 0 for the notes and 1 for an agent's extra instructions.
+    /// What was done in a native box, and that Tab came to it: `at` is 0 for the notes, 1 for an agent's extra instructions and 2 for the title.
     Typed { at: u64 = 0, heard: kit.composer.Heard }
     Focus { at: u64 }
     Save { n: u64 }
@@ -88,9 +87,6 @@ struct Known {
     capsule: Option<data.CardCapsuleSummary> = .None
 }
 
-/// The title while it is edited, and as it was when that began or when it was last saved: what differs was typed since.
-struct Typing { field: ui.TextField, was: str }
-
 /// The thread of its agent, "" without one, and whether that waits for an answer.
 fn Known.thread(k: Known) -> str { if k.card.agent is .Some(agent) { agent.value.thread_id.text.clone() } else { "" } }
 fn Known.waits(k: Known) -> bool { k.card.agent is .Some(agent) && agent.value.needs_input() }
@@ -120,7 +116,7 @@ pub struct Screen {
     /// The id of its view, which `draw` gets the last part of as its key, and the same of `draw_over`.
     pub at: ui.Id
     pub over: ui.Id
-    /// The native box of the notes. The next slot is for an agent's extra instructions, so the page takes two.
+    /// The native box of the notes. The next slot is for an agent's extra instructions, and the one after that for the title, so the page takes three.
     pub slot: u32
     /// The time, and how far the user's clock is ahead of UTC. The window sets both before each message and each layout.
     pub now: base.Moment = base.Moment { ms: 0 }
@@ -131,7 +127,9 @@ pub struct Screen {
     known: Option<Known> = .None
     revision: u64 = 0
     list: kit.Scroll
-    title: Option<Typing> = .None
+    title: kit.composer.Draft
+    /// While the title is edited: how it was when that began or when it was last saved. What differs was typed since.
+    title_was: Option<str> = .None
     notes: kit.composer.Draft
     notes_was: str = ""
     notes_open: bool = false
@@ -164,7 +162,7 @@ pub struct Screen {
     extra: kit.composer.Draft
 }
 
-pub fn Screen.new(at: ui.Id, over: ui.Id, slot: u32) -> Screen { Screen { at, over, slot, list: kit.Scroll.new([GUESS; 5]), pulls: Pulls.new(), notes: kit.composer.Draft.plain("Card notes", ""), extra: no_extra() } }
+pub fn Screen.new(at: ui.Id, over: ui.Id, slot: u32) -> Screen { Screen { at, over, slot, list: kit.Scroll.new([GUESS; 5]), pulls: Pulls.new(), notes: kit.composer.Draft.plain("Card notes", ""), extra: no_extra(), title: kit.composer.Draft.plain("Card title", "") } }
 
 /// The card on show.
 pub fn Screen.card(s: Screen) -> Option<base.Id<base.of.Card>> { if s.known is .Some(k) { .Some(k.card.id) } else { .None } }
@@ -173,12 +171,14 @@ pub fn Screen.card(s: Screen) -> Option<base.Id<base.of.Card>> { if s.known is .
 pub fn Screen.dress(mut s: Screen, t: kit.Theme) {
     s.notes.dress("Add notes…", t)
     s.extra.dress("Extra instructions (optional)", t)
+    s.title.dress("Title", t, .Title)
     s.order()
 }
 
 priv fn Screen.order(mut s: Screen) {
     for order in s.notes.take_orders() { s.outs.push(.Box { slot: s.slot, order: order.clone() }) }
     for order in s.extra.take_orders() { s.outs.push(.Box { slot: s.slot + 1, order: order.clone() }) }
+    for order in s.title.take_orders() { s.outs.push(.Box { slot: s.slot + 2, order: order.clone() }) }
 }
 
 /// Takes the card's page and its board's. `revision` goes up with each new one of either; with the one it has, that costs nothing.
@@ -209,6 +209,7 @@ pub fn Screen.show(mut s: Screen, page: data.CardPage, board: data.BoardPage, re
         s.notes = kit.composer.Draft.plain("Card notes", page.card.notes)
         s.notes_was = page.card.notes.clone()
         s.extra = no_extra()
+        s.title = kit.composer.Draft.plain("Card title", page.card.title)
         s.takes_up(k)
         s.dress(t)
         s.list = kit.Scroll.new([GUESS; 5])
@@ -273,9 +274,10 @@ pub fn Screen.close(mut s: Screen, gone: bool) {
     }
     s.notes.close()
     s.extra.close()
+    s.title.close()
     s.order()
     s.known = .None
-    s.title = .None
+    s.title_was = .None
     s.notes_open = false
     s.typed = false
     s.trouble = .None
@@ -289,10 +291,14 @@ pub fn Screen.close(mut s: Screen, gone: bool) {
     s.start = Start {}
 }
 
-fn Typing.is_new(t: Typing) -> bool { t.field.value != t.was && t.field.value.trim() != "" }
+/// A title that was typed and isn't saved. It is one line, however many it takes to show it.
+fn Screen.new_title(s: Screen) -> Option<str> {
+    let (was, now) = (s.title_was.clone()?, base.one_line(s.title.text))
+    if now == "" || now == was { .None } else { .Some(now) }
+}
 
 /// There are words that no card has yet.
-pub fn Screen.has_draft(s: Screen) -> bool { s.title is .Some(t) && t.is_new() || s.known.is_some() && s.notes.text != s.notes_was || s.asked.any({ one => one.about == .Words }) || s.lost.len() > 0 || s.aside.len() > 0 || s.has_extra() }
+pub fn Screen.has_draft(s: Screen) -> bool { s.new_title().is_some() || s.known.is_some() && s.notes.text != s.notes_was || s.asked.any({ one => one.about == .Words }) || s.lost.len() > 0 || s.aside.len() > 0 || s.has_extra() }
 
 /// What was typed goes to the engine now. The window calls it before a command that needs the card as the user sees it, and before it
 /// quits. A card keeps its title while the field is empty.
@@ -301,10 +307,10 @@ pub fn Screen.save(mut s: Screen) {
     let .Some(k) = s.known else { return }
     let edits: Vec<data.CardEdit> = []
     let (title, notes): (Option<str>, Option<str>) = (.None, .None)
-    if s.title is .Some(t) && t.is_new() {
-        title = .Some(t.field.value.clone())
-        edits.push(.Title(t.field.value.clone()))
-        s.title = .Some(Typing { field: t.field.clone(), was: t.field.value.clone() })
+    if s.new_title() is .Some(now) {
+        title = .Some(now.clone())
+        edits.push(.Title(now.clone()))
+        s.title_was = .Some(now)
     }
     if s.notes.text != s.notes_was {
         s.notes_was = s.notes.text.clone()
@@ -353,9 +359,8 @@ pub fn Screen.went(mut s: Screen, n: u64, how: data.How) -> bool {
 priv fn Screen.takes_back(mut s: Screen, one: Asked, trouble: Trouble) {
     let .Some(k) = s.known else { return }
     if one.title is .Some(text) {
-        let field = ui.TextField {}
-        field.set(text)
-        s.title = .Some(Typing { field: if s.title is .Some(t) { t.field.clone() } else { field }, was: k.card.title.clone() })
+        if s.title_was is .None { s.title.set(text) }
+        s.title_was = .Some(k.card.title.clone())
     }
     if one.notes.is_some() { s.notes_was = k.card.notes.clone() }
     s.trouble = .Some(trouble.clone())
@@ -396,12 +401,36 @@ fn Screen.shown_title(s: Screen, k: Known) -> str {
     out
 }
 
-/// The title's field goes. Its words are on their way by then.
+/// The title's box goes out of sight. Its words are on their way by then.
 priv fn Screen.ends_title(mut s: Screen) {
-    if s.title is .None { return }
+    if s.title_was is .None { return }
     s.typed = true
     s.save()
-    s.title = .None
+    s.title_was = .None
+}
+
+fn Screen.title_id(s: Screen) -> ui.Id { kit.composer.stop_id(s.part("head").child("title"), "field") }
+
+/// Return and Escape are done with it, as in a field of one line.
+priv fn Screen.on_title(mut s: Screen, heard: kit.composer.Heard, mut cmds: ui.Cmds<In>) {
+    if s.title_was is .None { return }
+    match heard {
+        .Return | .Submit | .Steer | .Escape => {
+            s.ends_title()
+            return cmds.focus(s.part("head").child("title").child("press"))
+        }
+        .NewLine | .Up | .Down | .Tab | .Files { .. } => return
+        .Paste { text } => s.title.insert(base.one_line(text))
+        other => {
+            let was = s.title.text.clone()
+            // Tab goes on from there when it leaves the box.
+            if other is .Focus { cmds.focus(s.title_id()) }
+            let _ = s.title.hear(other.clone(), false)
+            if s.title.text != was { s.typed_one(mut cmds) }
+            if other is .Blur { s.ends_title() }
+        }
+    }
+    s.order()
 }
 
 priv fn Screen.typed_one(mut s: Screen, mut cmds: ui.Cmds<In>) {
@@ -421,22 +450,10 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         .ShowParent => if k.parent is .Some(row) { s.outs.push(.Show(row.id)) }
         .EditTitle => {
             let now = s.shown_title(k)
-            let field = ui.TextField {}
-            field.set(now)
-            s.title = .Some(Typing { field, was: now })
-            cmds.focus(s.part("head").child("title").child("field").child("text"))
-        }
-        .Title { what: .Change { change } } => if s.title is .Some(t) {
-            let field = t.field.clone()
-            let _ = field.apply_change(change)
-            let is_new = field.value != t.field.value
-            s.title = .Some(Typing { field, was: t.was.clone() })
-            if is_new { s.typed_one(mut cmds) }
-        }
-        .Title { what: .Leave } => s.ends_title()
-        .Title { .. } => {
-            s.ends_title()
-            cmds.focus(s.part("head").child("title").child("press"))
+            s.title.set(now)
+            s.title_was = .Some(now)
+            cmds.focus(s.title_id())
+            s.order()
         }
         .Fold => {
             s.save()
@@ -448,6 +465,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             let _ = s.extra.hear(move heard, false)
             s.order()
         }
+        .Typed { at: 2, heard } => s.on_title(heard, mut cmds)
         .Typed { heard, .. } => {
             let was = s.notes.text.clone()
             // Tab goes on from there when it leaves the box.
@@ -463,7 +481,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             s.order()
         }
         .Focus { at } => {
-            if at == 1 { s.extra.focus() } else { s.notes.focus() }
+            if at == 1 { s.extra.focus() } else if at == 2 { s.title.focus() } else { s.notes.focus() }
             s.order()
         }
         .Save { n } => if n == s.keys { s.save() }

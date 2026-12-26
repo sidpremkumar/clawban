@@ -20,7 +20,11 @@ priv fn card_id(n: u64) -> str { number<base.of.Card>(n).text() }
 priv fn Rig.moves(mut r: Rig, n: u64, to: u64) { r.hear(.Cards { what: .Board(.Picked { id: card_id(n), what: .MoveTo { column: number<base.of.Column>(to).text() } }) }) }
 fn Rig.titles(mut r: Rig, title: str) {
     r.hear(.Do { it: .NewCard })
-    r.hear(.Cards { what: .Board(.Field { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: title.clone() } } }) })
+    r.titles_card(title)
+}
+/// The box of a card's title on the board has this text now.
+fn Rig.titles_card(mut r: Rig, title: str) {
+    if shell.App.typed(r.a, Win.Main, TITLE_SLOT, .Text { edit: 100_000, text: title.clone(), links: [], from: title.len(), to: title.len(), height: 20.0 }) is .Some(msg) { r.hear(msg.clone()) }
 }
 /// The number of the page that is asked for again, if one is.
 priv fn Rig.wants(r: Rig) -> Option<u64> {

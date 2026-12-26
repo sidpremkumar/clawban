@@ -504,27 +504,40 @@ test "new cards over those on screen don't move them" {
 }
 
 priv fn Rig.types(mut r: Rig, text: str) { r.input(.Commit { text: text.clone() }) }
+/// The box of a card's title has this text now, which takes so much height.
+priv fn Rig.titles(mut r: Rig, text: str, height: f32 = 20.0) { r.title(.Text { edit: 99, text: text.clone(), links: [], from: text.len(), to: text.len(), height }) }
+/// The box heard something. Through a view, so that it can move the focus.
+priv fn Rig.title(mut r: Rig, move heard: kit.composer.Heard) {
+    let cmds = ui.Cmds.new<In>()
+    r.a.b.on(.Title { heard: move heard }, mut cmds)
+    let goes = hands.focuses(mut cmds)
+    if goes.len() > 0 { r.input(.Focus { id: goes[goes.len() - 1] }) } else { r.settle() }
+}
+priv fn Rig.orders(mut r: Rig) -> Vec<kit.composer.Order> { r.a.b.box_orders(r.a.t) }
 
 test "a title is edited where it stands: Return and leaving save it, Escape doesn't" {
     let r = rig(cols([2]))
     let on: Part = .Card { at: Slot { col: 0, ix: 0 } }
-    for (key, title) in [(ui.KeyIn.Enter, "New name"), (.Escape, "Card a0"), (.Tab, "New name")] {
+    for (heard, title) in [(kit.composer.Heard.Return, "New name"), (.Submit, "New name"), (.Escape, "Card a0"), (.Blur, "New name")] {
         r.a.b.cols[0].cards[0].title = "Card a0"
         // Through a click on the card, so that the message comes from a view and can move the focus.
         r.input(.Focus { id: r.a.b.card_id(Slot { col: 0, ix: 0 }) })
         r.rename(on)
-        r.types("New name")
-        r.key(key)
+        r.title(.Focus)
+        r.titles("New name")
+        let leaves = heard == .Blur
+        r.title(heard.clone())
         assert r.a.b.cols[0].cards[0].title == title && r.a.b.editing is .None
+        assert leaves || r.w.focused() == r.a.b.card_id(Slot { col: 0, ix: 0 })
         let _ = r.outs()
     }
     // One that is empty, or as it was, changes nothing.
     r.a.b.cols[0].cards[0].title = "Card a0"
     r.rename(on)
-    r.types(" ")
-    r.key(.Enter)
+    r.titles(" ")
+    r.title(.Return)
     r.rename(on)
-    r.key(.Enter)
+    r.title(.Return)
     assert r.a.b.cols[0].cards[0].title == "Card a0" && r.outs().len() == 0
 }
 
@@ -554,13 +567,13 @@ test "new cards are typed one after another" {
     let r = rig(cols([0]))
     r.click(r.a.b.list_id(0).child("rows").child("strip").child(FOOT).child("new").child("add").child("press"))
     assert r.a.b.editing == .Some(.NewCard { col: 0 })
-    r.types("One")
-    r.key(.Enter)
-    r.types("Two")
-    r.key(.Enter)
+    r.titles("One")
+    r.title(.Return)
+    r.titles("Two")
+    r.title(.Return)
     assert r.outs() == [Out.Added { column: "a", title: "One" }, Out.Added { column: "a", title: "Two" }] && r.a.b.editing is .Some(_)
     // An empty title adds nothing.
-    r.key(.Enter)
+    r.title(.Return)
     assert r.a.b.editing is .None && r.outs().len() == 0
 }
 
@@ -900,15 +913,16 @@ test "what is typed stays when cards come over it or it goes to another column" 
         let r = rig(cols([2, 1]))
         r.input(.Focus { id: r.a.b.card_id(Slot { col: 0, ix: 1 }) })
         r.rename(.Card { at: Slot { col: 0, ix: 1 } })
-        r.types("New ")
+        r.title(.Focus)
+        r.titles("New ")
         let next = cols([2, 1])
         next[0].cards.insert(0, Card { id: "new", title: "New" })?
         if elsewhere { let card = next[0].cards.remove(2)?; next[1].cards.push(move card) }
         r.shows(move next)
         assert r.a.b.name.text.value == "New " && r.a.b.editing is .Some(_)
         if elsewhere { r.input(.Focus { id: r.a.b.field_id(.Name { of: .Card { at: Slot { col: 1, ix: 1 } } }) }) }
-        r.types("name")
-        r.key(.Enter)
+        r.titles("New name")
+        r.title(.Return)
         assert r.outs() == [Out.Renamed { card: "a1", title: "New name" }]
     }
 }
@@ -919,8 +933,8 @@ test "the field for new cards stays in sight in a column longer than the window"
     let field = r.a.b.field_id(.NewCard { col: 0 })
     r.input(.Focus { id: field })
     for i in 0..3 {
-        r.types("One more")
-        r.key(.Enter)
+        r.titles("One more")
+        r.title(.Return)
         r.shows(cols([41 + i]))
         let at = r.rect(field)
         assert at.w > 0.0 && at.y + at.h < 690.0
@@ -929,6 +943,66 @@ test "the field for new cards stays in sight in a column longer than the window"
     r.tell(.Cards { column: "a", what: .Home })
     r.shows(cols([50]))
     assert r.a.b.lanes[0].list.offset() == 0.0
+}
+
+test "the box of a title grows with its text up to a height, and a new card's stays in sight" {
+    let r = rig(cols([40]))
+    for add in [true, false] {
+        r.tell(if add { .Add { col: 0 } } else { .Rename { on: .Card { at: Slot { col: 0, ix: 39 } } } })
+        let field = r.a.b.field_id(if add { .NewCard { col: 0 } } else { .Name { of: .Card { at: Slot { col: 0, ix: 39 } } } })
+        let one = r.rect(field)
+        r.titles("A title of four lines", 70.0)
+        let four = r.rect(field)
+        r.titles("A title of a hundred", 1700.0)
+        let most = r.rect(field)
+        std.test.assert_eq("four lines", four.h, 70.0)
+        assert one.h > 0.0 && one.h < 40.0 && most.h > four.h && most.h < 200.0
+        if add { for at in [four, most] { assert at.y + at.h < 690.0 } }
+        r.title(.Escape)
+    }
+}
+
+test "the box of a title gets its text and look when it opens, and goes when it is done" {
+    let r = rig(cols([2]))
+    let _ = r.orders()
+    assert r.orders().is_empty()
+    r.rename(.Card { at: Slot { col: 0, ix: 1 } })
+    let all = r.orders()
+    assert all.view_of().any({ one => one is .Edit { parts, fresh: true, .. } && parts.len() == 1 && parts[0].text == "Card a1" })
+    assert all.contains(.SelectAll) && all.contains(.Focus) && all.view_of().any({ one => one is .Dress { .. } })
+    r.a.b.redress()
+    assert r.orders().view_of().any({ one => one is .Dress { .. } })
+    // Its card goes meanwhile.
+    r.shows(cols([1]))
+    assert r.orders() == [kit.composer.Order.Close] && r.a.b.editing is .None
+    r.a.b.redress()
+    assert r.orders().is_empty()
+    // The same box takes one new card after another, so the keyboard stays in it.
+    r.tell(.Add { col: 0 })
+    r.titles("One")
+    let _ = r.orders()
+    r.title(.Return)
+    let next = r.orders()
+    assert next.view_of().any({ one => one is .Edit { .. } }) && !next.contains(.Close) && r.a.b.name.text.value == ""
+    // A column's name has no such box.
+    r.title(.Escape)
+    let _ = r.orders()
+    r.rename(.Header { col: 0 })
+    assert r.orders().is_empty()
+}
+
+test "words for a new card wait in their box while the board is out of sight, and pasted lines are one title" {
+    let r = rig(cols([1]))
+    r.tell(.Add { col: 0 })
+    r.title(.Focus)
+    r.title(.Paste { text: "Mend\nthe pier" })
+    assert r.a.b.written() == .Some(("a", "Mend the pier"))
+    r.a.b.put_down(mut ui.Cmds.new<In>())
+    r.title(.Blur)
+    assert r.a.b.written() == .Some(("a", "Mend the pier")) && r.outs().is_empty()
+    r.title(.Focus)
+    r.title(.Blur)
+    assert r.a.b.written() is .None && r.outs() == [Out.Added { column: "a", title: "Mend the pier" }]
 }
 
 test "a collapsed column opens for a new card and for a new name" {

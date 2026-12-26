@@ -219,7 +219,7 @@ priv fn draw_foot(mut v: ui.View<In>, b: Board, col: u64, empty: bool, t: kit.Th
         v.spacer("under", .Fill, kit.pt(kit.SPACE_MD))
     }
     if b.editing == .Some(.NewCard { col }) {
-        kit.field(mut v, "name", "Card title", b.name.text, kit.FieldLook { hint: "Card title", all_keys: true }, t, { move what => In.Field { what: move what } })
+        b.title.draw_plain("name", b.slot, 1, t, mut v, .ToTitle)
     } else {
         v.row("new", ui.Box { align: .Center, pad: ui.Insets { right: 4.0 } }) { mut v =>
             kit.button(mut v, "add", "Add card", kit.ButtonLook { kind: .Bare, icon: "plus" }, t, .Add { col })
@@ -242,7 +242,7 @@ priv fn draw_card(mut v: ui.View<In>, b: Board, at: Slot, t: kit.Theme) {
     let look = if gone { v.style(ui.Style { opacity: 0.0 }) } else { ui.StyleId.none() }
     v.stack("card", ui.Box { style: look }) { mut v =>
         v.describe(if chosen { ui.SELECTED } else { 0u8 }, card_words(b.cols, at))
-        draw_face(mut v, card, at, b.card_id(at), c, FaceLook { selected: chosen, tint: b.tint, loud: b.loud, lit }, if named { .Some(b.name.text.clone()) } else { .None }, t)
+        draw_face(mut v, card, at, b.card_id(at), c, FaceLook { selected: chosen, tint: b.tint, loud: b.loud, lit }, if named { .Some((b.title.clone(), b.slot)) } else { .None }, t)
         if lit { kit.moving(mut v, "light", .Comet, .Purple, .Fill, .Fill, kit.RADIUS_LG) }
         if !named && !gone { draw_corner(mut v, at, c, b.focus == b.tool_id(at, "move") || b.focus == b.tool_id(at, "rename"), t) }
     }

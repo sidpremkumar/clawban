@@ -37,8 +37,8 @@ fn Known.ticket_url(k: Known) -> Option<str> { k.row.issue_url.clone().filter({ 
 
 priv fn draw_head(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
     draw_crumbs(mut v, s, k, t)
-    if s.title is .Some(typing) {
-        v.row("title", ui.Box {}) { mut v => kit.field(mut v, "field", "Card title", typing.field, kit.FieldLook { hint: "Title", role: .Title, all_keys: true }, t, { move what => In.Title { what: move what } }) }
+    if s.title_was is .Some(_) {
+        v.row("title", ui.Box {}) { mut v => s.title.draw_plain("field", s.slot + 2, 1, t, mut v, .Focus { at: 2 }) }
     } else {
         let title = s.shown_title(k)
         v.stack("title", ui.Box {}) { mut v =>

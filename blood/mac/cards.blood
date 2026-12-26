@@ -2,6 +2,9 @@
 /// does there goes to the engine once, and the board is ahead of its page until that is read again.
 namespace mac
 
+/// The box a card's title is typed in, on the board and in Work's columns.
+const TITLE_SLOT: u32 = 720_000
+
 /// What the board is told besides its page.
 @derive(Eq) priv struct Given {
     at: base.Moment, zone: base.Span, inbox: u64, open: bool, can_sync: bool, runtime: data.Runtime, themed: u64
@@ -30,11 +33,13 @@ struct Cards {
 fn Cards.new(at: ui.Id) -> Cards {
     let site = screens.board.Site { now: screens.board.Now { at: base.Moment { ms: 0 } }, theme: kit.Theme.new(.Dark) }
     let rest = at.child("rest")
-    Cards { screen: screens.board.Screen.new(rest.child("middle").child("board").child("cards").child("all"), rest.child("bar").child("tools").child("all"), ui.key("mac").child("lists").child("all"), site) }
+    let screen = screens.board.Screen.new(rest.child("middle").child("board").child("cards").child("all"), rest.child("bar").child("tools").child("all"), ui.key("mac").child("lists").child("all"), site)
+    screen.board.slot = TITLE_SLOT
+    Cards { screen: move screen }
 }
 
 fn Cards.set_theme(mut c: Cards, t: kit.Theme) {
-    c.screen.site.theme = t.clone()
+    c.screen.takes_theme(t)
     c.themed += 1
 }
 
@@ -187,6 +192,7 @@ priv fn Window.heed_card(mut w: Window, out: screens.board.Out) {
         .Menu { .. } => w.cards.screen.outs.push(out.clone())
         .Labels { pull } => w.cards.labels.push((w.asks_anew(.Sources(.PullLabels { pull: pull.clone() })), pull.clone()))
         .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
+        .Box { slot, order } => w.chats.asks.push(.Box { win: .Main, slot, order: order.clone() })
         .Go(goes) => w.goes(goes)
     }
 }

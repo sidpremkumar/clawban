@@ -349,7 +349,7 @@ impl shell.App<Win, Msg> for Scenes {
         }
         if s.sweep.len() > 0 && sweep_outs(mut s.sweep[0]) { s.show(.Some(.Worktrees)) }
         let asks = std.mem.replace(mut s.asks, [])
-        asks.append_move(board_asks(mut s.board))
+        asks.append_move(board_asks(mut s.board, s.theme))
         asks.append_move(s.sidebar.asks())
         asks.append_move(s.canvases.asks())
         asks
@@ -393,6 +393,7 @@ impl shell.App<Win, Msg> for Scenes {
 
     fn typed(s: Self, _win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg> {
         if slot == SETTINGS_SLOT && s.scene is .Some(.BoardSettings | .NewBoard) { return .Some(.BoardSettings { what: .Typed { heard: move heard } }) }
+        if slot == TITLE_SLOT { return .Some(.Board { what: .Title { heard: move heard } }) }
         if slot >= SETTINGS_SLOT { return .Some(.Settings { what: .Typed { at: (slot - SETTINGS_SLOT).to_u64(), heard: move heard } }) }
         .Some(.Chat { it: .Typed { slot, heard: move heard } })
     }

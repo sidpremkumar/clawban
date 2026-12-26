@@ -68,14 +68,14 @@ fn draw_corner(mut v: ui.View<In>, at: Slot, column: Column, here: bool, t: kit.
     }
 }
 
-/// The face of a card, as wide as the box it is in. `name` is the field its title is edited in, while it is.
-fn draw_face(mut v: ui.View<In>, card: Card, at: Slot, id: ui.Id, column: Column, look: FaceLook, name: Option<ui.TextField>, t: kit.Theme) {
+/// The face of a card, as wide as the box it is in. `name` is the box its title is edited in, and its slot, while it is.
+fn draw_face(mut v: ui.View<In>, card: Card, at: Slot, id: ui.Id, column: Column, look: FaceLook, name: Option<(kit.composer.Draft, u32)>, t: kit.Theme) {
     let banded = has_band(card)
     v.col("face", ui.Box { style: v.style(face_style(card, id, column, look, t)) }) { mut v =>
         v.col("body", ui.Box { gap: 5.0, pad: ui.Insets { left: 11.0, right: 11.0, top: 9.0, bottom: if banded { 8.0 } else { 9.0 } } }) { mut v =>
             draw_meta(mut v, card, at, column.done, t)
-            if name is .Some(f) {
-                kit.field(mut v, "name", "Card title", f, kit.FieldLook { all_keys: true }, t, { move what => In.Field { what: move what } })
+            if name is .Some((title, slot)) {
+                title.draw_plain("name", slot, 1, t, mut v, .ToTitle)
             } else {
                 // Blood can't end a text after so many lines, so what is over three is cut off.
                 v.col("title", ui.Box { max_h: t.scaled(LINE) * 3.0 + 1.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>

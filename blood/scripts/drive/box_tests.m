@@ -9,7 +9,7 @@
 
 enum { TEXT = 1, RETURN, STEER, LINE, PASTE, UP, DOWN, TAB, ESCAPE, FOCUS, BLUR, COMING, PICTURE, SUBMIT, FILES, PROMISED, OVER, AWAY };
 void shell_start(void), shell_watch(uint64_t), shell_lights(uint64_t, float, float), shell_listen(void);
-void shell_composer_open(uint64_t, uint32_t), shell_composer_close(uint64_t, uint32_t), shell_composer_focus(uint64_t, uint32_t), shell_composer_list(uint64_t, uint32_t, uint64_t);
+void shell_composer_open(uint64_t, uint32_t), shell_composer_close(uint64_t, uint32_t), shell_composer_focus(uint64_t, uint32_t), shell_composer_select_all(uint64_t, uint32_t), shell_composer_list(uint64_t, uint32_t, uint64_t);
 void shell_composer_edit(uint64_t, uint32_t, uint64_t, uint64_t, uint64_t, const uint8_t *, size_t, uint64_t, uint64_t);
 void shell_composer_look(uint64_t, uint32_t, float, const float *, size_t), shell_composer_looks(uint64_t, uint32_t, const uint32_t *, size_t);
 uint64_t shell_composer_heard(uint64_t, uint32_t), shell_composer_selected(uint64_t, uint32_t);
@@ -374,6 +374,9 @@ int main(void) {
         [g_board clearContents], [g_board writeObjects:@[[NSURL URLWithString:@"https://example.com/a"]]];
         check("a web address isn't a file", [NSString stringWithFormat:@"%d", [g_box validateUserInterfaceItem:paste]], @"0");
 
+        // A name that is about to be changed.
+        g_box.string = @"Paint the pier", shell_composer_select_all(1, 1);
+        check("all of a name is selected", [NSString stringWithFormat:@"%llu", shell_composer_selected(1, 1)], @"14");
         [g_board clearContents], [g_board setString:@"one\x1etwo\x1fthree\ufffc" forType:NSPasteboardTypeString];
         g_box.string = @"";
         bool dropped = [g_box readSelectionFromPasteboard:g_board type:NSPasteboardTypeString];

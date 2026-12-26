@@ -98,6 +98,9 @@ fn Rig.says(r: Rig) -> str { hands.says(r.w) }
 /// Presses what a screen reader calls `name`.
 fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } { for ev in hands.press(r.w, name) { r.input(ev) } }
 fn Rig.types(mut r: Rig, text: str) { r.input(.Commit { text: text.clone() }) }
+/// The title's box has this text now, or heard something else.
+fn Rig.titles(mut r: Rig, text: str) { r.title(.Text { edit: 99, text: text.clone(), links: [], from: text.len(), to: text.len(), height: 20.0 }) }
+fn Rig.title(mut r: Rig, move heard: kit.composer.Heard) { r.tell(.Typed { at: 2, heard: move heard }) }
 /// The notes are `text` now.
 fn Rig.writes(mut r: Rig, text: str) { r.tell(.Typed { heard: .Text { edit: 99, text: text.clone(), links: [], from: text.len(), to: text.len(), height: 20.0 } }) }
 
@@ -159,17 +162,17 @@ fn Rig.offers(mut r: Rig, name: str) -> str needs { std.test.Asserts } {
 test "the title and the notes are saved once the typing rests" {
     let r = plain()
     r.press("Card title, Share a trip")
-    r.types(" by")
-    r.types(" link")
+    r.title(.Focus)
+    r.titles("Share a trip by")
+    r.titles("Share a trip by link")
     assert r.outs() == "" && r.a.s.has_draft()
     r.waits()
     assert r.outs() == "title=Share a trip by link"
     // An empty field is the start of another title, not a card without one.
-    r.input(.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } })
-    r.key(.Backspace)
+    r.titles("")
     r.waits()
     assert r.outs() == ""
-    r.key(.Enter)
+    r.title(.Return)
     assert r.says().contains("Card title, Share a trip by link") && r.w.focused() == r.a.s.part("head").child("title").child("press")
     assert !r.went(.Done) && r.a.s.has_draft()
     r.page.card.title = "Share a trip by link"
@@ -246,8 +249,8 @@ test "notes an agent wrote come in, but not over what the user types" {
 test "words that couldn't be saved stay, and go out again" {
     let r = plain()
     r.press("Card title")
-    r.types("!")
-    r.key(.Enter)
+    r.titles("Share a trip!")
+    r.title(.Return)
     assert r.outs() == "title=Share a trip!"
     assert r.went(.Refused(data.Refused { why: "The disk is full." }))
     assert r.outs() == "say Not saved: The disk is full." && r.says().contains("Share a trip!")
@@ -472,6 +475,24 @@ test "words for a card that is gone hold up nothing" {
 test "the wheel over the title's field moves the card's page" {
     let r = shown(made(), 150.0)
     r.press("Card title, Share a trip")
-    r.input(hands.wheel(r.w, hands.find(r.w, "Card title"), 5.0))
+    r.input(hands.wheel(r.w, r.a.s.title_id(), 5.0))
     std.test.assert_eq("moved, of ${r.a.s.list.most()}", r.a.s.list.offset(), 5.0)
+}
+
+test "a long title is seen whole while it is edited, up to a height, and pasted lines are one" {
+    let r = plain()
+    r.press("Card title, Share a trip")
+    let at = r.a.s.title_id()
+    let one = r.w.rect_of(at) ?? ui.Rect.zero()
+    let tall: fn(f32) -> kit.composer.Heard = { h => .Text { edit: 99, text: "Share a trip", links: [], from: 0, to: 0, height: h } }
+    r.title(tall(60.0))
+    let three = r.w.rect_of(at) ?? ui.Rect.zero()
+    r.title(tall(2000.0))
+    let most = r.w.rect_of(at) ?? ui.Rect.zero()
+    assert one.h > 0.0 && three.h == 60.0 && most.h > three.h && most.h < 200.0
+    r.titles("")
+    r.title(.Paste { text: "Share\n a trip\n" })
+    r.title(.Escape)
+    // It is as it was, so nothing is saved.
+    assert r.a.s.title.text == "Share a trip" && r.outs() == "" && r.a.s.title_was is .None
 }

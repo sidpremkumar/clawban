@@ -16,7 +16,9 @@ struct AtWork {
 /// `at` is the scope of all screens.
 fn AtWork.new(at: ui.Id) -> AtWork {
     let site = screens.board.Site { now: screens.board.Now { at: base.Moment { ms: 0 } }, theme: kit.Theme.new(.Dark) }
-    AtWork { screen: screens.work.Work.new(at.child("rest").child("middle").child("work").child("all"), ui.key("mac").child("work_over").child("all").child("columns").child("all"), site) }
+    let screen = screens.work.Work.new(at.child("rest").child("middle").child("work").child("all"), ui.key("mac").child("work_over").child("all").child("columns").child("all"), site)
+    screen.columns.board.slot = TITLE_SLOT + 1
+    AtWork { screen: move screen }
 }
 
 fn Mac.ask_work(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut Window, mut ui.Cmds<screens.work.In>|) {
@@ -38,7 +40,7 @@ fn Mac.heed_work(mut a: Mac, msg: Msg, mut cmds: ui.Cmds<Msg>) {
     if a.window.side.on is .Work {
         if a.window.work.themed != a.window.cards.themed {
             a.window.work.themed = a.window.cards.themed
-            a.window.work.screen.columns.site.theme = a.window.cards.screen.site.theme.clone()
+            a.window.work.screen.columns.takes_theme(a.window.cards.screen.site.theme)
         }
         a.window.work.screen.columns.site.look = a.window.cards.look.clone()
         a.window.work.screen.columns.board.less_motion = a.window.cards.screen.board.less_motion
@@ -73,6 +75,8 @@ priv fn Window.leaves_work(mut w: Window, place: screens.work.Place) {
 
 /// A card opens its page here. All that needs the board around it, such as a new session in a column, leads to the board.
 priv fn Window.heed_column(mut w: Window, out: screens.board.Out) {
+    // Also once no board is on show: then it closes.
+    if out is .Box { slot, order } { return w.chats.asks.push(.Box { win: .Main, slot, order: order.clone() }) }
     let Some(board) = w.work.screen.shown_board() else { return }
     match out {
         .Do { n, command } => {
@@ -93,6 +97,7 @@ priv fn Window.heed_column(mut w: Window, out: screens.board.Out) {
         .Go(.Card(id)) => w.work.screen.opens(.Card(id))
         .Go(.Chat(id)) => w.leaves_work(.Chat(id))
         .Go(_) => w.heads(.Some(.Board(board)))
+        .Box { .. } => ()
     }
 }
 
