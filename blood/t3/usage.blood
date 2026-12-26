@@ -20,7 +20,7 @@ priv fn limits_of(provider: std.json.Value) -> Vec<data.UsageReading> {
     let (.Some(driver), .Some(limits)) = (json.text_in(provider, "driver"), json.object_in(provider, "usageLimits")) else { return [] }
     if !flag_in(provider, "enabled") { return [] }
     let who: str = json.filled(provider, "displayName") ?? ""
-    let read = moment_in(limits, "checkedAt")
+    let read = time_in(limits, "checkedAt")
     let windows = json.objects_in(limits, "windows") ?? []
     let out: Vec<data.UsageReading> = []
     for i in 0..std.num.min(windows.len(), MOST_WINDOWS) {
@@ -30,11 +30,9 @@ priv fn limits_of(provider: std.json.Value) -> Vec<data.UsageReading> {
         let minutes: u64 = json.number_in(window, "windowDurationMins") ?? known
         out.push(data.UsageReading {
             provider: driver.clone(), account: who.clone(), label: json.text_in(window, "label") ?? "", is_part: if window.get_view("modelIds") is .Some(models) { models.len() > 0 } else { false }
-            used: used.as_f64(), minutes: if minutes > 0 { .Some(minutes) } else { .None }, resets_at: moment_in(window, "resetsAt"), observed_at: read
+            used: used.as_f64(), minutes: if minutes > 0 { .Some(minutes) } else { .None }, resets_at: time_in(window, "resetsAt"), observed_at: read
         })
     }
     if out.is_empty() && json.object_in(limits, "unavailable").is_some() { out.push(data.UsageReading { provider: driver, account: who, failed: true }) }
     out
 }
-
-priv fn moment_in(from: std.json.Value, key: str) -> Option<base.Moment> { base.Moment.parse(json.text_in(from, key)?) }

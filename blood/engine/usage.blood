@@ -30,7 +30,7 @@ priv fn rounds() needs { Meters, Posts, data.Engine, std.sys.Clock } fails { dat
 
 priv fn proxy_address() -> str needs { data.Engine } fails { data.Gone } {
     let page: data.Page = data.Engine.read(.Settings) catch { data.Refused { .. } => return "", _ => ? }
-    if page is .Settings(it) && it.settings.usage is .Some(usage) { usage.value.cli_proxy_url.clone() } else { "" }
+    if page is .Settings(it) { it.settings.usage_now().cli_proxy_url } else { "" }
 }
 
 fn Owner.heard_usage(mut o: Owner, found: data.UsageSnapshot) {

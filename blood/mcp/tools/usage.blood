@@ -22,7 +22,7 @@ namespace mcp.tools
 @derive(std.Json) struct SourceTrouble { source: str, why: str }
 
 fn usage(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
-    let only: Option<str> = call.words("provider")?
+    let only: Option<str> = call.choice("provider", ["Claude", "Codex", "Gemini", "Cursor"])?
     let .Own(.Usage(all)) = data.Engine.read(.Usage)? else { fail unexpected() }
     let shown: data.UsageSnapshot = data.UsageSnapshot { quotas: [q.clone() for q in all.quotas if only.is_none() || only == .Some(q.provider.clone())], ..all.clone() }
     let warnings: Vec<str> = ["${q.provider} ${q.remaining_pct ?? 0}% left" for q in shown.low(call.now)]

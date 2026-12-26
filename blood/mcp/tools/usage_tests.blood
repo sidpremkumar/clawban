@@ -26,6 +26,12 @@ test "an agent hears of each window what is left, when it starts again, where th
     assert ["\"provider\":\"Codex\"", "\"remaining_pct\":5", "\"used_pct\":95", "\"source\":\"T3 Code\"", "\"stale\":false", "\"low\":true", "\"resets_at\":", "\"warnings\":["].all({ part => json.contains(part) })
     let (one, _) = heard_of(both, "{\"provider\":\"Claude\"}")
     assert one.contains("60% left") && !one.contains("Codex")
+    assert heard_of(both, "{\"provider\":\"claude\"}") == heard_of(both, "{\"provider\":\"Claude\"}")
+}
+
+test "a provider that Clawban doesn't know is refused, with those it knows" {
+    let why = does(usage_world(snapshot_of([])), "usage", "{\"provider\":\"Nobody\"}").why
+    assert why.contains("one of") && why.contains("Gemini")
 }
 
 test "an old number is told as old, and without a source the agent hears what the user can do" {

@@ -34,3 +34,18 @@ test "the address of CLIProxyAPI is saved after a pause, and what is being typed
     r.waits()
     assert r.outs() == "usage.cliProxyUrl=\"localhost:9000\" "
 }
+
+test "blanks as the address of CLIProxyAPI save nothing while none is saved" {
+    let r = at_quotas(shot([]))
+    r.news(data.Settings {})
+    r.tell(.Proxy { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "  " } } })
+    r.waits()
+    assert r.outs() == ""
+}
+
+test "what Claude finds doesn't take someone away who types an address meanwhile" {
+    let r = at_quotas(shot([]))
+    r.a.s.asked = Asked { words: "my phone", leads: true }
+    r.tell(.Proxy { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "l" } } })
+    assert !r.a.s.asked.leads
+}
