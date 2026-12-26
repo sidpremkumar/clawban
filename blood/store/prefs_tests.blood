@@ -3,7 +3,13 @@ namespace store
 /// Stands in for the app's record of `ui-state.json`.
 @derive(std.Json, Eq, Copy) struct Windows { pub zoom: f64 = 1.0 }
 
-/// The settings of a folder that has `text` as its file, whether a copy was made, and the file after a save.
+priv fn sorted_in(path: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all: Vec<str> = left_in(path)?
+    all.sort()
+    all
+}
+
+/// The settings of a folder that has `text` for them, whether a copy was made, and what is there after a save.
 priv fn round(text: Option<str>) -> (data.Settings, u64, str)
     needs { std.sys.Fs, std.sys.Random, files.Notes } fails { std.sys.IoError, std.Malformed, BadPlace, NotHeld, NotSaved, NoPrefs } {
     let place = Place.new("/home/data")?
@@ -11,7 +17,7 @@ priv fn round(text: Option<str>) -> (data.Settings, u64, str)
     defer held.release()
     let _ = held.open()
     held.save(json.keep(data.Workspace {}))?
-    if text is .Some(old) { std.sys.write_text("/home/data/settings.json", old)? }
+    if text is .Some(old) { held.keep([put_text("settings", old)])? }
     let prefs = held.prefs<data.Settings>("settings", now())?
     // Opened again on the same file, it makes no second copy.
     let _ = held.prefs<data.Settings>("settings", now().plus(base.Span.minutes(5)))?
@@ -21,20 +27,20 @@ priv fn round(text: Option<str>) -> (data.Settings, u64, str)
         // One that isn't the same counts as many.
         if name.starts_with("settings.unreadable-") { copies += if std.sys.Fs.read_text("/home/data/$name")? == (text ?? "") { 1 } else { 100 } }
     }
-    (prefs.file.value.clone(), copies, std.sys.Fs.read_text("/home/data/settings.json")?)
+    (prefs.file.value.clone(), copies, std.text.from_utf8_lossy(held.doc("settings")? ?? []))
 }
 
 test "settings come back as they were, with a newer build's fields and number" {
     provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes } {
         let (first, copies, written) = round(.None)?
         assert first == data.Settings {} && copies == 0
-        assert written.contains("\"schema\": 1") && written.contains("\"minor\": 0")
+        assert written.contains("\"schema\":1") && written.contains("\"minor\":0")
         let (same, _, again) = round(.Some(written.clone()))?
         assert same == first && again == written
         let newer = r##"{"schema":1,"minor":4,"app":{"betaUpdates":true,"later":1},"appearance":{"roleColors":{"done":"#00FF88"}},"future":{"a":2}}"##
         let (found, copies, kept) = round(.Some(newer))?
         assert found.app.value.beta_updates && copies == 0 && found.appearance.value.role_colors.len() == 1
-        for text in ["\"minor\": 4", "\"later\": 1", "\"a\": 2", "\"done\": \"#00FF88\""] { assert kept.contains(text) }
+        for text in ["\"minor\":4", "\"later\":1", "\"a\":2", "\"done\":\"#00FF88\""] { assert kept.contains(text) }
     }
 }
 
@@ -44,7 +50,7 @@ test "a change is saved beside a newer build's keys, and a map that is cleared i
         defer held.release()
         let _ = held.open()
         held.save(json.keep(data.Workspace {}))?
-        std.sys.write_text("/home/data/settings.json", r#"{"schema":1,"minor":4,"app":{"betaUpdates":true,"later":1}}"#)?
+        held.keep([put_text("settings", r#"{"schema":1,"minor":4,"app":{"betaUpdates":true,"later":1}}"#)])?
         let prefs = held.prefs<data.Settings>("settings", now())?
         prefs.file.value.app.value.beta_updates = false
         prefs.file.value.missions.value.max_parallel_stages = 40
@@ -54,8 +60,8 @@ test "a change is saved beside a newer build's keys, and a map that is cleared i
         assert again.file.value == prefs.file.value
         again.file.value.appearance.value.role_colors.clear()
         held.save_prefs<data.Settings>(again)?
-        let text = std.sys.Fs.read_text("/home/data/settings.json")?
-        for part in ["\"roleColors\": {}", "\"betaUpdates\": false", "\"later\": 1", "\"minor\": 4", "\"maxParallelStages\": 40"] { assert text.contains(part) }
+        let text = std.text.from_utf8_lossy(held.doc("settings")? ?? [])
+        for part in ["\"roleColors\":{}", "\"betaUpdates\":false", "\"later\":1", "\"minor\":4", "\"maxParallelStages\":40"] { assert text.contains(part) }
     }
 }
 
@@ -66,14 +72,14 @@ test "bytes that aren't UTF-8 stay in a copy before anything else is saved, and 
         let _ = held.open()
         held.save(json.keep(data.Workspace {}))?
         let bytes: Vec<u8> = b"{\"schema\":1,\"app\":{\"tourSeen\":true,\"later\":\"\xff\"}}"
-        std.sys.Fs.write("/home/data/settings.json", bytes)?
+        held.keep([Change { key: "settings", value: .Some(bytes.clone()) }])?
         let prefs = held.prefs<data.Settings>("settings", now())?
         let copies = [name.clone() for name in left_in("/home/data")? if name.contains("unreadable")]
         assert copies.len() == 1 && std.bytes.eq(std.sys.Fs.read("/home/data/${copies[0]}")?, bytes)
-        assert std.bytes.eq(std.sys.Fs.read("/home/data/settings.json")?, bytes)
+        assert held.doc("settings")? == .Some(bytes.clone())
         held.save_prefs<data.Settings>(prefs)?
-        assert std.bytes.eq(std.sys.Fs.read("/home/data/${copies[0]}")?, bytes) && !std.sys.Fs.read_text("/home/data/settings.json")?.contains("\u{fffd}")
-        std.sys.write_text("/home/data/settings.json", "not json")?
+        assert std.bytes.eq(std.sys.Fs.read("/home/data/${copies[0]}")?, bytes) && !std.text.from_utf8_lossy(held.doc("settings")? ?? []).contains("\u{fffd}")
+        held.keep([put_text("settings", "not json")])?
         let _ = held.prefs<data.Settings>("settings", now())?
         assert [name.clone() for name in left_in("/home/data")? if name.contains("unreadable")].len() == 2
     }
@@ -99,7 +105,7 @@ test "a value that doesn't read falls back alone, and a copy stays" {
         let (found, copies, kept) = round(.Some(broken))?
         assert !found.app.value.beta_updates && found.app.value.tour_seen && found.grafana.value.url == "https://example.com"
         assert found.rex.value.enabled && found.rex.value.local_repos.is_empty() && copies == 1
-        assert kept.contains("\"later\": 1")
+        assert kept.contains("\"later\":1")
     }
     for broken in ["not json", "", "[]", r#"{"app":{},"app":{}}"#] {
         provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes } {
@@ -112,7 +118,7 @@ test "a value that doesn't read falls back alone, and a copy stays" {
 test "a newer major is refused and left alone, and settings never come before the boards" {
     provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes } {
         let why = try { let _ = round(.Some(r#"{"schema":2}"#))?; "" } catch { NoPrefs.Newer { name } => name, _ => ? }
-        assert why == "settings.json" && std.sys.Fs.read_text("/home/data/settings.json")? == r#"{"schema":2}"#
+        assert why == "settings" && sorted_in("/home/data")? == ["clawban.bdb", "store.lock"]
         let held = Held.take(Place.new("/home/new")?, .Engine)?
         defer held.release()
         let _ = held.open()
@@ -121,14 +127,19 @@ test "a newer major is refused and left alone, and settings never come before th
     }
 }
 
-test "the app keeps ui-state.json, a file of its own" {
+test "the app keeps how its window was left in a file of its own, beside an engine that has the other open" {
     provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes } {
+        let engine = Held.take(Place.new("/home/data")?, .Engine)?
+        defer engine.release()
+        let _ = engine.open()
+        engine.save(json.keep(data.Workspace {}))?
         let app = Held.take(Place.new("/home/data")?, .App)?
         defer app.release()
         let state = app.prefs<Windows>("ui-state", now())?
         state.file.value.zoom = 1.5
-        app.save_prefs<Windows>(state)?
+        app.save_left<Windows>(state)?
+        assert (try app.save_prefs<Windows>(state)).is_err() && (try engine.save_left<Windows>(state)).is_err()
         assert app.prefs<Windows>("ui-state", now())?.file.value.zoom == 1.5
-        assert left_in("/home/data")? == ["app.lock", "ui-state.json"]
+        assert sorted_in("/home/data")? == ["app.lock", "clawban-ui.bdb", "clawban.bdb", "store.lock"]
     }
 }

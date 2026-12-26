@@ -144,7 +144,7 @@ test "a quiet engine writes no page of a canvas and no picture, neither for a co
                     continue
                 }
                 let before: Vec<(str, str, i64)> = all_in(place.path())?
-                assert before.any({ one => one.0.ends_with("canvases/plan.html") }) && before.any({ one => one.0.ends_with("canvases/beds.html") })
+                for id in ["plan", "beds"] { assert Keeper.doc(place.path(), store.canvas_key("$id.html"))? == .Some(b"<p>One</p>"[..].to_vec()) }
                 for by in [data.Caller.User, .Captain { board: HOME }] {
                     for id in ["plan", "new"] { assert (try o.act(data.Ask { by, ..drawn_on("b $id", id, "<p>Two</p>") }, AT)) is .Err(why) && why.why == IS_QUIET }
                 }
@@ -175,10 +175,10 @@ test "a quiet engine leaves settings that can't be read alone, and the next ordi
         for how in ["first", "quiet", "usual"] {
             let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
             defer let_go(move held)
-            if how == "quiet" { std.sys.write_text(dir.join("data/settings.json")?, "{\"half\":")? }
             let before: Vec<(str, str, i64)> = all_in(place.path())?
             provide { InStore(place, held) } {
                 let o: Owner = Owner.start(how, place, held, seen(), data.Workspace {}, how == "quiet")?
+                if how == "first" { Keeper.keep(place.path(), [store.put_text(store.SETTINGS, "{\"half\":")])? }
                 if how == "quiet" { assert o.settings.value == data.Settings {} && all_in(place.path())? == before }
             }
             let copies: u64 = all_in(place.path())?.count({ one => one.0.contains("/settings.unreadable-") && one.1 == "{\"half\":" })
