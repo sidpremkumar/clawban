@@ -156,13 +156,39 @@ test "the first card, the others and the counts are a press away" {
     assert !r.shows(list) && !r.shows(r.next(["lead", "more"]))
 }
 
+test "a board that shows one mission alone says so at every width, with what it hides and one press to end it" {
+    let r = bars(1300.0)
+    r.a.next.mission = .Some(MissionShown { title: "A new light for the old pier", cards: 5, done: 1, hidden: 12 })
+    for i in 0..45 {
+        let wide = 1300.0 - 22.0 * i.to_f32()
+        r.a.wide = wide
+        r.settle()
+        let (name, clear, sync) = (r.w.rect_of(r.next(["lead", "mission", "name"])), r.w.rect_of(r.next(["lead", "mission", "clear"])), r.w.rect_of(r.next(["facts", "linear"])))
+        let (.Some(a), .Some(b), .Some(c)) = (name, clear, sync) else { assert false; return }
+        assert a.w >= 30.0 && a.x + a.w <= b.x && b.x + b.w <= c.x && c.x + c.w <= wide
+    }
+    r.click(r.next(["lead", "mission", "clear", "press"]))
+    assert r.a.next.outs == [NextOut.ClearMission]
+    // Beside the captain's panel in the smallest window: the name on one line, the number, and what the first card needs.
+    r.a.next.linear = .None
+    r.a.wide = 194.0
+    r.settle()
+    let (.Some(name), .Some(clear), .Some(show)) = (r.w.rect_of(r.next(["lead", "mission", "name"])), r.w.rect_of(r.next(["lead", "mission", "clear"])), r.w.rect_of(r.next(["lead", "first", "show"]))) else { assert false; return }
+    assert name.w >= 30.0 && name.h < 20.0 && name.x + name.w <= clear.x && clear.x + clear.w <= show.x && show.x + show.w <= 194.0
+    r.a.wide = 1300.0
+    // With nothing hidden it can be ended as well.
+    r.a.next.mission = .Some(MissionShown { title: "Lighthouse", cards: 5 })
+    r.settle()
+    assert r.shows(r.next(["lead", "mission", "clear"])) && !r.spoken().contains("0 hidden")
+}
+
 test "a failed card is shown and not answered, a quiet board says so, and a mission says how far it is" {
     let r = bars(1300.0)
     r.a.next.waiting[0].failed = true
-    r.a.next.mission = .Some(MissionShown { title: "Lighthouse", cards: 5, done: 1 })
+    r.a.next.mission = .Some(MissionShown { title: "Lighthouse", cards: 5, done: 1, hidden: 12 })
     r.settle()
     let says = r.spoken()
-    assert says.contains("Show") && !says.contains("Answer") && says.contains("5 cards") && says.contains("1 done")
+    assert says.contains("Show") && !says.contains("Answer") && says.contains("5 cards") && says.contains("1 done") && says.contains("Only Lighthouse") && says.contains("12 hidden")
     r.click(r.next(["lead", "mission", "clear", "press"]))
     assert r.a.next.outs == [NextOut.ClearMission]
     r.a.next = NextBar { open: 3, ..NextBar.new(r.a.next.at) }

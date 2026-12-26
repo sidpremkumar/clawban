@@ -46,7 +46,7 @@ pub fn steps(board: base.Id<base.of.Board>, missions: Vec<data.MissionRow>, wait
             .Approve { .. } | .Review { .. } => {}
         }
     }
-    for row in missions { if row.mission.phase == .Approve && row.mission.questions.is_empty() { plans.push(.Approve { mission: row.mission.id, title: row.mission.title.clone() }) } }
+    for row in missions { if row.mission.phase == .Approve && row.mission.questions.is_empty() && !row.in_review() { plans.push(.Approve { mission: row.mission.id, title: row.mission.title.clone() }) } }
     for more in [plans, paused, cards] { for one in more { asks.push(one.clone()) } }
     if inbox > 0 { asks.push(.Inbox { count: inbox }) }
     asks
@@ -61,7 +61,7 @@ fn under_way(all: Vec<data.MissionRow>, cards: Vec<data.CardRow>, now: base.Mome
     for i in 0..all.len() {
         let m = all[i].mission
         if !m.phase.is_started() { continue }
-        let waits = m.is_being_read() || !m.questions.is_empty() || waiting(all[i], cards, now) > 0
+        let waits = m.is_being_read() && !all[i].in_review() || !m.questions.is_empty() || waiting(all[i], cards, now) > 0
         if waits { first.push(i) } else { then.push(i) }
     }
     first.append_move(then)

@@ -88,6 +88,13 @@ priv fn draw_part(mut v: ui.View<In>, s: Screen, part: Part, t: kit.Theme) {
         }
         .Captain => draw_captain(mut v, s, t)
         .Columns => draw_columns(mut v, s, t)
+        .Missions => kit.group(mut v, "missions", kit.GroupLook { title: "New missions", icon: "flag", note: "Each mission can be changed by itself, under Mission settings. Those that are there stay as they are." }, t) { mut v =>
+            let own = s.draft.missions
+            v.text("runs-are", "How a new mission runs", t.words(mut v, .Body, .TextDim))
+            kit.segmented(mut v, "runs", "How a new mission runs", [data.Autonomy.PauseEachStage.label(), data.Autonomy.RunToEnd.label()], if own.autonomy == .RunToEnd { 1 } else { 0 }, t, { pick => In.Autonomy { pick } })
+            // A milestone is part of a project.
+            if s.draft.was.linear is .Some(link) && link.value.project_id.is_some() { kit.toggle(mut v, "syncs", "Sync new missions to Linear", kit.ToggleLook { on: own.sync_to_linear }, t, .SyncsMissions) }
+        }
         .Shared => kit.group(mut v, "shared", kit.GroupLook { title: "Missions and review actions", icon: "gearshape", note: "These are the same for every board, so they are in Settings." }, t) { mut v =>
             let own = s.draft.was.review
             let actions = if s.settings.review.value.actions is .Some(all) { all.len() } else if own is .Some(review) { review.value.actions.len() } else { 0 }

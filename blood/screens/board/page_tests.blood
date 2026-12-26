@@ -177,7 +177,7 @@ test "a picked mission shows its cards alone and says how far it is" {
     let p = page([data.CardRow { mission: .Some(id(30)), ..row(21, 11, "Paint") }, row(22, 11, "Dig")])
     let mission = data.MissionRow { done: 1, cards: 2, mission: data.Mission { goal: "", id: id(30), title: "Season start" } }
     let with = Site { mission: .Some(mission.clone()), ..site() }
-    assert bar(p, with).mission == .Some(board.MissionShown { id: id<base.of.Mission>(30).text(), title: "Season start", cards: 2, done: 1 })
+    assert bar(p, with).mission == .Some(board.MissionShown { id: id<base.of.Mission>(30).text(), title: "Season start", cards: 2, done: 1, hidden: 1 })
     let cards = columns(p, with)[0].cards
     assert cards.len() == 1 && cards[0].title == "Paint"
 }

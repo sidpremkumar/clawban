@@ -19,9 +19,9 @@ pub struct Waiter {
     pub asks: bool = false
 }
 
-/// The mission whose cards the board shows alone.
+/// The mission whose cards the board shows alone. `hidden` are the others in the columns on show.
 @derive(Eq)
-pub struct MissionShown { pub id: str = "", pub title: str, pub cards: u64, pub done: u64 = 0 }
+pub struct MissionShown { pub id: str = "", pub title: str, pub cards: u64, pub done: u64 = 0, pub hidden: u64 = 0 }
 
 @derive(Eq)
 pub enum LinearNote {
@@ -107,7 +107,7 @@ pub fn NextBar.measured<Msg>(mut b: NextBar, w: ui.Scene<Msg>) -> bool {
 
 // What the line is made of. The same list of pieces says how wide it is and is drawn, so the two can't differ.
 
-/// Everything; without the repository, a sync that went well, the headline and the canvases; without the title and the mission, too.
+/// Everything; without the repository, a sync that went well, the headline and the canvases; without the title and the mission's counts, too.
 @derive(Copy, Eq, Show)
 priv enum Tier { Full, Compact, Narrow }
 
@@ -122,6 +122,8 @@ priv struct Piece {
     help: str = ""
     shape: Shape = .Words
     icon: str = ""
+    /// The icon stands behind the words.
+    after: bool = false
     font: ui.Font
     ink: ui.Color
     /// The most room its text may take, or 0.
@@ -158,6 +160,21 @@ priv fn NextBar.lead(b: NextBar, tier: Tier, t: kit.Theme) -> Vec<Group> {
     let (meta, medium, bold) = (t.font(.Meta), t.font_in(.Meta, ui.FACE_MEDIUM), t.font_in(.Meta, ui.FACE_SEMIBOLD))
     let (text, dim) = (t.color(.Text), t.color(.TextDim))
     let out: Vec<Group> = []
+    // First, and in every tier: cards that are out of sight look as if they were gone.
+    if b.mission is .Some(m) {
+        let (green, mono, link) = (t.color(.Green), t.font(.Mono), Shape.Link { pad: 4.0 })
+        let pieces: Vec<Piece> = [
+            Piece { key: "mark", icon: "line.3.horizontal.decrease", shape: .Mark, font: meta, ink: green }
+            Piece { key: "name", text: "Only ${m.title}", help: "The board shows only the cards of the mission ${m.title}", font: bold, ink: green, most: t.scaled(if tier is .Narrow { 110.0 } else { 220.0 }) }
+        ]
+        if !(tier is .Narrow) {
+            pieces.push(Piece { key: "cards", text: kit.counted(m.cards, "card"), help: "Show this mission's cards", shape: link, font: mono, ink: green, press: .Some(.Cards { of: .Mission }) })
+            if m.done > 0 { pieces.push(Piece { key: "done", text: "${m.done} done", help: "Show this mission's done cards", shape: link, font: mono, ink: green, press: .Some(.Cards { of: .MissionDone }) }) }
+        }
+        let help = if m.hidden == 0 { "Clear mission filter" } else { "Clear mission filter and show the ${kit.counted(m.hidden, "hidden card")}" }
+        pieces.push(Piece { key: "clear", text: if m.hidden == 0 { "" } else { "${m.hidden} hidden" }, icon: "xmark", after: true, help, shape: link, font: mono, ink: green, press: .Some(.ClearMission) })
+        out.push(Group { key: "mission", gap: 4.0, chip: true, pieces: move pieces })
+    }
     if b.waiting.len() > 0 {
         let w = b.waiting[0]
         let why = "${w.title}: ${if w.detail != "" { w.detail } else { w.headline }}"
@@ -173,17 +190,6 @@ priv fn NextBar.lead(b: NextBar, tier: Tier, t: kit.Theme) -> Vec<Group> {
         let help = "Decisions and actions the minion brought you. Opens the captain panel's Inbox tab."
         out.push(alone(Piece { key: "inbox", text: if tier is .Narrow { "${b.inbox} inbox" } else { "${b.inbox} in the inbox" }, help, shape: .Link { pad: 0.0 }, font: medium, ink: text, press: .Some(.Inbox) }))
     } else if b.waiting.len() == 0 { out.push(alone(Piece { key: "nothing", text: "Nothing needs you", font: meta, ink: dim })) }
-    if b.mission is .Some(m) && !(tier is .Narrow) {
-        let (green, mono, link) = (t.color(.Green), t.font(.Mono), Shape.Link { pad: 4.0 })
-        let pieces: Vec<Piece> = [
-            Piece { key: "mark", icon: "line.3.horizontal.decrease", shape: .Mark, font: meta, ink: green }
-            Piece { key: "name", text: "Mission: ${m.title}", font: bold, ink: green, most: t.scaled(220.0) }
-            Piece { key: "cards", text: kit.counted(m.cards, "card"), help: "Show this mission's cards", shape: link, font: mono, ink: green, press: .Some(.Cards { of: .Mission }) }
-        ]
-        if m.done > 0 { pieces.push(Piece { key: "done", text: "${m.done} done", help: "Show this mission's done cards", shape: link, font: mono, ink: green, press: .Some(.Cards { of: .MissionDone }) }) }
-        pieces.push(Piece { key: "clear", icon: "xmark", help: "Clear mission filter", shape: .Link { pad: 2.0 }, font: meta, ink: green, press: .Some(.ClearMission) })
-        out.push(Group { key: "mission", gap: 4.0, chip: true, pieces: move pieces })
-    }
     out
 }
 
@@ -216,7 +222,7 @@ priv fn NextBar.facts(b: NextBar, tier: Tier, t: kit.Theme) -> Vec<Group> {
 }
 
 /// The two ends in the first tier that fits in `wide` points. Where not even the narrowest does, whole parts go, what matters least
-/// first; what the first card needs and a failed sync stay.
+/// first; what the first card needs, the mission shown alone and a failed sync stay.
 priv fn NextBar.ends(b: NextBar, mut v: ui.View<NextIn>, wide: f32, t: kit.Theme) -> (Tier, Vec<Group>, Vec<Group>) {
     for tier in [Tier.Full, Tier.Compact] {
         let (lead, facts) = (b.lead(tier, t), b.facts(tier, t))
@@ -229,6 +235,15 @@ priv fn NextBar.ends(b: NextBar, mut v: ui.View<NextIn>, wide: f32, t: kit.Theme
         if fits(mut v, lead, facts, .Narrow, wide, t) { break }
         if key != "inbox" || lead.len() > 1 { lead.retain { part => part.key != key } }
         facts.retain { part => part.key != key }
+    }
+    // The mission stays, however short its name gets. It has what the others leave.
+    if b.mission is .Some(m) && !fits(mut v, lead, facts, .Narrow, wide, t) {
+        let _ = lead[0].pieces.try_remove(0)
+        lead[0].pieces[0].text = m.title.clone()
+        if m.hidden > 0 { lead[0].pieces[1].text = "${m.hidden}" }
+        lead[0].pieces[0].most = 1.0
+        let rest = wide_of(mut v, lead, Tier.Narrow.gap(), t) + wide_of(mut v, facts, Tier.Narrow.gap(), t) + Tier.Narrow.gap() * (if facts.is_empty() { 0.0 } else { 2.0 }) + 2.0 * PAD
+        lead[0].pieces[0].most = std.num.min(std.num.max(wide - rest, t.scaled(30.0)), t.scaled(110.0))
     }
     (.Narrow, move lead, move facts)
 }
@@ -270,7 +285,7 @@ priv fn draw_piece(mut v: ui.View<NextIn>, p: Piece, t: kit.Theme) {
         .Words => {
             let wide = p.wide(mut v, t)
             v.stack(p.key, ui.Box { w: if p.most > 0.0 { kit.pt(wide) } else { .Hug }, style: v.style(ui.Style { clip_children: p.most > 0.0 }) }) { mut v =>
-                v.text("words", p.text, words)
+                if p.most > 0.0 { kit.one_line(mut v, "words", p.text, words) } else { v.text("words", p.text, words) }
                 if p.help != "" { v.describe(0, p.help) }
                 kit.tip(mut v, p.help)
             }
@@ -279,13 +294,13 @@ priv fn draw_piece(mut v: ui.View<NextIn>, p: Piece, t: kit.Theme) {
             let clear = ui.Color.clear()
             let room = if p.icon == "" { 0.0 } else { p.wide(mut v, t) - 2.0 * pad - (if p.text == "" { 0.0 } else { v.measure_text(p.text, p.font) }) }
             let style = ui.Style {
-                font: if p.text == "" { ui.Font.sized(0.0, 0) } else { p.font }, color: .Some(p.ink), hover_color: .Some(t.color(.Text)), pad: ui.Insets { left: pad + room, right: pad }, text_trim: .Cap
+                font: if p.text == "" { ui.Font.sized(0.0, 0) } else { p.font }, color: .Some(p.ink), hover_color: .Some(t.color(.Text)), pad: ui.Insets { left: pad + (if p.after { 0.0 } else { room }), right: pad + (if p.after { room } else { 0.0 }) }, text_trim: .Cap
                 bg: .Some(clear), hover_bg: .Some(t.wash(0.06)), pressed_bg: .Some(t.wash(0.1)), radius: kit.RADIUS_SM, focus_for: v.scope_id().child("press")
             }
             v.button_box("press", if p.text == "" { p.help } else { p.text }, .Hug, kit.pt(std.num.max(t.scaled(20.0), t.touch())), v.style(style), move msg)
             v.describe(0, if p.text == "" { "" } else { p.help })
             if p.icon != "" {
-                v.row("over", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+                v.row("over", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: if p.after { .End } else { .Start }, pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
                     v.decorative()
                     kit.symbol(mut v, "icon", p.icon, t.icon(.Meta), p.ink)
                 }

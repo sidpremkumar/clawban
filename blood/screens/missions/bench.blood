@@ -31,15 +31,15 @@ struct Bench {
 }
 
 /// The one card at the right.
-@derive(Copy, Eq, Show) enum Rail { Question, Approve, Build, Checks, CaughtUp }
+@derive(Copy, Eq, Show) enum Rail { Question, Approve, Build, Checks, Rest }
 
 fn rail_of(m: data.Mission) -> Rail {
     if m.questions.len() > 0 { return .Question }
-    match m.phase { .Approve => .Approve, .Build => .Build, .Checks => .Checks, _ => .CaughtUp }
+    match m.phase { .Approve => .Approve, .Build => .Build, .Checks => .Checks, _ => .Rest }
 }
 
 fn has_focus(m: data.Mission) -> bool {
-    match rail_of(m) { .Question | .Approve => true, .Build => m.acceptance.len() > 0 || m.amendments.len() > 0, .Checks | .CaughtUp => pending(m) > 0 }
+    match rail_of(m) { .Question | .Approve => true, .Build => m.acceptance.len() > 0 || m.amendments.len() > 0, .Checks | .Rest => pending(m) > 0 }
 }
 
 /// How much of `whole` the chat gets while it is open.
@@ -114,17 +114,28 @@ fn draw_queue(mut v: ui.View<In>, s: Screen, m: data.Mission, t: kit.Theme) {
     }
 }
 
-fn draw_caught_up(mut v: ui.View<In>, s: Screen, m: data.Mission, t: kit.Theme) {
-    let busy = s.bench.mate.sends || s.bench.mate.works
-    let title = if busy { "Mate is updating the plan…" } else { "All caught up on decisions" }
-    boxed(mut v, "caught-up", title, .None, t) { mut v =>
-        v.row("heading", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-            if busy { kit.spinner(mut v, "busy", .Accent, t.icon(.Body)) } else { kit.symbol(mut v, "done", "checkmark.circle.fill", t.icon(.Body), t.color(.Green)) }
-            v.text_box("words", title, .Fill, .Hug, t.strong(mut v, .Body, .Text))
+/// What happens now, who is at it and, where no card below has it, the button for the next step.
+fn draw_now(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme) {
+    let (now, id) = (s.now(row), row.mission.id)
+    let (icon, tone): (str, kit.Tone) = match now.who { .You => ("person.fill", t.asking_tone(.AmberText)), .Nobody => ("moon.zzz", .TextFaint), _ => ("hammer", .Accent) }
+    v.col("now", ui.Box { gap: 3.0 }) { mut v =>
+        v.describe(0, "Now: ${now.title}")
+        v.row("heading", ui.Box { align: .Center, gap: 7.0 }) { mut v =>
+            if now.is_busy { kit.spinner(mut v, "busy", .Accent, t.icon(.Meta)) } else { kit.symbol(mut v, "who", icon, t.icon(.Meta), t.color(tone)) }
+            v.text_box("title", now.title, .Fill, .Hug, t.strong(mut v, .Body, .Text))
         }
-        small(mut v, "about", if busy { "The mission mate is incorporating your locked decisions and preparing the next question or blueprint update." }
-            else { "No open decisions right now. Use the chat below to steer the mate or add constraints." }, .TextDim, t)
-        if s.canvas_of(m).is_none() { v.row("acts", ui.Box {}) { mut v => draw_canvas_button(mut v, s, m, "Draw blueprint canvas", t) } }
+        small(mut v, "about", now.about, .TextDim, t)
+        let look = kit.ButtonLook { kind: .Primary, room: s.inside() }
+        match now.next {
+            .Some(.Look { pull }) => v.row("acts", ui.Box { pad: ui.Insets { top: 4.0 } }) { mut v => kit.button(mut v, "look", "Look at the pull request", look, t, .Wish(.Web(pull.clone()))) }
+            .Some(.MarkDone) => v.row("acts", ui.Box { pad: ui.Insets { top: 4.0 } }) { mut v =>
+                let from = v.scope_id().child("done").child("press")
+                kit.button(mut v, "done", "Mark as done", kit.ButtonLook { disabled: !s.may(id, .MarkDone), ..look }, t, .Ask { mission: id, act: .MarkDone, from })
+            }
+            // The chat itself is under it unless the user folded it away.
+            .Some(.Talk) => if s.hides_chat() { v.row("acts", ui.Box { pad: ui.Insets { top: 4.0 } }) { mut v => kit.button(mut v, "talk", "Open the chat", look, t, .Chat { open: true }) } }
+            _ => ()
+        }
     }
 }
 

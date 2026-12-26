@@ -76,9 +76,9 @@ priv fn draw_line(mut v: ui.View<In>, s: Yard, page: data.BoardPage, line: Line,
         .Mission { at } => {
             let row = s.missions[at].clone()
             let waits = waiting(row, page.cards, s.now)
-            let badge = if !row.mission.questions.is_empty() { "asks" } else if row.mission.phase == .Approve { "approve" } else if waits > 0 { "$waits waiting" } else { "" }
+            let badge = if !row.mission.questions.is_empty() { "asks" } else if row.in_review() { "in review" } else if row.mission.phase == .Approve { "approve" } else if waits > 0 { "$waits waiting" } else { "" }
             let under = if row.cards > 0 { "${row.mission.phase_label()} · ${row.done}/${row.cards}" } else { row.mission.phase_label() }
-            draw_chat(mut v, s, .Mission(row.mission.id), Face { title: row.mission.title.clone(), under, dot: if badge == "" { .Green } else { t.asking_tone() }, badge }, t)
+            draw_chat(mut v, s, .Mission(row.mission.id), Face { title: row.mission.title.clone(), under, dot: if badge == "" || badge == "in review" { .Green } else { t.asking_tone() }, badge }, t)
         }
         .Fold { part, count, open } => kit.fold(mut v, "line", title_of(part), open, t, .Fold { group: part.group }) { mut v => v.text("count", "$count", t.words(mut v, .Micro, .TextFaint)) }
         .Agent { at, group } => {
@@ -91,18 +91,21 @@ priv fn draw_line(mut v: ui.View<In>, s: Yard, page: data.BoardPage, line: Line,
             let (badge, broken): (str, bool) = if card.stuck is .Some(loop_) { (loop_.badge(), loop_.paused_at.is_some()) } else { ("", false) }
             draw_chat(mut v, s, .Agent(card.id), Face { title: card.title.clone(), under, dot: tone_of(group, t), badge, broken }, t)
         }
-        .Done { at } => v.stack("line", ui.Box { h: kit.pt(t.scaled(24.0)) }) { mut v =>
+        .Done { at } => v.row("line", ui.Box { h: kit.pt(std.num.max(t.scaled(24.0), t.icon_button())), align: .Center, gap: 2.0 }) { mut v =>
             let (mission, clear) = (s.missions[at].mission.clone(), ui.Color.clear())
-            v.row("face", ui.Box { h: .Fill, align: .Center, gap: 7.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-                if mission.goal != "" { v.decorative() }
-                kit.symbol(mut v, "icon", "checkmark.circle", t.icon(.Micro), t.color(.TextFaint))
-                kit.one_line(mut v, "title", mission.title, t.words(mut v, .Meta, .TextFaint))
+            v.stack("said", ui.Box.fill()) { mut v =>
+                v.row("face", ui.Box { h: .Fill, align: .Center, gap: 7.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                    if mission.goal != "" { v.decorative() }
+                    kit.symbol(mut v, "icon", "checkmark.circle", t.icon(.Micro), t.color(.TextFaint))
+                    kit.one_line(mut v, "title", mission.title, t.words(mut v, .Meta, .TextFaint))
+                }
+                if mission.goal == "" { return }
+                // Its chat is gone, so a press does nothing. Only on what can be pressed the pointer rests, and the keyboard.
+                v.button_box("press", mission.title, .Fill, .Fill, v.style(ui.Style { font: ui.Font.sized(0.0, 0), color: .Some(clear), bg: .Some(clear), hover_bg: .Some(clear), pressed_bg: .Some(clear), radius: kit.RADIUS_MD }), .Read)
+                v.describe(0, mission.goal)
+                kit.tip(mut v, mission.goal)
             }
-            if mission.goal == "" { return }
-            // Its chat is gone, so a press does nothing. Only on what can be pressed the pointer rests, and the keyboard.
-            v.button_box("press", mission.title, .Fill, .Fill, v.style(ui.Style { font: ui.Font.sized(0.0, 0), color: .Some(clear), bg: .Some(clear), hover_bg: .Some(clear), pressed_bg: .Some(clear), radius: kit.RADIUS_MD }), .Read)
-            v.describe(0, mission.goal)
-            kit.tip(mut v, mission.goal)
+            if s.missions[at].next.contains(.Reopen) { kit.icon_button(mut v, "again", "Reopen ${mission.title}", "arrow.uturn.backward", kit.ButtonLook { kind: .Bare, tip: "Not done after all: go on with this mission" }, t, .Reopen { mission: mission.id }) }
         }
     }
 }
@@ -127,7 +130,7 @@ priv fn draw_chat(mut v: ui.View<In>, s: Yard, chat: Chat, f: Face, t: kit.Theme
                 kit.one_line(mut v, "title", f.title, if chosen { t.strong(mut v, .Body, .Text) } else { t.words(mut v, .Body, .TextDim) })
                 if f.under != "" { kit.one_line(mut v, "under", f.under, t.words(mut v, .Meta, .TextFaint)) }
             }
-            if f.badge != "" { kit.badge(mut v, "badge", f.badge, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(if f.broken { .Red } else { t.asking_tone() })) }, t) }
+            if f.badge != "" { kit.badge(mut v, "badge", f.badge, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(if f.broken { .Red } else if f.badge == "in review" { .TextDim } else { t.asking_tone() })) }, t) }
         }
     }
 }
