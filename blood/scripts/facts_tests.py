@@ -413,7 +413,7 @@ class Again(unittest.TestCase):
             at = pathlib.Path(folder)
             (at / "scripts").mkdir()
             stub = at / "scripts/facts.py"
-            stub.write_text(f'#!/bin/bash\nn=$(($(cat turns 2>/dev/null || echo 0) + 1)); echo $n >turns; [ $n -ge {free} ] || {{ echo "a measurement is running"; exit 1; }}\n')
+            stub.write_text(f'#!/bin/bash\n[ "$1" != quiet ] || {{ [ "$2" -gt 1000 ] && shift 2 && exec "$@"; }}\nn=$(($(cat turns 2>/dev/null || echo 0) + 1)); echo $n >turns; [ $n -ge {free} ] || {{ echo "a measurement is running"; exit 1; }}\n')
             box = at / "scripts/drive/box_tests.sh"
             box.parent.mkdir()
             box.write_text(f"#!/bin/bash\necho box, after $(cat turns) looks; exit {alone}\n")
@@ -451,6 +451,11 @@ class Again(unittest.TestCase):
         code, said = self.results(("map", 1, []), ("hands", 75, []))
         self.assertEqual((code, len(said)), (1, 1))
 
+    def test_the_settings_that_the_box_keeps_are_this_runs_own(self):
+        script = (facts.ROOT / "scripts/drive/box_tests.sh").read_text()
+        self.assertRegex(script, r'(?m)^place="dev\.clawban\.blood\.place-tests\.\$\$"$')
+        self.assertEqual(re.findall(r"place-tests(?!\.\$\$)", script), [])
+
     def test_told_to_stop_it_ends_its_steps_and_all_that_these_started_and_nothing_else(self):
         script = (facts.ROOT / "scripts/check.sh").read_text()
         long = f"sleep 9{os.getpid()}"
@@ -486,7 +491,7 @@ class Again(unittest.TestCase):
                 at = pathlib.Path(folder, "scripts")
                 at.mkdir()
                 (at / "grouped.py").write_text("#!/bin/bash\necho test begins >>said; sleep 1; echo test ends >>said; exit 1\n")
-                (at / "facts.py").write_text("#!/bin/bash\necho $2 >>said\n")
+                (at / "facts.py").write_text('#!/bin/bash\n[ "$1" != beside ] || { shift; exec "$@"; }\necho $2 >>said\n')
                 for one in at.iterdir():
                     one.chmod(0o755)
                 begins = f"logs=.; echo 0 >check.code; packages() {{ :; }}; runs() {{ [[ ' {runs} ' = *\" $1 \"* ]]; }}; some() {{ ! runs $1 || \"${{@:2}}\" & }}\n"
@@ -499,7 +504,7 @@ class Again(unittest.TestCase):
         for code, there, clean, wants in (0, 1, 0, ["copy"]), (0, 1, 1, ["copy"]), (1, 1, 0, ["nothing"]), (0, 0, 0, ["nothing"]):
             with self.subTest(code=code, there=there, clean=clean), tempfile.TemporaryDirectory() as folder:
                 does = f"""mkdir -p build/db/lint scripts; {'mkdir build/db/check; ' * there}logs=.; runs() {{ :; }}; (sleep 0.3; echo {code} >check.code) &
-                    blood() {{ [ -d build/db/lint ] && echo copy >>said || echo nothing >>said; }}; printf '#!/bin/bash\nexit {clean}\n' >scripts/facts.py; chmod +x scripts/facts.py\n"""
+                    blood() {{ [ -d build/db/lint ] && echo copy >>said || echo nothing >>said; }}; export -f blood; printf '#!/bin/bash\n[ $1 = lint ] || {{ shift; "$@"; exit; }}\nexit {clean}\n' >scripts/facts.py; chmod +x scripts/facts.py\n"""
                 done = subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + does + "lint() {" + part + "\n}\nlint"], cwd=folder, capture_output=True, text=True, timeout=30)
                 self.assertEqual((done.returncode, pathlib.Path(folder, "said").read_text().split()), (clean, wants), done.stderr)
 
@@ -514,68 +519,168 @@ class Again(unittest.TestCase):
                 for name in names:
                     (programs / f"{name}_tests").write_text(f"#!/bin/bash\nexit {codes.get(name, 0)}\n")
                     (programs / f"{name}_tests").chmod(0o755)
-                done = subprocess.run(["/bin/bash", "-c", "set -euo pipefail\n" + ends], cwd=folder, env={**os.environ, "HOME": folder}, capture_output=True, text=True)
+                done = subprocess.run(["/bin/bash", "-c", "set -euo pipefail\nplace=it\n" + ends], cwd=folder, env={**os.environ, "HOME": folder}, capture_output=True, text=True)
                 self.assertEqual((done.returncode, done.stdout.split()), (wants, [f"{name}:" for name in names]), done.stderr)
 
 
-class Alone(unittest.TestCase):
+class Locks(unittest.TestCase):
+    """Real processes and locks, in a folder of their own."""
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.lock = pathlib.Path(folder.name) / "check.lock"
+        self.locks = pathlib.Path(folder.name)
 
-    def start(self, *command, minutes=1, first="pass"):
-        code = first + "; import facts, pathlib, sys; print(*facts.alone(*sys.argv[3:], lock=pathlib.Path(sys.argv[1]), minutes=float(sys.argv[2])))"
-        args = [sys.executable, "-B", "-c", code, str(self.lock), str(minutes), *command]
-        process = subprocess.Popen(args, cwd=pathlib.Path(__file__).parent, stdout=subprocess.PIPE, text=True)
+    def start(self, call, *command, first="pass"):
+        code = first + f"; import facts, pathlib, sys; locks = pathlib.Path(sys.argv[1]); command = sys.argv[2:]; print(*facts.{call})"
+        process = subprocess.Popen([sys.executable, "-B", "-c", code, str(self.locks), *command], cwd=pathlib.Path(__file__).parent, stdout=subprocess.PIPE, text=True)
         self.addCleanup(process.stdout.close)
         self.addCleanup(process.wait)
         self.addCleanup(process.kill)
         return process
 
-    def owner(self, **how):
-        """Has the lock, and a child that outlives it."""
-        process = self.start("/bin/bash", "-c", "sleep 30 >/dev/null & echo $!; wait", **how)
+    def owner(self, call, **how):
+        """Has its lock, and a child that outlives it."""
+        process = self.start(call, "/bin/bash", "-c", "sleep 30 >/dev/null & echo $!; wait", **how)
         child = int(process.stdout.readline())
-        self.addCleanup(os.kill, child, signal.SIGKILL)
+
+        def end():
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(child, signal.SIGKILL)
+        self.addCleanup(end)
+        process.child = end
         return process
 
-    def test_a_second_check_waits_and_says_for_whom(self):
-        first = self.owner()
-        second = self.start("/bin/echo", "in")
-        self.assertIn(f"for the Blood check of process {first.pid} in ", second.stdout.readline())
+    def waits(self, process):
         time.sleep(1.5)
-        self.assertIsNone(second.poll())
-        first.terminate()
-        self.assertEqual(second.stdout.readline(), "in\n")
+        self.assertIsNone(process.poll())
+
+
+class Placed(Locks):
+    def check(self, *command, many=1, minutes=1, **how):
+        return self.start(f"placed(*command, locks=locks, many={many}, minutes={minutes})", *(command or ("/bin/echo", "in")), **how)
+
+    def holder(self, many=1, **how):
+        return self.owner(f"placed(*command, locks=locks, many={many})", **how)
+
+    def test_as_many_run_as_there_are_places_and_the_next_waits_and_says_for_whom(self):
+        for many in 1, 3:
+            with self.subTest(many=many):
+                holders = [self.holder(many) for _ in range(many)]
+                last = self.check(many=many)
+                said = last.stdout.readline()
+                self.assertIn(f"wait  up to 1 minutes for one of the {many} places for a Blood check, taken by process ", said)
+                for one in holders:
+                    self.assertIn(f"process {one.pid} in ", said)
+                self.waits(last)
+                # Whichever ends first, its place is the next one's.
+                holders[-1].terminate()
+                self.assertEqual(last.stdout.read().splitlines()[-1], "in")
+                for one in holders:
+                    one.kill()
+                    one.wait()
+
+    def test_a_check_from_before_there_were_places_takes_the_first(self):
+        old = "import fcntl, os, sys, time; f = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT); fcntl.lockf(f, fcntl.LOCK_EX); print('has it', flush=True); time.sleep(30)"
+        old = subprocess.Popen([sys.executable, "-c", old, str(self.locks / "check.lock")], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(old.stdout.close)
+        self.addCleanup(old.wait)
+        self.addCleanup(old.kill)
+        self.assertEqual(old.stdout.readline(), "has it\n")
+        self.holder(2)
+        self.waits(self.check(many=2))
 
     def test_a_lock_that_is_opened_as_file_9_is_kept_as_well(self):
-        self.owner(first="import os; [os.dup2(0, n) for n in range(3, 9)]")
-        second = self.start("/bin/echo", "in")
-        self.assertIn("for the Blood check of process", second.stdout.readline())
-        time.sleep(1.5)
-        self.assertIsNone(second.poll())
+        self.holder(first="import os; [os.dup2(0, n) for n in range(3, 9)]")
+        second = self.check()
+        self.assertIn("for a Blood check, taken by process", second.stdout.readline())
+        self.waits(second)
 
-    def test_the_lock_of_a_killed_check_is_free_though_its_child_lives(self):
-        first = self.owner()
+    def test_the_place_of_a_killed_check_is_free_though_its_child_lives(self):
+        first = self.holder()
         first.kill()
         first.wait()
-        second = self.start("/bin/echo", "in")
-        self.assertEqual(second.stdout.readline(), "in\n")
+        self.assertEqual(self.check().stdout.readline(), "in\n")
 
     def test_waiting_ends(self):
-        self.owner()
-        second = self.start("/bin/echo", "in", minutes=0.01)
-        self.assertIn("FAIL  busy: waited 0.01 minutes for the Blood check of process", second.communicate(timeout=20)[0])
+        self.holder()
+        self.assertIn("FAIL  busy: waited 0.01 minutes for one of the 1 places for a Blood check, taken by process", self.check(minutes=0.01).communicate(timeout=20)[0])
 
     def test_what_it_starts_can_do_without_the_lock_and_it_keeps_it(self):
-        first = self.start("/bin/bash", "-c", "[ -e /dev/fd/9 ] && bash -c '[ -e /dev/fd/9 ] || echo closed' 9>&-; read -r _ < <(sleep 5)")
+        first = self.check("/bin/bash", "-c", "[ -e /dev/fd/9 ] && bash -c '[ -e /dev/fd/9 ] || echo closed' 9>&-; read -r _ < <(sleep 5)")
         self.assertEqual(first.stdout.readline(), "closed\n")
-        self.assertIn("FAIL  busy", self.start("/bin/echo", "in", minutes=0.01).communicate(timeout=20)[0])
+        self.assertIn("FAIL  busy", self.check(minutes=0.01).communicate(timeout=20)[0])
 
     def test_it_runs_under_nice(self):
-        nice = self.start("/bin/bash", "-c", "ps -o nice= -p $$").stdout.readline()
+        nice = self.check("/bin/bash", "-c", "ps -o nice= -p $$").stdout.readline()
         self.assertEqual(int(nice), min(os.nice(0) + 10, 19))
+
+    def test_there_are_two_places_at_least_and_what_is_short_decides(self):
+        roomy = facts.MEMORY_FOR_OTHERS + 99 * facts.MEMORY_EACH
+        self.assertEqual([facts.places(4, 8), facts.places(99 * facts.CORES_EACH, 8), facts.places(4, roomy)], [2, 2, 2])
+        self.assertEqual([facts.places(5 * facts.CORES_EACH, roomy), facts.places(5 * facts.CORES_EACH - 1, roomy)], [5, 4])
+        self.assertEqual(facts.places(99 * facts.CORES_EACH, facts.MEMORY_FOR_OTHERS + 3 * facts.MEMORY_EACH), 3)
+        self.assertGreaterEqual(facts.places(), 2)
+
+
+class Quiet(Locks):
+    BESIDE, QUIET = "beside(*command, locks=locks)", "quiet({}, *command, locks=locks)"
+
+    def test_steps_of_several_checks_go_beside_each_other(self):
+        self.owner(self.BESIDE)
+        self.assertEqual(self.start(self.BESIDE, "/bin/echo", "in").stdout.readline(), "in\n")
+
+    def test_a_second_run_waits_for_what_is_going_and_the_next_step_waits_for_it(self):
+        going = self.owner(self.BESIDE)
+        again = self.start(self.QUIET.format(60), "/bin/bash", "-c", "echo in; sleep 2")
+        self.waits(again)
+        late = self.start(self.BESIDE, "/bin/echo", "in")
+        self.waits(late)
+        self.assertIsNone(again.poll())
+        going.child()
+        self.assertEqual(again.stdout.readline(), "in\n")
+        self.assertIsNone(late.poll())
+        self.assertEqual((late.stdout.readline(), again.wait(10)), ("in\n", 0))
+
+    def test_two_second_runs_go_one_after_the_other(self):
+        first = self.owner(self.QUIET.format(60))
+        second = self.start(self.QUIET.format(60), "/bin/echo", "in")
+        self.waits(second)
+        first.child()
+        self.assertEqual(second.stdout.readline(), "in\n")
+
+    def test_waiting_ends_and_then_nothing_waits_for_it(self):
+        going = self.owner(self.BESIDE)
+        self.assertEqual(self.start(self.QUIET.format(0), "/bin/echo", "in").communicate(timeout=20)[0], "FAIL  not repeated in time: another Blood check still builds or tests\n")
+        self.assertEqual(self.start(self.BESIDE, "/bin/echo", "in").stdout.readline(), "in\n")
+        # One that is killed leaves nothing locked, though its child lives.
+        going.kill()
+        going.wait()
+        self.assertEqual(self.start(self.QUIET.format(5), "/bin/echo", "in").stdout.readline(), "in\n")
+
+    def test_what_they_run_has_no_lock_and_its_end_is_theirs(self):
+        for call in self.BESIDE, self.QUIET.format(5):
+            for ends, code in (("exit 75", 75), ("exit 0", 0), ("kill -9 $$", 137)):
+                with self.subTest(call=call, ends=ends):
+                    one = self.start(call, "/bin/bash", "-c", "for n in 3 4 5 6 7 8 9; do [ ! -e /dev/fd/$n ] || echo $n; done; " + ends)
+                    self.assertEqual((one.communicate(timeout=20)[0], one.returncode), ("", code))
+
+    def test_a_step_that_is_a_function_gets_what_it_needs_and_ends_as_it_did(self):
+        line = next(line for line in (facts.ROOT / "scripts/check.sh").read_text().splitlines() if line.startswith("beside() "))
+        with tempfile.TemporaryDirectory() as folder:
+            stub = pathlib.Path(folder, "scripts/facts.py")
+            stub.parent.mkdir()
+            stub.write_text('#!/bin/bash\n[ "$1" = beside ] && shift && exec "$@"\n')
+            stub.chmod(0o755)
+            done = subprocess.run(["/bin/bash", "-c", f'logs=there; shows() {{ echo "$1 $logs"; }}; hands() {{ shows it; return 75; }}\n{line}\nbeside hands'], cwd=folder, capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (75, "it there\n", ""))
+
+    def test_every_step_that_keeps_the_mac_busy_stands_behind_it(self):
+        script = (facts.ROOT / "scripts/check.sh").read_text()
+        for step in "hands beside hands", "publishing beside publishing", "box scripts/facts.py beside scripts/drive/box_tests.sh", "pack scripts/facts.py beside scripts/pack/check.sh", '$name scripts/facts.py beside "scripts/$name/check.sh" --built':
+            self.assertIn(f"some {step}", script)
+        ours = [line for line in script.splitlines() if re.search(r"\bblood --db|scripts/(grouped|facts)\.py (\$|tests|build|--again)", line) and not line.startswith("#")]
+        self.assertEqual(len(ours), 6)
+        self.assertEqual([line for line in ours if not re.search(r"facts\.py beside (blood --db|scripts/)|quiet scripts/grouped\.py --again", line)], [])
 
 
 class Writers(unittest.TestCase):

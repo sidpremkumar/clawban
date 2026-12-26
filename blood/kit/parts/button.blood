@@ -35,6 +35,12 @@ priv fn pressed<Msg>(mut v: ui.View<Msg>, label: str, w: ui.Sizing, h: ui.Sizing
     if flags != 0 || says != "" { v.describe(flags, says) }
 }
 
+/// What the theme does to the edge of the button a view is for.
+priv fn rim<Msg>(mut v: ui.View<Msg>, b: ButtonLook, t: Theme) {
+    if !(b.kind is .Primary) || !b.usable() || !t.is_own(b.tint) { return }
+    if t.traits.rim is .Inked { moving(mut v, "ink", .Ink, .Accent, .Fill, .Fill, if t.traits.bloom { 1.0 } else { 0.0 }) }
+}
+
 pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, b: ButtonLook, t: Theme, move msg: Msg) {
     let p = t.paint(b.kind, b.tint, b.on is .Some(true))
     let side: f32 = if b.kind is .Primary | .PrimaryDanger { 10.0 } else { 9.0 }
@@ -48,6 +54,7 @@ pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, b: ButtonLook, t: 
     if b.room > 0.0 && wide > b.room { v.stack(key, ui.Box { w: .Fill, min_h: h }) { mut v =>
         let opacity = b.opacity(t)
         pressed(mut v, label, .Fill, .Fill, p.style(ui.Font.sized(HIDDEN_PT, 0), ui.Insets.zero(), opacity), b, move msg)
+        rim(mut v, b, t)
         v.row("over", ui.Box { w: .Fill, align: .Center, gap: 5.0, pad: ui.Insets.xy(side, SPACE_SM), style: v.style(ui.Style { opacity }) }) { mut v =>
             v.decorative()
             if b.busy { spinner(mut v, "busy", b.kind.busy_tone(), size) } else if b.icon != "" { symbol(mut v, "icon", b.icon, size, p.ink) }
@@ -60,6 +67,7 @@ pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, b: ButtonLook, t: 
         // A finger needs a least width; the text's own is what `.Hug` would take.
         let w: ui.Sizing = if wide < t.touch() + 4.0 { pt(std.num.max(wide, t.touch())) } else { .Hug }
         pressed(mut v, label, w, pt(h), p.style(font, pad, b.opacity(t)), b, move msg)
+        rim(mut v, b, t)
         if lead + trail > 0.0 {
             v.row("over", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: side, right: side }, style: v.style(ui.Style { opacity: b.opacity(t) }) }) { mut v =>
                 v.decorative()

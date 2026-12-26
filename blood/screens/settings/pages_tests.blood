@@ -309,6 +309,17 @@ test "a theme is picked by its tile or in the menu, and light or dark only where
     assert r.outs() == "appearance.theme=\"clawban-classic\" " && !r.says().contains("Refresh")
 }
 
+test "the switch for effects is there while Blood or Hemo is picked" {
+    let r = rig(1200.0)
+    for (theme, has) in [("Blood", true), ("Grove", false), ("Hemo", true)] {
+        r.press(theme)
+        let _ = r.outs()
+        assert r.says().contains("Effects") == has
+    }
+    r.press("Effects")
+    assert r.outs() == "appearance.effects=false "
+}
+
 test "a kind of column gets a colour of its own, and all go back to the theme's" {
     let r = rig(1200.0)
     r.press("Default status colors")
