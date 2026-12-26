@@ -19,7 +19,7 @@ if [ "${1:-}" != --alone ]; then
     exec scripts/facts.py alone "$PWD/scripts/check.sh" --alone "$@"
 fi
 shift
-# Told to stop, as when GitHub cancels its job, it ends its steps with all that these started, nothing else, and then itself by the same signal.
+# Told to stop, it ends its steps with what it finds that these started, nothing else, and then itself by the same signal. What a cancelled job still leaves, the runner's clean-up ends.
 ends() { local one; kill -STOP "$1"; for one in $(pgrep -P "$1"); do ends "$one"; done; kill -9 -- "-$1"; kill -9 "$1"; } 2>/dev/null
 stops() { local one; trap '' INT TERM; for one in $(pgrep -P $$); do ends "$one"; done; trap - "$1"; kill -"$1" $$; }
 for one in INT TERM; do trap "stops $one" $one; done
