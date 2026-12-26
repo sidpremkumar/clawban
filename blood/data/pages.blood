@@ -414,7 +414,7 @@ pub fn BoardRow.waiting(row: BoardRow, at: base.Moment) -> u32 {
 
 /// What got stuck on its way to a coordinator of the board.
 @derive(std.Json, Eq) pub enum Stuck {
-    /// A message of that many parts that was given up. `CrewCommand.SendAgain` sends it.
+    /// A message of that many parts that was given up. `CrewCommand.SendAgain` sends it, and `DropGivenUp` forgets it.
     Letter { id: str, seat: Seat, parts: u32, tries: u32, why: str, since: base.Moment }
     /// An inbox item the captain hasn't finished reviewing. `CrewCommand.SendInbox` sends it.
     Item { item: base.TextId<base.of.InboxItem>, summary: str, was_sent: bool, since: base.Moment }

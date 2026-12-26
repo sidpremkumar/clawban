@@ -194,7 +194,7 @@ no limit any more.
   agent got through, and the rules do the rest: one entry for a card, none when the coordinator hears of the agent anyway. It goes when
   the run ends, after twelve hours, and when the card is gone or has another agent or board.
 - **What got stuck** is `BoardPage.stuck`: messages that were given up, and inbox items the captain hasn't finished reviewing. A letter
-  that is given up or sent again changes that page.
+  that is given up, sent again or cleared changes that page.
 - **The engine finds two things itself, by comparing the boards before and after a command**; no rule reports them:
   - A line for `moves.log`, for each card whose `last_move` is another one now. Not for one whose column changed without it: a
     move to another board isn't logged. Linking an issue may take the card to the column of its state: that gets a line.
@@ -342,7 +342,8 @@ no limit any more.
   file. The older app keeps `asked`, `changes`, `outbox` and `taken` as unknown keys of the file.
 - **Messages to captains, minions and mission mates** are `outbox` in `workspace.json`, saved with the change they come from.
   After a spell with the older app they are old: one that waited for more than a day, or whose board, mission or thread is gone,
-  is given up and shown, and only the user sends it again (`CrewCommand.SendAgain`). A message's age
+  is given up and shown, and only the user sends it again (`CrewCommand.SendAgain`) or clears it (`DropGivenUp`, by the ids
+  that were on screen). A cleared note that a mission or a rule still owes is asked for again, with the words of then. A message's age
   is its own `since`, never the file's.
 - **The older app's unsent messages**, in its `outbox.json`, are taken over once, when the engine starts: for each captain, minion and
   mission mate they are shown as from before the change, and go out only if the user sends them again. Our copy is saved first, and then the file goes. Until it is gone,

@@ -49,7 +49,7 @@ pub fn Command.takes_long(command: Command) -> bool {
         }
         .Crew(what) => match what {
             .Start { .. } | .Replace { .. } | .Review { .. } => true
-            .Reviewing { .. } | .Seat { .. } | .Tell { .. } | .Settle { .. } | .SendAgain { .. } | .FromBefore(_) | .SendInbox { .. } | .AskForCanvas { .. } | .Post { .. } | .NotifyUser { .. } => false
+            .Reviewing { .. } | .Seat { .. } | .Tell { .. } | .Settle { .. } | .SendAgain { .. } | .DropGivenUp { .. } | .FromBefore(_) | .SendInbox { .. } | .AskForCanvas { .. } | .Post { .. } | .NotifyUser { .. } => false
         }
         .Canvas(what) => match what {
             .Draw { .. } => true
@@ -312,6 +312,8 @@ pub const INSTRUCTIONS: u32 = 28
     Settle { board: base.Id<base.of.Board>, seat: Seat, settled: bool }
     /// Sends the messages of this board again that were given up. The engine does it itself, without the rules.
     SendAgain { board: base.Id<base.of.Board> }
+    /// Forgets messages of this board that were given up, by their ids, so that none goes that the user didn't see. The engine does it itself, too.
+    DropGivenUp { board: base.Id<base.of.Board>, letters: Vec<str> }
     /// What the user says of something from before the first start. The engine does it itself, too.
     FromBefore(BeforeAct)
     /// Sends the captain what it hasn't finished reviewing in the Inbox, now, though its chat may be busy.
