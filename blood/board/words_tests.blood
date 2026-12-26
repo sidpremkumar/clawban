@@ -16,7 +16,7 @@ test "one pull request in words" {
     assert pull_words([], false) == "" && pull_words([Pull { signal: .Queued { place: 0 }, ..pull(31, .Open) }], false) == "Review #31 · queued"
 }
 
-test "several pull requests, the short form, and the icon of the most pressing one" {
+test "several pull requests, the short form, and the icon of the one that is least far" {
     let failing = Pull { failing: true, ..pull(1, .Open) }
     let mixed = [pull(189, .Open), pull(188, .Merged), pull(187, .Merged)]
     assert pull_words([failing.clone(), pull(2, .Open)], false) == "Review 2 PRs · 1 failing"
@@ -24,8 +24,14 @@ test "several pull requests, the short form, and the icon of the most pressing o
     assert pull_words(mixed, false) == "Review #189 · 2 merged" && pull_words(mixed[1..], false) == "2 PRs merged"
     assert pull_words([pull(1, .Closed), pull(2, .Merged)], false) == "Merged · PR #2"
     assert pull_words([pull(1, .Closed), pull(2, .Closed)], false) == "2 PRs closed"
-    assert pull_icon([pull(1, .Merged)]).0 == "arrow.triangle.merge" && pull_icon(mixed).0 == "arrow.triangle.pull"
-    assert pull_icon([pull(1, .Merged), failing]).0 == "exclamationmark.circle.fill"
+    let queued = Pull { queued: true, ..pull(3, .Open) }
+    assert pull_icon([pull(1, .Draft), pull(2, .Merged), pull(3, .Merged), pull(4, .Merged)]) == kit.PullStep.Draft.mark()
+    assert pull_icon(mixed) == kit.PullStep.Open.mark() && pull_icon([pull(1, .Closed)]) == kit.PullStep.Closed.mark()
+    assert pull_icon([pull(1, .Draft), pull(2, .Open)]) == kit.PullStep.Draft.mark() && pull_icon([queued.clone(), failing.clone()]) == kit.PullStep.Open.mark()
+    assert pull_icon([pull(1, .Merged), queued.clone()]) == kit.PullStep.Queued.mark()
+    assert pull_icon([pull(1, .Merged), pull(2, .Merged)]) == kit.PullStep.Merged.mark() && pull_icon([pull(1, .Closed), pull(2, .Merged)]) == kit.PullStep.Merged.mark()
+    let tones = [step.mark().1 for step in [kit.PullStep.Draft, .Open, .Queued, .Merged]]
+    assert tones == [kit.Tone.TextDim, .Green, .Amber, .Purple]
 }
 
 test "initials are the first letters of two words" {

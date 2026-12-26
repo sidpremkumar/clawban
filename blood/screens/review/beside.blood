@@ -7,8 +7,8 @@ const CHAT_LEAST: f32 = 300.0
 
 /// What a new buddy can look like. The first is there from the start.
 const FACES: [str; 10] = ["🧐", "🔍", "🦉", "🛡️", "🧪", "🐛", "🤖", "🦊", "🐙", "⚡️"]
-/// An emoji can be several characters.
-priv const FACE_CHARS: u64 = 4
+/// Whole emoji, however many characters one is made of.
+priv const FACE_LETTERS: u64 = 4
 
 /// The user's own question, and whoever is to be a buddy, in `Beside.sent`. A press on one of the questions here has no words there.
 const OWN: str = "own"
@@ -226,9 +226,10 @@ priv fn Beside.starts_buddy(mut s: Beside) {
 /// What it is called and drawn with, once both are there.
 fn Beside.named(s: Beside) -> Option<(str, str)> {
     let new = s.new?
-    let (emoji, name): (str, str) = (base.first_chars(new.emoji.value.trim(), FACE_CHARS), new.name.value.trim().clone())
+    let (emoji, name): (str, str) = (first_letters(new.emoji.value.trim(), FACE_LETTERS), new.name.value.trim().clone())
     if emoji == "" || name == "" { .None } else { .Some((emoji, name)) }
 }
+priv fn first_letters(text: str, most: u64) -> str { text[..base.end_of_letters(text, most)].clone() }
 fn Beside.repo(s: Beside) -> str { (data.pull_parts(s.url) ?? ("", 0)).0.clone() }
 
 /// The thread is gone: the chat begins again in another one. A pull request's hears about it once more, with `message`, which couldn't be

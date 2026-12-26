@@ -50,7 +50,7 @@ fn Screen.look(s: Screen, k: Known, ask: data.Request) -> kit.FormLook {
     let secret = ask.kind == .Secret
     let (choices, parts) = screens.sent.choices_of(ask)
     kit.FormLook {
-        choices, parts, rest: s.draft.rest.clone(), own: ask.kind is .Question | .Secret
+        choices, parts, rest: s.draft.rest.clone(), own: ask.kind is .Question | .Secret, note: ask.kind == .Approval && ask.choices.len() > 1
         many: ask.many && ask.kind == .Question, secret, busy: s.is_at(k, .Answers), room: std.num.max(s.room - 2.0 * CALLOUT, 0.0), picked: s.draft.marks.clone()
         hint: if secret { "Only the agent that asked gets it" } else if ask.choices.is_empty() { "Your answer…" } else { "Or reply in your own words…" }
         trouble: if s.trouble is .Some(it) && it.about == .Answers { std.text.join([part.clone() for part in [it.words(), it.quoted.clone()] if part != ""], " ") } else { "" }

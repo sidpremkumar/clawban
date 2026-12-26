@@ -10,17 +10,18 @@ priv fn washed(tone: kit.Tone, by: Option<(kit.Srgb, f64)>, t: kit.Theme) -> ui.
 }
 
 @derive(Copy)
-/// With `lit` a light runs round on its edge, and with `loud` a card at work is colored all over.
+/// With `loud` a card at work is colored all over, and with `lit` a light runs round on its edge.
 struct FaceLook { selected: bool = false, floats: bool = false, tint: bool = false, lit: bool = false, loud: bool = false }
 
 priv fn face_style(card: Card, id: ui.Id, column: Column, look: FaceLook, t: kit.Theme) -> ui.Style {
+    // Many work at once, so one that does has only a quiet edge and its sign. What waits for the user is to be seen first.
     let works = card.agent.works()
-    let wash: Option<(kit.Srgb, f64)> = if works { .Some((t.shade(.Purple), if look.loud { 0.22 } else { 0.06 })) } else if look.tint { .Some((column.color, 0.10)) } else { .None }
+    let wash: Option<(kit.Srgb, f64)> = if works && look.loud { .Some((t.shade(.Purple), 0.22)) } else if look.tint { .Some((column.color, 0.10)) } else { .None }
     let (edge, hover, wide): (ui.Color, ui.Color, f32) = match card.agent {
         .Waiting { .. } => (t.laid(t.asking(), 0.8), t.laid(t.asking(), 0.8), 1.5)
         .Failed { .. } => (t.laid(t.shade(.Red), 0.8), t.laid(t.shade(.Red), 0.8), 1.5)
         _ => if look.selected { (t.color(.FocusRing), t.color(.FocusRing), 1.5) }
-            else if works { (t.laid(t.shade(.Purple), 0.35), t.laid(t.shade(.Purple), 0.55), 1.0) }
+            else if works { (t.laid(t.shade(.Purple), if look.loud { 0.35 } else { 0.2 }), t.laid(t.shade(.Purple), if look.loud { 0.55 } else { 0.4 }), 1.0) }
             else if look.tint { (t.laid(column.color, 0.4), t.laid(column.color, 0.65), 1.0) }
             else { (t.color(.CardBorder), t.color(.HairlineStrong), 1.0) }
     }
@@ -67,14 +68,14 @@ fn draw_corner(mut v: ui.View<In>, at: Slot, column: Column, here: bool, t: kit.
     }
 }
 
-/// The face of a card, as wide as the box it is in. `name` is the field its title is edited in, while it is.
-fn draw_face(mut v: ui.View<In>, card: Card, at: Slot, id: ui.Id, column: Column, look: FaceLook, name: Option<ui.TextField>, t: kit.Theme) {
+/// The face of a card, as wide as the box it is in. `name` is the box its title is edited in, and its slot, while it is.
+fn draw_face(mut v: ui.View<In>, card: Card, at: Slot, id: ui.Id, column: Column, look: FaceLook, name: Option<(kit.composer.Draft, u32)>, t: kit.Theme) {
     let banded = has_band(card)
     v.col("face", ui.Box { style: v.style(face_style(card, id, column, look, t)) }) { mut v =>
         v.col("body", ui.Box { gap: 5.0, pad: ui.Insets { left: 11.0, right: 11.0, top: 9.0, bottom: if banded { 8.0 } else { 9.0 } } }) { mut v =>
             draw_meta(mut v, card, at, column.done, t)
-            if name is .Some(f) {
-                kit.field(mut v, "name", "Card title", f, kit.FieldLook { all_keys: true }, t, { move what => In.Field { what: move what } })
+            if name is .Some((title, slot)) {
+                title.draw_plain("name", slot, 1, t, mut v, .ToTitle)
             } else {
                 // Blood can't end a text after so many lines, so what is over three is cut off.
                 v.col("title", ui.Box { max_h: t.scaled(LINE) * 3.0 + 1.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>

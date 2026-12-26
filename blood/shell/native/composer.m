@@ -485,7 +485,10 @@ void shell_composer_open(uint64_t host, uint32_t slot) {
 }
 
 void shell_composer_close(uint64_t host, uint32_t slot) {
-    if (!box(host, slot)) return;
+    Composer *c = box(host, slot);
+    if (!c) return;
+    // Else the window itself has the keyboard, and nothing that Blood draws hears a key.
+    if (c.window && c.window.firstResponder == c) shell_keys_to_blood(c.window);
     shell_slot_put(host, slot, nil), shell_slot_put(host, slot | DROP_SLOTS, nil);
     [[g_boxes objectForKey:shell_window(host)] removeObjectForKey:@(slot)];
 }
@@ -670,6 +673,8 @@ uint64_t shell_composer_heard(uint64_t host, uint32_t slot) {
 
 // Whether a list is open over the box that wants the arrows and Tab.
 void shell_composer_list(uint64_t host, uint32_t slot, uint64_t open) { box(host, slot).listOpen = open; }
+
+void shell_composer_select_all(uint64_t host, uint32_t slot) { [box(host, slot) selectAll:nil]; }
 
 void shell_composer_focus(uint64_t host, uint32_t slot) {
     Composer *c = box(host, slot);

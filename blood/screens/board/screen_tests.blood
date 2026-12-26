@@ -53,7 +53,7 @@ priv fn Rig.click(mut r: Rig, id: ui.Id) {
 /// What came of it, but for what a screen reader says.
 priv fn Rig.does(mut r: Rig, move what: In) -> Vec<Out> {
     r.s.on(move what, mut ui.Cmds.new<In>())
-    [one.clone() for one in std.mem.replace(mut r.s.outs, []) if !(one is .Say { .. })]
+    [one.clone() for one in std.mem.replace(mut r.s.outs, []) if !(one is .Say { .. } | .Box { .. })]
 }
 priv fn Rig.picks(mut r: Rig, n: u64, what: board.Pick) -> Vec<Out> { r.does(.Board(.Picked { id: id<base.of.Card>(n).text(), what: what.clone() })) }
 /// The number of the page that is asked for, if one is.
@@ -70,7 +70,7 @@ priv fn Rig.filters(mut r: Rig, text: str) {
 }
 priv fn Rig.types(mut r: Rig, title: str) {
     r.s.new_card(mut ui.Cmds.new<In>())
-    r.s.on(.Board(.Field { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: title.clone() } } }), mut ui.Cmds.new<In>())
+    r.s.on(.Board(.Title { heard: .Text { edit: 99, text: title.clone(), links: [], from: title.len(), to: title.len(), height: 20.0 } }), mut ui.Cmds.new<In>())
 }
 priv fn Rig.ends(mut r: Rig, n: u64, how: data.How) { r.s.went(n, how, mut ui.Cmds.new<In>()) }
 priv fn shown(r: Rig) -> Vec<str> { [std.text.join([card.title.clone() for card in c.cards], ", ") for c in r.s.board.cols] }
@@ -201,7 +201,7 @@ test "a card out of sight is shown: the filter ends, the mission's too, and Done
 test "New Card is typed into To Do, or into the first column on show" {
     let r = rig(few())
     r.types("Buy tar")
-    let sent = r.does(.Board(.Field { what: .Submit }))
+    let sent = r.does(.Board(.Title { heard: .Return }))
     assert sent == [Out.Do { n: 1, command: .Card(.Add { board: id(1), cards: [data.CardDraft { title: "Buy tar", column: .Some(id(11)), local_only: false, edits: [] }] }) }]
     r.p.board.columns[0].value.hidden = true
     r.p.board.columns[0].value.role = .Todo
@@ -218,7 +218,7 @@ test "New Card is typed into To Do, or into the first column on show" {
 test "a title that wasn't made is kept and comes back into its field, on its own board and after a restart" {
     let r = rig(few())
     r.types("Buy tar")
-    let _ = r.does(.Board(.Field { what: .Submit }))
+    let _ = r.does(.Board(.Title { heard: .Return }))
     let tar = NewCard { board: .Some(id(1)), column: .Some(id(11)), title: "Buy tar" }
     assert r.s.unsent() == [tar.clone()]
     // Words in the field stay, and the title waits until it is free.
@@ -237,9 +237,21 @@ test "a title that wasn't made is kept and comes back into its field, on its own
     after.s.show(few(), 8, mut ui.Cmds.new<In>())
     assert after.s.board.written() == .Some((id<base.of.Column>(11).text(), "Buy tar"))
     // Made, it is nobody's any more.
-    let _ = after.does(.Board(.Field { what: .Submit }))
+    let _ = after.does(.Board(.Title { heard: .Return }))
     after.ends(1, .Done)
     assert after.s.unsent().len() == 1
+}
+
+test "the window closes over a new card's title: it waits, and is in its box when the window opens again" {
+    let r = rig(few())
+    r.types("Buy tar")
+    r.s.outs = []
+    r.s.window_closes()
+    assert r.s.outs.view_of().any({ one => one is .Box { order: .Close, .. } }) && r.s.board.written().is_none() && r.s.unsent().len() == 1
+    r.s.outs = []
+    r.s.window_opens()
+    assert r.s.board.written() == .Some((id<base.of.Column>(11).text(), "Buy tar")) && r.s.unsent().len() == 1
+    for wants in ["edit", "dress"] { assert r.s.outs.view_of().any({ one => one is .Box { order, .. } && (if wants == "edit" { order is .Edit { .. } } else { order is .Dress { .. } }) }) }
 }
 
 test "a title whose column is gone comes back where new work goes, or in the first column on show" {

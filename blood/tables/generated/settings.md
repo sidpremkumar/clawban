@@ -6,7 +6,7 @@
 | Board for quick tasks | `app.quickAddBoard` | .None | Unset, it is the first personal board. |
 |  | `app.tourSeen` | false | Whether Getting Started was shown. |
 | Effects | `appearance.effects` | true | The captain's living claw in every theme, and the glow, the rain and the little creature of Blood and Hemo. Without them a theme keeps its colors and fonts. |
-| Cards at work stand out | `appearance.loudWorkingCards` | false | Colors the whole card while its agent works. |
+| Cards at work stand out | `appearance.loudWorkingCards` | false | Colors the whole card while its agent works, and a light runs round it. |
 | Appearance | `appearance.mode` | .System | Light, dark, or as the Mac is. |
 | Column colors | `appearance.roleColors` | Map.new() | A hex color by the column's role. |
 | Color columns by status | `appearance.statusColors` | false |  |
