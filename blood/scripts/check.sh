@@ -19,7 +19,7 @@ if [ "${1:-}" != --alone ]; then
     exec scripts/facts.py alone "$PWD/scripts/check.sh" --alone "$@"
 fi
 shift
-# Told to stop, it ends its steps with what it finds that these started, nothing else, and then itself by the same signal. What a cancelled job still leaves, the runner's clean-up ends.
+# Told to stop, it ends its steps with all that these started, nothing else, and then itself. A job that GitHub cancels is killed before that is done, and the runner clears up.
 ends() { local one; kill -STOP "$1"; for one in $(pgrep -P "$1"); do ends "$one"; done; kill -9 -- "-$1"; kill -9 "$1"; } 2>/dev/null
 stops() { local one; trap '' INT TERM; for one in $(pgrep -P $$); do ends "$one"; done; trap - "$1"; kill -"$1" $$; }
 for one in INT TERM; do trap "stops $one" $one; done
@@ -45,7 +45,15 @@ logs=build/check
 rm -rf "$logs"; mkdir -p "$logs" build/db
 # `publishing` and `pack` take Sparkle out of build/. It is fetched before them, or several would do that at once, each in the others' way.
 if runs publishing || runs pack; then pack/sparkle.sh >/dev/null || { echo "FAIL  sparkle: it can't be fetched, so nothing was run"; exit 1; }; fi
-lint() { scripts/kept.py run lint bash -c 'set -o pipefail; blood --db build/db/lint --json lint 2>/dev/null | scripts/facts.py lint'; }
+# Beside the tests, from a copy of the database that `check` just made: that is nearly all lint needs. Without a good one, or when it isn't clean, from nothing.
+lint() {
+    local lints='set -o pipefail; blood --db build/db/lint --json lint 2>/dev/null | scripts/facts.py lint'
+    if runs check; then until [ -s "$logs/check.code" ]; do sleep 0.2; done; fi
+    rm -rf build/db/lint
+    if [ "$(cat "$logs/check.code" 2>/dev/null)" = 0 ] && cp -cRp build/db/check build/db/lint && bash -c "$lints"; then return; fi
+    rm -rf build/db/lint
+    scripts/kept.py run lint bash -c "$lints"
+}
 # What a step that failed said: its last 40 lines, and before them the first 20 further up that say what failed.
 shows() { { tail -r "$1" | sed 1,40d | tail -r | grep -iE '^[[:space:]]*fail(ed)?[^[:alpha:]]' | head -20; tail -40 "$1"; } | sed 's/^/        /'; }
 names=() pids=()

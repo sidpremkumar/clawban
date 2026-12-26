@@ -563,6 +563,15 @@ class Again(unittest.TestCase):
                 said = pathlib.Path(folder, "said").read_text().splitlines()
                 self.assertEqual(said[:-2] + sorted(said[-2:]), wants)
 
+    def test_lint_begins_with_what_a_good_check_made_and_else_from_nothing(self):
+        part = (facts.ROOT / "scripts/check.sh").read_text().split("\nlint() {")[1].split("\n}\n")[0]
+        for code, there, clean, wants in (0, 1, 0, ["copy"]), (0, 1, 1, ["copy", "nothing"]), (1, 1, 0, ["nothing"]), (0, 0, 0, ["nothing"]):
+            with self.subTest(code=code, there=there, clean=clean), tempfile.TemporaryDirectory() as folder:
+                does = f"""mkdir -p build/db/lint scripts; {'mkdir build/db/check; ' * there}logs=.; runs() {{ :; }}; (sleep 0.3; echo {code} >check.code) &
+                    bash() {{ [ -d build/db/lint ] && echo copy >>said || echo nothing >>said; return {clean}; }}; export -f bash; printf '#!/bin/bash\nshift 2; "$@"\n' >scripts/kept.py; chmod +x scripts/kept.py\n"""
+                done = subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + does + "lint() {" + part + "\n}\nlint"], cwd=folder, capture_output=True, text=True, timeout=30)
+                self.assertEqual((done.returncode, pathlib.Path(folder, "said").read_text().split()), (clean, wants), done.stderr)
+
     def test_the_box_is_only_late_when_no_program_of_it_failed_in_another_way(self):
         script = (facts.ROOT / "scripts/drive/box_tests.sh").read_text()
         ends = script[script.index("failed=0"):].replace('"$(scripts/facts.py left_out box)"', "")
