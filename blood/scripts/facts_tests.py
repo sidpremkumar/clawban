@@ -536,6 +536,23 @@ class Again(unittest.TestCase):
                 said = pathlib.Path(folder, "said").read_text().splitlines()
                 self.assertEqual(said[:-2] + sorted(said[-2:]), wants)
 
+    def test_the_groups_begin_beside_check_and_the_sanitizers_wait_for_its_word(self):
+        script = (facts.ROOT / "scripts/check.sh").read_text()
+        part = script[script.index("tests() {"):script.index("some box ")]
+        for code, last in (0, "asan"), (1, "FAIL  not run, as check failed"):
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as folder:
+                at = pathlib.Path(folder, "scripts")
+                at.mkdir()
+                (at / "grouped.py").write_text("#!/bin/bash\necho test begins >>said; sleep 0.2; echo test ends >>said\n")
+                (at / "facts.py").write_text('#!/bin/bash\n[ "$1" != beside ] || { shift; exec "$@"; }\necho $2 >>said\n')
+                for one in at.iterdir():
+                    one.chmod(0o755)
+                begins = f"logs=.; (sleep 2; echo check >>said; echo {code} >check.code) & packages() {{ :; }}; runs() {{ [[ ' check test asan ' = *\" $1 \"* ]]; }}; some() {{ ! runs $1 || \"${{@:2}}\" >>said & }}\n"
+                subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part.replace("for kind in asan ubsan", "for kind in asan") + "wait"], cwd=folder, timeout=30)
+                said = pathlib.Path(folder, "said").read_text().splitlines()
+                # The groups began before check had said anything, and the sanitizers only after it.
+                self.assertEqual((sorted(said), said.index("test begins") < said.index("check"), said[-1]), (sorted(["test begins", "test ends", "check", last]), True, last))
+
     def test_lint_begins_with_what_a_good_check_made_and_else_from_nothing(self):
         part = (facts.ROOT / "scripts/check.sh").read_text().split("\nlint() {")[1].split("\n}\n")[0]
         for code, there, clean, wants in (0, 1, 0, ["copy"]), (0, 1, 1, ["copy"]), (1, 1, 0, ["nothing"]), (0, 0, 0, ["nothing"]):
