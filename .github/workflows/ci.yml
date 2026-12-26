@@ -133,6 +133,8 @@ jobs:
         env:
           FOLDER: ${{ steps.folder.outputs.folder }}
           LIST: ${{ needs.bundle.outputs.list }}
+          # One whole check at a time on the build Mac, of PRs and releases together: two at once run out of time. A release that waits goes first.
+          CLAWBAN_CHECK_PLACES: "1"
         run: |
           if [ -z "$LIST" ]; then exec scripts/ci-bundle.sh --all; else exec scripts/ci-bundle.sh; fi
 

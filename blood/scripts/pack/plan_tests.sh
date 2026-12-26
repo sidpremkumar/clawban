@@ -254,4 +254,9 @@ for ((i = 0; i < 100; i++)); do grep -q '^check' "$B/calls" && break; sleep 0.1;
 is "told to stop, as a cancelled job is: it tells check.sh, and stops without a result" "$code $(grep -c told "$B/calls") $(grep -c . "$B/folder/results")" "143 1 0"
 BUNDLE_FULL=1 bundle "$two"
 is "no room: no result, and the run fails" "$([ $code != 0 ] && echo failed) $(got .number)$(grep -c '^check' "$B/calls")" "failed 0"
+for how in --all --sanitizers; do
+    rm -rf "$B/work" "$B/folder" "$B/calls"* && command git clone -q "$B/remote.git" "$B/work" && mkdir "$B/folder" && : >"$B/calls" || exit 1
+    (cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder" scripts/ci-bundle.sh $how >"$B/log" 2>&1); code=$?
+    is "$how: room, Blood, and check.sh $how on what is checked out" "$code $(cut -d' ' -f1-3 "$B/calls" | tr '\n' '|')" "0 space 12 this|toolchain |check $how $(bgit work rev-parse HEAD)|"
+done
 exit $failed

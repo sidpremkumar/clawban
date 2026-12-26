@@ -81,6 +81,20 @@ their own, checked after. Each head then gets the check `build-and-test`, which 
   workflow with `bundle` does the same by hand).
 - Rights: the job `check` runs the PRs' code and can only read. The jobs `bundle` and `report` may write checks, check out nothing and run nothing of
   the repo.
+- One whole check at a time on the build Mac, of PRs and releases together: `ci.yml` and `release.yml` set `CLAWBAN_CHECK_PLACES=1`, so each waits
+  for the one place of `facts.py placed`. A release that waits there (`CLAWBAN_CHECK_FIRST=1`) goes before the PR checks that wait with it, also between
+  the halves of a bundle that failed. It can't cut short a check that already runs.
+
+### The sanitizers, once a day
+
+A PR's check and a release leave out `asan` and `ubsan`. `.github/workflows/sanitizers.yml` runs them on `main` (`check.sh --sanitizers`, all packages)
+every three hours when something in `blood/` changed since its last run that passed or failed, and at most once in 20 hours. It holds up nothing:
+
+- It begins only when no other run of this repo runs or waits.
+- A run that comes while it runs takes its place. A watch beside it sees a run that waits for the runner, and `facts.py placed` a check that waits for
+  the Mac (`CLAWBAN_CHECK_GIVES_WAY`). Either ends it, and its run is cancelled, not failed, so a later one tries again.
+- A failure is a red run of Sanitizers, and holds up no PR and no release. Mend it on `main`: the next run after that change checks again.
+- Actions → Sanitizers → Run workflow runs it now, however long ago the last one was, but still not beside another run.
 
 On the push, `.github/workflows/release.yml`:
 

@@ -84,6 +84,11 @@ jobs:
       - name: Check
         # Up to 50 minutes of waiting for a place beside other checkouts' checks, and then its own time.
         timeout-minutes: 120
+        env:
+          # One whole check at a time on the build Mac, of PRs and releases together. The release goes before the PR checks that wait with it, and
+          # the daily sanitizers give it their place.
+          CLAWBAN_CHECK_PLACES: "1"
+          CLAWBAN_CHECK_FIRST: "1"
         run: exec blood/scripts/check.sh --release
 
       - name: Plan
