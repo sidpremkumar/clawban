@@ -50,7 +50,7 @@ fn mark(card: data.CardRow, now: base.Moment) -> (str, kit.Tone) {
         .Some(.NeedsInput) => ("questionmark.bubble.fill", .Amber)
         .Some(.YourTurn) => ("arrowshape.turn.up.left.fill", .Amber)
         .Some(.Running | .Background) => ("circle.dashed", .Accent)
-        _ => if card.pulls.any({ pull => pull.state is .Open }) { ("arrow.triangle.pull", .Green) }
+        _ => if card.pulls.any({ pull => pull.state is .Open }) { screens.pulls.mark_of(card.pulls) }
             else if card.is_merged() { ("arrow.triangle.merge", .Purple) }
             else if card.agent is .Some(.Completed | .Idle) { ("checkmark.circle", .Green) }
             else { ("circle", .TextDim) }

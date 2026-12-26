@@ -239,4 +239,10 @@ test "an agent's mark is a merge only once all its pull requests are known to be
         let card = data.CardRow { says: .Some(says.clone()), pulls: [data.Pull { checks: .None, number: 7, review: .None, state, title: "", url: "https://github.com/acme/harbour/pull/7" }], ..agent(1, "Mend the pier") }
         std.test.assert_eq(says, mark(card, NOW).0, icon)
     }
+    // Of several, the one that is least far.
+    let merged = data.Pull { checks: .None, number: 7, review: .None, state: .Merged, title: "", url: "https://github.com/acme/harbour/pull/7" }
+    let open = data.Pull { number: 8, state: .Open, ..merged.clone() }
+    for (other, tone) in [(open.clone(), kit.Tone.Green), (data.Pull { draft: true, ..open.clone() }, .TextDim), (data.Pull { queued: true, ..open.clone() }, .Amber)] {
+        assert mark(data.CardRow { says: .Some("PR open"), pulls: [merged.clone(), other.clone()], ..agent(1, "Mend the pier") }, NOW).1 == tone
+    }
 }

@@ -66,13 +66,14 @@ pub fn pull_words(pulls: [Pull], short: bool) -> str {
     if failing > 0 { "$base · $failing failing" } else if merged > 0 { "$base · $merged merged" } else { base }
 }
 
-/// The icon for all of them, and its colour: the most pressing state there is.
+fn Pull.step(p: Pull) -> kit.PullStep {
+    match p.state { .Draft => .Draft, .Open => if p.queued { .Queued } else { .Open }, .Merged => .Merged, .Closed => .Closed }
+}
+
+/// The icon for all of them, and its colour: those of the one that is least far. What fails is in the words.
 pub fn pull_icon(pulls: [Pull]) -> (str, kit.Tone) {
-    if pulls.len() > 1 && pulls.any({ p => p.failing }) { return ("exclamationmark.circle.fill", .Red) }
-    if pulls.any({ p => p.state is .Open }) { return ("arrow.triangle.pull", .Green) }
-    if pulls.any({ p => p.state is .Draft }) { return ("circle.dashed", .TextDim) }
-    if pulls.any({ p => p.state is .Merged }) { return ("arrow.triangle.merge", .Purple) }
-    ("xmark.circle", .Red)
+    let steps: Vec<kit.PullStep> = [p.step() for p in pulls]
+    kit.lowest(steps).mark()
 }
 
 /// What a screen reader adds to a card's title.

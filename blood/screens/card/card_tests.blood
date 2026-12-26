@@ -406,9 +406,20 @@ test "the page says where the card is, whose it is and how its agent does" {
 
 test "an agent's state is one of a few words and colours" {
     let tones: Vec<str> = []
-    for status in [data.AgentStatus.Running, .Completed, .Failed, .Missing] { let (_, tone, icon) = state_of(agent(status), .None); tones.push("$tone $icon") }
+    for status in [data.AgentStatus.Running, .Completed, .Failed, .Missing] { let (_, tone, icon) = state_of(agent(status), .None, []); tones.push("$tone $icon") }
     assert std.text.join(tones, ", ") == "Tone.Blue , Tone.TextDim checkmark.circle.fill, Tone.RedText xmark.octagon.fill, Tone.RedText xmark.octagon.fill"
-    assert state_of(agent(.Completed), .Some(.Review)).0 == "Your turn" && state_of(data.Agent { pending_request_count: 1, ..agent(.Waiting) }, .Some(.Answer)).0 == "Needs input"
+    assert state_of(agent(.Completed), .Some(.Review), []).0 == "Your turn" && state_of(data.Agent { pending_request_count: 1, ..agent(.Waiting) }, .Some(.Answer), []).0 == "Needs input"
+}
+
+test "the state of an agent with several pull requests has the colour of the one that is least far" {
+    let done = data.Agent { pull_requests: [json.keep(data.PullRequest { number: 1, state: .Some(.Open), url: "https://github.com/acme/harbour/pull/1" })], ..agent(.Completed) }
+    let merged = data.Pull { checks: .None, number: 1, review: .None, state: .Merged, title: "", url: "https://github.com/acme/harbour/pull/1" }
+    let open = data.Pull { number: 2, state: .Open, ..merged.clone() }
+    for (other, tone) in [(open.clone(), kit.Tone.Green), (data.Pull { draft: true, ..open.clone() }, .TextDim), (data.Pull { queued: true, ..open.clone() }, .Amber)] {
+        assert state_of(done, .None, [merged.clone(), other.clone()]).1 == tone
+    }
+    // Before GitHub has said anything of them.
+    assert state_of(done, .None, []).1 == .Green
 }
 
 test "everything on the page is reached with Tab and has a name" {

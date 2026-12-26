@@ -80,7 +80,7 @@ priv fn Screen.color_of(s: Screen, column: base.Id<base.of.Column>, t: kit.Theme
 
 /// What the agent does, in a word or two: how it is said, its colour and its icon. One that works has a spinner in place of an icon, but
 /// not while it waits for an answer.
-fn state_of(agent: data.Agent, needs: Option<data.Needs>) -> (str, kit.Tone, str) {
+fn state_of(agent: data.Agent, needs: Option<data.Needs>, pulls: [data.Pull]) -> (str, kit.Tone, str) {
     if agent.needs_input() { return ("Needs input", .AmberText, "questionmark.bubble.fill") }
     let says = agent.state()
     if needs is .Some(.Review | .Look) { return ("Your turn", .AmberText, "arrowshape.turn.up.left.fill") }
@@ -88,12 +88,16 @@ fn state_of(agent: data.Agent, needs: Option<data.Needs>) -> (str, kit.Tone, str
     if agent.status.ended_badly() { return (says, .RedText, "xmark.octagon.fill") }
     if agent.is_working() { return (says, .Blue, "hourglass") }
     if agent.is_all_merged() { return (says, .Purple, "arrow.triangle.merge") }
-    if agent.has_open_pull() { return (says, .Green, "arrow.triangle.pull") }
+    if agent.has_open_pull() {
+        // Which of them is a draft or in the merge queue, only GitHub's answer knows.
+        let (icon, tone): (str, kit.Tone) = if pulls.any({ p => p.state is .Open }) { screens.pulls.mark_of(pulls) } else { kit.PullStep.Open.mark() }
+        return (says, tone, icon)
+    }
     (says, .TextDim, "checkmark.circle.fill")
 }
 
 priv fn draw_state(mut v: ui.View<In>, s: Screen, k: Known, agent: data.Agent, t: kit.Theme) {
-    let (says, tone, icon) = state_of(agent, k.row.asks(s.now))
+    let (says, tone, icon) = state_of(agent, k.row.asks(s.now), k.row.pulls)
     let tip = if says == "Your turn" { "The agent finished. The next step is yours." } else { "" }
     kit.badge(mut v, "state", says, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(tone)), icon: icon.clone(), busy: if icon == "" { .Some(tone) } else { .None }, tip }, t)
 }

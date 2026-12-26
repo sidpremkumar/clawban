@@ -68,8 +68,8 @@ user did; what it needs from the engine or from other screens waits for their st
 | `clawban-kit/src/board/next_bar.rs` `the_first_card_and_the_others_are_a_press_away` | `board/bars_tests.blood` "the first card, the others and the counts are a press away" |
 | `clawban-kit/src/board/next_bar.rs` `what_comes_and_goes_moves_nothing_else` | not covered: each part of the line has a name of its own, by which Blood finds it again |
 | `clawban-kit/src/board/pr.rs` `one_pull_request` | `board/words_tests.blood` "one pull request in words" |
-| `clawban-kit/src/board/pr.rs` `several_pull_requests_and_the_compact_form` | `board/words_tests.blood` "several pull requests, the short form, and the icon of the most pressing one" |
-| `clawban-kit/src/board/pr.rs` `the_icon_is_the_most_pressing_state` | `board/words_tests.blood` "several pull requests, the short form, and the icon of the most pressing one" |
+| `clawban-kit/src/board/pr.rs` `several_pull_requests_and_the_compact_form` | `board/words_tests.blood` "several pull requests, the short form, and the icon of the one that is least far" |
+| `clawban-kit/src/board/pr.rs` `the_icon_is_the_most_pressing_state` | `board/words_tests.blood` "several pull requests, the short form, and the icon of the one that is least far" |
 | `clawban-kit/src/board/sortable_probe.rs` `a_card_reorders_within_its_own_list` | not covered: they try out a part of Rune that neither app uses |
 | `clawban-kit/src/board/sortable_probe.rs` `a_card_dropped_on_another_list_never_reaches_it` | not covered: they try out a part of Rune that neither app uses |
 | `clawban-kit/src/board/sortable_probe.rs` `groups_move_cards_between_them_but_are_stacked_not_side_by_side` | not covered: they try out a part of Rune that neither app uses |

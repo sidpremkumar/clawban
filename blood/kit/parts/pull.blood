@@ -1,0 +1,20 @@
+/// The mark of a pull request, or of several at once.
+namespace kit
+
+/// How far one is. Of several, the one that is least far says how far they all are.
+@derive(Copy, Eq, Show)
+pub enum PullStep { Draft, Open, Queued, Merged, Closed }
+
+/// Its icon and colour.
+pub fn PullStep.mark(s: PullStep) -> (str, Tone) {
+    match s {
+        .Draft => ("circle.dashed", .TextDim), .Open => ("arrow.triangle.pull", .Green), .Queued => ("arrow.triangle.merge", .Amber)
+        .Merged => ("arrow.triangle.merge", .Purple), .Closed => ("xmark.circle", .Red)
+    }
+}
+
+/// The step of the one that is least far. One that was closed without a merge counts only when there is nothing else.
+pub fn lowest(steps: [PullStep]) -> PullStep {
+    for step in [PullStep.Draft, .Open, .Queued, .Merged] { if steps.any({ one => one == step }) { return step } }
+    .Closed
+}
