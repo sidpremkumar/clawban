@@ -263,3 +263,23 @@ test "an agent in Rex loses its token with its card, however that goes, and nobo
         }
     }
 }
+
+test "whoever starts an agent puts the picked packs into its prompt, and none of a repository that isn't trusted" {
+    let files: Map<str, Vec<u8>> = Map.new()
+    let folders: Map<str, Vec<outside.Found>> = Map.new()
+    for (at, name, text) in [("/h/.claude", "review", "Read it cold."), ("/w/garden/.claude", "deploy", "Ask first.")] {
+        files.insert("$at/skills/$name/SKILL.md", std.bytes.of_str(text))
+        folders.insert("$at/skills", [outside.Found { name: name.clone(), is_folder: true, bytes: 0, changed_at: AT }])
+    }
+    let system = Shared.new_mutex<outside.System>(outside.System { files, folders })
+    defer Shared.release_mutex<outside.System>(move system)
+    let plain: outside.Launch = launch(.None)
+    provide { outside.FakeSystem(system) } {
+        for (trusted, brings) in [(Vec<str>.new(), false), (["/w/orchard"], false), (["/w/garden"], true)] {
+            let wanted: outside.Launch = outside.Launch { packs: outside.Packs { selected: ["review", "/w/garden:deploy"], trusted: trusted.clone(), repo: "/w/garden" }, ..plain.clone() }
+            let prompt: str = (Homes { home: "/h" }).packed(wanted).prompt
+            assert prompt.starts_with(plain.prompt) && prompt.contains("Read it cold.") && prompt.contains("Ask first.") == brings
+        }
+        assert (Homes { home: "/h" }).packed(plain).prompt == plain.prompt
+    }
+}

@@ -1,0 +1,301 @@
+/// The `Web` surface controller: coordinates a `Surface`, URL trust tier, bounded request ring, and Option X-Ray state.
+namespace workshop
+
+@derive(Eq, Show)
+pub enum StageStatus {
+    Empty
+    Loading
+    Ready
+    Failed { why: str }
+}
+
+@derive(Eq, Show)
+pub struct XrayMatch {
+    pub hit: XrayHit
+    pub request: Option<RequestRecord>
+    pub spans: Vec<XraySpan> = []
+}
+
+pub struct Web {
+    pub persona: str = ""
+    pub url: str = ""
+    pub tier: TrustTier = .Foreign
+    pub policy: TrustPolicy = TrustPolicy {}
+    pub status: StageStatus = .Empty
+    pub ring: RequestRing = RequestRing {}
+    pub spans: Vec<XraySpan> = []
+    pub schedule: Schedule = Schedule {}
+    pub chaos: ChaosConfig = ChaosConfig {}
+    pub flows: Vec<FlowUnit> = []
+    pub last_refusal: Option<TrustRefusal> = .None
+    pub xray: Option<XrayMatch> = .None
+    pub xray_suppressed: bool = false
+    pub option_held: bool = false
+    pub pin_mode: bool = false
+    priv flow_seq: u64 = 0
+    priv last_hit: Option<XrayHit> = .None
+}
+
+pub fn Web.new(policy: TrustPolicy = TrustPolicy {}, cap_bytes: u64 = RING_CAP_BYTES, persona: str = "") -> Web {
+    Web { persona: persona.clone(), policy: policy.clone(), ring: RequestRing.new(cap_bytes) }
+}
+
+/// Validates `raw_url`, classifies its trust tier (defaulting to `Foreign`), and opens it on `surface`.
+pub fn Web.open_url<S: Surface>(mut w: Web, mut surface: S, raw_url: str) -> Result<str, str> {
+    let .Some(clean) = normalize_url(raw_url) else {
+        return .Err("Enter a full http:// or https:// URL.")
+    }
+    w.url = clean.clone()
+    w.tier = classify_url(clean, w.policy)
+    w.ring.clear()
+    w.spans.clear()
+    w.flows.clear()
+    w.flow_seq = 0
+    w.last_refusal = .None
+    w.xray = .None
+    w.last_hit = .None
+    w.xray_suppressed = false
+    if surface.open(clean) {
+        if !w.schedule.is_empty() { surface.send_input(.SetSchedule { json: w.schedule.to_json(w.tier) }) }
+        if w.chaos.is_active() { surface.send_input(.SetChaos { json: w.chaos.to_json() }) }
+        w.status = .Loading
+        .Ok(clean)
+    } else {
+        w.status = .Failed { why: "Could not open this URL in the live stage." }
+        .Err("Could not open this URL in the live stage.")
+    }
+}
+
+pub fn Web.inspect_at<S: Surface>(mut _w: Web, mut surface: S, x: f64, y: f64) {
+    surface.inspect_at(x, y)
+}
+
+/// Sends a direct user input event to the live surface.
+pub fn Web.send_input<S: Surface>(mut w: Web, mut surface: S, input: SurfaceInput) {
+    if input is .OptionKey { down } { w.option_held = down }
+    surface.send_input(input)
+}
+
+/// Sends an agent-initiated click/input only when the current URL trust tier permits agent clicks (`Owned`).
+pub fn Web.send_agent_input<S: Surface>(mut w: Web, mut surface: S, input: SurfaceInput) -> bool {
+    match check_agent_input_trust(w.tier, w.url) {
+        .Err(refusal) => {
+            w.last_refusal = .Some(refusal)
+            return false
+        }
+        .Ok(()) => {
+            surface.send_input(input)
+            true
+        }
+    }
+}
+
+/// Adds a schedule rule (enforcing D5 trust gating) and pushes the updated schedule to `surface`.
+pub fn Web.add_rule<S: Surface>(mut w: Web, mut surface: S, move rule: Rule) -> Result<u64, TrustRefusal> {
+    match w.schedule.add_rule(w.tier, move rule) {
+        .Ok(id) => {
+            w.last_refusal = .None
+            surface.send_input(.SetSchedule { json: w.schedule.to_json(w.tier) })
+            .Ok(id)
+        }
+        .Err(refusal) => {
+            w.last_refusal = .Some(refusal.clone())
+            .Err(refusal)
+        }
+    }
+}
+
+/// Installs a `HoldUntil` rule (dragging `held` past `release_after`) and pushes it to `surface`.
+pub fn Web.hold_past<S: Surface>(mut w: Web, mut surface: S, held: OpMatcher, release_after: OpMatcher) -> u64 {
+    let id = w.schedule.hold_past(held, release_after)
+    surface.send_input(.SetSchedule { json: w.schedule.to_json(w.tier) })
+    id
+}
+
+pub fn Web.clear_schedule<S: Surface>(mut w: Web, mut surface: S) {
+    w.schedule.clear()
+    w.last_refusal = .None
+    surface.send_input(.SetSchedule { json: w.schedule.to_json(w.tier) })
+}
+
+pub fn Web.set_chaos<S: Surface>(mut w: Web, mut surface: S, move chaos: ChaosConfig) {
+    w.chaos = move chaos
+    surface.send_input(.SetChaos { json: w.chaos.to_json() })
+}
+
+/// Drains all pending events from `surface` and updates state. Returns true if any event arrived.
+pub fn Web.poll<S: Surface>(mut w: Web, mut surface: S) -> bool {
+    let events = surface.read_events()
+    let any = !events.is_empty()
+    for ev in move events { w.apply(move ev) }
+    any
+}
+
+/// Applies one `SurfaceEvent` to the controller's state and refreshes X-Ray correlation.
+pub fn Web.apply(mut w: Web, move ev: SurfaceEvent) {
+    match move ev {
+        .Loaded { url } => {
+            if !url.is_empty() {
+                w.url = url.clone()
+                w.tier = classify_url(url, w.policy)
+            }
+            w.status = .Ready
+        }
+        .Failed { why } => {
+            w.status = .Failed { why }
+            w.xray = .None
+            w.last_hit = .None
+        }
+        .Request(rec) => {
+            w.ring.push(move rec)
+            w.refresh_xray()
+        }
+        .Mutated { id, selectors } => {
+            w.ring.attach_selectors(id, selectors)
+            w.refresh_xray()
+        }
+        .Flow(flow) => w.upsert_flow(move flow)
+        .TrustRefused(refusal) => {
+            w.last_refusal = .Some(refusal)
+        }
+        .Hovered(hit) => {
+            w.xray_suppressed = false
+            let req = w.ring.find_for_chain(hit.chain)
+            let matched = correlate_spans(req, w.spans)
+            w.last_hit = .Some(hit.clone())
+            w.xray = .Some(XrayMatch { hit, request: req, spans: matched })
+        }
+        .XrayCleared { suppressed } => {
+            w.xray = .None
+            w.last_hit = .None
+            w.xray_suppressed = suppressed
+        }
+        .PinModeChanged { on } => w.pin_mode = on
+        .Pinned(_) | .MasterAction(_) | .SemanticReplay(_) | .DomSnapshot(_) => ()
+        .Closed { why } => {
+            w.status = if why.is_empty() { .Empty } else { .Failed { why } }
+            w.xray = .None
+            w.last_hit = .None
+        }
+    }
+}
+
+/// Updates scrubbed local OTel spans and progressively refreshes active Option X-Ray without blocking first highlight.
+pub fn Web.set_spans(mut w: Web, move spans: Vec<XraySpan>) {
+    w.spans = move spans
+    w.refresh_xray()
+}
+
+priv fn Web.refresh_xray(mut w: Web) {
+    let .Some(hit) = w.last_hit else { return }
+    let req = w.ring.find_for_chain(hit.chain)
+    let matched = correlate_spans(req, w.spans)
+    w.xray = .Some(XrayMatch { hit: hit.clone(), request: req, spans: matched })
+}
+
+priv fn Web.upsert_flow(mut w: Web, move flow: FlowUnit) {
+    let item = flow
+    if item.persona.is_empty() && !w.persona.is_empty() { item.persona = w.persona.clone() }
+    if item.id > 0 {
+        for i in 0..w.flows.len() {
+            if w.flows[i].id == item.id && w.flows[i].coverage == item.coverage {
+                let seq = w.flows[i].order_seq
+                item.order_seq = seq
+                w.flows[i] = move item
+                return
+            }
+        }
+    }
+    w.flow_seq += 1
+    item.order_seq = w.flow_seq
+    while w.flows.len() >= MAX_FLOW_UNITS {
+        let _ = w.flows.try_remove(0)
+    }
+    w.flows.push(move item)
+}
+
+pub fn Web.uncovered_count(w: Web) -> u64 {
+    let n: u64 = 0
+    for f in w.flows { if f.coverage is .Uncovered { n += 1 } }
+    n
+}
+
+pub fn Web.covered_count(w: Web) -> u64 {
+    let n: u64 = 0
+    for f in w.flows { if f.coverage is .Covered { n += 1 } }
+    n
+}
+
+/// Closes the live surface and resets stage state.
+pub fn Web.close<S: Surface>(mut w: Web, mut surface: S) {
+    surface.close()
+    w.reset()
+}
+
+priv fn Web.reset(mut w: Web) {
+    w.url = ""
+    w.tier = .Foreign
+    w.status = .Empty
+    w.ring.clear()
+    w.spans.clear()
+    w.flows.clear()
+    w.flow_seq = 0
+    w.last_refusal = .None
+    w.xray = .None
+    w.last_hit = .None
+    w.xray_suppressed = false
+    w.option_held = false
+}
+
+/// Effectful live-driver equivalents over `LiveSurface` (same 5-call contract as `Surface`).
+pub fn Web.open_live(mut w: Web, raw_url: str) -> Result<str, str> needs { LiveSurface } {
+    let .Some(clean) = normalize_url(raw_url) else {
+        return .Err("Enter a full http:// or https:// URL.")
+    }
+    w.url = clean.clone()
+    w.tier = classify_url(clean, w.policy)
+    w.ring.clear()
+    w.spans.clear()
+    w.flows.clear()
+    w.flow_seq = 0
+    w.last_refusal = .None
+    w.xray = .None
+    w.last_hit = .None
+    w.xray_suppressed = false
+    if LiveSurface.open(clean) {
+        LiveSurface.send_input(.SetSchedule { json: w.schedule.to_json(w.tier) })
+        LiveSurface.send_input(.SetChaos { json: w.chaos.to_json() })
+        w.status = .Loading
+        .Ok(clean)
+    } else {
+        w.status = .Failed { why: "Could not open this URL in the live stage." }
+        .Err("Could not open this URL in the live stage.")
+    }
+}
+
+pub fn Web.sync_schedule_live(w: Web) needs { LiveSurface } {
+    LiveSurface.send_input(.SetSchedule { json: w.schedule.to_json(w.tier) })
+}
+
+pub fn Web.sync_chaos_live(w: Web) needs { LiveSurface } {
+    LiveSurface.send_input(.SetChaos { json: w.chaos.to_json() })
+}
+
+pub fn Web.inspect_live(mut _w: Web, x: f64, y: f64) needs { LiveSurface } { LiveSurface.inspect_at(x, y) }
+
+pub fn Web.send_live(mut w: Web, input: SurfaceInput) needs { LiveSurface } {
+    if input is .OptionKey { down } { w.option_held = down }
+    LiveSurface.send_input(input)
+}
+
+pub fn Web.poll_live(mut w: Web) -> bool needs { LiveSurface } {
+    let events = LiveSurface.read_events()
+    let any = !events.is_empty()
+    for ev in move events { w.apply(move ev) }
+    any
+}
+
+pub fn Web.close_live(mut w: Web) needs { LiveSurface } {
+    LiveSurface.close()
+    w.reset()
+}

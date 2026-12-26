@@ -18,6 +18,7 @@ namespace engine
 /// command lines start, and a stranger here like any other.
 pub const APP: str = "clawban"
 pub const SERVER: str = "clawban-mcp-server"
+pub const WORKSHOP: str = "clawban-workshop"
 
 pub shareable extern service Codes {
     fn token(fd: i32, mut out: [u8]) -> i32 = "engine_caller_token";
@@ -28,6 +29,8 @@ pub shareable extern service Codes {
     fn user_home(mut out: [u8]) -> u64 = "engine_user_home";
     fn connect(path: [u8]) -> i32 = "engine_connect";
     fn begins_clean() -> i32 = "engine_begins_clean";
+    fn caller_cache_hits() -> u64 = "engine_caller_cache_hits";
+    fn socket_timeout(fd: i32, ms: u64) -> i32 = "engine_socket_timeout";
 }
 
 /// A process while it is one program.
@@ -64,7 +67,7 @@ fn lets_in(engine: Option<Signs>, who: data.Program, it: Signs) -> bool {
 }
 
 /// The code of the app's programs. It is read once at the start, so one that is put in their place later isn't taken for them.
-pub struct Own { priv app: Option<Vec<u8>>, priv server: Option<Vec<u8>>, priv signs: Option<Signs> = .None }
+pub struct Own { priv app: Option<Vec<u8>>, priv server: Option<Vec<u8>>, priv workshop: Option<Vec<u8>> = .None, priv signs: Option<Signs> = .None }
 
 /// Those beside the engine's own program. Where that is only macOS says. When it doesn't, nobody gets in.
 pub fn Own.read() -> Own needs { Codes, std.sys.Fs } {
@@ -92,9 +95,12 @@ pub fn user_home() -> Option<str> needs { Codes } {
     if length == 0 { .None } else { .Some(std.text.from_utf8_lossy(out.slice(0, length))) }
 }
 
-fn Own.in_folder(folder: str) -> Own needs { Codes } { Own.at(std.path.join(folder, APP), std.path.join(folder, SERVER)) }
+fn Own.in_folder(folder: str) -> Own needs { Codes } { Own.at(std.path.join(folder, APP), std.path.join(folder, SERVER), std.path.join(folder, WORKSHOP)) }
 
-fn Own.at(app: str, server: str) -> Own needs { Codes } { Own { app: code_at(app), server: code_at(server), signs: Signs.of(Codes.own_signs(std.bytes.of_str(store.INSTALLED))) } }
+fn Own.at(app: str, server: str, workshop: str = "") -> Own needs { Codes } {
+    let of_workshop: Option<Vec<u8>> = if workshop.is_empty() { .None } else { code_at(workshop) }
+    Own { app: code_at(app), server: code_at(server), workshop: of_workshop, signs: Signs.of(Codes.own_signs(std.bytes.of_str(store.INSTALLED))) }
+}
 
 /// The first thing in `main` of the app and of the MCP server, before anything else is opened: closes all that the program was
 /// started with but its input and its two outputs. On false it has to end at once: one of those leads to the engine, and
@@ -129,7 +135,8 @@ pub layer Callers(own: Own): Who needs { Codes } {
         let signs: Option<Signs> = Signs.of(Codes.caller(token, std.bytes.of_str(store.INSTALLED), mut code))
         let program: Option<data.Program> = .None
         if own.app == .Some(code.clone()) { program = .Some(.App) }
-        if own.server == .Some(code) { program = .Some(.Server) }
+        if own.server == .Some(code.clone()) { program = .Some(.Server) }
+        if own.workshop == .Some(code) { program = .Some(.Workshop) }
         if program is .Some(who) && !(signs is .Some(it) && lets_in(own.signs, who, it)) { program = .None }
         .Some(Peer { program, token: packed(token) })
     }

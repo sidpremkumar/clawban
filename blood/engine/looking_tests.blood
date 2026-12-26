@@ -121,6 +121,26 @@ test "an agent has the app show a place, and hears it when Clawban isn't open or
     }
 }
 
+test "over the socket a proposal is refused before the engine asks anybody outside, also a key, which never comes to the owner" {
+    provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
+        let app: std.os.Fd = b.joined(at.listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move app)
+        let _ = b.ask(at.listener, app, .Hello { build: "7" })?
+        let before: u64 = b.server.owner.last()
+        for (command, start) in never_by_words() {
+            let call: data.Call = .Act(proposed(command))
+            // The app can't send it at all, so the engine would end the connection.
+            if !call.may_come_from(.Some(.App)) { continue }
+            assert is_refused(b.ask(at.listener, app, move call)?, start)
+        }
+        assert b.server.owner.last() == before
+        assert !std.sys.Fs.exists(at.dir.join(FILE)?)?
+    }
+}
+
 priv fn wishes(desk: Desk, wish: data.Wish, move back: std.sync.Sink<Told>) {
     if move desk.door.send(Question { what: .App(wish.clone()), back: move back }) is .Err(.Full { item } | .Closed { item }) { let Question { back: unheard, .. } = move item; unheard.release() }
 }

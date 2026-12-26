@@ -1,0 +1,20 @@
+/// The command bar over an empty window: a message to a task of Home's made-up projects, before it is confirmed. Below it the bar as it
+/// rests, and the small one beside a box to write in. It only shows, so what is pressed does nothing.
+namespace scenes
+
+fn draw_command(t: kit.Theme, mut v: ui.View<Msg>) {
+    let has = samples.flow()
+    let s = screens.command.Bar.new(ui.key("window").child("scene").child("over"))
+    s.take(.Boards, .Boards(has.boards.clone()))
+    s.take(.NeedsYou, .Own(.NeedsYou(has.needs.clone())))
+    let cmds = ui.Cmds.new<screens.command.In>()
+    s.on(.Open { text: "tell Moor the ferry: take the left bollard" }, mut cmds)
+    s.on(.Words { what: .Submit }, mut cmds)
+    v.scope("command", { move _ => Msg.Nothing }) { mut v =>
+        v.col("rests", ui.Box { h: .Fill, justify: .End }) { mut v =>
+            v.row("beside", ui.Box { justify: .End, pad: ui.Insets.all(kit.SPACE_LG) }) { mut v => screens.command.draw_pill(mut v, "pill", s, t) }
+            screens.command.draw_rest(mut v, "rest", s, t)
+        }
+        screens.command.draw_over(mut v, "over", s, t)
+    }
+}

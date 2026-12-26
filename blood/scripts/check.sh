@@ -69,7 +69,7 @@ only_late() {
 }
 step deps scripts/facts.py deps
 step map scripts/facts.py map
-guard() { scripts/grouped_tests.py && scripts/facts_tests.py; }
+guard() { scripts/grouped_tests.py && scripts/facts_tests.py && scripts/workshop/facts_tests.py; }
 step guard guard
 hands() { scripts/measure/usage_tests.sh && scripts/measure/beside_tests.sh && scripts/drive/play_tests.sh && scripts/update/gate_tests.sh; }
 some hands beside hands
@@ -105,7 +105,7 @@ phone() { scripts/ios/files_tests.sh && scripts/ios/waits_tests.sh && scripts/io
 some phone phone
 # Beside the tests, and one after the other, as they share a database: the programs of the last steps, and the app.
 built=()
-for name in engine mcp recover build; do if runs $name; then built+=($name); fi; done
+for name in engine mcp workshop recover build; do if runs $name; then built+=($name); fi; done
 [ ${#built[@]} = 0 ] || step build scripts/facts.py beside scripts/facts.py build "${built[@]}"
 
 # What gets another run. The hands' scripts all do, as those after the late one didn't run.
@@ -117,7 +117,6 @@ for i in "${!names[@]}"; do
     wait "${pids[$i]}"; code=$?
     if [ $code = 0 ]; then
         echo "ok    $name: $(tail -1 "$logs/$name.log")"
-        [ "$name" != lines ] || sed '$d; s/^/        /' "$logs/$name.log"
         [ "$name${GITHUB_ACTIONS:+ there}" != "box there" ] || sed 's/^/        /' "$logs/$name.log"
     else
         if only_late "$logs/$name.log" "$name" $code; then again+=("$name"); else failed=1; fi
@@ -143,7 +142,7 @@ done
 
 # These start real programs and look at the clock, so they come last, when this check builds and tests nothing any more. Beside each other they don't mind.
 names=() pids=()
-for name in engine mcp pack recover; do
+for name in engine mcp workshop pack recover; do
     if [ $name = pack ]; then some pack scripts/facts.py beside scripts/pack/check.sh; else some $name scripts/facts.py beside "scripts/$name/check.sh" --built; fi
 done
 for i in "${!names[@]}"; do

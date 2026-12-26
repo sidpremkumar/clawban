@@ -24,12 +24,20 @@ fn folders(tool: str) -> Option<str> {
         // For the user's own review commands, which are shell text.
         "zsh" => .Some("/bin"),
         "t3" => .Some("~/.t3/bin"),
+        // Homebrew itself, which only installs Hex.
+        "brew" => .Some("/opt/homebrew/bin:/usr/local/bin"),
         "rex" => .Some("$USER_INSTALLED:$REX_IN_APP"),
         "hex" => .Some("$USER_INSTALLED:$HEX_IN_APP"),
-        "clove" | "claude" | "codex" | "agy" => .Some(USER_INSTALLED),
+        "clove" | "claude" | "codex" | "agy" | "whisper-cli" | "mlx_audio.stt.generate" | "mlx_audio.tts.generate" => .Some(USER_INSTALLED),
         _ => .None,
     }
 }
+
+/// The group that may write the folder which holds the tool: none, but for Homebrew's own program. Homebrew gives its folder to macOS's `admin`,
+/// whose members may do everything on this Mac by `sudo` as it is. Other tools there are links to folders that nobody else may write.
+fn sharing(tool: str) -> u32 { if tool == "brew" { ADMIN } else { NO_GROUP } }
+const ADMIN: u32 = 80
+const NO_GROUP: u32 = 4_294_967_295
 
 /// The variables a program may inherit. Everything else, tokens included, stays out.
 const INHERITED: str = "HOME LANG LC_ALL LOGNAME PATH SHELL SSH_AUTH_SOCK TMPDIR USER"
@@ -64,14 +72,14 @@ fn Mac.find(mac: Mac, tool: str, among: str) -> Option<str> needs { Sys } {
     let home = mac.env.lookup("HOME") ?? ""
     for folder in among.split(":") {
         if folder.starts_with("~") && !home.starts_with("/") { continue }
-        if trusted("${folder.replace("~", home)}/$tool", mac.user) is .Some(path) { return .Some(path) }
+        if trusted("${folder.replace("~", home)}/$tool", mac.user, sharing(tool)) is .Some(path) { return .Some(path) }
     }
     .None
 }
 
-fn trusted(path: str, user: u32) -> Option<str> needs { Sys } {
+fn trusted(path: str, user: u32, group: u32 = NO_GROUP) -> Option<str> needs { Sys } {
     let out: [u8; 1024] = [0; 1024]
-    let n = Sys.trusted(ended([path.clone()]), user, mut out).to_u64()
+    let n = Sys.trusted(ended([path.clone()]), user, group, mut out).to_u64()
     if n == 0 { .None } else { .Some(std.text.from_utf8_lossy(out[0..n])) }
 }
 

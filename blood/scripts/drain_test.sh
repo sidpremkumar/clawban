@@ -9,8 +9,8 @@ awk '/^pub fn Loop.beat</ { draws = 1 } draws && /\.frame\(/ { frames = 1 } /^}/
     /^pub fn Loop.turn</ { on = 1 } on && /l.beat\(/ { drew = frames } on && /Native.drain\(\)/ { n++; between = drew && !waits } on && /l.poll\(/ { waits = 1 } on && /^}/ { on = 0 }
     END { exit !(n == 1 && between) }' shell/loop.blood || { echo "Loop.turn doesn't call Native.drain once, between drawing and its wait"; exit 1; }
 mkdir -p build
-clang -std=c23 -fobjc-arc -Wall -Wextra -Werror -Ishell/native -framework AppKit -framework Carbon -framework Metal -framework QuartzCore -x objective-c - \
-    shell/native/{app,composer,flair,menu,moving,slots,tray}.m -o build/drain_test <<'END'
+clang -std=c23 -fobjc-arc -Wall -Wextra -Werror -Ishell/native -framework AVFoundation -framework Accelerate -framework AppKit -framework Carbon -framework Metal -framework QuartzCore -framework Speech -x objective-c - \
+    shell/native/{app,composer,flair,menu,moving,slots,tray,voice,voice_wave}.m -o build/drain_test <<'END'
 #import "shell.h"
 #import <objc/runtime.h>
 #include <pthread.h>

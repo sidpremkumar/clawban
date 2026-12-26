@@ -1,0 +1,464 @@
+/// Work on `samples.flow()` and on `samples.missions()`: which state everything is in, what its pages say, and what goes to the engine.
+namespace screens.work
+
+priv const NOW: base.Moment = samples.FLOW_NOW
+
+struct Seat { s: Work, cmds: ui.Cmds<In> }
+
+priv fn site() -> screens.board.Site { screens.board.Site { now: screens.board.Now { at: NOW }, theme: kit.Theme.new(.Dark) } }
+priv fn empty() -> Seat { Seat { s: Work.new(ui.key("window").child("work"), ui.key("window").child("over"), site()), cmds: ui.Cmds.new<In>() } }
+
+/// The two projects of `samples.flow()`, with nothing opened.
+priv fn seated() -> Seat {
+    let (a, f) = (empty(), samples.flow())
+    a.s.look(NOW)
+    a.s.take(.Boards, .Boards(f.boards), 1)
+    a.s.take(.NeedsYou, .Own(.NeedsYou(f.needs)), 1)
+    a.s.take(.Inbox(.None), .Inbox(f.inbox), 1)
+    a.s.take(.Journal, .Own(.Journal(f.journal)), 1)
+    a.s.take(.Missions(samples.beds_board()), .Missions(f.missions), 1)
+    a
+}
+/// The board of `samples.missions()`, whose three missions are at three different points.
+priv fn harbour() -> Seat {
+    let (a, page) = (empty(), samples.board())
+    let missions = samples.missions()
+    samples.change(mut missions.missions[1])
+    a.s.look(NOW)
+    a.s.take(.Boards, .Boards(data.BoardsPage { agents: [], boards: [data.BoardRow { id: page.board.id, name: "Harbour", symbol: "tray", open: 1 }] }), 1)
+    a.s.take(.Board(page.board.id), .Board(page.clone()), 7)
+    a.s.take(.Missions(page.board.id), .Missions(missions), 1)
+    a
+}
+priv fn ferry() -> base.Id<base.of.Card> { samples.id(0x72) }
+priv fn lamps() -> base.Id<base.of.Card> { samples.id(0x73) }
+priv fn beds() -> Subject { .Mission { board: samples.beds_board(), mission: samples.id(0xE3) } }
+
+priv fn Seat.does(mut a: Seat, move what: In) -> Vec<data.Command> {
+    a.s.on(move what, mut a.cmds)
+    [command.clone() for out in std.mem.replace(mut a.s.outs, []) if out is .Do { command, .. }]
+}
+/// The page of a card whose agent runs in that thread since then.
+priv fn card_page(row: data.CardRow, thread: str, started: i64, past: u64 = 0) -> data.CardPage {
+    let agent = data.Agent { started_at: base.Moment { ms: started }, status: row.agent ?? .Idle, thread_id: base.TextId { text: thread.clone() } }
+    let gone: Vec<base.TextId<base.of.Thread>> = [base.TextId { text: "past-$n" } for n in 0..past]
+    data.CardPage {
+        card: data.Card { id: row.id, board_id: row.board, column_id: row.column, title: row.title.clone(), notes: "Tie it to the left bollard.", created_at: base.Moment { ms: 1 }, updated_at: base.Moment { ms: 1 }, sort_order: row.order, agent: .Some(json.keep(agent)), past_thread_ids: gone }
+        row: data.CardRow { thread: .Some(base.TextId { text: thread.clone() }), ..row.clone() }
+    }
+}
+priv fn Seat.opens(mut a: Seat, id: base.Id<base.of.Card>, thread: str, started: i64, past: u64 = 0) {
+    a.s.opens(.Card(id))
+    if a.s.row_of(id) is .Some(row) { a.s.take(.Card(id), .Card(card_page(row, thread, started, past)), 1) }
+}
+priv fn typing(text: str) -> In { .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } } }
+
+impl ui.App<In> for Seat {
+    fn draw(a: Self, mut v: ui.View<In>) { v.stack("window", ui.Box.fill()) { mut v => draw(mut v, "work", a.s, kit.Theme.new(.Dark)) } }
+    fn on(mut a: Self, msg: In, mut cmds: ui.Cmds<In>) { a.s.on(msg.clone(), mut cmds) }
+}
+/// All that a screen reader finds in a window of that width that is high enough for all of it. No name reaches over its edge.
+priv fn Seat.says(mut a: Seat, wide: f32 = 1280.0) -> str needs { std.test.Asserts } {
+    let (scene, sh) = (ui.Scene.open<In>(8192, wide, 3000.0), ui.Window.headless(.Dark))
+    scene.prefer(.Instant)
+    a.s.sized(wide, wide)
+    for _ in 0..5 {
+        scene.invalidate()
+        let _ = scene.step_outline(a, mut sh, ui.OutlineText {})
+        if !a.s.measured(scene, 0) { break }
+    }
+    for n in scene.a11y.curr.nodes { assert n.bounds.x >= -1.5 && n.bounds.x + n.bounds.w <= wide + 1.5 }
+    std.text.join([scene.a11y.speak(n.id) for n in scene.a11y.curr.nodes], "\n")
+}
+/// Names those of `all` that aren't in what was read.
+priv fn holds(says: str, all: [str]) needs { std.test.Asserts } { for one in all { std.test.assert_eq(one, says.contains(one), true) } }
+priv fn row(status: Option<data.AgentStatus>) -> data.CardRow { data.CardRow { id: samples.id(1), board: samples.pier(), column: samples.id(2), title: "Rope", order: json.Order { value: 1.0 }, agent: status } }
+priv fn state_of(row: data.CardRow) -> State { of_card(row, false, .None, NOW).state }
+
+test "each of the 13 statuses has one of the four states, and what ended badly says what to recover" {
+    let all: [(data.AgentStatus, State, str)] = [
+        (.Idle, .Planned, ""), (.Preparing, .Planned, ""), (.Queued, .Planned, "")
+        (.Starting, .InProgress, ""), (.Running, .InProgress, ""), (.Waiting, .InProgress, "")
+        (.Completed, .Done, ""), (.Cancelled, .Done, ""), (.Failed, .NeedsYou, "")
+        (.Interrupted, .NeedsYou, "Stopped midway"), (.RolledBack, .NeedsYou, "Rolled back"), (.Unknown, .NeedsYou, "Lost track of it"), (.Missing, .NeedsYou, "Agent is gone")
+    ]
+    assert all.len() == 13
+    for (status, state, pill) in all {
+        assert of_status(status) == state && recovery(status) == pill
+        // A card with that agent and nothing else known is in the same one.
+        assert state_of(row(.Some(status))) == state
+        // Its column is the user's word for it: what lies in a finished one is history, and still says how it ended.
+        let filed = of_card(row(.Some(status)), false, .Some(.Done), NOW)
+        assert filed.state == .Done && filed.pill == pill
+    }
+    assert state_of(row(.None)) == .Planned
+}
+
+test "each of the 8 groups has one of the four states, on a card that is in it" {
+    let later = base.Moment { ms: NOW.ms + 60_000 }
+    let all: [(data.AgentGroup, State, data.CardRow)] = [
+        (.Failed, .NeedsYou, data.CardRow { needs: .Some(.Failed), ..row(.Some(.Failed)) })
+        (.NeedsInput, .NeedsYou, data.CardRow { needs: .Some(.Answer), ..row(.Some(.Waiting)) })
+        (.YourTurn, .NeedsYou, data.CardRow { needs: .Some(.Look), ..row(.Some(.Completed)) })
+        (.ToReview, .InProgress, data.CardRow { to_review: true, ..row(.Some(.Completed)) })
+        (.WithCaptain, .InProgress, data.CardRow { needs: .Some(.Look), held_until: .Some(later), ..row(.Some(.Completed)) })
+        (.Running, .InProgress, row(.Some(.Running)))
+        (.Background, .InProgress, data.CardRow { background: true, ..row(.Some(.Completed)) })
+        (.RecentlyFinished, .Done, data.CardRow { finished_at: .Some(NOW), ..row(.Some(.Completed)) })
+    ]
+    assert [one.0 for one in all] == [group for group in data.AGENT_GROUPS]
+    for (group, state, card) in all { assert of_group(group) == state && card.group(NOW) == .Some(group) && state_of(card) == state }
+}
+
+test "what is open for the user comes first, and finished work is done only once it is merged or taken" {
+    let pull = data.Pull { checks: .Passing, number: 3, review: .None, state: .Open, title: "Rope", url: "https://example.com/pull/3" }
+    let done = data.CardRow { pulls: [pull.clone()], ..row(.Some(.Completed)) }
+    assert state_of(done) == .InProgress && of_card(done, false, .None, NOW).pill == "Pull request open"
+    assert of_card(done, true, .Some(.Done), NOW).state == .NeedsYou
+    let merged = data.CardRow { says: .Some(data.MERGED), pulls: [data.Pull { state: .Merged, ..pull }], ..row(.Some(.Completed)) }
+    assert state_of(merged) == .Done
+    assert of_card(row(.Some(.Unknown)), true, .None, NOW).pill == "Lost track of it"
+}
+
+test "a mission whose plan nobody approved is planned, and needs the user as soon as it asks" {
+    let (plan, page) = (samples.plan(), samples.missions())
+    assert of_mission(plan, false).state == .Planned && of_mission(plan, true).state == .NeedsYou && of_mission(page.missions[1], false).state == .InProgress
+    let phases: [(data.Phase, State)] = [(.Proposed, .Planned), (.Planning, .Planned), (.Approve, .Planned), (.Build, .InProgress), (.Checks, .InProgress), (.Done, .Done), (.Cancelled, .Done)]
+    for (phase, state) in phases {
+        plan.mission.phase = phase
+        assert of_mission(plan, false).state == state && (of_mission(plan, true).state == .NeedsYou) == (state != .Done)
+    }
+}
+
+test "the list has everything under its state, one project alone on request, and folds missions and what is done" {
+    let a = seated()
+    let words = a.says()
+    holds(words, ["Needs you", "In progress", "Moor the ferry, Needs you", "Water the beds by themselves, Needs you", "Rotate the lamps, In progress"])
+    assert !words.contains("Hang the bell") && !words.contains("Lay the hoses") && !words.contains("What Clawban Knows")
+    let _ = a.does(.Turn { key: "state-Done" })
+    let _ = a.does(.Turn { key: "mission-${samples.id<base.of.Mission>(0xE3).text()}" })
+    let more = a.says()
+    holds(more, ["Hang the bell, Done", "S1 Lay the hoses, Planned", "S2 Set the timer, Planned"])
+    a.s.project = .Some(samples.beds_board())
+    a.s.relist()
+    let garden = a.says()
+    assert garden.contains("Water the beds by themselves") && !garden.contains("Moor the ferry") && garden.contains("What Clawban Knows")
+    // Without its project there is nothing to know.
+    a.s.mode = .Known
+    assert a.s.shows_known()
+    let _ = a.does(.Filter { what: .Pick { ix: 0 } })
+    assert a.s.mode == .Known && a.s.project == .Some(samples.pier())
+    a.s.mode = .List
+    let _ = a.does(.Filter { what: .Pick { ix: 0 } })
+    assert a.s.project.is_none()
+}
+
+test "Work reads the pages of the projects it lists, and those of an open task only while it is open" {
+    let a = seated()
+    let reads = a.s.reads()
+    for board in [samples.pier(), samples.beds_board()] { assert reads.contains(.Board(board)) && reads.contains(.Missions(board)) }
+    assert !reads.contains(.Card(ferry()))
+    a.opens(ferry(), "flow-114", 5)
+    assert a.s.reads().contains(.Card(ferry())) && a.s.reads().any({ one => one is .Chat { .. } })
+    let _ = a.does(.Back)
+    assert a.s.reads() == reads
+}
+
+test "the columns are the board's own, so a drag there is the same move that Linear hears of" {
+    let (a, page) = (seated(), samples.board())
+    page.board.id = samples.pier()
+    page.board.columns = [json.keep(data.Column { id: samples.id(8), name: "On the quay", role: .Todo }), json.keep(data.Column { id: samples.id(7), name: "At sea", role: .InProgress })]
+    a.s.take(.Board(samples.pier()), .Board(page), 7)
+    a.s.mode = .Columns
+    a.s.arrange(screens.board.Now { at: NOW }, mut a.cmds)
+    assert a.s.columns.on_show() == .Some(samples.pier())
+    // Its own columns keep their names, and none of the four states is among them.
+    let words = a.says()
+    assert words.contains("On the quay") && words.contains("At sea") && words.contains("Count the ropes") && !words.contains("Needs you")
+    a.s.on(.Board { what: .Board(.Picked { id: samples.id<base.of.Card>(30).text(), what: .MoveTo { column: samples.id<base.of.Column>(7).text() } }) }, mut a.cmds)
+    let moves = [command.clone() for out in a.s.columns.outs if out is .Do { command, .. }]
+    assert moves.len() == 1 && moves[0] is .Card(.Move { card, column, .. }) && card == samples.id(30) && column == samples.id(7)
+}
+
+test "a small task has whom it writes to over the box, its work folded, and its details beside it" {
+    let a = seated()
+    a.opens(ferry(), "flow-114", 5, 1)
+    let thread = data.Thread { runtime: .T3, status: .Waiting, id: base.TextId { text: "flow-114" }, title: "Moor the ferry" }
+    let items: Vec<data.ChatItem> = [
+        data.ChatItem { id: "1", by: .User, text: "Please moor it.", body: .Words }, data.ChatItem { id: "2", by: .Agent, text: "Looked at both bollards", body: .Thought }
+        data.ChatItem { id: "3", by: .Captain, text: "Mind the tide", body: .Words }, data.ChatItem { id: "4", by: .Agent, text: "Which one shall I take?", body: .Words }
+    ]
+    a.s.take(.Chat { thread: thread.id.clone(), most: 80, before: .None }, .Chat(data.ChatPage { thread, items }), 1)
+    let words = a.says()
+    assert a.s.to() is .Some(to) && to.line() == "To: Moor the ferry · run 2"
+    holds(words, ["To: Moor the ferry", "Please moor it.", "2 steps of work", "Which one shall I take?", "I'll steer this one myself", "Which of the two bollards?", "Try it", "not tested"])
+    assert !words.contains("Mind the tide") && !words.contains("Send to replacement run?")
+    let _ = a.does(.Turn { key: "steps-chat-2" })
+    let open = a.says()
+    assert open.contains("Mind the tide") && open.contains("Looked at both bollards")
+}
+
+test "a draft belongs to its task and its run, and goes to another run only when the user says so" {
+    let a = seated()
+    a.opens(ferry(), "flow-114", 5)
+    let _ = a.does(typing("Take the left one"))
+    a.opens(lamps(), "flow-115", 5)
+    assert !a.says().contains("Take the left one")
+    // Back at the first it is still there, and also after a new start of the app.
+    let kept = a.s.unsent()
+    let b = seated()
+    b.s.bring_back(kept)
+    b.opens(ferry(), "flow-114", 5)
+    let there = b.says()
+    assert there.contains("Take the left one") && !there.contains("Send to replacement run?")
+    // Another run took its place.
+    b.opens(lamps(), "flow-115", 5)
+    b.opens(ferry(), "flow-200", 9, 1)
+    assert b.says().contains("Send to replacement run?") && b.does(.Say).is_empty()
+    let Some(to) = b.s.to() else { assert false; return }
+    let Some(old) = b.s.stray(to) else { assert false; return }
+    let sent = b.does(.Stray { ask: old.ask.clone(), how: .Send })
+    assert sent.len() == 1 && sent[0] is .Agent(.Send { thread, text, .. }) && thread.text == "flow-200" && text == "Take the left one"
+    // The same words again, given up this time.
+    a.opens(ferry(), "flow-201", 9, 1)
+    assert a.does(.Stray { ask: old.ask.clone(), how: .Discard }).is_empty() && !a.says().contains("Send to replacement run?") && !a.s.unsent().contains("Take the left one")
+}
+
+test "a sent message leaves the box when the engine has it, and stays with the reason when it hasn't" {
+    let a = seated()
+    a.opens(lamps(), "flow-115", 5)
+    let _ = a.does(typing("Slower"))
+    a.s.on(.Say, mut a.cmds)
+    let outs = std.mem.replace(mut a.s.outs, [])
+    assert outs.len() == 1
+    let .Do { n, .. } = outs[0] else { assert false; return }
+    assert a.does(.Say).is_empty()
+    let _ = a.s.went(n, .Refused(data.Refused { why: "The agent is gone." }))
+    let words = a.says()
+    assert words.contains("The agent is gone.") && words.contains("Slower")
+    a.s.outs = []
+    a.s.on(.Say, mut a.cmds)
+    let again = std.mem.replace(mut a.s.outs, [])
+    assert again.len() == 1
+    for out in again { if out is .Do { n, .. } { let _ = a.s.went(n, .Done) } }
+    assert !a.s.unsent().contains("Slower")
+}
+
+test "“I'll steer this one myself” is the card's hands-off as it is stored, and off on a new task" {
+    let a = seated()
+    a.opens(lamps(), "flow-115", 5)
+    let Some(card) = a.s.open_card() else { assert false; return }
+    assert !card.hands_off
+    assert a.does(.HandsOff) == [data.Command.Card(.SetHandsOff { card: lamps(), on: true })]
+    let b = seated()
+    b.s.opens(.Card(lamps()))
+    b.s.take(.Card(lamps()), .Card(card_page(data.CardRow { hands_off: true, ..card }, "flow-115", 5)), 1)
+    assert b.does(.HandsOff) == [data.Command.Card(.SetHandsOff { card: lamps(), on: false })]
+}
+
+test "a question is answered beside the chat that it holds up" {
+    let a = seated()
+    a.opens(ferry(), "flow-114", 5)
+    // Once its page is there, that says what is asked.
+    let Some(item) = a.s.asks_of(.Card(ferry())) else { assert false; return }
+    let Some(page) = a.s.card.clone() else { assert false; return }
+    if item.what is .Card { requests, .. } { a.s.take(.Card(ferry()), .Card(data.CardPage { requests: requests.clone(), ..page }), 1) }
+    let Some((item, ask)) = a.s.asked() else { assert false; return }
+    let sent = a.does(.Form { key: ask_key(item), ask: ask.id, what: .Pick { ix: 1 } })
+    assert sent.len() == 1 && sent[0] is .Agent(.Answer { picked, .. }) && picked == ["The right one"]
+    // One about a question that isn't there any more goes nowhere.
+    let b = seated()
+    assert b.does(.Form { key: "older", ask: "q0", what: .Pick { ix: 0 } }).is_empty()
+}
+
+test "a mission opens at its plan, where it is approved with the revision on screen or sent back" {
+    let a = seated()
+    a.s.opens(beds())
+    let words = a.says()
+    assert a.s.to() is .Some(to) && to.line() == "To: Water the beds by themselves · rev 1"
+    holds(words, ["To: Water the beds by themselves", "Plan, rev 1", "Wave 1 of 2", "Lay the hoses", "Set the timer", "after S1", "AD-1", "The beds are watered at six in the morning"])
+    let mission: base.Id<base.of.Mission> = samples.id(0xE3)
+    assert a.does(.Do { act: .Approve }) == [data.Command.Mission(.Approve { mission, plan_revision: .Some(1), skip_review: false })]
+    // It is on its way: a second press sends nothing.
+    assert a.does(.Do { act: .Approve }).is_empty()
+    let b = seated()
+    b.s.opens(beds())
+    assert b.does(.Do { act: .KeepPlanning }) == [data.Command.Mission(.SendBack { mission, plan_revision: .Some(1), note: .None })]
+}
+
+test "the plan of a running mission has its decisions, a change to take and the next stages to start" {
+    let a = harbour()
+    let mission: base.Id<base.of.Mission> = samples.id(2)
+    a.s.opens(.Mission { board: samples.id(9), mission })
+    a.s.tab = .Plan
+    a.s.relist()
+    let words = a.says()
+    holds(words, ["Splice twice", "Waits for you", "Approve change", "Wave 2 of 2, side by side", "Open S1 Count the ropes"])
+    assert a.does(.Do { act: .TakeChange }) == [data.Command.Mission(.ResolveAmendment { mission, seq: 2, approved: true })]
+    let b = harbour()
+    b.s.opens(.Mission { board: samples.id(9), mission })
+    assert b.does(.Do { act: .Continue }) == [data.Command.Mission(.Continue { mission, stage: .Some("Wave 2 (S2, S3)") })]
+    b.s.opens(.Mission { board: samples.id(9), mission: samples.id(1) })
+    let plan = b.says()
+    assert plan.contains("Decisions") && plan.contains("Which pier first?") && plan.contains("The north pier")
+}
+
+test "a check that nobody ran says so, and only one that was looked at failed" {
+    let all: [(data.PrChecks, Proof)] = [(.Passing, .Passed), (.Failing, .Failed), (.Pending, .Running), (.None, .NotTested), (.Unknown, .NotTested)]
+    for (checks, proof) in all { assert proof_of(checks) == proof }
+    let one = data.Acceptance { id: "AC-1", stage_tag: "S1", text: "It rings", proof_signal: "a sound" }
+    assert proof_of_criterion(one) == .NotTested && proof_of_criterion(data.Acceptance { evidence: .Some("Silent"), ..one.clone() }) == .Failed && proof_of_criterion(data.Acceptance { status: .Passing, ..one.clone() }) == .Passed
+    let a = harbour()
+    a.s.opens(.Card(samples.id(30)))
+    let words = a.says()
+    assert words.contains("Checks of pull request #12") && words.contains("passed")
+}
+
+test "the changes are the pull request's files, or why they can't be read" {
+    let a = harbour()
+    let url = "https://example.com/harbour/pull/12"
+    a.s.opens(.Card(samples.id(30)))
+    a.s.tab = .Changes
+    a.s.relist()
+    assert a.s.reads().contains(.Pull(url.clone())) && a.says().contains("Reading its files")
+    a.s.misses(.Pull(url.clone()), "GitHub is away.")
+    assert a.says().contains("The files couldn't be read: GitHub is away.")
+    a.s.tab = .Plan
+    assert !a.s.reads().contains(.Pull(url.clone()))
+}
+
+test "both halves stand side by side from 1040 points on, and below that one of them shows, with nothing over the edge" {
+    let a = seated()
+    a.s.opens(beds())
+    for wide in [1440.0f32, 1280.0, 1040.0] {
+        let words = a.says(wide)
+        assert words.contains("To: Water the beds") && words.contains("Plan, rev 1") && !words.contains("Which half shows")
+    }
+    for wide in [1039.0f32, 960.0, 900.0] {
+        a.s.is_talk = true
+        let talk = a.says(wide)
+        assert talk.contains("To: Water the beds") && !talk.contains("Plan, rev 1") && talk.contains("Which half shows")
+        a.s.is_talk = false
+        let detail = a.says(wide)
+        assert !detail.contains("To: Water the beds") && detail.contains("Plan, rev 1")
+    }
+}
+
+test "without an engine what is there stays, and nothing is sent" {
+    let a = seated()
+    a.s.apart = "The engine stopped."
+    a.opens(lamps(), "flow-115", 5)
+    let _ = a.does(typing("Slower"))
+    assert a.does(.Say).is_empty() && a.does(.HandsOff).is_empty()
+    let words = a.says()
+    assert words.contains("Not connected. What you write stays here.") && a.s.unsent().contains("Slower")
+    let b = empty()
+    b.s.apart = "The engine stopped."
+    assert b.says().contains("Clawban's engine isn't connected")
+}
+
+/// One project with that many cards in six columns: every fourth is a subtask, every tenth is in a mission, and every fifth waits for the user.
+priv fn crowded(cards: u64) -> Seat {
+    let (a, page, missions) = (empty(), samples.board(), samples.missions())
+    let roles: [data.ColumnRole] = [.Backlog, .Todo, .InProgress, .Triage, .Done, .Canceled]
+    page.board.columns = [json.keep(data.Column { id: samples.id(0x500 + i), name: "Column $i", role: roles[i] }) for i in 0..roles.len()]
+    let first = page.cards[0].clone()
+    page.cards = [data.CardRow {
+        id: samples.id(0x1000 + i), column: samples.id(0x500 + i % roles.len()), title: "Rope number $i, which hangs at the north pier", agent: if i % 3 == 0 { .Some(.Running) } else { .None }
+        parent: if i % 4 == 3 { .Some(samples.id(0x1000 + i - 3)) } else { .None }, mission: if i % 10 == 9 { .Some(samples.id(2)) } else { .None }, ..first.clone()
+    } for i in 0..cards]
+    missions.missions[1].stages[0].stage.card_id = .Some(samples.id(0x1000))
+    let asks: Vec<data.ActionItem> = [data.ActionItem { id: data.ActionId { subject: row.id.text(), generation: "1" }, verb: .TryIt, subject_id: row.id.text(), blocking: false, what: .Card { row: row.clone(), requests: [] } } for row in page.cards if row.id.uuid.lo % 5 == 0]
+    a.s.look(NOW)
+    a.s.take(.Boards, .Boards(data.BoardsPage { agents: [], boards: [data.BoardRow { id: page.board.id, name: "Harbour", symbol: "tray", open: 1 }] }), 1)
+    a.s.take(.NeedsYou, .Own(.NeedsYou(data.NeedsYouPage.of(asks, NOW))), 1)
+    a.s.take(.Missions(page.board.id), .Missions(missions), 1)
+    a.s.take(.Board(page.board.id), .Board(page), 1)
+    a
+}
+/// The mission of `crowded`, whose messages go to the captain: who that is stands on the board's page.
+priv fn ropes() -> Subject { .Mission { board: samples.id(9), mission: samples.id(2) } }
+/// 50 letters in the box and 50 turns of the wheel over the list.
+priv fn Seat.is_busy(mut a: Seat) {
+    for i in 0..50u64 {
+        a.s.on(typing("Rope $i"), mut a.cmds)
+        a.s.on(.List { what: .LineDown }, mut a.cmds)
+    }
+}
+
+test "what is typed, scrolled or done on the board leaves the list alone, and what changes it makes it anew" {
+    let a = crowded(300)
+    a.s.opens(ropes())
+    let calm: Vec<In> = [
+        typing("Slower"), .Say, .List { what: .LineDown }, .Talk { what: .LineDown }, .Detail { what: .LineDown }, .Layer { what: .Close }, .Filter { what: .Layer { what: .Close } }
+        .Tab { pick: kit.Pick { ix: 0, focus: .None } }, .Half { pick: kit.Pick { ix: 1, focus: .None } }, .Show(.Captain(samples.id(9))), .Try { act: .Start }, .Board { what: .Shut }
+        .Form { key: "older", ask: "q0", what: .Words { what: .Leave } }
+    ]
+    // An empty list stays empty until somebody fills it.
+    for what in move calm {
+        a.s.items = []
+        a.s.on(move what, mut a.cmds)
+        assert a.s.items.is_empty()
+    }
+    // A tab shows its own parts all the same.
+    assert a.s.parts == [Part.Try, .Checks]
+    a.s.on(.Tab { pick: kit.Pick { ix: 1, focus: .None } }, mut a.cmds)
+    assert a.s.items.is_empty() && a.s.parts.contains(.Controls) && a.s.parts.contains(.Stages(2))
+    let lively: Vec<In> = [.Turn { key: "state-Done" }, .Back, .Open(ropes()), .Mode { pick: kit.Pick { ix: 1, focus: .None } }, .Filter { what: .Pick { ix: 0 } }]
+    for what in move lively {
+        a.s.items = []
+        a.s.on(move what, mut a.cmds)
+        assert a.s.items.len() > 300
+    }
+}
+
+test "a letter and a turn of the wheel cost the same with 300 cards as with 75, and the list four times as much and not sixteen" {
+    let (typed, listed): (Vec<u64>, Vec<u64>) = ([], [])
+    for cards in [75u64, 300] {
+        let a = crowded(cards)
+        a.s.opens(ropes())
+        a.is_busy()
+        let before = std.perf.heap_allocs()
+        a.is_busy()
+        typed.push(std.perf.heap_allocs() - before)
+        let from = std.perf.heap_allocs()
+        a.s.relist()
+        listed.push(std.perf.heap_allocs() - from)
+    }
+    assert typed[1] <= typed[0] + 8
+    assert listed[1] <= listed[0] * 5
+}
+
+test "the columns copy a board's page only when it is a new one" {
+    let a = crowded(300)
+    a.s.mode = .Columns
+    let now = screens.board.Now { at: NOW }
+    a.s.arrange(now, mut a.cmds)
+    assert a.s.columns.on_show() == .Some(samples.id(9))
+    let costs: Vec<u64> = []
+    for _ in 0..2u64 {
+        let _ = a.says()
+        let before = std.perf.heap_allocs()
+        a.s.arrange(now, mut a.cmds)
+        let _ = a.says()
+        costs.push(std.perf.heap_allocs() - before)
+        // What no column shows: whoever copies the page pays for it.
+        a.s.reads_of[0].page.repos = [data.Named { id: "/harbour/$i", name: "The ropes of the north pier, number $i" } for i in 0..5_000u64]
+    }
+    assert costs[1] <= costs[0] + 100
+    a.s.reads_of[0].page.cards.truncate(1)
+    a.s.reads_of[0].revision = 2
+    a.s.arrange(now, mut a.cmds)
+    let words = a.says()
+    assert words.contains("Rope number 0,") && !words.contains("Rope number 1,")
+}
+
+/// Only a gross fault should break this: without optimisation it took 1 ms, and 5 s when each card copied its board's page.
+test "with 300 cards 50 letters, 50 turns of the wheel and a new list are soon done (timed)" {
+    let a = crowded(300)
+    a.s.opens(ropes())
+    let start = std.perf.now_ns()
+    a.is_busy()
+    a.s.relist()
+    assert std.perf.now_ns() - start < 1_000_000_000
+}

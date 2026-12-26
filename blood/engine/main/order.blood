@@ -90,7 +90,7 @@ fn taken(place: store.Place, wait_ms: u64) -> store.Held needs { std.sys.Fs, std
 }
 
 /// What `run` does beside serving.
-pub bundle Runs = { engine.Codes, std.sys.Process, std.sys.Stdio, engine.Serves, monitor.Watches, crew.Tends, engine.Reach, engine.Posts, engine.SettingUp, engine.Jobs, outside.Grafana, outside.Others, engine.Looks, outside.RexStirs, outside.Dictation, engine.Keeper, files.Notes }
+pub bundle Runs = { engine.Codes, engine.WorkshopWatch, std.sys.Process, std.sys.Stdio, engine.Serves, monitor.Watches, crew.Tends, engine.Reach, engine.Posts, engine.SettingUp, engine.Jobs, outside.Grafana, outside.Others, engine.Looks, outside.RexStirs, outside.Dictation, engine.Keeper, files.Notes }
 
 /// For the watchers, on their own thread.
 pub layer InCarries: monitor.Carries needs { engine.Reach, engine.Posts } {
@@ -111,17 +111,19 @@ pub fn open_up() -> Opened needs { outside.Secrets } {
 
 /// Watches, does what is given out, looks after the coordinators and serves until the app quits or is gone, and ends the process. It never comes back; `()` is for whoever has to let go of `b` in words.
 /// A quiet one watches nothing, looks after nobody and clears nothing away.
-/// `homes` is where the workers look for the user's skills. With `with_server` it keeps the MCP server running beside it. `denials` is what
+/// `homes` is where the workers look for the user's skills. `sidecars` says which programs it keeps running beside it: the MCP
+/// server, and Workshop's. `denials` is what
 /// `engine.KnownBearers` was given to tell of refused tools, and `places` where they are written down and
 /// old things of Rex are cleared.
 pub fn run(
-    mut b: Begun, _first: Opened, homes: engine.Homes, with_server: bool
+    mut b: Begun, _first: Opened, homes: engine.Homes, sidecars: Sidecars
     denials: std.sync.Channel<data.Denial>, panes: Shared<std.sync.Mutex<rex.Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: rex.Places
 ) needs { Runs, std.tasks.Tasks, std.os.Libc } {
     let (place, is_dry_run, is_quiet, at, kept): (store.Place, bool, bool, Option<base.Moment>, Since) = (b.place.clone(), b.server.owner.is_dry_run, b.server.owner.is_quiet, b.server.owner.since(), since(b.server.owner))
     let named: Vec<data.RexPane> = [pane.clone() for (pane, _) in panes_on(b.server.owner.boards.value)]
     scope {
-        let server = fork { if with_server { engine.keep_server(place, homes.home) } }
+        let server = fork { if sidecars.server { engine.keep_server(place, homes.home) } }
+        let workshop = fork { if sidecars.workshop { engine.keep_workshop(place, homes.home) } }
         let watchers = fork { if !is_quiet { monitor.watch() } }
         let workers = fork { engine.work_off(homes) }
         let crew = fork { if !is_quiet { tend() } }
@@ -133,6 +135,7 @@ pub fn run(
         denials.close()
         std.tasks.Task.join_ok(move refusals)
         std.tasks.Task.join_ok(move server)
+        std.tasks.Task.join_ok(move workshop)
         std.tasks.Task.join_ok(move watchers)
         std.tasks.Task.join_ok(move workers)
         std.tasks.Task.join_ok(move crew)

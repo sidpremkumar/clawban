@@ -1,0 +1,297 @@
+/// The Clawban bar in the window: what it is given to look in, where its places are, and what of it goes to the engine. The bar itself
+/// changes nothing. Whatever Workshop's own list finds is in it too, by number, as only the window knows how to open that.
+namespace mac
+
+/// What the bar needs of the window besides its own state.
+struct AtCommand {
+    bar: screens.command.Bar
+    /// By the number of a command here, the bar's own number for it.
+    asked: Vec<(u64, u64)> = []
+    /// What the window found for the words, by the numbers that the bar has.
+    actions: Vec<screens.workshop.JumpAction> = []
+    /// The page of a task's app to open once the app runs.
+    path: Option<(base.Id<base.of.Card>, str)> = .None
+    /// How far from the right and the bottom edge the small one stands.
+    inset: (f32, f32)
+    /// The window's.
+    size: ui.Size = ui.Size { w: 0.0, h: 0.0 }
+}
+
+const PILL_AWAY: f32 = 16.0
+
+fn AtCommand.new() -> AtCommand { AtCommand { bar: screens.command.Bar.new(ui.key("mac").child("command").child("all")), inset: (PILL_AWAY, PILL_AWAY) } }
+
+fn Mac.ask_command(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut screens.command.Bar, mut ui.Cmds<screens.command.In>|) {
+    kit.hand_on(mut cmds, { move what => Msg.Command { what: move what } }) { mut asked => act(mut a.window.command.bar, mut asked) }
+}
+
+/// Opens the bar, or closes it when it is open and nothing is to stand in it. It makes the search close, and waits under any other sheet.
+fn Mac.open_bar(mut a: Mac, mut cmds: ui.Cmds<Msg>, words: str = "") {
+    if !a.window.command.bar.is_open() {
+        a.leave_prefs(mut cmds)
+        if a.window.board_prefs.keeps_changes() { return a.show(kit.Toast { mood: .Info, title: "Save or cancel the board's settings first.", key: "later" }, mut cmds) }
+        a.window.board_prefs.give_way()
+        if !a.window.finds.search.is_empty() { a.window.ends_finds() }
+        if !a.window.may_open_bar() { return }
+        a.window.workshop.screen.bar_menu = .None
+        a.window.workshop.screen.transient = .None
+    }
+    a.ask_command(mut cmds) { mut bar, mut asked => bar.on(.Open { text: words.clone() }, mut asked) }
+}
+
+/// Settings and Getting Started were told to close by now. Under a sheet that asks something the bar doesn't open.
+fn Window.may_open_bar(w: Window) -> bool { w.command.bar.is_open() || !(w.making.is_open() || w.finds.is_open() || w.is_asked()) }
+
+fn Mac.leaves_bar(mut a: Mac, mut cmds: ui.Cmds<Msg>) { if a.window.command.bar.is_open() { a.ask_command(mut cmds) { mut bar, mut asked => bar.on(.Close, mut asked) } } }
+
+fn Mac.on_command(mut a: Mac, what: screens.command.In, mut cmds: ui.Cmds<Msg>) {
+    if what is .Open { text } { return a.open_bar(mut cmds, text) }
+    a.ask_command(mut cmds) { mut bar, mut asked => bar.on(what.clone(), mut asked) }
+}
+
+/// After each message and before the screens': the bar learns what the window knows, and what it wants is done.
+fn Mac.heed_command(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    a.heeds_voice(mut cmds)
+    a.window.command.bar.apart = if a.window.stand is .Apart { why, .. } { why.why.clone() } else { "" }
+    a.window.tells_bar(a.window.command.bar.text())
+    for out in std.mem.replace(mut a.window.command.bar.outs, []) {
+        match out {
+            .Go { place, is_heard } => a.goes(place, mut cmds, is_heard)
+            .Own(n) => if n < a.window.command.actions.len() { a.does_found(a.window.command.actions[n].clone(), mut cmds) }
+            .Do { n, command, origin } => {
+                a.window.act(command.clone(), false, origin)
+                a.window.command.asked.push((a.window.count, n))
+            }
+            .Say { text } => {
+                a.window.chats.asks.push(.Say { text: text.clone() })
+                if a.window.command.bar.is_heard() { a.window.speaks_answer(text) }
+            }
+            .Allow => a.window.allows_voice()
+        }
+    }
+    a.opens_path(mut cmds)
+}
+
+/// What the bar looks in besides the engine's pages. `words` are those it is about to have.
+fn Window.tells_bar(mut w: Window, words: str) {
+    if !w.command.bar.is_open() && words == "" { return }
+    let (extras, actions) = w.found_here(words)
+    w.command.actions = actions
+    if w.prefs.page is .Some((page, _)) { w.command.bar.known.method = page.settings.review.value.merge_method }
+    let pulls: Vec<data.Pull> = w.pulls.list.pulls()
+    if !w.pulls.page.is_empty() && w.pulls.page[0].read_page() is .Some(page) && !pulls.any({ one => one.url == page.pull.url }) { pulls.push(page.pull.clone()) }
+    w.command.bar.look(w.here(), extras, pulls, w.side.now)
+}
+
+/// The project that the user looks at.
+priv fn Window.here(w: Window) -> Option<base.Id<base.of.Board>> {
+    match w.side.on {
+        .Board(id) => .Some(id)
+        .Work => match w.work.screen.open {
+            .Some(.Mission { board, .. }) => .Some(board)
+            .Some(.Card(id)) => w.board_of(id)
+            .None => w.work.screen.project
+        }
+        .Workshop => if w.workshop.return_ctx.before is .Board(id) { .Some(id) } else { .None }
+        _ => .None
+    }
+}
+
+/// The project of a task, as far as a page is here that has it.
+priv fn Window.board_of(w: Window, card: base.Id<base.of.Card>) -> Option<base.Id<base.of.Board>> {
+    for one in w.jump_context().cards { if one.card_id == card { return .Some(one.board_id) } }
+    for page in w.command.bar.known.pages { if page.cards.any({ row => row.id == card }) { return .Some(page.board.id) } }
+    .None
+}
+
+/// Workshop's list for these words and the sections of Settings, with what to do for each that isn't a place of the bar's own.
+priv fn Window.found_here(w: Window, words: str) -> (Vec<screens.command.Target>, Vec<screens.workshop.JumpAction>) {
+    let (out, actions): (Vec<screens.command.Target>, Vec<screens.workshop.JumpAction>) = ([], [])
+    for it in screens.workshop.match_jump_items(words.trim(), w.jump_context()) {
+        let (leads, is_second) = place_of(it.action, actions.len())
+        if leads is .Own(_) { actions.push(it.action.clone()) }
+        out.push(screens.command.Target {
+            title: it.title.clone(), about: it.subtitle.clone(), badge: if it.badge == "" { it.category.clone() } else { it.badge.clone() }
+            shortcut: it.shortcut.clone(), icon: icon_of(it.action), leads, is_second, is_named: it.score >= NAMED
+        })
+    }
+    for one in tables.sections() {
+        if fits_section(one, words) { out.push(screens.command.Target { title: one.title.clone(), about: "Settings", icon: one.icon.clone(), words: one.words.clone(), leads: .Place(.Setting(one.id.clone())) }) }
+    }
+    (out, actions)
+}
+
+/// From here on Workshop's list was told the very thing: an address, the number of a pull request or a folder.
+priv const NAMED: i32 = 110
+
+/// A place of the bar's own where there is one, so that nothing is listed twice.
+priv fn place_of(it: screens.workshop.JumpAction, n: u64) -> (screens.command.Leads, bool) {
+    match it {
+        .GoBoard { id } => (.Place(.Project(id)), false)
+        .OpenAgent { card_id, .. } => (.Place(.Task(card_id, .Chat)), true)
+        .TakeOverCard { card_id, compare_base: false, .. } => (.Place(.Live(card_id, "")), true)
+        _ => (.Own(n), false)
+    }
+}
+
+priv fn icon_of(it: screens.workshop.JumpAction) -> str {
+    match it {
+        .GoBoard { .. } => "sailboat"
+        .OpenAgent { .. } | .FilterAgents => "bubble.left"
+        .OpenMission { .. } | .ViewMissionProof { .. } => "flag"
+        .OpenUrl { .. } => "link"
+        .OpenRepo { .. } | .PickRepo => "folder"
+        .BackToOrigin => "chevron.left"
+        _ => "play.rectangle"
+    }
+}
+
+/// All words begin a word of the section's title, or are other words for it in full. What only says "go there" doesn't count.
+priv fn fits_section(it: tables.Section, text: str) -> bool {
+    let (title, others) = (screens.command.words_of(it.title), screens.command.words_of(it.words))
+    let some = false
+    for word in screens.command.words_of(text) {
+        if ["go", "to", "open", "show", "the", "settings", "setting"].any({ one => one == word }) { continue }
+        if !title.any({ one => one.starts_with(word) }) && !others.contains(word) { return false }
+        some = true
+    }
+    some
+}
+
+/// Goes to a place, at once and with nothing that moves. `Back` leads to where the user was. For words that were only heard no app starts,
+/// not even one whose commands were approved before: then its task shows, with the button that starts it.
+fn Mac.goes(mut a: Mac, place: screens.command.FlowPlace, mut cmds: ui.Cmds<Msg>, is_heard: bool = false) {
+    if is_heard { if place is .Live(id, _) { return a.goes(.Task(id, .Task), mut cmds) } }
+    a.window.tryit.full = false
+    if a.window.diagnosing.is_open() { a.window.diagnosing.open.clear() }
+    // Workshop put the sidebar away for itself.
+    if !(place is .Live(_, _)) && a.window.side.on is .Workshop && a.window.workshop.return_ctx.retracted {
+        a.window.side.hidden = !a.window.workshop.return_ctx.restore_sidebar
+        a.window.workshop.return_ctx.retracted = false
+        a.window.workshop.taking_over = .None
+    }
+    match place {
+        .Home => { a.window.heads(.None); a.window.side.on = .Home }
+        .Work(.All) => { a.window.shows_work(.None); a.window.work.screen.project = .None }
+        .Work(.Mission { board, mission }) => a.window.shows_work(.Some(.Mission { board, mission }))
+        .Project(id) => a.on_side(.Go(.Board(id)), mut cmds)
+        .Task(id, .Task) => a.window.shows_work(.Some(.Card(id)))
+        .Task(id, .Chat) => a.window.heads(.Some(.Card(id)), .Some(.Agent(id)))
+        .Live(id, path) => {
+            a.window.heads(.None)
+            a.window.command.path = if path == "" { .None } else { .Some((id, path.clone())) }
+            a.window.start_take_over(id, false, a.window.board_of(id))
+            a.window.returns_direct()
+        }
+        .Reviews(.None) => a.show_pulls(mut cmds)
+        .Reviews(.Some(key)) => { a.window.heads(.None); a.open_pull(key.url(), mut cmds) }
+        .Memory(board) => a.window.shows_memory(board)
+        .Setting(id) => a.window.prefs.to = .Some(id.clone())
+        .Tour => a.window.tour.to = true
+    }
+}
+
+/// Work, with this of it open or the list of all.
+priv fn Window.shows_work(mut w: Window, what: Option<screens.work.Subject>) {
+    w.heads(.None)
+    w.side.on = .Work
+    if what is .Some(it) { return w.work.screen.opens(it) }
+    w.work.screen.open = .None
+    w.work.screen.mode = .List
+}
+
+/// Whoever came to an app from no board goes back to where they were, and not to the board of the task.
+priv fn Window.returns_direct(mut w: Window) { if !(w.workshop.return_ctx.before is .Board(_)) { w.workshop.return_ctx.origin = .Direct } }
+
+/// Something of Workshop's own list. Where it is opened from, Back leads.
+priv fn Mac.does_found(mut a: Mac, action: screens.workshop.JumpAction, mut cmds: ui.Cmds<Msg>) {
+    a.execute_jump_action(action, mut cmds)
+    if action is .TakeOverCard { .. } | .ViewMissionProof { .. } { a.window.returns_direct() }
+}
+
+/// The page of the app that was asked for, once the app runs. Somewhere else nobody waits for it any more.
+priv fn Mac.opens_path(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    let .Some((card, path)) = a.window.command.path.clone() else { return }
+    if !(a.window.side.on is .Workshop) { a.window.command.path = .None; return }
+    if a.window.workshop.taking_over == .Some(card) || a.window.workshop.pending_wt_probe.is_some() { return }
+    let .Some(world) = a.window.workshop.screen.current_world() else { return }
+    if !(world.state is .Live) || world.url == "" { return }
+    a.window.command.path = .None
+    let from = world.url.strip_suffix("/") ?? world.url.clone()
+    a.on_workshop(.OpenTarget { target: if path.starts_with("/") { "$from$path" } else { "$from/$path" } }, mut cmds)
+}
+
+/// What the engine's threads brought. The bar keeps its pages also while it is closed: ⌘K shows them at once.
+fn Window.command_takes(mut w: Window, came: Came) { if came is .Page { it } { w.command.bar.take(it.read, it.page) } }
+
+/// How a command ended. True when it was the bar's and the bar says how.
+fn Window.command_went(mut w: Window, n: u64, how: Ended) -> bool {
+    if w.voice_went(n, how) { return true }
+    let .Some(own) = take_own(mut w.command.asked, n) else { return false }
+    w.command.bar.went(own, how.plain())
+}
+
+/// What the bar looks like while it is closed. Beside a box to write in it is small, so that there are never two such boxes, and over
+/// an app that fills the window it isn't there: ⌘K opens it from there too.
+fn Window.rests(w: Window) -> screens.command.Rests {
+    if w.side.on is .Workshop || w.tryit.full { return .Away }
+    if w.diagnosing.is_open() { return .Bar }
+    let writes = match w.side.on {
+        .Work => w.work.screen.open.is_some()
+        .Pulls => !w.pulls.page.is_empty()
+        .Board(_) => w.page.is_some() && (w.panel.is_on() || w.card.on.is_some() || w.on_queue() && !w.pulls.page.is_empty())
+        _ => false
+    }
+    if writes { .Pill } else { .Bar }
+}
+
+/// Keeps the small one off the boxes to write in: left of one that is at the right, else over it.
+fn Window.places_pill(mut w: Window, scene: ui.Scene<Msg>) -> bool {
+    if w.rests() != .Pill { return false }
+    let (is_at, size) = ((PILL_AWAY, PILL_AWAY), w.command.size)
+    if scene.rect_of(ui.key("mac").child("command_pill").child("place").child("all")) is .Some(pill) {
+        for id in [w.work.screen.composer_id(), w.chat_room().child("foot"), w.chat_room().child("inbox").child("all").child("foot")] {
+            let .Some(box) = scene.rect_of(id) else { continue }
+            let x = size.w - is_at.0 - pill.w
+            let y = size.h - is_at.1 - pill.h
+            if box.w <= 0.0 || box.h <= 0.0 || x >= box.x + box.w || x + pill.w <= box.x || y >= box.y + box.h || y + pill.h <= box.y { continue }
+            let left = w.side.wide()
+            is_at = if box.x - left >= PILL_ROOM { (size.w - box.x + PILL_AWAY, PILL_AWAY) } else { (is_at.0, size.h - box.y + PILL_AWAY / 2.0) }
+        }
+    }
+    if w.command.inset == is_at { return false }
+    w.command.inset = is_at
+    true
+}
+/// So much has to be free at the left of a box.
+priv const PILL_ROOM: f32 = 320.0
+
+fn draw_command(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    v.scope("command", { move what: screens.command.In => Msg.Command { what: move what } }) { mut v => screens.command.draw_over(mut v, "all", w.command.bar, t) }
+}
+/// Along the bottom of the window.
+fn draw_command_rest(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    if w.rests() != .Bar { return }
+    v.scope("command_rest", { move what: screens.command.In => Msg.Command { what: move what } }) { mut v => screens.command.draw_rest(mut v, "all", w.command.bar, t) }
+}
+fn draw_command_pill(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    if w.rests() != .Pill { return }
+    let (right, bottom) = w.command.inset
+    v.scope("command_pill", { move what: screens.command.In => Msg.Command { what: move what } }) { mut v =>
+        v.row("place", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .End, pad: ui.Insets { left: 0.0, top: 0.0, right, bottom }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+            screens.command.draw_pill(mut v, "all", w.command.bar, t)
+        }
+    }
+}
+/// While somebody speaks and the bar is closed: over the bar as it rests, or over the bottom of the window where it doesn't.
+fn draw_command_voice(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    if w.command.bar.is_open() || w.command.bar.wave().is_none() { return }
+    let is_small = w.rests() == .Pill
+    let (right, bottom) = if is_small { w.command.inset } else { (kit.SPACE_LG, kit.SPACE_SM) }
+    let left = if is_small { 0.0 } else { w.side.wide() + kit.SPACE_LG }
+    v.scope("command_voice", { move what: screens.command.In => Msg.Command { what: move what } }) { mut v =>
+        v.row("place", ui.Box { w: .Fill, h: .Fill, justify: if is_small { .End } else { .Center }, align: .End, pad: ui.Insets { left, top: 0.0, right, bottom }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+            screens.command.draw_voice(mut v, "all", w.command.bar, t, is_small)
+        }
+    }
+}

@@ -1,0 +1,127 @@
+/// Answers, only from the engine's pages and from what is remembered about one project. Each line says where it is from, and what nobody
+/// wrote down is "I don't know". What stands in them is quoted: nothing here reads a text as an order.
+namespace screens.command
+
+pub const UNKNOWN: str = "I don't know"
+
+/// One thing that is known, and where it stands.
+@derive(Eq) pub struct Fact { pub text: str, pub source: str, pub leads: FlowPlace }
+
+pub struct Answer {
+    /// Whose memory was looked in. "" when nobody can tell which project is meant.
+    pub project: str = ""
+    pub facts: Vec<Fact> = []
+    /// Workshop hasn't said yet what it remembers.
+    pub is_loading: bool = false
+}
+
+/// So many facts at most.
+priv const MOST_FACTS: u64 = 4
+
+/// Words that say nothing about what is asked.
+priv const EMPTY: [str; 58] = [
+    "a", "about", "all", "an", "and", "any", "are", "at", "be", "by", "can", "clawban", "decide", "decided", "did", "do", "does", "for", "from", "had", "has", "have", "how", "i", "in", "is", "it", "its", "know"
+    "me", "my", "of", "on", "or", "our", "remember", "s", "should", "tell", "that", "the", "their", "there", "this", "to", "us", "was", "we", "were", "what", "when", "where", "which", "who", "why", "will", "with", "you"
+]
+priv const ASKS: [str; 19] = ["what", "whats", "why", "who", "when", "which", "where", "how", "did", "does", "do", "is", "are", "was", "were", "has", "have", "can", "should"]
+
+/// Whether it is a question.
+fn is_question(text: str) -> bool {
+    let words = words_of(text)
+    text.trim().ends_with("?") || words.len() > 1 && is_among(ASKS, words[0])
+}
+
+/// The project that a question is about: the one it names, else the one in view, else the only one.
+pub fn Known.scope(k: Known, text: str) -> Option<base.Id<base.of.Board>> {
+    let words = words_of(text)
+    let all: Vec<data.BoardRow> = [b.clone() for b in k.boards.boards if !b.completed && b.review.is_none()]
+    let named = all.filter({ b => stands_whole(words, words_of(b.name)) })
+    if named.len() == 1 { return .Some(named[0].id) }
+    if named.is_empty() && k.here is .Some(id) && all.any({ b => b.id == id }) { return .Some(id) }
+    if all.len() == 1 { .Some(all[0].id) } else { .None }
+}
+priv fn stands_whole(all: Vec<str>, few: Vec<str>) -> bool { !few.is_empty() && " ${std.text.join(all, " ")} ".contains(" ${std.text.join(few, " ")} ") }
+
+pub fn Known.answer(k: Known, text: str) -> Answer {
+    let words = words_of(text)
+    let scope = k.scope(text)
+    let out = Answer { project: if scope is .Some(board) { k.name_of(board) } else { "" } }
+    if asks_what_waits(words) {
+        for item in k.needs.items { if item.waits(k.now) && k.leads_to(item) is .Some(place) { out.facts.push(Fact { text: "${title_of(item)} waits for you", source: if item.board_name == "" { "Reviews" } else { item.board_name.clone() }, leads: place }) } }
+        if out.facts.is_empty() { out.facts.push(Fact { text: "Nothing waits for you", source: "Home", leads: .Home }) }
+        out.facts.truncate(MOST_FACTS)
+        return out
+    }
+    if asks_what_runs(words) {
+        for row in k.cards() { if row.agent is .Some(status) && status.is_active() { out.facts.push(k.about_card(row)) } }
+        if out.facts.is_empty() { out.facts.push(Fact { text: "No agent works now", source: "Work", leads: .Work(.All) }) }
+        out.facts.truncate(MOST_FACTS)
+        return out
+    }
+    let project = words_of(out.project)
+    let asked: Vec<str> = [word.clone() for word in words if !is_among(EMPTY, word) && !project.contains(word)]
+    if asked.is_empty() { return out }
+    let found: Vec<(u64, Fact)> = []
+    // What was settled says more than where a task stands.
+    if scope is .Some(board) {
+        for page in k.memory {
+            if page.board != board { continue }
+            out.is_loading = page.is_loading
+            for entry in page.entries { if share(asked, entry.text) is .Some(part) { found.push((part + 1, k.remembered(board, entry))) } }
+        }
+    }
+    for row in k.cards() { if share(asked, row.title) is .Some(part) { found.push((part, k.about_card(row))) } }
+    for (board, rows) in k.missions { for row in rows { if share(asked, row.mission.title) is .Some(part) { found.push((part, k.about_mission(board, row))) } } }
+    // Those that fit best, and of those the ones that were found first.
+    found.sort_by({ a, b => b.0.cmp(a.0) })
+    for (_, fact) in found { if out.facts.len() < MOST_FACTS && !out.facts.contains(fact) { out.facts.push(fact.clone()) } }
+    out
+}
+
+priv fn asks_what_waits(words: Vec<str>) -> bool {
+    let all = " ${std.text.join(words, " ")} "
+    ["needs me", "need me", "waits for me", "wait for me", "waiting for me", "waiting on me", "needs my"].any({ one => all.contains(" $one ") })
+}
+priv fn asks_what_runs(words: Vec<str>) -> bool {
+    let all = " ${std.text.join(words, " ")} "
+    ["is running", "s running", "whats running", "are running", "being worked on", "agents working", "agents doing"].any({ one => all.contains(" $one ") })
+}
+
+/// How many percent of the asked words stand in a text, when it is enough to be about them.
+priv fn share(asked: Vec<str>, text: str) -> Option<u64> {
+    let all = words_of(text)
+    let there: u64 = [true for word in asked if all.view_of().any({ one => alike(one, word) })].len()
+    let part = there * 100 / std.num.max(asked.len(), 1)
+    if part >= 60 { .Some(part) } else { .None }
+}
+/// The same word, or a longer form of it: `ring` and `rings`.
+priv fn alike(a: str, b: str) -> bool {
+    if a == b { return true }
+    let (short, long) = if a.len() < b.len() { (a.clone(), b.clone()) } else { (b.clone(), a.clone()) }
+    short.len() >= 4 && long.starts_with(short) && long.len() - short.len() <= 3
+}
+
+fn Known.about_card(k: Known, row: data.CardRow) -> Fact {
+    let pulls = [" · #${pull.number}" for pull in row.pulls]
+    let stand = stands(row)
+    Fact { text: "${row.title}: ${if stand == "" { "nobody works on it" } else { stand }}${std.text.join(pulls, "")}", source: beside(k.name_of(row.board), "task"), leads: .Task(row.id, .Task) }
+}
+priv fn Known.about_mission(k: Known, board: base.Id<base.of.Board>, row: data.MissionRow) -> Fact {
+    let stand = if row.next.view_of().any({ press => press is .Approve }) { "its plan waits for you" } else if row.stages.is_empty() { "no plan yet" } else { "${[true for one in row.stages if one.stands == .Merged].len()} of ${kit.counted(row.stages.len(), "stage")} merged" }
+    Fact { text: "${row.mission.title}: $stand", source: beside(k.name_of(board), "mission"), leads: .Work(.Mission { board, mission: row.mission.id }) }
+}
+
+/// A row of the memory, and the thing it was written about if that is still here.
+priv fn Known.remembered(k: Known, board: base.Id<base.of.Board>, entry: data.MemoryEntry) -> Fact {
+    let leads: FlowPlace = .Memory(board)
+    if entry.evidence is .Some(from) {
+        match from {
+            .Agent { card, .. } | .Merge { card, .. } => if k.has_card(card) { leads = .Task(card, .Task) }
+            .Question { mission, .. } | .Default { mission, .. } | .Stage { mission, .. } => if k.has_mission(mission) { leads = .Work(.Mission { board, mission }) }
+            .Inbox(_) => ()
+        }
+    }
+    let kind = match entry.kind { .Decision => "decision", .Preference => "preference", .VerifiedRoute => "proof", .FailedAttempt => "failed attempt" }
+    Fact { text: base.one_line(entry.text), source: "${k.name_of(board)} remembers · $kind", leads }
+}
+priv fn Known.has_mission(k: Known, id: base.Id<base.of.Mission>) -> bool { k.missions.any({ all => all.1.view_of().any({ row => row.mission.id == id }) }) }

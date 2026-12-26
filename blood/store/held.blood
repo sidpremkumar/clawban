@@ -183,7 +183,11 @@ priv fn has_left_note(fd: std.os.Fd) -> bool needs { std.sys.Fs } {
 }
 
 /// Takes away what saves of this engine's left that were cut off. What was there `before` stays. For the start, and saves work beside it too.
-pub fn Held.clear_leftovers(h: Held, before: Option<base.Moment>) needs { std.sys.Fs } { let _ = (try h.folder.clear_leftovers(before.map({ move at => std.time.Timestamp { ns: at.ms * 1_000_000 } }))).is_ok() }
+/// So does the journal's folder: a cut-off save there may have words that were forgotten since.
+pub fn Held.clear_leftovers(h: Held, before: Option<base.Moment>) needs { std.sys.Fs } {
+    let _ = (try h.folder.clear_leftovers(before.map({ move at => std.time.Timestamp { ns: at.ms * 1_000_000 } }))).is_ok()
+    if (try h.inner(.Journal)) is .Ok(journal) { let _ = (try journal.clear_leftovers()).is_ok() }
+}
 
 /// Without the sign the boards are as safe, and the next save tries again.
 fn Held.has_sign(h: Held) -> bool needs { std.sys.Fs } {
@@ -200,7 +204,7 @@ fn Held.has_sign(h: Held) -> bool needs { std.sys.Fs } {
 /// One of the folders in the data folder, made for this user alone when it isn't there. A link in its place is refused, also later.
 /// `files.Folder` takes no name that leads out of it, and its files are this user's alone. It is ours only as long as the data folder is.
 pub fn Held.inner(h: Held, which: Inner) -> files.Folder needs { std.sys.Fs } fails { files.Failed } {
-    let name = match which { .Canvases => "canvases", .Icons => "icons", .Logs => "logs", .Digests => "digests", .Renders => "renders", .States => "rex-state", .Prompts => "rex-prompts", .Tokens => "tokens", .Attachments => "attachments", .Asks => "asks", .Recovery => "recovery" }
+    let name = match which { .Canvases => "canvases", .Journal => "journal", .Icons => "icons", .Logs => "logs", .Digests => "digests", .Renders => "renders", .States => "rex-state", .Prompts => "rex-prompts", .Tokens => "tokens", .Attachments => "attachments", .Asks => "asks", .Recovery => "recovery" }
     let path = "${h.place.path()}/$name"
     if !h.folder.is_same() { fail files.Failed { doing: .Open, name, why: .Gone } }
     files.Folder.open(path)?.known_by(h.lock.0, h.lock.1).unlinked()?
@@ -215,4 +219,6 @@ pub fn Held.inner(h: Held, which: Inner) -> files.Folder needs { std.sys.Fs } fa
     Asks
     /// What `recover` keeps of the app: unsent text, and how it ended.
     Recovery
+    /// What was decided and learned on each board: `journal.blood`.
+    Journal
 }

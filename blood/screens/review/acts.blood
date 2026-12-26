@@ -33,6 +33,8 @@ struct Acts {
     verdict: data.PullVerdict = .Comment
     /// The commit that the user looks at while they finish the review.
     seen: str = ""
+    /// The commit that the sheet shows before the review goes out.
+    submitting: Option<str> = .None
     /// What the second press merges.
     merging: Option<Merging> = .None
     /// The form of the review is on show.
@@ -59,17 +61,17 @@ fn PullScreen.asks(mut s: PullScreen, key: str, act: data.PullAct, says: str) {
     s.outs.push(.Do { n, command: .Pull(.Act { pull: s.url.clone(), act: act.clone() }) })
 }
 
-fn PullScreen.sends(mut s: PullScreen, field: Field) {
+fn PullScreen.sends(mut s: PullScreen, field: Field, mut cmds: ui.Cmds<PageIn>) {
     let key = s.acts.key(field)
     let text: str = s.acts.words(key).trim().clone()
     match field {
         .Comment | .Reply if key == "" || text == "" => {}
-        .Comment => s.asks(key, .Comment { text }, "Comment posted.")
-        .Reply => s.asks(key, .Reply { thread: key.clone(), text }, "Reply posted.")
+        .Comment => s.asks(key, .Comment { text: data.PublicDraft.new(text) }, "Comment posted.")
+        .Reply => s.asks(key, .Reply { thread: key.clone(), text: data.PublicDraft.new(text) }, "Reply posted.")
         .Line => if s.line_comment() is .Some(one) && s.known is .Some(page) {
-            s.asks(key, .Review { head: page.pull.head.clone() ?? "", verdict: .Comment, text: "", comments: [one.comment()] }, "Comment posted.")
+            s.asks(key, .Review { head: page.pull.head.clone() ?? "", verdict: .Comment, text: data.PublicDraft.new(""), comments: [one.comment()] }, "Comment posted.")
         }
-        .Summary => s.reviews()
+        .Summary => s.reviews(mut cmds)
     }
 }
 
@@ -120,6 +122,15 @@ pub fn PullScreen.dress(mut s: PullScreen, t: kit.Theme) {
     s.order()
 }
 
+/// The page is on show again after `close`: its boxes are new ones, and get the words that were kept.
+pub fn PullScreen.reopens(mut s: PullScreen, t: kit.Theme) {
+    // What it wanted meanwhile was for boxes that are gone.
+    s.outs = []
+    s.dress(t)
+    for one in mut s.acts.boxes { let words = one.text.clone(); one.set(words) }
+    s.write()
+}
+
 /// The page goes, and its boxes with it. The words stay.
 pub fn PullScreen.close(mut s: PullScreen) {
     for one in mut s.acts.boxes { one.close() }
@@ -162,6 +173,6 @@ fn PullScreen.hears(mut s: PullScreen, field: Field, move heard: kit.composer.He
     let want = s.acts.boxes[field.ix()].hear(move heard, true)
     let text = s.acts.boxes[field.ix()].text.clone()
     if text != s.acts.words(key) { s.acts.sent.write(key, "", text) }
-    if want is .Some(.Send | .Steer) { s.sends(field) }
+    if want is .Some(.Send | .Steer) { s.sends(field, mut cmds) }
     s.order()
 }

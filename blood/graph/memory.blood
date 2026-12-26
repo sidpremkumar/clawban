@@ -1,0 +1,146 @@
+/// What Clawban remembers for a board. Each board has a store of its own, in a folder that its id names, so no question can reach another
+/// board's. Only `clawban-workshop` opens them. The journal is what counts: all of this can be made again from it.
+namespace graph
+
+priv const MEMORY_SUBDIR: str = "memory"
+/// So many are told at once.
+priv const MOST_TOLD: u64 = 500
+
+/// What came of some orders: what the engine is to hear, and a code for each board whose store failed.
+pub struct Done { pub answers: Vec<data.MemoryCall> = [], pub failed: Vec<str> = [] }
+
+/// As `redact.clean_memory` writes it.
+@derive(std.Json) priv struct Remembered { kind: data.MemoryKind, at: i64, text: str, evidence: str }
+
+/// Does the orders that are about memory and leaves the others. A board's store is opened once for all of its orders. Then it says what the
+/// board has now, and what each question found.
+pub fn remembers(root: str, orders: Vec<data.WorkshopOrder>, redactor: keys.Redactor) -> Done needs { std.sys.Fs, std.sys.Random, files.Notes } {
+    let mine: Vec<data.MemoryOrder> = [what.clone() for order in orders if order is .Memory(what)]
+    let boards: Vec<base.Id<base.of.Board>> = []
+    for order in mine { if !boards.contains(order.board()) { boards.push(order.board()) } }
+    let done: Done = Done {}
+    for board in boards {
+        let own: Vec<data.MemoryOrder> = mine.filter({ order => order.board() == board })
+        match (try board_remembers(root, board, own, redactor)) {
+            .Ok(answers) => { for one in answers { done.answers.push(one.clone()) } }
+            .Err(e) => { done.failed.push(e.code.clone()) }
+        }
+    }
+    done
+}
+
+priv fn board_remembers(root: str, board: base.Id<base.of.Board>, orders: Vec<data.MemoryOrder>, redactor: keys.Redactor) -> Vec<data.MemoryCall> needs { std.sys.Fs, std.sys.Random, files.Notes } fails { GraphError } {
+    let at: str = "$root/$MEMORY_SUBDIR/${board.text()}"
+    let is_no_board: bool = board.uuid.hi == 0 && board.uuid.lo == 0
+    // Asking makes no store, and neither does forgetting.
+    if is_no_board || !file_exists(at) && !orders.any({ order => order is .UpsertMemory { .. } }) {
+        return [.Answer { board_id: board, query: if order is .QueryMemory { query, .. } { query.clone() } else { "" }, entries: [] } for order in orders]
+    }
+    let folder: files.Folder = files.Folder.open(at) catch { _ => fail err("ERR_MEMORY_FOLDER") }
+    let main: redact.CleanName = redact.clean_name(MAIN_BRANCH) ?? fail err("ERR_MEMORY_BRANCH")
+    // One whose files are spoiled is made again from the lines that can be read. The journal has the rest.
+    let all: Vec<data.MemoryEntry> = stored(folder) catch { _ => { purge(folder, [])?; stored(folder)? } }
+    // A text that is changed or forgotten goes out of all files first, once for all of them. Only then the new ones are written.
+    let (gone, new): (Vec<str>, Vec<data.MemoryEntry>) = ([], [])
+    for order in orders {
+        let next: Option<data.MemoryEntry> = match order {
+            .UpsertMemory { entry, .. } => .Some(entry.clone())
+            .EditMemory { id, text, .. } => if all.find_index({ was => was.id == id }) is .Some(i) { .Some(data.MemoryEntry { text: text.clone(), ..all[i].clone() }) } else { .None }
+            .ForgetMemory { id, .. } => {
+                gone.push(id.clone())
+                all.retain({ was => was.id != id })
+                new.retain({ was => was.id != id })
+                .None
+            }
+            .QueryMemory { .. } => .None
+        }
+        let .Some(found) = next else { continue }
+        let words: redact.CleanText = redact.clean_text(found.text, redactor)
+        let one: data.MemoryEntry = data.MemoryEntry { text: words.as_str(), ..found }
+        if all.contains(one) { continue }
+        if all.any({ was => was.id == one.id }) { gone.push(one.id.clone()) }
+        all.retain({ was => was.id != one.id })
+        new.retain({ was => was.id != one.id })
+        all.push(one.clone())
+        new.push(one)
+    }
+    if !gone.is_empty() { purge(folder, gone)? }
+    if !gone.is_empty() || !new.is_empty() {
+        let store = BloodDbStore.open(folder, true)?
+        defer BloodDbStore.close(move store)
+        for one in new { let _ = store.put_fact(fact_of(one, redactor) ?? fail err("ERR_MEMORY_ENTRY"), main)? }
+    }
+    all.sort_by(|a: data.MemoryEntry, b: data.MemoryEntry| -> Ordering { std.Ord.cmp(data.seq_of_memory(a.id) ?? 0, data.seq_of_memory(b.id) ?? 0) })
+    let answers: Vec<data.MemoryCall> = []
+    for order in orders { if order is .QueryMemory { query, .. } && !query.is_empty() { answers.push(.Answer { board_id: board, query: query.clone(), entries: found_by(all, query) }) } }
+    if answers.len() < orders.len() { answers.push(.Answer { board_id: board, query: "", entries: found_by(all, "") }) }
+    answers
+}
+
+/// The newest that have all the words of `query`.
+priv fn found_by(all: Vec<data.MemoryEntry>, query: str) -> Vec<data.MemoryEntry> {
+    let words: Vec<str> = [word.lower() for word in query.split(" ") if !word.is_empty()]
+    let found: Vec<data.MemoryEntry> = all.filter({ one => { let text: str = one.text.lower(); !words.any({ word => !text.contains(word) }) } })
+    let over: u64 = found.len().saturating_sub(MOST_TOLD)
+    [found[i].clone() for i in over..found.len()]
+}
+
+priv fn fact_of(one: data.MemoryEntry, redactor: keys.Redactor) -> Option<redact.CleanFact> {
+    let kind: str = std.json.encode<data.MemoryKind>(one.kind).replace("\"", "")
+    let evidence: str = if one.evidence is .Some(from) { std.json.encode<data.EvidenceRef>(from) } else { "" }
+    redact.clean_memory(one.id, kind, one.at.ms, redact.clean_text(one.text, redactor), evidence)
+}
+
+/// All that the board's store has. A line that can't be read is none, since the journal has it.
+priv fn stored(folder: files.Folder) -> Vec<data.MemoryEntry> needs { std.sys.Fs, std.sys.Random } fails { GraphError } {
+    if !file_exists("${folder.path}/$BDB_FILE") && originals_segments(folder)?.is_empty() { return [] }
+    let store = BloodDbStore.open(folder, true)?
+    defer BloodDbStore.close(move store)
+    let .Some(h) = store.handle else { fail err("ERR_CLOSED") }
+    let ids: Vec<str> = blooddb.list_keys_prefix(h, "m-", MAIN_BRANCH) catch { blooddb.Error { code, .. } => fail err(code), std.sys.IoError { .. } => fail err("ERR_IO") }
+    let out: Vec<data.MemoryEntry> = []
+    for id in ids {
+        let raw: std.bytes.Bytes = blooddb.get_json(h, id, MAIN_BRANCH) catch { blooddb.Error { code, .. } => fail err(code), std.sys.IoError { .. } => fail err("ERR_IO") }
+        let .Ok(doc) = (try std.json.decode<Remembered>(std.text.from_utf8_lossy(raw))) else { continue }
+        out.push(data.MemoryEntry { id: id.clone(), kind: doc.kind, at: base.Moment { ms: doc.at }, text: doc.text.clone(), evidence: (try std.json.decode<data.EvidenceRef>(doc.evidence)).ok() })
+    }
+    out
+}
+
+/// Takes all of these ids out of every file. First out of the plain files, all archives and branches, then the store goes, which is made again
+/// from them. Whatever is cut off in between, the store still has the id or is made without it: so the engine sees it and asks again, or it
+/// is gone.
+priv fn purge(folder: files.Folder, ids: Vec<str>) needs { std.sys.Fs, std.sys.Random } fails { GraphError } {
+    for name in originals_segments(folder)? {
+        let .Some(bytes) = (folder.load(name, MAX_ORIGINALS_BYTES) catch { _ => fail err("ERR_ORIGINALS_READ") }) else { continue }
+        let kept: str = ""
+        for line in std.text.from_utf8_lossy(bytes).split("\n") {
+            // One that was cut off may have the text too, and nothing can be made from it.
+            let .Ok(entry) = (try std.json.decode<OriginalEntry>(line)) else { continue }
+            if !is_of(entry, ids) { kept.push(line); kept.push("\n") }
+        }
+        if kept.is_empty() { folder.remove(name) catch { _ => fail err("ERR_ORIGINALS_WRITE") } } else { folder.save(name, std.bytes.of_str(kept)) catch { _ => fail err("ERR_ORIGINALS_WRITE") } }
+    }
+    let _ = folder.clear_store_leftovers() catch { _ => fail err("ERR_MEMORY_SWEEP") }
+    folder.clear_leftovers() catch { _ => fail err("ERR_MEMORY_SWEEP") }
+    folder.remove(BDB_FILE) catch { _ => fail err("ERR_MEMORY_STORE") }
+}
+
+priv fn is_of(entry: OriginalEntry, ids: Vec<str>) -> bool {
+    match entry {
+        .Fact { id, .. } => ids.contains(id)
+        .Edge { from, to, .. } => ids.contains(from) || ids.contains(to)
+        .Vector { id, prov_key, .. } => ids.contains(id) || ids.any({ one => prov_key == "prov/$one" })
+        _ => false
+    }
+}
+
+/// For the start, before any store is opened: takes away what killed ones left, in the graph's folder and in each board's. What can't go
+/// now goes at the next start.
+pub fn sweep(root: files.Folder) needs { std.sys.Fs } {
+    let paths: Vec<str> = [root.path.clone()]
+    if (try std.sys.Fs.list("${root.path}/$MEMORY_SUBDIR")) is .Ok(boards) { for one in boards { paths.push("${root.path}/$MEMORY_SUBDIR/${one.name}") } }
+    for path in paths {
+        let _: bool = try { let at: files.Folder = files.Folder.open(path)?; at.clear_store_leftovers()?; at.clear_leftovers()?; true } catch { files.Failed { .. } => false }
+    }
+}

@@ -229,6 +229,7 @@ priv fn Step.ask_checks(mut step: Step, m: data.Mission) {
 }
 
 priv fn act(mut boards: data.Workspace, settings: data.Settings, what: data.MissionCommand, by: data.Caller, now: data.Now) -> data.Outcome needs { outside.Hashes } fails { data.Refused } {
+    if what is .RecordCapsuleVerdict { .. } { return records_verdict(mut boards, what, by, now)? }
     // What has no tool is the user's alone, so a new command is too until `has_tool` names it. `together` asks for each part.
     if by != .User && !(what is .Together(_)) && !data.Command.Mission(what.clone()).has_tool() { fail no("Only the user decides that, in Clawban.", "") }
     if what is .Propose { board, goal, title, autonomy, milestone } {
@@ -437,6 +438,11 @@ priv fn Step.take(mut step: Step, mut m: data.Mission, what: data.MissionCommand
             if step.by != .User { check_waiting(m, edits)? }
             edit(mut m, edits, step.now.seen.at)?
         }
+        .ReviseDefault { default_id, replacement, .. } => {
+            let .Some(old) = m.revise_default(default_id, replacement, step.now.seen.at) else { fail no("The mission doesn't assume that any more. Look at it again.", m.title) }
+            m.updated_at = step.now.seen.at
+            step.tell(m, assumed_anew(m, old, replacement))
+        }
         .Ask { question, .. } => {
             if ask(mut m, question, step.now)? is .Some(asked) { step.notify(m, "Decision for \"${base.noted(m.title)}\"", asked) }
             else { step.answer.notes.push("That question already waits on the user.") }
@@ -523,6 +529,6 @@ priv fn Step.take(mut step: Step, mut m: data.Mission, what: data.MissionCommand
             step.tell(m, declined(m))
         }
         .SyncToLinear { on, .. } => { m.sync_to_linear = on; if on { m.linear_note = .None } }
-        .Propose { .. } | .ShowLive { .. } | .Cards { .. } | .Together(_) => {}
+        .Propose { .. } | .ShowLive { .. } | .Cards { .. } | .Together(_) | .RecordCapsuleVerdict { .. } => {}
     }
 }

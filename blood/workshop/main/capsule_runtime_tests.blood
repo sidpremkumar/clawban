@@ -1,0 +1,401 @@
+/// End-to-end live integration tests of universal `capsules.WorldCapsuleExecutor` + `LiveWorldRuntime`
+/// backed by real `worlds.LiveWorlds` (FD_CLOEXEC + PGID reaping), real `worlds.LiveProxy` (S4 authenticated
+/// reverse-proxy front door + S2 Schedule), and real detached git worktrees across 2+ unlike multi-file repos.
+namespace workshop.main
+
+priv fn fixture_script(rel: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let cwd = std.sys.Env.var("PWD") ?? "."
+    for prefix in ["scripts/workshop/fixtures", "blood/scripts/workshop/fixtures", "../scripts/workshop/fixtures", "../../scripts/workshop/fixtures"] {
+        let p = std.path.join(std.path.join(cwd, prefix), rel)
+        if (try std.sys.Fs.exists(p)) == .Ok(true) { return p }
+    }
+    std.path.join(std.path.join(cwd, "scripts/workshop/fixtures"), rel)
+}
+
+priv fn worktree_count(repo: str) -> u64 needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/git")
+    cmd.args = ["-C", repo.clone(), "worktree", "list", "--porcelain"]
+    let .Ok(ran) = (try std.sys.Process.run_status(cmd)) else { return 999 }
+    let n: u64 = 0
+    for line in std.text.from_utf8_lossy(ran.stdout).lines() { if line.starts_with("worktree ") { n += 1 } }
+    n
+}
+
+priv fn init_py_repo(script_rel: str, dest: str) -> Result<(), str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/python3")
+    cmd.args = [fixture_script(script_rel), dest.clone()]
+    let ran = std.sys.Process.run_status(cmd) catch { e => return .Err(e.kind.message()) }
+    if ran.status is .Code { code: 0 } { .Ok(()) } else { .Err("init script failed") }
+}
+
+priv fn rm_rf(path: str) needs { std.sys.Process } {
+    let rm = std.sys.command("/bin/rm"); rm.args = ["-rf", path.clone()]
+    let _ = (try std.sys.Process.run_status(rm)).is_ok()
+}
+
+test "WorldCapsuleExecutor live multi-file repo (clawban-workshop.json 2-step build->serve + S4 front door + S2 duplicate schedule)" {
+    provide { std.sys.Host, capsules.NeverHalt, engine.Codes, outside.CommonCrypto, outside.AppleHashes, worlds.Native, worlds.ProxyNative } {
+        let home = std.sys.Env.var("HOME") ?? "/tmp"
+        let dir = "/tmp/clawban-o4-mf-${std.sys.Process.pid()}"
+        assert init_py_repo("workshop-gauntlet/multifile-demo/init_multifile_commits.py", dir).is_ok()
+        defer rm_rf(dir)
+
+        let .Ok(.Some(approved)) = capsules.load_repo_boot_recipe(dir) else { assert false; return }
+        let dup_sched = "{\"tier\":\"Owned\",\"caps\":{\"maxBytes\":4194304,\"maxMessages\":128,\"maxDurationMs\":15000},\"rules\":[{\"id\":1,\"matchOp\":{\"transport\":\"http\",\"method\":\"POST\",\"pathContains\":\"/api/checkout\",\"occurrence\":1},\"action\":\"duplicate\",\"delayMs\":0,\"duplicateCount\":1,\"enabled\":true}]}"
+        let cap = capsules.Capsule {
+            id: "cap-o4-multifile", commit: "base", world_recipe: "multifile-demo", persona: "alice", start_route: "/api/orders"
+            steps: [
+                capsules.CapsuleStep { kind: "http_post", anchor: "/api/checkout", value: "{\"idempotency_key\":\"idem-{{run}}\",\"sku\":\"widget-01\",\"run\":{{run}}}" }
+                capsules.CapsuleStep { kind: "http_get", anchor: "/api/orders" }
+            ]
+            schedule_json: dup_sched
+            assertion: capsules.CapsuleAssertion { name: "checkout_idempotent_single_order", kind: .JsonFieldEquals, anchor: "json:$.orders_count", expected: "1" }
+        }.freeze()
+
+        provide { worlds.LiveWorlds(home), worlds.LiveProxy } {
+            provide { outside.DryRunWorlds } {
+                provide { LiveWorldRuntime } {
+                    // 1. Unapproved repo fails closed (Blocked, 0 leaked worktrees).
+                    let unapp = provide { capsules.WorldCapsuleExecutor(dir, [], capsules.Limits {}) } { capsules.run_red_to_green(cap, "base", "fix") }
+                    assert unapp.verdict == .Blocked && unapp.reason.contains("unapproved or missing boot recipe")
+                    assert worktree_count(dir) == 1
+
+                    // 2. Approved 2-step multi-file recipe: 3/3 base red -> 3/3 fix green!
+                    provide { capsules.WorldCapsuleExecutor(dir, approved, capsules.Limits {}) } {
+                        let pass = capsules.run_red_to_green(cap, "base", "fix")
+                        assert pass.verdict == .Passed && !pass.flaky
+                        assert pass.failing_assertion == "checkout_idempotent_single_order"
+                        assert pass.base_runs.len() == 3 && pass.head_runs.len() == 3
+                        assert worktree_count(dir) == 1
+
+                        // 3. HeaderEquals + HttpStatus assertions on live response.
+                        let hdr_cap = capsules.Capsule {
+                            id: "cap-o4-hdr", commit: "base", world_recipe: "multifile-demo", persona: "alice", start_route: "/api/orders"
+                            steps: [capsules.CapsuleStep { kind: "http_get", anchor: "/api/orders" }]
+                            assertion: capsules.CapsuleAssertion { name: "strict_guard_header", kind: .HeaderEquals, anchor: "header:X-Inventory-Guard", expected: "strict" }
+                        }.freeze()
+                        let hdr_res = capsules.run_red_to_green(hdr_cap, "base", "fix")
+                        assert hdr_res.verdict == .Passed && worktree_count(dir) == 1
+
+                        // 4. Crash != red -> Blocked, 2/3 flaky -> Inconclusive, tampered-recipe -> Blocked.
+                        let crash = capsules.run_red_to_green(cap, "crash", "fix")
+                        assert crash.verdict == .Blocked && crash.reason.contains("crash does not count as valid red")
+                        let flaky = capsules.run_red_to_green(cap, "base", "flaky")
+                        assert flaky.verdict == .Inconclusive && flaky.flaky
+                        let tampered = capsules.run_red_to_green(cap, "base", "tampered-recipe")
+                        assert tampered.verdict == .Blocked && tampered.reason.contains("unapproved or missing boot recipe")
+                        assert worktree_count(dir) == 1
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "WorldCapsuleExecutor live api-demo (2nd unlike repo) and workshop-demo + hung-timeout / heavy-stderr safety" {
+    provide { std.sys.Host, capsules.NeverHalt, engine.Codes, outside.CommonCrypto, outside.AppleHashes, worlds.Native, worlds.ProxyNative } {
+        let home = std.sys.Env.var("HOME") ?? "/tmp"
+        // Repo #2: api-demo (webhook idempotency with clawban-workshop.json + go.mod + server.py)
+        let api_dir = "/tmp/clawban-o4-api-${std.sys.Process.pid()}"
+        assert init_py_repo("workshop-gauntlet/api-demo/init_api_commits.py", api_dir).is_ok()
+        defer rm_rf(api_dir)
+        let .Ok(.Some(api_steps)) = capsules.load_repo_boot_recipe(api_dir) else { assert false; return }
+        let api_cap = capsules.Capsule {
+            id: "cap-o4-api", commit: "base", world_recipe: "http-webhook", persona: "http", start_route: "/webhooks/invoice"
+            steps: [capsules.CapsuleStep { kind: "http_duplicate", anchor: "/webhooks/invoice" }]
+            assertion: capsules.CapsuleAssertion { name: "webhook_idempotent_single_insert", kind: .CountEquals, anchor: "json:$.orders_count", expected: "1" }
+        }.freeze()
+
+        // Repo #3: hung boot + 256 KiB heavy stderr server
+        let safe_dir = "/tmp/clawban-o4-safe-${std.sys.Process.pid()}"
+        let setup = "import os,subprocess,sys\nd=sys.argv[1]\nos.makedirs(d,exist_ok=True)\nfor c in (['git','init','-q'], ['git','config','user.email','t@example.com'], ['git','config','user.name','T']): subprocess.run(c,cwd=d,check=True)\nopen(os.path.join(d,'app.py'),'w').write('import time; time.sleep(60)\\n')\nsubprocess.run(['git','add','app.py'],cwd=d,check=True); subprocess.run(['git','commit','-q','-m','hang'],cwd=d,check=True); subprocess.run(['git','branch','-f','hang'],cwd=d,check=True)\nnoisy='import http.server,json,os,sys\\nsys.stderr.write(\"E\"*262144+chr(10)); sys.stderr.flush()\\nclass H(http.server.BaseHTTPRequestHandler):\\n def log_message(self,*a): pass\\n def do_GET(self):\\n  if self.path==\"/check\": sys.stderr.write(\"F\"*262144+chr(10)); sys.stderr.flush()\\n  b=json.dumps({\"ok\":True,\"val\":\"clean\"}).encode()\\n  self.send_response(200); self.send_header(\"Content-Type\",\"application/json\"); self.send_header(\"Content-Length\",str(len(b))); self.end_headers(); self.wfile.write(b)\\ns=http.server.HTTPServer((\"127.0.0.1\",int(os.environ.get(\"PORT\",\"0\"))),H); s.serve_forever()\\n'\nopen(os.path.join(d,'app.py'),'w').write(noisy)\nsubprocess.run(['git','add','app.py'],cwd=d,check=True); subprocess.run(['git','commit','-q','-m','noisy'],cwd=d,check=True); subprocess.run(['git','branch','-f','noisy'],cwd=d,check=True)"
+        let scmd = std.sys.command("/usr/bin/python3"); scmd.args = ["-c", setup, safe_dir.clone()]
+        assert (std.sys.Process.run_status(scmd) catch { _ => { assert false; return } }).status == .Code { code: 0 }
+        defer rm_rf(safe_dir)
+        let safe_steps: Vec<data.BootStep> = [data.BootStep { name: "serve", command: "/usr/bin/python3", args: ["app.py"], ready_path: "/health" }]
+        let safe_cap = capsules.Capsule {
+            id: "cap-o4-safe", commit: "hang", world_recipe: "safe", persona: "http", start_route: "/check"
+            steps: [capsules.CapsuleStep { kind: "http_get", anchor: "/check" }]
+            assertion: capsules.CapsuleAssertion { name: "val_clean", kind: .JsonFieldEquals, anchor: "json:$.val", expected: "clean" }
+        }.freeze()
+
+        provide { worlds.LiveWorlds(home), worlds.LiveProxy } {
+            provide { outside.DryRunWorlds } {
+                provide { LiveWorldRuntime } {
+                    provide { capsules.WorldCapsuleExecutor(api_dir, api_steps, capsules.Limits {}) } {
+                        let pass = capsules.run_red_to_green(api_cap, "base", "fix")
+                        assert pass.verdict == .Passed && !pass.flaky && pass.failing_assertion == "webhook_idempotent_single_insert"
+                        let crash = capsules.run_red_to_green(api_cap, "crash", "fix")
+                        assert crash.verdict == .Blocked && crash.reason.contains("crash does not count as valid red")
+                        let flaky = capsules.run_red_to_green(api_cap, "base", "flaky")
+                        assert flaky.verdict == .Inconclusive && flaky.flaky
+                        assert worktree_count(api_dir) == 1
+                    }
+                    provide { capsules.WorldCapsuleExecutor(safe_dir, safe_steps, capsules.Limits { boot_ms: 5_000 }) } {
+                        let t0 = std.sys.Clock.now()
+                        let hung = capsules.CapsuleExecutor.run_once(safe_cap, "hang", "base", 1)
+                        let dt_ms = (std.sys.Clock.now() - t0).to_f64() / 1_000_000.0
+                        assert hung.outcome is .Crashed { .. } && dt_ms < 10_000.0
+                        if hung.outcome is .Crashed { why } { assert why.contains("Step 'serve' timed out after 5s (last probe: connection refused on 127.0.0.1:") }
+                        let noisy = capsules.CapsuleExecutor.run_once(safe_cap, "noisy", "head", 1)
+                        assert noisy.outcome == .Passed
+                        assert worktree_count(safe_dir) == 1
+                    }
+                    // Two servers, each on a port of its own: `gate` only starts to serve once `api` answered it.
+                    let ask = "import os,urllib.request as u; assert os.environ['PORT'] not in os.environ['API']; u.urlopen(os.environ['API'], timeout=5).read(); exec(open('app.py').read())"
+                    let api = data.BootStep { name: "api", kind: .Some(.Server), ..safe_steps[0].clone() }
+                    let gate = data.BootStep { name: "gate", args: ["-c", ask], depends_on: ["api"], env: [data.EnvVar { key: "API", value: "http://127.0.0.1:$${STEP_API_PORT}/x" }], ..safe_steps[0].clone() }
+                    provide { capsules.WorldCapsuleExecutor(safe_dir, [gate, api.clone()], capsules.Limits {}) } {
+                        assert capsules.CapsuleExecutor.run_once(safe_cap, "noisy", "head", 1).outcome == .Passed
+                    }
+                    provide { capsules.WorldCapsuleExecutor(safe_dir, [data.BootStep { kind: .Some(.Command), ..api }], capsules.Limits {}) } {
+                        assert capsules.CapsuleExecutor.run_once(safe_cap, "noisy", "head", 1).outcome is .Crashed { why } && why.contains("needs a server step")
+                    }
+                    // A build that takes longer than a server may take to come up is fine; one that never ends has a limit of its own.
+                    let nap = data.BootStep { name: "build", command: "/usr/bin/python3", args: ["-c", "import time; time.sleep(4)"] }
+                    let built_steps: Vec<data.BootStep> = [nap, safe_steps[0].clone()]
+                    provide { capsules.WorldCapsuleExecutor(safe_dir, built_steps.clone(), capsules.Limits { boot_ms: 3_500 }) } {
+                        assert capsules.CapsuleExecutor.run_once(safe_cap, "noisy", "head", 1).outcome == .Passed
+                    }
+                    provide { capsules.WorldCapsuleExecutor(safe_dir, built_steps, capsules.Limits { build_ms: 400 }) } {
+                        let cut = capsules.CapsuleExecutor.run_once(safe_cap, "noisy", "head", 1)
+                        assert cut.outcome is .Crashed { why } && why.contains("build step 'build' timed out (400ms)")
+                        assert worktree_count(safe_dir) == 1
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "O3 GraphOwner RunCapsuleOp fails closed with ERR_UNKNOWN_CAPSULE for unfrozen IDs and remembers frozen capsules" {
+    provide { std.sys.Host, std.os.Libc, engine.Codes, outside.CommonCrypto, worlds.Native, worlds.ProxyNative, worlds.OtelNative, work.ChanSys, web.Sys } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "ws-o3-capmap")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let secrets_path = dir.join("secrets")?
+        std.sys.Fs.make_dir_all(secrets_path)?
+        let secrets = files.Folder.open(secrets_path) catch { _ => { assert false; return } }
+        provide { worlds.LiveWorlds(dir.path()), worlds.LiveProxy, worlds.LiveOtel, outside.AppleHashes, files.NoNotes, work.LiveChannels(dir.path()), web.Native.Live } {
+            provide { outside.DryRunWorlds } {
+                let owner = GraphOwner.open(dir.path(), secrets, true) catch { _ => { assert false; return } }
+                defer owner.close()
+                let mgr = worlds.Manager.new(dir.path())
+                let bid = base.Id<base.of.Board> { uuid: std.Uuid { hi: 99, lo: 1 } }
+                // Unfrozen capsule_id MUST fail closed with Blocked + ERR_UNKNOWN_CAPSULE (zero workshop-demo/alice fallback!).
+                let _ = owner.apply_order(.RunCapsuleOp {
+                    op_id: "op-unknown-1", board_id: bid, repo: dir.path(), capsule_id: "cap-never-frozen"
+                    base_ref: "base", head_ref: "fix"
+                }, mut mgr)
+                let ops = owner.ops_status()
+                assert ops.len() == 1 && ops[0].op_id == "op-unknown-1"
+                assert ops[0].verdict is .Some(v) && v.verdict == .Blocked && v.detail.contains("ERR_UNKNOWN_CAPSULE: capsule 'cap-never-frozen' is not frozen")
+            }
+        }
+    }
+}
+
+priv fn chunked(body: str) -> capsules.HttpExchangeRes { parse_http_exchange(std.bytes.of_str("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n$body")) }
+
+test "chunked bodies are put together from bytes: a letter split between chunks, and lengths that can't be" {
+    // "é" is C3 A9 and "🩸" F0 9F A9 B8: the first chunk ends inside "é", and every byte after it comes in a chunk of its own.
+    let raw = std.bytes.Bytes.new()
+    raw.push_str("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\na")
+    let letters: [u8; 6] = [0xC3, 0xA9, 0xF0, 0x9F, 0xA9, 0xB8]
+    for i in 0..6u64 {
+        if i > 0 { raw.push_str("1;note=x\r\n") }
+        raw.push_bytes(letters[i..i + 1]); raw.push_str("\r\n")
+    }
+    raw.push_str("0\r\n\r\n")
+    let whole = parse_http_exchange(raw.view_of())
+    assert whole.status == 200 && whole.error == "" && whole.body == "aé🩸"
+
+    assert chunked("2\r\né\r\n0\r\n\r\n").body == "é"
+    assert chunked("5\r\nhello\r\nA\r\n0123456789\r\n0\r\n\r\n").body == "hello0123456789"
+    assert chunked("5\r\nhel").body == "hel"
+    // The length counts bytes: this one ends inside the letter.
+    assert chunked("1\r\né\r\n0\r\n\r\n").error.contains("malformed chunk")
+
+    // 17 and more digits overflow a u64, 8 can still be too long, and 65,536 is the most.
+    for bad in ["11111111111111111", "FFFFFFFFFFFFFFFFFFFFFFFF", "00000000000000001", "FFFFFFFF", "10001", "-1", "0x5", "5 5", "zz", "", "é"] {
+        let refused = chunked("$bad\r\nhello\r\n0\r\n\r\n")
+        assert refused.error.contains("malformed chunk") && refused.body == ""
+    }
+    assert chunked("10000\r\nhello").body == "hello"
+}
+
+/// Answers `/split` with a letter split between two chunks, `/trickle` with one byte every 20 ms for a minute, and all else at once.
+const SLOW_SERVER: str = r#"
+import os, socket, threading, time
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", int(os.environ["PORT"]))); s.listen(16)
+def answer(c):
+    try:
+        ask = c.recv(65536).split(b" ")[1]
+        if ask == b"/split":
+            c.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\n\xc3\r\n"); time.sleep(.3); c.sendall(b"1\r\n\xa9\r\n0\r\n\r\n")
+        elif ask == b"/trickle":
+            c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
+            for _ in range(3000): c.sendall(b"."); time.sleep(.02)
+        else: c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+    except Exception: pass
+    c.close()
+while True:
+    c, _ = s.accept(); threading.Thread(target=answer, args=(c,), daemon=True).start()
+"#
+
+test "an answer that trickles ends at its timeout, and one split inside a letter comes whole" {
+    provide { std.sys.Host, capsules.NeverHalt, engine.Codes, worlds.Native } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "clawban-trickle")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        provide { worlds.LiveWorlds(dir.path()) } {
+            let port = outside.Worlds.allocate_port()?
+            let proc = outside.Worlds.spawn(outside.WorldSpawn {
+                world_id: data.WorldId.new("w-trickle"), repo: dir.path(), cwd: dir.path(), worktree_root: dir.path(), clawban_worktree: true
+                program: "/usr/bin/python3", args: ["-c", SLOW_SERVER.clone()], host: "127.0.0.1", port, port_allocated: true, approved: true
+            })?
+            defer stop_quiet(proc.handle, 200)
+            let world = capsules.BootedWorld { front_door_port: port, auth_token: "t" }
+            let is_up = false
+            for _ in 0..100u64 {
+                if front_door_exchange(world, capsules.HttpExchangeReq { method: "GET", path: "/ok" }, "", 1_000).body == "ok" { is_up = true; break }
+                std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
+            }
+            assert is_up
+            assert front_door_exchange(world, capsules.HttpExchangeReq { method: "GET", path: "/split" }, "", 5_000).body == "é"
+            let t0 = std.sys.Clock.now()
+            let slow = front_door_exchange(world, capsules.HttpExchangeReq { method: "GET", path: "/trickle" }, "", 700)
+            let took_ms = (std.sys.Clock.now() - t0) / 1_000_000
+            assert slow.error.contains("ERR_TIMEOUT") && took_ms >= 650 && took_ms < 3_000
+        }
+    }
+}
+
+/// Three refs: `base` answers "bad", `fix` "clean", and `hang` never comes up.
+const PROOF_REPO: str = r#"
+import os, subprocess, sys
+d = sys.argv[1]; os.makedirs(d, exist_ok=True)
+def git(*a): subprocess.run(["git", *a], cwd=d, check=True)
+git("init", "-q"); git("config", "user.email", "t@example.com"); git("config", "user.name", "T")
+app = '''import http.server, json, os
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        b = json.dumps({"val": "VAL"}).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+http.server.HTTPServer(("127.0.0.1", int(os.environ["PORT"])), H).serve_forever()
+'''
+for ref, src in (("base", app.replace("VAL", "bad")), ("fix", app.replace("VAL", "clean")), ("hang", "import time; time.sleep(60)")):
+    open(os.path.join(d, "app.py"), "w").write(src); git("add", "app.py"); git("commit", "-q", "-m", ref); git("branch", "-f", ref)
+"#
+
+priv fn freeze_order(repo: str, expected: str) -> data.WorkshopOrder {
+    .FreezeCapsule { id: "cap-p1", repo: repo.clone(), commit: "base", persona: "http", start_route: "/check", anchor: "json:$.val", schedule_json: "", assertion_name: "val_clean", expected: expected.clone() }
+}
+priv fn op_order(id: str, repo: str, base_ref: str) -> data.WorkshopOrder {
+    .RunCapsuleOp { op_id: id.clone(), board_id: base.Id<base.of.Board> { uuid: std.Uuid { hi: 99, lo: 1 } }, repo: repo.clone(), capsule_id: "cap-p1", base_ref: base_ref.clone(), head_ref: "fix" }
+}
+
+test "Capsules run beside the loop: orders come back at once, an operation runs once, a frozen id keeps its check, and the end waits for no run" {
+    provide { std.sys.Host, std.os.Libc, engine.Codes, outside.CommonCrypto, worlds.Native, worlds.ProxyNative, worlds.OtelNative, work.ChanSys, web.Sys, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "ws-p1-worker")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let secrets_path = dir.join("secrets")?
+        std.sys.Fs.make_dir_all(secrets_path)?
+        let secrets = files.Folder.open(secrets_path) catch { _ => { assert false; return } }
+        let repo = dir.join("repo")?
+        let init = std.sys.command("/usr/bin/python3"); init.args = ["-c", PROOF_REPO.clone(), repo.clone()]
+        assert std.sys.Process.run_status(init)?.status == .Code { code: 0 }
+        provide { worlds.LiveWorlds(dir.path()), worlds.LiveProxy, worlds.LiveOtel, outside.AppleHashes, files.NoNotes, work.LiveChannels(dir.path()), web.Native.Live } {
+            let owner = GraphOwner.open(dir.path(), secrets, true) catch { _ => { assert false; return } }
+            defer owner.close()
+            let mgr = worlds.Manager.new(dir.path())
+            let _ = owner.approved_recipes.insert(repo.clone(), [data.BootStep { name: "serve", command: "/usr/bin/python3", args: ["app.py"], ready_path: "/health" }])
+            assert owner.apply_order(freeze_order(repo, "clean"), mut mgr) && owner.capsule_state.error == ""
+            let digest = owner.capsule_state.check_digest.clone()
+
+            // The same id with another check is refused, and the first check stays. The same check again is fine.
+            assert owner.apply_order(freeze_order(repo, "bad"), mut mgr) && owner.capsule_state.error.contains("ERR_CAPSULE_FROZEN: 'cap-p1'")
+            assert owner.capsule_state.check_digest == digest
+            assert owner.frozen_capsules.lookup("cap-p1") is .Some(kept) && kept.check_digest == digest && kept.assertion.expected == "clean"
+            assert owner.apply_order(freeze_order(repo, "clean"), mut mgr) && owner.capsule_state.error == "" && owner.capsule_state.check_digest == digest
+
+            let (jobs, told): (std.sync.Channel<CapsuleJob>, std.sync.Channel<CapsuleDone>) = (std.sync.Channel.new<CapsuleJob>(1), std.sync.Channel.new<CapsuleDone>(1))
+            defer { std.sync.Channel.release(move jobs); std.sync.Channel.release(move told) }
+            scope {
+                let worker = fork { run_capsules(jobs, told) }
+                defer jobs.close()
+                let panel: data.WorkshopOrder = .RunCapsule { repo: repo.clone(), base_ref: "base", head_ref: "fix", tamper_check: "" }
+                let t0 = std.sys.Clock.now()
+                assert owner.apply_order(op_order("op-1", repo, "base"), mut mgr) && owner.apply_order(op_order("op-1", repo, "base"), mut mgr) && owner.apply_order(panel, mut mgr)
+                let longest = std.sys.Clock.now() - t0
+                assert owner.ops.len() == 1 && owner.ops[0].status == .Queued && owner.capsule_state.verdict == "Running" && owner.waiting.len() == 2 && owner.has_active_work()
+                assert owner.apply_order(panel, mut mgr) && owner.capsule_state.error.contains("ERR_CAPSULE_BUSY")
+
+                let turns = 0u64
+                while owner.has_active_work() && std.sys.Clock.now() - t0 < 90_000_000_000 {
+                    let at = std.sys.Clock.now()
+                    let _ = owner.pass_capsules(jobs, told)
+                    let took = std.sys.Clock.now() - at
+                    if took > longest { longest = took }
+                    turns += 1
+                    std.sys.Clock.sleep(std.time.Duration { ns: 20_000_000 })
+                }
+                // Many turns of the loop went by during the 12 runs, and none of them waited for one.
+                assert turns > 20 && longest < 500_000_000
+                assert owner.ops.len() == 1 && owner.ops[0].status == .Completed
+                assert owner.ops[0].verdict is .Some(v) && v.verdict == .Passed && v.base_red == 3 && v.head_green == 3 && v.check_digest == digest
+                assert owner.capsule_state.verdict == "Passed" && owner.capsule_state.runs.len() == 6
+                assert worktree_count(repo) == 1
+
+                // The program ends while a server doesn't come up (15 s): that run is given up and leaves nothing.
+                assert owner.apply_order(op_order("op-2", repo, "hang"), mut mgr) && owner.pass_capsules(jobs, told) && owner.ops[1].status == .Running
+                for _ in 0..200u64 {
+                    if worktree_count(repo) == 2 { break }
+                    std.sys.Clock.sleep(std.time.Duration { ns: 20_000_000 })
+                }
+                assert worktree_count(repo) == 2
+                let end = std.sys.Clock.now()
+                jobs.close()
+                std.tasks.Task.join_ok(move worker)
+                assert std.sys.Clock.now() - end < 5_000_000_000 && worktree_count(repo) == 1
+            }
+        }
+    }
+}
+
+test "a repo's boot steps still load after Learn wrote its routes into the same file" {
+    provide { std.sys.Host, learn.FsOthers } {
+        let dir = std.r#test.TempDir.with_prefix("ws-learn-steps")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let repo = dir.join("repo")?
+        std.sys.Fs.make_dir_all(std.path.join(repo, ".clawban"))?
+        std.sys.Fs.write(std.path.join(repo, ".clawban/workshop.json"), std.bytes.of_str(r#"{"steps":[{"name":"build","command":"/bin/echo","args":["é"]},{"name":"serve","command":"/usr/bin/python3","args":["app.py"],"ready_path":"/health"}]}"#))?
+        let .Ok(.Some(before)) = capsules.load_repo_boot_recipe(repo) else { assert false; return }
+        let facts: Vec<data.LearnFact> = [data.LearnFact { key: "route:GET:/ok", kind: "route", method: "GET", route: "/ok", status: .Proven { when: "now", evidence: "ok" }, http_status: 200 }]
+        let path = learn.export_recipe(repo, "abc12345", facts, keys.Redactor.new())?
+        assert std.sys.Fs.read_text(path)?.contains("abc12345") && before.len() == 2
+        assert capsules.load_repo_boot_recipe(repo) == .Ok(.Some(before))
+    }
+}
+
+test "a Capsule's World sends its PostHog events to a stand-in of its own, which ends with it and with a boot that fails" {
+    let ws = Shared.new_mutex<outside.WorldsState>(outside.WorldsState {})
+    defer Shared.release_mutex<outside.WorldsState>(move ws)
+    let ps = Shared.new_mutex<worlds.FakeProxyState>(worlds.FakeProxyState {})
+    defer Shared.release_mutex<worlds.FakeProxyState>(move ps)
+    provide { std.sys.Host, capsules.NeverHalt, engine.Codes, outside.FakeWorlds(ws), worlds.FakeProxy(ps) } { provide { LiveWorldRuntime } {
+        let steps: Vec<data.BootStep> = [data.BootStep { name: "web", command: "web", env: [data.EnvVar { key: "POSTHOG_HOST", value: "https://us.i.posthog.com" }] }]
+        let .Ok(world) = capsules.CapsuleWorldRuntime.boot("/r", "/w", "/w", steps, "", capsules.Limits {}) else { assert false; return }
+        assert Shared.with_mutex(ws) { mut s => s.spawned[0].env[s.spawned[0].env.len() - 2..] == [("POSTHOG_HOST", "http://localhost:44100"), ("VITE_PUBLIC_POSTHOG_HOST", "http://localhost:44100")] }
+        capsules.CapsuleWorldRuntime.stop(world)
+        assert Shared.with_mutex(ps) { mut s => s.stopped == [1, 1_001] }
+
+        Shared.with_mutex(ws) { mut s => s.probes.push(outside.ProbeResult { ready: false, status: 0, pid_alive: false }) }
+        assert capsules.CapsuleWorldRuntime.boot("/r", "/w", "/w", steps, "", capsules.Limits { boot_ms: 300 }) is .Err(_)
+        assert Shared.with_mutex(ps) { mut s => s.stopped == [1, 1_001, 1_002] }
+        // Without the stand-in the events would go to the real PostHog: nothing starts.
+        let before = Shared.with_mutex(ws) { mut s => s.spawned.len() }
+        Shared.with_mutex(ps) { mut s => s.refuses_posthog = true }
+        assert capsules.CapsuleWorldRuntime.boot("/r", "/w", "/w", steps, "", capsules.Limits {}) is .Err(_)
+        assert Shared.with_mutex(ws) { mut s => s.spawned.len() == before }
+    } }
+}

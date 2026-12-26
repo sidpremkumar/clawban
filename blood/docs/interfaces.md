@@ -116,8 +116,12 @@ no limit any more.
 | `screens.pick` | The menu of models, and a field with a list under it, for the other screens | `base`, `data`, `kit`, `ui` | 8 | with those | – |
 | `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 343 |
 | `screens.talk` | A thread's page as the chat's entries, for the Mac and the phone | `chat`, `data` | 8 | in `screens.captain` | |
-| `screens.tour` | Getting Started, Diagnostics | `data`, `kit`, `board`, `screens.settings` | 8 | 500 | 167 |
+| `screens.tour` | Getting Started, Diagnostics | `data`, `kit`, `screens.settings` | 8 | 500 | 167 |
 | `screens.yard` | The Shipping Yard's list | `data`, `kit` | 8 | 620 | 200 |
+| `screens.home` | Home, where the app opens: what needs the user, what was decided and what happened without them | `base`, `data`, `json`, `kit`, `screens.sent` | F | – | – |
+| `screens.work` | Work: tasks and missions in four states or in a project's columns, and the page of one of them with its talk, result, plan and changes | `base`, `data`, `json`, `kit`, `screens.board`, `screens.pulls`, `screens.sent` | F | – | – |
+| `screens.command` | The Clawban bar: goes to a place, answers with its source, or shows what would be done until the user confirms it | `base`, `data`, `kit`, `screens.sent` | F | – | – |
+| `screens.memory` | The screen of a later card of Flow Overhaul, a stub until then | `kit` | F | – | – |
 | `ios` | The iPhone app, with a UIKit view of its own | `chat`, `data`, `files`, `kit`, `screens.bridge`, `screens.inbox`, `screens.missions`, `screens.page`, `screens.talk` | 9 | 3,000 | 1,000 |
 | `update` | Beta and release updates, in the app's process | `outside` | 10 | 2,000 | 1,000 |
 
@@ -546,7 +550,7 @@ ones without a certificate our own builds have. A path or a pid could be another
   too, and so is the user's word inside a record. What an agent hands in comes as a draft, such as `StageDraft`,
   `AcceptanceDraft`, `ReviewDraft`, `InboxDraft` or `CanvasDraft`, which has no room for it, for who sent it, or for what became
   of it. A tool that takes a `status` for a criterion refuses any but `failing`. On the Bridge, screens show the rows of which
-  `BridgeRow.waits(at)` is true. The groups of agents in the sidebar and the Shipping Yard are `CardRow.group(at)`, and `MarkRead`
+  `BridgeRow.waits(at)` is true. The groups of agents in the menu bar and the Shipping Yard are `CardRow.group(at)`, and `MarkRead`
   without a card reads by the same.
 - **A mission's `Answer` and `Continue` may be passed on** for the user, by the board's captain or that mission's own mate.
   `missions` alone checks that `Ask.by` is one of the two and refuses all other agents; the engine passes `Ask.by` on as it is.
@@ -629,7 +633,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | SHA-256: digests, sign-ins, tokens | `outside.Hashes`, 32 bytes | `outside.AppleHashes` with `outside.CommonCrypto`, both from the entry | none: the real one works in tests |
 | T3 Code, Rex | `outside.Agents` | `t3`, `rex` | `outside.FakeAgents` |
 | What happens in Rex's panes, so that `monitor` looks at once | `outside.RexStirs`, for one listener | `rex`, over `Programs` | `FakeRexStirs` |
-| Trying a key, signing in, how a service stands | `outside.Accounts` | `engine.main`, over `linear`, `github`, `t3` and `rex` | `FakeSystem` |
+| Trying a key, signing in, how a service stands, installing Hex | `outside.Accounts` | `engine.main`, over `linear`, `github`, `t3` and `rex` | `FakeSystem` |
 | Dictation with Hex, only between the user's two presses | `outside.Dictation`; `rest` gives a recording up when the engine ends | `work`, over `Programs` | a layer in the test |
 | Clawban's hook in the command lines' settings | `outside.RexHooks` | `rex`, over `Others` | `FakeRexHooks` |
 | Restarts of coordinators' sessions | `outside.Restarts` | `engine`, over the data folder | `FakeRestarts` in `crew`'s tests |

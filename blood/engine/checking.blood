@@ -13,9 +13,11 @@ pub struct SetUp {
     pub hooks: Vec<data.HookRow> = [], pub tools: Vec<data.ToolsRow> = [], pub repo: Option<data.LocalRepo> = .None, pub needs: Vec<data.NeedRow> = []
     /// By the path of a repository in the settings, whether it is set up for Clove. One that can't be read now isn't here.
     pub clove: Map<str, bool> = Map.new()
+    /// The skill packs there are to pick, by [[data.pack_id]]. `.None` when nobody looked.
+    pub packs: Option<Vec<str>> = .None
 }
 
-pub bundle SetsUp = { outside.Accounts, outside.Desktop, outside.Secrets, outside.RexHooks, outside.AgentTools, outside.Repos, outside.Dictation }
+pub bundle SetsUp = { outside.Accounts, outside.Desktop, outside.Secrets, outside.RexHooks, outside.AgentTools, outside.Repos, outside.Dictation, outside.VoicePrograms }
 
 const SECRETS: [str; 4] = [data.LINEAR_KEY, data.LINEAR_SIGN_IN, data.GRAFANA_TOKEN, data.T3_TOKEN]
 /// Longer than any key, and short enough for a header.
@@ -24,7 +26,7 @@ const LONGEST_KEY: u64 = 4_096
 const NOWHERE: str = "?"
 
 /// Whether it is for `set_up`. Such a command never comes to the owner, so neither it nor its answer is in a file.
-fn is_set_up(what: data.AppCommand) -> bool { what is .SetSecret { .. } || what is .SignIn || what is .EndSignIn || what is .Recheck { .. } || what is .T3 { .. } || what is .ConnectT3 || what is .ConfirmGrafana { .. } || what is .Tools { .. } || what is .Dictate { .. } || what is .AddRepo { .. } || what is .FindSetting { .. } || what is .FetchIcon { .. } }
+fn is_set_up(what: data.AppCommand) -> bool { what is .SetSecret { .. } || what is .SignIn || what is .EndSignIn || what is .InstallHex || what is .Recheck { .. } || what is .T3 { .. } || what is .ConnectT3 || what is .ConfirmGrafana { .. } || what is .Tools { .. } || what is .Dictate { .. } || what is .Voice { .. } || what is .AddRepo { .. } || what is .FindSetting { .. } || what is .FetchIcon { .. } }
 
 /// Whether the user has these on.
 @derive(Copy, Eq) pub struct Uses { pub rex: bool, pub hex: bool }
@@ -32,10 +34,17 @@ fn is_set_up(what: data.AppCommand) -> bool { what is .SetSecret { .. } || what 
 /// For the worker who does it. `home` is the data folder, and `signing_in` is the one that the live `outside.Accounts` looks at too.
 pub shareable service SettingUp { fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses); }
 
-pub layer InSettingUp(desk: std.sync.Sink<Question>, bell: std.sys.Waker, home: str, signing_in: Shared<std.sync.Mutex<SignIns>>): SettingUp needs { SetsUp, Finds, Fetches, Passes } {
+pub layer InSettingUp(desk: std.sync.Sink<Question>, bell: std.sys.Waker, home: str, signing_in: Shared<std.sync.Mutex<SignIns>>, homes: Homes): SettingUp needs { SetsUp, Finds, Fetches, Passes, outside.Others, data.Boards } {
     fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses) {
         let found: Result<SetUp, outside.Failed> = if what is .FindSetting { words } { try { SetUp { answer: find_setting(home, words)? } } } else if what is .FetchIcon { url } { try { SetUp { answer: fetch_icon(home, url)? } } } else { try set_up(what, grafana, repos, uses, signing_in) }
-        let came: Result<SetUp, data.Refused> = match found { .Ok(done) => .Ok(done), .Err(why) => .Err(refusal(why)) }
+        let packs: Option<Vec<str>> = .None
+        if found.is_ok() && what is .Recheck { by_itself } && by_itself != .Some(true) {
+            // Those of the settings and those of the boards.
+            let all: Vec<str> = repos.clone()
+            all.append_move((data.of_boards({ boards => folders(boards) }) catch { data.Gone { .. } => .None }) ?? [])
+            packs = .Some(skills.packs_there(homes.claude_now(), homes.home, all))
+        }
+        let came: Result<SetUp, data.Refused> = match found { .Ok(done) => .Ok(SetUp { packs, ..done }), .Err(why) => .Err(refusal(why)) }
         // An engine that is gone needs no word of it.
         let _ = (try asked_of(desk, bell, .SetUp { change: change.clone(), came })).is_ok()
     }
@@ -62,6 +71,11 @@ fn set_up(what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses, sign
             outside.Secrets.may_set()?
             outside.Accounts.connect_t3()?
             SetUp { answer: told_of(["Connected to T3 Code."]), services: [outside.Accounts.stands(.T3)], ready: ready(), grafana_for: grafana_for() }
+        }
+        .InstallHex => {
+            outside.Accounts.install_hex()?
+            let row: data.ServiceRow = outside.Accounts.stands(.Hex)
+            SetUp { answer: told_of([hex_next(row)]), services: [row] }
         }
         .ConfirmGrafana { address } => {
             if address.trim() != grafana.trim() || base.web_address(address) is .None { fail not_that("Another address is saved for Grafana by now. Look at it again.") }
@@ -106,6 +120,7 @@ fn set_up(what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses, sign
             outside.Dictation.cancel()?
             SetUp { answer: told_of([]) }
         }
+        .Voice { what: work } => SetUp { answer: told_of(voice_work(work)?) }
         .AddRepo { folder } => {
             let r: outside.Repo = outside.Repos.repo(folder)?
             let parts: Vec<str> = r.path.split("/")
@@ -115,6 +130,20 @@ fn set_up(what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses, sign
         _ => fail outside.Failed { fault: .NotReady, why: NOT_YET }
     }
 }
+
+/// What is left to do once Hex is on this Mac. Only the user can give it the microphone.
+fn hex_next(row: data.ServiceRow) -> str { if row.state is .Works { "${row.says} is ready." } else { "Hex is installed. Open Hex.app to finish mic permissions." } }
+
+/// What the user's own program for voice comes to, as the notes of an answer.
+priv fn voice_work(what: data.VoiceWork) -> Vec<str> needs { outside.VoicePrograms } fails { outside.Failed } {
+    match what {
+        .Check { with, speaks } => if outside.VoicePrograms.check(tool_for(with, speaks)?)? is .Some(copy) { [copy.tool.clone(), copy.path.clone(), copy.sha256.clone()] } else { [] }
+        .Allow { tool, path, sha256 } => { outside.VoicePrograms.allow(outside.VoiceCopy { tool: tool.clone(), path: path.clone(), sha256: sha256.clone() })?; [] }
+        .Hear { with } => [outside.VoicePrograms.hear(tool_for(with, false)?)?]
+        .Speak { with, text } => { outside.VoicePrograms.speak(tool_for(with, true)?, text)?; [] }
+    }
+}
+priv fn tool_for(with: data.VoiceBackend, speaks: bool) -> outside.VoiceTool fails { outside.Failed } { outside.voice_tool(with, speaks) ?? fail not_that("No program is picked for that.") }
 
 priv fn has_only_rex() -> bool needs { outside.Accounts } { outside.Accounts.is_here(.Rex) && !outside.Accounts.is_here(.T3) }
 

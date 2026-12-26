@@ -170,7 +170,7 @@ int main(void) {
         NSView *blood = [of new];
         [g_win.contentView addSubview:blood];
         SlotAt flair[3];
-        for (uint32_t i = 0, motions[] = { 7, 8, 14 }; i < 3; i++) flair[i] = (SlotAt){ .slot = MOVING_SLOTS + motions[i] * 256, .shown = 1, .light = 1, .w = 200, .h = 100, .radius = 2 };
+        for (uint32_t i = 0, motions[] = { 12, 13, 19 }; i < 3; i++) flair[i] = (SlotAt){ .slot = MOVING_SLOTS + motions[i] * 256, .shown = 1, .light = 1, .w = 200, .h = 100, .radius = 2 };
         int rains[2];
         for (int front = 0; front < 2; front++) {
             class_replaceMethod(object_getClass(NSApp), @selector(isActive), imp_implementationWithBlock(^BOOL(id app) { (void)app; return front; }), "c@:");
@@ -190,7 +190,7 @@ int main(void) {
         class_replaceMethod(NSWorkspace.class, @selector(accessibilityDisplayShouldReduceMotion), imp_implementationWithBlock(^BOOL(id space) { (void)space; return YES; }), "c@:");
         shell_slots_place(7, flair, 0);
         SlotAt still[5];
-        for (uint32_t i = 0, motions[] = { 6, 8, 14, 15, 16 }; i < 5; i++) still[i] = (SlotAt){ .slot = MOVING_SLOTS + motions[i] * 256, .shown = 1, .light = 1, .w = 200, .h = 100, .radius = 2 };
+        for (uint32_t i = 0, motions[] = { 11, 13, 19, 20, 21 }; i < 5; i++) still[i] = (SlotAt){ .slot = MOVING_SLOTS + motions[i] * 256, .shown = 1, .light = 1, .w = 200, .h = 100, .radius = 2 };
         shell_slots_place(7, still, 5);
         int moves = 0, there = 0;
         for (NSView *slot in g_win.contentView.subviews) moves += stirs(slot.subviews.firstObject.layer), there += slot.subviews.firstObject.layer.sublayers.count > 0;

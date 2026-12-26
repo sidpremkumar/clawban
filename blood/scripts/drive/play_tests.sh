@@ -34,12 +34,26 @@ if pgrep -fl "^/bin/sleep $long$"; then echo "FAIL  left behind without a watch"
 unset MEASURE_USAGE
 # The touch comes once the app has started something itself. "parts" would start it five times.
 sed -i '' "s|^wait|echo started >> '$place/starts'; wait|" "$place/long"
+once_started() { for _ in {1..400}; do ! pgrep -qf "^/bin/sleep $long$" || break; sleep 0.05; done; echo "$1" > "$MEASURE_FAKE"; }
 for case in "" "windows parts"; do
-    (for _ in {1..400}; do ! pgrep -qf "^/bin/sleep $long$" || break; sleep 0.05; done; echo "idle 0" > "$MEASURE_FAKE") &
+    once_started "idle 0" &
     # shellcheck disable=SC2086 # two words or none
     play 3 "stopped: someone used this Mac" "idle 400" "$place/long" $case
     if pgrep -fl "^/bin/sleep $long$"; then echo "FAIL  left behind"; exit 1; fi
 done
 play 3 "refused parts: someone used this Mac" "idle 299" "$place/long" windows parts
-[ "$(wc -l < "$place/starts")" -eq 2 ] || { echo "FAIL  it started the app again after the touch"; exit 1; }
-echo "OK: refused, ended at a touch or without its watch with nothing left, and passed; no real app on made-up facts"
+# Behind the locked screen: only there, only after five minutes, and only until it is unlocked.
+locked() { play "$@" --locked mac accent; }
+locked 3 "the screen isn't locked" "idle 400 locked 0 since 400" "$place/long"
+locked 3 "locked for 299 s, not 5 minutes" "idle 400 locked 1 since 299" "$place/long"
+[ "$(wc -l < "$place/starts")" -eq 2 ] || { echo "FAIL  it started the app again after the touch, or before it might"; exit 1; }
+play 3 "the screen is locked" "idle 400 locked 1 since 400" "$place/short" mac accent
+play 2 "nothing gets the keyboard" "idle 400 locked 1 since 400" "$place/short" --locked --takes-focus mac accent
+locked 0 "passed" "idle 400 locked 1 since 400" "$place/short"
+for case in "mac accent" "windows parts"; do
+    once_started "idle 400 locked 0 since 400" &
+    # shellcheck disable=SC2086 # two words
+    play 3 "stopped: the screen isn't locked" "idle 400 locked 1 since 400" "$place/long" --locked $case
+    if pgrep -fl "^/bin/sleep $long$"; then echo "FAIL  left behind once unlocked"; exit 1; fi
+done
+echo "OK: refused, ended at a touch, at the unlocking or without its watch with nothing left, and passed; no real app on made-up facts"

@@ -1,0 +1,232 @@
+/// What Clawban knows of one project. The window makes `Page` of what the engine sent about that project alone, and does what waits in
+/// `outs`. All of it is plain words here: which source a memory has and whether that still holds is `mac/flow_memory.blood`'s to say.
+namespace screens.memory
+
+/// How high a line is until it was laid out once.
+priv const GUESS: f32 = 84.0
+
+@derive(Copy, Eq) pub enum Section { Likes, Decided, Works, Tried, Stale }
+
+pub fn Section.title(s: Section) -> str { match s { .Likes => "How you like it", .Decided => "Decided", .Works => "How it works", .Tried => "Tried, didn't work", .Stale => "Might be out of date" } }
+
+@derive(Eq) pub struct Entry {
+    pub id: str
+    pub text: str
+    pub section: Section
+    pub day: str
+    /// Where it comes from, in words, and whether that can be opened.
+    pub source: str
+    pub leads: bool = false
+    /// What speaks against it, for `Section.Stale`.
+    pub why: str = ""
+    /// In lower case, with and without accents: what a search looks through.
+    pub finds: str
+    /// A change of it is on its way. `trouble` is why the last one wasn't done, and `unsent` what it would have said.
+    pub busy: bool = false
+    pub trouble: str = ""
+    pub unsent: str = ""
+}
+
+@derive(Eq) pub struct Page {
+    /// The newest first.
+    pub entries: Vec<Entry> = []
+    /// The files of the repository that changed since Workshop learned from them, if it learned this one.
+    pub files: Vec<str> = []
+    pub is_learned: bool = false
+    pub packs: Vec<str> = []
+}
+
+@derive(Eq) pub enum Out {
+    Edit { id: str, text: str }
+    /// The unsent words of an edit aren't wanted any more.
+    Drop { id: str }
+    Forget { id: str }
+    /// Look again whether all of it still holds.
+    Check
+    /// What the memory comes from.
+    Open { id: str }
+    /// The skill packs in Settings.
+    Packs
+    Workshop
+}
+
+pub enum In {
+    List { what: kit.ScrollIn }, Search { what: kit.FieldIn }, ClearSearch
+    Edit { id: str }, Words { what: kit.FieldIn }, Save, Keep
+    Forget { id: str }, Spare, ForgetNow
+    Check, Open { id: str }, Packs, Workshop
+}
+
+/// One line of the list.
+@derive(Eq) enum Line { Offline, Heading(Section, u64), Entry(str), Fresh, Files, Nothing, NoMatch, PacksHeading(u64), Packs }
+
+pub struct Memory {
+    /// The id of its view, which `draw` gets the last part of as its key.
+    pub at: ui.Id
+    pub width: f32 = 1000.0
+    pub outs: Vec<Out> = []
+    /// Why no engine is there. What is on screen stays, and nothing can be sent.
+    pub apart: str = ""
+    /// A check runs, or in words when the last one was through.
+    pub checking: bool = false
+    pub checked: str = ""
+    /// None until Workshop said what this project has.
+    page: Option<Page> = .None
+    offline: bool = false
+    search: ui.TextField = ui.TextField {}
+    /// The memory being edited with its words, and the one that "Forget" asks about.
+    editing: Option<str> = .None
+    words: ui.TextField = ui.TextField {}
+    forgetting: Option<str> = .None
+    lines: Vec<Line> = []
+    list: kit.Scroll
+}
+
+pub fn Memory.new(at: ui.Id) -> Memory { Memory { at, list: kit.Scroll.new([]) } }
+/// The memory being edited, and its words as they are now.
+pub fn Memory.edited(s: Memory) -> Option<(str, str)> { if s.editing is .Some(id) { .Some((id.clone(), s.words.value.clone())) } else { .None } }
+
+/// Another project shows, and nothing that was begun about the one before.
+pub fn Memory.clear(mut s: Memory) {
+    s.page = .None
+    s.editing = .None
+    s.words = ui.TextField {}
+    s.forgetting = .None
+    s.search = ui.TextField {}
+    s.lines = []
+    s.list = kit.Scroll.new([])
+}
+
+/// What is known now. `offline` is whether Workshop, which keeps it, is away.
+pub fn Memory.show(mut s: Memory, page: Option<Page>, offline: bool) {
+    if s.page == page && s.offline == offline { return }
+    s.page = page.clone()
+    s.offline = offline
+    // Forgotten elsewhere meanwhile: there is nothing left to ask about.
+    if s.forgetting is .Some(id) && s.entry(id).is_none() { s.forgetting = .None }
+    if s.editing is .Some(id) && s.entry(id).is_none() { s.editing = .None }
+    s.relist()
+}
+
+fn Memory.entry(s: Memory, id: str) -> Option<Entry> { s.page?.entries.find({ one => one.id == id }) }
+fn Memory.asked_about(s: Memory) -> Option<Entry> { s.entry(s.forgetting?) }
+fn Memory.can_send(s: Memory) -> bool { s.apart == "" }
+
+// The list.
+
+priv fn Memory.words_of_search(s: Memory) -> Vec<str> { [word.clone() for word in std.text.lower(s.search.value.trim()).split(" ") if word != ""] }
+
+fn Memory.relist(mut s: Memory) {
+    let lines = s.all_lines()
+    if lines == s.lines { return }
+    let sizes: Vec<f32> = [if s.lines.view_of().find_index({ was => was == line }) is .Some(i) { s.list.size(i) } else { GUESS } for line in lines]
+    let first = s.list.first()
+    let top: u64 = if first < s.lines.len() && lines.view_of().find_index({ line => line == s.lines[first] }) is .Some(i) { i } else { 0 }
+    s.list.refill(sizes, top)
+    s.list.kept = .None
+    s.lines = lines
+}
+
+priv fn Memory.all_lines(s: Memory) -> Vec<Line> {
+    let .Some(page) = s.page else { return [] }
+    let (words, out): (Vec<str>, Vec<Line>) = (s.words_of_search(), if s.offline { [.Offline] } else { [] })
+    let found = 0
+    if page.entries.is_empty() { out.push(.Nothing) }
+    for section in [Section.Likes, .Decided, .Works, .Tried, .Stale] {
+        // Every word has to be in it.
+        let ids = [one.id.clone() for one in page.entries if one.section == section && !words.any({ word => !one.finds.contains(word) })]
+        found += ids.len()
+        let files = section == .Stale && words.is_empty() && !page.files.is_empty()
+        let says_fresh = section == .Stale && words.is_empty() && !page.entries.is_empty() && ids.is_empty() && !files
+        if ids.is_empty() && !files && !says_fresh { continue }
+        out.push(.Heading(section, ids.len()))
+        for id in ids { out.push(.Entry(id.clone())) }
+        if files { out.push(.Files) }
+        if says_fresh { out.push(.Fresh) }
+    }
+    if !page.entries.is_empty() && found == 0 { out.push(.NoMatch) }
+    if words.is_empty() && !page.packs.is_empty() { out.append_move([Line.PacksHeading(page.packs.len()), .Packs]) }
+    out
+}
+
+fn line_key(line: Line) -> str {
+    match line {
+        .Offline => "offline", .Heading(section, _) => "heading-${section.title()}", .Entry(id) => "entry-$id", .Fresh => "fresh", .Files => "files"
+        .Nothing => "nothing", .NoMatch => "no-match", .PacksHeading(_) => "packs-heading", .Packs => "packs"
+    }
+}
+
+/// After each layout. Whether another one is needed.
+pub fn Memory.measured<Msg>(mut s: Memory, w: ui.Scene<Msg>) -> bool {
+    if !kit.is_there(w, s.at) { return false }
+    let kept: Option<u64> = .None
+    let strip = s.at.child("list").child("rows").child("strip")
+    for i in 0..s.lines.len() { if kept.is_none() && kit.has_focus_in(w, strip.child(line_key(s.lines[i]))) { kept = .Some(i) } }
+    s.list.kept = kept
+    s.list.measured(w, s.at.child("list"))
+}
+
+// What the user does.
+
+/// The field in which that memory is written anew.
+fn Memory.field_at(s: Memory, id: str) -> ui.Id { s.at.child("list").child("rows").child("strip").child("entry-$id").child("middle").child("whole").child("words").child("text") }
+
+priv fn Memory.edits(mut s: Memory, id: str, mut cmds: ui.Cmds<In>) {
+    let .Some(one) = s.entry(id) else { return }
+    s.editing = .Some(id.clone())
+    s.words = ui.TextField {}
+    s.words.set(if one.unsent == "" { one.text } else { one.unsent })
+    cmds.focus(s.field_at(id))
+}
+
+/// What would be remembered.
+fn Memory.typed(s: Memory) -> str { s.words.value.trim().clone() }
+
+priv fn Memory.saves(mut s: Memory) {
+    let (.Some(id), text) = (s.editing.clone(), s.typed()) else { return }
+    let .Some(one) = s.entry(id) else { return }
+    // Nothing remembered is "Forget", which asks first.
+    if text == "" || !s.can_send() || one.busy { return }
+    if text == one.text { return s.leaves_edit() }
+    s.outs.push(.Edit { id: id.clone(), text })
+    s.editing = .None
+}
+
+/// Without saving. The memory stands as it was.
+priv fn Memory.leaves_edit(mut s: Memory) {
+    let .Some(id) = std.mem.replace(mut s.editing, .None) else { return }
+    if s.entry(id) is .Some(one) && one.unsent != "" { s.outs.push(.Drop { id: id.clone() }) }
+}
+
+pub fn Memory.on(mut s: Memory, move input: In, mut cmds: ui.Cmds<In>) {
+    match input {
+        .List { what } => s.list.on(what, mut cmds, { what => In.List { what } })
+        .Search { what } => match what {
+            .Change { change } => { s.search.apply_change(change); s.relist() }
+            .Escape => { s.search = ui.TextField {}; s.relist() }
+            _ => ()
+        }
+        .ClearSearch => { s.search = ui.TextField {}; s.relist() }
+        .Edit { id } => { s.leaves_edit(); s.edits(id, mut cmds) }
+        .Words { what } => match what {
+            .Change { change } => if s.editing.is_some() { let _ = s.words.apply_change(change) }
+            .Submit => s.saves()
+            .Escape => s.leaves_edit()
+            .Leave => ()
+        }
+        .Save => s.saves()
+        .Keep => s.leaves_edit()
+        .Forget { id } => if s.can_send() && s.entry(id) is .Some(one) && !one.busy { s.forgetting = .Some(id) }
+        .Spare => s.forgetting = .None
+        .ForgetNow => {
+            let .Some(id) = std.mem.replace(mut s.forgetting, .None) else { return }
+            if !s.can_send() { return }
+            if s.editing == .Some(id.clone()) { s.leaves_edit() }
+            s.outs.push(.Forget { id })
+        }
+        .Check => if s.can_send() && !s.checking { s.outs.push(.Check) }
+        .Open { id } => s.outs.push(.Open { id })
+        .Packs => s.outs.push(.Packs)
+        .Workshop => s.outs.push(.Workshop)
+    }
+}

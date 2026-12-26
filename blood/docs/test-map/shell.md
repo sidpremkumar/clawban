@@ -3,7 +3,7 @@
 | Rust test | Blood |
 | --- | --- |
 | `mac/src/shell/tests.rs` `the_menus_have_every_command_with_its_shortcut` | `mac/menus_tests.blood` "the menus have every command with its shortcut, and no shortcut twice". The menu "Screens" is the Rust demo's and isn't ported |
-| `mac/src/shell/tests.rs` `the_text_grows_until_its_menu_item_is_off` | `mac/menus_tests.blood` "items are off when they can't do anything, and some come and go"; `kit/theme/theme_tests.blood` "text sizes are the Rust kit's, larger on an iPhone, and follow the zoom"; played in `scripts/drive/cases/mac/menus.txt` |
+| `mac/src/shell/tests.rs` `the_text_grows_until_its_menu_item_is_off` | `mac/menus_tests.blood` "items are off when they can't do anything, and some come and go"; `kit/theme/theme_tests.blood` "text sizes are one scale, larger on an iPhone, and follow the zoom"; played in `scripts/drive/cases/mac/menus.txt` |
 | `mac/src/shell/tests.rs` `a_theme_from_the_menu_colours_the_window` | `mac/menus_tests.blood` "items are off when they can't do anything, and some come and go"; the colour on screen in `scripts/drive/cases/mac/menus.txt` and `scripts/drive/cases/mac/frames.txt`. Themes other than Classic are step 8's |
 | `mac/src/shell/tests.rs` `menu_items_open_their_screens` | `mac/tour_tests.blood` "the first launch opens the tour once, and no other launch and no test does", "Diagnostics takes the board's place, reads the log each time it is asked, and any board takes its place" and "the menu bar goes to the Bridge and back"; the other screens each in the tests of their own area |
 | `mac/src/shell/tests.rs` `what_no_screen_answers_yet_says_so` | not covered: only the unfinished Rust app needed it; the placeholder window shows the command instead |
@@ -26,7 +26,7 @@
 | `mac/src/shell/tests.rs` `everything_in_the_sidebar_and_toolbar_is_reached_with_tab` | `sidebar/sidebar_tests.blood` "everything in the sidebar is reached with Tab, and has a name". The toolbar comes with step 8 |
 | `mac/src/shell/tests.rs` `an_agent_to_review_opens_its_pull_request` | `mac/places_tests.blood` "what says GitHub opens in the browser whatever the settings say, and what says Linear or neither goes by them" |
 | `mac/src/shell/tests.rs` `a_card_is_added_from_the_menu_bar` | `mac/quick_tests.blood` "a card is added from the menu bar without the window" |
-| `mac/src/platform/tray.rs` `voiceover_says_how_many_cards_wait` | `mac/tray_tests.blood` "the menu bar's item lists the agents, the most urgent first, and counts the cards that wait" |
+| `mac/src/platform/tray.rs` `voiceover_says_how_many_cards_wait` | `mac/tray_tests.blood` "the menu bar's item lists the agents, the most urgent first, and counts what waits" |
 | `mac/src/shell/tests.rs` `the_first_launch_imports_a_copy_and_remembers_where_it_came_from` | not covered: there is no import screen here: the engine opens the older folder itself. What it does with it is in `store/older_tests.blood` |
 | `mac/src/shell/tests.rs` `an_import_that_fails_leaves_the_first_launch_with_the_reason` | not covered: there is no import screen here: the engine opens the older folder itself. What it does with it is in `store/older_tests.blood` |
 | `mac/src/shell/tests.rs` `new_board_goes_on_without_an_import` | `mac/window_tests.blood` "a window without any board offers what helps: a new one, Getting Started, and Rex where only that is there" |

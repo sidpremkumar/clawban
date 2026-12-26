@@ -34,8 +34,10 @@ pub fn sections() -> Vec<Section> {
         ("linear", "integrations", "Linear", "checklist", "Sign in with Linear or an API key", "login sign in api key issues tickets oauth account"),
         ("grafana", "integrations", "Grafana", "chart.bar", "Grafana URL and token so the captain and mates can chart live queries on canvases", "charts prometheus clickhouse token metrics canvas"),
         ("hex", "integrations", "Hex", "mic", "Hex's MCP server for the agents' command lines (anoma.ly/hex)", "voice dictation speech microphone mic meetings transcript whisper parakeet anoma.ly mcp"),
+        ("voice", "voice", "Voice", "mic", "What hears you and what speaks to you, on this Mac", "speech to text speaking listening talk stt tts whisper mlx apple spoken acknowledgement"),
         ("links", "links", "Links", "link", "Where Linear tickets, pull requests and pasted PR links open: Clawban's chat, T3 Code, Rex, the browser, Donzo", "open paste pr pull request github url browser donzo t3 chat cmd v cmd n session review link"),
         ("captainInstructions", "captain", "Captain instructions", "text.bubble", "Standing instructions every board's captain follows", "prompt rules system prompt standing global instructions"),
+        ("skills", "skills", "Skill packs", "sparkles", "SKILL.md packs that every agent Clawban starts is given, and the repositories trusted to bring theirs", "skill.md skills pack trust repository repo project global prompt instructions"),
         ("missions", "captain", "Missions", "flag", "How many of a mission's stages build in parallel", "mission stages parallel concurrency limit wave worktree at once"),
         ("dueToday", "captain", "Due Today board", "calendar", "A daily board of Linear tickets due today, with a captain", "due overdue daily automatic today"),
         ("reviews", "reviews", "Pull request reviews", "arrow.triangle.pull", "Your own review buttons, the bots whose open threads are flagged, and how PRs merge", "action command button bugbot bot merge squash rebase github"),
@@ -53,6 +55,7 @@ pub fn sections() -> Vec<Section> {
 /// By a setting's key, or else by its kind.
 priv fn choices_of(key: str, kind: str) -> Vec<(str, str)> {
     if key == "reminders.afterHours" { return [("2", "2 hours"), ("4", "4 hours"), ("8", "8 hours"), ("24", "24 hours")] }
+    if key == "voice.ttsBackend" { return [("\"apple\"", "Apple"), ("\"mlx_audio\"", "MLX Audio"), ("\"off\"", "Off")] }
     match kind {
         "base.LookMode" => [("\"system\"", "System"), ("\"dark\"", "Dark"), ("\"light\"", "Light")]
         "Option<LinearTarget>" => [("null", "Automatic"), ("\"linearApp\"", "Linear app"), ("\"donzo\"", "Donzo"), ("\"browser\"", "Browser")]
@@ -62,6 +65,7 @@ priv fn choices_of(key: str, kind: str) -> Vec<(str, str)> {
         "SessionTarget" => [("\"clawban\"", "In Clawban"), ("\"agentApp\"", "In T3 Code / Rex")]
         "MergeMethod" => [("\"squash\"", "Squash and merge"), ("\"merge\"", "Create a merge commit"), ("\"rebase\"", "Rebase and merge")]
         "RexCli" => [("\"claude\"", "Claude Code"), ("\"codex\"", "Codex"), ("\"agy\"", "Antigravity")]
+        "VoiceBackend" => [("\"apple\"", "Apple"), ("\"whisper_cpp\"", "whisper.cpp"), ("\"mlx_audio\"", "MLX Audio"), ("\"hex\"", "Hex")]
         _ => []
     }
 }
@@ -109,8 +113,13 @@ pub fn settings() -> Vec<Setting> {
         ("rex.defaultCli.minion", "RexCli", ".Claude", "rex", "Minions run in", ""),
         ("rex.enabled", "bool", "false", "rex", "Use Rex", ""),
         ("rex.localRepos", "Vec<json.Kept<LocalRepo>>", "[]", "rex", "Repositories", ""),
+        ("skills.selectedPacks", "Vec<str>", "[]", "skills", "Packs", "The packs that go into the prompt of each agent Clawban starts."),
+        ("skills.trustedRepos", "Vec<str>", "[]", "skills", "Trusted repositories", "Folders whose `.claude/skills` may go into a prompt. Of any other none does."),
         ("t3.model", "Option<str>", ".None", "models", "Model", "Unset, it is T3 Code's own choice."),
         ("t3.models", "json.Kept<ByRole<T3Model>>", "no_models()", "models", "Model for each role", "Unset, it is the model above."),
         ("t3.provider", "Option<str>", ".None", "models", "Provider", ""),
+        ("voice.spokenAcks", "bool", "true", "voice", "Speak acknowledgements", "Says a few words when it has heard you."),
+        ("voice.sttBackend", "VoiceBackend", ".Apple", "voice", "Speech to text", "What writes down what you say."),
+        ("voice.ttsBackend", "VoiceBackend", ".Apple", "voice", "Text to speech", "What reads answers to you."),
     ]]
 }

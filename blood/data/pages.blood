@@ -15,6 +15,12 @@ namespace data
     Mission(base.Id<base.of.Mission>)
     /// All that waits on the user, across the boards.
     Bridge
+    /// The same with its numbers, which every count of it is taken from: `Own.NeedsYou`.
+    NeedsYou
+    /// What was decided and learned, the newest first: `Own.Journal`.
+    Journal
+    /// What Workshop remembers for a board: `Own.Memory`.
+    Memory(base.Id<base.of.Board>)
     /// The pull requests of a board's cards, or those of a review board.
     Pulls(base.Id<base.of.Board>)
     Pull(str)
@@ -51,6 +57,7 @@ namespace data
     Debug(base.Id<base.of.Board>)
     /// What still waits from before the first start in a folder of an older Clawban, as `Own.Before`.
     Before
+    Workshop, WorkshopScoped(WorkshopQuery)
     /// How each service does, in the order of [[Service]], also one that is `Off` or missing, and whether to offer Rex.
     Connections
     /// What T3 Code shows itself in: `Own.Theme`. `picks` is whether the user has the page Appearance open. Only for the app.
@@ -113,12 +120,14 @@ namespace data
     FoundThreads(FoundThreads)
     Importable(Vec<Importable>)
     IssueAt(IssueAt)
+    Journal(JournalPage), Memory(MemoryPage), NeedsYou(NeedsYouPage)
     MissionOn(base.Id<base.of.Board>)
     Names(NamesPage)
     Opens(Opening)
     Repo(RepoPage)
     Sessions(SessionsPage)
     Theme(ThemePage)
+    Workshop(WorkshopPage), WorkshopResult(WorkshopQueryResult)
     Worktrees(Vec<WorktreeRow>)
 }
 
@@ -348,7 +357,12 @@ pub fn CardRow.has_app(row: CardRow) -> bool { row.runtime is .Some(_) && !(row.
     /// Only on `BoardsPage`, and empty when the board is completed.
     pub closing: Closing = Closing {}, pub completed: bool = false
     /// `held_until` of each card a coordinator has. They aren't in `needs_user`.
-    pub held: Vec<base.Moment> = [], pub icon: Option<BoardIcon> = .None, pub id: base.Id<base.of.Board>
+    pub held: Vec<base.Moment> = []
+    /// Whether a chat about any pull request can run there.
+    pub hosts_chats: bool = false
+    /// The pull requests with a chat of their own there, as `BarePrKey.text` spells them.
+    pub pull_chats: Vec<str> = []
+    pub icon: Option<BoardIcon> = .None, pub id: base.Id<base.of.Board>
     pub linear: bool = false, pub name: str
     /// What waits on the user whatever the time. Screens show `BoardRow.waiting`.
     pub needs_user: u32 = 0, pub open: u32 = 0
@@ -427,7 +441,7 @@ pub fn Stuck.shows(stuck: Stuck, at: base.Moment) -> bool { if stuck is .Item { 
 @derive(std.Json, Eq) pub struct CardPage {
     pub card: Card, pub children: Vec<CardRow> = []
     /// What the agent waits with.
-    pub requests: Vec<Request> = [], pub row: CardRow
+    pub requests: Vec<Request> = [], pub row: CardRow, @std.Json(omit_empty: true) pub capsule: Option<CardCapsuleSummary> = .None
 }
 
 /// `card` is the one the item names, also when only a link in its text does. With `in_review` the captain has yet to see it.
@@ -456,6 +470,10 @@ pub fn count_waiting(rows: [BridgeRow], at: base.Moment) -> u64 { [true for row 
     Question { mission: base.Id<base.of.Mission>, title: str, question: Question, waiting: u32 }
     /// The mission pauses until the user lets these stages start.
     Continue { mission: base.Id<base.of.Mission>, title: str, wave: u32, stages: Vec<str> }
+    /// A plan to read, by its revision, or that change of an approved one.
+    Approve { mission: base.Id<base.of.Mission>, title: str, revision: u32, amendment: Option<u32> }
+    /// A teammate's pull request.
+    Review { url: str, title: str }
 }
 
 /// Where a stage is, read off its card.

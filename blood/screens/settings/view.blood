@@ -112,7 +112,7 @@ priv fn draw_section(mut v: ui.View<In>, s: Screen, one: tables.Section, t: kit.
 priv const PLACED: u64 = 5
 priv fn place_of(key: str) -> u64 {
     match key {
-        "appearance.theme" | "rex.enabled" => 0, "appearance.mode" | "review.mergeMethod" | "appearance.effects" => 1, "appearance.roleColors" | "links.pullRequestTemplate" | "reminders.afterHours" | "review.actions" => 3
+        "appearance.theme" | "rex.enabled" => 0, "appearance.mode" | "review.mergeMethod" | "appearance.effects" => 1, "appearance.roleColors" | "links.pullRequestTemplate" | "reminders.afterHours" | "review.actions" | "voice.spokenAcks" => 3
         "appearance.loudWorkingCards" => 4, _ => 2
     }
 }
@@ -126,13 +126,14 @@ fn Screen.has_row(s: Screen, row: tables.Setting) -> bool {
         "appearance.mode" => screens.theme.has_looks(s.text(THEME), s.known)
         "appearance.effects" => screens.theme.palette(s.text(THEME), .Dark, s.known, s.system_dark).flair != .None
         "grafana.url" => !s.is_unreadable(.Grafana)
+        "voice.spokenAcks" => s.value("voice.ttsBackend") != "\"off\""
         "app.betaUpdates" => s.around.updates is .Some(_)
         _ => is_drawn(row)
     }
 }
 
 /// The settings with a row of their own; those of the pages T3 Code and Rex get theirs with them.
-priv const OWN: [str; 7] = [TEMPLATE, "missions.maxParallelStages", THEME, COLOURS, "grafana.url", ACTIONS, "review.bots"]
+priv const OWN: [str; 9] = [TEMPLATE, "missions.maxParallelStages", THEME, COLOURS, "grafana.url", ACTIONS, "review.bots", PACKS, TRUSTED]
 
 /// Whether its kind alone says how it is drawn, or it has a row of its own.
 fn is_drawn(row: tables.Setting) -> bool { row.kind == "bool" || row.choices.len() > 0 || OWN[..].any({ key => key == row.key }) || long_at(row.key) is .Some(_) }
@@ -141,6 +142,7 @@ priv fn draw_row(mut v: ui.View<In>, s: Screen, row: tables.Setting, t: kit.Them
     v.col(row.key, ui.Box { gap: 4.0 }) { mut v =>
         if row.key == THEME { draw_theme(mut v, s, row.title, t) } else if row.key == MODE { draw_mode(mut v, s, row, t) } else if row.key == COLOURS { draw_colours(mut v, s, t) }
         else if row.key == "grafana.url" { draw_address(mut v, s, row.title, t) } else if row.key == ACTIONS { draw_actions(mut v, s, t) } else if row.key == "review.bots" { draw_bots(mut v, s, row.title, t) }
+        else if row.key == PACKS { draw_packs(mut v, s, row.title, t) } else if row.key == TRUSTED { draw_trusted(mut v, s, row.title, t) }
         else if row.kind == "bool" {
             let on = s.is_on(row.key)
             kit.toggle(mut v, "control", row.title, kit.ToggleLook { on }, t, .Set { key: row.key.clone(), value: if on { "false" } else { "true" } })

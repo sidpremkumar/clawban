@@ -1,0 +1,137 @@
+/// The last look before a review goes to GitHub, and where the comments that wait for it are once there are other commits.
+namespace screens.review
+
+/// What the sheet shows. Its button names all of it, so a press on one that was drawn before a change sends nothing.
+@derive(Copy, Eq) struct Submitting { verdict: data.PullVerdict, comments: u64 }
+
+/// The first seven characters, as GitHub shows a commit.
+fn short(sha: str) -> str { sha[..sha.floor_char_boundary(std.num.min(sha.len(), 7))].clone() }
+
+const PUBLIC: str = "Public · posts to GitHub"
+const MOVED: str = "The lines of a pending comment have changed since. Remove it, and write it again where it belongs."
+
+fn PullScreen.head(s: PullScreen) -> str { if s.known is .Some(page) { page.pull.head.clone() ?? "" } else { "" } }
+
+/// Whether a comment that waits is about lines that aren't there any more.
+fn PullScreen.has_moved(s: PullScreen) -> bool { s.acts.pending.any({ one => !s.still_there(one.on) }) }
+
+/// "", or why these lines aren't those that were picked.
+fn PullScreen.outdated(s: PullScreen, on: Lines) -> str {
+    if s.still_there(on) { "" } else if on.head != "" && on.head != s.head() { "Outdated (was ${short(on.head)})" } else { "Its lines have changed since" }
+}
+
+/// The sheet comes up in place of the form, with the keyboard on Cancel.
+fn PullScreen.asks_submit(mut s: PullScreen, mut cmds: ui.Cmds<PageIn>) {
+    s.acts.submitting = .Some(s.head())
+    s.acts.sent.troubles.retain({ it => it.key != REVIEW })
+    cmds.focus(s.submitting_id().child("foot").child("cancel").child("press"))
+}
+fn PullScreen.submitting_id(s: PullScreen) -> ui.Id { s.at.child("review").child("submitting") }
+fn PullScreen.to_submit(s: PullScreen) -> Submitting { Submitting { verdict: s.acts.verdict, comments: s.acts.pending.len() } }
+
+fn PullScreen.leaves_submit(mut s: PullScreen) {
+    if std.mem.replace(mut s.acts.submitting, .None).is_none() { return }
+    s.acts.boxes[Field.Summary.ix()].focus()
+    s.order()
+}
+
+/// The second press: what was shown goes out, at the commit that was shown.
+fn PullScreen.submits_now(mut s: PullScreen, what: Submitting) {
+    let .Some(head) = s.acts.submitting.clone() else { return }
+    if what != s.to_submit() || !s.can_review() || s.has_moved() { return }
+    s.acts.submitting = .None
+    s.acts.going = s.acts.pending.clone()
+    let says = match what.verdict { .Approve => "Approved.", .RequestChanges => "Requested changes.", .Comment => "Review posted." }
+    s.asks(REVIEW, .Review { head, verdict: what.verdict, text: data.PublicDraft.new(s.acts.words(REVIEW).trim()), comments: [one.comment() for one in s.acts.pending] }, says)
+}
+
+/// The page is another one. With other commits the sheet goes, and the user looks first.
+fn PullScreen.checks_submit(mut s: PullScreen, page: data.PullPage) {
+    let .Some(head) = s.acts.submitting.clone() else { return }
+    let now: str = page.pull.head.clone() ?? ""
+    if now == head { return }
+    s.acts.submitting = .None
+    s.acts.seen = now.clone()
+    s.acts.sent.fails(REVIEW, "It wasn't sent: the pull request is at ${short(now)} now, and was at ${short(head)}. Look at the new commits first.")
+}
+
+/// The part of a diff that has these lines, as places in `all`.
+priv fn part_with(all: Vec<DiffLine>, on: Lines) -> Option<(u64, u64)> {
+    let at = all.view_of().find_index({ line => line.place() == .Some((on.side, on.last)) })?
+    let (from, to) = (at, at)
+    while from > 0 && !(all[from - 1].kind is .Part) { from -= 1 }
+    while to < all.len() && !(all[to].kind is .Part) { to += 1 }
+    .Some((from, to))
+}
+
+/// The same line, whatever its number is.
+priv fn is_like(a: DiffLine, b: DiffLine) -> bool {
+    a.text == b.text && match a.kind { .Part => b.kind is .Part, .Same { .. } => b.kind is .Same { .. }, .Added { .. } => b.kind is .Added { .. }, .Removed { .. } => b.kind is .Removed { .. }, .Note => b.kind is .Note }
+}
+
+priv fn is_same_part(a: Vec<DiffLine>, b: Vec<DiffLine>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if !is_like(a[i], b[i]) { return false } }
+    true
+}
+
+/// The whole part of the diff around lines that are picked, to find them by when the page is another one. Empty when they are outdated already.
+fn PullScreen.around(s: PullScreen, on: Lines) -> Vec<DiffLine> {
+    if s.still_there(on) && s.file_of(on.path) is .Some(file) && part_with(s.files.lines[file], on) is .Some((from, to)) { s.files.lines[file].slice(from, to) } else { [] }
+}
+
+/// The same lines at the page's commit. They are where they were, or their whole part of the diff is unchanged and stands once somewhere
+/// else in the file. Anything less is left as it was, and shows as outdated.
+fn PullScreen.anchored(s: PullScreen, on: Lines, was: Vec<DiffLine>) -> Lines {
+    if s.still_there(on) { return Lines { head: s.head(), ..on.clone() } }
+    let .Some(file) = s.file_of(on.path) else { return on.clone() }
+    if was.is_empty() { return on.clone() }
+    let all: view Vec<DiffLine> = s.files.lines[file]
+    let found: Option<u64> = .None
+    let i: u64 = 0
+    while i < all.len() {
+        let end = i
+        while end < all.len() && !(all[end].kind is .Part) { end += 1 }
+        if is_same_part(all.slice(i, end), was) {
+            if found.is_some() { return on.clone() }
+            found = .Some(i)
+        }
+        i = end + 1
+    }
+    let .Some(start) = found else { return on.clone() }
+    // Both stand at the same place in that part as before.
+    let place: Vec<Option<(data.DiffSide, u32)>> = [line.place() for line in was]
+    let (.Some(a), .Some(b)) = (place.view_of().find_index({ one => one == .Some((on.side, on.first)) }), place.view_of().find_index({ one => one == .Some((on.side, on.last)) })) else { return on.clone() }
+    let (.Some((_, first)), .Some((_, last))) = (all[start + a].place(), all[start + b].place()) else { return on.clone() }
+    Lines { first, last, read: s.reads_at(on.path, on.side, first, last), head: s.head(), ..on.clone() }
+}
+
+/// That it goes out for everybody to read.
+fn draw_public(mut v: ui.View<PageIn>, t: kit.Theme) { kit.badge(mut v, "public", PUBLIC, kit.BadgeLook { icon: "globe", tint: .Some(t.shade(.Blue)), tip: "Everybody who can read the pull request can read this" }, t) }
+
+fn draw_outdated(mut v: ui.View<PageIn>, words: str, t: kit.Theme) { kit.badge(mut v, "outdated", words, kit.BadgeLook { icon: "clock.arrow.circlepath", tint: .Some(t.shade(.Amber)), tip: "It can't go out like this. Remove it, and write it again where it belongs." }, t) }
+
+fn draw_submitting(mut v: ui.View<PageIn>, s: PullScreen, head: str, t: kit.Theme) {
+    let what = s.to_submit()
+    let does: str = match what.verdict { .Approve => "Approve", .RequestChanges => "Request changes", .Comment => "Comment" }
+    let words = s.acts.words(REVIEW).trim().clone()
+    v.col("submitting", ui.Box { max_w: t.scaled(WIDEST), gap: 10.0, pad: ui.Insets { left: AROUND, right: AROUND, bottom: 12.0 } }) { mut v =>
+        v.describe(0, "Submit this review")
+        v.row("title", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            v.text("name", "Submit this review?", t.strong(mut v, .Body, .Text))
+            draw_public(mut v, t)
+        }
+        v.row("facts", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            kit.badge(mut v, "verdict", does, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(match what.verdict { .Approve => .Green, .RequestChanges => .Amber, .Comment => .TextDim })) }, t)
+            v.text("comments", if what.comments == 0 { "No inline comments" } else { kit.counted(what.comments, "inline comment") }, t.words(mut v, .Meta, .Text))
+            v.text("at", "at commit", t.words(mut v, .Meta, .TextDim))
+            kit.badge(mut v, "head", short(head), kit.BadgeLook { as_: .Mono, tip: head.clone() }, t)
+        }
+        if words != "" { v.text_box("words", base.cut_after(words, 400), .Fill, .Hug, t.words(mut v, .Meta, .TextDim)) }
+        v.row("foot", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            v.space()
+            kit.button(mut v, "cancel", "Cancel", kit.ButtonLook {}, t, .SubmitOff)
+            kit.button(mut v, "now", "Confirm: ${std.text.ascii_lower_str(does)}", kit.ButtonLook { kind: .Primary, icon: "paperplane", disabled: !s.can_review() || s.has_moved() }, t, .SubmitNow { what })
+        }
+    }
+}

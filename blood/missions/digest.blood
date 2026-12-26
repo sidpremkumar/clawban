@@ -6,6 +6,8 @@ namespace missions
 
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct PlainStage {
     brief: str
+    @std.Json(omit_empty: true) capsule_check_digest: Option<str> = .None
+    @std.Json(omit_empty: true) capsule_id: Option<str> = .None
     @std.Json(omit_empty: true) deps: Option<Vec<str>>
     @std.Json(omit_empty: true) size: Option<data.StageSize>
     tag: str
@@ -14,6 +16,8 @@ namespace missions
 }
 
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct PlainCriterion {
+    @std.Json(omit_empty: true) capsule_check_digest: Option<str> = .None
+    @std.Json(omit_empty: true) capsule_id: Option<str> = .None
     id: str
     proof_signal: str
     stage_tag: str
@@ -47,11 +51,14 @@ priv fn Plain.replay(mut plain: Plain, a: data.Amendment) {
     let supersedes: Vec<data.Supersession> = a.supersedes.map { s => data.Supersession {
         id: normalized(s.value.id), proof_signal: normalized(s.value.proof_signal), replacement_id: normalized(s.value.replacement_id)
         replacement_text: normalized(s.value.replacement_text), stage_tag: capital(s.value.stage_tag)
+        capsule_id: if s.value.capsule_id is .Some(v) { .Some(normalized(v)) } else { .None }
+        capsule_check_digest: if s.value.capsule_check_digest is .Some(v) { .Some(std.text.lower(normalized(v))) } else { .None }
     } }
     for s in supersedes {
         if plain.acceptance.find_index({ c => same(c.id, s.id) }) is .Some(i) { plain.acceptance[i].superseded_by = .Some(s.replacement_id.clone()) }
         if plain.acceptance.any({ c => same(c.id, s.replacement_id) }) { continue }
         plain.acceptance.push(PlainCriterion {
+            capsule_check_digest: s.capsule_check_digest.clone(), capsule_id: s.capsule_id.clone()
             id: s.replacement_id.clone(), proof_signal: s.proof_signal.clone(), stage_tag: s.stage_tag.clone(), superseded_by: .None, text: s.replacement_text.clone()
         })
     }
@@ -84,7 +91,9 @@ fn canonical(m: data.Mission, amended: bool) -> str {
     for i in 0..m.stages.len() {
         let s: view data.Stage = m.stages[i].value
         plain.stages.push(PlainStage {
-            brief: normalized(s.brief), deps: if s.deps.is_some() { .Some(named_tags(m.stages, i)) } else { .None }, size: s.size, tag: tag(i)
+            brief: normalized(s.brief), capsule_check_digest: if s.capsule_check_digest is .Some(v) { .Some(std.text.lower(normalized(v))) } else { .None }
+            capsule_id: if s.capsule_id is .Some(v) { .Some(normalized(v)) } else { .None }
+            deps: if s.deps.is_some() { .Some(named_tags(m.stages, i)) } else { .None }, size: s.size, tag: tag(i)
             title: normalized(s.title), write_scopes: if s.write_scopes is .Some(all) { .Some(all.map { w => normalized(w) }) } else { .None }
         })
     }
@@ -93,6 +102,8 @@ fn canonical(m: data.Mission, amended: bool) -> str {
         // A replay adds what its amendment brought in, in the amendments' order and not in that of their approval.
         if applied.any({ a => a.supersedes.any { s => same(trimmed(s.value.replacement_id), trimmed(c.id)) } }) { continue }
         plain.acceptance.push(PlainCriterion {
+            capsule_check_digest: if c.capsule_check_digest is .Some(v) { .Some(std.text.lower(normalized(v))) } else { .None }
+            capsule_id: if c.capsule_id is .Some(v) { .Some(normalized(v)) } else { .None }
             id: normalized(c.id), proof_signal: normalized(c.proof_signal), stage_tag: capital(c.stage_tag)
             superseded_by: if c.superseded_by is .Some(by) { .Some(normalized(by)) } else { .None }, text: normalized(c.text)
         })

@@ -1,0 +1,261 @@
+/// The places the bar leads to, and which of them a few words mean. Nothing here opens one: whoever has the words asks `Known.find`.
+namespace screens.command
+
+/// What of a task shows.
+@derive(Copy, Eq) pub enum Pane { Task, Chat }
+/// What of Work shows.
+@derive(Copy, Eq) pub enum Filter { All, Mission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> } }
+
+/// A place in the new flow. The window goes there, and Back leads to where the user was.
+@derive(Eq) pub enum FlowPlace {
+    Home
+    Work(Filter)
+    Project(base.Id<base.of.Board>)
+    Task(base.Id<base.of.Card>, Pane)
+    /// A task's app, at that path of it. "" is its first page.
+    Live(base.Id<base.of.Card>, str)
+    /// `.None` is the list of them.
+    Reviews(Option<data.BarePrKey>)
+    /// What Clawban knows about a project.
+    Memory(base.Id<base.of.Board>)
+    /// A section of Settings, by its id. "" is where they open.
+    Setting(str)
+    /// Getting Started, once more.
+    Tour
+}
+
+/// `Own` is something only the window knows, such as an app of Workshop's: its number in what the window gave.
+@derive(Eq) pub enum Leads { Place(FlowPlace), Own(u64) }
+
+/// One line of what was found.
+@derive(Eq) pub struct Target {
+    pub title: str, pub about: str = "", pub badge: str = "", pub shortcut: str = "", pub icon: str = "arrow.right"
+    /// Other words that find it.
+    pub words: str = ""
+    pub leads: Leads
+    /// Another way into something that has a line of its own, such as a task's chat. It never makes a name ambiguous.
+    pub is_second: bool = false
+    /// The words are its very name, such as an address or the number of a pull request.
+    pub is_named: bool = false
+}
+
+/// The pages the bar looks in, as the engine gave them.
+pub struct Known {
+    pub boards: data.BoardsPage = data.BoardsPage {}
+    pub needs: data.NeedsYouPage = data.NeedsYouPage {}
+    pub pages: Vec<data.BoardPage> = []
+    pub missions: Vec<(base.Id<base.of.Board>, Vec<data.MissionRow>)> = []
+    pub memory: Vec<data.MemoryPage> = []
+    /// What the window has beside the cards' own: those of its lists and of its open page.
+    pub pulls: Vec<data.Pull> = []
+    pub method: data.MergeMethod = .Squash
+    /// The project in view.
+    pub here: Option<base.Id<base.of.Board>> = .None
+    /// What only the window finds for the words, the best first.
+    pub extras: Vec<Target> = []
+    pub now: base.Moment = base.Moment { ms: 0 }
+}
+
+/// The words of a text as they are compared: small letters, no accents, no signs.
+pub fn words_of(text: str) -> Vec<str> {
+    let plain: str = ""
+    for c in base.bare(text).chars() { if is_sign(c) { plain.push(" ") } else { plain.push_char(c) } }
+    [word.clone() for word in plain.split_whitespace()]
+}
+priv fn is_sign(c: u32) -> bool { c < 128 && !(c >= 48 && c <= 57) && !(c >= 97 && c <= 122) }
+
+fn same(a: Vec<str>, b: Vec<str>) -> bool { a == b }
+
+/// Whether a word is one of these.
+fn is_among(all: [str], word: str) -> bool { all.any({ one => one == word }) }
+
+/// Whether these words stand in the others one after the other, the last one maybe not typed to its end.
+fn stand_in(all: Vec<str>, few: Vec<str>) -> bool {
+    if few.is_empty() || few.len() > all.len() { return false }
+    for from in 0..all.len() - few.len() + 1 {
+        let fits = true
+        for i in 0..few.len() {
+            let word = few.get(i) ?? ""
+            let there = all.get(from + i) ?? ""
+            fits = fits && (if i + 1 == few.len() { there.starts_with(word) } else { there == word })
+        }
+        if fits { return true }
+    }
+    false
+}
+
+/// What the words begin with when they only say that the user wants to go there.
+priv const LEADS: [str; 8] = ["go to", "take me to", "jump to", "switch to", "show me", "open", "show", "go"]
+
+/// What the user looks for, and in which way: `try` for the running app, `chat` for its agent.
+@derive(Copy, Eq) enum Wish { Any, Live, Chat }
+
+fn wish_of(text: str) -> (Wish, str) {
+    let rest = base.one_line(text)
+    let low = std.text.lower(rest)
+    for lead in LEADS { if low.starts_with("$lead ") { rest = rest[lead.len()..].trim().clone(); break } }
+    low = std.text.lower(rest)
+    for lead in ["try it", "try", "run"] { if low.starts_with("$lead ") { return (.Live, rest[lead.len()..].trim().clone()) } }
+    for lead in ["chat with", "chat", "agent"] { if low.starts_with("$lead ") { return (.Chat, rest[lead.len()..].trim().clone()) } }
+    (.Any, rest)
+}
+
+/// Whether each of the words begins one of those.
+priv fn begin_all(all: Vec<str>, words: Vec<str>) -> bool { !words.view_of().any({ word => !all.view_of().any({ one => one.starts_with(word) }) }) }
+
+/// How well the words fit: 5 is its name, 4 how its name begins, 3 words of its name, 2 words of what stands beside it. 0 is not at all.
+fn Target.fits(it: Target, words: Vec<str>) -> u64 {
+    if it.is_named { return 5 }
+    if words.is_empty() { return 0 }
+    if it.leads is .Place(.Reviews(.Some(key))) && is_number_of(words, key.number) { return 5 }
+    let name = words_of(it.title)
+    if same(name, words) { return 5 }
+    let whole = std.text.join(name, " ")
+    if whole.starts_with(std.text.join(words, " ")) { return 4 }
+    if begin_all(name, words) { return 3 }
+    let beside = words_of("${it.title} ${it.about} ${it.words}")
+    if begin_all(beside, words) { 2 } else { 0 }
+}
+
+/// "PR 84", "pull request number 84" or just "84" is the pull request itself, which only shows it. A task's app has its number as well.
+priv fn is_number_of(words: Vec<str>, number: u64) -> bool {
+    [word.clone() for word in words if !is_among(["pr", "the", "pull", "request", "number"], word)] == ["$number"]
+}
+
+/// What the words lead to, the best first.
+pub struct Found {
+    pub targets: Vec<Target> = []
+    /// So many of the first fit the words equally well. With more than one the user picks.
+    pub ties: u64 = 0
+}
+
+/// So many lines show at most.
+pub const MOST: u64 = 8
+
+pub fn Known.find(k: Known, text: str) -> Found {
+    let (wish, rest) = wish_of(text)
+    if rest == "" { return Found { targets: k.offers(), ties: 0 } }
+    let words = words_of(rest)
+    let ranked: Vec<(u64, bool, Target)> = []
+    for one in k.targets() {
+        let fits = one.fits(words)
+        if fits == 0 { continue }
+        let second = one.is_second
+        if wish != .Any { second = !one.is_for(wish) }
+        ranked.push((fits, second, one.clone()))
+    }
+    // What the window found fits already. Its own line for a place that is here is dropped.
+    for one in k.extras {
+        if ranked.any({ had => had.2.leads == one.leads }) { continue }
+        ranked.push((std.num.max(one.fits(words), 1), if wish == .Any { one.is_second } else { !one.is_for(wish) }, one.clone()))
+    }
+    ranked.sort_by({ a, b => if a.1 != b.1 && (wish != .Any || a.0 == b.0) { if a.1 { .Greater } else { .Less } } else { b.0.cmp(a.0) } })
+    let out = Found {}
+    let best: Option<(u64, bool)> = .None
+    for one in ranked {
+        if best.is_none() { best = .Some((one.0, one.1)) }
+        if out.targets.is_empty() || best == .Some((one.0, one.1)) && (!one.1 || one.2.leads is .Place(.Live(_, _))) { out.ties += 1 }
+        if out.targets.len() < MOST { out.targets.push(one.2.clone()) }
+    }
+    out
+}
+
+priv fn Target.is_for(it: Target, wish: Wish) -> bool {
+    match wish { .Live => it.leads is .Place(.Live(_, _)), .Chat => it.leads is .Place(.Task(_, .Chat)), .Any => true }
+}
+
+/// Before anything is typed: what waits for the user, what the window offers, and the places that always are.
+priv fn Known.offers(k: Known) -> Vec<Target> {
+    let out: Vec<Target> = []
+    for item in k.needs.items { if item.waits(k.now) && out.len() < 3 && k.leads_to(item) is .Some(place) {
+        out.push(Target { title: title_of(item), about: if item.board_name == "" { "Waits for you" } else { "${item.board_name} · waits for you" }, badge: "Needs you", icon: "exclamationmark.circle", leads: .Place(place) })
+    } }
+    for one in k.extras { if !out.any({ had => had.leads == one.leads }) { out.push(one.clone()) } }
+    for one in places() { if !out.any({ had => had.leads == one.leads }) { out.push(one.clone()) } }
+    out.truncate(MOST)
+    out
+}
+
+fn title_of(item: data.ActionItem) -> str {
+    match item.what {
+        .Card { row, .. } => row.title.clone()
+        .Inbox(it) => it.summary.clone()
+        .Question { title, .. } | .Continue { title, .. } | .Approve { title, .. } | .Review { title, .. } => title.clone()
+    }
+}
+
+/// Where the user answers it.
+fn Known.leads_to(k: Known, item: data.ActionItem) -> Option<FlowPlace> {
+    match item.what {
+        .Card { row, .. } => .Some(.Task(row.id, .Task))
+        .Inbox(it) => if it.card_id is .Some(card) { .Some(.Task(card, .Task)) } else { .Some(.Home) }
+        .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } => .Some(.Work(.Mission { board: item.board_id?, mission }))
+        .Review { url, .. } => .Some(.Reviews(.Some(data.BarePrKey.of(url)?)))
+    }
+}
+
+priv fn places() -> Vec<Target> {
+    [
+        Target { title: "Home", about: "What needs you and what happened", icon: "house", leads: .Place(.Home) }
+        Target { title: "Work", about: "Every task and mission", icon: "list.bullet", words: "tasks missions", leads: .Place(.Work(.All)) }
+        Target { title: "Reviews", about: "Pull requests", icon: "arrow.triangle.pull", words: "prs", leads: .Place(.Reviews(.None)) }
+        Target { title: "Settings", about: "How Clawban works and looks", icon: "gearshape", words: "preferences", leads: .Place(.Setting("")) }
+        Target { title: "Replay Tour", about: "Four beats, one minute", icon: "play.circle", words: "getting started tutorial help", leads: .Place(.Tour) }
+    ]
+}
+
+/// Every place there is, each once.
+priv fn Known.targets(k: Known) -> Vec<Target> {
+    let out = places()
+    for board in k.boards.boards {
+        if board.completed { continue }
+        out.push(Target { title: board.name.clone(), about: "Project · ${board.open} open", icon: "square.stack.3d.up", words: "project board", leads: .Place(.Project(board.id)) })
+    }
+    for row in k.cards() {
+        let project = k.name_of(row.board)
+        let issue = row.issue.clone() ?? ""
+        out.push(Target { title: row.title.clone(), about: beside(project, stands(row)), icon: "checklist", words: "$issue ${row.branch ?? ""}", leads: .Place(.Task(row.id, .Task)) })
+        if row.can_chat { out.push(Target { title: "Chat: ${row.title}", about: project, icon: "bubble.left", words: "agent", leads: .Place(.Task(row.id, .Chat)), is_second: true }) }
+        for pull in row.pulls { if data.BarePrKey.of(pull.url) is .Some(key) { out.push(of_pull(pull, key)) } }
+    }
+    for (board, rows) in k.missions { for row in rows {
+        out.push(Target { title: row.mission.title.clone(), about: beside(k.name_of(board), "mission"), icon: "flag", leads: .Place(.Work(.Mission { board, mission: row.mission.id })) })
+    } }
+    for item in k.needs.items {
+        if k.leads_to(item) is .Some(place) && !out.any({ one => one.leads == .Place(place.clone()) }) { out.push(Target { title: title_of(item), about: beside(item.board_name, "waits for you"), icon: "exclamationmark.circle", words: number_word(item), leads: .Place(place) }) }
+    }
+    for pull in k.pulls { if data.BarePrKey.of(pull.url) is .Some(key) && !out.any({ one => one.leads == .Place(.Reviews(.Some(key.clone()))) }) { out.push(of_pull(pull, key)) } }
+    for board in k.boards.boards {
+        if board.completed || board.review.is_some() { continue }
+        out.push(Target { title: "What Clawban knows: ${board.name}", about: "Decisions, preferences and proof", icon: "brain", words: "memory remembers", leads: .Place(.Memory(board.id)), is_second: true })
+    }
+    out
+}
+
+priv fn of_pull(pull: data.Pull, key: data.BarePrKey) -> Target {
+    Target { title: "#${pull.number} ${pull.title}", about: key.repo.clone(), icon: "arrow.triangle.pull", words: "pr pull request", leads: .Place(.Reviews(.Some(key.clone()))) }
+}
+priv fn number_word(item: data.ActionItem) -> str { if item.what is .Review { url, .. } && data.BarePrKey.of(url) is .Some(key) { "pr ${key.number} ${key.repo}" } else { "" } }
+fn beside(a: str, b: str) -> str { if a == "" { b.clone() } else if b == "" { a.clone() } else { "$a · $b" } }
+
+/// In a few words, where a task is.
+fn stands(row: data.CardRow) -> str {
+    if row.is_merged() { return "merged" }
+    match row.agent {
+        .Some(.Waiting) => "its agent waits for you"
+        .Some(.Failed) => "its agent failed"
+        .Some(.Completed) => "its agent is done"
+        .Some(status) => if status.is_active() { "its agent works on it" } else { "" }
+        .None => ""
+    }
+}
+
+/// All cards, each once: a project's page has more than the page of all projects.
+fn Known.cards(k: Known) -> Vec<data.CardRow> {
+    let out: Vec<data.CardRow> = []
+    for page in k.pages { for row in page.cards { out.push(row.clone()) } }
+    for row in k.boards.agents { if !k.pages.any({ page => page.board.id == row.board }) { out.push(row.clone()) } }
+    out
+}
+fn Known.name_of(k: Known, board: base.Id<base.of.Board>) -> str { if k.boards.boards.find({ b => b.id == board }) is .Some(row) { row.name.clone() } else { "" } }
+fn Known.has_card(k: Known, card: base.Id<base.of.Card>) -> bool { k.cards().view_of().any({ row => row.id == card }) }

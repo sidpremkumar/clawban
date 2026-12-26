@@ -1,0 +1,171 @@
+/// Deterministic event-order schedule tests: 20/20 stale-refetch race reproduction, D5 Foreign write Duplicate refusal,
+/// bounded pending queue caps, zero leaked listeners, unrelated requests, and wire serialization.
+namespace workshop
+
+test "20/20 deterministic stale-refetch race: holding POST /api/save until GET /api/list reproduces stale UI every run" {
+    let sched = Schedule.new()
+    let _ = sched.hold_past(OpMatcher { method: "POST", path_contains: "/api/save", occurrence: 0 }, OpMatcher { method: "GET", path_contains: "/api/list", occurrence: 1 })
+    let engine = TimelineEngine.new(move sched)
+    let stale_hits: u64 = 0
+
+    for run in 0..20 {
+        engine.reset_run()
+        let server_note = "v1-initial"
+        let ui_note = "v1-initial"
+        let health_done = false
+        let save_committed = false
+        let base_id = run * 10 + 1
+
+        // 1. Page kicks off POST /api/save ("v2-fresh") -> held before hitting server.
+        let save_out = engine.on_request(base_id, "fetch", "POST", "/api/save", 64, run * 100, .Foreign)
+        assert save_out is .Held { flow_id, .. } && flow_id == base_id
+        assert engine.pending_len() == 1 && server_note == "v1-initial"
+
+        // 2. Unrelated GET /api/health fires while POST /api/save is held -> passes immediately, never stalled.
+        let health_out = engine.on_request(base_id + 1, "fetch", "GET", "/api/health", 0, run * 100 + 2, .Foreign)
+        assert health_out is .Pass { flow_id } && flow_id == base_id + 1
+        health_done = true
+        assert engine.on_complete("fetch", "GET", "/api/health").is_empty()
+        assert engine.pending_len() == 1
+
+        // 3. GET /api/list fires -> hits server before POST /api/save -> reads stale "v1-initial" and renders UI.
+        let list_out = engine.on_request(base_id + 2, "fetch", "GET", "/api/list", 0, run * 100 + 5, .Foreign)
+        assert list_out is .Pass { flow_id } && flow_id == base_id + 2
+        ui_note = server_note.clone()
+
+        // 4. GET /api/list completes -> deterministically releases held POST /api/save.
+        let released = engine.on_complete("fetch", "GET", "/api/list")
+        assert released == [base_id]
+        assert engine.pending_len() == 0 && engine.pending_bytes == 0
+
+        // 5. Released POST /api/save commits "v2-fresh" on server while UI remains stuck on stale "v1-initial".
+        server_note = "v2-fresh"
+        save_committed = true
+
+        assert health_done && save_committed
+        assert ui_note == "v1-initial" && server_note == "v2-fresh"
+        stale_hits += 1
+    }
+
+    assert stale_hits == 20
+    assert engine.pending_len() == 0 && engine.pending_bytes == 0 && engine.cap_bypasses == 0
+}
+
+test "HoldUntil supports Nth occurrence (e.g. hold POST /api/save until 2nd GET /api/list)" {
+    let sched = Schedule.new()
+    let _ = sched.hold_past(OpMatcher { method: "POST", path_contains: "/api/save", occurrence: 0 }, OpMatcher { method: "GET", path_contains: "/api/list", occurrence: 2 })
+    let engine = TimelineEngine.new(move sched)
+
+    assert engine.on_request(1, "xhr", "POST", "/api/save", 48, 0, .Foreign) is .Held { .. }
+    // 1st GET /api/list does not release yet.
+    assert engine.on_complete("fetch", "GET", "/api/list").is_empty()
+    assert engine.pending_len() == 1
+    // 2nd GET /api/list releases flow 1 cleanly.
+    assert engine.on_complete("fetch", "GET", "/api/list") == [1]
+    assert engine.pending_len() == 0
+}
+
+test "D5 trust gating hard-refuses Duplicate on Foreign writes and sends 0 duplicate requests" {
+    let sched = Schedule.new()
+    let write_methods = ["POST", "PUT", "PATCH", "DELETE", "WS", ""]
+    for m in write_methods {
+        let res = sched.add_rule(.Foreign, Rule {
+            id: 0
+            match_op: OpMatcher { method: m.clone(), path_contains: "/api/save", occurrence: 0 }
+            action: .Duplicate { count: 2 }
+        })
+        assert res is .Err(refusal) && refusal.tier == .Foreign && refusal.reason.contains("won't send a request that writes twice")
+    }
+    assert sched.is_empty()
+
+    // Foreign allows Look/HoldUntil, Delay, Drop, and read-only GET Duplicate.
+    assert sched.add_rule(.Foreign, Rule { id: 0, match_op: OpMatcher { method: "POST", path_contains: "/api/save" }, action: .Delay { ms: 250 } }) is .Ok(_)
+    assert sched.add_rule(.Foreign, Rule { id: 0, match_op: OpMatcher { method: "POST", path_contains: "/api/drop" }, action: .Drop }) is .Ok(_)
+    assert sched.add_rule(.Foreign, Rule { id: 0, match_op: OpMatcher { method: "GET", path_contains: "/api/list" }, action: .Duplicate { count: 1 } }) is .Ok(_)
+
+    // Even if a Duplicate rule was created under Owned and then evaluated against a Foreign URL, TimelineEngine hard-refuses it (0 duplicates sent).
+    let owned_sched = Schedule.new()
+    assert owned_sched.add_rule(.Owned, Rule {
+        id: 1
+        match_op: OpMatcher { method: "POST", path_contains: "/api/save", occurrence: 0 }
+        action: .Duplicate { count: 3 }
+    }) is .Ok(1)
+    let engine = TimelineEngine.new(move owned_sched)
+
+    let duplicates_sent: u32 = 0
+    match engine.on_request(10, "fetch", "POST", "https://external.example.test/api/save", 32, 0, .Foreign) {
+        .Refused(r) => assert r.tier == .Foreign && r.method == "POST" && r.reason.contains("won't send a request that writes twice")
+        .Duplicated { extra_copies, .. } => { duplicates_sent += extra_copies; assert false }
+        _ => assert false
+    }
+    assert duplicates_sent == 0 && engine.refusals.len() == 1
+
+    // Same rule under Preview and Owned permits duplication.
+    assert engine.on_request(11, "fetch", "POST", "http://127.0.0.1:4123/api/save", 32, 10, .Preview) is .Duplicated { extra_copies: 3, .. }
+    assert engine.on_request(12, "fetch", "POST", "http://127.0.0.1:4123/api/save", 32, 20, .Owned) is .Duplicated { extra_copies: 3, .. }
+}
+
+test "bounded pending queue enforces byte, message, and duration caps without leaking entries" {
+    let caps = QueueCaps { max_bytes: 200, max_messages: 2, max_duration_ms: 500 }
+    let sched = Schedule.new(caps)
+    let _ = sched.hold_past(OpMatcher { method: "POST", path_contains: "/api/save", occurrence: 0 }, OpMatcher { method: "GET", path_contains: "/api/never", occurrence: 1 })
+    let engine = TimelineEngine.new(move sched)
+
+    // 1st fits (120 <= 200).
+    assert engine.on_request(1, "fetch", "POST", "/api/save", 120, 100, .Foreign) is .Held { .. }
+    // 2nd exceeds byte cap (120 + 100 > 200) -> bypassed safely.
+    assert engine.on_request(2, "fetch", "POST", "/api/save", 100, 110, .Foreign) is .CapBypass { .. }
+    // Smaller 2nd fits (120 + 50 <= 200, count 2 == max_messages).
+    assert engine.on_request(3, "fetch", "POST", "/api/save", 50, 120, .Foreign) is .Held { .. }
+    // 3rd exceeds message cap (2 >= 2) -> bypassed safely.
+    assert engine.on_request(4, "fetch", "POST", "/api/save", 10, 130, .Foreign) is .CapBypass { .. }
+    assert engine.pending_len() == 2 && engine.pending_bytes == 170 && engine.cap_bypasses == 2
+
+    // Duration sweep releases flow 1 at t=600 (elapsed 500 >= 500) while keeping flow 3 (elapsed 480).
+    assert engine.sweep_expired(600) == [1]
+    assert engine.pending_len() == 1 && engine.pending_bytes == 50
+    // At t=620 flow 3 expires too -> zero leaked entries.
+    assert engine.sweep_expired(620) == [3]
+    assert engine.pending_len() == 0 && engine.pending_bytes == 0
+}
+
+test "Web controller tracks Covered/Uncovered flows, D5 refusals, and serializes schedule + chaos through Surface" {
+    let surface = FakeSurface {}
+    let web = Web.new(TrustPolicy {}, RING_CAP_BYTES, "Alice")
+    assert web.open_url(mut surface, "http://127.0.0.1:4123/login?user=alice") is .Ok(_)
+
+    // Installing HoldUntil pushes schedule JSON through the 5-call Surface.send_input boundary.
+    let _ = web.hold_past(mut surface, OpMatcher { method: "POST", path_contains: "/api/save", occurrence: 0 }, OpMatcher { method: "GET", path_contains: "/api/list", occurrence: 1 })
+    assert web.schedule.summary() == "Hold POST /api/save -> GET /api/list"
+
+    // Attempting Foreign POST Duplicate returns explicit refusal and stores last_refusal.
+    let dup = web.add_rule(mut surface, Rule {
+        id: 0
+        match_op: OpMatcher { method: "POST", path_contains: "/api/save" }
+        action: .Duplicate { count: 1 }
+    })
+    assert dup is .Err(r) && r.reason.contains("won't send a request that writes twice")
+    assert web.last_refusal is .Some(_)
+
+    // Applying chaos pushes ChaosConfig JSON through Surface.send_input.
+    web.set_chaos(mut surface, ChaosConfig { clock_offset_ms: 3_600_000, timezone: "UTC", network: .Slow3G, role: "alice" })
+    assert web.chaos.is_active()
+    assert web.chaos.to_json().contains("\"clockOffsetMs\":3600000")
+    assert web.chaos.to_json().contains("\"network\":\"3g\"")
+
+    // Wire parsing of Covered flow, Uncovered PerformanceResourceTiming flow, and TrustRefused events.
+    let covered = parse_net_payload("{\"kind\":\"flow\",\"id\":1,\"transport\":\"fetch\",\"method\":\"POST\",\"url\":\"/api/save\",\"status\":0,\"startMs\":12.5,\"durationMs\":0,\"coverage\":\"covered\",\"state\":\"held\",\"detail\":\"Held until GET /api/list\"}")
+    assert covered is .Some(.Flow(f1)) && f1.coverage == .Covered && f1.state == .Held
+    if covered is .Some(ev) { web.apply(ev) }
+
+    let uncovered = parse_net_payload("{\"kind\":\"flow\",\"id\":2,\"transport\":\"img\",\"method\":\"GET\",\"url\":\"http://127.0.0.1:4123/api/pixel.gif\",\"status\":200,\"startMs\":14.0,\"durationMs\":1.2,\"coverage\":\"uncovered\",\"state\":\"done\",\"detail\":\"Uncovered (img)\"}")
+    assert uncovered is .Some(.Flow(f2)) && f2.coverage == .Uncovered && f2.label() == "img /api/pixel.gif"
+    if uncovered is .Some(ev) { web.apply(ev) }
+
+    let refused_ev = parse_net_payload("{\"kind\":\"refused\",\"ruleId\":9,\"tier\":\"Foreign\",\"method\":\"POST\",\"url\":\"/api/save\",\"reason\":\"Blocked on Foreign tier (D5)\"}")
+    assert refused_ev is .Some(.TrustRefused(tr)) && tr.rule_id == 9 && tr.tier == .Foreign
+    if refused_ev is .Some(ev) { web.apply(ev) }
+
+    assert web.covered_count() == 1 && web.uncovered_count() == 1
+    assert web.flows[0].persona == "Alice"
+}

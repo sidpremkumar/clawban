@@ -1,0 +1,447 @@
+/// Supervision and in-memory state of the 4th program `clawban-workshop` inside `clawban-engine`.
+/// Isolates world lifecycle state from `workspace.json` so a `clawban-workshop` crash never harms boards.
+namespace engine
+
+/// In-memory Workshop state owned by `engine.Owner`. Never persisted into `workspace.json`.
+pub const MAX_WORKSHOP_OPS: u64 = 256
+pub const MAX_WORKSHOP_EVIDENCE: u64 = 512
+pub const MAX_WORKSHOP_CAPSULES: u64 = 256
+pub const MAX_MCP_L2_TRACES: u64 = 128
+
+pub struct WorkshopState {
+    pub health: data.WorkshopHealth = .Starting
+    pub worlds: Vec<data.WorldSummary> = []
+    pub approved_repos: Vec<str> = []
+    pub agent_read_repos: Vec<str> = []
+    pub ops: Vec<data.WorkshopOpRecord> = []
+    pub evidence: Vec<data.WorkshopEvidenceRecord> = []
+    pub capsules: Vec<data.WorkshopCapsuleRecord> = []
+    pub graph: data.GraphStatus = data.GraphStatus {}
+    pub learn: data.LearnState = data.LearnState {}
+    pub capsule: data.CapsuleState = data.CapsuleState {}
+    pub mcp: data.McpState = data.McpState {}
+    pub multiverse: data.MultiverseState = data.MultiverseState {}
+    pub http: data.HttpSurfaceState = data.HttpSurfaceState {}
+    priv approved_prints: Map<str, str> = Map.new()
+    priv approved_commands: Map<str, Vec<data.BootStep>> = Map.new()
+    priv world_boards: Map<str, base.Id<base.of.Board>> = Map.new()
+    pub multiverse_board: Option<base.Id<base.of.Board>> = .None
+    priv pending_orders: Vec<data.WorkshopOrder> = []
+    priv worker_pid: u32 = 0
+    pub restarts: u32 = 0
+}
+
+pub fn WorkshopState.is_agent_read_enabled(w: WorkshopState, repo: str) -> bool { !repo.is_empty() && w.agent_read_repos.contains(repo) }
+
+pub fn WorkshopState.queue_order(mut w: WorkshopState, order: data.WorkshopOrder) { w.pending_orders.push(order.clone()) }
+
+pub fn WorkshopState.has_unapplied_ops(w: WorkshopState) -> bool {
+    w.ops.any({ o => !o.applied && o.status == .Completed && o.mission_id.is_some() && o.verdict.is_some() })
+}
+
+pub fn WorkshopState.push_op(mut w: WorkshopState, rec: data.WorkshopOpRecord, preserve_applied: bool = false) {
+    if w.ops.find_index({ o => o.op_id == rec.op_id }) is .Some(i) {
+        let merged = rec.clone()
+        if preserve_applied { merged.applied = w.ops[i].applied }
+        w.ops[i] = merged
+    } else {
+        w.ops.push(rec.clone())
+        while w.ops.len() > MAX_WORKSHOP_OPS { let _ = w.ops.try_remove(0) }
+    }
+}
+
+priv fn trim_l2_traces(mut traces: Vec<data.L2TraceInfo>) {
+    if traces.len() > MAX_MCP_L2_TRACES {
+        traces = traces.slice(traces.len() - MAX_MCP_L2_TRACES, traces.len())
+    }
+}
+
+pub fn WorkshopState.page(w: WorkshopState) -> data.WorkshopPage {
+    data.WorkshopPage {
+        health: w.health.clone()
+        worlds: w.worlds.clone()
+        approved_repos: w.approved_repos.clone()
+        agent_read_repos: w.agent_read_repos.clone()
+        ops: w.ops.clone()
+        graph: w.graph.clone()
+        learn: w.learn.clone()
+        capsule: w.capsule.clone()
+        mcp: w.mcp.clone()
+        multiverse: w.multiverse.clone()
+        http: w.http.clone()
+    }
+}
+
+priv fn steps_fingerprint(steps: Vec<data.BootStep>) -> str { std.json.encode<Vec<data.BootStep>>(steps) }
+
+priv fn WorkshopState.is_repo_approved(w: WorkshopState, repo: str, steps: Vec<data.BootStep>) -> bool {
+    w.approved_prints.lookup(repo) == .Some(steps_fingerprint(steps))
+}
+
+/// Processes a `Call.Workshop` from either `Program.Workshop` or `Program.App`.
+/// Returns `(reply, page_changed)`.
+pub fn WorkshopState.on_call(mut w: WorkshopState, call: data.WorkshopCall) -> (data.WorkshopReply, bool) {
+    match call {
+        .Status => (.Page(w.page()), false)
+        .PollOrders => {
+            let orders = std.mem.replace(mut w.pending_orders, [])
+            (.Orders(orders), false)
+        }
+        .Heartbeat { pid, worlds, graph, learn, capsule, mcp, multiverse, http, ops } => {
+            let before = w.page()
+            let is_new_worker = pid != 0 && pid != w.worker_pid
+            if is_new_worker {
+                w.worker_pid = pid
+                // Replay approved repos to a newly started or restarted worker so approvals survive restarts.
+                for repo in w.approved_repos {
+                    if w.approved_commands.lookup(repo) is .Some(cmds) {
+                        let order = data.WorkshopOrder.ApproveRepo { repo: repo.clone(), commands: cmds.clone() }
+                        if !w.pending_orders.contains(order) { w.pending_orders.push(order) }
+                    }
+                }
+                // Replay queued capsule ops so durable operation-IDs survive worker restarts.
+                for op in w.ops {
+                    if op.status is .Queued | .Running {
+                        let order = data.WorkshopOrder.RunCapsuleOp { op_id: op.op_id.clone(), board_id: op.board_id, repo: op.repo.clone(), capsule_id: op.capsule_id.clone(), base_ref: op.base_ref.clone(), head_ref: op.head_ref.clone(), check_digest: op.check_digest.clone(), mission_id: op.mission_id, stage: op.stage.clone(), ac_id: op.ac_id.clone() }
+                        if !w.pending_orders.contains(order) { w.pending_orders.push(order) }
+                    }
+                }
+            }
+            w.health = .Running { pid, restarts: w.restarts }
+            for incoming in ops { w.push_op(incoming.clone(), true) }
+            if graph.ready || !graph.recovery.is_empty() || !graph.error.is_empty() {
+                w.graph = graph.clone()
+            }
+            if !learn.repo.is_empty() || !learn.branch.is_empty() || !learn.error.is_empty() || !learn.snapshots.is_empty() {
+                w.learn = learn.clone()
+            }
+            if !capsule.id.is_empty() || !capsule.verdict.is_empty() || !capsule.error.is_empty() {
+                w.capsule = capsule.clone()
+            }
+            if !mcp.servers.is_empty() || !mcp.bindings.is_empty() || !mcp.l2_traces.is_empty() || !mcp.error.is_empty() {
+                let next_mcp = mcp.clone()
+                trim_l2_traces(mut next_mcp.l2_traces)
+                w.mcp = next_mcp
+            }
+            if !multiverse.run_id.is_empty() || !multiverse.branches.is_empty() || !multiverse.error.is_empty() || !w.multiverse.run_id.is_empty() {
+                if multiverse.run_id.is_empty() && multiverse.branches.is_empty() { w.multiverse_board = .None }
+                w.multiverse = multiverse.clone()
+            }
+            if http.active || !http.url.is_empty() || !http.refusal.is_empty() || !http.error.is_empty() || !http.gauntlet.is_empty() {
+                w.http = http.clone()
+            }
+            // Keep crash-invalidated worlds visible across idle heartbeats until replaced by a fresh boot.
+            if !worlds.is_empty() {
+                let merged = worlds.clone()
+                for item in mut merged { if item.board_id.is_none() { item.board_id = w.world_boards.lookup(item.id.text()) } }
+                for old in w.worlds {
+                    if (old.state is .Invalid) && !merged.any({ n => n.id == old.id }) {
+                        merged.push(old.clone())
+                    }
+                }
+                w.worlds = merged
+            } else if !w.worlds.any({ one => one.state is .Invalid }) {
+                w.worlds = []
+            }
+            (.Ok, w.page() != before)
+        }
+        .Auth(.SetAgentRead { repo, enabled }) => {
+            let clean = repo.trim()
+            if !clean.is_empty() {
+                if enabled { if !w.agent_read_repos.contains(clean) { w.agent_read_repos.push(clean) } }
+                else { w.agent_read_repos.retain({ r => r != clean }) }
+            }
+            (.Ok, true)
+        }
+        .Auth(.BindEvidence { record }) => {
+            if w.evidence.find_index({ e => e.id == record.id }) is .Some(i) { w.evidence[i] = record.clone() } else {
+                w.evidence.push(record.clone())
+                while w.evidence.len() > MAX_WORKSHOP_EVIDENCE { let _ = w.evidence.try_remove(0) }
+            }
+            (.Ok, false)
+        }
+        .Auth(.BindCapsule { record }) => {
+            if w.capsules.find_index({ c => c.id == record.id }) is .Some(i) { w.capsules[i] = record.clone() } else {
+                w.capsules.push(record.clone())
+                while w.capsules.len() > MAX_WORKSHOP_CAPSULES { let _ = w.capsules.try_remove(0) }
+            }
+            (.Ok, false)
+        }
+        .ApproveRepo { repo, commands } => {
+            w.approved_prints.insert(repo.clone(), steps_fingerprint(commands))
+            w.approved_commands.insert(repo.clone(), commands.clone())
+            if !w.approved_repos.contains(repo) { w.approved_repos.push(repo.clone()) }
+            for world in mut w.worlds {
+                if world.repo == repo && world.pending_approval is .Some(a) {
+                    let next = a.clone()
+                    next.approved = true
+                    world.pending_approval = .Some(next)
+                }
+            }
+            w.pending_orders.push(.ApproveRepo { repo: repo.clone(), commands: commands.clone() })
+            (.Ok, true)
+        }
+        .BootWorld { id, repo, worktree, worktree_root, steps, approved, branch, board_id } => {
+            if board_id is .Some(bid) { w.world_boards.insert(id.text(), bid) }
+            let is_ok = w.is_repo_approved(repo, steps)
+            let summary = if is_ok {
+                data.WorldSummary {
+                    id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), branch: branch.clone()
+                    state: .Prepared, step: "Starting…", total_steps: steps.len().to_u32(), board_id
+                }
+            } else {
+                data.WorldSummary {
+                    id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), branch: branch.clone()
+                    state: .Cold, total_steps: steps.len().to_u32(), board_id
+                    pending_approval: .Some(data.WorldApproval {
+                        repo: repo.clone(), cwd: worktree.clone(), commands: steps.clone()
+                        approved: false, reason: "Review and approve these exact boot commands before Workshop runs them."
+                    })
+                }
+            }
+            if w.worlds.find_index({ one => one.id == id }) is .Some(i) {
+                w.worlds[i] = summary
+            } else {
+                w.worlds.push(summary)
+            }
+            w.pending_orders.push(.Boot { id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), worktree_root: worktree_root.clone(), steps: steps.clone(), approved: is_ok && approved, branch: branch.clone() })
+            (.Ok, true)
+        }
+        .SetSchedule { id, schedule_json } => {
+            w.pending_orders.push(.SetSchedule { id: id.clone(), schedule_json: schedule_json.clone() })
+            (.Ok, false)
+        }
+        .CancelWorld { id } => {
+            w.pending_orders.push(.Cancel { id: id.clone() })
+            (.Ok, true)
+        }
+        .StopWorld { id } => {
+            w.pending_orders.push(.Stop { id: id.clone() })
+            (.Ok, true)
+        }
+        .RecordGraphSample { id, target_id, route, method, status, timing_ms, sql, raw_body, snapshot } => {
+            w.pending_orders.push(.RecordGraphSample {
+                id: id.clone(), target_id: target_id.clone(), route: route.clone(), method: method.clone()
+                status, timing_ms, sql: sql.clone(), raw_body: raw_body.clone(), snapshot: snapshot.clone()
+            })
+            (.Ok, true)
+        }
+        .RebuildGraph => {
+            w.pending_orders.push(.RebuildGraph)
+            (.Ok, true)
+        }
+        .StartLearn { repo, extra_routes } => {
+            w.pending_orders.push(.StartLearn { repo: repo.clone(), extra_routes: extra_routes.clone() })
+            (.Ok, true)
+        }
+        .ProbeLearn { world_id, mutating_route } => {
+            w.pending_orders.push(.ProbeLearn { world_id: world_id.clone(), mutating_route: mutating_route.clone() })
+            (.Ok, true)
+        }
+        .MergeLearn { expected_head, expected_source, snapshot_name } => {
+            w.pending_orders.push(.MergeLearn { expected_head, expected_source, snapshot_name: snapshot_name.clone() })
+            (.Ok, true)
+        }
+        .QuerySnapshot { snapshot } => {
+            w.pending_orders.push(.QuerySnapshot { snapshot: snapshot.clone() })
+            (.Ok, true)
+        }
+        .CheckLearnStaleness => {
+            w.pending_orders.push(.CheckLearnStaleness)
+            (.Ok, true)
+        }
+        .ExportLearnRecipe => {
+            w.pending_orders.push(.ExportLearnRecipe)
+            (.Ok, true)
+        }
+        .FreezeCapsule { id, repo, commit, persona, start_route, anchor, schedule_json, assertion_name, expected } => {
+            w.pending_orders.push(.FreezeCapsule { id: id.clone(), repo: repo.clone(), commit: commit.clone(), persona: persona.clone(), start_route: start_route.clone(), anchor: anchor.clone(), schedule_json: schedule_json.clone(), assertion_name: assertion_name.clone(), expected: expected.clone() })
+            (.Ok, true)
+        }
+        .RunCapsule { repo, base_ref, head_ref, tamper_check } => {
+            w.pending_orders.push(.RunCapsule { repo: repo.clone(), base_ref: base_ref.clone(), head_ref: head_ref.clone(), tamper_check: tamper_check.clone() })
+            (.Ok, true)
+        }
+        .DiscoverMcp { home } => { w.pending_orders.push(.DiscoverMcp { home: home.clone() }); (.Ok, true) }
+        .ApproveMcpServer { name } => { w.pending_orders.push(.ApproveMcpServer { name: name.clone() }); (.Ok, true) }
+        .ApproveMcpTool { server, tool, op, template_json } => { w.pending_orders.push(.ApproveMcpTool { server: server.clone(), tool: tool.clone(), op: op.clone(), template_json: template_json.clone() }); (.Ok, true) }
+        .ProbeMcpBinding { op, trace_id, route, fake_trace_id } => { w.pending_orders.push(.ProbeMcpBinding { op: op.clone(), trace_id: trace_id.clone(), route: route.clone(), fake_trace_id: fake_trace_id.clone() }); (.Ok, true) }
+        .QueryMcpL2 { op, trace_id, route } => { w.pending_orders.push(.QueryMcpL2 { op: op.clone(), trace_id: trace_id.clone(), route: route.clone() }); (.Ok, true) }
+        .CheckMcpDrift { server } => { w.pending_orders.push(.CheckMcpDrift { server: server.clone() }); (.Ok, true) }
+        .StartMultiverse { run_id, snapshot, worlds } => {
+            let inferred: Option<base.Id<base.of.Board>> = .None
+            let conflict = false
+            for wname in worlds {
+                for ws in w.worlds {
+                    if ws.branch == wname || ws.id.text() == wname || ws.id.text().ends_with("-$wname") {
+                        if ws.board_id is .Some(bid) {
+                            if inferred is .Some(prev) && prev != bid { conflict = true } else { inferred = .Some(bid) }
+                        }
+                    }
+                }
+            }
+            w.multiverse_board = if conflict { .None } else { inferred }
+            w.pending_orders.push(.StartMultiverse { run_id: run_id.clone(), snapshot: snapshot.clone(), worlds: worlds.clone() })
+            (.Ok, true)
+        }
+        .RecordMultiverseObs { run_id, world, route, method, status, order_count, timing_ms, missing_anchor } => { w.pending_orders.push(.RecordMultiverseObs { run_id: run_id.clone(), world: world.clone(), route: route.clone(), method: method.clone(), status, order_count, timing_ms, missing_anchor: missing_anchor.clone() }); (.Ok, true) }
+        .StopMultiverse { run_id, world_ids } => { w.multiverse_board = .None; w.pending_orders.push(.StopMultiverse { run_id: run_id.clone(), world_ids: world_ids.clone() }); (.Ok, true) }
+        .Http(hcall) => { w.pending_orders.push(.Http(hcall.clone())); (.Ok, true) }
+    }
+}
+
+/// Called immediately when the supervised `clawban-workshop` child exits or is `SIGKILL`ed.
+/// Marks active worlds `Invalid` and increments restart count while leaving all boards untouched.
+pub fn WorkshopState.on_worker_died(mut w: WorkshopState, reason: str) -> bool {
+    w.restarts += 1
+    w.worker_pid = 0
+    let why = if reason.is_empty() { "process exited unexpectedly" } else { reason.clone() }
+    w.health = .Restarting { restarts: w.restarts, reason: why.clone() }
+    for world in mut w.worlds {
+        if world.state is .Prepared | .Ready | .Live {
+            world.state = .Invalid
+            world.pid = 0
+            world.url = ""
+            world.front_door_port = 0
+            world.auth_token = ""
+            world.proxy_flows = []
+            world.otel_port = 0
+            world.otel_spans = []
+            world.posthog_port = 0
+            world.posthog_events = []
+            world.step = "Interrupted by worker restart"
+            world.error = "clawban-workshop stopped ($why); re-boot world to reconnect."
+        }
+    }
+    w.graph.ready = false
+    w.pending_orders.clear()
+    true
+}
+
+/// Notifies `clawban-engine` immediately when the supervised `clawban-workshop` child exits or is `SIGKILL`ed.
+pub shareable service WorkshopWatch {
+    /// Returns `false` once `clawban-engine`'s desk is closed (engine shutting down).
+    fn down(reason: str) -> bool;
+}
+
+pub layer InWorkshop(desk: std.sync.Sink<Question>, bell: std.sys.Waker): WorkshopWatch {
+    fn down(reason: str) -> bool { notify_workshop_down(desk, bell, reason) }
+}
+
+/// Supervised loop keeping `clawban-workshop` running beside `clawban-engine`, mirroring `keep_server`.
+/// On exit/SIGKILL, immediately notifies the engine via `WorkshopWatch` so the UI displays the crash recovery banner.
+pub fn keep_workshop(place: store.Place, home: str)
+    needs { Codes, WorkshopWatch, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    if own_folder() is .Some(folder) {
+        keep_workshop_at(std.path.join(folder, WORKSHOP), server_env(place, home), std.u64.MAX)
+    }
+}
+
+fn keep_workshop_at(program: str, env: Vec<str>, times: u64)
+    needs { WorkshopWatch, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let command: std.sys.Command = std.sys.command(program)
+    command.env = .Some(env.clone())
+    let (pause, left): (u64, u64) = (0, times)
+    let trouble: str = ""
+    while left > 0 {
+        left -= 1
+        let begun: u64 = std.sys.Clock.now()
+        let (now, reason): (str, str) = run_workshop_once(command)
+        if !now.is_empty() && now != trouble { std.sys.Stdio.eprintln(now) }
+        trouble = now
+        if !WorkshopWatch.down(reason) { return }
+        pause = pause_after(pause, std.sys.Clock.now() - begun)
+        if left > 0 { std.sys.Clock.sleep(std.time.Duration { ns: pause.to_i64() }) }
+    }
+}
+
+priv fn notify_workshop_down(desk: std.sync.Sink<Question>, bell: std.sys.Waker, reason: str) -> bool {
+    let back: std.sync.Channel<Told> = std.sync.Channel.new<Told>(1)
+    defer std.sync.Channel.release(move back)
+    match move desk.send(Question { what: .WorkshopDown { reason: reason.clone() }, back: back.sink() }) {
+        .Ok(_) => {
+            bell.wake()
+            let _ = (try back.recv()).is_ok()
+            true
+        }
+        .Err(.Full { item } | .Closed { item }) => {
+            let Question { back: unheard, .. } = move item
+            unheard.release()
+            false
+        }
+    }
+}
+
+priv fn run_workshop_once(command: std.sys.Command) -> (str, str) needs { std.sys.Process } {
+    let options: std.sys.SpawnOptions = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Inherit, own_group: true, reset_sigpipe: true }
+    let child: std.sys.IoChild = std.sys.spawn_io(command, options) catch { why => return ("Clawban's Workshop worker can't be started: ${why.kind.message()}", why.kind.message()) }
+    let reason = "exited unexpectedly"
+    let is_over: bool = false
+    while !is_over {
+        match (try child.wait_within(3_600 * SECOND_NS)) {
+            .Ok(.Some(_)) => {
+                reason = "worker exited unexpectedly"
+                is_over = true
+            }
+            .Ok(.None) => ()
+            .Err(_) => is_over = true
+        }
+    }
+    std.sys.IoChild.abort(move child)
+    ("", reason)
+}
+
+/// Wire client for `Program.Workshop` and `Program.App`: authenticates over `engine.sock` and returns `(engine_name, WorkshopReply)`.
+pub fn workshop_hello_and_call(path: str, build: str, call: data.WorkshopCall, ms: u64) -> (str, data.WorkshopReply) needs { Wire } fails { data.Refused, data.Gone } { hello_and_call(path, build, .Workshop(call.clone()), ms)? }
+priv fn hello_and_call(path: str, build: str, move call: data.Call, ms: u64) -> (str, data.WorkshopReply) needs { Wire } fails { data.Refused, data.Gone } {
+    let end: u64 = std.sys.Clock.now() + ms * MS
+    let raw: i32 = Codes.connect(std.bytes.of_str(path))
+    if raw < 0 { fail data.Gone { may_have_acted: false } }
+    let fd: std.os.Fd = std.os.from_raw(raw)
+    defer std.sys.Net.close_quiet(move fd)
+    if token_of(fd.borrow()).is_none() { fail data.Gone { may_have_acted: false } }
+    let poll: std.sys.Poller = std.sys.Poll.open() catch { _ => fail data.Gone { may_have_acted: false } }
+    defer { let _ = (try std.sys.Poll.close(mut poll)).is_ok() }
+    let is_ready: bool = try {
+        std.sys.Net.set_nonblocking(fd, true)?
+        std.sys.Poll.register_fd(mut poll, fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if !is_ready { fail data.Gone { may_have_acted: false } }
+    let first: data.Reply = heard_back(fd, mut poll, end) catch { why => {
+        if why == .Other { fail updated() }
+        fail data.Gone { may_have_acted: false }
+    } }
+    let .Hello { build: theirs, engine: eng } = first else { fail data.Gone { may_have_acted: false } }
+    if theirs != build { fail updated() }
+    said(fd, mut poll, line_of(.Hello { build: build.clone() }), end) catch { _ => fail data.Gone { may_have_acted: false } }
+    let _ = heard_back(fd, mut poll, end) catch { _ => fail data.Gone { may_have_acted: false } }
+    said(fd, mut poll, line_of(call), end) catch { _ => fail data.Gone { may_have_acted: false } }
+    let reply = heard_back(fd, mut poll, end) catch { _ => fail data.Gone { may_have_acted: true } }
+    match reply {
+        .Workshop(r) => (eng, r)
+        .Refused(why) => fail why
+        _ => fail data.Gone { may_have_acted: true }
+    }
+}
+
+/// Convenience helper for `Program.App` to send a `data.WorkshopCall` to `clawban-engine`.
+pub fn tell_workshop(path: str, build: str, call: data.WorkshopCall, ms: u64) -> data.WorkshopReply needs { Wire } fails { data.Refused, data.Gone } {
+    workshop_hello_and_call(path, build, call, ms)?.1
+}
+
+/// What somebody wants to know of one world.
+fn Server.workshop_asked(mut s: Server, mut hub: Hub, id: u64, q: data.WorkshopQuery) needs { Serves } {
+    let reply: data.Reply = match (try s.owner.workshop_scoped(q)) { .Ok(res) => .Page(.Own(.WorkshopResult(res))), .Err(why) => .Refused(why) }
+    say(mut hub, id, reply, false)
+}
+
+/// A call about worlds, from the app or from `clawban-workshop`.
+fn Server.workshop_called(mut s: Server, mut hub: Hub, id: u64, what: data.WorkshopCall) needs { Serves } {
+    let is_hb = what is .Heartbeat { .. }
+    let (reply, changed) = s.owner.workshop.on_call(what)
+    if what is .Heartbeat { pid, .. } { s.owner.meets_worker(pid) }
+    if changed { s.owner.tell([.Workshop]) }
+    if is_hb && s.owner.workshop.has_unapplied_ops() { s.owner.reconcile_capsule_ops(s.now()) }
+    say(mut hub, id, .Workshop(reply), false)
+}

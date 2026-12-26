@@ -1,0 +1,201 @@
+/// Live `outside.Worlds` implementation backed by `native/worlds.c`:
+/// loopback port allocation, FD-isolated process-group spawning, HTTP+PID probing, and 0-orphan teardown.
+namespace worlds
+
+pub shareable extern service Native {
+    fn alloc_port(mut port: u16) -> i32 = "worlds_alloc_port";
+    fn spawn(words: [u8], env: [u8], cwd: [u8], mut pid: u32, mut err: i32) -> u64 = "worlds_spawn";
+    fn poll(id: u64, wait_ms: u64, mut buf: [u8], mut len: u64, mut status: i32) -> i32 = "worlds_poll";
+    fn probe(port: u16, path: [u8], expected_pid: u32, timeout_ms: u64, mut status: u16, mut alive: i32, mut err: i32) -> i32 = "worlds_probe";
+    fn stop(id: u64, grace_ms: u64) -> u32 = "worlds_stop";
+    fn reap_pgids(dir: [u8], grace_ms: u64) -> u32 = "worlds_reap_pgids";
+}
+
+const W_NOTHING: i32 = 0
+const W_OUTPUT: i32 = 1
+const W_ERRORS: i32 = 2
+const W_EXITED: i32 = 3
+const W_CLOSED: i32 = 4
+const W_GONE: i32 = 5
+
+// `errno` values of macOS that a probe reports.
+const E_REFUSED: i32 = 61
+const E_TIMED_OUT: i32 = 60
+
+const SAFE_PATH: str = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+/// Where toolchains install themselves below the home folder.
+const HOME_TOOLS: [str; 4] = [".bun/bin", ".cargo/bin", ".blood/bin", ".local/bin"]
+const MAX_ENV_FILE: u64 = 65_536
+
+/// The `PATH` of every World. The home folder's tools come last, so that none of them hides one of the system's.
+priv fn tool_path(home: str) -> str {
+    if !home.starts_with("/") || home.contains(":") || home.contains("\0") { return SAFE_PATH.clone() }
+    let all: Vec<str> = [SAFE_PATH.clone()]
+    for tools in HOME_TOOLS { all.push(std.path.join(home, tools)) }
+    std.text.join(all, ":")
+}
+
+/// The variables of a `.env` file: `NAME=value` lines, also with `export` and in quotes. `$NAME` in a value stays as it is.
+/// `.Err` is the number of the first line that is none of these: what a line holds is never told, as it may be a secret.
+pub fn env_file_vars(text: str) -> Result<Vec<(str, str)>, u64> {
+    let (out, at): (Vec<(str, str)>, u64) = ([], 0)
+    for line in text.lines() {
+        at += 1
+        let trim = line.trim()
+        if trim.is_empty() || trim.starts_with("#") { continue }
+        let pair = (trim.strip_prefix("export ") ?? trim).trim().clone()
+        let .Some(eq) = (try pair.find("=")).ok() else { return .Err(at) }
+        let (key, raw) = (pair[..eq].trim().clone(), pair[eq + 1..].trim().clone())
+        if key.is_empty() || !std.bytes.of_str(key).all({ b => std.text.is_ascii_alnum(b) || b == '_' }) { return .Err(at) }
+        let value = raw.split(" #")[0].trim().clone()
+        for mark in ["\"", "'"] {
+            if !raw.starts_with(mark) { continue }
+            let .Some(end) = (try raw.find_from(mark, 1)).ok() else { return .Err(at) }
+            value = raw[1..end].clone()
+        }
+        // The World's own port and address are Workshop's to give.
+        if key != "PORT" && key != "HOST" { out.push((key, value)) }
+    }
+    .Ok(out)
+}
+
+priv fn bad_env_file(file: str, why: str) -> outside.Failed { outside.Failed { fault: .Refused, why: "The env_file $file $why" } }
+
+/// Reads the `env_file` of a step. It must be a plain file inside the worktree, with no link on the way to it.
+priv fn read_env_file(spec: outside.WorldSpawn) -> Vec<(str, str)> needs { std.sys.Fs } fails { outside.Failed } {
+    if spec.env_file.is_empty() { return [] }
+    let root = std.sys.Fs.resolve(spec.worktree) catch { _ => fail bad_env_file(spec.env_file, "has no worktree to be in.") }
+    let path = std.path.join(root, spec.env_file)
+    let real = std.sys.Fs.resolve(path) catch { _ => fail bad_env_file(spec.env_file, "can't be read.") }
+    if real != path || !outside.is_below(real, root) { fail bad_env_file(spec.env_file, "must be inside the worktree, without a link on the way to it.") }
+    let st = std.sys.Fs.lstat(real) catch { _ => fail bad_env_file(spec.env_file, "isn't in this worktree. Add it, or take env_file out of the recipe.") }
+    if !(st.kind is .File) || st.len > MAX_ENV_FILE { fail bad_env_file(spec.env_file, "must be a file of at most 64 KiB.") }
+    match env_file_vars(std.sys.Fs.read_text(real) catch { _ => fail bad_env_file(spec.env_file, "can't be read.") }) {
+        .Ok(vars) => vars
+        .Err(line) => fail bad_env_file(spec.env_file, "can't be read: line $line isn't NAME=value on one line.")
+    }
+}
+
+priv fn nul_list(texts: Vec<str>) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    for text in texts { out.push_str("$text\0") }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn has_nul(texts: Vec<str>) -> bool { std.text.join(texts, "").contains("\0") }
+
+/// Builds a clean, minimal environment for a world child process: never passes `CLAWBAN_HOME` or secrets.
+pub fn child_env(spec: outside.WorldSpawn, home: str) -> Vec<str> {
+    let env: Map<str, str> = Map.new()
+    env.insert("PATH", tool_path(home))
+    if !home.is_empty() { env.insert("HOME", home.clone()) }
+    env.insert("LANG", "en_US.UTF-8")
+    env.insert("HOST", spec.host.clone())
+    env.insert("PORT", "${spec.port}")
+    for (k, v) in spec.env {
+        if k == "CLAWBAN_HOME" || k.contains("\0") || v.contains("\0") { continue }
+        env.insert(k.clone(), v.clone())
+    }
+    let out: Vec<str> = []
+    env.for_each { k, v => out.push("$k=$v") }
+    out
+}
+
+/// What one probe saw, in words.
+priv fn probe_detail(status: u16, alive: bool, err: i32, port: u16, path: str) -> str {
+    if status > 0 { return "HTTP $status on $path" }
+    if !alive { return "process exited" }
+    if err == E_REFUSED { return "connection refused on 127.0.0.1:$port and [::1]:$port" }
+    if err == E_TIMED_OUT { return "connected on port $port, but no answer on $path" }
+    if err == 0 { return "no HTTP answer on port $port" }
+    "${(std.os.Errno { code: err }).message()} on port $port"
+}
+
+/// Real `outside.Worlds` layer for `clawban-workshop`.
+pub layer LiveWorlds(home: str): outside.Worlds needs { Native, std.sys.Fs } {
+    fn allocate_port() -> u16 fails { outside.Failed } {
+        let port: u16 = 0
+        let err = Native.alloc_port(mut port)
+        if err != 0 || port < 1024 || port == outside.RESERVED_MCP_PORT {
+            fail outside.Failed { fault: .Refused, why: "Workshop could not allocate a loopback port.", quoted: (std.os.Errno { code: err }).message() }
+        }
+        port
+    }
+
+    fn spawn(spec: outside.WorldSpawn) -> outside.WorldProc fails { outside.Failed } {
+        if !spec.approved {
+            fail outside.Failed { fault: .Refused, why: "Boot commands for ${spec.repo} have not been approved." }
+        }
+        if !outside.is_loopback_host(spec.host) {
+            fail outside.Failed { fault: .Refused, why: "Workshop only binds loopback (127.0.0.1)." }
+        }
+        if spec.program.is_empty() || spec.cwd.is_empty() {
+            fail outside.Failed { fault: .Refused, why: "World boot step requires a program and working directory." }
+        }
+        // `env` looks a bare name up on the World's PATH; the system call that starts a process takes only a path.
+        let words: Vec<str> = if spec.program.contains("/") { [spec.program.clone()] } else { ["/usr/bin/env", spec.program.clone()] }
+        for a in spec.args { words.push(a.clone()) }
+        let filled = spec.clone()
+        filled.env = read_env_file(spec)?
+        for own in spec.env { filled.env.push(own.clone()) }
+        let env = child_env(filled, home)
+        let cwd: Vec<str> = [spec.cwd.clone()]
+        if has_nul(words) || has_nul(env) || has_nul(cwd) {
+            fail outside.Failed { fault: .Refused, why: "World boot command contains a NUL byte." }
+        }
+        let pid: u32 = 0
+        let err: i32 = 0
+        let handle = Native.spawn(nul_list(words), nul_list(env), nul_list(cwd), mut pid, mut err)
+        if handle == 0 {
+            fail outside.Failed { fault: .Refused, why: "Could not start ${spec.program}.", quoted: (std.os.Errno { code: err }).message() }
+        }
+        outside.WorldProc { handle, pid, pgid: pid }
+    }
+
+    fn step(op: outside.WorldStep) -> outside.WorldOut fails { outside.Failed } {
+        match op {
+            .Poll { handle, wait_ms } => {
+                let buf: [u8; 8192] = [0u8; 8192]
+                let len: u64 = 0
+                let status: i32 = 0
+                let lines: Vec<(str, str)> = []
+                let exited: Option<i32> = .None
+                // Drain available chunks; wait only on the first pass.
+                for pass in 0..8u64 {
+                    len = 0
+                    status = 0
+                    let kind = Native.poll(handle, if pass == 0 { wait_ms } else { 0 }, mut buf, mut len, mut status)
+                    if kind == W_OUTPUT || kind == W_ERRORS {
+                        let stream = if kind == W_ERRORS { "stderr" } else { "stdout" }
+                        let chunk = std.text.from_utf8_lossy(buf[0..len])
+                        for line in chunk.lines() {
+                            if !line.trim().is_empty() { lines.push((stream.clone(), line.clone())) }
+                        }
+                    } else if kind == W_EXITED {
+                        exited = .Some(status)
+                        break
+                    } else if kind == W_NOTHING || kind == W_CLOSED || kind == W_GONE {
+                        break
+                    }
+                }
+                .Polled(outside.WorldPoll { lines, exited })
+            }
+            .Probe { host, port, port_allocated, path, pid, timeout_ms } => {
+                if !outside.is_loopback_host(host) || !outside.is_allocated_loopback_port(port, port_allocated) {
+                    fail outside.Failed { fault: .Refused, why: "Workshop only probes Clawban-allocated loopback ports." }
+                }
+                let status: u16 = 0
+                let (alive, err): (i32, i32) = (0, 0)
+                let ready = Native.probe(port, std.bytes.of_str(path), pid, timeout_ms, mut status, mut alive, mut err) == 1
+                .Probed(outside.ProbeResult {
+                    ready
+                    status
+                    pid_alive: alive == 1
+                    detail: probe_detail(status, alive == 1, err, port, path)
+                    refused: alive == 1 && err == E_REFUSED
+                })
+            }
+            .Stop { handle, grace_ms } => .Stopped { orphans: Native.stop(handle, grace_ms) }
+        }
+    }
+}
