@@ -354,7 +354,7 @@ class Ferry(http.server.BaseHTTPRequestHandler):
         self.send_response(200 if self.path == "/" or "berths" in self.path else 404)
         self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
-        if self.path == "/": self.wfile.write(FERRY.replace("OPENED", str(opened[0])).encode())
+        if self.path == "/": self.wfile.write((FERRY.replace("OPENED", str(opened[0])) + remembered.ESCAPES).encode())
 
 
 if TRIAL:
