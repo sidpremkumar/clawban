@@ -161,7 +161,7 @@ priv fn fits_section(it: tables.Section, text: str) -> bool {
 /// Goes to a place, at once and with nothing that moves. `Back` leads to where the user was. For words that were only heard no app starts,
 /// not even one whose commands were approved before: then its task shows, with the button that starts it.
 fn Mac.goes(mut a: Mac, place: screens.command.FlowPlace, mut cmds: ui.Cmds<Msg>, is_heard: bool = false) {
-    if is_heard && place is .Live(id, _) { return a.goes(.Task(id, .Task), mut cmds) }
+    if is_heard { if place is .Live(id, _) { return a.goes(.Task(id, .Task), mut cmds) } }
     a.window.tryit.full = false
     if a.window.diagnosing.is_open() { a.window.diagnosing.open.clear() }
     // Workshop put the sidebar away for itself.
