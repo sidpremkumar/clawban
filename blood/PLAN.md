@@ -5,7 +5,7 @@
 
 Rewrite Clawban in [Blood](https://github.com/anomalyco/blood) 0.0.20, as released, with small Apple-native code beside it, until it
 can replace the Rust app, which it since has. This file is the build's record. It changes only by PR, and the mission canvas shows the same steps.
-What is still to be built, by whom, is in [docs/features.md](docs/features.md).
+What was built, by whom, and what is open is in [docs/features.md](docs/features.md); what was proven and what wasn't is in [docs/sign-off.md](docs/sign-off.md).
 What the seven trials found is in [docs/go-no-go.md](docs/go-no-go.md); fixes to the Rust app that must be carried over are in
 [docs/carry-over.md](docs/carry-over.md).
 
@@ -423,7 +423,7 @@ cases. Coverage must not drop.
 
 The Rust app kept getting fixes on `main` until it was removed. When a step started, a PR brought `main` into `feat/blood-port`, and the captain merged it like
 the others. [docs/carry-over.md](docs/carry-over.md) lists each `main` commit that touched `rust/`, with the Blood
-change that carries it over or the reason it wasn't needed. Step 12 can't end with an open row.
+change that carries it over or the reason it wasn't needed. No row is open.
 
 ## What needs the user
 
@@ -451,16 +451,22 @@ Out of scope: merging into `main`, releasing and uploading. `rust/` is gone; whe
 
 ## Done when
 
+As of 25 December 2026. A tick has its proof beside it, and an open one says what is missing. [Sign-off](docs/sign-off.md) has the whole of it.
+
 - [ ] Every behaviour the Rust tests check is covered by a passing Blood test or has a written reason; Blood's tests pass plain and with
-      its sanitizers
-- [ ] The 313 pictures are redone, and the differences from Rust are listed and accepted by the captain
-- [ ] The size budget is met, or each step that went over has the captain's word
-- [ ] The 55 tools answer as Rust's do
-- [ ] Data goes from Rust to Blood and back with nothing lost
-- [ ] The whole app's own figures are written down beside their limits, and the user has seen the misses
-- [ ] After the switch: the before-and-after on the user's Mac, and the user has decided about a miss
-- [ ] A QA round finds nothing serious, `carry-over.md` has no open row, and every line of `features.md` says "merged"
-- [ ] `blood/docs/sign-off.md` says all this, with what was not proven
+      its sanitizers. *The tests pass: 3,382, plain and with each sanitizer ([#826](https://github.com/sidpremkumar/clawban/pull/826)). Open: 385 of the
+      3,665 rows of the [test map](docs/test-map/README.md) still wait for a step*
+- [ ] The 313 pictures are redone, and the differences from Rust are listed and accepted by the captain. *Open: there is no such list*
+- [x] The size budget is met, or each step that went over has the captain's word. *`scripts/facts.py lines`, in every check; the lines "accepted" in
+      `scripts/budget.txt`. The aim of about 95,000 lines wasn't reached*
+- [ ] The 55 tools answer as Rust's do. *Names, arguments and who may use each are Rust's, by test. Open: the answers of three tools were compared with Rust's
+      by running both, those of the other 52 weren't*
+- [ ] Data goes from Rust to Blood and back with nothing lost. *Boards, cards and their settings do. Open: the captain's word on four small facts that don't come back*
+- [ ] The whole app's own figures are written down beside their limits, and the user has seen the misses. *Open: the last figures are being taken*
+- [ ] After the switch: the before-and-after on the user's Mac, and the user has decided about a miss. *Open: not taken yet*
+- [ ] A QA round finds nothing serious, `carry-over.md` has no open row, and every line of `features.md` says "merged". *`carry-over.md` is closed. Open: 22
+      lines of `features.md`, and what the closing sweeps found was mended without another round after it*
+- [ ] `blood/docs/sign-off.md` says all this, with what was not proven. *Open until the figures are in it*
 
 **Verify:** `blood/scripts/check.sh`, the measuring round of step 11, and the lab update run. The captain reruns them.
 
