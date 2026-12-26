@@ -270,12 +270,7 @@ pub fn Screen.prepare(mut s: Screen, w: f32, t: kit.Theme, measure: |str, ui.Fon
         let new_box = s.talks[now].dressed is .None
         s.talks[now].dressed = .Some((t.mark, hint.clone()))
         s.talks[now].draft.dress(hint, t)
-        // After `leave` the words are only here.
-        if new_box && !s.talks[now].draft.text.is_empty() {
-            let (kept, at) = (s.talks[now].draft.markdown(), s.talks[now].draft.caret())
-            s.talks[now].draft.set(kept)
-            if at < kept.len() { s.talks[now].draft.set_caret(at) }
-        }
+        if new_box { s.talks[now].draft.restore() }
     }
     if s.hidden { return }
     let room = Room { w: s.column(w), zoom: t.zoom.factor() }
