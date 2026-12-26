@@ -99,7 +99,7 @@ pub enum In {
     /// The same for the form with several questions.
     Form { what: kit.FormIn, of: str }
     Roll { what: kit.ScrollIn }
-    Reply
+    Reply, Decline { of: str }
     Aside { on: bool }
     /// The message that may not have arrived goes back into the box.
     TakeBack
@@ -469,6 +469,7 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
         .Form { what, of } => if of == s.own_key() { s.fills(what) }
         .Roll { what } => s.talks[now].roll.on(what, mut cmds, { what => In.Roll { what } })
         .Reply => s.reply()
+        .Decline { of } => if of == s.own_key() && s.talks[now].waiting() is .Some(at) && s.talks[now].items[at].body is .Question { secret: true, .. } { s.talks[now].drop_secret(); s.answers("", [], []) }
         .Set { key } => s.outs.push(.Set { chat: s.talks[s.now].key.clone(), key })
         .Aside { on } => s.talks[now].aside = on
         .TakeBack => if s.talks[now].doubted() is .Some(id) && s.talks[now].drop_sent(id) is .Some((text, pictures)) { s.give_shown(now, text, pictures.clone()) }
@@ -699,7 +700,7 @@ priv fn Screen.answers(mut s: Screen, move said: str, picked: Vec<str>, each: Ve
     let (was, own, hides) = (s.talks[now].items[at].clone(), !s.talks[now].own.value.trim_view().is_empty(), s.talks[now].items[at].body is .Question { secret: true, .. })
     s.talks[now].answers.push(Answered { item: was.id.clone(), text: if own && !hides { said.clone() } else { "" }, was, form: s.talks[now].form.clone() })
     match move std.mem.replace(mut s.talks[now].items[at].body, .Thought { text: "" }) {
-        .Question { text, choices, many, url, secret, parts, .. } => s.talks[now].items[at].body = .Question { text, choices, many, url, answer: if secret { "Not shown" } else { said.clone() }, secret, parts }
+        .Question { text, choices, many, url, secret, parts, .. } => s.talks[now].items[at].body = .Question { text, choices, many, url, answer: if !secret { said.clone() } else if said.is_empty() { "Declined" } else { "Not shown" }, secret, parts }
         other => s.talks[now].items[at].body = move other
     }
     s.talks[now].items[at].state = .Done

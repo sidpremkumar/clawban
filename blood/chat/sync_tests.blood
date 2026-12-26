@@ -238,6 +238,36 @@ test "the answer to a secret is never shown, said or put back" {
     assert a.s.talks[0].waiting() is .Some(_) && !read_out(w).contains("made-up-key")
 }
 
+test "a secret is declined with nothing of what was typed, asks again with an empty field when that didn't get through, and no key declines" {
+    for typed in ["made-up-key", ""] { for went in [Went.Did, .Not, .Unsure] {
+        let (a, w) = staged([talk([wants("k", true)])])
+        play(mut a, mut w, [.Focus { id: a.s.own_field() }, .Key { key: .Enter }])
+        assert !a.outs.any({ o => o is .Answer { .. } })
+        if typed != "" { play(mut a, mut w, [.Commit { text: typed.clone() }]) }
+        play(mut a, mut w, [.Key { key: .Escape }])
+        assert a.s.talks[0].waiting() is .Some(_) && !a.outs.any({ o => o is .Answer { .. } }) && read_out(w).contains("Decline")
+        let of = a.s.own_key()
+        heard(mut a, mut w, .Decline { of })
+        assert a.s.talks[0].waiting() is .None && a.s.talks[0].own.value == "" && a.reads().contains("Declined") && !a.reads().contains("Not shown")
+        assert a.outs.any({ o => o is .Answer { item, text: "", picked, secret: true, each, .. } && item == "k" && picked.is_empty() && each.is_empty() })
+        assert !a.outs.any({ o => o is .Answer { text, .. } && text != "" })
+        a.s.answer_went(TALK, "k", went)
+        a.frame(mut w)
+        assert a.s.talks[0].waiting().is_some() == (went != .Did) && a.s.answer() == "" && a.s.talks[0].draft.markdown() == "" && a.s.unsent().is_empty()
+        assert !read_out(w).contains("made-up-key") && !a.reads().contains("made-up-key")
+    } }
+    // Only a secret can be declined so, and only the one whose button was pressed.
+    let (a, w) = staged([talk([wants("q", false)])])
+    assert !read_out(w).contains("Decline")
+    let plain = a.s.own_key()
+    heard(mut a, mut w, .Decline { of: plain })
+    a.show(mut w, [wants("k1", true)])
+    let was = a.s.own_key()
+    a.show(mut w, [wants("k2", true)])
+    heard(mut a, mut w, .Decline { of: was })
+    assert a.s.talks[0].waiting() is .Some(_) && !a.outs.any({ o => o is .Answer { .. } })
+}
+
 test "a message that surely wasn't sent is in the box again, also when an older one with the same words came in meanwhile" {
     for went in ["not", "unsure", "taken"] {
         // Nobody has seen a page of it yet, so nobody knows what is above.

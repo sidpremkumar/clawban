@@ -97,6 +97,20 @@ test "a key that opens a card approves nothing, and a secret is typed again" {
     r.has(["That can't be said:", "a quoted line"])
 }
 
+test "on a card a secret is declined by its button alone, and what was typed goes nowhere" {
+    let r = asking(question("s1", .Secret, []))
+    r.types("made-up")
+    r.key(.Escape)
+    assert !r.outs().contains("Answer")
+    r.press("Decline")
+    assert r.outs() == answer("s1", [], .None) && r.a.s.draft.words.value == ""
+    assert r.went(.Refused(data.Refused { why: "It couldn't be sent." })) && r.outs() == "say It couldn't be sent."
+    assert r.says().contains("Decline") && r.a.s.draft.words.value == "" && !r.says().contains("made-up")
+    // Another request has nothing to do with that press.
+    r.tell(.Form { ask: "s0", what: .Decline })
+    assert r.outs() == "say That isn't asked any more, so nothing was sent."
+}
+
 test "a page an agent names, a ticket and a pull request are opened by a press, and only on the web" {
     let r = asking(data.Request { url: .Some("https://sign.example/in"), ..question("l1", .Link, []) })
     r.has(["Answer it in T3 Code"])

@@ -164,6 +164,20 @@ test "a secret goes out as it was typed and is in nothing that is kept, said or 
     assert r.kept() == ""
 }
 
+test "a secret is declined by its button, what was typed goes nowhere, and one that couldn't be declined asks again with an empty field" {
+    let r = waiting([asks("a-1", .Secret)])
+    r.key(.Enter)
+    r.types("hunter2")
+    r.click(r.form("a-1").child("own").child("decline").child("press"))
+    assert r.a.s.outs.view_of().any({ one => one is .Do { secret: true, .. } })
+    assert r.sent() == answer("a-1", []) && r.kept() == "" && r.a.s.sent.written() == ""
+    assert r.a.s.went(1, .Refused(data.Refused { why: "It couldn't be sent." }))
+    r.settle()
+    assert r.says().contains("It couldn't be sent.") && r.says().contains("The secret") && r.says().contains("Decline") && r.kept() == "" && !r.says().contains("hunter2")
+    // A plain question has no such button.
+    assert !waiting([asks("a-1", .Question)]).says().contains("Decline")
+}
+
 test "a request that is for a secret now, or no longer, starts empty, and what is typed then is treated as what it is" {
     for kinds in [[data.RequestKind.Secret, .Question], [.Question, .Secret]] {
         let r = waiting([asks("a-1", kinds[0])])
