@@ -4,7 +4,7 @@
 - **License:** MIT (preserved verbatim in `LICENSE`)
 - **Tag:** `v0.4.1`
 - **Pinned Commit SHA:** `ee6efbc1e8c2784bc5caec01f50ceb5a376678f5`
-- **Scope:** Allowed dependency ONLY for `blood/graph/` (enforced by `blood/AGENTS.md` and `blood/scripts/facts.py`).
+- **Scope:** Allowed dependency ONLY for `blood/graph/` and `blood/store/` (enforced by `blood/AGENTS.md` and `blood/scripts/facts.py`).
 
 ## Local Patches Over `ee6efbc1e8c2784bc5caec01f50ceb5a376678f5`
 

@@ -11,9 +11,12 @@ extern char **environ;
 // The guard. The app's standard error goes to it through a pipe, so what a fault prints is never on the disk as it is.
 void recover_guard_start(const uint8_t *path, size_t length) {
     int ends[2];
-    char program[4096], folder[4096], pid[16];
-    uint32_t size = sizeof program;
-    if (length >= sizeof folder || _NSGetExecutablePath(program, &size) != 0 || pipe(ends) != 0) return;
+    char own[4096], real[PATH_MAX], program[PATH_MAX + 32], folder[4096], pid[16];
+    uint32_t size = sizeof own;
+    // Beside where the app really lies, also when it was started by a link.
+    if (length >= sizeof folder || _NSGetExecutablePath(own, &size) != 0 || !realpath(own, real)) return;
+    snprintf(program, sizeof program, "%.*s/clawban-guard", (int)(strrchr(real, '/') - real), real);
+    if (pipe(ends) != 0) return;
     snprintf(folder, sizeof folder, "%.*s", (int)length, (const char *)path);
     snprintf(pid, sizeof pid, "%d", getpid());
     fcntl(ends[0], F_SETFD, FD_CLOEXEC);
@@ -25,8 +28,14 @@ void recover_guard_start(const uint8_t *path, size_t length) {
     posix_spawn_file_actions_t files;
     posix_spawn_file_actions_init(&files);
     posix_spawn_file_actions_adddup2(&files, ends[0], 0);
-    char *const args[] = { program, "guard", folder, pid, NULL };
-    if (posix_spawn(NULL, program, &files, NULL, args, environ) == 0) dup2(ends[1], 2);
+    // It outlives the app, so it gets nothing else that the app has open: a lock it kept would shut out the copy that it opens.
+    posix_spawnattr_t only;
+    posix_spawnattr_init(&only);
+    posix_spawnattr_setflags(&only, POSIX_SPAWN_CLOEXEC_DEFAULT);
+    for (int one = 1; one <= 2; one++) if (fcntl(one, F_GETFD) != -1) posix_spawn_file_actions_addinherit_np(&files, one);
+    char *const args[] = { program, folder, pid, NULL };
+    if (posix_spawn(NULL, program, &files, &only, args, environ) == 0) dup2(ends[1], 2);
+    posix_spawnattr_destroy(&only);
     posix_spawn_file_actions_destroy(&files);
     close(ends[0]);
     close(ends[1]);

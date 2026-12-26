@@ -1,0 +1,45 @@
+/// "How much quota do I have left?", from the page that the engine has in memory.
+namespace screens.command
+
+/// The section of Settings that has all of it.
+priv const QUOTAS: str = "usage"
+priv const PROVIDERS: [str; 4] = ["Claude", "Codex", "Gemini", "Cursor"]
+
+/// Not what somebody decided about quotas, which is in the memory.
+fn asks_what_is_left(words: Vec<str>) -> bool {
+    if words.any({ word => is_among(["decide", "decided", "remember", "why", "who"], word) }) { return false }
+    let left = words.any({ word => is_among(["left", "remaining", "reset", "resets"], word) })
+    if words.any({ word => is_among(["quota", "quotas"], word) }) { return left || words.any({ word => is_among(["much", "most", "my", "low", "have"], word) }) }
+    left && (named(words) is .Some(_) || words.any({ word => is_among(["usage", "limit", "limits", "credits", "tokens"], word) }))
+}
+priv fn named(words: Vec<str>) -> Option<str> {
+    for word in words { if data.usage_provider(word) is .Some(provider) { return .Some(provider) } }
+    .None
+}
+
+/// What to do without a source, a line for each: together `data.NO_USAGE`, which is said aloud.
+priv const WAYS: [str; 3] = ["No quota source found.", "Connect T3 Code in Settings → T3 Code.", "Or install codexbar or ai-usage-cli."]
+
+/// A line for each window, those of the provider with the least left first. Of each provider the least is said aloud.
+fn Known.what_is_left(k: Known, words: Vec<str>) -> Answer {
+    let only = named(words)
+    let all: Vec<(u64, Vec<Fact>, str)> = []
+    for provider in PROVIDERS {
+        if only is .Some(one) { if one != provider { continue } }
+        let its: Vec<data.ProviderQuota> = [q.clone() for q in k.usage.quotas if q.provider == provider]
+        if its.is_empty() { continue }
+        its.sort_by_key({ q => q.remaining_pct ?? 101 })
+        let lines: Vec<Fact> = [Fact { text: q.line(k.now), source: q.source.title(), leads: .Setting(QUOTAS) } for q in its]
+        let says = if its[0].error is .Some(why) { "$provider: $why" } else { "$provider has ${its[0].state(k.now)}." }
+        all.push((its[0].remaining_pct ?? 101, lines, says))
+    }
+    all.sort_by_key({ one => one.0 })
+    if all.is_empty() {
+        if k.usage.quotas.is_empty() && k.usage.looked_at.is_some() { return Answer { facts: [Fact { text: text.clone(), source: "Settings", leads: .Setting(QUOTAS) } for text in WAYS], says: data.NO_USAGE } }
+        let text: str = if only is .Some(provider) && !k.usage.quotas.is_empty() { "No source says what is left of $provider." } else { k.usage.lines(k.now)[0].clone() }
+        return Answer { facts: [Fact { text, source: "Settings", leads: .Setting(QUOTAS) }] }
+    }
+    let facts: Vec<Fact> = []
+    for (_, its, _) in all { for fact in its { facts.push(fact.clone()) } }
+    Answer { facts, says: std.text.join([says.clone() for (_, _, says) in all], " ") }
+}
