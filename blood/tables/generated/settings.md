@@ -43,6 +43,7 @@
 | Model | `t3.model` | .None | Unset, it is T3 Code's own choice. |
 | Model for each role | `t3.models` | no_models() | Unset, it is the model above. |
 | Provider | `t3.provider` | .None |  |
+| Push to talk | `voice.holdKey` | .Option | The key that you hold to speak. |
 | Speak acknowledgements | `voice.spokenAcks` | true | Says a few words when it has heard you. |
 | Speech to text | `voice.sttBackend` | .Apple | What writes down what you say. |
 | Text to speech | `voice.ttsBackend` | .Apple | What reads answers to you. |

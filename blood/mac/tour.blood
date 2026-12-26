@@ -32,6 +32,7 @@ fn Mac.open_tour(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     one.still = a.system.less_motion
     cmds.focus(one.next_id())
     a.window.tour.open.push(move one)
+    a.window.names_key()
 }
 
 /// Lets it do something, and passes on what it wants of the keyboard and the clock.
@@ -83,7 +84,7 @@ fn Mac.tour_hears(mut a: Mac, what: screens.command.Voice) -> bool {
             .Transcribing | .Recorded => one.hear(.Waits)
             .Heard(text) => one.hear(if text == "" { .Ends } else { .Heard(text.clone()) })
             .Trouble(why) => one.hear(.Trouble(why.clone()))
-            .Asks(_) => one.hear(.Trouble("Your own voice program needs your OK first. Hold fn after the tour, and Clawban asks."))
+            .Asks(_) => one.hear(.Trouble("Your own voice program needs your OK first. Hold ${one.key} after the tour, and Clawban asks."))
             .Speaks(on) => one.speaks = on
             .Off | .Tells(_) => one.hear(.Ends)
         }

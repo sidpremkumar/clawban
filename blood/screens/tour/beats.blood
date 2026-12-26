@@ -41,7 +41,7 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Tour, t: kit.Theme) {
             if !last { v.key(.Right, ui.Mods {}, .Next) }
         }
         v.row("foot", ui.Box { min_h: t.bar(.Sheet), gap: kit.SPACE_MD, align: .Center, pad: ui.Insets { left: 28.0, right: 20.0, top: 6.0, bottom: 10.0 } }) { mut v =>
-            draw_dots(mut v, ix, all, t)
+            draw_dots(mut v, ix, all, s.key, t)
             v.space()
             kit.button(mut v, "skip", "Skip", kit.ButtonLook { kind: .Bare }, t, .Close)
             if ix > 0 { kit.button(mut v, "back", "Back", kit.ButtonLook {}, t, .Back) }
@@ -59,7 +59,7 @@ priv fn draw_words(mut v: ui.View<In>, s: Tour, t: kit.Theme) {
         kit.emblem(mut v, "sign", t.scaled(14.0), t.color(.TextDim))
         kit.telemetry(mut v, "beat", ["BEAT 0$ix / 0${steps().len()}", s.step.name()], t)
     }
-    v.text("title", s.step.title(), v.style(ui.Style { font: t.headline(), color: .Some(t.color(.Text)) }))
+    v.text("title", s.step.title(s.key), v.style(ui.Style { font: t.headline(), color: .Some(t.color(.Text)) }))
     v.text("line", s.step.line(), t.words(mut v, .Body, .TextDim))
     if !(s.step is .SetUp) { return }
     v.row("bar-row", ui.Box { w: .Fill, gap: 10.0, align: .Center, pad: ui.Insets { top: 6.0 } }) { mut v =>
@@ -76,11 +76,11 @@ priv fn draw_section(mut v: ui.View<In>, s: Tour, t: kit.Theme) {
 }
 
 /// A dot for each beat.
-priv fn draw_dots(mut v: ui.View<In>, on: u64, all: Vec<Step>, t: kit.Theme) {
+priv fn draw_dots(mut v: ui.View<In>, on: u64, all: Vec<Step>, key: str, t: kit.Theme) {
     v.row("dots", ui.Box { w: .Hug, align: .Center }) { mut v =>
         v.describe(0, "Beats")
         for i in 0..all.len() {
-            let name = all[i].title()
+            let name = all[i].title(key)
             v.stack("dot-$i", ui.Box { w: kit.pt(t.scaled(if i == on { 26.0 } else { 16.0 })), h: kit.pt(20.0) }) { mut v =>
                 kit.pressable(mut v, name, kit.RowLook { chosen: i == on, help: name.clone() }, t, .To { ix: i })
                 v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
@@ -108,22 +108,22 @@ priv fn middle(gap: f32) -> ui.Box { ui.Box { w: .Fill, h: .Fill, align: .Center
 // Beat 1.
 
 priv fn Tour.says(s: Tour) -> str {
-    if s.is_down(.Fn) { return if s.words == "" { "Listening…" } else { s.words.clone() } }
+    if s.is_down(.Talk) { return if s.words == "" { "Listening…" } else { s.words.clone() } }
     if s.waits { return "Writing it down…" }
     if s.trouble != "" { return s.trouble.clone() }
     if s.words != "" { "“${s.words}” Got it." } else if s.met { GREETING.clone() } else { "Go on, press it." }
 }
 
 priv fn draw_talk(mut v: ui.View<In>, s: Tour, t: kit.Theme) {
-    let (down, wide, high) = (s.is_down(.Fn), t.scaled(420.0), t.scaled(72.0))
+    let (down, wide, high) = (s.is_down(.Talk), t.scaled(420.0), t.scaled(72.0))
     v.col("talk", middle(t.scaled(12.0))) { mut v =>
         v.stack("wave", ui.Box { w: kit.pt(wide), h: kit.pt(high) }) { mut v =>
             // What is really heard or said is the voice's own wave. Without it the tour draws one.
             if s.hears || s.speaks && !down { kit.moving(mut v, "voice", if s.hears { .Listens } else { .Speaks }, .Live, .Fill, .Fill) } else { draw_wave(mut v, "own", ui.Size { w: wide, h: high }, s.wave.at(s.now), s.now, t) }
         }
-        kit.keycap(mut v, "fn", "Hold fn to talk", kit.CapLook { legend: "fn", down, wide: 96.0 }, t, .Press { cap: .Fn })
+        kit.keycap(mut v, "key", "Hold ${s.key} to talk", kit.CapLook { legend: s.key.clone(), down, wide: if s.key.char_count() > 2 { 120.0 } else { 96.0 } }, t, .Press { cap: .Talk })
         v.row("says", ui.Box { w: .Hug, max_w: t.scaled(560.0), min_h: t.scaled(20.0), align: .Center }) { mut v => v.text("words", s.says(), v.style(ui.Style { font: t.font(.Body), color: .Some(t.color(if s.trouble != "" && !down { .AmberText } else if down || s.met { .Text } else { .TextDim })), text_align: .Some(.Center) })) }
-        kit.telemetry(mut v, "state", [if down { "LIVE" } else { "READY" }, "fn", "LOCAL"], t, if down { .Live } else { .TextFaint })
+        kit.telemetry(mut v, "state", [if down { "LIVE" } else { "READY" }, s.key.clone(), "LOCAL"], t, if down { .Live } else { .TextFaint })
     }
 }
 

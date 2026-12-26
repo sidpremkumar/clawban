@@ -740,12 +740,13 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
     let says = trouble.clone()
     let (posted, first) = (Posted {}, FirstAsk.of(shell.bundle_id(), is_played()))
     let is_up = false
-    let ear = VoiceEar.new()
+    let (ear, key) = (VoiceEar.new(), "")
     let (stand, well): (Stand, Well) = (.Starting, Well {})
     while turn(mut l, mut s, { mut a, mut saving =>
         stand = a.window.stand.clone()
         for one in a.passes_on(mut saving, link, times) { told.push(one.clone()) }
         is_up = a.open && a.window.is_seen && a.window.was_shown
+        key = a.window.hold_key().sign()
         a.window.making.mint()
         a.window.pulls.mint()
         a.window.timings.hand_on(a.window.on_show(), ui.WindowHost.now_ns(), times)
@@ -783,6 +784,7 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
             told.push(.Clicked { at: move to })
         }
         if shell.next_link() is .Some(url) { told.push(.Link { url }) }
+        ear.talk.key = key.clone()
         if ear.next() is .Some(heard) { told.push(move heard) }
         let now = base.Moment.at(std.sys.Clock.wall())
         if now.ms / 60_000 != minute {
