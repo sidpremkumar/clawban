@@ -357,6 +357,22 @@ test "the box gets a refused answer's words alone, never those for the question 
     }
 }
 
+test "of a refused form all that was typed is in the box once it is gone, and nothing when it was sent again and taken" {
+    for (page_first, again) in [(true, false), (false, false), (false, true)] {
+        let (a, w) = staged([talk([both()])])
+        fills(mut a, mut w, 0, "Ash")
+        picks(mut a, mut w, 2)
+        fills(mut a, mut w, 1, "Sunday")
+        sends(mut a, mut w)
+        if page_first { a.show(mut w, said(0, 2)) }
+        a.s.answer_went(TALK, "k", .Not)
+        a.frame(mut w)
+        if again { sends(mut a, mut w); a.s.answer_went(TALK, "k", .Did) }
+        a.show(mut w, said(0, 2))
+        same(a.s.talks[0].draft.markdown(), if again { "" } else { "Ash\n\nSunday" })
+    }
+}
+
 test "a form with many questions scrolls, and leaves room for the chat" {
     let parts = [kit.Part { text: "Number $n?" } for n in 0..4]
     let choices = [Choice { label: "${n / 4 + 1}. Choice $n", says: "What it means" } for n in 0..16u64]
