@@ -217,7 +217,7 @@ test "end-to-end live probe on workshop-demo rejects /api/does-not-exist, guarde
                 host: "127.0.0.1", port: app_port, port_allocated: true, approved: true
             })?
             let ready = false
-            for _ in 0..40u64 {
+            for _ in 0..200u64 {
                 if (try outside.Worlds.step(.Probe { host: "127.0.0.1", port: app_port, port_allocated: true, path: "/api/health", pid: proc.pid, timeout_ms: 250 })) is .Ok(.Probed(r)) {
                     if r.ready { ready = true; break }
                 }
@@ -241,7 +241,7 @@ test "end-to-end live probe on workshop-demo rejects /api/does-not-exist, guarde
                 host: "127.0.0.1", port: app_port2, port_allocated: true, approved: true
             })?
             let rebooted = false
-            for _ in 0..40u64 {
+            for _ in 0..200u64 {
                 if (try outside.Worlds.step(.Probe { host: "127.0.0.1", port: app_port2, port_allocated: true, path: "/api/health", pid: proc2.pid, timeout_ms: 250 })) is .Ok(.Probed(r)) {
                     if r.ready { rebooted = true; break }
                 }

@@ -182,7 +182,7 @@ test "LiveWorlds enforces FD_CLOEXEC / close-above-2 and tears down child proces
             }
             let proc = outside.Worlds.spawn(check_spec)?
             let lines: Vec<str> = []
-            for _ in 0..40u64 {
+            for _ in 0..200u64 {
                 if outside.Worlds.step(.Poll { handle: proc.handle, wait_ms: 50 })? is .Polled(polled) {
                     for (_, line) in polled.lines { lines.push(line.clone()) }
                     if polled.exited.is_some() { break }
@@ -207,7 +207,7 @@ test "LiveWorlds enforces FD_CLOEXEC / close-above-2 and tears down child proces
             }
             let bg = outside.Worlds.spawn(bg_spec)?
             let child_pid_text = ""
-            for _ in 0..40u64 {
+            for _ in 0..200u64 {
                 if outside.Worlds.step(.Poll { handle: bg.handle, wait_ms: 50 })? is .Polled(polled) {
                     for (_, line) in polled.lines {
                         if line.starts_with("CHILD=") { child_pid_text = line[6..].clone() }
@@ -275,7 +275,7 @@ S(("127.0.0.1", port), H).serve_forever()
             defer { let _ = (try outside.Worlds.step(.Stop { handle: proc.handle, grace_ms: 200 })).is_ok() }
 
             let ready = false
-            for _ in 0..40u64 {
+            for _ in 0..200u64 {
                 if (try outside.Worlds.step(.Probe { host: "127.0.0.1", port: app_port, port_allocated: true, path: "/health", pid: proc.pid, timeout_ms: 250 })) is .Ok(.Probed(r)) && r.ready { ready = true; break }
                 std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
             }

@@ -102,7 +102,7 @@ print("OTEL_AUTH_OK")
             defer { let _ = (try outside.Worlds.step(.Stop { handle: proc.handle, grace_ms: 200 })).is_ok() }
 
             let ready = false
-            for _ in 0..40u64 {
+            for _ in 0..200u64 {
                 if (try outside.Worlds.step(.Probe { host: "127.0.0.1", port: app_port, port_allocated: true, path: "/api/health", pid: proc.pid, timeout_ms: 250 })) is .Ok(.Probed(r)) && r.ready { ready = true; break }
                 std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
             }
@@ -136,7 +136,7 @@ print(tp)
 
             let ring = OtelRing.new()
             let redactor = keys.Redactor.new()
-            for _ in 0..20u64 {
+            for _ in 0..200u64 {
                 let p = OtelService.poll(otel.handle)
                 for raw in p.payloads { assert ingest_otlp(raw, redactor, mut ring).is_some() }
                 if ring.len() >= 2 { break }

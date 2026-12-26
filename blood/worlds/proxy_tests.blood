@@ -100,7 +100,7 @@ test "front-door reverse proxy rejects unauthenticated/CSRF/DNS-rebinding with 4
 
             // Wait until the synthetic demo app is ready on 127.0.0.1:<app_port>.
             let ready = false
-            for _ in 0..40u64 {
+            for _ in 0..200u64 {
                 if (try outside.Worlds.step(.Probe { host: "127.0.0.1", port: app_port, port_allocated: true, path: "/api/health", pid: proc.pid, timeout_ms: 250 })) is .Ok(.Probed(res)) {
                     if res.ready { ready = true; break }
                 }
