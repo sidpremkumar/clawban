@@ -43,6 +43,9 @@ end
 # What the check and the beta build. With "tracked" in FAIL git tracks it, so clear.sh leaves it.
 BUILDS = 'mkdir -p blood/build/db; echo new >blood/build/db/new; case " $FAIL " in *" tracked "*) git add -f blood/build/db/new ;; esac'
 
+# What a cancelled run left there.
+LEFT = "blood/rules/left.blood"
+
 # How space.sh asks for what is free. clear.sh asks too, of the checkout.
 LOOKS = %r{^df -Pk blood/}
 # What a job does about room before it fetches Blood, as the notes have it.
@@ -113,7 +116,8 @@ class World
     git("tag", "ios-build-1", @sent) if @sent
     # As a checkout without the commit before it.
     File.write("#{@repo}/.git/shallow", "#{@head}\n") if @shallow
-    # Left there by the run before, and what isn't Blood's.
+    # A cancelled run of another branch left the first there, and the run before the others, of which one isn't Blood's.
+    FileUtils.mkdir_p("#{@repo}/blood/rules"); File.write("#{@repo}/#{LEFT}", "")
     ["blood/build/pack/programs", "blood/build/sparkle", "build/other"].each { |one| FileUtils.mkdir_p("#{@repo}/#{one}"); File.write("#{@repo}/#{one}/old", "") }
     calls = "#{at}/calls"
     FileUtils.touch([calls, "#{calls}.env", "#{calls}.sign"])
@@ -133,7 +137,7 @@ class World
     @envs = File.readlines("#{calls}.env", chomp: true).map { |one| one.split("|", -1) }
     @signs = File.read("#{calls}.sign").strip
     @left = Dir.children(@temp)
-    @builds = ["blood/build", "build/other/old"].select { |one| File.exist?("#{@repo}/#{one}") }
+    @builds = [LEFT, "blood/build", "build/other/old"].select { |one| File.exist?("#{@repo}/#{one}") }
   end
   def fill(hash, known)
     (hash || {}).to_h { |key, text| [key, text.to_s.gsub(/\$\{\{(.*?)\}\}/) { value($1, known) }] }
@@ -189,9 +193,9 @@ end
 def look_at(what, wants, jobs, good, kept, w)
   ok(what, w.names == wants && w.left.empty? && w.good? == good && (jobs.nil? || w.jobs == jobs) && !w.secret?,
      "called: #{w.calls.join("; ")}", "wanted: #{wants.join("; ")}", "jobs: #{w.jobs}, good: #{w.good?}, left: #{w.left}, names the certificate: #{w.secret?}", w.log)
-  # What Blood built goes at both ends of a job, however it ended. A dry run by hand clears nothing.
-  stays = (w.jobs != ["dry-run"] && !w.jobs.empty? && !kept ? [] : ["blood/build"]) + ["build/other/old"]
-  ok("  of what was built there stays: #{stays.join(", ")}", w.builds == stays, w.builds)
+  # What Blood built goes at both ends of a job, however it ended. A dry run by hand leaves that alone. What a cancelled run left goes in every job.
+  stays = (w.jobs.empty? ? [LEFT] : []) + (w.jobs != ["dry-run"] && !w.jobs.empty? && !kept ? [] : ["blood/build"]) + ["build/other/old"]
+  ok("  of what was there before stays: #{stays.join(", ")}", w.builds == stays, w.builds)
   yield w if block_given?
 end
 
@@ -314,7 +318,7 @@ at_once do
   ok("  one upload at a time, and none is cut off", sends["concurrency"]["cancel-in-progress"] == false && IOS["concurrency"]["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}", sends["concurrency"], IOS["concurrency"])
 end
 
-# The one script that removes a build folder, in a repo of its own for each case. Other folders lie beside it.
+# The one script that removes a build folder and what a cancelled run left, in a repo of its own for each case. Other folders lie beside it.
 def clear(what, says, gone: false, good: gone, env: nil, args: ["blood/build"])
   path = "blood/build"
   at_once do
@@ -344,11 +348,54 @@ clear("the one above it is a link", / stays: blood is a link/) { |path, _, _, li
 clear("it is a file", / stays: it is no folder/) { |path, repo| FileUtils.rm_r("#{repo}/#{path}"); File.write("#{repo}/#{path}", "") }
 clear("git doesn't ignore it", / stays: git doesn't ignore it/) { |path, repo| File.write("#{repo}/blood/.gitignore", "") }
 clear("git tracks a file in it", / stays: git tracks something in it/) { |path, _, git| git["add", "-f", path] }
-[[], [""], ["blood"], ["build/other"], ["blood/build/"], ["blood/../build/other"], %w[blood/build build/other]].each { |args| clear("asked for #{args}", /::error::clear.sh removes blood\/build, and nothing else/, args: args) }
+[[], [""], ["build/other"], ["blood/build/"], ["blood/"], ["."], ["blood/../build/other"], %w[blood/build build/other], %w[blood -x]].each { |args| clear("asked for #{args}", /::error::clear.sh clears blood or blood\/build, and nothing else/, args: args) }
+
+# `clear.sh blood`, by the script that lies in the checkout, as in a job. What is tracked, ignored or outside blood/ stays, and `goes` goes.
+def leftovers(what, says, goes: [], good: true, env: nil, by: "repo")
+  at_once do
+    Dir.mktmpdir("left", "/private/tmp") do |at|
+      repo, script, all = "#{at}/repo", "blood/scripts/pack/clear.sh", -> { Dir.glob("#{at}/**/*", File::FNM_DOTMATCH).reject { |one| one.include?("/.git/") || File.directory?(one) && !File.symlink?(one) }.to_h { |one| [one.delete_prefix("#{at}/"), File.file?(one) ? File.read(one) : ""] } }
+      put = ->(one, text = "x") { FileUtils.mkdir_p(File.dirname("#{at}/#{one}")); File.write("#{at}/#{one}", text) }
+      %w[repo else].each { |to| FileUtils.mkdir_p("#{at}/#{to}/blood/scripts/pack"); FileUtils.cp("#{ROOT}/#{script}", "#{at}/#{to}/#{script}") }
+      put["repo/blood/.gitignore", "/build/\n*.pyc\n"]; put["repo/blood/rules/rules.blood"]; put["repo/scripts/a.sh"]
+      git = ->(*more) { system("git", "-C", repo, "-c", "user.name=Mara", "-c", "user.email=mara@example.invalid", "-c", "commit.gpgsign=false", *more, out: File::NULL, err: File::NULL) || raise("git #{more}") }
+      git["init", "-q"]; git["add", "-A"]; git["commit", "-qm", "It"]
+      # Ignored, outside blood/ and outside the checkout. A tracked file with a change is the checkout's to mend.
+      %w[repo/blood/build/db/one repo/blood/scripts/a.pyc repo/new.txt repo/scripts/new.sh repo/build/other else/blood/rules/new.blood].each { |one| put[one] }
+      put["repo/blood/rules/rules.blood", "changed"]
+      link = ->(one) { File.rename("#{repo}/#{one}", "#{at}/moved"); File.symlink("#{at}/moved", "#{repo}/#{one}") }
+      yield put, repo, git, link if block_given?
+      before = all[]
+      said, done = Open3.capture2e({ "GITHUB_WORKSPACE" => env ? env.sub("AT", at) : repo }, "#{at}/#{by}/#{script}", "blood", chdir: repo)
+      FileUtils.chmod_R("u+w", at)
+      after = all[]
+      right = (before.keys - after.keys).sort == goes.map { |one| "repo/#{one}" }.sort && after.all? { |one, text| before[one] == text }
+      ok("clear.sh blood, #{what}: #{goes.empty? ? "nothing goes" : "that goes, and nothing else"}", done.success? == good && said.match?(says) && right, said, before.keys - after.keys)
+    end
+  end
+end
+ENDS = /\A::error::What an earlier run left in blood\/ can't be cleared, so this run ends here: /
+leftovers("nothing is left there", /\ANothing was left in blood\/$/)
+leftovers("a file of another branch, one in a folder of its own and one whose name has a space", %r{\ARemoving blood/new/\nRemoving blood/rules/another\.blood\nRemoving "?blood/rules/two words\.blood"?\n\z}, goes: ["blood/rules/another.blood", "blood/new/deep/it.blood", "blood/rules/two words.blood"]) do |put, *|
+  ["rules/another.blood", "new/deep/it.blood", "rules/two words.blood"].each { |one| put["repo/blood/#{one}"] }
+end
+leftovers("a repo in it", %r{^Removing blood/inner/$}, goes: ["blood/inner/it"]) { |put, repo| put["repo/blood/inner/it"]; system("git", "init", "-q", "#{repo}/blood/inner") }
+leftovers("a link to what is outside", %r{^Removing blood/link$}, goes: ["blood/link"]) { |_, repo| File.symlink("#{File.dirname(repo)}/else", "#{repo}/blood/link") }
+leftovers("what can't be removed", ENDS, good: false) { |put, repo| put["repo/blood/shut/it"]; File.chmod(0o555, "#{repo}/blood/shut") }
+leftovers("blood is a link", /#{ENDS}blood is a link$/, good: false) { |_, _, _, link| link["blood"] }
+leftovers("GITHUB_WORKSPACE is empty", /#{ENDS}GITHUB_WORKSPACE is empty$/, env: "", good: false)
+leftovers("it isn't there", /#{ENDS}GITHUB_WORKSPACE is no checkout$/, env: "AT/nowhere", good: false)
+leftovers("it is no checkout", /#{ENDS}GITHUB_WORKSPACE is no checkout$/, env: "AT/else", by: "else", good: false)
+leftovers("it is a folder in one", /#{ENDS}GITHUB_WORKSPACE is no checkout$/, env: "AT/repo/blood", good: false)
+leftovers("it is another checkout than the script's", /#{ENDS}GITHUB_WORKSPACE is another checkout than this script's$/, by: "else", good: false)
+leftovers("git doesn't have the script", /#{ENDS}GITHUB_WORKSPACE is another checkout than this script's$/, good: false) { |_, _, git| git["rm", "-q", "--cached", "blood/scripts/pack/clear.sh"] }
 at_once do
-  [["check", FLOW], ["release", FLOW], ["build-and-test", CI], ["build", IOS], ["testflight", IOS]].each do |name, flow|
-    steps = flow["jobs"][name]["steps"]
-    ok("#{name}: right after the checkout it clears, before anything else", steps[0]["uses"].to_s.start_with?("actions/checkout") && steps[1]["run"] == "blood/scripts/pack/clear.sh blood/build || true" && !steps[1].key?("if"), steps[0, 2])
+  jobs = [FLOW, CI, IOS].flat_map { |flow| flow["jobs"].to_a }
+  ok("every job checks out by itself and leaves there what git doesn't know", jobs.size == 6 && jobs.all? { |_, job| job["steps"].map { |one| one.dig("with", "clean") if one["uses"].to_s.start_with?("actions/checkout") } == [false] + [nil] * (job["steps"].size - 1) }, jobs.map(&:first))
+  jobs.each do |name, job|
+    first, left, built = job["steps"]
+    ok("#{name}: right after the checkout what an earlier run left in blood/ goes, or the job ends", first["uses"].to_s.start_with?("actions/checkout") && left["run"] == "blood/scripts/pack/clear.sh blood" && (left.keys - %w[name run timeout-minutes]).empty?, first, left)
+    ok("  then what it built, before anything else", name == "dry-run" || built["run"] == "blood/scripts/pack/clear.sh blood/build || true" && !built.key?("if"), built)
   end
   ok("no workflow removes a build folder but with clear.sh, or what was packed in it", Dir["#{ROOT}/.github/workflows/*.yml"].flat_map { |one| File.readlines(one).grep(/rm -[a-z]+ .*build/) }.map(&:strip) == ['rm -rf "${GITHUB_WORKSPACE:?}/blood/build/pack"'])
 end

@@ -12,10 +12,10 @@ WANTED="blood 0.0.20 "
 
 have="$(blood --version 2>/dev/null)"
 case "$have" in "$WANTED"*) ;; *) echo "FAIL  version: wanted ${WANTED% }, found ${have:-no blood}"; exit 1 ;; esac
-# One Blood check at a time on this Mac, and under `nice`, so that whoever works beside it keeps most of the machine.
-if [ "${1:-}" != --alone ]; then
+# As many Blood checks at a time as this Mac has places for, each under `nice`, so that whoever works beside them keeps most of the machine.
+if [ "${1:-}" != --placed ]; then
     case "$#${1:-}" in 0|1--all|1--release|2--base) ;; *) echo "usage: check.sh [--all | --release | --base REF]"; exit 2 ;; esac
-    exec scripts/facts.py alone "$PWD/scripts/check.sh" --alone "$@"
+    exec scripts/facts.py placed "$PWD/scripts/check.sh" --placed "$@"
 fi
 shift
 # Told to stop, it ends its steps with all that these started, nothing else, and then itself. A job that GitHub cancels is killed before that is done, and the runner clears up.
@@ -48,17 +48,19 @@ lint() {
     if runs check; then until [ -s "$logs/check.code" ]; do sleep 0.2; done; fi
     rm -rf build/db/lint
     if [ "$(cat "$logs/check.code" 2>/dev/null)" = 0 ]; then cp -cRp build/db/check build/db/lint || rm -rf build/db/lint; fi
-    blood --db build/db/lint --json lint 2>/dev/null | scripts/facts.py lint
+    scripts/facts.py beside blood --db build/db/lint --json lint 2>/dev/null | scripts/facts.py lint
 }
 # What a step that failed said: its last 40 lines, and before them the first 20 further up that say what failed.
 shows() { { tail -r "$1" | sed 1,40d | tail -r | grep -iE '^[[:space:]]*fail(ed)?[^[:alpha:]]' | head -20; tail -40 "$1"; } | sed 's/^/        /'; }
 names=() pids=()
 # step NAME COMMAND.. starts one; the results are read below, in this order.
-# Runs what it is given without the lock that `facts.py alone` left open: a test looks at what the programs it starts were given.
+# Runs what it is given without the lock that `facts.py placed` left open: a test looks at what the programs it starts were given.
 # In a shell of its own, as bash would keep a copy of it for a function.
 own() { (exec 9>&-; "$@"); }
 step() { local name="$1"; shift; own "$@" >"$logs/$name.log" 2>&1 & names+=("$name") pids+=($!); }
 some() { ! runs "$1" || step "$@"; }
+# `facts.py beside` stands before every step that keeps the Mac busy: it lets another check's second run go first. This is for a step that is a function here.
+beside() { export logs; export -f shows "$1"; scripts/facts.py beside bash -c "$1"; }
 # Whether a busy Mac may be why NAME failed: `test`, `box` and the hands' scripts end with 75 then. In a sanitizer's step it may be when no more than 10
 # tests gave a wrong answer or came too late. What the sanitizer itself found, or a program that crashed, is red at once. LOG NAME CODE
 only_late() {
@@ -70,7 +72,7 @@ step map scripts/facts.py map
 guard() { scripts/grouped_tests.py && scripts/facts_tests.py; }
 step guard guard
 hands() { scripts/measure/usage_tests.sh && scripts/measure/beside_tests.sh && scripts/drive/play_tests.sh && scripts/update/gate_tests.sh; }
-some hands hands
+some hands beside hands
 publishing() {
     local one code=0 all=()
     for one in workflow_tests.rb signing_tests.rb plan_tests.sh tools_tests.sh publish_tests.sh; do "scripts/pack/$one" >"$logs/$one.log" 2>&1 & all+=("$! $one"); done
@@ -79,35 +81,36 @@ publishing() {
     done
     return $code
 }
-some publishing publishing
+some publishing beside publishing
 some bar scripts/bar_test.sh
 some drain scripts/drain_test.sh
 some frame scripts/frame_test.sh
 some drop scripts/drop_test.sh
 # What `check` refuses has no tests to run: the steps with tests wait for its word.
-check() { local code=0; blood --db build/db/check check || code=$?; echo $code >"$logs/check.code"; return $code; }
+check() { local code=0; scripts/facts.py beside blood --db build/db/check check || code=$?; echo $code >"$logs/check.code"; return $code; }
 some check check
 some lint lint
 # shellcheck disable=SC2046 # the packages are a list
 tests() {
     if runs check; then until [ -s "$logs/check.code" ]; do sleep 0.2; done; [ "$(cat "$logs/check.code")" = 0 ] || { echo "FAIL  not run, as check failed"; return 1; }; fi
-    if [ "$1" = test ]; then local code=0; scripts/grouped.py $(packages test) || code=$?; echo $code >"$logs/test.code"; return $code; fi
+    if [ "$1" = test ]; then local code=0; scripts/facts.py beside scripts/grouped.py $(packages test) || code=$?; echo $code >"$logs/test.code"; return $code; fi
     # Not beside the three groups: all five at once are more than the build Mac can carry, and tests come too late.
     if runs test; then until [ -s "$logs/test.code" ]; do sleep 0.2; done; fi
-    scripts/facts.py tests "$1" $(packages "$1")
+    scripts/facts.py beside scripts/facts.py tests "$1" $(packages "$1")
 }
 some test tests test
 for kind in asan ubsan; do some $kind tests $kind; done
-some box scripts/drive/box_tests.sh
+some box scripts/facts.py beside scripts/drive/box_tests.sh
 phone() { scripts/ios/files_tests.sh && scripts/ios/waits_tests.sh && scripts/ios/upload_tests.sh && scripts/ios/app_store_tests.sh; }
 some phone phone
 # Beside the tests, and one after the other, as they share a database: the programs of the last steps, and the app.
 built=()
 for name in engine mcp recover build; do if runs $name; then built+=($name); fi; done
-[ ${#built[@]} = 0 ] || step build scripts/facts.py build "${built[@]}"
+[ ${#built[@]} = 0 ] || step build scripts/facts.py beside scripts/facts.py build "${built[@]}"
 
 # What gets another run. The hands' scripts all do, as those after the late one didn't run.
-alone() { case "$1" in hands) own hands ;; box) own scripts/drive/box_tests.sh ;; *) own scripts/grouped.py --again "$logs/$1.log" "$1" ;; esac; }
+quiet() { own scripts/facts.py quiet $((end - SECONDS)) "$@"; }
+alone() { case "$1" in hands) export -f hands; quiet bash -c hands ;; box) quiet scripts/drive/box_tests.sh ;; *) quiet scripts/grouped.py --again "$logs/$1.log" "$1" ;; esac; }
 failed=0 again=()
 for i in "${!names[@]}"; do
     name="${names[$i]}"
@@ -124,7 +127,7 @@ for i in "${!names[@]}"; do
     fi
 done
 
-# What was only late gets one more run with the Mac to itself, and that result counts.
+# What was only late gets one more run while no check on this Mac builds or tests, and that result counts.
 end=$((SECONDS + 1200))
 for name in ${again[@]+"${again[@]}"}; do
     echo "wait  $name again, when the Mac is free"
@@ -138,10 +141,10 @@ for name in ${again[@]+"${again[@]}"}; do
     fi
 done
 
-# These start real programs and look at the clock, so they come last, when nothing is built or tested any more. Beside each other they don't mind.
+# These start real programs and look at the clock, so they come last, when this check builds and tests nothing any more. Beside each other they don't mind.
 names=() pids=()
 for name in engine mcp pack recover; do
-    if [ $name = pack ]; then some pack scripts/pack/check.sh; else some $name "scripts/$name/check.sh" --built; fi
+    if [ $name = pack ]; then some pack scripts/facts.py beside scripts/pack/check.sh; else some $name scripts/facts.py beside "scripts/$name/check.sh" --built; fi
 done
 for i in "${!names[@]}"; do
     name="${names[$i]}"
