@@ -234,7 +234,7 @@ open -n build/pack/Clawban.app --args --demo                 # the demo boards, 
 A development build keeps its boards in `~/Library/Application Support/Clawban-BloodDev`, and its engine does nothing outside, so it can run beside the Clawban you use.
 
 [blood/AGENTS.md](blood/AGENTS.md) has the packages, what each is for, and the rules the code follows. Clawban for iPhone: [docs/ios.md](docs/ios.md).
-The earlier SwiftUI app is in the release tagged `v0.1.509`, and the app in Rust that came after it is in git's history.
+The earlier SwiftUI app is in the release tagged `v0.1.509`, and the one that came after it is in git's history.
 
 Merging to `main` publishes a beta once the checks pass (self-hosted runner on the build Mac); see [docs/releasing.md](docs/releasing.md).
 

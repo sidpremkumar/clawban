@@ -28,7 +28,7 @@ echo "ok    version: $have, macOS $(sw_vers -productVersion | cut -d. -f1)"
 echo "      head $(git rev-parse HEAD), tree $(git rev-parse 'HEAD^{tree}')${changes:-}"
 # How busy the Mac is, over 1, 5 and 15 minutes: a slow check may have that for a reason.
 # And how many programs of ours run, wherever they come from: what an earlier check left behind shows here. Of anything else it says nothing.
-ours() { ps -axo comm= | awk -F/ '$NF == "blood" { b++ } $NF ~ /^[Cc]lawban/ { c++ } /\/build\/db\/|\/rust\/target\// { t++ } END { printf "%d blood, %d clawban, %d of our tests", b, c, t }'; }
+ours() { ps -axo comm= | awk -F/ '$NF == "blood" { b++ } $NF ~ /^[Cc]lawban/ { c++ } /\/build\/db\// { t++ } END { printf "%d blood, %d clawban, %d of our tests", b, c, t }'; }
 # Of the cores' time in the last second, as macOS may count threads that wait into its load.
 busy() { top -l 2 -n 0 -s 1 | awk '/^CPU usage/ { idle = $7 } END { printf "%.0f%%", 100 - idle }'; }
 load() { echo "      load $(sysctl -n vm.loadavg | tr -d '{}' | xargs), $(sysctl -n hw.ncpu) cores $(busy) busy; $(ours)"; }

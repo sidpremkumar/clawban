@@ -164,7 +164,7 @@ test "a message whose board or mission is gone is given up, shown for a day and 
     }
 }
 
-test "a message that waited for more than a day, as after a spell with the Rust app, is shown and never sent by itself" {
+test "a message that waited for more than a day, as after a spell with the older app, is shown and never sent by itself" {
     provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
         let o: Owner = opened("one")?
         seat_somebody(mut o)
@@ -200,12 +200,12 @@ test "a new line isn't given up with an old letter: it joins for an hour, and go
     }
 }
 
-test "the age is the message's own, whatever the Rust app saved in between" {
+test "the age is the message's own, whatever the older app saved in between" {
     provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
         let o: Owner = opened("one")?
         seat_somebody(mut o)
         let _ = o.act(asking("a", "tell one"), AT)?
-        // Days later the Rust app changes something and sends messages of its own. It writes the file anew, with a list it doesn't know.
+        // Days later the older app changes something and sends messages of its own. It writes the file anew, with a list it doesn't know.
         let file: files.Folder = files.Folder.open(FOLDER)?
         let theirs: std.json.Value = std.json.Value.parse(std.text.from_utf8_lossy(file.load(FILE, MOST_BYTES)? ?? []))?
         file.save(FILE, std.bytes.of_str(std.json.encode<std.json.Value>(theirs).replace("Water", "Dig")))?

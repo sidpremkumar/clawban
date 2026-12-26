@@ -1,6 +1,6 @@
 # Clawban in Blood: notes for agents
 
-The Mac app, in Blood, with small Apple-native code beside it. It was written anew from an app in Rust and Rune, for lower memory and CPU.
+The Mac app, in Blood, with small Apple-native code beside it. It was written anew from an older app, for lower memory and CPU.
 That one is in git's history, and so are the trials that answered "can Blood do X". Read what they found in [docs/go-no-go.md](docs/go-no-go.md) before you solve something again.
 
 ## Commands
@@ -154,7 +154,7 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 
 | Name | What |
 | --- | --- |
-| `base.Moment` | UTC to the millisecond, `Moment.parse(text)` and `.text()`, JSON as the Rust app writes it |
+| `base.Moment` | UTC to the millisecond, `Moment.parse(text)` and `.text()`, JSON as the older app writes it |
 | `base.Span` | The time between two: `t.since(earlier)`, `Span.minutes(5)`, `.compact()` "3h", `.ago()` "3h ago" |
 | `base.Id<base.of.Card>` | A UUID that can only be a card's: `Id.parse`, `.text()`, JSON. `base.of` has every kind |
 | `base.TextId<base.of.Thread>` | An id someone else gave out, as they wrote it |
@@ -277,6 +277,7 @@ answer is exit 0, or exit 1 with the reason:
   `facts.py` counts the places from the cores and the memory: 10 cores and 18 GB for each, with 12 GB left for everything else, and two at least. That is
   what the check of a large change takes, with nothing built before: it keeps most of 12 cores busy by itself, so more places give no more
   checks in an hour, only less waiting for the small ones. Two large ones swap on a Mac with 36 GB, and stay green.
+  A Mac can have another number: `CLAWBAN_CHECK_PLACES`, or else the number in `~/Library/Caches/clawban-blood-trials/places`, goes before the count.
 - **A check shares nothing with another one but the Mac.** Build output goes into `blood/build`, temporary files into a folder made with `mktemp`, ports are
   those that macOS picks, and whatever is kept under a name for the whole Mac (settings, a pasteboard, a job) has this run's own number in the name.
 - **Nothing is skipped or shortened for that, and no test gets a looser time limit.** Put `(timed)` in the name of a test that

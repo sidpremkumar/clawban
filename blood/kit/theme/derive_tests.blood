@@ -73,6 +73,21 @@ test "Blood and Hemo read in both looks, and an error is far from their accent" 
     assert std.text.join(low, "; ") == ""
 }
 
+test "what waits for the user reads on a wash of its own colour" {
+    let low: Vec<str> = []
+    for id in ["blood", "hemo"] { for look in [Look.Dark, .Light] {
+        let p = built(id).palette(look)
+        let t = Theme.of(p)
+        // A question in a chat has the deepest wash.
+        for ground in [Tone.Canvas, .Card] {
+            let on = p.shade(ground).blended(t.asking(), 0.1)
+            let have = t.asking(.AmberText).contrast(on)
+            if have < 4.5 { low.push("$id, $look: on $ground, $have") }
+        }
+    } }
+    assert std.text.join(low, "; ") == ""
+}
+
 test "text reads on the brightest that can lie behind it, and only Blood and Hemo have anything there" {
     let low: Vec<str> = []
     for s in built_in_themes() { for look in [Look.Dark, .Light] { for effects in [true, false] {

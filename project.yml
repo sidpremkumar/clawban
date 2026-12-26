@@ -1,17 +1,9 @@
+# The names and keys that a release of the Mac app (blood/) is made with. No app is built from this file: the Mac app is packed by
+# blood/pack/pack.sh, and the iPhone app has its own project in blood/ios/app/project.yml.
+# blood/pack/feed.sh, publish.sh and promote.sh, blood/scripts/pack/older_copies.sh and .github/workflows/release.yml read it line by line and take
+# the first line with a name, so each name stands here once, with its value on the same line. docs/releasing.md.
 name: Clawban
-options:
-  bundleIdPrefix: com.sidpremkumar
-  deploymentTarget:
-    macOS: "15.0"
-    iOS: "18.0"
-  createIntermediateGroups: true
-packages:
-  # Rune's SwiftUI host, copied from the Rune rev pinned in rust/Cargo.toml. Only ClawbanIOS uses it.
-  RuneView:
-    path: rust/apps/ios/RuneView
-# What copies of the Swift app trust and read to update into the Rust one (Sparkle). No target uses this group:
-# scripts/rune/publish-update.sh reads these three lines and writes them into the bundle, along with the identity and the team
-# below. rust/docs/releasing-rune.md.
+# What every installed copy trusts and reads for its updates (Sparkle): the two feeds and the public half of the update key.
 settingGroups:
   sparkle:
     SUFeedURL: https://github.com/sidpremkumar/clawban/releases/latest/download/appcast.xml
@@ -27,73 +19,3 @@ settings:
     CODE_SIGN_STYLE: Manual
     DEVELOPMENT_TEAM: TD6ZPWX7QD
     ENABLE_HARDENED_RUNTIME: NO
-targets:
-  # Clawban for iPhone: a Swift shell whose screens are drawn by Rune (rust/apps/ios). Every push to main that changes it
-  # uploads a TestFlight build: docs/ios.md.
-  ClawbanIOS:
-    type: application
-    platform: iOS
-    sources:
-      - path: rust/apps/ios/shell
-        excludes: [Frameworks, Info.plist]
-      - path: Sources/ClawbanIOS/Assets.xcassets
-    dependencies:
-      - package: RuneView
-      - framework: rust/apps/ios/shell/Frameworks/ClawbanRune.xcframework
-        embed: false
-    # The scheme's pre-action has already built it. This one is here to fail the build when the Rust doesn't compile,
-    # which a pre-action can't do. Declaring the XCFramework as an output would make a dependency cycle.
-    preBuildScripts:
-      - name: Build the Rust XCFramework
-        script: '"$SRCROOT/rust/scripts/build-ios-xcframework.sh"'
-        basedOnDependencyAnalysis: false
-    info:
-      path: rust/apps/ios/shell/Info.plist
-      properties:
-        CFBundleDisplayName: Clawban
-        CFBundleShortVersionString: $(MARKETING_VERSION)
-        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        ITSAppUsesNonExemptEncryption: false
-        LSApplicationCategoryType: public.app-category.productivity
-        # Rune asks for 120 Hz on ProMotion phones; iOS caps it at 60 without this.
-        CADisableMinimumFrameDurationOnPhone: true
-        UIApplicationSupportsIndirectInputEvents: true
-        UILaunchScreen: {}
-        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-    settings:
-      base:
-        PRODUCT_NAME: ClawbanIOS
-        PRODUCT_BUNDLE_IDENTIFIER: com.sidpremkumar.clawban.ios
-        SWIFT_VERSION: "6.0"
-        TARGETED_DEVICE_FAMILY: "1"
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
-        # Rune's Simulator slice is Apple Silicon only.
-        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
-        # major.minor only: each TestFlight upload adds the next patch (1.0.1, 1.0.2, ...). Bump to "1.1" to start
-        # 1.1.0. The build number is the commit count. Both are set by scripts/testflight.sh.
-        MARKETING_VERSION: "1.0"
-        CURRENT_PROJECT_VERSION: "1"
-        # The project-wide Mac signing identity doesn't apply here. Debug: Xcode signs automatically for your
-        # own team/phone. Release: the App Store profile clawban-xtask ios-signing makes on the build Mac.
-        CODE_SIGN_STYLE: Automatic
-        CODE_SIGN_IDENTITY: Apple Development
-      configs:
-        Release:
-          CODE_SIGN_STYLE: Manual
-          CODE_SIGN_IDENTITY: Apple Distribution
-          PROVISIONING_PROFILE_SPECIFIER: Clawban iOS App Store
-schemes:
-  ClawbanIOS:
-    build:
-      targets:
-        ClawbanIOS: all
-      # Xcode looks for the XCFramework while it plans the build, before any phase runs, so it is built here.
-      preActions:
-        - name: Build the Rust XCFramework
-          settingsTarget: ClawbanIOS
-          script: '"$SRCROOT/rust/scripts/build-ios-xcframework.sh"'
-    run:
-      config: Debug
-    archive:
-      config: Release

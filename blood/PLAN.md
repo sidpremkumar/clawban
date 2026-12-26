@@ -459,9 +459,9 @@ As of 25 December 2026. A tick has its proof beside it, and an open one says wha
       [sign-off](docs/sign-off.md#figures), with one miss: the engine's memory with 5,000 cards. Open: shown to the user on
       25 December, no answer yet. Some were never measured*
 - [ ] After the switch: the before-and-after on the user's Mac, and the user has decided about a miss. *Open: not taken yet*
-- [ ] A QA round finds nothing serious, `carry-over.md` has no open row, and every line of `features.md` says "merged". *`carry-over.md` is closed. Open: 22
-      lines of `features.md`, and one more round, which is planned after the last pull request*
-- [ ] `blood/docs/sign-off.md` says all this, with what was not proven. *Open until the last round is in it*
+- [ ] A QA round finds nothing serious, `carry-over.md` has no open row, and every line of `features.md` says "merged". *`carry-over.md` is closed. The last round, on
+      26 December 2026, found nothing serious. Open: 22 lines of `features.md`*
+- [x] `blood/docs/sign-off.md` says all this, with what was not proven
 
 **Verify:** `blood/scripts/check.sh`, the measuring round of step 11, and the lab update run. The captain reruns them.
 

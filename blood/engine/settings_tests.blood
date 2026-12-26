@@ -26,7 +26,7 @@ test "each setting can be set to what it is at first, and one that can be unset 
         for s in tables.settings() {
             let at: Option<json.Node> = .Some(first.clone())
             for name in s.key.split(".") { at = if at is .Some(node) { node.get(name) } else { .None } }
-            // Only one that isn't set isn't in the file, and what came after the Rust app, until something in it is changed.
+            // Only one that isn't set isn't in the file, and what came after the older app, until something in it is changed.
             let is_later: bool = s.section is "voice" | "skills"
             assert at.is_some() != (is_later || s.kind.starts_with("Option<"))
             let first: str = if !is_later { "null" } else if s.kind == "VoiceBackend" { s.choices[0].0.clone() } else { s.start.clone() }

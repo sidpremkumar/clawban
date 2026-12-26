@@ -299,7 +299,7 @@ func act(on pid: pid_t) {
         for i in 1... {
             let t = Double(i) / 120
             if name == "drag" {
-                // The Rune trial's own sweep: across to the column, then up and down it, over both scrolling edges.
+                // The older app's trial had the same sweep: across to the column, then up and down it, over both scrolling edges.
                 mouse(.leftMouseDragged, n[2] - (n[2] - n[0]) * exp(-t * 8) + 60 * sin(t * 5), 510 - 369 * cos(t * 1.5))
             } else {
                 let down = i / 240 % 2 == (n.count > 2 ? 1 : 0)

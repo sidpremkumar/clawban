@@ -61,10 +61,12 @@ pub extern service Native {
     /// What macOS draws for the window is dark, or light with 0: its menus, its dialogs and its buttons. What the system is itself stays.
     fn dress(host: u64, dark: u64) = "shell_dress";
     fn lights(host: u64, x: f32, y: f32) = "shell_lights";
-    /// Where the user left the main window, on any start before: `is` has the least width and height, and with 1 it gets x, y, width and height.
+    /// Where the user left the main window, on any start before: `is` has the least width and height. Bit 1: `is` gets x, y, width and height. Bit 2: it was in full screen.
     fn place_kept(mut is: [f64]) -> u64 = "shell_place_kept";
-    /// Keeps where that window is from now on. With `was` it goes to `x` and `y` first.
-    fn place_keep(host: u64, x: f64, y: f64, was: u64) = "shell_place_keep";
+    /// Keeps where that window is from now on, and whether it is in full screen. With bit 1 of `was` it goes to `is` (x, y, width and height) first.
+    fn place_keep(host: u64, is: [f64], was: u64) = "shell_place_keep";
+    /// Enters native full screen once the window is on screen.
+    fn place_full(host: u64) = "shell_place_full";
     fn seen(host: u64) -> u64 = "shell_seen";
     /// Waits until the window's last frame can't cover the next one any more. 0 if that took too long.
     fn frame_out(host: u64) -> u64 = "shell_frame_out";
