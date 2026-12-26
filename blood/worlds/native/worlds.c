@@ -310,9 +310,10 @@ int32_t worlds_poll(uint64_t id, uint64_t wait_ms, uint8_t *buf, size_t cap, uin
     pthread_mutex_lock(&p->lock);
 
     int found = W_NOTHING;
-    if (!p->exited) p->exited = w_has_exited(p->pid, &p->status);
 
     for (int pass = 0; pass < 2 && !found; pass++) {
+        // Asked before the pipes are read: one that ends after that may have written more, so its end is told only once they were read again.
+        if (!p->exited) p->exited = w_has_exited(p->pid, &p->status);
         int first = p->err_next;
         for (int i = 0; i < 2 && !found; i++) {
             int is_err = first ^ i;
@@ -324,7 +325,6 @@ int32_t worlds_poll(uint64_t id, uint64_t wait_ms, uint8_t *buf, size_t cap, uin
             }
         }
         if (found) break;
-        if (!p->exited) p->exited = w_has_exited(p->pid, &p->status);
         if (p->exited && !p->told_exit) {
             p->told_exit = 1;
             *status_out = p->status;
