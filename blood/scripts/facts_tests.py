@@ -147,8 +147,21 @@ class Chosen(unittest.TestCase):
                 with mock.patch.multiple(facts, packages=lambda: self.HAVE, changed=lambda _base, files=files: files, not_on_27=list):
                     self.assertEqual(facts.chosen(*args), [])
                 self.assertIn(says, said.getvalue())
-                self.assertEqual("left " in said.getvalue(), args == () and files == ["a/x.blood"])
+                left = {line.split(":")[0][5:] for line in said.getvalue().splitlines() if line.startswith("left ")}
+                self.assertEqual(left - {"asan", "ubsan"} != set(), args == () and files == ["a/x.blood"])
+                self.assertEqual({"asan", "ubsan"} <= left, args == ())
                 self.assertEqual("note " in said.getvalue(), bool(says))
+
+    def test_a_pull_request_leaves_out_the_sanitizers_and_nothing_else_and_names_what_they_would_have_had(self):
+        files = ["a/c/x.blood", "shell/native/menu.m"]
+        why = "a pull request's check doesn't run the sanitizers, only --all does; for "
+        for args, changed, names in (("--base", "HEAD^1"), files, "a.c shell"), ((), files, "a.c shell"), (("--base", "HEAD^1"), None, "all packages"):
+            with self.subTest(args=args, changed=changed), contextlib.redirect_stdout(io.StringIO()) as out:
+                with mock.patch.multiple(facts, packages=lambda: self.HAVE, changed=lambda _base, changed=changed: changed, not_on_27=list):
+                    self.assertEqual(facts.chosen(*args), [])
+                said = out.getvalue().splitlines()
+                self.assertEqual([line for line in said if "san: " in line], [f"left {step}: {why}{names}" for step in ("asan", "ubsan")])
+                self.assertEqual({line.split()[1] for line in said if line.startswith("run ")}, set(facts.choose(changed, self.HAVE)[0]) - {"asan", "ubsan"})
 
     def test_a_release_leaves_out_what_is_run_by_hand_and_nothing_else(self):
         said = {}

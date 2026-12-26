@@ -1,6 +1,7 @@
 #!/bin/bash
 # What a change under blood/ has to pass: always the facts, and of `blood check`, lint, the tests and the slow
 # steps those that the change against the base (origin/main) needs. It names what it left out, and what it can't tell, it runs. Usage: check.sh [--all | --release | --base REF]
+# The sanitizers, `asan` and `ubsan`, run only with --all (NOT_FOR_A_PULL in facts.py).
 # --release is what the release job runs: all but the steps that are run by hand before (NOT_FOR_A_RELEASE in facts.py).
 # The slow steps run side by side, each with a database of its own, which stays for the next time.
 # It opens no window and takes no focus; scripts/drive/play.sh is for that.

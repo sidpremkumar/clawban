@@ -53,6 +53,8 @@ UNREAD = ("scripts", "pack", "docs", "..", "AGENTS.md", "PLAN.md")
 NOT_ON_27 = "scripts/not-on-27.txt"
 # What `check.sh --release` leaves out: whoever merges a release runs these by hand, on exactly its head (docs/releasing.md).
 NOT_FOR_A_RELEASE = ("test", "asan", "ubsan", "hands", "bar", "drain", "frame", "drop", "box", "phone", "engine", "mcp", "workshop")
+# What only `check.sh --all` runs: next to the other steps these took half an hour more. For a pull request they are named, with the packages they would have had.
+NOT_FOR_A_PULL = ("asan", "ubsan")
 # The steps that run scripts/STEP/check.sh as `pack` does, and the programs that each of them starts, as PACKAGE:FILE.
 ENGINE = ("engine.rounds:engine-rounds", "engine.trial:engine-trial")
 PROGRAMS = {"build": ("mac:mac",), "engine": ENGINE, "mcp": (*ENGINE, "mcp.server:clawban-mcp-server", "mcp.bridge:clawban-mcp"), "recover": ("recover.trial:recover-trial", "recover.beside:clawban-guard"),
@@ -549,6 +551,8 @@ def chosen(*args):
     run, left = choose(files, have)
     if "--release" in args:
         left |= {step: "the release job doesn't run it, so it is run by hand before" for step in NOT_FOR_A_RELEASE if run.pop(step, None) is not None}
+    elif "--all" not in args:
+        left |= {step: f"a pull request's check doesn't run the sanitizers, only --all does; for {' '.join(names) or 'all packages'}" for step in NOT_FOR_A_PULL if (names := run.pop(step, None)) is not None}
     for step, names in run.items():
         print("run", step, *names)
     for step, why in left.items():
