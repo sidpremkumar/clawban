@@ -447,7 +447,7 @@ priv fn Window.show_boards(mut w: Window) {
     w.side.show(page, w.revision * 1_000 + away.len())
 }
 
-/// Before the first page: the window as `ui-state.json` has it.
+/// Before the first page: the window as it was left.
 fn Window.restore(mut w: Window, left: json.Kept<Left>) {
     w.left = left.clone()
     let (panels, folded) = (left.value.panels.value, left.value.collapsed.value)
@@ -480,7 +480,7 @@ fn Window.save(mut w: Window, held: store.Held, prefs: store.Prefs<Left>) -> str
     let .Some(left) = w.to_save() else { return "" }
     let now = prefs.clone()
     now.file = left.clone()
-    try { held.save_prefs<Left>(now)?; "" } catch { why => {
+    try { held.save_left<Left>(now)?; "" } catch { why => {
         w.saved = std.u64.MAX
         why.text()
     } }

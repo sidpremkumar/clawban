@@ -24,6 +24,21 @@ pub struct StageEvent {
     pub payload: str
 }
 
+/// All of a line on Home, and a piece of it that nothing else lies on: points from the content's top left.
+@repr(C, nopad)
+@derive(Copy)
+pub struct RecessAt {
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+    pub part_x: f32
+    pub part_y: f32
+    pub part_w: f32
+    pub part_h: f32
+    pub radius: f32
+}
+
 pub extern service Stages {
     fn open(host: u64, slot: u32, url: [u8]) -> u64 = "shell_stage_open";
     fn open_owned(host: u64, slot: u32, url: [u8], token: [u8]) -> u64 = "shell_stage_open_owned";
@@ -41,6 +56,8 @@ pub extern service Stages {
     /// What the Time Strip's tab in that slot says, and whether the user holds it up (1) or it is seated (0). The next frame places it.
     /// Then the places in `kit.Tone` of the colours of its face, its edge and its words, which go along with the theme.
     fn playhead(host: u64, slot: u32, text: [u8], up: u64, face: u32, edge: u32, words: u32) = "shell_playhead";
+    /// The backings of these lines sink into the page, or with 1 come up out of it. What still moves ends first, also when there are none.
+    fn recess(host: u64, lifts: u64, rows: [RecessAt], face: u32) = "shell_recess";
     fn set_zoom(host: u64, slot: u32, zoom: f64) = "shell_stage_set_zoom";
     fn get_zoom(host: u64, slot: u32) -> f64 = "shell_stage_get_zoom";
     fn option(host: u64, slot: u32, down: u64) = "shell_stage_option";

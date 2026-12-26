@@ -18,7 +18,7 @@ pub layer LocalVoice(home: str): outside.VoicePrograms needs { outside.Programs,
     }
     fn allow(copy: outside.VoiceCopy) fails { outside.Failed } {
         if !outside.VOICE_TOOLS[..].any({ one => one.program() == copy.tool }) { fail outside.refused("Clawban doesn't know that program.") }
-        if copy_of(copy.tool)? != copy { fail outside.refused("Another copy of ${copy.tool} is there by now. Hold fn again to see it.") }
+        if copy_of(copy.tool)? != copy { fail outside.refused("Another copy of ${copy.tool} is there by now. Hold the key to speak again to see it.") }
         let all: Vec<outside.VoiceCopy> = [one.clone() for one in allowed(home) if one.tool != copy.tool]
         all.push(copy.clone())
         try { files.Folder.open(home)?.save(ALLOWED, std.bytes.of_str(std.json.encode(all)))? } catch { files.Failed { .. } => fail outside.refused("Clawban couldn't save that.") }
@@ -44,7 +44,7 @@ priv fn heard_by(home: str, folder: str, tool: outside.VoiceTool) -> str needs {
 }
 
 priv fn is_allowed_to_run(home: str, tool: outside.VoiceTool) needs { outside.Programs, outside.Hashes, std.sys.Fs } fails { outside.Failed } {
-    if !allowed(home).contains(copy_of(tool.program())?) { fail outside.Failed { fault: .NotReady, why: "You haven't allowed this copy of ${tool.program()} yet. Hold fn again to see it." } }
+    if !allowed(home).contains(copy_of(tool.program())?) { fail outside.Failed { fault: .NotReady, why: "You haven't allowed this copy of ${tool.program()} yet. Hold the key to speak again to see it." } }
 }
 
 /// Nothing that a program printed gets into the failure: it may be what was said.

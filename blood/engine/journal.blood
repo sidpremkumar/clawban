@@ -54,12 +54,12 @@ const MOST_MEMORIES: u64 = 300
 const QUESTION: u64 = 120
 const NOT_WRITTEN: str = "The journal of what was decided can't be saved. Clawban tries again with the next decision, but until then a restart loses it."
 
-/// The journal in memory, and how far the files and Workshop are behind it. By the ids of the boards.
+/// The journal in memory, and how far what is saved and Workshop are behind it. By the ids of the boards.
 struct Diary {
     journal: store.Journal = store.Journal.new()
-    /// Their files don't have all of it, or more. They are written anew with the next row.
+    /// What is saved doesn't have all of it, or more. It is written anew with the next row.
     torn: Vec<base.Id<base.of.Board>> = []
-    /// Their files are there and can't be read, as when only iCloud has them. Nothing is put in their place.
+    /// What is saved can't be read. Nothing is put in its place.
     unread: Vec<base.Id<base.of.Board>> = []
     /// The `clawban-workshop` that was asked last, and for which boards.
     worker: u32 = 0
@@ -71,30 +71,20 @@ struct Diary {
 
 /// At the start: what an engine before this one wrote, but for rows of a change that was never saved. A quiet engine only reads.
 fn Owner.reads_journal(mut o: Owner) needs { Saves } {
-    let (found, seen): (Vec<store.JournalFiles>, Option<Vec<u8>>) = ([], .None)
-    let folder: files.Folder = Keeper.folder(o.home, .Journal) catch { data.Refused { .. } => { o.diary.unread = [b.value.id for b in o.boards.value.boards]; return } }
-    seen = Keeper.read(folder, store.SEEN_FILE, store.JOURNAL_READ) catch { files.Failed { .. } => .None }
-    for b in o.boards.value.boards {
-        let name: str = store.journal_file(b.value.id)
-        let read: Result<store.JournalFiles, files.Failed> = try { store.JournalFiles { board: b.value.id, older: Keeper.read(folder, "$name.1", store.JOURNAL_READ)?, newer: Keeper.read(folder, name, store.JOURNAL_READ)? } }
-        match move read { .Ok(one) => found.push(one), .Err(_) => o.diary.unread.push(b.value.id) }
-    }
-    let (journal, torn) = store.Journal.open(found, seen, o.boards.value.last_seq)
-    o.diary.journal = journal
-    o.diary.torn = torn
+    let was: Diaries = Keeper.journal(o.home, [b.value.id for b in o.boards.value.boards], o.boards.value.last_seq)
+    o.diary.journal = was.journal
+    o.diary.torn = was.torn
+    o.diary.unread = was.unread
     if !o.is_quiet { o.mends() }
 }
 
-/// Writes the whole file of a board, and takes its older one away.
+/// Writes all rows of a board anew. What was forgotten is in no file then.
 priv fn Owner.rewrites(o: Owner, board: base.Id<base.of.Board>) needs { Saves } fails { data.Refused } {
     if o.diary.unread.contains(board) { fail data.Refused { why: "Nothing was changed. This board's journal can't be read." } }
-    let name: str = store.journal_file(board)
-    let _ = Keeper.put(o.home, .Journal, name, o.diary.journal.bytes(board))?
-    let folder: files.Folder = Keeper.folder(o.home, .Journal)?
-    folder.remove("$name.1") catch { files.Failed { .. } => fail data.Refused { why: "Nothing was changed. The older part of this board's journal couldn't be taken away." } }
+    Keeper.set_rows(o.home, o.diary.journal, board)?
 }
 
-/// Tries the files that are behind once more.
+/// Tries those that are behind once more.
 priv fn Owner.mends(mut o: Owner) needs { Saves } {
     let still: Vec<base.Id<base.of.Board>> = []
     for board in o.diary.torn { if (try o.rewrites(board)).is_err() { still.push(board) } }
@@ -107,11 +97,8 @@ fn Owner.writes_rows(mut o: Owner, mut next: data.Workspace, at: base.Moment) ->
     let rows: Vec<data.JournalEntry> = []
     for one in learned(o.boards.value, next, o.redactor) { rows.push(o.diary.journal.add(at, one.board, one.kind, one.evidence, one.by, redact.clean_text(one.text, o.redactor), o.redactor)) }
     if rows.is_empty() { return rows }
-    for row in rows {
-        if o.diary.torn.contains(row.board) { continue }
-        let wrote: bool = (try Keeper.folder(o.home, .Journal)) is .Ok(folder) && (try Keeper.append(folder, store.journal_file(row.board), store.journal_line(row), store.JOURNAL_BYTES)).is_ok()
-        if !wrote { o.diary.torn.push(row.board) }
-    }
+    let whole: Vec<data.JournalEntry> = rows.filter({ row => !o.diary.torn.contains(row.board) })
+    if !whole.is_empty() && (try Keeper.add_rows(o.home, whole)).is_err() { for row in whole { if !o.diary.torn.contains(row.board) { o.diary.torn.push(row.board) } } }
     o.mends()
     // Not by `failed`, which also sets the time of what was seen: this is in the middle of a save.
     if !o.diary.torn.is_empty() && !o.undone.any({ t => t.text == NOT_WRITTEN && at.since(t.since).ms <= SAID_FOR.ms }) {
@@ -214,7 +201,7 @@ priv fn learned_of_card(old: data.Card, new: data.Card, redactor: keys.Redactor,
     }
 }
 
-/// The user saw rows. That is in a file of its own and changes nothing on the boards.
+/// The user saw rows. That is saved by itself and changes nothing on the boards.
 fn Owner.marks_seen(mut o: Owner, asks: Vec<data.Ask>, mut chosen: Map<u64, Result<data.Answer, data.Refused>>) needs { Saves } {
     for i in 0..asks.len() {
         let .Journal(.MarkSeen { through_seq, ranges }) = asks[i].command else { continue }
@@ -222,7 +209,7 @@ fn Owner.marks_seen(mut o: Owner, asks: Vec<data.Ask>, mut chosen: Map<u64, Resu
         let came: Result<(), data.Refused> = try {
             if asks[i].by != .User { fail data.Refused { why: "Only the user says what they saw." } }
             if o.diary.journal.mark_seen(through_seq, ranges) {
-                let _ = Keeper.put(o.home, .Journal, store.SEEN_FILE, o.diary.journal.seen_bytes())?
+                Keeper.keep(o.home, [store.Change { key: store.SEEN, value: .Some(o.diary.journal.seen_bytes()) }])?
                 o.tell([.Journal])
             }
         }

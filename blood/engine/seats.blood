@@ -229,7 +229,7 @@ fn Owner.chair(mut o: Owner, command: data.Command, at: base.Moment) -> Chair ne
     // Before the one who sits there is asked for a handoff.
     if o.boards.value.boards.any({ b => b.value.id == board && b.value.rex.is_some() }) { o.needs_rex()? }
     if command is .Crew(.Replace { without_handoff: false, .. }) {
-        match crew.handover(o.boards.value, board, seat, o.left_file(board)?, o.left_page(board, seat)?, at)? {
+        match crew.handover(o.boards.value, board, seat, o.left_file(board)?, o.left_page(board, seat), at)? {
             .Ask { text, why } => {
                 // It has it already when the user presses again.
                 if !o.boards.value.outbox.any({ l => l.value.board == board && l.value.seat == seat && l.value.given_up.is_none() && l.value.lines.any({ line => line.value.text == text }) }) {
@@ -263,12 +263,9 @@ priv fn Owner.left_file(o: Owner, board: base.Id<base.of.Board>) -> crew.LeftFil
     }
 }
 
-priv fn Owner.left_page(o: Owner, board: base.Id<base.of.Board>, seat: data.Seat) -> Option<str> needs { Keeper } fails { data.Refused } {
+priv fn Owner.left_page(o: Owner, board: base.Id<base.of.Board>, seat: data.Seat) -> Option<str> needs { Keeper } {
     let .Some(canvas) = crew.noted_canvas(o.boards.value, board, seat) else { return .None }
-    let (folder, name): (files.Folder, str) = (Keeper.folder(o.home, .Canvases)?, "${canvas.text}.html")
     // Without it the file counts, or the one there is asked for a handoff.
-    let page: Option<Vec<u8>> = Keeper.read(folder, name, MOST_BYTES) catch {
-        files.Failed { why, .. } => if why is .Away { fail data.Refused { why: "The handoff in canvases/$name is only in iCloud. Download it in Finder, and try again." } } else { .None }
-    }
+    let page: Option<Vec<u8>> = Keeper.doc(o.home, store.canvas_key("${canvas.text}.html")) catch { data.Refused { .. } => .None }
     page.map({ move html => std.text.from_utf8_lossy(html) })
 }
