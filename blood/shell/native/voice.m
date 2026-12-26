@@ -3,13 +3,16 @@
 // Sound is never sent anywhere, and it is written to disk only for a program that the user picked and allowed: that program takes it away.
 #import "shell.h"
 #import <AVFoundation/AVFoundation.h>
+#import <Accelerate/Accelerate.h>
 #import <Speech/Speech.h>
 #include <fcntl.h>
+#include <simd/simd.h>
+#include <stdatomic.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 // As `Heard` in shell/voice.blood reads them.
-enum { HELD = 1, LET_GO, LEFT, WORDS, ALL_WORDS, RECORDED, NO_MICROPHONE, NO_SPEECH, NO_MODEL, ASKED, BROKE };
+enum { HELD = 1, LET_GO, LEFT, WORDS, ALL_WORDS, RECORDED, NO_MICROPHONE, NO_SPEECH, NO_MODEL, ASKED, BROKE, SOUNDS, QUIET };
 // As `VoiceHears` there. With the last one the app only wants to know of the key.
 enum { HEARS_NOTHING, HEARS_APPLE, HEARS_PROGRAM, HEARS_ITSELF };
 enum { FN_KEY = 63, ESCAPE = 53, RATE = 16000 };
@@ -73,6 +76,91 @@ void shell_voice_take(uint8_t *text, size_t n) {
     if (g_heard.count) shell_wake();
 }
 
+// MARK: How loud it is, for the wave
+
+// The thread that brings the sound measures it, so nothing here waits, locks or asks for memory: all of it is there before the first sound.
+enum { WINDOW = 1024, WINDOW_LOG2 = 10, MOMENTS = 64, MOST_AT_ONCE = 8, VALUES = SHELL_BANDS + 1 };
+// The lowest and the highest that tell voices apart, in Hz.
+static const double LOWEST = 90, HIGHEST = 7000;
+// Each is written whole before `g_measured` counts it, and written over only 64 later. So the main thread reads without waiting, too.
+typedef struct { _Atomic double at; _Atomic float is[VALUES]; } Moment;
+static Moment g_moments[MOMENTS];
+static _Atomic uint64_t g_measured;
+static FFTSetup g_fft;
+static float g_hann[WINDOW], g_piece[WINDOW], g_real[WINDOW / 2], g_imag[WINDOW / 2], g_power[WINDOW / 2], g_smooth[VALUES], g_norm;
+static vDSP_Length g_edges[SHELL_BANDS + 1];
+
+// Before the microphone is on.
+static void ready_to_measure(double rate) {
+    if (!g_fft) g_fft = vDSP_create_fftsetup(WINDOW_LOG2, FFT_RADIX2), vDSP_hann_window(g_hann, WINDOW, vDSP_HANN_NORM), vDSP_svesq(g_hann, 1, &g_norm, WINDOW);
+    memset(g_smooth, 0, sizeof g_smooth);
+    for (int i = 0; i <= SHELL_BANDS; i++) {
+        vDSP_Length bin = (vDSP_Length)lround(LOWEST * pow(HIGHEST / LOWEST, (double)i / SHELL_BANDS) * WINDOW / rate);
+        // The low ones are narrower than what 1024 samples tell apart, so each has one at least.
+        g_edges[i] = MIN(MAX(bin, i ? g_edges[i - 1] + 1 : 1), (vDSP_Length)WINDOW / 2 - SHELL_BANDS + i);
+    }
+}
+
+static float from_decibels(float ratio, float silent, float full) { return simd_clamp((10 * log10f(ratio + 1e-12f) - silent) / (full - silent), 0.f, 1.f); }
+
+// One window of sound, which counts from `at` on.
+static void measure(const float *sound, vDSP_Stride step, vDSP_Length n, double at) {
+    float now[VALUES], rms = 0;
+    vDSP_rmsqv(sound, step, &rms, n);
+    now[0] = from_decibels(rms * rms, -52, -16);
+    vDSP_vclr(g_piece, 1, WINDOW);
+    vDSP_vmul(sound, step, g_hann, 1, g_piece, 1, n);
+    DSPSplitComplex parts = { g_real, g_imag };
+    vDSP_ctoz((const DSPComplex *)g_piece, 2, &parts, 1, WINDOW / 2);
+    vDSP_fft_zrip(g_fft, &parts, 1, WINDOW_LOG2, FFT_FORWARD);
+    // The highest frequency lies here beside the constant part, and neither is of a voice.
+    g_imag[0] = g_real[0] = 0;
+    vDSP_zvmags(&parts, 1, g_power, 1, WINDOW / 2);
+    for (int i = 0; i < SHELL_BANDS; i++) {
+        float power = 0;
+        vDSP_sve(g_power + g_edges[i], 1, &power, g_edges[i + 1] - g_edges[i]);
+        // A voice has less of the high ones, which count for more here.
+        now[i + 1] = from_decibels(power / (2 * WINDOW * g_norm), -58 - 1.4f * i, -22 - 1.4f * i);
+    }
+    uint64_t count = atomic_load_explicit(&g_measured, memory_order_relaxed);
+    Moment *next = &g_moments[count % MOMENTS];
+    for (int i = 0; i < VALUES; i++) {
+        // Up at once and down slowly, as a needle does.
+        g_smooth[i] += (now[i] - g_smooth[i]) * (now[i] > g_smooth[i] ? 0.7f : 0.25f);
+        atomic_store_explicit(&next->is[i], g_smooth[i], memory_order_relaxed);
+    }
+    atomic_store_explicit(&next->at, at, memory_order_relaxed);
+    atomic_store_explicit(&g_measured, count + 1, memory_order_release);
+}
+
+// macOS brings up to a tenth of a second at once. Its parts then count one after another, so the wave doesn't move in jerks.
+static void measure_all(AVAudioPCMBuffer *piece) {
+    float *const *sound = piece.floatChannelData;
+    vDSP_Length n = piece.frameLength, step = piece.stride;
+    if (!sound || !n) return;
+    double now = CACurrentMediaTime(), rate = piece.format.sampleRate;
+    if (n < WINDOW) return measure(sound[0], (vDSP_Stride)step, n, now);
+    vDSP_Length parts = MIN(n / WINDOW, (vDSP_Length)MOST_AT_ONCE), first = n - parts * WINDOW;
+    for (vDSP_Length i = 0; i < parts; i++) measure(sound[0] + (first + i * WINDOW) * step, (vDSP_Stride)step, WINDOW, now + i * WINDOW / rate);
+}
+
+// The newest that counts by now. False without any from the last quarter of a second.
+static bool measured(ShellLevel *out) {
+    static const double OLD = 0.25;
+    double now = CACurrentMediaTime();
+    uint64_t count = atomic_load_explicit(&g_measured, memory_order_acquire);
+    for (uint64_t i = count; i > 0 && count - i < MOMENTS / 2; i--) {
+        Moment *one = &g_moments[(i - 1) % MOMENTS];
+        double at = atomic_load_explicit(&one->at, memory_order_relaxed);
+        if (at > now) continue;
+        if (now - at > OLD) return false;
+        out->level = atomic_load_explicit(&one->is[0], memory_order_relaxed);
+        for (int k = 0; k < SHELL_BANDS; k++) out->bands[k] = atomic_load_explicit(&one->is[k + 1], memory_order_relaxed);
+        return true;
+    }
+    return false;
+}
+
 // MARK: The microphone
 
 // On g_audio's queue: the microphone is off after this.
@@ -89,7 +177,8 @@ static bool start_engine(void (^take)(AVAudioPCMBuffer *)) {
     AVAudioFormat *is = [engine.inputNode outputFormatForBus:0];
     // No microphone at all: a tap on that would raise an exception.
     if (is.sampleRate <= 0 || is.channelCount == 0) return false;
-    [engine.inputNode installTapOnBus:0 bufferSize:1024 format:is block:^(AVAudioPCMBuffer *piece, AVAudioTime *when) { (void)when, take(piece); }];
+    ready_to_measure(is.sampleRate);
+    [engine.inputNode installTapOnBus:0 bufferSize:1024 format:is block:^(AVAudioPCMBuffer *piece, AVAudioTime *when) { (void)when, measure_all(piece), take(piece); }];
     [engine prepare];
     g_engine = engine;
     if ([engine startAndReturnError:nil]) return true;
@@ -298,19 +387,75 @@ bool shell_voice_event(NSEvent *e) {
 
 // MARK: The voice
 
-@interface ShellSpeaker : NSObject <AVSpeechSynthesizerDelegate>
+@interface ShellSpeaker : NSObject <AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate>
 @end
+static ShellSpeaker *g_told;
 static AVSpeechSynthesizer *g_speaker;
 static AVAudioPlayer *g_player;
 // The quick word uses the voice that is loaded already, and an answer the best one on this Mac.
 static AVSpeechSynthesisVoice *g_quick, *g_best;
 static double g_asked_at, g_took;
+// What is still to be said or being said, without the word that nobody hears, and whether the app knows that something sounds.
+static NSMutableArray<AVSpeechUtterance *> *g_lines;
+static bool g_sounds;
+// The word that is being said: since when, and its letters.
+static double g_word_at;
+static NSUInteger g_word;
+
+static void sounds(bool is) {
+    if (g_sounds == is) return;
+    g_sounds = is, g_word_at = 0;
+    tell(is ? SOUNDS : QUIET, nil);
+}
+static bool is_line(AVSpeechUtterance *what) { return [g_lines indexOfObjectIdenticalTo:what] != NSNotFound; }
+static void ends(AVSpeechUtterance *what) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!is_line(what)) return;
+        [g_lines removeObjectIdenticalTo:what];
+        if (!g_lines.count) sounds(false);
+    });
+}
+
 @implementation ShellSpeaker
 - (void)speechSynthesizer:(AVSpeechSynthesizer *)by didStartSpeechUtterance:(AVSpeechUtterance *)what {
-    (void)by, (void)what;
-    dispatch_async(dispatch_get_main_queue(), ^{ if (g_asked_at) g_took = (CACurrentMediaTime() - g_asked_at) * 1000, g_asked_at = 0; });
+    (void)by;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (g_asked_at) g_took = (CACurrentMediaTime() - g_asked_at) * 1000, g_asked_at = 0;
+        if (is_line(what)) sounds(true);
+    });
+}
+- (void)speechSynthesizer:(AVSpeechSynthesizer *)by willSpeakRangeOfSpeechString:(NSRange)part utterance:(AVSpeechUtterance *)what {
+    (void)by;
+    dispatch_async(dispatch_get_main_queue(), ^{ if (is_line(what)) g_word_at = CACurrentMediaTime(), g_word = part.length; });
+}
+- (void)speechSynthesizer:(AVSpeechSynthesizer *)by didFinishSpeechUtterance:(AVSpeechUtterance *)what { (void)by, ends(what); }
+- (void)speechSynthesizer:(AVSpeechSynthesizer *)by didCancelSpeechUtterance:(AVSpeechUtterance *)what { (void)by, ends(what); }
+- (void)audioPlayerDidFinishPlaying:(AVAudioPlayer *)by successfully:(BOOL)good {
+    (void)good;
+    dispatch_async(dispatch_get_main_queue(), ^{ if (by == g_player) g_player = nil, sounds(false); });
 }
 @end
+
+// macOS tells which word its voice is at and not how loud it is. So a word rises at once, has a beat for each syllable, and falls after
+// about as long as its letters take.
+static float word_level(double since, NSUInteger letters) {
+    double lasts = MIN(0.1 + 0.055 * letters, 0.7), rises = MIN(since / 0.04, 1), falls = since > lasts ? exp((lasts - since) / 0.09) : 1;
+    return (float)(rises * falls * (0.64 + 0.2 * cos(since * 2 * M_PI / 0.19)));
+}
+
+// How loud it is right now, for voice_wave.m on the main thread. False when there is no voice at all, as in an app that a script plays.
+bool shell_voice_level(ShellLevel *out) {
+    *out = (ShellLevel){ 0 };
+    if (!g_on) return false;
+    if (!g_sounds) return measured(out), true;
+    double now = CACurrentMediaTime();
+    if (g_player) {
+        [g_player updateMeters];
+        out->level = simd_clamp(([g_player averagePowerForChannel:0] + 42) / 32, 0.f, 1.f);
+    } else if (g_word_at) out->level = word_level(now - g_word_at, g_word);
+    for (int i = 0; i < SHELL_BANDS; i++) out->bands[i] = out->level * expf(-0.12f * i) * (0.75f + 0.25f * (float)cos(i * 0.9 - now * 7));
+    return true;
+}
 
 static void find_voices(void) {
     NSString *mine = AVSpeechSynthesisVoice.currentLanguageCode;
@@ -323,6 +468,7 @@ static void find_voices(void) {
 static void speak(NSString *text, AVSpeechSynthesisVoice *with, float volume) {
     AVSpeechUtterance *one = [AVSpeechUtterance speechUtteranceWithString:text];
     one.voice = with, one.volume = volume;
+    if (volume > 0) [g_lines addObject:one];
     [g_speaker speakUtterance:one];
 }
 
@@ -344,13 +490,16 @@ void shell_voice_play(void) {
     if (!sound || g_open || g_down || NSWorkspace.sharedWorkspace.voiceOverEnabled) return;
     shell_voice_hush();
     g_player = [[AVAudioPlayer alloc] initWithData:sound error:nil];
-    [g_player play];
+    g_player.delegate = g_told, g_player.meteringEnabled = YES;
+    if ([g_player play]) sounds(true);
 }
 void shell_voice_hush(void) {
     g_asked_at = 0;
+    [g_lines removeAllObjects];
     if (g_speaker.isSpeaking) [g_speaker stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
     [g_player stop];
     g_player = nil;
+    sounds(false);
 }
 // How many milliseconds the last words took from being asked for to their first sound. 0 before any.
 double shell_voice_took(void) { return g_took; }
@@ -369,8 +518,7 @@ void shell_voice_rules(uint64_t hears, uint64_t speaks) {
     }
     if (!g_speaks) return shell_voice_hush();
     if (g_speaker) return;
-    static ShellSpeaker *hears_it;
-    hears_it = [ShellSpeaker new], g_speaker = [AVSpeechSynthesizer new], g_speaker.delegate = hears_it;
+    g_speaker = [AVSpeechSynthesizer new], g_speaker.delegate = g_told;
     find_voices();
     // The first words take several times as long as those after them, so these are the first, and nobody hears them.
     speak(@"a", g_quick, 0);
@@ -380,7 +528,7 @@ void shell_voice_rules(uint64_t hears, uint64_t speaks) {
 void shell_voice_begin(const uint8_t *folder, size_t n) {
     if (g_on) return;
     g_folder = [[NSString alloc] initWithBytes:folder length:n encoding:NSUTF8StringEncoding] ?: @"";
-    g_heard = [NSMutableArray new];
+    g_heard = [NSMutableArray new], g_lines = [NSMutableArray new], g_told = [ShellSpeaker new];
     g_audio = dispatch_queue_create("clawban.voice", DISPATCH_QUEUE_SERIAL);
     g_on = true;
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification *it) { (void)it, shell_voice_hush(), leaves(); }];

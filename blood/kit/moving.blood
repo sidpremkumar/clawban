@@ -17,6 +17,13 @@ pub enum Motion {
     Shimmer
     /// The claw from the app icon, opening and closing: an agent has hold of this card and works on it.
     Claw
+    /// The voice's wave, which Metal draws: ribbons that follow what is heard, a ring that breathes while it is written down, and one swell
+    /// that follows what is said. There is one voice, so all of these are one wave, and one goes over into the next.
+    Listens, Thinks, Speaks
+    /// The key is up: the wave falls flat onto the line that the words stand on, and lies there.
+    Settles
+    /// The words are in their field: that line, as wide as they are, runs into the caret at its right end, and nothing is left.
+    Lands
 }
 
 /// How what someone opened comes up: it settles in this many seconds, without going past its place.
@@ -41,6 +48,7 @@ pub fn moving_slot(motion: Motion, tone: Tone) -> u32 {
 }
 
 /// The one view for all of them. `radius` rounds the comet and the bands; the others are round.
+/// For the wave it is how much of the place at the bottom belongs to the words, which it keeps clear of until it falls flat.
 pub fn moving<Msg>(mut v: ui.View<Msg>, key: str, motion: Motion, tone: Tone, w: ui.Sizing, h: ui.Sizing, radius: f32 = 0.0) {
     v.surface_styled(key, moving_slot(motion, tone), w, h, v.style(ui.Style { radius }))
 }

@@ -3,23 +3,28 @@
 #import "shell.h"
 
 typedef enum { SPINNER, PULSE, COMET, LOADING, SHIMMER, CLAW } Motion;
-enum { TONES = 256 };
+enum { TONES = MOVING_TONES };
 static CGFloat g_tints[TONES][4];
 static size_t g_tint_count;
-static NSString *const TINTED = @"ShellTinted";
+NSString *const SHELL_TINTED = @"ShellTinted";
 
 // Linear red, green, blue and alpha of each kit.Tone, whenever the theme changes.
 void shell_tints(const float *parts, size_t count) {
     g_tint_count = MIN(count / 4, (size_t)TONES);
     for (size_t i = 0; i < g_tint_count * 4; i++) g_tints[i / 4][i % 4] = parts[i];
-    [NSNotificationCenter.defaultCenter postNotificationName:TINTED object:nil];
+    [NSNotificationCenter.defaultCenter postNotificationName:SHELL_TINTED object:nil];
+}
+
+void shell_tint(uint32_t tone, CGFloat part[4]) {
+    memset(part, 0, 4 * sizeof *part);
+    if (tone < g_tint_count) memcpy(part, g_tints[tone], 4 * sizeof *part);
 }
 
 static CGColorRef tint(uint32_t tone, CGFloat alpha) CF_RETURNS_RETAINED {
     static CGColorSpaceRef linear;
     if (!linear) linear = CGColorSpaceCreateWithName(kCGColorSpaceLinearSRGB);
-    CGFloat part[4] = { 0, 0, 0, 0 };
-    if (tone < g_tint_count) memcpy(part, g_tints[tone], sizeof part);
+    CGFloat part[4];
+    shell_tint(tone, part);
     part[3] *= alpha;
     return CGColorCreate(linear, part);
 }
@@ -37,13 +42,16 @@ static const struct { CGFloat part, peak; CFTimeInterval seconds; } BANDS[] = { 
     bool _drawn, _stopped;
 }
 
++ (ShellMoving *)forSlot:(uint32_t)slot {
+    return [[((slot - MOVING_SLOTS) / TONES >= WAVE_LISTENS ? ShellWave.class : ShellMoving.class) alloc] initWithSlot:slot];
+}
 - (instancetype)initWithSlot:(uint32_t)slot {
     self = [super initWithFrame:NSZeroRect];
     _motion = (slot - MOVING_SLOTS) / TONES;
     _tone = slot % TONES;
     self.wantsLayer = YES;
     self.accessibilityElement = NO;
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(redraw) name:TINTED object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(redraw) name:SHELL_TINTED object:nil];
     [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(redraw)
         name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification object:nil];
     return self;

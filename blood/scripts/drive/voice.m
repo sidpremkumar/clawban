@@ -106,17 +106,16 @@ static void hears(void) {
     fn(false);
 }
 
-// When macOS comes to the first word, which is later than when it says that it began.
-static double word_at;
 static void speaks(void) {
+    // `g_word_at` is when macOS comes to the first word, which is later than when it says that it began.
     double all[20], most = 0, began = 0;
     int n = sizeof all / sizeof *all;
     for (int i = 0; i < n; i++) {
-        g_took = word_at = 0;
+        shell_voice_hush(), g_took = 0;
         double from = CACurrentMediaTime();
         shell_voice_say((const uint8_t *)"Got it.", 7, 1);
-        for (int k = 0; k < 1000 && !(g_took && word_at); k++) run(0.002);
-        all[i] = word_at ? (word_at - from) * 1000 : 9999, most = MAX(most, all[i]), began = MAX(began, g_took ?: 9999);
+        for (int k = 0; k < 1000 && !(g_took && g_word_at); k++) run(0.002);
+        all[i] = g_word_at ? (g_word_at - from) * 1000 : 9999, most = MAX(most, all[i]), began = MAX(began, g_took ?: 9999);
         run(0.1);
     }
     qsort_b(all, n, sizeof *all, ^(const void *a, const void *b) { return *(const double *)a < *(const double *)b ? -1 : 1; });
@@ -128,6 +127,15 @@ static void speaks(void) {
     shell_voice_say((const uint8_t *)answer, strlen(answer), 0), run(0.8), spoke = g_speaker.isSpeaking;
     fn(true), run(0.1), fn(false);
     see(spoke && !g_speaker.isSpeaking, @"so does the key");
+    heard(), shell_voice_say((const uint8_t *)"Got it.", 7, 1), shell_voice_say((const uint8_t *)"Six.", 4, 0);
+    ShellLevel is;
+    float loudest = 0;
+    for (int k = 0; k < 400 && !g_sounds; k++) run(0.01);
+    bool began_once = [heard() isEqual:@"12"];
+    for (int k = 0; k < 800 && g_sounds; k++) run(0.01), shell_voice_level(&is), loudest = MAX(loudest, is.level);
+    see(began_once && [heard() isEqual:@"13"] && loudest > 0.5, @"the wave hears of the voice once for two lines, moves with its words, and ends with the last");
+    shell_voice_level(&is);
+    see(is.level == 0, @"and then nothing moves it");
 }
 
 int main(int argc, char **argv) {
@@ -141,7 +149,6 @@ int main(int argc, char **argv) {
         Method volume = class_getInstanceMethod(AVSpeechUtterance.class, @selector(setVolume:));
         void (*sets)(id, SEL, float) = (void (*)(id, SEL, float))method_getImplementation(volume);
         put(AVSpeechUtterance.class, @selector(setVolume:), ^(id me, float is) { (void)is, sets(me, @selector(setVolume:), 0); });
-        class_addMethod(ShellSpeaker.class, @selector(speechSynthesizer:willSpeakRangeOfSpeechString:utterance:), imp_implementationWithBlock(^(id me, id by, NSRange part, id what) { (void)me, (void)by, (void)part, (void)what; if (!word_at) word_at = CACurrentMediaTime(); }), "v@:@{_NSRange=QQ}@");
         make_up();
         shell_voice_begin((const uint8_t *)argv[1], strlen(argv[1]));
         shell_voice_rules(HEARS_APPLE, 1), run(1.5);

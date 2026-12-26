@@ -280,3 +280,15 @@ fn draw_command_pill(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
         }
     }
 }
+/// While somebody speaks and the bar is closed: over the bar as it rests, or over the bottom of the window where it doesn't.
+fn draw_command_voice(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    if w.command.bar.is_open() || w.command.bar.wave().is_none() { return }
+    let is_small = w.rests() == .Pill
+    let (right, bottom) = if is_small { w.command.inset } else { (kit.SPACE_LG, kit.SPACE_SM) }
+    let left = if is_small { 0.0 } else { w.side.wide() + kit.SPACE_LG }
+    v.scope("command_voice", { move what: screens.command.In => Msg.Command { what: move what } }) { mut v =>
+        v.row("place", ui.Box { w: .Fill, h: .Fill, justify: if is_small { .End } else { .Center }, align: .End, pad: ui.Insets { left, top: 0.0, right, bottom }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+            screens.command.draw_voice(mut v, "all", w.command.bar, t, is_small)
+        }
+    }
+}
