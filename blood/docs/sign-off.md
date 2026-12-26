@@ -9,7 +9,7 @@ The app in `blood/` took the place of the one in Rust with release 0.1.4734, for
 | What | Shown by | What is missing |
 | --- | --- | --- |
 | The tests | 3,382 pass, plain and with the address and the undefined behaviour sanitizer ([#826](https://github.com/sidpremkumar/clawban/pull/826)). The check of [#828](https://github.com/sidpremkumar/clawban/pull/828), the last change, is green | One run of `shell` with the address sanitizer had a failure whose cause wasn't seen. Ten runs in a row afterwards had none (#828) |
-| What the older app's tests checked | The [test map](test-map/README.md) has 3,665 rows: 3,303 name a Blood test, 321 a reason why there is none. The 385 that still said "later" were gone through on 25 December 2026, by reading, not by running the tests again; those that only compare a picture were taken by group | **41 are open.** Three are things that the older app did and this one doesn't: it hid a request that was answered until T3 Code has taken the answer, so that a second press sent no second one; it had a button to decline a request for a secret; and a field for a note with a declined approval, which is a card now. The first two are mended in the last pull request, tests to run; until those have passed they count as open. 38 are not shown: no Blood test was found for them. [They are named below](#the-38-rows-that-are-not-shown). For seven of those the row names the code that does it. The older app's pictures count as a reason, as no test here compares one |
+| What the older app's tests checked | The [test map](test-map/README.md) has 3,665 rows: 3,305 name a Blood test, 321 a reason why there is none. The 385 that still said "later" were gone through on 25 December 2026, by reading, not by running the tests again; those that only compare a picture were taken by group | **39 are open.** One is a thing that the older app did and this one doesn't: a field for a note with a declined approval, which is a card now. 38 are not shown: no Blood test was found for them. [They are named below](#the-38-rows-that-are-not-shown). For seven of those the row names the code that does it. The older app's pictures count as a reason, as no test here compares one |
 | Fixes to the older app | [carry-over.md](carry-over.md): 21 commits, none open | For three it names the code, as no test does |
 | Features | [features.md](features.md) | 22 lines are open |
 | Pictures | `scripts/scenes` draws the board, the sidebar, the chat, the captain's panel, missions, the Bridge, canvases, worktrees and both kinds of settings, and its tests go through them. Window cases are in `scripts/drive/cases`, some of their pictures in `docs/proof` | There is no list of the differences from the older app's 313 pictures |
@@ -38,6 +38,18 @@ twice, a leaked secret, and the update. It found three things to mend. All three
 - A new card could go into a To Do column that is hidden.
 - Boards that another Mac had saved meanwhile were kept, and the window didn't say so.
 - A burst of refused calls wasn't written to the log whole.
+
+**The mends of the last pull request, 25 December 2026.** Built and tested: 1,736 tests of the packages that it touches, none failed. The check, lint, the
+workflows' tests, `hands`, the Mac programs and the iPhone app's build for the simulator are green. *The whole check on its final head is still to come.*
+
+- Long questions are shown whole in the sidebar.
+- An answer in numbered pieces that an agent passes on is refused whole, so none lands at the wrong question.
+- Disabled controls look so in both themes.
+- Words that were typed for a question that is gone are in the message box again after the answer is refused, and never those for a secret. Its test was shown to
+  fail without the guards for that.
+- A request that was answered is hidden for up to 60 seconds, and a second answer to it is refused meanwhile. The form is gone in that time, but "needs you" and the
+  counts stay until T3 Code itself stops listing the request. That was seen in a throwaway test. How long T3 Code lists one wasn't measured.
+- A request for a secret can be declined. On a card at its narrowest, with the largest text, the field for the secret is narrow and its hint is cut off. It can be used.
 
 No further round has been made after these mends. One more is planned after the last pull request. *How it ends is to come.*
 
@@ -75,8 +87,16 @@ rule allows, our own work included. The rule is 150% of a core on average and 20
 | A search, ms | 0.84 | 20 | 10.0 | 50 |
 | CPU at rest, % of a core | 0.05 at most | 0.2 | 0.05 at most | 0.5 |
 
-**Missed, with 5,000 cards:** the peak is over its limit in all three rounds, and in one of them the memory hadn't come down 22 seconds after the changes. Nobody
-looked for the cause. With 300 cards every row here is within its limit.
+**Missed: the engine's memory with 5,000 cards.** The footprint in each of the three rounds:
+
+| | Round 1 | Round 2 | Round 3 | Limit |
+| --- | --- | --- | --- | --- |
+| At its peak | 240.1 | 243.2 | 291.3 | 230 |
+| After 20 changes, and still 22 s later | 108.3 | 111.5 | 291.3 | 190 |
+
+The peak is over its limit in all three. In the third the memory didn't come down in the 22 seconds that were looked at. By reading,
+each change holds a second copy of all boards and the whole file twice as text for a moment, so that a failed save leaves nothing half done. How the peak splits up
+wasn't measured, and why one round didn't come down isn't known. It became a card. With 300 cards every row here is within its limit.
 
 **The helpers**
 
@@ -121,6 +141,14 @@ is the graphics driver's while it draws, and is gone within about 15 seconds.
 | 40 minutes, nobody uses it | 173.0 / 165.3 | 180.0 / 165.7 | |
 | 40 minutes while agents write | 289.1 / 164.1 | 303.0 / 171.8 | |
 
+Three longer runs, one each, apart from those above:
+
+| | Before | On the way | At the end |
+| --- | --- | --- | --- |
+| Chats, 400 rounds | 171.4 / 171.6 | after 100: 206.3 / 364.4; after 200: 206.5 / 364.7 | 206.5 / 364.9 |
+| Canvases, 300 rounds | 171.0 / 171.1 | after 50: 180.0 / 180.0; after 150: 181.7 / 190.1 | 182.1 / 203.2 |
+| Pull requests, 300 rounds | 175.5 / 175.1 | after 50: 183.6 / 178.7; after 150: 184.0 / 180.2 | 185.5 / 182.5 |
+
 - **Chats:** the footprint grows with each different chat that is opened, by about 0.16 MB in small blocks, and that stays until the app quits. There is no limit of
   ours. Opening the same ones again adds nothing. It is part of a card.
 - **Pictures in chats** make up most of the RSS. macOS keeps the last 32 that were drawn, up to about 170 MB, and may take them back. They hardly count in the
@@ -128,7 +156,7 @@ is the graphics driver's while it draws, and is gone within about 15 seconds.
   at its start as it is, and 10.7 / 13.8 with the change. A screenshot took 24.1 ms and 13.4 with it, a photo of 12 megapixels 30.3 and 39.3.
 - **Text that agents write** adds about 7 MB of footprint, for about 4,096 laid-out lines, and stops. That was seen at 20 times the usual pace.
 - **Boards** add almost nothing. **Canvases and pull requests** add 6 to 8 KB of footprint in small blocks for each opening; the rest of their rise came with the first
-  ones. The RSS of canvases was still rising when the run ended, and the cause wasn't looked for.
+  ones. The RSS of canvases was still rising when the longer run ended, and the cause isn't known.
 - **The engine,** 36 minutes beside a made-up database of T3 Code with news all the time: footprint 29.4 after the first minute, 40.5 at its peak and 22.3 at the end;
   RSS 60. It levels off.
 
@@ -150,7 +178,8 @@ is the graphics driver's while it draws, and is gone within about 15 seconds.
 - Moving a card with VoiceOver on the iPhone.
 - A real power cut, and a file that iCloud really takes away. Both are played in tests.
 - Memory given back by a window that is really hidden, or while a real display sleeps (#828). The hidden window of the figures is a played one.
-- Memory over a whole day of real work. In the lab it was followed for up to 40 minutes and 200 rounds.
+- Memory over a whole day of real work. In the lab it was followed for up to 40 minutes, and for up to 400 rounds with chats, 300 with
+  canvases and pull requests, and 200 with boards and with everything mixed.
 - An Intel Mac. The app is for Apple silicon only.
 
 ## The 38 rows that are not shown
@@ -206,8 +235,8 @@ here by its subject.
 
 | Word | Lines |
 | --- | --- |
-| Became a card | Say why when you decline an agent's approval. Pull request titles on links in a chat. Copying a chat message on the iPhone, which waits for live data. Two tests that were never proven on macOS 27: copying out of a canvas, and one picture case. A buddy's emoji that is made of several parts is cut in two. Less memory for chats: let go of old ones, and don't let macOS keep their pictures |
-| Goes with the last pull request, where it is still so | Long questions are cut off in the sidebar. Numbered answers can land at the wrong question. Disabled controls are faint in the light theme. Typed words are lost after a late answer is refused; this one becomes a card if it takes more than a few lines. *What came of the four is to come*. A question whose T3 Code session has closed may still look open after its answer: once answered it is hidden, and shows again after 60 seconds if T3 Code still lists it. A request for a secret can be declined. Both are mended there, tests to run. The line in `ci.yml` that cleared away old databases |
+| Became a card | Say why when you decline an agent's approval. Pull request titles on links in a chat. Copying a chat message on the iPhone, which waits for live data. Two tests that were never proven on macOS 27: copying out of a canvas, and one picture case. A buddy's emoji that is made of several parts is cut in two. Less memory for chats: let go of old ones, and don't let macOS keep their pictures. Less memory for the engine with very many cards |
+| Mended in the last pull request | Long questions were cut off in the sidebar. Numbered answers could land at the wrong question. Disabled controls were faint in the light theme. Typed words were lost after a late answer was refused; that didn't need a card. A question whose T3 Code session has closed could still look open after its answer: it is hidden, and shows again after 60 seconds if T3 Code still lists it. A request for a secret couldn't be declined. The line in `ci.yml` that cleared away old databases is gone. More under [The last rounds](#the-last-rounds) |
 | Dropped | Tidying up Clove's clones. Saying why an update is refused on a full disk. A second opening after a forced end. A quicker look at a coordinator in Rex. The settings of a model in one step. All remaining ideas for checks and test speed. Saying why an app was refused by its own engine. A file that git ignores and that appears after the last look goes with a removed worktree. Two more tests for canvas pages. Two time limits in tests that a busy build machine can go over. How much room `ci.yml` asks for |
 | Waits for Sid | Live data on the iPhone, and signing. The app's tests back in the release job |
 | For the next official release's notes | Updates wait for "Restart to Update" |

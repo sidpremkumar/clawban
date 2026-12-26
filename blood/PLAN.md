@@ -449,9 +449,9 @@ Out of scope: merging into `main`, releasing and uploading. `rust/` is gone; whe
 As of 25 December 2026. A tick has its proof beside it, and an open one says what is missing. [Sign-off](docs/sign-off.md) has the whole of it.
 
 - [ ] Every behaviour the Rust tests check is covered by a passing Blood test or has a written reason; Blood's tests pass plain and with
-      its sanitizers. *The tests pass: 3,382, plain and with each sanitizer ([#826](https://github.com/sidpremkumar/clawban/pull/826)). Open: 41 of the
-      3,665 rows of the [test map](docs/test-map/README.md), three of them things that
-      the older app did and this one doesn't. Two of the three are mended in the last pull request, tests to run*
+      its sanitizers. *The tests pass: 3,382, plain and with each sanitizer ([#826](https://github.com/sidpremkumar/clawban/pull/826)). Open: 39 of the
+      3,665 rows of the [test map](docs/test-map/README.md), one of them a thing that
+      the older app did and this one doesn't*
 - [ ] The 313 pictures are redone, and the differences from Rust are listed and accepted by the captain. *Open: there is no such list*
 - [x] The size budget is met, or each step that went over has the captain's word. *`scripts/facts.py lines`, in every check; the lines "accepted" in
       `scripts/budget.txt`. The aim of about 95,000 lines wasn't reached*
@@ -460,7 +460,8 @@ As of 25 December 2026. A tick has its proof beside it, and an open one says wha
 - [ ] Data goes from Rust to Blood and back with nothing lost. *Boards, cards and their settings do. Four small facts don't come back, which the
       captain accepted, as the Rust app is gone*
 - [ ] The whole app's own figures are written down beside their limits, and the user has seen the misses. *They are in
-      [sign-off](docs/sign-off.md#figures), with one miss: the engine's memory with 5,000 cards. Open: the user has to see it, and some were never measured*
+      [sign-off](docs/sign-off.md#figures), with one miss: the engine's memory with 5,000 cards. Open: shown to the user on
+      25 December, no answer yet. Some were never measured*
 - [ ] After the switch: the before-and-after on the user's Mac, and the user has decided about a miss. *Open: not taken yet*
 - [ ] A QA round finds nothing serious, `carry-over.md` has no open row, and every line of `features.md` says "merged". *`carry-over.md` is closed. Open: 22
       lines of `features.md`, and one more round, which is planned after the last pull request*
