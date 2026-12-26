@@ -105,6 +105,7 @@ priv fn begin_all(all: Vec<str>, words: Vec<str>) -> bool { !words.view_of().any
 fn Target.fits(it: Target, words: Vec<str>) -> u64 {
     if it.is_named { return 5 }
     if words.is_empty() { return 0 }
+    if it.leads is .Place(.Reviews(.Some(key))) && is_number_of(words, key.number) { return 5 }
     let name = words_of(it.title)
     if same(name, words) { return 5 }
     let whole = std.text.join(name, " ")
@@ -112,6 +113,11 @@ fn Target.fits(it: Target, words: Vec<str>) -> u64 {
     if begin_all(name, words) { return 3 }
     let beside = words_of("${it.title} ${it.about} ${it.words}")
     if begin_all(beside, words) { 2 } else { 0 }
+}
+
+/// "PR 84", "pull request number 84" or just "84" is the pull request itself, which only shows it. A task's app has its number as well.
+priv fn is_number_of(words: Vec<str>, number: u64) -> bool {
+    [word.clone() for word in words if !is_among(["pr", "the", "pull", "request", "number"], word)] == ["$number"]
 }
 
 /// What the words lead to, the best first.
@@ -146,7 +152,7 @@ pub fn Known.find(k: Known, text: str) -> Found {
     let best: Option<(u64, bool)> = .None
     for one in ranked {
         if best.is_none() { best = .Some((one.0, one.1)) }
-        if out.targets.is_empty() || best == .Some((one.0, one.1)) && !one.1 { out.ties += 1 }
+        if out.targets.is_empty() || best == .Some((one.0, one.1)) && (!one.1 || one.2.leads is .Place(.Live(_, _))) { out.ties += 1 }
         if out.targets.len() < MOST { out.targets.push(one.2.clone()) }
     }
     out
