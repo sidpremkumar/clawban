@@ -101,12 +101,12 @@ priv fn Inline.add_titles(mut x: Inline, index: LinkIndex) {
 /// The words of a link.
 priv fn Inline.said_of(x: Inline, link: u32) -> str { std.text.join([s.text.clone() for s in x.spans if s.marks.link == link], "") }
 
-/// How a link that says only which pull request it is names it: "#12", "web-app#12", "PR #12", or its address, which becomes short.
+/// How a link that says only which pull request it is names it: "#12", "web-app#12", or its address, which becomes short. Words that someone chose, such as "PR #12", stay.
 priv fn pull_name(said: str, url: str) -> Option<str> {
     if base.is_web(said) { return short_label(url) }
     let at: Option<u64> = try said.rfind("#")
     let (name, number): (view str, view str) = (said[..at?], said[at? + 1..])
-    let bare = name.skip_bytes(0, { b => is_name(b) || b == '/' }) == name.len() || std.text.eq_ignore_ascii_case(name, "PR ")
+    let bare = name.skip_bytes(0, { b => is_name(b) || b == '/' }) == name.len()
     if bare && pull_request(url) is .Some(p) && p.number == number { .Some(said.clone()) } else { .None }
 }
 
