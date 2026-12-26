@@ -78,12 +78,13 @@ python3 -c 'import sys; from state import *; n = state("deep-copy")["workspace"]
 cp "$SAMPLES/settings.json" demo/ && chmod 600 demo/settings.json || exit 1
 cp -Rp demo prefs
 check "settings: Blood reads the older app's and writes them" blood prefs prefs
-set_alike() { # before, after: only what is unset is left out
+set_alike() { # before, after: only what is unset is left out, and only settings that came after the older app are new, as they are at first
     python3 - "$1" "$2" <<'P'
 import sys
 from state import *
 def is_set(x): return {k: is_set(v) for k, v in x.items() if v is not None} if isinstance(x, dict) else x
 was, now = (as_written(state(p)["settings"]) for p in sys.argv[1:])
+if now["appearance"].pop("effects", None) is not True: sys.exit("the effects aren't on at first")
 sys.exit(None if is_set(was) == now else "there are other differences")
 P
 }
