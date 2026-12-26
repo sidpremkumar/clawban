@@ -19,7 +19,7 @@ is lost without a word:
 - Several Rust tests may share one Blood test. Prefer a table there to a test for each.
 
 `blood/scripts/check.sh` fails when a named Blood test or case doesn't exist, when a row says none of these, and when
-it waits for a step that isn't in `scripts/budget.txt`. It
+it waits for a step that isn't among `STEPS` in `scripts/facts.py`. It
 can't tell whether the Blood test really checks the same: that is for you and the reviewer.
 
 `blood/scripts/facts.py map 6` lists the rows that still wait for step 6 and fails if there are any. A step isn't done before

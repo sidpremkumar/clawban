@@ -72,8 +72,8 @@ these conditions; `data.connect`, `data.is_left_behind` and their tests hold wha
 
 ## The packages
 
-Every package may use `base`. Lines are the most a package may have. A step's budget in `scripts/budget.txt` holds above them, also
-where its packages' rows add up to more.
+Every package may use `base`. Lines are what each package was planned to have while the app was ported. They are
+no limit any more.
 
 | Package | Owns | May use | Step | Product | Tests |
 | --- | --- | --- | --- | --- | --- |

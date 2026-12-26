@@ -7,7 +7,7 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asks that every line says "merged", 
 - **State** is one of: not begun, being built, in PR #n, merged, in part with what is missing, overtaken, or not built or not covered with the reason, once that is decided. The PR that brings a feature changes its line; a line is never taken out.
 - **Owner** is the card that builds it. "Open" means that nobody has it yet.
 - **(A)** at the end of a feature, **A:** in front of it, or **A** beside "not begun", means that somebody who uses the app daily would miss it or lose work, and **(B)** or **B:** is the rest. A is built first.
-- **Lines** are estimates, product / tests, made before the work. A dash means that nobody has counted. The plan's budget is what counts.
+- **Lines** are estimates, product / tests, made before the work. A dash means that nobody has counted.
 - Read up to `main` at 4d34c6ede, the last commit that changed the older app's code.
 - [The test map](test-map/README.md) says for each test of the older app what covers it.
 
@@ -85,6 +85,7 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asks that every line says "merged", 
 | Settings: Integrations, Reviews and Appearance | 8 | 6e | merged | – |
 | The look of T3 Code's theme, in the window and to pick under Appearance | 8 | 6e | merged | – |
 | Canvases in the colours of T3 Code's theme | 8 | 6e | merged | – |
+| B: two themes of ours, Blood and Hemo, light and dark, after the look of the Blood language's site | 8 | Open | merged | 59 / 20 |
 | Settings: the models | 8 | 6e | merged | – |
 | Settings: where agents run | 8 | 6e | merged | – |
 | Settings: what Rex still needs, line by line | 8 | 6e | merged | 112 / 94 |

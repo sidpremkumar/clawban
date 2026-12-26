@@ -66,7 +66,6 @@ only_late() {
     [[ "$2" = *san ]] && ! grep -qE "Sanitizer: |^ *crash cases=" "$1" && grep -qE " failed=([1-9]|10) .*refused=0" "$1"
 }
 step deps scripts/facts.py deps
-step lines scripts/facts.py lines
 step map scripts/facts.py map
 guard() { scripts/grouped_tests.py && scripts/facts_tests.py; }
 step guard guard
