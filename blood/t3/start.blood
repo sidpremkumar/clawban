@@ -187,7 +187,7 @@ priv fn anywhere(from: std.json.Value, key: str) -> Option<str> {
         for value in level { if json.text_in(value, key) is .Some(text) { return .Some(text) } }
         let next: Vec<std.json.Value> = []
         for value in level {
-            if value.is_array() { for i in 0..value.len() { if value.at_view(i) is .Some(item) { next.push(item.to_owned()) } } }
+            next.append_move(json.items(value))
             if value.is_object() { for name in json.keys_in(value) { if value.get_view(name) is .Some(item) { next.push(item.to_owned()) } } }
         }
         level = next

@@ -108,7 +108,7 @@ class Grouped(unittest.TestCase):
                 (root / "log").write_text("FAIL  a.one: Timeout\nlate  a.one\nlate  a.two\n" if kind == "test" else f"{seen}picked=9 failed={2 if kind == 'asan' else 3} skipped=0\n")
                 asked, names = [], {"a.one": ran}
                 def blood(command, **how):
-                    asked.append(command[3:])
+                    asked.append(command)
                     good = command[-1] != "a.one"
                     said = {"refusals": [], "ok": good or not code, "choices": [result(names.get(command[-1], command[-1]), "Complete" if good else stop)]}
                     return mock.Mock(returncode=0 if good else code, stdout=json.dumps(said))

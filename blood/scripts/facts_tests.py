@@ -162,7 +162,7 @@ class Chosen(unittest.TestCase):
     # `hands` is what only the tests of `b` use.
     HAVE = {"a": ("a", False, [], []), "a.c": ("a/c", True, ["a"], []), "b": ("b", False, ["a"], ["hands"]), "hands": ("scripts/hands", False, [], []), "shell": ("shell", True, [], []), "engine.rounds": ("scripts/engine", True, ["a"], []), "mcp.server": ("mcp/server", False, ["b"], []), "mac": ("mac", False, ["b", "shell"], [])}
     ALWAYS = {"check", "lint"}
-    ALL = {"check", "lint", "test", "asan", "ubsan", "build", "engine", "mcp", *facts.ABOUT}
+    ALL = {"check", "lint", "test", "asan", "ubsan", *facts.ABOUT, *facts.PROGRAMS}
 
     def test_a_change_runs_what_it_can_have_broken(self):
         native = {"asan", "ubsan"}
@@ -178,10 +178,10 @@ class Chosen(unittest.TestCase):
             (["scripts/bar_test.sh"], self.ALWAYS | {"bar"}, [], None),
             (["scripts/ios/files_tests.c"], self.ALWAYS | {"phone"}, [], None),
             (["scripts/engine/check.sh"], self.ALWAYS | native | {"engine", "mcp"}, ["engine.rounds"], ["engine.rounds"]),
-            (["scripts/mcp/check.sh"], self.ALWAYS | {"mcp"}, [], None),
+            *(([f"scripts/{one}/check.sh"], self.ALWAYS | {one}, [], None) for one in ("mcp", "recover")),
             *(([one], self.ALWAYS | {"pack", "publishing"}, [], None) for one in ("pack/check.sh", "scripts/pack/signtrial/trial.sh")),
             (["scripts/facts.py"], self.ALWAYS | {"hands", "publishing"}, [], None),
-            *(([one], self.ALWAYS | {"publishing"}, [], None) for one in ("scripts/check.sh", "scripts/kept.py")),
+            (["scripts/check.sh"], self.ALWAYS | {"publishing"}, [], None),
             (["../.github/workflows/ci.yml"], {"publishing"}, [], None),
             (["../scripts/ci-release-plan.sh"], {"publishing"}, [], None),
             (["b/sample.sql"], self.ALWAYS | {"build", "mcp"}, [], ["b", "mac", "mcp.server"]),
@@ -198,6 +198,12 @@ class Chosen(unittest.TestCase):
                 self.assertEqual(set(left), self.ALL - steps)
                 self.assertTrue(all(left.values()))
                 self.assertEqual((run.get("asan", []), run.get("ubsan", [])), (names, names))
+
+    def test_a_step_runs_for_all_that_its_programs_use(self):
+        have = facts.packages()
+        for step, more in facts.PROGRAMS.items():
+            for used in facts.used_by(*(one.split(":")[0] for one in more), have=have):
+                self.assertIn(step, facts.choose([f"{have[used][0]}/x.blood"], have)[0], used)
 
     def test_code_that_nobody_has_is_named(self):
         files = ["a/x.blood", "gone/x.blood", "c.m", "README.md", "scripts/new.sh", "pack/pack.sh", "proofs/x/x.m", "workspace.blood", "../scripts/x.sh"]
@@ -549,13 +555,22 @@ class Again(unittest.TestCase):
                 at = pathlib.Path(folder, "scripts")
                 at.mkdir()
                 (at / "grouped.py").write_text("#!/bin/bash\necho test begins >>said; sleep 1; echo test ends >>said; exit 1\n")
-                (at / "kept.py").write_text("#!/bin/bash\necho $2 >>said\n")
+                (at / "facts.py").write_text("#!/bin/bash\necho $2 >>said\n")
                 for one in at.iterdir():
                     one.chmod(0o755)
                 begins = f"logs=.; echo 0 >check.code; packages() {{ :; }}; runs() {{ [[ ' {runs} ' = *\" $1 \"* ]]; }}; some() {{ ! runs $1 || \"${{@:2}}\" & }}\n"
                 subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part + "wait"], cwd=folder, timeout=30)
                 said = pathlib.Path(folder, "said").read_text().splitlines()
                 self.assertEqual(said[:-2] + sorted(said[-2:]), wants)
+
+    def test_lint_begins_with_what_a_good_check_made_and_else_from_nothing(self):
+        part = (facts.ROOT / "scripts/check.sh").read_text().split("\nlint() {")[1].split("\n}\n")[0]
+        for code, there, clean, wants in (0, 1, 0, ["copy"]), (0, 1, 1, ["copy"]), (1, 1, 0, ["nothing"]), (0, 0, 0, ["nothing"]):
+            with self.subTest(code=code, there=there, clean=clean), tempfile.TemporaryDirectory() as folder:
+                does = f"""mkdir -p build/db/lint scripts; {'mkdir build/db/check; ' * there}logs=.; runs() {{ :; }}; (sleep 0.3; echo {code} >check.code) &
+                    blood() {{ [ -d build/db/lint ] && echo copy >>said || echo nothing >>said; }}; printf '#!/bin/bash\nexit {clean}\n' >scripts/facts.py; chmod +x scripts/facts.py\n"""
+                done = subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + does + "lint() {" + part + "\n}\nlint"], cwd=folder, capture_output=True, text=True, timeout=30)
+                self.assertEqual((done.returncode, pathlib.Path(folder, "said").read_text().split()), (clean, wants), done.stderr)
 
     def test_the_box_is_only_late_when_no_program_of_it_failed_in_another_way(self):
         script = (facts.ROOT / "scripts/drive/box_tests.sh").read_text()

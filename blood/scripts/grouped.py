@@ -62,7 +62,7 @@ def told(said):
 
 def run(step, asks):
     """The result of a group, or what came in place of one."""
-    done = subprocess.run([facts.ROOT / "scripts/kept.py", "run", step, "blood", "--db", f"build/db/{step}", "--json", "test", *asks], cwd=facts.ROOT, stdout=subprocess.PIPE, text=True)
+    done = subprocess.run(["blood", "--db", f"build/db/{step}", "--json", "test", *asks], cwd=facts.ROOT, stdout=subprocess.PIPE, text=True)
     try:
         said = json.loads(done.stdout.strip().splitlines()[-1])
         return done.returncode, {key: said[key] for key in ("refusals", "choices", "ok")}
@@ -72,7 +72,6 @@ def run(step, asks):
 
 def again(log, kind="test"):
     """Each test that LOG names as late, or as failed with a sanitizer, by itself, one after the other, with the limit it always has. 0 when all pass now."""
-    os.environ.pop("KEPT", None)  # The databases of the first run are there.
     have, text = facts.packages(), pathlib.Path(log).read_text()
     # Blood also names one that passed, when it has several cases.
     names = re.findall(r"^late  (.*)$" if kind == "test" else r"^(\S.*) \(depth \d+, \w+\) native$(?!\n  pass )", text, re.M)

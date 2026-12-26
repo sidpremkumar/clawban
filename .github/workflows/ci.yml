@@ -8,10 +8,8 @@
 # Blood isn't installed on that Mac: each run fetches its own (blood/pack/toolchain.sh) and removes it.
 name: CI
 
-# A label starts the checks too: a pull request that gets the label `release` is checked from nothing, whatever ran before (blood/scripts/kept.py).
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
 
 permissions:
@@ -49,13 +47,11 @@ jobs:
           echo "blood=$blood" >> "$GITHUB_OUTPUT"
 
       # Before anything is fetched or built. Nothing else is cleared away for it. From nothing, the check of a change that all depends on took 7.2 GB
-      # at once. The rest is margin. When there is less, Blood's kept databases go.
+      # at once. The rest is margin.
       - name: Room for the check
         if: steps.change.outputs.blood == 'yes'
         timeout-minutes: 5
-        run: |
-          KEPT="$HOME/Library/Caches/clawban-blood-kept" blood/scripts/kept.py room 12 || true
-          blood/scripts/pack/space.sh 12 "this check"
+        run: blood/scripts/pack/space.sh 12 "this check"
 
       # Blood itself, in a folder that is gone at the end. Nothing is installed.
       - name: Blood
@@ -68,15 +64,13 @@ jobs:
           blood/pack/toolchain.sh "$folder/blood"
           echo "$folder/blood/bin" >> "$GITHUB_PATH"
 
-      # What the PR needs of it, against the commit it is merged into. By hand: all of it, and from nothing. A PR's first run begins with what the last
-      # green one left in KEPT, unless it is a release.
+      # What the PR needs of it, against the commit it is merged into. By hand: all of it.
       - name: Check
         if: steps.change.outputs.blood == 'yes'
         # Up to 50 minutes of waiting for another checkout's check, and then its own time.
         timeout-minutes: 120
         # `exec`, as a job that is cancelled tells only the first program of its step.
         run: |
-          export KEPT="$HOME/Library/Caches/clawban-blood-kept"
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then exec blood/scripts/check.sh --base HEAD^1; else exec blood/scripts/check.sh --all; fi
 
       - name: Clean up
@@ -89,9 +83,9 @@ jobs:
           # Both are tried, whatever becomes of the first.
           cleared=0
           blood/scripts/pack/clear.sh blood/build || cleared=1
-          # So that a release always finds more room than it asks for.
-          KEPT="$HOME/Library/Caches/clawban-blood-kept" blood/scripts/kept.py room 12 || true
           case "$FOLDER" in "$RUNNER_TEMP"/blood.??????) ;; *) echo "::error::That isn't the folder of this run"; exit 1 ;; esac
           chmod -R u+w "$FOLDER" || true
           rm -rf "$FOLDER"
+          # Blood's databases that an earlier version of this file kept there. This line goes once it has run.
+          rm -rf "${HOME:?}/Library/Caches/clawban-blood-kept" || true
           exit "$cleared"

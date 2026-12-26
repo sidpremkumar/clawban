@@ -65,13 +65,13 @@ priv fn word<T: std.Json>(one: T) -> str { std.json.encode<T>(one).replace("\"",
 
 /// The text for one board.
 fn Owner.debug(o: Owner, id: base.Id<base.of.Board>) -> str fails { data.Refused } {
-    let kept: json.Kept<data.Board> = o.boards.value.boards.find({ b => b.value.id == id }) ?? fail data.Refused { why: "That isn't there any more." }
-    let (board, now): (data.Board, base.Moment) = (kept.value, o.seen.at)
+    let board: data.Board = o.boards.value.board(id) ?? fail data.Refused { why: "That isn't there any more." }
+    let now: base.Moment = o.seen.at
     let out: Vec<str> = ["Clawban debug · board \"${o.short(board.name, 60)}\" · ${now.text()}", "instructions: v${data.INSTRUCTIONS}"]
     for (seat, who) in o.boards.value.seats_on(id) {
         let version: str = if who.instructions_version is .Some(v) { "v$v" } else { "none" }
         let app: str = if who.runs_in() == .Rex { "Rex" } else { "T3 Code" }
-        let name: str = if seat is .MissionMate(its) && (o.boards.value.missions.lookup(id.text()) ?? []).find({ m => m.value.id == its }) is .Some(m) { "mission mate of \"${o.short(m.value.title, 60)}\"" } else { seat.name() }
+        let name: str = if seat is .MissionMate(its) && o.boards.value.mission(id, its) is .Some(m) { "mission mate of \"${o.short(m.title, 60)}\"" } else { seat.name() }
         out.push("$name: ${who.thread_id.text} · $app · instructions $version · since ${ago(now, .Some(who.started_at))}${o.run_of(who.thread_id, .None)}${rex_of(who.rex)}")
     }
     if board.captain.is_none() { out.push("captain: none") }

@@ -68,6 +68,10 @@ pub extern service Native {
     fn seen(host: u64) -> u64 = "shell_seen";
     /// Waits until the window's last frame can't cover the next one any more. 0 if that took too long.
     fn frame_out(host: u64) -> u64 = "shell_frame_out";
+    /// 1 while the window is hidden, minimised or closed. One that others lie over is still there.
+    fn away(host: u64) -> u64 = "shell_away";
+    /// Gives back the memory of the window's pictures, or with 0 makes room for them again. The window is plain until its next frame.
+    fn pictures_give(host: u64, back: u64) = "shell_pictures_give";
     fn slots_place(host: u64, slots: [SlotAt]) = "shell_slots_place";
     fn moving_run(host: u64, run: u64) = "shell_moving_run";
     fn tints(parts: [f32]) = "shell_tints";

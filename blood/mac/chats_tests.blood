@@ -318,6 +318,39 @@ test "a window that closes and opens again has the draft in its box, and a messa
     }
 }
 
+test "a chat's pictures are let go when no chat follows it, with another board, the Bridge, another tab or a closed panel, and are read again with the chat, whose draft stayed" {
+    for way in 0..4u64 {
+        let r = rig()
+        r.page(boards(2))
+        r.board(1)
+        let said = [data.ChatItem { pictures: [data.ChatPicture { name: "Pier", path: "/tmp/pier.png" }], ..entry("a", .User, "The pier is ready.") }]
+        r.chat(1, said)
+        for heard in [kit.composer.Heard.PictureComing, .PastePicture { path: "/tmp/lamp.png" }] { r.hear(.Chat { it: .Typed { slot: 2, heard: heard.clone() } }) }
+        r.hear(.Chat { it: .Typed { slot: 2, heard: .Text { edit: 100_000, text: "Light the lamp", links: [], from: 0, to: 0, height: 20.0 } } })
+        assert shell.App.asks(mut r.a).any({ ask => ask is .Picture { id: 1, .. } })
+        match way {
+            0 => r.hear(.Side { what: .Go(.Board(number(2))) })
+            1 => r.hear(.Side { what: .Go(.Bridge) })
+            2 => r.hear(.Panel { what: .Tab { tab: .Inbox, focus: .None } })
+            _ => r.hear(.Captain)
+        }
+        let gone = shell.App.asks(mut r.a)
+        std.test.assert_eq("way $way: let go", gone.any({ ask => ask is .DropPicture { id: 1, .. } }), true)
+        // The file of the pasted one stays, as it isn't sent yet.
+        std.test.assert_eq("way $way: no file goes", gone.any({ ask => ask is .Box { order: .Forget { .. }, .. } }), false)
+        match way {
+            0 | 1 => r.hear(.Side { what: .Go(.Board(number(1))) })
+            2 => r.hear(.Panel { what: .Tab { tab: .Chat, focus: .None } })
+            _ => r.hear(.Captain)
+        }
+        r.board(1)
+        r.chat(1, said)
+        let again = shell.App.asks(mut r.a)
+        for wanted in ["/tmp/pier.png", "/tmp/lamp.png"] { std.test.assert_eq("way $way: $wanted is read again", again.any({ ask => ask is .Picture { path, .. } && path == wanted }), true) }
+        assert r.draft() == "Light the lamp" && r.a.window.chats.screen.unsent()[0].pictures == ["/tmp/lamp.png"]
+    }
+}
+
 test "a page that an agent names has a button in the chat only at a web address" {
     for url in ["https://example.com/in", "file:///etc/hosts", "javascript:alert(1)", "clawban://card/1", "x-apple.systempreferences:", "https:///in", "https://example.com/a b", "/Applications", ""] {
         let r = rig()
