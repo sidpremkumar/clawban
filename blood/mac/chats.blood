@@ -100,6 +100,7 @@ priv fn unsent_of(words: str, sent: str) -> str {
 
 priv fn Chats.turns_to(mut c: Chats, thread: Option<base.TextId<base.of.Thread>>, name: str, who: str) {
     if c.thread == thread { return }
+    c.models.shut()
     c.pages.leave()
     c.thread = thread.clone()
     c.before = .None
@@ -312,6 +313,7 @@ fn Window.orders_box(mut w: Window, slot: u32, order: kit.composer.Order) {
 fn Window.shows_chat(mut w: Window, is_open: bool) {
     w.is_open = is_open
     w.is_seen = is_open
+    if !is_open { w.chats.models.shut() }
     let outs: Vec<chat.Out> = if is_open { [] } else { w.chats.screen.leave() }
     w.chats.screen.update(.Seen { seen: is_open }, mut ui.Cmds.new<chat.In>())
     outs.append_move(w.chats.screen.take())
@@ -340,7 +342,11 @@ fn Window.heed_chat(mut w: Window, move outs: Vec<chat.Out>) {
                 w.act(.Agent(match what { .TakeBack => .Unsend { thread, message }, .Steer => .Push { thread, message, deliver: .Steer }, .Now => .Push { thread, message, deliver: .Interrupt } }))
                 w.chats.asked.push(Asked { n: w.count, key, id: item, what: .Queued })
             }
-            .Set { chat: key, key: which } => if w.chats.models.menu(key, which) is .Some((x, y, menu)) { w.chats.asks.push(.Menu { win: .Main, x, y, menu: move menu }) }
+            .Set { chat: key, key: which } => if which == MODEL {
+                w.chats.models.open_model(key, chat.setting_id(w.chat_room().child("foot"), MODEL))
+            } else if w.chats.models.menu(key, which) is .Some((x, y, menu)) {
+                w.chats.asks.push(.Menu { win: .Main, x, y, menu: move menu })
+            }
             .Stop { chat: key } => {
                 w.act(.Agent(.Stop { thread: thread_of(key) }))
                 w.chats.asked.push(Asked { n: w.count, key, id: "", what: .Stopped })

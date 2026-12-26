@@ -71,6 +71,7 @@ pub enum In {
     HideColumn { column: u64 }
     Menu { menu: Menu, what: kit.LayerIn }
     Role { what: kit.MenuIn }
+    ModelCombo { what: screens.pick.ComboIn }
     Colour { what: kit.ColourIn }
     Shut
     Scroll { what: kit.ScrollIn }
@@ -85,8 +86,9 @@ pub enum In {
 @derive(Copy, Eq) enum Part { Kind, Day, General, Linear, Agents, Review, Captain, Columns, Shared, Worktrees, Delete }
 
 pub struct Screen {
-    /// The id of its view, which `draw` gets the last part of as its key.
+    /// The id of its view, which `draw` gets the last part of as its key, and that of `draw_over`.
     pub at: ui.Id
+    pub over: ui.Id
     /// Of the native box with the captain's instructions.
     pub slot: u32
     /// What `picture` names, once the app has loaded it.
@@ -119,14 +121,15 @@ pub struct Screen {
     list: kit.Scroll
     layers: kit.Layers = kit.Layers.new()
     menu: Option<Menu> = .None
+    combo: screens.pick.Combo
     picker: kit.ColourPicker = kit.ColourPicker.new(kit.white(1.0))
 }
 
 /// Of the board as it is on the page now.
-pub fn Screen.new(at: ui.Id, slot: u32, page: data.BoardPage, revision: u64, settings: data.Settings, t: kit.Theme) -> Screen {
+pub fn Screen.new(at: ui.Id, slot: u32, page: data.BoardPage, revision: u64, settings: data.Settings, t: kit.Theme, over: ui.Id = ui.Id.none()) -> Screen {
     let board = page.board.clone()
     let words = board.captain_instructions.clone() ?? ""
-    let s = Screen { at, slot, revision, settings: settings.clone(), draft: Draft.of(board), text: kit.composer.Draft.plain("Instructions for this board's captain", words), list: kit.Scroll.new([]) }
+    let s = Screen { at, over, slot, revision, settings: settings.clone(), draft: Draft.of(board), text: kit.composer.Draft.plain("Instructions for this board's captain", words), list: kit.Scroll.new([]), combo: screens.pick.Combo.new(over) }
     s.lay()
     if !s.draft.agents.on && settings.rex.value.enabled { s.draft.agents.runtime = .Rex }
     s.look_at(page)
@@ -135,9 +138,9 @@ pub fn Screen.new(at: ui.Id, slot: u32, page: data.BoardPage, revision: u64, set
 }
 
 /// For a board that isn't there yet. `at` is the id of the form's own view, and `today` is written as `2026-12-31`.
-pub fn Screen.new_board(at: ui.Id, slot: u32, settings: data.Settings, today: str, t: kit.Theme) -> Screen {
+pub fn Screen.new_board(at: ui.Id, slot: u32, settings: data.Settings, today: str, t: kit.Theme, over: ui.Id = ui.Id.none()) -> Screen {
     let d = Draft.fresh()
-    let s = Screen.new(at, slot, data.BoardPage { board: d.was.clone() }, 0, settings, t)
+    let s = Screen.new(at, slot, data.BoardPage { board: d.was.clone() }, 0, settings, t, over)
     d.agents.runtime = s.draft.agents.runtime
     s.draft = move d
     let f = Fresh { day: field_of(today), overdue: settings.due_today.value.include_overdue }
@@ -188,7 +191,11 @@ pub fn Screen.linear(mut s: Screen, is_connected: bool) {
 /// What came of an `Out.Ask`, or why nothing did, in words for the user and of what kind.
 pub fn Screen.heard(mut s: Screen, what: data.Source, came: Result<Vec<data.Named>, str>, kind: data.RefusedKind = .Other) {
     if what is .Labels { folder } { return s.labels_came(folder, came, kind) }
-    if what is .Projects | .Branches { .. } | .Models(_) | .Repo { .. } { return s.draft.agents.hear(what, came) }
+    if what is .Projects | .Branches { .. } | .Models(_) | .Repo { .. } {
+        s.draft.agents.hear(what, came)
+        if what is .Models(_) && s.layers.open.len() > 0 && s.menu is .Some(.Model { role }) { s.combo.refresh(s.rows(.Model { role })) }
+        return
+    }
     let .Some(f) = s.fresh.clone() else { return }
     f.hear(what, came)
     let is_picked: bool = f.pick_wanted(mut s.draft)
@@ -397,7 +404,8 @@ priv fn Screen.shut(mut s: Screen, mut cmds: ui.Cmds<In>) {
 pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> bool {
     let again = s.list.measured(w, s.body_id().child("page"))
     let picks = s.tags.from is .Some(_) && s.tags.rows.measured(w)
-    s.layers.measured(w, now_ns) || again || picks
+    let combo = s.layers.open.len() > 0 && s.menu is .Some(.Model { .. }) && s.combo.measured(w)
+    s.layers.measured(w, now_ns) || again || picks || combo
 }
 
 /// When the main loop has to call `measured` again for a tooltip, if nothing else happens.
@@ -451,6 +459,16 @@ pub fn Screen.on(mut s: Screen, move input: In, t: kit.Theme, mut cmds: ui.Cmds<
                 s.picker = kit.ColourPicker.new(choice.custom ?? choice.own)
             }
             s.layers.on(what, mut cmds)
+            if what is .Open { .. } && menu is .Model { .. } { s.combo.open(s.rows(menu), mut cmds) }
+        }
+        .ModelCombo { what } => match s.combo.on(move what, mut cmds, { move what => In.ModelCombo { what: move what } }) {
+            .Pick { id } => {
+                if s.menu is .Some(.Model { role }) { s.draft.agents.set_model(role, screens.pick.model_of(id)) }
+                s.shut(mut cmds)
+                s.ask()
+            }
+            .Close => s.shut(mut cmds)
+            .Nothing => ()
         }
         .Role { what: .Layer { what } } => if what is .Close { s.shut(mut cmds) } else { s.layers.on(what, mut cmds) }
         .Role { what: .Pick { ix } } => {
