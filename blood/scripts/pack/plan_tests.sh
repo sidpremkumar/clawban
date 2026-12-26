@@ -104,7 +104,7 @@ is "a change of the iPhone's own" "$(both Change blood/ios/main.blood blood/ios/
 is "of what both apps are built from" "$(both Change blood/kit/a.blood)" "Mac release, iPhone testflight"
 is "  the pages' rule too" "$(both Change blood/shell/native/ahead.h)" "Mac release, iPhone testflight"
 is "of the Mac's own" "$(both Change blood/shell/native/page.m blood/mac/main.blood)" "Mac release, iPhone none"
-is "of what uploads" "$(both Change Sources/ClawbanIOS/Assets.xcassets/Contents.json project.yml scripts/app-store.sh scripts/testflight.sh docs/ios.md blood/pack/release.txt)" "Mac none, iPhone none"
+is "of what uploads" "$(both Change Sources/a.swift project.yml scripts/app-store.sh scripts/testflight.sh docs/ios.md blood/pack/release.txt)" "Mac none, iPhone none"
 is "of the tests of both" "$(both Change blood/ios/a_tests.blood blood/ios/app/PhoneTests.swift blood/kit/a_tests.blood)" "Mac none, iPhone none"
 is "one that opts out of the upload" "$(both 'Change [skip testflight]' blood/kit/a.blood)" "Mac release, iPhone none"
 uploaded 9; plan Change blood/ios/a.blood >/dev/null; plan Change docs/a.md >/dev/null

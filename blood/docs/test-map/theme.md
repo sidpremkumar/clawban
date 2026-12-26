@@ -2,14 +2,14 @@
 
 | Rust test | Blood |
 | --- | --- |
-| `clawban-kit/src/tokens.rs` `radius_and_type_scale_tokens` | `kit/theme/theme_tests.blood` "text sizes are the Rust kit's, larger on an iPhone, and follow the zoom" |
-| `clawban-kit/src/tokens.rs` `iphone_text_is_never_smaller_than_the_macs` | `kit/theme/theme_tests.blood` "text sizes are the Rust kit's, larger on an iPhone, and follow the zoom", "buttons and bars follow the zoom, and a finger keeps its 44 points" |
+| `clawban-kit/src/tokens.rs` `radius_and_type_scale_tokens` | `kit/theme/theme_tests.blood` "text sizes are the older app's, larger on an iPhone, and follow the zoom" |
+| `clawban-kit/src/tokens.rs` `iphone_text_is_never_smaller_than_the_macs` | `kit/theme/theme_tests.blood` "text sizes are the older app's, larger on an iPhone, and follow the zoom", "buttons and bars follow the zoom, and a finger keeps its 44 points" |
 | `clawban-kit/src/tokens.rs` `a_finger_has_its_44_points_at_every_zoom_and_a_pointer_no_least_size` | `kit/theme/theme_tests.blood` "buttons and bars follow the zoom, and a finger keeps its 44 points" |
 | `clawban-kit/src/tokens.rs` `bar_heights_scale_with_the_zoom` | `kit/theme/theme_tests.blood` "buttons and bars follow the zoom, and a finger keeps its 44 points" |
 | `clawban-kit/src/tokens.rs` `the_strip_and_the_footer_rail_scale_with_the_zoom` | `kit/theme/theme_tests.blood` "buttons and bars follow the zoom, and a finger keeps its 44 points" |
-| `clawban-kit/src/tokens.rs` `zoom_steps_and_limits` | `kit/theme/theme_tests.blood` "text sizes are the Rust kit's, larger on an iPhone, and follow the zoom", "buttons and bars follow the zoom, and a finger keeps its 44 points" |
-| `clawban-kit/src/tokens.rs` `repeated_steps_dont_drift` | `kit/theme/theme_tests.blood` "text sizes are the Rust kit's, larger on an iPhone, and follow the zoom" |
-| `clawban-kit/src/tokens.rs` `every_role_grows_with_the_zoom` | `kit/theme/theme_tests.blood` "text sizes are the Rust kit's, larger on an iPhone, and follow the zoom" |
+| `clawban-kit/src/tokens.rs` `zoom_steps_and_limits` | `kit/theme/theme_tests.blood` "text sizes are the older app's, larger on an iPhone, and follow the zoom", "buttons and bars follow the zoom, and a finger keeps its 44 points" |
+| `clawban-kit/src/tokens.rs` `repeated_steps_dont_drift` | `kit/theme/theme_tests.blood` "text sizes are the older app's, larger on an iPhone, and follow the zoom" |
+| `clawban-kit/src/tokens.rs` `every_role_grows_with_the_zoom` | `kit/theme/theme_tests.blood` "text sizes are the older app's, larger on an iPhone, and follow the zoom" |
 | `clawban-kit/src/tokens.rs` `a_weight_still_applies_when_zoomed` | not covered: it measures drawn text, which Blood does with its own fonts; `font_in` passes the face on unchanged |
 | `clawban-kit/src/theme/color.rs` `css_is_hex_when_opaque_and_rgba_when_not` | `kit/webview/themed_tests.blood` "CSS has a colour in hex when it is opaque, and with its opacity when it isn't" |
 | `clawban-kit/src/theme/color.rs` `a_drawn_colour_is_the_one_written` | `kit/theme/theme_tests.blood` "every tone has one row, and the drawn colour is the one written" |

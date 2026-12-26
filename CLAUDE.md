@@ -3,16 +3,16 @@
 ## Merging to `main` ships a beta; a PR labelled `release` ships to every installed copy
 
 A push or merge to `main` is a beta. CI runs on Sid's Mac (self-hosted runner `clawban-build-mac`, never
-GitHub-hosted runners): after the checks pass, `.github/workflows/rune-release.yml` runs `blood/pack/publish.sh`, and copies opted in
+GitHub-hosted runners): after the checks pass, `.github/workflows/release.yml` runs `blood/pack/publish.sh`, and copies opted in
 to beta updates offer it within 30 min. It only builds when something the app is built from changed since the last build
 (`scripts/ci-release-plan.sh -v` shows the plan); docs, tests, CI, release script and iPhone changes build nothing. When the merged PR is
 labelled `release`, the same job then runs `blood/pack/promote.sh` and every installed copy gets the newest beta
 (`scripts/ci-promote-plan.sh -v`). Only label a PR `release` when Sid asks for it. No switch has to be on for this: a push
-to `main` is enough. `gh workflow disable rune-release.yml` stops it.
+to `main` is enough. `gh workflow disable release.yml` stops it.
 
 - Only push to `main` what you're happy to have on every beta install within the hour.
 - `[skip release]` in a commit message (or a `Release: none` line) keeps that commit from triggering a release, but `scripts/ci-release-plan.sh` sweeps earlier commits since the last tag — for multi-PR epics (such as `feat/rex-runtime`), land staged PRs onto the integration branch first and open **one** consolidated PR to `main` once closing sweeps pass.
-- Never run `blood/pack/publish.sh` or `blood/pack/promote.sh` by hand, also not after pushing; check `gh run list --workflow rune-release.yml -L 3`.
+- Never run `blood/pack/publish.sh` or `blood/pack/promote.sh` by hand, also not after pushing; check `gh run list --workflow release.yml -L 3`.
 - Never touch `project.yml`'s Apple Development certificate lines or `Sources/Clawban/Services/Clove.swift` (T3-only).
 
 Details (the two tracks, promoting), the runner setup and the keys: `docs/releasing.md`. For Rex Runtime architecture and setup, see `docs/rex-runtime.md`.
@@ -20,8 +20,12 @@ Details (the two tracks, promoting), the runner setup and the keys: `docs/releas
 ## The Mac app is `blood/`
 
 Read `blood/AGENTS.md` first. `blood/scripts/check.sh` is what CI runs on every PR, as much of it as the change needs; it needs Blood in the
-version it names and no signing identity. The earlier Swift app is gone; its last release is the tag `v0.1.509`. The one in Rust that came
-after it is gone too, with its iPhone app.
+version it names and no signing identity. It is the only Mac app here, and `blood/ios` the only iPhone app: there is no Xcode project
+for the Mac app. The two apps before it are gone from the repo and stay in git's history. What still reads their data, so that old copies can
+update, stays: `docs/releasing.md`, "Copies of the earlier apps".
+
+The top `project.yml` builds nothing. It holds the feeds, the update key's public half, the certificate's name and the team, and the release
+scripts read them from it line by line.
 
 Never open a bundle with the id `com.sidpremkumar.clawban` that you built: it takes over the user's own Clawban, its folder
 and its MCP port. `blood/pack/pack.sh build/pack/Clawban.app` makes a development build that doesn't.

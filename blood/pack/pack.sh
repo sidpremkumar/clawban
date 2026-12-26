@@ -63,7 +63,7 @@ team=none
 [ "$sign" = - ] || team="${PACK_TEAM:?which team is the certificate of?}"
 [[ "$team" =~ ^(none|[A-Z0-9]{10})$ && ( "$sign" = - || "$team" != none ) ]] || die "$team is no team"
 [ -z "$built" ] || [ "$sign" = - -a ${#feeds[@]} = 0 ] || die "--built is for tests, so not with a certificate or feeds"
-# <name in the bundle>:<program>. The Rust app looks for its update's program under this first name in small letters, agents' settings name
+# <name in the bundle>:<program>. The older app looks for its update's program under this first name in small letters, agents' settings name
 # clawban-mcp and clawban-rex-hook, and the engine finds the other two beside itself.
 programs=(clawban:mac clawban-engine:engine.main clawban-mcp-server:mcp.server clawban-mcp:mcp.bridge clawban-rex-hook:rex.hook)
 
