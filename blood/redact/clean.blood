@@ -108,6 +108,8 @@ pub struct RawEvent {
     pub raw_id: str
     pub id_prefix: str = "f"
     pub route: str = ""
+    /// The routes that Learn read from the code. A segment of `route` that none of them has there becomes `:param`.
+    pub known_routes: Vec<str> = []
     pub method: str = ""
     pub status_code: u16 = 0
     pub timing_ms: f64 = 0.0
@@ -224,7 +226,7 @@ pub fn clean(raw: RawEvent, scrambler: Scrambler, redactor: keys.Redactor) -> Cl
     let id = clean_id(scrambler, raw.id_prefix, raw.raw_id)
     let event = allow_token(raw.event_name, 64, "unnamed_event")
     let kind = allow_kind(raw.kind)
-    let route = if raw.route.is_empty() { "" } else { normalize_route(raw.route, redactor) }
+    let route = if raw.route.is_empty() { "" } else { known_route(raw.route, raw.known_routes, redactor) }
     let method = allow_method(raw.method)
     let sql = if raw.sql.is_empty() { "" } else { normalize_sql(raw.sql, redactor) }
     let doc = CleanEventDoc {

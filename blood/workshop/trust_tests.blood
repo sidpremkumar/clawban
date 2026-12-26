@@ -46,6 +46,13 @@ test "loopback Owned targets compare exact host:port so port 4123 never matches 
     assert !url_matches_loopback_port("http://u@127.0.0.1:4123@evil.example/", 4123)
 }
 
+test "a World's front door is itself by both of its names, at its own port only" {
+    assert url_matches_loopback_port("http://localhost:4123/login", 4123) && url_matches_loopback_port("HTTP://LOCALHOST:4123", 4123)
+    for url in ["http://localhost:41230/", "http://localhost/", "https://localhost:4123/", "http://localhost.evil.example:4123/", "http://evil.localhost:4123/", "http://[::1]:4123/"] { assert !url_matches_loopback_port(url, 4123) }
+    let door = HttpSurface.new(TrustPolicy {}, 4123, "tok")
+    for (url, tier) in [("http://localhost:4123/x", TrustTier.Owned), ("http://127.0.0.1:4123/x", .Owned), ("http://127.0.0.1:41230/x", .Foreign), ("http://localhost:41230/x", .Foreign)] { assert door.open(url) && door.tier == tier }
+}
+
 test "RequestRing count_route and for_each read entries without cloning" {
     let ring = RequestRing.new()
     ring.push(RequestRecord { id: 1, method: "POST", url: "http://127.0.0.1:4123/api/order", status: 200 })

@@ -2,10 +2,6 @@
 /// `worlds.ProxyService` (S4 authenticated front door + S2 Schedule), and bounded loopback HTTP/1.1.
 namespace workshop.main
 
-priv fn resolve_step_cwd(step: data.BootStep, worktree: str) -> str {
-    if step.cwd.is_empty() { worktree.clone() } else if step.cwd.starts_with("/") { step.cwd.clone() } else { std.path.join(worktree, step.cwd) }
-}
-
 /// The most one answer may hold, and one chunk of it. No longer length than 8 digits is read, so none can overflow.
 const MAX_EXCHANGE_BYTES: u64 = 65_536
 const MAX_CHUNK_DIGITS: u64 = 8
@@ -94,7 +90,7 @@ pub fn front_door_exchange(world: capsules.BootedWorld, req: capsules.HttpExchan
     while buf.len() < MAX_EXCHANGE_BYTES {
         if capsules.Halt.is_asked() { return capsules.HttpExchangeRes { error: capsules.HALTED.clone() } }
         if std.sys.Clock.now() >= deadline { return capsules.HttpExchangeRes { error: "ERR_TIMEOUT: no whole answer from the front door in ${timeout_ms}ms" } }
-        if world.world_handle != 0 { let _ = drain_world_err(world.world_handle, 0, mut ignored_err) }
+        for handle in world.world_handles { let _ = drain_world_err(handle, 0, mut ignored_err) }
         match (try std.sys.Net.recv_upto(fd, mut buf, 4096)) {
             .Ok(n) => if n == 0 { break }
             .Err(e) => if !(e.kind is .WouldBlock | .TimedOut) { return capsules.HttpExchangeRes { error: "front-door read failed: ${e.kind.message()}" } }
@@ -106,47 +102,87 @@ const EXCHANGE_LOOK_MS: u64 = 80
 
 priv fn stop_quiet(handle: u64, grace_ms: u64) needs { outside.Worlds } { let _ = (try outside.Worlds.step(.Stop { handle, grace_ms })).is_ok() }
 
+/// Runs the command that `proc` is to its end, while `up`, the servers started before it, stay up.
+priv fn run_command(name: str, proc: outside.WorldProc, up: Vec<(str, u64)>, limit_ms: u64) -> Result<(), str> needs { capsules.Halt, outside.Worlds, std.sys.Clock } {
+    let (last_err, deadline) = ("", std.sys.Clock.now() + limit_ms * 1_000_000)
+    while !capsules.Halt.is_asked() && std.sys.Clock.now() < deadline {
+        if drain_world_err(proc.handle, 20, mut last_err) is .Some(code) {
+            stop_quiet(proc.handle, 100)
+            return if code == 0 { .Ok(()) } else { .Err("build step '$name' failed (exit $code): $last_err") }
+        }
+        if ended_server(up) is .Some(why) { stop_quiet(proc.handle, 200); return .Err(why) }
+    }
+    stop_quiet(proc.handle, 200)
+    .Err(if capsules.Halt.is_asked() { capsules.HALTED.clone() } else { "build step '$name' timed out (${limit_ms}ms)" })
+}
+
+/// Waits until the server `step`, the last of `up`, answers on `port`.
+priv fn await_server(step: data.BootStep, proc: outside.WorldProc, port: u16, up: Vec<(str, u64)>, limit_ms: u64) -> Result<(), str> needs { capsules.Halt, outside.Worlds, std.sys.Clock } {
+    let (last_err, deadline) = ("", std.sys.Clock.now() + limit_ms * 1_000_000)
+    let last: Option<outside.ProbeResult> = .None
+    let path = if step.ready_path.is_empty() { "/" } else { step.ready_path.clone() }
+    while !capsules.Halt.is_asked() && std.sys.Clock.now() < deadline {
+        if drain_world_err(proc.handle, 15, mut last_err) is .Some(code) { return .Err("server '${step.name}' failed to boot (exit $code): $last_err") }
+        if ended_server(up.slice(0, up.len() - 1)) is .Some(why) { return .Err(why) }
+        if (try outside.Worlds.step(.Probe { host: "127.0.0.1", port, port_allocated: true, path: path.clone(), pid: proc.pid, timeout_ms: 200 })) is .Ok(.Probed(pr)) {
+            if pr.ready && pr.pid_alive { return .Ok(()) }
+            if !pr.pid_alive { let _ = drain_world_err(proc.handle, 20, mut last_err); return .Err("server '${step.name}' exited before ready: $last_err") }
+            last = .Some(pr)
+        }
+    }
+    .Err(if capsules.Halt.is_asked() { capsules.HALTED.clone() } else { worlds.ready_timeout_text(step.name, limit_ms, last, port) })
+}
+
+/// Reads what the servers `up` wrote, so that none of them blocks on a full pipe. Returns why when one has ended.
+priv fn ended_server(up: Vec<(str, u64)>) -> Option<str> needs { outside.Worlds } {
+    for (name, handle) in up {
+        let last_err = ""
+        if drain_world_err(handle, 0, mut last_err) is .Some(code) { return .Some("server '$name' ended during the boot (exit $code): $last_err") }
+    }
+    .None
+}
+
+/// Starts `steps` in order, with `forced` over their own variables, and leaves their servers running in `up`, also when it fails.
+priv fn boot_steps(repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep>, ports: worlds.BootPorts, forced: Vec<(str, str)>, limits: capsules.Limits, mut up: Vec<(str, u64)>) -> Result<(), str>
+    needs { capsules.Halt, outside.Worlds, std.sys.Clock, std.sys.Process } {
+    let pid_self = std.sys.Process.pid()
+    for i in 0..steps.len() {
+        let step = steps[i].clone()
+        let place = worlds.StepPlace { world_id: data.WorldId.new("cap-$pid_self-$i"), repo: repo.clone(), worktree: worktree.clone(), worktree_root: worktree_root.clone() }
+        let proc = outside.Worlds.spawn(ports.spawn_of(step, place, [], forced)) catch { e => return .Err("spawn '${step.name}' failed: ${e.why}") }
+        // Each step has its own time: a long build takes none of the server's.
+        let done = if data.is_server_step(steps, i) {
+            up.push((step.name.clone(), proc.handle))
+            await_server(step, proc, ports.port_of(step), up, worlds.ready_limit_ms(step, limits.boot_ms))
+        } else { run_command(step.name, proc, up, limits.build_ms) }
+        if done is .Err(why) { return .Err(why) }
+    }
+    .Ok(())
+}
+
+priv fn stop_servers(handles: Vec<u64>, grace_ms: u64) needs { outside.Worlds } {
+    for i in 0..handles.len() { stop_quiet(handles[handles.len() - 1 - i], grace_ms) }
+}
+
 /// Production `capsules.CapsuleWorldRuntime` using `outside.Worlds` + `worlds.ProxyService` + `std.sys.Net`.
 pub layer LiveWorldRuntime: capsules.CapsuleWorldRuntime needs { capsules.Halt, outside.Worlds, worlds.ProxyService, std.sys.Net, std.sys.Clock, std.sys.Process, engine.Codes } {
     fn boot(repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep>, schedule_json: str, limits: capsules.Limits) -> Result<capsules.BootedWorld, str> {
-        let port = outside.Worlds.allocate_port() catch { e => return .Err("port allocation failed: ${e.why}") }
-        let pid_self = std.sys.Process.pid()
-        for i in 0..steps.len() {
-            let (step, is_srv) = (steps[i].clone(), !steps[i].ready_path.is_empty() || i + 1 == steps.len())
-            let spec = outside.WorldSpawn { world_id: data.WorldId.new("cap-$pid_self-$i"), repo: repo.clone(), cwd: resolve_step_cwd(step, worktree), worktree_root: worktree_root.clone(), clawban_worktree: true, program: step.command.clone(), args: step.args.clone(), env: [(e.key.clone(), e.value.clone()) for e in step.env], host: "127.0.0.1", port, port_allocated: true, approved: true }
-            let proc = outside.Worlds.spawn(spec) catch { e => return .Err("spawn '${step.name}' failed: ${e.why}") }
-            // Each step has its own time: a long build takes none of the server's.
-            let (last_err, deadline) = ("", std.sys.Clock.now() + (if is_srv { limits.boot_ms } else { limits.build_ms }) * 1_000_000)
-            if !is_srv {
-                let done = false
-                while !capsules.Halt.is_asked() && std.sys.Clock.now() < deadline {
-                    if drain_world_err(proc.handle, 20, mut last_err) is .Some(code) {
-                        stop_quiet(proc.handle, 100)
-                        if code == 0 { done = true; break } else { return .Err("build step '${step.name}' failed (exit $code): $last_err") }
-                    }
-                }
-                if !done { stop_quiet(proc.handle, 200); return .Err(if capsules.Halt.is_asked() { capsules.HALTED.clone() } else { "build step '${step.name}' timed out (${limits.build_ms}ms)" }) }
-                continue
-            }
-            let ready_path = if step.ready_path.is_empty() { "/" } else { step.ready_path.clone() }
-            while !capsules.Halt.is_asked() && std.sys.Clock.now() < deadline {
-                if drain_world_err(proc.handle, 15, mut last_err) is .Some(code) { stop_quiet(proc.handle, 100); return .Err("server failed to boot (exit $code): $last_err") }
-                if (try outside.Worlds.step(.Probe { host: "127.0.0.1", port, port_allocated: true, path: ready_path.clone(), pid: proc.pid, timeout_ms: 200 })) is .Ok(.Probed(pr)) {
-                    if pr.ready && pr.pid_alive {
-                        let proxy = worlds.ProxyService.start(port) catch { e => { stop_quiet(proc.handle, 200); return .Err("S4 front door failed: ${e.why}") } }
-                        if !schedule_json.is_empty() { worlds.ProxyService.set_schedule(proxy.handle, schedule_json) }
-                        return .Ok(capsules.BootedWorld { world_handle: proc.handle, proxy_handle: proxy.handle, front_door_port: proxy.front_door_port, auth_token: proxy.token })
-                    } else if !pr.pid_alive { let _ = drain_world_err(proc.handle, 20, mut last_err); stop_quiet(proc.handle, 100); return .Err("server exited before ready: $last_err") }
-                }
-            }
-            stop_quiet(proc.handle, 200)
-            return .Err(if capsules.Halt.is_asked() { capsules.HALTED.clone() } else { "server boot timed out (${limits.boot_ms}ms)" })
-        }
-        .Err("unapproved or missing boot recipe: no server step")
+        if data.page_step(steps).is_none() { return .Err("this boot recipe has only command steps: a Capsule checks HTTP answers, so it needs a server step") }
+        let ports = worlds.allocate_ports(steps) catch { e => return .Err("port allocation failed: ${e.why}") }
+        // Without the stand-in, what a Capsule does would count in the real PostHog.
+        let posthog = worlds.ProxyService.start_posthog() catch { e => return .Err(e.why.clone()) }
+        let up: Vec<(str, u64)> = []
+        let booted = boot_steps(repo, worktree, worktree_root, steps, ports, worlds.posthog_env_vars(posthog.port), limits, mut up)
+        let handles: Vec<u64> = [s.1 for s in up]
+        if booted is .Err(why) { stop_servers(handles, 200); worlds.ProxyService.stop(posthog.handle); return .Err(why) }
+        let proxy = worlds.ProxyService.start(ports.page) catch { e => { stop_servers(handles, 200); worlds.ProxyService.stop(posthog.handle); return .Err("S4 front door failed: ${e.why}") } }
+        if !schedule_json.is_empty() { worlds.ProxyService.set_schedule(proxy.handle, schedule_json) }
+        .Ok(capsules.BootedWorld { world_handles: handles, proxy_handle: proxy.handle, front_door_port: proxy.front_door_port, auth_token: proxy.token, posthog_handle: posthog.handle })
     }
     fn request(world: capsules.BootedWorld, req: capsules.HttpExchangeReq, cookie: str, timeout_ms: u64) -> capsules.HttpExchangeRes { front_door_exchange(world, req, cookie, timeout_ms) }
     fn stop(world: capsules.BootedWorld) {
         if world.proxy_handle != 0 { worlds.ProxyService.stop(world.proxy_handle) }
-        if world.world_handle != 0 { stop_quiet(world.world_handle, 500) }
+        stop_servers(world.world_handles, 500)
+        if world.posthog_handle != 0 { worlds.ProxyService.stop(world.posthog_handle) }
     }
 }

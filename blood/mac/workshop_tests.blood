@@ -181,7 +181,9 @@ test "world_token_for_url enforces exact port equality so port 4123 never matche
         url: "http://127.0.0.1:4123", front_door_port: 4123, auth_token: tok.clone()
     }
     assert screens.workshop.world_token_for_url("http://127.0.0.1:4123/login?user=bob", [w.clone()]) == tok
+    assert screens.workshop.world_token_for_url("http://localhost:4123/login?user=bob", [w.clone()]) == tok
     assert screens.workshop.world_token_for_url("http://127.0.0.1:41230/steal", [w.clone()]) == ""
+    assert screens.workshop.world_token_for_url("http://localhost:41230/steal", [w.clone()]) == ""
     assert screens.workshop.world_token_for_url("https://127.0.0.1:4123/", [w.clone()]) == ""
     assert screens.workshop.world_token_for_url("http://evil.example?@127.0.0.1:4123/", [w.clone()]) == ""
     assert screens.workshop.world_token_for_url("http://u@127.0.0.1:4123@evil.example/", [w]) == ""

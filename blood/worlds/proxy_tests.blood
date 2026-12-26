@@ -54,7 +54,16 @@ test "mint_world_token produces unique 64-hex tokens and validate_front_door_req
         assert validate_front_door_request(FrontDoorCheck { front_door_port: port, expected_token: t1.clone(), host: host.clone(), origin: origin.clone(), cookie_header: "${front_door_cookie_name(port)}=$t2" }).is_err()
         // Mismatched Host (DNS rebinding) -> 403 even with valid cookie!
         assert validate_front_door_request(FrontDoorCheck { front_door_port: port, expected_token: t1.clone(), host: "evil.example:43210", origin: origin.clone(), cookie_header: cookie.clone() }).is_err()
-        assert validate_front_door_request(FrontDoorCheck { front_door_port: port, expected_token: t1.clone(), host: "localhost:43210", origin: origin.clone(), cookie_header: cookie.clone() }).is_err()
+        // `localhost` is the front door's other name, with the same cookie and Origin rules. The two names are two origins.
+        let by_name = FrontDoorCheck { front_door_port: port, expected_token: t1.clone(), host: "localhost:43210", origin: "http://localhost:43210", cookie_header: cookie.clone() }
+        assert validate_front_door_request(by_name).is_ok()
+        assert validate_front_door_request(FrontDoorCheck { cookie_header: "", ..by_name.clone() }).is_err()
+        for other in [origin.clone(), "http://localhost:43211", "https://localhost:43210", "http://localhost.evil.example:43210", "null"] {
+            assert validate_front_door_request(FrontDoorCheck { origin: other.clone(), ..by_name.clone() }).is_err()
+        }
+        for other in ["localhost", "localhost:43211", "localhost.evil.example:43210", "evil.localhost:43210", "[::1]:43210"] {
+            assert validate_front_door_request(FrontDoorCheck { host: other.clone(), origin: "http://$other", ..by_name.clone() }).is_err()
+        }
         // Foreign Origin (CSRF) -> 403 even with valid cookie!
         assert validate_front_door_request(FrontDoorCheck { front_door_port: port, expected_token: t1.clone(), host: host.clone(), origin: "https://evil.example", cookie_header: cookie.clone() }).is_err()
         assert validate_front_door_request(FrontDoorCheck { front_door_port: port, expected_token: t1.clone(), host: host.clone(), origin: "null", cookie_header: cookie.clone() }).is_err()

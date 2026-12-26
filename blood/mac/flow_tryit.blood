@@ -62,6 +62,7 @@ fn judge_trial(it: Tried, world: Option<data.WorldSummary>, checkout: files.Chec
         .Suspended => return .Idle
         .Invalid => return .Unavailable { why: if w.error == "" { "The app didn't start." } else { "The app didn't start: ${w.error}" } }
         .Cold | .Prepared | .Ready => return .Starting { step: w.step.clone() }
+        .Passed => return .Unavailable { why: "Every step of this app ended without an error, and none of them serves a page to open." }
         .Live => ()
     }
     if w.commit == "" { return .Unavailable { why: "Nobody knows which commit this app was started from." } }

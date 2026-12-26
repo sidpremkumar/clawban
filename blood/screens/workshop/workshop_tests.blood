@@ -324,6 +324,16 @@ test "unapproved repo approval sheet, contextual boot progress + Cancel, crash r
     r.on(.CancelBoot { id: id.clone() })
     assert r.a.s.outs == [.CancelWorld { id: id.clone() }]
 
+    // A server that hasn't answered yet is waited for by name, and a recipe of only commands ends as Passed.
+    for (state, said) in [(data.WorldState.Ready, "Waiting for api"), (data.WorldState.Passed, "Passed")] {
+        r.a.s.apply_page(data.WorkshopPage {
+            health: .Running { pid: 1200, restarts: 0 }
+            worlds: [data.WorldSummary { id: id.clone(), repo: "/work/demo", worktree: "/tmp/w1", state, step: "api", progress: 1, total_steps: 2 }]
+        })
+        r.step()
+        assert r.says(said) && !r.says("Ready") && r.says("Cancel") == (state is .Ready) && r.says("Start again") == (state is .Passed)
+    }
+
     // Crash recovery row renders and dismisses cleanly.
     r.a.s.apply_page(data.WorkshopPage {
         health: .Running { pid: 1201, restarts: 1 }
@@ -340,7 +350,7 @@ test "unapproved repo approval sheet, contextual boot progress + Cancel, crash r
         health: .Running { pid: 2100, restarts: 0 }
         worlds: [data.WorldSummary { id: data.WorldId.new("w-4123"), repo: "/work/demo", worktree: "/work/demo", state: .Live, url: "http://127.0.0.1:4123", front_door_port: 4123, auth_token: tok }]
     })
-    assert r.a.s.web.policy.owned_hosts == ["127.0.0.1:4123"] && !r.a.s.web.policy.owned_hosts.contains("127.0.0.1")
+    assert r.a.s.web.policy.owned_hosts == ["localhost:4123", "127.0.0.1:4123"] && !r.a.s.web.policy.owned_hosts.contains("127.0.0.1")
     r.a.s.outs.clear()
     r.a.s.url_field.set("http://127.0.0.1:41230/steal")
     r.on(.Open)
@@ -833,4 +843,67 @@ test "the headers and the pages of Compare are level in its first frame, and eac
     let _ = r.a.s.on_multiverse_event(r.a.s.slot, .Failed { why: "Could not connect to the server." }, 200)
     r.step()
     assert r.count_says("Loading") == 0 && r.says("Didn't load") && !r.says("branches match")
+}
+
+priv fn live_world(id: str, repo: str) -> data.WorldSummary { data.WorldSummary { id: data.WorldId.new(id), repo: repo.clone(), worktree: repo.clone(), state: .Live, front_door_port: 42100 } }
+
+test "Learn probes the World of the repo it read, not the active one, and a route that writes waits for its own button" {
+    let r = rig(1280.0, 900.0)
+    // More GET routes than the list shows, which must not push the ones that write out of it.
+    let facts = [data.LearnFact { key: "route:GET:/g$i", kind: "route", route: "/g$i" } for i in 0..20u64]
+    facts.push(data.LearnFact { key: "route:POST:/danger/delete-all", kind: "route", method: "POST", route: "/danger/delete-all" })
+    let page = data.WorkshopPage {
+        health: .Running { pid: 1, restarts: 0 }, worlds: [live_world("w-a", "/work/a"), live_world("w-b", "/work/b")]
+        learn: data.LearnState { repo: "/work/a", branch: "learn/run-1", discovered: facts }
+    }
+    r.a.s.apply_page(page)
+    r.a.s.active_world = .Some(data.WorldId.new("w-b"))
+    r.on(.SetInspector { tab: .Learn })
+    assert r.says("1 route not tried: would write data.") && r.says("POST /danger/delete-all") && r.says("Not tried: would write data") && r.says("Send one POST")
+
+    r.a.s.outs.clear()
+    r.on(.ProbeLearn)
+    r.on(.ProbeWrite { key: "route:POST:/danger/delete-all" })
+    let a = data.WorldId.new("w-a")
+    assert r.a.s.outs == [.ProbeLearn { world_id: a.clone() }, .ProbeLearn { world_id: a, mutating_route: "route:POST:/danger/delete-all" }]
+
+    // With no World of that repo it names none, and never another repo's.
+    r.a.s.worlds = [live_world("w-b", "/work/b")]
+    r.a.s.outs.clear()
+    r.on(.ProbeLearn)
+    assert r.a.s.outs == [.ProbeLearn { world_id: data.WorldId.new("") }]
+}
+
+test "Learn says what it found and never that routes passed when none was asked, and a proposed step boots only through the approval sheet" {
+    let r = rig(1280.0, 900.0)
+    let page = data.WorkshopPage { health: .Running { pid: 1, restarts: 0 }, learn: data.LearnState { repo: "/work/shop", branch: "learn/run-1" } }
+    r.on(.SetInspector { tab: .Learn })
+    let native: Vec<data.LearnFact> = [data.LearnFact { key: "native:project.yml", kind: "native", source_file: "project.yml" }]
+    let route = data.LearnFact { key: "route:GET:/a", kind: "route", route: "/a" }
+    let app = data.LearnFact { key: "app:apps/web", kind: "app" }
+    let proven = data.LearnFact { status: .Proven { when: "now", evidence: "ok" }, ..route.clone() }
+    let cases: Vec<(Vec<data.LearnFact>, str, bool)> = [
+        (native, "This is a native app (project.yml). Learn found no web routes in it, so there is nothing to check.", false)
+        ([app.clone()], "Found no routes or sign-ins, so nothing was checked.", false)
+        ([app.clone(), route], "Found 1 route and 0 sign-ins in 1 app. No route was checked yet. Review.", false)
+        ([app, proven], "Found 1 route and 0 sign-ins in 1 app. All checked routes passed. Review.", true)
+    ]
+    for (facts, says, has_passed) in cases {
+        page.learn.discovered = facts.clone()
+        r.a.s.apply_page(page)
+        r.on(.SetInspector { tab: .Learn })
+        assert r.says(says) && r.says("All checked routes passed.") == has_passed
+    }
+
+    let install = data.BootStep { name: "install", command: "bun", args: ["install"], kind: .Some(.Command) }
+    let web = data.BootStep { name: "web", command: "bun", args: ["run", "dev"], cwd: "apps/web", env_file: "apps/web/.env", depends_on: ["install"], kind: .Some(.Server) }
+    page.learn.drafted_steps = [install.clone(), data.BootStep { name: "api", ..web.clone() }, web.clone()]
+    r.a.s.apply_page(page)
+    r.on(.SetInspector { tab: .Learn })
+    assert r.says("web (apps/web)") && r.says("bun run dev  (reads apps/web/.env)")
+    r.a.s.outs.clear()
+    r.on(.BootDraft { name: "web" })
+    assert r.a.s.outs.is_empty() && r.a.s.pending_approval is .Some(asked) && asked.commands == [install.clone(), web.clone()] && !asked.approved
+    r.on(.ApproveBoot)
+    assert r.a.s.outs.len() == 1 && r.a.s.outs[0] is .ApproveAndBoot { repo: "/work/shop", steps, .. } && steps == [install, web]
 }

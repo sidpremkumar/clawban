@@ -41,7 +41,7 @@ priv layer FakeWorldRuntime(state: Shared<std.sync.Mutex<FakeWorldState>>): Caps
         Shared.with_mutex(state) { mut s =>
             s.boots += 1; s.last_schedule = schedule_json.clone()
             if !s.boot_err.is_empty() { return .Err(s.boot_err.clone()) }
-            .Ok(BootedWorld { world_handle: s.boots.to_u64(), proxy_handle: s.boots.to_u64(), front_door_port: 43_210, auth_token: "tok" })
+            .Ok(BootedWorld { world_handles: [s.boots.to_u64()], proxy_handle: s.boots.to_u64(), front_door_port: 43_210, auth_token: "tok" })
         }
     }
     fn request(_world: BootedWorld, req: HttpExchangeReq, cookie: str, _timeout_ms: u64) -> HttpExchangeRes {
