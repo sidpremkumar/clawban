@@ -2,11 +2,17 @@
 /// sidebar and to any agent. What a button does is for whoever keeps the window.
 namespace board
 
-/// With less room than this, buttons with an icon lose their words. A board that has more of them needs more.
-priv const ROOMY: f32 = 780.0
-priv const ROOMY_MORE: f32 = 130.0
 priv const FIELD: f32 = 170.0
 priv const FIELD_LEAST: f32 = 90.0
+/// What the title keeps before a button gets its words.
+priv const TITLE_LEAST: f32 = 90.0
+/// Between two buttons, and between two that belong together.
+priv const GAP_WIDE: f32 = 8.0
+priv const GAP_NEAR: f32 = 2.0
+/// What "⌘N" takes in its button at most.
+priv const SHORTCUT: f32 = 30.0
+priv const NEW: str = "New Session"
+priv const CANVASES: str = "Canvases"
 
 @derive(Copy, Eq, Show)
 pub enum CaptainIs { Quiet, Working, NeedsUser }
@@ -14,6 +20,10 @@ pub enum CaptainIs { Quiet, Working, NeedsUser }
 /// The board's pull requests that are open, and those that fail.
 @derive(Copy, Eq, Show)
 pub struct PullCount { pub open: u64 = 0, pub failing: u64 = 0 }
+
+/// What has the board's place. The captain's chat stands beside any of them.
+@derive(Copy, Eq, Show)
+pub enum Shows { Cards, Inbox, Canvases }
 
 /// The buttons only a board has.
 @derive(Copy, Eq)
@@ -26,13 +36,16 @@ pub struct Tools {
     pub pulls: Option<PullCount> = .None
     pub captain: CaptainIs = .Quiet
     pub captain_open: bool = false
+    pub shows: Shows = .Cards
+    /// How much in the board's inbox waits for the user.
+    pub inbox: u64 = 0
     /// How many steps of its missions wait for the user, on a board that has a Shipping Yard.
     pub yard: Option<u64> = .None
     pub yard_open: bool = false
 }
 
 @derive(Copy, Eq, Show)
-pub enum Tool { Sidebar, Options, Review, Pulls, NewSession, NewMore, Captain, Yard, FindAgent }
+pub enum Tool { Sidebar, Options, Review, Pulls, NewSession, NewMore, Captain, Inbox, Canvases, Yard, FindAgent }
 
 @derive(Eq, Show)
 pub enum ToolOut {
@@ -54,7 +67,7 @@ pub struct Toolbar {
     pub sidebar_hidden: bool = false
     /// `.None` for any screen but a board.
     pub tools: Option<Tools> = .None
-    /// Something else has the board's place, so its tools aren't there, but for the Shipping Yard's.
+    /// Something else has the board's place, so what is only for its cards isn't there.
     pub is_away: bool = false
     pub outs: Vec<ToolOut> = []
     filter: ui.TextField = ui.TextField {}
@@ -110,9 +123,10 @@ pub fn narrowed(cols: [Column], text: str) -> Vec<Column> {
     [if wanted == "" { c.clone() } else { Column { cards: [card.clone() for card in c.cards if card.found(wanted)], ..c.clone() } } for c in cols]
 }
 
-/// The strip, `wide` points wide, beside the window's own buttons if those are over it. `key` is the last part of `b.at`.
+/// The strip, `wide` points wide, beside the window's own buttons if those are over it. `key` is the last part of `b.at`. In groups, from left
+/// to right: what is on show with what is only for its cards, what can take their place, the one main button, and the captain over its pane.
 pub fn draw_toolbar(mut v: ui.View<ToolIn>, key: str, b: Toolbar, wide: f32, t: kit.Theme) {
-    v.row(key, ui.Box { w: .Fill, h: kit.pt(kit.TOP_BAR), gap: 8.0, align: .Center, pad: ui.Insets.xy(kit.SPACE_LG, 0.0), style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)) }) }) { mut v =>
+    v.row(key, ui.Box { w: .Fill, h: kit.pt(kit.TOP_BAR), gap: GAP_WIDE, align: .Center, pad: ui.Insets.xy(kit.SPACE_LG, 0.0), style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)) }) }) { mut v =>
         v.describe(0, "Toolbar")
         let (name, tip) = if b.sidebar_hidden { ("Show Sidebar", "Show the sidebar (⌘B)") } else { ("Hide Sidebar", "Hide the sidebar (⌘B)") }
         kit.icon_button(mut v, "sidebar", name, "rectangle.split.2x1", kit.ButtonLook { tip }, t, .Press { what: .Sidebar })
@@ -121,22 +135,75 @@ pub fn draw_toolbar(mut v: ui.View<ToolIn>, key: str, b: Toolbar, wide: f32, t: 
             if b.icon is .Some(icon) { kit.board_icon(mut v, "icon", icon, t.scaled(16.0), t.color(.TextDim)) }
             kit.one_line(mut v, "name", b.title, t.words(mut v, .Title, .Text))
         }
-        if b.tools is .Some(tools) && !b.is_away {
-            let needs = ROOMY + (if tools.review { ROOMY_MORE } else { 0.0 }) + (if tools.yard is .Some(_) { ROOMY_MORE } else { 0.0 })
-            draw_tools(mut v, b, tools, wide >= t.scaled(needs), t)
-        } else if b.tools is .Some(tools) {
-            draw_yard(mut v, tools, wide >= t.scaled(ROOMY), t)
+        let find = kit.ButtonLook { tip: "Find an agent (⇧⌘K)" }
+        let .Some(tools) = b.tools else { return kit.icon_button(mut v, "find", "Find Agent", "magnifyingglass", find, t, .Press { what: .FindAgent }) }
+        let has = words_for(mut v, tools, wide, t)
+        if !b.is_away { draw_board_tools(mut v, tools, t) }
+        // Left of what turns to another place, as it goes with the cards: what was pressed stays under the pointer.
+        if b.has_filter(tools) {
+            v.row("filter", ui.Box { w: kit.pt(t.scaled(if has.filter { FIELD } else { FIELD_LEAST })) }) { mut v =>
+                kit.field(mut v, "field", "Filter", b.filter, kit.FieldLook { hint: "Filter", all_keys: true }, t, { move what => ToolIn.Filter { what: move what } })
+            }
         }
-        kit.icon_button(mut v, "find", "Find Agent", "magnifyingglass", kit.ButtonLook { tip: "Find an agent (⇧⌘K)" }, t, .Press { what: .FindAgent })
+        divider(mut v, "before-views", t)
+        draw_views(mut v, tools, has.views, t)
+        kit.icon_button(mut v, "find", "Find Agent", "magnifyingglass", find, t, .Press { what: .FindAgent })
+        divider(mut v, "before-new", t)
+        draw_new(mut v, has.session, t)
+        // The Shipping Yard is the captain's own chat, with the whole window.
+        if tools.yard_open { return }
+        divider(mut v, "before-captain", t)
+        draw_captain(mut v, tools, has.captain, t)
     }
 }
+
+priv fn Toolbar.has_filter(b: Toolbar, tools: Tools) -> bool { !b.is_away && !tools.queue }
+
+priv fn divider(mut v: ui.View<ToolIn>, key: str, t: kit.Theme) {
+    v.rect(key, ui.Box { w: kit.pt(1.0), h: kit.pt(t.scaled(18.0)), style: v.style(ui.Style { bg: .Some(t.color(.HairlineStrong)) }) })
+}
+
+/// Which buttons have their words, and whether the filter is as wide as it can be. Where the room gets less, the last of these goes first.
+@derive(Copy, Eq) priv struct Worded { session: bool = false, captain: bool = false, views: bool = false, filter: bool = false }
+
+/// How much more a button takes with its words than as an icon.
+priv fn more_for(mut v: ui.View<ToolIn>, label: str, t: kit.Theme) -> f32 { std.num.max(kit.button_width(mut v, label, t, true) - t.icon_button(), 0.0) }
+
+/// The same whether the cards show or something else, so that no button moves when it is pressed.
+priv fn words_for(mut v: ui.View<ToolIn>, tools: Tools, wide: f32, t: kit.Theme) -> Worded {
+    let (one, rule) = (t.icon_button(), GAP_WIDE + 1.0)
+    let count: f32 = if tools.inbox > 0 { more_for(mut v, counted(tools.inbox), t) } else { 0.0 }
+    // The sidebar's button, the title, the views, Find, and New Session with its menu.
+    let least = 2.0 * kit.SPACE_LG + 6.0 * one + t.scaled(TITLE_LEAST) + count + 2.0 * GAP_NEAR + 4.0 * GAP_WIDE + 2.0 * rule
+    if tools.yard is .Some(_) { least += one + GAP_NEAR }
+    if !tools.yard_open { least += one + GAP_WIDE + rule }
+    if !tools.queue { least += t.scaled(FIELD_LEAST) + GAP_WIDE }
+    least += one + GAP_WIDE
+    if tools.pulls is .Some(n) { least += kit.button_width(mut v, "${n.open}", t, true) + GAP_WIDE }
+    if tools.review && !tools.queue { least += kit.segmented_width(mut v, ["Review", "Cards"], t) + GAP_WIDE }
+    let left = wide - least - more_for(mut v, NEW, t) - SHORTCUT
+    let out = Worded { session: left >= 0.0 }
+    if !tools.yard_open { left -= more_for(mut v, tools.captain_words(), t) }
+    out.captain = left >= 0.0
+    left -= more_for(mut v, tools.inbox_words(), t) - count + more_for(mut v, CANVASES, t)
+    if tools.yard is .Some(_) { left -= more_for(mut v, tools.yard_words(), t) }
+    out.views = left >= 0.0
+    out.filter = left >= t.scaled(FIELD - FIELD_LEAST)
+    out
+}
+
+priv fn counted(n: u64) -> str { if n > 99 { "99+" } else { "$n" } }
+priv fn Tools.captain_words(tools: Tools) -> str { if tools.captain is .NeedsUser { "Captain needs you" } else { "Captain" } }
+priv fn Tools.inbox_words(tools: Tools) -> str { if tools.inbox > 0 { "Inbox · ${counted(tools.inbox)}" } else { "Inbox" } }
+priv fn Tools.yard_words(tools: Tools) -> str { if tools.yard is .Some(n) && n > 0 { "Shipping Yard · $n" } else { "Shipping Yard" } }
 
 /// A button that is only its icon where there is little room.
 priv fn worded(mut v: ui.View<ToolIn>, key: str, label: str, roomy: bool, look: kit.ButtonLook, t: kit.Theme, what: Tool) {
     if roomy { kit.button(mut v, key, label, look, t, .Press { what }) } else { kit.icon_button(mut v, key, label, look.icon, look, t, .Press { what }) }
 }
 
-priv fn draw_tools(mut v: ui.View<ToolIn>, b: Toolbar, tools: Tools, roomy: bool, t: kit.Theme) {
+/// What is only for the board and its cards.
+priv fn draw_board_tools(mut v: ui.View<ToolIn>, tools: Tools, t: kit.Theme) {
     let tip = "Board options: Done column, Linear, canvases and settings"
     kit.icon_button(mut v, "options", "Board Options", "ellipsis", kit.ButtonLook { tip }, t, .Press { what: .Options })
     if tools.review && !tools.queue {
@@ -147,32 +214,42 @@ priv fn draw_tools(mut v: ui.View<ToolIn>, b: Toolbar, tools: Tools, roomy: bool
         let look = kit.ButtonLook { icon: "arrow.triangle.pull", tip: "Pull requests: ${n.words()}", tint: if n.failing > 0 { .Some(t.shade(.RedText)) } else { .None } }
         kit.button(mut v, "pulls", "${n.open}", look, t, .Press { what: .Pulls })
     }
-    v.row("new", ui.Box { w: .Hug, gap: 2.0, align: .Center }) { mut v =>
-        worded(mut v, "session", "New Session", roomy, kit.ButtonLook { icon: "plus", tip: "New session: start a coding agent on its own card (⌘N)" }, t, .NewSession)
-        kit.icon_button(mut v, "more", "More ways to add a card", "chevron.down", kit.ButtonLook {}, t, .Press { what: .NewMore })
-    }
-    let (needs, amber) = (tools.captain is .NeedsUser, t.shade(.AmberText))
-    let does = "show or hide the chat with the agent that runs this board (⌥⌘M)"
-    let captain = kit.ButtonLook {
-        icon: "sailboat", tip: if tools.captain is .Working { "Captain, working: $does" } else { "Captain: $does" }, on: .Some(tools.captain_open)
-        // On the filled button amber can't be read.
-        tint: if needs && !tools.captain_open { .Some(amber) } else { .None }
-    }
-    worded(mut v, "captain", if needs { "Captain needs you" } else { "Captain" }, roomy, captain, t, .Captain)
-    draw_yard(mut v, tools, roomy, t)
-    if tools.queue { return }
-    v.row("filter", ui.Box { w: kit.pt(t.scaled(if roomy { FIELD } else { FIELD_LEAST })) }) { mut v =>
-        kit.field(mut v, "field", "Filter", b.filter, kit.FieldLook { hint: "Filter", all_keys: true }, t, { move what => ToolIn.Filter { what: move what } })
+}
+
+/// On a button that is filled amber can't be read.
+priv fn amber(waits: bool, on: bool, t: kit.Theme) -> Option<kit.Srgb> { if waits && !on { .Some(t.shade(.AmberText)) } else { .None } }
+
+/// What takes the board's place, and gives it back at the next press.
+priv fn draw_views(mut v: ui.View<ToolIn>, tools: Tools, roomy: bool, t: kit.Theme) {
+    v.row("views", ui.Box { w: .Hug, gap: GAP_NEAR, align: .Center }) { mut v =>
+        let (on, n) = (tools.shows is .Inbox, tools.inbox)
+        let inbox = kit.ButtonLook { icon: "tray", tip: if n > 0 { "Inbox, $n waiting on you" } else { "The board's inbox and its message board" }, on: .Some(on), tint: amber(n > 0, on, t) }
+        if !roomy && n > 0 { kit.button(mut v, "inbox", counted(n), inbox, t, .Press { what: .Inbox }) } else { worded(mut v, "inbox", tools.inbox_words(), roomy, inbox, t, .Inbox) }
+        worded(mut v, "canvases", CANVASES, roomy, kit.ButtonLook { icon: "square.stack", tip: "The pages that agents drew for this board", on: .Some(tools.shows is .Canvases) }, t, .Canvases)
+        let .Some(steps) = tools.yard else { return }
+        let yard = kit.ButtonLook {
+            icon: "shippingbox", tip: if steps > 0 { "Shipping Yard, $steps waiting on you" } else { "The board's missions and how far they are" }, on: .Some(tools.yard_open), tint: amber(steps > 0, tools.yard_open, t)
+        }
+        worded(mut v, "yard", tools.yard_words(), roomy, yard, t, .Yard)
     }
 }
 
-priv fn draw_yard(mut v: ui.View<ToolIn>, tools: Tools, roomy: bool, t: kit.Theme) {
-    let .Some(n) = tools.yard else { return }
-    let look = kit.ButtonLook {
-        icon: "shippingbox", tip: if n > 0 { "Shipping Yard, $n waiting on you" } else { "The board's missions and how far they are" }, on: .Some(tools.yard_open)
-        tint: if n > 0 && !tools.yard_open { .Some(t.shade(.AmberText)) } else { .None }
+/// The one thing the bar is for.
+priv fn draw_new(mut v: ui.View<ToolIn>, roomy: bool, t: kit.Theme) {
+    v.row("new", ui.Box { w: .Hug, gap: GAP_NEAR, align: .Center }) { mut v =>
+        let look = kit.ButtonLook { kind: .Primary, icon: "plus", shortcut: if roomy { "⌘N" } else { "" }, tip: "New session: start a coding agent on its own card (⌘N)" }
+        worded(mut v, "session", NEW, roomy, look, t, .NewSession)
+        kit.icon_button(mut v, "more", "More ways to add a card", "chevron.down", kit.ButtonLook {}, t, .Press { what: .NewMore })
     }
-    worded(mut v, "yard", if n > 0 { "Shipping Yard · $n" } else { "Shipping Yard" }, roomy, look, t, .Yard)
+}
+
+priv fn draw_captain(mut v: ui.View<ToolIn>, tools: Tools, roomy: bool, t: kit.Theme) {
+    let does = "show or hide the chat with the agent that runs this board (⌥⌘M)"
+    let look = kit.ButtonLook {
+        icon: "sailboat", tip: if tools.captain is .Working { "Captain, working: $does" } else { "Captain: $does" }, on: .Some(tools.captain_open)
+        tint: amber(tools.captain is .NeedsUser, tools.captain_open, t)
+    }
+    worded(mut v, "captain", tools.captain_words(), roomy, look, t, .Captain)
 }
 
 pub fn PullCount.words(n: PullCount) -> str {

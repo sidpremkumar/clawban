@@ -42,7 +42,7 @@ namespace screens.board
     AllMissions
     /// The board is no review board any more. It loses its queries by that, so the window asks the user first.
     EndReviews
-    Inbox, Sidebar, Review, NewSession, Captain, CaptainsCanvas, Yard, FindAgent, MissingTickets, LinkCanvas, Settings
+    Inbox, Canvases, Sidebar, Review, NewSession, Captain, CaptainsCanvas, Yard, FindAgent, MissingTickets, LinkCanvas, Settings
 }
 
 /// What a menu is about.
@@ -499,7 +499,7 @@ priv fn Screen.hears_bars(mut s: Screen, mut cmds: ui.Cmds<In>) {
             .Pressed { what: .NewMore, x, y } => s.outs.push(.Menu { of: .New, x, y })
             .Pressed { what: .Pulls, .. } => s.lists(.None, "")
             .Pressed { what, .. } => s.outs.push(.Go(match what {
-                .Sidebar => .Sidebar, .Review => .Review, .Captain => .Captain, .Yard => .Yard, .FindAgent => .FindAgent, _ => .NewSession
+                .Sidebar => .Sidebar, .Review => .Review, .Captain => .Captain, .Yard => .Yard, .Inbox => .Inbox, .Canvases => .Canvases, .FindAgent => .FindAgent, _ => .NewSession
             }))
             .Filter { text } => {
                 s.filter = text.clone()
@@ -619,7 +619,20 @@ pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> boo
 pub fn draw(mut v: ui.View<In>, key: str, s: Screen, wide: f32, t: kit.Theme) {
     v.col(key, ui.Box.fill()) { mut v =>
         v.scope("next", { move what: board.NextIn => In.Next(move what) }) { mut v => board.draw_next(mut v, "line", s.next, wide, t) }
+        if s.is_empty() { draw_first(mut v, t) }
         v.scope("place", { move what: board.In => In.Board(move what) }) { mut v => board.draw(mut v, "board", s.board, t) }
+    }
+}
+
+/// Whether the board has no card at all, not even one that is out of sight.
+fn Screen.is_empty(s: Screen) -> bool { s.page is .Some(page) && page.cards.is_empty() && page.board.review.is_none() }
+
+/// Over the empty columns of a new board: what to do first.
+priv fn draw_first(mut v: ui.View<In>, t: kit.Theme) {
+    v.col("first", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_MD, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
+        v.text("title", "Start your first session", t.strong(mut v, .Title, .Text))
+        v.text("says", "A coding agent works on it, and its card shows here how far it is.", t.words(mut v, .Body, .TextDim))
+        kit.button(mut v, "session", "New Session", kit.ButtonLook { kind: .Primary, icon: "plus", shortcut: "⌘N" }, t, .Tools(.Press { what: .NewSession }))
     }
 }
 

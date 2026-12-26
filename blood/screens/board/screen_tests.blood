@@ -293,6 +293,20 @@ test "the board's menu and the menu for new things do what they say" {
     assert r.s.board.written().is_none() && r.does(.Tools(.Press { what: .Captain })) == [Out.Go(.Captain)]
 }
 
+test "a board without a card leads to New Session, and one with a card or for reviews doesn't" {
+    let first = ui.key("window").child("rest").child("screen").child("first").child("session")
+    let r = rig(page([]))
+    assert r.w.rect_of(first).is_some()
+    r.s.outs = []
+    r.click(first)
+    assert r.s.outs.view_of().any({ one => one == Out.Go(.NewSession) })
+    r.p.board.review = .Some(json.keep(data.ReviewConfig {}))
+    r.news()
+    assert r.w.rect_of(first).is_none()
+    let full = rig(few())
+    assert full.w.rect_of(first).is_none()
+}
+
 test "agents run where the board says, and else where the user's settings do" {
     let r = rig(few())
     assert r.s.apps() == ["T3"]

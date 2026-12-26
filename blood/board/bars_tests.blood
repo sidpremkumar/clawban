@@ -177,9 +177,9 @@ test "the tools fit the smallest window, in their order, and a menu opens under 
         r.a.tools.sidebar_hidden = hidden
         r.settle()
         let last: f32 = 0.0
-        for key in ["sidebar", "title", "options", "review", "pulls", "new", "captain", "yard", "filter", "find"] {
-            let .Some(q) = r.w.rect_of(r.a.tools.at.child(key)) else { assert false; return }
-            assert q.x >= last && q.w > 0.0 && q.x + q.w <= wide
+        for key in ["sidebar", "title", "options", "review", "pulls", "filter", "before-views", "views", "find", "before-new", "new", "before-captain", "captain"] {
+            let .Some(q) = r.w.rect_of(r.a.tools.at.child(key)) else { std.test.assert_eq("$key at $wide", "", "there"); return }
+            std.test.assert_eq("$key at $wide from ${q.x} to ${q.x + q.w} after $last", q.x >= last && q.w > 0.0 && q.x + q.w <= wide, true)
             last = q.x + q.w
         }
     }
@@ -191,6 +191,39 @@ test "the tools fit the smallest window, in their order, and a menu opens under 
     r.a.tools.tools = .None
     r.settle()
     assert !r.shows(r.tool(["options"])) && r.shows(r.tool(["find"]))
+}
+
+test "New Session is the one main button of the bar, in a place of its own, and has its words in the smallest window" {
+    for zoom in [1.0f64, 1.4] {
+        let r = bars(900.0)
+        r.a.t = kit.Theme.new(.Dark, .Mac, kit.Zoom.nearest(zoom))
+        if zoom > 1.0 { r.a.wide = 1200.0 }
+        r.settle()
+        let (new, icon) = (r.w.rect_of(r.tool(["new", "session"])) ?? ui.Rect.zero(), r.w.rect_of(r.tool(["find"])) ?? ui.Rect.zero())
+        assert new.w > 2.5 * icon.w && r.spoken().contains("New Session, button")
+    }
+    // A line on either side of it.
+    let r = bars(1200.0)
+    let (left, new, right) = (r.w.rect_of(r.tool(["before-new"])) ?? ui.Rect.zero(), r.w.rect_of(r.tool(["new"])) ?? ui.Rect.zero(), r.w.rect_of(r.tool(["before-captain"])) ?? ui.Rect.zero())
+    assert left.w > 0.0 && left.x + left.w < new.x && new.x + new.w < right.x
+}
+
+test "what takes the board's place stands together, away from the captain, and stays under the pointer when it is pressed" {
+    let r = bars(1300.0)
+    r.a.tools.tools = .Some(Tools { pulls: .Some(PullCount { open: 4 }), yard: .Some(2), inbox: 3 })
+    r.settle()
+    let was = r.w.rect_of(r.tool(["views", "inbox"])) ?? ui.Rect.zero()
+    for key in ["inbox", "canvases", "yard"] { r.click(r.tool(["views", key.clone(), "press"])) }
+    assert r.a.tools.outs == [ToolOut.Pressed { what: .Inbox }, .Pressed { what: .Canvases }, .Pressed { what: .Yard }]
+    std.test.assert_eq(r.spoken(), true, false)
+    assert r.spoken().contains("Inbox · 3, button") && r.spoken().contains("Shipping Yard · 2")
+    let (yard, captain) = (r.w.rect_of(r.tool(["views", "yard"])) ?? ui.Rect.zero(), r.w.rect_of(r.tool(["captain"])) ?? ui.Rect.zero())
+    let new = r.w.rect_of(r.tool(["new"])) ?? ui.Rect.zero()
+    assert yard.x + yard.w < new.x && new.x + new.w < captain.x
+    r.a.tools.is_away = true
+    r.a.tools.tools = .Some(Tools { shows: .Inbox, ..r.a.tools.tools ?? Tools {} })
+    r.settle()
+    assert !r.shows(r.tool(["filter"])) && (r.w.rect_of(r.tool(["views", "inbox"])) ?? ui.Rect.zero()).x == was.x
 }
 
 test "the captain's button says that it needs the user, and what it does otherwise" {
