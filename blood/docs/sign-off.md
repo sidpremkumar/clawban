@@ -9,13 +9,13 @@ The app in `blood/` took the place of the one in Rust with release 0.1.4734, for
 | What | Shown by | What is missing |
 | --- | --- | --- |
 | The tests | 3,382 pass, plain and with the address and the undefined behaviour sanitizer ([#826](https://github.com/sidpremkumar/clawban/pull/826)). The check of [#828](https://github.com/sidpremkumar/clawban/pull/828), the last change, is green | One run of `shell` with the address sanitizer had a failure whose cause wasn't seen. Ten runs in a row afterwards had none (#828) |
-| What the older app's tests checked | The [test map](test-map/README.md) has 3,665 rows: 3,303 name a Blood test, 321 a reason why there is none. The 385 that still said "later" were gone through on 25 December 2026, by reading, not by running the tests again; those that only compare a picture were taken by group | **41 are open.** Three are things that the older app did and this one doesn't: it hid a request that was answered until T3 Code has taken the answer, so that a second press sent no second one; it had a button to decline a request for a secret; and a field for a note with a declined approval, which is a card now. 38 are not shown: no Blood test was found for them. For seven of those the row names the code that does it. The older app's pictures count as a reason, as no test here compares one |
+| What the older app's tests checked | The [test map](test-map/README.md) has 3,665 rows: 3,303 name a Blood test, 321 a reason why there is none. The 385 that still said "later" were gone through on 25 December 2026, by reading, not by running the tests again; those that only compare a picture were taken by group | **41 are open.** Three are things that the older app did and this one doesn't: it hid a request that was answered until T3 Code has taken the answer, so that a second press sent no second one; it had a button to decline a request for a secret; and a field for a note with a declined approval, which is a card now. 38 are not shown: no Blood test was found for them. [They are named below](#the-38-rows-that-are-not-shown). For seven of those the row names the code that does it. The older app's pictures count as a reason, as no test here compares one |
 | Fixes to the older app | [carry-over.md](carry-over.md): 21 commits, none open | For three it names the code, as no test does |
 | Features | [features.md](features.md) | 22 lines are open |
 | Pictures | `scripts/scenes` draws the board, the sidebar, the chat, the captain's panel, missions, the Bridge, canvases, worktrees and both kinds of settings, and its tests go through them. Window cases are in `scripts/drive/cases`, some of their pictures in `docs/proof` | There is no list of the differences from the older app's 313 pictures |
 | The 55 tools | `tables/tools_tests.blood`: names, arguments and who may use each are as recorded from the older server. `scripts/mcp/tools.py` calls every one through the real programs | The answers of three tools were compared with the older server's, 186 calls with the same text ([#375](https://github.com/sidpremkumar/clawban/pull/375)). The other 52 weren't |
 | Boards from Rust to Blood | `scripts/store/check.sh` reads and writes boards as the older app's store wrote them. An engine was killed before each of 39 changes of a first start, and the older store read every board each time ([#749](https://github.com/sidpremkumar/clawban/pull/749)) | |
-| And back | After a day's made-up work the older app's store read the boards and saved them, with all 3,455 values (#749, [#755](https://github.com/sidpremkumar/clawban/pull/755)). That ran until `rust/` went | Four things are lost once the older app saves: who resolved an Inbox item, whether it resolved by itself, who answered a mission's decision, and who continued a stage. Only the older store's code ran, not its window |
+| And back | After a day's made-up work the older app's store read the boards and saved them, with all 3,455 values (#749, [#755](https://github.com/sidpremkumar/clawban/pull/755)). That ran until `rust/` went | Four things are lost once the older app saves: who resolved an Inbox item, whether it resolved by itself, who answered a mission's decision, and who continued a stage. The captain accepted that, as the older app is gone. Only the older store's code ran, not its window |
 | Updates | The whole trial of `scripts/update/check.sh`, once, on 24 December 2026. All its steps passed. Its own verdict was STOP, for two lines it didn't know, which the captain read and judged | It hasn't run on the build Mac |
 | Whom a release's engine listens to | The release job tries it with the real certificate before each beta, and uploads nothing when it fails | |
 | The iPhone | The app's tests in a simulator, and an archive with only names that are in Apple's headers ([#820](https://github.com/sidpremkumar/clawban/pull/820)). Build 1.0.11 (4816) went to App Store Connect ([run](https://github.com/sidpremkumar/clawban/actions/runs/51859643711)) | It was never seen on a real iPhone. It shows made-up boards |
@@ -39,14 +39,14 @@ twice, a leaked secret, and the update. It found three things to mend. All three
 - Boards that another Mac had saved meanwhile were kept, and the window didn't say so.
 - A burst of refused calls wasn't written to the log whole.
 
-No further round was made after these mends.
+No further round has been made after these mends. One more is planned after the last pull request. *How it ends is to come.*
 
 ## Figures
 
 - **Against the older app: not measured.** Three scenes of a small build with two of its screens were taken on 22 December 2026, on a busy Mac, three or four runs
   each, without the count of window pictures that the rule asks for. They are in [the plan](../PLAN.md#the-margins) as "partly measured". No conclusion is drawn from them.
-- **Memory and CPU of the whole app on a real Mac: open.** The captain takes that reading. It isn't a miss, and it isn't met.
-- **The engine and its helpers, against the limits set beforehand:** *to come, with date and conditions.*
+- **Memory and CPU of the whole app on a real Mac, before and after on real boards: open.** The captain takes that reading. It isn't a miss, and it isn't met.
+- **The engine and its helpers, against the limits set beforehand, and a board with 300 cards:** *to come, with date and conditions.*
 - **The early proof's cases `quick`, `extra` and `idle`:** dropped, not measured.
 
 ## Never proven
@@ -54,10 +54,58 @@ No further round was made after these mends.
 - Anything in the lines of [features.md](features.md) that are still open. For daily use these matter most: a real Clove, the way into T3 Code and Rex by a
   press, the top bar with a real mouse, a covered window that gets news, and a real iPhone.
 - VoiceOver by ear, a real input method, a second display, and a display that isn't 2x, for the whole app.
+- A click on a real notification, a `clawban://` link from outside, a pick from the menu bar, and one from the tray.
+- Moving a card with VoiceOver on the iPhone.
 - A real power cut, and a file that iCloud really takes away. Both are played in tests.
 - Memory given back by a window that is really hidden, or while a real display sleeps (#828).
 - Hours of work in one go, for memory that grows.
 - An Intel Mac. The app is for Apple silicon only.
+
+## The 38 rows that are not shown
+
+These are rows of the [test map](test-map/README.md) for which no Blood test was found. That says nothing about whether the app does it. Each row there names the
+older app's file, and the code here where it was read.
+
+| Area | The older app's test | What it checks |
+| --- | --- | --- |
+| [board-settings](test-map/board-settings.md) | `the_sheet_opens_within_its_budget` | A board's settings open within 100 ms |
+| [board](test-map/board.md) | `a_tap_opens_a_card` | On the iPhone, a tap opens a card and moves none |
+| [board](test-map/board.md) | `a_column_without_controls_has_no_buttons` | A column without controls offers no colour, no new card and no way to fold it |
+| [board](test-map/board.md) | `the_iphones_board_rests_on_a_column_and_the_macs_wherever_it_stops` | After a swipe the iPhone's board comes to rest on a column, and the Mac's wherever it stops |
+| [board](test-map/board.md) | `a_screen_that_times_nothing_costs_nothing` | No screen but the board asks for a frame while nothing happens |
+| [chat](test-map/chat.md) | `sizes_of_files` | A file's size is written as "812 bytes", "69 KB", "6.9 MB" or "1.25 GB" |
+| [chat](test-map/chat.md) | `only_the_users_own_words_count_as_sent` | Only the user's own messages count as sent, not the agent's and not Clawban's notes |
+| [chat](test-map/chat.md) | `a_picture_is_read_again_only_when_its_file_changed` | A picture in a chat is read again when its file has changed, and only then |
+| [chat](test-map/chat.md) | `a_path_under_the_users_folder_is_made_whole` | A picture's path that begins with `~/` is found in the user's folder |
+| [chat](test-map/chat.md) | `only_the_files_of_the_chat_that_opens_are_looked_at_again` | When a chat opens, only its own pictures are looked at again |
+| [chat](test-map/chat.md) | `an_at_sign_finds_a_card_by_its_pull_requests_title` | An @ in a message finds a card by the title of its pull request |
+| [chat](test-map/chat.md) | `a_window_that_cannot_be_seen_reads_nothing_and_once_when_it_can` | A hidden window reads no chat, and reads it once when it can be seen again |
+| [chat](test-map/chat.md) | `a_chat_that_comes_on_show_in_a_hidden_window_is_read_once_it_can_be_seen` | A chat that is opened while the window is hidden is read once the window can be seen |
+| [engine](test-map/engine.md) | `editing_a_card_copies_no_other_board` | A change to a card copies no other board |
+| [engine](test-map/engine.md) | `a_redraw_looks_at_no_more_boards_when_there_are_more` | Twenty more boards don't make a redraw look at more of them |
+| [missions](test-map/missions.md) | `a_lens_saved_twice_counts_once_and_the_last_wins` | What a mission's scoping covered counts once for each lens, and the last word counts |
+| [missions](test-map/missions.md) | `board_filter_only_names_an_open_mission` | A board is narrowed only to a mission that is open |
+| [missions](test-map/missions.md) | `mates_are_told_about_mission_links` | A captain is told how to link to a mission |
+| [monitor](test-map/monitor.md) | `a_finished_boards_missions_are_not_polled` | The missions of a completed board aren't looked after any more |
+| [review](test-map/review.md) | `tab_reaches_every_control` | Tab reaches every control on a pull request's page, in every state |
+| [rules-boards](test-map/rules-boards.md) | `orphaned_column_cards_stay_visible_in_open_group` | A card whose column is gone is still in the list of open cards |
+| [rules-boards](test-map/rules-boards.md) | `visit_keeps_stable_slot_order` | Boards that stay built keep their order when one is visited again |
+| [rules-boards](test-map/rules-boards.md) | `evicts_least_recently_visited_past_capacity` | When too many stay built, the one not visited for the longest time goes |
+| [rules-boards](test-map/rules-boards.md) | `capacity_one_keeps_only_selected` | With room for one, only the board on show stays built |
+| [rules-boards](test-map/rules-boards.md) | `prune_drops_deleted_boards` | A deleted board doesn't stay built |
+| [rules-boards](test-map/rules-boards.md) | `rendered_includes_selected_before_it_is_recorded` | The board on show is drawn before its visit is noted |
+| [rules-boards](test-map/rules-boards.md) | `a_mission_that_ends_no_longer_narrows_its_board` | When a mission ends, its board shows all its cards again |
+| [rules-cards](test-map/rules-cards.md) | `details_line` | A card's line of details has its priority and its first two labels |
+| [rules-cards](test-map/rules-cards.md) | `key_and_thread_reference` | A thread is found by its id or by the address of its page |
+| [rules-inbox](test-map/rules-inbox.md) | `inbox_chat_note` | What is brought to a chat from the Inbox is shown as a note from there, without Clawban's hint to the captain |
+| [settings](test-map/settings.md) | `the_snippets_are_what_the_clients_read` | What Settings gives to copy for the MCP server can be read by the programs it is for |
+| [settings](test-map/settings.md) | `a_dialog_that_fails_says_so_only_in_the_window_that_asked` | A folder dialog that fails says so only in the Settings window that asked for it |
+| [settings](test-map/settings.md) | `what_macos_draws_goes_with_the_theme` | What macOS itself draws is light or dark as the theme is |
+| [settings](test-map/settings.md) | `neither_opening_nor_a_new_theme_blocks_the_window` | Opening Settings and changing the theme never hold the window up for 2 seconds |
+| [t3](test-map/t3.md) | `summary_leads_with_clawbans_note` | The line over folded work begins with Clawban's own note |
+| [theme](test-map/theme.md) | `charts_have_their_own_colours_in_each_theme` | A chart's lines have other colours in the light theme than in the dark one |
+| [webview](test-map/webview.md) | `holding_command_outlines_what_a_click_would_pick` | In a canvas, holding ⌘ outlines what a click would pick |
+| [webview](test-map/webview.md) | `a_short_page_has_no_blank_space_under_it` | The picture of a short canvas has nothing empty under it |
 
 ## The open lines of the build's lists
 
@@ -66,11 +114,13 @@ here by its subject.
 
 | Word | Lines |
 | --- | --- |
-| Became a card | Say why when you decline an agent's approval. Pull request titles on links in a chat. Copying a chat message on the iPhone, which waits for live data. Two tests that were never proven on macOS 27: copying out of a canvas, and one picture case |
-| Goes with the last pull request, where it is still so | Long questions are cut off in the sidebar. Numbered answers can land at the wrong question. Disabled controls are faint in the light theme. Typed words are lost after a late answer is refused; this one becomes a card if it takes more than a few lines. *What came of the four is to come* |
+| Became a card | Say why when you decline an agent's approval. Pull request titles on links in a chat. Copying a chat message on the iPhone, which waits for live data. Two tests that were never proven on macOS 27: copying out of a canvas, and one picture case. A buddy's emoji that is made of several parts is cut in two |
+| Goes with the last pull request, where it is still so | Long questions are cut off in the sidebar. Numbered answers can land at the wrong question. Disabled controls are faint in the light theme. Typed words are lost after a late answer is refused; this one becomes a card if it takes more than a few lines. *What came of the four is to come*. A question whose T3 Code session has closed may still look open after its answer: once answered it is hidden, and shows again after 60 seconds if T3 Code still lists it. The line in `ci.yml` that cleared away old databases |
 | Being measured | The fade of a newly opened board, typing, the start, a very full engine, a hidden window. *To come, under Figures* |
-| Dropped | Tidying up Clove's clones. Saying why an update is refused on a full disk. A second opening after a forced end. A quicker look at a coordinator in Rex. The settings of a model in one step. All remaining ideas for checks and test speed |
-| Waits for Sid | Live data on the iPhone, and signing |
+| Dropped | Tidying up Clove's clones. Saying why an update is refused on a full disk. A second opening after a forced end. A quicker look at a coordinator in Rex. The settings of a model in one step. All remaining ideas for checks and test speed. Saying why an app was refused by its own engine. A file that git ignores and that appears after the last look goes with a removed worktree. Two more tests for canvas pages. Two time limits in tests that a busy build machine can go over. How much room `ci.yml` asks for |
+| Waits for Sid | Live data on the iPhone, and signing. The app's tests back in the release job |
+| For the next official release's notes | Updates wait for "Restart to Update" |
+| Known, for Blood itself | 25 MB for the frame buffers of a scene. Nothing is filed |
 
 Done, and where it shows:
 

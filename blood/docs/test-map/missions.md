@@ -69,7 +69,7 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 | `clawban-domain/src/mission/tests/artifacts.rs` `amendments_cant_collide_and_apply_in_their_own_order` | `missions/amendments_tests.blood` "amendments apply in the order of their numbers, however they were approved" |
 | `clawban-domain/src/mission/tests/artifacts.rs` `a_moved_head_makes_passing_criteria_stale_while_the_pull_request_is_open` | `missions/proof_tests.blood` "recorded proof is of the commit that is given, or else of the pull request's" |
 | `clawban-domain/src/mission/tests/artifacts.rs` `amendments_are_only_proposed_in_build` | `missions/amendments_tests.blood` "an amendment that doesn't hold up is refused" |
-| `clawban-domain/src/mission/tests/artifacts.rs` `a_lens_saved_twice_counts_once_and_the_last_wins` | later: step 8: open. not shown: read in `missions/criteria.blood`: which of two reviews by one lens counts. No test names it |
+| `clawban-domain/src/mission/tests/artifacts.rs` `a_lens_saved_twice_counts_once_and_the_last_wins` | later: step 8: open. not shown: read in `screens/missions/words.blood`: of two saved scopings by one lens the last is shown. No test names it |
 | `clawban-domain/src/mission/tests/artifacts.rs` `lists_and_briefs_have_limits` | `missions/plan_tests.blood` "criteria and scoping are checked", `missions/amendments_tests.blood` "an amendment that doesn't hold up is refused", `missions/amendments_tests.blood` "what planning missed is kept, all of it or none" |
 
 ## `clawban-domain/src/mission/tests/model.rs`
