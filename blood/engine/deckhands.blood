@@ -1,0 +1,39 @@
+/// Deckhands: after every change the runs that are owed go into the same save, and only then are their threads started, one try each.
+/// The next engine calls a run that was still starting `Left`, and starts nothing by itself: `data.Workspace.deckhands_left`.
+namespace engine
+
+/// After the rules, on what is to be saved. A quiet engine claims none.
+fn Owner.claim_deckhands(o: Owner, mut next: json.Kept<data.Workspace>, mut after: Vec<Errand>, at: base.Moment) {
+    if o.is_quiet { return }
+    for b in next.value.board_deckhands(at) { after.push(Errand { command: .Crew(.Deckhand { card: b.card, deckhand: b.deckhand, arrived: b.arrived }), by_user: false }) }
+}
+
+/// What the start takes, as the boards are when it is its turn. A run that isn't starting any more needs nobody.
+fn Owner.deckhand_chair(o: Owner, card: base.Id<base.of.Card>, hand: base.Id<base.of.Deckhand>, arrived: base.Moment) -> Chair needs { std.sys.Random } fails { data.Refused } {
+    let .Some(there) = o.boards.value.cards.find({ c => c.value.id == card }) else { fail data.card_gone() }
+    let .Some(r) = there.value.run_of(hand, arrived) else { return .NotNeeded }
+    if there.value.deckhand_runs[r].value.state != .Starting { return .NotNeeded }
+    let launch: outside.Launch = crew.deckhand_launch(o.boards.value, o.settings.value, card, hand, base.Fence.new(new_ids(1)?[0]))?
+    if launch.works_in is .Rex { .. } { o.needs_rex()? }
+    .Free { launch, was: .None, handoff: .None, has_minion: false }
+}
+
+/// A `Crew.Deckhand`, from the look at its run to the word how it went. Whatever fails, the run says so, and nothing tries it again.
+fn deckhand_one(command: data.Command, card: base.Id<base.of.Card>, hand: base.Id<base.of.Deckhand>, arrived: base.Moment) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
+    let launch: outside.Launch = match (try Chairs.chair(command)) {
+        .Ok(.Free { launch, .. }) => launch
+        .Ok(_) => return .Ok(())
+        .Err(why) => return deckhand_failed(card, hand, arrived, why)?
+    }
+    let agent: data.Agent = match (try start(launch, .None)) { .Ok(agent) => agent, .Err(why) => return deckhand_failed(card, hand, arrived, why)? }
+    let now: data.Coordinator = data.Coordinator { link: agent.link.clone(), rex: agent.rex.clone(), runtime: agent.runtime, started_at: agent.started_at, thread_id: agent.thread_id.clone() }
+    took(.Crew(.Deckhanded { card, deckhand: hand, arrived, came: .Some(now.clone()) }), now)?
+}
+
+priv fn deckhand_failed(card: base.Id<base.of.Card>, hand: base.Id<base.of.Deckhand>, arrived: base.Moment, why: outside.Failed) -> Result<(), outside.Failed> needs { data.Engine, Passes } fails { data.Gone } {
+    let _ = data.Engine.act(data.Ask { change: "", by: .Clawban, command: .Crew(.Deckhanded { card, deckhand: hand, arrived, came: .None, why: .Some(safely(why)) }) }) catch {
+        data.Refused { .. } => data.Answer { made: [], notes: [] }
+        data.Gone { may_have_acted } => fail data.Gone { may_have_acted }
+    }
+    .Err(why.clone())
+}

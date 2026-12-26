@@ -209,6 +209,7 @@ pub layer InChairs(desk: std.sync.Sink<Question>, bell: std.sys.Waker, homes: Ho
 fn Owner.chair(mut o: Owner, command: data.Command, at: base.Moment) -> Chair needs { Rules, Saves } fails { data.Refused } {
     o.seen.at = at
     if command is .Crew(.Review { board, with, text }) { return o.chat_chair(board, with, text)? }
+    if command is .Crew(.Deckhand { card, deckhand, arrived }) { return o.deckhand_chair(card, deckhand, arrived)? }
     let .Some((board, seat)) = seat_for(command) else { fail data.Refused { why: "That starts nobody." } }
     let was: Option<data.Coordinator> = seated(o.boards.value, board, seat).0
     let has_minion: bool = seated(o.boards.value, board, .Minion).0.is_some()

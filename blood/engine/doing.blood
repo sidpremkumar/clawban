@@ -135,6 +135,7 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
         }
         .Crew(.Start { board, seat, .. } | .Replace { board, seat, .. }) => seat_one(errand.command, board, seat)?
         .Crew(.Review { board, with, .. }) => chat_one(errand.command, board, with)?
+        .Crew(.Deckhand { card, deckhand, arrived }) => deckhand_one(errand.command, card, deckhand, arrived)?
         .Crew(.NotifyUser { .. }) => if errand.command is .Crew(what) { notify(what)? } else { .Ok(()) }
         .Crew(.Seat { .. }) => if errand.leaver is .Some(who) { leave(who.thread_id, who.rex) } else { .Ok(()) }
         .Canvas(.Draw { .. }) => (try Drawer.draw(errand)).map({ move drawn => more.drawn = .Some(drawn) })
@@ -149,7 +150,7 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
         .Card(.MoveIssue { issue, role, column }) => follow(issue, role, column)?
         // By name, so that a new one doesn't end here unseen. These are the boards' alone, or done before anything comes here.
         .Card(.PushIssue(_) | .Add { .. } | .Edit { .. } | .Move { .. } | .MoveToBoard { .. } | .CreateTicket { .. } | .LinkIssue { .. } | .ImportIssue { .. } | .SetParent { .. } | .SetAutoMove { .. } | .SetHandsOff { .. } | .DismissTurn { .. } | .MarkRead { .. } | .Together(_)) => nothing_for()
-        .Crew(.Tell { .. } | .Reviewing { .. } | .SendAgain { .. } | .FromBefore(_) | .SendInbox { .. } | .AskForCanvas { .. } | .Post { .. }) => nothing_for()
+        .Crew(.Tell { .. } | .Reviewing { .. } | .Deckhanded { .. } | .SendAgain { .. } | .FromBefore(_) | .SendInbox { .. } | .AskForCanvas { .. } | .Post { .. }) => nothing_for()
         .Canvas(.Publish { .. } | .Favorite { .. } | .Delete { .. } | .ForMission { .. } | .Link { .. } | .Unlink { .. }) => nothing_for()
         .Pull(.Watch { .. } | .Unwatch { .. }) | .Mission(_) | .Inbox(_) | .Journal(_) | .Noticed(_) => nothing_for()
     }
