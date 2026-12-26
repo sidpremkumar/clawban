@@ -335,7 +335,7 @@ priv fn Screen.draw_form(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
     let c = s.talks[s.now]
     let .Some(ix) = c.waiting() else { return }
     let several = c.look()
-    let .Question { text, choices, many, url, secret, .. } = c.items[ix].body else { return }
+    let .Question { text, choices, many, url, secret, note, .. } = c.items[ix].body else { return }
     let fill = v.style(ui.Style { bg: .Some(t.laid(t.shade(.Amber), 0.06)) })
     let room = c.laid_for.w
     v.rect("edge", ui.Box { w: .Fill, h: kit.pt(1.0), style: v.style(ui.Style { bg: .Some(t.laid(t.shade(.Amber), 0.5)) }) })
@@ -368,7 +368,7 @@ priv fn Screen.draw_form(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
                     }
                 }
             }
-            kit.field(mut v, s.own_key(), "Your own answer", c.own, kit.FieldLook { hint: if choices.is_empty() { "Type your answer" } else { "Or type your own answer" }, secret }, t, { move what => .Own { what: move what, of: s.own_key() } })
+            kit.field(mut v, s.own_key(), if note { "Why not" } else { "Your own answer" }, c.own, kit.FieldLook { hint: if note { kit.WHY_NOT } else if choices.is_empty() { "Type your answer" } else { "Or type your own answer" }, secret }, t, { move what => .Own { what: move what, of: s.own_key() } })
             let widths = [kit.button_width(mut v, name, t) for name in ["Write a message instead", "Decline", "Send answer"] if secret || name != "Decline"]
             kit.flow(mut v, "acts", room, 8.0, widths, { mut v, i =>
                 if i == 0 { kit.button(mut v, "aside", "Write a message instead", kit.ButtonLook { kind: .Bare, room }, t, .Aside { on: true }) }

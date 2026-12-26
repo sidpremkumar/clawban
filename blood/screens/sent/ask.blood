@@ -36,7 +36,7 @@ pub fn ask_of(all: Vec<data.Request>, who: Option<base.TextId<base.of.Thread>>) 
 
 pub fn Sent.look(s: Sent, key: str, ask: Ask) -> kit.FormLook {
     kit.FormLook {
-        choices: ask.choices.clone(), own: ask.kind is .Question | .Secret, secret: ask.kind == .Secret, many: ask.many, parts: ask.parts.clone(), busy: s.is_busy(key)
+        choices: ask.choices.clone(), own: ask.kind is .Question | .Secret, note: ask.kind == .Approval && ask.choices.len() > 1, secret: ask.kind == .Secret, many: ask.many, parts: ask.parts.clone(), busy: s.is_busy(key)
         hint: if ask.kind == .Secret { "Only the agent that asked gets it" } else if ask.hint != "" { ask.hint.clone() } else if ask.choices.is_empty() { "Your answer…" } else { "Or reply in your own words…" }
         picked: if s.draft(key, ask.id) is .Some(t) { t.marks } else { [] }
         rest: if s.draft(key, ask.id) is .Some(t) { t.rest } else { [] }

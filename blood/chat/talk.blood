@@ -424,6 +424,9 @@ fn Talk.look(c: Talk) -> Option<kit.FormLook> {
     .Some(kit.FormLook { choices: [kit.choice_in(one.label, one.says) for one in choices], parts: parts.clone(), picked: c.form.marks.clone(), rest: c.form.rest.clone() })
 }
 
+/// Whether what is typed for it is only the reason for what is picked.
+fn Talk.takes_note(c: Talk) -> bool { c.waiting() is .Some(at) && c.items[at].body is .Question { note: true, .. } }
+
 /// What is typed for a question that isn't about a secret stays.
 fn Talk.drop_secret(mut c: Talk) { if c.waiting() is .Some(at) && c.items[at].body is .Question { secret: true, .. } { c.own = ui.TextField {} } }
 

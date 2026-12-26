@@ -163,6 +163,22 @@ test "a page that begins later keeps what was loaded above it, and one with a ga
     assert a.s.talks[0].is_empty()
 }
 
+test "an approval is answered by what is picked alone, and what is typed goes with it as the reason" {
+    let ask = Item { id: "a1", state: .Waiting, body: .Question { text: "Run it?", answer: "", choices: [Choice { label: "Approve" }, Choice { label: "Decline" }], note: true } }
+    let (a, w) = staged([talk([ask.clone()])])
+    heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: " too broad " } } })
+    heard(mut a, mut w, .Reply)
+    assert !a.outs.any({ o => o is .Answer { .. } }) && a.s.talks[0].waiting() is .Some(_) && read_out(w).contains("Why not")
+    heard(mut a, mut w, .Pick { ix: 1 })
+    same(a.s.talks[0].own.value, " too broad ")
+    heard(mut a, mut w, .Reply)
+    assert a.outs.any({ o => o is .Answer { item, text: "Decline", picked, note: "too broad", secret: false, .. } && item == "a1" && picked == ["Decline"] })
+    // It is typed there again when it didn't get through.
+    a.s.answer_went(TALK, "a1", .Not)
+    a.frame(mut w)
+    assert a.s.talks[0].waiting() is .Some(_) && a.s.talks[0].own.value == "too broad"
+}
+
 test "an answer stays while the engine takes it, and comes back with its words when it didn't get through" {
     let (a, w) = staged([talk([asks("q1", ["Red"])])])
     heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Green" } } })

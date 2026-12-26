@@ -330,8 +330,8 @@ fn Window.heed_chat(mut w: Window, move outs: Vec<chat.Out>) {
                 w.act(.Agent(.Send { thread: thread_of(key), text, deliver: if steer { .Steer } else { .AfterTurn }, pictures: pictures.clone() }))
                 w.chats.asked.push(Asked { n: w.count, key, id, what: .Sent, pictures })
             }
-            .Answer { chat: key, item, text, picked, secret, each } => {
-                let words: Option<str> = if picked.is_empty() && each.is_empty() && text != "" { .Some(text) } else { .None }
+            .Answer { chat: key, item, text, picked, secret, each, note } => {
+                let words: Option<str> = if note != "" { .Some(note) } else if picked.is_empty() && each.is_empty() && text != "" { .Some(text) } else { .None }
                 w.act(.Agent(.Answer { thread: thread_of(key), request: item.clone(), picked, text: words, each }), secret)
                 w.chats.asked.push(Asked { n: w.count, key, id: item, what: .Answered })
             }

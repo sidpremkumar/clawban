@@ -92,6 +92,16 @@ test "only a press on what it offers answers an approval, once, and Return alone
     assert r.sent() == answer("a-1", ["Approve"])
 }
 
+test "why an approval is declined goes with the press on Decline" {
+    let r = waiting([asks("a-1", .Approval, ["Approve", "Decline"])])
+    r.input(.Focus { id: kit.form_field(r.form("a-1")) })
+    r.types(" too broad ")
+    for cmd in [false, true] { r.key(.Enter, cmd) }
+    assert r.sent().is_empty() && r.kept() == " too broad "
+    r.click(r.option("a-1", 1))
+    assert r.sent() == answer("a-1", ["Decline"], .Some("too broad"))
+}
+
 test "an answer is for the request that was on screen, and for no other one" {
     for (kind, what) in [(data.RequestKind.Approval, 0u64), (.Question, 0), (.Question, 1), (.Secret, 1)] {
         let r = waiting([asks("a-1", kind, ["Yes", "No"])])

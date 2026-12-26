@@ -35,6 +35,25 @@ test "several options are marked and then sent, and an approval has only its opt
     }
 }
 
+test "a reason goes out with the option that is pressed, and never by itself" {
+    let (form, no) = (ui.key("form"), ui.key("form").child("option-1").child("press"))
+    let look = FormLook { choices: [choice_of("Approve"), choice_of("Decline")], own: false, note: true }
+    for (at, words, want) in [(no, "  too broad ", "Decline: too broad"), (no, "  ", "Decline"), (form_field(form), "too broad", ""), (form_field(form), "", "")] {
+        let (a, w, shell) = (Asked { words: ui.TextField { value: words.clone() }, look }, ui.Scene.open<FormIn>(1024, 400.0, 500.0), ui.FakeShell {})
+        for ev in [ui.Input.Focus { id: at }, .Focus { id: at }, .Key { key: .Enter }] {
+            w.invalidate()
+            let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw_asked)
+            w.input_with(mut a, ev, draw_asked, { a, move m, move cmds => {
+                let draft = FormDraft { words: a.words.clone() }
+                if draft.sends(a.look, m) is .Some((picked, why)) { a.sent.push(if why is .Some(said) { "${picked[0]}: $said" } else { picked[0].clone() }) }
+                cmds
+            } })
+        }
+        std.test.assert_eq("sent", std.text.join(a.sent, "|"), want)
+        assert w.a11y.speak(form_field(form)).contains("Why not") && !w.a11y.curr.nodes.any({ n => w.a11y.speak(n.id).starts_with("Send") })
+    }
+}
+
 test "a secret is declined by its own button alone, with or without words in the field, which are gone then" {
     let (form, no) = (ui.key("form"), ui.key("form").child("own").child("decline").child("press"))
     // What has the focus, the key that comes there, what is typed, whether the form is for a secret and whether it is busy, and what comes of it.

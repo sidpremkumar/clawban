@@ -79,6 +79,14 @@ test "a key that opens a card approves nothing, and a secret is typed again" {
     assert r.outs() == "chat"
     r.press("Allow")
     assert r.outs() == answer("a1", ["Allow"], .None)
+    // Why not goes with the press.
+    r = asking(question("a1", .Approval, ["Allow", "Deny"]))
+    r.input(.Focus { id: r.a.s.answer_field() })
+    r.types("too broad")
+    r.key(.Enter)
+    assert r.outs() == ""
+    r.press("Deny")
+    assert r.outs() == answer("a1", ["Deny"], .Some("too broad"))
     r = asking(question("s1", .Secret, []))
     r.types("made-up")
     assert !r.says().contains("made-up")

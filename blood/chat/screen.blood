@@ -10,8 +10,8 @@ pub enum Out {
     Stop { chat: str }
     /// For a message that waits, by its entry's id. `queue_went` says how it went.
     Queue { chat: str, item: str, what: Queue }
-    /// `picked` are labels of its choices, and `each` the words for each question where it asks several. Without either, `text` was typed. `answer_went` says how it went.
-    Answer { chat: str, item: str, text: str, picked: Vec<str>, secret: bool, each: Vec<str> = [] }
+    /// `picked` are labels of its choices, and `each` the words for each question where it asks several. Without either, `text` was typed. `note` is the reason that goes with what was picked. `answer_went` says how it went.
+    Answer { chat: str, item: str, text: str, picked: Vec<str>, secret: bool, each: Vec<str> = [], note: str = "" }
     /// The view is near the top: `Talk.older` takes what comes.
     Older { chat: str }
     /// The menu of that `Setting`, at its button.
@@ -455,13 +455,13 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
             let was = std.mem.replace(mut s.talks[now].picked, [])
             s.talks[now].picked = if !many { [ix] } else { [one for one in was if one != ix] }
             if many && !was.contains(ix) { s.talks[now].picked.push(ix) }
-            s.talks[now].own = ui.TextField {}
+            if !s.talks[now].takes_note() { s.talks[now].own = ui.TextField {} }
         }
         .Own { of, .. } if of != "" && of != s.own_key() => {}
         .Own { what, .. } => match what {
             .Change { change } => {
                 let _ = s.talks[now].own.apply_change(change)
-                if s.talks[now].own.value != "" { s.talks[now].picked = [] }
+                if s.talks[now].own.value != "" && !s.talks[now].takes_note() { s.talks[now].picked = [] }
             }
             .Submit => s.reply()
             .Escape | .Leave => {}
@@ -663,7 +663,7 @@ priv fn Screen.send(mut s: Screen, now: u64, steer: bool) {
 fn Screen.answer(s: Screen) -> str {
     let c = s.talks[s.now]
     let own = c.own.value.trim()
-    if own.is_empty() { std.text.join(c.labels(), ", ") } else { own }
+    if own.is_empty() || c.takes_note() { std.text.join(c.labels(), ", ") } else { own }
 }
 
 /// What is picked, in the order of the choices.
@@ -689,7 +689,7 @@ priv fn Screen.fills(mut s: Screen, what: kit.FormIn) {
 
 priv fn Screen.reply(mut s: Screen) {
     let c = s.talks[s.now]
-    let (said, picked) = (s.answer(), if c.own.value.trim_view().is_empty() { c.labels() } else { [] })
+    let (said, picked) = (s.answer(), if c.own.value.trim_view().is_empty() || c.takes_note() { c.labels() } else { [] })
     if !said.is_empty() && c.look().is_none() { s.answers(said, picked, []) }
 }
 
@@ -697,10 +697,11 @@ priv fn Screen.answers(mut s: Screen, move said: str, picked: Vec<str>, each: Ve
     let now = s.now
     let .Some(at) = s.talks[now].waiting() else { return }
     let seq = s.talks[now].first + at
+    let why: str = if s.talks[now].takes_note() { s.talks[now].own.value.trim() } else { "" }
     let (was, own, hides) = (s.talks[now].items[at].clone(), !s.talks[now].own.value.trim_view().is_empty(), s.talks[now].items[at].body is .Question { secret: true, .. })
-    s.talks[now].answers.push(Answered { item: was.id.clone(), text: if own && !hides { said.clone() } else { "" }, was, form: s.talks[now].form.clone() })
+    s.talks[now].answers.push(Answered { item: was.id.clone(), text: if why != "" { why.clone() } else if own && !hides { said.clone() } else { "" }, was, form: s.talks[now].form.clone() })
     match move std.mem.replace(mut s.talks[now].items[at].body, .Thought { text: "" }) {
-        .Question { text, choices, many, url, secret, parts, .. } => s.talks[now].items[at].body = .Question { text, choices, many, url, answer: if !secret { said.clone() } else if said.is_empty() { "Declined" } else { "Not shown" }, secret, parts }
+        .Question { text, choices, many, url, secret, parts, note, .. } => s.talks[now].items[at].body = .Question { text, choices, many, url, answer: if !secret { said.clone() } else if said.is_empty() { "Declined" } else { "Not shown" }, secret, parts, note }
         other => s.talks[now].items[at].body = move other
     }
     s.talks[now].items[at].state = .Done
@@ -708,7 +709,7 @@ priv fn Screen.answers(mut s: Screen, move said: str, picked: Vec<str>, each: Ve
     let row = s.talks[now].row_of(seq)
     s.talks[now].rows[row].rev += 1
     s.talks[now].seek_question()
-    s.outs.push(.Answer { chat: s.talks[now].key.clone(), item: s.talks[now].items[at].id.clone(), text: said, picked: picked.clone(), secret: hides, each: each.clone() })
+    s.outs.push(.Answer { chat: s.talks[now].key.clone(), item: s.talks[now].items[at].id.clone(), text: said, picked: picked.clone(), secret: hides, each: each.clone(), note: why })
 }
 
 /// Message `id` of conversation `chat` is whole. It is announced, once.

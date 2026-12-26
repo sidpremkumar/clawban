@@ -124,6 +124,19 @@ test "a message with a picture comes back whole when it can't go, and an answer 
     assert r.a.window.orders == [ToLink.Act { n: r.a.window.count, command: .Agent(.Answer { thread: chat_of("captain-1"), request: "q", picked: ["Red", "Blue"], text: .None }) }]
 }
 
+test "why the user declines goes to the agent with the choice" {
+    let r = rig()
+    r.page(boards(1))
+    r.board(1)
+    let choices = [data.InboxOption { label: l.clone() } for l in ["Approve", "Decline"]]
+    r.chat(1, [entry("a", .Agent, "Run it?")], [data.Request { id: "a", kind: .Approval, text: "Run it?", choices }])
+    r.hear(.Chat { it: .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Too broad" } } } })
+    r.hear(.Chat { it: .Pick { ix: 1 } })
+    r.a.window.orders.clear()
+    r.hear(.Chat { it: .Reply })
+    assert r.a.window.orders == [ToLink.Act { n: r.a.window.count, command: .Agent(.Answer { thread: chat_of("captain-1"), request: "a", picked: ["Decline"], text: .Some("Too broad") }) }]
+}
+
 test "an answer refused as the question was answered elsewhere is in the box, whichever the window hears first" {
     for page_first in [true, false] {
         let r = rig()
