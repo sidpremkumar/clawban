@@ -1,0 +1,181 @@
+/// The crew beside the captain: who stands for which work, where, and what a press and a screen reader get.
+namespace screens.captain
+
+fn pulled(checks: data.PrChecks, conflicts: bool = false, state: data.PrState = .Open) -> data.Pull {
+    data.Pull { checks, conflicts: .Some(conflicts), number: 7, review: .None, state, title: "Beds", url: "https://github.com/acme/garden/pull/7" }
+}
+fn works(n: u64, title: str) -> data.CardRow {
+    data.CardRow { agent: .Some(.Running), board: id(1), column: id(2), id: id(n), order: json.Order { value: 1.0 }, thread: .Some(thread("agent-$n")), title: title.clone() }
+}
+fn marked(label: str) -> data.CardRow { data.CardRow { labels: [label.clone()], ..works(20, "Plant the beds") } }
+fn busy(move cards: Vec<data.CardRow>) -> data.BoardPage {
+    let p = crewed()
+    p.cards = move cards
+    p
+}
+fn says_of(page: data.BoardPage, missions: Vec<(base.Id<base.of.Mission>, str, data.Phase)> = []) -> Vec<str> { [w.says() for w in works_of(page, missions)] }
+
+/// The number that crew.m gets, as who stands at each place: a letter, and a small one for every other who comes.
+priv fn Rig.strip(r: Rig) -> str {
+    for s in r.w.surfaces() {
+        if s.slot_id != kit.moving_slot(.Crew, .Accent) { continue }
+        let (n, out) = (s.radii.tl.to_u64() % 6561, "")
+        for _ in 0..4 {
+            let one: str = [".", "S", "L", "B", "N", "s", "l", "b", "n"][n % 9]
+            out = "$out$one"
+            n = n / 9
+        }
+        return out
+    }
+    "none"
+}
+priv fn Rig.place(r: Rig, i: u64) -> ui.Id { r.a.s.crew_id().child("strip").child("over").child("at-$i").child("press") }
+
+test "each kind of work has its own of the crew, by what the board says of it" {
+    let bed = works(20, "Plant the beds")
+    for (row, want) in [
+        (bed.clone(), "Shipwright: building"), (marked("Garden"), "Shipwright: building"), (marked(" Bug "), "Lookout: hunting a bug in"), (marked("review"), "Lookout: reviewing")
+        (marked("Research"), "Navigator: looking into"), (marked("Planning"), "Navigator: planning")
+        (data.CardRow { pulls: [pulled(.Failing)], ..marked("bug") }, "Bosun: mending a failed check of"), (data.CardRow { pulls: [pulled(.Passing, true)], ..bed.clone() }, "Bosun: mending a conflict of")
+        // What is merged or closed needs no mending.
+        (data.CardRow { pulls: [pulled(.Failing, true, .Merged), pulled(.Failing, false, .Closed), pulled(.Pending)], ..bed.clone() }, "Shipwright: building")
+        (data.CardRow { mission: .Some(id(50)), ..bed.clone() }, "Navigator: planning"), (data.CardRow { mission: .Some(id(51)), ..bed.clone() }, "Shipwright: building")
+    ] { assert says_of(busy([row.clone()]), [(id(50), "Garden", .Planning), (id(51), "Harbour", .Build)]) == ["$want Plant the beds"] }
+    let review = busy([bed.clone()])
+    review.board.review = .Some(json.keep(data.ReviewConfig { pinned: [], queries: [] }))
+    assert says_of(review) == ["Lookout: reviewing Plant the beds"]
+}
+
+test "a mission's mate at work goes by its phase" {
+    for (phase, want) in [(data.Phase.Planning, "Navigator: planning Garden"), (.Approve, "Navigator: planning Garden"), (.Build, "Navigator: steering Garden"), (.Checks, "Lookout: checking Garden")] {
+        let p = busy([])
+        p.seats.push(seat(.MissionMate(id(50)), .Running))
+        assert says_of(p, [(id(50), "Garden", phase)]) == [want.clone()]
+        p.seats[1].needs_user = true
+        assert says_of(p, [(id(50), "Garden", phase)]).is_empty()
+        p.seats[1] = seat(.MissionMate(id(50)), .Idle)
+        assert says_of(p, [(id(50), "Garden", phase)]).is_empty()
+    }
+}
+
+test "nobody stands for work that waits, is over or was filed away, and somebody does for one that is only starting" {
+    let bed = works(20, "Plant the beds")
+    for row in [
+        data.CardRow { agent: .Some(.Waiting), needs: .Some(.Answer), ..bed.clone() }, data.CardRow { needs: .Some(.Answer), held_until: .Some(base.Moment { ms: 9 }), ..bed.clone() }
+        data.CardRow { agent: .Some(.Completed), needs: .Some(.Look), ..bed.clone() }, data.CardRow { agent: .Some(.Failed), ..bed.clone() }, data.CardRow { agent: .Some(.Idle), background: true, ..bed.clone() }
+        data.CardRow { agent: .None, ..bed.clone() }, data.CardRow { settled: true, ..bed.clone() }
+    ] { assert says_of(busy([row.clone()])).is_empty() }
+    let p = busy([data.CardRow { agent: .None, ..bed.clone() }])
+    p.starting = [id(20)]
+    assert says_of(p) == ["Shipwright: building Plant the beds"]
+}
+
+test "they keep their places, the next takes a free one as somebody else, and four and a number is the most" {
+    let r = rig(busy([works(20, "Beds"), works(21, "Paths")]))
+    assert r.strip() == "ss.." && !r.w.wants_frame_now()
+    r.p.cards = [works(21, "Paths")]
+    r.news()
+    assert r.strip() == ".s.."
+    // Of the same kind, but another: the claw has to bring it.
+    r.p.cards.push(works(22, "Gate"))
+    r.news()
+    assert r.strip() == "ss.." || r.strip() == "Ss.."
+    r.p.cards = [data.CardRow { labels: ["bug"], ..works(n, "Bed $n") } for n in 30..37]
+    r.news()
+    assert r.strip().len() == 4 && !r.strip().contains(".") && r.says().contains("3 more agents at work") && r.rect(r.a.s.crew_id().child("rest")).w > 0.0
+    let four = r.strip()
+    r.p.cards = [card.clone() for card in r.p.cards if card.id != id(36)]
+    r.news()
+    assert r.strip() == four && r.says().contains("2 more agents at work")
+    r.p.cards = []
+    r.news()
+    // The strip stays for the last ones to be taken away.
+    assert r.strip() == "...." && !r.says().contains("at work")
+}
+
+test "a press on one opens its agent's chat, its card where there is no chat, or its mission, and a screen reader hears what it does" {
+    let p = busy([works(20, "Plant the beds"), data.CardRow { thread: .None, ..works(21, "Mend the gate") }])
+    p.seats.push(seat(.MissionMate(id(50)), .Running))
+    let r = rig(move p)
+    r.a.s.missions = [(id(50), "Garden", .Checks)]
+    r.settle()
+    assert r.says().contains("Shipwright: building Plant the beds, button") && r.says().contains("Lookout: checking Garden, button")
+    r.click(r.place(1))
+    assert r.outs() == "card"
+    r.click(r.place(2))
+    assert r.outs() == "mission"
+    r.click(r.place(0))
+    assert r.outs() == "keep; opened" && r.a.s.left.agent_card == .Some(id(20)) && r.strip() == "none"
+}
+
+test "without effects or with more contrast there is no crew, and its room is the panel's" {
+    for t in [kit.Theme.of(kit.Palette.plain(.Dark), .Mac, kit.Zoom.actual(), false, false), kit.Theme.new(.Dark, .Mac, kit.Zoom.actual(), true)] {
+        let r = rig(busy([works(20, "Beds")]))
+        r.a.t = t.clone()
+        r.settle()
+        assert r.strip() == "none" && !r.says().contains("Shipwright")
+    }
+}
+
+test "in a narrow panel fewer have a place, the rest are counted, and no name or button gives its place up" {
+    let (most, least) = (0u64, 9u64)
+    for wide in [380.0f32, 340.0, 320.0, 300.0] { for warns in [false, true] { for size in [1.0f64, 1.4, 1.8] {
+        // Four fit in a panel as wide as at first, and a number needs the room of one.
+        let all: u64 = if warns { 6 } else { 4 }
+        let p = busy([works(n, "Bed $n") for n in 20..20 + all])
+        p.board.minion = seated("minion")
+        let r = rig(move p)
+        if warns { r.a.s.filled = [(thread("captain"), data.Filled { tokens: 170_000, limit: 200_000, exact: false })] }
+        r.a.s.width = wide
+        r.a.t = kit.Theme.new(.Dark, .Mac, kit.Zoom.nearest(size))
+        r.settle()
+        let (panel, crew, last) = (r.rect(r.a.s.at), r.rect(r.a.s.crew_id()), r.rect(r.own(["crew", if warns { "full" } else { "minion" }])))
+        assert last.w > 0.0 && last.x + last.w <= panel.x + panel.w && crew.x + crew.w <= panel.x + panel.w && (!warns || crew.x + crew.w <= last.x)
+        let there: u64 = 0
+        for i in 0..4u64 { if r.w.rect_of(r.place(i)) is .Some(at) && at.w > 0.0 { there += 1 } }
+        most = std.num.max(most, there)
+        least = std.num.min(least, there)
+        if there > 0 && there < all { assert r.says().contains("${kit.counted(all - there, "more agent")} at work") }
+    } } }
+    assert most == 4 && least < 4
+}
+
+test "without a captain they stand under the claw that is folded up" {
+    let p = page()
+    p.cards = [works(20, "Plant the beds")]
+    let r = rig(move p)
+    assert r.strip() == "s..." && r.says().contains("No captain for this board") && r.says().contains("Shipwright: building Plant the beds, button")
+    r.p.cards = []
+    r.news()
+    assert r.strip() == "none"
+}
+
+test "another board's crew is simply there" {
+    let number: fn(Rig) -> bool = { r => r.w.surfaces().any({ s => s.slot_id == kit.moving_slot(.Crew, .Accent) && s.radii.tl >= 6561.0 }) }
+    let r = rig(busy([works(20, "Beds")]))
+    let was = number(r)
+    r.p.cards = [works(21, "Paths")]
+    r.news()
+    assert number(r) == was
+    r.p.board.id = id(3)
+    r.news()
+    assert number(r) != was
+}
+
+test "the hint says a dry word only over several failed checks and over the number" {
+    let mends: fn(u64) -> data.CardRow = { n => data.CardRow { pulls: [pulled(.Failing)], ..works(n, "Bed $n") } }
+    let c = Crew {}
+    c.takes(works_of(busy([mends(20), works(21, "Paths")]), []), 4)
+    assert [c.hint(w) for w in c.works] == ["Bosun: mending a failed check of Bed 20", "Shipwright: building Paths"]
+    c.takes(works_of(busy([mends(20), mends(21)]), []), 4)
+    assert c.hint(c.works[0]) == "Bosun: mending a failed check of Bed 20. Two leaks below: two checks failed."
+    assert all_hands(6) == "All hands on deck: 6 at work."
+}
+
+test "whoever stands where there is no room any more gets the first free place" {
+    let c = Crew {}
+    c.takes(works_of(busy([works(n, "Bed") for n in 20..24]), []), 4)
+    c.takes(works_of(busy([works(n, "Bed") for n in 21..24]), []), 2)
+    let at: Vec<bool> = [one.is_some() for one in c.at]
+    assert at == [true, true, false, true] && c.work_at(0) is .Some(w) && w.job == .Card(id(22))
+}

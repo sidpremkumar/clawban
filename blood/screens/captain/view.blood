@@ -165,6 +165,8 @@ fn Known.about(k: Known, has_rex: bool) -> str {
 priv fn draw_nobody(mut v: ui.View<In>, s: Panel, k: Known, t: kit.Theme) {
     kit.empty_state(mut v, "nobody", .Vacant, "sailboat", "No captain for this board", k.about(s.has_rex), t) { mut v =>
         v.col("buttons", ui.Box { w: .Hug, align: .Center, gap: kit.SPACE_LG }) { mut v =>
+            // Agents work here without one.
+            if s.crew.works.len() > 0 { draw_crew(mut v, s, s.room_width() - 48.0, t.scaled(72.0), t) }
             if k.works is .Nowhere { return kit.button(mut v, "settings", "Board Settings…", kit.ButtonLook { kind: .Primary }, t, .Settings) }
             let starting = s.is_changing(k, .Captain)
             kit.button(mut v, "start", if starting { "Starting…" } else { "Start captain session" }, kit.ButtonLook { kind: .Primary, icon: "sparkles", tint: .Some(t.shade(.Amber)), busy: starting }, t, .Start)

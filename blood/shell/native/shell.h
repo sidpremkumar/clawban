@@ -1,6 +1,7 @@
 // What native code in this package can build on. Everything here is for the main thread, except shell_wake and most of watch.m.
 #pragma once
 #import <AppKit/AppKit.h>
+#import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 #import <WebKit/WebKit.h>
 #include <stdint.h>
@@ -112,8 +113,8 @@ _Static_assert(DROP_SLOTS < MOVING_SLOTS, "drop zones collide with moving slots"
 - (void)takesText:(bool)is;
 @end
 // The numbers of kit.Motion (kit/moving.blood) after those that moving.m draws: first the voice's wave (voice_wave.m), and from FLAIR_MOTIONS on
-// those of a theme's own (flair.m), and after those the captain's avatar (avatar.m).
-enum { WAVE_LISTENS = 6, WAVE_THINKS, WAVE_SPEAKS, WAVE_SETTLES, WAVE_LANDS, FLAIR_MOTIONS, AVATAR = 22, MOVING_TONES = 256 };
+// those of a theme's own (flair.m), and after those the captain's avatar (avatar.m) and its crew (crew.m).
+enum { WAVE_LISTENS = 6, WAVE_THINKS, WAVE_SPEAKS, WAVE_SETTLES, WAVE_LANDS, FLAIR_MOTIONS, AVATAR = 22, CREW, MOVING_TONES = 256 };
 // Whether one lies under everything Blood draws, on the window's ground.
 bool shell_flair_under(uint32_t motion);
 @interface ShellFlair : NSObject
@@ -124,7 +125,7 @@ bool shell_flair_under(uint32_t motion);
 - (void)run:(bool)run calm:(bool)calm;
 @end
 @interface ShellMoving : NSView
-// One for that slot: a ShellWave if it is the voice's, and a ShellAvatar if it is the captain's.
+// One for that slot: a ShellWave if it is the voice's, a ShellAvatar if it is the captain's and a ShellCrew if it is the crew's.
 + (ShellMoving *)forSlot:(uint32_t)slot;
 - (instancetype)initWithSlot:(uint32_t)slot;
 // How far it draws past its slot's edge.
@@ -135,9 +136,37 @@ bool shell_flair_under(uint32_t motion);
 // The wave of the voice, which Metal draws (voice_wave.m).
 @interface ShellWave : ShellMoving
 @end
-// The captain's avatar, which Metal draws too (avatar.m).
-@interface ShellAvatar : ShellMoving
+// Something alive, which Metal draws too, and only while it moves: in its rests, behind another app and with Reduce Motion it is the last picture (avatar.m).
+@interface ShellActor : ShellMoving {
+@protected
+    uint32_t _tone;
+    NSSize _size;
+    bool _drawn, _stale; // What it is to show was said, and it is another than the picture there is.
+}
+// Its shader is made.
+- (bool)isMade;
+// Takes up the pose in which it stands still. True when that is another than it had.
+- (bool)stand;
+- (void)moveTo:(double)now;
+// In how many seconds it moves again: 0 while it does, at `rate` pictures a second, and never before something else is said.
+- (double)restsAt:(double)now rate:(float *)rate;
+- (NSSize)drawnSize;
+- (void)encode:(id<MTLCommandBuffer>)work onto:(id<MTLTexture>)onto dark:(bool)dark scale:(CGFloat)scale;
+// Starts and stops it, as things are now.
+- (void)go;
 @end
+// The captain's avatar (avatar.m).
+@interface ShellAvatar : ShellActor
+@end
+// The captain's crew, side by side in one picture (crew.m).
+@interface ShellCrew : ShellActor
+@end
+// Makes the shaders, once. `SHELL_SOLIDS` stands before each: the shapes they are built from.
+void shell_actors_warm(void);
+extern NSString *const SHELL_SOLIDS, *const SHELL_CREW;
+// Begins a clear picture that the crew's shader draws, once that is ready.
+bool shell_crew_ready(void);
+id<MTLRenderCommandEncoder> shell_crew_begun(id<MTLCommandBuffer> work, id<MTLTexture> onto);
 // Linear red, green, blue and alpha of a kit.Tone, clear for one that isn't there (moving.m).
 void shell_tint(uint32_t tone, CGFloat part[4]);
 // The same as a colour for a layer, with this much of its alpha.

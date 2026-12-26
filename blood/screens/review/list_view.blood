@@ -30,7 +30,7 @@ pub fn draw_list(mut v: ui.View<ListIn>, key: str, s: List, t: kit.Theme) {
             if s.asked() is .Some(url) { kit.empty_state(mut v, "empty", .Empty, "arrow.triangle.pull", "It isn't in this list", "Any pull request that you can read on GitHub opens here.", t) { mut v => kit.button(mut v, "open", "Open ${data.pull_name(url) ?? url}", kit.ButtonLook { kind: .Primary, shortcut: "⏎" }, t, .OpenAsked) } }
             else if s.all.is_empty() && s.trouble() != "" { kit.empty_state(mut v, "empty", .Failed, "", "The pull requests can't be read", s.trouble(), t) { mut v => kit.button(mut v, "again", if s.is_reading { "Trying…" } else { "Try Again" }, kit.ButtonLook { busy: s.is_reading }, t, .Refresh) } }
             else if s.page.is_none() { kit.empty_state(mut v, "empty", .Loading, "", "Reading the pull requests…", "", t) { _ => } }
-            else if s.all.is_empty() { kit.empty_state(mut v, "empty", .Empty, "arrow.triangle.pull", "No pull requests", "The open ones of your boards' repositories show up here, and those of your cards.", t) { _ => } }
+            else if s.all.is_empty() { kit.empty_state(mut v, "empty", .Empty, "arrow.triangle.pull", "No pull requests", t.dry("No sails in sight.", "The open ones of your boards' repositories show up here, and those of your cards."), t) { _ => } }
             else { kit.empty_state(mut v, "empty", .Empty, "line.3.horizontal.decrease", "No matching pull requests", "None of the ${s.all.len()} fit the tab and the search.", t) { mut v => kit.button(mut v, "clear", "Show all", kit.ButtonLook {}, t, .ClearSearch) } }
         }
     }
