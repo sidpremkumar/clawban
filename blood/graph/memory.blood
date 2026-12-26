@@ -6,7 +6,7 @@ priv const MEMORY_SUBDIR: str = "memory"
 /// So many are told at once.
 priv const MOST_TOLD: u64 = 500
 
-/// What came of some orders: what the engine is to hear, and a code for each board whose store failed.
+/// What came of some orders: what the engine is to hear, also of each board whose store failed, and the codes of those.
 pub struct Done { pub answers: Vec<data.MemoryCall> = [], pub failed: Vec<str> = [] }
 
 /// As `redact.clean_memory` writes it.
@@ -23,7 +23,7 @@ pub fn remembers(root: str, orders: Vec<data.WorkshopOrder>, redactor: keys.Reda
         let own: Vec<data.MemoryOrder> = mine.filter({ order => order.board() == board })
         match (try board_remembers(root, board, own, redactor)) {
             .Ok(answers) => { for one in answers { done.answers.push(one.clone()) } }
-            .Err(e) => { done.failed.push(e.code.clone()) }
+            .Err(e) => { done.failed.push(e.code.clone()); done.answers.push(.Failed { board_id: board, code: e.code.clone() }) }
         }
     }
     done

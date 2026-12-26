@@ -14,6 +14,22 @@ pub shareable service Channels {
     fn close(handle: u64);
 }
 
+const SAFE_PATH: str = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+/// Where toolchains install themselves below the home folder.
+const HOME_TOOLS: [str; 4] = [".bun/bin", ".cargo/bin", ".blood/bin", ".local/bin"]
+
+/// The `PATH` of every World and MCP server. The home folder's tools come last, so that none of them hides one of the system's.
+pub fn tool_path(home: str) -> str {
+    if !home.starts_with("/") || home.contains(":") || home.contains("\0") { return SAFE_PATH.clone() }
+    let all: Vec<str> = [SAFE_PATH.clone()]
+    for tools in HOME_TOOLS { all.push(std.path.join(home, tools)) }
+    std.text.join(all, ":")
+}
+
+/// The first words of a command that starts `program`. `env` looks a bare name up on the PATH it is given; the system call that starts a
+/// process takes only a path.
+pub fn program_words(program: str) -> Vec<str> { if program.contains("/") { [program.clone()] } else { ["/usr/bin/env", program.clone()] } }
+
 pub fn is_loopback_url(url: str) -> bool { url.starts_with("http://127.0.0.1:") || url.starts_with("http://127.0.0.1/") || url.starts_with("http://[::1]:") }
 pub fn has_auth_header(headers: Vec<Header>) -> bool { headers.any({ h => let n = std.text.lower(h.name); n == "authorization" || n == "cookie" || n == "x-api-key" || n == "x-auth-token" }) }
 
