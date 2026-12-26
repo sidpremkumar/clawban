@@ -55,8 +55,12 @@ pub enum Out {
 /// What the bar looks like while it isn't open: along the bottom, or a small one beside a box to write in.
 @derive(Copy, Eq) pub enum Rests { Bar, Pill, Away }
 
-/// A command that is on its way, and the draft it was made from: how it ends is said of that one, whatever is held by then.
-struct Flight { n: u64, draft: Draft, is_proposal: bool }
+/// A command that is on its way, with the words and the draft it was made from: how it ends is said of that one, whatever is held by then.
+struct Flight { n: u64, words: str, draft: Draft, is_proposal: bool }
+/// Words that may have been sent all the same, and why nobody knows.
+struct Unsure { words: str, why: str }
+/// Such words between two runs of the app. Those that surely weren't sent are kept as they are.
+@derive(std.Json) struct KeptUnsure { may_be_sent: str }
 
 pub struct Bar {
     /// The id of what `draw_over` draws, whose last part is its key.
@@ -94,6 +98,9 @@ pub struct Bar {
     /// What wasn't done, of a draft that isn't on screen any more.
     failed: str = ""
     sent: screens.sent.Sent = screens.sent.Sent.new()
+    unsure: Option<Unsure> = .None
+    /// A typed message that wasn't sent when other words took the field. It is there again once the bar opens without any.
+    aside: str = ""
 }
 
 priv const SENDS: str = "bar"
@@ -199,11 +206,17 @@ pub fn Bar.field_id(s: Bar) -> ui.Id { s.at.child("place").child("raised").child
 
 priv fn Bar.opens(mut s: Bar, text: str, heard: bool) {
     // A message that wasn't sent is still there.
-    let keeps = text == "" && s.mode() == .Do && s.words.value.trim() != ""
+    let is_typed = s.mode() == .Do && !s.was_heard && s.words.value.trim() != ""
     s.open = true
-    if !keeps { s.words.set(text) }
+    if text != "" {
+        if is_typed && s.words.value != text { s.aside = s.words.value.clone() }
+        s.words.set(text)
+    } else if !is_typed { s.words.set(std.mem.replace(mut s.aside, "")) }
     s.anew(heard)
+    if s.unsure is .Some(it) && it.words == s.words.value && !s.is_on_its_way(it.words) { s.failed = it.why.clone() }
 }
+/// Whether the engine hasn't answered yet to what these words asked for.
+priv fn Bar.is_on_its_way(s: Bar, words: str) -> bool { s.flights.any({ one => !one.is_proposal && one.words == words }) }
 priv fn Bar.closes(mut s: Bar) {
     s.open = false
     if s.voice is .Trouble(_) | .Tells(_) | .Asks(_) { s.voice = .Off }
@@ -282,7 +295,8 @@ priv fn Bar.sends(mut s: Bar, origin: data.CommandOrigin) {
     if s.apart != "" { return }
     let .Some(n) = s.sent.asks(SENDS) else { return }
     let is_proposal = origin == .VoiceProposed
-    s.flights.push(Flight { n, draft: draft.clone(), is_proposal })
+    s.flights.push(Flight { n, words: s.words.value.clone(), draft: draft.clone(), is_proposal })
+    s.unsure = .None
     s.held_as = .Some(n)
     s.refused = if is_proposal { PROPOSED } else { "" }
     s.done = ""
@@ -304,6 +318,15 @@ pub fn Bar.went(mut s: Bar, n: u64, how: data.How) -> bool {
     let .Some(flight) = s.flights.try_remove(i) else { return false }
     let is_on_show = s.held_as == .Some(n)
     if is_on_show { s.held_as = .None }
+    // Whatever the bar looks like by now, words that were sent aren't there to be sent again.
+    if how is .Done {
+        if s.aside == flight.words { s.aside = "" }
+        if s.words.value == flight.words {
+            s.words.set("")
+            s.drops()
+            s.finds()
+        }
+    } else if how.refusal() is .Some(no) && no.may_have_happened { s.unsure = .Some(Unsure { words: flight.words.clone(), why: "${no.why} It may have been done all the same." }) }
     if !s.open { return false }
     let what = "${flight.draft.button}, ${flight.draft.to}"
     match trouble {
@@ -316,12 +339,6 @@ pub fn Bar.went(mut s: Bar, n: u64, how: data.How) -> bool {
         }
         .None => {
             s.done = "Done: $what"
-            if is_on_show {
-                s.held = .None
-                s.refused = ""
-                s.words.set("")
-                s.finds()
-            }
             s.outs.push(.Say { text: s.done.clone() })
         }
     }
@@ -359,5 +376,15 @@ priv const LANDS_MS: i64 = 100
 /// The user goes away from the window, or closes it.
 pub fn Bar.leave(mut s: Bar) { s.voice = .Off; s.speaks = false; s.lands = false; s.partial = "" }
 /// A message that was typed and not sent, for the next time the app opens. One with a secret in it isn't kept.
-pub fn Bar.unsent(s: Bar) -> str { if s.mode() == .Do && !s.was_heard && base.without_secrets(s.words.value, []) == s.words.value { s.words.value.clone() } else { "" } }
-pub fn Bar.bring_back(mut s: Bar, unsent: str) { s.words.set(unsent) }
+/// What was on its way then is told as such.
+pub fn Bar.unsent(s: Bar) -> str {
+    let words: str = if s.mode() == .Do && !s.was_heard && s.words.value.trim() != "" { s.words.value.clone() } else { s.aside.clone() }
+    if base.without_secrets(words, []) != words { return "" }
+    let is_unsure: bool = words != "" && (s.is_on_its_way(words) || s.unsure is .Some(it) && it.words == words)
+    if is_unsure { std.json.encode(KeptUnsure { may_be_sent: words }) } else { words }
+}
+pub fn Bar.bring_back(mut s: Bar, unsent: str) {
+    let .Ok(kept) = (try std.json.decode<KeptUnsure>(unsent)) else { s.words.set(unsent); return }
+    s.words.set(kept.may_be_sent)
+    s.unsure = .Some(Unsure { words: kept.may_be_sent, why: "Clawban closed before that was answered. It may have been done all the same." })
+}

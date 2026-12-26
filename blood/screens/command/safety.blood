@@ -235,5 +235,6 @@ priv fn Known.adds(k: Known, rest: str) -> Reading {
     if line == "" { return .Cannot("What is the task called?") }
     let .Some(id) = board else { return .Cannot("Which project? End with “to” and its name.") }
     let project = k.name_of(id)
-    .Draft(Draft { to: project, effect: "Adds the task “$line”. No agent starts.", button: "Add Task", command: .Card(.Add { board: id, cards: [data.CardDraft { title: line, column: .None, local_only: false, edits: [] }] }) })
+    let ticket: str = if k.boards.boards.any({ b => b.id == id && b.linear }) { " On this board it may get a Linear ticket too." } else { "" }
+    .Draft(Draft { to: project, effect: "Adds the task “$line”. No agent starts.$ticket", button: "Add Task", command: .Card(.Add { board: id, cards: [data.CardDraft { title: line, column: .None, local_only: false, edits: [] }] }) })
 }

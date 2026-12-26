@@ -165,7 +165,11 @@ test "what was to be done is there again after a new start, and nothing of a que
     r.hear(.Command { what: .Close })
     r.hear(.Do { it: .Clawban })
     r.asks_bar("what is running?")
-    assert r.a.work().command == ""
+    // The message that the question took the field from is still kept, and the question isn't.
+    assert r.a.work().command == "tell moor the ferry: take the left one"
+    let fresh = at_home()
+    fresh.asks_bar("what is running?")
+    assert fresh.a.work().command == ""
 }
 
 test "a press on the resting bar gives it the keyboard: Return opens, and Escape goes back to what was there" {
