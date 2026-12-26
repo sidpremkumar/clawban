@@ -336,7 +336,7 @@ priv fn Owner.asks_anew(mut o: Owner, board: base.Id<base.of.Board>) {
 /// it gets what it lacks, and what was to be forgotten is.
 fn Owner.hears_failure(mut o: Owner, board: base.Id<base.of.Board>, code: str) {
     if !o.diary.asked.contains(board) { return }
-    let is_news: bool = o.diary.failed.lookup(board.text()) != .Some(code)
+    let is_news: bool = o.diary.failed.lookup(board.text()) != .Some(code.clone())
     o.asks_anew(board)
     o.diary.failed.insert(board.text(), code.clone())
     if is_news { o.tell([.Memory(board)]) }
