@@ -282,8 +282,8 @@ pub fn Screen.prepare(mut s: Screen, w: f32, t: kit.Theme, measure: |str, ui.Fon
     s.say_drawn(s.talks[s.now].drawings())
 }
 
-/// Asks for the pixels of pictures that came near the view, and lets go of the others'.
-priv fn Screen.want_pictures(mut s: Screen) {
+/// Asks for the pixels of pictures that came near the view, and lets go of the others'. Whoever draws no chat calls it instead of `prepare`.
+pub fn Screen.want_pictures(mut s: Screen) {
     let wanted = if s.hidden { [] } else { s.talks[s.now].wanted() }
     // And those that go with the message.
     if !s.hidden { for path in s.talks[s.now].draft.pictures { if readable(path) && !wanted.contains(path) { wanted.push(path.clone()) } } }
