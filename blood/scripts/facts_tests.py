@@ -181,7 +181,7 @@ class Chosen(unittest.TestCase):
             *(([f"scripts/{one}/check.sh"], self.ALWAYS | {one}, [], None) for one in ("mcp", "recover")),
             *(([one], self.ALWAYS | {"pack", "publishing"}, [], None) for one in ("pack/check.sh", "scripts/pack/signtrial/trial.sh")),
             (["scripts/facts.py"], self.ALWAYS | {"hands", "publishing"}, [], None),
-            *(([one], self.ALWAYS | {"publishing"}, [], None) for one in ("scripts/check.sh", "scripts/kept.py")),
+            (["scripts/check.sh"], self.ALWAYS | {"publishing"}, [], None),
             (["../.github/workflows/ci.yml"], {"publishing"}, [], None),
             (["../scripts/ci-release-plan.sh"], {"publishing"}, [], None),
             (["b/sample.sql"], self.ALWAYS | {"build", "mcp"}, [], ["b", "mac", "mcp.server"]),
@@ -555,7 +555,7 @@ class Again(unittest.TestCase):
                 at = pathlib.Path(folder, "scripts")
                 at.mkdir()
                 (at / "grouped.py").write_text("#!/bin/bash\necho test begins >>said; sleep 1; echo test ends >>said; exit 1\n")
-                (at / "kept.py").write_text("#!/bin/bash\necho $2 >>said\n")
+                (at / "facts.py").write_text("#!/bin/bash\necho $2 >>said\n")
                 for one in at.iterdir():
                     one.chmod(0o755)
                 begins = f"logs=.; echo 0 >check.code; packages() {{ :; }}; runs() {{ [[ ' {runs} ' = *\" $1 \"* ]]; }}; some() {{ ! runs $1 || \"${{@:2}}\" & }}\n"
@@ -565,10 +565,10 @@ class Again(unittest.TestCase):
 
     def test_lint_begins_with_what_a_good_check_made_and_else_from_nothing(self):
         part = (facts.ROOT / "scripts/check.sh").read_text().split("\nlint() {")[1].split("\n}\n")[0]
-        for code, there, clean, wants in (0, 1, 0, ["copy"]), (0, 1, 1, ["copy", "nothing"]), (1, 1, 0, ["nothing"]), (0, 0, 0, ["nothing"]):
+        for code, there, clean, wants in (0, 1, 0, ["copy"]), (0, 1, 1, ["copy"]), (1, 1, 0, ["nothing"]), (0, 0, 0, ["nothing"]):
             with self.subTest(code=code, there=there, clean=clean), tempfile.TemporaryDirectory() as folder:
                 does = f"""mkdir -p build/db/lint scripts; {'mkdir build/db/check; ' * there}logs=.; runs() {{ :; }}; (sleep 0.3; echo {code} >check.code) &
-                    bash() {{ [ -d build/db/lint ] && echo copy >>said || echo nothing >>said; return {clean}; }}; export -f bash; printf '#!/bin/bash\nshift 2; "$@"\n' >scripts/kept.py; chmod +x scripts/kept.py\n"""
+                    blood() {{ [ -d build/db/lint ] && echo copy >>said || echo nothing >>said; }}; printf '#!/bin/bash\nexit {clean}\n' >scripts/facts.py; chmod +x scripts/facts.py\n"""
                 done = subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + does + "lint() {" + part + "\n}\nlint"], cwd=folder, capture_output=True, text=True, timeout=30)
                 self.assertEqual((done.returncode, pathlib.Path(folder, "said").read_text().split()), (clean, wants), done.stderr)
 
