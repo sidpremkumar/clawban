@@ -190,7 +190,7 @@ pub fn form<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, label: str, words: ui
 }
 
 priv fn option<Msg>(mut v: ui.View<Msg>, at: u64, c: Choice, lit: bool, off: bool, on: Option<bool>, room: f32, t: Theme, move msg: Msg) {
-    v.stack("option-$at", ui.Box { min_h: t.touch(), style: v.style(ui.Style { opacity: if off { 0.45 } else { 1.0 } }) }) { mut v =>
+    v.stack("option-$at", ui.Box { min_h: t.touch(), style: v.style(ui.Style { opacity: if off { t.unusable() } else { 1.0 } }) }) { mut v =>
         let label = "${c.title}${if c.detail == "" { "" } else { ", ${c.detail}" }}${if c.recommended { ", recommended" } else { "" }}"
         let over = t.color(.SelectionFill)
         let look = ui.Style { bg: .Some(if on == .Some(true) { over } else { t.color(.Card) }), hover_bg: .Some(over), pressed_bg: .Some(over), border_w: 1.0, border: .Some(t.color(if on == .Some(true) { .SelectionBorder } else { .HairlineStrong })), hover_border: .Some(t.color(.SelectionBorder)), radius: RADIUS_LG, focus_for: v.scope_id().child("press"), ..unseen() }
