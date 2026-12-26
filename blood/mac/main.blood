@@ -835,16 +835,12 @@ priv fn began(word: str, move kept: recover.Keep) -> (Mac, Saving) needs { recov
     (a, Saving { kept })
 }
 
-/// "guard" and "stopped" are for the app itself, see `recover/guard.blood`.
+/// "stopped" is for the app's guard, see `recover/guard.blood`.
 pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost, shell.Native, shell.Links, shell.Notices, shell.Room, shell.Waker, shell.Watch, shell.Composers, update.Sparkle, recover.Native, engine.Codes, std.tasks.PoolTasks, Live, outside.CommonCrypto, store.Attributes } { provide { outside.AppleHashes } { provide { store.FileNotes } {
         // Before anything is opened. Else somebody could speak to the engine in our name.
         if !engine.begins_clean() { return 1 }
         let word = std.sys.Env.arg(0) ?? ""
-        if word == "guard" {
-            recover.guard(std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "")
-            return 0
-        }
         if word == "stopped" {
             shell.Native.start()
             if recover.Native.ask() == 0 { return 0 }

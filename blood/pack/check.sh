@@ -6,7 +6,7 @@
 set -uo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C
 unset CDPATH GREP_OPTIONS
-PROGRAMS="clawban clawban-engine clawban-mcp clawban-mcp-server clawban-rex-hook"
+PROGRAMS="clawban clawban-engine clawban-guard clawban-mcp clawban-mcp-server clawban-rex-hook"
 SPARKLE=Contents/Frameworks/Sparkle.framework/Versions/B
 THEIRS="$SPARKLE/Autoupdate $SPARKLE/Sparkle $SPARKLE/Updater.app/Contents/MacOS/Updater"
 LOADS_ANY=com.apple.security.cs.disable-library-validation

@@ -1,0 +1,9 @@
+/// `clawban-guard`, which the app starts beside itself: it waits for the app to end, and opens it again after a fault.
+Package {
+    name: "recover.beside", entry: "recover.beside.main"
+    deps: [
+        Dep { name: "files", source: .Path { path: "../../files" }, caps: [.Fs, .Random] }
+        Dep { name: "recover", source: .Path { path: "../../recover" }, caps: [.Clock, .Env, .Fs, .Process, .Random], allow_ffi: true }
+    ]
+    ffi: Ffi { symbols: ["recover_*"] }
+}
