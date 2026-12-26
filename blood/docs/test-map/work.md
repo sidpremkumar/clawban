@@ -73,7 +73,7 @@ The 29 tests of `rust/crates/clawban-integrations/src/process`, the 5 of `git`, 
 | `clawban-integrations/src/clove/tests.rs` `a_file_that_cannot_be_synced_leaves_the_old_one_and_nothing_else` | `work/others_tests.blood` "a file that can't be saved stays as it was with nothing beside it, and a folder that can't be synced is no failure" |
 | `clawban-integrations/src/clove/tests.rs` `a_folder_that_cannot_be_synced_is_no_failed_change` | `work/others_tests.blood` "a file that can't be saved stays as it was with nothing beside it, and a folder that can't be synced is no failure" |
 | `clawban-integrations/src/clove/tests.rs` `clove_repos_in_every_shape` | `work/clove_tests.blood` "what Clove lists is read in every shape"; `work/repos_tests.blood` "a repository's branches, files and default branch are git's" |
-| `clawban-integrations/src/clove/tests.rs` `a_failed_layout_says_what_to_do` | later: step 6: the words for a failed start belong to the package `t3` |
+| `clawban-integrations/src/clove/tests.rs` `a_failed_layout_says_what_to_do` | `mcp/tools/boards_tests.blood` "what to do about a failure goes by what it says" |
 
 Different from the Rust app, and meant to be:
 

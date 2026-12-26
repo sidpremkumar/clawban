@@ -16,7 +16,7 @@
 | `clawban-kit/src/theme/tests.rs` `appearance_mode_follows_the_system_or_overrides_it` | `kit/theme/theme_tests.blood` "the look follows the system or overrides it" |
 | `clawban-kit/src/theme/tests.rs` `the_classic_palette_is_intact` | `kit/theme/theme_tests.blood` "surfaces differ and text is readable in both looks", "contrast is WCAG's, and a colour moves until it reads" |
 | `clawban-kit/src/theme/tests.rs` `selection_and_focus_are_neutral_never_amber` | `kit/theme/theme_tests.blood` "surfaces differ and text is readable in both looks", `kit/theme/derive_tests.blood` "the built-in themes have surfaces that differ and text that reads" |
-| `clawban-kit/src/theme/tests.rs` `charts_have_their_own_colours_in_each_theme` | later: step 8: only web pages use it, and canvases are the first of them |
+| `clawban-kit/src/theme/tests.rs` `charts_have_their_own_colours_in_each_theme` | later: step 8: open. not shown: that a chart's lines have their own colours in each look |
 | `clawban-kit/src/theme/tests.rs` `built_in_themes_have_distinct_surfaces_and_readable_text` | `kit/theme/derive_tests.blood` "the built-in themes have surfaces that differ and text that reads" |
 | `clawban-kit/src/theme/tests.rs` `a_minimal_custom_theme_gets_the_whole_hierarchy` | `kit/theme/derive_tests.blood` "two colours make a whole theme, and one look serves for both" |
 | `clawban-kit/src/theme/tests.rs` `old_theme_ids_still_work` | `kit/theme/derive_tests.blood` "old theme ids still work, and an unknown one is no theme" |

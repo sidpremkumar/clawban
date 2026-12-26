@@ -1,7 +1,7 @@
 # Clawban in Blood: notes for agents
 
 The Mac app, in Blood, with small Apple-native code beside it. It was written anew from an app in Rust and Rune, for lower memory and CPU.
-That one is in git's history, and so is what some of the trials compared with. The trials under `spikes/` answer "can Blood do X"; read their README before you solve something again.
+That one is in git's history, and so are the trials that answered "can Blood do X". Read what they found in [docs/go-no-go.md](docs/go-no-go.md) before you solve something again.
 
 ## Commands
 
@@ -121,8 +121,6 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `webtest` | `outside`, `web` | yes | Test only: `scripts/web`, a server on this Mac and the tests of `web` against it |
 | `windows` | `kit`, `parts`, `shell`, `ui` | no | Test only: two windows on our own loop, for `scripts/drive/cases/windows` |
 | `ios` | `base`, `chat`, `data`, `files`, `hands`, `json`, `kit`, `screens.bridge`, `screens.inbox`, `screens.missions`, `screens.page`, `screens.sent`, `screens.talk`, `ui` | yes | The iPhone app on made-up boards. `ios.host` has the C functions its UIKit view in `ios/app` calls. `hands` only for its tests. `ios/app/build.sh` builds the app for the simulator, `build.sh test` also runs `PhoneTests.swift` in one of its own |
-| `proof` | nothing | no | `proofs/engine-mcp`, a proof with checks of its own: the engine that owns the boards |
-| `proof.server` | `proof` | no | `proofs/engine-mcp/server`: its MCP server, a process of its own |
 | `signtrial` | nothing | yes | Test only: `scripts/pack/signtrial`, part of a dry run of a release: whether an app loads a Sparkle that the same certificate signed |
 
 - A new package goes in this table, in `workspace.blood` and in its step of `scripts/budget.txt`.

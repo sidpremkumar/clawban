@@ -106,7 +106,7 @@ fn Phone.heed_talk(mut p: Phone) {
     for out in move p.talk.take() {
         match move out {
             .Answer { chat: key, item, text, picked, secret, each } => {
-                let words: Option<str> = if picked.is_empty() && each.is_empty() { .Some(text) } else { .None }
+                let words: Option<str> = if picked.is_empty() && each.is_empty() && text != "" { .Some(text) } else { .None }
                 let thread = base.TextId<base.of.Thread> { text: key.clone() }
                 p.todo.push((.Agent(.Answer { thread, request: item.clone(), picked, text: words, each }), .Talk { key, item, secret }))
             }

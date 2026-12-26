@@ -36,7 +36,7 @@ The tabs, the proposal, the plan, the build and the closing checks are `screens.
 | `mac/src/screens/missions/tests.rs` `a_link_and_the_yard_make_a_mission_the_live_one` | `mac/yard_tests.blood` "the list switches the chat: a mission's, an agent's, the message board's, and the board's own again" |
 | `mac/src/screens/missions/tests.rs` `a_link_to_a_proposal_does_not_make_it_the_live_one` | `screens/missions/missions_tests.blood` "a tab shows its mission, and the filter goes with it" |
 | `mac/src/screens/missions/tests.rs` `the_yard_shows_the_boards_chat_once_a_mission_is_over` | `mac/yard_tests.blood` "a mission that is over leaves the board's chat" |
-| `mac/src/screens/missions/tests.rs` `the_bridge_moves_a_mission_on_as_its_own_tab_does` | later: step 8: `screens.bridge`: a mission's rows |
+| `mac/src/screens/missions/tests.rs` `the_bridge_moves_a_mission_on_as_its_own_tab_does` | `screens/bridge/forms_tests.blood` "a Continue lets go the stages on screen, once, and Return alone doesn't press it" |
 | `mac/src/screens/missions/tests.rs` `a_folded_mission_keeps_what_it_waits_for` | `screens/missions/missions_tests.blood` "a folded mission keeps what it waits for in reach, and says what goes on" |
 | `mac/src/screens/missions/tests.rs` `each_question_of_a_mission_keeps_its_own_answer` | `screens/missions/missions_tests.blood` "a number that is held answers no second question, one out of view has none, and each keeps its own words" |
 | `mac/src/screens/missions/tests.rs` `tab_reaches_the_boards_own_tab` | `screens/missions/missions_tests.blood` "Tab reaches all that a build, the checks, a folded mission and the board's own tab ask" |
@@ -81,9 +81,9 @@ The tabs, the proposal, the plan, the build and the closing checks are `screens.
 | `mac/src/screens/missions/goldens.rs` `the_message_board` | `screens/inbox/crew_tests.blood` "the message board shows who told whom, about which mission, and says when there is nothing" |
 | `mac/src/screens/missions/goldens.rs` `an_empty_message_board` | `screens/inbox/crew_tests.blood` "the message board shows who told whom, about which mission, and says when there is nothing" |
 | `mac/src/screens/missions/goldens.rs` `approving_without_the_review` | `screens/missions/missions_tests.blood` "a plan is only approved without its review after asking" |
-| `mac/src/screens/missions/goldens.rs` `the_workbench_with_a_canvas` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/missions/goldens.rs` `the_workbench_with_decisions_in_a_queue` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/missions/goldens.rs` `the_workbench_with_a_plan_to_approve` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/missions/goldens.rs` `the_workbench_of_a_build` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/missions/goldens.rs` `the_workbench_with_the_closing_checks` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/missions/goldens.rs` `the_workbench_with_nothing_to_decide` | later: step 8: its picture, at the end of the step |
+| `mac/src/screens/missions/goldens.rs` `the_workbench_with_a_canvas` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/missions/bench_tests.blood` and `mac/workbench_tests.blood` |
+| `mac/src/screens/missions/goldens.rs` `the_workbench_with_decisions_in_a_queue` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/missions/bench_tests.blood` and `mac/workbench_tests.blood` |
+| `mac/src/screens/missions/goldens.rs` `the_workbench_with_a_plan_to_approve` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/missions/bench_tests.blood` and `mac/workbench_tests.blood` |
+| `mac/src/screens/missions/goldens.rs` `the_workbench_of_a_build` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/missions/bench_tests.blood` and `mac/workbench_tests.blood` |
+| `mac/src/screens/missions/goldens.rs` `the_workbench_with_the_closing_checks` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/missions/bench_tests.blood` and `mac/workbench_tests.blood` |
+| `mac/src/screens/missions/goldens.rs` `the_workbench_with_nothing_to_decide` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/missions/bench_tests.blood` and `mac/workbench_tests.blood` |

@@ -21,7 +21,7 @@ def result(name, stop="Complete", cached=False, refusal="", **more):
 
 class Grouped(unittest.TestCase):
     TEXTS = {"a/a_tests.blood": 'namespace a\ntest "one" {}\ntest "a \\"b\\" $c." {}\n', "a/in/b_tests.blood": 'namespace a.in\n    test "too" {}\n', "b/b_tests.blood": 'namespace b\ntest "two" {}\n',
-             "a/a.blood": 'namespace a\n// test "no"\n', "c/c.blood": "namespace c\n", "proofs/x_tests.blood": 'namespace x\ntest "never" {}\n'}
+             "a/a.blood": 'namespace a\n// test "no"\n', "c/c.blood": "namespace c\n", "docs/x_tests.blood": 'namespace x\ntest "never" {}\n'}
 
     def run_with(self, *names, change=lambda number, said: None, code=0, texts=None, left=()):
         """What main says, with a Blood that runs what it is asked for, and `change` for what it says of a group."""

@@ -170,6 +170,8 @@ pub shareable service Chairs {
     fn chat_ended(board: base.Id<base.of.Board>, chat: str);
     /// Clawban did something there, so whoever watches it looks now: `Topic.LookAtPull` or `.LookAtThread`.
     fn acted(on: data.Topic);
+    /// Before an answer goes out: fails when that request was answered a moment ago, also while this one waited for its turn. With `went`: it surely got through.
+    fn answering(thread: base.TextId<base.of.Thread>, request: str, went: bool) fails { outside.Failed };
     /// The `Agent.Send` with that `Errand.turn` is over, however it went, so the next message can go to its thread.
     fn sent(turn: u64);
     /// What the user has to know of a start and neither the seat, the mission nor the card says. It goes to Health.
@@ -189,6 +191,7 @@ pub layer InChairs(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Chairs {
     fn card_ended(card: base.Id<base.of.Card>) { let _ = (try wished(desk, bell, .CardEnded(card))).is_ok() }
     fn chat_ended(board: base.Id<base.of.Board>, chat: str) { let _ = (try wished(desk, bell, .ChatEnded { board, chat: chat.clone() })).is_ok() }
     fn acted(on: data.Topic) { let _ = (try wished(desk, bell, .Acted(on.clone()))).is_ok() }
+    fn answering(thread: base.TextId<base.of.Thread>, request: str, went: bool) fails { outside.Failed } { if wished(desk, bell, .Answering { thread: thread.clone(), request: request.clone(), went })? is .Not(why) { fail why.clone() } }
     fn sent(turn: u64) { let _ = (try wished(desk, bell, .SendEnded(turn))).is_ok() }
     fn left(why: str) { let _ = (try wished(desk, bell, .Failed(why.clone()))).is_ok() }
     fn noted(line: str) { let _ = (try wished(desk, bell, .Noted(line.clone()))).is_ok() }

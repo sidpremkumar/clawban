@@ -54,7 +54,7 @@ pub fn field<Msg: std.Clone>(
         focus_for: id, font, color: .Some(ink), caret_ink: .Some(t.color(.Accent)), pad: ui.Insets.xy(SPACE_MD, spare)
         radius: RADIUS_MD, bg: .Some(t.color(.Canvas)), hover_bg: .Some(t.color(.Canvas)), pressed_bg: .Some(t.color(.Canvas))
         border_w: 1.0, border: .Some(edge), pressed_border: .Some(if look.invalid { edge } else { t.color(.FocusRing) })
-        opacity: if look.disabled { 0.45 } else { 1.0 }
+        opacity: if look.disabled { t.unusable() } else { 1.0 }
     })
     v.stack(key, ui.Box { h: pt(h) }) { mut v =>
         let spec = ui.FieldSpec { h: pt(h), style }
@@ -160,7 +160,7 @@ pub fn toggle<Msg>(mut v: ui.View<Msg>, key: str, label: str, look: ToggleLook, 
     let ToggleLook { on, disabled } = look
     let box_ = t.scaled(TOGGLE_BOX)
     let h = std.num.max(t.scaled(20.0), t.touch())
-    let dim = if disabled { 0.45 } else { 1.0 }
+    let dim = if disabled { t.unusable() } else { 1.0 }
     v.stack(key, ui.Box { w: .Hug, h: pt(h) }) { mut v =>
         let id = v.scope_id().child("press")
         let clear = ui.Color.clear()

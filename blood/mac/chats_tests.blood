@@ -124,6 +124,25 @@ test "a message with a picture comes back whole when it can't go, and an answer 
     assert r.a.window.orders == [ToLink.Act { n: r.a.window.count, command: .Agent(.Answer { thread: chat_of("captain-1"), request: "q", picked: ["Red", "Blue"], text: .None }) }]
 }
 
+test "an answer refused as the question was answered elsewhere is in the box, whichever the window hears first" {
+    for page_first in [true, false] {
+        let r = rig()
+        r.page(boards(1))
+        r.board(1)
+        r.chat(1, [entry("a", .Agent, "The pier is ready.")], [data.Request { id: "q", kind: .Question, text: "Which colour?" }])
+        r.hear(.Chat { it: .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Green" } } } })
+        let _ = r.commands()
+        r.hear(.Chat { it: .Reply })
+        let sent = r.commands()
+        assert sent.len() == 1 && r.draft() == ""
+        let done = data.ChatItem { body: .Question { kind: .Question, choices: [], answer: "Blue" }, ..entry("q", .Agent, "Which colour?") }
+        if page_first { r.chat(1, [done.clone()]) }
+        r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "That question isn't open any more." }) })
+        r.chat(1, [done])
+        assert r.draft() == "Green" && r.says("Blue") && r.says("That question isn't open any more.") && r.commands().is_empty()
+    }
+}
+
 test "a secret typed in a chat is gone with another board, the Bridge, another tab, the box in its place, a closed panel, a closed window and no engine" {
     for way in 0..7u64 {
         let r = rig()
@@ -186,6 +205,21 @@ test "a secret stays in a chat's field while the chat goes on, and goes to the a
     let sent = r.commands()
     assert sent.len() == 1 && sent[0].1 == .Agent(.Answer { thread: chat_of("captain-1"), request: "k", picked: [], text: .Some("made-up-key") })
     assert !r.leaks("made-up-key")
+}
+
+test "a secret that is declined in a chat reaches the engine without a word of what was typed" {
+    let r = rig()
+    r.page(boards(1))
+    r.board(1)
+    r.chat(1, [], [data.Request { id: "k", kind: .Secret, text: "The key?" }])
+    r.hear(.Chat { it: .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } } })
+    let _ = r.commands()
+    r.press("Decline")
+    assert !r.leaks("made-up-key")
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Agent(.Answer { thread: chat_of("captain-1"), request: "k", picked: [], text: .None })
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "It wasn't taken." }) })
+    assert r.says("The key?") && r.says("It wasn't taken.") && r.draft() == "" && !r.leaks("made-up-key")
 }
 
 test "a message that waits for the end of the turn shows once and says so, and the same again is another one" {
