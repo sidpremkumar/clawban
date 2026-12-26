@@ -141,3 +141,31 @@ test "all tracks still have their room with the axis there" {
     let rules = r.w.rect_of(r.a.s.at.child("timestrip").child("rules_track")) ?? ui.Rect.zero()
     assert all.h == TIME_MACHINE_H && rules.h > 0.0 && rules.y + rules.h <= all.y + all.h
 }
+
+test "World front-door ProxyFlows with start_ms appear on the axis and can be scrubbed and picked" {
+    let r = rig(1280.0, 900.0)
+    r.a.s.at = ui.key("root").child("workshop").child("body")
+    r.a.s.strip_expanded = true
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Running { pid: 1400, restarts: 0 }
+        worlds: [data.WorldSummary {
+            id: data.WorldId.new("w-proxy-strip"), repo: "/work/demo", worktree: "/work/demo", branch: "main"
+            state: .Live, url: "http://127.0.0.1:42100", port: 41100, front_door_port: 42100, auth_token: "tok"
+            proxy_flows: [
+                data.ProxyFlow { seq: 1, transport: "doc", method: "GET", path: "/", status: 200, start_ms: 100.0, duration_ms: 4.5 }
+                data.ProxyFlow { seq: 2, transport: "http", method: "POST", path: "/api/order", status: 200, start_ms: 300.25, duration_ms: 8.2 }
+                data.ProxyFlow { seq: 3, transport: "http", method: "GET", path: "/api/unmeasured", status: 200, start_ms: 0.0, duration_ms: 1.0 }
+                data.ProxyFlow { seq: 4, transport: "http", method: "GET", path: "/api/list", status: 200, start_ms: 1100.0, duration_ms: 2.1 }
+            ]
+        }]
+    })
+    r.a.s.web.status = .Ready
+    r.step()
+    assert [m.id for m in starts(r.a.s.web)] == [1_000_001u64, 1_000_002, 1_000_004]
+    assert [m.start_ms for m in starts(r.a.s.web)] == [100.0, 300.25, 1100.0]
+    assert r.says("100.00 ms") && r.says("1100.00 ms") && r.part("tick_0").is_some() && r.part("tick_2").is_some() && r.part("tick_3") is .None
+    r.press(across(300.25))
+    assert r.a.s.tab() == .Some(Tab { text: "300.25 ms", up: true })
+    r.release(across(300.25))
+    assert r.a.s.selected_flow == .Some(1_000_002) && r.a.s.tab() == .Some(Tab { text: "300.25 ms", up: false })
+}

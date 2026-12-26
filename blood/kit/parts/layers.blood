@@ -186,11 +186,14 @@ pub fn over_all(leaves: bool, t: Theme) -> ui.Style {
     ui.Style { overlay: true, blocks_input: true, fade_enter: fades, fade_exit: leaves && fades }
 }
 
+/// Whether a layer over the window fades out (`leaves`) or appears without motion (`now`).
+@derive(Copy) struct OverMotion { leaves: bool = false, now: bool = false }
+
 /// The same, and where it fades it comes from `dy` points below its place. With `now` it is there at once: on an iPhone always, as the time
 /// of its scene only goes on with a touch.
-priv fn comes_over(leaves: bool, t: Theme, spring: ui.motion.Spring, dy: f32, now: bool = false) -> ui.Style {
-    let is_still = now || t.look is .Light || t.device is .IPhone
-    let look = over_all(leaves, t)
+fn comes_over(how: OverMotion, t: Theme, spring: ui.motion.Spring, dy: f32) -> ui.Style {
+    let is_still = how.now || t.look is .Light || t.device is .IPhone
+    let look = over_all(how.leaves, t)
     if is_still { look.fade_enter = false; look.fade_exit = false }
     coming(look, spring, dy, is_still)
 }
@@ -220,7 +223,7 @@ pub fn popover<Msg: std.Clone>(
     let w = std.num.min(wide, v.vp().w - EDGE * 2.0)
     let p = place(layer.at, w, 280.0, v.vp())
     let outside = v.scope_id().child(key).child("outside")
-    cover(mut v, key, comes_over(leaves, t, COMING, if p.under { -4.0 } else { 4.0 }), move close) { mut v =>
+    cover(mut v, key, comes_over(OverMotion { leaves }, t, COMING, if p.under { -4.0 } else { 4.0 }), move close) { mut v =>
         v.col("place", ui.Box { w: .Fill, h: .Fill, justify: if p.under { .Start } else { .End }, pad: ui.Insets { left: p.left, top: p.top, bottom: p.bottom } }) { mut v =>
             raised(mut v, pt(w), RADIUS_LG, t) { mut v =>
                 v.col("panel", ui.Box { w: pt(w), h: .Hug, style: v.style(floating(t, .Column, RADIUS_LG, ui.Insets.zero()).with_focus_for(outside)) }) { mut v => body(mut v) }
@@ -278,7 +281,7 @@ pub fn plain_sheet<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, s: SheetLook, 
     let (w, h) = (s.wide(v.vp()), s.high(v.vp()))
     let panel = ui.Box { w: pt(w), h: pt(h), style: v.style(floating(t, .Canvas, RADIUS_LG, ui.Insets.zero())) }
     if s.h <= 0.0 { panel.h = .Hug; panel.max_h = h }
-    cover(mut v, key, ui.Style { bg: .Some(t.laid(black(if t.look is .Dark { 0.5 } else { 0.25 }))), ..comes_over(s.leaves, t, COMING, 0.0, s.now) }, move close) { mut v =>
+    cover(mut v, key, ui.Style { bg: .Some(t.laid(black(if t.look is .Dark { 0.5 } else { 0.25 }))), ..comes_over(OverMotion { leaves: s.leaves, now: s.now }, t, COMING, 0.0) }, move close) { mut v =>
         v.row("place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: s.taken }) { mut v =>
             raised(mut v, pt(w), RADIUS_LG, t) { mut v =>
                 v.col("panel", panel) { mut v =>
@@ -398,7 +401,7 @@ pub fn tooltip_at<Msg>(mut v: ui.View<Msg>, text: str, at: ui.Rect, t: Theme, no
     let w = std.num.min(wide + 21.0, TIP_WIDE)
     let p = place(at, w, 40.0, v.vp())
     v.col("tooltip", ui.Box { w: .Fill, h: .Fill, justify: if p.under { .Start } else { .End }, pad: ui.Insets { left: p.left, top: p.top, bottom: p.bottom }
-        style: v.style(ui.Style { blocks_input: false, ..comes_over(true, t, HINTING, if p.under { -2.0 } else { 2.0 }, now) }) }) { mut v =>
+        style: v.style(ui.Style { blocks_input: false, ..comes_over(OverMotion { leaves: true, now }, t, HINTING, if p.under { -2.0 } else { 2.0 }) }) }) { mut v =>
         v.decorative()
         raised(mut v, pt(w), RADIUS_MD, t) { mut v =>
             v.col("card", ui.Box { w: pt(w), gap: SPACE_XS, style: v.style(floating(t, .Card, RADIUS_MD, ui.Insets.xy(10.0, 6.0))) }) { mut v =>

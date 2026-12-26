@@ -9,8 +9,6 @@ const UNDO: str = "undo-caught-up"
 /// What Home needs of the window besides its own state.
 struct AtHome {
     screen: screens.home.Home
-    /// By the number of a command here, Home's own number for it.
-    asked: Vec<(u64, u64)> = []
     /// When the user last did something in the window, so that Home knows how long they were away.
     touched: base.Moment = base.Moment { ms: 0 }
     toast: Option<u64> = .None
@@ -46,7 +44,7 @@ fn Mac.heed_home(mut a: Mac, msg: Msg, was: sidebar.On, mut cmds: ui.Cmds<Msg>) 
         match out {
             .Do { n, command, secret } => {
                 a.window.act(command.clone(), secret)
-                a.window.home.asked.push((a.window.count, n))
+                a.window.owes(.Home, n)
             }
             .Show(place) => a.window.leaves_home(place)
             .Caught => {
@@ -113,12 +111,6 @@ fn Window.home_takes(mut w: Window, came: Came) {
     // An inbox of one board isn't all of them.
     if it.page is .Inbox(_) && it.read != .Inbox(.None) { return }
     w.home.screen.take(it.page)
-}
-
-/// How a command ended. True when it was Home's and Home says why.
-fn Window.home_went(mut w: Window, n: u64, how: Ended) -> bool {
-    let .Some(own) = take_own(mut w.home.asked, n) else { return false }
-    w.home.screen.went(own, how.plain())
 }
 
 fn draw_home(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {

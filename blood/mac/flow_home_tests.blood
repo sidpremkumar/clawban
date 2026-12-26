@@ -193,3 +193,33 @@ test "without an engine Home keeps what it has, and says so" {
     r.clock(1)
     assert !r.says("Not connected")
 }
+
+test "Home and Work have fade places and fade on switch, while Workshop and full Try It stay instant" {
+    let r = homely()
+    let middle = ui.key("mac").child("screens").child("rest").child("middle")
+    assert r.a.window.place() == "home"
+    r.w.prefer(.Full)
+    let now: u64 = 1_000_000_000
+    r.w.input_with(mut r.a, .Tick { now_ns: now }, shown, heard)
+    r.w.invalidate()
+    let _ = r.w.step_with(r.a, mut ui.FakeShell {}, ui.OutlineText {}, shown)
+    let _ = r.a.window.fade.shown(r.a.window.place(), now)
+    // Switching Home -> Work changes place and triggers the screen-switch fade on `middle`.
+    r.a.window.side.on = .Work
+    assert r.a.window.place() == "work"
+    now += 16_666_667
+    r.w.input_with(mut r.a, .Tick { now_ns: now }, shown, heard)
+    r.w.invalidate()
+    let _ = r.w.step_with(r.a, mut ui.FakeShell {}, ui.OutlineText {}, shown)
+    assert r.a.window.fade.shown(r.a.window.place(), now)
+    r.w.invalidate()
+    let _ = r.w.step_with(r.a, mut ui.FakeShell {}, ui.OutlineText {}, shown)
+    let idx = r.w.slab.shown.find(middle) ?? 0
+    assert r.w.slab.shown.alpha[idx] < 0.2 && r.w.wants_frame_now()
+    // Workshop and Try It full screen stay instant (empty fade place).
+    r.a.window.tryit.full = true
+    assert r.a.window.place() == ""
+    r.a.window.tryit.full = false
+    r.a.window.side.on = .Workshop
+    assert r.a.window.place() == ""
+}
