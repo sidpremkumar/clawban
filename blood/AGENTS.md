@@ -245,8 +245,7 @@ of the app's own process should.
   **The sanitizers run only with `--all`**, for all packages: beside the rest they took half an hour more. `--sanitizers` runs them alone, which `main` does once a day
   (`docs/releasing.md`, "The sanitizers, once a day"). The check of a pull request names them as left out, with the changed
   packages that have native code. If you change native code, run `scripts/facts.py tests asan PACKAGE..` and `ubsan` for those yourself, and say so in the PR.
-- `scripts/grouped.py` runs the tests in three groups side by side, each with a database of its own, `build/db/test-1` to `-3`. Each of those, the sanitizers'
-  and the build's begins as a copy of what `blood check` just made, when that passed and the step has none of its own yet: else each did the front end again. It is red unless every test in the
+- `scripts/grouped.py` runs the tests in three groups side by side, each with a database of its own, `build/db/test-1` to `-3`. It is red unless every test in the
   source ran in exactly one of them, and says how many ran and how many Blood took over from an earlier run. With `--all`, `--asan` and `--ubsan` begin after them. A test stands in a file that ends with `_tests.blood`.
 - `scripts/not-on-27.txt` names the tests that aren't run on macOS 27, which the build Mac has. Whoever mends one takes its line out.
 - Tests don't run Objective-C: play a case for that.
