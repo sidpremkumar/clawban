@@ -87,14 +87,15 @@ some bar scripts/bar_test.sh
 some drain scripts/drain_test.sh
 some frame scripts/frame_test.sh
 some drop scripts/drop_test.sh
-# What `check` refuses has no tests to run: the steps with tests wait for its word.
+# What `check` refuses has no tests to run. The three groups begin beside it all the same: `blood test` checks what it runs by itself, and the wait was
+# a third of the check. The sanitizers, which come after them, wait for its word.
 check() { local code=0; scripts/facts.py beside blood --db build/db/check check || code=$?; echo $code >"$logs/check.code"; return $code; }
 some check check
 some lint lint
 # shellcheck disable=SC2046 # the packages are a list
 tests() {
-    if runs check; then until [ -s "$logs/check.code" ]; do sleep 0.2; done; [ "$(cat "$logs/check.code")" = 0 ] || { echo "FAIL  not run, as check failed"; return 1; }; fi
     if [ "$1" = test ]; then local code=0; scripts/facts.py beside scripts/grouped.py $(packages test) || code=$?; echo $code >"$logs/test.code"; return $code; fi
+    if runs check; then until [ -s "$logs/check.code" ]; do sleep 0.2; done; [ "$(cat "$logs/check.code")" = 0 ] || { echo "FAIL  not run, as check failed"; return 1; }; fi
     # Not beside the three groups: all five at once are more than the build Mac can carry, and tests come too late.
     if runs test; then until [ -s "$logs/test.code" ]; do sleep 0.2; done; fi
     scripts/facts.py beside scripts/facts.py tests "$1" $(packages "$1")
