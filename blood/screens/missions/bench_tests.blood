@@ -43,7 +43,7 @@ test "the workbench has the plan at the left and the one thing it asks at the ri
 test "what is decided and what waits is a strip, and each leads to more of it" {
     let r = at_bench_with(false, true) { mut row => samples.change(mut row) }
     assert r.strip() == "D1 ✓|D2|D3|D4|amended 77d0e4b2|Awaiting 5-lens review|AC 0/1|1 amendment|3 waves · parallel|1 assumed"
-    for (name, says) in [("D1 decided", "LOCKED DECISION"), ("The plan as it was approved", "FROZEN PLAN DIGESTS"), ("Assumed by the mate", "Lamps are white"), ("Mission details", "Draw blueprint canvas")] {
+    for (name, says) in [("D1 decided", "LOCKED DECISION"), ("The plan as it was approved", "FROZEN PLAN DIGESTS"), ("Assumed by the mate", "Lamps are white"), ("Mission settings", "Draw blueprint canvas")] {
         let was = r.find(name)
         r.press(name)
         assert r.a.s.over.is_some() && r.shows(says)
@@ -58,6 +58,112 @@ test "what is decided and what waits is a strip, and each leads to more of it" {
     assert built.strip(1) == "No decisions locked yet|S1 · abc1234 → def5678|2 waves · parallel" && progress(built.page.missions[1]) == "2/5 cards"
     built.press("S1: proof stale")
     assert built.shows("41 ropes")
+}
+
+test "the workbench says which mission it is, and leads to the board and to the board's other missions" {
+    let r = at_bench(false, false)
+    assert r.play("Board") == "the board"
+    let was = r.find("Mission Light the pier, switch")
+    r.press("Mission Light the pier, switch")
+    assert r.shows("Sort the ropes · Build · needs you") && r.shows("Board chat · 1 proposed")
+    r.key(.Escape)
+    assert r.a.s.over.is_none() && r.find("Mission Light the pier, switch") == was
+    let _ = r.play("Mission Light the pier, switch; Sort the ropes")
+    assert r.a.s.on == .Some(samples.id(2)) && r.shows("Mission Sort the ropes, switch") && !r.shows("Mission Light the pier, switch")
+    let _ = r.play("Mission Sort the ropes, switch; Board chat")
+    assert r.a.s.on.is_none()
+    // One that is done is no tab, and comes back from here.
+    r.page.missions[0].mission.phase = .Done
+    r.page.missions[0].next = [.Reopen]
+    r.news()
+    r.a.s.open(.Some(samples.id(2)))
+    r.settle()
+    let _ = r.outs()
+    assert r.play("Mission Sort the ropes, switch; Reopen") == "reopen 1"
+}
+
+/// The names of the buttons that say or do the next step, as far as the workbench draws them for it.
+priv fn button_for(step: data.NextStep) -> str {
+    match step {
+        .Plan => "", .Answer => "Hemp", .Approve => "Approve and make 4 cards", .KeepPlanning => "Keep planning", .Continue => "Continue to Wave 2", .Rerun => "Run checks again", .MarkDone => "Mark as done"
+        .Talk => "Open the chat", .TakeChange { .. } => "Approve amendment 2", .Look { .. } => "Look at the pull request"
+    }
+}
+
+/// Brings a sample mission to where that is its next step.
+priv fn leads_to(step: data.NextStep, mut row: data.MissionRow) {
+    match step {
+        .Answer => row.mission.questions.push(json.keep(data.Question { id: samples.id(71), question: "What are the ropes made of?", options: ["Hemp", "Steel"] }))
+        .Approve => row.next = [.Approve, .SendBack]
+        .KeepPlanning => { row.next = [.SendBack]; row.verdict = .Some(.Blocked) }
+        .TakeChange { .. } => samples.change(mut row)
+        .Look { .. } => row.next = [.MarkDone]
+        .Rerun => samples.closing(mut row)
+        .MarkDone => {
+            samples.closing(mut row)
+            row.mission.checks = [json.keep(data.Check { kind: .Bugs, state: .Passed }), json.keep(data.Check { kind: .Performance, state: .Passed })]
+        }
+        .Talk => { row.mission.phase = .Planning; row.next = [.MarkDone] }
+        .Plan | .Continue => {}
+    }
+}
+
+test "in every state the one main button is there and can be pressed, and nothing else stands out" {
+    // A proposal has no workbench. Of the others, those that the plan's sample is brought to and those of the build's.
+    let of_plan: Vec<data.NextStep> = [.Answer, .Approve, .KeepPlanning, .Talk]
+    let of_build: Vec<data.NextStep> = [.Continue, .TakeChange { seq: 2 }, .Look { pull: "https://example.com/harbour/pull/12" }, .Rerun, .MarkDone]
+    for second in [false, true] { for step in if second { of_build.clone() } else { of_plan.clone() } {
+        let r = at_bench_with(second, false) { mut row => leads_to(step, mut row) }
+        if step == .Talk {
+            r.mate(Mate { waits: true })
+            r.a.s.on(.Chat { open: false }, mut ui.Cmds.new<In>())
+            r.settle()
+        }
+        let row = r.page.missions[if second { 1 } else { 0 }].clone()
+        std.test.assert_eq(button_for(step), "${r.a.s.now(row).next}", "${Option<data.NextStep>.Some(step.clone())}")
+        // The others that stand beside it are plain.
+        for other in [data.NextStep.Approve, .KeepPlanning, .Continue, .Rerun] { assert (r.a.s.kind(row, other.clone()) == .Primary) == (other == step) }
+        let was = r.a.s.hides_chat()
+        if r.find(button_for(step)).is_none() { std.test.assert_eq(button_for(step), "not there", "there") }
+        r.press(button_for(step))
+        if r.a.s.outs.is_empty() && r.a.s.over.is_none() && r.a.s.hides_chat() == was { std.test.assert_eq(button_for(step), "nothing", "something") }
+    } }
+}
+
+test "a mission's settings are in one place, and change it at once" {
+    let r = at_bench(true, false)
+    r.press("Mission settings")
+    for words in ["HOW IT RUNS", "BRANCH ITS AGENTS START FROM", "Sync to Linear", "Every rope hangs where its boat lies.", "under New missions"] { assert r.shows(words) }
+    // As it is already.
+    assert r.play("Pause after each stage") == ""
+    assert r.play("Run to the end; Run to the end") == "run to the end"
+    r.a.s.answered(samples.id(2), "")
+    r.page.missions[1].mission.autonomy = .RunToEnd
+    r.news()
+    assert r.shows("Each stage starts once what it builds on is merged.")
+    assert r.play("Save") == ""
+    let said = r.play("Branch; >  next-spring ; Save")
+    if !said.contains("BaseBranch") || !said.contains("\"next-spring\"") { std.test.assert_eq("the branch", said, "next-spring") }
+    r.a.s.answered(samples.id(2), "")
+    assert r.play("Sync to Linear") == "sync false"
+    // From its menu in the chat it is the same.
+    let panel = rig()
+    let _ = panel.play("Sort the ropes; Mission actions; Mission settings")
+    assert panel.shows("HOW IT RUNS")
+}
+
+test "a mission is marked as done after it said what is still open, and nothing of that goes" {
+    let r = at_bench(true, false)
+    let _ = r.play("Mission actions; Mark as done")
+    for words in ["Mark \"Sort the ropes\" as done?", "STILL OPEN", "3 of 3 stages aren't merged", "1 agent is still running", "You can reopen it"] { assert r.shows(words) }
+    assert r.play("Cancel") == "" && r.a.s.over.is_none()
+    assert r.play("Mission actions; Mark as done; Mark as done") == "done 2"
+    // It is over: its page is gone, and the switcher has it to take back.
+    r.a.s.answered(samples.id(2), "")
+    r.page.missions[1].mission.phase = .Done
+    r.page.missions[1].next = [.Reopen]
+    r.news()
+    assert r.a.s.on.is_none() && r.a.s.done.len() == 1 && r.a.s.done[0].mission.title == "Sort the ropes"
 }
 
 test "how far a mission is and what its mate does are in a few words" {
@@ -103,7 +209,7 @@ test "no number answers while the user types, holds a key, is asked over it or l
     let r = at_bench(false, true)
     assert r.play("Your answer; >Tar; +1; -1") == "" && r.a.s.own[0].asked[0].words.value == "Tar"
     r.input(.Focus { id: ui.Id.none() })
-    r.press("Mission details")
+    r.press("Mission settings")
     assert r.play("+1; -1") == ""
     r.key(.Escape)
     r.input(.Focus { id: ui.Id.none() })
@@ -114,13 +220,16 @@ test "no number answers while the user types, holds a key, is asked over it or l
 test "the mate is asked for a canvas only by a press, once, and to draw it again" {
     let r = at_bench(false, false)
     assert r.play("+1; -1; +2; -2") == ""
-    r.mate(Mate { works: true, latest: "Drawing" })
+    // One that works may be at it already.
+    r.mate(Mate { works: true })
+    assert !r.shows("Draw blueprint canvas")
+    r.mate(Mate { latest: "Drawing" })
     assert r.play("Draw blueprint canvas; Draw blueprint canvas") == "tell made-up true"
     r.a.s.answered(samples.id(1), "")
     r.page.missions[0].mission.canvas_id = .Some(base.TextId { text: "plan" })
     r.board.board.canvases = [json.keep(data.Canvas { id: base.TextId { text: "plan" }, title: "The pier", updated_at: base.Moment { ms: 1 } })]
     r.news()
-    r.press("Mission details")
+    r.press("Mission settings")
     assert r.play("Refresh blueprint") == "tell made-up true"
 }
 
@@ -139,16 +248,18 @@ test "the chat is folded while there is something to decide, until the user show
     assert !r.a.s.hides_chat()
     // With nothing to decide the chat has most of the room.
     let quiet = at_bench_with(false, false) { mut row => row.mission.phase = .Planning; row.next = [] }
-    assert !quiet.a.s.hides_chat() && quiet.shows("All caught up on decisions")
+    assert !quiet.a.s.hides_chat() && quiet.shows("Now: The board's captain is planning")
     quiet.mate(Mate { works: true })
-    assert quiet.shows("Mate is updating the plan…")
+    assert quiet.shows("You are asked when there is something to decide.") && !quiet.shows("Draw blueprint canvas")
+    quiet.mate(Mate { waits: true })
+    assert quiet.shows("Now: The board's captain asks you something in the chat")
     for (whole, focus, high) in [(700.0f32, true, 308.0f32), (700.0, false, 476.0), (100.0, true, 210.0), (100.0, false, 260.0)] { assert (chat_height(whole, focus) - high).abs() < 0.5 }
 }
 
 test "Tab reaches all of the workbench" {
     for (second, asks, wanted) in [
-        (false, true, "D1 decided|D2 waits on you|Mission details|Draw blueprint canvas|Show on board|Mission actions|D2: What|Hemp|Your answer|Board captain chat")
-        (false, false, "Mission details|Mission actions|Keep planning|Approve anyway|Board captain chat"), (true, false, "S1: proof stale|Continue to Wave 2|Mission actions")
+        (false, true, "D1 decided|D2 waits on you|Mission settings|Draw blueprint canvas|Show on board|Mission actions|D2: What|Hemp|Your answer|Board captain chat")
+        (false, false, "Board|Mission Light the pier, switch|Mission settings|Mission actions|Keep planning|Approve anyway|Board captain chat"), (true, false, "S1: proof stale|Continue to Wave 2|Mission actions")
     ] {
         let r = at_bench(second, asks)
         std.test.assert_eq("$second $asks", r.misses(wanted), "")
@@ -204,8 +315,9 @@ test "neither side of the workbench sticks out, in a narrow window and in large 
             r.a.t = kit.Theme.new(.Dark, .Mac, kit.Zoom.nearest(zoom.to_f64()))
             r.settle()
             let (middle, out) = (wide - 400.0, "")
-            // The strip scrolls sideways.
-            for node in r.w.a11y.curr.nodes { if r.w.rect_of(node.id) is .Some(at) && at.w > 0.0 && at.y > r.a.t.scaled(36.0) {
+            // The strip under the mission's name scrolls sideways.
+            let strip = r.a.t.bar(.Header)
+            for node in r.w.a11y.curr.nodes { if r.w.rect_of(node.id) is .Some(at) && at.w > 0.0 && (at.y + at.h <= strip + 0.5 || at.y > strip + r.a.t.scaled(36.0)) {
                 let end = if at.x >= middle { wide } else { middle }
                 if at.x + at.w > end + 0.5 && at.w < wide - 1.0 { out.push(r.w.a11y.speak(node.id)) }
             } }

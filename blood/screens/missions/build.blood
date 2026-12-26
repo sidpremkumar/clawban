@@ -30,13 +30,13 @@ fn draw_build(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme)
             for w in 0..waves.len() { for i in waves[w] { draw_built(mut v, s, row, row.stages[i], if ordered { w + 1 } else { 0 }, t) } }
         }
         draw_chain(mut v, row, s.inside(), t)
-        draw_changes(mut v, s, m, t)
+        draw_changes(mut v, s, row, t)
         if m.questions.len() > 0 { v.row("asks", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
             kit.symbol(mut v, "icon", "questionmark.bubble.fill", t.icon(.Meta), t.color(.AmberText))
             v.text("words", "Waiting on your decision", t.strong(mut v, .Meta, .AmberText))
         } } else if continue_of(row) is .Some(go) {
             // A change to the plan is settled first.
-            draw_go(mut v, s, row, go, if waiting > 0 { .Plain } else { .Primary }, t)
+            draw_go(mut v, s, row, go, s.kind(row, .Continue), t)
         } else if row.let_go is .Some(press) && go_of(press) is .Some(go) { small(mut v, "goes-on", go.goes_on(row, s.most()), .TextDim, t) }
     }
 }
@@ -122,7 +122,8 @@ fn draw_digests(mut v: ui.View<In>, m: data.Mission, zone_minutes: i64, t: kit.T
 }
 
 /// The amendments and what escaped the plan. Nothing while there are none.
-priv fn draw_changes(mut v: ui.View<In>, s: Screen, m: data.Mission, t: kit.Theme) {
+priv fn draw_changes(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme) {
+    let m: view data.Mission = row.mission
     let title = changes_title(m)
     if title == "" { return }
     let (open, waiting) = (s.amends(m), pending(m))
@@ -132,11 +133,7 @@ priv fn draw_changes(mut v: ui.View<In>, s: Screen, m: data.Mission, t: kit.Them
             sum_with(mut v, "line", s.inside() - 24.0 - t.icon(.Micro), title, if waiting > 0 { "$waiting PENDING" } else { "" }, .Amber, true, t)
         }
         if !open { return }
-        let first = true
-        for one in m.amendments {
-            draw_amendment(mut v, s, m.id, one.value, first && one.value.status == .Pending, t)
-            if one.value.status == .Pending { first = false }
-        }
+        for one in m.amendments { draw_amendment(mut v, s, m.id, one.value, s.kind(row, .TakeChange { seq: one.value.seq }), t) }
         if m.escapes.len() > 0 { label(mut v, "escapes", "ESCAPES", t) }
         for one in m.escapes { v.col(one.value.id.text(), ui.Box { gap: 2.0 }) { mut v =>
             v.row("line", ui.Box { gap: 5.0 }) { mut v =>
@@ -150,8 +147,8 @@ priv fn draw_changes(mut v: ui.View<In>, s: Screen, m: data.Mission, t: kit.Them
     }
 }
 
-/// `first` is the one to decide next.
-priv fn draw_amendment(mut v: ui.View<In>, s: Screen, id: base.Id<base.of.Mission>, one: data.Amendment, first: bool, t: kit.Theme) {
+/// `kind` is how its button looks: the first that waits is the one to decide next.
+priv fn draw_amendment(mut v: ui.View<In>, s: Screen, id: base.Id<base.of.Mission>, one: data.Amendment, kind: kit.Kind, t: kit.Theme) {
     let (is, tone): (str, kit.Tone) = match one.status { .Pending => ("PENDING", .Amber), .Approved => ("APPROVED", .Green), .Rejected => ("REJECTED", .Red) }
     boxed(mut v, "amendment-${one.seq}", "Amendment ${one.seq}, $is: ${one.summary}", .Some(tone), t) { mut v =>
         let (name, n) = ("AMENDMENT #${one.seq}", one.affected_stages.len())
@@ -177,7 +174,7 @@ priv fn draw_amendment(mut v: ui.View<In>, s: Screen, id: base.Id<base.of.Missio
         }
         let title = "Approve amendment ${one.seq}"
         if one.status == .Pending { draw_pair(mut v, "acts", s.inside() - 18.0, (title.clone(), "Reject"), t) { mut v, i =>
-            if i == 0 { act_button(mut v, "approve", title, kit.ButtonLook { kind: if first { .Primary } else { .Plain } }, s, id, .Amend { seq: one.seq, approved: true }, t) }
+            if i == 0 { act_button(mut v, "approve", title, kit.ButtonLook { kind }, s, id, .Amend { seq: one.seq, approved: true }, t) }
             else { act_button(mut v, "reject", "Reject", kit.ButtonLook {}, s, id, .Amend { seq: one.seq, approved: false }, t) }
         } }
     }
@@ -215,7 +212,7 @@ fn draw_checks(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme
             }
         }
         draw_pair(mut v, "acts", s.inside(), ("Run checks again", if offers(row, .FinishAnyway) { "Finish anyway" } else { "" }), t) { mut v, i =>
-            if i == 0 { act_button(mut v, "again", "Run checks again", kit.ButtonLook { kind: if failed { .Primary } else { .Plain }, tip: if m.check_requested_at.is_none() { "The mate hasn't got the last request yet." } else { "" } }, s, m.id, .Rerun, t); return }
+            if i == 0 { act_button(mut v, "again", "Run checks again", kit.ButtonLook { kind: s.kind(row, .Rerun), tip: if m.check_requested_at.is_none() { "The mate hasn't got the last request yet." } else { "" } }, s, m.id, .Rerun, t); return }
             let from = v.scope_id().child("finish").child("press")
             let busy = s.own_at(m.id) is .Some(i) && s.own[i].waits == .Some(.FinishAnyway)
             kit.button(mut v, "finish", "Finish anyway", kit.ButtonLook { busy, disabled: !busy && !s.may(m.id, .FinishAnyway) }, t, .Ask { mission: m.id, act: .FinishAnyway, from })

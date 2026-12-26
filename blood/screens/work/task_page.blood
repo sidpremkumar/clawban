@@ -153,7 +153,7 @@ priv fn draw_page_top(mut v: ui.View<In>, s: Work, t: kit.Theme) {
             if stands is .Some(it) { v.text("state", it.state.label(), t.words(mut v, .Meta, .TextDim)); if it.pill != "" && s.width >= 620.0 { draw_pill(mut v, it, t) } }
         }
         if !s.is_split() { kit.segmented(mut v, "half", "Which half shows", ["Chat", "Details"], if s.is_talk { 0 } else { 1 }, t, { pick => In.Half { pick } }) }
-        if place is .Some(there) { kit.icon_button(mut v, "full", if there is .Card(_) { "Open the card" } else { "Open full chat" }, "arrow.up.forward.square", kit.ButtonLook { kind: .Bare }, t, .Show(there.clone())) }
+        if place is .Some(there) { kit.icon_button(mut v, "full", match there { .Card(_) => "Open the card", .Mission { .. } => "Open the mission", _ => "Open full chat" }, "arrow.up.forward.square", kit.ButtonLook { kind: .Bare }, t, .Show(there.clone())) }
     }
     kit.rule(mut v, "under", t)
 }

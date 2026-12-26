@@ -50,10 +50,24 @@ fn Work.tested(s: Work) -> Vec<Tested> {
     out
 }
 
-fn waiting_change(row: data.MissionRow) -> Option<data.Amendment> { if row.mission.amendments.find({ one => one.value.status == .Pending }) is .Some(one) { .Some(one.value.clone()) } else { .None } }
 fn next_stages(row: data.MissionRow) -> Option<(u32, Vec<str>)> {
     for one in row.next { if one is .Continue { wave, stages, .. } { return .Some((wave, stages.clone())) } }
     .None
+}
+
+/// What happens in the open mission now, in the same words as on its board.
+fn Work.now_of(s: Work, row: data.MissionRow) -> Option<data.MissionNow> {
+    let .Some(.Mission { board, .. }) = s.open else { return .None }
+    let page: view data.BoardPage = s.reads_of[s.read_at(board)?].page
+    .Some(row.now(page, page.lead_of(row.mission)))
+}
+
+/// The button that does the next step here. Questions, the chat and pull requests aren't answered on this page.
+fn act_for(step: data.NextStep) -> Option<Act> {
+    match step {
+        .Plan => .Some(.Plan), .Approve => .Some(.Approve), .KeepPlanning => .Some(.KeepPlanning), .Continue => .Some(.Continue), .Rerun => .Some(.Rerun), .MarkDone => .Some(.MarkDone)
+        .TakeChange { .. } => .Some(.TakeChange), .Answer | .Talk | .Look { .. } => .None
+    }
 }
 
 /// The buttons of the open mission, as the engine offers them. Those that delete something stay on the board, which says first what goes.
@@ -64,7 +78,8 @@ fn acts_of(row: data.MissionRow) -> Vec<(str, Act)> {
             .Plan => out.push(("Plan it", .Plan)), .Approve => out.push(("Approve plan", .Approve)), .SendBack => out.push(("Keep planning", .KeepPlanning)), .ApproveAnyway => out.push(("Approve anyway", .ApproveAnyway))
             .ResolveAmendment => out.append_move([("Approve change", Act.TakeChange), ("Leave it as it was", Act.LeaveChange)])
             .Continue { wave, stages, .. } => out.push((data.continues(wave, stages), .Continue))
-            .Rerun => out.push(("Run the checks again", .Rerun)), .FinishAnyway => out.push(("Finish anyway", .FinishAnyway)), .Decline | .Cancel(_) => ()
+            .Rerun => out.push(("Run the checks again", .Rerun)), .FinishAnyway => out.push(("Finish anyway", .FinishAnyway)), .Reopen => out.push(("Reopen", .Reopen))
+            .MarkDone => out.push(("Mark as done", .MarkDone)), .Decline | .Cancel(_) => ()
         }
     }
     out
@@ -193,13 +208,29 @@ priv fn draw_controls(mut v: ui.View<In>, s: Work, row: data.MissionRow, t: kit.
             kit.badge(mut v, "phase", row.mission.phase.label(), kit.BadgeLook { as_: .Pill }, t)
             if row.mission.base_branch is .Some(branch) { kit.one_line(mut v, "branch", "onto $branch", t.words(mut v, .Meta, .TextDim)) }
         }
+        let now = s.now_of(row)
+        if now is .Some(it) {
+            v.col("now", ui.Box { gap: 2.0 }) { mut v =>
+                v.text("title", it.title, t.strong(mut v, .Body, .Text))
+                v.text("about", it.about, t.words(mut v, .Meta, .TextDim))
+            }
+        }
+        let main: Option<Act> = if now is .Some(it) && it.next is .Some(step) { act_for(step) } else { .None }
+        if main.is_none() && now is .Some(it) && it.next is .Some(step) {
+            // Its answer is given somewhere else, so the one main button leads there.
+            if step is .Look { pull } { kit.button(mut v, "next", "Look at the pull request", kit.ButtonLook { kind: .Primary, icon: "arrow.triangle.pull" }, t, .Show(.Page { url: pull.clone() })) }
+            else if s.open is .Some(.Mission { board, mission }) { kit.button(mut v, "next", if step is .Answer { "Answer it" } else { "Open the chat" }, kit.ButtonLook { kind: .Primary }, t, .Show(.Mission { board, mission })) }
+        }
         let busy = s.sent.is_busy(act_key(row))
         if !acts.is_empty() {
             let widths: Vec<f32> = [kit.button_width(mut v, one.0, t) for one in acts]
             kit.flow(mut v, "buttons", s.detail_wide() - 4.0 * INSIDE - 2.0, 8.0, widths, { mut v, i =>
-                kit.button(mut v, "do-$i", acts[i].0, kit.ButtonLook { kind: if i == 0 { .Primary } else { .Plain }, disabled: busy || s.apart != "" }, t, .Do { act: acts[i].1 })
+                kit.button(mut v, "do-$i", acts[i].0, kit.ButtonLook { kind: if main == .Some(acts[i].1) { .Primary } else { .Plain }, disabled: busy || s.apart != "" }, t, .Do { act: acts[i].1 })
             }, .Whole)
         }
+        // Seen before "Mark as done" is pressed, as nothing asks again.
+        let open = if row.next.contains(.MarkDone) { row.still_open() } else { [] }
+        if !open.is_empty() { v.text("open", "Still open: ${std.text.join(open, " · ")}", t.words(mut v, .Meta, .TextFaint)) }
         if s.sent.trouble_of(act_key(row)) is .Some(it) { v.text("trouble", it.line(), t.words(mut v, .Meta, .RedText)) }
     }
 }

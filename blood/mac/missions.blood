@@ -12,6 +12,8 @@ struct Missions {
     of: Option<base.Id<base.of.Board>> = .None
     /// The mission to open once its board shows.
     goal: Option<(base.Id<base.of.Board>, base.Id<base.of.Mission>)> = .None
+    /// Whether it opens on its workbench, and not beside the board.
+    to_bench: bool = false
 }
 
 /// `room` is what they are drawn in, over the chat.
@@ -53,6 +55,10 @@ fn Window.show_missions(mut w: Window) {
             // What was only proposed is on the board's own tab.
             let begun = them.missions.any({ row => row.mission.id == id && row.mission.phase != .Proposed })
             w.missions.screen.open(if begun { .Some(id) } else { .None })
+            if begun && w.missions.to_bench {
+                w.missions.screen.fold(false)
+                if !w.has_yard() { w.turn_yard() }
+            }
         }
         w.panel.mates = []
         w.panel.mate_notes = [(data.Seat.MissionMate(row.mission.id), left.value.clone()) for row in them.missions if row.mission.handoff_digest is .Some(left)]
@@ -89,19 +95,17 @@ fn Window.heed_missions(mut w: Window) {
                 w.act(command.clone())
                 w.load_crane(command)
                 // Its buttons wait for that. Showing a tab waits for nothing.
+                // One that is done has no buttons there: the window itself says why it can't be opened again.
+                if command is .Mission(.Reopen { .. }) { continue }
                 if (if command is .Mission(what) { what.mission() } else { w.missions.screen.on }) is .Some(id) { w.missions.asked.push((w.count, id)) }
             }
             .Wish(.Filter(wanted)) => {
-                let to = wanted
-                // The cards are on the board, so in the yard this always shows them.
-                if w.panel.in_yard() {
-                    to = w.missions.screen.on
-                    w.missions.screen.filter = to
-                    w.leave_yard()
-                }
-                w.panel.left.filter_mission = to
+                // The cards are on the board. That it shows all of them again, as another mission is open now, leaves the user in the yard.
+                if wanted.is_some() { w.leave_yard() }
+                w.panel.left.filter_mission = wanted
                 w.keep_panel()
             }
+            .Wish(.Board) => w.leave_yard()
             .Wish(.Workbench(id)) => w.open_bench(id)
             .Wish(.Mention(id)) => w.mention(id)
             .Wish(.ViewProof { mission, title, stage, ac_id, capsule_id }) => w.open_mission_proof(MissionProofRef { mission_id: mission, title: title.clone(), stage: stage.clone(), ac_id: ac_id.clone(), capsule_id: capsule_id.clone() })

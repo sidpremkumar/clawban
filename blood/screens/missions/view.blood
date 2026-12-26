@@ -44,6 +44,7 @@ priv fn draw_rail(mut v: ui.View<In>, key: str, s: Screen, r: u64, t: kit.Theme)
 priv fn draw_parts(mut v: ui.View<In>, s: Screen, on: Option<u64>, t: kit.Theme) {
     kit.scroll(mut v, "mission", if on is .Some(_) { "Mission" } else { "Missions that wait on you" }, s.list, kit.ScrollLook {}, t, { what => In.Scroll { what } }) { mut v, i =>
         match s.parts[i] {
+            .Now => part(mut v, "now", { mut v => if on is .Some(r) { draw_now(mut v, s, s.rows[r], t) } }, 8.0)
             .Overview => part(mut v, "overview") { mut v => if on is .Some(r) { draw_overview(mut v, s, s.rows[r], t) } }
             .Plan => part(mut v, "plan") { mut v => if on is .Some(r) { draw_plan(mut v, s, s.rows[r], t) } }
             .Build => part(mut v, "build") { mut v => if on is .Some(r) { draw_build(mut v, s, s.rows[r], t) } }
@@ -51,7 +52,6 @@ priv fn draw_parts(mut v: ui.View<In>, s: Screen, on: Option<u64>, t: kit.Theme)
             .Asks(id) => part(mut v, "asks-${id.text()}", { mut v => if s.row(id) is .Some(r) { draw_asks(mut v, s, s.rows[r].mission, t) } }, 10.0)
             .Waits(id) => part(mut v, "waits-${id.text()}", { mut v => if s.row(id) is .Some(r) { draw_waits(mut v, s, s.rows[r], t) } }, 10.0)
             .Proposal(id) => part(mut v, id.text(), { mut v => if s.row(id) is .Some(r) { draw_proposal(mut v, s, s.rows[r].mission, t) } }, 10.0)
-            .CaughtUp => part(mut v, "caught-up", { mut v => if on is .Some(r) { draw_caught_up(mut v, s, s.rows[r].mission, t) } }, 10.0)
         }
     }
 }
@@ -203,7 +203,8 @@ priv fn draw_header(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.
     // A long name takes a second line before the buttons go under it.
     let name = std.num.min(v.measure_text(m.title, t.font_in(.Body, ui.FACE_SEMIBOLD)), t.scaled(150.0)) + kit.badge_width(mut v, phase, t) + t.icon(.Micro) * 1.2 + 22.0
     if row.cards > 0 { name += v.measure_text("${row.done}/${row.cards}", t.font(.Mono)) + 5.0 }
-    let parts: Vec<(HeadPart, f32)> = [(.Name, name)]
+    // The workbench has its name over the plan.
+    let parts: Vec<(HeadPart, f32)> = if s.is_at_bench { [] } else { [(.Name, name)] }
     let (mate, does) = mate_words(m, s.bench.mate)
     let steps = steps_of(m)
     if s.is_at_bench {
@@ -212,7 +213,7 @@ priv fn draw_header(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.
     } else if n > 0 { parts.push((.Needs, kit.badge_width(mut v, needs, t) + 12.0)) }
     if !m.has_mate() && !s.is_folded() && s.board is .Some(_) { parts.push((.With, kit.badge_width(mut v, with, t))) }
     if s.is_folded() && next_words(row) is .Some(words) { parts.push((.Next, kit.button_width(mut v, words, t))) }
-    if !s.is_at_bench { parts.push((.Canvas, if bench is .Some(_) && !small { kit.button_width(mut v, "Workbench", t, true) } else { t.icon_button() })) }
+    if !s.is_at_bench && (bench.is_some() || s.offers_canvas(m)) { parts.push((.Canvas, if bench is .Some(_) && !small { kit.button_width(mut v, "Workbench", t, true) } else { t.icon_button() })) }
     parts.push((.Filter, t.icon_button()))
     parts.push((.Menu, t.icon_button()))
     let widths: Vec<f32> = [part.1 for part in parts]
@@ -224,7 +225,7 @@ priv fn draw_header(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.
                 kit.tip(mut v, "Phase: $phase")
             }
             .Mate => kit.badge(mut v, "mate", mate, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(does)), tip: "What you lock goes to the mission's mate" }, t)
-            .Name => if s.is_at_bench { v.text_box("title", m.title, .Fill, .Hug, t.strong(mut v, .Body, .Text)) } else { pressed(mut v, "fold", "$phase: ${m.title}", if s.folded { "Show the mission" } else { "Fold the mission away" }, if s.folded { 0u8 } else { ui.EXPANDED }, .Fill, ui.Style {}, t, .Fold) { mut v =>
+            .Name => { pressed(mut v, "fold", "$phase: ${m.title}", if s.folded { "Show the mission" } else { "Fold the mission away" }, if s.folded { 0u8 } else { ui.EXPANDED }, .Fill, ui.Style {}, t, .Fold) { mut v =>
                 kit.symbol(mut v, "arrow", if s.folded { "chevron.right" } else { "chevron.down" }, t.icon(.Micro), t.color(.TextFaint))
                 if s.is_tight(t) { v.col("words", ui.Box { gap: 2.0 }) { mut v =>
                     v.row("about", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
@@ -254,12 +255,12 @@ priv fn draw_header(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.
             }
             .Filter => {
                 let alone = s.filter == .Some(id)
-                let tip = if alone { "The board shows only this mission's cards. Click to show them all." } else { "Show only this mission's cards on the board" }
-                kit.icon_button(mut v, "filter", if alone { "Showing on board" } else { "Show on board" }, "line.3.horizontal.decrease", kit.ButtonLook { on: .Some(alone), tip }, t, .Wish(.Filter(if alone { .None } else { .Some(id) })))
+                let tip = if alone && s.is_at_bench { "The board shows only this mission's cards. Click to go there." } else if alone { "The board shows only this mission's cards. Click to show them all." } else { "Show only this mission's cards on the board" }
+                kit.icon_button(mut v, "filter", if alone { "Showing on board" } else { "Show on board" }, "line.3.horizontal.decrease", kit.ButtonLook { on: .Some(alone), tip }, t, .Wish(.Filter(if alone && !s.is_at_bench { .None } else { .Some(id) })))
             }
             .Menu => {
                 let from = v.scope_id().child("menu").child("press")
-                kit.icon_button(mut v, "menu", "Mission actions", "ellipsis", kit.ButtonLook { disabled: !s.may(id, .Cancel), tip: "More: cancel mission…" }, t, .Menu { mission: id, from })
+                kit.icon_button(mut v, "menu", "Mission actions", "ellipsis", kit.ButtonLook { tip: "Settings, mark as done, cancel" }, t, .Menu { mission: id, from })
             }
         } }
     }
@@ -278,7 +279,7 @@ priv fn next_words(row: data.MissionRow) -> Option<str> {
 priv fn draw_next(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme) {
     let id = row.mission.id
     let words = next_words(row) ?? ""
-    if row.mission.phase == .Approve { kit.button(mut v, "review", words, kit.ButtonLook { kind: .Primary }, t, .Fold) }
+    if row.mission.phase == .Approve { kit.button(mut v, "review", words, kit.ButtonLook { kind: if s.now(row).who is .You { .Primary } else { .Plain } }, t, .Fold) }
     else if continue_of(row) is .Some(go) {
         act_button(mut v, "continue", words, kit.ButtonLook { kind: .Primary, tip: go.titles(row) }, s, id, .Continue, t)
     }
@@ -367,8 +368,10 @@ pub fn draw_over(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
     kit.tooltip(mut v, s.layers, t)
     let Some(over) = s.over else { return }
     if s.layers.open.len() == 0 { return }
+    let items: Vec<kit.MenuItem> = match over { .Menu(id) => [one.0.clone() for one in s.menu(id)], .Switch => [one.0.clone() for one in s.places()], _ => [] }
     match over {
-        .Menu(_) => kit.menu(mut v, key, "Mission actions", s.layers.open[0], [kit.MenuItem { label: "Cancel mission…", kind: .Danger }], t.scaled(170.0), t, { what => In.Pick { what } })
+        .Menu(id) => kit.menu(mut v, key, "Mission actions", s.layers.open[0], items, t.scaled(170.0), t, { what => In.Pick { what } })
+        .Switch => kit.menu(mut v, key, "Missions of this board", s.layers.open[0], items, t.scaled(300.0), t, { what => In.Pick { what } })
         .Peek { mission, what } => if s.row(mission) is .Some(r) { draw_peek(mut v, key, s, s.rows[r], what, t) }
         .Ask { mission, act } => if s.row(mission) is .Some(r) { draw_ask(mut v, key, s, s.rows[r], act, t) }
     }
@@ -378,11 +381,21 @@ priv fn draw_ask(mut v: ui.View<In>, key: str, s: Screen, row: data.MissionRow, 
     let m: view data.Mission = row.mission
     let cancels = act == .Cancel
     let finishes = act == .FinishAnyway
-    let title = if cancels { "Cancel \"${m.title}\"?" } else if finishes { "Finish \"${m.title}\" without every check passing?" } else { "Approve \"${m.title}\" before the 5-lens review finishes?" }
+    let closes = act == .MarkDone
+    let title = if closes { "Mark \"${m.title}\" as done?" } else if cancels { "Cancel \"${m.title}\"?" } else if finishes { "Finish \"${m.title}\" without every check passing?" } else { "Approve \"${m.title}\" before the 5-lens review finishes?" }
     let look = kit.SheetLook { title: title.clone(), w: t.scaled(440.0), fits: s.found.total(), taken: s.taken }
     let wide = look.wide(v.vp())
     kit.sheet(mut v, key, look, t, .Layer { what: .Close }, { mut _v => }, { mut v => kit.sheet_body(mut v, title, s.found, t, { what => In.Found { what } }) { mut v =>
         v.col("words", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
+            if closes {
+                v.text_box("about", "Its tab goes away, and its mate is told to stop. Its cards, its plan and its pull requests stay as they are. You can reopen it from the list of missions in the Shipping Yard.", .Fill, .Hug, t.words(mut v, .Body, .Text))
+                let open = row.still_open()
+                if open.is_empty() { small(mut v, "nothing", "Nothing of it is open any more.", .TextDim, t) } else { boxed(mut v, "open", "Still open", .Some(.Amber), t) { mut v =>
+                    v.text("title", "STILL OPEN", t.strong(mut v, .Micro, .AmberText))
+                    bullets(mut v, "each", open, .Text, t)
+                } }
+                return
+            }
             if !cancels {
                 let words = if finishes { "The mission closes and its tab goes away. Nothing is merged." } else { "The minion hasn't finished vetting rev ${m.plan_revision ?? 1} yet. Approving now creates ${kit.counted(row.stages.len(), "stage card")} and freezes the plan without waiting for the 5-lens verdict." }
                 v.text_box("about", words, .Fill, .Hug, t.words(mut v, .Body, .Text))
@@ -398,7 +411,7 @@ priv fn draw_ask(mut v: ui.View<In>, key: str, s: Screen, row: data.MissionRow, 
             small(mut v, "which", "Cards no agent has worked on. Cards with an agent, a branch or a PR, hands-off cards and Done cards are never deleted.$linear", .TextDim, t)
         }
     } }, { mut v =>
-        let go: str = if cancels { "Cancel mission" } else if finishes { "Finish anyway" } else { "Approve anyway" }
+        let go: str = if closes { "Mark as done" } else if cancels { "Cancel mission" } else if finishes { "Finish anyway" } else { "Approve anyway" }
         kit.foot(mut v, kit.Foot { wide, close: if cancels { "Keep mission" } else { "Cancel" }, go, danger: cancels }, t, .Layer { what: .Close }, .Yes)
     })
 }

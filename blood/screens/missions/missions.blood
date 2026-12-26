@@ -7,6 +7,8 @@ namespace screens.missions
 
 /// What only the window can do.
 @derive(Eq) pub enum Wish {
+    /// Back from the workbench to the board.
+    Board
     /// Shows only this mission's cards on the board, or all of them again.
     Filter(Option<base.Id<base.of.Mission>>)
     /// The mission's canvas beside its decisions.
@@ -20,17 +22,19 @@ namespace screens.missions
 
 /// What a press does to a mission. Each is one command of the user's.
 @derive(Copy, Eq) pub enum Act {
-    Plan, Decline, Approve, SendBack, ApproveAnyway, Cancel, Continue, Rerun, FinishAnyway, Canvas, Sync
+    Plan, Decline, Approve, SendBack, ApproveAnyway, Cancel, Continue, Rerun, FinishAnyway, MarkDone, Canvas, Sync
+    /// How it runs from now on, and the branch its agents start from as the user wrote it.
+    Run(data.Autonomy), Branch
     /// A change to the approved plan, by its number.
     Amend { seq: u32, approved: bool }
     Answer { question: base.Id<base.of.Question> }
 }
 
 /// Those that ask first.
-priv fn asks_first(act: Act) -> bool { act is .Cancel | .ApproveAnyway | .FinishAnyway }
+priv fn asks_first(act: Act) -> bool { act is .Cancel | .ApproveAnyway | .FinishAnyway | .MarkDone }
 
 /// What a control of the open mission shows more of, beside it.
-@derive(Copy, Eq) pub enum Peek { Scope(data.ScopeLens), Proof(base.Id<base.of.Stage>), Digest, Decision(u32), Assumed, Details }
+@derive(Copy, Eq) pub enum Peek { Scope(data.ScopeLens), Proof(base.Id<base.of.Stage>), Digest, Decision(u32), Assumed, Settings }
 
 pub enum In {
     /// To a mission's tab, or the board's own.
@@ -64,6 +68,10 @@ pub enum In {
     Chat { open: bool }
     Strip { what: kit.ScrollIn }
     Page { what: kit.ScrollIn }
+    /// The list of the board's missions, under the title of the one on show.
+    Switch { from: ui.Id }
+    /// What the user writes as the branch of the mission.
+    Branch { mission: base.Id<base.of.Mission>, what: kit.FieldIn }
 }
 
 /// A lens the user picked or closed, and the review they did it in: a new one opens on its own worst.
@@ -86,6 +94,8 @@ struct Own {
     autonomy: Option<data.Autonomy> = .None
     /// What is missing from the plan, in their words.
     note: ui.TextField = ui.TextField {}
+    /// The branch in its settings, until it is saved.
+    branch: ui.TextField = ui.TextField {}
     details: bool = false
     whole: bool = false
     picked: Option<Picked> = .None
@@ -99,10 +109,10 @@ struct Own {
 }
 
 /// What lies over the window.
-@derive(Copy, Eq) enum Over { Menu(base.Id<base.of.Mission>), Peek { mission: base.Id<base.of.Mission>, what: Peek }, Ask { mission: base.Id<base.of.Mission>, act: Act } }
+@derive(Copy, Eq) enum Over { Switch, Menu(base.Id<base.of.Mission>), Peek { mission: base.Id<base.of.Mission>, what: Peek }, Ask { mission: base.Id<base.of.Mission>, act: Act } }
 
 /// A row of what is under the header.
-@derive(Copy, Eq) enum Part { Overview, Plan, Build, Checks, Asks(base.Id<base.of.Mission>), Waits(base.Id<base.of.Mission>), Proposal(base.Id<base.of.Mission>), CaughtUp }
+@derive(Copy, Eq) enum Part { Now, Overview, Plan, Build, Checks, Asks(base.Id<base.of.Mission>), Waits(base.Id<base.of.Mission>), Proposal(base.Id<base.of.Mission>) }
 
 /// The least a row can be high; the layout finds out how high it is.
 const GUESS: f32 = 60.0
@@ -143,6 +153,8 @@ pub struct Screen {
     live: Option<base.Id<base.of.Mission>> = .None
     board: Option<data.BoardPage> = .None
     rows: Vec<data.MissionRow> = []
+    /// Those that were done last, which can be opened again.
+    done: Vec<data.MissionRow> = []
     own: Vec<Own> = []
     /// What was typed before the last fault or on another board, until its mission is there.
     kept: Vec<Kept> = []
@@ -185,6 +197,7 @@ pub fn Screen.show(mut s: Screen, board: data.BoardPage, page: data.MissionsPage
     if other { s.kept = s.typed(); s.forget() }
     s.board = .Some(board.clone())
     s.rows = page.missions.filter({ r => r.mission.phase.is_open() }).map({ r => r.clone() })
+    s.done = finished(page)
     let there: Vec<base.Id<base.of.Mission>> = [row.mission.id for row in s.rows]
     s.own.retain({ o => there.contains(o.id) })
     for i in 0..s.rows.len() {
@@ -206,9 +219,18 @@ pub fn Screen.show(mut s: Screen, board: data.BoardPage, page: data.MissionsPage
     if s.on is .Some(id) && !s.has_tab(id) { s.turn(.None) }
     if s.filter is .Some(id) && s.row(id).is_none() { s.set_filter(.None) }
     if s.reading is .Some((id, _)) && !s.has_plan(id) { s.reading = .None }
-    let gone = match s.over { .Some(.Menu(id)) => !s.may(id, .Cancel), .Some(.Ask { mission, act }) => !s.may(mission, act), .Some(.Peek { mission, what }) => !s.has_peek(mission, what), .None => false }
+    let gone = match s.over { .Some(.Switch) => !s.is_at_bench, .Some(.Menu(id)) => !s.has_tab(id), .Some(.Ask { mission, act }) => !s.may(mission, act), .Some(.Peek { mission, what }) => !s.has_peek(mission, what), .None => false }
     if gone { s.close() }
     s.arrange()
+}
+
+/// How many of the missions that are done are offered to be opened again.
+priv const FINISHED: u64 = 3
+priv fn finished(page: data.MissionsPage) -> Vec<data.MissionRow> {
+    let all = page.missions.filter({ r => r.mission.phase == .Done && r.next.contains(.Reopen) }).map({ r => r.clone() })
+    all.sort_by { a, b => b.mission.updated_at.ms.cmp(a.mission.updated_at.ms) }
+    all.truncate(FINISHED)
+    all
 }
 
 /// Another board: nothing of the last one's stays.
@@ -240,7 +262,7 @@ fn Screen.has_peek(s: Screen, id: base.Id<base.of.Mission>, what: Peek) -> bool 
         .Digest => (s.is_at_bench || m.phase == .Build) && m.original_plan_digest.is_some()
         .Decision(number) => s.is_at_bench && m.decisions.any({ one => one.value.number == number })
         .Assumed => s.is_at_bench && m.agent_defaults.len() > 0
-        .Details => s.is_at_bench
+        .Settings => is_started(m)
     }
 }
 fn Screen.shows_plan(s: Screen) -> bool { s.on is .Some(id) && !s.is_folded() && s.has_plan(id) }
@@ -250,13 +272,16 @@ fn Screen.arrange(mut s: Screen) {
     let parts: Vec<Part> = []
     match s.on {
         .Some(id) => if s.is_at_bench { if s.row(id) is .Some(r) {
-            parts.push(match rail_of(s.rows[r].mission) { .Question => .Asks(id), .Approve => .Plan, .Build => .Build, .Checks => .Checks, .CaughtUp => .CaughtUp })
+            parts.push(.Now)
+            match rail_of(s.rows[r].mission) { .Question => parts.push(.Asks(id)), .Approve => parts.push(.Plan), .Build => parts.push(.Build), .Checks => parts.push(.Checks), .Rest => () }
             let pills = s.pills(s.rows[r]).len()
             if s.bench.strip.len() != pills {
                 let sizes: Vec<f32> = [GUESS for _ in 0..pills]
                 s.bench.strip = kit.Scroll.new(sizes, .Across)
             }
         } } else if !s.folded {
+            // A question says itself what goes on. Its options have to be in view for the number keys.
+            if s.row(id) is .Some(r) && s.rows[r].mission.questions.is_empty() { parts.push(.Now) }
             parts.push(.Overview)
             if s.row(id) is .Some(r) { match s.rows[r].mission.phase { .Approve => parts.push(.Plan), .Build => parts.push(.Build), .Checks => parts.push(.Checks), _ => () } }
             if s.row(id) is .Some(r) && s.rows[r].mission.questions.len() > 0 { parts.push(.Asks(id)) }
@@ -287,6 +312,30 @@ fn Screen.runs(s: Screen, m: data.Mission) -> Option<base.TextId<base.of.Thread>
     if s.board is .Some(page) && page.board.captain is .Some(captain) { .Some(captain.value.thread_id.clone()) } else { .None }
 }
 
+/// How whoever has the mission is. Its chat on the workbench is ahead of the board's page.
+fn Screen.lead(s: Screen, m: data.Mission) -> data.Lead {
+    let said: data.Lead = if s.board is .Some(page) { page.lead_of(m) } else { .Unknown }
+    if !s.is_at_bench || said is .Starting | .Nobody { return said }
+    if s.bench.mate.works || s.bench.mate.sends { return .Works }
+    if s.bench.mate.waits { .Asks } else { said }
+}
+
+/// What happens in it now, and its one main button.
+fn Screen.now(s: Screen, row: data.MissionRow) -> data.MissionNow {
+    let .Some(page) = s.board else { return data.MissionNow { title: "", about: "", who: .Nobody } }
+    row.now(page, s.lead(row.mission))
+}
+/// Of all that a mission offers only its next step stands out.
+fn Screen.kind(s: Screen, row: data.MissionRow, move step: data.NextStep) -> kit.Kind { if s.now(row).next == .Some(step) { .Primary } else { .Plain } }
+
+/// Whether to offer that its canvas is drawn. Whoever plans draws it unasked, and one at work isn't asked for what may be on its way.
+fn Screen.offers_canvas(s: Screen, m: data.Mission) -> bool {
+    if s.canvas_of(m).is_some() { return false }
+    if s.own_at(m.id) is .Some(i) && s.own[i].waits == .Some(.Canvas) { return true }
+    let lead = s.lead(m)
+    !(lead is .Works | .Starting) && !(m.phase == .Planning && lead is .Unknown)
+}
+
 /// Whether the plan the page has is the one that stood before the user.
 fn Screen.has_read(s: Screen, m: data.Mission) -> bool { s.reading == .Some((m.id, m.plan_revision)) }
 
@@ -299,6 +348,8 @@ fn Screen.may(s: Screen, id: base.Id<base.of.Mission>, act: Act) -> bool {
         // The workbench offers to have it drawn again.
         .Canvas => return is_started(m) && (s.is_at_bench || s.canvas_of(m).is_none()) && s.runs(m).is_some()
         .Sync => return s.has_project()
+        .Run(how) => return m.phase.is_open() && how != m.autonomy
+        .Branch => return m.phase.is_open() && s.own[o].branch.value.trim() != (m.base_branch ?? "")
         .Answer { question } => return s.asked_at(o, question) is .Some(a) && !s.own[o].asked[a].done
         .Approve | .SendBack | .ApproveAnyway => if !s.has_read(m) { return false }
         _ => ()
@@ -306,6 +357,7 @@ fn Screen.may(s: Screen, id: base.Id<base.of.Mission>, act: Act) -> bool {
     s.rows[r].next.any({ press => match press {
         .Plan => act == .Plan, .Decline => act == .Decline, .Approve => act == .Approve, .SendBack => act == .SendBack, .ApproveAnyway => act == .ApproveAnyway
         .Cancel(_) => act == .Cancel, .Continue { .. } => act == .Continue, .Rerun => act == .Rerun, .FinishAnyway => act == .FinishAnyway
+        .MarkDone => act == .MarkDone, .Reopen => false
         .ResolveAmendment => act is .Amend { seq, .. } && m.amendments.any({ a => a.value.seq == seq && a.value.status == .Pending })
     } })
 }
@@ -362,6 +414,9 @@ priv fn Screen.act(mut s: Screen, id: base.Id<base.of.Mission>, act: Act, words:
         }
         .Rerun => .Mission(.Rerun { mission: id })
         .FinishAnyway => .Mission(.FinishAnyway { mission: id })
+        .MarkDone => .Mission(.MarkDone { mission: id })
+        .Run(how) => .Mission(.SetAutonomy { mission: id, autonomy: how })
+        .Branch => .Mission(.Edit { mission: id, edits: [.BaseBranch(s.own[o].branch.value.trim())] })
         .Amend { seq, approved } => .Mission(.ResolveAmendment { mission: id, seq, approved })
         .Sync => .Mission(.SyncToLinear { mission: id, on: !m.sync_to_linear })
         .Answer { question } => {
@@ -449,7 +504,8 @@ fn Screen.preview(s: Screen, id: base.Id<base.of.Mission>) -> Option<data.Cancel
 fn Screen.unstarted(s: Screen, id: base.Id<base.of.Mission>) -> u64 { if s.preview(id) is .Some(preview) { preview.unstarted.len() } else { 0 } }
 
 priv fn Screen.set_filter(mut s: Screen, to: Option<base.Id<base.of.Mission>>) {
-    if s.filter == to { return }
+    // From the workbench it also leads to the board, which may show them already.
+    if s.filter == to && !(s.is_at_bench && to.is_some()) { return }
     s.filter = to
     s.outs.push(.Wish(.Filter(to)))
 }
@@ -491,6 +547,40 @@ priv fn Screen.ask(mut s: Screen, mission: base.Id<base.of.Mission>, act: Act, f
     s.found = kit.Scroll.new([GUESS])
     s.layers.on(.Open { from }, mut cmds)
     cmds.focus(s.sheet_id().child("foot").child("cancel").child("press"))
+}
+
+priv fn Screen.peek(mut s: Screen, what: Peek, from: ui.Id, mut cmds: ui.Cmds<In>) {
+    let .Some(mission) = s.on else { return }
+    if !s.has_peek(mission, what) { return }
+    s.close()
+    s.over = .Some(.Peek { mission, what })
+    s.found = kit.Scroll.new([GUESS])
+    if what is .Settings && s.row(mission) is .Some(r) && s.own_at(mission) is .Some(o) { s.own[o].branch.set(s.rows[r].mission.base_branch.clone() ?? "") }
+    s.layers.on(.Open { from }, mut cmds)
+}
+
+/// What a line of a mission's own menu does.
+@derive(Copy, Eq) enum Does { Settings, Ask(Act) }
+fn Screen.menu(s: Screen, id: base.Id<base.of.Mission>) -> Vec<(kit.MenuItem, Does)> {
+    [
+        (kit.MenuItem { label: "Mission settings…" }, Does.Settings)
+        (kit.MenuItem { label: "Mark as done…", disabled: !s.may(id, .MarkDone) }, .Ask(.MarkDone))
+        (kit.MenuItem { label: "Cancel mission…", kind: .Danger, group: true, disabled: !s.may(id, .Cancel) }, .Ask(.Cancel))
+    ]
+}
+
+/// Where the list under a mission's title leads: to the board's other missions, to its own chat, and back into one that is done.
+@derive(Copy, Eq) enum Goes { Mission(base.Id<base.of.Mission>), Chat, Again(base.Id<base.of.Mission>) }
+fn Screen.places(s: Screen) -> Vec<(kit.MenuItem, Goes)> {
+    let out: Vec<(kit.MenuItem, Goes)> = []
+    for row in s.rows { if is_started(row.mission) {
+        let now = s.board is .Some(page) && row.now(page, page.lead_of(row.mission)).who is .You
+        out.push((kit.MenuItem { label: "${base.cut(row.mission.title, 48, true)} · ${row.mission.phase_label()}${if now { " · needs you" } else { "" }}", on: .Some(s.on == .Some(row.mission.id)) }, .Mission(row.mission.id)))
+    } }
+    let proposed = s.rows.filter({ row => row.mission.phase == .Proposed }).len()
+    out.push((kit.MenuItem { label: if proposed == 0 { "Board chat" } else { "Board chat · $proposed proposed" }, group: true }, .Chat))
+    for i in 0..s.done.len() { out.push((kit.MenuItem { label: "Reopen “${base.cut(s.done[i].mission.title, 48, true)}”", group: i == 0 }, .Again(s.done[i].mission.id))) }
+    out
 }
 
 fn Screen.sheet_id(s: Screen) -> ui.Id { kit.panel_id(s.above) }
@@ -545,27 +635,43 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             s.over = .None
             s.act(mission, act)
         }
-        .Menu { mission, from } => if s.may(mission, .Cancel) {
+        .Menu { mission, from } => if s.has_tab(mission) {
             s.close()
             s.over = .Some(.Menu(mission))
             s.layers.on(.Open { from }, mut cmds)
         }
-        .Pick { what: .Layer { what } } => s.layer(what, mut cmds)
-        .Pick { what: .Pick { .. } } => if s.over is .Some(.Menu(mission)) && s.layers.open.len() > 0 { s.ask(mission, .Cancel, s.layers.open[0].from, mut cmds) }
-        .Peek { what, from } => if s.on is .Some(mission) && s.has_peek(mission, what) {
+        .Switch { from } => if s.is_at_bench {
             s.close()
-            s.over = .Some(.Peek { mission, what })
-            s.found = kit.Scroll.new([GUESS])
+            s.over = .Some(.Switch)
             s.layers.on(.Open { from }, mut cmds)
         }
+        .Pick { what: .Layer { what } } => s.layer(what, mut cmds)
+        .Pick { what: .Pick { ix } } => if s.layers.open.len() > 0 {
+            let from = s.layers.open[0].from
+            if s.over is .Some(.Menu(mission)) { match s.menu(mission)[ix].1 {
+                .Settings => { if s.on != .Some(mission) { s.open(.Some(mission)) }; if s.folded { s.fold(false) }; s.peek(.Settings, from, mut cmds) }
+                .Ask(act) => s.ask(mission, act, from, mut cmds)
+            } } else if s.over is .Some(.Switch) {
+                let to = s.places()[ix].1
+                s.layers.on(.Close, mut cmds)
+                s.over = .None
+                match to { .Mission(id) => if s.on != .Some(id) { s.open(.Some(id)) }, .Chat => s.open(.None), .Again(id) => s.outs.push(.Do(.Mission(.Reopen { mission: id }))) }
+            }
+        }
+        .Peek { what, from } => s.peek(what, from, mut cmds)
         .Layer { what } => s.layer(what, mut cmds)
         .Autonomy { mission, pick } => {
-            if s.own_at(mission) is .Some(i) { s.own[i].autonomy = .Some(if pick.ix == 1 { .RunToEnd } else { .PauseEachStage }) }
+            let how: data.Autonomy = if pick.ix == 1 { .RunToEnd } else { .PauseEachStage }
+            // A proposal goes with it once it is planned. A mission that runs is changed at once.
+            if s.has_tab(mission) { s.act(mission, .Run(how)) } else if s.own_at(mission) is .Some(i) { s.own[i].autonomy = .Some(how) }
             if pick.focus is .Some(id) { cmds.focus(id) }
         }
         .Note { mission, what: .Change { change } } => if s.own_at(mission) is .Some(i) { let _ = s.own[i].note.apply_change(change) }
         .Note { mission, what: .Submit } => s.act(mission, .SendBack)
         .Note { .. } => ()
+        .Branch { mission, what: .Change { change } } => if s.own_at(mission) is .Some(i) { let _ = s.own[i].branch.apply_change(change) }
+        .Branch { mission, what: .Submit } => s.act(mission, .Branch)
+        .Branch { .. } => ()
         .Answer { mission, question, what } => s.answer(mission, question, move what)
         .Background { mission, question } => if s.own_at(mission) is .Some(o) && s.asked_at(o, question) is .Some(a) { s.own[o].asked[a].open = !s.own[o].asked[a].open }
         .Lens { mission, lens } => if s.own_at(mission) is .Some(i) && s.row(mission) is .Some(r) && current(s.rows[r]) is .Some(review) {
@@ -580,7 +686,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         }
         .Newest => {
             s.reading = .None
-            if s.parts.len() > 1 { s.list.to(s.list.top(1)) }
+            if s.parts.view_of().find_index({ part => part == .Plan }) is .Some(i) { s.list.to(s.list.top(i)) }
         }
         .Fold => {
             let is = !s.folded

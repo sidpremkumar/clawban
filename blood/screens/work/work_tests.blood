@@ -303,6 +303,36 @@ test "the plan of a running mission has its decisions, a change to take and the 
     assert plan.contains("Decisions") && plan.contains("Which pier first?") && plan.contains("The north pier")
 }
 
+test "a mission's page in Work says what happens now as its board does, with one main button, and marks it as done" {
+    let a = harbour()
+    let (board, mission): (base.Id<base.of.Board>, base.Id<base.of.Mission>) = (samples.id(9), samples.id(2))
+    a.s.opens(.Mission { board, mission })
+    a.s.tab = .Plan
+    a.s.relist()
+    holds(a.says(), ["The plan is to change", "Approve the change, or reject it", "Still open: 1 change to the plan waits for you", "3 of 3 stages aren't merged", "Mark as done"])
+    assert a.does(.Do { act: .MarkDone }) == [data.Command.Mission(.MarkDone { mission })]
+    let page = samples.missions()
+    page.missions[1].mission.phase = .Done
+    page.missions[1].next = [.Reopen]
+    let b = harbour()
+    b.s.take(.Missions(board), .Missions(page.clone()), 2)
+    b.s.opens(.Mission { board, mission })
+    b.s.tab = .Plan
+    b.s.relist()
+    holds(b.says(), ["Reopen", "Nothing more happens here."])
+    assert b.does(.Do { act: .Reopen }) == [data.Command.Mission(.Reopen { mission })]
+    // What is answered elsewhere has a button that leads there.
+    page.missions[1].mission.phase = .Build
+    page.missions[1].mission.questions = [json.keep(data.Question { id: samples.id(70), question: "Hemp or steel?" })]
+    let c = harbour()
+    c.s.take(.Missions(board), .Missions(page), 2)
+    c.s.opens(.Mission { board, mission })
+    c.s.tab = .Plan
+    c.s.relist()
+    holds(c.says(), ["One decision is yours", "Answer it"])
+    for step in [data.NextStep.Plan, .Approve, .KeepPlanning, .Continue, .Rerun, .MarkDone, .TakeChange { seq: 1 }] { assert act_for(step).is_some() }
+}
+
 test "a check that nobody ran says so, and only one that was looked at failed" {
     let all: [(data.PrChecks, Proof)] = [(.Passing, .Passed), (.Failing, .Failed), (.Pending, .Running), (.None, .NotTested), (.Unknown, .NotTested)]
     for (checks, proof) in all { assert proof_of(checks) == proof }

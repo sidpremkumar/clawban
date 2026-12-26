@@ -15,6 +15,8 @@ priv const GUESS: f32 = 30.0
     /// Names it in the chat's box.
     MentionMission(base.Id<base.of.Mission>)
     MentionCard(base.Id<base.of.Card>)
+    /// Goes on with a mission that was done.
+    Reopen(base.Id<base.of.Mission>)
     /// Back to the board.
     Close
 }
@@ -26,8 +28,9 @@ pub enum In {
     Take { step: Step }
     Show { chat: Chat, mention: bool }
     Fold { group: Option<data.AgentGroup> }
-    /// The row of a finished mission, which only says something.
+    /// The row of a finished mission only says something, and its button takes that back.
     Read
+    Reopen { mission: base.Id<base.of.Mission> }
     Close
     List { what: kit.ScrollIn }
 }
@@ -149,6 +152,7 @@ pub fn Yard.on(mut s: Yard, move input: In, mut cmds: ui.Cmds<In>) {
             s.relist()
         }
         .Read => ()
+        .Reopen { mission } => s.outs.push(.Reopen(mission))
         .Close => s.outs.push(.Close)
         .List { what } => s.list.on(what, mut cmds, { what => In.List { what } })
     }

@@ -15,7 +15,7 @@ priv const GUESS: f32 = 44.0
 @derive(Copy, Eq) pub enum Mode { List, Columns, Known }
 @derive(Copy, Eq) pub enum Tab { Result, Plan, Changes }
 /// A button of a mission's plan or a card's result.
-@derive(Copy, Eq) pub enum Act { Plan, Approve, ApproveAnyway, KeepPlanning, TakeChange, LeaveChange, Continue, Rerun, FinishAnyway, Accept }
+@derive(Copy, Eq) pub enum Act { Plan, Approve, ApproveAnyway, KeepPlanning, TakeChange, LeaveChange, Continue, Rerun, FinishAnyway, MarkDone, Reopen, Accept }
 /// What to do with words that were typed for a run that another one replaced.
 @derive(Copy, Eq) pub enum Stray { Send, Edit, Discard }
 
@@ -360,10 +360,12 @@ priv fn Work.does(mut s: Work, act: Act) {
         .Approve => .Mission(.Approve { mission, plan_revision, skip_review: false })
         .ApproveAnyway => .Mission(.Approve { mission, plan_revision, skip_review: true })
         .KeepPlanning => .Mission(.SendBack { mission, plan_revision, note: .None })
-        .TakeChange | .LeaveChange => if waiting_change(row) is .Some(change) { .Mission(.ResolveAmendment { mission, seq: change.seq, approved: act == .TakeChange }) } else { return }
+        .TakeChange | .LeaveChange => if row.mission.waiting_change() is .Some(change) { .Mission(.ResolveAmendment { mission, seq: change.seq, approved: act == .TakeChange }) } else { return }
         .Continue => if next_stages(row) is .Some((wave, stages)) { .Mission(.Continue { mission, stage: .Some(if stages.len() == 1 { stages[0].clone() } else { "Wave $wave (${std.text.join(stages, ", ")})" }) }) } else { return }
         .Rerun => .Mission(.Rerun { mission })
         .FinishAnyway => .Mission(.FinishAnyway { mission })
+        .MarkDone => .Mission(.MarkDone { mission })
+        .Reopen => .Mission(.Reopen { mission })
         .Accept => return
     }
     let _ = s.asks(act_key(row), command)

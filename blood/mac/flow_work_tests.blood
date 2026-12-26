@@ -43,6 +43,26 @@ test "a mission is approved on its page in Work, and Escape goes back to the lis
     assert r.a.window.work.screen.open.is_none() && r.says("Moor the ferry") && r.a.window.side.on is .Work
 }
 
+test "a mission in Work opens on its workbench, its home" {
+    let r = in_yard()
+    r.turns()
+    let page = samples.missions()
+    r.missions(1, page)
+    assert !r.a.window.has_yard()
+    r.a.window.work.screen.outs = [.Show(.Mission { board: number(1), mission: page.missions[1].mission.id })]
+    r.hear(.Minute)
+    r.missions(1, page)
+    assert r.a.window.has_yard() && r.says("Mission Sort the ropes, switch")
+    // What is only proposed is on the board's own chat.
+    let other = in_yard()
+    other.turns()
+    other.missions(1, page)
+    other.a.window.work.screen.outs = [.Show(.Mission { board: number(1), mission: page.missions[2].mission.id })]
+    other.hear(.Minute)
+    other.missions(1, page)
+    assert !other.a.window.has_yard()
+}
+
 test "what is typed about a mission is there again after a look elsewhere and after a new start of the app" {
     let r = working()
     r.press("Water the beds by themselves")

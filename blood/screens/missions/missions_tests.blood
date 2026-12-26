@@ -112,7 +112,7 @@ fn Rig.misses(mut r: Rig, wanted: str) -> str {
 }
 
 /// What was asked of the engine and of the window, a word each.
-priv fn Rig.outs(mut r: Rig) -> str {
+fn Rig.outs(mut r: Rig) -> str {
     let out: Vec<str> = []
     for one in std.mem.replace(mut r.a.s.outs, []) {
         out.push(match one {
@@ -124,6 +124,9 @@ priv fn Rig.outs(mut r: Rig) -> str {
             .Do(.Mission(.ResolveAmendment { seq, approved, .. })) => "amend $seq $approved"
             .Do(.Mission(.Rerun { .. })) => "rerun"
             .Do(.Mission(.FinishAnyway { .. })) => "finish"
+            .Do(.Mission(.MarkDone { mission })) => "done ${name_of(mission)}"
+            .Do(.Mission(.Reopen { mission })) => "reopen ${name_of(mission)}"
+            .Do(.Mission(.SetAutonomy { autonomy, .. })) => if autonomy == .RunToEnd { "run to the end" } else { "run with pauses" }
             .Do(.Mission(.SyncToLinear { on, .. })) => "sync $on"
             .Do(.Mission(.Answer { mission, question, answer })) => "answer ${name_of(mission)}${if question == samples.id(72) { " second" } else { "" }} $answer"
             .Do(.Mission(.ShowLive { mission, .. })) => if mission is .Some(id) { "show ${name_of(id)}" } else { "show the board" }
@@ -131,6 +134,7 @@ priv fn Rig.outs(mut r: Rig) -> str {
             .Do(command) => std.json.encode(command)
             .Wish(.Filter(to)) => if to is .Some(id) { "only ${name_of(id)}" } else { "all cards" }
             .Wish(.Workbench(id)) => "workbench ${name_of(id)}"
+            .Wish(.Board) => "the board"
             .Wish(.Mention(id)) => "mention ${name_of(id)}"
             .Wish(.ViewProof { stage, ac_id, .. }) => "proof $stage $ac_id"
             .Wish(.Web(url)) => url.clone()
