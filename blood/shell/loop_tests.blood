@@ -329,13 +329,18 @@ test "a window that is hidden, minimised or closed for ten seconds gives its pic
     }
 }
 
-test "a window that is seen, or that others only lie over, gives nothing back however long, and one that comes back is drawn whole in the same turn" {
-    provide { ui.WindowHost, Native, Composers, files.Fake } {
+test "a window that is seen, or that others only lie over, gives nothing back however long" {
+    provide { ui.WindowHost } {
         for seen in [true, false] {
             let p = Pane { win: Two.First, title: "", wanted: true, shown: true, seen, shell: ui.Window.headless(.Dark), scene: ui.Scene.open<Told>(32, 100.0, 100.0) }
             let asked: u64 = 0
             for at in [0u64, 1, KEPT_NS, KEPT_NS * 2, KEPT_NS * 360] { assert Pane.rest_away(mut p, false, at, { _ => asked += 1 }) == .None && asked == 0 && !p.stale }
         }
+    }
+}
+
+test "a window that was hidden, had its pictures let go and is shown again is drawn whole in the same turn" {
+    provide { ui.WindowHost, Native, Composers, files.Fake } {
         // Back but still under others, seen again, and closed until now: that one only comes up after its frame.
         for (seen, shown) in [(false, true), (true, true), (false, false)] {
             let l = Loop.unseen<Pair, Two, Told>(Pair { theme: kit.Theme.new(.Dark), open: [.First], left: [], draft: kit.composer.Draft.new("") }, .First, ui.Size { w: 100.0, h: 100.0 })
@@ -343,13 +348,17 @@ test "a window that is seen, or that others only lie over, gives nothing back ho
             l.panes[0].shown = true
             l.panes[0].seen = true
             let _ = l.beat(1)
+            // As `beat` asks it of a window of macOS that is away.
+            let gave: Vec<bool> = []
+            l.panes[0].seen = false
+            for at in [2u64, 2 + KEPT_NS] { let _ = Pane.rest_away(mut l.panes[0], true, at, { back => gave.push(back) }) }
+            assert gave == [true] && l.panes[0].is_bare
             l.panes[0].seen = seen
             l.panes[0].shown = shown
-            l.panes[0].is_bare = true
-            // A frame sets it, so one was drawn, and nothing of it is left for later.
-            l.panes[0].ready = .None
-            let _ = l.beat(2)
-            assert l.panes[0].shown && !l.panes[0].is_bare && !l.panes[0].stale && l.panes[0].ready is .Some(_)
+            // No display takes a picture here, so each one that is handed over counts as missed: exactly one was, though nothing in it changed.
+            l.panes[0].misses = 0
+            let _ = l.beat(3 + KEPT_NS)
+            assert l.panes[0].shown && !l.panes[0].is_bare && !l.panes[0].stale && l.panes[0].misses == 1
         }
     }
 }
