@@ -112,7 +112,7 @@ priv fn draw_section(mut v: ui.View<In>, s: Screen, one: tables.Section, t: kit.
 priv const PLACED: u64 = 5
 priv fn place_of(key: str) -> u64 {
     match key {
-        "appearance.theme" | "rex.enabled" => 0, "appearance.mode" | "review.mergeMethod" => 1, "appearance.roleColors" | "links.pullRequestTemplate" | "reminders.afterHours" | "review.actions" | "voice.spokenAcks" => 3
+        "appearance.theme" | "rex.enabled" => 0, "appearance.mode" | "review.mergeMethod" | "appearance.effects" => 1, "appearance.roleColors" | "links.pullRequestTemplate" | "reminders.afterHours" | "review.actions" | "voice.spokenAcks" => 3
         "appearance.loudWorkingCards" => 4, _ => 2
     }
 }
@@ -124,6 +124,7 @@ fn Screen.has_row(s: Screen, row: tables.Setting) -> bool {
         "reminders.afterHours" => s.is_on("reminders.waitingThreads")
         "rex.defaultCli.captain" | "rex.defaultCli.card" | "rex.defaultCli.minion" => s.is_on("rex.enabled")
         "appearance.mode" => screens.theme.has_looks(s.text(THEME), s.known)
+        "appearance.effects" => screens.theme.palette(s.text(THEME), .Dark, s.known, s.system_dark).flair != .None
         "grafana.url" => !s.is_unreadable(.Grafana)
         "voice.spokenAcks" => s.value("voice.ttsBackend") != "\"off\""
         "app.betaUpdates" => s.around.updates is .Some(_)

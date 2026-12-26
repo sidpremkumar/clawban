@@ -31,6 +31,7 @@ pub struct Theme {
     pub mark: u64
     /// The system's setting for scroll bars. Every list follows it.
     pub bars: Bars = .WhenScrolling
+    pub traits: Traits = Traits {}
     priv shades: [Srgb; 36]
     priv colors: [ui.Color; 36]
     priv over: Over
@@ -49,7 +50,8 @@ struct Over {
 /// In the app's own colours.
 pub fn Theme.new(look: Look, device: Device = .Mac, zoom: Zoom = Zoom.actual(), contrast: bool = false) -> Theme { Theme.of(Palette.plain(look), device, zoom, contrast) }
 
-pub fn Theme.of(p: Palette, device: Device = .Mac, zoom: Zoom = Zoom.actual(), contrast: bool = false) -> Theme {
+/// `effects` is whether the theme may have more than colours and type. Where macOS is asked for more contrast it hasn't.
+pub fn Theme.of(p: Palette, device: Device = .Mac, zoom: Zoom = Zoom.actual(), contrast: bool = false, effects: bool = true) -> Theme {
     let shades = p.shades
     if contrast { for (faint, stronger) in STRONGER { shades[std.arena.Ordinal.index(faint)] = p.shade(stronger) } }
     let over = Over.of([shades[std.arena.Ordinal.index(g)] for g in GROUNDS])
@@ -63,7 +65,10 @@ pub fn Theme.of(p: Palette, device: Device = .Mac, zoom: Zoom = Zoom.actual(), c
         colors[std.arena.Ordinal.index(tone)] = c
         for part in [c.r, c.g, c.b, c.a] { mark = mixed(mark, part) }
     }
-    Theme { look: p.look, device, zoom, contrast, mark, shades, colors, over }
+    // An iPhone has none of the fonts or layers for it.
+    let traits = if device is .Mac { p.flair.traits(p.look, effects && !contrast) } else { Traits {} }
+    if traits != (Traits {}) { mark = mixed(mark, 1.0 + std.arena.Ordinal.index(p.flair).to_f32() * 2.0 + (if traits.moments { 1.0 } else { 0.0 })) }
+    Theme { look: p.look, device, zoom, contrast, mark, traits, shades, colors, over }
 }
 
 /// FNV-1a, a number at a time.
@@ -98,6 +103,7 @@ pub fn Theme.color(t: Theme, tone: Tone) -> ui.Color { t.colors[std.arena.Ordina
 
 /// The font of a text role, at the zoom.
 pub fn Theme.font(t: Theme, role: TextRole) -> ui.Font {
+    if role is .Title && t.traits.title != 0 { return t.name_font(role) }
     ui.Font.sized(t.scaled(role.points(t.device)), role.face())
 }
 
@@ -117,7 +123,10 @@ pub fn Theme.shadow_alpha(t: Theme, on_dark: f64) -> f64 { if t.look is .Dark { 
 pub fn Theme.shadow(t: Theme, on_dark: f64) -> ui.Color { t.laid(black(t.shadow_alpha(on_dark))) }
 
 /// Text of a role at another weight, such as `ui.FACE_SEMIBOLD`.
-pub fn Theme.font_in(t: Theme, role: TextRole, face: u8) -> ui.Font { ui.Font.sized(t.scaled(role.points(t.device)), face) }
+pub fn Theme.font_in(t: Theme, role: TextRole, face: u8) -> ui.Font {
+    if role is .Title && t.traits.title != 0 { return t.name_font(role) }
+    ui.Font.sized(t.scaled(role.points(t.device)), face)
+}
 
 /// An icon beside text of this role: a little larger than the letters, as symbols are.
 pub fn Theme.icon(t: Theme, role: TextRole) -> f32 { t.scaled(role.points(t.device) * 1.15) }

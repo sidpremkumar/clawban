@@ -577,7 +577,8 @@ fn Window.place(w: Window) -> str {
 }
 
 fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
-    v.row("screens", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
+    kit.ground(mut v, t)
+    v.row("screens", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: t.page() }) }) { mut v =>
         if !w.tryit.full { v.scope("left", { move what: sidebar.In => Msg.Side { what: move what } }) { mut v => sidebar.draw(mut v, "sidebar", w.side, t) } }
         v.col("rest", ui.Box.fill()) { mut v =>
             if w.tryit.full { draw_try_bar(w, t, mut v) } else { draw_bar(w, t, mut v) }
