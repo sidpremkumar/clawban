@@ -51,6 +51,7 @@ fn Mac.on_command(mut a: Mac, what: screens.command.In, mut cmds: ui.Cmds<Msg>) 
 
 /// After each message and before the screens': the bar learns what the window knows, and what it wants is done.
 fn Mac.heed_command(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    a.heeds_voice(mut cmds)
     a.window.command.bar.apart = if a.window.stand is .Apart { why, .. } { why.why.clone() } else { "" }
     a.window.tells_bar(a.window.command.bar.text())
     for out in std.mem.replace(mut a.window.command.bar.outs, []) {
@@ -61,7 +62,11 @@ fn Mac.heed_command(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
                 a.window.act(command.clone(), false, origin)
                 a.window.command.asked.push((a.window.count, n))
             }
-            .Say { text } => a.window.chats.asks.push(.Say { text: text.clone() })
+            .Say { text } => {
+                a.window.chats.asks.push(.Say { text: text.clone() })
+                if a.window.command.bar.is_heard() { a.window.speaks_answer(text) }
+            }
+            .Allow => a.window.allows_voice()
         }
     }
     a.opens_path(mut cmds)
@@ -218,6 +223,7 @@ fn Window.command_takes(mut w: Window, came: Came) { if came is .Page { it } { w
 
 /// How a command ended. True when it was the bar's and the bar says how.
 fn Window.command_went(mut w: Window, n: u64, how: Ended) -> bool {
+    if w.voice_went(n, how) { return true }
     let .Some(own) = take_own(mut w.command.asked, n) else { return false }
     w.command.bar.went(own, how.plain())
 }

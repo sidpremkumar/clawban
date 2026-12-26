@@ -127,15 +127,15 @@ B="$P" case_of "  one after it lists its commits" told "close at once" "To go ba
 unknown() { FAIL="gh-api-repos/sidpremkumar/clawban/releases?per_page=100" stops "which betas there are" publish.sh; }
 case_of "GitHub doesn't say whether there was one: no beta" unknown
 in_zip() { in_world publish.sh && mkdir "$W/look" && ditto -x -k "$W/gh/v0.1.2/Clawban-0.1.2.zip" "$W/look" && for pair in "CFBundleIdentifier=com.example.clawban" "CFBundleDisplayName=Clawban" "CFBundleURLTypes.0.CFBundleURLSchemes.0=clawban" "SUPublicEDKey=$public" "SUFeedURL=https://example.invalid/stable.xml"; do
-    [ "$(plutil -extract "${pair%%=*}" raw "$W/look/Clawban.app/Contents/Info.plist")" = "${pair#*=}" ] || return 1; done; ! codesign -d --entitlements - --xml "$W/look/Clawban.app" 2>/dev/null | grep -q key && rm -rf "$W/look"; }
-case_of "it has the release's name, links, feeds and key, and no entitlement" fine in_zip
+    [ "$(plutil -extract "${pair%%=*}" raw "$W/look/Clawban.app/Contents/Info.plist")" = "${pair#*=}" ] || return 1; done; [ "$(codesign -d --entitlements - --xml "$W/look/Clawban.app" 2>/dev/null | grep -o '<key>[^<]*')" = "<key>com.apple.security.device.audio-input" ] && rm -rf "$W/look"; }
+case_of "it has the release's name, links, feeds and key, and may only hear" fine in_zip
 # dry TEAM FILES: without the release key on this Mac, and nothing gets to its place. The app in the zip is one for development, and takes the feed by a key that isn't the release's.
 dry() {
     KEY=nothing in_world publish.sh --dry-run --out "$W/out" --team "$1" && [ ! -e "$W/nothing" ] && [ -z "$(writes)" ] && [ "$(ls "$W/out" | paste -sd ' ' -)" = "$2" ] && ditto -x -k "$W"/out/*.zip "$W/look" || return 1
     has() { plutil -extract "$1" raw "$W/look/Clawban.app/Contents/Info.plist"; }
     [ "$(has CFBundleIdentifier) $(has CFBundleURLTypes.0.CFBundleURLSchemes.0)" = "dev.clawban.blood.pack clawban-pack" ] && [ "$(has SUPublicEDKey)" != "$public" ] && signed_by "$(has SUPublicEDKey)" "$W/out/appcast.xml" && rm -rf "$W/look"
 }
-# The real check.sh whole, for such an app does have that one entitlement.
+# The real check.sh whole, for such an app does have an entitlement more.
 without_one() { cp "$root/blood/pack/check.sh" "$W/repo/blood/pack/" && at commit -qam Check && dry none "Clawban-0.1.3.zip appcast.xml"; }
 case_of "a dry run without a certificate: an app for development and a signed feed, with a key of its own" fine without_one
 with_certificate() { export PACK_SIGN=$SHA1; dry $TEAM "Clawban-0.1.2.zip appcast.xml beta.json stable.json"; }

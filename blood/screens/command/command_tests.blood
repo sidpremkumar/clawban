@@ -6,7 +6,7 @@ priv const PULL_84: str = "https://github.com/acme/harbour/pull/84"
 
 struct Seat { s: Bar, cmds: ui.Cmds<In> }
 /// What came out of the bar.
-struct Did { places: Vec<FlowPlace> = [], own: Vec<u64> = [], sent: Vec<(u64, data.Command, data.CommandOrigin)> = [] }
+struct Did { places: Vec<FlowPlace> = [], own: Vec<u64> = [], sent: Vec<(u64, data.Command, data.CommandOrigin)> = [], says: Vec<str> = [], allows: u64 = 0 }
 
 priv fn pull(n: u64, repo: str, title: str, head: Option<str>) -> data.Pull { data.Pull { checks: .Passing, number: n, review: .None, state: .Open, title: title.clone(), url: "https://github.com/acme/$repo/pull/$n", head: head.clone() } }
 priv fn remembers(id: str, kind: data.MemoryKind, text: str, evidence: Option<data.EvidenceRef> = .None) -> data.MemoryEntry { data.MemoryEntry { id: id.clone(), kind, at: NOW, text: text.clone(), evidence: evidence.clone() } }
@@ -43,7 +43,8 @@ priv fn Seat.does(mut a: Seat, move what: In) -> Did {
             .Go(place) => out.places.push(place.clone())
             .Own(n) => out.own.push(n)
             .Do { n, command, origin } => out.sent.push((n, command.clone(), origin))
-            .Say { .. } => ()
+            .Say { text } => out.says.push(text.clone())
+            .Allow => out.allows += 1
         }
     }
     out
@@ -247,4 +248,49 @@ test "at rest it says what it is for, and what is heard while somebody speaks" {
     let _ = a.does(.Voice(.Hearing("go to the har")))
     assert !a.s.is_open()
     for voice in [Voice.Listening, .Trouble("The microphone is off.")] { let _ = a.does(.Voice(voice.clone())); assert a.does(.Voice(voice.clone())).sent.is_empty() && voice.line() != "" }
+}
+
+test "voice, from the key to the draft: it shows what it hears, proposes, and only the user's own press sends" {
+    for (words, button) in [("merge PR 84", "Merge #84"), ("delete hang the bell", "Delete Task"), ("approve the beds plan", "Approve Plan"), ("tell garden: water twice", "Send")] {
+        let a = seated()
+        for (voice, line) in [(Voice.Listening, "Listening…"), (.Hearing(words.clone()), words.clone()), (.Transcribing, "Writing it down…"), (.Recorded, "Writing it down…")] {
+            let did = a.does(.Voice(voice.clone()))
+            assert did.sent.is_empty() && !a.s.is_open() && voice.line() == line && a.says().contains(plain(line).replace("…", "???"))
+        }
+        let did = a.does(.Voice(.Heard(words.clone())))
+        assert did.sent.len() == 1 && did.sent[0].2 == .VoiceProposed && a.s.is_heard() && a.says().contains(button)
+        // Said once more, "yes" and "confirm" are no press either.
+        for more in ["yes", "confirm", words.clone()] {
+            let then = a.does(.Voice(.Heard(more.clone())))
+            assert !then.sent.view_of().any({ one => one.2 != .VoiceProposed })
+        }
+        assert a.enter().sent.is_empty()
+    }
+}
+
+test "voice that can't hear opens the bar to type in, says why, and is gone when the bar closes" {
+    let a = seated()
+    assert a.does(.Voice(.Trouble("The microphone is off. Type it here."))).sent.is_empty() && a.s.is_open()
+    assert a.says().contains("The microphone is off. Type it here.") && !a.s.is_heard()
+    let _ = a.does(.Open { text: "merge PR 84" })
+    let _ = a.enter()
+    // What was typed after it is the user's own.
+    assert a.enter().sent[0].2 == .KeyboardShortcut
+    let b = seated()
+    let _ = b.does(.Voice(.Trouble("The microphone is off.")))
+    let _ = b.does(.Close)
+    assert !b.says().contains("The microphone is off.")
+}
+
+test "whether a program may hear only the button answers, once, and what was asked aloud is answered aloud" {
+    let a = seated()
+    assert a.does(.Allow).allows == 0
+    let _ = a.does(.Voice(.Asks("May this program write down what you say?")))
+    assert a.s.is_open() && a.says().contains("Allow") && a.enter().allows == 0 && a.does(.Voice(.Heard("allow"))).allows == 0
+    let _ = a.does(.Voice(.Asks("May this program write down what you say?")))
+    assert a.does(.Allow).allows == 1 && a.does(.Allow).allows == 0
+    let b = seated()
+    assert b.does(.Voice(.Heard("what is the wifi password?"))).says == [UNKNOWN]
+    assert b.does(.Voice(.Heard("merge 999"))).says.len() == 1
+    assert b.does(.Open { text: "what is the wifi password?" }).says.is_empty() && b.enter().says.is_empty()
 }
