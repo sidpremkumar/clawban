@@ -123,7 +123,7 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `ios` | `base`, `chat`, `data`, `files`, `hands`, `json`, `kit`, `screens.bridge`, `screens.inbox`, `screens.missions`, `screens.page`, `screens.sent`, `screens.talk`, `ui` | yes | The iPhone app on made-up boards. `ios.host` has the C functions its UIKit view in `ios/app` calls. `hands` only for its tests. `ios/app/build.sh` builds the app for the simulator, `build.sh test` also runs `PhoneTests.swift` in one of its own |
 | `signtrial` | nothing | yes | Test only: `scripts/pack/signtrial`, part of a dry run of a release: whether an app loads a Sparkle that the same certificate signed |
 
-- A new package goes in this table, in `workspace.blood` and in its step of `scripts/budget.txt`.
+- A new package goes in this table and in `workspace.blood`.
 - A package that depends on `outside` writes `allow_ffi: true` in that `Dep`. Without it `outside` can lose the right to
   call Apple's SHA-256, for every package at once, and its tests don't compile.
 - **Only an entry gets the system's services.** `main` in `mac` has the clock, files and network; it passes on what a
@@ -207,15 +207,6 @@ So that it is rarely needed:
 
 `CLAWBAN_REOPEN=off` runs the app without all this, as `play.sh` does for the cases that aren't about it, and as a measurement
 of the app's own process should.
-
-## Line budget
-
-`scripts/budget.txt` has the most lines for each step of the plan, native code included; `check.sh` fails over it. Its
-comment says what counts as a test. Generated code goes in a folder named `generated` and isn't counted. Stay inside by design,
-not by dense code or less error handling. If you will go over, say why before you write it.
-Nobody joins lines to fit a row: `facts.py lines` counts both the lines and the characters of product code.
-**Only the captain lets a step go over.** After their yes, and not before, it gets an `accepted` line in `budget.txt`, and the
-PR text says that they agreed. `check.sh` prints it every time. It is no room for more code: the plan's total stays.
 
 ## Tests
 

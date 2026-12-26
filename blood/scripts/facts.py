@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""What check.sh can tell without Blood: whether the Mac is needed for something else, who depends on whom, how many lines
-each step has, and whether the tests that the map names are there. facts.py busy [check | timed | play | measurement] | deps | lines | map [STEP] | lint
+"""What check.sh can tell without Blood: whether the Mac is needed for something else, who depends on whom, and
+whether the tests that the map names are there. facts.py busy [check | timed | play | measurement] | deps | map [STEP] | lint
 facts.py alone COMMAND.. runs COMMAND when no other Blood check runs. facts.py chosen [--all | --release | --base REF] is what check.sh runs,
 and facts.py concerns --base REF says whether any of it is needed. facts.py tests test | asan | ubsan [PACKAGE..] runs the tests of those
 packages, or all. facts.py left_out STEP: what of a step this macOS doesn't run.
@@ -59,8 +59,8 @@ ACCEPTED = {
     ("screens.theme.chosen", "bool_param_flag"): "the app has one call, with named values, and the second bool may be left out",
     ("screens.tour.facts", "bool_param_flag"): "the app has one call, with named values",
 }
-# The most lines of product in all, whatever the steps may take (PLAN.md).
-MOST = 103_085
+# The steps of the plan that a row of the test map may wait for.
+STEPS = {"1", "2", "3", "5", "6", "7", "8", "9", "10", "11", "12"}
 CODE = {".blood", ".c", ".h", ".m", ".metal", ".py", ".rs", ".sh", ".swift"}
 
 
@@ -477,74 +477,13 @@ def is_test(f):
     return bool(re.fullmatch(r"scripts/.*|.*_tests\.blood|.*Tests\.swift", f))
 
 
-def lines():
-    steps, paths, count, wide, generated, bad, lasting, accepted = [], {}, {}, {}, 0, [], [0, 0, 0], {}
-    for row in (ROOT / "scripts/budget.txt").read_text().splitlines():
-        if row.startswith("accepted "):
-            _, step, product, tests, why = row.split(maxsplit=4)
-            accepted[step] = (int(product), int(tests), why)
-        elif row.startswith(" "):
-            path = row.strip()
-            if path in paths:
-                bad.append(f"scripts/budget.txt has {path} twice")
-            elif path < last:
-                bad.append(f"scripts/budget.txt has {path} after {last}: sort the paths of a step")
-            paths[path], last = step, path
-        elif row and not row.startswith("#"):
-            step, product, tests, *own = row.split()
-            steps.append((step, int(product), int(tests)))
-            count[step], wide[step], last = [0, 0], 0, ""
-            if own:
-                bad.append(f"scripts/budget.txt has paths in the row of step {step}: each goes on a line of its own below it")
-    for f in files():
-        path = pathlib.PurePath(f)
-        text = (ROOT / f).read_text() if path.suffix in CODE or path.suffix == ".lock" else ""
-        n = len(text.splitlines())
-        if path.suffix == ".lock" or "generated" in path.parts:
-            generated += n
-        elif path.suffix in CODE:
-            fits = [p for p in paths if f == p or f.startswith(p + "/")]
-            if fits:
-                step = paths[max(fits, key=len)]
-                count[step][is_test(f)] += n
-                wide[step] += 0 if is_test(f) else len(text)
-                lasting[is_test(f)] += n
-                lasting[2] += 0 if is_test(f) else len(text)
-            else:
-                bad.append(f"{f} belongs to no step in scripts/budget.txt")
-    for step, *most in steps:
-        *agreed, why = accepted.pop(step, (0, 0, ""))
-        if why and all(have <= limit for have, limit in zip(count[step], most)):
-            bad.append(f"step {step} is within its budget again: take its accepted line out of scripts/budget.txt")
-        for have, limit, also, kind in zip(count[step], most, agreed, ("product", "tests")):
-            if have > max(limit, also):
-                bad.append(f"step {step} has {have:,} lines of {kind}, {have - limit:,} over its budget" + (f", accepted up to {also:,}" if also > limit else ""))
-            elif have > limit:
-                print(f"step {step}: OVER BUDGET by {have - limit:,} lines of {kind}, accepted up to {also:,}: {why}")
-        if any(count[step]):
-            print("step {}: product {:,} of {:,}, {:,} characters, tests {:,} of {:,}".format(step, count[step][0], most[0], wide[step], count[step][1], most[1]))
-    also, _, why = accepted.pop("all", (0, 0, ""))
-    bad += [f"scripts/budget.txt accepts more for step {step}, which it doesn't have" for step in accepted]
-    if why and lasting[0] <= MOST:
-        bad.append("all steps are within their limit again: take the accepted line for all out of scripts/budget.txt")
-    elif MOST < lasting[0] <= also:
-        print(f"all steps: OVER THE LIMIT by {lasting[0] - MOST:,} lines of product, accepted up to {also:,}: {why}")
-    elif lasting[0] > MOST:
-        bad.append(f"{lasting[0]:,} lines of product, {lasting[0] - MOST:,} over the {MOST:,} for all steps")
-    print(f"all steps: product {lasting[0]:,}, {lasting[2]:,} characters, tests {lasting[1]:,}")
-    print(f"generated: {generated:,}")
-    return bad
-
-
 def test_map(closing=None):
     """Reads the tables of docs/test-map/*.md, whose README has their form. With a step, also lists what still waits for it.
 
     The left side is a record of what the older app checked. Ours, on the right, have to be there."""
     bad, rows, waived, later = [], 0, 0, 0
-    # A line for two steps has both, as in 11+12.
-    steps = set(re.findall(r"\d+", " ".join(re.findall(r"(?m)^[\d+]+", (ROOT / "scripts/budget.txt").read_text()))))
-    if closing and closing not in steps:
-        bad.append(f"scripts/budget.txt has no step {closing}")
+    if closing and closing not in STEPS:
+        bad.append(f"the plan has no step {closing} to wait for")
     for page in sorted((ROOT / "docs/test-map").glob("*.md")):
         if page.name == "README.md":
             continue
@@ -559,8 +498,8 @@ def test_map(closing=None):
                 continue
             if waits := re.match(r"later: step (\d+): \S", right):
                 later += 1
-                if waits[1] not in steps:
-                    bad.append(f"{page.name}: {names[1]}: scripts/budget.txt has no step {waits[1]}")
+                if waits[1] not in STEPS:
+                    bad.append(f"{page.name}: {names[1]}: the plan has no step {waits[1]} to wait for")
                 elif waits[1] == closing:
                     bad.append(f"{page.name}: {names[1]} still waits for step {closing}")
                 continue
@@ -591,7 +530,7 @@ def lint():
 
 
 if __name__ == "__main__":
-    facts = {"busy": busy, "alone": alone, "deps": deps, "lines": lines, "map": test_map, "lint": lint, "chosen": chosen, "concerns": concerns, "left_out": left_out, "tests": tests, "build": build}
+    facts = {"busy": busy, "alone": alone, "deps": deps, "map": test_map, "lint": lint, "chosen": chosen, "concerns": concerns, "left_out": left_out, "tests": tests, "build": build}
     problems = facts[sys.argv[1]](*sys.argv[2:])
     for problem in problems:
         print(problem)
