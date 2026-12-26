@@ -659,6 +659,38 @@ static NSString *const STAGE_XRAY_JS = @""
 "  };\n"
 "})();\n";
 
+// Runs isolated in every frame: says of an Esc whether the page took it for itself. It hears of the key before the page does and looks once
+// the page is done with it, so nothing in the page can keep the word from getting out. A page that lets go of a dialog may take a moment for that.
+static NSString *const STAGE_ESCAPE_JS = @""
+"(() => {\n"
+"  const OPEN = 'dialog[open], [popover]:popover-open, [role=dialog], [role=alertdialog], [aria-modal=true]';\n"
+"  const CLOSES_MS = 300, LATE_MS = 500;\n"
+"  let composing = null, ended = -Infinity;\n"
+"  const shown = (el) => el.isConnected && el.matches(OPEN) && !el.matches('[data-state=closed], [aria-hidden=true]')\n"
+"    && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });\n"
+"  addEventListener('compositionstart', (e) => { composing = e.composedPath()[0]; }, true);\n"
+"  addEventListener('compositionend', (e) => { composing = null; ended = e.timeStamp; }, true);\n"
+"  addEventListener('keydown', (e) => {\n"
+"    if (!e.isTrusted || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || (e.key !== 'Escape' && e.code !== 'Escape')) return;\n"
+// An input method may end what it composes just before the page hears of the key; 229 is a key that it took. WebKit goes on composing in a
+// field that the page has removed, which would keep every later Esc too.
+"    const composed = (composing ? composing.isConnected : e.isComposing || e.keyCode === 229) || e.timeStamp - ended < 50;\n"
+"    const dialogs = [...document.querySelectorAll(OPEN)].filter(shown);\n"
+"    const field = e.composedPath()[0], searched = field.type === 'search' && field.value;\n"
+"    const look = () => {\n"
+"      const age = performance.now() - e.timeStamp;\n"
+"      const taken = composed || e.defaultPrevented || dialogs.some((el) => !shown(el)) || !!(searched && !field.value);\n"
+"      if (!taken && dialogs.length && age < CLOSES_MS) setTimeout(look, 16);\n"
+"      else if (age < LATE_MS) window.webkit.messageHandlers.escape.postMessage(taken ? 'taken' : 'free');\n"
+"    };\n"
+"    const after = new MessageChannel();\n"
+"    after.port1.onmessage = look;\n"
+"    after.port2.postMessage(0);\n"
+"  }, true);\n"
+"})();\n";
+// A page that says nothing for so long, as an empty or a busy one, doesn't keep the user. Later than LATE_MS, so that no late word counts for the next Esc.
+static const int64_t ESCAPE_WAIT_MS = 600;
+
 @interface ShellStage : WKWebView <WKNavigationDelegate, WKScriptMessageHandler>
 @property uint64_t host;
 @property uint32_t slot;
@@ -669,7 +701,9 @@ static NSString *const STAGE_XRAY_JS = @""
 @property bool loadPending; // a page was asked for and its load hasn't started, so the one on screen is on its way out
 @property bool closed;
 @property bool pinMode;
-@property bool catchesEscape; // the stage fills the window: Esc goes back, whatever the page would do with it
+@property bool catchesEscape; // the stage fills the window: an Esc that the page has no use for goes back
+@property NSHashTable<NSEvent *> *escapes; // those that WebKit still has
+@property uint64_t escapesSent, escapesAnswered;
 - (void)clearOwnedCookiesWithCompletion:(void (^)(void))done;
 @end
 
@@ -727,6 +761,8 @@ static void stage_install_scripts(WKUserContentController *ucc, NSString *schedJ
         injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES inContentWorld:workshop_world()]];
     [ucc addUserScript:[[WKUserScript alloc] initWithSource:STAGE_PICK_JS
         injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES inContentWorld:workshop_world()]];
+    [ucc addUserScript:[[WKUserScript alloc] initWithSource:STAGE_ESCAPE_JS
+        injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:NO inContentWorld:workshop_world()]];
 }
 
 @implementation ShellStage
@@ -802,18 +838,48 @@ static void stage_install_scripts(WKUserContentController *ucc, NSString *schedJ
 
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { (void)e; return YES; }
 
+// The page and its input method get Esc first. WKWebView's own hasMarkedText always says no, so only STAGE_ESCAPE_JS knows who took it.
 - (void)keyDown:(NSEvent *)e {
+    // WebKit hands the same event back when the page left it alone. The script answers for that one too.
+    if (e.keyCode == 53 && [self.escapes containsObject:e]) return;
     NSEventModifierFlags held = e.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagShift);
-    // An input method takes Esc for itself while it composes.
-    bool composes = [self conformsToProtocol:@protocol(NSTextInputClient)] && [(id<NSTextInputClient>)self hasMarkedText];
-    if (!self.catchesEscape || self.closed || e.keyCode != 53 || held || composes) { [super keyDown:e]; return; }
+    if (!self.catchesEscape || self.closed || e.keyCode != 53 || held) { [self.escapes removeAllObjects]; [super keyDown:e]; return; }
     if (e.isARepeat) return;
+    if (!self.escapes) self.escapes = [NSHashTable hashTableWithOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality];
+    [self.escapes addObject:e];
+    uint64_t mine = ++self.escapesSent;
+    __weak ShellStage *weak = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ESCAPE_WAIT_MS * (int64_t)NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        ShellStage *stage = weak;
+        if (!stage || stage.escapesAnswered >= mine) return;
+        stage.escapesAnswered = mine;
+        [stage leaveByEscape];
+    });
+    [super keyDown:e];
+}
+
+// WebKit's word for an Esc that no text field took. The window would make a key of it again, which WebKit types into the page once more, without end.
+- (void)cancelOperation:(id)sender {
+    (void)sender;
+    if (self.catchesEscape || self.escapes.anyObject) return;
+    [self.nextResponder doCommandBySelector:_cmd];
+}
+
+- (void)leaveByEscape {
+    if (self.closed || !self.catchesEscape) return;
     [self emit:STAGE_ESCAPE text:@""];
     shell_keys_to_blood(self.window);
 }
 
 - (void)userContentController:(WKUserContentController *)c didReceiveScriptMessage:(WKScriptMessage *)m {
     (void)c;
+    // From any frame: the keyboard may be in one of them.
+    if ([m.name isEqualToString:@"escape"]) {
+        if (self.escapesAnswered >= self.escapesSent) return;
+        self.escapesAnswered++;
+        if ([m.body isEqual:@"free"]) [self leaveByEscape];
+        return;
+    }
     if (self.closed || !m.frameInfo.isMainFrame || ![m.body isKindOfClass:NSString.class]) return;
     if ([m.name isEqualToString:@"xray"]) [self emit:STAGE_NET text:m.body];
     else if ([m.name isEqualToString:@"ours"]) {
@@ -957,6 +1023,7 @@ static ShellStage *ensure_stage(uint64_t host, uint32_t slot, NSString *k) {
 
         [ucc addScriptMessageHandler:stage contentWorld:WKContentWorld.pageWorld name:@"xray"];
         [ucc addScriptMessageHandler:stage contentWorld:workshop_world() name:@"ours"];
+        [ucc addScriptMessageHandler:stage contentWorld:workshop_world() name:@"escape"];
         g_stages[k] = stage;
         stage_sync_flags_monitor();
         shell_slot_put(host, slot, stage);
@@ -1105,7 +1172,9 @@ void shell_stage_set_pin_mode(uint64_t host, uint32_t slot, uint64_t on) {
 }
 
 void shell_stage_catch_escape(uint64_t host, uint32_t slot, uint64_t on) {
-    g_stages[stage_key(host, slot)].catchesEscape = on != 0;
+    ShellStage *stage = g_stages[stage_key(host, slot)];
+    stage.catchesEscape = on != 0;
+    stage.escapesAnswered = stage.escapesSent;
 }
 
 void shell_stage_option(uint64_t host, uint32_t slot, uint64_t down) {
