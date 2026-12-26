@@ -79,7 +79,7 @@ priv fn Rig.voice_work(mut r: Rig) -> Vec<(u64, data.VoiceWork)> {
 
 test "macOS hears and speaks by itself: a quick word first, then the answer, and nothing of it is a command for the engine" {
     let r = with_voice(data.SettingsVoice {})
-    assert r.voices() == [.Rules { hears: .Apple, speaks: true }] && r.voice_work().is_empty()
+    assert r.voices() == [.Rules { hears: .Apple, speaks: true, key: .Option }] && r.voice_work().is_empty()
     r.hear(.Voice { what: .Heard("what is the wifi password?") })
     assert r.voices() == [.Say { text: "Got it.", quick: true }, .Say { text: screens.command.UNKNOWN }]
     // Typed words are answered on the screen only.
@@ -96,13 +96,31 @@ test "macOS hears and speaks by itself: a quick word first, then the answer, and
     }
 }
 
+test "the key that is picked in Settings goes to the shell at once, and every screen and answer calls it so" {
+    let r = home_rig()
+    r.came(.Joined)
+    r.a.window.tour.to = true
+    r.hear(.Minute)
+    assert r.says("Hold ⌥. Watch it build.") && r.a.window.command.bar.key == "⌥" && r.a.window.home.screen.key == "⌥"
+    for (picked, key, sign) in [(data.VoiceHoldKey.RightOption, shell.VoiceKey.RightOption, "Right ⌥"), (.Fn, .Fn, "fn"), (.Option, .Option, "⌥")] {
+        let _ = r.voices()
+        r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings { voice: .Some(json.keep(data.SettingsVoice { hold_key: picked, stt_backend: .Hex })) } }))
+        assert r.voices() == [.Rules { hears: .Itself, speaks: true, key }]
+        assert r.says("Hold $sign. Watch it build.") && r.says("Hold $sign to talk")
+        assert r.a.window.command.bar.key == sign && r.a.window.home.screen.key == sign
+        r.a.window.hears.asked.push((900, .End))
+        assert r.a.window.voice_went(900, did([])) && r.a.window.hears.told == .Some(.Trouble("I heard nothing. Hold $sign while you speak, or type it here."))
+        r.a.window.hears.told = .None
+    }
+}
+
 test "a program of the user's hears nothing before they allowed that very copy, and what it wrote down is only a proposal" {
     let r = with_voice(data.SettingsVoice { stt_backend: .WhisperCpp })
-    assert r.voices() == [.Rules { hears: .Itself, speaks: true }]
+    assert r.voices() == [.Rules { hears: .Itself, speaks: true, key: .Option }]
     let asked = r.voice_work()
     assert asked.len() == 1 && asked[0].1 == .Check { with: .WhisperCpp, speaks: false }
     r.came(.Ended { n: asked[0].0, how: did(["whisper-cli", "/opt/whisper-cli", "abcdef0123456789"]) })
-    assert r.voices() == [.Rules { hears: .Itself, speaks: true }]
+    assert r.voices() == [.Rules { hears: .Itself, speaks: true, key: .Option }]
     r.hear(.Voice { what: .Listening })
     assert r.says("May /opt/whisper-cli write down what you say?") && r.says("abcdef012345") && !r.a.window.hears.wants
     // What else comes of that hold is nothing.
@@ -114,7 +132,7 @@ test "a program of the user's hears nothing before they allowed that very copy, 
     assert allows.len() == 1
     let .Act { n, .. } = allows[0] else { assert false; return }
     r.came(.Ended { n, how: did([]) })
-    assert r.voices() == [.Rules { hears: .Program, speaks: true }] && r.says("Allowed. Hold fn and speak.")
+    assert r.voices() == [.Rules { hears: .Program, speaks: true, key: .Option }] && r.says("Allowed. Hold ⌥ and speak.")
     for what in [screens.command.Voice.Listening, .Transcribing, .Recorded] { r.hear(.Voice { what: what.clone() }) }
     let hears = r.voice_work()
     assert hears.len() == 1 && hears[0].1 == .Hear { with: .WhisperCpp } && r.says("Transcribing")

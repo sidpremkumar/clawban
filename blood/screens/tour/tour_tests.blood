@@ -47,14 +47,14 @@ fn Rig.waits(mut r: Rig, ms: u64) {
 test "every beat has short words, goes on and back, and loses nothing off a canvas" {
     let r = rig(data.Settings {}, [])
     for i in 0..steps().len() {
-        assert r.a.s.step.index() == i && r.says().contains(steps()[i].title())
-        assert steps()[i].line().char_count() <= 100 && steps()[i].title().char_count() <= 32
+        assert r.a.s.step.index() == i && r.says().contains(hands.spoken(steps()[i].title(r.a.s.key)))
+        assert steps()[i].line().char_count() <= 100 && steps()[i].title(r.a.s.key).char_count() <= 32
         assert r.a.s.next_due() is .None && !hands.CanvasUse.of(r.w).lost
         if i + 1 < steps().len() { r.input(.Focus { id: r.a.s.next_id() }); r.input(.Key { key: .Right, mods: ui.Mods {} }) }
     }
     r.input(.Key { key: .Left, mods: ui.Mods {} })
     assert r.a.s.step is .TryIt && r.a.s.outs.is_empty()
-    r.press("Hold fn. Watch it build.")
+    r.press("Hold ⌥. Watch it build.")
     assert r.a.s.step is .Talk
 }
 
@@ -78,30 +78,42 @@ test "leaving says that it was seen, from any beat" {
     assert greets(false) && !greets(true)
 }
 
-test "fn stays down as long as it is held, its wave runs meanwhile, and then it answers" {
+test "the key stays down as long as it is held, its wave runs meanwhile, and then it answers" {
     let r = rig(data.Settings {}, [])
-    let hold = hands.press(r.w, "Hold fn to talk")
+    let hold = hands.press(r.w, "Hold ⌥ to talk")
     for ev in hold[..hold.len() - 1] { r.input(ev) }
     r.waits(3000)
-    assert r.a.s.is_down(.Fn) && r.a.s.next_due() is .Some(_) && r.says().contains("LIVE") && r.a.s.outs.is_empty() && !hands.CanvasUse.of(r.w).lost
+    assert r.a.s.is_down(.Talk) && r.a.s.next_due() is .Some(_) && r.says().contains("LIVE") && r.a.s.outs.is_empty() && !hands.CanvasUse.of(r.w).lost
     r.input(hold[hold.len() - 1])
-    assert !r.a.s.is_down(.Fn) && r.says().contains(GREETING) && r.a.s.outs == [Out.Say { text: GREETING.clone() }]
+    assert !r.a.s.is_down(.Talk) && r.says().contains(GREETING) && r.a.s.outs == [Out.Say { text: GREETING.clone() }]
     r.waits(400)
     assert r.a.s.next_due() is .None
     // Return holds it for the user, and it doesn't say the same aloud again.
-    r.input(.Focus { id: hands.find(r.w, "Hold fn to talk") })
+    r.input(.Focus { id: hands.find(r.w, "Hold ⌥ to talk") })
     r.input(.Key { key: .Enter, mods: ui.Mods {} })
-    assert r.a.s.is_down(.Fn)
+    assert r.a.s.is_down(.Talk)
     r.waits(2000)
-    assert !r.a.s.is_down(.Fn) && r.a.s.next_due() is .None && r.a.s.outs.len() == 1
+    assert !r.a.s.is_down(.Talk) && r.a.s.next_due() is .None && r.a.s.outs.len() == 1
 }
 
-test "the real fn shows what is heard, and why nothing was" {
+test "the first beat names the key that is picked in Settings, and its words stay short" {
+    for key in ["⌥", "Right ⌥", "fn"] {
+        let r = rig(data.Settings {}, [])
+        r.a.s.key = key.clone()
+        r.settle()
+        assert r.says().contains(hands.spoken("Hold $key. Watch it build.")) && r.says().contains(hands.spoken("Hold $key to talk")) && Step.Talk.title(key).char_count() <= 32 && !hands.CanvasUse.of(r.w).lost
+        for other in ["Hold fn", "Hold ⌥", "Hold Right ⌥"] { assert other == "Hold $key" || !r.says().contains(hands.spoken(other)) }
+        r.press("Hold $key to talk")
+        assert r.a.s.is_down(.Talk) || r.a.s.met
+    }
+}
+
+test "the real key shows what is heard, and why nothing was" {
     let r = rig(data.Settings {}, [])
     for (what, says, down) in [(Hears.Listens, "Listening", true), (.Words("Ship the ferry"), "Ship the ferry", true), (.Waits, "Writing it down", false), (.Heard("Ship the ferry."), "Got it.", false), (.Listens, "Listening", true), (.Trouble("No microphone."), "No microphone.", false)] {
         r.a.s.hear(what)
         r.settle()
-        assert r.a.s.is_down(.Fn) == down
+        assert r.a.s.is_down(.Talk) == down
         assert r.says().contains(says)
     }
     r.waits(400)
@@ -154,7 +166,7 @@ test "with Reduce Motion everything is where it goes at once" {
     r.press("Test the live app right here.")
     r.press("Try It")
     assert r.a.s.lifted.at(r.now) == 1.0 && r.a.s.next_due() is .None
-    r.press("Hold fn. Watch it build.")
+    r.press("Hold ⌥. Watch it build.")
     r.a.s.hear(.Listens)
     r.settle()
     assert r.a.s.next_due() is .None

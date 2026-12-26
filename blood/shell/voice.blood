@@ -1,4 +1,4 @@
-/// Hold fn and speak: what a hold of the key goes through, from what native/voice.m says. The sound never leaves this Mac, and there is
+/// Hold a key and speak: what a hold of the key goes through, from what native/voice.m says. The sound never leaves this Mac, and there is
 /// none without the key. Tests stand a `Voice` of their own in the place of `NativeVoice`, so that none hears or speaks.
 namespace shell
 
@@ -22,9 +22,12 @@ namespace shell
 /// Who hears. `Program` gets the sound as a file, and `Itself` is told of the key and listens for itself, or nobody may hear yet.
 @derive(Copy, Eq) pub enum VoiceHears { Nobody, Apple, Program, Itself }
 
+/// The key that is held to speak. `Option` is either of the two.
+@derive(Copy, Eq) pub enum VoiceKey { Option, RightOption, Fn }
+
 /// What the window wants of the voice, through `Ask.Voice`.
 @derive(Eq) pub enum VoiceAsk {
-    Rules { hears: VoiceHears, speaks: bool }
+    Rules { hears: VoiceHears, speaks: bool, key: VoiceKey }
     /// `quick` is the word that says that it heard: it goes before whatever is being said.
     Say { text: str, quick: bool = false }
     /// What the user's own program made of the words.
@@ -73,14 +76,16 @@ fn heard_of(kind: u64, text: str) -> Option<Heard> {
 pub const NO_MODEL: str = "This Mac has no speech model for your language, and Clawban never sends your voice to Apple. Turn on Dictation in System Settings > Keyboard, or type it here."
 pub const NO_MICROPHONE: str = "Clawban can't use the microphone. Allow it in System Settings > Privacy & Security > Microphone, or type it here."
 priv const NO_SPEECH: str = "Clawban may not turn speech into text. Allow it in System Settings > Privacy & Security > Speech Recognition, or type it here."
-priv const ASKED: str = "macOS asks whether Clawban may listen. Then hold fn and say it again, or type it here."
 priv const BROKE: str = "This copy of Clawban can't listen. Type it here."
-priv const SILENCE: str = "I heard nothing. Hold fn while you speak, or type it here."
+priv fn asked(key: str) -> str { "macOS asks whether Clawban may listen. Then hold $key and say it again, or type it here." }
+pub fn silence(key: str) -> str { "I heard nothing. Hold $key while you speak, or type it here." }
 
 pub struct PushToTalk {
     pub is: Speech = .Idle
     /// Whether an answer or a quick word is being said right now, which has nothing to do with a hold.
     pub speaks: bool = false
+    /// What the key is called, for the words that tell the user to hold it.
+    pub key: str = "⌥"
 }
 
 pub fn Speech.is_busy(is: Speech) -> bool { is is .Listening(_) | .Transcribing { .. } }
@@ -105,12 +110,12 @@ pub fn PushToTalk.next(mut p: PushToTalk) -> bool needs { Voice } {
         .LetGo => .Transcribing {}
         .Left => .Cancelled
         .Words(text) => if p.is is .Listening(_) { .Listening(text) } else { return false }
-        .All(text) => if text.trim() == "" { .Denied(SILENCE) } else { .Ready(text) }
+        .All(text) => if text.trim() == "" { .Denied(silence(p.key)) } else { .Ready(text) }
         .Recorded => .Transcribing { is_recorded: true }
         .NoMicrophone => .Denied(NO_MICROPHONE)
         .NoSpeech => .Denied(NO_SPEECH)
         .NoModel => .ModelMissing
-        .Asked => .Denied(ASKED)
+        .Asked => .Denied(asked(p.key))
         .Broke => .Denied(BROKE)
     }
     true
@@ -119,9 +124,9 @@ pub fn PushToTalk.next(mut p: PushToTalk) -> bool needs { Voice } {
 /// Carries out what the window wants of it.
 fn do_voice(ask: VoiceAsk) needs { Native } {
     match ask {
-        .Rules { hears, speaks } => {
+        .Rules { hears, speaks, key } => {
             if hears != .Nobody || speaks { Native.wave_warm() }
-            Native.voice_rules(match hears { .Nobody => 0, .Apple => 1, .Program => 2, .Itself => 3 }, if speaks { 1 } else { 0 })
+            Native.voice_rules(match hears { .Nobody => 0, .Apple => 1, .Program => 2, .Itself => 3 }, if speaks { 1 } else { 0 }, match key { .Option => 0, .RightOption => 1, .Fn => 2 })
         }
         .Say { text, quick } => Native.voice_say(std.bytes.of_str(text), if quick { 1 } else { 0 })
         .Play => Native.voice_play()

@@ -15,7 +15,7 @@ test "the first launch opens the tour once, and no other launch and no test does
         r.page(boards(1))
         assert !r.a.window.tour.is_open()
         r.brings(.Settings, first_page(seen))
-        assert r.a.window.tour.is_open() == opens && r.says("Hold fn. Watch it build.") == opens
+        assert r.a.window.tour.is_open() == opens && r.says("Hold ⌥. Watch it build.") == opens
         if !opens { continue }
         // Nobody looks at the board under it.
         r.hear(.Front { is: true })
@@ -28,7 +28,7 @@ test "the first launch opens the tour once, and no other launch and no test does
         // From the menu bar it comes again, and what is known already isn't saved again.
         r.brings(.Settings, first_page(true))
         r.hear(.Do { it: .GettingStarted })
-        assert r.says("Hold fn. Watch it build.")
+        assert r.says("Hold ⌥. Watch it build.")
         r.press("Skip")
         assert !r.a.window.tour.is_open() && seen_of(r.commands()) == 0
     }
@@ -76,14 +76,14 @@ test "Replay Tour in the bar opens it, and it leads Home, to the form with the p
     r.press("⌘K, go anywhere")
     assert !r.a.window.tour.is_open() && r.a.window.command.bar.is_open()
     // Settings lead to it too.
-    let r = replayed("Hold fn. Watch it build.")
+    let r = replayed("Hold ⌥. Watch it build.")
     r.hear(.Do { it: .Settings })
     r.hear(.Prefs { what: .Wish(.Tour) })
-    assert r.says("Hold fn. Watch it build.") && !r.says("Close Settings")
+    assert r.says("Hold ⌥. Watch it build.") && !r.says("Close Settings")
 }
 
 test "what is heard on the tour's first beat stays in the tour, and on any other it goes to the bar" {
-    let r = replayed("Hold fn. Watch it build.")
+    let r = replayed("Hold ⌥. Watch it build.")
     r.hear(.Voice { what: .Listening })
     r.hear(.Voice { what: .Hearing("Ship the ferry") })
     assert r.says("Ship the ferry")

@@ -1,7 +1,8 @@
 #!/bin/bash
-# Runs the app's own shell/native/voice.m: how fast "Got it." begins, and what a hold of fn does when macOS allows it, denies it or has no
-# model. The microphone, the recognizer and the permissions are made up in voice.m beside this, and its voice is muted, so it needs nobody's
-# answer and disturbs nobody. It isn't one of check.sh's steps: a busy Mac speaks later.      scripts/drive/voice.sh
+# Runs the app's own shell/native/voice.m: how fast "Got it." begins, which keys it hears, that a shortcut with one of them is no hold, and
+# what a hold does when macOS allows it, denies it or has no model. The microphone, the recognizer and the permissions are made up in voice.m
+# beside this, and its voice is muted, so it needs nobody's answer and disturbs nobody. It isn't one of check.sh's steps: a busy Mac speaks
+# later.      scripts/drive/voice.sh
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 T="$(mktemp -d /tmp/clawban-voice.XXXXXX)"

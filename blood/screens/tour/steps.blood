@@ -8,8 +8,9 @@ fn steps() -> Vec<Step> { [one for one in std.Variants.values<Step>()] }
 fn Step.index(step: Step) -> u64 { std.arena.Ordinal.index(step) }
 
 fn Step.name(step: Step) -> str { match step { .Talk => "TALK TO IT", .CatchUp => "CATCH UP", .TryIt => "TRY IT LIVE", .SetUp => "SET UP" } }
-fn Step.title(step: Step) -> str {
-    match step { .Talk => "Hold fn. Watch it build.", .CatchUp => "Clear the queue in one tap.", .TryIt => "Test the live app right here.", .SetUp => "No browser scavenger hunts." }
+/// `key` is what the key to talk is called.
+fn Step.title(step: Step, key: str) -> str {
+    match step { .Talk => "Hold $key. Watch it build.", .CatchUp => "Clear the queue in one tap.", .TryIt => "Test the live app right here.", .SetUp => "No browser scavenger hunts." }
 }
 /// A test keeps them short.
 fn Step.line(step: Step) -> str {
