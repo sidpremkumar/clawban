@@ -85,12 +85,20 @@ fn Mac.sync_tryit(mut a: Mac, host: Option<u64>, now_ms: u64) -> bool needs { sh
         a.window.tryit.trial = screens.work.Trial {}
     }
     if !a.window.tryit.trial.is_live() { a.window.tryit.full = false }
-    if host is .Some(h) && a.window.workshop.open_host == host && a.window.tryit.catches != a.window.tryit.full {
-        a.window.tryit.catches = a.window.tryit.full
-        shell.Stages.catch_escape(h, WORKSHOP_SLOT, if a.window.tryit.full { 1 } else { 0 })
-    }
+    if a.window.workshop.open_host == host { a.tells_stage() }
     a.window.work.screen.trial = a.window.tryit.trial.clone()
     was != a.window.tryit.trial || was_full != a.window.tryit.full || was_on != a.window.tryit.on
+}
+
+/// Before the frame that has the app in its other size, so that it flies there. To Workshop, or with its page gone, it doesn't.
+priv fn Mac.tells_stage(mut a: Mac) needs { shell.Stages } {
+    let full = a.window.tryit.full
+    if a.window.tryit.catches == full { return }
+    let .Some(h) = a.window.workshop.open_host else { return }
+    a.window.tryit.catches = full
+    let on: u64 = if full { 1 } else { 0 }
+    shell.Stages.catch_escape(h, WORKSHOP_SLOT, on)
+    if a.window.tryit.on && a.window.tryit.trial.is_live() { shell.Stages.fly(h, WORKSHOP_SLOT, on) }
 }
 
 priv fn Mac.stands(mut a: Mac, it: Tried, host: Option<u64>, now_ms: u64) needs { shell.Stages, std.sys.Fs } {
@@ -180,9 +188,9 @@ fn Mac.trying(mut a: Mac, what: screens.workshop.In) -> bool {
 }
 
 /// Esc while the page has the keyboard. The stage gave the keyboard back before it said so.
-fn Mac.escapes_try(mut a: Mac) {
+fn Mac.escapes_try(mut a: Mac) needs { shell.Stages } {
     if !a.window.tryit.full { return }
-    if a.window.workshop.screen.at_rest() { a.window.tryit.full = false } else { let cmds = ui.Cmds.new<screens.workshop.In>(); a.window.workshop.screen.on(.Escape, mut cmds) }
+    if a.window.workshop.screen.at_rest() { a.window.tryit.full = false; a.tells_stage() } else { let cmds = ui.Cmds.new<screens.workshop.In>(); a.window.workshop.screen.on(.Escape, mut cmds) }
 }
 
 fn draw_stage(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {

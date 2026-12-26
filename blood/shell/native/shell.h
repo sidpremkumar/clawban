@@ -52,6 +52,8 @@ NSView *shell_page_view(uint64_t host, uint32_t slot);
 // Puts `view` in the slot that the app draws with `v.surface(key, slot, w, h)`. From then on the loop moves and clips it in
 // the same frame as everything around it, and hides it while no frame has the slot. nil empties the slot (slots.m).
 void shell_slot_put(uint64_t host, uint32_t slot, NSView *view);
+// The next frame has the slot elsewhere because the user made it larger, or 0 for smaller: it flies there and doesn't jump (slots.m).
+void shell_slot_fly(uint64_t host, uint32_t slot, uint64_t grows);
 // Whether a dialog or the like lies over what fills a slot.
 bool shell_slot_covered(NSView *view);
 

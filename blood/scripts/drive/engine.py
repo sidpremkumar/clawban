@@ -206,7 +206,7 @@ HEARD = "Only your own press merges a pull request. Nothing was done."
 def flow_page(read):
     if read == "Boards": return of("Boards", {**flow["boards"], "boards": [b for b in flow["boards"]["boards"] if b["id"] not in gone], "agents": [c for c in cards if c["board"] not in gone]})
     if read == "AllPulls": return of("AllPulls", {"repos": [{"repo": "acme/garden", "pulls": [{"pull": RINSE}]}]})
-    if own := memory.page(read) or "Board" in read and page(read): return memory.on_repo(own)
+    if own := memory.page(read, workshop) or "Board" in read and page(read): return memory.on_repo(own)
     if read in ("NeedsYou", "Journal"): return of("Own", of(read, flow["needs" if read == "NeedsYou" else "journal"] if not gone else {}))
     if "Inbox" in read: return of("Inbox", [row for row in flow["inbox"] if read["Inbox"] in (None, row["board"]) and row["board"] not in gone])
     if "Missions" in read: return of("Missions", flow["missions"] if read["Missions"] == board_id(2) else {})
@@ -341,9 +341,9 @@ AT_COMMIT = pulls["pages"][0]["pull"]["head"] if pulls else "4f2a9c81d0b7e6355a1
 FERRY = """<!doctype html><meta name="color-scheme" content="light dark"><title>Harbour</title><style>
 body { font: 15px -apple-system; margin: 0; background: light-dark(#f6f4ef, #14181d); color: light-dark(#23272d, #e6e8ea) } main { max-width: 640px; margin: 0 auto; padding: 24px }
 h1 { font-size: 22px; margin: 0 0 14px } button { font: 600 16px -apple-system; width: 100%; height: 56px; border: 0; border-radius: 10px; background: #1f6f8b; color: #fff }
-p { font-size: 17px } li { padding: 10px 0; border-top: 1px solid light-dark(#dcd8ce, #2a3038); list-style: none } ul { padding: 0 }</style>
+p { font-size: 17px } li { padding: 10px 0; border-top: 1px solid light-dark(#dcd8ce, #2a3038); list-style: none } ul { padding: 0 } main { min-height: 1600px } input { font: 17px -apple-system; padding: 8px; width: 300px } #at { position: fixed; right: 16px; bottom: 0 }</style>
 <main><h1>Harbour ferry</h1><button onclick="n.textContent = ++count">Moor the ferry</button><p>Moored <b id="n">0</b> times. Opened OPENED time.</p>
-<ul><li>6:12 to the lighthouse, berth 4</li><li>9:30 to the long pier, berth 9</li><li>18:40 back to the harbour, berth 1</li></ul></main><script>let count = 0</script>"""
+<ul><li>6:12 to the lighthouse, berth 4</li><li>9:30 to the long pier, berth 9</li><li>18:40 back to the harbour, berth 1</li></ul><input placeholder="Name of the boat"></main><p id="at">Scrolled 0</p><script>let count = 0; onscroll = () => at.textContent = "Scrolled " + Math.round(scrollY)</script>"""
 
 
 class Ferry(http.server.BaseHTTPRequestHandler):
