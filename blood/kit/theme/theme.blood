@@ -31,8 +31,8 @@ pub struct Theme {
     pub mark: u64
     /// The system's setting for scroll bars. Every list follows it.
     pub bars: Bars = .WhenScrolling
-    priv shades: [Srgb; 35]
-    priv colors: [ui.Color; 35]
+    priv shades: [Srgb; 36]
+    priv colors: [ui.Color; 36]
     priv over: Over
 }
 
@@ -55,7 +55,7 @@ pub fn Theme.of(p: Palette, device: Device = .Mac, zoom: Zoom = Zoom.actual(), c
     let over = Over.of([shades[std.arena.Ordinal.index(g)] for g in GROUNDS])
     let sidebar = shades[std.arena.Ordinal.index(Tone.Sidebar)]
     let row = shades[std.arena.Ordinal.index(Tone.SidebarRowSelected)].seen_over(sidebar)
-    let colors: [ui.Color; 35] = [ui.Color.clear(); 35]
+    let colors: [ui.Color; 36] = [ui.Color.clear(); 36]
     let mark = mixed(14_695_981_039_346_656_037, zoom.factor())
     for tone in std.Variants.values<Tone>() {
         let (ground, other) = match tone { .Text | .TextDim | .TextFaint => (over.lightest, over.darkest), .SidebarText | .SidebarMuted => (row, sidebar), _ => (over.middle, over.darkest) }

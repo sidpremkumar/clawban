@@ -116,7 +116,7 @@ where its packages' rows add up to more.
 | `screens.pick` | The menu of models, and a field with a list under it, for the other screens | `base`, `data`, `kit`, `ui` | 8 | with those | – |
 | `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 343 |
 | `screens.talk` | A thread's page as the chat's entries, for the Mac and the phone | `chat`, `data` | 8 | in `screens.captain` | |
-| `screens.tour` | Getting Started, Diagnostics | `data`, `kit`, `board`, `screens.settings` | 8 | 500 | 167 |
+| `screens.tour` | Getting Started, Diagnostics | `data`, `kit`, `screens.settings` | 8 | 500 | 167 |
 | `screens.yard` | The Shipping Yard's list | `data`, `kit` | 8 | 620 | 200 |
 | `screens.home` | Home, where the app opens: what needs the user, what was decided and what happened without them | `base`, `data`, `json`, `kit`, `screens.sent` | F | – | – |
 | `screens.work` | Work: tasks and missions in four states or in a project's columns, and the page of one of them with its talk, result, plan and changes | `base`, `data`, `json`, `kit`, `screens.board`, `screens.pulls`, `screens.sent` | F | – | – |
