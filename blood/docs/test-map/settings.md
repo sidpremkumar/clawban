@@ -41,7 +41,7 @@ The window is `screens.settings`, a page at a time; what it asks for is done by 
 | `mac/src/screens/settings/tests.rs` `rex_is_looked_at_only_while_it_is_on` | later: step 8: `screens.settings`: the page Rex Runtime |
 | `mac/src/screens/settings/tests.rs` `a_repo_is_added_once_and_a_folder_without_one_says_so` | later: step 8: `screens.settings`: adding a repository |
 | `mac/src/screens/settings/tests.rs` `an_argument_is_one_token_and_none_that_a_launch_leaves_out` | later: step 8: `screens.settings`: arguments for the command lines |
-| `mac/src/screens/settings/tests.rs` `disconnecting_forgets_t3s_token_and_offers_to_connect_again` | later: step 8: `screens.settings`: the page T3 Code & Models |
+| `mac/src/screens/settings/tests.rs` `disconnecting_forgets_t3s_token_and_offers_to_connect_again` | `keys/secrets_tests.blood` "a connection to T3 Code made in an older Clawban is kept, is never shown, and ends in both places when the user disconnects" |
 | `mac/src/screens/settings/tests.rs` `on_this_mac_hooks_and_tokens_are_only_touched_by_a_live_app` | `engine/main/main_tests.blood` "a dry run holds back a message, a start, a push and a key, and a GET passes", `engine/main/accounts_tests.blood` "a sign-in ends when the user gives it up, and a dry run neither signs in nor connects" |
 | `mac/src/screens/settings/tests.rs` `an_open_t3_page_looks_again_when_the_connection_changes` | later: step 8: `screens.settings`: the page T3 Code & Models |
 | `mac/src/screens/settings/tests.rs` `escape_closes_the_window` | `screens/settings/settings_tests.blood` "Escape closes the window, and a menu before it" |

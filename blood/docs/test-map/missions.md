@@ -266,12 +266,12 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 | `clawban-domain/src/mission/tests/chat_route.rs` `a_settled_mate_on_an_open_mission_falls_back_to_the_captain` | later: step 8: the chat of a board and who a message there goes to |
 | `clawban-domain/src/mission/tests/chat_route.rs` `after_a_failed_start_the_tab_says_with_board_captain_even_once_a_retry_is_allowed` | later: step 8: the chat of a board and who a message there goes to |
 | `clawban-domain/src/mission/tests/chat_route.rs` `a_start_in_flight_says_handing_off` | later: step 8: the chat of a board and who a message there goes to |
-| `clawban-domain/src/mission/tests/chat_route.rs` `recipients_are_the_captain_then_open_missions_with_their_own_mate` | later: step 8: the chat of a board and who a message there goes to |
-| `clawban-domain/src/mission/tests/chat_route.rs` `no_captain_no_board_recipient` | later: step 8: the chat of a board and who a message there goes to |
-| `clawban-domain/src/mission/tests/chat_route.rs` `a_message_is_kept_in_the_users_words_and_delivered_with_a_prefix` | later: step 8: the chat of a board and who a message there goes to |
-| `clawban-domain/src/mission/tests/chat_route.rs` `a_message_to_the_captain_says_how_to_reach_a_missions_mate` | later: step 8: the chat of a board and who a message there goes to |
-| `clawban-domain/src/mission/tests/chat_route.rs` `blank_text_is_no_message` | later: step 8: the chat of a board and who a message there goes to |
-| `clawban-domain/src/mission/tests/chat_route.rs` `a_failed_send_says_the_message_was_kept` | later: step 8: the chat of a board and who a message there goes to |
+| `clawban-domain/src/mission/tests/chat_route.rs` `recipients_are_the_captain_then_open_missions_with_their_own_mate` | `screens/inbox/crew_tests.blood` "a message goes once to the captain or to a mission's mate, and only to one who is there" |
+| `clawban-domain/src/mission/tests/chat_route.rs` `no_captain_no_board_recipient` | `screens/inbox/crew_tests.blood` "a message goes once to the captain or to a mission's mate, and only to one who is there" |
+| `clawban-domain/src/mission/tests/chat_route.rs` `a_message_is_kept_in_the_users_words_and_delivered_with_a_prefix` | `rules/tell_tests.blood` "a message says who sends it, and only those who may send it do" |
+| `clawban-domain/src/mission/tests/chat_route.rs` `a_message_to_the_captain_says_how_to_reach_a_missions_mate` | `rules/tell_tests.blood` "a message says who sends it, and only those who may send it do" |
+| `clawban-domain/src/mission/tests/chat_route.rs` `blank_text_is_no_message` | `screens/inbox/crew_tests.blood` "a message goes once to the captain or to a mission's mate, and only to one who is there" |
+| `clawban-domain/src/mission/tests/chat_route.rs` `a_failed_send_says_the_message_was_kept` | `engine/outbox_tests.blood` "whoever tells a coordinator something hears why it waits, and nothing when it goes at once" |
 | `clawban-domain/src/mission/tests/chat_route.rs` `short_names` | later: step 8: the chat of a board and who a message there goes to |
 
 ## `clawban-domain/src/mission/tests/mentions.rs`
