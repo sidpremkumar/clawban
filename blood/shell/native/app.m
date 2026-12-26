@@ -456,7 +456,7 @@ uint64_t shell_away(uint64_t host) {
     return window && (!window.isVisible || window.isMiniaturized);
 }
 
-// A window keeps three pictures of its full size for each of Blood's views, also while nobody can see it. They only go once others have
+// A window keeps two pictures of its full size for each of Blood's views, up to three while it draws, also while nobody can see it. They only go once others have
 // taken their places, so a few small clear ones do. The window's own background is behind them.
 void shell_pictures_give(uint64_t host, uint64_t back) {
     enum { SMALL = 16, FEW = 4 };
