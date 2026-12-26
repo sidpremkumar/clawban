@@ -422,6 +422,13 @@ test "voice is picked from a list, and shows as it is at first while the file ha
     let r = rig()
     r.go("voice")
     assert r.says().contains("Apple") && r.says().contains("Speak acknowledgements") && r.outs() == ""
+    // The key to hold is the first of them, and what is said of it goes with it.
+    assert r.says().contains("Push to talk") && r.says().contains(hands.spoken("Option (⌥)")) && r.says().contains(hands.spoken("Hold either Option key (⌥) and speak")) && !r.says().contains("Press fn key to")
+    for (words, value, says) in [("Right Option (Right ⌥)", "rightOption", "Hold Right ⌥ and speak"), ("fn", "fn", "Hold fn and speak"), ("Option (⌥)", "option", "Hold either Option key (⌥) and speak")] {
+        r.press("Push to talk")
+        r.press(words)
+        assert r.outs() == "voice.holdKey=\"$value\" " && r.says().contains(hands.spoken(says)) && r.says().contains("Press fn key to") == (value == "fn")
+    }
     r.press("Speech to text")
     r.press("whisper.cpp")
     assert r.outs() == "voice.sttBackend=\"whisper_cpp\" "
