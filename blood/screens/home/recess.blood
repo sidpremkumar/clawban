@@ -1,0 +1,87 @@
+/// What moves as "Caught up" is pressed and taken back. The state is the new one at once and Blood draws it at once. What was seen then sinks
+/// where it stood, as a backing that shell/native/recess.m draws and Core Animation moves, and after "Undo" it comes up in its place.
+namespace screens.home
+
+/// Around what lies over Home: its shadow, and the way it comes in.
+priv const NEAR: f32 = 8.0
+
+/// A line that is laid out, where all of it is, and its row in the list, which goes on until the next one.
+@derive(Eq) struct Stands { key: str, at: ui.Rect, row: ui.Rect, was_seen: bool, is_card: bool }
+
+/// The backing of one line: where all of it is, and the pieces of that which nothing else lies on.
+pub struct Backing { pub key: str, pub at: ui.Rect, pub shows: Vec<ui.Rect>, pub is_card: bool }
+
+/// For the window's native side, once. Without rows: what still moves ends now.
+pub struct Recess { pub lifts: bool = false, pub rows: Vec<Backing> = [] }
+
+/// What waits for the next layout: these lines sink, or those that are back come up.
+enum Waits { Sinks(Vec<Stands>), Lifts }
+
+/// What is left of `part` around `hole`.
+priv fn around(part: ui.Rect, hole: ui.Rect) -> Vec<ui.Rect> {
+    let (right, bottom) = (part.x + part.w, part.y + part.h)
+    let (x0, x1) = (std.num.max(part.x, hole.x), std.num.min(right, hole.x + hole.w))
+    let (y0, y1) = (std.num.max(part.y, hole.y), std.num.min(bottom, hole.y + hole.h))
+    if x0 >= x1 || y0 >= y1 { return [part] }
+    let all: Vec<ui.Rect> = [
+        ui.Rect { x: part.x, y: part.y, w: part.w, h: y0 - part.y }, ui.Rect { x: part.x, y: y1, w: part.w, h: bottom - y1 }
+        ui.Rect { x: part.x, y: y0, w: x0 - part.x, h: y1 - y0 }, ui.Rect { x: x1, y: y0, w: right - x1, h: y1 - y0 }
+    ]
+    [one for one in all if one.w > 0.0 && one.h > 0.0]
+}
+
+/// The backings of these lines as far as `view` shows them and none of `holes` lies on them.
+priv fn backings(lines: Vec<Stands>, view: ui.Rect, holes: Vec<ui.Rect>) -> Vec<Backing> {
+    let out: Vec<Backing> = []
+    for line in lines {
+        let part = ui.engine.clip_to(line.at, view)
+        if !(line.at.w > 0.0 && line.at.h > 0.0 && part.w > 0.0 && part.h > 0.0) { continue }
+        let shows: Vec<ui.Rect> = [part]
+        for hole in holes {
+            let left: Vec<ui.Rect> = []
+            for one in shows { left.append_move(around(one, hole)) }
+            shows = left
+        }
+        if !shows.is_empty() { out.push(Backing { key: line.key.clone(), at: line.at, shows, is_card: line.is_card }) }
+    }
+    out
+}
+
+/// The lines that "Caught up" is about, of those on screen.
+fn Home.seen_ones(s: Home) -> Vec<Stands> { [one.clone() for one in s.places if one.was_seen] }
+
+priv fn Home.standing<Msg>(s: Home, w: ui.Scene<Msg>) -> Vec<Stands> {
+    let out: Vec<Stands> = []
+    for line in s.lines {
+        let key = line_key(line)
+        if w.rect_of(s.whole_id(key)) is .Some(at) { out.push(Stands { key: key.clone(), at, row: w.rect_of(s.line_id(key)) ?? at, was_seen: line is .Settled(_) | .Happened(_), is_card: line is .Settled(_) }) }
+    }
+    out
+}
+
+/// After the last layout of a frame: what waited moves now, and what is on its way ends if the lines went elsewhere meanwhile.
+fn Home.moves<Msg>(mut s: Home, w: ui.Scene<Msg>) {
+    let (places, view) = (s.standing(w), w.rect_of(s.list_id()))
+    let is_same = places == s.places && view == s.view && !s.is_covered
+    s.places = places
+    s.view = view
+    let (lifts, lines) = match std.mem.replace(mut s.waits, .None) {
+        .Some(.Sinks(lines)) => (false, lines)
+        .Some(.Lifts) => (true, s.seen_ones())
+        .None => { if !is_same { s.stops() }; return }
+    }
+    // A line covers its whole row, or what sinks would show in the gaps between cards.
+    let holes: Vec<ui.Rect> = if lifts { [] } else { [one.row for one in s.places] }
+    if s.over.w > 0.0 && s.over.h > 0.0 { holes.push(ui.Rect { x: s.over.x - NEAR, y: s.over.y - NEAR, w: s.over.w + 2.0 * NEAR, h: s.over.h + 2.0 * NEAR }) }
+    let rows: Vec<Backing> = if s.view is .Some(view) && !s.is_covered { backings(lines, view, holes) } else { [] }
+    if rows.is_empty() { return s.stops() }
+    s.recess = .Some(Recess { lifts, rows })
+    s.is_moving = true
+}
+
+/// Home isn't on screen, or stands elsewhere than what moves on it. Of one that has ended the native side has nothing left to end.
+fn Home.stops(mut s: Home) {
+    s.waits = .None
+    s.recess = .None
+    if std.mem.replace(mut s.is_moving, false) { s.recess = .Some(Recess {}) }
+}

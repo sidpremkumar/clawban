@@ -1,36 +1,113 @@
 # The check every PR has to pass: blood/scripts/check.sh, as much of it as the change needs, and nothing when it changes neither blood/ nor
-# what the tests there read. The job runs either way, because main requires it by its name.
-# It publishes nothing and has a token that can only read. A push to main is release.yml's: it checks again,
-# then publishes the Mac app. The iPhone app is ios.yml's.
+# what the tests there read. Its result is the check "build-and-test", which main requires, and which the job "report" gives each PR's head.
+# A push to main is release.yml's: it checks again, then publishes the Mac app. The iPhone app is ios.yml's.
+#
+# In bulk: one check of PRs runs at a time, as two at once on the build Mac run out of time, and of those that wait only the newest. When it starts, it
+# takes all open PRs of this repo that wait for a result, not drafts but its own: scripts/ci-bundle.sh merges those to one branch onto it, checks them
+# together, splits a bundle that fails, and then goes on with the next branch. So a PR whose run was replaced has its result from the run after, and a
+# head pushed later has a run of its own. A PR that changes this file is checked alone, and then main's check takes the others. A run by hand checks
+# all of what it is run on, in a line of its own.
+#
+# Three jobs, and only the two small ones may write, to the checks alone: "bundle" says which PRs, "report" gives their results. Neither checks out or
+# runs anything of the repo, and every step of theirs begins in the run's own temporary folder. "check" runs the PRs' code, with a token that can only read.
 #
 # Everything runs on Sid's Mac (self-hosted runner clawban-build-mac), never on GitHub-hosted runners.
-# PRs from forks get no CI: this repo is public, and their code would run on Sid's Mac.
+# PRs from forks get no CI: this repo is public, and their code would run on Sid's Mac. They never take a place in the line either.
 # Blood isn't installed on that Mac: each run fetches its own (blood/pack/toolchain.sh) and removes it.
 name: CI
 
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      bundle:
+        description: "Check the PRs to main that wait, in place of all of this branch"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
-# A new push to a PR cancels the old run.
+# One check of PRs at a time, and of those that wait only the newest, which takes the others along. It is never cut off. A fork's run takes no place in
+# the line. By hand: a new run cancels the old one.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || inputs.bundle) && 'ci-bundle' || format('ci-{0}', github.ref) }}
+  cancel-in-progress: ${{ !((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || inputs.bundle) }}
 
 jobs:
-  build-and-test:
+  bundle:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, clawban-build-mac]
+    timeout-minutes: 20
+    permissions:
+      checks: write
+      pull-requests: read
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+      all: ${{ steps.list.outputs.all }}
+      again: ${{ steps.list.outputs.again }}
+    steps:
+      # Each PR as NUMBER:HEAD:ID:BASE, ID the check "build-and-test" that it now has, in progress. By hand without "bundle": none, and the check checks it all.
+      - name: Which PRs
+        id: list
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.base_ref }}
+          BUNDLE: ${{ inputs.bundle }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          cd "$RUNNER_TEMP"
+          set -euo pipefail
+          if [ "$EVENT" != pull_request ] && [ "$BUNDLE" != true ]; then echo "all=yes" >> "$GITHUB_OUTPUT"; exit 0; fi
+          R="repos/$GITHUB_REPOSITORY"
+          # NUMBER HEAD DRAFT BASE, of open PRs from this repo, by number.
+          open=$(gh api --paginate "$R/pulls?state=open&per_page=100" \
+            --jq ".[] | select(.head.repo.full_name == \"$GITHUB_REPOSITORY\") | \"\(.number) \(.head.sha) \(.draft) \(.base.ref)\"" | sort -n)
+          # A head's newest check "build-and-test" from GitHub Actions, as STATUS CONCLUSION. Only "completed success" and "completed failure" are a result.
+          result() {
+            gh api "$R/commits/$1/check-runs?check_name=build-and-test&filter=latest&per_page=100" \
+              --jq '[.check_runs[] | select(.app.slug == "github-actions")] | max_by(.id) | if . then "\(.status) \(.conclusion)" else "" end'
+          }
+          # Its own PR always, as when the check is run again. Alone when it changes how CI works: then main's check takes those that wait, by main's rules.
+          wanted="" alone="" others=0
+          if [ "$EVENT" = pull_request ]; then
+            wanted="$NUMBER:$HEAD:$BASE"
+            files=$(gh api --paginate "$R/pulls/$NUMBER/files?per_page=100" --jq '.[].filename')
+            if grep -qx '.github/workflows/ci.yml' <<< "$files"; then alone="it changes .github/workflows/ci.yml"; fi
+          fi
+          while read -r number head draft to; do
+            if [ -z "$number" ] || [ "$number" = "${NUMBER:-}" ] || [ "$draft" != false ]; then continue; fi
+            case "$(result "$head")" in "completed success" | "completed failure") continue ;; esac
+            if [ -n "$alone" ]; then others=$((others + 1)); else wanted="$wanted $number:$head:$to"; fi
+          done <<< "$open"
+          if [ -n "$alone" ]; then echo "Checked alone, as $alone"; [ "$others" = 0 ] || echo "again=yes" >> "$GITHUB_OUTPUT"; fi
+          list="" text="In this check, as NUMBER:HEAD:BRANCH: ${wanted:-none}"
+          for one in $wanted; do
+            IFS=: read -r number head to <<< "$one"
+            id=$(gh api -X POST "$R/check-runs" -f name=build-and-test -f head_sha="$head" -f status=in_progress \
+              -f "output[title]=Checked in bulk" -f "output[summary]=$text. The run: $RUN" --jq .id)
+            list="$list $number:$head:$id:$to"
+          done
+          echo "list=${list# }" >> "$GITHUB_OUTPUT"
+          echo "${list:-No PR waits}"
+
+  check:
+    needs: bundle
+    if: needs.bundle.outputs.list != '' || needs.bundle.outputs.all == 'yes'
+    runs-on: [self-hosted, clawban-build-mac]
     # More than its steps may take together, so that the last one still removes Blood's folder.
-    timeout-minutes: 165
+    timeout-minutes: 640
+    outputs:
+      results: ${{ steps.results.outputs.results }}
     steps:
       - uses: actions/checkout@v4
         with:
-          # The PR merged into its base, and the base: blood/scripts/check.sh looks at what differs.
-          fetch-depth: 2
+          # All of it: the PRs are merged onto main here.
+          fetch-depth: 0
           clean: false
 
       # What a cancelled run left in blood/ goes: files that git neither tracks nor ignores. Where they can't be cleared, the job ends here.
@@ -43,46 +120,35 @@ jobs:
         timeout-minutes: 5
         run: blood/scripts/pack/clear.sh blood/build || true
 
-      - name: What changed
-        id: change
-        timeout-minutes: 5
-        run: |
-          blood=yes
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then blood=$(blood/scripts/facts.py concerns --base HEAD^1); fi
-          echo "blood=$blood" >> "$GITHUB_OUTPUT"
+      # For Blood and the results, gone at the end. Nothing is installed.
+      - name: A folder for the run
+        id: folder
+        timeout-minutes: 2
+        run: echo "folder=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXX")" >> "$GITHUB_OUTPUT"
 
-      # Before anything is fetched or built. Nothing else is cleared away for it. From nothing, the check of a change that all depends on took 7.2 GB
-      # at once. The rest is margin.
-      - name: Room for the check
-        if: steps.change.outputs.blood == 'yes'
-        timeout-minutes: 5
-        run: blood/scripts/pack/space.sh 12 "this check"
-
-      # Blood itself, in a folder that is gone at the end. Nothing is installed.
-      - name: Blood
-        id: blood
-        if: steps.change.outputs.blood == 'yes'
-        timeout-minutes: 10
-        run: |
-          folder=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXX")
-          echo "folder=$folder" >> "$GITHUB_OUTPUT"
-          blood/pack/toolchain.sh "$folder/blood"
-          echo "$folder/blood/bin" >> "$GITHUB_PATH"
-
-      # What the PR needs of it, against the commit it is merged into. By hand: all of it.
+      # For each bundle: room on the disk (12 GB), Blood, and what the PRs need of blood/scripts/check.sh against their branch. A bundle that fails is split,
+      # so this can take several checks. `exec`, as a job that is cancelled tells only the first program of its step; the script tells check.sh.
       - name: Check
-        if: steps.change.outputs.blood == 'yes'
-        # Up to 50 minutes of waiting for a place beside other checkouts' checks, and then its own time.
-        timeout-minutes: 120
-        # `exec`, as a job that is cancelled tells only the first program of its step.
+        timeout-minutes: 600
+        env:
+          FOLDER: ${{ steps.folder.outputs.folder }}
+          LIST: ${{ needs.bundle.outputs.list }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then exec blood/scripts/check.sh --base HEAD^1; else exec blood/scripts/check.sh --all; fi
+          if [ -z "$LIST" ]; then exec scripts/ci-bundle.sh --all; else exec scripts/ci-bundle.sh; fi
+
+      - name: Results
+        id: results
+        if: always() && steps.folder.outputs.folder != ''
+        timeout-minutes: 2
+        env:
+          FOLDER: ${{ steps.folder.outputs.folder }}
+        run: echo "results=$(jq -sc . "$FOLDER/results" 2>/dev/null || echo '[]')" >> "$GITHUB_OUTPUT"
 
       - name: Clean up
-        if: always() && steps.blood.outputs.folder != ''
+        if: always() && steps.folder.outputs.folder != ''
         timeout-minutes: 5
         env:
-          FOLDER: ${{ steps.blood.outputs.folder }}
+          FOLDER: ${{ steps.folder.outputs.folder }}
         run: |
           # What the check built. This comes to several GB in each checkout.
           # Both are tried, whatever becomes of the first.
@@ -92,3 +158,47 @@ jobs:
           chmod -R u+w "$FOLDER" || true
           rm -rf "$FOLDER"
           exit "$cleared"
+
+  # Gives each PR of the bundle its result, also when the check failed or was cancelled. Only for the heads that "bundle" named, and only passed or
+  # failed: one without a result is marked cancelled, and the next check takes it again.
+  report:
+    needs: [bundle, check]
+    if: always() && (needs.bundle.outputs.list != '' || needs.bundle.outputs.again == 'yes')
+    runs-on: [self-hosted, clawban-build-mac]
+    timeout-minutes: 20
+    permissions:
+      checks: write
+      # To start main's check of the PRs that waited, after one that was checked alone.
+      actions: write
+    steps:
+      - name: Results
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LIST: ${{ needs.bundle.outputs.list }}
+          RESULTS: ${{ needs.check.outputs.results }}
+          AGAIN: ${{ needs.bundle.outputs.again }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          cd "$RUNNER_TEMP"
+          set -euo pipefail
+          for one in $LIST; do
+            IFS=: read -r number head id _ <<< "$one"
+            [[ "$number" =~ ^[0-9]+$ && "$head" =~ ^[0-9a-f]{40}$ && "$id" =~ ^[0-9]+$ ]] || { echo "::error::$one isn't NUMBER:HEAD:ID:BASE"; exit 1; }
+            # Its result, if the check gave one for exactly this head.
+            it=$(jq -c --argjson n "$number" --arg sha "$head" \
+              '[(. // [])[] | select(.number == $n and .sha == $sha and (.conclusion == "success" or .conclusion == "failure"))] | last // empty' <<< "${RESULTS:-[]}" 2>/dev/null || true)
+            if [ -n "$it" ]; then
+              conclusion=$(jq -r .conclusion <<< "$it") title=$(jq -r '.title | .[0:200]' <<< "$it")
+              summary="$(jq -r '.text | .[0:60000]' <<< "$it")"$'\n'"The run: $RUN"
+            else
+              conclusion=cancelled title="No result" summary="The check ended before it came to this PR. The next check of a PR to main takes it again, or run this one again. The run: $RUN"
+            fi
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$id" -f status=completed -f conclusion="$conclusion" \
+              -f "output[title]=$title" -f "output[summary]=$summary" --silent
+            echo "#$number ($head): $conclusion, $title"
+          done
+          if [ "$AGAIN" = yes ]; then
+            gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref main -f bundle=true ||
+              echo "::warning::main's check of the PRs that waited didn't start: run it by hand (Actions, CI, bundle), or push to one of them"
+          fi

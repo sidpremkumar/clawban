@@ -1,4 +1,4 @@
-// Hold fn and speak: the key, the microphone, macOS's own speech recognition on this Mac, and its voice. What follows from what is heard
+// Hold a key and speak: the key, the microphone, macOS's own speech recognition on this Mac, and its voice. What follows from what is heard
 // is decided in shell/voice.blood and in the app. Nothing here does a thing before shell_voice_begin, which only a real run of the app calls.
 // Sound is never sent anywhere, and it is written to disk only for a program that the user picked and allowed: that program takes it away.
 #import "shell.h"
@@ -15,7 +15,11 @@
 enum { HELD = 1, LET_GO, LEFT, WORDS, ALL_WORDS, RECORDED, NO_MICROPHONE, NO_SPEECH, NO_MODEL, ASKED, BROKE, SOUNDS, QUIET };
 // As `VoiceHears` there. With the last one the app only wants to know of the key.
 enum { HEARS_NOTHING, HEARS_APPLE, HEARS_PROGRAM, HEARS_ITSELF };
-enum { FN_KEY = 63, ESCAPE = 53, RATE = 16000 };
+// As `VoiceKey` there. The first is either Option key.
+enum { KEY_OPTION, KEY_RIGHT_OPTION, KEY_FN };
+enum { LEFT_OPTION = 58, RIGHT_OPTION = 61, FN_KEY = 63, ESCAPE = 53, RATE = 16000 };
+// Which of the two Option keys are down, as macOS says beside the flag they share (NX_DEVICELALTKEYMASK and NX_DEVICERALTKEYMASK).
+enum { LEFT_IS_DOWN = 0x20, RIGHT_IS_DOWN = 0x40 };
 // A tap on the key is macOS's own. After this long it is meant for Clawban.
 static const double HOLD = 0.2;
 // Nobody dictates for longer into one line, and a key that macOS never says was let go doesn't keep the microphone on.
@@ -36,7 +40,10 @@ void shell_voice_hush(void);
 
 // All on the main thread but for the objects of a hold, which belong to g_audio's queue.
 static bool g_on, g_down, g_open, g_writes, g_speaks;
-static uint64_t g_hears;
+static uint64_t g_hears, g_key = KEY_OPTION;
+// The key code that began the hold, and which press of any key it is: a later one ends a hold before it began.
+static unsigned short g_held;
+static uint64_t g_press;
 // Which hold it is: whatever macOS says about an earlier one is dropped.
 static uint64_t g_hold;
 static NSString *g_folder;
@@ -287,11 +294,13 @@ static bool may_hear(SFSpeechRecognizer **by) {
     return true;
 }
 
+static NSEventModifierFlags key_flag(void) { return g_key == KEY_FN ? NSEventModifierFlagFunction : NSEventModifierFlagOption; }
+
 // macOS keeps the events of an open menu to itself, and those of another app. So it is asked, too, while the microphone is on.
 static void look_at_key(uint64_t hold) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 10), dispatch_get_main_queue(), ^{
         if (hold != g_hold || !g_open) return;
-        if (NSEvent.modifierFlags & NSEventModifierFlagFunction) return look_at_key(hold);
+        if (NSEvent.modifierFlags & key_flag()) return look_at_key(hold);
         g_down = false;
         shell_voice_close(), tell(LET_GO, nil);
     });
@@ -358,31 +367,46 @@ static void leaves(void) {
     tell(LEFT, nil);
 }
 
+static bool is_talk_key(unsigned short code) {
+    if (g_key == KEY_FN) return code == FN_KEY;
+    return code == RIGHT_OPTION || (code == LEFT_OPTION && g_key == KEY_OPTION);
+}
+
+// Whether the key of this event went down, and no key beside it is. fn with Option is something else, and Option with fn isn't.
+static bool goes_down(NSEvent *e) {
+    NSEventModifierFlags is = e.modifierFlags, others = NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagShift;
+    if (!is_talk_key(e.keyCode) || !(is & key_flag())) return false;
+    if (g_key == KEY_FN) return !(is & (others | NSEventModifierFlagOption));
+    NSEventModifierFlags sides = is & (LEFT_IS_DOWN | RIGHT_IS_DOWN);
+    // What makes up its keys may say only the flag. Then the key that is held can only have come up.
+    if (!sides && g_down && e.keyCode == g_held) return false;
+    return !(is & others) && (!sides || sides == (e.keyCode == LEFT_OPTION ? LEFT_IS_DOWN : RIGHT_IS_DOWN));
+}
+
 // Each event of the app, before anything else has it. True for one that was for the voice alone: Esc while it hears.
 bool shell_voice_event(NSEvent *e) {
     if (!g_on) return false;
-    static uint64_t press;
     bool is_key = e.type == NSEventTypeKeyDown;
     if (is_key || e.type == NSEventTypeLeftMouseDown || e.type == NSEventTypeRightMouseDown) {
         bool stops = is_key && e.keyCode == ESCAPE && (g_open || g_writes);
         shell_voice_hush();
-        // Fn with another key is something of macOS's, or of this app's.
-        press++, leaves();
+        // The key with another one, or with a click, is something of macOS's, or of this app's: Option and Delete take a word away.
+        g_press++, leaves();
         if (stops && g_writes) shell_voice_drop(), tell(LEFT, nil);
         return stops;
     }
     if (e.type != NSEventTypeFlagsChanged) return false;
-    NSEventModifierFlags others = e.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl | NSEventModifierFlagShift);
-    bool down = e.keyCode == FN_KEY && e.modifierFlags & NSEventModifierFlagFunction;
-    uint64_t now = ++press;
-    if (down && !others && g_hears != HEARS_NOTHING) {
+    unsigned short code = e.keyCode;
+    uint64_t now = ++g_press;
+    // The other Option key while one is held begins nothing: it is another key.
+    if (goes_down(e) && g_hears != HEARS_NOTHING && !(g_down && code != g_held)) {
         shell_voice_hush();
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(HOLD * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (now != press || !NSApp.isActive) return;
-            g_down = true;
+            if (now != g_press || !NSApp.isActive) return;
+            g_down = true, g_held = code;
             tell(HELD, nil);
         });
-    } else if (g_down && e.keyCode == FN_KEY) {
+    } else if (g_down && code == g_held) {
         g_down = false;
         shell_voice_close(), tell(LET_GO, nil);
     } else leaves();
@@ -510,10 +534,11 @@ double shell_voice_took(void) { return g_took; }
 
 // MARK: The app's side
 
-void shell_voice_rules(uint64_t hears, uint64_t speaks) {
+// `key` is the one that is held to speak.
+void shell_voice_rules(uint64_t hears, uint64_t speaks, uint64_t key) {
     if (!g_on) return;
-    if (hears != g_hears) leaves();
-    g_hears = hears, g_speaks = speaks != 0;
+    if (hears != g_hears || key != g_key) g_press++, leaves();
+    g_hears = hears, g_speaks = speaks != 0, g_key = key;
     static bool is_clean;
     if (!is_clean) {
         // What a run that ended in the middle left behind.

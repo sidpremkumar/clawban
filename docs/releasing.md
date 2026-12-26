@@ -65,6 +65,23 @@ The job has a token that can only read.
 Tests that aren't run on macOS 27 are in `blood/scripts/not-on-27.txt`, and every run names them.
 PRs from forks get no CI: the repo is public, and their code would run on Sid's Mac.
 
+### PRs are checked in bulk
+
+Only one check of PRs runs at a time, as two at once on the build Mac run out of time. Of the runs that wait, only the newest stays, and when it
+starts it takes along every open PR of this repo whose newest head has no result yet (drafts only for their own run). `scripts/ci-bundle.sh` merges the
+PRs to one branch by their number onto it and runs `check.sh --base` against that branch once for all of them; PRs to another branch are a bundle of
+their own, checked after. Each head then gets the check `build-and-test`, which `main` requires, with the PRs and heads of the bundle in its text.
+
+- A bundle that fails is split in halves, down to a PR alone, so only a PR that fails without the others fails. One PR alone is checked as before.
+- A PR that conflicts with its branch fails at once; one that conflicts with an earlier PR of the bundle is checked after it, and its text says so.
+- A head pushed after a bundle began isn't in it: that push has a run of its own. A check that ends early marks the PRs it didn't come to as
+  cancelled, and the next run takes them again.
+- A passed bundle says that the PRs work together. Merged without the others, a PR is checked once more on `main` before anything is published.
+- A PR that changes `ci.yml` is checked alone, by its own rules, and afterwards starts main's check of those that waited (Actions → CI → Run
+  workflow with `bundle` does the same by hand).
+- Rights: the job `check` runs the PRs' code and can only read. The jobs `bundle` and `report` may write checks, check out nothing and run nothing of
+  the repo.
+
 On the push, `.github/workflows/release.yml`:
 
 1. **check**: `blood/scripts/check.sh --release`, on the commit that would ship ([what it leaves out](#what-the-release-job-checks)). Then the plan:
@@ -84,7 +101,11 @@ On the push, `.github/workflows/release.yml`:
 
 The run summary shows both plans and the links.
 
-- Pushes that land during a run wait, and a burst of them becomes one beta of the newest `main`. A build that fails
+- Pushes that land during a run wait, and a burst of them becomes one beta of the newest `main`. That holds for PRs merged soon after each other
+  too, and for a bundle's branch merged as a whole: every commit in it counts, and a `[skip release]` holds back only its own commit, also when it
+  stands in the bundle's merge. A PR labelled `release` that reached `main` inside a bundle's branch releases as well: GitHub marks it merged, and
+  `ci-promote-plan.sh` looks for its head in `main`. Merge a bundle, don't squash it: then the PRs aren't marked merged, and a squash message with one
+  `[skip release]` holds back all of it. A build that fails
   is retried by the next push, since the plan compares against the last *published* build. The same goes for a
   promotion: a label stays pending until a release records a newer ``Promoted at``.
 - Opt a commit out with `[skip release]` in its message (or a `Release: none` line). Its changes go out with the next
