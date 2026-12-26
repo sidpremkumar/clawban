@@ -112,8 +112,8 @@ _Static_assert(DROP_SLOTS < MOVING_SLOTS, "drop zones collide with moving slots"
 - (void)takesText:(bool)is;
 @end
 // The numbers of kit.Motion (kit/moving.blood) after those that moving.m draws: first the voice's wave (voice_wave.m), and from FLAIR_MOTIONS on
-// those of a theme's own (flair.m).
-enum { WAVE_LISTENS = 6, WAVE_THINKS, WAVE_SPEAKS, WAVE_SETTLES, WAVE_LANDS, FLAIR_MOTIONS, MOVING_TONES = 256 };
+// those of a theme's own (flair.m), and after those the captain's avatar (avatar.m).
+enum { WAVE_LISTENS = 6, WAVE_THINKS, WAVE_SPEAKS, WAVE_SETTLES, WAVE_LANDS, FLAIR_MOTIONS, AVATAR = 22, MOVING_TONES = 256 };
 // Whether one lies under everything Blood draws, on the window's ground.
 bool shell_flair_under(uint32_t motion);
 @interface ShellFlair : NSObject
@@ -124,7 +124,7 @@ bool shell_flair_under(uint32_t motion);
 - (void)run:(bool)run calm:(bool)calm;
 @end
 @interface ShellMoving : NSView
-// One for that slot: a ShellWave if it is the voice's.
+// One for that slot: a ShellWave if it is the voice's, and a ShellAvatar if it is the captain's.
 + (ShellMoving *)forSlot:(uint32_t)slot;
 - (instancetype)initWithSlot:(uint32_t)slot;
 // How far it draws past its slot's edge.
@@ -134,6 +134,9 @@ bool shell_flair_under(uint32_t motion);
 @end
 // The wave of the voice, which Metal draws (voice_wave.m).
 @interface ShellWave : ShellMoving
+@end
+// The captain's avatar, which Metal draws too (avatar.m).
+@interface ShellAvatar : ShellMoving
 @end
 // Linear red, green, blue and alpha of a kit.Tone, clear for one that isn't there (moving.m).
 void shell_tint(uint32_t tone, CGFloat part[4]);

@@ -5,8 +5,8 @@ namespace screens.captain
 /// The most lines the list of what got stuck has.
 priv const LINES: u64 = 6
 
-/// The line and what is under it are there for more than a captain who is alone and well.
-fn Panel.has_line(s: Panel, k: Known) -> bool { k.agent.is_none() && k.captain.is_some() && (k.minion.is_some() || s.stuck_lines().len() > 0 || s.warned().is_some()) }
+/// The line and what is under it are there for more than a captain who is alone and well, and for the captain's avatar.
+fn Panel.has_line(s: Panel, k: Known, t: kit.Theme) -> bool { k.agent.is_none() && k.captain.is_some() && (t.traits.avatar || k.minion.is_some() || s.stuck_lines().len() > 0 || s.warned().is_some()) }
 
 fn Panel.line_id(s: Panel) -> ui.Id { s.own_id().child("crew") }
 /// In the yard the two warnings are in the bar itself.
@@ -22,13 +22,16 @@ fn draw_line(mut v: ui.View<In>, s: Panel, k: Known, t: kit.Theme) {
     let warns = stuck.len() > 0 || full.is_some()
     let count = "${stuck.len()}"
     // The names go where there is no room for them: the dots say them too.
-    let font = t.font(.Meta)
-    let need = 2.0 * kit.SPACE_LG + v.measure_text("CaptainMinion", font) + t.scaled(28.0) + (if chats { t.icon_button() } else { 0.0 }) + 4.0 * kit.SPACE_MD
+    let (font, names) = (t.font(.Meta), if k.minion.is_some() { "CaptainMinion" } else { "Captain" })
+    let need = 2.0 * kit.SPACE_LG + v.measure_text(names, font) + t.scaled(28.0) + (if chats { t.icon_button() } else { 0.0 }) + 4.0 * kit.SPACE_MD
     if stuck.len() > 0 { need += v.measure_text(count, font) + t.scaled(42.0) }
     if full is .Some(f) { need += v.measure_text(percent(f), font) + t.scaled(42.0) }
     let named = need <= s.room_width()
+    // It takes only what they leave.
+    let side = t.avatar_side(s.room_width() - need + (if named { 0.0 } else { v.measure_text(names, font) }))
     let look = v.style(ui.Style { bg: .Some(t.color(.Toolbar)) })
-    v.row("crew", ui.Box { w: .Fill, h: kit.pt(t.scaled(if warns || chats { 30.0 } else { LINE })), gap: kit.SPACE_MD, align: .Center, pad: ui.Insets.xy(kit.SPACE_LG, 0.0), style: look }) { mut v =>
+    v.row("crew", ui.Box { w: .Fill, h: kit.pt(std.num.max(t.scaled(if warns || chats { 30.0 } else { LINE }), side + 4.0)), gap: kit.SPACE_MD, align: .Center, pad: ui.Insets.xy(kit.SPACE_LG, 0.0), style: look }) { mut v =>
+        kit.avatar(mut v, "avatar", captain.is.mood(), side, t)
         draw_state(mut v, "captain", "Captain", captain.is, named, t)
         if chats { kit.icon_button(mut v, "switch", "Switch to the captain or an agent's chat", "chevron.down", kit.ButtonLook {}, t, .Menu { which: .Chats }) }
         if k.minion is .Some(minion) { draw_state(mut v, "minion", "Minion", minion.is, named, t) }
