@@ -268,6 +268,25 @@ test "a secret is declined with nothing of what was typed, asks again with an em
     assert a.s.talks[0].waiting() is .Some(_) && !a.outs.any({ o => o is .Answer { .. } })
 }
 
+test "a question that was answered and is asked again after a while starts empty, a secret too, and nothing of the answer is in the box" {
+    for secret in [true, false] {
+        let (a, w) = staged([talk([wants("q1", secret)])])
+        heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up" } } })
+        heard(mut a, mut w, .Reply)
+        a.s.answer_went(TALK, "q1", .Did)
+        // The engine leaves it out for a while.
+        a.show(mut w, [Item { state: .Done, ..wants("q1", secret) }])
+        assert a.s.talks[0].waiting() is .None
+        a.show(mut w, [wants("q1", secret)])
+        assert a.s.talks[0].waiting() is .Some(_) && a.s.talks[0].own.value == "" && a.s.answer() == "" && a.s.talks[0].draft.is_empty() && !read_out(w).contains("made-up")
+        // It takes another answer then.
+        a.outs.clear()
+        heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Teal" } } })
+        heard(mut a, mut w, .Reply)
+        assert a.outs.any({ o => o is .Answer { item, text, .. } && item == "q1" && text == "Teal" })
+    }
+}
+
 test "a message that surely wasn't sent is in the box again, also when an older one with the same words came in meanwhile" {
     for went in ["not", "unsure", "taken"] {
         // Nobody has seen a page of it yet, so nobody knows what is above.

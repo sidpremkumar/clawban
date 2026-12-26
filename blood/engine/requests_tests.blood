@@ -187,6 +187,23 @@ test "a request that was surely answered is neither asked nor answered again for
     }
 }
 
+test "of two answers to one request that are on their way at once the second is refused, whichever name of the thread each has" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac } {
+        let owner: Shared<std.sync.Mutex<Owner>> = Shared.new_mutex<Owner>(opened("one")?)
+        defer Shared.release_mutex<Owner>(move owner)
+        let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known {})
+        defer Shared.release_mutex<outside.Known>(move state)
+        let both: Vec<Errand> = [Errand { command: .Agent(.Answer { thread: text_id(name), request: "a-1", picked: ["Yes"], text: .None }), by_user: name == "t" } for name in ["t", "mcp:T"]]
+        // One worker has both, so the second begins only once the first is over.
+        assert lanes(both).len() == 1
+        provide { Its(owner), ItsChairs(owner, .Nothing), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Shows(state), Offline, NoPocket, NobodyWaits, Notes(state) } {
+            let failed: Vec<(u64, outside.Failed)> = carry_out(both)?
+            assert failed.len() == 1 && failed[0].0 == 1 && failed[0].1.fault == .Refused
+        }
+        assert Shared.with_mutex(state) { mut k => k.asked.filter({ line => line.starts_with("agents.act") }).len() } == 1
+    }
+}
+
 test "a request that is still listed a minute after its answer is asked again, and can be answered" {
     provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac } {
         let o: Owner = opened("one")?
