@@ -185,7 +185,7 @@ fn Scenes.put_bars(mut s: Scenes, mut lists: ui.Cmds<board.ListIn>) {
     s.both.next.repo = if home { "harbour (main)" } else { "" }
     s.both.next.repo_help = "Cards move on their own as their agents work"
     s.both.next.linear = if home { .Some(.Quiet { text: "Linear synced 2 minutes ago", help: "Harbour" }) } else { .None }
-    s.both.bar.tools = if row is .None { .None } else { .Some(board.Tools { pulls: if home { .Some(pulls) } else { .None }, captain_open: s.both.panel.left.open }) }
+    s.both.bar.tools = if row is .None { .None } else { .Some(board.Tools { pulls: if home { .Some(pulls) } else { .None }, captain_open: s.both.panel.is_on(), shows: match s.both.panel.beside() { .Some(.Inbox) => .Inbox, .Some(.Canvas) => .Canvases, _ => .Cards }, inbox: s.both.panel.waiting() }) }
 }
 
 /// The board's columns, whatever the filter leaves out.
@@ -219,6 +219,8 @@ fn Scenes.bar_outs(mut s: Scenes, mut cmds: ui.Cmds<board.In>, mut lists: ui.Cmd
             .Pressed { what: .Sidebar, .. } => s.sidebar.on(.Toggle, mut ui.Cmds.new<Msg>())
             .Pressed { what: .Pulls, .. } => s.both.list.open_pulls(s.both.bar.pulls_id(), s.all_columns(), mut lists)
             .Pressed { what: .Captain, .. } => s.both.panel.toggle()
+            .Pressed { what: .Inbox, .. } => s.both.panel.turn_place(.Inbox)
+            .Pressed { what: .Canvases, .. } => s.both.panel.turn_place(.Canvas)
             .Filter { text } => s.filter(text)
             _ => {}
         }
@@ -227,6 +229,12 @@ fn Scenes.bar_outs(mut s: Scenes, mut cmds: ui.Cmds<board.In>, mut lists: ui.Cmd
 
 priv fn draw_middle(s: Scenes, mut v: ui.View<Msg>) {
     let t = s.theme
+    match s.both.panel.beside() {
+        .Some(.Inbox) => return kit.empty_state(mut v, "inbox", .Empty, "tray", "Inbox", "Another screen draws this.", t) { _ => }
+        .Some(.Canvas) => return kit.empty_state(mut v, "canvas", .Empty, "square.stack", "Canvases", "Another screen draws this.", t) { _ => }
+        .None => return
+        .Some(.Cards) => ()
+    }
     if s.on_show() is .None { return kit.empty_state(mut v, "nothing", .Empty, "sailboat", "No board", "Pick one in the sidebar.", t) { _ => } }
     v.scope("next", { move what: board.NextIn => Msg.Next { what: move what } }) { mut v => board.draw_next(mut v, "line", s.both.next, v.vp().w - s.sidebar.s.wide() - s.both.panel.wide(), t) }
     v.scope("place", { move what: board.In => Msg.Board { what: move what } }) { mut v => board.draw(mut v, "board", s.board, t) }

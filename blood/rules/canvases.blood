@@ -121,9 +121,10 @@ priv fn canvas_at(board: data.Board, id: base.TextId<base.of.Canvas>) -> u64 fai
 /// summary, no word on being a favorite. An empty summary takes the old one away. Its queries are always those given.
 priv fn publish(mut boards: data.Workspace, b: u64, asked: data.CanvasDraft, by: data.Caller, now: data.Now) -> base.TextId<base.of.Canvas> fails { data.Refused } {
     let there: Option<u64> = if asked.id is .Some(id) { boards.boards[b].value.canvases.find_index({ old => old.value.id == id }) } else { .None }
-    let new: json.Kept<data.Canvas> = json.keep(data.Canvas { id: base.canvas_id(fresh<base.of.Message>(now, 0)?.uuid), title: UNTITLED, updated_at: now.seen.at })
+    let new: json.Kept<data.Canvas> = json.keep(data.Canvas { id: base.canvas_id(fresh<base.of.Message>(now, 0)?.uuid), title: UNTITLED, made_at: .Some(now.seen.at), updated_at: now.seen.at })
     if there is .Some(i) {
         new = boards.boards[b].value.canvases[i].clone()
+        new.value.made_at = new.value.made()
         new.value.version += 1
         new.value.updated_at = now.seen.at
     } else if asked.id is .Some(id) {

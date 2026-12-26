@@ -14,8 +14,8 @@ struct QueueHere {
 
 fn QueueHere.new() -> QueueHere { QueueHere { screen: screens.review.Queue.new(pulls_id().child("list").child("queue").child("all"), ui.key("mac").child("queue-over").child("all")) } }
 
-/// The board on show has its queue there, and not its cards or the Shipping Yard.
-fn Window.on_queue(w: Window) -> bool { w.queue_board().is_some() && !w.has_yard() }
+/// The board on show has its queue there, and not its cards, its inbox or the Shipping Yard.
+fn Window.on_queue(w: Window) -> bool { w.queue_board().is_some() && w.beside() == .Some(.Cards) }
 priv fn Window.queue_board(w: Window) -> Option<data.Board> { if w.page is .Some((page, _)) && w.side.on == .Board(page.board.id) && screens.review.shows_queue(page.board) { .Some(page.board.clone()) } else { .None } }
 /// The page of a pull request can be on show.
 fn Window.shows_pulls(w: Window) -> bool { w.side.on is .Pulls || w.on_queue() }
@@ -57,7 +57,10 @@ fn Mac.ask_queue(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut screens.review.Qu
 }
 
 /// The board shows its cards, or its queue.
-fn Window.turn_queue(mut w: Window, on: bool) { if w.on is .Some(board) { w.act(.Board(.Review { board, edit: .ShowsKanban(!on) })) } }
+fn Window.turn_queue(mut w: Window, on: bool) {
+    w.panel.show_place(.Cards)
+    if w.on is .Some(board) { w.act(.Board(.Review { board, edit: .ShowsKanban(!on) })) }
+}
 
 /// Does what the queue gave out.
 fn Mac.heed_queue(mut a: Mac, mut cmds: ui.Cmds<Msg>) {

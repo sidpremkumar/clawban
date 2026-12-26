@@ -180,7 +180,7 @@ test "the scene of the canvases does what its commands say, and its menus come a
     assert asks.len() == 1 && asks[0] is .Menu { y: at, menu, .. } && at > y && menu.lines().contains("Roadmap")
     let cmds = ui.Cmds.new<Msg>()
     let nets = base.TextId<base.of.Canvas> { text: "nets" }
-    for what in [screens.canvases.In.Favorite { canvas: nets.clone(), on: true }, .Link { address: "roadmap-1", title: "Chart" }, .Confirm, .Delete(base.TextId<base.of.Canvas> { text: "status" }), .Confirm] {
+    for what in [screens.canvases.In.Go(nets.clone()), .Favorite { canvas: nets.clone(), on: true }, .Link { address: "roadmap-1", title: "Chart" }, .Confirm, .Delete(base.TextId<base.of.Canvas> { text: "status" }), .Confirm] {
         shell.App.update(mut a.s, Msg.Canvases { what: what.clone() }, mut cmds)
     }
     let _ = shell.App.asks(mut a.s)

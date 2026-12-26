@@ -26,14 +26,15 @@ fn CanvasesScene.new() -> CanvasesScene {
     let all = ui.key("window").child("scene").child("all")
     let status = a_canvas("status", "Harbour status", "What is moored, what is at sea and what waits for you", 7)
     status.canvas.favorite = .Some(true)
+    status.canvas.made_at = .Some(DRAWN.minus(base.Span.hours(24 * 9)))
     let page = data.CanvasesPage { canvases: [
         status, a_canvas("nets", "Mending the nets", "The plan, a step at a time", 2), a_canvas("tides", "Tides of the coming week", "High and low water, and when the ferry can land", 1)
-        a_canvas("long", "A title too long for the width that a tab may have at most", "Its tab ends in an ellipsis", 3)
+        a_canvas("long", "A title that is much too long for the width that a row of the list has, also in a window as wide as that of the largest display there is", "Its row ends where the list does", 3)
     ] }
     let row = data.Board { created_at: DRAWN, id: base.Id { uuid: std.Uuid { hi: 0x4000, lo: 1 } }, name: "Harbour", sort_order: json.Order { value: 1.0 } }
     row.linked_canvases = [json.keep(data.LinkedCanvas { added_at: DRAWN, id: base.TextId<base.of.Canvas> { text: "roadmap-1" }, title: "Roadmap" })]
     let a = CanvasesScene { s: screens.canvases.Screen.new(all.child("canvases"), all.child("above"), CANVAS_SLOT), board: data.BoardPage { board: row }, page }
-    a.s.page.now = DRAWN
+    a.s.page.now = DRAWN.plus(base.Span.hours(3))
     a.s.show(a.board.clone(), a.page.clone(), .None)
     a.read()
     a

@@ -24,7 +24,15 @@ fn Window.panel_comes(mut w: Window, on: Option<base.Id<base.of.Board>>) {
     w.missions.page = .None
     w.picking = .None
     w.panel.left = if on is .Some(id) { w.panel_left(id).value } else { screens.captain.Left {} }
-    w.panel.width = (w.panel.left.width ?? w.left.value.panels.value.captain ?? screens.captain.WIDTH.to_f64()).to_f32()
+    // One panel stands beside all boards. A file from before has it a board at a time.
+    let kept = w.left.value.panels.value
+    w.panel.width = (kept.captain ?? w.panel.left.width ?? screens.captain.WIDTH.to_f64()).to_f32()
+    if on.is_some() { w.panel.left.open = kept.captain_open ?? w.panel.left.open }
+    // Whoever comes to a board sees its cards first, and of its canvases the list.
+    w.panel.left.canvas = .None
+    w.canvases.spots[IN_PLACE].screen.to_list()
+    w.panel.place = .Cards
+    w.panel.aside = true
     if yard { w.panel.left.shipping_yard = true }
     w.panel.inbox = 0
     w.canvas_beside(.None)
@@ -174,6 +182,8 @@ fn Window.brings_rex(mut w: Window) { w.chats.asks.push(.OpenIn { app: .Rex, pag
 /// What the file has of the board besides, stays there.
 fn Window.keep_panel(mut w: Window) {
     let .Some(id) = w.on else { return }
+    w.left.value.panels.value.captain = .Some(std.f64.round(w.panel.width.to_f64()))
+    w.left.value.panels.value.captain_open = .Some(w.panel.left.open)
     let kept = w.panel_left(id)
     kept.value = w.panel.left.clone()
     w.keep_left(id.text(), move kept)
@@ -196,6 +206,34 @@ fn Window.forget_boards(mut w: Window, now: [data.BoardRow]) {
     }
 }
 
+/// What has the board's place, beside the captain's panel. `.None` while the chat or the Shipping Yard has all the room.
+fn Window.beside(w: Window) -> Option<screens.captain.Place> { if w.page.is_none() { .Some(.Cards) } else if w.has_yard() { .None } else { w.panel.beside() } }
+/// Whether the board's cards are on show.
+fn Window.has_cards(w: Window) -> bool { w.beside() == .Some(.Cards) && !w.on_queue() }
+
+fn place_id() -> ui.Id { ui.key("mac").child("screens").child("rest").child("middle").child("place") }
+
+/// The inbox or the canvases in the board's place.
+fn draw_place(w: Window, place: screens.captain.Place, t: kit.Theme, move style: ui.StyleId, mut v: ui.View<Msg>) {
+    let leaves: board.Tool = if place is .Inbox { .Inbox } else { .Canvases }
+    v.stack("place", ui.Box { w: .Fill, h: .Fill, style }) { mut v =>
+        // Once they are there, the canvases have a bar of their own.
+        if place is .Canvas && w.canvases.spots[IN_PLACE].news.is_some() { draw_canvases(w, IN_PLACE, t, mut v) } else {
+            v.col("with-bar", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                let look = if place is .Inbox { kit.HeadLook { icon: "tray", title: "Inbox" } } else { kit.HeadLook { icon: "square.stack", title: "Canvases" } }
+                kit.head(mut v, "bar", look, t) { mut v => kit.icon_button(mut v, "close", "Back to the board", "xmark", kit.ButtonLook { tip: "Back to the board" }, t, leave(leaves)) }
+                if place is .Canvas { return draw_canvases(w, IN_PLACE, t, mut v) }
+                v.col("room", ui.Box { w: kit.pt(w.inbox_wide()), h: .Fill }) { mut v => draw_inbox_tab(w, t, mut v) }
+            }
+        }
+        // A field, a menu or a sheet inside takes Escape first.
+        v.key(.Escape, ui.Mods {}, leave(leaves))
+    }
+}
+
+/// As a second press on its button does.
+priv fn leave(what: board.Tool) -> Msg { .Cards { what: .Tools(.Press { what }) } }
+
 /// What is under the panel's bar.
 fn draw_inside(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     match w.panel.inside() {
@@ -207,8 +245,7 @@ fn draw_inside(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
             draw_inbox_tray(w, t, mut v)
             v.scope("foot", { move it: chat.In => Msg.Chat { it: move it } }) { mut v => w.chats.screen.draw_foot(t, mut v) }
         }
-        .Inbox | .Crew => draw_inbox_tab(w, t, mut v)
-        .Canvas(_) => draw_canvases(w, IN_PANEL, t, mut v)
+        .Crew => draw_inbox_tab(w, t, mut v)
         .Nobody => ()
     }
 }
