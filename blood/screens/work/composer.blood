@@ -11,8 +11,8 @@ fn To.ask(to: To) -> str { "${to.who}|${to.run}" }
 fn To.line(to: To) -> str { "To: ${to.name}${if to.rev == "" { "" } else { " · ${to.rev}" }}" }
 
 priv fn Work.has_captain(s: Work, board: base.Id<base.of.Board>) -> bool {
-    let .Some(page) = s.page_of(board) else { return true }
-    page.seats.view_of().any({ one => one.seat is .Captain && (one.starting || one.status is .Some(status) && status != .Missing) })
+    let .Some(i) = s.read_at(board) else { return true }
+    s.reads_of[i].page.seats.view_of().any({ one => one.seat is .Captain && (one.starting || one.status is .Some(status) && status != .Missing) })
 }
 
 /// `.None` until the page of the open one is there: before that nobody knows which run it is.
