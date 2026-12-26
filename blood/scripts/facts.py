@@ -55,7 +55,7 @@ NOT_ON_27 = "scripts/not-on-27.txt"
 NOT_FOR_A_RELEASE = ("test", "asan", "ubsan", "hands", "bar", "drain", "frame", "drop", "box", "phone", "engine", "mcp")
 # The steps that run scripts/STEP/check.sh as `pack` does, and the programs that each of them starts, as PACKAGE:FILE.
 ENGINE = ("engine.rounds:engine-rounds", "engine.trial:engine-trial")
-PROGRAMS = {"build": ("mac:mac",), "engine": ENGINE, "mcp": (*ENGINE, "mcp.server:clawban-mcp-server", "mcp.bridge:clawban-mcp"), "recover": ("recover.trial:recover-trial",)}
+PROGRAMS = {"build": ("mac:mac",), "engine": ENGINE, "mcp": (*ENGINE, "mcp.server:clawban-mcp-server", "mcp.bridge:clawban-mcp"), "recover": ("recover.trial:recover-trial", "recover.beside:clawban-guard")}
 # What `blood lint` finds in ours and stays as it is: the full name and the rule, and why. An entry that fits no finding is an error.
 ACCEPTED = {
     ("kit.Theme.of", "bool_param_flag"): "the app has one call, with named values, and both bools may be left out",

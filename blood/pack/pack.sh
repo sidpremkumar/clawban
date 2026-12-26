@@ -1,5 +1,5 @@
 #!/bin/bash
-# Packs Clawban.app: the five programs, its icon and its Info.plist, signed from the inside out with the hardened runtime, then looked over by
+# Packs Clawban.app: the six programs, its icon and its Info.plist, signed from the inside out with the hardened runtime, then looked over by
 # check.sh. It opens nothing. Usage: pack.sh APP [--built FOLDER | --release]      pack.sh build/pack/Clawban.app
 # What it packs is the last commit, from a clean copy of it, so what isn't committed isn't in the app. --built takes the programs of a folder
 # instead, for tests: such an app says that its build is "dev", so it gets neither a certificate nor feeds.
@@ -64,8 +64,8 @@ team=none
 [[ "$team" =~ ^(none|[A-Z0-9]{10})$ && ( "$sign" = - || "$team" != none ) ]] || die "$team is no team"
 [ -z "$built" ] || [ "$sign" = - -a ${#feeds[@]} = 0 ] || die "--built is for tests, so not with a certificate or feeds"
 # <name in the bundle>:<program>. The Rust app looks for its update's program under this first name in small letters, agents' settings name
-# clawban-mcp and clawban-rex-hook, and the engine finds the other two beside itself.
-programs=(clawban:mac clawban-engine:engine.main clawban-mcp-server:mcp.server clawban-mcp:mcp.bridge clawban-rex-hook:rex.hook)
+# clawban-mcp and clawban-rex-hook, the engine finds clawban and clawban-mcp-server beside itself, and the app clawban-engine and clawban-guard.
+programs=(clawban:mac clawban-engine:engine.main clawban-mcp-server:mcp.server clawban-guard:recover.beside clawban-mcp:mcp.bridge clawban-rex-hook:rex.hook)
 
 if [ -z "$built" ]; then
     blood="${BLOOD:-$HOME/.blood/bin/blood}" wanted="$(sed -n 's/^WANTED="\(.*\)"$/\1/p' "$root/scripts/check.sh")"
