@@ -1,8 +1,6 @@
 // Pictures of web pages. A page to be drawn is in no window at all, not even a hidden one: nobody sees it, and it takes no key and no
 // click. It is one of page.m's, under the host SHELL_APART. shots.blood says what is done when, and hears by shell_shot_next what came of it.
 #import "shell.h"
-#import <ImageIO/ImageIO.h>
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <WebKit/WebKit.h>
 #import <fcntl.h>
 #import <sys/stat.h>
@@ -61,7 +59,7 @@ void shell_shot_late(uint32_t slot, uint64_t seconds) {
 // value and never as a part of the script.
 void shell_shot_measure(uint32_t slot, const uint8_t *part, size_t len, double seconds) {
     __weak WKWebView *page = view_of(slot);
-    NSString *of = [[NSString alloc] initWithBytes:part length:len encoding:NSUTF8StringEncoding] ?: @"";
+    NSString *of = shell_text(part, len);
     after(seconds, ^{
         shell_page_run(page, WKContentWorld.pageWorld, MEASURE, @[of], ^(id all) {
             bool fits = [all isKindOfClass:NSArray.class] && [all count] <= 6;
@@ -84,13 +82,9 @@ static NSData *png_of(CGImageRef image, size_t w, size_t h, const double *back) 
     CGContextDrawImage(into, all, image);
     CGImageRef drawn = CGBitmapContextCreateImage(into);
     CGContextRelease(into);
-    NSMutableData *png = [NSMutableData new];
-    CGImageDestinationRef to = drawn ? CGImageDestinationCreateWithData((__bridge CFMutableDataRef)png, (__bridge CFStringRef)UTTypePNG.identifier, 1, NULL) : NULL;
-    if (to) CGImageDestinationAddImage(to, drawn, NULL);
-    bool done = to && CGImageDestinationFinalize(to);
-    if (to) CFRelease(to);
+    NSData *png = drawn ? [[[NSBitmapImageRep alloc] initWithCGImage:drawn] representationUsingType:NSBitmapImageFileTypePNG properties:@{}] : nil;
     CGImageRelease(drawn);
-    return done ? png : nil;
+    return png;
 }
 
 // Only a new file, for the user alone, and none that is cut off.
@@ -114,7 +108,7 @@ static bool save(NSData *png, NSString *path) {
 void shell_shot_take(uint32_t slot, const double *is, size_t count, const uint8_t *path, size_t len) {
     __weak WKWebView *page = view_of(slot);
     if (!page || count < 8) return;
-    NSString *to = [[NSString alloc] initWithBytes:path length:len encoding:NSUTF8StringEncoding] ?: @"";
+    NSString *to = shell_text(path, len);
     double w = is[2] * is[4], h = is[3] * is[4];
     NSData *back = [NSData dataWithBytes:is + 5 length:3 * sizeof(double)];
     WKSnapshotConfiguration *how = [WKSnapshotConfiguration new];

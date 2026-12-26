@@ -2,8 +2,9 @@
 /// Uses ONLY `outside.Others` and `outside.Hashes` — never `std.sys.Process`, `outside.Programs`, or `outside.Worlds`.
 namespace learn
 
-const MAX_SCAN_FILE: u64 = 65_536
-const MAX_DIR_ENTRIES: u32 = 128
+/// A generated route tree and a lockfile take hundreds of KiB.
+const MAX_SCAN_FILE: u64 = 1_048_576
+const MAX_DIR_ENTRIES: u32 = 1_024
 
 @derive(Eq, Show) pub struct LearnError { pub code: str, pub detail: str = "" }
 pub fn err(code: str, detail: str = "") -> LearnError { LearnError { code: code.clone(), detail: detail.clone() } }
@@ -18,6 +19,9 @@ pub fn fact_clean_id(scrambler: redact.Scrambler, repo: str, key: str) -> redact
     redact.clean_id(scrambler, "r", "learn:$repo:$key")
 }
 
+/// The routes that were read from the code, for `redact.RawEvent.known_routes`.
+pub fn known_routes(facts: Vec<data.LearnFact>) -> Vec<str> { [f.route.clone() for f in facts if f.kind == "route" && !f.typed] }
+
 /// Converts a `data.LearnFact` into an allowlisted, pre-write `redact.CleanFact`.
 pub fn to_clean_fact(fact: data.LearnFact, repo: str, order: u64, scrambler: redact.Scrambler, redactor: keys.Redactor) -> redact.CleanFact needs { outside.Hashes } {
     let event = match fact.status {
@@ -26,32 +30,39 @@ pub fn to_clean_fact(fact: data.LearnFact, repo: str, order: u64, scrambler: red
     }
     redact.clean(redact.RawEvent {
         kind: fact.kind.clone(), event_name: event, raw_id: "learn:$repo:${fact.key}", id_prefix: "r"
-        route: fact.route.clone(), method: fact.method.clone(), status_code: fact.http_status
+        route: fact.route.clone(), known_routes: known_routes([fact.clone()]), method: fact.method.clone(), status_code: fact.http_status
         timing_ms: fact.timing_ms, action_order: order
     }, scrambler, redactor)
 }
 
-/// Reads the repository HEAD commit SHA strictly through symlink-safe `outside.Others.part` (0 `git` subprocesses).
+/// The first 12 characters of `text` when it is a commit's SHA.
+priv fn short_sha(text: str) -> Option<str> {
+    let sha = text.trim()
+    if sha.len() < 40 || !std.bytes.of_str(sha).all({ b => (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') }) { return .None }
+    .Some(base.first_chars(sha, 12))
+}
+
+/// The commit that is checked out, read from `.git` as plain files (0 `git` subprocesses): from the branch's own file, else from
+/// `packed-refs`, where `git gc` and a fresh clone leave it. "unknown" when neither says, also in a linked worktree, whose `.git` is elsewhere.
 pub fn read_repo_commit(repo: str) -> str needs { outside.Others } {
     let git_dir = std.path.join(repo, ".git")
-    let head_path = std.path.join(git_dir, "HEAD")
-    if !outside.is_below(head_path, repo) { return "local" }
-    if (try outside.Others.part(head_path, repo, 0, 512)) is .Ok(.Some(part)) {
-        let head = std.text.from_utf8_lossy(part.bytes).trim()
-        if head.starts_with("ref:") {
-            let rp = head[4..].trim()
-            if !rp.is_empty() && rp.starts_with("refs/") && !rp.starts_with("/") && !rp.contains("..") && !rp.contains("\0") && !rp.contains("\\") {
-                let ref_path = std.path.join(git_dir, rp)
-                if outside.is_below(ref_path, git_dir) && outside.is_below(ref_path, repo) {
-                    if (try outside.Others.part(ref_path, repo, 0, 512)) is .Ok(.Some(rp_part)) {
-                        let sha = std.text.from_utf8_lossy(rp_part.bytes).trim()
-                        if sha.len() >= 8 { return base.first_chars(sha, 12) }
-                    }
-                }
-            }
-        } else if head.len() >= 8 { return base.first_chars(head, 12) }
+    let .Some(found) = read_in(repo, ".git/HEAD") else { return "unknown" }
+    let head = std.text.from_utf8_lossy(found).trim().clone()
+    if !head.starts_with("ref:") { return short_sha(head) ?? "unknown" }
+    let name = head[4..].trim().clone()
+    let path = std.path.join(git_dir, name)
+    if !name.starts_with("refs/") || name.contains("..") || name.contains("\0") || name.contains("\\") || !outside.is_below(path, git_dir) { return "unknown" }
+    // A loose file that is a link or isn't a commit says nothing, and what is packed may be older than it.
+    match (try outside.Others.part(path, repo, 0, 512)) {
+        .Ok(.Some(p)) => return short_sha(std.text.from_utf8_lossy(p.bytes)) ?? "unknown"
+        .Err(_) => return "unknown"
+        .Ok(.None) => ()
     }
-    "local"
+    let .Ok(.Some(packed)) = (try outside.Others.part(std.path.join(git_dir, "packed-refs"), repo, 0, outside.MOST_PART)) else { return "unknown" }
+    for line in std.text.from_utf8_lossy(packed.bytes).lines() {
+        if line.ends_with(" $name") && line.len() == name.len() + 41 { return short_sha(line[..40]) ?? "unknown" }
+    }
+    "unknown"
 }
 
 priv fn push_unique(mut out: Vec<data.LearnFact>, move fact: data.LearnFact) {
@@ -100,35 +111,33 @@ priv fn scan_source(rel: str, text: str, file_hash: str, mut out: Vec<data.Learn
     }
 }
 
+/// Notes the manifest, and the scripts in it as names only: a script is no route.
 priv fn scan_manifest(rel: str, text: str, file_hash: str, mut out: Vec<data.LearnFact>) {
     let kind = if rel.contains("compose") { "compose" } else { "manifest" }
-    push_unique(mut out, data.LearnFact { key: "$kind:$rel", kind, route: "/$rel", source_file: rel.clone(), file_hash: file_hash.clone() })
-    if rel == "package.json" && text.contains("\"scripts\"") {
-        for name in ["dev", "start", "build", "test"] {
-            if text.contains("\"$name\"") { push_unique(mut out, data.LearnFact { key: "script:$name", kind: "manifest", route: "/scripts/$name", source_file: rel.clone(), file_hash: file_hash.clone() }) }
-        }
-    } else if rel == "Makefile" {
+    let note = data.LearnFact { key: "$kind:$rel", kind, method: "", source_file: rel.clone(), file_hash: file_hash.clone() }
+    push_unique(mut out, note.clone())
+    let names: Vec<str> = []
+    if rel == "package.json" && json.object_of(text) is .Some(whole) && json.object_in(whole, "scripts") is .Some(scripts) { names = json.keys_in(scripts) }
+    if rel == "Makefile" {
         for line in text.lines() {
-            if !line.starts_with(" ") && !line.starts_with("\t") && !line.starts_with("#") {
-                if (try line.find(":")).ok() is .Some(c) && c > 0 && c < 32 {
-                    let tgt = line[..c].trim()
-                    if !tgt.is_empty() && !tgt.contains(" ") && !tgt.starts_with(".") {
-                        push_unique(mut out, data.LearnFact { key: "script:$tgt", kind: "manifest", route: "/make/$tgt", source_file: rel.clone(), file_hash: file_hash.clone() })
-                    }
-                }
-            }
+            if line.starts_with(" ") || line.starts_with("\t") || line.starts_with("#") || line.starts_with(".") { continue }
+            if (try line.find(":")).ok() is .Some(c) && c > 0 && c < 32 && !line[..c].trim().contains(" ") { names.push(line[..c].trim().clone()) }
         }
     }
+    for i in 0..std.num.min(names.len(), 64u64) { push_unique(mut out, data.LearnFact { key: "script:${names[i]}", kind: "manifest", ..note.clone() }) }
 }
 
 priv fn is_code_file(n: str) -> bool { n.ends_with(".py") || n.ends_with(".js") || n.ends_with(".ts") || n.ends_with(".tsx") || n.ends_with(".blood") }
-priv fn is_manifest(n: str) -> bool { n == "package.json" || n == "clawban-workshop.json" || n == "Makefile" || n == "docker-compose.yml" || n == "compose.yml" || n == "go.mod" || n == "pyproject.toml" }
+const MANIFESTS: [str; 12] = [
+    "package.json", "clawban-workshop.json", "Makefile", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml", "go.mod", "pyproject.toml", "pnpm-workspace.yaml", "turbo.json", "bun.lock"
+]
+priv fn is_manifest(n: str) -> bool { MANIFESTS.any({ m => m == n }) }
+/// Files that only a native app has at these places.
+const NATIVE_FILES: [str; 6] = ["Package.swift", "project.yml", "Cargo.toml", "rust/Cargo.toml", "workspace.blood", "blood/workspace.blood"]
 
 priv fn scan_folder(repo: str, sub: str, mut facts: Vec<data.LearnFact>, mut primary_file: str, mut primary_hash: str)
     needs { outside.Others, outside.Hashes } {
-    let dir = if sub.is_empty() { repo } else { std.path.join(repo, sub) }
-    let listed = match (try outside.Others.list(dir, repo, MAX_DIR_ENTRIES, false)) { .Ok(.Some(v)) => v, _ => [] }
-    for entry in listed {
+    for entry in list_folder(repo, sub) {
         if entry.is_folder || entry.bytes > MAX_SCAN_FILE || (!is_code_file(entry.name) && !is_manifest(entry.name)) { continue }
         let rel = if sub.is_empty() { entry.name } else { "$sub/${entry.name}" }
         let full = std.path.join(repo, rel)
@@ -159,18 +168,21 @@ pub fn discover_repo(repo: str, extra_routes: Vec<str> = []) -> (str, Vec<data.L
             scan_folder(repo, e.name, mut facts, mut primary_file, mut primary_hash)
         }
     }
+    scan_packages(repo, mut facts)
+    for file in NATIVE_FILES {
+        if read_in(repo, file) is .Some(bytes) { facts.push(data.LearnFact { key: "native:$file", kind: "native", method: "", source_file: file.clone(), file_hash: hash_bytes(bytes) }) }
+    }
     for extra in extra_routes {
         let clean = extra.trim()
         if clean.starts_with("/") && !clean.contains(" ") {
             push_unique(mut facts, data.LearnFact {
                 key: "route:GET:$clean", kind: "route", method: "GET", route: clean.clone()
-                source_file: primary_file.clone(), file_hash: primary_hash.clone(), status: .NotTried
+                source_file: primary_file.clone(), file_hash: primary_hash.clone(), status: .NotTried, typed: true
             })
         }
     }
     facts.sort_by(|a: data.LearnFact, b: data.LearnFact| -> Ordering { std.Ord.cmp(a.key, b.key) })
-    let commit = read_repo_commit(repo)
-    (if commit == "local" && !primary_hash.is_empty() { primary_hash[..8].clone() } else { commit }, facts)
+    (read_repo_commit(repo), facts)
 }
 
 /// Stages Pass 1 candidate facts onto explicit `learn/<id>` branch via `redact.CleanFact` (never mutates `main`).

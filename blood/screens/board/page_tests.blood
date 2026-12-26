@@ -244,12 +244,13 @@ test "a new card goes to the board picked last, else the first that isn't Linear
     assert board_for([boards[0].clone()], .None) == .Some(boards[0].id) && board_for([], .Some(id(1))).is_none()
 }
 
-priv fn takes(columns: Vec<data.Column>) -> str { if column_for(on(columns)) is .Some(c) { c.name.clone() } else { "" } }
+priv fn takes(columns: Vec<data.Column>) -> str { if on(columns).usual_column() is .Some(c) { c.name.clone() } else { "" } }
 
 test "new work goes into To Do, else Backlog, else the first column in sight" {
     assert takes([lane(1, "Later", .Backlog), lane(2, "Next", .Todo)]) == "Next"
     assert takes([lane(1, "Doing", .InProgress), lane(2, "Later", .Backlog)]) == "Later"
     assert takes([data.Column { hidden: true, ..lane(1, "Old", .Triage) }, lane(2, "Doing", .InProgress)]) == "Doing"
+    for role in [data.ColumnRole.Todo, .Backlog] { assert takes([data.Column { hidden: true, ..lane(1, "Old", role) }, lane(2, "Next", role)]) == "Next" }
     assert takes([]) == ""
 }
 

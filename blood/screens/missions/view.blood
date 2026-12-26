@@ -128,7 +128,7 @@ fn verdict_tone(verdict: data.Verdict) -> kit.Tone { match verdict { .Pass => .G
 /// A box in a colour, or without one a card.
 @inline
 fn boxed(mut v: ui.View<In>, key: str, name: str, tone: Option<kit.Tone>, t: kit.Theme, body: |mut ui.View<In>| -> ()) {
-    let look = if tone is .Some(tone) { ui.Style { bg: .Some(t.laid(t.shade(tone), 0.08)), border: .Some(t.laid(t.shade(tone), 0.35)), border_w: 1.0, radius: kit.RADIUS_MD } }
+    let look = if tone is .Some(one) { ui.Style { bg: .Some(t.laid(t.shade(one), 0.08)), border: .Some(t.laid(t.shade(one), 0.35)), border_w: 1.0, radius: kit.RADIUS_MD } }
         else { ui.Style { bg: .Some(t.color(.Card)), border: .Some(t.color(.HairlineStrong)), border_w: 1.0, radius: kit.RADIUS_LG } }
     let (gap, pad): (f32, f32) = if tone is .Some(_) { (5.0, 8.0) } else { (10.0, 12.0) }
     v.col(key, ui.Box { gap, pad: ui.Insets.all(pad), style: v.style(look) }) { mut v =>
@@ -187,7 +187,7 @@ priv fn draw_tab(mut v: ui.View<In>, s: Screen, at: Option<u64>, t: kit.Theme) {
     }
 }
 
-priv enum HeadPart { Name, Steps, Mate, Needs, With, Next, Canvas, Filter, Menu }
+@derive(Copy) priv enum HeadPart { Name, Steps, Mate, Needs, With, Next, Canvas, Filter, Menu }
 
 /// A mission in one line, or in more where there is little room: its phase, its cards that are done, whether it waits on the user,
 /// and who has it.
@@ -391,10 +391,7 @@ priv fn draw_ask(mut v: ui.View<In>, key: str, s: Screen, row: data.MissionRow, 
             v.text_box("about", "The mission closes and its tab goes away. Its cards stay on the board, no longer part of a mission, and its mate is told to stop.", .Fill, .Hug, t.words(mut v, .Body, .Text))
             let .Some(preview) = s.preview(m.id) else { return }
             let left = left_alone(preview)
-            if left != "" { v.row("left", ui.Box { gap: 6.0 }) { mut v =>
-                kit.symbol(mut v, "icon", "exclamationmark.triangle.fill", t.icon(.Meta), t.color(.AmberText))
-                small(mut v, "words", left, .AmberText, t)
-            } }
+            if left != "" { kit.warning(mut v, "left", left, t) }
             if preview.unstarted.len() == 0 { return }
             kit.toggle(mut v, "delete", "Delete ${kit.counted(preview.unstarted.len(), "unstarted card")}", kit.ToggleLook { on: s.deletes }, t, .Delete)
             let linear = if preview.in_linear > 0 { " Deleting archives their Linear issues." } else { "" }

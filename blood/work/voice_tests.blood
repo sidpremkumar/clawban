@@ -14,7 +14,7 @@ layer Copies(home: str, runs: Shared<std.sync.Mutex<Vec<outside.Run>>>, answers:
     fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
         Shared.with_mutex(runs) { mut all => all.push(what.clone()); answers[all.len() - 1].clone() }
     }
-    fn follow(what: outside.Run) -> u64 fails { outside.Failed } { fail refused("no") }
+    fn follow(what: outside.Run) -> u64 fails { outside.Failed } { fail outside.refused("no") }
     fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } { .None }
     fn stop(program: u64) {}
 }

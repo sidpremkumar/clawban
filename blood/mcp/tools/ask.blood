@@ -19,13 +19,13 @@ const LOOKED_AT: u32 = 200
 /// The open mission `text` means, and its board: by its id, a link to it, or its title. Without `on` any board may have it.
 priv fn open_mission(text: str, on: Option<data.Board>) -> (data.Board, data.Mission) needs { data.Engine } fails { data.Refused, data.Gone } {
     let id: Option<base.Id<base.of.Mission>> = if linked(text) is .Some(.Mission(known)) { .Some(known) } else { base.Id.parse<base.of.Mission>(text) }
-    let (key, all): (str, Vec<(base.Id<base.of.Board>, data.Mission)>) = (letters_of(text), [])
+    let (key, all): (str, Vec<(base.Id<base.of.Board>, data.Mission)>) = (base.letters_of(text), [])
     let on_boards: Vec<base.Id<base.of.Board>> = if on is .Some(one) { [one.id] } else { [row.id for row in boards()?] }
     for board in on_boards {
         for m in missions_on(board)? { if m.phase.is_open() { all.push((board, m.clone())) } }
     }
-    let found: Vec<(base.Id<base.of.Board>, data.Mission)> = all.filter({ one => if id.is_some() { is_id(one.1, id) } else { !key.is_empty() && letters_of(one.1.title) == key } })
-    if found.is_empty() && id.is_none() && !key.is_empty() { found = all.filter({ one => letters_of(one.1.title).contains(key) }) }
+    let found: Vec<(base.Id<base.of.Board>, data.Mission)> = all.filter({ one => if id.is_some() { is_id(one.1, id) } else { !key.is_empty() && base.letters_of(one.1.title) == key } })
+    if found.is_empty() && id.is_none() && !key.is_empty() { found = all.filter({ one => base.letters_of(one.1.title).contains(key) }) }
     if found.len() > 1 { fail refused("Several missions match \"$text\". Use the mission id: ${listed(["${one.1.title} = ${one.1.id.text()}" for one in found])}") }
     let (board, mission) = found.get_cloned(0) ?? { fail refused("No open mission \"$text\"${if on is .Some(one) { " on \"${one.name}\"" } else { "" }}. Use the id from the link the user gave.") }
     (board_page(board)?.board, mission)

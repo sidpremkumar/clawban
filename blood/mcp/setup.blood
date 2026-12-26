@@ -37,18 +37,17 @@ pub layer Registered(all: Registration): outside.AgentTools needs { outside.Othe
     fn tool_files(cli: data.RexCli) -> Vec<str> { [if path.starts_with("${all.home}/") { "~${path[all.home.len()..]}" } else { path.clone() } for path in all.files(cli)] }
 }
 
-priv fn no_hex() -> outside.Failed { refused("Hex wasn't found on this Mac.") }
-priv fn refused(why: str) -> outside.Failed { outside.Failed { fault: .Refused, why: why.clone() } }
+priv fn no_hex() -> outside.Failed { outside.refused("Hex wasn't found on this Mac.") }
 
 /// A development build changes no settings but its own, so not Hex's entry either.
 priv fn Registration.entry(r: Registration, of: data.McpServer) -> Entry needs { outside.Programs } fails { outside.Failed } {
-    let .Some(bridge) = r.bridge else { fail refused("Only the installed Clawban changes agents' command lines, not a development build.") }
+    let .Some(bridge) = r.bridge else { fail outside.refused("Only the installed Clawban changes agents' command lines, not a development build.") }
     let e: Entry = match of {
         .Clawban => Entry { name: "clawban", program: bridge.clone() }
         .Hex => Entry { name: "hex", program: outside.Programs.find("hex") ?? "", args: ["mcp"] }
     }
     if of == .Hex && e.program.is_empty() { return e }
-    if !e.program.starts_with("/") || std.bytes.of_str(e.program).any({ b => b < 32 || b == 127 }) { fail refused("The path of ${if of == .Hex { "Hex" } else { "Clawban's bridge" }} can't be written into a settings file.") }
+    if !e.program.starts_with("/") || std.bytes.of_str(e.program).any({ b => b < 32 || b == 127 }) { fail outside.refused("The path of ${if of == .Hex { "Hex" } else { "Clawban's bridge" }} can't be written into a settings file.") }
     e
 }
 
@@ -87,7 +86,7 @@ priv fn Registration.change(r: Registration, cli: data.RexCli, e: Entry, on: boo
             if now != text && outside.before_us(path, within) is .Some(old) && (with_entry(cli, old, there) ?? "") == text && command_in(path, cli, old, there)?.is_none() { now = old.clone() }
             outside.write_back(path, was, now, within)?
         }
-    } catch { Odd { why } => fail refused("Clawban left $path alone: $why."), _ => ? }
+    } catch { Odd { why } => fail outside.refused("Clawban left $path alone: $why."), _ => ? }
 }
 
 priv fn with_entry(cli: data.RexCli, text: str, e: Entry) -> str fails { Odd } { if cli == .Codex { codex_with(text, e)? } else { json_with(text, e)? } }

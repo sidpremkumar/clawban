@@ -122,6 +122,22 @@ test "a button of the user's runs once for each press, and what it printed stays
     assert asked(mut d).is_empty()
 }
 
+test "of a long line that a button printed the beginning is drawn, also when it failed, and the other lines stay" {
+    let long = "{${"\"berth\":4,".repeat(6_000)}} LAST"
+    for failed in [false, true] {
+        let d = with_buttons(data.Settings {}, [own("a", "Preview")])
+        d.press("Preview")
+        let _ = asked(mut d)
+        assert if failed { d.a.s.went(1, .Refused(data.Refused { why: "It failed.", quoted: "first\n$long\nthird" })) } else { d.a.s.went(1, .Done, ["first", long.clone(), "third"]) }
+        d.settle()
+        // Text of this length is measured again at each layout, letter by letter.
+        assert d.w.slab.v.decl.bytes.len() < 6_000 && d.says("first") && d.says("berth") && d.says("third") && d.says("more letters") && !d.says("LAST")
+        d.press("Copy all of it: Preview: ${if failed { "It failed." } else { "done" }}")
+        let copied = [text.clone() for one in d.a.s.outs if one is .Copy(text)]
+        assert copied == ["first\n$long\nthird"]
+    }
+}
+
 test "as many of the user's buttons as fit stand beside each other, and the others under them" {
     let d = with_buttons(data.Settings {}, [own("b$n", "A button that is long $n") for n in 0..12u64])
     let tops: Vec<f32> = []

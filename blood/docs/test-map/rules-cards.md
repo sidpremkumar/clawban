@@ -25,7 +25,7 @@
 | `clawban-domain/src/card/tests.rs` `three_distinct_failures_trip_the_breaker_once` | `rules/noticed_tests.blood` "three failures pause a card and tell the user once" |
 | `clawban-domain/src/card/tests.rs` `needs_you_matches_the_boards_own_rule` | `rules/turn_tests.blood` "what an agent wants of the user follows from its state". There is one rule: the board, the Bridge and the counts all read it |
 | `clawban-domain/src/card/tests.rs` `needs_you_says_what_the_agent_asked` | `rules/pages_tests.blood` "a card says what its agent does, or what is asked about it" |
-| `clawban-domain/src/card/tests.rs` `details_line` | later: step 8: the panel of a card |
+| `clawban-domain/src/card/tests.rs` `details_line` | later: step 8: open. not shown: the line of details on a card's page |
 | `clawban-domain/src/card/tests.rs` `unread_finish_rules` | `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish" |
 | `clawban-domain/src/card/tests.rs` `old_store_files_decode` | `rules/pages_tests.blood` "a board from before inboxes, captains and colours of one's own still reads, and nothing is made up for it" |
 | `clawban-domain/src/card/tests.rs` `debounce` | `monitor/pace_tests.blood` "how long an agent isn't looked at hangs on what it does", `monitor/watcher_tests.blood` "a new card is looked at at once, and other news wake nobody's agents" |
@@ -36,7 +36,7 @@
 | `clawban-domain/src/card/tests.rs` `a_full_card_round_trips_through_json` | `data/files_tests.blood` "a file with unknown keys at every level comes back as it was" |
 | `clawban-domain/src/card/tests.rs` `a_cards_labels_replace_the_boards_and_old_extras_add_to_them` | `data/card_tests.blood` "a card's labels are its own, or the board's and its own together" |
 | `clawban-domain/src/card/tests.rs` `a_cards_labels_decide_which_pull_requests_get_any` | `monitor/carried_tests.blood` "a pull request that appears on a thread is labelled once, and one that came with its thread isn't" for one labelled before and a card that wants none, `data/card_tests.blood` "a card's labels are its own, or the board's and its own together" |
-| `clawban-domain/src/card/tests.rs` `picked_labels_are_the_cards_own_only_when_they_differ` | later: step 8: the panel of a card, where its labels are picked |
+| `clawban-domain/src/card/tests.rs` `picked_labels_are_the_cards_own_only_when_they_differ` | `screens/card/sheets_tests.blood` "a card's own labels replace the board's until they are taken back" |
 | `clawban-domain/src/card/tests.rs` `a_missing_label_says_when_only_the_card_asked_for_it` | `rules/noticed_tests.blood` "a labelled pull request is noted once, and the board says which labels GitHub doesn't have" |
 | `clawban-domain/src/card/tests.rs` `a_dismissed_turn_is_not_the_users_and_is_saved` | `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
 | `clawban-domain/src/card/tests.rs` `the_display_state_shows_background_work` | `rules/pages_tests.blood` "a card says what its agent does, or what is asked about it" |
@@ -46,8 +46,8 @@
 | `clawban-domain/src/card/tests.rs` `an_agent_saved_before_background_work_and_request_kinds_decodes` | `rules/pages_tests.blood` "a board from before inboxes, captains and colours of one's own still reads, and nothing is made up for it", `rules/pages_tests.blood` "a card says what its agent does, or what is asked about it" |
 | `clawban-domain/src/card/tests.rs` `a_board_and_a_card_from_before_captains_decode` | `rules/pages_tests.blood` "a board from before inboxes, captains and colours of one's own still reads, and nothing is made up for it" |
 | `clawban-domain/src/card/threads.rs` `remember_keeps_order_dedupes_and_drops_current` | `rules/threads_tests.blood` "another thread on a card leaves it where it is and remembers the old one" |
-| `clawban-domain/src/card/threads.rs` `candidates_same_title_or_past_running_first_never_others` | later: step 8: the session sheets come with the import screen |
-| `clawban-domain/src/card/threads.rs` `key_and_thread_reference` | later: step 8: the session sheets come with the import screen |
+| `clawban-domain/src/card/threads.rs` `candidates_same_title_or_past_running_first_never_others` | `screens/card/sheets_tests.blood` "a card follows the thread that is picked from the keyboard". The order of the threads isn't in it |
+| `clawban-domain/src/card/threads.rs` `key_and_thread_reference` | later: step 8: open. not shown: that a thread is found by the address of its page |
 | `clawban-domain/src/card/threads.rs` `rows_hide_captains_and_sub_threads_and_mark_threads_on_cards` | `rules/importable_tests.blood` "a thread or a pane is offered when it can be imported, and one that is on a card says on which", `engine/importable_tests.blood` "what a board can take in is read from one app alone, and a failure is said and never an empty list"; finding one by its words later: step 8: the import screen |
 | `clawban-domain/src/card/threads.rs` `column_follows_thread_state` | `rules/threads_tests.blood` "a thread's card goes where its state says, without Clawban's mark" |
 | `clawban-domain/src/card/threads.rs` `the_agent_and_the_notes_of_a_card_come_from_its_thread` | `rules/threads_tests.blood` "a thread's card has its link, its agent and its project" |
@@ -78,7 +78,7 @@
 | `clawban-engine/src/command/tests/cards.rs` `an_unread_finish_is_listed_until_it_is_read` | `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish", `rules/cards_tests.blood` "a turn is dismissed and taken back, and a finish is read" |
 | `clawban-engine/src/command/tests/cards.rs` `clear_all_reads_every_recent_finish` | `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish" |
 | `clawban-engine/src/command/tests/cards.rs` `a_visit_in_t3_reads_the_finish` | `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish" by when it was visited, `t3/look_tests.blood` "a look says what each thread waits for, how it failed and what it said last" for that time |
-| `clawban-engine/src/command/tests/cards.rs` `visits_reach_every_card_are_told_and_are_saved` | later: step 6: a visit alone has no test of being told and saved. What it does to the list is in `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish" |
+| `clawban-engine/src/command/tests/cards.rs` `visits_reach_every_card_are_told_and_are_saved` | `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish". That a visit in the agent's own app is told and saved isn't in it |
 | `clawban-engine/src/command/tests/cards.rs` `a_local_cards_parent_is_a_card_on_its_board_or_an_issue` | `rules/cards_tests.blood` "a card's parent is a card on its board or an issue, never itself", `rules/cards_tests.blood` "a refused card command says why and changes nothing" |
 | `clawban-engine/src/command/tests/moves.rs` `a_move_goes_to_the_top_and_a_drop_where_it_was_dropped` | `rules/moves_tests.blood` "a drop goes where it was dropped, and anyone else's move to the top" |
 | `clawban-engine/src/command/tests/moves.rs` `a_move_says_who_and_leaves_a_line_for_the_log` | `rules/moves_tests.blood` "a move says who made it, and none is noted when the card stays", `engine/traces_tests.blood` "every move gets a line once it is saved, also two in one save" |
@@ -104,7 +104,7 @@
 | `clawban-engine/src/command/tests/sessions.rs` `a_rex_pane_goes_on_a_board_of_its_own_once` | `rules/threads_tests.blood` "a pane of the user's gets a card of its own, once, and always hands-off". Whoever asks names the board: `AgentCommand.Import` has no room for "none", for which the Rust app makes "Rex Sessions". An open mission's mate has its pane, too, which the Rust app doesn't look at |
 | `clawban-engine/src/command/tests/sessions.rs` `a_rex_pane_that_coordinates_a_board_is_no_card` | `rules/threads_tests.blood` "a pane of the user's gets a card of its own, once, and always hands-off" |
 | `clawban-engine/src/command/tests/sessions.rs` `switching_threads_keeps_the_old_one_and_the_card_where_it_is` | `rules/threads_tests.blood` "another thread on a card leaves it where it is and remembers the old one", `rules/threads_tests.blood` "a thread that somebody has, or that nobody read, is not taken" |
-| `clawban-integrations/src/linear/import_tests.rs` `parse_reference_reads_identifiers_and_addresses` | later: step 7: `mcp.tools` reads what an agent gives as an issue, and the import screen in step 8 what the user pastes |
+| `clawban-integrations/src/linear/import_tests.rs` `parse_reference_reads_identifiers_and_addresses` | `data/card_tests.blood` "an issue is named by its name in any case, or by its address at Linear and nowhere else" |
 | `clawban-integrations/src/linear/import_tests.rs` `local_board_mapping` | `rules/issues_tests.blood` "an issue becomes a card that syncs on its team's board and refers to it elsewhere" |
 | `clawban-integrations/src/linear/import_tests.rs` `notes_keep_short_text_whole` | `rules/issues_tests.blood` "long notes are cut at a line or word and point to Linear" |
 | `clawban-integrations/src/linear/import_tests.rs` `linear_board_mapping` | `rules/issues_tests.blood` "an issue becomes a card that syncs on its team's board and refers to it elsewhere" |

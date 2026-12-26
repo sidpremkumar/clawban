@@ -31,6 +31,14 @@ enum { SHELL_BANDS = 12 };
 typedef struct { float level, bands[SHELL_BANDS]; } ShellLevel;
 bool shell_voice_level(ShellLevel *out);
 
+// Text from the app, empty when it is none.
+static inline NSString *shell_text(const uint8_t *text, size_t n) { return [[NSString alloc] initWithBytes:text length:n encoding:NSUTF8StringEncoding] ?: @""; }
+// Copies `d` for the app when it fits, and answers how long it is.
+static inline uint64_t shell_copy(NSData *d, uint8_t *out, size_t cap) {
+    if (d.length && d.length <= cap) memcpy(out, d.bytes, d.length);
+    return d.length;
+}
+
 // The paths of files, with a NUL behind each.
 static inline NSData *shell_paths(NSArray<NSURL *> *files) {
     NSMutableData *all = [NSMutableData new];
@@ -60,6 +68,8 @@ void shell_slot_uncover(uint64_t host, uint32_t slot, uint64_t edge);
 void shell_playhead(uint64_t host, uint32_t slot, const uint8_t *text, size_t len, uint64_t up);
 // Whether a dialog or the like lies over what fills a slot.
 bool shell_slot_covered(NSView *view);
+// Whether a view in a slot can get what is dragged to `at` in its window: not once it is hidden or gone, nor under what is drawn over it.
+bool shell_slot_takes(NSView *view, NSPoint at);
 
 // Where a slot is in the frame about to be shown, as `SlotAt` in shell/native.blood says it. An empty clip is no clip.
 typedef struct { uint32_t slot, shown : 1, over : 1, under : 1; float x, y, w, h, clip_x, clip_y, clip_w, clip_h, radius, cut_x, cut_y, cut_w, cut_h, light; } SlotAt;
@@ -82,6 +92,8 @@ void shell_folder_keep(uint64_t host, const uint8_t *path, size_t n);
 - (void)pick:(NSMenuItem *)item;
 @end
 NSMenu *shell_make_menu(const uint8_t *text, size_t len, ShellMenus *target);
+// What keeps the picks of the menu bar, or with 1 of the app's item in it.
+ShellMenus *shell_menus(uint64_t tray);
 
 // Has the slots in dialogs asked first for the clicks (slots.m).
 void shell_slots_raise(NSWindow *window);
@@ -92,8 +104,13 @@ bool shell_slot_typed(NSWindow *window);
 // Gives the keyboard to Blood's own view (composer.m).
 bool shell_keys_to_blood(NSWindow *window);
 
-// Slots from here on are for what moves (kit/moving.blood), which slots.m fills by itself with one of these (moving.m).
-enum : uint32_t { MOVING_SLOTS = 0x80000000 };
+// Slots from DROP_SLOTS are a composer's drop zone, a ShellZone; from MOVING_SLOTS are for what moves (kit/moving.blood), which slots.m fills by itself (moving.m).
+enum : uint32_t { DROP_SLOTS = 0x40000000, MOVING_SLOTS = 0x80000000 };
+_Static_assert(DROP_SLOTS < MOVING_SLOTS, "drop zones collide with moving slots");
+@protocol ShellZone
+// Whether text that is dropped on it goes to its box: in a dialog, where AppKit finds the zone and not the box.
+- (void)takesText:(bool)is;
+@end
 @interface ShellMoving : NSView
 // One for that slot: a ShellWave if it is the voice's.
 + (ShellMoving *)forSlot:(uint32_t)slot;

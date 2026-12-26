@@ -126,7 +126,7 @@ priv fn handoffs(w: data.Workspace) -> [Option<data.HandoffDigest>; 3] {
     let out: [Option<data.HandoffDigest>; 3] = [.None, .None, .None]
     if board.handoff_digest is .Some(one) { out[0] = .Some(one.value.clone()) }
     if board.minion_handoff_digest is .Some(one) { out[1] = .Some(one.value.clone()) }
-    if mission_of(w, board.id, n<base.of.Mission>(1)) is .Some(mission) { if mission.handoff_digest is .Some(one) { out[2] = .Some(one.value.clone()) } }
+    if w.mission(board.id, n<base.of.Mission>(1)) is .Some(mission) { if mission.handoff_digest is .Some(one) { out[2] = .Some(one.value.clone()) } }
     out
 }
 

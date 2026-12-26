@@ -22,7 +22,7 @@
 | `mac/src/screens/import/tests.rs` `an_import_that_got_part_of_the_way_names_both_parts` | `screens/imports/imports_tests.blood` "resync offers what is due, adds what is ticked, and one that was deleted needs a yes". The engine adds all that is ticked or none, so there is no part to name |
 | `mac/src/screens/import/tests.rs` `an_answer_for_a_sheet_that_is_gone_is_dropped` | `screens/imports/imports_tests.blood` "a pane is put on one board only, and who uses Rex can change between the two apps" and "Linear is searched once typing rests, a found issue is imported with a press or a key, and one on the board is shown" |
 | `mac/src/screens/import/tests.rs` `every_control_has_a_name_and_is_reached_with_tab` | `screens/imports/imports_tests.blood` "every control has a name and is reached with Tab, and Escape closes the sheet" |
-| `mac/src/screens/import/tests.rs` `how_each_state_looks` | later: step 8: its pictures, at the end of the step |
+| `mac/src/screens/import/tests.rs` `how_each_state_looks` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/imports/imports_tests.blood` |
 | `mac/src/screens/import/tests.rs` `a_thread_says_which_board_it_is_on_now` | `rules/importable_tests.blood` "a thread or a pane is offered when it can be imported, and one that is on a card says on which" |
 | `mac/src/screens/import/tests.rs` `a_search_for_a_thread_goes_through_no_boards` | not covered: the sheet has no boards to go through. What is on a card comes with the engine's page, and typing asks for no other |
 | `mac/src/screens/import/tests.rs` `a_search_for_a_pane_goes_through_no_boards` | not covered: the same |

@@ -47,8 +47,8 @@ priv fn Linking.look(mut l: Linking, name: str, mut outs: Vec<SheetOut>) {
 }
 
 /// True when the ticket that was found is to be linked.
-fn Linking.on(mut l: Linking, move what: TicketIn, mut outs: Vec<SheetOut>, mut cmds: ui.Cmds<SheetIn>) -> bool {
-    match move what {
+fn Linking.on(mut l: Linking, move input: TicketIn, mut outs: Vec<SheetOut>, mut cmds: ui.Cmds<SheetIn>) -> bool {
+    match move input {
         .Title => l.keeps_title = !l.keeps_title
         .Moves => l.stays = !l.stays
         .Another => {
@@ -100,12 +100,10 @@ fn link_command(l: Linking, card: data.Card, board: data.Board) -> Option<data.C
 /// Linear's tickets for those words, or why there are none.
 pub fn Sheets.issues_came(mut s: Sheets, words: str, all: Result<Vec<data.Issue>, str>) {
     let .Some(o) = std.mem.replace(mut s.open, .None) else { return }
-    if o.kind is .Ticket(l) && l.asked == words && l.words() == words {
-        let l = l.clone()
-        l.hits = .Some(all.clone())
-        l.finder.rows.lay([.Some(one.link.identifier.clone()) for one in l.issues(o.board)], 34.0)
-        if l.finder.rows.on == "" { let _ = l.finder.rows.step(.First) }
-        o.kind = .Ticket(l)
+    if o.which is .Ticket && o.ticket.asked == words && o.ticket.words() == words {
+        o.ticket.hits = .Some(all.clone())
+        o.ticket.finder.rows.lay([.Some(one.link.identifier.clone()) for one in o.ticket.issues(o.board)], 34.0)
+        if o.ticket.finder.rows.on == "" { let _ = o.ticket.finder.rows.step(.First) }
     }
     s.open = .Some(o)
 }
@@ -113,12 +111,11 @@ pub fn Sheets.issues_came(mut s: Sheets, words: str, all: Result<Vec<data.Issue>
 /// The ticket that was asked for by that name, or why it can't be had.
 pub fn Sheets.issue_came(mut s: Sheets, name: str, found: Result<data.IssueAt, str>, mut cmds: ui.Cmds<SheetIn>) {
     let .Some(o) = std.mem.replace(mut s.open, .None) else { return }
-    if o.kind is .Ticket(l) && l.looks == name {
-        let l = l.clone()
-        l.looks = ""
+    if o.which is .Ticket && o.ticket.looks == name {
+        o.ticket.looks = ""
         match found {
             .Ok(it) => {
-                l.found = .Some(it.clone())
+                o.ticket.found = .Some(it.clone())
                 o.why = ""
                 // Return links it.
                 cmds.focus(kit.panel_id(s.at).child("foot").child("link").child("press"))
@@ -128,7 +125,6 @@ pub fn Sheets.issue_came(mut s: Sheets, name: str, found: Result<data.IssueAt, s
                 s.outs.push(.Say { text: why.clone() })
             }
         }
-        o.kind = .Ticket(l)
     }
     s.open = .Some(o)
 }

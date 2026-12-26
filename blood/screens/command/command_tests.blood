@@ -6,7 +6,7 @@ priv const PULL_84: str = "https://github.com/acme/harbour/pull/84"
 
 struct Seat { s: Bar, cmds: ui.Cmds<In> }
 /// What came out of the bar.
-struct Did { places: Vec<FlowPlace> = [], own: Vec<u64> = [], sent: Vec<(u64, data.Command, data.CommandOrigin)> = [], says: Vec<str> = [], allows: u64 = 0 }
+struct Did { places: Vec<FlowPlace> = [], unpressed: Vec<FlowPlace> = [], own: Vec<u64> = [], sent: Vec<(u64, data.Command, data.CommandOrigin)> = [], says: Vec<str> = [], allows: u64 = 0 }
 
 priv fn pull(n: u64, repo: str, title: str, head: Option<str>) -> data.Pull { data.Pull { checks: .Passing, number: n, review: .None, state: .Open, title: title.clone(), url: "https://github.com/acme/$repo/pull/$n", head: head.clone() } }
 priv fn remembers(id: str, kind: data.MemoryKind, text: str, evidence: Option<data.EvidenceRef> = .None) -> data.MemoryEntry { data.MemoryEntry { id: id.clone(), kind, at: NOW, text: text.clone(), evidence: evidence.clone() } }
@@ -40,7 +40,7 @@ priv fn Seat.does(mut a: Seat, move what: In) -> Did {
     let out = Did {}
     for one in std.mem.replace(mut a.s.outs, []) {
         match one {
-            .Go(place) => out.places.push(place.clone())
+            .Go { place, is_heard } => { out.places.push(place.clone()); if is_heard { out.unpressed.push(place.clone()) } }
             .Own(n) => out.own.push(n)
             .Do { n, command, origin } => out.sent.push((n, command.clone(), origin))
             .Say { text } => out.says.push(text.clone())
@@ -142,7 +142,8 @@ test "the same 50 heard and not typed: nothing but a proposal goes out, and neit
         assert !did.sent.view_of().any({ one => one.2 != .VoiceProposed }) && did.own.is_empty()
         let proposals: u64 = if want is .Drafts(_, _, _) { 1 } else { 0 }
         std.test.assert_eq(text, did.sent.len(), proposals)
-        if want is .At(place) { assert did.places == [place.clone()] }
+        // Only a place that shows something opens for words alone, and it says that nobody pressed anything.
+        if want is .At(place) { let opens: Vec<FlowPlace> = if place is .Live(_, _) { [] } else { [place.clone()] }; assert did.places == opens && did.unpressed == opens }
         if did.sent.is_empty() { continue }
         assert a.s.went(did.sent[0].0, refused("Only your own press does that. Nothing was done."))
         assert a.enter().sent.is_empty() && a.says().contains("Only your own press does that. Nothing was done.")
@@ -331,4 +332,89 @@ test "whether a program may hear only the button answers, once, and what was ask
     assert b.does(.Voice(.Heard("what is the wifi password?"))).says == [UNKNOWN]
     assert b.does(.Voice(.Heard("merge 999"))).says.len() == 1
     assert b.does(.Open { text: "what is the wifi password?" }).says.is_empty() && b.enter().says.is_empty()
+}
+
+/// What Workshop's list gives for these words of a task that can be tried: named by the number of its pull request, else one line for each task.
+priv fn Seat.offers_app(mut a: Seat, words: str, titles: [str]) {
+    let extras: Vec<Target> = [Target { title: title.clone(), about: "Harbour", leads: .Place(.Live(if title.contains("ferry") { ferry() } else { lamps() }, "")), is_second: true, is_named: words.contains("84") } for title in titles]
+    a.s.look(.Some(samples.pier()), move extras, [pull(84, "harbour", "Oil the winch", .Some("abc1234def"))], NOW)
+}
+
+test "a pull request that was heard by its number opens to be read, also when a task's app has that number" {
+    for words in ["PR 84", "pr #84", "84", "pull request 84", "open PR 84", "show me the pull request number 84"] {
+        let a = seated()
+        a.offers_app(words, ["Try PR #84 · Rotate the lamps"])
+        let did = a.does(.Voice(.Heard(words.clone())))
+        let reads: Vec<FlowPlace> = [.Reviews(.Some(key(PULL_84)))]
+        assert did.places == reads
+        assert did.sent.is_empty() && did.own.is_empty()
+    }
+}
+
+test "an app that was heard never opens by itself or by Return, and the button on its name opens it" {
+    for (words, title) in [("take over", "Try it: Rotate the lamps"), ("try rotate the lamps", "Try Rotate the lamps"), ("try PR 84", "Try PR #84 · Rotate the lamps")] {
+        let a = seated()
+        a.offers_app(words, [title.clone()])
+        let did = a.does(.Voice(.Heard(words.clone())))
+        assert did.places.is_empty() && did.own.is_empty() && did.sent.is_empty() && a.s.is_open()
+        assert a.says().contains(plain(title)) && a.says().contains("Nothing has started.") && a.says().contains("only the button opens it")
+        assert a.enter().places.is_empty() && a.does(.Move { down: true }).places.is_empty() && a.enter().places.is_empty()
+        for more in ["yes", "confirm"] { let b = a.does(.Voice(.Heard(more.clone()))); assert b.places.is_empty() && b.own.is_empty() }
+        let _ = a.does(.Voice(.Heard(words.clone())))
+        // The button opens the app that it names, whatever is found by then.
+        a.offers_app("", [])
+        let pressed = a.does(.Confirm)
+        let app: Vec<FlowPlace> = [.Live(lamps(), "")]
+        assert pressed.places == app && pressed.unpressed.is_empty() && !a.s.is_open()
+    }
+}
+
+test "words that were heard and fit the apps of several tasks open none, and Return on one only asks" {
+    let a = seated()
+    a.offers_app("take over", ["Try it: Rotate the lamps", "Try it: Moor the ferry"])
+    assert a.does(.Voice(.Heard("take over"))).places.is_empty() && a.says().contains(plain("2 places fit “take over”. Which one?"))
+    let _ = a.does(.Move { down: true })
+    let _ = a.does(.Move { down: true })
+    assert a.enter().places.is_empty() && a.says().contains("Nothing has started.")
+    assert a.does(.Confirm).places.len() == 1
+}
+
+test "how a command ended is said of that command, and the draft that is held by then stays and isn't sent" {
+    let a = seated()
+    let _ = a.does(.Open { text: "merge PR 84" })
+    let _ = a.enter()
+    let first = a.enter().sent[0].0
+    // The first is on its way when the second is typed and held.
+    a.s.words.set("")
+    let _ = a.does(.Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "delete hang the bell" } } })
+    assert a.enter().sent.is_empty() && a.enter().sent.is_empty() && a.does(.Confirm).sent.is_empty()
+    assert a.s.went(first, .Done)
+    let says = a.says()
+    assert says.contains("Done: Merge #84, acme/harbour #84") && !says.contains("Done: Delete Task") && says.contains("Delete Task")
+    assert a.s.text() == "delete hang the bell" && a.s.held is .Some(it) && it.button == "Delete Task"
+    // Nobody ended it twice, and the second goes out by its own press.
+    assert !a.s.went(first, .Done)
+    let second = a.does(.Confirm).sent
+    assert second.len() == 1 && second[0].0 != first && second[0].1 is .Card(.Delete { .. })
+    assert a.s.went(second[0].0, .Done) && a.says().contains("Done: Delete Task") && a.s.text() == ""
+}
+
+test "a refusal is said of the command that was refused, and not under the draft that is held by then" {
+    for heard in [false, true] {
+        let a = seated()
+        let first = 0u64
+        if heard { first = a.does(.Voice(.Heard("merge PR 84"))).sent[0].0 } else {
+            let _ = a.does(.Open { text: "merge PR 84" })
+            let _ = a.enter()
+            first = a.enter().sent[0].0
+        }
+        let _ = a.does(.Open { text: "delete hang the bell" })
+        let _ = a.enter()
+        assert a.s.went(first, refused("GitHub said no."))
+        assert a.says().contains("Not done: Merge #84, acme/harbour #84. GitHub said no.")
+        assert a.s.refused == "" && a.s.sent.troubles.is_empty() && a.s.held is .Some(it) && it.button == "Delete Task"
+        // One step back is from the second draft to its words, and what was typed is kept.
+        let _ = a.does(.Words { what: .Escape })
+        assert a.s.is_open() && a.s.text() == "delete hang the bell"
+    }
 }

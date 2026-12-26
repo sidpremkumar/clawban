@@ -14,7 +14,7 @@ pub fn draw_sweep(mut v: ui.View<SweepIn>, key: str, s: Sweep, t: kit.Theme) {
     }
     kit.sheet(mut v, key, look, t, .Close, { mut v =>
         kit.button(mut v, "all", "Tick All", kit.ButtonLook { disabled: !s.can_tick(), tip: "Tick every worktree that can go. Nothing is removed yet." }, t, .TickAll)
-        kit.button(mut v, "look", "Look Again", kit.ButtonLook { busy: s.is_looking, disabled: s.is_sweeping }, t, .Look)
+        kit.button(mut v, "look", "Look Again", kit.ButtonLook { busy: s.is_looking, disabled: s.is_sweeping }, t, .Find { what: .Again })
     }, { mut v => draw_trees(mut v, s, rows, t) }, { mut v =>
         let (picks, bytes) = (s.picks(), s.bytes())
         let waits = rows.filter({ row => may_go(row) && s.finder.ticked.contains(row.path) && !s.goes(row) }).len()

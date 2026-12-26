@@ -8,8 +8,7 @@ const MATE_MARK: str = "[⚓ mate]"
 const REVIEW_MARK: str = "[🔍 review]"
 
 priv fn board_of(boards: data.Workspace, id: base.Id<base.of.Board>) -> data.Board fails { data.Refused } {
-    for kept in boards.boards[..] { if kept.value.id == id { return kept.value.clone() } }
-    fail no("That board no longer exists.")
+    boards.board(id) ?? fail no("That board no longer exists.")
 }
 
 /// The missions of the board that the seat is for: a mate's own, and for the others all that are open.
@@ -50,11 +49,7 @@ pub fn seat_launch(boards: data.Workspace, settings: data.Settings, id: base.Id<
         let usual: Option<data.RexChoice> = if at.value.models is .Some(by) { role_of<data.RexChoice>(by.value, seat) } else { .None }
         let defaults: view data.SettingsRexDefaultCli = settings.rex.value.default_cli.value
         let choice: data.RexChoice = how.rex.clone() ?? usual ?? data.RexChoice { cli: if seat == .Minion { defaults.minion } else { defaults.captain } }
-        let owner: outside.PaneOwner = outside.PaneOwner {
-            agent: base.TextId<base.of.Agent> { text: "" }, token_file: "", board: board.id, board_name: board.name.clone()
-            session: at.value.session_name.clone(), seat: .Seat(seat)
-        }
-        let works_in: outside.Works = .Rex { folder: at.value.repo_path.clone(), cli: choice.cli, args: rex_args(settings, choice.cli), owner }
+        let works_in: outside.Works = works_in_rex(at.value, board, settings, choice.cli, .Seat(seat))
         let title: str = if seat is .MissionMate(_) { "mission: $mission" } else { seat.name() }
         return outside.Launch { title, prompt: prompt.clone(), works_in, model: filled(choice.model), base_branch: "", branch: .None, worktree: .None, packs: packs_for(settings, at.value.repo_path) }
     }

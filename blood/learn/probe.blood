@@ -51,9 +51,10 @@ pub layer LiveProbeNet: ProbeNet needs { std.sys.Net, std.sys.Clock } {
         req.push_str("$method $path HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n")
         if !token.is_empty() { req.push_str("X-Clawban-World-Token: $token\r\n") }
         if !cookie.is_empty() { req.push_str("Cookie: $cookie\r\n") }
-        if method == "POST" { req.push_str("Content-Type: application/json\r\nContent-Length: 2\r\n") }
+        let has_body = method == "POST" || method == "PUT" || method == "PATCH"
+        if has_body { req.push_str("Content-Type: application/json\r\nContent-Length: 2\r\n") }
         req.push_str("Connection: close\r\n\r\n")
-        if method == "POST" { req.push_str("{}") }
+        if has_body { req.push_str("{}") }
         if (try std.sys.Net.send(fd, req.view_of())).is_err() { return HttpProbe { ok: false, detail: "send failed" } }
         let buf = std.bytes.Bytes.new()
         let _ = (try std.sys.Net.recv_upto(fd, mut buf, 4096)).is_ok()
@@ -72,14 +73,23 @@ priv fn fmt_ms(ms: f64) -> str {
     "${tenths / 10}.${tenths % 10} ms"
 }
 
+/// Files at the top of the repository belong to every app.
+priv fn is_served(file: str, folder: str) -> bool { folder.is_empty() || !file.contains("/") || file.starts_with("$folder/") }
+
 /// Pass 2/3 Clawban live probe: requires `approved == true`, signs in as synthetic personas, visits discovered
 /// routes through the S4 front door, and marks each fact `Proven | Failed` on `learn/<id>`.
+/// Any method but GET may write data, so such a route isn't asked and keeps its status. `mutating_route` is the key of the
+/// one that the user picked: then that one is asked, once, and no other route. Neither is a route asked that needs a value for a part
+/// of its path, nor one of another app than `served_from`, the folder of the World's page: that server would answer for it.
 pub fn probe_facts(
     repo: str, branch_name: str, approved: bool, front_door_port: u16, auth_token: str, when: str
-    facts: Vec<data.LearnFact>, scrambler: redact.Scrambler, redactor: keys.Redactor
+    facts: Vec<data.LearnFact>, scrambler: redact.Scrambler, redactor: keys.Redactor, mutating_route: str = "", served_from: str = ""
 ) -> (Vec<data.LearnFact>, u64) needs { ProbeNet, graph.Graph, outside.Hashes } fails { LearnError } {
     if !approved { fail err("ERR_UNAPPROVED", "Repo boot approval required before running live probes.") }
     if !outside.is_allocated_loopback_port(front_door_port, true) { fail err("ERR_PORT", "Invalid front-door loopback port.") }
+    if !mutating_route.is_empty() && !facts.any({ f => f.key == mutating_route && f.kind == "route" && f.method != "GET" }) {
+        fail err("ERR_ROUTE", "Learn found no route '$mutating_route' that writes. Nothing was sent.")
+    }
     let branch = redact.clean_name(branch_name) ?? fail err("ERR_BRANCH", "invalid learn branch")
     let out = facts.clone()
     let session_cookie = ""
@@ -101,7 +111,8 @@ pub fn probe_facts(
         learn_head = graph.Graph.put_fact(to_clean_fact(out[i], repo, seq, scrambler, redactor), branch) catch { e => fail err(e.code, e.detail) }
     }
     for i in 0..out.len() {
-        if out[i].kind != "route" { continue }
+        let is_asked = if mutating_route.is_empty() { out[i].method == "GET" && !has_param(out[i].route) && is_served(out[i].source_file, served_from) } else { out[i].key == mutating_route }
+        if out[i].kind != "route" || !is_asked { continue }
         let res = ProbeNet.request(front_door_port, auth_token, out[i].method, out[i].route, session_cookie)
         out[i].http_status = res.status
         out[i].timing_ms = res.timing_ms
@@ -195,7 +206,7 @@ pub fn check_staleness(repo: str, facts: Vec<data.LearnFact>, scrambler: redact.
 }
 
 @derive(std.Json, Eq) pub struct ExportedRoute { pub method: str, pub route: str, pub status: u16 }
-@derive(std.Json, Eq) pub struct PortableRecipe { pub schema: u32 = 1, pub commit_sha: str, pub personas: Vec<str> = [], pub routes: Vec<ExportedRoute> = [] }
+@derive(std.Json, Eq) pub struct PortableRecipe { pub schema: u32 = 1, pub commit_sha: str, pub personas: Vec<str> = [], pub routes: Vec<ExportedRoute> = [], pub steps: Vec<data.BootStep> = [] }
 
 /// The most a boot recipe may hold for a Capsule run to read it (`capsules.load_repo_boot_recipe`).
 const MAX_RECIPE_BYTES: u64 = 65_536
@@ -207,6 +218,7 @@ priv fn with_boot_steps(fresh: str, before: [u8]) -> str fails { LearnError } {
     kept.retain({ m => m.key == "steps" || m.key == "boot_steps" })
     if kept.is_empty() { return fresh.clone() }
     let parts = json.members(std.bytes.of_str(fresh)) catch { _ => fail err("ERR_EXPORT", "the recipe can't be written") }
+    parts.retain({ p => p.key != "steps" })
     parts.append_move(move kept)
     let whole = json.object(mut parts)
     if whole.len() > MAX_RECIPE_BYTES { fail err("ERR_EXPORT", "with these routes .clawban/workshop.json would pass 64 KiB and its boot steps would no longer load; it was left as it is") }
@@ -214,8 +226,8 @@ priv fn with_boot_steps(fresh: str, before: [u8]) -> str fails { LearnError } {
 }
 
 /// Exports ONLY `Clean` / `Proven` facts to `<repo>/.clawban/workshop.json` (0 PII/secret bytes, 0 `Failed` routes).
-/// Boot steps that the file already has stay in it.
-pub fn export_recipe(repo: str, commit_sha: str, facts: Vec<data.LearnFact>, redactor: keys.Redactor) -> str
+/// Boot steps that the file already has stay in it. One without any gets `steps`, which the user approved and which booted.
+pub fn export_recipe(repo: str, commit_sha: str, facts: Vec<data.LearnFact>, redactor: keys.Redactor, steps: Vec<data.BootStep> = []) -> str
     needs { outside.Others } fails { LearnError } {
     let (routes, personas): (Vec<ExportedRoute>, Vec<str>) = ([], [])
     for f in facts {
@@ -227,7 +239,7 @@ pub fn export_recipe(repo: str, commit_sha: str, facts: Vec<data.LearnFact>, red
             if !p.is_empty() && !personas.contains(p) { personas.push(p) }
         }
     }
-    let fresh = std.json.encode<PortableRecipe>(PortableRecipe { commit_sha: redact.strip_secrets_and_pii(commit_sha, redactor), personas, routes })
+    let fresh = std.json.encode<PortableRecipe>(PortableRecipe { commit_sha: redact.strip_secrets_and_pii(commit_sha, redactor), personas, routes, steps: steps.clone() })
     let dir = std.path.join(repo, ".clawban")
     let target = std.path.join(dir, "workshop.json")
     if !outside.is_below(dir, repo) || !outside.is_below(target, dir) { fail err("ERR_EXPORT", "export path escapes repository root") }

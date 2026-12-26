@@ -355,12 +355,12 @@ impl shell.App<Win, Msg> for Scenes {
 
     fn laid_out(mut s: Self, _win: Win, scene: ui.Scene<Msg>, now_ns: u64) -> bool {
         let again = s.scene is .Some(.Board | .Both) && s.board.measured(scene, now_ns)
-        if s.scene is .Some(.Sidebar | .Both) && s.sidebar.s.measured(scene) { again = true }
+        if s.scene is .Some(.Sidebar | .Both) && s.sidebar.s.measured(scene, now_ns) { again = true }
         if s.scene is .Some(.Both) {
             s.both.bar.measured(scene)
             if s.both.next.measured(scene) { again = true }
             if s.both.list.measured(scene) { again = true }
-            if s.both.panel.measured(scene) { again = true }
+            if s.both.panel.measured(scene, now_ns) { again = true }
         }
         if s.scene is .Some(.Bridge) && s.bridge.s.measured(scene) { again = true }
         if s.chat.len() > 0 && s.chat[0].laid_out(scene) { again = true }

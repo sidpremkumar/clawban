@@ -146,6 +146,8 @@ test "the app hears the Dock number once it listens and when it changes, a new a
         defer Place.close(move at)
         let s: Server = bench(at.dir.path(), at.listener)?.server
         let peer: Peer = Peer { program: .Some(.App), token: Token {} }
+        // It waits for no first app any more, and each one here is away for long.
+        s.had_app = false
         s.guests.insert(1, Guest { peer })
         s.tell_app()
         assert to_show(state).is_empty()

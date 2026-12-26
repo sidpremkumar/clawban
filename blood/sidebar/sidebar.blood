@@ -59,18 +59,11 @@ pub enum In {
     /// A right click, or without a point a key or a button.
     Menu { of: Of, at: Option<Pt> }
     Go(On)
-    NameBoard(base.Id<base.of.Board>)
     Fold { part: Part }
+    /// What the sidebar itself has no part in.
+    Give(Out)
     // From menus and buttons.
-    NewBoard
-    NewBoardFor { project: str }
-    Unsuggest { project: str }
-    Browse { url: str }
-    Settings(base.Id<base.of.Board>)
     Rename(base.Id<base.of.Board>)
-    File { board: base.Id<base.of.Board>, section: Option<base.Id<base.of.Section>> }
-    Sync(base.Id<base.of.Board>)
-    DeleteSection(base.Id<base.of.Section>)
     Ask(Question)
     Confirm
     Cancel
@@ -79,14 +72,9 @@ pub enum In {
     Upper { what: kit.ScrollIn }
     Lower { what: kit.ScrollIn }
     Edge { what: kit.EdgeIn }
-    Agent { card: base.Id<base.of.Card>, what: AgentDo }
-    Back
-    Forward
     /// The list of services.
     Services { open: bool }
-    AppSettings
     Fix(data.Service)
-    OfferRex
     /// ⌘B.
     Toggle
 }
@@ -143,6 +131,7 @@ pub struct Sidebar {
     /// What is in the field of either.
     typed: ui.TextField = ui.TextField {}
     edge: kit.Edge = kit.Edge {}
+    slide: kit.Fade = kit.Fade.new()
     focus: ui.Id = ui.Id.none()
 }
 
@@ -152,6 +141,8 @@ pub fn Sidebar.new(at: ui.Id, over: ui.Id) -> Sidebar {
 
 /// The room it takes in the window.
 pub fn Sidebar.wide(s: Sidebar) -> f32 { if s.hidden { 0.0 } else { s.width } }
+
+fn Sidebar.stands(s: Sidebar) -> str { if s.hidden { "folded" } else { "open" } }
 
 /// Within the limits. A saved width that is no number is as at first.
 pub fn within(width: f32) -> f32 { if width.is_finite() { std.num.clamp(width, LEAST, MOST) } else { WIDTH } }
@@ -178,18 +169,8 @@ pub fn Sidebar.show(mut s: Sidebar, page: data.BoardsPage, revision: u64) {
 priv fn Sidebar.tops(s: Sidebar) -> (str, str) { (top_of(s.upper, s.rows, s.page), top_of(s.lower, s.pinned, s.page)) }
 
 priv fn top_of(list: kit.Scroll, rows: Vec<Row>, page: data.BoardsPage) -> str {
-    let at = row_at(list, list.offset())
+    let at = list.first()
     if at < rows.len() { rows[at].key(page) } else { "" }
-}
-
-/// The row at a distance from the start of its list, or its end.
-priv fn row_at(list: kit.Scroll, y: f32) -> u64 {
-    let (lo, hi) = (0u64, list.len())
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2
-        if list.top(mid + 1) <= y { lo = mid + 1 } else { hi = mid }
-    }
-    lo
 }
 
 /// The least a row can be high; the layout finds out how high it is.
@@ -204,7 +185,7 @@ priv fn Sidebar.list(mut s: Sidebar, tops: (str, str)) {
 }
 
 priv fn refill(mut list: kit.Scroll, rows: Vec<Row>, page: data.BoardsPage, top: str) {
-    let was = row_at(list, list.offset())
+    let was = list.first()
     let sizes: Vec<f32> = [GUESS for _ in rows]
     list.refill(sizes, rows.view_of().find_index({ r => r.key(page) == top }) ?? was)
 }
@@ -257,7 +238,8 @@ fn Sidebar.of_id(s: Sidebar, of: Of) -> ui.Id {
 }
 
 /// Takes from a layout what the sidebar goes by. The main loop calls it after each, and for true lays out again.
-pub fn Sidebar.measured<Msg>(mut s: Sidebar, w: ui.Scene<Msg>) -> bool {
+pub fn Sidebar.measured<Msg>(mut s: Sidebar, w: ui.Scene<Msg>, now_ns: u64) -> bool {
+    let slides = s.slide.shown(s.stands(), now_ns)
     // A menu opens below what it is about.
     for i in 0..s.outs.len() {
         if s.outs[i] is .Menu { of, x, y } && x < 0.0 && y < 0.0 {
@@ -265,8 +247,8 @@ pub fn Sidebar.measured<Msg>(mut s: Sidebar, w: ui.Scene<Msg>) -> bool {
             s.outs[i] = .Menu { of: of.clone(), x: r.x, y: r.y + r.h }
         }
     }
-    if s.hidden { return false }
-    let again = s.upper.measured(w, s.upper_id())
+    if s.hidden { return slides }
+    let again = s.upper.measured(w, s.upper_id()) || slides
     if s.list_open is .Some(open) && w.rect_of(open.from) is .Some(at) && at != open.at {
         s.list_open = .Some(kit.Layer { from: open.from, at })
         again = true
@@ -297,9 +279,7 @@ pub fn Sidebar.measured<Msg>(mut s: Sidebar, w: ui.Scene<Msg>) -> bool {
 priv fn Sidebar.aim(s: Sidebar, what: Moving) -> Option<Target> {
     let (p, a) = (s.pointer, s.area)
     if p.x < a.x || p.x >= a.x + a.w || p.y < a.y || p.y >= a.y + a.h { return .None }
-    let at = row_at(s.upper, p.y - a.y + s.upper.offset())
-    if at >= s.rows.len() { return .None }
-    let to = s.rows[at].target(s.page)?
+    let to = s.rows[s.upper.row_at(p.y - a.y)?].target(s.page)?
     if to.drop(what) is .Some(_) { .Some(to) } else { .None }
 }
 
@@ -433,17 +413,9 @@ pub fn Sidebar.on(mut s: Sidebar, move input: In, mut cmds: ui.Cmds<In>) {
             s.outs.push(.Menu { of, x: to.x, y: to.y })
         }
         .Go(on) => s.go(on)
-        .NameBoard(id) => s.outs.push(.Name(id))
+        .Give(out) => s.outs.push(move out)
         .Fold { part } => s.fold(part)
-        .NewBoard => s.outs.push(.NewBoard)
-        .NewBoardFor { project } => s.outs.push(.NewBoardFor { project })
-        .Unsuggest { project } => s.outs.push(.Unsuggest { project })
-        .Browse { url } => s.outs.push(.Browse { url })
-        .Settings(id) => s.outs.push(.Settings(id))
         .Rename(id) => s.rename(id, mut cmds)
-        .File { board, section } => s.tell(.Place { board, before: .None, section })
-        .Sync(board) => s.tell(.Sync { board })
-        .DeleteSection(section) => s.tell(.DeleteSection { section })
         .Ask(q) => s.ask(q, mut cmds)
         .Confirm => s.answer(true, mut cmds)
         .Cancel => s.answer(false, mut cmds)
@@ -451,19 +423,14 @@ pub fn Sidebar.on(mut s: Sidebar, move input: In, mut cmds: ui.Cmds<In>) {
         .Upper { what } => s.upper.on(what, mut cmds, { what => .Upper { what } })
         .Lower { what } => s.lower.on(what, mut cmds, { what => .Lower { what } })
         .Edge { what } => s.drag_edge(what)
-        .Agent { card, what } => s.outs.push(.Agent { card, what })
-        .Back => s.outs.push(.Back)
-        .Forward => s.outs.push(.Forward)
         .Services { open } => {
             if !open && s.list_open is .Some(_) { cmds.focus(s.services_id().child("press")) }
             s.list_open = if open { .Some(kit.Layer { from: s.services_id(), at: ui.Rect.zero() }) } else { .None }
         }
-        .AppSettings => s.outs.push(.AppSettings)
         .Fix(service) => {
             s.list_open = .None
             s.outs.push(.Fix(service))
         }
-        .OfferRex => s.outs.push(.OfferRex)
         .Toggle => s.toggle(mut cmds)
     }
 }

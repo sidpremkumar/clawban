@@ -83,3 +83,11 @@ test "a count that can't be read or written makes the start quiet, and what the 
         assert s.count.calm == .Some(.Unsaved)
     }
 }
+
+test "an app has been well once its engine answered for ten minutes without a break, and that is said once" {
+    let (w, end) = (Well {}, WELL_MS.to_u64() * 1_000_000)
+    assert !w.comes(.Starting, 0) && !w.comes(.Starting, end * 2) && !w.comes(.There, end * 2) && !w.comes(.There, end * 3 - 1)
+    // A break, and it begins anew.
+    assert !w.comes(.Starting, end * 3) && !w.comes(.There, end * 3) && !w.comes(.There, end * 4 - 1)
+    assert w.comes(.There, end * 4) && !w.comes(.There, end * 5) && !w.comes(.Starting, end * 6) && !w.comes(.There, end * 9)
+}

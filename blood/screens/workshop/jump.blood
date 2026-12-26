@@ -81,10 +81,12 @@ pub fn match_jump_items(raw_query: str, ctx: JumpContext) -> Vec<JumpResult> {
     // 3. PR numbers (e.g. `412`, `#412`, `pr 412`) -> Take Over matching card.
     if parse_pr_digits(q) is .Some(num) {
         for c in ctx.cards {
-            if c.prs.contains(num) || c.prs.any({ p => "$p".contains("$num") }) {
-                let exact = c.prs.contains(num)
+            let exact = c.prs.contains(num)
+            // The number that is said is the one whose app opens, also when only a part of it was typed.
+            let hit: Option<u64> = if exact { .Some(num) } else { c.prs.find({ p => "$p".contains("$num") }) }
+            if hit is .Some(pr) {
                 push_unique(mut out, JumpResult {
-                    category: "Pull Request", title: "Try PR #$num · ${c.title}", subtitle: c.board_name.clone()
+                    category: "Pull Request", title: "Try PR #$pr · ${c.title}", subtitle: c.board_name.clone()
                     badge: if exact { "PR #$num" } else { "PR" }, score: if exact { 115 } else { 95 }
                     action: .TakeOverCard { board_id: c.board_id, card_id: c.card_id }
                 })
@@ -122,7 +124,7 @@ pub fn match_jump_items(raw_query: str, ctx: JumpContext) -> Vec<JumpResult> {
             let live = w.state is .Live
             push_unique(mut out, JumpResult {
                 category: "World", title: "Switch app: $br", subtitle: if !w.url.is_empty() { w.url.clone() } else { w.repo.clone() }
-                badge: w.state.label(), score: if live { 102 } else { 82 }, action: .SwitchWorld { id: w.id.clone() }
+                badge: w.status(), score: if live { 102 } else { 82 }, action: .SwitchWorld { id: w.id.clone() }
             })
         }
     }

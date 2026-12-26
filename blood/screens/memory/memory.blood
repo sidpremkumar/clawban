@@ -198,8 +198,8 @@ priv fn Memory.leaves_edit(mut s: Memory) {
     if s.entry(id) is .Some(one) && one.unsent != "" { s.outs.push(.Drop { id: id.clone() }) }
 }
 
-pub fn Memory.on(mut s: Memory, move what: In, mut cmds: ui.Cmds<In>) {
-    match what {
+pub fn Memory.on(mut s: Memory, move input: In, mut cmds: ui.Cmds<In>) {
+    match input {
         .List { what } => s.list.on(what, mut cmds, { what => In.List { what } })
         .Search { what } => match what {
             .Change { change } => { s.search.apply_change(change); s.relist() }

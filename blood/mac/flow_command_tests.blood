@@ -179,3 +179,56 @@ test "a press on the resting bar gives it the keyboard: Return opens, and Escape
     r.presses_key(.Enter)
     assert !r.a.window.command.bar.is_open() && r.a.window.work.screen.open == .Some(.Card(samples.id(0x72)))
 }
+
+/// Harbour with one task, whose pull request is #84 and whose repository's commands were approved before.
+priv fn Rig.has_app(mut r: Rig, repo: str) -> data.CardPage {
+    let (id, column) = (samples.id<base.of.Card>(0x72), number<base.of.Column>(11))
+    let pull = data.Pull { number: 84, title: "Oil the winch", url: "https://github.com/acme/harbour/pull/84", state: .Open, checks: .Passing, review: .None, branch: .Some("ferry") }
+    let row = data.CardRow { id, board: samples.pier(), column, order: json.Order {}, title: MOORS, branch: .Some("ferry"), pulls: [pull] }
+    r.brings(.Board(samples.pier()), .Board(data.BoardPage {
+        board: data.Board {
+            id: samples.pier(), name: "Harbour", sort_order: json.Order {}, created_at: base.Moment { ms: 0 }, columns: [json.keep(data.Column { id: column, name: "Doing", role: .InProgress })]
+            rex: .Some(json.keep(data.RexWorkspace { repo_path: repo.clone(), repo_title: "Harbour", base_branch: "main" }))
+        }
+        cards: [row.clone()]
+    }))
+    r.a.window.workshop.screen.approved_repos = [repo.clone()]
+    data.CardPage { card: data.Card { id, board_id: samples.pier(), column_id: column, title: MOORS, sort_order: json.Order {}, created_at: base.Moment { ms: 0 }, updated_at: base.Moment { ms: 0 } }, row }
+}
+/// The page of the task comes, Workshop does what waits, and so many programs would start.
+priv fn Rig.boots(mut r: Rig, host: u64, page: data.CardPage) -> u64 needs { shell.Stages, ui.WindowHost, std.sys.Fs, std.sys.Random, outside.Hashes } {
+    r.brings(.Card(page.card.id), .Card(page.clone()))
+    for _ in 0..2 { let _ = r.a.sync_workshop(.Some(host)); r.hear(.Front { is: true }) }
+    let n: u64 = 0
+    for one in r.a.window.orders { if one is .Workshop(.BootWorld { .. }) { n += 1 } }
+    n
+}
+
+test "a pull request or an app that was heard starts nothing, also in an approved repository, until the user presses the button" {
+    let host: u64 = 141
+    provide { shell.Stages, ui.WindowHost, std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "heard")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let repo = dir.join("app")?
+        std.sys.Fs.make_dir_all(std.path.join(repo, ".git"))?
+        std.sys.write_text(std.path.join(repo, ".git/HEAD"), "ref: refs/heads/ferry")?
+        std.sys.write_text(std.path.join(repo, "clawban-workshop.json"), "{\"steps\":[{\"name\":\"app\",\"command\":\"/bin/echo\",\"args\":[\"up\"],\"cwd\":\"\",\"ready_path\":\"/\"}]}")?
+        for words in ["PR 84", "take over", "PR 8"] {
+            let r = at_home()
+            let page = r.has_app(repo)
+            r.hear(.Voice { what: .Heard(words.clone()) })
+            assert !(r.a.window.side.on is .Workshop)
+            std.test.assert_eq("$words, heard", r.boots(host, page), 0)
+            if words == "PR 84" { assert r.a.window.side.on is .Pulls && !r.a.window.command.bar.is_open(); continue }
+            assert r.a.window.command.bar.is_open() && r.says("Nothing has started.")
+            r.enters_bar()
+            assert !(r.a.window.side.on is .Workshop)
+            std.test.assert_eq("$words, Return", r.boots(host, page), 0)
+            // The press is the user's yes, and the repository was approved before.
+            r.press("Open App")
+            assert r.a.window.side.on is .Workshop
+            std.test.assert_eq("$words, pressed", r.boots(host, page), 1)
+        }
+        shell.Stages.close_all()
+    }
+}

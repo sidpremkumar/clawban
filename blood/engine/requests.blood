@@ -2,11 +2,30 @@
 /// be shown: an answer goes by the request as it is read when it is given.
 namespace engine
 
+/// A request whose answer surely got through, and when. T3 Code may go on listing it for a moment, so for a minute at most it is neither shown nor
+/// answered again. One that is still listed then comes back. A new one of the same agent has another id, and shows at once.
+struct Taken { thread: base.TextId<base.of.Thread>, request: str, at: base.Moment }
+const HIDDEN_FOR: base.Span = base.Span { ms: 60_000 }
+fn Owner.hides(o: Owner, thread: base.TextId<base.of.Thread>, request: str) -> bool { o.taken.any({ one => one.request == request && data.same_thread(one.thread, thread) }) }
+
+/// The chat for whoever reads it: what is hidden doesn't wait there.
+fn Owner.without_taken(o: Owner, chat: data.ChatPage) -> data.ChatPage {
+    let items: Vec<data.ChatItem> = [if i.state == .Waiting && o.hides(chat.thread.id, i.id) { data.ChatItem { state: .Done, ..i.clone() } } else { i.clone() } for i in chat.items]
+    data.ChatPage { items, requests: [r.clone() for r in chat.requests if !o.hides(chat.thread.id, r.id)], ..chat.clone() }
+}
+
+/// Lets go of those whose minute is over, also when the clock was set back, and has their threads looked at and their chats read again.
+fn Owner.bring_back(mut o: Owner, at: base.Moment) {
+    for one in std.mem.replace(mut o.taken, []) {
+        if at.ms >= one.at.ms && at.since(one.at).ms < HIDDEN_FOR.ms { o.taken.push(one.clone()) } else { o.tell([.LookAtThread(one.thread.clone()), .Chat(one.thread.clone())]) }
+    }
+}
+
 /// Takes what the watcher said, lets go of what nobody waits with any more, and gives the pages that show something else now. It comes
 /// after the batch, as the same one may say that the agent waits.
 fn Owner.hear_requests(mut o: Owner, asks: Vec<data.Ask>) -> Vec<data.Topic> {
     let told: Map<str, Vec<data.Request>> = Map.new()
-    for ask in asks { if ask.by == .Clawban && ask.command is .Noticed(.Fleeting(.Asks { thread, requests })) { told.insert(data.thread_key(thread), requests.clone()) } }
+    for ask in asks { if ask.by == .Clawban && ask.command is .Noticed(.Fleeting(.Asks { thread, requests })) { told.insert(data.thread_key(thread), [r.clone() for r in requests if !o.hides(thread, r.id)]) } }
     if told.is_empty() && o.requests.is_empty() { return [] }
     let now: Map<str, Vec<data.Request>> = Map.new()
     let topics: Vec<data.Topic> = []
@@ -29,6 +48,31 @@ fn Owner.answered(mut o: Owner, on: data.Topic) -> Vec<data.Topic> {
     let .LookAtThread(thread) = on else { return [] }
     if o.requests.remove(data.thread_key(thread)).is_none() { return [] }
     [data.Topic.Card(c.value.id) for c in o.boards.value.cards if c.value.agent is .Some(agent) && data.same_thread(agent.value.thread_id, thread)]
+}
+
+/// How long a chat that goes on saying the same is no reason for another look.
+const DIFFERS: base.Span = base.Span { ms: 60_000 }
+
+/// What a chat said of waiting requests, and what was known of them, when it was the reason for a look.
+struct Differs { said: Vec<data.Request>, known: Vec<data.Request>, at: base.Moment }
+
+/// Has a coordinator, or an agent of T3's on a card, looked at when its chat says something else of waiting requests than the last look at
+/// it. A look may change nothing, as with a request that only one of the two counts or a thread that can't be read, so the same is no
+/// reason again for a while, however often the chat is read.
+fn Owner.compare_chat(mut o: Owner, chat: data.ChatPage, at: base.Moment) {
+    let (key, asks): (str, bool) = (data.thread_key(chat.thread.id), !chat.requests.is_empty())
+    let known: Vec<data.Request> = o.requests.lookup(key) ?? []
+    let is_other: bool = o.found.any({ one => one.status.is_some() && one.needs_user != asks && data.same_thread(one.thread, chat.thread.id) })
+    for c in o.boards.value.cards {
+        let .Some(agent) = c.value.agent else { continue }
+        if agent.value.runs_in() != .T3 || !data.same_thread(agent.value.thread_id, chat.thread.id) { continue }
+        if agent.value.needs_input() != asks || (asks && known != chat.requests) { is_other = true }
+    }
+    o.differs.retain { _, one => at.ms >= one.at.ms && at.since(one.at).ms < DIFFERS.ms }
+    if !is_other { let _ = o.differs.remove(key); return }
+    if o.differs.lookup(key) is .Some(one) && one.said == chat.requests && one.known == known { return }
+    let _ = o.differs.put(key, Differs { said: chat.requests.clone(), known, at })
+    o.tell([.LookAtThread(chat.thread.id.clone())])
 }
 
 /// The page with what its agents ask. Only the app gets it: agents and coordinators read an agent's questions in its chat, as before.

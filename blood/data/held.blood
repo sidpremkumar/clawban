@@ -33,10 +33,7 @@ pub fn Pages.new() -> Pages { Pages {} }
 
 pub fn Made.is_current<T>(made: Made<T>, revision: u64, minute: i64) -> bool { made.revision == revision && made.minute == minute }
 
-pub fn Pages.find(pages: Pages, what: Read) -> Option<u64> {
-    for i in 0..pages.held.len() { if pages.held[i].read == what { return .Some(i) } }
-    .None
-}
+pub fn Pages.find(pages: Pages, what: Read) -> Option<u64> { pages.held.find_index({ h => h.read == what }) }
 
 /// Notes which pages are old. It asks for nothing yet.
 pub fn Pages.heard(mut pages: Pages, news: News) {

@@ -7,6 +7,8 @@ namespace shell
 /// While something moves, the display's ticks end the wait; this is for a display that went away.
 priv const TICK_MS: u64 = 100
 priv const LONG_MS: u64 = 60_000
+/// How long the pictures of a window that was hidden, minimised or closed are kept, for one that comes back soon.
+priv const KEPT_NS: u64 = 10_000_000_000
 /// How soon to try again when the display took no picture: quickly at first, then rarely, as a display that sleeps takes none
 /// for hours.
 priv const AGAIN_MS: [u64; 6] = [4, 8, 16, 60, 250, 1_000]
@@ -45,14 +47,15 @@ priv struct Pane<Win, Msg> {
     /// The size the app last got `prepare` for, while nothing in it changed since.
     ready: Option<ui.Size> = .None
     under_tray: bool = false
-    /// It comes up behind the app that the user is in.
-    behind: bool = false
     /// Whether the display wakes us for each of its frames.
     ticking: bool = false
     /// How many times in a row its newest frame didn't get on screen.
     misses: u64 = 0
     /// A picture in it moved on, so the frame that is there is to be shown again.
     stale: bool = false
+    /// Since when it is hidden, minimised or closed, and whether the memory of its pictures was given back since.
+    away: Option<u64> = .None
+    is_bare: bool = false
     /// The web pages as `native/page.m` has them.
     pages: Vec<kit.WebPage> = []
 }
@@ -75,8 +78,6 @@ pub struct Loop<A, Win, Msg> {
     priv opened: u64 = 0
     /// The last of the app's own times that was answered.
     priv looked: Option<u64> = .None
-    /// The windows that open first leave the user in the app they are in. Whatever opens later comes to the front.
-    pub is_behind: bool = false
     priv live: std.ffi.CFn<ui.LiveEventCAbi>
     priv quit: bool = false
 }
@@ -176,14 +177,18 @@ priv fn Loop.sync_windows<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clo
         let win = spec.win
         if !l.panes.view_of().any({ p => p.win == win }) {
             let mode: ui.SurfaceMode = if spec.under_tray { .FloatingPanel { start_hidden: true, min_w_pt: spec.min_w, min_h_pt: spec.min_h } } else { .Standard { start_hidden: true, min_w_pt: spec.min_w, min_h_pt: spec.min_h } }
-            let sh = ui.Window.open(spec.w, spec.h, spec.title, look, mode)
+            let at: Vec<f64> = [spec.min_w.to_f64(), spec.min_h.to_f64(), spec.w.to_f64(), spec.h.to_f64()]
+            let was: u64 = if spec.kept { Native.place_kept(mut at) } else { 0 }
+            let (wide, high) = (at[2].to_f32(), at[3].to_f32())
+            let sh = ui.Window.open(wide, high, spec.title, look, mode)
             if !sh.is_open() { continue }
             for f in kit.text.slanted() { let _ = sh.font(f.0, f.1, 0) }
             Native.watch(sh.host_handle())
+            if spec.kept { Native.place_keep(sh.host_handle(), at[0], at[1], was) }
             l.opened += 1
-            let scene = ui.Scene.open_in<Msg>(l.opened, ROOM, spec.w, spec.h)
+            let scene = ui.Scene.open_in<Msg>(l.opened, ROOM, wide, high)
             if l.system is .Some(is) { scene.prefer(motion_of(is)) }
-            l.panes.push(Pane { win, title: spec.title.clone(), shell: move sh, scene: move scene, under_tray: spec.under_tray, behind: l.is_behind && !spec.under_tray })
+            l.panes.push(Pane { win, title: spec.title.clone(), shell: move sh, scene: move scene, under_tray: spec.under_tray })
         }
         for p in mut l.panes {
             if p.win != win { continue }
@@ -205,7 +210,6 @@ priv fn Loop.sync_windows<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clo
             }
         }
     }
-    l.is_behind = false
 }
 
 /// Closes the windows the app no longer lists. Only `turn` may, as nothing holds a place in `panes` there.
@@ -307,7 +311,7 @@ priv fn Loop.goes_on<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Stora
     if l.shots.goes_on(slot, news) is .Some(why) { l.hear(.Shot { slot, why }) }
 }
 
-priv fn motion_of(is: System) -> ui.MotionPref { if is.less_motion { .Reduced } else { .Full } }
+priv fn motion_of(is: System) -> ui.MotionPref { if is.less_motion { .Instant } else { .Full } }
 
 /// Has the display stop waking us. Blood tells it so only with a frame, so the last one is shown again.
 priv fn Pane.rest<Win, Msg>(mut p: Pane<Win, Msg>) needs { ui.WindowHost } {
@@ -347,12 +351,13 @@ fn Loop.look_around<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + s
     }
 }
 
-/// Runs the timers that are due. Blood's own time only moves with events, and there may be none.
-priv fn Loop.run_timers<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, now: u64) {
+/// Runs the timers that are due. Blood's own time only moves with events and the display, and there may be none. What a menu's item
+/// sets moving after a rest would then begin in the past and be over at once.
+fn Loop.run_timers<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, now: u64) {
     for p in mut l.panes {
         if p.gone { continue }
         p.scene.rebase_clock(now)
-        if p.scene.next_deadline_ns() is .Some(due) && due <= now {
+        if !p.ticking || p.scene.next_deadline_ns() is .Some(due) && due <= now {
             l.seat.win = .Some(p.win)
             p.scene.input(mut l.seat, .Tick { now_ns: now })
         }
@@ -394,6 +399,21 @@ fn Pane.move_pictures<Win, Msg>(mut p: Pane<Win, Msg>, still: bool, step: |u64| 
     let (moved, next) = step(p.shell.host_handle())
     if moved { p.stale = true }
     if next == 0 { .None } else { .Some(next) }
+}
+
+/// Has `give` give back the memory of the pictures of a window that is away for a while, and says when that is due. Once it is back, or is to
+/// come up, `give` with false makes room again, and the whole window is drawn anew before anything else is.
+fn Pane.rest_away<Win, Msg>(mut p: Pane<Win, Msg>, is_away: bool, now: u64, give: |bool|) -> Option<u64> {
+    let rests = is_away && (p.shown || !p.wanted)
+    let since = p.away ?? now
+    p.away = if rests { .Some(since) } else { .None }
+    if rests && !p.is_bare && now < since + KEPT_NS { return .Some(since + KEPT_NS) }
+    if rests != p.is_bare {
+        give(rests)
+        p.is_bare = rests
+        p.stale = !rests
+    }
+    .None
 }
 
 /// Whether that is all that this app may be given.
@@ -572,10 +592,7 @@ fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mut s
     }
     if p.wanted && !p.shown {
         if p.under_tray { Native.under_tray(p.shell.host_handle()) }
-        if p.behind { Native.stay_back(1) }
         p.shell.set_visible(true)
-        if p.behind { Native.stay_back(0) }
-        p.behind = false
         p.shown = true
     }
 }
@@ -636,7 +653,11 @@ pub fn Loop.beat<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.
             (moved, next[0])
         })
         if next is .Some(at) && at < (due ?? std.u64.MAX) { due = .Some(at) }
-        if p.seen || p.wanted && !p.shown { p.frame(mut l.seat) }
+        let host = p.shell.host_handle()
+        let was_bare = p.is_bare
+        let rests = p.rest_away(Native.away(host) == 1, now, { back => Native.pictures_give(host, if back { 1 } else { 0 }) })
+        if rests is .Some(at) && at < (due ?? std.u64.MAX) { due = .Some(at) }
+        if p.seen || p.wanted && !p.shown || was_bare && !p.is_bare { p.frame(mut l.seat) }
         // The window that missed least decides how soon to try again.
         if p.seen && p.misses > 0 && (misses == 0 || p.misses < misses) { misses = p.misses }
         moving = moving || p.seen && p.scene.wants_frame_now()
@@ -678,7 +699,7 @@ pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq
     l.hear_pictures()
     l.hear_picked()
     loop {
-        let line = Native.bar_picked()
+        let line = Native.picked(0)
         if line < 0 { break }
         if sent_by(l.bar, line) is .Some(msg) { l.hear_pick(msg) }
     }
@@ -688,7 +709,7 @@ pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq
         l.hear(.Stepped { back: side == 1 })
     }
     loop {
-        let line = Native.tray_picked()
+        let line = Native.picked(1)
         if line < 0 { break }
         let sent: Option<Msg> = if l.tray is .Some(tray) { sent_by(tray.menu, line) } else { .None }
         if sent is .Some(msg) { l.send(msg) }

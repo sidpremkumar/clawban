@@ -86,14 +86,14 @@ priv fn Pulls.name(p: Pulls) -> str { if !p.page.is_empty() && data.pull_parts(p
 @derive(std.Json, Eq) struct PullWords { page: str = "", asks: Vec<screens.sent.Kept> = [], parked: Vec<str> = [] }
 
 fn Pulls.unsent(p: Pulls) -> str {
-    let words = PullWords { page: if p.page.is_empty() { "" } else { p.page[0].unsent() }, asks: p.beside.unsent(), parked: [one.page.unsent() for one in p.parked] }
+    let words = PullWords { page: if p.page.is_empty() { "" } else { p.page[0].unsent() }, asks: p.beside.sent.unsent(), parked: [one.page.unsent() for one in p.parked] }
     if words.page == "" && words.asks.is_empty() && words.parked.is_empty() { "" } else { std.json.encode(words) }
 }
 /// Before the window opens. It gives a line that says where the words are, if there are any. The page itself waits until the user goes there:
 /// it may be what stopped the app.
 fn Pulls.bring_back(mut p: Pulls, unsent: str) -> str {
     let words = std.json.decode<PullWords>(unsent) ?? return ""
-    p.beside.bring_back(words.asks)
+    p.beside.sent.bring_back(words.asks)
     for kept in words.parked { if screens.review.PullScreen.back(pull_id(), PULL_SLOT, kept) is .Some(page) { p.parked.push(Parked { page }) } }
     let .Some(page) = screens.review.PullScreen.back(pull_id(), PULL_SLOT, words.page) else { return p.says_parked() }
     p.page = [move page]
@@ -504,7 +504,7 @@ fn draw_pulls_over(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     }
     let is_quit = why is .Quit
     let words = "What you wrote about ${w.pulls.name()} isn't on GitHub yet. ${if is_quit { "Clawban keeps it for the next time you open it." } else { "It goes away for good." }}"
-    v.stack("pulls-over", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+    v.stack("pulls-over", ui.Box { w: .Fill, h: .Fill, style: v.style(kit.over_all(true, t)) }) { mut v =>
         let f = kit.Foot { close: "Keep Writing", go: if is_quit { "Quit" } else { "Discard" }, danger: !is_quit }
         kit.question(mut v, if is_quit { "Quit with unsent words?" } else { "Discard what you wrote?" }, words, f, t, Msg.Pulls { what: .Stay }, .Pulls { what: .Leave })
     }

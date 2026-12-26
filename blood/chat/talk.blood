@@ -64,6 +64,8 @@ pub struct Talk {
     picked: Vec<u64> = []
     /// The same where it asks several questions, and how far its form is scrolled.
     form: kit.FormDraft = kit.FormDraft {}
+    /// What is typed for it was refused once, and is no secret. When the question goes, it is in the message box.
+    is_refused: bool = false
     roll: kit.Scroll
     aside: bool = false
 }
@@ -402,7 +404,7 @@ pub fn Talk.is_sending(c: Talk) -> bool { c.sent.any({ one => !one.is_unsure && 
 pub fn Talk.is_written(c: Talk) -> bool { !c.draft.is_empty() }
 pub fn Talk.waits_for_user(c: Talk) -> bool { c.waiting().is_some() }
 /// Whether what it waits for is, or was just now, answered here. Before its first page nobody knows better.
-pub fn Talk.is_answered_here(c: Talk) -> bool { c.opening || c.waiting().is_some() || !c.answers.is_empty() }
+pub fn Talk.is_answered_here(c: Talk) -> bool { c.opening || c.waiting().is_some() || c.answers.any({ a => !a.is_gone }) }
 /// The start of the newest message, in one line without its marks.
 pub fn Talk.latest(c: Talk) -> str {
     for i in 0..c.items.len() { if c.items[c.items.len() - 1 - i].body is .Words { text, .. } {
@@ -442,6 +444,7 @@ fn Talk.seek_question(mut c: Talk) {
     if c.asked_for == all { return }
     c.asked_for = move all
     c.asks += 1
+    if std.mem.replace(mut c.is_refused, false) { c.give_back(typed_in(c.own.value, c.form), []) }
     c.picked = []
     c.own = ui.TextField {}
     c.form = kit.FormDraft {}

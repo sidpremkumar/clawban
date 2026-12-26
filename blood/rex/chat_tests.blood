@@ -110,7 +110,7 @@ test "a line that is too long is left out, and of a long transcript the end is r
 /// All that these lines say, one after another.
 fn said_in(secrets: Shared<std.sync.Mutex<keys.Redactor>>, lines: Vec<str>) -> Vec<data.ChatItem> {
     let out: Vec<data.ChatItem> = []
-    for i in 0..lines.len() { take_line(secrets, lines[i], i, mut out) }
+    for i in 0..lines.len() { take_line(secrets, lines[i], i, false, mut out) }
     out
 }
 
@@ -211,5 +211,9 @@ test "a message in a pane says who sent it, when it wasn't the user" {
         assert items.len() == said.len() + 1
         for i in 0..said.len() { assert items[i].by == said[i].1 && items[i].text == said[i].2 }
         assert items[said.len()].by == .Agent && items[said.len()].text == "[Captain] I am not"
+        // How Clawban begins a card counts for the first message alone.
+        let card = "# Gate\n\n${data.CARD_PLACE}the project's own folder.${data.CARD_ENDS}"
+        w.keeps(at.file, "${line("c", "user", std.json.encode(card))}${line("d", "user", std.json.encode(card))}")?
+        assert [i.by for i in w.reads()?.items] == [.Instructions, .User]
     }
 }

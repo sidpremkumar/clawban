@@ -136,10 +136,20 @@ test "WorldCapsuleExecutor live api-demo (2nd unlike repo) and workshop-demo + h
                         let hung = capsules.CapsuleExecutor.run_once(safe_cap, "hang", "base", 1)
                         let dt_ms = (std.sys.Clock.now() - t0).to_f64() / 1_000_000.0
                         assert hung.outcome is .Crashed { .. } && dt_ms < 10_000.0
-                        if hung.outcome is .Crashed { why } { assert why.contains("timed out") }
+                        if hung.outcome is .Crashed { why } { assert why.contains("Step 'serve' timed out after 5s (last probe: connection refused on 127.0.0.1:") }
                         let noisy = capsules.CapsuleExecutor.run_once(safe_cap, "noisy", "head", 1)
                         assert noisy.outcome == .Passed
                         assert worktree_count(safe_dir) == 1
+                    }
+                    // Two servers, each on a port of its own: `gate` only starts to serve once `api` answered it.
+                    let ask = "import os,urllib.request as u; assert os.environ['PORT'] not in os.environ['API']; u.urlopen(os.environ['API'], timeout=5).read(); exec(open('app.py').read())"
+                    let api = data.BootStep { name: "api", kind: .Some(.Server), ..safe_steps[0].clone() }
+                    let gate = data.BootStep { name: "gate", args: ["-c", ask], depends_on: ["api"], env: [data.EnvVar { key: "API", value: "http://127.0.0.1:$${STEP_API_PORT}/x" }], ..safe_steps[0].clone() }
+                    provide { capsules.WorldCapsuleExecutor(safe_dir, [gate, api.clone()], capsules.Limits {}) } {
+                        assert capsules.CapsuleExecutor.run_once(safe_cap, "noisy", "head", 1).outcome == .Passed
+                    }
+                    provide { capsules.WorldCapsuleExecutor(safe_dir, [data.BootStep { kind: .Some(.Command), ..api }], capsules.Limits {}) } {
+                        assert capsules.CapsuleExecutor.run_once(safe_cap, "noisy", "head", 1).outcome is .Crashed { why } && why.contains("needs a server step")
                     }
                     // A build that takes longer than a server may take to come up is fine; one that never ends has a limit of its own.
                     let nap = data.BootStep { name: "build", command: "/usr/bin/python3", args: ["-c", "import time; time.sleep(4)"] }
@@ -365,4 +375,27 @@ test "a repo's boot steps still load after Learn wrote its routes into the same 
         assert std.sys.Fs.read_text(path)?.contains("abc12345") && before.len() == 2
         assert capsules.load_repo_boot_recipe(repo) == .Ok(.Some(before))
     }
+}
+
+test "a Capsule's World sends its PostHog events to a stand-in of its own, which ends with it and with a boot that fails" {
+    let ws = Shared.new_mutex<outside.WorldsState>(outside.WorldsState {})
+    defer Shared.release_mutex<outside.WorldsState>(move ws)
+    let ps = Shared.new_mutex<worlds.FakeProxyState>(worlds.FakeProxyState {})
+    defer Shared.release_mutex<worlds.FakeProxyState>(move ps)
+    provide { std.sys.Host, capsules.NeverHalt, engine.Codes, outside.FakeWorlds(ws), worlds.FakeProxy(ps) } { provide { LiveWorldRuntime } {
+        let steps: Vec<data.BootStep> = [data.BootStep { name: "web", command: "web", env: [data.EnvVar { key: "POSTHOG_HOST", value: "https://us.i.posthog.com" }] }]
+        let .Ok(world) = capsules.CapsuleWorldRuntime.boot("/r", "/w", "/w", steps, "", capsules.Limits {}) else { assert false; return }
+        assert Shared.with_mutex(ws) { mut s => s.spawned[0].env[s.spawned[0].env.len() - 2..] == [("POSTHOG_HOST", "http://localhost:44100"), ("VITE_PUBLIC_POSTHOG_HOST", "http://localhost:44100")] }
+        capsules.CapsuleWorldRuntime.stop(world)
+        assert Shared.with_mutex(ps) { mut s => s.stopped == [1, 1_001] }
+
+        Shared.with_mutex(ws) { mut s => s.probes.push(outside.ProbeResult { ready: false, status: 0, pid_alive: false }) }
+        assert capsules.CapsuleWorldRuntime.boot("/r", "/w", "/w", steps, "", capsules.Limits { boot_ms: 300 }) is .Err(_)
+        assert Shared.with_mutex(ps) { mut s => s.stopped == [1, 1_001, 1_002] }
+        // Without the stand-in the events would go to the real PostHog: nothing starts.
+        let before = Shared.with_mutex(ws) { mut s => s.spawned.len() }
+        Shared.with_mutex(ps) { mut s => s.refuses_posthog = true }
+        assert capsules.CapsuleWorldRuntime.boot("/r", "/w", "/w", steps, "", capsules.Limits {}) is .Err(_)
+        assert Shared.with_mutex(ws) { mut s => s.spawned.len() == before }
+    } }
 }

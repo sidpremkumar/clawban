@@ -449,3 +449,17 @@ test "a repository's packs can be picked once the user trusts it, and what is go
     r.press("old (not found)")
     assert r.outs() == "skills.selectedPacks=[\"old\",\"/w/garden:deploy\"] skills.selectedPacks=[\"/w/garden:deploy\"] "
 }
+
+test "a hundred long letters from before are folded, so that a layout measures little, and each opens by itself" {
+    let r = rig(1600.0)
+    let path = "/made-up/${"harbour/".repeat(20)}end.txt"
+    let long = "Paint the hull.\nThen the mast.\n${"$path and then ".repeat(20)}LAST"
+    r.a.s.show_before(data.BeforePage { rows: [.Letter { id: "l$i", to: "captain of Pier", text: long.clone(), since: base.Moment { ms: 0 } } for i in 0..100] })
+    r.go("system")
+    // Text of this length is measured again at each layout, letter by letter where a word is wider than its line.
+    assert r.w.slab.v.decl.bytes.len() < 60_000 && r.says().contains("Then the mast.") && !r.says().contains("LAST")
+    r.press("Show more")
+    assert r.says().split("LAST").len() == 2 && r.w.slab.v.decl.bytes.len() < 60_000
+    r.press("Show less")
+    assert !r.says().contains("LAST")
+}

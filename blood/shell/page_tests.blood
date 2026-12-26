@@ -5,6 +5,7 @@ namespace shell
 extern service RunLoop {
     fn text(none: u64, name: std.ffi.CStr, encoding: u32) -> u64 = "CFStringCreateWithCString";
     fn run(mode: u64, seconds: f64, once: u8) -> i32 = "CFRunLoopRunInMode";
+    fn now() -> f64 = "CFAbsoluteTimeGetCurrent";
 }
 
 /// No window has it, so the pages are in none.
@@ -18,18 +19,20 @@ priv fn tell(name: str, json: str) needs { Native } { Native.page_tell(HOST, 1, 
 priv fn said(text: str) -> kit.WebEvent { .Said { text: text.clone() } }
 priv fn refused(what: str) -> kit.WebEvent { .Refused { what: what.clone() } }
 
-/// Lets WebKit work until the pages did `wanted`, for ten seconds at most. What they did before that.
-priv fn until(wanted: kit.WebEvent) -> Vec<kit.WebEvent> needs { Native, RunLoop, std.test.Asserts } {
+/// Lets WebKit work until the pages did `wanted`, for a minute at most, by the clock: a turn may take long, and a page's process long to start on a
+/// busy Mac. A test that waits here has a limit of two, so that it can say what didn't come. What they did before that.
+priv fn until(wanted: kit.WebEvent, step: str = "") -> Vec<kit.WebEvent> needs { Native, RunLoop, std.test.Asserts } {
     let mode = RunLoop.text(0, c"kCFRunLoopDefaultMode", 0x0800_0100)
     let before: Vec<kit.WebEvent> = []
-    for _ in 0..1000 {
+    let end = RunLoop.now() + 60.0
+    while RunLoop.now() < end {
         while next_page_event() is .Some(one) {
             if one.it == wanted { return before }
             before.push(one.it.clone())
         }
         let _ = RunLoop.run(mode, 0.01, 1)
     }
-    std.test.fail_msg("no $wanted, only $before")
+    std.test.fail_msg("${step}no $wanted, only $before")
     before
 }
 
@@ -48,6 +51,7 @@ priv fn all_refused(cases: [(str, str)]) -> bool needs { Native, RunLoop, std.te
     true
 }
 
+@timeout(secs: 120)
 test "a page can't load anything from the network" {
     provide { Native, RunLoop } {
         // Each says which part of the policy refused it, which a Mac that is offline wouldn't. Not here: sound and
@@ -69,6 +73,7 @@ test "a page can't load anything from the network" {
     }
 }
 
+@timeout(secs: 120)
 test "a page can't load a file" {
     provide { Native, RunLoop } {
         assert all_refused([
@@ -81,6 +86,7 @@ test "a page can't load a file" {
     }
 }
 
+@timeout(secs: 120)
 test "a page can't load anything into a frame, and an empty one can't speak for it" {
     provide { Native, RunLoop } {
         assert all_refused([
@@ -96,6 +102,7 @@ test "a page can't load anything into a frame, and an empty one can't speak for 
     }
 }
 
+@timeout(secs: 120)
 test "a page can't go anywhere, and a script's click on a link opens nothing" {
     provide { Native, RunLoop } {
         let link = "document.body.append(Object.assign(document.createElement('a'), { href: 'AWAY', target: '', id: 'a' })); document.getElementById('a').click()"
@@ -121,6 +128,7 @@ test "a page can't go anywhere, and a script's click on a link opens nothing" {
     }
 }
 
+@timeout(secs: 120)
 test "the policy holds however the page is written, and the page keeps what is its own" {
     provide { Native, RunLoop } {
         for page in kit.WEB_PAGES {
@@ -136,6 +144,7 @@ test "the policy holds however the page is written, and the page keeps what is i
     }
 }
 
+@timeout(secs: 120)
 test "the app and a page talk, also before the page is there, and a page can't speak for the app's own scripts" {
     provide { Native, RunLoop } {
         let _ = open("<script>window.board = b => say(b.cards + ' ' + b.name); window.say2 = say; say(['clawban', 'ours'].map(n => !!webkit.messageHandlers[n]).join())</script>")
@@ -181,6 +190,7 @@ priv fn answers(looks: [(str, str)]) -> bool needs { Native, RunLoop, std.test.A
     true
 }
 
+@timeout(secs: 120)
 test "a canvas hears its board and what its queries found, and shows that it waits" {
     provide { Native, RunLoop } {
         let state = "return [__clawbanBusy(), many('.cb-skel'), document.documentElement.className].join()"
@@ -212,6 +222,7 @@ test "a canvas hears its board and what its queries found, and shows that it wai
     }
 }
 
+@timeout(secs: 120)
 test "a chart is as wide as its card and says what is under the pointer" {
     provide { Native, RunLoop } {
         let looks: [(str, str); 3] = [
@@ -227,6 +238,7 @@ test "a chart is as wide as its card and says what is under the pointer" {
     }
 }
 
+@timeout(secs: 120)
 test "a diagram is walked, and its parts are looked into" {
     provide { Native, RunLoop } {
         let looks: [(str, str); 5] = [
@@ -246,6 +258,7 @@ test "a diagram is walked, and its parts are looked into" {
     }
 }
 
+@timeout(secs: 120)
 test "what an agent wrote is text on the page, in a diagram and in a chart, and never markup" {
     provide { Native, RunLoop } {
         let looks: [(str, str); 3] = [
@@ -262,6 +275,7 @@ test "what an agent wrote is text on the page, in a diagram and in a chart, and 
     }
 }
 
+@timeout(secs: 120)
 test "text for the other look becomes readable, also when it comes later, and what can be read stays" {
     provide { Native, RunLoop } {
         let looks: [(str, str); 2] = [
@@ -278,6 +292,7 @@ test "text for the other look becomes readable, also when it comes later, and wh
     }
 }
 
+@timeout(secs: 120)
 test "loading again shows the last page, and a zoomed page keeps its height" {
     provide { Native, RunLoop } {
         for n in 1..4 { open("<script>addEventListener('load', () => setTimeout(() => say('$n'), 200))</script>") }
@@ -292,6 +307,7 @@ test "loading again shows the last page, and a zoomed page keeps its height" {
     }
 }
 
+@timeout(secs: 120)
 test "only the pages the app no longer lists are closed" {
     provide { Native, RunLoop } {
         for slot in [1u32, 2] { open("<script>window.ask = n => say('page ' + n)</script>", slot) }
@@ -356,6 +372,7 @@ priv fn left(table: u64) -> u64 needs { Objects } {
     n
 }
 
+@timeout(secs: 120)
 test "a closed page is gone, and its process with it, however often one is opened" {
     provide { Native, RunLoop, Objects } {
         // No one ever sees the window.
@@ -408,6 +425,7 @@ priv fn click(page: u64, keys: u64 = 0) needs { Objects } {
     }
 }
 
+@timeout(secs: 120)
 test "a real click opens one link, whatever the page does with the event, and nothing from a frame" {
     provide { Native, RunLoop, Objects } {
         // No one ever sees the window. The links are as big as the page.
@@ -439,12 +457,13 @@ test "a real click opens one link, whatever the page does with the event, and no
     }
 }
 
+@timeout(secs: 120)
 test "what the app calls in a page is no press of the user's, so the page may copy only after a real one" {
     provide { Native, RunLoop, Objects } {
         let window = Objects.ask(Objects.class(c"NSWindow"), Objects.selector(c"new"))
         let content = Objects.ask(window, Objects.selector(c"contentView"))
-        // It only asks whether it may: nothing in here copies.
-        let may = "const may = () => say([navigator.userActivation.isActive, navigator.userActivation.hasBeenActive, document.queryCommandEnabled('copy')].join())"
+        // Nothing in here copies. That a page can't without a press, and can after one, is in scripts/drive/copy_tests.m, which has a pasteboard of its own.
+        let may = "const may = () => say([navigator.userActivation.isActive, navigator.userActivation.hasBeenActive].join())"
         // Both before it is there and after, with what the app tells a canvas and what it asks of any page.
         let page = open("<style>p { position: fixed; inset: 0 }</style><p>x</p><script>$may; window.board = () => { may(); setTimeout(may) }; addEventListener('click', may)</script>")
         Objects.give(content, Objects.selector(c"addSubview:"), page)
@@ -455,10 +474,14 @@ test "what the app calls in a page is no press of the user's, so the page may co
                 tell("board", "{\"cards\":8}")
             }
             // That it is there is told somewhere between.
-            for _ in 0..2 { assert until(said("false,false,false")).all({ one => one is .Loaded { .. } }) }
+            for later in [false, true] {
+                let step = "${if is_there { "once it is there" } else { "before it is there" }}${if later { ", a moment later" } else { "" }}: "
+                let before = until(said("false,false"), step)
+                assert before.all({ one => one is .Loaded { .. } })
+            }
         }
         click(page)
-        assert until(said("true,true,true")).is_empty()
+        assert until(said("true,true"), "after a real click: ").is_empty()
         Native.page_keep(HOST, [])
     }
 }
@@ -473,6 +496,21 @@ priv fn heard(listener: std.os.Fd) -> u64 needs { std.sys.Net } {
     n
 }
 
+/// Whether WebKit's features of this name are on in a page, once they are set to `on`.
+priv fn switches(preferences: u64, name: std.ffi.CStr, on: Option<u64>) -> Vec<u64> needs { Objects, RunLoop } {
+    let features = Objects.ask(Objects.class(c"WKPreferences"), Objects.selector(c"_features"))
+    let (wanted, states): (u64, Vec<u64>) = (RunLoop.text(0, name, 0x0800_0100), [])
+    for i in 0..Objects.ask(features, Objects.selector(c"count")) {
+        let one = Objects.with(features, Objects.selector(c"objectAtIndex:"), i, 0, 0)
+        // A BOOL is only the lowest byte.
+        if Objects.with(Objects.ask(one, Objects.selector(c"key")), Objects.selector(c"isEqualToString:"), wanted, 0, 0) & 255 == 0 { continue }
+        if on is .Some(is) { let _ = Objects.with(preferences, Objects.selector(c"_setEnabled:forFeature:"), is, one, 0) }
+        states.push(Objects.with(preferences, Objects.selector(c"_isEnabledForFeature:"), one, 0, 0) & 255)
+    }
+    states
+}
+
+@timeout(secs: 120)
 test "a page connects to nothing ahead of a click" {
     provide { Native, RunLoop, Objects, std.sys.Host } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
@@ -501,18 +539,40 @@ test "a page connects to nothing ahead of a click" {
             if came == 0 { let _ = RunLoop.run(mode, 0.01, 1) }
         }
         assert came == 1
-        // WebKit still has both by these names, and they are off.
+        // No switch of WebKit's for it is on.
         let preferences = Objects.ask(Objects.ask(open("x"), Objects.selector(c"configuration")), Objects.selector(c"preferences"))
-        let features = Objects.ask(Objects.class(c"WKPreferences"), Objects.selector(c"_features"))
-        for name in [c"LinkPreconnect", c"LinkDNSPrefetchEnabled"] {
-            let (wanted, states): (u64, Vec<u64>) = (RunLoop.text(0, name, 0x0800_0100), [])
-            for i in 0..Objects.ask(features, Objects.selector(c"count")) {
-                let one = Objects.with(features, Objects.selector(c"objectAtIndex:"), i, 0, 0)
-                // A BOOL is only the lowest byte.
-                if Objects.with(Objects.ask(one, Objects.selector(c"key")), Objects.selector(c"isEqualToString:"), wanted, 0, 0) & 255 == 0 { continue }
-                states.push(Objects.with(preferences, Objects.selector(c"_isEnabledForFeature:"), one, 0, 0) & 255)
+        for name in [c"LinkPreconnect", c"LinkDNSPrefetchEnabled"] { assert switches(preferences, name, .None).all({ on => on == 0 }) }
+        let older = Objects.selector(c"_dnsPrefetchingEnabled")
+        assert Objects.with(preferences, Objects.selector(c"respondsToSelector:"), older, 0, 0) & 255 == 0 || Objects.ask(preferences, older) & 255 == 0
+        Native.page_keep(HOST, [])
+    }
+}
+
+@timeout(secs: 120)
+test "a page's rule alone keeps it from connecting ahead of a click" {
+    provide { Native, RunLoop, Objects, std.sys.Host } {
+        // Only where WebKit has this class. Elsewhere scripts/drive/ahead_tests.m says that it isn't looked at.
+        if Objects.class(c"WKWebExtensionController") == 0 { return }
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        std.sys.Net.set_nonblocking(listener, true)?
+        let link = "<link rel='preconnect' href='http://127.0.0.1:${std.sys.Net.local_port(listener)?}'>"
+        // With WebKit's switch on, if there is one, and a way out. Then without the rule, which shows that the listener would hear it.
+        let configuration = Objects.ask(open("x"), Objects.selector(c"configuration"))
+        assert saw(kit.WebEvent.Loaded { height: 600.0 })
+        assert switches(Objects.ask(configuration, Objects.selector(c"preferences")), c"LinkPreconnect", .Some(1)).all({ on => on == 1 })
+        Objects.give(Objects.ask(configuration, Objects.selector(c"websiteDataStore")), Objects.selector(c"setProxyConfigurations:"), Objects.ask(Objects.class(c"NSArray"), Objects.selector(c"array")))
+        let mode = RunLoop.text(0, c"kCFRunLoopDefaultMode", 0x0800_0100)
+        for has_rule in [true, false] {
+            if !has_rule { let _ = Objects.ask(Objects.ask(configuration, Objects.selector(c"userContentController")), Objects.selector(c"removeAllContentRuleLists")) }
+            let _ = open(link)
+            assert saw(kit.WebEvent.Loaded { height: 600.0 })
+            let (came, until): (u64, u64) = (0, std.sys.Clock.now() + if has_rule { 500_000_000u64 } else { 5_000_000_000 })
+            while came == 0 && std.sys.Clock.now() < until {
+                let _ = RunLoop.run(mode, 0.01, 1)
+                came = heard(listener)
             }
-            assert states == [0]
+            if has_rule { assert came == 0 } else if came == 0 { std.test.fail_msg("nothing connects without the rule either, so this can't show that the rule holds") }
         }
         Native.page_keep(HOST, [])
     }
@@ -521,6 +581,7 @@ test "a page connects to nothing ahead of a click" {
 /// NSEventModifierFlagCommand.
 const COMMAND: u64 = 1 << 20
 
+@timeout(secs: 120)
 test "a real click with ⌘ held picks the part it is on, and a script's never does" {
     provide { Native, RunLoop, Objects } {
         let window = Objects.ask(Objects.class(c"NSWindow"), Objects.selector(c"new"))
@@ -562,6 +623,7 @@ priv fn press_return(to: u64, repeats: u8 = 0) needs { Objects, RunLoop } {
     Objects.give(to, Objects.selector(c"keyDown:"), Objects.key(Objects.class(c"NSEvent"), make, 10, 0.0, 0.0, 0, 0.0, 0, 0, text, text, repeats, 36))
 }
 
+@timeout(secs: 120)
 test "Return in a page opens one link, and holding it opens no more" {
     provide { Native, RunLoop, Objects } {
         let again = "https://example.com/again"
@@ -575,6 +637,7 @@ test "Return in a page opens one link, and holding it opens no more" {
     }
 }
 
+@timeout(secs: 120)
 test "a page that has the keyboard gets no keys under a popover, and gets them back after it" {
     provide { Native, RunLoop, Objects } {
         // No one ever sees the window.

@@ -13,9 +13,7 @@ fn is_rex_on() -> bool needs { data.Engine } fails { data.Gone } { if settings_p
 /// coordinator is there. Of a coordinator's pane, too, only the stream says how its program ended, but no card is looked at for it.
 fn panes() -> Option<Vec<(str, base.TextId<base.of.Thread>)>> needs { data.Engine, data.Boards } fails { data.Gone } {
     if !is_rex_on()? { return .None }
-    let .Some(all) = move data.Boards.now()? else { return .None }
-    defer Shared.release(move all)
-    Shared.with(all) { boards => panes_of(boards) }
+    data.of_boards({ boards => panes_of(boards) })? ?? .None
 }
 
 fn panes_of(boards: data.Workspace) -> Option<Vec<(str, base.TextId<base.of.Thread>)>> {

@@ -171,3 +171,16 @@ test "each board in the list of boards has its icon" {
     for ask in shell.App.asks(mut s.r.a) { if ask is .Menu { menu, .. } { lines = menu.lines().replace("\t", "|") } }
     assert lines == "0|e||⛵ Boats\n0|ec:map||Chores\n"
 }
+
+test "a card added from the menu bar goes into the To Do that is on show" {
+    let s = opened()
+    let lanes = [json.keep(data.Column { id: number(51 + i), name: name.clone(), role: .Todo, hidden: i == 0 }) for (i, name) in [(0u64, "Old"), (1, "Next")]]
+    let board = data.Board { created_at: base.Moment { ms: 0 }, id: number(2), name: "Board 2", sort_order: json.Order {}, columns: lanes }
+    s.r.came(.Page { it: data.Held { read: .Board(number(2)), revision: 2, page: .Board(data.BoardPage { board }) } })
+    s.types("Oil the hinge")
+    s.does(.Field { it: .Submit })
+    let sent = s.r.commands()
+    assert sent.len() == 1 && std.json.encode(sent[0].1).contains(number<base.of.Column>(52).text())
+    s.ends(sent[0].0, answer())
+    assert s.r.a.window.quick.said == "Added to Board 2 → Next"
+}

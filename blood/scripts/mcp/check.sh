@@ -5,7 +5,7 @@ set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 export PATH="$PATH:$HOME/.blood/bin"
 if [ "${1:-}" != --built ] && ! why="$(scripts/facts.py busy)"; then echo "FAIL  busy: $why"; exit 1; fi
-scripts/facts.py build "${@:1:1}" engine.rounds:engine-rounds engine.trial:engine-trial mcp.server:clawban-mcp-server mcp.bridge:clawban-mcp || exit 1
+scripts/facts.py build "${@:1:1}" mcp || exit 1
 # Not in TMPDIR: macOS takes no path to a socket longer than 103 letters.
 export TMP; TMP="$(mktemp -d /tmp/clawban-mcp.XXXXXX)" && [ -n "$TMP" ] || exit 1
 # As macOS says it, which is what `ps` shows.

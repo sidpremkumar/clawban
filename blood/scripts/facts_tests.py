@@ -17,7 +17,13 @@ from unittest import mock
 sys.dont_write_bytecode = True
 import facts  # noqa: E402
 
-MENTIONS = "bash -c sleep 2; : rust/scripts/check.sh blood/scripts/measure/measure.sh"
+MENTIONS = "bash -c sleep 2; : blood/scripts/check.sh blood/scripts/measure/measure.sh"
+
+
+def unread_in(text, root):
+    """The files and folders in `text` that lie where facts.UNREAD says no test reads. Of a path that is put together it is the folder, and only what is there counts."""
+    found = {at if "$" not in at else at.split("$")[0].rpartition("/")[0] + "/" for at in re.findall(r'"([^"\n]*)"', text)}
+    return {at for at in found if at.strip("./") and at not in facts.UNREAD[:5] and any(facts.lies_in(at, one) for one in facts.UNREAD) and (root / at).exists()}
 
 
 class Beside(unittest.TestCase):
@@ -26,8 +32,6 @@ class Beside(unittest.TestCase):
 
     def test_who_is_running(self):
         for command, folder, want in (
-            ("/bin/bash scripts/check.sh", "rust", {"the Rust check"}),
-            ("/bin/bash rust/scripts/check.sh", "", {"the Rust check"}),
             ("/bin/bash scripts/check.sh", "blood", {"a Blood check"}),
             ("/bin/bash /made/up/blood/scripts/check.sh --alone", "", {"a Blood check"}),
             ("/bin/bash ./measure.sh --rounds 1", "", {"a measurement"}),
@@ -42,100 +46,30 @@ class Beside(unittest.TestCase):
             ("blood test mac --ubsan", "", {"a sanitizer run"}),
             ("blood --db build/db/test test asan", "", set()),
             ("vim blood test --asan", "", set()),
-            (MENTIONS, "rust", set()),
-            ("vim rust/scripts/check.sh", "rust", set()),
+            (MENTIONS, "blood", set()),
+            ("vim blood/scripts/check.sh", "blood", set()),
             ("/bin/bash scripts/check.sh", "another", set()),
+            ("/bin/bash another/scripts/check.sh", "blood", set()),
         ):
             with self.subTest(command=command, folder=folder):
                 self.assertEqual(self.found(command, folder), want)
 
     def test_the_caller_and_its_parents_do_not_count(self):
-        self.assertEqual(self.found("/bin/bash rust/scripts/check.sh", me=41), set())
+        self.assertEqual(self.found("/bin/bash blood/scripts/check.sh", me=41), set())
 
-    def test_a_check_may_run_beside_the_rust_check_but_nothing_beside_a_measurement(self):
-        self.assertNotIn("the Rust check", facts.KEEPS_OUT["check"])
-        self.assertNotIn("the Rust check", facts.KEEPS_OUT["window"])
-        self.assertIn("the Rust check", facts.KEEPS_OUT["timed"])
+    def test_nothing_runs_beside_a_measurement_and_it_beside_nothing(self):
         self.assertEqual([work for work, jobs in facts.KEEPS_OUT.items() if "a sanitizer run" in jobs], ["play", "measurement"])
         self.assertTrue(all("a measurement" in jobs for jobs in facts.KEEPS_OUT.values()))
-        self.assertLessEqual({"the Rust check", "a Blood check"}, set(facts.KEEPS_OUT["measurement"]))
+        self.assertIn("a Blood check", facts.KEEPS_OUT["measurement"])
 
 
-class Lines(unittest.TestCase):
+class Tests(unittest.TestCase):
     def test_what_only_runs_tests_counts_as_tests(self):
-        tests = "base/ids_tests.blood scripts/drive/drive.m phone/ui/PhoneTests.swift proofs/a/proof.py proofs/a/tests/proof.sh proofs/a/scripts/x/y.sh"
-        for file in (tests + " proofs/a/native/drive.m proofs/a/check-archive.sh").split():
+        tests = "base/ids_tests.blood scripts/drive/drive.m phone/ui/PhoneTests.swift"
+        for file in tests.split():
             self.assertTrue(facts.is_test(file), file)
-        for file in "base/ids.blood shell/native/drive.m kit/scripts/a.blood workshop/surface.blood proofs/a/src/app.blood proofs/a/native/mac.m proofs/a/upload.sh".split():
+        for file in "base/ids.blood shell/native/drive.m kit/scripts/a.blood workshop/surface.blood".split():
             self.assertFalse(facts.is_test(file), file)
-
-    def counted(self, budget, have, files=("a/b.blood", "a/b_tests.blood"), line="x\n", **limits):
-        """What `lines` finds wrong, and what it prints, for files with this many lines: one of product and one of tests, if not said."""
-        with tempfile.TemporaryDirectory() as folder:
-            root, said = pathlib.Path(folder), io.StringIO()
-            (root / "scripts").mkdir()
-            (root / "scripts/budget.txt").write_text(budget)
-            for name, lines in zip(files, have):
-                (root / name).parent.mkdir(parents=True, exist_ok=True)
-                (root / name).write_text(line * lines)
-            with mock.patch.multiple(facts, ROOT=root, files=lambda: files, **limits), contextlib.redirect_stdout(said):
-                return "".join(facts.lines()), said.getvalue()
-
-    def test_all_steps_together_have_a_limit_of_their_own_and_flow_overhaul_has_only_its_budget(self):
-        self.assertEqual(facts.MOST, 105_500)
-        self.assertEqual(self.counted("4 20 5\n  a\n", (10, 5), MOST=10)[0], "")
-        self.assertEqual(self.counted("4 20 5\n  a\n", (11, 5), MOST=10)[0], "11 lines of product without proofs/, 1 over the 10 for all steps")
-        self.assertEqual(self.counted("F 20 5\n  a\n", (20, 5), MOST=10)[0], "")
-        self.assertEqual(self.counted("F 20 5\n  a\n", (21, 6), MOST=10)[0], "step F has 21 lines of product, 1 over its budgetstep F has 6 lines of tests, 1 over its budget")
-        self.assertIn("step F: product 0 of 20, 0 characters, tests 0 of 5\n", self.counted("4 20 5\n  a\nF 20 5\n  z\n", (1, 1))[1])
-
-    def test_more_than_the_limit_of_all_steps_is_accepted_up_to_a_number(self):
-        row = "4 20 5\n  a\naccepted all 12 0 the captain said so\n"
-        found, said = self.counted(row, (12, 5), MOST=10)
-        self.assertEqual(found, "")
-        self.assertIn("all steps: OVER THE LIMIT by 2 lines of product, accepted up to 12: the captain said so", said)
-        self.assertEqual(self.counted(row, (13, 5), MOST=10)[0], "13 lines of product without proofs/, 3 over the 10 for all steps")
-        self.assertIn("within their limit again", self.counted(row, (10, 5), MOST=10)[0])
-
-    def test_the_characters_of_product_are_printed_beside_its_lines_and_have_no_limit(self):
-        files = ("a/b.blood", "a/c.m", "a/b_tests.blood", "proofs/d/e.blood")
-        found, said = self.counted("5 9 9\n  a\n6 9 9\n  proofs\n", (2, 2, 2, 2), files, "é" * 900 + "\n")
-        self.assertEqual(found, "")
-        self.assertIn("step 5: product 4 of 9, 3,604 characters, tests 2 of 9\n", said)
-        self.assertIn("step 6: product 2 of 9, 1,802 characters, tests 0 of 9\n", said)
-        self.assertIn("without proofs/, which step 12 removes: product 4, 3,604 characters, tests 2\n", said)
-
-    def test_a_step_has_each_path_once_on_a_line_of_its_own_in_order(self):
-        for budget, fails in (
-            ("4 9 9\n  a\n  b\n5 9 9\n  a/c\n", ""),
-            ("4 9 9\n  b\n  a\n", "a after b: sort the paths of a step"),
-            ("4 9 9\n  a\n5 9 9\n  a\n", "a twice"),
-            ("4 9 9\n  a\n5 9 9 b\n", "paths in the row of step 5"),
-            ("4 9 9\n  a/b.blood\n5 0 9\n  a\n", ""),
-        ):
-            with self.subTest(budget=budget):
-                found = self.counted(budget, (2, 1))[0]
-                self.assertEqual(bool(found), bool(fails))
-                self.assertIn(fails, found)
-
-    def test_an_accepted_overrun_is_printed_and_ends_at_its_number(self):
-        line = "accepted 4 12 7 the captain said so"
-        for have, accepted, printed, fails in (
-            ((10, 5), "", "", ""),
-            ((12, 5), "", "", "2 over its budget"),
-            ((12, 5), line, "OVER BUDGET by 2 lines of product, accepted up to 12: the captain said so", ""),
-            ((10, 7), line, "OVER BUDGET by 2 lines of tests, accepted up to 7: the captain said so", ""),
-            ((13, 5), line, "", "3 over its budget, accepted up to 12"),
-            ((12, 6), "accepted 4 12 0 why", "OVER BUDGET by 2 lines of product", "6 lines of tests, 1 over its budget"),
-            ((10, 5), line, "", "step 4 is within its budget again"),
-            ((10, 5), "accepted 5 12 7 why", "", "step 5, which it doesn't have"),
-        ):
-            with self.subTest(have=have, accepted=accepted):
-                found, said = self.counted(f"4 10 5\n  a\n{accepted}\n", have)
-                self.assertEqual(bool(found), bool(fails))
-                self.assertIn(fails, found)
-                self.assertEqual("OVER" in said, bool(printed))
-                self.assertIn(printed, said)
 
 
 class Deps(unittest.TestCase):
@@ -157,40 +91,60 @@ class Deps(unittest.TestCase):
 
 class Chosen(unittest.TestCase):
     # `a` is what the engine's program is built from, `b` what the server's and the app are, and `shell` has native code, as has `a.c`.
-    HAVE = {"a": ("a", False, []), "a.c": ("a/c", True, ["a"]), "b": ("b", False, ["a"]), "shell": ("shell", True, []), "engine.rounds": ("scripts/engine", True, ["a"]), "mcp.server": ("mcp/server", False, ["b"]), "workshop.main": ("workshop/main", False, ["b"]), "mac": ("mac", False, ["b", "shell"])}
-    ALL = {"asan", "ubsan", "build", "engine", "mcp", "workshop", *facts.ABOUT}
+    # `hands` is what only the tests of `b` use.
+    HAVE = {"a": ("a", False, [], []), "a.c": ("a/c", True, ["a"], []), "b": ("b", False, ["a"], ["hands"]), "hands": ("scripts/hands", False, [], []), "shell": ("shell", True, [], []), "engine.rounds": ("scripts/engine", True, ["a"], []), "mcp.server": ("mcp/server", False, ["b"], []), "workshop.main": ("workshop/main", False, ["b"], []), "mac": ("mac", False, ["b", "shell"], [])}
+    ALWAYS = {"check", "lint"}
+    ALL = {"check", "lint", "test", "asan", "ubsan", *facts.ABOUT, *facts.PROGRAMS}
 
     def test_a_change_runs_what_it_can_have_broken(self):
         native = {"asan", "ubsan"}
-        for files, steps, names in (
-            (["docs/a.md"], set(), []),
-            (["b/b.blood"], {"build", "mcp", "workshop"}, []),
-            (["a/x.blood"], {"build", "engine", "mcp", "workshop"}, []),
-            (["a/c/x.blood"], native, ["a.c"]),
-            (["b/b.blood", "a/c/native/x.c", "shell/native/menu.m"], native | {"bar", "drain", "frame", "drop", "box", "build", "mcp", "workshop"}, ["a.c", "shell"]),
-            (["scripts/drive/box_tests.m"], {"hands", "box"}, []),
-            (["scripts/bar_test.sh"], {"bar"}, []),
-            (["scripts/engine/check.sh"], native | {"engine", "mcp", "workshop"}, ["engine.rounds"]),
-            (["scripts/mcp/check.sh"], {"mcp"}, []),
-            (["pack/check.sh"], {"pack"}, []),
-            (["scripts/workshop/check.sh"], {"workshop"}, []),
-            (None, self.ALL, []),
+        # The packages with native code that changed, and those whose tests run: None is none, [] is all.
+        for files, steps, names, tests in (
+            (["docs/a.md", "PLAN.md"], self.ALWAYS, [], None),
+            (["b/b.blood"], self.ALWAYS | {"build", "mcp", "workshop"}, [], ["b", "mac", "mcp.server", "workshop.main"]),
+            (["a/x.blood"], self.ALWAYS | {"build", "engine", "mcp", "workshop"}, [], ["a", "a.c", "b", "engine.rounds", "mac", "mcp.server", "workshop.main"]),
+            (["a/c/x.blood"], self.ALWAYS | native, ["a.c"], ["a.c"]),
+            (["b/b.blood", "a/c/native/x.c", "shell/native/menu.m"], self.ALWAYS | native | {"bar", "drain", "frame", "drop", "box", "build", "mcp", "workshop"}, ["a.c", "shell"], ["a.c", "b", "mac", "mcp.server", "shell", "workshop.main"]),
+            (["scripts/hands/x.blood"], self.ALWAYS, [], ["b", "hands", "mac", "mcp.server", "workshop.main"]),
+            (["scripts/drive/box_tests.m"], self.ALWAYS | {"hands", "box"}, [], ["mac"]),
+            (["scripts/bar_test.sh"], self.ALWAYS | {"bar"}, [], None),
+            (["scripts/ios/files_tests.c"], self.ALWAYS | {"phone"}, [], None),
+            (["scripts/engine/check.sh"], self.ALWAYS | native | {"engine", "mcp", "workshop"}, ["engine.rounds"], ["engine.rounds"]),
+            *(([f"scripts/{one}/check.sh"], self.ALWAYS | {one}, [], None) for one in ("mcp", "recover", "workshop")),
+            *(([one], self.ALWAYS | {"pack", "publishing"}, [], None) for one in ("pack/check.sh", "scripts/pack/signtrial/trial.sh")),
+            (["scripts/facts.py"], self.ALWAYS | {"hands", "publishing"}, [], None),
+            (["scripts/check.sh"], self.ALWAYS | {"publishing"}, [], None),
+            (["../.github/workflows/ci.yml"], {"publishing"}, [], None),
+            (["../scripts/ci-release-plan.sh"], {"publishing"}, [], None),
+            (["b/sample.sql"], self.ALWAYS | {"build", "mcp", "workshop"}, [], ["b", "mac", "mcp.server", "workshop.main"]),
+            (["scripts/not-on-27.txt"], self.ALWAYS | {"box"}, [], []),
+            (["package.lock"], self.ALWAYS, [], []),
+            (["somewhere/new.json", "docs/a.md"], self.ALWAYS, [], []),
+            (None, self.ALL, [], []),
         ):
             with self.subTest(files=files):
                 run, left = facts.choose(files, self.HAVE)
+                steps = steps if tests is None else steps | {"test"}
+                self.assertEqual(run.get("test"), tests)
                 self.assertEqual(set(run), steps)
                 self.assertEqual(set(left), self.ALL - steps)
                 self.assertTrue(all(left.values()))
                 self.assertEqual((run.get("asan", []), run.get("ubsan", [])), (names, names))
 
+    def test_a_step_runs_for_all_that_its_programs_use(self):
+        have = facts.packages()
+        for step, more in facts.PROGRAMS.items():
+            for used in facts.used_by(*(one.split(":")[0] for one in more), have=have):
+                self.assertIn(step, facts.choose([f"{have[used][0]}/x.blood"], have)[0], used)
+
     def test_code_that_nobody_has_is_named(self):
-        files = ["a/x.blood", "gone/x.blood", "c.m", "README.md", "scripts/new.sh", "pack/pack.sh", "proofs/x/x.m", "third_party/lib/a.c", "workspace.blood"]
+        files = ["a/x.blood", "gone/x.blood", "c.m", "README.md", "scripts/new.sh", "pack/pack.sh", "third_party/lib/a.c", "workspace.blood", "../scripts/x.sh"]
         self.assertEqual(facts.strangers(files, self.HAVE), ["gone/x.blood", "c.m"])
 
     def test_everything_runs_when_it_cant_tell(self):
         for args, files, says in (((), ["a/x.blood"], ""), ((), None, "can't be told"), ((), ["gone/x.blood"], "no package has gone/x.blood"), (("--all",), ["a/x.blood"], "")):
             with self.subTest(args=args, files=files), contextlib.redirect_stdout(io.StringIO()) as said:
-                with mock.patch.multiple(facts, packages=lambda: self.HAVE, changed=lambda _base, files=files: files):
+                with mock.patch.multiple(facts, packages=lambda: self.HAVE, changed=lambda _base, files=files: files, not_on_27=list):
                     self.assertEqual(facts.chosen(*args), [])
                 self.assertIn(says, said.getvalue())
                 self.assertEqual("left " in said.getvalue(), args == () and files == ["a/x.blood"])
@@ -199,16 +153,16 @@ class Chosen(unittest.TestCase):
     def test_a_release_leaves_out_what_is_run_by_hand_and_nothing_else(self):
         said = {}
         for how in ("--all", "--release"):
-            with contextlib.redirect_stdout(io.StringIO()) as out:
+            with mock.patch.object(facts, "not_on_27", list), contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(facts.chosen(how), [])
             said[how] = out.getvalue().splitlines()
-        out = ["asan", "bar", "box", "drain", "drop", "engine", "frame", "hands", "mcp", "test", "ubsan", "workshop"]
-        self.assertEqual({line.split()[1] for line in said["--all"]}, set(facts.ABOUT) | set(facts.PROGRAMS) | {"asan", "ubsan", "test"})
-        self.assertEqual(sorted(line for line in said["--release"] if line.startswith("run ")), ["run build", "run pack", "run takeover"])
+        out = ["asan", "bar", "box", "drain", "drop", "engine", "frame", "hands", "mcp", "phone", "test", "ubsan", "workshop"]
+        self.assertEqual({line.split()[1] for line in said["--all"]}, set(facts.ABOUT) | set(facts.PROGRAMS) | {"check", "lint", "asan", "ubsan", "test"})
+        self.assertEqual(sorted(line for line in said["--release"] if line.startswith("run ")), ["run build", "run check", "run lint", "run pack", "run publishing", "run recover"])
         self.assertEqual(sorted(line.split(":")[0] for line in said["--release"] if not line.startswith("run ")), [f"left {step}" for step in out])
         # These have no choice in check.sh, so a release has them too.
         script = (facts.ROOT / "scripts/check.sh").read_text()
-        self.assertEqual(re.findall(r"(?m)^step (\w+) ", script), ["deps", "lines", "map", "guard", "check", "lint"])
+        self.assertEqual(re.findall(r"(?m)^step (\w+) ", script), ["deps", "map", "guard"])
 
     def test_what_changed_is_all_since_the_branch_began(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -220,8 +174,11 @@ class Chosen(unittest.TestCase):
             version("1")
             for name in ("moved", "gone", "same", "edited"):
                 put(name, f"{name} has some words of its own\n")
-            git("init", "-q", "-b", "main")
-            git("add", ".")
+            for name in (".github/workflows", "scripts", "docs/deep", "another"):
+                (root.parent / name).mkdir(parents=True)
+                put(f"../{name}/it", "a")
+            git("init", "-q", "-b", "main", "..")
+            git("add", "..")
             git("commit", "-qm", "a")
             git("checkout", "-qb", "ours")
             git("mv", "moved", "here")
@@ -235,8 +192,20 @@ class Chosen(unittest.TestCase):
             git("checkout", "-q", "ours")
             put("edited", "x")
             put("new", "x")
+            with mock.patch.object(facts, "ROOT", root), contextlib.redirect_stdout(io.StringIO()) as said:
+                for base in ("main", "ours", "nowhere"):
+                    facts.concerns("--base", base)
+                git("stash", "-qu")
+                facts.concerns("--base", "ours")
+                put("../another/it", "b")
+                facts.concerns("--base", "ours")
+                git("checkout", "-q", "../another/it")
+                git("stash", "pop", "-q")
+            self.assertEqual(said.getvalue().split(), ["yes", "yes", "yes", "no", "no"])
+            for name in (".github/workflows", "scripts", "docs/deep", "another"):
+                put(f"../{name}/it", "b")
             with mock.patch.object(facts, "ROOT", root):
-                self.assertEqual(facts.changed("main"), ["edited", "gone", "here", "moved", "new"])
+                self.assertEqual(facts.changed("main"), ["../.github/workflows/it", "../scripts/it", "edited", "gone", "here", "moved", "new"])
                 self.assertIsNone(facts.changed("nowhere"))
                 version("2")
                 self.assertIsNone(facts.changed("main"))
@@ -246,12 +215,110 @@ class Chosen(unittest.TestCase):
         self.assertTrue(have["shell"][1] and not have["base"][1])
         self.assertLessEqual({"engine", "store"}, set(have["engine.rounds"][2]))
         self.assertIn("mcp", have["mcp.server"][2])
+        self.assertIn("hands", have["mac"][3])
+
+    def test_what_a_test_reads_outside_its_package_is_known(self):
+        have, found = facts.packages(), set()
+        for f in facts.files():
+            if f.endswith(".blood") and not f.endswith("package.blood") and (name := facts.owner(f, have)):
+                found |= {(name, at) for at in unread_in((facts.ROOT / f).read_text(), facts.ROOT) if facts.owner(at, have) != name}
+        unknown = {(name, at) for name, at in found if not any(facts.lies_in(at, one) and name in names for one, names in facts.READS.items())}
+        self.assertEqual(unknown, set(), "facts.READS doesn't have them")
+        self.assertEqual({name for name, _ in found}, set().union(*facts.READS.values()))
+        self.assertEqual([one for one in facts.READS if not any(facts.lies_in(at, one) for _, at in found)], [])
+
+    def test_a_path_is_seen_wherever_it_stands(self):
+        with tempfile.TemporaryDirectory() as at:
+            root = pathlib.Path(at) / "blood"
+            for one in ("docs/a.md", "pack/info.sh", "scripts/drive/cases/one.txt", "PLAN.md", "base/own.txt", "../docs/deep/a.sql"):
+                (root / one).parent.mkdir(parents=True, exist_ok=True); (root / one).write_text("")
+            for text, sees in {'Fs.read_text("docs/a.md")?': {"docs/a.md"}, 'let it = "pack/info.sh"': {"pack/info.sh"}, '["PLAN.md", "../docs/deep/a.sql"]': {"PLAN.md", "../docs/deep/a.sql"},
+                               'let it = "scripts/drive/cases/$name.txt"': {"scripts/drive/cases/"}, 'let it = "scripts/drive/cases/o${n}e.txt"': {"scripts/drive/cases/"},
+                               '"docs" "../" ".." "../gone.txt" "docs/gone.md" "/docs/a.md" "base/own.txt"': set()}.items():
+                self.assertEqual(unread_in(text, root), sees, text)
+
+
+class Phone(unittest.TestCase):
+    def test_the_iphones_own_things_build_it_on_a_pull_request_and_all_it_is_made_of_uploads_it_from_main(self):
+        have, top = facts.packages(), facts.ROOT.parent
+        folders = {name: f"blood/{have[name][0]}/" for name in have}
+        ours = facts.used_by("ios", have=have)
+        self.assertTrue({"ios", "base", "kit"} <= ours, ours)
+        beside = ["blood/pack/toolchain.sh", "blood/package.lock", "blood/shell/native/ahead.h", "blood/workspace.blood"]
+        text = (top / ".github/workflows/ios.yml").read_text()
+        paths = re.findall(r"(?m)^      - '(.*)'$", re.search(r"(?m)^  pull_request:\n    paths:\n((?:      .*\n)+)", text)[1])
+        workflow = [".github/workflows/ios.yml", "scripts/app-store.sh", "scripts/ci-ios-plan.sh", "scripts/testflight.sh"]
+        # A pull request archives it for the iPhone's own things only. Below, each of them is in the plan's list for main, with all packages.
+        self.assertEqual(sorted(paths[:-1]), sorted([*beside, *workflow, f"{folders['ios']}**"]))
+        # GitHub goes by the last one that fits, so this has to come after what it takes from.
+        self.assertEqual(paths[-1], "!blood/**/*_tests.blood")
+        with tempfile.TemporaryDirectory() as folder:
+            git = lambda *args: subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false", *args], cwd=folder, check=True, capture_output=True,
+                                              env={**os.environ, "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"})  # At most one upload a day.
+            git("init", "-q", "-b", "main")
+            script = pathlib.Path(folder, "scripts/ci-ios-plan.sh")
+            script.parent.mkdir()
+            script.write_bytes((top / "scripts/ci-ios-plan.sh").read_bytes())
+
+            def plan(*files, message="a"):
+                git("add", "-A")
+                git("commit", "-q", "--allow-empty", "-m", "before")
+                git("tag", "-f", "ios-build-1")
+                for f in files:
+                    pathlib.Path(folder, f).parent.mkdir(parents=True, exist_ok=True)
+                    pathlib.Path(folder, f).write_text(f"{time.monotonic_ns()}")
+                git("add", "-A")
+                git("commit", "-q", "-m", message)
+                return subprocess.run(["bash", script], check=True, capture_output=True, text=True).stdout.strip()
+
+            for one in [*beside, "blood/ios/app/PhoneView.m", "blood/ios/app/project.yml", *(f"{folders[name]}x.blood" for name in ours)]:
+                self.assertEqual(plan(one), "testflight", one)
+            others = [f"{folders[name]}x.blood" for name in have if name not in ours]
+            self.assertGreater(len(others), 10)
+            self.assertEqual(plan(*others, "blood/ios/x_tests.blood", "blood/ios/app/PhoneTests.swift", "blood/docs/a.md", "blood/pack/switch", "project.yml", "docs/ios.md",
+                                  "scripts/app-store.sh", "scripts/testflight.sh", ".github/workflows/ios.yml"), "none")
+            self.assertEqual(plan("blood/ios/x.blood", message="a [skip testflight]"), "none")
+
+
+class NotOn27(unittest.TestCase):
+    def test_the_list_names_only_what_there_is(self):
+        have, named = facts.packages(), facts.not_on_27()
+        of = {"test": lambda name: any(f'test "{name.split(".", 1)[1]}"' in (facts.ROOT / f).read_text() for f in facts.files() if f.endswith("_tests.blood") and facts.owner(f, have) == name.split(".", 1)[0]),
+              "box": lambda name: f'@"{name}"' in (facts.ROOT / "scripts/drive/picture_tests.m").read_text()}
+        self.assertEqual([one for one in named if not of[one[0]](one[1])], [])
+        self.assertEqual(named, list(dict.fromkeys(named)))
+
+    def test_it_is_named_each_time_and_left_out_only_there(self):
+        texts = {"a/a_tests.blood": 'test "one" {}\ntest "two" {}\n', "a/b_tests.blood": 'test "four" {}\n', "b/b_tests.blood": 'test "three" {}\n', "a/a.blood": ""}
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            for f, text in texts.items():
+                (root / f).parent.mkdir(exist_ok=True)
+                (root / f).write_text(text)
+            listed = "query\na.one (depth 0, Direct) native\na.two (depth 0, Direct) native\nok listed=2\n"
+            for there, args, asks, left in (
+                (False, ("test",), [], False),
+                (False, ("asan", "a"), ["--asan", "--all-reaching", "a/a_tests.blood", "a/b_tests.blood"], False),
+                (True, ("test",), ["--all-reaching", "a.one", "a/b_tests.blood", "b/b_tests.blood"], True),
+                (True, ("ubsan", "a"), ["--ubsan", "--all-reaching", "a.one", "a/b_tests.blood"], True),
+                (True, ("test", "b"), ["--all-reaching", "b/b_tests.blood"], False),
+            ):
+                with self.subTest(there=there, args=args), contextlib.redirect_stdout(io.StringIO()) as said:
+                    with mock.patch.multiple(facts, ROOT=root, files=lambda: sorted(texts), packages=lambda: {"a": ("a",), "b": ("b",)}, not_on_27=lambda: [("test", "a.two"), ("box", "x")], is_27=lambda there=there: there), \
+                            mock.patch.object(facts.subprocess, "run", return_value=mock.Mock(stdout=listed)), mock.patch.object(facts.os, "chdir"), mock.patch.object(facts.os, "execvp") as became:
+                        facts.tests(*args)
+                        self.assertEqual(became.call_args[0], ("blood", ["blood", "--db", f"build/db/{args[0]}", "test", *asks]))
+                        self.assertEqual("left  a.two: not run on macOS 27" in said.getvalue(), left)
+                        facts.chosen("--all")
+                        self.assertIn("left test: not run on macOS 27: a.two\n" if there else "note test: not run on macOS 27, but here: a.two\n", said.getvalue())
+                        facts.left_out("box")
+                        self.assertEqual(said.getvalue().endswith("\nx\n"), there)
 
 
 class Colours(unittest.TestCase):
     def test_no_package_thins_a_finished_colour(self):
         table = "| `a` | none | no |\n"
-        for file, text, found in (("a/b.blood", "x.scale_alpha(0.3)", True), ("a/b.blood", "t.laid(x, 0.3)", False), ("proofs/c.blood", "x.scale_alpha(0.3)", False)):
+        for file, text, found in (("a/b.blood", "x.scale_alpha(0.3)", True), ("a/b.blood", "t.laid(x, 0.3)", False), ("scripts/c.blood", "x.scale_alpha(0.3)", False)):
             with self.subTest(file=file, text=text), tempfile.TemporaryDirectory() as folder:
                 root = pathlib.Path(folder)
                 (root / file).parent.mkdir()
@@ -262,21 +329,17 @@ class Colours(unittest.TestCase):
 
 
 class Map(unittest.TestCase):
-    def problems(self, says, *closing, rust="it_works", more=()):
+    def problems(self, says, *closing, more=()):
         with tempfile.TemporaryDirectory() as folder:
             root = pathlib.Path(folder) / "blood"
             for name, text in (
-                ("scripts/budget.txt", "# STEP PRODUCT TESTS\n6      10 10\n11+12  10 10\n"),
                 ("docs/test-map/made-up.md", f"| `a/src/a.rs` `it_works` | {says} |\n"),
-                ("../rust/crates/a/src/a.rs", "".join(f"#[test]\nfn {name}() {{}}\n" for name in rust.split())),
                 *more,
             ):
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_text(text)
-            with mock.patch.object(facts, "ROOT", root), contextlib.redirect_stdout(io.StringIO()) as said:
-                found = facts.test_map(*closing)
-            self.said = said.getvalue()
-            return found
+            with mock.patch.multiple(facts, ROOT=root, STEPS={"6", "11", "12"}), contextlib.redirect_stdout(io.StringIO()):
+                return facts.test_map(*closing)
 
     def test_no_test_says_that_words_are_absent_that_it_could_never_hear(self):
         # Blood's `speak` has a `?` for each byte of "…" and the like, so such words are looked for with `hands.spoken`.
@@ -287,24 +350,6 @@ class Map(unittest.TestCase):
         self.assertFalse(deaf('    assert !r.says().contains(hands.spoken("Open…")) && said.contains("Open…") && !said.contains("Open")'))
         found = [f"{f}: {line.strip()}" for f in facts.files() if f.endswith("_tests.blood") for line in open(f, encoding="utf-8") if deaf(line)]
         self.assertEqual(found, [])
-
-    def test_the_tests_a_macro_makes_count_too(self):
-        plain = "#[test]\n#[ignore]\n// Why.\nfn plain() {}\nfn helper() {}\n"
-        self.assertEqual(facts.rust_tests(plain), {"plain"})
-        # One of each kind the Rust app has, as it is written there.
-        for macro, made in (
-            ("webkit_tests", "    /// Why.\n    fn made() {\n        fn inner() {}\n    }\n"),
-            ("goldens", '    made => "board/busy",\n'),
-            ("goldens", '    made: "open" => "prs",\n'),
-            ("workbenches", '    made => "workbench", "missions/workbench";\n'),
-            ("reached_with_tab", '    made => "missions/board";\n'),
-        ):
-            for test, want in (("$(#[test]\n        ", {"plain", "made"}), ("", {"plain"})):
-                with self.subTest(macro=macro, made=made, makes_tests=bool(test)):
-                    rules = f"macro_rules! {macro} {{\n    () => {{\n        {test}fn $name() {{}}\n    }};\n}}\n"
-                    self.assertEqual(facts.rust_tests(f"{plain}{rules}{macro}! {{\n{made}}}\n"), want)
-        proptest = "proptest! {\n    #![proptest_config(ProptestConfig::with_cases(9))]\n    #[test]\n    fn made(n in 0..9) {}\n}\n"
-        self.assertEqual(facts.rust_tests(plain + proptest), {"plain", "made"})
 
     def test_a_step_is_not_done_while_a_row_waits_for_it(self):
         for says, closing, wants in (
@@ -323,22 +368,21 @@ class Map(unittest.TestCase):
                 self.assertEqual(len(found), 1 if wants else 0, found)
                 self.assertIn(wants or "", "".join(found))
 
-    def test_in_ci_a_change_in_rust_is_a_note_and_a_blood_test_that_is_gone_still_fails(self):
-        row, there = '`a/a_tests.blood` "it works"', ("a/a_tests.blood", 'test "it works" {}\n')
-        new, gone, lost = "made-up.md: a/src/a.rs newer has no row", "made-up.md: a/src/a.rs has no test it_works", 'made-up.md: no test "it works" in a/a_tests.blood'
-        for rust, more, behind, fails in (
-            ("it_works", [there], [], []),
-            ("it_works newer", [there], [new], []),
-            ("newer", [there], [gone, new], []),
-            ("it_works", [], [], [lost]),
-            ("it_works newer", [], [new], [lost]),
+    def test_what_a_row_names_of_ours_has_to_be_there(self):
+        there = ("a_tests.blood", 'test "it works" {}\n'), ("scripts/drive/cases/a.txt", "")
+        for says, more, wants in (
+            ("not covered: why", (), None),
+            ('`a_tests.blood` "it works"', there, None),
+            ('`a_tests.blood` "it works"', (), 'no test "it works" in a_tests.blood'),
+            ('`a_tests.blood` "it works", "another"', there, 'no test "another" in a_tests.blood'),
+            ("`scripts/drive/cases/a.txt`", there, None),
+            ("`scripts/drive/cases/a.txt`", (), "no case scripts/drive/cases/a.txt"),
+            ("later: why", (), "no reason and no later step"),
         ):
-            with self.subTest(rust=rust, more=more):
-                self.assertEqual(self.problems(row, "--notes", rust=rust, more=more), fails)
-                self.assertEqual([one for one in self.said.splitlines() if one.startswith("note ")], [f"note {one}" for one in behind])
-                for by_hand in ((), ("6",)):
-                    self.assertEqual(sorted(self.problems(row, *by_hand, rust=rust, more=more)), sorted(behind + fails))
-                    self.assertNotIn("note ", self.said)
+            with self.subTest(says=says, there=bool(more)):
+                found = self.problems(says, more=more)
+                self.assertEqual(len(found), 1 if wants else 0, found)
+                self.assertIn(wants or "", "".join(found))
 
 
 class Shows(unittest.TestCase):
@@ -355,6 +399,123 @@ class Shows(unittest.TestCase):
                 log.flush()
                 said = subprocess.run(["/bin/bash", "-c", shows + '; shows "$1"', "-", log.name], check=True, capture_output=True, text=True).stdout
                 self.assertEqual(said.splitlines(), ["        " + line for line in [*first, "FAIL  at the end", *end]])
+
+
+class Again(unittest.TestCase):
+    """The part of check.sh that reads the results, with made-up steps and a Mac that is free after a moment."""
+    TIMED = "  rerun: blood test 'a.b (timed)'"
+    ANOTHER = "  rerun: blood test 'a.c'"
+
+    def results(self, *steps, alone=0, free=3):
+        script = (facts.ROOT / "scripts/check.sh").read_text()
+        part = script[script.index("# Whether a busy Mac may be why"):script.index("step deps ")] + script[script.index("# What gets another run"):script.index("# These start real programs")]
+        with tempfile.TemporaryDirectory() as folder:
+            at = pathlib.Path(folder)
+            (at / "scripts").mkdir()
+            stub = at / "scripts/facts.py"
+            stub.write_text(f'#!/bin/bash\nn=$(($(cat turns 2>/dev/null || echo 0) + 1)); echo $n >turns; [ $n -ge {free} ] || {{ echo "a measurement is running"; exit 1; }}\n')
+            box = at / "scripts/drive/box_tests.sh"
+            box.parent.mkdir()
+            box.write_text(f"#!/bin/bash\necho box, after $(cat turns) looks; exit {alone}\n")
+            again = at / "scripts/grouped.py"
+            again.write_text(f'#!/bin/bash\necho "$*, after $(cat turns) looks"; exit {alone}\n')
+            for one in stub, box, again:
+                one.chmod(0o755)
+            begins = f"logs=. names=() pids=()\nshows() {{ cat \"$1\"; }}\nsleep() {{ :; }}\nown() {{ (\"$@\"); }}\nhands() {{ echo hands, after $(cat turns) looks; return {alone}; }}\ntests() {{ echo tests $1, after $(cat turns) looks; return {alone}; }}\n"
+            for name, code, lines in steps:
+                (at / f"{name}.log").write_text("\n".join(lines) + "\n")
+                begins += f"(exit {code}) & names+=({name}) pids+=($!)\n"
+            done = subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part + "exit $failed"], cwd=at, capture_output=True, text=True, timeout=60)
+            self.assertEqual(done.stderr, "")
+            return done.returncode, [line for line in done.stdout.splitlines() if "after 3 looks" in line and "FAIL" not in line or ", alone" in line]
+
+    def test_what_was_only_late_runs_again_once_the_mac_is_free_and_that_counts(self):
+        late = ("asan", 1, [self.ANOTHER, "listed=0 failed=10 skipped=0 refused=0"])
+        for step, says in ((late, "ok    asan, alone: --again ./asan.log asan, after 3 looks"), (("test", 75, ["late  a.b"]), "ok    test, alone: --again ./test.log test, after 3 looks"),
+                           (("hands", 75, ["FAIL  that took longer than 5 s"]), "ok    hands, alone: hands, after 3 looks"),
+                           (("box", 75, ["FAIL a picture took longer than 2 s"]), "ok    box, alone: box, after 3 looks")):
+            with self.subTest(step=step[0]):
+                self.assertEqual(self.results(step), (0, [says]))
+                code, said = self.results(step, alone=1)
+                self.assertEqual((code, said[0]), (1, f"FAIL  {step[0]}, alone"))
+
+    def test_what_failed_in_another_way_too_is_red_at_once(self):
+        for step in (("asan", 1, [self.TIMED, "listed=0 failed=11 skipped=0 refused=0"]), ("ubsan", 1, ["  crash cases=1: signal 11: ", self.TIMED, "listed=0 failed=1 skipped=0 refused=0"]), ("asan", 1, [self.TIMED, "listed=0 failed=1 skipped=0 refused=1"]), ("test", 1, [self.TIMED]),
+                     ("hands", 1, ["FAIL  that took longer than 5 s", "FAIL  the box"]), ("box", 1, ["FAIL a picture took longer than 2 s", "FAIL a letter"]), ("map", 75, [])):
+            with self.subTest(step=step):
+                self.assertEqual(self.results(step), (1, []))
+        # What a sanitizer finds says nothing about how busy the Mac is.
+        for found in "AddressSanitizer: heap-buffer-overflow", "UndefinedBehaviorSanitizer: undefined-behavior":
+            self.assertEqual(self.results(("asan", 1, [f"SUMMARY: {found}", self.TIMED, "listed=0 failed=1 skipped=0 refused=0"])), (1, []))
+        # Beside one that was only late, too: that one still gets its run.
+        code, said = self.results(("map", 1, []), ("hands", 75, []))
+        self.assertEqual((code, len(said)), (1, 1))
+
+    def test_told_to_stop_it_ends_its_steps_and_all_that_these_started_and_nothing_else(self):
+        script = (facts.ROOT / "scripts/check.sh").read_text()
+        long = f"sleep 9{os.getpid()}"
+        # A step that doesn't hear it, one with a grandchild, and one whose child has a group of its own.
+        steps = f"""for one in "trap '' TERM INT; {long}; :" "({long}; :) | cat" "set -m; {long} & wait"; do /bin/bash -c "$one" & done\n"""
+        part = script[script.index("# Told to stop"):script.index("if ! why=")] + steps
+        beside = subprocess.Popen(long.split())
+        for what, told, code, wants in ("wait", signal.SIGINT, 130, 1), ("wait", signal.SIGTERM, 143, 1), ("exit 3", None, 3, 4):
+            with self.subTest(what=what, told=told):
+                # In the background, where the tests run, INT isn't heard by itself.
+                check = subprocess.Popen(["/bin/bash", "-c", part + what], stderr=subprocess.DEVNULL, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+                time.sleep(1)
+                if told:
+                    check.send_signal(told)
+                self.assertIn(check.wait(10), (code, 128 - code))
+                left = subprocess.run(["pgrep", "-f", f"^{long}$"], capture_output=True, text=True).stdout.split()
+                self.assertEqual(len(left), wants)
+        for one in left:
+            os.kill(int(one), signal.SIGKILL)
+        beside.wait()
+
+    def test_the_check_says_how_busy_the_mac_is_when_it_begins_and_ends(self):
+        script = (facts.ROOT / "scripts/check.sh").read_text().splitlines()
+        self.assertEqual((script.count("load"), script.index("load") < script.index("logs=build/check"), script[-3]), (2, True, "load"))
+        said = subprocess.run(["/bin/bash", "-c", "\n".join(line for line in script if line.startswith(("load() ", "ours() ", "busy() "))) + "\nload"], capture_output=True, text=True).stdout
+        self.assertRegex(said, r"^      load \d+[.,]\d+ \d+[.,]\d+ \d+[.,]\d+, \d+ cores \d+% busy; \d+ blood, \d+ clawban, \d+ of our tests\n$")
+
+    def test_the_sanitizers_start_when_the_other_tests_are_done_however_those_ended(self):
+        script = (facts.ROOT / "scripts/check.sh").read_text()
+        part = script[script.index("tests() {"):script.index("some box ")]
+        for runs, wants in ("check test asan ubsan", ["test begins", "test ends", "asan", "ubsan"]), ("check asan ubsan", ["asan", "ubsan"]):
+            with self.subTest(runs), tempfile.TemporaryDirectory() as folder:
+                at = pathlib.Path(folder, "scripts")
+                at.mkdir()
+                (at / "grouped.py").write_text("#!/bin/bash\necho test begins >>said; sleep 1; echo test ends >>said; exit 1\n")
+                (at / "facts.py").write_text("#!/bin/bash\necho $2 >>said\n")
+                for one in at.iterdir():
+                    one.chmod(0o755)
+                begins = f"logs=.; echo 0 >check.code; packages() {{ :; }}; runs() {{ [[ ' {runs} ' = *\" $1 \"* ]]; }}; some() {{ ! runs $1 || \"${{@:2}}\" & }}\n"
+                subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part + "wait"], cwd=folder, timeout=30)
+                said = pathlib.Path(folder, "said").read_text().splitlines()
+                self.assertEqual(said[:-2] + sorted(said[-2:]), wants)
+
+    def test_lint_begins_with_what_a_good_check_made_and_else_from_nothing(self):
+        part = (facts.ROOT / "scripts/check.sh").read_text().split("\nlint() {")[1].split("\n}\n")[0]
+        for code, there, clean, wants in (0, 1, 0, ["copy"]), (0, 1, 1, ["copy"]), (1, 1, 0, ["nothing"]), (0, 0, 0, ["nothing"]):
+            with self.subTest(code=code, there=there, clean=clean), tempfile.TemporaryDirectory() as folder:
+                does = f"""mkdir -p build/db/lint scripts; {'mkdir build/db/check; ' * there}logs=.; runs() {{ :; }}; (sleep 0.3; echo {code} >check.code) &
+                    blood() {{ [ -d build/db/lint ] && echo copy >>said || echo nothing >>said; }}; printf '#!/bin/bash\nexit {clean}\n' >scripts/facts.py; chmod +x scripts/facts.py\n"""
+                done = subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + does + "lint() {" + part + "\n}\nlint"], cwd=folder, capture_output=True, text=True, timeout=30)
+                self.assertEqual((done.returncode, pathlib.Path(folder, "said").read_text().split()), (clean, wants), done.stderr)
+
+    def test_the_box_is_only_late_when_no_program_of_it_failed_in_another_way(self):
+        script = (facts.ROOT / "scripts/drive/box_tests.sh").read_text()
+        ends = script[script.index("failed=0"):].replace('"$(scripts/facts.py left_out box)"', "")
+        names = re.search(r"for one in (.*); do", ends)[1].split()
+        for codes, wants in ({}, 0), ({"picture": 75}, 75), ({"picture": 75, "box": 75}, 75), ({"picture": 75, "copy": 1}, 1), ({"picture": 1, "box": 75}, 1), ({"box": 139}, 1):
+            with self.subTest(codes=codes), tempfile.TemporaryDirectory() as folder:
+                programs = pathlib.Path(folder, "build/drive")
+                programs.mkdir(parents=True)
+                for name in names:
+                    (programs / f"{name}_tests").write_text(f"#!/bin/bash\nexit {codes.get(name, 0)}\n")
+                    (programs / f"{name}_tests").chmod(0o755)
+                done = subprocess.run(["/bin/bash", "-c", "set -euo pipefail\n" + ends], cwd=folder, env={**os.environ, "HOME": folder}, capture_output=True, text=True)
+                self.assertEqual((done.returncode, done.stdout.split()), (wants, [f"{name}:" for name in names]), done.stderr)
 
 
 class Alone(unittest.TestCase):
@@ -461,6 +622,16 @@ class Sheets(unittest.TestCase):
             with self.subTest(text=text[-60:]):
                 self.assertEqual(facts.runs_as_press(text), found)
 
+    def test_reserved_slot_ranges_match_and_stay_disjoint(self):
+        good = {
+            "kit/composer/view.blood": "pub const DROPS: u32 = 0x4000_0000\n",
+            "kit/moving.blood": "pub const MOVING_SLOTS: u32 = 0x8000_0000\n",
+            "shell/native/shell.h": "enum : uint32_t { DROP_SLOTS = 0x40000000, MOVING_SLOTS = 0x80000000 };\n",
+        }
+        self.assertEqual(facts.slot_ranges(good), [])
+        self.assertIn("overlaps", " ".join(facts.slot_ranges({**good, "kit/composer/view.blood": "pub const DROPS: u32 = 0x8000_0000\n", "shell/native/shell.h": "enum : uint32_t { DROP_SLOTS = 0x80000000, MOVING_SLOTS = 0x80000000 };\n"})))
+        self.assertIn("DROP_SLOTS", " ".join(facts.slot_ranges({**good, "kit/composer/view.blood": "pub const DROPS: u32 = 0x2000_0000\n"})))
+
 
 class Built(unittest.TestCase):
     def test_a_program_of_other_code_is_refused_and_a_change_that_is_not_in_it_is_none(self):
@@ -486,6 +657,8 @@ class Built(unittest.TestCase):
                 put("build/one", "from before anybody wrote that down")
                 self.assertIn("isn't built from", facts.build("--built", "up:one")[0])
                 self.assertEqual((facts.build("up:one"), facts.build("--built", "up:one")), ([], []))
+                with mock.patch.object(facts, "PROGRAMS", {"both": ("up:one", "low:two"), "first": ("up:one",)}):
+                    self.assertEqual([len(facts.build(*args)) for args in (["--built", "both"], ["--built", "first"], ["first", "both"], ["--built", "both"])], [1, 0, 0, 0])
                 for at, counts in ("up/main.blood", True), ("low/main.blood", True), ("low/new.c", True), ("workspace.blood", True), ("other/main.blood", False), ("low/main_tests.blood", False):
                     with self.subTest(at=at):
                         was = (root / at).read_text() if (root / at).is_file() else None
@@ -499,26 +672,35 @@ class Built(unittest.TestCase):
 
 
 class Lint(unittest.TestCase):
-    def found(self, *names, severity="advice"):
-        """What it says when lint has a finding in each of these, with one package in the top folder and one under scripts/."""
+    def found(self, *names, severity="advice", accepted=()):
+        """What it says when lint has a finding in each of these, with one package in the top folder, one below it and one under scripts/."""
         findings = [{"def_name": name, "rule": "sleep_in_test", "message": "it sleeps", "severity": severity} for name in names]
         with tempfile.TemporaryDirectory() as folder:
             root = pathlib.Path(folder)
-            (root / "AGENTS.md").write_text("| `web` | none | yes |\n| `webtest` | `web` | yes |\n")
-            for place, name in (("web", "web"), ("scripts/web", "webtest")):
+            (root / "AGENTS.md").write_text("| `web` | none | yes |\n| `sites.web` | none | yes |\n| `webtest` | `web` | yes |\n")
+            for place, name in (("web", "web"), ("sites/web", "sites.web"), ("scripts/web", "webtest")):
                 (root / place).mkdir(parents=True)
                 (root / place / "package.blood").write_text(f'Package {{ name: "{name}" }}')
-            with mock.patch.object(facts, "ROOT", root), mock.patch("sys.stdin", io.StringIO(json.dumps({"findings": findings}))):
+            with mock.patch.object(facts, "ROOT", root), mock.patch.object(facts, "ACCEPTED", dict.fromkeys(accepted, "why")), mock.patch("sys.stdin", io.StringIO(json.dumps({"findings": findings}))):
                 return facts.lint()
 
     def test_our_packages_are_named_wherever_they_lie_and_blood_s_are_not(self):
-        for name in ("web.ask", "webtest.a test: with a. dot"):
+        for name in ("web.ask", "sites.web.ask", "webtest.a test: with a. dot"):
             with self.subTest(name=name):
                 self.assertEqual(self.found("ui.row", name), [f"{name}: sleep_in_test: it sleeps"])
-        self.assertEqual(self.found("ui.row", "website.page"), [])
+        self.assertEqual(self.found("ui.row", "website.page", "sites.other.ask"), [])
 
     def test_a_warning_is_named_even_when_it_is_none_of_ours(self):
         self.assertEqual(self.found("ui.row", severity="warning"), ["ui.row: sleep_in_test: it sleeps"])
+
+    def test_an_accepted_finding_is_left_out_by_its_full_name_and_rule_and_named_once_it_is_gone(self):
+        ask, other = ("web.ask", "sleep_in_test"), ("web.ask", "another_rule")
+        self.assertEqual(self.found("web.ask", accepted=[ask]), [])
+        self.assertEqual(self.found("web.ask", "web.asks", accepted=[ask]), ["web.asks: sleep_in_test: it sleeps"])
+        self.assertEqual(len(self.found("web.ask", accepted=[other])), 2)
+        self.assertIn("web.ask", self.found("ui.row", accepted=[ask])[0])
+        # Lint fails for a warning, and an accepted finding of ours doesn't hide which.
+        self.assertEqual(self.found("web.ask", "ui.row", severity="warning", accepted=[ask]), ["ui.row: sleep_in_test: it sleeps"])
 
     def test_no_findings_at_all_is_not_a_pass(self):
         with mock.patch("sys.stdin", io.StringIO("{}")):

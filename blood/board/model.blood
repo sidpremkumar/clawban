@@ -124,14 +124,7 @@ pub struct Column {
 pub struct Slot { pub col: u64, pub ix: u64 }
 
 /// Puts `x` before what is at `at`, or last.
-fn put<T>(mut v: Vec<T>, at: u64, move x: T) {
-    v.push(move x)
-    let ix = v.len() - 1
-    while ix > at {
-        v.swap(ix, ix - 1)
-        ix -= 1
-    }
-}
+fn put<T>(mut v: Vec<T>, at: u64, move x: T) { v.insert(std.num.min(at, v.len()), move x) catch { std.NotFound { .. } => return } }
 
 /// Moves a card or, with `column`, a whole column. False, and nothing changes, when there is no such place.
 pub fn move_to(mut cols: Vec<Column>, column: bool, from: Slot, to: Slot) -> bool {

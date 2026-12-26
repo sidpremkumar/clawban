@@ -116,9 +116,9 @@ pub fn List.refused(mut s: List, why: str) {
 /// What is wrong, or "".
 fn List.trouble(s: List) -> str { trouble_of(s.why, s.page, s.zone_minutes) }
 
-fn trouble_of(why: str, page: Option<data.PullsPage>, zone_minutes: i64) -> str {
+fn trouble_of(why: str, known: Option<data.PullsPage>, zone_minutes: i64) -> str {
     if why != "" { return helped(why) }
-    let .Some(page) = page else { return "" }
+    let .Some(page) = known else { return "" }
     if page.paused_until is .Some(at) { return "GitHub rate limit low · PR updates paused until ${clock(at, zone_minutes)}" }
     helped(page.trouble.clone() ?? "")
 }

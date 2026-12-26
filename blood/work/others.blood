@@ -27,25 +27,25 @@ pub layer OtherFiles: outside.Others needs { Sys, std.os.Libc, std.sys.Fs, std.s
 }
 
 priv fn make(folder: str, under: str) needs { std.sys.Fs } fails { outside.Failed, std.sys.IoError } {
-    if !outside.is_below(folder, under) { fail refused("That isn't a folder below $under.") }
-    if !(std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(under))?.kind is .Dir) { fail refused("$under isn't a folder.") }
+    if !outside.is_below(folder, under) { fail outside.refused("That isn't a folder below $under.") }
+    if !(std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(under))?.kind is .Dir) { fail outside.refused("$under isn't a folder.") }
     let at = under.clone()
     for name in folder[under.len() + 1..].clone().split("/") {
         at = "$at/$name"
         std.sys.Fs.create_dir_mode(at, NEW_FOLDER_MODE) catch { e => if !(e.kind is .Exists) { fail e } }
         // What is there already may be something else. A link will do when it leads to a folder.
-        if !(std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(at))?.kind is .Dir) { fail refused("$at isn't a folder.") }
+        if !(std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(at))?.kind is .Dir) { fail outside.refused("$at isn't a folder.") }
     }
 }
 
 priv fn whole(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { outside.Failed } {
-    if !path.starts_with("/") || path.contains("\0") { fail refused("That isn't the whole path of a file.") }
+    if !path.starts_with("/") || path.contains("\0") { fail outside.refused("That isn't the whole path of a file.") }
     let out = std.bytes.Bytes.new()
     try {
         // One that nobody writes to would hold an ordinary `open` for ever, if it is a pipe.
         let fd = std.sys.Fs.open(path, .ReadNonBlock)?
         defer std.sys.Fs.close_quiet(move fd)
-        if !(std.sys.Fs.stat_fd(fd)?.kind is .File) { fail refused("Something else than a file has that name.") }
+        if !(std.sys.Fs.stat_fd(fd)?.kind is .File) { fail outside.refused("Something else than a file has that name.") }
         while out.len() <= MOST_FILE && std.sys.Fs.read_some(fd, mut out)? > 0 {}
     } catch {
         std.sys.IoError { kind, .. } => {
@@ -54,13 +54,13 @@ priv fn whole(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { outside
         }
         _ => ?
     }
-    if out.len() > MOST_FILE { fail refused("The file is too big.") }
+    if out.len() > MOST_FILE { fail outside.refused("The file is too big.") }
     .Some(std.bytes.Bytes.into_vec(move out))
 }
 
 /// Never more than [[MOST_FILE]] at once, whatever `most` says.
 priv fn some(path: str, under: str, from: u64, most: u64) -> Option<outside.Part> needs { Sys } fails { outside.Failed } {
-    if !outside.is_below(path, under) { fail refused("That isn't a file below $under.") }
+    if !outside.is_below(path, under) { fail outside.refused("That isn't a file below $under.") }
     // The folder that `under` is in.
     let above = std.path.parent(under) ?? "/"
     let bytes = Vec.zeroed_u8(std.num.min<u64>(most, MOST_FILE))
@@ -74,13 +74,13 @@ priv fn some(path: str, under: str, from: u64, most: u64) -> Option<outside.Part
 /// What `errno` says about something below `under`.
 priv fn is_there(error: i32, under: str) -> bool fails { outside.Failed } {
     if error == std.os.ENOENT { return false }
-    if error == std.os.ELOOP || error == std.os.EPERM || error == std.os.ENOTDIR { fail refused("That isn't a plain file or folder of yours below $under.") }
+    if error == std.os.ELOOP || error == std.os.EPERM || error == std.os.ENOTDIR { fail outside.refused("That isn't a plain file or folder of yours below $under.") }
     if error != 0 { fail outside.Failed { fault: .Unreadable, why: "It can't be read.", quoted: std.sys.io_of(error, "").kind.message() } }
     true
 }
 
 priv fn listed_in(folder: str, under: str, most: u32, links: u32) -> Option<Vec<outside.Found>> needs { Sys } fails { outside.Failed } {
-    if folder != under && !outside.is_below(folder, under) || !outside.is_below("$under/a", under) { fail refused("That isn't a folder below $under.") }
+    if folder != under && !outside.is_below(folder, under) || !outside.is_below("$under/a", under) { fail outside.refused("That isn't a folder below $under.") }
     let above = std.path.parent(under) ?? "/"
     let buffer = Vec.zeroed_u8(65_536)
     let length: u64 = 0
@@ -89,7 +89,7 @@ priv fn listed_in(folder: str, under: str, most: u32, links: u32) -> Option<Vec<
         buffer = Vec.zeroed_u8(buffer.len() * 4)
         error = Sys.list(ended([above.clone()]), ended(["${folder[above.len()..]}"]), Sys.user(), most, links, mut buffer, mut length)
     }
-    if error == std.os.EFBIG { fail refused("That folder holds more than $most files and folders.") }
+    if error == std.os.EFBIG { fail outside.refused("That folder holds more than $most files and folders.") }
     if !is_there(error, under)? { return .None }
     let out: Vec<outside.Found> = []
     let entries = std.text.from_utf8_lossy(buffer[0..length]).split("\0")
@@ -119,7 +119,7 @@ fn change(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) needs { std.os.
     if was.is_some() { std.sys.Fs.rename(temp, file)? } else {
         // A rename would replace one that somebody else has just made.
         std.sys.Fs.link_os(std.path.OsPath.from_str(temp), std.path.OsPath.from_str(file)) catch {
-            e => if e.kind is .Exists { fail refused(CHANGED) } else { fail e }
+            e => if e.kind is .Exists { fail outside.refused(CHANGED) } else { fail e }
         }
     }
     // The content is whole either way, so a disk that can't sync a folder is no reason to report a failure.
@@ -129,13 +129,13 @@ fn change(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) needs { std.os.
 /// The folder stays open from the first look to the last step, so a link that takes its place, or the file's, leads nowhere.
 priv fn put(path: str, was: Option<Vec<u8>>, now: Vec<u8>) needs { Sys, std.sys.Random } fails { outside.Failed } {
     let parts = path.split("/")
-    if parts.len() < 3 || !outside.is_below(path, "/${parts[1]}") { fail refused("That isn't the whole path of a file.") }
+    if parts.len() < 3 || !outside.is_below(path, "/${parts[1]}") { fail outside.refused("That isn't the whole path of a file.") }
     let name = parts[parts.len() - 1].clone()
-    let random = std.sys.Random.bytes(8) catch { std.os.Errno { code } => fail refused("macOS gave no random numbers for a new file.") }
+    let random = std.sys.Random.bytes(8) catch { std.os.Errno { code } => fail outside.refused("macOS gave no random numbers for a new file.") }
     let folder = "${path[0..path.len() - name.len() - 1]}"
     let error = Sys.save(ended([folder]), ended([name]), ended([".${std.text.to_hex(random)}.clawban-tmp"]), Sys.user(), if was.is_some() { 1 } else { 0 }, was.clone() ?? [], now)
-    if error == std.os.EEXIST { fail refused(CHANGED) }
-    if error == std.os.ELOOP || error == std.os.EPERM || error == std.os.ENOTDIR { fail refused("Something on the way is a link, or that isn't a plain file of yours.") }
+    if error == std.os.EEXIST { fail outside.refused(CHANGED) }
+    if error == std.os.ELOOP || error == std.os.EPERM || error == std.os.ENOTDIR { fail outside.refused("Something on the way is a link, or that isn't a plain file of yours.") }
     if error != 0 { fail outside.Failed { fault: .Refused, why: "The file can't be changed.", quoted: std.sys.io_of(error, "").kind.message() } }
 }
 
@@ -143,7 +143,7 @@ priv fn took_away(temp: str) needs { std.sys.Fs } { let _ = (try std.sys.Fs.remo
 
 const CHANGED: str = "The file has changed since Clawban read it, so it stays as it is."
 
-priv fn is_still(path: str, was: Option<Vec<u8>>) needs { std.sys.Fs } fails { outside.Failed } { if whole(path)? != was { fail refused(CHANGED) } }
+priv fn is_still(path: str, was: Option<Vec<u8>>) needs { std.sys.Fs } fails { outside.Failed } { if whole(path)? != was { fail outside.refused(CHANGED) } }
 
 /// The new content on the disk, beside its target. Nothing is left when it fails.
 priv fn staged(file: str, bytes: [u8], mode: u32) -> str needs { std.os.Libc, std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {

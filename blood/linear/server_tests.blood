@@ -81,13 +81,13 @@ layer Made(state: Shared<std.sync.Mutex<Server>>): outside.Web, outside.Secrets,
     fn may_set() fails { outside.Failed } {}
     // Nothing here starts a program.
     fn find(tool: str) -> Option<str> { .None }
-    fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } { fail failed(.NotFound, "No program here.") }
-    fn follow(what: outside.Run) -> u64 fails { outside.Failed } { fail failed(.NotFound, "No program here.") }
+    fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } { fail outside.failed(.NotFound, "No program here.") }
+    fn follow(what: outside.Run) -> u64 fails { outside.Failed } { fail outside.failed(.NotFound, "No program here.") }
     fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } { .None }
     fn stop(program: u64) {}
     fn set(name: str, value: Option<outside.Secret>) fails { outside.Failed } {
         Shared.with_mutex(state) { mut s =>
-            if !s.keeps { fail failed(.Refused, "The disk is full.") }
+            if !s.keeps { fail outside.failed(.Refused, "The disk is full.") }
             if value is .Some(secret) { s.secrets.insert(name.clone(), secret.expose()) } else { let _ = s.secrets.remove(name) }
         }
     }

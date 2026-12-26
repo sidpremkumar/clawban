@@ -55,7 +55,7 @@ priv fn after_checks(mut agent: data.Agent, card: data.Card, mut board: data.Boa
     } else if pull.checks == .Failing {
         let commit: str = pull.head ?? ""
         let head: str = if !commit.is_empty() { commit.clone() } else if pull.branch is .Some(branch) && !branch.is_empty() { branch.clone() } else { "pr-${pull.number}" }
-        let short: str = if commit.is_empty() { "" } else { " (${first_chars(commit, 7)})" }
+        let short: str = if commit.is_empty() { "" } else { " (${base.first_chars(commit, 7)})" }
         count(mut agent, card, mut board, Failure {
             attempt: "pr:${pull.url}|$head", text: "PR #${pull.number} CI checks failing: ${pull.title}", usual: .CiLoop
             summary: "PR #${pull.number} checks failing$short"
@@ -85,8 +85,8 @@ priv fn count(mut agent: data.Agent, card: data.Card, mut board: data.Board, fai
     guard.last_failure_signature = .Some(mark)
     // Once it is known that something on the Mac has to change, only another such thing says more.
     if kind.is_of_the_mac() || !guard.kind.is_of_the_mac() { guard.kind = kind }
-    let summary: str = one_line(failure.summary)
-    if !summary.is_empty() { guard.summary = .Some(cap(summary, 180)) }
+    let summary: str = base.one_line(failure.summary)
+    if !summary.is_empty() { guard.summary = .Some(base.cut(summary, 180, true)) }
     if guard.paused_at.is_none() && guard.bounce_count >= FAILURES { guard.paused_at = .Some(at) }
     put(mut agent.loop_guard, .Some(guard.clone()))
     if guard.paused_at.is_none() { return }
@@ -105,7 +105,7 @@ priv fn tell_of_loop(agent: data.Agent, guard: data.LoopGuard, card: data.Card, 
     if guard.summary is .Some(last) { detail.push("\n\nLatest failure: $last") }
     detail.push("\n\nOpen the card to fix the blocker and click **Reset Loop & Resume** (or send with `reset_loop: true`).")
     // From the card and the moment, as a command that sees many pull requests may need more new ids than it was given.
-    let id: base.TextId<base.of.InboxItem> = base.TextId<base.of.InboxItem> { text: "loop-${first_chars(card.id.text(), 8)}-${at.ms / 1000}" }
+    let id: base.TextId<base.of.InboxItem> = base.TextId<base.of.InboxItem> { text: "loop-${base.first_chars(card.id.text(), 8)}-${at.ms / 1000}" }
     // Reviewed, so that it doesn't wait for the captain.
     board.inbox.push(json.keep(data.InboxItem {
         card_id: .Some(card.id), created_at: at, detail, id: id.clone(), kind: .Action, reviewed_at: .Some(at)
@@ -136,7 +136,7 @@ priv fn signature(text: str, kind: data.LoopKind) -> str {
         in_word = true
     }
     out.push(lower[from..])
-    let flat: str = first_chars(one_line(out), 160).trim()
+    let flat: str = base.first_chars(base.one_line(out), 160).trim()
     if flat.is_empty() { loop_name(kind) } else { flat }
 }
 
@@ -158,12 +158,7 @@ priv fn changing(text: [u8], at: u64, in_word: bool) -> (u64, str) {
 
 priv fn in_token(b: u8) -> bool { b == '_' || is_word(b.to_u32()) }
 priv fn ends_token(text: [u8], at: u64) -> bool { at >= text.len() || !in_token(text[at]) }
-priv fn has_at(text: [u8], at: u64, word: str) -> bool {
-    let wanted: [u8] = word
-    if at + wanted.len() > text.len() { return false }
-    for i in 0..wanted.len() { if text[at + i] != wanted[i] { return false } }
-    true
-}
+priv fn has_at(text: [u8], at: u64, word: str) -> bool { at <= text.len() && std.bytes.starts_with(text[at..], word) }
 
 /// Whether the text at `at` has this shape: `0` is a digit, `h` a hexadecimal one, `t` a t or a space, anything else itself.
 priv fn fits(text: [u8], at: u64, shape: str) -> bool {

@@ -26,7 +26,7 @@ fn Step.seat(mut step: Step, mut m: data.Mission, now: data.Coordinator, was: Op
         if m.mate is .Some(there) && data.same_thread(there.value.thread_id, now.thread_id) { return }
         fail no(OVER, m.title)
     }
-    if has_mate(m) && m.mate is .Some(there) {
+    if m.has_mate() && m.mate is .Some(there) {
         if data.same_thread(there.value.thread_id, now.thread_id) {
             m.mate = .Some(json.Kept<data.Coordinator> { value: now.clone(), extras: there.extras.clone() })
             return
@@ -153,7 +153,7 @@ fn reminders_for(missions: Vec<json.Kept<data.Mission>>, site: Site, seat: data.
         .Captain => "${all_questions(missions)}${continues(missions, site)}"
         .Minion => ""
         .MissionMate(id) => {
-            let own: Vec<json.Kept<data.Mission>> = missions.filter { m => m.value.id == id && m.value.phase.is_open() && has_mate(m.value) }
+            let own: Vec<json.Kept<data.Mission>> = missions.filter { m => m.value.id == id && m.value.phase.is_open() && m.value.has_mate() }
             if own.is_empty() { "" } else { "${own_questions(own[0].value)}${continues(own, site)}" }
         }
     }

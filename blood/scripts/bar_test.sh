@@ -1,13 +1,16 @@
 #!/bin/bash
-# Where shell/native/menu.m puts an app's menus in the menu bar. It is built by itself, with no window, no Dock icon and no Blood.
+# Where shell/native/menu.m puts an app's menus in the menu bar, and that the loop gets the line that was picked and the link that
+# macOS hands over (links.m). It is built by itself, with no window, no Dock icon and no Blood, and talks to no other process.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build
-clang -std=c23 -fobjc-arc -Wall -Wextra -Werror -Ishell/native -framework AppKit -x objective-c - shell/native/menu.m -o build/bar_test <<'END'
+clang -std=c23 -fobjc-arc -Wall -Wextra -Werror -Ishell/native -framework AppKit -x objective-c - shell/native/{menu,links}.m -o build/bar_test <<'END'
 #import "shell.h"
 NSWindow *shell_window(uint64_t host) { (void)host; return nil; }
 void shell_wake(void) {}
-void shell_bar(const uint8_t *text, size_t len);
+void shell_bar(const uint8_t *text, size_t len), shell_links_start(void);
+int64_t shell_menu_picked(uint64_t tray);
+uint64_t shell_link_next(uint8_t *text, size_t cap);
 
 static NSMenu *add(NSMenu *main, NSString *title) {
     NSMenuItem *item = [main addItemWithTitle:title action:nil keyEquivalent:@""];
@@ -33,6 +36,26 @@ int main(void) {
         return 1;
     }
     puts("the first menu goes into the app's own, also when it is empty");
+
+    // A pick in the bar and one in the menu of the app's item there, which is made here but not put up.
+    static const char tray[] = "0\te\t\tShow\n0\te\t\tQuit\n";
+    [main.itemArray[1].submenu performActionForItemAtIndex:0];
+    [shell_make_menu((const uint8_t *)tray, sizeof tray - 1, shell_menus(1)) performActionForItemAtIndex:1];
+    int64_t bar = shell_menu_picked(0), item = shell_menu_picked(1);
+    if (bar != 2 || item != 1 || shell_menu_picked(0) != -1 || shell_menu_picked(1) != -1) return printf("picked %lld in the bar and %lld in the item's menu, or one twice\n", bar, item), 1;
+    puts("a pick is told once, with its line, and the bar's isn't the item's");
+
+    // The event is only given to this process's own handler: nothing is sent.
+    static const char link[] = "clawban://board/G\u00e4rten";
+    shell_links_start();
+    NSAppleEventDescriptor *event = [NSAppleEventDescriptor appleEventWithEventClass:kInternetEventClass eventID:kAEGetURL targetDescriptor:nil returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
+    [event setParamDescriptor:[NSAppleEventDescriptor descriptorWithString:@(link)] forKeyword:keyDirectObject];
+    AppleEvent reply = { typeNull, NULL };
+    OSErr went = [NSAppleEventManager.sharedAppleEventManager dispatchRawAppleEvent:event.aeDesc withRawReply:&reply handlerRefCon:&reply];
+    uint8_t text[64] = { 0 };
+    uint64_t small = shell_link_next(text, 4), whole = shell_link_next(text, sizeof text), after = shell_link_next(text, sizeof text);
+    if (went || small != sizeof link - 1 || whole != small || after || strcmp((char *)text, link)) return printf("the link: %d, %llu, %llu, %llu, %s\n", went, small, whole, after, text), 1;
+    puts("a link is told once and whole, and stays until there is room for it");
 }
 END
 build/bar_test

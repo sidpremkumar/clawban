@@ -1,6 +1,7 @@
 // Web pages on the phone, locked down as shell/native/page.m does it on the Mac.
 #import "PageView.h"
 #import "PhoneView.h"
+#import "../../shell/native/ahead.h"
 #import <Network/Network.h>
 #import <WebKit/WebKit.h>
 
@@ -25,6 +26,9 @@ static NSString *const FITS = @"(async () => { for (;;) {"
     "if (wide) document.querySelector('meta[name=viewport]')?.setAttribute('content', wide);"
     "webkit.messageHandlers.ours.postMessage(Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0));"
     "} })()";
+
+// The rule of ahead.h. Each page has it before it loads anything.
+static WKContentRuleList *g_ahead;
 
 static WKContentWorld *ours(void) { return [WKContentWorld worldWithName:@"clawban"]; }
 static NSTimeInterval seconds(void) { return NSProcessInfo.processInfo.systemUptime; }
@@ -98,6 +102,8 @@ BOOL pageOpens(NSURL *url, NSTimeInterval since) {
     /// When the user last pressed something in it; 0 once that has opened something. And since when posts are counted.
     NSTimeInterval _pressed, _counted, _restarted;
     NSString *_html;
+    /// What is to be shown once `g_ahead` is there.
+    NSString *_waits;
     /// iOS ends the page's process when it needs the memory. Such a page comes back by itself, unless it only just did.
     BOOL _clear;
 }
@@ -185,10 +191,26 @@ static NSString *const ASKS = @"<script>{ const say = when => { const p = docume
     [_tells forget];
     [_fits forget];
     _pressed = 0;
-    _loads++;
     // Without it a page flashes white while it loads.
     _web.opaque = !clear;
     _web.backgroundColor = _web.scrollView.backgroundColor = clear ? UIColor.clearColor : UIColor.whiteColor;
+    _waits = html;
+    if (g_ahead) { [self begin:html failed:nil]; return; }
+    // Without it nothing is shown. The next page tries it again.
+    __weak PageView *view = self;
+    make_ahead(^(WKContentRuleList *list, NSError *error) {
+        if (list) g_ahead = list;
+        [view begin:html failed:error];
+    });
+}
+
+/// Unless another page came meanwhile, or this one was closed.
+- (void)begin:(NSString *)html failed:(NSError *)error {
+    if (_waits != html) return;
+    _waits = nil;
+    if (!g_ahead || asked(@"-norule")) { [self did:PageFailed text:error.localizedDescription ?: @"no rules"]; return; }
+    [_web.configuration.userContentController addContentRuleList:g_ahead];
+    _loads++;
     _load = [_web loadHTMLString:html baseURL:nil];
 }
 
@@ -221,6 +243,7 @@ static NSString *const ASKS = @"<script>{ const say = when => { const p = docume
 
 - (void)close {
     _did = nil;
+    _waits = nil;
     [_web stopLoading];
     _web.navigationDelegate = nil;
     [_tells forget];

@@ -23,7 +23,7 @@ fn series_in(answer: std.json.Value, legend: str) -> Option<data.Series> fails {
         let types: Vec<Option<str>> = [json.text_in(f, "type") for f in fields_of(frame)]
         if types.contains(.Some("time")) { for t in types { if t == .Some("number") { count += 1 } } }
     }
-    if count > MOST_SERIES { fail refused("That query gives $count series; a canvas can show $MOST_SERIES. Group them, or ask for the top ones.") }
+    if count > MOST_SERIES { fail outside.refused("That query gives $count series; a canvas can show $MOST_SERIES. Group them, or ask for the top ones.") }
     let names: Vec<str> = ["time"]
     let points: Vec<(i64, u64, str)> = []
     for frame in frames {

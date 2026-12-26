@@ -33,7 +33,12 @@ pub fn objects_in(from: std.json.Value, key: str) -> Option<Vec<std.json.Value>>
 /// The same for a list that is a whole answer.
 pub fn objects_of(list: std.json.Value) -> Option<Vec<std.json.Value>> {
     if !list.is_array() { return .None }
+    .Some(items(list).filter({ item => item.is_object() }))
+}
+
+/// All that a list has in it. Nothing for what is no list.
+pub fn items(list: std.json.Value) -> Vec<std.json.Value> {
     let out: Vec<std.json.Value> = []
-    for i in 0..list.len() { if list.at_view(i) is .Some(item) { if item.is_object() { out.push(item.to_owned()) } } }
-    .Some(out)
+    if list.is_array() { for i in 0..list.len() { if list.at_view(i) is .Some(item) { out.push(item.to_owned()) } } }
+    out
 }

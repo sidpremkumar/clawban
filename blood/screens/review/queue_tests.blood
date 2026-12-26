@@ -352,3 +352,20 @@ test "a repository that is spelled with other capitals is the same one, folded a
     p.a.s.pins([pr(38)])
     assert p.edits().0.contains(data.ReviewEdit.Pinned([shouted]))
 }
+
+test "the sheet for a link shows all that it says, also in the smallest window and with the largest text" {
+    for size in [1.0f64, 1.8] {
+        let p = stocked()
+        let page = review_page(BOARD, data.ReviewConfig { seen: seen_all([37]), selected: .Some(json.keep(pr(37))) })
+        page.cards = [data.CardRow { board: id(BOARD), column: id(70), id: id(9), order: json.Order {}, title: "Rotate the lamps", pulls: [a_pull(41, "Lamps"), a_pull(42, "Rope")] }]
+        p.a.s.show(page)
+        p.a.t = kit.Theme.new(.Dark, .Mac, kit.Zoom.nearest(size))
+        p.input(.Resize { width: 900.0, height: 560.0 })
+        p.a.s.begins(.Add(Adding { link: ui.TextField { value: "no link" } }), mut ui.Cmds.new<QueueIn>())
+        p.settle()
+        assert p.says("That isn't a pull request link.")
+        let sheet = kit.panel_id(p.a.s.above)
+        let all = sheet.child("body").child("all")
+        std.test.assert_eq("at $size", hands.cut_off(p.w, sheet, [all.child("link"), all.child("help"), all.child("cards")]), "")
+    }
+}

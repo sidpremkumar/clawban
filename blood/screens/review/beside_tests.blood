@@ -77,6 +77,7 @@ test "the first message says what the pull request is, that nothing is to be cha
         "Size: 2 files, +12 -3.\nCI: 2 passed, 1 failing, 1 pending.", "`gh pr diff 37 --repo acme/garden`", "at the head commit a1b2c3d4e5.", "Description:\nTrips can come back.", "Changed files (1):\n- app/gate.txt (+12 -3)"
         "- app/gate.txt:7 by linus: Is this needed?", "write it as `path:line`", "Only ask who I linked."
     ] { std.test.assert_eq(words, text.contains(words), true) }
+    assert data.first_spoken(text, true).0 == .Instructions
     assert text.ends_with("\n\nIs it safe?") && !text.contains("That isn't every check")
     assert opening(data.PullPage { checks_cut: true, ..page.clone() }, "?", mark()).contains("1 pending. That isn't every check: look at the rest yourself.")
     // Somebody else wrote these, so only so much of them goes along.
@@ -139,7 +140,7 @@ test "a description can't end the block it is in, however it is cut, and nobody 
     k.a.s.fence = .None
     k.a.s.on(.Start, mut ui.Cmds.new<BesideIn>())
     k.settle()
-    assert k.starts().is_empty() && k.says("macOS gave no random number, so nobody was asked.") && k.a.s.unsent().len() == 1
+    assert k.starts().is_empty() && k.says("macOS gave no random number, so nobody was asked.") && k.a.s.sent.unsent().len() == 1
     k.press("Start")
     assert k.starts().len() == 1 && k.a.s.fence == .Some(mark())
 }
@@ -160,7 +161,7 @@ test "nothing starts before the user presses, one press starts one chat, and a f
     let k = seated(.Some(review_board(data.ReviewConfig {})))
     assert k.starts().is_empty() && k.says("Who do you want to talk to?") && k.says("A chat just for garden#37.") && k.a.s.talk().is_none()
     k.asks_own("Is it safe?")
-    assert k.starts().is_empty() && k.a.s.unsent().len() == 1
+    assert k.starts().is_empty() && k.a.s.sent.unsent().len() == 1
     k.press("Start")
     k.input(.Key { key: .Enter, mods: ui.Mods {} })
     k.a.s.on(.Ask { words: "Why?" }, mut ui.Cmds.new<BesideIn>())
@@ -168,13 +169,13 @@ test "nothing starts before the user presses, one press starts one chat, and a f
     assert all.len() == 1 && all[0].1 == .Pull { pull: address(37), title: "Undo deleting a trip" } && all[0].2 == opening(a_page(), "Is it safe?", mark()) && k.says("Starting the thread…")
     assert k.a.s.went(all[0].0, .Refused(data.Refused { why: "T3 Code isn't running." })) && !k.a.s.went(all[0].0, .Done)
     k.settle()
-    assert k.says("T3 Code isn't running.") && !k.says("Starting the thread…") && k.a.s.unsent().len() == 1 && k.starts().is_empty()
+    assert k.says("T3 Code isn't running.") && !k.says("Starting the thread…") && k.a.s.sent.unsent().len() == 1 && k.starts().is_empty()
     // The next try is the user's.
     k.press("Start")
     let again = k.starts()
     assert again.len() == 1 && k.a.s.went(again[0].0, .Done) && k.says("Who do you want to talk to?")
     k.takes(review_board(with_thread("new")))
-    assert k.a.s.talk() is .Some(it) && it.0 == thread("new") && k.says("The thread's messages") && k.a.s.unsent().is_empty()
+    assert k.a.s.talk() is .Some(it) && it.0 == thread("new") && k.says("The thread's messages") && k.a.s.sent.unsent().is_empty()
     assert !k.outs().any({ one => one is .Put { .. } })
 }
 
@@ -197,7 +198,7 @@ test "what is typed beside a question that was pressed goes into the chat's box,
     k.a.s.goes_to(address(37), .Some(a_page()))
     let put = k.outs()
     assert put.len() == 1 && put[0] is .Put { thread: to, words } && to == thread("new") && words == "Is the undo tested?"
-    assert [one.words.clone() for one in k.a.s.unsent()] == ["Another one"]
+    assert [one.words.clone() for one in k.a.s.sent.unsent()] == ["Another one"]
     // Another board has neither the chat nor the question.
     k.takes(review_board(data.ReviewConfig {}, 2))
     assert k.a.s.talk().is_none() && k.a.s.words(k.a.s.pull_row()) == ""
@@ -213,9 +214,9 @@ test "a question stays while its board is there and for reviews, and goes with i
         k.takes(review_board(data.ReviewConfig {}, 2))
         k.asks_own("Why?")
         k.a.s.has_boards([row_of(1), row_of(2), row_of(3)])
-        assert [one.words.clone() for one in k.a.s.unsent()] == ["Is it safe?", "Why?"]
+        assert [one.words.clone() for one in k.a.s.sent.unsent()] == ["Is it safe?", "Why?"]
         if is_deleted { k.a.s.has_boards([row_of(2), row_of(3)]) } else { k.takes(data.Board { review: .None, ..review_board(data.ReviewConfig {}, 1, false) }) }
-        assert [one.words.clone() for one in k.a.s.unsent()] == ["Why?"]
+        assert [one.words.clone() for one in k.a.s.sent.unsent()] == ["Why?"]
     }
 }
 
@@ -345,4 +346,21 @@ test "a press with Command names a file, lines, a comment and a check in the cha
     assert d.a.s.shows("$path:$n", mut cmds) && d.a.s.tab is .Files && d.a.s.files.cursor == .Some(Cursor { file: 0, from: at, at })
     // A line that the diff doesn't have leaves the user on the file, and another file is none of this page's.
     assert d.a.s.shows("$path:99999", mut cmds) && !d.a.s.shows("else/where.txt:1", mut cmds) && !d.a.s.shows(path, mut cmds)
+}
+
+test "the sheet for a new buddy shows all of it, also in the smallest window, with the largest text and with why it wasn't started" {
+    for size in [1.0f64, 1.8] {
+        let k = seated(.Some(review_board(data.ReviewConfig {})))
+        k.press("New Review Buddy…")
+        k.input(.Commit { text: "Owl" })
+        k.a.t = kit.Theme.new(.Dark, .Mac, kit.Zoom.nearest(size))
+        k.input(.Resize { width: 900.0, height: 560.0 })
+        let sheet = kit.panel_id(ui.key("window").child("buddy"))
+        let both = sheet.child("body").child("both")
+        std.test.assert_eq("at $size", hands.cut_off(k.w, sheet, [both.child("named"), both.child("faces")]), "")
+        k.a.s.on(.StartBuddy, mut ui.Cmds.new<BesideIn>())
+        assert k.a.s.went(k.starts()[0].0, .Refused(data.Refused { why: "T3 Code isn't running, so no thread could be started for it." }))
+        k.settle()
+        std.test.assert_eq("refused at $size", hands.cut_off(k.w, sheet, [both.child("named"), both.child("faces")]), "")
+    }
 }

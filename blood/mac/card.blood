@@ -33,15 +33,15 @@ struct CardHere {
     news: u64 = 0
     /// How often the look had changed when the page got the columns' colors.
     themed: u64 = 0
-    /// By the number of a command here, the screen's own number for it, and that of a sheet.
-    asked: Vec<(u64, u64)> = []
-    sheet_asked: Vec<(u64, u64)> = []
     /// What the page or a sheet wants to know. Each is read once.
     asks: Vec<data.Read> = []
     /// As the user dragged it.
     width: f32 = screens.captain.WIDTH
     edge: kit.Edge = kit.Edge { side: .Left }
+    slide: kit.Fade = kit.Fade.new()
 }
+/// Between a card's page and the open panel nothing slides: one is in the other's place at once.
+fn Window.card_fold(w: Window) -> str { if w.panel.is_open() { "" } else if w.card.on.is_some() { "open" } else { "folded" } }
 
 /// `middle` is what the board and the panel share.
 fn CardHere.new(middle: ui.Id) -> CardHere {
@@ -73,13 +73,6 @@ fn Window.close_card(mut w: Window, gone: bool = false) {
     w.panel.covered = false
 }
 
-/// How a command ended. True when it was the page's or a sheet's and that says why.
-fn Window.card_went(mut w: Window, n: u64, how: Ended) -> bool {
-    if take_own(mut w.card.asked, n) is .Some(own) { return w.card.screen.went(own, how.plain()) }
-    if take_own(mut w.card.sheet_asked, n) is .Some(own) { return w.card.sheets.went(own, how.plain()) }
-    false
-}
-
 /// For `recover`. Empty when there is nothing.
 fn CardHere.unsent(c: CardHere) -> str {
     let all = c.screen.unsent()
@@ -88,23 +81,21 @@ fn CardHere.unsent(c: CardHere) -> str {
 /// The same, when the app opens.
 fn CardHere.bring_back(mut c: CardHere, unsent: str) { c.screen.bring_back(std.json.decode<Vec<screens.card.Kept>>(unsent) ?? []) }
 
-/// Does what the page and its sheets gave out. Whatever the app can't do yet is named. A sheet that opens or closes wants the keyboard.
+/// Does what the page and its sheets gave out. A sheet that opens or closes wants the keyboard.
 priv fn Mac.heed_pages(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
-    let later = ""
     for out in std.mem.replace(mut a.window.card.screen.outs, []) {
         if out is .Wish { card, wish: .Labels } { a.open_sheet(.Labels, card, mut cmds); continue }
         if out is .Wish { card, wish: .Delete } { a.asks_delete(card, mut cmds); continue }
         if out is .Wish { card, wish: .LinkIssue } { a.open_sheet(.Ticket, card, mut cmds); continue }
-        let no = a.window.heed_page(out)
+        a.window.heed_page(out)
         // The keyboard goes back to the card on the board.
         if out is .Close { a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.take_keys(mut asked) } }
-        if no != "" { later = no }
     }
     for out in std.mem.replace(mut a.window.card.sheets.outs, []) {
         match out {
             .Do { n, command } => {
                 a.window.act(command.clone())
-                a.window.card.sheet_asked.push((a.window.count, n))
+                a.window.owes(.Sheet, n)
             }
             .Ask(source) => a.window.card.wants(.Sources(source.clone()))
             .Read(read) => a.window.card.wants(read)
@@ -118,7 +109,6 @@ priv fn Mac.heed_pages(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
                 else { a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.take_keys(mut asked) } }
         }
     }
-    if later != "" { a.not_yet(later, mut cmds) }
 }
 
 /// The question before a card is deleted, from its page's menu and from the board's.
@@ -139,11 +129,11 @@ priv fn Mac.deletes(mut a: Mac, yes: bool, mut cmds: ui.Cmds<Msg>) {
 /// Once, however often it is asked for before the answer is there.
 priv fn CardHere.wants(mut c: CardHere, read: data.Read) { if !c.asks.contains(read) { c.asks.push(read.clone()) } }
 
-fn Window.heed_page(mut w: Window, out: screens.card.Out) -> str {
+fn Window.heed_page(mut w: Window, out: screens.card.Out) {
     match out {
         .Do { n, command, secret } => {
             w.act(command.clone(), secret)
-            w.card.asked.push((w.count, n))
+            w.owes(.Card, n)
         }
         .Ask(source) => w.card.wants(.Sources(source.clone()))
         .Wish { card, wish } => match wish {
@@ -169,7 +159,6 @@ fn Window.heed_page(mut w: Window, out: screens.card.Out) -> str {
         .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
         .Close => w.close_card()
     }
-    ""
 }
 
 priv fn CardHere.page_of(c: CardHere, card: base.Id<base.of.Card>) -> Option<(data.CardPage, u64)> {
@@ -303,10 +292,13 @@ fn Window.card_reads(w: Window) -> Vec<data.Read> {
 }
 
 fn draw_page(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
-    let wide = w.beside_wide()
-    v.stack("card", ui.Box { w: kit.pt(wide), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Column)), clip_children: true }) }) { mut v =>
+    let wide = if w.card.on.is_some() { w.beside_wide() } else { 0.0 }
+    let look = ui.Style { bg: .Some(t.color(.Column)), clip_children: true, transition: if wide > 0.0 { w.card.slide.slide(w.card_fold(), v.now_ns) } else { .Snap } }
+    v.stack("card", ui.Box { w: kit.pt(wide), h: .Fill, style: v.style(look) }) { mut v =>
+        v.spring_size()
+        if w.card.on.is_none() { return }
         v.describe(0, "Card panel")
-        v.col("inside", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 1.0 } }) { mut v =>
+        v.col("inside", ui.Box { w: kit.pt(wide), h: .Fill, pad: ui.Insets { left: 1.0 }, style: v.style(ui.Style { fade_enter: w.panel.is_open() }) }) { mut v =>
             v.scope("own", { move what: screens.card.In => Msg.Card { what: .Page { what: move what } } }) { mut v =>
                 kit.head(mut v, "bar", kit.HeadLook { title: "Card" }, t) { mut v => kit.icon_button(mut v, "close", "Close panel", "xmark", kit.ButtonLook {}, t, .Close) }
                 if w.card.screen.card() == w.card.on { screens.card.draw(mut v, "page", w.card.screen, t) } else { kit.empty_state(mut v, "opening", .Loading, "", "Opening the card", "", t) { _ => } }
@@ -321,7 +313,7 @@ fn draw_page_over(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     if w.card.on.is_some() && w.card.screen.card() == w.card.on { v.scope("card-over", { move what: screens.card.In => Msg.Card { what: .Page { what: move what } } }) { mut v => screens.card.draw_over(mut v, "all", w.card.screen, t) } }
     if w.card.sheets.shown().is_some() { v.scope("card-sheet", { move what: screens.card.SheetIn => Msg.Card { what: .Sheet { what: move what } } }) { mut v => screens.card.draw_sheet(mut v, "all", w.card.sheets, t) } }
     let .Some(it) = w.card.deleting else { return }
-    v.stack("card-gone", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+    v.stack("card-gone", ui.Box { w: .Fill, h: .Fill, style: v.style(kit.over_all(true, t)) }) { mut v =>
         let f = kit.Foot { go: if it.issue.is_some() { "Delete and Archive" } else { "Delete Card" }, danger: true }
         kit.question(mut v, "Delete this card?", it.words(), f, t, Msg.Card { what: .Delete { yes: false } }, .Card { what: .Delete { yes: true } })
     }

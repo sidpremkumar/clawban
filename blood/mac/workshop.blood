@@ -93,7 +93,7 @@ priv fn WorkshopHere.cached_board_info(ws: WorkshopHere, id: base.Id<base.of.Boa
 }
 
 /// Live `WKWebView` driver implementing `workshop.LiveSurface` over `shell.Stages`.
-/// When `token` is non-empty, opens through `open_owned` (`HttpOnly; SameSite=Strict` cookie auth on `127.0.0.1:<front-door>`).
+/// When `token` is non-empty, opens through `open_owned` (`HttpOnly; SameSite=Strict` cookie auth on `localhost:<front-door>`).
 layer WkStage(host: u64, slot: u32, token: str): workshop.LiveSurface needs { shell.Stages } {
     fn open(url: str) -> bool {
         if !token.is_empty() { shell.Stages.open_owned(host, slot, std.bytes.of_str(url), std.bytes.of_str(token)) != 0 }
@@ -911,7 +911,7 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                 .StopWorld { id } => { a.window.orders.push(.Workshop(.StopWorld { id: id.clone() })); changed = true }
                 .RebuildGraph => { a.window.orders.push(.Workshop(.RebuildGraph)); changed = true }
                 .StartLearn { repo, extra_routes } => { a.window.orders.push(.Workshop(.StartLearn { repo: repo.clone(), extra_routes: extra_routes.clone() })); changed = true }
-                .ProbeLearn { world_id } => { a.window.orders.push(.Workshop(.ProbeLearn { world_id: world_id.clone() })); changed = true }
+                .ProbeLearn { world_id, mutating_route } => { a.window.orders.push(.Workshop(.ProbeLearn { world_id: world_id.clone(), mutating_route: mutating_route.clone() })); changed = true }
                 .MergeLearn { expected_head, expected_source, snapshot_name } => { a.window.orders.push(.Workshop(.MergeLearn { expected_head, expected_source, snapshot_name: snapshot_name.clone() })); changed = true }
                 .QuerySnapshot { snapshot } => { a.window.orders.push(.Workshop(.QuerySnapshot { snapshot: snapshot.clone() })); changed = true }
                 .CheckLearnStaleness => { a.window.orders.push(.Workshop(.CheckLearnStaleness)); changed = true }

@@ -6,7 +6,7 @@ const RESOLVE: str = "mutation($$id:ID!){resolveReviewThread(input:{threadId:$$i
 const UNRESOLVE: str = "mutation($$id:ID!){unresolveReviewThread(input:{threadId:$$id}){thread{id}}}"
 const LABELING_MS: u64 = 30_000
 
-fn named_pull(pull: str) -> PullId fails { outside.Failed } { PullId.parse(pull) ?? fail refused("That isn't the address of a pull request.") }
+fn named_pull(pull: str) -> PullId fails { outside.Failed } { PullId.parse(pull) ?? fail outside.refused("That isn't the address of a pull request.") }
 
 fn act_on(held: Shared<std.sync.Mutex<Held>>, pull: str, what: data.PullAct) needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     let id = named_pull(pull)?
@@ -16,15 +16,15 @@ fn act_on(held: Shared<std.sync.Mutex<Held>>, pull: str, what: data.PullAct) nee
         .Review { head, verdict, text, comments } => {
             let event = match verdict { .Approve => "APPROVE", .RequestChanges => "REQUEST_CHANGES", .Comment => "COMMENT" }
             // The commit that was read, which the numbers of the lines are from. Without it GitHub would take the newest one.
-            if !is_commit(head) { fail refused("A review is only sent for the commit that was looked at, and none was named.") }
+            if !is_commit(head) { fail outside.refused("A review is only sent for the commit that was looked at, and none was named.") }
             let parts: Vec<(str, str)> = [("event", quoted(event)), ("commit_id", quoted(head))]
             if !text.words().is_empty() { parts.push(("body", quoted(text.words()))) }
             // The number of a line means that line only at the commit it was read at.
-            if comments.any({ c => c.head_sha != head }) { fail refused("It wasn't sent: a comment is about another commit than the review.") }
+            if comments.any({ c => c.head_sha != head }) { fail outside.refused("It wasn't sent: a comment is about another commit than the review.") }
             let on_lines: Vec<str> = [on_line(c) for c in comments]
             if !on_lines.is_empty() { parts.push(("comments", list(on_lines))) }
             // GitHub would put it on the old commit and say nothing. For a merge it compares them itself.
-            if printed(held, gh(["api", path.clone(), "--jq", ".head.sha"], true, REVIEWING_MS))?.trim() != head { fail refused("It wasn't sent: the pull request has other commits than the ones you looked at. Refresh it to see them.") }
+            if printed(held, gh(["api", path.clone(), "--jq", ".head.sha"], true, REVIEWING_MS))?.trim() != head { fail outside.refused("It wasn't sent: the pull request has other commits than the ones you looked at. Refresh it to see them.") }
             let _ = send(held, "POST", "$path/reviews", object(parts))?
         }
         .Reply { thread, text } => change(held, REPLY, [("id", quoted(thread)), ("body", quoted(text.words()))])?
@@ -36,13 +36,13 @@ fn act_on(held: Shared<std.sync.Mutex<Held>>, pull: str, what: data.PullAct) nee
         }
         .Labels { add, remove } => label(held, id, add, remove)?
         .RerunFailed { check } => {
-            let (repo, run) = data.actions_run(check) ?? fail refused("Only a check of GitHub's own Actions can be run again from here.")
+            let (repo, run) = data.actions_run(check) ?? fail outside.refused("Only a check of GitHub's own Actions can be run again from here.")
             // The address is whatever the service behind the check wrote.
-            if !std.text.eq_ignore_ascii_case(repo, id.repo.text()) { fail refused("That check belongs to another repository.") }
+            if !std.text.eq_ignore_ascii_case(repo, id.repo.text()) { fail outside.refused("That check belongs to another repository.") }
             let _ = printed(held, gh(["run", "rerun", "$run", "--failed", "--repo", repo.clone()], false, REVIEWING_MS))?
         }
         .Merge { head, method, as_admin } => merge(held, id, head, method, as_admin)?
-        .Run { .. } => fail refused("A command of the user's own is looked up first.")
+        .Run { .. } => fail outside.refused("A command of the user's own is looked up first.")
     }
 }
 
@@ -78,14 +78,12 @@ priv fn is_commit(head: str) -> bool { head.len() >= 40 && std.bytes.of_str(head
 
 /// Only the commit the user saw. GitHub compares it as it merges, so nothing can slip in between.
 priv fn merge(held: Shared<std.sync.Mutex<Held>>, id: PullId, head: str, method: data.MergeMethod, as_admin: bool) needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
-    if !is_commit(head) { fail refused("A pull request is only merged at the commit that was looked at, and none was named.") }
+    if !is_commit(head) { fail outside.refused("A pull request is only merged at the commit that was looked at, and none was named.") }
     let args: Vec<str> = ["pr", "merge", id.url(), match method { .Squash => "--squash", .Merge => "--merge", .Rebase => "--rebase" }, "--match-head-commit", head.clone()]
     // Past rules that aren't met.
     if as_admin { args.push("--admin") }
-    let went = try printed(held, gh(args, false, REVIEWING_MS))
-    if went is .Err(why) {
-        if why.quoted.contains("Head branch was modified") { fail outside.Failed { fault: .Refused, why: "It wasn't merged: it has other commits than the ones you looked at.", quoted: why.quoted.clone() } }
-        fail why.clone()
+    let _ = printed(held, gh(args, false, REVIEWING_MS)) catch {
+        why => if why.quoted.contains("Head branch was modified") { fail outside.Failed { fault: .Refused, why: "It wasn't merged: it has other commits than the ones you looked at.", quoted: why.quoted.clone() } } else { fail why }
     }
 }
 

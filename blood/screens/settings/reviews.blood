@@ -70,8 +70,7 @@ fn Screen.act(mut s: Screen, move what: ActionIn, mut cmds: ui.Cmds<In>) {
             s.actions.push(Action.of(json.keep(data.ReviewAction { command: "", id: "action-$n", title: "" })))
             cmds.focus(s.section_id("reviews").child(ACTIONS).child("action-$n").child("line").child("label").child("title").child("text"))
         }
-        .Remove { at } => if at < s.actions.len() {
-            let _ = try s.actions.remove(at)
+        .Remove { at } => if (try s.actions.remove(at)).is_ok() {
             s.actions_changed = true
             s.save()
         }

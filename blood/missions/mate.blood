@@ -39,7 +39,9 @@ fn brief(m: data.Mission, site: Site) -> str {
     if m.milestone is .Some(name) && !name.is_empty() { parts.push("Milestone: ${base.noted(name)}") }
     let decided: Vec<str> = m.decisions.map { d => "D${d.value.number} ${base.in_a_line(d.value.question)} -> ${d.value.answer}" }
     parts.push(listed("Decisions (the user's words)", decided))
-    parts.push(listed("Assumed by the mate, not decided by the user", m.agent_defaults.map { one => base.noted(one, SAID_MOST) }))
+    let own: Vec<str> = m.users_defaults()
+    parts.push(listed("Set by the user in place of what the mate assumed (binding, they stay whatever `agent_defaults` says)", own.map { one => base.noted(one, SAID_MOST) }))
+    parts.push(listed("Assumed by the mate, not decided by the user", [base.noted(one, SAID_MOST) for one in m.agent_defaults if !own.contains(one)]))
     parts.push(listed("Open questions waiting on the user", m.questions.map { q => base.noted(q.value.question, SAID_MOST) }))
     if m.notes is .Some(notes) && !notes.is_empty() { parts.push("Working notes:\n$notes") }
     if m.plan is .Some(plan) && !plan.is_empty() { parts.push("Plan: $plan") }

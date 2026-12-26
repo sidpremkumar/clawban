@@ -223,7 +223,7 @@ test "a refused refresh asks to sign in again, and a broken server doesn't" {
             assert told_who() == wanted
         }
         // The change itself was never sent, so this must not sound as if nobody knew about it.
-        Shared.with_mutex(state) { mut s => s.fault = .Some(failed(.TimedOut, "")) }
+        Shared.with_mutex(state) { mut s => s.fault = .Some(outside.failed(.TimedOut, "")) }
         assert told_failure((try outside.Linear.save(.None, data.IssueChange {})).error()?) == "Unreachable: Linear's sign-in server took too long to answer."
         Shared.with_mutex(state) { mut s =>
             s.fault = .None

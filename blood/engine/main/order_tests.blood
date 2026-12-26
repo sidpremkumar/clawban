@@ -121,7 +121,7 @@ priv fn set_mode(path: str, mode: u32) needs { std.sys.Fs, std.os.Libc } fails {
 /// What the folder has been left with, and what a start of the engine makes of it: a refusal that says this, or so many boards.
 priv struct Left { name: str = "", text: str = "", is_shut: bool = false, is_ours: bool = false, refusal: str = "", boards: u64 = 0 }
 
-test "the first board is made once, only in a folder that was read to its end and has nothing of anybody's, and nothing there is written over" {
+test "the first board is made once, only in a folder that was read to its end and has nothing of anybody's, and nothing there is written over (timed)" {
     provide { std.sys.Host, std.os.Libc, engine.Limits, engine.Codes, rules.Rules, missions.Rules, linear.Sync, outside.CommonCrypto, outside.AppleHashes, files.NoNotes } {
         let (none, gone, old) = (std.json.encode(json.keep(data.Workspace {})), "aren't in their folder", "from an older Clawban")
         let done = data.Workspace { boards: [json.keep(data.Board { created_at: today(), id: base.Id { uuid: std.Uuid { hi: 1, lo: 1 } }, name: "Garden", sort_order: json.Order { value: 1.0 }, completed_at: .Some(today()) })] }

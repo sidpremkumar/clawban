@@ -1,1 +1,0 @@
-**The board's mate is now its captain.** What your instructions call the board's mate is now the board's **captain**, and its messages reach you as `[Board captain]`. You are still the mate of your mission. The tools keep their names (`clawban_post_to_board`, `clawban_tell_mate`).

@@ -8,25 +8,12 @@ const GUESS: f32 = 48.0
 const SETTLED: u64 = 25
 const SETTLED_IN_TRAY: u64 = 10
 
-/// Where something lives. The window goes there.
-@derive(Eq) pub enum Place {
-    Card(base.Id<base.of.Card>)
-    /// The chat of the card's agent.
-    Chat(base.Id<base.of.Card>)
-    /// The app the card's agent runs in, T3 Code or Rex.
-    App { card: base.Id<base.of.Card>, is_rex: bool }
-    /// A page that an agent asks the user to open, always an `http` or `https` address.
-    Page { url: str }
-    /// A `clawban://` link in what the minion wrote. The window looks up whether there is such a thing.
-    Link { url: str }
-}
-
 pub enum Out {
     /// For the engine. `went` hears how it went, by the same number. `secret`: there is one in it, so the window hides it, as it does
     /// for the chat.
     Do { n: u64, command: data.Command, secret: bool = false }
     /// Only after a press of the user's.
-    Show(Place)
+    Show(screens.sent.Place)
     /// For a screen reader: it stands on the screen already.
     Say { text: str }
     /// Words or code out of a message, for the clipboard.
@@ -47,7 +34,7 @@ pub enum In {
     Dismiss { key: str }
     /// The captain takes it up with the user.
     Discuss { key: str }
-    Show(Place)
+    Show(screens.sent.Place)
     /// Opens the tray, or closes it.
     Tray
     /// Shows what was settled, or hides it.
@@ -92,7 +79,7 @@ pub struct Inbox {
     tab: List
     tray: List
     /// By the items' keys, of every board.
-    sent: screens.sent.Sent = screens.sent.Sent.new()
+    pub sent: screens.sent.Sent = screens.sent.Sent.new()
     /// The tab shows the message board.
     has_crew: bool = false
     /// The tab is the message board and nothing else, as in the Shipping Yard.
@@ -314,8 +301,8 @@ pub fn Inbox.went(mut s: Inbox, n: u64, how: data.How) -> bool {
     true
 }
 
-pub fn Inbox.on(mut s: Inbox, move what: In, mut cmds: ui.Cmds<In>) {
-    match move what {
+pub fn Inbox.on(mut s: Inbox, move input: In, mut cmds: ui.Cmds<In>) {
+    match move input {
         .Form { key, ask, what } => s.heard(key, ask, move what)
         .More { key } => if s.item(key) is .Some(row) {
             let i = s.sent.typing(key, row.item.id.text)
@@ -375,11 +362,5 @@ pub fn Inbox.measured<Msg>(mut s: Inbox, w: ui.Scene<Msg>, now_ns: u64) -> bool 
     if s.layers.measured(w, now_ns) { tab = true }
     s.tray.scroll.measured(w, s.tray_at.child("room").child("list")) || tab
 }
-
-/// What is typed and not sent, for the next time the app opens. No secret is in it. Empty when there is nothing.
-pub fn Inbox.unsent(s: Inbox) -> str { s.sent.written() }
-
-/// The same, before a board shows.
-pub fn Inbox.bring_back(mut s: Inbox, unsent: str) { s.sent.read_back(unsent) }
 
 pub fn Inbox.next_due(s: Inbox) -> Option<u64> { s.layers.next_due() }

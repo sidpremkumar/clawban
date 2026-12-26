@@ -145,7 +145,7 @@ priv fn start_failed(mut boards: data.Workspace, i: u64, why: str, at: base.Mome
         return
     }
     boards.boards[b].value.inbox.push(json.keep(data.InboxItem {
-        card_id: .Some(id), created_at: at, detail: why.clone(), id: base.TextId<base.of.InboxItem> { text: "start-${first_chars(id.text(), 8)}-${at.ms / 1000}" }
+        card_id: .Some(id), created_at: at, detail: why.clone(), id: base.TextId<base.of.InboxItem> { text: "start-${base.first_chars(id.text(), 8)}-${at.ms / 1000}" }
         kind: .Action, reviewed_at: .Some(at), summary: base.noted("$NOT_STARTED${boards.cards[i].value.title}", SUMMARY_LIMIT)
     }))
 }
@@ -342,7 +342,7 @@ priv fn ways(card: data.Card, board: data.Board, old: data.Agent, new: data.Agen
     }
     if !follows { return out }
     if old.is_all_merged() && new.has_open_pull() && at == .Done {
-        let role: data.ColumnRole = if column_for(board, .Review).is_some() { .Review } else { .InProgress }
+        let role: data.ColumnRole = if board.column_for(.Review).is_some() { .Review } else { .InProgress }
         go(mut out, mut at, board, role, "its agent opened another PR after its work merged")
     }
     // It stays where it is until the work ends.
@@ -360,7 +360,7 @@ priv fn ways(card: data.Card, board: data.Board, old: data.Agent, new: data.Agen
 
 /// A board without such a column leaves the card where it is.
 priv fn go(mut out: Vec<Way>, mut at: data.ColumnRole, board: data.Board, role: data.ColumnRole, why: str) -> bool {
-    if column_for(board, role).is_none() { return false }
+    if board.column_for(role).is_none() { return false }
     at = role
     out.push(Way { role, why: why.clone() })
     true
@@ -381,7 +381,7 @@ priv fn go_ways(mut boards: data.Workspace, i: u64, steps: Vec<Way>, at: base.Mo
         return
     }
     for step in steps {
-        let .Some(to) = column_for(boards.boards[b].value, step.role) else { continue }
+        let .Some(to) = boards.boards[b].value.column_for(step.role) else { continue }
         let column: base.Id<base.of.Column> = boards.boards[b].value.columns[to].value.id
         if shift(mut boards, i, column, .Top, "auto-move: ${step.why}", at)? is .Some(follows) { out.next.push(follows) }
         if step.stops {

@@ -95,6 +95,30 @@ priv fn asks(what: str, folder: files.Folder, stage: Shared<std.sync.Mutex<Stage
             "pane" => from_a_pane(a)
             "crowd" => in_a_crowd(a)
             "held" => while_one_is_held(a, stage)
+            "busy" => while_the_few_are_busy(a, stage)
+            "turns" => {
+                // Two callers and one worker: the next call of one comes just as the worker is done with the other's.
+                let all: Vec<(str, str, str)> = []
+                // Before them, the worker's caller hangs up. It is free again all the same.
+                if move begun(a, call("clawban_inbox", "")) is .Some(fd) {
+                    await_under_way(stage, 1)
+                    std.sys.Net.close_quiet(move fd)
+                }
+                for _ in 0..2u64 { let _ = get(a, "/tools", a.token) }
+                Shared.with_mutex(stage) { mut s => s.is_held = false }
+                scope {
+                    let one = fork { one_after_another(a, 0) }
+                    let two = fork { one_after_another(a, 100) }
+                    for (n, text) in std.tasks.Task.join_ok(move one) { all.push(("call $n", text.clone(), "clawban_get_board {\\\"n\\\":$n} ")) }
+                    for (n, text) in std.tasks.Task.join_ok(move two) { all.push(("call $n", text.clone(), "clawban_get_board {\\\"n\\\":$n} ")) }
+                }
+                all
+            }
+            "waits" | "late" => while_calls_wait(a, stage, what == "late")
+            "burst" => {
+                let all: Vec<str> = together(a, [numbered(i) for i in 0..32u64])
+                [("call $i", all[i].clone(), "clawban_get_board {\\\"n\\\":$i} ") for i in 0..32u64]
+            }
             _ => []
         }
     } catch { std.json.Bad { .. } => [("address", "", "one")], files.Failed { .. } => [("file", "", "one")], std.sys.IoError { .. } => [("mode", "", "one")] }
@@ -212,6 +236,90 @@ priv fn while_one_is_held(a: Address, stage: Shared<std.sync.Mutex<Stage>>) -> V
     }
 }
 
+priv fn numbered(n: u64) -> str { "{\"name\":\"clawban_get_board\",\"arguments\":{\"n\":$n}}" }
+priv fn one_after_another(a: Address, from: u64) -> Vec<(u64, str)> needs { Asking } { [(n, post(a, a.token, numbered(n))) for n in from..from + 100] }
+
+/// Calls these at the same moment. The answers come in the order of the calls.
+priv fn together(a: Address, calls: Vec<str>) -> Vec<str> needs { Asking } {
+    let all: std.sync.Channel<(u64, str)> = std.sync.Channel.unbounded<(u64, str)>()
+    defer std.sync.Channel.release(move all)
+    scope { std.tasks.parallel_for(calls.len(), { i => let _ = all.send((i, post(a, a.token, calls[i]))) }) }
+    all.close()
+    let texts: Map<u64, str> = Map.new()
+    while move (try all.recv()) is .Ok((i, text)) { texts.insert(i, text) }
+    [texts.get(i) ?? "" for i in 0..calls.len()]
+}
+
+/// How many calls to `inbox` are under way, once there are that many.
+priv fn await_under_way(stage: Shared<std.sync.Mutex<Stage>>, many: u64) needs { std.sys.Clock } { while Shared.with_mutex(stage, { mut s => s.under_way }) < many { pause() } }
+
+/// Asks for a tool and doesn't wait for the answer. `.None` when nobody listens.
+priv fn begun(a: Address, body: str) -> Option<std.os.Fd> needs { Asking } {
+    let fd: std.os.Fd = std.sys.Net.connect(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(2_130_706_433), a.port), .None) catch { std.sys.IoError { .. } => return .None }
+    let _ = (try std.sys.Net.send(fd, std.bytes.of_str("POST /call HTTP/1.1\r\nHost: localhost:${a.port}\r\nAuthorization: Bearer ${a.token}\r\nContent-Length: ${body.len()}\r\n\r\n$body"))).is_ok()
+    .Some(move fd)
+}
+
+/// Four calls hang, and nobody waits for the first two of them any more. There are six workers. The engine ends while one call has none yet.
+priv fn while_the_few_are_busy(a: Address, stage: Shared<std.sync.Mutex<Stage>>) -> Vec<(str, str, str)> needs { Asking } {
+    let hang: str = call("clawban_inbox", "")
+    for i in 0..2u64 {
+        if move begun(a, hang) is .Some(fd) {
+            await_under_way(stage, i + 1)
+            std.sys.Net.close_quiet(move fd)
+        }
+    }
+    scope {
+        let slow = fork { together(a, [hang.clone(), hang.clone()]) }
+        await_under_way(stage, 4)
+        let fifth: str = post(a, a.token, call("clawban_get_board", ""))
+        let two = fork { together(a, [hang.clone(), hang.clone()]) }
+        await_under_way(stage, 6)
+        let last: Option<std.os.Fd> = begun(a, call("clawban_list_boards", ""))
+        // These need no worker. Once they are answered, the server has the call before them too.
+        for _ in 0..2u64 { let _ = get(a, "/tools", a.token) }
+        let so_far: u64 = Shared.with_mutex(stage) { mut s => s.ran.len() }
+        Shared.with_mutex(stage) { mut s => s.name = "" }
+        let after: str = "there"
+        for _ in 0..2_000u64 { if !after.is_empty() { pause(); after = get(a, "/tools", a.token) } }
+        Shared.with_mutex(stage) { mut s => s.is_held = false }
+        let all: Vec<(str, str, str)> = [("the fifth", fifth, "clawban_get_board {} "), ("done while all hang", "$so_far", "1"), ("after", if after.is_empty() { "closed" } else { after }, "closed")]
+        if move last is .Some(fd) {
+            all.push(("the last", all_of(fd), "Nothing was done."))
+            std.sys.Net.close_quiet(move fd)
+        }
+        for text in std.tasks.Task.join_ok(move slow) { all.push(("one that hung", text.clone(), "clawban_inbox {} ")) }
+        for text in std.tasks.Task.join_ok(move two) { all.push(("one that hung", text.clone(), "clawban_inbox {} ")) }
+        all
+    }
+}
+
+/// The one worker hangs and three calls wait for it when the engine ends. If `is_late`, it hangs for longer than the server waits.
+priv fn while_calls_wait(a: Address, stage: Shared<std.sync.Mutex<Stage>>, is_late: bool) -> Vec<(str, str, str)> needs { Asking } {
+    let slow: Option<std.os.Fd> = begun(a, call("clawban_inbox", ""))
+    await_under_way(stage, 1)
+    let waiting: Vec<std.os.Fd> = []
+    for i in 0..3u64 { if move begun(a, numbered(i)) is .Some(fd) { waiting.push(move fd) } }
+    for _ in 0..2u64 { let _ = get(a, "/tools", a.token) }
+    Shared.with_mutex(stage) { mut s => s.name = "" }
+    let after: str = "there"
+    for _ in 0..2_000u64 { if !after.is_empty() { pause(); after = get(a, "/tools", a.token) } }
+    // Six times as long as it waits then.
+    if is_late { for _ in 0..60u64 { pause() } }
+    Shared.with_mutex(stage) { mut s => s.is_held = false }
+    let all: Vec<(str, str, str)> = []
+    for fd in move waiting {
+        // The late one says nothing more: its program ends, and that hangs up. This test is a program that goes on.
+        if !is_late { all.push(("one that waits", all_of(fd), "Nothing was done.")) }
+        std.sys.Net.close_quiet(move fd)
+    }
+    if move slow is .Some(fd) {
+        if !is_late { all.push(("the slow one", all_of(fd), "clawban_inbox {} ")) }
+        std.sys.Net.close_quiet(move fd)
+    }
+    all
+}
+
 priv fn checked(what: str, limits: Limits, is_held: bool) -> (u64, Vec<str>, Vec<str>) needs { Host, std.r#test.Asserts, files.Notes } fails { std.sys.IoError, files.Failed, data.Refused } {
     let stage: Shared<std.sync.Mutex<Stage>> = Shared.new_mutex<Stage>(Stage { is_held })
     defer Shared.release_mutex<Stage>(move stage)
@@ -244,17 +352,95 @@ test "a slow tool holds up nobody, and is still answered when the engine ends" {
     provide { files.NoNotes, std.sys.Host, std.os.Libc, std.tasks.PoolTasks, Same, outside.CommonCrypto } { assert checked("held", Limits { workers: 2 }, true)?.0 == 4 }
 }
 
+test "a call goes to one of the few, to another only while these are all at work, and waits only while everybody is" {
+    provide { std.sys.Host, Same, outside.CommonCrypto, outside.AppleHashes } {
+        // How many of the few and of the others are at work, of how many in all, and who is next.
+        let cases: [(u64, u64, u64, Option<bool>); 8] = [(0, 0, 32, .Some(true)), (3, 0, 32, .Some(true)), (4, 0, 32, .Some(false)), (4, 27, 32, .Some(false)), (4, 28, 32, .None), (3, 28, 32, .Some(true)), (1, 0, 2, .Some(true)), (2, 0, 2, .None)]
+        for (few, others, workers, next) in cases {
+            let (s, hub): (Server, engine.Hub) = Server.new(listen()?, Limits { workers })?
+            for i in 0..few + others { s.out.insert(i, i < few) }
+            s.shut(mut hub)
+            assert s.next() == next
+        }
+    }
+}
+
+test "while four calls hang, two of them for callers that are gone, the fifth is answered at once, and one that finds all at work is told when the engine ends" {
+    provide { files.NoNotes, std.sys.Host, std.os.Libc, std.tasks.PoolTasks, Same, outside.CommonCrypto } {
+        let (count, _, ran): (u64, Vec<str>, Vec<str>) = checked("busy", Limits { workers: 6 }, true)?
+        assert count == 9 && ran == [if i == 0 { "clawban_get_board" } else { "clawban_inbox" } for i in 0..7u64]
+    }
+}
+
+test "of 32 calls at the same moment each is done once and gets its own answer" {
+    provide { files.NoNotes, std.sys.Host, std.os.Libc, std.tasks.PoolTasks, Same, outside.CommonCrypto } {
+        // With as many workers, and with so few that most calls wait for one.
+        for workers in [32u64, 6, 1] {
+            let (count, _, ran): (u64, Vec<str>, Vec<str>) = checked("burst", Limits { workers }, false)?
+            assert count == 33 && ran == ["clawban_get_board" for _ in 0..32u64]
+        }
+    }
+}
+
+priv fn comes(id: u64) -> Job { Job { id, asks: .Said(""), shown: .None } }
+
+test "a call that comes just as a worker is done waits for its turn, or is the next at once, and each goes to a worker once" {
+    provide { std.sys.Host, Same, outside.CommonCrypto, outside.AppleHashes } {
+        let (jobs, more): (std.sync.Channel<Job>, std.sync.Channel<Job>) = (std.sync.Channel.unbounded<Job>(), std.sync.Channel.unbounded<Job>())
+        defer { std.sync.Channel.release(move jobs); std.sync.Channel.release(move more) }
+        let (s, hub): (Server, engine.Hub) = Server.new(listen()?, Limits { workers: 1 })?
+        s.shut(mut hub)
+        s.line.push(comes(1))
+        s.hand_out(jobs, more)
+        s.line.push(comes(2))
+        s.hand_out(jobs, more)
+        assert s.line.len() == 1 && s.out.len() == 1
+        // In one turn the worker is done and another call comes. The one that waited longer is next.
+        let _ = s.out.remove(1)
+        s.line.push(comes(3))
+        s.hand_out(jobs, more)
+        s.hand_out(jobs, more)
+        assert s.line.len() == 1 && s.line[0].id == 3 && s.out.contains(2)
+        // Nobody waits any more, and then one comes in the same turn.
+        let _ = s.out.remove(2)
+        s.hand_out(jobs, more)
+        let _ = s.out.remove(3)
+        s.line.push(comes(4))
+        s.hand_out(jobs, more)
+        assert s.line.is_empty() && s.out.contains(4)
+        jobs.close()
+        more.close()
+        let got: Vec<u64> = []
+        while move (try jobs.recv()) is .Ok(job) { got.push(job.id) }
+        assert got == [1, 2, 3, 4] && (try more.recv()).is_err()
+    }
+}
+
+test "two callers that share one worker, each with its next call as soon as it has an answer, get all their answers, though somebody hung up before" {
+    provide { files.NoNotes, std.sys.Host, std.os.Libc, std.tasks.PoolTasks, Same, outside.CommonCrypto } {
+        let (count, _, ran): (u64, Vec<str>, Vec<str>) = checked("turns", Limits { workers: 1 }, true)?
+        assert count == 201 && ran.len() == 201
+    }
+}
+
+test "when the engine ends, calls that wait are told that nothing was done, and none of them runs, also not when the server's time is up" {
+    provide { files.NoNotes, std.sys.Host, std.os.Libc, std.tasks.PoolTasks, Same, outside.CommonCrypto } {
+        for (what, grace_ms, many) in [("waits", 20_000u64, 5u64), ("late", 50, 1)] {
+            let (count, _, ran): (u64, Vec<str>, Vec<str>) = checked(what, Limits { workers: 1, grace_ms }, true)?
+            assert count == many && ran == ["clawban_inbox"]
+        }
+    }
+}
+
 test "a request that stands still is dropped" {
     provide { std.sys.Host, Same, outside.CommonCrypto, outside.AppleHashes } { provide { std.sys.Clock.Test } {
         let (s, hub): (Server, engine.Hub) = Server.new(listen()?, Limits {})?
-        let jobs: std.sync.Channel<Job> = std.sync.Channel.unbounded<Job>()
-        defer std.sync.Channel.release(move jobs)
         let slow: std.os.Fd = std.sys.Net.connect(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(2_130_706_433), s.port), .None)?
         defer std.sys.Net.close_quiet(move slow)
         std.sys.Net.send(slow, std.bytes.of_str("GET /health HTTP/1.1\r\n"))?
         let is_heard: bool = false
         while !is_heard {
-            for what in hub.next(engine.FOREVER)? { match what { .Knock => s.let_in(mut hub), .Came { id } => { s.came(mut hub, id, jobs); is_heard = true }, _ => {} } }
+            for what in hub.next(engine.FOREVER)? { match what { .Knock => s.let_in(mut hub), .Came { id } => { s.came(mut hub, id); is_heard = true }, _ => {} } }
         }
         let before: u64 = s.open.len()
         std.sys.Clock.TestControl.advance(std.time.Duration { ns: engine.IDLE_NS.to_i64() + 1 })

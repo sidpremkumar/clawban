@@ -310,13 +310,11 @@ fn Watcher.take_in(mut w: Watcher, found: Vec<(OnCard, outside.Sight)>, rex: boo
     if news.is_empty() { return }
     // Something may have happened to a card while its agent was looked at, such as a message from the user. What was seen is
     // older than that, so it is thrown away and the agent looked at again.
-    let .Some(all) = move data.Boards.now()? else { return }
-    defer Shared.release(move all)
-    let (still, coordinators): (Map<str, data.Agent>, Vec<base.TextId<base.of.Thread>>) = Shared.with(all) { boards =>
+    let .Some((still, coordinators)) = data.of_boards({ boards =>
         let there: Map<str, data.Agent> = Map.new()
         for on in agents_on(boards) { let _ = there.put(on.card.text(), on.agent.clone()) }
         (there, boards.live_coordinators())
-    }
+    })? else { return }
     for one in news {
         let (on, agent) = (one.on.clone(), one.agent.clone())
         let key: str = on.card.text()
@@ -652,11 +650,7 @@ fn is_of_boards(event: data.Event) -> bool { event is .Changed(.Boards | .Board(
 pub fn watch() needs { Watches, Syncs, outside.RexStirs, std.tasks.Tasks } {
     // From before anybody looks, so that no pull request can appear unseen.
     let github: Watcher = Watcher.new(false, [.GitHub])
-    let there: Option<Shared<data.Workspace>> = data.Boards.now() catch { data.Gone { .. } => return }
-    if move there is .Some(all) {
-        Shared.with(all) { boards => github.start_from(boards) }
-        Shared.release(move all)
-    }
+    let _ = data.of_boards({ boards => github.start_from(boards) }) catch { data.Gone { .. } => return }
     scope {
         let t3 = fork { go_on(Watcher.new(false, [.T3])) }
         let rex = fork { go_on(Watcher.new(false, [.Rex])) }
@@ -695,15 +689,12 @@ pub fn Watcher.run(mut w: Watcher) needs { Watches, std.sys.Clock } fails { data
     while true {
         w.in_front = ear.in_front
         let next: Option<base.Moment> = .Some(moment().plus(LIVE))
-        if move data.Boards.now()? is .Some(all) {
-            defer Shared.release(move all)
-            let came: Result<Option<base.Moment>, data.Gone> = Shared.with(all) { boards => try {
-                w.bring(boards, ear.board, moment())
-                w.look_after_acts(boards, moment())?
-                w.round(boards, moment())?
-            } }
-            next = came?
-        }
+        let came = data.of_boards({ boards => try {
+            w.bring(boards, ear.board, moment())
+            w.look_after_acts(boards, moment())?
+            w.round(boards, moment())?
+        } })?
+        if move came is .Some(at) { next = at? }
         let news: data.News = ear.sleep(next, { e => is_of_boards(e) || e is .LabelNow { .. } })?
         w.hear_acts(mut ear, news)?
     }

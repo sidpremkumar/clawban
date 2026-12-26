@@ -42,7 +42,7 @@ pub enum In {
     HoldPast { match_id: u64, release_id: u64 }, DelaySelected { ms: u64 }, DropSelected, DuplicateSelected
     ClearSchedule, DismissRefusal, CycleClock, CycleTimezone, CycleNetwork, CycleRole
     RequestBoot, ApproveBoot, DismissApproval, CancelBoot { id: data.WorldId }, StopWorld { id: data.WorldId }, RebootWorld, DismissCrashBanner
-    RebuildGraph, StartLearn, ProbeLearn, MergeLearn, QuerySnapshot { snapshot: str }, CheckLearnStaleness, ExportLearnRecipe, ToggleLearnEvidence { key: str }
+    RebuildGraph, StartLearn, BootDraft { name: str }, ProbeLearn, ProbeWrite { key: str }, MergeLearn, QuerySnapshot { snapshot: str }, CheckLearnStaleness, ExportLearnRecipe, ToggleLearnEvidence { key: str }
     TogglePinMode, OpenCapsuleComposer, CloseCapsuleComposer, SelectAssertion { kind: AssertionOption }, CycleCapsulePersona, CapsuleExpectedField { what: kit.FieldIn }
     FreezeCapsule, RunCapsule { base_ref: str = "", head_ref: str = "", tamper_check: str = "" }, DispatchPinToCaptain
     DiscoverMcp { home: str }, OpenMcpApproval { name: str }, DismissMcpApproval
@@ -61,7 +61,7 @@ pub enum Out {
     BootWorld { id: data.WorldId, repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep>, approved: bool, branch: str = "" }
     ApproveAndBoot { id: data.WorldId, repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep>, branch: str = "" }
     CancelWorld { id: data.WorldId }, StopWorld { id: data.WorldId }, RebuildGraph
-    StartLearn { repo: str, extra_routes: Vec<str> = [] }, ProbeLearn { world_id: data.WorldId }
+    StartLearn { repo: str, extra_routes: Vec<str> = [] }, ProbeLearn { world_id: data.WorldId, mutating_route: str = "" }
     MergeLearn { expected_head: u64, expected_source: u64, snapshot_name: str = "" }, QuerySnapshot { snapshot: str }, CheckLearnStaleness, ExportLearnRecipe
     FreezeCapsule { id: str, repo: str, commit: str, persona: str = "", start_route: str = "/", anchor: str, schedule_json: str = "", assertion_name: str = "", expected: str = "" }
     RunCapsule { repo: str, base_ref: str, head_ref: str, tamper_check: str = "" }, DispatchFencedPin { pin: data.PinnedPinInfo }
@@ -226,6 +226,12 @@ pub fn Screen.current_world(s: Screen) -> Option<data.WorldSummary> {
     .None
 }
 
+/// The World that runs the repo Learn read: the current one if it does, else a live one. An empty id when there is none.
+priv fn Screen.learn_world(s: Screen) -> data.WorldId {
+    if s.current_world() is .Some(w) && w.repo == s.learn.repo { return w.id.clone() }
+    s.worlds.find({ w => w.repo == s.learn.repo && (w.state is .Live) }).map({ move w => w.id }) ?? data.WorldId.new("")
+}
+
 /// Points the screen at a World that may not exist yet. No page swaps in another one until it shows up or is turned down.
 pub fn Screen.ask_for(mut s: Screen, id: data.WorldId, repo: str, worktree: str, branch: str) {
     let (before, before_url) = if s.asked is .Some(a) { (a.before.clone(), a.before_url.clone()) } else { (s.active_world.clone(), s.auto_opened_url.clone()) }
@@ -257,7 +263,7 @@ pub fn Screen.boot_target(mut s: Screen, repo: str, worktree: str) -> data.World
     data.WorldId.new("w-local-${s.local_ids.len()}")
 }
 
-/// The front-door token of the live World at exactly this loopback port (`127.0.0.1:<port>`), or "" when no World owns `url`.
+/// The front-door token of the live World at exactly this loopback port, or "" when no World owns `url`.
 pub fn world_token_for_url(url: str, worlds: Vec<data.WorldSummary>) -> str {
     let door = worlds.find({ w => (w.state is .Live) && w.front_door_port > 0 && workshop.url_matches_loopback_port(url, w.front_door_port) })
     match door { .Some(w) => w.auth_token, .None => "" }
@@ -319,8 +325,8 @@ pub fn Screen.apply_page(mut s: Screen, page: data.WorkshopPage) {
     let live_owned: Vec<str> = []
     for lw in s.worlds {
         if lw.state is .Live {
-            let target = if lw.front_door_port > 0 { "127.0.0.1:${lw.front_door_port}" } else { workshop.url_host_port(lw.url) ?? "" }
-            if !target.is_empty() && !live_owned.contains(target) { live_owned.push(target) }
+            let targets: Vec<str> = if lw.front_door_port > 0 { ["localhost:${lw.front_door_port}", "127.0.0.1:${lw.front_door_port}"] } else { [workshop.url_host_port(lw.url) ?? ""] }
+            for target in targets { if !target.is_empty() && !live_owned.contains(target) { live_owned.push(target.clone()) } }
         }
     }
     s.web.policy.owned_hosts = live_owned.clone(); s.web_b.policy.owned_hosts = live_owned
@@ -340,8 +346,7 @@ pub fn Screen.apply_page(mut s: Screen, page: data.WorkshopPage) {
                 if s.surface is .Web { s.push_open(w.url) } else { s.web.url = w.url.clone(); s.web.tier = .Owned }
             }
             if w.front_door_port > 0 {
-                let origin = "http://127.0.0.1:${w.front_door_port}"
-                s.web.flows.retain({ f => !(f.coverage is .Uncovered) || (!f.url.starts_with(origin) && !f.url.starts_with("/")) })
+                s.web.flows.retain({ f => !(f.coverage is .Uncovered) || (!workshop.url_matches_loopback_port(f.url, w.front_door_port) && !f.url.starts_with("/")) })
                 for pf in w.proxy_flows {
                     let st: workshop.FlowState = match pf.state { "held" => .Held, "delayed" => .Delayed, "dropped" => .Dropped, "refused" => .Refused, _ => .Done }
                     s.web.apply(.Flow(workshop.FlowUnit { id: 1_000_000 + pf.seq, transport: pf.transport.clone(), method: pf.method.clone(), url: pf.path.clone(), status: pf.status.to_u32(), duration_ms: pf.duration_ms, coverage: .Covered, state: st, detail: pf.detail.clone() }))
@@ -570,8 +575,8 @@ priv fn Screen.dismiss_innermost(mut s: Screen) {
     if s.show_xray_hint { s.show_xray_hint = false }
 }
 
-pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
-    match move what {
+pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
+    match move input {
         .UrlField { what: .Change { change } } => { let _ = s.url_field.apply_change(change); s.url_error = "" }
         .UrlField { what: .Submit } | .Open => s.submit_url(mut cmds)
         .UrlField { what: .Escape } => s.dismiss_innermost()
@@ -701,7 +706,15 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
             let repo = if !s.selected_repo.is_empty() { s.selected_repo.clone() } else if s.current_world() is .Some(w) { w.repo.clone() } else { "" }
             if !repo.is_empty() { s.outs.push(.StartLearn { repo }) }
         }
-        .ProbeLearn => if s.current_world() is .Some(w) { s.outs.push(.ProbeLearn { world_id: w.id }) } else { s.url_error = "Check unavailable: no app runs here. Start one first." }
+        .BootDraft { name } => {
+            let .Some(step) = s.learn.drafted_steps.find({ d => d.name == name }) else { return }
+            let steps: Vec<data.BootStep> = [d.clone() for d in s.learn.drafted_steps if step.depends_on.contains(d.name)]
+            steps.push(step)
+            let repo = s.learn.repo.clone()
+            s.prompt_approval(s.boot_target(repo, repo), repo, repo, std.path.parent(repo) ?? repo.clone(), steps, "")
+        }
+        .ProbeLearn => s.outs.push(.ProbeLearn { world_id: s.learn_world() })
+        .ProbeWrite { key } => s.outs.push(.ProbeLearn { world_id: s.learn_world(), mutating_route: key })
         .MergeLearn => s.outs.push(.MergeLearn { expected_head: s.learn.main_head, expected_source: s.learn.learn_head })
         .QuerySnapshot { snapshot } => s.outs.push(.QuerySnapshot { snapshot })
         .CheckLearnStaleness => s.outs.push(.CheckLearnStaleness)
@@ -875,7 +888,7 @@ priv fn Screen.open_multiverse(mut s: Screen, worlds: Vec<(str, str, str, str)>)
     for i in 0..distinct.len() {
         let (wid, br, url, tok) = distinct[i].clone()
         if !s.worlds.any({ ew => ew.id.text() == wid && (ew.state is .Live) }) { created.push(wid.clone()) }
-        let _ = mv.add_world(wid, br.clone(), br.clone(), slots[i], url, tok); names.push(br)
+        let _ = mv.add_world(wid, br, br, slots[i], url, tok); names.push(br)
     }
     s.compare_created_worlds = created; s.mv_secondary_idx = 1
     let vis = if distinct.len() == 3 && s.canvas_w > 0.0 && s.canvas_w < 1080.0 { 2u64 } else { distinct.len() }

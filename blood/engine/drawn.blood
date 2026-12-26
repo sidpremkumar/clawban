@@ -11,8 +11,8 @@ pub shareable service Drawer { fn draw(errand: Errand) -> data.Drawn fails { out
 /// `user_home` is the user's own folder: no agent's picture goes right into it, or into one above it.
 pub layer InDrawer(desk: std.sync.Sink<Question>, bell: std.sys.Waker, user_home: str): Drawer needs { Draws } {
     fn draw(errand: Errand) -> data.Drawn fails { outside.Failed } {
-        let .Canvas(what) = errand.command else { fail undrawn("That draws nothing.") }
-        let .Draw { board, canvas, .. } = what else { fail undrawn("That draws nothing.") }
+        let .Canvas(what) = errand.command else { fail outside.refused("That draws nothing.") }
+        let .Draw { board, canvas, .. } = what else { fail outside.refused("That draws nothing.") }
         let (home, it): (str, data.Canvas) = match wished(desk, bell, .Canvas { board, canvas: canvas.clone() })? { .Canvas { home, canvas } => (home, canvas), .Not(why) => fail why, _ => fail gone_now() }
         // Without its page there is nothing to draw, and the app needn't hear of it.
         let _ = page_of(home, it.id)?
@@ -22,10 +22,10 @@ pub layer InDrawer(desk: std.sync.Sink<Question>, bell: std.sys.Waker, user_home
 
 priv fn page_of(home: str, canvas: base.TextId<base.of.Canvas>) -> str needs { Keeper } fails { outside.Failed } {
     let page: Option<Vec<u8>> = try { Keeper.read(Keeper.folder(home, .Canvases)?, "${canvas.text}.html", MOST_BYTES)? } catch {
-        data.Refused { why, .. } => fail undrawn(why)
-        files.Failed { why, .. } => fail undrawn(if why is .Away { "The canvas's page is only in iCloud. Download it in Finder, and try again." } else { "The canvas's page can't be read." })
+        data.Refused { why, .. } => fail outside.refused(why)
+        files.Failed { why, .. } => fail outside.refused(if why is .Away { "The canvas's page is only in iCloud. Download it in Finder, and try again." } else { "The canvas's page can't be read." })
     }
-    std.text.from_utf8_lossy(page ?? fail undrawn("The canvas's page isn't there any more."))
+    std.text.from_utf8_lossy(page ?? fail outside.refused("The canvas's page isn't there any more."))
 }
 
 /// A canvas's page comes from its file, which the rules don't see.
@@ -41,5 +41,5 @@ fn Owner.canvas(o: Owner, board: base.Id<base.of.Board>, canvas: base.TextId<bas
         if b.value.id != board { continue }
         for c in b.value.canvases { if c.value.id == canvas { return .Canvas { home: o.home.clone(), canvas: c.value.clone() } } }
     }
-    .Not(undrawn("That canvas isn't there any more."))
+    .Not(outside.refused("That canvas isn't there any more."))
 }

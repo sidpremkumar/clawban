@@ -87,7 +87,7 @@ test "without a token only what the user did connects first, and a new title or 
                 let connects = by_user && sent > 0
                 assert it.token == (if connects { Option<str>.Some("sample-token") } else { .None })
                 if connects { assert it.failed.is_none() && it.said.len() == sent && it.said[0] == asks } else {
-                    assert it.said.is_empty() && it.failed == .Some(if what is .Answer { .. } { failed(.Refused, "Only the user answers that, in Clawban or T3.") } else { failed(.NotReady, "Clawban isn't connected to T3. Connect it in Settings → T3 Code.") })
+                    assert it.said.is_empty() && it.failed == .Some(if what is .Answer { .. } { outside.failed(.Refused, "Only the user answers that, in Clawban or T3.") } else { outside.failed(.NotReady, "Clawban isn't connected to T3. Connect it in Settings → T3 Code.") })
                 }
             }
         }

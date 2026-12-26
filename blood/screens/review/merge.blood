@@ -110,10 +110,7 @@ fn draw_merging(mut v: ui.View<PageIn>, s: PullScreen, on: Merging, t: kit.Theme
         v.text_box("what", "Commit ${short(on.head)} goes into ${if on.base == "" { "its base" } else { on.base }}.", .Fill, .Hug, t.strong(mut v, .Meta, .Text))
         if on.way.as_admin { v.text_box("admin", "Its rules aren't met, such as a review or a check. As an admin you merge past them.", .Fill, .Hug, t.words(mut v, .Meta, .RedText)) }
         // Of the page as it is now, so it goes along while the box is open.
-        if s.known is .Some(page) && unfinished(page) != "" { v.row("checks", ui.Box { gap: 6.0 }) { mut v =>
-            kit.symbol(mut v, "icon", "exclamationmark.triangle.fill", t.icon(.Meta), t.color(.AmberText))
-            v.text_box("words", unfinished(page), .Fill, .Hug, t.words(mut v, .Meta, .AmberText))
-        } }
+        if s.known is .Some(page) && unfinished(page) != "" { kit.warning(mut v, "checks", unfinished(page), t) }
         let names: Vec<str> = [one.1.clone() for one in METHODS]
         let at = method_at(on.way.method)
         kit.segmented(mut v, "method", "How to merge", names[..], at, t, { pick => PageIn.MergeBy { ix: pick.ix, focus: pick.focus } }, std.num.max(std.num.min(s.width, t.scaled(WIDEST)) - 2.0 * AROUND, 200.0))

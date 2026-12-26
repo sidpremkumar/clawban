@@ -72,8 +72,8 @@ these conditions; `data.connect`, `data.is_left_behind` and their tests hold wha
 
 ## The packages
 
-Every package may use `base`. Lines are the most a package may have. A step's budget in `scripts/budget.txt` holds above them, also
-where its packages' rows add up to more.
+Every package may use `base`. Lines are what each package was planned to have while the app was ported. They are
+no limit any more.
 
 | Package | Owns | May use | Step | Product | Tests |
 | --- | --- | --- | --- | --- | --- |
@@ -344,9 +344,8 @@ where its packages' rows add up to more.
   After a spell with the Rust app they are old: one that waited for more than a day, or whose board, mission or thread is gone,
   is given up and shown, and only the user sends it again (`CrewCommand.SendAgain`). A message's age
   is its own `since`, never the file's.
-- **The Rust app's unsent messages**, in its `outbox.json`, are taken over once, when it can't come back by itself any more: for each captain, minion and
-  mission mate they are shown as from before the change, and go out only if the user sends them again. Until this app has shown that it works
-  (`takeover.may_go_back`) the file stays as it is. Our copy is saved first, and then the file goes. Until it is gone,
+- **The Rust app's unsent messages**, in its `outbox.json`, are taken over once, when the engine starts: for each captain, minion and
+  mission mate they are shown as from before the change, and go out only if the user sends them again. Our copy is saved first, and then the file goes. Until it is gone,
   `taken` in `workspace.json` has the ids, so that none is shown again that the user sent or dropped meanwhile. Left there, the Rust app would
   send them by itself after a change back, a second time if they went out here. So the Rust app
   doesn't know of them any more, and they wait in `workspace.json`. A file that can't be read stays, and Clawban says so.
@@ -408,7 +407,7 @@ Blood doesn't take over the Swift app's data; the Rust app does. When a folder h
 
 1. **Nothing in the folder is changed or made**, neither a file nor a lock that stays.
 2. **Clawban doesn't start with an empty board.** That would look as if all boards were lost.
-3. It says: "Your boards are from an older Clawban. Open Clawban 0.1.515 or newer once, then open this one again."
+3. It says: "Your boards are from an older Clawban. Get Clawban 0.1.515 from its releases on GitHub, open it once and let it update. Until then your boards stay as they are."
 
 `store` finds it out before anything else (`Opened.OldSwift`) and has the test: a folder with only `store.json` is byte for byte the same
 afterwards and gives that refusal; with both files `workspace.json` counts; with neither it is a new user, who gets the first
@@ -458,8 +457,8 @@ cut off before that save is a first start again. Nothing from up to then goes ou
   twice. What has no time counts as old, and a pull request found late is as old as GitHub says.
 - `Read.Before` has the rows for Settings, and the window says in one line how many there are. Closing that line starts nothing.
 
-**Going back.** An older Clawban opens the folder as it is, without the copy: `scripts/store/check.sh` has the Rust app's own code read and
-write what Blood left. It keeps `before`, `asked`, `changes`, `outbox` and `taken` as keys it doesn't know. What is lost on the way back:
+**Going back.** An older Clawban opens the folder as it is, without the copy. Its own code was seen to read and
+write what Blood left for as long as it was in this repo; nothing tries that any more. It keeps `before`, `asked`, `changes`, `outbox` and `taken` as keys it doesn't know. What is lost on the way back:
 
 - Messages that wait to go out stay in `workspace.json`, and the older app doesn't send them.
 - Whatever only this Clawban has a place for, such as why a message was given up, isn't shown there.
@@ -512,6 +511,17 @@ same `change`, and an engine that isn't there is waited for up to 10 seconds. Af
 that it may have happened. What takes long isn't asked again: it is
 answered only once something outside is done, and the next engine wouldn't know it. The same
 `change` from another connection meanwhile waits for the same answer, which comes through `engine.Lates` (`engine/late.blood`). Tests of screens, tools and watchers take `data.FakeEngine`.
+
+**Why a socket and not pipes.** With pipes nobody would have to look who is at the other end: only the child has them. Two things weigh more.
+
+- *An end that is gone can come back.* For up to 10 seconds a call waits for the next engine and asks it again with the same `change`. A pipe can't
+  be joined again: every call that waits would end with the engine.
+- *Many calls at once.* Each has a connection of its own, macOS keeps them apart, and closing one takes that call back. One stream would need numbers for
+  calls, a message for cancelling, and a rule against one large answer that holds up the rest.
+
+The price is the look at who connects, under "Whose word counts" below. An early proof with two programs showed it before the engine was written: 40 kills at
+random moments, of either program or both, with three agents adding 675 notes, and each note was there once. Of today's
+programs, `scripts/engine/check.sh` kills the engine 100 times while it saves, and `scripts/mcp/check.sh` has the bridge go on after another engine and server.
 
 **Pages from outside.** `Pull`, `Sources`, `AllPulls` and a review board's `Pulls` are read by one of the engine's workers
 (`engine/reads.blood`), at most four at once: whoever asked waits, for up to five and a half minutes, and nobody else does. Of each only one is
@@ -874,7 +884,7 @@ agent can start that program too; the engine decides what they may do. Neither t
 
 A row in `tables/settings.blood` has a setting's key, kind, first value, title and words, the section of the Settings window it
 is in (none when it is set elsewhere) and what its menu offers. The sections stand there too. `blood run tables.make.main` writes
-`data/generated/settings.blood` from it, and the docs. Of the 57 keys in `rust/docs/settings-keys.md`
+`data/generated/settings.blood` from it, and the docs. Of the 57 keys that the older app had
 
 - 41 are choices and have a row; `t3.models` is one row for three of them;
 - 13 say how the windows were left and are `ui-state.json`'s, under the same names as in the Rust app: `boards.captainPanels`,
