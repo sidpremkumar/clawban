@@ -131,6 +131,7 @@ priv fn Memory.all_lines(s: Memory) -> Vec<Line> {
     let .Some(page) = s.page else { return [] }
     let (words, out): (Vec<str>, Vec<Line>) = (s.words_of_search(), if s.offline { [.Offline] } else { [] })
     let found = 0
+    if page.entries.is_empty() { out.push(.Nothing) }
     for section in [Section.Likes, .Decided, .Works, .Tried, .Stale] {
         // Every word has to be in it.
         let ids = [one.id.clone() for one in page.entries if one.section == section && !words.any({ word => !one.finds.contains(word) })]
@@ -143,7 +144,7 @@ priv fn Memory.all_lines(s: Memory) -> Vec<Line> {
         if files { out.push(.Files) }
         if says_fresh { out.push(.Fresh) }
     }
-    if page.entries.is_empty() { out.push(.Nothing) } else if found == 0 { out.push(.NoMatch) }
+    if !page.entries.is_empty() && found == 0 { out.push(.NoMatch) }
     if words.is_empty() && !page.packs.is_empty() { out.append_move([Line.PacksHeading(page.packs.len()), .Packs]) }
     out
 }

@@ -4,10 +4,19 @@ namespace mac
 
 fn Window.panel_left(w: Window, id: base.Id<base.of.Board>) -> json.Kept<screens.captain.Left> { w.left.value.boards.value.captain_panels.get(id.text()) ?? json.keep(screens.captain.Left {}) }
 
+/// Work has the pages of a board that opens from it, but the board doesn't. They come once more when they were gone from the screen between.
+priv fn Window.lets_go_of(mut w: Window, board: base.Id<base.of.Board>) {
+    let of: Vec<data.Read> = [.Board(board), .Missions(board)]
+    if !w.reads.view_of().any({ one => of.contains(one) }) { return }
+    w.reads.retain { one => !of.contains(one) }
+    w.orders.push(.Show(w.reads.clone()))
+}
+
 /// With another board on show, the panel is as the user left it there, once the board's page came. Nobody writes to the last board's captain
 /// under the name of the next.
 fn Window.panel_comes(mut w: Window, on: Option<base.Id<base.of.Board>>) {
     if on == w.on { return }
+    if on is .Some(board) { w.lets_go_of(board) }
     let yard = w.yard_moves(on)
     w.on = on
     if w.card.on.is_some() { w.close_card() }

@@ -36,6 +36,39 @@ test "a project's memory is read only while it shows, and another project on the
     assert !r.a.window.reads.contains(.Memory(samples.beds_board()))
 }
 
+test "the memory lies under Work's own bar, over the whole width beside the sidebar" {
+    let r = knowing()
+    let middle = ui.key("mac").child("screens").child("rest").child("middle")
+    let (.Some(room), .Some(known), .Some(all)) = (r.w.rect_of(middle), r.w.rect_of(middle.child("known")), r.w.rect_of(r.a.window.memory.screen.at)) else { assert false; return }
+    assert known.x == room.x && known.w == room.w
+    assert all.x == room.x && all.w == room.w && all.y > room.y && all.h > 0.0 && all.y + all.h == room.y + room.h
+}
+
+test "the Escape key empties the search, and leaves an edit as it was" {
+    let r = knowing()
+    let at = r.a.window.memory.screen.at
+    r.w.input_with(mut r.a, .Focus { id: at.child("top").child("whole").child("search").child("field").child("text") }, shown, heard)
+    r.types_memory("bell")
+    assert !r.says("White paint for whatever stands in the sun")
+    r.presses_key(.Escape)
+    assert r.says("White paint for whatever stands in the sun")
+    r.press("Edit")
+    r.types_memory(", also at night")
+    r.presses_key(.Escape)
+    assert r.a.window.memory.screen.edited().is_none() && r.says("White paint for whatever stands in the sun") && !r.says("also at night") && r.changes().is_empty()
+}
+
+test "a memory from an answer leads to the board's Inbox, and the pages Work had already are read anew for it" {
+    let r = knowing()
+    let of = data.Read.Board(samples.pier())
+    assert r.a.window.reads.contains(of)
+    r.a.window.orders.clear()
+    r.press("Your answer to “Which bell rings at dawn?”")
+    assert r.a.window.side.on == .Board(samples.pier())
+    let shown: Vec<bool> = [reads.contains(of) for one in std.mem.replace(mut r.a.window.orders, []) if one is .Show(reads)]
+    std.test.assert_eq("the board leaves the list and is back in it", shown, [false, true])
+}
+
 test "an edit and a forget go to the engine once, and why one wasn't done stands under the memory" {
     let r = knowing()
     r.press("Edit")

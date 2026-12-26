@@ -4,6 +4,9 @@ namespace screens.memory
 /// The most room a line takes, so that it can be read in a wide window too.
 priv const WHOLE: f32 = 720.0
 priv const INSIDE: f32 = 14.0
+/// What a button without a face has on both sides of its words. A card with such buttons gives them this much of its own room, so that their
+/// words line up with the text above.
+priv const BARE: f32 = 9.0
 priv const AROUND: f32 = 24.0
 
 priv fn Memory.inside(s: Memory) -> f32 { std.num.max(std.num.min(WHOLE, s.width - 2.0 * AROUND) - 2.0 * (INSIDE + 1.0), 1.0) }
@@ -32,7 +35,7 @@ priv fn Memory.check_words(s: Memory) -> str { if s.apart == "" { s.checked.clon
 priv fn draw_top(mut v: ui.View<In>, s: Memory, t: kit.Theme) {
     v.row("top", ui.Box { justify: .Center, pad: ui.Insets { left: AROUND, right: AROUND, top: 16.0, bottom: 10.0 } }) { mut v =>
         v.row("whole", ui.Box { max_w: WHOLE, align: .Center, gap: kit.SPACE_LG }) { mut v =>
-            v.col("search", ui.Box {}) { mut v => kit.field(mut v, "field", "Search what Clawban knows", s.search, kit.FieldLook { hint: "Search what Clawban knows" }, t, { move what => In.Search { what: move what } }) }
+            v.col("search", ui.Box {}) { mut v => kit.field(mut v, "field", "Search what Clawban knows", s.search, kit.FieldLook { hint: "Search what Clawban knows", all_keys: true }, t, { move what => In.Search { what: move what } }) }
             if s.check_words() != "" { v.text("checked", s.check_words(), t.words(mut v, .Meta, if s.apart == "" { .TextFaint } else { .AmberText })) }
             kit.button(mut v, "check", "Check again", kit.ButtonLook { icon: "arrow.clockwise", busy: s.checking, disabled: s.apart != "" || s.checking, tip: "Look again whether all of this still holds" }, t, .Check)
         }
@@ -80,9 +83,9 @@ priv fn draw_note(mut v: ui.View<In>, icon: str, tone: kit.Tone, title: str, why
 }
 
 @inline
-priv fn draw_card(mut v: ui.View<In>, name: str, t: kit.Theme, body: |mut ui.View<In>| -> ()) {
+priv fn draw_card(mut v: ui.View<In>, name: str, side: f32, t: kit.Theme, body: |mut ui.View<In>| -> ()) {
     let look = ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: kit.RADIUS_LG }
-    v.col("whole", ui.Box { max_w: WHOLE, gap: 8.0, pad: ui.Insets.all(INSIDE), style: v.style(look) }) { mut v =>
+    v.col("whole", ui.Box { max_w: WHOLE, gap: 8.0, pad: ui.Insets { left: side, right: side, top: INSIDE, bottom: if side < INSIDE { 8.0 } else { INSIDE } }, style: v.style(look) }) { mut v =>
         v.describe(0, name)
         body(mut v)
     }
@@ -90,14 +93,15 @@ priv fn draw_card(mut v: ui.View<In>, name: str, t: kit.Theme, body: |mut ui.Vie
 
 priv fn draw_entry(mut v: ui.View<In>, s: Memory, one: Entry, t: kit.Theme) {
     let id = one.id.clone()
-    draw_card(mut v, one.text, t) { mut v =>
-        if s.editing == .Some(id.clone()) { return draw_edit(mut v, s, t) }
-        v.row("said", ui.Box { align: .Start, gap: kit.SPACE_LG }) { mut v =>
+    let edits = s.editing == .Some(id.clone())
+    draw_card(mut v, one.text, if edits { INSIDE } else { INSIDE - BARE }, t) { mut v =>
+        if edits { return draw_edit(mut v, s, t) }
+        v.row("said", ui.Box { align: .Start, gap: kit.SPACE_LG, pad: ui.Insets.xy(BARE, 0.0) }) { mut v =>
             v.col("room", ui.Box {}) { mut v => v.text("text", one.text, t.words(mut v, .Body, .Text)) }
             v.text("at", one.day, t.words(mut v, .Meta, .TextFaint))
         }
         if one.why != "" {
-            v.row("why", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            v.row("why", ui.Box { align: .Center, gap: 6.0, pad: ui.Insets.xy(BARE, 0.0) }) { mut v =>
                 kit.symbol(mut v, "icon", "clock.badge.exclamationmark", t.icon(.Meta), t.color(.AmberText))
                 v.col("room", ui.Box {}) { mut v => v.text("words", one.why, t.words(mut v, .Meta, .AmberText)) }
             }
@@ -106,17 +110,17 @@ priv fn draw_entry(mut v: ui.View<In>, s: Memory, one: Entry, t: kit.Theme) {
             v.row("source", ui.Box { align: .Center }) { mut v =>
                 if one.leads {
                     kit.button(mut v, "open", one.source, kit.ButtonLook { kind: .Bare, icon: "arrow.turn.down.right", tip: "Open what this comes from", room: s.inside() - t.scaled(150.0) }, t, .Open { id: id.clone() })
-                } else { kit.one_line(mut v, "words", one.source, t.words(mut v, .Meta, .TextFaint)) }
+                } else { v.row("plain", ui.Box { pad: ui.Insets.xy(BARE, 0.0) }) { mut v => kit.one_line(mut v, "words", one.source, t.words(mut v, .Meta, .TextFaint)) } }
             }
             kit.button(mut v, "edit", "Edit", kit.ButtonLook { kind: .Bare, disabled: s.apart != "" || one.busy }, t, .Edit { id: id.clone() })
             kit.button(mut v, "forget", "Forget…", kit.ButtonLook { kind: .Bare, busy: one.busy, disabled: s.apart != "" || one.busy }, t, .Forget { id: id.clone() })
         }
-        if one.trouble != "" { v.text("trouble", one.trouble, t.words(mut v, .Meta, .RedText)) }
+        if one.trouble != "" { v.row("trouble", ui.Box { pad: ui.Insets { left: BARE, right: BARE, bottom: 6.0 } }) { mut v => v.text("words", one.trouble, t.words(mut v, .Meta, .RedText)) } }
     }
 }
 
 priv fn draw_edit(mut v: ui.View<In>, s: Memory, t: kit.Theme) {
-    kit.field(mut v, "words", "What Clawban should remember", s.words, kit.FieldLook { hint: "What Clawban should remember" }, t, { move what => In.Words { what: move what } })
+    kit.field(mut v, "words", "What Clawban should remember", s.words, kit.FieldLook { hint: "What Clawban should remember", all_keys: true }, t, { move what => In.Words { what: move what } })
     v.row("foot", ui.Box { align: .Center, gap: kit.SPACE_MD }) { mut v =>
         v.col("room", ui.Box {}) { mut v => v.text("hint", "Return saves, Escape leaves it as it was.", t.words(mut v, .Meta, .TextFaint)) }
         kit.button(mut v, "cancel", "Cancel", kit.ButtonLook {}, t, .Keep)
@@ -126,12 +130,14 @@ priv fn draw_edit(mut v: ui.View<In>, s: Memory, t: kit.Theme) {
 
 /// What Workshop found in the repository. Every project on it sees the same: these are files and nobody's memory.
 priv fn draw_files(mut v: ui.View<In>, files: Vec<str>, t: kit.Theme) {
-    draw_card(mut v, "Files that changed", t) { mut v =>
-        v.text("title", "${kit.counted(files.len(), "file")} changed since Workshop learned this repository", t.words(mut v, .Body, .Text))
-        for i in 0..std.num.min(files.len(), MOST_FILES) {
-            kit.one_line(mut v, "file-$i", files[i], t.words(mut v, .Mono, .TextDim))
+    draw_card(mut v, "Files that changed", INSIDE - BARE, t) { mut v =>
+        v.col("words", ui.Box { gap: 8.0, pad: ui.Insets.xy(BARE, 0.0) }) { mut v =>
+            v.text("title", "${kit.counted(files.len(), "file")} changed since Workshop learned this repository", t.words(mut v, .Body, .Text))
+            for i in 0..std.num.min(files.len(), MOST_FILES) {
+                kit.one_line(mut v, "file-$i", files[i], t.words(mut v, .Mono, .TextDim))
+            }
+            if files.len() > MOST_FILES { v.text("more", "and ${files.len() - MOST_FILES} more", t.words(mut v, .Meta, .TextFaint)) }
         }
-        if files.len() > MOST_FILES { v.text("more", "and ${files.len() - MOST_FILES} more", t.words(mut v, .Meta, .TextFaint)) }
         kit.button(mut v, "open", "Open Workshop", kit.ButtonLook { kind: .Bare }, t, .Workshop)
     }
 }
@@ -150,11 +156,11 @@ priv fn draw_no_match(mut v: ui.View<In>, s: Memory, t: kit.Theme) {
 }
 
 priv fn draw_packs(mut v: ui.View<In>, s: Memory, packs: Vec<str>, t: kit.Theme) {
-    draw_card(mut v, "Skill packs", t) { mut v =>
+    draw_card(mut v, "Skill packs", INSIDE - BARE, t) { mut v =>
         let widths: Vec<f32> = [kit.badge_width(mut v, one, t, .Chip) for one in packs]
-        kit.flow(mut v, "names", s.inside(), 6.0, widths, { mut v, i => kit.badge(mut v, "pack-$i", packs[i], kit.BadgeLook { as_: .Chip }, t) })
+        v.row("all", ui.Box { pad: ui.Insets.xy(BARE, 0.0) }) { mut v => kit.flow(mut v, "names", s.inside(), 6.0, widths, { mut v, i => kit.badge(mut v, "pack-$i", packs[i], kit.BadgeLook { as_: .Chip }, t) }) }
         v.row("foot", ui.Box { align: .Center, gap: kit.SPACE_MD }) { mut v =>
-            v.col("room", ui.Box {}) { mut v => v.text("why", "Every agent of this project gets these with its task.", t.words(mut v, .Meta, .TextDim)) }
+            v.col("room", ui.Box { pad: ui.Insets { left: BARE } }) { mut v => v.text("why", "Every agent of this project gets these with its task.", t.words(mut v, .Meta, .TextDim)) }
             kit.button(mut v, "open", "Choose in Settings…", kit.ButtonLook { kind: .Bare }, t, .Packs)
         }
     }
