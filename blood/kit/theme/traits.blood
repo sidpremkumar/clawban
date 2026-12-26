@@ -65,7 +65,8 @@ fn Flair.traits(f: Flair, look: Look, effects: bool) -> Traits {
 pub fn Theme.named(t: Theme, name: str) -> str { if t.traits.capitals { std.text.ascii_upper_str(name) } else { name.clone() } }
 
 /// The colour of what waits for the user: the one ink where the theme prints with one, else amber.
-pub fn Theme.asking(t: Theme, other: Tone = .Amber) -> Srgb { t.shade(if t.traits.rim is .Inked { .Accent } else { other }) }
+pub fn Theme.asking(t: Theme, other: Tone = .Amber) -> Srgb { t.shade(t.asking_tone(other)) }
+pub fn Theme.asking_tone(t: Theme, other: Tone = .Amber) -> Tone { if t.traits.rim is .Inked { .Accent } else { other } }
 
 /// The edge of what has the keyboard.
 pub fn Theme.focused(t: Theme) -> Tone { if t.traits.bloom { .Accent } else { .FocusRing } }

@@ -54,7 +54,7 @@ fn Standing.words(is: Standing) -> str {
 /// The same for the eye, beside a dot, where there is something to say.
 priv fn draw_word(mut v: ui.View<In>, is: Standing, t: kit.Theme) {
     if is is .Ready | .Unseen { return }
-    v.text("word", is.words(), t.words(mut v, .Meta, match is { .NeedsUser => .AmberText, .Working | .Starting => .TextDim, _ => .RedText }))
+    v.text("word", is.words(), t.words(mut v, .Meta, match is { .NeedsUser => t.asking_tone(.AmberText), .Working | .Starting => .TextDim, _ => .RedText }))
     v.decorative()
 }
 
@@ -68,7 +68,7 @@ fn draw_state(mut v: ui.View<In>, key: str, who: str, is: Standing, named: bool,
             v.row("dot", ui.Box { w: kit.pt(t.scaled(9.0)), align: .Center, justify: .Center }) { mut v =>
                 match is {
                     .Working | .Starting => kit.spinner(mut v, "busy", .Blue, t.scaled(9.0))
-                    .NeedsUser => kit.moving(mut v, "waits", .Pulse, .Amber, kit.pt(side), kit.pt(side))
+                    .NeedsUser => kit.moving(mut v, "waits", .Pulse, t.asking_tone(), kit.pt(side), kit.pt(side))
                     .Failed | .Interrupted | .Gone => kit.dot(mut v, "wrong", side, t.color(.Red))
                     .Ready => kit.dot(mut v, "ready", side, t.color(.Green))
                     .Unseen => kit.dot(mut v, "unseen", side, t.color(.TextFaint))
