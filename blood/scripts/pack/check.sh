@@ -39,13 +39,14 @@ look() {
 }
 seal() { codesign --force --options runtime --identifier "$id" --sign - "$@" .. ; }
 gives() { echo "<plist version=\"1.0\"><dict><key>com.apple.security.$1</key><true/></dict></plist>" >"$W/right"; seal --entitlements "$W/right"; }
-engine_gives() { echo '<plist version="1.0"><dict><key>com.apple.security.get-task-allow</key><true/></dict></plist>' >"$W/right"; codesign --force --options runtime --identifier "$id.clawban-engine" --entitlements "$W/right" --sign - MacOS/clawban-engine && seal; }
 for right in get-task-allow cs.allow-dyld-environment-variables; do finds "clawban has the entitlement com.apple.security.$right" gives "$right"; done
-finds "clawban-engine has the entitlement com.apple.security.get-task-allow" engine_gives
-loads() { echo '<plist version="1.0"><dict><key>com.apple.security.cs.disable-library-validation</key><true/></dict></plist>' >"$W/right"; codesign --force --options runtime --identifier "$id.$1" --entitlements "$W/right" --sign - "MacOS/$1" && seal; }
-for name in clawban-engine clawban-mcp-server; do finds "$name has the entitlement com.apple.security.cs.disable-library-validation" loads "$name"; done
-silent() { plutil -replace SUAllowsAutomaticUpdates -bool true Info.plist && seal; }
-finds "SUAllowsAutomaticUpdates is true" silent
+says() { plutil -replace "$@" Info.plist && seal; }
+loads() { echo "<plist version=\"1.0\"><dict><key>com.apple.security.$2</key><true/></dict></plist>" >"$W/right"; codesign --force --options runtime --identifier "$id.$1" --entitlements "$W/right" --sign - "MacOS/$1" && seal; }
+finds "clawban-engine has the entitlement com.apple.security.get-task-allow" loads clawban-engine get-task-allow
+for right in cs.disable-library-validation device.audio-input; do for name in clawban-engine clawban-mcp clawban-mcp-server clawban-rex-hook clawban-workshop; do finds "$name has the entitlement com.apple.security.$right" loads "$name" "$right"; done; done
+finds "clawban may not hear" seal
+for one in NSMicrophoneUsageDescription NSSpeechRecognitionUsageDescription; do finds "$one is missing" says $one -string ""; done
+finds "SUAllowsAutomaticUpdates is true" says SUAllowsAutomaticUpdates -bool true
 unsigned_feed() { plutil -remove SURequireSignedFeed Info.plist && seal; }
 finds "SURequireSignedFeed is missing" unsigned_feed
 some_day() { plutil -remove SUSignedFeedFailureExpirationInterval Info.plist && seal; }
@@ -81,7 +82,6 @@ library() { echo 'int seven(void) { return 7; }' >"$W/two.c"; clang -arch arm64 
 finds "clawban-mcp needs @rpath/two.dylib" library
 where() { echo "const char *at = \"$HOME/made-up\"; int main(void) { return !at; }" >"$W/four.c"; clang -arch arm64 -mmacosx-version-min=15.0 "$W/four.c" -o MacOS/clawban-mcp && codesign --force --options runtime --identifier "$id.clawban-mcp" --sign - MacOS/clawban-mcp && seal; }
 finds "has the path of a home folder" where
-says() { plutil -replace "$@" Info.plist && seal; }
 finds "the program that starts is clawban-mcp" says CFBundleExecutable -string clawban-mcp
 finds "the lowest macOS is 26.0" says LSMinimumSystemVersion -string 26.0
 finds "SUEnableAutomaticChecks is true" says SUEnableAutomaticChecks -bool true

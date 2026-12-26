@@ -1,0 +1,69 @@
+/// The programs of `outside.VoiceTool` for real. Each runs only as the very copy that the user allowed: its path with all links followed, and
+/// the SHA-256 of what is in it. That is kept in a file of its own, which isn't the settings, so that nobody who writes those allows a program.
+namespace work
+
+const ALLOWED: str = "voice-programs.json"
+priv const MOST_ALLOWED: u64 = 65_536
+/// No such program is larger. A script of Python's is a small one, and what it loads isn't looked at.
+priv const LARGEST: u64 = 268_435_456
+/// The most characters of what was said that anybody gets, and of what is read out.
+const VOICE_HEARS: u64 = 4_000
+const VOICE_READS: u64 = 600
+
+/// `home` is the data folder. It lies over whatever wall there is around `outside.Programs`.
+pub layer LocalVoice(home: str): outside.VoicePrograms needs { outside.Programs, outside.Hashes, std.sys.Fs, std.sys.Random } {
+    fn check(tool: outside.VoiceTool) -> Option<outside.VoiceCopy> fails { outside.Failed } {
+        let is: outside.VoiceCopy = copy_of(tool.program())?
+        if allowed(home).contains(is) { .None } else { .Some(is) }
+    }
+    fn allow(copy: outside.VoiceCopy) fails { outside.Failed } {
+        if !outside.VOICE_TOOLS[..].any({ one => one.program() == copy.tool }) { fail refused("Clawban doesn't know that program.") }
+        if copy_of(copy.tool)? != copy { fail refused("Another copy of ${copy.tool} is there by now. Hold fn again to see it.") }
+        let all: Vec<outside.VoiceCopy> = [one.clone() for one in allowed(home) if one.tool != copy.tool]
+        all.push(copy.clone())
+        try { files.Folder.open(home)?.save(ALLOWED, std.bytes.of_str(std.json.encode(all)))? } catch { files.Failed { .. } => fail refused("Clawban couldn't save that.") }
+    }
+    fn hear(tool: outside.VoiceTool) -> str fails { outside.Failed } {
+        let folder: str = "$home/${outside.VOICE_FOLDER}"
+        let came: Result<str, outside.Failed> = try { heard_by(home, folder, tool)? }
+        let _ = (try std.sys.Fs.remove("$folder/${outside.VOICE_HEARD}")).is_ok()
+        came?
+    }
+    fn speak(tool: outside.VoiceTool, text: str) fails { outside.Failed } {
+        is_allowed_to_run(home, tool)?
+        let _ = ran_well(tool.run("$home/${outside.VOICE_FOLDER}", base.cut(base.without_secrets(base.in_a_line(text), []), VOICE_READS)))?
+    }
+}
+
+priv fn heard_by(home: str, folder: str, tool: outside.VoiceTool) -> str needs { outside.Programs, outside.Hashes, std.sys.Fs } fails { outside.Failed } {
+    is_allowed_to_run(home, tool)?
+    if tool == .WhisperCli && !(std.sys.Fs.exists("$folder/${outside.WHISPER_MODEL}") ?? false) { fail outside.Failed { fault: .NotReady, why: "whisper.cpp has no model yet. Put one into Clawban's data folder as ${outside.VOICE_FOLDER}/${outside.WHISPER_MODEL}." } }
+    // Whoever holds the key again at once has the first sound taken away.
+    if !(std.sys.Fs.exists("$folder/${outside.VOICE_HEARD}") ?? false) { fail refused("The sound is gone. Say it again.") }
+    base.cut(base.in_a_line(ran_well(tool.run(folder))?).trim(), VOICE_HEARS)
+}
+
+priv fn is_allowed_to_run(home: str, tool: outside.VoiceTool) needs { outside.Programs, outside.Hashes, std.sys.Fs } fails { outside.Failed } {
+    if !allowed(home).contains(copy_of(tool.program())?) { fail outside.Failed { fault: .NotReady, why: "You haven't allowed this copy of ${tool.program()} yet. Hold fn again to see it." } }
+}
+
+/// Nothing that a program printed gets into the failure: it may be what was said.
+priv fn ran_well(what: outside.Run) -> str needs { outside.Programs } fails { outside.Failed } {
+    let ran: outside.Ran = outside.Programs.run(what)?
+    if ran.status != 0 { fail refused("${what.tool} didn't work. Its model may not be on this Mac.") }
+    ran.output.clone()
+}
+
+/// The copy that would run now.
+priv fn copy_of(tool: str) -> outside.VoiceCopy needs { outside.Programs, outside.Hashes, std.sys.Fs } fails { outside.Failed } {
+    let .Some(path) = outside.Programs.find(tool) else { fail missing(tool) }
+    let bytes: Vec<u8> = try { if std.sys.Fs.stat(path)?.len > LARGEST { [] } else { std.sys.Fs.read(path)? } } catch { std.sys.IoError { .. } => [] }
+    if bytes.is_empty() { fail refused("Clawban can't read $tool, so it doesn't run it.") }
+    outside.VoiceCopy { tool: tool.clone(), path, sha256: std.enc.hex_str(outside.Hashes.sha256(bytes)) }
+}
+
+/// A file that can't be read allows nothing.
+priv fn allowed(home: str) -> Vec<outside.VoiceCopy> needs { std.sys.Fs } {
+    let bytes: Vec<u8> = try { files.Folder.open(home)?.load(ALLOWED, MOST_ALLOWED)? ?? [] } catch { files.Failed { .. } => [] }
+    std.json.decode<Vec<outside.VoiceCopy>>(std.text.from_utf8_lossy(bytes)) ?? []
+}

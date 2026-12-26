@@ -192,6 +192,7 @@ uint64_t shell_side_next(void) {
     // A key that waited while its window closed was for no other window.
     if (ours && (e.type == NSEventTypeKeyDown || e.type == NSEventTypeKeyUp) && e.windowNumber > 0 && !e.window) return nothing();
     if (ours && take_side(e)) return nothing();
+    if (ours && shell_voice_event(e)) return nothing();
     if (ours && shell_host(e.window) && needs_answer(e)) shell_hold();
     if (ours) shell_slots_raise(e.window);
     bool right = e.type == NSEventTypeRightMouseDown || e.type == NSEventTypeRightMouseUp
