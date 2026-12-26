@@ -342,7 +342,7 @@ FERRY = """<!doctype html><meta name="color-scheme" content="light dark"><title>
 body { font: 15px -apple-system; margin: 0; background: light-dark(#f6f4ef, #14181d); color: light-dark(#23272d, #e6e8ea) } main { max-width: 640px; margin: 0 auto; padding: 24px }
 h1 { font-size: 22px; margin: 0 0 14px } button { font: 600 16px -apple-system; width: 100%; height: 56px; border: 0; border-radius: 10px; background: #1f6f8b; color: #fff }
 p { font-size: 17px } li { padding: 10px 0; border-top: 1px solid light-dark(#dcd8ce, #2a3038); list-style: none } ul { padding: 0 } main { min-height: 1600px } input { font: 17px -apple-system; padding: 8px; width: 300px } #at { position: fixed; right: 16px; bottom: 0 }</style>
-<main><h1>Harbour ferry</h1><button onclick="n.textContent = ++count">Moor the ferry</button><p>Moored <b id="n">0</b> times. Opened OPENED time.</p>
+<main><h1>Harbour ferry</h1><button onclick="n.textContent = ++count, fetch('http://localhost:' + location.port + '/berths/' + count)">Moor the ferry</button><p>Moored <b id="n">0</b> times. Opened OPENED time.</p>
 <ul><li>6:12 to the lighthouse, berth 4</li><li>9:30 to the long pier, berth 9</li><li>18:40 back to the harbour, berth 1</li></ul><input placeholder="Name of the boat"></main><p id="at">Scrolled 0</p><script>let count = 0; onscroll = () => at.textContent = "Scrolled " + Math.round(scrollY)</script>"""
 
 
@@ -351,8 +351,8 @@ class Ferry(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         opened[0] += self.path == "/"
-        self.send_response(200 if self.path == "/" else 404)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_response(200 if self.path == "/" or "berths" in self.path else 404)
+        self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         if self.path == "/": self.wfile.write((FERRY.replace("OPENED", str(opened[0])) + remembered.ESCAPES).encode())
 

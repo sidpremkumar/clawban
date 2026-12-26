@@ -64,6 +64,8 @@ void shell_slot_put(uint64_t host, uint32_t slot, NSView *view);
 void shell_slot_fly(uint64_t host, uint32_t slot, uint64_t grows);
 // The page in the slot comes out from beneath what lies left (1) or right (2) of it, or is simply there with 0 (slots.m).
 void shell_slot_uncover(uint64_t host, uint32_t slot, uint64_t edge);
+// The Time Strip's tab is in that slot, says this and is held up or not (playhead.m).
+void shell_playhead(uint64_t host, uint32_t slot, const uint8_t *text, size_t len, uint64_t up);
 // Whether a dialog or the like lies over what fills a slot.
 bool shell_slot_covered(NSView *view);
 // Whether a view in a slot can get what is dragged to `at` in its window: not once it is hidden or gone, nor under what is drawn over it.
