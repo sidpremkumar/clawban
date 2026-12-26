@@ -13,6 +13,8 @@ struct AtCommand {
     path: Option<(base.Id<base.of.Card>, str)> = .None
     /// How far from the right and the bottom edge the small one stands.
     inset: (f32, f32)
+    /// How wide the captain's panel was then.
+    panel: f32 = 0.0
     /// The window's.
     size: ui.Size = ui.Size { w: 0.0, h: 0.0 }
 }
@@ -267,6 +269,12 @@ fn Window.places_pill(mut w: Window, scene: ui.Scene<Msg>) -> bool {
     if w.command.inset == is_at { return false }
     w.command.inset = is_at
     true
+}
+/// Before the layout: left of the panel it goes along with a drag of the panel's edge, which would need a second layout otherwise.
+fn Window.drags_pill(mut w: Window) {
+    let wide = w.panel.wide()
+    let was = std.mem.replace(mut w.command.panel, wide)
+    if was > 0.0 && wide > 0.0 && w.command.inset.0 > was { w.command.inset.0 += wide - was }
 }
 /// Its room from the right and the bottom of the window: the first of these that is on none of the boxes.
 priv fn place_off(boxes: [ui.Rect], pill: ui.Rect, size: ui.Size, rights: [f32], bottoms: [f32], over: f32) -> (f32, f32) {
