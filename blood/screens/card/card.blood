@@ -61,6 +61,7 @@ pub enum In {
     Dismiss
     Under { which: Under, what: kit.LayerIn }
     Pick { what: kit.MenuIn }
+    ModelCombo { what: screens.pick.ComboIn }
     /// A button for the card's agent.
     Act { act: Act }
     /// `ask` is the request that was on screen.
@@ -144,6 +145,7 @@ pub struct Screen {
     under: Under = .More
     /// The menu as it was when it opened, so that a page that comes in meanwhile changes nothing under the pointer.
     menu: Vec<(kit.MenuItem, Act)> = []
+    combo: screens.pick.Combo
     calendar: kit.Calendar = kit.Calendar { at: 0, today: 0 }
     /// The request whose form is on show, of which kind it is, and what is in it. While the agent waits and nobody knows yet with what, a plain question's stays.
     ask: str = ""
@@ -161,7 +163,7 @@ pub struct Screen {
     extra: kit.composer.Draft
 }
 
-pub fn Screen.new(at: ui.Id, over: ui.Id, slot: u32) -> Screen { Screen { at, over, slot, list: kit.Scroll.new([GUESS; 5]), pulls: Pulls.new(), notes: kit.composer.Draft.plain("Card notes", ""), extra: no_extra() } }
+pub fn Screen.new(at: ui.Id, over: ui.Id, slot: u32) -> Screen { Screen { at, over, slot, list: kit.Scroll.new([GUESS; 5]), pulls: Pulls.new(), notes: kit.composer.Draft.plain("Card notes", ""), extra: no_extra(), combo: screens.pick.Combo.new(over) } }
 
 /// The card on show.
 pub fn Screen.card(s: Screen) -> Option<base.Id<base.of.Card>> { if s.known is .Some(k) { .Some(k.card.id) } else { .None } }
@@ -371,6 +373,7 @@ pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> boo
         let wide = w.slab.laid.target[node.to_u64()].w
         if wide != s.room { s.room = wide; again = true }
     }
+    if s.layers.open.len() > 0 && s.under is .Model && s.combo.measured(w) { again = true }
     s.layers.measured(w, now_ns) || again
 }
 /// The keyboard goes to the menu of the card, from where its sheets open.
@@ -485,6 +488,14 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         .Pick { what: .Pick { ix } } => {
             s.layers.on(.Close, mut cmds)
             if ix < s.menu.len() { s.does(k, s.menu[ix].1.clone()) }
+        }
+        .ModelCombo { what } => match s.combo.on(move what, mut cmds, { move what => In.ModelCombo { what: move what } }) {
+            .Pick { id } => {
+                s.layers.on(.Close, mut cmds)
+                s.picks_model(k, id)
+            }
+            .Close => s.layers.on(.Close, mut cmds)
+            .Nothing => ()
         }
         .Day { what } => if s.calendar.on(what, s.calendar_id(), mut cmds) is .Some(day) {
             s.layers.on(.Close, mut cmds)

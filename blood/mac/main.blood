@@ -69,6 +69,7 @@ pub enum Msg {
     Chat { it: chat.In }
     /// A line of a menu under the chat's box.
     Model { it: Choice }
+    ModelCombo { what: screens.pick.ComboIn }
     Panel { what: screens.captain.In }
     /// The button that shows the captain's panel or hides it.
     Captain
@@ -349,8 +350,23 @@ impl shell.App<Win, Msg> for Mac {
                 if a.window.chats.is_left_by(it) { if a.window.pull_talk().is_some() || a.window.side.on is .Pulls { a.leaves_beside(mut cmds) } else { a.on_panel(.Close, mut cmds) } }
                 kit.hand_on(mut cmds, { move it => Msg.Chat { it: move it } }) { mut asked => a.window.chats.screen.update(it.clone(), mut asked) }
                 a.window.heed_chat(a.window.chats.screen.take())
+                if a.window.chats.models.wants_focus {
+                    a.window.chats.models.wants_focus = false
+                    cmds.focus(a.window.chats.models.combo.field_id())
+                }
             }
             .Model { it } => a.window.choose(it)
+            .ModelCombo { what } => {
+                let key = a.window.chats.models.open_for.clone()
+                match a.window.chats.models.combo.on(what.clone(), mut cmds, { move what => Msg.ModelCombo { what: move what } }) {
+                    .Pick { id } => {
+                        a.window.chats.models.close_model(mut cmds)
+                        if key != "" { a.window.choose(Choice { key, thinks: false, id }) }
+                    }
+                    .Close => a.window.chats.models.close_model(mut cmds)
+                    .Nothing => ()
+                }
+            }
             .Files { paths } => {
                 let was = a.window.chats.in_box()
                 a.window.took_files(paths)
@@ -593,7 +609,7 @@ impl shell.App<Win, Msg> for Mac {
         if a.window.has_missions() && a.window.missions.screen.measured(scene, now_ns) { moved = true }
         if a.window.crane.measured(a.window.missions.screen.ends(scene), now_ns) { moved = true }
         if a.window.chats.screen.laid_out(scene) { moved = true }
-        a.window.chats.models.measured(scene, a.window.chat_room().child("foot"))
+        if a.window.chats.models.measured(scene, a.window.chat_room().child("foot"), now_ns) { moved = true }
         if a.window.inbox.screen.measured(scene, now_ns) { moved = true }
         if a.window.canvases.measured(scene, now_ns) { moved = true }
         for one in mut a.window.tour.open { if !a.window.prefs.is_open() && one.measured(scene, now_ns) { moved = true } }

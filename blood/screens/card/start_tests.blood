@@ -84,6 +84,9 @@ test "an agent starts with the model and the thinking that are picked" {
     r.has(["Default (Small)"])
     assert r.offers("T3 model") == "Default (Small), Big, Small"
     r.press("T3 model")
+    assert r.w.focused() == r.a.s.combo.field_id()
+    r.input(.Commit { text: "big" })
+    assert r.a.s.combo.shown_labels() == ["Big"]
     r.press("Big, button")
     assert r.offers("Reasoning") == "(Reasoning), Low, High, Max"
     r.press("Reasoning")
