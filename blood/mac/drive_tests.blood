@@ -122,20 +122,7 @@ priv fn Rig.settles(mut r: Rig, mut n: u64) needs { data.Engine, ForApp } {
         // Those that nobody pressed for, but only said.
         let heard: Vec<u64> = []
         for one in r.a.window.orders { if one is .Act { n: at, origin: .VoiceProposed, .. } { heard.push(at) } }
-        // What Memory asks for isn't a command of the board's, and `commands` leaves it out.
-        for one in r.a.window.orders.clone() {
-            if one is .Workshop(call) { ForApp.workshop(call); known.clear() }
-            if one is .Fresh { n: at, read } && read is .Memory(_) | .Journal | .Missions(_) {
-                let page: Result<data.Held, data.Refused> = try { .Ok(data.Held { read: read.clone(), revision: 0, page: data.Engine.read(read)? }) } catch { data.Refused { why, kind, .. } => .Err(data.Refused { why, kind }), data.Gone { .. } => .Err(data.Refused { why: "gone" }) }
-                r.came(.Fresh { n: at, it: page })
-            }
-            if one is .Memory { n: at, call } {
-                is_new = true
-                known.clear()
-                let how: Ended = try { ForApp.memory(call)?; .Did(data.Answer { made: [], notes: [] }) } catch { data.Refused { why, kind, .. } => .Refused(data.Refused { why, kind }), data.Gone { .. } => .Refused(data.Refused { why: "gone" }) }
-                r.came(.Ended { n: at, how: how.clone() })
-            }
-        }
+        if r.settles_memory(mut known) { is_new = true }
         for (at, command) in r.commands() {
             n += 1
             is_new = true

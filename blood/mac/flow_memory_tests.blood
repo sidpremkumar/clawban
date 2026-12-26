@@ -8,6 +8,25 @@ fn Rig.types_memory(mut r: Rig, words: str) {
 }
 fn Rig.enters_memory(mut r: Rig) { if r.a.window.memory.screen.edited().is_some() { r.hear(.Memory { what: .Words { what: .Submit } }) } else { r.enters_bar() } }
 
+/// What Memory asks for in a window case: it isn't a command of the board's, and `commands` leaves it out. True when something was changed.
+fn Rig.settles_memory(mut r: Rig, mut known: Vec<data.Read>) -> bool needs { data.Engine, ForApp } {
+    let changed = false
+    for one in r.a.window.orders.clone() {
+        if one is .Workshop(call) { ForApp.workshop(call); known.clear() }
+        if one is .Fresh { n, read } && read is .Memory(_) | .Journal | .Missions(_) {
+            let page: Result<data.Held, data.Refused> = try { .Ok(data.Held { read: read.clone(), revision: 0, page: data.Engine.read(read)? }) } catch { data.Refused { why, kind, .. } => .Err(data.Refused { why, kind }), data.Gone { .. } => .Err(data.Refused { why: "gone" }) }
+            r.came(.Fresh { n, it: page })
+        }
+        if one is .Memory { n, call } {
+            changed = true
+            known.clear()
+            let how: Ended = try { ForApp.memory(call)?; .Did(data.Answer { made: [], notes: [] }) } catch { data.Refused { why, kind, .. } => .Refused(data.Refused { why, kind }), data.Gone { .. } => .Refused(data.Refused { why: "gone" }) }
+            r.came(.Ended { n, how: how.clone() })
+        }
+    }
+    changed
+}
+
 /// The Harbour's memory is open, and the Garden has the same repository.
 priv fn knowing() -> Rig needs { std.test.Asserts } {
     let (r, f) = (working(), samples.flow())
