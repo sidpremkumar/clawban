@@ -197,7 +197,7 @@ priv fn draw_controls(mut v: ui.View<In>, s: Work, row: data.MissionRow, t: kit.
         if !acts.is_empty() {
             let widths: Vec<f32> = [kit.button_width(mut v, one.0, t) for one in acts]
             kit.flow(mut v, "buttons", s.detail_wide() - 4.0 * INSIDE - 2.0, 8.0, widths, { mut v, i =>
-                kit.button(mut v, "do-$i", acts[i].0, kit.ButtonLook { kind: if i == 0 { .Primary } else { .Plain }, disabled: busy || s.apart != "" }, t, .Do { act: acts[i].1 })
+                kit.button(mut v, "do-$i", acts[i].0, kit.ButtonLook { kind: if i == 0 { .Primary } else { .Plain }, disabled: busy || s.apart != "" }, t, .Do { act: acts[i].1, seen: seen_by(row, acts[i].1) })
             }, .Whole)
         }
         if s.sent.trouble_of(act_key(row)) is .Some(it) { v.text("trouble", it.line(), t.words(mut v, .Meta, .RedText)) }
