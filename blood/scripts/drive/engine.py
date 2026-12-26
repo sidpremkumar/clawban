@@ -457,6 +457,8 @@ def answer(call, gone):
             with news:
                 events.append(of("Changed", "Connections"))
                 news.notify_all()
+        # The user's own program takes seconds to write a recording down, so there is a picture of that wait too.
+        if "Hear" in str(command.get("App", {}).get("Voice", "")): time.sleep(4)
         on_pull = command.get("Pull", {}).get("Act", {}).get("act", {})
         if "Run" in on_pull: return of("Did", {"made": [], "notes": ["Staged at https://stage.example.com/37"]})
         # GitHub takes nothing here, so what a page says then can be seen.

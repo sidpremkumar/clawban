@@ -98,7 +98,7 @@ enum : uint32_t { MOVING_SLOTS = 0x80000000 };
 - (void)run:(bool)run;
 @end
 // The wave of the voice, which Metal draws (voice_wave.m). Its motions come after all others.
-enum { WAVE_LISTENS = 6, WAVE_THINKS, WAVE_SPEAKS, MOVING_TONES = 256 };
+enum { WAVE_LISTENS = 6, WAVE_THINKS, WAVE_SPEAKS, WAVE_SETTLES, WAVE_LANDS, MOVING_TONES = 256 };
 @interface ShellWave : ShellMoving
 @end
 // Linear red, green, blue and alpha of a kit.Tone, clear for one that isn't there (moving.m).

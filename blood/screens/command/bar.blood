@@ -35,6 +35,8 @@ pub enum In {
     /// Back to the words, to change them.
     Change
     Voice(Voice)
+    /// The line of the voice has run into the caret.
+    Landed
     /// The user's press on what `Voice.Asks` asks.
     Allow
 }
@@ -62,6 +64,10 @@ pub struct Bar {
     pub voice: Voice = .Off
     /// Clawban is saying something.
     pub speaks: bool = false
+    /// What was understood so far, which stays to be read until all of it is there.
+    partial: str = ""
+    /// The words came into the field just now.
+    lands: bool = false
     open: bool = false
     words: ui.TextField = ui.TextField {}
     /// The words were heard and not typed.
@@ -149,6 +155,8 @@ priv fn Bar.finds(mut s: Bar) {
 }
 
 pub fn Bar.on(mut s: Bar, move what: In, mut cmds: ui.Cmds<In>) {
+    // Whatever the user does comes first, and waits for nothing that moves.
+    if !(what is .Voice(_)) { s.lands = false }
     match move what {
         .Open { text } => {
             if s.open && text == "" { return s.closes() }
@@ -170,6 +178,7 @@ pub fn Bar.on(mut s: Bar, move what: In, mut cmds: ui.Cmds<In>) {
         .Confirm => s.confirms(.UiGesture)
         .Change => { s.drops(); cmds.focus(s.field_id()) }
         .Voice(voice) => s.hears(voice, mut cmds)
+        .Landed => ()
         .Allow => if s.voice is .Asks(_) { s.voice = .Off; s.outs.push(.Allow) }
     }
 }
@@ -288,7 +297,10 @@ pub fn Bar.went(mut s: Bar, n: u64, how: data.How) -> bool {
 /// Somebody spoke. A place opens at once if the words name just one, since going there changes nothing. What is to be done becomes a draft.
 priv fn Bar.hears(mut s: Bar, voice: Voice, mut cmds: ui.Cmds<In>) {
     if voice is .Speaks(on) { s.speaks = on; return }
+    let is_written = s.voice is .Transcribing | .Recorded
     s.voice = voice.clone()
+    s.lands = false
+    s.partial = match voice { .Hearing(text) => base.one_line(text), .Transcribing | .Recorded => s.partial.clone(), _ => "" }
     // Whoever can't be heard types: the field is there for it.
     if voice is .Trouble(_) | .Asks(_) {
         if !s.open { s.opens("", false) }
@@ -303,11 +315,15 @@ priv fn Bar.hears(mut s: Bar, voice: Voice, mut cmds: ui.Cmds<In>) {
         .Ask => { let it = s.answer(); if !it.is_loading { s.outs.push(.Say { text: if it.facts.is_empty() { UNKNOWN } else { it.facts[0].text.clone() } }) } }
         .Do => if s.reading() is .Cannot(why) { s.outs.push(.Say { text: why.clone() }) } else { s.proposes() }
     }
-    if s.open { cmds.focus(s.field_id()) }
+    if !s.open { return }
+    cmds.focus(s.field_id())
+    if is_written { s.lands = true; cmds.after(std.time.millis(LANDS_MS), .Landed) }
 }
+/// The 85 ms that the line takes, and a frame.
+priv const LANDS_MS: i64 = 100
 
 /// The user goes away from the window, or closes it.
-pub fn Bar.leave(mut s: Bar) { s.voice = .Off; s.speaks = false }
+pub fn Bar.leave(mut s: Bar) { s.voice = .Off; s.speaks = false; s.lands = false; s.partial = "" }
 /// A message that was typed and not sent, for the next time the app opens. One with a secret in it isn't kept.
 pub fn Bar.unsent(s: Bar) -> str { if s.mode() == .Do && !s.was_heard && s.done == "" && base.without_secrets(s.words.value, []) == s.words.value { s.words.value.clone() } else { "" } }
 pub fn Bar.bring_back(mut s: Bar, unsent: str) { s.words.set(unsent) }

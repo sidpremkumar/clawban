@@ -73,6 +73,22 @@ static void measures(void) {
 
 static bool frame_drawn(ShellWave *wave) { return ((CAMetalLayer *)wave.layer).drawableSize.width > 1; }
 
+// macOS sends no frames to a window that isn't shown, so these come from here, at 120 in a second, until it wants no more.
+@interface Frames : NSObject
+@property double targetTimestamp;
+@end
+@implementation Frames
+@end
+@interface ShellWave (Tests)
+- (void)tick:(id)link;
+@end
+static double frames(ShellWave *wave, double began) {
+    Frames *link = [Frames new];
+    while (shell_wave_moves() && CACurrentMediaTime() - began < 2) link.targetTimestamp = CACurrentMediaTime(), [wave tick:link], run(1.0 / 120);
+    return CACurrentMediaTime() - began;
+}
+static ShellWave *shown(NSWindow *window) { return window.contentView.subviews.lastObject.subviews.firstObject; }
+
 static void moves(void) {
     if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return (void)printf("      Reduce Motion is on, so the wave stands still: not tried\n");
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 600, 300) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
@@ -93,6 +109,24 @@ static void moves(void) {
         [wave run:true];
         for (int kind = WAVE_THINKS; kind <= WAVE_SPEAKS; kind++) at.slot = MOVING_SLOTS + (uint32_t)kind * MOVING_TONES, shell_slots_lay(window.contentView, &at, 1), run(0.05);
         see(shell_wave_moves() == 1, @"from listening over thinking to speaking there is one of it");
+        // The key is up, and then the words are there.
+        at.slot = MOVING_SLOTS + WAVE_LISTENS * MOVING_TONES, shell_slots_lay(window.contentView, &at, 1), run(0.2);
+        at.radius = 28, at.slot = MOVING_SLOTS + WAVE_SETTLES * MOVING_TONES;
+        double began = CACurrentMediaTime();
+        shell_slots_lay(window.contentView, &at, 1);
+        bool falls = shell_wave_moves() == 1;
+        double fell = frames(shown(window), began);
+        see(falls && fell > 0.09 && fell < 0.2, [NSString stringWithFormat:@"once the key is up it falls flat, and draws no more after %.0f ms", fell * 1000]);
+        run(0.7), wave = shown(window);
+        [wave run:false], [wave run:true], [wave viewDidChangeEffectiveAppearance];
+        see(shell_wave_moves() == 0, @"the flat line lies there without another frame, also in another theme");
+        at.radius = 0, at.slot = MOVING_SLOTS + WAVE_LANDS * MOVING_TONES, began = CACurrentMediaTime();
+        shell_slots_lay(window.contentView, &at, 1);
+        bool runs_in = shell_wave_moves() == 1;
+        double ran = frames(shown(window), began);
+        see(runs_in && ran > 0.06 && ran < 0.17, [NSString stringWithFormat:@"with the words there it runs into the caret, and is gone after %.0f ms", ran * 1000]);
+        at.slot = MOVING_SLOTS + WAVE_SPEAKS * MOVING_TONES, shell_slots_lay(window.contentView, &at, 1), run(0.05);
+        see(shell_wave_moves() == 1, @"and the next one moves again");
         shell_slots_lay(window.contentView, NULL, 0);
         see(shell_wave_moves() == 0 && !window.contentView.subviews.count, @"it stops at once when its slot goes");
         // Less motion, as macOS's settings have it.
@@ -100,6 +134,9 @@ static void moves(void) {
         shell_slots_lay(window.contentView, &at, 1), run(0.05);
         wave = window.contentView.subviews.lastObject.subviews.firstObject;
         see(shell_wave_moves() == 0 && [wave.layer.sublayers.firstObject isKindOfClass:CAShapeLayer.class], @"with less motion it is one line that stands still");
+        at.slot = MOVING_SLOTS + WAVE_LANDS * MOVING_TONES, shell_slots_lay(window.contentView, &at, 1), run(0.05);
+        wave = window.contentView.subviews.lastObject.subviews.firstObject;
+        see(shell_wave_moves() == 0 && !wave.layer.sublayers.count, @"and nothing runs into the caret: it is just gone");
         shell_slots_lay(window.contentView, NULL, 0);
     }
     run(0.1);

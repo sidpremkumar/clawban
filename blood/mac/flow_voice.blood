@@ -58,7 +58,7 @@ fn VoiceEar.hears(mut e: VoiceEar) -> Option<Msg> needs { shell.Voice } {
 /// A script's words are heard, and these stand for what else can come of a hold.
 priv fn played_as(text: str) -> screens.command.Voice {
     match text {
-        "=listening" => told_by(.Listening("")), "=transcribing" => told_by(.Transcribing {}), "=missing" => told_by(.ModelMissing), "=denied" => told_by(.Denied(shell.NO_MICROPHONE)), "=off" => told_by(.Cancelled)
+        "=listening" => told_by(.Listening("")), "=transcribing" => told_by(.Transcribing {}), "=recorded" => told_by(.Transcribing { is_recorded: true }), "=missing" => told_by(.ModelMissing), "=denied" => told_by(.Denied(shell.NO_MICROPHONE)), "=off" => told_by(.Cancelled)
         "=speaking" => .Speaks(true), "=quiet" => .Speaks(false)
         _ => if text.starts_with("=hearing ") { told_by(.Listening(text.replace("=hearing ", ""))) } else { told_by(.Ready(text.clone())) }
     }

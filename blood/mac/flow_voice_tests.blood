@@ -117,7 +117,7 @@ test "a program of the user's hears nothing before they allowed that very copy, 
     assert r.voices() == [.Rules { hears: .Program, speaks: true }] && r.says("Allowed. Hold fn and speak.")
     for what in [screens.command.Voice.Listening, .Transcribing, .Recorded] { r.hear(.Voice { what: what.clone() }) }
     let hears = r.voice_work()
-    assert hears.len() == 1 && hears[0].1 == .Hear { with: .WhisperCpp } && r.says("Writing it down")
+    assert hears.len() == 1 && hears[0].1 == .Hear { with: .WhisperCpp } && r.says("Transcribing")
     r.came(.Ended { n: hears[0].0, how: did(["tell moor the ferry: take the left one"]) })
     assert r.a.window.command.bar.is_heard() && r.a.window.command.bar.text() == "tell moor the ferry: take the left one"
     let sent = [one.clone() for one in std.mem.replace(mut r.a.window.orders, []) if one is .Act { command: .Agent(_), .. }]
