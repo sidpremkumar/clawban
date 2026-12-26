@@ -131,11 +131,15 @@ test "delete .bdb and rebuild from sorted JSON originals yields 100% byte-identi
             }, scrambler, redactor)
             let _ = store.put_fact(edited, main)?
 
-            let t0 = std.sys.Clock.now()
-            let hop3 = store.three_hop_incoming(ids[0], calls, main)?
-            let hop3_ns = std.sys.Clock.now() - t0
-            assert hop3.len() >= 3
-            assert hop3_ns < 5_000_000
+            // The quickest of nine: whatever else the Mac does can hold up one of them, and slow code is slow in all.
+            let quickest_ns: u64 = 0xFFFF_FFFF
+            for _ in 0..9 {
+                let t0 = std.sys.Clock.now()
+                let hop3 = store.three_hop_incoming(ids[0], calls, main)?
+                quickest_ns = std.num.min(quickest_ns, std.sys.Clock.now() - t0)
+                assert hop3.len() >= 3
+            }
+            assert quickest_ns < 5_000_000
 
             ans_before = snapshot_query_digest(store, ids, calls, main, snap, qvec)?
             let health_before = store.health()?
