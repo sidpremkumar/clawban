@@ -222,7 +222,7 @@ priv fn Home.all_settled(s: Home) -> Vec<Settled> {
     let out: Vec<Settled> = []
     for row in s.inbox { if is_settled(row.item) && (row.item.resolved_at ?? row.item.created_at).ms > since { out.push(settled_item(row, s.name_of(row.board), s.is_merged(row.item.card_id))) } }
     for (board, rows) in s.missions {
-        for row in rows { for one in row.mission.default_records { if one.value.status == .Active && one.value.set_at.ms > since { out.push(assumed(row, one.value, board, s.name_of(board))) } } }
+        for row in rows { for one in row.mission.default_records { if one.value.status == .Active && one.value.set_at.ms > since && !one.value.reason.starts_with(data.revised_from("")) { out.push(assumed(row, one.value, board, s.name_of(board))) } } }
     }
     out.sort_by({ a, b => b.at.ms.cmp(a.at.ms) })
     out

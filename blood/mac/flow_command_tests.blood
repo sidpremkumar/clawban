@@ -168,6 +168,20 @@ test "what was to be done is there again after a new start, and nothing of a que
     assert r.a.work().command == ""
 }
 
+test "a closed bar that still has words looks nothing up, and does once it is opened again" {
+    let (r, words) = (at_home(), "tell moor the ferry: take the left one")
+    r.hear(.Do { it: .Clawban })
+    r.types_bar(words)
+    r.hear(.Command { what: .Close })
+    assert r.a.window.command.bar.text() == words
+    let never = base.Moment { ms: 1 }
+    r.a.window.command.bar.known.now = never
+    r.hear(.Minute)
+    assert r.a.window.command.bar.known.now == never
+    r.hear(.Do { it: .Clawban })
+    assert r.a.window.command.bar.text() == words && r.a.window.command.bar.known.now != never
+}
+
 test "a press on the resting bar gives it the keyboard: Return opens, and Escape goes back to what was there" {
     let r = at_home()
     r.press("Clawban: Go anywhere")

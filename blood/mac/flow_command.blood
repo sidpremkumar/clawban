@@ -53,7 +53,8 @@ fn Mac.on_command(mut a: Mac, what: screens.command.In, mut cmds: ui.Cmds<Msg>) 
 fn Mac.heed_command(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     a.heeds_voice(mut cmds)
     a.window.command.bar.apart = if a.window.stand is .Apart { why, .. } { why.why.clone() } else { "" }
-    a.window.tells_bar(a.window.command.bar.text())
+    // A closed one may still have words that weren't sent. It looks things up once it opens, not with each message of the window.
+    if a.window.command.bar.is_open() { a.window.tells_bar(a.window.command.bar.text()) }
     for out in std.mem.replace(mut a.window.command.bar.outs, []) {
         match out {
             .Go { place, is_heard } => a.goes(place, mut cmds, is_heard)

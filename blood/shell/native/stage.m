@@ -1042,12 +1042,14 @@ uint64_t shell_stage_open(uint64_t host, uint32_t slot, const uint8_t *url_bytes
     NSString *downgraded = stage_schedule_unowned(g_stage_schedules[k], nil);
     if (downgraded) g_stage_schedules[k] = downgraded;
     ShellStage *prev = g_stages[k];
+    bool catches = prev.catchesEscape;
     if (prev && prev.ownedPort > 0) {
         // Isolate Owned -> Foreign with a fresh nonPersistentDataStore so zero Owned cookies/storage survive.
         [prev closeStage];
         [g_stages removeObjectForKey:k];
     }
     ShellStage *stage = ensure_stage(host, slot, k);
+    stage.catchesEscape = catches;
     stage.ownedPort = 0;
     stage.ownedOrigin = nil;
     stage_install_scripts(stage.configuration.userContentController, g_stage_schedules[k], g_stage_chaos[k], nil);
@@ -1081,12 +1083,14 @@ uint64_t shell_stage_open_owned(uint64_t host, uint32_t slot, const uint8_t *url
     g_stage_owned_origin[k] = origin;
 
     ShellStage *prev = g_stages[k];
+    bool catches = prev.catchesEscape;
     if (prev && prev.ownedPort != (uint16_t)port) {
         // Fresh nonPersistentDataStore per World so cookies, which are scoped to the host and not the port, never leak between World A and World B.
         [prev closeStage];
         [g_stages removeObjectForKey:k];
     }
     ShellStage *stage = ensure_stage(host, slot, k);
+    stage.catchesEscape = catches;
     stage.ownedPort = (uint16_t)port;
     stage.ownedOrigin = origin;
     stage_install_scripts(stage.configuration.userContentController, g_stage_schedules[k], g_stage_chaos[k], origin);
