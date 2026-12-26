@@ -1,0 +1,59 @@
+/// The two commands that print the limits as JSON, for whoever has neither T3 Code nor CLIProxyAPI. `work` starts no other of that kind.
+namespace usage
+
+const RUN_MS: u64 = 3_000
+const MOST_PRINTED: u64 = 1_048_576
+const MOST_BLOCKS: u64 = 60
+
+priv fn commands() -> Vec<(str, Vec<str>)> { [("codexbar", ["--format", "json"]), ("ai-usage-cli", ["--json"])] }
+
+/// What the first one says that says anything.
+fn from_commands() -> Vec<data.UsageReading> needs { outside.Programs } fails { outside.Failed } {
+    let is_here = false
+    for (tool, args) in commands() {
+        // `codexbar` ends with an error when one provider of several failed, and still prints the others.
+        let ran = outside.Programs.run(outside.Run { tool: tool.clone(), args: args.clone(), timeout_ms: RUN_MS, reads: true }) catch { why => { is_here = is_here || why.fault != .NotReady; continue } }
+        is_here = true
+        if ran.output.len() > MOST_PRINTED { continue }
+        let found = printed(json.parsed(ran.output))
+        if !found.is_empty() { return found }
+    }
+    if is_here { fail outside.failed(.Unreadable, "The usage command didn't say how much is left.") }
+    fail outside.failed(.NotReady, "Neither codexbar nor ai-usage-cli is installed.")
+}
+
+/// One block for a provider, a list of them, or an object that has them by name.
+priv fn printed(said: std.json.Value) -> Vec<data.UsageReading> {
+    let blocks: Vec<std.json.Value> = []
+    if said.is_array() { blocks = json.items(said) } else if said.get_view("provider").is_some() { blocks = [said.clone()] } else {
+        let .Some(named) = json.object_in(said, "providers") else { return [] }
+        for key in json.keys_in(named) { if json.object_in(named, key) is .Some(one) { blocks.push(one) } }
+    }
+    let out: Vec<data.UsageReading> = []
+    for i in 0..std.num.min(blocks.len(), MOST_BLOCKS) { for reading in block(blocks[i]) { out.push(reading.clone()) } }
+    out
+}
+
+priv fn block(said: std.json.Value) -> Vec<data.UsageReading> {
+    let .Some(provider) = json.text_in(said, "provider") else { return [] }
+    let usage: std.json.Value = json.object_in(said, "usage") ?? said.clone()
+    let who: str = json.filled(usage, "accountEmail") ?? ""
+    let updated = moment(usage, "updatedAt")
+    let read = if updated.is_some() { updated } else { moment(usage, "observedAt") }
+    let out: Vec<data.UsageReading> = []
+    let is_claude = data.usage_provider(provider) == .Some("Claude")
+    // `ai-usage-cli` leaves out how long Claude's windows are: they are these.
+    for (key, minutes) in [("primary", 300u64), ("secondary", 10_080), ("tertiary", 0)] {
+        let .Some(window) = json.object_in(usage, key) else { continue }
+        let .Some(used) = number(window, "usedPercent") else { continue }
+        let long = whole(window, "windowMinutes")
+        out.push(data.UsageReading { provider: provider.clone(), account: who.clone(), used: .Some(used), minutes: if long.is_some() { long } else if minutes > 0 && is_claude { .Some(minutes) } else { .None }, resets_at: resets(window), observed_at: read })
+    }
+    if out.is_empty() { out.push(data.UsageReading { provider, failed: true }) }
+    out
+}
+
+priv fn resets(window: std.json.Value) -> Option<base.Moment> {
+    if moment(window, "resetsAt") is .Some(at) { return .Some(at) }
+    .Some(moment_of(whole(window, "resetsAtEpochSeconds")?))
+}

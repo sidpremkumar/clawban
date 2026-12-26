@@ -1,0 +1,70 @@
+/// CLIProxyAPI on this Mac: what its management page knows of the accounts it speaks for. It is only read, by the one address below.
+namespace usage
+
+const PORT: str = "8317"
+const ASK_MS: u64 = 3_000
+const MOST_BYTES: u64 = 4_194_304
+const MOST_ACCOUNTS: u64 = 100
+
+/// Where it is, if that is on this Mac: `http`, one of the names of this Mac, and nothing behind it. A name is never looked up.
+fn local_address(typed: str) -> Option<str> {
+    let said: str = typed.trim().clone()
+    if said == "" { return .Some("http://127.0.0.1:$PORT") }
+    let url = std.url.parse(if said.contains("://") { said } else { "http://$said" }) catch { std.Malformed { .. } => return .None }
+    if url.scheme != "http" || url.userinfo != "" || url.path != "/" || url.query.is_some() || url.fragment.is_some() { return .None }
+    let port: str = if url.port is .Some(n) { "$n" } else { "80" }
+    if port == "0" { return .None }
+    match url.host { "127.0.0.1" | "localhost" => .Some("http://127.0.0.1:$port"), "[::1]" => .Some("http://[::1]:$port"), _ => .None }
+}
+
+fn Chain.from_proxy(mut c: Chain, typed: str, now: base.Moment) -> Vec<data.UsageReading> needs { outside.Web, outside.Secrets } fails { outside.Failed } {
+    let address = local_address(typed) ?? fail outside.failed(.Refused, "CLIProxyAPI's address in Settings isn't on this Mac.")
+    let kept = (try outside.Secrets.get(data.CLIPROXY_KEY)).ok() ?? .None
+    let key: str = if kept is .Some(secret) { secret.expose().trim().clone() } else { "" }
+    if key == "" { fail outside.failed(.NotReady, "Clawban has no management key for CLIProxyAPI.") }
+    if c.refused is .Some((at, was)) { if at == address && was.expose() == key { fail not_accepted() } }
+    let request = outside.Request {
+        url: "$address/v0/management/auth-files", headers: [outside.Header { name: "Authorization", value: outside.Secret.new("Bearer $key") }], timeout_ms: ASK_MS, max_bytes: MOST_BYTES
+    }
+    let answer = outside.Web.ask(request) catch { _ => fail outside.failed(.Unreachable, "CLIProxyAPI doesn't answer.") }
+    if answer.status == 401 || answer.status == 403 {
+        c.refused = .Some((address, outside.Secret.new(key)))
+        fail not_accepted()
+    }
+    c.refused = .None
+    if answer.status != 200 { fail outside.failed(.Unreadable, "CLIProxyAPI didn't say how much is left.") }
+    let files = json.objects_in(json.parsed(std.text.from_utf8_lossy(answer.body)), "files") ?? []
+    let out: Vec<data.UsageReading> = []
+    for i in 0..std.num.min(files.len(), MOST_ACCOUNTS) { for reading in account(files[i], now) { out.push(reading.clone()) } }
+    if out.is_empty() { fail outside.failed(.NotFound, "CLIProxyAPI hasn't seen any limits yet.") }
+    out
+}
+priv fn not_accepted() -> outside.Failed { outside.failed(.NotReady, "CLIProxyAPI doesn't accept the management key.") }
+
+/// The windows of one account, from the headers that its provider sent last.
+priv fn account(file: std.json.Value, now: base.Moment) -> Vec<data.UsageReading> {
+    if file.get_view("disabled") is .Some(off) { if off.as_bool() == .Some(true) { return [] } }
+    let (.Some(provider), .Some(quota)) = (json.text_in(file, "provider"), file.get_view("quota")) else { return [] }
+    let .Some(signals) = quota.get_view("signals") else { return [] }
+    let read = moment(quota, "observed_at")
+    let who: str = json.filled(file, "label") ?? json.filled(file, "email") ?? ""
+    let out: Vec<data.UsageReading> = []
+    for (prefix, minutes) in [("anthropic-ratelimit-unified-5h-", 300u64), ("anthropic-ratelimit-unified-7d-", 10_080)] {
+        let .Some(used) = signal(signals, "${prefix}utilization") else { continue }
+        out.push(data.UsageReading { provider: provider.clone(), account: who.clone(), used: .Some(used * 100.0), minutes: .Some(minutes), resets_at: at(signal(signals, "${prefix}reset")), observed_at: read })
+    }
+    for prefix in ["x-codex-primary-", "x-codex-secondary-"] {
+        let .Some(used) = signal(signals, "${prefix}used-percent") else { continue }
+        let exact = at(signal(signals, "${prefix}reset-at"))
+        let after = at(signal(signals, "${prefix}reset-after-seconds")).map({ move span => (read ?? now).plus(base.Span { ms: span.ms }) })
+        out.push(data.UsageReading { provider: provider.clone(), account: who.clone(), used: .Some(used), minutes: signal(signals, "${prefix}window-minutes").map({ move n => n.to_u64() }), resets_at: if exact.is_some() { exact } else { after }, observed_at: read })
+    }
+    out
+}
+priv fn at(seconds: Option<f64>) -> Option<base.Moment> { if (seconds ?? 0.0) > 0.0 { .Some(moment_of((seconds ?? 0.0).to_u64())) } else { .None } }
+
+/// A header by its name in small letters, however the source writes it. Never one below zero.
+priv fn signal(signals: std.json.Value, name: str) -> Option<f64> {
+    for key in json.keys_in(signals) { if std.text.lower(key) == name { return number(signals, key).filter({ n => n >= 0.0 }) } }
+    .None
+}

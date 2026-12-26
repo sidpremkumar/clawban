@@ -1,0 +1,52 @@
+/// The sources in turn: T3 Code, then CLIProxyAPI for the providers T3 Code says nothing of, and a usage command only when both know nothing.
+namespace usage
+
+/// What is kept between rounds.
+pub struct Chain {
+    /// The key that CLIProxyAPI refused, and where. After five wrong ones it shuts everybody out for half an hour, so it isn't sent twice.
+    priv refused: Option<(str, outside.Secret)> = .None
+}
+pub fn Chain.new() -> Chain { Chain {} }
+
+/// Never fails and quotes nobody: what goes wrong is a trouble in Clawban's own words. `t3` is what T3 Code said, `address` that of
+/// CLIProxyAPI as the user typed it, and `clean` takes out the secrets in use.
+pub fn Chain.round(mut c: Chain, t3: Result<Vec<data.UsageReading>, outside.Failed>, address: str, now: base.Moment, clean: |str| -> str) -> data.UsageSnapshot
+    needs { outside.Web, outside.Secrets, outside.Programs } {
+    let (quotas, troubles): (Vec<data.ProviderQuota>, Vec<data.UsageTrouble>) = ([], [])
+    match t3 {
+        .Ok(readings) => add(mut quotas, readings, .T3Code, now, clean)
+        .Err(why) => troubles.push(data.UsageTrouble { source: .T3Code, why: if why.fault == .NotReady { "T3 Code isn't connected." } else if why.fault == .Unreachable { "T3 Code isn't running." } else { "T3 Code didn't say how much is left." } })
+    }
+    match (try c.from_proxy(address, now)) {
+        .Ok(readings) => add(mut quotas, readings, .CliProxy, now, clean)
+        .Err(why) => troubles.push(data.UsageTrouble { source: .CliProxy, why: why.why.clone() })
+    }
+    if !quotas.any({ q => q.error.is_none() }) {
+        match (try from_commands()) {
+            .Ok(readings) => add(mut quotas, readings, .ExternalCli, now, clean)
+            .Err(why) => troubles.push(data.UsageTrouble { source: .ExternalCli, why: why.why.clone() })
+        }
+    }
+    data.UsageSnapshot.of(quotas, troubles, now)
+}
+
+/// Those of the providers that no source before had numbers for.
+priv fn add(mut quotas: Vec<data.ProviderQuota>, readings: Vec<data.UsageReading>, source: data.UsageSource, now: base.Moment, clean: |str| -> str) {
+    let known: Vec<str> = [q.provider.clone() for q in quotas if q.error.is_none()]
+    let more: Vec<data.ProviderQuota> = []
+    for reading in readings { if reading.quota(source, now, clean) is .Some(q) { if !known.contains(q.provider) { more.push(q) } } }
+    quotas.retain({ q => q.error.is_none() || !more.any({ m => m.provider == q.provider }) })
+    for q in more { if q.error.is_none() || !quotas.any({ other => other.provider == q.provider }) { quotas.push(q.clone()) } }
+}
+
+/// What a source wrote as a number, or as one in quotes.
+fn number(from: std.json.Value, key: str) -> Option<f64> {
+    let said = from.get_view(key)?
+    if said.as_f64() is .Some(n) { return .Some(n) }
+    let n = (try std.num.parse_f64(said.as_str()?.trim())).ok()?
+    if n == n && n < 1.0e15 && n > -1.0e15 { .Some(n) } else { .None }
+}
+/// Such a number that counts something.
+fn whole(from: std.json.Value, key: str) -> Option<u64> { let n = number(from, key)?; if n >= 0.0 { .Some(n.to_u64()) } else { .None } }
+fn moment(from: std.json.Value, key: str) -> Option<base.Moment> { base.Moment.parse(json.text_in(from, key)?) }
+fn moment_of(seconds: u64) -> base.Moment { base.Moment { ms: seconds.to_i64() * 1000 } }
