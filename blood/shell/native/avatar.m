@@ -267,7 +267,7 @@ void shell_actors_warm(void) {
 
 static id<MTLRenderCommandEncoder> begun(id<MTLCommandBuffer> work, id<MTLTexture> onto, id<MTLRenderPipelineState> by, MTLLoadAction first) {
     MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-    pass.colorAttachments[0].texture = onto, pass.colorAttachments[0].loadAction = first, pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    pass.colorAttachments[0].texture = onto, pass.colorAttachments[0].loadAction = first, pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0), pass.colorAttachments[0].storeAction = MTLStoreActionStore;
     id<MTLRenderCommandEncoder> draw = [work renderCommandEncoderWithDescriptor:pass];
     [draw setRenderPipelineState:by];
     return draw;

@@ -250,20 +250,26 @@ fn Window.places_pill(mut w: Window, scene: ui.Scene<Msg>) -> bool {
     if w.rests() != .Pill { return false }
     let (is_at, size) = ((PILL_AWAY, PILL_AWAY), w.command.size)
     if scene.rect_of(ui.key("mac").child("command_pill").child("place").child("all")) is .Some(pill) {
-        for id in [w.work.screen.composer_id(), w.chat_room().child("foot"), w.chat_room().child("inbox").child("all").child("foot")] {
+        // "foot" of a chat is only a scope, which has no place of its own: "chat" in it has.
+        for (id, needs, clear) in [
+            (w.work.screen.composer_id(), PILL_ROOM, 0.0f32), (w.chat_room().child("foot").child("chat"), pill.w + 2.0 * PILL_AWAY, PILL_CLEAR)
+            (w.chat_room().child("inbox").child("all").child("foot"), pill.w + 2.0 * PILL_AWAY, 0.0)
+        ] {
             let .Some(box) = scene.rect_of(id) else { continue }
             let x = size.w - is_at.0 - pill.w
             let y = size.h - is_at.1 - pill.h
             if box.w <= 0.0 || box.h <= 0.0 || x >= box.x + box.w || x + pill.w <= box.x || y >= box.y + box.h || y + pill.h <= box.y { continue }
             let left = w.side.wide()
-            is_at = if box.x - left >= PILL_ROOM { (size.w - box.x + PILL_AWAY, PILL_AWAY) } else { (is_at.0, size.h - box.y + PILL_AWAY / 2.0) }
+            is_at = if box.x - left >= needs { (size.w - box.x + PILL_AWAY, PILL_AWAY) } else { (is_at.0 + clear, size.h - box.y + PILL_AWAY / 2.0) }
         }
     }
     if w.command.inset == is_at { return false }
     w.command.inset = is_at
     true
 }
-/// So much has to be free at the left of a box.
+/// Over a chat's box it leaves this to "Jump to latest".
+priv const PILL_CLEAR: f32 = 32.0
+/// So much has to be free at the left of the box of Work.
 priv const PILL_ROOM: f32 = 320.0
 
 fn draw_command(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {

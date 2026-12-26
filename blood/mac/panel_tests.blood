@@ -528,3 +528,23 @@ test "the board's debug text is read once, copied with the end of the open chat,
     r.came(.Unread { it: data.Unread { read: read.clone(), why: data.Refused { why: "That isn't there any more." } } })
     assert !r.a.window.reads.contains(read) && r.says("That isn't there any more.")
 }
+
+test "the small Clawban button never touches the chat's box, however wide the panel and the window are, also in the yard" {
+    let r = crewed()
+    let pill_id = ui.key("mac").child("command_pill").child("place").child("all")
+    let (beside, over) = (0u64, 0u64)
+    for yard in [false, true] {
+        if yard { r.a.window.panel.toggle_yard() }
+        for (w, h) in [(1280.0f32, 800.0f32), (960.0, 700.0), (1600.0, 1000.0), (2200.0, 1200.0)] { for wide in [300.0f32, 380.0, 520.0, 780.0, 1200.0] {
+            r.a.window.panel.width = wide
+            r.sized(w, h)
+            assert r.a.window.rests() == .Pill
+            let foot = r.a.window.chat_room().child("foot").child("chat")
+            let (.Some(pill), .Some(box)) = (r.w.rect_of(pill_id), r.w.rect_of(foot.child("write").child("middle").child("box"))) else { assert false; return }
+            assert pill.w > 0.0 && box.w > 0.0 && pill.x >= 0.0 && pill.x + pill.w <= w && pill.y >= 0.0 && pill.y + pill.h <= h
+            assert pill.x + pill.w <= box.x || pill.y + pill.h <= box.y || pill.x >= box.x + box.w
+            if pill.x + pill.w <= box.x { beside += 1 } else { over += 1 }
+        } }
+    }
+    assert beside > 0 && over > 0
+}

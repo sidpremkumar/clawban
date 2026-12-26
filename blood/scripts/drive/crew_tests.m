@@ -22,18 +22,19 @@ static void answer(Class class, SEL name, bool *is) { method_setImplementation(c
 enum { W = 56, H = 88 };
 typedef struct { uint8_t b, g, r, a; } Pixel;
 static id<MTLCommandQueue> g_queue;
-static NSData *picture(Hand h) {
+static NSData *drawn(const Hand *h) {
     MTLTextureDescriptor *how = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:W height:H mipmapped:NO];
     how.usage = MTLTextureUsageRenderTarget, how.storageMode = MTLStorageModeShared;
     id<MTLTexture> onto = [g_queue.device newTextureWithDescriptor:how];
     id<MTLCommandBuffer> work = [g_queue commandBuffer];
     id<MTLRenderCommandEncoder> draw = shell_crew_begun(work, onto);
-    draw_hand(draw, h, 0, 1, CGSizeMake(W, H), true, (simd_float4){ 0.03f, 0.15f, 0.88f, 1 });
+    if (h) draw_hand(draw, *h, 0, 1, CGSizeMake(W, H), true, (simd_float4){ 0.03f, 0.15f, 0.88f, 1 });
     [draw endEncoding], [work commit], [work waitUntilCompleted];
     NSMutableData *out = [NSMutableData dataWithLength:W * H * sizeof(Pixel)];
     [onto getBytes:out.mutableBytes bytesPerRow:W * sizeof(Pixel) fromRegion:MTLRegionMake2D(0, 0, W, H) mipmapLevel:0];
     return out;
 }
+static NSData *picture(Hand h) { return drawn(&h); }
 static const Pixel *of(NSData *a) { return a.bytes; }
 static int covers(NSData *a) { int n = 0; for (int i = 0; i < W * H; i++) n += of(a)[i].a > 200; return n; }
 
@@ -50,6 +51,10 @@ static void looks(void) {
         outline = MIN(outline, out), grey = MIN(grey, tone);
     }
     see(outline > 150 && grey > 250, [NSString stringWithFormat:@"at 28 points any two differ in %d points of their outline, and in %d without their colours", outline, grey]);
+    int seen = 0;
+    NSData *nobody = drawn(NULL);
+    for (int i = 0; i < W * H; i++) seen += of(nobody)[i].a > 0;
+    see(!seen, @"a place with nobody at it is clear");
     // Hanging out of sight there is nothing, and it comes down and the claw goes without a jump.
     int gone = 0, step = 0;
     bool one_way = true;
