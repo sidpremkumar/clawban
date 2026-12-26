@@ -1,0 +1,55 @@
+# Settings, Integrations: Hex is installed from the page, after a yes. engine.py's stand-in installs nothing: it fails first, then works.
+# To see, dark and light: 1 the button; 2 the command and what is asked, with nothing run; 3 while it runs; 4 why it failed, with Try Again;
+# 5 the next step, with Hex switched on.
+engine flow
+launch
+win Clawban
+expect Since 3h ago
+size 1280 900
+menu View/Theme/Dark
+menu Clawban/Settings…
+expect Close Settings
+press Integrations
+see Service-account token
+wheel 800 500 -3000 6
+wait 500
+shot 1-button-dark
+press Install Hex
+expect Run & Install
+expect Open anoma.ly/hex
+wheel 800 500 -3000 6
+wait 500
+shot 2-asks-dark
+ax 2-asks
+menu View/Theme/Light
+wait 500
+shot 2-asks-light
+press Cancel
+gone Run & Install
+press Install Hex
+expect Run & Install
+press Run & Install
+gone Run & Install
+wait 500
+shot 3-runs-light
+expect Try Again
+wheel 800 500 -3000 6
+wait 500
+shot 4-failed-light
+menu View/Theme/Dark
+wait 500
+shot 4-failed-dark
+ax 4-failed
+press Try Again
+gone Try Again
+wait 500
+shot 3-runs-dark
+expect Check Again
+wheel 800 500 -3000 6
+wait 500
+shot 5-next-dark
+ax 5-next
+menu View/Theme/Light
+wait 500
+shot 5-next-light
+quit

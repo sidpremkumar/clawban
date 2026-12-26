@@ -3,13 +3,13 @@
 namespace screens.settings
 
 /// What takes a while. Its answer goes to `told`.
-@derive(Eq) pub enum Job { Key(str), SignIn, Look, T3, Tools(data.RexCli, data.McpServer), Hook(data.RexCli), Repo, Find }
+@derive(Eq) pub enum Job { Key(str), SignIn, Look, T3, Tools(data.RexCli, data.McpServer), Hook(data.RexCli), Repo, Find, Hex }
 
 /// What a command makes the window wait for, if anything.
 pub fn Job.of(command: data.Command) -> Option<Job> {
     match command {
         .App(.SetSecret { name, .. }) => .Some(.Key(name.clone())), .App(.SignIn) => .Some(.SignIn), .App(.Recheck { .. }) => .Some(.Look), .App(.ConnectT3) => .Some(.T3), .App(.ConfirmGrafana { .. }) => .Some(.Key(data.GRAFANA_TOKEN.clone()))
-        .App(.Tools { cli, of, .. }) => .Some(.Tools(cli, of)), .App(.RexHook { cli, .. }) => .Some(.Hook(cli)), .App(.AddRepo { .. }) => .Some(.Repo), .App(.FindSetting { .. }) => .Some(.Find)
+        .App(.Tools { cli, of, .. }) => .Some(.Tools(cli, of)), .App(.RexHook { cli, .. }) => .Some(.Hook(cli)), .App(.AddRepo { .. }) => .Some(.Repo), .App(.FindSetting { .. }) => .Some(.Find), .App(.InstallHex) => .Some(.Hex)
         _ => .None
     }
 }
@@ -20,6 +20,8 @@ pub fn Job.of(command: data.Command) -> Option<Job> {
 @derive(Copy, Eq) pub enum Press {
     SignIn, SignOut, GiveUp, KeepKey, RemoveKey, KeepGrafana, ConfirmToken, RemoveToken, Look
     ConnectT3, LeaveT3, Tools { cli: data.RexCli, on: bool, of: data.McpServer = .Clawban }, Hook { cli: data.RexCli, on: bool }, AddRepo, RemoveRepo(u64), AddArg, RemoveArg(u64)
+    /// Shows the command that installs Hex, runs it, and puts it away again.
+    AskHex, RunHex, LeaveHex
 }
 
 @derive(Eq) struct Said { words: str, bad: bool }
@@ -37,6 +39,9 @@ struct Services {
     given_up: u32 = 0
     linear: Option<Said> = .None
     grafana: Option<Said> = .None
+    /// The command that installs Hex is shown and waits for a yes. `hex` is how that went.
+    asks_hex: bool = false
+    hex: Option<Said> = .None
     rows: Vec<data.ServiceRow> = []
     ready: Map<str, bool> = Map.new()
     /// The kept token is used once the user says that it belongs to the saved address.
@@ -112,6 +117,15 @@ fn Screen.press(mut s: Screen, what: Press) {
             s.start(.SetSecret { name: data.GRAFANA_TOKEN.clone(), value: .None })
         }
         .Look => if !s.is_busy(.Look) { s.start(.Recheck {}) }
+        .AskHex => s.services.asks_hex = true
+        .RunHex => if s.services.asks_hex && !s.is_busy(.Hex) {
+            s.services.hex = .None
+            s.start(.InstallHex)
+        }
+        .LeaveHex => if !s.is_busy(.Hex) {
+            s.services.asks_hex = false
+            s.services.hex = .None
+        }
         _ => s.press_agents(what)
     }
 }
@@ -161,6 +175,7 @@ pub fn Screen.told(mut s: Screen, job: Job, words: str, failed: bool) {
         s.services.given_up -= 1
         return
     }
+    let was_mine = s.is_busy(job)
     s.services.busy.retain({ one => one != job })
     let said: Option<Said> = if words == "" { .None } else { .Some(Said { words: words.clone(), bad: failed }) }
     match job {
@@ -172,6 +187,13 @@ pub fn Screen.told(mut s: Screen, job: Job, words: str, failed: bool) {
         .SignIn => s.services.linear = move said
         .Look => if failed { s.services.grafana = move said }
         .Find => s.claude_told(words, failed)
+        // Only where it was pressed: Getting Started and Settings both hear of it.
+        .Hex => if was_mine {
+            s.services.hex = move said
+            s.services.asks_hex = failed
+            // Switched on, it is looked for by itself. If it was on already, what its MCP server's rows say is from before.
+            if !failed { if s.is_on(HEX) { s.press(.Look) } else { s.set(HEX, "true") } }
+        }
         _ => s.told_agents(job, move said)
     }
 }
@@ -299,14 +321,35 @@ fn draw_grafana(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
 
 const HEX: str = "hex.enabled"
 
+/// While Hex is off nobody looks for it, so then it may be there.
+fn Screen.lacks_hex(s: Screen) -> bool { !s.is_on(HEX) || s.services.rows.view_of().any({ row => row.service == .Hex && row.says == data.NO_HEX }) }
+fn Screen.has_hex(s: Screen) -> bool { s.services.rows.view_of().any({ row => row.service == .Hex && row.state is .Works }) }
+
+/// The command that installs Hex, which runs only once the user has seen it here and says yes, and what came of it.
+fn draw_install(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let failed = s.services.hex is .Some(said) && said.bad
+    if s.services.asks_hex {
+        v.text("asks", "I'll run this to install Hex on your Mac. Sound good?", t.words(mut v, .Body, .Text))
+        draw_code(mut v, "command", data.GET_HEX, t)
+        if s.is_busy(.Hex) { v.text("busy", "Installing Hex…", t.words(mut v, .Meta, .TextDim)) } else { buttons(mut v, "answer") { mut v =>
+            kit.button(mut v, "run", if failed { "Try Again" } else { "Run & Install" }, kit.ButtonLook { kind: .Primary }, t, .Press(.RunHex))
+            kit.button(mut v, "site", "Open anoma.ly/hex", kit.ButtonLook {}, t, .Wish(.HexSite))
+            kit.button(mut v, "leave", "Cancel", kit.ButtonLook {}, t, .Press(.LeaveHex))
+        } }
+    }
+    // What is left to do is over once Hex works.
+    if s.services.hex is .Some(said) && (said.bad || !s.has_hex()) { draw_said(mut v, "installed", said.words, said.bad, t) }
+}
+
 fn draw_hex(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     if s.is_on(HEX) {
         draw_stands(mut v, s, .Hex, t)
         kit.rule(mut v, "line", t)
         draw_tools(mut v, s, .Hex, t)
     }
+    draw_install(mut v, s, t)
     buttons(mut v, "buttons") { mut v =>
-        kit.button(mut v, "site", "Get Hex", kit.ButtonLook {}, t, .Wish(.HexSite))
+        if s.lacks_hex() && !s.services.asks_hex { kit.button(mut v, "install", "Install Hex", kit.ButtonLook {}, t, .Press(.AskHex)) }
         if s.is_on(HEX) { kit.button(mut v, "look", "Check Again", kit.ButtonLook { busy: s.is_busy(.Look) }, t, .Press(.Look)) }
     }
 }

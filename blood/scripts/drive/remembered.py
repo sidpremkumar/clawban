@@ -54,7 +54,7 @@ def of(name, value): return {name: {"0": value}}
 
 class Memory:
     def __init__(self, home, flow, file, ago):
-        self.home, self.flow, self.file, self.ago, self.forgotten = home, flow, file, ago, []
+        self.home, self.flow, self.file, self.ago, self.forgotten, self.hex_tries = home, flow, file, ago, [], 0
         proven = {"Proven": {"when": ago(900), "evidence": "200"}}
         self.learned = {"repo": "/w/garden", "branch": "main", "merged_facts": [{"key": one, "kind": "route", "route": "/" + one, "source_file": f"src/{one}.ts", "status": proven} for one in ("beds", "tides")]}
         trial = os.path.join(home, "trial")
@@ -98,11 +98,19 @@ class Memory:
         if "Board" in page: page["Board"]["0"]["board"]["t3"] = REPO
         return page
 
+    def install_hex(self):
+        """Installs nothing. It takes a while, so that there is a picture of the wait; the first time it fails, the second time it works."""
+        time.sleep(2)
+        self.hex_tries += 1
+        if self.hex_tries == 1: return of("Refused", {"why": "Homebrew couldn't install Hex. Error: Download failed on Cask 'hex'", "kind": "Other"})
+        return of("Did", {"made": [], "notes": ["Hex is installed. Open Hex.app to finish mic permissions."]})
+
     def answer(self, call):
         """What the engine says to a call about memory, and which pages are new after it."""
         if call.get("Workshop") == "CheckLearnStaleness":
             self.learned["merged_facts"][1]["status"] = {"Stale": {"why": "The file changed."}}
             return of("Workshop", "Ok"), ["Workshop"]
+        if call.get("Act", {}).get("command", {}).get("App") == "InstallHex": return self.install_hex(), []
         if "Memory" not in call: return None
         (name, what), = call["Memory"].items()
         page = next(page for page in self.flow["memory"] if page["board"] == what["board_id"])
