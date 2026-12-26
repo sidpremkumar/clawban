@@ -2,6 +2,9 @@
 
 This is the one place for it: a card that leaves something to measure adds two lines here.
 
+**As of 25 December 2026 the lab's measuring is over.** What was taken, and what was never measured, is in [sign-off](sign-off.md#figures). The list below stays as it was
+written, so what it calls open there was either taken in another way or never measured.
+
 ## The other cards' measurements
 Everything that waits for the end is listed here and nowhere else. What isn't merged yet is named by its branch.
 

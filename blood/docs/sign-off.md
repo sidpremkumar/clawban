@@ -49,8 +49,97 @@ stand side by side. The whole older app was measured in RSS only, so a footprint
 - **Against the older app: not measured.** Three scenes of a small build with two of its screens were taken on 22 December 2026, on a busy Mac, three or four runs
   each, without the count of window pictures that the rule asks for. They are in [the plan](../PLAN.md#the-margins) as "partly measured"; their memory is footprint. No conclusion is drawn from them.
 - **Memory and CPU of the whole app on a real Mac, before and after on real boards: open.** The captain takes that reading. It isn't a miss, and it isn't met.
-- **The engine and its helpers, against the limits set beforehand, and a board with 300 cards:** *to come, with date and conditions.*
 - **The early proof's cases `quick`, `extra` and `idle`:** dropped, not measured.
+
+### What was measured in the lab
+
+All of what follows was taken on 25 December 2026 at 617d59128: a release build, in the lab, on made-up data. Memory is in MB of 2^20 bytes, footprint / RSS. The
+middle run is given, with the range beside it. No figure of the older app stands beside any of it: that app was never measured for these, or only in a trial
+that can't be compared.
+
+The app in the lab is the real one, but its windows are on no screen, and an engine that plays made-up answers stands in for the real one. Keys go straight to the
+app, not through macOS's text input. The engine's own figures come from the real engine, with nothing outside it.
+
+**The engine, against the limits set beforehand.** Three rounds of each size, in turn. Footprint only; RSS wasn't taken. The Mac was busier than our
+rule allows, our own work included. The rule is 150% of a core on average and 200% at most, without our own work.
+
+| | 300 cards, 10 boards | Limit | 5,000 cards, 50 boards | Limit |
+| --- | --- | --- | --- | --- |
+| Start until it answers, ms | 31 and 47. The first start of a new copy, 370, isn't counted | 300 | 138 (133 to 140) | 1,000 |
+| Memory at the start | 12.2 (12.1 to 12.8) | 25 | 100.8 (98.3 to 101.0) | 130 |
+| Memory 22 s after 20 changes | 17.5 (16.3 to 17.7) | 35 | 111.5 (108.3 to **291.3**) | 190 |
+| Memory at its peak | 17.5 (16.3 to 17.7) | 50 | **243.2 (240.1 to 291.3)** | 230 |
+| A change until its answer, ms | 9.1 (8.0 to 10.0) | 50 | 35.4 (34.9 to 35.9) | 250 |
+| CPU of a change, ms | 3 | 12 | 33 | 140 |
+| The list of boards, and one board, ms | 0.35 and 0.17 | 20 | 5.2 and 0.47 | 100 |
+| A search, ms | 0.84 | 20 | 10.0 | 50 |
+| CPU at rest, % of a core | 0.05 at most | 0.2 | 0.05 at most | 0.5 |
+
+**Missed, with 5,000 cards:** the peak is over its limit in all three rounds, and in one of them the memory hadn't come down 22 seconds after the changes. Nobody
+looked for the cause. With 300 cards every row here is within its limit.
+
+**The helpers**
+
+- The MCP server, one run of five bursts of 690 calls each: footprint 6.5 at the start, 48.7 at its peak and 26.2 five minutes after; RSS 55.9, which didn't come
+  down. The limit is 25 after 1,000 calls. This run had more calls, and other ones, so the limit is neither met nor missed.
+- The guard: 1.7 to 1.8 / 9.3, with a limit of 10. In 40 seconds it used no CPU that could be seen.
+
+**The app**
+
+| | Result | Rounds | The Mac |
+| --- | --- | --- | --- |
+| Start until the boards are on screen, ms | 235 (218 to 237) | 9 starts, the first not counted | calm by our rule |
+| CPU of a key, ms, in a chat of 5 entries; of 5,000 with 100 loaded; with all loaded | 13.8 to 14.1; 12.9 to 13.9; 10.8 to 14.3 | 2 of 60 keys each | calm at the start of each, then moments that weren't |
+| From a key to its frame, ms, in the same three | 14.6 to 14.8; 13.8 to 15.1; 11.5 to 15.2. The slowest key took 32 | the same | the same |
+| CPU at rest, in view and hidden, % of a core | 0.08 and 0.08 | 1 of 40 s | not looked at |
+| CPU while agents write into 4 chats, in view and hidden, % of a core | 2.3 and 1.0 | 1 of 40 s | not looked at |
+
+- Every key had one frame. A third round of typing was thrown away, as other work ran beside it. On a busy Mac a key took about a third of that CPU, 4 to 6 ms; the
+  likely reason is that macOS runs an idle processor slower.
+- The played engine was ready after about 160 ms of the start, so with the real one the start may be shorter.
+- The fade of a newly opened board has 38 to 41 frames, 8 to 11 ms apart, and no pause, in three runs. A pause that was seen before was a fault of the lab.
+
+**A hidden window.** Three clean runs each.
+
+| Window, points | In view | Hidden | In view again |
+| --- | --- | --- | --- |
+| 1440 x 900 | 118.5 / 153.8 | 78.3 / 153.8 | 98.4 / about 154 |
+| 2056 x 1290 | 165.4 / 153.7 | 82.2 / 153.7 | 123.7 / about 154 |
+
+What goes is the window's own pictures, which RSS doesn't show. At its peak the app had a footprint of 312 in the small window and 378 in the large one. Most of that
+is the graphics driver's while it draws, and is gone within about 15 seconds.
+
+**Memory that grows with use.** Mostly one run each, in a window of 2056 x 1290. In the footprint no endless growth was found.
+
+| | Before | After 200 rounds | After a minute's rest |
+| --- | --- | --- | --- |
+| Boards | 180.0 / 165.8 | 181.7 / 173.6 | 181.5 / 173.6 |
+| Canvases | 170.3 / 163.0 | 180.3 / 189.5 | 180.1 / 189.4 |
+| Pull requests | 183.3 / 168.6 | 186.4 / 179.4 | 186.1 / 179.3 |
+| 100 chats | 179.0 / 164.8 | 207.6 / 360.6 | 207.7 / 360.6 |
+| Everything mixed | 176.6 / 168.9 | 211.7 / 371.6 | 211.6 / 371.6 |
+| 40 minutes, nobody uses it | 173.0 / 165.3 | 180.0 / 165.7 | |
+| 40 minutes while agents write | 289.1 / 164.1 | 303.0 / 171.8 | |
+
+- **Chats:** the footprint grows with each different chat that is opened, by about 0.16 MB in small blocks, and that stays until the app quits. There is no limit of
+  ours. Opening the same ones again adds nothing. It is part of a card.
+- **Pictures in chats** make up most of the RSS. macOS keeps the last 32 that were drawn, up to about 170 MB, and may take them back. They hardly count in the
+  footprint. It is part of the same card, with a change tried in a small test program and never in the app. After 60 screenshots that program had 3.3 / 172.4 more than
+  at its start as it is, and 10.7 / 13.8 with the change. A screenshot took 24.1 ms and 13.4 with it, a photo of 12 megapixels 30.3 and 39.3.
+- **Text that agents write** adds about 7 MB of footprint, for about 4,096 laid-out lines, and stops. That was seen at 20 times the usual pace.
+- **Boards** add almost nothing. **Canvases and pull requests** add 6 to 8 KB of footprint in small blocks for each opening; the rest of their rise came with the first
+  ones. The RSS of canvases was still rising when the run ended, and the cause wasn't looked for.
+- **The engine,** 36 minutes beside a made-up database of T3 Code with news all the time: footprint 29.4 after the first minute, 40.5 at its peak and 22.3 at the end;
+  RSS 60. It levels off.
+
+**Never measured**
+
+- The engine and its helpers: loading and saving 5,000 cards, rounds of syncing, taking secrets out and the list of them, the number on the Dock, tool calls beside slow
+  ones, the bridge `clawban-mcp`, Rex's hook, waiting for a program, and a look at T3 Code's theme.
+- The app: waiting for the frame before, showing pictures and selecting text in a chat, scrolling a list, the web view of canvases, a table while it is written, the
+  last step of a drag, and opening, reading and searching the boards as [the list of what was to be measured](measure-at-the-end.md) describes it.
+- What the lab can't show: frames on a real screen, the memory of a real window's pictures, of which macOS may hold one more, macOS's own text input, and the app and
+  the real engine together on real boards.
 
 ## Never proven
 
@@ -60,8 +149,8 @@ stand side by side. The whole older app was measured in RSS only, so a footprint
 - A click on a real notification, a `clawban://` link from outside, a pick from the menu bar, and one from the tray.
 - Moving a card with VoiceOver on the iPhone.
 - A real power cut, and a file that iCloud really takes away. Both are played in tests.
-- Memory given back by a window that is really hidden, or while a real display sleeps (#828).
-- Hours of work in one go, for memory that grows.
+- Memory given back by a window that is really hidden, or while a real display sleeps (#828). The hidden window of the figures is a played one.
+- Memory over a whole day of real work. In the lab it was followed for up to 40 minutes and 200 rounds.
 - An Intel Mac. The app is for Apple silicon only.
 
 ## The 38 rows that are not shown
@@ -119,7 +208,6 @@ here by its subject.
 | --- | --- |
 | Became a card | Say why when you decline an agent's approval. Pull request titles on links in a chat. Copying a chat message on the iPhone, which waits for live data. Two tests that were never proven on macOS 27: copying out of a canvas, and one picture case. A buddy's emoji that is made of several parts is cut in two. Less memory for chats: let go of old ones, and don't let macOS keep their pictures |
 | Goes with the last pull request, where it is still so | Long questions are cut off in the sidebar. Numbered answers can land at the wrong question. Disabled controls are faint in the light theme. Typed words are lost after a late answer is refused; this one becomes a card if it takes more than a few lines. *What came of the four is to come*. A question whose T3 Code session has closed may still look open after its answer: once answered it is hidden, and shows again after 60 seconds if T3 Code still lists it. A request for a secret can be declined. Both are mended there, tests to run. The line in `ci.yml` that cleared away old databases |
-| Being measured | The fade of a newly opened board, typing, the start, a very full engine, a hidden window. *To come, under Figures* |
 | Dropped | Tidying up Clove's clones. Saying why an update is refused on a full disk. A second opening after a forced end. A quicker look at a coordinator in Rex. The settings of a model in one step. All remaining ideas for checks and test speed. Saying why an app was refused by its own engine. A file that git ignores and that appears after the last look goes with a removed worktree. Two more tests for canvas pages. Two time limits in tests that a busy build machine can go over. How much room `ci.yml` asks for |
 | Waits for Sid | Live data on the iPhone, and signing. The app's tests back in the release job |
 | For the next official release's notes | Updates wait for "Restart to Update" |

@@ -459,11 +459,12 @@ As of 25 December 2026. A tick has its proof beside it, and an open one says wha
       by running both, those of the other 52 weren't*
 - [ ] Data goes from Rust to Blood and back with nothing lost. *Boards, cards and their settings do. Four small facts don't come back, which the
       captain accepted, as the Rust app is gone*
-- [ ] The whole app's own figures are written down beside their limits, and the user has seen the misses. *Open: the last figures are being taken*
+- [ ] The whole app's own figures are written down beside their limits, and the user has seen the misses. *They are in
+      [sign-off](docs/sign-off.md#figures), with one miss: the engine's memory with 5,000 cards. Open: the user has to see it, and some were never measured*
 - [ ] After the switch: the before-and-after on the user's Mac, and the user has decided about a miss. *Open: not taken yet*
 - [ ] A QA round finds nothing serious, `carry-over.md` has no open row, and every line of `features.md` says "merged". *`carry-over.md` is closed. Open: 22
       lines of `features.md`, and one more round, which is planned after the last pull request*
-- [ ] `blood/docs/sign-off.md` says all this, with what was not proven. *Open until the figures are in it*
+- [ ] `blood/docs/sign-off.md` says all this, with what was not proven. *Open until the last round is in it*
 
 **Verify:** `blood/scripts/check.sh`, the measuring round of step 11, and the lab update run. The captain reruns them.
 
