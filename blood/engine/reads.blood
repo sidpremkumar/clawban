@@ -311,7 +311,7 @@ priv fn repo_page(folder: str) -> data.RepoPage needs { outside.Repos } fails { 
 priv fn drawn_page(path: str, folder: str) -> str needs { outside.Others } fails { outside.Failed } {
     let from: u64 = folder.len() + 1
     let id: str = if path.starts_with("$folder/") && path.ends_with(".html") && path.len() > from + 5 { path[from..path.len() - 5].clone() } else { "" }
-    if !is_plain(id) || id.contains(".") { fail outside.failed(.Refused, "That isn't a page that T3 Code keeps.") }
+    if !base.is_plain(id) { fail outside.failed(.Refused, "That isn't a page that T3 Code keeps.") }
     let page: outside.Part = outside.Others.part(path, folder, 0, MOST_DRAWN)? ?? fail outside.failed(.NotFound, "T3 Code no longer has this page.")
     if page.size > MOST_DRAWN { fail outside.failed(.Refused, "This page is larger than 2 MB, so it isn't shown.") }
     std.text.from_utf8(page.bytes) ?? fail outside.failed(.Unreadable, "This page isn't text, so it isn't shown.")

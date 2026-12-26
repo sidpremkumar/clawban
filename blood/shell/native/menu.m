@@ -47,7 +47,7 @@ NSMenu *shell_make_menu(const uint8_t *text, size_t len, ShellMenus *target) {
     // The menu being filled, and those around it.
     NSMutableArray<NSMenu *> *open = [NSMutableArray arrayWithObject:empty_menu(@"")];
     NSInteger tag = 0;
-    for (NSString *line in [[[NSString alloc] initWithBytes:text length:len encoding:NSUTF8StringEncoding] componentsSeparatedByString:@"\n"]) {
+    for (NSString *line in [shell_text(text, len) componentsSeparatedByString:@"\n"]) {
         NSArray<NSString *> *parts = [line componentsSeparatedByString:@"\t"];
         if (parts.count != 4) continue;
         NSUInteger depth = MIN((NSUInteger)parts[0].integerValue, open.count);
