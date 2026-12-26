@@ -47,7 +47,7 @@ No further round was made after these mends.
   each, without the count of window pictures that the rule asks for. They are in [the plan](../PLAN.md#the-margins) as "partly measured". No conclusion is drawn from them.
 - **Memory and CPU of the whole app on a real Mac: open.** The captain takes that reading. It isn't a miss, and it isn't met.
 - **The engine and its helpers, against the limits set beforehand:** *to come, with date and conditions.*
-- **The early proof's cases `quick`, `extra` and `idle`:** never taken on a calm Mac.
+- **The early proof's cases `quick`, `extra` and `idle`:** dropped, not measured.
 
 ## Never proven
 
