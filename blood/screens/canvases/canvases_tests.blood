@@ -222,7 +222,7 @@ priv fn Rig.seen(mut r: Rig, mut shell: ui.Window, mut now: u64, id: ui.Id) -> f
 test "what goes from the sheet for a link is gone at once, and the question before a canvas goes fades out" {
     let (r, shell, over) = (rig(), ui.Window.headless(.Light), ui.key("window").child("over"))
     let now: u64 = 1_000_000_000
-    let wrong = kit.panel_id(over.child("question")).child("body").child("form").child("wrong")
+    let wrong = r.a.s.form_id().child("wrong")
     r.tell(.Link { address: "", title: "" })
     r.input(.Commit { text: "https://example.com/board" })
     // Nothing takes the focus here while it fades in, so that begins only now.
@@ -292,5 +292,30 @@ test "without a canvas it says who draws one, and every control is reached with 
             seen.push("${rigs[i].w.a11y.speak(rigs[i].w.focused())}\n")
         }
         for name in wanted[i] { assert seen.contains(name) }
+    }
+}
+
+test "the sheet for a link shows all of it, and scrolls to what else is linked in the smallest window and with the largest text" {
+    for size in [1.0f64, 1.8] {
+        for n in [0u64, 1, 3, 12] {
+            let r = rig()
+            r.board.board.linked_canvases = [json.keep(data.LinkedCanvas { added_at: NOW, id: cv("roadmap-$i"), title: "Roadmap $i" }) for i in 0..n]
+            r.news()
+            r.a.t = kit.Theme.new(.Dark, .Mac, kit.Zoom.nearest(size))
+            r.input(.Resize { width: 900.0, height: 560.0 })
+            r.tell(.Link { address: "", title: "" })
+            r.input(.Commit { text: "https://example.com/board" })
+            let (sheet, form) = (kit.panel_id(ui.key("window").child("over").child("question")), r.a.s.form_id())
+            let parts: Vec<ui.Id> = [form.child("about"), form.child("address"), form.child("title"), form.child("wrong")]
+            std.test.assert_eq("$n at $size", hands.cut_off(r.w, sheet, parts), "")
+            if n == 0 { continue }
+            // Tab brings the last one into sight.
+            for _ in 0..40 {
+                if r.w.a11y.speak(r.w.focused()).contains("Unlink Roadmap ${n - 1},") { break }
+                r.input(.Key { key: .Tab })
+            }
+            assert r.w.a11y.speak(r.w.focused()).contains("Unlink Roadmap ${n - 1},")
+            std.test.assert_eq("the last of $n at $size", hands.cut_off(r.w, sheet, [r.w.focused()]), "")
+        }
     }
 }

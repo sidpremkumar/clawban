@@ -57,6 +57,7 @@ pub enum In {
     Ask
     Page(kit.WebPress)
     Tabs { what: kit.ScrollIn }
+    Form { what: kit.ScrollIn }
     Tip { what: kit.LayerIn }
 }
 
@@ -80,6 +81,8 @@ pub struct Screen {
     goal: Option<base.TextId<base.of.Canvas>> = .None
     tips: kit.Layers = kit.Layers.new()
     asking: Option<Question> = .None
+    /// What the sheet for a link says, which scrolls where much is linked.
+    form: kit.Scroll
     /// While the engine passes the user's `Ask` on.
     pub is_sending: bool = false
     address: ui.TextField = ui.TextField {}
@@ -87,13 +90,15 @@ pub struct Screen {
 }
 
 /// `slot` is the one its page gets.
-pub fn Screen.new(at: ui.Id, over: ui.Id, slot: u32) -> Screen { Screen { at, over, page: screens.page.Holder.new(slot), tabs: kit.Scroll.new([], .Across) } }
+pub fn Screen.new(at: ui.Id, over: ui.Id, slot: u32) -> Screen { Screen { at, over, page: screens.page.Holder.new(slot), tabs: kit.Scroll.new([], .Across), form: kit.Scroll.new([]) } }
 
 /// Whether its sheet lies over the window.
 pub fn Screen.asks(s: Screen) -> bool { s.asking.is_some() }
 
 /// How wide a tab is taken to be until a layout finds out.
 priv const GUESS: f32 = 120.0
+/// The same for how high the form for a link is.
+priv const FORM: f32 = 200.0
 
 /// The pages `Board` and `Canvases` of one board, whenever one of them is another. `kept` is what the app keeps as picked for this board. It
 /// counts when the board comes: from then on the screen knows it itself.
@@ -202,6 +207,7 @@ fn Screen.tabs_id(s: Screen) -> ui.Id { s.at.child("bar").child("line").child("s
 pub fn Screen.tab_id(s: Screen, id: base.TextId<base.of.Canvas>) -> ui.Id { s.tabs_id().child("rows").child("strip").child(tab_key(id)).child("tab").child("press") }
 pub fn Screen.options_id(s: Screen) -> ui.Id { s.at.child("bar").child("line").child("options").child("press") }
 fn Screen.link_id(s: Screen) -> ui.Id { s.at.child("none").child("actions").child("link").child("press") }
+fn Screen.form_id(s: Screen) -> ui.Id { kit.sheet_list(s.over.child("question")).child("rows").child("strip").child("form") }
 fn Screen.sheet_id(s: Screen) -> ui.Id { kit.panel_id(s.over.child("question")) }
 fn tab_key(id: base.TextId<base.of.Canvas>) -> str { "canvas-${id.text}" }
 
@@ -220,6 +226,7 @@ pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> boo
         if s.rows.view_of().find_index({ r => r.canvas.id == id }) is .Some(row) { s.tabs.reveal(row) }
         again = s.tabs.offset() != was
     }
+    if s.asking is .Some(.Link) && s.form.measured(w, kit.sheet_list(s.over.child("question"))) { again = true }
     s.tips.measured(w, now_ns) || again
 }
 
@@ -285,12 +292,13 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         }
         .Link { address, title } => {
             s.asking = .Some(.Link)
+            s.form = kit.Scroll.new([FORM])
             s.address = ui.TextField {}
             s.address.set(address)
             s.title = ui.TextField {}
             s.title.set(title)
             // One that is linked already gets another title.
-            cmds.focus(s.sheet_id().child("body").child("form").child(if address == "" { "address" } else { "title" }).child("text"))
+            cmds.focus(s.form_id().child(if address == "" { "address" } else { "title" }).child("text"))
         }
         .Unlink(canvas) => s.outs.push(.Do(.Unlink { board, canvas }))
         .Browse { url } => s.outs.push(.Browse { url })
@@ -307,6 +315,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             // The button is gone.
             if again && s.has_tabs() && s.on_show() is .Some(id) { cmds.focus(s.tab_id(id)) }
         }
+        .Form { what } => s.form.on(what, mut cmds, { what => .Form { what } })
         .Tabs { what } => s.tabs.on(what, mut cmds, { what => .Tabs { what } })
         .Tip { what } => s.tips.on(what, mut cmds)
     }

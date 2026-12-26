@@ -37,6 +37,21 @@ pub fn find<Msg>(w: ui.Scene<Msg>, name: str) -> ui.Id {
 
 /// Where it is. What isn't on screen has no size.
 pub fn rect<Msg>(w: ui.Scene<Msg>, at: ui.Id) -> ui.Rect { w.rect_of(at) ?? ui.Rect { x: -1.0, y: -1.0, w: 0.0, h: 0.0 } }
+priv fn span(at: ui.Rect) -> str { "${at.y} to ${at.y + at.h}" }
+
+/// What of a sheet doesn't show: one of its bars that isn't in the window, or a part that isn't wholly in its body or stands over the one
+/// before it. "" when all of it does.
+pub fn cut_off<Msg>(w: ui.Scene<Msg>, sheet: ui.Id, parts: Vec<ui.Id>) -> str {
+    let (head, body, foot, most) = (rect(w, sheet.child("head")), rect(w, sheet.child("body")), rect(w, sheet.child("foot")), w.vp().h)
+    if head.y < 0.0 || head.h <= 0.0 || head.y + head.h > body.y + 0.5 || body.y + body.h > foot.y + 0.5 || foot.h <= 0.0 || foot.y + foot.h > most { return "bars: head ${span(head)}, body ${span(body)}, foot ${span(foot)} of $most" }
+    let from = body.y
+    for i in 0..parts.len() {
+        let at = rect(w, parts[i])
+        if at.h <= 0.0 || at.y < from - 0.5 || at.y + at.h > body.y + body.h + 0.5 { return "part ${i + 1}: ${span(at)} after $from in ${span(body)}" }
+        from = at.y + at.h
+    }
+    ""
+}
 
 /// A click in the middle of it.
 pub fn click<Msg>(w: ui.Scene<Msg>, at: ui.Id) -> [ui.Input; 3] {
