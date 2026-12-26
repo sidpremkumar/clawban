@@ -59,6 +59,8 @@ names=() pids=()
 own() { (exec 9>&-; "$@"); }
 step() { local name="$1"; shift; own "$@" >"$logs/$name.log" 2>&1 & names+=("$name") pids+=($!); }
 some() { ! runs "$1" || step "$@"; }
+# `facts.py beside` stands before every step that keeps the Mac busy: it lets another check's second run go first. This is for a step that is a function here.
+beside() { export logs; export -f shows "$1"; scripts/facts.py beside bash -c "$1"; }
 # Whether a busy Mac may be why NAME failed: `test`, `box` and the hands' scripts end with 75 then. In a sanitizer's step it may be when no more than 10
 # tests gave a wrong answer or came too late. What the sanitizer itself found, or a program that crashed, is red at once. LOG NAME CODE
 only_late() {
@@ -70,7 +72,7 @@ step map scripts/facts.py map
 guard() { scripts/grouped_tests.py && scripts/facts_tests.py; }
 step guard guard
 hands() { scripts/measure/usage_tests.sh && scripts/measure/beside_tests.sh && scripts/drive/play_tests.sh && scripts/update/gate_tests.sh; }
-some hands hands
+some hands beside hands
 publishing() {
     local one code=0 all=()
     for one in workflow_tests.rb signing_tests.rb plan_tests.sh tools_tests.sh publish_tests.sh; do "scripts/pack/$one" >"$logs/$one.log" 2>&1 & all+=("$! $one"); done
@@ -79,13 +81,12 @@ publishing() {
     done
     return $code
 }
-some publishing publishing
+some publishing beside publishing
 some bar scripts/bar_test.sh
 some drain scripts/drain_test.sh
 some frame scripts/frame_test.sh
 some drop scripts/drop_test.sh
 # What `check` refuses has no tests to run: the steps with tests wait for its word.
-# `facts.py beside` stands before what keeps the Mac busy: it lets another check's second run go first.
 check() { local code=0; scripts/facts.py beside blood --db build/db/check check || code=$?; echo $code >"$logs/check.code"; return $code; }
 some check check
 some lint lint
@@ -99,7 +100,7 @@ tests() {
 }
 some test tests test
 for kind in asan ubsan; do some $kind tests $kind; done
-some box scripts/drive/box_tests.sh
+some box scripts/facts.py beside scripts/drive/box_tests.sh
 phone() { scripts/ios/files_tests.sh && scripts/ios/waits_tests.sh && scripts/ios/upload_tests.sh && scripts/ios/app_store_tests.sh; }
 some phone phone
 # Beside the tests, and one after the other, as they share a database: the programs of the last steps, and the app.
@@ -140,10 +141,10 @@ for name in ${again[@]+"${again[@]}"}; do
     fi
 done
 
-# These start real programs and look at the clock, so they come last, when nothing is built or tested any more. Beside each other they don't mind.
+# These start real programs and look at the clock, so they come last, when this check builds and tests nothing any more. Beside each other they don't mind.
 names=() pids=()
 for name in engine mcp pack recover; do
-    if [ $name = pack ]; then some pack scripts/pack/check.sh; else some $name "scripts/$name/check.sh" --built; fi
+    if [ $name = pack ]; then some pack scripts/facts.py beside scripts/pack/check.sh; else some $name scripts/facts.py beside "scripts/$name/check.sh" --built; fi
 done
 for i in "${!names[@]}"; do
     name="${names[$i]}"

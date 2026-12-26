@@ -664,8 +664,20 @@ class Quiet(Locks):
                     one = self.start(call, "/bin/bash", "-c", "for n in 3 4 5 6 7 8 9; do [ ! -e /dev/fd/$n ] || echo $n; done; " + ends)
                     self.assertEqual((one.communicate(timeout=20)[0], one.returncode), ("", code))
 
-    def test_every_step_that_builds_or_tests_with_blood_stands_behind_it(self):
+    def test_a_step_that_is_a_function_gets_what_it_needs_and_ends_as_it_did(self):
+        line = next(line for line in (facts.ROOT / "scripts/check.sh").read_text().splitlines() if line.startswith("beside() "))
+        with tempfile.TemporaryDirectory() as folder:
+            stub = pathlib.Path(folder, "scripts/facts.py")
+            stub.parent.mkdir()
+            stub.write_text('#!/bin/bash\n[ "$1" = beside ] && shift && exec "$@"\n')
+            stub.chmod(0o755)
+            done = subprocess.run(["/bin/bash", "-c", f'logs=there; shows() {{ echo "$1 $logs"; }}; hands() {{ shows it; return 75; }}\n{line}\nbeside hands'], cwd=folder, capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (75, "it there\n", ""))
+
+    def test_every_step_that_keeps_the_mac_busy_stands_behind_it(self):
         script = (facts.ROOT / "scripts/check.sh").read_text()
+        for step in "hands beside hands", "publishing beside publishing", "box scripts/facts.py beside scripts/drive/box_tests.sh", "pack scripts/facts.py beside scripts/pack/check.sh", '$name scripts/facts.py beside "scripts/$name/check.sh" --built':
+            self.assertIn(f"some {step}", script)
         ours = [line for line in script.splitlines() if re.search(r"\bblood --db|scripts/(grouped|facts)\.py (\$|tests|build|--again)", line) and not line.startswith("#")]
         self.assertEqual(len(ours), 6)
         self.assertEqual([line for line in ours if not re.search(r"facts\.py beside (blood --db|scripts/)|quiet scripts/grouped\.py --again", line)], [])

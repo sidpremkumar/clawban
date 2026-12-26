@@ -266,7 +266,8 @@ answer is exit 0, or exit 1 with the reason:
 - **Nothing is skipped or shortened for that, and no test gets a looser time limit.** Put `(timed)` in the name of a test that
   depends on speed: if only such tests fail, `check.sh` runs them again alone, and shows both results. The one alone counts. It waits up to 20 minutes until
   no check on this Mac builds or tests, and those that want to begin such a step meanwhile wait for it: whatever `check.sh` starts that keeps the Mac
-  busy stands behind `facts.py beside`, and the second run behind `facts.py quiet`. In the step `test` that goes for each test that Blood ended for its time too, at most ten, with its usual limit. In `asan` and `ubsan` it goes
+  busy stands behind `facts.py beside`, and the second run behind `facts.py quiet`. Only `check.sh` does that: the builds of a release and of the iPhone app stay out
+  of it, as a release must not wait on a check. In the step `test` that goes for each test that Blood ended for its time too, at most ten, with its usual limit. In `asan` and `ubsan` it goes
   for whatever failed, at most ten too, but never when the sanitizer found something or a program crashed. `usage_tests.sh`, `gate_tests.sh` and `box_tests.sh` end with 75 when only a time limit was missed, and `hands`
   and `box` get the same.
 
