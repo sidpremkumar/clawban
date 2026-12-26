@@ -159,6 +159,7 @@ pub fn Screen.leave(mut s: Screen) {
     let empty = board.Board.new(s.board.at, [])
     empty.tint = s.board.tint
     empty.loud = s.board.loud
+    empty.moments = s.board.moments
     empty.less_motion = s.board.less_motion
     empty.scale = s.board.scale
     s.board = move empty
@@ -186,6 +187,8 @@ pub fn Screen.again(mut s: Screen, mut cmds: ui.Cmds<In>) {
     s.board.scale = s.site.theme.scaled(1.0)
     s.board.tint = s.site.look.status_colors
     s.board.loud = s.site.look.loud_working_cards
+    s.board.moments = s.site.theme.traits.moments
+    s.board.sees_off(if s.board.moments && !s.site.shows_done { [row.id.text() for row in page.cards if role_of(page, row) is .Done] } else { [] })
     s.board.show(board.narrowed(s.with_settling(page, s.site), s.filter))
     fill_next(mut s.next, page, s.inbox, s.is_syncing(), s.site)
     // Its column may be gone, or hidden.

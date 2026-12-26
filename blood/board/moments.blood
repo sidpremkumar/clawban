@@ -1,0 +1,108 @@
+/// The moments a theme may make something of: an agent finished, a pull request was merged, a card is done. The board notices them as its
+/// cards change, and shows each once, where the card is then.
+namespace board
+
+@derive(Copy, Eq, Show)
+enum Moment { Swept, Done }
+
+/// `since` is when it began to show: not while the claw or the user has the card.
+struct Showing { card: str, what: Moment, since: Option<u64> = .None }
+
+/// More than this many at once would be a show of their own.
+const MOST_MOMENTS: u64 = 4
+/// As long as the longest of them in shell/native/moving.m.
+const MOMENT_NS: u64 = 1_400_000_000
+
+priv fn Card.merged(c: Card, p: Pull) -> bool { c.pulls.any({ one => one.url == p.url && one.number == p.number && one.state is .Merged }) }
+
+/// What became of a card, if that is worth a moment. A card the board didn't have before is only new.
+fn moment_of(old: Card, was_done: bool, new: Card, is_done: bool) -> Option<Moment> {
+    if is_done && !was_done { return .Some(.Done) }
+    let merged = old.pulls.any({ p => !(p.state is .Merged) && new.merged(p) })
+    if merged || (old.agent.works() && !new.agent.works() && new.finished) { .Some(.Swept) } else { .None }
+}
+
+/// Compares what the board shows with what it showed.
+fn Board.notice(mut b: Board, old: [Column]) {
+    if !b.moments { b.shows = []; b.parting = []; return }
+    if old.len() == 0 { return }
+    for col in 0..b.cols.len() {
+        for ix in 0..b.cols[col].cards.len() {
+            let .Some(was) = find_card(old, b.cols[col].cards[ix].id) else { continue }
+            let what = moment_of(old[was.col].cards[was.ix], old[was.col].done, b.cols[col].cards[ix], b.cols[col].done)
+            if what is .Some(what) { b.mark(b.cols[col].cards[ix].id.clone(), what) }
+        }
+    }
+}
+
+/// These cards are done, in a column that is out of sight. One that was on show stays where it is until its stamp was seen: call this right
+/// before `show`, each time.
+pub fn Board.sees_off(mut b: Board, done: Vec<str>) {
+    let floats = if b.drag.held() is .Some(h) { b.id_of(h) } else { "" }
+    let stay: Vec<str> = []
+    for id in done {
+        let .Some(at) = find_card(b.cols, id) else { continue }
+        if !b.moments || b.cols[at.col].done || id == floats { continue }
+        if !b.parting.contains(id) { b.mark(id.clone(), .Done) }
+        if b.shows.view_of().any({ s => s.card == id }) { stay.push(id.clone()) }
+    }
+    b.parting = move stay
+}
+
+/// `cols` with the cards that stay a moment longer.
+fn Board.with_parting(b: Board, move cols: Vec<Column>) -> Vec<Column> {
+    for id in b.parting {
+        let .Some(at) = find_card(b.cols, id) else { continue }
+        if find_card(cols, id) is .Some(_) { continue }
+        if column_at(cols, b.cols[at.col].id) is .Some(col) { let _ = try cols[col].cards.insert(std.num.min(at.ix, cols[col].cards.len()), b.cols[at.col].cards[at.ix].clone()) }
+    }
+    cols
+}
+
+/// True when one of them goes now.
+fn Board.lets_part(mut b: Board) -> bool {
+    if b.parting.is_empty() || b.shows.len() > 0 { return false }
+    let gone = std.mem.replace(mut b.parting, [])
+    let cols: Vec<Column> = [Column { cards: [card.clone() for card in c.cards if !gone.contains(card.id)], ..c.clone() } for c in b.cols]
+    b.show(move cols)
+    true
+}
+
+/// One card has one of them at a time, the last.
+fn Board.mark(mut b: Board, move card: str, what: Moment) {
+    if !b.moments { return }
+    if b.shows.view_of().find_index({ s => s.card == card }) is .Some(i) { b.shows[i] = Showing { card, what }; return }
+    if b.shows.len() < MOST_MOMENTS { b.shows.push(Showing { card, what }) }
+}
+
+/// The one a card has now, if it is to be seen.
+fn Board.moment(b: Board, card: str) -> Option<Moment> {
+    let i = b.shows.view_of().find_index({ s => s.card == card && s.since.is_some() })?
+    .Some(b.shows[i].what)
+}
+
+/// Moves them on to now. True when what is on screen isn't right any more. They go together, as the layers that show them are told apart by
+/// their order alone.
+fn Board.pass(mut b: Board, now_ns: u64) -> bool {
+    if b.shows.len() == 0 { return false }
+    let held = b.drag.floats().is_some()
+    let (began, last) = (false, 0u64)
+    for i in 0..b.shows.len() {
+        let at = find_card(b.cols, b.shows[i].card)
+        let hidden = if at is .Some(at) { b.cols[at.col].collapsed } else { true }
+        if b.shows[i].since is .None && (hidden || (!held && !b.flies(b.shows[i].card))) {
+            b.shows[i].since = .Some(now_ns)
+            began = true
+        }
+        last = std.num.max(last, b.shows[i].since ?? std.u64.MAX - MOMENT_NS)
+    }
+    if now_ns < last + MOMENT_NS { return began }
+    b.shows = []
+    true
+}
+
+fn Board.moments_due(b: Board) -> Option<u64> {
+    let last: u64 = 0
+    for s in b.shows { if s.since is .Some(at) { last = std.num.max(last, at) } }
+    if last == 0 { .None } else { .Some(last + MOMENT_NS) }
+}

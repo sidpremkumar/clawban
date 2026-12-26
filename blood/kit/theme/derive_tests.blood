@@ -73,6 +73,39 @@ test "Blood and Hemo read in both looks, and an error is far from their accent" 
     assert std.text.join(low, "; ") == ""
 }
 
+test "text reads on the brightest that can lie behind it, and only Blood and Hemo have anything there" {
+    let low: Vec<str> = []
+    for s in built_in_themes() { for look in [Look.Dark, .Light] { for effects in [true, false] {
+        let p = s.palette(look)
+        let t = Theme.of(p, .Mac, Zoom.actual(), false, effects)
+        let own = s.id == "blood" || s.id == "hemo"
+        assert (t.traits != Traits {}) == own && t.traits.moments == (own && effects)
+        if t.traits.ground == 0 { assert t.page() == .Some(t.color(.Canvas)) && t.panel(p.shade(.Column)) == t.color(.Column); continue }
+        // The middle of the pool, and there the nearest drop or sparkle, under a column: STREAK is the most of shell/native/flair.m.
+        let pool = p.shade(.Canvas).blended(p.shade(.Accent), t.traits.ground.to_f64() / 100.0)
+        let column = pool.blended(p.shade(.Accent), if t.traits.weather is .Rain { 0.54 } else { 0.4 }).blended(p.shade(.Column), t.panel_share())
+        for tone in [Tone.Text, .TextDim, .RedText, .AmberText] { for (name, on) in [("pool", pool), ("column", column)] {
+            let have = p.shade(tone).contrast(on)
+            if have < 4.5 { low.push("${s.id}, $look: $tone on the $name, $have") }
+        } }
+    } } }
+    assert std.text.join(low, "; ") == ""
+}
+
+test "an iPhone, more contrast and the switch each leave a theme its colours, and without effects it keeps its type" {
+    let p = built("blood").palette(.Dark)
+    let (all, plain) = (Theme.of(p), Theme.of(p, .Mac, Zoom.actual(), false, false))
+    assert Theme.of(p, .IPhone).traits == Traits {} && Theme.of(p, .Mac, Zoom.actual(), true).traits == plain.traits
+    assert plain.traits.title == FACE_POSTER && plain.named("In Progress") == "IN PROGRESS" && !plain.traits.bloom && plain.color(.Accent) == all.color(.Accent)
+    assert plain.mark != all.mark && Theme.of(built("hemo").palette(.Dark)).named("In Progress") == "In Progress"
+    assert Theme.new(.Dark).named("In Progress") == "In Progress"
+}
+
+test "the creature says the same about the same thing, and never of cards but in a column" {
+    assert quip("") == QUIPS[0] && quip("Inbox zero") == quip("Inbox zero")
+    for seed in ["Inbox zero", "No pull requests", "Nothing needs you", "a", "b", "c", "d"] { assert quip(seed) != QUIPS[0] }
+}
+
 test "every role of every built-in theme has a colour, and Iris has T3's own accents" {
     for s in built_in_themes() {
         assert s.light.len() == 26 && s.dark.len() == 26
