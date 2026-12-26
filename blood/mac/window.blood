@@ -23,7 +23,7 @@ enum ToLink {
     Again
     StartNormally
     File(FileNeed)
-    Workshop(data.WorkshopCall)
+    Workshop(data.WorkshopCall), Memory { n: u64, call: data.MemoryCall }
 }
 
 pub struct Window {
@@ -41,7 +41,7 @@ pub struct Window {
     /// The same for the Bridge.
     bridge_asked: Vec<(u64, u64)> = []
     home: AtHome
-    work: AtWork
+    work: AtWork, memory: AtMemory
     command: AtCommand
     hears: AtVoice = AtVoice {}
     tryit: TryIt = TryIt {}
@@ -146,7 +146,7 @@ fn Window.new() -> Window {
     let side = sidebar.Sidebar.new(at.child("left").child("sidebar"), ui.key("mac").child("over").child("above"))
     side.on = .Home
     side.beside = at.child("rest").child("bar").child("nav").child("beside")
-    Window { side, home: AtHome.new(at), work: AtWork.new(at), command: AtCommand.new(), chats: Chats.new(panel.room_id()), cards: Cards.new(at), card: CardHere.new(at.child("rest").child("middle")), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), canvases: Canvases.new(panel.room_id()), yard: new_yard(panel.at), workshop: WorkshopHere.new(at), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT), orders: [.Show([.Boards, .NeedsYou, .Connections, .Settings, .Before, .Health])] }
+    Window { side, home: AtHome.new(at), work: AtWork.new(at), memory: AtMemory.new(at), command: AtCommand.new(), chats: Chats.new(panel.room_id()), cards: Cards.new(at), card: CardHere.new(at.child("rest").child("middle")), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), canvases: Canvases.new(panel.room_id()), yard: new_yard(panel.at), workshop: WorkshopHere.new(at), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT), orders: [.Show([.Boards, .NeedsYou, .Connections, .Settings, .Before, .Health])] }
 }
 
 /// Beside Home in the sidebar stands what waits on the user now, the same number as on the Dock and in the menu bar.
@@ -200,7 +200,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         // How it went is said as for any other command.
         if w.canvases.sending == .Some(n) { w.canvases.sends(.None) }
         // The screen says it where the user pressed.
-        if w.panel_went(n, how) || w.home_went(n, how) || w.work_went(n, how) || w.command_went(n, how) || w.bridge_went(n, how) || w.mission_went(n, how) || w.inbox_went(n, how) || w.making_went(n, how) || w.finds_went(n, how) || w.card_went(n, how) || w.prefs_went(n, how) || w.pulls_went(n, how) || w.board_prefs_went(n, how) { return .None }
+        if w.panel_went(n, how) || w.home_went(n, how) || w.work_went(n, how) || w.memory_went(n, how) || w.command_went(n, how) || w.bridge_went(n, how) || w.mission_went(n, how) || w.inbox_went(n, how) || w.making_went(n, how) || w.finds_went(n, how) || w.card_went(n, how) || w.prefs_went(n, how) || w.pulls_went(n, how) || w.board_prefs_went(n, how) { return .None }
     }
     if what is .Ended { n, how } {
         if w.gate.press == .Some(n) { w.gate.press = .None }
@@ -402,6 +402,7 @@ fn Window.read(mut w: Window) {
     if on is .Some(board) && (w.panel.has_captain() || w.panel.left.open || w.panel.left.filter_mission.is_some()) { reads.push(.Missions(board)) }
     if w.side.on is .Home { for one in w.home.screen.reads() { if !reads.contains(one) { reads.push(one.clone()) } } }
     if w.side.on is .Work { for one in w.work.screen.reads() { if !reads.contains(one) { reads.push(one.clone()) } } }
+    for one in w.memory_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     // Its rows come with what waits, which is there already.
     if w.side.on is .Bridge { for one in w.bridge.reads() { if one != .Bridge && !reads.contains(one) { reads.push(one.clone()) } } }
     for one in w.command.bar.reads() { if !reads.contains(one) { reads.push(one.clone()) } }
@@ -519,6 +520,7 @@ fn Window.hand_over(mut w: Window, link: Link) needs { std.sys.Random } {
             .StartNormally => link.start_normally()
             .File(need) => link.file(need.clone())
             .Workshop(call) => link.workshop(call)
+            .Memory { n, call } => link.memory(n, call)
         }
     }
 }

@@ -57,7 +57,7 @@ rm -rf "$app" "$out/home"
 mkdir -p "$app/Contents/MacOS" "$out/home"
 cp "${DRIVE_BIN:-$root/build/$package}" "$app/Contents/MacOS/app"
 if grep -qE '^engine( full| pulls| reviews| closed| flow)?$' "$script"; then
-    cp "$here/engine.py" "$app/Contents/MacOS/clawban-engine"
+    cp "$here/engine.py" "$app/Contents/MacOS/clawban-engine" && cp "$here/remembered.py" "$app/Contents/MacOS"
     # How the window was left: with the chats of its boards open.
     [ ! -f "$here/cases/$package/left.json" ] || cp "$here/cases/$package/left.json" "$out/home/ui-state.json"
     ! grep -qxE "engine (full|closed)" "$script" || cp "$here/cases/$package/missions.json" "$out/home/missions.json"
@@ -66,7 +66,7 @@ if grep -qE '^engine( full| pulls| reviews| closed| flow)?$' "$script"; then
     ! grep -qx "engine reviews" "$script" || touch "$out/home/bare"
     ! grep -qx "engine flow" "$script" || cp "$here/cases/$package/flow.json" "$out/home/flow.json"
     ! grep -qx "trial" "$script" || touch "$out/home/trial"
-    codesign -s - -f "$app/Contents/MacOS/clawban-engine" 2>/dev/null
+    codesign -s - -f "$app/Contents/MacOS/clawban-engine" "$app/Contents/MacOS/remembered.py" 2>/dev/null
 fi
 plutil -create xml1 "$app/Contents/Info.plist"
 for pair in CFBundleIdentifier=dev.clawban.blood CFBundleName="Clawban Blood" CFBundleExecutable=app CFBundlePackageType=APPL CFBundleVersion=1; do

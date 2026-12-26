@@ -5,7 +5,7 @@ namespace samples
 /// When it is.
 pub const FLOW_NOW: base.Moment = base.Moment { ms: 1_800_000_000_000 }
 
-@derive(std.Json, Eq) pub struct Flow { pub boards: data.BoardsPage, pub needs: data.NeedsYouPage, pub journal: data.JournalPage, pub inbox: Vec<data.InboxRow>, pub missions: data.MissionsPage }
+@derive(std.Json, Eq) pub struct Flow { pub boards: data.BoardsPage, pub needs: data.NeedsYouPage, pub journal: data.JournalPage, pub inbox: Vec<data.InboxRow>, pub missions: data.MissionsPage, pub memory: Vec<data.MemoryPage> = [] }
 
 pub fn pier() -> base.Id<base.of.Board> { id(0xB1) }
 pub fn beds_board() -> base.Id<base.of.Board> { id(0xB2) }
@@ -52,6 +52,30 @@ priv fn wrote(seq: u64, minutes: i64, kind: data.MemoryKind, evidence: data.Evid
     data.JournalRow { entry: data.JournalEntry { seq, at: before(minutes), board: pier(), kind, evidence: .Some(evidence.clone()), text: text.clone() }, board_name: "Harbour", title: title.clone(), is_seen: seq <= 40 }
 }
 
+/// Longer ago, and by the user where they decided it. The mast's question is gone since, so it has no title.
+priv fn learned(seq: u64, board: base.Id<base.of.Board>, days: i64, kind: data.MemoryKind, evidence: data.EvidenceRef, title: str, text: str, by: Option<data.InboxVoice> = .Some(.User)) -> data.JournalRow {
+    data.JournalRow { entry: data.JournalEntry { seq, at: before(days * 1440), board, kind, evidence: .Some(evidence.clone()), by, text: text.clone() }, board_name: if board == pier() { "Harbour" } else { "Garden" }, title: title.clone(), is_seen: true }
+}
+
+/// What Workshop has of a board: of the crane only its last run, and the bell in the user's own words.
+priv fn remembered(rows: Vec<data.JournalRow>, board: base.Id<base.of.Board>) -> data.MemoryPage {
+    let entries: Vec<data.MemoryEntry> = []
+    for row in rows {
+        let e = row.entry.clone()
+        if e.board != board || e.seq == 45 || e.seq == 44 { continue }
+        entries.push(data.MemoryEntry { id: "m-${e.seq}", kind: e.kind, at: e.at, text: if e.seq == 47 { "The bell rings at six, as the night shift sleeps until then: merged as #41" } else { e.text }, evidence: e.evidence })
+    }
+    data.MemoryPage { board, entries }
+}
+/// The page of a board that has the repository of both, so that nothing but their own page keeps their memories apart.
+pub fn on_repo(of_board: base.Id<base.of.Board>) -> data.BoardPage {
+    let page = board()
+    page.board.id = of_board
+    page.board.t3 = .Some(json.keep(data.T3Workspace { project_id: base.TextId { text: "garden" }, project_title: "garden", workspace_root: REPO }))
+    page
+}
+pub const REPO: str = "/w/garden"
+
 pub fn flow() -> Flow {
     let ferry = data.CardRow { needs: .Some(.Answer), asks_for: .Some(.Question), waiting_since: .Some(before(8)), says: .Some("Which of the two bollards?"), ..flow_card(0x72, "Moor the ferry", .Waiting, 50) }
     let merged = data.CardRow { says: .Some(data.MERGED), finished_at: .Some(before(55)), ..flow_card(0x71, "Hang the bell", .Completed, 140) }
@@ -79,6 +103,14 @@ pub fn flow() -> Flow {
         wrote(43, 115, .VerifiedRoute, .Stage { mission: id(2), tag: "S1" }, "Sort the ropes", "Count the ropes: proven")
         wrote(42, 130, .Decision, .Inbox(base.TextId { text: "bell" }), "Which bell rings at dawn?", "Which bell rings at dawn? → The small one")
         wrote(40, 180, .VerifiedRoute, .Merge { card: id(0x75), number: 40 }, "Sweep the pier", "Sweep the pier: merged as #40")
+        learned(32, pier(), 3, .Preference, .Default { mission: id(2), id: "AD-4" }, "Sort the ropes", "White paint for whatever stands in the sun")
+        learned(31, pier(), 4, .Preference, .Default { mission: id(2), id: "AD-2" }, "Sort the ropes", "Ask before anything is thrown away")
+        learned(30, pier(), 6, .Decision, .Question { mission: id(2), question: id(0x9A) }, "Sort the ropes", "Rope or chain for the gangway? → Rope, it is quieter at night")
+        learned(29, beds_board(), 7, .Decision, .Question { mission: id(0xE3), question: id(0x9B) }, "Water the beds by themselves", "Barrels or cans in the greenhouse? → Barrels")
+        learned(28, beds_board(), 8, .Preference, .Default { mission: id(0xE3), id: "AD-1" }, "Water the beds by themselves", "Nothing is watered after nine")
+        learned(12, pier(), 20, .Decision, .Inbox(base.TextId { text: "mast" }), "", "Which rope for the old mast? → Hemp")
+        learned(9, pier(), 121, .VerifiedRoute, .Merge { card: id(0x76), number: 12 }, "Read the tide table", "The tide table comes from the harbour office at five: merged as #12", .None)
     ]
-    Flow { boards, needs, journal: data.JournalPage { rows, last_seq: 47, seen: data.SeenCursor { through_seq: 40 } }, inbox: [data.InboxRow { board: pier(), item: paint(), needs_user: true }, data.InboxRow { board: pier(), card: .Some(id(0x71)), item: bell(), needs_user: false }], missions: data.MissionsPage { missions: [beds()] } }
+    let memory: Vec<data.MemoryPage> = [remembered(rows, pier()), remembered(rows, beds_board())]
+    Flow { memory, boards, needs, journal: data.JournalPage { rows, last_seq: 47, seen: data.SeenCursor { through_seq: 40 } }, inbox: [data.InboxRow { board: pier(), item: paint(), needs_user: true }, data.InboxRow { board: pier(), card: .Some(id(0x71)), item: bell(), needs_user: false }], missions: data.MissionsPage { missions: [beds()] } }
 }

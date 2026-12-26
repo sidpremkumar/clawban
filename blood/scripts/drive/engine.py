@@ -2,7 +2,9 @@
 """The engine in a case with a line "engine": play.sh puts it beside the app as its `clawban-engine`. It has two made-up boards with a captain
 each. What the user sends is in the chat at once, and the captain answers. It saves nothing, asks nobody, and ends with its app or ten seconds
 after it. `mac/drive_tests.blood` holds it to the words that the app speaks."""
-import calendar, http.server, json, os, re, socket, socketserver, threading, time
+import calendar, http.server, json, os, re, socket, socketserver, sys, threading, time
+sys.dont_write_bytecode = True
+import remembered
 
 HOME = os.environ["CLAWBAN_HOME"]
 PATH = os.path.join(HOME, "engine.sock")
@@ -144,7 +146,7 @@ FLOW = os.path.join(HOME, "flow.json")
 FLOW_NOW, STAMP = 1_800_000_000, re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 def aged(found): return ago((FLOW_NOW - calendar.timegm(time.strptime(found[0], "%Y-%m-%dT%H:%M:%SZ"))) / 60)
 flow = json.loads(STAMP.sub(aged, open(FLOW).read())) if os.path.exists(FLOW) else {}
-if flow: cards = flow["boards"]["agents"]
+if flow: cards, memory = flow["boards"]["agents"], remembered.Memory(HOME, flow, FLOW, ago)
 for one in flow and cards: talks[one["thread"]] = [entry("user", "Please begin."), entry("agent", one["says"] or "The first lamp is turned.")]
 # The user deleted the last board of such a case, so it ends, and Home is without an engine.
 OVER = os.path.join(HOME, "flow-over")
@@ -195,12 +197,8 @@ def flowed(command):
     return []
 
 
-# What the bar is asked about in such a case: a pull request to merge, and what is remembered about the Harbour.
+# What the bar is asked about in such a case: a pull request to merge.
 RINSE = {"checks": "passing", "number": 84, "review": "approved", "state": "open", "title": "Rinse the cans", "url": "https://github.com/acme/garden/pull/84", "branch": "work/84", "by": "ada", "added": 12, "removed": 3, "head": "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00"}
-KNOWN = [
-    {"id": "bell", "kind": "decision", "at": ago(600), "text": "The bell rings at six, as the night shift sleeps until then.", "evidence": {"Merge": {"card": card_id(0x71), "number": 41}}},
-    {"id": "paint", "kind": "preference", "at": ago(900), "text": "White paint for whatever stands in the sun."},
-]
 # The engine's own words for what was only heard.
 HEARD = "Only your own press merges a pull request. Nothing was done."
 
@@ -208,7 +206,7 @@ HEARD = "Only your own press merges a pull request. Nothing was done."
 def flow_page(read):
     if read == "Boards": return of("Boards", {**flow["boards"], "boards": [b for b in flow["boards"]["boards"] if b["id"] not in gone], "agents": [c for c in cards if c["board"] not in gone]})
     if read == "AllPulls": return of("AllPulls", {"repos": [{"repo": "acme/garden", "pulls": [{"pull": RINSE}]}]})
-    if "Memory" in read: return of("Own", of("Memory", {"board": read["Memory"], "entries": KNOWN if read["Memory"] == board_id(1) else []}))
+    if own := memory.page(read) or "Board" in read and page(read): return memory.on_repo(own)
     if read in ("NeedsYou", "Journal"): return of("Own", of(read, flow["needs" if read == "NeedsYou" else "journal"] if not gone else {}))
     if "Inbox" in read: return of("Inbox", [row for row in flow["inbox"] if read["Inbox"] in (None, row["board"]) and row["board"] not in gone])
     if "Missions" in read: return of("Missions", flow["missions"] if read["Missions"] == board_id(2) else {})
@@ -302,7 +300,7 @@ def changes(command):
 
 
 # As the user has them. The menu has Dark and Light only for a theme with both: not while it follows T3 Code's, and not for Clawban Classic.
-settings = {"appearance": {"theme": "t3-default", "mode": "system"}, "skills": {"trustedRepos": ["/w/garden"]}}
+settings = {"appearance": {"theme": "t3-default", "mode": "system"}, "skills": {"trustedRepos": ["/w/garden"], "selectedPacks": remembered.PACKS if flow else []}}
 
 
 def pull_page(read):
@@ -436,6 +434,9 @@ def answer(call, gone):
                 alone[0] = time.monotonic()
                 news.wait(0.5)
             return of("News", {"engine": NAME, "last": len(events), "missed": missed, "events": [] if missed else events[what["after"]:]})
+    if flow and (said := memory.answer(call)):
+        with news: events.extend(of("Changed", one) for one in said[1]); news.notify_all()
+        return said[0]
     if "Act" in call:
         command, change = call["Act"]["command"], call["Act"]["change"]
         sent = command.get("Agent", {})

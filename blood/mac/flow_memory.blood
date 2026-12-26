@@ -1,5 +1,42 @@
-/// Memory in the window: Work's third view, for one project. Its viewer is wired here, and not in the window.
+/// Memory in the window: Work's third view, for one project. It gets its pages while it shows and makes plain words of them for
+/// `screens.memory`: where each memory comes from, and what speaks against it. What the user changes there goes to the engine's journal once.
+///
+/// Workshop's page of that board is all there is of it. What another project on the same repository remembers is on its own page and is never
+/// looked at. The journal, the missions and the cards only say where a memory comes from, and whether that still holds.
 namespace mac
+
+/// A proven way that nobody proved again for this long may have changed since.
+priv const OLD_MEMORY: base.Span = base.Span { ms: 90 * 86_400_000 }
+/// A change that is on its way, by the window's number of its command. It is, until the engine said yes and the board's next page is here.
+priv struct MemoryAsk { n: u64, key: str, text: str, is_done: bool = false, had_news: bool = false }
+/// Why the last change of a memory wasn't made, and what an edit would have said.
+priv struct MemoryTrouble { key: str, why: str, unsent: str }
+
+/// What was read of one board.
+priv struct MemoryRead { board: base.Id<base.of.Board>, page: Option<data.BoardPage> = .None, missions: Option<data.MissionsPage> = .None, memory: Option<data.MemoryPage> = .None }
+
+/// What Memory needs of the window besides its own state.
+struct AtMemory {
+    screen: screens.memory.Memory
+    board: Option<base.Id<base.of.Board>> = .None
+    now: base.Moment = base.Moment { ms: 0 }
+    zone: base.Span = base.Span { ms: 0 }
+    reads_of: Vec<MemoryRead> = []
+    journal: data.JournalPage = data.JournalPage {}
+    workshop: Option<data.WorkshopPage> = .None
+    picked: Vec<str> = []
+    /// By board and memory: two boards have the same numbers.
+    asked: Vec<MemoryAsk> = []
+    troubles: Vec<MemoryTrouble> = []
+    /// The pages that "Check again" waits for, and when it was through.
+    checks: Vec<u64> = []
+    checked: Option<base.Moment> = .None
+}
+
+/// `at` is the scope of all screens.
+fn AtMemory.new(at: ui.Id) -> AtMemory { AtMemory { screen: screens.memory.Memory.new(at.child("rest").child("middle").child("known").child("memory").child("all")) } }
+
+// Whose it is.
 
 /// Leads there. The project's other work is beside it.
 fn Window.shows_memory(mut w: Window, board: base.Id<base.of.Board>) {
@@ -10,4 +47,275 @@ fn Window.shows_memory(mut w: Window, board: base.Id<base.of.Board>) {
     w.work.screen.open = .None
 }
 
-fn draw_memory(t: kit.Theme, mut v: ui.View<Msg>) { screens.memory.draw(mut v, "memory", t) }
+fn Window.on_memory(w: Window) -> bool { w.side.on is .Work && w.work.screen.shows_known() }
+
+/// The pages for it, besides those that Work reads for the same project.
+fn Window.memory_reads(mut w: Window) -> Vec<data.Read> {
+    if !w.on_memory() { return [] }
+    w.memory.shows(w.work.screen.shown_board())
+    if w.memory.board is .Some(board) { [.Memory(board), .Workshop] } else { [] }
+}
+
+/// Another project shows.
+fn AtMemory.shows(mut a: AtMemory, board: Option<base.Id<base.of.Board>>) {
+    if a.board == board { return }
+    a.board = board
+    a.checks = []
+    a.checked = .None
+    a.screen.clear()
+    a.tells()
+}
+
+fn AtMemory.look(mut a: AtMemory, now: base.Moment, zone: base.Span) {
+    let is_other_day = a.now.day_in(zone) != now.day_in(zone) || a.zone != zone
+    a.now = now
+    a.zone = zone
+    a.screen.checking = !a.checks.is_empty()
+    a.screen.checked = if a.checked is .Some(at) { let gone = now.since(at); if gone.ms < 60_000 { "Checked just now" } else { "Checked ${gone.ago()}" } } else { "" }
+    if is_other_day { a.tells() }
+}
+
+priv fn AtMemory.of(mut a: AtMemory, board: base.Id<base.of.Board>) -> u64 {
+    if a.reads_of.view_of().find_index({ one => one.board == board }) is .Some(i) { return i }
+    a.reads_of.push(MemoryRead { board })
+    a.reads_of.len() - 1
+}
+priv fn AtMemory.held(a: AtMemory) -> Option<MemoryRead> {
+    let board = a.board?
+    a.reads_of.find({ one => one.board == board })
+}
+
+fn AtMemory.take(mut a: AtMemory, read: data.Read, page: data.Page) {
+    match (read, page) {
+        (.Board(board), .Board(it)) => { let i = a.of(board); a.reads_of[i].page = .Some(it.clone()) }
+        (.Missions(board), .Missions(it)) => { let i = a.of(board); a.reads_of[i].missions = .Some(it.clone()) }
+        (.Memory(board), .Own(.Memory(it))) => {
+            // A page says itself whose it is, and nothing of another board's gets in here.
+            if it.board != board { return }
+            let i = a.of(board)
+            // While Workshop starts again, what it said last stays.
+            if it.is_loading && a.reads_of[i].memory.is_some() { return }
+            a.reads_of[i].memory = .Some(it.clone())
+            let own = "${board.text()}/"
+            a.asked.retain({ one => !(one.is_done && one.key.starts_with(own)) })
+            for j in 0..a.asked.len() { if a.asked[j].key.starts_with(own) { a.asked[j].had_news = true } }
+        }
+        (_, .Own(.Journal(it))) => a.journal = it.clone()
+        (_, .Own(.Workshop(it))) => a.workshop = .Some(it.clone())
+        (_, .Settings(it)) => a.picked = it.settings.skills_now().selected_packs
+        _ => return
+    }
+    a.tells()
+}
+
+/// What the engine's threads brought. Memory takes its pages also while it is hidden: then it is there at once.
+fn Window.memory_takes(mut w: Window, came: Came) {
+    match came {
+        .Page { it } => w.memory.take(it.read, it.page)
+        .Fresh { n, it } => {
+            if !w.memory.checks.contains(n) { return }
+            w.memory.checks.retain({ one => one != n })
+            if it is .Ok(held) { w.memory.take(held.read, held.page) }
+            if w.memory.checks.is_empty() { w.memory.checked = .Some(w.memory.now) }
+        }
+        _ => ()
+    }
+}
+
+// Where it comes from.
+
+/// The journal's row of a memory. It keeps only the newest of all boards, so an old memory may have none.
+priv fn AtMemory.row_of(a: AtMemory, id: str) -> Option<data.JournalRow> {
+    let (seq, board) = (data.seq_of_memory(id)?, a.board?)
+    a.journal.rows.find({ row => row.entry.seq == seq && row.entry.board == board })
+}
+priv fn AtMemory.mission_of(a: AtMemory, id: base.Id<base.of.Mission>) -> Option<data.MissionRow> {
+    let page = a.held()?.missions?
+    page.missions.find({ row => row.mission.id == id })
+}
+
+priv fn tied(what: str, title: str) -> str { if title == "" { what.clone() } else { "$what “${base.first_chars(title, 70)}”" } }
+
+/// In words, and where it can be looked at. A source that is gone leads nowhere.
+fn AtMemory.source(a: AtMemory, entry: data.MemoryEntry) -> (str, bool) {
+    let .Some(from) = entry.evidence.clone() else { return ("Added by hand", false) }
+    let row = a.row_of(entry.id)
+    let title = if row is .Some(it) { it.title.clone() } else { "" }
+    if row.is_some() && title == "" { return (match from { .Inbox(_) => "A question that is gone", .Agent { .. } | .Merge { .. } => "A task that is gone", _ => "A mission that is gone" }, false) }
+    // Nobody can name it, but it can still be opened.
+    if row.is_none() { return (match from { .Inbox(_) => "A question in the Inbox", .Merge { number, .. } => "Pull request #$number", .Agent { .. } => "An agent's run", _ => "A mission" }, true) }
+    let by_captain = row is .Some(it) && it.entry.by == .Some(.Captain)
+    (tied(match from {
+        .Inbox(_) => if by_captain { "The captain's answer to" } else { "Your answer to" }
+        .Question { .. } => if by_captain { "The captain's decision in" } else { "Your decision in" }
+        .Default { .. } => "A default you changed in"
+        .Stage { tag, .. } => "$tag of"
+        .Agent { .. } => "An agent's run of"
+        .Merge { number, .. } => "#$number, from"
+    }, title), true)
+}
+
+/// Opens it, as from anywhere else.
+priv fn Mac.opens_source(mut a: Mac, id: str, mut cmds: ui.Cmds<Msg>) {
+    let (.Some(board), .Some(page)) = (a.window.memory.board, a.window.memory.page()) else { return }
+    let .Some(one) = page.entries.find({ one => one.id == id }) else { return }
+    let .Some(from) = one.evidence.clone() else { return }
+    match from {
+        .Inbox(_) => a.window.heads(.Some(.Board(board)), .Some(.Tab(.Inbox)))
+        .Question { mission, .. } | .Default { mission, .. } | .Stage { mission, .. } => a.goes(.Work(.Mission { board, mission }), mut cmds)
+        .Agent { card, .. } | .Merge { card, .. } => a.goes(.Task(card, .Task), mut cmds)
+    }
+}
+
+// What speaks against it.
+
+/// The task that was at work when it was proven.
+priv fn AtMemory.card_of(a: AtMemory, from: data.EvidenceRef) -> Option<base.Id<base.of.Card>> {
+    match from {
+        .Merge { card, .. } | .Agent { card, .. } => .Some(card)
+        .Stage { mission, tag } => a.mission_of(mission)?.stages.find({ one => one.tag == tag })?.stage.card_id
+        _ => .None
+    }
+}
+
+/// Empty while nothing does.
+fn AtMemory.doubt(a: AtMemory, entry: data.MemoryEntry, all: Vec<data.MemoryEntry>) -> str {
+    if a.row_of(entry.id) is .Some(row) && row.entry.evidence.is_some() && row.title == "" { return "What it came from is gone." }
+    if entry.evidence is .Some(.Stage { mission, tag }) && a.mission_of(mission) is .Some(row) {
+        let .Some(stage) = row.stages.find({ one => one.tag == tag }) else { return "$tag isn't in the plan any more." }
+        if stage.stale_proof || stage.stage.proved_at.is_none() { return "$tag isn't proven any more." }
+    }
+    if entry.kind != .VerifiedRoute { return "" }
+    if entry.evidence is .Some(from) && a.card_of(from) is .Some(card) {
+        if all.any({ one => one.kind == .FailedAttempt && one.at.ms > entry.at.ms && one.evidence is .Some(.Agent { card: run, .. }) && run == card }) { return "A later run of the same task failed." }
+    }
+    let age = a.now.since(entry.at)
+    if age.ms > OLD_MEMORY.ms { "Nobody proved it again for ${age.ms / 86_400_000} days." } else { "" }
+}
+
+/// The folder of the project's repository.
+fn AtMemory.folder(a: AtMemory) -> str {
+    let .Some(it) = a.held() else { return "" }
+    let .Some(page) = it.page else { return "" }
+    if page.board.t3 is .Some(t3) && t3.value.workspace_root != "" { return t3.value.workspace_root.clone() }
+    if page.board.rex is .Some(rex) && rex.value.repo_path != "" { return rex.value.repo_path.clone() }
+    if page.repos.is_empty() { "" } else { page.repos[0].id.clone() }
+}
+
+/// The picked packs that agents of this project get: the user's own, and those of its repository. A repository's pack is named by its folder too.
+priv fn AtMemory.packs(a: AtMemory, folder: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for id in a.picked {
+        if !id.starts_with("/") { out.push(id.clone()) } else if folder != "" && id.starts_with("$folder:") { out.push(id[folder.len() + 1..].clone()) }
+    }
+    out
+}
+
+/// The files of the repository that changed since Workshop learned from them.
+priv fn changed_files(learn: data.LearnState) -> Vec<str> {
+    let out: Vec<str> = []
+    for fact in learn.merged_facts { if fact.status is .Stale { .. } && fact.source_file != "" && !out.contains(fact.source_file) { out.push(fact.source_file.clone()) } }
+    out
+}
+
+// In plain words.
+
+priv fn section_of(kind: data.MemoryKind) -> screens.memory.Section { match kind { .Preference => .Likes, .Decision => .Decided, .VerifiedRoute => .Works, .FailedAttempt => .Tried } }
+priv fn AtMemory.key(a: AtMemory, id: str) -> str { if a.board is .Some(board) { "${board.text()}/$id" } else { id.clone() } }
+
+/// None until Workshop said what this board has.
+priv fn AtMemory.page(a: AtMemory) -> Option<data.MemoryPage> {
+    let page = a.held()?.memory?
+    if page.is_loading { .None } else { .Some(page) }
+}
+
+fn AtMemory.words(a: AtMemory) -> Option<screens.memory.Page> {
+    let entries = a.page()?.entries
+    let out: Vec<(i64, screens.memory.Entry)> = []
+    for entry in entries {
+        let (why, key, (source, leads)) = (a.doubt(entry, entries), a.key(entry.id), a.source(entry))
+        let looked = "${entry.text} $source"
+        out.push((entry.at.ms, screens.memory.Entry {
+            id: entry.id.clone(), text: entry.text.clone(), day: entry.at.plus(a.zone).short_day(), source, leads
+            section: if why == "" { section_of(entry.kind) } else { .Stale }, why: if why == "" { "" } else { "$why It was under “${section_of(entry.kind).title()}”." }
+            finds: "${std.text.lower(looked)} ${base.bare(looked)}", busy: a.asked.view_of().any({ one => one.key == key })
+            trouble: if a.troubles.find({ one => one.key == key }) is .Some(it) { it.why } else { "" }, unsent: if a.troubles.find({ one => one.key == key }) is .Some(it) { it.unsent } else { "" }
+        }))
+    }
+    out.sort_by({ one, other => other.0.cmp(one.0) })
+    let folder = a.folder()
+    // Workshop's look at the files says something here only when it learned this very repository.
+    let is_learned = a.workshop is .Some(it) && it.learn.repo != "" && it.learn.repo == folder
+    .Some(screens.memory.Page { entries: [one.1.clone() for one in out], is_learned, files: if is_learned && a.workshop is .Some(it) { changed_files(it.learn) } else { [] }, packs: a.packs(folder) })
+}
+
+/// Until something is known of Workshop, nothing is said against it.
+priv fn AtMemory.tells(mut a: AtMemory) { a.screen.show(a.words(), a.workshop is .Some(it) && it.health is .Crashed { .. } | .Restarting { .. }) }
+
+// What the user does.
+
+fn Mac.on_memory(mut a: Mac, what: screens.memory.In, mut cmds: ui.Cmds<Msg>) {
+    // Whoever works here isn't away, which Home asks.
+    if !(what is .List { .. }) { a.window.home.touched = a.window.side.now }
+    kit.hand_on(mut cmds, { move what => Msg.Memory { what: move what } }) { mut asked => a.window.memory.screen.on(what.clone(), mut asked) }
+}
+
+/// Once, and not while another change of the same memory is on its way.
+priv fn Window.sends_memory(mut w: Window, id: str, text: str, call: data.MemoryCall) {
+    let key = w.memory.key(id)
+    if w.memory.asked.view_of().any({ one => one.key == key }) { return }
+    w.memory.drops(id)
+    w.count += 1
+    w.memory.asked.push(MemoryAsk { n: w.count, key, text: text.clone() })
+    w.orders.push(.Memory { n: w.count, call: call.clone() })
+}
+priv fn AtMemory.drops(mut a: AtMemory, id: str) {
+    let key = a.key(id)
+    a.troubles.retain({ it => it.key != key })
+}
+
+/// After each message: Memory learns the time and whose it is, and what it wants is done.
+fn Mac.heed_memory(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    a.window.memory.screen.apart = if a.window.stand is .Apart { why, .. } { why.why.clone() } else { "" }
+    if a.window.on_memory() { a.window.memory.shows(a.window.work.screen.shown_board()) }
+    let outs = std.mem.replace(mut a.window.memory.screen.outs, [])
+    if a.window.memory.board is .Some(board) {
+        for out in outs {
+            match out {
+                .Edit { id, text } => a.window.sends_memory(id, text, .Edit { board_id: board, id: id.clone(), text: text.clone() })
+                .Drop { id } => a.window.memory.drops(id)
+                .Forget { id } => a.window.sends_memory(id, "", .Forget { board_id: board, id: id.clone() })
+                .Check => {
+                    for read in [data.Read.Memory(board), .Journal, .Missions(board)] { a.window.memory.checks.push(a.window.asks_anew(read)) }
+                    a.window.orders.push(.Workshop(.CheckLearnStaleness))
+                }
+                .Open { id } => a.opens_source(id, mut cmds)
+                .Packs => a.goes(.Setting("skills"), mut cmds)
+                .Workshop => { a.window.heads(.None); a.window.side.on = .Workshop }
+            }
+        }
+        if !outs.is_empty() { a.window.memory.tells() }
+    }
+    a.window.memory.look(a.window.side.now, a.window.cards.zone)
+}
+
+/// How a command ended. True when it was Memory's and Memory says why.
+fn Window.memory_went(mut w: Window, n: u64, how: Ended) -> bool {
+    let .Some(i) = w.memory.asked.view_of().find_index({ one => one.n == n && !one.is_done }) else { return false }
+    let why = match how.plain() {
+        .Done => ""
+        .Refused(it) => "${it.why} ${it.quoted}${if it.may_have_happened { " It may have been done all the same." } else { "" }}".trim().clone()
+        .Gone(it) => "Clawban's engine didn't answer.${if it.may_have_acted { " It may have been done all the same." } else { "" }}"
+    }
+    // That page can have been the last: then none would end the wait.
+    if why == "" && !w.memory.asked[i].had_news { w.memory.asked[i].is_done = true } else if w.memory.asked.try_remove(i) is .Some(one) && why != "" { w.memory.troubles.push(MemoryTrouble { key: one.key.clone(), why, unsent: one.text.clone() }) }
+    w.memory.tells()
+    true
+}
+
+fn draw_memory(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    v.scope("memory", { move what: screens.memory.In => Msg.Memory { what: move what } }) { mut v => screens.memory.draw(mut v, "all", w.memory.screen, t) }
+}
+fn draw_memory_over(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    v.scope("memory_over", { move what: screens.memory.In => Msg.Memory { what: move what } }) { mut v => screens.memory.draw_over(mut v, "all", w.memory.screen, t) }
+}

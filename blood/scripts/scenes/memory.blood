@@ -1,4 +1,18 @@
-/// Memory alone in the window. Its own wave of Flow Overhaul gives it a screen, and this its made-up data.
+/// Memory alone in the window: what the made-up harbour remembers. It only shows, so what is pressed does nothing.
 namespace scenes
 
-fn draw_memory(t: kit.Theme, mut v: ui.View<Msg>) { screens.memory.draw(mut v, "memory", t) }
+fn draw_memory(t: kit.Theme, mut v: ui.View<Msg>) {
+    let has = samples.flow()
+    let entries: Vec<screens.memory.Entry> = []
+    for row in has.journal.rows {
+        let one = row.entry.clone()
+        if one.board != samples.pier() { continue }
+        // The window finds out where each comes from, and what speaks against it.
+        let section: screens.memory.Section = if row.title == "" { .Stale } else { match one.kind { .Preference => .Likes, .Decision => .Decided, .VerifiedRoute => .Works, .FailedAttempt => .Tried } }
+        let why = if row.title == "" { "What it came from is gone. It was under “Decided”." } else { "" }
+        entries.push(screens.memory.Entry { id: "m-${one.seq}", text: one.text.clone(), section, day: one.at.short_day(), source: if row.title == "" { "A question that is gone" } else { "From “${row.title}”" }, leads: row.title != "", why, finds: "" })
+    }
+    let s = screens.memory.Memory.new(ui.key("window").child("scene").child("memory"))
+    s.show(.Some(screens.memory.Page { entries, packs: ["review", "release"] }), false)
+    v.scope("memory", { move _ => Msg.Nothing }) { mut v => screens.memory.draw(mut v, "all", s, t) }
+}

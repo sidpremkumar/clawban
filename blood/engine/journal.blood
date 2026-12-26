@@ -364,3 +364,6 @@ pub fn tell_memory(path: str, build: str, told: data.MemoryCall, ms: u64) -> boo
     let heard: Option<(str, data.WorkshopReply)> = try hello_and_call(path, build, .Memory(told.clone()), ms)
     heard.is_some()
 }
+
+/// For the app: edits or forgets what a board remembers, or says why not. It is in the journal once this is back.
+pub fn change_memory(path: str, build: str, call: data.MemoryCall, ms: u64) needs { Wire } fails { data.Refused, data.Gone } { let _ = hello_and_call(path, build, .Memory(call.clone()), ms)? }
