@@ -37,9 +37,9 @@ class Memory:
                 found += sum(len(words) * held.count(words) for words in self.forgotten)
         return found
 
-    def page(self, read):
-        """A board's memory, or Workshop with what it learned of the repository."""
-        if read == "Workshop": return of("Own", of("Workshop", {"health": {"Running": {"pid": 1, "restarts": 0}}, "worlds": [], "learn": self.learned}))
+    def page(self, read, workshop):
+        """A board's memory, or Workshop, as `workshop` has it, with what it learned of the repository."""
+        if read == "Workshop": return of("Own", of("Workshop", {**workshop(), "learn": self.learned}))
         if "Memory" not in read: return None
         entries = next((page["entries"] for page in self.flow["memory"] if page["board"] == read["Memory"]), [])
         # So that a case sees it if some come back later.
