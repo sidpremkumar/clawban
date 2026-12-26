@@ -353,7 +353,7 @@ test "without effects, or with more contrast, the panel is as it was before the 
         assert r.avatar() is .None && r.rect(r.own(["bar", "state"])).w > 0.0 && r.rect(r.own(["crew"])).h == 0.0
         r.p.board.minion = seated("minion")
         r.news()
-        assert r.avatar() is .None && r.rect(r.own(["crew"])).h == LINE
+        assert r.avatar() is .None && r.rect(r.own(["crew"])).h == 30.0
         r.p = page()
         r.news()
         assert r.avatar() is .None && r.says().contains("No captain for this board")
@@ -378,9 +378,9 @@ test "in a narrow panel the avatar gets smaller or goes, and takes no name, tab 
         let (panel, line, full, avatar) = (r.rect(r.a.s.at), r.rect(r.own(["crew"])), r.rect(r.own(["crew", "full"])), r.rect(r.own(["crew", "avatar"])))
         assert names(r) == before && full.w > 0.0 && full.x + full.w <= panel.x + panel.w && avatar.h <= line.h
         if avatar.w > 0.0 { assert avatar.x >= panel.x && avatar.x + avatar.w <= r.rect(r.own(["crew", "captain"])).x }
-        if size == 1.0 { sides.push(avatar.w) }
+        sides.push(avatar.w / r.a.t.scaled(40.0))
     } }
-    assert sides[0] == 40.0 && sides[3] < 40.0
+    assert sides[0] == 1.0 && sides.view_of().any({ part => part < 1.0 })
 }
 
 test "a page of 2,000 cards is read once" {

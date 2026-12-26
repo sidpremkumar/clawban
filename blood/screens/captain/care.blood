@@ -5,8 +5,10 @@ namespace screens.captain
 /// The most lines the list of what got stuck has.
 priv const LINES: u64 = 6
 
-/// The line and what is under it are there for more than a captain who is alone and well, and for the captain's avatar.
-fn Panel.has_line(s: Panel, k: Known, t: kit.Theme) -> bool { k.agent.is_none() && k.captain.is_some() && (t.traits.avatar || k.minion.is_some() || s.stuck_lines().len() > 0 || s.warned().is_some()) }
+/// There is more to say than that a captain is alone and well.
+priv fn Panel.has_more(s: Panel, k: Known) -> bool { k.minion.is_some() || s.stuck_lines().len() > 0 || s.warned().is_some() }
+/// The line and what is under it are there for that, and for the captain's avatar.
+fn Panel.has_line(s: Panel, k: Known, t: kit.Theme) -> bool { k.agent.is_none() && k.captain.is_some() && (t.traits.avatar || s.has_more(k)) }
 
 fn Panel.line_id(s: Panel) -> ui.Id { s.own_id().child("crew") }
 /// In the yard the two warnings are in the bar itself.
@@ -18,7 +20,7 @@ fn Panel.pulls_id(s: Panel) -> ui.Id { s.own_id().child("bar").child("pulls") }
 
 fn draw_line(mut v: ui.View<In>, s: Panel, k: Known, t: kit.Theme) {
     let .Some(captain) = k.captain else { return }
-    let (stuck, full, chats) = (s.stuck_lines(), s.warned(), s.chats().len() > 0)
+    let (stuck, full, chats) = (s.stuck_lines(), s.warned(), s.has_more(k) && s.chats().len() > 0)
     let warns = stuck.len() > 0 || full.is_some()
     let count = "${stuck.len()}"
     // The names go where there is no room for them: the dots say them too.
