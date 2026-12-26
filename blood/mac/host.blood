@@ -56,6 +56,8 @@ layer Beside(socket: str, build: str, program: str, env: Vec<str>, own: Shared<s
 
     fn workshop(call: data.WorkshopCall) { let _told: Option<data.WorkshopReply> = try engine.tell_workshop(socket, build, call, ANSWER_MS) }
 
+    fn memory(call: data.MemoryCall) fails { data.Refused, data.Gone } { engine.change_memory(socket, build, call, ANSWER_MS)? }
+
     fn listen(name: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {
         let news: data.News = provide { engine.Beside(socket, build, engine.Patience { asks_again: false }) } { data.Engine.news(name, after, wait_ms)? }
         let now = now_ms()

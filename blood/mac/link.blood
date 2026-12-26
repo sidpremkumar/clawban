@@ -38,6 +38,7 @@ priv enum Order {
     Ask { n: u64, ask: data.Ask, hides: bool }
     /// How a wish of the engine's went.
     Answer { number: u64, granted: bool, why: str }
+    Memory { n: u64, call: data.MemoryCall }
 }
 
 pub linear struct Link {
@@ -95,6 +96,8 @@ pub shareable service ForApp {
     fn listen(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone };
     /// Sends a Workshop lifecycle call to `clawban-engine` without blocking boards.
     fn workshop(call: data.WorkshopCall);
+    /// What the user changes of what a board remembers. The engine's journal has it first, and Workshop hears it from there.
+    fn memory(call: data.MemoryCall) fails { data.Refused, data.Gone };
 }
 
 pub bundle Threads = { Copies, data.Engine, data.EngineHost, ForApp, shell.Waker, std.sys.Clock }
@@ -140,6 +143,12 @@ pub fn Link.again(l: Link) { let _ = l.tries.send(true) }
 fn Link.start_normally(l: Link) { let _ = l.tries.send(false) }
 
 pub fn Link.workshop(l: Link, call: data.WorkshopCall) { let _ = l.workshop.send(call.clone()) }
+
+/// Edits or forgets what a board remembers. `n` comes back in `Came.Ended`, and quitting waits for it as for a command.
+pub fn Link.memory(l: Link, n: u64, call: data.MemoryCall) {
+    Shared.with_mutex(l.going) { mut g => g.orders.push(OnItsWay { n, is_long: false, typed: "" }) }
+    let _ = l.orders.send(.Memory { n, call: call.clone() })
+}
 
 pub fn Link.take(l: Link) -> Vec<Came> {
     let all: Vec<Came> = []
@@ -465,6 +474,14 @@ fn pass_on(from: std.sync.Channel<Order>, came: std.sync.Channel<Came>) needs { 
             .Ask { n, ask, hides } => (n, ask, hides)
             .Answer { number, granted, why } => {
                 ForApp.answer(number, granted, why)
+                continue
+            }
+            .Memory { n, call } => {
+                let how: Ended = try {
+                    ForApp.memory(call)?
+                    .Did(data.Answer { made: [], notes: [] })
+                } catch { data.Refused { why, quoted, may_have_happened, kind } => .Refused(data.Refused { why, quoted, may_have_happened, kind }), data.Gone { may_have_acted } => .Gone(data.Gone { may_have_acted }) }
+                tell(came, .Ended { n, how })
                 continue
             }
         }

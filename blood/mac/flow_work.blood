@@ -126,8 +126,9 @@ fn draw_work(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     v.scope("work", { move what: screens.work.In => Msg.Work { what: move what } }) { mut v =>
         if w.work.screen.shows_known() { screens.work.draw_top(mut v, w.work.screen, t) } else { screens.work.draw(mut v, "all", w.work.screen, t) }
     }
-    if w.work.screen.shows_known() { draw_memory(t, mut v) }
+    if w.work.screen.shows_known() { draw_memory(w, t, mut v) }
 }
 fn draw_work_over(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     v.scope("work_over", { move what: screens.work.In => Msg.Work { what: move what } }) { mut v => screens.work.draw_over(mut v, "all", w.work.screen, t) }
+    if w.work.screen.shows_known() { draw_memory_over(w, t, mut v) }
 }

@@ -4,7 +4,7 @@ namespace mac
 priv struct Far {
     /// How often the folder is still held: first by an older engine that answers, then by one that doesn't. How many engines there were. Nobody is there while `is_up` is false, and `can_start` says whether one comes up.
     engine: u64 = 1, is_up: bool = true, held: u64 = 0, can_start: bool = true, starts: u64 = 0, searches: u64 = 0
-    events: Vec<data.Event> = [], name: str = "Garden", asks: Vec<data.Command> = [], answered: Vec<(u64, bool)> = []
+    events: Vec<data.Event> = [], name: str = "Garden", asks: Vec<data.Command> = [], answered: Vec<(u64, bool)> = [], forgot: Vec<data.MemoryCall> = []
     /// A picture to draw and a sign-in wait for this.
     may_go_on: bool = false
     /// Why it is quiet, and how often the user ended that.
@@ -65,6 +65,10 @@ layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHos
     }
     fn answer(number: u64, granted: bool, why: str) { Shared.with_mutex(state) { mut f => f.answered.push((number, granted)) } }
     fn workshop(_call: data.WorkshopCall) {}
+    fn memory(call: data.MemoryCall) fails { data.Refused, data.Gone } {
+        if call is .Edit { .. } { fail data.Refused { why: "This board doesn't have that memory any more.", kind: .Gone } }
+        Shared.with_mutex(state) { mut f => f.forgot.push(call.clone()) }
+    }
     fn quit() {}
     fn why_quiet() -> str { Shared.with_mutex(state) { mut f => f.quiet.clone() } }
     fn leave_quiet() {
@@ -188,6 +192,22 @@ test "how labelling pull requests went comes to the window, and that nobody will
             ok.push(hears(l) is .Some(.Labelled { board, went }) && board == garden && went.labelled == 2)
             set(state) { mut f => f.is_up = false }
             ok.push(hears(l) is .Some(.Apart { .. }) && hears(l) is .Some(.Joined) && hears(l) is .Some(.Missed))
+            ok
+        }
+        assert !held.contains(false)
+    }
+}
+
+test "what the user changes of a memory reaches the engine, and how that ended comes back under its number" {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
+        let held = with_link(Far {}) { l, state =>
+            let (ok, garden): (Vec<bool>, base.Id<base.of.Board>) = ([], base.Id { uuid: std.Uuid { hi: 1, lo: 1 } })
+            ok.push(next(l) is .Some(.Joined))
+            l.memory(5, .Edit { board_id: garden, id: "m-1", text: "Two lamps" })
+            ok.push(next(l) is .Some(.Ended { n: 5, how: .Refused(why) }) && why.kind is .Gone && why.why.contains("doesn't have that memory"))
+            l.memory(6, .Forget { board_id: garden, id: "m-1" })
+            ok.push(next(l) is .Some(.Ended { n: 6, how: .Did(_) }))
+            set(state) { mut f => ok.push(f.forgot == [.Forget { board_id: garden, id: "m-1" }]) }
             ok
         }
         assert !held.contains(false)

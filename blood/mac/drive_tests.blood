@@ -108,7 +108,7 @@ test "the engine that the window cases play with speaks the app's words" {
 }
 
 /// What the window wants to know from the engine, and what it wants done, until it wants nothing new. `n` numbers what is done.
-priv fn Rig.settles(mut r: Rig, mut n: u64) needs { data.Engine } {
+priv fn Rig.settles(mut r: Rig, mut n: u64) needs { data.Engine, ForApp } {
     let (known, is_new): (Vec<data.Read>, bool) = ([], true)
     while is_new {
         is_new = false
@@ -122,6 +122,20 @@ priv fn Rig.settles(mut r: Rig, mut n: u64) needs { data.Engine } {
         // Those that nobody pressed for, but only said.
         let heard: Vec<u64> = []
         for one in r.a.window.orders { if one is .Act { n: at, origin: .VoiceProposed, .. } { heard.push(at) } }
+        // What Memory asks for isn't a command of the board's, and `commands` leaves it out.
+        for one in r.a.window.orders.clone() {
+            if one is .Workshop(call) { ForApp.workshop(call); known.clear() }
+            if one is .Fresh { n: at, read } && read is .Memory(_) | .Journal | .Missions(_) {
+                let page: Result<data.Held, data.Refused> = try { .Ok(data.Held { read: read.clone(), revision: 0, page: data.Engine.read(read)? }) } catch { data.Refused { why, kind, .. } => .Err(data.Refused { why, kind }), data.Gone { .. } => .Err(data.Refused { why: "gone" }) }
+                r.came(.Fresh { n: at, it: page })
+            }
+            if one is .Memory { n: at, call } {
+                is_new = true
+                known.clear()
+                let how: Ended = try { ForApp.memory(call)?; .Did(data.Answer { made: [], notes: [] }) } catch { data.Refused { why, kind, .. } => .Refused(data.Refused { why, kind }), data.Gone { .. } => .Refused(data.Refused { why: "gone" }) }
+                r.came(.Ended { n: at, how: how.clone() })
+            }
+        }
         for (at, command) in r.commands() {
             n += 1
             is_new = true
@@ -244,7 +258,7 @@ priv fn missed(cases: Vec<str>) -> str needs { std.sys.Host, engine.Codes, std.t
                         r.click_at(at[0], at[1])
                     }
                     if what == "heard" { r.hear(.Voice { what: .Heard(words.clone()) }) }
-                    if what == "type" && case == "flow-command" { r.types_bar(words) } else if what == "type" && case == "flow-work" { r.hear(.Work { what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: words.clone() } } } }) } else if what == "type" && case == "flow-reviews" { r.writes_review(words) } else if what == "type" { r.writes(words) }
+                    if what == "type" && case == "flow-command" { r.types_bar(words) } else if what == "type" && case == "flow-memory" { r.types_memory(words) } else if what == "type" && case == "flow-work" { r.hear(.Work { what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: words.clone() } } } }) } else if what == "type" && case == "flow-reviews" { r.writes_review(words) } else if what == "type" { r.writes(words) }
                     if what == "size" && case == "flow-work" { let to = words.split(" "); r.sized((std.num.parse_u64(to[0]) ?? 0).to_f32(), (std.num.parse_u64(to[1]) ?? 0).to_f32()) }
                     if what == "wheel" && is_sized {
                         let at: Vec<f32> = [(std.num.parse_i64(one) ?? 0).to_f32() for one in words.split(" ")]
@@ -257,11 +271,12 @@ priv fn missed(cases: Vec<str>) -> str needs { std.sys.Host, engine.Codes, std.t
                     if line == "wait 9000" { r.hear(.Home { what: .Sure { n: played.count({ was => was == "press Caught up" }) } }); r.settles(mut n) }
                     // Only a real engine that ends is missed.
                     if line == "expect Add your first project" && case == "flow-home" { break }
-                    if line == "key 53" { if case == "flow-command" { r.hear(.Command { what: .Words { what: .Escape } }) } else { r.presses_key(.Escape) } }
+                    if line == "key 53" { if case == "flow-command" { r.hear(.Command { what: .Words { what: .Escape } }) } else if case == "flow-memory" { r.hear(.Memory { what: .Search { what: .Escape } }) } else { r.presses_key(.Escape) } }
                     // Nothing has the keyboard here: a test of the bar's own does.
                     if case == "flow-command" && line == "key 36" { r.enters_bar() }
+                    if case == "flow-memory" && line == "key 36" { r.enters_memory() }
                     if case == "flow-reviews" && (line == "key 125" || line == "key 36") { r.presses_key(if line == "key 36" { .Enter } else { .Down }) }
-                    if what == "menu" || what == "press" || what == "key" || what == "click" || what == "wheel" || what == "heard" || what == "type" && case == "flow-command" { r.settles(mut n) }
+                    if what == "menu" || what == "press" || what == "key" || what == "click" || what == "wheel" || what == "heard" || what == "type" && (case == "flow-command" || case == "flow-memory") { r.settles(mut n) }
                 }
                 data.EngineHost.end()?
             }
@@ -315,5 +330,10 @@ test "each item, button and word that the window case of Reviews asks for is the
 
 test "each item, button and word that the window case of the Clawban bar asks for is there with the made-up engine" {
     let gone = provide { std.sys.Host, engine.Codes } { missed(["flow-command"])? }
+    std.test.assert_eq(gone, gone == "", true)
+}
+
+test "each item, button and word that the window case of What Clawban Knows asks for is there with the made-up engine, and what is forgotten is in no file" {
+    let gone = provide { std.sys.Host, engine.Codes } { missed(["flow-memory"])? }
     std.test.assert_eq(gone, gone == "", true)
 }

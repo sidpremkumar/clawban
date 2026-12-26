@@ -1,0 +1,177 @@
+/// What Clawban Knows in the window: how it is opened, whose memory it reads, what goes to the engine, and where a memory leads.
+namespace mac
+
+/// Typed where the keyboard is: in the Clawban bar, in the memory being edited, or in the search.
+fn Rig.types_memory(mut r: Rig, words: str) {
+    if r.says("Esc closes") { return r.types_bar(words) }
+    r.hear(.Memory { what: if r.a.window.memory.screen.edited() is .Some((_, before)) { .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection { anchor: before.len(), caret: before.len() }, text: words.clone() } } } } else { .Search { what: types(words) } } })
+}
+fn Rig.enters_memory(mut r: Rig) { if r.a.window.memory.screen.edited().is_some() { r.hear(.Memory { what: .Words { what: .Submit } }) } else { r.enters_bar() } }
+
+/// The Harbour's memory is open, and the Garden has the same repository.
+priv fn knowing() -> Rig needs { std.test.Asserts } {
+    let (r, f) = (working(), samples.flow())
+    for board in [samples.pier(), samples.beds_board()] { r.brings(.Board(board), .Board(samples.on_repo(board))) }
+    for page in f.memory { r.brings(.Memory(page.board), .Own(.Memory(page.clone()))) }
+    r.press("Project")
+    r.press("Harbour")
+    r.press("What Clawban Knows")
+    r
+}
+
+/// What goes to the engine of it, by the window's own number.
+priv fn Rig.changes(mut r: Rig) -> Vec<(u64, data.MemoryCall)> {
+    [(n, call.clone()) for one in std.mem.replace(mut r.a.window.orders, []) if one is .Memory { n, call }]
+}
+
+test "a project's memory is read only while it shows, and another project on the same repository shows only its own" {
+    let r = knowing()
+    assert r.says("White paint for whatever stands in the sun") && !r.says("Nothing is watered after nine")
+    assert r.a.window.reads.contains(.Memory(samples.pier())) && !r.a.window.reads.contains(.Memory(samples.beds_board()))
+    r.a.window.shows_memory(samples.beds_board())
+    r.hear(.Front { is: true })
+    assert r.says("Nothing is watered after nine") && !r.says("White paint for whatever stands in the sun")
+    assert r.a.window.reads.contains(.Memory(samples.beds_board())) && !r.a.window.reads.contains(.Memory(samples.pier()))
+    r.press("Home, ")
+    assert !r.a.window.reads.contains(.Memory(samples.beds_board()))
+}
+
+test "an edit and a forget go to the engine once, and why one wasn't done stands under the memory" {
+    let r = knowing()
+    r.press("Edit")
+    r.types_memory(", also at night")
+    r.enters_memory()
+    let sent = r.changes()
+    assert sent.len() == 1 && sent[0].1 == .Edit { board_id: samples.pier(), id: "m-32", text: "White paint for whatever stands in the sun, also at night" }
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "The disk is full." }) })
+    assert r.says("The disk is full.")
+    r.press("Forget…")
+    assert r.says("Forget this?") && r.changes().is_empty()
+    r.press("Forget, ")
+    let gone = r.changes()
+    assert gone.len() == 1 && gone[0].1 == .Forget { board_id: samples.pier(), id: "m-32" } && !r.says("Forget this?")
+    r.came(.Ended { n: gone[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+    let left = samples.flow().memory[0].clone()
+    left.entries.retain({ one => one.id != "m-32" })
+    r.brings(.Memory(samples.pier()), .Own(.Memory(left)))
+    assert !r.says("White paint") && r.says("Ask before anything is thrown away")
+}
+
+test "Check again reads the project's pages anew, has Workshop look at the files, and says when all of it came" {
+    let r = knowing()
+    r.a.window.orders.clear()
+    r.press("Check again")
+    let reads: Vec<(u64, data.Read)> = [(n, read.clone()) for one in r.a.window.orders if one is .Fresh { n, read }]
+    assert [one.1.clone() for one in reads] == [data.Read.Memory(samples.pier()), .Journal, .Missions(samples.pier())]
+    assert r.a.window.orders.contains(.Workshop(.CheckLearnStaleness))
+    for (n, _) in reads {
+        assert !r.says("Checked just now")
+        r.came(.Fresh { n, it: .Err(data.Refused { why: "gone" }) })
+    }
+    assert r.says("Checked just now")
+}
+
+test "a memory leads to what it comes from, and the packs lead to Settings" {
+    let r = knowing()
+    r.press("Your answer to “Which bell rings at dawn?”")
+    assert r.a.window.side.on == .Board(samples.pier())
+    // The crane's run, the default of the beds, and Workshop.
+    let places: [(screens.memory.In, sidebar.On); 3] = [(.Open { id: "m-46" }, .Work), (.Open { id: "m-32" }, .Work), (.Workshop, .Workshop)]
+    for (what, side) in places {
+        let a = knowing()
+        a.hear(.Memory { what: what.clone() })
+        assert a.a.window.side.on == side && !a.a.window.on_memory()
+    }
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+    r.hear(.Memory { what: .Packs })
+    assert r.a.window.prefs.is_open() && r.says("What a picked pack says goes into the prompt")
+}
+
+test "without an engine what is known stays on screen, and nothing can be changed" {
+    let r = knowing()
+    r.came(.Apart { why: data.Refused { why: "The engine stopped." }, gave_up: false })
+    r.a.window.shows_memory(samples.pier())
+    r.hear(.Front { is: true })
+    r.hear(.Memory { what: .Forget { id: "m-32" } })
+    assert r.says("White paint for whatever stands in the sun") && !r.says("Forget this?") && r.changes().is_empty()
+}
+
+// What it makes of the engine's pages. Both projects are on one repository.
+
+priv fn learns(move f: samples.Flow) -> AtMemory {
+    let a = AtMemory.new(ui.key("window"))
+    a.look(samples.FLOW_NOW, base.Span.minutes(0))
+    a.shows(.Some(samples.pier()))
+    for board in [samples.pier(), samples.beds_board()] { a.take(.Board(board), .Board(samples.on_repo(board))) }
+    a.take(.Missions(samples.beds_board()), .Missions(f.missions))
+    a.take(.Journal, .Own(.Journal(f.journal)))
+    for page in f.memory { a.take(.Memory(page.board), .Own(.Memory(page.clone()))) }
+    a
+}
+priv fn AtMemory.said(a: AtMemory) -> screens.memory.Page { a.words() ?? screens.memory.Page {} }
+priv fn AtMemory.said_of(a: AtMemory, id: str) -> screens.memory.Entry { a.said().entries.find({ one => one.id == id }) ?? screens.memory.Entry { id: "", text: "", section: .Stale, day: "", source: "", finds: "" } }
+priv fn AtMemory.ids(a: AtMemory, section: screens.memory.Section) -> Vec<str> { [one.id.clone() for one in a.said().entries if one.section == section] }
+
+test "each memory is in its section, the newest first, with where it comes from" {
+    let a = learns(samples.flow())
+    assert a.ids(.Likes) == ["m-32", "m-31"] && a.ids(.Decided) == ["m-42", "m-30"] && a.ids(.Works) == ["m-47", "m-43", "m-40"] && a.ids(.Tried) == ["m-46"] && a.ids(.Stale) == ["m-12", "m-9"]
+    for (id, source) in [("m-42", "Your answer to “Which bell rings at dawn?”"), ("m-32", "A default you changed in “Sort the ropes”"), ("m-40", "#40, from “Sweep the pier”"), ("m-46", "An agent's run of “Paint the crane's arm”")] { std.test.assert_eq(source, a.said_of(id).source == source && a.said_of(id).leads, true) }
+    // The mast's question is gone, so nothing leads there.
+    assert a.said_of("m-12").source == "A question that is gone" && !a.said_of("m-12").leads && a.said_of("m-12").why == "What it came from is gone. It was under “Decided”."
+}
+
+test "a memory older than the journal's newest rows still says what kind of source it has, and leads there" {
+    let f = samples.flow()
+    f.journal.rows.clear()
+    let a = learns(move f)
+    assert a.said_of("m-40").source == "Pull request #40" && a.said_of("m-40").leads && a.said_of("m-12").why == ""
+}
+
+test "of two projects on one repository each has its own memory, also when a page comes under the other's name" {
+    let (a, garden) = (learns(samples.flow()), samples.flow().memory[1].clone())
+    a.take(.Memory(samples.pier()), .Own(.Memory(garden)))
+    let before = a.said()
+    assert a.folder() == samples.REPO && before.entries.len() == 10 && !before.entries.any({ one => one.id == "m-29" || one.id == "m-28" })
+    a.shows(.Some(samples.beds_board()))
+    assert a.folder() == samples.REPO && [one.id.clone() for one in a.said().entries] == ["m-29", "m-28"]
+}
+
+test "a memory is doubted when its source is gone, its stage isn't proven any more, a later run failed, or it is over 90 days old" {
+    let f = samples.flow()
+    f.memory[0].entries = []
+    let (card, late): (base.Id<base.of.Card>, base.Moment) = (samples.id(0x75), samples.FLOW_NOW)
+    let beds: base.Id<base.of.Mission> = samples.id(0xE3)
+    let ids: [(str, data.MemoryKind, i64, data.EvidenceRef); 5] = [
+        ("m-1", .VerifiedRoute, 90, .Merge { card: samples.id(0x71), number: 1 }), ("m-2", .VerifiedRoute, 91, .Merge { card: samples.id(0x71), number: 2 })
+        ("m-3", .VerifiedRoute, 1, .Merge { card, number: 3 }), ("m-4", .Preference, 400, .Default { mission: beds, id: "AD-1" }), ("m-5", .VerifiedRoute, 1, .Stage { mission: beds, tag: "S99" })
+    ]
+    for (id, kind, days, evidence) in ids { f.memory[0].entries.push(data.MemoryEntry { id: id.clone(), kind, at: base.Moment { ms: late.ms - days * 86_400_000 }, text: "It holds", evidence: .Some(evidence.clone()) }) }
+    let a = learns(f.clone())
+    a.take(.Missions(samples.pier()), .Missions(f.missions.clone()))
+    let after = " It was under “How it works”."
+    assert a.said_of("m-1").why == "" && a.said_of("m-2").why == "Nobody proved it again for 91 days.$after" && a.said_of("m-3").why == "" && a.said_of("m-4").why == "" && a.said_of("m-5").why == "S99 isn't in the plan any more.$after"
+    let stage = f.missions.missions[0].stages[0].tag.clone()
+    f.memory[0].entries.push(data.MemoryEntry { id: "m-6", kind: .FailedAttempt, at: late, text: "It failed", evidence: .Some(.Agent { card, attempt: late }) })
+    f.memory[0].entries.push(data.MemoryEntry { id: "m-7", kind: .VerifiedRoute, at: late, text: "It holds", evidence: .Some(.Stage { mission: beds, tag: stage.clone() }) })
+    a.take(.Memory(samples.pier()), .Own(.Memory(f.memory[0].clone())))
+    assert a.said_of("m-3").why == "A later run of the same task failed.$after" && a.said_of("m-7").why == "$stage isn't proven any more.$after"
+    // Time alone does it too.
+    a.look(base.Moment { ms: late.ms + 86_400_000 }, base.Span.minutes(0))
+    assert a.said_of("m-1").why == "Nobody proved it again for 91 days.$after"
+}
+
+test "the files that Workshop found changed are listed once each, and only when it learned this repository" {
+    let a = learns(samples.flow())
+    for (repo, is_stale, files) in [("/w/orchard", true, 0u64), (samples.REPO, true, 2), (samples.REPO, false, 0)] {
+        let facts = [data.LearnFact { key: file.clone(), kind: "route", source_file: file.clone(), status: if is_stale { .Stale { why: "The file changed." } } else { .NotTried } } for file in ["src/tides.ts", "src/tides.ts", "src/beds.ts"]]
+        a.take(.Workshop, .Own(.Workshop(data.WorkshopPage { health: .Running { pid: 1, restarts: 0 }, learn: data.LearnState { repo: repo.clone(), merged_facts: facts } })))
+        assert a.said().files.len() == files && a.said().is_learned == (repo == samples.REPO)
+    }
+}
+
+test "only the picked packs that this project's agents get are listed, by their own names" {
+    let a = learns(samples.flow())
+    let settings = data.Settings { skills: .Some(json.keep(data.SettingsSkills { selected_packs: ["review", "${samples.REPO}:release", "/w/orchard:deploy"] })) }
+    a.take(.Settings, .Settings(data.SettingsPage { settings }))
+    assert a.said().packs == ["review", "release"]
+}
