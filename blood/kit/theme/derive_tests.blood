@@ -73,13 +73,13 @@ test "Blood and Hemo read in both looks, and an error is far from their accent" 
     assert std.text.join(low, "; ") == ""
 }
 
-test "text reads on the brightest that can lie behind it, and only Blood and Hemo have anything there" {
+test "text reads on the brightest that can lie behind it, and only Blood and Hemo have more than the captain's avatar" {
     let low: Vec<str> = []
     for s in built_in_themes() { for look in [Look.Dark, .Light] { for effects in [true, false] {
         let p = s.palette(look)
         let t = Theme.of(p, .Mac, Zoom.actual(), false, effects)
         let own = s.id == "blood" || s.id == "hemo"
-        assert (t.traits != Traits {}) == own && t.traits.moments == (own && effects)
+        assert (Traits { avatar: false, ..t.traits } != Traits {}) == own && t.traits.moments == (own && effects) && t.traits.avatar == effects
         if t.traits.ground == 0 { assert t.page() == .Some(t.color(.Canvas)) && t.panel(p.shade(.Column)) == t.color(.Column); continue }
         // The middle of the pool, and there the nearest drop or sparkle, under a column: STREAK is the most of shell/native/flair.m.
         let pool = p.shade(.Canvas).blended(p.shade(.Accent), t.traits.ground.to_f64() / 100.0)
@@ -99,6 +99,15 @@ test "an iPhone, more contrast and the switch each leave a theme its colours, an
     assert plain.traits.title == FACE_POSTER && plain.named("In Progress") == "IN PROGRESS" && !plain.traits.bloom && plain.color(.Accent) == all.color(.Accent)
     assert plain.mark != all.mark && Theme.of(built("hemo").palette(.Dark)).named("In Progress") == "In Progress"
     assert Theme.new(.Dark).named("In Progress") == "In Progress"
+}
+
+test "the avatar is as large as what the bar has to spare lets it be, and has a number of its own for each mood and hand" {
+    let t = Theme.new(.Dark)
+    for (spare, side) in [(200.0f32, 40.0f32), (40.0 + SPACE_MD, 40.0), (47.0, 26.0), (26.0 + SPACE_MD, 26.0), (33.0, 0.0), (-20.0, 0.0)] { assert t.avatar_side(spare) == side }
+    assert Theme.new(.Dark, .Mac, Zoom.nearest(1.5)).avatar_side(200.0) == 60.0 && Theme.new(.Dark, .IPhone).avatar_side(200.0) == 0.0
+    assert Theme.new(.Dark).mark != Theme.of(Palette.plain(.Dark), .Mac, Zoom.actual(), false, false).mark
+    // The five of `Bearing`, MOODS in shell/native/avatar.m.
+    assert std.Variants.values<Bearing>().len() == 5 && std.arena.Ordinal.index(Motion.Avatar) == 22
 }
 
 test "the creature says the same about the same thing, and never of cards but in a column" {

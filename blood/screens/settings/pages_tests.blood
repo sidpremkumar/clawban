@@ -309,12 +309,12 @@ test "a theme is picked by its tile or in the menu, and light or dark only where
     assert r.outs() == "appearance.theme=\"clawban-classic\" " && !r.says().contains("Refresh")
 }
 
-test "the switch for effects is there while Blood or Hemo is picked" {
+test "the switch for effects is there in every theme, as each has the captain's avatar" {
     let r = rig(1200.0)
-    for (theme, has) in [("Blood", true), ("Grove", false), ("Hemo", true)] {
+    for theme in ["Blood", "Grove", "Hemo"] {
         r.press(theme)
         let _ = r.outs()
-        assert r.says().contains("Effects") == has
+        assert r.says().contains("Effects")
     }
     r.press("Effects")
     assert r.outs() == "appearance.effects=false "

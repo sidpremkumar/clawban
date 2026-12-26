@@ -1,5 +1,5 @@
 /// What a theme has besides its colours: the face of its titles, what glows, what lies behind the board and what moves there. Every
-/// theme but two has none of it. The kit's parts read these, so that no screen asks which theme it is drawn in.
+/// theme but two has none of it but the captain's avatar. The kit's parts read these, so that no screen asks which theme it is drawn in.
 namespace kit
 
 /// The hand a theme is drawn with.
@@ -46,17 +46,19 @@ pub struct Traits {
     pub weather: Weather = .None
     /// A card shows for a moment that its agent finished, its pull request was merged or it is done.
     pub moments: bool = false
+    /// The captain is there as a small living drop. This one every theme has.
+    pub avatar: bool = false
 }
 
 /// `effects` is the user's switch: without them a theme keeps its colours and its type.
 fn Flair.traits(f: Flair, look: Look, effects: bool) -> Traits {
     let type_only = match f {
-        .None => return Traits {}
+        .None => return Traits { avatar: effects }
         .Blood => Traits { title: FACE_POSTER, title_scale: 1.08, capitals: true }
         .Hemo => Traits { title: FACE_ROUND, title_scale: 1.0 }
     }
     if !effects { return type_only }
-    let some = Traits { halftone: true, works: .Drop, creature: .Drop, moments: true, rim: .Inked, ..type_only }
+    let some = Traits { halftone: true, works: .Drop, creature: .Drop, moments: true, avatar: true, rim: .Inked, ..type_only }
     if f is .Hemo { return Traits { halftone: false, creature: .Sweet, rim: .Round, weather: .Sparkles, ground: 7, ..some } }
     if look is .Dark { Traits { bloom: true, ground: 11, weather: .Rain, ..some } } else { some }
 }
@@ -114,6 +116,35 @@ pub fn creature<Msg>(mut v: ui.View<Msg>, key: str, seed: str, side: f32, t: The
         moving(mut v, "is", .Creature, .Accent, pt(side), pt(side), t.hand())
         v.text("says", quip(seed), v.style(ui.Style { font: t.font(.Meta), color: .Some(t.color(.TextDim)), text_align: .Some(.Center) }))
     }
+}
+
+/// How the captain is, as its avatar shows it. shell/native/avatar.m has them in this order.
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Bearing {
+    /// It breathes, and blinks now and then.
+    Ready
+    /// It sways and reads.
+    Works
+    /// It hops, looks at the user and has an amber light round it.
+    Asks
+    /// It hangs its head: it failed, was interrupted or is gone.
+    Down
+    /// Nobody has seen it yet, it is only starting, or the seat is empty.
+    Asleep
+}
+
+/// The captain's avatar, which says to the eye what stands beside it in words. In the theme's accent.
+pub fn avatar<Msg>(mut v: ui.View<Msg>, key: str, mood: Bearing, side: f32, t: Theme) {
+    if !t.traits.avatar || side <= 0.0 { return }
+    moving(mut v, key, .Avatar, .Accent, pt(side), pt(side), std.arena.Ordinal.index(mood).to_f32() + 5.0 * t.hand())
+    v.decorative()
+}
+
+/// How large it is beside a name in a bar with so much room to spare: smaller where there is little, and 0 where it would push something away.
+pub fn Theme.avatar_side(t: Theme, spare: f32) -> f32 {
+    if !t.traits.avatar { return 0.0 }
+    for side in [40.0f32, 26.0] { if t.scaled(side) + SPACE_MD <= spare { return t.scaled(side) } }
+    0.0
 }
 
 const QUIPS: [str; 10] = [

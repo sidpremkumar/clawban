@@ -59,6 +59,8 @@ def moving(colours, side=16):
 # The Garden of such a case: its captain drew a page and a canvas and has little room left, and its mission asks. Who sits in a seat can change,
 # and a board can go.
 seats, gone = {n: f"captain-{n}" for _, n in BOARDS}, set()
+# How each captain is, as the user's message "Be failed" to it says: see `stands`.
+stances = {}
 PLAN = "<html><body><h1>The beds</h1><p>Beans in the south, kale in the north.</p></body></html>"
 def drew(title, what): return {**entry("agent", title), "body": {"Call": {"tool": "mcp", "input": "", "output": "", "drawn": what}}}
 ASKS = [
@@ -384,7 +386,7 @@ def page(read, more=()):
         for name, n in BOARDS:
             if read["Board"] == board_id(n) and read["Board"] not in gone:
                 captain = {"startedAt": "2026-03-01T09:00:00Z", "threadID": seats[n]}
-                return of("Board", {"board": {"id": board_id(n), "name": name, "createdAt": "2026-03-01T09:00:00Z", "sortOrder": n, "columns": [{"id": column_id(i), "name": c, "role": role, **more} for i, (c, role, more) in enumerate(COLUMNS)] if (MISSIONS or flow) and n == 1 else [], "captain": captain, "localCanvases": CANVASES[1:] if MISSIONS and n == 2 else [], "crewMessages": CREW if MISSIONS and n == 1 else []}, "cards": cards if n == 1 else []})
+                return of("Board", {"board": {"id": board_id(n), "name": name, "createdAt": "2026-03-01T09:00:00Z", "sortOrder": n, "columns": [{"id": column_id(i), "name": c, "role": role, **more} for i, (c, role, more) in enumerate(COLUMNS)] if (MISSIONS or flow) and n == 1 else [], "captain": captain, "localCanvases": CANVASES[1:] if MISSIONS and n == 2 else [], "crewMessages": CREW if MISSIONS and n == 1 else []}, "seats": stances.get(n, []), "cards": cards if n == 1 else []})
     if "Chat" in read and read["Chat"]["thread"] in talks:
         what = read["Chat"]
         items = talks[what["thread"]]
@@ -418,6 +420,17 @@ def says(thread, by, text):
     with news:
         talks[thread].append(entry(by, text))
         events.append(of("Changed", of("Chat", thread)))
+        news.notify_all()
+
+
+def stands(thread, text):
+    """For the captain's avatar: the user's "Be working" and its like say how the captain is from now on."""
+    how = {"ready": ("idle", False), "working": ("running", False), "asking": ("waiting", True), "failed": ("failed", False), "unseen": (None, False)}.get(text.removeprefix("Be "))
+    if not (text.startswith("Be ") and how): return
+    n = next(n for n in seats if seats[n] == thread)
+    with news:
+        stances[n] = [{"seat": "Captain", "needs_user": how[1], **({"status": how[0]} if how[0] else {})}]
+        events.append(of("Changed", of("Board", board_id(n))))
         news.notify_all()
 
 
@@ -480,6 +493,7 @@ def answer(call, gone):
         if "Send" in sent:
             thread, text = sent["Send"]["thread"], sent["Send"]["text"]
             says(thread, "user", text)
+            stands(thread, text)
             threading.Timer(1, says, (thread, "agent", f"I read {len(text.split())} words.")).start()
     return DID
 

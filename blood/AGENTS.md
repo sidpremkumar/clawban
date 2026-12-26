@@ -171,6 +171,7 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `kit.parse_css(text)` | `#hex`, `oklch()`, `rgb()` and `hsl()` as a `kit.Srgb`; nothing for anything else |
 | `t.color(.Card)` | A `kit.Tone` as a `ui.Color`. The table with dark and light side by side is `kit/theme/tones.blood` |
 | `t.traits`, `kit.glow`, `kit.ground`, `kit.weather`, `kit.creature`, `t.page()`, `t.named(name)` | What a theme has besides colours, from `kit/theme/traits.blood`; every one but Blood and Hemo has none of it. A screen calls these and never asks which theme it is in. `shell/native/flair.m` draws them |
+| `kit.avatar`, `kit.Bearing`, `t.avatar_side(spare)` | The captain as a small living drop, in every theme while Effects is on. `shell/native/avatar.m` draws it with Metal, and only while something of it moves |
 | `t.font(.Body)` | A `kit.TextRole`: Title, Body, Meta, Mono, Micro. No other sizes |
 | `t.icon(.Body)`, `t.icon_button()`, `t.bar(.Header)` | Sizes that follow the zoom |
 | `t.wash(0.06)`, `t.shadow(0.4)` | Neutral ink for hover and press; shadows. What floats over the window gets `kit.draw_shadow` |

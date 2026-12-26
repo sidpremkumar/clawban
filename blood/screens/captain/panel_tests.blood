@@ -316,6 +316,73 @@ test "at its narrowest nothing in the bar leaves the panel or meets, also with l
     }
 }
 
+/// The avatar's side and its number, if it is there.
+priv fn Rig.avatar(r: Rig) -> Option<(f32, f32)> {
+    for s in r.w.surfaces() { if s.slot_id == kit.moving_slot(.Avatar, .Accent) { return .Some((s.rect.w, s.radii.tl)) } }
+    .None
+}
+
+test "the captain's avatar is as the captain is, sleeps where there is none, and is silent" {
+    let r = rig(crewed())
+    for (status, needs, starting, mood) in [
+        (Option.Some(data.AgentStatus.Idle), false, false, 0.0f32), (.Some(.Running), false, false, 1.0), (.Some(.Waiting), true, false, 2.0), (.Some(.Failed), false, false, 3.0)
+        (.Some(.Cancelled), false, false, 3.0), (.Some(.Missing), false, false, 3.0), (.None, false, false, 4.0), (.Some(.Idle), false, true, 4.0)
+    ] {
+        r.p.seats = [data.SeatRow { needs_user: needs, seat: .Captain, starting, status }]
+        r.news()
+        assert r.avatar() == .Some((40.0, mood)) && r.says().contains("Captain: ")
+    }
+    assert !r.says().contains("vatar") && !r.w.wants_frame_now()
+    // In pink, and in black where it glows.
+    for (id, hand) in [("hemo", 5.0f32), ("blood", 10.0)] {
+        if kit.built_in_theme(id) is .Some(s) { r.a.t = kit.Theme.of(s.palette(.Dark)) }
+        r.settle()
+        assert r.avatar() == .Some((40.0, 4.0 + hand))
+    }
+    r.p = page()
+    r.news()
+    assert r.avatar() == .Some((96.0, 14.0))
+}
+
+test "without effects, or with more contrast, the panel is as it was before the avatar" {
+    for t in [kit.Theme.of(kit.Palette.plain(.Dark), .Mac, kit.Zoom.actual(), false, false), kit.Theme.new(.Dark, .Mac, kit.Zoom.actual(), true)] {
+        let r = rig(crewed())
+        r.a.t = t.clone()
+        r.settle()
+        // A captain who is alone and well has a dot in the bar, and no line under it.
+        assert r.avatar() is .None && r.rect(r.own(["bar", "state"])).w > 0.0 && r.rect(r.own(["crew"])).h == 0.0
+        r.p.board.minion = seated("minion")
+        r.news()
+        assert r.avatar() is .None && r.rect(r.own(["crew"])).h == LINE
+        r.p = page()
+        r.news()
+        assert r.avatar() is .None && r.says().contains("No captain for this board")
+    }
+}
+
+test "in a narrow panel the avatar gets smaller or goes, and takes no name, tab or button its place" {
+    let names: fn(Rig) -> bool = { r => r.rect(r.own(["crew", "captain", "shown", "name"])).w > 0.0 }
+    let (sides, before) = (Vec<f32>.new(), true)
+    for wide in [380.0f32, 340.0, 320.0, 300.0] { for size in [1.0f64, 1.4, 1.8] {
+        let p = crewed()
+        p.board.minion = seated("minion")
+        p.stuck = [.Letter { id: "l1", seat: .Minion, parts: 2, tries: 5, why: "", since: base.Moment { ms: 0 } }]
+        let r = rig(move p)
+        r.a.s.filled = [(thread("captain"), data.Filled { tokens: 170_000, limit: 200_000, exact: false })]
+        r.a.s.width = wide
+        r.a.t = kit.Theme.of(kit.Palette.plain(.Dark), .Mac, kit.Zoom.nearest(size), false, false)
+        r.settle()
+        before = names(r)
+        r.a.t = kit.Theme.new(.Dark, .Mac, kit.Zoom.nearest(size))
+        r.settle()
+        let (panel, line, full, avatar) = (r.rect(r.a.s.at), r.rect(r.own(["crew"])), r.rect(r.own(["crew", "full"])), r.rect(r.own(["crew", "avatar"])))
+        assert names(r) == before && full.w > 0.0 && full.x + full.w <= panel.x + panel.w && avatar.h <= line.h
+        if avatar.w > 0.0 { assert avatar.x >= panel.x && avatar.x + avatar.w <= r.rect(r.own(["crew", "captain"])).x }
+        if size == 1.0 { sides.push(avatar.w) }
+    } }
+    assert sides[0] == 40.0 && sides[3] < 40.0
+}
+
 test "a page of 2,000 cards is read once" {
     let p = crewed()
     let one = p.cards[0].clone()

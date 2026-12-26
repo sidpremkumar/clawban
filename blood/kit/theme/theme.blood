@@ -67,7 +67,7 @@ pub fn Theme.of(p: Palette, device: Device = .Mac, zoom: Zoom = Zoom.actual(), c
     }
     // An iPhone has none of the fonts or layers for it.
     let traits = if device is .Mac { p.flair.traits(p.look, effects && !contrast) } else { Traits {} }
-    if traits != (Traits {}) { mark = mixed(mark, 1.0 + std.arena.Ordinal.index(p.flair).to_f32() * 2.0 + (if traits.moments { 1.0 } else { 0.0 })) }
+    if traits != (Traits {}) { mark = mixed(mark, 1.0 + std.arena.Ordinal.index(p.flair).to_f32() * 2.0 + (if traits.moments || traits.avatar { 1.0 } else { 0.0 })) }
     Theme { look: p.look, device, zoom, contrast, mark, traits, shades, colors, over }
 }
 
