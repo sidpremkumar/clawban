@@ -35,7 +35,7 @@ const SYMBOLS: [str; 22] = [
 }
 
 /// The menu that is open. Of a column it is by the column's key.
-@derive(Copy, Eq) pub enum Menu { Role { column: u64 }, Colour { column: u64 }, Team, Project, Place, Branch, Model { role: Role }, Cli { role: Role }, Labels }
+@derive(Copy, Eq) pub enum Menu { Role { column: u64 }, Colour { column: u64 }, Team, Project, Place, Branch, Model { role: Role }, Cli { role: Role }, Labels, HandColumn { hand: u64 } }
 
 /// What only a new board has. `Again` asks Linear once more.
 pub enum FreshIn { Kind { pick: kit.Pick }, Day { what: kit.FieldIn }, Overdue, Choose { ix: u64 }, Again }
@@ -48,6 +48,7 @@ pub enum AgentsIn {
 
 pub enum In {
     Agents { what: AgentsIn }
+    Hands { what: HandsIn }
     Labels { what: LabelsIn }
     Fresh { what: FreshIn }
     Choose { what: kit.MenuIn }
@@ -82,7 +83,7 @@ pub enum In {
 }
 
 /// The groups of the page, from the top.
-@derive(Copy, Eq) enum Part { Kind, Day, General, Linear, Agents, Review, Captain, Columns, Shared, Worktrees, Delete }
+@derive(Copy, Eq) enum Part { Kind, Day, General, Linear, Agents, Review, Captain, Columns, Deckhands, Shared, Worktrees, Delete }
 
 pub struct Screen {
     /// The id of its view, which `draw` gets the last part of as its key.
@@ -274,7 +275,7 @@ pub fn Screen.dress(mut s: Screen, t: kit.Theme) {
 
 fn Screen.parts(s: Screen) -> Vec<Part> {
     if s.fresh is .Some(f) { return match f.kind { .Chores => [.Kind, .General, .Columns, .Agents, .Captain, .Review], .Linear => [.Kind, .Linear, .General, .Agents, .Captain, .Review], .Day => [.Kind, .Day, .General, .Agents, .Captain, .Review] } }
-    if s.draft.is_linear() { [.General, .Linear, .Agents, .Review, .Captain, .Columns, .Shared, .Worktrees, .Delete] } else { [.General, .Agents, .Review, .Captain, .Columns, .Shared, .Worktrees, .Delete] }
+    if s.draft.is_linear() { [.General, .Linear, .Agents, .Review, .Captain, .Columns, .Deckhands, .Shared, .Worktrees, .Delete] } else { [.General, .Agents, .Review, .Captain, .Columns, .Deckhands, .Shared, .Worktrees, .Delete] }
 }
 
 /// Takes the page. What the user typed stays, and what they didn't touch isn't sent. While it is saved nothing is taken, as the board
@@ -285,10 +286,11 @@ pub fn Screen.show(mut s: Screen, page: data.BoardPage, revision: u64) {
     s.draft.follow(page.board)
     s.draft.follow_agents(page.board, s.settings)
     s.follow_labels(page.board)
+    s.draft.follow_hands(page.board)
     s.look_at(page)
     s.draft.was.captain = page.board.captain.clone()
     if s.draft.is_linear() && page.board.linear is .Some(_) { s.draft.was.linear = page.board.linear.clone() }
-    if s.open_column() is .None { s.shut(mut ui.Cmds.new<In>()) }
+    if s.open_column() is .None && s.open_hand() is .None { s.shut(mut ui.Cmds.new<In>()) }
 }
 
 /// How the engine took it, for each command that `save` gave out: `why` is empty when it is saved.
@@ -388,7 +390,7 @@ fn Draft.called(d: Draft, at: u64) -> str {
     if name == "" { screens.theme.role_name(d.columns[at].role) } else { name }
 }
 
-priv fn Screen.shut(mut s: Screen, mut cmds: ui.Cmds<In>) {
+fn Screen.shut(mut s: Screen, mut cmds: ui.Cmds<In>) {
     s.menu = .None
     s.layers.on(.Close, mut cmds)
 }
@@ -413,6 +415,7 @@ pub fn Screen.on(mut s: Screen, move input: In, t: kit.Theme, mut cmds: ui.Cmds<
     match move input {
         .Fresh { what } => s.on_fresh(move what, mut cmds)
         .Agents { what } => s.on_agents(move what, mut cmds)
+        .Hands { what } => s.on_hands(move what, mut cmds)
         .Labels { what } => s.on_labels(move what, mut cmds)
         .Choose { what: .Pick { ix } } => if s.menu is .Some(.Team | .Project) { s.on_fresh(.Choose { ix }, mut cmds) } else { s.pick(ix, mut cmds) }
         .Choose { what: .Layer { what } } => if what is .Close { s.shut(mut cmds) } else { s.layers.on(what, mut cmds) }
