@@ -36,7 +36,7 @@ priv fn world_target_label(s: Screen) -> str {
 
 /// Standalone entry point (draws the 44pt World Bar + body). Used by standalone screen tests.
 pub fn draw(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
-    v.col(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
+    v.col(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: t.page() }) }) { mut v =>
         v.describe(0, "Workshop")
         draw_world_bar(mut v, s, t)
         draw_body(mut v, "body", s, t)
@@ -83,7 +83,7 @@ pub fn draw_world_bar_inner(mut v: ui.View<In>, key: str, s: Screen, show_title:
 
 /// Renders the Workshop canvas body beneath the 44pt World Bar.
 pub fn draw_body(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
-    v.col(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
+    v.col(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: t.page() }) }) { mut v =>
         v.key(.Escape, ui.Mods {}, .Escape)
         v.key(.Char { ch: 'l' }, ui.Mods { cmd: true }, .OpenTransient { what: .Address })
         v.key(.Char { ch: 'p' }, ui.Mods { cmd: true, shift: true }, .TogglePinMode)

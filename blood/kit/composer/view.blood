@@ -41,7 +41,7 @@ pub fn Draft.text_height(d: Draft, t: kit.Theme) -> f32 { std.num.clamp(d.height
 
 /// `tools` draws what is left of the send button: the paperclip, the model.
 pub fn Draft.draw<Msg>(d: Draft, key: str, dress: Dress, t: kit.Theme, mut v: ui.View<Msg>, on: |Press| -> Msg, tools: |mut ui.View<Msg>|) {
-    let (edge, edge_w): (kit.Tone, f32) = if d.dropping { (.Accent, 2.0) } else { (if d.focused { .FocusRing } else { .HairlineStrong }, 1.0) }
+    let (edge, edge_w): (kit.Tone, f32) = if d.dropping { (.Accent, 2.0) } else { (if d.focused { t.focused() } else { .HairlineStrong }, 1.0) }
     let frame = v.style(ui.Style { bg: .Some(t.color(.Card)), border: .Some(t.color(edge)), border_w: edge_w, radius: kit.RADIUS_MD })
     let side = 10.0 - BLOCK_ROOM
     v.col(key, ui.Box { style: frame, gap: 8.0, pad: ui.Insets { left: side, top: 9.0, right: side, bottom: 7.0 } }) { mut v =>
@@ -69,7 +69,7 @@ pub fn Draft.coming_line(d: Draft, does: str) -> str {
 /// A `plain` box: only its frame and the text, at least `lines` lines high.
 pub fn Draft.draw_plain<Msg>(d: Draft, key: str, slot: u32, lines: u32, t: kit.Theme, mut v: ui.View<Msg>, move focus: Msg) {
     let least = t.scaled(kit.TextRole.Body.points(t.device)) * 1.35 * lines.to_f32()
-    let frame = v.style(ui.Style { bg: .Some(t.color(.Canvas)), border: .Some(t.color(if d.dropping { .Accent } else if d.focused { .FocusRing } else { .HairlineStrong })), border_w: if d.dropping { 2.0 } else { 1.0 }, radius: kit.RADIUS_MD })
+    let frame = v.style(ui.Style { bg: .Some(t.color(.Canvas)), border: .Some(t.color(if d.dropping { .Accent } else if d.focused { t.focused() } else { .HairlineStrong })), border_w: if d.dropping { 2.0 } else { 1.0 }, radius: kit.RADIUS_MD })
     let side = 10.0 - BLOCK_ROOM
     v.col(key, ui.Box { style: frame, pad: ui.Insets { left: side, top: 8.0, right: side, bottom: 8.0 } }) { mut v =>
         v.surface("text", slot, .Fill, .Fixed { pt: std.num.max(d.text_height(t), least) })

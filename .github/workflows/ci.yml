@@ -25,13 +25,18 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, clawban-build-mac]
     # More than its steps may take together, so that the last one still removes Blood's folder.
-    timeout-minutes: 160
+    timeout-minutes: 165
     steps:
       - uses: actions/checkout@v4
         with:
           # The PR merged into its base, and the base: blood/scripts/check.sh looks at what differs.
           fetch-depth: 2
           clean: false
+
+      # What a cancelled run left in blood/ goes: files that git neither tracks nor ignores. Where they can't be cleared, the job ends here.
+      - name: Clear what an earlier run left
+        timeout-minutes: 5
+        run: blood/scripts/pack/clear.sh blood
 
       # What an earlier run built of Blood goes, and nothing else.
       - name: Clear Blood's build folder
@@ -67,7 +72,7 @@ jobs:
       # What the PR needs of it, against the commit it is merged into. By hand: all of it.
       - name: Check
         if: steps.change.outputs.blood == 'yes'
-        # Up to 50 minutes of waiting for another checkout's check, and then its own time.
+        # Up to 50 minutes of waiting for a place beside other checkouts' checks, and then its own time.
         timeout-minutes: 120
         # `exec`, as a job that is cancelled tells only the first program of its step.
         run: |

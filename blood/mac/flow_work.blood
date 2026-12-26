@@ -124,7 +124,7 @@ fn Window.work_went(mut w: Window, n: u64, how: Ended) -> bool {
 
 fn draw_work(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     if !w.work.screen.shows_known() { return v.scope("work", { move what: screens.work.In => Msg.Work { what: move what } }) { mut v => screens.work.draw(mut v, "all", w.work.screen, t) } }
-    v.col("known", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
+    v.col("known", ui.Box { h: .Fill, style: v.style(ui.Style { bg: t.page() }) }) { mut v =>
         v.scope("work", { move what: screens.work.In => Msg.Work { what: move what } }) { mut v => screens.work.draw_top(mut v, w.work.screen, t) }
         draw_memory(w, t, mut v)
     }

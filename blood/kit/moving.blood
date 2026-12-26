@@ -24,6 +24,25 @@ pub enum Motion {
     Settles
     /// The words are in their field: that line, as wide as they are, runs into the caret at its right end, and nothing is left.
     Lands
+    /// What the claw says, said by a drop that fills up, over and over.
+    Drop
+    /// These three lie under everything that Blood draws: a plain ground with a pool of light in its middle, and what comes down on it.
+    /// `radius` is how much there is: hundredths of the tone in the pool, or how many work.
+    Ground
+    Rain
+    Sparkles
+    /// Dots that grow towards the foot of their box. It stands still.
+    Halftone
+    /// A thin line with a soft light round it, and an edge like that of a woodcut. Both stand still, and lie on the edge of their box.
+    Glow
+    Ink
+    /// `Glow` for a field, which is there while the view before it has the keyboard: only the window knows that.
+    Focus
+    /// Once each: a line of light goes over a card, and a stamp comes down on it.
+    Sweep
+    Stamp
+    /// A drop with eyes, which blinks and looks where the pointer is.
+    Creature
 }
 
 /// How what someone opened comes up: it settles in this many seconds, without going past its place.
@@ -47,7 +66,10 @@ pub fn moving_slot(motion: Motion, tone: Tone) -> u32 {
     MOVING_SLOTS + (std.arena.Ordinal.index(motion) * 256 + std.arena.Ordinal.index(tone)).to_u32()
 }
 
-/// The one view for all of them. `radius` rounds the comet and the bands; the others are round.
+/// Whether this slot is for a `Focus`.
+pub fn is_focus_slot(slot: u32) -> bool { slot >= MOVING_SLOTS && (slot - MOVING_SLOTS) / 256 == std.arena.Ordinal.index(Motion.Focus).to_u32() }
+
+/// The one view for all of them. `radius` rounds the comet, the bands and the edges. To some it is another number, as `Motion` says.
 /// For the wave it is how much of the place at the bottom belongs to the words, which it keeps clear of until it falls flat.
 pub fn moving<Msg>(mut v: ui.View<Msg>, key: str, motion: Motion, tone: Tone, w: ui.Sizing, h: ui.Sizing, radius: f32 = 0.0) {
     v.surface_styled(key, moving_slot(motion, tone), w, h, v.style(ui.Style { radius }))

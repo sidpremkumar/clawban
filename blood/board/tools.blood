@@ -133,7 +133,7 @@ pub fn draw_toolbar(mut v: ui.View<ToolIn>, key: str, b: Toolbar, wide: f32, t: 
         // It takes what the buttons leave, and is cut off there.
         v.row("title", ui.Box { w: .Fill, gap: 7.0, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             if b.icon is .Some(icon) { kit.board_icon(mut v, "icon", icon, t.scaled(16.0), t.color(.TextDim)) }
-            kit.one_line(mut v, "name", b.title, t.words(mut v, .Title, .Text))
+            kit.one_line(mut v, "name", t.named(b.title), t.words(mut v, .Title, .Text))
         }
         let find = kit.ButtonLook { tip: "Find an agent (⇧⌘K)" }
         let .Some(tools) = b.tools else { return kit.icon_button(mut v, "find", "Find Agent", "magnifyingglass", find, t, .Press { what: .FindAgent }) }
