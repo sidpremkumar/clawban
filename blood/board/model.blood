@@ -149,3 +149,12 @@ pub fn find_card(cols: [Column], id: str) -> Option<Slot> {
     }
     .None
 }
+
+/// The same for one card of all after the other. Nearly every one stands behind the same card in two states of a board, so `likely`, the place
+/// `behind` the last one, is looked at first: with thousands of cards a search for each takes as long as the rest of an update.
+fn find_soon(cols: [Column], id: str, likely: Slot) -> Option<Slot> {
+    if likely.col < cols.len() && likely.ix < cols[likely.col].cards.len() && cols[likely.col].cards[likely.ix].id == id { return .Some(likely) }
+    find_card(cols, id)
+}
+
+fn behind(cols: [Column], at: Slot) -> Slot { if at.ix + 1 < cols[at.col].cards.len() { Slot { ix: at.ix + 1, ..at } } else { Slot { col: at.col + 1, ix: 0 } } }
