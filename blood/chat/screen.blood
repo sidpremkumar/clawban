@@ -120,6 +120,8 @@ pub enum LiveIn { Form { what: kit.FormIn }, More, Go, Dismiss }
 pub struct Screen {
     pub talks: Vec<Talk>
     pub now: u64 = 0
+    /// The others that still have a box or all their entries, the one shown last first.
+    recent: Vec<u64> = []
     /// What an "@" and a "/" list over the box. The window fills it.
     pub offers: kit.composer.Offers = kit.composer.Offers.new()
     index: kit.text.LinkIndex = kit.text.LinkIndex {}
@@ -270,8 +272,9 @@ pub fn Screen.prepare(mut s: Screen, w: f32, t: kit.Theme, measure: |str, ui.Fon
         s.talks[now].draft.dress(hint, t)
         // After `leave` the words are only here.
         if new_box && !s.talks[now].draft.text.is_empty() {
-            let kept = s.talks[now].draft.markdown()
+            let (kept, at) = (s.talks[now].draft.markdown(), s.talks[now].draft.caret())
             s.talks[now].draft.set(kept)
+            if at < kept.len() { s.talks[now].draft.set_caret(at) }
         }
     }
     if s.hidden { return }
@@ -572,12 +575,37 @@ fn Screen.show(mut s: Screen, ix: u64) {
     s.talks[s.now].near = []
     s.talks[s.now].sel = Selection {}
     s.focused = .None
+    let was = s.now
     s.now = ix
+    s.let_go(was)
     // Whoever left while older ones were on their way gets none, so they are asked for anew.
     s.talks[ix].asked_older = false
     // A picture that both show isn't asked for again, so its size goes along.
     for p in s.pixels { if p.w > 0.0 { let _ = s.talks[ix].pictures.insert(p.path.clone(), (p.w, p.h)) } }
     s.offers.look_again(mut s.talks[s.now].draft)
+}
+
+/// As many chats as stay whole beside the one on show.
+const WHOLE: u64 = 7
+
+/// After `was` was on show: a chat that wasn't for a while has no box and only its newest entries. What is written in it stays, and it opens
+/// where it was. One whose files are still on their way is looked at again next time, as they come through its box.
+priv fn Screen.let_go(mut s: Screen, was: u64) {
+    let now = s.now
+    let others = [ix for ix in s.recent if ix != was && ix != now]
+    s.recent = [was]
+    for ix in others { s.recent.push(ix) }
+    if s.recent.len() <= WHOLE { return }
+    let rest = s.recent[WHOLE..].to_vec()
+    s.recent.truncate(WHOLE)
+    for ix in rest {
+        if !s.talks[ix].draft.is_ready() { s.recent.push(ix); continue }
+        if s.talks[ix].dressed.is_some() {
+            s.talks[ix].dressed = .None
+            s.talks[ix].draft.leave()
+        }
+        s.talks[ix].drop_old()
+    }
 }
 
 /// Says why something doesn't go with the message, over its box and aloud.

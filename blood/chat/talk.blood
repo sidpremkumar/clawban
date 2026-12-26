@@ -350,6 +350,32 @@ pub fn Talk.older(mut c: Talk, move items: Vec<Item>, more: bool) {
     if c.asked is .None { c.seek_question() }
 }
 
+/// A chat that isn't on show opens with this many of its newest entries, until its page is there.
+priv const FEW: u64 = 20
+/// As many as a page has. One that isn't at its end needs them all, as a page that begins above what is here takes its place.
+priv const PAGE: u64 = 100
+
+/// Lets go of old entries. They come again with a page or as older ones do. What is on screen stays where it is, so that and what is unfolded
+/// stays, and all of it does while something that was sent or asked stands between the entries.
+fn Talk.drop_old(mut c: Talk) {
+    let most = if c.scroll.at_end() && c.open.is_empty() && c.asked is .None { FEW } else { PAGE }
+    if c.items.len() <= most || !c.sent.is_empty() || !c.answers.is_empty() || !c.asking.is_empty() { return }
+    let from = c.first + c.items.len() - most
+    if !c.scroll.at_end() { from = std.num.min(from, c.rows[c.scroll.first()].seq) }
+    for id in c.open { from = std.num.min(from, id / 4 / 65536) }
+    if c.asked is .Some(seq) { from = std.num.min(from, seq) }
+    // A run of work is one row, so it stays whole.
+    let row = c.row_of(from)
+    let gone = c.rows[row].seq - c.first
+    if gone == 0 { return }
+    let rows = [r for r in c.rows[row..]]
+    c.items = [i.clone() for i in c.items[gone..]]
+    c.first += gone
+    c.has_older = true
+    c.asked_older = false
+    c.take_rows(move rows)
+}
+
 /// Folds or unfolds.
 fn Talk.toggle(mut c: Talk, id: u64) {
     if c.open.view_of().find_index({ o => o == id }) is .Some(at) { let _ = c.open.try_remove(at) } else { c.open.push(id) }

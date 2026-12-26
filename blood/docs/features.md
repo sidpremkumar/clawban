@@ -386,6 +386,7 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asks that every line says "merged", 
 | Missions: in every state a mission says what goes on now and who is at it, and has at most one main button, the same in the workbench and in Work. Nothing asks for what is already under way | F | Backlog 2 | in this PR | – |
 | Missions: "Mission settings" has what a mission can be set to in one place, and a board's settings have how new missions begin | F | Backlog 2 | in this PR | – |
 | Missions: a node of a `clawban.diagram` may name a card with `card`. Its status then follows the card on the board, also where a filter hides it, and a press opens the card | F | Backlog 2 | in this PR | – |
+| A chat that wasn't on show for a while lets go of its box and of old entries, and opens with its words, its place and what was unfolded. macOS keeps none of its pictures decoded | 8 | Backlog 4 | merged | 55 / 65 |
 
 ## Known limits
 
