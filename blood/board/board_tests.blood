@@ -781,6 +781,48 @@ test "a card that is done stays for its stamp where the Done column is out of si
     assert r.a.b.cols[0].cards.len() == 3
 }
 
+/// Only a gross fault should break this: a search through all cards for each of them took 25 ms, and without it 0.1.
+test "with 5,000 cards an update is soon compared with what the board showed (timed)" {
+    let (r, all) = (rig([]), cols([1_000, 1_000, 1_000, 1_000, 1_000]))
+    r.a.b.moments = true
+    r.a.b.show(all.clone())
+    all[4].cards[999].finished = true
+    let start = std.perf.now_ns()
+    r.a.b.show(move all)
+    assert std.perf.now_ns() - start < 1_000_000_000
+}
+
+test "a card at the edge goes on scrolling while another card's moment waits for it, and the moment is seen after" {
+    let all = cols([3, 200])
+    for ix in 1..3u64 { all[0].cards[ix].agent = .Working { since: "4m" } }
+    let r = themed("blood", all.clone())
+    all[0].cards[1].agent = .Quiet { says: "Agent finished" }
+    all[0].cards[1].finished = true
+    r.a.b.show(all.clone())
+    r.frames(2)
+    assert r.a.b.moment("a1") == .Some(.Swept)
+    r.carry(0, 0, 326.0, 680.0)
+    all[0].cards[2].agent = .Quiet { says: "Agent finished" }
+    all[0].cards[2].finished = true
+    r.a.b.show(all.clone())
+    let seen = r.a.b.next_due()
+    // As the main loop does: a time that it has looked at once is no reason to look again.
+    for _ in 0..400u64 {
+        r.frames(1)
+        let due = r.a.b.next_due()
+        assert due is .Some(at) && at > r.now && due != seen
+        seen = due
+    }
+    assert r.a.b.lanes[1].list.offset() > 1_000.0 && r.a.b.moment("a2") is .None
+    r.drop()
+    let steps: u64 = 0
+    while r.a.b.moment("a2") is .None && steps < 600 { r.frames(1); steps += 1 }
+    assert r.a.b.moment("a2") == .Some(.Swept)
+    r.frames(1, 1500)
+    r.settle()
+    assert r.a.b.shows.len() == 0
+}
+
 /// All a screen reader comes by, a line each.
 priv fn Rig.all_says(r: Rig) -> str {
     let out = ""
