@@ -60,6 +60,11 @@ priv fn crew_command(mut boards: data.Workspace, command: data.CrewCommand, by: 
             chat_came(mut boards, board, with, was, who, now)?
         }
         .Settle { .. } => fail no("Only Clawban itself settles a board's coordinators, when the user completes the board.")
+        .Deckhand { .. } => fail no("A deckhand comes aboard by itself, when a card comes to its column.")
+        .Deckhanded { card, deckhand, arrived, came, why } => {
+            if by != .Clawban { fail no("Only Clawban itself says how a deckhand's start went.") }
+            deckhand_came(mut boards, card, deckhand, arrived, came, why)?
+        }
         .Post { board, mission, to, text } => { next = post(mut boards, board, mission, to, text, by, now)? }
         // What Clawban tells goes as it is, with its notes.
         .Tell { board, seat, card, text, .. } => { next = if by == .Clawban { [.Crew(command.clone())] } else { tell(mut boards, board, seat, card, text, by, now)? } }
