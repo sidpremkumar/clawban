@@ -464,7 +464,8 @@ void shell_pictures_give(uint64_t host, uint64_t back) {
     enum { SMALL = 16, LONGEST_MS = 40 };
     dispatch_time_t until = dispatch_time(DISPATCH_TIME_NOW, LONGEST_MS * NSEC_PER_MSEC);
     NSWindow *window = shell_window(host);
-    if (!window) return;
+    // A display that sleeps takes none for hours, and the first frame after it would wait behind the small ones.
+    if (!window || (back && display_sleeps())) return;
     NSMutableArray<NSView *> *views = [NSMutableArray arrayWithObject:window.contentView];
     for (NSUInteger i = 0; i < views.count; i++) {
         [views addObjectsFromArray:views[i].subviews];
