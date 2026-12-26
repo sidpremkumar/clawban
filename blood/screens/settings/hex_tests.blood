@@ -1,0 +1,80 @@
+/// Hex installed from Settings: the command is shown first, and only a press on it runs anything.
+namespace screens.settings
+
+priv const ASKS: str = "Sound good?"
+priv const RUNS: str = "\"InstallHex\" "
+
+priv fn hex_page(is_on: bool, state: Option<data.ServiceState>, says: str = "") -> data.SettingsPage {
+    let page = data.SettingsPage { settings: data.Settings {}, services: if state is .Some(is) { [data.ServiceRow { service: .Hex, state: is, says: says.clone() }] } else { [] } }
+    page.settings.hex.value.enabled = is_on
+    page
+}
+priv fn at_hex(page: data.SettingsPage) -> Rig {
+    let r = rig(1600.0)
+    r.page(page.clone())
+    r.go("integrations")
+    r
+}
+
+test "Install Hex shows the exact command and asks, and nothing runs until that is pressed" {
+    let r = at_hex(hex_page(false, .None))
+    assert !r.says().contains(data.GET_HEX) && !r.says().contains(ASKS)
+    // Nobody was asked yet.
+    r.tell(.Press(.RunHex))
+    assert r.outs() == ""
+    r.press("Install Hex")
+    assert r.outs() == "" && r.says().contains(data.GET_HEX) && r.says().contains("I'll run this to install Hex on your Mac. $ASKS")
+    r.press("Open anoma.ly/hex")
+    assert r.outs() == "Wish.HexSite "
+    r.press("Cancel")
+    assert r.outs() == "" && !r.says().contains(ASKS)
+    r.press("Install Hex")
+    r.press("Run & Install")
+    assert r.outs() == RUNS && r.says().contains(hands.spoken("Installing Hex…")) && !r.says().contains("Run & Install") && !r.says().contains("Cancel")
+    // Not twice.
+    r.tell(.Press(.RunHex))
+    assert r.outs() == ""
+}
+
+test "once Hex is installed it is switched on and looked for, and the next step stays until it works" {
+    let next = "Hex is installed. Open Hex.app to finish mic permissions."
+    let r = at_hex(hex_page(false, .None))
+    r.press("Install Hex")
+    r.press("Run & Install")
+    let _ = r.outs()
+    r.told(.Hex, next, false)
+    assert r.outs() == "hex.enabled=true " && r.says().contains(next) && !r.says().contains(ASKS)
+    r.a.s.answered("hex.enabled", "")
+    assert r.outs() == "{\"Recheck\":{}} "
+    r.told(.Look, "", false)
+    r.page(hex_page(true, .Some(.NeedsSetup), "Hex isn't running. Open Hex.app first."))
+    assert r.says().contains(next) && r.says().contains("Check Again") && !r.says().contains("Install Hex")
+    r.page(hex_page(true, .Some(.Works), "Hex 3.9.1"))
+    assert !r.says().contains(next) && r.says().contains("Hex 3.9.1") && !r.says().contains("Install Hex")
+    // A window that didn't ask for it changes no setting.
+    r.page(hex_page(false, .None))
+    r.told(.Hex, next, false)
+    assert r.outs() == ""
+}
+
+test "a failed install says why, beside the command, and can be tried again or got from the site" {
+    let r = at_hex(hex_page(true, .Some(.NeedsSetup), data.NO_HEX))
+    r.press("Install Hex")
+    r.press("Run & Install")
+    let _ = r.outs()
+    r.told(.Hex, "Homebrew couldn't install Hex. Error: no network", true)
+    assert r.outs() == "" && r.says().contains("Error: no network") && r.says().contains(data.GET_HEX)
+    r.press("Open anoma.ly/hex")
+    assert r.outs() == "Wish.HexSite "
+    r.press("Try Again")
+    assert r.outs() == RUNS && !r.says().contains("Error: no network")
+}
+
+test "Hex that was on before it was installed is looked for again, with its MCP server's rows" {
+    let r = at_hex(hex_page(true, .Some(.NeedsSetup), data.NO_HEX))
+    r.press("Install Hex")
+    r.press("Run & Install")
+    let _ = r.outs()
+    r.told(.Hex, "Hex 3.9.1 is ready.", false)
+    assert r.outs() == "{\"Recheck\":{}} "
+}

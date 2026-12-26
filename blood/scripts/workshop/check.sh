@@ -1305,9 +1305,11 @@ proc = subprocess.Popen([ws_bin], env=env, stdin=subprocess.DEVNULL, stdout=subp
 hello = (json.dumps({"v": 1, "reply": {"Hello": {"build": build, "engine": "idle-probe"}}}) + "\n").encode()
 ok_rep = (json.dumps({"v": 1, "reply": {"Workshop": {"0": "Ok"}}}) + "\n").encode()
 ord_rep = (json.dumps({"v": 1, "reply": {"Workshop": {"0": {"Orders": {"0": []}}}}}) + "\n").encode()
-t_start = time.monotonic()
-warmup_end = t_start + 1.5
-measure_end = warmup_end + 3.2
+# It settles in turns, not in seconds: ten polls and then a Heartbeat, however slowly a busy Mac takes them. What comes after that
+# Heartbeat is idle. This waits at most 30 s for it, and counts nothing when it never comes, which fails.
+measure_end = time.monotonic() + 30
+polls = 0
+settled = False
 idle_count = 0
 total_count = 0
 try:
@@ -1316,9 +1318,8 @@ try:
             c, _ = srv.accept()
         except socket.timeout:
             continue
-        now = time.monotonic()
         total_count += 1
-        if now >= warmup_end:
+        if settled:
             idle_count += 1
         try:
             c.settimeout(1.0)
@@ -1328,9 +1329,13 @@ try:
             c.sendall(hello)
             line = f.readline()
             if b"PollOrders" in line:
+                polls += 1
                 c.sendall(ord_rep)
             else:
                 c.sendall(ok_rep)
+                if polls >= 10 and not settled:
+                    settled = True
+                    measure_end = time.monotonic() + 3.2
             f.close()
         except Exception:
             pass
