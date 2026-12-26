@@ -83,11 +83,11 @@ pub fn busy_columns() -> Vec<board.Column> {
     for i in 0..titles.len() {
         let one = board.Card { priority: if i % 3 == 0 { .High } else { .Medium }, labels: [if i % 2 == 0 { "lamps" } else { "pier" }], agent: .Working { since: "${i + 3}m" }, ..card(20 + i, titles[i]) }
         if i < 5 { doing.push(one) } else { review.push(one) }
+        // The one that waits is second.
+        if i == 0 { doing.push(board.Card { labels: ["pier"], agent: .Waiting { asks: "Needs an answer from you", detail: "Should the rope ladder be longer?" }, pulls: [board.Pull { number: 43, state: .Merged }, board.Pull { number: 44, queued: true }], ..card(31, "Ask before a berth is deleted") }) }
     }
     review[1].pulls = [board.Pull { number: 41, state: .Draft }, board.Pull { number: 38, state: .Merged }, board.Pull { number: 37, state: .Merged }]
     review[2].pulls = [board.Pull { number: 42 }, board.Pull { number: 39, state: .Merged }]
-    let asks = board.Card { labels: ["pier"], agent: .Waiting { asks: "Needs an answer from you", detail: "Should the rope ladder be longer?" }, pulls: [board.Pull { number: 43, state: .Merged }, board.Pull { number: 44, queued: true }], ..card(31, "Ask before a berth is deleted") }
-    doing.insert(1, asks) catch { _ => {} }
     let done: Vec<board.Card> = [board.Card { agent: .Quiet { says: "Agent finished 2 hours ago" }, pulls: [board.Pull { number: 18, state: .Merged }, board.Pull { number: 19, state: .Merged }], ..card(2, "Close the chart on Escape") }]
     let todo: Vec<board.Card> = [board.Card { priority: .High, labels: ["lamps"], agent: .None { can_start: true }, ..card(9, "Import a fleet and match its berths to columns, keeping the order people gave them") }]
     [
