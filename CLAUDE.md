@@ -40,7 +40,9 @@ At most one upload a day: a shared change that breaks only the iPhone archive ca
 
 ## Getting Started tour
 
-The first-run tour (Help → Getting Started) is `blood/screens/tour/`, four beats that the user plays: `steps.blood` has the words,
-`beats.blood` draws them, and the last beat sets things up with the Settings window's own controls. Its tests keep the words short. The README
-video and pictures (`docs/getting-started.mp4`, `docs/tour/`) are of an earlier tour, and no script films it now: when you change a beat, say in
-the PR that they are behind. If you add a first-run setting worth walking a new user through, add it to `SET_UPS` in `steps.blood`.
+The first-run tour (Help → Getting Started) is `blood/screens/tour/`: `steps.blood` has the words, `mock.blood` the
+moving pictures, and the setup steps are the Settings window's own controls. It takes the mission's phases from
+`data.Phase` rather than retyping them, and its tests fail if it drifts. The README video and pictures
+(`docs/getting-started.mp4`, `docs/tour/`) show the tour, and no script films it now: when you change a scene or a step, say in
+the PR that they are behind. If you add a first-run setting worth walking a new user through, add a
+step.
