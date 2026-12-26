@@ -87,6 +87,7 @@ test "a key that opens a card approves nothing, and a secret is typed again" {
     assert r.outs() == ""
     r.press("Deny")
     assert r.outs() == answer("a1", ["Deny"], .Some("too broad"))
+    assert r.went(.Refused(data.Refused { why: "T3 is away." })) && r.a.s.has_answer("too broad")
     r = asking(question("s1", .Secret, []))
     r.types("made-up")
     assert !r.says().contains("made-up")
