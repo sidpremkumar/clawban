@@ -1,0 +1,178 @@
+/// What happens in a mission now, who is at it, and the one thing the user can do next. Every place that shows a mission says it in these
+/// words, so that no two of them tell the user something else.
+namespace data
+
+/// Who a mission waits for, or who works on it.
+@derive(Copy, Eq, Show) pub enum AtIt { You, Mate, Minion, Agents, Nobody }
+
+/// The one main button. Everything else that `MissionRow.next` allows stands beside it as a plain one.
+@derive(Eq, Show) pub enum NextStep {
+    Plan, Answer, Approve, KeepPlanning, Continue, Rerun, MarkDone
+    /// Whoever leads the mission waits for a word in its chat.
+    Talk
+    /// The change to the plan with that number.
+    TakeChange { seq: u32 }
+    /// A pull request that can be merged, by its address.
+    Look { pull: str }
+}
+
+/// How whoever leads the mission is: its own mate, or the board's captain. `Unknown` until the engine has seen their thread.
+@derive(Copy, Eq, Show) pub enum Lead { Nobody, Starting, Works, Asks, Rests, Broken, Unknown }
+
+/// `is_busy`: somebody works, so the user waits.
+@derive(Eq) pub struct MissionNow { pub title: str, pub about: str, pub who: AtIt, pub next: Option<NextStep> = .None, pub is_busy: bool = false }
+
+/// How the mission's lead is, as its board has it.
+pub fn BoardPage.lead_of(page: BoardPage, m: Mission) -> Lead {
+    let own = page.seats.find({ one => one.seat == .MissionMate(m.id) })
+    if own is .Some(seat) && seat.starting { return .Starting }
+    if !m.has_mate() && page.board.captain.is_none() { return .Nobody }
+    let seat = if m.has_mate() { own } else { page.seats.find({ one => one.seat == .Captain }) }
+    let .Some(there) = seat else { return .Unknown }
+    if there.starting { return .Starting }
+    let .Some(status) = there.status else { return .Unknown }
+    if status.is_active() { return .Works }
+    if status is .Waiting || there.needs_user { return .Asks }
+    match status { .Failed | .Missing => .Broken, .Unknown => .Unknown, _ => .Rests }
+}
+
+/// The first change to its plan that the user hasn't decided on.
+pub fn Mission.waiting_change(m: Mission) -> Option<Amendment> { if m.amendments.find({ one => one.value.status == .Pending }) is .Some(one) { .Some(one.value.clone()) } else { .None } }
+
+/// `page` is the mission's board, and `lead` what `lead_of` says or somebody knows better.
+pub fn MissionRow.now(row: MissionRow, page: BoardPage, lead: Lead) -> MissionNow {
+    let m: view Mission = row.mission
+    let who = if m.has_mate() || lead is .Starting { "The mate" } else { "The board's captain" }
+    if m.phase.is_started() {
+        let n = m.questions.len()
+        if n > 0 { return MissionNow { title: if n == 1 { "One decision is yours" } else { "$n decisions are yours" }, about: "$who goes on once you have answered.", who: .You, next: .Some(.Answer) } }
+        if m.phase is .Build | .Checks && m.waiting_change() is .Some(change) {
+            return MissionNow { title: "The plan is to change", about: "Approve the change, or reject it and the plan stays as you approved it.", who: .You, next: .Some(.TakeChange { seq: change.seq }) }
+        }
+    }
+    match m.phase {
+        .Proposed => MissionNow { title: "Proposed", about: "Nothing starts until you say so.", who: .You, next: .Some(.Plan) }
+        .Planning => planning(who, lead)
+        .Approve => row.approving(page, who, lead)
+        .Build => row.building(page, who, lead)
+        .Checks => row.checking(page)
+        .Done => MissionNow { title: "Done", about: "Nothing more happens here. If something is left to do, take it back.", who: .Nobody }
+        .Cancelled => MissionNow { title: "Cancelled", about: "Nothing more happens here.", who: .Nobody }
+    }
+}
+
+priv fn planning(who: str, lead: Lead) -> MissionNow {
+    match lead {
+        .Starting => MissionNow { title: "The mate is starting", about: "It gets the goal and begins to plan. You don't have to do anything.", who: .Mate, is_busy: true }
+        .Works | .Unknown => MissionNow { title: "$who is planning", about: "You are asked when there is something to decide. The plan comes to you for approval, and its canvas is drawn on the way.", who: .Mate, is_busy: lead is .Works }
+        .Asks => MissionNow { title: "$who asks you something in the chat", about: "The planning goes on once you have answered there.", who: .You, next: .Some(.Talk) }
+        .Rests => MissionNow { title: "$who waits for a word from you", about: "There is no plan yet. Say in the chat what is missing, or to go on.", who: .You, next: .Some(.Talk) }
+        .Broken => MissionNow { title: "The planning has stopped", about: "Something went wrong in the chat. Look there, and write to go on.", who: .You, next: .Some(.Talk) }
+        .Nobody => MissionNow { title: "Nobody plans this", about: "The board has no captain. With one, the planning begins.", who: .Nobody }
+    }
+}
+
+/// Whether the minion still looks at its plan, so that nobody has to approve it yet. A review that asks for changes is over.
+pub fn MissionRow.in_review(row: MissionRow) -> bool {
+    row.mission.phase == .Approve && row.next.contains(.ApproveAnyway) && !row.next.contains(.Approve) && (row.verdict ?? .Pass) == .Pass
+}
+
+priv fn MissionRow.approving(row: MissionRow, page: BoardPage, who: str, lead: Lead) -> MissionNow {
+    let m: view Mission = row.mission
+    let may = row.next.contains(.Approve)
+    if row.verdict is .Some(verdict) && verdict != .Pass {
+        let blocks = verdict == .Blocked
+        if lead is .Works { return MissionNow {
+            title: "$who works on what the review found", who: .Mate, is_busy: true
+            about: if blocks { "The review blocked this plan. A new one comes to you when it is ready." } else { "A new plan may come. You can also approve this one as it is." }
+        } }
+        return MissionNow {
+            title: if blocks { "The review blocked this plan" } else { "The review asks for changes" }, who: .You, next: .Some(.KeepPlanning)
+            about: if blocks { "It can't be approved like this. Send it back to be mended." } else { "Send the plan back to be mended, or approve it as it is." }
+        }
+    }
+    if may { return MissionNow {
+        title: "The plan is ready for you", who: .You, next: .Some(.Approve)
+        about: "${if row.verdict == .Some(.Pass) { "The review passed it. " } else { "" }}Approving makes its cards. Merging stays your call."
+    } }
+    if row.in_review() {
+        if m.review_requested_at.is_none() { return MissionNow { title: "The plan goes to the minion for review", about: "You can approve it once the review is in.", who: .Minion, is_busy: true } }
+        return MissionNow { title: "The minion reviews the plan", about: "You can approve it once the review is in, or without waiting with Approve anyway.", who: .Minion, is_busy: true }
+    }
+    MissionNow { title: "This plan can't be approved yet", about: "It has no stages. Send it back to be finished.", who: .You, next: .Some(.KeepPlanning) }
+}
+
+/// The open pull requests of its stages, and the first of them that nothing holds up.
+priv fn MissionRow.open_pulls(row: MissionRow, page: BoardPage) -> (u64, Option<str>) {
+    let (count, ready): (u64, Option<str>) = (0, .None)
+    for one in row.stages {
+        if one.stands != .PrOpen { continue }
+        count += 1
+        for card in page.cards { if one.stage.card_id == .Some(card.id) { for pull in card.pulls {
+            if ready.is_none() && pull.state == .Open && !pull.draft && !(pull.checks is .Failing | .Pending) { ready = .Some(pull.url.clone()) }
+        } } }
+    }
+    (count, ready)
+}
+
+priv fn MissionRow.building(row: MissionRow, page: BoardPage, who: str, lead: Lead) -> MissionNow {
+    for one in row.next { if one is .Continue { wave, stages, .. } {
+        let what = if stages.len() == 1 { stages[0].clone() } else { "Wave $wave" }
+        return MissionNow { title: "$what waits for your go", about: "The work before it is there to look at.", who: .You, next: .Some(.Continue) }
+    } }
+    let all = row.stages.len()
+    let merged = row.stages.filter({ one => one.stands == .Merged }).len()
+    let working = row.stages.filter({ one => one.stands == .Working }).len()
+    if all > 0 && merged == all { return MissionNow { title: "Everything is merged", about: "The closing checks come next, by themselves.", who: if page.board.minion.is_some() { .Minion } else { .Mate }, is_busy: true } }
+    let (open, ready) = row.open_pulls(page)
+    let so_far = "$merged of $all stages merged."
+    let next: Option<NextStep> = if ready is .Some(pull) { .Some(.Look { pull: pull.clone() }) } else { .None }
+    if working > 0 { return MissionNow {
+        title: if working == 1 { "An agent is building" } else { "$working agents are building" }, who: .Agents, next, is_busy: true
+        about: if open > 0 { "$so_far ${if open == 1 { "A pull request is" } else { "$open pull requests are" }} up beside that." } else { so_far.clone() }
+    } }
+    if open > 0 { return if next.is_some() { MissionNow { title: if open == 1 { "A pull request waits for you" } else { "$open pull requests wait for you" }, about: "$so_far Look at it and merge it to go on.", who: .You, next } }
+        else { MissionNow { title: if open == 1 { "A pull request isn't ready yet" } else { "$open pull requests aren't ready yet" }, about: "$so_far Their checks have to pass first, and their agents see to that.", who: .Agents } } }
+    if all == 0 { return MissionNow { title: "It is being built", about: "Its cards are on the board.", who: .Agents } }
+    if lead is .Rests | .Broken | .Asks { return MissionNow { title: "Nothing is being built now", about: "$so_far Say in the chat to start the next stage, or ask what holds it up.", who: .You, next: .Some(.Talk) } }
+    if lead is .Nobody { return MissionNow { title: "Nobody starts the next stage", about: "$so_far The board has no captain. With one, it goes on.", who: .Nobody } }
+    MissionNow { title: "The next stage is starting", about: "$so_far $who puts an agent on it. You don't have to do anything.", who: .Mate, is_busy: true }
+}
+
+priv fn MissionRow.checking(row: MissionRow, page: BoardPage) -> MissionNow {
+    let checks: view Vec<json.Kept<Check>> = row.mission.checks
+    if checks.any({ one => one.value.state == .Failed }) { return MissionNow {
+        title: "A closing check found something", about: "The fixes are proposed as new cards. Once they are merged, run the checks again.", who: .You, next: if row.next.contains(.Rerun) { .Some(.Rerun) } else { .None }
+    } }
+    if checks.len() >= 2 && checks.all({ one => one.value.state == .Passed }) { return MissionNow { title: "The closing checks passed", about: "Mark the mission as done when you are.", who: .You, next: .Some(.MarkDone) } }
+    let is_minions = page.board.minion.is_some()
+    let by = if is_minions { "The minion" } else { "The mate" }
+    MissionNow {
+        title: if row.mission.check_requested_at.is_none() { "The closing checks are starting" } else { "$by runs the closing checks" }, who: if is_minions { .Minion } else { .Mate }, is_busy: true
+        about: "One looks for bugs, one at speed. The mission is done when both pass."
+    }
+}
+
+priv fn say_open(mut out: Vec<str>, n: u64, one: str, many: str) { if n == 1 { out.push(one.clone()) } else if n > 1 { out.push("$n $many") } }
+
+/// What is left when the user marks it as done, a line each. Empty when nothing is.
+pub fn MissionRow.still_open(row: MissionRow) -> Vec<str> {
+    let m: view Mission = row.mission
+    let out: Vec<str> = []
+    say_open(mut out, m.questions.len(), "1 decision waits for you", "decisions wait for you")
+    say_open(mut out, m.amendments.filter({ one => one.value.status == .Pending }).len(), "1 change to the plan waits for you", "changes to the plan wait for you")
+    if row.stages.is_empty() { if m.phase == .Planning { out.push("There is no plan yet") } }
+    else if m.phase == .Approve { out.push("The plan isn't approved") }
+    else {
+        let left = row.stages.filter({ one => one.stands != .Merged }).len()
+        if left > 0 { out.push("$left of ${row.stages.len()} stages ${if left == 1 { "isn't" } else { "aren't" }} merged") }
+    }
+    if row.cards > row.done { out.push("${row.cards - row.done} of ${row.cards} cards ${if row.cards - row.done == 1 { "isn't" } else { "aren't" }} done") }
+    say_open(mut out, m.acceptance.filter({ one => one.value.status == .Failing }).len(), "1 criterion isn't met", "criteria aren't met")
+    if m.phase == .Checks { say_open(mut out, 2 - std.num.min(m.checks.filter({ one => one.value.state == .Passed }).len(), 2), "1 closing check hasn't passed", "closing checks haven't passed") }
+    for one in row.next { if one is .Cancel(touches) {
+        say_open(mut out, touches.running.len(), "1 agent is still running", "agents are still running")
+        say_open(mut out, touches.open_prs.to_u64(), "1 pull request is open", "pull requests are open")
+    } }
+    out
+}

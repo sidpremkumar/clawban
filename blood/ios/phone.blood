@@ -243,7 +243,7 @@ fn answers_to(command: data.Command) -> Option<Asked> {
         }
         .Mission(what) => match what {
             .Answer { mission, question, .. } => .Some(.Mission { mission, question })
-            .Propose { .. } | .Plan { .. } | .ReviseDefault { .. } | .ShowLive { .. } | .Approve { .. } | .SendBack { .. } | .Continue { .. } | .ResolveAmendment { .. } | .Rerun { .. } | .FinishAnyway { .. } | .Cancel { .. } | .SyncToLinear { .. } | .Edit { .. } | .Ask { .. } | .Submit { .. } | .RequestReview { .. } | .Review { .. } | .Prove { .. } | .Amend { .. } | .Escaped { .. } | .Check { .. } | .Cards { .. } | .RecordCapsuleVerdict { .. } => .None
+            .Propose { .. } | .Plan { .. } | .ReviseDefault { .. } | .ShowLive { .. } | .Approve { .. } | .SendBack { .. } | .Continue { .. } | .ResolveAmendment { .. } | .Rerun { .. } | .FinishAnyway { .. } | .MarkDone { .. } | .Reopen { .. } | .SetAutonomy { .. } | .Cancel { .. } | .SyncToLinear { .. } | .Edit { .. } | .Ask { .. } | .Submit { .. } | .RequestReview { .. } | .Review { .. } | .Prove { .. } | .Amend { .. } | .Escaped { .. } | .Check { .. } | .Cards { .. } | .RecordCapsuleVerdict { .. } => .None
             // The phone sends none, and what is in one goes together or not at all.
             .Together(_) => .None
         }
@@ -577,6 +577,8 @@ fn Phone.heed(mut p: Phone) {
             }
             .Wish(.Filter(to)) => { p.filter = to; p.sort_cards() }
             .Wish(.Web(url)) => p.link(url)
+            // Only the workbench gives it out.
+            .Wish(.Board) => {}
             .Wish(.Workbench(_)) => p.trouble = "A mission's workbench is only on the Mac so far."
             .Wish(.ViewProof { .. }) => p.trouble = "A proof in Workshop is only on the Mac so far."
             // Only a key and a pointer together ask for it.

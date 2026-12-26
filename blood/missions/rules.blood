@@ -325,13 +325,17 @@ priv fn move_cards(boards: data.Workspace, found: Found, id: base.Id<base.of.Mis
     out
 }
 
-priv fn goes_live(what: data.MissionCommand) -> bool { what is .Plan { .. } || what is .Approve { .. } }
+priv fn goes_live(what: data.MissionCommand) -> bool { what is .Plan { .. } || what is .Approve { .. } || what is .Reopen { .. } }
 
 priv fn propose(mut boards: data.Workspace, board: base.Id<base.of.Board>, goal: str, title: Option<str>, autonomy: Option<data.Autonomy>, milestone: Option<str>, now: data.Now) -> data.Outcome fails { data.Refused } {
-    let _ = board_at(boards, board)?
+    let home: view data.Board = boards.boards[board_at(boards, board)?].value
+    // Only a board with a Linear project has something to sync with.
+    let has_project: bool = home.linear is .Some(link) && link.value.project_id.is_some()
+    let usual: data.MissionDefaults = if home.mission_defaults is .Some(kept) { kept.value } else { data.MissionDefaults {} }
+    usual.sync_to_linear = usual.sync_to_linear && has_project
     let key: str = board.text()
     let all: Vec<json.Kept<data.Mission>> = boards.missions.get_cloned_str(key) ?? []
-    match move proposed(all, goal, title, autonomy, milestone, now)? {
+    match move proposed(all, goal, title, autonomy, milestone, usual, now)? {
         .Ok(m) => {
             let made: data.Place = .Mission(m.id)
             all.push(json.keep(m))
@@ -527,6 +531,31 @@ priv fn Step.take(mut step: Step, mut m: data.Mission, what: data.MissionCommand
             m.phase = .Cancelled
             m.updated_at = step.now.seen.at
             step.tell(m, declined(m))
+        }
+        .SetAutonomy { autonomy, .. } => {
+            if !m.phase.is_open() { fail no("This mission is over.", m.title) }
+            if autonomy == m.autonomy { return }
+            // What waits for a Continue goes along: nobody asks for that one any more.
+            let goes: Option<str> = if autonomy == .RunToEnd && waiting_wave(m, step.site.stands(m)).is_some() { .Some(press_continue(mut m, step.site, .None, voice(step.by), step.now.seen.at)?) } else { .None }
+            m.autonomy = autonomy
+            m.updated_at = step.now.seen.at
+            if m.phase != .Proposed { step.tell(m, runs_so(m, goes)) }
+        }
+        .MarkDone { .. } => {
+            if !m.phase.is_started() { fail no(if m.phase == .Done { "This mission is done already." } else { "Only a mission that was started can be done." }, m.title) }
+            step.tell(m, marked_done(m))
+            m.done_from = .Some(m.phase)
+            m.phase = .Done
+            m.updated_at = step.now.seen.at
+        }
+        .Reopen { .. } => {
+            need(m, .Done)?
+            m.phase = m.done_from ?? .Checks
+            m.done_from = .None
+            m.updated_at = step.now.seen.at
+            // Its mate was put away meanwhile, so another one gets the mission as it stands.
+            if m.has_mate() { step.tell(m, reopened(m)) }
+            else { step.next.push(.Crew(.Start { board: step.board.id, seat: .MissionMate(m.id), how: data.Start { prompt: .Some(mate_prompt(m, step.site, step.settings.captain.value.instructions, true)) } })) }
         }
         .SyncToLinear { on, .. } => { m.sync_to_linear = on; if on { m.linear_note = .None } }
         .Propose { .. } | .ShowLive { .. } | .Cards { .. } | .Together(_) | .RecordCapsuleVerdict { .. } => {}

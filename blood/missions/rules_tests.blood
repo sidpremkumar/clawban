@@ -28,7 +28,7 @@ test "what the user alone decides, and whose word may pass on their Answer or Co
     for by in [data.Caller.Agent, .Captain { board: board_id() }, mate(), .Minion { board: board_id() }, .CardAgent { board: board_id(), card: nil<base.of.Card>() }, .Clawban] {
         for what in [
             data.MissionCommand.Plan { mission: id, autonomy: .RunToEnd }, .Approve { mission: id, plan_revision: .Some(1), skip_review: true }, .SendBack { mission: id, plan_revision: .Some(1), note: .None }
-            .ResolveAmendment { mission: id, seq: 1, approved: true }, .Rerun { mission: id }, .FinishAnyway { mission: id }
+            .ResolveAmendment { mission: id, seq: 1, approved: true }, .Rerun { mission: id }, .FinishAnyway { mission: id }, .MarkDone { mission: id }, .Reopen { mission: id }, .SetAutonomy { mission: id, autonomy: .RunToEnd }
             .Cancel { mission: id, delete_unstarted: false }, .SyncToLinear { mission: id, on: true }
         ] {
             let w: World = World.new()?
@@ -321,6 +321,8 @@ test "each phase takes only its own commands" {
         (.User, .Approve { mission: id, plan_revision: .None, skip_review: true }, [.Approve]), (.User, .SendBack { mission: id, plan_revision: .None, note: .None }, [.Approve])
         (mate(), .Check { mission: id, check: data.CheckDraft { kind: .Bugs, passed: true, summary: "Fine" } }, [.Checks]), (.User, .Rerun { mission: id }, [.Checks])
         (.User, .FinishAnyway { mission: id }, [.Checks]), (.User, .Cancel { mission: id, delete_unstarted: true }, [.Proposed, .Planning, .Approve, .Build, .Checks])
+        (.User, .MarkDone { mission: id }, [.Planning, .Approve, .Build, .Checks]), (.User, .Reopen { mission: id }, [.Done])
+        (.User, .SetAutonomy { mission: id, autonomy: .RunToEnd }, [.Proposed, .Planning, .Approve, .Build, .Checks])
     ]
     for phase in [data.Phase.Proposed, .Planning, .Approve, .Build, .Checks, .Done, .Cancelled] {
         for (by, what, takes) in cases {

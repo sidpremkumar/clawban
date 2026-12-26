@@ -135,7 +135,7 @@ pub fn is_web(path: str) -> bool { path.starts_with("https://") }
     IconFrom { path: str }
     Linear(Option<LinearLink>), T3(Option<T3Workspace>)
     Rex(Option<RexWorkspace>), Models(Option<ByRole<T3Model>>), CaptainInstructions(Option<str>)
-    NotifyCaptain(bool), AutoSettleOnDone(bool), CreateTicketForSessions(bool), PrLabels(Vec<str>)
+    NotifyCaptain(bool), AutoSettleOnDone(bool), CreateTicketForSessions(bool), PrLabels(Vec<str>), MissionDefaults(MissionDefaults)
     /// Whether it is a review board, the user's alone. `false` also takes away its queries, its buddies and which chats it has, so whoever
     /// sends it asks the user before.
     Review(bool)
@@ -418,6 +418,10 @@ pub fn ReviewConfig.chat(config: ReviewConfig, with: ReviewChat) -> Option<Coord
     ReviseDefault { mission: base.Id<base.of.Mission>, default_id: str, replacement: str }
     Rerun { mission: base.Id<base.of.Mission> }, FinishAnyway { mission: base.Id<base.of.Mission> }
     Cancel { mission: base.Id<base.of.Mission>, delete_unstarted: bool }
+    /// The user calls it done, whatever is still open, and takes that back. Nothing of it is lost on the way.
+    MarkDone { mission: base.Id<base.of.Mission> }, Reopen { mission: base.Id<base.of.Mission> }
+    /// Whether it stops for the user after each stage, also while it is being built.
+    SetAutonomy { mission: base.Id<base.of.Mission>, autonomy: Autonomy }
     SyncToLinear { mission: base.Id<base.of.Mission>, on: bool }
     Edit { mission: base.Id<base.of.Mission>, edits: Vec<MissionEdit> }
     Ask { mission: base.Id<base.of.Mission>, question: QuestionDraft }
@@ -441,7 +445,7 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
     match what {
         .Propose { .. } | .ShowLive { .. } | .Together(_) => .None
         .Plan { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Answer { mission, .. } => .Some(mission)
-        .Continue { mission, .. } | .ResolveAmendment { mission, .. } | .Rerun { mission } | .FinishAnyway { mission } => .Some(mission)
+        .Continue { mission, .. } | .ResolveAmendment { mission, .. } | .Rerun { mission } | .FinishAnyway { mission } | .MarkDone { mission } | .Reopen { mission } | .SetAutonomy { mission, .. } => .Some(mission)
         .Cancel { mission, .. } | .SyncToLinear { mission, .. } | .Edit { mission, .. } | .Ask { mission, .. } => .Some(mission)
         .Submit { mission, .. } | .RequestReview { mission } | .Review { mission, .. } | .Prove { mission, .. } => .Some(mission)
         .Amend { mission, .. } | .Escaped { mission, .. } | .Check { mission, .. } => .Some(mission)

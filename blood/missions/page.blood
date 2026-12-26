@@ -20,10 +20,12 @@ priv fn presses(m: data.Mission, site: Site, next: Option<Next>) -> Vec<data.Pre
             if m.check_requested_at.is_some() { out.push(.Rerun) }
             if can_finish(m) { out.push(.FinishAnyway) }
         }
+        .Done => { return [.Reopen] }
         _ => {}
     }
     if !m.phase.is_open() { return out }
     if m.amendments.any({ a => a.value.status == .Pending }) { out.push(.ResolveAmendment) }
+    out.push(.MarkDone)
     out.push(.Cancel(touched_by_cancel(m, site).1))
     out
 }

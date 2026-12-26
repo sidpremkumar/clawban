@@ -259,6 +259,37 @@ test "a diagram is walked, and its parts are looked into" {
 }
 
 @timeout(secs: 120)
+test "a diagram's node with a card stands as the card does and leads to it, and one without stays as it was drawn" {
+    provide { Native, RunLoop } {
+        let looks: [(str, str); 6] = [
+            // Before the board is there, and for a card that isn't on it, what was drawn counts.
+            ("return seen()", "done,blocked,todo,warn|DoneNot startedBlockedNeeds attention|0")
+            ("return seen()", "running,todo,todo,warn|RunningNot startedNeeds attention|1")
+            ("const a = one('a.cbf-n'); return [a.getAttribute('href'), a.getAttribute('aria-label'), many('a.cbf-n'), many('.cbf-panel[hidden]')].join()", "clawban://card/AB-1,Hoses, Running, opens its card,3,1")
+            ("return seen()", "review,done,todo,warn|DoneIn reviewNot startedNeeds attention|0")
+            (r#"const a = one('a.cbf-n'), on = (type, x) => a.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: 9 }));
+                on('pointerdown', 9); on('pointermove', 60); on('pointerup', 60); const dragged = !a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return dragged"#, "true")
+            ("one('a.cbf-n').click(); return 'pressed'", "pressed")
+        ]
+        canvas(r#"<div id=d></div><script>clawban.diagram('#d', { nodes: [{ id: 'a', label: 'Hoses', status: 'done', card: 'AB-1' }, { id: 'b', label: 'Timer', status: 'blocked', card: 'clawban://card/ab-2' },
+            { id: 'c', label: 'Rain', status: 'todo' }, { id: 'e', label: 'Gone', status: 'warn', card: 'AB-9' }], edges: [['a', 'b'], ['b', 'c']] });
+            const seen = () => [one('#d').__flow.nodes.map(n => n.status).join(), one('.cbf-lg').textContent, many('.cbf-e.live')].join('|')</script>"#, looks)
+        let boards: [str; 2] = [
+            r#"{"columns":[{"role":"inProgress","cards":[{"id":"ab-1","agent":{"status":"running","working":true,"prs":[]}}]},{"role":"todo","cards":[{"id":"AB-2"}]}]}"#
+            r#"{"columns":[{"role":"inProgress","cards":[{"id":"AB-1","agent":{"status":"completed","working":false,"prs":[{"state":"open"}]}}]}],"elsewhere":[{"id":"AB-2","role":"done"}]}"#
+        ]
+        for i in 0..looks.len {
+            if i == 1 { tell("__clawbanBoard", boards[0]) }
+            if i == 3 { tell("__clawbanBoard", boards[1]) }
+            tell("ask", "$i")
+            // The page goes to the card, and only a press of the user's opens it.
+            assert saw(if i == 5 { refused("clawban://card/AB-1") } else { said(looks[i].1) })
+        }
+        Native.page_keep(HOST, [])
+    }
+}
+
+@timeout(secs: 120)
 test "what an agent wrote is text on the page, in a diagram and in a chart, and never markup" {
     provide { Native, RunLoop } {
         let looks: [(str, str); 3] = [

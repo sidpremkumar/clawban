@@ -21,7 +21,7 @@ priv fn title_from(goal: str) -> str {
 
 /// The mission to add to those of a board, or the place of the open one that has this goal. Nothing starts until the user
 /// says so.
-fn proposed(all: Vec<json.Kept<data.Mission>>, goal: str, title: Option<str>, autonomy: Option<data.Autonomy>, milestone: Option<str>, now: data.Now) -> Result<data.Mission, u64> fails { data.Refused } {
+fn proposed(all: Vec<json.Kept<data.Mission>>, goal: str, title: Option<str>, autonomy: Option<data.Autonomy>, milestone: Option<str>, usual: data.MissionDefaults, now: data.Now) -> Result<data.Mission, u64> fails { data.Refused } {
     let .Some(aim) = filled(.Some(goal.clone())) else { fail no("Missing `goal`: one sentence on what done looks like.", "") }
     let open: u64 = 0
     for i in 0..all.len() {
@@ -31,8 +31,8 @@ fn proposed(all: Vec<json.Kept<data.Mission>>, goal: str, title: Option<str>, au
     }
     if open >= OPEN_MOST { fail no("This board already has $OPEN_MOST open missions; finish or cancel one first.", "") }
     .Ok(data.Mission {
-        autonomy: autonomy ?? .PauseEachStage, created_at: now.seen.at, goal: aim, id: base.Id<base.of.Mission> { uuid: new_id(now, 0)? }
-        milestone: filled(milestone), title: filled(title) ?? title_from(aim), updated_at: now.seen.at
+        autonomy: autonomy ?? usual.autonomy, created_at: now.seen.at, goal: aim, id: base.Id<base.of.Mission> { uuid: new_id(now, 0)? }
+        milestone: filled(milestone), sync_to_linear: usual.sync_to_linear, title: filled(title) ?? title_from(aim), updated_at: now.seen.at
     })
 }
 

@@ -159,6 +159,8 @@ pub struct LensVerdict { pub findings: Vec<str> = [], pub lens: Lens, pub summar
     pub created_at: base.Moment = LONG_AGO
     pub decisions: Vec<json.Kept<Decision>> = []
     @std.Json(omit_empty: true) pub default_records: Vec<json.Kept<AgentDefaultRecord>> = []
+    /// The phase it was in when the user marked it done themselves. It goes back there when they take that back.
+    @std.Json(omit_empty: true) pub done_from: Option<Phase> = .None
     @std.Json(omit_empty: true) pub effective_plan_digest: Option<str> = .None
     @std.Json(omit_empty: true) pub escapes: Vec<json.Kept<Escape>> = []
     @std.Json(omit_empty: true) pub frozen_at: Option<base.Moment> = .None
@@ -225,7 +227,10 @@ pub fn Mission.is_being_read(m: Mission) -> bool { m.phase == .Approve || m.amen
 pub fn Mission.is_synced(m: Mission) -> bool { m.sync_to_linear && m.phase != .Cancelled }
 
 /// Whether Linear may have its milestone from here. Not before the plan is approved, nor while the user reads one.
-pub fn Mission.may_write_milestone(m: Mission) -> bool { m.phase is .Build | .Checks | .Done && !m.is_being_read() }
+pub fn Mission.may_write_milestone(m: Mission) -> bool {
+    let phase: Phase = if m.phase == .Done { m.done_from ?? .Checks } else { m.phase }
+    phase is .Build | .Checks && !m.is_being_read()
+}
 
 /// Whether its milestone in that project hasn't its words yet, or isn't there.
 pub fn Mission.is_unsent(m: Mission, project: base.TextId<base.of.LinearProject>) -> bool {

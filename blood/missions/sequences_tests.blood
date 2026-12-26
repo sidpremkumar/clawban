@@ -95,6 +95,20 @@ priv fn Books.step(mut b: Books, mut d: Dice) {
         assert ends || (b.bugs && b.speed)
         if ends { b.seen.anyway += 1 } else { b.seen.by_checks += 1 }
     } else if after == .Cancelled { assert kind == 41; b.seen.cancelled += 1 }
+    // Its main button is always one that the rules take now.
+    let shown: data.MissionRow = b.w.page(LATER).missions[0].clone()
+    let home: data.BoardPage = data.BoardPage { board: b.w.boards.boards[0].value.clone() }
+    for lead in [data.Lead.Nobody, .Starting, .Works, .Asks, .Rests, .Broken, .Unknown] {
+        let now: data.MissionNow = shown.now(home, lead)
+        assert now.title != "" && now.about != ""
+        assert match now.next {
+            .None | .Some(.Talk | .Look { .. }) => true
+            .Some(.Answer) => !shown.mission.questions.is_empty()
+            .Some(.Continue) => shown.next.any({ one => one is .Continue { .. } })
+            .Some(.Plan) => shown.next.contains(.Plan), .Some(.Approve) => shown.next.contains(.Approve), .Some(.KeepPlanning) => shown.next.contains(.SendBack)
+            .Some(.Rerun) => shown.next.contains(.Rerun), .Some(.MarkDone) => shown.next.contains(.MarkDone), .Some(.TakeChange { .. }) => shown.next.contains(.ResolveAmendment)
+        }
+    }
     if asks_checks || (after == .Checks && before.phase != .Checks) { b.bugs = false; b.speed = false }
 }
 

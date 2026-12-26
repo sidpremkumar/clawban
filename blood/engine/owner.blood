@@ -203,7 +203,7 @@ priv fn needs_a_hand(command: data.Command) -> Option<str> {
             .Approve { .. } | .SendBack { .. } | .ResolveAmendment { .. } | .Continue { .. } | .FinishAnyway { .. } => .Some("Only your own press approves a plan.")
             .SyncToLinear { .. } => .Some("Only your own press writes to Linear or GitHub.")
             .Together(all) => first_hand([data.Command.Mission(one.clone()) for one in all])
-            .Propose { .. } | .Plan { .. } | .ShowLive { .. } | .Answer { .. } | .ReviseDefault { .. } | .Rerun { .. } | .Cancel { .. } | .Edit { .. } | .Ask { .. } | .Submit { .. } => .Some(A_HAND)
+            .Propose { .. } | .Plan { .. } | .ShowLive { .. } | .Answer { .. } | .ReviseDefault { .. } | .Rerun { .. } | .Cancel { .. } | .MarkDone { .. } | .Reopen { .. } | .SetAutonomy { .. } | .Edit { .. } | .Ask { .. } | .Submit { .. } => .Some(A_HAND)
             .RequestReview { .. } | .Review { .. } | .Prove { .. } | .Amend { .. } | .Escaped { .. } | .Check { .. } | .Cards { .. } | .RecordCapsuleVerdict { .. } => .Some(A_HAND)
         }
         .Inbox(what) => match what {
@@ -571,7 +571,7 @@ priv fn is_the_users(what: data.MissionCommand, follows: bool) -> bool {
     match what {
         .Answer { .. } | .Continue { .. } => follows
         .Plan { .. } | .Approve { .. } | .SendBack { .. } | .ResolveAmendment { .. } => true
-        .Rerun { .. } | .FinishAnyway { .. } | .Cancel { .. } | .SyncToLinear { .. } | .ReviseDefault { .. } => true
+        .Rerun { .. } | .FinishAnyway { .. } | .Cancel { .. } | .MarkDone { .. } | .Reopen { .. } | .SetAutonomy { .. } | .SyncToLinear { .. } | .ReviseDefault { .. } => true
         .Together(all) => all.any({ one => is_the_users(one, follows) })
         .Propose { .. } | .ShowLive { .. } | .Edit { .. } | .Ask { .. } | .Submit { .. } | .RequestReview { .. } | .Review { .. } => false
         .Prove { .. } | .Amend { .. } | .Escaped { .. } | .Check { .. } | .Cards { .. } | .RecordCapsuleVerdict { .. } => false

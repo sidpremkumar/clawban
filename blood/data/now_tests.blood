@@ -1,0 +1,121 @@
+/// Every state a mission can be in, with what it says and its one main button. A new phase doesn't compile here before it has an answer.
+namespace data
+
+priv fn one_of<K>(n: u64) -> base.Id<K> { base.Id<K> { uuid: std.Uuid { hi: 9, lo: n } } }
+priv const AT: base.Moment = base.Moment { ms: 1 }
+priv fn someone() -> Option<json.Kept<Coordinator>> { .Some(json.keep(Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: "t" } })) }
+
+priv fn stage_at(n: u64, stands: Stand) -> StageRow { StageRow { tag: "S$n", stands, wave: 1, unblocked: true, stage: Stage { id: one_of<base.of.Stage>(n), card_id: .Some(one_of<base.of.Card>(n)), title: "Stage $n", brief: "" } } }
+/// A mission with its own mate, and with these stages.
+priv fn row_in(phase: Phase, next: Vec<Press> = [], stands: Vec<Stand> = []) -> MissionRow {
+    MissionRow {
+        done: 0, next: next.clone(), stages: [stage_at(i + 1, stands[i]) for i in 0..stands.len()]
+        mission: Mission { id: one_of<base.of.Mission>(1), title: "Light the pier", goal: "Boats find their berth.", phase, mate: someone() }
+    }
+}
+/// Its board, whose first `ready` cards have a pull request that can be merged, and the next one that isn't through its checks.
+priv fn board_with(minion: bool, ready: u64 = 0) -> BoardPage {
+    let cards: Vec<CardRow> = []
+    for n in 1..ready + 2 {
+        let pull = Pull { checks: if n <= ready { .Passing } else { .Pending }, number: n, review: .None, state: .Open, title: "One", url: "https://example.com/pull/$n" }
+        cards.push(CardRow { board: one_of<base.of.Board>(1), column: one_of<base.of.Column>(1), id: one_of<base.of.Card>(n), order: json.Order { value: 1.0 }, title: "Stage $n", pulls: [pull] })
+    }
+    BoardPage { cards, board: Board { id: one_of<base.of.Board>(1), name: "Harbour", created_at: AT, sort_order: json.Order { value: 1.0 }, captain: someone(), minion: if minion { someone() } else { .None } } }
+}
+priv fn checked(states: Vec<CheckState>, next: Vec<Press>) -> MissionRow {
+    let row = row_in(.Checks, next)
+    row.mission.check_requested_at = .Some(AT)
+    row.mission.checks = [json.keep(Check { kind: if i == 0 { .Performance } else { .Bugs }, state: states[i] }) for i in 0..states.len()]
+    row
+}
+priv fn judged(verdict: Verdict, next: Vec<Press>) -> MissionRow { MissionRow { verdict: .Some(verdict), ..row_in(.Approve, next) } }
+
+struct State { name: str, row: MissionRow, lead: Lead = .Rests, page: Option<BoardPage> = .None, title: str, who: AtIt, next: Option<NextStep> = .None }
+
+priv fn states() -> Vec<State> {
+    let asked = row_in(.Planning)
+    asked.mission.questions = [json.keep(Question { id: one_of<base.of.Question>(1), question: "Which lamps?" })]
+    let changes = row_in(.Build, [.ResolveAmendment, .Continue { wave: 2, stages: ["S2"], shared: false }], [.PrOpen, .NotStarted])
+    changes.mission.amendments = [json.keep(Amendment { seq: 1, status: .Rejected, summary: "s", reason: "r" }), json.keep(Amendment { seq: 2, summary: "s", reason: "r" })]
+    let reviewing = row_in(.Approve, [.SendBack, .ApproveAnyway])
+    reviewing.mission.review_requested_at = .Some(AT)
+    let asking = row_in(.Checks, [.FinishAnyway])
+    let on: Press = .Continue { wave: 2, stages: ["S2", "S3"], shared: true }
+    [
+        State { name: "proposed", row: row_in(.Proposed, [.Plan, .Decline]), title: "Proposed", who: .You, next: .Some(.Plan) }
+        State { name: "the mate starts", row: row_in(.Planning), lead: .Starting, title: "The mate is starting", who: .Mate }
+        State { name: "planning", row: row_in(.Planning), lead: .Works, title: "The mate is planning", who: .Mate }
+        State { name: "planning, not seen yet", row: row_in(.Planning), lead: .Unknown, title: "The mate is planning", who: .Mate }
+        State { name: "planning, asks in the chat", row: row_in(.Planning), lead: .Asks, title: "The mate asks you something in the chat", who: .You, next: .Some(.Talk) }
+        State { name: "planning, idle", row: row_in(.Planning), title: "The mate waits for a word from you", who: .You, next: .Some(.Talk) }
+        State { name: "planning, broken", row: row_in(.Planning), lead: .Broken, title: "The planning has stopped", who: .You, next: .Some(.Talk) }
+        State { name: "planning, nobody there", row: row_in(.Planning), lead: .Nobody, title: "Nobody plans this", who: .Nobody }
+        State { name: "a decision", row: asked, lead: .Works, title: "One decision is yours", who: .You, next: .Some(.Answer) }
+        State { name: "a review to come", row: row_in(.Approve, [.SendBack, .ApproveAnyway]), title: "The plan goes to the minion for review", who: .Minion }
+        State { name: "a review under way", row: reviewing, title: "The minion reviews the plan", who: .Minion }
+        State { name: "a review that passed", row: judged(.Pass, [.Approve, .SendBack]), title: "The plan is ready for you", who: .You, next: .Some(.Approve) }
+        State { name: "nobody reviews", row: row_in(.Approve, [.Approve, .SendBack]), page: .Some(board_with(false)), title: "The plan is ready for you", who: .You, next: .Some(.Approve) }
+        State { name: "a review with wishes", row: judged(.NeedsWork, [.Approve, .SendBack]), title: "The review asks for changes", who: .You, next: .Some(.KeepPlanning) }
+        State { name: "wishes being met", row: judged(.NeedsWork, [.Approve, .SendBack]), lead: .Works, title: "The mate works on what the review found", who: .Mate }
+        State { name: "a review that blocks", row: judged(.Blocked, [.SendBack]), title: "The review blocked this plan", who: .You, next: .Some(.KeepPlanning) }
+        State { name: "a block being mended", row: judged(.Blocked, [.SendBack]), lead: .Works, title: "The mate works on what the review found", who: .Mate }
+        State { name: "a plan without stages", row: row_in(.Approve, [.SendBack]), title: "This plan can't be approved yet", who: .You, next: .Some(.KeepPlanning) }
+        State { name: "a change before a Continue", row: changes, title: "The plan is to change", who: .You, next: .Some(.TakeChange { seq: 2 }) }
+        State { name: "a wave waits", row: row_in(.Build, [on], [.PrOpen, .NotStarted, .NotStarted]), page: .Some(board_with(true, 1)), title: "Wave 2 waits for your go", who: .You, next: .Some(.Continue) }
+        State { name: "a stage starts", row: row_in(.Build, [], [.Merged, .NotStarted]), lead: .Works, title: "The next stage is starting", who: .Mate }
+        State { name: "nothing runs", row: row_in(.Build, [], [.Merged, .NotStarted]), title: "Nothing is being built now", who: .You, next: .Some(.Talk) }
+        State { name: "nobody starts one", row: row_in(.Build, [], [.Merged, .NotStarted]), lead: .Nobody, title: "Nobody starts the next stage", who: .Nobody }
+        State { name: "building", row: row_in(.Build, [], [.Working, .Working]), title: "2 agents are building", who: .Agents }
+        State { name: "building, one to merge", row: row_in(.Build, [], [.PrOpen, .Working]), page: .Some(board_with(true, 1)), title: "An agent is building", who: .Agents, next: .Some(.Look { pull: "https://example.com/pull/1" }) }
+        State { name: "to merge", row: row_in(.Build, [], [.PrOpen, .PrOpen]), page: .Some(board_with(true, 2)), title: "2 pull requests wait for you", who: .You, next: .Some(.Look { pull: "https://example.com/pull/1" }) }
+        State { name: "checks of a pull request", row: row_in(.Build, [], [.PrOpen]), title: "A pull request isn't ready yet", who: .Agents }
+        State { name: "all merged", row: row_in(.Build, [], [.Merged, .Merged]), title: "Everything is merged", who: .Minion }
+        State { name: "a build without stages", row: row_in(.Build), title: "It is being built", who: .Agents }
+        State { name: "checks to come", row: asking, title: "The closing checks are starting", who: .Minion }
+        State { name: "checks run", row: checked([.Passed, .Running], [.Rerun, .FinishAnyway]), title: "The minion runs the closing checks", who: .Minion }
+        State { name: "checks run by the mate", row: checked([.Running, .Running], [.Rerun, .FinishAnyway]), page: .Some(board_with(false)), title: "The mate runs the closing checks", who: .Mate }
+        State { name: "a check failed", row: checked([.Passed, .Failed], [.Rerun, .FinishAnyway]), title: "A closing check found something", who: .You, next: .Some(.Rerun) }
+        State { name: "checks passed", row: checked([.Passed, .Passed], [.Rerun, .MarkDone]), title: "The closing checks passed", who: .You, next: .Some(.MarkDone) }
+        State { name: "done", row: row_in(.Done, [.Reopen]), title: "Done", who: .Nobody }
+        State { name: "cancelled", row: row_in(.Cancelled), title: "Cancelled", who: .Nobody }
+    ]
+}
+
+test "each state says what happens and who is at it, with one main button or none" {
+    for one in states() {
+        let now = one.row.now(one.page ?? board_with(true), one.lead)
+        if now.title != one.title || now.next != one.next || now.who != one.who { std.test.assert_eq(one.name, "${now.title}, ${now.who}, ${now.next}", "${one.title}, ${one.who}, ${one.next}") }
+        assert now.about != ""
+        // Who waits for the user has a button for them, and nobody asks for what is under way.
+        assert (now.who == .You) == (now.next.is_some() && !now.is_busy) && !(now.is_busy && now.next is .Some(.Talk | .KeepPlanning | .Approve))
+    }
+    for phase in [Phase.Proposed, .Planning, .Approve, .Build, .Checks, .Done, .Cancelled] { assert states().any({ one => one.row.mission.phase == phase }) }
+}
+
+test "how a mission's lead is comes from its own mate's seat, or from the captain's" {
+    let (row, page) = (row_in(.Planning), board_with(true))
+    let m = row.mission.clone()
+    assert page.lead_of(m) == .Unknown
+    page.seats = [SeatRow { seat: .Captain, status: .Some(.Running) }, SeatRow { seat: .MissionMate(m.id), status: .Some(.Idle) }]
+    for (status, lead) in [(AgentStatus.Idle, Lead.Rests), (.Completed, .Rests), (.Running, .Works), (.Queued, .Works), (.Waiting, .Asks), (.Failed, .Broken), (.Missing, .Broken), (.Unknown, .Unknown)] {
+        page.seats[1].status = .Some(status)
+        assert page.lead_of(m) == lead
+    }
+    page.seats[1].starting = true
+    assert page.lead_of(m) == .Starting
+    m.mate = .None
+    page.seats[1].starting = false
+    assert page.lead_of(m) == .Works
+    page.board.captain = .None
+    assert page.lead_of(m) == .Nobody
+}
+
+test "what is still open is counted in words, and nothing is when all is through" {
+    let row = row_in(.Checks, [.Cancel(CancelPreview { running: ["One"], open_prs: 2 })], [.Merged, .PrOpen])
+    row.cards = 5
+    row.done = 2
+    row.mission.questions = [json.keep(Question { id: one_of<base.of.Question>(1), question: "Which lamps?" })]
+    row.mission.checks = [json.keep(Check { kind: .Bugs, state: .Passed })]
+    assert row.still_open() == ["1 decision waits for you", "1 of 2 stages isn't merged", "3 of 5 cards aren't done", "1 closing check hasn't passed", "1 agent is still running", "2 pull requests are open"]
+    assert row_in(.Planning).still_open() == ["There is no plan yet"] && row_in(.Build, [], [.Merged]).still_open().is_empty()
+}
