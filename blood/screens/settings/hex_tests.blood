@@ -69,3 +69,12 @@ test "a failed install says why, beside the command, and can be tried again or g
     r.press("Try Again")
     assert r.outs() == RUNS && !r.says().contains("Error: no network")
 }
+
+test "Hex that was on before it was installed is looked for again, with its MCP server's rows" {
+    let r = at_hex(hex_page(true, .Some(.NeedsSetup), data.NO_HEX))
+    r.press("Install Hex")
+    r.press("Run & Install")
+    let _ = r.outs()
+    r.told(.Hex, "Hex 3.9.1 is ready.", false)
+    assert r.outs() == "{\"Recheck\":{}} "
+}

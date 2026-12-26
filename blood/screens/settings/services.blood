@@ -191,7 +191,8 @@ pub fn Screen.told(mut s: Screen, job: Job, words: str, failed: bool) {
         .Hex => if was_mine {
             s.services.hex = move said
             s.services.asks_hex = failed
-            if !failed && !s.is_on(HEX) { s.set(HEX, "true") }
+            // Switched on, it is looked for by itself. If it was on already, what its MCP server's rows say is from before.
+            if !failed { if s.is_on(HEX) { s.press(.Look) } else { s.set(HEX, "true") } }
         }
         _ => s.told_agents(job, move said)
     }
