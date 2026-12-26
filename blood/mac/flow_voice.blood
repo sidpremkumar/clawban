@@ -49,12 +49,17 @@ fn VoiceEar.reads(e: VoiceEar) -> Option<Msg> needs { std.sys.Fs } {
     let _ = (try std.sys.Fs.remove(e.played)).is_ok()
     .Some(.Voice { what: played_as(text.trim()) })
 }
-fn VoiceEar.hears(mut e: VoiceEar) -> Option<Msg> needs { shell.Voice } { if e.talk.next() { .Some(.Voice { what: told_by(e.talk.is) }) } else { .None } }
+fn VoiceEar.hears(mut e: VoiceEar) -> Option<Msg> needs { shell.Voice } {
+    let spoke = e.talk.speaks
+    if !e.talk.next() { return .None }
+    .Some(.Voice { what: if e.talk.speaks != spoke { .Speaks(e.talk.speaks) } else { told_by(e.talk.is) } })
+}
 
 /// A script's words are heard, and these stand for what else can come of a hold.
 priv fn played_as(text: str) -> screens.command.Voice {
     match text {
         "=listening" => told_by(.Listening("")), "=transcribing" => told_by(.Transcribing {}), "=missing" => told_by(.ModelMissing), "=denied" => told_by(.Denied(shell.NO_MICROPHONE)), "=off" => told_by(.Cancelled)
+        "=speaking" => .Speaks(true), "=quiet" => .Speaks(false)
         _ => if text.starts_with("=hearing ") { told_by(.Listening(text.replace("=hearing ", ""))) } else { told_by(.Ready(text.clone())) }
     }
 }
@@ -75,6 +80,8 @@ priv fn told_by(is: shell.Speech) -> screens.command.Voice {
 /// isn't kept for later: by then nobody knows what it was about.
 fn Mac.on_voice(mut a: Mac, what: screens.command.Voice, mut cmds: ui.Cmds<Msg>) {
     if !a.open { return }
+    // What is said is no part of a hold: only the wave shows it.
+    if what is .Speaks(_) { return a.ask_command(mut cmds) { mut bar, mut asked => bar.on(.Voice(what.clone()), mut asked) } }
     let .Some(is) = a.window.hands_on(what) else { return }
     a.window.hears.wants = is is .Listening | .Hearing(_)
     if is is .Heard(_) | .Trouble(_) | .Asks(_) && !(is is .Heard("")) {

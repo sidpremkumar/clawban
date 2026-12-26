@@ -25,6 +25,11 @@ void shell_to_front(void);
 
 // Each event of the app, for the key that is held to speak. True for one that nothing else is to have (voice.m).
 bool shell_voice_event(NSEvent *event);
+// How loud what is heard or said is right now, all of it and by pitch from low to high, each from 0 to 1. False when this run has no
+// voice, as in an app that a script plays (voice.m).
+enum { SHELL_BANDS = 12 };
+typedef struct { float level, bands[SHELL_BANDS]; } ShellLevel;
+bool shell_voice_level(ShellLevel *out);
 
 // The paths of files, with a NUL behind each.
 static inline NSData *shell_paths(NSArray<NSURL *> *files) {
@@ -84,9 +89,18 @@ bool shell_keys_to_blood(NSWindow *window);
 // Slots from here on are for what moves (kit/moving.blood), which slots.m fills by itself with one of these (moving.m).
 enum : uint32_t { MOVING_SLOTS = 0x80000000 };
 @interface ShellMoving : NSView
+// One for that slot: a ShellWave if it is the voice's.
++ (ShellMoving *)forSlot:(uint32_t)slot;
 - (instancetype)initWithSlot:(uint32_t)slot;
 // How far it draws past its slot's edge.
 @property (readonly) CGFloat reach;
 - (void)drawWithRadius:(CGFloat)radius;
 - (void)run:(bool)run;
 @end
+// The wave of the voice, which Metal draws (voice_wave.m). Its motions come after all others.
+enum { WAVE_LISTENS = 6, WAVE_THINKS, WAVE_SPEAKS, MOVING_TONES = 256 };
+@interface ShellWave : ShellMoving
+@end
+// Linear red, green, blue and alpha of a kit.Tone, clear for one that isn't there (moving.m).
+void shell_tint(uint32_t tone, CGFloat part[4]);
+extern NSString *const SHELL_TINTED;

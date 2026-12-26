@@ -43,8 +43,13 @@ test "the user's own program gets the sound once the key is up" {
     assert goes([.Held, .LetGo, .Recorded]).0 == [.Listening(""), .Transcribing {}, .Transcribing { is_recorded: true }]
 }
 
+test "what is said comes and goes beside a hold, and changes nothing of it" {
+    let (went, opened) = goes([.Sounds, .Held, .Quiet, .Words("merge"), .LetGo, .Sounds, .All("merge PR 84"), .Quiet])
+    assert went == [.Idle, .Listening(""), .Listening(""), .Listening("merge"), .Transcribing {}, .Transcribing {}, .Ready("merge PR 84"), .Ready("merge PR 84")] && opened == 1
+}
+
 test "each number of voice.m is one thing, and any other nothing" {
-    let all: Vec<Heard> = [.Held, .LetGo, .Left, .Words("a"), .All("a"), .Recorded, .NoMicrophone, .NoSpeech, .NoModel, .Asked, .Broke]
+    let all: Vec<Heard> = [.Held, .LetGo, .Left, .Words("a"), .All("a"), .Recorded, .NoMicrophone, .NoSpeech, .NoModel, .Asked, .Broke, .Sounds, .Quiet]
     for i in 0..all.len() { assert heard_of(i + 1, "a") == .Some(all[i].clone()) }
     assert heard_of(0, "a").is_none() && heard_of(all.len() + 1, "a").is_none()
 }

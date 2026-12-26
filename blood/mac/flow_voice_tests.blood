@@ -27,6 +27,26 @@ test "what a script says is heard once, and what the shell hears comes the same 
     assert came == [.Listening, .Hearing("open"), .Transcribing, .Heard("open work"), .Listening, .Off]
 }
 
+test "the wave is there for a hold and for what is read aloud, and gone with the last of it" {
+    let heard: Shared<std.sync.Mutex<Vec<shell.Heard>>> = Shared.new_mutex<Vec<shell.Heard>>([.Sounds, .Held, .Quiet, .Left, .Sounds, .Quiet])
+    defer Shared.release_mutex<Vec<shell.Heard>>(move heard)
+    let (ear, came): (VoiceEar, Vec<screens.command.Voice>) = (VoiceEar {}, [])
+    provide { Says(heard) } { while ear.hears() is .Some(.Voice { what }) { came.push(what.clone()) } }
+    assert came == [.Speaks(true), .Listening, .Speaks(false), .Off, .Speaks(true), .Speaks(false)]
+    let r = home_rig()
+    r.came(.Joined)
+    let waves: Vec<Option<kit.Motion>> = []
+    for what in came { r.hear(.Voice { what: what.clone() }); waves.push(r.a.window.command.bar.wave()) }
+    assert waves == [.Some(.Speaks), .Some(.Listens), .Some(.Listens), .None, .Some(.Speaks), .None]
+    assert played_as("=speaking") == .Speaks(true) && played_as("=quiet") == .Speaks(false)
+    // What is read aloud is no hold, so it asks nobody for anything, and it ends with the window.
+    r.hear(.Voice { what: .Speaks(true) })
+    assert r.says("Speaking") && !r.a.window.hears.wants && !r.a.window.command.bar.is_open()
+    r.hear(.Closed)
+    r.hear(.Reopened)
+    assert !r.says("Speaking") && r.a.window.command.bar.wave().is_none()
+}
+
 test "while somebody speaks the bar shows it, and what listens ends with the window" {
     let r = home_rig()
     r.came(.Joined)

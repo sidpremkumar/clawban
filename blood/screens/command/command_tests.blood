@@ -268,6 +268,20 @@ test "voice, from the key to the draft: it shows what it hears, proposes, and on
     }
 }
 
+test "the wave listens, thinks and speaks, in the open bar too, for as long as there is a voice" {
+    let a = seated()
+    assert a.s.wave().is_none()
+    for (voice, wave) in [(Voice.Listening, kit.Motion.Listens), (.Hearing("go"), .Listens), (.Transcribing, .Thinks), (.Recorded, .Thinks)] { let _ = a.does(.Voice(voice.clone())); assert a.s.wave() == .Some(wave) }
+    let _ = a.does(.Voice(.Trouble("The microphone is off.")))
+    assert a.s.is_open() && a.s.wave().is_none()
+    assert a.does(.Voice(.Speaks(true))).sent.is_empty() && a.s.is_open() && a.s.wave() == .Some(.Speaks) && a.says().contains("The microphone is off.")
+    // The bar's end isn't the voice's: that one tells its own.
+    let _ = a.does(.Close)
+    assert a.s.wave() == .Some(.Speaks) && a.says().contains("The microphone is off.") == false
+    let _ = a.does(.Voice(.Speaks(false)))
+    assert a.s.wave().is_none()
+}
+
 test "voice that can't hear opens the bar to type in, says why, and is gone when the bar closes" {
     let a = seated()
     assert a.does(.Voice(.Trouble("The microphone is off. Type it here."))).sent.is_empty() && a.s.is_open()

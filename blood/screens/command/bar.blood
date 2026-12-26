@@ -18,6 +18,8 @@ namespace screens.command
     Transcribing, Recorded
     /// Whether that program may hear, which only `In.Allow` answers.
     Asks(str)
+    /// Whether an answer is read aloud right now. The bar keeps it in `speaks`, beside whatever else there is to say.
+    Speaks(bool)
 }
 
 pub enum In {
@@ -58,6 +60,8 @@ pub struct Bar {
     /// Why no engine is there. Then nothing can be sent.
     pub apart: str = ""
     pub voice: Voice = .Off
+    /// Clawban is saying something.
+    pub speaks: bool = false
     open: bool = false
     words: ui.TextField = ui.TextField {}
     /// The words were heard and not typed.
@@ -283,6 +287,7 @@ pub fn Bar.went(mut s: Bar, n: u64, how: data.How) -> bool {
 
 /// Somebody spoke. A place opens at once if the words name just one, since going there changes nothing. What is to be done becomes a draft.
 priv fn Bar.hears(mut s: Bar, voice: Voice, mut cmds: ui.Cmds<In>) {
+    if voice is .Speaks(on) { s.speaks = on; return }
     s.voice = voice.clone()
     // Whoever can't be heard types: the field is there for it.
     if voice is .Trouble(_) | .Asks(_) {
@@ -302,7 +307,7 @@ priv fn Bar.hears(mut s: Bar, voice: Voice, mut cmds: ui.Cmds<In>) {
 }
 
 /// The user goes away from the window, or closes it.
-pub fn Bar.leave(mut s: Bar) { s.voice = .Off }
+pub fn Bar.leave(mut s: Bar) { s.voice = .Off; s.speaks = false }
 /// A message that was typed and not sent, for the next time the app opens. One with a secret in it isn't kept.
 pub fn Bar.unsent(s: Bar) -> str { if s.mode() == .Do && !s.was_heard && s.done == "" && base.without_secrets(s.words.value, []) == s.words.value { s.words.value.clone() } else { "" } }
 pub fn Bar.bring_back(mut s: Bar, unsent: str) { s.words.set(unsent) }
