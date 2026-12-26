@@ -106,12 +106,8 @@ fn Work.listed(s: Work) -> Vec<base.Id<base.of.Board>> {
 }
 /// The project that Columns shows: the chosen one, or else the first, as columns are one board's.
 pub fn Work.shown_board(s: Work) -> Option<base.Id<base.of.Board>> { if s.project.is_some() { s.project } else { let all = s.live(); if all.is_empty() { .None } else { .Some(all[0]) } } }
-/// The page of the board that Columns shows, and its revision.
-pub fn Work.shown_page(s: Work) -> Option<(data.BoardPage, u64)> {
-    let board = s.shown_board()?
-    let one = s.reads_of.find({ one => one.board == board })?
-    .Some((one.page.clone(), one.revision))
-}
+/// Where in `reads_of` the page of the board is that Columns shows.
+fn Work.shown_at(s: Work) -> Option<u64> { s.read_at(s.shown_board()?) }
 
 /// The pages it needs now.
 pub fn Work.reads(s: Work) -> Vec<data.Read> {
@@ -198,9 +194,8 @@ pub fn Work.leave(mut s: Work) { s.sent.leave() }
 
 // What it finds in them.
 
-fn Work.page_of(s: Work, board: base.Id<base.of.Board>) -> Option<data.BoardPage> { if s.reads_of.find({ one => one.board == board }) is .Some(one) { .Some(one.page.clone()) } else { .None } }
-fn Work.cards_of(s: Work, board: base.Id<base.of.Board>) -> Vec<data.CardRow> { if s.page_of(board) is .Some(page) { page.cards.clone() } else { [row.clone() for row in s.boards.agents if row.board == board] } }
-fn Work.missions_of(s: Work, board: base.Id<base.of.Board>) -> Vec<data.MissionRow> { if s.missions.find({ one => one.board == board }) is .Some(one) { one.page.missions.clone() } else { [] } }
+/// Where the board's page is in `reads_of`. Not the page itself, nor what `Vec.find` gives: both would copy all its cards.
+fn Work.read_at(s: Work, board: base.Id<base.of.Board>) -> Option<u64> { s.reads_of.view_of().find_index({ one => one.board == board }) }
 fn Work.name_of(s: Work, board: base.Id<base.of.Board>) -> str { if s.boards.boards.find({ b => b.id == board }) is .Some(row) { row.name.clone() } else { "" } }
 
 fn Work.row_of(s: Work, id: base.Id<base.of.Card>) -> Option<data.CardRow> {
@@ -216,19 +211,35 @@ fn Work.open_mission(s: Work) -> Option<data.MissionRow> { if s.open is .Some(.M
 fn Work.open_card(s: Work) -> Option<data.CardRow> { if s.open is .Some(.Card(id)) { s.row_of(id) } else { .None } }
 
 fn Work.role_of(s: Work, row: data.CardRow) -> Option<data.ColumnRole> {
-    let page = s.page_of(row.board)?
-    let column = page.board.columns.find({ c => c.value.id == row.column })?
-    .Some(column.value.role)
+    let i = s.read_at(row.board)?
+    for column in s.reads_of[i].page.board.columns { if column.value.id == row.column { return .Some(column.value.role) } }
+    .None
+}
+
+/// The card or the mission that an item is about.
+priv fn about(item: data.ActionItem) -> (Option<base.Id<base.of.Card>>, Option<base.Id<base.of.Mission>>) {
+    match item.what {
+        .Card { row, .. } => (.Some(row.id), .None)
+        .Inbox(one) => (one.card_id, .None)
+        .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } => (.None, .Some(mission))
+        _ => (.None, .None)
+    }
 }
 
 /// What is open in `NeedsYouPage` about it now. The first of several leads.
 fn Work.asks_of(s: Work, subject: Subject) -> Option<data.ActionItem> {
-    s.needs.items.find({ item => item.waits(s.now) && match (item.what, subject) {
-        (.Card { row, .. }, .Card(id)) => row.id == id
-        (.Inbox(one), .Card(id)) => one.card_id == .Some(id)
-        (.Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. }, .Mission { mission: id, .. }) => mission == id
-        _ => false
-    } })
+    s.needs.items.find({ item => item.waits(s.now) && match subject { .Card(id) => about(item).0 == .Some(id), .Mission { mission, .. } => about(item).1 == .Some(mission) } })
+}
+/// All cards and missions that `asks_of` has something for.
+fn Work.asking(s: Work) -> (Set<base.Id<base.of.Card>>, Set<base.Id<base.of.Mission>>) {
+    let (cards, missions): (Set<base.Id<base.of.Card>>, Set<base.Id<base.of.Mission>>) = (Set.new(), Set.new())
+    for item in s.needs.items {
+        if !item.waits(s.now) { continue }
+        let (card, mission) = about(item)
+        if card is .Some(id) { let _ = cards.insert(id) }
+        if mission is .Some(id) { let _ = missions.insert(id) }
+    }
+    (cards, missions)
 }
 fn Work.card_stands(s: Work, row: data.CardRow) -> Stands { of_card(row, s.asks_of(.Card(row.id)).is_some(), s.role_of(row), s.now) }
 
@@ -259,7 +270,20 @@ pub fn Work.opens(mut s: Work, subject: Subject) {
 
 priv fn Work.new_detail(mut s: Work) { s.detail = kit.Scroll.new([]); s.parts = [] }
 
+/// Whether the list can be another one after it, or the talk of the open page. What is typed or scrolled changes neither, and comes far
+/// too often to go through all cards each time.
+fn In.relists(what: In) -> bool {
+    match what {
+        .Filter { what: .Pick { .. } } | .Mode { .. } | .Back | .Turn { .. } | .HandsOff | .Do { .. } | .Stray { .. } => true
+        .Form { what, .. } => !(what is .Words { .. })
+        // `opens` does it, and a tab has parts of its own only.
+        .Open(_) | .Tab { .. } => false
+        .Filter { .. } | .Layer { .. } | .List { .. } | .Talk { .. } | .Detail { .. } | .Half { .. } | .Show(_) | .Words { .. } | .Say | .Try { .. } | .Board { .. } => false
+    }
+}
+
 pub fn Work.on(mut s: Work, move what: In, mut cmds: ui.Cmds<In>) {
+    let relists = what.relists()
     match move what {
         .List { what } => s.list.on(what, mut cmds, { what => In.List { what } })
         .Talk { what } => s.talk.on(what, mut cmds, { what => In.Talk { what } })
@@ -282,9 +306,10 @@ pub fn Work.on(mut s: Work, move what: In, mut cmds: ui.Cmds<In>) {
             if pick.focus is .Some(id) { cmds.focus(id) }
             s.tab = match pick.ix { 0 => .Result, 1 => .Plan, _ => .Changes }
             s.new_detail()
+            s.repart()
         }
         .Half { pick } => { if pick.focus is .Some(id) { cmds.focus(id) }; s.is_talk = pick.ix == 0 }
-        .Open(subject) => { s.opens(subject); return }
+        .Open(subject) => s.opens(subject)
         .Back => s.open = .None
         .Show(place) => if !(place is .Page { url }) || (place is .Page { url } && base.is_web(url)) { s.outs.push(.Show(place.clone())) }
         .Turn { key } => if s.turned.contains(key) { s.turned.retain({ one => one != key }) } else { s.turned.push(key.clone()) }
@@ -300,7 +325,7 @@ pub fn Work.on(mut s: Work, move what: In, mut cmds: ui.Cmds<In>) {
         .Try { act } => s.outs.push(.Try(act))
         .Board { what } => kit.hand_on(mut cmds, { move what => In.Board { what: move what } }) { mut asked => s.columns.on(what.clone(), mut asked) }
     }
-    s.relist()
+    if relists { s.relist() }
 }
 
 /// Whether it went out: not while the last one about the same is on its way.
@@ -366,7 +391,9 @@ fn Work.relist(mut s: Work) {
     s.items = s.all_items()
     let lines = s.all_lines()
     if lines != s.lines {
-        let sizes: Vec<f32> = [if s.lines.view_of().find_index({ was => was == line }) is .Some(i) { s.list.size(i) } else { GUESS } for line in lines]
+        let was: Map<str, u64> = Map.new()
+        for i in 0..s.lines.len() { was.insert(line_key(s.lines[i]), i) }
+        let sizes: Vec<f32> = [if was.lookup(line_key(line)) is .Some(i) && s.lines[i] == line { s.list.size(i) } else { GUESS } for line in lines]
         let first = s.list.first()
         let top: u64 = if first < s.lines.len() && lines.view_of().find_index({ line => line == s.lines[first] }) is .Some(i) { i } else { 0 }
         s.list.refill(sizes, top)
@@ -384,6 +411,12 @@ fn Work.relist(mut s: Work) {
         s.talk_lines = talk
         if ends { s.talk.to_end() }
     }
+    s.repart()
+}
+
+/// The parts of the open page's tab.
+priv fn Work.repart(mut s: Work) {
+    if s.open.is_none() { return }
     let parts = s.all_parts()
     if parts != s.parts {
         let sizes: Vec<f32> = [if s.parts.view_of().find_index({ was => was == part }) is .Some(i) { s.detail.size(i) } else { 2.0 * GUESS } for part in parts]
