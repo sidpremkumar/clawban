@@ -94,7 +94,7 @@ pub const REX_BUNDLE: str = "com.superlogical.rex"
 @derive(std.Json, Eq) pub enum Wish {
     /// Another one with the same `id` takes its place. A click opens `at`, which is on `board`.
     Notify { id: str, title: str, text: str, at: Option<Place>, board: Option<base.Id<base.of.Board>>, sound: bool }
-    Clear { ids: Vec<str> }, Badge(u32), Play(Sound), ComeForward(Place)
+    Clear { ids: Vec<str> }, Badge(u32), ComeForward(Place)
     /// A thread's page by `base.thread_page`, in the app `T3_BUNDLE` or, without one, in the browser. Or an empty `what`, which brings
     /// one of the two to the front. The app refuses anything else, and what its user didn't just press for. False: that app isn't there.
     Show { what: str, app: Option<str> }
@@ -103,8 +103,6 @@ pub const REX_BUNDLE: str = "com.superlogical.rex"
     /// and never into a script.
     Draw { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas>, path: str, width: u32, scale: u32, theme: DrawTheme, part: Option<str> }
 }
-
-@derive(std.Json, Copy, Eq) pub enum Sound { Finished, NeedsYou, Refused }
 
 /// Events after a number the caller has. The numbers start anew with every engine, so `engine` says whose they are.
 @derive(std.Json, Eq) pub struct News {

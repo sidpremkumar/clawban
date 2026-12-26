@@ -60,7 +60,7 @@ Everything runs on the self-hosted runner `clawban-build-mac` on Sid's Mac. Noth
 Before the merge, `.github/workflows/ci.yml` runs as much of `blood/scripts/check.sh` on the PR as its change needs, and nothing when it changes
 neither `blood/` nor what its tests read beside it. Blood comes from
 `blood/pack/toolchain.sh`, into a folder that the run removes at its end, with all that was built. Before that it looks whether the disk has room.
-Blood's databases are kept from one green run to the next, 8 GB at most, so that a PR computes only what it changes (`blood/scripts/kept.py`). They go first when room is short, also before a beta.
+Blood's databases are kept from one green run to the next, 8 GB at most, so that a PR computes only what it changes (`blood/scripts/kept.py`). They go first when room is short, also before a beta or an iPhone build.
 A PR with the label `release` is checked from nothing, also when it gets the label later, and nothing that runs on `main` reads them. The job has a token that can only read.
 Tests that aren't run on macOS 27 are in `blood/scripts/not-on-27.txt`, and every run names them.
 PRs from forks get no CI: the repo is public, and their code would run on Sid's Mac.
@@ -158,11 +158,11 @@ team and the identity. Keep all five.
 ## The runner on the build Mac
 
 - `~/actions-runner-clawban`, name and label `clawban-build-mac`, a LaunchAgent (`./svc.sh status|stop|start` there).
-  It checks out into `_work/clawban/clawban`. The iPhone app needs rustup, installed once.
+  It checks out into `_work/clawban/clawban`.
   It is the only runner, and it takes one job at a time: that is what keeps a dry run from running beside a release. Don't register
   a second one.
-  `build/DerivedData*` and `build/ReleaseDD` there are the Swift app's, and can be deleted. So can what the Rust app left in `rust/target`: the iPhone
-  app's next build makes again what it needs of it.
+  `build/DerivedData*` and `build/ReleaseDD` there are the Swift app's, and can be deleted. So can what the Rust app and its iPhone
+  app left in `rust/target`. No script does it.
 - The LaunchAgent plist (`~/Library/LaunchAgents/actions.runner.sidpremkumar-clawban.clawban-build-mac.plist`) must
   **not** have `SessionCreate`. Some `svc.sh install` versions add it, and it cuts the runner off from the login
   keychain, so `codesign` can't find the Apple Development identity. After any reinstall:

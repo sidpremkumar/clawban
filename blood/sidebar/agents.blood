@@ -28,13 +28,7 @@ fn agent_rows(page: data.BoardsPage, folded: bool, now: base.Moment, mut out: Ve
         if n > 0 && !folded { out[title] = .Group { group, count: n } }
         count += n
     }
-    if count > 0 { put_first(mut out, start, .Fold { part: .Agents, count }) }
-}
-
-priv fn put_first(mut rows: Vec<Row>, at: u64, row: Row) {
-    rows.push(row)
-    let i = rows.len() - 1
-    while i > at { rows.swap(i, i - 1); i -= 1 }
+    if count > 0 { out.insert(start, .Fold { part: .Agents, count }) catch { std.NotFound { .. } => return } }
 }
 
 /// The open pull requests of an agent that has handed its work over.

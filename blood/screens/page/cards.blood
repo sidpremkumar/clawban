@@ -128,10 +128,7 @@ pub fn Cards.on(mut c: Cards, what: CardIn) {
         if one.is.key != what.key { continue }
         match what.what {
             .Flip => one.is_tall = !one.is_tall
-            .Again => one.page.on(.Retry)
-            .Refresh => one.page.on(.Refresh)
-            .Settings => one.page.on(.Settings)
-            .Open => ()
+            _ => one.page.on(what.what)
         }
         one.tells(mut c.outs)
     }
@@ -185,7 +182,7 @@ pub fn draw_card(mut v: ui.View<CardIn>, key: str, c: Cards, which: str, t: kit.
             v.col("page", ui.Box { h: kit.pt(high) }) { mut v => kit.empty_state(mut v, "loading", .Loading, "", "Loading page…", "", t, { mut _v => }) }
         } else {
             v.col("page", ui.Box { h: kit.pt(high) }) { mut v =>
-                v.scope("in", { move does: In => CardIn { key: which.clone(), what: match does { .Retry => .Again, .Refresh => .Refresh, .Settings => .Settings } } }) { mut v => draw(mut v, "all", one.page, if one.is.title == "" { what } else { "$what: ${one.is.title}" }, t) }
+                v.scope("in", { move what: kit.WebPress => CardIn { key: which.clone(), what } }) { mut v => draw(mut v, "all", one.page, if one.is.title == "" { what } else { "$what: ${one.is.title}" }, t) }
             }
         }
         if more && !has_head {

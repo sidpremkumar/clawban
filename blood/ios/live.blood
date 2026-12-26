@@ -116,7 +116,7 @@ priv fn carried(move what: screens.bridge.In) -> chat.In {
     }
 }
 
-priv fn url_of(place: screens.bridge.Place) -> str {
+priv fn url_of(place: screens.sent.Place) -> str {
     let (to, id): (kit.text.Place, str) = match place {
         .Page { url } | .Pull { url } => return if base.is_web(url) { url.clone() } else { "" }
         .Board(id) => (.Board, id.text())
@@ -124,6 +124,8 @@ priv fn url_of(place: screens.bridge.Place) -> str {
         .Chat(id) | .App { card: id, .. } => (.AgentChat, id.text())
         .Mission { mission, .. } => (.Mission, mission.text())
         .Inbox { board, .. } => (.Inbox, board.text())
+        // The Bridge sends nobody there.
+        .Thread { .. } | .Link { .. } => return ""
     }
     kit.text.AppLink.new(to, id).url()
 }

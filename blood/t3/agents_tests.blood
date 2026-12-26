@@ -35,7 +35,7 @@ test "the service reads and lists what T3 has with one database, and no secret i
         provide { std.sys.Random.Fixed, outside.FakeSystem(system) } { provide { MadeUp(world) } { provide { T3(state, secrets, folder) } {
             let news = outside.Agents.news("")?
             assert news.threads.is_none() && outside.Agents.news(news.stamp)?.threads == .Some([])
-            let .Seen(agent) = outside.Agents.look([thread("thread-cleanup")])?[0] else { fail failed(.NotFound, "") }
+            let .Seen(agent) = outside.Agents.look([thread("thread-cleanup")])?[0] else { fail outside.failed(.NotFound, "") }
             std.test.assert_eq("a card", agent.waiting_request ?? "", "Approve: rm -rf build/[REDACTED]")
             let page = outside.Agents.chat(thread("thread-cleanup"), 100, .None)?
             assert !std.json.encode<data.ChatPage>(page).contains("old-photos") && page.requests.len() == 1

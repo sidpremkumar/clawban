@@ -5,14 +5,11 @@ namespace shell
 pub extern service Links {
     /// Before the first turn of the loop, or the link that started the app is lost.
     fn start() = "shell_links_start";
-    fn next() -> u64 = "shell_link_next";
-    fn take(mut text: [u8]) = "shell_link_take";
+    fn next(mut out: [u8]) -> u64 = "shell_link_next";
 }
 
 /// The last link, once. The app is in front by then.
 pub fn next_link() -> Option<str> needs { Links } {
-    let text = Vec.zeroed_u8(Links.next())
-    if text.is_empty() { return .None }
-    Links.take(mut text)
-    .Some(std.text.from_utf8_lossy(text))
+    let text = read_text({ mut b => Links.next(mut b) })
+    if text.is_empty() { .None } else { .Some(move text) }
 }

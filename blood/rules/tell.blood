@@ -15,7 +15,7 @@ priv fn tell(
     if words.is_empty() { fail no("Write the message first.") }
     let title: str = ""
     if seat is .MissionMate(mission) {
-        let there: data.Mission = mission_of(boards, id, mission) ?? { fail gone("mission") }
+        let there: data.Mission = boards.mission(id, mission) ?? { fail gone("mission") }
         title = there.title.clone()
         if !there.phase.is_open() { fail no_for("That mission is over.", title) }
     }
@@ -99,7 +99,7 @@ priv fn notify_user(boards: data.Workspace, asked: data.CrewCommand, by: data.Ca
     if by is .User | .Clawban { return [.Crew(asked.clone())] }
     // It opens the mission's chat for that mission's own mate alone.
     let own: Option<base.Id<base.of.Mission>> = .None
-    if by is .MissionMate { board: on, mission: its } { if board == .Some(on) && mission_of(boards, on, its).is_some() { own = .Some(its) } }
+    if by is .MissionMate { board: on, mission: its } { if board == .Some(on) && boards.mission(on, its).is_some() { own = .Some(its) } }
     if card is .Some(id) {
         let about: view data.Card = boards.cards[card_at(boards, id)?].value
         words = "${label(about)} — $words"

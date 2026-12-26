@@ -191,7 +191,7 @@ priv fn import_pane(
     let .Some(pane) = thread.pane.clone() else { fail no("Clawban hasn't read that Rex pane, so nothing was changed.") }
     // They end up on a command line.
     for (text, kind) in [(pane.session_id.text.clone(), "session:"), (pane.window_id.text.clone(), "window:"), (pane.block_id.text.clone(), "block:")] {
-        if !is_rex_id(text, kind) { fail no_for("Rex wouldn't write such an id.", text) }
+        if !base.has_form(text, kind) { fail no_for("Rex wouldn't write such an id.", text) }
     }
     let folder: str = (thread.folder ?? "").trim()
     if !folder.is_empty() && (!folder.starts_with("/") || folder.contains("\0")) { fail no("Clawban can't use that pane's folder.") }
@@ -216,14 +216,6 @@ priv fn import_pane(
     let made: data.Place = .Card(card.id)
     boards.cards.push(json.keep(card))
     data.Outcome { answer: data.Answer { made: [made], notes: [] }, next: [] }
-}
-
-/// The kind, and up to 64 lowercase hex digits and dashes.
-priv fn is_rex_id(text: str, kind: str) -> bool {
-    if !text.starts_with(kind) || text.len() == kind.len() || text.len() > kind.len() + 64 { return false }
-    let bytes: [u8] = text[kind.len()..]
-    for b in bytes { if !(b == 45 || (b >= 48 && b <= 57) || (b >= 97 && b <= 102)) { return false } }
-    true
 }
 
 /// Where the thread works. The board's own project keeps the board's settings.

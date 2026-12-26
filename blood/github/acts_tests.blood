@@ -171,7 +171,7 @@ test "zsh gives every value back as one word, whatever quotes stand around it" {
         (r#"printf '%s\n' {head} {base} {title}"#, "_\n_\n_\n"), (r#"printf '%s\n' "$HEAD_BRANCH" "${BASE_BRANCH}" "<{title}>""#, "_\n_\n<_>\n")
         (r#"printf '%s\n' '{head}' '[$BASE_BRANCH]' x'{title}'y"#, "_\n[_]\nx_y\n"), (r#"printf '%s\n' $HEAD_BRANCH"|"$PR_TITLE"#, "_|_\n")
     ]
-    let id = PullId.parse("o/r#7") ?? fail refused("no name")
+    let id = PullId.parse("o/r#7") ?? fail outside.refused("no name")
     provide { std.sys.Host } {
         for (template, printed) in templates {
             for value in AWKWARD {

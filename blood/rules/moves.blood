@@ -122,7 +122,7 @@ priv fn move_to_board(mut boards: data.Workspace, id: base.Id<base.of.Card>, tar
     if card.pending_archive { fail no("That card is being deleted.") }
     let issue: Option<json.Kept<data.IssueLink>> = data.issue_of(card)
     if issue is .Some(link) && boards.boards[to].value.linear.is_some() {
-        if syncing(boards, link.value.issue_id, id) is .Some(other) {
+        if syncing(boards, link.value.issue_id, .Some(id)) is .Some(other) {
             fail no_for("Its issue already syncs on another board.", "${link.value.identifier}, card \"${boards.cards[other].value.title}\"")
         }
     }
@@ -162,22 +162,15 @@ priv fn move_to_board(mut boards: data.Workspace, id: base.Id<base.of.Card>, tar
     boards.cards[i].value = card
 }
 
-/// The other card that syncs with an issue, on any board.
-priv fn syncing(boards: data.Workspace, issue: base.TextId<base.of.LinearIssue>, but: base.Id<base.of.Card>) -> Option<u64> {
-    for i in 0..boards.cards.len() {
-        if boards.cards[i].value.id == but { continue }
-        if boards.cards[i].value.linear is .Some(link) { if link.value.issue_id == issue { return .Some(i) } }
-    }
-    .None
+/// The card that syncs with an issue, on any board. `but` is none.
+priv fn syncing(boards: data.Workspace, issue: base.TextId<base.of.LinearIssue>, but: Option<base.Id<base.of.Card>>) -> Option<u64> {
+    boards.cards.find_index({ c => but != .Some(c.value.id) && c.value.linear is .Some(link) && link.value.issue_id == issue })
 }
 
 priv fn arrival(from: data.Board, column: base.Id<base.of.Column>, to: data.Board) -> base.Id<base.of.Column> fails { data.Refused } {
-    let found: Option<u64> = .None
-    if column_at(from, column) is .Some(old) {
-        for i in 0..to.columns.len() {
-            if found.is_none() && !to.columns[i].value.hidden && to.columns[i].value.role == from.columns[old].value.role { found = .Some(i) }
-        }
-    }
+    let found: Option<u64> = if column_at(from, column) is .Some(old) {
+        to.columns.find_index({ c => !c.value.hidden && c.value.role == from.columns[old].value.role })
+    } else { .None }
     if found.is_none() { found = to.column_for(.Todo) }
     if found.is_none() { found = to.first_shown() }
     if found.is_none() && !to.columns.is_empty() { found = .Some(0) }

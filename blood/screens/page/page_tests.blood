@@ -2,18 +2,18 @@
 namespace screens.page
 
 struct Shown { h: Holder, t: kit.Theme }
-struct Rig { a: Shown, w: ui.Scene<In>, board: data.BoardPage }
+struct Rig { a: Shown, w: ui.Scene<kit.WebPress>, board: data.BoardPage }
 
 const NOW: base.Moment = base.Moment { ms: 1_790_000_000_000 }
 
-priv fn draw_shown(a: Shown, mut v: ui.View<In>) { v.stack("window", ui.Box.fill()) { mut v => draw(mut v, "page", a.h, "Canvas: Status", a.t) } }
+priv fn draw_shown(a: Shown, mut v: ui.View<kit.WebPress>) { v.stack("window", ui.Box.fill()) { mut v => draw(mut v, "page", a.h, "Canvas: Status", a.t) } }
 
 fn a_board(n: u64) -> data.BoardPage {
     data.BoardPage { board: data.Board { created_at: NOW, id: base.Id { uuid: std.Uuid { hi: 0x4000, lo: n } }, name: "Garden", sort_order: json.Order { value: 1.0 } } }
 }
 
 fn rig() -> Rig {
-    let r = Rig { a: Shown { h: Holder.new(7), t: kit.Theme.new(.Dark) }, w: ui.Scene.open<In>(4096, 700.0, 600.0), board: a_board(1) }
+    let r = Rig { a: Shown { h: Holder.new(7), t: kit.Theme.new(.Dark) }, w: ui.Scene.open<kit.WebPress>(4096, 700.0, 600.0), board: a_board(1) }
     r.w.prefer(.Instant)
     r.a.h.wants("status")
     r.a.h.on_board(.Some(r.board.clone()))

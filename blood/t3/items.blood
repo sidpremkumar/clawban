@@ -138,7 +138,7 @@ fn drawn_in(folder: str, output: std.json.Value, mask: |str| -> str) -> Option<d
         let .Some(page) = place.get_view("htmlRender") else { continue }
         let id = json.text_in(page, "attachmentId") ?? ""
         // An id can't be a way out of the folder.
-        if !is_plain(id) { return .None }
+        if !base.is_plain(id) { return .None }
         let height = std.num.min(json.number_in(page, "height") ?? 400, 100_000)
         return .Some(.Page { height: height.to_u32(), path: "$folder/$ATTACHMENTS/$id.html", title: mask(json.text_in(page, "title") ?? "") })
     }

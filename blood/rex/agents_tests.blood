@@ -16,7 +16,7 @@ layer Watched(seen: Shared<std.sync.Mutex<Vec<outside.Run>>>): outside.Programs 
 layer Asks(states: files.Folder): outside.Programs needs { outside.Programs, std.sys.Fs, std.sys.Random } {
     fn find(tool: str) -> Option<str> { outside.Programs.find(tool) }
     fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
-        states.save(base.state_file(AGENT, BLOCK), state("waiting")) catch { _ => fail refused("No state.") }
+        states.save(base.state_file(AGENT, BLOCK), state("waiting")) catch { _ => fail outside.refused("No state.") }
         outside.Programs.run(what)?
     }
     fn follow(what: outside.Run) -> u64 fails { outside.Failed } { outside.Programs.follow(what)? }

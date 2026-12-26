@@ -56,7 +56,7 @@ test "what can't be done any more is refused, and nothing is sent" {
             (.SetModel { model: data.T3Model { model: "opus-1", provider: "claudeAgent" }, options: [option("effort", "huge")] }, .Refused, "The model Opus doesn't take \"huge\" for \"effort\". It takes low, high."),
         ] {
             let it = went(World {}, BUSY, "t", what)?
-            assert it.failed == .Some(failed(fault, why)) && it.said.is_empty()
+            assert it.failed == .Some(outside.failed(fault, why)) && it.said.is_empty()
         }
     }
 }
@@ -119,7 +119,7 @@ test "a message sent past the queue comes next" {
     }
 }
 
-fn failure_of(it: Went) -> outside.Failed { if it.failed is .Some(why) { why.clone() } else { failed(.Refused, "It didn't fail.") } }
+fn failure_of(it: Went) -> outside.Failed { if it.failed is .Some(why) { why.clone() } else { outside.failed(.Refused, "It didn't fail.") } }
 
 /// Something `BUSY`'s thread asks the user, of the type and status, and what T3 keeps with it.
 priv fn asks(kind: str, status: str, more: str = "") -> str { "$BUSY INSERT INTO orchestration_v2_projection_turn_items VALUES ('q', 't', 'r1', 9, '$kind', '$status', '', '{$more}');" }
@@ -255,7 +255,7 @@ test "T3's command comes back in time and says what to do" {
         defer Shared.release_mutex<outside.System>(move system)
         provide { std.sys.Clock.Test, outside.FakeSystem(system) } {
             let missing = failure(try t3(["thread"], "", Due.within(1_000), .Change))
-            assert missing == failed(.NotReady, "T3 Code's command isn't installed at ~/.t3/bin/t3. Open T3 Code once to install it.")
+            assert missing == outside.failed(.NotReady, "T3 Code's command isn't installed at ~/.t3/bin/t3. Open T3 Code once to install it.")
         }
     }
 }

@@ -82,13 +82,13 @@ const MOST_NAMES: u64 = 20
 /// does an answer without a thread in it. T3 makes the worktree once the thread runs, so the branch comes with the next look.
 pub fn start(folder: str, launch: outside.Launch, now: base.Moment) -> data.Agent
     needs { Sqlite, outside.Programs, outside.Others, std.sys.Clock } fails { outside.Failed } {
-    let .T3 { project, provider } = launch.works_in else { fail failed(.Refused, "T3 Code starts threads only in its own projects.") }
+    let .T3 { project, provider } = launch.works_in else { fail outside.failed(.Refused, "T3 Code starts threads only in its own projects.") }
     // Without a branch to begin from it would run in the project's own folder, which only the user may choose.
-    if launch.worktree != .None && launch.base_branch.trim() == "" { fail failed(.Refused, NO_BASE_BRANCH) }
+    if launch.worktree != .None && launch.base_branch.trim() == "" { fail outside.failed(.Refused, NO_BASE_BRANCH) }
     // One that begins with a dash would be an option of the command.
     if launch.worktree != .None {
         for name in [launch.base_branch.clone(), (launch.branch ?? launch.base_branch).clone()] {
-            if !base.is_branch_name(name) { fail failed(.Refused, "\"$name\" can't be the name of a branch. Nothing was started.") }
+            if !base.is_branch_name(name) { fail outside.failed(.Refused, "\"$name\" can't be the name of a branch. Nothing was started.") }
         }
     }
     let due = Due.within(ACT_MS)
@@ -97,9 +97,7 @@ pub fn start(folder: str, launch: outside.Launch, now: base.Moment) -> data.Agen
     let named: Option<u64> = .None
     // A dash in front would make the title a switch of the command.
     let title = launch.title.trim().clone()
-    let marks: u64 = 0
-    for c in title.chars() { if c == '-' || c == ' ' || c == '\t' || c == '\n' || c == '\r' { marks += 1 } else { break } }
-    title = title[marks..].clone()
+    title = title[title.skip_bytes(0, { c => c == '-' || c == ' ' || c == '\t' || c == '\n' || c == '\r' })..].clone()
     if title != "" { add(mut args, "--title", title) }
     if launch.worktree != .None {
         add(mut args, "--worktree", launch.base_branch)

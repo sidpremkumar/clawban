@@ -27,10 +27,9 @@ pub enum SheetIn { Close, Go, Find { what: screens.pick.FindIn }, Labels { what:
 struct Labelling { folder: str, first: Vec<str>, labels: screens.pick.Labels }
 /// `taken`: whose threads can't be this card's, as far as its board knows. The engine knows of the others.
 struct Switching { finder: screens.pick.Finder, all: Option<Result<Vec<data.Thread>, str>> = .None, shown: Vec<data.Thread> = [], taken: Vec<base.TextId<base.of.Thread>> = [] }
-enum Kind { Labels(Labelling), Thread(Switching), Ticket(Linking) }
 
-/// `sent` is the number of the command that is under way.
-struct Opened { card: data.Card, board: data.Board, kind: Kind, sent: Option<u64> = .None, why: str = "" }
+/// Only the one of `which` is used. `sent` is the number of the command that is under way.
+struct Opened { which: SheetFor, card: data.Card, board: data.Board, labels: Labelling, thread: Switching, ticket: Linking, sent: Option<u64> = .None, why: str = "" }
 
 pub struct Sheets {
     /// The id of its view, which `draw_sheet` gets the last part of as its key.
@@ -46,36 +45,27 @@ pub fn Sheets.new(at: ui.Id) -> Sheets { Sheets { at } }
 
 /// Which one is open, and for which card.
 pub fn Sheets.shown(s: Sheets) -> Option<(SheetFor, base.Id<base.of.Card>)> {
-    if s.open is .Some(o) { .Some((match o.kind { .Labels(_) => SheetFor.Labels, .Thread(_) => .Thread, .Ticket(_) => .Ticket }, o.card.id)) } else { .None }
+    if s.open is .Some(o) { .Some((o.which, o.card.id)) } else { .None }
 }
 
 /// Something was picked or typed that isn't saved.
 pub fn Sheets.has_draft(s: Sheets) -> bool {
     let .Some(o) = s.open else { return false }
-    match o.kind { .Labels(l) => !screens.pick.same_labels(l.labels.picked(), l.first), .Thread(_) => false, .Ticket(l) => l.words() != "" }
+    match o.which { .Labels => !screens.pick.same_labels(o.labels.labels.picked(), o.labels.first), .Thread => false, .Ticket => o.ticket.words() != "" }
 }
 
 pub fn Sheets.open(mut s: Sheets, which: SheetFor, page: data.CardPage, board: data.BoardPage, mut cmds: ui.Cmds<SheetIn>) {
     let (card, b, at) = (page.card.clone(), board.board.clone(), kit.panel_id(s.at).child("body").child("all"))
-    if which is .Labels {
-        let (folder, repo) = works_in(card, b)
-        let first = data.labels_for(card, b)
-        let labels = screens.pick.Labels.new(at.child("labels"), repo, first)
-        if folder != "" { s.outs.push(.Ask(.Labels { folder: folder.clone() })) }
-        cmds.focus(labels.field_id())
-        s.open = .Some(Opened { card, board: b, kind: .Labels(Labelling { folder, first, labels }) })
-        return
-    }
-    let finder = screens.pick.Finder.new(at)
+    let ((folder, repo), first, finder) = (works_in(card, b), data.labels_for(card, b), screens.pick.Finder.new(at))
+    let labels = screens.pick.Labels.new(at.child("labels"), repo, first)
     finder.clears = true
-    if which is .Ticket {
-        finder.to_field(mut cmds)
-        s.open = .Some(Opened { card, board: b, kind: .Ticket(Linking { finder }) })
-        return
+    match which {
+        .Labels => if folder != "" { s.outs.push(.Ask(.Labels { folder: folder.clone() })) }
+        .Thread => s.outs.push(.Ask(.Threads { project: .None }))
+        .Ticket => ()
     }
-    s.outs.push(.Ask(.Threads { project: .None }))
-    finder.to_field(mut cmds)
-    s.open = .Some(Opened { kind: .Thread(Switching { finder, taken: taken_by(card, board) }), card, board: b })
+    cmds.focus(if which is .Labels { labels.field_id() } else { finder.field_id() })
+    s.open = .Some(Opened { which, labels: Labelling { folder, first, labels }, thread: Switching { finder: finder.clone(), taken: taken_by(card, board) }, ticket: Linking { finder }, card, board: b })
 }
 
 /// The folder of the repository its agents work in, and what that is called. Both are "" without one.
@@ -101,11 +91,9 @@ pub fn Sheets.show(mut s: Sheets, page: data.CardPage, board: data.BoardPage) {
     if page.card.id == o.card.id && page.card.board_id == board.board.id {
         o.card = page.card.clone()
         o.board = board.board.clone()
-        if o.kind is .Thread(w) {
-            let w = w.clone()
-            w.taken = taken_by(page.card, board)
-            w.lay(o.card, s.now)
-            o.kind = .Thread(w)
+        if o.which is .Thread {
+            o.thread.taken = taken_by(page.card, board)
+            o.thread.lay(o.card, s.now)
         }
     }
     s.open = .Some(o)
@@ -114,22 +102,18 @@ pub fn Sheets.show(mut s: Sheets, page: data.CardPage, board: data.BoardPage) {
 /// The labels of the repository in that folder, or why there is no list of them.
 pub fn Sheets.labels_came(mut s: Sheets, folder: str, all: Result<Vec<data.Named>, str>, mut cmds: ui.Cmds<SheetIn>) {
     let .Some(o) = std.mem.replace(mut s.open, .None) else { return }
-    if o.kind is .Labels(l) && l.folder == folder {
-        let l = l.clone()
-        l.labels.came(all)
-        if l.labels.is_typed() { cmds.focus(l.labels.field_id()) }
-        o.kind = .Labels(l)
+    if o.which is .Labels && o.labels.folder == folder {
+        o.labels.labels.came(all)
+        if o.labels.labels.is_typed() { cmds.focus(o.labels.labels.field_id()) }
     }
     s.open = .Some(o)
 }
 
 pub fn Sheets.threads_came(mut s: Sheets, all: Result<Vec<data.Thread>, str>) {
     let .Some(o) = std.mem.replace(mut s.open, .None) else { return }
-    if o.kind is .Thread(w) {
-        let w = w.clone()
-        w.all = .Some(all.clone())
-        w.lay(o.card, s.now)
-        o.kind = .Thread(w)
+    if o.which is .Thread {
+        o.thread.all = .Some(all.clone())
+        o.thread.lay(o.card, s.now)
     }
     s.open = .Some(o)
 }
@@ -142,7 +126,7 @@ pub fn Sheets.went(mut s: Sheets, n: u64, how: data.How) -> bool {
         return false
     }
     let .Some(no) = how.refusal() else {
-        if o.kind is .Ticket(l) && l.moves_to(o.card, o.board) is .Some(board) { s.outs.push(.Moved { card: o.card.id, board }) }
+        if o.which is .Ticket && o.ticket.moves_to(o.card, o.board) is .Some(board) { s.outs.push(.Moved { card: o.card.id, board }) }
         s.outs.push(.Closed)
         return false
     }
@@ -162,15 +146,15 @@ priv fn kept_labels(card: data.Card, board: data.Board) -> Option<Vec<str>> { if
 
 /// The command of the main button, if it can be pressed.
 priv fn Opened.does(o: Opened) -> Option<data.Command> {
-    match o.kind {
-        .Labels(l) => {
-            let (picked, own) = (l.labels.picked(), own_labels(l.labels.picked(), o.board))
-            if screens.pick.same_labels(picked, l.first) || own == kept_labels(o.card, o.board) { return .None }
+    match o.which {
+        .Labels => {
+            let (picked, own) = (o.labels.labels.picked(), own_labels(o.labels.labels.picked(), o.board))
+            if screens.pick.same_labels(picked, o.labels.first) || own == kept_labels(o.card, o.board) { return .None }
             .Some(.Card(.Edit { card: o.card.id, edits: [.PrLabels(own)] }))
         }
-        .Ticket(l) => link_command(l, o.card, o.board)
-        .Thread(w) => {
-            let one = w.shown.find({ one => one.id.text == w.finder.rows.on })?
+        .Ticket => link_command(o.ticket, o.card, o.board)
+        .Thread => {
+            let one = o.thread.shown.find({ one => one.id.text == o.thread.finder.rows.on })?
             .Some(.Agent(.Import { board: o.card.board_id, thread: one.id.clone(), card: .Some(o.card.id), column: .None, ticket: .None, hands_off: false }))
         }
     }
@@ -186,50 +170,40 @@ pub fn Sheets.on(mut s: Sheets, move input: SheetIn, mut cmds: ui.Cmds<SheetIn>)
         }
         .Go => {
             goes = true
-            if o.kind is .Ticket(l) {
-                let l = l.clone()
-                goes = l.go(mut s.outs)
-                o.why = if goes { o.why.clone() } else { "" }
-                o.kind = .Ticket(l)
+            if o.which is .Ticket {
+                goes = o.ticket.go(mut s.outs)
+                if !goes { o.why = "" }
             }
         }
-        .Ticket { what } => if o.kind is .Ticket(l) {
-            let l = l.clone()
-            let looked = l.looks.clone()
-            goes = l.on(move what, mut s.outs, mut cmds)
-            if l.looks != looked { o.why = "" }
-            o.kind = .Ticket(l)
+        .Ticket { what } => if o.which is .Ticket {
+            let looked = o.ticket.looks.clone()
+            goes = o.ticket.on(move what, mut s.outs, mut cmds)
+            if o.ticket.looks != looked { o.why = "" }
         }
-        .UseBoards => if o.kind is .Labels(l) {
-            let l = l.clone()
-            l.labels.pick(o.board.pr_labels)
-            cmds.focus(l.labels.field_id())
-            o.kind = .Labels(l)
+        .UseBoards => if o.which is .Labels {
+            o.labels.labels.pick(o.board.pr_labels)
+            cmds.focus(o.labels.labels.field_id())
         }
-        .Labels { what } => if o.kind is .Labels(l) {
-            let l = l.clone()
-            match l.labels.on(move what, mut cmds, { move what => SheetIn.Labels { what: move what } }) {
+        .Labels { what } => if o.which is .Labels {
+            match o.labels.labels.on(move what, mut cmds, { move what => SheetIn.Labels { what: move what } }) {
                 .Again => {
-                    s.outs.push(.Ask(.Labels { folder: l.folder.clone() }))
-                    cmds.focus(l.labels.field_id())
+                    s.outs.push(.Ask(.Labels { folder: o.labels.folder.clone() }))
+                    cmds.focus(o.labels.labels.field_id())
                 }
                 .Submit => goes = true
                 _ => {}
             }
-            o.kind = .Labels(l)
         }
-        .Find { what } => if o.kind is .Thread(w) {
-            let w = w.clone()
-            match w.finder.on(what, mut cmds, { move what => SheetIn.Find { what: move what } }) {
-                .Typed => w.lay(o.card, s.now)
+        .Find { what } => if o.which is .Thread {
+            match o.thread.finder.on(what, mut cmds, { move what => SheetIn.Find { what: move what } }) {
+                .Typed => o.thread.lay(o.card, s.now)
                 .Take => goes = true
                 .Again => {
-                    w.all = .None
+                    o.thread.all = .None
                     s.outs.push(.Ask(.Threads { project: .None }))
                 }
                 _ => {}
             }
-            o.kind = .Thread(w)
         }
     }
     if goes && o.sent.is_none() && o.does() is .Some(command) {
@@ -267,24 +241,7 @@ priv fn as_agent(one: data.Thread, now: base.Moment) -> data.Agent {
 /// Takes from a layout what it goes by. The main loop calls it after each, and for true lays out again.
 pub fn Sheets.measured<Msg>(mut s: Sheets, w: ui.Scene<Msg>) -> bool {
     let .Some(o) = std.mem.replace(mut s.open, .None) else { return false }
-    let again = false
-    match o.kind {
-        .Labels(l) => {
-            let l = l.clone()
-            again = l.labels.measured(w)
-            o.kind = .Labels(l)
-        }
-        .Thread(one) => {
-            let one = one.clone()
-            again = one.finder.measured(w)
-            o.kind = .Thread(one)
-        }
-        .Ticket(l) => {
-            let l = l.clone()
-            again = l.finder.measured(w)
-            o.kind = .Ticket(l)
-        }
-    }
+    let again = match o.which { .Labels => o.labels.labels.measured(w), .Thread => o.thread.finder.measured(w), .Ticket => o.ticket.finder.measured(w) }
     s.open = .Some(o)
     again
 }
@@ -293,17 +250,17 @@ pub fn Sheets.measured<Msg>(mut s: Sheets, w: ui.Scene<Msg>) -> bool {
 pub fn draw_sheet(mut v: ui.View<SheetIn>, key: str, s: Sheets, t: kit.Theme) {
     let .Some(o) = s.open else { return }
     let name = base.first_chars(o.card.title, SHORT)
-    let (look, foot) = match o.kind {
-        .Ticket(l) => (kit.SheetLook { title: "Link Linear Ticket", icon: "link", subtitle: "Attach a Linear ticket to “$name”. Search by title, or paste the ticket's ID or link.", w: t.scaled(540.0), h: t.scaled(420.0) }, ticket_foot(o, l))
-        .Labels(_) => (kit.SheetLook { title: "PR Labels", icon: "tag", subtitle: "GitHub labels to add to pull requests opened for “$name”.", w: t.scaled(500.0), h: t.scaled(420.0) },
+    let (look, foot) = match o.which {
+        .Ticket => (kit.SheetLook { title: "Link Linear Ticket", icon: "link", subtitle: "Attach a Linear ticket to “$name”. Search by title, or paste the ticket's ID or link.", w: t.scaled(540.0), h: t.scaled(420.0) }, ticket_foot(o, o.ticket))
+        .Labels => (kit.SheetLook { title: "PR Labels", icon: "tag", subtitle: "GitHub labels to add to pull requests opened for “$name”.", w: t.scaled(500.0), h: t.scaled(420.0) },
             kit.Foot { go: "Save", key: "save", words: "Unlabelled open PRs get these on save; previously labelled PRs keep theirs.", can_go: o.does().is_some(), busy: o.sent.is_some() })
-        .Thread(_) => (kit.SheetLook { title: "Switch Thread", icon: "arrow.triangle.2.circlepath", subtitle: "Pick which T3 thread “$name” follows. Use this when the work moved to a new thread.", w: t.scaled(560.0), h: t.scaled(420.0) },
+        .Thread => (kit.SheetLook { title: "Switch Thread", icon: "arrow.triangle.2.circlepath", subtitle: "Pick which T3 thread “$name” follows. Use this when the work moved to a new thread.", w: t.scaled(560.0), h: t.scaled(420.0) },
             kit.Foot { go: "Switch", key: "switch", words: "Its current thread stays in T3 and can be switched back to.", can_go: o.does().is_some(), busy: o.sent.is_some() })
     }
     let wide = look.wide(v.vp())
     kit.sheet(mut v, key, look, t, .Close, { mut _v => }, { mut v =>
         v.col("all", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_MD, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
-            match o.kind { .Labels(l) => draw_labelling(mut v, o, l, t), .Thread(w) => draw_switching(mut v, w, s.now, t), .Ticket(l) => draw_linking(mut v, o, l, t) }
+            match o.which { .Labels => draw_labelling(mut v, o, o.labels, t), .Thread => draw_switching(mut v, o.thread, s.now, t), .Ticket => draw_linking(mut v, o, o.ticket, t) }
             screens.pick.trouble(mut v, o.why, t)
         }
     }, { mut v => kit.foot(mut v, kit.Foot { wide, ..foot }, t, .Close, .Go) })

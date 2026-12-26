@@ -491,11 +491,6 @@ priv fn Step.take(mut step: Step, mut m: data.Mission, what: data.MissionCommand
             review(mut m, given, by, step.now.seen.at)?
             if by == .Minion && m.review is .Some(kept) { step.tell(m, reviewed(m, kept.value)) }
         }
-        .RequestChecks { .. } => {
-            need(m, .Checks)?
-            if m.check_requested_at.is_some() { fail no("The closing checks run already. The user can press Run checks again.", m.title) }
-            step.ask_checks(m)
-        }
         .Check { check, .. } => {
             let by: data.RunBy = if step.by is .Minion { .. } { .Minion } else { .Mate }
             let result: data.Check = report(mut m, check, by, step.now.seen.at)?

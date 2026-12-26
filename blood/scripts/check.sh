@@ -96,7 +96,7 @@ tests() {
 some test tests test
 for kind in asan ubsan; do some $kind tests $kind; done
 some box scripts/drive/box_tests.sh
-phone() { scripts/ios/files_tests.sh && scripts/ios/waits_tests.sh && scripts/ios/upload_tests.sh; }
+phone() { scripts/ios/files_tests.sh && scripts/ios/waits_tests.sh && scripts/ios/upload_tests.sh && scripts/ios/app_store_tests.sh; }
 some phone phone
 # Beside the tests, and one after the other, as they share a database: the programs of the last steps, and the app.
 built=()

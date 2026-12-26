@@ -21,7 +21,7 @@ fn pictures_of(mut shelf: Shelf, text: str, payload: std.json.Value) -> (str, Ve
     let out: Vec<data.ChatPicture> = []
     for record in json.objects_in(payload, "attachments") ?? [] {
         let id = json.text_in(record, "id") ?? ""
-        if json.text_in(record, "type") != .Some("image") || !is_plain(id) { continue }
+        if json.text_in(record, "type") != .Some("image") || !base.is_plain(id) { continue }
         out.push(shelf.stored(id, record))
         let _ = attached.insert(id)
     }
@@ -30,7 +30,7 @@ fn pictures_of(mut shelf: Shelf, text: str, payload: std.json.Value) -> (str, Ve
     let records: Vec<std.json.Value> = if payload.get_view("context") is .Some(context) { json.objects_in(context, "records") ?? [] } else { [] }
     for i in 0..records.len() {
         let id = json.text_in(records[i], "contextId") ?? ""
-        if json.text_in(records[i], "kind") == .Some("image") && is_plain(json.text_in(records[i], "attachmentId") ?? "") && !known.contains(id) { known.insert(id, i) }
+        if json.text_in(records[i], "kind") == .Some("image") && base.is_plain(json.text_in(records[i], "attachmentId") ?? "") && !known.contains(id) { known.insert(id, i) }
     }
     let had_some = !attached.is_empty()
     let kept = ""
@@ -82,13 +82,6 @@ priv fn tidied(text: str) -> str {
     std.text.join(lines, "\n").trim().clone()
 }
 
-/// Whether `id` could be one of T3's, and not a way out of its folder.
-fn is_plain(id: str) -> bool {
-    let b: [u8] = id
-    for c in b { if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') { return false } }
-    b.len() > 0
-}
-
 const MOST_FILES: u32 = 20_000
 
 /// T3 names a file `<id>.<ext>`. The ending comes from the name or the type, or else from what is in the folder.
@@ -96,7 +89,7 @@ priv fn Shelf.stored(mut shelf: Shelf, id: str, record: std.json.Value) -> data.
     let name = json.text_in(record, "name") ?? json.text_in(record, "label") ?? "image"
     let ending: str = if name.contains(".") { last_of(name, ".") } else { last_of(json.text_in(record, "mimeType") ?? "", "/") }
     ending = std.text.ascii_lower_str(ending)
-    if !is_plain(ending) { ending = "png" }
+    if !base.is_plain(ending) { ending = "png" }
     if ending == "jpeg" { ending = "jpg" }
     let all = "${shelf.folder}/$ATTACHMENTS"
     let path = "$all/$id.$ending"

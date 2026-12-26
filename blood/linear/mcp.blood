@@ -38,7 +38,7 @@ priv fn call(session: Shared<std.sync.Mutex<SignedIn>>, tool: str, arguments: st
     answered(answer, token, tool, !reads)?
 }
 
-priv fn turned_down() -> outside.Failed { failed(.NotReady, "Linear rejected the sign-in. Sign in again in Settings.") }
+priv fn turned_down() -> outside.Failed { outside.failed(.NotReady, "Linear rejected the sign-in. Sign in again in Settings.") }
 
 /// The JSON in the text of a tool's answer, or what went wrong.
 priv fn answered(answer: outside.Response, token: str, tool: str, changes: bool = false) -> std.json.Value needs { std.sys.Clock } fails { outside.Failed } {
@@ -54,8 +54,7 @@ priv fn answered(answer: outside.Response, token: str, tool: str, changes: bool 
     let .Some(result) = reply.get_view("result") else { fail unreadable() }
     let text: str = ""
     if result.get_view("content") is .Some(parts) {
-        for i in 0..parts.len() {
-            let .Some(part) = parts.at_view(i) else { break }; text.push(text_of(part, "text") ?? "") }
+        for part in json.items(parts) { text.push(text_of(part, "text") ?? "") }
     }
     let is_error: bool = if result.get_view("isError") is .Some(e) { e.as_bool() == .Some(true) } else { false }
     let said: Option<std.json.Value> = json_in(text)
@@ -129,8 +128,7 @@ priv fn each_row<T>(pages: Vec<std.json.Value>, key: str, read: |std.json.Value|
     let out: Vec<T> = []
     for page in pages {
         let .Some(rows) = page.get_view(key) else { continue }
-        for i in 0..rows.len() {
-            let .Some(row) = rows.at_view(i) else { break }; if read(row) is .Some(made) { out.push(made) } }
+        for row in json.items(rows) { if read(row) is .Some(made) { out.push(made) } }
     }
     out
 }
@@ -153,8 +151,7 @@ priv fn mcp_states(session: Shared<std.sync.Mutex<SignedIn>>, team: str) -> Vec<
     if !rows.is_array() { fail unreadable() }
     let out: Vec<data.Named> = []
     for k in 0..=KINDS.len() {
-        for i in 0..rows.len() {
-            let .Some(row) = rows.at_view(i) else { break }
+        for row in json.items(rows) {
             let kind: str = text_of(row, "type") ?? ""
             if place_of(kind) == k {
                 // One that can't be read would lose its column.
@@ -185,7 +182,7 @@ priv fn mcp_names(session: Shared<std.sync.Mutex<SignedIn>>, what: data.Source) 
             }
         }
         .LinearMilestones { project } => mcp_milestones(session, project)?
-        _ => fail failed(.Refused, "Linear has no such list.")
+        _ => fail outside.failed(.Refused, "Linear has no such list.")
     }
 }
 
@@ -193,8 +190,7 @@ priv fn mcp_names(session: Shared<std.sync.Mutex<SignedIn>>, what: data.Source) 
 priv fn teams_of(project: std.json.Value, teams: Vec<data.Named>) -> Vec<data.Named> {
     let out: Vec<data.Named> = []
     let .Some(rows) = project.get_view("teams") else { return out }
-    for i in 0..rows.len() {
-        let .Some(row) = rows.at_view(i) else { break }
+    for row in json.items(rows) {
         let names: Vec<str> = if row.as_str() is .Some(name) { [name.clone()] } else { [] }
         for key in ["id", "key", "name"] { if text_of(row, key) is .Some(name) { names.push(name.clone()) } }
         let found: Option<data.Named> = teams.find({ t => names.contains(t.id) })
@@ -213,10 +209,9 @@ priv fn mcp_milestones(session: Shared<std.sync.Mutex<SignedIn>>, project: str) 
     for page in pages {
         if url.is_none() { url = text_of(page, "url") }
         let rows: view std.json.Value = inner(page, ["milestones", "projectMilestones"])
-        for i in 0..rows.len() {
-            let .Some(row) = rows.at_view(i) else { break }; out.push(milestone_in(row, .None) ?? { fail unreadable() }) }
+        for row in json.items(rows) { out.push(milestone_in(row, .None) ?? { fail unreadable() }) }
     }
-    if out.is_empty() { fail failed(.NotFound, "Linear named no milestones of that project.") }
+    if out.is_empty() { fail outside.failed(.NotFound, "Linear named no milestones of that project.") }
     // Nice to have, so a failure only leaves it out.
     if url.is_none() && (try call(session, "get_project", "{\"query\":${quote(project)}}", true)) is .Ok(page) { url = text_of(page, "url") }
     [data.Named { url: url.clone(), ..m.clone() } for m in out]
@@ -248,8 +243,7 @@ priv fn mcp_issue(row: std.json.Value, states: Vec<data.Named>, me: Option<str>)
     }
     let labels: Vec<str> = []
     if row.get_view("labels") is .Some(rows) {
-        for i in 0..rows.len() {
-            let .Some(label) = rows.at_view(i) else { break }; if (if label.is_str() { label.as_str() } else { text_of(label, "name") }) is .Some(name) { labels.push(name) } }
+        for label in json.items(rows) { if (if label.is_str() { label.as_str() } else { text_of(label, "name") }) is .Some(name) { labels.push(name) } }
     }
     let status: str = text_of(row, "status") ?? ""
     let state: Option<data.Named> = states.find({ s => s.name == status })
@@ -293,8 +287,7 @@ priv fn mcp_issues(session: Shared<std.sync.Mutex<SignedIn>>, what: outside.Issu
                 let pages: Vec<std.json.Value> = all_pages(session, "list_issues", "\"assignee\":\"me\",\"state\":\"$kind\",\"limit\":250,\"fields\":$ISSUE_FIELDS", ["issues"], MOST_TOOL_PAGES)?
                 for page in pages {
                     let rows: view std.json.Value = inner(page, ["issues"])
-                    for i in 0..rows.len() {
-                        let .Some(row) = rows.at_view(i) else { break }
+                    for row in json.items(rows) {
                         // Such days are in order as texts too.
                         let due: str = text_of(row, "dueDate") ?? ""
                         if !is_day(due) || !(due == day || overdue && due < day) { continue }
@@ -343,7 +336,7 @@ priv fn mcp_saved(root: std.json.Value) -> Option<data.SavedIssue> {
 }
 
 /// It was saved, and only the rest isn't known. So this is never `Busy` or `NotReady`, after which it would be sent again.
-priv fn saved_unseen() -> outside.Failed { failed(.Unreadable, "Linear saved it, but its answer couldn't be read.") }
+priv fn saved_unseen() -> outside.Failed { outside.failed(.Unreadable, "Linear saved it, but its answer couldn't be read.") }
 
 priv fn mcp_save(session: Shared<std.sync.Mutex<SignedIn>>, issue: Option<str>, what: data.IssueChange) -> data.SavedIssue needs { outside.Web, outside.Secrets, std.sys.Clock } fails { outside.Failed } {
     let arguments: Fields = Fields { text: "" }
@@ -361,7 +354,7 @@ priv fn mcp_archive(session: Shared<std.sync.Mutex<SignedIn>>, issue: str) needs
     let row: std.json.Value = call(session, "get_issue", "{\"id\":${quote(issue)},\"fields\":[\"teamId\"]}", true)?
     let .Some(team) = text_of(row, "teamId") else { fail no_issue(issue) }
     let .Some(canceled) = mcp_states(session, team)?.find({ s => s.more == "canceled" }) else {
-        fail failed(.Refused, "Linear's MCP server can't archive issues, and the team has no Canceled state.")
+        fail outside.failed(.Refused, "Linear's MCP server can't archive issues, and the team has no Canceled state.")
     }
     let _ = call(session, "save_issue", "{\"id\":${quote(issue)},\"state\":${quote(canceled.id)}}", false)?
 }

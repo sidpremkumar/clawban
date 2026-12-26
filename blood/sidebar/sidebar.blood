@@ -184,18 +184,8 @@ priv fn Sidebar.first_board(s: Sidebar) -> Option<base.Id<base.of.Board>> {
 priv fn Sidebar.tops(s: Sidebar) -> (str, str) { (top_of(s.upper, s.rows, s.page), top_of(s.lower, s.pinned, s.page)) }
 
 priv fn top_of(list: kit.Scroll, rows: Vec<Row>, page: data.BoardsPage) -> str {
-    let at = row_at(list, list.offset())
+    let at = list.first()
     if at < rows.len() { rows[at].key(page) } else { "" }
-}
-
-/// The row at a distance from the start of its list, or its end.
-priv fn row_at(list: kit.Scroll, y: f32) -> u64 {
-    let (lo, hi) = (0u64, list.len())
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2
-        if list.top(mid + 1) <= y { lo = mid + 1 } else { hi = mid }
-    }
-    lo
 }
 
 /// The least a row can be high; the layout finds out how high it is.
@@ -213,7 +203,7 @@ priv fn Sidebar.list(mut s: Sidebar, tops: (str, str)) {
 }
 
 priv fn refill(mut list: kit.Scroll, rows: Vec<Row>, page: data.BoardsPage, top: str) {
-    let was = row_at(list, list.offset())
+    let was = list.first()
     let sizes: Vec<f32> = [GUESS for _ in rows]
     list.refill(sizes, rows.view_of().find_index({ r => r.key(page) == top }) ?? was)
 }
@@ -307,9 +297,7 @@ pub fn Sidebar.measured<Msg>(mut s: Sidebar, w: ui.Scene<Msg>, now_ns: u64) -> b
 priv fn Sidebar.aim(s: Sidebar, what: Moving) -> Option<Target> {
     let (p, a) = (s.pointer, s.area)
     if p.x < a.x || p.x >= a.x + a.w || p.y < a.y || p.y >= a.y + a.h { return .None }
-    let at = row_at(s.upper, p.y - a.y + s.upper.offset())
-    if at >= s.rows.len() { return .None }
-    let to = s.rows[at].target(s.page)?
+    let to = s.rows[s.upper.row_at(p.y - a.y)?].target(s.page)?
     if to.drop(what) is .Some(_) { .Some(to) } else { .None }
 }
 

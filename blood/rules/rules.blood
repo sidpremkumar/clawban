@@ -62,13 +62,6 @@ priv fn board_at(boards: data.Workspace, id: base.Id<base.of.Board>) -> u64 fail
     boards.boards.find_index({ b => b.value.id == id }) ?? fail gone("board")
 }
 
-/// A mission of that board, whatever its phase.
-priv fn mission_of(boards: data.Workspace, board: base.Id<base.of.Board>, id: base.Id<base.of.Mission>) -> Option<data.Mission> {
-    let .Some(there) = boards.missions.get_view(board.text()) else { return .None }
-    for mission in there.view_of() { if mission.value.id == id { return .Some(mission.value.clone()) } }
-    .None
-}
-
 priv fn card_at(boards: data.Workspace, id: base.Id<base.of.Card>) -> u64 fails { data.Refused } {
     boards.cards.find_index({ c => c.value.id == id }) ?? fail data.card_gone()
 }
@@ -93,15 +86,4 @@ priv fn put<T: std.Clone>(mut place: Option<json.Kept<T>>, value: Option<T>) {
     let .Some(new) = value else { place = .None; return }
     let extras: Vec<json.Extra> = if place is .Some(old) { old.extras.clone() } else { [] }
     place = .Some(json.Kept<T> { value: new.clone(), extras })
-}
-
-/// The list with `new` before the one at `at`, or last.
-priv fn with_at<T: std.Clone>(list: Vec<T>, at: u64, new: T) -> Vec<T> {
-    let out: Vec<T> = []
-    for i in 0..list.len() {
-        if i == at { out.push(new.clone()) }
-        out.push(list[i].clone())
-    }
-    if at >= list.len() { out.push(new.clone()) }
-    out
 }

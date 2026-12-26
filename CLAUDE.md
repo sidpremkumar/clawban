@@ -21,8 +21,7 @@ Details (the two tracks, promoting), the runner setup and the keys: `docs/releas
 
 Read `blood/AGENTS.md` first. `blood/scripts/check.sh` is what CI runs on every PR, as much of it as the change needs; it needs Blood in the
 version it names and no signing identity. The earlier Swift app is gone; its last release is the tag `v0.1.509`. The one in Rust that came
-after it is gone too; what is left in `rust/` is the iPhone app before this one, and the tool that `scripts/testflight.sh`
-still uses.
+after it is gone too, with its iPhone app.
 
 Never open a bundle with the id `com.sidpremkumar.clawban` that you built: it takes over the user's own Clawban, its folder
 and its MCP port. `blood/pack/pack.sh build/pack/Clawban.app` makes a development build that doesn't.

@@ -25,18 +25,17 @@ pub layer KeptRestarts(folder: files.Folder, noted: Shared<std.sync.Mutex<Map<st
                 kept.value = one.clone()
                 file.value.threads.insert(key.clone(), kept)
             }
-            let text = std.json.format_pretty(std.json.encode<json.Kept<data.SessionRestarts>>(file)) catch { std.json.Bad { .. } => fail unreadable("$FILE can't be written.") }
-            folder.save_noted(FILE, text) catch { e => fail unreadable(e.text()) }
+            let text = std.json.format_pretty(std.json.encode<json.Kept<data.SessionRestarts>>(file)) catch { std.json.Bad { .. } => fail outside.failed(.Unreadable, "$FILE can't be written.") }
+            folder.save_noted(FILE, text) catch { e => fail outside.failed(.Unreadable, e.text()) }
         }
     }
 }
 
-priv fn unreadable(why: str) -> outside.Failed { outside.Failed { fault: .Unreadable, why: why.clone() } }
 
 priv fn read(folder: files.Folder) -> json.Kept<data.SessionRestarts> needs { std.sys.Fs, files.Notes } fails { outside.Failed } {
-    let loaded = folder.load_here(FILE, MOST) catch { e => fail unreadable(e.text()) }
+    let loaded = folder.load_here(FILE, MOST) catch { e => fail outside.failed(.Unreadable, e.text()) }
     let .Some(bytes) = loaded else { return json.keep(data.SessionRestarts { version: VERSION }) }
-    let file = std.json.decode_bytes<json.Kept<data.SessionRestarts>>(bytes) catch { std.json.Bad { .. } => fail unreadable("$FILE isn't valid. Correct it or delete it.") }
-    if file.value.version != VERSION { fail unreadable("$FILE is of another version of Clawban.") }
+    let file = std.json.decode_bytes<json.Kept<data.SessionRestarts>>(bytes) catch { std.json.Bad { .. } => fail outside.failed(.Unreadable, "$FILE isn't valid. Correct it or delete it.") }
+    if file.value.version != VERSION { fail outside.failed(.Unreadable, "$FILE is of another version of Clawban.") }
     file
 }

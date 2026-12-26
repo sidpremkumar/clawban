@@ -27,7 +27,7 @@ pub enum In {
     /// The message board over Captain or not, and whom to write to there.
     Wall { on: bool }, Reader { key: str }
     /// The canvas over everything or not, what is pressed in its place, and a copy of it for another app.
-    Over { on: bool }, Canvas { what: screens.page.In }, Share
+    Over { on: bool }, Canvas { what: kit.WebPress }, Share
     Sheet { which: Option<Sheet> }, Found { what: kit.ScrollIn }, Search { what: kit.FieldIn }, Pick { board: base.Id<base.of.Board> }
 }
 
@@ -243,7 +243,7 @@ fn answers_to(command: data.Command) -> Option<Asked> {
         }
         .Mission(what) => match what {
             .Answer { mission, question, .. } => .Some(.Mission { mission, question })
-            .Propose { .. } | .Plan { .. } | .ShowLive { .. } | .Approve { .. } | .SendBack { .. } | .Continue { .. } | .ResolveAmendment { .. } | .Rerun { .. } | .FinishAnyway { .. } | .Cancel { .. } | .SyncToLinear { .. } | .Edit { .. } | .Ask { .. } | .Submit { .. } | .RequestReview { .. } | .Review { .. } | .Prove { .. } | .Amend { .. } | .Escaped { .. } | .RequestChecks { .. } | .Check { .. } | .Cards { .. } => .None
+            .Propose { .. } | .Plan { .. } | .ShowLive { .. } | .Approve { .. } | .SendBack { .. } | .Continue { .. } | .ResolveAmendment { .. } | .Rerun { .. } | .FinishAnyway { .. } | .Cancel { .. } | .SyncToLinear { .. } | .Edit { .. } | .Ask { .. } | .Submit { .. } | .RequestReview { .. } | .Review { .. } | .Prove { .. } | .Amend { .. } | .Escaped { .. } | .Check { .. } | .Cards { .. } => .None
             // The phone sends none, and what is in one goes together or not at all.
             .Together(_) => .None
         }
@@ -373,30 +373,20 @@ priv fn Phone.hear(mut p: Phone) -> bool needs { data.Engine } {
 priv fn Phone.feed(mut p: Phone) -> bool {
     let needs = if p.place is .Inbox { p.bridge.reads() } else { p.live_reads() }
     if !needs.contains(.Bridge) { needs.push(.Bridge) }
-    let had = std.mem.replace(mut p.fed, [])
-    let is_new = false
-    for held in p.pages.held.clone() {
-        if !needs.contains(held.read) { continue }
-        let one = (held.read.clone(), held.revision)
-        if !had.contains(one) {
-            is_new = true
-            // Where the keyboard focus would go is of no use to a finger.
-            p.bridge.take(held.page, mut ui.Cmds.new<screens.bridge.In>())
-        }
-        p.fed.push(one)
-    }
+    let to_bridge = news_of(p.pages.held, needs, mut p.fed)
+    // Where the keyboard focus would go is of no use to a finger.
+    for held in to_bridge { p.bridge.take(held.page, mut ui.Cmds.new<screens.bridge.In>()) }
     p.show_tray()
-    let (needs, had) = (p.tray_reads(), std.mem.replace(mut p.trayed, []))
-    for held in p.pages.held.clone() {
-        if !needs.contains(held.read) { continue }
-        let one = (held.read.clone(), held.revision)
-        if !had.contains(one) {
-            is_new = true
-            if held.read is .Missions(board) && held.page is .Missions(page) { p.tray.take_missions(board, page) } else { p.tray.take(held.page) }
-        }
-        p.trayed.push(one)
-    }
-    is_new
+    let to_tray = news_of(p.pages.held, p.tray_reads(), mut p.trayed)
+    for held in to_tray { if held.read is .Missions(board) && held.page is .Missions(page) { p.tray.take_missions(board, page) } else { p.tray.take(held.page) } }
+    !to_bridge.is_empty() || !to_tray.is_empty()
+}
+
+/// The pages of `needs` that weren't in `had` as they are now. `had` then is those there are.
+priv fn news_of(all: Vec<data.Held>, needs: Vec<data.Read>, mut had: Vec<(data.Read, u64)>) -> Vec<data.Held> {
+    let mine = [one.clone() for one in all if needs.contains(one.read)]
+    let before = std.mem.replace(mut had, [(one.read.clone(), one.revision) for one in mine])
+    [one.clone() for one in mine if !before.contains((one.read.clone(), one.revision))]
 }
 
 /// Copies out what the pages have now. True when something is different.
@@ -570,7 +560,7 @@ fn Phone.heed(mut p: Phone) {
             .Show(.Mission { board, mission }) => p.go(.Captain, .Some(board), .None, .Some(mission))
             .Show(.Page { url }) | .Show(.Pull { url }) => p.link(url)
             .Say { text } => p.says.push(text.clone())
-            .Keep => {}
+            .Keep | .Show(.Thread { .. } | .Link { .. }) => {}
         }
     }
     let wished = std.mem.take(mut p.crew.outs)

@@ -136,7 +136,7 @@ priv fn fill(command: data.Command, board: base.Id<base.of.Board>, seat: data.Se
     let (launch, was, handoff, has_minion): (outside.Launch, Option<data.Coordinator>, Option<data.HandoffDigest>, bool) = match (try Chairs.chair(command)) {
         .Ok(.Free { launch, was, handoff, has_minion }) => (launch, was, handoff, has_minion)
         .Ok(.NotNeeded) => return .Ok(.None)
-        .Ok(.Asked(why)) => return .Err(failed(.NotReady, why))
+        .Ok(.Asked(why)) => return .Err(outside.failed(.NotReady, why))
         .Err(why) => return .Err(why)
     }
     let agent: data.Agent = match (try start(launch, .None)) { .Ok(agent) => agent, .Err(why) => return .Err(why) }

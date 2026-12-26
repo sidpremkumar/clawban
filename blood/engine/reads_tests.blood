@@ -230,7 +230,7 @@ test "each list to choose from comes from the service that has it" {
     let repo: outside.Repo = outside.Repo { path: "/me/w", project: "/me/w", default_branch: .None, layout: .Other, in_clove: false, has_clove: true }
     for (fails, page) in [
         (Vec<(str, outside.Failed)>.new(), Option<data.RepoPage>.Some(data.RepoPage { is_git: true, layout: .Other, has_clove: true }))
-        ([("repos.repo", failed(.NotFound, "No git."))], .Some(data.RepoPage {})), ([("repos.repo", failed(.TimedOut, "Late."))], .None)
+        ([("repos.repo", outside.failed(.NotFound, "No git."))], .Some(data.RepoPage {})), ([("repos.repo", outside.failed(.TimedOut, "Late."))], .None)
     ] {
         let (came, asked) = far(.Sources(.Repo { folder: "~/w" }), Needed {}, outside.Known { repos: [repo.clone()], fails: fails.clone() })
         assert asked == ["repos.repo /me/w"]
@@ -252,7 +252,7 @@ test "each list to choose from comes from the service that has it" {
     let query: data.Read = .Query { query: data.CanvasQuery { datasource: "prom", expr: .Some("up") }, minutes: 90 }
     let (series, asked) = far(query, Needed {}, outside.Known { series: [data.Series { columns: ["n"] }] })
     assert series is .Ok(.Query(found)) && found.columns == ["n"] && asked == ["grafana.query prom 90"]
-    assert far(query, Needed {}, outside.Known { fails: [("grafana.query", failed(.TimedOut, "Late."))] }).0 is .Err(why) && why.fault == .TimedOut && is_far(query)
+    assert far(query, Needed {}, outside.Known { fails: [("grafana.query", outside.failed(.TimedOut, "Late."))] }).0 is .Err(why) && why.fault == .TimedOut && is_far(query)
     // An agent's chat comes from the app that has the agent.
     let chat: data.ChatPage = data.ChatPage { more: true, thread: data.Thread { id: text_id("t"), runtime: .T3, status: .Running, title: "Beds" } }
     let what: data.Read = .Chat { thread: text_id("t"), most: 9, before: .Some("m") }
@@ -277,7 +277,7 @@ test "one issue comes with the name of its state, the card that syncs with it an
     assert found == data.IssueAt { issue: issue("7"), state: "Under way" } && is_far(.IssueAt(""))
     assert asked == ["linear.issues ${std.json.encode<outside.IssueQuery>(.One(name.clone()))}", "linear.names ${std.json.encode<data.Source>(states)}"]
     // Without the states it is still there. What is no issue isn't asked for.
-    known.fails = [("linear.names", failed(.TimedOut, "Late."))]
+    known.fails = [("linear.names", outside.failed(.TimedOut, "Late."))]
     assert far(.IssueAt(name.clone()), Needed {}, known).0 is .Ok(.Own(.IssueAt(bare))) && bare.state == ""
     let (none, asked) = far(.IssueAt("the pond"), Needed {}, outside.Known {})
     assert none is .Err(why) && why.fault == .NotFound && asked.is_empty()
@@ -323,14 +323,14 @@ test "the open pull requests are read by repository, then those of cards, and no
     let pages: Vec<data.PullPage> = [data.PullPage { pull: pull_at(7) }, data.PullPage { pull: pull_at(8, "acme/garden", .Merged) }]
     let wants: Needed = Needed { from: ["/garden", "/garden", "/shed"], named: ["$SEVEN/files", "https://github.com/acme/barn/pull/1"] }
     let search: str = "github.search repo:acme"
-    let (came, asked) = far(.AllPulls, wants, outside.Known { pulls: pages.clone(), fails: [("github.repo /shed", failed(.NotFound, "Not on GitHub."))] })
+    let (came, asked) = far(.AllPulls, wants, outside.Known { pulls: pages.clone(), fails: [("github.repo /shed", outside.failed(.NotFound, "Not on GitHub."))] })
     assert came is .Ok(.AllPulls(page)) && page.repos == [data.RepoPulls { repo: "acme/garden", pulls: [pull_row(pull_at(7))] }] && page.trouble.is_none() && page.rest.len() == 2
     assert asked == ["github.repo /garden", "$search/garden is:pr is:open sort:created-desc", "github.repo /garden", "github.repo /shed", "github.search https://github.com/acme/barn/pull/1"]
     let (_, asked) = far(.AllPulls, Needed { from: ["~/garden"] }, outside.Known {})
     assert asked[0] == "github.repo /me/garden"
     // What fails, how many searches there were, and whether it says until when.
     for (fault, count, is_paused) in [(outside.Fault.Busy { until: .Some(AT) }, 1u64, true), (.NotReady, 1, false), (.Unreachable, 1, false), (.TimedOut, 1, false), (.Refused, 3, false), (.Unreadable, 3, false)] {
-        let (came, asked) = far(.AllPulls, Needed { from: ["/a", "/b"], named: [SEVEN.clone()] }, outside.Known { fails: [("github.search", failed(fault, "No, xoxb-1."))] })
+        let (came, asked) = far(.AllPulls, Needed { from: ["/a", "/b"], named: [SEVEN.clone()] }, outside.Known { fails: [("github.search", outside.failed(fault, "No, xoxb-1."))] })
         assert came is .Ok(.AllPulls(page)) && page.trouble == .Some("No, ….") && page.paused_until == (if is_paused { Option<base.Moment>.Some(AT) } else { .None }) && page.repos.is_empty()
         assert asked.filter({ line => line.starts_with("github.search") }).len() == count
     }
@@ -341,11 +341,11 @@ test "the open pull requests are read by repository, then those of cards, and no
     assert far(.Pulls(HOME), Needed { from: ["author:@me"] }, outside.Known { pulls: many }).0 is .Ok(.AllPulls(cut)) && cut.trouble == .Some("Only the first 500 that GitHub found are here.")
     // A part of them is shown, and it says why it isn't all, whoever asked. After "too often" nothing more is asked.
     for (fault, count) in [(outside.Fault.Refused, 3u64), (.Busy { until: .Some(AT) }, 1)] {
-        let (came, asked) = far(.AllPulls, Needed { from: ["/a", "/b"], named: [SEVEN.clone()] }, outside.Known { pulls: pages.clone(), pulls_lack: .Some(failed(fault, "No, xoxb-1.")) })
+        let (came, asked) = far(.AllPulls, Needed { from: ["/a", "/b"], named: [SEVEN.clone()] }, outside.Known { pulls: pages.clone(), pulls_lack: .Some(outside.failed(fault, "No, xoxb-1.")) })
         assert came is .Ok(.AllPulls(part)) && part.trouble == .Some("No, ….") && part.repos[0].is_cut && part.repos[0].pulls.len() == 1
             && part.paused_until.is_some() == (count == 1) && asked.filter({ line => line.starts_with("github.search") }).len() <= count
     }
-    let (mine, _) = far(.Pulls(HOME), Needed { from: ["author:@me"] }, outside.Known { pulls: pages.clone(), pulls_lack: .Some(failed(.Unreadable, "No.")) })
+    let (mine, _) = far(.Pulls(HOME), Needed { from: ["author:@me"] }, outside.Known { pulls: pages.clone(), pulls_lack: .Some(outside.failed(.Unreadable, "No.")) })
     assert mine is .Ok(.AllPulls(part)) && part.trouble == .Some("No.") && part.rest.len() == 1
     // A review board's searches go as they are, and each pull request counts once.
     let (came, asked) = far(.Pulls(HOME), Needed { from: ["is:open x", "y"], named: [SEVEN.clone()] }, outside.Known { pulls: pages })
@@ -363,8 +363,8 @@ test "each app is searched by itself, one that isn't here is no failure, and one
     ]
     for (in_t3, in_rex, count, names, is_refused) in cases {
         let fails: Vec<(str, outside.Failed)> = []
-        if in_t3 is .Some(fault) { fails.push((t3.clone(), failed(fault, "Slow, xoxb-1."))) }
-        if in_rex is .Some(fault) { fails.push((rex.clone(), failed(fault, "Slow, xoxb-1."))) }
+        if in_t3 is .Some(fault) { fails.push((t3.clone(), outside.failed(fault, "Slow, xoxb-1."))) }
+        if in_rex is .Some(fault) { fails.push((rex.clone(), outside.failed(fault, "Slow, xoxb-1."))) }
         let (came, asked) = far(.SearchThreads("pond"), Needed { apps: [.T3, .Rex] }, outside.Known { threads: known.clone(), fails })
         assert asked == [t3.clone(), rex.clone()] && came.is_err() == is_refused
         let .Ok(.Own(.FoundThreads(found))) = came else { continue }
@@ -372,7 +372,7 @@ test "each app is searched by itself, one that isn't here is no failure, and one
         if found.trouble is .Some(why) { assert why.starts_with("$names threads couldn't be read: Slow") && !why.contains("xoxb") }
     }
     // One that is switched off isn't asked.
-    let (came, asked) = far(.SearchThreads("pond"), Needed { apps: [.T3] }, outside.Known { threads: known.clone(), fails: [(rex, failed(.TimedOut, "Slow."))] })
+    let (came, asked) = far(.SearchThreads("pond"), Needed { apps: [.T3] }, outside.Known { threads: known.clone(), fails: [(rex, outside.failed(.TimedOut, "Slow."))] })
     assert came == .Ok(.Own(.FoundThreads(data.FoundThreads { threads: [known[0].clone()] }))) && asked == [t3]
 }
 

@@ -5,21 +5,12 @@ namespace rules
 priv fn page_of(boards: data.Workspace, what: data.Read, seen: data.Seen) -> Option<data.Page> {
     match what {
         .Boards => .Some(.Boards(boards_page(boards, seen)))
-        .Board(id) => {
-            let .Ok(b) = try board_at(boards, id) else { return .None }
-            .Some(.Board(board_page(boards, boards.boards[b].value, seen)))
-        }
+        .Board(id) => page_on(boards, id, { board => .Board(board_page(boards, board, seen)) })
         .Card(id) => card_page(boards, id, seen)
-        .Cards { board } => {
-            let .Ok(b) = try board_at(boards, board) else { return .None }
-            .Some(.Cards(whole_cards(boards, boards.boards[b].value)))
-        }
+        .Cards { board } => page_on(boards, board, { board => .Cards(whole_cards(boards, board)) })
         .Inbox(id) => .Some(.Inbox(inbox_rows(boards, id)))
         .Bridge => .Some(.Bridge(bridge_rows(boards, seen)))
-        .Pulls(id) => {
-            let .Ok(b) = try board_at(boards, id) else { return .None }
-            .Some(.Pulls(data.PullsPage { rest: pull_rows(boards, boards.boards[b].value, seen) }))
-        }
+        .Pulls(id) => page_on(boards, id, { board => .Pulls(data.PullsPage { rest: pull_rows(boards, board, seen) }) })
         .Canvas { canvas, .. } => {
             for board in boards.boards {
                 let at: Option<u64> = try canvas_at(board.value, canvas)
@@ -27,10 +18,7 @@ priv fn page_of(boards: data.Workspace, what: data.Read, seen: data.Seen) -> Opt
             }
             .None
         }
-        .Canvases { board } => {
-            let .Ok(b) = try board_at(boards, board) else { return .None }
-            .Some(.Canvases(canvases_page(boards, boards.boards[b].value)))
-        }
+        .Canvases { board } => page_on(boards, board, { board => .Canvases(canvases_page(boards, board)) })
         .Importable { from, board } => {
             let of: Option<data.Board> = .None
             if board is .Some(id) {
@@ -39,15 +27,18 @@ priv fn page_of(boards: data.Workspace, what: data.Read, seen: data.Seen) -> Opt
             }
             .Some(.Own(.Importable(importable(boards, of, from, seen))))
         }
-        .Names { board } => {
-            let .Ok(b) = try board_at(boards, board) else { return .None }
-            .Some(.Own(.Names(names_page(boards, boards.boards[b].value))))
-        }
+        .Names { board } => page_on(boards, board, { board => .Own(.Names(names_page(boards, board))) })
         .Search(text) => .Some(.Search(search_page(boards, text, seen)))
         .SearchThreads(text) => .Some(.Threads(found_threads(boards, seen.threads, text)))
         .Sessions(prompt) => .Some(.Own(.Sessions(sessions_page(boards, prompt, seen))))
         _ => .None
     }
+}
+
+/// The page of a board, if there is one.
+priv fn page_on(boards: data.Workspace, id: base.Id<base.of.Board>, make: |data.Board| -> data.Page) -> Option<data.Page> {
+    let .Ok(b) = try board_at(boards, id) else { return .None }
+    .Some(make(boards.boards[b].value))
 }
 
 priv fn boards_page(boards: data.Workspace, seen: data.Seen) -> data.BoardsPage {
@@ -78,10 +69,7 @@ priv fn boards_page(boards: data.Workspace, seen: data.Seen) -> data.BoardsPage 
 priv fn cards_by_board(boards: data.Workspace) -> Map<str, Vec<u64>> {
     let out: Map<str, Vec<u64>> = Map.new()
     for i in 0..boards.cards.len() {
-        if boards.cards[i].value.pending_archive { continue }
-        let board: str = boards.cards[i].value.board_id.text()
-        let _ = out.ensure(board.clone(), [])
-        let _ = out.modify(board, { mut there => there.push(i) })
+        if !boards.cards[i].value.pending_archive { out.push_entry(boards.cards[i].value.board_id.text(), i) }
     }
     out
 }
@@ -343,11 +331,7 @@ priv fn waiting_by_column(boards: data.Workspace) -> Map<str, Vec<u64>> {
         if !card.pending_archive && card.agent is .Some(agent) && may_wait(agent.value) { places.push(i) }
     }
     places.sort_by { a, b => boards.cards[a].value.sort_order.value.cmp(boards.cards[b].value.sort_order.value) }
-    for i in places {
-        let column: str = boards.cards[i].value.column_id.text()
-        let _ = out.ensure(column.clone(), [])
-        let _ = out.modify(column, { mut there => there.push(i) })
-    }
+    for i in places { out.push_entry(boards.cards[i].value.column_id.text(), i) }
     out
 }
 

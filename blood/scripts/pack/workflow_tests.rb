@@ -1,18 +1,18 @@
 #!/usr/bin/ruby
-# Does what .github/workflows/rune-release.yml and ci.yml say, here, in a made-up repo: which jobs and steps run, in which order, and what is left
+# Does what .github/workflows/rune-release.yml, ci.yml and ios.yml say, here, in a made-up repo: which jobs and steps run, in which order, and what is left
 # when one fails. At the end, what holds for every workflow there is. The texts of the workflows and of the plan scripts are the real ones. All that they call is a stand-in that only notes that it was called,
 # gh among them, so nothing is built, signed or uploaded. Usage: workflow_tests.rb
 require "yaml"; require "json"; require "tmpdir"; require "fileutils"; require "open3"
 ROOT = File.expand_path("../../..", __dir__)
-TEXT = File.read("#{ROOT}/.github/workflows/rune-release.yml")
+TEXT, IOS_TEXT = %w[rune-release ios].map { |one| File.read("#{ROOT}/.github/workflows/#{one}.yml") }
 FLOW = YAML.load(TEXT)
-CI = YAML.load_file("#{ROOT}/.github/workflows/ci.yml")
+CI, IOS = %w[ci ios].map { |one| YAML.load_file("#{ROOT}/.github/workflows/#{one}.yml") }
 SHA1 = "0123456789ABCDEF0123456789ABCDEF01234567"
 NAME = "Apple Development: Mara Muster (ABCDE12345)"
 TEAM = "ZZZZZ99999"
 # What the look before the check wants to be free, and the one before the release.
 NEEDS, AFTER = TEXT.scan(/pack\/space\.sh (\d+)/).map { |one| one[0].to_i * 1_048_576 }
-# How a release clears away what is kept for pull requests. It goes on when that fails.
+# How a release and the iPhone app clear away what is kept for pull requests. They go on when that fails.
 CLEARS = 'KEPT="$HOME/Library/Caches/clawban-blood-kept" blood/scripts/kept.py room 12 || true'
 $failed = 0
 # What `at_once` is given runs four at a time, and says in this order what came of it.
@@ -47,11 +47,16 @@ BUILDS = 'mkdir -p blood/build/db; echo new >blood/build/db/new; case " $FAIL " 
 
 # How space.sh asks for what is free. clear.sh asks too, of the checkout.
 LOOKS = %r{^df -Pk blood/}
+# What a job does about room before it fetches Blood, as the notes have it.
+ROOM = ["kept room 12", "/Library/Caches/clawban-blood-kept", "df", "toolchain"]
+def room_of(w)
+  w.notes.grep(/^(kept|toolchain) |#{LOOKS}/).map { |one| one[/^kept in .*home\K.*|^kept room .*|^\w+/] }
+end
 
 # An `if` of a workflow, or a text with ${{ }}. What it doesn't know stops the test.
 def value(text, known)
   code = text[/\A\s*\$\{\{(.*)\}\}\s*\z/m, 1] || text
-  code = code.gsub(/'[^']*'|\b(?:github|needs|steps|runner)(?:\.[\w-]+)+/) { |one| (one.start_with?("'") ? one[1..-2] : known.fetch(one) { one.start_with?("steps.", "needs.", "github.event.") ? "" : raise(one) }).dump }
+  code = code.gsub(/'[^']*'|\b(?:github|needs|steps|runner|inputs)(?:\.[\w-]+)+/) { |one| (one.start_with?("'") ? one[1..-2] : known.fetch(one) { one.start_with?("steps.", "needs.", "github.event.", "inputs.") ? "" : raise(one) }).dump }
   code = code.gsub("always()", "true").gsub("cancelled()", "false")
   raise "what is #{code}" unless code.gsub(/"(?:[^"\\]|\\.)*"/, "").match?(/\A(?:[\s()!=&|]|true|false)*\z/)
   eval(code) # rubocop:disable Security/Eval
@@ -59,8 +64,8 @@ end
 
 class World
   attr_reader :kept, :calls, :envs, :log, :jobs, :left, :notes, :signs, :temp, :builds
-  def initialize(files: ["blood/mac/main.blood"], message: "Change", newest: "Built from `BASE`", labelled: false, event: "push", ref: "refs/heads/main", fails: "", letters: nil, room: [NEEDS], flow: FLOW, from: "", moved: {}, shallow: false)
-    @moved, @shallow = moved, shallow
+  def initialize(files: ["blood/mac/main.blood"], message: "Change", newest: "Built from `BASE`", labelled: false, event: "push", ref: "refs/heads/main", fails: "", letters: nil, room: [NEEDS], flow: FLOW, from: "", moved: {}, shallow: false, force: "", sent: nil)
+    @moved, @shallow, @force, @sent = moved, shallow, force, sent
     # In /tmp, for the workflow takes no long path. The folder of a dry run has 13 letters more than this one of all runs.
     Dir.mktmpdir("flow", "/private/tmp") { |at| @temp = letters ? "#{at}/#{"x" * (letters - 14 - at.size)}" : "#{at}/temp"; run(File.realpath(at), files, message, newest, labelled, event, ref, fails, room, flow, from) }
   end
@@ -73,14 +78,19 @@ class World
   def run(at, files, message, newest, labelled, event, ref, fails, room, flow, from)
     @at, @repo = at, "#{at}/repo"
     FileUtils.mkdir_p(%W[#{@repo}/scripts #{@repo}/blood/pack #{at}/bin #{at}/home #{@temp}])
-    %w[ci-release-plan.sh ci-promote-plan.sh].each { |one| FileUtils.cp("#{ROOT}/scripts/#{one}", "#{@repo}/scripts/") }
+    %w[ci-release-plan.sh ci-promote-plan.sh ci-ios-plan.sh].each { |one| FileUtils.cp("#{ROOT}/scripts/#{one}", "#{@repo}/scripts/") }
     stand_in("#{@repo}/blood/pack/certificate.sh", "certificate", "echo #{SHA1}")
     # Some folders of the real one can't be written, so they don't go by themselves.
     stand_in("#{@repo}/blood/pack/toolchain.sh", "toolchain", 'mkdir -p "$1/bin" "$1/shut" && touch "$1/shut/it" && printf "#!/bin/bash\n" >"$1/bin/blood" && chmod 755 "$1/bin/blood" && chmod 555 "$1/shut"')
     stand_in("#{@repo}/blood/scripts/check.sh", "check", "command -v blood >/dev/null || exit 9; echo \"KEPT=${KEPT:-}\" >>\"$CALLS.kept\"; #{BUILDS}")
     stand_in("#{@repo}/blood/pack/publish.sh", "publish", 'echo "BLOOD=$BLOOD PACK_SIGN=${PACK_SIGN:-}" >>"$CALLS.sign"; [ ! -e blood/build/pack ] || echo "publish found an old build"; ' + BUILDS)
     stand_in("#{@repo}/blood/pack/promote.sh", "promote")
-    stand_in("#{@repo}/blood/proofs/signtrial/trial.sh", "trial", "echo 'Authority=#{NAME}'; case \" $FAIL \" in *' no-answer '*) echo 'NO ANSWER'; exit 10 ;; *' no-words '*) ;; *) echo 'ANSWER: it loads without the entitlement' ;; esac")
+    # The two that make the iPhone app note where they look for Blood's packages.
+    { "blood/ios/app/build.sh" => "iphone", "scripts/testflight.sh" => "upload" }.each do |one, name|
+      stand_in("#{@repo}/#{one}", name, 'command -v blood >/dev/null || exit 9; echo "${BLOOD_PACKAGES:-} wait=${NO_WAIT:-}" >>"$CALLS.sign"; echo "TestFlight: sent"; ' + BUILDS)
+    end
+    stand_in("#{at}/bin/xcodegen", "xcodegen")
+    stand_in("#{@repo}/blood/scripts/pack/signtrial/trial.sh", "trial", "echo 'Authority=#{NAME}'; case \" $FAIL \" in *' no-answer '*) echo 'NO ANSWER'; exit 10 ;; *' no-words '*) ;; *) echo 'ANSWER: it loads without the entitlement' ;; esac")
     stand_in("#{@repo}/blood/scripts/pack/signed.sh", "signed", 'echo "note  an engine signed for team $2, by $1"')
     FileUtils.mkdir_p("#{@repo}/blood/scripts/pack"); %w[space.sh clear.sh].each { |one| FileUtils.cp("#{ROOT}/blood/scripts/pack/#{one}", "#{@repo}/blood/scripts/pack/") }
     File.write("#{@repo}/blood/.gitignore", "/build/\n")
@@ -103,6 +113,8 @@ class World
     @moved.each { |one, to| to ? (FileUtils.mkdir_p("#{@repo}/#{File.dirname(to)}"); File.rename("#{@repo}/#{one}", "#{@repo}/#{to}")) : File.delete("#{@repo}/#{one}") }
     git("add", "-A"); git("commit", "-q", "--allow-empty", "-m", message)
     @head = git("rev-parse", "HEAD")
+    # The last upload was of this commit, which is a moment old.
+    git("tag", "ios-build-1", @sent) if @sent
     # As a checkout without the commit before it.
     File.write("#{@repo}/.git/shallow", "#{@head}\n") if @shallow
     # Left there by the run before, and what isn't Blood's.
@@ -115,7 +127,7 @@ class World
     File.write("#{calls}.view", JSON.dump(tagName: "v0.1.2", url: "u"))
     File.write("#{calls}.pulls", JSON.dump(labelled ? [{ number: 5, title: "It", mergeCommit: { oid: @head } }] : []))
     @github = { "github.event_name" => event, "github.ref" => ref, "github.token" => "a-token", "github.repository" => "o/r", "github.workspace" => @repo, "runner.temp" => @temp,
-                "github.base_ref" => "some/base", "github.ref_name" => "main", "github.event.pull_request.head.repo.full_name" => from }
+                "inputs.force" => @force, "github.base_ref" => "some/base", "github.ref_name" => "main", "github.event.pull_request.head.repo.full_name" => from }
     @outer = { "PATH" => "#{at}/bin:/usr/bin:/bin:/usr/sbin:/sbin:#{File.dirname(`which jq`.strip)}", "HOME" => "#{at}/home", "CALLS" => calls, "FAIL" => fails, "RUNNER_TEMP" => @temp,
                "GITHUB_WORKSPACE" => @repo, "GITHUB_REPOSITORY" => "o/r", "GITHUB_SHA" => @head, "GITHUB_EVENT_NAME" => event, "GITHUB_STEP_SUMMARY" => "#{at}/summary" }
     @log, @jobs, @ended = +"", [], {}
@@ -207,8 +219,7 @@ end
 
 # The room on the disk. What is needed is enough.
 case_of("room enough: it is looked at before the check and before the beta", BETA, room: [NEEDS, AFTER]) do |w|
-  seen = w.notes.grep(/^(kept|toolchain) |#{LOOKS}/).map { |one| one[/^kept in .*home\K.*|^kept room .*|^\w+/] }
-  ok("  each time before anything else is made, and what is kept for pull requests goes first when 12 GB aren't free", seen == ["kept room 12", "/Library/Caches/clawban-blood-kept", "df", "toolchain"] * 2, w.notes)
+  ok("  each time before anything else is made, and what is kept for pull requests goes first when 12 GB aren't free", room_of(w) == ROOM * 2, w.notes)
 end
 case_of("the kept databases can't be cleared away: what is free decides", BETA, fails: "kept", room: [NEEDS, AFTER])
 { "too little" => [NEEDS - 1], "none" => [0], "a word" => ["-"], "nothing" => [""] }.each do |what, room|
@@ -275,10 +286,44 @@ at_once do
   ok("ci.yml has one job, with the name that main requires", CI["jobs"].keys == ["build-and-test"] && !job.key?("name"), CI["jobs"].keys)
   others = Dir["#{ROOT}/.github/workflows/*.yml"].reject { |one| one.end_with?("/ci.yml") }.map { |one| File.read(one)[/^on:.*?^\S/m] }
   ok("  a label starts it too, so that a release is checked from nothing, and starts nothing else", (CI[true] || CI["on"])["pull_request"]["types"].sort == %w[labeled opened reopened synchronize] && others.size == 2 && others.none? { |one| one.include?("types") }, others)
-  ok("  nothing else knows where databases are kept, and a release only clears them away", TEXT.scan(CLEARS).size == 2 && !TEXT.gsub(CLEARS, "").match?(/kept\.py|KEPT/) && Dir["#{ROOT}/.github/workflows/*.yml", "#{ROOT}/blood/pack/*", "#{ROOT}/scripts/**/*"].select { |one| File.file?(one) && File.binread(one).match?(/clawban-blood-kept|KEPT=/n) }.sort == %w[ci rune-release].map { |one| "#{ROOT}/.github/workflows/#{one}.yml" })
+  ok("  nothing else knows where databases are kept, and a release and the iPhone app only clear them away", [TEXT, IOS_TEXT].all? { |one| one.scan(CLEARS).size == 2 && !one.gsub(CLEARS, "").match?(/kept\.py|KEPT/) } && Dir["#{ROOT}/.github/workflows/*.yml", "#{ROOT}/blood/pack/*", "#{ROOT}/scripts/**/*"].select { |one| File.file?(one) && File.binread(one).match?(/clawban-blood-kept|KEPT=/n) }.sort == %w[ci ios rune-release].map { |one| "#{ROOT}/.github/workflows/#{one}.yml" })
   sum = job["steps"].sum { |one| one["timeout-minutes"].to_i }
   ok("  its limit is at least 10 minutes more than its steps' together", job["timeout-minutes"] >= sum + 10, "sum #{sum}, job #{job["timeout-minutes"]}")
   ok("  it has the base of the PR in its checkout", job["steps"][0]["with"]["fetch-depth"] == 2, job["steps"][0])
+end
+
+# The iPhone app: archived for a pull request, uploaded for a push to main.
+NEEDS_IOS = IOS_TEXT.scan(/space\.sh (\d+)/).map { |one| one[0].to_i * 1_048_576 }.max
+ARCHIVE, UPLOAD = %w[toolchain iphone], %w[toolchain upload]
+def iphone(what, wants, files: ["blood/ios/main.blood"], room: [NEEDS_IOS], **how, &more)
+  case_of("ios.yml, #{what}", wants, flow: IOS, files: files, room: room, **how, &more)
+end
+[["a pull request: an archive", ARCHIVE, ["build"], { event: "pull_request", ref: "refs/pull/5/merge", from: "o/r" }], ["a push to main: an upload", UPLOAD, ["testflight"], {}]].each do |what, wants, jobs, how|
+  iphone(what, wants, jobs: jobs, **how) do |w|
+    ok("  room is looked for before Blood is fetched, and what is kept for pull requests goes first when 12 GB aren't free", room_of(w) == ROOM, w.notes)
+    ok("  Blood and its packages are the run's own", w.signs.match?(%r{\A#{w.temp}/blood\.\w{6}/blood/home/\.cache/blood/pkgs wait=#{jobs == ["testflight"] ? 1 : ""}\z}), w.signs)
+    ok("  no step is given a token", w.envs.all? { |one| one[5] == "" && one[6] == "0" }, w.envs)
+    ok("  the archive has no version of an upload", w.calls.last == "iphone archive 0.0.1 1", w.calls) if jobs == ["build"]
+  end
+  iphone("  too little room: nothing is fetched, and the job fails", [], jobs: jobs, room: [NEEDS_IOS - 1], good: false, **how) { |w| ok("  and it says for what", w.log.include?("and the iPhone app needs #{NEEDS_IOS / 1_048_576} GB"), w.log) }
+  iphone("  the kept databases can't be cleared away: what is free decides", wants, jobs: jobs, fails: "kept", **how)
+  iphone("  Blood can't be fetched: nothing is built, and nothing is left", wants[0, 1], jobs: jobs, fails: "toolchain", good: false, **how)
+  iphone("  the last step fails: the job does, and nothing is left", wants, jobs: jobs, fails: wants.last, good: false, **how)
+  iphone("  what it built can't be removed: Blood's own folder goes all the same, and the job fails", wants, jobs: jobs, fails: "tracked", good: false, kept: true, **how)
+end
+iphone("one from a fork runs nothing", [], jobs: [], event: "pull_request", ref: "refs/pull/5/merge", from: "somebody/r")
+{ "HEAD" => "nothing changed since the last upload", "HEAD^" => "the last upload is less than a day old" }.each do |sent, what|
+  iphone("#{what}: no upload", [], jobs: ["testflight"], sent: sent, room: [0]) { |w| ok("  and nobody looks at the disk or clears it", room_of(w).empty?, w.notes) }
+end
+by_hand = { event: "workflow_dispatch", jobs: %w[build testflight] }
+iphone("by hand on main: an archive, and an upload only when it is due", ARCHIVE, sent: "HEAD^", **by_hand)
+iphone("by hand on main with `force`: an upload at any time", ARCHIVE + UPLOAD, sent: "HEAD", force: "true", **by_hand)
+iphone("by hand on a branch: an archive alone, also with `force`", ARCHIVE, event: "workflow_dispatch", ref: "refs/heads/some/branch", force: "true", jobs: ["build"])
+at_once do
+  build, sends = IOS["jobs"].values_at("build", "testflight")
+  ok("ios.yml has these two jobs, and the upload alone may write", IOS["jobs"].size == 2 && IOS["permissions"] == { "contents" => "read" } && !build.key?("permissions") && sends["permissions"] == { "contents" => "write" }, IOS["jobs"].keys)
+  ok("  the archive's checkout keeps no token, and the upload's is all of main with its tags", build["steps"][0]["with"]["persist-credentials"] == false && sends["steps"][0]["with"].values_at("ref", "fetch-depth") == ["main", 0], sends["steps"][0])
+  ok("  one upload at a time, and none is cut off", sends["concurrency"]["cancel-in-progress"] == false && IOS["concurrency"]["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}", sends["concurrency"], IOS["concurrency"])
 end
 
 # The one script that removes a build folder, in a repo of its own for each case. Other folders lie beside it.
@@ -313,7 +358,7 @@ clear("git doesn't ignore it", / stays: git doesn't ignore it/) { |path, repo| F
 clear("git tracks a file in it", / stays: git tracks something in it/) { |path, _, git| git["add", "-f", path] }
 [[], [""], ["blood"], ["build/other"], ["blood/build/"], ["blood/../build/other"], %w[blood/build build/other]].each { |args| clear("asked for #{args}", /::error::clear.sh removes blood\/build, and nothing else/, args: args) }
 at_once do
-  [["check", FLOW], ["release", FLOW], ["build-and-test", CI]].each do |name, flow|
+  [["check", FLOW], ["release", FLOW], ["build-and-test", CI], ["build", IOS], ["testflight", IOS]].each do |name, flow|
     steps = flow["jobs"][name]["steps"]
     ok("#{name}: right after the checkout it clears, before anything else", steps[0]["uses"].to_s.start_with?("actions/checkout") && steps[1]["run"] == "blood/scripts/pack/clear.sh blood/build || true" && !steps[1].key?("if"), steps[0, 2])
   end
@@ -330,13 +375,13 @@ at_once do
   ok("it can only publish as a dry run", calls.size == 1 && calls.all? { |one| one.match?(/publish\.sh --dry-run /) }, calls)
   uses = dry["steps"].map { |one| one["uses"] }.compact
   ok("it leaves no token in its checkout", uses == ["actions/checkout@v4"] && dry["steps"][0]["with"]["persist-credentials"] == false, dry["steps"][0])
-  FLOW["jobs"].each do |name, job|
+  FLOW["jobs"].merge(IOS["jobs"]).each do |name, job|
     steps = job["steps"].select { |one| one["run"] }
     sum = steps.sum { |one| one["timeout-minutes"].to_i }
     ok("#{name}: each step has a limit, and the job's is at least 10 minutes more than their sum", steps.size > 2 && steps.all? { |one| one["timeout-minutes"] } && job["timeout-minutes"] >= sum + 10,
        "sum #{sum}, job #{job["timeout-minutes"]}", steps.reject { |one| one["timeout-minutes"] })
   end
-  runs = Dir[*%w[blood/pack/* scripts/ci-*-plan.sh blood/scripts/pack/* blood/proofs/signtrial/**/* .github/workflows/rune-release.yml].map { |one| "#{ROOT}/#{one}" }] - [File.expand_path(__FILE__)]
+  runs = Dir[*%w[blood/pack/* scripts/ci-*-plan.sh blood/scripts/pack/**/* .github/workflows/rune-release.yml].map { |one| "#{ROOT}/#{one}" }] - [File.expand_path(__FILE__)]
   python = runs.select { |one| File.file?(one) && File.binread(one).gsub(CLEARS, "").match?(/python|\.py\b/in) }
   ok("nothing that it runs needs Python, but for blood/scripts/check.sh, and what clears kept databases away may fail", runs.size > 10 && python.empty?, python)
   ok("only the release job may write", FLOW["jobs"].select { |_, job| job["permissions"].to_h.value?("write") }.keys == ["release"])

@@ -7,7 +7,7 @@
 #   major.minor is BASE below. Build number = commit count of HEAD.
 # - The app is blood/ios/app. Only here does it get its real id and a signature: blood/ios/app/build.sh archives and looks it over.
 # - Signing: "Apple Distribution" from the login keychain + the "Clawban iOS App Store" profile, which
-#   clawban-xtask ios-signing creates/renews through the App Store Connect API.
+#   scripts/app-store.sh ios-signing creates/renews through the App Store Connect API.
 # - Credentials: the App Store Connect API key env file on the build Mac (never in GitHub):
 #   $CLAWBAN_ASC_ENV, default ~/.donzo-release/env (DONZO_ASC_KEY_ID / _ISSUER_ID / _KEY_PATH).
 # - After a successful upload it tags HEAD ios-build-<n> and pushes the tag; scripts/ci-ios-plan.sh diffs against it.
@@ -28,16 +28,12 @@ export DONZO_ASC_KEY_ID DONZO_ASC_ISSUER_ID DONZO_ASC_KEY_PATH
 auth=(-allowProvisioningUpdates -authenticationKeyPath "$DONZO_ASC_KEY_PATH"
       -authenticationKeyID "$DONZO_ASC_KEY_ID" -authenticationKeyIssuerID "$DONZO_ASC_ISSUER_ID")
 
-if [ -n "${ARCHIVE_ONLY:-}" ]; then
-  rust/scripts/xtask.sh ios-signing --signing-only
-else
-  rust/scripts/xtask.sh ios-signing
-fi
+scripts/app-store.sh ios-signing
 
 build="$(git rev-list --count HEAD)"
 # major.minor: each upload adds the next patch (1.0.1, 1.0.2, ...). "1.1" starts 1.1.0.
 BASE=1.0
-version="$(rust/scripts/xtask.sh testflight-status --next-version "$BASE")"
+version="$(scripts/app-store.sh testflight-status --next-version "$BASE")"
 echo "Clawban iOS $version ($build)"
 rm -rf build/ios/export
 blood/ios/app/build.sh archive "$version" "$build" PRODUCT_BUNDLE_IDENTIFIER=com.sidpremkumar.clawban.ios CODE_SIGNING_ALLOWED=YES CODE_SIGN_STYLE=Manual \
@@ -74,5 +70,5 @@ if [ -z "${NO_TAG:-}" ]; then
 fi
 
 if [ -z "${NO_WAIT:-}" ]; then
-  rust/scripts/xtask.sh testflight-status "$build"
+  scripts/app-store.sh testflight-status "$build"
 fi

@@ -123,7 +123,7 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
         .Agent(.Start { card, how }) => start_card(card, how, errand.by_user)?
         .Agent(.Detach { card }) => detach(card, errand.by_user)?
         .Agent(.Send { thread, text, deliver, reset_loop, .. }) => send_on(errand, thread, text, deliver, reset_loop, mut more)?
-        .Agent(.Push { thread, .. }) => if !errand.by_user && asks_user(agent_now(thread)) { .Err(failed(.Refused, ASKS)) } else { match (try got_in(errand, mut more)) { .Ok(_) => .Ok(()), .Err(why) => .Err(why.clone()) } }
+        .Agent(.Push { thread, .. }) => if !errand.by_user && asks_user(agent_now(thread)) { .Err(outside.failed(.Refused, ASKS)) } else { (try got_in(errand, mut more)).map({ move _ => () }) }
         .Crew(.Settle { board, seat, settled }) => {
             // With nobody there by now there is nothing to do. The board shows nothing of it.
             let .Some(who) = data.of_boards({ boards => seated(boards, board, seat).0 })? ?? .None else { return .Ok(()) }
@@ -137,21 +137,12 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
         .Crew(.Review { board, with, .. }) => chat_one(errand.command, board, with)?
         .Crew(.NotifyUser { .. }) => if errand.command is .Crew(what) { notify(what)? } else { .Ok(()) }
         .Crew(.Seat { .. }) => if errand.leaver is .Some(who) { leave(who.thread_id, who.rex) } else { .Ok(()) }
-        .Canvas(.Draw { .. }) => match (try Drawer.draw(errand)) {
-            .Ok(drawn) => { more.drawn = .Some(drawn.clone()); .Ok(()) }
-            .Err(why) => .Err(why.clone())
-        }
+        .Canvas(.Draw { .. }) => (try Drawer.draw(errand)).map({ move drawn => more.drawn = .Some(drawn) })
         .Pull(.Act { pull, act: .Run { action } }) => own_command(pull, action, mut more)?
         .Card(.Delete { .. }) => { if errand.ends is .Some(agent) { Passes.revoke(agent) }; .Ok(()) }
         .Board(.Delete { board }) => { Passes.end_on(board); .Ok(()) }
-        .Board(.Sweep { board, picks }) => match sweep(board, picks, errand.by_user)? {
-            .Ok(went) => { more.swept = .Some(went.clone()); .Ok(()) }
-            .Err(why) => .Err(why.clone())
-        }
-        .Board(what) => match first(what)? {
-            .Ok(answer) => { more = answer.clone(); .Ok(()) }
-            .Err(why) => .Err(why.clone())
-        }
+        .Board(.Sweep { board, picks }) => sweep(board, picks, errand.by_user)?.map({ move went => more.swept = .Some(went) })
+        .Board(what) => first(what)?.map({ move answer => more = answer })
         .Agent(what) => try agent_does(what, errand.by_user)
         .Pull(.Act { pull, act }) => try outside.GitHub.act(pull, act)
         .App(what) => try app_done(what)
@@ -164,7 +155,7 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
     }
 }
 
-priv fn nothing_for() -> Result<(), outside.Failed> { .Err(failed(.NotReady, NOT_YET)) }
+priv fn nothing_for() -> Result<(), outside.Failed> { .Err(outside.failed(.NotReady, NOT_YET)) }
 
 /// The issue a card refers to goes to the state for the column the card went to, on a board that isn't Linear's. Nothing else of the issue
 /// changes, and the card stays where it is, whatever comes of this. The log says how it went.
@@ -212,30 +203,24 @@ priv fn followed(issue: base.TextId<base.of.LinearIssue>, role: data.ColumnRole,
     let .Err(why) = came else { return .Ok("$name went to ${to.name} in Linear, after its card.") }
     let is_unsure: bool = may_have_happened(why)
     if is_unsure || was_unsure { let _ = Pocket.unsure(issue.text, true) }
-    .Err(if is_unsure { failed(.TimedOut, "Nobody knows whether $name moved with its card in Linear.") } else { outside.Failed { fault: why.fault, why: "$name didn't move with its card. ${why.why}", quoted: why.quoted.clone() } })
+    .Err(if is_unsure { outside.failed(.TimedOut, "Nobody knows whether $name moved with its card in Linear.") } else { outside.Failed { fault: why.fault, why: "$name didn't move with its card. ${why.why}", quoted: why.quoted.clone() } })
 }
 
 /// The state the issue has in Linear now, and the one of its team's that it should have.
 priv fn states_of(issue: base.TextId<base.of.LinearIssue>, role: data.ColumnRole, column: str) -> (base.TextId<base.of.LinearState>, data.Named) needs { outside.Linear } fails { outside.Failed } {
     let found: Vec<data.Issue> = outside.Linear.issues(.One(issue.text.clone()))?
-    if found.is_empty() { fail failed(.NotFound, "Linear doesn't have it any more.") }
-    let to: data.Named = data.state_for(outside.Linear.names(.LinearStates { team: found[0].team.text.clone() })?, role, column) ?? fail failed(.Refused, "Its team in Linear has no state for the column \"$column\".")
+    if found.is_empty() { fail outside.failed(.NotFound, "Linear doesn't have it any more.") }
+    let to: data.Named = data.state_for(outside.Linear.names(.LinearStates { team: found[0].team.text.clone() })?, role, column) ?? fail outside.failed(.Refused, "Its team in Linear has no state for the column \"$column\".")
     (found[0].state.clone(), to)
 }
 
 /// A button of the user's, by its id as the settings have it now. What it printed goes to whoever pressed it, and into no log.
 priv fn own_command(pull: str, action: str, mut more: data.Answer) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
     let page: Option<data.Page> = try { .Some(data.Engine.read(.Settings)?) } catch { data.Refused { .. } => .None, data.Gone { may_have_acted } => fail data.Gone { may_have_acted } }
-    let .Some(.Settings(all)) = page else { return .Err(failed(.NotReady, "The settings can't be read, so nothing was run.")) }
+    let .Some(.Settings(all)) = page else { return .Err(outside.failed(.NotReady, "The settings can't be read, so nothing was run.")) }
     let buttons: Vec<json.Kept<data.ReviewAction>> = all.settings.review.value.actions ?? all.board_actions
-    let .Some(one) = buttons.find({ one => one.value.id == action }) else { return .Err(failed(.NotFound, "This button isn't in the settings any more, so nothing was run.")) }
-    match (try outside.GitHub.run(pull, one.value.command)) {
-        .Ok(said) => {
-            if !said.is_empty() { more.notes.push(Passes.clean(said)) }
-            .Ok(())
-        }
-        .Err(why) => .Err(why.clone())
-    }
+    let .Some(one) = buttons.find({ one => one.value.id == action }) else { return .Err(outside.failed(.NotFound, "This button isn't in the settings any more, so nothing was run.")) }
+    (try outside.GitHub.run(pull, one.value.command)).map({ move said => if !said.is_empty() { more.notes.push(Passes.clean(said)) } })
 }
 
 /// A message to the agent of a card. Once it got through, and not when nobody knows whether it did, the engine hears that the user
@@ -260,7 +245,7 @@ priv fn send_on(errand: Errand, thread: base.TextId<base.of.Thread>, text: str, 
 priv fn delivered(errand: Errand, thread: base.TextId<base.of.Thread>, deliver: data.Deliver, mut more: data.Answer) needs { Reach } fails { outside.Failed } {
     if errand.change.is_empty() || thread.text.starts_with("rex:") { let _ = got_in(errand, mut more)?; return }
     let now: Option<data.Agent> = agent_now(thread)
-    if !errand.by_user && asks_user(now) { fail failed(.Refused, ASKS) }
+    if !errand.by_user && asks_user(now) { fail outside.failed(.Refused, ASKS) }
     let runs: bool = if now is .Some(agent) { agent.status.is_active() } else { false }
     let came: Result<bool, outside.Failed> = try got_in(errand, mut more)
     if came is .Err(why) {
@@ -307,7 +292,7 @@ priv fn agent_does(command: data.AgentCommand, by: bool) needs { outside.Agents 
         .LookAgain { .. } => ()
         .SetModel { thread, model, options } => outside.Agents.act(thread, .SetModel { model: model.clone(), options: options.clone() }, by)?
         .Rename { thread, title } => outside.Agents.act(thread, .Rename(title.clone()), by)?
-        .Start { .. } | .QuickTask { .. } | .Settle { .. } | .Detach { .. } | .Import { .. } | .ResetLoop { .. } => fail failed(.NotReady, NOT_YET)
+        .Start { .. } | .QuickTask { .. } | .Settle { .. } | .Detach { .. } | .Import { .. } | .ResetLoop { .. } => fail outside.failed(.NotReady, NOT_YET)
     }
 }
 
@@ -365,7 +350,7 @@ priv fn settle(card: base.Id<base.of.Card>, settled: bool, remove_worktree: bool
     let .Some(path) = worktree else { return .Ok(()) }
     // Asked only now, as its own agent was in it until here.
     let stays: str = match kept_by_agent(path, .Some(card))? { .Ok(.None) => return try outside.Repos.remove(path, going, allowed), .Ok(.Some(who)) => who.clone(), .Err(why) => why.why.clone() }
-    .Err(failed(.Refused, "The worktree stays. $stays"))
+    .Err(outside.failed(.Refused, "The worktree stays. $stays"))
 }
 
 /// A pane is let go of, and a thread in T3 Code goes on as it is. Neither is ended, but the pane's token is. The agent leaves the card

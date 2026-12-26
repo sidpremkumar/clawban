@@ -22,12 +22,10 @@ fn leaving(url: str) -> Option<Out> {
     if kit.text.media_kind(url) is .Some(_) { .Some(.File { path: url.clone() }) } else { .None }
 }
 
-priv fn is_plain(name: str) -> bool { !name.is_empty() && name.skip_bytes(0, { b => std.text.is_ascii_alnum(b) || b == '-' || b == '_' }) == name.len() }
-
 /// Where T3 keeps a picture that was sent along. Its id comes out of a message, so one that isn't plain letters and numbers
 /// names nothing: it could lead out of the folder.
 pub fn stored(folder: str, id: str, kind: str) -> Option<str> {
-    if !is_plain(id) || !is_plain(kind) { return .None }
+    if !base.is_plain(id) || !base.is_plain(kind) { return .None }
     let path = "$folder/$id.$kind"
     if readable(path) { .Some(path) } else { .None }
 }

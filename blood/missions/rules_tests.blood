@@ -175,7 +175,7 @@ test "who may propose a mission on a board, and what no agent sends at all" {
         let w: World = World.new()?
         let said: str = w.does(by, .Propose { board, goal: "Find water", title: .None, autonomy: .None, milestone: .None })
         assert if may { said == "" } else { said.starts_with("Only the user") }
-        for what in [data.MissionCommand.ShowLive { board, mission: .Some(id) }, .RequestReview { mission: id }, .RequestChecks { mission: id, by: .Mate }] {
+        for what in [data.MissionCommand.ShowLive { board, mission: .Some(id) }, .RequestReview { mission: id }] {
             assert by == .User || w.does(by, what).starts_with("Only the user decides that")
         }
     }
@@ -342,7 +342,7 @@ test "nothing an agent sends changes a plan that waits, but a new plan" {
         .Answer { mission: id, question: nil<base.of.Question>(), answer: "The last" }, .Ask { mission: id, question: data.QuestionDraft { question: "Another?" } }
         .Prove { mission: id, stage: .Some("S1"), card: .None, proof: "Saw it", head: .Some("abc1234567890"), meets: [data.PassingDraft { id: "AC-1", evidence: .Some("Saw it") }] }
         .Amend { mission: id, amendment: data.AmendmentDraft { affected_stages: ["S1"], reason: "r", summary: "s" } }, .Continue { mission: id, stage: .None }
-        .Check { mission: id, check: data.CheckDraft { kind: .Bugs, passed: true, summary: "Fine" } }, .RequestChecks { mission: id, by: .Mate }, .RequestReview { mission: id }
+        .Check { mission: id, check: data.CheckDraft { kind: .Bugs, passed: true, summary: "Fine" } }, .RequestReview { mission: id }
     ]
     for change in edits { refused.push(.Edit { mission: id, edits: [change.clone()] }) }
     let free: Vec<data.MissionCommand> = [.Edit { mission: id, edits: [.Notes("Changed")] }]

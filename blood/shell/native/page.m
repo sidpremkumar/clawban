@@ -150,13 +150,9 @@ uint64_t shell_page_passes(uint64_t up, uint64_t down, double dx, double dy) {
     return fabs(dy) >= fabs(dx) && ((dy > 0 && !up) || (dy < 0 && !down));
 }
 
-static NSString *text(const uint8_t *bytes, size_t len) {
-    return [[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding] ?: @"";
-}
-
 // Whether a page may have `url` opened outside of it, `since` seconds after the user pressed something in it.
 uint64_t shell_page_opens(const uint8_t *url, size_t len, double since) {
-    NSString *kind = [NSURL URLWithString:text(url, len)].scheme.lowercaseString ?: @"";
+    NSString *kind = [NSURL URLWithString:shell_text(url, len)].scheme.lowercaseString ?: @"";
     return since >= 0 && since < 1 && [@[@"https", @"http", @"clawban"] containsObject:kind];
 }
 
@@ -332,7 +328,7 @@ uint64_t shell_page_show(uint64_t host, uint32_t slot, const uint8_t *html, size
     }
     // Without it a page flashes white while it loads.
     set_unpublished(page, @"drawsBackground", !clear);
-    [page show:text(html, len)];
+    [page show:shell_text(html, len)];
     return (uint64_t)(__bridge void *)page;
 }
 
@@ -343,7 +339,7 @@ void shell_page_zoom(uint64_t host, uint32_t slot, float zoom) { g_pages[key(hos
 // Calls the function `name` of the page, if it has one, now or as soon as it is loaded.
 void shell_page_tell(uint64_t host, uint32_t slot, const uint8_t *name, size_t name_len, const uint8_t *json, size_t json_len) {
     ShellPage *page = g_pages[key(host, slot)];
-    NSArray<NSString *> *words = @[text(name, name_len), text(json, json_len)];
+    NSArray<NSString *> *words = @[shell_text(name, name_len), shell_text(json, json_len)];
     if (page.loaded) [page tell:words]; else [page.told addObject:words];
 }
 

@@ -16,7 +16,7 @@
 @implementation DragProbe
 @end
 
-void shell_start(void), shell_watch(uint64_t), shell_stay_back(uint64_t), shell_moving_run(uint64_t, uint64_t);
+void shell_start(void), shell_watch(uint64_t), shell_moving_run(uint64_t, uint64_t);
 void shell_composer_open(uint64_t, uint32_t), shell_composer_name(uint64_t, uint32_t, const uint8_t *, size_t, const uint8_t *, size_t);
 
 uint64_t shell_composer_heard(uint64_t, uint32_t);
@@ -120,16 +120,6 @@ int main(void) {
     @autoreleasepool {
         shell_start();
         NSApp.activationPolicy = NSApplicationActivationPolicyProhibited;
-        // Nothing comes to the front here: what is counted is AppKit's own method, played.
-        static int fronts;
-        method_setImplementation(class_getInstanceMethod(NSApplication.class, @selector(activateIgnoringOtherApps:)), imp_implementationWithBlock(^(id app, BOOL others) { (void)app, (void)others, fronts++; }));
-        const int wants[] = { 1, 0, 0, 1, 1 };
-        const uint64_t says[] = { 0, 1, 1, 0, 0 };
-        for (int i = 0; i < 5; i++) {
-            fronts = 0, shell_stay_back(says[i]), [NSApp activateIgnoringOtherApps:YES];
-            failed += fronts != wants[i];
-            printf("%s an app that %s\n", fronts == wants[i] ? "ok  " : "FAIL", says[i] ? "stays behind" : "comes to the front");
-        }
         const char *names[] = { "the slot is there first", "the box is opened before there is a slot", "the slot is there and hidden" };
         for (uint64_t i = 0; i < 6; i++) {
             uint64_t first = i % 3;

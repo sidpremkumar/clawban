@@ -78,8 +78,7 @@ priv fn new_item(asked: data.InboxDraft, at: base.Moment) -> data.InboxItem fail
 }
 
 priv fn open_item(board: data.Board, id: base.TextId<base.of.InboxItem>) -> u64 fails { data.Refused } {
-    for i in 0..board.inbox.len() { if board.inbox[i].value.id == id && board.inbox[i].value.resolved_at.is_none() { return i } }
-    fail no("That inbox item isn't open any more.")
+    board.inbox.find_index({ item => item.value.id == id && item.value.resolved_at.is_none() }) ?? fail no("That inbox item isn't open any more.")
 }
 
 /// The minion only withdraws what it brought, and a card's agent has no say, even with the user's words in its mouth.

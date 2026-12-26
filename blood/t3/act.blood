@@ -71,7 +71,7 @@ priv fn Errand.do_it(mut e: Errand, what: outside.AgentAct)
             e.tell(if same { "thread.model-selection.set" } else { "provider.switch" }, [("modelSelection", object(choice))])?
         }
         .Settle(true) => {
-            if e.is_running() { fail failed(.Refused, "This thread is still running. Settle it once the agent has finished.") }
+            if e.is_running() { fail outside.failed(.Refused, "This thread is still running. Settle it once the agent has finished.") }
             e.tell("thread.settle", [])?
         }
         .Settle(false) => e.tell("thread.unsettle", [("reason", quoted("user"))])?,
@@ -97,12 +97,12 @@ priv fn Errand.show(e: Errand) needs { outside.Programs, outside.Desktop, std.sy
     let said = json.parsed(t3(["thread", "show", "--messages", "1", "--json", as_id(e.thread)?], "", e.due, .Look)?)
     let link: str = (if said.get_view("thread") is .Some(thread) { json.text_in(thread, "link") } else { Option<str>.None }) ?? ""
     // Any other address could start something the user doesn't expect.
-    let .Some(page) = base.thread_page(link, e.thread) else { fail failed(.Refused, "T3 Code gave no address of this thread that Clawban knows, so nothing was opened.") }
+    let .Some(page) = base.thread_page(link, e.thread) else { fail outside.failed(.Refused, "T3 Code gave no address of this thread that Clawban knows, so nothing was opened.") }
     if outside.Desktop.grant(.Show { what: page.clone(), app: .Some(data.T3_BUNDLE) })? { return }
-    if !outside.Desktop.grant(.Show { what: page, app: .None })? { fail failed(.NotReady, "Clawban's window didn't open that thread.") }
+    if !outside.Desktop.grant(.Show { what: page, app: .None })? { fail outside.failed(.NotReady, "Clawban's window didn't open that thread.") }
 }
 
-priv fn asks_user() -> outside.Failed { failed(.NotReady, "The agent waits for the user's answer, so nothing else reaches it until then.") }
+priv fn asks_user() -> outside.Failed { outside.failed(.NotReady, "The agent waits for the user's answer, so nothing else reaches it until then.") }
 
 /// Whether it waits for the user while somebody else acts. Fails when T3's database can't say.
 priv fn Errand.is_asking(mut e: Errand) -> bool needs { Sqlite, std.sys.Clock } fails { outside.Failed } {
@@ -129,7 +129,7 @@ fn Errand.tell(e: Errand, kind: str, more: Vec<(str, str)>)
 }
 
 fn new_id() -> str needs { std.sys.Random } fails { outside.Failed } {
-    let id = std.Uuid.v4() catch { e => fail failed(.Refused, "Couldn't make an id for the request.") }
+    let id = std.Uuid.v4() catch { e => fail outside.failed(.Refused, "Couldn't make an id for the request.") }
     id.text()
 }
 
@@ -206,7 +206,7 @@ priv fn Errand.put_first(mut e: Errand, text: str, before: Queue)
     e.go_next(queue, run ?? "", mut began)?
 }
 
-priv fn picked_up() -> outside.Failed { failed(.NotFound, "That message isn't queued any more: the agent has already picked it up.") }
+priv fn picked_up() -> outside.Failed { outside.failed(.NotFound, "That message isn't queued any more: the agent has already picked it up.") }
 
 /// Has the queued run `run` go into the turn, or in its place. With no turn it starts.
 priv fn Errand.push(mut e: Errand, run: str, deliver: data.Deliver)
@@ -267,5 +267,5 @@ priv fn Errand.go_next(mut e: Errand, queue: Queue, mine: str, mut began: bool)
         // T3 holds the queue after a stop, so it has to be started here.
         if now.active.is_none() { return e.start_next(mine)? }
     }
-    fail failed(.TimedOut, "It didn't stop within ten seconds, and the message stays first in the queue.")
+    fail outside.failed(.TimedOut, "It didn't stop within ten seconds, and the message stays first in the queue.")
 }

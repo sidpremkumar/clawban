@@ -60,16 +60,16 @@ The last two columns are filled in as each step closes.
 | --- | ---: | ---: | --- | --- |
 | [1 Measuring](#1-measuring) | 0 | 1,201 | | |
 | [2 Window](#2-window) | 15,759 | 15,216 | | |
-| [3 Board and chat](#3-board-and-chat) | 7,832 | 6,483 | | |
-| [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,447 | 1,093 |
-| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,814 | 5,293 | | |
-| [6 Data, rules and engine](#6-data-rules-and-engine) | 28,768 | 32,870 | | |
-| [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,237 | 5,542 | | |
-| [8 Other Mac screens](#8-other-mac-screens) | 30,939 | 25,726 | | |
-| [9 iPhone](#9-iphone) | 4,856 | 2,884 | | |
-| [10 Updates and signing](#10-updates-and-signing) | 2,037 | 2,418 | | |
+| [3 Board and chat](#3-board-and-chat) | 7,805 | 6,483 | | |
+| [4 Early proofs](#4-early-proofs) | 0 | 0 | 902 | 561 |
+| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,773 | 5,291 | | |
+| [6 Data, rules and engine](#6-data-rules-and-engine) | 28,553 | 32,870 | | |
+| [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,209 | 5,542 | | |
+| [8 Other Mac screens](#8-other-mac-screens) | 30,746 | 25,726 | | |
+| [9 iPhone](#9-iphone) | 4,827 | 3,029 | | |
+| [10 Updates and signing](#10-updates-and-signing) | 1,998 | 2,500 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 0 | 0 | | |
-| **Total** | **104,242** | **97,633** | | |
+| **Total** | **103,670** | **97,858** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -80,11 +80,11 @@ The captain has set every row anew since, and those of steps 2, 5, 6 and 8 once 
 too low, and no feature was added for it. **Product code, counted without the proofs, stays within 102,500 lines. That is
 the working limit, which the captain allowed, until one clean-up round over all the code, after the features are in and before step 11.** It is
 exceeded now by the mends of the sweeps and by movement, which the captain accepted up to the number in `scripts/budget.txt`, never above 104,300. It is
-a loan until the clean-up round, after which it is below 101,000 again. Then
-the saving is measured, and the final number is settled with it, below 101,000. That round takes out what is written twice, and no feature,
-test or check is cut for it. The rows add up to 104,242. Below that, lines may move between steps when the pull request names it.
-Step 4 is three proofs, and step 12 removes them, so its row is 0. Until then
-`blood/scripts/budget.txt` allows them the lines they have.
+a loan until the clean-up round. After that round, the removal of `takeover` and the saving of windows, the limit is 103,050. The earlier aim of
+less than 101,000 wasn't reached. That round takes out what is written twice, and no feature,
+test or check is cut for it. The rows add up to 103,670. Below that, lines may move between steps when the pull request names it.
+Step 4 is the one proof that is left, and step 12 removes it, so its row is 0. Until then
+`blood/scripts/budget.txt` allows it the lines it has.
 
 950 lines of product went to tests: 800 to steps 6 and 7, of which steps 2 and 3 gave 300 each and steps 11 and 12 gave 200, and 150 to
 step 2's own, with the made-up pages that moved out of the app into a test program. No feature is cut for it.
@@ -180,7 +180,7 @@ memory when hidden.
 
 ### 3 Board and chat
 
-*Budget: 7,832 lines, 6,483 of tests.*
+*Budget: 7,805 lines, 6,483 of tests.*
 
 The board and one chat screen on made-up data. Text in past messages can be selected across paragraphs, as in the Rust app.
 
@@ -192,7 +192,7 @@ The board and one chat screen on made-up data. Text in past messages can be sele
 
 ### 4 Early proofs
 
-*Budget: none that lasts, since step 12 removes them. Until then up to 2,447 lines, 1,093 of tests. Beside steps 1 to 3, and never holding them up.*
+*Budget: none that lasts, since step 12 removes them. Until then up to 902 lines, 561 of tests. Beside steps 1 to 3, and never holding them up.*
 
 These cards work in `blood/proofs/`, so later cards find the code and the findings there.
 
@@ -214,7 +214,7 @@ the user's.
 
 ### 5 Interfaces and shared layers
 
-*Budget: 7,814 lines, 5,293 of tests.*
+*Budget: 7,773 lines, 5,291 of tests.*
 
 The interfaces between steps 6 to 10, fixed first by PR, and the shared layers: storage, HTTP, JSON, secrets.
 
@@ -224,7 +224,7 @@ The interfaces between steps 6 to 10, fixed first by PR, and the shared layers: 
 
 ### 6 Data, rules and engine
 
-*Budget: 28,768 lines, 32,870 of tests.*
+*Budget: 28,553 lines, 32,870 of tests.*
 
 Records, the domain with its missions, monitor, notify, sync, T3, Rex, Linear, GitHub, Grafana, worktrees. When it joins, the app is
 measured again, against the whole Rust app.
@@ -235,7 +235,7 @@ measured again, against the whole Rust app.
 
 ### 7 MCP, bridge and hook
 
-*Budget: 6,237 lines, 5,542 of tests.*
+*Budget: 6,209 lines, 5,542 of tests.*
 
 The MCP server, its 55 tools, the bridge and the Rex hook, compared with Rust call by call.
 
@@ -245,7 +245,7 @@ The MCP server, its 55 tools, the bridge and the Rex hook, compared with Rust ca
 
 ### 8 Other Mac screens
 
-*Budget: 30,939 lines, 25,726 of tests.*
+*Budget: 30,746 lines, 25,726 of tests.*
 
 Captain, missions, card, PR review, settings, canvases, bridge, inbox, search, import, tour.
 
@@ -254,7 +254,7 @@ Captain, missions, card, PR review, settings, canvases, bridge, inbox, search, i
 
 ### 9 iPhone
 
-*Budget: 4,856 lines, 2,884 of tests.*
+*Budget: 4,827 lines, 3,029 of tests.*
 
 The iPhone app, compared with the Rust one; on a real iPhone if the user can lend one.
 
@@ -263,7 +263,7 @@ The iPhone app, compared with the Rust one; on a real iPhone if the user can len
 
 ### 10 Updates and signing
 
-*Budget: 2,037 lines, 2,418 of tests.*
+*Budget: 1,998 lines, 2,500 of tests.*
 
 Bundling, signing and Sparkle updates, with the Rust app updating to Blood and back in a lab; the TestFlight build script.
 
@@ -443,7 +443,7 @@ on; the captain checks and merges into `feat/blood-port`.
 - Never port 47821, the real data folder or preferences, or a bundle with the installed app's id.
 - Only made-up data in the repo.
 
-Out of scope: merging into `main`, releasing and uploading. `rust/` was removed in a PR of its own; where this plan speaks of it, it is in git's history.
+Out of scope: merging into `main`, releasing and uploading. `rust/` is gone; where this plan speaks of it, it is in git's history.
 
 ## Done when
 

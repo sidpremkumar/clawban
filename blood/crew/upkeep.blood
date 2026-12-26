@@ -383,18 +383,14 @@ fn Upkeep.say(mut u: Upkeep, move what: data.Noticed) -> bool needs { data.Engin
 pub fn Upkeep.run(mut u: Upkeep) needs { Tends, std.sys.Clock } fails { data.Gone } {
     let start: data.News = data.Engine.news("", 0, 0)?
     while true {
-        let .Some(all) = move data.Boards.now()? else {
-            let _ = are_changed(mut start, .Some(moment().plus(EVERY)))?
-            continue
-        }
-        defer Shared.release(move all)
-        Shared.with(all) { boards => try {
+        let came = data.of_boards({ boards => try {
             loop {
                 let is_other: bool = are_changed(mut start, u.round(boards, moment())?)?
                 u.hear_calls(start)
                 if is_other { break }
             }
-        } }?
+        } })?
+        if move came is .Some(went) { went? } else { let _ = are_changed(mut start, .Some(moment().plus(EVERY)))? }
     }
 }
 

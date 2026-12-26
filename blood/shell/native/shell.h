@@ -23,6 +23,14 @@ void shell_wake(void);
 // Brings the app before all others (tray.m).
 void shell_to_front(void);
 
+// Text from the app, empty when it is none.
+static inline NSString *shell_text(const uint8_t *text, size_t n) { return [[NSString alloc] initWithBytes:text length:n encoding:NSUTF8StringEncoding] ?: @""; }
+// Copies `d` for the app when it fits, and answers how long it is.
+static inline uint64_t shell_copy(NSData *d, uint8_t *out, size_t cap) {
+    if (d.length && d.length <= cap) memcpy(out, d.bytes, d.length);
+    return d.length;
+}
+
 // The paths of files, with a NUL behind each.
 static inline NSData *shell_paths(NSArray<NSURL *> *files) {
     NSMutableData *all = [NSMutableData new];
@@ -70,6 +78,8 @@ void shell_folder_keep(uint64_t host, const uint8_t *path, size_t n);
 - (void)pick:(NSMenuItem *)item;
 @end
 NSMenu *shell_make_menu(const uint8_t *text, size_t len, ShellMenus *target);
+// What keeps the picks of the menu bar, or with 1 of the app's item in it.
+ShellMenus *shell_menus(uint64_t tray);
 
 // Has the slots in dialogs asked first for the clicks (slots.m).
 void shell_slots_raise(NSWindow *window);

@@ -116,7 +116,7 @@ pub layer InApp(desk: std.sync.Sink<Question>, bell: std.sys.Waker): outside.Des
             .Ok(.App(.Ok(granted))) => granted
             .Ok(.App(.Err(why))) => fail why
             .Err(data.Gone { may_have_acted: false }) => fail gone_now()
-            _ => fail failed(.TimedOut, "Clawban's engine went away before the app answered.")
+            _ => fail outside.failed(.TimedOut, "Clawban's engine went away before the app answered.")
         }
     }
 }
@@ -144,33 +144,45 @@ fn Server.hear(mut s: Server, mut hub: Hub, desk: Desk, mut waits: Vec<Waiting>)
     let (asks, backs): (Vec<data.Ask>, Vec<std.sync.Sink<Told>>) = ([], [])
     loop {
         let .Ok(Question { what, back }) = desk.questions.try_recv() else { break }
-        let call: data.Call = match move what {
-            .Call(call) => call
-            .Wish(wish) => {
-                give(move back, .Granted(s.owner.grant(wish, s.now())))
+        let told: Told = match move what {
+            .Call(call) => {
+                match move call {
+                    // They tell what they saw, and nobody else's word comes this way.
+                    .Act(ask) => if ask.by == .Clawban {
+                        asks.push(ask)
+                        backs.push(move back)
+                    } else { answer(move back, .Refused(data.Refused { why: "Only what Clawban noticed is told from inside." })) }
+                    .Read(what) => {
+                        let page: data.Reply = try { .Page(s.owner.read(what)?) } catch { why => .Refused(why) }
+                        answer(move back, page)
+                    }
+                    .News { engine, after, wait_ms } => {
+                        let news: data.News = s.owner.news(engine, after, true)
+                        if news.missed || !news.events.is_empty() || wait_ms == 0 { answer(move back, .News(news)) } else {
+                            waits.push(Waiting { back: move back, what: .News(after), until: std.sys.Clock.now() + std.num.min<u64>(wait_ms, 3_600_000) * MS })
+                        }
+                    }
+                    _ => answer(move back, .Refused(data.Refused { why: "Not from inside." }))
+                }
                 continue
             }
+            .Wish(wish) => .Granted(s.owner.grant(wish, s.now()))
             .Look => {
                 desk.lay(s.owner.boards.value)
-                give(move back, .Granted(.Done))
-                continue
+                .Granted(.Done)
             }
-            .App(wish) => {
-                if s.has_app() {
-                    let until: u64 = std.sys.Clock.now() + patience(wish) * MS
-                    waits.push(Waiting { back: move back, what: .App(s.wish(wish)), until })
-                } else { give(move back, .App(.Ok(false))) }
+            .App(wish) => if s.has_app() {
+                let until: u64 = std.sys.Clock.now() + patience(wish) * MS
+                waits.push(Waiting { back: move back, what: .App(s.wish(wish)), until })
                 continue
-            }
+            } else { .App(.Ok(false)) }
             .Late { change, reply } => {
                 s.over(mut hub, change, reply)
-                give(move back, .Granted(.Done))
-                continue
+                .Granted(.Done)
             }
             .Found { change, seen } => {
                 s.found(mut hub, change, seen)
-                give(move back, .Granted(.Done))
-                continue
+                .Granted(.Done)
             }
             .SetUp { change, came } => {
                 s.began_voice(change, came is .Ok(_))
@@ -180,46 +192,25 @@ fn Server.hear(mut s: Server, mut hub: Hub, desk: Desk, mut waits: Vec<Waiting>)
                     .Did(done.answer.clone())
                 } catch { why => .Refused(why) }
                 s.over(mut hub, change, reply)
-                give(move back, .Granted(.Done))
-                continue
+                .Granted(.Done)
             }
             .Read { what, wants, came } => {
                 s.has_read(mut hub, what, wants, came)
-                give(move back, .Granted(.Done))
-                continue
+                .Granted(.Done)
             }
             .Went { id, how } => {
                 let next: Vec<Errand> = s.owner.sent(id, how, s.now())
                 if !next.is_empty() { Outside.after(next) }
-                give(move back, .Granted(.Done))
-                continue
+                .Granted(.Done)
             }
             .Carry(command) => {
                 let Done { answers, after } = s.owner.act_all([data.Ask { change: "", by: .Clawban, command: command.clone() }], s.now())
                 let follows: Vec<Errand> = after.filter({ e => e.command != command })
                 if !follows.is_empty() { Outside.after(follows) }
-                give(move back, match answers[0] { .Ok(_) => .Carries(after.filter({ e => e.command == command })), .Err(why) => .Reply(.Refused(why.clone())) })
-                continue
+                match answers[0] { .Ok(_) => .Carries(after.filter({ e => e.command == command })), .Err(why) => .Reply(.Refused(why.clone())) }
             }
         }
-        match move call {
-            // They tell what they saw, and nobody else's word comes this way.
-            .Act(ask) => if ask.by == .Clawban {
-                asks.push(ask)
-                backs.push(move back)
-            } else { answer(move back, .Refused(data.Refused { why: "Only what Clawban noticed is told from inside." })) }
-            .Read(what) => {
-                let page: data.Reply = try { .Page(s.owner.read(what)?) } catch { why => .Refused(why) }
-                answer(move back, page)
-            }
-            .News { engine, after, wait_ms } => {
-                let news: data.News = s.owner.news(engine, after, true)
-                if news.missed || !news.events.is_empty() || wait_ms == 0 { answer(move back, .News(news)) } else {
-                    waits.push(Waiting { back: move back, what: .News(after), until: std.sys.Clock.now() + std.num.min<u64>(wait_ms, 3_600_000) * MS })
-                }
-            }
-            _ => answer(move back, .Refused(data.Refused { why: "Not from inside." }))
-        }
+        give(move back, move told)
     }
     let Done { answers, after } = if asks.is_empty() { Done { answers: [], after: [] } } else { s.owner.act_all(asks, s.now()) }
     let n: u64 = 0
@@ -240,7 +231,7 @@ fn Server.hear(mut s: Server, mut hub: Hub, desk: Desk, mut waits: Vec<Waiting>)
                 // One that never heard of it didn't do it.
                 let is_heard: bool = !s.early.any({ e => e.0 == number })
                 s.early.retain { e => e.0 != number }
-                .Some(.App(if is_heard { .Err(failed(.TimedOut, "Clawban's app didn't say whether it did that.")) } else { .Ok(false) }))
+                .Some(.App(if is_heard { .Err(outside.failed(.TimedOut, "Clawban's app didn't say whether it did that.")) } else { .Ok(false) }))
             } else { .None }
         }
         let .Some(said) = move told else {

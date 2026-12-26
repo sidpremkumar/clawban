@@ -54,7 +54,7 @@ priv fn held_until(boards: data.Workspace, board: data.Board, card: data.Card, a
 /// the crew's own.
 priv fn heard_by(boards: data.Workspace, board: data.Board, card: data.Card, agent: data.Agent) -> Option<data.Seat> {
     if (card.hands_off ?? false) || !(board.notify_captain ?? true) || board.completed_at.is_some() || is_crew(boards, board, agent.thread_id) { return .None }
-    if card.mission_id is .Some(id) && mission_of(boards, board.id, id) is .Some(mission) && mission.phase.is_open() && mission.has_mate() {
+    if card.mission_id is .Some(id) && boards.mission(board.id, id) is .Some(mission) && mission.phase.is_open() && mission.has_mate() {
         return .Some(.MissionMate(id))
     }
     if board.minion.is_some() { .Some(.Minion) } else if board.captain.is_some() { .Some(.Captain) } else { .None }

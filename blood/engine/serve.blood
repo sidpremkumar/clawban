@@ -288,7 +288,7 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
             hub.keep(id, std.sys.Clock.now() + std.num.min<u64>(wait_ms, 3_600_000) * MS)
         }
         .Granted { number, granted, why } => {
-            s.granted.push((number, if granted || why.is_empty() { .Ok(granted) } else { .Err(failed(.Refused, why)) }))
+            s.granted.push((number, if granted || why.is_empty() { .Ok(granted) } else { .Err(outside.failed(.Refused, why)) }))
             say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), false)
         }
     }

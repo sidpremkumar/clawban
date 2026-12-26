@@ -166,7 +166,7 @@ priv fn edit_card(mut card: data.Card, edits: Vec<data.CardEdit>, boards: data.W
             // The user allows a repository's commands on each board, and never on a card.
             .Rex(place) => put(mut card.rex, if place is .Some(own) { .Some(own.for_another_board()) } else { .None })
             .Mission(mission) => {
-                if mission is .Some(id) { if mission_of(boards, card.board_id, id).is_none() { fail gone("mission") } }
+                if mission is .Some(id) { if boards.mission(card.board_id, id).is_none() { fail gone("mission") } }
                 card.mission_id = mission
             }
             .TitleFollowsThread(on) => { card.title_follows_thread = flag(on) }

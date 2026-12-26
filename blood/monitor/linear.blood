@@ -78,13 +78,11 @@ priv fn Passes.at(mut p: Passes, now: base.Moment) {
     p.seen = now
     if by.ms <= 0 { return }
     p.held = p.held.minus(by)
-    for key in p.boards.keys() {
-        let pass: Pass = p.boards.lookup(key) ?? Pass {}
-        let stage: Stage = match pass.stage {
+    p.boards.for_each_mut { _, mut pass =>
+        pass.stage = match pass.stage {
             .Over(at) => .Over(at.minus(by)), .Sends { cards, since } => .Sends { cards: cards.clone(), since: since.minus(by) }, .New => .New, .Reads => .Reads
         }
-        let soon: Option<base.Moment> = if pass.soon is .Some(at) { .Some(at.minus(by)) } else { .None }
-        p.boards.insert(key.clone(), Pass { stage, soon })
+        if pass.soon is .Some(at) { pass.soon = .Some(at.minus(by)) }
     }
 }
 
@@ -118,23 +116,21 @@ fn Passes.edited(mut p: Passes, board: base.Id<base.of.Board>, now: base.Moment)
     p.boards.insert(board.text(), pass)
 }
 
-/// The user wants all boards synced now, also when Linear asked for a pause; or the settings changed, and with them the sign-in.
-pub fn Passes.at_once(mut p: Passes, now: base.Moment) {
+priv fn Passes.lets_go(mut p: Passes, now: base.Moment) {
     p.at(now)
     p.held = base.Moment { ms: 0 }
     p.is_off = false
-    for key in p.boards.keys() {
-        let pass: Pass = p.boards.lookup(key) ?? Pass {}
-        pass.soon = .Some(now)
-        p.boards.insert(key.clone(), pass)
-    }
+}
+
+/// The user wants all boards synced now, also when Linear asked for a pause; or the settings changed, and with them the sign-in.
+pub fn Passes.at_once(mut p: Passes, now: base.Moment) {
+    p.lets_go(now)
+    p.boards.for_each_mut { _, mut pass => pass.soon = .Some(now) }
 }
 
 /// The user wants this board synced now, also when Linear asked for a pause or nobody was signed in.
 pub fn Passes.wanted(mut p: Passes, board: base.Id<base.of.Board>, now: base.Moment) {
-    p.at(now)
-    p.held = base.Moment { ms: 0 }
-    p.is_off = false
+    p.lets_go(now)
     let pass: Pass = p.of(board)
     pass.soon = .Some(now)
     p.boards.insert(board.text(), pass)
