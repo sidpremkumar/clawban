@@ -27,6 +27,9 @@ priv fn draw_waiting(mut v: ui.View<In>, s: Memory, t: kit.Theme) {
     if s.offline {
         return kit.empty_state(mut v, "offline", .Empty, "moon.zzz", "Workshop isn't running", "It keeps what Clawban knows. Nothing is lost, and it shows here once Workshop is back.", t) { mut v => kit.button(mut v, "open", "Open Workshop", kit.ButtonLook {}, t, .Workshop) }
     }
+    if s.trouble != "" {
+        return kit.empty_state(mut v, "trouble", .Empty, "exclamationmark.triangle", "What this project knows can't be opened", "Workshop reports ${s.trouble}. Nothing is lost: the journal has all of it, and Clawban tries again with the next change to a board.", t) { mut v => kit.button(mut v, "open", "Open Workshop", kit.ButtonLook {}, t, .Workshop) }
+    }
     v.row("coming", ui.Box { justify: .Center, pad: ui.Insets.all(AROUND) }) { mut v => v.col("whole", ui.Box { max_w: WHOLE }) { mut v => kit.skeleton(mut v, "rows", "Opening what Clawban knows", 3, t.scaled(64.0), WHOLE, t) } }
 }
 

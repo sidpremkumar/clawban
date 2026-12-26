@@ -45,3 +45,28 @@ test "the World Graph keeps the routes of the code, and nothing else of a path, 
         }
     }
 }
+
+test "a saved key and the sign-in of an MCP server are hidden in all that the Workshop writes and tells" {
+    provide { std.sys.Host, engine.Codes, outside.CommonCrypto, worlds.Native, worlds.ProxyNative, worlds.OtelNative, work.ChanSys, web.Sys } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "ws-known-keys")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (secrets_path, home) = (dir.join("secrets")?, dir.join("home")?)
+        for path in [secrets_path.clone(), home.clone()] { std.sys.Fs.make_dir_all(path)? }
+        std.sys.Fs.write(std.path.join(secrets_path, "secrets.json"), std.bytes.of_str("{\"${outside.GRAFANA_TOKEN}\":\"plain-made-up-words\"}"))?
+        std.sys.Fs.write(std.path.join(home, ".claude.json"), std.bytes.of_str("{\"mcpServers\":{\"traces\":{\"url\":\"http://127.0.0.1:9/mcp\",\"headers\":{\"Authorization\":\"Bearer other-made-up-words\"}}}}"))?
+        let secrets = files.Folder.open(secrets_path) catch { _ => { assert false; return } }
+        provide { worlds.LiveWorlds(dir.path()), worlds.LiveProxy, worlds.LiveOtel, outside.AppleHashes, files.NoNotes, work.LiveChannels(dir.path()), web.Native.Live } {
+            let owner = GraphOwner.open(dir.path(), secrets, true) catch { _ => { assert false; return } }
+            defer owner.close()
+            let mgr = worlds.Manager.new(dir.path())
+            assert owner.redactor.clean("a plain-made-up-words b") == "a [REDACTED] b"
+            assert owner.apply_order(.DiscoverMcp { home }, mut mgr)
+            assert owner.redactor.clean("a other-made-up-words b") == "a [REDACTED] b"
+
+            // A key that is saved while the program runs counts too, and the others stay.
+            std.sys.Fs.write(std.path.join(secrets_path, "secrets.json"), std.bytes.of_str("{\"${outside.LINEAR_KEY}\":\"third-made-up-words\"}"))?
+            owner.learn_secrets(mut mgr)
+            for secret in ["plain", "other", "third"] { assert !owner.redactor.clean("$secret-made-up-words").contains(secret) }
+        }
+    }
+}

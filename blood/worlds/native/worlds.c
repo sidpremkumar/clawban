@@ -414,7 +414,7 @@ int32_t worlds_probe(uint16_t port, const uint8_t *path, size_t path_len, uint32
     }
 
     char req[768];
-    int req_len = snprintf(req, sizeof(req), "GET %s HTTP/1.1\r\nHost: 127.0.0.1:%u\r\nConnection: close\r\n\r\n", clean_path, (unsigned)port);
+    int req_len = snprintf(req, sizeof(req), "GET %s HTTP/1.1\r\nHost: localhost:%u\r\nConnection: close\r\n\r\n", clean_path, (unsigned)port);
     if (req_len <= 0 || (size_t)req_len >= sizeof(req)) { close(fd); return 0; }
 
     ssize_t sent = send(fd, req, (size_t)req_len, 0);

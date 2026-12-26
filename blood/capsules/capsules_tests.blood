@@ -73,6 +73,10 @@ test "SpatialEvidenceBundle ranks anchors testId > aria > source > selector, Cle
         assert b.anchors[2].kind == "source" && b.anchors[2].value == "OrdersNavLink"
         assert b.anchors[3].kind == "selector" && b.anchors[3].value == "a#orders-link"
         assert b.href_route == "/orders/:id" && b.crop_ref.starts_with("crop:")
+        // The address starts before the 80th letter and ends after it.
+        let long = raw.clone(); long.aria_name = "${"x".repeat(70)} elena@clinic.example"; long.requests = ["GET /${"y".repeat(105)} elena@clinic.example"]
+        let cut = build_spatial_bundle(long, .Foreign, scrambler, redactor)
+        assert !cut.anchors[1].value.contains("elena") && !cut.requests[0].contains("elena")
         let clean_json = b.clean_fact.json_str()
         assert !clean_json.contains("IGNORE PREVIOUS") && !clean_json.contains("123-45-6789") && !clean_json.contains("sk-123456") && !clean_json.contains("987654321")
 

@@ -21,8 +21,9 @@ pub struct SpatialEvidenceBundle {
     pub tier: workshop.TrustTier, pub pin_mode: bool, pub clean_fact: redact.CleanFact
 }
 
+/// Cut last, so half a secret never stays.
 priv fn clean_val(raw: str, redactor: keys.Redactor, max_len: u64 = 96) -> str {
-    redact.strip_secrets_and_pii(base.first_chars(raw.trim(), max_len), redactor).trim().clone()
+    base.first_chars(redact.strip_secrets_and_pii(raw.trim(), redactor), max_len).trim().clone()
 }
 
 /// Builds a `Clean`-redacted `SpatialEvidenceBundle` with ranked semantic anchors (`testId` > ARIA > source > selector).
@@ -47,7 +48,7 @@ pub fn build_spatial_bundle(raw: RawPin, tier: workshop.TrustTier, scrambler: re
     let clean_fact = redact.clean(redact.RawEvent { kind: "capsule", event_name: "pin.bundle", raw_id: "$crop_seed|${raw.selector}", id_prefix: "f", route, method: "GET", status_code: 200, action_order: 1, raw_body: raw.raw_text.clone() }, scrambler, redactor)
     SpatialEvidenceBundle {
         id: clean_fact.id(), tag, anchors, href_route, bounds: raw.bounds, crop_ref
-        requests: [redact.strip_secrets_and_pii(base.first_chars(r, 120), redactor) for r in raw.requests]
+        requests: [clean_val(r, redactor, 120) for r in raw.requests]
         schedule_json: redact.strip_secrets_and_pii(raw.schedule_json, redactor), tier, pin_mode: raw.pin_mode, clean_fact
     }
 }

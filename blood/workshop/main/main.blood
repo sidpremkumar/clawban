@@ -124,6 +124,7 @@ priv fn serve_loop(socket: str, place_path: str, folder: files.Folder, is_dry_ru
 
     write_ready(folder, pid, is_dry_run, engine_name)
     let manager = worlds.Manager.new()
+    graph_owner.learn_secrets(mut manager)
     defer {
         graph_owner.close_mcp_channels()
         manager.stop_all(500)
@@ -142,6 +143,7 @@ priv fn serve_loop(socket: str, place_path: str, folder: files.Folder, is_dry_ru
         let had_orders = false
         if reply is .Orders(orders) {
             had_orders = !orders.is_empty()
+            if had_orders || ticks % HEARTBEAT_EVERY == 0 { graph_owner.learn_secrets(mut manager) }
             graph_owner.remembers(orders, socket)
             for order in orders {
                 if graph_owner.apply_order(order, mut manager) { dirty = true }

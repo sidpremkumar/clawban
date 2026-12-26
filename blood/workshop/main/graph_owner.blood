@@ -22,7 +22,9 @@ pub linear struct GraphOwner {
     priv store: Shared<std.sync.Mutex<Option<graph.BloodDbStore>>>
     priv cached_status: data.GraphStatus
     priv scrambler: redact.Scrambler
+    /// Everything that is written or told goes through it. It knows the saved keys and the sign-ins of the MCP servers.
     priv redactor: keys.Redactor
+    priv secrets_folder: files.Folder
     priv main_branch: redact.CleanName
     priv calls_rel: redact.CleanName
     priv seen_flow_seqs: Map<str, u64>
@@ -33,6 +35,8 @@ pub linear struct GraphOwner {
     priv active_capsule: Option<capsules.Capsule>
     priv frozen_capsules: Map<str, capsules.Capsule>
     priv frozen_capsule_order: Vec<str>
+    /// The repository that each of them was frozen in.
+    priv capsule_repos: Map<str, str>
     priv approved_recipes: Map<str, Vec<data.BootStep>>
     priv capsule_state: data.CapsuleState
     priv waiting: Vec<CapsuleJob>
@@ -77,7 +81,8 @@ pub fn GraphOwner.open(place_path: str, secrets_folder: files.Folder, is_dry_run
         store: move store_slot
         cached_status: data.GraphStatus {}
         scrambler
-        redactor: keys.Redactor.new()
+        redactor: known_secrets(secrets_folder, keys.Redactor.new())
+        secrets_folder: secrets_folder.clone()
         main_branch
         calls_rel
         seen_flow_seqs: Map.new()
@@ -88,6 +93,7 @@ pub fn GraphOwner.open(place_path: str, secrets_folder: files.Folder, is_dry_run
         active_capsule: .None
         frozen_capsules: Map.new()
         frozen_capsule_order: []
+        capsule_repos: Map.new()
         approved_recipes: Map.new()
         capsule_state: data.CapsuleState {}
         waiting: []
@@ -442,6 +448,7 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut 
             let fact = redact.clean(redact.RawEvent { kind: "capsule", event_name: "capsule.frozen", raw_id: cap.id.clone(), id_prefix: "f", route: clean_route.clone(), known_routes: g.known_routes(), method: "POST", status_code: 200, action_order: g.order_seq }, g.scrambler, g.redactor)
             Shared.with_mutex(g.store) { mut o => if take_store(mut o) is .Some(st) { let _ = (try st.put_fact(fact, g.main_branch)).is_ok(); put_store(mut o, move st) } }
             g.capsule_state = data.CapsuleState { id: cap.id.clone(), repo: repo.clone(), commit: commit.clone(), persona: cap.persona.clone(), start_route: clean_route, anchor: clean_anchor, schedule_json: cap.schedule_json.clone(), assertion_name: cap.assertion.name.clone(), check_digest: cap.check_digest.clone(), verdict: "Frozen" }
+            g.capsule_repos.insert(cap.id.clone(), repo.clone())
             g.remember_frozen_capsule(cap.clone())
             g.active_capsule = .Some(cap); g.refresh_status(true); true
         }
@@ -449,8 +456,9 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut 
             let .Some(cap) = g.active_capsule.clone() else { g.capsule_state.error = "ERR_NO_CAPSULE: Freeze a Capsule before running."; return true }
             if !tamper_check.is_empty() { cap.assertion.expected = tamper_check.clone() }
             let target_repo = if !repo.is_empty() { repo.clone() } else { g.capsule_state.repo.clone() }
+            if g.wrong_repo(cap.id, target_repo) is .Some(why) { g.capsule_state.error = why; return true }
             if g.is_panel_running || g.waiting.any({ j => j.op.is_none() }) { g.capsule_state.error = "ERR_CAPSULE_BUSY: this proof is still running."; return true }
-            let job = CapsuleJob { op: .None, capsule: cap, repo: target_repo.clone(), base_ref: base_ref.clone(), head_ref: head_ref.clone(), approved_steps: g.approved_recipes.lookup(target_repo) ?? [] }
+            let job = CapsuleJob { op: .None, capsule: cap, repo: target_repo.clone(), base_ref: base_ref.clone(), head_ref: head_ref.clone(), approved_steps: g.approved_recipes.lookup(target_repo) ?? [], redactor: g.redactor.clone() }
             if !g.enqueue(move job) { g.capsule_state.error = "ERR_CAPSULE_BUSY: $MAX_WAITING_CAPSULES proofs wait already."; return true }
             g.capsule_state.head_ref = head_ref.clone(); g.capsule_state.verdict = "Running"; g.capsule_state.flaky = false
             g.capsule_state.failing_assertion = ""; g.capsule_state.reason = ""; g.capsule_state.runs = []; g.capsule_state.error = ""
@@ -458,6 +466,11 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut 
         }
         .DiscoverMcp { home } => {
             let (servers, secrets) = provide { learn.FsOthers } { mcpclient.discover_configs_with_secrets(home) }
+            for name in secrets.keys() {
+                // The header is `Bearer <token>`; the token alone is a secret too.
+                if secrets.lookup(name) is .Some(secret) { for part in [secret.expose(), secret.expose().split(" ").last().clone()] { g.redactor.register(part) } }
+            }
+            manager.hide(g.redactor)
             g.mcp_state.servers = servers; g.mcp_secrets = secrets; g.mcp_state.error = ""; true
         }
         .ApproveMcpServer { name } => {
@@ -647,11 +660,11 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut 
                 let (st, tp, rb, er) = front_door_http_call(FrontDoorHttpReq { port: w.front_door_port, token: w.auth_token.clone(), method: method.clone(), path: path.clone(), body: body.clone() })
                 last_status = st; last_tp = tp; last_body = rb; last_err = er
             }
-            let raw_fields = workshop.flatten_json_paths(last_body)
+            let raw_fields = workshop.flatten_json_paths(last_body, last_body.len())
             let fields: Vec<data.HttpFieldInfo> = []
             let orders_cnt: u32 = 0
             for f in raw_fields {
-                let cv = redact.strip_secrets_and_pii(f.value, g.redactor)
+                let cv = base.first_chars(redact.strip_secrets_and_pii(f.value, g.redactor), workshop.MAX_JSON_VALUE)
                 if f.path == "$.orders_count" { orders_cnt = (try std.text.parse_u64(cv)).ok().map({ move n => n.to_u32() }) ?? orders_cnt }
                 fields.push(data.HttpFieldInfo { path: f.path.clone(), value: cv })
             }
@@ -720,8 +733,9 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut 
             let refusal = match found_cap {
                 .None => "ERR_UNKNOWN_CAPSULE: capsule '$capsule_id' is not frozen"
                 .Some(cap) => if repo.is_empty() { "ERR_NO_REPO: no authorized repository bound for this Capsule run" }
+                    else if g.wrong_repo(capsule_id, repo) is .Some(why) { why }
                     else if cap.check_digest != rec.check_digest { "ERR_CHECK_TAMPERED: frozen check_digest mismatch" }
-                    else if g.enqueue(CapsuleJob { op: .Some(rec.clone()), capsule: cap, repo: repo.clone(), base_ref: base_ref.clone(), head_ref: head_ref.clone(), approved_steps: g.approved_recipes.lookup(repo) ?? [] }) { "" }
+                    else if g.enqueue(CapsuleJob { op: .Some(rec.clone()), capsule: cap, repo: repo.clone(), base_ref: base_ref.clone(), head_ref: head_ref.clone(), approved_steps: g.approved_recipes.lookup(repo) ?? [], redactor: g.redactor.clone() }) { "" }
                     else { "ERR_CAPSULE_BUSY: $MAX_WAITING_CAPSULES proofs wait already. Ask again later." }
             }
             if !refusal.is_empty() {
@@ -733,6 +747,29 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut 
         }
         _ => false
     }
+}
+
+/// Why Capsule `id` can't run in `repo`: it was frozen in another one, so its check says nothing about this one.
+priv fn GraphOwner.wrong_repo(g: GraphOwner, id: str, repo: str) -> Option<str> {
+    let its = g.capsule_repos.lookup(id) ?? ""
+    if its.is_empty() || its == repo { return .None }
+    .Some("ERR_WRONG_REPO: capsule '$id' was frozen in $its, not in $repo. Nothing was run.")
+}
+
+/// Reads the saved keys again, as one may have been set since, and hides them in all that is told from now on.
+pub fn GraphOwner.learn_secrets(mut g: GraphOwner, mut manager: worlds.Manager) needs { std.sys.Fs, std.sys.Random, files.Notes } {
+    g.redactor = known_secrets(g.secrets_folder, g.redactor)
+    manager.hide(g.redactor)
+}
+
+/// `before`, and each saved key. One that can't be read now stays known if it was.
+priv fn known_secrets(folder: files.Folder, before: keys.Redactor) -> keys.Redactor needs { std.sys.Fs, std.sys.Random, files.Notes } {
+    let state = Shared.new_mutex<keys.Redactor>(before.clone())
+    defer Shared.release_mutex<keys.Redactor>(move state)
+    provide { keys.Stored(folder, state) } {
+        for name in [outside.LINEAR_KEY, outside.LINEAR_SIGN_IN, outside.GRAFANA_TOKEN, outside.T3_TOKEN] { let _ = (try outside.Secrets.get(name)).is_ok() }
+    }
+    Shared.with_mutex(state) { mut r => r.clone() }
 }
 
 priv fn GraphOwner.enqueue(mut g: GraphOwner, move job: CapsuleJob) -> bool {
@@ -766,8 +803,9 @@ pub fn GraphOwner.pass_capsules(mut g: GraphOwner, jobs: std.sync.Channel<Capsul
 
 priv fn GraphOwner.take_done(mut g: GraphOwner, done: CapsuleDone) {
     let res = done.result.clone()
-    let runs: Vec<data.CapsuleRunInfo> = [to_run_info(r) for r in res.base_runs]
-    for r in res.head_runs { runs.push(to_run_info(r)) }
+    res.reason = redact.strip_secrets_and_pii(res.reason, g.redactor)
+    let runs: Vec<data.CapsuleRunInfo> = [to_run_info(r, g.redactor) for r in res.base_runs]
+    for r in res.head_runs { runs.push(to_run_info(r, g.redactor)) }
     // Another Capsule may have been frozen meanwhile. The window shows that one, and not this one's verdict on it.
     if g.capsule_state.id == res.capsule_id && (done.op.is_none() || !g.waiting.any({ j => j.op.is_none() })) {
         g.capsule_state.commit = done.base_sha.clone(); g.capsule_state.head_ref = done.head_sha.clone(); g.capsule_state.verdict = res.verdict.label()
@@ -793,13 +831,14 @@ priv fn GraphOwner.remember_frozen_capsule(mut g: GraphOwner, move cap: capsules
     while g.frozen_capsule_order.len() > MAX_FROZEN_CAPSULES {
         if g.frozen_capsule_order.try_remove(0) is .Some(evicted) {
             let _ = g.frozen_capsules.remove(evicted)
+            let _ = g.capsule_repos.remove(evicted)
         }
     }
 }
 
-priv fn to_run_info(r: capsules.SingleRun) -> data.CapsuleRunInfo {
+priv fn to_run_info(r: capsules.SingleRun, redactor: keys.Redactor) -> data.CapsuleRunInfo {
     let (status, detail): (str, str) = match r.outcome { .Passed => ("PASS", "green"), .AssertionFailed { assertion, detail } => ("FAIL", "$assertion: $detail"), .Crashed { why } => ("CRASH", why.clone()) }
-    data.CapsuleRunInfo { phase: r.phase.clone(), index: r.index, status, detail, duration_ms: r.duration_ms }
+    data.CapsuleRunInfo { phase: r.phase.clone(), index: r.index, status, detail: redact.strip_secrets_and_pii(detail, redactor), duration_ms: r.duration_ms }
 }
 
 /// Projects newly captured reverse-proxy flows from live worlds through `blood/redact` into the World Graph.

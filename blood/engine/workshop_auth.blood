@@ -69,7 +69,9 @@ pub fn Owner.workshop_scoped(mut o: Owner, q: data.WorkshopQuery) -> data.Worksh
                 for fl in w.proxy_flows {
                     if items.len() >= cap { break }
                     if !trace_id.is_empty() && !fl.traceparent.contains(trace_id) { continue }
-                    items.push(data.WorkshopEvidenceRecord { id: "flow:${w.id.text()}:${fl.seq}", board_id: q.board, repo: w.repo.clone(), kind: fl.transport.clone(), trace_id: fl.traceparent.clone(), route: fl.path.clone(), summary: "${fl.method} ${fl.path} -> ${fl.status}" })
+                    // The path as the browser asked for it can hold a token or an address.
+                    let route = redact.normalize_route(fl.path, o.redactor)
+                    items.push(data.WorkshopEvidenceRecord { id: "flow:${w.id.text()}:${fl.seq}", board_id: q.board, repo: w.repo.clone(), kind: fl.transport.clone(), trace_id: fl.traceparent.clone(), route: route.clone(), summary: "${fl.method} $route -> ${fl.status}" })
                 }
                 for sp in w.otel_spans {
                     if items.len() >= cap { break }

@@ -128,3 +128,10 @@ test "nothing out of date is said too, the files that changed are listed, and so
     a.s.show(.Some(Page { entries: [entry("m-5", .Likes, WHITE, "Added by hand")], files: ["src/file-$i.ts" for i in 1..11], is_learned: true }), false)
     assert a.has("10 files changed since Workshop learned this repository") && a.has("src/file-8.ts") && !a.has("src/file-9.ts") && a.has("and 2 more") && !a.has("Nothing looks out of date")
 }
+
+test "a store that can't be opened is told with its code, and not as if it were still loading" {
+    let a = seated(.None)
+    assert a.has("Opening what Clawban knows")
+    a.s.trouble = "ERR_IO"
+    assert a.has("What this project knows can't be opened") && a.has("Workshop reports ERR_IO.") && !a.has("Opening what Clawban knows")
+}

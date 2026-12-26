@@ -10,6 +10,22 @@ test "LiveChannels refuses unapproved open with 0 spawns" {
     }
 }
 
+test "LiveChannels finds a server by its bare name, also among the home folder's tools" {
+    provide { std.sys.Host, ChanSys } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "work-mcp-path")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let tools = dir.join(".bun/bin")?
+        std.sys.Fs.make_dir_all(tools)?
+        std.sys.Fs.symlink("/bin/cat", std.path.join(tools, "made-up-mcp"))?
+        provide { LiveChannels(dir.path()) } {
+            let .Ok(proc) = (try outside.Channels.open(outside.ChannelOpen { server: "named", program: "made-up-mcp", approved: true })) else { assert false; return }
+            defer outside.Channels.close(proc.handle)
+            assert (try outside.Channels.send(proc.handle, "hello", 5000)).is_ok()
+            assert (try outside.Channels.recv(proc.handle, 5000, 4096)) == .Ok(.Some("hello"))
+        }
+    }
+}
+
 test "LiveChannels duplex stdio round-trip, byte limit, and FD_CLOEXEC isolation" {
     provide { ChanSys } {
         provide { LiveChannels("/tmp") } {
