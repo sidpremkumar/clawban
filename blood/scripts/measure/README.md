@@ -41,7 +41,7 @@ the last second macOS's `footprint` counts them and their MB. That and the frame
 figure. They change none and spoil no run, and are the same for both sides. `footprint`'s whole answer is beside the samples.
 
 ### What proves that the pictures cause the jumps
-Written on 2026-12-22, before the first run of a real app with the count. It is looked at in five new rounds of the two-screen Rust app,
+Written on 2026-12-22, before the first run of a real app with the count. It is looked at in five new rounds of the two-screen older app,
 spoiled runs left out. The ten runs without the count prove nothing either way. The cause is proven only if both hold:
 1. **There was a jump, and the count moved with it.** At least one scene has two runs whose memory differs by more than 10 MB.
 2. **What the pictures take explains every difference.** For any two runs of the same scene, the difference in memory and the difference in
@@ -93,6 +93,6 @@ under 5 minutes ago, so ask `may` first. Give `end` the app, not your script, wh
 - **The window server's CPU** has a column of its own, because work can move there from the app. It is information and no limit: the other
   windows on the screen are in it too, whichever app is measured.
 - **The whole app's chat isn't 2,000 messages in memory.** 0.1.514 reads the last 300 and builds 30, then more. The two-screen app has all.
-- **The whole app's spinner scene has two spinners**, over the chat and in it, both drawn by Rune. Its other scenes have none.
+- **The whole app's spinner scene has two spinners**, over the chat and in it, both drawn by its toolkit. Its other scenes have none.
 - **The whole app isn't live:** its home and data folder are temporary, so it has no T3 or Linear. `probe.m` makes it 1400 x 900.
 - **Start** ends with the window on screen. macOS's first check of a new app isn't in it, as the app has been opened before.
