@@ -165,7 +165,7 @@ def lock(at, how, file=None):
 def placed(*command, locks=LOCKS, many=None, minutes=50):
     """Becomes COMMAND, under `nice`, once this process has one of the places.
 
-    The wait is long enough for a whole check on the build Mac, which took 42 minutes. rune-release.yml's limit counts on it.
+    The wait is long enough for a whole check on the build Mac, which took 42 minutes. release.yml's limit counts on it.
     COMMAND has the lock open as file 9, whatever else was open, and can close that for what it starts."""
     files = [locks / ("check.lock" if n == 1 else f"check-{n}.lock") for n in range(1, (many or places_for(locks)) + 1)]
     end, said = time.monotonic() + minutes * 60, None

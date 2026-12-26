@@ -65,7 +65,7 @@ The job has a token that can only read.
 Tests that aren't run on macOS 27 are in `blood/scripts/not-on-27.txt`, and every run names them.
 PRs from forks get no CI: the repo is public, and their code would run on Sid's Mac.
 
-On the push, `.github/workflows/rune-release.yml`:
+On the push, `.github/workflows/release.yml`:
 
 1. **check**: `blood/scripts/check.sh --release`, on the commit that would ship ([what it leaves out](#what-the-release-job-checks)). Then the plan:
    - `scripts/ci-release-plan.sh` compares `main` with the commit the newest build (beta or release) was built from (its
@@ -92,11 +92,11 @@ The run summary shows both plans and the links.
 - Check the plans before pushing: `./scripts/ci-release-plan.sh -v` and `./scripts/ci-promote-plan.sh -v`.
 - After fixing the runner, re-run the failed jobs of the last run (`gh run rerun <id> --failed`), or push again. The
   version is the commit count, and `publish.sh` refuses a tag that already exists.
-- Actions → Rune release → Run workflow is a dry run: it uploads nothing and makes an app for development, with an id of its own, the certificate, and
+- Actions → Release → Run workflow is a dry run: it uploads nothing and makes an app for development, with an id of its own, the certificate, and
   an update key made for that run. It doesn't open the real update key or make an app with the installed one's id, so a real beta is the first that
   has both. `promote.sh` has no dry run.
 - **Don't run `blood/pack/publish.sh` or `blood/pack/promote.sh` by hand.** Only the workflow starts them. Check
-  `gh run list --workflow rune-release.yml -L 3`. While the runner is down nothing is published, and nothing is lost.
+  `gh run list --workflow release.yml -L 3`. While the runner is down nothing is published, and nothing is lost.
 
 ### What the release job checks
 
@@ -114,9 +114,9 @@ The run summary shows both plans and the links.
 
 ## Stopping releases
 
-- **Everything**: `gh workflow disable rune-release.yml`. Pushes to `main` are then not checked, built, published or promoted by
-  it, and it can't do a dry run. A run that has started goes on: `gh run list --workflow rune-release.yml -L 3`, and
-  `gh run cancel <id>` if it has to stop. `gh workflow enable rune-release.yml` turns it on again. Nothing is lost: the next push compares with
+- **Everything**: `gh workflow disable release.yml`. Pushes to `main` are then not checked, built, published or promoted by
+  it, and it can't do a dry run. A run that has started goes on: `gh run list --workflow release.yml -L 3`, and
+  `gh run cancel <id>` if it has to stop. `gh workflow enable release.yml` turns it on again. Nothing is lost: the next push compares with
   the last published build and the last promotion.
 - **One commit**: `[skip release]` in its message, or a `Release: none` line. For a squash merge that is the message of the squash.
   It doesn't hold back earlier commits that still wait for a build, and it doesn't stop a promotion.
@@ -127,11 +127,11 @@ Neither takes back a build that is out: ["A bad release"](#a-bad-release).
 
 A bad build is fixed by a newer one:
 
-1. **Stop publishing**: `gh workflow disable rune-release.yml`, and cancel a run that is still going (above). Then nothing is
+1. **Stop publishing**: `gh workflow disable release.yml`, and cancel a run that is still going (above). Then nothing is
    built or promoted on top of it. The bad build itself stays on offer until a newer one takes its place.
 2. **Fix it** in a PR to `main`. If everyone already has the bad build, label the PR `release` (only when Sid asks for it, as
    always).
-3. **Publish the fix**: `gh workflow enable rune-release.yml`, then merge. Copies on beta get it within the hour, and with the
+3. **Publish the fix**: `gh workflow enable release.yml`, then merge. Copies on beta get it within the hour, and with the
    label everyone else does too.
 
 A copy never goes to an older build, neither by itself nor because a feed offers one, so withdrawing a release in favour of an earlier one helps nobody.
@@ -152,8 +152,8 @@ A copy never goes to an older build, neither by itself nor because a feed offers
 - `v0.1.515`: the only way over for the boards of the app in Swift.
 - `v0.1.4734`: `beta.json` and `stable.json` name it, so without it no copy of the app in Rust gets any further.
 
-The scripts read five values from `project.yml`: the update key's public half and the two feeds (the setting group `sparkle`, which no target uses), the
-team and the identity. Keep all five.
+The scripts read five values from `project.yml`: the update key's public half and the two feeds (the setting group `sparkle`), the
+team and the identity. Nothing is built from that file, and they take the first line with each name. Keep all five.
 
 ## The runner on the build Mac
 

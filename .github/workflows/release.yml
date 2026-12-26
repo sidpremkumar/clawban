@@ -1,14 +1,14 @@
 # Ships the Mac app (blood/) on every push to main: docs/releasing.md. It is the only workflow that does. It runs
-# on Sid's Mac (self-hosted runner clawban-build-mac), never on GitHub-hosted runners. Its name is older than the app.
+# on Sid's Mac (self-hosted runner clawban-build-mac), never on GitHub-hosted runners.
 #
 # Two things have to hold, each on its own enough to stop a release:
 #   - the event is a push to main ("on" below, and the job's own "if")
 #   - blood/pack/publish.sh and promote.sh agree: they check that HEAD is on origin/main, and which key and certificate sign
 #
-# To stop publishing: gh workflow disable rune-release.yml. For one commit: [skip release] in its message.
+# To stop publishing: gh workflow disable release.yml. For one commit: [skip release] in its message.
 #
 # "Run workflow" does a dry run only: it builds and signs everything and uploads nothing.
-name: Rune release
+name: Release
 
 on:
   push:

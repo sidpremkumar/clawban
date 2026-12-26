@@ -477,7 +477,7 @@ static void place_lights(NSWindow *window) {
 }
 
 // AppKit puts them back whenever it lays the title bar out, not only as the window changes its size, and says so nowhere. So they
-// are placed again right after each such layout, as Rune does it.
+// are placed again right after each such layout, as the older app did.
 static void place_after_layout(NSView *view) {
     static NSMutableSet<Class> *done;
     if (!done) done = [NSMutableSet new];

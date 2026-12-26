@@ -86,7 +86,7 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asks that every line says "merged", 
 | The look of T3 Code's theme, in the window and to pick under Appearance | 8 | 6e | merged | – |
 | Canvases in the colours of T3 Code's theme | 8 | 6e | merged | – |
 | B: two themes of ours, Blood and Hemo, light and dark, after the look of the Blood language's site | 8 | Open | merged | 59 / 20 |
-| B: effects of Blood and Hemo: glow, serif titles, ink edges, halftone, a filling drop, rain, a sweep and a stamp, a creature; with a switch | 8 | Open | open | – |
+| B: effects of Blood and Hemo: glow, serif titles, ink edges, halftone, a filling drop, rain, a sweep and a stamp, a creature; with a switch | 8 | Open | merged | – |
 | Settings: the models | 8 | 6e | merged | – |
 | Settings: where agents run | 8 | 6e | merged | – |
 | Settings: what Rex still needs, line by line | 8 | 6e | merged | 112 / 94 |
