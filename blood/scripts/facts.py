@@ -59,6 +59,12 @@ ACCEPTED = {
     ("screens.sent.Sent.fails", "swappable_str_params"): "a key, a reason and two more that most calls leave out: a struct for them would only add lines",
     ("screens.theme.chosen", "bool_param_flag"): "the app has one call, with named values, and the second bool may be left out",
     ("screens.tour.facts", "bool_param_flag"): "the app has one call, with named values",
+    ("screens.tour.Glide.turn", "bool_param_flag"): "only the tour calls it, and the second bool is its `still` each time",
+    ("screens.command.draw_line", "swappable_str_params"): "the two calls are beside it, and a struct for five words would only add lines",
+    ("screens.work.entry", "swappable_str_params"): "a key and the three words of a line, and all its calls are in its own file",
+    ("screens.workshop.Screen.focus_proof", "swappable_str_params"): "the app has one call, with each value under the name it has here",
+    ("screens.workshop.Screen.take_over", "swappable_str_params"): "the app has two calls, both with the fields of the same name",
+    ("screens.workshop.proof_state", "swappable_str_params"): "both calls are in its own file, and it puts each value in the field of its name",
 }
 # The steps of the plan that a row of the test map may wait for.
 STEPS = {"1", "2", "3", "5", "6", "7", "8", "9", "10", "11", "12"}

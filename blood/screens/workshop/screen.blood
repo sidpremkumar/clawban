@@ -572,8 +572,8 @@ priv fn Screen.dismiss_innermost(mut s: Screen) {
     if s.show_xray_hint { s.show_xray_hint = false }
 }
 
-pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
-    match move what {
+pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
+    match move input {
         .UrlField { what: .Change { change } } => { let _ = s.url_field.apply_change(change); s.url_error = "" }
         .UrlField { what: .Submit } | .Open => s.submit_url(mut cmds)
         .UrlField { what: .Escape } => s.dismiss_innermost()
@@ -884,7 +884,7 @@ priv fn Screen.open_multiverse(mut s: Screen, worlds: Vec<(str, str, str, str)>)
     for i in 0..distinct.len() {
         let (wid, br, url, tok) = distinct[i].clone()
         if !s.worlds.any({ ew => ew.id.text() == wid && (ew.state is .Live) }) { created.push(wid.clone()) }
-        let _ = mv.add_world(wid, br.clone(), br.clone(), slots[i], url, tok); names.push(br)
+        let _ = mv.add_world(wid, br, br, slots[i], url, tok); names.push(br)
     }
     s.compare_created_worlds = created; s.mv_secondary_idx = 1
     let vis = if distinct.len() == 3 && s.canvas_w > 0.0 && s.canvas_w < 1080.0 { 2u64 } else { distinct.len() }

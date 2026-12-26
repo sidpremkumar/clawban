@@ -272,8 +272,8 @@ priv fn Work.new_detail(mut s: Work) { s.detail = kit.Scroll.new([]); s.parts = 
 
 /// Whether the list can be another one after it, or the talk of the open page. What is typed or scrolled changes neither, and comes far
 /// too often to go through all cards each time.
-fn In.relists(what: In) -> bool {
-    match what {
+fn In.relists(input: In) -> bool {
+    match input {
         .Filter { what: .Pick { .. } } | .Mode { .. } | .Back | .Turn { .. } | .HandsOff | .Do { .. } | .Stray { .. } => true
         .Form { what, .. } => !(what is .Words { .. })
         // `opens` does it, and a tab has parts of its own only.
@@ -282,9 +282,9 @@ fn In.relists(what: In) -> bool {
     }
 }
 
-pub fn Work.on(mut s: Work, move what: In, mut cmds: ui.Cmds<In>) {
-    let relists = what.relists()
-    match move what {
+pub fn Work.on(mut s: Work, move input: In, mut cmds: ui.Cmds<In>) {
+    let relists = input.relists()
+    match move input {
         .List { what } => s.list.on(what, mut cmds, { what => In.List { what } })
         .Talk { what } => s.talk.on(what, mut cmds, { what => In.Talk { what } })
         .Detail { what } => s.detail.on(what, mut cmds, { what => In.Detail { what } })
