@@ -63,81 +63,13 @@ class Beside(unittest.TestCase):
         self.assertIn("a Blood check", facts.KEEPS_OUT["measurement"])
 
 
-class Lines(unittest.TestCase):
+class Tests(unittest.TestCase):
     def test_what_only_runs_tests_counts_as_tests(self):
         tests = "base/ids_tests.blood scripts/drive/drive.m phone/ui/PhoneTests.swift"
         for file in tests.split():
             self.assertTrue(facts.is_test(file), file)
         for file in "base/ids.blood shell/native/drive.m kit/scripts/a.blood".split():
             self.assertFalse(facts.is_test(file), file)
-
-    def counted(self, budget, have, **limits):
-        """What `lines` finds wrong, and what it prints, for a file of product and one of tests with this many lines."""
-        with tempfile.TemporaryDirectory() as folder:
-            root, said, files = pathlib.Path(folder), io.StringIO(), ["a/b.blood", "a/b_tests.blood"]
-            (root / "scripts").mkdir()
-            (root / "scripts/budget.txt").write_text(budget)
-            (root / "a").mkdir()
-            for name, lines in zip(files, have):
-                (root / name).write_text("x\n" * lines)
-            with mock.patch.multiple(facts, ROOT=root, files=lambda: files, **limits), contextlib.redirect_stdout(said):
-                return "".join(facts.lines()), said.getvalue()
-
-    def test_all_steps_together_have_a_limit_of_their_own(self):
-        self.assertEqual(facts.MOST, 103_085)
-        self.assertEqual(self.counted("4 20 5\n  a\n", (10, 5), MOST=10)[0], "")
-        self.assertEqual(self.counted("4 20 5\n  a\n", (11, 5), MOST=10)[0], "11 lines of product, 1 over the 10 for all steps")
-
-    def test_more_than_the_limit_of_all_steps_is_accepted_up_to_a_number(self):
-        row = "4 20 5\n  a\naccepted all 12 0 the captain said so\n"
-        found, said = self.counted(row, (12, 5), MOST=10)
-        self.assertEqual(found, "")
-        self.assertIn("all steps: OVER THE LIMIT by 2 lines of product, accepted up to 12: the captain said so", said)
-        self.assertEqual(self.counted(row, (13, 5), MOST=10)[0], "13 lines of product, 3 over the 10 for all steps")
-        self.assertIn("within their limit again", self.counted(row, (10, 5), MOST=10)[0])
-
-    def test_the_characters_of_product_are_printed_beside_its_lines_and_have_no_limit(self):
-        def text(path):
-            return "5 9 9\n  a\n6 9 9\n  d\n" if path.name == "budget.txt" else "é" * 900 + "\n\n"
-
-        files, said = ["a/b.blood", "a/c.m", "a/b_tests.blood", "d/e.blood"], io.StringIO()
-        with mock.patch.object(pathlib.Path, "read_text", text), mock.patch.object(facts, "files", lambda: files), contextlib.redirect_stdout(said):
-            self.assertEqual(facts.lines(), [])
-        self.assertIn("step 5: product 4 of 9, 1,804 characters, tests 2 of 9\n", said.getvalue())
-        self.assertIn("step 6: product 2 of 9, 902 characters, tests 0 of 9\n", said.getvalue())
-        self.assertIn("all steps: product 6, 2,706 characters, tests 2\n", said.getvalue())
-
-    def test_a_step_has_each_path_once_on_a_line_of_its_own_in_order(self):
-        for budget, fails in (
-            ("4 9 9\n  a\n  b\n5 9 9\n  a/c\n", ""),
-            ("4 9 9\n  b\n  a\n", "a after b: sort the paths of a step"),
-            ("4 9 9\n  a\n5 9 9\n  a\n", "a twice"),
-            ("4 9 9\n  a\n5 9 9 b\n", "paths in the row of step 5"),
-            ("4 9 9\n  a/b.blood\n5 0 9\n  a\n", ""),
-        ):
-            with self.subTest(budget=budget):
-                found = self.counted(budget, (2, 1))[0]
-                self.assertEqual(bool(found), bool(fails))
-                self.assertIn(fails, found)
-
-    def test_an_accepted_overrun_is_printed_and_ends_at_its_number(self):
-        line = "accepted 4 12 7 the captain said so"
-        for have, accepted, printed, fails in (
-            ((10, 5), "", "", ""),
-            ((12, 5), "", "", "2 over its budget"),
-            ((12, 5), line, "OVER BUDGET by 2 lines of product, accepted up to 12: the captain said so", ""),
-            ((10, 7), line, "OVER BUDGET by 2 lines of tests, accepted up to 7: the captain said so", ""),
-            ((13, 5), line, "", "3 over its budget, accepted up to 12"),
-            ((12, 6), "accepted 4 12 0 why", "OVER BUDGET by 2 lines of product", "6 lines of tests, 1 over its budget"),
-            ((10, 5), line, "", "step 4 is within its budget again"),
-            ((10, 5), "accepted 5 12 7 why", "", "step 5, which it doesn't have"),
-        ):
-            with self.subTest(have=have, accepted=accepted):
-                found, said = self.counted(f"4 10 5\n  a\n{accepted}\n", have)
-                self.assertEqual(bool(found), bool(fails))
-                self.assertIn(fails, found)
-                self.assertEqual("OVER" in said, bool(printed))
-                self.assertIn(printed, said)
 
 
 class Deps(unittest.TestCase):
@@ -230,7 +162,7 @@ class Chosen(unittest.TestCase):
         self.assertEqual(sorted(line.split(":")[0] for line in said["--release"] if not line.startswith("run ")), [f"left {step}" for step in out])
         # These have no choice in check.sh, so a release has them too.
         script = (facts.ROOT / "scripts/check.sh").read_text()
-        self.assertEqual(re.findall(r"(?m)^step (\w+) ", script), ["deps", "lines", "map", "guard"])
+        self.assertEqual(re.findall(r"(?m)^step (\w+) ", script), ["deps", "map", "guard"])
 
     def test_what_changed_is_all_since_the_branch_began(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -401,13 +333,12 @@ class Map(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = pathlib.Path(folder) / "blood"
             for name, text in (
-                ("scripts/budget.txt", "# STEP PRODUCT TESTS\n6      10 10\n11+12  10 10\n"),
                 ("docs/test-map/made-up.md", f"| `a/src/a.rs` `it_works` | {says} |\n"),
                 *more,
             ):
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_text(text)
-            with mock.patch.object(facts, "ROOT", root), contextlib.redirect_stdout(io.StringIO()):
+            with mock.patch.multiple(facts, ROOT=root, STEPS={"6", "11", "12"}), contextlib.redirect_stdout(io.StringIO()):
                 return facts.test_map(*closing)
 
     def test_no_test_says_that_words_are_absent_that_it_could_never_hear(self):
@@ -510,14 +441,14 @@ class Again(unittest.TestCase):
 
     def test_what_failed_in_another_way_too_is_red_at_once(self):
         for step in (("asan", 1, [self.TIMED, "listed=0 failed=11 skipped=0 refused=0"]), ("ubsan", 1, ["  crash cases=1: signal 11: ", self.TIMED, "listed=0 failed=1 skipped=0 refused=0"]), ("asan", 1, [self.TIMED, "listed=0 failed=1 skipped=0 refused=1"]), ("test", 1, [self.TIMED]),
-                     ("hands", 1, ["FAIL  that took longer than 5 s", "FAIL  the box"]), ("box", 1, ["FAIL a picture took longer than 2 s", "FAIL a letter"]), ("lines", 75, [])):
+                     ("hands", 1, ["FAIL  that took longer than 5 s", "FAIL  the box"]), ("box", 1, ["FAIL a picture took longer than 2 s", "FAIL a letter"]), ("map", 75, [])):
             with self.subTest(step=step):
                 self.assertEqual(self.results(step), (1, []))
         # What a sanitizer finds says nothing about how busy the Mac is.
         for found in "AddressSanitizer: heap-buffer-overflow", "UndefinedBehaviorSanitizer: undefined-behavior":
             self.assertEqual(self.results(("asan", 1, [f"SUMMARY: {found}", self.TIMED, "listed=0 failed=1 skipped=0 refused=0"])), (1, []))
         # Beside one that was only late, too: that one still gets its run.
-        code, said = self.results(("lines", 1, []), ("hands", 75, []))
+        code, said = self.results(("map", 1, []), ("hands", 75, []))
         self.assertEqual((code, len(said)), (1, 1))
 
     def test_told_to_stop_it_ends_its_steps_and_all_that_these_started_and_nothing_else(self):

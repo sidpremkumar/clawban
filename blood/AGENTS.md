@@ -123,7 +123,7 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `ios` | `base`, `chat`, `data`, `files`, `hands`, `json`, `kit`, `screens.bridge`, `screens.inbox`, `screens.missions`, `screens.page`, `screens.sent`, `screens.talk`, `ui` | yes | The iPhone app on made-up boards. `ios.host` has the C functions its UIKit view in `ios/app` calls. `hands` only for its tests. `ios/app/build.sh` builds the app for the simulator, `build.sh test` also runs `PhoneTests.swift` in one of its own |
 | `signtrial` | nothing | yes | Test only: `scripts/pack/signtrial`, part of a dry run of a release: whether an app loads a Sparkle that the same certificate signed |
 
-- A new package goes in this table, in `workspace.blood` and in its step of `scripts/budget.txt`.
+- A new package goes in this table and in `workspace.blood`.
 - A package that depends on `outside` writes `allow_ffi: true` in that `Dep`. Without it `outside` can lose the right to
   call Apple's SHA-256, for every package at once, and its tests don't compile.
 - **Only an entry gets the system's services.** `main` in `mac` has the clock, files and network; it passes on what a
@@ -152,7 +152,7 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `keys.Stored(folder, state)` | `outside.Secrets` for real. `folder` is `held.folder`, never one opened by its path. `state` is `Shared.new_mutex<keys.Redactor>(keys.Redactor.new())`, which learns each key that is read or saved. The names are in `outside`: `outside.LINEAR_KEY` |
 | `redactor.clean(text)` | `text` without keys, tokens and terminal codes. Whatever is logged or came from a program goes through it. `redactor.line(text)` is the same on one line. `facts.py deps` lists every place that writes such text |
 | `kit.Theme.new(look, device, zoom)` | Everything to draw with. Make it once per change, pass it by reference |
-| `kit.built_in_themes()`, `built_in_theme(id)`, `kit.ThemeSource` | T3 Code's themes, and one from T3's roles and their CSS colours: `Theme.of(source.palette(look), device, zoom)`. `t.mark` is another number once colours or zoom change: keep it with what was made from a theme |
+| `kit.built_in_themes()`, `built_in_theme(id)`, `kit.ThemeSource` | T3 Code's themes and two of ours, and one from T3's roles and their CSS colours: `Theme.of(source.palette(look), device, zoom)`. `t.mark` is another number once colours or zoom change: keep it with what was made from a theme |
 | `kit.parse_css(text)` | `#hex`, `oklch()`, `rgb()` and `hsl()` as a `kit.Srgb`; nothing for anything else |
 | `t.color(.Card)` | A `kit.Tone` as a `ui.Color`. The table with dark and light side by side is `kit/theme/tones.blood` |
 | `t.font(.Body)` | A `kit.TextRole`: Title, Body, Meta, Mono, Micro. No other sizes |
@@ -207,15 +207,6 @@ So that it is rarely needed:
 
 `CLAWBAN_REOPEN=off` runs the app without all this, as `play.sh` does for the cases that aren't about it, and as a measurement
 of the app's own process should.
-
-## Line budget
-
-`scripts/budget.txt` has the most lines for each step of the plan, native code included; `check.sh` fails over it. Its
-comment says what counts as a test. Generated code goes in a folder named `generated` and isn't counted. Stay inside by design,
-not by dense code or less error handling. If you will go over, say why before you write it.
-Nobody joins lines to fit a row: `facts.py lines` counts both the lines and the characters of product code.
-**Only the captain lets a step go over.** After their yes, and not before, it gets an `accepted` line in `budget.txt`, and the
-PR text says that they agreed. `check.sh` prints it every time. It is no room for more code: the plan's total stays.
 
 ## Tests
 

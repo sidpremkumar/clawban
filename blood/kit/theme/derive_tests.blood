@@ -39,7 +39,7 @@ test "CSS colours are read in every form themes use, and nothing else is" {
 
 test "the built-in themes have surfaces that differ and text that reads" {
     let all = all_palettes()
-    assert all.len() == 12
+    assert all.len() == 16
     for p in all {
         for (a, b, least) in [(Tone.Column, Tone.Card, 0.035f64), (.Card, .CardHover, 0.015), (.Sidebar, .SidebarRowSelected, 0.035)] { assert p.shade(a).distance(p.shade(b)) >= least }
         for (text, on, least) in [
@@ -51,6 +51,26 @@ test "the built-in themes have surfaces that differ and text that reads" {
         for tone in [Tone.SelectionFill, .SelectionBorder, .FocusRing] { let c = p.shade(tone); assert c.r == c.g && c.g == c.b }
         assert p.shade(.SelectionFill).a >= 0.09 && p.shade(.SelectionFill).a <= 0.15 && p.shade(.SelectionBorder).a == 0.24
     }
+}
+
+test "Blood and Hemo read in both looks, and an error is far from their accent" {
+    // Where each kind of text or symbol lies, and its least contrast: 4.5 for words, 3 for symbols.
+    let grounds: Vec<Tone> = [.Canvas, .Column, .Card]
+    let side: Vec<Tone> = [.Sidebar, .SidebarRowHover, .SidebarRowSelected]
+    let low: Vec<str> = []
+    for id in ["blood", "hemo"] { for look in [Look.Dark, .Light] {
+        let p = built(id).palette(look)
+        let rows: Vec<(Vec<Tone>, Vec<Tone>, f64)> = [
+            ([.Text, .TextDim, .Accent, .RedText, .AmberText], grounds.clone(), 4.5), ([.AccentForeground], [.Accent], 4.5), ([.CodeForeground], [.CodeBackground], 4.5)
+            ([.SidebarText, .SidebarMuted], side.clone(), 4.5), ([.Red, .Amber, .Green, .Blue, .Indigo, .Purple, .Cyan], grounds.clone(), 3.0)
+        ]
+        for (inks, on, least) in rows { for ink in inks { for g in on {
+            let have = p.shade(ink).contrast(p.shade(g))
+            if have < least { low.push("$id, ${p.look}: $ink on $g, $have") }
+        } } }
+        for tone in [Tone.Red, .RedText] { assert p.shade(tone).distance(p.shade(.Accent)) >= 0.24 && p.shade(tone).distance(p.shade(.Amber)) >= 0.2 && p.shade(tone).distance(p.shade(.Green)) >= 0.4 }
+    } }
+    assert std.text.join(low, "; ") == ""
 }
 
 test "every role of every built-in theme has a colour, and Iris has T3's own accents" {
