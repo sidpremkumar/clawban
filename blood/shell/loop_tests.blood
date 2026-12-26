@@ -300,6 +300,72 @@ test "animated pictures move only in a window that is seen, and never with less 
     }
 }
 
+test "a window that is hidden, minimised or closed for ten seconds gives its pictures' memory back once, and is drawn whole before it is seen again" {
+    provide { ui.WindowHost } {
+        let p = Pane { win: Two.First, title: "", wanted: true, shown: true, shell: ui.Window.headless(.Dark), scene: ui.Scene.open<Told>(32, 100.0, 100.0) }
+        let did: Vec<bool> = []
+        let s: u64 = 1_000_000_000
+        // When it is looked at, whether the window is away, and then when it is due, how often `give` was asked so far, whether the window is bare, and
+        // whether all of it is to be drawn.
+        for (at, away, due, asks, bare, stale) in [
+            (1u64, false, Option<u64>.None, 0u64, false, false)
+            // Hidden for a moment, and once more: the ten seconds begin anew.
+            (2, true, .Some(12u64), 0, false, false), (11, true, .Some(12), 0, false, false), (11, false, .None, 0, false, false), (13, true, .Some(23), 0, false, false), (22, true, .Some(23), 0, false, false)
+            // Once is enough, however long it stays away.
+            (23, true, .None, 1, true, false), (24, true, .None, 1, true, false), (900, true, .None, 1, true, false)
+            (901, false, .None, 2, false, true), (902, false, .None, 2, false, false), (903, true, .Some(913), 2, false, false), (950, true, .None, 3, true, false)
+        ] {
+            p.stale = false
+            let next = Pane.rest_away(mut p, away, at * s, { back => did.push(back) })
+            assert next == (if due is .Some(is) { .Some(is * s) } else { .None }) && did.len() == asks && p.is_bare == bare && p.stale == stale
+        }
+        assert did == [true, false, true]
+        // The app has it come up again: it isn't there yet, but its picture is made first.
+        p.shown = false
+        assert Pane.rest_away(mut p, true, 951 * s, { back => did.push(back) }) == .None && did == [true, false, true, false] && p.stale && !p.is_bare
+        // One that the app closed is away too, from when it was closed.
+        p.wanted = false
+        assert Pane.rest_away(mut p, true, 952 * s, { _ => {} }) == .Some(962 * s)
+    }
+}
+
+test "a window that is seen, or that others only lie over, gives nothing back however long, and one that comes back is drawn whole in the same turn" {
+    provide { ui.WindowHost, Native, Composers, files.Fake } {
+        for seen in [true, false] {
+            let p = Pane { win: Two.First, title: "", wanted: true, shown: true, seen, shell: ui.Window.headless(.Dark), scene: ui.Scene.open<Told>(32, 100.0, 100.0) }
+            let asked: u64 = 0
+            for at in [0u64, 1, KEPT_NS, KEPT_NS * 2, KEPT_NS * 360] { assert Pane.rest_away(mut p, false, at, { _ => asked += 1 }) == .None && asked == 0 && !p.stale }
+        }
+        // Back but still under others, seen again, and closed until now: that one only comes up after its frame.
+        for (seen, shown) in [(false, true), (true, true), (false, false)] {
+            let l = Loop.unseen<Pair, Two, Told>(Pair { theme: kit.Theme.new(.Dark), open: [.First], left: [], draft: kit.composer.Draft.new("") }, .First, ui.Size { w: 100.0, h: 100.0 })
+            l.panes[0].wanted = true
+            l.panes[0].shown = true
+            l.panes[0].seen = true
+            let _ = l.beat(1)
+            l.panes[0].seen = seen
+            l.panes[0].shown = shown
+            l.panes[0].is_bare = true
+            // A frame sets it, so one was drawn, and nothing of it is left for later.
+            l.panes[0].ready = .None
+            let _ = l.beat(2)
+            assert l.panes[0].shown && !l.panes[0].is_bare && !l.panes[0].stale && l.panes[0].ready is .Some(_)
+        }
+    }
+}
+
+test "a window that ends while its pictures wait to be given back leaves no time behind, and one without a window of macOS waits for none" {
+    provide { ui.WindowHost, Native, Composers, files.Fake } {
+        let l = Loop.unseen<Pair, Two, Told>(Pair { theme: kit.Theme.new(.Dark), open: [.First], left: [], draft: kit.composer.Draft.new("") }, .First, ui.Size { w: 100.0, h: 100.0 })
+        assert l.beat(1).2 == .None && l.panes[0].away == .None
+        l.panes[0].away = .Some(1)
+        l.panes[0].gone = true
+        assert l.beat(KEPT_NS * 2).2 == .None && !l.panes[0].is_bare
+        l.close_gone()
+        assert l.panes.is_empty() && l.beat(KEPT_NS * 3).2 == .None
+    }
+}
+
 priv extern service Quits {
     fn hear() = "shell_hear_quits";
     fn waits(comes: u64) -> u64 = "shell_quit_waits";

@@ -7,6 +7,8 @@ namespace shell
 /// While something moves, the display's ticks end the wait; this is for a display that went away.
 priv const TICK_MS: u64 = 100
 priv const LONG_MS: u64 = 60_000
+/// How long the pictures of a window that was hidden, minimised or closed are kept, for one that comes back soon.
+priv const KEPT_NS: u64 = 10_000_000_000
 /// How soon to try again when the display took no picture: quickly at first, then rarely, as a display that sleeps takes none
 /// for hours.
 priv const AGAIN_MS: [u64; 6] = [4, 8, 16, 60, 250, 1_000]
@@ -51,6 +53,9 @@ priv struct Pane<Win, Msg> {
     misses: u64 = 0
     /// A picture in it moved on, so the frame that is there is to be shown again.
     stale: bool = false
+    /// Since when it is hidden, minimised or closed, and whether the memory of its pictures was given back since.
+    away: Option<u64> = .None
+    is_bare: bool = false
     /// The web pages as `native/page.m` has them.
     pages: Vec<kit.WebPage> = []
 }
@@ -394,6 +399,21 @@ fn Pane.move_pictures<Win, Msg>(mut p: Pane<Win, Msg>, still: bool, step: |u64| 
     if next == 0 { .None } else { .Some(next) }
 }
 
+/// Has `give` give back the memory of the pictures of a window that is away for a while, and says when that is due. Once it is back, or is to
+/// come up, `give` with false makes room again, and the whole window is drawn anew before anything else is.
+fn Pane.rest_away<Win, Msg>(mut p: Pane<Win, Msg>, is_away: bool, now: u64, give: |bool|) -> Option<u64> {
+    let rests = is_away && (p.shown || !p.wanted)
+    let since = p.away ?? now
+    p.away = if rests { .Some(since) } else { .None }
+    if rests && !p.is_bare && now < since + KEPT_NS { return .Some(since + KEPT_NS) }
+    if rests != p.is_bare {
+        give(rests)
+        p.is_bare = rests
+        p.stale = !rests
+    }
+    .None
+}
+
 /// Whether that is all that this app may be given.
 fn is_for(app: AgentApp, page: str) -> bool { if page == "" { true } else if app == .Rex { false } else if base.thread_in(page) is .Some((_, thread)) { base.thread_page(page, thread) == .Some(page.clone()) } else { false } }
 
@@ -630,7 +650,11 @@ pub fn Loop.beat<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.
             (moved, next[0])
         })
         if next is .Some(at) && at < (due ?? std.u64.MAX) { due = .Some(at) }
-        if p.seen || p.wanted && !p.shown { p.frame(mut l.seat) }
+        let host = p.shell.host_handle()
+        let was_bare = p.is_bare
+        let rests = p.rest_away(Native.away(host) == 1, now, { back => Native.pictures_give(host, if back { 1 } else { 0 }) })
+        if rests is .Some(at) && at < (due ?? std.u64.MAX) { due = .Some(at) }
+        if p.seen || p.wanted && !p.shown || was_bare && !p.is_bare { p.frame(mut l.seat) }
         // The window that missed least decides how soon to try again.
         if p.seen && p.misses > 0 && (misses == 0 || p.misses < misses) { misses = p.misses }
         moving = moving || p.seen && p.scene.wants_frame_now()

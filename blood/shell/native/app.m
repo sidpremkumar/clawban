@@ -1,6 +1,7 @@
 // The app and its windows as AppKit has them: whether anyone can see a window, what the system looks like, right clicks,
 // and how to end the loop's wait.
 #import "shell.h"
+#import <Metal/Metal.h>
 #import <Carbon/Carbon.h>
 #import <objc/runtime.h>
 
@@ -347,8 +348,9 @@ void shell_watch(uint64_t host) {
     static id seen;
     if (seen) return;
     shell_hear_quits();
-    seen = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidChangeOcclusionStateNotification object:nil queue:nil
-        usingBlock:^(NSNotification *n) { (void)n; shell_wake(); }];
+    // When a window behind others is hidden or minimised, nothing changes in what can be seen of it.
+    for (NSNotificationName name in @[NSWindowDidChangeOcclusionStateNotification, NSApplicationDidHideNotification, NSApplicationDidUnhideNotification, NSWindowDidMiniaturizeNotification, NSWindowDidDeminiaturizeNotification])
+        seen = [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; shell_wake(); }];
     for (NSNotificationName name in @[NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification])
         [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; g_display_asked = 0, shell_wake(); }];
 }
@@ -448,6 +450,47 @@ static bool is_seen(NSWindow *window) {
     return window.isKeyWindow || (window.occlusionState & NSWindowOcclusionStateVisible) != 0;
 }
 uint64_t shell_seen(uint64_t host) { return is_seen(shell_window(host)); }
+
+uint64_t shell_away(uint64_t host) {
+    NSWindow *window = shell_window(host);
+    return window && (!window.isVisible || window.isMiniaturized);
+}
+
+// A window keeps three pictures of its full size for each of Blood's views, also while nobody can see it. They only go once others have
+// taken their places, so a few small clear ones do. The window's own background is behind them.
+void shell_pictures_give(uint64_t host, uint64_t back) {
+    enum { SMALL = 16, FEW = 4 };
+    NSWindow *window = shell_window(host);
+    if (!window) return;
+    NSMutableArray<NSView *> *views = [NSMutableArray arrayWithObject:window.contentView];
+    for (NSUInteger i = 0; i < views.count; i++) {
+        [views addObjectsFromArray:views[i].subviews];
+        CAMetalLayer *layer = (CAMetalLayer *)views[i].layer;
+        if (![layer isKindOfClass:CAMetalLayer.class]) continue;
+        if (!back) {
+            // Blood gave it a size of its own if the window has another by now.
+            if (layer.drawableSize.width == SMALL) layer.drawableSize = [views[i] convertSizeToBacking:views[i].bounds.size];
+            continue;
+        }
+        layer.drawableSize = CGSizeMake(SMALL, SMALL);
+        id<MTLCommandQueue> queue = [layer.device newCommandQueue];
+        for (int k = 0; k < FEW; k++) @autoreleasepool {
+            id<CAMetalDrawable> next = [layer nextDrawable];
+            if (!next) break;
+            MTLRenderPassDescriptor *plain = [MTLRenderPassDescriptor renderPassDescriptor];
+            MTLRenderPassColorAttachmentDescriptor *all = plain.colorAttachments[0];
+            all.texture = next.texture, all.loadAction = MTLLoadActionClear, all.storeAction = MTLStoreActionStore;
+            // By itself it would be black.
+            all.clearColor = MTLClearColorMake(0, 0, 0, 0);
+            id<MTLCommandBuffer> work = [queue commandBuffer];
+            [[work renderCommandEncoderWithDescriptor:plain] endEncoding];
+            [work commit];
+            [work waitUntilScheduled];
+            [next present];
+            [CATransaction flush];
+        }
+    }
+}
 
 bool shell_any_seen(void) {
     for (int i = 0; i < MAX_WINDOWS; i++) if (g_windows[i].host && is_seen(g_windows[i].window)) return true;
