@@ -78,11 +78,7 @@ linear struct AppDb {
 
 priv fn disk(doing: files.Doing, name: str, kind: std.sys.IoKind) -> NoDb {
     if kind is .WouldBlock { return .Held { name: name.clone() } }
-    let why: files.Why = match kind {
-        .NotFound => .Gone, .Denied => .NotAllowed, .Exists | .NotDir | .IsDir | .NotEmpty => .NotAFile
-        .Other { code } if code == std.os.ELOOP => .NotAFile, .Other { code } if code == std.os.ENOSPC => .DiskFull, .Other { code } => .Other { code }, _ => .Other { code: 0 }
-    }
-    .Disk(files.Failed { doing, name: name.clone(), why })
+    .Disk(files.failed(doing, name, kind))
 }
 
 priv fn close_quiet(move h: blooddb.Handle) needs { std.sys.Fs } { let _ = (try blooddb.close_v2(move h)).is_ok() }

@@ -473,9 +473,10 @@ folder puts it there and saves it with `Folder.save_noted`, or `scripts/engine/t
   files from before `clawban.bdb`: once that is there and none of them is, nobody else writes the boards.
   `workspace.backup.json` made from an older Clawban's boards has no note either, and one made from our own has a note that fits only a backup.
   So with either in the boards' place everything is held again: what waited in it may have gone out since.
-- A disk that takes no notes: a Clawban before `clawban.bdb` left the hash of its last save in `workspace.saved`. While it fits, the start is no first one and
-  makes no further copy, also when only the settings, a canvas or an icon was changed elsewhere. When it doesn't fit, as after a save that
-  was cut off, everything is held again. Health says that the disk is one of these.
+- A disk that takes no notes: a Clawban before `clawban.bdb` left the hash of its last save in `workspace.saved`. While it fits, the start is no first one,
+  also when only the settings, a canvas or an icon was changed elsewhere. When it doesn't fit, as after a save that was cut off, everything is held again.
+- Catch Up (`journal/`) is in the copy too, or going back would lose it. So what the user has Clawban forget afterwards is still in the copy,
+  as with everything else in it, until the user deletes that.
 - Not in the copy, as Clawban leaves what is there alone: logs, which only grow, `renders`, `attachments`, `digests`, locks, and what
   nobody knows. Nor keys and sign-ins (`secrets.json`, `tokens`, `mcp.json`): Settings says so beside the copy's place.
 

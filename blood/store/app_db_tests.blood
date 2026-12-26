@@ -237,6 +237,11 @@ test "all that lay in files is in one file after the first start, byte for byte,
         assert has_all(place)? && !std.sys.Fs.exists("$AT/$APP_DB")?
         starts(place)?
         assert has_all(place)? && is_clear(place)?
+        // Whoever goes back to an older Clawban has it all in the copy, Catch Up too. Tokens lie nowhere twice.
+        for (name, text) in formers() {
+            let copy = "$AT/${STAY[STAY.len() - 1]}/$name"
+            if name.starts_with("tokens/") || name == "something.new" { assert !std.sys.Fs.exists(copy)? } else { std.test.assert_eq(name, std.sys.Fs.read_text(copy)?, text) }
+        }
         let first = std.sys.Fs.read("$AT/$APP_DB")?
         // Another start has nothing to do.
         starts(place)?

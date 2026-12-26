@@ -336,7 +336,7 @@ def every_step_of_a_first_start(t):
 
 PNG = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000001e221bc330000000049454e44ae426082")
 # What may be new or other after a day's work: the files in the copy, what is this Clawban's own, and what only says how it is reached.
-WRITTEN = r"(workspace|workspace\.backup|settings|session-restarts|outbox|mcp)\.json|clawban(\.backup)?\.bdb|(icons|canvases|rex-state|rex-prompts|logs|recovery)/.*|store\.lock|older-clawban-.*"
+WRITTEN = r"(workspace|workspace\.backup|settings|session-restarts|outbox|mcp)\.json|clawban(\.backup)?\.bdb|(icons|canvases|journal|rex-state|rex-prompts|logs|recovery)/.*|store\.lock|older-clawban-.*"
 
 
 def a_full_folder(t):
@@ -347,10 +347,13 @@ def a_full_folder(t):
     shed.update(id="0B000000-0000-4000-8000-000000000002", name="Shed", icon={"image": {"fileName": "shed.png"}},
                 localCanvases=[{"id": "c1", "title": "Plan", "updatedAt": shed["createdAt"], "version": 1}], columns=[{**c, "id": "0C" + c["id"][2:]} for c in shed["columns"]])
     boards["boards"].append(shed)
+    pier = boards["boards"][0]["id"]
+    row = lambda n: json.dumps({"seq": n, "at": shed["createdAt"], "board": pier, "kind": "decision", "text": f"Row {n}"}).encode() + b"\n"
     older = {
         **older, "workspace.json": json.dumps(boards).encode(), "workspace.backup.json": older["workspace.json"], "settings.json": b'{"schema":1,"later":{"a":[1]}}',
         "ui-state.json": b'{"later":1}', "session-restarts.json": b"{}", "outbox.json": b'{"messages":[]}', "store.json": b"{}", "t3-token": b"made up",
         "secrets.json": b'{"linear":"made up","later":1}', "tokens/registry.json": b"[]", "tokens/cb_1.token": b"made up", "icons/shed.png": PNG, "canvases/c1.html": b"<p>Plan",
+        f"journal/{pier}.jsonl.1": row(1), f"journal/{pier}.jsonl": row(2) + row(3), "journal/seen.json": b'{"through_seq":1,"ranges":[]}',
         "rex-state/pane.json": b"{}", "rex-prompts/one.md": b"Hello", "digests/one.md": b"Done", "renders/canvas-c1.png": PNG, "attachments/" + "a" * 32 + "/image.png": PNG, "attachments/" + "a" * 32 + "/unsent": b"",
         "logs/moves.log": b"old\n", "later.json": b"{}", "later/file": b"1",
     }
@@ -433,7 +436,7 @@ def every_older_file(t):
         assert there.get(name) == body or not re.match("secrets|tokens|t3-token", name), f"{name} was written"
         assert not re.match("secrets|tokens|t3-token|mcp", name) or name not in kept, f"{name} is in the copy"
     changed = {name for name in there if older.get(name) != there[name]} | {name for name in older if name not in there}
-    assert {"workspace.json", "settings.json", "icons/shed.png", "canvases/c1.html"} <= changed, changed
+    assert {"workspace.json", "settings.json", "icons/shed.png", "canvases/c1.html", "journal/seen.json"} <= changed, changed
     assert all(re.fullmatch(WRITTEN, name) for name in changed), f"a new kind of file, which has to be in the copy or left alone: {changed}"
     assert json.loads(state(t.home)["settings"])["later"] == {"a": [1]}
 

@@ -152,6 +152,7 @@ cp -Rp whole taken
 check "all of it: Blood takes it over" blood taken start
 check "all of it: boards, settings, pages, journal, restarts and unsent text are as they were" all_over whole taken
 check "all of it: no file of it is left but what stays one" holds_only taken "$STAYS"
+check "all of it: the older copy has Catch Up as it was" diff -r whole/journal "$(find taken -maxdepth 1 -name 'older-clawban-*')/journal"
 rounds=30 early=0 late=0 wrong=0
 for n in $(seq 0 $rounds); do
     rm -rf cut; cp -Rp whole cut

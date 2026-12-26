@@ -39,12 +39,13 @@ test "a file that iCloud hasn't brought has the start refused by its name, befor
         deep_folder(place.path())?
         std.sys.Fs.make_dir_all("${place.path()}/journal")?
         std.sys.write_text("${place.path()}/journal/seen.json", "{}")?
+        std.sys.write_text("${place.path()}/$WINDOW_DB", "made up")?
         let gone: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
         defer Shared.release_mutex<Vec<str>>(move gone)
         let waited: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
         defer Shared.release_mutex<Vec<str>>(move waited)
         let before = all_of(dir.path())?
-        let names: Vec<str> = ["", "canvases", "canvases/sub/deep", "icons/.sets", "journal", "journal/seen.json"]
+        let names: Vec<str> = ["", "canvases", "canvases/sub/deep", "icons/.sets", "journal", "journal/seen.json", WINDOW_DB]
         for name in COPIED { names.push(name.clone()) }
         for name in DEEP { names.push(name.clone()) }
         provide { Elsewhere(gone), Waits(gone, waited) } {

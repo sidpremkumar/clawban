@@ -10,7 +10,7 @@ const OLDER: [str; 6] = [BOARDS, BACKUP, "settings.json", LEFT, "session-restart
 /// How the window was left, before [[WINDOW_DB]].
 const LEFT: str = "ui-state.json"
 /// All files right in these. `true`: who wrote them tells who had the folder last. The others the agents' hook writes, whichever app is open.
-const OLDER_IN: [(str, bool); 4] = [("canvases", true), ("icons", true), ("rex-prompts", false), ("rex-state", false)]
+const OLDER_IN: [(str, bool); 5] = [("canvases", true), ("icons", true), ("journal", true), ("rex-prompts", false), ("rex-state", false)]
 
 /// The names with a dot in front that aren't copied, beside what a save left that was cut off: macOS's own notes on how a folder is shown.
 const NOT_COPIED: [str; 2] = [".DS_Store", ".localized"]
@@ -38,7 +38,7 @@ pub fn NoCopy.text(e: NoCopy) -> str {
 
 fn is_copied(name: str) -> bool { !NOT_COPIED.any({ one => one == name }) && !files.is_leftover(name) }
 
-/// [[APP_DB]], or a file that the copy is meant to hold or that is taken over, and that isn't on this Mac, at any depth. Reading one would wait for iCloud, without a network for
+/// [[APP_DB]], [[WINDOW_DB]], or a file that the copy is meant to hold, and that isn't on this Mac, at any depth. Reading one would wait for iCloud, without a network for
 /// ever, and so would listing such a folder. So each is asked about before anything else is done with it. What else is away keeps nobody out,
 /// such as an old message's picture.
 fn away(place: Place) -> Option<str> needs { std.sys.Fs, files.Notes } fails { std.sys.IoError } {
@@ -50,7 +50,7 @@ fn away(place: Place) -> Option<str> needs { std.sys.Fs, files.Notes } fails { s
         let path = if folder.is_empty() { place.path() } else { "${place.path()}/$folder" }
         for entry in std.sys.Fs.list(path)? {
             let real = name_here(entry.name)
-            let is_one: bool = if folder.is_empty() { real == APP_DB || real == "journal" || OLDER.any({ one => one == real }) || OLDER_IN.any({ one => one.0 == real }) } else { is_copied(real) }
+            let is_one: bool = if folder.is_empty() { real == APP_DB || real == WINDOW_DB || OLDER.any({ one => one == real }) || OLDER_IN.any({ one => one.0 == real }) } else { is_copied(real) }
             if !is_one { continue }
             let name = if folder.is_empty() { real.clone() } else { "$folder/$real" }
             if real != entry.name || !files.Notes.is_here("$path/${entry.name}") { return .Some(name) }
