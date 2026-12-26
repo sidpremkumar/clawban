@@ -17,13 +17,18 @@ pub fn Phone.bring_back(mut p: Phone, unsent: str) -> bool {
     let .Some(it) = read else { return false }
     let (.Some(inbox), .Some(tray)) = (answers_of(it.inbox), answers_of(it.tray)) else { return false }
     for one in it.drafts {
-        let of = base.TextId<base.of.Thread> { text: one.to.clone() }
-        if p.drafts.view_of().find_index({ d => d.of == of }) is .Some(i) { p.drafts[i].text = both(one.text, p.drafts[i].text, "\n\n") } else { p.drafts.push(Draft { of, text: one.text.clone() }) }
+        p.puts_before(base.TextId<base.of.Thread> { text: one.to.clone() }, one.text)
     }
     p.bridge.sent.read_back(joined(inbox, answers_of(p.bridge.sent.written()) ?? []))
     p.tray.sent.read_back(joined(tray, answers_of(p.tray.sent.written()) ?? []))
     p.refills += 1
     true
+}
+
+/// Older words into the box `of`, before what is typed there.
+fn Phone.puts_before(mut p: Phone, of: base.TextId<base.of.Thread>, text: str) {
+    if p.drafts.view_of().find_index({ d => d.of == of }) is .Some(i) { p.drafts[i].text = both(text, p.drafts[i].text, "\n\n") } else { p.drafts.push(Draft { of: of.clone(), text: text.clone() }) }
+    p.refills += 1
 }
 
 /// Twice the same only if one is the other's first lines, as when the app failed between writing them together and removing the older file.
