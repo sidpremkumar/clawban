@@ -61,7 +61,7 @@ is "a change that opts out" "$(plan 'Change [skip release]' blood/mac/main.blood
 cat >"$T/bin/gh" <<END
 #!/bin/bash
 for last in "\$@"; do :; done
-case "\$*" in "api "*/releases/latest*) from=latest ;; "api "*) from=page ;; "pr list "*"--state merged --base main --label release "*) from=labelled ;; *) exit 8 ;; esac
+case "\$*" in "api "*/releases/latest*) from=latest ;; "api "*) from=page ;; "pr list "*"--base "*) exit 8 ;; "pr list "*"--state merged --label release "*) from=labelled ;; *) exit 8 ;; esac
 jq -r "\$last" "$T/\$from"
 END
 # releases MARK: the latest release has it, behind a page full of betas that have none.
@@ -86,6 +86,49 @@ label
 is "  with the label: the newest beta is released" "$(promote)" promote
 releases "Promoted"; later "$(printf 'It\n\nRelease: stable')"
 is "a commit that asks for it" "$(promote)" promote
+
+# PRs that reach main together: each a branch with one commit, merged into a bundle's branch, which is merged into main. Nothing of one may be left
+# out because of another. together MESSAGE "SUBJECT FILE".. merges them so, with MESSAGE for the bundle's own merge, and the last build was of main
+# before it. It keeps the heads, by their place, in $T/heads.
+together() {
+    local message="$1" from one file; shift
+    from="$(git rev-parse HEAD)"; echo "$from" >"$T/base"; : >"$T/heads"
+    git checkout -q -b together
+    for one in "$@"; do
+        file="${one##* }"; git checkout -q --detach "$from"; mkdir -p "$T/repo/$(dirname "$file")"; echo "$RANDOM$RANDOM" >>"$T/repo/$file"
+        git add -A; git commit -q -m "${one% *}"; git rev-parse HEAD >>"$T/heads"
+        git checkout -q together; git merge -q --no-ff --no-edit "$(tail -1 "$T/heads")"
+    done
+    git checkout -q main; git merge -q --no-ff -m "$message" together; git branch -q -D together
+}
+release_plan() { (cd "$T/repo" && PATH="$T/bin:$PATH" scripts/ci-release-plan.sh); }
+plan_gh() { printf '#!/bin/bash\necho "Built from \\`$(cat "%s/base")\\`"\n' "$T" >"$T/bin/gh"; }
+cp "$T/bin/gh" "$T/gh-releases"; plan_gh
+together "Merge pull request #9: a bundle" "One [skip release] blood/mac/a.blood" "Two blood/mac/b.blood"
+is "a bundle: one PR's [skip release] doesn't hold back the other's change" "$(release_plan)" release
+together "Merge pull request #9: a bundle" "One blood/mac/a.blood" "$(printf 'Two\n\nRelease: none') blood/mac/b.blood" "Three docs/a.md"
+is "  nor does a 'Release: none' of a later one" "$(release_plan)" release
+together "Merge pull request #9: a bundle [skip release]" "One blood/mac/a.blood" "Two docs/a.md"
+is "  nor the [skip release] of the bundle's own merge" "$(release_plan)" release
+together "Merge pull request #9: a bundle" "One [skip release] blood/mac/a.blood" "Two docs/a.md"
+is "  when all that changes the app opts out, there is none" "$(release_plan)" none
+git rev-parse HEAD >"$T/base"; echo "$RANDOM" >>"$T/repo/blood/mac/d.blood"; git add -A; later "A change of the app, whose release run was cancelled or replaced"
+later "Then docs only"
+is "a release run that was cancelled or replaced: the next one builds what it would have" "$(release_plan)" release
+
+# The label on one PR of a bundle. GitHub gives such a PR its head as its merge commit, or none.
+cp "$T/gh-releases" "$T/bin/gh"
+releases "Promoted"
+together "Merge pull request #9: a bundle" "One blood/mac/a.blood" "Two docs/a.md"
+labelled() { jq -n --arg oid "$1" --arg head "$2" '[{number: 7, title: "One of the bundle", mergeCommit: (if $oid == "" then null else {oid: $oid} end), headRefOid: $head}]' >"$T/labelled"; }
+labelled "$(sed -n 1p "$T/heads")" "$(sed -n 1p "$T/heads")"
+is "the label on one PR of a bundle, merged with the bundle: it is released" "$(promote)" promote
+labelled "" "$(sed -n 2p "$T/heads")"
+is "  also when GitHub gives no merge commit: its head counts" "$(promote)" promote
+labelled "$(git commit-tree -m Elsewhere "HEAD^{tree}")" ""
+is "  but not a head that isn't in main" "$(promote)" none
+labelled "$(git rev-parse HEAD^2)" ""
+is "  a PR merged into the bundle's branch, not main, counts too (the list isn't of main's PRs alone)" "$(promote)" promote
 
 # What uploads a build of the iPhone app, beside what builds the Mac app. That the plan and ios.yml name all it is made of is for the tests of the facts.
 cp "$root/scripts/ci-ios-plan.sh" "$T/repo/scripts/"; git add -A; later "The iPhone's plan"
@@ -121,4 +164,94 @@ since=-1; git tag ios-build-10 "$(git hash-object -w "$T/clock")"
 is "nor does one that can't be read, though the one before it is young" "$(iphone)" testflight
 git tag -d ios-build-10 >/dev/null; since=86000; noon=$((noon + 86400)) uploaded 10; plan Change blood/ios/a.blood >/dev/null
 is "the highest number counts, 10 and not 9" "$(iphone)" none
+since=0; uploaded 11
+together "Merge pull request #9: a bundle" "One [skip testflight] blood/ios/a.blood" "Two blood/ios/b.blood"
+is "iPhone: one PR's [skip testflight] in a bundle doesn't hold back the other's" "$(iphone)" testflight
+uploaded 12; together "Merge pull request #9: a bundle [skip testflight]" "One blood/ios/a.blood"
+is "  nor the [skip testflight] of the bundle's own merge" "$(iphone)" testflight
+uploaded 13; together "Merge pull request #9: a bundle" "One [skip testflight] blood/ios/a.blood" "Two docs/a.md"
+is "  when all of the iPhone's changes opt out, there is none" "$(iphone)" none
+
+# The bundle of ci.yml: scripts/ci-bundle.sh, in a checkout of a made-up repo whose origin is a bare one. What it calls is a stand-in that notes the
+# tree it was called on. The check fails when the tree has a PR's file that says "bad".
+B="$T/bundle" && mkdir -p "$B/seed/scripts" "$B/seed/blood/scripts/pack" "$B/seed/blood/pack" || exit 1
+cp scripts/ci-bundle.sh "$B/seed/scripts/" && cp blood/scripts/pack/clear.sh "$B/seed/blood/scripts/pack/" || exit 1
+stub() { printf '#!/bin/bash\n%s\n' "$2" >"$B/seed/$1" && chmod +x "$B/seed/$1"; }
+stub blood/scripts/check.sh 'echo "check $* $(git rev-parse HEAD) $(cat blood/prs/* 2>/dev/null | tr "\n" " ")with $(command -v blood)" >>"$CALLS"
+grep -qs slow blood/prs/* && { trap "echo told >>\"\$CALLS\"; exit 143" TERM; sleep 30 & wait; }; ! grep -qs bad blood/prs/*'
+# The stand-in for facts, with its name quoted: the test that the release needs no such language looks for the name.
+stub blood/scripts/facts."py" '[ "$1 $2" = "concerns --base" ] || exit 9; [ -n "$(git diff --name-only "$3" HEAD -- blood)" ] && echo yes || echo no'
+stub blood/scripts/pack/space.sh 'echo "space $*" >>"$CALLS"; [ ! -e "$CALLS.full" ]'
+stub blood/pack/toolchain.sh 'echo "toolchain $(grep -o "new$" blood/pack/toolchain.sh)" >>"$CALLS"; mkdir -p "$1/bin" && printf "#!/bin/bash\n" >"$1/bin/blood" && chmod +x "$1/bin/blood"'
+printf '/build/\n' >"$B/seed/blood/.gitignore"; echo shared >"$B/seed/blood/shared"
+bgit() { command git -C "$B/$1" -c user.name=Mara -c user.email=mara@example.invalid -c commit.gpgsign=false "${@:2}"; }
+command git init -q --bare -b main "$B/remote.git" && bgit remote.git config uploadpack.allowAnySHA1InWant true || exit 1
+bgit seed init -q -b main && bgit seed add -A && bgit seed commit -qm Base && bgit seed remote add origin "$B/remote.git" && bgit seed push -q origin main || exit 1
+# pr NUMBER TEXT [FILE]: a branch off main whose PR adds blood/prs/NUMBER, or writes TEXT into FILE. It prints NUMBER:HEAD.
+pr() {
+    bgit seed checkout -q -B "pr$1" origin/main && mkdir -p "$B/seed/blood/prs" && echo "$2" >"$B/seed/${3:-blood/prs/$1}" &&
+        bgit seed add -A && bgit seed commit -qm "PR $1" && bgit seed push -q -f origin "pr$1" && echo "$1:$(bgit seed rev-parse HEAD)"
+}
+# bundle LIST: runs the script on these in a fresh checkout. The results are in $B/results, the calls in $B/calls.
+bundle() {
+    rm -rf "$B/work" "$B/folder" "$B/calls"* && command git clone -q "$B/remote.git" "$B/work" && mkdir "$B/folder" && : >"$B/calls" || exit 1
+    (cd "$B/work" && env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder" LIST="$1" BASE_REF=main ${BUNDLE_FULL:+CALLS_FULL=1} \
+        bash -c '[ -z "${CALLS_FULL:-}" ] || : >"$CALLS.full"; scripts/ci-bundle.sh' >"$B/log" 2>&1)
+    code=$?; cp "$B/folder/results" "$B/results" 2>/dev/null || : >"$B/results"
+}
+got() { jq -r "$1" "$B/results" | tr '\n' ' ' | sed 's/ *$//'; }
+checks() { grep -c '^check ' "$B/calls"; }
+base="$(bgit seed rev-parse origin/main)"
+one="$(pr 1 good)" two="$(pr 2 good)" three="$(pr 3 good)" four="$(pr 4 good)"
+bundle "$one"
+is "bundle: one PR is checked alone, against main" "$code $(checks) $(got '"\(.number) \(.conclusion) \(.title)"')" "0 1 1 success Passed"
+is "  with main as its base, and Blood fetched once" "$(cut -d' ' -f1-3 "$B/calls" | tr '\n' '|')" "space 12 this|toolchain |check --base $base|"
+is "  on the PR merged into main" "$(bgit work rev-parse HEAD^1 HEAD^2 | tr '\n' ' ')" "$base ${one#*:} "
+is "  its text names its head" "$(got .text)" "- Checked alone, as #1 (${one:2:7}), on main at ${base:0:7}: passed."
+bundle "$four $two $one $three $one"
+is "four that wait: one check, and each has its result" "$code $(checks) $(got '"\(.number):\(.sha)=\(.conclusion)"')" "0 1 $one=success $two=success $three=success $four=success"
+is "  merged in the order of their numbers, all four in the tree" "$(grep -o 'good good good good' "$B/calls")" "good good good good"
+is "  each text names all four heads" "$(jq -s '[.[] | .text | test("together: #1 .*, #2 .*, #3 .*, #4 \\(")] | all' "$B/results")" true
+with_main="$(pr 5 other blood/shared)"
+bgit seed checkout -q main && echo changed >"$B/seed/blood/shared" && bgit seed commit -qam "Main moves" && bgit seed push -q origin main
+base="$(bgit seed rev-parse origin/main)"
+bgit seed checkout -q -B pr6 origin/main && echo six >"$B/seed/blood/shared" && bgit seed commit -qam "PR 6" && bgit seed push -q -f origin pr6 && six="6:$(bgit seed rev-parse HEAD)"
+bgit seed checkout -q -B pr7 origin/main && echo seven >"$B/seed/blood/shared" && mkdir -p "$B/seed/blood/prs" && echo good >"$B/seed/blood/prs/7" && bgit seed add -A && bgit seed commit -qm "PR 7" && bgit seed push -q -f origin pr7 && seven="7:$(bgit seed rev-parse HEAD)"
+bundle "$one $with_main $six $seven $two"
+is "one conflicts with main, one with a PR before it" "$code $(got '"\(.number)=\(.conclusion)"')" "0 5=failure 1=success 2=success 6=success 7=success"
+is "  the first fails without a check, the other is checked after the bundle" "$(checks) $(got 'select(.number == 5) | .title')" "2 Conflicts with main"
+is "  and says so" "$(got 'select(.number == 7) | .text' | sed 's/: it conflicts .*//')" "- Left out of the bundle of #1 (${one:2:7}), #2 (${two:2:7}), #6 (${six:2:7})"
+is "  then checked alone" "$(got 'select(.number == 7) | .title')" "Passed"
+bad="$(pr 3 bad)"
+bundle "$one $two $bad $four"
+is "one of four fails: by halves, and only it fails" "$code $(checks) $(got '"\(.number)=\(.conclusion)"')" "0 5 1=success 2=success 3=failure 4=success"
+is "  its text says how it got there" "$(jq -r 'select(.number == 3) | .text' "$B/results" | sed 's/ (.*//' | grep . | tr '\n' '|')" "- Checked together: #1|- Checked together: #3|- Checked alone, as #3|"
+is "  and that of a good one too" "$(got 'select(.number == 4) | .title')" "Passed"
+bundle "$bad"
+is "one alone fails, as it would today" "$code $(checks) $(got '"\(.conclusion) \(.title)"')" "0 1 failure Failed"
+old="$one"; bgit seed checkout -q pr1 && echo bad >"$B/seed/blood/prs/1" && bgit seed commit -qam "Pushed late" && bgit seed push -q origin pr1
+bundle "$old $two"
+is "a head pushed after the bundle began isn't in it: the head it was given is checked" "$code $(got '"\(.sha)=\(.conclusion)"')" "0 ${old#*:}=success ${two#*:}=success"
+bundle "9:0123456789abcdef0123456789abcdef01234567 $two"
+is "a head that is gone has no result, and the others do" "$code $(got .number)" "0 2"
+docs="$(pr 8 docs docs.md)"
+bundle "$docs"
+is "nothing in blood/ changed: passed, with nothing fetched or checked" "$code $(got .title) $(grep -c . "$B/calls")" "0 Nothing to check 0"
+bgit seed checkout -q -B pr10 origin/main && echo "# new" >>"$B/seed/blood/pack/toolchain.sh" && mkdir -p "$B/seed/blood/prs" && echo bad >"$B/seed/blood/prs/10"
+bgit seed add -A && bgit seed commit -qm "PR 10" && bgit seed push -q -f origin pr10 && ten="10:$(bgit seed rev-parse HEAD)"
+bundle "$two $ten"
+is "a PR that wants another Blood: each tree is checked with the Blood it wants" "$(grep '^toolchain' "$B/calls" | tr '\n' '|')" "toolchain new|toolchain |toolchain new|"
+is "  and each check with the Blood that was fetched last" "$(awk '/^toolchain/ { n++ } /^check/ { print n }' "$B/calls" | tr '\n' ' ')" "1 2 3 "
+bgit seed checkout -q -B next origin/main && echo next >"$B/seed/blood/next" && bgit seed add -A && bgit seed commit -qm Next && bgit seed push -q origin next
+bgit seed checkout -q -B pr11 next && mkdir -p "$B/seed/blood/prs" && echo good >"$B/seed/blood/prs/11" && bgit seed add -A && bgit seed commit -qm "PR 11" && bgit seed push -q -f origin pr11 && eleven="11:$(bgit seed rev-parse HEAD)"
+bundle "$eleven:71:next $two:72:main $four:73"
+is "PRs to two branches: a bundle for each, one after the other, each on its own branch" "$code $(checks) $(got '"\(.number)=\(.conclusion)"')" "0 2 2=success 4=success 11=success"
+is "  main's first, as it has the lowest number" "$(grep -o 'check --base [0-9a-f]*' "$B/calls" | cut -d' ' -f3 | tr '\n' ' ')" "$(bgit seed rev-parse origin/main) $(bgit seed rev-parse origin/next) "
+slow="$(pr 12 slow)"
+rm -rf "$B/work" "$B/folder" "$B/calls"* && command git clone -q "$B/remote.git" "$B/work" && mkdir "$B/folder" && : >"$B/calls" || exit 1
+(cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder" LIST="$slow" scripts/ci-bundle.sh >"$B/log" 2>&1) & stopped=$!
+for ((i = 0; i < 100; i++)); do grep -q '^check' "$B/calls" && break; sleep 0.1; done; sleep 0.5; kill -TERM $stopped; wait $stopped; code=$?
+is "told to stop, as a cancelled job is: it tells check.sh, and stops without a result" "$code $(grep -c told "$B/calls") $(grep -c . "$B/folder/results")" "143 1 0"
+BUNDLE_FULL=1 bundle "$two"
+is "no room: no result, and the run fails" "$([ $code != 0 ] && echo failed) $(got .number)$(grep -c '^check' "$B/calls")" "failed 0"
 exit $failed
