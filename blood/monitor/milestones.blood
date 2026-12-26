@@ -52,8 +52,8 @@ fn compare(m: data.Mission, to: data.MissionLinear, there: data.Named) -> Compar
 /// is among those `read_linear` hands on. Nothing here ends the pass: what went wrong is in `trouble`, a sentence for each mission.
 pub fn sync_missions(boards: data.Workspace, board: base.Id<base.of.Board>) -> Missions needs { outside.Linear } {
     let done: Missions = Missions {}
-    let .Some(on) = boards.boards.find({ b => b.value.id == board }) else { return done }
-    let .Some(link) = on.value.linear else { return done }
+    let .Some(on) = boards.board(board) else { return done }
+    let .Some(link) = on.linear else { return done }
     let .Some(project) = link.value.project_id else { return done }
     let all: Vec<json.Kept<data.Mission>> = boards.missions.get_cloned_str(board.text()) ?? []
     let synced: Vec<data.Mission> = [m.value.clone() for m in all if m.value.is_synced() && (m.value.may_write_milestone() || milestone_of(m.value, project).is_some())]
