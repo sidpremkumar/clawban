@@ -105,8 +105,10 @@ test "the chat never lies over the cards, and in a window without room for both 
     let r = crewed()
     r.resized(700.0)
     r.hear(.Captain)
-    assert r.a.window.panel.is_narrow() && r.a.window.beside() is .None && r.says("Captain panel") && !r.says("Rotate the lamps, ")
-    r.press("Board, button")
+    assert r.a.window.panel.is_narrow()
+    assert r.a.window.beside() is .None
+    assert r.says("Captain panel") && r.w.rect_of(ui.key("mac").child("screens").child("rest").child("middle").child("board")).is_none()
+    r.press("Board, ")
     assert r.a.window.has_cards() && !r.says("Captain panel")
 }
 

@@ -106,6 +106,9 @@ priv fn look<Msg>(w: ui.Scene<Msg>, list: ui.Id, s: kit.Scroll, floats: Option<u
     (move out, gap)
 }
 
+/// How wide it will be, for who knows that before the layout: while an edge beside it is dragged, it is laid out once for each step.
+pub fn Board.sized(mut b: Board, wide: f32) { let _ = b.across.sized(wide) }
+
 /// Takes from a layout what the board goes by. The main loop calls it after each, and for true lays out again.
 pub fn Board.measured<Msg>(mut b: Board, w: ui.Scene<Msg>, now_ns: u64) -> bool {
     let .Some(area) = rect_of(w, b.at) else { return false }

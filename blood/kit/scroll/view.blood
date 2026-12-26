@@ -201,6 +201,15 @@ priv fn track<Msg>(mut v: ui.View<Msg>, s: Scroll, t: Theme, send: |ScrollIn| ->
     }
 }
 
+/// Takes how long the view is. Whoever knows it before the layout says so here, and is spared a second one for it. True when it is another.
+pub fn Scroll.sized(mut s: Scroll, view: f32) -> bool {
+    let (was_end, was) = (s.at_end() && s.can_move(), s.view())
+    s.list.view = ui.engine.height_units(view)
+    let changed = s.view() != was
+    if changed && !s.holds_end { s.move_to(if was_end { s.most() } else { s.offset() }) }
+    changed
+}
+
 /// Takes the sizes the layout found for the view and its rows, and shows the control the focus has gone to. The main loop
 /// calls this after a layout, with the list's own id; for true it lays out again. An id that isn't on screen does nothing, so
 /// a wrong one leaves the list with its guesses: `view()` is still 1,000 then.
@@ -209,11 +218,8 @@ pub fn Scroll.measured<Msg>(mut s: Scroll, w: ui.Scene<Msg>, id: ui.Id) -> bool 
     let .Some(rows) = w.slab.v.decl.find(id.child("rows").child("strip")) else { return false }
     let laid = w.slab.laid
     let box_ = laid.target[node.to_u64()]
-    let (was_end, was) = (s.at_end() && s.can_move(), s.view())
-    let view = if s.way is .Down { box_.h } else { box_.w }
-    s.list.view = ui.engine.height_units(view)
-    let changed = s.view() != was
-    if changed && !s.holds_end { s.move_to(if was_end { s.most() } else { s.offset() }) }
+    let was = s.view()
+    let changed = s.sized(if s.way is .Down { box_.h } else { box_.w })
     match s.way {
         .Down => if s.list.measured(w.slab.v.decl, laid, rows) { changed = true }
         .Across => if s.measured_across(w.slab.v.decl, laid, rows.to_u64()) { changed = true }

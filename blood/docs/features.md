@@ -101,7 +101,7 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asks that every line says "merged", 
 | A: What is half written to a captain, a minion or a mission's mate goes along to the new one when the seat changes | 8 | 3c | merged | 40 / 40 |
 | A: The chat of a card's agent whose thread is gone says so over its box: a new agent that gets what was typed, another thread, or Dismiss; and the same for a seat sends what was typed along | 8 | 3c | merged | 90 / 60 |
 | A: A chat that couldn't be read says why, with Try Again, and doesn't stay at "Opening the chat" | 8 | 3c | merged | 30 / 30 |
-| A: What an agent drew in a chat is shown in the window: its page or canvas as a card, taller or smaller, opened in the canvas tab, and what it says once the canvas is deleted | 8 | 3c | merged | 140 / 90 |
+| A: What an agent drew in a chat is shown in the window: its page or canvas as a card, taller or smaller, opened among the board's canvases, and what it says once the canvas is deleted | 8 | 3c | merged | 140 / 90 |
 | A: An agent that waits with a question that can't be answered here: its chat says so, with the button that opens its own app | 8 | 3c | merged | 30 / 25 |
 | A: Over the chat of a card's agent whose loop is paused: that it is stuck and why, with the button that lets it go on | 8 | 3c | merged | 35 / 30 |
 | A: The pull requests of a card's agent over its chat, one as a link and more of them as a menu | 8 | 3c | merged | 40 / 25 |
@@ -126,11 +126,11 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asks that every line says "merged", 
 | The Inbox: an item's full message as Markdown, with its links and code | 8 | 6a | merged | – |
 | The Inbox in the app's window, the tab and the tray | 8 | 6a | merged | – |
 | The Inbox: a message's words selected with the mouse, on the message board and in an item | 8 | 6a | merged | 60 / 30 |
-| Canvases: their tabs, menus and sheets, also to link one to a board | 8 | 6h | merged | – |
+| Canvases: a list of them with when each was made and changed, favorites first, one at a time open, their menus and sheets, also to link one to a board | 8 | 6h | merged | – |
 | Canvases: what a page can use, which is the app's colours, styles, charts and diagrams | 8 | 6h | merged | – |
 | Canvases: the page on show, with its board, its links, and a part of it quoted in the chat | 8 | 6h | merged | 330 / 200, with the next one |
 | Canvases: the queries of the page on show, and the button that runs them again | 8 | 6h | merged |  |
-| Canvases: in the window, in the captain's panel, and beside a screen that asks for one | 8 | 6h | merged | 260 / 170 |
+| Canvases: in the window, in the board's place with the chat beside them, and beside a screen that asks for one | 8 | 6h | merged | 260 / 170 |
 | Canvases: "Show the Captain's Canvas" and "Link Canvas…" in the board's toolbar | 8 | 6h | merged | 25 / 40 |
 | Canvases: the page of an inbox item, in the Bridge | 8 | 6h | merged | 260 / 150 with the next one |
 | Canvases: the page of an inbox item, in the Inbox, in the same frame | 8 | 6a | merged | – |
@@ -211,7 +211,7 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asks that every line says "merged", 
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | merged | 20 / – |
 | A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | merged | 85 / 170 |
 | Times on screen are renewed every minute, but not in a hidden window | 8 | 3b | merged | 15 / – |
-| The captain's panel comes back as it was left, and what closes or covers it | 8 | 3b | merged | 150 / – |
+| The captain's panel is a pane beside the board that is resized at its edge, with one width for all boards; it comes back as it was left, takes the board's place where there is no room for both, and what closes it | 8 | 3b | merged | 150 / – |
 | `--demo`: made-up boards in a folder of their own, never in the folder of the installed app | 8 | 6a, with the program | merged | 136 / – |
 | The first board of a new user, with its two hints | 6 | 6a | merged | – |
 | The sheet for a new card, the board's counts with their popovers, and the filter by mission, also when the Missions screen asks for one mission's cards | 8 | 6a | merged | 265 / 85 |
@@ -377,6 +377,8 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asks that every line says "merged", 
 | Settings → Voice: what turns speech into text and what reads aloud, each from a closed list, and never a command to run | 8 | Flow Overhaul | merged | 40 / 40 |
 | Settings → Skill Packs: the user's own `SKILL.md` packs and those in a repository's `.claude/skills`, once the user trusts that repository, go into the prompt of every agent that starts | 8 | Flow Overhaul | merged | 330 / 230 |
 | A quieter look in every theme: surfaces a step apart, lines between things at 4 to 7 percent, a press that shows on every control, and layers that fade in, or are there at once where a key opens them | 8 | Flow Overhaul | merged | 90 / 80 |
+| The Inbox and the canvases open in the board's place from the toolbar and leave the captain's chat open, with its draft and its place in the talk | 8 | Flow Overhaul | in this PR | – |
+| The toolbar in groups: what is only for the cards, what can take their place, New Session as its one main button, and the captain over its pane. A board without cards leads to New Session, too | 8 | Flow Overhaul | in this PR | – |
 
 ## Known limits
 

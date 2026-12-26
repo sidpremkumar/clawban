@@ -118,6 +118,9 @@ test "each step of a drag of the panel's edge draws one frame, and the board is 
     for place in [screens.captain.Place.Cards, .Inbox] {
         let m = moves(200)
         m.r.a.window.panel.show_place(place)
+        // With a talk whose lines break elsewhere at each width.
+        let words = std.text.join(["Mend the net." for _ in 0..40], " ")
+        m.r.chat(1, [entry("e$n", if n % 2 == 0 { .User } else { .Agent }, words) for n in 0..12u64])
         m.does(.Minute)
         let _ = m.rests()
         m.does(.Panel { what: .Edge { what: .Down { x: 900.0 } } })

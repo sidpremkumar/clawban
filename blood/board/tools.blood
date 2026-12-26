@@ -150,8 +150,6 @@ pub fn draw_toolbar(mut v: ui.View<ToolIn>, key: str, b: Toolbar, wide: f32, t: 
         kit.icon_button(mut v, "find", "Find Agent", "magnifyingglass", find, t, .Press { what: .FindAgent })
         divider(mut v, "before-new", t)
         draw_new(mut v, has.session, t)
-        // The Shipping Yard is the captain's own chat, with the whole window.
-        if tools.yard_open { return }
         divider(mut v, "before-captain", t)
         draw_captain(mut v, tools, has.captain, t)
     }
@@ -173,17 +171,16 @@ priv fn more_for(mut v: ui.View<ToolIn>, label: str, t: kit.Theme) -> f32 { std.
 priv fn words_for(mut v: ui.View<ToolIn>, tools: Tools, wide: f32, t: kit.Theme) -> Worded {
     let (one, rule) = (t.icon_button(), GAP_WIDE + 1.0)
     let count: f32 = if tools.inbox > 0 { more_for(mut v, counted(tools.inbox), t) } else { 0.0 }
-    // The sidebar's button, the title, the views, Find, and New Session with its menu.
-    let least = 2.0 * kit.SPACE_LG + 6.0 * one + t.scaled(TITLE_LEAST) + count + 2.0 * GAP_NEAR + 4.0 * GAP_WIDE + 2.0 * rule
+    // The sidebar's button, the title, the views, Find, New Session with its menu, and the captain.
+    let least = 2.0 * kit.SPACE_LG + 7.0 * one + t.scaled(TITLE_LEAST) + count + 2.0 * GAP_NEAR + 5.0 * GAP_WIDE + 3.0 * rule
     if tools.yard is .Some(_) { least += one + GAP_NEAR }
-    if !tools.yard_open { least += one + GAP_WIDE + rule }
     if !tools.queue { least += t.scaled(FIELD_LEAST) + GAP_WIDE }
     least += one + GAP_WIDE
     if tools.pulls is .Some(n) { least += kit.button_width(mut v, "${n.open}", t, true) + GAP_WIDE }
     if tools.review && !tools.queue { least += kit.segmented_width(mut v, ["Review", "Cards"], t) + GAP_WIDE }
     let left = wide - least - more_for(mut v, NEW, t) - SHORTCUT
     let out = Worded { session: left >= 0.0 }
-    if !tools.yard_open { left -= more_for(mut v, tools.captain_words(), t) }
+    left -= more_for(mut v, tools.captain_words(), t)
     out.captain = left >= 0.0
     left -= more_for(mut v, tools.inbox_words(), t) - count + more_for(mut v, CANVASES, t)
     if tools.yard is .Some(_) { left -= more_for(mut v, tools.yard_words(), t) }
