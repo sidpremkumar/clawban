@@ -352,13 +352,13 @@ pub fn Talk.older(mut c: Talk, move items: Vec<Item>, more: bool) {
 
 /// A chat that isn't on show opens with this many of its newest entries, until its page is there.
 priv const FEW: u64 = 20
-/// As many as a page has. One that isn't at its end needs them all, as a page that begins above what is here takes its place.
-priv const PAGE: u64 = 100
+/// As many entries as a page has, wherever one is asked for. One that isn't at its end needs them all, as a page that begins above what is here takes its place.
+pub const PAGE: u32 = 100
 
 /// Lets go of old entries. They come again with a page or as older ones do. What is on screen stays where it is, so that and what is unfolded
 /// stays, and all of it does while something that was sent or asked stands between the entries.
 fn Talk.drop_old(mut c: Talk) {
-    let most = if c.scroll.at_end() && c.open.is_empty() && c.asked is .None { FEW } else { PAGE }
+    let most = if c.scroll.at_end() && c.open.is_empty() && c.asked is .None { FEW } else { PAGE.to_u64() }
     if c.items.len() <= most || !c.sent.is_empty() || !c.answers.is_empty() || !c.asking.is_empty() { return }
     let from = c.first + c.items.len() - most
     if !c.scroll.at_end() { from = std.num.min(from, c.rows[c.scroll.first()].seq) }
