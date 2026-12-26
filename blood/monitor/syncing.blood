@@ -57,10 +57,7 @@ fn Syncer.pass(mut s: Syncer, board: base.Id<base.of.Board>, before: data.Worksp
     }
     s.read_teams()?
     // As they are now: what is written to Linear hangs on them.
-    let .Some(all) = move data.Boards.now()? else { return s.pass_on(board, before)? }
-    defer Shared.release(move all)
-    let came: Result<(), data.Gone> = Shared.with(all) { boards => try { s.pass_on(board, boards)? } }
-    came?
+    if move data.of_boards({ boards => try { s.pass_on(board, boards)? } })? is .Some(came) { came? } else { s.pass_on(board, before)? }
 }
 
 priv fn Syncer.pass_on(mut s: Syncer, board: base.Id<base.of.Board>, boards: data.Workspace) needs { Syncs } fails { data.Gone } {
@@ -196,11 +193,7 @@ fn Syncer.run(mut s: Syncer) needs { Syncs } fails { data.Gone } {
     if settings_page()? is .Some(page) { s.ready = page.ready.clone() }
     while true {
         let next: Option<base.Moment> = .Some(moment().plus(REMIND_EVERY))
-        if move data.Boards.now()? is .Some(all) {
-            defer Shared.release(move all)
-            let came: Result<Option<base.Moment>, data.Gone> = Shared.with(all) { boards => try { s.round(boards)? } }
-            next = came?
-        }
+        if move data.of_boards({ boards => try { s.round(boards)? } })? is .Some(came) { next = came? }
         let news: data.News = ear.sleep(next, { e => is_of_boards(e) || e is .Changed(.Pushes(_) | .Settings) | .SyncNow { .. } })?
         for event in news.events { if event is .SyncNow { board } { s.passes.wanted(board, moment()) } }
         // What was missed may have been the user's wish for a sync.

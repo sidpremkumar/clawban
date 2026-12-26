@@ -27,7 +27,7 @@ priv fn both(id: str, mode: base.LookMode, known: data.ThemePage) -> str {
 test "a picked theme is the one drawn, and one that is gone or lacks a look falls back" {
     let known = t3("iris", "", "", .System)
     for (id, mode, want) in [
-        ("clawban-classic", base.LookMode.Light, "clawban-classic/d clawban-classic/d"), ("grove", .System, "grove/l grove/d"), ("grove", .Light, "grove/l grove/l"), ("t3-grove", .Dark, "grove/d grove/d")
+        ("clawban-classic", base.LookMode.Light, "clawban-classic/d clawban-classic/d"), ("grove", .System, "grove/l grove/d"), ("blood", .System, "blood/l blood/d"), ("hemo", .System, "hemo/l hemo/d"), ("grove", .Light, "grove/l grove/l"), ("t3-grove", .Dark, "grove/d grove/d")
         ("mine", .Light, "mine/d mine/d"), ("paper", .System, "paper/l paper/l"), ("gone", .System, "t3-default/l t3-default/d"), ("", .Dark, "t3-default/d t3-default/d"), ("t3-ember", .Light, "ember/l ember/l")
         // Followed, T3 Code's mode counts and Clawban's doesn't.
         ("sync", .Light, "iris/l iris/d")
@@ -61,25 +61,27 @@ test "a theme that T3 Code shows by day or by night comes before the whole, if i
     assert following(SYNC, data.ThemePage {}, true) == .Some("T3 Code theme not detected — using T3 Code's default theme") && following("iris", data.ThemePage {}, true) is .None
 }
 
-test "what macOS draws goes with the theme, and light and dark are offered where they count" {
+test "a look that is picked or the only one stays by day and night, and light and dark are offered where they count" {
     let known = t3("mine", "", "", .System)
     for (id, mode, want, looks) in [
         ("iris", base.LookMode.Light, Option<kit.Look>.Some(.Light), true), ("iris", .Dark, .Some(.Dark), true), ("iris", .System, .None, true), ("clawban-classic", .Light, .Some(.Dark), false)
         ("mine", .System, .Some(.Dark), false), ("paper", .Dark, .Some(.Light), false), ("sync", .Light, .Some(.Dark), false), ("gone", .System, .None, true)
     ] {
         let set = data.SettingsAppearance { theme: id.clone(), mode }
-        assert frame(set, known) == want && has_looks(id, known) == looks
-        assert chosen(set, known, true).look == palette(id, mode, known, true).look
+        let (by_day, by_night) = (chosen(set, known, false).look, chosen(set, known, true).look)
+        let fixed: Option<kit.Look> = if by_day == by_night { .Some(by_day) } else { .None }
+        assert fixed == want && has_looks(id, known) == looks
+        assert by_night == palette(id, mode, known, true).look
     }
 }
 
 test "every theme is offered once in today's order, and the picked one is ticked" {
     let all = offers("paper", t3("", "", "", .System))
-    assert [o.name.clone() for o in all] == ["Sync with T3 Code", "Clawban Classic", "T3 Default", "Iris", "T3 Chat", "Grove", "Ocean", "Ember", "My Theme", "Paper", "My Ember"]
+    assert [o.name.clone() for o in all] == ["Sync with T3 Code", "Clawban Classic", "T3 Default", "Iris", "T3 Chat", "Grove", "Ocean", "Ember", "Blood", "Hemo", "My Theme", "Paper", "My Ember"]
     assert [o.id.clone() for o in all if o.is_on] == ["paper"] && [o.short.clone() for o in all if o.group is .Followed | .Clawban] == ["Sync with T3", "Classic"]
     // A new user's settings follow T3 Code. The menu bar has all but the user's own.
     let first = offers(data.SettingsAppearance {}.theme, data.ThemePage {})
-    assert first.len() == 8 && first[0].is_on && first.all({ o => !(o.group is .Made) }) && offers("gone", data.ThemePage {}).all({ o => !o.is_on })
+    assert first.len() == 10 && first[0].is_on && first.all({ o => !(o.group is .Made) }) && offers("gone", data.ThemePage {}).all({ o => !o.is_on })
 }
 
 test "a kind of column has the user's colour, and the theme's where that is none" {

@@ -36,13 +36,13 @@ priv fn alike(boards: data.Workspace, text: str, names: Vec<str>) -> Vec<Alike> 
     }
     for name in names { out.append_move(in_turn(boards, [Alike { why: .Ticket, ..one } for one in live if data.issue_of(boards.cards[one.card].value) is .Some(link) && std.text.upper(link.value.identifier) == name])) }
     let wanted: str = base.bare(text)
-    if words_in(wanted) < FEWEST_WORDS { return out }
+    if wanted.split_whitespace().len() < FEWEST_WORDS { return out }
     let close: Vec<Alike> = []
     for one in live {
         if out.any({ other => other.card == one.card }) { continue }
         let title: str = base.bare(boards.cards[one.card].value.title)
         // The title is in the prompt, or the prompt in the title.
-        let points: i64 = max(score(wanted, title) ?? 0, if words_in(title) < FEWEST_WORDS { 0 } else { score(title, wanted) ?? 0 })
+        let points: i64 = std.num.max(score(wanted, title) ?? 0, if title.split_whitespace().len() < FEWEST_WORDS { 0 } else { score(title, wanted) ?? 0 })
         if points >= CLOSE { close.push(Alike { points, ..one }) }
     }
     close = in_turn(boards, close)
@@ -61,12 +61,6 @@ priv fn in_turn(boards: data.Workspace, found: Vec<Alike>) -> Vec<Alike> {
     }
     out.sort_by { a, b => if a.points != b.points { b.points.cmp(a.points) } else if a.place != b.place { a.place.cmp(b.place) } else { b.latest.cmp(a.latest) } }
     out
-}
-
-priv fn words_in(text: str) -> u64 {
-    let n: u64 = 0
-    for _ in text.split_whitespace() { n += 1 }
-    n
 }
 
 /// The first that no card has, whatever becomes of that card.

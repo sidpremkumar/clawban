@@ -130,7 +130,7 @@ test "a page an agent names is opened by a press, and only on the web" {
             let other = waiting([data.Request { url: .Some(bad.clone()), ..asks("a-1", kind) }])
             assert !other.says().contains("Open Page")
             // Nor when something asks for it all the same.
-            for place in [Place.Page { url: bad.clone() }, .Pull { url: bad.clone() }] { other.does({ mut s, mut cmds => s.on(.Show(place.clone()), mut cmds) }) }
+            for place in [screens.sent.Place.Page { url: bad.clone() }, .Pull { url: bad.clone() }] { other.does({ mut s, mut cmds => s.on(.Show(place.clone()), mut cmds) }) }
             assert !other.a.s.outs.view_of().any({ one => one is .Show(_) })
         }
     }
@@ -159,9 +159,23 @@ test "a secret goes out as it was typed and is in nothing that is kept, said or 
     r.key(.Up)
     r.key(.Enter)
     r.types("hunter2")
-    assert r.kept() == "hunter2" && r.a.s.unsent() == ""
+    assert r.kept() == "hunter2" && r.a.s.sent.written() == ""
     r.a.s.leave()
     assert r.kept() == ""
+}
+
+test "a secret is declined by its button, what was typed goes nowhere, and one that couldn't be declined asks again with an empty field" {
+    let r = waiting([asks("a-1", .Secret)])
+    r.key(.Enter)
+    r.types("hunter2")
+    r.click(r.form("a-1").child("own").child("decline").child("press"))
+    assert r.a.s.outs.view_of().any({ one => one is .Do { secret: true, .. } })
+    assert r.sent() == answer("a-1", []) && r.kept() == "" && r.a.s.sent.written() == ""
+    assert r.a.s.went(1, .Refused(data.Refused { why: "It couldn't be sent." }))
+    r.settle()
+    assert r.says().contains("It couldn't be sent.") && r.says().contains("The secret") && r.says().contains("Decline") && r.kept() == "" && !r.says().contains("hunter2")
+    // A plain question has no such button.
+    assert !waiting([asks("a-1", .Question)]).says().contains("Decline")
 }
 
 test "a request that is for a secret now, or no longer, starts empty, and what is typed then is treated as what it is" {
@@ -173,9 +187,9 @@ test "a request that is for a secret now, or no longer, starts empty, and what i
         assert r.kept() == "hunter2"
         r.rows[0] = waits(1, true, 3, .Card { row: card(4, "Moor the ferry", .Answer), requests: [asks("a-1", kinds[1])] })
         r.news()
-        assert r.kept() == "" && r.a.s.unsent() == "" && !r.says().contains("hunter2")
+        assert r.kept() == "" && r.a.s.sent.written() == "" && !r.says().contains("hunter2")
         r.types("made-up-key")
-        assert (r.a.s.unsent() == "") == (kinds[1] == .Secret) && r.says().contains("made-up-key") == (kinds[1] != .Secret)
+        assert (r.a.s.sent.written() == "") == (kinds[1] == .Secret) && r.says().contains("made-up-key") == (kinds[1] != .Secret)
     }
 }
 
@@ -221,7 +235,7 @@ test "a typed answer is there the next time, also before what was asked has come
     for (again, stays) in [("a-1", true), ("a-2", false)] {
         let next = rig([], 1000.0)
         next.a.s = Bridge { width: 1000.0, now: base.Moment { ms: NOW }, ..Bridge.new(ui.key("window").child("bridge"), 7) }
-        next.a.s.bring_back(r.a.s.unsent())
+        next.a.s.sent.read_back(r.a.s.sent.written())
         // Another page comes first, then the rows, and what the agent asks after them.
         next.takes(.Missions(data.MissionsPage {}))
         assert next.kept() == "The blue one"
@@ -291,10 +305,10 @@ test "a typed answer waits while nobody knows yet what its agent asks, for that 
             if !restarts { let _ = r.a.s.went(1, .Gone(data.Gone { may_have_acted: true })) }
             let next = r
             if restarts {
-                let written = next.a.s.unsent()
+                let written = next.a.s.sent.written()
                 next = rig([], 1000.0)
                 next.a.s = Bridge { width: 1000.0, now: base.Moment { ms: NOW }, ..Bridge.new(ui.key("window").child("bridge"), 7) }
-                next.a.s.bring_back(written)
+                next.a.s.sent.read_back(written)
             }
             next.rows = ferry([])
             next.takes(.Card(unknown.clone()))
@@ -312,7 +326,7 @@ test "a typed answer waits while nobody knows yet what its agent asks, for that 
         r.takes(.Card(unknown.clone()))
         let key = r.a.s.picked.clone()
         r.a.s.on(.Form { key, ask: "a-1", what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } } }, mut ui.Cmds.new<In>())
-        assert r.a.s.unsent() == ""
+        assert r.a.s.sent.written() == ""
         r.rows = ferry([])
         r.news()
         assert r.kept() == ""

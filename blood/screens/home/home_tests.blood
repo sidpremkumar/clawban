@@ -84,7 +84,12 @@ test "only the button marks what happened as seen, and only when the time to tak
     assert a.does(.CaughtUp).is_empty()
     let later = a.does(.Sure { n: 1 })
     let all = sent(later)
-    assert later[0] is .Sure && all.len() == 1 && all[0] == .Journal(.MarkSeen { through_seq: 47 }) && a.s.caught_at == .Some(NOW) && a.s.since_words() == "Since a moment ago"
+    assert later[0] is .Sure && all.len() == 1 && all[0] == .Journal(.MarkSeen { through_seq: 47 }) && a.s.since_words() == "Since a moment ago"
+    // It lasts only once the engine has it.
+    let .Some(n) = ordered(later) else { assert false; return }
+    assert a.s.caught_at is .None && !a.s.went(n, .Done) && a.s.caught_at == .Some(NOW)
+    let kept = std.mem.replace(mut a.s.outs, [])
+    assert kept.len() == 1 && kept[0] is .Seen { at } && at == NOW
     assert a.does(.Sure { n: 1 }).is_empty()
     // It is too late for "Undo".
     a.s.undo()
@@ -112,6 +117,57 @@ test "a row that comes after the press is new, and a mark that the engine didn't
     let .Some(n) = ordered(outs) else { assert false; return }
     assert sent(outs)[0] == .Journal(.MarkSeen { through_seq: 47 })
     assert !a.s.went(n, .Refused(data.Refused { why: "The disk is full." })) && a.s.unseen().len() == 7
+}
+
+test "a mark that the engine refuses or never gets shows again what was decided, as before the press" {
+    for how in [data.How.Refused(data.Refused { why: "The disk is full." }), .Gone(data.Gone { may_have_acted: false })] {
+        let a = away()
+        let before = base.Moment { ms: NOW.ms - 4 * 3_600_000 }
+        a.s.caught_at = .Some(before)
+        let (was, since) = (titles(a.s), a.s.since_words())
+        let _ = a.does(.CaughtUp)
+        assert !titles(a.s).contains("Clawban Decided For You")
+        let .Some(n) = ordered(a.does(.Sure { n: 1 })) else { assert false; return }
+        // A page that comes meanwhile isn't its answer.
+        a.gets(samples.flow())
+        assert !a.s.went(n, how) && a.s.caught_at == .Some(before) && a.s.outs.is_empty()
+        assert was.contains("Clawban Decided For You") && titles(a.s) == was && a.s.since_words() == since
+        // The next press is a new one.
+        let _ = a.does(.CaughtUp)
+        assert sent(a.does(.Sure { n: 2 })).len() == 1
+    }
+}
+
+test "with the engine gone when the time is over nothing is marked, and it says so" {
+    let a = away()
+    let was = titles(a.s)
+    let _ = a.does(.CaughtUp)
+    a.s.apart = "The engine stopped."
+    let outs = a.does(.Sure { n: 1 })
+    assert outs.len() == 2 && outs[0] is .Sure && outs[1] is .Unseen { why } && why == "The engine stopped."
+    assert a.s.caught_at is .None && titles(a.s) == was
+    // Gone and back within the time is as if it had never been away.
+    a.s.apart = ""
+    let _ = a.does(.CaughtUp)
+    a.s.apart = "The engine stopped."
+    a.s.apart = ""
+    assert sent(a.does(.Sure { n: 2 })).len() == 1
+}
+
+test "with only decisions to see, whose mark changes no page, it can be caught up time after time" {
+    let (a, f) = (away(), samples.flow())
+    f.journal = data.JournalPage {}
+    a.gets(f)
+    for i in 1..3u64 {
+        let _ = a.does(.CaughtUp)
+        let .Some(n) = ordered(a.does(.Sure { n: i })) else { assert false; return }
+        // Another page says nothing of how it went.
+        a.gets(f)
+        assert a.s.caught_at is .None || i == 2
+        let _ = a.s.went(n, .Done)
+        a.s.outs = []
+        assert a.s.caught_at == .Some(NOW) && a.s.settled.is_empty() && a.s.mark is .None
+    }
 }
 
 test "a plan without a single card is approved or sent back where it stands, with the revision on screen" {

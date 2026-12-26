@@ -6,6 +6,12 @@ test "a text that is too long ends in …, by characters and not by bytes" {
     }
 }
 
+test "letters are counted as a reader counts them, and characters one by one" {
+    let family = "👨‍👩‍👧"
+    for (text, most, at) in [("${family}x", 1u64, family.len()), ("e\u{301}x", 1, 3), ("ab", 5, 2), ("", 1, 0), ("ab", 0, 0)] { assert end_of_letters(text, most) == at }
+    assert first_chars("e\u{301}x", 1) == "e"
+}
+
 test "a link in a message stays whole whatever its title says" {
     let url = "clawban://card/1"
     for (title, label) in [("Plant [red] roses", "Plant (red) roses"), ("Two\nlines\r\n", "Two lines"), ("The `new` rope", "The 'new' rope"), ("C:\\", "C:"), ("A\\ \\\\", "A"), ("a\\b", "a\\b"), ("x](https://example.com)", "x)(https://example.com)")] {

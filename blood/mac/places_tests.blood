@@ -127,10 +127,10 @@ test "Back and Forward go through where the user was, by a link too, and past a 
     // From the menu bar, then from the sidebar.
     r.hear(.Do { it: .Back })
     assert r.a.window.side.on is .Bridge && r.can() == (true, true)
-    r.hear(.Side { what: .Back })
+    r.hear(.Side { what: .Give(.Back) })
     assert r.is_on(1) && r.can() == (false, true)
     r.hear(.Do { it: .Forward })
-    r.hear(.Side { what: .Forward })
+    r.hear(.Side { what: .Give(.Forward) })
     assert r.is_on(2) && r.can() == (true, false)
     // And with the mouse's own buttons.
     for (back, can) in [(true, (true, true)), (false, (true, false))] {
@@ -142,7 +142,7 @@ test "Back and Forward go through where the user was, by a link too, and past a 
 test "a web address that is pressed leaves for the browser, and one that macOS hands over doesn't" {
     let r = rig()
     r.page(boards(1))
-    for msg in [Msg.Chat { it: .Open { url: "https://example.com/a" } }, .Side { what: .Browse { url: "http://example.com/b" } }, .Chat { it: .Open { url: "https://linear.app/oauth/authorize?x=1" } }, .Link { url: "https://example.com/c" }, .Side { what: .Browse { url: "file:///usr/bin/true" } }] { r.hear(msg.clone()) }
+    for msg in [Msg.Chat { it: .Open { url: "https://example.com/a" } }, .Side { what: .Give(.Browse { url: "http://example.com/b" }) }, .Chat { it: .Open { url: "https://linear.app/oauth/authorize?x=1" } }, .Link { url: "https://example.com/c" }, .Side { what: .Give(.Browse { url: "file:///usr/bin/true" }) }] { r.hear(msg.clone()) }
     assert [url.clone() for ask in shell.App.asks(mut r.a) if ask is .OpenWeb { url }] == ["https://example.com/a", "http://example.com/b", "https://linear.app/oauth/authorize?x=1"]
 }
 
@@ -163,7 +163,7 @@ test "a page of Linear and a pull request open where the engine says, wherever t
     let (ticket, pull) = ("https://linear.app/v/issue/PLA-1", "https://github.com/acme/pond/pull/7")
     let cases: Vec<(Msg, str, Vec<str>, str)> = [
         (Msg.Chat { it: .Open { url: ticket.clone() } }, ticket.clone(), ["donzo://task/t", "linear://linear.app/v/issue/PLA-1"], "donzo://task/t linear://linear.app/v/issue/PLA-1 $ticket")
-        (.Side { what: .Browse { url: ticket.clone() } }, ticket.clone(), [], ticket.clone()), (.Chat { it: .Open { url: pull.clone() } }, pull.clone(), ["donzo-code://pr/acme/pond/7"], "donzo-code://pr/acme/pond/7 $pull")
+        (.Side { what: .Give(.Browse { url: ticket.clone() }) }, ticket.clone(), [], ticket.clone()), (.Chat { it: .Open { url: pull.clone() } }, pull.clone(), ["donzo-code://pr/acme/pond/7"], "donzo-code://pr/acme/pond/7 $pull")
         // What is none of the known apps' for this link never gets to macOS.
         (.Chat { it: .Open { url: pull.clone() } }, pull.clone(), ["file:///usr/bin/true", "review://open/7", "donzo-code://pr/acme/pond/8"], pull.clone())
         (.Chat { it: .Open { url: "https://linear.review/acme/pond/pull/7" } }, "https://linear.review/acme/pond/pull/7", [], "https://linear.review/acme/pond/pull/7")
@@ -208,10 +208,10 @@ test "a thread's page that is pressed opens in T3 Code, or in the browser withou
 test "what says GitHub opens in the browser whatever the settings say, and what says Linear or neither goes by them" {
     let pull = "https://github.com/acme/pond/pull/7"
     let ways: Vec<(Msg, str)> = [
-        (Msg.Cards { what: .List(.Do { out: .Pull { url: pull.clone(), on: .GitHub } }) }, ""), (.Side { what: .Agent { card: number(1), what: .Review { url: pull.clone(), on_github: true } } }, "")
+        (Msg.Cards { what: .List(.Do { out: .Pull { url: pull.clone(), on: .GitHub } }) }, ""), (.Side { what: .Give(.Agent { card: number(1), what: .Review { url: pull.clone(), on_github: true } }) }, "")
         (.Pulls { what: .List { what: .Do(.Web(pull.clone())) } }, "")
         (.Cards { what: .List(.Do { out: .Pull { url: pull.clone(), on: .Linear } }) }, "https://linear.review/acme/pond/pull/7"), (.Pulls { what: .List { what: .Do(.Linear(pull.clone())) } }, "https://linear.review/acme/pond/pull/7")
-        (.Cards { what: .List(.Do { out: .Pull { url: pull.clone(), on: .Chosen } }) }, pull.clone()), (.Side { what: .Agent { card: number(1), what: .Review { url: pull.clone(), on_github: false } } }, pull.clone())
+        (.Cards { what: .List(.Do { out: .Pull { url: pull.clone(), on: .Chosen } }) }, pull.clone()), (.Side { what: .Give(.Agent { card: number(1), what: .Review { url: pull.clone(), on_github: false } }) }, pull.clone())
         (.Pulls { what: .List { what: .Do(.Link(pull.clone())) } }, pull.clone())
     ]
     for i in 0..ways.len() {
@@ -255,7 +255,7 @@ test "a link that the engine says nothing about opens in the browser, and one th
         assert r.leaves().is_empty()
     }
     // One that macOS hands over, and addresses in apps.
-    for msg in [Msg.Link { url: ticket.clone() }, .Chat { it: .Open { url: "linear://linear.app/v/issue/PLA-1" } }, .Side { what: .Browse { url: "donzo://task/t" } }, .Side { what: .Browse { url: "file:///linear.app/v" } }] { r.hear(msg.clone()) }
+    for msg in [Msg.Link { url: ticket.clone() }, .Chat { it: .Open { url: "linear://linear.app/v/issue/PLA-1" } }, .Side { what: .Give(.Browse { url: "donzo://task/t" }) }, .Side { what: .Give(.Browse { url: "file:///linear.app/v" }) }] { r.hear(msg.clone()) }
     assert r.questions().is_empty() && r.leaves().is_empty()
 }
 

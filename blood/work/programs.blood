@@ -59,7 +59,7 @@ pub layer ThisMac(mac: Mac, state: Shared<std.sync.Mutex<Map<u64, Followed>>>): 
         ran?
     }
     fn follow(what: outside.Run) -> u64 fails { outside.Failed } {
-        if !what.input.is_empty() { fail refused("Clawban can't type into a program it follows.") }
+        if !what.input.is_empty() { fail outside.refused("Clawban can't type into a program it follows.") }
         let id = start(mac, what, true)?
         Shared.with_mutex(state) { mut all => all.insert(id, Followed { tool: what.tool.clone(), longest: mac.longest_line, grace_ms: mac.grace_ms }) }
         id
@@ -74,13 +74,12 @@ pub layer ThisMac(mac: Mac, state: Shared<std.sync.Mutex<Map<u64, Followed>>>): 
     }
 }
 
-fn refused(why: str) -> outside.Failed { outside.Failed { fault: .Refused, why: why.clone() } }
 
 fn missing(tool: str) -> outside.Failed { outside.Failed { fault: .NotReady, why: data.not_installed(tool), kind: if tool == "gh" { .NoGh } else { .Other } } }
 
 /// The number of a new program.
 fn start(mac: Mac, what: outside.Run, is_followed: bool) -> u64 needs { Sys } fails { outside.Failed } {
-    let among = folders(what.tool) ?? fail refused("Clawban doesn't start ${what.tool}.")
+    let among = folders(what.tool) ?? fail outside.refused("Clawban doesn't start ${what.tool}.")
     let path = mac.find(what.tool, among) ?? fail missing(what.tool)
     let words: Vec<str> = [path]
     for arg in what.args { words.push(arg.clone()) }
@@ -90,7 +89,7 @@ fn start(mac: Mac, what: outside.Run, is_followed: bool) -> u64 needs { Sys } fa
     all.for_each { name, value => env.push("$name=$value") }
     let folder: Vec<str> = [what.folder.clone() ?? ""]
     // C would take what follows a NUL for the next text.
-    if has_nul(words) || has_nul(env) || has_nul(folder) { fail refused("${what.tool} can't be given a text with a NUL in it.") }
+    if has_nul(words) || has_nul(env) || has_nul(folder) { fail outside.refused("${what.tool} can't be given a text with a NUL in it.") }
     let error: i32 = 0
     let id = Sys.start(ended(words), ended(env), ended(folder), std.bytes.of_str(what.input), if is_followed { 1 } else { 0 }, mut error)
     if id == 0 { fail outside.Failed { fault: .Refused, why: "${what.tool} couldn't be started.", quoted: (std.os.Errno { code: error }).message() } }

@@ -33,7 +33,7 @@ pub layer Rex(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mut
             .Settle(true) => settle(state, secrets, places, pane)?,
             .LetGo => clean_up(state, secrets, places, pane, "detach"),
             .Show => show(secrets, pane)?,
-            .Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop | .SetModel { .. } | .Settle(false) | .Rename(_) | .Restart => { fail refused("Rex can't do that.") }
+            .Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop | .SetModel { .. } | .Settle(false) | .Rename(_) | .Restart => { fail outside.refused("Rex can't do that.") }
         }
     }
     fn chat(thread: base.TextId<base.of.Thread>, most: u32, before: Option<str>) -> data.ChatPage fails { outside.Failed } {
@@ -48,17 +48,16 @@ pub layer Rex(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mut
     fn filled(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Filled>> fails { outside.Failed } { [filled_of(state, secrets, places, t) for t in threads] }
 }
 
-fn refused(why: str) -> outside.Failed { outside.Failed { fault: .Refused, why: why.clone() } }
 
 /// Opens a pane in the folder the engine chose, in the session of its board, and starts the command line in it. The engine made
 /// the worktree, if there is one, and takes it away again when this fails.
 fn start(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places, launch: outside.Launch) -> data.Agent
     needs { outside.Programs, std.sys.Clock, std.sys.Fs, std.sys.Random, files.Notes } fails { outside.Failed } {
-    let .Rex { folder, cli, args, owner } = launch.works_in else { fail refused("That is no place in Rex.") }
+    let .Rex { folder, cli, args, owner } = launch.works_in else { fail outside.refused("That is no place in Rex.") }
     let agent = owner.agent.text.clone()
     let model = (launch.model.clone() ?? "").trim().clone()
-    if !base.is_agent(agent) { fail refused("That isn't the id of an agent in Rex.") }
-    if !folder.starts_with("/") || folder.contains("\0") { fail refused("The folder of an agent in Rex has to be a whole path.") }
+    if !base.is_agent(agent) { fail outside.refused("That isn't the id of an agent in Rex.") }
+    if !folder.starts_with("/") || folder.contains("\0") { fail outside.refused("The folder of an agent in Rex has to be a whole path.") }
     if !model.is_empty() && !base.is_model(model) { fail outside.Failed { fault: .Refused, why: "That isn't the name of a model.", quoted: model } }
     let program = outside.Programs.find(cli.word()) ?? fail outside.Failed { fault: .NotReady, why: "${cli.word()} CLI was not found in a trusted directory." }
     let title = one_line(launch.title, 48)
@@ -67,12 +66,12 @@ fn start(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<ke
         "CLAWBAN_AGENT_ID=$agent", "CLAWBAN_BOARD_ID=${owner.board.text()}", "CLAWBAN_ROLE=${role_of(owner.seat)}"
         "CLAWBAN_RUNTIME=rex", "CLAWBAN_TOKEN_FILE=${owner.token_file}", "PATH=${path_for(places.home)}"
     ]
-    for entry in env { if entry.ends_with("=") || entry.contains("\0") || entry.contains("\n") || entry.contains("\r") { fail refused("An agent in Rex can't be told that.") } }
+    for entry in env { if entry.ends_with("=") || entry.contains("\0") || entry.contains("\n") || entry.contains("\r") { fail outside.refused("An agent in Rex can't be told that.") } }
     let prompt = if launch.prompt.len() <= LONGEST_PROMPT { launch.prompt.clone() } else {
         try {
             places.prompts.unlinked()?.save("$agent$PROMPT", launch.prompt)?
             "$LONG_PROMPT${places.prompts.path_of("$agent$PROMPT")?}"
-        } catch { e => fail refused(e.text()) }
+        } catch { e => fail outside.refused(e.text()) }
     }
     take_turn(state)?
     let place = try open(secrets, session_label(owner), label, folder, env, command(cli, program, model, args, prompt))
@@ -151,11 +150,11 @@ priv fn open(secrets: Shared<std.sync.Mutex<keys.Redactor>>, label: str, window:
 fn send(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places, pane: data.RexPane, text: str, by_user: bool)
     needs { outside.Programs, std.sys.Clock, std.sys.Fs, files.Notes } fails { outside.Failed } {
     let message = base.printable(text).trim().clone()
-    if message.is_empty() { fail refused("There is nothing to send.") }
+    if message.is_empty() { fail outside.refused("There is nothing to send.") }
     let (session, block) = (pane.session_id.text.clone(), pane.block_id.text.clone())
     if !by_user { asks_nothing(places, secrets, pane)? }
     let program = program_of(secrets, session, block, std.sys.Clock.now() + LOOK_MS * MS)?
-    if program.exit is .Some(code) { fail refused("The agent's program has ended (status $code).") }
+    if program.exit is .Some(code) { fail outside.refused("The agent's program has ended (status $code).") }
     if !program.is(pane.cli) { fail outside.Failed { fault: .Refused, why: "${pane.cli.word()} doesn't run in that pane now, so Clawban typed nothing into it.", quoted: program.name.clone() } }
     // Rex took its time to say that, and the agent may wait for a yes by now.
     if !by_user { asks_nothing(places, secrets, pane)? }
@@ -183,7 +182,7 @@ priv fn asks_nothing(places: Places, secrets: Shared<std.sync.Mutex<keys.Redacto
 fn settle(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places, pane: data.RexPane)
     needs { outside.Programs, std.sys.Clock, std.sys.Fs, files.Notes } fails { outside.Failed } {
     let count = beside(secrets, pane)?
-    if count > 1 { fail refused("Rex window has $count panes; close the extra panes in Rex or detach this card.") }
+    if count > 1 { fail outside.refused("Rex window has $count panes; close the extra panes in Rex or detach this card.") }
     if count == 1 {
         let trouble = outside.Failed { fault: .TimedOut, why: "Rex closes the pane, but it isn't gone yet. Try again in a moment." }
         let _ = change_rex(secrets, ["--autostart=false", "block", "close", "-s", pane.session_id.text.clone(), pane.block_id.text.clone()], "", "closed the pane") catch {
@@ -231,7 +230,7 @@ priv fn clean_up(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.
 fn show(secrets: Shared<std.sync.Mutex<keys.Redactor>>, pane: data.RexPane)
     needs { outside.Programs, outside.Desktop, std.sys.Clock } fails { outside.Failed } {
     let (session, block) = (pane.session_id.text.clone(), pane.block_id.text.clone())
-    if !is_session(session) || !base.is_block(block) { fail refused("That isn't a pane in Rex.") }
+    if !is_session(session) || !base.is_block(block) { fail outside.refused("That isn't a pane in Rex.") }
     let trouble: Option<outside.Failed> = .None
     let app = client(read_rex(secrets, ["client", "ls", "--json"], std.sys.Clock.now() + LOOK_MS * MS) ?? "")
     if app is .Some(id) {
@@ -281,7 +280,7 @@ fn panes(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<ke
                 let id = base.TextId<base.of.RexBlock> { text: block.id.clone() }
                 let known = pane_of(state, thread_of(id))
                 let pane = known ?? data.RexPane {
-                    agent_id: base.agent_id(std.Uuid.v4() catch { _ => fail refused("This Mac gave no random numbers.") }), block_id: id, cli: guess(program, block, window.label), worktree_kind: .None
+                    agent_id: base.agent_id(std.Uuid.v4() catch { _ => fail outside.refused("This Mac gave no random numbers.") }), block_id: id, cli: guess(program, block, window.label), worktree_kind: .None
                     session_id: base.TextId<base.of.RexSession> { text: session.clone() }, window_id: base.TextId<base.of.RexWindow> { text: window.id.clone() }
                 }
                 pane.pane_count = .Some(window.blocks.len().to_u32())
@@ -331,5 +330,5 @@ fn title_of(block: Block, window: Window, folder: str, session: str) -> str {
     let lower = std.text.lower(beside)
     if says(label) { label }
     else if says(beside) && !lower.starts_with("window:") && !lower.starts_with("window ") { beside }
-    else if !last_part(folder).is_empty() { last_part(folder) } else { session.clone() }
+    else { std.path.file_name(folder) ?? session.clone() }
 }

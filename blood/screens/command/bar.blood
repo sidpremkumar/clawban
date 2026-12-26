@@ -42,7 +42,8 @@ pub enum In {
 }
 
 pub enum Out {
-    Go(FlowPlace)
+    /// `is_heard`: words alone lead there, and nobody pressed anything. The window starts nothing for that.
+    Go { place: FlowPlace, is_heard: bool }
     /// What the window found, by its number there.
     Own(u64)
     /// For the engine. `went` hears how it went, by the same number.
@@ -53,6 +54,9 @@ pub enum Out {
 
 /// What the bar looks like while it isn't open: along the bottom, or a small one beside a box to write in.
 @derive(Copy, Eq) pub enum Rests { Bar, Pill, Away }
+
+/// A command that is on its way, and the draft it was made from: how it ends is said of that one, whatever is held by then.
+struct Flight { n: u64, draft: Draft, is_proposal: bool }
 
 pub struct Bar {
     /// The id of what `draw_over` draws, whose last part is its key.
@@ -79,9 +83,16 @@ pub struct Bar {
     asks_which: bool = false
     /// The draft that the user is asked to confirm. It doesn't change any more, whatever the engine's pages do.
     held: Option<Draft> = .None
+    /// The number under which the held draft itself is on its way.
+    held_as: Option<u64> = .None
+    flights: Vec<Flight> = []
+    /// A task's app that was only heard. Opening it can start programs, so it waits for the button, and stays the one that was shown.
+    app: Option<Target> = .None
     /// The engine wants the user's own press, and this is what it said.
     refused: str = ""
     done: str = ""
+    /// What wasn't done, of a draft that isn't on screen any more.
+    failed: str = ""
     sent: screens.sent.Sent = screens.sent.Sent.new()
 }
 
@@ -171,11 +182,11 @@ pub fn Bar.on(mut s: Bar, move what: In, mut cmds: ui.Cmds<In>) {
         }
         .Words { what: .Submit } => s.enters(mut cmds)
         // One step back: from the draft to its words, and from there out.
-        .Words { what: .Escape } => if s.held.is_some() && !s.sent.is_busy(SENDS) { s.drops() } else { s.closes() }
+        .Words { what: .Escape } => if s.held.is_some() && s.held_as.is_none() { s.drops() } else { s.closes() }
         .Words { what: .Leave } => ()
         .Move { down } => s.moves(down)
         .Pick { i } => s.picks(i)
-        .Confirm => s.confirms(.UiGesture)
+        .Confirm => if s.app is .Some(it) { s.goes(it.leads.clone()) } else { s.confirms(.UiGesture) }
         .Change => { s.drops(); cmds.focus(s.field_id()) }
         .Voice(voice) => s.hears(voice, mut cmds)
         .Landed => ()
@@ -196,7 +207,7 @@ priv fn Bar.opens(mut s: Bar, text: str, heard: bool) {
 priv fn Bar.closes(mut s: Bar) {
     s.open = false
     if s.voice is .Trouble(_) | .Tells(_) | .Asks(_) { s.voice = .Off }
-    if s.mode() != .Do || s.was_heard || s.done != "" { s.words.set("") }
+    if s.mode() != .Do || s.was_heard { s.words.set("") }
     s.anew(false)
     s.found = Found {}
 }
@@ -205,11 +216,14 @@ priv fn Bar.anew(mut s: Bar, heard: bool) {
     s.was_heard = heard
     s.picked = .None
     s.done = ""
+    s.failed = ""
     s.drops()
     s.finds()
 }
 priv fn Bar.drops(mut s: Bar) {
     s.held = .None
+    s.held_as = .None
+    s.app = .None
     s.refused = ""
     s.asks_which = false
     s.sent.troubles.retain({ it => it.key != SENDS })
@@ -222,51 +236,62 @@ priv fn Bar.moves(mut s: Bar, down: bool) {
     s.picked = .Some(match s.picked { .Some(i) => if down { (i + 1) % n } else { (i + n - 1) % n }, .None => if down && s.mode() == .Go && n > 1 { 1 } else if down { 0 } else { n - 1 } })
 }
 /// How many lines the arrows go through.
-fn Bar.lines(s: Bar) -> u64 { match s.mode() { .Go => s.found.targets.len(), .Ask => s.answer().facts.len(), .Do => 0 } }
+fn Bar.lines(s: Bar) -> u64 { match s.mode() { .Go => if s.app.is_some() { 0 } else { s.found.targets.len() }, .Ask => s.answer().facts.len(), .Do => 0 } }
 
 priv fn Bar.enters(mut s: Bar, mut cmds: ui.Cmds<In>) {
     match s.mode() {
-        .Go => if s.picked is .Some(i) { s.picks(i) } else if s.found.ties == 1 || s.words.value.trim() == "" { s.picks(0) } else if s.found.ties > 1 { s.asks_which = true }
+        .Go => if s.picked is .Some(i) { s.leads_to(i) } else if s.found.ties == 1 || s.words.value.trim() == "" { s.leads_to(0) } else if s.found.ties > 1 { s.asks_which = true }
         .Ask => if s.picked is .Some(i) { s.picks(i) }
         // The first Return holds the draft, and the second one confirms what was read. Heard words want the button.
         .Do => if s.held.is_none() { s.holds() } else if !s.was_heard { s.confirms(.KeyboardShortcut) }
     }
 }
-priv fn Bar.holds(mut s: Bar) { if s.reading() is .Draft(draft) { s.held = .Some(draft.clone()) } }
+priv fn Bar.holds(mut s: Bar) { if s.mode() == .Do && s.reading() is .Draft(draft) { s.held = .Some(draft.clone()) } }
 
-priv fn Bar.picks(mut s: Bar, i: u64) {
+/// Whether words that were heard need a press for this line: all but a place that only shows something.
+fn Bar.wants_press(s: Bar, i: u64) -> bool {
+    s.was_heard && i < s.found.targets.len() && !(s.found.targets[i].leads is .Place(place) && !(place is .Live(_, _)))
+}
+/// Return, or the voice, on a line that was found. An app that was heard is shown first, with the button that opens it.
+priv fn Bar.leads_to(mut s: Bar, i: u64, by_voice: bool = false) {
+    if !s.wants_press(i) { return s.picks(i, by_voice) }
+    if s.found.targets[i].leads is .Place(_) { s.app = .Some(s.found.targets[i].clone()); s.asks_which = false }
+}
+priv fn Bar.picks(mut s: Bar, i: u64, by_voice: bool = false) {
     if s.mode() == .Ask {
         let facts = s.answer().facts.clone()
         if i < facts.len() { s.goes(.Place(facts[i].leads.clone())) }
         return
     }
-    if i < s.found.targets.len() { s.goes(s.found.targets[i].leads.clone()) }
+    if i < s.found.targets.len() { s.goes(s.found.targets[i].leads.clone(), by_voice) }
 }
-priv fn Bar.goes(mut s: Bar, leads: Leads) {
+priv fn Bar.goes(mut s: Bar, leads: Leads, is_heard: bool = false) {
     s.closes()
-    s.outs.push(match leads { .Place(place) => .Go(place.clone()), .Own(n) => .Own(n) })
+    s.outs.push(match leads { .Place(place) => .Go { place: place.clone(), is_heard }, .Own(n) => .Own(n) })
 }
 
 /// Sends the draft that the user was shown. There is no other way for a command out of the bar but `proposes`.
 priv fn Bar.confirms(mut s: Bar, origin: data.CommandOrigin) {
     // A click on the button of a draft that nobody held yet confirms the one it stands on.
     if s.held.is_none() { s.holds() }
+    s.sends(origin)
+}
+/// The held draft goes out, unless another command is on its way.
+priv fn Bar.sends(mut s: Bar, origin: data.CommandOrigin) {
     let .Some(draft) = s.held else { return }
-    if s.apart != "" || s.done != "" { return }
+    if s.apart != "" { return }
     let .Some(n) = s.sent.asks(SENDS) else { return }
-    s.refused = ""
+    let is_proposal = origin == .VoiceProposed
+    s.flights.push(Flight { n, draft: draft.clone(), is_proposal })
+    s.held_as = .Some(n)
+    s.refused = if is_proposal { PROPOSED } else { "" }
+    s.done = ""
+    s.failed = ""
     s.outs.push(.Do { n, command: draft.command.clone(), origin })
 }
 
 /// What was heard goes to the engine as a proposal. The engine refuses all that changes something, and then the button is there.
-priv fn Bar.proposes(mut s: Bar) {
-    s.holds()
-    let .Some(draft) = s.held else { return }
-    if s.apart != "" { return }
-    let .Some(n) = s.sent.asks(SENDS) else { return }
-    s.outs.push(.Do { n, command: draft.command.clone(), origin: .VoiceProposed })
-    s.refused = PROPOSED
-}
+priv fn Bar.proposes(mut s: Bar) { s.holds(); s.sends(.VoiceProposed) }
 /// Until the engine answers.
 priv const PROPOSED: str = "Heard, not done."
 
@@ -275,19 +300,28 @@ pub fn Bar.went(mut s: Bar, n: u64, how: data.How) -> bool {
     let trouble = s.sent.went(n, how)
     // No page tells the bar more about it.
     s.sent.news(SENDS)
-    if s.held.is_none() { return false }
-    let is_proposal = s.refused == PROPOSED
+    let i = s.flights.view_of().find_index({ one => one.n == n }) ?? s.flights.len()
+    let .Some(flight) = s.flights.try_remove(i) else { return false }
+    let is_on_show = s.held_as == .Some(n)
+    if is_on_show { s.held_as = .None }
+    if !s.open { return false }
+    let what = "${flight.draft.button}, ${flight.draft.to}"
     match trouble {
         .Some(it) => {
-            if is_proposal && how is .Refused(_) { s.refused = it.why.clone(); s.sent.troubles.retain({ one => one.key != SENDS }) } else { s.refused = "" }
-            s.outs.push(.Say { text: it.why.clone() })
+            s.refused = if is_on_show && flight.is_proposal && how is .Refused(_) { it.why.clone() } else if is_on_show { "" } else { s.refused.clone() }
+            if !is_on_show { s.failed = "Not done: $what. ${it.line()}" }
+            // It would stand under a draft that it isn't about, or there twice.
+            if !is_on_show || s.refused != "" { s.sent.troubles.retain({ one => one.key != SENDS }) }
+            s.outs.push(.Say { text: if is_on_show { it.why.clone() } else { s.failed.clone() } })
         }
         .None => {
-            s.done = if s.held is .Some(draft) { "Done: ${draft.button}, ${draft.to}" } else { "" }
-            s.held = .None
-            s.refused = ""
-            s.words.set("")
-            s.finds()
+            s.done = "Done: $what"
+            if is_on_show {
+                s.held = .None
+                s.refused = ""
+                s.words.set("")
+                s.finds()
+            }
             s.outs.push(.Say { text: s.done.clone() })
         }
     }
@@ -311,7 +345,7 @@ priv fn Bar.hears(mut s: Bar, voice: Voice, mut cmds: ui.Cmds<In>) {
     if text.trim() == "" { return }
     s.opens(base.one_line(text), true)
     match s.mode() {
-        .Go => if s.found.ties == 1 && s.found.targets[0].leads is .Place(_) { s.picks(0) } else { s.asks_which = s.found.ties > 1 }
+        .Go => if s.found.ties == 1 && s.found.targets[0].leads is .Place(_) { s.leads_to(0, true) } else { s.asks_which = s.found.ties > 1 }
         .Ask => { let it = s.answer(); if !it.is_loading { s.outs.push(.Say { text: if it.facts.is_empty() { UNKNOWN } else { it.facts[0].text.clone() } }) } }
         .Do => if s.reading() is .Cannot(why) { s.outs.push(.Say { text: why.clone() }) } else { s.proposes() }
     }
@@ -325,5 +359,5 @@ priv const LANDS_MS: i64 = 100
 /// The user goes away from the window, or closes it.
 pub fn Bar.leave(mut s: Bar) { s.voice = .Off; s.speaks = false; s.lands = false; s.partial = "" }
 /// A message that was typed and not sent, for the next time the app opens. One with a secret in it isn't kept.
-pub fn Bar.unsent(s: Bar) -> str { if s.mode() == .Do && !s.was_heard && s.done == "" && base.without_secrets(s.words.value, []) == s.words.value { s.words.value.clone() } else { "" } }
+pub fn Bar.unsent(s: Bar) -> str { if s.mode() == .Do && !s.was_heard && base.without_secrets(s.words.value, []) == s.words.value { s.words.value.clone() } else { "" } }
 pub fn Bar.bring_back(mut s: Bar, unsent: str) { s.words.set(unsent) }

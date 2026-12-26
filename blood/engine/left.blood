@@ -7,15 +7,8 @@ const LEFT: str = "Clawban ended while the agent was starting. It may be running
 @derive(std.Json, Eq) enum Starting { Card(base.Id<base.of.Card>), Seat { board: base.Id<base.of.Board>, seat: data.Seat }, Chat { board: base.Id<base.of.Board>, chat: str } }
 @derive(std.Json, Eq) struct Underway { what: Starting, since: base.Moment, is_left: bool = false }
 
-fn underway(boards: json.Kept<data.Workspace>) -> Vec<Underway> {
-    for extra in boards.extras { if extra.key == STARTS { return std.json.decode<Vec<Underway>>(extra.raw) catch { std.json.Bad { .. } => [] } } }
-    []
-}
-fn set_underway(mut boards: json.Kept<data.Workspace>, list: Vec<Underway>) {
-    if list == underway(boards) { return }
-    boards.extras = boards.extras.filter({ e => e.key != STARTS })
-    if !list.is_empty() { boards.extras.push(json.Extra { key: STARTS, raw: std.json.encode<Vec<Underway>>(list) }) }
-}
+fn underway(boards: json.Kept<data.Workspace>) -> Vec<Underway> { beside<Underway>(boards, STARTS) ?? [] }
+fn set_underway(mut boards: json.Kept<data.Workspace>, list: Vec<Underway>) { if list != underway(boards) { set_beside(mut boards, STARTS, list) } }
 
 /// Whether an engine ended while somebody was starting there, and the user hasn't asked for another since.
 fn is_left(boards: json.Kept<data.Workspace>, board: base.Id<base.of.Board>, seat: data.Seat) -> bool { underway(boards).any({ u => u.is_left && u.what == .Seat { board, seat } }) }

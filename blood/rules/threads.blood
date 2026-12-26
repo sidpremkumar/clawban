@@ -94,10 +94,10 @@ priv fn task_title(prompt: str) -> str {
     for line in prompt.lines() {
         let text: str = line.trim()
         if text.is_empty() { continue }
-        if has_word(text) { return cap(text, 80) }
+        if has_word(text) { return base.cut(text, 80, true) }
         if first.is_empty() { first = text }
     }
-    cap(first, 80)
+    base.cut(first, 80, true)
 }
 
 priv fn has_word(text: str) -> bool {
@@ -108,7 +108,7 @@ priv fn has_word(text: str) -> bool {
 /// The column asked for, else the first of these kinds there is, else the first on show.
 priv fn column_among(board: data.Board, asked: Option<base.Id<base.of.Column>>, roles: Vec<data.ColumnRole>) -> base.Id<base.of.Column> fails { data.Refused } {
     if asked is .Some(id) { if column_at(board, id).is_some() { return id } else { fail gone("column") } }
-    for role in roles { if column_for(board, role) is .Some(c) { return board.columns[c].value.id } }
+    for role in roles { if board.column_for(role) is .Some(c) { return board.columns[c].value.id } }
     usual_column(board)?
 }
 
@@ -191,7 +191,7 @@ priv fn import_pane(
     let .Some(pane) = thread.pane.clone() else { fail no("Clawban hasn't read that Rex pane, so nothing was changed.") }
     // They end up on a command line.
     for (text, kind) in [(pane.session_id.text.clone(), "session:"), (pane.window_id.text.clone(), "window:"), (pane.block_id.text.clone(), "block:")] {
-        if !is_rex_id(text, kind) { fail no_for("Rex wouldn't write such an id.", text) }
+        if !base.has_form(text, kind) { fail no_for("Rex wouldn't write such an id.", text) }
     }
     let folder: str = (thread.folder ?? "").trim()
     if !folder.is_empty() && (!folder.starts_with("/") || folder.contains("\0")) { fail no("Clawban can't use that pane's folder.") }
@@ -216,14 +216,6 @@ priv fn import_pane(
     let made: data.Place = .Card(card.id)
     boards.cards.push(json.keep(card))
     data.Outcome { answer: data.Answer { made: [made], notes: [] }, next: [] }
-}
-
-/// The kind, and up to 64 lowercase hex digits and dashes.
-priv fn is_rex_id(text: str, kind: str) -> bool {
-    if !text.starts_with(kind) || text.len() == kind.len() || text.len() > kind.len() + 64 { return false }
-    let bytes: [u8] = text[kind.len()..]
-    for b in bytes { if !(b == 45 || (b >= 48 && b <= 57) || (b >= 97 && b <= 102)) { return false } }
-    true
 }
 
 /// Where the thread works. The board's own project keeps the board's settings.

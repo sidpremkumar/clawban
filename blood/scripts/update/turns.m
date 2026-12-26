@@ -1,5 +1,6 @@
 // AppKit's turns for an app without a window, a Dock icon or the keyboard.
 #import <AppKit/AppKit.h>
+#import <objc/message.h>
 #import <objc/runtime.h>
 #include <signal.h>
 #include <stdint.h>
@@ -35,6 +36,25 @@ void trial_midway(void) {
 }
 // Stands in for the notice, so that a trial shows none. The script takes this line for a failure.
 static void unsaid(id driver, SEL says) { (void)driver, (void)says; note(@"a notice would have come\n"); }
+// Every updater that ever looked and is still there. And one that Sparkle has started by itself before the user's look gets to it.
+static NSHashTable *g_looked;
+static BOOL (*g_may)(id, SEL, id, NSInteger, NSError **), (*g_start)(id, SEL, NSError **);
+static BOOL noted(id driver, SEL may, id updater, NSInteger check, NSError **error) { [g_looked addObject:updater]; return g_may(driver, may, updater, check, error); }
+static BOOL busy(id updater, SEL start, NSError **error) {
+    BOOL well = g_start(updater, start, error);
+    ((void (*)(id, SEL))objc_msgSend)(updater, NSSelectorFromString(@"checkForUpdatesInBackground"));
+    return well;
+}
+uint64_t trial_updaters(void) { @autoreleasepool { return g_looked.allObjects.count; } }
+uint64_t trial_note(void) {
+    Method may = class_getInstanceMethod(NSClassFromString(@"ClawbanDriver"), NSSelectorFromString(@"updater:mayPerformUpdateCheck:error:"));
+    g_looked = [NSHashTable weakObjectsHashTable];
+    return may && (g_may = (void *)method_setImplementation(may, (IMP)noted));
+}
+uint64_t trial_busy(void) {
+    Method start = class_getInstanceMethod(NSClassFromString(@"SPUUpdater"), NSSelectorFromString(@"startUpdater:"));
+    return start && (g_start = (void *)method_setImplementation(start, (IMP)busy));
+}
 static void blind(id driver, SEL extracts, id updater, id item) { (void)driver, (void)extracts, (void)updater, (void)item; }
 // 0: there is no such look to stand in for, so nothing would be shown.
 static uint64_t stands_in(NSString *name, IMP with) {

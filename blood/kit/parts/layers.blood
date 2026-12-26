@@ -155,7 +155,8 @@ pub const COATS: u64 = 2
 pub fn draw_shadow<Msg>(mut v: ui.View<Msg>, blur: f32, down: f32, on_dark: f64, round: Option<f32>, t: Theme) {
     v.rect("shadow", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { shadow_blur: blur, shadow_dy: down, shadow_alpha: t.shadow_alpha(on_dark).to_f32() }) })
     let .Some(radius) = round else { return }
-    let dark = v.style(ui.Style { bg: .Some(black(1.0).color()), radius })
+    // Only the edge: a whole one would be seen through the panel while that fades.
+    let dark = v.style(ui.Style { border: .Some(black(1.0).color()), border_w: 2.0, radius })
     for i in 0..COATS { v.rect("dark-${i}", ui.Box { w: .Fill, h: .Fill, style: dark }) }
 }
 
@@ -175,14 +176,32 @@ fn floating(t: Theme, surface: Tone, radius: f32, pad: ui.Insets) -> ui.Style {
     }
 }
 
-/// A layer over the whole window that takes the pointer and the keys, and comes from `dy` points below its place, or is there `now`:
-/// on an iPhone always, as the time of its scene only goes on with a touch. Escape closes it, and so does a press beside what it
-/// holds, unless it dims the window.
+/// The style of a box over the whole window that takes the pointer and the keys. It fades in, and out if it `leaves`: then whatever is
+/// taken out of it while it is open fades out in its place too, so only what says the same for as long as it is there does that.
+///
+/// In light it is there and gone at once: macOS adds the window to what Blood has already lightened, so a panel that fades would be white
+/// from its first frame, before its words can be seen.
+pub fn over_all(leaves: bool, t: Theme) -> ui.Style {
+    let fades = t.look is .Dark
+    ui.Style { overlay: true, blocks_input: true, fade_enter: fades, fade_exit: leaves && fades }
+}
+
+/// The same, and where it fades it comes from `dy` points below its place. With `now` it is there at once: on an iPhone always, as the time
+/// of its scene only goes on with a touch.
+priv fn comes_over(leaves: bool, t: Theme, spring: ui.motion.Spring, dy: f32, now: bool = false) -> ui.Style {
+    let is_still = now || t.look is .Light || t.device is .IPhone
+    let look = over_all(leaves, t)
+    if is_still { look.fade_enter = false; look.fade_exit = false }
+    coming(look, spring, dy, is_still)
+}
+
+/// A layer over the whole window that takes the pointer and the keys. Escape closes it, and so does a press beside what it holds, unless
+/// it dims the window.
 @inline
-fn cover<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, dim: Option<ui.Color>, dy: f32, now: bool, move close: Msg, body: |mut ui.View<Msg>| -> ()) {
-    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: v.style(coming(ui.Style { overlay: true, blocks_input: true, bg: dim }, COMING, dy, now)) }) { mut v =>
+fn cover<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, look: ui.Style, move close: Msg, body: |mut ui.View<Msg>| -> ()) {
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: v.style(look) }) { mut v =>
         v.key(.Escape, ui.Mods {}, close.clone())
-        if dim is .None {
+        if look.bg is .None {
             // Whatever takes the pointer is a stop for Tab in Blood, so this one has a name, and its ring is around the panel.
             v.button_box("outside", "Close", .Fill, .Fill, v.style(unseen()), move close)
         }
@@ -196,12 +215,12 @@ pub fn panel_id(at: ui.Id) -> ui.Id { at.child("place").child("raised").child("p
 /// A panel under the control that opened it.
 @inline
 pub fn popover<Msg: std.Clone>(
-    mut v: ui.View<Msg>, key: str, label: str, layer: Layer, wide: f32, t: Theme, move close: Msg, body: |mut ui.View<Msg>| -> (),
+    mut v: ui.View<Msg>, key: str, label: str, layer: Layer, wide: f32, t: Theme, move close: Msg, body: |mut ui.View<Msg>| -> (), leaves: bool = false,
 ) {
     let w = std.num.min(wide, v.vp().w - EDGE * 2.0)
     let p = place(layer.at, w, 280.0, v.vp())
     let outside = v.scope_id().child(key).child("outside")
-    cover(mut v, key, .None, if p.under { -4.0 } else { 4.0 }, t.device is .IPhone, move close) { mut v =>
+    cover(mut v, key, comes_over(leaves, t, COMING, if p.under { -4.0 } else { 4.0 }), move close) { mut v =>
         v.col("place", ui.Box { w: .Fill, h: .Fill, justify: if p.under { .Start } else { .End }, pad: ui.Insets { left: p.left, top: p.top, bottom: p.bottom } }) { mut v =>
             raised(mut v, pt(w), RADIUS_LG, t) { mut v =>
                 v.col("panel", ui.Box { w: pt(w), h: .Hug, style: v.style(floating(t, .Column, RADIUS_LG, ui.Insets.zero()).with_focus_for(outside)) }) { mut v => body(mut v) }
@@ -224,6 +243,8 @@ pub struct SheetLook {
     pub now: bool = false
     /// What of the window is something else's, such as a phone's clock and its keyboard. The sheet stays between.
     pub taken: ui.Insets = ui.Insets.zero()
+    /// It says the same for as long as it is there, so it can fade out.
+    pub leaves: bool = false
 }
 
 /// How wide the sheet is in that window. Its `foot` goes by it.
@@ -257,7 +278,7 @@ pub fn plain_sheet<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, s: SheetLook, 
     let (w, h) = (s.wide(v.vp()), s.high(v.vp()))
     let panel = ui.Box { w: pt(w), h: pt(h), style: v.style(floating(t, .Canvas, RADIUS_LG, ui.Insets.zero())) }
     if s.h <= 0.0 { panel.h = .Hug; panel.max_h = h }
-    cover(mut v, key, .Some(t.laid(black(if t.look is .Dark { 0.5 } else { 0.25 }))), 0.0, s.now || t.device is .IPhone, move close) { mut v =>
+    cover(mut v, key, ui.Style { bg: .Some(t.laid(black(if t.look is .Dark { 0.5 } else { 0.25 }))), ..comes_over(s.leaves, t, COMING, 0.0, s.now) }, move close) { mut v =>
         v.row("place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: s.taken }) { mut v =>
             raised(mut v, pt(w), RADIUS_LG, t) { mut v =>
                 v.col("panel", panel) { mut v =>
@@ -351,7 +372,7 @@ pub fn foot<Msg>(mut v: ui.View<Msg>, f: Foot, t: Theme, move close: Msg, move g
 
 /// A question over the window, as high as what it says.
 pub fn question<Msg: std.Clone>(mut v: ui.View<Msg>, title: str, words: str, f: Foot, t: Theme, move close: Msg, move go: Msg) {
-    let look = SheetLook { title: title.clone(), w: t.scaled(440.0), h: 0.0 }
+    let look = SheetLook { title: title.clone(), w: t.scaled(440.0), h: 0.0, leaves: true }
     let below = Foot { wide: look.wide(v.vp()), ..f.clone() }
     sheet(mut v, "question", look, t, close.clone(), { mut _v => }, { mut v =>
         v.col("words", ui.Box { w: .Fill, pad: ui.Insets.all(SPACE_XL) }) { mut v => v.text_box("text", words, .Fill, .Hug, t.words(mut v, .Body, .TextDim)) }
@@ -377,7 +398,7 @@ pub fn tooltip_at<Msg>(mut v: ui.View<Msg>, text: str, at: ui.Rect, t: Theme, no
     let w = std.num.min(wide + 21.0, TIP_WIDE)
     let p = place(at, w, 40.0, v.vp())
     v.col("tooltip", ui.Box { w: .Fill, h: .Fill, justify: if p.under { .Start } else { .End }, pad: ui.Insets { left: p.left, top: p.top, bottom: p.bottom }
-        style: v.style(coming(ui.Style { overlay: true, blocks_input: false }, HINTING, if p.under { -2.0 } else { 2.0 }, now)) }) { mut v =>
+        style: v.style(ui.Style { blocks_input: false, ..comes_over(true, t, HINTING, if p.under { -2.0 } else { 2.0 }, now) }) }) { mut v =>
         v.decorative()
         raised(mut v, pt(w), RADIUS_MD, t) { mut v =>
             v.col("card", ui.Box { w: pt(w), gap: SPACE_XS, style: v.style(floating(t, .Card, RADIUS_MD, ui.Insets.xy(10.0, 6.0))) }) { mut v =>

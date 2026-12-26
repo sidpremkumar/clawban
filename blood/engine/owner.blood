@@ -65,8 +65,11 @@ pub struct Owner {
     lists: Vec<Listed> = []
     /// Everybody's threads as a search read them last. In memory only.
     searched: Option<Searched> = .None
-    /// What the agents that wait ask, by their threads. In memory only.
+    /// What the agents that wait ask, by their threads, and what was answered within the last minute. In memory only.
     requests: Map<str, Vec<data.Request>> = Map.new()
+    taken: Vec<Taken> = []
+    /// The looks that a chat was the reason for within the last minute, by its thread. In memory only.
+    differs: Map<str, Differs> = Map.new()
     /// What the app said last of what the user looks at. In memory only.
     looking: data.Page = .Looking { at: .None, board: .None, chat: .None, since: .None }
     /// Threads that something is done with, and the messages of others that wait for one of those.
@@ -80,6 +83,8 @@ pub struct Owner {
     undone: Vec<data.Trouble> = []
     /// Why the Rust app's unsent messages couldn't be taken over.
     left_behind: Option<data.Trouble> = .None
+    /// Since when the boards that something else saved are in a file beside ours.
+    replaced: Option<data.Trouble> = .None
     /// The newest copy of the files as an older Clawban left them.
     older: Option<data.OlderCopy> = .None
     /// The notifications of what was settled since `tell_app` looked.
@@ -199,7 +204,7 @@ priv fn needs_a_hand(command: data.Command) -> Option<str> {
             .SyncToLinear { .. } => .Some("Only your own press writes to Linear or GitHub.")
             .Together(all) => first_hand([data.Command.Mission(one.clone()) for one in all])
             .Propose { .. } | .Plan { .. } | .ShowLive { .. } | .Answer { .. } | .ReviseDefault { .. } | .Rerun { .. } | .Cancel { .. } | .Edit { .. } | .Ask { .. } | .Submit { .. } => .Some(A_HAND)
-            .RequestReview { .. } | .Review { .. } | .Prove { .. } | .Amend { .. } | .Escaped { .. } | .RequestChecks { .. } | .Check { .. } | .Cards { .. } | .RecordCapsuleVerdict { .. } => .Some(A_HAND)
+            .RequestReview { .. } | .Review { .. } | .Prove { .. } | .Amend { .. } | .Escaped { .. } | .Check { .. } | .Cards { .. } | .RecordCapsuleVerdict { .. } => .Some(A_HAND)
         }
         .Inbox(what) => match what {
             .Add { .. } | .Answer { .. } | .Dismiss { .. } | .Withdraw { .. } | .ReviseDecision { .. } | .Discuss { .. } => .Some(A_HAND)
@@ -348,13 +353,15 @@ priv fn Owner.put(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.M
     if o.hushed() is .Some(why) { return .Some(why) }
     note_removals(o.boards.value, mut next)
     let rows: Vec<data.JournalEntry> = o.writes_rows(mut next.value, at)
-    if (try Keeper.save(o.home, next)) is .Err(why) {
+    let saved: Result<Option<str>, data.Refused> = try Keeper.save(o.home, next)
+    if saved is .Err(why) {
         o.strikes_out(rows)
         o.trouble = .Some(data.Trouble { since: if o.trouble is .Some(old) { old.since } else { at }, text: why.why.clone(), in_files: true })
         o.tell([.Health])
-        return .Some(why)
+        return .Some(why.clone())
     }
     let topics: Vec<data.Topic> = changed(o.boards.value, next.value)
+    o.names_theirs(saved, at)
     let (before, now): (Vec<data.Trouble>, Vec<data.Trouble>) = (undelivered(o.boards.value), undelivered(next.value))
     for id in done_with(o.boards.value, next.value) { o.settled.push(id.clone()) }
     let is_shown: bool = waiting(o.boards.value) != waiting(next.value) || o.boards.value.before.is_some() && o.boards.value.before != next.value.before
@@ -367,6 +374,13 @@ priv fn Owner.put(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.M
     o.follows(rows)
     remove_noted(mut o.boards, o.home)
     .None
+}
+
+/// Has the user read, once, where [[Keeper.save]] says that boards of somebody else's are kept.
+fn Owner.names_theirs(mut o: Owner, saved: Result<Option<str>, data.Refused>, at: base.Moment) {
+    let (.Ok(.Some(theirs)), true) = (saved.clone(), o.replaced.is_none()) else { return }
+    o.replaced = .Some(data.Trouble { since: at, text: "Something else, such as another Mac, changed the file with your boards after Clawban had read it. Clawban goes on with the boards it has. What was in the file is kept in the data folder, in $theirs." })
+    o.tell([.Health])
 }
 
 /// Whether nothing differs but the messages that wait and the changes that were answered, neither of which the sidebar or the Bridge
@@ -560,7 +574,7 @@ priv fn is_the_users(what: data.MissionCommand, follows: bool) -> bool {
         .Rerun { .. } | .FinishAnyway { .. } | .Cancel { .. } | .SyncToLinear { .. } | .ReviseDefault { .. } => true
         .Together(all) => all.any({ one => is_the_users(one, follows) })
         .Propose { .. } | .ShowLive { .. } | .Edit { .. } | .Ask { .. } | .Submit { .. } | .RequestReview { .. } | .Review { .. } => false
-        .Prove { .. } | .Amend { .. } | .Escaped { .. } | .RequestChecks { .. } | .Check { .. } | .Cards { .. } | .RecordCapsuleVerdict { .. } => false
+        .Prove { .. } | .Amend { .. } | .Escaped { .. } | .Check { .. } | .Cards { .. } | .RecordCapsuleVerdict { .. } => false
     }
 }
 
@@ -665,7 +679,7 @@ priv fn board_of(boards: data.Workspace, place: data.Place) -> Option<base.Id<ba
     match place {
         .Board(board) | .Inbox(board) => return .Some(board)
         .Card(card) => for c in boards.cards { if c.value.id == card { return .Some(c.value.board_id) } }
-        .Mission(mission) => for b in boards.boards { if (boards.missions.lookup(b.value.id.text()) ?? []).any({ m => m.value.id == mission }) { return .Some(b.value.id) } }
+        .Mission(mission) => for b in boards.boards { if boards.mission(b.value.id, mission).is_some() { return .Some(b.value.id) } }
         .Canvas(canvas) => for b in boards.boards { if b.value.canvases.any({ c => c.value.id == canvas }) { return .Some(b.value.id) } }
         .Thread(thread) => {
             if seat_of(boards, thread) is .Some((board, _)) { return .Some(board) }
@@ -685,7 +699,7 @@ pub fn Owner.news(o: Owner, engine: str, after: u64, inside: bool = false) -> da
 /// All that the user should know of, the engine's own trouble first. With `of` nothing that is about another board, nor what doesn't say which.
 fn Owner.troubles(o: Owner, of: Option<base.Id<base.of.Board>> = .None) -> Vec<data.Trouble> {
     let troubles: Vec<data.Trouble> = []
-    for trouble in [o.trouble.clone(), o.settings_trouble.clone()] { if trouble is .Some(one) { troubles.push(one.clone()) } }
+    for trouble in [o.trouble.clone(), o.settings_trouble.clone(), o.replaced.clone()] { if trouble is .Some(one) { troubles.push(one.clone()) } }
     if o.hushed() is .Some(why) { troubles.push(data.Trouble { since: o.seen.at, text: why.why }) }
     if o.left_behind is .Some(trouble) { troubles.push(trouble.clone()) }
     if o.without_notes is .Some(since) { troubles.push(data.Trouble { since, text: "The disk with your boards can't mark what this Clawban wrote. If another Clawban saves there, or a save is cut off, the next start holds back what is under way and makes a further copy.", in_files: true }) }

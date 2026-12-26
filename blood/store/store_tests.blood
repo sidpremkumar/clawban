@@ -105,7 +105,7 @@ test "only the old Swift data: the folder stays as it was, byte for byte, and Cl
         std.sys.write_text("${place.path()}/canvases/a.html", "<p>")?
         let before = all_of(dir.path())?
         for who in [Who.App, .Engine] {
-            let e = Held.take(place, who) catch { e => { assert e.refusal(place).why == "Your boards are from an older Clawban. Open Clawban 0.1.515 or newer once, then open this one again."; continue } }
+            let e = Held.take(place, who) catch { e => { assert e.refusal(place).why == "Your boards are from an older Clawban. Get Clawban 0.1.515 from its releases on GitHub, open it once and let it update. Until then your boards stay as they are."; continue } }
             e.release()
             assert false
         }
@@ -307,6 +307,7 @@ test "a file that was spoiled after it was opened never takes the backup's place
             assert std.sys.Fs.read_text("$folder/workspace.backup.json")? == backup && case_of(held.open()) == "boards"
             let kept = [n.clone() for n in left_in(folder)? if n.starts_with("workspace.unreadable-") || n.starts_with("workspace.changed-")]
             assert kept.len() == (if copy.is_empty() { 0 } else { 1 })
+            assert held.theirs == (if name == "same" { .None } else if kept.is_empty() { .Some("workspace.backup.json") } else { .Some(kept[0].clone()) })
             if !copy.is_empty() { assert kept[0].starts_with(copy) && std.sys.Fs.read_text("$folder/${kept[0]}")? == now }
         }
     }

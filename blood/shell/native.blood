@@ -61,22 +61,28 @@ pub extern service Native {
     /// What macOS draws for the window is dark, or light with 0: its menus, its dialogs and its buttons. What the system is itself stays.
     fn dress(host: u64, dark: u64) = "shell_dress";
     fn lights(host: u64, x: f32, y: f32) = "shell_lights";
+    /// Where the user left the main window, on any start before: `is` has the least width and height, and with 1 it gets x, y, width and height.
+    fn place_kept(mut is: [f64]) -> u64 = "shell_place_kept";
+    /// Keeps where that window is from now on. With `was` it goes to `x` and `y` first.
+    fn place_keep(host: u64, x: f64, y: f64, was: u64) = "shell_place_keep";
     fn seen(host: u64) -> u64 = "shell_seen";
     /// Waits until the window's last frame can't cover the next one any more. 0 if that took too long.
     fn frame_out(host: u64) -> u64 = "shell_frame_out";
+    /// 1 while the window is hidden, minimised or closed. One that others lie over is still there.
+    fn away(host: u64) -> u64 = "shell_away";
+    /// Gives back the memory of the window's pictures, or with 0 makes room for them again. The window is plain until its next frame.
+    fn pictures_give(host: u64, back: u64) = "shell_pictures_give";
     fn slots_place(host: u64, slots: [SlotAt]) = "shell_slots_place";
     fn moving_run(host: u64, run: u64) = "shell_moving_run";
     fn tints(parts: [f32]) = "shell_tints";
     fn bar(lines: [u8]) = "shell_bar";
-    fn bar_picked() -> i64 = "shell_bar_picked";
+    /// The next line that was picked in the menu bar, or with 1 in the menu of the app's item there. -1 when there is none left.
+    fn picked(tray: u64) -> i64 = "shell_menu_picked";
     /// The next press of the mouse's own back button, 1, or its forward button, 2. 0 when there is none left.
     fn side_next() -> u64 = "shell_side_next";
     /// Puts the app's item in the menu bar, or changes it: its menu, the number beside the icon and what VoiceOver says.
     fn tray(lines: [u8], count: [u8], label: [u8]) = "shell_tray";
-    fn tray_picked() -> i64 = "shell_tray_picked";
     fn to_front() = "shell_to_front";
-    /// Blood brings the app to the front with each window that it shows. Not between 1 and 0: the window comes up behind the app that is there.
-    fn stay_back(on: u64) = "shell_stay_back";
     /// The same when the user did nothing for it: once the window has the keyboard, what they type and click doesn't count for a moment.
     fn lead() = "shell_lead";
     /// The app doesn't quit after all, and whoever asked for that hears it. Without this they wait until the program ends.

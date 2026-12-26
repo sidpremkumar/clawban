@@ -29,8 +29,7 @@ pub struct Section {
 
 /// Every section, in the order of the window.
 pub fn sections() -> Vec<Section> {
-    let out: Vec<Section> = []
-    for (id, page, title, icon, blurb, words) in [
+    [Section { id: id.clone(), page: page.clone(), title: title.clone(), icon: icon.clone(), blurb: blurb.clone(), words: words.clone() } for (id, page, title, icon, blurb, words) in [
         ("appearance", "appearance", "Appearance", "paintpalette", "Theme, status colors, animated working border, light or dark", "theme dark light color colour border look swatch mode"),
         ("linear", "integrations", "Linear", "checklist", "Sign in with Linear or an API key", "login sign in api key issues tickets oauth account"),
         ("grafana", "integrations", "Grafana", "chart.bar", "Grafana URL and token so the captain and mates can chart live queries on canvases", "charts prometheus clickhouse token metrics canvas"),
@@ -50,10 +49,7 @@ pub fn sections() -> Vec<Section> {
         ("gettingStarted", "system", "Getting Started", "sparkles", "Replay the first-run tour", "tour tutorial onboarding help intro"),
         ("mcp", "mcp", "MCP", "server.rack", "Register Clawban's MCP tools with Claude, Codex and other clients", "tools claude desktop cursor register json server"),
         ("diagnostics", "system", "Diagnostics", "gauge.with.dots.needle.67percent", "Performance timing log", "perf performance timing log slow debug hang"),
-    ] {
-        out.push(Section { id: id.clone(), page: page.clone(), title: title.clone(), icon: icon.clone(), blurb: blurb.clone(), words: words.clone() })
-    }
-    out
+    ]]
 }
 
 /// By a setting's key, or else by its kind.
@@ -76,8 +72,9 @@ priv fn choices_of(key: str, kind: str) -> Vec<(str, str)> {
 
 /// `settings.json`: what the user chose. The engine owns it.
 pub fn settings() -> Vec<Setting> {
-    let out: Vec<Setting> = []
-    for (key, kind, start, section, title, about) in [
+    [Setting {
+        key: key.clone(), kind: kind.clone(), start: start.clone(), section: section.clone(), title: title.clone(), about: about.clone(), choices: choices_of(key, kind)
+    } for (key, kind, start, section, title, about) in [
         ("app.betaUpdates", "bool", "false", "updates", "Beta updates", "Offers every build, not only the released ones."),
         ("app.dockBadge", "bool", "true", "notifications", "Badge on the Dock icon", "Counts the cards that wait for you."),
         ("app.perfTimings", "bool", "false", "diagnostics", "Record timings", "Writes how long things take to the log in Diagnostics."),
@@ -123,11 +120,5 @@ pub fn settings() -> Vec<Setting> {
         ("voice.spokenAcks", "bool", "true", "voice", "Speak acknowledgements", "Says a few words when it has heard you."),
         ("voice.sttBackend", "VoiceBackend", ".Apple", "voice", "Speech to text", "What writes down what you say."),
         ("voice.ttsBackend", "VoiceBackend", ".Apple", "voice", "Text to speech", "What reads answers to you."),
-    ] {
-        out.push(Setting {
-            key: key.clone(), kind: kind.clone(), start: start.clone(), section: section.clone(), title: title.clone(), about: about.clone(),
-            choices: choices_of(key, kind),
-        })
-    }
-    out
+    ]]
 }

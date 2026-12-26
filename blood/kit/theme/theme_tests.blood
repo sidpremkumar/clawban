@@ -151,6 +151,15 @@ test "a see-through colour looks as if mixed in sRGB over every ground of a them
     }
 }
 
+test "what can't be used is told from the rest at a glance in both looks, and can still be read" {
+    for look in [Look.Dark, .Light] {
+        let t = Theme.new(look)
+        let (words, card) = (t.color(.Text), t.shade(.Card))
+        let faint = contrast_of(light_of(ui.Color { a: words.a * t.unusable(), ..words }, card), card.luminance())
+        assert faint >= 2.4 && faint * 3.0 <= t.shade(.Text).seen_over(card).contrast(card)
+    }
+}
+
 test "a colour without opacity, and one nobody sees, are drawn as they are" {
     for t in [Theme.new(.Dark), Theme.new(.Light)] {
         for s in shades() {

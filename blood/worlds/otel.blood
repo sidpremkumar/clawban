@@ -1,17 +1,20 @@
-/// Authenticated local OTLP/HTTP JSON span receiver (`127.0.0.1:<otel-port>`, 16 MiB ring buffer,
+/// Authenticated local OTLP/HTTP span receiver, protobuf or JSON, plain or gzip (`127.0.0.1:<otel-port>`, 16 MiB ring buffer,
 /// per-World bearer token `401` + strict loopback `Host` `403`) with pre-ring SQL scrubbing via `blood/redact/`.
 namespace worlds
 
 pub const OTEL_RING_CAP_BYTES: u64 = 16 * 1024 * 1024
+const OTEL_BATCH_CAP_BYTES: u64 = 4 * 1024 * 1024
 
 pub shareable extern service OtelNative {
-    fn start(token: [u8], mut otel_port: u16) -> u64 = "worlds_otel_start";
-    fn poll(handle: u64, mut buf: [u8], mut len: u64, mut received: u64, mut rejected: u64) = "worlds_otel_poll";
+    fn start(token: [u8], check: std.ffi.CFn<fn([u8]) -> i64>, mut otel_port: u16) -> u64 = "worlds_otel_start";
+    fn poll(handle: u64, mut buf: [u8], mut len: u64, mut received: u64, mut dropped: u64, mut rejected: u64) = "worlds_otel_poll";
     fn stop(handle: u64) = "worlds_proxy_stop";
+    @c_symbol("worlds_otel_check") fn check_symbol() -> std.ffi.CFn<fn([u8]) -> i64>;
 }
 
 @derive(Eq, Show) pub struct OtelStarted { pub handle: u64, pub otel_port: u16, pub token: str }
-@derive(Eq) pub struct OtelPollOut { pub payloads: Vec<str> = [], pub received: u64 = 0, pub rejected: u64 = 0 }
+/// `payloads`: each body with one format byte after it (1 = protobuf, 2 = gzip). Every received batch is in `payloads` once, in `dropped`, or still queued.
+@derive(Eq) pub struct OtelPollOut { pub payloads: Vec<Vec<u8>> = [], pub received: u64 = 0, pub dropped: u64 = 0, pub rejected: u64 = 0 }
 pub shareable service OtelService { fn start() -> OtelStarted fails { ProxyError }; fn poll(handle: u64) -> OtelPollOut; fn stop(handle: u64); }
 
 pub fn otel_env_vars(otel_port: u16, token: str) -> Vec<(str, str)> {
@@ -46,12 +49,66 @@ pub fn OtelRing.push(mut r: OtelRing, move span: data.TraceSpan) {
     r.bytes += w; r.spans.push(move span)
 }
 
-@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct OtlpAnyVal { string_value: str = "", int_value: str = "" }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct OtlpAnyVal { string_value: std.json.Value = .Null, int_value: std.json.Value = .Null }
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct OtlpAttr { key: str = "", value: OtlpAnyVal = OtlpAnyVal {} }
-@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct OtlpSpan { trace_id: str = "", span_id: str = "", parent_span_id: str = "", name: str = "", start_time_unix_nano: str = "", end_time_unix_nano: str = "", attributes: Vec<OtlpAttr> = [] }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct OtlpSpan { trace_id: str = "", span_id: str = "", parent_span_id: str = "", name: str = "", start_time_unix_nano: std.json.Value = .Null, end_time_unix_nano: std.json.Value = .Null, attributes: Vec<OtlpAttr> = [] }
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct OtlpScopeSpans { spans: Vec<OtlpSpan> = [] }
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct OtlpResourceSpans { scope_spans: Vec<OtlpScopeSpans> = [] }
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct OtlpExport { resource_spans: Vec<OtlpResourceSpans> = [] }
+
+/// OTLP/JSON writes a 64-bit number as `"412"` or `412`; both are its digits here.
+priv fn scalar_text(v: std.json.Value) -> str { match v { .Str(s) => s.clone(), .Number(n) => n.text.clone(), _ => "" } }
+
+/// One protobuf field: `num` for a number on the wire, `data` for bytes, text or a nested message.
+@derive(Copy) priv struct PbField { id: u64, num: u64, data: [u8] }
+priv fn pb_varint(mut r: std.bytes.Reader) -> u64 fails { std.NotFound } {
+    let v: u64 = 0
+    for i in 0..10u64 { let b = r.u8().get()?; v |= (b & 127).to_u64() << (7 * i); if b < 128 { return v } }
+    fail std.NotFound {}
+}
+priv fn pb_fields(message: [u8]) -> Vec<PbField> fails { std.NotFound } {
+    let r = std.bytes.Reader.new(message); let out: Vec<PbField> = []
+    while !r.is_empty() {
+        let tag = pb_varint(mut r)?; let f = PbField { id: tag >> 3, num: 0, data: [] }
+        match tag & 7 { 0 => f.num = pb_varint(mut r)?, 1 => f.num = r.u64_le().get()?, 2 => { let n = pb_varint(mut r)?; r.skip(n).get()?; f.data = message[r.pos() - n..r.pos()] }, 5 => f.num = r.u32_le().get()?.to_u64(), _ => fail std.NotFound {} }
+        out.push(f)
+    }
+    out
+}
+priv fn pb_attr(message: [u8]) -> OtlpAttr fails { std.NotFound } {
+    let a = OtlpAttr {}
+    for f in pb_fields(message)? { if f.id == 1 { a.key = std.text.from_utf8_lossy(f.data) } else if f.id == 2 { for v in pb_fields(f.data)? { match v.id { 1 => a.value.string_value = .Str { value: std.text.from_utf8_lossy(v.data) }, 3 => a.value.int_value = std.json.Value.from_u64(v.num), _ => () } } } }
+    a
+}
+priv fn pb_span(message: [u8]) -> OtlpSpan fails { std.NotFound } {
+    let s = OtlpSpan {}
+    for f in pb_fields(message)? { match f.id {
+        1 => s.trace_id = std.enc.hex_str(f.data), 2 => s.span_id = std.enc.hex_str(f.data), 4 => s.parent_span_id = std.enc.hex_str(f.data)
+        5 => s.name = std.text.from_utf8_lossy(f.data), 9 => s.attributes.push(pb_attr(f.data)?)
+        7 => s.start_time_unix_nano = std.json.Value.from_u64(f.num), 8 => s.end_time_unix_nano = std.json.Value.from_u64(f.num), _ => ()
+    } }
+    s
+}
+priv fn pb_spans(body: [u8]) -> Vec<OtlpSpan> fails { std.NotFound } {
+    let out: Vec<OtlpSpan> = []
+    for rs in pb_fields(body)? { if rs.id == 1 { for ss in pb_fields(rs.data)? { if ss.id == 2 { for sp in pb_fields(ss.data)? { if sp.id == 2 { out.push(pb_span(sp.data)?) } } } } } }
+    out
+}
+
+/// The spans of one received batch. `None` when any of it can't be read, a span without a valid id included: a batch is kept whole or refused whole.
+priv fn decode_otlp(batch: [u8]) -> Option<Vec<OtlpSpan>> {
+    if batch.len() == 0 { return .None }
+    let kind = batch[batch.len() - 1]; let body = batch[0..batch.len() - 1]
+    let unzipped: Vec<u8> = if kind & 2 == 0 { [] } else { (try std.compress.gzip.decompress(body, OTEL_BATCH_CAP_BYTES)).ok()? }
+    let raw: [u8] = if kind & 2 == 0 { body } else { unzipped[..] }; let spans: Vec<OtlpSpan> = []
+    if kind & 1 == 1 { spans = (try pb_spans(raw)).ok()? } else {
+        let req = (try std.json.decode<OtlpExport>(std.text.from_utf8_lossy(raw))).ok()?
+        for rs in req.resource_spans { for ss in rs.scope_spans { for sp in ss.spans { spans.push(sp.clone()) } } }
+    }
+    if spans.any({ s => allow_hex_id(s.trace_id, 32).is_empty() || allow_hex_id(s.span_id, 16).is_empty() }) { .None } else { .Some(spans) }
+}
+/// `proxy.c` asks this on the connection's thread, so a batch it can't read is answered 400 instead of 200.
+@c_fn("worlds_otel_check") pub fn worlds_otel_check(batch: [u8]) -> i64 { if decode_otlp(batch).is_some() { 1 } else { 0 } }
 
 priv fn allow_hex_id(raw: str, want_len: u64) -> str {
     let s = std.text.lower(raw.trim()); let nz = false
@@ -72,7 +129,9 @@ priv fn extract_sql_table(norm_sql: str) -> str {
     for i in 0..w.len() {
         let kw = std.text.upper(w[i].trim())
         if (kw == "FROM" || kw == "INTO" || kw == "UPDATE" || kw == "JOIN") && i + 1 < w.len() {
-            let tbl = clean_table(w[i + 1].trim().split("(")[0].split(";")[0])
+            let at = if std.text.upper(w[i + 1]) == "ONLY" && i + 2 < w.len() { i + 2 } else { i + 1 }
+            if kw != "INTO" && w[at].contains("(") { continue } // `extract(epoch from now())` calls a function
+            let tbl = clean_table(w[at].trim().split("(")[0].split(";")[0])
             if !tbl.is_empty() { return tbl }
         }
     }
@@ -87,60 +146,59 @@ priv fn clean_file_line(path: str, lineno: u64, redactor: keys.Redactor) -> str 
     if short.is_empty() { "" } else if lineno > 0 { "$short:$lineno" } else { short }
 }
 
-/// Decodes OTLP/HTTP JSON and scrubs every `db.statement` through `redact.normalize_sql` before ring storage.
-pub fn ingest_otlp_json(raw_json: str, redactor: keys.Redactor, mut ring: OtelRing) -> Vec<data.TraceSpan> {
-    let .Ok(req) = (try std.json.decode<OtlpExport>(raw_json)) else { return [] }
-    let added: Vec<data.TraceSpan> = []
-    for rs in req.resource_spans { for ss in rs.scope_spans { for sp in ss.spans {
-        let (trace_id, span_id) = (allow_hex_id(sp.trace_id, 32), allow_hex_id(sp.span_id, 16))
-        if trace_id.is_empty() || span_id.is_empty() { continue }
-        let (t0, t1) = (parse_u64(sp.start_time_unix_nano), parse_u64(sp.end_time_unix_nano))
-        let (method, route, norm_sql, table, file_path, symbol): (str, str, str, str, str, str) = ("", "", "", "", "", "")
+/// Decodes one batch and scrubs its SQL through `redact.normalize_sql` before ring storage; `None` when it can't be read.
+pub fn ingest_otlp(batch: [u8], redactor: keys.Redactor, mut ring: OtelRing) -> Option<Vec<data.TraceSpan>> {
+    let spans = decode_otlp(batch)?; let added: Vec<data.TraceSpan> = []
+    for sp in spans {
+        let (t0, t1) = (parse_u64(scalar_text(sp.start_time_unix_nano)), parse_u64(scalar_text(sp.end_time_unix_nano)))
+        let (method, route, norm_sql, table, sql_table, file_path, symbol): (str, str, str, str, str, str, str) = ("", "", "", "", "", "", "")
         let (status, lineno): (u16, u64) = (0, 0)
         for a in sp.attributes {
-            let v = if !a.value.string_value.is_empty() { a.value.string_value.clone() } else { a.value.int_value.clone() }
+            let v = scalar_text(if a.value.string_value.is_null() { a.value.int_value } else { a.value.string_value })
+            if v.is_empty() { continue }
             match a.key {
-                "db.statement" => norm_sql = redact.normalize_sql(v, redactor)
-                "db.sql.table" => table = clean_table(v)
+                // The table is read before the cut at 512 characters: a long column list pushes FROM past it.
+                "db.query.text" | "db.statement" => { let whole = redact.normalize_sql_whole(v, redactor); sql_table = extract_sql_table(whole); norm_sql = base.first_chars(whole, 512) }
+                "db.statement.table" | "db.collection.name" | "db.sql.table" => table = clean_table(v)
                 "http.method" | "http.request.method" => method = std.text.upper(v.trim())
                 "http.route" | "url.path" | "http.target" => route = redact.normalize_route(v, redactor)
                 "http.status_code" | "http.response.status_code" => status = std.num.min(parse_u64(v), 999).to_u16()
-                "code.filepath" => file_path = v
-                "code.lineno" => lineno = parse_u64(v)
-                "code.function" => symbol = base.first_chars(redact.strip_secrets_and_pii(v.trim(), redactor), 64)
+                "code.file.path" | "code.filepath" => file_path = v
+                "code.line.number" | "code.lineno" => lineno = parse_u64(v)
+                "code.function.name" | "code.function" => symbol = base.first_chars(redact.strip_secrets_and_pii(v.trim(), redactor), 64)
                 _ => ()
             }
         }
-        if table.is_empty() && !norm_sql.is_empty() { table = extract_sql_table(norm_sql) }
-        let s = data.TraceSpan { trace_id, span_id, parent_span_id: allow_hex_id(sp.parent_span_id, 16), name: base.first_chars(redact.strip_secrets_and_pii(sp.name.trim(), redactor), 64), method, route, status, duration_ms: if t1 > t0 { ((t1 - t0).to_f64()) / 1_000_000.0 } else { 0.0 }, normalized_sql: norm_sql, table, file_line: clean_file_line(file_path, lineno, redactor), symbol }
+        if table.is_empty() { table = sql_table }
+        let s = data.TraceSpan { trace_id: allow_hex_id(sp.trace_id, 32), span_id: allow_hex_id(sp.span_id, 16), parent_span_id: allow_hex_id(sp.parent_span_id, 16), name: base.first_chars(redact.strip_secrets_and_pii(sp.name.trim(), redactor), 64), method, route, status, duration_ms: if t1 > t0 { ((t1 - t0).to_f64()) / 1_000_000.0 } else { 0.0 }, normalized_sql: norm_sql, table, file_line: clean_file_line(file_path, lineno, redactor), symbol }
         added.push(s.clone()); ring.push(move s)
-    } } }
-    added
+    }
+    .Some(added)
 }
 
 pub layer LiveOtel: OtelService needs { OtelNative, std.sys.Random } {
     fn start() -> OtelStarted fails { ProxyError } {
         let token = mint_world_token()?; let otel_port: u16 = 0
-        let handle = OtelNative.start(std.bytes.of_str(token), mut otel_port)
+        let handle = OtelNative.start(std.bytes.of_str(token), OtelNative.check_symbol(), mut otel_port)
         if handle == 0 || otel_port < 1024 || otel_port == outside.RESERVED_MCP_PORT { fail ProxyError { why: "Could not start local OTLP/HTTP receiver." } }
         OtelStarted { handle, otel_port, token }
     }
     fn poll(handle: u64) -> OtelPollOut {
-        let payloads: Vec<str> = []; let (received, rejected): (u64, u64) = (0, 0)
+        let payloads: Vec<Vec<u8>> = []; let (received, dropped, rejected): (u64, u64, u64) = (0, 0, 0)
         let buf: [u8; 65536] = [0u8; 65536]
         for _ in 0..16u64 {
             let len: u64 = 0
-            OtelNative.poll(handle, mut buf, mut len, mut received, mut rejected)
+            OtelNative.poll(handle, mut buf, mut len, mut received, mut dropped, mut rejected)
             if len == 0 { break }
             if len <= 65536 {
-                payloads.push(std.text.from_utf8_lossy(buf[0..len]))
-            } else if len <= 4_194_304 {
+                payloads.push([b for b in buf[0..len]])
+            } else if len <= OTEL_BATCH_CAP_BYTES + 1 {
                 let big = Vec.zeroed_u8(len); let got: u64 = 0
-                OtelNative.poll(handle, mut big[..], mut got, mut received, mut rejected)
-                if got > 0 && got <= big.len() { payloads.push(std.text.from_utf8_lossy(big[0..got])) } else { break }
+                OtelNative.poll(handle, mut big[..], mut got, mut received, mut dropped, mut rejected)
+                if got == len { payloads.push(big) } else { break }
             } else { break }
         }
-        OtelPollOut { payloads, received, rejected }
+        OtelPollOut { payloads, received, dropped, rejected }
     }
     fn stop(handle: u64) { OtelNative.stop(handle) }
 }

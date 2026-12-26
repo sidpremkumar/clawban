@@ -56,7 +56,7 @@ fn Mac.heed_command(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     a.window.tells_bar(a.window.command.bar.text())
     for out in std.mem.replace(mut a.window.command.bar.outs, []) {
         match out {
-            .Go(place) => a.goes(place, mut cmds)
+            .Go { place, is_heard } => a.goes(place, mut cmds, is_heard)
             .Own(n) => if n < a.window.command.actions.len() { a.does_found(a.window.command.actions[n].clone(), mut cmds) }
             .Do { n, command, origin } => {
                 a.window.act(command.clone(), false, origin)
@@ -158,8 +158,10 @@ priv fn fits_section(it: tables.Section, text: str) -> bool {
     some
 }
 
-/// Goes to a place, at once and with nothing that moves. `Back` leads to where the user was.
-fn Mac.goes(mut a: Mac, place: screens.command.FlowPlace, mut cmds: ui.Cmds<Msg>) {
+/// Goes to a place, at once and with nothing that moves. `Back` leads to where the user was. For words that were only heard no app starts,
+/// not even one whose commands were approved before: then its task shows, with the button that starts it.
+fn Mac.goes(mut a: Mac, place: screens.command.FlowPlace, mut cmds: ui.Cmds<Msg>, is_heard: bool = false) {
+    if is_heard { if place is .Live(id, _) { return a.goes(.Task(id, .Task), mut cmds) } }
     a.window.tryit.full = false
     if a.window.diagnosing.is_open() { a.window.diagnosing.open.clear() }
     // Workshop put the sidebar away for itself.

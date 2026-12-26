@@ -1,0 +1,97 @@
+/// The front door under both of its names, and what a page load of a bundler leaves in the traffic list.
+namespace worlds
+
+/// Asks the echo server at the front door as a browser would, by either name and over IPv4 and IPv6.
+const ASK_BY_NAME: str = r#"
+import socket, sys
+fp, tok, cname, up = int(sys.argv[1]), sys.argv[2], sys.argv[3], int(sys.argv[4])
+cookie = f"Cookie: {cname}={tok}; app=1"
+def ask(host, *lines, at="127.0.0.1", path="/me"):
+    with socket.create_connection((at, fp), timeout=5) as s:
+        s.sendall("\r\n".join([f"GET {path} HTTP/1.1", *([f"Host: {host}"] if host else []), *lines, "Connection: close", "", ""]).encode("latin1"))
+        got = b""
+        while True:
+            b = s.recv(65536)
+            if not b: break
+            got += b
+    head, _, body = got.decode("latin1").partition("\r\n\r\n")
+    sent = {}
+    for l in body.splitlines():
+        if ":" in l: sent.setdefault(l.split(":", 1)[0].lower(), []).append(l.split(":", 1)[1].strip())
+    return int(head.split(" ", 2)[1]), sent, body
+
+# Both names open it. The app sees the name that the browser used, with its own port, so that its own CORS rules hold.
+for name in ("127.0.0.1", "localhost"):
+    here = f"{name}:{fp}"
+    for at in ("127.0.0.1", "::1"):
+        code, sent, body = ask(here, cookie, f"Origin: http://{here}", "Sec-Fetch-Site: same-origin", at=at)
+        assert code == 200 and sent["host"] == [f"{name}:{up}"] and sent["origin"] == [f"http://{name}:{up}"], (code, body)
+        assert tok not in body and sent["cookie"] == ["app=1"], body
+    code, sent, _ = ask(here, f"X-Clawban-World-Token: {tok}")
+    assert code == 200 and "origin" not in sent
+    # The token is asked for by either name, and never read from the address.
+    assert ask(here)[0] == 403 and ask(here, f"Cookie: {cname}={'0' * len(tok)}")[0] == 403 and ask(here, path=f"/me?token={tok}")[0] == 403
+    # Another site, another port, and another scheme are refused, with a good cookie too.
+    other = {"127.0.0.1": "localhost", "localhost": "127.0.0.1"}[name]
+    for origin in ("https://evil.example", f"http://{other}:{fp}", f"http://{name}:{fp + 1}", f"https://{here}", f"http://{name}.evil.example:{fp}", "null"):
+        assert ask(here, cookie, f"Origin: {origin}")[0] == 403, (here, origin)
+    assert ask(here, cookie, "Sec-Fetch-Site: cross-site")[0] == 403
+
+# A name that a stranger's DNS points here is no name of ours.
+for host in ("evil.example", f"evil.example:{fp}", f"localhost.evil.example:{fp}", f"evil.localhost:{fp}", "localhost", f"localhost:{fp + 1}", f"localhost:{fp}0", f"[::1]:{fp}", f"localhost:{fp}@evil.example", ""):
+    assert ask(host, cookie)[0] == 403, host
+assert ask(f"localhost:{fp}", f"Host: evil.example:{fp}", cookie)[0] == 403
+print("NAMES_OK")
+"#
+
+/// One page load of a dev server: 300 modules around 2 calls.
+const LOAD_PAGE: str = r#"
+import http.client, sys
+fp, tok = int(sys.argv[1]), sys.argv[2]
+paths = ["/api/first"] + [p.format(i) for i in range(50) for p in ("/@fs/Users/sam/web/src/m{}.js", "/@id/m{}", "/node_modules/.vite/deps/m{}.js?v=1", "/src/m{}.tsx", "/assets/m{}.js.map", "/@vite/m{}")] + ["/api/last", "/assets/app.js"]
+for p in paths:
+    c = http.client.HTTPConnection("127.0.0.1", fp, timeout=5)
+    c.request("GET", p, headers={"X-Clawban-World-Token": tok}); assert c.getresponse().status == 200; c.close()
+print(len(paths))
+"#
+
+test "both names of the front door open it with the same token and Origin rules, over IPv4 and IPv6, and any other name is refused" {
+    provide { std.sys.Host, Native, ProxyNative } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "clawban-door-names")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        provide { LiveWorlds(dir.path()), LiveProxy } {
+            let port = outside.Worlds.allocate_port()?
+            let proc = outside.Worlds.spawn(outside.WorldSpawn {
+                world_id: data.WorldId.new("w-door-names"), repo: dir.path(), cwd: dir.path(), worktree_root: dir.path(), clawban_worktree: true
+                program: "/usr/bin/python3", args: ["-c", ECHO_SERVER.clone()], host: "127.0.0.1", port, port_allocated: true, approved: true
+            })?
+            defer { let _ = (try outside.Worlds.step(.Stop { handle: proc.handle, grace_ms: 200 })).is_ok() }
+            let ready = false
+            for _ in 0..100u64 {
+                if (try outside.Worlds.step(.Probe { host: "127.0.0.1", port, port_allocated: true, path: "/", pid: proc.pid, timeout_ms: 250 })) is .Ok(.Probed(res)) && res.ready { ready = true; break }
+                std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
+            }
+            assert ready
+            let door = ProxyService.start(port)?
+            defer ProxyService.stop(door.handle)
+            let (ok, out, err) = run_py(ASK_BY_NAME, ["${door.front_door_port}", door.token.clone(), front_door_cookie_name(door.front_door_port), "$port"])
+            assert err == "" && out == "NAMES_OK" && ok
+
+            // Modules count as requests, and don't push the calls out of the list.
+            let before = ProxyService.poll_flows(door.handle)
+            let (loaded, count, why) = run_py(LOAD_PAGE, ["${door.front_door_port}", door.token.clone()])
+            assert why == "" && loaded && count == "303"
+            let after = ProxyService.poll_flows(door.handle)
+            assert after.requests == before.requests + 303
+            assert [f.path.clone() for f in after.flows if f.seq > before.flows[before.flows.len() - 1].seq] == ["/api/first", "/api/last", "/assets/app.js"]
+        }
+    }
+}
+
+test "a module that a bundler serves is told from a call and from a built file" {
+    for path in [
+        "/@fs/Users/sam/web/src/main.js", "/@id/__x00__react", "/@vite/client", "/@react-refresh", "/node_modules/.vite/deps/react.js?v=1a2b"
+        "/apps/web/node_modules/.vite/deps/zod.js", "/assets/app.js.map", "/app.css.map?x=1", "/src/routes/index.tsx", "/src/App.vue?vue&type=style", "/src/theme.scss"
+    ] { assert is_bundler_asset(path) }
+    for path in ["/", "", "/api/orders", "/api/orders?next=/@fs/x", "/api/maps", "/api/site.map/tiles", "/assets/app.js", "/app.js?v=x.map", "/@sam", "/node_modules/left-pad/index.js", "/ws"] { assert !is_bundler_asset(path) }
+}

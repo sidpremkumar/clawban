@@ -71,8 +71,20 @@ fn Phone.take_talk(mut p: Phone, page: data.ChatPage, before: Option<str>) -> bo
     }
     if p.page == .Some(page.clone()) { return false }
     screens.talk.show(mut p.talk.talks[now], page)
+    p.takes_back(p.talk.talks[now].key, p.chat_box())
     p.page = .Some(page.clone())
     true
+}
+
+/// The words of an answer that surely wasn't taken, which chat `key` gave back, are in the box `to` of the same chat, before what is
+/// typed there. Without a box the chat keeps them.
+fn Phone.takes_back(mut p: Phone, key: str, to: Option<base.TextId<base.of.Thread>>) {
+    let (.Some(ix), .Some(of)) = (p.talk.talk_of(key), to.clone()) else { return }
+    let text = p.talk.talks[ix].draft.markdown()
+    if text.trim_view().is_empty() { return }
+    p.talk.talks[ix].draft.set("")
+    p.puts_before(of, text)
+    if p.box() == .Some(of) { p.draft_h = 0.0 }
 }
 
 fn high(w: ui.Scene<In>, id: ui.Id) -> f32 { (w.rect_of(id) ?? ui.Rect.zero()).h }
@@ -106,9 +118,9 @@ fn Phone.heed_talk(mut p: Phone) {
     for out in move p.talk.take() {
         match move out {
             .Answer { chat: key, item, text, picked, secret, each } => {
-                let words: Option<str> = if picked.is_empty() && each.is_empty() { .Some(text) } else { .None }
+                let words: Option<str> = if picked.is_empty() && each.is_empty() && text != "" { .Some(text) } else { .None }
                 let thread = base.TextId<base.of.Thread> { text: key.clone() }
-                p.todo.push((.Agent(.Answer { thread, request: item.clone(), picked, text: words, each }), .Talk { key, item, secret }))
+                p.todo.push((.Agent(.Answer { thread, request: item.clone(), picked, text: words, each }), .Talk { key, item, secret, box: p.chat_box() }))
             }
             .Again { chat: key } => p.pages.again(newest(base.TextId<base.of.Thread> { text: key }))
             .Older { chat: key } => if p.talk.talks[p.talk.now].key == key { p.before = p.talk.talks[p.talk.now].oldest() }
@@ -130,10 +142,7 @@ fn Phone.follow(mut p: Phone, url: str) {
         .Board | .Captain | .Inbox => if base.Id.parse<base.of.Board>(link.id) is .Some(board) {
             p.go(match link.place { .Captain => .Captain, .Inbox => .Inbox, _ => .Board }, .Some(board), .None)
         }
-        .Card | .AgentChat => if base.Id.parse<base.of.Card>(link.id) is .Some(card) {
-            let place = p.place
-            p.go(place, .None, .Some(card))
-        }
+        .Card | .AgentChat => if base.Id.parse<base.of.Card>(link.id) is .Some(card) { p.goes_to(.Some(card)) }
         .Mission => if base.Id.parse<base.of.Mission>(link.id) is .Some(id) {
             if p.missions.any({ m => m.mission.id == id }) { p.go(.Captain, .None, .None, .Some(id)) }
             else if p.bridge.rows.find({ r => mission_in(r) == .Some(id) }) is .Some(row) { p.go(.Captain, .Some(row.board), .None, .Some(id)) } else { p.trouble = "That mission isn't on this board." }

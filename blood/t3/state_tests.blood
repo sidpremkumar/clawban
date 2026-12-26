@@ -57,8 +57,40 @@ test "odd JSON and a status nobody knows cost no more than themselves" {
             INSERT INTO orchestration_v2_projection_runs VALUES ('r', 'odd', 1, 'exploded', NULL, '{}')")?)
         let odd = agent(mut db, "odd")?
         assert odd.status == .Unknown && odd.thread_title.is_none() && odd.branch == .Some("b") && odd.pull_requests.len() == 1
-        assert look(mut db, ["broken", "odd"])? == [.Unread(failed(.Unreadable, "T3's record of this thread can't be read.")), .Seen(odd)]
+        assert look(mut db, ["broken", "odd"])? == [.Unread(outside.failed(.Unreadable, "T3's record of this thread can't be read.")), .Seen(odd)]
         db.close()
+    }
+}
+
+/// The run `n` of the thread `t`, ended at the minute `end`.
+priv fn far_run(n: u64, status: str, end: Option<u64>) -> str {
+    "INSERT INTO orchestration_v2_projection_runs VALUES ('r$n', 't', $n, '$status', ${if end is .Some(m) { "'2026-12-07T10:${if m < 10 { "0" } else { "" }}$m:00.000Z'" } else { "NULL" }}, '{\"startedAt\":\"2026-12-07T10:00:00.000Z\"}');"
+}
+
+test "a run that is still open counts however far back it is, and of the others the newest twenty" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let many: str = std.text.join([far_run(n, "completed", .Some(n)) for n in 2u64..42], "")
+        for (first, status, minute) in [
+            (far_run(1, "running", .None), data.AgentStatus.Running, 41u64), (far_run(1, "waiting", .None), .Waiting, 41), (far_run(1, "starting", .None), .Starting, 41), (far_run(1, "preparing", .None), .Preparing, 41)
+            // None of these goes on. The last one ended after all others, which only its time would say.
+            (far_run(1, "queued", .None), .Completed, 41), (far_run(1, "cancelled", .None), .Completed, 41), (far_run(1, "exploded", .None), .Completed, 41), (far_run(1, "completed", .Some(59)), .Completed, 41)
+        ] {
+            let home = std.r#test.TempDir.with_prefix("t3-")?
+            defer std.r#test.TempDir.close(move home)?
+            let path = made(home.path(), "${sample(false)?}INSERT INTO orchestration_v2_projection_threads (thread_id, payload_json) VALUES ('t', '{}');$first$many")?
+            let db = Db.at(path)
+            let seen = agent(mut db, "t")?
+            assert seen.status == status && seen.last_finished_at == base.Moment.parse("2026-12-07T10:$minute:00Z")
+            let read = db.runs("[\"t\"]")?
+            assert read.lookup("t") is .Some(found) && found.len() == if first.contains("'queued'") || status != .Completed { 21 } else { 20 }
+            // Nineteen more that never began. What is open still counts more than those.
+            write_once(path, std.text.join([far_run(n, "cancelled", .Some(50)).replace("\"startedAt\":\"2026-12-07T10:00:00.000Z\"", "") for n in 42u64..61], ""))?
+            assert agent(mut db, "t")?.status == if status == .Completed { .Cancelled } else { status }
+            // A question that far back is seen too.
+            write_once(path, "INSERT INTO orchestration_v2_projection_turn_items VALUES ('q', 't', 'r1', 1, 'approval_request', 'waiting', '2026-12-07T10:00:00.000Z', '{}');${std.text.join(["INSERT INTO orchestration_v2_projection_turn_items VALUES ('i$i', 't', 'r2', ${i + 2}, 'command_execution', 'completed', '2026-12-07T10:00:00.000Z', '{}');" for i in 0..50], "")}")?
+            assert agent(mut db, "t")?.waiting_kind == .Some(.Approval)
+            db.close()
+        }
     }
 }
 

@@ -6,14 +6,12 @@ cd "$(dirname "$0")/../.." || exit 1
 export PATH="$PATH:$HOME/.blood/bin"
 built=""
 if [ "${1:-}" = --built ]; then built=--built; shift; elif ! why="$(scripts/facts.py busy)"; then echo "FAIL  busy: $why"; exit 1; fi
-scripts/facts.py build $built engine.rounds:engine-rounds engine.trial:engine-trial || exit 1
+scripts/facts.py build $built engine || exit 1
 BUILT="$PWD/build"
 # Not in TMPDIR: macOS takes no path to a socket longer than 103 letters.
 export TMP; TMP="$(mktemp -d /tmp/clawban-engine.XXXXXX)" && [ -n "$TMP" ] || exit 1
 trap 'rm -rf "$TMP"' EXIT
 # A development build starts with no HOME but one made for it.
-# cargo is found by the real one.
-export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
 mkdir "$TMP/home" && export HOME="$TMP/home" || exit 1
 failed=0
 check() { local what="$1"; shift; if "$@" >"$TMP/last" 2>"$TMP/err"; then echo "ok    $what: $(tail -1 "$TMP/last")"; else echo "FAIL  $what: $(grep -v "waiting for Linear" "$TMP/err" | tail -1)"; failed=1; fi; }
@@ -48,6 +46,4 @@ scripts/engine/trial/check.py --built || failed=1
 long="$TMP/$(printf '%080d' 0)" && long="${long:0:75}" && mkdir "$long" "${long}0" || exit 1
 SIGNED_IN="$long" scripts/pack/signed.sh --built || failed=1
 WHY="too long for a socket" check "one letter more is too long for it" says_no "${long}0"
-# The way back to the older Clawban. Last, so that check.sh shows it when it couldn't run.
-scripts/engine/trial/back.py --built || failed=1
 exit $failed

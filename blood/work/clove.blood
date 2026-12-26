@@ -25,10 +25,10 @@ fn with_clove(file: Option<Vec<u8>>) -> Vec<u8> fails { outside.Failed } {
     let bytes = file.clone() ?? std.bytes.of_str("{\n  $SCHEMA\n}\n")
     match layout_of(file) {
         .Clove => return bytes
-        .Other => fail refused("This repository's t3.json already lays out worktrees with a command of its own.")
+        .Other => fail outside.refused("This repository's t3.json already lays out worktrees with a command of its own.")
         _ => {}
     }
-    let (text, root) = json.root_of(bytes) ?? fail refused(why_not(bytes))
+    let (text, root) = json.root_of(bytes) ?? fail outside.refused(why_not(bytes))
     let layout = "{\"create\":${std.json.encode<str>(CREATE)},\"remove\":${std.json.encode<str>(REMOVE)}}"
     std.bytes.of_str(json.add(text, root, .Some(LAYOUT), layout))
 }
@@ -56,7 +56,7 @@ fn clove_repos(home: str) -> Vec<data.Named> needs { outside.Programs, std.sys.F
     for (path, _) in clove_paths(all, ["repos"], ["path", "repo_path", "root"], home) {
         // Another one would be looked for in Clawban's own folder.
         let path = if path.starts_with("/") { real(path) ?? path.clone() } else { path.clone() }
-        out.push(data.Named { id: path.clone(), name: file_name(path) })
+        out.push(data.Named { id: path.clone(), name: std.path.file_name(path) ?? path })
     }
     out
 }

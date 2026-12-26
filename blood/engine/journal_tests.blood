@@ -131,7 +131,7 @@ layer NoJournal: Keeper needs { Keeper } {
     ..
 }
 /// The boards can't be saved.
-layer NoBoards: Keeper needs { Keeper } { fn save(home: str, boards: json.Kept<data.Workspace>) fails { data.Refused } { fail data.Refused { why: "Full." } } .. }
+layer NoBoards: Keeper needs { Keeper } { fn save(home: str, boards: json.Kept<data.Workspace>) -> Option<str> fails { data.Refused } { fail data.Refused { why: "Full." } } .. }
 
 test "boards that can't be saved leave no row, and a journal that can't be written doesn't stop the user" {
     provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac } {

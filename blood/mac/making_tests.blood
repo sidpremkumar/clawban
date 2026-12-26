@@ -162,7 +162,7 @@ test "without a board there is only the form, also from the sidebar, and a sessi
     assert r.says("New Board") && !r.says("T3 Session")
     r.press("Cancel")
     assert !r.a.window.making.is_open()
-    r.hear(.Side { what: .NewBoard })
+    r.hear(.Side { what: .Give(.NewBoard) })
     assert r.says("New Board")
     let none = at_work()
     none.a.window.making.card = .None
@@ -188,7 +188,7 @@ test "a chosen folder goes to the side that asked, and what is wrong with it is 
         assert sent.len() == 1 && sent[0].1 == .App(.AddRepo { folder: "/src/mole" })
         let why = if on_form { "No repository there." } else { "That is no git repository." }
         r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: why.clone() }) })
-        assert (if on_form { r.a.window.making.adds is .None } else { r.says(why) }) && r.a.toasts.is_empty()
+        assert (if on_form { r.a.window.making.asked.is_empty() } else { r.says(why) }) && r.a.toasts.is_empty()
     }
 }
 
@@ -282,18 +282,18 @@ test "a project that the sidebar suggests has its form filled in, also after a f
     r.names("Lighthouse")
     let next = r.falls(board_page(1, false))
     next.page(ferries.clone())
-    next.hear(.Side { what: .NewBoardFor { project: "p7" } })
+    next.hear(.Side { what: .Give(.NewBoardFor { project: "p7" }) })
     assert next.says("Ferries") && !next.says("Lighthouse") && !next.says("isn't in this version")
     next.press("Cancel")
     assert next.a.work().making == r.a.work().making
     next.makes_new(.NewBoard)
     assert next.says("Lighthouse")
     next.press("Cancel")
-    next.hear(.Side { what: .NewBoardFor { project: "p7" } })
+    next.hear(.Side { what: .Give(.NewBoardFor { project: "p7" }) })
     next.names("Ferries and buoys")
     let last = next.falls(board_page(1, false))
     last.page(ferries)
-    last.hear(.Side { what: .NewBoardFor { project: "p7" } })
+    last.hear(.Side { what: .Give(.NewBoardFor { project: "p7" }) })
     assert last.says("Ferries and buoys") && last.a.window.making.form[0].draft.agents.starts
 }
 

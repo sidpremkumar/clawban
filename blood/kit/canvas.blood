@@ -1,4 +1,4 @@
-/// A dashed edge, and how full the canvases of a layout are, for the tests of whatever draws on one.
+/// A dashed edge.
 namespace kit
 
 /// How thick a dashed edge is, and how long its dashes and what is between them.
@@ -30,24 +30,4 @@ fn Dashes.stroke(d: Dashes, ink: ui.Color, long: f32) -> ui.canvas.StrokeStyle {
     let whole = d.on + d.off
     let period = long / std.num.max(std.f32.round(long / whole), 1.0)
     ui.canvas.StrokeStyle { width: d.line, ink, caps: ui.CAP_DASH, dash_period: period, dash_duty: d.on / whole }
-}
-
-/// Blood keeps no more than `ui.canvas.CTX_TRIS` triangles and `CTX_STROKES` strokes of a canvas. What comes after them isn't
-/// drawn, and nothing says so.
-@derive(Eq, Copy)
-pub struct CanvasUse { tris: u64 = 0, strokes: u64 = 0, lost: bool = false }
-
-/// The most that one canvas of the last layout has of each. `lost` is whether something was left out, or may have been: of
-/// triangles Blood doesn't count what it drops, so a canvas with exactly as many as it takes counts as too full.
-pub fn CanvasUse.of<Msg>(w: ui.Scene<Msg>) -> CanvasUse {
-    let d = w.slab.v.decl
-    let most = CanvasUse {}
-    for c in d.canvases {
-        let tris: u64 = 0
-        for t in d.tris { if t.node == c.node { tris += 1 } }
-        most.tris = std.num.max(most.tris, tris)
-        most.strokes = std.num.max(most.strokes, (c.to - c.from).to_u64())
-        if c.dropped > 0 || tris >= ui.canvas.CTX_TRIS { most.lost = true }
-    }
-    most
 }

@@ -140,7 +140,7 @@ pub struct Mac {
 fn Mac.work(a: Mac) -> recover.Work {
     recover.Work {
         screen: if a.window.side.on is .Workshop { "workshop" } else { "" }, draft: a.window.workshop.screen.draft_url()
-        chats: a.window.chats.unsent(), cards: a.window.unsent_cards(), inbox: a.window.inbox.screen.unsent(), home: a.window.home.screen.unsent(), work: a.window.work.screen.unsent(), command: a.window.command.bar.unsent(), bridge: a.window.bridge.unsent(), card: a.window.card.unsent(), missions: a.window.missions.screen.unsent(), making: a.window.unsent_making(), quick: a.window.quick.unsent(), pulls: a.window.pulls.unsent()
+        chats: a.window.chats.unsent(), cards: a.window.unsent_cards(), inbox: a.window.inbox.screen.sent.written(), home: a.window.home.screen.unsent(), work: a.window.work.screen.unsent(), command: a.window.command.bar.unsent(), bridge: a.window.bridge.sent.written(), card: a.window.card.unsent(), missions: a.window.missions.screen.unsent(), making: a.window.unsent_making(), quick: a.window.quick.unsent(), pulls: a.window.pulls.unsent()
     }
 }
 
@@ -149,11 +149,11 @@ fn Mac.restore(mut a: Mac, move back: recover.Start) {
     a.window.workshop.screen.restore_draft(back.work.draft)
     a.window.chats.bring_back(back.work.chats)
     a.window.cards.bring_back(back.work.cards)
-    a.window.inbox.screen.bring_back(back.work.inbox)
+    a.window.inbox.screen.sent.read_back(back.work.inbox)
     a.window.home.screen.bring_back(back.work.home)
     a.window.work.screen.bring_back(back.work.work)
     a.window.command.bar.bring_back(back.work.command)
-    a.window.bridge.bring_back(back.work.bridge)
+    a.window.bridge.sent.read_back(back.work.bridge)
     a.window.card.bring_back(back.work.card)
     a.window.missions.screen.bring_back(back.work.missions)
     a.window.making.bring_back(back.work.making)
@@ -205,11 +205,6 @@ fn Mac.reopen(mut a: Mac) {
     a.open = true
 }
 
-/// Until the screens are there that take it.
-fn Mac.not_yet(mut a: Mac, what: str, mut cmds: ui.Cmds<Msg>) {
-    a.show(kit.Toast { mood: .Info, title: "$what isn't in this version yet.", key: "later" }, mut cmds)
-}
-
 fn Mac.on_side(mut a: Mac, move what: sidebar.In, mut cmds: ui.Cmds<Msg>) {
     if what is .Services { open: true } { a.window.asking.wants = true }
     kit.give(move what, mut cmds, { move what => Msg.Side { what: move what } }) { move what, mut asked => a.window.side.on(move what, mut asked) }
@@ -218,8 +213,7 @@ fn Mac.on_side(mut a: Mac, move what: sidebar.In, mut cmds: ui.Cmds<Msg>) {
         if out is .NewBoard { makes = .Some("") }
         if out is .NewBoardFor { project } { makes = .Some(project.clone()) }
     }
-    let later = a.window.heed()
-    if later != "" { a.not_yet(later, mut cmds) }
+    a.window.heed()
     if makes is .Some(project) { a.make(true, project, mut cmds) }
 }
 
@@ -256,8 +250,8 @@ fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
         .ToggleSidebar => return a.on_side(.Toggle, mut cmds)
         .ToggleWorkshop => return if a.window.tryit.full { a.on_tryit(.Leave) } else { a.toggle_workshop(mut cmds) }
         .TogglePinMode => return a.on_workshop(.TogglePinMode, mut cmds)
-        .Back => return if a.window.tryit.full { a.on_tryit(.Leave) } else if a.window.side.on is .Workshop { a.workshop_back(mut cmds) } else { a.on_side(.Back, mut cmds) }
-        .Forward => return a.on_side(.Forward, mut cmds)
+        .Back => return if a.window.tryit.full { a.on_tryit(.Leave) } else if a.window.side.on is .Workshop { a.workshop_back(mut cmds) } else { a.on_side(.Give(.Back), mut cmds) }
+        .Forward => return a.on_side(.Give(.Forward), mut cmds)
         .NewCard => return a.new_card(mut cmds)
         .BoardSettings => {
             if a.window.side.on is .Board(id) { a.window.board_prefs.to = .Some(id) } else { a.show(kit.Toast { mood: .Info, title: "Open a board first.", key: "later" }, mut cmds) }
@@ -278,7 +272,7 @@ fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
         }
         .Diagnostics => return a.window.open_diagnostics()
         .ToggleBridge => {
-            if a.window.side.on is .Bridge { a.on_side(.Back, mut cmds) } else {
+            if a.window.side.on is .Bridge { a.on_side(.Give(.Back), mut cmds) } else {
                 a.window.heads(.None)
                 a.window.side.on = .Bridge
             }
@@ -302,7 +296,7 @@ impl shell.App<Win, Msg> for Mac {
     fn theme(a: Self) -> view kit.Theme { a.theme }
 
     fn windows(a: Self) -> Vec<shell.Spec<Win>> {
-        let all: Vec<shell.Spec<Win>> = [shell.Spec { win: Win.Main, title: "Clawban", w: 1280.0, h: 800.0, min_w: 900.0, min_h: 560.0, shown: a.open, lights: .Some((14.0, 15.0)) }]
+        let all: Vec<shell.Spec<Win>> = [shell.Spec { win: Win.Main, title: "Clawban", w: 1280.0, h: 800.0, min_w: 900.0, min_h: 560.0, shown: a.open, lights: .Some((14.0, 15.0)), kept: a.has_tray }]
         if a.window.quick.on { all.push(quick_window(a.theme)) }
         all
     }
@@ -336,7 +330,7 @@ impl shell.App<Win, Msg> for Mac {
         a.window.inbox.screen.pages.dress(look, a.theme.scaled(1.0))
         a.window.missions.screen.room = size.h - kit.TOP_BAR
         a.window.lay_drawn(look, a.theme)
-        if a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(a.window.chat_width(), a.theme, measure, stops) }
+        if a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(a.window.chat_width(), a.theme, measure, stops) } else { a.window.chats.screen.want_pictures() }
         a.window.lay_inbox(a.theme, measure, stops)
         a.window.canvases.dress(look, a.theme)
         a.window.lay_pulls(a.theme, measure)
@@ -427,7 +421,7 @@ impl shell.App<Win, Msg> for Mac {
             .Paste => a.asks.push(.Paste { win: .Main })
             .Pasted { text } => a.window.pastes(text)
             .Tour { what } => a.ask_tour(mut cmds) { mut one, mut asked => one.on(what.clone(), mut asked) }
-            .Diagnostics { what } => a.on_diagnostics(what.clone(), mut cmds)
+            .Diagnostics { what } => a.on_diagnostics(what, mut cmds)
             .Hangs { text, why } => a.window.diagnosing.show(text, why)
             .Alerts { is } => a.window.takes_alerts(is)
             .Update { it } => a.window.update_heard(it)
@@ -562,8 +556,7 @@ impl shell.App<Win, Msg> for Mac {
         if had_prefs && !a.window.has_setup() { a.to_finds(mut cmds) }
         if a.window.arrive() is .Some(toast) { a.show(toast, mut cmds) }
         if a.window.side.on is .Bridge && !(on is .Bridge) { a.show_bridge(mut cmds) }
-        let later = a.window.heed_panel()
-        if later != "" { a.not_yet(later, mut cmds) }
+        a.window.heed_panel()
         // A captain who has no place to work leads to the settings of the board.
         a.open_board_prefs(mut cmds)
         a.heed_board_prefs(mut cmds)
@@ -639,8 +632,10 @@ impl shell.App<Win, Msg> for Mac {
         a.window.sheets = kit.sheets(scene)
         a.window.own = a.window.own_sheets()
         a.window.is_laid = true
-        let moved = a.window.side.measured(scene)
-        if a.window.panel.measured(scene) { moved = true }
+        let moved = a.window.side.measured(scene, now_ns)
+        if a.window.fade.shown(a.window.place(), now_ns) { moved = true }
+        if a.window.panel.measured(scene, now_ns) { moved = true }
+        let _ = a.window.card.slide.shown(a.window.card_fold(), now_ns)
         // Those that can have a secret in a field hear of a window without them, too.
         if a.window.home.screen.measured(scene) { moved = true }
         if a.window.work.screen.measured(scene, now_ns) { moved = true }
@@ -689,25 +684,20 @@ fn live_frame(host: u64, ev: ui.engine.HostEvent, place: u64) -> u64 needs { ui.
 }
 
 /// How the saving goes: what was saved last, the data folder, whether that went well, and whether the user knows.
-priv struct Saving { kept: recover.Keep, folder: Option<files.Folder> = .None, seen: u64 = 0, saved: bool = true, told: bool = true, trial: Trial = Trial {} }
+priv struct Saving { kept: recover.Keep, seen: u64 = 0, saved: bool = true, told: bool = true }
 
 bundle Screen = { ui.WindowHost, shell.Native, shell.Composers, std.sys.Fs, std.sys.Random, files.Notes, outside.Hashes, shell.Stages }
-bundle Started = { takeover.Native, recover.Native, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random }
+bundle Started = { recover.Native, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random }
 
-/// How far a start got. `takeover` wants to know, as this app may stand in an older one's place for the first time.
-@derive(Copy) struct Trial { is_on: bool = false, is_up: bool = false, there_since: Option<u64> = .None, was_well: bool = false }
+/// Since when the engine answers without a break.
+@derive(Copy) struct Well { since: Option<u64> = .None, was: bool = false }
 
-/// After a turn, so the window is laid out. It is up once the engine has answered or said why it can't, whether or not the display is awake.
-fn Trial.look(mut t: Trial, stand: Stand, now_ns: u64) needs { Started } {
-    if !t.is_up && !(stand is .Starting) {
-        t.is_up = true
-        takeover.came_up(t.is_on)
-    }
-    if !(stand is .There) { t.there_since = .None } else if t.there_since is .None { t.there_since = .Some(now_ns) }
-    if !t.was_well && t.there_since is .Some(at) && now_ns - at >= WELL_MS.to_u64() * 1_000_000 {
-        t.was_well = true
-        takeover.is_well()
-    }
+/// True once: the app has been well for long enough, and [[store.clear_older_app]] may look.
+fn Well.comes(mut w: Well, stand: Stand, now_ns: u64) -> bool {
+    if !(stand is .There) { w.since = .None } else if w.since is .None { w.since = .Some(now_ns) }
+    if w.was || !(w.since is .Some(at) && now_ns - at >= WELL_MS.to_u64() * 1_000_000) { return false }
+    w.was = true
+    true
 }
 
 /// What the user would miss after a fault is saved, before anything goes out.
@@ -722,7 +712,7 @@ priv fn Saving.keeps(mut s: Saving, a: Mac) needs { std.sys.Fs, std.sys.Random, 
 fn Mac.passes_on(mut a: Mac, mut s: Saving, link: Link, times: std.sync.Channel<ForLogs>) -> Vec<Msg> needs { std.sys.Fs, std.sys.Random, files.Notes, shell.Notices, update.Sparkle, std.sys.Env } {
     s.keeps(a)
     a.window.hand_over(link)
-    a.window.updating.hand_over(s.folder)
+    a.window.updating.hand_over()
     let told: Vec<Msg> = []
     for one in std.mem.replace(mut a.window.prefs.does, []) { if one is .Look { let _ = do_alerts(one, false) } else { told.push(.Alerted { is_test: one is .Test, why: do_alerts(one, is_played()) }) } }
     if std.mem.replace(mut a.window.diagnosing.reads, false) && times.send(.Hangs).is_err() { told.push(.Hangs { text: "", why: "Clawban has no folder for its logs." }) }
@@ -750,7 +740,7 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
     let (posted, first) = (Posted {}, FirstAsk.of(shell.bundle_id(), is_played()))
     let is_up = false
     let ear = VoiceEar.new()
-    let stand: Stand = .Starting
+    let (stand, well): (Stand, Well) = (.Starting, Well {})
     while turn(mut l, mut s, { mut a, mut saving =>
         stand = a.window.stand.clone()
         for one in a.passes_on(mut saving, link, times) { told.push(one.clone()) }
@@ -762,9 +752,7 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
         if prefs is .Some(from) { says = a.window.save(held, from) }
     }) {
         // Here, so once in each turn, whether the window is told anything or not.
-        let was_up = s.trial.is_up
-        s.trial.look(stand, ui.WindowHost.now_ns())
-        if s.trial.is_on && s.trial.is_up && !was_up { s.kept.guarded() }
+        if well.comes(stand, ui.WindowHost.now_ns()) { store.clear_older_app(std.sys.Process.self_path() ?? "") }
         let is = alerts_of(shell.Notices.permission())
         if is != alerts {
             alerts = is
@@ -812,8 +800,6 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
                 stand = a.window.stand.clone()
             }
         }
-        // The engine has just answered, and whoever waits for this start is to know now and not after the next event.
-        if !s.trial.is_up && !(stand is .Starting) { shell.Waker.wake() }
     }
     shell.Stages.close_all()
 }
@@ -843,7 +829,6 @@ fn run_beside(
         run_window(mut l, mut s, link, held, prefs, times, trouble)
         // From here on nobody opens the app again.
         s.kept.end()
-        if !s.trial.is_up { takeover.quit_early() }
         link.finish(LAST_MS) { came =>
             // Whoever ends the app by force meanwhile is told of them, too.
             let _ = s.kept.leaves(link.left())
@@ -863,10 +848,7 @@ priv fn open_app(word: str) needs { Screen, Live, Started, std.sys.Host, std.tas
         e => return say_why(word, data.Refused { why: "Clawban can't use its data folder.", quoted: e.text() })
     }
     let held = store.Held.take(place, .App) catch { e => {
-        if e is .Busy { pid: .Some(pid) } {
-            takeover.quit_early()
-            return shell.Native.show_other(pid)
-        }
+        if e is .Busy { pid: .Some(pid) } { return shell.Native.show_other(pid) }
         return say_why(word, e.refusal(place))
     } }
     defer held.release()
@@ -881,7 +863,7 @@ priv fn open_app(word: str) needs { Screen, Live, Started, std.sys.Host, std.tas
     let times = std.sync.Channel.unbounded<ForLogs>()
     defer times.release()
     let logs: Option<files.Folder> = (try held.inner(.Logs)).ok()
-    let (a, s) = began(word, recover.watched((try held.inner(.Recovery)).ok(), word == takeover.ON_TRIAL))
+    let (a, s) = began(word, recover.watched((try held.inner(.Recovery)).ok()))
     a.has_tray = !is_played()
     a.window.tour.greets = !is_played()
     a.window.diagnosing.bundle = shell.bundle_id()
@@ -889,9 +871,7 @@ priv fn open_app(word: str) needs { Screen, Live, Started, std.sys.Host, std.tas
     if (try held.inner(.Icons)) is .Ok(_) { a.window.icons.folder = "${place.path()}/icons" }
     shell.Links.start()
     shell.Notices.start()
-    s.folder = .Some(held.folder.clone())
     let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
-    l.is_behind = stays_behind(held.folder, data.BUILD)
     provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "$folder/$PROGRAM", env_for(place.path()), own, starts, held.folder.clone(), Waits {}), InFolder(try held.inner(.Attachments), shell.pasted_folder()), OnMain } {
         run_beside(data.BUILD, mut l, mut s, link, held, prefs, trouble, link.wants, link.orders, link.said, link.quick, link.keys, link.pulls, link.long, link.copies, link.going, link.came, link.tries, link.workshop, logs, times)
     }
@@ -901,16 +881,14 @@ priv fn open_app(word: str) needs { Screen, Live, Started, std.sys.Host, std.tas
 priv fn is_played() -> bool needs { std.sys.Env } { std.sys.Env.var("CLAWBAN_REOPEN") is .Some(_) }
 
 /// Only the window, with a line in it. The data folder isn't ours, and another Clawban may have it: nothing in it is read or written, and what
-/// wasn't sent waits there for the next start. With `is_apart` this isn't the app at its place either.
-priv fn say_why(word: str, why: data.Refused, is_apart: bool = false) needs { Screen, Live, Started, std.sys.Host } {
+/// wasn't sent waits there for the next start.
+priv fn say_why(word: str, why: data.Refused) needs { Screen, Live, Started, std.sys.Host } {
     let (a, s) = began(word, recover.Keep.nowhere())
     a.window.stand = .Apart { why: why.clone(), gave_up: false }
     let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
-    // A reason in words is an answer: no other version of the app would mend that.
-    while turn(mut l, mut s, { mut a, mut saving => saving.keeps(a) }) { if !is_apart { s.trial.look(.Apart { why: why.clone(), gave_up: false }, ui.WindowHost.now_ns()) } }
+    while turn(mut l, mut s, { mut a, mut saving => saving.keeps(a) }) {}
     shell.Stages.close_all()
     s.kept.end()
-    if !is_apart && !s.trial.is_up { takeover.quit_early() }
 }
 
 /// With what was typed when it ended the last time.
@@ -919,29 +897,15 @@ priv fn began(word: str, move kept: recover.Keep) -> (Mac, Saving) needs { recov
     let back = kept.begin(base.Moment.at(std.sys.Clock.wall()), word == "stopped")
     a.restore(without_gone(move back))
     a.set_theme()
-    (a, Saving { kept, trial: Trial { is_on: word == takeover.ON_TRIAL } })
-}
-
-priv fn heeds(answer: takeover.Answer) -> u8 needs { Screen, Live, Started, std.sys.Host } {
-    match answer {
-        .Ends(code) => code
-        .Says(why) => {
-            say_why("", data.Refused { why: why.clone() }, true)
-            1
-        }
-    }
+    (a, Saving { kept })
 }
 
 /// "guard" and "stopped" are for the app itself, see `recover/guard.blood`.
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, takeover.Native, shell.Native, shell.Links, shell.Notices, shell.Stages, shell.Room, shell.Waker, shell.Watch, shell.Composers, update.Sparkle, recover.Native, engine.Codes, std.tasks.PoolTasks, Live, outside.CommonCrypto, store.Attributes } { provide { outside.AppleHashes } { provide { store.FileNotes } {
+    provide { std.sys.Host, ui.WindowHost, shell.Native, shell.Links, shell.Notices, shell.Stages, shell.Room, shell.Waker, shell.Watch, shell.Composers, update.Sparkle, recover.Native, engine.Codes, std.tasks.PoolTasks, Live, outside.CommonCrypto, store.Attributes } { provide { outside.AppleHashes } { provide { store.FileNotes } {
         // Before anything is opened. Else somebody could speak to the engine in our name.
         if !engine.begins_clean() { return 1 }
-        let args: Vec<str> = []
-        while std.sys.Env.arg(args.len()) is .Some(arg) { args.push(arg.clone()) }
-        let word = args.get(0) ?? ""
-        // The older app's updater, which leaves putting this one in its place to this one.
-        if takeover.asked(args) is .Some(answer) { return heeds(answer) }
+        let word = std.sys.Env.arg(0) ?? ""
         if word == "guard" {
             recover.guard(std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "")
             return 0
@@ -951,7 +915,6 @@ pub fn main() -> u8 {
             if recover.Native.ask() == 0 { return 0 }
         }
         if word == "--demo" { return show_demo(std.sys.Process.self_path() ?? "", std.sys.temp_dir()) }
-        if takeover.began(word == takeover.ON_TRIAL) is .Some(answer) { return heeds(answer) }
         open_app(word)
         0
     } } }

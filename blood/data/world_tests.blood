@@ -1,13 +1,13 @@
 /// Tests for typed WorldId/WorldState records and strict `Program.Workshop` socket authorization.
 namespace data
 
-test "WorldId and WorldState round-trip through JSON with all 6 states" {
+test "WorldId and WorldState round-trip through JSON with all 7 states" {
     let id = WorldId.new("w-0123456789")
     assert id.text() == "w-0123456789"
     assert std.json.decode<WorldId>(std.json.encode<WorldId>(id))? == id
     let states: Vec<(WorldState, str)> = [
-        (.Cold, "Cold"), (.Prepared, "Prepared"), (.Ready, "Ready")
-        (.Live, "Live"), (.Suspended, "Suspended"), (.Invalid, "Invalid")
+        (.Cold, "Cold"), (.Prepared, "Prepared"), (.Ready, "Waiting")
+        (.Live, "Live"), (.Suspended, "Suspended"), (.Invalid, "Invalid"), (.Passed, "Passed")
     ]
     for (s, label) in states {
         assert s.label() == label
@@ -73,4 +73,31 @@ test "Read.Workshop refreshes only on Topic.Workshop" {
     assert !Read.Workshop.shows(.Boards)
     assert !Read.Workshop.shows(.Health)
     assert !Read.Boards.shows(.Workshop)
+}
+
+test "an older recipe still decodes, and `kind`, `primary` and `ready_timeout_secs` read from JSON" {
+    let old = std.json.decode<Vec<BootStep>>("[{\"name\":\"build\",\"command\":\"make\"},{\"name\":\"serve\",\"command\":\"serve\"}]")?
+    assert !is_server_step(old, 0) && is_server_step(old, 1) && page_step(old) == .Some(1) && recipe_problem(old).is_none()
+    assert !std.json.encode<BootStep>(old[0]).contains("kind")
+    let new = std.json.decode<Vec<BootStep>>("[{\"name\":\"web\",\"command\":\"w\",\"kind\":\"server\",\"primary\":true,\"ready_timeout_secs\":90},{\"name\":\"api\",\"command\":\"a\",\"kind\":\"server\"},{\"name\":\"seed\",\"command\":\"s\",\"kind\":\"command\"}]")?
+    assert page_step(new) == .Some(0) && !is_server_step(new, 2) && new[0].ready_timeout_secs == 90
+    assert page_step([new[2].clone()]).is_none()
+}
+
+test "fill_ports replaces the ports it knows, leaves the shell's variables, and refuses an unknown step" {
+    let ports: Vec<(str, u16)> = [("PORT", 41_101), (step_port_var("api-server"), 41_100)]
+    assert fill_ports("--port=$$PORT --api=http://[::1]:$${STEP_API_SERVER_PORT}/v1", ports) == .Ok("--port=41101 --api=http://[::1]:41100/v1")
+    for kept in ["", "$$", "$$PORTAL $$HOME $${PORT:-3000}", "é $${PORT", "cost: 5$$"] { assert fill_ports(kept, ports) == .Ok(kept.clone()) }
+    assert fill_ports("$${STEP_DB_PORT}", ports) == .Err("STEP_DB_PORT")
+}
+
+test "recipe_problem names two pages, a page on a command, two steps with one variable, and an unknown port" {
+    let server = BootStep { name: "web", command: "w", kind: .Some(.Server) }
+    let cases: Vec<(Vec<BootStep>, str)> = [
+        ([BootStep { primary: true, ..server.clone() }, BootStep { name: "api", primary: true, ..server.clone() }], "both marked primary")
+        ([BootStep { kind: .Some(.Command), primary: true, ..server.clone() }], "it is a command")
+        ([BootStep { name: "a-b", ..server.clone() }, BootStep { name: "a_b", ..server.clone() }], "STEP_A_B_PORT")
+        ([BootStep { args: ["$$STEP_API_PORT"], ..server.clone() }], "uses STEP_API_PORT, but no server step")
+    ]
+    for (steps, why) in cases { assert recipe_problem(steps) is .Some(said) && said.contains(why) }
 }

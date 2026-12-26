@@ -90,19 +90,12 @@ priv fn program_in(answer: str) -> Program fails { outside.Failed } {
 /// Whether it is the command line, so that a message can't end up in a shell.
 fn Program.is(p: Program, cli: data.RexCli) -> bool {
     if p.exit.is_some() { return false }
-    for said in [p.name.clone(), last_part(p.argv0), last_part(p.path)] {
+    for said in [p.name.clone(), std.path.file_name(p.argv0) ?? "", std.path.file_name(p.path) ?? ""] {
         let lower = std.text.lower(said)
         for name in [cli.word(), if cli == .Agy { "antigravity" } else { cli.word() }] { if lower == name || lower.starts_with("$name-") { return true } }
     }
     // Claude's own installer names the program after its version: `…/claude/versions/2.1.0`.
     cli == .Claude && [p.path.clone(), p.argv0.clone(), p.child.clone()].any({ path => std.text.lower(path).contains("/claude/versions/") })
-}
-
-/// The name of a file or folder, from its path.
-fn last_part(path: str) -> str {
-    let last = ""
-    for name in path.split("/") { if !name.is_empty() { last = name.clone() } }
-    last
 }
 
 /// Where a new pane is, in what `rex new` and `rex window new` print: at the top, or in the first window it lists. `session` is

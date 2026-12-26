@@ -243,13 +243,13 @@ test "without the data folder nothing is written where it would be and no guard 
         std.sys.write_text("/A.app/Contents/MacOS/clawban", "")?
         std.sys.write_text("/A.app/Contents/Info.plist", "<key>CFBundleIdentifier</key><string>com.example.made-up</string>")?
         assert own_folder() == .Some("/data/recovery")
-        // On trial, so that no test starts a guard.
-        let none = watched(.None, true)
-        assert none.to_guard().is_none() && none.save(Work { draft: "more" }) && none.begin(AT, false) == Start {}
+        let none = watched(.None)
+        assert none.save(Work { draft: "more" }) && none.begin(AT, false) == Start {}
         none.end()
         assert !std.sys.Fs.exists("/data")?
-        let kept = watched(.Some(files.Folder.open("/data/recovery")?), true)
-        assert kept.to_guard() == .Some("/data/recovery") && kept.save(Work { draft: "ours" }) && std.sys.Fs.exists("/data/recovery/work.json")?
+        // Not by `watched`, so that no test starts a guard.
+        let kept = Keep.on(files.Folder.open("/data/recovery")?)
+        assert kept.save(Work { draft: "ours" }) && std.sys.Fs.exists("/data/recovery/work.json")?
     }
 }
 

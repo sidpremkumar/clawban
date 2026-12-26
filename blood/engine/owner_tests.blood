@@ -189,10 +189,11 @@ priv fn folder_at(home: str, which: Which) -> files.Folder needs { std.sys.Fs } 
 
 /// Saves without what `store` does besides: that needs a real folder, one for each engine. See `keep_tests`.
 layer Plain: Keeper needs { std.sys.Fs, std.sys.Random } {
-    fn save(home: str, boards: json.Kept<data.Workspace>) fails { data.Refused } {
+    fn save(home: str, boards: json.Kept<data.Workspace>) -> Option<str> fails { data.Refused } {
         // `Folder.open` would make a folder that is gone again.
         let _ = std.sys.Fs.stat(home) catch { _ => fail data.Refused { why: "Nothing was changed. The folder is gone." } }
         try { files.Folder.open(home)?.save(FILE, std.bytes.of_str(std.json.encode<json.Kept<data.Workspace>>(boards)))? } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
+        .None
     }
     fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused } {
         try { files.Folder.open(home)?.save("settings.json", std.bytes.of_str(std.json.encode<json.Kept<data.Settings>>(settings)))? } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }

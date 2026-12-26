@@ -45,7 +45,7 @@ fn chat_one(command: data.Command, board: base.Id<base.of.Board>, with: data.Rev
 priv fn chat_begun(command: data.Command, board: base.Id<base.of.Board>, with: data.ReviewChat) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
     let (launch, was): (outside.Launch, Option<data.Coordinator>) = match (try Chairs.chair(command)) {
         .Ok(.Free { launch, was, .. }) => (launch, was)
-        .Ok(_) => return .Err(failed(.NotReady, "Nothing was started."))
+        .Ok(_) => return .Err(outside.failed(.NotReady, "Nothing was started."))
         .Err(why) => return .Err(why)
     }
     if was is .Some(old) && why_it_stays(old) is .Some(why) { return .Err(why) }
@@ -59,10 +59,10 @@ priv fn why_it_stays(old: data.Coordinator) -> Option<outside.Failed> needs { ou
     let app: str = if old.runs_in() == .Rex { "Rex" } else { "T3 Code" }
     for _ in 0..2u64 {
         let sights: Vec<outside.Sight> = outside.Agents.look([old.thread_id.clone()]) catch { why => return .Some(unsure(app, why)) }
-        if sights.is_empty() { return .Some(failed(.NotReady, "$app doesn't say whether this chat is still there. Nothing was started.")) }
+        if sights.is_empty() { return .Some(outside.failed(.NotReady, "$app doesn't say whether this chat is still there. Nothing was started.")) }
         match sights[0] {
             .Gone => {}
-            .Seen(_) => return .Some(failed(.Refused, "This chat is still there in $app. Nothing was started."))
+            .Seen(_) => return .Some(outside.failed(.Refused, "This chat is still there in $app. Nothing was started."))
             .Unread(why) => return .Some(unsure(app, why))
         }
     }

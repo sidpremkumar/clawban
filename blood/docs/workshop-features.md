@@ -6,6 +6,51 @@ Tracks Workshop stages S1–S12 on `feat/workshop` independently of `blood/docs/
 - **Budget** is tracked under row `W` in `blood/scripts/budget.txt` (product & tests isolated from the port's `MOST`; `scripts/workshop/fixtures/**` counted as tests; `third_party/**` excluded as vendored).
 - **Shortcuts**: `⌘K` opens the Clawban bar, from anywhere: it finds every board, task, agent, mission, app, route and action that Workshop's palette did, and the rest of Clawban. `⇧⌘K` finds an agent on the boards; while Workshop is showing it opens the bar with its agents.
 
+## Boot recipe
+
+`clawban-workshop.json` (or `.clawban/workshop.json`) in a repository says how to start it. A web page and the API behind it:
+
+```json
+{
+  "steps": [
+    { "name": "install", "command": "/usr/bin/env", "args": ["pnpm", "install"], "kind": "command" },
+    { "name": "api-server", "command": "/usr/bin/env", "args": ["pnpm", "api", "--port", "$PORT"], "kind": "server", "ready_path": "/health", "depends_on": ["install"] },
+    { "name": "web", "command": "/usr/bin/env", "args": ["pnpm", "web", "--port", "$PORT"], "kind": "server", "primary": true, "depends_on": ["api-server"],
+      "env": [{ "key": "API_URL", "value": "http://127.0.0.1:${STEP_API_SERVER_PORT}" }], "ready_timeout_secs": 120 }
+  ]
+}
+```
+
+- `kind`: a `command` is done when it exits 0. A `server` is done when `ready_path` answers 2xx or 3xx, and it stays up. Without a kind, a step is a
+  server when it has a `ready_path` or is the last one, and that last one is also done when it has no `ready_path` and exits 0.
+- Steps run one after another. The World is `Live` once every step is done, and any server that ends takes it down. A recipe of only commands ends
+  as `Passed`; a Capsule refuses such a recipe, as it checks HTTP answers.
+- `primary`: the server whose page opens. Without one, it is the last server.
+- Every server gets a port of its own as `PORT`. `args` and `env` values may use `$PORT` and `${STEP_<NAME>_PORT}`; the latter are in every step's
+  environment too.
+- `ready_timeout_secs`: how long a server has to answer, 60 by default (15 in a Capsule run). It is asked on `127.0.0.1`, and on `::1` when nothing
+  listens there.
+- `command`: a path, or the bare name of a program. The `PATH` of a World has the system's and Homebrew's folders, and after them `~/.bun/bin`,
+  `~/.cargo/bin`, `~/.blood/bin` and `~/.local/bin`, so `"command": "bun"` works.
+- `env_file`: a file of `NAME=value` lines that a step also gets, such as `apps/web/.env`. It must be a file in the worktree of at most 64 KiB,
+  with no link on the way to it. `env` wins over it, its `PORT` and `HOST` don't count, and a `$NAME` in it stays as it is. The approval names
+  the file, and a value in it is never shown. A boot stops when the file is missing or has a line that isn't `NAME=value`.
+
+Learn drafts these steps for a repository without a recipe: an install when there is no `node_modules`, and a server for each app of the
+workspace that has a `dev` or `start` script. It takes the apps from `workspaces` in `package.json` or from `pnpm-workspace.yaml`, and the program
+from the lockfile. A drafted step runs only after "Review & Boot" and the approval. Once one is `Live`, Export writes the approved steps into the recipe.
+
+## A World's address, PostHog and what the graph keeps
+
+- A World's page opens at `http://localhost:<port>`, so an API on `localhost` sees the page as same-site. `127.0.0.1` still answers. Any other
+  `Host`, a missing token or a foreign `Origin` gets a `403` on both names.
+- Every step gets `POSTHOG_HOST` and `VITE_PUBLIC_POSTHOG_HOST`, set to a stand-in for PostHog on this Mac. They win over the recipe and
+  its `env_file`. The stand-in keeps scrubbed event names only and sends nothing on. A World doesn't start without it. An app that reads its PostHog
+  address from another variable isn't covered.
+- The files a bundler serves (`/@fs/`, `/@id/`, `/@vite/`, `/node_modules/.vite/`, `*.map`, and source files such as `.tsx`) stay out of the
+  traffic list and the World Graph.
+- A route's word is kept in the graph only when Learn found it as part of a route. Anything else in a path becomes `:param`.
+
 | Stage | Feature | State | Notes |
 | --- | --- | --- | --- |
 | S1 | Workshop seam (`W` budget, `facts.py`), 5-call `Surface` trait, `WKWebView` (`shell/native/stage.m`), L0 Live Stage + `⌥` Option X-Ray | merged | PR #695; `ShellPage` (`page.m`) and `pick.m` untouched; 3 URL trust tiers (`Owned`/`Preview`/`Foreign` default); Option X-Ray suppressed in editable inputs |

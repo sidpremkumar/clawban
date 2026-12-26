@@ -1,3 +1,0 @@
-**You are taking this mission over.** The board's captain ran it until now; this is all of its state. Read it, then carry on from the phase it is in (don't start the mission over or re-ask a decision already recorded). Its `[Clawban]` events (the plan's review, stage PRs, checks, the user's answers) now come to you. Read the canvas {{canvas}}with `clawban_canvas_get` if you need what the board captain drew.
-
-Start by calling `clawban_update_mission` with only `mission` to read the mission's current state, then post a one-line status to the board's captain with `clawban_post_to_board` and tell the user in one line that you have the mission now. Then pick up where the phase says. Don't use your question tool on startup.

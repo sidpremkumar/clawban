@@ -5,18 +5,17 @@ namespace linear
 const NOT_READABLE: str = "Linear's answer couldn't be read."
 const DAY_MS: i64 = 86_400_000
 
-priv fn failed(fault: outside.Fault, why: str) -> outside.Failed { outside.Failed { fault, why: why.clone() } }
-priv fn unreadable() -> outside.Failed { failed(.Unreadable, NOT_READABLE) }
+priv fn unreadable() -> outside.Failed { outside.failed(.Unreadable, NOT_READABLE) }
 /// `changes`: the request would change something, and what answered so may be in front of a Linear that did it.
 priv fn unavailable(status: u32, changes: bool = false) -> outside.Failed {
-    if changes { failed(.TimedOut, "Linear returned HTTP $status, so nobody knows whether it was done.") } else { failed(.Unreachable, "Linear returned HTTP $status.") }
+    if changes { outside.failed(.TimedOut, "Linear returned HTTP $status, so nobody knows whether it was done.") } else { outside.failed(.Unreachable, "Linear returned HTTP $status.") }
 }
 
-priv fn too_long() -> outside.Failed { failed(.Refused, "That is more than 6000 issues. Link the board to a project in Linear instead of the whole team.") }
+priv fn too_long() -> outside.Failed { outside.failed(.Refused, "That is more than 6000 issues. Link the board to a project in Linear instead of the whole team.") }
 const MOST_MILESTONE_PAGES: u64 = 10
-priv fn too_many_milestones() -> outside.Failed { failed(.Refused, "The project has more milestones than Clawban reads.") }
-priv fn not_connected() -> outside.Failed { failed(.NotReady, "Linear isn't connected. Sign in, or add an API key, in Settings.") }
-priv fn no_issue(name: str) -> outside.Failed { failed(.NotFound, "Linear has no issue $name.") }
+priv fn too_many_milestones() -> outside.Failed { outside.failed(.Refused, "The project has more milestones than Clawban reads.") }
+priv fn not_connected() -> outside.Failed { outside.failed(.NotReady, "Linear isn't connected. Sign in, or add an API key, in Settings.") }
+priv fn no_issue(name: str) -> outside.Failed { outside.failed(.NotFound, "Linear has no issue $name.") }
 
 /// Linear understood and said no, in its own words. Only this and `NotFound` undo what the user changed.
 priv fn refused_with(words: str, secrets: Vec<str>) -> outside.Failed {
@@ -55,9 +54,9 @@ priv fn too_many(answer: outside.Response) -> outside.Failed needs { std.sys.Clo
 priv fn send(request: outside.Request) -> outside.Response needs { outside.Web } fails { outside.Failed } {
     let reads: bool = request.reads
     outside.Web.ask(request) catch { outside.Failed { fault, why, .. } => match fault {
-        .DryRun => fail failed(.DryRun, why)
-        .TimedOut => fail failed(.TimedOut, if reads { "Linear took too long to answer." } else { "No answer came from Linear, so nobody knows whether it was done." })
-        _ => fail failed(.Unreachable, "Linear can't be reached. $why")
+        .DryRun => fail outside.failed(.DryRun, why)
+        .TimedOut => fail outside.failed(.TimedOut, if reads { "Linear took too long to answer." } else { "No answer came from Linear, so nobody knows whether it was done." })
+        _ => fail outside.failed(.Unreachable, "Linear can't be reached. $why")
     } }
 }
 

@@ -1,5 +1,6 @@
 #!/bin/bash
-# Builds and runs box_tests.m, lift_tests.m, opening_tests.m, picture_tests.m, seam_tests.m, secret_tests.m, slot_tests.m and wave_tests.m. They open no window and take no focus.
+# Builds and runs ahead_tests.m, box_tests.m, copy_tests.m, lift_tests.m, opening_tests.m, picture_tests.m, place_tests.m, seam_tests.m, secret_tests.m, slot_tests.m and
+# wave_tests.m. They open no window and take no focus.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 mkdir -p build/drive
@@ -13,16 +14,24 @@ for one in lift seam; do build -framework WebKit scripts/drive/${one}_tests.m $n
 build scripts/drive/wave_tests.m $native/{app,composer,menu,moving,slots,tray,voice_wave}.m -o build/drive/wave_tests & wave=$!
 build -DNSBeep=beeped scripts/drive/opening_tests.m $native/opening.m $native/web.m -o build/drive/opening_tests & opening=$!
 build scripts/drive/box_tests.m $native/app.m $native/composer.m $native/menu.m $native/tray.m $native/voice.m -o build/drive/box_tests
+build -framework WebKit -framework Network scripts/drive/ahead_tests.m $native/page.m -o build/drive/ahead_tests
+build -framework WebKit -framework Network scripts/drive/copy_tests.m $native/{page,pick}.m -o build/drive/copy_tests
+# With an id, for its settings are its own. They go at its end.
+echo '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.clawban.blood.place-tests</string></dict></plist>' >build/drive/place.plist
+build -Wl,-sectcreate,__TEXT,__info_plist,build/drive/place.plist scripts/drive/place_tests.m $native/app.m $native/voice.m -o build/drive/place_tests
 wait $pictures
 wait $slots
 wait $opening
 wait $secret
 wait $wave
 wait $lift
-build/drive/picture_tests
-build/drive/slot_tests
-for one in lift seam; do build/drive/${one}_tests; done
-build/drive/opening_tests
-build/drive/secret_tests
-build/drive/box_tests
-build/drive/wave_tests
+failed=0 late=0; export LEFT_OUT; LEFT_OUT="$(scripts/facts.py left_out box)"
+for one in picture place slot lift seam opening secret box wave ahead copy; do
+    echo "$one:"; code=0; "build/drive/${one}_tests" || code=$?
+    case $code in 0) ;; 75) late=75 ;; *) failed=1 ;; esac
+done
+# macOS leaves an empty file of them.
+rm -f "$HOME/Library/Preferences/dev.clawban.blood.place-tests.plist"
+# With 75 only when nothing was wrong but a time limit: then check.sh runs it once more.
+[ $failed = 1 ] || failed=$late
+exit $failed

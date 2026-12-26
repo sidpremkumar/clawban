@@ -24,13 +24,13 @@ pub extern service Composers {
     fn height(host: u64, slot: u32) -> f32 = "shell_composer_height";
 }
 
-priv fn read_text(read: |mut [u8]| -> u64) -> str { std.text.from_utf8_lossy(read_bytes(read)) }
+fn read_text(read: |mut [u8]| -> u64) -> str { std.text.from_utf8_lossy(read_bytes(read)) }
 
 /// Paths with a NUL behind each.
 fn paths_in(all: str) -> Vec<str> { [path.to_owned() for path in std.text.split_views(all, "\0") if !path.is_empty()] }
 
 /// Reads something of any length: `read` copies it when it fits, and answers how long it is.
-priv fn read_bytes(read: |mut [u8]| -> u64) -> Vec<u8> {
+fn read_bytes(read: |mut [u8]| -> u64) -> Vec<u8> {
     let room: u64 = 1024
     loop {
         let bytes: Vec<u8> = Vec.filled(room, 0)

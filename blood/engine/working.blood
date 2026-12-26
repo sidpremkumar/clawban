@@ -211,8 +211,6 @@ pub shareable service Posts {
     fn failed(why: str);
     /// Something wasn't done because this is a dry run.
     fn held_back();
-    /// The older app can't come back by itself any more.
-    fn settled();
     /// Does the command as Clawban, and gives what is to be done outside for it. What follows from it goes the usual way.
     fn begin(command: data.Command) -> Vec<Errand> fails { data.Refused, outside.Failed };
 }
@@ -221,7 +219,6 @@ pub layer InPosts(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Posts {
     fn went(id: str, how: Sent) { let _ = (try asked_of(desk, bell, .Went { id: id.clone(), how: how.clone() })).is_ok() }
     fn failed(why: str) { let _ = (try wished(desk, bell, .Failed(why.clone()))).is_ok() }
     fn held_back() { let _ = (try wished(desk, bell, .HeldBack)).is_ok() }
-    fn settled() { let _ = (try wished(desk, bell, .Settled)).is_ok() }
     fn begin(command: data.Command) -> Vec<Errand> fails { data.Refused, outside.Failed } {
         match asked_of(desk, bell, .Carry(command.clone())) catch { _ => fail gone_now() } { .Carries(errands) => errands, .Reply(.Refused(why)) => fail why, _ => fail gone_now() }
     }
@@ -231,6 +228,6 @@ pub layer InPosts(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Posts {
 /// thread.
 pub fn carry(command: data.Command) needs { Reach, Posts } fails { data.Refused, outside.Failed } {
     let errands: Vec<Errand> = Posts.begin(command)?
-    if errands.is_empty() && is_outside(command) { fail failed(.Refused, "The rules made something else of it, so it wasn't done.") }
+    if errands.is_empty() && is_outside(command) { fail outside.failed(.Refused, "The rules made something else of it, so it wasn't done.") }
     for (_, why) in (carry_out(errands) catch { data.Gone { .. } => fail gone_now() }) { fail why.clone() }
 }

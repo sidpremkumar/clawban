@@ -25,6 +25,7 @@ test "only the app of the exact commit is shown, and every other case says what 
     let at = files.Checkout { branch: "ferry", commit: HERE }
     assert judge_trial(task, .None, at) is .Idle && judge_trial(task, .Some(in_state(.Suspended)), at) is .Idle
     assert judge_trial(task, .Some(in_state(.Ready)), at) is .Starting { .. }
+    assert judge_trial(task, .Some(in_state(.Passed)), at) is .Unavailable { why } && why.contains("none of them serves a page")
     assert judge_trial(task, .Some(ferry(HERE)), at) is .Live
     assert judge_trial(Tried { card: .Some(samples.id(1)), head: HERE, is_pull: true }, .Some(ferry(HERE)), files.Checkout {}) is .Live
     // (what is tried, what runs, what the folder has, what the reason names)

@@ -29,7 +29,7 @@ pub fn Db.at_work(mut db: Db) -> Vec<outside.AtWork> needs { Sqlite } fails { ou
     let out: Vec<outside.AtWork> = []
     for row in db.rows(AT_WORK, [])? {
         let thread = json.parsed(row.text(0) ?? "")
-        if !thread.is_object() { fail failed(.Unreadable, "T3's record of a thread can't be read.") }
+        if !thread.is_object() { fail outside.failed(.Unreadable, "T3's record of a thread can't be read.") }
         out.push(outside.AtWork { folder: db.folder_of(thread, row.text(1) ?? "")?, title: title_today(json.filled(thread, "title") ?? "Untitled") })
     }
     out

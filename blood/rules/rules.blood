@@ -60,42 +60,14 @@ priv fn flag(on: bool) -> Option<bool> { if on { .Some(true) } else { .None } }
 priv fn unless_off(on: bool) -> Option<bool> { if on { .None } else { .Some(false) } }
 
 priv fn board_at(boards: data.Workspace, id: base.Id<base.of.Board>) -> u64 fails { data.Refused } {
-    for i in 0..boards.boards.len() { if boards.boards[i].value.id == id { return i } }
-    fail gone("board")
-}
-
-/// A mission of that board, whatever its phase.
-priv fn mission_of(boards: data.Workspace, board: base.Id<base.of.Board>, id: base.Id<base.of.Mission>) -> Option<data.Mission> {
-    let .Some(there) = boards.missions.get_view(board.text()) else { return .None }
-    for mission in there.view_of() { if mission.value.id == id { return .Some(mission.value.clone()) } }
-    .None
+    boards.boards.find_index({ b => b.value.id == id }) ?? fail gone("board")
 }
 
 priv fn card_at(boards: data.Workspace, id: base.Id<base.of.Card>) -> u64 fails { data.Refused } {
-    for i in 0..boards.cards.len() { if boards.cards[i].value.id == id { return i } }
-    fail data.card_gone()
+    boards.cards.find_index({ c => c.value.id == id }) ?? fail data.card_gone()
 }
 
-priv fn column_at(board: data.Board, id: base.Id<base.of.Column>) -> Option<u64> {
-    for i in 0..board.columns.len() { if board.columns[i].value.id == id { return .Some(i) } }
-    .None
-}
-
-/// The column with this role, a hidden one only when there is no other.
-priv fn column_for(board: data.Board, role: data.ColumnRole) -> Option<u64> {
-    let hidden: Option<u64> = .None
-    for i in 0..board.columns.len() {
-        if board.columns[i].value.role != role { continue }
-        if !board.columns[i].value.hidden { return .Some(i) }
-        if hidden.is_none() { hidden = .Some(i) }
-    }
-    hidden
-}
-
-priv fn first_shown(board: data.Board) -> Option<u64> {
-    for i in 0..board.columns.len() { if !board.columns[i].value.hidden { return .Some(i) } }
-    .None
-}
+priv fn column_at(board: data.Board, id: base.Id<base.of.Column>) -> Option<u64> { board.columns.find_index({ c => c.value.id == id }) }
 
 /// Work in it is over. A column that isn't there is open.
 priv fn is_closed(board: data.Board, column: base.Id<base.of.Column>) -> bool {
@@ -115,15 +87,4 @@ priv fn put<T: std.Clone>(mut place: Option<json.Kept<T>>, value: Option<T>) {
     let .Some(new) = value else { place = .None; return }
     let extras: Vec<json.Extra> = if place is .Some(old) { old.extras.clone() } else { [] }
     place = .Some(json.Kept<T> { value: new.clone(), extras })
-}
-
-/// The list with `new` before the one at `at`, or last.
-priv fn with_at<T: std.Clone>(list: Vec<T>, at: u64, new: T) -> Vec<T> {
-    let out: Vec<T> = []
-    for i in 0..list.len() {
-        if i == at { out.push(new.clone()) }
-        out.push(list[i].clone())
-    }
-    if at >= list.len() { out.push(new.clone()) }
-    out
 }

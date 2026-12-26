@@ -168,7 +168,18 @@ static char **w_texts(const uint8_t *bytes, size_t length) {
     return out;
 }
 
-// Allocates an ephemeral loopback (127.0.0.1) port owned by Clawban, skipping port 47821.
+// Whether nothing holds `port` on ::1. A Mac without ::1 has nothing there to clash with.
+static int w_free_on_ipv6(uint16_t port) {
+    int fd = socket(AF_INET6, SOCK_STREAM, 0);
+    if (fd < 0) return 1;
+    (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+    struct sockaddr_in6 addr = {.sin6_family = AF_INET6, .sin6_port = htons(port), .sin6_addr = in6addr_loopback};
+    int taken = bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 && errno == EADDRINUSE;
+    close(fd);
+    return !taken;
+}
+
+// Allocates an ephemeral port owned by Clawban, free on 127.0.0.1 and ::1, skipping port 47821.
 // Returns 0 on success and writes the port to `port_out`, else returns errno.
 int32_t worlds_alloc_port(uint16_t *port_out) {
     *port_out = 0;
@@ -197,7 +208,7 @@ int32_t worlds_alloc_port(uint16_t *port_out) {
         }
         uint16_t port = ntohs(addr.sin_port);
         close(fd);
-        if (port >= 1024 && port != W_RESERVED_MCP_PORT) {
+        if (port >= 1024 && port != W_RESERVED_MCP_PORT && w_free_on_ipv6(port)) {
             *port_out = port;
             return 0;
         }
@@ -340,45 +351,52 @@ int32_t worlds_poll(uint64_t id, uint64_t wait_ms, uint8_t *buf, size_t cap, uin
     return found;
 }
 
-// Verifies process-group identity and performs a loopback-only HTTP GET readiness probe on 127.0.0.1:<port><path>.
-// Returns 1 when process group is alive and HTTP responds 2xx/3xx, else 0.
+// Connects to `port` on 127.0.0.1 (AF_INET) or ::1 (AF_INET6) within `ms`.
+// Returns a non-blocking socket, or -1 with the reason in `err_out`.
+static int w_connect_loopback(int family, uint16_t port, int ms, int32_t *err_out) {
+    int fd = socket(family, SOCK_STREAM, 0);
+    if (fd < 0) { *err_out = errno; return -1; }
+    int yes = 1;
+    (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof(yes));
+    int err = 0;
+    if (fcntl(fd, F_SETFD, FD_CLOEXEC) != 0 || fcntl(fd, F_SETFL, O_NONBLOCK) != 0) err = errno;
+    if (!err) {
+        struct sockaddr_in v4 = {.sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+        struct sockaddr_in6 v6 = {.sin6_family = AF_INET6, .sin6_port = htons(port), .sin6_addr = in6addr_loopback};
+        int rc = family == AF_INET ? connect(fd, (struct sockaddr *)&v4, sizeof(v4)) : connect(fd, (struct sockaddr *)&v6, sizeof(v6));
+        if (rc != 0) err = errno;
+    }
+    if (err == EINPROGRESS) {
+        struct pollfd pfd = {.fd = fd, .events = POLLOUT, .revents = 0};
+        socklen_t len = sizeof(err);
+        if (poll(&pfd, 1, ms) <= 0) err = ETIMEDOUT;
+        else if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0) err = errno;
+    }
+    *err_out = err;
+    if (!err) return fd;
+    close(fd);
+    return -1;
+}
+
+// Verifies process-group identity and performs a loopback-only HTTP GET readiness probe on <port><path>.
+// Returns 1 when process group is alive and HTTP responds 2xx/3xx, else 0. `err_out` is why no HTTP status came:
+// the connect error, ETIMEDOUT when the server took the connection and stayed silent, or 0 when its answer wasn't HTTP.
 int32_t worlds_probe(uint16_t port, const uint8_t *path, size_t path_len, uint32_t expected_pid,
-                     uint64_t timeout_ms, uint16_t *status_out, int32_t *alive_out) {
+                     uint64_t timeout_ms, uint16_t *status_out, int32_t *alive_out, int32_t *err_out) {
     *status_out = 0;
     *alive_out = 0;
+    *err_out = 0;
     if (port < 1024 || port == W_RESERVED_MCP_PORT || expected_pid == 0) return 0;
 
     uint32_t alive = w_group_alive_count((pid_t)expected_pid);
     if (alive == 0) return 0;
     *alive_out = 1;
 
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) return 0;
-    if (fcntl(fd, F_SETFD, FD_CLOEXEC) != 0 || fcntl(fd, F_SETFL, O_NONBLOCK) != 0) {
-        close(fd);
-        return 0;
-    }
-    struct sockaddr_in addr = {0};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    addr.sin_port = htons(port);
-
-    int rc = connect(fd, (struct sockaddr *)&addr, sizeof(addr));
-    if (rc < 0 && errno != EINPROGRESS) {
-        close(fd);
-        return 0;
-    }
     int ms = timeout_ms > 5000 ? 5000 : (timeout_ms == 0 ? 250 : (int)timeout_ms);
-    if (rc < 0) {
-        struct pollfd pfd = {.fd = fd, .events = POLLOUT, .revents = 0};
-        if (poll(&pfd, 1, ms) <= 0) { close(fd); return 0; }
-        int so_err = 0;
-        socklen_t sl = sizeof(so_err);
-        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &sl) != 0 || so_err != 0) {
-            close(fd);
-            return 0;
-        }
-    }
+    // A server told to listen on `localhost` may only have taken ::1. The front door picks the address the same way.
+    int fd = w_connect_loopback(AF_INET, port, ms, err_out);
+    if (fd < 0) fd = w_connect_loopback(AF_INET6, port, ms, err_out);
+    if (fd < 0) return 0;
 
     char clean_path[512];
     if (path_len == 0 || path[0] != '/') {
@@ -400,10 +418,10 @@ int32_t worlds_probe(uint16_t port, const uint8_t *path, size_t path_len, uint32
     if (req_len <= 0 || (size_t)req_len >= sizeof(req)) { close(fd); return 0; }
 
     ssize_t sent = send(fd, req, (size_t)req_len, 0);
-    if (sent <= 0) { close(fd); return 0; }
+    if (sent <= 0) { *err_out = errno; close(fd); return 0; }
 
     struct pollfd rpfd = {.fd = fd, .events = POLLIN, .revents = 0};
-    if (poll(&rpfd, 1, ms) <= 0) { close(fd); return 0; }
+    if (poll(&rpfd, 1, ms) <= 0) { *err_out = ETIMEDOUT; close(fd); return 0; }
 
     char resp[256];
     ssize_t n = recv(fd, resp, sizeof(resp) - 1, 0);

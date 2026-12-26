@@ -32,7 +32,7 @@ fn PullScreen.sift(mut s: PullScreen) {
         let words = std.text.ascii_lower_str(s.people.finder.field.value.trim().clone())
         for one in all {
             let is_out = page.pull.by == .Some(one.id.clone()) || page.reviewers.any({ who => !who.is_team && who.name == one.id && who.verdict.is_none() })
-            if !is_out && std.text.ascii_lower_str(one.id.clone()).contains(words) && s.people.found.len() < LISTED { s.people.found.push(one.id.clone()) }
+            if !is_out && std.text.ascii_lower_str(one.id).contains(words) && s.people.found.len() < LISTED { s.people.found.push(one.id.clone()) }
         }
     }
     s.people.finder.rows.lay([.Some(name.clone()) for name in s.people.found], 32.0)

@@ -3,7 +3,7 @@
 namespace screens.review
 
 /// What a button's command printed last, once it is over.
-@derive(Eq) struct Ran { id: str, title: str, output: str, is_trouble: bool }
+@derive(Eq) struct Ran { id: str, title: str, output: str, shown: str, is_trouble: bool }
 
 fn own_key(id: str) -> str { "own $id" }
 fn rerun_key(run: str) -> str { "rerun $run" }
@@ -22,10 +22,15 @@ fn PullScreen.runs(mut s: PullScreen, id: str) {
     s.asks(own_key(id), .Run { action: id.clone() }, "")
 }
 
+/// The most letters of each line that a command printed that are drawn. One line may be all of a big answer, and takes most of a second to
+/// measure at each layout. A button copies the whole then.
+priv const OUTPUT_MOST: u64 = 300
+
 /// A command of the user's ended. What it printed stays until the user has read it.
 fn PullScreen.has_run(mut s: PullScreen, key: str, notes: Vec<str>) {
     let .Some(one) = s.buttons.find({ one => own_key(one.id) == key }).clone() else { return }
-    let ran = if s.acts.sent.trouble_of(key) is .Some(it) { Ran { id: one.id.clone(), title: "${one.title}: ${it.why}", output: it.quoted.clone(), is_trouble: true } } else { Ran { id: one.id.clone(), title: "${one.title}: done", output: std.text.join(notes, "\n"), is_trouble: false } }
+    let ran = if s.acts.sent.trouble_of(key) is .Some(it) { Ran { id: one.id.clone(), title: "${one.title}: ${it.why}", output: it.quoted.clone(), shown: "", is_trouble: true } } else { Ran { id: one.id.clone(), title: "${one.title}: done", output: std.text.join(notes, "\n"), shown: "", is_trouble: false } }
+    ran.shown = std.text.join([beginning(line, OUTPUT_MOST) for line in ran.output.split("\n")], "\n")
     s.ran.push(ran)
 }
 
@@ -62,8 +67,9 @@ fn draw_own(mut v: ui.View<PageIn>, s: PullScreen, t: kit.Theme) {
         v.row("ran-${one.id}", ui.Box { gap: 6.0 }) { mut v =>
             v.col("words", ui.Box { gap: 2.0 }) { mut v =>
                 v.text_box("title", one.title, .Fill, .Hug, t.strong(mut v, .Meta, if one.is_trouble { .RedText } else { .Green }))
-                if one.output != "" { v.text_box("output", one.output, .Fill, .Hug, t.words(mut v, .Mono, .TextDim)) }
+                if one.output != "" { v.text_box("output", one.shown, .Fill, .Hug, t.words(mut v, .Mono, .TextDim)) }
             }
+            if one.shown != one.output { kit.copy_button(mut v, "Copy all of it: ${one.title}", s.copied.is_on(own_key(one.id)), t, .CopyOutput { id: one.id.clone() }, "doc.on.doc", "Copy all that it printed", "Copied") }
             kit.icon_button(mut v, "close", "Dismiss: ${one.title}", "xmark", kit.ButtonLook {}, t, .Dismiss { id: one.id.clone() })
         }
     }

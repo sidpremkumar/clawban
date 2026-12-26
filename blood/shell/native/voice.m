@@ -178,7 +178,11 @@ static bool start_engine(void (^take)(AVAudioPCMBuffer *)) {
     // No microphone at all: a tap on that would raise an exception.
     if (is.sampleRate <= 0 || is.channelCount == 0) return false;
     ready_to_measure(is.sampleRate);
+    // macOS 27 has a call with an error beside this one. That says it takes no less than 100 ms at a time, which this one makes of 1024 by itself.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
     [engine.inputNode installTapOnBus:0 bufferSize:1024 format:is block:^(AVAudioPCMBuffer *piece, AVAudioTime *when) { (void)when, measure_all(piece), take(piece); }];
+#pragma clang diagnostic pop
     [engine prepare];
     g_engine = engine;
     if ([engine startAndReturnError:nil]) return true;

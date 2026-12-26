@@ -1,6 +1,7 @@
 // Web pages for the slots of a window: HTML that an agent wrote, so nothing in here trusts it. A page is loaded from memory
 // and gets no network, no files, no storage that outlives it, no window of its own and no frame with anything in it.
 // Loop.sync_pages opens and closes them, page.blood has the messages.
+#import "ahead.h"
 #import "shell.h"
 #import <Network/Network.h>
 #import <WebKit/WebKit.h>
@@ -23,10 +24,16 @@ static NSString *const BLANK = @"about:blank";
 @property bool up, down;
 // When PRESS last told of one, as systemUptime; 0 once that has opened something.
 @property NSTimeInterval pressed;
+// What is to be shown once `g_ahead` is there.
+@property NSString *waits;
+- (void)add:(int)kind text:(NSString *)text;
+- (void)begin:(NSString *)html;
 @end
 
 static NSMutableDictionary<NSString *, ShellPage *> *g_pages;
 static NSMutableArray<NSArray *> *g_events;
+// Refuses what WebKit asks the network for ahead of a click. Each page has it before it loads anything.
+static WKContentRuleList *g_ahead;
 
 // Tells where there is something left to scroll to under the pointer. It runs beside the page, which can't see it or post
 // in its name. What scrolls by itself inside the page keeps the wheel while it can use it.
@@ -85,13 +92,31 @@ static bool set_unpublished(id object, NSString *key, bool value) {
 @end
 
 // No connection to where a link leads ahead of a click on it, and no question for its address. A macOS that names its features in another
-// way keeps the page as it is, and doesn't end the app.
+// way keeps the page as it is, and doesn't end the app. The rule refuses both as well, whatever switches there are.
 static void no_connection_ahead(WKPreferences *preferences) {
     if (![WKPreferences respondsToSelector:@selector(_features)] || ![preferences respondsToSelector:@selector(_setEnabled:forFeature:)]) return;
     @try {
         for (id feature in [WKPreferences _features])
             if ([@[@"LinkPreconnect", @"LinkDNSPrefetchEnabled"] containsObject:[feature valueForKey:@"key"]]) [preferences _setEnabled:NO forFeature:feature];
     } @catch (NSException *e) { (void)e; }
+}
+
+// Makes `g_ahead` and then loads what waits for it. Without it nothing is shown. The next page tries it again.
+static void refuse_ahead(void) {
+    static bool asked;
+    if (asked) return;
+    asked = true;
+    make_ahead(^(WKContentRuleList *list, NSError *error) {
+        asked = false, g_ahead = list;
+        for (ShellPage *page in g_pages.allValues) {
+            NSString *html = page.waits;
+            page.waits = nil;
+            // Each page there is, also one that failed before, as it may show something later.
+            if (list) [page.configuration.userContentController addContentRuleList:list];
+            if (html && list) [page begin:html];
+            else if (html) [page add:FAILED text:error.localizedDescription ?: @"no rules"];
+        }
+    });
 }
 
 void shell_page_run(WKWebView *page, WKContentWorld *world, NSString *function, NSArray *values, void (^then)(id)) {
@@ -125,17 +150,16 @@ uint64_t shell_page_passes(uint64_t up, uint64_t down, double dx, double dy) {
     return fabs(dy) >= fabs(dx) && ((dy > 0 && !up) || (dy < 0 && !down));
 }
 
-static NSString *text(const uint8_t *bytes, size_t len) {
-    return [[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding] ?: @"";
-}
-
 // Whether a page may have `url` opened outside of it, `since` seconds after the user pressed something in it.
 uint64_t shell_page_opens(const uint8_t *url, size_t len, double since) {
-    NSString *kind = [NSURL URLWithString:text(url, len)].scheme.lowercaseString ?: @"";
+    NSString *kind = [NSURL URLWithString:shell_text(url, len)].scheme.lowercaseString ?: @"";
     return since >= 0 && since < 1 && [@[@"https", @"http", @"clawban"] containsObject:kind];
 }
 
 @implementation ShellPage
+// AppKit finds a page for a drag behind a dialog too.
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)drag { return shell_slot_takes(self, drag.draggingLocation) ? [super draggingEntered:drag] : NSDragOperationNone; }
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)drag { return shell_slot_takes(self, drag.draggingLocation) ? [super draggingUpdated:drag] : NSDragOperationNone; }
 - (void)add:(int)kind text:(NSString *)text {
     if (g_events.count >= MOST_EVENTS) return;
     [g_events addObject:@[@(kind), @(self.host), @(self.slot), [text dataUsingEncoding:NSUTF8StringEncoding] ?: NSData.data]];
@@ -155,6 +179,12 @@ uint64_t shell_page_opens(const uint8_t *url, size_t len, double since) {
     self.told = [NSMutableArray new];
     self.loaded = false;
     self.up = self.down = true, self.pressed = 0;
+    if (g_ahead) return [self begin:html];
+    self.waits = html;
+    refuse_ahead();
+}
+
+- (void)begin:(NSString *)html {
     self.loads++;
     self.load = [self loadHTMLString:html baseURL:nil];
 }
@@ -281,6 +311,7 @@ uint64_t shell_page_show(uint64_t host, uint32_t slot, const uint8_t *html, size
         page.host = host, page.slot = slot;
         page.navigationDelegate = page;
         page.allowsLinkPreview = NO; // A hard press on a link would load what it leads to.
+        if (g_ahead) [config.userContentController addContentRuleList:g_ahead];
         [config.userContentController addScriptMessageHandler:page name:@"clawban"];
         [config.userContentController addScriptMessageHandler:page contentWorld:ours() name:@"ours"];
         [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:PRESS
@@ -297,7 +328,7 @@ uint64_t shell_page_show(uint64_t host, uint32_t slot, const uint8_t *html, size
     }
     // Without it a page flashes white while it loads.
     set_unpublished(page, @"drawsBackground", !clear);
-    [page show:text(html, len)];
+    [page show:shell_text(html, len)];
     return (uint64_t)(__bridge void *)page;
 }
 
@@ -308,7 +339,7 @@ void shell_page_zoom(uint64_t host, uint32_t slot, float zoom) { g_pages[key(hos
 // Calls the function `name` of the page, if it has one, now or as soon as it is loaded.
 void shell_page_tell(uint64_t host, uint32_t slot, const uint8_t *name, size_t name_len, const uint8_t *json, size_t json_len) {
     ShellPage *page = g_pages[key(host, slot)];
-    NSArray<NSString *> *words = @[text(name, name_len), text(json, json_len)];
+    NSArray<NSString *> *words = @[shell_text(name, name_len), shell_text(json, json_len)];
     if (page.loaded) [page tell:words]; else [page.told addObject:words];
 }
 

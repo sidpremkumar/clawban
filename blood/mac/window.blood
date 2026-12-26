@@ -30,16 +30,16 @@ pub struct Window {
     /// The dictation there is.
     speaking: Option<Speaking> = .None
     side: sidebar.Sidebar
+    /// What stands beside it comes in with this.
+    fade: kit.Fade = kit.Fade.new()
     chats: Chats
     /// The board on show, and its page once it came. Until then the panel isn't there: it would still have the last board's captain.
     on: Option<base.Id<base.of.Board>> = .None
     page: Option<(data.BoardPage, u64)> = .None
     panel: screens.captain.Panel
-    /// By the number of a command here, the panel's own number for it.
-    panel_asked: Vec<(u64, u64)> = []
+    /// By the number of a command here, the screen that asked for it and its own number for it.
+    asked_by: Vec<(u64, (Asker, u64))> = []
     bridge: screens.bridge.Bridge
-    /// The same for the Bridge.
-    bridge_asked: Vec<(u64, u64)> = []
     home: AtHome
     work: AtWork, memory: AtMemory
     command: AtCommand
@@ -200,7 +200,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         // How it went is said as for any other command.
         if w.canvases.sending == .Some(n) { w.canvases.sends(.None) }
         // The screen says it where the user pressed.
-        if w.panel_went(n, how) || w.home_went(n, how) || w.work_went(n, how) || w.memory_went(n, how) || w.command_went(n, how) || w.bridge_went(n, how) || w.mission_went(n, how) || w.inbox_went(n, how) || w.making_went(n, how) || w.finds_went(n, how) || w.card_went(n, how) || w.prefs_went(n, how) || w.pulls_went(n, how) || w.board_prefs_went(n, how) { return .None }
+        if w.screen_went(n, how) || w.home_went(n, how) || w.work_went(n, how) || w.memory_went(n, how) || w.command_went(n, how) || w.mission_went(n, how) || w.making_went(n, how) || w.finds_went(n, how) || w.prefs_went(n, how) || w.pulls_went(n, how) || w.board_prefs_went(n, how) { return .None }
     }
     if what is .Ended { n, how } {
         if w.gate.press == .Some(n) { w.gate.press = .None }
@@ -525,9 +525,8 @@ fn Window.hand_over(mut w: Window, link: Link) needs { std.sys.Random } {
     }
 }
 
-/// Hands on what the sidebar gave out, but for a menu, which waits for its place. Whatever no screen takes yet is named.
-fn Window.heed(mut w: Window) -> str {
-    let later = ""
+/// Hands on what the sidebar gave out, but for a menu, which waits for its place.
+fn Window.heed(mut w: Window) {
     for one in std.mem.replace(mut w.side.outs, []) {
         match one {
             .Do(command) => w.act(.Board(command.clone()))
@@ -558,7 +557,6 @@ fn Window.heed(mut w: Window) -> str {
             .Browse { url } => w.open_web(url)
         }
     }
-    later
 }
 
 fn Window.menus(mut w: Window, mut out: Vec<shell.Ask<Win, Msg>>) {
@@ -571,6 +569,12 @@ fn Window.menus(mut w: Window, mut out: Vec<shell.Ask<Win, Msg>>) {
     w.canvas_menus(mut out)
 }
 
+/// Where the user went, for `Fade`: a screen, or a board and what of it.
+fn Window.place(w: Window) -> str {
+    if w.diagnosing.is_open() { return "diagnostics" }
+    match w.side.on { .Bridge => "bridge", .Pulls => "pulls", _ => if w.on is .Some(board) { "board ${board.text()} ${w.on_queue()} ${w.has_yard()}" } else { "" } }
+}
+
 fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     v.row("screens", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
         if !w.tryit.full { v.scope("left", { move what: sidebar.In => Msg.Side { what: move what } }) { mut v => sidebar.draw(mut v, "sidebar", w.side, t) } }
@@ -580,7 +584,11 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
             if quiet_line(w.quiet) is .Some(b) { draw_banner(b, t, mut v) }
             if w.trouble_line() is .Some(b) { draw_banner(b, t, mut v) }
             if older_line(w.before) is .Some(b) { draw_banner(b, t, mut v) }
-            v.row("middle", ui.Box.fill()) { mut v =>
+            // The panel beside a board has its own, as it stays while the board turns.
+            let (fade, plain) = (w.fade.style(w.place(), v.now_ns), ui.Style {})
+            let is_board = !w.diagnosing.is_open() && !(w.side.on is .Bridge | .Pulls) && !w.on_queue()
+            // Only a width slides. If the places did too, a drawing meanwhile would have a panel trail behind the board's edge.
+            v.row("middle", ui.Box { w: .Fill, h: .Fill, snap: true, style: v.style(if is_board { plain } else { fade }) }) { mut v =>
                 if w.diagnosing.is_open() { return draw_diagnostics(w, t, mut v) }
                 if w.tryit.full { return draw_stage(w, t, mut v) }
                 if w.side.on is .Home { return draw_home(w, t, mut v) }
@@ -589,12 +597,12 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
                 if w.side.on is .Workshop { return draw_stage(w, t, mut v) }
                 if w.side.on is .Pulls { return draw_reviews(w, t, mut v) }
                 if w.on_queue() { draw_pulls(w, t, mut v) } else if !w.has_yard() {
-                    v.col("board", ui.Box.fill()) { mut v =>
+                    v.col("board", ui.Box { w: .Fill, h: .Fill, style: v.style(fade) }) { mut v =>
                         draw_banners(w, t, mut v)
                         draw_middle(w, t, mut v)
                     }
                 }
-                if w.page is .Some(_) && w.card.on.is_some() { draw_page(w, t, mut v) }
+                if w.page is .Some(_) { draw_page(w, t, mut v) }
                 if w.page is .Some(_) { screens.captain.draw(mut v, "panel", w.panel, t, { move what => Msg.Panel { what: move what } }, { mut v => draw_yard(w, t, mut v) }) { mut v => draw_inside(w, t, mut v) } }
             }
             draw_command_rest(w, t, mut v)

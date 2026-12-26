@@ -1,0 +1,38 @@
+/// Starts as the app does, with `recover`'s guard beside it, and writes down in `$HOME/log` what becomes of it. `$HOME/does` has what it does then, a word
+/// each: `traps` that a bug ends it, before that `stands` that it waits to be ended, and `forced` that its engine had a bug first. Else it is up and ends.
+namespace recover.trial
+
+/// One that can't write it down is no good for the lab.
+fn note(what: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let is_noted: Option<()> = try {
+        let fd = std.sys.Fs.open("${std.sys.Env.var("HOME") ?? ""}/log", .Append)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, std.bytes.of_str("$what\n"))?
+    }
+    if is_noted.is_none() { std.sys.Process.exit(9) }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, recover.Native, files.NoNotes } {
+        if (std.sys.Env.arg(0) ?? "") == "guard" {
+            recover.guard(std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "")
+            return 0
+        }
+        note("opens")
+        let does = (std.sys.Fs.read_text("${std.sys.Env.var("HOME") ?? ""}/does") ?? "").trim().split(" ")
+        if !does.contains("traps") {
+            note("is up")
+            return 0
+        }
+        let kept = recover.watched((try files.Folder.open("${std.sys.Env.var("CLAWBAN_HOME") ?? ""}/recovery")).ok())
+        let _ = kept.begin(base.Moment.at(std.sys.Clock.wall()), false)
+        // Its engine had a bug, which prints to the same place, and is long over when somebody ends the app by force.
+        if does.contains("forced") { let _ = (try std.sys.Stdio.write_err_bytes(std.bytes.of_str("blood trap: bounds_check at engine/hub.blood:12:3 in engine.Hub.next\n"))).is_ok() }
+        if does.contains("stands") {
+            note("stands")
+            std.sys.Clock.sleep(std.time.millis(60_000))
+        }
+        let nothing: Vec<u8> = []
+        nothing[0]
+    }
+}

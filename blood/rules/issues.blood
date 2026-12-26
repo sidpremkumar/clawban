@@ -24,24 +24,14 @@ priv fn check_scope(issue: data.Issue, board: data.Board) fails { data.Refused }
 
 /// A card that syncs with the issue and is on its way out keeps it until Linear has archived it.
 priv fn check_not_going(boards: data.Workspace, issue: data.Issue, but: Option<base.Id<base.of.Card>>) fails { data.Refused } {
-    for card in boards.cards {
-        if !card.value.pending_archive || but == .Some(card.value.id) { continue }
-        if card.value.linear is .Some(link) {
-            if link.value.issue_id == issue.link.issue_id {
-                fail no_for("That issue was just deleted here and is still being archived in Linear. Try again after the next sync.", issue.link.identifier)
-            }
-        }
+    if boards.cards.any({ c => c.value.pending_archive && but != .Some(c.value.id) && c.value.linear is .Some(link) && link.value.issue_id == issue.link.issue_id }) {
+        fail no_for("That issue was just deleted here and is still being archived in Linear. Try again after the next sync.", issue.link.identifier)
     }
 }
 
 /// The card on a board that syncs with an issue or refers to it.
 priv fn having(boards: data.Workspace, board: base.Id<base.of.Board>, issue: base.TextId<base.of.LinearIssue>, but: Option<base.Id<base.of.Card>>) -> Option<u64> {
-    for i in 0..boards.cards.len() {
-        let card: view data.Card = boards.cards[i].value
-        if card.board_id != board || card.pending_archive || but == .Some(card.id) { continue }
-        if data.issue_of(card) is .Some(link) { if link.value.issue_id == issue { return .Some(i) } }
-    }
-    .None
+    boards.cards.find_index({ c => c.value.board_id == board && !c.value.pending_archive && but != .Some(c.value.id) && data.issue_of(c.value) is .Some(link) && link.value.issue_id == issue })
 }
 
 /// The column of the issue's state, on a Linear board.
@@ -81,12 +71,12 @@ priv fn take_details(mut card: data.Card, issue: data.Issue, seen: data.Seen) {
 
 priv fn short_notes(description: str, url: str) -> str {
     let text: str = description.trim()
-    let head: str = first_chars(text, NOTES_LIMIT)
+    let head: str = base.first_chars(text, NOTES_LIMIT)
     if head == text { return text }
     // At the last line or word that fits, unless that throws away half.
     let cut: Option<u64> = try head.rfind("\n")
     if cut.is_none() { cut = try head.rfind(" ") }
-    if cut is .Some(at) { if first_chars(head[0..at], NOTES_LIMIT / 2 + 1).len() < at { head = head[0..at].clone() } }
+    if cut is .Some(at) { if base.first_chars(head[0..at], NOTES_LIMIT / 2 + 1).len() < at { head = head[0..at].clone() } }
     "${head.trim()}\n\n… (cut short; the full description is in Linear: $url)"
 }
 
@@ -100,12 +90,8 @@ priv fn import_issue(
     if having(boards, id, of, .None) is .Some(i) { return data.Answer { made: [.Card(boards.cards[i].value.id)], notes: ["That issue is on this board already."] } }
     check_not_going(boards, issue, .None)?
     // Sync finds cards by their issue on all boards, so a second one would fight the first.
-    if boards.boards[b].value.linear.is_some() {
-        for card in boards.cards {
-            if card.value.linear is .Some(link) {
-                if link.value.issue_id == of { fail no_for("That issue already syncs on another board. Import it onto one of your own instead.", issue.link.identifier) }
-            }
-        }
+    if boards.boards[b].value.linear.is_some() && syncing(boards, of, .None).is_some() {
+        fail no_for("That issue already syncs on another board. Import it onto one of your own instead.", issue.link.identifier)
     }
     let card: data.Card = card_of_issue(issue, boards.boards[b].value, fresh<base.of.Card>(now, 0)?, column, json.Order {}, now.seen)?
     card.sort_order = bottom(boards, card.column_id)
@@ -130,7 +116,7 @@ priv fn link_issue(mut boards: data.Workspace, id: base.Id<base.of.Card>, asked:
     let issue: data.Issue = asked_issue(now, asked)?
     check_not_going(boards, issue, .Some(id))?
     check_scope(issue, boards.boards[b].value)?
-    let other: Option<u64> = if is_linear { syncing(boards, issue.link.issue_id, id) } else { having(boards, target, issue.link.issue_id, .Some(id)) }
+    let other: Option<u64> = if is_linear { syncing(boards, issue.link.issue_id, .Some(id)) } else { having(boards, target, issue.link.issue_id, .Some(id)) }
     if other is .Some(o) {
         let there: view data.Card = boards.cards[o].value
         let name: str = "${issue.link.identifier}, card \"${there.title}\""

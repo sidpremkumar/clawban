@@ -43,7 +43,7 @@ fn draw_older(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
             match s.before.rows[i] {
                 .Letter { id, to, text, since } => {
                     v.text("title", "For the $to, ${since.short_day()}", t.strong(mut v, .Body, .Text))
-                    v.text("words", text, t.words(mut v, .Meta, .TextDim))
+                    kit.long_text(mut v, "words", text, kit.LongLook { open: s.is_open(id), role: .Meta }, t, .Fold { key: id.clone() })
                     v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
                         kit.button(mut v, "send", "Send Now", kit.ButtonLook {}, t, .Before { act: .Send(id.clone()) })
                         kit.button(mut v, "drop", "Don't Send", kit.ButtonLook {}, t, .Before { act: .Drop(id.clone()) })

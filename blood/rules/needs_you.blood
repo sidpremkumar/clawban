@@ -11,11 +11,7 @@ priv fn waiting_by_column(boards: data.Workspace) -> Map<str, Vec<u64>> {
         if !card.pending_archive && card.agent is .Some(agent) && may_wait(agent.value) { places.push(i) }
     }
     places.sort_by { a, b => boards.cards[a].value.sort_order.value.cmp(boards.cards[b].value.sort_order.value) }
-    for i in places {
-        let column: str = boards.cards[i].value.column_id.text()
-        let _ = out.ensure(column.clone(), [])
-        let _ = out.modify(column, { mut there => there.push(i) })
-    }
+    for i in places { out.push_entry(boards.cards[i].value.column_id.text(), i) }
     out
 }
 

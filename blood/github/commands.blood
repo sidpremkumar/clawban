@@ -13,19 +13,14 @@ const FACTS: str = "query($$owner:String!,$$name:String!,$$number:Int!){rateLimi
 fn run_command(held: Shared<std.sync.Mutex<Held>>, pull: str, command: str) -> str needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     let id = named_pull(pull)?
     let text = expand(command)
-    let known = ("", "", "")
-    let read = try facts(held, id)
-    if read is .Err(why) {
+    let known = facts(held, id) catch {
         // A command that names only the address or the number does without the rest.
-        if data.COMMAND_PLACES[5..].any({ p => text.contains("CLAWBAN_${p.1}") }) { fail why.clone() }
-    } else { known = read? }
-    let run = outside.Run { tool: "zsh", args: ["-lc", text], env: variables(id, known), timeout_ms: COMMAND_MS, reads: false }
-    let went = try outside.Programs.run(run)
-    if went is .Err(why) {
-        if why.fault is .TimedOut { fail outside.Failed { fault: .TimedOut, why: "The command took more than 5 minutes and was ended. Clawban doesn't know how much of it was done.", quoted: last_lines(why.quoted) } }
-        fail why.clone()
+        why => if data.COMMAND_PLACES[5..].any({ p => text.contains("CLAWBAN_${p.1}") }) { fail why } else { ("", "", "") }
     }
-    let ran = went?
+    let run = outside.Run { tool: "zsh", args: ["-lc", text], env: variables(id, known), timeout_ms: COMMAND_MS, reads: false }
+    let ran = outside.Programs.run(run) catch {
+        why => if why.fault is .TimedOut { fail outside.Failed { fault: .TimedOut, why: "The command took more than 5 minutes and was ended. Clawban doesn't know how much of it was done.", quoted: last_lines(why.quoted) } } else { fail why }
+    }
     let said = last_lines("${ran.output}\n${ran.errors}")
     if ran.status != 0 { fail outside.Failed { fault: .Refused, why: "The command exited with status ${ran.status}.", quoted: said } }
     said

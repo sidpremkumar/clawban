@@ -50,7 +50,7 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 | `clawban-domain/src/mission/tests/planning.rs` `stage_agents_are_told_to_put_proof_in_the_pull_request` | `missions/mate_tests.blood` "a mission mate is told of its own mission and no other" |
 | `clawban-domain/src/mission/tests/planning.rs` `run_to_end_waits_for_the_merge_before_dependent_stages` | `missions/build_tests.blood` "approving freezes the plan and makes a card for each stage", `missions/build_tests.blood` "a pull request that is up is told once, and waits for the agent and for decisions" |
 | `clawban-domain/src/mission/tests/planning.rs` `a_plans_graph_is_validated_and_gives_waves_deps_and_scopes` | `missions/plan_tests.blood` "an order that doesn't hold is refused by name", `missions/scopes_tests.blood` "without a list of files globs are compared as patterns", `missions/plan_tests.blood` "waves follow the order, and a plan without one goes stage by stage" |
-| `clawban-domain/src/mission/tests/planning.rs` `asking_for_a_boards_canvas_names_the_one_to_reuse` | later: step 8: the board's canvas is asked for from its screen |
+| `clawban-domain/src/mission/tests/planning.rs` `asking_for_a_boards_canvas_names_the_one_to_reuse` | `rules/crew_tests.blood` "only the user asks the captain for the board's canvas, in Clawban's own words, and once while that is on its way" |
 
 ## `clawban-domain/src/mission/tests/artifacts.rs`
 
@@ -69,7 +69,7 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 | `clawban-domain/src/mission/tests/artifacts.rs` `amendments_cant_collide_and_apply_in_their_own_order` | `missions/amendments_tests.blood` "amendments apply in the order of their numbers, however they were approved" |
 | `clawban-domain/src/mission/tests/artifacts.rs` `a_moved_head_makes_passing_criteria_stale_while_the_pull_request_is_open` | `missions/proof_tests.blood` "recorded proof is of the commit that is given, or else of the pull request's" |
 | `clawban-domain/src/mission/tests/artifacts.rs` `amendments_are_only_proposed_in_build` | `missions/amendments_tests.blood` "an amendment that doesn't hold up is refused" |
-| `clawban-domain/src/mission/tests/artifacts.rs` `a_lens_saved_twice_counts_once_and_the_last_wins` | later: step 8: the plan's page puts what is saved in order; no rule saves a lens twice |
+| `clawban-domain/src/mission/tests/artifacts.rs` `a_lens_saved_twice_counts_once_and_the_last_wins` | later: step 8: open. not shown: read in `screens/missions/words.blood`: of two saved scopings by one lens the last is shown. No test names it |
 | `clawban-domain/src/mission/tests/artifacts.rs` `lists_and_briefs_have_limits` | `missions/plan_tests.blood` "criteria and scoping are checked", `missions/amendments_tests.blood` "an amendment that doesn't hold up is refused", `missions/amendments_tests.blood` "what planning missed is kept, all of it or none" |
 
 ## `clawban-domain/src/mission/tests/model.rs`
@@ -89,8 +89,8 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 | `clawban-domain/src/mission/tests/model.rs` `old_saved_stages_without_build_fields_still_decode` | `missions/saved_tests.blood` "a mission from before a field was there still loads" |
 | `clawban-domain/src/mission/tests/model.rs` `old_saved_proof_without_a_source_counts_as_the_mates` | `missions/saved_tests.blood` "a mission from before a field was there still loads" |
 | `clawban-domain/src/mission/tests/model.rs` `stage_graph_fields_are_backward_compatible_in_saved_data` | `missions/saved_tests.blood` "a mission from before a field was there still loads", `missions/saved_tests.blood` "a mission with everything in it survives a save" |
-| `clawban-domain/src/mission/tests/model.rs` `filter_keeps_only_that_missions_cards_and_none_keeps_all` | later: step 8: the board screen's filter by mission |
-| `clawban-domain/src/mission/tests/model.rs` `board_filter_only_names_an_open_mission` | later: step 8: the board screen's filter by mission |
+| `clawban-domain/src/mission/tests/model.rs` `filter_keeps_only_that_missions_cards_and_none_keeps_all` | `screens/board/page_tests.blood` "a picked mission shows its cards alone and says how far it is", `screens/missions/missions_tests.blood` "a tab shows its mission, and the filter goes with it", `mac/cards_tests.blood` "only a mission's cards show with its filter, also while the panel is closed" |
+| `clawban-domain/src/mission/tests/model.rs` `board_filter_only_names_an_open_mission` | later: step 8: open. not shown: read in `mac/missions.blood`: the filter ends with its mission. No test names it |
 | `clawban-domain/src/mission/tests/model.rs` `the_facts_the_board_needs_come_from_the_mission` | `missions/page_tests.blood` "a mission's page says where each stage stands", `missions/seats_tests.blood` "what waits on the user goes along with their words" |
 
 ## `clawban-domain/src/mission/tests/lifecycle.rs`
@@ -172,7 +172,7 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 | `clawban-domain/src/mission/tests/review.rs` `without_a_minion_approval_needs_no_review_but_blocked_still_blocks` | `missions/checks_tests.blood` "the worst of a review's verdicts counts", `missions/build_tests.blood` "approving freezes the plan and makes a card for each stage" |
 | `clawban-domain/src/mission/tests/review.rs` `a_review_from_before_the_lenses_decodes_and_can_still_be_recorded` | `missions/saved_tests.blood` "a review from before there were lenses counts", `missions/checks_tests.blood` "a review counts only for the plan it read" |
 | `clawban-domain/src/mission/tests/review.rs` `a_lens_review_must_name_its_revision` | `missions/checks_tests.blood` "a review counts only for the plan it read", `missions/checks_tests.blood` "a review with lenses has all five, once each" |
-| `clawban-domain/src/mission/tests/review.rs` `a_lens_saved_twice_shows_once_and_the_worst_opens_first` | later: step 8: the review's page puts what is saved in order; no rule saves a lens twice |
+| `clawban-domain/src/mission/tests/review.rs` `a_lens_saved_twice_shows_once_and_the_worst_opens_first` | `screens/missions/missions_tests.blood` "a review opens on its worst lens, and a new one on its own" |
 | `clawban-domain/src/mission/tests/review.rs` `revisions_zero_and_one_are_accepted` | not covered: 0 and 1 were numbers a JSON library read as true and false. Here the field is a `u32` |
 
 ## `clawban-domain/src/mission/tests/checking.rs`
@@ -260,19 +260,19 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 
 | Rust test | Blood |
 | --- | --- |
-| `clawban-domain/src/mission/tests/chat_route.rs` `the_boards_tab_shows_the_captain` | later: step 8: the chat of a board and who a message there goes to |
-| `clawban-domain/src/mission/tests/chat_route.rs` `a_mission_with_its_own_mate_shows_that_mate` | later: step 8: the chat of a board and who a message there goes to |
-| `clawban-domain/src/mission/tests/chat_route.rs` `a_mission_from_before_mission_mates_stays_with_the_captain_while_it_is_handed_off` | later: step 8: the chat of a board and who a message there goes to |
-| `clawban-domain/src/mission/tests/chat_route.rs` `a_settled_mate_on_an_open_mission_falls_back_to_the_captain` | later: step 8: the chat of a board and who a message there goes to |
-| `clawban-domain/src/mission/tests/chat_route.rs` `after_a_failed_start_the_tab_says_with_board_captain_even_once_a_retry_is_allowed` | later: step 8: the chat of a board and who a message there goes to |
-| `clawban-domain/src/mission/tests/chat_route.rs` `a_start_in_flight_says_handing_off` | later: step 8: the chat of a board and who a message there goes to |
-| `clawban-domain/src/mission/tests/chat_route.rs` `recipients_are_the_captain_then_open_missions_with_their_own_mate` | later: step 8: the chat of a board and who a message there goes to |
-| `clawban-domain/src/mission/tests/chat_route.rs` `no_captain_no_board_recipient` | later: step 8: the chat of a board and who a message there goes to |
-| `clawban-domain/src/mission/tests/chat_route.rs` `a_message_is_kept_in_the_users_words_and_delivered_with_a_prefix` | later: step 8: the chat of a board and who a message there goes to |
-| `clawban-domain/src/mission/tests/chat_route.rs` `a_message_to_the_captain_says_how_to_reach_a_missions_mate` | later: step 8: the chat of a board and who a message there goes to |
-| `clawban-domain/src/mission/tests/chat_route.rs` `blank_text_is_no_message` | later: step 8: the chat of a board and who a message there goes to |
-| `clawban-domain/src/mission/tests/chat_route.rs` `a_failed_send_says_the_message_was_kept` | later: step 8: the chat of a board and who a message there goes to |
-| `clawban-domain/src/mission/tests/chat_route.rs` `short_names` | later: step 8: the chat of a board and who a message there goes to |
+| `clawban-domain/src/mission/tests/chat_route.rs` `the_boards_tab_shows_the_captain` | `screens/captain/panel_tests.blood` "a card's agent takes the captain's place until the user goes back or it is gone, and so does a mission's mate", `mac/missions_tests.blood` "the chat of a mission's mate has the mission's name, and the captain's has its own again after it", `mac/yard_tests.blood` "the list switches the chat: a mission's, an agent's, the message board's, and the board's own again" |
+| `clawban-domain/src/mission/tests/chat_route.rs` `a_mission_with_its_own_mate_shows_that_mate` | `screens/captain/panel_tests.blood` "a card's agent takes the captain's place until the user goes back or it is gone, and so does a mission's mate", `mac/missions_tests.blood` "the chat of a mission's mate has the mission's name, and the captain's has its own again after it", `mac/yard_tests.blood` "the list switches the chat: a mission's, an agent's, the message board's, and the board's own again" |
+| `clawban-domain/src/mission/tests/chat_route.rs` `a_mission_from_before_mission_mates_stays_with_the_captain_while_it_is_handed_off` | `engine/seats_tests.blood` "two starts for one seat close together give one agent, and a failed one is made again after five minutes and not before", `engine/seats_tests.blood` "how a start went and what a dry run held back is remembered until the board and its missions go" |
+| `clawban-domain/src/mission/tests/chat_route.rs` `a_settled_mate_on_an_open_mission_falls_back_to_the_captain` | `screens/captain/panel_tests.blood` "a card's agent takes the captain's place until the user goes back or it is gone, and so does a mission's mate", `mac/missions_tests.blood` "the chat of a mission's mate has the mission's name, and the captain's has its own again after it", `mac/yard_tests.blood` "the list switches the chat: a mission's, an agent's, the message board's, and the board's own again" |
+| `clawban-domain/src/mission/tests/chat_route.rs` `after_a_failed_start_the_tab_says_with_board_captain_even_once_a_retry_is_allowed` | `engine/seats_tests.blood` "two starts for one seat close together give one agent, and a failed one is made again after five minutes and not before", `engine/seats_tests.blood` "how a start went and what a dry run held back is remembered until the board and its missions go" |
+| `clawban-domain/src/mission/tests/chat_route.rs` `a_start_in_flight_says_handing_off` | `screens/captain/panel_tests.blood` "a card's agent takes the captain's place until the user goes back or it is gone, and so does a mission's mate", `mac/missions_tests.blood` "the chat of a mission's mate has the mission's name, and the captain's has its own again after it", `mac/yard_tests.blood` "the list switches the chat: a mission's, an agent's, the message board's, and the board's own again" |
+| `clawban-domain/src/mission/tests/chat_route.rs` `recipients_are_the_captain_then_open_missions_with_their_own_mate` | `screens/inbox/crew_tests.blood` "a message goes once to the captain or to a mission's mate, and only to one who is there" |
+| `clawban-domain/src/mission/tests/chat_route.rs` `no_captain_no_board_recipient` | `screens/inbox/crew_tests.blood` "a message goes once to the captain or to a mission's mate, and only to one who is there" |
+| `clawban-domain/src/mission/tests/chat_route.rs` `a_message_is_kept_in_the_users_words_and_delivered_with_a_prefix` | `rules/tell_tests.blood` "a message says who sends it, and only those who may send it do" |
+| `clawban-domain/src/mission/tests/chat_route.rs` `a_message_to_the_captain_says_how_to_reach_a_missions_mate` | `rules/tell_tests.blood` "a message says who sends it, and only those who may send it do" |
+| `clawban-domain/src/mission/tests/chat_route.rs` `blank_text_is_no_message` | `screens/inbox/crew_tests.blood` "a message goes once to the captain or to a mission's mate, and only to one who is there" |
+| `clawban-domain/src/mission/tests/chat_route.rs` `a_failed_send_says_the_message_was_kept` | `engine/outbox_tests.blood` "whoever tells a coordinator something hears why it waits, and nothing when it goes at once" |
+| `clawban-domain/src/mission/tests/chat_route.rs` `short_names` | `screens/captain/panel_tests.blood` "a card's agent takes the captain's place until the user goes back or it is gone, and so does a mission's mate", `mac/missions_tests.blood` "the chat of a mission's mate has the mission's name, and the captain's has its own again after it", `mac/yard_tests.blood` "the list switches the chat: a mission's, an agent's, the message board's, and the board's own again" |
 
 ## `clawban-domain/src/mission/tests/mentions.rs`
 
@@ -286,7 +286,7 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 | `clawban-domain/src/mission/tests/mentions.rs` `a_reference_is_a_markdown_link_to_the_mission` | `screens/pick/skills_tests.blood` "a name goes into the message as a link that Clawban opens" |
 | `clawban-domain/src/mission/tests/mentions.rs` `inserting_at_the_cursor_spaces_the_reference` | `kit/composer/offers_tests.blood` "a pick takes the place of what was typed, with one space after it" |
 | `clawban-domain/src/mission/tests/mentions.rs` `inserting_replaces_the_at_token` | `kit/composer/offers_tests.blood` "a pick takes the place of what was typed, with one space after it" |
-| `clawban-domain/src/mission/tests/mentions.rs` `mates_are_told_about_mission_links` | later: step 8: the composer, with its search and links to missions |
+| `clawban-domain/src/mission/tests/mentions.rs` `mates_are_told_about_mission_links` | later: step 8: open. not shown: read in `rules/captain.blood`: a mate is told how to link to a mission. No test names it |
 
 ## `clawban-domain/src/mission/tests/linear.rs`
 

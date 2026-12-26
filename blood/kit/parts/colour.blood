@@ -13,18 +13,8 @@ pub fn swatches() -> [Swatch; 12] {
     ]
 }
 
-priv fn byte_of(part: f64) -> u64 { (unit(part) * 255.0 + 0.5).to_u64() }
-
 /// `#RRGGBB`, whatever the opacity: how a picked colour is saved.
-pub fn Srgb.hex(c: Srgb) -> str {
-    let digits = "0123456789ABCDEF"
-    let out = "#"
-    for n in [byte_of(c.r), byte_of(c.g), byte_of(c.b)] {
-        out.push(digits[n / 16..n / 16 + 1])
-        out.push(digits[n % 16..n % 16 + 1])
-    }
-    out
-}
+pub fn Srgb.hex(c: Srgb) -> str { Srgb { a: 1.0, ..c }.css() }
 
 /// 0 to 9, a to f or A to F, in ASCII.
 fn hex_digit(b: u8) -> Option<u64> {

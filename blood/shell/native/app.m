@@ -1,6 +1,7 @@
 // The app and its windows as AppKit has them: whether anyone can see a window, what the system looks like, right clicks,
 // and how to end the loop's wait.
 #import "shell.h"
+#import <Metal/Metal.h>
 #import <Carbon/Carbon.h>
 #import <objc/runtime.h>
 
@@ -356,10 +357,52 @@ void shell_watch(uint64_t host) {
     static id seen;
     if (seen) return;
     shell_hear_quits();
-    seen = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidChangeOcclusionStateNotification object:nil queue:nil
-        usingBlock:^(NSNotification *n) { (void)n; shell_wake(); }];
+    // When a window behind others is hidden or minimised, nothing changes in what can be seen of it.
+    for (NSNotificationName name in @[NSWindowDidChangeOcclusionStateNotification, NSApplicationDidHideNotification, NSApplicationDidUnhideNotification, NSWindowDidMiniaturizeNotification, NSWindowDidDeminiaturizeNotification])
+        seen = [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; shell_wake(); }];
     for (NSNotificationName name in @[NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification])
         [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; g_display_asked = 0, shell_wake(); }];
+}
+
+// Where the user left the main window: its content, on the screens as they are to macOS. It is written down at each move and change of size, so that no
+// way out, an update's or a crash, loses it. Full screen is none of the user's sizes. It is a setting of this app's own: a program without an id has none.
+static NSString *const PLACE = @"ClawbanWindow";
+
+// `at` within the one of `rooms` that it lies on most. In none of them it goes into the first.
+NSRect shell_fits(NSRect at, NSArray<NSValue *> *rooms) {
+    NSRect room = rooms.firstObject ? rooms[0].rectValue : at;
+    CGFloat most = 0;
+    for (NSValue *one in rooms) {
+        NSSize both = NSIntersectionRect(at, one.rectValue).size;
+        if (both.width * both.height > most) most = both.width * both.height, room = one.rectValue;
+    }
+    at.size = NSMakeSize(MIN(NSWidth(at), NSWidth(room)), MIN(NSHeight(at), NSHeight(room)));
+    return NSMakeRect(MAX(NSMinX(room), MIN(NSMinX(at), NSMaxX(room) - NSWidth(at))), MAX(NSMinY(room), MIN(NSMinY(at), NSMaxY(room) - NSHeight(at))), NSWidth(at), NSHeight(at));
+}
+
+// In: the least width and height. Out, with 1: x, y, width and height. 0 when nothing was kept, or nothing of use.
+uint64_t shell_place_kept(double *is, size_t n) {
+    NSRect at = NSRectFromString([NSUserDefaults.standardUserDefaults stringForKey:PLACE] ?: @"");
+    if (n < 4 || !NSBundle.mainBundle.bundleIdentifier || !(NSWidth(at) >= is[0] && NSHeight(at) >= is[1])) return 0;
+    NSMutableArray *rooms = [NSMutableArray array];
+    for (NSScreen *screen in NSScreen.screens) [rooms addObject:@(screen.visibleFrame)];
+    at = shell_fits(at, rooms);
+    is[0] = NSMinX(at), is[1] = NSMinY(at), is[2] = NSWidth(at), is[3] = NSHeight(at);
+    return 1;
+}
+
+// From now on this window's place is kept. With `was` it goes to x and y first.
+void shell_place_keep(uint64_t host, double x, double y, uint64_t was) {
+    NSWindow *window = shell_window(host);
+    if (!window || !NSBundle.mainBundle.bundleIdentifier) return;
+    if (was) [window setFrameOrigin:NSMakePoint(x, y)];
+    __block bool full = false;
+    for (NSNotificationName name in @[NSWindowDidMoveNotification, NSWindowDidResizeNotification, NSWindowWillEnterFullScreenNotification, NSWindowDidExitFullScreenNotification])
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:window queue:nil usingBlock:^(NSNotification *n) {
+            NSWindow *it = n.object;
+            if (name == NSWindowWillEnterFullScreenNotification || name == NSWindowDidExitFullScreenNotification) full = name == NSWindowWillEnterFullScreenNotification;
+            if (!full && !(it.styleMask & NSWindowStyleMaskFullScreen)) [NSUserDefaults.standardUserDefaults setObject:NSStringFromRect([it contentRectForFrameRect:it.frame]) forKey:PLACE];
+        }];
 }
 
 // The red, yellow and green button from the window's `lights` on, and the box round them as much higher.
@@ -416,6 +459,60 @@ static bool is_seen(NSWindow *window) {
     return window.isKeyWindow || (window.occlusionState & NSWindowOcclusionStateVisible) != 0;
 }
 uint64_t shell_seen(uint64_t host) { return is_seen(shell_window(host)); }
+
+uint64_t shell_away(uint64_t host) {
+    NSWindow *window = shell_window(host);
+    return window && (!window.isVisible || window.isMiniaturized);
+}
+
+// A window keeps two pictures of its full size for each of Blood's views, up to three while it draws, also while nobody can see it. They only go once others have
+// taken their places, so as many small clear ones do. The window's own background is behind them.
+// Where nothing takes the pictures, macOS may be asked for a small one for a second. So another thread asks and draws, and this one waits a moment at
+// most, for all of them together. What isn't given back by then stays until the next time.
+void shell_pictures_give(uint64_t host, uint64_t back) {
+    enum { SMALL = 16, LONGEST_MS = 40 };
+    dispatch_time_t until = dispatch_time(DISPATCH_TIME_NOW, LONGEST_MS * NSEC_PER_MSEC);
+    NSWindow *window = shell_window(host);
+    // A display that sleeps takes none for hours, and the first frame after it would wait behind the small ones.
+    if (!window || (back && display_sleeps())) return;
+    NSMutableArray<NSView *> *views = [NSMutableArray arrayWithObject:window.contentView];
+    for (NSUInteger i = 0; i < views.count; i++) {
+        [views addObjectsFromArray:views[i].subviews];
+        CAMetalLayer *layer = (CAMetalLayer *)views[i].layer;
+        if (![layer isKindOfClass:CAMetalLayer.class]) continue;
+        if (!back) {
+            // Blood gave it a size of its own if the window has another by now.
+            if (layer.drawableSize.width == SMALL) layer.drawableSize = [views[i] convertSizeToBacking:views[i].bounds.size];
+            continue;
+        }
+        layer.drawableSize = CGSizeMake(SMALL, SMALL);
+        id<MTLCommandQueue> queue = [layer.device newCommandQueue];
+        for (NSUInteger k = 0; k < layer.maximumDrawableCount; k++) {
+            __block id<CAMetalDrawable> next;
+            dispatch_semaphore_t done = dispatch_semaphore_create(0);
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{ @autoreleasepool {
+                id<CAMetalDrawable> small = [layer nextDrawable];
+                if (small) {
+                    MTLRenderPassDescriptor *plain = [MTLRenderPassDescriptor renderPassDescriptor];
+                    MTLRenderPassColorAttachmentDescriptor *all = plain.colorAttachments[0];
+                    all.texture = small.texture, all.loadAction = MTLLoadActionClear, all.storeAction = MTLStoreActionStore;
+                    // By itself it would be black.
+                    all.clearColor = MTLClearColorMake(0, 0, 0, 0);
+                    id<MTLCommandBuffer> work = [queue commandBuffer];
+                    [[work renderCommandEncoderWithDescriptor:plain] endEncoding];
+                    [work commit];
+                    [work waitUntilScheduled];
+                }
+                next = small;
+                dispatch_semaphore_signal(done);
+            } });
+            // One that comes too late is never shown, so it can't lie over what is drawn when the window is back.
+            if (dispatch_semaphore_wait(done, until) || !next) return;
+            [next present];
+            [CATransaction flush];
+        }
+    }
+}
 
 bool shell_any_seen(void) {
     for (int i = 0; i < MAX_WINDOWS; i++) if (g_windows[i].host && is_seen(g_windows[i].window)) return true;

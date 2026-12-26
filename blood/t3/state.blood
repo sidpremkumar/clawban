@@ -1,6 +1,9 @@
 /// The status of a thread, worked out from its runs the way T3's own command does it.
 namespace t3
 
+/// The newest twenty of each thread, and whatever is still open, however far back. One that ends after twenty newer ones is left out from
+/// then on. Its card then says an earlier time for when the agent finished and doesn't mark that end as new, and it says "Cancelled" when
+/// the newest were all cancelled before they began. No thread looks as if it still ran.
 /// The last column is "silent": T3 compacted an idle thread, and that went well.
 const RUNS: str = "SELECT r.thread_id, r.ordinal, r.status,
        json_extract(r.payload_json, '$.queueHeld'),
@@ -12,8 +15,9 @@ const RUNS: str = "SELECT r.thread_id, r.ordinal, r.status,
                       AND json_extract(m.payload_json, '$.idleCompaction') IS NOT NULL)
         AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items e
                         WHERE e.thread_id = r.thread_id AND e.run_id = r.run_id AND e.type = 'compaction' AND e.status = 'failed'))
-FROM orchestration_v2_projection_runs r
-WHERE r.thread_id IN (SELECT value FROM json_each(?1))
+FROM json_each(?1) v JOIN orchestration_v2_projection_runs r ON r.run_id IN (
+  SELECT run_id FROM (SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id = v.value ORDER BY ordinal DESC LIMIT 20)
+  UNION ALL SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id = v.value AND status IN ('queued', 'preparing', 'starting', 'running', 'waiting'))
 ORDER BY r.ordinal"
 
 /// What decides a thread's status about one of its runs.

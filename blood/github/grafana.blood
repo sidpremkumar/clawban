@@ -13,7 +13,7 @@ const TRYING_MS: u64 = 15_000
 /// `address` is as the user typed it, and the engine changes it with the setting.
 pub layer OwnGrafana(address: Shared<std.sync.Mutex<str>>): outside.Grafana needs { outside.Web, outside.Secrets, std.sys.Clock } {
     fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } {
-        if what is .GrafanaSources {} else { fail refused("Grafana has no such list.") }
+        if what is .GrafanaSources {} else { fail outside.refused("Grafana has no such list.") }
         sources(own(typed(address))?)?
     }
     fn query(what: data.CanvasQuery, minutes: u32) -> data.Series fails { outside.Failed } { run_query(own(typed(address))?, what, minutes.to_u64())? }
@@ -107,15 +107,15 @@ priv fn source(own: Own, wanted: str) -> data.Named needs { outside.Web } fails 
     let by_id = all.find({ s => s.id == wanted })
     let .Some(found) = if by_id.is_some() { by_id } else { all.find({ s => std.text.lower(s.name) == name }) } else {
         let usable: Vec<str> = [s.name.clone() for s in all if s.canvas_may_read()]
-        fail refused("No Grafana datasource \"$wanted\". Available: ${std.text.join(usable, ", ")}.")
+        fail outside.refused("No Grafana datasource \"$wanted\". Available: ${std.text.join(usable, ", ")}.")
     }
-    if !found.canvas_may_read() { fail refused("Datasource \"${found.name}\" is a ${found.more} datasource. Canvases may only read Prometheus and ClickHouse.") }
+    if !found.canvas_may_read() { fail outside.refused("Datasource \"${found.name}\" is a ${found.more} datasource. Canvases may only read Prometheus and ClickHouse.") }
     found
 }
 
 /// Asks for the last `minutes`: an hour when it is 0, and 90 days at most.
 priv fn run_query(own: Own, what: data.CanvasQuery, minutes: u64) -> data.Series needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
-    if what.sql is .Some(sql) { if !sql.is_empty() && !only_reads(sql) { fail refused("Canvas queries only read: one SELECT, and nothing that writes or reaches another server.") } }
+    if what.sql is .Some(sql) { if !sql.is_empty() && !only_reads(sql) { fail outside.refused("Canvas queries only read: one SELECT, and nothing that writes or reaches another server.") } }
     let source = source(own, what.datasource)?
     let ms = std.num.min(if minutes == 0 { HOUR } else { minutes }, LONGEST) * 60_000
     let parts: Vec<(str, str)> = [
@@ -124,11 +124,11 @@ priv fn run_query(own: Own, what: data.CanvasQuery, minutes: u64) -> data.Series
     ]
     if source.more == PROMETHEUS {
         let expr = what.expr.clone() ?? ""
-        if expr.is_empty() { fail refused("A Prometheus query needs `expr`.") }
+        if expr.is_empty() { fail outside.refused("A Prometheus query needs `expr`.") }
         for part in [("expr", quoted(expr)), ("range", "true"), ("instant", "false")] { parts.push(part.clone()) }
     } else {
         let sql = what.sql.clone() ?? ""
-        if sql.is_empty() { fail refused("A ClickHouse query needs `sql`.") }
+        if sql.is_empty() { fail outside.refused("A ClickHouse query needs `sql`.") }
         // 1 is a time series. The plugin makes a table of it when there is no column with a time.
         for part in [("rawSql", quoted(sql)), ("format", "1"), ("queryType", quoted("timeseries"))] { parts.push(part.clone()) }
     }

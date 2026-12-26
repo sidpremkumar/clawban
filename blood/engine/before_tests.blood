@@ -42,7 +42,7 @@ layer Lends(day: Shared<std.sync.Mutex<Day>>): crew.Keeps needs { Rules, Saves, 
     fn let_go(who: crew.Sitter) fails { outside.Failed } { lent(day, who, "let go")? }
     fn saw(all: Vec<crew.Found>) {}
 }
-priv fn lent(day: Shared<std.sync.Mutex<Day>>, who: crew.Sitter, what: str) needs { Rules, Saves, files.Notes } fails { outside.Failed } {
+priv fn lent(day: Shared<std.sync.Mutex<Day>>, who: crew.Sitter, what: str) needs { Rules, Saves } fails { outside.Failed } {
     Shared.with_mutex(day) { mut d =>
         let at: base.Moment = d.o.seen.at
         if d.o.grant(.Hold { who: who.clone(), leaves: false }, at) is .Not(why) { fail why }

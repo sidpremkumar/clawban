@@ -23,7 +23,7 @@ priv fn synced(taken: bool) -> data.IssueAt {
 fn SheetRig.types(mut r: SheetRig, words: str) { r.input(.Commit { text: words.clone() }) }
 /// The typing has rested.
 fn SheetRig.rests(mut r: SheetRig) {
-    let turn = if r.a.s.open is .Some(o) && o.kind is .Ticket(l) { l.turn } else { 0u64 }
+    let turn = if r.a.s.open is .Some(o) && o.which is .Ticket { o.ticket.turn } else { 0u64 }
     let cmds = ui.Cmds.new<SheetIn>()
     r.a.s.on(.Ticket { what: .Rested { turn } }, mut cmds)
     r.follows(move cmds)

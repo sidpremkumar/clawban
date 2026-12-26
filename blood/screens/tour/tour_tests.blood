@@ -49,7 +49,7 @@ test "every beat has short words, goes on and back, and loses nothing off a canv
     for i in 0..steps().len() {
         assert r.a.s.step.index() == i && r.says().contains(steps()[i].title())
         assert steps()[i].line().char_count() <= 100 && steps()[i].title().char_count() <= 32
-        assert r.a.s.next_due() is .None && !kit.CanvasUse.of(r.w).lost
+        assert r.a.s.next_due() is .None && !hands.CanvasUse.of(r.w).lost
         if i + 1 < steps().len() { r.input(.Focus { id: r.a.s.next_id() }); r.input(.Key { key: .Right, mods: ui.Mods {} }) }
     }
     r.input(.Key { key: .Left, mods: ui.Mods {} })
@@ -75,7 +75,7 @@ test "leaving says that it was seen, from any beat" {
         r.press(name)
         assert r.a.s.outs == [Out.Seen, to.clone()]
     }
-    assert greets(false, false) && !greets(true, false) && !greets(false, true)
+    assert greets(false) && !greets(true)
 }
 
 test "fn stays down as long as it is held, its wave runs meanwhile, and then it answers" {
@@ -83,7 +83,7 @@ test "fn stays down as long as it is held, its wave runs meanwhile, and then it 
     let hold = hands.press(r.w, "Hold fn to talk")
     for ev in hold[..hold.len() - 1] { r.input(ev) }
     r.waits(3000)
-    assert r.a.s.is_down(.Fn) && r.a.s.next_due() is .Some(_) && r.says().contains("LIVE") && r.a.s.outs.is_empty() && !kit.CanvasUse.of(r.w).lost
+    assert r.a.s.is_down(.Fn) && r.a.s.next_due() is .Some(_) && r.says().contains("LIVE") && r.a.s.outs.is_empty() && !hands.CanvasUse.of(r.w).lost
     r.input(hold[hold.len() - 1])
     assert !r.a.s.is_down(.Fn) && r.says().contains(GREETING) && r.a.s.outs == [Out.Say { text: GREETING.clone() }]
     r.waits(400)

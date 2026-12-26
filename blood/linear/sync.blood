@@ -655,17 +655,8 @@ priv fn is_linked(boards: data.Workspace, board: base.Id<base.of.Board>, team: b
     if board_at(boards, board) is .Some(b) { boards.boards[b].value.syncs_with(team, project) } else { false }
 }
 
-priv fn board_at(boards: data.Workspace, id: base.Id<base.of.Board>) -> Option<u64> {
-    for i in 0..boards.boards.len() { if boards.boards[i].value.id == id { return .Some(i) } }
-    .None
-}
+priv fn board_at(boards: data.Workspace, id: base.Id<base.of.Board>) -> Option<u64> { boards.boards.find_index({ b => b.value.id == id }) }
 
-priv fn card_at(boards: data.Workspace, id: base.Id<base.of.Card>) -> Option<u64> {
-    for i in 0..boards.cards.len() { if boards.cards[i].value.id == id { return .Some(i) } }
-    .None
-}
+priv fn card_at(boards: data.Workspace, id: base.Id<base.of.Card>) -> Option<u64> { boards.cards.find_index({ c => c.value.id == id }) }
 
-priv fn issue_at(issues: Vec<data.Issue>, id: str) -> Option<u64> {
-    for i in 0..issues.len() { if !issues[i].archived && issues[i].link.issue_id.text == id { return .Some(i) } }
-    .None
-}
+priv fn issue_at(issues: Vec<data.Issue>, id: str) -> Option<u64> { issues.find_index({ one => !one.archived && one.link.issue_id.text == id }) }

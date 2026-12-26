@@ -22,8 +22,8 @@ fn id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x80
 fn ago(hours: i64) -> base.Moment { base.Moment { ms: NOW - hours * HOUR } }
 
 fn item(n: u64, hours: i64, summary: str, kind: data.InboxKind = .Decision, options: Vec<str> = [], detail: str = "") -> data.InboxRow {
-    let options = options.map({ label => json.keep(data.InboxOption { label: label.clone(), detail: if label == "Slate" { .Some("Lasts longer") } else { .None } }) })
-    data.InboxRow { board: id(1), needs_user: kind != .Fyi, item: data.InboxItem { created_at: ago(hours), detail: detail.clone(), id: base.TextId { text: "ib-$n" }, kind, options, pick: .Some(1), summary: summary.clone() } }
+    let picks = options.map({ label => json.keep(data.InboxOption { label: label.clone(), detail: if label == "Slate" { .Some("Lasts longer") } else { .None } }) })
+    data.InboxRow { board: id(1), needs_user: kind != .Fyi, item: data.InboxItem { created_at: ago(hours), detail: detail.clone(), id: base.TextId { text: "ib-$n" }, kind, options: picks, pick: .Some(1), summary: summary.clone() } }
 }
 fn settled(n: u64, how: str) -> data.InboxRow {
     let row = item(100 + n, 90, "Settled $n")
@@ -76,8 +76,8 @@ fn Rig.sent(mut r: Rig) -> Vec<(data.Command, bool)> {
     for one in std.mem.replace(mut r.a.s.outs, []) { if one is .Do { command, secret, .. } { out.push((command.clone(), secret)) } }
     out
 }
-fn Rig.shown(mut r: Rig) -> Vec<Place> {
-    let out: Vec<Place> = []
+fn Rig.shown(mut r: Rig) -> Vec<screens.sent.Place> {
+    let out: Vec<screens.sent.Place> = []
     for one in std.mem.replace(mut r.a.s.outs, []) { if one is .Show(place) { out.push(place.clone()) } }
     out
 }
@@ -138,7 +138,7 @@ test "an item is answered with an option or in own words, once, and the words st
     // And over a restart.
     let next = rig([])
     next.a.s.show(.Some(id(2)))
-    next.a.s.bring_back(r.a.s.unsent())
+    next.a.s.sent.read_back(r.a.s.sent.written())
     next.a.s.show(.Some(id(1)))
     next.board([])
     next.takes(.Inbox([item(1, 3, "Which colour?", .Decision, ["Teal", "Slate"])]))
@@ -170,7 +170,7 @@ test "an item can be talked over with the captain, its message unfolds, and its 
     assert !r.says().contains("two tins")
     r.press("Paint the pier")
     r.press("Open agent chat")
-    assert r.shown() == [Place.Card(id(5)), .Chat(id(5))]
+    assert r.shown() == [screens.sent.Place.Card(id(5)), .Chat(id(5))]
     r.press("Discuss with captain")
     r.press("Discuss with captain")
     assert r.sent() == [(.Inbox(.Discuss { board: id(1), item: base.TextId { text: "ib-1" }, on: true }), false)]
@@ -186,7 +186,7 @@ test "an item's full message is drawn as Markdown, and its links and its code ar
     assert r.a.s.told.len() == 2 && r.a.s.told[0].wide > r.a.s.told[1].wide && r.says().contains("Plan") && !r.says().contains("](")
     let links = r.a.s.told[0].laid.links.len()
     for link in 0..links.to_u32() + 2 { r.a.s.on(.Told { key: key.clone(), in_tray: false, what: .Link { link } }, mut ui.Cmds.new<In>()) }
-    assert r.shown() == [Place.Page { url: "https://example.com/plan" }, .Link { url: "clawban://card/$card" }]
+    assert r.shown() == [screens.sent.Place.Page { url: "https://example.com/plan" }, .Link { url: "clawban://card/$card" }]
     for pane in 0..3u32 { r.a.s.on(.Told { key: key.clone(), in_tray: true, what: .Copy { pane } }, mut ui.Cmds.new<In>()) }
     assert r.a.s.outs.len() == 1 && r.a.s.outs[0] is .Copy { text } && text.trim() == "let lamp = 1"
     // That was in the tray, which isn't on show, so no button of the tab says so until its own code is copied, and then for a moment.
@@ -248,7 +248,7 @@ test "words of a message are selected with the pointer and copied, and a link op
     r.drags((at.x + at.w - 1.0, low), (at.x + 2.0, low))
     assert r.shown().is_empty()
     r.drags((at.x + 2.0, low), (at.x + 3.0, low))
-    assert r.shown() == [Place.Page { url: "https://example.com/plan" }] && r.a.s.chosen.is_empty()
+    assert r.shown() == [screens.sent.Place.Page { url: "https://example.com/plan" }] && r.a.s.chosen.is_empty()
     r.command('a')
     r.command('c')
     assert r.copied() == ["Seven lamps are lit\nthe page of today"]
@@ -310,7 +310,7 @@ test "an agent is answered in place once its question is here, and else in its a
     assert r.a.s.reads().contains(.Card(id(4))) && r.says().contains("Which rope?") && r.says().contains("Answer it in Rex")
     r.press("Open in Rex")
     r.press("Open Card")
-    assert r.shown() == [Place.App { card: id(4), is_rex: true }, .Card(id(4))]
+    assert r.shown() == [screens.sent.Place.App { card: id(4), is_rex: true }, .Card(id(4))]
     r.asks(waits, request(.Approval, ["Allow", "Deny"]))
     assert !r.says().contains("Your answer") && r.says().contains("What the agent wants")
     r.key(.Enter)
@@ -328,7 +328,7 @@ test "an agent is answered in place once its question is here, and else in its a
     assert r.shown().is_empty()
     r.press("Open Page")
     r.a.s.on(.Show(.Page { url: "file:///etc" }), mut ui.Cmds.new<In>())
-    assert r.shown() == [Place.Page { url: "https://example.com/sign-in" }]
+    assert r.shown() == [screens.sent.Place.Page { url: "https://example.com/sign-in" }]
 }
 
 fn Rig.types_secret(mut r: Rig) needs { std.test.Asserts } {
@@ -357,6 +357,10 @@ test "a secret for an agent is hidden, goes once, and is nowhere afterwards" {
     assert r.a.s.went(1, .Refused(data.Refused { why: "It wasn't taken.", quoted: "hunter2" }))
     r.settle()
     assert r.says().contains("It wasn't taken.") && !r.says().contains("hunter2")
+    // Declined it goes with nothing of what was typed.
+    r.types_secret()
+    r.press("Decline")
+    assert r.sent() == agent_answer([], .None, true) && !r.has_secret() && !r.says().contains("hunter2")
 }
 
 test "a request that is for a secret now, or no longer, starts empty, and what is typed then is treated as what it is" {
@@ -369,10 +373,10 @@ test "a request that is for a secret now, or no longer, starts empty, and what i
         r.asks(waits, request(kinds[0]))
         assert r.a.s.sent.typed.len() == 1
         r.asks(waits, request(kinds[1]))
-        assert r.a.s.sent.typed.is_empty() && r.a.s.unsent() == "" && !r.says().contains("hunter2")
+        assert r.a.s.sent.typed.is_empty() && r.a.s.sent.written() == "" && !r.says().contains("hunter2")
         r.press(if kinds[1] == .Secret { "The secret" } else { "Your answer" })
         r.input(.Commit { text: "made-up-key" })
-        assert (r.a.s.unsent() == "") == (kinds[1] == .Secret) && r.says().contains("made-up-key") == (kinds[1] != .Secret)
+        assert (r.a.s.sent.written() == "") == (kinds[1] == .Secret) && r.says().contains("made-up-key") == (kinds[1] != .Secret)
     }
 }
 
@@ -520,10 +524,10 @@ test "an answer typed for an agent waits while nobody knows yet what it asks, fo
             if !restarts { let _ = r.a.s.went(1, .Gone(data.Gone { may_have_acted: true })) }
             let next = r
             if restarts {
-                let written = next.a.s.unsent()
+                let written = next.a.s.sent.written()
                 next = rig([])
                 next.a.s.show(.Some(id(2)))
-                next.a.s.bring_back(written)
+                next.a.s.sent.read_back(written)
                 next.a.s.show(.Some(id(1)))
                 next.board([waits.clone()])
             }
@@ -540,7 +544,7 @@ test "an answer typed for an agent waits while nobody knows yet what it asks, fo
         let r = rig([], [waits.clone()])
         r.asks(waits, request(kind))
         r.a.s.on(.Form { key: agent_key(waits), ask: "r-1", what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } } }, mut ui.Cmds.new<In>())
-        assert r.a.s.unsent() == ""
+        assert r.a.s.sent.written() == ""
         r.takes(.Card(unknown.clone()))
         assert r.a.s.sent.typed.is_empty()
     }
