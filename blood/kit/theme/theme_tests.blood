@@ -8,7 +8,7 @@ test "every tone has one row, and the drawn colour is the one written" {
     assert ui.linear_to_srgb_u8(drawn.r) == 92 && ui.linear_to_srgb_u8(drawn.g) == 133 && ui.linear_to_srgb_u8(drawn.b) == 255
 }
 
-test "text sizes are the Rust kit's, larger on an iPhone, and follow the zoom" {
+test "text sizes are the older app's, larger on an iPhone, and follow the zoom" {
     let sizes: Vec<f32> = [r.points(.Mac) for r in std.Variants.values<TextRole>()]
     assert sizes == [14.0, 12.5, 11.0, 11.0, 10.0]
     for r in std.Variants.values<TextRole>() { assert r.points(.IPhone) > r.points(.Mac) }
@@ -143,7 +143,7 @@ test "a see-through colour looks as if mixed in sRGB over every ground of a them
             for tone in [Tone.Accent, .Blue, .Indigo, .Amber, .Green, .Purple, .Red, .Cyan, .AmberText, .RedText, .Spark] { all.push(Srgb { a: by, ..t.shade(tone) }) }
         }
         for c in all { for g in grounds { assert off(t.laid(c), c, g) <= most } }
-        // Shadows, by the strengths the Rust app gives them.
+        // Shadows, by the strengths the older app gives them.
         for on_dark in [0.16f64, 0.25, 0.28, 0.35, 0.6] {
             let c = black(if t.look is .Dark { on_dark } else { on_dark * 0.32 })
             for g in grounds { assert t.shadow_alpha(on_dark) == c.a && off(t.shadow(on_dark), c, g) <= most }

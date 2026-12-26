@@ -79,13 +79,13 @@ priv fn column(name: str, count: u64) -> board.Column {
     board.Column { id: name.clone(), title: name.clone(), color: kit.white(0.5), cards: move cards }
 }
 
-test "what the measuring script points at is where the Rust app has it" {
+test "what the measuring script points at is where the older app has it" {
     let sh = ui.Window.headless(.Dark)
     let scene = still(256)
     let a = Seat { s: Scenes.new(.Some(.Board), [column("a", 12), column("b", 1968), column("c", 6)], false) }
     assert settle(mut a, mut scene, mut sh)
     // It scrolls and drags in the second column at x = 400, and drops in the third at 640. The columns stand 16 points lower
-    // than the Rust app's, clear of the window's buttons.
+    // than the older app's, clear of the window's buttons.
     let (second, third) = (place(scene, a.s.board.list_id(1)), place(scene, a.s.board.list_id(2)))
     assert second.x == 316.0 && second.w == 292.0 && second.y == 71.0 && third.x == 618.0
     // Only what is in sight, or nearly, is drawn of the 2,000.

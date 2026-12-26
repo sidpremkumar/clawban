@@ -1,16 +1,16 @@
 namespace rex
 
-/// What the Rust app's hook writes, taken from the tests of `clawban-rex-protocol/src/state.rs`.
-const OF_RUST: str = "{\"agent_id\":\"cb_0123456789abcdef0123456789abcdef\",\"block_id\":\"block:01ab-02\",\"cwd\":\"/w\",\"event\":\"PermissionRequest\",\"message\":\"a/b \\u0001\\u001f\\n\\\"q\\\" \u{2028}\",\"provider\":\"claude\",\"state\":\"waiting\",\"tool_name\":\"Bash\",\"transcript_path\":\"/t\",\"updated_at\":\"2026-12-15T12:00:00Z\",\"updated_at_epoch\":1797336000.25}"
+/// What the older app's hook writes, taken from its tests.
+const OF_OLDER: str = "{\"agent_id\":\"cb_0123456789abcdef0123456789abcdef\",\"block_id\":\"block:01ab-02\",\"cwd\":\"/w\",\"event\":\"PermissionRequest\",\"message\":\"a/b \\u0001\\u001f\\n\\\"q\\\" \u{2028}\",\"provider\":\"claude\",\"state\":\"waiting\",\"tool_name\":\"Bash\",\"transcript_path\":\"/t\",\"updated_at\":\"2026-12-15T12:00:00Z\",\"updated_at_epoch\":1797336000.25}"
 
 fn state(state: str, rest: str = "", block: str = BLOCK) -> str { "{\"agent_id\":\"$AGENT\",\"block_id\":\"$block\",\"state\":\"$state\"$rest}" }
 
-test "the state file the Rust app's hook writes is read" {
+test "the state file the older app's hook writes is read" {
     provide { files.NoNotes, std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
         assert base.state_file("cb_1", "block:01-a") == "cb_1.block_01-a.json" && base.state_file("cb_1", "block:01") != base.state_file("cb_1", "block:02")
-        w.states.save(base.state_file(AGENT, "block:01ab-02"), OF_RUST)?
+        w.states.save(base.state_file(AGENT, "block:01ab-02"), OF_OLDER)?
         let read = said(w.states, w.secrets, AGENT, "block:01ab-02")
         assert read == .Some(Said {
             state: .Waiting, at: base.Moment { ms: 1_797_336_000_250 }, message: .Some("a/b \u{1}\u{1f}\n\"q\" \u{2028}"), tool: .Some("Bash"), transcript: .Some("/t")

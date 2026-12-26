@@ -63,7 +63,7 @@ test "on a real disk, files are private from their first moment, and a killed sa
         assert left.len() == 3 && left[2] == "a.json"
         for name in left { assert mode_of("$path/$name")? == 384 }
         assert std.sys.Fs.read_text("$path/${left[0]}")? == "new, and longer" && text_of(f, "a.json") == "old"
-        // As the Rust app names its own, which is cleared too; other files stay.
+        // As the older app names its own, which is cleared too; other files stay.
         std.sys.write_text("$path/.workspace.json.0a1b2c3d.clawban-tmp", "x")?
         std.sys.write_text("$path/.keep", "x")?
         Folder.open(path)?.clear_leftovers()?
