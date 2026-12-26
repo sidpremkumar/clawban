@@ -110,7 +110,7 @@ priv fn hears(what: str) -> str needs { data.Engine } {
                 let how: data.Start = data.Start {}
                 let _ = data.Engine.act(data.Ask { change: "c", by: .Agent, command: .Agent(.Start { card: FIRST, how }) })?
             }
-            "comment" => { let _ = data.Engine.act(data.Ask { change: "c", by: .User, command: .Pull(.Act { pull: PULL, act: .Comment { text: "Nice" } }) })? }
+            "comment" => { let _ = data.Engine.act(data.Ask { change: "c", by: .User, command: .Pull(.Act { pull: PULL, act: .Comment { text: data.PublicDraft.new("Nice") } }) })? }
             "key" => { let _ = data.Engine.act(data.Ask { change: "c", by: .User, command: .App(.SetSecret { name: data.LINEAR_KEY.clone(), value: .Some("made-up") }) })? }
             "sign in" => { let _ = data.Engine.act(data.Ask { change: "c", by: .User, command: .App(.SignIn) })? }
             "read" => { let _ = data.Engine.read(.Boards)? }

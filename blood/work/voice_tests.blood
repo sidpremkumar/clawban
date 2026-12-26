@@ -1,0 +1,79 @@
+/// The user's own voice programs, played: none is started, and the copies are files in a folder of the test's own.
+namespace work
+
+priv const HEARD: str = "voice/heard.wav"
+
+/// A data folder with a sound to hear, and a whisper.cpp with its model.
+priv fn furnish(home: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$home/voice")?
+    for (name, text) in [("whisper-cli", "one"), (HEARD, "RIFF"), ("voice/whisper.bin", "model")] { std.sys.write_text("$home/$name", text)? }
+}
+/// Finds each program in that folder, and answers in turn.
+layer Copies(home: str, runs: Shared<std.sync.Mutex<Vec<outside.Run>>>, answers: Vec<outside.Ran>): outside.Programs {
+    fn find(tool: str) -> Option<str> { if tool == "whisper-cli" { .Some("$home/$tool") } else { .None } }
+    fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
+        Shared.with_mutex(runs) { mut all => all.push(what.clone()); answers[all.len() - 1].clone() }
+    }
+    fn follow(what: outside.Run) -> u64 fails { outside.Failed } { fail outside.refused("no") }
+    fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } { .None }
+    fn stop(program: u64) {}
+}
+
+test "a program hears only as the copy that the user allowed, and the sound is gone after each try" {
+    provide { std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "voice")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home: str = dir.join("home")?
+        let runs: Shared<std.sync.Mutex<Vec<outside.Run>>> = Shared.new_mutex<Vec<outside.Run>>([])
+        defer Shared.release_mutex<Vec<outside.Run>>(move runs)
+        furnish(home)?
+        provide { Copies(home, runs, [outside.Ran { status: 0, output: " merge PR 84\n", errors: "" }]) } { provide { LocalVoice(home) } {
+            let sound: str = "$home/$HEARD"
+            assert (try outside.VoicePrograms.hear(.WhisperCli)) is .Err(why) && why.why.contains("haven't allowed")
+            assert !std.sys.Fs.exists(sound)?
+            std.sys.write_text(sound, "RIFF")?
+            let .Ok(.Some(copy)) = (try outside.VoicePrograms.check(.WhisperCli)) else { assert false; return }
+            assert copy.path == "$home/whisper-cli" && copy.sha256 == "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed"
+            // Only what is there now, and only a program of the list.
+            for other in [outside.VoiceCopy { sha256: "00", ..copy.clone() }, outside.VoiceCopy { path: "/bin/sh", ..copy.clone() }, outside.VoiceCopy { tool: "zsh", ..copy.clone() }] { assert (try outside.VoicePrograms.allow(other)).is_err() }
+            assert (try outside.VoicePrograms.allow(copy)).is_ok() && (try outside.VoicePrograms.check(.WhisperCli)) is .Ok(.None)
+            assert (try outside.VoicePrograms.hear(.WhisperCli)) is .Ok(said) && said == "merge PR 84" && !std.sys.Fs.exists(sound)?
+            assert !std.sys.Fs.exists("$home/settings.json")? && std.sys.Fs.stat("$home/$ALLOWED")?.mode & 511 == 384
+            // An update of the program asks again.
+            std.sys.write_text("$home/whisper-cli", "two")?
+            assert (try outside.VoicePrograms.check(.WhisperCli)) is .Ok(.Some(_)) && (try outside.VoicePrograms.hear(.WhisperCli)).is_err()
+            std.sys.write_text("$home/$ALLOWED", "[{}")?
+            assert (try outside.VoicePrograms.check(.WhisperCli)) is .Ok(.Some(_))
+        } }
+        let runs = Shared.with_mutex(runs) { mut all => all.clone() }
+        assert runs.len() == 1 && runs[0].tool == "whisper-cli" && runs[0].input == "" && runs[0].args[0] == "--model" && runs[0].args.contains("--no-prints")
+    }
+}
+
+test "without its model or with a failure nothing is made up, and what it printed isn't told" {
+    provide { std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "voice")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home: str = dir.join("home")?
+        let runs: Shared<std.sync.Mutex<Vec<outside.Run>>> = Shared.new_mutex<Vec<outside.Run>>([])
+        defer Shared.release_mutex<Vec<outside.Run>>(move runs)
+        furnish(home)?
+        provide { Copies(home, runs, [outside.Ran { status: 1, output: "", errors: "my secret plan" }]) } { provide { LocalVoice(home) } {
+            let .Ok(.Some(copy)) = (try outside.VoicePrograms.check(.WhisperCli)) else { assert false; return }
+            assert (try outside.VoicePrograms.allow(copy)).is_ok()
+            assert (try outside.VoicePrograms.hear(.WhisperCli)) is .Err(why) && !"${why.why}${why.quoted}".contains("secret")
+            std.sys.Fs.remove("$home/voice/whisper.bin")?
+            assert (try outside.VoicePrograms.hear(.WhisperCli)) is .Err(none) && none.fault == .NotReady && none.why.contains("voice/whisper.bin")
+            assert (try outside.VoicePrograms.check(.MlxHears)) is .Err(gone) && gone.fault == .NotReady
+        } }
+        let runs = Shared.with_mutex(runs) { mut all => all.clone() }
+        assert runs.len() == 1
+    }
+}
+
+test "every argument is Clawban's, the words go in by standard input, and no model is fetched" {
+    for tool in outside.VOICE_TOOLS {
+        let run = tool.run("/d/voice", "Say $$(this)")
+        assert run.input == "Say $$(this)" && !run.args.any({ one => one.contains("this") }) && run.env.contains(("HF_HUB_OFFLINE", "1")) && folders(run.tool).is_some()
+    }
+}

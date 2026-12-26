@@ -11,6 +11,9 @@ priv fn snake(name: str) -> str {
     out
 }
 
+/// The groups that the older app doesn't know. Nobody's file has them until something in them is changed.
+const LATER: [str; 2] = ["skills", "voice"]
+
 priv fn pascal(name: str) -> str { "${std.text.ascii_upper_str(name[0..1].clone())}${name[1..].clone()}" }
 
 /// The record `name` of the rows below `path`, after those of its groups.
@@ -26,7 +29,8 @@ priv fn record(rows: Vec<tables.Setting>, name: str, path: str) -> str {
             let of: str = "$name${pascal(key)}"
             holds_text = true
             groups.push(record(rows, of, "$path$key."))
-            fields.push("    pub ${snake(key)}: json.Kept<$of> = json.keep($of {})\n")
+            let is_later: bool = path == "" && LATER[..].any({ one => one == key })
+            fields.push(if is_later { "    @std.Json(omit_empty: true) pub ${snake(key)}: Option<json.Kept<$of>> = .None\n" } else { "    pub ${snake(key)}: json.Kept<$of> = json.keep($of {})\n" })
         } else {
             let mark: str = if r.kind.starts_with("Option<") { "@std.Json(omit_empty: true) " } else { "" }
             for heavy in ["str", "Vec<", "Map<", "Kept<"] { holds_text = holds_text || r.kind.contains(heavy) }

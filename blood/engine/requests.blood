@@ -89,6 +89,13 @@ fn Owner.with_requests(o: Owner, page: data.Page) -> data.Page {
             }
             .Bridge(out)
         }
+        .Own(.NeedsYou(all)) => {
+            let own: data.NeedsYouPage = all.clone()
+            for item in mut own.items {
+                if item.what is .Card { row, .. } && row.thread is .Some(thread) { item.what = .Card { row: row.clone(), requests: o.requests.lookup(data.thread_key(thread)) ?? [] } }
+            }
+            .Own(.NeedsYou(own))
+        }
         _ => page.clone()
     }
 }

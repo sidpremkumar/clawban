@@ -1,26 +1,58 @@
-/// Getting Started: ten steps with a moving picture over each. The steps that set something up have the controls of Settings, so the
-/// tour holds a `screens.settings.Screen`, whose page and orders go the same way as in that window. What the user did waits in `outs`.
+/// Getting Started: four beats that the user plays. They hold a key and it hears them, clear a card, open an app and come back, and set up what
+/// they like with the controls of Settings, whose page and orders go the same way as in that window. What they did waits in `outs`.
+/// Nothing in here is real work: the card and the app are practice ones. While nothing moves the window isn't drawn anew.
 namespace screens.tour
 
-/// Between two moments of the picture, which redraws the window: often enough to move smoothly.
-priv const FRAME_NS: u64 = 33_333_333
-priv const WIDE: f32 = 620.0
-priv const HIGH: f32 = 680.0
-priv const NAME: str = "Getting Started"
+/// Between two pictures of what moves.
+const FRAME_NS: u64 = 8_333_333
+/// A card that is approved, and an app that lifts into the window.
+const SINKS_NS: u64 = 145_000_000
+const LIFTS_NS: u64 = 210_000_000
+/// How long a key stays down that was pressed without a hand on it, and fn so that its wave can be seen.
+const TAP_NS: u64 = 140_000_000
+const HOLD_NS: u64 = 1_100_000_000
+priv const WAKES_NS: u64 = 260_000_000
 
 @derive(Eq) pub enum Out {
     /// Kept, so that the tour doesn't open by itself again.
     Seen
-    Close, NewBoard
-    /// To this section of Settings, or to where it opens by itself.
-    Settings { section: str }
+    Close
+    /// Home, and with a folder the form that makes a project of it.
+    Start { folder: str }
+    /// ⌘K.
+    Bar
+    PickFolder
+    /// Out loud, if the user's settings let anything speak.
+    Say { text: str }
 }
 
+/// What the window hears while the first beat shows, in plain words.
+@derive(Eq) pub enum Hears {
+    Listens
+    /// So far, while the key is down.
+    Words(str)
+    /// The key is up, and what was said is written down.
+    Waits
+    Heard(str)
+    /// It came to nothing.
+    Ends
+    Trouble(str)
+}
+
+@derive(Copy, Eq) pub enum Cap { Fn, Bar, Esc }
+
 pub enum In {
-    Back, Next, Close, NewBoard
+    Back, Next, Close
     To { ix: u64 }
-    Settings { section: str }
-    /// In the controls that a step has of Settings.
+    /// A press on a keycap, also by a screen reader or Return.
+    Press { cap: Cap }
+    /// The key itself: back to the window from the app, or out of the tour.
+    Esc
+    Approve, Undo, TryIt, Pay
+    PickFolder
+    /// Opens what is set up there, or closes it.
+    Open { section: str }
+    /// In the controls that the last beat has of Settings.
     Set { what: screens.settings.In }
     Scroll { what: kit.ScrollIn }
 }
@@ -30,28 +62,57 @@ pub struct Tour {
     pub at: ui.Id
     pub outs: Vec<Out> = []
     pub setup: screens.settings.Screen
-    /// Nothing may move: the picture shows its clearest moment.
+    /// Reduce Motion: everything is where it goes at once.
     pub still: bool = false
-    step: Step = .Welcome
-    /// When this step came up, once the clock is known, and the time now.
-    since: Option<u64> = .None
+    /// Something is read aloud right now.
+    pub speaks: bool = false
+    /// The repo that the user picked.
+    pub folder: str = ""
+    step: Step = .Talk
     now: u64 = 0
+    /// The cap under the pointer's press, and one that goes up again by itself, with when it went down.
+    under: Option<Cap> = .None
+    tap: Option<(Cap, Option<u64>)> = .None
+    /// The real fn is down.
+    hears: bool = false
+    waits: bool = false
+    wave: Glide = Glide { long_ns: WAKES_NS }
+    /// What it understood, or why it didn't.
+    words: str = ""
+    trouble: str = ""
+    met: bool = false
+    approved: Glide = Glide { long_ns: SINKS_NS }
+    lifted: Glide = Glide { long_ns: LIFTS_NS }
+    /// So often the practice app was paid. It outlasts Esc, as a real app does.
+    paid: u64 = 0
+    section: str = ""
     list: kit.Scroll
 }
 
 pub fn Tour.new(at: ui.Id, move setup: screens.settings.Screen) -> Tour { Tour { at, setup, list: kit.Scroll.new([200.0]) } }
 
 /// The button that goes on, which has the keyboard when the tour opens.
-pub fn Tour.next_id(s: Tour) -> ui.Id { s.sheet_id().child("foot").child("next").child("press") }
+pub fn Tour.next_id(s: Tour) -> ui.Id { s.panel().child("foot").child("next").child("press") }
+fn Tour.panel(s: Tour) -> ui.Id { kit.panel_id(s.at) }
+fn Tour.stage(s: Tour) -> ui.Id { s.panel().child("stage").child("on") }
+fn Tour.cap_id(s: Tour, cap: Cap) -> ui.Id {
+    match cap { .Fn => s.stage().child("talk").child("fn"), .Esc => s.stage().child("esc").child("cap"), .Bar => s.stage().child("set-up").child("keys").child("bar") }.child("press")
+}
 
-priv fn Tour.sheet_id(s: Tour) -> ui.Id { kit.panel_id(s.at) }
+/// Whether what is heard is for the tour and not for the bar.
+pub fn Tour.listens(s: Tour) -> bool { s.step is .Talk }
 
-priv fn Tour.go(mut s: Tour, ix: u64) {
+fn Tour.is_down(s: Tour, cap: Cap) -> bool { s.under == .Some(cap) || (s.tap is .Some((one, _)) && one == cap) || cap is .Fn && s.hears }
+
+fn Tour.go(mut s: Tour, ix: u64) {
     let all = steps()
     if ix >= all.len() || all[ix] == s.step { return }
     s.step = all[ix]
-    s.since = .None
-    s.list = kit.Scroll.new([200.0])
+    s.hears = false
+    s.waits = false
+    s.tap = .None
+    s.lifted = Glide { long_ns: LIFTS_NS }
+    s.wave = Glide { long_ns: WAKES_NS }
 }
 
 /// Everything typed is saved, a key that wasn't kept is forgotten, and the tour was seen, however far the user got.
@@ -61,108 +122,115 @@ priv fn Tour.leave(mut s: Tour, move to: Out) {
     s.outs.push(move to)
 }
 
+/// Back from the app, at once and with the keyboard where it came from.
+priv fn Tour.lands(mut s: Tour, mut cmds: ui.Cmds<In>) {
+    if !s.lifted.on { return }
+    s.lifted.turn(false, s.now, s.still)
+    s.tap = .Some((.Esc, .None))
+    cmds.focus(s.stage().child("card").child("try").child("try").child("press"))
+}
+
+/// The key is up: it answers, and says so aloud the first time.
+priv fn Tour.greet(mut s: Tour) {
+    if !s.met && s.trouble == "" { s.outs.push(.Say { text: GREETING.clone() }) }
+    s.met = true
+}
+
+pub fn Tour.hear(mut s: Tour, what: Hears) {
+    s.hears = what is .Listens | .Words(_)
+    s.waits = what is .Waits
+    match what {
+        .Listens => { s.words = ""; s.trouble = "" }
+        .Words(text) => s.words = text.clone()
+        .Heard(text) => { s.words = text.clone(); s.greet() }
+        .Trouble(why) => s.trouble = why.clone()
+        .Waits | .Ends => ()
+    }
+    s.wakes()
+}
+
+priv fn Tour.wakes(mut s: Tour) { s.wave.turn(s.is_down(.Fn), s.now, s.still) }
+
+priv fn Tour.press(mut s: Tour, cap: Cap, mut cmds: ui.Cmds<In>) {
+    match cap {
+        .Esc => s.lands(mut cmds)
+        .Bar => s.leave(.Bar)
+        // A pointer held it for as long as the user liked, and `measured` saw that. Any other press is held for them.
+        .Fn => if s.under == .Some(.Fn) { s.under = .None; s.wakes(); s.greet() } else {
+            s.trouble = ""
+            s.words = ""
+            s.tap = .Some((.Fn, .None))
+            s.wakes()
+        }
+    }
+}
+
 pub fn Tour.on(mut s: Tour, move input: In, mut cmds: ui.Cmds<In>) {
     let ix = s.step.index()
     match move input {
         .Back => if ix > 0 { s.go(ix - 1) }
-        .Next => if ix + 1 < steps().len() { s.go(ix + 1) } else { s.leave(.Close) }
+        .Next => if ix + 1 < steps().len() { s.go(ix + 1) } else { s.leave(.Start { folder: s.folder.clone() }) }
         .To { ix } => s.go(ix)
         .Close => s.leave(.Close)
-        .NewBoard => s.leave(.NewBoard)
-        .Settings { section } => s.leave(.Settings { section })
+        .Esc => if s.lifted.on { s.lands(mut cmds) } else { s.leave(.Close) }
+        .Press { cap } => s.press(cap, mut cmds)
+        .Approve => s.approved.turn(true, s.now, s.still)
+        .Undo => s.approved.turn(false, s.now, s.still)
+        .TryIt => {
+            s.lifted.turn(true, s.now, s.still)
+            cmds.focus(s.stage().child("app").child("at").child("page").child("pay").child("press"))
+        }
+        .Pay => s.paid += 1
+        .PickFolder => s.outs.push(.PickFolder)
+        .Open { section } => {
+            s.section = if s.section == section { "" } else { section.clone() }
+            s.list = kit.Scroll.new([200.0])
+        }
         .Set { what } => {
+            let asked = s.setup.asks_hex()
             kit.give(move what, mut cmds, { move what => In.Set { what: move what } }) { move what, mut mine => s.setup.on(move what, mut mine) }
+            // Its buttons are under it, where there may be no room left.
+            if s.setup.asks_hex() && !asked { s.list.to_end() }
         }
         .Scroll { what } => s.list.on(what, mut cmds, { what => .Scroll { what } })
     }
 }
 
-/// Where in its loop the picture is, from 0 to 1.
-fn Tour.moment(s: Tour) -> f32 {
-    let (long, clear) = s.step.pace()
-    if s.still { return clear }
-    let gone = (s.now - (s.since ?? s.now)).to_f32() / 1.0e9 / long
-    gone - std.f32.floor(gone)
-}
-
 /// Takes from a layout what it goes by, and the time. The main loop calls it after each, and for true lays out again.
 pub fn Tour.measured<Msg>(mut s: Tour, w: ui.Scene<Msg>, now_ns: u64) -> bool {
-    let again = s.list.measured(w, s.words_id())
-    if s.still { return again }
-    if s.since is .None { s.since = .Some(now_ns) }
-    if now_ns < s.now + FRAME_NS && s.now >= (s.since ?? 0) { return again }
+    let again = s.list.measured(w, s.panel().child("words").child("list"))
+    let pressed = w.pressed()
+    let under: Option<Cap> = .None
+    if !pressed.is_none() { for cap in [Cap.Fn, .Bar, .Esc] { if s.cap_id(cap) == pressed { under = .Some(cap) } } }
+    if under != s.under {
+        if under == .Some(.Fn) { s.words = ""; s.trouble = "" }
+        s.under = under
+        again = true
+    }
+    if s.tap is .Some((cap, since)) {
+        let from = since ?? now_ns
+        if since is .None { s.tap = .Some((cap, .Some(now_ns))); again = true }
+        else if now_ns >= from + long_of(cap) {
+            s.tap = .None
+            again = true
+            if cap is .Fn { s.greet() }
+        }
+    }
+    s.wakes()
+    let was = s.now
     s.now = now_ns
-    true
+    // Each goes on, also when one of them has.
+    let (wave, card, app) = (s.wave.goes(now_ns), s.approved.goes(now_ns), s.lifted.goes(now_ns))
+    again || now_ns != was && (wave || card || app || s.ripples())
 }
 
-/// When the picture moves on.
-pub fn Tour.next_due(s: Tour) -> Option<u64> { if s.still { .None } else { .Some(s.now + FRAME_NS) } }
+priv fn long_of(cap: Cap) -> u64 { if cap is .Fn { HOLD_NS } else { TAP_NS } }
 
-priv fn Tour.words_id(s: Tour) -> ui.Id { s.sheet_id().child("body").child("words") }
+/// The tour's own wave runs, as nothing real is heard.
+priv fn Tour.ripples(s: Tour) -> bool { !s.still && !s.hears && (s.wave.on || s.wave.moves) }
 
-pub fn draw(mut v: ui.View<In>, key: str, s: Tour, t: kit.Theme) {
-    let look = kit.SheetLook { title: NAME, icon: "sparkles", w: t.scaled(WIDE), h: t.scaled(HIGH) }
-    let (ix, all) = (s.step.index(), steps())
-    let last = ix + 1 == all.len()
-    kit.sheet(mut v, key, look, t, .Close, { mut _v => }, { mut v =>
-        draw_picture(mut v, s.step, s.moment(), t)
-        kit.rule(mut v, "line", t)
-        kit.scroll(mut v, "words", s.step.title(), s.list, kit.ScrollLook {}, t, { what => In.Scroll { what } }) { mut v, _ => draw_words(mut v, s, t) }
-    }, { mut v =>
-        // A key that is taken here never gets to a field, where it moves the caret.
-        if !s.setup.has_field(s.step.sets_up()) {
-            v.key(.Left, ui.Mods {}, .Back)
-            // On the last step it would end the tour.
-            if !last { v.key(.Right, ui.Mods {}, .Next) }
-        }
-        if last { v.space() } else { kit.button(mut v, "skip", "Skip", kit.ButtonLook {}, t, .Close) }
-        v.space()
-        draw_dots(mut v, ix, all, t)
-        v.space()
-        kit.button(mut v, "back", "Back", kit.ButtonLook { disabled: ix == 0 }, t, .Back)
-        kit.button(mut v, "next", if last { "Done" } else { "Next" }, kit.ButtonLook { kind: .Primary }, t, .Next)
-    })
-}
-
-priv fn draw_words(mut v: ui.View<In>, s: Tour, t: kit.Theme) {
-    v.col("step", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets { left: 24.0, right: 24.0, top: 18.0, bottom: 12.0 } }) { mut v =>
-        v.text("title", s.step.title(), t.words(mut v, .Title, .Text))
-        let lines = s.step.lines()
-        for i in 0..lines.len() { v.item_styled(i, lines[i], t.words(mut v, .Body, .TextDim)) }
-        let section = s.step.sets_up()
-        if section != "" {
-            v.col("set-up", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets { top: 4.0 } }) { mut v =>
-                v.scope("section", { move what: screens.settings.In => In.Set { what: move what } }) { mut v => v.col(section, ui.Box { w: .Fill, gap: 8.0 }) { mut v => screens.settings.draw_setup(mut v, s.setup, section, t) } }
-            }
-        }
-        if section != "" {
-            v.row("more", ui.Box { gap: 8.0 }) { mut v =>
-                kit.button(mut v, "later", "Skip for Now", kit.ButtonLook {}, t, .Next)
-                if s.step is .Agents { kit.button(mut v, "settings", "Agent Settings…", kit.ButtonLook {}, t, .Settings { section: "t3" }) }
-            }
-        }
-        if s.step is .Finish {
-            v.row("then", ui.Box { gap: 8.0 }) { mut v =>
-                kit.button(mut v, "board", "Make My First Board", kit.ButtonLook { kind: .Primary }, t, .NewBoard)
-                kit.button(mut v, "settings", "Open Settings…", kit.ButtonLook {}, t, .Settings { section: "" })
-            }
-        }
-    }
-}
-
-/// A dot for each step.
-priv fn draw_dots(mut v: ui.View<In>, on: u64, all: Vec<Step>, t: kit.Theme) {
-    v.row("dots", ui.Box { w: .Hug, align: .Center }) { mut v =>
-        v.describe(0, "Steps")
-        for i in 0..all.len() {
-            let name = all[i].title()
-            v.stack("dot-$i", ui.Box { w: kit.pt(std.num.max(14.0, t.touch())), h: kit.pt(std.num.max(20.0, t.touch())) }) { mut v =>
-                kit.pressable(mut v, name, kit.RowLook { chosen: i == on, help: name.clone() }, t, .To { ix: i })
-                v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                    v.decorative()
-                    kit.dot(mut v, "dot", 7.0, t.color(if i == on { .Accent } else { .HairlineStrong }))
-                }
-            }
-        }
-    }
+/// When the picture moves on. None while everything stands still.
+pub fn Tour.next_due(s: Tour) -> Option<u64> {
+    if s.ripples() || s.wave.moves || s.approved.moves || s.lifted.moves { return .Some(s.now + FRAME_NS) }
+    if s.tap is .Some((cap, since)) { .Some((since ?? s.now) + long_of(cap)) } else { .None }
 }

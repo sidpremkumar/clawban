@@ -469,6 +469,39 @@ test "the tooltip comes after half a second and goes with the pointer" {
     assert r.s.layers.tip is .Some(name) && name.text == "Share"
 }
 
+test "right after a tooltip the next control shows its own at once, and later it waits again" {
+    let r = rig()
+    r.s.parts.reveal(1)
+    r.settle()
+    let (share, other) = (r.rect(parts.press_id(1, "share")), r.rect(parts.press_id(1, "pin")))
+    r.input(.Move { x: share.x + 5.0, y: share.y + 5.0 })
+    r.now += TIP_NS
+    r.settle()
+    assert r.s.layers.tip is .Some(first) && first.text == "Share" && !first.now
+    r.input(.Move { x: other.x + 5.0, y: other.y + 5.0 })
+    assert r.s.layers.tip is .Some(next) && next.text != "Share" && next.now
+    r.input(.Move { x: 1.0, y: 1.0 })
+    r.now += TIP_WARM_NS
+    r.input(.Move { x: share.x + 5.0, y: share.y + 5.0 })
+    assert r.s.layers.tip is .None && r.s.layers.next_due() == .Some(r.now + TIP_NS)
+}
+
+test "what is opened comes up in under 0.3 seconds without passing its place, and what a key opens is there at once" {
+    for spring in [COMING, HINTING] { assert spring.duration < 0.3 && spring.bounce == 0.0 }
+    let soft = coming(ui.Style { radius: 3.0 }, COMING, -4.0)
+    assert soft.fade_enter && soft.enter_dy == -4.0 && soft.radius == 3.0 && soft.transition == .Curve(COMING)
+    let hard = coming(ui.Style { radius: 3.0 }, COMING, -4.0, true)
+    assert !hard.fade_enter && hard.enter_dy == 0.0 && hard.radius == 3.0 && hard.transition is .Snap
+}
+
+test "a pressed control is fainter than at rest, and one that is disabled stays as faint as it is" {
+    let p = Theme.new(.Dark).paint(.Plain, .None, false)
+    for opacity in [1.0f32, 0.45] {
+        let style = p.style(ui.Font.body(), ui.Insets.zero(), opacity)
+        assert style.pressed_bg == .Some(p.press) && style.pressed_opacity == .Some(opacity * PRESSED)
+    }
+}
+
 test "a press puts the tooltip off until the pointer has left the control and comes back" {
     let r = rig()
     r.s.parts.reveal(1)
@@ -488,7 +521,7 @@ test "a press puts the tooltip off until the pointer has left the control and co
     assert r.s.layers.tip is .Some(name) && name.text == "Share"
 }
 
-test "sizes on a Mac are the Rust app's, and on an iPhone everything pressed is 44 points or more" {
+test "sizes on a Mac are the older app's, and on an iPhone everything pressed is 44 points or more" {
     let mac = rig()
     for case in [("plain", 24.0f32), ("primary", 24.0f32)] { assert mac.rect(parts.press_id(0, case.0)).h == case.1 }
     assert mac.rect(parts.press_id(1, "share")).w == 24.0 && mac.rect(parts.press_id(1, "share")).h == 24.0

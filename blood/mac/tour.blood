@@ -48,18 +48,48 @@ fn Mac.heed_tour(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             a.window.tour.owes = true
             continue
         }
-        a.window.tour.open.clear()
-        match out {
-            .NewBoard => a.make(true, "", mut cmds)
-            .Settings { section } => a.window.prefs.to = .Some(section.clone())
-            .Close | .Seen => ()
+        if out is .PickFolder { a.window.ask_folder(.Tour); continue }
+        if out is .Say { text } {
+            if a.window.hears.has is .Some(own) && own.tts_backend != .Off { a.window.chats.asks.push(.Voice(.Say { text: text.clone() })) }
+            continue
         }
-        if !(out is .NewBoard) {
-            a.window.making.comes_back()
-            a.to_finds(mut cmds)
+        a.window.tour.open.clear()
+        if a.window.folder_for is .Some(.Tour) { a.window.folder_for = .None }
+        a.window.making.comes_back()
+        match out {
+            .Start { folder } => {
+                a.goes(.Home, mut cmds)
+                if folder != "" {
+                    a.make(true, "", mut cmds)
+                    for f in mut a.window.making.form { f.chose_folder(folder) }
+                }
+            }
+            .Bar => a.open_bar(mut cmds)
+            _ => a.to_finds(mut cmds)
         }
     }
     a.window.tell_seen()
+}
+
+/// While the tour shows the beat about talking, it gets what is heard and not the bar: nothing there is to be done for real.
+fn Mac.tour_hears(mut a: Mac, what: screens.command.Voice) -> bool {
+    if a.window.prefs.is_open() { return false }
+    for one in mut a.window.tour.open {
+        if what is .Speaks(false) { one.speaks = false }
+        if !one.listens() { continue }
+        match what {
+            .Listening => one.hear(.Listens)
+            .Hearing(text) => one.hear(.Words(text.clone()))
+            .Transcribing | .Recorded => one.hear(.Waits)
+            .Heard(text) => one.hear(if text == "" { .Ends } else { .Heard(text.clone()) })
+            .Trouble(why) => one.hear(.Trouble(why.clone()))
+            .Asks(_) => one.hear(.Trouble("Your own voice program needs your OK first. Hold fn after the tour, and Clawban asks."))
+            .Speaks(on) => one.speaks = on
+            .Off | .Tells(_) => one.hear(.Ends)
+        }
+        return !(what is .Speaks(false))
+    }
+    false
 }
 
 /// Without an engine it waits: else the tour would open again the next time.

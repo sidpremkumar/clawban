@@ -1,0 +1,336 @@
+# Ships the Mac app (blood/) on every push to main: docs/releasing.md. It is the only workflow that does. It runs
+# on Sid's Mac (self-hosted runner clawban-build-mac), never on GitHub-hosted runners.
+#
+# Two things have to hold, each on its own enough to stop a release:
+#   - the event is a push to main ("on" below, and the job's own "if")
+#   - blood/pack/publish.sh and promote.sh agree: they check that HEAD is on origin/main, and which key and certificate sign
+#
+# To stop publishing: gh workflow disable release.yml. For one commit: [skip release] in its message.
+#
+# "Run workflow" does a dry run only: it builds and signs everything and uploads nothing.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never cancel a run mid-release. Of several waiting pushes only the newest runs; the plan compares with the last
+# published build, so nothing from the skipped ones is lost.
+concurrency:
+  group: rune-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    # The guard ci.yml has too: this repo is public, and a fork's code would run on Sid's Mac.
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main'
+      && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: [self-hosted, clawban-build-mac]
+    # More than its steps may take together, so that the last one still removes Blood's folder.
+    timeout-minutes: 165
+    permissions:
+      contents: read
+      # ci-promote-plan.sh looks for merged PRs labelled "release".
+      pull-requests: read
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+      promote: ${{ steps.plan.outputs.promote }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Full history: the plan compares with the commit of the last release.
+          fetch-depth: 0
+          clean: false
+
+      # What a cancelled run left in blood/ goes: files that git neither tracks nor ignores. Where they can't be cleared, the job ends here.
+      - name: Clear what an earlier run left
+        timeout-minutes: 5
+        run: blood/scripts/pack/clear.sh blood
+
+      # Every run builds Blood from nothing: what is left of an earlier one goes, and nothing else.
+      - name: Clear Blood's build folder
+        timeout-minutes: 5
+        run: blood/scripts/pack/clear.sh blood/build || true
+
+      # Before the long check, and only when there is something to release. Nothing is cleared away for it.
+      # It has to be enough for what this run still writes. From nothing, the check took 2.8 GB at once and the release 3.3, without the zip of
+      # publish.sh and the copy it unpacks. The rest is margin. If another job fills the disk meanwhile, a later step fails, and nothing is uploaded.
+      - name: Room for the release
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          plan=$(scripts/ci-release-plan.sh)
+          if [ "$plan" = release ]; then
+            blood/scripts/pack/space.sh 8
+          fi
+
+      # Blood itself, in a folder that is gone at the end. Nothing is installed.
+      - name: Blood
+        id: blood
+        timeout-minutes: 10
+        run: |
+          folder=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXX")
+          echo "folder=$folder" >> "$GITHUB_OUTPUT"
+          blood/pack/toolchain.sh "$folder/blood"
+          echo "$folder/blood/bin" >> "$GITHUB_PATH"
+
+      - name: Check
+        # Up to 50 minutes of waiting for a place beside other checkouts' checks, and then its own time.
+        timeout-minutes: 120
+        run: exec blood/scripts/check.sh --release
+
+      - name: Plan
+        id: plan
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          plan=$(scripts/ci-release-plan.sh -v)
+          promote=$(scripts/ci-promote-plan.sh -v)
+          echo "plan=$plan" >> "$GITHUB_OUTPUT"
+          echo "promote=$promote" >> "$GITHUB_OUTPUT"
+          echo "### Beta: \`$plan\`, release: \`$promote\` ($(git rev-parse --short HEAD))" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up
+        if: always() && steps.blood.outputs.folder != ''
+        timeout-minutes: 5
+        env:
+          FOLDER: ${{ steps.blood.outputs.folder }}
+        run: |
+          # What the check built. This comes to several GB in each checkout.
+          # Both are tried, whatever becomes of the first.
+          cleared=0
+          blood/scripts/pack/clear.sh blood/build || cleared=1
+          case "$FOLDER" in "$RUNNER_TEMP"/blood.??????) ;; *) echo "::error::That isn't the folder of this run"; exit 1 ;; esac
+          chmod -R u+w "$FOLDER" || true
+          rm -rf "$FOLDER"
+          exit "$cleared"
+
+  # The only job that can write to the repo.
+  release:
+    needs: check
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main'
+      && (needs.check.outputs.plan == 'release' || needs.check.outputs.promote == 'promote')
+    runs-on: [self-hosted, clawban-build-mac]
+    # More than its steps may take together, so that the last one still removes Blood's folder.
+    timeout-minutes: 115
+    # One run at a time writes to the releases.
+    concurrency:
+      group: clawban-release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # The commit that was checked, not whatever main is by now: a newer push has a run of its own.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          clean: false
+
+      # What a cancelled run left in blood/ goes: files that git neither tracks nor ignores. Where they can't be cleared, the job ends here.
+      - name: Clear what an earlier run left
+        timeout-minutes: 5
+        run: blood/scripts/pack/clear.sh blood
+
+      # Every run builds Blood from nothing: what is left of an earlier one goes, and nothing else.
+      - name: Clear Blood's build folder
+        timeout-minutes: 5
+        run: blood/scripts/pack/clear.sh blood/build || true
+
+      # Once more, for whatever ran since has taken some. Now only the release has to fit, in a checkout that may be another than the check's.
+      - name: Room for the release
+        if: needs.check.outputs.plan == 'release'
+        timeout-minutes: 5
+        run: blood/scripts/pack/space.sh 8
+
+      # Blood itself, in a folder that is gone at the end. Nothing is installed.
+      - name: Blood
+        id: blood
+        if: needs.check.outputs.plan == 'release'
+        timeout-minutes: 10
+        run: |
+          folder=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXX")
+          echo "folder=$folder" >> "$GITHUB_OUTPUT"
+          blood/pack/toolchain.sh "$folder/blood"
+          echo "$folder/blood/bin" >> "$GITHUB_PATH"
+
+      # As in the dry run, with the certificate that the beta gets: an engine signed for a release takes its own app and nobody else's. If it doesn't,
+      # nothing after this step runs. The log says neither the certificate nor the team, and nothing here sees the job's token.
+      - name: Whom the engine listens to
+        if: needs.check.outputs.plan == 'release'
+        timeout-minutes: 20
+        env:
+          FOLDER: ${{ steps.blood.outputs.folder }}
+          GH_TOKEN: ""
+        run: |
+          set -euo pipefail
+          export NAME TEAM SHA1
+          NAME=$(sed -n 's/^ *CODE_SIGN_IDENTITY: *//p' project.yml | head -1 | sed 's/^"\(.*\)"$/\1/')
+          TEAM=$(sed -n 's/^ *DEVELOPMENT_TEAM: *//p' project.yml | head -1)
+          [ -n "$NAME" ] && [[ "$TEAM" =~ ^[A-Z0-9]{10}$ ]] || { echo "::error::project.yml doesn't name them"; exit 1; }
+          SHA1=$(blood/pack/certificate.sh find "$NAME" "$TEAM" 2>/dev/null) && [[ "$SHA1" =~ ^[0-9A-F]{40}$ ]] || { echo "::error::No certificate that project.yml names can be used"; exit 1; }
+          SIGNED_IN="$FOLDER" blood/scripts/pack/signed.sh "$SHA1" "$TEAM" 2>&1 |
+            perl -pe 'BEGIN { $| = 1 } s/\Q$ENV{SHA1}\E|Apple Development: .*?\([A-Z0-9]{10}\)|\Q$ENV{NAME}\E/(the certificate)/gi; s/\Q$ENV{TEAM}\E/(the team)/g'
+
+      - name: Publish beta
+        if: needs.check.outputs.plan == 'release'
+        timeout-minutes: 45
+        run: |
+          # What an earlier run built isn't used.
+          rm -rf "${GITHUB_WORKSPACE:?}/blood/build/pack"
+          BLOOD="$(command -v blood)" blood/pack/publish.sh
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=5" \
+            --jq '[.[] | select(.tag_name | startswith("v"))][0] | "Published beta [\(.tag_name)](\(.html_url))"' >> "$GITHUB_STEP_SUMMARY"
+
+      # After the beta, so a labelled PR that changed the app releases its own build.
+      - name: Release to everyone
+        if: needs.check.outputs.promote == 'promote'
+        timeout-minutes: 10
+        run: |
+          blood/pack/promote.sh
+          gh release view --json tagName,url --jq '"Released [\(.tagName)](\(.url)) to everyone"' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up
+        if: always() && steps.blood.outputs.folder != ''
+        timeout-minutes: 5
+        env:
+          FOLDER: ${{ steps.blood.outputs.folder }}
+        run: |
+          # What this job built. This comes to several GB in each checkout.
+          # Both are tried, whatever becomes of the first.
+          cleared=0
+          blood/scripts/pack/clear.sh blood/build || cleared=1
+          case "$FOLDER" in "$RUNNER_TEMP"/blood.??????) ;; *) echo "::error::That isn't the folder of this run"; exit 1 ;; esac
+          chmod -R u+w "$FOLDER" || true
+          rm -rf "$FOLDER"
+          exit "$cleared"
+
+  # By hand, from any branch: has no token to write with, and uploads nothing, not even as a workflow artifact.
+  dry-run:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: [self-hosted, clawban-build-mac]
+    # More than its steps may take together, so that the last one still removes Blood's folder.
+    timeout-minutes: 100
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          clean: false
+          # Nothing after this step has a token, not even one to read with.
+          persist-credentials: false
+
+      # What a cancelled run left in blood/ goes: files that git neither tracks nor ignores. Where they can't be cleared, the job ends here.
+      - name: Clear what an earlier run left
+        timeout-minutes: 5
+        run: blood/scripts/pack/clear.sh blood
+
+      # A clean copy of the commit, in a folder in the job's temporary one. Each step after this one works
+      # in there and begins with "env", which puts the build folders and caches there too. Nothing is installed, no keychain or
+      # setting is changed, and the last step removes the folder. The three steps after "Which certificate" need the certificate and
+      # not each other: each runs whatever came of the one before, and the job fails if any of them did.
+      - name: A folder for all of it
+        id: blood
+        timeout-minutes: 5
+        run: |
+          folder=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXX")
+          echo "folder=$folder" >> "$GITHUB_OUTPUT"
+          # blood/scripts/pack/signed.sh makes sockets in it, and macOS takes no path to one longer than 103 letters.
+          [ ${#folder} -le 75 ] || { echo "::error::The path of this folder has ${#folder} letters, and 75 is the most"; exit 1; }
+          mkdir "$folder/tmp" "$folder/gh"
+          git clone -q --shared --no-checkout "$GITHUB_WORKSPACE" "$folder/repo"
+          git -C "$folder/repo" checkout -q --detach "$GITHUB_SHA"
+          cat > "$folder/env" <<'END'
+          set -euo pipefail
+          export TMPDIR="$FOLDER/tmp" GH_CONFIG_DIR="$FOLDER/gh" GIT_TERMINAL_PROMPT=0
+          export BLOOD="$FOLDER/blood/bin/blood" PATH="$FOLDER/blood/bin:$PATH"
+          cd "$FOLDER/repo"
+          # Runs a command that signs. Neither the certificate's name nor its SHA-1 gets into the log.
+          quiet() {
+            "$@" 2>&1 | SHA1="$(cat "$FOLDER/certificate")" NAME="$(cat "$FOLDER/name")" \
+              perl -pe 'BEGIN { $| = 1 } s/\Q$ENV{SHA1}\E|Apple Development: .*?\([A-Z0-9]{10}\)|\Q$ENV{NAME}\E/(the certificate)/gi'
+          }
+          END
+
+      - name: Its own Blood
+        timeout-minutes: 10
+        env:
+          FOLDER: ${{ steps.blood.outputs.folder }}
+        run: |
+          . "$FOLDER/env"
+          blood/pack/toolchain.sh "$FOLDER/blood"
+
+      # The one that a release takes, by the same tool. The log says its kind and its team.
+      - name: Which certificate
+        id: certificate
+        timeout-minutes: 2
+        env:
+          FOLDER: ${{ steps.blood.outputs.folder }}
+        run: |
+          . "$FOLDER/env"
+          name=$(sed -n 's/^ *CODE_SIGN_IDENTITY: *//p' project.yml | head -1 | sed 's/^"\(.*\)"$/\1/')
+          team=$(sed -n 's/^ *DEVELOPMENT_TEAM: *//p' project.yml | head -1)
+          [ -n "$name" ] && [[ "$team" =~ ^[A-Z0-9]{10}$ ]] || { echo "::error::project.yml doesn't name them"; exit 1; }
+          printf '%s' "$name" > "$FOLDER/name"
+          printf '%s' "$team" > "$FOLDER/team"
+          if ! blood/pack/certificate.sh find "$name" "$team" > "$FOLDER/certificate" 2> "$FOLDER/why"; then
+            case "$(cat "$FOLDER/why")" in
+              *"of another team or expired"*) why="there are only expired ones, or some of another team" ;;
+              *"no signing identity"*) why="there is none with the name in project.yml" ;;
+              *"can't be read from the keychain"*) why="one with that name can't be read" ;;
+              *) why="the tool that looks for it failed" ;;
+            esac
+            echo "::error::No certificate: $why"; exit 1
+          fi
+          [[ "$(cat "$FOLDER/certificate")" =~ ^[0-9A-F]{40}$ ]] || { echo "::error::No certificate: the tool named none"; exit 1; }
+          echo "Apple Development, team $team"
+
+      # Whether an app without the entitlement for it loads a Sparkle that the same certificate signed.
+      - name: Signing trial
+        timeout-minutes: 10
+        env:
+          FOLDER: ${{ steps.blood.outputs.folder }}
+        run: |
+          . "$FOLDER/env"
+          quiet env TRIAL_IN="$TMPDIR" blood/scripts/pack/signtrial/trial.sh "$(cat "$FOLDER/certificate")" | tee "$FOLDER/trial.log"
+          [ "$(tail -1 "$FOLDER/trial.log")" = "ANSWER: it loads without the entitlement" ]
+
+      - name: Whom the engine listens to
+        if: ${{ !cancelled() && steps.certificate.outcome == 'success' }}
+        timeout-minutes: 20
+        env:
+          FOLDER: ${{ steps.blood.outputs.folder }}
+        run: |
+          . "$FOLDER/env"
+          quiet env SIGNED_IN="$FOLDER" blood/scripts/pack/signed.sh "$(cat "$FOLDER/certificate")" "$(cat "$FOLDER/team")"
+
+      - name: Dry run
+        if: ${{ !cancelled() && steps.certificate.outcome == 'success' }}
+        timeout-minutes: 30
+        env:
+          FOLDER: ${{ steps.blood.outputs.folder }}
+        run: |
+          . "$FOLDER/env"
+          quiet env PACK_SIGN="$(cat "$FOLDER/certificate")" blood/pack/publish.sh --dry-run --out "$FOLDER/out" --team "$(cat "$FOLDER/team")"
+
+      - name: Clean up
+        if: always() && steps.blood.outputs.folder != ''
+        timeout-minutes: 5
+        env:
+          FOLDER: ${{ steps.blood.outputs.folder }}
+        run: |
+          case "$FOLDER" in "$RUNNER_TEMP"/blood.??????) ;; *) echo "::error::That isn't the folder of this run"; exit 1 ;; esac
+          chmod -R u+w "$FOLDER" || true
+          rm -rf "$FOLDER"

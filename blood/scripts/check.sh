@@ -1,6 +1,7 @@
 #!/bin/bash
 # What a change under blood/ has to pass: always the facts, and of `blood check`, lint, the tests and the slow
 # steps those that the change against the base (origin/main) needs. It names what it left out, and what it can't tell, it runs. Usage: check.sh [--all | --release | --base REF]
+# The sanitizers, `asan` and `ubsan`, run only with --all (NOT_FOR_A_PULL in facts.py).
 # --release is what the release job runs: all but the steps that are run by hand before (NOT_FOR_A_RELEASE in facts.py).
 # The slow steps run side by side, each with a database of its own, which stays for the next time.
 # It opens no window and takes no focus; scripts/drive/play.sh is for that.
@@ -28,7 +29,7 @@ echo "ok    version: $have, macOS $(sw_vers -productVersion | cut -d. -f1)"
 echo "      head $(git rev-parse HEAD), tree $(git rev-parse 'HEAD^{tree}')${changes:-}"
 # How busy the Mac is, over 1, 5 and 15 minutes: a slow check may have that for a reason.
 # And how many programs of ours run, wherever they come from: what an earlier check left behind shows here. Of anything else it says nothing.
-ours() { ps -axo comm= | awk -F/ '$NF == "blood" { b++ } $NF ~ /^[Cc]lawban/ { c++ } /\/build\/db\/|\/rust\/target\// { t++ } END { printf "%d blood, %d clawban, %d of our tests", b, c, t }'; }
+ours() { ps -axo comm= | awk -F/ '$NF == "blood" { b++ } $NF ~ /^[Cc]lawban/ { c++ } /\/build\/db\// { t++ } END { printf "%d blood, %d clawban, %d of our tests", b, c, t }'; }
 # Of the cores' time in the last second, as macOS may count threads that wait into its load.
 busy() { top -l 2 -n 0 -s 1 | awk '/^CPU usage/ { idle = $7 } END { printf "%.0f%%", 100 - idle }'; }
 load() { echo "      load $(sysctl -n vm.loadavg | tr -d '{}' | xargs), $(sysctl -n hw.ncpu) cores $(busy) busy; $(ours)"; }
@@ -61,15 +62,15 @@ step() { local name="$1"; shift; own "$@" >"$logs/$name.log" 2>&1 & names+=("$na
 some() { ! runs "$1" || step "$@"; }
 # `facts.py beside` stands before every step that keeps the Mac busy: it lets another check's second run go first. This is for a step that is a function here.
 beside() { export logs; export -f shows "$1"; scripts/facts.py beside bash -c "$1"; }
-# Whether a busy Mac may be why NAME failed: `test`, `box` and the hands' scripts end with 75 then. In a sanitizer's step it may be when no more than 10
+# Whether a busy Mac may be why NAME failed: `test`, `box`, `guard` and the hands' scripts end with 75 then. In a sanitizer's step it may be when no more than 10
 # tests gave a wrong answer or came too late. What the sanitizer itself found, or a program that crashed, is red at once. LOG NAME CODE
 only_late() {
-    if [[ "$2" =~ ^(hands|box|test)$ ]]; then [ "$3" = 75 ]; return; fi
+    if [[ "$2" =~ ^(guard|hands|box|test)$ ]]; then [ "$3" = 75 ]; return; fi
     [[ "$2" = *san ]] && ! grep -qE "Sanitizer: |^ *crash cases=" "$1" && grep -qE " failed=([1-9]|10) .*refused=0" "$1"
 }
 step deps scripts/facts.py deps
 step map scripts/facts.py map
-guard() { scripts/grouped_tests.py && scripts/facts_tests.py; }
+guard() { scripts/grouped_tests.py && scripts/facts_tests.py && scripts/workshop/facts_tests.py; }
 step guard guard
 hands() { scripts/measure/usage_tests.sh && scripts/measure/beside_tests.sh && scripts/drive/play_tests.sh && scripts/update/gate_tests.sh; }
 some hands beside hands
@@ -105,19 +106,18 @@ phone() { scripts/ios/files_tests.sh && scripts/ios/waits_tests.sh && scripts/io
 some phone phone
 # Beside the tests, and one after the other, as they share a database: the programs of the last steps, and the app.
 built=()
-for name in engine mcp recover build; do if runs $name; then built+=($name); fi; done
+for name in engine mcp workshop recover build; do if runs $name; then built+=($name); fi; done
 [ ${#built[@]} = 0 ] || step build scripts/facts.py beside scripts/facts.py build "${built[@]}"
 
-# What gets another run. The hands' scripts all do, as those after the late one didn't run.
+# What gets another run. The hands' and the guard's scripts all do, as those after the late one didn't run.
 quiet() { own scripts/facts.py quiet $((end - SECONDS)) "$@"; }
-alone() { case "$1" in hands) export -f hands; quiet bash -c hands ;; box) quiet scripts/drive/box_tests.sh ;; *) quiet scripts/grouped.py --again "$logs/$1.log" "$1" ;; esac; }
+alone() { case "$1" in guard|hands) export -f "$1"; quiet bash -c "$1" ;; box) quiet scripts/drive/box_tests.sh ;; *) quiet scripts/grouped.py --again "$logs/$1.log" "$1" ;; esac; }
 failed=0 again=()
 for i in "${!names[@]}"; do
     name="${names[$i]}"
     wait "${pids[$i]}"; code=$?
     if [ $code = 0 ]; then
         echo "ok    $name: $(tail -1 "$logs/$name.log")"
-        [ "$name" != lines ] || sed '$d; s/^/        /' "$logs/$name.log"
         [ "$name${GITHUB_ACTIONS:+ there}" != "box there" ] || sed 's/^/        /' "$logs/$name.log"
     else
         if only_late "$logs/$name.log" "$name" $code; then again+=("$name"); else failed=1; fi
@@ -143,7 +143,7 @@ done
 
 # These start real programs and look at the clock, so they come last, when this check builds and tests nothing any more. Beside each other they don't mind.
 names=() pids=()
-for name in engine mcp pack recover; do
+for name in engine mcp workshop pack recover; do
     if [ $name = pack ]; then some pack scripts/facts.py beside scripts/pack/check.sh; else some $name scripts/facts.py beside "scripts/$name/check.sh" --built; fi
 done
 for i in "${!names[@]}"; do

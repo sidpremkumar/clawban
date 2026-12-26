@@ -141,10 +141,10 @@ pub fn Toasts.on<Msg>(mut ts: Toasts, what: ToastIn, mut cmds: ui.Cmds<Msg>, wra
 pub fn toasts<Msg>(mut v: ui.View<Msg>, ts: Toasts, t: Theme, send: |ToastIn| -> Msg from {}) {
     if ts.is_empty() { return }
     let wide = std.num.min(std.num.max(t.scaled(340.0), 300.0), 460.0)
-    v.row("toasts", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.all(SPACE_LG), style: v.style(ui.Style { overlay: true, blocks_input: false, fade_enter: true }) }) { mut v =>
+    v.row("toasts", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.all(SPACE_LG), style: v.style(coming(ui.Style { overlay: true, blocks_input: false }, COMING, -6.0)) }) { mut v =>
         v.col("stack", ui.Box { w: pt(wide), gap: SPACE_MD }) { mut v =>
             // What hears the pointer and Escape has to be the overlay: Blood gives neither to a box that one covers.
-            let own = v.style(ui.Style { overlay: true, animate: true, fade_enter: true, fade_exit: true })
+            let own = v.style(coming(ui.Style { overlay: true, animate: true, fade_exit: true }, COMING, -6.0))
             for s in ts.shown {
                 v.stack_ix(s.id, ui.Box { style: own }) { mut v =>
                     // Holding it under the pointer makes a toast a stop for Tab, so there Escape dismisses it.

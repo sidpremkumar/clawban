@@ -30,7 +30,7 @@ pub fn members(text: [u8]) -> Vec<Extra> fails { std.json.Bad } {
     out
 }
 
-/// An object of `parts` in the order of their keys, as the Rust app writes its files.
+/// An object of `parts` in the order of their keys, as the older app writes its files.
 pub fn object(mut parts: Vec<Extra>) -> str {
     parts.sort_by { a, b => std.bytes.of_str(a.key).cmp(std.bytes.of_str(b.key)) }
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
@@ -106,7 +106,7 @@ impl<T: std.Json> std.Json for Kept<T> {
     fn absent() -> Kept<T> fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "an object", found: .Missing } }
 }
 
-/// A place in an order. A whole number is written `3.0`, as the Rust app does.
+/// A place in an order. A whole number is written `3.0`, as the older app does.
 @derive(Copy, Eq)
 pub struct Order { pub value: f64 = 0.0 }
 

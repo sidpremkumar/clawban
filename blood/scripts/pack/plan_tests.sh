@@ -1,6 +1,6 @@
 #!/bin/bash
 # What scripts/ci-release-plan.sh counts as a change of the app, and when scripts/ci-promote-plan.sh releases. It runs the
-# real scripts in a made-up repo with a stand-in for gh. That all files count which the five programs are built from is taken from the workspace itself. Usage: plan_tests.sh
+# real scripts in a made-up repo with a stand-in for gh. That all files count which the seven programs are built from is taken from the workspace itself. Usage: plan_tests.sh
 set -uo pipefail
 cd "$(dirname "$0")/../../.." || exit 1
 root="$PWD" failed=0
@@ -26,7 +26,7 @@ counts() { (eval "$patterns"; /usr/bin/grep -E "$APP" | /usr/bin/grep -Ev "$NOT_
 # From an entry's package.blood to those it names, and so on, but not those that are only for its tests. A file belongs to the package in the
 # deepest folder above it.
 cd blood || exit 1
-packages=(mac engine/main mcp/server mcp/bridge rex/hook)
+packages=(mac engine/main mcp/server mcp/bridge recover/beside rex/hook workshop/main)
 for ((i = 0; i < ${#packages[@]}; i++)); do
     [ -f "${packages[$i]}/package.blood" ] || { echo "FAIL  there is no package ${packages[$i]}"; exit 1; }
     while IFS= read -r one; do
@@ -44,7 +44,7 @@ sed -n '/members:/,/\]/s/.*"\(.*\)".*/\1/p' workspace.blood >"$T/members"
 cd .. || exit 1
 counts <"$T/built" | sort >"$T/counted"
 missing="$(comm -23 "$T/built" "$T/counted")"
-is "of $(wc -l <"$T/built" | tr -d ' ') files that the five programs are built from, those that wouldn't count" "${missing:-none}" none
+is "of $(wc -l <"$T/built" | tr -d ' ') files that the seven programs are built from, those that wouldn't count" "${missing:-none}" none
 # What else counts goes into the bundle, or makes it.
 more="$(command git -C "$root" ls-files -co --exclude-standard blood | counts | sort | comm -13 "$T/built" - | tr '\n' ' ')"
 is "what counts besides" "$more" "blood/pack/AppIcon.icns blood/pack/info.sh blood/pack/pack.sh blood/pack/sparkle.sh blood/pack/toolchain.sh "
@@ -104,7 +104,7 @@ is "a change of the iPhone's own" "$(both Change blood/ios/main.blood blood/ios/
 is "of what both apps are built from" "$(both Change blood/kit/a.blood)" "Mac release, iPhone testflight"
 is "  the pages' rule too" "$(both Change blood/shell/native/ahead.h)" "Mac release, iPhone testflight"
 is "of the Mac's own" "$(both Change blood/shell/native/page.m blood/mac/main.blood)" "Mac release, iPhone none"
-is "of what uploads" "$(both Change Sources/ClawbanIOS/Assets.xcassets/Contents.json project.yml scripts/app-store.sh scripts/testflight.sh docs/ios.md blood/pack/release.txt)" "Mac none, iPhone none"
+is "of what uploads" "$(both Change Sources/a.swift project.yml scripts/app-store.sh scripts/testflight.sh docs/ios.md blood/pack/release.txt)" "Mac none, iPhone none"
 is "of the tests of both" "$(both Change blood/ios/a_tests.blood blood/ios/app/PhoneTests.swift blood/kit/a_tests.blood)" "Mac none, iPhone none"
 is "one that opts out of the upload" "$(both 'Change [skip testflight]' blood/kit/a.blood)" "Mac release, iPhone none"
 uploaded 9; plan Change blood/ios/a.blood >/dev/null; plan Change docs/a.md >/dev/null

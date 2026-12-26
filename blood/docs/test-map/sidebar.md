@@ -8,11 +8,11 @@
 | `mac/src/shell/sidebar/list_tests.rs` `a_redraw_looks_at_no_more_boards_when_there_are_more` | `sidebar/sidebar_tests.blood` "a redraw lists nothing again, and more boards draw no more rows" |
 | `mac/src/shell/sidebar/list_tests.rs` `a_redraw_lists_nothing_again` | `sidebar/sidebar_tests.blood` "a redraw lists nothing again, and more boards draw no more rows" |
 | `mac/src/shell/sidebar/list_tests.rs` `a_new_inbox_item_is_counted` | `sidebar/sidebar_tests.blood` "a row says what waits, or else what is open". Counting is the engine's, and the words in the menu bar are step 8's |
-| `mac/src/shell/sidebar/list_tests.rs` `an_agent_is_listed_as_it_starts_and_moves_when_it_finishes` | `sidebar/sidebar_tests.blood` "agents of all boards are listed by what they are up to, and move as the time passes without another page". That the page has it as it starts is the engine's |
+| `mac/src/shell/sidebar/list_tests.rs` `an_agent_is_listed_as_it_starts_and_moves_when_it_finishes` | not covered: the sidebar lists no agents any more. Work and Home's "Still Going" have them |
 | `mac/src/shell/sidebar/list_tests.rs` `a_board_comes_and_goes` | `sidebar/sidebar_tests.blood` "a board comes and goes" |
-| `mac/src/shell/sidebar/list_tests.rs` `time_alone_changes_the_rows` | `sidebar/sidebar_tests.blood` "agents of all boards are listed by what they are up to, and move as the time passes without another page" and "a card that a coordinator has counts once its time is over, without another page" |
-| `mac/src/shell/sidebar/agents.rs` `a_run_is_timed_in_whole_minutes` | `sidebar/sidebar_tests.blood` "agents of all boards are listed by what they are up to, and move as the time passes without another page" |
-| `mac/src/shell/sidebar/agents.rs` `a_pull_request_is_named_by_its_repo_and_number` | `sidebar/sidebar_tests.blood` "an agent with work to review opens its pull request, and of several the user picks one" |
+| `mac/src/shell/sidebar/list_tests.rs` `time_alone_changes_the_rows` | `sidebar/sidebar_tests.blood` "a card that a coordinator has counts once its time is over, without another page" |
+| `mac/src/shell/sidebar/agents.rs` `a_run_is_timed_in_whole_minutes` | not covered: the sidebar lists no agents any more. Work and Home's "Still Going" have them |
+| `mac/src/shell/sidebar/agents.rs` `a_pull_request_is_named_by_its_repo_and_number` | not covered: the sidebar lists no agents any more. Work and Home's "Still Going" have them |
 | `mac/src/shell/sidebar/suggested_tests.rs` `projects_without_a_board_are_offered_until_they_have_one_or_are_dismissed` | `sidebar/sidebar_tests.blood` "projects without a board are offered until they have one or are dismissed". Which have none is the engine's to say |
 | `mac/src/shell/sidebar/suggested_tests.rs` `the_section_folds_up_and_that_is_remembered` | `sidebar/sidebar_tests.blood` "the suggested projects fold up". The window that keeps it comes with the program |
 | `mac/src/shell/sidebar/suggested_tests.rs` `completed_boards_come_first_and_fold_by_themselves` | `sidebar/sidebar_tests.blood` "a completed board has a check in its row, under a title that folds" |
@@ -37,9 +37,10 @@ New here, all in `sidebar/sidebar_tests.blood`, because boards change while some
 - "new boards leave the rows on screen where they are"
 - "what is held is let go when it is scrolled out of reach"
 
-And because no Rust test has them: "review boards stand under PR Review, which offers the one that isn't there" and "a row's tooltip
+And because no Rust test has them: "a review board stands among the projects" and "a row's tooltip
 says what its signs mean".
 
-What differs from Rust: the sidebar's edge also moves with the arrow keys, since Blood makes a stop for Tab of whatever listens to
-the pointer; a board's menu has "Rename", which in Rust only the pencil does; and the
-tooltips of a board's count and warning belong to its whole row, because the pencil takes their place under the pointer.
+What differs from Rust: review boards stand among the projects, and a board becomes one in its own menu; the sidebar's edge also moves
+with the arrow keys, since Blood makes a stop for Tab of whatever listens to the pointer; a board's menu has "Rename", which in Rust
+only the pencil does; and the tooltips of a board's count and warning belong to its whole row, because the pencil takes their place
+under the pointer.

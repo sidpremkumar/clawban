@@ -433,7 +433,7 @@ priv fn draw_what(mut v: ui.View<ListIn>, l: List, i: u64, t: kit.Theme) {
     match l.lines[i].what {
         .Column { col } => v.row("title", ui.Box { gap: 6.0, align: .Center, pad: ui.Insets { left: 8.0, right: 8.0, bottom: 1.0 } }) { mut v =>
             kit.dot(mut v, "dot", 8.0, l.cols[col].color.color())
-            v.text("words", l.cols[col].title, t.strong(mut v, .Meta, .TextDim))
+            v.text("words", t.named(l.cols[col].title), t.name_words(mut v, .Meta, .TextDim))
             v.text("count", "${l.shown_in(col)}", t.words(mut v, .Mono, .TextFaint))
         }
         .Card { at } => draw_card_row(mut v, l, at, i, t)
@@ -445,10 +445,10 @@ priv fn draw_what(mut v: ui.View<ListIn>, l: List, i: u64, t: kit.Theme) {
 priv fn List.shown_in(l: List, col: u64) -> u64 { l.lines.count({ line => line.what is .Card { at } && at.col == col }) }
 
 /// What the row says of the agent, in a few words, and how it looks.
-priv fn state_of(a: Agent) -> (str, kit.Tone) {
+priv fn state_of(a: Agent, t: kit.Theme) -> (str, kit.Tone) {
     match a {
         .None { .. } => ("", .TextFaint), .Starting => ("Starting…", .Purple), .Working { .. } => ("Running", .Purple)
-        .Waiting { asks, .. } => (asks.clone(), .AmberText), .Failed { why, .. } => (why.clone(), .RedText)
+        .Waiting { asks, .. } => (asks.clone(), t.asking_tone(.AmberText)), .Failed { why, .. } => (why.clone(), .RedText)
         .Holding { says, .. } => (says.clone(), .TextFaint), .Quiet { says } => (says.clone(), .TextFaint)
     }
 }
@@ -456,7 +456,7 @@ priv fn state_of(a: Agent) -> (str, kit.Tone) {
 priv fn draw_card_row(mut v: ui.View<ListIn>, l: List, at: Slot, i: u64, t: kit.Theme) {
     let (card, picked) = (l.card(at), l.is_picked(i))
     let col = l.cols[at.col]
-    let (state, tone) = state_of(card.agent)
+    let (state, tone) = state_of(card.agent, t)
     let says = if !(l.kept is .Working) || state == "" { state } else { "${col.title} · $state" }
     v.stack("row", ui.Box { w: .Fill }) { mut v =>
         hidden(mut v, if says == "" { card.title } else { "${card.title}, $says" }, picked, t, .Do { out: .Card { card: card.id.clone() } })
@@ -468,7 +468,7 @@ priv fn draw_card_row(mut v: ui.View<ListIn>, l: List, at: Slot, i: u64, t: kit.
                 match card.agent {
                     .Starting | .Working { .. } => kit.spinner(mut v, "works", .Purple, t.scaled(10.0))
                     .Failed { .. } => kit.symbol(mut v, "icon", "xmark.octagon.fill", t.icon(.Meta), t.color(.Red))
-                    .Waiting { .. } => kit.symbol(mut v, "icon", "exclamationmark.circle.fill", t.icon(.Meta), t.color(.Amber))
+                    .Waiting { .. } => kit.symbol(mut v, "icon", "exclamationmark.circle.fill", t.icon(.Meta), t.color(t.asking_tone()))
                     _ => kit.dot(mut v, "dot", 6.0, t.laid(col.color, 0.75))
                 }
             }

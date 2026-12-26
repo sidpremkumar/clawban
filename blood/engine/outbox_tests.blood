@@ -87,6 +87,21 @@ test "a message that fails is tried five times, then the user hears of it and ca
     }
 }
 
+test "the user clears given-up messages by their ids, and nothing else goes" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        let o: Owner = opened("one")?
+        for (id, board, given_up) in [("old", HOME, Option<str>.Some("No.")), ("older", HOME, .Some("No.")), ("unseen", HOME, .Some("No.")), ("waits", HOME, .None), ("theirs", base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 9 } }, .Some("No."))] {
+            o.boards.value.outbox.push(json.keep(data.Letter { at: AT, board, given_up: given_up.clone(), id: id.clone(), lines: [json.keep(data.LetterLine { text: id.clone() })], seat: .Captain, since: AT }))
+        }
+        let clears: fn(data.Caller, str) -> data.Ask = { by, change => data.Ask { change: change.clone(), by, command: .Crew(.DropGivenUp { board: HOME, letters: ["old", "older", "waits", "theirs"] }) } }
+        for by in [data.Caller.Agent, .Clawban] { assert why(try o.act(clears(by, "a"), AT)).starts_with("Only the user") }
+        assert texts(o).len() == 5
+        assert o.act(clears(.User, "b"), AT)?.notes == ["2 messages are cleared."] && texts(o) == ["unseen", "waits", "theirs"]
+        assert texts(opened("two")?) == ["unseen", "waits", "theirs"]
+        assert o.act(clears(.User, "c"), AT)?.notes == ["There is nothing to clear."]
+    }
+}
+
 test "messages for one seat go in their order, and those that wait go together" {
     provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
         let o: Owner = opened("one")?
@@ -164,7 +179,7 @@ test "a message whose board or mission is gone is given up, shown for a day and 
     }
 }
 
-test "a message that waited for more than a day, as after a spell with the Rust app, is shown and never sent by itself" {
+test "a message that waited for more than a day, as after a spell with the older app, is shown and never sent by itself" {
     provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
         let o: Owner = opened("one")?
         seat_somebody(mut o)
@@ -200,12 +215,12 @@ test "a new line isn't given up with an old letter: it joins for an hour, and go
     }
 }
 
-test "the age is the message's own, whatever the Rust app saved in between" {
+test "the age is the message's own, whatever the older app saved in between" {
     provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
         let o: Owner = opened("one")?
         seat_somebody(mut o)
         let _ = o.act(asking("a", "tell one"), AT)?
-        // Days later the Rust app changes something and sends messages of its own. It writes the file anew, with a list it doesn't know.
+        // Days later the older app changes something and sends messages of its own. It writes the file anew, with a list it doesn't know.
         let file: files.Folder = files.Folder.open(FOLDER)?
         let theirs: std.json.Value = std.json.Value.parse(std.text.from_utf8_lossy(file.load(FILE, MOST_BYTES)? ?? []))?
         file.save(FILE, std.bytes.of_str(std.json.encode<std.json.Value>(theirs).replace("Water", "Dig")))?

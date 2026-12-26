@@ -1,0 +1,153 @@
+/// The list: every task and mission of the shown projects under its state, with a mission's stages and a card's subtasks folded into it.
+namespace screens.work
+
+/// One line of work, and what a press on it opens. `under` is the key of the one it is folded into.
+struct Item { key: str, subject: Subject, stands: Stands, title: str, about: str, at: Option<base.Moment> = .None, under: str = "", kids: u64 = 0 }
+
+@derive(Eq) enum Line { Heading { state: State, count: u64, open: bool }, Row(str), Nothing, Cut }
+
+fn line_key(line: Line) -> str { match line { .Heading { state, .. } => "heading-${state.label()}", .Row(key) => key.clone(), .Nothing => "nothing", .Cut => "cut" } }
+
+fn card_title(row: data.CardRow) -> str { if row.issue is .Some(issue) { "$issue ${row.title}" } else { row.title.clone() } }
+
+priv fn Work.card_item(s: Work, row: data.CardRow, asks: bool, under: str) -> Item {
+    let stands = of_card(row, asks, s.role_of(row), s.now)
+    // What the pill says isn't said twice.
+    let says = row.says.clone() ?? ""
+    Item { key: "card-${row.id.text()}", subject: .Card(row.id), title: card_title(row), about: if says == stands.pill { "" } else { says }, at: if row.waiting_since.is_some() { row.waiting_since } else { row.agent_since }, under: under.clone(), stands: move stands }
+}
+
+/// Each card is looked at a few times, however many there are: what belongs to what is found by id.
+fn Work.all_items(s: Work) -> Vec<Item> {
+    let out: Vec<Item> = []
+    let (asking, asking_missions) = s.asking()
+    for board in s.listed() {
+        // Until its page is there, the cards with an agent are known.
+        let read = s.read_at(board)
+        let agents: Vec<data.CardRow> = if read.is_some() { [] } else { [row.clone() for row in s.boards.agents if row.board == board] }
+        let cards: [data.CardRow] = if read is .Some(i) { s.reads_of[i].page.cards } else { agents }
+        let none: Vec<data.MissionRow> = []
+        let missions: [data.MissionRow] = if s.missions.view_of().find_index({ one => one.board == board }) is .Some(i) { s.missions[i].page.missions } else { none }
+        // Where each card is, those of each mission, and the subtasks of each card, in the order of the board.
+        let at: Map<base.Id<base.of.Card>, u64> = Map.new()
+        let joined: Map<base.Id<base.of.Mission>, Vec<u64>> = Map.new()
+        let subtasks: Map<base.Id<base.of.Card>, Vec<u64>> = Map.new()
+        for i in 0..cards.len() {
+            at.insert(cards[i].id, i)
+            if cards[i].mission is .Some(id) { let of = joined.ensure(id, []); joined.push_at(of, i) }
+            if cards[i].parent is .Some(id) { let of = subtasks.ensure(id, []); subtasks.push_at(of, i) }
+        }
+        let staged: Set<base.Id<base.of.Card>> = Set.new()
+        for row in missions {
+            let key = "mission-${row.mission.id.text()}"
+            let subject: Subject = .Mission { board, mission: row.mission.id }
+            let kids: Vec<Item> = []
+            for stage in row.stages {
+                let card: Option<u64> = if stage.stage.card_id is .Some(id) { at.lookup(id) } else { .None }
+                if card is .Some(i) { let _ = staged.insert(cards[i].id) }
+                let stands = of_stage(stage, if card is .Some(i) { .Some(of_card(cards[i], asking.contains(cards[i].id), s.role_of(cards[i]), s.now)) } else { .None })
+                kids.push(Item { key: "$key-${stage.tag}", subject: if card is .Some(i) { .Card(cards[i].id) } else { subject }, stands: move stands, title: "${stage.tag} ${stage.stage.title}", about: "", under: key.clone() })
+            }
+            // Cards that joined the mission and are none of its stages.
+            for i in joined.lookup(row.mission.id) ?? [] { if staged.insert(cards[i].id) { kids.push(s.card_item(cards[i], asking.contains(cards[i].id), key)) } }
+            let merged: u64 = [true for stage in row.stages if stage.stands == .Merged].len()
+            out.push(Item { key: key.clone(), subject, stands: of_mission(row, asking_missions.contains(row.mission.id)), title: row.mission.title.clone(), about: if row.stages.is_empty() { row.mission.goal.clone() } else { "$merged of ${kit.counted(row.stages.len(), "stage")} merged" }, kids: kids.len() })
+            out.append_move(move kids)
+        }
+        for row in cards {
+            // A subtask stands in the task it is part of, as long as that is a line of its own.
+            if staged.contains(row.id) || has_parent(row, cards, at, staged) { continue }
+            let item = s.card_item(row, asking.contains(row.id), "")
+            let kids = [s.card_item(cards[i], asking.contains(cards[i].id), item.key) for i in subtasks.lookup(row.id) ?? [] if !staged.contains(cards[i].id) && has_parent(cards[i], cards, at, staged)]
+            item.kids = kids.len()
+            out.push(move item)
+            out.append_move(move kids)
+        }
+    }
+    out
+}
+
+/// Whether the card is a subtask of one that stands in the list itself. `at` says where in `cards` each one is.
+priv fn has_parent(row: data.CardRow, cards: [data.CardRow], at: Map<base.Id<base.of.Card>, u64>, staged: Set<base.Id<base.of.Card>>) -> bool {
+    let .Some(parent) = row.parent else { return false }
+    at.lookup(parent) is .Some(i) && cards[i].parent.is_none() && !staged.contains(parent)
+}
+
+/// Done is folded until the user opens it, and all others are open until they fold them.
+fn Work.is_unfolded(s: Work, state: State) -> bool { s.turned.contains("state-${state.label()}") == (state == .Done) }
+
+fn Work.all_lines(s: Work) -> Vec<Line> {
+    let out: Vec<Line> = []
+    for state in STATES {
+        let tops: Vec<u64> = [i for i in 0..s.items.len() if s.items[i].under == "" && s.items[i].stands.state == state]
+        if tops.is_empty() { continue }
+        let open = s.is_unfolded(state)
+        out.push(.Heading { state, count: tops.len(), open })
+        if !open { continue }
+        for i in tops {
+            let key = s.items[i].key.clone()
+            out.push(.Row(key.clone()))
+            // They come right after the one they are folded into.
+            if s.turned.contains(key) { for kid in i + 1..i + 1 + s.items[i].kids { out.push(.Row(s.items[kid].key.clone())) } }
+        }
+    }
+    if out.is_empty() { out.push(.Nothing) }
+    if s.is_cut() { out.push(.Cut) }
+    out
+}
+
+fn draw_list(mut v: ui.View<In>, s: Work, t: kit.Theme) {
+    kit.scroll(mut v, "list", "Work by state", s.list, kit.ScrollLook {}, t, { what => In.List { what } }) { mut v, i =>
+        let line = s.lines[i].clone()
+        kit.held(mut v, line_key(line), s.list, i, ui.Insets { left: AROUND, right: AROUND, bottom: if i + 1 == s.lines.len() { AROUND } else { 0.0 } }) { mut v => draw_line(mut v, s, line, i == 0, t) }
+    }
+}
+
+priv fn draw_line(mut v: ui.View<In>, s: Work, line: Line, is_first: bool, t: kit.Theme) {
+    match line {
+        .Heading { state, count, open } => draw_heading(mut v, state, count, open, is_first, t)
+        .Row(key) => if s.items.find({ one => one.key == key }) is .Some(item) { draw_item(mut v, s, item, t) }
+        .Nothing => kit.empty_state(mut v, "nothing", .Empty, "checklist", "No work yet", "What you ask for, and what your agents do about it, stands here.", t) { _ => }
+        .Cut => v.text("cut", "These are the first $MOST_BOARDS projects. Pick one above to see the others.", t.words(mut v, .Meta, .TextDim))
+    }
+}
+
+priv fn draw_heading(mut v: ui.View<In>, state: State, count: u64, open: bool, is_first: bool, t: kit.Theme) {
+    v.col("whole", ui.Box { pad: ui.Insets { top: if is_first { 0.0 } else { 14.0 }, bottom: 2.0 } }) { mut v =>
+        kit.fold(mut v, "fold", state.label(), open, t, .Turn { key: "state-${state.label()}" }) { mut v => v.text("count", "$count", t.words(mut v, .Mono, .TextFaint)) }
+    }
+}
+
+priv fn draw_item(mut v: ui.View<In>, s: Work, item: Item, t: kit.Theme) {
+    let is_open = s.turned.contains(item.key)
+    v.row("whole", ui.Box { align: .Center, gap: 2.0, pad: ui.Insets { left: if item.under == "" { 0.0 } else { t.scaled(26.0) } } }) { mut v =>
+        v.stack("turn", ui.Box { w: kit.pt(t.scaled(24.0)), h: kit.pt(t.scaled(24.0)) }) { mut v =>
+            if item.kids > 0 { kit.icon_button(mut v, "press", if is_open { "Fold ${item.title}" } else { "Unfold ${item.title}" }, if is_open { "chevron.down" } else { "chevron.right" }, kit.ButtonLook { kind: .Bare }, t, .Turn { key: item.key.clone() }) }
+        }
+        v.stack("line", ui.Box { h: kit.pt(t.scaled(22.0) + 12.0) }) { mut v =>
+            kit.pressable(mut v, "${item.title}, ${item.stands.state.label()}", kit.RowLook {}, t, .Open(item.subject))
+            kit.row_face(mut v, 8.0, 10.0) { mut v =>
+                kit.dot(mut v, "dot", 7.0, t.color(item.stands.state.tone()))
+                v.row("words", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    kit.one_line(mut v, "title", item.title, t.words(mut v, .Body, .Text))
+                    // Only what may be long shares the room with the title, so that all short words and pills end at the right.
+                    if item.about != "" && s.width >= 620.0 {
+                        let look = t.words(mut v, .Meta, .TextFaint)
+                        if item.about.len() > 40 { kit.one_line(mut v, "about", item.about, look) } else { v.text("about", item.about, look) }
+                    }
+                    if item.stands.pill != "" { draw_pill(mut v, item.stands, t) }
+                }
+                if s.project.is_none() && item.under == "" && s.board_name(item) != "" { v.text("project", s.board_name(item), t.words(mut v, .Meta, .TextDim)) }
+                if item.at is .Some(at) { v.text("at", s.now.since(at).compact(), t.words(mut v, .Mono, .TextFaint)) }
+            }
+        }
+    }
+}
+
+fn draw_pill(mut v: ui.View<In>, it: Stands, t: kit.Theme) {
+    kit.badge(mut v, "pill", base.first_chars(it.pill, 44), kit.BadgeLook { as_: .Pill, tint: if it.state is .NeedsYou { .Some(t.shade(.Amber)) } else { .None } }, t)
+}
+
+priv fn Work.board_name(s: Work, item: Item) -> str {
+    match item.subject { .Mission { board, .. } => s.name_of(board), .Card(id) => if s.row_of(id) is .Some(row) { s.name_of(row.board) } else { "" } }
+}

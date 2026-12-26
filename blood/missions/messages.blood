@@ -1,4 +1,4 @@
-/// What a mission says to its mate, the captain and the minion while it is planned, in the Rust app's words.
+/// What a mission says to its mate, the captain and the minion while it is planned, in the older app's words.
 namespace missions
 
 /// `D1 Ask on conflict; D2 50`.
@@ -14,6 +14,12 @@ fn declined(m: data.Mission) -> str {
 
 fn answered(m: data.Mission, d: data.Decision) -> str {
     "[Clawban] Decision D${d.number} on mission \"${base.noted(m.title)}\" (the user's words): ${base.in_a_line(d.question)} -> ${d.answer}"
+}
+
+/// The user's own words in the place of what the mate assumed.
+fn assumed_anew(m: data.Mission, old: str, new: str) -> str {
+    let now: str = if new.trim().is_empty() { "Don't assume it any more." } else { "Now: ${base.noted(new, SAID_MOST)}" }
+    "[Clawban] The user changed what you assumed on mission \"${base.noted(m.title)}\". Before: ${base.noted(old, SAID_MOST)}. $now"
 }
 
 fn kept_planning(m: data.Mission, note: Option<str>) -> str {

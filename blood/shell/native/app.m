@@ -64,10 +64,18 @@ static bool g_held;
 void shell_hold(void) { g_held = true; }
 void shell_listen(void) { g_held = false; }
 
-// Keys typed into a native text box can come all at once. The box holds the rest back itself where it has to.
+static bool is_stage_responder(NSResponder *r) {
+    Class stage = NSClassFromString(@"ShellStage");
+    if (!stage || ![r isKindOfClass:NSView.class]) return false;
+    for (NSView *v = (NSView *)r; v; v = v.superview) if ([v isKindOfClass:stage]) return true;
+    return false;
+}
+
+// Keys typed into a native text box or a live Workshop stage can come all at once. The box holds the rest back itself where it has to.
 static bool needs_answer(NSEvent *e) {
     if (e.type == NSEventTypeLeftMouseDown || e.type == NSEventTypeLeftMouseUp) return true;
-    return e.type == NSEventTypeKeyDown && ((e.modifierFlags & NSEventModifierFlagCommand) || ![e.window.firstResponder isKindOfClass:NSTextView.class]);
+    return e.type == NSEventTypeKeyDown && ((e.modifierFlags & NSEventModifierFlagCommand)
+        || (![e.window.firstResponder isKindOfClass:NSTextView.class] && !is_stage_responder(e.window.firstResponder)));
 }
 
 // MARK: Coming forward by itself
@@ -185,6 +193,7 @@ uint64_t shell_side_next(void) {
     // A key that waited while its window closed was for no other window.
     if (ours && (e.type == NSEventTypeKeyDown || e.type == NSEventTypeKeyUp) && e.windowNumber > 0 && !e.window) return nothing();
     if (ours && take_side(e)) return nothing();
+    if (ours && shell_voice_event(e)) return nothing();
     if (ours && shell_host(e.window) && needs_answer(e)) shell_hold();
     if (ours) shell_slots_raise(e.window);
     bool right = e.type == NSEventTypeRightMouseDown || e.type == NSEventTypeRightMouseUp
@@ -355,9 +364,16 @@ void shell_watch(uint64_t host) {
         [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; g_display_asked = 0, shell_wake(); }];
 }
 
-// Where the user left the main window: its content, on the screens as they are to macOS. It is written down at each move and change of size, so that no
-// way out, an update's or a crash, loses it. Full screen is none of the user's sizes. It is a setting of this app's own: a program without an id has none.
+// Where the user left the main window: its content, on the screens as they are to macOS, and whether it was in full screen. It is written down at each
+// move, change of size and full-screen transition, so that no way out, an update's or a crash, loses it. It is a setting of this app's own: a program
+// without an id has none.
 static NSString *const PLACE = @"ClawbanWindow";
+static NSString *const FULL = @"ClawbanWindowFullScreen";
+// Posted by Blood's UiWinDelegate when AppKit reports a failed full-screen transition (pkg/ui/mac/ui_abi.h).
+static NSString *const FULL_ENTER_FAILED = @"BloodUiWindowDidFailToEnterFullScreenNotification";
+static NSString *const FULL_EXIT_FAILED = @"BloodUiWindowDidFailToExitFullScreenNotification";
+
+enum { PLACE_RECT = 1, PLACE_FULL = 2 };
 
 // `at` within the one of `rooms` that it lies on most. In none of them it goes into the first.
 NSRect shell_fits(NSRect at, NSArray<NSValue *> *rooms) {
@@ -371,29 +387,73 @@ NSRect shell_fits(NSRect at, NSArray<NSValue *> *rooms) {
     return NSMakeRect(MAX(NSMinX(room), MIN(NSMinX(at), NSMaxX(room) - NSWidth(at))), MAX(NSMinY(room), MIN(NSMinY(at), NSMaxY(room) - NSHeight(at))), NSWidth(at), NSHeight(at));
 }
 
-// In: the least width and height. Out, with 1: x, y, width and height. 0 when nothing was kept, or nothing of use.
+// In: the least width and height. Out, with PLACE_RECT: x, y, width and height; with PLACE_FULL: it was in full screen. 0 when nothing was kept.
 uint64_t shell_place_kept(double *is, size_t n) {
-    NSRect at = NSRectFromString([NSUserDefaults.standardUserDefaults stringForKey:PLACE] ?: @"");
-    if (n < 4 || !NSBundle.mainBundle.bundleIdentifier || !(NSWidth(at) >= is[0] && NSHeight(at) >= is[1])) return 0;
-    NSMutableArray *rooms = [NSMutableArray array];
-    for (NSScreen *screen in NSScreen.screens) [rooms addObject:@(screen.visibleFrame)];
-    at = shell_fits(at, rooms);
-    is[0] = NSMinX(at), is[1] = NSMinY(at), is[2] = NSWidth(at), is[3] = NSHeight(at);
-    return 1;
+    if (!is || n < 4 || !NSBundle.mainBundle.bundleIdentifier) return 0;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    id raw = [defaults objectForKey:FULL];
+    uint64_t kept = ([raw isKindOfClass:NSNumber.class] && [raw isEqual:@YES]) ? PLACE_FULL : 0;
+    NSRect at = NSRectFromString([defaults stringForKey:PLACE] ?: @"");
+    if (NSWidth(at) >= is[0] && NSHeight(at) >= is[1]) {
+        NSMutableArray *rooms = [NSMutableArray array];
+        for (NSScreen *screen in NSScreen.screens) [rooms addObject:@(screen.visibleFrame)];
+        at = shell_fits(at, rooms);
+        is[0] = NSMinX(at), is[1] = NSMinY(at), is[2] = NSWidth(at), is[3] = NSHeight(at);
+        kept |= PLACE_RECT;
+    }
+    return kept;
 }
 
-// From now on this window's place is kept. With `was` it goes to x and y first.
-void shell_place_keep(uint64_t host, double x, double y, uint64_t was) {
+// From now on this window's place and full-screen state are kept. With PLACE_RECT in `was` it goes to x, y, w and h first.
+void shell_place_keep(uint64_t host, const double *is, size_t n, uint64_t was) {
     NSWindow *window = shell_window(host);
     if (!window || !NSBundle.mainBundle.bundleIdentifier) return;
-    if (was) [window setFrameOrigin:NSMakePoint(x, y)];
-    __block bool full = false;
-    for (NSNotificationName name in @[NSWindowDidMoveNotification, NSWindowDidResizeNotification, NSWindowWillEnterFullScreenNotification, NSWindowDidExitFullScreenNotification])
-        [NSNotificationCenter.defaultCenter addObserverForName:name object:window queue:nil usingBlock:^(NSNotification *n) {
-            NSWindow *it = n.object;
-            if (name == NSWindowWillEnterFullScreenNotification || name == NSWindowDidExitFullScreenNotification) full = name == NSWindowWillEnterFullScreenNotification;
-            if (!full && !(it.styleMask & NSWindowStyleMaskFullScreen)) [NSUserDefaults.standardUserDefaults setObject:NSStringFromRect([it contentRectForFrameRect:it.frame]) forKey:PLACE];
+    if ((was & PLACE_RECT) && is && n >= 4) {
+        NSRect frame = [window frameRectForContentRect:NSMakeRect(is[0], is[1], is[2], is[3])];
+        // Move onto the target screen first so setFrame: constrains against that screen, not the primary one.
+        [window setFrameOrigin:frame.origin];
+        [window setFrame:frame display:NO];
+    }
+    __block bool full = (window.styleMask & NSWindowStyleMaskFullScreen) != 0;
+    NSArray<NSNotificationName> *names = @[
+        NSWindowDidMoveNotification, NSWindowDidResizeNotification,
+        NSWindowWillEnterFullScreenNotification, NSWindowDidEnterFullScreenNotification,
+        NSWindowWillExitFullScreenNotification, NSWindowDidExitFullScreenNotification,
+        FULL_ENTER_FAILED, FULL_EXIT_FAILED,
+    ];
+    for (NSNotificationName name in names)
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:window queue:nil usingBlock:^(NSNotification *note) {
+            NSWindow *it = note.object;
+            NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+            bool save_place = false;
+            if ([name isEqual:NSWindowWillEnterFullScreenNotification] || [name isEqual:NSWindowWillExitFullScreenNotification]) {
+                full = true;
+            } else if ([name isEqual:NSWindowDidEnterFullScreenNotification]) {
+                full = true;
+                [defaults setBool:YES forKey:FULL];
+            } else if ([name isEqual:NSWindowDidExitFullScreenNotification]) {
+                full = false;
+                [defaults setBool:NO forKey:FULL];
+                save_place = true;
+            } else if ([name isEqual:FULL_ENTER_FAILED] || [name isEqual:FULL_EXIT_FAILED]) {
+                full = (it.styleMask & NSWindowStyleMaskFullScreen) != 0;
+                [defaults setBool:full forKey:FULL];
+            } else {
+                save_place = true;
+            }
+            if (save_place && !full && !(it.styleMask & NSWindowStyleMaskFullScreen))
+                [defaults setObject:NSStringFromRect([it contentRectForFrameRect:it.frame]) forKey:PLACE];
         }];
+}
+
+// Enters native full screen on the next turn of the main run loop, once the window is on screen and live-resize is ready.
+void shell_place_full(uint64_t host) {
+    __weak NSWindow *window = shell_window(host);
+    if (!window) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSWindow *it = window;
+        if (it.isVisible && !(it.styleMask & NSWindowStyleMaskFullScreen)) [it toggleFullScreen:nil];
+    });
 }
 
 // The red, yellow and green button from the window's `lights` on, and the box round them as much higher.
@@ -417,7 +477,7 @@ static void place_lights(NSWindow *window) {
 }
 
 // AppKit puts them back whenever it lays the title bar out, not only as the window changes its size, and says so nowhere. So they
-// are placed again right after each such layout, as Rune does it.
+// are placed again right after each such layout, as the older app did.
 static void place_after_layout(NSView *view) {
     static NSMutableSet<Class> *done;
     if (!done) done = [NSMutableSet new];

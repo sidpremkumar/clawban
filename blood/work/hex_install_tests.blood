@@ -1,0 +1,73 @@
+/// Hex put on this Mac by Homebrew, played: no test here starts the real `brew`.
+namespace work
+
+/// `gives`: what `brew` comes to. `brings`: Hex is there once it has run.
+struct Brew { has_brew: bool = true, has_hex: bool = false, brings: bool = true, gives: Result<outside.Ran, outside.Failed> = .Ok(outside.Ran { status: 0, output: "", errors: "" }), ran: Vec<outside.Run> = [] }
+
+layer Brewing(kept: Shared<std.sync.Mutex<Brew>>): outside.Programs {
+    fn find(tool: str) -> Option<str> { Shared.with_mutex(kept) { mut b => if tool == "brew" && b.has_brew || tool == "hex" && b.has_hex { .Some("/bin/$tool") } else { .None } } }
+    fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
+        Shared.with_mutex(kept) { mut b =>
+            b.ran.push(what.clone())
+            b.has_hex = b.has_hex || b.brings
+            b.gives.clone()?
+        }
+    }
+    fn follow(what: outside.Run) -> u64 fails { outside.Failed } { 0 }
+    fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } { .None }
+    fn stop(program: u64) {}
+}
+
+/// Why it wasn't installed, .None when it was, and what was started.
+priv fn installs(move brew: Brew, is_dry: bool = false) -> (Option<outside.Failed>, Vec<outside.Run>) {
+    let kept: Shared<std.sync.Mutex<Brew>> = Shared.new_mutex<Brew>(move brew)
+    defer Shared.release_mutex<Brew>(move kept)
+    let came: Result<(), outside.Failed> = provide { Brewing(kept) } { if is_dry { let system = Shared.new_mutex<outside.System>(outside.System {})
+        defer Shared.release_mutex<outside.System>(move system)
+        provide { outside.FakeSystem(system) } { provide { Brewing(kept) } { provide { outside.DryRun(.Dry) } { try install_hex() } } } } else { try install_hex() } }
+    (if came is .Err(why) { .Some(why.clone()) } else { .None }, Shared.with_mutex(kept) { mut b => b.ran.clone() })
+}
+
+test "Homebrew is started once, with these three arguments and nothing else" {
+    let (why, ran) = installs(Brew {})
+    assert why.is_none() && ran == [outside.Run { tool: "brew", args: ["install", "--cask", "anomalyco/tap/hex"], timeout_ms: 180_000 }]
+    // What the user is shown is what runs.
+    assert data.GET_HEX == "brew install --cask anomalyco/tap/hex"
+}
+
+test "nothing is started without Homebrew, with Hex there already, or in a dry run" {
+    let (why, ran) = installs(Brew { has_brew: false })
+    let .Some(no) = why else { assert false; return }
+    assert no.fault == .NotReady && no.why.contains("brew.sh") && no.why.contains("anoma.ly/hex") && ran.is_empty()
+    let (why, ran) = installs(Brew { has_hex: true })
+    assert why.is_none() && ran.is_empty()
+    let (why, ran) = installs(Brew {}, true)
+    let .Some(no) = why else { assert false; return }
+    assert no.fault == .DryRun && ran.is_empty()
+}
+
+test "a failed install says Homebrew's own reason on one short line, without a secret" {
+    let token: str = "ghp_${"a1B2".repeat(9)}"
+    let long: str = "no ".repeat(200)
+    for (output, errors, says) in [
+        ("==> Downloading", "Warning: old\nError: Cask 'hex' needs $token\nSee the log.\n", "Error: Cask 'hex' needs [REDACTED]"), ("", "first\nlast $token\n\n", "last [REDACTED]"), ("Only here $token", "", "Only here [REDACTED]"), ("", "", "")
+    ] {
+        let (why, _) = installs(Brew { brings: false, gives: .Ok(outside.Ran { status: 1, output: output.clone(), errors: errors.clone() }) })
+        let .Some(no) = why else { assert false; return }
+        std.test.assert_eq(errors, no.quoted, says)
+        assert no.fault == .Refused && no.why == "Homebrew couldn't install Hex."
+    }
+    let (why, _) = installs(Brew { gives: .Ok(outside.Ran { status: 1, output: "", errors: "Error: $long" }) })
+    let .Some(no) = why else { assert false; return }
+    assert no.quoted.ends_with("…") && no.quoted.len() < 200
+    // One that never got to its end says so, and what it had said is cleaned too.
+    let (why, _) = installs(Brew { gives: .Err(outside.Failed { fault: .TimedOut, why: "brew took too long.", quoted: "with $token" }) })
+    let .Some(no) = why else { assert false; return }
+    assert no.fault == .TimedOut && no.why == "brew took too long." && no.quoted == "with [REDACTED]"
+}
+
+test "an install that leaves no Hex behind isn't called one" {
+    let (why, ran) = installs(Brew { brings: false })
+    let .Some(no) = why else { assert false; return }
+    assert no.fault == .NotReady && no.why.contains("Hex wasn't found") && ran.len() == 1
+}

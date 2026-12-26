@@ -179,25 +179,7 @@ test "what a sync says of issues goes to its own rules, and what it has to send 
 }
 
 fn row(blocking: bool, what: data.Waits) -> data.BridgeRow { data.BridgeRow { blocking, board: HOME, board_name: "Garden", what: what.clone() } }
-fn card_row(needs: data.Needs) -> data.BridgeRow {
-    let card: data.CardRow = data.CardRow { id: FIRST, board: HOME, column: base.Id<base.of.Column> { uuid: std.Uuid { hi: 3, lo: 1 } }, order: json.Order { value: 1.0 }, title: "Water", needs: .Some(needs) }
-    row(needs == .Answer, .Card { row: card, requests: [] })
-}
 fn paused() -> data.BridgeRow { row(true, .Continue { mission: MISSION, title: "Pond", wave: 2, stages: ["Dig"] }) }
-
-test "a mission that waits for the user's Continue is on the Bridge, after the questions and before the inbox" {
-    let question: data.BridgeRow = row(true, .Question { mission: MISSION, title: "Pond", question: data.Question { id: base.Id<base.of.Question> { uuid: std.Uuid { hi: 4, lo: 2 } }, question: "Fish?" }, waiting: 1 })
-    let inbox: data.BridgeRow = row(true, .Inbox(data.InboxItem { created_at: AT, detail: "", id: base.TextId<base.of.InboxItem> { text: "i" }, kind: .Decision, summary: "Which?" }))
-    let cases: Vec<(Vec<data.BridgeRow>, Vec<data.BridgeRow>)> = [
-        ([card_row(.Answer), question.clone()], [inbox.clone(), card_row(.Failed), card_row(.Look)])
-        ([card_row(.Answer)], [inbox.clone()]), ([], [card_row(.Failed)]), ([question.clone()], []), ([], [])
-    ]
-    for (before, after) in cases {
-        provide { files.Fake, Boards(.Bridge(joined([before.clone(), after.clone()]))), Missions(.Pauses), Syncs, Plain, OnThisMac } {
-            assert opened("one")?.read(.Bridge)? == .Bridge(joined([before.clone(), [paused()], after.clone()]))
-        }
-    }
-}
 
 /// Every state of the file that an engine which ends at any moment could leave. With `is_over` it ended before it saved.
 layer Remembers(states: Shared<std.sync.Mutex<Vec<data.Workspace>>>, is_over: bool): Keeper needs { std.sys.Fs, std.sys.Random } {

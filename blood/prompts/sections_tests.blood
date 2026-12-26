@@ -12,3 +12,10 @@ test "the user's instructions come last, every board's first" {
     assert standing_instructions("Be brief.", " Label PRs. ").ends_with("current ones.\n\nFor every board:\nBe brief.\n\nFor this board:\nLabel PRs.")
     assert standing_instructions("", "Label PRs.").starts_with("\n\n## The user's standing instructions\n")
 }
+
+test "the packs that were picked stand below their own heading, each with its folder" {
+    assert skill_packs([]) == ""
+    let two: str = skill_packs([("review", "/h/.claude/skills/review", "\nRead it cold.\n"), ("deploy", "/w/garden/.claude/skills/deploy", "Ask first.")])
+    assert two.starts_with("\n\n## Skill packs\n") && two.contains("### Pack \"review\"\nFrom `/h/.claude/skills/review`: a file it names lies there.\n\nRead it cold.\n\n### Pack \"deploy\"")
+    assert two.ends_with("Ask first.")
+}

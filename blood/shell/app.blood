@@ -12,7 +12,7 @@ pub struct Spec<Win> {
     pub min_h: f32 = 0.0
     /// Where the window's own three buttons begin, from its upper left corner. Without it macOS has its way.
     pub lights: Option<(f32, f32)> = .None
-    /// The window opens where and as large as the user left it the last time, and `w` by `h` only when nobody knows. For one window of an app.
+    /// The window opens where and as large as the user left it the last time (including full screen), and `w` by `h` only when nobody knows. For one window of an app.
     pub kept: bool = false
     /// False puts the window away. Its timers still run, unlike those of a window that leaves the list, which closes.
     pub shown: bool = true
@@ -90,6 +90,7 @@ pub enum Ask<Win, Msg> {
     Box { win: Win, slot: u32, order: kit.composer.Order }
     /// Has VoiceOver say something: when it is done with what it says now, or at once if it is urgent.
     Say { text: str, urgent: bool = false }
+    Voice(VoiceAsk)
     /// Calls the function `name` of a page with a value, once the page is loaded. Without that function nothing happens.
     Tell { win: Win, slot: u32, name: str, json: str }
     /// Draws a page that is in no window into a file, and `TellApart` is `Tell` for it.

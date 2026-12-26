@@ -122,6 +122,10 @@ pub fn Read.shows(what: Read, topic: Topic) -> bool {
         .Missions(board) => topic == .Missions(board)
         .Bridge => (topic is .Boards || topic is .Card(_) || topic is .Inbox(_) || topic is .Missions(_))
         .Search(_) | .Sessions(_) => topic is .Boards || topic is .Board(_) || topic is .Card(_)
+        .NeedsYou => topic is .AllPulls || topic is .Pulls(_) || Read.Bridge.shows(topic)
+        // It says how the cards, missions and boards are called.
+        .Journal => topic is .Journal || topic is .Boards
+        .Memory(board) => topic == .Memory(board)
         .Pulls(board) => topic == .Pulls(board)
         .Pull(url) => topic == .Pull(url.clone())
         // Another card has one now, too.
@@ -133,6 +137,8 @@ pub fn Read.shows(what: Read, topic: Topic) -> bool {
         .Health | .Before => topic is .Health
         .Connections => topic is .Settings || topic is .Health
         .Pushes { board } => topic == .Pushes(board)
+        .Workshop => topic is .Workshop
+        .Usage => topic is .Usage
         _ => false
     }
 }

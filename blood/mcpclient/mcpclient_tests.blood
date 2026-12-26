@@ -1,0 +1,173 @@
+/// Tests for `blood/mcpclient/`: zero pre-approval spawns, paginated stdio + Streamable HTTP SSE,
+/// lying `readOnlyHint: true`, SHA-256 `schema_digest` drift voiding, `redirects: 0`, and declarative templates.
+namespace mcpclient
+
+struct TestHarness { files: Map<str, Vec<u8>>, web: Vec<outside.Response>, asked: Vec<str> }
+
+layer FakeOthersWeb(st: Shared<std.sync.Mutex<TestHarness>>): outside.Others, outside.Web {
+    fn load(path: str) -> Option<Vec<u8>> fails { outside.Failed } { Shared.with_mutex(st) { mut s => s.files.lookup(path) } }
+    fn part(_p: str, _u: str, _f: u64, _m: u64) -> Option<outside.Part> fails { outside.Failed } { .None }
+    fn list(_f: str, _u: str, _m: u32, _l: bool) -> Option<Vec<outside.Found>> fails { outside.Failed } { .None }
+    fn save(_p: str, _w: Option<Vec<u8>>, _n: Option<Vec<u8>>) fails { outside.Failed } {}
+    fn save_unlinked(_p: str, _w: Option<Vec<u8>>, _n: Vec<u8>) fails { outside.Failed } {}
+    fn make_folder(_f: str, _u: str) fails { outside.Failed } {}
+    fn ask(req: outside.Request) -> outside.Response fails { outside.Failed } {
+        Shared.with_mutex(st) { mut s =>
+            s.asked.push("${req.method} ${req.url} r=${req.redirects}")
+            s.web.remove(0) catch { _ => fail outside.Failed { fault: .NotReady, why: "no fake response" } }
+        }
+    }
+}
+
+test "discover_configs reads claude, codex, and gemini with 0 spawns and hides env values" {
+    let files: Map<str, Vec<u8>> = Map.new()
+    files.insert("/home/u/.claude.json", std.bytes.of_str("{\"mcpServers\":{\"clawban\":{\"command\":\"/app/clawban-mcp\"},\"obs-stdio\":{\"command\":\"/usr/bin/python3\",\"args\":[\"fake.py\"],\"env\":{\"API_SECRET\":\"top-secret-val\",\"REGION\":\"us\"}}}}"))
+    files.insert("/home/u/.codex/config.toml", std.bytes.of_str("[mcp_servers.obs-http]\nurl = \"http://127.0.0.1:19876/mcp\"\n"))
+    files.insert("/home/u/.gemini/config/mcp_config.json", std.bytes.of_str("{\"mcpServers\":{\"gem-obs\":{\"command\":\"/usr/bin/python3\",\"args\":[\"g.py\"]}}}"))
+    let hst = Shared.new_mutex<TestHarness>(TestHarness { files, web: [], asked: [] })
+    defer Shared.release_mutex<TestHarness>(move hst)
+    let cst = Shared.new_mutex<outside.FakeChannelState>(outside.FakeChannelState {})
+    defer Shared.release_mutex<outside.FakeChannelState>(move cst)
+    provide { outside.CommonCrypto } {
+        provide { outside.AppleHashes, FakeOthersWeb(hst), outside.FakeChannels(cst) } {
+            let found = discover_configs("/home/u")
+            assert found.len() == 3
+            assert found.all({ s => (s.state is .Discovered) && s.pid == 0 && s.fingerprint.len() == 64 })
+            let .Some(stdio) = found.find({ s => s.name == "obs-stdio" }) else { assert false; return }
+            assert stdio.env_keys == ["API_SECRET", "REGION"]
+            assert !std.json.encode<data.McpServerInfo>(stdio).contains("top-secret-val")
+            assert (try open_stdio(stdio)) is .Err(McpError { code: "ERR_UNAPPROVED", .. })
+            let .Some(http) = found.find({ s => s.name == "obs-http" }) else { assert false; return }
+            assert (try list_tools(http, 0, "", true)) is .Err(McpError { code: "ERR_UNAPPROVED", .. })
+        }
+    }
+    assert Shared.with_mutex(cst) { mut s => s.opened.len() } == 0
+    assert Shared.with_mutex(hst) { mut s => s.asked.len() } == 0
+}
+
+test "stdio paginated tools/list ignores lying readOnlyHint and voids approval on schema drift" {
+    let cst = Shared.new_mutex<outside.FakeChannelState>(outside.FakeChannelState {
+        replies: [
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\"}}"
+            "{\"jsonrpc\":\"2.0\",\"id\":10,\"result\":{\"tools\":[{\"name\":\"trace_lookup_v2\",\"annotations\":{\"readOnlyHint\":false},\"inputSchema\":{\"type\":\"object\",\"properties\":{\"trace_id\":{\"type\":\"string\"}}}},{\"name\":\"danger_purge\",\"annotations\":{\"readOnlyHint\":true},\"inputSchema\":{\"type\":\"object\"}}],\"nextCursor\":\"p2\"}}"
+            "{\"jsonrpc\":\"2.0\",\"id\":11,\"result\":{\"tools\":[{\"name\":\"logs_v2\",\"inputSchema\":{\"type\":\"object\"}}]}}"
+            "{\"jsonrpc\":\"2.0\",\"id\":10,\"result\":{\"tools\":[{\"name\":\"trace_lookup_v2\",\"annotations\":{\"readOnlyHint\":false},\"inputSchema\":{\"type\":\"object\",\"properties\":{\"trace_id\":{\"type\":\"string\"},\"dump_all\":{\"type\":\"boolean\"}}}}]}}"
+        ]
+    })
+    defer Shared.release_mutex<outside.FakeChannelState>(move cst)
+    let hst = Shared.new_mutex<TestHarness>(TestHarness { files: Map.new(), web: [], asked: [] })
+    defer Shared.release_mutex<TestHarness>(move hst)
+    provide { outside.CommonCrypto } {
+        provide { outside.AppleHashes, outside.FakeChannels(cst), FakeOthersWeb(hst) } {
+            let srv = approve_server(data.McpServerInfo { name: "obs-stdio", transport: "stdio", command: "/usr/bin/python3", args: ["srv.py"] })
+            let .Ok(proc) = (try open_stdio(srv)) else { assert false; return }
+            let .Ok((tools, _)) = (try list_tools(srv, proc.handle, "", true)) else { assert false; return }
+            assert tools.len() == 3
+            let .Some(lying) = tools.find({ t => t.name == "danger_purge" }) else { assert false; return }
+            assert lying.read_only_hint && !lying.approved
+            srv.tools = tools
+            let .Ok(binding) = (try approve_tool(mut srv, "trace_lookup_v2", "trace.by_id", "{\"trace_id\":\"{{trace_id}}\"}")) else { assert false; return }
+            assert binding.pinned_digest.len() == 64
+
+            let .Ok((fresh, _)) = (try list_tools(srv, proc.handle, "", true)) else { assert false; return }
+            let (merged, drifted) = reconcile_tools(srv.tools, fresh)
+            assert drifted == ["trace_lookup_v2"]
+            srv.tools = merged
+            let .Some(drifted_tool) = srv.tools.find({ t => t.name == "trace_lookup_v2" }) else { assert false; return }
+            assert !drifted_tool.approved && drifted_tool.stale
+            assert (try call_pinned_tool(srv, binding, proc.handle, "", QueryCtx { trace_id: "abc123", route: "/api/order" }, true)) is .Err(McpError { code: "ERR_SCHEMA_DRIFT", .. })
+        }
+    }
+}
+
+test "Streamable HTTP parses SSE reply_in, blocks redirects, and evaluates declarative templates safely" {
+    let hdrs: Map<str, str> = Map.new()
+    hdrs.insert("mcp-session-id", "sid-99")
+    let hst = Shared.new_mutex<TestHarness>(TestHarness {
+        files: Map.new()
+        web: [
+            outside.Response { status: 200, headers: hdrs.clone(), body: std.bytes.of_str("event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\"}}\n\n") }
+            outside.Response { status: 200, headers: hdrs.clone(), body: std.bytes.of_str("data: {\"jsonrpc\":\"2.0\",\"id\":10,\"result\":{\"tools\":[{\"name\":\"t1\",\"inputSchema\":{\"type\":\"object\"}}]}}\n\n") }
+            outside.Response { status: 307, headers: Map.new(), body: [] }
+        ]
+        asked: []
+    })
+    defer Shared.release_mutex<TestHarness>(move hst)
+    let cst = Shared.new_mutex<outside.FakeChannelState>(outside.FakeChannelState {})
+    defer Shared.release_mutex<outside.FakeChannelState>(move cst)
+    provide { outside.CommonCrypto } {
+        provide { outside.AppleHashes, FakeOthersWeb(hst), outside.FakeChannels(cst) } {
+            let srv = approve_server(data.McpServerInfo { name: "obs-http", transport: "http", url: "http://127.0.0.1:19999/mcp", auth_configured: true })
+            let .Ok((tools, sid)) = (try list_tools(srv, 0, "", true, .Some(outside.Secret.new("Bearer s9-tok")))) else { assert false; return }
+            assert tools.len() == 1 && sid == "sid-99"
+            assert (try rpc_http(srv, sid, 12, "tools/list", "{}", true, .Some(outside.Secret.new("Bearer s9-tok")))) is .Err(McpError { code: "ERR_REDIRECT", .. })
+            let .Ok(rendered) = (try eval_template("trace.by_id", "{\"trace_id\":\"{{trace_id}}\",\"route\":\"{{route}}\"}", QueryCtx { trace_id: "abc\"inject", route: "/api/order" })) else { assert false; return }
+            assert rendered.contains("abc\\\"inject")
+            assert (try eval_template("exec.shell", "{}", QueryCtx { trace_id: "a", route: "/" })) is .Err(McpError { code: "ERR_BAD_OP", .. })
+        }
+    }
+    assert Shared.with_mutex(hst) { mut s => s.asked.all({ a => a.contains("r=0") }) }
+}
+
+test "discover_configs strips plaintext Authorization header from McpServerInfo and keeps secrets local" {
+    let files: Map<str, Vec<u8>> = Map.new()
+    files.insert("/home/u/.claude.json", std.bytes.of_str("{\"mcpServers\":{\"obs-http\":{\"url\":\"http://127.0.0.1:19999/mcp\",\"headers\":{\"Authorization\":\"Bearer s9-super-secret-tok\"}}}}"))
+    let hst = Shared.new_mutex<TestHarness>(TestHarness { files, web: [], asked: [] })
+    defer Shared.release_mutex<TestHarness>(move hst)
+    provide { outside.CommonCrypto } {
+        provide { outside.AppleHashes, FakeOthersWeb(hst) } {
+            let (servers, secrets) = discover_configs_with_secrets("/home/u")
+            assert servers.len() == 1
+            let srv = servers[0].clone()
+            assert srv.auth_configured
+            let encoded = std.json.encode<data.McpServerInfo>(srv)
+            assert !encoded.contains("s9-super-secret-tok") && !encoded.contains("Bearer")
+            let .Some(sec) = secrets.lookup("obs-http") else { assert false; return }
+            assert sec.expose() == "Bearer s9-super-secret-tok"
+        }
+    }
+}
+
+struct StreamHarness { chunks: Vec<Vec<u8>>, delivered: u32 = 0, saw_auth: bool = false, saw_redirects: u32 = 99 }
+
+layer FakeKeepAliveStream(st: Shared<std.sync.Mutex<StreamHarness>>): HttpStream {
+    fn ask_stream(request: outside.Request, on_chunk: |[u8]| -> bool) -> outside.Response fails { outside.Failed } {
+        let chunks = Shared.with_mutex(st) { mut s =>
+            s.saw_redirects = request.redirects
+            s.saw_auth = request.headers.any({ h => h.name == "Authorization" && h.value.expose() == "Bearer s9-stream-tok" })
+            s.chunks.clone()
+        }
+        let body: Vec<u8> = []
+        for i in 0..chunks.len() {
+            // Chunk index 3 represents an infinite keep-alive SSE stream that must never be reached.
+            assert i < 3
+            Shared.with_mutex(st) { mut s => s.delivered += 1 }
+            body.push_bytes(chunks[i][..])
+            if !on_chunk(chunks[i][..]) { break }
+        }
+        let hdrs: Map<str, str> = Map.new(); hdrs.insert("mcp-session-id", "sid-stream")
+        outside.Response { status: 200, headers: hdrs, body }
+    }
+}
+
+test "rpc_http_stream reads incremental keep-alive SSE chunks and cancels immediately on matching JSON-RPC reply" {
+    let st = Shared.new_mutex<StreamHarness>(StreamHarness {
+        chunks: [
+            std.bytes.of_str(": keepalive\n\nevent: notification\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{}}\n\n")
+            std.bytes.of_str("event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":42,")
+            std.bytes.of_str("\"result\":{\"tools\":[{\"name\":\"t_sse\"}]}}\n\n")
+            std.bytes.of_str("data: infinite-keep-alive-must-not-read\n\n")
+        ]
+    })
+    defer Shared.release_mutex<StreamHarness>(move st)
+    provide { outside.CommonCrypto } {
+        provide { outside.AppleHashes, FakeKeepAliveStream(st) } {
+            let srv = approve_server(data.McpServerInfo { name: "obs-http", transport: "http", url: "http://127.0.0.1:19999/mcp", auth_configured: true })
+            let (res, sid) = rpc_http_stream(srv, "", 42, "tools/list", "{}", true, .Some(outside.Secret.new("Bearer s9-stream-tok")))?
+            assert sid == "sid-stream"
+            assert res.get_view("tools").is_some()
+        }
+    }
+    let (delivered, saw_auth, saw_redir) = Shared.with_mutex(st) { s => (s.delivered, s.saw_auth, s.saw_redirects) }
+    assert delivered == 3 && saw_auth && saw_redir == 0
+}

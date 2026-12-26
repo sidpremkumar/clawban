@@ -77,9 +77,8 @@ priv fn derive(id: str, name: str, look: Look, css: Map<str, str>) -> Palette {
     p.set(.CardBorder, s.card_border)
     p.set(.Hairline, s.hairline)
     p.set(.HairlineStrong, s.hairline_strong)
-    for (tone, role, by) in [(Tone.ToolbarBorder, "toolbarBorder", look.pick(0.38f64, 0.75)), (.SidebarBorder, "sidebarBorder", look.pick(0.35f64, 0.70))] {
-        // The white that stands in for a border is as faint as a line should be.
-        p.set(tone, if n.any([role.clone(), "border"]) is .Some(c) { c.faded(by) } else if dark { s.hairline } else { s.card_border.faded(by) })
+    for (tone, role, on) in [(Tone.ToolbarBorder, "toolbarBorder", p.shade(.Toolbar)), (.SidebarBorder, "sidebarBorder", sidebar)] {
+        p.set(tone, quiet(n.any([role.clone(), "border"]), on, ink))
     }
 
     let text = (n.any(["text"]) ?? look.pick(rgb(0.96, 0.96, 0.98), rgb(0.15, 0.15, 0.17))).ensuring_contrast(s.card, 7.0, ink)
@@ -135,21 +134,37 @@ priv fn dark_surfaces(canvas: Srgb, n: Named) -> Surfaces {
     let card_hover = n.any(["accentSurface", "surfaceOverlay"]) ?? card.blended(light, 0.06)
     if card_hover.distance(card) < 0.035 { card_hover = card.blended(light, 0.055) }
     let .Some(border) = n.any(["border"]) else {
-        return Surfaces { column, card, card_hover, hairline: white(0.07), card_border: white(0.12), hairline_strong: white(0.18) }
+        return Surfaces { column, card, card_hover, hairline: quiet(.None, column, light), card_border: white(0.12), hairline_strong: white(0.18) }
     }
     Surfaces {
         column, card, card_hover
-        hairline: line(border, column, 0.06, 0.08, 0.38)
+        hairline: quiet(.Some(border), column, light)
         card_border: line(border, card, 0.06, 0.13, 0.62)
         hairline_strong: line(n.any(["input"]) ?? border, card, 0.09, 0.20, 0.88)
     }
+}
+
+/// How much of black or white a line between two things is, as it is seen: no less, no more, and where the theme names no border.
+const FAINTEST: f64 = 0.04
+const LOUDEST: f64 = 0.07
+priv const FAINT: f64 = 0.06
+
+/// How far a line is from what it lies on, 1 for black on white.
+fn seen(c: Srgb, on: Srgb) -> f64 { c.seen_over(on).distance(on) / std.f64.sqrt(3.0) }
+
+/// A line that only parts two things: the theme's border, but as faint in every theme. One that would vanish is `ink`.
+priv fn quiet(border: Option<Srgb>, on: Srgb, ink: Srgb) -> Srgb {
+    let plain = Srgb { a: FAINT, ..ink }
+    let .Some(c) = border else { return plain }
+    let far = seen(c, on)
+    if far < FAINTEST { plain } else { c.faded(std.f64.min(LOUDEST / far, 1.0)) }
 }
 
 /// A border too close to what it lies on would vanish: a white line stands in for it.
 priv fn line(c: Srgb, on: Srgb, near: f64, stand_in: f64, by: f64) -> Srgb { if c.distance(on) < near { white(stand_in) } else { c.faded(by) } }
 
 priv fn light_surfaces(canvas: Srgb, n: Named) -> Surfaces {
-    let column = n.any(["muted", "secondary"]) ?? canvas.blended(black(1.0), 0.04)
+    let column = n.any(["muted", "secondary"]) ?? canvas.blended(black(1.0), 0.03)
     if column.luminance() > 0.94 { column = column.blended(n.any(["border"]) ?? black(1.0), 0.25) }
     let card = white(1.0).blended(canvas, 0.10)
     let border = n.any(["border"]) ?? black(0.10)
@@ -157,7 +172,7 @@ priv fn light_surfaces(canvas: Srgb, n: Named) -> Surfaces {
         column, card
         card_hover: card.blended(n.any(["accentSurface"]) ?? column, 0.42)
         card_border: border
-        hairline: border.faded(0.75)
+        hairline: quiet(n.any(["border"]), column, black(1.0))
         hairline_strong: n.any(["input"]) ?? border.blended(black(1.0), 0.14)
     }
 }

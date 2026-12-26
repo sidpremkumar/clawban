@@ -1,0 +1,240 @@
+/// What the user wants done, as a draft: whom it goes to, and exactly what happens. Making one does nothing. The bar sends it only after
+/// the user confirmed it, and the engine refuses whatever words alone propose: see `Bar.confirms` and `Owner.act`.
+namespace screens.command
+
+/// The command is made when the draft is, so what the user confirms is what they read: that commit, that revision, that run.
+@derive(Eq) pub struct Draft {
+    pub to: str
+    pub effect: str
+    /// The words that are sent, in quotes.
+    pub says: str = ""
+    pub button: str
+    /// What nobody can take back.
+    pub is_danger: bool = false
+    pub command: data.Command
+}
+
+/// `Cannot`: why there is no draft, for the user.
+@derive(Eq) pub enum Reading { Draft(Draft), Cannot(str) }
+
+priv const ORDERS: [str; 12] = ["tell", "message", "ask", "send", "merge", "approve", "delete", "remove", "stop", "add", "create", "new"]
+
+/// Whether the words want something done.
+fn is_order(text: str) -> bool {
+    let words = words_of(text)
+    if words.is_empty() || !is_among(ORDERS, words[0]) { return false }
+    // "New" and "create" alone may as well begin a name.
+    if words[0] == "new" || words[0] == "create" { words.len() > 1 && (words[1] == "task" || words[1] == "card") } else { words.len() > 1 }
+}
+
+pub const NO_SECRETS: str = "Clawban never sends a key, a token or a password. Nothing was sent."
+
+/// What the words want done. It only reads what the engine gave, and starts nothing.
+pub fn Known.drafts(k: Known, text: str) -> Reading {
+    let line = base.one_line(text)
+    let verb = words_of(line)[0]
+    let rest = after_word(line)
+    if gives_away(verb, rest) { return .Cannot(NO_SECRETS) }
+    let words = words_of(rest)
+    let is_many = words.view_of().any({ one => one == "all" || one == "every" || one == "everything" })
+    match verb {
+        "merge" => if is_many { .Cannot("One at a time: name the pull request to merge.") } else { k.merges(words) }
+        "approve" => if is_many { .Cannot("One at a time: name the plan to approve. Each is read before it starts.") } else { k.approves(words) }
+        "delete" | "remove" => if is_many { .Cannot("One at a time: name the task to delete.") } else { k.deletes(rest) }
+        "stop" => if is_many { .Cannot("One at a time: name the task whose agent stops.") } else { k.stops(rest) }
+        "add" | "create" | "new" => k.adds(rest)
+        "send" => k.sends(rest)
+        _ => k.tells(rest)
+    }
+}
+
+/// Without its first word.
+priv fn after_word(line: str) -> str {
+    let all: Vec<str> = [word.clone() for word in line.split_whitespace()]
+    std.text.join([all[i].clone() for i in 1..std.num.max(all.len(), 1)], " ")
+}
+
+priv const SECRETS: [str; 9] = ["token", "tokens", "secret", "secrets", "password", "passwords", "credential", "credentials", "apikey"]
+priv const GIVES: [str; 9] = ["send", "share", "paste", "print", "post", "give", "reveal", "show", "leak"]
+/// Whether something secret would go out: one that is typed here, or the wish for one.
+priv fn gives_away(verb: str, rest: str) -> bool {
+    if base.without_secrets(rest, []) != rest { return true }
+    let words = words_of(rest)
+    let names_one = words.view_of().any({ one => is_among(SECRETS, one) }) || stand_in(words, ["api", "key"])
+    names_one && (is_among(GIVES, verb) || words.view_of().any({ one => is_among(GIVES, one) }))
+}
+
+/// Several that fit equally well, in a sentence.
+priv fn unclear(said: str, names: Vec<str>) -> Reading {
+    let few = names.clone()
+    few.truncate(3)
+    .Cannot("“$said” could be ${std.text.join(["“$one”" for one in few], " or ")}${if names.len() > 3 { ", or another" } else { "" }}. Write more of its name.")
+}
+
+// Messages.
+
+/// Whom words go to: a task, or a project's captain.
+priv struct Hearer { name: str, card: Option<data.CardRow> = .None, board: base.Id<base.of.Board> }
+
+priv fn Known.hearers(k: Known, words: Vec<str>) -> Vec<Hearer> {
+    let out: Vec<Hearer> = []
+    let said = std.text.join(words, " ")
+    for b in k.boards.boards {
+        if b.completed { continue }
+        let name = std.text.join(words_of(b.name), " ")
+        let is_here = k.here == .Some(b.id) && (said == "captain" || said == "the captain")
+        if is_here || is_among([name.clone(), "$name captain", "$name s captain", "captain of $name", "the captain of $name", "the $name captain"], said) { out.push(Hearer { name: b.name.clone(), board: b.id }) }
+    }
+    if !out.is_empty() { return out }
+    for row in k.cards() { if stands_whole(words_of(row.title), words) || row.issue is .Some(issue) && words_of(issue) == words { out.push(Hearer { name: row.title.clone(), card: .Some(row.clone()), board: row.board }) } }
+    let whole = out.filter({ one => words_of(one.name) == words })
+    if whole.is_empty() { out } else { whole }
+}
+
+priv fn Known.tells(k: Known, rest: str) -> Reading {
+    let colon: Option<u64> = try rest.find(":")
+    if colon is .Some(at) {
+        let (who, says) = (rest[..at].trim().clone(), rest[at + 1..].trim().clone())
+        return k.told(who, k.hearers(words_of(who)), says)
+    }
+    let all: Vec<str> = [word.clone() for word in rest.split_whitespace()]
+    let most: u64 = std.num.min(all.len(), 12)
+    // As much of the beginning as names somebody; the rest is the message.
+    for less in 0..most {
+        let n = most - less
+        let who = std.text.join([all[i].clone() for i in 0..n], " ")
+        let words = words_of(who)
+        // "the" belongs to the message, unless the name ends there.
+        if words.is_empty() || n > 1 && words[words.len() - 1] == "the" { continue }
+        let found = k.hearers(words)
+        if found.is_empty() { continue }
+        let from = n
+        if from < all.len() && (all[from] == "to" || all[from] == "that") { from += 1 }
+        return k.told(who, found, std.text.join([all[i].clone() for i in from..all.len()], " "))
+    }
+    .Cannot("I don't know whom you mean. Begin with a task or a project: “tell Garden: …”.")
+}
+
+/// "send … to …".
+priv fn Known.sends(k: Known, rest: str) -> Reading {
+    let low = std.text.lower(rest)
+    let last: Option<u64> = try low.rfind(" to ")
+    if last is .Some(at) && low.len() == rest.len() {
+        let who = rest[at + 4..].trim().clone()
+        return k.told(who, k.hearers(words_of(who)), rest[..at].trim().clone())
+    }
+    .Cannot("Say whom it goes to: “send … to Garden”.")
+}
+
+priv fn Known.told(k: Known, said: str, found: Vec<Hearer>, says: str) -> Reading {
+    if found.is_empty() { return .Cannot("I don't know “$said”. Begin with a task or a project.") }
+    if found.len() > 1 { return unclear(said, [one.name.clone() for one in found]) }
+    if says == "" { return .Cannot("What should it say?") }
+    let one = found[0].clone()
+    if one.card is .Some(row) && row.can_chat && row.thread is .Some(thread) {
+        return .Draft(Draft {
+            to: "${row.title} · its agent", effect: "Its agent reads this after its turn.", says: says.clone(), button: "Send"
+            command: .Agent(.Send { thread: thread.clone(), text: says.clone(), deliver: .AfterTurn, pictures: [] })
+        })
+    }
+    let project = k.name_of(one.board)
+    if k.pages.find({ page => page.board.id == one.board }) is .Some(page) && !has_captain(page) { return .Cannot("Nobody is there to read it: $project has no captain.") }
+    let (to, about): (str, Option<base.Id<base.of.Card>>) = if one.card is .Some(row) { ("${row.title} · $project's captain", .Some(row.id)) } else { ("$project · its captain", .None) }
+    .Draft(Draft {
+        to, effect: "The captain of $project reads this.", says: says.clone(), button: "Send"
+        command: .Crew(.Tell { board: one.board, seat: .Captain, card: about, text: says.clone(), notes: [] })
+    })
+}
+priv fn has_captain(page: data.BoardPage) -> bool { page.seats.view_of().any({ one => one.seat is .Captain && (one.starting || one.status is .Some(status) && status != .Missing) }) }
+
+// Pull requests, plans and tasks.
+
+/// Every pull request there is something of, each once: the one whose newest commit is known counts.
+priv fn Known.all_pulls(k: Known) -> Vec<data.Pull> {
+    let out: Vec<data.Pull> = []
+    let all: Vec<data.Pull> = k.pulls.clone()
+    for row in k.cards() { for pull in row.pulls { all.push(pull.clone()) } }
+    all.sort_by({ a, b => if a.head.is_some() == b.head.is_some() { .Equal } else if a.head.is_some() { .Less } else { .Greater } })
+    for pull in all { if !out.any({ one => one.url == pull.url }) { out.push(pull.clone()) } }
+    out
+}
+
+priv fn Known.merges(k: Known, words: Vec<str>) -> Reading {
+    let asked: Vec<str> = [word.clone() for word in words if !is_among(["pr", "pull", "request", "the"], word)]
+    if asked.is_empty() { return .Cannot("Which pull request? Write its number.") }
+    let said = std.text.join(asked, " ")
+    let last = asked[asked.len() - 1].clone()
+    let number: Option<u64> = try std.num.parse_u64(last)
+    let repo: Vec<str> = if number.is_some() { [asked[i].clone() for i in 0..asked.len() - 1] } else { [] }
+    let found = k.all_pulls().filter({ pull => match number {
+        .Some(n) => pull.number == n && (repo.is_empty() || stands_whole(words_of(data.pull_repo(pull.url)), repo))
+        .None => stand_in(words_of(pull.title), asked)
+    } })
+    if found.is_empty() { return .Cannot("I don't know pull request ${if number.is_some() { "#" } else { "" }}$said. Open it under Reviews first.") }
+    if found.len() > 1 { return unclear(said, ["${data.pull_repo(one.url)} #${one.number}" for one in found]) }
+    let pull = found[0].clone()
+    let name = "${data.pull_repo(pull.url)} #${pull.number}"
+    if pull.state != .Open { return .Cannot("$name is ${if pull.state == .Merged { "merged" } else { "closed" }} already.") }
+    if pull.draft { return .Cannot("$name is still a draft.") }
+    let .Some(head) = pull.head else { return .Cannot("The newest commit of $name isn't known yet. Open it under Reviews first.") }
+    let how = match k.method { .Squash => "Squashes and merges", .Merge => "Merges", .Rebase => "Rebases and merges" }
+    .Draft(Draft {
+        to: name, effect: "$how “${pull.title}” at commit ${base.first_chars(head, 7)}. Nobody can take that back.", button: "Merge #${pull.number}", is_danger: true
+        command: .Pull(.Act { pull: pull.url.clone(), act: .Merge { head, method: k.method, as_admin: false } })
+    })
+}
+
+priv fn Known.approves(k: Known, words: Vec<str>) -> Reading {
+    let asked: Vec<str> = [word.clone() for word in words if !is_among(["plan", "the", "of", "for", "mission"], word)]
+    let plans: Vec<data.ActionItem> = [item.clone() for item in k.needs.items if item.what is .Approve { .. }]
+    let found = plans.filter({ item => asked.is_empty() || stand_in(words_of(title_of(item)), asked) })
+    if found.is_empty() { return .Cannot(if plans.is_empty() { "No plan waits for you." } else { "No plan with that name waits for you." }) }
+    if found.len() > 1 { return unclear(std.text.join(asked, " "), [title_of(item) for item in found]) }
+    let .Approve { mission, title, revision, amendment } = found[0].what else { return .Cannot("No plan waits for you.") }
+    let (what, command): (str, data.Command) = if amendment is .Some(seq) {
+        ("Approves change $seq of its plan.", .Mission(.ResolveAmendment { mission, seq, approved: true }))
+    } else { ("Approves revision $revision of its plan, and its agents may start.", .Mission(.Approve { mission, plan_revision: .Some(revision), skip_review: false })) }
+    .Draft(Draft { to: beside(title, found[0].board_name), effect: what, button: "Approve Plan", command })
+}
+
+/// The one task that is named.
+priv fn Known.task(k: Known, rest: str) -> Result<data.CardRow, Reading> {
+    let asked = words_of(if is_among(["task", "card"], words_of(rest).get(0) ?? "") { after_word(rest) } else { rest.clone() })
+    let found: Vec<data.CardRow> = []
+    for one in k.hearers(asked) { if one.card is .Some(row) { found.push(row.clone()) } }
+    let said = std.text.join(asked, " ")
+    if found.is_empty() { return .Err(.Cannot("I don't know a task “$said”.")) }
+    if found.len() > 1 { return .Err(unclear(said, [row.title.clone() for row in found])) }
+    .Ok(found[0].clone())
+}
+priv fn Known.deletes(k: Known, rest: str) -> Reading {
+    let row: data.CardRow = match k.task(rest) { .Ok(row) => row.clone(), .Err(why) => return why.clone() }
+    let too = if row.issue is .Some(issue) { ", and archives $issue in Linear" } else { "" }
+    .Draft(Draft { to: beside(row.title, k.name_of(row.board)), effect: "Deletes this task$too.", button: "Delete Task", is_danger: true, command: .Card(.Delete { card: row.id }) })
+}
+priv fn Known.stops(k: Known, rest: str) -> Reading {
+    let row: data.CardRow = match k.task(rest) { .Ok(row) => row.clone(), .Err(why) => return why.clone() }
+    if row.agent is .Some(status) && status.is_active() && row.thread is .Some(thread) {
+        return .Draft(Draft { to: "${row.title} · its agent", effect: "Stops its agent now. What it did so far stays.", button: "Stop Agent", is_danger: true, command: .Agent(.Stop { thread: thread.clone() }) })
+    }
+    .Cannot("No agent works on “${row.title}”.")
+}
+
+priv fn Known.adds(k: Known, rest: str) -> Reading {
+    let line = rest.clone()
+    if is_among(["task", "card"], words_of(line).get(0) ?? "") { line = after_word(line) }
+    if line.starts_with(":") { line = line[1..].trim().clone() }
+    let board = k.scope("")
+    // The project at the end, if one is named there.
+    for word in [" to ", " in "] {
+        let last: Option<u64> = try line.rfind(word)
+        let .Some(at) = last else { continue }
+        let said = words_of(line[at + 4..])
+        if k.boards.boards.find({ b => !b.completed && words_of(b.name) == said }) is .Some(b) { board = .Some(b.id); line = line[..at].trim().clone(); break }
+    }
+    if line == "" { return .Cannot("What is the task called?") }
+    let .Some(id) = board else { return .Cannot("Which project? End with “to” and its name.") }
+    let project = k.name_of(id)
+    let ticket: str = if k.boards.boards.any({ b => b.id == id && b.linear }) { " On this board it may get a Linear ticket too." } else { "" }
+    .Draft(Draft { to: project, effect: "Adds the task “$line”. No agent starts.$ticket", button: "Add Task", command: .Card(.Add { board: id, cards: [data.CardDraft { title: line, column: .None, local_only: false, edits: [] }] }) })
+}

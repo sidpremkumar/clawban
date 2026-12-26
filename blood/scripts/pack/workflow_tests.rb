@@ -1,10 +1,10 @@
 #!/usr/bin/ruby
-# Does what .github/workflows/rune-release.yml, ci.yml and ios.yml say, here, in a made-up repo: which jobs and steps run, in which order, and what is left
+# Does what .github/workflows/release.yml, ci.yml and ios.yml say, here, in a made-up repo: which jobs and steps run, in which order, and what is left
 # when one fails. At the end, what holds for every workflow there is. The texts of the workflows and of the plan scripts are the real ones. All that they call is a stand-in that only notes that it was called,
 # gh among them, so nothing is built, signed or uploaded. Usage: workflow_tests.rb
 require "yaml"; require "json"; require "tmpdir"; require "fileutils"; require "open3"
 ROOT = File.expand_path("../../..", __dir__)
-TEXT, IOS_TEXT = %w[rune-release ios].map { |one| File.read("#{ROOT}/.github/workflows/#{one}.yml") }
+TEXT, IOS_TEXT = %w[release ios].map { |one| File.read("#{ROOT}/.github/workflows/#{one}.yml") }
 FLOW = YAML.load(TEXT)
 CI, IOS = %w[ci ios].map { |one| YAML.load_file("#{ROOT}/.github/workflows/#{one}.yml") }
 SHA1 = "0123456789ABCDEF0123456789ABCDEF01234567"
@@ -416,7 +416,7 @@ at_once do
     ok("#{name}: each step has a limit, and the job's is at least 10 minutes more than their sum", steps.size > 2 && steps.all? { |one| one["timeout-minutes"] } && job["timeout-minutes"] >= sum + 10,
        "sum #{sum}, job #{job["timeout-minutes"]}", steps.reject { |one| one["timeout-minutes"] })
   end
-  runs = Dir[*%w[blood/pack/* scripts/ci-*-plan.sh blood/scripts/pack/**/* .github/workflows/rune-release.yml].map { |one| "#{ROOT}/#{one}" }] - [File.expand_path(__FILE__)]
+  runs = Dir[*%w[blood/pack/* scripts/ci-*-plan.sh blood/scripts/pack/**/* .github/workflows/release.yml].map { |one| "#{ROOT}/#{one}" }] - [File.expand_path(__FILE__)]
   python = runs.select { |one| File.file?(one) && File.binread(one).match?(/python|\.py\b/in) }
   ok("nothing that it runs needs Python, but for blood/scripts/check.sh", runs.size > 10 && python.empty?, python)
   ok("only the release job may write", FLOW["jobs"].select { |_, job| job["permissions"].to_h.value?("write") }.keys == ["release"])
@@ -425,7 +425,7 @@ end
 
 # What holds for every workflow there is. The repo is public, and all of them run on a Mac of our own.
 ALL = Dir["#{ROOT}/.github/workflows/*"].to_h { |one| [File.basename(one), File.read(one).then { |text| [text, YAML.load(text)] }] }
-at_once { ok("there are the workflows we know, and no other", ALL.keys.sort == %w[ci.yml ios.yml rune-release.yml], ALL.keys) }
+at_once { ok("there are the workflows we know, and no other", ALL.keys.sort == %w[ci.yml ios.yml release.yml], ALL.keys) }
 ALL.each do |file, (text, flow)|
   on = flow[true] || flow["on"]
   jobs = flow["jobs"].values
@@ -435,7 +435,7 @@ ALL.each do |file, (text, flow)|
     ok("  each job runs on the build Mac, and none is a workflow from elsewhere", jobs.all? { |job| job["runs-on"] == %w[self-hosted clawban-build-mac] && !job.key?("uses") }, jobs.map { |job| job["runs-on"] })
     ok("  no switch outside the repo", !text.match?(/\bvars\b\s*[.\[]/), text.lines.grep(/vars/))
     publish = flow["jobs"].select { |_, job| job["steps"].any? { |step| step["run"].to_s.gsub(/^\s*#.*/, "").match?(/(?<![\w-])(publish|promote)\.sh(?! --dry-run )/) } }.keys
-    ok("  #{file == "rune-release.yml" ? "its release job alone publishes" : "it publishes nothing"}", publish == (file == "rune-release.yml" ? ["release"] : []), publish)
+    ok("  #{file == "release.yml" ? "its release job alone publishes" : "it publishes nothing"}", publish == (file == "release.yml" ? ["release"] : []), publish)
   end
   next unless on.key?("pull_request")
   at_once do
@@ -445,7 +445,7 @@ ALL.each do |file, (text, flow)|
   end
 end
 # Only the first program of a step is told that its job is cancelled. check.sh ends what it finds of its own then, and the runner's clean-up what is left.
-EXEC = { "ci.yml" => 2, "rune-release.yml" => 1 }.freeze
+EXEC = { "ci.yml" => 2, "release.yml" => 1 }.freeze
 EXEC.each { |file, many| at_once { ok("#{file}: check.sh is the first program of its step", ALL[file][0].scan(%r{(\S+) blood/scripts/check\.sh --}) == [["exec"]] * many) } }
 at_once { ok("ci.yml can't write", CI["permissions"] == { "contents" => "read" } && CI["jobs"].values.none? { |job| job.key?("permissions") }, CI["permissions"]) }
 

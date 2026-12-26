@@ -1,4 +1,4 @@
-/// The menu bar: every command that has no place on a screen, with its keys. The Rust app's `platform/menu.rs`.
+/// The menu bar: every command that has no place on a screen, with its keys. As in the older app.
 namespace mac
 
 @derive(Copy, Eq, Show)
@@ -23,8 +23,11 @@ pub enum Command {
     Forward
     ToggleBridge
     PullRequests
+    ToggleWorkshop
+    TogglePinMode
     ToggleShippingYard
     FindAgent
+    Clawban
     SyncLinear
     BoardSettings
     GettingStarted
@@ -91,8 +94,11 @@ pub fn menu_bar(s: MenuState) -> shell.Menu<Msg> {
     m.line()
     m.item("The Bridge", .Do { it: .ToggleBridge }, "⇧⌘B")
     m.item("Pull Requests", .Do { it: .PullRequests })
+    m.item("Workshop", .Do { it: .ToggleWorkshop }, "⌥⌘W")
+    m.item("Point at Something", .Do { it: .TogglePinMode }, "⇧⌘P")
     m.item_if(s.has_yard, "Shipping Yard", .Do { it: .ToggleShippingYard }, "⌥⌘Y")
-    m.item("Find Agent…", .Do { it: .FindAgent }, "⌘K")
+    m.item("Clawban…", .Do { it: .Clawban }, "⌘K")
+    m.item("Find Agent…", .Do { it: .FindAgent }, "⇧⌘K")
     m.line()
     m.item_if(s.can_sync_linear, "Sync with Linear", .Do { it: .SyncLinear }, "⌘R")
     m.item("Board Settings…", .Do { it: .BoardSettings }, "⇧⌘,")

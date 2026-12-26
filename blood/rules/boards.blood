@@ -70,9 +70,12 @@ priv fn board_command(mut boards: data.Workspace, settings: data.Settings, comma
         }
         .Review { board, edit } => {
             let b: u64 = board_at(boards, board)?
-            let .Some(review) = boards.boards[b].value.review.clone() else { fail no("This board isn't a review board.") }
-            edit_review(mut review.value, edit, now.seen.at)
-            boards.boards[b].value.review = .Some(review)
+            // A chat can be on any board.
+            if edit is .DropChat { pull } && data.BarePrKey.of(pull) is .Some(key) { let _ = boards.boards[b].value.pull_chats.shift_remove(key.text()) }
+            if boards.boards[b].value.review.clone() is .Some(review) {
+                edit_review(mut review.value, edit, now.seen.at)
+                boards.boards[b].value.review = .Some(review)
+            } else if !(edit is .DropChat { .. }) { fail no("This board isn't a review board.") }
         }
         .AddSection { name } => {
             let id: base.Id<base.of.Section> = fresh<base.of.Section>(now, 0)?

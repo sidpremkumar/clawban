@@ -4,20 +4,20 @@ Both are `screens.tour`. The window opens them in `mac/tour.blood` and `mac/diag
 
 | Rust test | Blood |
 | --- | --- |
-| `mac/src/screens/tour/tests.rs` `every_step_has_a_title_and_short_plain_lines` | `screens/tour/tour_tests.blood` "every step has short words, and goes on and back" |
-| `mac/src/screens/tour/tests.rs` `the_steps_of_a_mission_are_the_missions_own` | `screens/tour/tour_tests.blood` "every step has short words, and goes on and back". The names are `data.Phase.label` |
-| `mac/src/screens/tour/tests.rs` `every_service_is_covered_or_left_to_settings` | not covered: `covering` matches every service, so a new one doesn't compile without an answer |
-| `mac/src/screens/tour/tests.rs` `it_greets_once_on_the_first_launch` | `screens/tour/tour_tests.blood` "leaving says that it was seen, from any step" |
+| `mac/src/screens/tour/tests.rs` `every_step_has_a_title_and_short_plain_lines` | `screens/tour/tour_tests.blood` "every beat has short words, goes on and back, and loses nothing off a canvas" |
+| `mac/src/screens/tour/tests.rs` `the_steps_of_a_mission_are_the_missions_own` | `screens/tour/tour_tests.blood` "every beat has short words, goes on and back, and loses nothing off a canvas". The new tour has no mission in it, so it can't drift from one |
+| `mac/src/screens/tour/tests.rs` `every_service_is_covered_or_left_to_settings` | not covered: the last beat offers what a first run needs, and Settings has every service |
+| `mac/src/screens/tour/tests.rs` `it_greets_once_on_the_first_launch` | `screens/tour/tour_tests.blood` "leaving says that it was seen, from any beat" |
 | `mac/src/screens/tour/tests.rs` `the_first_launch_opens_it_and_no_other_launch_a_demo_or_a_test` | `mac/tour_tests.blood` "the first launch opens the tour once, and no other launch and no test does" |
-| `mac/src/screens/tour/tests.rs` `return_goes_through_every_step_and_done_closes_it_for_good` | `screens/tour/tour_tests.blood` "every step has short words, and goes on and back", "leaving says that it was seen, from any step" |
-| `mac/src/screens/tour/tests.rs` `arrows_and_dots_change_the_step_but_not_while_a_key_is_typed` | `screens/tour/tour_tests.blood` "every step has short words, and goes on and back", "what is set up in Settings is done here, and the rest is set up with its controls" |
-| `mac/src/screens/tour/tests.rs` `skip_and_escape_both_count_as_seen` | `screens/tour/tour_tests.blood` "leaving says that it was seen, from any step" |
-| `mac/src/screens/tour/tests.rs` `the_last_step_leads_to_settings_and_to_a_first_board` | `screens/tour/tour_tests.blood` "leaving says that it was seen, from any step" |
+| `mac/src/screens/tour/tests.rs` `return_goes_through_every_step_and_done_closes_it_for_good` | `screens/tour/tour_tests.blood` "every beat has short words, goes on and back, and loses nothing off a canvas", "leaving says that it was seen, from any beat" |
+| `mac/src/screens/tour/tests.rs` `arrows_and_dots_change_the_step_but_not_while_a_key_is_typed` | `screens/tour/tour_tests.blood` "every beat has short words, goes on and back, and loses nothing off a canvas", "what is set up in Settings is done here, and the rest is set up with its controls" |
+| `mac/src/screens/tour/tests.rs` `skip_and_escape_both_count_as_seen` | `screens/tour/tour_tests.blood` "leaving says that it was seen, from any beat" |
+| `mac/src/screens/tour/tests.rs` `the_last_step_leads_to_settings_and_to_a_first_board` | `screens/tour/tour_tests.blood` "leaving says that it was seen, from any beat" |
 | `mac/src/screens/tour/tests.rs` `before_there_are_boards_it_remembers_to_save_that_it_was_seen` | `mac/tour_tests.blood` "that the tour was seen is saved once an engine is there" |
 | `mac/src/screens/tour/tests.rs` `it_comes_back_until_the_user_starts_and_never_after_that` | `mac/tour_tests.blood` "the first launch opens the tour once, and no other launch and no test does" |
 | `mac/src/screens/tour/tests.rs` `every_control_has_a_name_and_is_reached_with_tab` | `screens/tour/tour_tests.blood` "what is set up in Settings is done here, and the rest is set up with its controls". They are pressed by the names a screen reader says |
-| `mac/src/screens/tour/tests.rs` `how_each_step_looks` | `screens/tour/tour_tests.blood` "the picture moves with the time, and holds still when nothing may move" |
-| `mac/src/screens/tour/tests.rs` `a_filmed_step_moves_and_a_held_one_stands_still` | `screens/tour/tour_tests.blood` "the picture moves with the time, and holds still when nothing may move" |
+| `mac/src/screens/tour/tests.rs` `how_each_step_looks` | `screens/tour/tour_tests.blood` "every beat has short words, goes on and back, and loses nothing off a canvas" |
+| `mac/src/screens/tour/tests.rs` `a_filmed_step_moves_and_a_held_one_stands_still` | `screens/tour/tour_tests.blood` "fn stays down as long as it is held, its wave runs meanwhile, and then it answers", "with Reduce Motion everything is where it goes at once" |
 | `mac/src/screens/tour/tests.rs` `the_script_films_every_step_for_one_loop` | not covered: no film is made by a script here |
 | `mac/src/screens/diagnostics/logs.rs` `a_line_has_only_labels_and_numbers` | `mac/logs_tests.blood` "a switch is timed from the end of the wait to its frame, a drag as one, and nothing while timings are off" |
 | `mac/src/screens/diagnostics/logs.rs` `a_log_makes_its_folder_and_stays_under_its_limit` | `mac/logs_tests.blood` "a hang is written down with where it was and when it was over, and nothing after the app quits" |

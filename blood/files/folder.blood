@@ -1,5 +1,5 @@
 /// A folder of private files. Whoever reads one, even after a crash or a power cut, sees all of the old content or all of
-/// the new. It writes as `atomic.rs` of the Rust app's `clawban-store` does, so either clears what the other left.
+/// the new. It writes as the older app does, so either clears what the other left.
 namespace files
 
 const FILE_MODE: u32 = 384 // 0600
@@ -197,6 +197,15 @@ pub fn is_leftover(name: str) -> bool { name.starts_with(".") && name.ends_with(
 /// here: it would also take a file that is just being saved. With `since` nothing from before that.
 pub fn Folder.clear_leftovers(f: Folder, since: Option<std.time.Timestamp> = .None) needs { std.sys.Fs } fails { Failed } {
     let _ = f.clear({ name, stat => is_leftover(name) && !(stat.kind is .Dir) && is_after(stat, since) })?
+}
+
+/// Deletes what a store of BloodDB left that was killed: a store that wasn't whole yet, or its copy from before a repair. Both have all that
+/// the store had then. For the start, before the store is opened. Says how many went.
+pub fn Folder.clear_store_leftovers(f: Folder) -> u64 needs { std.sys.Fs } fails { Failed } { f.clear({ name, stat => stat.kind is .File && is_store_leftover(name) })? }
+priv fn is_store_leftover(name: str) -> bool {
+    if name.ends_with(".bdb.bak") || name.starts_with(".blooddb-") && name.ends_with(".tmp") { return true }
+    let parts = name.split(".bdb.")
+    parts.len() == 2 && parts[1].len() == 12 && parts[1].ends_with(".tmp") && !std.bytes.of_str(parts[1][..8]).any({ b => !std.text.is_ascii_hexdigit(b) })
 }
 
 /// Deletes the files whose names end with `ending`, such as ".png", and that were last written before `before`. Only ordinary

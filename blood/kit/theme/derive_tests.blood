@@ -73,6 +73,21 @@ test "Blood and Hemo read in both looks, and an error is far from their accent" 
     assert std.text.join(low, "; ") == ""
 }
 
+test "what waits for the user reads on a wash of its own colour" {
+    let low: Vec<str> = []
+    for id in ["blood", "hemo"] { for look in [Look.Dark, .Light] {
+        let p = built(id).palette(look)
+        let t = Theme.of(p)
+        // A question in a chat has the deepest wash.
+        for ground in [Tone.Canvas, .Card] {
+            let on = p.shade(ground).blended(t.asking(), 0.1)
+            let have = t.asking(.AmberText).contrast(on)
+            if have < 4.5 { low.push("$id, $look: on $ground, $have") }
+        }
+    } }
+    assert std.text.join(low, "; ") == ""
+}
+
 test "text reads on the brightest that can lie behind it, and only Blood and Hemo have anything there" {
     let low: Vec<str> = []
     for s in built_in_themes() { for look in [Look.Dark, .Light] { for effects in [true, false] {
@@ -135,15 +150,28 @@ test "two colours make a whole theme, and one look serves for both" {
     assert !violet.supports(.Light) && shown.look is .Dark && shown.name == "Violet" && shown.shade(.Accent).hex() == "#C084FC"
 }
 
-test "a border keeps its own strength in every line, and without one lines are faint" {
+priv fn assert_quiet(p: Palette) {
+    for (line, on) in [(Tone.Hairline, Tone.Column), (.ToolbarBorder, .Toolbar), (.SidebarBorder, .Sidebar)] {
+        let far = seen(p.shade(line), p.shade(on))
+        assert far >= FAINTEST - 0.0001 && far <= LOUDEST + 0.0001
+    }
+}
+
+test "a card's edge keeps the border's strength, and a line between things is as faint in every theme" {
     for (look, border, want) in [
-        (Look.Light, "", [75.0f64, 75.0, 70.0, 100.0]), (.Dark, "", [70.0, 70.0, 70.0, 120.0])
-        (.Light, "#cccccc", [750.0, 750.0, 700.0, 1000.0]), (.Light, "rgba(0, 0, 0, 0.10)", [75.0, 75.0, 70.0, 100.0]), (.Light, "oklch(0 0 0 / 10%)", [75.0, 75.0, 70.0, 100.0])
-        (.Dark, "#888888", [380.0, 380.0, 350.0, 620.0]), (.Dark, "rgba(255, 255, 255, 0.50)", [190.0, 190.0, 175.0, 310.0])
+        (Look.Light, "", 100.0f64), (.Dark, "", 120.0), (.Light, "#cccccc", 1000.0), (.Light, "rgba(0, 0, 0, 0.10)", 100.0), (.Light, "oklch(0 0 0 / 10%)", 100.0)
+        (.Dark, "#888888", 620.0), (.Dark, "rgba(255, 255, 255, 0.50)", 310.0), (.Dark, "#0b0b0d", 620.0), (.Light, "#fafafc", 1000.0)
     ] {
         let p = made(look, if border == "" { [] } else { [("border", border.clone())] })
-        let lines = [std.f64.round(p.shade(tone).a * 1000.0) for tone in [Tone.Hairline, .ToolbarBorder, .SidebarBorder, .CardBorder]]
-        for i in 0..4 { assert lines[i] == want[i] }
+        assert std.f64.round(p.shade(.CardBorder).a * 1000.0) == want
+        assert_quiet(p)
+    }
+    let themes = all_palettes()
+    for look in [Look.Dark, .Light] { themes.push(Palette.plain(look)) }
+    for p in themes {
+        assert_quiet(p)
+        // What is pressed or written in has the clearer edge.
+        assert seen(p.shade(.HairlineStrong), p.shade(.Card)) > seen(p.shade(.Hairline), p.shade(.Column))
     }
 }
 
