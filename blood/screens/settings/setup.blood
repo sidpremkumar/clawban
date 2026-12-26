@@ -5,20 +5,17 @@ namespace screens.settings
 /// The tools that agents run in, by name.
 pub const AGENTS: [(data.Service, str); 2] = [(.T3, "T3 Code"), (.Rex, "Rex")]
 
-/// How Hex is put on a Mac that has Homebrew.
-priv const GET_HEX: str = "brew install --cask anomalyco/tap/hex"
-
 pub fn draw_setup(mut v: ui.View<In>, s: Screen, section: str, t: kit.Theme) {
     if s.revision is .None { return v.text("later", "You can do this in Settings once your boards are open.", t.words(mut v, .Meta, .TextDim)) }
     match section {
         "linear" => if !s.is_unreadable(.Linear) && s.has_secret(data.LINEAR_SIGN_IN) { draw_done(mut v, "done", "Signed in with Linear", t) }
             else if !s.is_unreadable(.Linear) && s.has_secret(data.LINEAR_KEY) { draw_done(mut v, "done", "Linear API key saved", t) } else { draw_linear(mut v, s, t) }
         "t3" => draw_found(mut v, s, t)
-        "hex" => if s.services.rows.any({ row => row.service == .Hex && row.state is .Works }) { draw_done(mut v, "done", "Hex is ready", t) } else {
-            v.text("how", "One line in Terminal, then switch it on here. Hex writes down what you say, all on this Mac.", t.words(mut v, .Meta, .TextDim))
-            v.text("command", GET_HEX, t.words(mut v, .Mono, .Text))
+        "hex" => if s.has_hex() { draw_done(mut v, "done", "Hex is ready", t) } else {
+            v.text("how", "Hex writes down what you say, all on this Mac. Clawban can install it with Homebrew.", t.words(mut v, .Meta, .TextDim))
+            draw_install(mut v, s, t)
             buttons(mut v, "buttons") { mut v =>
-                kit.button(mut v, "copy", "Copy Command", kit.ButtonLook { icon: "doc.on.doc" }, t, .Copy { text: GET_HEX.clone() })
+                if s.lacks_hex() && !s.services.asks_hex { kit.button(mut v, "install", "Install Hex", kit.ButtonLook {}, t, .Press(.AskHex)) }
                 if s.is_on(HEX) { kit.button(mut v, "look", "Check Again", kit.ButtonLook { busy: s.is_busy(.Look) }, t, .Press(.Look)) } else { kit.button(mut v, "on", "Turn On Hex", kit.ButtonLook {}, t, .Set { key: HEX.clone(), value: "true" }) }
             }
             if s.refused.get_cloned_str(HEX) is .Some(why) { draw_said(mut v, "refused", why, true, t) }

@@ -57,7 +57,7 @@ pub fn Command.takes_long(command: Command) -> bool {
         }
         // The user signs in, in the browser, or gives it up. A key is tried first, and put away outside the boards.
         .App(what) => match what {
-            .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } | .Voice { .. } => true
+            .SetSecret { .. } | .SignIn | .EndSignIn | .InstallHex | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } | .Voice { .. } => true
             .Set { .. } | .SaveAgain | .Look { .. } | .Open { .. } | .Reread { .. } => false
         }
         // A project in Linear, an icon from the web, or worktrees.
@@ -525,6 +525,11 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
     Speak { with: VoiceBackend, text: str }
 }
 
+/// How Hex is put on a Mac that has Homebrew, as the user is shown it before it runs. `work.install_hex` runs just this.
+pub const GET_HEX: str = "brew install --cask anomalyco/tap/hex"
+/// What is said of Hex when it isn't on this Mac. Settings then offer to install it.
+pub const NO_HEX: str = "Hex wasn't found. Install Hex.app from anoma.ly/hex."
+
 @derive(std.Json, Eq) pub enum AppCommand {
     /// A setting by its key in `tables`, with its value as JSON.
     Set { key: str, value: str }
@@ -558,6 +563,9 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
     /// Registers Clawban's tools, or Hex's, with an agent's command line, or takes them out. Only the app sends it, when the user presses the
     /// button.
     Tools { cli: RexCli, on: bool, of: McpServer = .Clawban }
+    /// Has Homebrew install Hex by `GET_HEX`, and looks how Hex stands then. `notes` has what to do next. Only the app sends it, when the user
+    /// was shown the command and presses the button; words that were only heard never do it.
+    InstallHex
     /// Puts Clawban's hook into the settings of a command line, so that its agents in Rex say how they are doing, or takes it out.
     RexHook { cli: RexCli, on: bool }
     Clove { folder: str, on: bool }
