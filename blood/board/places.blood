@@ -119,6 +119,9 @@ pub fn Board.measured<Msg>(mut b: Board, w: ui.Scene<Msg>, now_ns: u64) -> bool 
     }
     if b.fly(now_ns) { again = true }
     if b.settle_swing(now_ns) { again = true }
+    if b.pass(now_ns) { again = true }
+    // Its columns are others now, so the rest of this layout says nothing.
+    if b.lets_part() { return true }
     for i in 0..b.cols.len() {
         if b.cols[i].collapsed { continue }
         let id = b.list_id(i)
@@ -238,6 +241,7 @@ pub fn Board.next_due(b: Board) -> Option<u64> {
     let first = b.due
     let sooner: Vec<u64> = []
     if b.flights.len() > 0 { sooner.push(b.clock + CREEP_NS) }
+    if b.moments_due() is .Some(at) { sooner.push(at) }
     if b.swing.lean != 0.0 && b.rests is .Some(since) { sooner.push(since + RESTS_NS) }
     for at in sooner { first = .Some(std.num.min(first ?? at, at)) }
     first

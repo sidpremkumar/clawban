@@ -242,7 +242,7 @@ priv fn fits(mut v: ui.View<NextIn>, lead: [Group], facts: [Group], tier: Tier, 
 pub fn draw_next(mut v: ui.View<NextIn>, key: str, b: NextBar, wide: f32, t: kit.Theme) {
     let (tier, lead, facts) = b.ends(mut v, wide, t)
     let h = t.bar(.Telemetry)
-    v.stack(key, ui.Box { w: .Fill, h: kit.pt(h), style: v.style(ui.Style { bg: .Some(t.color(.Canvas)), clip_children: true }) }) { mut v =>
+    v.stack(key, ui.Box { w: .Fill, h: kit.pt(h), style: v.style(ui.Style { bg: t.page(), clip_children: true }) }) { mut v =>
         v.describe(0, "What needs you")
         for (end, parts, side) in [("lead", lead, ui.Justify.Start), ("facts", facts, .End)] {
             // As wide as it will be, so that no words lie over others while a panel slides away.
@@ -266,7 +266,7 @@ priv fn draw_piece(mut v: ui.View<NextIn>, p: Piece, t: kit.Theme) {
     let words = v.style(ui.Style { font: p.font, color: .Some(p.ink) })
     match p.shape {
         .Mark => kit.symbol(mut v, p.key, p.icon, t.icon(.Meta), p.ink)
-        .Filled { failed } => kit.button(mut v, p.key, p.text, kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(if failed { .Red } else { .Amber })), tip: p.help.clone() }, t, move msg)
+        .Filled { failed } => kit.button(mut v, p.key, p.text, kit.ButtonLook { kind: .Primary, tint: .Some(if failed { t.shade(.Red) } else { t.asking() }), tip: p.help.clone() }, t, move msg)
         .Words => {
             let wide = p.wide(mut v, t)
             v.stack(p.key, ui.Box { w: if p.most > 0.0 { kit.pt(wide) } else { .Hug }, style: v.style(ui.Style { clip_children: p.most > 0.0 }) }) { mut v =>

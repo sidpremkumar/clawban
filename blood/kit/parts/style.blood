@@ -53,6 +53,9 @@ pub struct Paint {
     pub radius: f32
 }
 
+/// Whether a button in this tint is in the accent, as one without any is.
+fn Theme.is_own(t: Theme, tint: Option<Srgb>) -> bool { tint.is_none() || tint == .Some(t.shade(.Accent)) }
+
 /// The table. `tint` is a colour with a meaning, such as amber to warn; `on` is for one that stays on.
 pub fn Theme.paint(t: Theme, kind: Kind, tint: Option<Srgb>, on: bool) -> Paint {
     let clear = ui.Color.clear()
@@ -61,13 +64,15 @@ pub fn Theme.paint(t: Theme, kind: Kind, tint: Option<Srgb>, on: bool) -> Paint 
     let picked_edge = t.color(.SelectionBorder)
     // A tint of its own, or the kind's.
     let written = tint ?? t.shade(match kind { .Danger => .RedText, .PrimaryDanger => .Red, _ => .Text })
-    let tinted = kind is .Danger | .PrimaryDanger || tint is .Some(_)
+    let tinted = kind is .Danger | .PrimaryDanger || (tint is .Some(_) && !(kind is .Primary && t.is_own(tint)))
     //                                 fill, hover, press, edge, hover_edge, ink, hover_ink, radius
     match kind {
         .Primary | .PrimaryDanger => {
             let fill = if tinted { written } else { t.shade(.Accent) }
             let ink = if tinted { written.foreground() } else { t.shade(.AccentForeground) }
-            t.shades_of(t.laid(fill, 0.9), fill.color(), t.laid(fill, 0.78), clear, clear, ink, ink, RADIUS_MD)
+            // Rough edges are drawn in the full colour, so the middle has that, too.
+            let (rest, hover) = if t.traits.rim is .Inked { (fill, fill.blended(white(1.0), 0.10)) } else { (fill.faded(0.9), fill) }
+            t.shades_of(t.laid(rest, 1.0), hover.color(), t.laid(fill, 0.78), clear, clear, ink, ink, if t.traits.rim is .Round { t.control() / 2.0 } else { RADIUS_MD })
         }
         .Plain | .Danger => if tinted {
             let edge = t.laid(written, if on { 0.48 } else { 0.30 })
