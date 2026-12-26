@@ -101,7 +101,7 @@ The run summary shows both plans and the links.
 ### What the release job checks
 
 - `blood/scripts/check.sh --release` uses a Blood that the run fetches into a folder of its own and removes again. It runs the facts, `blood check`,
-  lint, the build, the tests of these scripts, and the checks of the packed app and of taking an older app's place.
+  lint, the build, the tests of these scripts, and the checks of the packed app and of the guard that opens it again after a crash.
   **It doesn't run the tests of the app**: not `blood test`, neither sanitizer, and not the steps `hands`, `bar`, `drain`, `frame`, `drop`, `box`, `phone`, `engine`
   and `mcp`. Some of those don't pass on the build Mac yet. So whoever merges a release runs `blood/scripts/check.sh --all` by hand first, on exactly the
   commit that is merged. Bringing the tests back into the job is the next piece of work.

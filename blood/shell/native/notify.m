@@ -94,7 +94,7 @@ void shell_notices_settings(void) {
     NSString *at = [@"x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=" stringByAppendingString:NSBundle.mainBundle.bundleIdentifier];
     [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:at]];
 }
-// How long it is, 0 for none or one that has no room.
+// How long it is, 0 for none, copied only when it fits: `read_text` asks again with more room.
 uint64_t shell_bundle_id(uint8_t *text, size_t cap) { return shell_copy([NSBundle.mainBundle.bundleIdentifier dataUsingEncoding:NSUTF8StringEncoding], text, cap); }
 
 void shell_badge(uint64_t count) { NSApp.dockTile.badgeLabel = count ? @(count).stringValue : nil; }

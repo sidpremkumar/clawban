@@ -62,6 +62,7 @@ priv fn Owner.save_again(mut o: Owner, at: base.Moment) -> Vec<str> needs { Keep
     if o.trouble.is_some() {
         let came: Result<Option<str>, data.Refused> = try Keeper.save(o.home, o.boards)
         o.trouble = if came is .Err(why) { .Some(still(o.trouble, why, at)) } else { .None }
+        o.names_theirs(came, at)
         failed = came.err()
     }
     if o.settings_trouble.is_some() {

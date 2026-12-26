@@ -25,19 +25,11 @@ fn bundle_of(program: str) -> Option<(str, bool)> needs { std.sys.Fs } {
 /// Without one nothing is kept, and there is no guard. Nor is there outside a bundle, as there
 /// is nothing to open again, nor with `CLAWBAN_REOPEN=off`, which is for measuring and for tests of something else. Only the installed
 /// app keeps it in its own folder: [[store.Place.for_program]].
-///
-/// One `on_trial` in an older app's place is watched only once it is up, by [[Keep.guarded]]. Until then the older one goes back if it fails, and
-/// nobody may open it again.
-pub fn watched(move folder: Option<files.Folder>, on_trial: bool = false) -> Keep needs { Native, std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn watched(move folder: Option<files.Folder>) -> Keep needs { Native, std.sys.Env, std.sys.Fs, std.sys.Process } {
     let (.Some(own), .Some(path)) = (folder, own_folder()) else { return Keep.nowhere() }
-    if !on_trial { Native.guard_start(std.bytes.of_str(path)) }
+    Native.guard_start(std.bytes.of_str(path))
     Keep.on(own)
 }
-
-pub fn Keep.guarded(k: Keep) needs { Native, std.sys.Env, std.sys.Fs, std.sys.Process } { if k.to_guard() is .Some(path) { Native.guard_start(std.bytes.of_str(path)) } }
-
-/// Without a folder of the app's own there is nothing to guard.
-fn Keep.to_guard(k: Keep) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } { if k.keeps() { own_folder() } else { .None } }
 
 priv fn own_folder() -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let program = std.sys.Process.self_path() ?? ""

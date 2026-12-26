@@ -340,8 +340,8 @@ line here is open**, that is until every line says "merged" or "not built".
 | The iPhone app runs on a real phone and goes through TestFlight, which the user does | 9 | Open | not begun: A | – |
 | New Session shows small pictures of the images that go with it, and opens images and videos on a press, as a chat does | 8 | 3b | merged | – |
 | Updates, signing, and the switch to the new app | 10 | 3b | being built | 1,513 / 1,317 |
-| Taking the older app's place when its updater starts this one, and going back when this one doesn't come up | 10 | 6d | merged | in the row above |
-| How long the app takes until it is up after a takeover, in its real window, at rest and on a busy Mac: up to 0.9 seconds from the moment it is in its place, in ten rounds. Its limit is two minutes | 10 | 6d, in a lab round with a window | merged | – |
+| Taking the older app's place when its updater starts this one, and going back when this one doesn't come up | 10 | 6d | not built any more: release 0.1.4734 does it for every copy of the older app, and gets the next versions itself | – |
+| How long the app takes until it is up after a takeover, in its real window, at rest and on a busy Mac: up to 0.9 seconds from the moment it is in its place, in ten rounds. Its limit is two minutes | 10 | 6d, in a lab round with a window | not built any more: release 0.1.4734 does it for every copy of the older app, and gets the next versions itself | – |
 | Clawban stays in the background after an update that went in by itself, instead of coming to the front. **It does nothing until updates go in by themselves**, and none does without the user's press today | 10 | 6d | merged | in the row above |
 | Whether macOS really leaves it in the back then. Sparkle's own helper opens the new app, and may bring it to the front whatever the app does. To be seen with a window before automatic installs are turned on | 12 | 6d | not begun: B | – |
 | Updates: the app looks for a new version, says so, and gets it when the user presses for it, after our own look at who signed it. No setting, stored value or feed puts one in without that press | 10 | 3b | merged | – |
