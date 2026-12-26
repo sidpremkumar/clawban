@@ -1,41 +1,38 @@
-/// `session-restarts.json`: which coordinators' sessions Clawban restarted, and when.
+/// Which coordinators' sessions Clawban restarted, and when.
 namespace engine.main
 
-const FILE: str = "session-restarts.json"
 const VERSION: u32 = 1
-const MOST: u64 = 1_048_576
 
-/// `outside.Restarts` for real, in the data folder. `noted` is made empty and holds what was noted since the engine began, by thread.
+/// `outside.Restarts` for real, in the data folder `home`. `noted` is made empty and holds what was noted since the engine began, by thread.
 ///
-/// The file is read each time, so it counts again as soon as somebody has mended it. One that can't be read, or that only iCloud has, is never replaced.
-pub layer KeptRestarts(folder: files.Folder, noted: Shared<std.sync.Mutex<Map<str, data.Restarted>>>): outside.Restarts needs { std.sys.Fs, std.sys.Random, files.Notes } {
+/// They are read each time. What can't be read is never replaced.
+pub layer KeptRestarts(home: str, noted: Shared<std.sync.Mutex<Map<str, data.Restarted>>>): outside.Restarts needs { engine.Keeper } {
     fn of(thread: base.TextId<base.of.Thread>) -> data.Restarted fails { outside.Failed } {
         let known: Option<data.Restarted> = Shared.with_mutex(noted) { mut all => all.lookup(thread.text) }
         if known is .Some(one) { return one.clone() }
-        if read(folder)?.value.threads.lookup(thread.text) is .Some(one) { one.value.clone() } else { data.Restarted {} }
+        if read(home)?.value.threads.lookup(thread.text) is .Some(one) { one.value.clone() } else { data.Restarted {} }
     }
     fn note(thread: base.TextId<base.of.Thread>, now: data.Restarted) fails { outside.Failed } {
         // Under the lock, so that two at once don't undo each other.
         Shared.with_mutex(noted) { mut all =>
             all.insert(thread.text.clone(), now.clone())
-            let file = read(folder)?
+            let file = read(home)?
             // Also those that couldn't be saved before.
             for (key, one) in all.entries() {
                 let kept = file.value.threads.lookup(key) ?? json.keep(data.Restarted {})
                 kept.value = one.clone()
                 file.value.threads.insert(key.clone(), kept)
             }
-            let text = std.json.format_pretty(std.json.encode<json.Kept<data.SessionRestarts>>(file)) catch { std.json.Bad { .. } => fail outside.failed(.Unreadable, "$FILE can't be written.") }
-            folder.save_noted(FILE, text) catch { e => fail outside.failed(.Unreadable, e.text()) }
+            engine.Keeper.keep(home, [store.put_text(store.RESTARTS, std.json.encode<json.Kept<data.SessionRestarts>>(file))]) catch { data.Refused { why, .. } => fail outside.failed(.Unreadable, why) }
         }
     }
 }
 
 
-priv fn read(folder: files.Folder) -> json.Kept<data.SessionRestarts> needs { std.sys.Fs, files.Notes } fails { outside.Failed } {
-    let loaded = folder.load_here(FILE, MOST) catch { e => fail outside.failed(.Unreadable, e.text()) }
+priv fn read(home: str) -> json.Kept<data.SessionRestarts> needs { engine.Keeper } fails { outside.Failed } {
+    let loaded = engine.Keeper.doc(home, store.RESTARTS) catch { data.Refused { why, .. } => fail outside.failed(.Unreadable, why) }
     let .Some(bytes) = loaded else { return json.keep(data.SessionRestarts { version: VERSION }) }
-    let file = std.json.decode_bytes<json.Kept<data.SessionRestarts>>(bytes) catch { std.json.Bad { .. } => fail outside.failed(.Unreadable, "$FILE isn't valid. Correct it or delete it.") }
-    if file.value.version != VERSION { fail outside.failed(.Unreadable, "$FILE is of another version of Clawban.") }
+    let file = std.json.decode_bytes<json.Kept<data.SessionRestarts>>(bytes) catch { std.json.Bad { .. } => fail outside.failed(.Unreadable, "What Clawban noted of the sessions it restarted can't be read.") }
+    if file.value.version != VERSION { fail outside.failed(.Unreadable, "What Clawban noted of the sessions it restarted is from another version of it.") }
     file
 }

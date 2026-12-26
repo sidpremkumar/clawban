@@ -190,7 +190,13 @@ layer Remembers(states: Shared<std.sync.Mutex<Vec<data.Workspace>>>, is_over: bo
     }
     fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused } {}
     fn folder(home: str, which: Which) -> files.Folder fails { data.Refused } { files.Folder.open(std.path.join(home, "logs")) catch { e => fail data.Refused { why: e.text() } } }
-    fn put(home: str, which: Which, name: str, bytes: [u8]) -> bool fails { data.Refused } { fail data.Refused { why: "Gone." } }
+    fn put(home: str, which: Which, name: str, bytes: [u8]) fails { data.Refused } { fail data.Refused { why: "Gone." } }
+    fn doc(home: str, key: str) -> Option<Vec<u8>> fails { data.Refused } { fail data.Refused { why: "Gone." } }
+    fn keep(home: str, changes: Vec<store.Change>) fails { data.Refused } { fail data.Refused { why: "Gone." } }
+    fn journal(home: str, boards: Vec<base.Id<base.of.Board>>, last: Option<u64>) -> Diaries { Diaries {} }
+    fn add_rows(home: str, rows: Vec<data.JournalEntry>) fails { data.Refused } {  }
+    fn set_rows(home: str, journal: store.Journal, board: base.Id<base.of.Board>) fails { data.Refused } {  }
+    fn words(home: str) -> str fails { data.Refused } { fail data.Refused { why: "Gone." } }
     fn read(folder: files.Folder, name: str, most: u64) -> Option<Vec<u8>> fails { files.Failed } { provide { files.NoNotes } { folder.load_here(name, most)? } }
     fn append(folder: files.Folder, name: str, entry: str, most: u64) fails { files.Failed } { provide { files.NoNotes } { folder.append(name, entry, most)? } }
     fn is_away(folder: files.Folder, name: str) -> bool fails { files.Failed } { provide { files.NoNotes } { folder.is_away(name)? } }
