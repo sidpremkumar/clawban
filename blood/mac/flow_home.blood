@@ -53,11 +53,12 @@ fn Mac.heed_home(mut a: Mac, msg: Msg, was: sidebar.On, mut cmds: ui.Cmds<Msg>) 
                 let toast = kit.Toast { mood: .Success, title: "You're caught up", detail: "What comes next shows here as new.", actions: [kit.ToastAction { name: UNDO, label: "Undo" }], key: CAUGHT_UP, stays: true }
                 a.window.home.toast = .Some(a.toasts.show(move toast, mut cmds, { what => .Toasts { what } }))
             }
-            .Sure => {
-                if std.mem.replace(mut a.window.home.toast, .None) is .Some(id) { a.toasts.dismiss(id) }
-                a.window.left.value.home.value.caught_at = .Some(now)
+            .Sure => if std.mem.replace(mut a.window.home.toast, .None) is .Some(id) { a.toasts.dismiss(id) }
+            .Seen { at } => {
+                a.window.left.value.home.value.caught_at = .Some(at)
                 a.window.rests += 1
             }
+            .Unseen { why } => a.show(kit.Toast { mood: .Error, title: "Nothing was marked as seen", detail: why.clone(), key: CAUGHT_UP }, mut cmds)
             .Changed { follows } => a.show(kit.Toast { mood: .Success, title: if follows == "" { "Changed" } else { "Changed, as follow-up work" }, detail: if follows == "" { "The agents have your words." } else { follows.clone() }, key: "changed" }, mut cmds)
             .AddProject => a.make(true, "", mut cmds)
             .Tour => a.window.tour.to = true

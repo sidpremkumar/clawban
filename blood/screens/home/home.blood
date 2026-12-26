@@ -33,7 +33,12 @@ pub enum Out {
     Show(Place)
     /// The user said that they are caught up, which "Undo" takes back until `Sure`.
     Caught
+    /// The time for "Undo" is over, so the engine is told now.
     Sure
+    /// The engine has it, so it lasts: the user was caught up then.
+    Seen { at: base.Moment }
+    /// It couldn't be told, so all of it is new again.
+    Unseen { why: str }
     /// A change of something settled is with the agents. `follows`: as new work, since the old is merged.
     Changed { follows: str }
     AddProject
@@ -88,9 +93,11 @@ pub struct Home {
     /// Shows all that happened, not only that something did.
     is_open: bool = false
     shows_all: bool = false
-    /// "Caught up" was pressed when the journal was that long, and when. `is_sure`: the engine has it.
+    /// "Caught up" was pressed when the journal was that long, and when. `is_sure`: it was sent to the engine.
     mark: Option<(u64, base.Moment)> = .None
     is_sure: bool = false
+    /// Home's number of that command, until the engine has said how it went.
+    marking: Option<u64> = .None
     presses: u64 = 0
     /// The keys of what is turned open.
     turned: Vec<str> = []
@@ -140,13 +147,18 @@ pub fn Home.take(mut s: Home, page: data.Page) {
         .Inbox(rows) => s.inbox = rows.clone()
         .Own(.Journal(journal)) => {
             s.journal = journal.clone()
-            if s.is_sure && s.mark is .Some((through, _)) && journal.seen.through_seq >= through { s.mark = .None; s.is_sure = false }
+            s.ends_mark()
             // The first look at it is an entry too.
             if !std.mem.replace(mut s.has_journal, true) { s.enter(IDLE) }
         }
         _ => return
     }
     s.relist()
+}
+
+/// The mark goes once the engine has taken it and the journal here says so too.
+priv fn Home.ends_mark(mut s: Home) {
+    if s.is_sure && s.marking.is_none() && s.mark is .Some((through, _)) && s.journal.seen.through_seq >= through { s.mark = .None; s.is_sure = false }
 }
 
 /// The missions of a board, whose page doesn't say which board that is.
@@ -306,6 +318,15 @@ pub fn Home.went(mut s: Home, n: u64, how: data.How) -> bool {
     let change = s.changing.find({ one => one.0 == n })
     s.changing.retain({ one => one.0 != n })
     let .Some(it) = s.sent.went(n, how) else {
+        if s.marking == .Some(n) && s.mark is .Some((_, at)) {
+            s.marking = .None
+            s.caught_at = .Some(at)
+            s.outs.push(.Seen { at })
+            // No page of what needs the user follows, which would end the wait.
+            s.sent.news(CAUGHT)
+            s.ends_mark()
+            s.relist()
+        }
         if change is .Some((_, words)) { s.outs.push(.Changed { follows: words.clone() }) }
         return false
     }
@@ -313,6 +334,8 @@ pub fn Home.went(mut s: Home, n: u64, how: data.How) -> bool {
         // Nothing was marked, so all of it is new again. The window says why.
         s.mark = .None
         s.is_sure = false
+        s.marking = .None
+        s.is_open = true
         s.sent.troubles.retain({ t => t.key != CAUGHT })
         s.relist()
         return false
@@ -354,12 +377,12 @@ pub fn Home.on(mut s: Home, move what: In, mut cmds: ui.Cmds<In>) {
             s.relist()
         }
         .Sure { n } => {
-            let .Some((through, at)) = s.mark else { return }
+            let .Some((through, _)) = s.mark else { return }
             if n != s.presses || s.is_sure { return }
             s.outs.push(.Sure)
-            if s.asks(CAUGHT, .Journal(.MarkSeen { through_seq: through })).is_none() { s.undo(); return }
+            let .Some(n) = s.asks(CAUGHT, .Journal(.MarkSeen { through_seq: through })) else { s.outs.push(.Unseen { why: s.apart.clone() }); s.undo(); return }
             s.is_sure = true
-            s.caught_at = .Some(at)
+            s.marking = .Some(n)
         }
         .AddProject => s.outs.push(.AddProject)
         .Tour => s.outs.push(.Tour)

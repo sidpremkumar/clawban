@@ -39,6 +39,19 @@ test "a mission mate is told of its own mission and no other" {
     }
 }
 
+test "a mate is told which assumptions the user put in their own words, and that they aren't its own" {
+    let w: World = World.new()?
+    assert w.does(mate(), editing([.AgentDefaults(["50 trails", "Wi-Fi only"])])) == ""
+    let assumed: str = "Assumed by the mate, not decided by the user:\n"
+    let set: str = "Set by the user in place of what the mate assumed (binding, they stay whatever `agent_defaults` says):\n"
+    assert w.takes_over(mission_id()).contains("$assumed- 50 trails\n- Wi-Fi only\n") && !w.takes_over(mission_id()).contains(set)
+    assert w.does(.User, .ReviseDefault { mission: mission_id(), default_id: "AD-1", replacement: "80 trails" }) == ""
+    assert w.does(mate(), editing([.AgentDefaults(["Wi-Fi only"])])) == ""
+    let told: str = w.takes_over(mission_id())
+    assert told.contains("$set- 80 trails\n") && told.contains("$assumed- Wi-Fi only\n") && !told.contains("- 50 trails")
+    assert w.does(mate(), editing([.AgentDefaults([])])) == "" && !w.takes_over(mission_id()).contains(assumed) && w.takes_over(mission_id()).contains("$set- 80 trails\n")
+}
+
 test "a mate that takes over is told where the mission stands" {
     let w: World = World.building([staged(0, [], ["a/*"]), staged(1, [0], ["b/*"])], .PauseEachStage, [])?
     let m: data.Mission = w.m()

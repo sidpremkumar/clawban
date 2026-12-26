@@ -84,6 +84,36 @@ test "the user's words take the place of an assumption, and an agent doesn't bri
     assert m.revise_default("AD-3", "", base.Moment { ms: 12 }) is .Some(_) && m.agent_defaults.is_empty()
 }
 
+test "the user's words stay when an agent sends its list without them, until the user takes them away" {
+    let m = assuming(["Lamps are white", "No heating"])
+    assert m.revise_default("AD-1", "Lamps are amber", base.Moment { ms: 9 }) is .Some(_)
+    let sent: Vec<Vec<str>> = [["Lamps are white", "No heating"], ["Two doors"], []]
+    for texts in sent {
+        m.set_defaults(texts, base.Moment { ms: 11 })
+        assert m.agent_defaults.contains("Lamps are amber") && !m.agent_defaults.contains("Lamps are white") && m.users_defaults() == ["Lamps are amber"]
+        // It is the same record, so it isn't news again.
+        assert m.default_records.any({ one => one.value.id == "AD-3" && one.value.status == .Active && one.value.set_at.ms == 9 })
+    }
+    assert m.agent_defaults == ["Lamps are amber"]
+    assert m.revise_default("AD-3", "", base.Moment { ms: 12 }) is .Some(_)
+    m.set_defaults(["Lamps are amber", "Two doors"], base.Moment { ms: 13 })
+    assert m.agent_defaults == ["Two doors"] && m.users_defaults().is_empty()
+}
+
+test "the user goes back to what an agent assumed at first, and it holds from then on" {
+    let m = assuming(["Lamps are white"])
+    assert m.revise_default("AD-1", "Lamps are amber", base.Moment { ms: 9 }) is .Some(_) && m.revise_default("AD-2", "Lamps are white", base.Moment { ms: 10 }) == .Some("Lamps are amber")
+    let sent: Vec<Vec<str>> = [["Lamps are white"], ["Lamps are amber"], []]
+    for texts in sent {
+        m.set_defaults(texts, base.Moment { ms: 11 })
+        assert m.agent_defaults == ["Lamps are white"] && m.users_defaults() == ["Lamps are white"] && m.default_records.len() == 3
+    }
+    // And once more the other way.
+    assert m.revise_default("AD-3", "Lamps are amber", base.Moment { ms: 12 }) is .Some(_)
+    m.set_defaults(["Lamps are white", "Lamps are amber"], base.Moment { ms: 13 })
+    assert m.agent_defaults == ["Lamps are amber"]
+}
+
 test "a mission without records is saved as before, and the older list alone is read" {
     let text = std.json.encode(assuming(["Lamps are white"]))
     assert !text.contains("defaultRecords")
