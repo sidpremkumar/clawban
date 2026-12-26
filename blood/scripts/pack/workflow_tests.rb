@@ -6,7 +6,7 @@ require "yaml"; require "json"; require "tmpdir"; require "fileutils"; require "
 ROOT = File.expand_path("../../..", __dir__)
 TEXT, IOS_TEXT = %w[release ios].map { |one| File.read("#{ROOT}/.github/workflows/#{one}.yml") }
 FLOW = YAML.load(TEXT)
-CI, IOS = %w[ci ios].map { |one| YAML.load_file("#{ROOT}/.github/workflows/#{one}.yml") }
+CI, IOS, SAN = %w[ci ios sanitizers].map { |one| YAML.load_file("#{ROOT}/.github/workflows/#{one}.yml") }
 SHA1 = "0123456789ABCDEF0123456789ABCDEF01234567"
 NAME = "Apple Development: Mara Muster (ABCDE12345)"
 TEAM = "ZZZZZ99999"
@@ -502,10 +502,10 @@ leftovers("it is a folder in one", /#{ENDS}GITHUB_WORKSPACE is no checkout$/, en
 leftovers("it is another checkout than the script's", /#{ENDS}GITHUB_WORKSPACE is another checkout than this script's$/, by: "else", good: false)
 leftovers("git doesn't have the script", /#{ENDS}GITHUB_WORKSPACE is another checkout than this script's$/, good: false) { |_, _, git| git["rm", "-q", "--cached", "blood/scripts/pack/clear.sh"] }
 at_once do
-  jobs = [FLOW, CI, IOS].flat_map { |flow| flow["jobs"].to_a }
-  # But for ci.yml's two that write, which check out nothing.
-  jobs = jobs.reject { |name, job| %w[bundle report].include?(name) && job["steps"].none? { |one| one["uses"] } }
-  ok("every job checks out by itself and leaves there what git doesn't know", jobs.size == 6 && jobs.all? { |_, job| job["steps"].map { |one| one.dig("with", "clean") if one["uses"].to_s.start_with?("actions/checkout") } == [false] + [nil] * (job["steps"].size - 1) }, jobs.map(&:first))
+  jobs = [FLOW, CI, IOS, SAN].flat_map { |flow| flow["jobs"].to_a }
+  # But for the small ones of ci.yml and sanitizers.yml, which check out nothing.
+  jobs = jobs.reject { |name, job| %w[bundle report whether gave-way].include?(name) && job["steps"].none? { |one| one["uses"] } }
+  ok("every job checks out by itself and leaves there what git doesn't know", jobs.size == 7 && jobs.all? { |_, job| job["steps"].map { |one| one.dig("with", "clean") if one["uses"].to_s.start_with?("actions/checkout") } == [false] + [nil] * (job["steps"].size - 1) }, jobs.map(&:first))
   jobs.each do |name, job|
     first, left, built = job["steps"]
     ok("#{name}: right after the checkout what an earlier run left in blood/ goes, or the job ends", first["uses"].to_s.start_with?("actions/checkout") && left["run"] == "blood/scripts/pack/clear.sh blood" && (left.keys - %w[name run timeout-minutes]).empty?, first, left)
@@ -539,13 +539,14 @@ end
 
 # What holds for every workflow there is. The repo is public, and all of them run on a Mac of our own.
 ALL = Dir["#{ROOT}/.github/workflows/*"].to_h { |one| [File.basename(one), File.read(one).then { |text| [text, YAML.load(text)] }] }
-at_once { ok("there are the workflows we know, and no other", ALL.keys.sort == %w[ci.yml ios.yml release.yml], ALL.keys) }
+at_once { ok("there are the workflows we know, and no other", ALL.keys.sort == %w[ci.yml ios.yml release.yml sanitizers.yml], ALL.keys) }
 ALL.each do |file, (text, flow)|
   on = flow[true] || flow["on"]
   jobs = flow["jobs"].values
   at_once do
     # Others, as pull_request_target or workflow_run, would give what comes from a fork a token of ours.
-    ok("#{file} starts by a push to main, by a pull request or by hand, and by nothing else", (on.keys - %w[push pull_request workflow_dispatch]).empty? && [nil, ["main"]].include?(on.dig("push", "branches")) && (on["push"].nil? || on["push"].keys == ["branches"]), on)
+    # The daily sanitizers alone start by the clock as well.
+    ok("#{file} starts by a push to main, by a pull request or by hand, and by nothing else#{" but the clock" if file == "sanitizers.yml"}", (on.keys - %w[push pull_request workflow_dispatch] - (file == "sanitizers.yml" ? ["schedule"] : [])).empty? && [nil, ["main"]].include?(on.dig("push", "branches")) && (on["push"].nil? || on["push"].keys == ["branches"]), on)
     ok("  each job runs on the build Mac, and none is a workflow from elsewhere", jobs.all? { |job| job["runs-on"] == %w[self-hosted clawban-build-mac] && !job.key?("uses") }, jobs.map { |job| job["runs-on"] })
     ok("  no switch outside the repo", !text.match?(/\bvars\b\s*[.\[]/), text.lines.grep(/vars/))
     publish = flow["jobs"].select { |_, job| job["steps"].any? { |step| step["run"].to_s.gsub(/^\s*#.*/, "").match?(/(?<![\w-])(publish|promote)\.sh(?! --dry-run )/) } }.keys
@@ -561,6 +562,29 @@ end
 # Only the first program of a step is told that its job is cancelled. check.sh ends what it finds of its own then, and the runner's clean-up what is left.
 EXEC = { "ci.yml" => 0, "release.yml" => 1 }.freeze
 EXEC.each { |file, many| at_once { ok("#{file}: check.sh is the first program of its step", ALL[file][0].scan(%r{(\S+) blood/scripts/check\.sh --}) == [["exec"]] * many) } }
+
+# One whole check at a time on the build Mac, a release first, and the daily sanitizers give way to any other.
+at_once do
+  envs = ALL.to_h { |file, (_, flow)| [file, flow["jobs"].values.flat_map { |job| job["steps"] }.select { |step| step["run"].to_s.match?(%r{(blood/scripts/check|scripts/ci-bundle)\.sh}) }.map { |step| step["env"].to_h.slice(*%w[CLAWBAN_CHECK_PLACES CLAWBAN_CHECK_FIRST CLAWBAN_CHECK_GIVES_WAY]) }] }
+  ok("each check takes the one place, a release goes first, and the sanitizers give way", envs["ci.yml"] == [{ "CLAWBAN_CHECK_PLACES" => "1" }] &&
+     envs["release.yml"] == [{ "CLAWBAN_CHECK_PLACES" => "1", "CLAWBAN_CHECK_FIRST" => "1" }] && envs["ios.yml"] == [] &&
+     envs["sanitizers.yml"] == [{ "CLAWBAN_CHECK_PLACES" => "1", "CLAWBAN_CHECK_GIVES_WAY" => "${{ steps.folder.outputs.folder }}/gave-way" }], envs)
+  on, jobs = SAN[true], SAN["jobs"]
+  ok("sanitizers.yml: by the clock and by hand, on main alone", on.keys == %w[schedule workflow_dispatch] && on["workflow_dispatch"].nil? && jobs["whether"]["if"] == "github.ref == 'refs/heads/main'" && jobs["check"]["needs"] == "whether", on)
+  ok("  only its job that cancels may write, to the runs alone, and the check can only read", SAN["permissions"] == { "contents" => "read" } && jobs["whether"]["permissions"] == { "actions" => "read" } &&
+     jobs["check"]["permissions"] == { "actions" => "read", "contents" => "read" } && jobs["gave-way"]["permissions"] == { "actions" => "write" }, jobs.transform_values { |job| job["permissions"] })
+  small = jobs.values_at("whether", "gave-way").flat_map { |job| job["steps"] }
+  ok("  its two small jobs check out nothing and begin in the run's temporary folder", small.none? { |one| one["uses"] } && small.all? { |one| one["run"].start_with?("cd \"$RUNNER_TEMP\"\n") }, small)
+  ok("  the sanitizers alone, as the first program of their step, and the watch beside them neither reads nor writes the step's output",
+     jobs["check"]["steps"].map { |one| one["run"].to_s.lines.grep(/scripts\/|<\/dev\/null/).map(&:strip) }.reject(&:empty?)[2] == [") </dev/null >/dev/null 2>&1 &", "exec scripts/ci-bundle.sh --sanitizers"], jobs["check"]["steps"])
+  jobs.each do |name, job|
+    steps = job["steps"].select { |one| one["run"] }
+    sum = steps.sum { |one| one["timeout-minutes"].to_i }
+    ok("  #{name}: each step has a limit, and the job's is at least 10 minutes more than their sum", steps.all? { |one| one["timeout-minutes"] } && job["timeout-minutes"] >= sum + 10, "sum #{sum}, job #{job["timeout-minutes"]}")
+  end
+  ok("  a run that gave way is cancelled, and the next counts only one that passed or failed", jobs["gave-way"]["if"] == "always() && needs.check.outputs.gave-way == 'yes'" &&
+     ALL["sanitizers.yml"][0].include?('select(.conclusion == "success" or .conclusion == "failure")'))
+end
 
 # Copies of the older app that come late still get the build that their last signed file names, by its address.
 at_once do

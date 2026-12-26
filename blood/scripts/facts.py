@@ -2,16 +2,18 @@
 """What check.sh can tell without Blood: whether the Mac is needed for something else, who depends on whom, and
 whether the tests that the map names are there. facts.py busy [check | timed | play | measurement] | deps | map [STEP] | lint
 facts.py placed COMMAND.. runs COMMAND, a whole check, once one of this Mac's places for them is free. In a check, facts.py beside COMMAND.. runs a step
-that keeps the Mac busy, and facts.py quiet SECONDS COMMAND.. one while no check has such a step. facts.py chosen [--all | --release | --base REF] is what check.sh runs,
+that keeps the Mac busy, and facts.py quiet SECONDS COMMAND.. one while no check has such a step. facts.py chosen [--all | --release | --sanitizers | --base REF] is what check.sh runs,
 and facts.py concerns --base REF says whether any of it is needed. facts.py tests test | asan | ubsan [PACKAGE..] runs the tests of those
 packages, or all. facts.py left_out STEP: what of a step this macOS doesn't run.
 facts.py build [--built] PACKAGE:PROGRAM.. builds programs into build/, or with --built says which of those there are of other code."""
+import contextlib
 import fcntl
 import hashlib
 import json
 import os
 import pathlib
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -164,16 +166,39 @@ def lock(at, how, file=None):
         return None
 
 
-def placed(*command, locks=LOCKS, many=None, minutes=50):
+def placed(*command, locks=LOCKS, many=None, minutes=50, env=None):
     """Becomes COMMAND, under `nice`, once this process has one of the places.
 
     The wait is long enough for a whole check on the build Mac, which took 42 minutes. release.yml's limit counts on it.
-    COMMAND has the lock open as file 9, whatever else was open, and can close that for what it starts."""
-    files = [locks / ("check.lock" if n == 1 else f"check-{n}.lock") for n in range(1, (many or places_for(locks)) + 1)]
-    end, said = time.monotonic() + minutes * 60, None
-    while all(lock(at, fcntl.LOCK_EX | fcntl.LOCK_NB, 9) is None for at in files):
+    COMMAND has the lock open as file 9, whatever else was open, and can close that for what it starts.
+    With CLAWBAN_CHECK_FIRST=1 (a release) it goes before the checks that wait with it: they wait while it does. With CLAWBAN_CHECK_GIVES_WAY=FILE (the
+    daily sanitizers) its place is anybody's who waits: they write FILE and end its check with TERM, and the place is free once its steps are gone."""
+    env = os.environ if env is None else env
+    files = [locks / ("check.lock" if n == 1 else f"check-{n}.lock") for n in range(1, (many or places_for(locks, env)) + 1)]
+    end, said, ended = time.monotonic() + minutes * 60, None, set()
+    first = lock(locks / "first.lock", fcntl.LOCK_EX) if env.get("CLAWBAN_CHECK_FIRST") == "1" else None
+    gives_way = env.get("CLAWBAN_CHECK_GIVES_WAY", "")
+
+    ahead = False
+
+    def free():
+        nonlocal ahead
+        if first is None:
+            # A release that waits is first: a place that comes free is its own.
+            if ahead := (release := lock(locks / "first.lock", fcntl.LOCK_EX | fcntl.LOCK_NB)) is None:
+                return False
+            os.close(release)
+        return any(lock(at, fcntl.LOCK_EX | fcntl.LOCK_NB, 9) is not None for at in files)
+    while not free():
         # A place that is taken this moment may not say yet by whom.
-        owners = "; ".join(at.read_text() or "one that just began" for at in files)
+        owners = [at.read_text() or "one that just began" for at in files]
+        for owner in owners if not gives_way else ():
+            if (way := re.fullmatch(r"process (\d+) in .*, giving way: (/.+)", owner)) and way[1] not in ended:
+                ended.add(way[1])
+                with contextlib.suppress(OSError):
+                    pathlib.Path(way[2]).write_text(f"gave way to process {os.getpid()} in {ROOT}\n".replace(str(pathlib.Path.home()), "~"))
+                    os.kill(int(way[1]), signal.SIGTERM)
+        owners = "; ".join(owners) + ("; and a release waits, which goes first" if ahead else "")
         if time.monotonic() > end:
             return [f"FAIL  busy: waited {minutes} minutes for one of the {len(files)} places for a Blood check, taken by {owners}"]
         if owners != said:
@@ -182,7 +207,9 @@ def placed(*command, locks=LOCKS, many=None, minutes=50):
         time.sleep(0.5)
     os.set_inheritable(9, True)
     os.ftruncate(9, 0)
-    os.pwrite(9, f"process {os.getpid()} in {ROOT}".replace(str(pathlib.Path.home()), "~").encode(), 0)
+    os.pwrite(9, (f"process {os.getpid()} in {ROOT}".replace(str(pathlib.Path.home()), "~") + (f", giving way: {gives_way}" if gives_way else "")).encode(), 0)
+    if first is not None:
+        os.close(first)
     os.nice(10)
     os.execv(command[0], command)
 
@@ -541,7 +568,7 @@ def chosen(*args):
     """For check.sh: "run STEP PACKAGES.." and "left STEP: WHY", a line each."""
     base = base_of(args)
     have, files = packages(), None
-    if "--all" not in args and "--release" not in args:
+    if not {"--all", "--release", "--sanitizers"} & set(args):
         files = changed(base)
         if files is None:
             print(f"note everything runs: what changed against {base} can't be told")
@@ -549,7 +576,10 @@ def chosen(*args):
             print(f"note everything runs: no package has {', '.join(new)}")
             files = None
     run, left = choose(files, have)
-    if "--release" in args:
+    if "--sanitizers" in args:
+        run = {step: run[step] for step in NOT_FOR_A_PULL if step in run}
+        left["all but the sanitizers"] = "the daily run on main runs only them, of all packages"
+    elif "--release" in args:
         left |= {step: "the release job doesn't run it, so it is run by hand before" for step in NOT_FOR_A_RELEASE if run.pop(step, None) is not None}
     elif "--all" not in args:
         left |= {step: f"a pull request's check doesn't run the sanitizers, only --all does; for {' '.join(names) or 'all packages'}" for step in NOT_FOR_A_PULL if (names := run.pop(step, None)) is not None}

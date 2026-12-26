@@ -177,6 +177,11 @@ class Chosen(unittest.TestCase):
         script = (facts.ROOT / "scripts/check.sh").read_text()
         self.assertEqual(re.findall(r"(?m)^step (\w+) ", script), ["deps", "map", "guard"])
 
+    def test_the_daily_run_has_the_sanitizers_alone_of_all_packages_whatever_changed(self):
+        with mock.patch.multiple(facts, not_on_27=list, changed=lambda _base: self.fail("it asked what changed")), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(facts.chosen("--sanitizers"), [])
+        self.assertEqual(out.getvalue().splitlines(), ["run asan", "run ubsan", "left all but the sanitizers: the daily run on main runs only them, of all packages"])
+
     def test_what_changed_is_all_since_the_branch_began(self):
         with tempfile.TemporaryDirectory() as folder:
             root = pathlib.Path(folder) / "blood"
@@ -562,9 +567,9 @@ class Locks(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.locks = pathlib.Path(folder.name)
 
-    def start(self, call, *command, first="pass", places=None):
-        """`places` is what CLAWBAN_CHECK_PLACES says. What this Mac says there is never passed on."""
-        env = {name: value for name, value in os.environ.items() if name != "CLAWBAN_CHECK_PLACES"} | ({} if places is None else {"CLAWBAN_CHECK_PLACES": places})
+    def start(self, call, *command, first="pass", places=None, more=None):
+        """`places` is what CLAWBAN_CHECK_PLACES says, `more` other settings. What this Mac says there is never passed on."""
+        env = {name: value for name, value in os.environ.items() if not name.startswith("CLAWBAN_CHECK_")} | ({} if places is None else {"CLAWBAN_CHECK_PLACES": places}) | (more or {})
         code = first + f"; import facts, pathlib, sys; locks = pathlib.Path(sys.argv[1]); command = sys.argv[2:]; print(*facts.{call})"
         process = subprocess.Popen([sys.executable, "-B", "-c", code, str(self.locks), *command], cwd=pathlib.Path(__file__).parent, env=env, stdout=subprocess.PIPE, text=True)
         self.addCleanup(process.stdout.close)
@@ -612,6 +617,30 @@ class Placed(Locks):
                 for one in holders:
                     one.kill()
                     one.wait()
+
+    def test_a_release_that_waits_goes_before_the_checks_that_wait_with_it(self):
+        holder = self.holder()
+        other = self.check(minutes=0.5)
+        self.assertIn("taken by process", other.stdout.readline())
+        release = self.check("/bin/bash", "-c", "echo release; sleep 2", minutes=0.5, more={"CLAWBAN_CHECK_FIRST": "1"})
+        time.sleep(1)
+        self.assertIn("and a release waits, which goes first", other.stdout.readline())
+        holder.terminate()
+        self.assertIn("release\n", iter(release.stdout.readline, ""))
+        self.assertIsNone(other.poll())
+        self.assertEqual(other.communicate(timeout=20)[0].splitlines()[-1], "in")
+
+    def test_the_daily_sanitizers_give_way_to_a_check_that_waits_and_are_told_so(self):
+        told = self.locks / "told"
+        sanitizers = self.check("/bin/bash", "-c", "trap 'kill $!; echo ended; exit 143' TERM; echo running; sleep 30 >/dev/null & wait", minutes=0.5, more={"CLAWBAN_CHECK_GIVES_WAY": str(told)})
+        self.assertEqual(sanitizers.stdout.readline(), "running\n")
+        self.assertEqual(self.check(minutes=0.5).communicate(timeout=20)[0].splitlines()[-1], "in")
+        self.assertEqual((sanitizers.communicate(timeout=20)[0], sanitizers.returncode), ("ended\n", 143))
+        self.assertRegex(told.read_text(), r"^gave way to process \d+ in ")
+        # One that gives way takes nobody's place.
+        holder = self.holder()
+        self.assertIn("FAIL  busy", self.check(minutes=0.02, more={"CLAWBAN_CHECK_GIVES_WAY": str(told) + "2"}).communicate(timeout=20)[0])
+        self.assertIsNone(holder.poll())
 
     def test_a_check_from_before_there_were_places_takes_the_first(self):
         old = "import fcntl, os, sys, time; f = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT); fcntl.lockf(f, fcntl.LOCK_EX); print('has it', flush=True); time.sleep(30)"
