@@ -12,13 +12,13 @@ fn given_to(page: str) -> Did {
 
 test "a flow hands the page its data, and keeps a plain list" {
     let page: str = page_for(r#"{"title":"Cutover <plan> & \"more\"","subtitle":"s","blocks":[{"type":"Flow","caption":"c<",
-        "nodes":[{"id":"a","label":"Access rules","note":"needs your OK","tone":"warn"},{"id":"b","label":"Move 36 apps","tone":"good"},{"id":"c","label":"Retire"}],
+        "nodes":[{"id":"a","label":"Access rules","note":"needs your OK","tone":"warn"},{"id":"b","label":"Move 36 apps","tone":"good"},{"id":"c","label":"Retire","card":"AB-1"}],
         "edges":[{"from":"a","to":"b","label":"then"},{"from":"b","to":"c","dashed":true},{"from":"c","to":"a"}]}]}"#)
     assert page.contains("clawban.diagram('#nkf0',s)") && times(page, "<script>") == 1 && page.contains("<figcaption>c&lt;</figcaption></figure></div>")
     assert page.contains("<h1 class=\"nk-title\">Cutover &lt;plan&gt; &amp; &quot;more&quot;</h1><p class=\"nk-sub\">s</p>") && !page.contains("<plan>")
     assert page.contains("<li>Access rules → Move 36 apps (then)</li><li>Move 36 apps → Retire</li><li>Retire → Access rules</li>")
     let did: Did = given_to(page)
-    assert did.at("nodes.0") == r#"{"id":"a","label":"Access rules","status":"warn","sub":"needs your OK"}"# && did.at("nodes.1.status") == "done"
+    assert did.at("nodes.0") == r#"{"id":"a","label":"Access rules","status":"warn","sub":"needs your OK"}"# && did.at("nodes.1.status") == "done" && did.at("nodes.2.card") == "AB-1"
     assert did.at("edges.1") == r#"{"dashed":true,"from":"b","to":"c"}"# && did.at("edges.2.to") == "a" && did.at("steps") == ""
 }
 

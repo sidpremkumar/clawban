@@ -115,6 +115,9 @@ test "a page gets the columns that show, and what the agents on their cards do" 
     let prs = "{\"number\":7,\"url\":\"$url\",\"state\":\"open\"}"
     // The user's day is another one than in UTC.
     assert told_board(page, NOW, base.Span.hours(2)) == "{\"id\":\"$id\",\"name\":\"Garden\",\"link\":\"clawban://board/$id\",\"columns\":[{\"name\":\"To Do\",\"role\":\"todo\",\"count\":2,\"cards\":[{$whole,\"title\":\"Fix \\\"export\\\"\",$link,\"agent\":{\"status\":\"running\",\"state\":\"Running\",\"needsInput\":false,\"working\":true,\"branch\":\"fix-export\",\"failure\":\"It broke once\",\"prs\":[$prs]}},{$whole,\"title\":\"Mine\",$link,\"handsOff\":true}]}],\"counts\":{\"cards\":2,\"agentsWorking\":1,\"waitingOnUser\":0},\"updatedAt\":${NOW.ms}}"
+    // Of a card in a hidden column only where it stands.
+    let away = data.BoardPage { cards: [data.CardRow { column: page.board.columns[1].value.id, ..page.cards[0].clone() }], ..page.clone() }
+    assert told_board(away, NOW, base.Span.hours(2)).contains("\"elsewhere\":[{$whole,\"role\":\"todo\"}],\"counts\"")
     // The user's own card, alone on the board: nothing at all of its agent.
     let own = data.BoardPage { cards: [page.cards[1].clone()], ..page.clone() }
     let bare = told_board(own, NOW, base.Span.hours(2))

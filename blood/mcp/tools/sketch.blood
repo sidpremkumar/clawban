@@ -102,6 +102,8 @@ priv fn tone(from: std.json.Value) -> str { match word(from, "tone") { "good" =>
     @std.Json(omit_empty: true) steps: Vec<Stop> = []
 }
 @derive(std.Json) struct Shape {
+    /// The card it stands for, whose status it shows.
+    @std.Json(omit_empty: true) card: Option<str>
     @std.Json(omit_empty: true) detail: Option<str>
     @std.Json(omit_empty: true) group: Option<str>
     id: str, label: str
@@ -163,7 +165,7 @@ priv fn diagram_of(block: std.json.Value) -> Diagram fails { data.Refused } {
         if status.is_none() { status = status_named(word(node, "tone")) }
         let sub: Option<str> = cut(node, "note")
         if sub.is_none() { sub = cut(node, "sub") }
-        out.nodes.push(Shape { detail: cut(node, "detail", DETAIL), group: cut(node, "group"), label: label ?? id.clone(), id, status, sub })
+        out.nodes.push(Shape { card: cut(node, "card"), detail: cut(node, "detail", DETAIL), group: cut(node, "group"), label: label ?? id.clone(), id, status, sub })
     }
     for edge in json.objects_in(block, "edges") ?? [] {
         let .Some((from, to)) = out.arrow(edge) else { continue }

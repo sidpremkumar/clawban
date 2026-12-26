@@ -3,7 +3,14 @@
 namespace screens.page
 
 @derive(std.Json) @std.Json(rename_all: "camelCase")
-struct ToldBoard { id: str, name: str, link: str, columns: Vec<ToldColumn>, counts: ToldCounts, updated_at: i64 }
+struct ToldBoard {
+    id: str, name: str, link: str, columns: Vec<ToldColumn>
+    /// The cards of columns the user hid, for a diagram that has them. Such a column is no part of the page otherwise.
+    @std.Json(omit_empty: true) elsewhere: Vec<ToldPlace>
+    counts: ToldCounts, updated_at: i64
+}
+
+@derive(std.Json) struct ToldPlace { id: str, role: data.ColumnRole }
 
 @derive(std.Json) struct ToldColumn { name: str, role: data.ColumnRole, count: u64, cards: Vec<ToldCard> }
 
@@ -65,9 +72,12 @@ priv fn told_card(c: data.CardRow, zone: base.Span) -> ToldCard {
 
 /// `zone` is how far the user's clock is ahead of UTC.
 fn told_board(page: data.BoardPage, now: base.Moment, zone: base.Span) -> str {
-    let columns: Vec<ToldColumn> = []
+    let (columns, elsewhere): (Vec<ToldColumn>, Vec<ToldPlace>) = ([], [])
     for column in page.board.columns {
-        if column.value.hidden { continue }
+        if column.value.hidden {
+            for c in page.cards { if c.column == column.value.id { elsewhere.push(ToldPlace { id: c.id.text(), role: column.value.role }) } }
+            continue
+        }
         let cards: Vec<ToldCard> = [told_card(c, zone) for c in page.cards if c.column == column.value.id]
         columns.push(ToldColumn { name: column.value.name.clone(), role: column.value.role, count: cards.len(), cards })
     }
@@ -77,7 +87,7 @@ fn told_board(page: data.BoardPage, now: base.Moment, zone: base.Span) -> str {
         if needs_input(c) { waiting += 1 }
     }
     std.json.encode(ToldBoard {
-        id: page.board.id.text(), name: page.board.name.clone(), link: "clawban://board/${page.board.id.text()}", columns
+        id: page.board.id.text(), name: page.board.name.clone(), link: "clawban://board/${page.board.id.text()}", columns, elsewhere
         counts: ToldCounts { cards: page.cards.len(), agents_working: working, waiting_on_user: waiting }, updated_at: now.ms
     })
 }
