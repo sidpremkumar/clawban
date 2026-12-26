@@ -87,6 +87,21 @@ test "a message that fails is tried five times, then the user hears of it and ca
     }
 }
 
+test "the user clears given-up messages by their ids, and nothing else goes" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        let o: Owner = opened("one")?
+        for (id, board, given_up) in [("old", HOME, Option<str>.Some("No.")), ("older", HOME, .Some("No.")), ("unseen", HOME, .Some("No.")), ("waits", HOME, .None), ("theirs", base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 9 } }, .Some("No."))] {
+            o.boards.value.outbox.push(json.keep(data.Letter { at: AT, board, given_up: given_up.clone(), id: id.clone(), lines: [json.keep(data.LetterLine { text: id.clone() })], seat: .Captain, since: AT }))
+        }
+        let clears: fn(data.Caller, str) -> data.Ask = { by, change => data.Ask { change: change.clone(), by, command: .Crew(.DropGivenUp { board: HOME, letters: ["old", "older", "waits", "theirs"] }) } }
+        for by in [data.Caller.Agent, .Clawban] { assert why(try o.act(clears(by, "a"), AT)).starts_with("Only the user") }
+        assert texts(o).len() == 5
+        assert o.act(clears(.User, "b"), AT)?.notes == ["2 messages are cleared."] && texts(o) == ["unseen", "waits", "theirs"]
+        assert texts(opened("two")?) == ["unseen", "waits", "theirs"]
+        assert o.act(clears(.User, "c"), AT)?.notes == ["There is nothing to clear."]
+    }
+}
+
 test "messages for one seat go in their order, and those that wait go together" {
     provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
         let o: Owner = opened("one")?

@@ -68,6 +68,8 @@ namespace data
     /// A board's whole cards, by column. Only within the engine's process and for the MCP server. A card the user handles comes without
     /// its agent.
     Cards { board: base.Id<base.of.Board> }
+    /// What is left of the quotas of the AI providers, as the engine heard last: `Own.Usage`. Nobody outside is asked for it.
+    Usage
     /// The app's last `Look`. Only within the engine's process and for the MCP server, whose `list_boards` says which board is open.
     Looking
     /// Who made a call to the MCP server, which alone may ask. `token` is the hash of the pane's token, never the token: SHA-256, in small
@@ -123,6 +125,7 @@ namespace data
     Journal(JournalPage), Memory(MemoryPage), NeedsYou(NeedsYouPage)
     MissionOn(base.Id<base.of.Board>)
     Names(NamesPage)
+    Usage(UsageSnapshot)
     Opens(Opening)
     Repo(RepoPage)
     Sessions(SessionsPage)
@@ -414,7 +417,7 @@ pub fn BoardRow.waiting(row: BoardRow, at: base.Moment) -> u32 {
 
 /// What got stuck on its way to a coordinator of the board.
 @derive(std.Json, Eq) pub enum Stuck {
-    /// A message of that many parts that was given up. `CrewCommand.SendAgain` sends it.
+    /// A message of that many parts that was given up. `CrewCommand.SendAgain` sends it, and `DropGivenUp` forgets it.
     Letter { id: str, seat: Seat, parts: u32, tries: u32, why: str, since: base.Moment }
     /// An inbox item the captain hasn't finished reviewing. `CrewCommand.SendInbox` sends it.
     Item { item: base.TextId<base.of.InboxItem>, summary: str, was_sent: bool, since: base.Moment }

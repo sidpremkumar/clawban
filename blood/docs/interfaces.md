@@ -98,6 +98,7 @@ no limit any more.
 | `linear` | `outside.Linear`, the sign-in, and the plan of a sync; `linear` and `milestones` in `monitor`, with their tests, count here | `json`, `data`, `outside` | 6 | 1,900 | 2,060 |
 | `github` | `outside.GitHub` over `gh`, and `outside.Grafana` | `json`, `data`, `outside` | 6 | 1,520 | 867 |
 | `work` | `outside.Repos`: git, Clove; `outside.Programs` for real | `json`, `data`, `outside`, `files` | 6 | 1,560 | 1,173 |
+| `usage` | What is left of the AI providers' quotas, from T3 Code or else a command of an allowlist | `json`, `data`, `outside` | Flow Overhaul | 191 | 145 |
 | `themes` | T3 Code's theme, read from its files and handed over as plain strings; `kit` works out the colours | `json`, `data`, `outside`, `files` | 6 | 508 | 240 |
 | `mcp` | The local server: tokens, callers, limits, one text for each answer with marks round what came from outside | `json`, `data`, `tables`, `files` | 7 | 1,800 | 1,100 |
 | `mcp.tools` | The 55 tools: arguments to a command or a page, and the answer's words | `json`, `data`, `tables` | 7 | 5,000 | 3,200 |
@@ -194,7 +195,7 @@ no limit any more.
   agent got through, and the rules do the rest: one entry for a card, none when the coordinator hears of the agent anyway. It goes when
   the run ends, after twelve hours, and when the card is gone or has another agent or board.
 - **What got stuck** is `BoardPage.stuck`: messages that were given up, and inbox items the captain hasn't finished reviewing. A letter
-  that is given up or sent again changes that page.
+  that is given up, sent again or cleared changes that page.
 - **The engine finds two things itself, by comparing the boards before and after a command**; no rule reports them:
   - A line for `moves.log`, for each card whose `last_move` is another one now. Not for one whose column changed without it: a
     move to another board isn't logged. Linking an issue may take the card to the column of its state: that gets a line.
@@ -259,6 +260,8 @@ no limit any more.
   up nothing else. In a dry run one line in `Read.Health` says that nothing is done outside.
 - **`Read.Sessions(words)` is what a new session's words are about**: cards with an agent, with why (`LikeWhy`), and in `ticket` an issue
   they name that no card has, as `Page.Own(.Sessions)`. `Page.Search` has cards without an agent in `plain`. No tool reads either `Sessions` or `plain`.
+- `Read.Usage` is what is left of the AI providers' quotas, as the engine heard last, and nobody outside is asked for it. It comes as `Page.Own(.Usage)`, and `Topic.Usage`
+  says when it changed. A `data.ProviderQuota` can only be made by `UsageReading.quota`, which takes keys and long words out of the two labels that come from outside.
 - `Read.Pushes { board }` are the cards of which something is on its way to Linear, and `Topic.Pushes(board)` says that they changed. A
   pass of the sync is over once there is none. A card is there from the save that asks for the push until its `IssuePushed` was
   answered, whatever that says, and also when it was refused or couldn't be saved. Only what runs in the engine's process may
@@ -376,7 +379,8 @@ These stay files, each for a reason:
 - Put together, the rows of the boards are the JSON object that `workspace.json` was, and it is read with the same doubts. Keys are in the order of their names.
 - **Messages to captains, minions and mission mates** are `outbox` in the boards, saved with the change they come from.
   After a spell with the older app they are old: one that waited for more than a day, or whose board, mission or thread is gone,
-  is given up and shown, and only the user sends it again (`CrewCommand.SendAgain`). A message's age
+  is given up and shown, and only the user sends it again (`CrewCommand.SendAgain`) or clears it (`DropGivenUp`, by the ids
+  that were on screen). A cleared note that a mission or a rule still owes is asked for again, with the words of then. A message's age
   is its own `since`, never the file's.
 - **The older app's unsent messages**, in its `outbox.json`, are taken over once. The import puts the file under `rust-outbox` as it is, and the engine takes it from there when it starts: for each captain, minion and
   mission mate they are shown as from before the change, and go out only if the user sends them again. Our copy is saved first, and then `rust-outbox` goes. Until it is gone,
@@ -748,7 +752,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
   which folder the bridge looks in, so it can prevent a start or change where the bridge looks, but never which program or bundle is
   opened. This doesn't go through `outside.DryRun`: a dry run is a setting of the engine, which isn't there yet when the bridge opens
   its app.
-- The app's guard, in `recover`, opens the app again after a fault: for the installed app `/usr/bin/open` with the bundle that
+- The app's guard, `clawban-guard` in `recover`, opens the app again after a fault: for the installed app `/usr/bin/open` with the bundle that
   `store.installed_app` names, an empty environment, and `CLAWBAN_HOME` in `--env` alone. It opens nothing when it can't tell which app it is in.
 - `work` sets `Run.reads` on every program that only looks, such as `git status`, and never on one that writes, such as `git fetch`.
 - `outside.Secret` can't be printed, compared or written as JSON. Only the line that fills a header calls `expose()`.

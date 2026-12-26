@@ -218,7 +218,7 @@ def lists_the_tools(c):
     """An engine or a server without tools fails here, and in `answers_everything`."""
     for bearer in None, *map(token, PANES):
         status, said = c.http("GET", "/tools", bearer=bearer)
-        assert status == 200 and in_order(said["tools"][:55]) == in_order(TOOLS) and [t["name"][:17] for t in said["tools"][55:]] == ["clawban_workshop_"] * 6
+        assert status == 200 and in_order(said["tools"][:55]) == in_order(TOOLS) and [t["name"][:17] for t in said["tools"][55:]] == ["clawban_workshop_"] * 6 + ["clawban_usage"]
     assert len(ASKED) == 55 and {f"clawban_{tool}" for tool in ASKED} == {t["name"] for t in TOOLS}
 
 
