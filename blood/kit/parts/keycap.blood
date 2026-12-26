@@ -1,0 +1,50 @@
+/// A key as it feels: a cap that stands over its side, goes down when it is pressed, and has a light that is on while it is down.
+namespace kit
+
+pub struct CapLook {
+    /// What stands on it, such as "⌥".
+    pub legend: str
+    pub down: bool = false
+    /// At 100 percent. It is as wide as `high` when this is 0.
+    pub wide: f32 = 0.0
+    pub high: f32 = 82.0
+}
+
+/// How far a cap stands out, and how much of that is left while it is down.
+const STANDS: f32 = 10.0
+const LEFT: f32 = 3.0
+/// The cap's way down or up. With Reduce Motion it is there at once.
+priv const TRAVEL: ui.motion.Spring = ui.motion.Spring { duration: 0.09, bounce: 0.0 }
+/// The size that the measures below are for.
+priv const FULL: f32 = 82.0
+
+/// `name` is what a screen reader says. Who draws it says with `down` whether it is held: `ui.Scene.pressed` has `key`'s `press` then.
+pub fn keycap<Msg>(mut v: ui.View<Msg>, key: str, name: str, look: CapLook, t: Theme, move msg: Msg) {
+    let by = t.scaled(look.high) / FULL
+    let (w, h) = (t.scaled(if look.wide > 0.0 { look.wide } else { look.high }), t.scaled(look.high))
+    let (f, live, radius) = (t.forge(), t.color(.Live), 18.0 * by)
+    let (stands, sunk) = (STANDS * by, if look.down { (STANDS - LEFT) * by } else { 0.0 })
+    v.stack(key, ui.Box { w: pt(w), h: pt(h + stands) }) { mut v =>
+        let id = v.scope_id().child("press")
+        v.button_box("press", name, .Fill, .Fill, v.style(ui.Style { radius, ..unseen() }.with_focus_for(id)), move msg)
+        if look.down { v.describe(ui.CHECKED, "") }
+        v.col("under", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: stands } }) { mut v =>
+            v.decorative()
+            v.rect("side", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(f.side.color()), radius, border_w: 1.0, border: .Some(t.laid(f.rim, 0.6)), shadow_blur: 26.0 * by, shadow_dy: 14.0 * by - sunk, shadow_alpha: f.shadow }) })
+        }
+        v.col("place", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: sunk } }) { mut v =>
+            v.decorative()
+            v.stack("cap", ui.Box { w: .Fill, h: pt(h), style: v.style(ui.Style { animate: true, transition: .Curve(TRAVEL) }) }) { mut v =>
+                v.rect("face", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { radius, gradient: .Some(ui.Gradient { from: f.cap.color(), to: f.cap_low.color(), vertical: true }) }) })
+                v.rect("rim", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { radius, border_w: 1.0, border: .Some(if look.down { live } else { t.laid(f.rim) }) }) })
+                v.col("light", ui.Box { w: .Fill, pad: ui.Insets { left: radius * 0.8, right: radius * 0.8, top: 1.0 } }) { mut v =>
+                    v.rect("line", ui.Box { w: .Fill, h: pt(1.0), style: v.style(ui.Style { bg: .Some(if look.down { live } else { t.laid(f.light) }) }) })
+                }
+                v.row("led", ui.Box { w: .Fill, justify: .End, pad: ui.Insets { top: 11.0 * by, right: 12.0 * by } }) { mut v => dot(mut v, "dot", 7.0 * by, if look.down { live } else { t.wash(0.16) }) }
+                v.col("legend", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { left: 12.0 * by, bottom: 10.0 * by } }) { mut v =>
+                    v.text("words", look.legend, v.style(ui.Style { font: ui.Font.sized(std.num.max(16.0 * by, t.font(.Micro).size_pt), ui.FACE_MONO), color: .Some(t.color(.Text)) }))
+                }
+            }
+        }
+    }
+}

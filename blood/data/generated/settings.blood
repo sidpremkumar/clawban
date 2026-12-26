@@ -98,10 +98,24 @@ pub struct SettingsRex {
 }
 
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct SettingsSkills {
+    pub selected_packs: Vec<str> = []
+    pub trusted_repos: Vec<str> = []
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
 pub struct SettingsT3 {
     @std.Json(omit_empty: true) pub model: Option<str> = .None
     pub models: json.Kept<ByRole<T3Model>> = no_models()
     @std.Json(omit_empty: true) pub provider: Option<str> = .None
+}
+
+@derive(std.Json, Eq, Copy) @std.Json(rename_all: "camelCase")
+pub struct SettingsVoice {
+    pub hold_key: VoiceHoldKey = .Option
+    pub spoken_acks: bool = true
+    pub stt_backend: VoiceBackend = .Apple
+    pub tts_backend: VoiceBackend = .Apple
 }
 
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
@@ -118,5 +132,7 @@ pub struct Settings {
     pub reminders: json.Kept<SettingsReminders> = json.keep(SettingsReminders {})
     pub review: json.Kept<SettingsReview> = json.keep(SettingsReview {})
     pub rex: json.Kept<SettingsRex> = json.keep(SettingsRex {})
+    @std.Json(omit_empty: true) pub skills: Option<json.Kept<SettingsSkills>> = .None
     pub t3: json.Kept<SettingsT3> = json.keep(SettingsT3 {})
+    @std.Json(omit_empty: true) pub voice: Option<json.Kept<SettingsVoice>> = .None
 }

@@ -265,7 +265,7 @@ priv fn talks_as(thread: str) -> data.Coordinator { data.Coordinator { started_a
 priv fn reviewing(mut w: data.Workspace, edit: data.ReviewEdit) needs { std.test.Asserts } { std.test.assert_eq("refused", board_does(mut w, .Review { board: n<base.of.Board>(GARDEN), edit: edit.clone() }), "") }
 priv fn config(w: data.Workspace) -> data.ReviewConfig { if w.boards[0].value.review is .Some(one) { one.value.clone() } else { data.ReviewConfig {} } }
 
-test "a review chat needs a review board with a project, a pull request or a buddy, and a question" {
+test "a chat needs a project, a pull request or a buddy, and a question, and only a buddy needs a review board" {
     let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
     let seven: data.ReviewChat = .Pull { pull: PEAR.clone(), title: "Mend" }
     let cases: Vec<(data.ReviewChat, str, str)> = [
@@ -275,15 +275,24 @@ test "a review chat needs a review board with a project, a pull request or a bud
     ]
     for (with, text, why) in cases {
         let w: data.Workspace = reviewed()
-        let (said, next) = crew_does(mut w, .Review { board, with: with.clone(), text: text.clone() }, .User)
+        let (said, next) = crew_does(mut w, .Review { board, with: with.clone(), text: data.PrivateNote.new(text) }, .User)
         std.test.assert_eq("why", said, why)
-        assert next == (if why.is_empty() { [data.Command.Crew(.Review { board, with: with.clone(), text: text.clone() })] } else { [] })
+        assert next == (if why.is_empty() { [data.Command.Crew(.Review { board, with: with.clone(), text: data.PrivateNote.new(text) })] } else { [] })
     }
     let bare: data.Workspace = reviewed()
     bare.boards[0].value.t3 = .None
-    assert crew_does(mut bare, .Review { board, with: seven.clone(), text: "Go." }, .User).0 == "Link a T3 Code project in Board Settings first."
-    bare.boards[0].value.review = .None
-    assert crew_does(mut bare, .Review { board, with: seven.clone(), text: "Go." }, .User).0 == NO_REVIEW
+    assert crew_does(mut bare, .Review { board, with: seven.clone(), text: data.PrivateNote.new("Go.") }, .User).0 == "Link a project or repo in Board Settings first."
+    let plain: data.Workspace = reviewed()
+    plain.boards[0].value.review = .None
+    assert crew_does(mut plain, .Review { board, with: .NewBuddy { emoji: "🌱", name: "Moss" }, text: data.PrivateNote.new("Go.") }, .User).0 == NO_REVIEW
+    assert crew_does(mut plain, .Review { board, with: seven.clone(), text: data.PrivateNote.new("Go.") }, .User).0 == ""
+    // Its chat is kept by the pull request alone, whatever the capitals in its address.
+    assert crew_does(mut plain, .Reviewing { board, with: seven.clone(), was: .None, now: talks_as("one") }, .Clawban).0 == ""
+    assert crew_does(mut plain, .Reviewing { board, with: seven.clone(), was: .None, now: talks_as("two") }, .Clawban).0 == "That chat has another thread by now."
+    let loud: data.ReviewChat = .Pull { pull: "https://github.com/Acme/Garden/pull/7", title: "" }
+    assert plain.boards[0].value.pull_chat(loud) is .Some(one) && one.thread_id == threaded("one") && plain.everybody().any({ who => who.0 == threaded("one") })
+    reviewing(mut plain, .DropChat { pull: PEAR.clone() })
+    assert plain.boards[0].value.pull_chats.is_empty()
 }
 
 test "a chat that came is refused when another took its place, and forgetting one deletes nothing else" {

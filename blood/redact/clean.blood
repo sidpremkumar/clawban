@@ -1,0 +1,294 @@
+/// Opaque compile-time `Clean` wrappers, strict allowlist constructors, and per-Mac keyed-hash ID scrambling.
+/// Every value persisted to Workshop disk originals or BloodDB MUST be constructed inside `namespace redact`.
+namespace redact
+
+pub const MAC_SALT_KEY: str = "workshop_graph_salt"
+
+/// Per-Mac keyed-hash ID scrambler backed by `outside.Hashes` (Apple SHA-256) and a per-Mac salt in `keys.Stored`.
+pub struct Scrambler { priv salt: str }
+
+/// Loads the per-Mac salt from `outside.Secrets` (`keys.Stored`), or initializes and saves one from `fresh_random`.
+pub fn Scrambler.load_or_init(fresh_random: std.Uuid) -> Scrambler
+    needs { outside.Secrets } fails { outside.Failed } {
+    if outside.Secrets.get(MAC_SALT_KEY)? is .Some(existing) {
+        return Scrambler { salt: existing.expose() }
+    }
+    let created = std.text.show(fresh_random)
+    outside.Secrets.set(MAC_SALT_KEY, .Some(outside.Secret.new(created)))?
+    Scrambler { salt: created }
+}
+
+/// Builds a scrambler from an already-loaded `outside.Secret`.
+pub fn Scrambler.from_secret(secret: outside.Secret) -> Scrambler {
+    Scrambler { salt: secret.expose() }
+}
+
+/// Produces a deterministic 18-byte hashed node ID (`<prefix>:<16hex>`, e.g. `f:0123456789abcdef` or `s:fedcba9876543210`)
+/// using Apple SHA-256 keyed with the per-Mac salt. Keeps BloodDB edge keys ~62 bytes (well under 256B `MAX_ID`).
+pub fn Scrambler.hash_id(s: Scrambler, prefix: str, raw: str) -> str needs { outside.Hashes } {
+    let p = allow_prefix(prefix)
+    let digest = outside.Hashes.sha256(std.bytes.of_str("${s.salt}\n$p\n$raw"))
+    let hex = std.text.to_hex(digest)
+    "$p:${hex[..16]}"
+}
+
+priv fn allow_prefix(raw: str) -> str {
+    match raw {
+        "f" | "s" | "w" | "v" | "e" | "r" => raw.clone()
+        _ => "f"
+    }
+}
+
+/// Opaque canonical JSON payload guaranteed to contain ONLY allowlisted, redacted fields.
+/// Private field prevents any other package from constructing `Clean` from raw strings at compile time.
+@derive(Eq)
+pub struct Clean { priv json: str }
+
+pub fn Clean.as_str(c: Clean) -> str { c.json.clone() }
+pub fn Clean.as_bytes(c: Clean) -> Vec<u8> { std.bytes.of_str(c.json) }
+
+/// Opaque short hashed node ID (`f:<16hex>`, `s:<16hex>`, `v:<16hex>`, etc.). Guaranteed <= 32 bytes.
+@derive(Eq, Ord, Hash)
+pub struct CleanId { priv text: str }
+
+pub fn CleanId.as_str(id: CleanId) -> str { id.text.clone() }
+
+/// Opaque allowlisted identifier for relations, branches, or snapshot names (`[a-zA-Z0-9_.:/-]`, 1..=64 bytes).
+@derive(Eq, Ord, Hash)
+pub struct CleanName { priv text: str }
+
+pub fn CleanName.as_str(n: CleanName) -> str { n.text.clone() }
+
+/// Compile-time redacted fact ready for plain JSON originals and BloodDB persistence.
+@derive(Eq)
+pub struct CleanFact {
+    priv id: CleanId
+    priv payload: Clean
+}
+
+pub fn CleanFact.id(f: CleanFact) -> CleanId { f.id.clone() }
+pub fn CleanFact.payload(f: CleanFact) -> Clean { f.payload.clone() }
+pub fn CleanFact.json_str(f: CleanFact) -> str { f.payload.json.clone() }
+
+/// Compile-time redacted edge ready for plain JSON originals and BloodDB persistence.
+@derive(Eq)
+pub struct CleanEdge {
+    priv from: CleanId
+    priv relation: CleanName
+    priv to: CleanId
+    priv props: Clean
+}
+
+pub fn CleanEdge.from(e: CleanEdge) -> CleanId { e.from.clone() }
+pub fn CleanEdge.relation(e: CleanEdge) -> CleanName { e.relation.clone() }
+pub fn CleanEdge.to(e: CleanEdge) -> CleanId { e.to.clone() }
+pub fn CleanEdge.props(e: CleanEdge) -> Clean { e.props.clone() }
+
+/// Compile-time redacted vector provenance record (zero bundled embedding model, zero raw source text).
+@derive(Eq)
+pub struct CleanVectorProv {
+    priv id: CleanId
+    priv model: str
+    priv dims: u32
+    priv payload: Clean
+}
+
+pub fn CleanVectorProv.id(v: CleanVectorProv) -> CleanId { v.id.clone() }
+pub fn CleanVectorProv.prov_key(v: CleanVectorProv) -> str { "prov/${v.id.text}" }
+pub fn CleanVectorProv.model(v: CleanVectorProv) -> str { v.model.clone() }
+pub fn CleanVectorProv.dims(v: CleanVectorProv) -> u32 { v.dims }
+pub fn CleanVectorProv.payload(v: CleanVectorProv) -> Clean { v.payload.clone() }
+
+/// Untrusted input event BEFORE pre-write redaction.
+/// Free-text fields (`raw_headers`, `raw_body`, `raw_notes`) are intentionally accepted here so callers can pass
+/// full raw captures and rely on `redact.clean(...)` to DROP them completely.
+pub struct RawEvent {
+    pub kind: str = "http"
+    pub event_name: str
+    pub raw_id: str
+    pub id_prefix: str = "f"
+    pub route: str = ""
+    /// The routes that Learn read from the code. A segment of `route` that none of them has there becomes `:param`.
+    pub known_routes: Vec<str> = []
+    pub method: str = ""
+    pub status_code: u16 = 0
+    pub timing_ms: f64 = 0.0
+    pub action_order: u64 = 0
+    pub sql: str = ""
+    pub raw_headers: str = ""
+    pub raw_body: str = ""
+    pub raw_notes: str = ""
+}
+
+@derive(std.Json, Eq)
+priv struct CleanEventDoc {
+    kind: str
+    event: str
+    id: str
+    route: str
+    method: str
+    status: u16
+    timing_ms: f64
+    order: u64
+    sql: str
+}
+
+@derive(std.Json, Copy, Eq)
+priv struct CleanEdgePropsDoc {
+    weight: u64
+    order: u64
+    timing_ms: f64
+}
+
+@derive(std.Json, Eq)
+priv struct CleanVectorProvDoc {
+    chunk_id: str
+    file_id: str
+    model: str
+    dims: u32
+    line_start: u32
+    line_end: u32
+    sha: str
+}
+
+/// Strictly allowlists an identifier token (`[a-zA-Z0-9_.:-]`, bounded length) or returns `fallback`.
+priv fn allow_token(raw: str, max_len: u64, fallback: str) -> str {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() || trimmed.len() > max_len { return fallback.clone() }
+    let b: [u8] = trimmed
+    for ch in b {
+        if !(std.text.is_ascii_alnum(ch) || ch == '_' || ch == '.' || ch == ':' || ch == '-') {
+            return fallback.clone()
+        }
+    }
+    trimmed.clone()
+}
+
+priv fn allow_method(raw: str) -> str {
+    match std.text.upper(raw.trim()) {
+        "GET" => "GET"
+        "POST" => "POST"
+        "PUT" => "PUT"
+        "PATCH" => "PATCH"
+        "DELETE" => "DELETE"
+        "HEAD" => "HEAD"
+        "OPTIONS" => "OPTIONS"
+        "WS" => "WS"
+        "SSE" => "SSE"
+        "SQL" => "SQL"
+        "SPAN" => "SPAN"
+        _ => ""
+    }
+}
+
+priv fn allow_kind(raw: str) -> str {
+    match std.text.lower(raw.trim()) {
+        "http" | "sql" | "span" | "world" | "symbol" | "file" | "route" | "capsule" | "probe" | "persona" | "manifest" => std.text.lower(raw.trim())
+        _ => "event"
+    }
+}
+
+priv fn sanitize_timing(ms: f64) -> f64 {
+    if !ms.is_finite() || ms < 0.0 { 0.0 } else { ms }
+}
+
+/// Constructs a hashed `CleanId` (`f:<16hex>`, `s:<16hex>`, etc.) via per-Mac keyed SHA-256.
+pub fn clean_id(scrambler: Scrambler, prefix: str, raw: str) -> CleanId needs { outside.Hashes } {
+    CleanId { text: scrambler.hash_id(prefix, raw) }
+}
+
+/// Validates and wraps a strict allowlisted branch, snapshot, or edge relation name.
+/// Rejects empty strings, `..`, control chars, whitespace, emails, or anything > 64 bytes.
+pub fn clean_name(raw: str) -> Option<CleanName> {
+    let s = raw.trim()
+    if s.is_empty() || s.len() > 64 || s.contains("..") || s.starts_with("/") || s.ends_with("/") {
+        return .None
+    }
+    let b: [u8] = s
+    for ch in b {
+        if !(std.text.is_ascii_alnum(ch) || ch == '_' || ch == '-' || ch == '.' || ch == ':' || ch == '/') {
+            return .None
+        }
+    }
+    .Some(CleanName { text: s.clone() })
+}
+
+/// Sole constructor for persisted Workshop events/facts (`CleanFact`).
+/// Enforces the D8/D3 allowlist: event name, route template, timing, status code, action order,
+/// normalized SQL template, and per-Mac keyed-hash scrambled ID.
+/// Drops `raw_headers`, `raw_body`, `raw_notes`, and all free text / PII / secrets completely.
+pub fn clean(raw: RawEvent, scrambler: Scrambler, redactor: keys.Redactor) -> CleanFact needs { outside.Hashes } {
+    // Explicitly ignore raw_headers, raw_body, raw_notes: zero free text or bodies ever cross this boundary.
+    let _ = raw.raw_headers
+    let _ = raw.raw_body
+    let _ = raw.raw_notes
+
+    let id = clean_id(scrambler, raw.id_prefix, raw.raw_id)
+    let event = allow_token(raw.event_name, 64, "unnamed_event")
+    let kind = allow_kind(raw.kind)
+    let route = if raw.route.is_empty() { "" } else { known_route(raw.route, raw.known_routes, redactor) }
+    let method = allow_method(raw.method)
+    let sql = if raw.sql.is_empty() { "" } else { normalize_sql(raw.sql, redactor) }
+    let doc = CleanEventDoc {
+        kind
+        event
+        id: id.text.clone()
+        route
+        method
+        status: raw.status_code
+        timing_ms: sanitize_timing(raw.timing_ms)
+        order: raw.action_order
+        sql
+    }
+    let encoded = std.json.encode<CleanEventDoc>(doc)
+    CleanFact { id, payload: Clean { json: encoded } }
+}
+
+/// Constructs a redacted edge between two `CleanId`s with an allowlisted relation and numeric metadata only.
+pub fn clean_edge(from: CleanId, relation: str, to: CleanId, weight: u64 = 1, order: u64 = 0, timing_ms: f64 = 0.0) -> Option<CleanEdge> {
+    let rel = clean_name(relation)?
+    if rel.text.starts_with("rev:") { return .None }
+    let encoded = std.json.encode<CleanEdgePropsDoc>(CleanEdgePropsDoc {
+        weight
+        order
+        timing_ms: sanitize_timing(timing_ms)
+    })
+    .Some(CleanEdge { from: from.clone(), relation: rel, to: to.clone(), props: Clean { json: encoded } })
+}
+
+/// Constructs a redacted vector provenance entry (hashed chunk + file IDs, allowlisted model + hex sha, zero source text).
+pub fn clean_vector_prov(
+    scrambler: Scrambler
+    raw_chunk_id: str
+    raw_file_ref: str
+    model: str
+    dims: u32
+    line_start: u32
+    line_end: u32
+    commit_sha: str
+) -> Option<CleanVectorProv> needs { outside.Hashes } {
+    if dims == 0 || dims > 4096 { return .None }
+    let cid = clean_id(scrambler, "v", raw_chunk_id)
+    let fid = clean_id(scrambler, "f", raw_file_ref)
+    let clean_model = allow_token(model, 64, "")
+    if clean_model.is_empty() { return .None }
+    let clean_sha = allow_hex(commit_sha, 40)
+    let encoded = std.json.encode<CleanVectorProvDoc>(CleanVectorProvDoc {
+        chunk_id: cid.text.clone()
+        file_id: fid.text.clone()
+        model: clean_model.clone()
+        dims
+        line_start
+        line_end
+        sha: clean_sha
+    })
+    .Some(CleanVectorProv { id: cid, model: clean_model, dims, payload: Clean { json: encoded } })
+}
+
+priv fn allow_hex(raw: str, max_len: u64) -> str {
+    let s = raw.trim()
+    if s.is_empty() || s.len() > max_len { return "" }
+    let b: [u8] = s
+    for ch in b { if !std.text.is_ascii_hexdigit(ch) { return "" } }
+    std.text.lower(s)
+}

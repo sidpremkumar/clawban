@@ -1,11 +1,14 @@
 #!/bin/bash
 # Plays a case into one of our apps and puts its pictures, accessibility trees and log in OUT:
-#   play.sh PACKAGE CASE OUT [--takes-focus]      play.sh mac window /tmp/blood-2a
+#   play.sh PACKAGE CASE OUT [--takes-focus|--locked]      play.sh mac window /tmp/blood-2a
 # The case is cases/PACKAGE/CASE.txt: a line "launch ARGS" starts the app, the lines after it are drive.m's commands.
 # It refuses, with 3, unless nobody is at the Mac, and ends the app at the first touch: see "Nobody at the Mac" in
 # ../measure/README.md. The app stays behind the user's windows and never gets the keyboard.
 # --takes-focus gives it the keyboard for at most 10 seconds, for what "keys" in a case can't do. A case that ends by itself puts
 # the app that was in front there again.
+# --locked is for the other case: it refuses, with 3, unless this user's screen has been locked for 5 minutes, and ends the app as soon as
+# that is over. It lights the display, which shows the lock screen and stays locked: a dark one asks no app for a frame. macOS shows no
+# window from there to another process, so inside.m reads the tree and the picture in the app.
 # Parts that this script doesn't start: "again" is the copy that the guard has to open after a trap in the part before.
 # "updated" is the newer copy that a stand-in for the updater puts in the app's place, once that has quit, and opens;
 # "installed" is the same without opening it, as when the user quits meanwhile. Without such a part nothing guards the app.
@@ -16,12 +19,17 @@
 # "engine full" gives its first board cards, and the missions of cases/PACKAGE/missions.json. "engine pulls" has a review board and the pull
 # requests of cases/PACKAGE/pulls.json, and nothing it is asked to do about one is done. "engine closed" is "engine full" without T3 Code
 # running, until the app asks for it.
+# "engine reviews" is "engine pulls" without the review board: GitHub takes the user's review and comments, and Refresh finds a push.
+# A line "trial" beside one of them: the app of the first task, or of the first pull request, runs, and counts how often it was opened. For words after it see remembered.py.
+# A line "quotas" beside one: T3 Code knows what is left of the providers' quotas.
+# "engine flow" has what Home shows after three hours away, in cases/PACKAGE/flow.json. It ends when its last board is deleted.
 # DRIVE_BIN plays into another program instead of building PACKAGE.
 set -euo pipefail
 usage() { sed -n '2,3p' "$0" >&2; exit 2; }
-focus=0 args=()
-for a in "$@"; do if [ "$a" = --takes-focus ]; then focus=1; else args+=("$a"); fi; done
+focus=0 locked="" args=()
+for a in "$@"; do if [ "$a" = --takes-focus ]; then focus=1; elif [ "$a" = --locked ]; then locked=--locked; else args+=("$a"); fi; done
 [ ${#args[@]} = 3 ] || usage
+[ "$focus" = 0 ] || [ -z "$locked" ] || { echo "play: nothing gets the keyboard behind the locked screen: --takes-focus or --locked" >&2; exit 2; }
 package="${args[0]}" case="${args[1]}"
 here="$(cd "$(dirname "$0")" && pwd)" root="$(cd "$(dirname "$0")/../.." && pwd)"
 script="$here/cases/$package/$case.txt"
@@ -38,8 +46,8 @@ export PATH="$PATH:$HOME/.blood/bin"
 # The tools and the app don't need each other, so they are built side by side.
 jobs=()
 [ "$tools/eyes" -nt "$here/eyes.swift" ] || { swiftc -O "$here/eyes.swift" -o "$tools/eyes" & jobs+=($!); }
-[ "$tools/drive.dylib" -nt "$here/drive.m" ] || {
-    clang -dynamiclib -fobjc-arc -O1 -Wall -Wextra -Werror -framework AppKit -framework QuartzCore "$here/drive.m" -o "$tools/drive.dylib" & jobs+=($!); }
+[ "$tools/drive.dylib" -nt "$here/drive.m" ] && [ "$tools/drive.dylib" -nt "$here/inside.m" ] || {
+    clang -dynamiclib -fobjc-arc -O1 -Wall -Wextra -Werror -framework AppKit -framework QuartzCore -framework Metal -framework Vision "$here/drive.m" "$here/inside.m" -o "$tools/drive.dylib" & jobs+=($!); }
 [ "$root/build/usage" -nt "$here/../measure/usage.swift" ] || { swiftc -O "$here/../measure/usage.swift" -o "$root/build/usage" & jobs+=($!); }
 [ -n "${DRIVE_BIN:-}" ] || { (cd "$root" && blood build "$package.main" -o "build/$package") & jobs+=($!); }
 for j in ${jobs[@]+"${jobs[@]}"}; do wait "$j"; done
@@ -49,14 +57,18 @@ app="$out/Clawban Blood.app"
 rm -rf "$app" "$out/home"
 mkdir -p "$app/Contents/MacOS" "$out/home"
 cp "${DRIVE_BIN:-$root/build/$package}" "$app/Contents/MacOS/app"
-if grep -qE '^engine( full| pulls| closed)?$' "$script"; then
-    cp "$here/engine.py" "$app/Contents/MacOS/clawban-engine"
+if grep -qE '^engine( full| pulls| reviews| closed| flow)?$' "$script"; then
+    cp "$here/engine.py" "$app/Contents/MacOS/clawban-engine" && cp "$here/remembered.py" "$app/Contents/MacOS"
     # How the window was left: with the chats of its boards open.
     [ ! -f "$here/cases/$package/left.json" ] || cp "$here/cases/$package/left.json" "$out/home/ui-state.json"
     ! grep -qxE "engine (full|closed)" "$script" || cp "$here/cases/$package/missions.json" "$out/home/missions.json"
     ! grep -qx "engine closed" "$script" || touch "$out/home/t3-closed"
-    ! grep -qx "engine pulls" "$script" || cp "$here/cases/$package/pulls.json" "$out/home/pulls.json"
-    codesign -s - -f "$app/Contents/MacOS/clawban-engine" 2>/dev/null
+    ! grep -qxE "engine (pulls|reviews)" "$script" || cp "$here/cases/$package/pulls.json" "$out/home/pulls.json"
+    ! grep -qx "engine reviews" "$script" || touch "$out/home/bare"
+    ! grep -qx "engine flow" "$script" || cp "$here/cases/$package/flow.json" "$out/home/flow.json"
+    ! grep -qE "^trial( |$)" "$script" || sed -n 's/^trial *//p' "$script" > "$out/home/trial"
+    ! grep -qx quotas "$script" || touch "$out/home/quotas"
+    codesign -s - -f "$app/Contents/MacOS/clawban-engine" "$app/Contents/MacOS/remembered.py" 2>/dev/null
 fi
 plutil -create xml1 "$app/Contents/Info.plist"
 for pair in CFBundleIdentifier=dev.clawban.blood CFBundleName="Clawban Blood" CFBundleExecutable=app CFBundlePackageType=APPL CFBundleVersion=1; do
@@ -73,8 +85,10 @@ usage="$root/build/usage"
 [ -z "${MEASURE_FAKE:-}" ] || usage="${MEASURE_USAGE:-$usage}" # a test's stand-in for it
 # So that no window gets past the rule on a test's word.
 [ -z "${MEASURE_FAKE:-}" ] || [ "$(head -c 2 "$app/Contents/MacOS/app")" = "#!" ] || { echo "play: made-up facts are for a test's script, not for an app" >&2; exit 2; }
-why="$("$usage" may)" || { echo "play: refused $([ "$focus" = 1 ] && echo --takes-focus || echo "$case"): ${why:-usage failed}" >&2; exit 3; }
+why="$("$usage" may $locked)" || { echo "play: refused $([ "$focus" = 1 ] && echo --takes-focus || echo "$case"): ${why:-usage failed}" >&2; exit 3; }
 caffeinate -d -w $$ &
+# -u turns the display on, and it takes a moment. Made-up facts light nothing.
+if [ -n "$locked" ] && [ -z "${MEASURE_FAKE:-}" ]; then caffeinate -u -w $$ & sleep 2; fi
 since=$SECONDS
 
 kind_of() { [ ! -f "$out/launch-$1.txt" ] || { read -r kind _ < "$out/launch-$1.txt" || true; echo "$kind"; }; }
@@ -91,7 +105,7 @@ echo \$n > at
 case "\$(head -1 "\$part.txt" 2>/dev/null)" in again*|updated*) ;; *) echo "play: a copy opened that the case doesn't expect" | tee failed; exit 1 ;; esac
 rm -f done; echo "play: part \$n: open \${*##*/}" > "\$part.log"
 while [ \$# -gt 0 ]; do case "\$1" in --env) export "\$2"; shift ;; --args) shift; break ;; -*) ;; *) bundle="\$1" ;; esac; shift; done
-export DRIVE_OUT="$out" DRIVE_EYES="$tools/eyes" CLAWBAN_REOPEN="$reopen" DRIVE_SCRIPT="\$part.txt"
+export DRIVE_INSIDE="${locked:+1}" DRIVE_OUT="$out" DRIVE_EYES="$tools/eyes" CLAWBAN_REOPEN="$reopen" DRIVE_SCRIPT="\$part.txt"
 DYLD_INSERT_LIBRARIES="$tools/drive.dylib" "\$bundle/Contents/MacOS/app" "\$@" >> "\$part.log" 2>&1 < /dev/null &
 # The guard waits for this, so that there is a process of the app at every moment.
 while kill -0 \$! 2>/dev/null && [ "\$(ps -o comm= -p \$!)" != "\$bundle/Contents/MacOS/app" ]; do sleep 0.02; done
@@ -124,6 +138,12 @@ end_one() {
     echo "play: ending $1, which was left over: $2" >&2
     kill -9 "$1" 2>/dev/null || true
 }
+# The watch for one process of the app. Behind the locked screen usage only waits, and the loop below ends the app once the watch is over.
+watch_it() {
+    if [ -z "$locked" ]; then exec "$usage" end "$1"; fi
+    echo watching
+    exec "$usage" touched --locked "$1"
+}
 # Ends PID, a child of this script, and all it started, children first.
 end_all() { local c; for c in $(pgrep -P "$1"); do end_all "$c"; done; kill -9 "$1" 2>/dev/null || true; }
 trap end_ours EXIT
@@ -131,7 +151,7 @@ trap 'exit 130' INT TERM
 trap 'exit 3' USR1
 # A copy that something else opens isn't below the first one, so here the watch is for this script and ends them all.
 [ "$reopen" = off ] || (
-    code=0; why="$("$usage" touched $$)" || code=$?
+    code=0; why="$("$usage" touched $locked $$)" || code=$?
     [ $code = 1 ] || { touch "$out/failed"; echo "play: stopped: ${why:-the watch for a touch died}" >&2; end_ours; kill -USR1 $$; }
 ) &
 
@@ -152,12 +172,12 @@ for part in "$out"/launch-*.txt; do
     rm -f "$out/go" "$out/guard.txt"
     (
         while [ "$reopen" = off ] && [ ! -e "$out/go" ]; do kill -0 $$ 2>/dev/null || exit 1; sleep 0.05; done
-        export CLAWBAN_HOME="$out/home" CLAWBAN_REOPEN="$reopen" DRIVE_SCRIPT="$part" DRIVE_OUT="$out" DRIVE_EYES="$tools/eyes" DRIVE_FOCUS="$focus"
+        export CLAWBAN_HOME="$out/home" CLAWBAN_REOPEN="$reopen" DRIVE_SCRIPT="$part" DRIVE_OUT="$out" DRIVE_EYES="$tools/eyes" DRIVE_FOCUS="$focus" DRIVE_INSIDE="${locked:+1}"
         DYLD_INSERT_LIBRARIES="$tools/drive.dylib" exec "$app/Contents/MacOS/app" $words
     ) > "$log" 2>&1 &
     app_pid=$! began=$SECONDS guard="" watch=1 updater=""
     case "$next" in updated|installed) stand_in "$app_pid" "$next" > "$out/stand-in.log" 2>&1 & updater=$! ;; esac
-    [ "$reopen" != off ] || { "$usage" end "$app_pid" > "$out/guard.txt" & guard=$!; }
+    [ "$reopen" != off ] || { watch_it "$app_pid" > "$out/guard.txt" & guard=$!; }
     while kill -0 "$app_pid" 2>/dev/null && [ $((SECONDS - began)) -lt "$LIMIT" ]; do
         [ -z "$guard" ] || kill -0 "$guard" 2>/dev/null || { end_all "$app_pid"; break; }
         [ -z "$guard" ] || [ -e "$out/go" ] || ! grep -qs watching "$out/guard.txt" || touch "$out/go"
@@ -193,6 +213,6 @@ for part in "$out"/launch-*.txt; do
     [ $failed = 0 ] || [ "$reopen" = off ] || break
 done
 # So that a round's time is known, and not worked out.
-echo "play: $package $case took $((SECONDS - since)) seconds with nobody at the Mac"
+echo "play: $package $case took $((SECONDS - since)) seconds with nobody at the Mac${locked:+, behind the locked screen}"
 [ $failed = 0 ] && echo "play: $package $case passed, see $out" || echo "play: $package $case FAILED ($failed), see $out" >&2
 exit $failed

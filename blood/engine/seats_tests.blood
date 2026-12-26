@@ -106,13 +106,12 @@ test "nobody is replaced before they left a handoff, for which they are asked on
         // It is as old as its file, which the disk in memory dates at its beginning.
         let at: base.Moment = base.Moment.at(std.sys.Fs.lstat("$FOLDER/digests/${HOME.text()}.md")?.modified)
         o.starts = [Begun { board: HOME, seat: .Captain, is_asked: true }]
-        // Neither the file nor a canvas is passed over while only iCloud has it.
+        // The file isn't passed over while only iCloud has it.
         let known: json.Kept<data.Workspace> = o.boards.clone()
         o.boards.value.boards[0].value.canvases = [json.keep(data.Canvas { id: base.TextId<base.of.Canvas> { text: "left" }, title: "Handoff", updated_at: at })]
         o.boards.value.boards[0].value.handoff_digest = .Some(json.keep(data.HandoffDigest { path_or_canvas: "canvas:left", session_id: text_id("captain"), written_at: at }))
-        for name in ["${HOME.text()}.md", "left.html"] {
-            provide { InCloud(name) } { assert (try o.chair(replace, at)) is .Err(no) && no.why.contains("/$name is only in iCloud") }
-        }
+        let name: str = "${HOME.text()}.md"
+        provide { InCloud(name) } { assert (try o.chair(replace, at)) is .Err(no) && no.why.contains("/$name is only in iCloud") }
         o.boards = known
         assert o.chair(replace, at)? is .Free { launch, handoff: .Some(left), .. } && left.session_id.text == "captain" && launch.prompt.contains("Water.")
         o.boards.value.boards[0].value.captain = .None
@@ -261,5 +260,25 @@ test "an agent in Rex loses its token with its card, however that goes, and nobo
             // It ends once.
             assert o.act_all([titling("c")], AT).after.is_empty()
         }
+    }
+}
+
+test "whoever starts an agent puts the picked packs into its prompt, and none of a repository that isn't trusted" {
+    let files: Map<str, Vec<u8>> = Map.new()
+    let folders: Map<str, Vec<outside.Found>> = Map.new()
+    for (at, name, text) in [("/h/.claude", "review", "Read it cold."), ("/w/garden/.claude", "deploy", "Ask first.")] {
+        files.insert("$at/skills/$name/SKILL.md", std.bytes.of_str(text))
+        folders.insert("$at/skills", [outside.Found { name: name.clone(), is_folder: true, bytes: 0, changed_at: AT }])
+    }
+    let system = Shared.new_mutex<outside.System>(outside.System { files, folders })
+    defer Shared.release_mutex<outside.System>(move system)
+    let plain: outside.Launch = launch(.None)
+    provide { outside.FakeSystem(system) } {
+        for (trusted, brings) in [(Vec<str>.new(), false), (["/w/orchard"], false), (["/w/garden"], true)] {
+            let wanted: outside.Launch = outside.Launch { packs: outside.Packs { selected: ["review", "/w/garden:deploy"], trusted: trusted.clone(), repo: "/w/garden" }, ..plain.clone() }
+            let prompt: str = (Homes { home: "/h" }).packed(wanted).prompt
+            assert prompt.starts_with(plain.prompt) && prompt.contains("Read it cold.") && prompt.contains("Ask first.") == brings
+        }
+        assert (Homes { home: "/h" }).packed(plain).prompt == plain.prompt
     }
 }

@@ -205,9 +205,9 @@ test "an agent gets only what a tool does" {
         .Mission(.RequestReview { mission: mission() }),
         .Inbox(.Discuss { board: board(), item: item(), on: false }),
         .Canvas(.Favorite { board: board(), canvas: canvas(), on: true }),
-        act(.Comment { text: "t" }),
-        act(.Review { head: "h", verdict: .Approve, text: "", comments: [] }),
-        act(.Reply { thread: "t", text: "t" }),
+        act(.Comment { text: PublicDraft.new("t") }),
+        act(.Review { head: "h", verdict: .Approve, text: PublicDraft.new(""), comments: [] }),
+        act(.Reply { thread: "t", text: PublicDraft.new("t") }),
         act(.Resolve { thread: "t", resolved: true }),
         act(.Reviewers { add: ["a"], remove: [] }),
         act(.Labels { add: ["a"], remove: [] }),
@@ -220,7 +220,7 @@ test "an agent gets only what a tool does" {
         .App(.SetSecret { name: "n", value: .None }),
         .App(.SetSecret { name: LINEAR_KEY.clone(), value: .Some("made-up") }),
         .App(.SignIn),
-        .App(.EndSignIn),
+        .App(.EndSignIn), .App(.InstallHex),
         .App(.Recheck {}),
         .App(.SaveAgain),
         .App(.T3 { opens: true }),
@@ -234,7 +234,7 @@ test "an agent gets only what a tool does" {
         .App(.Tools { cli: .Claude, on: true }),
         .App(.RexHook { cli: .Codex, on: true }),
         .App(.Clove { folder: "/work/garden", on: true }),
-        .App(.Dictate { what: .Start }),
+        .App(.Dictate { what: .Start }), .App(.Voice { what: .Allow { tool: "whisper-cli", path: "/bin/w", sha256: "ab" } }),
         .App(.Tools { cli: .Claude, on: true, of: .Hex }),
     ]
     for i in 0..refused.len() {
@@ -288,15 +288,15 @@ test "what is done outside before the answer takes long, and nothing else" {
     let long: Vec<Command> = [
         .Agent(.Start { card: card(), how: start() }), .Agent(.QuickTask { board: board(), column: .None, ticket: .None, hands_off: false, how: start() })
         .Crew(.Start { board: board(), seat: .Captain, how: start() }), .Crew(.Replace { board: board(), seat: .Captain })
-        .Canvas(.Draw { board: board(), canvas: canvas(), path: .None, width: 1, scale: 1, pull: .None }), .App(.SignIn), .App(.EndSignIn), .App(.Recheck {}), .App(.FetchIcon { url: "https://example.com/a.png" }), .App(.SetSecret { name: "n", value: .None })
+        .Canvas(.Draw { board: board(), canvas: canvas(), path: .None, width: 1, scale: 1, pull: .None }), .App(.SignIn), .App(.EndSignIn), .App(.InstallHex), .App(.Recheck {}), .App(.FetchIcon { url: "https://example.com/a.png" }), .App(.SetSecret { name: "n", value: .None })
         .Agent(.Unsend { thread: thread(), message: "m" }), .Agent(.Push { thread: thread(), message: "m", deliver: .Steer }), .Agent(.Answer { thread: thread(), request: "r", picked: [], text: .None }), .Agent(.Stop { thread: thread() })
         .Agent(.Show { thread: thread() }), .Agent(.LookAgain { thread: thread() }), .Agent(.SetModel { thread: thread(), model: T3Model { model: "m", provider: "p" } }), .Agent(.Rename { thread: thread(), title: .None }), .Agent(.Settle { card: card(), settled: true, remove_worktree: false }), .Agent(.Detach { card: card() })
         .Agent(.Send { thread: thread(), text: "t", deliver: .Steer }), .App(.Tools { cli: .Claude, on: true }), .App(.RexHook { cli: .Claude, on: true }), .App(.Clove { folder: "/w", on: true }), .App(.Dictate { what: .Stop })
         .App(.T3 { opens: false }), .App(.ConnectT3), .App(.ConfirmGrafana { address: "a" }), .App(.AddRepo { folder: "/w" })
         .Board(.Sweep { board: board(), picks: [] }), new_board(web), board_edit(web), .Board(.CreateForProject { project: NewProject { name: "Garden" }, name: "Garden", columns: [], edits: [] })
-        .Board(.Edit { board: board(), edits: [mac.clone(), web.clone()] }), act(.Comment { text: "t" }), act(.Resolve { thread: "t", resolved: true }), act(.Labels { add: ["a"], remove: [] })
+        .Board(.Edit { board: board(), edits: [mac.clone(), web.clone()] }), act(.Comment { text: PublicDraft.new("t") }), act(.Resolve { thread: "t", resolved: true }), act(.Labels { add: ["a"], remove: [] })
         act(.Merge { head: "h", method: .Squash, as_admin: false }), act(.Run { action: "a" })
-        act(.Review { head: "h", verdict: .Approve, text: "", comments: [] }), act(.Reply { thread: "t", text: "t" }), act(.Reviewers { add: ["a"], remove: [] }), act(.RerunFailed { check: "c" })
+        act(.Review { head: "h", verdict: .Approve, text: PublicDraft.new(""), comments: [] }), act(.Reply { thread: "t", text: PublicDraft.new("t") }), act(.Reviewers { add: ["a"], remove: [] }), act(.RerunFailed { check: "c" })
     ]
     for one in long { assert one.takes_long() }
     for one in [board_edit(mac), .Board(.Edit { board: board(), edits: [web, mac] }), note(), amend(), submit(), new_board(.Name("Garden")), .Pull(.Watch { board: board(), pull: "p", thread: .None, why: .None }), .Pull(.Unwatch { board: board(), pull: "p", thread: .None }), .App(.Look { at: .None }), .Agent(.ResetLoop { card: card() }), .Card(.CreateTicket { card: card() })] { assert !one.takes_long() }

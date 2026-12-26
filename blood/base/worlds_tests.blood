@@ -1,0 +1,7 @@
+namespace base
+
+test "the id of a world comes from the random bytes passed in" {
+    let random: std.Uuid = std.Uuid { hi: 0, lo: 0x0123_4567_89AB_CDEF }
+    assert world_id(random).text == "w-6789abcdef" && names_a_world(world_id(random).text)
+    for bad in ["", "a b", "a/b", "w-../x", "12345678901234567890123456789012345678901"] { assert !names_a_world(bad) }
+}

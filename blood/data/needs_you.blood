@@ -1,0 +1,90 @@
+/// All that waits on the user, as one page: the Bridge, the sidebar, the Dock and the menu bar take their numbers from it, so
+/// that they can't differ.
+namespace data
+
+/// What the user does about it: answers a question, reads a plan, tries what an agent finished, reviews a pull request, lets
+/// somebody go on, or mends what failed.
+@derive(std.Json, Copy, Eq) pub enum ActionVerb { Decide, Approve, TryIt, Review, Unblock, Fix }
+
+/// Tells one from all others. `subject` is the thing and stays; `generation` is the request, attempt or revision, so that what is asked
+/// anew is another one.
+@derive(std.Json, Eq, Hash) pub struct ActionId { pub subject: str, pub generation: str }
+
+@derive(std.Json, Eq) pub struct ActionItem {
+    pub id: ActionId, pub verb: ActionVerb
+    /// `.None` is a pull request of no board.
+    pub board_id: Option<base.Id<base.of.Board>> = .None, pub board_name: str = ""
+    /// The card's, mission's or Inbox item's id, or the address of a pull request.
+    pub subject_id: str
+    /// Whether an agent or a mission can't go on without the user.
+    pub blocking: bool, pub waiting_since: Option<base.Moment> = .None
+    /// A coordinator has it, up to and with this moment. It is the user's only after it.
+    pub held_until: Option<base.Moment> = .None
+    pub what: Waits
+}
+
+pub fn ActionItem.waits(item: ActionItem, at: base.Moment) -> bool { if item.held_until is .Some(until) { at.ms > until.ms } else { true } }
+
+/// The numbers are those of the moment it was made for. As the clock alone may change them, whoever shows them asks `at` for its own.
+@derive(std.Json, Eq) pub struct NeedsYouPage {
+    /// In the order to take them, also those that a coordinator still has.
+    pub items: Vec<ActionItem> = []
+    /// By the board's id. A board without any isn't in it.
+    pub by_board: Map<str, u32> = Map.new()
+    pub unlinked_reviews: u32 = 0, pub total: u32 = 0
+}
+
+/// The only one who counts.
+pub fn NeedsYouPage.of(move items: Vec<ActionItem>, at: base.Moment) -> NeedsYouPage {
+    let page = NeedsYouPage {}
+    for item in items {
+        if !item.waits(at) { continue }
+        page.total += 1
+        if item.board_id is .Some(board) { page.by_board.insert(board.text(), page.on(board) + 1) } else { page.unlinked_reviews += 1 }
+    }
+    page.items = items
+    page
+}
+
+pub fn NeedsYouPage.at(page: NeedsYouPage, at: base.Moment) -> NeedsYouPage { NeedsYouPage.of(page.items.clone(), at) }
+
+/// How many wait on that board.
+pub fn NeedsYouPage.on(page: NeedsYouPage, board: base.Id<base.of.Board>) -> u32 { page.by_board.lookup(board.text()) ?? 0 }
+
+/// The pull requests of no board.
+pub fn NeedsYouPage.unlinked(page: NeedsYouPage) -> Vec<ActionItem> { [item.clone() for item in page.items if item.board_id.is_none()] }
+
+pub fn NeedsYouPage.is_sound(page: NeedsYouPage) -> bool {
+    let sum: u32 = page.unlinked_reviews
+    for one in page.by_board.values_view() { sum += one }
+    sum == page.total
+}
+
+/// Gives the sidebar's rows these numbers. `held` has the moments, as `BoardRow.waiting` counts for the screen's own.
+pub fn NeedsYouPage.counts_into(page: NeedsYouPage, mut boards: BoardsPage) {
+    for row in mut boards.boards { row.needs_user = 0; row.held = [] }
+    for item in page.items {
+        let .Some(board) = item.board_id else { continue }
+        for row in mut boards.boards {
+            if row.id != board { continue }
+            if item.held_until is .Some(until) { row.held.push(until) } else { row.needs_user += 1 }
+        }
+    }
+}
+
+/// The Bridge's rows. A pull request of no board has the empty id, and "Reviews" for a name.
+pub fn NeedsYouPage.rows(page: NeedsYouPage) -> Vec<BridgeRow> {
+    [BridgeRow {
+        blocking: item.blocking, board: item.board_id ?? base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo: 0 } }, since: item.waiting_since, what: item.what.clone()
+        board_name: if item.board_id.is_some() { item.board_name.clone() } else { "Reviews" }
+    } for item in page.items]
+}
+
+/// Whether it is a pull request of no board: then there is no board to show.
+pub fn BridgeRow.is_unlinked(row: BridgeRow) -> bool { row.board.uuid == std.Uuid { hi: 0, lo: 0 } }
+
+/// A pull request that may wait for the user's review, and the review board whose list has it. `.None` is the list of all.
+@derive(std.Json, Eq) pub struct SeenPull { pub board: Option<base.Id<base.of.Board>> = .None, pub pull: Pull }
+
+/// A teammate's that the user hasn't reviewed and nobody has decided on.
+pub fn Pull.asks_review(p: Pull) -> bool { p.state == .Open && !p.draft && !p.mine && !p.reviewed && p.review is .ReviewRequired | .None }

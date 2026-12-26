@@ -37,10 +37,13 @@ fn Files.new(at: ui.Id) -> Files {
     Files { tree: move tree, list: kit.Scroll.new([]) }
 }
 
-/// The page's files, and the threads on them. Those on a file that isn't among them can't be shown.
-fn PullScreen.take_files(mut s: PullScreen, page: data.PullPage) {
+/// The page's files, and the threads on them. Those on a file that isn't among them can't be shown. `around` has the part of the diff that
+/// each pending comment stood in until now, and `writes` that of the box for lines.
+fn PullScreen.take_files(mut s: PullScreen, page: data.PullPage, around: Vec<Vec<DiffLine>>, writes: Vec<DiffLine>) {
     if s.acts.lines is .Some(on) && !page.files.any({ one => one.path == on.path }) { s.acts.lines = .None }
     s.files.lines = [lines_of(file.patch.clone() ?? "") for file in page.files]
+    for i in 0..s.acts.pending.len() { s.acts.pending[i].on = s.anchored(s.acts.pending[i].on, around[i]) }
+    if s.acts.lines.clone() is .Some(on) { s.acts.lines = .Some(s.anchored(on, writes)) }
     s.files.talks = []
     for c in page.comments {
         let (.Some(id), .Some(path)) = (c.thread.clone(), c.path.clone()) else { continue }

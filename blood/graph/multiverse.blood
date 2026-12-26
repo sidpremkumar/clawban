@@ -1,0 +1,46 @@
+/// Per-World BloodDB observation branching for Multiverse (D9): forks `multiverse/<run>/<world>`
+/// from a pinned commit snapshot using explicit `--branch` on every read/write so observations stay isolated and diffable.
+namespace graph
+
+@derive(Eq, Show)
+pub struct BranchFactDiff {
+    pub fact_id: str
+    pub left_branch: str
+    pub right_branch: str
+    pub left_json: Option<str>
+    pub right_json: Option<str>
+}
+
+/// Builds and validates a D9 Multiverse observation branch name: `multiverse/<run>/<world>`.
+pub fn multiverse_branch_name(run_id: str, world: str) -> Option<redact.CleanName> {
+    let r = run_id.trim()
+    let w = world.trim()
+    if r.is_empty() || w.is_empty() { return .None }
+    redact.clean_name("multiverse/$r/$w")
+}
+
+/// Forks one isolated BloodDB observation branch per World from a pinned `snapshot` without touching `main`.
+pub fn fork_multiverse_branches(run_id: str, snapshot: redact.CleanName, worlds: [str]) -> Vec<redact.CleanName>
+    needs { Graph } fails { GraphError } {
+    let out: Vec<redact.CleanName> = []
+    for w in worlds {
+        let .Some(bname) = multiverse_branch_name(run_id, w) else { fail err("ERR_INVALID_ARG", "invalid multiverse branch name for $w") }
+        let _ = Graph.create_branch_from_snapshot(bname, snapshot)?
+        out.push(bname)
+    }
+    out
+}
+
+/// Diffs a set of `CleanId` facts across two isolated explicit observation branches (`left` vs `right`).
+pub fn diff_multiverse_branches(left: redact.CleanName, right: redact.CleanName, ids: [redact.CleanId]) -> Vec<BranchFactDiff>
+    needs { Graph } fails { GraphError } {
+    let diffs: Vec<BranchFactDiff> = []
+    for id in ids {
+        let a = Graph.get_fact(id, left)?
+        let b = Graph.get_fact(id, right)?
+        if a != b {
+            diffs.push(BranchFactDiff { fact_id: id.as_str(), left_branch: left.as_str(), right_branch: right.as_str(), left_json: a, right_json: b })
+        }
+    }
+    diffs
+}

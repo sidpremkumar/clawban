@@ -116,7 +116,7 @@ test "nothing goes while a byte is damaged in a file that names pictures, for it
 
 test "nothing goes while a file that could name it is only in iCloud, whether its name is there or one for it" {
     provide { std.sys.Host } {
-        for (name, by_name) in [("workspace.json", true), ("workspace.json", false), ("recovery/work.json", true), ("recovery/work.json", false), ("recovery/work-broken.json", false)] {
+        for (name, by_name) in [("recovery/work.json", true), ("recovery/work.json", false), ("recovery/work-broken.json", false)] {
             let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
             defer std.r#test.TempDir.close_quiet(move dir)
             let home: str = dir.join("home")?
@@ -137,7 +137,7 @@ test "nothing goes while a file that could name it is only in iCloud, whether it
                 // Once it is here it names nothing.
                 if by_name { Shared.with_mutex(is_away) { mut a => a = false } } else {
                     std.sys.Fs.remove(away)?
-                    if name != "recovery/work-broken.json" { std.sys.write_text("$home/$name", if name == "workspace.json" { START } else { "{}" })? }
+                    if name != "recovery/work-broken.json" { std.sys.write_text("$home/$name", "{}")? }
                 }
                 clear_unsent(home, now, false)
                 std.test.assert_eq("$name is here", left(home)?.len(), 0)

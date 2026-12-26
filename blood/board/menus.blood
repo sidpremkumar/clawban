@@ -54,6 +54,10 @@ pub fn Board.card_menu<Msg>(b: Board, at: Slot, send: |In| -> Msg) -> shell.Menu
         m.item("Open PR #$n on GitHub", send(press(card.id, .PullOnGitHub)))
         m.item("Copy PR #$n Link", send(press(card.id, .CopyPull)))
     } else if card.pulls.len() > 1 { m.item("Show Pull Requests (${card.pulls.len()})", send(press(card.id, .Pulls))) }
+    if card.can_take_over {
+        m.item("Take Over in Workshop", send(press(card.id, .TakeOver)))
+        m.item("Compare with base", send(press(card.id, .CompareBase)))
+    }
     m.line()
     m.danger(if card.archives { "Delete (archives in Linear)" } else { "Delete" }, send(about(card.id, .Delete)))
     m

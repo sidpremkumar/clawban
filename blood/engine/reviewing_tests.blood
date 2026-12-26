@@ -14,8 +14,8 @@ fn reviews(name: str) -> Owner needs { Rules, Saves } fails { files.Failed, std.
     o.lists.push(Listed { what: .Pulls(HOME), wants: Needed {}, at: AT, page: data.PullsPage { rest: [pull_row(pull_at(7))] } })
     o
 }
-fn review(o: Owner) -> data.ReviewConfig { o.review_of(HOME) ?? data.ReviewConfig {} }
-fn wants_chat(change: str, with: data.ReviewChat, by: data.Caller = .User) -> data.Ask { data.Ask { change: change.clone(), by, command: .Crew(.Review { board: HOME, with: with.clone(), text: "Look at it." }) } }
+fn review(o: Owner) -> data.ReviewConfig { if o.boards.value.boards[0].value.review is .Some(one) { one.value.clone() } else { data.ReviewConfig {} } }
+fn wants_chat(change: str, with: data.ReviewChat, by: data.Caller = .User) -> data.Ask { data.Ask { change: change.clone(), by, command: .Crew(.Review { board: HOME, with: with.clone(), text: data.PrivateNote.new("Look at it.") }) } }
 fn chat_command(with: data.ReviewChat) -> data.Command { wants_chat("a", with).command }
 fn talker(thread: str) -> data.Coordinator { data.Coordinator { started_at: AT, thread_id: text_id(thread) } }
 /// Number 7 has the chat `old`, and so has a buddy.
@@ -27,7 +27,7 @@ fn has_old(mut o: Owner) {
 }
 
 /// What was asked outside, what failed, and what the engine has after it.
-struct Talked { asked: Vec<str>, failed: Vec<outside.Failed>, review: data.ReviewConfig, chats: u64, underway: u64 }
+struct Talked { asked: Vec<str>, failed: Vec<outside.Failed>, review: data.ReviewConfig, bare: Vec<str> = [], chats: u64, underway: u64 }
 
 /// Does it with a T3 that starts the thread `new`.
 fn talks(move o: Owner, after: Vec<Errand>, move known: outside.Known, meanwhile: Meanwhile = .Nothing) -> Talked needs { Rules, Saves } fails { data.Gone } {
@@ -38,7 +38,7 @@ fn talks(move o: Owner, after: Vec<Errand>, move known: outside.Known, meanwhile
     defer Shared.release_mutex<Owner>(move owner)
     provide { files.NoNotes, Its(owner), ItsChairs(owner, meanwhile), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Shows(state), Offline, NoPocket, Ends(state), Notes(state) } {
         let went: Vec<(u64, outside.Failed)> = carry_out(after)?
-        Shared.with_mutex(owner) { mut now => Talked { asked: Shared.with_mutex(state) { mut k => k.asked.clone() }, failed: went.map({ f => f.1.clone() }), review: review(now), chats: now.chats.len(), underway: underway(now.boards).len() } }
+        Shared.with_mutex(owner) { mut now => Talked { asked: Shared.with_mutex(state) { mut k => k.asked.clone() }, failed: went.map({ f => f.1.clone() }), review: review(now), bare: now.boards.value.boards[0].value.pull_chats.keys(), chats: now.chats.len(), underway: underway(now.boards).len() } }
     }
 }
 priv fn starts_in(asked: Vec<str>) -> u64 { asked.count { line => line.starts_with("agents.start") } }
@@ -141,23 +141,40 @@ test "a dry run starts no chat, keeps none, and says so to whoever pressed" {
     }
 }
 
-test "a chat is only about the board's repositories, and has a captain's model, a title and nothing but the user's words" {
+test "a chat has a captain's model, a title and nothing but the user's words, whatever repository its pull request is in" {
     provide { Real } {
         let o: Owner = reviews("one")?
         o.settings.value.t3.value.models.value.captain = .Some(json.keep(data.T3Model { provider: "p", model: "deep" }))
-        for (with, title) in [(OF_SEVEN, "[🔍 review] Mend the gate (garden#7)"), (MOSS, "[🌱 Moss] review buddy")] {
+        let other: data.ReviewChat = .Pull { pull: "https://github.com/acme/fence/pull/1", title: "Other" }
+        for (with, title) in [(OF_SEVEN, "[🔍 review] Mend the gate (garden#7)"), (MOSS, "[🌱 Moss] review buddy"), (other, "[🔍 review] Other (fence#1)")] {
             let .Free { launch, was, handoff, .. } = o.chair(chat_command(with), AT)? else { assert false; return }
             assert launch.title == title && launch.prompt == "Look at it." && launch.works_in is .T3 { project, provider } && project.text == "p" && provider == .Some("p") && launch.model == .Some("deep") && launch.options.is_empty()
             assert launch.base_branch == "" && launch.branch.is_none() && launch.worktree is .None && was.is_none() && handoff.is_none()
         }
-        // Number 8 is of the same repository, and isn't in the list any more.
-        assert (try o.chair(chat_command(.Pull { pull: EIGHT.clone(), title: "Old" }), AT)).is_ok()
-        let other: data.ReviewChat = .Pull { pull: "https://github.com/acme/fence/pull/1", title: "Other" }
-        assert (try o.chair(chat_command(other), AT)) is .Err(why) && why.why.starts_with("No pull request of that repository")
-        let config: data.ReviewConfig = review(o)
-        config.pinned = [json.keep(data.ReviewPr { number: 9, repo: "Acme/Fence" })]
-        o.boards.value.boards[0].value.review = .Some(json.keep(config))
-        assert (try o.chair(chat_command(other), AT)).is_ok()
+    }
+}
+
+test "a pull request gets its private chat on a board that is no review board, and keeps it" {
+    provide { Real } {
+        let o: Owner = reviews("one")?
+        o.boards.value.boards[0].value.review = .None
+        let after: Vec<Errand> = o.act_all([wants_chat("a", OF_SEVEN)], AT).after
+        let came: Talked = talks(move o, after, outside.Known {})?
+        assert came.failed.is_empty() && starts_in(came.asked) == 1 && came.underway == 0 && came.bare.len() == 1 && came.bare[0] == "github.com/acme/garden#7"
+    }
+}
+
+test "in Rex a chat is started in the board's repo with no seat's tools, unless Rex is turned off" {
+    provide { Real } {
+        let o: Owner = reviews("one")?
+        o.boards.value.boards[0].value.t3 = .None
+        o.boards.value.boards[0].value.review = .None
+        o.boards.value.boards[0].value.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/work/garden", repo_title: "garden" }))
+        o.settings.value.rex.value.enabled = true
+        let .Free { launch, .. } = o.chair(chat_command(OF_SEVEN), AT)? else { assert false; return }
+        assert launch.title == "[🔍 review] Mend the gate (garden#7)" && launch.prompt == "Look at it." && launch.works_in is .Rex { folder, .. } && folder == "/work/garden"
+        o.settings.value.rex.value.enabled = false
+        assert (try o.chair(chat_command(OF_SEVEN), AT)) is .Err(why) && why.why.starts_with("Rex is turned off")
     }
 }
 

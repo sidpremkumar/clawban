@@ -117,7 +117,7 @@ test "a search wants every word and puts titles first" {
     let first = ""
     for (query, id) in [
         ("grafana", "grafana"), ("theme", "appearance"), ("dark mode", "appearance"), ("api key", "linear"), ("stages in parallel", "missions"), ("squash", "reviews")
-        ("dock badge", "notifications"), ("zeppelin", ""), ("theme zeppelin", ""), ("paste pr links", "links"), ("beta", "updates"), ("  ", ""), ("hex", "hex"), ("voice", "hex"), ("dictation", "hex"), ("microphone", "hex")
+        ("dock badge", "notifications"), ("zeppelin", ""), ("theme zeppelin", ""), ("paste pr links", "links"), ("beta", "updates"), ("  ", ""), ("hex", "hex"), ("voice", "voice"), ("skill.md", "skills"), ("text to speech", "voice"), ("dictation", "hex"), ("microphone", "hex")
     ] {
         let all = found(tables.sections(), query)
         first = if all.len() > 0 { all[0].id.clone() } else { "" }
@@ -416,6 +416,45 @@ test "what waits from the older Clawban is in Settings with its buttons, and gon
     r.a.s.show_before(data.BeforePage {})
     r.settle()
     assert !r.says().contains("From Before")
+}
+
+test "voice is picked from a list, and shows as it is at first while the file has none of it" {
+    let r = rig()
+    r.go("voice")
+    assert r.says().contains("Apple") && r.says().contains("Speak acknowledgements") && r.outs() == ""
+    // The key to hold is the first of them, and what is said of it goes with it.
+    assert r.says().contains("Push to talk") && r.says().contains(hands.spoken("Option (⌥)")) && r.says().contains(hands.spoken("Hold either Option key (⌥) and speak")) && !r.says().contains("Press fn key to")
+    for (words, value, says) in [("Right Option (Right ⌥)", "rightOption", "Hold Right ⌥ and speak"), ("fn", "fn", "Hold fn and speak"), ("Option (⌥)", "option", "Hold either Option key (⌥) and speak")] {
+        r.press("Push to talk")
+        r.press(words)
+        assert r.outs() == "voice.holdKey=\"$value\" " && r.says().contains(hands.spoken(says)) && r.says().contains("Press fn key to") == (value == "fn")
+    }
+    r.press("Speech to text")
+    r.press("whisper.cpp")
+    assert r.outs() == "voice.sttBackend=\"whisper_cpp\" "
+    r.press("Text to speech")
+    // What only hears isn't among what speaks.
+    assert !r.says().contains("Hex, ")
+    r.press("Off")
+    assert r.outs() == "voice.ttsBackend=\"off\" " && !r.says().contains("Speak acknowledgements")
+}
+
+test "a repository's packs can be picked once the user trusts it, and what is gone can be taken out" {
+    let r = rig(1200.0)
+    let page = data.SettingsPage { settings: data.Settings {} }
+    for id in ["review", "/w/garden:deploy", "/w/garden:review"] { page.ready.insert("${data.PACK}$id", true) }
+    page.settings.skills = .Some(json.keep(data.SettingsSkills { selected_packs: ["old"], trusted_repos: ["/w/gone"] }))
+    r.a.s.show(page, 9)
+    r.go("skills")
+    assert r.a.s.packs() == [("", ["old", "review"]), ("/w/garden", ["/w/garden:deploy", "/w/garden:review"]), ("/w/gone", [])]
+    assert r.says().contains("old (not found)") && r.says().contains("Trust garden")
+    r.press("deploy")
+    assert r.outs() == ""
+    r.press("Trust garden")
+    assert r.outs() == "skills.trustedRepos=[\"/w/gone\",\"/w/garden\"] "
+    r.press("deploy")
+    r.press("old (not found)")
+    assert r.outs() == "skills.selectedPacks=[\"old\",\"/w/garden:deploy\"] skills.selectedPacks=[\"/w/garden:deploy\"] "
 }
 
 test "a hundred long letters from before are folded, so that a layout measures little, and each opens by itself" {

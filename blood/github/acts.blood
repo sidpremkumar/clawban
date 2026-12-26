@@ -12,21 +12,22 @@ fn act_on(held: Shared<std.sync.Mutex<Held>>, pull: str, what: data.PullAct) nee
     let id = named_pull(pull)?
     let path = "repos/${id.repo.text()}/pulls/${id.number}"
     match what {
-        .Comment { text } => comment(held, id, text)?
+        .Comment { text } => comment(held, id, text.words())?
         .Review { head, verdict, text, comments } => {
             let event = match verdict { .Approve => "APPROVE", .RequestChanges => "REQUEST_CHANGES", .Comment => "COMMENT" }
             // The commit that was read, which the numbers of the lines are from. Without it GitHub would take the newest one.
             if !is_commit(head) { fail outside.refused("A review is only sent for the commit that was looked at, and none was named.") }
             let parts: Vec<(str, str)> = [("event", quoted(event)), ("commit_id", quoted(head))]
-            if !text.is_empty() { parts.push(("body", quoted(text))) }
-            let on_lines: Vec<str> = []
-            for c in comments { on_lines.push(on_line(c)?) }
+            if !text.words().is_empty() { parts.push(("body", quoted(text.words()))) }
+            // The number of a line means that line only at the commit it was read at.
+            if comments.any({ c => c.head_sha != head }) { fail outside.refused("It wasn't sent: a comment is about another commit than the review.") }
+            let on_lines: Vec<str> = [on_line(c) for c in comments]
             if !on_lines.is_empty() { parts.push(("comments", list(on_lines))) }
             // GitHub would put it on the old commit and say nothing. For a merge it compares them itself.
             if printed(held, gh(["api", path.clone(), "--jq", ".head.sha"], true, REVIEWING_MS))?.trim() != head { fail outside.refused("It wasn't sent: the pull request has other commits than the ones you looked at. Refresh it to see them.") }
             let _ = send(held, "POST", "$path/reviews", object(parts))?
         }
-        .Reply { thread, text } => change(held, REPLY, [("id", quoted(thread)), ("body", quoted(text))])?
+        .Reply { thread, text } => change(held, REPLY, [("id", quoted(thread)), ("body", quoted(text.words()))])?
         .Resolve { thread, resolved } => change(held, if resolved { RESOLVE } else { UNRESOLVE }, [("id", quoted(thread))])?
         .Reviewers { add, remove } => {
             for (method, names) in [("POST", add.clone()), ("DELETE", remove.clone())] {
@@ -60,12 +61,11 @@ priv fn change(held: Shared<std.sync.Mutex<Held>>, query: str, values: Vec<(str,
 }
 
 /// A comment on a line, or on the lines from `start_line` on. GitHub refuses a range of one.
-priv fn on_line(c: data.PullComment) -> str fails { outside.Failed } {
-    let (.Some(path), .Some(line)) = (c.path.clone(), c.line) else { fail outside.refused("A comment in a review needs a file and a line.") }
+priv fn on_line(c: data.AnchoredDraft) -> str {
     let side = if c.side is .Left { "\"LEFT\"" } else { "\"RIGHT\"" }
-    let parts: Vec<(str, str)> = [("path", quoted(path)), ("line", "$line"), ("side", side.clone()), ("body", quoted(c.text))]
+    let parts: Vec<(str, str)> = [("path", quoted(c.file_path)), ("line", "${c.line}"), ("side", side.clone()), ("body", quoted(c.body.words()))]
     if c.start_line is .Some(start) {
-        if start != line {
+        if start != c.line {
             parts.push(("start_line", "$start"))
             parts.push(("start_side", side.clone()))
         }

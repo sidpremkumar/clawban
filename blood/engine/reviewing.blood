@@ -1,37 +1,22 @@
-/// Starting a chat beside a pull request: one press starts one thread in T3 Code, whatever becomes of the answer or of this engine.
+/// Starting a chat beside a pull request: one press starts one thread in T3 Code or Rex, whatever becomes of the answer or of this engine.
 ///
 /// It goes the way of a captain's start. The start is noted in the boards' file with the press (`engine/left.blood`), so the next engine
 /// says of one it finds there that it may be running, and starts nothing by itself. The same press sent again is answered and not done.
 namespace engine
 
-const CHAT_LEFT: str = "Clawban ended while a review chat was starting. It may be there in T3 Code all the same, so look before you start another."
+const CHAT_LEFT: str = "Clawban ended while a review chat was starting. It may be there in T3 Code or Rex all the same, so look before you start another."
 
 fn chat_for(command: data.Command) -> Option<(base.Id<base.of.Board>, str)> {
     if command is .Crew(.Review { board, with, .. }) && with.key() is .Some(key) { .Some((board, key)) } else { .None }
 }
 
-fn Owner.review_of(o: Owner, board: base.Id<base.of.Board>) -> Option<data.ReviewConfig> { review_on(o.boards.value, board) }
-priv fn review_on(boards: data.Workspace, board: base.Id<base.of.Board>) -> Option<data.ReviewConfig> {
-    .Some(boards.board(board)?.review?.value)
-}
-
-/// What the start takes, as the boards are when it is its turn.
-fn Owner.chat_chair(o: Owner, board: base.Id<base.of.Board>, with: data.ReviewChat, text: str) -> Chair fails { data.Refused } {
-    let .Some(review) = o.review_of(board) else { fail data.Refused { why: "This board isn't a review board." } }
-    if with is .Pull { pull, .. } && !o.has_repo(board, review, pull) { fail data.Refused { why: "No pull request of that repository is on this board, so no chat was started." } }
-    .Free { launch: crew.chat_launch(o.boards.value, o.settings.value, board, with, text)?, was: review.chat(with), handoff: .None, has_minion: false }
-}
-
-/// Whether the board has pull requests of its repository: in the list that was read last, or pinned.
-priv fn Owner.has_repo(o: Owner, board: base.Id<base.of.Board>, review: data.ReviewConfig, pull: str) -> bool {
-    let repo = data.pull_repo(pull)
-    if repo.is_empty() { return false }
-    if review.pinned.any({ p => std.text.lower(p.value.repo) == repo }) { return true }
-    for list in o.lists {
-        if list.what != .Pulls(board) { continue }
-        for row in list.page.rest { if data.pull_repo(row.pull.url) == repo { return true } }
-    }
-    false
+/// What the start takes, as the boards are when it is its turn. Its own chat needs no review board, and any pull request can have one: the user
+/// asked for it, and an address that was pasted is in no list.
+fn Owner.chat_chair(o: Owner, board: base.Id<base.of.Board>, with: data.ReviewChat, note: data.PrivateNote) -> Chair fails { data.Refused } {
+    let .Some(there) = o.boards.value.boards.find({ b => b.value.id == board }) else { fail data.Refused { why: "The board is gone, so no chat was started." } }
+    let launch: outside.Launch = crew.chat_launch(o.boards.value, o.settings.value, board, with, note)?
+    if launch.works_in is .Rex { .. } { o.needs_rex()? }
+    .Free { launch, was: there.value.pull_chat(with), handoff: .None, has_minion: false }
 }
 
 fn Owner.chat_ended(mut o: Owner, board: base.Id<base.of.Board>, chat: str, at: base.Moment) needs { Rules, Saves } {
@@ -42,7 +27,10 @@ fn Owner.chat_ended(mut o: Owner, board: base.Id<base.of.Board>, chat: str, at: 
 
 /// Whether a chat that was starting then is there.
 fn has_chat(boards: data.Workspace, board: base.Id<base.of.Board>, chat: str, since: base.Moment) -> bool {
-    let .Some(review) = review_on(boards, board) else { return true }
+    let .Some(there) = boards.boards.find({ b => b.value.id == board }) else { return true }
+    if there.value.pull_chats.lookup("github.com/${std.text.lower(chat)}") is .Some(one) && one.value.started_at.ms >= since.ms { return true }
+    let .Some(config) = there.value.review else { return false }
+    let review: view data.ReviewConfig = config.value
     if review.threads.lookup(chat) is .Some(one) && one.value.started_at.ms >= since.ms { return true }
     review.buddies.any({ b => (b.value.id.text() == chat || "new ${b.value.name}" == chat) && b.value.thread.value.started_at.ms >= since.ms })
 }
@@ -60,23 +48,24 @@ priv fn chat_begun(command: data.Command, board: base.Id<base.of.Board>, with: d
         .Ok(_) => return .Err(outside.failed(.NotReady, "Nothing was started."))
         .Err(why) => return .Err(why)
     }
-    if was is .Some(old) && why_it_stays(old.thread_id) is .Some(why) { return .Err(why) }
+    if was is .Some(old) && why_it_stays(old) is .Some(why) { return .Err(why) }
     let agent: data.Agent = match (try start(launch, .None)) { .Ok(agent) => agent, .Err(why) => return .Err(why) }
-    let now: data.Coordinator = data.Coordinator { link: agent.link.clone(), runtime: agent.runtime, started_at: agent.started_at, thread_id: agent.thread_id.clone() }
+    let now: data.Coordinator = data.Coordinator { link: agent.link.clone(), rex: agent.rex.clone(), runtime: agent.runtime, started_at: agent.started_at, thread_id: agent.thread_id.clone() }
     took(.Crew(.Reviewing { board, with: with.clone(), was: if was is .Some(old) { .Some(old.thread_id.clone()) } else { .None }, now: now.clone() }), now)?
 }
 
-/// `.None` only when T3 itself says that the thread is gone, twice over. One that it can't read now, or a T3 that says nothing, isn't gone.
-priv fn why_it_stays(thread: base.TextId<base.of.Thread>) -> Option<outside.Failed> needs { outside.Agents } {
+/// `.None` only when its app itself says that the thread is gone, twice over. One that it can't read now, or an app that says nothing, isn't gone.
+priv fn why_it_stays(old: data.Coordinator) -> Option<outside.Failed> needs { outside.Agents } {
+    let app: str = if old.runs_in() == .Rex { "Rex" } else { "T3 Code" }
     for _ in 0..2u64 {
-        let sights: Vec<outside.Sight> = outside.Agents.look([thread.clone()]) catch { why => return .Some(unsure(why)) }
-        if sights.is_empty() { return .Some(outside.failed(.NotReady, "T3 Code doesn't say whether this chat is still there. Nothing was started.")) }
+        let sights: Vec<outside.Sight> = outside.Agents.look([old.thread_id.clone()]) catch { why => return .Some(unsure(app, why)) }
+        if sights.is_empty() { return .Some(outside.failed(.NotReady, "$app doesn't say whether this chat is still there. Nothing was started.")) }
         match sights[0] {
             .Gone => {}
-            .Seen(_) => return .Some(outside.failed(.Refused, "This chat is still there in T3 Code. Nothing was started."))
-            .Unread(why) => return .Some(unsure(why))
+            .Seen(_) => return .Some(outside.failed(.Refused, "This chat is still there in $app. Nothing was started."))
+            .Unread(why) => return .Some(unsure(app, why))
         }
     }
     .None
 }
-priv fn unsure(why: outside.Failed) -> outside.Failed { outside.Failed { fault: .NotReady, why: "T3 Code can't say whether this chat is still there, so nothing was started. ${why.why}" } }
+priv fn unsure(app: str, why: outside.Failed) -> outside.Failed { outside.Failed { fault: .NotReady, why: "$app can't say whether this chat is still there, so nothing was started. ${why.why}" } }

@@ -1,0 +1,217 @@
+/// How the bar looks: open over the window, and as it rests along the bottom or beside a box to write in.
+namespace screens.command
+
+priv const WIDE: f32 = 620.0
+/// It never grows or shrinks while the user types, so the field stays where the eyes are.
+priv const HIGH: f32 = 456.0
+priv const RESTS_WIDE: f32 = 560.0
+pub const HINT: str = "Go anywhere, ask, or say what to do"
+
+fn Mode.word(mode: Mode) -> str { match mode { .Go => "Go", .Ask => "Ask", .Do => "Do" } }
+priv fn Mode.icon(mode: Mode) -> str { match mode { .Go => "magnifyingglass", .Ask => "questionmark.circle", .Do => "wand.and.stars" } }
+
+/// The open bar. A key opens it many times a day, so nothing in it moves.
+pub fn draw_over(mut v: ui.View<In>, key: str, s: Bar, t: kit.Theme) {
+    if !s.open { return }
+    kit.plain_sheet(mut v, key, kit.SheetLook { title: "Clawban", w: t.scaled(WIDE), h: t.scaled(HIGH), now: true }, t, .Close) { mut v =>
+        v.key(.Down, ui.Mods {}, .Move { down: true })
+        v.key(.Up, ui.Mods {}, .Move { down: false })
+        let mode = s.mode()
+        v.row("ask", ui.Box { align: .Center, gap: kit.SPACE_SM, pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_MD) }) { mut v =>
+            kit.symbol(mut v, "icon", mode.icon(), t.icon(.Body), t.color(.TextDim))
+            kit.field(mut v, "field", "Clawban", s.words, kit.FieldLook { hint: HINT, all_keys: true, lands: s.lands }, t, { move what => In.Words { what: move what } })
+            if s.words.value.trim() != "" { kit.badge(mut v, "mode", mode.word(), kit.BadgeLook { tint: .Some(t.shade(if mode == .Do { .Amber } else { .Cyan })) }, t) }
+            kit.icon_button(mut v, "close", "Close", "xmark", kit.ButtonLook { tip: "Close (Esc)" }, t, .Close)
+        }
+        kit.rule(mut v, "rule", t, .Hairline)
+        v.col("body", ui.Box { h: .Fill, gap: 2.0, pad: ui.Insets.all(kit.SPACE_SM), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            let heard = if s.partial != "" && s.voice.is_written() { "${s.partial} · ${s.voice.line()}" } else { s.voice.line() }
+            if heard != "" { note(mut v, "voice", if s.voice is .Trouble(_) { "mic.slash" } else { "mic" }, heard, if s.voice is .Trouble(_) | .Asks(_) { .AmberText } else { .TextDim }, t) }
+            if s.voice is .Asks(_) { v.row("allow", ui.Box { pad: ui.Insets.xy(kit.SPACE_MD, 0.0) }) { mut v => kit.button(mut v, "yes", "Allow", kit.ButtonLook {}, t, .Allow) } }
+            if s.done != "" { note(mut v, "done", "checkmark.circle", s.done, .Green, t) }
+            if s.failed != "" { note(mut v, "failed", "hand.raised", s.failed, .AmberText, t) }
+            match mode { .Go => draw_found(mut v, s, t), .Ask => draw_answer(mut v, s, t), .Do => draw_reading(mut v, s, t) }
+        }
+        if s.wave() is .Some(moves) { v.row("wave", ui.Box { pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_XS) }) { mut v => kit.moving(mut v, "all", moves, moves.inks(), .Fill, .Fixed { pt: WAVE_HIGH }) } }
+        kit.rule(mut v, "foot-rule", t, .Hairline)
+        v.row("foot", ui.Box { align: .Center, pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_SM) }) { mut v => v.text("keys", s.keys(), t.words(mut v, .Micro, .TextFaint)) }
+    }
+}
+
+/// How to speak instead of typing.
+pub fn Bar.talk(s: Bar) -> str { "Hold ${s.key} to talk" }
+
+/// What the keys do now.
+priv fn Bar.keys(s: Bar) -> str {
+    if s.app.is_some() { return "Heard, so only the button opens it · Esc closes" }
+    if s.mode() == .Go && s.wants_press(s.picked ?? 0) { return "Heard, so only a click opens it · ↑↓ picks · Esc closes" }
+    if s.words.value.trim() == "" { return "${if s.lines() == 0 { "" } else { "↵ opens · ↑↓ picks · " }}${s.talk()} · Esc closes" }
+    if s.mode() != .Do && s.lines() == 0 { return "Esc closes" }
+    match s.mode() {
+        .Go => "↵ opens · ↑↓ picks · Esc closes"
+        .Ask => "↑↓ picks a source · ↵ opens it · Esc closes"
+        .Do => if s.was_heard { "Heard, so only the button does it · Esc goes back" } else if s.held.is_some() { "↵ does it · Esc goes back" } else { "↵ shows it for you to confirm · nothing is done yet" }
+    }
+}
+
+pub fn Voice.line(voice: Voice) -> str {
+    match voice { .Off | .Heard(_) => "", .Listening => "Listening…", .Hearing(text) => text.clone(), .Transcribing | .Recorded => "Transcribing…", .Trouble(why) | .Tells(why) | .Asks(why) => why.clone(), .Speaks(on) => if on { "Speaking…" } else { "" } }
+}
+
+priv fn note(mut v: ui.View<In>, key: str, icon: str, text: str, tone: kit.Tone, t: kit.Theme) {
+    v.row(key, ui.Box { align: .Center, gap: kit.SPACE_SM, pad: ui.Insets.xy(kit.SPACE_MD, kit.SPACE_SM) }) { mut v =>
+        kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.color(tone))
+        v.text("text", text, t.words(mut v, .Meta, tone))
+    }
+}
+
+/// One line to press: what it is, and under that where it stands.
+priv fn draw_line(mut v: ui.View<In>, i: u64, icon: str, title: str, about: str, badge: str, shortcut: str, is_on: bool, t: kit.Theme) {
+    v.stack("line-$i", ui.Box {}) { mut v =>
+        kit.pressable(mut v, if about == "" { title.clone() } else { "$title, $about" }, kit.RowLook { chosen: is_on }, t, .Pick { i })
+        v.row("over", ui.Box { align: .Center, gap: kit.SPACE_MD, pad: ui.Insets.xy(kit.SPACE_MD, 6.0) }) { mut v =>
+            v.decorative()
+            kit.symbol(mut v, "icon", icon, t.icon(.Body), t.color(.TextDim))
+            v.col("words", ui.Box { gap: 1.0 }) { mut v =>
+                kit.one_line(mut v, "title", title, t.strong(mut v, .Meta, .Text))
+                if about != "" { kit.one_line(mut v, "about", about, t.words(mut v, .Micro, .TextDim)) }
+            }
+            if badge != "" { kit.badge(mut v, "badge", badge, kit.BadgeLook { tint: .Some(t.shade(if badge == "Needs you" || badge == "Stale" { .Amber } else { .Cyan })) }, t) }
+            if shortcut != "" { v.text("shortcut", shortcut, t.words(mut v, .Micro, .TextFaint)) }
+        }
+    }
+}
+
+priv fn draw_found(mut v: ui.View<In>, s: Bar, t: kit.Theme) {
+    if s.app is .Some(it) { return draw_app(mut v, it, t) }
+    let typed = s.words.value.trim()
+    if s.found.targets.is_empty() { return note(mut v, "none", "magnifyingglass", "Nothing is called “$typed”.", .TextDim, t) }
+    if s.asks_which { note(mut v, "which", "arrow.up.arrow.down", "${s.found.ties} places fit “$typed”. Which one?", .AmberText, t) }
+    for i in 0..s.found.targets.len() {
+        let one = s.found.targets[i].clone()
+        let is_on = if s.picked is .Some(at) { at == i } else { i == 0 && (typed == "" || s.found.ties == 1) }
+        draw_line(mut v, i, one.icon, one.title, one.about, one.badge, one.shortcut, is_on, t)
+    }
+}
+
+/// A task's app that was only heard, before anything of it runs.
+priv fn draw_app(mut v: ui.View<In>, it: Target, t: kit.Theme) {
+    v.col("app", ui.Box { gap: kit.SPACE_MD, pad: ui.Insets.all(kit.SPACE_LG), style: v.style(ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(t.color(.FocusRing)), radius: kit.RADIUS_LG }) }) { mut v =>
+        v.text("title", beside(it.title, it.about), t.strong(mut v, .Body, .Text))
+        v.text("effect", "Nothing has started. Opening the app can start its programs on this Mac.", t.words(mut v, .Meta, .TextDim))
+        v.row("buttons", ui.Box {}) { mut v => kit.button(mut v, "confirm", "Open App", kit.ButtonLook { kind: .Primary }, t, .Confirm) }
+    }
+}
+
+priv fn draw_answer(mut v: ui.View<In>, s: Bar, t: kit.Theme) {
+    let answer = s.answer()
+    if answer.facts.is_empty() {
+        if answer.is_loading { return note(mut v, "loading", "clock", "Looking in what Clawban knows about ${answer.project}…", .TextDim, t) }
+        v.col("unknown", ui.Box { gap: 4.0, pad: ui.Insets.all(kit.SPACE_MD) }) { mut v =>
+            v.text("title", UNKNOWN, t.strong(mut v, .Body, .Text))
+            v.text("why", if answer.project == "" { "No project is meant that I can tell. Name one in the question." } else { "Nothing about it is written down for ${answer.project}." }, t.words(mut v, .Meta, .TextDim))
+        }
+        return
+    }
+    for i in 0..answer.facts.len() {
+        let fact = answer.facts[i].clone()
+        draw_line(mut v, i, "quote.opening", fact.text, fact.source, "", "", s.picked == .Some(i), t)
+    }
+}
+
+priv fn draw_reading(mut v: ui.View<In>, s: Bar, t: kit.Theme) {
+    let draft: Draft = match s.reading() { .Draft(draft) => draft.clone(), .Cannot(why) => return note(mut v, "cannot", "hand.raised", why, .AmberText, t) }
+    let held = s.held.is_some()
+    let edge = t.color(if held { .FocusRing } else { .CardBorder })
+    v.col("draft", ui.Box { gap: kit.SPACE_MD, pad: ui.Insets.all(kit.SPACE_LG), style: v.style(ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(edge), radius: kit.RADIUS_LG }) }) { mut v =>
+        v.describe(0, "Draft")
+        v.text("to", "To: ${draft.to}", t.strong(mut v, .Body, .Text))
+        if draft.says != "" { v.text("says", "“${base.cut(draft.says, 600)}”", t.words(mut v, .Body, .Text)) }
+        v.text("effect", draft.effect, t.words(mut v, .Meta, .TextDim))
+        if s.refused != "" { v.text("refused", s.refused, t.words(mut v, .Meta, .AmberText)) }
+        if s.sent.trouble_of(SENDS) is .Some(it) { v.text("why", it.line(), t.words(mut v, .Meta, .AmberText)) }
+        if s.apart != "" { v.text("apart", "Not connected. Nothing can be sent now.", t.words(mut v, .Meta, .AmberText)) }
+        v.row("buttons", ui.Box { align: .Center, gap: kit.SPACE_SM }) { mut v =>
+            let (busy, goes) = (s.sent.is_busy(SENDS), s.held_as.is_some())
+            kit.button(mut v, "confirm", draft.button, kit.ButtonLook { kind: if draft.is_danger { .PrimaryDanger } else { .Primary }, busy: goes, disabled: busy || s.apart != "", shortcut: if held && !s.was_heard { "↵" } else { "" } }, t, .Confirm)
+            if held { kit.button(mut v, "change", "Change", kit.ButtonLook { disabled: goes }, t, .Change) }
+        }
+    }
+}
+
+/// What is heard just now. All else the voice has to say stands in the open bar.
+priv fn Voice.live(voice: Voice) -> str { if voice is .Trouble(_) | .Tells(_) | .Asks(_) { "" } else { voice.line() } }
+
+/// What the wave shows, while there is a voice at all. Without one there is no wave, and nothing is drawn for it.
+pub fn Bar.wave(s: Bar) -> Option<kit.Motion> {
+    match s.voice { .Listening | .Hearing(_) => .Some(.Listens), .Transcribing => .Some(.Settles), .Recorded => .Some(.Thinks), _ => if s.speaks { .Some(.Speaks) } else { .None } }
+}
+priv const WAVE_HIGH: f32 = 72.0
+/// The line of words below it, as high as the resting bar.
+priv const WORDS_HIGH: f32 = 28.0
+/// Between the flat line and the edge of its card.
+priv const LINE_UP: f32 = 2.0
+priv const SMALL_WIDE: f32 = 320.0
+/// The flat line is of the ink of the words that it is under, and all else of the wave is live.
+priv fn kit.Motion.inks(moves: kit.Motion) -> kit.Tone { if moves == .Settles { .Text } else { .Live } }
+priv fn Voice.is_written(voice: Voice) -> bool { voice is .Transcribing | .Recorded }
+
+/// The wave over the words, while the bar is closed. It lies on the resting bar, or on the small one with `is_small`, whose line stays where
+/// it was: the bar grows up from its place at once, and the page behind it doesn't move.
+pub fn draw_voice(mut v: ui.View<In>, key: str, s: Bar, t: kit.Theme, is_small: bool) {
+    let .Some(moves) = s.wave() else { return }
+    let says = if s.voice.live() == "" { Voice.Speaks(true).line() } else { s.voice.live() }
+    let look = ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(t.color(.HairlineStrong)), radius: kit.RADIUS_LG }
+    let foot = t.scaled(WORDS_HIGH)
+    v.stack(key, ui.Box { max_w: t.scaled(if is_small { SMALL_WIDE } else { RESTS_WIDE }), h: .Fixed { pt: kit.SPACE_SM + WAVE_HIGH + foot }, style: v.style(look) }) { mut v =>
+        v.col("words", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
+            v.row("line", ui.Box { h: .Fixed { pt: foot }, align: .Center, gap: kit.SPACE_MD, pad: ui.Insets.xy(kit.SPACE_LG, 0.0) }) { mut v =>
+                kit.symbol(mut v, "icon", if moves == .Speaks { "speaker.wave.2" } else { "mic" }, t.icon(.Meta), t.color(.Text))
+                let partial = if s.voice.is_written() { s.partial.clone() } else { "" }
+                if partial != "" { kit.one_line(mut v, "partial", partial, t.words(mut v, .Meta, .Text)) }
+                if partial == "" { kit.one_line(mut v, "says", says, t.words(mut v, .Meta, .Text)) } else { v.text("says", says, t.words(mut v, .Meta, .TextDim)) }
+            }
+        }
+        v.row("wave", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: kit.SPACE_LG, top: kit.SPACE_SM, right: kit.SPACE_LG, bottom: LINE_UP } }) { mut v => kit.moving(mut v, "all", moves, moves.inks(), .Fill, .Fill, foot - LINE_UP) }
+    }
+}
+
+/// Along the bottom of a screen. It takes a strip of its own, so it never lies over the last line of a list.
+pub fn draw_rest(mut v: ui.View<In>, key: str, s: Bar, t: kit.Theme) {
+    v.row(key, ui.Box { justify: .Center, align: .Center, gap: kit.SPACE_MD, pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_SM) }) { mut v =>
+        let look = ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(t.color(.HairlineStrong)), radius: kit.RADIUS_LG }
+        let heard = s.voice.live()
+        let tone: kit.Tone = if heard == "" { .TextDim } else { .Text }
+        let says = if heard == "" { HINT } else { heard }
+        v.stack("box", ui.Box { max_w: t.scaled(RESTS_WIDE), style: v.style(look) }) { mut v =>
+            kit.pressable(mut v, "Clawban: $says", kit.RowLook { help: s.talk() }, t, .Open {})
+            v.row("over", ui.Box { align: .Center, gap: kit.SPACE_MD, pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_SM) }) { mut v =>
+                v.decorative()
+                kit.symbol(mut v, "icon", if heard == "" { "command" } else { "mic" }, t.icon(.Meta), t.color(tone))
+                kit.one_line(mut v, "hint", says, t.words(mut v, .Meta, tone))
+                if heard == "" { v.text("talk", s.talk(), t.words(mut v, .Micro, .TextFaint)) }
+                v.text("keys", "⌘K", t.words(mut v, .Micro, .TextFaint))
+            }
+        }
+        draw_low(mut v, s, t)
+    }
+}
+/// A quota that is low, beside the resting bar. A press leads to all of them.
+priv fn draw_low(mut v: ui.View<In>, s: Bar, t: kit.Theme) {
+    if s.low == "" { return }
+    v.stack("low", ui.Box.hug()) { mut v =>
+        kit.badge(mut v, "badge", s.low, kit.BadgeLook { tint: .Some(t.shade(.Amber)), icon: "exclamationmark.triangle" }, t)
+        v.decorative()
+        kit.pressable(mut v, "Provider quota: ${s.low}", kit.RowLook {}, t, .Quota)
+    }
+}
+
+/// Beside a box to write in: small, so that nobody takes it for a second one.
+pub fn draw_pill(mut v: ui.View<In>, key: str, s: Bar, t: kit.Theme) {
+    let look = ui.Style { bg: .Some(t.color(.Card)), radius: kit.RADIUS_MD }
+    v.row(key, ui.Box { w: .Hug, align: .Center, gap: kit.SPACE_SM, style: v.style(look) }) { mut v =>
+        draw_low(mut v, s, t)
+        let heard = s.voice.live()
+        kit.button(mut v, "open", if heard == "" { "Clawban" } else { base.cut(heard, 40) }, kit.ButtonLook { icon: if heard == "" { "command" } else { "mic" }, shortcut: "⌘K", tip: "$HINT. ${s.talk()}." }, t, .Open {})
+    }
+}

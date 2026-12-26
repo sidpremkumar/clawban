@@ -1,16 +1,16 @@
 namespace kit
 
 test "every tone has one row, and the drawn colour is the one written" {
-    let rows: [u64; 35] = [0; 35]
+    let rows: [u64; 36] = [0; 36]
     for s in shades() { rows[std.arena.Ordinal.index(s.tone)] += 1 }
     for n in rows { assert n == 1 }
     let drawn = rgb(92.0 / 255.0, 133.0 / 255.0, 1.0).color()
     assert ui.linear_to_srgb_u8(drawn.r) == 92 && ui.linear_to_srgb_u8(drawn.g) == 133 && ui.linear_to_srgb_u8(drawn.b) == 255
 }
 
-test "text sizes are the Rust kit's, larger on an iPhone, and follow the zoom" {
+test "text sizes are one scale, larger on an iPhone, and follow the zoom" {
     let sizes: Vec<f32> = [r.points(.Mac) for r in std.Variants.values<TextRole>()]
-    assert sizes == [14.0, 12.5, 11.0, 11.0, 10.0]
+    assert sizes == [15.0, 13.0, 11.0, 11.0, 10.0]
     for r in std.Variants.values<TextRole>() { assert r.points(.IPhone) > r.points(.Mac) }
     let zoom = Zoom.actual()
     for _ in 0..7 { zoom = zoom.larger() }
@@ -18,7 +18,7 @@ test "text sizes are the Rust kit's, larger on an iPhone, and follow the zoom" {
     for _ in 0..7 { zoom = zoom.smaller() }
     assert zoom == Zoom.actual()
     for _ in 0..5 { zoom = zoom.larger() }
-    assert Theme.new(.Dark, .Mac, zoom).font(.Title).effective_pt() == 21.0
+    assert Theme.new(.Dark, .Mac, zoom).font(.Title).effective_pt() == 22.5
     for _ in 0..20 { zoom = zoom.larger() }
     assert zoom.factor() == 1.8
     for _ in 0..20 { zoom = zoom.smaller() }
@@ -38,7 +38,7 @@ test "buttons and bars follow the zoom, and a finger keeps its 44 points" {
         let phone = Theme.new(.Dark, .IPhone, Zoom.nearest(size))
         for (have, points) in [
             (mac.icon_button(), 24.0f32), (mac.bar(.Telemetry), 32.0f32), (mac.bar(.Header), 36.0f32), (mac.bar(.Sheet), 44.0f32),
-            (mac.bar(.Footer), 28.0f32), (mac.icon(.Title), 16.1f32),
+            (mac.bar(.Footer), 28.0f32), (mac.icon(.Title), 17.25f32),
         ] {
             assert std.f32.abs(have - points * factor) < 0.001
         }

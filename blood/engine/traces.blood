@@ -2,7 +2,7 @@
 /// from its coordinators, and no files of what is gone.
 namespace engine
 
-/// Files whose canvas or icon is gone, as `canvases/<id>.html` and `icons/<name>`. They stand in `workspace.json` beside what
+/// Files whose canvas or icon is gone, as `canvases/<id>.html` and `icons/<name>`. They stand in the boards' file beside what
 /// `data.Workspace` has, saved with the change, so the next engine takes away what this one didn't come to.
 const REMOVALS: str = "removals"
 /// The log moves to `moves.log.1` when it would grow over this.
@@ -146,10 +146,11 @@ priv fn is_removed(home: str, file: str) -> bool needs { std.sys.Fs, Keeper } {
     try {
         // Not for a data folder that is gone: there it stays noted, for an engine that has it.
         if !Keeper.folder(home, .Data)?.is_same() { return false }
+        if parts[0] == "canvases" { Keeper.keep(home, [store.Change { key: store.canvas_key(parts[1]) }])?; return true }
         // A link in its place would lead out of the data folder.
         let path: str = std.path.join(home, parts[0])
         if !std.sys.Fs.exists(path)? || !(std.sys.Fs.lstat(path)?.kind is .Dir) { return true }
-        Keeper.folder(home, if parts[0] == "icons" { Which.Icons } else { Which.Canvases })?.remove(parts[1])?
+        Keeper.folder(home, .Icons)?.remove(parts[1])?
         true
     } catch { files.Failed { .. } | std.sys.IoError { .. } | data.Refused { .. } => false }
 }

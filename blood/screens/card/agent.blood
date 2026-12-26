@@ -131,12 +131,15 @@ fn draw_agent(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
             } }
         }
     }
-    if agent.can_chat() || !(gone || rex && (agent.settled ?? false)) {
+    if agent.can_chat() || !(gone || rex && (agent.settled ?? false)) || k.take_over_target().is_some() {
         v.row("open", ui.Box { gap: 6.0 }) { mut v =>
             if agent.can_chat() {
                 kit.button(mut v, "chat", "Open chat", kit.ButtonLook { kind: filled(main == .Chat), icon: "bubble.left.fill", tip: "Open the agent's chat in the captain's panel" }, t, .Act { act: .Chat })
                 kit.icon_button(mut v, "app", "Open in $app", "arrow.up.right.square", kit.ButtonLook { disabled: !can_open(agent) }, t, .Act { act: .App })
-            } else { kit.button(mut v, "app", "Open in $app", kit.ButtonLook { kind: filled(main == .App), icon: "arrow.up.right.square", disabled: !can_open(agent) }, t, .Act { act: .App }) }
+            } else if !(gone || rex && (agent.settled ?? false)) { kit.button(mut v, "app", "Open in $app", kit.ButtonLook { kind: filled(main == .App), icon: "arrow.up.right.square", disabled: !can_open(agent) }, t, .Act { act: .App }) }
+            if k.take_over_target().is_some() {
+                kit.button(mut v, "take_over", "Take Over", kit.ButtonLook { kind: .Plain, icon: "wrench.and.screwdriver", tip: "Boot and open this card's branch World in Workshop as Owned" }, t, .Act { act: .TakeOver })
+            }
         }
     }
     if agent.gave_back() {

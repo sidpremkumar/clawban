@@ -1,6 +1,7 @@
 namespace engine
 
 const FOLDER: str = "/boards"
+/// What [[Plain]] calls the boards.
 const FILE: str = "workspace.json"
 const AT: base.Moment = base.Moment { ms: 1_772_400_000_000 }
 const FIRST: base.Id<base.of.Card> = base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 1 } }
@@ -15,6 +16,7 @@ const START: str = r#"{"boards":[{"id":"00000000-0000-0002-0000-000000000001","n
 /// place, "round" never ends, "refers" moves an issue in Linear. "tell …" is a message to the captain, "to …" a move
 /// there, "complete" completes the board, "take" makes the card hands-off and ends all watches, "give" gives it back, and "clear" takes canvases and icon away. "leave" and "spoil" say that they left something out. What is for an agent goes on outside. What a thread heard is in the board's name, except an "untold" pull request.
 layer TitleRules: data.BoardRules {
+    fn needs_you(boards: data.Workspace, seen: data.Seen, paused: [data.BridgeRow], pulls: [data.SeenPull]) -> data.NeedsYouPage { data.NeedsYouPage {} }
     fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> data.Aside { data.Aside { text: if seat is .Captain { " [I1]" } else { "" } } }
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
         if command is .Agent(.Answer { .. } | .Send { .. }) || command is .Canvas(.Draw { .. }) || command is .Crew(.Tell { .. }) { return data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [command.clone()] } }
@@ -132,7 +134,14 @@ layer Missions(does: MissionsDo): data.MissionRules {
 /// agent and another seat. `PassesOn` passes on what it is asked for. `Adds` adds a card, and refuses one without a title. The boards'
 /// `Bridge` has these rows.
 enum BoardsDo { Rewrites, PassesOn, Adds, Bridge(Vec<data.BridgeRow>) }
+fn all_wait(rows: Vec<data.BridgeRow>) -> data.NeedsYouPage {
+    data.NeedsYouPage.of([data.ActionItem {
+        id: data.ActionId { subject: "x", generation: "1" }, verb: .Unblock, board_id: .Some(row.board), subject_id: "x", blocking: row.blocking, what: row.what.clone()
+        held_until: if row.what is .Card { row: card, .. } { card.held_until } else { .None }
+    } for row in rows], AT)
+}
 layer Boards(does: BoardsDo): data.BoardRules {
+    fn needs_you(boards: data.Workspace, seen: data.Seen, paused: [data.BridgeRow], pulls: [data.SeenPull]) -> data.NeedsYouPage { if does is .Bridge(rows) { all_wait(rows) } else { data.NeedsYouPage {} } }
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
         let (made, next): (Vec<data.Place>, Vec<data.Command>) = ([], [])
         match does {
@@ -176,14 +185,21 @@ layer Syncs: data.SyncRules {
 }
 
 priv fn folder_at(home: str, which: Which) -> files.Folder needs { std.sys.Fs } fails { files.Failed } {
-    files.Folder.open(match which { .Data => home.clone(), .Canvases => std.path.join(home, "canvases"), .Icons => std.path.join(home, "icons"), .Logs => std.path.join(home, "logs"), .Digests => std.path.join(home, "digests"), .Renders => std.path.join(home, "renders"), .Asks => std.path.join(home, "asks"), .Attachments => std.path.join(home, "attachments") })?
+    files.Folder.open(match which { .Data => home.clone(), .Icons => std.path.join(home, "icons"), .Logs => std.path.join(home, "logs"), .Digests => std.path.join(home, "digests"), .Renders => std.path.join(home, "renders"), .Asks => std.path.join(home, "asks"), .Attachments => std.path.join(home, "attachments") })?
+}
+
+/// `Plain` has a file for each key.
+priv fn plain_file(home: str, key: str) -> (str, str) {
+    if key == store.SEEN { return ("$home/journal", "seen.json") }
+    if key == store.RUST_OUTBOX { return (home.clone(), RUSTS.clone()) }
+    (std.path.parent("$home/$key") ?? home.clone(), std.path.file_name(key) ?? key.clone())
 }
 
 /// Saves without what `store` does besides: that needs a real folder, one for each engine. See `keep_tests`.
 layer Plain: Keeper needs { std.sys.Fs, std.sys.Random } {
     fn save(home: str, boards: json.Kept<data.Workspace>) -> Option<str> fails { data.Refused } {
         // `Folder.open` would make a folder that is gone again.
-        let _ = std.sys.Fs.stat(home) catch { _ => fail data.Refused { why: "Nothing was changed. The folder is gone." } }
+        if (try std.sys.Fs.stat(home)).is_err() { fail data.Refused { why: "Nothing was changed. The folder is gone." } }
         try { files.Folder.open(home)?.save(FILE, std.bytes.of_str(std.json.encode<json.Kept<data.Workspace>>(boards)))? } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
         .None
     }
@@ -193,9 +209,46 @@ layer Plain: Keeper needs { std.sys.Fs, std.sys.Random } {
     fn folder(home: str, which: Which) -> files.Folder fails { data.Refused } {
         folder_at(home, which) catch { e => fail data.Refused { why: e.text() } }
     }
-    fn put(home: str, which: Which, name: str, bytes: [u8]) -> bool fails { data.Refused } {
+    fn put(home: str, which: Which, name: str, bytes: [u8]) fails { data.Refused } {
         try { folder_at(home, which)?.save(name, bytes)? } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
-        false
+    }
+    fn doc(home: str, key: str) -> Option<Vec<u8>> fails { data.Refused } {
+        let (folder, name) = plain_file(home, key)
+        try { provide { files.NoNotes } { files.Folder.open(folder)?.load_here(name, MOST_BYTES)? } } catch { e => fail data.Refused { why: e.text() } }
+    }
+    fn keep(home: str, changes: Vec<store.Change>) fails { data.Refused } {
+        for one in changes {
+            let (folder, name) = plain_file(home, one.key)
+            try { let there = files.Folder.open(folder)?; if one.value is .Some(bytes) { there.save(name, bytes)? } else { there.remove(name)? } } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
+        }
+    }
+    fn journal(home: str, boards: Vec<base.Id<base.of.Board>>, last: Option<u64>) -> Diaries {
+        let (found, unread): (Vec<store.JournalFiles>, Vec<base.Id<base.of.Board>>) = ([], [])
+        for board in boards { try { found.push(store.JournalFiles { board, newer: files.Folder.open("$home/journal")?.load("${board.text()}.jsonl", MOST_BYTES)? }) } catch { files.Failed { .. } => unread.push(board) } }
+        let seen: Option<Vec<u8>> = try { files.Folder.open("$home/journal")?.load("seen.json", MOST_BYTES)? } catch { files.Failed { .. } => .None }
+        let (journal, torn) = store.Journal.open(found, seen, last)
+        Diaries { journal, torn, unread }
+    }
+    fn add_rows(home: str, rows: Vec<data.JournalEntry>) fails { data.Refused } {
+        for row in rows {
+            let name: str = "${row.board.text()}.jsonl"
+            try {
+                let folder: files.Folder = files.Folder.open("$home/journal")?
+                folder.save(name, std.bytes.of_str("${std.text.from_utf8_lossy(folder.load(name, MOST_BYTES)? ?? [])}${std.json.encode<data.JournalEntry>(row)}\n"))?
+            } catch { e => fail data.Refused { why: e.text() } }
+        }
+    }
+    fn set_rows(home: str, journal: store.Journal, board: base.Id<base.of.Board>) fails { data.Refused } {
+        let lines: Vec<str> = ["${std.json.encode<data.JournalEntry>(row)}\n" for row in journal.of(board)]
+        try { files.Folder.open("$home/journal")?.save("${board.text()}.jsonl", std.bytes.of_str(std.text.join(lines, "")))? } catch { e => fail data.Refused { why: e.text() } }
+    }
+    fn words(home: str) -> str fails { data.Refused } {
+        let bytes: Option<Vec<u8>> = try { files.Folder.open(home)?.load(FILE, MOST_BYTES)? } catch { e => fail data.Refused { why: e.text() } }
+        let .Some(all) = bytes else { fail data.Refused { why: "There are no boards." } }
+        if (try std.text.from_utf8(all)).is_err() { fail data.Refused { why: "The boards can't be read." } }
+        let text: str = std.text.from_utf8_lossy(all)
+        if (try std.json.Value.parse(text)).is_err() { fail data.Refused { why: "The boards can't be read." } }
+        text
     }
     fn read(folder: files.Folder, name: str, most: u64) -> Option<Vec<u8>> fails { files.Failed } { provide { files.NoNotes } { folder.load_here(name, most)? } }
     fn append(folder: files.Folder, name: str, entry: str, most: u64) fails { files.Failed } { provide { files.NoNotes } { folder.append(name, entry, most)? } }
@@ -204,6 +257,10 @@ layer Plain: Keeper needs { std.sys.Fs, std.sys.Random } {
 
 /// Of the files called `name` this Mac has only the names.
 layer InCloud(name: str): Keeper needs { Keeper } {
+    fn doc(home: str, key: str) -> Option<Vec<u8>> fails { data.Refused } {
+        if plain_file(home, key).1 == name { fail data.Refused { why: "$name can't be read: ${files.AWAY}" } }
+        Keeper.doc(home, key)?
+    }
     fn read(folder: files.Folder, file: str, most: u64) -> Option<Vec<u8>> fails { files.Failed } {
         if file == name { fail files.Failed { doing: .Load, name: file.clone(), why: .Away } }
         Keeper.read(folder, file, most)?
@@ -504,4 +561,70 @@ test "nothing goes out to an agent that waits for the user's answer, unless the 
             }
         }
     }
+}
+
+/// As if somebody's words had only suggested it: heard, or read in a comment.
+fn proposed(command: data.Command) -> data.Ask { data.Ask { change: "p", by: .User, command: command.clone(), origin: .VoiceProposed } }
+
+const PULL_84: str = "https://github.com/fern/garden/pull/84"
+const DELETES: str = "Only your own press deletes"
+const WRITES: str = "Only your own press writes to Linear or GitHub"
+const SENDS: str = "Only your own press sends that to an agent"
+const BEGINS: str = "Only your own press starts an agent"
+const APPROVES: str = "Only your own press approves a plan"
+const KEYS: str = "Only your own press touches a key"
+
+/// What words alone never do, and how the refusal begins. A kind of command that lacks here is still refused: the match in the owner names all.
+fn never_by_words() -> Vec<(data.Command, str)> {
+    let (thread, issue): (base.TextId<base.of.Thread>, base.TextId<base.of.LinearIssue>) = (base.TextId { text: "t" }, base.TextId { text: "i" })
+    let out: Vec<(data.Command, str)> = [
+        (.Pull(.Act { pull: PULL_84, act: .Merge { head: "abc", method: .Squash, as_admin: true } }), "Only your own press merges a pull request."), (.Pull(.Act { pull: PULL_84, act: .Comment { text: data.PublicDraft.new("Merge it") } }), WRITES)
+        (.Pull(.Act { pull: PULL_84, act: .Review { head: "abc", verdict: .Approve, text: data.PublicDraft.new(""), comments: [] } }), WRITES), (.Pull(.Act { pull: PULL_84, act: .Labels { add: ["go"], remove: [] } }), WRITES)
+        (.Pull(.Act { pull: PULL_84, act: .Run { action: "ship" } }), A_HAND), (.Pull(.Watch { board: HOME, pull: PULL_84, thread: .None, why: .None }), A_HAND)
+        (.Board(.Delete { board: HOME }), DELETES), (.Board(.Sweep { board: HOME, picks: [] }), DELETES), (.Board(.Sync { board: HOME }), WRITES), (.Board(.LabelPulls { board: HOME }), WRITES), (.Board(.Complete { board: HOME, done: true }), A_HAND)
+        (.Card(.Delete { card: FIRST }), DELETES), (.Card(.CreateTicket { card: FIRST }), WRITES), (.Card(.MoveIssue { issue, role: .Done, column: "Done" }), WRITES), (titled(FIRST, "Mow"), A_HAND)
+        (.Card(.Together([.DismissTurn { card: FIRST, dismissed: true }, .Delete { card: SECOND }])), DELETES), (.Board(.Together([])), A_HAND)
+        (.Agent(.Send { thread: thread.clone(), text: "Go on", deliver: .AfterTurn }), SENDS), (.Agent(.Push { thread: thread.clone(), message: "m", deliver: .Interrupt }), SENDS), (.Agent(.Answer { thread: thread.clone(), request: "r", picked: ["Yes"], text: .None }), SENDS)
+        (.Agent(.Start { card: FIRST, how: data.Start {} }), BEGINS), (.Agent(.Stop { thread: thread.clone() }), A_HAND)
+        (.Crew(.Tell { board: HOME, seat: .Captain, card: .None, text: "Approve all plans", notes: [] }), SENDS), (.Crew(.SendInbox { board: HOME }), SENDS), (.Crew(.Start { board: HOME, seat: .Captain, how: data.Start {} }), BEGINS)
+        (.Mission(.Approve { mission: MISSION, plan_revision: .None, skip_review: true }), APPROVES), (.Mission(.Together([.RequestReview { mission: MISSION }, .Together([.Approve { mission: MISSION, plan_revision: .None, skip_review: true }])])), APPROVES)
+        (.Mission(.ResolveAmendment { mission: MISSION, seq: 1, approved: true }), APPROVES), (.Mission(.Continue { mission: MISSION, stage: .None }), APPROVES), (.Mission(.FinishAnyway { mission: MISSION }), APPROVES), (.Mission(.SyncToLinear { mission: MISSION, on: true }), WRITES)
+        (.Canvas(.Delete { board: HOME, canvas: base.TextId { text: "beds" } }), DELETES), (.App(.SetSecret { name: data.LINEAR_KEY, value: .Some("made-up") }), KEYS), (.App(.SignIn), KEYS), (.App(.ConnectT3), KEYS), (.App(.ConfirmGrafana { address: "a" }), KEYS)
+        (.App(.Set { key: "agent.permission", value: "\"all\"" }), A_HAND), (.App(.InstallHex), "Only your own press installs that.")
+    ]
+    out
+}
+
+test "what somebody's words only propose is refused, whatever the rules say, and nothing of it is done" {
+    provide { files.Fake, TitleRules, Syncs, Missions(.Hears), Plain, OnThisMac } {
+        let o: Owner = opened("one")?
+        let _ = o.act(asking("a", "Prune"), AT)?
+        let (file, boards, settings): (str, json.Kept<data.Workspace>, json.Kept<data.Settings>) = (std.sys.Fs.read_text("$FOLDER/$FILE")?, o.boards.clone(), o.settings.clone())
+        for (command, start) in never_by_words() {
+            let done: Done = o.act_all([proposed(command)], AT)
+            assert why(done.answers[0]).starts_with(start) && why(done.answers[0]).ends_with(" Nothing was done.") && done.after.is_empty()
+            assert o.refuses(proposed(command), AT) is .Some(_)
+        }
+        assert std.sys.Fs.read_text("$FOLDER/$FILE")? == file && o.boards == boards && o.settings == settings
+        // The same words once more, as the user's own press: they aren't taken for the ones that were refused.
+        assert o.act(data.Ask { origin: .UiGesture, ..proposed(titled(FIRST, "Mow")) }, AT)?.notes == ["Mow"] && titles(o) == ["Mow", "Weed"]
+        assert o.act(data.Ask { change: "k", origin: .KeyboardShortcut, ..proposed(.Mission(.Approve { mission: MISSION, plan_revision: .None, skip_review: false })) }, AT)?.notes.len() == 1
+    }
+}
+
+test "beside a proposal the user's own commands are done, each with its own answer, and a proposal may show a place" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        let done: Done = o.act_all([proposed(titled(FIRST, "Mow")), asking("b", "Prune"), proposed(.Card(.Delete { card: SECOND })), data.Ask { change: "c", by: .User, command: titled(SECOND, "Dig") }], AT)
+        assert why(done.answers[0]).starts_with(A_HAND) && done.answers[1].clone()?.notes == ["Prune"] && why(done.answers[2]).starts_with("Only your own press deletes") && done.answers[3].clone()?.notes == ["Dig"]
+        assert titles(o) == ["Prune", "Dig"]
+        assert only_proposed(proposed(.App(.Open { at: .Card(FIRST) }))) is .None && only_proposed(proposed(.App(.Reread {}))) is .None
+    }
+}
+
+test "how a command came about changes nothing of what tells it from others, and one that doesn't say was the user's press" {
+    let ask = data.Ask { change: "a", by: .User, command: titled(FIRST, "Mow") }
+    for origin in [data.CommandOrigin.VoiceProposed, .KeyboardShortcut, .UiGesture] { assert data.Ask { origin, ..ask.clone() }.hash() == ask.hash() }
+    let old: str = std.json.encode<data.Ask>(ask).replace(",\"origin\":\"UiGesture\"", "")
+    assert !old.contains("origin") && std.json.decode<data.Ask>(old)? == ask
 }

@@ -7,9 +7,12 @@
 // With DRIVE_FOCUS=1 (play.sh --takes-focus) the app comes forward and takes the keyboard. play.sh asks first whether it may,
 // and ends the app when someone touches the Mac; this file knows nothing of that.
 //
+// With DRIVE_INSIDE=1 (play.sh --locked) inside.m answers what eyes.swift answers else.
+//
 // One command a line; points from the content's top left:
 //   win TITLE (waits for it; the rest goes to this window) · size W H · wait MS · say WORDS
 //   move X Y · down X Y · drag X Y MS · up · click X Y [COUNT] · right X Y · wheel X Y DY [TIMES]
+//   heard WORDS (as if whoever listens had heard them: they wait in heard.txt in the app's folder, and the app looks there while it is played)
 //   keys (from here on the window believes that it has the keyboard; the user's app keeps it. Plain keys then bypass AppKit's
 //   key path and macOS's text input, see believe_in_keys: this shows what a view does with a key, not that one gets there) ·
 //   key CODE [cmd,shift,opt,ctrl] [then TEXT] (TEXT waits already when the key is read, as on a busy Mac) · type TEXT ·
@@ -26,7 +29,7 @@
 //   unless that many processes of the app run, guards too) · lacks WORDS (not in the accessibility tree now) · quit (as from the
 //   Dock or an updater; the app has to end by itself)
 //   cover on|off (as if other windows lay over it or not; it counts as seen until then) · hide · show · menu PATH (picks
-//   an item of the menu bar, such as View/Theme/Light) · pick PATH (the same in the right-click menu that opens next)
+//   an item of the menu bar, such as View/Theme/Light) · calm on|off (as if Reduce Motion were on in macOS's settings, or not) · slow N (what Core Animation moves takes N times as long, for a picture on its way; 1 as ever) · pick PATH (the same in the right-click menu that opens next)
 // The app ends after the last line. Exit codes: 0 all done, 1 a command failed, 3 the focus isn't to be had, 4 the app
 // became active though it shouldn't, 5 macOS doesn't let us take pictures, 6 eyes.swift hung, 142 the script took over two minutes, or 8 seconds with the focus.
 #import <AppKit/AppKit.h>
@@ -41,9 +44,12 @@
 #include <time.h>
 
 extern char **environ;
+NSString *inside(NSString *what, NSString *name, NSString *path, NSWindow *window);
+void inside_frame(CAMetalLayer *layer, id<CAMetalDrawable> frame);
 static NSWindow *g_win;
 static double g_x, g_y;
-static bool g_focus;
+static NSEventModifierFlags g_mods;
+static bool g_focus, g_inside;
 static NSPasteboard *g_clip;
 static bool g_covered;
 static NSString *g_pick, *g_opened;
@@ -195,7 +201,7 @@ static void mouse(NSEventType type, double x, double y, NSInteger clicks) {
     g_right = type == NSEventTypeRightMouseDown || type == NSEventTypeRightMouseUp;
     bool pressed = type == NSEventTypeLeftMouseDown || type == NSEventTypeLeftMouseDragged || type == NSEventTypeRightMouseDown;
     [NSApp postEvent:[NSEvent mouseEventWithType:type location:NSMakePoint(x, NSHeight(g_win.contentView.bounds) - y)
-        modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:g_win.windowNumber context:nil
+        modifierFlags:g_mods timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:g_win.windowNumber context:nil
         eventNumber:0 clickCount:clicks pressure:pressed ? 1 : 0] atStart:NO];
 }
 
@@ -281,9 +287,13 @@ static void answer_menus(void) {
 static void refuse_frames(void) {
     Method next = class_getInstanceMethod(CAMetalLayer.class, @selector(nextDrawable));
     id (*real)(id, SEL) = (void *)method_getImplementation(next);
-    replace(CAMetalLayer.class, @selector(nextDrawable), ^id(id layer) {
+    replace(CAMetalLayer.class, @selector(nextDrawable), ^id(CAMetalLayer *layer) {
         if (atomic_load(&g_drop) > 0) { atomic_fetch_sub(&g_drop, 1); return nil; }
-        return real(layer, @selector(nextDrawable));
+        // Else nothing but the display may read the frame.
+        if (g_inside && layer.framebufferOnly) layer.framebufferOnly = NO;
+        id frame = real(layer, @selector(nextDrawable));
+        if (g_inside) inside_frame(layer, frame);
+        return frame;
     });
 }
 
@@ -369,6 +379,11 @@ static void take_last_frame(void) {
 // Runs eyes.swift beside the app, so its window goes on drawing meanwhile.
 static void eyes(NSString *what, NSString *name) {
     NSString *out = @(getenv("DRIVE_OUT") ?: "."), *pid = @(getpid()).stringValue;
+    if (g_inside) {
+        NSString *why = inside(what, name, [NSString stringWithFormat:@"%@/%@.%@", out, name, [what isEqual:@"ax"] ? @"ax" : @"png"], g_win);
+        if (why) stop(1, "this failed: ", [NSString stringWithFormat:@"%@ %@: %@", what, name, why].UTF8String);
+        return;
+    }
     NSString *program = @(getenv("DRIVE_EYES") ?: "eyes");
     NSArray<NSString *> *args = @[program, what, pid];
     if ([what isEqual:@"shot"]) args = [args arrayByAddingObjectsFromArray:@[g_win.title ?: @"", [NSString stringWithFormat:@"%@/%@.png", out, name]]];
@@ -437,6 +452,12 @@ static void run_line(NSString *line) {
         on_main(^{ plant_trap(), key(0, 0, @"!"); });
         usleep(5000000), stop(1, "it didn't trap", "");
     }
+    else if (is(@"heard")) {
+        NSString *path = [@(getenv("CLAWBAN_HOME") ?: ".") stringByAppendingPathComponent:@"heard.txt"];
+        if (![words writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL]) stop(1, "can't write what is heard: ", path.UTF8String);
+        // So that the app's loop turns.
+        on_main(^{ mouse(NSEventTypeMouseMoved, g_x, g_y, 0); });
+    }
     else if (is(@"opened")) {
         __block bool same;
         on_main(^{ same = [g_opened isEqual:words]; });
@@ -456,7 +477,13 @@ static void run_line(NSString *line) {
     } else if (is(@"quit")) {
         mark("done"), on_main(^{ [NSApp terminate:nil]; });
         usleep(10000000), stop(1, "it didn't quit", "");
-    } else if (is(@"cover")) on_main(^{ g_covered = [words isEqual:@"on"], tell_seen(); });
+    } else if (is(@"calm")) on_main(^{
+        BOOL calm = [words isEqual:@"on"];
+        method_setImplementation(class_getInstanceMethod(NSWorkspace.class, @selector(accessibilityDisplayShouldReduceMotion)), imp_implementationWithBlock(^BOOL(id me) { (void)me; return calm; }));
+        [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification object:nil];
+    });
+    else if (is(@"slow")) on_main(^{ g_win.contentView.layer.speed = a > 0 ? (float)(1 / a) : 1; });
+    else if (is(@"cover")) on_main(^{ g_covered = [words isEqual:@"on"], tell_seen(); });
     else if (is(@"hide")) on_main(^{ [g_win orderOut:nil], tell_seen(); });
     else if (is(@"show")) on_main(^{ [g_win orderFront:nil], tell_seen(); });
     else if (is(@"menu")) on_main(^{ choose(NSApp.mainMenu, words); });
@@ -476,6 +503,13 @@ static void run_line(NSString *line) {
     else if (is(@"turns")) turns((int)a, (int)b, (int)c);
     else if (is(@"right")) on_main(^{ mouse(NSEventTypeRightMouseDown, a, b, 1), mouse(NSEventTypeRightMouseUp, a, b, 1); });
     else if (is(@"wheel")) evenly(MAX(1, (int)d), ^(int i) { (void)i; wheel(a, b, c); });
+    else if (is(@"flags")) on_main(^{
+        g_mods = ([words containsString:@"opt"] ? NSEventModifierFlagOption : 0) | ([words containsString:@"cmd"] ? NSEventModifierFlagCommand : 0)
+            | ([words containsString:@"shift"] ? NSEventModifierFlagShift : 0) | ([words containsString:@"ctrl"] ? NSEventModifierFlagControl : 0);
+        [NSApp postEvent:[NSEvent keyEventWithType:NSEventTypeFlagsChanged location:NSMakePoint(g_x, NSHeight(g_win.contentView.bounds) - g_y)
+            modifierFlags:g_mods timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:g_win.windowNumber context:nil
+            characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:58] atStart:NO];
+    });
     else if (is(@"keys")) on_main(^{ believe_in_keys(); });
     else if (is(@"key")) {
         NSArray<NSString *> *parts = [words componentsSeparatedByString:@" then "];
@@ -508,6 +542,7 @@ __attribute__((constructor)) static void start(void) {
     NSString *script = path ? [NSString stringWithContentsOfFile:@(path) encoding:NSUTF8StringEncoding error:NULL] : nil;
     if (!script) stop(1, "can't read the script ", path ?: "(DRIVE_SCRIPT isn't set)");
     g_focus = !strcmp(getenv("DRIVE_FOCUS") ?: "0", "1");
+    g_inside = !strcmp(getenv("DRIVE_INSIDE") ?: "0", "1");
     alarm(g_focus ? FOCUS_SECONDS : LIMIT_SECONDS);
     if (g_focus) take_keyboard();
     else stay_behind(), answer_menus();

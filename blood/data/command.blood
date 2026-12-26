@@ -20,6 +20,10 @@ pub enum Place { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Inb
     Clawban
 }
 
+/// How a command of the user's came about. `VoiceProposed` is one that somebody's words only suggest: heard by the microphone, or read
+/// out of a text that an agent or a comment wrote. The engine does next to nothing for those: see `needs_a_hand` in `engine/owner.blood`.
+@derive(std.Json, std.Show, Copy, Eq) pub enum CommandOrigin { UiGesture, VoiceProposed, KeyboardShortcut }
+
 @derive(std.Json, Eq) pub enum Command {
     Board(BoardCommand)
     Card(CardCommand)
@@ -30,6 +34,7 @@ pub enum Place { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Inb
     Canvas(CanvasCommand)
     Pull(PullCommand)
     App(AppCommand)
+    Journal(JournalCommand)
     /// Only from the engine's own watchers.
     Noticed(Noticed)
 }
@@ -52,7 +57,7 @@ pub fn Command.takes_long(command: Command) -> bool {
         }
         // The user signs in, in the browser, or gives it up. A key is tried first, and put away outside the boards.
         .App(what) => match what {
-            .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } => true
+            .SetSecret { .. } | .SignIn | .EndSignIn | .InstallHex | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } | .Voice { .. } => true
             .Set { .. } | .SaveAgain | .Look { .. } | .Open { .. } | .Reread { .. } => false
         }
         // A project in Linear, an icon from the web, or worktrees.
@@ -60,7 +65,7 @@ pub fn Command.takes_long(command: Command) -> bool {
         // The user's words stay in their box until GitHub has them.
         .Pull(what) => match what { .Act { .. } => true, .Watch { .. } | .Unwatch { .. } => false }
         // The sync makes a ticket later, and the card shows it.
-        .Card(_) | .Mission(_) | .Inbox(_) | .Noticed(_) => false
+        .Card(_) | .Mission(_) | .Inbox(_) | .Journal(_) | .Noticed(_) => false
     }
 }
 
@@ -298,8 +303,9 @@ pub const INSTRUCTIONS: u32 = 28
     /// With `notes` the engine reports once the message got through, and only then: `Noticed.NoteTold` for each of a mission, and one
     /// `Noticed.Heard` for the others. `about` is for the engine's log of [[PullNews]] alone, and only the engine's own watchers set it.
     Tell { board: base.Id<base.of.Board>, seat: Seat, card: Option<base.Id<base.of.Card>>, text: str, notes: Vec<Owed>, about: Vec<PullNews> = [] }
-    /// Starts a chat about the pull requests of a review board in T3 Code, or a lost one again. The user's alone. `text` is all it is told.
-    Review { board: base.Id<base.of.Board>, with: ReviewChat, text: str }
+    /// Starts a chat about a pull request, or a lost one again, where the board's agents run. It needs no review board, but a buddy does.
+    /// The user's alone. `text` is all it is told, and stays between the user and Clawban.
+    Review { board: base.Id<base.of.Board>, with: ReviewChat, text: PrivateNote }
     /// That chat is there. Only the engine says it. `was` is the thread it had when that began: when it has another by now, it is refused.
     Reviewing { board: base.Id<base.of.Board>, with: ReviewChat, was: Option<base.TextId<base.of.Thread>>, now: Coordinator }
     /// Settles the thread of whoever sits there, or takes it back out. Only `Outcome.next` has it, when a board is completed or reopened.
@@ -357,6 +363,8 @@ pub fn ReviewConfig.chat(config: ReviewConfig, with: ReviewChat) -> Option<Coord
     Answer { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>, answer: str, on_own: bool }
     Dismiss { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>, on_own: bool }
     Withdraw { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>, why: str }
+    /// The user takes other words for what is answered already. What is merged stays: then a card is added for the change.
+    ReviseDecision { board: base.Id<base.of.Board>, item_id: base.TextId<base.of.InboxItem>, replacement: str }
     /// The user talks it over with the captain first.
     Discuss { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>, on: bool }
 }
@@ -406,6 +414,8 @@ pub fn ReviewConfig.chat(config: ReviewConfig, with: ReviewChat) -> Option<Coord
     Answer { mission: base.Id<base.of.Mission>, question: base.Id<base.of.Question>, answer: str }
     Continue { mission: base.Id<base.of.Mission>, stage: Option<str> }
     ResolveAmendment { mission: base.Id<base.of.Mission>, seq: u32, approved: bool }
+    /// Other words for something the agents assumed, by its `AgentDefaultRecord`. Blank ones take it away.
+    ReviseDefault { mission: base.Id<base.of.Mission>, default_id: str, replacement: str }
     Rerun { mission: base.Id<base.of.Mission> }, FinishAnyway { mission: base.Id<base.of.Mission> }
     Cancel { mission: base.Id<base.of.Mission>, delete_unstarted: bool }
     SyncToLinear { mission: base.Id<base.of.Mission>, on: bool }
@@ -423,7 +433,7 @@ pub fn ReviewConfig.chat(config: ReviewConfig, with: ReviewChat) -> Option<Coord
     /// Puts cards of its board into the mission, and takes others out.
     Cards { mission: base.Id<base.of.Mission>, add: Vec<base.Id<base.of.Card>>, remove: Vec<base.Id<base.of.Card>> }
     /// One tool call that does several things: all of them, in this order, or none. None of them is a `Together`.
-    Together(Vec<MissionCommand>)
+    Together(Vec<MissionCommand>), RecordCapsuleVerdict { mission: base.Id<base.of.Mission>, stage: str, ac_id: Option<str>, capsule_id: str, check_digest: str, verdict: CapsuleVerdict }
 }
 
 /// The mission it is about. One that isn't there yet has no id, and `Together` may be about several.
@@ -435,14 +445,14 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
         .Cancel { mission, .. } | .SyncToLinear { mission, .. } | .Edit { mission, .. } | .Ask { mission, .. } => .Some(mission)
         .Submit { mission, .. } | .RequestReview { mission } | .Review { mission, .. } | .Prove { mission, .. } => .Some(mission)
         .Amend { mission, .. } | .Escaped { mission, .. } | .Check { mission, .. } => .Some(mission)
-        .Cards { mission, .. } => .Some(mission)
+        .ReviseDefault { mission, .. } | .Cards { mission, .. } | .RecordCapsuleVerdict { mission, .. } => .Some(mission)
     }
 }
 
 /// A stage as a plan may bring it. Its card, proof, times and Continue are the rules' to set, so there is no room for them.
 @derive(std.Json, Eq) pub struct StageDraft {
     pub id: base.Id<base.of.Stage>, pub title: str, pub brief: str, pub deps: Option<Vec<base.Id<base.of.Stage>>> = .None
-    pub size: Option<StageSize> = .None, pub write_scopes: Option<Vec<str>> = .None
+    pub size: Option<StageSize> = .None, pub write_scopes: Option<Vec<str>> = .None, pub capsule_id: Option<str> = .None, pub capsule_check_digest: Option<str> = .None
 }
 
 /// A change to an approved plan as a coordinator proposes it. Its number, times and state are the rules' to set.
@@ -451,7 +461,7 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
 }
 
 /// A criterion as a plan may bring it. It starts out failing: its state and evidence come from a proof, by the rules.
-@derive(std.Json, Eq) pub struct AcceptanceDraft { pub id: str, pub text: str, pub stage_tag: str, pub proof_signal: str }
+@derive(std.Json, Eq) pub struct AcceptanceDraft { pub id: str, pub text: str, pub stage_tag: str, pub proof_signal: str, pub capsule_id: Option<str> = .None, pub capsule_check_digest: Option<str> = .None }
 
 /// A criterion that a proof shows met. Without evidence of its own, the proof's line about it says it.
 @derive(std.Json, Eq) pub struct PassingDraft { pub id: str, pub evidence: Option<str> = .None, pub head: Option<str> = .None }
@@ -486,9 +496,10 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
 @derive(std.Json, Copy, Eq) pub enum PullVerdict { Approve, RequestChanges, Comment }
 
 @derive(std.Json, Eq) pub enum PullAct {
-    Comment { text: str }
-    Review { head: str, verdict: PullVerdict, text: str, comments: Vec<PullComment> }
-    Reply { thread: str, text: str }
+    Comment { text: PublicDraft }
+    /// `head` is the commit the user saw, and every comment names the same one.
+    Review { head: str, verdict: PullVerdict, text: PublicDraft, comments: Vec<AnchoredDraft> }
+    Reply { thread: str, text: PublicDraft }
     Resolve { thread: str, resolved: bool }
     Reviewers { add: Vec<str>, remove: Vec<str> }
     Labels { add: Vec<str>, remove: Vec<str> }
@@ -501,6 +512,22 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
 }
 
 @derive(std.Json, std.Show, Copy, Eq) pub enum Dictate { Start, Stop, Cancel }
+
+/// What the user's own program for voice does. Where the sound lies the engine knows by itself.
+@derive(std.Json, std.Show, Eq) pub enum VoiceWork {
+    /// Whether the copy that is there may run. `notes` is empty then, and else has its name, its path and its SHA-256, for the user to allow it.
+    Check { with: VoiceBackend, speaks: bool }
+    /// Only that very copy. What was heard never says this: `needs_a_hand`.
+    Allow { tool: str, path: str, sha256: str }
+    /// `notes` has what was said, which is in no log and no file.
+    Hear { with: VoiceBackend }
+    Speak { with: VoiceBackend, text: str }
+}
+
+/// How Hex is put on a Mac that has Homebrew, as the user is shown it before it runs. `work.install_hex` runs just this.
+pub const GET_HEX: str = "brew install --cask anomalyco/tap/hex"
+/// What is said of Hex when it isn't on this Mac. Settings then offer to install it.
+pub const NO_HEX: str = "Hex wasn't found. Install Hex.app from anoma.ly/hex."
 
 @derive(std.Json, Eq) pub enum AppCommand {
     /// A setting by its key in `tables`, with its value as JSON.
@@ -535,12 +562,17 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
     /// Registers Clawban's tools, or Hex's, with an agent's command line, or takes them out. Only the app sends it, when the user presses the
     /// button.
     Tools { cli: RexCli, on: bool, of: McpServer = .Clawban }
+    /// Has Homebrew install Hex by `GET_HEX`, and looks how Hex stands then. `notes` has what to do next. Only the app sends it, when the user
+    /// was shown the command and presses the button; words that were only heard never do it.
+    InstallHex
     /// Puts Clawban's hook into the settings of a command line, so that its agents in Rex say how they are doing, or takes it out.
     RexHook { cli: RexCli, on: bool }
     Clove { folder: str, on: bool }
     /// Has Hex listen, or stop. With `Stop` `notes` has what was said, which is in no log and no file. Only the app sends it, when the user presses
     /// the microphone.
     Dictate { what: Dictate }
+    /// Only the app sends it, while the user holds the key to speak or after they did.
+    Voice { what: VoiceWork }
     /// Saves the boards and the settings once more, those of them that couldn't be saved last time. Only the app sends it, when the user
     /// presses the button.
     SaveAgain

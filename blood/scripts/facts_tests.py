@@ -68,7 +68,7 @@ class Tests(unittest.TestCase):
         tests = "base/ids_tests.blood scripts/drive/drive.m phone/ui/PhoneTests.swift"
         for file in tests.split():
             self.assertTrue(facts.is_test(file), file)
-        for file in "base/ids.blood shell/native/drive.m kit/scripts/a.blood".split():
+        for file in "base/ids.blood shell/native/drive.m kit/scripts/a.blood workshop/surface.blood".split():
             self.assertFalse(facts.is_test(file), file)
 
 
@@ -92,7 +92,7 @@ class Deps(unittest.TestCase):
 class Chosen(unittest.TestCase):
     # `a` is what the engine's program is built from, `b` what the server's and the app are, and `shell` has native code, as has `a.c`.
     # `hands` is what only the tests of `b` use.
-    HAVE = {"a": ("a", False, [], []), "a.c": ("a/c", True, ["a"], []), "b": ("b", False, ["a"], ["hands"]), "hands": ("scripts/hands", False, [], []), "shell": ("shell", True, [], []), "engine.rounds": ("scripts/engine", True, ["a"], []), "mcp.server": ("mcp/server", False, ["b"], []), "mac": ("mac", False, ["b", "shell"], [])}
+    HAVE = {"a": ("a", False, [], []), "a.c": ("a/c", True, ["a"], []), "b": ("b", False, ["a"], ["hands"]), "hands": ("scripts/hands", False, [], []), "shell": ("shell", True, [], []), "engine.rounds": ("scripts/engine", True, ["a"], []), "mcp.server": ("mcp/server", False, ["b"], []), "workshop.main": ("workshop/main", False, ["b"], []), "mac": ("mac", False, ["b", "shell"], [])}
     ALWAYS = {"check", "lint"}
     ALL = {"check", "lint", "test", "asan", "ubsan", *facts.ABOUT, *facts.PROGRAMS}
 
@@ -101,22 +101,22 @@ class Chosen(unittest.TestCase):
         # The packages with native code that changed, and those whose tests run: None is none, [] is all.
         for files, steps, names, tests in (
             (["docs/a.md", "PLAN.md"], self.ALWAYS, [], None),
-            (["b/b.blood"], self.ALWAYS | {"build", "mcp"}, [], ["b", "mac", "mcp.server"]),
-            (["a/x.blood"], self.ALWAYS | {"build", "engine", "mcp"}, [], ["a", "a.c", "b", "engine.rounds", "mac", "mcp.server"]),
+            (["b/b.blood"], self.ALWAYS | {"build", "mcp", "workshop"}, [], ["b", "mac", "mcp.server", "workshop.main"]),
+            (["a/x.blood"], self.ALWAYS | {"build", "engine", "mcp", "workshop"}, [], ["a", "a.c", "b", "engine.rounds", "mac", "mcp.server", "workshop.main"]),
             (["a/c/x.blood"], self.ALWAYS | native, ["a.c"], ["a.c"]),
-            (["b/b.blood", "a/c/native/x.c", "shell/native/menu.m"], self.ALWAYS | native | {"bar", "drain", "frame", "drop", "box", "build", "mcp"}, ["a.c", "shell"], ["a.c", "b", "mac", "mcp.server", "shell"]),
-            (["scripts/hands/x.blood"], self.ALWAYS, [], ["b", "hands", "mac", "mcp.server"]),
+            (["b/b.blood", "a/c/native/x.c", "shell/native/menu.m"], self.ALWAYS | native | {"bar", "drain", "frame", "drop", "box", "build", "mcp", "workshop"}, ["a.c", "shell"], ["a.c", "b", "mac", "mcp.server", "shell", "workshop.main"]),
+            (["scripts/hands/x.blood"], self.ALWAYS, [], ["b", "hands", "mac", "mcp.server", "workshop.main"]),
             (["scripts/drive/box_tests.m"], self.ALWAYS | {"hands", "box"}, [], ["mac"]),
             (["scripts/bar_test.sh"], self.ALWAYS | {"bar"}, [], None),
             (["scripts/ios/files_tests.c"], self.ALWAYS | {"phone"}, [], None),
-            (["scripts/engine/check.sh"], self.ALWAYS | native | {"engine", "mcp"}, ["engine.rounds"], ["engine.rounds"]),
-            *(([f"scripts/{one}/check.sh"], self.ALWAYS | {one}, [], None) for one in ("mcp", "recover")),
+            (["scripts/engine/check.sh"], self.ALWAYS | native | {"engine", "mcp", "workshop"}, ["engine.rounds"], ["engine.rounds"]),
+            *(([f"scripts/{one}/check.sh"], self.ALWAYS | {one}, [], None) for one in ("mcp", "recover", "workshop")),
             *(([one], self.ALWAYS | {"pack", "publishing"}, [], None) for one in ("pack/check.sh", "scripts/pack/signtrial/trial.sh")),
             (["scripts/facts.py"], self.ALWAYS | {"hands", "publishing"}, [], None),
             (["scripts/check.sh"], self.ALWAYS | {"publishing"}, [], None),
             (["../.github/workflows/ci.yml"], {"publishing"}, [], None),
             (["../scripts/ci-release-plan.sh"], {"publishing"}, [], None),
-            (["b/sample.sql"], self.ALWAYS | {"build", "mcp"}, [], ["b", "mac", "mcp.server"]),
+            (["b/sample.sql"], self.ALWAYS | {"build", "mcp", "workshop"}, [], ["b", "mac", "mcp.server", "workshop.main"]),
             (["scripts/not-on-27.txt"], self.ALWAYS | {"box"}, [], []),
             (["package.lock"], self.ALWAYS, [], []),
             (["somewhere/new.json", "docs/a.md"], self.ALWAYS, [], []),
@@ -138,7 +138,7 @@ class Chosen(unittest.TestCase):
                 self.assertIn(step, facts.choose([f"{have[used][0]}/x.blood"], have)[0], used)
 
     def test_code_that_nobody_has_is_named(self):
-        files = ["a/x.blood", "gone/x.blood", "c.m", "README.md", "scripts/new.sh", "pack/pack.sh", "workspace.blood", "../scripts/x.sh"]
+        files = ["a/x.blood", "gone/x.blood", "c.m", "README.md", "scripts/new.sh", "pack/pack.sh", "third_party/lib/a.c", "workspace.blood", "../scripts/x.sh"]
         self.assertEqual(facts.strangers(files, self.HAVE), ["gone/x.blood", "c.m"])
 
     def test_everything_runs_when_it_cant_tell(self):
@@ -156,7 +156,7 @@ class Chosen(unittest.TestCase):
             with mock.patch.object(facts, "not_on_27", list), contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(facts.chosen(how), [])
             said[how] = out.getvalue().splitlines()
-        out = ["asan", "bar", "box", "drain", "drop", "engine", "frame", "hands", "mcp", "phone", "test", "ubsan"]
+        out = ["asan", "bar", "box", "drain", "drop", "engine", "frame", "hands", "mcp", "phone", "test", "ubsan", "workshop"]
         self.assertEqual({line.split()[1] for line in said["--all"]}, set(facts.ABOUT) | set(facts.PROGRAMS) | {"check", "lint", "asan", "ubsan", "test"})
         self.assertEqual(sorted(line for line in said["--release"] if line.startswith("run ")), ["run build", "run check", "run lint", "run pack", "run publishing", "run recover"])
         self.assertEqual(sorted(line.split(":")[0] for line in said["--release"] if not line.startswith("run ")), [f"left {step}" for step in out])
@@ -222,9 +222,9 @@ class Chosen(unittest.TestCase):
         for f in facts.files():
             if f.endswith(".blood") and not f.endswith("package.blood") and (name := facts.owner(f, have)):
                 found |= {(name, at) for at in unread_in((facts.ROOT / f).read_text(), facts.ROOT) if facts.owner(at, have) != name}
-        unknown = {(name, at) for name, at in found if next((facts.READS[one] for one in facts.READS if facts.lies_in(at, one)), None) != name}
+        unknown = {(name, at) for name, at in found if not any(facts.lies_in(at, one) and name in names for one, names in facts.READS.items())}
         self.assertEqual(unknown, set(), "facts.READS doesn't have them")
-        self.assertEqual({name for name, _ in found}, set(facts.READS.values()))
+        self.assertEqual({name for name, _ in found}, set().union(*facts.READS.values()))
         self.assertEqual([one for one in facts.READS if not any(facts.lies_in(at, one) for _, at in found)], [])
 
     def test_a_path_is_seen_wherever_it_stands(self):

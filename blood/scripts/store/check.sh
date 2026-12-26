@@ -1,12 +1,13 @@
 #!/bin/bash
-# Has blood/store read and write made-up boards as the older app left them, samples/, in a temporary folder, then kills it 40
-# times while it saves. Usage: check.sh [--built]
+# Has blood/store take over made-up boards and all else as the older app left them, samples/, in a temporary folder, and kills it 30 times
+# meanwhile. Then it kills it 40 times while it saves, and tears the end of its file off. Usage: check.sh [--built]
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 export PATH="$PATH:$HOME/.blood/bin"
 if ! why="$(scripts/facts.py busy)"; then echo "FAIL  busy: $why"; exit 1; fi
 scripts/facts.py build "${@:1:1}" store.rounds:rounds || exit 1
 BLOOD="$PWD/build/rounds" SAMPLES="$PWD/scripts/store/samples"
+export PYTHONPATH="$PWD/scripts/store" PYTHONDONTWRITEBYTECODE=1
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/clawban-store.XXXXXX")" && [ -n "$TMP" ] && cd "$TMP" || exit 1
 
 failed=0
@@ -15,7 +16,12 @@ bad() { echo "FAIL  $1"; failed=1; }
 check() { local what="$1"; shift; if "$@" >last.txt 2>&1; then ok "$what"; else bad "$what: $(tail -1 last.txt)"; fi; }
 refuses() { local what="$1"; shift; if "$@" >last.txt 2>&1; then bad "$what: it was accepted"; else ok "$what: $(tail -1 last.txt | sed "s|$TMP/||" | cut -c1-130)"; fi; }
 blood() { local home="$1"; shift; CLAWBAN_HOME="$TMP/$home" "$BLOOD" "$@"; }
-same() { cmp "$1/$3" "$2/$3"; }
+says_same() { # before, after: all that the boards say, each number as it was written
+    python3 -c 'import sys; from state import *; a, b = (as_written(state(p)["workspace"]) for p in sys.argv[1:]); sys.exit(None if a == b else "there are differences")' "$1" "$2"
+}
+holds_only() { # folder, names: nothing else is in it
+    local there; there="$(cd "$1" && find . -mindepth 1 | sed 's|^./||' | grep -v '^older-clawban-' | sort | xargs)"; [ "$there" = "$2" ] || { echo "there is: $there"; return 1; }
+}
 until_says() { for _ in $(seq 400); do grep -q "$2" "$1" 2>/dev/null && return 0; sleep 0.02; done; return 1; }
 
 # As the older app's own store wrote them: unknown keys at five levels, and hard text, numbers and dates. The long
@@ -34,9 +40,10 @@ open(sys.argv[1], "w", newline="").write(text[:start] + text[start:end] * 20_000
 P
 card=B509B70B-3275-4961-943B-412B0B20E807 column=202E9396-FB3E-4D9F-9D05-107C41096591 board=7831AF44-9465-4776-A2A6-59D74ACDA511
 only_two() { # before, after: the two edits and nothing else
-    python3 - "$1/workspace.json" "$2/workspace.json" "$card" "$column" "$board" "Renamed by Blood ✅" <<'P'
-import json, sys
-was, now = (json.load(open(p)) for p in sys.argv[1:3])
+    python3 - "$1" "$2" "$card" "$column" "$board" "Renamed by Blood ✅" <<'P'
+import sys
+from state import *
+was, now = (as_written(state(p)["workspace"]) for p in sys.argv[1:3])
 card, column, board, name = sys.argv[3:]
 [one] = [c for c in was["cards"] if c["id"] == card]
 [other] = [b for b in was["boards"] if b["id"] == board]
@@ -47,7 +54,8 @@ P
 for kind in demo salted; do
     cp -Rp $kind $kind-copy; cp -Rp $kind $kind-edit
     check "$kind: Blood opens it and writes it back" blood $kind-copy copy
-    check "$kind: the same bytes as the older app's" same $kind $kind-copy workspace.json
+    check "$kind: it says all that the older app's did, each number as it was" says_same $kind $kind-copy
+    check "$kind: the boards are in clawban.bdb, and in no other file" holds_only $kind-copy "clawban.bdb store.lock"
     check "$kind: Blood moves a card and renames a board" blood $kind-edit edit "$card" "$column" "$board" "Renamed by Blood ✅"
     check "$kind: these two edits are there and nothing else" only_two $kind $kind-edit
 done
@@ -64,17 +72,19 @@ open(sys.argv[1], "w").write(json.dumps(file, indent=2, sort_keys=True, ensure_a
 print(json.dumps(file).count("zzNew"), "more unknown keys, in every record with an id")
 P
 blood deep copy && cp -Rp deep deep-copy && check "deep: Blood writes it" blood deep-copy copy
-check "deep: the same bytes" same deep deep-copy workspace.json
-python3 -c 'import sys; n = open("deep-copy/workspace.json").read().count("zzNew"); print(n); sys.exit(n < 20)' >last.txt && ok "deep: $(cat last.txt) unknown keys are still there" || bad "deep: unknown keys are gone"
+check "deep: it says the same" says_same deep deep-copy
+python3 -c 'import sys; from state import *; n = state("deep-copy")["workspace"].count("zzNew"); print(n); sys.exit(n < 20)' >last.txt && ok "deep: $(cat last.txt) unknown keys are still there" || bad "deep: unknown keys are gone"
 
 cp "$SAMPLES/settings.json" demo/ && chmod 600 demo/settings.json || exit 1
 cp -Rp demo prefs
 check "settings: Blood reads the older app's and writes them" blood prefs prefs
-set_alike() { # before, after: only what is unset is left out
-    python3 - "$1/settings.json" "$2/settings.json" <<'P'
-import json, sys
+set_alike() { # before, after: only what is unset is left out, and only settings that came after the older app are new, as they are at first
+    python3 - "$1" "$2" <<'P'
+import sys
+from state import *
 def is_set(x): return {k: is_set(v) for k, v in x.items() if v is not None} if isinstance(x, dict) else x
-was, now = (json.load(open(p)) for p in sys.argv[1:])
+was, now = (as_written(state(p)["settings"]) for p in sys.argv[1:])
+if now["appearance"].pop("effects", None) is not True: sys.exit("the effects aren't on at first")
 sys.exit(None if is_set(was) == now else "there are other differences")
 P
 }
@@ -99,7 +109,78 @@ check "first: Blood starts there" blood first first
 check "first: the copy has the files as the older app left them" in_copy first-was
 check "first: a second start makes no other" test "$(blood first first >/dev/null; copies)" = 1
 
-cp -Rp salted killed
+# A new user.
+mkdir -m 700 fresh
+check "fresh: Blood starts in an empty folder" blood fresh start
+check "fresh: and saves settings" blood fresh prefs
+check "fresh: there is clawban.bdb and the lock, and no JSON file" holds_only fresh "clawban.bdb store.lock"
+
+# Everything an older Clawban had beside the boards, on its way into the one file.
+cp -Rp salted whole
+python3 - whole "$board" "$SAMPLES/settings.json" <<'P'
+import json, sys
+from pathlib import Path
+home, board = Path(sys.argv[1]), sys.argv[2]
+for one in "canvases", "journal", "tokens": (home / one).mkdir()
+(home / "settings.json").write_bytes(Path(sys.argv[3]).read_bytes())
+(home / "ui-state.json").write_text('{"schema":1}')
+(home / "outbox.json").write_text('{"version": 2, "pending": {"t-1": [{"text": "Unsent, made up"}]}, "batches": []}')
+(home / "session-restarts.json").write_text('{"version": 1, "threads": {"t-1": {"n": 1}}}')
+(home / "tokens/registry.json").write_text("[]")
+for n in range(40): (home / f"canvases/Plan-{n}.html").write_text(f"<p>Bärlauch {n} \\u0000 🌿</p>" * 2000)
+row = lambda n: json.dumps({"at": "2026-03-01T09:00:00Z", "board": board, "kind": "decision", "seq": n, "text": f"Row {n}"}, separators=(",", ":")) + "\n"
+(home / f"journal/{board}.jsonl.1").write_text("".join(row(n) for n in range(1, 301)))
+(home / f"journal/{board}.jsonl").write_text("".join(row(n) for n in range(301, 501)))
+(home / "journal/seen.json").write_text('{"through_seq":7,"ranges":[]}')
+P
+all_over() { # before, after: each value is as it was in its file
+    python3 - "$1" "$2" <<'P'
+import json, sys
+from pathlib import Path
+from state import *
+was, home = Path(sys.argv[1]), sys.argv[2]
+pages = [f"canvases/plan-{n}.html" for n in range(40)]
+now = state(home, *pages)
+bad = [key for key, name in FORMER.items() if key != "workspace" and now.get(key) != (was / name).read_text()]
+bad += [key for key in pages if now.get(key) != (was / key.replace("plan", "Plan")).read_text()]
+if as_written(now["workspace"]) != as_written((was / "workspace.json").read_text()): bad.append("the boards")
+if (Path(home) / "clawban.bdb").exists() and [row["text"] for row in json.loads(now["journal"])] != [f"Row {n}" for n in range(1, 501)]: bad.append("the journal")
+sys.exit(f"other than before: {bad}" if bad else None)
+P
+}
+STAYS="clawban.bdb store.lock tokens tokens/registry.json ui-state.json"
+cp -Rp whole taken
+check "all of it: Blood takes it over" blood taken start
+check "all of it: boards, settings, pages, journal, restarts and unsent text are as they were" all_over whole taken
+check "all of it: no file of it is left but what stays one" holds_only taken "$STAYS"
+check "all of it: the older copy has Catch Up as it was" diff -r whole/journal "$(find taken -maxdepth 1 -name 'older-clawban-*')/journal"
+rounds=30 early=0 late=0 wrong=0
+for n in $(seq 0 $rounds); do
+    rm -rf cut; cp -Rp whole cut
+    python3 -c 'import time; print(time.time())' >began.txt
+    CLAWBAN_HOME="$TMP/cut" "$BLOOD" start >started.txt 2>&1 & pid=$!
+    # The first one isn't killed, and says how long it takes.
+    if [ "$n" = 0 ]; then wait $pid; takes="$(python3 -c 'import sys, time; print(time.time() - float(open("began.txt").read()))')"; continue; fi
+    sleep "$(python3 -c 'import sys; print(float(sys.argv[1]) * int(sys.argv[2]) / int(sys.argv[3]))' "$takes" "$n" "$rounds")"
+    kill -9 $pid; wait $pid 2>/dev/null
+    if [ -e cut/clawban.bdb ]; then late=$((late + 1)); else
+        early=$((early + 1))
+        for one in workspace.json settings.json outbox.json session-restarts.json canvases journal; do diff -r "whole/$one" "cut/$one" >/dev/null || { wrong=$((wrong + 1)); echo "      $one isn't as it was"; }; done
+    fi
+    blood cut start >/dev/null && all_over whole cut && holds_only cut "$STAYS" || wrong=$((wrong + 1))
+done 2>/dev/null
+[ $wrong = 0 ] && ok "$rounds kills while files are taken over: before the new file had its name each older one was as it was, and the next start had it all" || bad "$wrong of $rounds kills while files are taken over went wrong"
+[ $early -gt 0 ] && ok "$early of them were before it had its name, $late after" || bad "no kill was early enough, so this shows nothing"
+
+# What a crash leaves behind the last commit.
+cp -Rp taken torn
+printf 'TXN2\001\002\003\004torn' >>torn/clawban.bdb
+check "torn: Blood drops the torn end" blood torn start
+check "torn: and has all that was confirmed" all_over whole torn
+check "torn: and leaves nothing of it" holds_only torn "$STAYS"
+
+# A name is a small commit, and one is confirmed every few milliseconds.
+cp -Rp demo killed
 rounds=40 lost=0 left=0 confirmed=0
 for n in $(seq $rounds); do
     # The new process empties it only once it runs, and until then the last one's numbers would count.
@@ -109,9 +190,11 @@ for n in $(seq $rounds); do
     sleep "0.$(printf %03d $((RANDOM % 250)))"
     kill -9 $pid; wait $pid 2>/dev/null
     said="$(tail -1 churn.txt)"; confirmed=$((confirmed + said))
-    [ -z "$(find killed -name '.*.clawban-tmp')" ] || left=$((left + 1))
+    was="$(ls -i killed/clawban.bdb)" tmp="$(find killed -name '.*.clawban-tmp')"
     name="$(blood killed open | sed 's/.*first: //')"
     [ "$name" = "save $said" ] || [ "$name" = "save $((said + 1))" ] || { lost=$((lost + 1)); echo "      confirmed $said, found $name"; }
+    # A file whose end was torn off is mended as a new one.
+    [ -z "$tmp" ] && [ "$(ls -i killed/clawban.bdb)" = "$was" ] || left=$((left + 1))
     [ -z "$(find killed -name '.*.clawban-tmp')" ] || bad "a leftover stayed"
 done 2>/dev/null
 [ $lost = 0 ] && ok "$rounds kills during $confirmed confirmed saves: none lost, none torn" || bad "$lost of $rounds kills lost a confirmed save"

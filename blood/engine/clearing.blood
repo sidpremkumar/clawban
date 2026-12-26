@@ -4,7 +4,7 @@ namespace engine
 
 /// What the mark is called once its copy is being cleared. No file of the user's in there has a dot in front.
 const CLEARING: str = ".clearing"
-/// As much as `store` reads of the boards.
+/// Far above any real file.
 const MOST_NAMING: u64 = 1_073_741_824
 
 fn a_week_before(at: base.Moment) -> std.time.Timestamp { std.time.Timestamp { ns: at.minus(base.Span.days(7)).ms * 1_000_000 } }
@@ -70,7 +70,7 @@ priv fn clear(all: files.Folder, name: str, file: str, before: std.time.Timestam
 /// None when one of them can't be read whole.
 priv fn naming(home: str) -> Option<Vec<str>> needs { Keeper, std.sys.Fs, files.Notes } {
     let .Ok(top) = (try Keeper.folder(home, .Data)) else { return .None }
-    let boards: str = read_whole(top, "workspace.json")?
+    let boards: str = (try Keeper.words(home)).ok()?
     if boards.is_empty() { return .None }
     let out: Vec<str> = [boards]
     // As `recover` keeps it. `Folder.open` would make one that is missing.

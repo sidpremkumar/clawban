@@ -1,0 +1,299 @@
+/// Clawban 3x Base Red -> 3x Head Green Universal Capsule Runner (S7 / D10 / D2 / O4).
+namespace capsules
+
+pub const CAPSULE_WORKTREE_ROOT: str = "/tmp/clawban-workshop"
+/// How long one git command may take, how long each command step may take, and how long each server has to answer once it
+/// was started, unless its step sets `ready_timeout_secs`. A command's time never comes off a server's.
+pub const DEFAULT_GIT_TIMEOUT_MS: u64 = 30_000
+pub const DEFAULT_BUILD_TIMEOUT_MS: u64 = 60_000
+pub const DEFAULT_BOOT_TIMEOUT_MS: u64 = 15_000
+const GIT_LOOK_NS: u64 = 50_000_000
+const MAX_GIT_OUTPUT: u64 = 65_536
+const DEFAULT_REQ_TIMEOUT_MS: u64 = 4_000
+const MAX_RECIPE_BYTES: u64 = 65_536
+
+@derive(std.Json, Eq, Show) pub enum RunOutcome { Passed, AssertionFailed { assertion: str, detail: str }, Crashed { why: str } }
+@derive(std.Json, Eq, Show) pub struct SingleRun { pub phase: str, pub index: u8, pub outcome: RunOutcome, pub duration_ms: f64 = 0.0 }
+@derive(std.Json, Copy, Eq, Show) pub enum CapsuleVerdict { Passed, Failed, Blocked, Inconclusive }
+pub fn CapsuleVerdict.label(v: CapsuleVerdict) -> str { match v { .Passed => "Passed", .Failed => "Failed", .Blocked => "Blocked", .Inconclusive => "Inconclusive" } }
+
+@derive(std.Json, Eq) pub struct CapsuleResult {
+    pub capsule_id: str, pub check_digest: str, pub verdict: CapsuleVerdict, pub flaky: bool = false
+    pub failing_assertion: str = "", pub base_runs: Vec<SingleRun> = [], pub head_runs: Vec<SingleRun> = [], pub reason: str = ""
+}
+pub shareable service CapsuleExecutor { fn run_once(capsule: Capsule, target_ref: str, phase: str, index: u8) -> SingleRun; }
+
+/// Generic HTTP exchange types and pluggable World runtime (S4 front door + S2 Schedule + PGID isolation).
+@derive(Eq, Show) pub struct HttpExchangeReq { pub method: str = "GET", pub path: str = "/", pub body: str = "", pub headers: Vec<(str, str)> = [] }
+@derive(Eq, Show) pub struct HttpExchangeRes { pub status: u16 = 0, pub headers: Vec<(str, str)> = [], pub body: str = "", pub error: str = "" }
+@derive(Eq, Show) pub struct BootedWorld {
+    /// Every server of the recipe, in the order they started.
+    pub world_handles: Vec<u64> = [], pub proxy_handle: u64 = 0, pub front_door_port: u16 = 0, pub auth_token: str = ""
+    pub posthog_handle: u64 = 0
+}
+@derive(Copy, Eq, Show) pub struct Limits { pub git_ms: u64 = DEFAULT_GIT_TIMEOUT_MS, pub build_ms: u64 = DEFAULT_BUILD_TIMEOUT_MS, pub boot_ms: u64 = DEFAULT_BOOT_TIMEOUT_MS }
+/// Whether the program is ending, so that a run on another thread gives up at its next look instead of at its deadline.
+pub shareable service Halt { fn is_asked() -> bool; }
+pub layer NeverHalt: Halt { fn is_asked() -> bool { false } }
+pub const HALTED: str = "ERR_CANCELLED: clawban-workshop is ending"
+pub shareable service CapsuleWorldRuntime {
+    fn boot(repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep>, schedule_json: str, limits: Limits) -> Result<BootedWorld, str>;
+    fn request(world: BootedWorld, req: HttpExchangeReq, cookie: str, timeout_ms: u64) -> HttpExchangeRes;
+    fn stop(world: BootedWorld);
+}
+
+/// Validates frozen SHA-256 `check_digest`, requires 3/3 base red on named assertion (crash != red), and 3/3 head green (1/3 or 2/3 -> Inconclusive Flaky).
+pub fn run_red_to_green(capsule: Capsule, base_ref: str, head_ref: str) -> CapsuleResult needs { CapsuleExecutor, outside.Hashes } {
+    if capsule.verify_digest() is .Err(why) { return CapsuleResult { capsule_id: capsule.id.clone(), check_digest: capsule.check_digest.clone(), verdict: .Blocked, reason: why } }
+    let (want, base_runs, head_runs): (str, Vec<SingleRun>, Vec<SingleRun>) = (capsule.assertion.name.clone(), [], [])
+    let (base_named_fail, base_pass, base_wrong, crash_why): (u8, u8, u8, str) = (0, 0, 0, "")
+    for i in 1..4u8 {
+        let run = CapsuleExecutor.run_once(capsule, base_ref, "base", i)
+        match run.outcome { .AssertionFailed { assertion, .. } => if assertion == want { base_named_fail += 1 } else { base_wrong += 1 }, .Passed => base_pass += 1, .Crashed { why } => if crash_why.is_empty() { crash_why = why.clone() } }
+        base_runs.push(run)
+    }
+    if !crash_why.is_empty() { return CapsuleResult { capsule_id: capsule.id.clone(), check_digest: capsule.check_digest.clone(), verdict: .Blocked, failing_assertion: want, base_runs, reason: "Base crashed (crash does not count as valid red): $crash_why" } }
+    if base_named_fail == 1 || base_named_fail == 2 { return CapsuleResult { capsule_id: capsule.id.clone(), check_digest: capsule.check_digest.clone(), verdict: .Inconclusive, flaky: true, failing_assertion: want, base_runs, reason: "Base run flaky ($base_named_fail/3 red on '$want') -> Inconclusive (Flaky)" } }
+    if base_named_fail != 3 {
+        let why = if base_wrong > 0 { "Base failed wrong assertion ($base_wrong/3), expected '$want'" } else { "Base did not fail on '$want' ($base_pass/3 passed)" }
+        return CapsuleResult { capsule_id: capsule.id.clone(), check_digest: capsule.check_digest.clone(), verdict: .Blocked, failing_assertion: want, base_runs, reason: why }
+    }
+    let (head_pass, head_fail): (u8, u8) = (0, 0)
+    for i in 1..4u8 {
+        let run = CapsuleExecutor.run_once(capsule, head_ref, "head", i)
+        match run.outcome { .Passed => head_pass += 1, .AssertionFailed { .. } => head_fail += 1, .Crashed { why } => if crash_why.is_empty() { crash_why = why.clone() } }
+        head_runs.push(run)
+    }
+    if !crash_why.is_empty() { return CapsuleResult { capsule_id: capsule.id.clone(), check_digest: capsule.check_digest.clone(), verdict: .Blocked, failing_assertion: want, base_runs, head_runs, reason: "Head crashed: $crash_why" } }
+    if head_pass == 3 { return CapsuleResult { capsule_id: capsule.id.clone(), check_digest: capsule.check_digest.clone(), verdict: .Passed, failing_assertion: want, base_runs, head_runs, reason: "3/3 base red ($want) -> 3/3 head green" } }
+    if head_pass == 1 || head_pass == 2 { return CapsuleResult { capsule_id: capsule.id.clone(), check_digest: capsule.check_digest.clone(), verdict: .Inconclusive, flaky: true, failing_assertion: want, base_runs, head_runs, reason: "Head run flaky ($head_pass/3 green, $head_fail/3 red) -> Inconclusive (Flaky)" } }
+    CapsuleResult { capsule_id: capsule.id.clone(), check_digest: capsule.check_digest.clone(), verdict: .Failed, failing_assertion: want, base_runs, head_runs, reason: "Head still failing 3/3 on '$want'" }
+}
+
+@derive(std.Json, Eq) pub struct RepoBootRecipe { pub steps: Vec<data.BootStep> = [], pub boot_steps: Vec<data.BootStep> = [] }
+@derive(std.Json) priv struct RaceCheckPayload { note: str, schedule: str, run: u8 }
+
+pub fn is_hex_sha(s: str) -> bool { s.len() == 40 && std.bytes.of_str(s).all({ b => (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F') }) }
+pub fn is_safe_git_ref(r: str) -> bool { !r.is_empty() && r.len() <= 64 && !r.starts_with("-") && !r.contains("..") && std.bytes.of_str(r).all({ ch => std.text.is_ascii_alnum(ch) || ch == '_' || ch == '-' || ch == '.' || ch == '/' || ch == '~' || ch == '^' }) }
+pub fn recipe_fingerprint(steps: Vec<data.BootStep>) -> str { std.json.encode<Vec<data.BootStep>>(steps) }
+
+/// Runs git in `repo` and returns what it printed. The repo's own hooks never run, it is killed with all it started after
+/// `timeout_ms`, and also as soon as the program is ending unless `is_cleanup`.
+priv fn git(repo: str, args: Vec<str>, timeout_ms: u64, is_cleanup: bool = false) -> Result<str, str> needs { Halt, std.sys.Process, std.sys.Clock } {
+    let cmd = std.sys.command("/usr/bin/git"); cmd.args = ["-C", repo.clone(), "-c", "core.hooksPath=/dev/null"]
+    for a in args { cmd.args.push(a.clone()) }
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true }) catch { e => return .Err(e.kind.message()) }
+    let (deadline, exit): (u64, Option<std.sys.Exit>) = (std.sys.Clock.now() + timeout_ms * 1_000_000, .None)
+    let why = "timed out (${timeout_ms}ms)"
+    while std.sys.Clock.now() < deadline {
+        if !is_cleanup && Halt.is_asked() { why = HALTED.clone(); break }
+        match (try child.wait_within(GIT_LOOK_NS)) { .Ok(.Some(code)) => { exit = .Some(code); break }, .Ok(.None) => (), .Err(e) => { why = e.kind.message(); break } }
+    }
+    let (out, err) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
+    if exit.is_some() {
+        while out.len() < MAX_GIT_OUTPUT && (try child.read_stdout_within(mut out, 0)) is .Ok(n) && n > 0 { }
+        while err.len() < MAX_GIT_OUTPUT && (try child.read_stderr_within(mut err, 0)) is .Ok(n) && n > 0 { }
+    }
+    std.sys.IoChild.abort(move child)
+    match exit {
+        .Some(.Code { code: 0 }) => .Ok(std.text.from_utf8_lossy(out).trim().clone())
+        .Some(_) => .Err(base.first_chars(std.text.from_utf8_lossy(err).trim(), 140))
+        .None => .Err(why)
+    }
+}
+
+/// Resolves any safe git ref inside `repo` to its canonical 40-char lowercase commit SHA.
+pub fn resolve_commit_sha(repo: str, git_ref: str, timeout_ms: u64 = DEFAULT_GIT_TIMEOUT_MS) -> Result<str, str> needs { Halt, std.sys.Process, std.sys.Clock } {
+    if repo.is_empty() { return .Err("missing repository path") }
+    if !is_safe_git_ref(git_ref) { return .Err("invalid git ref") }
+    match git(repo, ["rev-parse", "--verify", "${git_ref}^{commit}"], timeout_ms) {
+        .Ok(sha) => if is_hex_sha(sha) { .Ok(std.text.lower(sha)) } else { .Err("resolved git ref '$git_ref' is not a 40-char commit SHA") }
+        .Err(why) => .Err("cannot resolve git ref '$git_ref': $why")
+    }
+}
+
+/// Reads optional `clawban-workshop.json` or `.clawban/workshop.json` boot steps safely (rejects symlinks & escapes).
+pub fn load_repo_boot_recipe(root: str) -> Result<Option<Vec<data.BootStep>>, str> needs { std.sys.Fs } {
+    for rel in ["clawban-workshop.json", ".clawban/workshop.json"] {
+        let p = std.path.join(root, rel)
+        if !outside.is_below(p, root) { continue }
+        let .Ok(st) = (try std.sys.Fs.lstat(p)) else { continue }
+        if !(st.kind is .File) || st.len > MAX_RECIPE_BYTES { return .Err("unapproved or missing boot recipe: invalid '$rel'") }
+        let text_opt: Option<str> = try std.sys.Fs.read_text(p)
+        let .Some(text) = text_opt else { return .Err("cannot read '$rel'") }
+        let .Ok(rec) = (try std.json.decode<RepoBootRecipe>(text)) else { return .Err("invalid JSON in '$rel'") }
+        if !rec.steps.is_empty() { return .Ok(.Some(rec.steps)) }
+        if !rec.boot_steps.is_empty() { return .Ok(.Some(rec.boot_steps)) }
+    }
+    .Ok(.None)
+}
+
+/// Validates and topologically orders boot steps (fails closed on empty recipe, unknown deps, cycles, or cwd escape).
+pub fn validate_boot_steps(steps: Vec<data.BootStep>, worktree: str) -> Result<Vec<data.BootStep>, str> {
+    if steps.is_empty() { return .Err("unapproved or missing boot recipe") }
+    let names: Vec<str> = []
+    for s in steps {
+        if s.name.trim().is_empty() || s.command.trim().is_empty() || names.contains(s.name) { return .Err("unapproved or missing boot recipe: invalid step") }
+        if s.command.contains("\0") || s.cwd.contains("\0") || s.args.any({ a => a.contains("\0") }) { return .Err("boot step contains NUL byte") }
+        if !s.cwd.is_empty() && (s.cwd.split("/").contains("..") || (s.cwd.starts_with("/") && s.cwd != worktree && !outside.is_below(s.cwd, worktree))) { return .Err("boot step cwd escapes worktree") }
+        names.push(s.name.clone())
+    }
+    for s in steps { for dep in s.depends_on { if !names.contains(dep) { return .Err("boot step '${s.name}' depends on unknown step '$dep'") } } }
+    let (ordered, done): (Vec<data.BootStep>, Vec<str>) = ([], [])
+    while ordered.len() < steps.len() {
+        let progressed = false
+        for s in steps { if !done.contains(s.name) && s.depends_on.all({ d => done.contains(d) }) { ordered.push(s.clone()); done.push(s.name.clone()); progressed = true } }
+        if !progressed { return .Err("cyclic dependency in boot recipe") }
+    }
+    if data.recipe_problem(ordered) is .Some(why) { return .Err(why) }
+    .Ok(ordered)
+}
+
+priv fn lookup_json_field(body: str, anchor: str) -> Option<str> {
+    let raw = if anchor.trim().starts_with("json:") { anchor.trim()[5..].trim() } else { anchor.trim() }
+    let want = if raw.starts_with("$") { raw.clone() } else { "$.$raw" }
+    workshop.flatten_json_paths(body).find({ e => e.path == want }).map({ move e => e.value })
+}
+priv fn fail_assert(name: str, detail: str) -> RunOutcome { .AssertionFailed { assertion: name.clone(), detail: detail.clone() } }
+
+/// Evaluates any `CapsuleAssertion` against a live HTTP response from the authenticated S4 front door.
+pub fn evaluate_assertion(assertion: CapsuleAssertion, res: HttpExchangeRes) -> RunOutcome {
+    if !res.error.is_empty() { return .Crashed { why: res.error.clone() } }
+    if res.status == 0 { return .Crashed { why: "no HTTP response from front door" } }
+    let (name, want) = (assertion.name.clone(), assertion.expected.trim().clone())
+    match assertion.kind {
+        .HttpStatus | .StatusEquals => if "${res.status}" == want { .Passed } else { fail_assert(name, "HTTP status ${res.status} != expected $want") }
+        .JsonFieldEquals | .CountEquals => match lookup_json_field(res.body, assertion.anchor) {
+            .Some(got) => if got == want { .Passed } else { fail_assert(name, "${assertion.anchor}='$got' != expected '$want'") }
+            .None => fail_assert(name, "JSON field '${assertion.anchor}' missing (HTTP ${res.status})")
+        }
+        .BodyContains | .TextContains => if res.body.contains(assertion.expected) { .Passed } else { fail_assert(name, "body missing '${assertion.expected}'") }
+        .BodyNotContains => if !res.body.contains(assertion.expected) { .Passed } else { fail_assert(name, "body contained forbidden '${assertion.expected}'") }
+        .HeaderEquals => {
+            let (hdr_name, got) = (if assertion.anchor.trim().starts_with("header:") { assertion.anchor.trim()[7..].trim() } else { assertion.anchor.trim() }, "")
+            for (k, v) in res.headers { if std.text.eq_ignore_ascii_case(k.trim(), hdr_name) { got = v.trim().clone(); if got == want { return .Passed } } }
+            fail_assert(name, "header '$hdr_name'='$got' != expected '$want'")
+        }
+        .TextEquals => if res.body.trim() == want { .Passed } else { fail_assert(name, "body != expected '$want'") }
+        .ElementVisible => if res.status >= 200 && res.status < 400 && (assertion.expected.is_empty() || res.body.contains(assertion.expected)) { .Passed } else { fail_assert(name, "element '${assertion.anchor}' not visible (HTTP ${res.status})") }
+        .NoteSynced => {
+            let (synced, rendered, committed) = (lookup_json_field(res.body, "$.synced") ?? "", lookup_json_field(res.body, "$.rendered") ?? "", lookup_json_field(res.body, "$.committed") ?? "")
+            let ok = if want == "synced" || want == "true" { synced == "true" || (!rendered.is_empty() && rendered == committed) } else { rendered == want || synced == want }
+            if ok { .Passed } else { fail_assert(name, "rendered='$rendered' != committed='$committed'") }
+        }
+    }
+}
+
+priv fn merge_cookies(existing: str, headers: Vec<(str, str)>) -> str {
+    let pairs: Vec<str> = [p.trim().clone() for p in existing.split(";") if !p.trim().is_empty()]
+    for (k, v) in headers {
+        if !std.text.eq_ignore_ascii_case(k.trim(), "set-cookie") { continue }
+        let pair = v[..(try v.find(";")).ok() ?? v.len()].trim().clone()
+        let eq = (try pair.find("=")).ok() ?? 0
+        if eq == 0 || pair.starts_with("__clawban_ws_") { continue }
+        let cname = pair[..eq].trim()
+        if pairs.find_index({ p => p.starts_with("$cname=") }) is .Some(i) { pairs[i] = pair } else { pairs.push(pair) }
+    }
+    std.text.join(pairs, "; ")
+}
+
+priv fn norm_route(r: str) -> str { if r.trim().starts_with("/") { r.trim().clone() } else { "/" } }
+priv fn split_method_path(kind: str, anchor: str, fallback_route: str) -> (str, str) {
+    let a = anchor.trim()
+    for m in ["GET ", "POST ", "PUT ", "DELETE ", "PATCH "] { if a.starts_with(m) { return (m.trim().clone(), norm_route(a[m.len()..])) } }
+    (match kind { "http_post" => "POST", "http_put" => "PUT", "http_delete" => "DELETE", _ => "GET" }, if a.starts_with("/") { a.clone() } else { norm_route(fallback_route) })
+}
+
+priv fn execute_capsule_steps(capsule: Capsule, index: u8, world: BootedWorld) -> HttpExchangeRes needs { CapsuleWorldRuntime } {
+    let cookie = ""
+    if !capsule.steps.any({ s => s.kind == "login" }) && !capsule.persona.is_empty() && capsule.persona != "http" && capsule.persona != "none" && capsule.persona != "guest" {
+        let lr = CapsuleWorldRuntime.request(world, HttpExchangeReq { method: "GET", path: "/login?user=${capsule.persona}" }, cookie, DEFAULT_REQ_TIMEOUT_MS)
+        if !lr.error.is_empty() || lr.status == 0 { return lr }
+        if lr.status >= 200 && lr.status < 400 { cookie = merge_cookies(cookie, lr.headers) }
+    }
+    if capsule.steps.is_empty() { return CapsuleWorldRuntime.request(world, HttpExchangeReq { method: "GET", path: norm_route(capsule.start_route) }, cookie, DEFAULT_REQ_TIMEOUT_MS) }
+    let last = HttpExchangeRes {}
+    for step in capsule.steps {
+        let (val, anc) = (step.value.replace("{{run}}", "$index"), step.anchor.replace("{{run}}", "$index"))
+        let reqs: Vec<HttpExchangeReq> = if step.kind == "login" {
+            [HttpExchangeReq { method: if val.is_empty() { "GET" } else { "POST" }, path: if anc.starts_with("/") { anc } else { "/login?user=${capsule.persona}" }, body: val }]
+        } else if step.kind == "http_duplicate" {
+            let (p, b) = (if anc.starts_with("/") { anc } else { norm_route(capsule.start_route) }, if !val.is_empty() { val } else { "{\"event_id\":\"evt_cap_$index\",\"amount_cents\":4900,\"run\":$index}" })
+            [HttpExchangeReq { method: "POST", path: p.clone(), body: b.clone() }, HttpExchangeReq { method: "POST", path: p, body: b }]
+        } else if step.kind == "click" && capsule.assertion.kind is .NoteSynced {
+            [HttpExchangeReq { method: "POST", path: if capsule.start_route.starts_with("/api/") { capsule.start_route.clone() } else { "/api/race-check" }, body: std.json.encode<RaceCheckPayload>(RaceCheckPayload { note: "v2-fresh", schedule: capsule.schedule_json.clone(), run: index }) }]
+        } else { let (m, p) = split_method_path(step.kind, anc, capsule.start_route); [HttpExchangeReq { method: m, path: p, body: val }] }
+        for req in reqs {
+            let r = CapsuleWorldRuntime.request(world, req, cookie, DEFAULT_REQ_TIMEOUT_MS)
+            if !r.error.is_empty() || r.status == 0 { return r }
+            cookie = merge_cookies(cookie, r.headers); last = r
+        }
+    }
+    last
+}
+
+priv fn remove_tree(path: str) needs { std.sys.Process } {
+    let cmd = std.sys.command("/bin/rm"); cmd.args = ["-rf", path.clone()]; cmd.timeout_ns = DEFAULT_GIT_TIMEOUT_MS * 1_000_000
+    let _ = (try std.sys.Process.run_status(cmd)).is_ok()
+}
+/// Forced twice, as a worktree whose checkout was killed is still locked.
+priv fn cleanup_worktree(repo: str, wt_dir: str) needs { Halt, std.sys.Process, std.sys.Clock } {
+    let _ = git(repo, ["worktree", "remove", "--force", "--force", wt_dir.clone()], DEFAULT_GIT_TIMEOUT_MS, true).is_ok()
+    remove_tree(wt_dir)
+    let _ = git(repo, ["worktree", "prune"], DEFAULT_GIT_TIMEOUT_MS, true).is_ok()
+}
+
+/// The process that made the worktree folder `name` (`cap-<pid>-<nonce>`).
+pub fn worktree_owner(name: str) -> Option<u64> {
+    let parts = name.split("-")
+    if parts.len() < 3 || parts[0] != "cap" { return .None }
+    let pid: Option<u64> = try std.text.parse_u64(parts[1])
+    if pid is .Some(n) && n > 1 && n <= 2_147_483_647 { .Some(n) } else { .None }
+}
+
+/// Removes the worktrees under `root` that a killed `clawban-workshop` left behind, and returns how many. One whose process still
+/// lives stays, as does a link. Their repos forget them at the `git worktree prune` after the next Capsule run there.
+pub fn reap_stale_worktrees(root: str = CAPSULE_WORKTREE_ROOT) -> u32 needs { std.sys.Fs, std.sys.Process } {
+    if !((try std.sys.Fs.lstat(root)) is .Ok(top) && top.kind is .Dir) { return 0 }
+    let .Ok(entries) = (try std.sys.Fs.list(root)) else { return 0 }
+    let removed: u32 = 0
+    for entry in entries {
+        let .Some(owner) = worktree_owner(entry.name) else { continue }
+        if owner == std.sys.Process.pid().to_u64() || !((try std.sys.Process.kill(owner, 0)) is .Err(gone) && gone.code == std.os.ESRCH) { continue }
+        let dir = std.path.join(root, entry.name)
+        if !((try std.sys.Fs.lstat(dir)) is .Ok(st) && st.kind is .Dir) { continue }
+        remove_tree(dir)
+        removed += 1
+    }
+    removed
+}
+priv fn elapsed_ms(t0: u64) -> f64 needs { std.sys.Clock } { let now = std.sys.Clock.now(); if now >= t0 { (now - t0).to_f64() / 1_000_000.0 } else { 0.0 } }
+priv fn crashed_run(phase: str, index: u8, t0: u64, why: str) -> SingleRun needs { std.sys.Clock } { SingleRun { phase: phase.clone(), index, outcome: .Crashed { why: why.clone() }, duration_ms: elapsed_ms(t0) } }
+
+/// Universal repo-agnostic Capsule executor: resolves commit SHA, checks out an isolated detached git worktree,
+/// verifies the repo's approved boot recipe (fails closed if missing/unapproved/mismatched), boots behind an S4
+/// authenticated loopback front door with S2 schedule loaded, evaluates real HTTP/JSON/header/status assertions,
+/// and guarantees 0 leaked worktrees, 0 orphan PIDs, and 0 leaked sockets via `defer`.
+pub layer WorldCapsuleExecutor(repo: str, approved_steps: Vec<data.BootStep>, limits: Limits): CapsuleExecutor
+    needs { CapsuleWorldRuntime, Halt, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    fn run_once(capsule: Capsule, target_ref: str, phase: str, index: u8) -> SingleRun {
+        let t0 = std.sys.Clock.now()
+        if Halt.is_asked() { return crashed_run(phase, index, t0, HALTED) }
+        if approved_steps.is_empty() { return crashed_run(phase, index, t0, "unapproved or missing boot recipe") }
+        let sha = match resolve_commit_sha(repo, target_ref, limits.git_ms) { .Ok(s) => s, .Err(why) => return crashed_run(phase, index, t0, why) }
+        let _ = (try std.sys.Fs.create_dir_mode(CAPSULE_WORKTREE_ROOT, 448)).is_ok()
+        let nonce_opt: Option<Vec<u8>> = try std.sys.Random.bytes(8)
+        let wt_dir = std.path.join(CAPSULE_WORKTREE_ROOT, "cap-${std.sys.Process.pid()}-${match nonce_opt { .Some(b) => std.text.to_hex(b), .None => "$index-${std.sys.Clock.now()}" }}")
+        defer cleanup_worktree(repo, wt_dir)
+        if git(repo, ["worktree", "add", "--detach", wt_dir.clone(), sha], limits.git_ms) is .Err(why) { return crashed_run(phase, index, t0, "git worktree add failed: $why") }
+        match load_repo_boot_recipe(wt_dir) {
+            .Err(why) => return crashed_run(phase, index, t0, why)
+            .Ok(.Some(wt_steps)) => if recipe_fingerprint(wt_steps) != recipe_fingerprint(approved_steps) { return crashed_run(phase, index, t0, "unapproved or missing boot recipe: worktree recipe differs from approved commands") }
+            .Ok(.None) => ()
+        }
+        let ordered = match validate_boot_steps(approved_steps, wt_dir) { .Ok(l) => l, .Err(why) => return crashed_run(phase, index, t0, why) }
+        let world = match CapsuleWorldRuntime.boot(repo, wt_dir, CAPSULE_WORKTREE_ROOT, ordered, capsule.schedule_json, limits) { .Ok(w) => w, .Err(why) => return crashed_run(phase, index, t0, why) }
+        defer CapsuleWorldRuntime.stop(world)
+        SingleRun { phase: phase.clone(), index, outcome: evaluate_assertion(capsule.assertion, execute_capsule_steps(capsule, index, world)), duration_ms: elapsed_ms(t0) }
+    }
+}

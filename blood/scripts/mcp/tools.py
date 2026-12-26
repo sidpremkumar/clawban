@@ -7,6 +7,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts/store"))
+from state import boards
 SAMPLES = ROOT / "tables/samples"
 AT = "2026-03-01T09:00:00Z"
 TOOLS = json.loads((SAMPLES / "tools.json").read_text())
@@ -137,7 +139,7 @@ class Clawban:
 
     def house(self):
         """All there is of the board that nobody but the user's own agents may touch."""
-        all = json.loads((self.home / "workspace.json").read_text())
+        all = boards(self.home)
         return [b for b in all["boards"] if b["id"] == HOUSE], [c for c in all["cards"] if c["boardID"] == HOUSE]
 
     def told(self):
@@ -216,7 +218,7 @@ def lists_the_tools(c):
     """An engine or a server without tools fails here, and in `answers_everything`."""
     for bearer in None, *map(token, PANES):
         status, said = c.http("GET", "/tools", bearer=bearer)
-        assert status == 200 and in_order(said["tools"]) == in_order(TOOLS)
+        assert status == 200 and in_order(said["tools"][:55]) == in_order(TOOLS) and [t["name"][:17] for t in said["tools"][55:]] == ["clawban_workshop_"] * 6 + ["clawban_usage"]
     assert len(ASKED) == 55 and {f"clawban_{tool}" for tool in ASKED} == {t["name"] for t in TOOLS}
 
 

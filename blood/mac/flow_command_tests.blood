@@ -1,0 +1,234 @@
+/// The bar in the whole window: where it leads and back, what it is given to look in, and that nothing it only heard is done.
+namespace mac
+
+/// These words stand in the bar, which opens for them.
+fn Rig.asks_bar(mut r: Rig, words: str) { r.hear(.Command { what: .Open { text: words.clone() } }) }
+fn Rig.enters_bar(mut r: Rig) { r.hear(.Command { what: .Words { what: .Submit } }) }
+/// Typed, letter for letter, as a hand does it.
+fn Rig.types_bar(mut r: Rig, words: str) { r.hear(.Command { what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: words.clone() } } } }) }
+
+/// ⌘K, words and Return.
+priv fn Rig.jumps(mut r: Rig, words: str) {
+    r.hear(.Do { it: .Clawban })
+    r.types_bar(words)
+    r.enters_bar()
+}
+
+/// Home, with the work of `samples.flow()`, as the engine gives them to the bar.
+fn at_home() -> Rig needs { std.test.Asserts } {
+    let r = working()
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+    r.press("Home, ")
+    let _ = r.commands()
+    r
+}
+priv const MOORS: str = "Moor the ferry"
+
+test "a name and Return go there at once, and Back and Forward go between the places" {
+    let r = at_home()
+    r.jumps(MOORS)
+    assert !r.a.window.command.bar.is_open() && r.a.window.side.on is .Work && r.a.window.work.screen.open == .Some(.Card(samples.id(0x72)))
+    r.jumps("Reviews")
+    assert r.a.window.side.on is .Pulls
+    r.jumps("Garden")
+    assert r.a.window.side.on == .Board(samples.beds_board())
+    r.hear(.Do { it: .Back })
+    assert r.a.window.side.on is .Pulls
+    r.hear(.Do { it: .Back })
+    assert r.a.window.side.on is .Work && r.a.window.work.screen.open == .Some(.Card(samples.id(0x72)))
+    r.hear(.Do { it: .Back })
+    assert r.a.window.side.on is .Home
+    r.hear(.Do { it: .Forward })
+    assert r.a.window.work.screen.open == .Some(.Card(samples.id(0x72)))
+    assert r.commands().is_empty()
+}
+
+test "Back goes from what Clawban knows of a project to the list, and from there to where the user was" {
+    let r = at_home()
+    r.jumps("Work")
+    assert r.a.window.side.on is .Work && r.a.window.work.screen.open.is_none()
+    r.a.goes_for_test(.Memory(samples.pier()))
+    r.hear(.Minute)
+    assert r.a.window.work.screen.shows_known() && r.a.window.work.screen.project == .Some(samples.pier())
+    r.hear(.Do { it: .Back })
+    assert r.a.window.side.on is .Work && !r.a.window.work.screen.shows_known()
+    r.hear(.Do { it: .Back })
+    assert r.a.window.side.on is .Home
+}
+priv fn Mac.goes_for_test(mut a: Mac, place: screens.command.FlowPlace) { let cmds = ui.Cmds.new<Msg>(); a.goes(place, mut cmds) }
+
+test "the bar opens from every place of the window, and the same key closes it" {
+    let r = at_home()
+    for on in [sidebar.On.Home, .Work, .Bridge, .Pulls, .Workshop, .Board(samples.pier())] {
+        r.a.window.side.on = on
+        r.hear(.Minute)
+        r.hear(.Do { it: .Clawban })
+        assert r.a.window.command.bar.is_open() && r.says("Esc closes")
+        r.hear(.Do { it: .Clawban })
+        assert !r.a.window.command.bar.is_open() && r.a.window.side.on == on
+    }
+}
+
+test "from inside Workshop a task is one Return away, with the sidebar as it was, and Back leads to Workshop" {
+    let r = at_home()
+    r.hear(.Do { it: .ToggleWorkshop })
+    assert r.a.window.side.on is .Workshop
+    r.jumps(MOORS)
+    assert r.a.window.side.on is .Work && !r.a.window.side.hidden && r.a.window.work.screen.open == .Some(.Card(samples.id(0x72)))
+    r.hear(.Do { it: .Back })
+    assert r.a.window.side.on is .Workshop
+}
+
+test "a task's app opens in Workshop, and its Back leads to where the user was and not to the board" {
+    let r = at_home()
+    r.a.goes_for_test(.Live(samples.id(0x72), ""))
+    r.hear(.Minute)
+    assert r.a.window.side.on is .Workshop && r.a.window.workshop.taking_over == .Some(samples.id(0x72)) && r.says("Home")
+    r.hear(.Do { it: .Back })
+    assert r.a.window.side.on is .Home
+}
+
+test "Settings open at the section that was named" {
+    let r = at_home()
+    r.hear(.Do { it: .Clawban })
+    r.types_bar("open voice settings")
+    r.press("Voice")
+    assert r.a.window.prefs.is_open() || r.a.window.prefs.to is .Some(_)
+    assert !r.a.window.command.bar.is_open()
+}
+
+test "what is to be done goes to the engine only once it was read and confirmed, as the user's own" {
+    let r = at_home()
+    r.jumps("tell moor the ferry: take the left one")
+    assert r.a.window.command.bar.is_open() && r.says("To: Moor the ferry") && r.commands().is_empty()
+    r.enters_bar()
+    let orders = std.mem.replace(mut r.a.window.orders, [])
+    let sent = [one.clone() for one in orders if one is .Act { origin: .KeyboardShortcut, .. }]
+    assert sent.len() == 1 && sent[0] is .Act { command: .Agent(.Send { text, .. }), .. } && text == "take the left one"
+}
+
+test "a merge that was heard goes out as a proposal, the engine's no is shown, and only the button merges" {
+    let r = at_home()
+    r.brings(.AllPulls, .AllPulls(data.PullsPage { repos: [data.RepoPulls { repo: "acme/garden", pulls: [data.PullRow { pull: data.Pull { number: 84, title: "Rinse the cans", url: "https://github.com/acme/garden/pull/84", state: .Open, checks: .Passing, review: .Approved, head: .Some("c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00") } }] }] }))
+    r.hear(.Voice { what: .Heard("merge PR 84") })
+    assert r.a.window.command.bar.is_open()
+    let orders = std.mem.replace(mut r.a.window.orders, [])
+    let (n, is_heard): (u64, bool) = (0, true)
+    let merges: u64 = 0
+    for one in orders { if one is .Act { n: at, command: .Pull(_), origin, .. } { n = at; merges += 1; is_heard = origin == .VoiceProposed } }
+    assert merges == 1 && is_heard
+    r.came(.Ended { n, how: .Refused(data.Refused { why: "Only your own press merges a pull request. Nothing was done." }) })
+    assert r.says("Only your own press merges a pull request")
+    // Return isn't enough for what was heard.
+    r.enters_bar()
+    assert r.commands().is_empty()
+    r.press("Merge")
+    let pressed = [one.clone() for one in r.a.window.orders if one is .Act { command: .Pull(_), origin: .UiGesture, .. }]
+    assert pressed.len() == 1
+}
+
+test "nothing is heard while the window is closed or something else is asked" {
+    let r = at_home()
+    r.hear(.Closed)
+    r.hear(.Voice { what: .Heard("open work") })
+    assert r.a.window.side.on is .Home && !r.a.window.command.bar.is_open()
+    r.hear(.Reopened)
+    r.hear(.Do { it: .NewBoard })
+    r.hear(.Voice { what: .Heard("open work") })
+    assert !r.a.window.command.bar.is_open() && r.a.window.side.on is .Home
+}
+
+test "at rest the bar is along the bottom, beside a box to write in it is small and off that box, and over an app it is gone" {
+    let r = at_home()
+    assert r.a.window.rests() == .Bar && r.says("Clawban: Go anywhere")
+    r.jumps("Water the beds by themselves")
+    assert r.a.window.rests() == .Pill && r.a.window.work.screen.open is .Some(.Mission { .. })
+    for (w, h) in [(1280.0f32, 800.0f32), (960.0, 700.0), (1600.0, 1000.0)] {
+        r.sized(w, h)
+        let (.Some(pill), .Some(box)) = (r.w.rect_of(ui.key("mac").child("command_pill").child("place").child("all")), r.w.rect_of(r.a.window.work.screen.composer_id())) else { assert false; return }
+        assert pill.x >= 0.0 && pill.x + pill.w <= w && pill.y + pill.h <= h
+        assert pill.x >= box.x + box.w || pill.x + pill.w <= box.x || pill.y >= box.y + box.h || pill.y + pill.h <= box.y
+    }
+    r.hear(.Do { it: .ToggleWorkshop })
+    assert r.a.window.rests() == .Away
+}
+
+test "what was to be done is there again after a new start, and nothing of a question is kept" {
+    let r = at_home()
+    r.hear(.Do { it: .Clawban })
+    r.types_bar("tell moor the ferry: take the left one")
+    assert r.a.work().command == "tell moor the ferry: take the left one"
+    let again = at_home()
+    again.a.restore(recover.Start { work: recover.Work { command: r.a.work().command } })
+    again.hear(.Do { it: .Clawban })
+    assert again.says("To: Moor the ferry") && again.commands().is_empty()
+    r.hear(.Command { what: .Close })
+    r.hear(.Do { it: .Clawban })
+    r.asks_bar("what is running?")
+    assert r.a.work().command == ""
+}
+
+test "a press on the resting bar gives it the keyboard: Return opens, and Escape goes back to what was there" {
+    let r = at_home()
+    r.press("Clawban: Go anywhere")
+    assert r.a.window.command.bar.is_open() && r.w.focused() == r.a.window.command.bar.field_id()
+    r.presses_key(.Escape)
+    assert !r.a.window.command.bar.is_open() && r.a.window.side.on is .Home
+    r.press("Clawban: Go anywhere")
+    r.types_bar("Moor")
+    r.presses_key(.Enter)
+    assert !r.a.window.command.bar.is_open() && r.a.window.work.screen.open == .Some(.Card(samples.id(0x72)))
+}
+
+/// Harbour with one task, whose pull request is #84 and whose repository's commands were approved before.
+priv fn Rig.has_app(mut r: Rig, repo: str) -> data.CardPage {
+    let (id, column) = (samples.id<base.of.Card>(0x72), number<base.of.Column>(11))
+    let pull = data.Pull { number: 84, title: "Oil the winch", url: "https://github.com/acme/harbour/pull/84", state: .Open, checks: .Passing, review: .None, branch: .Some("ferry") }
+    let row = data.CardRow { id, board: samples.pier(), column, order: json.Order {}, title: MOORS, branch: .Some("ferry"), pulls: [pull] }
+    r.brings(.Board(samples.pier()), .Board(data.BoardPage {
+        board: data.Board {
+            id: samples.pier(), name: "Harbour", sort_order: json.Order {}, created_at: base.Moment { ms: 0 }, columns: [json.keep(data.Column { id: column, name: "Doing", role: .InProgress })]
+            rex: .Some(json.keep(data.RexWorkspace { repo_path: repo.clone(), repo_title: "Harbour", base_branch: "main" }))
+        }
+        cards: [row.clone()]
+    }))
+    r.a.window.workshop.screen.approved_repos = [repo.clone()]
+    data.CardPage { card: data.Card { id, board_id: samples.pier(), column_id: column, title: MOORS, sort_order: json.Order {}, created_at: base.Moment { ms: 0 }, updated_at: base.Moment { ms: 0 } }, row }
+}
+/// The page of the task comes, Workshop does what waits, and so many programs would start.
+priv fn Rig.boots(mut r: Rig, host: u64, page: data.CardPage) -> u64 needs { shell.Stages, ui.WindowHost, std.sys.Fs, std.sys.Random, outside.Hashes } {
+    r.brings(.Card(page.card.id), .Card(page.clone()))
+    for _ in 0..2 { let _ = r.a.sync_workshop(.Some(host)); r.hear(.Front { is: true }) }
+    let n: u64 = 0
+    for one in r.a.window.orders { if one is .Workshop(.BootWorld { .. }) { n += 1 } }
+    n
+}
+
+test "a pull request or an app that was heard starts nothing, also in an approved repository, until the user presses the button" {
+    let host: u64 = 141
+    provide { shell.Stages, ui.WindowHost, std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "heard")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let repo = dir.join("app")?
+        std.sys.Fs.make_dir_all(std.path.join(repo, ".git"))?
+        std.sys.write_text(std.path.join(repo, ".git/HEAD"), "ref: refs/heads/ferry")?
+        std.sys.write_text(std.path.join(repo, "clawban-workshop.json"), "{\"steps\":[{\"name\":\"app\",\"command\":\"/bin/echo\",\"args\":[\"up\"],\"cwd\":\"\",\"ready_path\":\"/\"}]}")?
+        for words in ["PR 84", "take over", "PR 8"] {
+            let r = at_home()
+            let page = r.has_app(repo)
+            r.hear(.Voice { what: .Heard(words.clone()) })
+            assert !(r.a.window.side.on is .Workshop)
+            std.test.assert_eq("$words, heard", r.boots(host, page), 0)
+            if words == "PR 84" { assert r.a.window.side.on is .Pulls && !r.a.window.command.bar.is_open(); continue }
+            assert r.a.window.command.bar.is_open() && r.says("Nothing has started.")
+            r.enters_bar()
+            assert !(r.a.window.side.on is .Workshop)
+            std.test.assert_eq("$words, Return", r.boots(host, page), 0)
+            // The press is the user's yes, and the repository was approved before.
+            r.press("Open App")
+            assert r.a.window.side.on is .Workshop
+            std.test.assert_eq("$words, pressed", r.boots(host, page), 1)
+        }
+        shell.Stages.close_all()
+    }
+}

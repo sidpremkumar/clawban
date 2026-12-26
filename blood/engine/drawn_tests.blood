@@ -155,6 +155,6 @@ test "a canvas is read with its page, or it says why there is none" {
         assert is_refused(b.ask(at.listener, app, what.clone())?, "The canvas's page isn't there any more.")
         files.Folder.open(at.dir.join("canvases")?)?.save("plan.html", std.bytes.of_str("<p>Plan</p>"))?
         assert b.ask(at.listener, app, what.clone())? is .Page(.Canvas(page)) && page.html == "<p>Plan</p>" && page.canvas.title == "Plan"
-        provide { InCloud("plan.html") } { assert is_refused(b.ask(at.listener, app, what.clone())?, "The canvas's page is only in iCloud. Download it in Finder, and try again.") }
+        provide { InCloud("plan.html") } { assert is_refused(b.ask(at.listener, app, what.clone())?, "The canvas's page can't be read.") }
     }
 }

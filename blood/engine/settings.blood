@@ -53,7 +53,6 @@ priv fn still(was: Option<data.Trouble>, why: data.Refused, at: base.Moment) -> 
 priv fn Owner.save_again(mut o: Owner, at: base.Moment) -> Vec<str> needs { Keeper } fails { data.Refused } {
     let stays: Vec<str> = []
     if o.left_behind is .Some(_) { stays.push("What an older Clawban left is tried again when Clawban's engine starts next.") }
-    if o.without_notes is .Some(_) { stays.push("The disk with your boards still can't mark what Clawban wrote, and saving again doesn't change that.") }
     if o.trouble.is_none() && o.settings_trouble.is_none() {
         if stays.is_empty() { return stays }
         fail data.Refused { why: std.text.join(stays, " ") }
@@ -107,17 +106,23 @@ priv fn left_out(settings: data.Settings, cli: data.RexCli) -> Vec<str> {
 /// `settings` with one other value, which has to be of the kind that its row in `tables` says. Everything else stays, also what
 /// this build doesn't know.
 fn with_setting(settings: json.Kept<data.Settings>, key: str, value: str) -> json.Kept<data.Settings> fails { data.Refused } {
-    if !tables.settings().any({ s => s.key == key }) { fail data.Refused { why: "Clawban has no such setting.", quoted: key.clone() } }
+    let .Some(row) = tables.settings().find({ s => s.key == key }) else { fail data.Refused { why: "Clawban has no such setting.", quoted: key.clone() } }
     let bad: data.Refused = data.Refused { why: "That is no value for this setting.", quoted: key.clone() }
+    // What hears may not speak, and the other way round, though both are of one kind.
+    if row.kind == "VoiceBackend" && !row.choices.any({ one => one.0 == value }) { fail bad }
     // By itself first: in the middle of the others half a value could pass for more than one.
     let _ = json.located(value) catch { _ => fail bad }
     let text: str = std.json.encode<json.Kept<data.Settings>>(settings)
-    try {
+    let next: json.Kept<data.Settings> = try {
         let at: json.Node = json.located(text)?
+        let left: Vec<str> = key.split(".")
         let is_there: bool = for name in key.split(".") {
+            let _ = left.try_remove(0)
             let .Some(inner) = at.get(name) else {
-                // One that isn't set isn't written. Its group always is, so this was the last part of the key.
-                text = json.add(text, at, .Some(name.clone()), value)
+                // One that isn't set isn't written, and neither is a group that came later. Then the rest of the key goes in with it.
+                let whole: str = value.clone()
+                while (try left.pop()) is .Ok(last) { whole = "{\"$last\":$whole}" }
+                text = json.add(text, at, .Some(name.clone()), whole)
                 break false
             }
             at = inner
@@ -125,6 +130,22 @@ fn with_setting(settings: json.Kept<data.Settings>, key: str, value: str) -> jso
         if is_there { text = json.put(text, at.start, at.end, value) }
         std.json.decode<json.Kept<data.Settings>>(text)?
     } catch { std.json.Bad { .. } => fail bad }
+    if !are_packs(next.value.skills_now()) { fail bad }
+    // As it was before anybody changed it, so that the file is what the Rust app writes too.
+    if next.value.voice == .Some(json.keep(data.SettingsVoice {})) { next.value.voice = .None }
+    if next.value.skills == .Some(json.keep(data.SettingsSkills {})) { next.value.skills = .None }
+    next
+}
+
+/// The most packs and trusted repositories, and how long one's name or folder can be.
+const MOST_PACKS: u64 = 100
+const LONGEST_PACK: u64 = 1_024
+
+/// A trusted folder is a whole and plain path, so that nobody reads one there and gets another.
+priv fn are_packs(s: data.SettingsSkills) -> bool {
+    s.selected_packs.len() <= MOST_PACKS && s.trusted_repos.len() <= MOST_PACKS
+        && s.selected_packs.all({ one => one != "" && one.len() <= LONGEST_PACK && base.printable(one) == one })
+        && s.trusted_repos.all({ one => one != "/" && one.len() <= LONGEST_PACK && skills.plain_path(one) == one })
 }
 
 /// The page of the settings. No key or token is in it, not even a part of one.
@@ -191,7 +212,16 @@ fn Owner.has_set_up(mut o: Owner, came: SetUp, at: base.Moment) needs { data.Boa
         // The first look that finds it closed is enough at a start. Later it may only be starting again, so the next look decides.
         if row.service == .T3 { o.t3 = if !row.is_closed { .Fine } else if o.t3 is .Fine { .Missed } else { .Closed } }
     }
-    if came.ready is .Some(now) { o.ready = now.clone() }
+    if came.ready is .Some(now) {
+        // What nobody looked for this time is as it was.
+        let packs: Vec<str> = [key.clone() for key in o.ready.keys() if key.starts_with(data.PACK)]
+        o.ready = now.clone()
+        for key in packs { o.ready.insert(key.clone(), true) }
+    }
+    if came.packs is .Some(all) {
+        o.ready.retain({ key, _ => !key.starts_with(data.PACK) })
+        for one in all { o.ready.insert("${data.PACK}$one", true) }
+    }
     if came.grafana_for is .Some(address) { o.grafana_for = address.clone() }
     if !came.hooks.is_empty() { o.hooks = came.hooks.clone() }
     if came.tools.len() == 1 && !o.tools.is_empty() {
@@ -227,6 +257,6 @@ fn app_done(what: data.AppCommand) needs { outside.RexHooks, outside.Repos } fai
     match what {
         .RexHook { cli, on } => outside.RexHooks.set_hook(cli, on)?
         .Clove { folder, on } => outside.Repos.set_clove(folder, on)?
-        .Set { .. } | .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .Look { .. } | .Open { .. } | .Reread { .. } | .Tools { .. } | .SaveAgain | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Dictate { .. } => fail outside.Failed { fault: .NotReady, why: NOT_YET }
+        .Set { .. } | .SetSecret { .. } | .SignIn | .EndSignIn | .InstallHex | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .Look { .. } | .Open { .. } | .Reread { .. } | .Tools { .. } | .SaveAgain | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Dictate { .. } | .Voice { .. } => fail outside.Failed { fault: .NotReady, why: NOT_YET }
     }
 }

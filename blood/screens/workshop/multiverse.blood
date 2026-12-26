@@ -1,0 +1,119 @@
+/// Workshop Compare Branches UI: 2–3 distinct real branch Worlds with slim 32pt headers, plain-English outcome summary,
+/// opt-in Sync input (off by default), narrow-window 2-pane focus, and calm missing-target pause recovery.
+/// Hides internal `pageZoom` numbers, pixel offsets, `MASTER DRIVER` jargon, and made-up buttons from general UI.
+namespace screens.workshop
+
+priv const PANE_HEADER_H: f32 = 32.0
+
+priv fn pane_outcome(w: workshop.MultiverseWorld) -> (str, kit.Tone) {
+    if !w.missing_anchor.is_empty() { return ("Paused", .RedText) }
+    if w.web.status is .Failed { .. } { return ("Didn't load", .RedText) }
+    let orders = w.effective_orders()
+    if orders > 0 {
+        let lbl = if orders == 1 { "1 order" } else { "$orders orders" }
+        return (lbl, if orders > 1 { .AmberText } else { .Green })
+    }
+    if !w.dom.rendered_note.is_empty() { return (w.dom.rendered_note.clone(), .TextDim) }
+    let reqs = std.num.max(w.web.ring.len(), w.web.flows.len())
+    if reqs > 0 { (if reqs == 1 { "1 request" } else { "$reqs requests" }, .TextDim) }
+    else { (if w.web.status is .Ready { "Ready" } else { "Loading…" }, .TextDim) }
+}
+
+/// The Worlds that have a pane, from left to right.
+priv fn Screen.panes(s: Screen, narrow: bool) -> Vec<u64> {
+    let mv = s.multiverse
+    let visible: Vec<u64> = []
+    if narrow {
+        visible.push(mv.master_index)
+        let sec = if s.mv_secondary_idx < mv.worlds.len() && s.mv_secondary_idx != mv.master_index { s.mv_secondary_idx }
+            else { if mv.master_index == 0 { 1 } else { 0 } }
+        if sec < mv.worlds.len() { visible.push(sec) }
+    } else {
+        for i in 0..mv.worlds.len() { visible.push(i) }
+    }
+    visible
+}
+
+/// Where the pane of `slot` has the divider that it comes out from as Compare opens: 1 at its left, 2 at its right. The World that was on the
+/// canvas already has 0 and stays where it is, and so has one without a pane. No World changes its place for it.
+pub fn Screen.seam_of(s: Screen, slot: u32) -> u64 {
+    let mv = s.multiverse
+    if !mv.active { return 0 }
+    let panes = s.panes(s.narrow_compare())
+    let was = if s.current_world() is .Some(w) { w.id.text() } else { "" }
+    let still = panes.find_index({ i => mv.worlds[i].id == was }) ?? 0
+    let .Some(at) = panes.find_index({ i => mv.worlds[i].slot == slot }) else { return 0 }
+    if at == still { 0 } else if at < still { 2 } else { 1 }
+}
+
+/// Renders the calm Compare header bar (only active when `Layout == CompareWorlds`).
+pub fn draw_multiverse_bar(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    if !s.multiverse.active { return }
+    let mv = s.multiverse
+    let bg = v.style(ui.Style { bg: .Some(t.color(.Column)), pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_XS) })
+    v.col("mv_panel", ui.Box { w: .Fill, gap: kit.SPACE_XS, style: bg }) { mut v =>
+        v.describe(0, "Compare versions")
+        v.row("mv_hdr", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+            let headline = mv.plain_english_summary()
+            let htone: kit.Tone = if mv.is_paused() { .RedText } else if mv.diffs.any({ d => d.diverged }) { .AmberText } else { .Text }
+            v.text("mv_headline", headline, t.strong(mut v, .Meta, htone))
+            v.space()
+            // Narrow window with 3 branches: focus 2 panes and let the user swap the 3rd branch cleanly in the header.
+            if s.narrow_compare() {
+                for j in 0..mv.worlds.len() {
+                    if j == mv.master_index { continue }
+                    let on = j == s.mv_secondary_idx
+                    kit.button(mut v, "mv_pick_$j", mv.worlds[j].branch.clone(), kit.ButtonLook { kind: if on { .Plain } else { .Bare }, on: .Some(on), tint: if on { .Some(t.shade(.Cyan)) } else { .None } }, t, .SelectCompareBranch { index: j })
+                }
+            }
+            kit.button(mut v, "mv_sync", if mv.synced_hands { "Sync input: On" } else { "Sync input: Off" }, kit.ButtonLook { kind: .Plain, on: .Some(mv.synced_hands), tint: if mv.synced_hands { .Some(t.shade(.Cyan)) } else { .None }, tip: "Mirror clicks and typing from the active branch" }, t, .ToggleMultiverseSync)
+            kit.button(mut v, "mv_close", "Done", kit.ButtonLook { kind: .Plain }, t, .CloseMultiverse)
+        }
+        if mv.barrier is .PausedMissingTarget { world_id, branch, anchor } {
+            let rm_idx: u64 = mv.worlds.find_index({ w => w.id == world_id }) ?? 0
+            let pstyle = v.style(ui.Style { bg: .Some(t.laid(t.shade(.Red), 0.12)), border_w: 1.0, border: .Some(t.laid(t.shade(.Red), 0.35)), radius: kit.RADIUS_MD, pad: ui.Insets.xy(kit.SPACE_MD, kit.SPACE_XS) })
+            v.row("mv_pause", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM, style: pstyle }) { mut v =>
+                kit.symbol(mut v, "mv_p_ic", "pause.circle.fill", t.icon(.Meta), t.color(.RedText))
+                v.text("mv_p_msg", "Paused — branch '$branch' doesn't have $anchor.", t.strong(mut v, .Meta, .RedText))
+                v.space()
+                kit.button(mut v, "mv_inspect_diff", "Inspect difference", kit.ButtonLook { kind: .Plain }, t, .InspectCompareDiff)
+                kit.button(mut v, "mv_remove_branch", "Remove branch", kit.ButtonLook { kind: .Bare, tint: .Some(t.shade(.Red)) }, t, .RemoveCompareBranch { index: rm_idx })
+                kit.button(mut v, "mv_resume", "Resume", kit.ButtonLook { kind: .Plain }, t, .ResumeMultiverse)
+            }
+        }
+    }
+    kit.rule(mut v, "mv_rule", t, .Hairline)
+}
+
+/// Renders 2–3 calm full-height branch panes (or 2 focused panes on narrow windows) with slim 32pt headers.
+pub fn draw_multiverse_stages(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let mv = s.multiverse
+    let narrow = s.narrow_compare() || (mv.worlds.len() == 3 && v.vp().w > 0.0 && v.vp().w < 1080.0)
+    v.row("mv_stages", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: v.style(ui.Style { pad: ui.Insets.all(4.0) }) }) { mut v =>
+        for i in s.panes(narrow) {
+            let w = mv.worlds[i]
+            let is_driver = i == mv.master_index
+            let is_paused = !w.missing_anchor.is_empty()
+            let border_color = if is_paused { t.color(.RedText) } else if is_driver { t.color(.Cyan) } else { t.color(.ToolbarBorder) }
+            let border_w: f32 = if is_driver || is_paused { 1.5 } else { 1.0 }
+            let pane_style = v.style(ui.Style { clip_children: true, radius: kit.RADIUS_MD, border_w, border: .Some(border_color), bg: .Some(t.color(.Column)) })
+            let (outcome_lbl, outcome_tone) = pane_outcome(w)
+            v.col("mv_pane_$i", ui.Box { w: .Fill, h: .Fill, style: pane_style }) { mut v =>
+                let hdr_bg = if is_paused { t.laid(t.shade(.Red), 0.10) } else if is_driver { t.laid(t.shade(.Cyan), 0.08) } else { t.color(.Column) }
+                let hdr = v.style(ui.Style { bg: .Some(hdr_bg), pad: ui.Insets.xy(kit.SPACE_MD, 0.0) })
+                v.row("mv_phdr_$i", ui.Box { w: .Fill, h: kit.pt(PANE_HEADER_H), align: .Center, gap: kit.SPACE_SM, style: hdr }) { mut v =>
+                    if is_driver {
+                        v.text("mv_drv_$i", "You're driving", t.strong(mut v, .Micro, .Cyan))
+                    } else {
+                        kit.button(mut v, "mv_mk_master_$i", "Drive", kit.ButtonLook { kind: .Bare, tip: "Make ${w.branch} the driving branch" }, t, .SetMasterDriver { index: i })
+                    }
+                    v.text("mv_br_$i", w.branch, t.strong(mut v, .Mono, if is_paused { .RedText } else { .Text }))
+                    v.space()
+                    v.text("mv_out_$i", outcome_lbl, t.strong(mut v, .Mono, outcome_tone))
+                }
+                kit.rule(mut v, "mv_prule_$i", t, .Hairline)
+                v.col("mv_slot_wrap_$i", ui.Box.fill()) { mut v => v.surface("mv_stage_$i", w.slot, .Fill, .Fill) }
+            }
+        }
+    }
+}

@@ -17,7 +17,14 @@ pub enum Motion {
     Shimmer
     /// The claw from the app icon, opening and closing: an agent has hold of this card and works on it.
     Claw
-    /// The same said by a drop that fills up, over and over.
+    /// The voice's wave, which Metal draws: ribbons that follow what is heard, a ring that breathes while it is written down, and one swell
+    /// that follows what is said. There is one voice, so all of these are one wave, and one goes over into the next.
+    Listens, Thinks, Speaks
+    /// The key is up: the wave falls flat onto the line that the words stand on, and lies there.
+    Settles
+    /// The words are in their field: that line, as wide as they are, runs into the caret at its right end, and nothing is left.
+    Lands
+    /// What the claw says, said by a drop that fills up, over and over.
     Drop
     /// These three lie under everything that Blood draws: a plain ground with a pool of light in its middle, and what comes down on it.
     /// `radius` is how much there is: hundredths of the tone in the pool, or how many work.
@@ -38,6 +45,19 @@ pub enum Motion {
     Creature
 }
 
+/// How what someone opened comes up: it settles in this many seconds, without going past its place.
+pub const COMING: ui.motion.Spring = ui.motion.Spring { duration: 0.2, bounce: 0.0 }
+/// The same for a tooltip.
+pub const HINTING: ui.motion.Spring = ui.motion.Spring { duration: 0.15, bounce: 0.0 }
+/// How strongly a control still shows while it is pressed.
+pub const PRESSED: f32 = 0.85
+
+/// `s` for something that fades in and comes from `dy` points below its place. It is for the topmost node that is new: Blood moves none
+/// whose parent is new too. With `now` it is there at once, as what a key opens all day has to be. With Reduce Motion it only fades.
+pub fn coming(s: ui.Style, spring: ui.motion.Spring, dy: f32, now: bool = false) -> ui.Style {
+    if now { ui.Style { transition: .Snap, ..s } } else { ui.Style { fade_enter: true, enter_dy: dy, transition: .Curve(spring), ..s } }
+}
+
 /// Slots from here on are for what moves. Views of an app's own take lower numbers.
 pub const MOVING_SLOTS: u32 = 0x8000_0000
 
@@ -50,6 +70,7 @@ pub fn moving_slot(motion: Motion, tone: Tone) -> u32 {
 pub fn is_focus_slot(slot: u32) -> bool { slot >= MOVING_SLOTS && (slot - MOVING_SLOTS) / 256 == std.arena.Ordinal.index(Motion.Focus).to_u32() }
 
 /// The one view for all of them. `radius` rounds the comet, the bands and the edges. To some it is another number, as `Motion` says.
+/// For the wave it is how much of the place at the bottom belongs to the words, which it keeps clear of until it falls flat.
 pub fn moving<Msg>(mut v: ui.View<Msg>, key: str, motion: Motion, tone: Tone, w: ui.Sizing, h: ui.Sizing, radius: f32 = 0.0) {
     v.surface_styled(key, moving_slot(motion, tone), w, h, v.style(ui.Style { radius }))
 }

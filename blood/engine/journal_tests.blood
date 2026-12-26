@@ -1,0 +1,281 @@
+/// What waits on the user, as the engine counts it, and its journal.
+namespace engine
+
+priv fn a_plan() -> json.Kept<data.Mission> {
+    json.keep(data.Mission { goal: "Grow", id: MISSION, phase: .Approve, plan_revision: .Some(2), title: "Pond", created_at: AT, updated_at: AT })
+}
+priv fn a_review(number: u64) -> data.PullRow { pull_row(data.Pull { mine: false, review: .ReviewRequired, ..pull_at(number) }) }
+/// The number of the sidebar's boards, of the Bridge, of the page and of the Dock.
+priv fn counts(o: Owner) -> (u32, u64, u32, u32) needs { Rules } fails { data.Refused } {
+    let on_boards: u32 = 0
+    if o.read(.Boards)? is .Boards(page) { for row in page.boards { on_boards += row.waiting(AT) } }
+    let rows: u64 = if o.read(.Bridge)? is .Bridge(all) { data.count_waiting(all, AT) } else { 99 }
+    let total: u32 = if o.read(.NeedsYou)? is .Own(.NeedsYou(page)) { assert page.is_sound(); page.at(AT).total } else { 99 }
+    (on_boards, rows, total, dock_number(o.settings.value, o.needs_you(), AT))
+}
+
+test "a plan without cards is one everywhere, a teammate's pull request is one of no board, and an approval takes the plan away" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac } {
+        let o: Owner = opened("one")?
+        assert counts(o)? == (0, 0, 0, 0)
+        o.tell_waits()
+        let next: json.Kept<data.Workspace> = o.boards.clone()
+        next.value.missions.insert(HOME.text(), [a_plan()])
+        let before: u64 = o.last()
+        assert o.commit(next, AT).is_none()
+        assert counts(o)? == (1, 1, 1, 1) && o.news("one", before).events.contains(.Changed(.Boards))
+        // It is on no board, so only the Bridge's own row in the sidebar has it.
+        before = o.last()
+        o.list(.AllPulls, Needed {}, data.PullsPage { rest: [a_review(9), pull_row(data.Pull { mine: true, ..pull_at(8) })] }, AT)
+        o.tell_waits()
+        assert counts(o)? == (1, 2, 2, 2) && o.needs_you().unlinked_reviews == 1 && o.news("one", before).events.contains(.Changed(.Boards))
+        // Nothing changed, so nobody hears of it.
+        before = o.last()
+        o.tell_waits()
+        assert o.last() == before
+        let done: json.Kept<data.Workspace> = o.boards.clone()
+        done.value.missions.insert(HOME.text(), [])
+        assert o.commit(done, AT).is_none() && counts(o)? == (0, 1, 1, 1)
+    }
+}
+
+test "a mission that waits for a Continue counts on its board, too" {
+    provide { files.Fake, rules.Rules, Missions(.Pauses), Syncs, Plain, files.NoNotes, OnThisMac } {
+        let o: Owner = opened("one")?
+        assert counts(o)? == (1, 1, 1, 1)
+        o.tell_waits()
+        assert counts(o)? == (1, 1, 1, 1)
+    }
+}
+
+const LAKE: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 9 } }
+const ASKED: base.TextId<base.of.InboxItem> = base.TextId<base.of.InboxItem> { text: "ask-1" }
+
+priv fn open_ask(id: str, summary: str, card: Option<base.Id<base.of.Card>> = .None) -> json.Kept<data.InboxItem> {
+    json.keep(data.InboxItem { card_id: card, created_at: AT, detail: "", id: base.TextId<base.of.InboxItem> { text: id.clone() }, kind: .Decision, summary: summary.clone() })
+}
+/// Two boards. The first one asks the user something and has a mission under way, and its first card's agent has a pull request.
+priv fn busy(name: str = "one") -> Owner needs { Rules, Saves } fails { files.Failed, std.json.Bad, data.Refused } {
+    let o: Owner = opened(name)?
+    o.reads_journal()
+    if !o.boards.value.missions.is_empty() { return o }
+    let next: json.Kept<data.Workspace> = o.boards.clone()
+    next.value.boards.push(json.keep(data.Board { id: LAKE, name: "Lake", ..next.value.boards[0].value.clone() }))
+    next.value.boards[0].value.inbox.push(open_ask(ASKED.text, "Which seeds?", .Some(FIRST)))
+    next.value.cards[0].value.agent = .Some(json.keep(data.Agent { pull_requests: [json.keep(data.PullRequest { number: 7, url: SEVEN.clone(), state: .Some(.Open) })], started_at: AT, status: .Running, thread_id: text_id("t") }))
+    next.value.missions.insert(HOME.text(), [json.keep(data.Mission {
+        goal: "Grow", id: MISSION, phase: .Build, title: "Pond", created_at: AT, updated_at: AT, agent_defaults: ["Tabs"]
+        default_records: [json.keep(data.AgentDefaultRecord { id: "AD-1", text: "Tabs", set_at: AT })]
+        questions: [json.keep(data.Question { id: base.Id<base.of.Question> { uuid: std.Uuid { hi: 4, lo: 2 } }, question: "How deep?" })]
+        stages: [json.keep(data.Stage { brief: "", id: base.Id<base.of.Stage> { uuid: std.Uuid { hi: 5, lo: 1 } }, title: "Dig" })]
+    })])
+    let failed: Option<data.Refused> = o.commit(next, AT)
+    assert failed.is_none() && o.diary.journal.last() == 0
+    o
+}
+priv fn mission_in(boards: data.Workspace) -> data.Mission fails { data.Refused } {
+    let all: Vec<json.Kept<data.Mission>> = boards.missions.lookup(HOME.text()) ?? fail data.Refused { why: "No mission." }
+    all[0].value.clone()
+}
+priv fn agent_in(boards: data.Workspace) -> data.Agent fails { data.Refused } { if boards.cards[0].value.agent is .Some(agent) { agent.value.clone() } else { fail data.Refused { why: "No agent." } } }
+/// As a rule leaves the boards: the user picked `words`.
+priv fn decided(o: Owner, words: str, by: data.InboxVoice = .User) -> json.Kept<data.Workspace> {
+    let next: json.Kept<data.Workspace> = o.boards.clone()
+    next.value.boards[0].value.inbox[0].value.resolution = .Some(words.clone())
+    next.value.boards[0].value.inbox[0].value.resolved_at = .Some(AT)
+    next.value.boards[0].value.inbox[0].value.resolved_by = .Some(by)
+    next
+}
+priv fn words_of(o: Owner, board: base.Id<base.of.Board> = HOME) -> Vec<str> { [row.text.clone() for row in o.diary.journal.of(board)] }
+priv fn rows_file(board: base.Id<base.of.Board>) -> str needs { std.sys.Fs } fails { files.Failed } {
+    let bytes: Option<Vec<u8>> = files.Folder.open("$FOLDER/journal")?.load("${board.text()}.jsonl", MOST_BYTES)?
+    std.text.from_utf8_lossy(bytes ?? [])
+}
+
+test "what was decided, proven, merged and what failed each gets a row, and is there after a restart" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac } {
+        let o: Owner = busy()?
+        let before: u64 = o.last()
+        let next: json.Kept<data.Workspace> = decided(o, "Clover")
+        let m: data.Mission = mission_in(next.value)?
+        m.decisions = [json.keep(data.Decision { answer: "Two metres", answered_at: AT, answered_by: .Some(.User), number: 1, question: "How deep?" })]
+        m.questions = []
+        assert m.revise_default("AD-1", "Spaces", AT) == .Some("Tabs")
+        m.stages[0].value.proved_at = .Some(AT)
+        next.value.missions.insert(HOME.text(), [json.keep(m)])
+        let agent: data.Agent = agent_in(next.value)?
+        agent.pull_requests[0].value.state = .Some(.Merged)
+        agent.status = .Failed
+        agent.failed_at = .Some(AT)
+        agent.failure = .Some("RAW-ERROR at /private/thing")
+        next.value.cards[0].value.agent = .Some(json.keep(agent))
+        assert o.commit(next, AT).is_none()
+        assert words_of(o) == ["Which seeds? → Clover", "How deep? → Two metres", "Tabs → Spaces", "Dig: proven", "Water: merged as #7", "Water: the agent failed"] && words_of(o, LAKE).is_empty()
+        let rows: Vec<data.JournalEntry> = o.diary.journal.of(HOME)
+        assert [row.kind for row in rows] == [data.MemoryKind.Decision, .Decision, .Preference, .VerifiedRoute, .VerifiedRoute, .FailedAttempt]
+        assert rows[0].by == .Some(.User) && rows[0].evidence == .Some(.Inbox(ASKED)) && rows[1].evidence is .Some(.Question { .. })
+        assert o.news("one", before).events.contains(.Changed(.Journal)) && !rows_file(HOME)?.contains("RAW-ERROR")
+        // The same boards once more say nothing new.
+        let same: json.Kept<data.Workspace> = o.boards.clone()
+        same.value.cards[1].value.title = "Water"
+        assert o.commit(same, AT).is_none() && rows.len() == o.diary.journal.of(HOME).len()
+        let again: Owner = busy("two")?
+        assert again.diary.journal.of(HOME) == rows && again.diary.journal.last() == 6 && again.boards.value.last_seq == .Some(6)
+    }
+}
+
+/// No row of the journal can be saved.
+layer NoJournal: Keeper needs { Keeper } {
+    fn add_rows(home: str, rows: Vec<data.JournalEntry>) fails { data.Refused } { fail data.Refused { why: "Full." } }
+    fn set_rows(home: str, journal: store.Journal, board: base.Id<base.of.Board>) fails { data.Refused } { fail data.Refused { why: "Full." } }
+    ..
+}
+/// The boards can't be saved.
+layer NoBoards: Keeper needs { Keeper } { fn save(home: str, boards: json.Kept<data.Workspace>) -> Option<str> fails { data.Refused } { fail data.Refused { why: "Full." } } .. }
+
+test "boards that can't be saved leave no row, and a journal that can't be written doesn't stop the user" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac } {
+        let o: Owner = busy()?
+        provide { NoBoards } { assert o.commit(decided(o, "Clover"), AT).is_some() }
+        assert words_of(o).is_empty() && rows_file(HOME)? == "" && o.boards.value.last_seq.is_none()
+        provide { NoJournal } { assert o.commit(decided(o, "Moss"), AT).is_none() }
+        assert words_of(o) == ["Which seeds? → Moss"] && rows_file(HOME)? == "" && o.read(.Health)? is .Health(said) && said.any({ t => t.text.contains("journal") })
+        // The next one brings the file up to date.
+        assert o.commit(decided(o, "Reed"), AT).is_none()
+        assert words_of(busy("two")?) == ["Which seeds? → Moss", "Which seeds? → Reed"]
+    }
+}
+
+test "an engine that died between the row and the boards leaves no row" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac } {
+        let o: Owner = busy()?
+        assert o.commit(decided(o, "Clover"), AT).is_none()
+        let boards: json.Kept<data.Workspace> = o.boards.clone()
+        assert o.commit(decided(o, "Moss"), AT).is_none() && rows_file(HOME)?.contains("Moss")
+        Keeper.save(FOLDER, boards)?
+        let again: Owner = busy("two")?
+        assert words_of(again) == ["Which seeds? → Clover"] && !rows_file(HOME)?.contains("Moss") && again.diary.journal.last() == 1
+    }
+}
+
+test "secrets, addresses and what an agent wrote don't get into the journal" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac } {
+        let o: Owner = busy()?
+        let token: str = "ghp_${"Synthetic".repeat(4)}"
+        o.redactor.register("correct-horse-battery")
+        let next: json.Kept<data.Workspace> = decided(o, "Use $token and correct-horse-battery, ask ann@example.com")
+        next.value.boards[0].value.inbox[0].value.summary = "${"Long ".repeat(23)}$token?"
+        assert o.commit(next, AT).is_none()
+        let file: str = rows_file(HOME)?
+        assert file.contains("Use") && !file.contains("Synthetic") && !file.contains("correct-horse") && !file.contains("ann@")
+    }
+}
+
+priv fn says(change: str, move command: data.Command, by: data.Caller = .User) -> data.Ask { data.Ask { change: change.clone(), by, command } }
+priv fn revising(words: str) -> data.Command { .Inbox(.ReviseDecision { board: HOME, item_id: ASKED, replacement: words.clone() }) }
+
+test "a decision revised while its work is open changes no cards, and one whose work is merged gets a new card for the change" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac } {
+        let o: Owner = busy()?
+        let _ = o.act(says("a", .Inbox(.Answer { board: HOME, item: ASKED, answer: "Clover", on_own: false })), AT)?
+        let _ = o.act(says("b", revising("Moss")), AT)?
+        assert o.boards.value.cards.len() == 2 && words_of(o) == ["Which seeds? → Clover", "Which seeds? → Moss"]
+        assert (try o.act(says("c", revising("Reed"), .Captain { board: HOME }), AT)).is_err()
+        let next: json.Kept<data.Workspace> = o.boards.clone()
+        let agent: data.Agent = agent_in(next.value)?
+        agent.pull_requests[0].value.state = .Some(.Merged)
+        next.value.cards[0].value.agent = .Some(json.keep(agent))
+        next.value.boards[0].value.columns = [json.keep(data.Column { id: base.Id<base.of.Column> { uuid: std.Uuid { hi: 6, lo: 1 } }, name: "To do", role: .Backlog })]
+        assert o.commit(next, AT).is_none()
+        let _ = o.act(says("d", revising("Reed")), AT)?
+        let cards: Vec<json.Kept<data.Card>> = o.boards.value.cards.clone()
+        assert cards.len() == 3 && cards[2].value.title.starts_with("Follow-up: Which seeds?") && cards[2].value.notes.contains("Now: Reed")
+        assert agent_in(o.boards.value)?.pull_requests[0].value.state == .Some(.Merged) && words_of(o)[3] == "Which seeds? → Reed"
+    }
+}
+
+priv fn journal_page(o: Owner) -> data.JournalPage needs { Rules } fails { data.Refused } { if o.read(.Journal)? is .Own(.Journal(page)) { page.clone() } else { data.JournalPage {} } }
+
+test "the journal shows the newest first with the titles of now, and only the user marks what they saw" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac } {
+        let o: Owner = busy()?
+        for words in ["Clover", "Moss", "Reed"] { assert o.commit(decided(o, words), AT).is_none() }
+        let _ = o.act(says("a", .Journal(.MarkSeen { through_seq: 1, ranges: [data.SeqRange { from: 3, to: 9 }] })), AT)?
+        assert (try o.act(says("b", .Journal(.MarkSeen { through_seq: 3 }), .Captain { board: HOME }), AT)).is_err()
+        let next: json.Kept<data.Workspace> = o.boards.clone()
+        next.value.boards[0].value.name = "Yard"
+        next.value.boards[0].value.inbox[0].value.summary = "Which plants?"
+        assert o.commit(next, AT).is_none()
+        let page: data.JournalPage = journal_page(o)?
+        assert [row.entry.seq for row in page.rows] == [3, 2, 1] && [row.is_seen for row in page.rows] == [true, false, true]
+        assert page.last_seq == 3 && page.rows[0].title == "Which plants?" && page.rows[0].board_name == "Yard"
+        assert journal_page(busy("two")?)?.seen == page.seen
+    }
+}
+
+priv fn orders(mut o: Owner) -> Vec<data.MemoryOrder> {
+    if o.workshop.on_call(.PollOrders).0 is .Orders(all) { [what.clone() for one in all if one is .Memory(what)] } else { [] }
+}
+priv fn memory(o: Owner, board: base.Id<base.of.Board>) -> data.MemoryPage needs { Rules } fails { data.Refused } { if o.read(.Memory(board))? is .Own(.Memory(page)) { page.clone() } else { fail data.Refused { why: "Another page." } } }
+priv fn remembered(seq: u64, text: str) -> data.MemoryEntry { data.MemoryEntry { id: "m-$seq", kind: .Decision, at: AT, text: text.clone() } }
+
+test "Workshop is asked once what it has, gets what is missing, and each board shows only its own" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac } {
+        let o: Owner = busy()?
+        assert o.commit(decided(o, "Clover"), AT).is_none() && orders(mut o).is_empty() && memory(o, HOME)?.is_loading
+        o.meets_worker(41)
+        assert orders(mut o) == [.QueryMemory { board_id: HOME }, .QueryMemory { board_id: LAKE }]
+        // It has one that the user had forgotten meanwhile.
+        o.hears_memory(HOME, "", [remembered(9, "Old")])
+        let told: Vec<data.MemoryOrder> = orders(mut o)
+        assert told.len() == 2 && told[0] is .UpsertMemory { board_id, entry } && board_id == HOME && entry.id == "m-1" && entry.text == "Which seeds? → Clover"
+        assert told[1] == .ForgetMemory { board_id: HOME, id: "m-9" } && memory(o, HOME)?.entries.is_empty()
+        o.hears_memory(HOME, "", [remembered(1, "Which seeds? → Clover")])
+        assert orders(mut o).is_empty() && memory(o, HOME)?.entries.len() == 1 && !memory(o, HOME)?.is_loading
+        // Other words for the same decision take its place.
+        assert o.commit(decided(o, "Moss"), AT).is_none()
+        let told: Vec<data.MemoryOrder> = orders(mut o)
+        assert told.len() == 2 && told[0] is .UpsertMemory { entry, .. } && entry.id == "m-2" && told[1] == .ForgetMemory { board_id: HOME, id: "m-1" }
+        o.hears_memory(LAKE, "", [])
+        assert memory(o, LAKE)? == data.MemoryPage { board: LAKE } && orders(mut o).is_empty()
+        // A pull request without a board has none, and gets nobody else's.
+        let nowhere: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo: 0 } }
+        assert memory(o, nowhere)? == data.MemoryPage { board: nowhere }
+        // The next worker is asked again, the same one isn't.
+        o.meets_worker(41)
+        assert orders(mut o).is_empty()
+        o.meets_worker(42)
+        assert orders(mut o).len() == 2 && memory(o, HOME)?.is_loading
+    }
+}
+
+test "what the user has forgotten is gone from the journal and the page at once, with what it took the place of" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac } {
+        let o: Owner = busy()?
+        for words in ["SENTINEL-1", "SENTINEL-2"] { assert o.commit(decided(o, words), AT).is_none() }
+        o.meets_worker(41)
+        o.hears_memory(HOME, "", [remembered(2, "Which seeds? → SENTINEL-2")])
+        let _ = orders(mut o)
+        assert (try o.changes_memory(.Forget { board_id: LAKE, id: "m-2" }, AT)).is_err() && (try o.changes_memory(.Forget { board_id: HOME, id: "m-7" }, AT)).is_err()
+        provide { NoJournal } { assert (try o.changes_memory(.Forget { board_id: HOME, id: "m-2" }, AT)).is_err() }
+        assert words_of(o).len() == 2 && words_of(o)[1].contains("SENTINEL-2")
+        o.changes_memory(.Forget { board_id: HOME, id: "m-2" }, AT)?
+        assert orders(mut o) == [.ForgetMemory { board_id: HOME, id: "m-2" }] && memory(o, HOME)?.entries.is_empty()
+        assert !rows_file(HOME)?.contains("SENTINEL") && journal_page(o)?.rows.is_empty() && o.diary.journal.last() == 2
+    }
+}
+
+test "the user's own words for a memory go into the journal, cleaned, and to Workshop" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac } {
+        let o: Owner = busy()?
+        assert o.commit(decided(o, "Clover"), AT).is_none()
+        o.meets_worker(41)
+        o.hears_memory(HOME, "", [remembered(1, "Which seeds? → Clover")])
+        let _ = orders(mut o)
+        assert (try o.changes_memory(.Edit { board_id: HOME, id: "m-1", text: "  " }, AT)).is_err()
+        o.changes_memory(.Edit { board_id: HOME, id: "m-1", text: "Moss, ask ann@example.com" }, AT)?
+        let new: str = words_of(o)[0].clone()
+        assert new.starts_with("Moss") && !new.contains("ann@") && orders(mut o) == [.EditMemory { board_id: HOME, id: "m-1", text: new.clone() }]
+        assert memory(o, HOME)?.entries[0].text == new && words_of(busy("two")?) == [new]
+    }
+}

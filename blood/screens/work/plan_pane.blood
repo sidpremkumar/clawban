@@ -1,0 +1,267 @@
+/// The right half: what came of it with honest checks, the plan with everything that is decided about it, and the pull requests.
+namespace screens.work
+
+/// One block of the half. The list draws only those in sight.
+@derive(Eq) enum Part {
+    Try, Checks, Stages(u32), Brief
+    Controls, Goal, Decided, Assumed, Changes, Text
+    Pull(str), NoPull
+}
+
+fn part_key(part: Part) -> str {
+    match part {
+        .Try => "try", .Checks => "checks", .Stages(wave) => "wave-$wave", .Brief => "brief", .Controls => "controls", .Goal => "goal", .Decided => "decided", .Assumed => "assumed"
+        .Changes => "changes", .Text => "text", .Pull(url) => "pull-$url", .NoPull => "no-pull"
+    }
+}
+
+/// How far something was tested. What nobody has looked at is `NotTested`, whatever else is known.
+@derive(Copy, Eq) pub enum Proof { Passed, Failed, Running, NotTested }
+fn Proof.word(p: Proof) -> str { match p { .Passed => "passed", .Failed => "failed", .Running => "running", .NotTested => "not tested" } }
+fn Proof.look(p: Proof) -> (str, kit.Tone) { match p { .Passed => ("checkmark.circle", .Green), .Failed => ("xmark.circle", .Red), .Running => ("clock", .Amber), .NotTested => ("circle.dashed", .TextFaint) } }
+
+struct Tested { name: str, proof: Proof, note: str }
+
+pub fn proof_of(checks: data.PrChecks) -> Proof { match checks { .Passing => .Passed, .Failing => .Failed, .Pending => .Running, .None | .Unknown => .NotTested } }
+
+/// A criterion starts out as failing, before anybody tried it. Only one that was looked at failed.
+fn proof_of_criterion(one: data.Acceptance) -> Proof { match one.status { .Passing => .Passed, .Superseded => .NotTested, .Failing => if one.verified_at.is_some() || one.evidence.is_some() { .Failed } else { .NotTested } } }
+
+/// The mission whose stage the open card is, and the stage's tag.
+fn Work.stage_of(s: Work, id: base.Id<base.of.Card>) -> Option<(data.MissionRow, str)> {
+    for one in s.missions { for row in one.page.missions { for stage in row.stages { if stage.stage.card_id == .Some(id) { return .Some((row.clone(), stage.tag.clone())) } } } }
+    .None
+}
+
+/// All that was checked, or should be.
+fn Work.tested(s: Work) -> Vec<Tested> {
+    let out: Vec<Tested> = []
+    for p in s.open_pulls() {
+        let read = s.pulls.find({ one => one.pull.url == p.url })
+        if read is .Some(page) && !page.checks.is_empty() {
+            for check in page.checks { out.push(Tested { name: check.name.clone(), proof: match check.end { .Passed => .Passed, .Failed => .Failed, .Pending => .Running, .Skipped => .NotTested }, note: check.note.clone() ?? "Pull request #${p.number}" }) }
+        } else { out.push(Tested { name: "Checks of pull request #${p.number}", proof: proof_of(p.checks), note: screens.pulls.title_of(p) }) }
+    }
+    let (row, tag): (Option<data.MissionRow>, str) = if s.open_mission() is .Some(row) { (.Some(row), "") } else if s.open is .Some(.Card(id)) && s.stage_of(id) is .Some((row, tag)) { (.Some(row), tag) } else { (.None, "") }
+    if row is .Some(it) {
+        for one in it.mission.acceptance { if one.value.status != .Superseded && (tag == "" || one.value.stage_tag == tag) { out.push(Tested { name: "${one.value.id} ${one.value.text}", proof: proof_of_criterion(one.value), note: one.value.evidence.clone() ?? one.value.proof_signal.clone() }) } }
+        if tag == "" { for one in it.mission.checks { out.push(Tested { name: if one.value.kind is .Performance { "Closing check: performance" } else { "Closing check: bugs" }, proof: match one.value.state { .Pending => .NotTested, .Running => .Running, .Passed => .Passed, .Failed => .Failed }, note: one.value.summary.clone() }) } }
+    }
+    out
+}
+
+fn waiting_change(row: data.MissionRow) -> Option<data.Amendment> { if row.mission.amendments.find({ one => one.value.status == .Pending }) is .Some(one) { .Some(one.value.clone()) } else { .None } }
+fn next_stages(row: data.MissionRow) -> Option<(u32, Vec<str>)> {
+    for one in row.next { if one is .Continue { wave, stages, .. } { return .Some((wave, stages.clone())) } }
+    .None
+}
+
+/// The buttons of the open mission, as the engine offers them. Those that delete something stay on the board, which says first what goes.
+fn acts_of(row: data.MissionRow) -> Vec<(str, Act)> {
+    let out: Vec<(str, Act)> = []
+    for one in row.next {
+        match one {
+            .Plan => out.push(("Plan it", .Plan)), .Approve => out.push(("Approve plan", .Approve)), .SendBack => out.push(("Keep planning", .KeepPlanning)), .ApproveAnyway => out.push(("Approve anyway", .ApproveAnyway))
+            .ResolveAmendment => out.append_move([("Approve change", Act.TakeChange), ("Leave it as it was", Act.LeaveChange)])
+            .Continue { wave, stages, .. } => out.push((data.continues(wave, stages), .Continue))
+            .Rerun => out.push(("Run the checks again", .Rerun)), .FinishAnyway => out.push(("Finish anyway", .FinishAnyway)), .Decline | .Cancel(_) => ()
+        }
+    }
+    out
+}
+
+fn Work.all_parts(s: Work) -> Vec<Part> {
+    let out: Vec<Part> = []
+    match s.tab {
+        .Result => out.append_move([Part.Try, .Checks])
+        .Changes => { for p in s.open_pulls() { if !out.contains(.Pull(p.url.clone())) { out.push(.Pull(p.url.clone())) } }; if out.is_empty() { out.push(.NoPull) } }
+        .Plan => if s.open_mission() is .Some(row) {
+            out.append_move([Part.Controls, .Goal])
+            let last: u32 = 0
+            for stage in row.stages { if stage.wave != last { last = stage.wave; if !out.contains(.Stages(last)) { out.push(.Stages(last)) } } }
+            if !row.mission.decisions.is_empty() || !row.mission.questions.is_empty() { out.push(.Decided) }
+            if !row.mission.default_records.is_empty() { out.push(.Assumed) }
+            if !row.mission.amendments.is_empty() { out.push(.Changes) }
+            if row.mission.plan.is_some() { out.push(.Text) }
+        } else { out.push(.Brief) }
+    }
+    out
+}
+
+fn draw_detail(mut v: ui.View<In>, s: Work, t: kit.Theme) {
+    v.col("detail", ui.Box { w: kit.pt(s.detail_wide()), h: .Fill }) { mut v =>
+        v.describe(0, "Details")
+        v.row("tabs", ui.Box { pad: ui.Insets { left: INSIDE, right: INSIDE, top: INSIDE, bottom: 6.0 } }) { mut v =>
+            kit.segmented(mut v, "tab", "What shows", ["Result", "Plan", "Changes"], match s.tab { .Result => 0, .Plan => 1, .Changes => 2 }, t, { pick => In.Tab { pick } })
+        }
+        kit.scroll(mut v, "list", "Details", s.detail, kit.ScrollLook {}, t, { what => In.Detail { what } }) { mut v, i =>
+            let part = s.parts[i].clone()
+            kit.held(mut v, part_key(part), s.detail, i, ui.Insets { left: INSIDE, right: INSIDE, top: 8.0, bottom: if i + 1 == s.parts.len() { AROUND } else { 8.0 } }) { mut v => draw_part(mut v, s, part, t) }
+        }
+    }
+}
+
+priv fn draw_part(mut v: ui.View<In>, s: Work, part: Part, t: kit.Theme) {
+    if part is .Pull(url) { if s.open_pulls().find({ p => p.url == url }) is .Some(p) { draw_pull(mut v, s, p, t) }; return }
+    match part {
+        .Try => return draw_try(mut v, s, t), .Checks => return draw_checks(mut v, s, t), .Brief => return draw_brief(mut v, s, t)
+        .NoPull => return kit.empty_state(mut v, "none", .Empty, "arrow.triangle.pull", "No changes yet", "The pull request stands here as soon as there is one.", t) { _ => }
+        _ => ()
+    }
+    let .Some(row) = s.open_mission() else { return }
+    match part {
+        .Controls => draw_controls(mut v, s, row, t)
+        .Goal => section(mut v, "The goal", t) { mut v => v.text("goal", row.mission.goal, t.words(mut v, .Body, .Text)) }
+        .Stages(wave) => draw_wave(mut v, s, row, wave, t)
+        .Decided => draw_decided(mut v, row, t)
+        .Assumed => section(mut v, "Assumed, until you say otherwise", t) { mut v =>
+            for one in row.mission.default_records { if one.value.status == .Active { entry(mut v, one.value.id, one.value.id, one.value.text, one.value.reason, t) } }
+        }
+        .Changes => section(mut v, "Changes to the plan", t) { mut v =>
+            for one in row.mission.amendments { entry(mut v, "change-${one.value.seq}", "#${one.value.seq}", one.value.summary, "${match one.value.status { .Pending => "Waits for you", .Approved => "Approved", .Rejected => "Left out" }}. ${one.value.reason}", t) }
+        }
+        .Text => section(mut v, "The whole plan", t) { mut v => kit.long_text(mut v, "plan", row.mission.plan.clone() ?? "", kit.LongLook { open: s.turned.contains("plan") }, t, .Turn { key: "plan" }) }
+        _ => ()
+    }
+}
+
+@inline
+priv fn section(mut v: ui.View<In>, title: str, t: kit.Theme, body: |mut ui.View<In>| -> ()) {
+    v.col("section", ui.Box { gap: 8.0 }) { mut v =>
+        v.text("title", title, t.strong(mut v, .Meta, .TextDim))
+        body(mut v)
+    }
+}
+
+/// A line with its number at the left, and a reason under it.
+priv fn entry(mut v: ui.View<In>, key: str, tag: str, text: str, under: str, t: kit.Theme) {
+    v.row(key, ui.Box { gap: 10.0 }) { mut v =>
+        v.text("tag", tag, t.words(mut v, .Mono, .TextFaint))
+        v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+            v.text("text", text, t.words(mut v, .Body, .Text))
+            if under != "" { v.text("under", under, t.words(mut v, .Meta, .TextDim)) }
+        }
+    }
+}
+
+/// The place where the running work is tried, and where the user says that it is right. A mission has no app of its own: each of its tasks does.
+priv fn draw_try(mut v: ui.View<In>, s: Work, t: kit.Theme) {
+    v.col("try", ui.Box { gap: 8.0 }) { mut v =>
+        let it = if s.open is .Some(.Card(_)) { s.trial.clone() } else { Trial { state: .Unavailable { why: "A mission has no app of its own. Open one of its tasks to try it." } } }
+        draw_trial(mut v, "trial", it, t, { act => In.Try { act } })
+        if s.open_card() is .Some(row) && s.asks_of(.Card(row.id)) is .Some(item) && item.what is .Card { row: asked, .. } && (asked.needs is .Some(.Look) | .Some(.Review)) {
+            kit.button(mut v, "accept", "Looks right", kit.ButtonLook { icon: "checkmark", disabled: s.apart != "" || s.sent.is_busy("do-${row.id.text()}"), tip: "Nothing more for its agent to do" }, t, .Do { act: .Accept })
+        }
+    }
+}
+
+fn well(t: kit.Theme) -> ui.Style { ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: kit.RADIUS_LG } }
+
+priv fn draw_checks(mut v: ui.View<In>, s: Work, t: kit.Theme) {
+    let all = s.tested()
+    section(mut v, "Checks", t) { mut v =>
+        if all.is_empty() { draw_tested(mut v, "none", Tested { name: "This work", proof: .NotTested, note: "No check has run, and no criterion is written down for it." }, t) }
+        for i in 0..all.len() { draw_tested(mut v, "check-$i", all[i], t) }
+    }
+}
+priv fn draw_tested(mut v: ui.View<In>, key: str, it: Tested, t: kit.Theme) {
+    let (icon, tone) = it.proof.look()
+    v.row(key, ui.Box { gap: 10.0 }) { mut v =>
+        kit.symbol(mut v, "icon", icon, t.icon(.Body), t.color(tone))
+        v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+            v.text("name", it.name, t.words(mut v, .Body, .Text))
+            if it.note != "" { v.text("note", base.first_chars(it.note, 200), t.words(mut v, .Meta, .TextDim)) }
+        }
+        v.text("end", it.proof.word(), t.strong(mut v, .Meta, if it.proof == .Failed { .RedText } else { .TextDim }))
+    }
+}
+
+/// What a small task was asked to be: its plan is its notes.
+priv fn draw_brief(mut v: ui.View<In>, s: Work, t: kit.Theme) {
+    let .Some(page) = s.card else { return kit.skeleton(mut v, "brief", "Opening the plan", 3, t.scaled(20.0), s.detail_wide() - 2.0 * INSIDE, t) }
+    section(mut v, "What was asked for", t) { mut v =>
+        if s.stage_of(page.card.id) is .Some((row, tag)) { kit.button(mut v, "mission", "$tag of ${row.mission.title}", kit.ButtonLook { icon: "flag" }, t, .Open(.Mission { board: page.row.board, mission: row.mission.id })) }
+        v.text("notes", if page.card.notes.trim() == "" { "Only its title: ${page.row.title}" } else { page.card.notes.clone() }, t.words(mut v, .Body, .Text))
+    }
+}
+
+priv fn draw_controls(mut v: ui.View<In>, s: Work, row: data.MissionRow, t: kit.Theme) {
+    let acts = acts_of(row)
+    v.col("controls", ui.Box { gap: 10.0, pad: ui.Insets.all(INSIDE), style: v.style(well(t)) }) { mut v =>
+        v.row("about", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            v.text("rev", if row.mission.plan_revision is .Some(n) { "Plan, rev $n" } else { "No plan yet" }, t.strong(mut v, .Body, .Text))
+            kit.badge(mut v, "phase", row.mission.phase.label(), kit.BadgeLook { as_: .Pill }, t)
+            if row.mission.base_branch is .Some(branch) { kit.one_line(mut v, "branch", "onto $branch", t.words(mut v, .Meta, .TextDim)) }
+        }
+        let busy = s.sent.is_busy(act_key(row))
+        if !acts.is_empty() {
+            let widths: Vec<f32> = [kit.button_width(mut v, one.0, t) for one in acts]
+            kit.flow(mut v, "buttons", s.detail_wide() - 4.0 * INSIDE - 2.0, 8.0, widths, { mut v, i =>
+                kit.button(mut v, "do-$i", acts[i].0, kit.ButtonLook { kind: if i == 0 { .Primary } else { .Plain }, disabled: busy || s.apart != "" }, t, .Do { act: acts[i].1 })
+            }, .Whole)
+        }
+        if s.sent.trouble_of(act_key(row)) is .Some(it) { v.text("trouble", it.line(), t.words(mut v, .Meta, .RedText)) }
+    }
+}
+
+/// One wave of the plan. Its stages run side by side, and each says what it waits for.
+priv fn draw_wave(mut v: ui.View<In>, s: Work, row: data.MissionRow, wave: u32, t: kit.Theme) {
+    let stages = [stage.clone() for stage in row.stages if stage.wave == wave]
+    let waves: u32 = 0
+    for stage in row.stages { waves = std.num.max(waves, stage.wave) }
+    section(mut v, if stages.len() > 1 { "Wave $wave of $waves, side by side" } else { "Wave $wave of $waves" }, t) { mut v =>
+        for stage in stages {
+            let card: Option<data.CardRow> = if stage.stage.card_id is .Some(id) { s.row_of(id) } else { .None }
+            let stands = of_stage(stage, if card is .Some(one) { .Some(s.card_stands(one)) } else { .None })
+            v.stack(stage.tag, ui.Box { style: v.style(well(t)) }) { mut v =>
+                if card is .Some(one) { kit.pressable(mut v, "Open ${stage.tag} ${stage.stage.title}", kit.RowLook {}, t, .Open(.Card(one.id))) }
+                v.row("stage", ui.Box { gap: 10.0, pad: ui.Insets.all(10.0) }) { mut v =>
+                    if card.is_some() { v.decorative() }
+                    v.col("mark", ui.Box { w: kit.pt(7.0), pad: ui.Insets { top: t.scaled(5.0) } }) { mut v => kit.dot(mut v, "dot", 7.0, t.color(stands.state.tone())) }
+                    v.text("tag", stage.tag, t.words(mut v, .Mono, .TextDim))
+                    v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+                        v.text("title", stage.stage.title, t.words(mut v, .Body, .Text))
+                        let waits = if stage.after.is_empty() { "" } else { " · after ${std.text.join(stage.after, ", ")}" }
+                        v.text("under", "${stands.state.label()}$waits", t.words(mut v, .Meta, .TextDim))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The rail of decisions: what is open first, then what was decided and by whom.
+priv fn draw_decided(mut v: ui.View<In>, row: data.MissionRow, t: kit.Theme) {
+    section(mut v, "Decisions", t) { mut v =>
+        for one in row.mission.questions { entry(mut v, "open-${one.value.id.text()}", "?", one.value.question, "Open. Answer it in the chat.", t) }
+        for one in row.mission.decisions {
+            let by = match one.value.answered_by { .Some(.User) => "You", .Some(.Captain) => "The captain", .Some(.Mate) => "The mission's mate", .None => "Somebody" }
+            entry(mut v, "decided-${one.value.number}", "${one.value.number}", one.value.question, "$by: ${one.value.answer}", t)
+        }
+    }
+}
+
+priv fn draw_pull(mut v: ui.View<In>, s: Work, p: data.Pull, t: kit.Theme) {
+    let (icon, tone, word) = screens.pulls.state_of(p)
+    v.col("pull", ui.Box { gap: 8.0, pad: ui.Insets.all(INSIDE), style: v.style(well(t)) }) { mut v =>
+        v.row("about", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+            kit.symbol(mut v, "icon", icon, t.icon(.Body), t.color(tone))
+            v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+                v.text("title", "#${p.number} ${screens.pulls.title_of(p)}", t.strong(mut v, .Body, .Text))
+                v.text("under", std.text.join([one.clone() for one in [word.clone(), "checks ${proof_of(p.checks).word()}", screens.pulls.size_of(p)] if one != ""], " · "), t.words(mut v, .Meta, .TextDim))
+            }
+            kit.button(mut v, "open", "Open", kit.ButtonLook {}, t, .Show(.Page { url: p.url.clone() }))
+        }
+        if s.pulls.find({ one => one.pull.url == p.url }) is .Some(page) {
+            for i in 0..page.files.len() { draw_file(mut v, "file-$i", page.files[i], t) }
+            if page.is_cut { v.text("cut", "There are more files. All of them are in the pull request.", t.words(mut v, .Meta, .TextDim)) }
+        } else if s.unread.find({ one => one.0 == p.url }) is .Some((_, why)) { v.text("why", "The files couldn't be read: $why", t.words(mut v, .Meta, .TextDim)) } else { v.text("why", "Reading its files…", t.words(mut v, .Meta, .TextFaint)) }
+    }
+}
+priv fn draw_file(mut v: ui.View<In>, key: str, f: data.PullFile, t: kit.Theme) {
+    v.row(key, ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+        v.col("room", ui.Box {}) { mut v => kit.one_line(mut v, "path", f.path, t.words(mut v, .Mono, .Text)) }
+        v.text("added", "+${f.added}", t.words(mut v, .Mono, .Green))
+        v.text("removed", "−${f.removed}", t.words(mut v, .Mono, .RedText))
+    }
+}

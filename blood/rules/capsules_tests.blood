@@ -1,0 +1,28 @@
+/// The Capsule on the page of a card.
+namespace rules
+
+test "card_capsule derives stale_diff from capsule_verdict.head_sha and cannot be cleared by mutated stage.proof_head_sha" {
+    let w: data.Workspace = world()
+    let sha1 = "abc1234567890abcdef1234567890abcdef12345"
+    let sha2 = "def5678901234567890abcdef1234567890abcde"
+    let i = with_card(mut w, 1, GARDEN, 1, "Stage 1 Card")
+    let agent = an_agent("t-cap", .Completed)
+    agent.pull_requests = [a_pull(17, .Some(.Open))]
+    w.cards[i].value.agent = .Some(json.keep(agent))
+    let verdict = data.CapsuleVerdict { verdict: .Passed, base_sha: "aaaa1111", head_sha: sha1.clone(), check_digest: "1111111111111111111111111111111111111111111111111111111111111111", base_red: 3, head_green: 3 }
+    let stage = data.Stage { id: n<base.of.Stage>(1), title: "S1", brief: "S1", card_id: .Some(c(1)), capsule_id: .Some("cap-1"), proof_head_sha: .Some(sha2.clone()), capsule_verdict: .Some(verdict) }
+    let m = data.Mission { goal: "Verify capsule staleness", id: n<base.of.Mission>(1), phase: .Build, title: "CapStale", stages: [json.keep(stage)] }
+    w.missions.insert(n<base.of.Board>(GARDEN).text(), [json.keep(m)])
+    let seen = now().seen
+    seen.pulls = [data.Pull { checks: .Passing, head: .Some(sha2.clone()), number: 17, review: .None, state: .Open, title: "Fix", url: "https://github.com/acme/garden/pull/17" }]
+    let .Some(.Card(page)) = page_for(w, .Card(c(1)), seen) else { assert false; return }
+    assert page.capsule is .Some(cs) && cs.stale_diff == "abc1234 → def5678"
+
+    // Only when capsule_verdict.head_sha matches sha2 does stale_diff clear.
+    let v2 = data.CapsuleVerdict { verdict: .Passed, base_sha: "aaaa1111", head_sha: sha2.clone(), check_digest: "1111111111111111111111111111111111111111111111111111111111111111", base_red: 3, head_green: 3 }
+    let stage2 = data.Stage { id: n<base.of.Stage>(1), title: "S1", brief: "S1", card_id: .Some(c(1)), capsule_id: .Some("cap-1"), proof_head_sha: .Some(sha1.clone()), capsule_verdict: .Some(v2) }
+    let m2 = data.Mission { goal: "Verify capsule staleness", id: n<base.of.Mission>(1), phase: .Build, title: "CapStale", stages: [json.keep(stage2)] }
+    w.missions.insert(n<base.of.Board>(GARDEN).text(), [json.keep(m2)])
+    let .Some(.Card(page2)) = page_for(w, .Card(c(1)), seen) else { assert false; return }
+    assert page2.capsule is .Some(cs2) && cs2.stale_diff.is_empty()
+}

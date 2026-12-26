@@ -294,3 +294,22 @@ test "a boards file from before reviews reads, and what a review board keeps com
     board.review = .Some(json.keep(config.clone()))
     assert std.json.decode<Board>(std.json.encode(board))?.review == .Some(json.keep(config))
 }
+
+/// The Rust app writes neither group, so a file that nobody changed them in has to be the same from both.
+test "the groups for voice and skills are written once something in them was changed" {
+    let s: Settings = Settings {}
+    let text: str = std.json.encode(s)
+    assert !text.contains("voice") && !text.contains("skills") && s.voice_now() == SettingsVoice {} && s.skills_now() == SettingsSkills {}
+    s.voice = .Some(json.keep(SettingsVoice { stt_backend: .WhisperCpp, tts_backend: .Off }))
+    assert std.json.encode(s).contains("\"voice\":{\"holdKey\":\"option\",\"spokenAcks\":true,\"sttBackend\":\"whisper_cpp\",\"ttsBackend\":\"off\"}")
+    assert std.json.decode<Settings>(std.json.encode(s))? == s && s.voice_now().tts_backend == .Off
+}
+
+test "the key to speak is either Option at first, and a file from before it was a setting reads so" {
+    assert SettingsVoice {}.hold_key == .Option
+    assert std.json.decode<Settings>("{\"voice\":{\"sttBackend\":\"hex\"}}")?.voice_now() == SettingsVoice { stt_backend: .Hex }
+    for (key, text, sign) in [(VoiceHoldKey.Option, "option", "⌥"), (.RightOption, "rightOption", "Right ⌥"), (.Fn, "fn", "fn")] {
+        let s = Settings { voice: .Some(json.keep(SettingsVoice { hold_key: key })) }
+        assert std.json.encode(s).contains("\"holdKey\":\"$text\"") && std.json.decode<Settings>(std.json.encode(s))? == s && key.sign() == sign
+    }
+}

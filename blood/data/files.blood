@@ -1,4 +1,4 @@
-/// `workspace.json`: all boards in one file, saved whole. The engine alone reads and writes it.
+/// All boards as one record. `store` saves it in parts in `clawban.bdb`; before, it was `workspace.json`. The engine alone reads and writes it.
 namespace data
 
 pub const SCHEMA: u32 = 3
@@ -90,6 +90,8 @@ pub fn Opened.refusal(found: Opened, folder: str) -> Option<Refused> {
     pub boards: Vec<json.Kept<Board>> = []
     pub cards: Vec<json.Kept<Card>> = []
     @std.Json(omit_empty: true) pub changes: Vec<json.Kept<Done>> = []
+    /// The number of the journal's last row that these boards know of. A row after it was written, and this file then wasn't.
+    @std.Json(omit_empty: true) pub last_seq: Option<u64> = .None
     /// By board id, then by issue id.
     pub linear_sync: Map<str, Map<str, json.Kept<AgreedIssue>>> = Map.new()
     /// The file's minor version. A save keeps it.
@@ -144,7 +146,7 @@ pub fn Workspace.makes_issue(w: Workspace, card: base.Id<base.of.Card>) -> Optio
     @std.Json(omit_empty: true) pub recovered: Vec<base.Moment> = []
 }
 
-/// `session-restarts.json`, by the thread's id. Another `version` is refused, and nothing is written over it.
+/// `restarts/threads` in `clawban.bdb`, by the thread's id. Another `version` is refused, and nothing is written over it.
 @derive(std.Json, Eq) pub struct SessionRestarts { pub threads: Map<str, json.Kept<Restarted>> = Map.new(), pub version: u32 }
 
 /// Everybody with a seat on the board: its captain, its minion, and the mates of the missions that are open. One that is filed away has none.
@@ -175,6 +177,7 @@ pub fn Workspace.everybody(w: Workspace) -> Vec<(base.TextId<base.of.Thread>, Op
         for one in [board.value.captain.clone(), board.value.minion.clone()] { seats.push(one.clone()) }
         for one in [board.value.handoff_digest.clone(), board.value.minion_handoff_digest.clone()] { if one is .Some(digest) { named.push(digest.value.session_id.clone()) } }
         for watch in board.value.watched_prs { given.push(watch.value.thread_id.clone()) }
+        for key in board.value.pull_chats.keys() { seats.push(board.value.pull_chats.lookup(key)) }
         if board.value.review is .Some(review) {
             for buddy in review.value.buddies { seats.push(.Some(buddy.value.thread.clone())) }
             for key in review.value.threads.keys() { seats.push(review.value.threads.lookup(key)) }

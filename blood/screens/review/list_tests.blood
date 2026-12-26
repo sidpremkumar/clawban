@@ -65,7 +65,7 @@ priv fn Rig.type_in(mut r: Rig, words: str) { r.input(.Commit { text: words.clon
 priv fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } { for ev in hands.press(r.w, name) { r.input(ev) } }
 priv fn Rig.to_rows(mut r: Rig) { let to = r.a.s.row_id(r.a.s.picked); r.input(.Focus { id: to }) }
 /// The part of the tabs that shows these.
-priv fn Rig.tab(mut r: Rig, filter: screens.pick.Filter) {
+priv fn Rig.tab(mut r: Rig, filter: Which) {
     let ix = tab_of(filter)
     let cmds = ui.Cmds.new<ListIn>()
     r.a.s.on(.Filter { ix, focus: .None }, mut cmds)
@@ -84,7 +84,7 @@ test "the most urgent of a repository comes first, those of the boards before th
     std.test.assert_eq("rows", r.numbers(), "36 42 31 37 38 43 90")
     assert r.a.s.lines.len() == 9
     assert r.says("8 open") == false && r.says("7 open · 1 failing · 1 merged · 1 closed")
-    for (filter, numbers) in [(screens.pick.Filter.NeedsReview, "42 31 90"), (.Failing, "36"), (.Merged, "41"), (.Closed, "25"), (.All, "36 42 31 37 38 43 41 25 90")] {
+    for (filter, numbers) in [(Which.NeedsReview, "42 31 90"), (.Mine, ""), (.Failing, "36"), (.Merged, "41"), (.Closed, "25"), (.All, "36 42 31 37 38 43 41 25 90")] {
         r.tab(filter)
         std.test.assert_eq("rows", r.numbers(), numbers)
     }
@@ -384,4 +384,40 @@ test "a repository that is spelled in two ways is one group" {
     let r = rig([row(a_pull(31, "Draw the chart")), row(data.Pull { url: "https://github.com/Acme/Garden/pull/32", ..a_pull(32, "Paint the gate") })], [])
     // Its name and both rows.
     assert r.a.s.lines.len() == 3
+}
+
+test "a pasted link opens its pull request, also one that no board has, and any other address says what is wrong" {
+    let r = open()
+    r.input(.Focus { id: r.a.s.search_id() })
+    r.type_in("https://github.com/acme/elsewhere/pull/7/files?w=1")
+    std.test.assert_eq("wishes", r.outs(), "pull https://github.com/acme/elsewhere/pull/7")
+    assert r.a.s.query.value == "" && r.a.s.urls.len() == 7
+    // Typed key by key it waits for Return.
+    let slow = "github.com/acme/elsewhere/pull/7"
+    for i in 0..slow.len() { r.type_in(slow[i..i + 1].clone()) }
+    assert r.outs() == "" && r.says("Open acme/elsewhere#7")
+    r.key(.Enter)
+    std.test.assert_eq("wishes", r.outs(), "pull https://github.com/acme/elsewhere/pull/7")
+    for text in ["https://github.com/acme/garden/issues/7", "https://example.com/acme/garden/pull/7", "http://github.com/acme"] {
+        r.type_in(text)
+        assert r.outs() == "" && r.says("That isn't a pull request's link") && r.says("such as https://github.com/owner/repo/pull/123")
+        r.key(.Enter)
+        assert r.outs() == ""
+        r.key(.Escape)
+        r.input(.Focus { id: r.a.s.search_id() })
+    }
+}
+
+test "the user's own are apart from those that wait for a review, one with unsent words says so, and a signed out gh says what to run" {
+    let own = data.Pull { mine: true, ..a_pull(44, "Move the gate") }
+    let r = rig([row(own), row(a_pull(31, "Draw the chart"))], [])
+    for (filter, numbers) in [(Which.Mine, "44"), (.NeedsReview, "31"), (.Open, "44 31")] { r.tab(filter); std.test.assert_eq("rows", r.numbers(), numbers) }
+    assert r.says("My PRs 1") && !r.says("Unsent")
+    r.a.s.drafts = [data.pull_key(address(31))]
+    r.w.invalidate()
+    r.settle()
+    assert r.says("Unsent")
+    r.a.s.refused(data.GH_SIGNED_OUT)
+    r.settle()
+    assert r.says("isn't signed in. Run `gh auth login` in Terminal")
 }

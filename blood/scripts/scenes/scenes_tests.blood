@@ -213,6 +213,21 @@ test "the scene of the missions takes what is pressed, and a plan that goes back
     assert a.s.missions.page.missions[1].mission.phase == .Checks
 }
 
+test "the scene of Home answers what is pressed, and its menu has each of its states" {
+    let a = Seat { s: Scenes.new(.Some(.Home), [], true) }
+    let (scene, sh, cmds) = (ui.Scene.open<Msg>(8192, WIDTH, HEIGHT), ui.Window.headless(.Dark), ui.Cmds.new<Msg>())
+    assert settle(mut a, mut scene, mut sh) && a.s.home.s.waiting() == 4
+    shell.App.update(mut a.s, Msg.Home { what: .Do { key: "mission-beds@1", act: .Approve } }, mut cmds)
+    assert a.s.home.s.waiting() == 3
+    let words: [str; 6] = ["1 merged, 1 proven, 1 agent failed, 2 decided for you", "Keep planning", "Your captain decided this on its own", "Add your first project", "Not connected.", "Nothing needs you"]
+    for i in 0..HOME_STATES.len() {
+        shell.App.update(mut a.s, Msg.HomeIs { state: HOME_STATES[i].0 }, mut cmds)
+        assert settle(mut a, mut scene, mut sh)
+        assert std.text.join([scene.a11y.speak(n.id) for n in scene.a11y.curr.nodes], "\n").contains(words[i])
+    }
+    assert shell.App.menus(a.s).lines().contains("Three Hours Away")
+}
+
 test "a picture of the chat's is asked of the shell, drawn once it is there, and given back" {
     let sh = ui.Window.headless(.Dark)
     let scene = still(256)
@@ -266,9 +281,9 @@ test "the scene of the Bridge has each kind of item, and one that is dismissed g
 
 test "each scene is drawn, and says what it shows" {
     // In the order of `SCENES`.
-    let words: [str; 12] = ["Write the harbour guide", "Is the harbour board ready?", "The pier is ready", "Lighthouse", "Lighthouse", "Harbour lights", "Appearance", "Save", "Kind of board", "Light the lamps", "Light the pier", "Tide"]
+    let words: [str; 17] = ["Write the harbour guide", "Is the harbour board ready?", "The pier is ready", "Lighthouse", "Lighthouse", "Harbour lights", "Appearance", "Save", "Kind of board", "Light the lamps", "Light the pier", "Tide", "Needs You", "Water the beds by themselves", "posts to GitHub", "To: Moor the ferry", "White paint for whatever stands in the sun"]
     let missing: Vec<str> = []
-    for i in 0..12 {
+    for i in 0..17 {
         let sh = ui.Window.headless(.Dark)
         let a = Seat { s: Scenes.new(.Some(SCENES[i].0), few_columns(), true) }
         let scene = still(8192)

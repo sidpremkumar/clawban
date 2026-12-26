@@ -1,0 +1,898 @@
+/// Sole `.bdb` World Graph owner inside `clawban-workshop` (D2/D7 single-writer exclusive flock).
+/// Every write passes through `blood/redact` (`Clean` allowlist) before touching plain JSON originals or BloodDB.
+namespace workshop.main
+
+const GRAPH_SUBDIR: str = "workshop-graph"
+const MAX_OPS: u64 = 256
+const MAX_L2_TRACES: u64 = 128
+const MAX_FROZEN_CAPSULES: u64 = 64
+/// Capsule runs that wait for the one that goes on.
+const MAX_WAITING_CAPSULES: u64 = 32
+const FRONT_DOOR_TIMEOUT_MS: u64 = 5_000
+
+priv layer LiveHttpStream: mcpclient.HttpStream needs { web.Native, std.sys.Poll, std.sys.Clock } {
+    fn ask_stream(request: outside.Request, on_chunk: |[u8]| -> bool) -> outside.Response fails { outside.Failed } {
+        web.stream_ask(request, on_chunk)?
+    }
+}
+
+/// Owns the persistent `graph.BloodDbStore` handle, per-Mac `redact.Scrambler`, live query metrics, and S6 Repo Learn state.
+pub linear struct GraphOwner {
+    priv folder: files.Folder
+    priv store: Shared<std.sync.Mutex<Option<graph.BloodDbStore>>>
+    priv cached_status: data.GraphStatus
+    priv scrambler: redact.Scrambler
+    priv redactor: keys.Redactor
+    priv main_branch: redact.CleanName
+    priv calls_rel: redact.CleanName
+    priv seen_flow_seqs: Map<str, u64>
+    priv seen_span_keys: Vec<str>
+    priv order_seq: u64
+    priv learn_seq: u64
+    priv learn_state: data.LearnState
+    priv active_capsule: Option<capsules.Capsule>
+    priv frozen_capsules: Map<str, capsules.Capsule>
+    priv frozen_capsule_order: Vec<str>
+    priv approved_recipes: Map<str, Vec<data.BootStep>>
+    priv capsule_state: data.CapsuleState
+    priv waiting: Vec<CapsuleJob>
+    /// Whether the thread has a Capsule of ours, and whether it is the Workshop window's.
+    priv is_running: bool
+    priv is_panel_running: bool
+    priv ops: Vec<data.WorkshopOpRecord>
+    priv mcp_state: data.McpState
+    priv mcp_handles: Map<str, u64>
+    priv mcp_sessions: Map<str, str>
+    priv mcp_secrets: Map<str, outside.Secret>
+    priv mv_state: data.MultiverseState
+    priv http_state: data.HttpSurfaceState
+    priv is_dry_run: bool
+    priv last_target: Option<redact.CleanId>
+    priv last_3hop_ms: f64
+    priv last_rebuild_ms: f64
+    priv last_query_digest: str
+    priv last_error: str
+}
+
+/// Opens the World Graph under `<place>/workshop-graph/` with per-Mac salt stored via `keys.Stored`.
+pub fn GraphOwner.open(place_path: str, secrets_folder: files.Folder, is_dry_run: bool = true) -> GraphOwner
+    needs { std.sys.Fs, std.sys.Random, files.Notes, std.sys.Clock, outside.Hashes } fails { Stop } {
+    let graph_folder = files.Folder.open(std.path.join(place_path, GRAPH_SUBDIR)) catch { e => fail Stop { why: e.text() } }
+    graph.sweep(graph_folder)
+    let state = Shared.new_mutex<keys.Redactor>(keys.Redactor.new())
+    defer Shared.release_mutex<keys.Redactor>(move state)
+    let fresh = std.Uuid.v4() catch { std.os.Errno { .. } => fail Stop { why: "Could not draw random bytes for graph salt." } }
+    let scrambler = provide { keys.Stored(secrets_folder, state) } {
+        redact.Scrambler.load_or_init(fresh) catch { e => fail Stop { why: e.why } }
+    }
+    let main_branch = redact.clean_name(graph.MAIN_BRANCH) ?? fail Stop { why: "invalid main branch" }
+    let calls_rel = redact.clean_name("calls") ?? fail Stop { why: "invalid relation" }
+    let t0 = std.sys.Clock.now()
+    let store = graph.BloodDbStore.open(graph_folder, true) catch { e => fail Stop { why: "World Graph open failed (${e.code}): ${e.detail}" } }
+    let open_ms = (std.sys.Clock.now() - t0).to_f64() / 1_000_000.0
+    let rebuild_ms = if store.recovery_mode() is .RebuiltFromOriginals { open_ms } else { 0.0 }
+    let store_slot = Shared.new_mutex<Option<graph.BloodDbStore>>(.Some(move store))
+    let owner = GraphOwner {
+        folder: graph_folder
+        store: move store_slot
+        cached_status: data.GraphStatus {}
+        scrambler
+        redactor: keys.Redactor.new()
+        main_branch
+        calls_rel
+        seen_flow_seqs: Map.new()
+        seen_span_keys: []
+        order_seq: 0
+        learn_seq: 0
+        learn_state: data.LearnState {}
+        active_capsule: .None
+        frozen_capsules: Map.new()
+        frozen_capsule_order: []
+        approved_recipes: Map.new()
+        capsule_state: data.CapsuleState {}
+        waiting: []
+        is_running: false
+        is_panel_running: false
+        ops: []
+        mcp_state: data.McpState {}
+        mcp_handles: Map.new()
+        mcp_sessions: Map.new()
+        mcp_secrets: Map.new()
+        mv_state: data.MultiverseState {}
+        http_state: data.HttpSurfaceState {}
+        is_dry_run
+        last_target: .None
+        last_3hop_ms: 0.0
+        last_rebuild_ms: rebuild_ms
+        last_query_digest: ""
+        last_error: ""
+    }
+    owner.refresh_status(true)
+    owner
+}
+
+pub fn GraphOwner.has_active_work(g: GraphOwner) -> bool {
+    !g.mv_state.run_id.is_empty() || g.is_running || !g.waiting.is_empty() || g.ops.any({ o => o.status is .Queued | .Running })
+}
+
+pub fn GraphOwner.close_mcp_channels(mut g: GraphOwner) needs { outside.Channels } {
+    g.mcp_handles.for_each { _, h => if h != 0 { outside.Channels.close(h) } }
+    g.mcp_handles = Map.new()
+}
+
+pub fn GraphOwner.close(move g: GraphOwner) needs { std.sys.Fs } {
+    let GraphOwner { store, .. } = move g
+    Shared.release_mutex_with(move store) { move o => if move o is .Some(s) { graph.BloodDbStore.close(move s) } }
+}
+
+priv fn take_store(mut slot: Option<graph.BloodDbStore>) -> Option<graph.BloodDbStore> {
+    std.mem.replace(mut slot, .None)
+}
+
+priv fn put_store(mut slot: Option<graph.BloodDbStore>, move s: graph.BloodDbStore) needs { std.sys.Fs } {
+    let old = std.mem.replace(mut slot, .Some(move s))
+    if move old is .Some(prev) { graph.BloodDbStore.close(move prev) }
+}
+
+priv fn GraphOwner.refresh_status(mut g: GraphOwner, recompute_digest: bool) needs { std.sys.Fs, std.sys.Clock, outside.Hashes } {
+    let (h_res, next_3hop, next_digest, next_err): (Result<graph.HealthReport, graph.GraphError>, f64, str, str) = Shared.with_mutex(g.store) { mut o =>
+        let .Some(st) = take_store(mut o) else { return (.Err(graph.err("ERR_CLOSED", "store closed")), g.last_3hop_ms, g.last_query_digest.clone(), g.last_error.clone()) }
+        let hr = try st.health()
+        let (hop_ms, dig, err_msg) = (g.last_3hop_ms, g.last_query_digest.clone(), g.last_error.clone())
+        if recompute_digest && hr is .Ok(h) {
+            let buf = std.bytes.Bytes.new()
+            buf.push_str("facts=${h.facts}|edges=${h.edges}|rev=${h.rev_edges}|snaps=${std.text.join(h.snapshots, ",")}|")
+            let root_id = redact.clean_id(g.scrambler, "s", "root:world")
+            let root_exists = (try st.get_fact(root_id, g.main_branch)) is .Ok(.Some(_))
+            let target_id = if root_exists { root_id } else { g.last_target.clone() ?? root_id }
+            let t0 = std.sys.Clock.now()
+            let reached = match (try st.three_hop_incoming(target_id, g.calls_rel, g.main_branch)) {
+                .Ok(r) => r
+                .Err(e) => { err_msg = "${e.code}: ${e.detail}"; [] }
+            }
+            hop_ms = (std.sys.Clock.now() - t0).to_f64() / 1_000_000.0
+            buf.push_str("3hop=${reached.len()}:${std.text.join(reached, ",")}|")
+            if !h.snapshots.is_empty() {
+                let snap_name = h.snapshots[h.snapshots.len() - 1]
+                if redact.clean_name(snap_name) is .Some(sn) {
+                    let sv = match (try st.get_fact_at_snapshot(target_id, sn)) {
+                        .Ok(v) => v ?? ""
+                        .Err(e) => { err_msg = "${e.code}: ${e.detail}"; "" }
+                    }
+                    buf.push_str("snap=${snap_name}:$sv|")
+                }
+            }
+            let lv = match (try st.get_fact(target_id, g.main_branch)) {
+                .Ok(v) => v ?? ""
+                .Err(e) => { err_msg = "${e.code}: ${e.detail}"; "" }
+            }
+            buf.push_str("live=$lv")
+            let digest = outside.Hashes.sha256(std.bytes.Bytes.into_vec(move buf))
+            dig = std.text.to_hex(digest)[..16].clone()
+        }
+        put_store(mut o, move st)
+        (hr, hop_ms, dig, err_msg)
+    }
+    g.last_3hop_ms = next_3hop
+    g.last_query_digest = next_digest
+    g.last_error = next_err
+    match h_res {
+        .Ok(h) => {
+            if !g.learn_state.branch.is_empty() { g.learn_state.main_head = h.head_commit }
+            let latest_snap = if h.snapshots.is_empty() { "" } else { h.snapshots[h.snapshots.len() - 1].clone() }
+            g.cached_status = data.GraphStatus {
+                ready: true, verified: h.verified, recovery: h.recovery.label(), branch: h.branch
+                head_commit: h.head_commit, latest_rev: h.latest_rev, facts: h.facts, edges: h.edges
+                rev_edges: h.rev_edges, vectors: h.vectors, snapshots: h.snapshots, latest_snapshot: latest_snap
+                originals_bytes: h.originals_bytes, bdb_bytes: h.bdb_bytes
+                last_3hop_ms: g.last_3hop_ms, last_rebuild_ms: g.last_rebuild_ms
+                last_query_digest: g.last_query_digest.clone(), error: g.last_error.clone()
+            }
+        }
+        .Err(e) => g.cached_status = data.GraphStatus { ready: false, error: "${e.code}: ${e.detail}" }
+    }
+}
+
+priv fn push_l2_trace(mut traces: Vec<data.L2TraceInfo>, item: data.L2TraceInfo) {
+    traces.push(item.clone())
+    while traces.len() > MAX_L2_TRACES { let _ = traces.try_remove(0) }
+}
+
+/// The routes that Learn read from the code: only their words may stand in a path that the World Graph keeps.
+priv fn GraphOwner.known_routes(g: GraphOwner) -> Vec<str> {
+    let routes = learn.known_routes(g.learn_state.discovered)
+    routes.append_move(learn.known_routes(g.learn_state.merged_facts))
+    routes
+}
+
+priv fn GraphOwner.write_l2_clean(g: GraphOwner, l2: data.L2TraceInfo, raw_body: str) needs { std.sys.Fs, std.sys.Random, files.Notes, outside.Hashes } fails { mcpclient.McpError } {
+    provide { graph.CachedGraph(g.store) } {
+        let fact = redact.clean(redact.RawEvent { kind: "probe", event_name: "mcp.l2_trace", raw_id: "mcp:${l2.server}:${l2.op}:${l2.trace_id}", id_prefix: "e", route: l2.route.clone(), known_routes: g.known_routes(), method: "SPAN", status_code: 200, timing_ms: l2.duration_ms, raw_body: raw_body.clone() }, g.scrambler, g.redactor)
+        let fid = fact.id()
+        let _ = graph.Graph.put_fact(fact, g.main_branch) catch { e => fail mcpclient.err(e.code, e.detail) }
+        if redact.clean_edge(redact.clean_id(g.scrambler, "s", "l2:op:${l2.trace_id}"), "observedIn", fid, 1, 1, l2.duration_ms) is .Some(edge) {
+            let _ = graph.Graph.put_edge(edge, g.main_branch) catch { e => fail mcpclient.err(e.code, e.detail) }
+        }
+    }
+}
+
+/// Does the orders about the boards' memories, and tells the engine what each has then. Of a failure its page shows the code.
+pub fn GraphOwner.remembers(mut g: GraphOwner, orders: Vec<data.WorkshopOrder>, socket: str) needs { std.sys.Fs, std.sys.Random, files.Notes, engine.Wire } {
+    let done: graph.Done = graph.remembers(g.folder.path, orders, g.redactor)
+    for code in done.failed { g.last_error = "$code: a board's memory"; g.cached_status.error = g.last_error.clone() }
+    for told in done.answers { let _ = engine.tell_memory(socket, data.BUILD, told, CALL_MS) }
+}
+
+/// Applies a World Graph, Repo Learn, Capsule, MCP, or Multiverse order. Returns `true` when state changed.
+pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut manager: worlds.Manager) -> bool
+    needs { std.sys.Fs, std.sys.Random, files.Notes, std.sys.Clock, std.sys.Net, std.sys.Poll, engine.Codes, outside.Hashes, outside.Channels, outside.Worlds, worlds.ProxyService, worlds.OtelService, web.Native } {
+    match order {
+        .ApproveRepo { repo, commands } => {
+            g.approved_recipes.insert(repo.clone(), commands.clone())
+            manager.approve_repo(repo, commands)
+            true
+        }
+        .RecordGraphSample { id, target_id, route, method, status, timing_ms, sql, raw_body, snapshot } => {
+            g.order_seq += 1
+            let fact = redact.clean(redact.RawEvent {
+                kind: if !sql.is_empty() { "sql" } else { "http" }
+                event_name: if !sql.is_empty() { "sql.query" } else { "http.request" }
+                raw_id: id.clone(), id_prefix: "s", route: route.clone(), known_routes: g.known_routes(), method: method.clone()
+                status_code: status, timing_ms, action_order: g.order_seq, sql: sql.clone(), raw_body: raw_body.clone()
+            }, g.scrambler, g.redactor)
+            let from_id = fact.id()
+            let (err_msg, next_target): (str, Option<redact.CleanId>) = Shared.with_mutex(g.store) { mut o =>
+                let .Some(st) = take_store(mut o) else { return ("ERR_CLOSED: store closed", g.last_target.clone()) }
+                let em = ""
+                let tgt = g.last_target.clone()
+                match (try st.put_fact(fact, g.main_branch)) {
+                    .Err(e) => { put_store(mut o, move st); return ("${e.code}: ${e.detail}", tgt) }
+                    .Ok(_) => ()
+                }
+                if !target_id.is_empty() {
+                    let to_id = redact.clean_id(g.scrambler, "s", target_id)
+                    if redact.clean_edge(from_id, "calls", to_id, 1, g.order_seq, timing_ms) is .Some(edge) {
+                        if (try st.put_edge(edge, g.main_branch)) is .Err(e) { em = "${e.code}: ${e.detail}" }
+                    }
+                    tgt = .Some(to_id)
+                } else { tgt = .Some(from_id) }
+                if !snapshot.is_empty() {
+                    if redact.clean_name(snapshot) is .Some(sn) {
+                        if (try st.create_snapshot(sn, g.main_branch)) is .Err(e) { em = "${e.code}: ${e.detail}" }
+                    }
+                }
+                put_store(mut o, move st)
+                (em, tgt)
+            }
+            g.last_target = next_target
+            g.last_error = err_msg
+            g.refresh_status(true)
+            true
+        }
+        .RebuildGraph => {
+            let t0 = std.sys.Clock.now()
+            let em = Shared.with_mutex(g.store) { mut o =>
+                let .Some(st) = take_store(mut o) else { return "ERR_CLOSED: store closed" }
+                let res = match (try st.rebuild_from_originals()) { .Ok(_) => "", .Err(e) => "${e.code}: ${e.detail}" }
+                put_store(mut o, move st)
+                res
+            }
+            g.last_error = em
+            g.last_rebuild_ms = (std.sys.Clock.now() - t0).to_f64() / 1_000_000.0
+            g.refresh_status(true)
+            true
+        }
+        .StartLearn { repo, extra_routes } => {
+            g.learn_seq += 1
+            let branch = "learn/run-${g.learn_seq}"
+            let drafted: Vec<data.BootStep> = []
+            let res: Result<(str, Vec<data.LearnFact>, u64, u64), learn.LearnError> = try {
+                provide { learn.FsOthers, graph.CachedGraph(g.store) } {
+                    let (sha, facts) = learn.discover_repo(repo, extra_routes)?
+                    // A repository with a recipe has said how it starts, also when that recipe can't be read.
+                    drafted = if capsules.load_repo_boot_recipe(repo) is .Ok(.None) { learn.draft_steps(repo, facts) } else { [] }
+                    let (mh, lh) = learn.stage_candidates(branch, repo, facts, g.scrambler, g.redactor)?
+                    (sha, facts, mh, lh)
+                }
+            }
+            match res {
+                .Ok((sha, facts, mh, lh)) => {
+                    g.learn_state.repo = repo.clone(); g.learn_state.branch = branch; g.learn_state.commit_sha = sha
+                    g.learn_state.main_head = mh; g.learn_state.learn_head = lh; g.learn_state.pass1_spawns = 0
+                    g.learn_state.discovered = facts; g.learn_state.drafted_steps = drafted; g.learn_state.error = ""
+                }
+                .Err(e) => g.learn_state.error = "${e.code}: ${e.detail}"
+            }
+            g.refresh_status(true)
+            true
+        }
+        .ProbeLearn { world_id, mutating_route } => {
+            let target_world: Option<data.WorldSummary> = .None
+            for w in manager.summaries() {
+                if w.id == world_id || (target_world.is_none() && mutating_route.is_empty() && (w.state is .Live) && w.repo == g.learn_state.repo) { target_world = .Some(w.clone()) }
+            }
+            let .Some(w) = target_world else { g.learn_state.error = "ERR_NO_WORLD: Boot an approved World before running live probes."; return true }
+            if w.repo != g.learn_state.repo {
+                g.learn_state.error = "ERR_WRONG_REPO: Learn read ${g.learn_state.repo}, but World '${w.id.text()}' runs ${w.repo}. Nothing was sent."
+                return true
+            }
+            let approved = manager.approved_repos.contains(w.repo)
+            if !approved || !(w.state is .Live) || w.front_door_port == 0 {
+                g.learn_state.error = if !approved { "ERR_UNAPPROVED: Repo boot approval required before running live probes." } else { "ERR_NOT_LIVE: World is not Live behind front door." }
+                return true
+            }
+            let res: Result<(Vec<data.LearnFact>, u64), learn.LearnError> = try {
+                provide { learn.LiveProbeNet, graph.CachedGraph(g.store) } {
+                    learn.probe_facts(g.learn_state.repo, g.learn_state.branch, approved, w.front_door_port, w.auth_token, "probed-live", g.learn_state.discovered, g.scrambler, g.redactor, mutating_route, manager.page_folder(w.id))?
+                }
+            }
+            match res {
+                .Ok((facts, lh)) => { g.learn_state.discovered = facts; g.learn_state.learn_head = lh; g.learn_state.error = "" }
+                .Err(e) => g.learn_state.error = "${e.code}: ${e.detail}"
+            }
+            g.refresh_status(true)
+            true
+        }
+        .MergeLearn { expected_head, expected_source, snapshot_name } => {
+            let snap = if !snapshot_name.is_empty() { snapshot_name.clone() } else { "commit-${g.learn_state.commit_sha}-${g.learn_seq}" }
+            let res: Result<(u64, Vec<data.LearnFact>, u64), learn.LearnError> = try {
+                provide { graph.CachedGraph(g.store) } {
+                    learn.merge_proven(g.learn_state.repo, g.learn_state.branch, expected_head, expected_source, snap, g.learn_state.discovered, g.scrambler, g.redactor)?
+                }
+            }
+            match res {
+                .Ok((new_main, proven, delta)) => {
+                    g.learn_state.main_head = new_main; g.learn_state.merged_facts = proven.clone()
+                    let rcount: u32 = 0
+                    for f in proven { if f.kind == "route" { rcount += 1 } }
+                    g.learn_state.snapshots.push(data.LearnSnapshotInfo { name: snap.clone(), commit_sha: g.learn_state.commit_sha.clone(), delta_bytes: delta, route_count: rcount })
+                    g.learn_state.active_snapshot = snap
+                    g.learn_state.snapshot_routes = ["${f.method} ${f.route}" for f in proven if f.kind == "route"]
+                    g.learn_state.error = ""
+                }
+                .Err(e) => g.learn_state.error = "${e.code}: ${e.detail}"
+            }
+            g.refresh_status(true)
+            true
+        }
+        .QuerySnapshot { snapshot } => {
+            let pool = g.learn_state.discovered.clone()
+            for mf in g.learn_state.merged_facts { if !pool.any({ x => x.key == mf.key }) { pool.push(mf.clone()) } }
+            let res: Result<Vec<str>, learn.LearnError> = try {
+                provide { graph.CachedGraph(g.store) } { learn.query_snapshot_routes(g.learn_state.repo, snapshot, pool, g.scrambler)? }
+            }
+            match res {
+                .Ok(routes) => { g.learn_state.active_snapshot = snapshot.clone(); g.learn_state.snapshot_routes = routes; g.learn_state.error = "" }
+                .Err(e) => g.learn_state.error = "${e.code}: ${e.detail}"
+            }
+            true
+        }
+        .CheckLearnStaleness => {
+            let res: Result<Vec<data.LearnFact>, learn.LearnError> = try {
+                provide { learn.FsOthers, graph.CachedGraph(g.store) } {
+                    let (m_out, _) = learn.check_staleness(g.learn_state.repo, g.learn_state.merged_facts, g.scrambler, g.redactor, true)?
+                    m_out
+                }
+            }
+            match res {
+                .Ok(m_out) => { g.learn_state.merged_facts = m_out; g.learn_state.error = "" }
+                .Err(e) => g.learn_state.error = "${e.code}: ${e.detail}"
+            }
+            g.refresh_status(true)
+            true
+        }
+        .ExportLearnRecipe => {
+            let res: Result<str, learn.LearnError> = try {
+                provide { learn.FsOthers } {
+                    let src = if !g.learn_state.merged_facts.is_empty() { g.learn_state.merged_facts.clone() } else { g.learn_state.discovered.clone() }
+                    let booted = if g.learn_state.drafted_steps.is_empty() { [] } else { manager.live_steps(g.learn_state.repo) }
+                    learn.export_recipe(g.learn_state.repo, g.learn_state.commit_sha, src, g.redactor, booted)?
+                }
+            }
+            match res {
+                .Ok(path) => { g.learn_state.exported_recipe = path; g.learn_state.error = "" }
+                .Err(e) => g.learn_state.error = "${e.code}: ${e.detail}"
+            }
+            true
+        }
+        .FreezeCapsule { id, repo, commit, persona, start_route, anchor, schedule_json, assertion_name, expected } => {
+            let clean_anchor = redact.strip_secrets_and_pii(anchor, g.redactor)
+            let is_wh = start_route.starts_with("/webhooks") || assertion_name == "webhook_idempotent_single_insert"
+            let akind: capsules.AssertionKind = if is_wh { .CountEquals }
+                else if assertion_name == "stale_refetch_synced" { .NoteSynced }
+                else if clean_anchor.starts_with("json:") { .JsonFieldEquals }
+                else if clean_anchor.starts_with("status:") { .HttpStatus }
+                else if clean_anchor.starts_with("header:") { .HeaderEquals }
+                else if clean_anchor.starts_with("body:not_contains") { .BodyNotContains }
+                else if clean_anchor.starts_with("body:contains") { .BodyContains }
+                else if clean_anchor.starts_with("text:") { .TextEquals }
+                else if clean_anchor.starts_with("visible:") { .ElementVisible }
+                else { .ElementVisible }
+            let steps: Vec<capsules.CapsuleStep> = []
+            let clean_route = "/"
+            if is_wh {
+                clean_route = redact.normalize_route(start_route, g.redactor)
+                steps.push(capsules.CapsuleStep { kind: "http_duplicate", anchor: clean_route.clone() })
+            } else if !(akind is .NoteSynced) {
+                for seg in start_route.split("->") {
+                    let s = seg.trim()
+                    if s.is_empty() { continue }
+                    let (kind, raw_r) = if s.starts_with("POST ") { ("http_post", s[5..].trim()) }
+                        else if s.starts_with("PUT ") { ("http_put", s[4..].trim()) }
+                        else if s.starts_with("DELETE ") { ("http_delete", s[7..].trim()) }
+                        else if s.starts_with("GET ") { ("http_get", s[4..].trim()) }
+                        else { ("http_get", s) }
+                    let nr = redact.normalize_route(raw_r, g.redactor)
+                    if steps.is_empty() { clean_route = nr.clone() }
+                    steps.push(capsules.CapsuleStep { kind, anchor: nr })
+                }
+            } else {
+                clean_route = redact.normalize_route(start_route, g.redactor)
+                steps.push(capsules.CapsuleStep { kind: "click", anchor: clean_anchor.clone() })
+            }
+            let recipe = if is_wh { "http-webhook" } else if !(akind is .NoteSynced) { "http-world" } else { "workshop-demo" }
+            let cap = capsules.Capsule { id: id.clone(), commit: commit.clone(), world_recipe: recipe, persona: persona.clone(), start_route: clean_route.clone(), seed: 1, steps, schedule_json: redact.strip_secrets_and_pii(schedule_json, g.redactor), assertion: capsules.CapsuleAssertion { name: assertion_name.clone(), kind: akind, anchor: clean_anchor.clone(), expected: expected.clone() } }.freeze()
+            // A Mission's stage may be bound to this id: its check never changes behind its back.
+            let kept = g.frozen_capsules.lookup(cap.id).map({ move c => c.check_digest }) ?? cap.check_digest.clone()
+            if kept != cap.check_digest {
+                g.capsule_state.error = "ERR_CAPSULE_FROZEN: '${cap.id}' is already frozen with another check (${base.first_chars(kept, 12)}, not ${base.first_chars(cap.check_digest, 12)}). Freeze this one under a new id."
+                return true
+            }
+            g.order_seq += 1
+            let fact = redact.clean(redact.RawEvent { kind: "capsule", event_name: "capsule.frozen", raw_id: cap.id.clone(), id_prefix: "f", route: clean_route.clone(), known_routes: g.known_routes(), method: "POST", status_code: 200, action_order: g.order_seq }, g.scrambler, g.redactor)
+            Shared.with_mutex(g.store) { mut o => if take_store(mut o) is .Some(st) { let _ = (try st.put_fact(fact, g.main_branch)).is_ok(); put_store(mut o, move st) } }
+            g.capsule_state = data.CapsuleState { id: cap.id.clone(), repo: repo.clone(), commit: commit.clone(), persona: cap.persona.clone(), start_route: clean_route, anchor: clean_anchor, schedule_json: cap.schedule_json.clone(), assertion_name: cap.assertion.name.clone(), check_digest: cap.check_digest.clone(), verdict: "Frozen" }
+            g.remember_frozen_capsule(cap.clone())
+            g.active_capsule = .Some(cap); g.refresh_status(true); true
+        }
+        .RunCapsule { repo, base_ref, head_ref, tamper_check } => {
+            let .Some(cap) = g.active_capsule.clone() else { g.capsule_state.error = "ERR_NO_CAPSULE: Freeze a Capsule before running."; return true }
+            if !tamper_check.is_empty() { cap.assertion.expected = tamper_check.clone() }
+            let target_repo = if !repo.is_empty() { repo.clone() } else { g.capsule_state.repo.clone() }
+            if g.is_panel_running || g.waiting.any({ j => j.op.is_none() }) { g.capsule_state.error = "ERR_CAPSULE_BUSY: this proof is still running."; return true }
+            let job = CapsuleJob { op: .None, capsule: cap, repo: target_repo.clone(), base_ref: base_ref.clone(), head_ref: head_ref.clone(), approved_steps: g.approved_recipes.lookup(target_repo) ?? [] }
+            if !g.enqueue(move job) { g.capsule_state.error = "ERR_CAPSULE_BUSY: $MAX_WAITING_CAPSULES proofs wait already."; return true }
+            g.capsule_state.head_ref = head_ref.clone(); g.capsule_state.verdict = "Running"; g.capsule_state.flaky = false
+            g.capsule_state.failing_assertion = ""; g.capsule_state.reason = ""; g.capsule_state.runs = []; g.capsule_state.error = ""
+            true
+        }
+        .DiscoverMcp { home } => {
+            let (servers, secrets) = provide { learn.FsOthers } { mcpclient.discover_configs_with_secrets(home) }
+            g.mcp_state.servers = servers; g.mcp_secrets = secrets; g.mcp_state.error = ""; true
+        }
+        .ApproveMcpServer { name } => {
+            let .Some(i) = g.mcp_state.servers.find_index({ s => s.name == name }) else { g.mcp_state.error = "ERR_NOT_FOUND: '$name'"; return true }
+            let srv = mcpclient.approve_server(g.mcp_state.servers[i]); let h: u64 = g.mcp_handles.get_cloned_str(name) ?? 0
+            if srv.transport == "stdio" && h == 0 {
+                match (try mcpclient.open_stdio(srv)) {
+                    .Ok(proc) => { h = proc.handle; srv.pid = proc.pid; g.mcp_handles.insert(name.clone(), h); g.mcp_state.total_spawns += 1 }
+                    .Err(e) => { srv.state = .Failed; srv.error = "${e.code}: ${e.detail}"; g.mcp_state.servers[i] = srv; return true }
+                }
+            }
+            let auth = g.mcp_secrets.lookup(name)
+            let listed: Result<(Vec<data.McpToolInfo>, str), mcpclient.McpError> = try { provide { LiveHttpStream } { mcpclient.list_tools_stream(srv, h, g.mcp_sessions.get_cloned_str(name) ?? "", g.is_dry_run, auth)? } }
+            match listed {
+                .Ok((tools, sid)) => { srv.tools = tools; srv.state = .Connected; srv.error = ""; g.mcp_sessions.insert(name.clone(), sid); g.mcp_state.error = "" }
+                .Err(e) => { srv.state = .Failed; srv.error = "${e.code}: ${e.detail}" }
+            }
+            g.mcp_state.servers[i] = srv; true
+        }
+        .ApproveMcpTool { server, tool, op, template_json } => {
+            let .Some(i) = g.mcp_state.servers.find_index({ s => s.name == server }) else { g.mcp_state.error = "ERR_NOT_FOUND: '$server'"; return true }
+            let srv = g.mcp_state.servers[i].clone()
+            match (try mcpclient.approve_tool(mut srv, tool, op, template_json)) {
+                .Ok(b) => { g.mcp_state.servers[i] = srv; if g.mcp_state.bindings.find_index({ x => x.op == op }) is .Some(bi) { g.mcp_state.bindings[bi] = b } else { g.mcp_state.bindings.push(b) }; g.mcp_state.error = "" }
+                .Err(e) => g.mcp_state.error = "${e.code}: ${e.detail}"
+            }
+            true
+        }
+        .ProbeMcpBinding { op, trace_id, route, fake_trace_id } => {
+            let .Some(bi) = g.mcp_state.bindings.find_index({ x => x.op == op }) else { g.mcp_state.error = "ERR_NO_BINDING: '$op'"; return true }
+            let b = g.mcp_state.bindings[bi].clone(); let .Some(si) = g.mcp_state.servers.find_index({ s => s.name == b.server }) else { return true }
+            let srv = g.mcp_state.servers[si].clone(); let (h, sid) = (g.mcp_handles.get_cloned_str(b.server) ?? 0, g.mcp_sessions.get_cloned_str(b.server) ?? "")
+            let auth = g.mcp_secrets.lookup(b.server)
+            let tid = if !trace_id.is_empty() { trace_id.clone() } else { "a1b2c3d4e5f60718293a4b5c6d7e8f90" }
+            let ctx = mcpclient.QueryCtx { trace_id: tid, route: route.clone(), fake_trace_id: fake_trace_id.clone() }
+            let res: Result<(data.McpBinding, Option<data.L2TraceInfo>, str), mcpclient.McpError> = try {
+                provide { LiveHttpStream } {
+                    let out_b = b.clone()
+                    let (fresh, sid1) = mcpclient.list_tools_stream(srv, h, sid, g.is_dry_run, auth)?
+                    let (merged, drifted) = mcpclient.reconcile_tools(srv.tools, fresh); srv.tools = merged
+                    if drifted.contains(out_b.tool) || !srv.tools.any({ t => t.name == out_b.tool && t.approved && !t.stale && t.schema_digest == out_b.pinned_digest }) {
+                        srv.state = .Stale; out_b.status = .Stale { why: "schema_digest drifted; re-approval required" }; out_b.probe_hit = false; out_b.probe_empty = false; out_b.detail = "Stale (schema drift)"
+                        (out_b, .None, sid1)
+                    } else {
+                        let (raw_real, sid2) = mcpclient.call_pinned_tool_stream(srv, out_b, h, sid1, ctx, g.is_dry_run, auth)?
+                        let (hit_real, l2) = mcpclient.normalize_l2_response(out_b, ctx, raw_real, g.redactor)
+                        let exact_hit = hit_real && !ctx.trace_id.is_empty() && raw_real.contains(ctx.trace_id)
+                        let fake_ctx = mcpclient.QueryCtx { trace_id: ctx.fake_trace_id.clone(), route: ctx.route.clone() }
+                        let (raw_fake, sid3) = mcpclient.call_pinned_tool_stream(srv, out_b, h, sid2, fake_ctx, g.is_dry_run, auth)?
+                        let (hit_fake, _) = mcpclient.normalize_l2_response(out_b, fake_ctx, raw_fake, g.redactor)
+                        out_b.probe_hit = exact_hit; out_b.probe_empty = !hit_fake
+                        if !exact_hit { out_b.status = .Failed { why: "two-way probe missed real trace_id" }; out_b.detail = "Real trace missed"; (out_b, .None, sid3) }
+                        else if hit_fake { out_b.status = .Failed { why: "bogus always-returning query rejected (fake trace_id hit)" }; out_b.detail = "Rejected: fake trace not empty"; (out_b, .None, sid3) }
+                        else {
+                            g.write_l2_clean(l2, raw_real)?
+                            out_b.status = .Proven { when: "two-way-ok", evidence: "real=${base.first_chars(ctx.trace_id, 8)} hit · fake=empty · sha256=${base.first_chars(out_b.pinned_digest, 12)}" }
+                            out_b.detail = l2.summary.clone(); (out_b, .Some(l2), sid3)
+                        }
+                    }
+                }
+            }
+            match res { .Ok((nb, l2, ns)) => { g.mcp_state.servers[si] = srv; g.mcp_state.bindings[bi] = nb; g.mcp_sessions.insert(b.server.clone(), ns); g.mcp_state.error = ""; if l2 is .Some(x) { push_l2_trace(mut g.mcp_state.l2_traces, x) } }, .Err(e) => g.mcp_state.error = "${e.code}: ${e.detail}" }
+            g.refresh_status(true); true
+        }
+        .QueryMcpL2 { op, trace_id, route } => {
+            let .Some(bi) = g.mcp_state.bindings.find_index({ x => x.op == op }) else { return true }
+            let b = g.mcp_state.bindings[bi].clone(); let .Some(si) = g.mcp_state.servers.find_index({ s => s.name == b.server }) else { return true }
+            let srv = g.mcp_state.servers[si].clone(); let (h, sid) = (g.mcp_handles.get_cloned_str(b.server) ?? 0, g.mcp_sessions.get_cloned_str(b.server) ?? "")
+            let auth = g.mcp_secrets.lookup(b.server)
+            let ctx = mcpclient.QueryCtx { trace_id: trace_id.clone(), route: route.clone() }
+            let res: Result<(data.L2TraceInfo, str), mcpclient.McpError> = try {
+                provide { LiveHttpStream } {
+                    let (raw, ns) = mcpclient.call_pinned_tool_stream(srv, b, h, sid, ctx, g.is_dry_run, auth)?
+                    let (hit, l2) = mcpclient.normalize_l2_response(b, ctx, raw, g.redactor)
+                    if hit { g.write_l2_clean(l2, raw)? }
+                    (l2, ns)
+                }
+            }
+            match res { .Ok((l2, ns)) => { g.mcp_sessions.insert(b.server.clone(), ns); push_l2_trace(mut g.mcp_state.l2_traces, l2); g.mcp_state.error = "" }, .Err(e) => g.mcp_state.error = "${e.code}: ${e.detail}" }
+            g.refresh_status(true); true
+        }
+        .CheckMcpDrift { server } => {
+            let .Some(si) = g.mcp_state.servers.find_index({ s => s.name == server }) else { return true }
+            let srv = g.mcp_state.servers[si].clone(); let (h, sid) = (g.mcp_handles.get_cloned_str(server) ?? 0, g.mcp_sessions.get_cloned_str(server) ?? "")
+            let auth = g.mcp_secrets.lookup(server)
+            let listed: Result<(Vec<data.McpToolInfo>, str), mcpclient.McpError> = try { provide { LiveHttpStream } { mcpclient.list_tools_stream(srv, h, sid, g.is_dry_run, auth)? } }
+            match listed {
+                .Ok((fresh, ns)) => {
+                    let (merged, drifted) = mcpclient.reconcile_tools(srv.tools, fresh); srv.tools = merged; g.mcp_sessions.insert(server.clone(), ns)
+                    if !drifted.is_empty() {
+                        srv.state = .Stale
+                        for bi in 0..g.mcp_state.bindings.len() { if g.mcp_state.bindings[bi].server == server && drifted.contains(g.mcp_state.bindings[bi].tool) { g.mcp_state.bindings[bi].status = .Stale { why: "schema_digest drifted; re-approval required" }; g.mcp_state.bindings[bi].probe_hit = false; g.mcp_state.bindings[bi].probe_empty = false } }
+                    }
+                    g.mcp_state.servers[si] = srv; g.mcp_state.error = ""
+                }
+                .Err(e) => g.mcp_state.error = "${e.code}: ${e.detail}"
+            }
+            true
+        }
+        .StartMultiverse { run_id, snapshot, worlds } => {
+            let snap_str = if !snapshot.is_empty() { snapshot.clone() } else { "mv-pin-$run_id" }
+            let .Some(snap_name) = redact.clean_name(snap_str) else { g.mv_state.error = "ERR_INVALID_SNAPSHOT"; return true }
+            let (infos, err_msg): (Vec<data.MultiverseBranchInfo>, str) = Shared.with_mutex(g.store) { mut o =>
+                let .Some(st) = take_store(mut o) else { return ([], "ERR_CLOSED: store closed") }
+                let _ = (try st.create_snapshot(snap_name, g.main_branch)).is_ok()
+                let acc: Vec<data.MultiverseBranchInfo> = []
+                let em = ""
+                for w in worlds {
+                    let .Some(bname) = graph.multiverse_branch_name(run_id, w) else { em = "invalid world name '$w'"; continue }
+                    match (try st.create_branch_from_snapshot(bname, snap_name)) {
+                        .Ok(_) => acc.push(data.MultiverseBranchInfo { world: w.clone(), obs_branch: bname.as_str() })
+                        .Err(e) => {
+                            if e.code == "ERR_ALREADY_EXISTS" { acc.push(data.MultiverseBranchInfo { world: w.clone(), obs_branch: bname.as_str() }) }
+                            else { em = "${e.code}: ${e.detail}" }
+                        }
+                    }
+                }
+                put_store(mut o, move st)
+                (acc, em)
+            }
+            g.mv_state = data.MultiverseState { run_id: run_id.clone(), snapshot: snap_name.as_str(), branches: infos, error: err_msg }
+            g.refresh_status(true)
+            true
+        }
+        .RecordMultiverseObs { run_id, world, route, method, status, order_count, timing_ms, missing_anchor } => {
+            let .Some(bname) = graph.multiverse_branch_name(run_id, world) else { g.mv_state.error = "ERR_INVALID_BRANCH"; return true }
+            g.order_seq += 1
+            let fact = redact.clean(redact.RawEvent {
+                kind: "multiverse", event_name: if !missing_anchor.is_empty() { "multiverse.missing_target" } else { "multiverse.obs" }
+                raw_id: "mv:$run_id:$route:$method", id_prefix: "s", route: route.clone(), known_routes: g.known_routes(), method: method.clone()
+                status_code: status, timing_ms, action_order: order_count
+            }, g.scrambler, g.redactor)
+            let fid = fact.id()
+            let (put_ok, put_err, diffed): (bool, str, bool) = Shared.with_mutex(g.store) { mut o =>
+                let .Some(st) = take_store(mut o) else { return (false, "ERR_CLOSED: store closed", false) }
+                let (ok, em, d) = match (try st.put_fact(fact, bname)) {
+                    .Ok(_) => {
+                        let has_diff = false
+                        if g.mv_state.branches.len() >= 2 {
+                            if redact.clean_name(g.mv_state.branches[0].obs_branch) is .Some(lb) && redact.clean_name(g.mv_state.branches[1].obs_branch) is .Some(rb) {
+                                let a = (try st.get_fact(fid, lb)).ok() ?? .None
+                                let b = (try st.get_fact(fid, rb)).ok() ?? .None
+                                if a != b { has_diff = true }
+                            }
+                        }
+                        (true, "", has_diff)
+                    }
+                    .Err(e) => (false, "${e.code}: ${e.detail}", false)
+                }
+                put_store(mut o, move st)
+                (ok, em, d)
+            }
+            if put_ok {
+                if g.mv_state.branches.find_index({ b => b.world == world }) is .Some(bi) {
+                    g.mv_state.branches[bi].facts += 1
+                    if std.text.eq_ignore_ascii_case(method, "POST") && route.contains("/api/order") { g.mv_state.branches[bi].order_posts += 1 }
+                    if order_count > g.mv_state.branches[bi].orders { g.mv_state.branches[bi].orders = order_count }
+                    if !missing_anchor.is_empty() { g.mv_state.branches[bi].missing_anchor = missing_anchor.clone(); g.mv_state.paused_reason = "Missing target $missing_anchor on $world" }
+                }
+                if diffed { g.mv_state.branch_diffs += 1 }
+                g.mv_state.error = ""
+            } else { g.mv_state.error = put_err }
+            true
+        }
+        .StopMultiverse { world_ids, .. } => {
+            for wid in world_ids { let _ = manager.stop(wid, 500) }
+            g.mv_state = data.MultiverseState {}
+            true
+        }
+        .Http(.Send { world_id, method, path, body, duplicate }) => {
+            let target: Option<data.WorldSummary> = manager.summaries().find({ w => w.id == world_id })
+            let .Some(w) = target else {
+                g.http_state.active = true; g.http_state.webviews_spawned = 0
+                if duplicate > 0 { g.http_state.refusal = "Clawban didn't start this site, so it won't send this request twice." }
+                else { g.http_state.error = "ERR_NO_WORLD: Boot a Live Owned world first." }
+                return true
+            }
+            if !(w.state is .Live) || w.front_door_port == 0 || w.auth_token.is_empty() {
+                g.http_state.active = true; g.http_state.webviews_spawned = 0
+                if duplicate > 0 { g.http_state.refusal = "Clawban didn't start this site, so it won't send this request twice." }
+                else { g.http_state.error = "ERR_NOT_LIVE: World is not Live behind S4 front door." }
+                return true
+            }
+            let total_sends = 1u32 + std.num.min(duplicate, 4u32)
+            let (last_status, last_tp, last_body, last_err): (u16, str, str, str) = (0, "", "", "")
+            for _ in 0..total_sends {
+                let (st, tp, rb, er) = front_door_http_call(FrontDoorHttpReq { port: w.front_door_port, token: w.auth_token.clone(), method: method.clone(), path: path.clone(), body: body.clone() })
+                last_status = st; last_tp = tp; last_body = rb; last_err = er
+            }
+            let raw_fields = workshop.flatten_json_paths(last_body)
+            let fields: Vec<data.HttpFieldInfo> = []
+            let orders_cnt: u32 = 0
+            for f in raw_fields {
+                let cv = redact.strip_secrets_and_pii(f.value, g.redactor)
+                if f.path == "$.orders_count" { orders_cnt = (try std.text.parse_u64(cv)).ok().map({ move n => n.to_u32() }) ?? orders_cnt }
+                fields.push(data.HttpFieldInfo { path: f.path.clone(), value: cv })
+            }
+            g.order_seq += 1
+            let fact = redact.clean(redact.RawEvent { kind: "http", event_name: if duplicate > 0 { "http.webhook_duplicate" } else { "http.replay" }, raw_id: "http:${w.id.text()}:${g.order_seq}", id_prefix: "s", route: path.clone(), known_routes: g.known_routes(), method: method.clone(), status_code: last_status, timing_ms: 1.0, action_order: g.order_seq }, g.scrambler, g.redactor)
+            Shared.with_mutex(g.store) { mut o => if take_store(mut o) is .Some(st) { let _ = (try st.put_fact(fact, g.main_branch)).is_ok(); put_store(mut o, move st) } }
+            let prev_g = g.http_state.gauntlet.clone()
+            g.http_state = data.HttpSurfaceState {
+                active: true, world_id: w.id.text(), url: w.url.clone(), tier: "Owned", method: method.clone(), path: path.clone()
+                body: redact.strip_secrets_and_pii(body, g.redactor), status: last_status, traceparent: last_tp
+                webviews_spawned: 0, exchanges: g.http_state.exchanges + total_sends, orders_count: orders_cnt, fields
+                selected_path: if orders_cnt > 0 { "$.orders_count" } else { "" }, pinned_path: g.http_state.pinned_path.clone(), error: last_err, gauntlet: prev_g
+            }
+            g.refresh_status(true)
+            true
+        }
+        .Http(.RunGauntlet { root }) => {
+            let names: [str; 4] = ["spa-demo", "ssr-demo", "api-demo", "worker-demo"]
+            let entries: Vec<data.GauntletEntry> = []
+            for name in names {
+                let repo_dir = std.path.join(root, name)
+                let disc: Result<(str, Vec<data.LearnFact>), learn.LearnError> = try {
+                    provide { learn.FsOthers } { learn.discover_repo(repo_dir, [])? }
+                }
+                match disc {
+                    .Ok((_, facts)) => {
+                        let manifests: Vec<str> = [f.source_file.clone() for f in facts if f.kind == "manifest"]
+                        let routes: Vec<data.LearnFact> = [f.clone() for f in facts if f.kind == "route"]
+                        let has_root = routes.any({ r => r.route == "/" })
+                        let has_cookie = facts.any({ f => f.kind == "persona" })
+                        let (arch, skind) = workshop.classify_archetype(workshop.ArchetypeSignals { manifests, route_count: routes.len(), has_html_root: has_root, has_cookie_session: has_cookie })
+                        let rep = workshop.evaluate_capabilities(workshop.CapabilityInput { kind: skind, has_http_routes: !routes.is_empty(), has_browser_ui: has_root, has_otel: true })
+                        let gaps: Vec<str> = ["${gap.capability}: ${gap.reason}" for gap in rep.gaps]
+                        entries.push(data.GauntletEntry {
+                            name: name.clone(), archetype: arch, surface: skind.label()
+                            status: if skind is .WorkerNone { "Capability Gap" } else { "Proven" }
+                            pass1_spawns: 0, proven_routes: routes.len().to_u32(), webviews: if rep.webviews_required { 1 } else { 0 }, pii_bytes: 0, orphans: 0, gaps
+                        })
+                    }
+                    .Err(e) => entries.push(data.GauntletEntry { name: name.clone(), archetype: "Unknown", surface: "None", status: "Capability Gap", gaps: ["discover: ${e.detail}"] })
+                }
+            }
+            g.http_state.gauntlet = entries
+            Shared.with_mutex(g.store) { mut o =>
+                if take_store(mut o) is .Some(st) {
+                    for ent in g.http_state.gauntlet {
+                        g.order_seq += 1
+                        let fact = redact.clean(redact.RawEvent { kind: "gauntlet", event_name: "gauntlet.${ent.name}", raw_id: "gauntlet:${ent.name}", id_prefix: "r", route: "/gauntlet/${ent.name}", known_routes: ["/gauntlet/${ent.name}"], method: "GET", status_code: if ent.status == "Proven" { 200 } else { 501 }, action_order: g.order_seq }, g.scrambler, g.redactor)
+                        let _ = (try st.put_fact(fact, g.main_branch)).is_ok()
+                    }
+                    put_store(mut o, move st)
+                }
+            }
+            g.refresh_status(true)
+            true
+        }
+        .RunCapsuleOp { op_id, board_id, repo, capsule_id, base_ref, head_ref, check_digest, mission_id, stage, ac_id } => {
+            let found_cap: Option<capsules.Capsule> = match g.frozen_capsules.lookup(capsule_id) {
+                .Some(c) => .Some(c.clone())
+                .None => if g.active_capsule is .Some(active) && active.id == capsule_id { .Some(active.clone()) } else { .None }
+            }
+            // The engine sends an operation again when it can't know that it came: it still runs once.
+            if g.ops.any({ o => o.op_id == op_id && (o.status is .Queued | .Running) }) { return true }
+            let expected_digest = if !check_digest.is_empty() { check_digest.clone() } else if found_cap is .Some(fc) { fc.check_digest.clone() } else { "" }
+            let rec = data.WorkshopOpRecord { op_id: op_id.clone(), board_id, repo: repo.clone(), capsule_id: capsule_id.clone(), base_ref: base_ref.clone(), head_ref: head_ref.clone(), check_digest: expected_digest, mission_id, stage: stage.clone(), ac_id: ac_id.clone(), status: .Queued }
+            let refusal = match found_cap {
+                .None => "ERR_UNKNOWN_CAPSULE: capsule '$capsule_id' is not frozen"
+                .Some(cap) => if repo.is_empty() { "ERR_NO_REPO: no authorized repository bound for this Capsule run" }
+                    else if cap.check_digest != rec.check_digest { "ERR_CHECK_TAMPERED: frozen check_digest mismatch" }
+                    else if g.enqueue(CapsuleJob { op: .Some(rec.clone()), capsule: cap, repo: repo.clone(), base_ref: base_ref.clone(), head_ref: head_ref.clone(), approved_steps: g.approved_recipes.lookup(repo) ?? [] }) { "" }
+                    else { "ERR_CAPSULE_BUSY: $MAX_WAITING_CAPSULES proofs wait already. Ask again later." }
+            }
+            if !refusal.is_empty() {
+                rec.verdict = .Some(data.CapsuleVerdict { verdict: .Blocked, base_sha: base_ref.clone(), head_sha: head_ref.clone(), check_digest: rec.check_digest.clone(), detail: refusal })
+                rec.status = .Completed
+            }
+            g.put_op(move rec)
+            true
+        }
+        _ => false
+    }
+}
+
+priv fn GraphOwner.enqueue(mut g: GraphOwner, move job: CapsuleJob) -> bool {
+    if g.waiting.len() >= MAX_WAITING_CAPSULES { return false }
+    g.waiting.push(move job)
+    true
+}
+
+priv fn GraphOwner.put_op(mut g: GraphOwner, move rec: data.WorkshopOpRecord) {
+    if g.ops.find_index({ o => o.op_id == rec.op_id }) is .Some(i) { g.ops[i] = rec; return }
+    g.ops.push(rec)
+    while g.ops.len() > MAX_OPS { let _ = g.ops.try_remove(0) }
+}
+
+/// Takes in the Capsule run that is done, and hands the thread the next one. Never waits. Returns `true` when state changed.
+pub fn GraphOwner.pass_capsules(mut g: GraphOwner, jobs: std.sync.Channel<CapsuleJob>, told: std.sync.Channel<CapsuleDone>) -> bool {
+    let changed = false
+    if told.try_recv() is .Ok(done) {
+        g.is_running = false; g.is_panel_running = false; changed = true
+        g.take_done(done)
+    }
+    if g.is_running || g.waiting.is_empty() { return changed }
+    let .Some(job) = g.waiting.try_remove(0) else { return changed }
+    g.is_running = true
+    g.is_panel_running = job.op.is_none()
+    if job.op is .Some(op) { let now = op.clone(); now.status = .Running; g.put_op(move now) }
+    // The thread took the last one before it told of it, so there is room; a closed channel runs nothing any more.
+    let _ = jobs.try_send(move job).is_ok()
+    true
+}
+
+priv fn GraphOwner.take_done(mut g: GraphOwner, done: CapsuleDone) {
+    let res = done.result.clone()
+    let runs: Vec<data.CapsuleRunInfo> = [to_run_info(r) for r in res.base_runs]
+    for r in res.head_runs { runs.push(to_run_info(r)) }
+    // Another Capsule may have been frozen meanwhile. The window shows that one, and not this one's verdict on it.
+    if g.capsule_state.id == res.capsule_id && (done.op.is_none() || !g.waiting.any({ j => j.op.is_none() })) {
+        g.capsule_state.commit = done.base_sha.clone(); g.capsule_state.head_ref = done.head_sha.clone(); g.capsule_state.verdict = res.verdict.label()
+        g.capsule_state.flaky = res.flaky; g.capsule_state.failing_assertion = res.failing_assertion.clone(); g.capsule_state.reason = res.reason.clone(); g.capsule_state.runs = runs.clone(); g.capsule_state.error = ""
+        let gate = if res.reason.contains("ERR_CHECK_TAMPERED") { "Tamper: Blocked (ERR_CHECK_TAMPERED)" } else if res.reason.contains("crash does not count") { "Crash: Blocked (not red)" } else if res.flaky { "2/3 Flaky: Inconclusive" } else { "" }
+        if done.op.is_none() && !gate.is_empty() && !g.capsule_state.gates.contains(gate) { g.capsule_state.gates.push(gate) }
+    }
+    let .Some(rec) = done.op.clone() else { return }
+    let (base_red, head_green): (u8, u8) = (0, 0)
+    for r in res.base_runs { if r.outcome is .AssertionFailed { .. } { base_red += 1 } }
+    for r in res.head_runs { if r.outcome is .Passed { head_green += 1 } }
+    let verdict: data.CapsuleVerdictKind = match res.verdict { .Passed => .Passed, .Failed => .Failed, .Blocked => .Blocked, .Inconclusive => .Inconclusive }
+    rec.verdict = .Some(data.CapsuleVerdict { verdict, base_sha: done.base_sha.clone(), head_sha: done.head_sha.clone(), check_digest: rec.check_digest.clone(), runs, base_red, head_green, flaky: res.flaky, detail: res.reason })
+    rec.status = .Completed
+    g.put_op(move rec)
+}
+
+priv fn GraphOwner.remember_frozen_capsule(mut g: GraphOwner, move cap: capsules.Capsule) {
+    let cid = cap.id.clone()
+    g.frozen_capsule_order.retain({ x => x != cid })
+    g.frozen_capsule_order.push(cid.clone())
+    g.frozen_capsules.insert(cid, move cap)
+    while g.frozen_capsule_order.len() > MAX_FROZEN_CAPSULES {
+        if g.frozen_capsule_order.try_remove(0) is .Some(evicted) {
+            let _ = g.frozen_capsules.remove(evicted)
+        }
+    }
+}
+
+priv fn to_run_info(r: capsules.SingleRun) -> data.CapsuleRunInfo {
+    let (status, detail): (str, str) = match r.outcome { .Passed => ("PASS", "green"), .AssertionFailed { assertion, detail } => ("FAIL", "$assertion: $detail"), .Crashed { why } => ("CRASH", why.clone()) }
+    data.CapsuleRunInfo { phase: r.phase.clone(), index: r.index, status, detail, duration_ms: r.duration_ms }
+}
+
+/// Projects newly captured reverse-proxy flows from live worlds through `blood/redact` into the World Graph.
+pub fn GraphOwner.ingest_world_flows(mut g: GraphOwner, all: Vec<data.WorldSummary>) -> bool
+    needs { std.sys.Fs, files.Notes, std.sys.Clock, outside.Hashes } {
+    let any = false
+    for w in all {
+        let wid = w.id.text()
+        let prev_seq = g.seen_flow_seqs.get_cloned_str(wid) ?? 0
+        let max_seq = prev_seq
+        let world_node = redact.clean_id(g.scrambler, "w", wid)
+        for pf in w.proxy_flows {
+            if pf.seq <= prev_seq { continue }
+            if pf.seq > max_seq { max_seq = pf.seq }
+            if worlds.is_bundler_asset(pf.path) { continue }
+            g.order_seq += 1
+            let tp_parts = pf.traceparent.split("-")
+            let raw_op_id = if tp_parts.len() == 4 && tp_parts[1].len() == 32 { "$wid:op:${std.text.lower(tp_parts[1])}" } else { "$wid:flow:${pf.seq}" }
+            let fact = redact.clean(redact.RawEvent {
+                kind: "http", event_name: "proxy.flow", raw_id: raw_op_id, id_prefix: "s"
+                route: pf.path.clone(), known_routes: g.known_routes(), method: pf.method.clone(), status_code: pf.status, timing_ms: pf.duration_ms, action_order: g.order_seq
+            }, g.scrambler, g.redactor)
+            let flow_id = fact.id()
+            let wrote = Shared.with_mutex(g.store) { mut o =>
+                let ok = false
+                if take_store(mut o) is .Some(st) {
+                    if (try st.put_fact(fact, g.main_branch)).is_ok() {
+                        if redact.clean_edge(flow_id, "calls", world_node, 1, g.order_seq, pf.duration_ms) is .Some(edge) {
+                            let _ = (try st.put_edge(edge, g.main_branch)).is_ok()
+                        }
+                        ok = true
+                    }
+                    put_store(mut o, move st)
+                }
+                ok
+            }
+            if wrote { g.last_target = .Some(world_node.clone()); any = true }
+        }
+        if max_seq > prev_seq { g.seen_flow_seqs.insert(wid, max_seq) }
+    }
+    if any { g.refresh_status(false) }
+    any
+}
+
+/// Projects scrubbed local OTel spans into compact `Clean` graph edges (`op -> observedIn -> trace`, `readsTable`, `handledBy`).
+pub fn GraphOwner.ingest_world_spans(mut g: GraphOwner, worlds: Vec<data.WorldSummary>) -> bool
+    needs { std.sys.Fs, files.Notes, std.sys.Clock, outside.Hashes } {
+    let any = false
+    for w in worlds {
+        let wid = w.id.text()
+        for sp in w.otel_spans {
+            let key = "$wid:${sp.trace_id}:${sp.span_id}"
+            if g.seen_span_keys.contains(key) { continue }
+            while g.seen_span_keys.len() >= 512 { let _ = g.seen_span_keys.try_remove(0) }
+            g.seen_span_keys.push(key); g.order_seq += 1
+            let op_id = redact.clean_id(g.scrambler, "s", "$wid:op:${sp.trace_id}")
+            let fact = redact.clean(redact.RawEvent { kind: "span", event_name: "otel.span", raw_id: "$wid:span:${sp.trace_id}:${sp.span_id}", id_prefix: "e", route: sp.route.clone(), known_routes: g.known_routes(), method: if !sp.method.is_empty() { sp.method.clone() } else { "SPAN" }, status_code: sp.status, timing_ms: sp.duration_ms, action_order: g.order_seq, sql: sp.normalized_sql.clone() }, g.scrambler, g.redactor)
+            let tid = fact.id()
+            let wrote = Shared.with_mutex(g.store) { mut o =>
+                let ok = false
+                if take_store(mut o) is .Some(st) {
+                    if (try st.put_fact(fact, g.main_branch)).is_ok() {
+                        if redact.clean_edge(op_id, "observedIn", tid, 1, g.order_seq, sp.duration_ms) is .Some(e) { let _ = (try st.put_edge(e, g.main_branch)).is_ok() }
+                        if !sp.table.is_empty() { if redact.clean_edge(op_id, "readsTable", redact.clean_id(g.scrambler, "r", "table:${sp.table}"), 1, g.order_seq, sp.duration_ms) is .Some(e) { let _ = (try st.put_edge(e, g.main_branch)).is_ok() } }
+                        if !sp.file_line.is_empty() || !sp.symbol.is_empty() { if redact.clean_edge(op_id, "handledBy", redact.clean_id(g.scrambler, "f", "${sp.file_line}#${sp.symbol}"), 1, g.order_seq, sp.duration_ms) is .Some(e) { let _ = (try st.put_edge(e, g.main_branch)).is_ok() } }
+                        ok = true
+                    }
+                    put_store(mut o, move st)
+                }
+                ok
+            }
+            if wrote { any = true }
+        }
+    }
+    if any { g.refresh_status(false) }
+    any
+}
+
+pub fn GraphOwner.learn_status(g: GraphOwner) -> data.LearnState { g.learn_state.clone() }
+pub fn GraphOwner.capsule_status(g: GraphOwner) -> data.CapsuleState { g.capsule_state.clone() }
+pub fn GraphOwner.mcp_status(g: GraphOwner) -> data.McpState { g.mcp_state.clone() }
+pub fn GraphOwner.multiverse_status(g: GraphOwner) -> data.MultiverseState { g.mv_state.clone() }
+pub fn GraphOwner.http_status(g: GraphOwner) -> data.HttpSurfaceState { g.http_state.clone() }
+pub fn GraphOwner.ops_status(g: GraphOwner) -> Vec<data.WorkshopOpRecord> { g.ops.clone() }
+
+priv struct FrontDoorHttpReq { port: u16, token: str, method: str, path: str, body: str }
+
+priv fn front_door_http_call(r: FrontDoorHttpReq) -> (u16, str, str, str) needs { outside.Worlds, std.sys.Net, std.sys.Clock, engine.Codes } {
+    let res = provide { capsules.NeverHalt } { front_door_exchange(capsules.BootedWorld { front_door_port: r.port, auth_token: r.token.clone() }, capsules.HttpExchangeReq { method: r.method.clone(), path: r.path.clone(), body: r.body.clone() }, "", FRONT_DOOR_TIMEOUT_MS) }
+    if !res.error.is_empty() { return (0, "", "", res.error) }
+    let tp = res.headers.find({ h => std.text.eq_ignore_ascii_case(h.0, "traceparent") }).map({ move h => h.1 }) ?? ""
+    (res.status, tp, res.body.trim().clone(), "")
+}
+
+/// Returns the cached `data.GraphStatus` summary included in `clawban-workshop`'s `Heartbeat` (0 disk/CRC scans per Heartbeat).
+pub fn GraphOwner.status(g: GraphOwner) -> data.GraphStatus { g.cached_status.clone() }

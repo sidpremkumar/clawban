@@ -1,0 +1,314 @@
+/// Outbound duplex stdio + Streamable HTTP MCP client (S9): read-only discovery (0 spawns),
+/// per-server approval gate, lifecycle, SHA-256 `schema_digest` pinning, and declarative canonical ops.
+namespace mcpclient
+
+const MAX_TOOL_PAGES: u64 = 16
+const MAX_HTTP_BYTES: u64 = 1_048_576
+const MCP_TIMEOUT_MS: u64 = 10_000
+
+@derive(Eq, Show) pub struct McpError { pub code: str, pub detail: str = "" }
+@derive(Eq, Show) pub struct QueryCtx { pub trace_id: str, pub route: str = "/", pub fake_trace_id: str = "0000000000000000deadbeef00000000", pub limit: u32 = 20 }
+pub fn err(code: str, detail: str = "") -> McpError { McpError { code: code.clone(), detail: detail.clone() } }
+pub fn is_canonical_op(op: str) -> bool { op == "trace.by_id" || op == "logs.by_trace" || op == "errors.by_route" || op == "friction.by_route" || op == "replay.link" }
+priv fn jstr(v: std.json.Value, k: str) -> Option<str> { if v.get_view(k) is .Some(x) { x.as_str() } else { .None } }
+priv fn jbool(v: std.json.Value, k: str) -> bool { if v.get_view(k) is .Some(x) { x.as_bool() == .Some(true) } else { false } }
+priv fn ji64(v: std.json.Value, k: str) -> Option<i64> { if v.get_view(k) is .Some(x) { x.as_i64() } else { .None } }
+priv fn strip_quotes(s: str) -> str { let t = s.trim(); if t.len() >= 2 && t.starts_with("\"") && t.ends_with("\"") { t[1..t.len() - 1].clone() } else { t.clone() } }
+priv fn sub_all(src: str, needle: str, with_val: str) -> str { std.text.join(src.split(needle), with_val) }
+
+pub fn server_fingerprint(s: data.McpServerInfo) -> str needs { outside.Hashes } {
+    let has_auth = if s.auth_configured { "1" } else { "0" }
+    std.text.to_hex(outside.Hashes.sha256(std.bytes.of_str("${s.transport}\0${s.command}\0${std.text.join(s.args, "\x1f")}\0${std.text.join(s.env_keys, ",")}\0${s.url}\0$has_auth")))
+}
+
+pub fn canonical_json(v: std.json.Value, depth: u32 = 0) -> str {
+    if depth > 16 { return "\"<depth>\"" }
+    match v {
+        .Null => "null", .Bool { value } => if value { "true" } else { "false" }, .Number { value } => value.text.clone(), .Str { value } => std.json.encode<str>(value)
+        .List { items } => "[${std.text.join([canonical_json(items[i], depth + 1) for i in 0..items.len()], ",")}]"
+        .Object { keys, values } => {
+            let idx: Vec<u64> = [i for i in 0..keys.len()]; idx.sort_by(|a: u64, b: u64| -> Ordering { std.Ord.cmp(keys[a], keys[b]) })
+            "{${std.text.join(["${std.json.encode<str>(keys[i])}:${canonical_json(values[i], depth + 1)}" for i in idx], ",")}}"
+        }
+    }
+}
+
+pub fn schema_digest(schema: std.json.Value) -> str needs { outside.Hashes } { std.text.to_hex(outside.Hashes.sha256(std.bytes.of_str(canonical_json(schema, 0)))) }
+
+/// Read-only harness discovery (`mcp/setup.blood` paths): 0 processes spawned, 0 network calls.
+/// Keeps plaintext `Authorization` header values in the returned local secrets map (never in `McpServerInfo`).
+pub fn discover_configs_with_secrets(home: str) -> (Vec<data.McpServerInfo>, Map<str, outside.Secret>) needs { outside.Others, outside.Hashes } {
+    let out: Vec<data.McpServerInfo> = []
+    let secrets: Map<str, outside.Secret> = Map.new()
+    for (src, rel) in [("claude", ".claude.json"), ("gemini", ".gemini/config/mcp_config.json")] {
+        if (try outside.Others.load("$home/$rel")) is .Ok(.Some(b)) { parse_json_servers(src, std.text.from_utf8_lossy(b), mut out, mut secrets) }
+    }
+    if (try outside.Others.load("$home/.codex/config.toml")) is .Ok(.Some(b)) { parse_codex_servers(std.text.from_utf8_lossy(b), mut out) }
+    for s in mut out { s.fingerprint = server_fingerprint(s); s.state = .Discovered }
+    out.sort_by(|a: data.McpServerInfo, b: data.McpServerInfo| -> Ordering { std.Ord.cmp(a.name, b.name) })
+    (out, secrets)
+}
+
+/// Read-only harness discovery returning sanitized `McpServerInfo` records (0 plaintext tokens).
+pub fn discover_configs(home: str) -> Vec<data.McpServerInfo> needs { outside.Others, outside.Hashes } {
+    let (servers, _) = discover_configs_with_secrets(home)
+    servers
+}
+
+priv fn parse_json_servers(source: str, text: str, mut out: Vec<data.McpServerInfo>, mut secrets: Map<str, outside.Secret>) {
+    let .Ok(doc) = (try std.json.Value.parse(text)) else { return }
+    let .Some(.Object { keys, values }) = doc.get_view("mcpServers") else { return }
+    for i in 0..keys.len() {
+        let name = keys[i]; if name == "clawban" || out.any({ s => s.name == name }) { continue }
+        let e = values[i]; let (cmd, url) = (jstr(e, "command") ?? "", jstr(e, "url") ?? "")
+        let args: Vec<str> = []; if e.get_view("args") is .Some(.List { items }) { for j in 0..items.len() { if items[j].as_str() is .Some(a) { args.push(a) } } }
+        let env_keys: Vec<str> = if e.get_view("env") is .Some(.Object { keys: ek, .. }) { let ks: Vec<str> = [ek[j].clone() for j in 0..ek.len()]; ks.sort_by(|x: str, y: str| -> Ordering { std.Ord.cmp(x, y) }); ks } else { [] }
+        let auth = if e.get_view("headers") is .Some(h) { jstr(h, "Authorization") ?? "" } else { "" }
+        let has_auth = !auth.is_empty()
+        if !cmd.is_empty() || !url.is_empty() {
+            if has_auth { secrets.insert(name.clone(), outside.Secret.new(auth)) }
+            out.push(data.McpServerInfo { name: name.clone(), source: source.clone(), transport: if !url.is_empty() { "http" } else { "stdio" }, command: cmd, args, env_keys, url, auth_configured: has_auth, state: .Discovered })
+        }
+    }
+}
+
+priv fn parse_codex_servers(text: str, mut out: Vec<data.McpServerInfo>) {
+    let cur: Option<data.McpServerInfo> = .None
+    for raw in text.lines() {
+        let line = raw.trim(); if line.is_empty() || line.starts_with("#") { continue }
+        if line.starts_with("[") && line.ends_with("]") {
+            if cur is .Some(s) && (!s.command.is_empty() || !s.url.is_empty()) && !out.any({ x => x.name == s.name }) { out.push(s.clone()) }
+            cur = .None; let hdr = line[1..line.len() - 1].trim()
+            if hdr.starts_with("mcp_servers.") && !hdr[12..].contains(".") { let n = strip_quotes(hdr[12..]); if !n.is_empty() && n != "clawban" { cur = .Some(data.McpServerInfo { name: n, source: "codex", transport: "stdio", state: .Discovered }) } }
+            continue
+        }
+        let .Some(s) = cur.clone() else { continue }
+        let .Some(eq) = (try line.find("=")).ok() else { continue }
+        let (k, v) = (line[..eq].trim(), line[eq + 1..].trim())
+        if k == "command" { if (try std.json.Value.parse(v)) is .Ok(.Str { value }) { s.command = value } }
+        else if k == "url" { if (try std.json.Value.parse(v)) is .Ok(.Str { value }) { s.url = value; s.transport = "http" } }
+        else if k == "args" { if (try std.json.Value.parse(v)) is .Ok(.List { items }) { for j in 0..items.len() { if items[j].as_str() is .Some(a) { s.args.push(a) } } } }
+        cur = .Some(s)
+    }
+    if cur is .Some(s) && (!s.command.is_empty() || !s.url.is_empty()) && !out.any({ x => x.name == s.name }) { out.push(s.clone()) }
+}
+
+pub fn approve_server(s: data.McpServerInfo) -> data.McpServerInfo needs { outside.Hashes } {
+    let n = s.clone(); n.fingerprint = server_fingerprint(n); n.state = .Approved; n.error = ""; n
+}
+
+pub fn require_approved_server(s: data.McpServerInfo) needs { outside.Hashes } fails { McpError } {
+    if !(s.state is .Approved | .Connected) || s.fingerprint.is_empty() || s.fingerprint != server_fingerprint(s) { fail err("ERR_UNAPPROVED", "Server '${s.name}' requires explicit approval before spawning or connecting.") }
+}
+
+pub fn approve_tool(mut s: data.McpServerInfo, tool_name: str, op: str, template_json: str) -> data.McpBinding fails { McpError } {
+    if !is_canonical_op(op) { fail err("ERR_BAD_OP", "Unknown canonical op '$op'.") }
+    for i in 0..s.tools.len() {
+        if s.tools[i].name == tool_name {
+            let dig = s.tools[i].schema_digest.clone(); s.tools[i].approved = true; s.tools[i].pinned_digest = dig.clone(); s.tools[i].stale = false
+            return data.McpBinding { op: op.clone(), server: s.name.clone(), tool: tool_name.clone(), template_json: template_json.clone(), pinned_digest: dig }
+        }
+    }
+    fail err("ERR_TOOL_NOT_FOUND", "Tool '$tool_name' not found on '${s.name}'.")
+}
+
+pub fn reconcile_tools(prev: Vec<data.McpToolInfo>, fresh: Vec<data.McpToolInfo>) -> (Vec<data.McpToolInfo>, Vec<str>) {
+    let (out, drifted): (Vec<data.McpToolInfo>, Vec<str>) = ([], [])
+    for f in fresh {
+        let item = f.clone(); item.approved = false; item.stale = false; item.pinned_digest = ""
+        if prev.find({ p => p.name == f.name }) is .Some(old) && !old.pinned_digest.is_empty() {
+            if old.pinned_digest == f.schema_digest && old.approved && !old.stale { item.approved = true; item.pinned_digest = old.pinned_digest.clone() }
+            else { item.stale = true; item.pinned_digest = old.pinned_digest.clone(); drifted.push(f.name.clone()) }
+        }
+        out.push(item)
+    }
+    (out, drifted)
+}
+
+pub fn reply_in(body: str) -> str {
+    let texts: Vec<str> = [body.clone(), ""]
+    for line in body.lines() { let last = texts.len() - 1; if line.starts_with("data:") { texts[last].push("${line[5..]}\n") } else if line.is_empty() { texts.push("") } }
+    while !texts.is_empty() {
+        let text = texts.pop() ?? ""
+        if (try std.json.Value.parse(text)) is .Ok(doc) && (doc.get_view("result").is_some() || doc.get_view("error").is_some()) { return text }
+    }
+    ""
+}
+
+pub fn eval_template(op: str, template_json: str, ctx: QueryCtx) -> str fails { McpError } {
+    if !is_canonical_op(op) { fail err("ERR_BAD_OP", "Unsupported canonical op '$op'.") }
+    let (et, er) = (std.json.encode<str>(ctx.trace_id), std.json.encode<str>(ctx.route))
+    let rendered = sub_all(sub_all(sub_all(template_json, "{{trace_id}}", et[1..et.len() - 1]), "{{route}}", er[1..er.len() - 1]), "{{limit}}", "${ctx.limit}")
+    let .Ok(doc) = (try std.json.Value.parse(rendered)) else { fail err("ERR_TEMPLATE", "Declarative template did not produce valid JSON.") }
+    if !doc.is_object() { fail err("ERR_TEMPLATE", "Declarative template must produce a JSON object.") }
+    rendered
+}
+
+pub fn open_stdio(server: data.McpServerInfo) -> outside.ChannelProc needs { outside.Channels, outside.Hashes } fails { McpError } {
+    require_approved_server(server)?
+    let proc = outside.Channels.open(outside.ChannelOpen { server: server.name.clone(), program: server.command.clone(), args: server.args.clone(), approved: true }) catch { e => fail err("ERR_SPAWN", e.why) }
+    let ok: Result<(), McpError> = try {
+        let _ = rpc_stdio(proc.handle, 1, "initialize", "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"clawban\",\"version\":\"0.1\"}}")?
+        outside.Channels.send(proc.handle, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", MCP_TIMEOUT_MS) catch { e => fail err("ERR_IO", e.why) }
+    }
+    if ok is .Err(e) { outside.Channels.close(proc.handle); fail e }
+    proc
+}
+
+pub fn rpc_stdio(handle: u64, id: u64, method: str, params_json: str) -> std.json.Value needs { outside.Channels } fails { McpError } {
+    outside.Channels.send(handle, "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":${std.json.encode<str>(method)},\"params\":$params_json}", MCP_TIMEOUT_MS) catch { e => fail err("ERR_IO", e.why) }
+    for _ in 0..32u64 {
+        let .Some(line) = (outside.Channels.recv(handle, MCP_TIMEOUT_MS, outside.MAX_CHANNEL_BYTES) catch { e => fail err("ERR_IO", e.why) }) else { fail err("ERR_TIMEOUT", "MCP timeout on $method.") }
+        let .Ok(doc) = (try std.json.Value.parse(line)) else { continue }
+        if ji64(doc, "id") != .Some(id.to_i64()) { continue }
+        if doc.get_view("error") is .Some(e) { fail err("ERR_RPC", jstr(e, "message") ?? "MCP RPC error") }
+        if doc.get_view("result") is .Some(r) { return r.to_owned() }
+    }
+    fail err("ERR_PROTOCOL", "No JSON-RPC response for $method.")
+}
+
+/// Incremental HTTP streaming service compatible with `web.stream_ask` so keep-alive SSE streams stop on the matching JSON-RPC frame.
+pub shareable service HttpStream { fn ask_stream(request: outside.Request, on_chunk: |[u8]| -> bool) -> outside.Response fails { outside.Failed }; }
+
+/// Incremental SSE / JSON-RPC frame reader: stops streaming the instant a JSON-RPC response for `expected_id` arrives.
+pub struct SseRpcReader { priv expected_id: i64, priv buf: str = "", priv total_bytes: u64 = 0, priv matched: Option<str> = .None }
+pub fn SseRpcReader.new(id: u64) -> SseRpcReader { SseRpcReader { expected_id: id.to_i64() } }
+
+priv fn matches_rpc_reply(text: str, expected_id: i64) -> bool {
+    let .Ok(doc) = (try std.json.Value.parse(text)) else { return false }
+    if doc.get_view("result").is_none() && doc.get_view("error").is_none() { return false }
+    match ji64(doc, "id") { .Some(got) => got == expected_id, .None => true }
+}
+
+priv fn extract_sse_data(block: str) -> str {
+    let out = ""
+    for raw_line in block.lines() {
+        let line = if raw_line.ends_with("\r") { raw_line[..raw_line.len() - 1] } else { raw_line }
+        if line.starts_with("data:") {
+            let val = line[5..]
+            if !out.is_empty() { out.push("\n") }
+            out.push(if val.starts_with(" ") { val[1..] } else { val })
+        }
+    }
+    out
+}
+
+priv fn next_sse_boundary(s: str) -> Option<(u64, u64)> {
+    match ((try s.find("\n\n")).ok(), (try s.find("\r\n\r\n")).ok()) {
+        (.Some(a), .Some(b)) => if a <= b { .Some((a, 2)) } else { .Some((b, 4)) }
+        (.Some(a), .None) => .Some((a, 2)), (.None, .Some(b)) => .Some((b, 4)), (.None, .None) => .None
+    }
+}
+
+/// Feeds one streamed HTTP chunk. Returns `false` to cancel keep-alive reading immediately once the JSON-RPC reply arrives.
+pub fn SseRpcReader.feed(mut r: SseRpcReader, chunk: [u8]) -> bool {
+    if r.matched.is_some() { return false }
+    r.total_bytes += chunk.len; if r.total_bytes > MAX_HTTP_BYTES { return false }
+    r.buf.push(std.text.from_utf8_lossy(chunk))
+    while next_sse_boundary(r.buf) is .Some((pos, sep_len)) {
+        let block = r.buf[..pos].clone(); r.buf = r.buf[pos + sep_len..].clone()
+        let data = extract_sse_data(block)
+        if !data.is_empty() && matches_rpc_reply(data, r.expected_id) { r.matched = .Some(data); return false }
+    }
+    let trimmed = r.buf.trim()
+    if trimmed.starts_with("{") && trimmed.ends_with("}") && matches_rpc_reply(trimmed, r.expected_id) { r.matched = .Some(trimmed.clone()); return false }
+    true
+}
+
+pub fn SseRpcReader.finish(r: SseRpcReader) -> str {
+    if r.matched is .Some(m) { return m.clone() }
+    let data = extract_sse_data(r.buf)
+    if !data.is_empty() && matches_rpc_reply(data, r.expected_id) { return data }
+    reply_in(r.buf)
+}
+
+priv layer BufferedHttpStream: HttpStream needs { outside.Web } {
+    fn ask_stream(request: outside.Request, on_chunk: |[u8]| -> bool) -> outside.Response fails { outside.Failed } {
+        let resp = outside.Web.ask(request)?; let _ = on_chunk(resp.body[..]); resp
+    }
+}
+
+/// Streamable HTTP JSON-RPC over incremental `HttpStream` (`web.stream_ask`-compatible) with early-stop on keep-alive SSE.
+/// Credentials are supplied out-of-band via `auth: Option<outside.Secret>` (never read from `McpServerInfo`).
+pub fn rpc_http_stream(server: data.McpServerInfo, session_id: str, id: u64, method: str, params_json: str, is_dry_run: bool, auth: Option<outside.Secret> = .None) -> (std.json.Value, str)
+    needs { HttpStream, outside.Hashes } fails { McpError } {
+    require_approved_server(server)?
+    let headers: Vec<outside.Header> = [
+        outside.Header { name: "Content-Type", value: outside.Secret.new("application/json") }
+        outside.Header { name: "Accept", value: outside.Secret.new("application/json, text/event-stream") }
+        outside.Header { name: "MCP-Protocol-Version", value: outside.Secret.new("2025-06-18") }
+    ]
+    if !session_id.is_empty() { headers.push(outside.Header { name: "Mcp-Session-Id", value: outside.Secret.new(session_id) }) }
+    if auth is .Some(secret) { headers.push(outside.Header { name: "Authorization", value: outside.Secret.new(secret.expose()) }) }
+    let req = outside.Request { method: "POST", url: server.url.clone(), headers, body: std.bytes.of_str("{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":${std.json.encode<str>(method)},\"params\":$params_json}"), timeout_ms: MCP_TIMEOUT_MS, max_bytes: MAX_HTTP_BYTES, redirects: 0, reads: true }
+    outside.check_mcp_http(req, is_dry_run) catch { e => fail err("ERR_HTTP_POLICY", e.why) }
+    let reader = SseRpcReader.new(id)
+    let resp = HttpStream.ask_stream(req, { chunk => reader.feed(chunk) }) catch { e => fail err("ERR_HTTP", e.why) }
+    if resp.status >= 300 && resp.status < 400 { fail err("ERR_REDIRECT", "MCP HTTP redirect (${resp.status}) blocked (redirects: 0).") }
+    if resp.status < 200 || resp.status >= 300 { fail err("ERR_HTTP", "MCP HTTP status ${resp.status}.") }
+    let next_sid = resp.headers.lookup("mcp-session-id") ?? session_id.clone()
+    let .Ok(doc) = (try std.json.Value.parse(reader.finish())) else { fail err("ERR_UNREADABLE", "Unreadable MCP HTTP response.") }
+    if doc.get_view("error") is .Some(e) { fail err("ERR_RPC", jstr(e, "message") ?? "MCP RPC error") }
+    let .Some(res) = doc.get_view("result") else { fail err("ERR_UNREADABLE", "Missing JSON-RPC result.") }
+    (res.to_owned(), next_sid)
+}
+
+pub fn rpc_http(server: data.McpServerInfo, session_id: str, id: u64, method: str, params_json: str, is_dry_run: bool, auth: Option<outside.Secret> = .None) -> (std.json.Value, str)
+    needs { outside.Web, outside.Hashes } fails { McpError } {
+    provide { BufferedHttpStream } { rpc_http_stream(server, session_id, id, method, params_json, is_dry_run, auth)? }
+}
+
+pub fn list_tools_stream(server: data.McpServerInfo, handle: u64, session_id: str, is_dry_run: bool, auth: Option<outside.Secret> = .None) -> (Vec<data.McpToolInfo>, str)
+    needs { outside.Channels, HttpStream, outside.Hashes } fails { McpError } {
+    require_approved_server(server)?; let cur_sid = session_id.clone()
+    if server.transport == "http" && cur_sid.is_empty() { let (_, sid) = rpc_http_stream(server, "", 1, "initialize", "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"clawban\",\"version\":\"0.1\"}}", is_dry_run, auth)?; cur_sid = sid }
+    let (tools, cursor): (Vec<data.McpToolInfo>, str) = ([], "")
+    for page in 0..MAX_TOOL_PAGES {
+        let params = if cursor.is_empty() { "{}" } else { "{\"cursor\":${std.json.encode<str>(cursor)}}" }
+        let res = if server.transport == "http" { let (r, sid) = rpc_http_stream(server, cur_sid, 10 + page, "tools/list", params, is_dry_run, auth)?; cur_sid = sid; r } else { rpc_stdio(handle, 10 + page, "tools/list", params)? }
+        if res.get_view("tools") is .Some(.List { items }) {
+            for i in 0..items.len() {
+                let t = items[i]; let .Some(name) = jstr(t, "name") else { continue }
+                let ro = if t.get_view("annotations") is .Some(a) { jbool(a, "readOnlyHint") } else { false }
+                let dig = if t.get_view("inputSchema") is .Some(sc) { schema_digest(sc) } else { std.text.to_hex(outside.Hashes.sha256(std.bytes.of_str("{}"))) }
+                tools.push(data.McpToolInfo { name, description: jstr(t, "description") ?? "", read_only_hint: ro, schema_digest: dig, approved: false })
+            }
+        }
+        cursor = jstr(res, "nextCursor") ?? ""; if cursor.is_empty() { break }
+    }
+    (tools, cur_sid)
+}
+
+pub fn list_tools(server: data.McpServerInfo, handle: u64, session_id: str, is_dry_run: bool, auth: Option<outside.Secret> = .None) -> (Vec<data.McpToolInfo>, str)
+    needs { outside.Channels, outside.Web, outside.Hashes } fails { McpError } {
+    provide { BufferedHttpStream } { list_tools_stream(server, handle, session_id, is_dry_run, auth)? }
+}
+
+pub fn call_pinned_tool_stream(server: data.McpServerInfo, binding: data.McpBinding, handle: u64, session_id: str, ctx: QueryCtx, is_dry_run: bool, auth: Option<outside.Secret> = .None) -> (str, str)
+    needs { outside.Channels, HttpStream, outside.Hashes } fails { McpError } {
+    require_approved_server(server)?
+    let .Some(tool) = server.tools.find({ t => t.name == binding.tool }) else { fail err("ERR_TOOL_NOT_FOUND", "Bound tool '${binding.tool}' missing.") }
+    if !tool.approved || tool.stale || tool.pinned_digest.is_empty() || tool.pinned_digest != binding.pinned_digest || tool.schema_digest != binding.pinned_digest { fail err("ERR_SCHEMA_DRIFT", "Tool '${binding.tool}' approval missing or voided by schema drift.") }
+    let params = "{\"name\":${std.json.encode<str>(binding.tool)},\"arguments\":${eval_template(binding.op, binding.template_json, ctx)?}}"
+    let (res, next_sid) = if server.transport == "http" { rpc_http_stream(server, session_id, 100, "tools/call", params, is_dry_run, auth)? } else { (rpc_stdio(handle, 100, "tools/call", params)?, session_id.clone()) }
+    if jbool(res, "isError") { fail err("ERR_TOOL_ERROR", "MCP tool '${binding.tool}' returned isError.") }
+    let text = ""; if res.get_view("content") is .Some(.List { items }) { for i in 0..items.len() { text.push(jstr(items[i], "text") ?? "") } }
+    (text, next_sid)
+}
+
+pub fn call_pinned_tool(server: data.McpServerInfo, binding: data.McpBinding, handle: u64, session_id: str, ctx: QueryCtx, is_dry_run: bool, auth: Option<outside.Secret> = .None) -> (str, str)
+    needs { outside.Channels, outside.Web, outside.Hashes } fails { McpError } {
+    provide { BufferedHttpStream } { call_pinned_tool_stream(server, binding, handle, session_id, ctx, is_dry_run, auth)? }
+}
+
+pub fn normalize_l2_response(binding: data.McpBinding, ctx: QueryCtx, raw_text: str, redactor: keys.Redactor) -> (bool, data.L2TraceInfo) {
+    let has_hit = if (try std.json.Value.parse(raw_text)) is .Ok(doc) {
+        if doc.get_view("matches") is .Some(.List { items }) { items.len() > 0 }
+        else if doc.get_view("traces") is .Some(.List { items }) { items.len() > 0 }
+        else if doc.get_view("found") is .Some(b) { b.as_bool() == .Some(true) }
+        else { !ctx.trace_id.is_empty() && raw_text.contains(ctx.trace_id) }
+    } else { !ctx.trace_id.is_empty() && raw_text.contains(ctx.trace_id) }
+    let dur = if (try std.json.Value.parse(raw_text)) is .Ok(d) && d.get_view("duration_ms") is .Some(v) { v.as_f64() ?? 1.0 } else { 1.0 }
+    let clean_route = if ctx.route.is_empty() { "/" } else { redact.normalize_route(ctx.route, redactor) }
+    (has_hit, data.L2TraceInfo { trace_id: ctx.trace_id.clone(), op: binding.op.clone(), server: binding.server.clone(), route: clean_route.clone(), summary: if has_hit { "${binding.op} verified ($clean_route · ${base.first_chars(ctx.trace_id, 8)})" } else { "${binding.op} empty" }, duration_ms: dur })
+}

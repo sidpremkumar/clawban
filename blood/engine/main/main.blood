@@ -103,6 +103,7 @@ layer NotYet: outside.Accounts {
     fn whose(name: str, address: str, key: outside.Secret) -> str fails { outside.Failed } { fail not_yet() }
     fn sign_in() -> outside.SignedIn fails { outside.Failed } { fail not_yet() }
     fn connect_t3() fails { outside.Failed } { fail not_yet() }
+    fn install_hex() fails { outside.Failed } { fail not_yet() }
     fn stands(service: data.Service) -> data.ServiceRow { data.ServiceRow { service, state: .Unchecked } }
     fn needs() -> outside.Needs { outside.Needs { rex: data.ServiceRow { service: .Rex, state: .Unchecked } } }
     fn is_here(app: data.Runtime) -> bool { false }
@@ -111,7 +112,7 @@ priv fn not_yet() -> outside.Failed { outside.Failed { fault: .NotReady, why: "C
 
 /// The Mac itself. Each layer sees those around it.
 priv fn serve(mut b: Begun, o: Own) needs { Mac, engine.Rules, engine.Pictures, engine.Zone, outside.Hashes, files.Notes } {
-    provide { NotYet, web.Native.Live, work.OtherFiles, engine.InApp(b.desk.door, b.desk.bell), keys.Stored(o.folder, o.redactor) } {
+    provide { NotYet, NoWorlds, web.Native.Live, work.OtherFiles, engine.InApp(b.desk.door, b.desk.bell), keys.Stored(o.folder, o.redactor) } {
     provide { web.Names.Live, web.AppleSockets, work.ThisMac(o.mac, o.followed) } { provide { web.Apple } {
         b.server.owner.is_dry_run = !o.is_real
         b.server.owner.bridge = o.bridge.clone() ?? ""
@@ -124,19 +125,20 @@ priv fn serve(mut b: Begun, o: Own) needs { Mac, engine.Rules, engine.Pictures, 
 fn Acts.wall(a: Acts) -> Option<outside.Wall> { if a.is_quiet { .Some(.Quiet) } else if a.is_real { .None } else { .Some(.Dry) } }
 @derive(Copy) struct Acts { is_real: bool, is_quiet: bool }
 
-bundle System = { outside.Web, outside.Sockets, outside.Programs, outside.Others, outside.Secrets, outside.Desktop, outside.Accounts }
+bundle System = { outside.Web, outside.Sockets, outside.Programs, outside.Others, outside.Secrets, outside.Desktop, outside.Accounts, outside.Worlds }
 
 /// All that reaches anything outside does it through `System`, so nothing gets past a dry run.
 priv fn serve_over(mut b: Begun, o: Own) needs { Mac, System, engine.Rules, engine.Pictures, engine.Zone, outside.Hashes, files.Notes } {
     let grafana: str = b.server.owner.settings.value.grafana.value.url.clone()
     let first: Opened = open_up()
+    let homes: engine.Homes = engine.Homes { home: o.home.clone(), claude: o.claude.clone() }
     Shared.with_mutex(o.grafana) { mut address => address = grafana.clone() }
-    provide { engine.Inside(b.desk.door, b.desk.bell), engine.InView(b.desk.door, b.desk.bell, b.desk.shelf), engine.InPosts(b.desk.door, b.desk.bell), KeptRestarts(o.folder, o.restarts), engine.InTokens(o.tokens, o.redactor), engine.InChairs(b.desk.door, b.desk.bell), engine.InLates(b.desk.door, b.desk.bell), engine.InPocket(b.pocket), engine.InT3(o.theme), rex.Hooks(o.hook), rex.Stirring(o.panes, o.ear) } {
-    provide { github.Gh(o.github), github.OwnGrafana(o.grafana), work.Checkouts(o.home), t3.T3(o.threads, o.redactor, "${o.home}/.t3"), linear.Live, work.HexDictation(o.voice), mcp.Registered(mcp.Registration { bridge: o.bridge.clone(), home: o.home.clone() }) } {
+    provide { engine.Inside(b.desk.door, b.desk.bell), engine.InView(b.desk.door, b.desk.bell, b.desk.shelf), engine.InPosts(b.desk.door, b.desk.bell), engine.InWorkshop(b.desk.door, b.desk.bell), engine.InTokens(o.tokens, o.redactor), engine.InChairs(b.desk.door, b.desk.bell, homes), engine.InLates(b.desk.door, b.desk.bell), engine.InPocket(b.pocket), engine.InT3(o.theme), rex.Hooks(o.hook), rex.Stirring(o.panes, o.ear) } {
+    provide { github.Gh(o.github), github.OwnGrafana(o.grafana), work.Checkouts(o.home), t3.T3(o.threads, o.redactor, "${o.home}/.t3"), linear.Live, work.HexDictation(o.voice), work.LocalVoice(b.place.path()), mcp.Registered(mcp.Registration { bridge: o.bridge.clone(), home: o.home.clone() }) } {
     provide { engine.Downloaded, WithRex(o.panes, o.redactor, o.places), OwnAccounts(o.home, o.redactor, o.signing_in), engine.InStore(b.place, b.held) } {
-    provide { EndsTokens(o.tokens, o.redactor, since(b.server.owner)) } { provide { engine.InKeeps(b.desk.door, b.desk.bell) } {
-    provide { Follows(o.grafana), WithTokens(o.tokens, o.redactor), engine.InDrawer(b.desk.door, b.desk.bell, engine.user_home() ?? ""), engine.InSettingUp(b.desk.door, b.desk.bell, b.place.path(), o.signing_in) } {
-    provide { InCarries, engine.Callers(engine.Own.read()), engine.KnownBearers(o.tokens, o.redactor, o.denied), engine.InWorks(b.works.todo, b.works.bell), engine.InJobs(b.works.todo, b.works.rings, b.works.bell) } {
-        run(mut b, first, engine.Homes { home: o.home.clone(), claude: o.claude.clone() }, true, o.denials, o.panes, o.redactor, o.places)
+    provide { KeptRestarts(b.place.path(), o.restarts), EndsTokens(o.tokens, o.redactor, since(b.server.owner)) } { provide { engine.InKeeps(b.desk.door, b.desk.bell) } {
+    provide { Follows(o.grafana), WithTokens(o.tokens, o.redactor), engine.InDrawer(b.desk.door, b.desk.bell, engine.user_home() ?? ""), engine.InSettingUp(b.desk.door, b.desk.bell, b.place.path(), o.signing_in, homes) } {
+    provide { InCarries, Quotas(o.redactor, "${o.home}/.t3"), engine.Callers(engine.Own.read()), engine.KnownBearers(o.tokens, o.redactor, o.denied), engine.InWorks(b.works.todo, b.works.bell), engine.InJobs(b.works.todo, b.works.rings, b.works.bell) } {
+        run(mut b, first, homes, Sidecars { server: true, workshop: true }, o.denials, o.panes, o.redactor, o.places)
     } } } } } } }
 }

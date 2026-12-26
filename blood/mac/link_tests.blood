@@ -4,7 +4,7 @@ namespace mac
 priv struct Far {
     /// How often the folder is still held: first by an older engine that answers, then by one that doesn't. How many engines there were. Nobody is there while `is_up` is false, and `can_start` says whether one comes up.
     engine: u64 = 1, is_up: bool = true, held: u64 = 0, can_start: bool = true, starts: u64 = 0, searches: u64 = 0
-    events: Vec<data.Event> = [], name: str = "Garden", asks: Vec<data.Command> = [], answered: Vec<(u64, bool)> = []
+    events: Vec<data.Event> = [], name: str = "Garden", asks: Vec<data.Command> = [], answered: Vec<(u64, bool)> = [], forgot: Vec<data.MemoryCall> = []
     /// A picture to draw and a sign-in wait for this.
     may_go_on: bool = false
     /// Why it is quiet, and how often the user ended that.
@@ -64,6 +64,11 @@ layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHos
         }
     }
     fn answer(number: u64, granted: bool, why: str) { Shared.with_mutex(state) { mut f => f.answered.push((number, granted)) } }
+    fn workshop(_call: data.WorkshopCall) {}
+    fn memory(call: data.MemoryCall) fails { data.Refused, data.Gone } {
+        if call is .Edit { .. } { fail data.Refused { why: "This board doesn't have that memory any more.", kind: .Gone } }
+        Shared.with_mutex(state) { mut f => f.forgot.push(call.clone()) }
+    }
     fn quit() {}
     fn why_quiet() -> str { Shared.with_mutex(state) { mut f => f.quiet.clone() } }
     fn leave_quiet() {
@@ -117,15 +122,15 @@ priv fn with_link(move far: Far, window: |Link, Shared<std.sync.Mutex<Far>>| -> 
     defer Shared.release_mutex<Far>(move state)
     let l = Link.new()
     defer l.release()
-    provide { FarEngine(state), InFolder(.None, "") } { beside(l, state, window, l.wants, l.orders, l.said, l.quick, l.keys, l.pulls, l.long, l.copies, l.going, l.came, l.tries) }
+    provide { FarEngine(state), InFolder(.None, "") } { beside(l, state, window, l.wants, l.orders, l.said, l.quick, l.keys, l.pulls, l.long, l.copies, l.going, l.came, l.tries, l.workshop) }
 }
 
 priv fn beside(
     l: Link, state: Shared<std.sync.Mutex<Far>>, window: |Link, Shared<std.sync.Mutex<Far>>| -> Vec<bool>
-    wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, quick: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, pulls: std.sync.Channel<Order>, long: std.sync.Channel<Order>, copies: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
+    wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, quick: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, pulls: std.sync.Channel<Order>, long: std.sync.Channel<Order>, copies: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>, workshop: std.sync.Channel<data.WorkshopCall>
 ) -> Vec<bool> needs { Threads, std.tasks.Tasks } {
     scope {
-        let threads = fork { run_link("7", wants, orders, said, quick, keys, pulls, long, copies, going, came, tries) }
+        let threads = fork { run_link("7", wants, orders, said, quick, keys, pulls, long, copies, going, came, tries, workshop) }
         let held = window(l, state)
         l.close()
         set(state) { mut f =>
@@ -187,6 +192,22 @@ test "how labelling pull requests went comes to the window, and that nobody will
             ok.push(hears(l) is .Some(.Labelled { board, went }) && board == garden && went.labelled == 2)
             set(state) { mut f => f.is_up = false }
             ok.push(hears(l) is .Some(.Apart { .. }) && hears(l) is .Some(.Joined) && hears(l) is .Some(.Missed))
+            ok
+        }
+        assert !held.contains(false)
+    }
+}
+
+test "what the user changes of a memory reaches the engine, and how that ended comes back under its number" {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
+        let held = with_link(Far {}) { l, state =>
+            let (ok, garden): (Vec<bool>, base.Id<base.of.Board>) = ([], base.Id { uuid: std.Uuid { hi: 1, lo: 1 } })
+            ok.push(next(l) is .Some(.Joined))
+            l.memory(5, .Edit { board_id: garden, id: "m-1", text: "Two lamps" })
+            ok.push(next(l) is .Some(.Ended { n: 5, how: .Refused(why) }) && why.kind is .Gone && why.why.contains("doesn't have that memory"))
+            l.memory(6, .Forget { board_id: garden, id: "m-1" })
+            ok.push(next(l) is .Some(.Ended { n: 6, how: .Did(_) }))
+            set(state) { mut f => ok.push(f.forgot == [.Forget { board_id: garden, id: "m-1" }]) }
             ok
         }
         assert !held.contains(false)
@@ -447,7 +468,7 @@ test "what the user does on GitHub goes in order, and waits for none of the othe
             let ok: Vec<bool> = [next(l) is .Some(.Joined)]
             // As many as go on at once, and one more.
             for n in 0..LONG + 1 { l.act(n, .App(.SignIn)) }
-            let acts: Vec<data.PullAct> = [.Comment { text: "Nice" }, .Merge { head: "abc", method: .Squash, as_admin: false }, .Reviewers { add: ["ada"], remove: [] }]
+            let acts: Vec<data.PullAct> = [.Comment { text: data.PublicDraft.new("Nice") }, .Merge { head: "abc", method: .Squash, as_admin: false }, .Reviewers { add: ["ada"], remove: [] }]
             for i in 0..acts.len() { l.act(10 + i, .Pull(.Act { pull: "p", act: acts[i].clone() })) }
             for i in 0..acts.len() { ok.push(next(l) is .Some(.Ended { n, how: .Did(_) }) && n == 10 + i) }
             set(state) { mut f => f.may_go_on = true }
@@ -528,8 +549,9 @@ test "whatever the window asks for while it hears an answer of the engine goes o
             assert a.passes_on(mut s, l, times).is_empty()
             assert given(l).is_empty()
         }
-        // The board's page has the window ask by itself.
+        // A board on show has the window ask by itself.
         shell.App.update(mut a, Msg.Came { it: .Page { it: data.Held { read: .Boards, revision: 1, page: boards(1) } } }, mut cmds)
+        shell.App.update(mut a, Msg.Side { what: .Go(.Board(number(1))) }, mut cmds)
         assert a.passes_on(mut s, l, times).is_empty()
         assert given(l).contains("shown")
         let _ = given(l)

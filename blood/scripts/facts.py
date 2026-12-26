@@ -45,23 +45,31 @@ ABOUT = {
 }
 # What a change can be about beside blood/: what the tests of `publishing` read.
 BESIDE = (".github/workflows", "scripts")
-# What tests read outside their own package: a change in there runs that package's tests.
-READS = {"scripts/drive": "mac", "pack/info.sh": "store"}
+# What tests read outside their own package: a change in there runs those packages' tests.
+READS = {"scripts/drive": {"mac"}, "pack/info.sh": {"store"}, "scripts/workshop/fixtures": {"capsules", "learn", "workshop.main", "worlds"}}
 # No test reads any of these, but for what READS has. A file that belongs to no package and isn't in here runs all tests.
 UNREAD = ("scripts", "pack", "docs", "..", "AGENTS.md", "PLAN.md")
 # What isn't run on macOS 27 and later: STEP NAME, a line each.
 NOT_ON_27 = "scripts/not-on-27.txt"
 # What `check.sh --release` leaves out: whoever merges a release runs these by hand, on exactly its head (docs/releasing.md).
-NOT_FOR_A_RELEASE = ("test", "asan", "ubsan", "hands", "bar", "drain", "frame", "drop", "box", "phone", "engine", "mcp")
+NOT_FOR_A_RELEASE = ("test", "asan", "ubsan", "hands", "bar", "drain", "frame", "drop", "box", "phone", "engine", "mcp", "workshop")
 # The steps that run scripts/STEP/check.sh as `pack` does, and the programs that each of them starts, as PACKAGE:FILE.
-ENGINE = ("engine.rounds:engine-rounds", "engine.trial:engine-trial")
-PROGRAMS = {"build": ("mac:mac",), "engine": ENGINE, "mcp": (*ENGINE, "mcp.server:clawban-mcp-server", "mcp.bridge:clawban-mcp"), "recover": ("recover.trial:recover-trial",)}
+# The last one reads what is saved, for the scripts: scripts/store/state.py.
+ENGINE = ("engine.rounds:engine-rounds", "engine.trial:engine-trial", "store.rounds:rounds")
+PROGRAMS = {"build": ("mac:mac",), "engine": ENGINE, "mcp": (*ENGINE, "mcp.server:clawban-mcp-server", "mcp.bridge:clawban-mcp"), "recover": ("recover.trial:recover-trial",),
+            "workshop": (*ENGINE, "workshop.main:clawban-workshop")}
 # What `blood lint` finds in ours and stays as it is: the full name and the rule, and why. An entry that fits no finding is an error.
 ACCEPTED = {
     ("kit.Theme.of", "bool_param_flag"): "the app has one call, with named values, and both bools may be left out",
     ("screens.sent.Sent.fails", "swappable_str_params"): "a key, a reason and two more that most calls leave out: a struct for them would only add lines",
     ("screens.theme.chosen", "bool_param_flag"): "the app has one call, with named values, and the second bool may be left out",
     ("screens.tour.facts", "bool_param_flag"): "the app has one call, with named values",
+    ("screens.tour.Glide.turn", "bool_param_flag"): "only the tour calls it, and the second bool is its `still` each time",
+    ("screens.command.draw_line", "swappable_str_params"): "the two calls are beside it, and a struct for five words would only add lines",
+    ("screens.work.entry", "swappable_str_params"): "a key and the three words of a line, and all its calls are in its own file",
+    ("screens.workshop.Screen.focus_proof", "swappable_str_params"): "the app has one call, with each value under the name it has here",
+    ("screens.workshop.Screen.take_over", "swappable_str_params"): "the app has two calls, both with the fields of the same name",
+    ("screens.workshop.proof_state", "swappable_str_params"): "both calls are in its own file, and it puts each value in the field of its name",
 }
 # The steps of the plan that a row of the test map may wait for.
 STEPS = {"1", "2", "3", "5", "6", "7", "8", "9", "10", "11", "12"}
@@ -218,8 +226,8 @@ WRITES = re.compile(r"\.append\([^()]*,|\.Logs\b|\bStdio\.(?:eprint|write_err)|\
 # These may have words that somebody else wrote, and have them from `keys.Redactor`: the whole text first, cut after it.
 CLEANED = {"engine/debug.blood", "engine/notices.blood", "engine/traces.blood", "mac/chats.blood", "mac/logs.blood", "rex/audit.blood"}
 # These only hand on what was cleaned, open the folder, or have nothing but Clawban's own words.
-OWN_WORDS = {"engine/keep.blood", "engine/main/main.blood", "engine/server.blood", "files/folder.blood", "ios/app/PhoneView.m", "mac/demo.blood", "mac/main.blood",
-             "mac/window.blood", "mcp/bridge/main.blood", "mcp/serve.blood", "mcp/server/main.blood", "shell/native/app.m", "shell/native/composer.m", "store/held.blood"}
+OWN_WORDS = {"engine/keep.blood", "engine/main/main.blood", "engine/server.blood", "engine/workshop.blood", "files/folder.blood", "graph/originals.blood", "ios/app/PhoneView.m", "mac/demo.blood", "mac/main.blood",
+             "mac/window.blood", "mcp/bridge/main.blood", "mcp/serve.blood", "mcp/server/main.blood", "shell/native/app.m", "shell/native/composer.m", "shell/native/voice_wave.m", "store/held.blood", "workshop/main/main.blood"}
 
 
 def unlisted_writers(texts):
@@ -321,6 +329,20 @@ def deps():
     bad += slot_ranges({f: (ROOT / f).read_text() for f in slot_files if f in set(files())})
     bad += [f"{f}: only ios/host.blood and tests may name the made-up engine" for f in files()
             if re.fullmatch(r"ios/(?!host|made_up).*(?<!_tests)\.blood", f) and "made_up." in (ROOT / f).read_text()]
+    bad += [f"{f}: std.crypto is forbidden in the workspace" for f in files()
+            if f.endswith(".blood") and "std.crypto" in (ROOT / f).read_text()]
+    return bad + vendored()
+
+
+def vendored():
+    """What is wrong with the code of others under third_party/: each has its license, and the commit it was taken from."""
+    bad = []
+    for name in sorted({pathlib.PurePath(f).parts[1] for f in files() if f.startswith("third_party/") and len(pathlib.PurePath(f).parts) > 2}):
+        at = ROOT / "third_party" / name
+        if not (at / "LICENSE").is_file():
+            bad.append(f"third_party/{name}: missing LICENSE")
+        if not (at / "UPSTREAM.md").is_file() or not re.search(r"\b[0-9a-f]{40}\b", (at / "UPSTREAM.md").read_text()):
+            bad.append(f"third_party/{name}: UPSTREAM.md must exist and name a pinned 40-hex commit SHA")
     return bad
 
 
@@ -402,13 +424,16 @@ def owner(file, have):
 
 
 def strangers(files, have):
-    """Code that no package and no script has, so nobody knows what it changes."""
-    return [f for f in files if pathlib.PurePath(f).suffix in CODE and not owner(f, have) and not any(lies_in(f, k) for k in (*UNREAD, "workspace.blood"))]
+    """Code that no package and no script has, so nobody knows what it changes. `vendored` looks at the code of others."""
+    return [f for f in files if pathlib.PurePath(f).suffix in CODE and not owner(f, have) and not any(lies_in(f, k) for k in (*UNREAD, "third_party", "workspace.blood"))]
 
 
 def tested(files, have):
     """The packages whose tests a change of `files` can break: its own, and all that use them. [] is all of them, None is none."""
-    reach = {owner(f, have) or next((name for place, name in READS.items() if lies_in(f, place)), None) for f in files} - {None}
+    reach = {owner(f, have) for f in files} - {None}
+    for place, names in READS.items():
+        if any(lies_in(f, place) and not owner(f, have) for f in files):
+            reach |= names
     if NOT_ON_27 in files or any(not owner(f, have) and not any(lies_in(f, k) for k in UNREAD) for f in files):
         return []
     while more := {name for name in have if name not in reach and reach & {*have[name][2], *have[name][3]}}:

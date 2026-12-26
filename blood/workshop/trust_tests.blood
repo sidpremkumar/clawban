@@ -1,0 +1,66 @@
+/// Regression tests for UTF-8-safe URL/header parsing, D5 authority/port isolation, and zero-clone RequestRing reads.
+namespace workshop
+
+test "multi-byte UTF-8 URLs and headers never trap in trust, ring, or timeline helpers" {
+    let weird = ["éééé", "ééééééé", "🚀ééééé", "日本語テスト", "http://ééé.example/🚀?q=é", "HtTpS://Example.COM/é/path"]
+    let policy = TrustPolicy { owned_hosts: ["127.0.0.1:4123"] }
+    for raw in weird {
+        let _ = normalize_url(raw)
+        let _ = url_host(raw)
+        let _ = url_host_port(raw)
+        let _ = classify_url(raw, policy)
+        let _ = flow_short_path(raw)
+        let rec = RequestRecord { id: 1, method: "GET", url: raw.clone(), status: 200, duration_ms: 1.0 }
+        assert !rec.summary().is_empty()
+    }
+    assert flow_short_path("HtTpS://Example.COM/é/path") == "/é/path"
+    assert flow_short_path("éééé") == "éééé"
+    assert normalize_url("éééé") is .None
+}
+
+test "authority parsing rejects userinfo/query spoofing so evil URLs never classify as Owned" {
+    let policy = TrustPolicy { owned_hosts: ["127.0.0.1", "127.0.0.1:443", "127.0.0.1:4123"] }
+    // Query/fragment/backslash before `@127.0.0.1` must terminate authority at `evil.example`.
+    assert url_host("http://evil.example?@127.0.0.1/x") == .Some("evil.example")
+    assert classify_url("http://evil.example?@127.0.0.1/x", policy) == .Foreign
+    assert classify_url("http://evil.example#@127.0.0.1/x", policy) == .Foreign
+    assert classify_url("http://evil.example\\@127.0.0.1/x", policy) == .Foreign
+    // Ambiguous multiple `@` userinfo must be rejected and classified as Foreign.
+    assert normalize_url("http://u@127.0.0.1:443@evil.example/") is .None
+    assert url_host("http://u@127.0.0.1:443@evil.example/") is .None
+    assert classify_url("http://u@127.0.0.1:443@evil.example/", policy) == .Foreign
+    assert classify_url("https://127.0.0.1:443@evil.example/", policy) == .Foreign
+}
+
+test "loopback Owned targets compare exact host:port so port 4123 never matches 41230" {
+    let policy = TrustPolicy { owned_hosts: ["127.0.0.1:4123"] }
+    assert classify_url("http://127.0.0.1:4123/orders", policy) == .Owned
+    assert classify_url("http://127.0.0.1:41230/orders", policy) == .Foreign
+    assert classify_url("http://127.0.0.1:9999/orders", policy) == .Foreign
+    assert classify_url("http://127.0.0.1/orders", policy) == .Foreign
+    assert url_matches_loopback_port("http://127.0.0.1:4123/login?user=bob", 4123)
+    assert url_matches_loopback_port("http://127.0.0.1:4123", 4123)
+    assert !url_matches_loopback_port("http://127.0.0.1:41230/steal", 4123)
+    assert !url_matches_loopback_port("https://127.0.0.1:4123/", 4123)
+    assert !url_matches_loopback_port("http://evil.example?@127.0.0.1:4123/", 4123)
+    assert !url_matches_loopback_port("http://u@127.0.0.1:4123@evil.example/", 4123)
+}
+
+test "a World's front door is itself by both of its names, at its own port only" {
+    assert url_matches_loopback_port("http://localhost:4123/login", 4123) && url_matches_loopback_port("HTTP://LOCALHOST:4123", 4123)
+    for url in ["http://localhost:41230/", "http://localhost/", "https://localhost:4123/", "http://localhost.evil.example:4123/", "http://evil.localhost:4123/", "http://[::1]:4123/"] { assert !url_matches_loopback_port(url, 4123) }
+    let door = HttpSurface.new(TrustPolicy {}, 4123, "tok")
+    for (url, tier) in [("http://localhost:4123/x", TrustTier.Owned), ("http://127.0.0.1:4123/x", .Owned), ("http://127.0.0.1:41230/x", .Foreign), ("http://localhost:41230/x", .Foreign)] { assert door.open(url) && door.tier == tier }
+}
+
+test "RequestRing count_route and for_each read entries without cloning" {
+    let ring = RequestRing.new()
+    ring.push(RequestRecord { id: 1, method: "POST", url: "http://127.0.0.1:4123/api/order", status: 200 })
+    ring.push(RequestRecord { id: 2, method: "GET", url: "http://127.0.0.1:4123/api/list", status: 200 })
+    ring.push(RequestRecord { id: 3, method: "POST", url: "/api/order", status: 201 })
+    assert ring.count_route("POST", "/api/order") == 2
+    assert ring.count_route("GET", "/api/list") == 1
+    let seen: u64 = 0
+    ring.for_each({ r => if r.status >= 200 { seen += 1 } })
+    assert seen == 3
+}

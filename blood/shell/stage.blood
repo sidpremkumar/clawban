@@ -1,0 +1,90 @@
+/// Live Workshop stages in a window's slot (`native/stage.m`). Kept in a service of its own so apps and tests
+/// without Workshop don't have to provide it, and air-gapped from `ShellPage` (`native/page.m`).
+namespace shell
+
+/// What a live `ShellStage` emitted since the last poll.
+@derive(Copy, Eq, Show)
+pub enum StageEventKind {
+    Loaded
+    Failed
+    Net
+    Xray
+    Closed
+    Pinned
+    Semantic
+    /// Esc in the page of a stage that catches it.
+    Escape
+}
+
+@derive(Eq, Show)
+pub struct StageEvent {
+    pub host: u64
+    pub slot: u32
+    pub kind: StageEventKind
+    pub payload: str
+}
+
+/// All of a line on Home, and a piece of it that nothing else lies on: points from the content's top left.
+@repr(C, nopad)
+@derive(Copy)
+pub struct RecessAt {
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+    pub part_x: f32
+    pub part_y: f32
+    pub part_w: f32
+    pub part_h: f32
+    pub radius: f32
+}
+
+pub extern service Stages {
+    fn open(host: u64, slot: u32, url: [u8]) -> u64 = "shell_stage_open";
+    fn open_owned(host: u64, slot: u32, url: [u8], token: [u8]) -> u64 = "shell_stage_open_owned";
+    fn inspect_at(host: u64, slot: u32, x: f64, y: f64) = "shell_stage_inspect_at";
+    fn send_input(host: u64, slot: u32, json: [u8]) = "shell_stage_send_input";
+    fn set_schedule(host: u64, slot: u32, json: [u8]) = "shell_stage_set_schedule";
+    fn set_chaos(host: u64, slot: u32, json: [u8]) = "shell_stage_set_chaos";
+    fn set_pin_mode(host: u64, slot: u32, on: u64) = "shell_stage_set_pin_mode";
+    /// Whether Esc in the page is an event for Blood, which also gets the keyboard, and no longer a key of the page.
+    fn catch_escape(host: u64, slot: u32, on: u64) = "shell_stage_catch_escape";
+    /// The next frame has the slot in another place: it flies there, to a larger one or, with 0, back to a smaller one.
+    fn fly(host: u64, slot: u32, grows: u64) = "shell_slot_fly";
+    /// The page comes out from beneath what lies left (1) or right (2) of it, once the next frame shows the slot. With 0 it is simply there.
+    fn uncover(host: u64, slot: u32, edge: u64) = "shell_slot_uncover";
+    /// What the Time Strip's tab in that slot says, and whether the user holds it up (1) or it is seated (0). The next frame places it.
+    /// Then the places in `kit.Tone` of the colours of its face, its edge and its words, which go along with the theme.
+    fn playhead(host: u64, slot: u32, text: [u8], up: u64, face: u32, edge: u32, words: u32) = "shell_playhead";
+    /// The backings of these lines sink into the page, or with 1 come up out of it. What still moves ends first, also when there are none.
+    fn recess(host: u64, lifts: u64, rows: [RecessAt], face: u32) = "shell_recess";
+    fn set_zoom(host: u64, slot: u32, zoom: f64) = "shell_stage_set_zoom";
+    fn get_zoom(host: u64, slot: u32) -> f64 = "shell_stage_get_zoom";
+    fn option(host: u64, slot: u32, down: u64) = "shell_stage_option";
+    fn close(host: u64, slot: u32) = "shell_stage_close";
+    fn close_all() = "shell_stage_close_all";
+    fn web_pid(host: u64, slot: u32) -> u64 = "shell_stage_web_pid";
+    fn store_id(host: u64, slot: u32) -> u64 = "shell_stage_store_id";
+    fn next(mut head: [u64]) -> u64 = "shell_stage_next";
+    fn take(mut text: [u8]) = "shell_stage_take";
+}
+
+/// The oldest stage event waiting in `stage.m`'s queue, if any.
+pub fn next_stage_event() -> Option<StageEvent> needs { Stages } {
+    let head: [u64; 4] = [0; 4]
+    if Stages.next(mut head) == 0 { return .None }
+    let bytes: Vec<u8> = std.Vec.filled<u8>(head[3], 0)
+    Stages.take(mut bytes)
+    let payload = std.text.from_utf8_lossy(bytes)
+    let kind: StageEventKind = match head[0] {
+        1 => .Loaded
+        2 => .Failed
+        3 => .Net
+        4 => .Xray
+        6 => .Pinned
+        7 => .Semantic
+        8 => .Escape
+        _ => .Closed
+    }
+    .Some(StageEvent { host: head[1], slot: head[2].to_u32(), kind, payload })
+}

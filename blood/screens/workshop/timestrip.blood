@@ -1,0 +1,459 @@
+/// Bottom 28pt collapsed ambient activity strip expanding to a 208pt multi-track Time Machine (Requests, Streams/Spans,
+/// Active Rules + Environment popover), plus the docked `Inspector.Trace` waterfall (proportional nested duration bars,
+/// strict `trace_id`-matched L2 MCP enrichment) and `Inspector.Time` bodies.
+namespace screens.workshop
+
+pub const FLOW_BAR_W: f32 = 138.0
+pub const FLOW_STEP_W: f32 = 144.0
+pub const ACTIVITY_STRIP_H: f32 = 28.0
+pub const TIME_MACHINE_H: f32 = 208.0
+priv const MAX_STRIP_BARS: u64 = 7
+priv const WATERFALL_BAR_MAX_W: f32 = 260.0
+
+pub fn strip_flows(w: workshop.Web) -> Vec<workshop.FlowUnit> {
+    let out: Vec<workshop.FlowUnit> = []
+    let first_uncovered: Option<workshop.FlowUnit> = .None
+    let covered: Vec<workshop.FlowUnit> = []
+    for f in w.flows {
+        if f.coverage is .Uncovered {
+            if first_uncovered is .None { first_uncovered = .Some(f.clone()) }
+        } else if !is_stream_transport(f.transport) { covered.push(f.clone()) }
+    }
+    let keep_covered: u64 = if first_uncovered is .Some(_) { MAX_STRIP_BARS - 1 } else { MAX_STRIP_BARS }
+    let start: u64 = if covered.len() > keep_covered { covered.len() - keep_covered } else { 0 }
+    for i in start..covered.len() { out.push(covered[i].clone()) }
+    if first_uncovered is .Some(u) { out.push(move u) }
+    out
+}
+
+priv fn is_stream_transport(tr: str) -> bool { let lo = std.text.lower(tr.trim()); lo == "ws" || lo == "websocket" || lo == "sse" || lo == "eventsource" }
+priv fn stream_flows(w: workshop.Web) -> Vec<workshop.FlowUnit> { [f.clone() for f in w.flows if is_stream_transport(f.transport)] }
+
+/// Strictly matches L2 MCP traces to `req`'s exact W3C `trace_id` (NEVER displays an unrelated trace!).
+pub fn matching_l2_traces(req: Option<workshop.RequestRecord>, traces: [data.L2TraceInfo]) -> Vec<data.L2TraceInfo> {
+    let .Some(r) = req else { return [] }
+    let tid = workshop.parse_trace_id(r.traceparent)
+    if tid.is_empty() { return [] }
+    [tr.clone() for tr in traces if std.text.lower(tr.trace_id.trim()) == tid]
+}
+
+priv fn fmt_ms_real(ms: f64) -> str { if ms <= 0.0 { "" } else { let t = std.f64.round(ms * 10.0).to_u64(); "${t / 10}.${t % 10} ms" } }
+priv fn clock_label(offset_ms: i64) -> str { if offset_ms == 3_600_000 { "Clock +1h" } else if offset_ms == 86_400_000 { "Clock +24h" } else if offset_ms != 0 { "Clock ${offset_ms}ms" } else { "Clock: Live" } }
+priv fn tz_label(tz: str) -> str { if tz.is_empty() { "TZ: System" } else { "TZ: $tz" } }
+
+priv fn flow_tint(f: workshop.FlowUnit, t: kit.Theme) -> kit.Srgb {
+    if f.coverage is .Uncovered { return t.shade(.Amber) }
+    match f.state {
+        .Held => t.shade(.Purple), .Delayed => t.shade(.Cyan), .Dropped | .Refused => t.shade(.Red)
+        .Pending => t.shade(.Cyan), .Done => if f.status >= 400 { t.shade(.Red) } else { t.shade(.Green) }
+    }
+}
+
+priv fn flow_tag(f: workshop.FlowUnit) -> str {
+    if f.coverage is .Uncovered { return "Uncovered" }
+    match f.state {
+        .Held => "HELD", .Delayed => "DELAYED", .Dropped => "DROPPED", .Refused => "REFUSED", .Pending => "PENDING"
+        .Done => if f.status > 0 { "${f.status}" } else { f.transport.clone() }
+    }
+}
+
+/// Computes honest proportional width for a Time Machine bar from measured `duration_ms` (never equal-width 138pt when durations differ).
+pub fn proportional_flow_width(dur_ms: f64, max_dur_ms: f64) -> f32 {
+    if max_dur_ms <= 0.0 || dur_ms <= 0.0 { 112.0 } else { std.f64.round(88.0 + std.num.max(0.0, std.num.min(dur_ms / max_dur_ms, 1.0)) * 132.0).to_f32() }
+}
+/// Computes plain-English hold preview for dragging `held_flow` past `release_flow`.
+pub fn plain_drag_hold_preview(held: workshop.FlowUnit, release: workshop.FlowUnit) -> str {
+    "Hold ${held.method} ${workshop.flow_short_path(held.url)} until ${release.method} ${workshop.flow_short_path(release.url)} returns"
+}
+
+/// Renders the 28pt collapsed ambient activity strip by default, or expands to the 208pt multi-track Time Machine.
+pub fn draw_time_strip(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let expanded = s.strip_expanded || s.web.last_refusal is .Some(_)
+    if !expanded {
+        draw_collapsed_activity_strip(mut v, s, t)
+        return
+    }
+    kit.rule(mut v, "strip_top_rule", t, .ToolbarBorder)
+    let bg = v.style(ui.Style { bg: .Some(t.color(.Column)), pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_SM), clip_children: true })
+    v.col("timestrip", ui.Box { w: .Fill, h: kit.pt(TIME_MACHINE_H), gap: 6.0, style: bg }) { mut v =>
+        v.describe(0, "Time Strip")
+        draw_strip_controls(mut v, s, t)
+        if s.web.last_refusal is .Some(refusal) { draw_refusal_banner(mut v, refusal, t) }
+        // A refusal needs the room, and gets it only for as long as it stands there.
+        if s.web.last_refusal is .None && !s.scrub_starts().is_empty() { draw_scrub(mut v, s, t) } else { draw_time_ruler(mut v, s, t) }
+        draw_flow_lane(mut v, s, t)
+        draw_streams_and_spans_track(mut v, s, t)
+        draw_active_rules_track(mut v, s, t)
+    }
+}
+
+/// Exact 28pt collapsed ambient activity strip: `N requests`, prominent `N active rule · Reset`, inline `⌥` Look, and expand control.
+priv fn draw_collapsed_activity_strip(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let n = std.num.max(s.web.ring.len(), s.web.flows.len())
+    let req_lbl = if n == 1 { "1 request" } else { "$n requests" }
+    let xm = s.active_xray()
+    v.col("timestrip", ui.Box { w: .Fill, h: kit.pt(ACTIVITY_STRIP_H), style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)) }) }) { mut v =>
+        kit.rule(mut v, "strip_top_rule", t, .ToolbarBorder)
+        v.row("activity_row", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: kit.SPACE_SM, pad: ui.Insets.xy(kit.SPACE_LG, 0.0) }) { mut v =>
+            v.describe(0, "Activity Strip")
+            if xm is .Some(m) {
+                v.text("xray_sel", "⌥ ${m.hit.selector}", t.strong(mut v, .Mono, .Cyan))
+                v.text("xray_arr", "->", t.words(mut v, .Mono, .TextFaint))
+                if m.request is .Some(req) {
+                    v.text("xray_req", req.summary(), t.words(mut v, .Mono, .Text))
+                } else {
+                    v.text("xray_none", "No request linked to this element yet", t.words(mut v, .Micro, .TextDim))
+                }
+            } else if s.web.xray_suppressed {
+                v.text("xray_paused", "Option X-Ray paused while typing in an editable input", t.words(mut v, .Micro, .TextDim))
+            } else {
+                kit.button(mut v, "strip_expand_lbl", req_lbl.clone(), kit.ButtonLook { kind: .Bare, tip: "$req_lbl — expand Time Machine (⇧⌘E)" }, t, .ToggleTimeStrip)
+                if s.web.ring.latest() is .Some(last) {
+                    v.text("latest_req", last.summary(), t.words(mut v, .Mono, .TextFaint))
+                }
+            }
+            if !s.web.schedule.is_empty() {
+                let rc = s.web.schedule.rules.len()
+                let rule_lbl = if rc == 1 { "1 active rule" } else { "$rc active rules" }
+                kit.badge(mut v, "active_rule_pill", rule_lbl, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Purple)), tip: s.web.schedule.summary() }, t)
+                kit.button(mut v, "reset_rules", "Reset", kit.ButtonLook { kind: .Bare, tip: "Clear active rules" }, t, .ClearSchedule)
+            }
+            let uncov = s.web.uncovered_count()
+            if uncov > 0 { v.text("uncov_lbl", "$uncov uncovered", t.words(mut v, .Micro, .AmberText)) }
+            v.space()
+            if s.show_xray_hint && xm is .None {
+                v.text("xray_hint", "Hold ⌥ to inspect anything", t.words(mut v, .Micro, .TextDim))
+            }
+            if xm is .Some(m) && (!m.spans.is_empty() || !matching_l2_traces(m.request, s.mcp.l2_traces).is_empty()) {
+                kit.button(mut v, "open_trace", "Trace", kit.ButtonLook { kind: .Bare, tint: .Some(t.shade(.Cyan)) }, t, .SetInspector { tab: .Trace })
+            }
+            kit.button(mut v, "expand_strip", "⇧⌘E", kit.ButtonLook { kind: .Bare, icon: "chevron.up", tip: "Expand Time Machine (⇧⌘E)" }, t, .ToggleTimeStrip)
+        }
+    }
+}
+
+priv fn draw_strip_controls(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    v.row("controls", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+        v.text("strip_title", "Time Machine", t.strong(mut v, .Meta, .Text))
+        v.text("sched_txt", s.web.schedule.summary(), t.words(mut v, .Mono, if s.web.schedule.is_empty() { .TextDim } else { .Cyan }))
+        if !s.web.schedule.is_empty() {
+            kit.button(mut v, "clear_sched", "Reset", kit.ButtonLook { kind: .Bare, icon: "xmark.circle" }, t, .ClearSchedule)
+        }
+        let uncov = s.web.uncovered_count()
+        if uncov > 0 { v.text("uncov_count", "$uncov Uncovered", t.words(mut v, .Micro, .AmberText)) }
+        v.space()
+        kit.button(mut v, "delay_btn", "Delay", kit.ButtonLook { kind: .Plain, tip: "Delay selected request by 500 ms" }, t, .DelaySelected { ms: 500 })
+        kit.button(mut v, "drop_btn", "Drop", kit.ButtonLook { kind: .Plain, tint: .Some(t.shade(.Red)) }, t, .DropSelected)
+        kit.button(mut v, "dup_btn", "Duplicate", kit.ButtonLook { kind: .Plain, tint: if s.web.tier is .Foreign { .Some(t.shade(.Amber)) } else { .Some(t.shade(.Purple)) } }, t, .DuplicateSelected)
+        if s.supports_chaos() {
+            let active_env = s.web.chaos.is_active()
+            kit.button(mut v, "env_menu_btn", if active_env { "Environment · On ▾" } else { "Environment ▾" }, kit.ButtonLook { kind: .Plain, on: .Some(active_env || (s.bar_menu is .Environment)), tint: if active_env { .Some(t.shade(.Cyan)) } else { .None }, tip: "Clock, Timezone, Network, and Role overrides" }, t, .ToggleBarMenu { menu: .Environment })
+        }
+        kit.icon_button(mut v, "collapse_strip", "Collapse Time Machine", "chevron.down", kit.ButtonLook { tip: "Collapse (⇧⌘E)" }, t, .ToggleTimeStrip)
+    }
+}
+
+priv fn draw_refusal_banner(mut v: ui.View<In>, refusal: workshop.TrustRefusal, t: kit.Theme) {
+    let style = v.style(ui.Style { bg: .Some(t.laid(t.shade(.Red), 0.12)), border_w: 1.0, border: .Some(t.laid(t.shade(.Red), 0.35)), radius: kit.RADIUS_MD, pad: ui.Insets.xy(kit.SPACE_MD, kit.SPACE_XS) })
+    v.row("refusal", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM, style }) { mut v =>
+        kit.symbol(mut v, "icon", "hand.raised.fill", t.icon(.Meta), t.color(.RedText))
+        v.text("d5_badge", "Not allowed here", t.strong(mut v, .Micro, .RedText))
+        v.text("reason", refusal.reason, t.words(mut v, .Meta, .RedText))
+        v.space()
+        kit.icon_button(mut v, "dismiss_refusal", "Dismiss refusal", "xmark", kit.ButtonLook {}, t, .DismissRefusal)
+    }
+}
+
+priv fn draw_time_ruler(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let flows = strip_flows(s.web)
+    let max_d: f64 = 0.0
+    for f in flows { if f.duration_ms > max_d { max_d = f.duration_ms } }
+    for sp in s.web.spans { if sp.duration_ms > max_d { max_d = sp.duration_ms } }
+    v.row("tm_ruler", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+        v.text("tm_r_lbl", "Track", t.words(mut v, .Micro, .TextFaint))
+        v.text("tm_r_0", "0 ms", t.words(mut v, .Mono, .TextFaint))
+        v.space()
+        if max_d > 0.0 {
+            v.text("tm_r_mid", fmt_ms_real(max_d / 2.0), t.words(mut v, .Mono, .TextFaint))
+            v.space()
+            v.text("tm_r_end", "Max ${fmt_ms_real(max_d)}", t.words(mut v, .Mono, .TextDim))
+        } else {
+            v.text("tm_r_seq", "Order sequence", t.words(mut v, .Micro, .TextFaint))
+        }
+    }
+}
+
+priv fn draw_flow_lane(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let flows = strip_flows(s.web)
+    let max_d: f64 = 0.0
+    for f in flows { if f.duration_ms > max_d { max_d = f.duration_ms } }
+    let lane_style = v.style(ui.Style { bg: .Some(t.color(.Canvas)), border_w: 1.0, border: .Some(t.color(.Hairline)), radius: kit.RADIUS_MD, pad: ui.Insets.xy(kit.SPACE_SM, 4.0), clip_children: true })
+    v.row("lane", ui.Box { w: .Fill, min_h: t.scaled(42.0), align: .Center, gap: 6.0, style: lane_style }) { mut v =>
+        v.text("lane_lbl", "Requests", t.strong(mut v, .Micro, .TextDim))
+        if flows.is_empty() {
+            v.text("empty_lane", "Traffic appears here as proportional bars — drag a request right past another to hold & reorder.", t.words(mut v, .Meta, .TextFaint))
+        } else {
+            for f in flows { draw_flow_bar(mut v, s, f, max_d, t) }
+            v.space()
+            if s.drag_flow is .Some(did) {
+                let drag_hint = if s.flow_by_id(did) is .Some(src) && s.drag_release_target() is .Some(rel) {
+                    plain_drag_hold_preview(src, rel)
+                } else { "Drag right past another request to hold it" }
+                v.text("drag_hint", drag_hint, t.strong(mut v, .Micro, .Purple))
+            }
+        }
+    }
+}
+
+priv fn draw_flow_bar(mut v: ui.View<In>, s: Screen, f: workshop.FlowUnit, max_dur_ms: f64, t: kit.Theme) {
+    let tint = flow_tint(f, t)
+    let selected = s.selected_flow == .Some(f.id)
+    let dragging = s.drag_flow == .Some(f.id)
+    let is_target = (s.drag_release_target() is .Some(tf) && tf.id == f.id) || (f.coverage is .Covered && s.previews() == .Some(f.id))
+    let bg = if dragging { t.laid(t.shade(.Purple), 0.22) } else if is_target { t.laid(t.shade(.Cyan), 0.18) } else if selected { t.laid(tint, 0.16) } else { t.laid(tint, 0.08) }
+    let border = if dragging || is_target { t.shade(.Purple).color() } else if selected { tint.color() } else { t.laid(tint, 0.35) }
+    let bar_w = proportional_flow_width(f.duration_ms, max_dur_ms)
+    let bar_style = v.style(ui.Style { bg: .Some(bg), border_w: if selected || dragging || is_target { 1.5 } else { 1.0 }, border: .Some(border), radius: kit.RADIUS_MD, pad: ui.Insets.xy(kit.SPACE_SM, 3.0) })
+    let label = f.label()
+    let tag = flow_tag(f)
+    let ms_txt = fmt_ms_real(f.duration_ms)
+    v.col("flow_${f.id}", ui.Box { w: kit.pt(bar_w), gap: 1.0, style: bar_style }) { mut v =>
+        v.describe(0, "$label $tag")
+        v.text("lbl", label, t.strong(mut v, .Micro, .Text))
+        v.row("bot", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_XS }) { mut v =>
+            v.text("tag", tag, t.words(mut v, .Micro, if f.coverage is .Uncovered { .AmberText } else { .TextDim }))
+            if !ms_txt.is_empty() { v.text("dur", ms_txt, t.words(mut v, .Mono, .TextFaint)) }
+            else if !f.detail.is_empty() && !(f.coverage is .Uncovered) { v.text("det", f.detail, t.words(mut v, .Micro, .TextFaint)) }
+        }
+    }
+    if f.coverage is .Covered {
+        let fid = f.id
+        let held = s.drag_flow == .Some(fid)
+        v.on_input { move e =>
+            let x = e.rect.x + e.x
+            match e.kind {
+                .Down { button: .Left, .. } => .Send(.FlowDragStart { id: fid, x })
+                .Move => if held { .Send(.FlowDragMove { x }) } else { .Pass }
+                .Up { .. } => if held { .Send(.FlowDragEnd) } else { .Send(.SelectFlow { id: fid }) }
+                .Cancel => if held { .Send(.FlowDragCancel) } else { .Pass }
+                .Key { key: .Escape, .. } => if held { .Send(.FlowDragCancel) } else { .Pass }
+                _ => .Pass
+            }
+        }
+    }
+}
+
+priv fn draw_streams_and_spans_track(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let streams = stream_flows(s.web)
+    let spans = s.web.spans
+    let style = v.style(ui.Style { bg: .Some(t.color(.Canvas)), border_w: 1.0, border: .Some(t.color(.Hairline)), radius: kit.RADIUS_MD, pad: ui.Insets.xy(kit.SPACE_SM, 4.0), clip_children: true })
+    v.row("streams_track", ui.Box { w: .Fill, min_h: t.scaled(28.0), align: .Center, gap: 6.0, style }) { mut v =>
+        v.text("st_lbl", "Streams & Spans", t.strong(mut v, .Micro, .TextDim))
+        if streams.is_empty() && spans.is_empty() {
+            v.text("st_empty", "No WebSocket/SSE streams or server spans captured yet.", t.words(mut v, .Micro, .TextFaint))
+        } else {
+            let max_s: f64 = 0.0
+            for sp in spans { if sp.duration_ms > max_s { max_s = sp.duration_ms } }
+            for i in 0..std.num.min(streams.len(), 3u64) {
+                let sf = streams[i]
+                kit.badge(mut v, "sf_$i", "${sf.transport} ${workshop.flow_short_path(sf.url)}", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Cyan)) }, t)
+            }
+            for i in 0..std.num.min(spans.len(), 4u64) {
+                let sp = spans[i]
+                let tag = if !sp.table.is_empty() { "SQL · ${sp.table}" } else { sp.name.clone() }
+                let dur = fmt_ms_real(sp.duration_ms)
+                let lbl = if dur.is_empty() { tag } else { "$tag ($dur)" }
+                let tint = if !sp.table.is_empty() { t.shade(.Green) } else { t.shade(.Cyan) }
+                let pill_s = v.style(ui.Style { bg: .Some(t.laid(tint, 0.14)), border_w: 1.0, border: .Some(t.laid(tint, 0.35)), radius: kit.RADIUS_SM, pad: ui.Insets.xy(6.0, 2.0) })
+                let bw = proportional_flow_width(sp.duration_ms, max_s)
+                v.row("sp_bar_$i", ui.Box { w: kit.pt(bw), align: .Center, style: pill_s }) { mut v =>
+                    v.text("sp_t_$i", lbl, t.words(mut v, .Mono, if !sp.table.is_empty() { .Green } else { .Cyan }))
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_active_rules_track(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let style = v.style(ui.Style { bg: .Some(t.color(.Canvas)), border_w: 1.0, border: .Some(t.color(.Hairline)), radius: kit.RADIUS_MD, pad: ui.Insets.xy(kit.SPACE_SM, 4.0) })
+    v.row("rules_track", ui.Box { w: .Fill, min_h: t.scaled(26.0), align: .Center, gap: kit.SPACE_SM, style }) { mut v =>
+        v.text("rt_lbl", "Active Rules", t.strong(mut v, .Micro, .TextDim))
+        if s.web.schedule.rules.is_empty() {
+            v.text("rt_none", "Live order — drag a request or click Delay / Drop / Duplicate to add a rule.", t.words(mut v, .Micro, .TextFaint))
+        } else {
+            for i in 0..std.num.min(s.web.schedule.rules.len(), 2u64) {
+                let r = s.web.schedule.rules[i]
+                kit.badge(mut v, "rt_pill_$i", r.plain_english(), kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Purple)) }, t)
+            }
+            if s.web.schedule.rules.len() > 2 {
+                v.text("rt_more", "+${s.web.schedule.rules.len() - 2} more", t.words(mut v, .Micro, .TextDim))
+            }
+            v.space()
+            kit.button(mut v, "rt_reset", "Reset", kit.ButtonLook { kind: .Bare }, t, .ClearSchedule)
+        }
+    }
+}
+
+priv fn span_depth(sp: workshop.XraySpan, all: [workshop.XraySpan]) -> u64 {
+    let (depth, cur): (u64, str) = (0, sp.parent_span_id.clone())
+    while !cur.is_empty() && depth < 3 {
+        let next = ""
+        for cand in all { if cand.span_id == cur { depth += 1; next = cand.parent_span_id.clone(); break } }
+        if next == cur || next.is_empty() { break }; cur = next
+    }
+    depth
+}
+
+priv fn draw_waterfall_bar(mut v: ui.View<In>, key: str, label: str, dur_ms: f64, total_ms: f64, indent: f32, tint: kit.Srgb, tone: kit.Tone, t: kit.Theme) {
+    let ms_txt = fmt_ms_real(dur_ms)
+    v.col(key, ui.Box { w: .Fill, gap: 2.0, pad: ui.Insets { left: indent } }) { mut v =>
+        v.row("${key}_hdr", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_XS }) { mut v =>
+            v.text("${key}_lbl", label, t.words(mut v, .Mono, tone))
+            v.space()
+            if !ms_txt.is_empty() { v.text("${key}_ms", ms_txt, t.words(mut v, .Mono, .TextDim)) }
+        }
+        if total_ms > 0.0 && dur_ms > 0.0 {
+            let track_w = std.num.max(80.0, WATERFALL_BAR_MAX_W - indent)
+            let fill_w = std.num.max(6.0, std.num.min(track_w, ((dur_ms / total_ms) * track_w.to_f64()).to_f32()))
+            let track_s = v.style(ui.Style { bg: .Some(t.laid(tint, 0.12)), radius: 3.0 })
+            let fill_s = v.style(ui.Style { bg: .Some(tint.color()), radius: 3.0 })
+            v.row("${key}_track", ui.Box { w: kit.pt(track_w), h: kit.pt(6.0), style: track_s }) { mut v =>
+                v.rect("${key}_fill", ui.Box { w: kit.pt(fill_w), h: kit.pt(6.0), style: fill_s })
+            }
+        }
+    }
+}
+
+priv fn draw_recent_requests_picker(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let recent = s.web.ring.recent(5)
+    if recent.is_empty() { return }
+    let card = v.style(ui.Style { bg: .Some(t.color(.Canvas)), pad: ui.Insets.all(kit.SPACE_SM), radius: kit.RADIUS_MD, border_w: 1.0, border: .Some(t.color(.Hairline)) })
+    v.col("recent_reqs", ui.Box { w: .Fill, gap: 4.0, style: card }) { mut v =>
+        v.text("rr_hdr", "Recent requests", t.strong(mut v, .Micro, .TextDim))
+        for step in 0..recent.len() {
+            let r = recent[step].clone()
+            kit.button(mut v, "rr_$step", r.summary(), kit.ButtonLook { kind: .Bare }, t, .InspectRequest { id: r.id })
+        }
+    }
+}
+
+/// Renders the connected Trace Waterfall (`Element -> HTTP Request -> Nested OTel Spans -> Normalized SQL -> file:line -> strict trace_id L2 MCP`).
+pub fn draw_trace_inspector(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let card = v.style(ui.Style { bg: .Some(t.color(.Canvas)), pad: ui.Insets.all(kit.SPACE_MD), radius: kit.RADIUS_MD, border_w: 1.0, border: .Some(t.color(.Hairline)) })
+    let xm = s.active_xray()
+    v.col("trace_inspector", ui.Box { w: .Fill, gap: kit.SPACE_SM }) { mut v =>
+        // Top actions: Keep Open pin button + 1-click Pin -> Capsule.
+        v.row("tr_actions", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_XS }) { mut v =>
+            kit.button(mut v, "tr_keep", if s.trace_pinned { "Pinned" } else { "Keep Open" }, kit.ButtonLook { kind: .Plain, on: .Some(s.trace_pinned), tint: if s.trace_pinned { .Some(t.shade(.Cyan)) } else { .None }, icon: "pin" }, t, .ToggleTracePin)
+            v.space()
+            if xm.is_some() {
+                kit.button(mut v, "tr_pin_cap", "Save as a check", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)), icon: "lock.doc" }, t, .PinFromTrace)
+            }
+        }
+        if xm is .Some(m) {
+            let matched_l2 = matching_l2_traces(m.request, s.mcp.l2_traces)
+            let total_ms: f64 = if m.request is .Some(r) && r.duration_ms > 0.0 { r.duration_ms } else { 0.0 }
+            for sp in m.spans { if sp.duration_ms > total_ms { total_ms = sp.duration_ms } }
+            for l2 in matched_l2 { if l2.duration_ms > total_ms { total_ms = l2.duration_ms } }
+
+            // 1. Hovered/selected element + linked HTTP request bar.
+            v.col("tr_hit", ui.Box { w: .Fill, gap: 6.0, style: card }) { mut v =>
+                v.row("tr_el_row", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_XS }) { mut v =>
+                    if !m.hit.tag.is_empty() { v.text("tr_tag", "<${m.hit.tag}>", t.words(mut v, .Mono, .TextDim)) }
+                    v.text("tr_sel", m.hit.selector, t.strong(mut v, .Mono, .Cyan))
+                }
+                if m.request is .Some(req) {
+                    let req_lbl = "${req.method} ${workshop.flow_short_path(req.url)}${if req.status > 0 { " · ${req.status}" } else { "" }}"
+                    draw_waterfall_bar(mut v, "tr_http_bar", req_lbl, req.duration_ms, total_ms, 0.0, t.shade(.Purple), .Text, t)
+                    let tid = workshop.parse_trace_id(req.traceparent)
+                    if !tid.is_empty() { v.text("tr_id", "trace:${base.first_chars(tid, 8)}", t.words(mut v, .Mono, .TextFaint)) }
+                } else {
+                    v.text("tr_unlinked", "No request linked to this element yet.", t.words(mut v, .Meta, .TextDim))
+                }
+            }
+            if m.request is .None { draw_recent_requests_picker(mut v, s, t) }
+
+            // 2. Nested proportional local OTel spans + normalized SQL + file:line.
+            if !m.spans.is_empty() {
+                let sql_box = v.style(ui.Style { bg: .Some(t.color(.Column)), pad: ui.Insets.xy(kit.SPACE_SM, 4.0), radius: kit.RADIUS_SM, border_w: 1.0, border: .Some(t.color(.Hairline)) })
+                v.col("tr_otel", ui.Box { w: .Fill, gap: 6.0, style: card }) { mut v =>
+                    v.text("tr_otel_hdr", "Server & Database Spans", t.strong(mut v, .Meta, .Cyan))
+                    for i in 0..std.num.min(m.spans.len(), 6u64) {
+                        let sp = m.spans[i].clone()
+                        let depth = span_depth(sp, m.spans)
+                        let indent = (depth * 14).to_f32()
+                        let is_sql = !sp.table.is_empty() || !sp.normalized_sql.is_empty()
+                        let sp_lbl = if !sp.table.is_empty() { "SQL · ${sp.table}" } else if depth == 0 { "Handler · ${sp.name}" } else { sp.name.clone() }
+                        let sp_tint = if is_sql { t.shade(.Green) } else { t.shade(.Cyan) }
+                        draw_waterfall_bar(mut v, "tr_sp_$i", sp_lbl, sp.duration_ms, total_ms, indent, sp_tint, if is_sql { .Green } else { .Text }, t)
+                        if !sp.normalized_sql.is_empty() {
+                            v.col("tr_sql_box_$i", ui.Box { w: .Fill, pad: ui.Insets { left: indent }, style: sql_box }) { mut v =>
+                                v.text("tr_sql_$i", sp.normalized_sql, t.words(mut v, .Mono, .Green))
+                            }
+                        }
+                        if !sp.file_line.is_empty() {
+                            let loc = if !sp.symbol.is_empty() { "${sp.file_line} · ${sp.symbol}" } else { sp.file_line.clone() }
+                            v.text("tr_fl_$i", loc, t.words(mut v, .Mono, .TextDim))
+                        }
+                    }
+                }
+            }
+
+            // 3. Strictly trace_id-matched L2 MCP spans/logs (NEVER displays an unrelated trace!).
+            if !matched_l2.is_empty() {
+                v.col("tr_l2", ui.Box { w: .Fill, gap: 6.0, style: card }) { mut v =>
+                    v.text("tr_l2_hdr", "External Trace · ${matched_l2[0].server}", t.strong(mut v, .Meta, .Cyan))
+                    for j in 0..std.num.min(matched_l2.len(), 3u64) {
+                        let l2 = matched_l2[j].clone()
+                        draw_waterfall_bar(mut v, "tr_l2_bar_$j", "${l2.op} · ${l2.summary}", l2.duration_ms, total_ms, 14.0, t.shade(.Amber), .Text, t)
+                    }
+                }
+            }
+        } else if s.web.xray_suppressed {
+            v.text("tr_sup", "Option X-Ray paused while typing in an editable input.", t.words(mut v, .Meta, .AmberText))
+        } else {
+            v.text("tr_hint", "Hold Option over any element in the app to trace its HTTP request, server spans, and SQL.", t.words(mut v, .Meta, .TextDim))
+            draw_recent_requests_picker(mut v, s, t)
+        }
+    }
+}
+
+/// Renders active schedule rules, traffic manipulation controls, and chaos handles inside `Inspector.Time`.
+pub fn draw_time_inspector(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let card = v.style(ui.Style { bg: .Some(t.color(.Canvas)), pad: ui.Insets.all(kit.SPACE_MD), radius: kit.RADIUS_MD, border_w: 1.0, border: .Some(t.color(.Hairline)) })
+    v.col("time_inspector", ui.Box { w: .Fill, gap: kit.SPACE_SM }) { mut v =>
+        v.col("tm_rules", ui.Box { w: .Fill, gap: kit.SPACE_XS, style: card }) { mut v =>
+            v.row("tm_r_hdr", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                v.text("tm_r_lbl", "Traffic Rules", t.strong(mut v, .Meta, .Text))
+                v.space()
+                if !s.web.schedule.is_empty() { kit.button(mut v, "tm_reset", "Reset", kit.ButtonLook { kind: .Bare }, t, .ClearSchedule) }
+            }
+            if s.web.schedule.rules.is_empty() {
+                v.text("tm_sched", "Order: Live", t.words(mut v, .Mono, .TextDim))
+            } else {
+                for i in 0..s.web.schedule.rules.len() {
+                    v.text("tm_rule_$i", s.web.schedule.rules[i].plain_english(), t.words(mut v, .Meta, .Cyan))
+                }
+            }
+            v.row("tm_acts", ui.Box { w: .Fill, gap: kit.SPACE_XS }) { mut v =>
+                kit.button(mut v, "tm_delay", "Delay 500ms", kit.ButtonLook { kind: .Plain }, t, .DelaySelected { ms: 500 })
+                kit.button(mut v, "tm_drop", "Drop", kit.ButtonLook { kind: .Plain, tint: .Some(t.shade(.Red)) }, t, .DropSelected)
+                kit.button(mut v, "tm_dup", "Duplicate", kit.ButtonLook { kind: .Plain }, t, .DuplicateSelected)
+            }
+        }
+        if s.supports_chaos() {
+            let c = s.web.chaos
+            v.col("tm_chaos", ui.Box { w: .Fill, gap: kit.SPACE_XS, style: card }) { mut v =>
+                v.text("tm_c_hdr", "Browser Environment", t.strong(mut v, .Meta, .Text))
+                v.row("tm_c_r1", ui.Box { w: .Fill, gap: kit.SPACE_XS }) { mut v =>
+                    kit.button(mut v, "tm_clk", clock_label(c.clock_offset_ms), kit.ButtonLook { kind: .Plain, on: .Some(c.clock_offset_ms != 0) }, t, .CycleClock)
+                    kit.button(mut v, "tm_tz", tz_label(c.timezone), kit.ButtonLook { kind: .Plain, on: .Some(!c.timezone.is_empty()) }, t, .CycleTimezone)
+                }
+                v.row("tm_c_r2", ui.Box { w: .Fill, gap: kit.SPACE_XS }) { mut v =>
+                    kit.button(mut v, "tm_net", "Net: ${c.network.label()}", kit.ButtonLook { kind: .Plain, on: .Some(!(c.network is .Normal)) }, t, .CycleNetwork)
+                    kit.button(mut v, "tm_role", if c.role.is_empty() { "Role: Auto" } else { "Role: ${c.role}" }, kit.ButtonLook { kind: .Plain, on: .Some(!c.role.is_empty()) }, t, .CycleRole)
+                }
+            }
+        }
+    }
+}

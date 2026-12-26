@@ -8,6 +8,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "scripts/store"))
+from state import state
 APP, SERVER = (re.search(f'^pub const {name}: str = "(.+)"$', (ROOT / "engine/caller.blood").read_text(), re.M)[1] for name in ("APP", "SERVER"))
 
 
@@ -115,13 +117,26 @@ def refused_folders(t):
 
 
 def settings_of_a_newer_one(t):
-    p = t.start()
-    t.hello(p)
-    p.kill()
-    p.wait(5)
+    t.home.mkdir()
+    (t.home / "workspace.json").write_text('{"schema":3,"minor":0,"boards":[],"cards":[]}')
     (t.home / "settings.json").write_text('{"schema":99}')
     t.refusal("newer Clawban")
-    assert (t.home / "settings.json").read_text() == '{"schema":99}'
+    assert state(t.home)["settings"] == '{"schema":99}'
+
+
+def a_new_user(t):
+    """After a first start, some work and a second start all of it is in one file, and only what other programs read is beside it."""
+    for n in range(2):
+        p = t.start()
+        t.hello(p)
+        if n == 0:
+            assert "Did" in t.act("board", {"Board": {"0": {"Create": {"name": "Pier", "columns": [], "edits": []}}}})
+            assert "Did" in t.act("set", {"App": {"0": {"Set": {"key": "app.perfTimings", "value": "true"}}}})
+        t.app("say", json.dumps("Quit"))
+        p.communicate(timeout=30)
+    there = {name for name in files(t.home) if name.endswith((".json", ".jsonl", ".html")) or ".bdb" in name}
+    assert there - {"mcp.json", "workshop.json", "tokens/registry.json"} <= {"clawban.bdb", "clawban.backup.bdb"} and "clawban.bdb" in there, there
+    assert '"Pier"' in state(t.home)["workspace"] and '"perfTimings":true' in state(t.home)["settings"]
 
 
 def led_to_another_engine(t):
@@ -151,7 +166,7 @@ def quits_at_once(t):
     assert "Did" in t.app("say", json.dumps("Quit"))
     _, said = p.communicate(timeout=30)
     assert said.decode().count("nobody listens to Rex") == 1, said
-    assert '"Last"' in (t.home / "workspace.json").read_text() and not (t.home / "engine.sock").exists()
+    assert '"Last"' in state(t.home)["workspace"] and not (t.home / "engine.sock").exists()
 
 
 def only_the_app_is_the_user(t):
@@ -193,7 +208,8 @@ def left_by_an_older_one(t):
     assert "Did" in t.act("cards", {"Card": {"0": {"Add": {"board": board, "cards": cards}}}})
     t.app("say", json.dumps("Quit"))
     p.communicate(timeout=30)
-    out = {name: body for name, body in files(t.home).items() if name in ("workspace.json", "workspace.backup.json", "settings.json")}
+    now = state(t.home)
+    out = {"workspace.json": now["workspace"].encode(), "workspace.backup.json": now["workspace"].encode(), "settings.json": now.get("settings", "{}").encode()}
     assert b'"before"' not in out["workspace.json"]
     return {**out, "ui-state.json": b"{}", "rex-state/pane.json": b"{}", "canvases/made-up.json": b"[1]", "secrets.json": b"{}", "logs/engine.log": b"old\n"}
 
@@ -236,13 +252,15 @@ def the_first_start_cut_off(t, rounds=100):
         time.sleep(takes * n / rounds)
         p.kill()
         p.communicate()
-        count, is_saved = copies(t.home, older), (t.home / "workspace.json").read_bytes() != older["workspace.json"]
+        count, is_saved = copies(t.home, older), (t.home / "clawban.bdb").exists()
+        assert is_saved or (t.home / "workspace.json").read_bytes() == older["workspace.json"], f"round {n}"
         assert count == 1 or not is_saved, f"round {n}: changed without a copy"
         seen["after the save" if is_saved else "with the copy only" if count else "with half of it" if list(t.home.glob(".older*")) else "before the copy"] += 1
         for again in range(2):
             p = t.start()
             t.hello(p)
-            boards, now = json.loads((t.home / "workspace.json").read_text()), ids((t.home / "workspace.json").read_bytes())
+            text = state(t.home)["workspace"]
+            boards, now = json.loads(text), ids(text)
             since = boards["before"]["since"] if again == 0 else since
             assert boards["before"]["since"] == since and now == ids(older["workspace.json"]) and copies(t.home, older) == 1, f"round {n}, start {again}"
             p.kill()
@@ -264,8 +282,8 @@ def with_a_message(t):
 
 
 def places_of_the_message(home):
-    left = home / "outbox.json"
-    return ["outbox.json"] * (left.exists() and TEXT in left.read_text()) + ["workspace.json"] * (TEXT in json.dumps(json.loads((home / "workspace.json").read_text()).get("outbox", [])))
+    now = state(home)
+    return ["what the older one left"] * (TEXT in now.get("rust-outbox", "")) + ["the boards"] * (TEXT in json.dumps(json.loads(now["workspace"]).get("outbox", [])))
 
 
 def named(workspace):
@@ -298,19 +316,19 @@ def every_step_of_a_first_start(t):
             assert p.returncode == -9, f"step {steps}: it ended with {p.returncode} by itself"
         finally:
             t.dies_at = None
-        text, count = (t.home / "workspace.json").read_bytes(), copies(t.home, older)
+        text, count = state(t.home)["workspace"], copies(t.home, older)
         saved.add(text)
         assert named(text) == names, f"step {steps}"
-        assert count == 1 or text == older["workspace.json"], f"step {steps}: changed without a copy"
+        assert count == 1 or text.encode() == older["workspace.json"], f"step {steps}: changed without a copy"
         where = " and ".join(places_of_the_message(t.home))
         assert where, f"step {steps}: the message is gone"
         seen[where] = seen.get(where, 0) + 1
         p = t.start()
         t.hello(p)
         ends(p)
-        now = json.loads((t.home / "workspace.json").read_text())
+        now = json.loads(state(t.home)["workspace"])
         lines = [line["text"] for letter in now["outbox"] for line in letter["lines"]]
-        assert named(json.dumps(now)) == names and lines == [TEXT] and places_of_the_message(t.home) == ["workspace.json"], f"after step {steps}: {lines}"
+        assert named(json.dumps(now)) == names and lines == [TEXT] and places_of_the_message(t.home) == ["the boards"], f"after step {steps}: {lines}"
         assert now["outbox"][0]["givenUp"] and now["before"]["since"], f"after step {steps}"
     print(f"      killed before each of {steps - 1} changes. Where the unsent message was then: {seen}")
     assert steps > 20 and len(saved) > 1
@@ -318,7 +336,7 @@ def every_step_of_a_first_start(t):
 
 PNG = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000001e221bc330000000049454e44ae426082")
 # What may be new or other after a day's work: the files in the copy, what is this Clawban's own, and what only says how it is reached.
-WRITTEN = r"(workspace|workspace\.backup|settings|session-restarts|outbox|mcp)\.json|(icons|canvases|rex-state|rex-prompts|logs|recovery)/.*|store\.lock|older-clawban-.*"
+WRITTEN = r"(workspace|workspace\.backup|settings|session-restarts|outbox|mcp)\.json|clawban(\.backup)?\.bdb|(icons|canvases|journal|rex-state|rex-prompts|logs|recovery)/.*|store\.lock|older-clawban-.*"
 
 
 def a_full_folder(t):
@@ -329,10 +347,13 @@ def a_full_folder(t):
     shed.update(id="0B000000-0000-4000-8000-000000000002", name="Shed", icon={"image": {"fileName": "shed.png"}},
                 localCanvases=[{"id": "c1", "title": "Plan", "updatedAt": shed["createdAt"], "version": 1}], columns=[{**c, "id": "0C" + c["id"][2:]} for c in shed["columns"]])
     boards["boards"].append(shed)
+    pier = boards["boards"][0]["id"]
+    row = lambda n: json.dumps({"seq": n, "at": shed["createdAt"], "board": pier, "kind": "decision", "text": f"Row {n}"}).encode() + b"\n"
     older = {
         **older, "workspace.json": json.dumps(boards).encode(), "workspace.backup.json": older["workspace.json"], "settings.json": b'{"schema":1,"later":{"a":[1]}}',
         "ui-state.json": b'{"later":1}', "session-restarts.json": b"{}", "outbox.json": b'{"messages":[]}', "store.json": b"{}", "t3-token": b"made up",
         "secrets.json": b'{"linear":"made up","later":1}', "tokens/registry.json": b"[]", "tokens/cb_1.token": b"made up", "icons/shed.png": PNG, "canvases/c1.html": b"<p>Plan",
+        f"journal/{pier}.jsonl.1": row(1), f"journal/{pier}.jsonl": row(2) + row(3), "journal/seen.json": b'{"through_seq":1,"ranges":[]}',
         "rex-state/pane.json": b"{}", "rex-prompts/one.md": b"Hello", "digests/one.md": b"Done", "renders/canvas-c1.png": PNG, "attachments/" + "a" * 32 + "/image.png": PNG, "attachments/" + "a" * 32 + "/unsent": b"",
         "logs/moves.log": b"old\n", "later.json": b"{}", "later/file": b"1",
     }
@@ -382,7 +403,7 @@ def a_quiet_start(t, rounds=100):
     p = t.start()
     t.hello(p)
     # What is in it the next case looks at.
-    assert len(list(t.home.glob("older-clawban-*"))) == 1 and json.loads((t.home / "workspace.json").read_text())["before"]["since"]
+    assert len(list(t.home.glob("older-clawban-*"))) == 1 and json.loads(state(t.home)["workspace"])["before"]["since"]
 
 
 def every_older_file(t):
@@ -415,9 +436,9 @@ def every_older_file(t):
         assert there.get(name) == body or not re.match("secrets|tokens|t3-token", name), f"{name} was written"
         assert not re.match("secrets|tokens|t3-token|mcp", name) or name not in kept, f"{name} is in the copy"
     changed = {name for name in there if older.get(name) != there[name]} | {name for name in older if name not in there}
-    assert {"workspace.json", "settings.json", "icons/shed.png", "canvases/c1.html"} <= changed, changed
+    assert {"workspace.json", "settings.json", "icons/shed.png", "canvases/c1.html", "journal/seen.json"} <= changed, changed
     assert all(re.fullmatch(WRITTEN, name) for name in changed), f"a new kind of file, which has to be in the copy or left alone: {changed}"
-    assert json.loads(there["settings.json"])["later"] == {"a": [1]}
+    assert json.loads(state(t.home)["settings"])["later"] == {"a": [1]}
 
 
 def a_full_disk(t):
@@ -471,11 +492,11 @@ def a_full_disk(t):
         p = t.start()
         t.hello(p)
         fill()
-        was = (t.home / "workspace.json").read_bytes()
+        was = state(t.home)["workspace"]
         board = "last", {"Board": {"0": {"Create": {"name": "Last", "columns": [{"id": None, "name": "To Do", "role": "todo"}], "edits": []}}}}
-        assert "Refused" in t.act(*board) and (t.home / "workspace.json").read_bytes() == was
+        assert "Refused" in t.act(*board) and state(t.home)["workspace"] == was
         (disk / "filler").unlink()
-        assert "Did" in t.act(*board) and (t.home / "workspace.json").read_text().count('"Last"') == 1
+        assert "Did" in t.act(*board) and state(t.home)["workspace"].count('"Last"') == 1
         p.kill()
         p.communicate()
     finally:
@@ -484,6 +505,7 @@ def a_full_disk(t):
 
 CASES = {
     "without a folder it can use it says so, and leaves it as it is": refused_folders,
+    "a new user gets one file, and no JSON but what other programs read": a_new_user,
     "settings of a newer Clawban stay as they are": settings_of_a_newer_one,
     "one that is led to another engine ends without a word": led_to_another_engine,
     "it quits at once, whoever doesn't answer it": quits_at_once,
@@ -503,7 +525,7 @@ def run(case):
 
 
 def main():
-    if subprocess.run([ROOT / "scripts/facts.py", "build", *sys.argv[1:], "engine.trial:engine-trial", "engine.rounds:engine-rounds"]).returncode:
+    if subprocess.run([ROOT / "scripts/facts.py", "build", *sys.argv[1:], "engine"]).returncode:
         sys.exit(1)
     failed = 0
     with ThreadPoolExecutor() as pool:

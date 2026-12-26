@@ -23,6 +23,14 @@ void shell_wake(void);
 // Brings the app before all others (tray.m).
 void shell_to_front(void);
 
+// Each event of the app, for the key that is held to speak. True for one that nothing else is to have (voice.m).
+bool shell_voice_event(NSEvent *event);
+// How loud what is heard or said is right now, all of it and by pitch from low to high, each from 0 to 1. False when this run has no
+// voice, as in an app that a script plays (voice.m).
+enum { SHELL_BANDS = 12 };
+typedef struct { float level, bands[SHELL_BANDS]; } ShellLevel;
+bool shell_voice_level(ShellLevel *out);
+
 // Text from the app, empty when it is none.
 static inline NSString *shell_text(const uint8_t *text, size_t n) { return [[NSString alloc] initWithBytes:text length:n encoding:NSUTF8StringEncoding] ?: @""; }
 // Copies `d` for the app when it fits, and answers how long it is.
@@ -52,6 +60,16 @@ NSView *shell_page_view(uint64_t host, uint32_t slot);
 // Puts `view` in the slot that the app draws with `v.surface(key, slot, w, h)`. From then on the loop moves and clips it in
 // the same frame as everything around it, and hides it while no frame has the slot. nil empties the slot (slots.m).
 void shell_slot_put(uint64_t host, uint32_t slot, NSView *view);
+// The next frame has the slot elsewhere because the user made it larger, or 0 for smaller: it flies there and doesn't jump (slots.m).
+void shell_slot_fly(uint64_t host, uint32_t slot, uint64_t grows);
+// The page in the slot comes out from beneath what lies left (1) or right (2) of it, or is simply there with 0 (slots.m).
+void shell_slot_uncover(uint64_t host, uint32_t slot, uint64_t edge);
+// The Time Strip's tab is in that slot, says this and is held up or not (playhead.m). `face`, `edge` and `words` are tones for shell_tint.
+void shell_playhead(uint64_t host, uint32_t slot, const uint8_t *text, size_t len, uint64_t up, uint32_t face, uint32_t edge, uint32_t words);
+// All of a line on Home, and a piece of it that nothing lies on, as `RecessAt` in shell/stage.blood says it: points from the content's top left.
+typedef struct { float x, y, w, h, part_x, part_y, part_w, part_h, radius; } RecessAt;
+// The backings of these lines sink into the page, or with `lifts` come up out of it. What still moves ends first. `face` is a tone for shell_tint (recess.m).
+void shell_recess(uint64_t host, uint64_t lifts, const RecessAt *rows, size_t count, uint32_t face);
 // Whether a dialog or the like lies over what fills a slot.
 bool shell_slot_covered(NSView *view);
 // Whether a view in a slot can get what is dragged to `at` in its window: not once it is hidden or gone, nor under what is drawn over it.
@@ -97,12 +115,11 @@ _Static_assert(DROP_SLOTS < MOVING_SLOTS, "drop zones collide with moving slots"
 // Whether text that is dropped on it goes to its box: in a dialog, where AppKit finds the zone and not the box.
 - (void)takesText:(bool)is;
 @end
-// The motions from here on are those of a theme's own (flair.m).
-enum { FLAIR_MOTIONS = 6 };
+// The numbers of kit.Motion (kit/moving.blood) after those that moving.m draws: first the voice's wave (voice_wave.m), and from FLAIR_MOTIONS on
+// those of a theme's own (flair.m).
+enum { WAVE_LISTENS = 6, WAVE_THINKS, WAVE_SPEAKS, WAVE_SETTLES, WAVE_LANDS, FLAIR_MOTIONS, MOVING_TONES = 256 };
 // Whether one lies under everything Blood draws, on the window's ground.
 bool shell_flair_under(uint32_t motion);
-// A colour of the theme, by its number in kit.Tone.
-CGColorRef shell_tint(uint32_t tone, CGFloat alpha) CF_RETURNS_RETAINED;
 @interface ShellFlair : NSObject
 - (instancetype)initWithMotion:(uint32_t)motion tone:(uint32_t)tone in:(NSView *)view;
 @property (readonly) CGFloat reach;
@@ -111,9 +128,19 @@ CGColorRef shell_tint(uint32_t tone, CGFloat alpha) CF_RETURNS_RETAINED;
 - (void)run:(bool)run calm:(bool)calm;
 @end
 @interface ShellMoving : NSView
+// One for that slot: a ShellWave if it is the voice's.
++ (ShellMoving *)forSlot:(uint32_t)slot;
 - (instancetype)initWithSlot:(uint32_t)slot;
 // How far it draws past its slot's edge.
 @property (readonly) CGFloat reach;
 - (void)drawWithRadius:(CGFloat)radius;
 - (void)run:(bool)run;
 @end
+// The wave of the voice, which Metal draws (voice_wave.m).
+@interface ShellWave : ShellMoving
+@end
+// Linear red, green, blue and alpha of a kit.Tone, clear for one that isn't there (moving.m).
+void shell_tint(uint32_t tone, CGFloat part[4]);
+// The same as a colour for a layer, with this much of its alpha.
+CGColorRef shell_tint_color(uint32_t tone, CGFloat alpha) CF_RETURNS_RETAINED;
+extern NSString *const SHELL_TINTED;

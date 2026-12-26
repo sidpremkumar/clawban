@@ -1,0 +1,515 @@
+/// Deterministic event-order schedules, D5 trust gating, bounded pending queue, FlowUnit timeline, and browser chaos config.
+namespace workshop
+
+/// Default bounded pending queue caps: 4 MiB, 128 held entries, 15 s max hold/delay duration.
+pub const PENDING_CAP_BYTES: u64 = 4 * 1024 * 1024
+pub const PENDING_CAP_MESSAGES: u64 = 128
+pub const PENDING_CAP_DURATION_MS: u64 = 15_000
+pub const MAX_FLOW_UNITS: u64 = 256
+
+@derive(Copy, Eq, Show)
+pub struct QueueCaps {
+    pub max_bytes: u64 = PENDING_CAP_BYTES
+    pub max_messages: u64 = PENDING_CAP_MESSAGES
+    pub max_duration_ms: u64 = PENDING_CAP_DURATION_MS
+}
+
+@derive(Eq, Show)
+pub struct OpMatcher {
+    pub transport: str = ""
+    pub method: str = ""
+    pub path_contains: str = ""
+    /// 1-indexed occurrence to match (`0` matches every occurrence).
+    pub occurrence: u64 = 1
+}
+
+@derive(Copy, Eq, Show)
+pub enum RuleAction {
+    HoldUntil
+    Delay { ms: u64 }
+    Drop
+    Duplicate { count: u32 = 1 }
+}
+
+@derive(Eq, Show)
+pub struct Rule {
+    pub id: u64
+    pub match_op: OpMatcher
+    pub action: RuleAction
+    pub release_after: Option<OpMatcher> = .None
+    pub enabled: bool = true
+}
+
+@derive(Eq, Show)
+pub struct TrustRefusal {
+    pub rule_id: u64 = 0
+    pub tier: TrustTier = .Foreign
+    pub method: str = ""
+    pub url: str = ""
+    pub reason: str = ""
+}
+
+@derive(Copy, Eq, Show)
+pub enum FlowCoverage {
+    Covered
+    Uncovered
+}
+
+@derive(Copy, Eq, Show)
+pub enum FlowState {
+    Pending
+    Held
+    Delayed
+    Done
+    Dropped
+    Refused
+}
+
+@derive(Eq, Show)
+pub struct FlowUnit {
+    pub id: u64
+    pub persona: str = ""
+    pub transport: str = "fetch"
+    pub method: str = "GET"
+    pub url: str = ""
+    pub status: u32 = 0
+    pub start_ms: f64 = 0.0
+    pub duration_ms: f64 = 0.0
+    pub coverage: FlowCoverage = .Covered
+    pub state: FlowState = .Done
+    pub order_seq: u64 = 0
+    pub detail: str = ""
+}
+
+pub fn FlowUnit.label(f: FlowUnit) -> str {
+    let path = flow_short_path(f.url)
+    if f.coverage is .Uncovered { "${f.transport} $path" }
+    else { "${f.method} $path" }
+}
+
+pub fn flow_short_path(url: str) -> str {
+    if url.starts_with("/") { return url.clone() }
+    let start = http_scheme_len(url)
+    if start == 0 { return url.clone() }
+    let rest = url[start..]
+    match (try rest.find("/")).ok() { .Some(i) => rest[i..].clone(), .None => "/" }
+}
+
+@derive(Copy, Eq, Show)
+pub enum NetworkProfile {
+    Normal
+    Slow3G
+    Offline
+}
+
+pub fn NetworkProfile.wire(n: NetworkProfile) -> str {
+    match n {
+        .Normal => "normal"
+        .Slow3G => "3g"
+        .Offline => "offline"
+    }
+}
+
+pub fn NetworkProfile.label(n: NetworkProfile) -> str {
+    match n {
+        .Normal => "Normal"
+        .Slow3G => "Slow 3G"
+        .Offline => "Offline"
+    }
+}
+
+@derive(Eq, Show)
+pub struct ChaosConfig {
+    pub clock_offset_ms: i64 = 0
+    pub timezone: str = ""
+    pub network: NetworkProfile = .Normal
+    pub role: str = ""
+}
+
+pub fn ChaosConfig.is_active(c: ChaosConfig) -> bool {
+    c.clock_offset_ms != 0 || !c.timezone.is_empty() || !(c.network is .Normal) || !c.role.is_empty()
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct WireChaos {
+    clock_offset_ms: i64
+    timezone: str
+    network: str
+    role: str
+}
+
+pub fn ChaosConfig.to_json(c: ChaosConfig) -> str {
+    std.json.encode(WireChaos {
+        clock_offset_ms: c.clock_offset_ms
+        timezone: c.timezone.clone()
+        network: c.network.wire()
+        role: c.role.clone()
+    })
+}
+
+/// Returns true for HTTP write methods (`POST`, `PUT`, `PATCH`, `DELETE`) and WebSocket sends (`WS`).
+pub fn is_write_method(method: str) -> bool {
+    let m = method.trim()
+    std.text.eq_ignore_ascii_case(m, "POST")
+        || std.text.eq_ignore_ascii_case(m, "PUT")
+        || std.text.eq_ignore_ascii_case(m, "PATCH")
+        || std.text.eq_ignore_ascii_case(m, "DELETE")
+        || std.text.eq_ignore_ascii_case(m, "WS")
+}
+
+/// D5 trust check for a schedule rule. `Duplicate` on write methods (or wildcard methods) is hard-refused on `Foreign`.
+pub fn check_rule_trust(tier: TrustTier, rule: Rule, url: str = "") -> Result<(), TrustRefusal> {
+    if !(rule.action is .Duplicate { .. }) { return .Ok(()) }
+    if tier.allows_write_duplication() { return .Ok(()) }
+    let m = rule.match_op.method.trim()
+    if m.is_empty() || is_write_method(m) {
+        let shown = if m.is_empty() { "WRITE" } else { m }
+        let target = if !url.is_empty() { url.clone() } else { rule.match_op.path_contains.clone() }
+        return .Err(TrustRefusal {
+            rule_id: rule.id
+            tier
+            method: shown.clone()
+            url: target
+            reason: "Clawban didn't start this site, so it won't send a request that writes twice ($shown). You can slow it down or drop it."
+        })
+    }
+    .Ok(())
+}
+
+/// D5 trust check for programmatic agent input (clicks, typing). Only `Owned` permits agent input.
+pub fn check_agent_input_trust(tier: TrustTier, url: str) -> Result<(), TrustRefusal> {
+    if tier.allows_agent_clicks() { return .Ok(()) }
+    .Err(TrustRefusal {
+        rule_id: 0
+        tier
+        method: "INPUT"
+        url: url.clone()
+        reason: "Clawban didn't start this app, so agents can't click or type in it."
+    })
+}
+
+pub fn OpMatcher.matches(m: OpMatcher, transport: str, method: str, url: str) -> bool {
+    if !m.transport.is_empty() && !std.text.eq_ignore_ascii_case(m.transport, transport) { return false }
+    if !m.method.is_empty() && !std.text.eq_ignore_ascii_case(m.method, method) { return false }
+    if !m.path_contains.is_empty() && !url.contains(m.path_contains) { return false }
+    true
+}
+
+pub fn Rule.summary(r: Rule) -> str {
+    let m = if r.match_op.method.is_empty() { "*" } else { r.match_op.method }
+    let p = if r.match_op.path_contains.is_empty() { "*" } else { r.match_op.path_contains }
+    match r.action {
+        .HoldUntil => {
+            if r.release_after is .Some(rel) {
+                let rm = if rel.method.is_empty() { "*" } else { rel.method }
+                let rp = if rel.path_contains.is_empty() { "*" } else { rel.path_contains }
+                if rel.occurrence > 1 { "Hold $m $p -> ${rel.occurrence}x $rm $rp" }
+                else { "Hold $m $p -> $rm $rp" }
+            } else { "Hold $m $p" }
+        }
+        .Delay { ms } => "Delay $m $p (${ms}ms)"
+        .Drop => "Drop $m $p"
+        .Duplicate { count } => "Duplicate ${count}x $m $p"
+    }
+}
+
+pub fn Rule.plain_english(r: Rule) -> str {
+    let m = if r.match_op.method.is_empty() { "requests" } else { r.match_op.method }
+    let p = if r.match_op.path_contains.is_empty() { "any route" } else { r.match_op.path_contains }
+    match r.action {
+        .HoldUntil => {
+            if r.release_after is .Some(rel) {
+                let rm = if rel.method.is_empty() { "request" } else { rel.method }
+                let rp = if rel.path_contains.is_empty() { "the next request" } else { rel.path_contains }
+                "Hold $m $p until $rm $rp returns"
+            } else { "Hold $m $p" }
+        }
+        .Delay { ms } => "Delay $m $p by ${ms} ms"
+        .Drop => "Drop $m $p"
+        .Duplicate { count } => "Duplicate $m $p (${count}x)"
+    }
+}
+
+@derive(Eq, Show)
+pub struct Schedule {
+    pub rules: Vec<Rule> = []
+    pub caps: QueueCaps = QueueCaps {}
+    priv next_id: u64 = 1
+}
+
+pub fn Schedule.new(caps: QueueCaps = QueueCaps {}) -> Schedule { Schedule { caps } }
+
+pub fn Schedule.is_empty(s: Schedule) -> bool { s.rules.is_empty() }
+
+pub fn Schedule.clear(mut s: Schedule) { s.rules.clear() }
+
+/// Adds a rule after enforcing D5 trust gating for `tier`.
+pub fn Schedule.add_rule(mut s: Schedule, tier: TrustTier, move rule: Rule) -> Result<u64, TrustRefusal> {
+    let id = if rule.id > 0 { rule.id } else { let n = s.next_id; s.next_id += 1; n }
+    let checked = Rule {
+        id
+        match_op: rule.match_op.clone()
+        action: rule.action
+        release_after: rule.release_after.clone()
+        enabled: rule.enabled
+    }
+    check_rule_trust(tier, checked)?
+    if id >= s.next_id { s.next_id = id + 1 }
+    s.rules.push(move checked)
+    .Ok(id)
+}
+
+/// Replaces any existing `HoldUntil` rule targeting `held` with one releasing after `release_after`.
+pub fn Schedule.hold_past(mut s: Schedule, held: OpMatcher, release_after: OpMatcher) -> u64 {
+    let kept: Vec<Rule> = []
+    for r in s.rules {
+        let same = (r.action is .HoldUntil)
+            && std.text.eq_ignore_ascii_case(r.match_op.method, held.method)
+            && r.match_op.path_contains == held.path_contains
+        if !same { kept.push(r.clone()) }
+    }
+    s.rules = move kept
+    let id = s.next_id
+    s.next_id += 1
+    let rel = OpMatcher {
+        transport: release_after.transport.clone()
+        method: release_after.method.clone()
+        path_contains: release_after.path_contains.clone()
+        occurrence: std.num.max(release_after.occurrence, 1)
+    }
+    s.rules.push(Rule {
+        id
+        match_op: OpMatcher {
+            transport: held.transport.clone()
+            method: held.method.clone()
+            path_contains: held.path_contains.clone()
+            occurrence: held.occurrence
+        }
+        action: .HoldUntil
+        release_after: .Some(move rel)
+    })
+    id
+}
+
+pub fn Schedule.summary(s: Schedule) -> str {
+    if s.rules.is_empty() { return "Order: Live" }
+    if s.rules.len() == 1 { return s.rules[0].summary() }
+    "${s.rules[0].summary()} (+${s.rules.len() - 1})"
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct WireOp {
+    transport: str
+    method: str
+    path_contains: str
+    occurrence: u64
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct WireRule {
+    id: u64
+    match_op: WireOp
+    action: str
+    delay_ms: u64
+    duplicate_count: u32
+    @std.Json(omit_empty: true) release_after: Option<WireOp> = .None
+    enabled: bool
+}
+
+@derive(Copy, std.Json) @std.Json(rename_all: "camelCase")
+priv struct WireCaps {
+    max_bytes: u64
+    max_messages: u64
+    max_duration_ms: u64
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct WireSchedule {
+    tier: str
+    caps: WireCaps
+    rules: Vec<WireRule>
+}
+
+priv fn wire_op(op: OpMatcher) -> WireOp {
+    WireOp { transport: op.transport.clone(), method: op.method.clone(), path_contains: op.path_contains.clone(), occurrence: op.occurrence }
+}
+
+/// Serializes the active event-order schedule + trust tier + queue caps for `stage.m`.
+pub fn Schedule.to_json(s: Schedule, tier: TrustTier) -> str {
+    let rules: Vec<WireRule> = []
+    for r in s.rules {
+        let (act, delay_ms, dup): (str, u64, u32) = match r.action {
+            .HoldUntil => ("holdUntil", 0, 0)
+            .Delay { ms } => ("delay", std.num.min(ms, s.caps.max_duration_ms), 0)
+            .Drop => ("drop", 0, 0)
+            .Duplicate { count } => ("duplicate", 0, count)
+        }
+        let rel: Option<WireOp> = match r.release_after { .Some(op) => .Some(wire_op(op)), .None => .None }
+        rules.push(WireRule {
+            id: r.id
+            match_op: wire_op(r.match_op)
+            action: act
+            delay_ms
+            duplicate_count: dup
+            release_after: rel
+            enabled: r.enabled
+        })
+    }
+    std.json.encode(WireSchedule {
+        tier: tier.label()
+        caps: WireCaps { max_bytes: s.caps.max_bytes, max_messages: s.caps.max_messages, max_duration_ms: s.caps.max_duration_ms }
+        rules
+    })
+}
+
+/// An active entry held in the bounded pending queue waiting for `release_after` or cap expiry.
+@derive(Eq, Show)
+pub struct PendingEntry {
+    pub flow_id: u64
+    pub rule_id: u64
+    pub transport: str
+    pub method: str
+    pub url: str
+    pub bytes: u64
+    pub held_at_ms: u64
+    pub release_after: OpMatcher
+    pub release_seen: u64 = 0
+}
+
+@derive(Eq, Show)
+pub enum DispatchOutcome {
+    Pass { flow_id: u64 }
+    Held { flow_id: u64, rule_id: u64 }
+    Delayed { flow_id: u64, rule_id: u64, delay_ms: u64 }
+    Dropped { flow_id: u64, rule_id: u64 }
+    Duplicated { flow_id: u64, rule_id: u64, extra_copies: u32 }
+    Refused(TrustRefusal)
+    /// Queue cap reached: request was passed straight through instead of overflowing memory or stalling.
+    CapBypass { flow_id: u64, why: str }
+}
+
+/// Pure deterministic event-order scheduler used for in-Blood execution and 20/20 race verification.
+pub struct TimelineEngine {
+    pub schedule: Schedule = Schedule {}
+    pub pending: Vec<PendingEntry> = []
+    pub pending_bytes: u64 = 0
+    pub refusals: Vec<TrustRefusal> = []
+    pub cap_bypasses: u64 = 0
+    priv rule_hits: Vec<(u64, u64)> = []
+}
+
+pub fn TimelineEngine.new(move schedule: Schedule) -> TimelineEngine { TimelineEngine { schedule: move schedule } }
+
+pub fn TimelineEngine.pending_len(e: TimelineEngine) -> u64 { e.pending.len() }
+
+priv fn TimelineEngine.bump_hit(mut e: TimelineEngine, rule_id: u64) -> u64 {
+    for i in 0..e.rule_hits.len() {
+        if e.rule_hits[i].0 == rule_id {
+            e.rule_hits[i].1 += 1
+            return e.rule_hits[i].1
+        }
+    }
+    e.rule_hits.push((rule_id, 1))
+    1
+}
+
+pub fn TimelineEngine.reset_run(mut e: TimelineEngine) {
+    e.pending.clear()
+    e.pending_bytes = 0
+    e.rule_hits.clear()
+}
+
+/// Evaluates an outgoing request against `schedule` under `tier` and `caps`.
+pub fn TimelineEngine.on_request(mut e: TimelineEngine, flow_id: u64, transport: str, method: str, url: str, body_bytes: u64, now_ms: u64, tier: TrustTier) -> DispatchOutcome {
+    for r in e.schedule.rules {
+        if !r.enabled || !r.match_op.matches(transport, method, url) { continue }
+        let seen = e.bump_hit(r.id)
+        if r.match_op.occurrence > 0 && seen != r.match_op.occurrence { continue }
+
+        match r.action {
+            .Duplicate { count } => {
+                if !tier.allows_write_duplication() && is_write_method(method) {
+                    let refusal = TrustRefusal {
+                        rule_id: r.id
+                        tier
+                        method: method.clone()
+                        url: url.clone()
+                        reason: "Clawban didn't start this site, so it won't send a request that writes twice ($method). You can slow it down or drop it."
+                    }
+                    e.refusals.push(refusal.clone())
+                    return .Refused(refusal)
+                }
+                return .Duplicated { flow_id, rule_id: r.id, extra_copies: count }
+            }
+            .Drop => return .Dropped { flow_id, rule_id: r.id }
+            .Delay { ms } => return .Delayed { flow_id, rule_id: r.id, delay_ms: std.num.min(ms, e.schedule.caps.max_duration_ms) }
+            .HoldUntil => {
+                let .Some(rel) = r.release_after else { return .Pass { flow_id } }
+                if e.pending.len() >= e.schedule.caps.max_messages {
+                    e.cap_bypasses += 1
+                    return .CapBypass { flow_id, why: "pending message cap reached" }
+                }
+                let next_bytes = (try e.pending_bytes.checked_add(body_bytes)).ok() ?? (e.schedule.caps.max_bytes + 1)
+                if next_bytes > e.schedule.caps.max_bytes {
+                    e.cap_bypasses += 1
+                    return .CapBypass { flow_id, why: "pending byte cap reached" }
+                }
+                e.pending_bytes = next_bytes
+                e.pending.push(PendingEntry {
+                    flow_id
+                    rule_id: r.id
+                    transport: transport.clone()
+                    method: method.clone()
+                    url: url.clone()
+                    bytes: body_bytes
+                    held_at_ms: now_ms
+                    release_after: rel.clone()
+                })
+                return .Held { flow_id, rule_id: r.id }
+            }
+        }
+    }
+    .Pass { flow_id }
+}
+
+/// Signals completion of a request/response and returns held `flow_id`s released by `release_after`, in FIFO order.
+pub fn TimelineEngine.on_complete(mut e: TimelineEngine, transport: str, method: str, url: str) -> Vec<u64> {
+    let released: Vec<u64> = []
+    let kept: Vec<PendingEntry> = []
+    let kept_bytes: u64 = 0
+    for item in e.pending {
+        let next = item.clone()
+        if next.release_after.matches(transport, method, url) {
+            next.release_seen += 1
+            let want = std.num.max(next.release_after.occurrence, 1)
+            if next.release_seen >= want {
+                released.push(next.flow_id)
+                continue
+            }
+        }
+        kept_bytes += next.bytes
+        kept.push(move next)
+    }
+    e.pending = move kept
+    e.pending_bytes = kept_bytes
+    released
+}
+
+/// Releases any pending entries that reached `caps.max_duration_ms` so held entries never stall forever.
+pub fn TimelineEngine.sweep_expired(mut e: TimelineEngine, now_ms: u64) -> Vec<u64> {
+    let released: Vec<u64> = []
+    let kept: Vec<PendingEntry> = []
+    let kept_bytes: u64 = 0
+    for item in e.pending {
+        let elapsed = if now_ms >= item.held_at_ms { now_ms - item.held_at_ms } else { 0 }
+        if elapsed >= e.schedule.caps.max_duration_ms {
+            released.push(item.flow_id)
+        } else {
+            kept_bytes += item.bytes
+            kept.push(item.clone())
+        }
+    }
+    e.pending = move kept
+    e.pending_bytes = kept_bytes
+    released
+}

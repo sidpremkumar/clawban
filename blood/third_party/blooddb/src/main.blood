@@ -1,0 +1,125 @@
+namespace blooddb
+
+priv fn parse_rev(s: str) -> u64 fails { Error } {
+    for i in 0..s.len() {
+        if s.byte(i) < '0' || s.byte(i) > '9' { fail err("ERR_INVALID_ARG") }
+    }
+    let n = std.num.parse_u64(s) ?? 0
+    if n == 0 { fail err("ERR_INVALID_ARG") }
+    n
+}
+
+priv fn check_args(a: [str]) fails { Error } {
+    if a.len < 2 || a[1].is_empty() { fail err("ERR_INVALID_ARG") }
+    let ok = match a[0] {
+        "init" | "batch" => a.len == 2
+        "put" => (a.len == 4 && a[3] != "--file") || (a.len == 5 && a[3] == "--file")
+        "get" => a.len == 3 || (a.len == 5 && a[3] == "--rev")
+        "history" | "delete" => a.len == 3
+        "restore" => a.len == 5 && a[3] == "--rev"
+        "import" => a.len == 5 && a[3] == "--id-field"
+        "export" => (a.len == 4 || (a.len == 5 && a[4] == "--all-revisions")) &&
+            a[2] == "--format" && a[3] == "jsonl"
+        "recover" => a.len == 4 && a[2] == "--output" && !a[3].is_empty()
+        _ => false
+    }
+    if !ok { fail err("ERR_INVALID_ARG") }
+}
+
+priv fn put_input(a: [str]) -> std.bytes.Bytes needs { std.sys.Fs, std.sys.Stdio }
+    fails { Error, std.sys.IoError } {
+    let b = std.bytes.Bytes.new()
+    if a[3] == "--file" {
+        let input = std.sys.Fs.open(a[4], .Read)?
+        defer std.sys.Fs.close(move input)?
+        while std.sys.Fs.read_some_max(input, mut b, 65536)? != 0 {
+            if b.len() > MAX_DOC { fail err("ERR_LIMIT_EXCEEDED") }
+        }
+    } else if a[3] == "--stdin" {
+        while std.sys.Stdio.read_in_max(mut b, 65536)? != 0 {
+            if b.len() > MAX_DOC { fail err("ERR_LIMIT_EXCEEDED") }
+        }
+    } else { b.push_str(a[3]) }
+    b
+}
+
+priv fn command(a: [str], durable: bool) needs { std.sys.Fs, std.sys.Stdio, std.sys.Random }
+    fails { Error, std.sys.IoError, std.os.Errno } {
+    if a.len < 2 || a[1].is_empty() { fail err("ERR_INVALID_ARG") }
+    let op = a[0]
+    let db = a[1]
+    if op == "init" {
+        if a.len == 4 && a[2] == "--format" && a[3] == "v0" {
+            initialize(db, std.sys.Random.bytes(16)?, durable)?
+        } else if a.len == 2 || (a.len == 3 && a[2] == "--memory") ||
+            ((a.len == 4 || (a.len == 5 && a[4] == "--memory")) && a[2] == "--format" && a[3] == "v2") {
+            initialize2(db, std.sys.Random.bytes(16)?, durable, a.len == 3 || a.len == 5)?
+        } else { fail err("ERR_INVALID_ARG") }
+        out("{\"latest_rev\":0}")?
+        return
+    }
+    if op == "load" {
+        if a.len != 3 || a[2].is_empty() { fail err("ERR_INVALID_ARG") }
+        load_file(db, a[2], durable)?
+        return
+    }
+    if (op == "recover" || op == "dump") && (a.len != 4 || a[2] != "--output" || a[3].is_empty()) {
+        fail err("ERR_INVALID_ARG")
+    }
+    if op == "verify" && a.len != 2 { fail err("ERR_INVALID_ARG") }
+    if op == "repair" && a.len != 2 && (a.len != 4 || a[2] != "--backup" || a[3].is_empty()) {
+        fail err("ERR_INVALID_ARG")
+    }
+    let backup = if op == "repair" && a.len == 4 { a[3].clone() } else { "$db.bak" }
+    let write = match op {
+        "put" | "delete" | "restore" | "batch" | "import" | "use" | "merge" | "repair" | "index" => true
+        "vector" => a.len >= 3 && (a[2] == "put" || a[2] == "delete")
+        "edge" => a.len >= 3 && (a[2] == "add" || a[2] == "remove")
+        "snapshot" | "branch" => a.len != 3 || a[2] != "list"
+        _ => false
+    }
+    let fd = std.sys.Fs.open(db, if write { .ReadWriteNoFollow } else { .ReadNonBlockNoFollow })?
+    defer std.sys.Fs.close(move fd)?
+    let size = lock_file(fd, write)?
+    if size < FILE_HEADER { fail err("ERR_CORRUPT") }
+    let header = std.bytes.Bytes.new()
+    exact(fd, 0, FILE_HEADER, mut header)?
+    if op == "dump" { dump_file(fd, size, header, durable, a[3])?; return }
+    if std.bytes.load_u16_le(header, 8) == 2 {
+        let _ = header_tag(header)?
+        if op == "verify" { report_verify(fd, size)?; return }
+        if op == "recover" { recover2(fd, size, durable, a[3], "")?; return }
+        if op == "repair" { recover2(fd, size, true, db, backup)?; return }
+        let store = open2(fd, size, durable, false)?
+        if op == "compact" { compact_file(fd, store, a, std.sys.Random.bytes(16)?)?; return }
+        execute2(fd, mut store, a)?
+        return
+    }
+    if op != "verify" && op != "repair" { check_args(a)? }
+    let idx = scan(fd, size, OpenOptions { durable, recovery: op == "recover" || op == "repair" })?
+    if op == "verify" {
+        out("{\"ok\":true,\"format\":1,\"latest_rev\":${idx.latest},\"bytes\":$size}")?
+        return
+    }
+    if op == "repair" { repair_legacy(fd, size, db, backup, idx)?; return }
+    match op {
+        "batch" => batch_stream(fd, mut idx)?
+        "import" => import_jsonl(fd, mut idx, a[2], a[4])?
+        "export" => export_jsonl(fd, idx, a.len == 5)?
+        "recover" => {
+            recover_to(fd, a[3], idx)?
+            out("{\"source\":${std.json.encode(db)},\"output\":${std.json.encode(a[3])},\"recovered_rev\":${idx.latest},\"valid_bytes\":${idx.end},\"dropped_trailing_bytes\":${size - idx.end}}")?
+        }
+        "put" => {
+            let buf = std.bytes.Bytes.new()
+            let doc = put_input(a)?
+            let n = put(fd, mut idx, mut buf, a[2], doc)?
+            report_put(a[2], n)?
+        }
+        _ => {
+            let buf = std.bytes.Bytes.new()
+            let rev: Option<u64> = if a.len == 5 { .Some(parse_rev(a[4])?) } else { .None }
+            perform_by_id(fd, mut idx, mut buf, op, a[2], rev, false)?
+        }
+    }
+}

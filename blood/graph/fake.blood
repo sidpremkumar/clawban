@@ -1,0 +1,261 @@
+/// Deterministic in-memory fake implementing the `Graph` trait (no disk I/O).
+namespace graph
+
+priv struct FakeBranch {
+    commit: u64 = 0
+    facts: Map<str, str> = Map.new()
+    edges: Map<str, EdgeRecord> = Map.new()
+    vectors: Map<str, Vec<u8>> = Map.new()
+    provs: Map<str, str> = Map.new()
+}
+
+pub struct FakeState {
+    priv branches: Map<str, FakeBranch> = Map.new()
+    priv snapshots: Map<str, Map<str, str>> = Map.new()
+    priv snapshot_names: Vec<str> = []
+    priv next_gen: u64 = 0
+    priv latest_rev: u64 = 0
+}
+
+pub fn FakeState.new() -> FakeState {
+    let s = FakeState {}
+    s.branches.insert(MAIN_BRANCH.clone(), FakeBranch {})
+    s
+}
+
+priv fn FakeState.branch_or_err(s: FakeState, name: str) -> FakeBranch fails { GraphError } {
+    s.branches.get_cloned_str(name) ?? fail err("ERR_NOT_FOUND", "branch $name not found")
+}
+
+priv fn cosine_bytes(a: [u8], b: [u8]) -> f64 {
+    if a.len != b.len || a.len == 0 || a.len % 4 != 0 { return 0.0 }
+    let dot: f64 = 0.0
+    let na: f64 = 0.0
+    let nb: f64 = 0.0
+    let i: u64 = 0
+    while i < a.len {
+        let xa = f32.from_bits(std.bytes.load_u32_le(a, i)).to_f64()
+        let xb = f32.from_bits(std.bytes.load_u32_le(b, i)).to_f64()
+        dot += xa * xb
+        na += xa * xa
+        nb += xb * xb
+        i += 4
+    }
+    let denom = std.f64.sqrt(na) * std.f64.sqrt(nb)
+    if denom == 0.0 { 0.0 } else { dot / denom }
+}
+
+priv fn fake_bfs_3hop(b: FakeBranch, start: str, rel: str) -> Vec<str> {
+    let visited: Map<str, bool> = Map.new()
+    visited.insert(start.clone(), true)
+    let frontier: Vec<str> = [start.clone()]
+    let reached: Vec<str> = []
+    for _depth in 0..3 {
+        let next: Vec<str> = []
+        for cur in frontier {
+            for edge in b.edges.values() {
+                if edge.from == cur && edge.relation == rel && !visited.contains_str(edge.to) {
+                    visited.insert(edge.to.clone(), true)
+                    reached.push(edge.to.clone())
+                    next.push(edge.to.clone())
+                }
+            }
+        }
+        frontier = move next
+        if frontier.is_empty() { break }
+    }
+    reached.sort_by(|a: str, c: str| -> Ordering { std.Ord.cmp(a, c) })
+    reached
+}
+
+pub layer FakeGraph(state: Shared<std.sync.Mutex<FakeState>>): Graph {
+    fn put_fact(fact: redact.CleanFact, branch: redact.CleanName) -> u64 fails { GraphError } {
+        Shared.with_mutex(state) { mut s =>
+            let bname = branch.as_str()
+            let b = s.branch_or_err(bname)?
+            s.next_gen += 1
+            s.latest_rev += 1
+            b.commit = s.next_gen
+            b.facts.insert(fact.id().as_str(), fact.json_str())
+            s.branches.insert(bname, move b)
+            s.next_gen
+        }
+    }
+    fn put_edge(edge: redact.CleanEdge, branch: redact.CleanName) -> u64 fails { GraphError } {
+        Shared.with_mutex(state) { mut s =>
+            let bname = branch.as_str()
+            let from = edge.from().as_str()
+            let rel = edge.relation().as_str()
+            let to = edge.to().as_str()
+            let props = edge.props().as_str()
+            let (fwd_k, rev_k) = validate_edge_keys(from, rel, to)?
+            let b = s.branch_or_err(bname)?
+            s.next_gen += 1
+            s.latest_rev += 2
+            b.commit = s.next_gen
+            b.edges.insert(fwd_k, EdgeRecord { from: from.clone(), relation: rel.clone(), to: to.clone(), props_json: props.clone() })
+            b.edges.insert(rev_k, EdgeRecord { from: to, relation: "$REV_PREFIX$rel", to: from, props_json: props })
+            s.branches.insert(bname, move b)
+            s.next_gen
+        }
+    }
+    fn put_vector(prov: redact.CleanVectorProv, f32le: Vec<u8>, branch: redact.CleanName) -> u64 fails { GraphError } {
+        Shared.with_mutex(state) { mut s =>
+            let bname = branch.as_str()
+            let b = s.branch_or_err(bname)?
+            s.next_gen += 1
+            s.latest_rev += 2
+            b.commit = s.next_gen
+            let id = prov.id().as_str()
+            b.vectors.insert(id.clone(), f32le.clone())
+            b.provs.insert(id, prov.payload().as_str())
+            s.branches.insert(bname, move b)
+            s.next_gen
+        }
+    }
+    fn create_branch(name: redact.CleanName, from_branch: redact.CleanName) -> u64 fails { GraphError } {
+        Shared.with_mutex(state) { mut s =>
+            let bname = name.as_str()
+            if s.branches.contains_str(bname) { fail err("ERR_ALREADY_EXISTS", "branch exists") }
+            let src = s.branch_or_err(from_branch.as_str())?
+            let gen = src.commit
+            s.branches.insert(bname, move src)
+            gen
+        }
+    }
+    fn create_branch_from_snapshot(name: redact.CleanName, from_snapshot: redact.CleanName) -> u64 fails { GraphError } {
+        Shared.with_mutex(state) { mut s =>
+            let bname = name.as_str()
+            if s.branches.contains_str(bname) { fail err("ERR_ALREADY_EXISTS", "branch exists") }
+            let snap = s.snapshots.get_cloned_str(from_snapshot.as_str()) ?? fail err("ERR_NOT_FOUND", "snapshot not found")
+            s.next_gen += 1
+            s.branches.insert(bname, FakeBranch { commit: s.next_gen, facts: snap })
+            s.next_gen
+        }
+    }
+    fn merge_branch(source: redact.CleanName, target: redact.CleanName, expected_head: u64, expected_source: u64) -> u64 fails { GraphError } {
+        Shared.with_mutex(state) { mut s =>
+            let sname = source.as_str()
+            let tname = target.as_str()
+            let src = s.branch_or_err(sname)?
+            let dst = s.branch_or_err(tname)?
+            if dst.commit != expected_head || src.commit != expected_source {
+                fail err("ERR_HEAD_CHANGED", "guarded merge head mismatch")
+            }
+            for k in src.facts.keys() {
+                if src.facts.get_cloned_str(k) is .Some(v) { dst.facts.insert(k.clone(), v) }
+            }
+            for k in src.edges.keys() {
+                if src.edges.get_cloned_str(k) is .Some(v) { dst.edges.insert(k.clone(), v) }
+            }
+            for k in src.vectors.keys() {
+                if src.vectors.get_cloned_str(k) is .Some(v) { dst.vectors.insert(k.clone(), v) }
+            }
+            for k in src.provs.keys() {
+                if src.provs.get_cloned_str(k) is .Some(v) { dst.provs.insert(k.clone(), v) }
+            }
+            s.next_gen += 1
+            dst.commit = s.next_gen
+            s.branches.insert(tname, move dst)
+            s.next_gen
+        }
+    }
+    fn create_snapshot(name: redact.CleanName, branch: redact.CleanName) -> u64 fails { GraphError } {
+        Shared.with_mutex(state) { mut s =>
+            let sname = name.as_str()
+            if s.snapshots.contains_str(sname) { fail err("ERR_ALREADY_EXISTS", "snapshot exists") }
+            let b = s.branch_or_err(branch.as_str())?
+            s.snapshots.insert(sname.clone(), b.facts.clone())
+            s.snapshot_names.push(sname)
+            b.commit
+        }
+    }
+    fn get_fact(id: redact.CleanId, branch: redact.CleanName) -> Option<str> fails { GraphError } {
+        Shared.with_mutex(state) { s =>
+            let b = s.branch_or_err(branch.as_str())?
+            b.facts.get_cloned_str(id.as_str())
+        }
+    }
+    fn get_fact_at_snapshot(id: redact.CleanId, snapshot: redact.CleanName) -> Option<str> fails { GraphError } {
+        Shared.with_mutex(state) { s =>
+            let snap = s.snapshots.get_cloned_str(snapshot.as_str()) ?? fail err("ERR_NOT_FOUND", "snapshot not found")
+            snap.get_cloned_str(id.as_str())
+        }
+    }
+    fn outgoing_edges(from: redact.CleanId, relation: str, branch: redact.CleanName) -> Vec<EdgeRecord> fails { GraphError } {
+        Shared.with_mutex(state) { s =>
+            let b = s.branch_or_err(branch.as_str())?
+            let fid = from.as_str()
+            let out: Vec<EdgeRecord> = []
+            for e in b.edges.values() {
+                if e.from == fid && (relation.is_empty() || e.relation == relation) { out.push(e.clone()) }
+            }
+            out.sort_by(|a: EdgeRecord, c: EdgeRecord| -> Ordering {
+                let r = std.Ord.cmp(a.relation, c.relation)
+                if r is .Equal { std.Ord.cmp(a.to, c.to) } else { r }
+            })
+            out
+        }
+    }
+    fn three_hop_incoming(start: redact.CleanId, relation: redact.CleanName, branch: redact.CleanName) -> Vec<str> fails { GraphError } {
+        Shared.with_mutex(state) { s =>
+            let b = s.branch_or_err(branch.as_str())?
+            fake_bfs_3hop(b, start.as_str(), "$REV_PREFIX${relation.as_str()}")
+        }
+    }
+    fn three_hop_outgoing(start: redact.CleanId, relation: redact.CleanName, branch: redact.CleanName) -> Vec<str> fails { GraphError } {
+        Shared.with_mutex(state) { s =>
+            let b = s.branch_or_err(branch.as_str())?
+            fake_bfs_3hop(b, start.as_str(), relation.as_str())
+        }
+    }
+    fn search_vectors(query_f32le: Vec<u8>, limit: u64, prefix: str, branch: redact.CleanName) -> Vec<VectorMatch> fails { GraphError } {
+        Shared.with_mutex(state) { s =>
+            let b = s.branch_or_err(branch.as_str())?
+            let hits: Vec<VectorMatch> = []
+            for id in b.vectors.keys() {
+                if !prefix.is_empty() && !id.starts_with(prefix) { continue }
+                let .Some(vec_b) = b.vectors.get_cloned_str(id) else { continue }
+                if vec_b.len() != query_f32le.len() { continue }
+                let score = cosine_bytes(vec_b[..], query_f32le[..])
+                let prov = b.provs.get_cloned_str(id) ?? "{}"
+                hits.push(VectorMatch { id: id.clone(), score, prov_json: prov })
+            }
+            hits.sort_by(|a: VectorMatch, c: VectorMatch| -> Ordering {
+                if a.score > c.score { .Less } else if a.score < c.score { .Greater } else { std.Ord.cmp(a.id, c.id) }
+            })
+            if hits.len() > limit {
+                let capped: Vec<VectorMatch> = []
+                for i in 0..limit { capped.push(hits[i].clone()) }
+                capped
+            } else { hits }
+        }
+    }
+    fn branch_head(branch: redact.CleanName) -> u64 fails { GraphError } {
+        Shared.with_mutex(state) { s => s.branch_or_err(branch.as_str())?.commit }
+    }
+    fn health() -> HealthReport fails { GraphError } {
+        Shared.with_mutex(state) { s =>
+            let main = s.branch_or_err(MAIN_BRANCH)?
+            let fwd: u64 = 0
+            let rev: u64 = 0
+            for e in main.edges.values() {
+                if e.relation.starts_with(REV_PREFIX) { rev += 1 } else { fwd += 1 }
+            }
+            HealthReport {
+                recovery: .Clean
+                verified: true
+                branch: MAIN_BRANCH
+                head_commit: main.commit
+                latest_rev: s.latest_rev
+                facts: main.facts.len()
+                edges: fwd
+                rev_edges: rev
+                vectors: main.vectors.len()
+                snapshots: s.snapshot_names.clone()
+                originals_bytes: 0
+                bdb_bytes: 0
+            }
+        }
+    }
+}

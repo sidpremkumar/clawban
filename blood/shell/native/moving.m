@@ -3,23 +3,28 @@
 #import "shell.h"
 
 typedef enum { SPINNER, PULSE, COMET, LOADING, SHIMMER, CLAW } Motion;
-enum { TONES = 256 };
+enum { TONES = MOVING_TONES };
 static CGFloat g_tints[TONES][4];
 static size_t g_tint_count;
-static NSString *const TINTED = @"ShellTinted";
+NSString *const SHELL_TINTED = @"ShellTinted";
 
 // Linear red, green, blue and alpha of each kit.Tone, whenever the theme changes.
 void shell_tints(const float *parts, size_t count) {
     g_tint_count = MIN(count / 4, (size_t)TONES);
     for (size_t i = 0; i < g_tint_count * 4; i++) g_tints[i / 4][i % 4] = parts[i];
-    [NSNotificationCenter.defaultCenter postNotificationName:TINTED object:nil];
+    [NSNotificationCenter.defaultCenter postNotificationName:SHELL_TINTED object:nil];
 }
 
-CGColorRef shell_tint(uint32_t tone, CGFloat alpha) {
+void shell_tint(uint32_t tone, CGFloat part[4]) {
+    memset(part, 0, 4 * sizeof *part);
+    if (tone < g_tint_count) memcpy(part, g_tints[tone], 4 * sizeof *part);
+}
+
+CGColorRef shell_tint_color(uint32_t tone, CGFloat alpha) {
     static CGColorSpaceRef linear;
     if (!linear) linear = CGColorSpaceCreateWithName(kCGColorSpaceLinearSRGB);
-    CGFloat part[4] = { 0, 0, 0, 0 };
-    if (tone < g_tint_count) memcpy(part, g_tints[tone], sizeof part);
+    CGFloat part[4];
+    shell_tint(tone, part);
     part[3] *= alpha;
     return CGColorCreate(linear, part);
 }
@@ -38,6 +43,10 @@ static const struct { CGFloat part, peak; CFTimeInterval seconds; } BANDS[] = { 
     bool _drawn, _stopped;
 }
 
++ (ShellMoving *)forSlot:(uint32_t)slot {
+    uint32_t motion = (slot - MOVING_SLOTS) / TONES;
+    return [[(motion >= WAVE_LISTENS && motion <= WAVE_LANDS ? ShellWave.class : ShellMoving.class) alloc] initWithSlot:slot];
+}
 - (instancetype)initWithSlot:(uint32_t)slot {
     self = [super initWithFrame:NSZeroRect];
     _motion = (slot - MOVING_SLOTS) / TONES;
@@ -45,7 +54,7 @@ static const struct { CGFloat part, peak; CFTimeInterval seconds; } BANDS[] = { 
     if (_motion >= FLAIR_MOTIONS) _flair = [[ShellFlair alloc] initWithMotion:_motion tone:_tone in:self];
     self.wantsLayer = YES;
     self.accessibilityElement = NO;
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(redraw) name:TINTED object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(redraw) name:SHELL_TINTED object:nil];
     [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(redraw)
         name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification object:nil];
     return self;
@@ -99,7 +108,7 @@ static const struct { CGFloat part, peak; CFTimeInterval seconds; } BANDS[] = { 
     CGPathAddArc(arc, NULL, w / 2, h / 2, MAX(MIN(w, h) - line, 0) / 2, 0.12 * 2 * M_PI, 0.78 * 2 * M_PI, false);
     CAShapeLayer *shape = [self shape:arc];
     CGPathRelease(arc);
-    CGColorRef ink = shell_tint(_tone, 1);
+    CGColorRef ink = shell_tint_color(_tone, 1);
     shape.strokeColor = ink;
     CGColorRelease(ink);
     shape.lineWidth = line;
@@ -110,7 +119,7 @@ static const struct { CGFloat part, peak; CFTimeInterval seconds; } BANDS[] = { 
 - (void)drawPulse {
     CGRect dot = CGRectInset(self.layer.bounds, self.reach, self.reach);
     CGPathRef round = CGPathCreateWithEllipseInRect(dot, NULL);
-    CGColorRef ink = shell_tint(_tone, 1), pale = shell_tint(_tone, 0.28);
+    CGColorRef ink = shell_tint_color(_tone, 1), pale = shell_tint_color(_tone, 0.28);
     CAShapeLayer *ring = [self shape:round], *still = [self shape:round];
     ring.fillColor = pale;
     still.fillColor = ink;
@@ -124,7 +133,7 @@ static const struct { CGFloat part, peak; CFTimeInterval seconds; } BANDS[] = { 
 - (CAGradientLayer *)gradient:(CGRect)frame alphas:(const CGFloat *)alphas stops:(NSArray<NSNumber *> *)stops {
     CAGradientLayer *light = [CAGradientLayer layer];
     NSMutableArray *colors = [NSMutableArray new];
-    for (NSUInteger i = 0; i < stops.count; i++) [colors addObject:CFBridgingRelease(shell_tint(_tone, alphas[i]))];
+    for (NSUInteger i = 0; i < stops.count; i++) [colors addObject:CFBridgingRelease(shell_tint_color(_tone, alphas[i]))];
     light.frame = frame;
     light.colors = colors;
     light.locations = stops;
@@ -155,7 +164,7 @@ static const struct { CGFloat part, peak; CFTimeInterval seconds; } BANDS[] = { 
 // The claw of board/claw.blood, in the same box of 24, closed. Its arms turn about their shoulders.
 - (void)drawClaw {
     CGFloat u = _size.width / 24;
-    CGColorRef ink = shell_tint(_tone, 1);
+    CGColorRef ink = shell_tint_color(_tone, 1);
     CGMutablePathRef head = CGPathCreateMutable();
     CGPathAddRect(head, NULL, CGRectMake(10.9 * u, 0, 2.2 * u, 4 * u));
     CGPathAddRoundedRect(head, NULL, CGRectMake(7.5 * u, 3 * u, 9 * u, 6.4 * u), 2.6 * u, 2.6 * u);

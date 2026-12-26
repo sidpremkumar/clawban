@@ -1,0 +1,30 @@
+/// The short texts of the journal and of a board's memory. Neither takes any other.
+namespace redact
+
+/// The most characters of one.
+pub const MOST_TEXT: u64 = 280
+priv const MOST_EVIDENCE: u64 = 400
+
+@derive(Eq) pub struct CleanText { priv text: str }
+
+pub fn CleanText.as_str(t: CleanText) -> str { t.text.clone() }
+
+/// On one line, without secrets, addresses and numbers of people, as far as those can be told by their look. It is cut last, so half a
+/// secret never stays.
+pub fn clean_text(raw: str, redactor: keys.Redactor) -> CleanText {
+    let line = base.in_a_line(strip_secrets_and_pii(raw, redactor))
+    CleanText { text: base.cut(strip_secrets_and_pii(line, redactor), MOST_TEXT, true) }
+}
+
+@derive(std.Json) priv struct CleanMemoryDoc { kind: str, at: i64, text: str, evidence: str }
+
+/// One memory, or `.None` for a kind or an id that isn't known. `evidence` is JSON with ids; anything else in it, such as a title, leaves
+/// it out.
+pub fn clean_memory(id: str, kind: str, at_ms: i64, text: CleanText, evidence: str) -> Option<CleanFact> {
+    let digits = id.strip_prefix("m-") ?? return .None
+    if digits.is_empty() || digits.len() > 20 || std.bytes.of_str(digits).any({ b => !std.text.is_ascii_digit(b) }) { return .None }
+    if !(kind == "decision" || kind == "preference" || kind == "verified_route" || kind == "failed_attempt") { return .None }
+    let is_ids: bool = evidence.len() <= MOST_EVIDENCE && !std.bytes.of_str(evidence).any({ b => !(std.text.is_ascii_alnum(b) || std.bytes.of_str("{}[]\":,._-").contains(b)) })
+    let doc = CleanMemoryDoc { kind: kind.clone(), at: at_ms, text: text.as_str(), evidence: if is_ids && strip_secrets_and_pii(evidence, keys.Redactor.new()) == evidence { evidence.clone() } else { "" } }
+    .Some(CleanFact { id: CleanId { text: id.clone() }, payload: Clean { json: std.json.encode<CleanMemoryDoc>(doc) } })
+}
