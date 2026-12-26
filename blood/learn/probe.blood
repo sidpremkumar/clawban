@@ -48,7 +48,7 @@ pub layer LiveProbeNet: ProbeNet needs { std.sys.Net, std.sys.Clock } {
         }
         defer std.sys.Net.close_quiet(move fd)
         let req = std.bytes.Bytes.new()
-        req.push_str("$method $path HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n")
+        req.push_str("$method $path HTTP/1.1\r\nHost: localhost:$port\r\n")
         if !token.is_empty() { req.push_str("X-Clawban-World-Token: $token\r\n") }
         if !cookie.is_empty() { req.push_str("Cookie: $cookie\r\n") }
         let has_body = method == "POST" || method == "PUT" || method == "PATCH"

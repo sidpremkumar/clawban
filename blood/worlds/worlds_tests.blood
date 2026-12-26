@@ -18,6 +18,10 @@ test "dependency-ordered boot advances Cold -> Prepared -> Ready -> Live -> Susp
     defer Shared.release_mutex<FakeOtelState>(move os)
     provide { std.sys.Host, Native, outside.FakeWorlds(ws), FakeProxy(ps), FakeOtel(os) } {
         let m = Manager.new()
+        // The key has no look of its own: it is only hidden since the Mac knows it.
+        let known = keys.Redactor.new()
+        known.register("plain-made-up-words")
+        m.hide(known)
         let id = data.WorldId.new("w-boot-001")
         // Intentionally pass steps in reverse order to verify topological sort.
         let reversed: Vec<data.BootStep> = [demo_steps()[1].clone(), demo_steps()[0].clone()]
@@ -26,7 +30,7 @@ test "dependency-ordered boot advances Cold -> Prepared -> Ready -> Live -> Susp
         // Queue outputs for step 1 (handle 1: build exits 0) and step 2 (handle 2: serve stays up).
         Shared.with_mutex(ws) { mut s =>
             s.polls.insert(1, [outside.WorldPoll { lines: [("stdout", "compiled 42 modules")], exited: .Some(0) }])
-            s.polls.insert(2, [outside.WorldPoll { lines: [("stdout", "listening on 127.0.0.1")], exited: .None }])
+            s.polls.insert(2, [outside.WorldPoll { lines: [("stdout", "listening on 127.0.0.1 with plain-made-up-words")], exited: .None }])
             s.probes.push(outside.ProbeResult { ready: false, status: 0, pid_alive: true, detail: "starting" })
             s.probes.push(outside.ProbeResult { ready: true, status: 200, pid_alive: true, detail: "HTTP 200" })
         }
@@ -46,6 +50,7 @@ test "dependency-ordered boot advances Cold -> Prepared -> Ready -> Live -> Susp
         assert m.tick(0)
         let live = m.summaries()[0].clone()
         assert live.state == .Live && live.front_door_port == 42_100 && live.url == "http://localhost:42100" && live.auth_token.len() == 64 && live.logs.any({ l => l.text.contains("compiled 42 modules") })
+        assert live.logs.any({ l => l.text.contains("listening on 127.0.0.1 with ") }) && !live.logs.any({ l => l.text.contains("made-up") })
 
         // Schedule pushes through to the active front-door proxy.
         assert m.set_schedule(id, "{\"tier\":\"Owned\",\"rules\":[]}")

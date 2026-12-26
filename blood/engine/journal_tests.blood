@@ -279,3 +279,46 @@ test "the user's own words for a memory go into the journal, cleaned, and to Wor
         assert memory(o, HOME)?.entries[0].text == new && words_of(busy("two")?) == [new]
     }
 }
+
+test "a store that can't be opened is told on the page, and what was to be forgotten is asked for again" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac } {
+        let o: Owner = busy()?
+        assert o.commit(decided(o, "Clover"), AT).is_none()
+        o.meets_worker(41)
+        let _ = orders(mut o)
+        o.hears_failure(LAKE, "ERR_IO")
+        assert memory(o, LAKE)? == data.MemoryPage { board: LAKE, is_loading: true, trouble: "ERR_IO" }
+        o.hears_memory(HOME, "", [remembered(1, "Which seeds? → Clover")])
+        assert orders(mut o).is_empty()
+        o.changes_memory(.Forget { board_id: HOME, id: "m-1" }, AT)?
+        assert orders(mut o) == [.ForgetMemory { board_id: HOME, id: "m-1" }]
+        o.hears_failure(HOME, "ERR_IO")
+        // What the user has forgotten stays away, also while the store still has it.
+        assert memory(o, HOME)?.entries.is_empty() && memory(o, HOME)?.trouble == "ERR_IO"
+        assert o.commit(renamed(o, "Yard"), AT).is_none()
+        assert orders(mut o) == [.QueryMemory { board_id: HOME }, .QueryMemory { board_id: LAKE }]
+        o.hears_memory(HOME, "", [remembered(1, "Which seeds? → Clover")])
+        assert orders(mut o) == [.ForgetMemory { board_id: HOME, id: "m-1" }] && memory(o, HOME)? == data.MemoryPage { board: HOME }
+    }
+}
+
+test "of a board that is deleted Workshop forgets everything" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac } {
+        let o: Owner = busy()?
+        o.meets_worker(41)
+        o.hears_memory(LAKE, "", [remembered(5, "Reed"), remembered(6, "Moss")])
+        let _ = orders(mut o)
+        o.diary.sent.insert(LAKE.text(), [remembered(5, "Reed"), remembered(6, "Moss")])
+        let next: json.Kept<data.Workspace> = o.boards.clone()
+        next.value.boards.retain({ b => b.value.id != LAKE })
+        assert o.commit(next, AT).is_none()
+        assert orders(mut o) == [.ForgetMemory { board_id: LAKE, id: "m-5" }, .ForgetMemory { board_id: LAKE, id: "m-6" }]
+        assert o.commit(renamed(o, "Yard"), AT).is_none() && orders(mut o).is_empty()
+    }
+}
+
+priv fn renamed(o: Owner, name: str) -> json.Kept<data.Workspace> {
+    let next: json.Kept<data.Workspace> = o.boards.clone()
+    next.value.boards[0].value.name = name.clone()
+    next
+}

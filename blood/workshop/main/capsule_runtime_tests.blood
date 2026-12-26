@@ -85,7 +85,7 @@ test "WorldCapsuleExecutor live multi-file repo: blocked without approval, and w
         let .Ok(.Some(approved)) = capsules.load_repo_boot_recipe(dir) else { assert false; return }
         provide { worlds.LiveWorlds(home), worlds.LiveProxy } {
             provide { outside.DryRunWorlds } {
-                provide { LiveWorldRuntime } {
+                provide { LiveWorldRuntime(keys.Redactor.new()) } {
                     let unapp = provide { capsules.WorldCapsuleExecutor(dir, [], capsules.Limits {}) } { capsules.run_red_to_green(multifile_capsule(), "base", "fix") }
                     assert unapp.verdict == .Blocked && unapp.reason.contains("unapproved or missing boot recipe")
                     assert worktree_count(dir) == 1
@@ -111,7 +111,7 @@ test "WorldCapsuleExecutor live multi-file repo: a header is checked on the live
         let .Ok(.Some(approved)) = capsules.load_repo_boot_recipe(dir) else { assert false; return }
         provide { worlds.LiveWorlds(home), worlds.LiveProxy } {
             provide { outside.DryRunWorlds } {
-                provide { LiveWorldRuntime } {
+                provide { LiveWorldRuntime(keys.Redactor.new()) } {
                     provide { capsules.WorldCapsuleExecutor(dir, approved, capsules.Limits {}) } {
                         let hdr_cap = capsules.Capsule {
                             id: "cap-o4-hdr", commit: "base", world_recipe: "multifile-demo", persona: "alice", start_route: "/api/orders"
@@ -139,7 +139,7 @@ test "WorldCapsuleExecutor live multi-file repo: 2/3 is inconclusive, and a reci
         let .Ok(.Some(approved)) = capsules.load_repo_boot_recipe(dir) else { assert false; return }
         provide { worlds.LiveWorlds(home), worlds.LiveProxy } {
             provide { outside.DryRunWorlds } {
-                provide { LiveWorldRuntime } {
+                provide { LiveWorldRuntime(keys.Redactor.new()) } {
                     provide { capsules.WorldCapsuleExecutor(dir, approved, capsules.Limits {}) } {
                         let flaky = capsules.run_red_to_green(multifile_capsule(), "base", "flaky")
                         assert flaky.verdict == .Inconclusive && flaky.flaky
@@ -162,7 +162,7 @@ test "WorldCapsuleExecutor live api-demo, a 2nd unlike repo: red to green, and a
         let .Ok(.Some(approved)) = capsules.load_repo_boot_recipe(dir) else { assert false; return }
         provide { worlds.LiveWorlds(home), worlds.LiveProxy } {
             provide { outside.DryRunWorlds } {
-                provide { LiveWorldRuntime } {
+                provide { LiveWorldRuntime(keys.Redactor.new()) } {
                     provide { capsules.WorldCapsuleExecutor(dir, approved, capsules.Limits {}) } {
                         let pass = capsules.run_red_to_green(api_capsule(), "base", "fix")
                         assert pass.verdict == .Passed && !pass.flaky && pass.failing_assertion == "webhook_idempotent_single_insert"
@@ -185,7 +185,7 @@ test "WorldCapsuleExecutor live api-demo, a 2nd unlike repo: 2/3 is inconclusive
         let .Ok(.Some(approved)) = capsules.load_repo_boot_recipe(dir) else { assert false; return }
         provide { worlds.LiveWorlds(home), worlds.LiveProxy } {
             provide { outside.DryRunWorlds } {
-                provide { LiveWorldRuntime } {
+                provide { LiveWorldRuntime(keys.Redactor.new()) } {
                     provide { capsules.WorldCapsuleExecutor(dir, approved, capsules.Limits {}) } {
                         let flaky = capsules.run_red_to_green(api_capsule(), "base", "flaky")
                         assert flaky.verdict == .Inconclusive && flaky.flaky
@@ -205,7 +205,7 @@ test "WorldCapsuleExecutor live: a server that hangs is given up at its limit, a
         defer rm_rf(dir)
         provide { worlds.LiveWorlds(home), worlds.LiveProxy } {
             provide { outside.DryRunWorlds } {
-                provide { LiveWorldRuntime } {
+                provide { LiveWorldRuntime(keys.Redactor.new()) } {
                     provide { capsules.WorldCapsuleExecutor(dir, [safe_step()], capsules.Limits { boot_ms: 5_000 }) } {
                         let t0 = std.sys.Clock.now()
                         let hung = capsules.CapsuleExecutor.run_once(safe_capsule(), "hang", "base", 1)
@@ -230,7 +230,7 @@ test "WorldCapsuleExecutor live: two servers on ports of their own, one waiting 
         defer rm_rf(dir)
         provide { worlds.LiveWorlds(home), worlds.LiveProxy } {
             provide { outside.DryRunWorlds } {
-                provide { LiveWorldRuntime } {
+                provide { LiveWorldRuntime(keys.Redactor.new()) } {
                     // Two servers, each on a port of its own: `gate` only starts to serve once `api` answered it.
                     let ask = "import os,urllib.request as u; assert os.environ['PORT'] not in os.environ['API']; u.urlopen(os.environ['API'], timeout=5).read(); exec(open('app.py').read())"
                     let api = data.BootStep { name: "api", kind: .Some(.Server), ..safe_step() }
@@ -255,7 +255,7 @@ test "WorldCapsuleExecutor live: a build may take longer than a server, and one 
         defer rm_rf(dir)
         provide { worlds.LiveWorlds(home), worlds.LiveProxy } {
             provide { outside.DryRunWorlds } {
-                provide { LiveWorldRuntime } {
+                provide { LiveWorldRuntime(keys.Redactor.new()) } {
                     // A build that takes longer than a server may take to come up is fine; one that never ends has a limit of its own.
                     let nap = data.BootStep { name: "build", command: "/usr/bin/python3", args: ["-c", "import time; time.sleep(4)"] }
                     let built_steps: Vec<data.BootStep> = [nap, safe_step()]
@@ -294,6 +294,14 @@ test "O3 GraphOwner RunCapsuleOp fails closed with ERR_UNKNOWN_CAPSULE for unfro
                 let ops = owner.ops_status()
                 assert ops.len() == 1 && ops[0].op_id == "op-unknown-1"
                 assert ops[0].verdict is .Some(v) && v.verdict == .Blocked && v.detail.contains("ERR_UNKNOWN_CAPSULE: capsule 'cap-never-frozen' is not frozen")
+
+                // One that was frozen in another repository runs nothing, neither for a Mission nor from the window.
+                let other = std.path.join(dir.path(), "other")
+                let _ = owner.apply_order(.FreezeCapsule { id: "cap-here", repo: dir.path(), commit: "base", persona: "http", start_route: "/check", anchor: "json:$.val", schedule_json: "", assertion_name: "val_clean", expected: "ok" }, mut mgr)
+                let _ = owner.apply_order(.RunCapsuleOp { op_id: "op-other", board_id: bid, repo: other.clone(), capsule_id: "cap-here", base_ref: "base", head_ref: "fix" }, mut mgr)
+                assert owner.ops_status().any({ o => o.op_id == "op-other" && o.verdict is .Some(v) && v.verdict == .Blocked && v.detail.contains("ERR_WRONG_REPO") })
+                let _ = owner.apply_order(.RunCapsule { repo: other, base_ref: "base", head_ref: "fix", tamper_check: "" }, mut mgr)
+                assert owner.capsule_status().error.contains("ERR_WRONG_REPO") && !owner.has_active_work()
             }
         }
     }
@@ -487,7 +495,7 @@ test "a Capsule's World sends its PostHog events to a stand-in of its own, which
     defer Shared.release_mutex<outside.WorldsState>(move ws)
     let ps = Shared.new_mutex<worlds.FakeProxyState>(worlds.FakeProxyState {})
     defer Shared.release_mutex<worlds.FakeProxyState>(move ps)
-    provide { std.sys.Host, capsules.NeverHalt, engine.Codes, outside.FakeWorlds(ws), worlds.FakeProxy(ps) } { provide { LiveWorldRuntime } {
+    provide { std.sys.Host, capsules.NeverHalt, engine.Codes, outside.FakeWorlds(ws), worlds.FakeProxy(ps) } { provide { LiveWorldRuntime(keys.Redactor.new()) } {
         let steps: Vec<data.BootStep> = [data.BootStep { name: "web", command: "web", env: [data.EnvVar { key: "POSTHOG_HOST", value: "https://us.i.posthog.com" }] }]
         let .Ok(world) = capsules.CapsuleWorldRuntime.boot("/r", "/w", "/w", steps, "", capsules.Limits {}) else { assert false; return }
         assert Shared.with_mutex(ws) { mut s => s.spawned[0].env[s.spawned[0].env.len() - 2..] == [("POSTHOG_HOST", "http://localhost:44100"), ("VITE_PUBLIC_POSTHOG_HOST", "http://localhost:44100")] }
