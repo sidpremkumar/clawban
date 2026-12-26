@@ -120,6 +120,24 @@ test "only two seconds of silence are a hang, and a Mac that slept is none" {
     }
 }
 
+test "a look comes when what the window does would be a hang, and seldom while it does nothing" {
+    // A hang of any length over two seconds is seen, wherever between two looks it began.
+    for begins in [0u64, 1, 700, 1_999] {
+        let (w, now, silent, looks): (Watching, u64, u64, u64) = (Watching {}, 0, 0, 0)
+        let found: Option<Finding> = .None
+        while found is .None {
+            now += w.wait(silent, true)
+            silent = if now > begins { now - begins } else { 0 }
+            found = w.look(silent, false)
+            looks += 1
+        }
+        assert found is .Some(.Stuck { ms }) && ms >= HANG_MS && ms <= HANG_MS + SOON_MS && looks <= 3
+        assert w.wait(silent, true) == LOOKS_MS && w.wait(silent, false) == LOOKS_MS
+    }
+    let w = Watching {}
+    assert w.wait(0, true) == HANG_MS && w.wait(0, false) == LOOKS_RARELY_MS
+}
+
 /// What the timings say by now, with the time taken out: a line each.
 priv fn lines(mut a: Mac) -> str { std.text.join([one.text(base.Moment { ms: 1 })[25..].clone() for one in std.mem.replace(mut a.window.timings.done, [])], ", ") }
 
