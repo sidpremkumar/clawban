@@ -59,6 +59,35 @@ No further round was made after these mends.
 - Hours of work in one go, for memory that grows.
 - An Intel Mac. The app is for Apple silicon only.
 
+## The open lines of the build's lists
+
+While the app was built, what could wait went onto two lists that aren't in the repo. The captain gave each line that was still open one word. A card is named
+here by its subject.
+
+| Word | Lines |
+| --- | --- |
+| Became a card | Pull request titles on links in a chat. Copying a chat message on the iPhone, which waits for live data. Two tests that were never proven on macOS 27: copying out of a canvas, and one picture case |
+| Goes with the last pull request, where it is still so | Long questions are cut off in the sidebar. Numbered answers can land at the wrong question. Disabled controls are faint in the light theme. Typed words are lost after a late answer is refused; this one becomes a card if it takes more than a few lines. *What came of the four is to come* |
+| Being measured | The fade of a newly opened board, typing, the start, a very full engine, a hidden window. *To come, under Figures* |
+| Dropped | Tidying up Clove's clones. Saying why an update is refused on a full disk. A second opening after a forced end. A quicker look at a coordinator in Rex. The settings of a model in one step. All remaining ideas for checks and test speed |
+| Waits for Sid | Live data on the iPhone, and signing |
+
+Done, and where it shows:
+
+| Line | Shown by |
+| --- | --- |
+| The older app goes, and `blood/` stands without it | [#814](https://github.com/sidpremkumar/clawban/pull/814); the last trial scripts of the change from it, [#826](https://github.com/sidpremkumar/clawban/pull/826) |
+| The clean-up, the savings, and the budget's rows | [#824](https://github.com/sidpremkumar/clawban/pull/824), #826 |
+| The first official release | [#813](https://github.com/sidpremkumar/clawban/pull/813) |
+| Only a build of this app can be released to everybody | `pack/promote.sh` stops at any other |
+| The script that installed the older app | Gone with #814. The README names the download |
+| Blood's check on pull requests | `.github/workflows/ci.yml`, since [#799](https://github.com/sidpremkumar/clawban/pull/799) |
+| Canvas pages stay offline, and open links only on a click | #799 |
+| VoiceOver says a new answer | `chat/chat_tests.blood` "a message is announced once, when it is whole". Not heard by ear |
+| A new card goes into the To Do that is on show | #823: `screens/board/page_tests.blood` "new work goes into To Do, else Backlog, else the first column in sight" |
+| What was done is told as done | #818: `mcp/tools/run_tests.blood` |
+| Rows in the test map for the older app's 26 newest tests | [The test map](test-map/README.md), with #814 |
+
 ## What went
 
 `blood/spikes` and `blood/proofs`, the trials and the early proofs, went with this step.
