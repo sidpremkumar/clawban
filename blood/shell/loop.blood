@@ -27,6 +27,8 @@ priv struct Pane<Win, Msg> {
     wanted: bool = false
     shown: bool = false
     seen: bool = false
+    /// Whether the window is to enter native full screen the first time it is shown.
+    full: bool = false
     /// Whether its keyboard is in a field for a secret, as `Native` was told.
     secret: bool = false
     /// Whether the user could type in it at its last frame, and whether that went with this one, by itself.
@@ -185,11 +187,11 @@ priv fn Loop.sync_windows<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clo
             for f in kit.text.slanted() { let _ = sh.font(f.0, f.1, 0) }
             for f in kit.title_faces() { let _ = sh.font(f.0, f.1, 0) }
             Native.watch(sh.host_handle())
-            if spec.kept { Native.place_keep(sh.host_handle(), at[0], at[1], was) }
+            if spec.kept { Native.place_keep(sh.host_handle(), at, was) }
             l.opened += 1
             let scene = ui.Scene.open_in<Msg>(l.opened, ROOM, wide, high)
             if l.system is .Some(is) { scene.prefer(motion_of(is)) }
-            l.panes.push(Pane { win, title: spec.title.clone(), shell: move sh, scene: move scene, under_tray: spec.under_tray })
+            l.panes.push(Pane { win, title: spec.title.clone(), shell: move sh, scene: move scene, under_tray: spec.under_tray, full: (was & 2) != 0 })
         }
         for p in mut l.panes {
             if p.win != win { continue }
@@ -592,6 +594,10 @@ fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mut s
         if p.under_tray { Native.under_tray(p.shell.host_handle()) }
         p.shell.set_visible(true)
         p.shown = true
+        if p.full {
+            p.full = false
+            Native.place_full(p.shell.host_handle())
+        }
     }
 }
 
