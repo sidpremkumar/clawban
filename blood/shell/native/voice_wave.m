@@ -270,14 +270,11 @@ static float toward(float from, float to, double dt, double seconds) { return fr
         CGFloat y = middle + e * h * (_motion == WAVE_SPEAKS ? 0.26 * cos(fabs(s) * 9.4) : 0.15 * sin(s * 12));
         if (i) CGPathAddLineToPoint(path, NULL, w / 2 * (1 + s * 0.94), y); else CGPathMoveToPoint(path, NULL, w / 2 * (1 + s * 0.94), y);
     }
-    CGFloat part[4];
-    shell_tint(_tone, part);
-    CGColorSpaceRef linear = CGColorSpaceCreateWithName(kCGColorSpaceLinearSRGB);
-    CGColorRef ink = CGColorCreate(linear, part);
+    CGColorRef ink = shell_tint_color(_tone, 1);
     _line = [CAShapeLayer layer];
     _line.frame = self.layer.bounds, _line.path = path, _line.fillColor = NULL, _line.strokeColor = ink;
     _line.lineWidth = _motion == WAVE_SETTLES ? 2 * THIN : 1.25, _line.lineCap = kCALineCapRound, _line.lineJoin = kCALineJoinRound, _line.contentsScale = self.window.backingScaleFactor ?: 2;
-    CGColorRelease(ink), CGColorSpaceRelease(linear), CGPathRelease(path);
+    CGColorRelease(ink), CGPathRelease(path);
     [self.layer addSublayer:_line];
 }
 

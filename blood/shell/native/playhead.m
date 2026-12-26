@@ -41,14 +41,6 @@ static const CGFloat UP = 3, ROOM = 20, ROUND = 5, UNDER = 4;
 
 - (bool)dark { return [[self.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua]; }
 
-static CGColorRef tinted(uint32_t tone) CF_RETURNS_RETAINED {
-    static CGColorSpaceRef linear;
-    if (!linear) linear = CGColorSpaceCreateWithName(kCGColorSpaceLinearSRGB);
-    CGFloat part[4];
-    shell_tint(tone, part);
-    return CGColorCreate(linear, part);
-}
-
 - (void)tonesOfFace:(uint32_t)face edge:(uint32_t)edge words:(uint32_t)words {
     if (face == _faceTone && edge == _edgeTone && words == _wordsTone) return;
     _faceTone = face, _edgeTone = edge, _wordsTone = words;
@@ -60,7 +52,7 @@ static CGColorRef tinted(uint32_t tone) CF_RETURNS_RETAINED {
     if (!_card) return;
     bool dark = self.dark;
     [CATransaction begin], [CATransaction setDisableActions:YES];
-    CGColorRef face = tinted(_faceTone), edge = tinted(_edgeTone), said = tinted(_wordsTone);
+    CGColorRef face = shell_tint_color(_faceTone, 1), edge = shell_tint_color(_edgeTone, 1), said = shell_tint_color(_wordsTone, 1);
     _face.backgroundColor = face, _face.borderColor = edge, _words.foregroundColor = said;
     CGColorRelease(face), CGColorRelease(edge), CGColorRelease(said);
     _bevel.backgroundColor = [NSColor colorWithWhite:1 alpha:0.9].CGColor;

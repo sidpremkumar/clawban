@@ -126,4 +126,6 @@ enum { WAVE_LISTENS = 6, WAVE_THINKS, WAVE_SPEAKS, WAVE_SETTLES, WAVE_LANDS, MOV
 @end
 // Linear red, green, blue and alpha of a kit.Tone, clear for one that isn't there (moving.m).
 void shell_tint(uint32_t tone, CGFloat part[4]);
+// The same as a colour for a layer, with this much of its alpha.
+CGColorRef shell_tint_color(uint32_t tone, CGFloat alpha) CF_RETURNS_RETAINED;
 extern NSString *const SHELL_TINTED;
