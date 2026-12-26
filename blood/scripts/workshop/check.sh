@@ -1305,8 +1305,8 @@ proc = subprocess.Popen([ws_bin], env=env, stdin=subprocess.DEVNULL, stdout=subp
 hello = (json.dumps({"v": 1, "reply": {"Hello": {"build": build, "engine": "idle-probe"}}}) + "\n").encode()
 ok_rep = (json.dumps({"v": 1, "reply": {"Workshop": {"0": "Ok"}}}) + "\n").encode()
 ord_rep = (json.dumps({"v": 1, "reply": {"Workshop": {"0": {"Orders": {"0": []}}}}}) + "\n").encode()
-t_start = time.monotonic()
-warmup_end = t_start + 1.5
+# It settles after its first dial, however long a busy Mac takes to start it. Until there is one, this waits at most 15 s.
+warmup_end = time.monotonic() + 11.8
 measure_end = warmup_end + 3.2
 idle_count = 0
 total_count = 0
@@ -1317,6 +1317,9 @@ try:
         except socket.timeout:
             continue
         now = time.monotonic()
+        if not total_count:
+            warmup_end = now + 1.5
+            measure_end = warmup_end + 3.2
         total_count += 1
         if now >= warmup_end:
             idle_count += 1
