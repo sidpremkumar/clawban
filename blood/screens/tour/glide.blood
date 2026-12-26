@@ -1,0 +1,39 @@
+/// Something that goes from 0 to 1 and back in its time. It knows when it stands still, and then nothing is drawn for it.
+namespace screens.tour
+
+@derive(Copy)
+struct Glide {
+    long_ns: u64
+    /// Where it goes: 1, or 0.
+    on: bool = false
+    /// Where it was as it turned, and when that was. None until the next look at the clock.
+    was: f32 = 0.0
+    since: Option<u64> = .None
+    moves: bool = false
+}
+
+/// `still` is Reduce Motion: it is there at once.
+fn Glide.turn(mut g: Glide, on: bool, now: u64, still: bool) {
+    if g.on == on { return }
+    g.was = g.at(now)
+    g.on = on
+    g.since = .None
+    g.moves = !still
+}
+
+/// From 0 to 1, fast at first.
+fn Glide.at(g: Glide, now: u64) -> f32 {
+    let end: f32 = if g.on { 1.0 } else { 0.0 }
+    if !g.moves { return end }
+    let gone = std.num.min((now - std.num.min(g.since ?? now, now)).to_f32() / g.long_ns.to_f32(), 1.0)
+    let left = 1.0 - gone
+    end + (g.was - end) * left * left * left
+}
+
+/// Goes by the clock. True while it still has a way to go.
+fn Glide.goes(mut g: Glide, now: u64) -> bool {
+    if !g.moves { return false }
+    if g.since is .None { g.since = .Some(now) }
+    if now >= (g.since ?? now) + g.long_ns { g.moves = false }
+    true
+}

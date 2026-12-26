@@ -1,74 +1,31 @@
-/// The tour, as data. What can drift from the app is read from it: the steps of a mission from `data.Phase`, and the services from
-/// `data.Service`, of which a new one doesn't compile here until the tour says where it is covered.
+/// The tour's four beats, as data. The user does something in each, so none has more than two short lines to read.
 namespace screens.tour
 
 @derive(Copy, Eq, Show, std.Enum)
-pub enum Step { Welcome, Board, Captain, Minion, Mission, Linear, Agents, Notifications, Updates, Finish }
+pub enum Step { Talk, CatchUp, TryIt, SetUp }
 
 fn steps() -> Vec<Step> { [one for one in std.Variants.values<Step>()] }
 fn Step.index(step: Step) -> u64 { std.arena.Ordinal.index(step) }
 
-/// How long the picture's loop takes, in seconds, and where in it, from 0 to 1, the idea is clearest: that moment shows when nothing
-/// may move.
-fn Step.pace(step: Step) -> (f32, f32) {
-    match step {
-        .Welcome => (5.5, 0.5), .Board => (5.0, 0.9), .Captain => (9.0, 0.85), .Minion => (7.0, 0.7), .Mission => (10.0, 0.8)
-        .Linear | .Agents | .Notifications | .Updates | .Finish => (3.0, 0.0)
-    }
-}
-
-/// The section of Settings whose controls stand in this step.
-fn Step.sets_up(step: Step) -> str {
-    match step { .Linear => "linear", .Agents => "t3", .Notifications => "notifications", .Updates => "updates", _ => "" }
-}
-
+fn Step.name(step: Step) -> str { match step { .Talk => "TALK TO IT", .CatchUp => "CATCH UP", .TryIt => "TRY IT LIVE", .SetUp => "SET UP" } }
 fn Step.title(step: Step) -> str {
+    match step { .Talk => "Hold fn. Watch it build.", .CatchUp => "Clear the queue in one tap.", .TryIt => "Test the live app right here.", .SetUp => "No browser scavenger hunts." }
+}
+/// A test keeps them short.
+fn Step.line(step: Step) -> str {
     match step {
-        .Welcome => "Meet the claw", .Board => "A board is a Linear project", .Captain => "Your captain plans with you", .Minion => "Your minion runs the board"
-        .Mission => "A mission is a big goal", .Linear => "Connect Linear", .Agents => "Pick who does the work", .Notifications => "Let it tap your shoulder"
-        .Updates => "Updates and the beta", .Finish => "That's it"
+        .Talk => "Hold the key, the real one or this one, and say what you want. Let go and it's on it."
+        .CatchUp => "Whatever waits on you lands in one list. This card is a practice one, so go ahead."
+        .TryIt => "Try It lifts the running app into the window. Esc snaps you back, and nothing reloads."
+        .SetUp => "Pick a repo and go. The rest is optional, and Settings has all of it for later."
     }
 }
 
-/// Short sentences in plain words; a test keeps them short.
-fn Step.lines(step: Step) -> Vec<str> {
-    match step {
-        .Welcome => ["Clawban is a to-do board for you and a team of AI agents.", "The claw picks up a card. Whoever holds a card is working on it: you, when you drag it, or an agent."]
-        .Board => ["Each board mirrors one project in Linear.", "Every Linear issue is a card. Move a card here and it moves in Linear too."]
-        .Captain => ["The captain is an AI that lives on one board. It's the one you talk to.", "Say what you want. It makes the cards, and asks when it's stuck."]
-        .Minion => ["The minion is the captain's helper. It does the boring part.", "It starts an agent on each card, watches them, and only bugs the captain when something needs you."]
-        .Mission => [
-            "A mission is a goal too big for one card, like \"add dark mode\"."
-            "You and the captain go through these steps, one at a time: ${std.text.join([phase.label() for (phase, _) in MISSION], ", ")}.", "Nothing gets built until you say yes."
-        ]
-        .Linear => ["Sign in so your Linear projects show up as boards.", "No key to copy: it opens Linear in your browser."]
-        .Agents => ["Agents are the coding tools that do the work on a card.", "Clawban uses ${std.text.join(agents(), " or ")}. Install one and it shows up here."]
-        .Notifications => ["Agents take a while. Clawban tells you when one needs you or is done.", "Allow notifications so you don't have to watch the board."]
-        .Updates => [
-            "Clawban can check for new versions and update itself.", "It waits until you've been away for a bit before restarting."
-            "Want new stuff sooner? Join the beta and get every build as soon as it's merged, before it's released."
-        ]
-        .Finish => ["Everything else lives in Settings: look, Linear, agents, notifications.", "Make your first board, and say hi to the captain."]
-    }
-}
+/// What can be set up in the last beat: the section of Settings whose controls it opens, what it is called and its icon.
+const SET_UPS: [(str, str, str); 5] = [("hex", "Dictate with Hex", "mic"), ("t3", "Agents", "cpu"), ("linear", "Linear", "checklist"), ("notifications", "Notifications", "bell"), ("updates", "Updates", "arrow.down.circle")]
 
-/// The steps of a mission, and what happens in each.
-const MISSION: [(data.Phase, str); 4] = [
-    (.Planning, "You and the captain talk it through, one question at a time."), (.Approve, "You read the plan and say yes.")
-    (.Build, "Agents build it, one card each."), (.Checks, "Final checks run. Then it's done.")
-]
-
-/// The step that covers a service. One without is found in Settings, as the last step says.
-fn covering(service: data.Service) -> Option<Step> {
-    match service { .T3 | .Rex => .Some(.Agents), .Linear => .Some(.Linear), .Grafana | .Hex => .None }
-}
-
-/// The tools that agents run in, by name.
-fn agents() -> Vec<str> {
-    let out: Vec<str> = []
-    for (service, name) in screens.settings.AGENTS { if covering(service) == .Some(Step.Agents) { out.push(name.clone()) } }
-    out
-}
+/// What the tour says once the key is let go, on the screen and out loud.
+pub const GREETING: str = "Hey. I'm up. What are we building?"
 
 /// Whether the tour opens by itself: once, the first time the app has its settings. Never in a dry run.
 pub fn greets(seen: bool, dry: bool) -> bool { !seen && !dry }

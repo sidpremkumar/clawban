@@ -43,6 +43,8 @@ pub enum Tone {
     FocusRing
     /// The lines a finished card throws. Paler than amber, and only on screen for a moment.
     Spark
+    /// Vermilion, the same in every theme: the voice, a key that is down, an agent at work. Nothing that rests has it.
+    Live
 }
 
 /// The colours of one theme in one look, as they are written. `Theme.of` makes them ready for drawing.
@@ -50,12 +52,12 @@ pub enum Tone {
     pub id: str
     pub name: str
     pub look: Look
-    priv shades: [Srgb; 35]
+    priv shades: [Srgb; 36]
 }
 
 /// The app's own: `shades`, below.
 pub fn Palette.plain(look: Look) -> Palette {
-    let p = Palette { id: "clawban-classic", name: "Clawban Classic", look, shades: [black(1.0); 35] }
+    let p = Palette { id: "clawban-classic", name: "Clawban Classic", look, shades: [black(1.0); 36] }
     for s in shades() { p.set(s.tone, if look is .Dark { s.dark } else { s.light }) }
     p
 }
@@ -79,7 +81,7 @@ priv struct Shade {
 
 priv fn shade(tone: Tone, dark: Srgb, light: Srgb) -> Shade { Shade { tone, dark, light } }
 
-priv fn shades() -> [Shade; 35] {
+priv fn shades() -> [Shade; 36] {
     [
         //    tone, dark, light
         shade(.Canvas, rgb(0.031, 0.031, 0.039), rgb(0.98, 0.98, 0.99)),
@@ -117,5 +119,6 @@ priv fn shades() -> [Shade; 35] {
         shade(.SelectionBorder, white(0.24), black(0.24)),
         shade(.FocusRing, white(0.32), black(0.30)),
         shade(.Spark, rgb(1.0, 0.86, 0.5), rgb(0.87, 0.62, 0.10)),
+        shade(.Live, rgb(1.0, 0.231373, 0.184314), rgb(1.0, 0.231373, 0.184314)),
     ]
 }

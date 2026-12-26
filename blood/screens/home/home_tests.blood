@@ -241,11 +241,11 @@ test "without a project it helps to add one, and with nothing to do it is calm" 
     let empty = samples.Flow { boards: data.BoardsPage {}, needs: data.NeedsYouPage {}, journal: data.JournalPage {}, inbox: [], missions: data.MissionsPage {} }
     let a = after(IDLE, empty)
     let words = a.says()
-    assert words.contains("Add your first project") && words.contains("Getting Started") && a.does(.AddProject)[0] is .AddProject
+    assert words.contains("Add your first project") && words.contains("Replay Tour") && a.does(.AddProject)[0] is .AddProject
     empty.boards = data.BoardsPage { boards: samples.flow().boards.boards }
     let b = after(IDLE, empty)
     let calm = b.says()
-    assert calm.contains("You're all caught up") && calm.contains("Nothing needs you") && calm.contains("Every project is quiet.") && !calm.contains("Caught up, button")
+    assert calm.contains("Zero fires.") && calm.contains("Nothing needs you") && calm.contains("0 waiting") && calm.contains("LOCAL") && calm.contains("Replay Tour") && !calm.contains("Caught up, button")
 }
 
 test "it leads to what a line is about, and to no address that isn't a web page" {
