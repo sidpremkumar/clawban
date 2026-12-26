@@ -376,7 +376,17 @@ def workshop():
     return {"health": {"Running": {"pid": 1, "restarts": 0}}, "worlds": ferries}
 
 
+# T3 Code knows the quotas in a case with the line "quotas": one window after another with less left, and one that is nearly used up.
+QUOTAS = [("Claude", "5-hour", 27, 130), ("Claude", "Weekly", 59, 5800), ("Codex", "5-hour", 88, 47), ("Codex", "Weekly", 34, 7300), ("Gemini", "Daily", 6, 610), ("Cursor", "Monthly", 52, 17000)]
+
+
+def usage():
+    if not os.path.exists(os.path.join(HOME, "quotas")): return {"looked_at": ago(1), "troubles": [{"source": "T3Code", "why": "T3 Code isn't running."}]}
+    return {"looked_at": ago(1), "quotas": [{"provider": who, "window_label": window, "used_pct": used, "remaining_pct": 100 - used, "resets_at": ago(-left), "source": "T3Code", "fetched_at": ago(1)} for who, window, used, left in QUOTAS]}
+
+
 def page(read, more=()):
+    if read == "Usage": return of("Own", of("Usage", usage()))
     if read == "Workshop": return of("Own", of("Workshop", workshop()))
     if read == "Boards":
         return of("Boards", {"boards": [{"id": board_id(n), "name": name, "symbol": "tray", "open": n, **({"icon": {"image": {"fileName": "lamp.gif"}}} if MISSIONS and n == 2 else {})} for name, n in BOARDS if board_id(n) not in gone] + list(more)})

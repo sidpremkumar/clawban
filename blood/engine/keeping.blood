@@ -30,6 +30,8 @@ pub enum Wish {
     SendEnded(u64), Noted(str)
     /// For `InPosts`: something couldn't be done outside.
     Failed(str), HeldBack
+    /// What a round through the sources of the providers' quotas found.
+    Usage(data.UsageSnapshot)
     /// For `InDrawer`.
     Canvas { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas> }
 }
@@ -177,6 +179,7 @@ fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rul
             .Done
         }
         .HeldBack => { o.held_back(at); .Done }
+        .Usage(found) => { o.heard_usage(found); .Done }
         .Canvas { board, canvas } => o.canvas(board, canvas)
         .ChatEnded { board, chat } => { o.chat_ended(board, chat, at); .Done }
         .Seated { board, seat, trouble } => { o.start_ended(board, seat, trouble, at); .Done }

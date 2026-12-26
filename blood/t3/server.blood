@@ -51,14 +51,22 @@ priv fn bearer(token: outside.Secret) -> Vec<outside.Header> {
 }
 
 /// Asks T3 for `method` and waits until it says that it is done.
-fn call(folder: str, method: str, payload: str, whole: Due) needs { outside.Sockets, outside.Secrets, outside.Others, std.sys.Clock } fails { outside.Failed } {
+fn call(folder: str, method: str, payload: str, whole: Due) needs { outside.Sockets, outside.Secrets, outside.Others, std.sys.Clock } fails { outside.Failed } { let _ = exchange(folder, method, payload, whole, false)? }
+
+/// The same for a method that changes nothing, also in a dry run. Gives what T3 answered.
+fn reads(folder: str, method: str, payload: str, whole: Due) -> std.json.Value needs { outside.Sockets, outside.Secrets, outside.Others, std.sys.Clock } fails { outside.Failed } {
+    result_in(exchange(folder, method, payload, whole, true)?) ?? std.json.Value.Null
+}
+
+/// The message in which T3 says that it is done.
+priv fn exchange(folder: str, method: str, payload: str, whole: Due, reads: bool) -> std.json.Value needs { outside.Sockets, outside.Secrets, outside.Others, std.sys.Clock } fails { outside.Failed } {
     if whole.left() < OPEN_MS { fail outside.failed(.Unreachable, "T3 Code took too long, so Clawban didn't ask it for the rest.") }
     let due = whole.sooner(CALL_MS)
     let token = token()?
     let socket = outside.Sockets.open("ws://127.0.0.1:${port(folder)?}/ws?orchestrationProtocol=2", bearer(token)) catch { e => fail unopened(e) }
     defer outside.Sockets.close(socket)
     let request = object([("_tag", quoted("Request")), ("headers", "[]"), ("id", quoted("1")), ("payload", payload.clone()), ("tag", quoted(method))])
-    outside.Sockets.send(socket, request, false) catch { e => fail lost(e) }
+    outside.Sockets.send(socket, request, reads) catch { e => fail lost(e) }
     let pinged = false
     let quiet = Due.within(PING_MS)
     loop {
@@ -73,8 +81,9 @@ fn call(folder: str, method: str, payload: str, whole: Due) needs { outside.Sock
         let .Some(text) = heard else { continue }
         quiet = Due.within(PING_MS)
         pinged = false
-        match reply_in(json.parsed(text)) {
-            .Some(.Done) => return,
+        let said = json.parsed(text)
+        match reply_in(said) {
+            .Some(.Done) => return said,
             .Some(.No(why)) => fail outside.Failed { fault: .Refused, why: "T3 Code refused it.", quoted: why },
             .None => {}
         }
@@ -102,6 +111,13 @@ enum Reply { Done, No(str) }
 fn reply_in(said: std.json.Value) -> Option<Reply> {
     if !said.is_array() { return reply(said) }
     for i in 0..said.len() { if reply(said.at_view(i)?) is .Some(end) { return .Some(end) } }
+    .None
+}
+
+/// What came with it.
+priv fn result_in(said: std.json.Value) -> Option<std.json.Value> {
+    let frames: Vec<std.json.Value> = if said.is_array() { json.items(said) } else { [said.clone()] }
+    for frame in frames { if json.text_in(frame, "requestId") == .Some("1") { return json.object_in(json.object_in(frame, "exit")?, "value") } }
     .None
 }
 

@@ -1,0 +1,87 @@
+/// The two usage commands, played by a list of answers. Nothing here starts a program.
+namespace usage
+
+const NOW: base.Moment = base.Moment { ms: 1_800_000_000_000 }
+const KEY: str = "made-up-key-in-use"
+const BAR: str = r#"[{"provider":"codex","source":"oauth","usage":{"primary":{"usedPercent":28,"windowMinutes":300,"resetsAt":"2027-01-15T09:00:00Z"},"secondary":{"usedPercent":59,"windowMinutes":10080},"tertiary":null,
+    "accountEmail":"mara@example.com","updatedAt":"2027-01-15T07:59:00Z"}},{"provider":"cursor","error":{"message":"cookie made-up-cookie-value was refused"}},{"provider":"zai","usage":{"primary":{"usedPercent":1}}}]"#
+const CLI: str = r#"{"updatedAt":"2027-01-15T08:00:00Z","recommendation":"Prefer Codex","providers":{"claude":{"ok":true,"provider":"Claude","primary":{"usedPercent":44,"resetsAtText":"3pm"},"secondary":{"usedPercent":7},"raw":"made-up-cookie-value"},
+    "codex":{"ok":false,"provider":"Codex","error":"No snapshots under /somewhere/private"}}}"#
+
+struct World {
+    /// What each command prints, or why it doesn't.
+    prints: Vec<(str, str)> = []
+    fault: outside.Fault = .NotReady
+    runs: Vec<outside.Run> = []
+}
+
+layer Played(world: Shared<std.sync.Mutex<World>>): outside.Programs {
+    fn find(tool: str) -> Option<str> { .None }
+    fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
+        Shared.with_mutex(world) { mut w =>
+            w.runs.push(what.clone())
+            for (tool, output) in w.prints { if tool == what.tool { return outside.Ran { status: 0, output: output.clone(), errors: "" } } }
+            fail outside.failed(w.fault, "It isn't there: made-up-cookie-value")
+        }
+    }
+    fn follow(what: outside.Run) -> u64 fails { outside.Failed } { fail outside.refused("Nothing goes on here.") }
+    fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } { .None }
+    fn stop(program: u64) {}
+}
+
+/// A round in that world, and the world after it.
+priv fn went(first: World, t3: Result<Vec<data.UsageReading>, outside.Failed>) -> (data.UsageSnapshot, World) {
+    let world: Shared<std.sync.Mutex<World>> = Shared.new_mutex<World>(first.clone())
+    defer Shared.release_mutex<World>(move world)
+    provide { Played(world) } {
+        let out = round(t3, NOW) { text => base.without_secrets(text, [KEY]) }
+        (out, Shared.with_mutex(world) { mut w => w.clone() })
+    }
+}
+priv fn no_t3() -> Result<Vec<data.UsageReading>, outside.Failed> { .Err(outside.failed(.Unreachable, "T3 Code isn't running.")) }
+priv fn has_t3(provider: str) -> Result<Vec<data.UsageReading>, outside.Failed> { .Ok([data.UsageReading { provider: provider.clone(), used: .Some(50.0), minutes: .Some(300) }]) }
+priv fn said(shot: data.UsageSnapshot) -> str { std.text.join(shot.lines(NOW), "\n") }
+
+test "what T3 Code says comes first, and a command is asked only when it has no number" {
+    let bar: World = World { prints: [("codexbar", BAR)] }
+    let (shot, spared) = went(bar, has_t3("codex"))
+    assert spared.runs.is_empty() && shot.quotas.len() == 1 && shot.quotas[0].source == .T3Code && shot.troubles.is_empty()
+    // One that T3 Code couldn't read is another matter.
+    let failed: Vec<data.UsageReading> = [data.UsageReading { provider: "codex", failed: true }]
+    let (other, _) = went(bar, .Ok(failed.clone()))
+    assert other.quotas.count({ q => q.provider == "Codex" }) == 2 && other.quotas.all({ q => q.source == .ExternalCli })
+    let (kept, _) = went(World {}, .Ok(failed))
+    assert said(kept) == "Codex: T3 Code couldn't read its limits."
+}
+
+test "a usage command runs only when nobody else knows, for three seconds, and only the two by name" {
+    for (tool, prints, want) in [
+        ("codexbar", BAR, "Codex (m…@example.com), 5-hour: 72% left, resets in 1h\nCodex (m…@example.com), Weekly: 41% left\nCursor: a usage command couldn't read its limits."),
+        ("ai-usage-cli", CLI, "Claude, 5-hour: 56% left\nClaude, Weekly: 93% left\nCodex: a usage command couldn't read its limits."),
+    ] {
+        let (shot, world) = went(World { prints: [(tool.clone(), prints.clone())] }, no_t3())
+        std.test.assert_eq(tool, said(shot), want.clone())
+        for run in world.runs { assert run.timeout_ms == 3_000 && run.reads && run.env.is_empty() && run.input == "" && (run.tool == "codexbar" && run.args == ["--format", "json"] || run.tool == "ai-usage-cli" && run.args == ["--json"]) }
+        assert world.runs.len() == if tool == "codexbar" { 1 } else { 2 }
+    }
+}
+
+test "whatever a source says, the round goes on and nothing it said in its own words is passed on" {
+    for says in ["", "null", "[]", "{", "{\"providers\":7}", "made-up-cookie-value ${"[".repeat(5_000)}"] {
+        let (shot, _) = went(World { prints: [("codexbar", says.clone()), ("ai-usage-cli", says.clone())] }, no_t3())
+        assert shot.quotas.is_empty() && said(shot) == data.NO_USAGE && shot.troubles.len() == 2
+    }
+    for fault in [outside.Fault.NotReady, .TimedOut, .Unreachable, .DryRun] {
+        let (shot, _) = went(World { fault }, no_t3())
+        assert shot.quotas.is_empty() && shot.troubles.len() == 2
+    }
+}
+
+test "no key, cookie, path or whole address is in what comes out of any source" {
+    let worlds: Vec<World> = [World {}, World { prints: [("codexbar", BAR)] }, World { prints: [("ai-usage-cli", CLI)] }, World { prints: [("codexbar", KEY)] }]
+    for world in worlds {
+        let (shot, _) = went(world, .Err(outside.Failed { fault: .Refused, why: "T3 Code refused it.", quoted: "Bearer $KEY" }))
+        let out: str = "${std.json.encode<data.UsageSnapshot>(shot)}\n${said(shot)}"
+        for one in [KEY, "Bearer", "cookie", "private", "mara@", "refused:"] { std.test.assert_eq("$one in $out", out.contains(one), false) }
+    }
+}
