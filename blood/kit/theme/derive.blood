@@ -10,13 +10,21 @@ pub struct ThemeSource {
     pub dark: Map<str, str> = Map.new()
     /// The look it is drawn in when the wanted one has no colours.
     pub default_look: Look = .Dark
+    pub flair: Flair = .None
 }
 
 pub fn ThemeSource.supports(s: ThemeSource, look: Look) -> bool { !(if look is .Dark { s.dark.is_empty() } else { s.light.is_empty() }) }
 
 pub fn ThemeSource.palette(s: ThemeSource, wanted: Look) -> Palette {
     let look = if s.supports(wanted) { wanted } else { s.default_look }
-    derive(s.id, s.name, look, if look is .Dark { s.dark } else { s.light })
+    let p = derive(s.id, s.name, look, if look is .Dark { s.dark } else { s.light })
+    if !(s.flair is .None) {
+        p.flair = s.flair
+        // An agent at work is in the theme's own hue, too, a step from the accent.
+        let ink = look.pick(white(1.0), black(1.0))
+        p.set(.Purple, p.shade(.Accent).blended(ink, 0.16).ensuring_contrast(p.shade(.Card), 5.5, ink))
+    }
+    p
 }
 
 /// Today's id for one that T3 Code used before, and for the names it gives its own theme.

@@ -181,6 +181,10 @@ pub struct Board {
     /// Cards the claw has, and the time as of the last layout.
     flights: Vec<Flight> = []
     clock: u64 = 0
+    /// Whether the theme makes something of what happens to a card (moments.blood), and of what it does now.
+    pub moments: bool = false
+    shows: Vec<Showing> = []
+    parting: Vec<str> = []
     /// Cards that were moved are where they belong at once.
     pub less_motion: bool = false
     /// How much larger the user has everything: a column that wasn't laid out yet is guessed by it.
@@ -243,6 +247,7 @@ pub fn Board.show(mut b: Board, move cols: Vec<Column>) {
     let open = b.drag.gap()
     let over = if open is .Some(at) { b.cols[at.col].id.clone() } else { "" }
     if b.drag.floats() is .Some(h) { b.level(h) }
+    cols = b.with_parting(move cols)
     let leaving = b.leaving(cols, if held is .Some(h) && !h.column { id } else { "" })
     let old = std.mem.replace(mut b.cols, move cols)
     let lanes = std.mem.replace(mut b.lanes, [])
@@ -258,6 +263,7 @@ pub fn Board.show(mut b: Board, move cols: Vec<Column>) {
     }
     b.editing = if b.editing is .Some(e) { b.moved_field(e, old) } else { .None }
     b.keep(.None)
+    b.notice(old)
     b.send_off(move leaving)
     let .Some(h) = held else { return }
     let now: Option<Slot> = if h.column { if column_at(b.cols, id) is .Some(col) { .Some(Slot { col, ix: 0 }) } else { .None } } else { find_card(b.cols, id) }
@@ -309,7 +315,7 @@ priv fn column_at(cols: [Column], id: str) -> Option<u64> { cols.find_index({ c 
 
 priv fn card_in(col: Column, id: str) -> Option<u64> { col.cards.view_of().find_index({ c => c.id == id }) }
 
-priv fn Board.id_of(b: Board, h: Held) -> str {
+fn Board.id_of(b: Board, h: Held) -> str {
     if h.column { b.cols[h.from.col].id.clone() } else { b.cols[h.from.col].cards[h.from.ix].id.clone() }
 }
 
@@ -465,6 +471,7 @@ priv fn Board.drags(mut b: Board, event: DragEvent, mut cmds: ui.Cmds<In>) {
         } else {
             without(mut b.lanes[h.from.col].list, h.from.ix, 0.0)
             with(mut b.lanes[to.col].list, to.ix, 0.0)
+            if b.cols[to.col].done && !b.cols[h.from.col].done { b.mark(id.clone(), .Done) }
             b.outs.push(.Moved { card: id, column: b.cols[to.col].id.clone(), at: to.ix })
             // In another column it is another view, which takes the keyboard over.
             if h.from.col != to.col { cmds.focus(b.card_id(to)) }

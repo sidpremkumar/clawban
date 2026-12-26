@@ -97,6 +97,19 @@ _Static_assert(DROP_SLOTS < MOVING_SLOTS, "drop zones collide with moving slots"
 // Whether text that is dropped on it goes to its box: in a dialog, where AppKit finds the zone and not the box.
 - (void)takesText:(bool)is;
 @end
+// The motions from here on are those of a theme's own (flair.m).
+enum { FLAIR_MOTIONS = 6 };
+// Whether one lies under everything Blood draws, on the window's ground.
+bool shell_flair_under(uint32_t motion);
+// A colour of the theme, by its number in kit.Tone.
+CGColorRef shell_tint(uint32_t tone, CGFloat alpha) CF_RETURNS_RETAINED;
+@interface ShellFlair : NSObject
+- (instancetype)initWithMotion:(uint32_t)motion tone:(uint32_t)tone in:(NSView *)view;
+@property (readonly) CGFloat reach;
+- (void)draw:(NSSize)size number:(CGFloat)number fresh:(bool)fresh;
+// `calm`: nothing is to move, though someone sees it.
+- (void)run:(bool)run calm:(bool)calm;
+@end
 @interface ShellMoving : NSView
 - (instancetype)initWithSlot:(uint32_t)slot;
 // How far it draws past its slot's edge.

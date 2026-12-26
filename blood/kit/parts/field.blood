@@ -50,10 +50,12 @@ pub fn field<Msg: std.Clone>(
     let font = t.font(look.role)
     let spare = std.num.max((h - font.effective_pt() * 2.0) / 2.0, 0.0)
     let id = v.scope_id().child(key).child("text")
+    // One sign for the keyboard: Blood's ring, or the line that glows.
+    let glows = t.traits.bloom && !look.disabled
     let style = v.style(ui.Style {
-        focus_for: id, font, color: .Some(ink), caret_ink: .Some(t.color(.Accent)), pad: ui.Insets.xy(SPACE_MD, spare)
+        focus_for: if glows { ui.NO_KEY } else { id }, font, color: .Some(ink), caret_ink: .Some(t.color(.Accent)), pad: ui.Insets.xy(SPACE_MD, spare)
         radius: RADIUS_MD, bg: .Some(t.color(.Canvas)), hover_bg: .Some(t.color(.Canvas)), pressed_bg: .Some(t.color(.Canvas))
-        border_w: 1.0, border: .Some(edge), pressed_border: .Some(if look.invalid { edge } else { t.color(.FocusRing) })
+        border_w: 1.0, border: .Some(edge), pressed_border: .Some(if look.invalid { edge } else { t.color(t.focused()) })
         opacity: if look.disabled { t.unusable() } else { 1.0 }
     })
     v.stack(key, ui.Box { h: pt(h) }) { mut v =>
@@ -64,6 +66,7 @@ pub fn field<Msg: std.Clone>(
             send(.Change { change: ui.FieldChange { selection: places, ..change } })
         })
         name_field(mut v, label)
+        // Only the window knows it has the focus.
         v.describe(if look.disabled { ui.DISABLED } else { 0u8 }, "")
         v.on_key(.Enter, ui.Mods {}, send(.Submit))
         if look.all_keys {
@@ -71,6 +74,7 @@ pub fn field<Msg: std.Clone>(
             v.on_input { move e => if e.kind is .Blur { .Send(send(.Leave)) } else { .Pass } }
         }
         // After the keys, which belong to what stands before them.
+        if glows { moving(mut v, "focus", .Focus, .Accent, .Fill, .Fill, RADIUS_MD) }
         if look.secret { v.rect(SECRET, ui.Box { w: pt(0.0), h: pt(0.0) }) }
         if empty && look.secret && look.hint != "" {
             v.row("over", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(SPACE_MD, 0.0) }) { mut v =>

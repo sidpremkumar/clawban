@@ -83,7 +83,7 @@ pub fn empty_state<Msg>(mut v: ui.View<Msg>, key: str, why: Why, icon: str, titl
     v.col(key, ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: SPACE_LG, pad: ui.Insets.all(24.0) }) { mut v =>
         v.describe(0, if why is .Loading { "busy" } else { "" })
         match why {
-            .Empty => symbol(mut v, "icon", icon, size, t.color(.TextFaint))
+            .Empty => if t.traits.creature is .None { symbol(mut v, "icon", icon, size, t.color(.TextFaint)) } else { creature(mut v, "creature", title, t.scaled(72.0), t) }
             .Failed => symbol(mut v, "icon", "exclamationmark.triangle", size, t.color(.AmberText))
             .Loading => spinner(mut v, "busy", .TextDim, t.scaled(14.0))
         }

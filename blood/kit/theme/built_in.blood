@@ -171,35 +171,35 @@ warning | oklch(0.772406 0.172798 65.367) | oklch(0.772406 0.172798 65.367)
 codeBackground | oklch(0.960516 0.003707 43.314) | oklch(0.305298 0.016969 31.335)
 codeForeground | oklch(0.222003 0.03479 328.979) | oklch(0.990339 0.008411 325.64)
 """),
-    // After the Blood language's site: its near-black and red, and the plum and pink of its other mode. The light ones are ours.
-    // Errors are orange in both, as the accent is red or pink. Blood's dark lines are drawn thinned, and come out as the site's #262626.
+    // After the Blood language's film and site: one hot red on black, and the plum and pink of its other mode. The light ones are ours.
+    // Errors are orange in both, as the accent is red or pink. After dark Blood has one hue, so its warnings are a pale rose. Blood's dark lines are drawn thinned.
     ("blood", "Blood", """
-canvas | #faf7f1 | #0a0a0a
-toolbar | #faf7f1 | #090909
-toolbarBorder | #ddd4c6 | #505050
-sidebar | #f1ebe0 | #050505
-sidebarForeground | #141210 | #f2f2f2
-sidebarMutedForeground | #5c554d | #a2a2a2
-sidebarRowHover | #e8e0d2 | #141414
-sidebarRowSelected | #ddd3c2 | #2a1014
-sidebarBorder | #ddd4c6 | #505050
-surface | #faf7f1 | #0e0e0e
-surfaceRaised | #ffffff | #1b1b1b
-surfaceOverlay | #ffffff | #1c1c1c
-muted | #f1ebe0 | #0e0e0e
-secondary | #efe8dc | #1b1b1b
-accentSurface | #f3e9dd | #232323
-border | #d8cebf | #464646
-input | #bfb3a1 | #4a4a4a
-text | #141210 | #f2f2f2
-textMuted | #5f5852 | #a2a2a2
-accent | #c9172f | #fa3a50
-accentForeground | #ffffff | #0a0a0a
-focus | #c9172f | #fa3a50
+canvas | #faf7f1 | #050203
+toolbar | #faf7f1 | #050203
+toolbarBorder | #ddd4c6 | #5a2329
+sidebar | #f1ebe0 | #040102
+sidebarForeground | #141210 | #f5ecec
+sidebarMutedForeground | #5c554d | #a89b9c
+sidebarRowHover | #e8e0d2 | #16090b
+sidebarRowSelected | #ddd3c2 | #320a10
+sidebarBorder | #ddd4c6 | #5a2329
+surface | #faf7f1 | #1a090d
+surfaceRaised | #ffffff | #210f13
+surfaceOverlay | #ffffff | #271317
+muted | #f1ebe0 | #1c0a0e
+secondary | #efe8dc | #210f13
+accentSurface | #f3e9dd | #32171d
+border | #d8cebf | #54282d
+input | #bfb3a1 | #5f2c32
+text | #141210 | #f5ecec
+textMuted | #5f5852 | #ab9d9e
+accent | #c9172f | #ff3540
+accentForeground | #ffffff | #0a0203
+focus | #c9172f | #ff3540
 error | #b23a00 | #ff8a3c
-warning | #8a6200 | #ffd24a
-codeBackground | #f1ebe0 | #050505
-codeForeground | #a81228 | #ff8c99
+warning | #8a6200 | #ffaeb2
+codeBackground | #f1ebe0 | #040102
+codeForeground | #a81228 | #ff8f96
 """),
     ("hemo", "Hemo", """
 canvas | #fff8fa | #161127
@@ -243,7 +243,9 @@ pub fn built_in_theme(id: str) -> Option<ThemeSource> {
     .None
 }
 
-priv fn source(id: str, name: str, table: str) -> ThemeSource { ThemeSource { id: id.clone(), name: name.clone(), light: column(table, 1), dark: column(table, 2) } }
+priv fn source(id: str, name: str, table: str) -> ThemeSource {
+    ThemeSource { id: id.clone(), name: name.clone(), light: column(table, 1), dark: column(table, 2), flair: if id == "blood" { .Blood } else if id == "hemo" { .Hemo } else { .None } }
+}
 
 priv fn column(table: str, at: u64) -> Map<str, str> {
     let out: Map<str, str> = Map.new()

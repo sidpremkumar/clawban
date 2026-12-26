@@ -27,7 +27,7 @@ Blood is exactly 0.0.20, unpatched. `blood guide list` has its manual, `blood sh
 `shell/native/` knows three things about Blood's views that Blood doesn't promise: it hands clicks, the wheel and keys to any view
 beside its own, and keeps them only where a dialog covers all of that view (`slots.m`, for native views in dialogs); the one that takes keys is of
 the class `UiMetalView` (`composer.m`, for a box to write in that gives up the keyboard); and all their classes start with `Ui`
-(`app.m`, for right clicks). These cases fail when that changes; `check.sh` can't tell. `kit/scroll/view.blood` knows a fourth: what a row
+(`app.m`, for right clicks, and `slots.m`, for what a theme has under everything: the view under them is transparent where nothing is painted). These cases fail when that changes; `check.sh` can't tell. `kit/scroll/view.blood` knows a fourth: what a row
 answered to the wheel stands in the `ui.View` after it is drawn, so the list can take what its rows let by. The tests of `kit` tell.
 
 **GitHub's CI runs this check on every pull request that changes `blood/` or what its tests read, but don't leave it to CI: one Mac takes
@@ -155,6 +155,7 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `kit.built_in_themes()`, `built_in_theme(id)`, `kit.ThemeSource` | T3 Code's themes and two of ours, and one from T3's roles and their CSS colours: `Theme.of(source.palette(look), device, zoom)`. `t.mark` is another number once colours or zoom change: keep it with what was made from a theme |
 | `kit.parse_css(text)` | `#hex`, `oklch()`, `rgb()` and `hsl()` as a `kit.Srgb`; nothing for anything else |
 | `t.color(.Card)` | A `kit.Tone` as a `ui.Color`. The table with dark and light side by side is `kit/theme/tones.blood` |
+| `t.traits`, `kit.glow`, `kit.ground`, `kit.weather`, `kit.creature`, `t.page()`, `t.named(name)` | What a theme has besides colours, from `kit/theme/traits.blood`; every one but Blood and Hemo has none of it. A screen calls these and never asks which theme it is in. `shell/native/flair.m` draws them |
 | `t.font(.Body)` | A `kit.TextRole`: Title, Body, Meta, Mono, Micro. No other sizes |
 | `t.icon(.Body)`, `t.icon_button()`, `t.bar(.Header)` | Sizes that follow the zoom |
 | `t.wash(0.06)`, `t.shadow(0.4)` | Neutral ink for hover and press; shadows. What floats over the window gets `kit.draw_shadow` |

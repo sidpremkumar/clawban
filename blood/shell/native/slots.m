@@ -104,7 +104,11 @@ static ShellSlot *add(NSView *content, uint32_t slot) {
     box.layer.masksToBounds = YES;
     box.hidden = YES;
     box.accessibilityElement = NO;
-    [content addSubview:box];
+    // Straight under the view of Blood's own, over what already lies there. The ground is the first of them.
+    NSView *blood = nil;
+    if (slot >= MOVING_SLOTS && shell_flair_under((slot - MOVING_SLOTS) / 256)) for (NSView *view in content.subviews)
+        if ([view.className hasPrefix:@"Ui"]) { blood = view; break; }
+    if (blood) [content addSubview:box positioned:NSWindowBelow relativeTo:blood]; else [content addSubview:box];
     return box;
 }
 

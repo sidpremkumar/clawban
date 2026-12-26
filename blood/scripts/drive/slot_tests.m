@@ -33,6 +33,13 @@ static int moving(NSView *view) {
     return n;
 }
 
+// The same with the layers in layers, and what cuts them.
+static int stirs(CALayer *layer) {
+    int n = (layer.animationKeys.count > 0) + (layer.mask ? stirs(layer.mask) : 0);
+    for (CALayer *in in layer.sublayers) n += stirs(in);
+    return n;
+}
+
 // The window of the test. The first `slots` of: the chat's drop zone and box, the dialog's box and drop zone. The chat lies behind the dialog when there is one. With `cut`
 // Blood draws something over all of them.
 static uint64_t host = 7;
@@ -157,6 +164,54 @@ int main(void) {
         bool ok = first == 1 && hidden == 0 && seen == 1;
         failed += !ok;
         printf("%s what moves rests until the window is seen%s\n", ok ? "ok  " : "FAIL", ok ? "" : [NSString stringWithFormat:@": %d, %d, %d", first, hidden, seen].UTF8String);
+        // A theme's ground and rain lie under Blood's own view, in that order, and the rest over it. It rains only while the app is in front.
+        Class of = objc_allocateClassPair(NSView.class, "UiMetalView", 0);
+        objc_registerClassPair(of);
+        NSView *blood = [of new];
+        [g_win.contentView addSubview:blood];
+        SlotAt flair[3];
+        for (uint32_t i = 0, motions[] = { 7, 8, 14 }; i < 3; i++) flair[i] = (SlotAt){ .slot = MOVING_SLOTS + motions[i] * 256, .shown = 1, .light = 1, .w = 200, .h = 100, .radius = 2 };
+        int rains[2];
+        for (int front = 0; front < 2; front++) {
+            class_replaceMethod(object_getClass(NSApp), @selector(isActive), imp_implementationWithBlock(^BOOL(id app) { (void)app; return front; }), "c@:");
+            shell_slots_place(7, flair, 0), shell_slots_place(7, flair, 3);
+            rains[front] = 0;
+            for (CALayer *drop in g_win.contentView.subviews[1].subviews.firstObject.layer.sublayers.firstObject.sublayers) rains[front] += drop.animationKeys.count > 0;
+        }
+        bool under = [g_win.contentView.subviews indexOfObject:blood] == 2 && g_win.contentView.subviews.count == 4;
+        ok = under && rains[0] == 0 && rains[1] == 22;
+        failed += !ok;
+        printf("%s a theme's ground and rain lie under Blood's view, and rain only falls in the app in front%s\n", ok ? "ok  " : "FAIL", ok ? "" : [NSString stringWithFormat:@": %@, %d, %d", g_win.contentView.subviews, rains[0], rains[1]].UTF8String);
+        CALayer *light = g_win.contentView.subviews.lastObject.subviews.firstObject.layer.sublayers.firstObject;
+        ok = light.animationKeys.count == 1;
+        failed += !ok;
+        printf("%s the light over a finished card goes over it once it has a size\n", ok ? "ok  " : "FAIL");
+        // With Reduce Motion everything a theme moves stands still, and is there.
+        class_replaceMethod(NSWorkspace.class, @selector(accessibilityDisplayShouldReduceMotion), imp_implementationWithBlock(^BOOL(id space) { (void)space; return YES; }), "c@:");
+        shell_slots_place(7, flair, 0);
+        SlotAt still[5];
+        for (uint32_t i = 0, motions[] = { 6, 8, 14, 15, 16 }; i < 5; i++) still[i] = (SlotAt){ .slot = MOVING_SLOTS + motions[i] * 256, .shown = 1, .light = 1, .w = 200, .h = 100, .radius = 2 };
+        shell_slots_place(7, still, 5);
+        int moves = 0, there = 0;
+        for (NSView *slot in g_win.contentView.subviews) moves += stirs(slot.subviews.firstObject.layer), there += slot.subviews.firstObject.layer.sublayers.count > 0;
+        ok = moves == 0 && there == 5;
+        failed += !ok;
+        printf("%s with Reduce Motion no drop fills, no rain falls, and light, stamp and creature stand still%s\n", ok ? "ok  " : "FAIL", ok ? "" : [NSString stringWithFormat:@": %d move, %d there", moves, there].UTF8String);
+        class_replaceMethod(NSWorkspace.class, @selector(accessibilityDisplayShouldReduceMotion), imp_implementationWithBlock(^BOOL(id space) { (void)space; return NO; }), "c@:");
+        // Without it a drop and rain move, and nothing does in a window that nobody sees.
+        int seen_or_not[2];
+        shell_slots_place(7, flair, 0), shell_slots_place(7, still, 2);
+        for (uint32_t run = 0; run < 2; run++) {
+            shell_moving_run(7, 1 - run);
+            seen_or_not[run] = 0;
+            for (NSView *slot in g_win.contentView.subviews) seen_or_not[run] += stirs(slot.subviews.firstObject.layer);
+        }
+        shell_moving_run(7, 1);
+        ok = seen_or_not[0] > 20 && seen_or_not[1] == 0;
+        failed += !ok;
+        printf("%s a drop and rain rest while the window isn't seen%s\n", ok ? "ok  " : "FAIL", ok ? "" : [NSString stringWithFormat:@": %d, %d", seen_or_not[0], seen_or_not[1]].UTF8String);
+        shell_slots_place(7, flair, 0);
+        [blood removeFromSuperview];
         // What takes files dropped on a chat, as the chat goes and comes back.
         shell_composer_open(7, 1);
         SlotAt drops = { .slot = 1 | DROP_SLOTS, .shown = true, .light = 1, .x = 20, .y = 60, .w = 300, .h = 200 };
