@@ -123,6 +123,7 @@ fn Server.turn(mut s: Server, mut hub: Hub, listener: std.os.Fd, end: u64 = FORE
     s.send_waiting()
     let messages: Vec<Message> = s.owner.due(today())
     if !messages.is_empty() { Outside.send(messages) }
+    s.owner.bring_back(today())
     s.tell_all(mut hub)
     s.minds_voice()
 }
@@ -167,6 +168,7 @@ fn Server.wake(s: Server) -> u64 needs { std.sys.Clock } {
     if s.dictates is .Some(d) && d.records && d.left_ms is .Some(ms) { alone = std.num.min<u64>(alone, (ms + VOICE_LEFT_MS).to_u64() * MS) }
     let first: Option<base.Moment> = s.owner.next_due()
     if s.owner.next_free(today()) is .Some(free) && !(first is .Some(due) && due.ms <= free.ms) { first = .Some(free) }
+    for one in s.owner.taken { if !(first is .Some(due) && due.ms <= one.at.plus(TAKEN).ms) { first = .Some(one.at.plus(TAKEN)) } }
     let .Some(at) = first else { return alone }
     std.num.min<u64>(alone, std.sys.Clock.now() + std.num.max<i64>(at.since(today()).ms, 0).to_u64() * MS)
 }

@@ -139,6 +139,102 @@ test "an agent or a coordinator whose chat says something else of waiting reques
     }
 }
 
+/// Answers that request of `t` as it is done outside, and gives why it failed, "" when it didn't.
+priv fn answers(owner: Shared<std.sync.Mutex<Owner>>, state: Shared<std.sync.Mutex<outside.Known>>, request: str, by_user: bool) -> str needs { Rules, Saves, files.Notes } fails { data.Gone } {
+    provide { Its(owner), ItsChairs(owner, .Nothing), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Shows(state), Offline, NoPocket, NobodyWaits, Notes(state) } {
+        let failed: Vec<(u64, outside.Failed)> = carry_out([Errand { command: .Agent(.Answer { thread: text_id("t"), request: request.clone(), picked: ["Yes"], text: .None }), by_user }])?
+        if failed.is_empty() { "" } else { failed[0].1.why.clone() }
+    }
+}
+priv fn chat_with(ids: Vec<str>) -> data.ChatPage {
+    data.ChatPage {
+        items: [data.ChatItem { body: .Question { kind: .Approval, choices: [], answer: "" }, by: .Agent, id: id.clone(), state: .Waiting, text: "Dig $id?" } for id in ids]
+        requests: [a_request(id, .Approval) for id in ids], thread: data.Thread { id: text_id("t"), runtime: .T3, status: .Waiting, title: "Beds" }
+    }
+}
+/// What waits in a chat: the ids of its requests, and then those of its entries.
+priv fn waits_in(chat: data.ChatPage) -> str { "${std.text.join([r.id.clone() for r in chat.requests], " ")}, ${std.text.join([i.id.clone() for i in chat.items if i.state == .Waiting], " ")}" }
+
+test "a request that was surely answered is neither asked nor answered again for now, and one whose answer was refused or may not have arrived is" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac } {
+        // How the first answer goes, and whether its request is hidden then.
+        let ends: Vec<(Option<outside.Fault>, bool)> = [(.None, true), (.Some(.Refused), false), (.Some(.TimedOut), false), (.Some(.Unreadable), false), (.Some(.DryRun), false)]
+        for (fault, hides) in ends {
+            let o: Owner = opened("one")?
+            o.in_column("t")
+            let _ = o.act_all([asked_with("t", ["a-1", "a-2"])], AT)
+            let owner: Shared<std.sync.Mutex<Owner>> = Shared.new_mutex<Owner>(move o)
+            defer Shared.release_mutex<Owner>(move owner)
+            let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(if fault is .Some(why) { failing("agents.act", why) } else { outside.Known {} })
+            defer Shared.release_mutex<outside.Known>(move state)
+            assert (answers(owner, state, "a-1", true)? == "") == fault.is_none()
+            // The next one would get through.
+            Shared.with_mutex(state) { mut k => k.fails = [] }
+            // The watcher looks, and T3 Code still lists both.
+            let (seen, chat): (str, str) = Shared.with_mutex(owner) { mut now =>
+                let _ = now.grant(.Acted(.LookAtThread(text_id("t"))), AT)
+                let _ = now.act_all([asked_with("t", ["a-1", "a-2"])], AT)
+                (shown(now, FIRST)?, waits_in(now.without_taken(chat_with(["a-1", "a-2"]))))
+            }
+            std.test.assert_eq("shown", seen, if hides { "a-2" } else { "a-1 a-2" })
+            std.test.assert_eq("in the chat", chat, if hides { "a-2, a-2" } else { "a-1 a-2, a-1 a-2" })
+            // Another program answers it, too, which may have read it before.
+            assert answers(owner, state, "a-1", false)?.starts_with("That was answered a moment ago, so nothing was sent again.") == hides
+            assert Shared.with_mutex(state) { mut k => k.asked.filter({ line => line.starts_with("agents.act") }).len() } == (if hides { 1u64 } else { 2 })
+            // The same agent's next one is another request.
+            assert answers(owner, state, "a-2", true)? == ""
+        }
+    }
+}
+
+test "a request that is still listed a minute after its answer is asked again, and can be answered" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac } {
+        let o: Owner = opened("one")?
+        o.in_column("t")
+        let _ = o.act_all([], AT)
+        assert o.grant(.Answering { thread: text_id("t"), request: "a-1", went: true }, AT) is .Done
+        for (ms, is_back) in [(0i64, false), (59_999, false), (60_000, true)] {
+            let (at, before): (base.Moment, u64) = (base.Moment { ms: AT.ms + ms }, o.last())
+            o.bring_back(at)
+            // The watcher looks again, and a chat that is open is read again.
+            let looks: Vec<data.Event> = if is_back { [.Changed(.LookAtThread(text_id("t"))), .Changed(.Chat(text_id("t")))] } else { [] }
+            assert o.news(o.name, before, true).events == looks
+            let _ = o.act_all([asked_with("t", ["a-1"])], at)
+            std.test.assert_eq("shown", shown(o, FIRST)?, if is_back { "a-1" } else { "" })
+            assert is_not(o.grant(.Answering { thread: text_id("t"), request: "a-1", went: false }, at), .Refused) == !is_back
+        }
+        // Another thread's request of the same name is another one, and a clock that was set back hides nothing for longer.
+        let _ = o.grant(.Answering { thread: text_id("t"), request: "a-1", went: true }, AT)
+        assert o.hides(text_id("t"), "a-1") && !o.hides(text_id("t-2"), "a-1")
+        o.bring_back(base.Moment { ms: AT.ms - 1 })
+        assert !o.hides(text_id("t"), "a-1") && o.taken.is_empty()
+    }
+}
+
+test "whoever reads a chat over the socket finds no request that was answered a moment ago, and the engine wakes when its minute is over" {
+    provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } { provide { std.sys.Clock.Test } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
+        let app: std.os.Fd = b.joined(at.listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move app)
+        let _ = b.ask(at.listener, app, .Hello { build: "7" })?
+        b.server.owner.taken = [Taken { thread: text_id("t"), request: "a-1", at: today() }]
+        assert b.server.wake() <= std.sys.Clock.now() + 60 * SECOND_NS
+        let what: data.Read = .Chat { thread: text_id("t"), most: 8, before: .None }
+        for (wanted, is_first) in [("a-2, a-2", true), ("a-1 a-2, a-1 a-2", false)] {
+            assert b.at_once(at.listener, app, .Read(what.clone()))? == ""
+            b.has_chat(what, chat_with(["a-1", "a-2"]))
+            let .Page(.Chat(got)) = std.json.decode<Says>(heard_now(app))?.reply else { assert false; return }
+            std.test.assert_eq("waits", waits_in(got), wanted)
+            if !is_first { break }
+            // Nobody calls, and it wakes by itself.
+            std.sys.Clock.TestControl.advance(std.time.Duration { ns: 60 * SECOND_NS.to_i64() })
+            b.server.turn(mut b.hub, at.listener)?
+        }
+    } }
+}
+
 test "an agent that begins to wait and what it asks may come together" {
     provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
         let o: Owner = opened("one")?

@@ -54,6 +54,7 @@ layer Offers(state: Shared<std.sync.Mutex<outside.Known>>, offer: Chair): Chairs
     fn card_ended(card: base.Id<base.of.Card>) {}
     fn chat_ended(board: base.Id<base.of.Board>, chat: str) { let _ = (try outside.told(state, "chairs.chat_ended $chat")).is_ok() }
     fn acted(on: data.Topic) { let _ = (try outside.told(state, "chairs.acted ${std.json.encode<data.Topic>(on)}")).is_ok() }
+    fn answering(thread: base.TextId<base.of.Thread>, request: str, went: bool) fails { outside.Failed } { let _ = outside.told(state, "chairs.answering ${thread.text} $request $went")? }
     fn sent(turn: u64) { let _ = (try outside.told(state, "chairs.sent $turn")).is_ok() }
     fn left(why: str) { let _ = (try outside.told(state, "chairs.left $why")).is_ok() }
     fn noted(line: str) { let _ = (try outside.told(state, "chairs.noted $line")).is_ok() }
@@ -397,6 +398,21 @@ test "an act says whether the user did it, and none is done again by itself" {
             assert asked[5].contains("\"small\"") && asked[5].contains("\"effort\"") && asked[5].contains("\"high\"")
             assert came.failed.len() == 1 && came.failed[0].0 == 0 && in_words(came.failed[0].1).contains("may have happened") == (fault == .TimedOut)
         }
+    }
+}
+
+test "the engine is asked before an answer goes out, a refusal reaches whoever answered and no agent, and only one that surely got through is remembered" {
+    let errand: Errand = Errand { command: .Agent(.Answer { thread: text_id("t"), request: "r", picked: ["Yes"], text: .None }), by_user: true, change: "c" }
+    // What fails and how, and what is asked then.
+    let cases: Vec<(str, outside.Fault, Vec<str>)> = [
+        ("nothing", .Refused, ["chairs.answering t r false", "agents.act", "chairs.answering t r true"]), ("chairs.answering t r false", .Refused, ["chairs.answering t r false"])
+        ("agents.act", .Refused, ["chairs.answering t r false", "agents.act"]), ("agents.act", .TimedOut, ["chairs.answering t r false", "agents.act"]), ("agents.act", .DryRun, ["chairs.answering t r false", "agents.act"])
+    ]
+    for (line, fault, wanted) in cases {
+        let came: Seen = does([errand.clone()], false, failing(line, fault))?
+        let asked: Vec<str> = [if one.starts_with("agents.act") { "agents.act" } else { one.clone() } for one in came.asked if one.starts_with("agents.act") || one.starts_with("chairs.answering")]
+        assert asked == wanted && came.failed.is_empty() == (line == "nothing")
+        assert came.asked.any({ one => one.starts_with("lates.over c ") && one.contains("It didn't work.") }) == (line != "nothing" && fault != .DryRun)
     }
 }
 

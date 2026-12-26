@@ -280,12 +280,16 @@ priv fn agent_now(thread: base.TextId<base.of.Thread>) -> Option<data.Agent> nee
 }
 
 /// What needs nothing but the command, or fails, as the rules and [[done]] make something else of it.
-priv fn agent_does(command: data.AgentCommand, by: bool) needs { outside.Agents } fails { outside.Failed } {
+priv fn agent_does(command: data.AgentCommand, by: bool) needs { outside.Agents, Chairs } fails { outside.Failed } {
     match command {
         .Send { thread, text, deliver, pictures, .. } => outside.Agents.act(thread, .Send { text: with_lines(text, pictures), deliver }, by)?
         .Unsend { thread, message } => outside.Agents.act(thread, .Unsend { message: message.clone() }, by)?
         .Push { thread, message, deliver } => outside.Agents.act(thread, .Push { message: message.clone(), deliver }, by)?
-        .Answer { thread, request, picked, text, each } => outside.Agents.act(thread, .Answer { request: request.clone(), picked: picked.clone(), text: text.clone(), each: each.clone() }, by)?
+        .Answer { thread, request, picked, text, each } => {
+            Chairs.answering(thread, request, false)?
+            outside.Agents.act(thread, .Answer { request: request.clone(), picked: picked.clone(), text: text.clone(), each: each.clone() }, by)?
+            let _ = (try Chairs.answering(thread, request, true)).is_ok()
+        }
         .Stop { thread } => outside.Agents.act(thread, .Stop, by)?
         .Show { thread } => outside.Agents.act(thread, .Show, by)?
         // The look follows, as after an act.
