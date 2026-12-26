@@ -98,8 +98,7 @@ cp "$root/pack/AppIcon.icns" "$app/Contents/Resources/"
 "$root/pack/info.sh" "$plist" "$id" "$version" "$build" $release
 for pair in ${feeds[@]+"${feeds[@]}"}; do plutil -insert "${pair%%=*}" -string "${pair#*=}" "$plist"; done
 # Always there, so that Sparkle never installs in silence, past our own look at the update.
-plutil -insert SUAllowsAutomaticUpdates -bool false "$plist"
-plutil -insert SUEnableAutomaticChecks -bool false "$plist"
+for key in SUAllowsAutomaticUpdates SUEnableAutomaticChecks; do plutil -insert $key -bool false "$plist"; done
 for key in SURequireSignedFeed SUVerifyUpdateBeforeExtraction; do plutil -insert $key -bool true "$plist"; done
 # Never. After 20 days of a wrong feed Sparkle would else take it as it is, and then an archive that only has a Developer ID of our team, not our key.
 plutil -insert SUSignedFeedFailureExpirationInterval -integer 0 "$plist"
@@ -126,13 +125,11 @@ for one in "${programs[@]:1}"; do
     seal --identifier "$id.${one%%:*}" "$app/Contents/MacOS/${one%%:*}"
 done
 cp "$built/clawban" "$app/Contents/MacOS/"
-# Without a certificate macOS takes Sparkle for a stranger's, and wouldn't load it. With one, the app never gets this.
-rights=()
-if [ "$sign" = - ]; then
-    printf '<plist version="1.0"><dict><key>com.apple.security.cs.disable-library-validation</key><true/></dict></plist>' >"$beside/rights.plist"
-    rights=(--entitlements "$beside/rights.plist")
-fi
-seal --identifier "$id" ${rights[@]+"${rights[@]}"} "$app"
+# Only the app itself hears. Without a certificate macOS takes Sparkle for a stranger's, and wouldn't load it. With one, it never gets that right.
+rights="<key>com.apple.security.device.audio-input</key><true/>"
+[ "$sign" != - ] || rights+="<key>com.apple.security.cs.disable-library-validation</key><true/>"
+echo "<plist version=\"1.0\"><dict>$rights</dict></plist>" >"$beside/rights.plist"
+seal --identifier "$id" --entitlements "$beside/rights.plist" "$app"
 "$root/pack/check.sh" "$app" --id "$id" --version "$version" --build "$build" --team "$team" $release || die "the app isn't right, so it is no build"
 rm -rf "$place"
 mv "$app" "$place"

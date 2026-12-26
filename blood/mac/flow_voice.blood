@@ -1,46 +1,217 @@
-/// Voice in the window. What listens belongs here and not in the bar, which knows of voice only as plain words: `Voice` says what was
-/// heard so far, and `Heard` is all of it. Nothing on this Mac listens yet; `VoiceEar.next` is where it will be asked.
+/// Voice in the window. The user holds fn and speaks: shell/voice.blood hears, and here it is decided who writes it down, macOS on this
+/// Mac or the user's own program, which the engine runs. Whatever is heard goes to the bar as a proposal. The bar knows of voice only as plain words.
 namespace mac
 
+/// Whether the user's own program may run. `Asks` until they allowed that very copy, and `Told` once they saw the question.
+@derive(Eq) priv enum VoiceGate { Free, Looks, Asks(data.VoiceWork), Told(data.VoiceWork), Shut(str) }
+priv fn VoiceGate.asks(gate: VoiceGate) -> Option<data.VoiceWork> { match gate { .Asks(copy) | .Told(copy) => .Some(copy.clone()), _ => .None } }
+/// What the engine was asked to do for the voice.
+@derive(Copy, Eq) priv enum VoiceTask { Look { speaks: bool }, Allow { speaks: bool }, Hear, Speak, Begin, End, GiveUp }
+
 /// What voice needs of the window besides the bar's own state.
-@derive(Copy) struct AtVoice {
-    /// Whether the user asked it to listen.
+struct AtVoice {
+    /// Whether the user speaks right now.
     wants: bool = false
+    /// The settings that the rest is about.
+    has: Option<data.SettingsVoice> = .None
+    hears: VoiceGate = .Free
+    speaks: VoiceGate = .Free
+    asked: Vec<(u64, VoiceTask)> = []
+    /// What the engine's answers brought, for `heeds_voice`.
+    told: Option<screens.command.Voice> = .None
+    /// This hold came to nothing, so what else is heard of it doesn't count.
+    is_over: bool = false
 }
 
 /// What the window's loop asks once in each turn.
 struct VoiceEar {
     /// Where a script that plays the app leaves what it "says". "" while nobody plays it.
     played: str = ""
+    talk: shell.PushToTalk = shell.PushToTalk {}
 }
 
-fn VoiceEar.new() -> VoiceEar needs { std.sys.Env } { VoiceEar { played: if is_played() && std.sys.Env.var("CLAWBAN_HOME") is .Some(home) { "$home/heard.txt" } else { "" } } }
+/// A played app never hears or speaks for real.
+fn VoiceEar.new() -> VoiceEar needs { std.sys.Env, std.sys.Fs, std.sys.Process, shell.Native } {
+    let told = std.sys.Env.var("CLAWBAN_HOME")
+    if is_played() { return VoiceEar { played: if told is .Some(home) { "$home/heard.txt" } else { "" } } }
+    let place: Option<store.Place> = try store.Place.for_program(std.sys.Process.self_path() ?? "", told, std.sys.Env.var("HOME") ?? "")
+    if place is .Some(it) { shell.Native.voice_begin(std.bytes.of_str("${it.path()}/${outside.VOICE_FOLDER}")) }
+    VoiceEar {}
+}
 
 /// What was heard since the last turn, if anything.
-fn VoiceEar.next(e: VoiceEar) -> Option<Msg> needs { std.sys.Fs } {
-    if e.played == "" { return .None }
+fn VoiceEar.next(mut e: VoiceEar) -> Option<Msg> needs { std.sys.Fs, shell.Native } {
+    if e.played == "" { provide { shell.NativeVoice } { e.hears() } } else { e.reads() }
+}
+fn VoiceEar.reads(e: VoiceEar) -> Option<Msg> needs { std.sys.Fs } {
     let said: Option<str> = try std.sys.Fs.read_text(e.played)
     let .Some(text) = said else { return .None }
     let _ = (try std.sys.Fs.remove(e.played)).is_ok()
-    .Some(.Voice { what: .Heard(text.trim().clone()) })
+    .Some(.Voice { what: played_as(text.trim()) })
+}
+fn VoiceEar.hears(mut e: VoiceEar) -> Option<Msg> needs { shell.Voice } { if e.talk.next() { .Some(.Voice { what: told_by(e.talk.is) }) } else { .None } }
+
+/// A script's words are heard, and these stand for what else can come of a hold.
+priv fn played_as(text: str) -> screens.command.Voice {
+    match text {
+        "=listening" => told_by(.Listening("")), "=transcribing" => told_by(.Transcribing {}), "=missing" => told_by(.ModelMissing), "=denied" => told_by(.Denied(shell.NO_MICROPHONE)), "=off" => told_by(.Cancelled)
+        _ => if text.starts_with("=hearing ") { told_by(.Listening(text.replace("=hearing ", ""))) } else { told_by(.Ready(text.clone())) }
+    }
+}
+
+/// The same in the bar's words.
+priv fn told_by(is: shell.Speech) -> screens.command.Voice {
+    match is {
+        .Idle | .Cancelled => .Off
+        .Listening(text) => if text == "" { .Listening } else { .Hearing(text.clone()) }
+        .Transcribing { is_recorded } => if is_recorded { .Recorded } else { .Transcribing }
+        .Ready(text) => .Heard(text.clone())
+        .Denied(why) => .Trouble(why.clone())
+        .ModelMissing => .Trouble(shell.NO_MODEL)
+    }
 }
 
 /// Everything that is heard comes this way. It goes to the bar as a proposal, never as the user's own press. While the bar can't open it
 /// isn't kept for later: by then nobody knows what it was about.
 fn Mac.on_voice(mut a: Mac, what: screens.command.Voice, mut cmds: ui.Cmds<Msg>) {
     if !a.open { return }
-    a.window.hears.wants = what is .Listening | .Hearing(_)
-    if what is .Heard(text) && text != "" {
+    let .Some(is) = a.window.hands_on(what) else { return }
+    a.window.hears.wants = is is .Listening | .Hearing(_)
+    if is is .Heard(_) | .Trouble(_) | .Asks(_) && !(is is .Heard("")) {
         a.leave_prefs(mut cmds)
         if !a.window.finds.search.is_empty() { a.window.ends_finds() }
-        if !a.window.may_open_bar() || a.window.board_prefs.is_open() { return a.show(kit.Toast { mood: .Info, title: "Close what is open first, then say it again.", key: "voice" }, mut cmds) }
-        a.window.tells_bar(text)
+        if !a.window.may_open_bar() || a.window.board_prefs.is_open() {
+            a.window.command.bar.leave()
+            return a.show(kit.Toast { mood: .Info, title: if is is .Heard(_) { "Close what is open first, then say it again." } else { is.line() }, key: "voice" }, mut cmds)
+        }
+        if is is .Heard(text) {
+            a.window.says_that_it_heard()
+            a.window.tells_bar(text)
+        }
     }
-    a.ask_command(mut cmds) { mut bar, mut asked => bar.on(.Voice(what.clone()), mut asked) }
+    a.ask_command(mut cmds) { mut bar, mut asked => bar.on(.Voice(is.clone()), mut asked) }
+}
+
+/// The user's own program has its part here: it is asked about, begun and ended with the key. It gives what the bar is to show, if anything.
+priv fn Window.hands_on(mut w: Window, what: screens.command.Voice) -> Option<screens.command.Voice> {
+    let with: data.VoiceBackend = if w.hears.has is .Some(own) { own.stt_backend } else { .Apple }
+    if what is .Listening {
+        // What the last hold still waits for would now come in between.
+        if w.hears.asked.any({ one => one.1 is .Hear | .End }) { w.hears.asked.retain({ one => !(one.1 is .Hear | .End) }) }
+        w.hears.is_over = true
+        if w.asks_about() is .Some(asks) { return .Some(.Asks(asks)) }
+        if w.hears.hears is .Looks { return .Some(.Trouble("Clawban still looks at the program that is to hear you. Try again in a moment, or type it here.")) }
+        if w.hears.hears is .Shut(why) {
+            // It may be there by now.
+            let says = "$why Type it here."
+            w.looks_at(false)
+            return .Some(.Trouble(says))
+        }
+        if with == .Hex && w.speaking.is_some() { return .Some(.Trouble("Dictation is on in another box. End it there, or type it here.")) }
+        w.hears.is_over = false
+        if with == .Hex { w.voice_does(.Begin, .Dictate { what: .Start }) }
+        return .Some(.Listening)
+    }
+    if w.hears.is_over && what is .Transcribing | .Recorded | .Off { return .None }
+    match what {
+        .Transcribing => if with == .Hex { w.voice_does(.End, .Dictate { what: .Stop }) }
+        .Off => if with == .Hex && w.hears.wants { w.voice_does(.GiveUp, .Dictate { what: .Cancel }) }
+        .Recorded => w.voice_does(.Hear, .Voice { what: .Hear { with } })
+        _ => ()
+    }
+    .Some(what.clone())
+}
+
+priv fn Window.voice_does(mut w: Window, task: VoiceTask, move what: data.AppCommand) {
+    w.act(.App(move what))
+    w.hears.asked.push((w.count, task))
+}
+priv fn Window.looks_at(mut w: Window, speaks: bool) {
+    let .Some(own) = w.hears.has else { return }
+    if speaks { w.hears.speaks = .Looks } else { w.hears.hears = .Looks }
+    w.voice_does(.Look { speaks }, .Voice { what: .Check { with: if speaks { own.tts_backend } else { own.stt_backend }, speaks } })
+}
+
+/// What the user has to allow before anything is heard. The one that speaks is asked about once: until it may, macOS's own voice speaks.
+priv fn Window.asks_about(mut w: Window) -> Option<str> {
+    if w.hears.hears.asks() is .Some(copy) { return .Some(says_copy(copy, "write down what you say")) }
+    if w.hears.speaks is .Asks(copy) {
+        let is = copy.clone()
+        w.hears.speaks = .Told(is.clone())
+        return .Some(says_copy(is, "read answers to you"))
+    }
+    .None
+}
+priv fn says_copy(copy: data.VoiceWork, does: str) -> str { if copy is .Allow { tool, path, sha256 } { "May ${base.cut(path, 200)} $does? It runs as your own program, only as this copy of $tool (SHA-256 ${base.cut(sha256, 13)})." } else { "" } }
+
+/// Only the button in the bar comes here, so the engine hears of it as the user's own press.
+fn Window.allows_voice(mut w: Window) {
+    let is_hearing = w.hears.hears.asks().is_some()
+    if (if is_hearing { w.hears.hears.asks() } else { w.hears.speaks.asks() }) is .Some(copy) { w.voice_does(.Allow { speaks: !is_hearing }, .Voice { what: copy }) }
+}
+
+/// Before the bar is asked, after each message: who hears and speaks goes with the settings, and the answers of the engine go on.
+fn Mac.heeds_voice(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    if a.window.prefs.page is .Some((page, _)) && a.window.hears.has != .Some(page.settings.voice_now()) {
+        let own: data.SettingsVoice = page.settings.voice_now()
+        a.window.hears.has = .Some(own)
+        a.window.hears.asked.clear()
+        a.window.hears.hears = .Free
+        a.window.hears.speaks = .Free
+        if outside.voice_tool(own.stt_backend, false).is_some() { a.window.looks_at(false) }
+        if outside.voice_tool(own.tts_backend, true).is_some() { a.window.looks_at(true) }
+        a.window.rules_voice()
+    }
+    if std.mem.replace(mut a.window.hears.told, .None) is .Some(what) { a.on_voice(what, mut cmds) }
+}
+
+/// The microphone is only for macOS, or for a program that may have what it hears. For Hex, and to ask the user, the key is enough.
+priv fn Window.rules_voice(mut w: Window) {
+    let .Some(own) = w.hears.has else { return }
+    let hears: shell.VoiceHears = match own.stt_backend { .Off => .Nobody, .Apple => .Apple, .Hex => .Itself, .WhisperCpp | .MlxAudio => if w.hears.hears == .Free { .Program } else { .Itself } }
+    w.chats.asks.push(.Voice(.Rules { hears, speaks: own.tts_backend != .Off }))
+}
+
+/// A word at once, by macOS's own voice whoever speaks the answers. `Out.Say` brings what came of it.
+priv fn Window.says_that_it_heard(mut w: Window) { if w.hears.has is .Some(own) && own.spoken_acks && own.tts_backend != .Off { w.chats.asks.push(.Voice(.Say { text: "Got it.", quick: true })) } }
+
+/// Only answers to what was spoken. Typed words are answered on the screen.
+fn Window.speaks_answer(mut w: Window, text: str) {
+    let .Some(own) = w.hears.has else { return }
+    if own.tts_backend == .MlxAudio && w.hears.speaks == .Free { return w.voice_does(.Speak, .Voice { what: .Speak { with: .MlxAudio, text: text.clone() } }) }
+    if own.tts_backend != .Off { w.chats.asks.push(.Voice(.Say { text: text.clone() })) }
+}
+
+/// How a command for the voice ended. False when it was none.
+fn Window.voice_went(mut w: Window, n: u64, how: Ended) -> bool {
+    let .Some(at) = w.hears.asked.view_of().find_index({ one => one.0 == n }) else { return false }
+    let task = w.hears.asked[at].1
+    w.hears.asked.retain({ one => one.0 != n })
+    let notes: Vec<str> = if how is .Did(answer) { answer.notes.clone() } else { [] }
+    let is_done = how is .Did(_)
+    match task {
+        .Look { speaks } => {
+            let gate: VoiceGate = if !is_done { .Shut(how.why()) } else if notes.len() == 3 { .Asks(.Allow { tool: notes[0].clone(), path: notes[1].clone(), sha256: notes[2].clone() }) } else { .Free }
+            if speaks { w.hears.speaks = gate } else { w.hears.hears = gate }
+            w.rules_voice()
+        }
+        .Allow { speaks } => {
+            // Asked anew after a no: another copy may be there.
+            if is_done { if speaks { w.hears.speaks = .Free } else { w.hears.hears = .Free }; w.rules_voice() } else { w.looks_at(speaks) }
+            w.hears.told = .Some(if is_done { .Tells("Allowed. Hold fn and speak.") } else { .Trouble(how.why()) })
+        }
+        .Hear | .End => w.hears.told = .Some(if is_done && notes.len() > 0 && notes[0].trim() != "" { .Heard(notes[0].clone()) } else if is_done { .Trouble("I heard nothing. Hold fn while you speak, or type it here.") } else { .Trouble(how.why()) })
+        .Begin => if !is_done { w.hears.is_over = true; w.hears.told = .Some(.Trouble(how.why())) }
+        .Speak => if is_done { w.chats.asks.push(.Voice(.Play)) }
+        .GiveUp => ()
+    }
+    true
 }
 
 /// The window closes, or the user goes away from it.
 fn Window.stops_listening(mut w: Window) {
+    if w.hears.wants && w.hears.has is .Some(own) && own.stt_backend == .Hex { w.voice_does(.GiveUp, .Dictate { what: .Cancel }) }
     w.hears.wants = false
+    w.hears.asked.retain({ one => !(one.1 is .Hear | .End) })
     w.command.bar.leave()
 }

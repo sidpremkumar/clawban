@@ -1,7 +1,7 @@
 #!/bin/bash -p
 # check.sh APP --id ID --team TEAM|none [--version V] [--build B] [--release]: whether a finished Clawban.app is what it has to be. It only reads
 # the app. --release: it has a release's name and links, a certificate, and where its updates come from.
-# What can't be read counts as wrong. Each program has the hardened runtime, no entitlement that lets somebody else in (but see LOADS_ANY), and a
+# What can't be read counts as wrong. Each program has the hardened runtime, no entitlement but the app's own HEARS (and see LOADS_ANY), and a
 # signature like the others'. TEAM is whose certificate it has. With -p, no function of the caller's stands in for a program, and PATH is macOS's own.
 set -uo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C
@@ -9,7 +9,7 @@ unset CDPATH GREP_OPTIONS
 PROGRAMS="clawban clawban-engine clawban-mcp clawban-mcp-server clawban-rex-hook clawban-workshop"
 SPARKLE=Contents/Frameworks/Sparkle.framework/Versions/B
 THEIRS="$SPARKLE/Autoupdate $SPARKLE/Sparkle $SPARKLE/Updater.app/Contents/MacOS/Updater"
-LOADS_ANY=com.apple.security.cs.disable-library-validation
+LOADS_ANY=com.apple.security.cs.disable-library-validation HEARS=com.apple.security.device.audio-input
 LOWEST=15.0
 usage() { echo "usage: check.sh APP --id ID --team TEAM|none [--version V] [--build B] [--release]" >&2; exit 2; }
 app="" id="" version="" build="" team="" release=""
@@ -68,6 +68,7 @@ look_at_info() {
     done
     [ -z "$release" ] || [ $has = 4 ] || wrong "a release has to say where its updates come from"
     [ $has = 0 ] || [ $has = 4 ] || wrong "it has only some of SUFeedURL, ClawbanBetaFeedURL, SUPublicEDKey, ClawbanUpdateRequirement"
+    for one in NSMicrophoneUsageDescription NSSpeechRecognitionUsageDescription; do [ -n "$(value $one string)" ] || wrong "$one is missing, and macOS ends an app that wants to hear without it"; done
     # Without this, a release would turn away every update that is signed as it is.
     one="$(value ClawbanUpdateRequirement string)"
     [ -z "$one" ] || codesign --verify "-R=$one" "$app" >/dev/null 2>&1 || wrong "it doesn't meet its own ClawbanUpdateRequirement"
@@ -97,11 +98,12 @@ look_at_program() {
             while IFS= read -r line; do
                 [[ "$line" == *"<key>"* ]] || continue
                 right="${line#*<key>}" right="${right%%</key>*}"
-                # The one exception, as in engine/caller.blood: the app, without a certificate and not under the installed app's id, for Sparkle's sake.
-                [[ "$line" == $'\t'"<key>$LOADS_ANY</key>" && "$whose" == none && "$path" == "$app/Contents/MacOS/clawban" && "$id" == dev.clawban.blood.* ]] || wrong "$name has the entitlement $right"
+                # Only the app itself: it hears, and as in engine/caller.blood, without a certificate and not under the installed app's id, it loads Sparkle.
+                [[ "$path" == "$app/Contents/MacOS/clawban" && ( "$line" == $'\t'"<key>$HEARS</key>" || ( "$line" == $'\t'"<key>$LOADS_ANY</key>" && "$whose" == none && "$id" == dev.clawban.blood.* ) ) ]] || wrong "$name has the entitlement $right"
             done <"$T/rights"
         else wrong "what $name may do can't be read"; fi
     fi
+    [ "$path" != "$app/Contents/MacOS/clawban" ] || [ "$(plutil -extract "${HEARS//./\\.}" raw -expect bool -o - "$T/out" 2>/dev/null)" = true ] || wrong "$name may not hear: macOS gives it silence, and asks nobody"
     run lipo -archs "$path"
     same "what $name runs on" "$(sed 's/ *$//' "$T/out")" arm64
     run otool -l "$path"

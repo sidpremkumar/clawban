@@ -23,6 +23,9 @@ void shell_wake(void);
 // Brings the app before all others (tray.m).
 void shell_to_front(void);
 
+// Each event of the app, for the key that is held to speak. True for one that nothing else is to have (voice.m).
+bool shell_voice_event(NSEvent *event);
+
 // The paths of files, with a NUL behind each.
 static inline NSData *shell_paths(NSArray<NSURL *> *files) {
     NSMutableData *all = [NSMutableData new];

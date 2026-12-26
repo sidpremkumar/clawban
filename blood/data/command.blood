@@ -57,7 +57,7 @@ pub fn Command.takes_long(command: Command) -> bool {
         }
         // The user signs in, in the browser, or gives it up. A key is tried first, and put away outside the boards.
         .App(what) => match what {
-            .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } => true
+            .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } | .Voice { .. } => true
             .Set { .. } | .SaveAgain | .Look { .. } | .Open { .. } | .Reread { .. } => false
         }
         // A project in Linear, an icon from the web, or worktrees.
@@ -514,6 +514,17 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
 
 @derive(std.Json, std.Show, Copy, Eq) pub enum Dictate { Start, Stop, Cancel }
 
+/// What the user's own program for voice does. Where the sound lies the engine knows by itself.
+@derive(std.Json, std.Show, Eq) pub enum VoiceWork {
+    /// Whether the copy that is there may run. `notes` is empty then, and else has its name, its path and its SHA-256, for the user to allow it.
+    Check { with: VoiceBackend, speaks: bool }
+    /// Only that very copy. What was heard never says this: `needs_a_hand`.
+    Allow { tool: str, path: str, sha256: str }
+    /// `notes` has what was said, which is in no log and no file.
+    Hear { with: VoiceBackend }
+    Speak { with: VoiceBackend, text: str }
+}
+
 @derive(std.Json, Eq) pub enum AppCommand {
     /// A setting by its key in `tables`, with its value as JSON.
     Set { key: str, value: str }
@@ -553,6 +564,8 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
     /// Has Hex listen, or stop. With `Stop` `notes` has what was said, which is in no log and no file. Only the app sends it, when the user presses
     /// the microphone.
     Dictate { what: Dictate }
+    /// Only the app sends it, while the user holds `fn` or after they did.
+    Voice { what: VoiceWork }
     /// Saves the boards and the settings once more, those of them that couldn't be saved last time. Only the app sends it, when the user
     /// presses the button.
     SaveAgain

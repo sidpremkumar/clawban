@@ -1,0 +1,387 @@
+// Hold fn and speak: the key, the microphone, macOS's own speech recognition on this Mac, and its voice. What follows from what is heard
+// is decided in shell/voice.blood and in the app. Nothing here does a thing before shell_voice_begin, which only a real run of the app calls.
+// Sound is never sent anywhere, and it is written to disk only for a program that the user picked and allowed: that program takes it away.
+#import "shell.h"
+#import <AVFoundation/AVFoundation.h>
+#import <Speech/Speech.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+// As `Heard` in shell/voice.blood reads them.
+enum { HELD = 1, LET_GO, LEFT, WORDS, ALL_WORDS, RECORDED, NO_MICROPHONE, NO_SPEECH, NO_MODEL, ASKED, BROKE };
+// As `VoiceHears` there. With the last one the app only wants to know of the key.
+enum { HEARS_NOTHING, HEARS_APPLE, HEARS_PROGRAM, HEARS_ITSELF };
+enum { FN_KEY = 63, ESCAPE = 53, RATE = 16000 };
+// A tap on the key is macOS's own. After this long it is meant for Clawban.
+static const double HOLD = 0.2;
+// Nobody dictates for longer into one line, and a key that macOS never says was let go doesn't keep the microphone on.
+static const double LONGEST = 60;
+// How long the last words may take once the key is up.
+static const double LAST_WORDS = 5;
+
+void shell_voice_close(void);
+void shell_voice_drop(void);
+void shell_voice_hush(void);
+
+@interface ShellHeard : NSObject
+@property uint64_t kind;
+@property NSData *text;
+@end
+@implementation ShellHeard
+@end
+
+// All on the main thread but for the objects of a hold, which belong to g_audio's queue.
+static bool g_on, g_down, g_open, g_writes, g_speaks;
+static uint64_t g_hears;
+// Which hold it is: whatever macOS says about an earlier one is dropped.
+static uint64_t g_hold;
+static NSString *g_folder;
+static NSMutableArray<ShellHeard *> *g_heard;
+static NSString *g_so_far;
+static dispatch_queue_t g_audio;
+// These are the objects of a hold.
+static AVAudioEngine *g_engine;
+static SFSpeechAudioBufferRecognitionRequest *g_request;
+static SFSpeechRecognitionTask *g_task;
+static SFSpeechRecognizer *g_by;
+static NSMutableData *g_sound;
+
+static void tell(uint64_t kind, NSString *text) {
+    // Only the newest of what was understood so far.
+    if (kind == WORDS && g_heard.lastObject.kind == WORDS) [g_heard removeLastObject];
+    ShellHeard *one = [ShellHeard new];
+    one.kind = kind, one.text = [text dataUsingEncoding:NSUTF8StringEncoding] ?: [NSData new];
+    [g_heard addObject:one];
+    shell_wake();
+}
+// Says it if the hold is still the one it is about.
+static void tell_of(uint64_t hold, uint64_t kind, NSString *text) {
+    dispatch_async(dispatch_get_main_queue(), ^{ if (hold == g_hold) tell(kind, text); });
+}
+
+uint64_t shell_voice_next(uint64_t *length, size_t n) {
+    ShellHeard *first = g_heard.firstObject;
+    if (!first || !n) return 0;
+    length[0] = first.text.length;
+    return first.kind;
+}
+// The app takes one in each turn, so it is woken for those that are left.
+void shell_voice_take(uint8_t *text, size_t n) {
+    [g_heard.firstObject.text getBytes:text length:n];
+    if (g_heard.count) [g_heard removeObjectAtIndex:0];
+    if (g_heard.count) shell_wake();
+}
+
+// MARK: The microphone
+
+// On g_audio's queue: the microphone is off after this.
+static void stop_engine(void) {
+    if (!g_engine) return;
+    [g_engine.inputNode removeTapOnBus:0];
+    [g_engine stop];
+    g_engine = nil;
+}
+
+// Hands on each piece of sound. `take` runs on a thread of macOS's.
+static bool start_engine(void (^take)(AVAudioPCMBuffer *)) {
+    AVAudioEngine *engine = [AVAudioEngine new];
+    AVAudioFormat *is = [engine.inputNode outputFormatForBus:0];
+    // No microphone at all: a tap on that would raise an exception.
+    if (is.sampleRate <= 0 || is.channelCount == 0) return false;
+    [engine.inputNode installTapOnBus:0 bufferSize:1024 format:is block:^(AVAudioPCMBuffer *piece, AVAudioTime *when) { (void)when, take(piece); }];
+    [engine prepare];
+    g_engine = engine;
+    if ([engine startAndReturnError:nil]) return true;
+    stop_engine();
+    return false;
+}
+
+// macOS's own words for "nobody said anything", which are written down nowhere.
+static bool is_silence(NSError *why) { return [why.domain isEqual:@"kAFAssistantErrorDomain"] && (why.code == 1110 || why.code == 203); }
+
+static void hear_apple(uint64_t hold, SFSpeechRecognizer *by) {
+    SFSpeechAudioBufferRecognitionRequest *request = [SFSpeechAudioBufferRecognitionRequest new];
+    // Never without these: otherwise macOS sends the sound to Apple. `may_hear` has looked that the model is on this Mac.
+    request.requiresOnDeviceRecognition = YES;
+    request.shouldReportPartialResults = YES;
+    request.addsPunctuation = NO;
+    g_request = request, g_by = by;
+    g_task = [by recognitionTaskWithRequest:request resultHandler:^(SFSpeechRecognitionResult *came, NSError *why) {
+        NSString *text = came.bestTranscription.formattedString;
+        bool all = came.isFinal;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (hold != g_hold) return;
+            if (text.length) g_so_far = text;
+            if (all || why) {
+                // Also after an error what was understood until then counts: the user sees it before anything is done.
+                if (!g_so_far.length && why && !is_silence(why)) tell(NO_MODEL, nil);
+                else tell(ALL_WORDS, g_so_far);
+                shell_voice_drop();
+            } else if (text.length) tell(WORDS, text);
+        });
+    }];
+    if (!start_engine(^(AVAudioPCMBuffer *piece) { [request appendAudioPCMBuffer:piece]; })) {
+        [g_task cancel];
+        g_task = nil, g_request = nil, g_by = nil;
+        tell_of(hold, NO_MICROPHONE, nil);
+    }
+}
+
+// Keeps it in memory, as whisper.cpp wants it: one channel, 16 bits.
+static void hear_for_program(uint64_t hold) {
+    NSMutableData *sound = g_sound = [NSMutableData new];
+    AVAudioFormat *wanted = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatInt16 sampleRate:RATE channels:1 interleaved:YES];
+    __block AVAudioConverter *by;
+    bool runs = start_engine(^(AVAudioPCMBuffer *piece) {
+        if (!by) by = [[AVAudioConverter alloc] initFromFormat:piece.format toFormat:wanted];
+        AVAudioPCMBuffer *out = [[AVAudioPCMBuffer alloc] initWithPCMFormat:wanted frameCapacity:(AVAudioFrameCount)(piece.frameLength * RATE / piece.format.sampleRate) + 32];
+        __block bool given = false;
+        [by convertToBuffer:out error:nil withInputFromBlock:^AVAudioBuffer *(AVAudioPacketCount n, AVAudioConverterInputStatus *how) {
+            (void)n;
+            *how = given ? AVAudioConverterInputStatus_NoDataNow : AVAudioConverterInputStatus_HaveData;
+            AVAudioPCMBuffer *next = given ? nil : piece;
+            given = true;
+            return next;
+        }];
+        @synchronized(sound) { [sound appendBytes:out.int16ChannelData[0] length:out.frameLength * sizeof(int16_t)]; }
+    });
+    if (!runs) g_sound = nil, tell_of(hold, NO_MICROPHONE, nil);
+}
+
+// `heard.wav` in the data folder's `voice`, for this one command. Never through a link, and nobody else can read it.
+static NSString *in_folder(NSString *name) { return [g_folder stringByAppendingPathComponent:name]; }
+static bool write_sound(NSData *sound, NSString *path) {
+    struct __attribute__((packed)) { char riff[4]; uint32_t rest; char wave[8]; uint32_t part; uint16_t plain, channels; uint32_t rate, bytes; uint16_t block, bits; char data[4]; uint32_t length; } head = {
+        { 'R', 'I', 'F', 'F' }, (uint32_t)sound.length + 36, { 'W', 'A', 'V', 'E', 'f', 'm', 't', ' ' }, 16, 1, 1, RATE, RATE * 2, 2, 16, { 'd', 'a', 't', 'a' }, (uint32_t)sound.length };
+    const char *at = path.fileSystemRepresentation;
+    unlink(at);
+    int file = open(at, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (file < 0) return false;
+    bool good = write(file, &head, sizeof head) == sizeof head && write(file, sound.bytes, sound.length) == (ssize_t)sound.length;
+    close(file);
+    if (!good) unlink(at);
+    return good;
+}
+
+// MARK: What macOS allows
+
+static bool says_why(NSString *key) { return [[NSBundle.mainBundle objectForInfoDictionaryKey:key] length] > 0; }
+
+// Whether it may hear now. If not, it was said why. macOS asks the user at the first time, and then this hold is over: nobody holds a key
+// and answers a question at once.
+static bool may_hear(SFSpeechRecognizer **by) {
+    // macOS ends a program that asks without these.
+    if (!says_why(@"NSMicrophoneUsageDescription") || !says_why(@"NSSpeechRecognitionUsageDescription")) return tell(BROKE, nil), false;
+    bool apple = g_hears == HEARS_APPLE;
+    AVAuthorizationStatus sound = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+    SFSpeechRecognizerAuthorizationStatus words = apple ? SFSpeechRecognizer.authorizationStatus : SFSpeechRecognizerAuthorizationStatusAuthorized;
+    if (sound == AVAuthorizationStatusDenied || sound == AVAuthorizationStatusRestricted) return tell(NO_MICROPHONE, nil), false;
+    if (words == SFSpeechRecognizerAuthorizationStatusDenied || words == SFSpeechRecognizerAuthorizationStatusRestricted) return tell(NO_SPEECH, nil), false;
+    if (apple) {
+        *by = [SFSpeechRecognizer new];
+        // Before anybody is asked for anything: without the model there is nothing to allow.
+        if (!*by || !(*by).supportsOnDeviceRecognition) return tell(NO_MODEL, nil), false;
+    }
+    if (sound == AVAuthorizationStatusNotDetermined) {
+        [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL yes) { if (!yes || !apple) return shell_wake(); [SFSpeechRecognizer requestAuthorization:^(SFSpeechRecognizerAuthorizationStatus is) { (void)is, shell_wake(); }]; }];
+        return tell(ASKED, nil), false;
+    }
+    if (words == SFSpeechRecognizerAuthorizationStatusNotDetermined) {
+        [SFSpeechRecognizer requestAuthorization:^(SFSpeechRecognizerAuthorizationStatus is) { (void)is, shell_wake(); }];
+        return tell(ASKED, nil), false;
+    }
+    return true;
+}
+
+// macOS keeps the events of an open menu to itself, and those of another app. So it is asked, too, while the microphone is on.
+static void look_at_key(uint64_t hold) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 10), dispatch_get_main_queue(), ^{
+        if (hold != g_hold || !g_open) return;
+        if (NSEvent.modifierFlags & NSEventModifierFlagFunction) return look_at_key(hold);
+        g_down = false;
+        shell_voice_close(), tell(LET_GO, nil);
+    });
+}
+
+// The app heard of the hold and wants to listen.
+void shell_voice_open(void) {
+    if (!g_on || g_open) return;
+    // The key is up by now.
+    if (!g_down || g_hears == HEARS_NOTHING) return tell(LEFT, nil);
+    SFSpeechRecognizer *by = nil;
+    if (g_hears != HEARS_ITSELF && !may_hear(&by)) return;
+    g_open = true, g_so_far = nil;
+    uint64_t hold = ++g_hold, hears = g_hears;
+    if (hears == HEARS_APPLE) dispatch_async(g_audio, ^{ hear_apple(hold, by); });
+    if (hears == HEARS_PROGRAM) dispatch_async(g_audio, ^{ hear_for_program(hold); });
+    look_at_key(hold);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(LONGEST * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (hold == g_hold && g_open) shell_voice_close(), tell(LET_GO, nil); });
+}
+
+// The key is up. The microphone goes off, and what was said until now is written down.
+void shell_voice_close(void) {
+    if (!g_open) return;
+    g_open = false, g_writes = true;
+    uint64_t hold = g_hold, hears = g_hears;
+    NSString *path = in_folder(@"heard.wav");
+    dispatch_async(g_audio, ^{
+        stop_engine();
+        [g_request endAudio];
+        NSMutableData *sound = g_sound;
+        g_sound = nil;
+        if (!sound) return;
+        @synchronized(sound) {
+            // Under a tenth of a second nobody said anything.
+            if (sound.length < RATE / 5) tell_of(hold, ALL_WORDS, nil);
+            else tell_of(hold, write_sound(sound, path) ? RECORDED : BROKE, nil);
+            dispatch_async(dispatch_get_main_queue(), ^{ if (hold == g_hold) g_writes = false; });
+        }
+    });
+    if (hears != HEARS_APPLE) return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(LAST_WORDS * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (hold != g_hold) return;
+        tell(ALL_WORDS, g_so_far);
+        shell_voice_drop();
+    });
+}
+
+// Whatever is being heard is thrown away.
+void shell_voice_drop(void) {
+    g_open = g_writes = false, g_so_far = nil, g_hold++;
+    if (g_on) dispatch_async(g_audio, ^{
+        stop_engine();
+        [g_task cancel];
+        g_task = nil, g_request = nil, g_by = nil, g_sound = nil;
+    });
+}
+
+// MARK: The key
+
+static void leaves(void) {
+    if (!g_down) return;
+    g_down = false;
+    if (g_open) shell_voice_drop();
+    tell(LEFT, nil);
+}
+
+// Each event of the app, before anything else has it. True for one that was for the voice alone: Esc while it hears.
+bool shell_voice_event(NSEvent *e) {
+    if (!g_on) return false;
+    static uint64_t press;
+    bool is_key = e.type == NSEventTypeKeyDown;
+    if (is_key || e.type == NSEventTypeLeftMouseDown || e.type == NSEventTypeRightMouseDown) {
+        bool stops = is_key && e.keyCode == ESCAPE && (g_open || g_writes);
+        shell_voice_hush();
+        // Fn with another key is something of macOS's, or of this app's.
+        press++, leaves();
+        if (stops && g_writes) shell_voice_drop(), tell(LEFT, nil);
+        return stops;
+    }
+    if (e.type != NSEventTypeFlagsChanged) return false;
+    NSEventModifierFlags others = e.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl | NSEventModifierFlagShift);
+    bool down = e.keyCode == FN_KEY && e.modifierFlags & NSEventModifierFlagFunction;
+    uint64_t now = ++press;
+    if (down && !others && g_hears != HEARS_NOTHING) {
+        shell_voice_hush();
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(HOLD * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (now != press || !NSApp.isActive) return;
+            g_down = true;
+            tell(HELD, nil);
+        });
+    } else if (g_down && e.keyCode == FN_KEY) {
+        g_down = false;
+        shell_voice_close(), tell(LET_GO, nil);
+    } else leaves();
+    return false;
+}
+
+// MARK: The voice
+
+@interface ShellSpeaker : NSObject <AVSpeechSynthesizerDelegate>
+@end
+static AVSpeechSynthesizer *g_speaker;
+static AVAudioPlayer *g_player;
+// The quick word uses the voice that is loaded already, and an answer the best one on this Mac.
+static AVSpeechSynthesisVoice *g_quick, *g_best;
+static double g_asked_at, g_took;
+@implementation ShellSpeaker
+- (void)speechSynthesizer:(AVSpeechSynthesizer *)by didStartSpeechUtterance:(AVSpeechUtterance *)what {
+    (void)by, (void)what;
+    dispatch_async(dispatch_get_main_queue(), ^{ if (g_asked_at) g_took = (CACurrentMediaTime() - g_asked_at) * 1000, g_asked_at = 0; });
+}
+@end
+
+static void find_voices(void) {
+    NSString *mine = AVSpeechSynthesisVoice.currentLanguageCode;
+    g_quick = g_best = [AVSpeechSynthesisVoice voiceWithLanguage:mine];
+    for (AVSpeechSynthesisVoice *one in AVSpeechSynthesisVoice.speechVoices) {
+        if ([one.language isEqual:mine] && one.quality > g_best.quality && !(one.voiceTraits & AVSpeechSynthesisVoiceTraitIsNoveltyVoice)) g_best = one;
+    }
+}
+
+static void speak(NSString *text, AVSpeechSynthesisVoice *with, float volume) {
+    AVSpeechUtterance *one = [AVSpeechUtterance speechUtteranceWithString:text];
+    one.voice = with, one.volume = volume;
+    [g_speaker speakUtterance:one];
+}
+
+// `quick` is the word that says that it heard. VoiceOver speaks for itself, and two voices at once are none.
+void shell_voice_say(const uint8_t *text, size_t n, uint64_t quick) {
+    if (!g_on || !g_speaks || NSWorkspace.sharedWorkspace.voiceOverEnabled || g_open) return;
+    NSString *is = [[NSString alloc] initWithBytes:text length:n encoding:NSUTF8StringEncoding];
+    if (!is.length) return;
+    // An answer waits for the quick word before it, and that ends whatever was said until then.
+    if (quick) shell_voice_hush(), g_asked_at = CACurrentMediaTime();
+    speak(is, quick ? g_quick : g_best, 1);
+}
+// What a program made of the words. The file goes at once.
+void shell_voice_play(void) {
+    NSString *path = in_folder(@"says.wav");
+    NSData *sound = g_on ? [NSData dataWithContentsOfFile:path] : nil;
+    if (!g_on) return;
+    unlink(path.fileSystemRepresentation);
+    if (!sound || g_open || g_down || NSWorkspace.sharedWorkspace.voiceOverEnabled) return;
+    shell_voice_hush();
+    g_player = [[AVAudioPlayer alloc] initWithData:sound error:nil];
+    [g_player play];
+}
+void shell_voice_hush(void) {
+    g_asked_at = 0;
+    if (g_speaker.isSpeaking) [g_speaker stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
+    [g_player stop];
+    g_player = nil;
+}
+// How many milliseconds the last words took from being asked for to their first sound. 0 before any.
+double shell_voice_took(void) { return g_took; }
+
+// MARK: The app's side
+
+void shell_voice_rules(uint64_t hears, uint64_t speaks) {
+    if (!g_on) return;
+    if (hears != g_hears) leaves();
+    g_hears = hears, g_speaks = speaks != 0;
+    static bool is_clean;
+    if (!is_clean) {
+        // What a run that ended in the middle left behind.
+        for (NSString *name in @[@"heard.wav", @"says.wav"]) unlink(in_folder(name).fileSystemRepresentation);
+        is_clean = mkdir(g_folder.fileSystemRepresentation, 0700) == 0 || errno == EEXIST;
+    }
+    if (!g_speaks) return shell_voice_hush();
+    if (g_speaker) return;
+    static ShellSpeaker *hears_it;
+    hears_it = [ShellSpeaker new], g_speaker = [AVSpeechSynthesizer new], g_speaker.delegate = hears_it;
+    find_voices();
+    // The first words take several times as long as those after them, so these are the first, and nobody hears them.
+    speak(@"a", g_quick, 0);
+}
+
+// `folder` is the data folder's `voice`, which may be another Clawban's: until `shell_voice_rules`, which needs an engine, nothing there is touched, and nothing is heard or said.
+void shell_voice_begin(const uint8_t *folder, size_t n) {
+    if (g_on) return;
+    g_folder = [[NSString alloc] initWithBytes:folder length:n encoding:NSUTF8StringEncoding] ?: @"";
+    g_heard = [NSMutableArray new];
+    g_audio = dispatch_queue_create("clawban.voice", DISPATCH_QUEUE_SERIAL);
+    g_on = true;
+    [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification *it) { (void)it, shell_voice_hush(), leaves(); }];
+}
