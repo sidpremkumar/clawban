@@ -31,8 +31,8 @@ test "a provider that is named is the only one in the answer" {
 test "without a source the answer says what to do, and before the first round that it is too early" {
     let none = known([]).answer("how much quota do I have left?")
     // A line of the bar that is longer than this is cut.
-    assert none.aloud() == data.NO_USAGE && none.facts.len() == 4 && none.facts.view_of().all({ fact => fact.text.len() < 60 && fact.leads == .Setting("usage") })
-    assert none.facts[3].text.contains("codexbar")
+    assert none.aloud() == data.NO_USAGE && none.facts.len() == 3 && none.facts.view_of().all({ fact => fact.text.len() < 60 && fact.leads == .Setting("usage") })
+    assert none.facts[2].text.contains("codexbar")
     assert (Known {}).answer("how much quota do I have left?").aloud() == data.USAGE_NOT_READ
 }
 

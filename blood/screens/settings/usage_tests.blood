@@ -23,29 +23,5 @@ test "Settings say of each window what is left and when it starts again" {
 test "without a source Settings say what to connect, and why each gave nothing" {
     let r = at_quotas(shot([], [data.UsageTrouble { source: .T3Code, why: "T3 Code isn't running." }]))
     let says = r.says()
-    assert says.contains(hands.spoken(data.NO_USAGE)) && says.contains("T3 Code isn't running.") && says.contains(data.CLIPROXY_KEY)
-}
-
-test "the address of CLIProxyAPI is saved after a pause, and what is being typed isn't written over" {
-    let r = at_quotas(shot([]))
-    r.tell(.Proxy { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: " localhost:9000 " } } })
-    assert r.outs() == ""
-    r.news(data.Settings {})
-    r.waits()
-    assert r.outs() == "usage.cliProxyUrl=\"localhost:9000\" "
-}
-
-test "blanks as the address of CLIProxyAPI save nothing while none is saved" {
-    let r = at_quotas(shot([]))
-    r.news(data.Settings {})
-    r.tell(.Proxy { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "  " } } })
-    r.waits()
-    assert r.outs() == ""
-}
-
-test "what Claude finds doesn't take someone away who types an address meanwhile" {
-    let r = at_quotas(shot([]))
-    r.a.s.asked = Asked { words: "my phone", leads: true }
-    r.tell(.Proxy { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "l" } } })
-    assert !r.a.s.asked.leads
+    assert says.contains(hands.spoken(data.NO_USAGE)) && says.contains("T3 Code isn't running.")
 }

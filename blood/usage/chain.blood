@@ -1,25 +1,12 @@
-/// The sources in turn: T3 Code, then CLIProxyAPI for the providers T3 Code says nothing of, and a usage command only when both know nothing.
+/// The sources in turn: T3 Code, and a usage command only when that knows nothing.
 namespace usage
 
-/// What is kept between rounds.
-pub struct Chain {
-    /// The key that CLIProxyAPI refused, and where. After five wrong ones it shuts everybody out for half an hour, so it isn't sent twice.
-    priv refused: Option<(str, outside.Secret)> = .None
-}
-pub fn Chain.new() -> Chain { Chain {} }
-
-/// Never fails and quotes nobody: what goes wrong is a trouble in Clawban's own words. `t3` is what T3 Code said, `address` that of
-/// CLIProxyAPI as the user typed it, and `clean` takes out the secrets in use.
-pub fn Chain.round(mut c: Chain, t3: Result<Vec<data.UsageReading>, outside.Failed>, address: str, now: base.Moment, clean: |str| -> str) -> data.UsageSnapshot
-    needs { outside.Web, outside.Secrets, outside.Programs } {
+/// Never fails and quotes nobody: what goes wrong is a trouble in Clawban's own words. `t3` is what T3 Code said, and `clean` takes out the secrets in use.
+pub fn round(t3: Result<Vec<data.UsageReading>, outside.Failed>, now: base.Moment, clean: |str| -> str) -> data.UsageSnapshot needs { outside.Programs } {
     let (quotas, troubles): (Vec<data.ProviderQuota>, Vec<data.UsageTrouble>) = ([], [])
     match t3 {
         .Ok(readings) => add(mut quotas, readings, .T3Code, now, clean)
         .Err(why) => troubles.push(data.UsageTrouble { source: .T3Code, why: if why.fault == .NotReady { "T3 Code isn't connected." } else if why.fault == .Unreachable { "T3 Code isn't running." } else { "T3 Code didn't say how much is left." } })
-    }
-    match (try c.from_proxy(address, now)) {
-        .Ok(readings) => add(mut quotas, readings, .CliProxy, now, clean)
-        .Err(why) => troubles.push(data.UsageTrouble { source: .CliProxy, why: why.why.clone() })
     }
     if !quotas.any({ q => q.error.is_none() }) {
         match (try from_commands()) {

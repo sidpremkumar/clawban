@@ -23,7 +23,7 @@ test "a reading becomes whole percents, a window's name and a provider's own nam
     for other in ["", "opencode", made_up("sk-ant-")] { assert reading(other, 1.0).quota(.T3Code, NOW, { t => t.clone() }).is_none() }
     for (minutes, label, want) in [(10_080u64, "Weekly limit", "Weekly"), (43_200, "", "Monthly"), (0, "Opus weekly", "Opus weekly"), (0, "", "Limit"), (120, "", "2-hour")] {
         let it = UsageReading { minutes: if minutes == 0 { .None } else { .Some(minutes) }, label: label.clone(), ..reading("codex", 5.0) }
-        std.test.assert_eq(want, (it.quota(.CliProxy, NOW, { t => t.clone() }) ?? NONE).window_label, want.clone())
+        std.test.assert_eq(want, (it.quota(.ExternalCli, NOW, { t => t.clone() }) ?? NONE).window_label, want.clone())
     }
 }
 
@@ -33,24 +33,24 @@ test "a model's own window keeps its name beside the whole week" {
 }
 
 test "nothing secret gets into a snapshot, its JSON or its words" {
-    let key = "made-up-management-key"
+    let key = "made-up-key-in-use"
     let secrets: Vec<str> = [made_up("sk-ant-"), made_up("sk-proj-"), made_up("ghp_"), made_up("Bearer "), "${made_up("eyJ")}.${made_up("eyJ")}.${made_up("")}", made_up("Cookie: sessionKey="), made_up("ya29."), key.clone()]
     for secret in secrets {
         let it = UsageReading { account: "Work $secret", label: "Limit $secret", minutes: .None, ..reading("claude", 90.0) }
-        let q = it.quota(.CliProxy, NOW, { t => base.without_secrets(t, [key.clone()]) }) ?? NONE
+        let q = it.quota(.ExternalCli, NOW, { t => base.without_secrets(t, [key.clone()]) }) ?? NONE
         let shot = UsageSnapshot { quotas: [q], looked_at: .Some(NOW) }
         for said in [std.json.encode<UsageSnapshot>(shot), std.text.join(shot.lines(NOW), "\n"), shot.warning(NOW) ?? ""] {
-            std.test.assert_eq("${secret[..8]} in $said", said.contains(secret) || said.contains("Ab1Ab1") || said.contains("management"), false)
+            std.test.assert_eq("${secret[..8]} in $said", said.contains(secret) || said.contains("Ab1Ab1") || said.contains("key-in-use"), false)
         }
     }
 }
 
 test "an account's address is only hinted at, and names stay short" {
     for (said, want) in [("mara@example.com", "m…@example.com"), ("Team mara.long@example.com", "Team m…@example.com"), ("Work", "Work"), ("", ""), ("a\nb\t c", "a b c")] {
-        let q = UsageReading { account: said.clone(), ..reading("codex", 1.0) }.quota(.CliProxy, NOW, { t => t.clone() }) ?? NONE
+        let q = UsageReading { account: said.clone(), ..reading("codex", 1.0) }.quota(.ExternalCli, NOW, { t => t.clone() }) ?? NONE
         std.test.assert_eq(said, q.account_label, want.clone())
     }
-    let long = UsageReading { account: "é ".repeat(500), label: "é ".repeat(500), minutes: .None, ..reading("codex", 1.0) }.quota(.CliProxy, NOW, { t => t.clone() }) ?? NONE
+    let long = UsageReading { account: "é ".repeat(500), label: "é ".repeat(500), minutes: .None, ..reading("codex", 1.0) }.quota(.ExternalCli, NOW, { t => t.clone() }) ?? NONE
     assert long.account_label.len() <= 100 && long.window_label.len() <= 100
 }
 
@@ -84,7 +84,7 @@ test "words say what is left, when it starts again and how old it is" {
 
 test "without a source it says what to do, and never that there is no quota" {
     let none = UsageSnapshot { looked_at: .Some(NOW) }
-    assert none.lines(NOW) == [NO_USAGE.clone()] && NO_USAGE.contains("T3 Code") && NO_USAGE.contains("CLIProxyAPI")
+    assert none.lines(NOW) == [NO_USAGE.clone()] && NO_USAGE.contains("T3 Code") && NO_USAGE.contains("codexbar")
     assert UsageSnapshot {}.lines(NOW) == [USAGE_NOT_READ.clone()]
 }
 

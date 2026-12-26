@@ -72,7 +72,7 @@ pub enum In {
     Pick { what: kit.MenuIn }
     Search { what: kit.FieldIn }
     ClearSearch, Ask
-    Template { what: kit.FieldIn }, Proxy { what: kit.FieldIn }
+    Template { what: kit.FieldIn }
     /// What was done in the native box of `LONG[at]`, and that Tab came to it.
     Typed { at: u64, heard: kit.composer.Heard }
     Focus { at: u64 }
@@ -116,9 +116,6 @@ pub struct Screen {
     texts: Vec<Text>
     template: ui.TextField = ui.TextField {}
     template_changed: bool = false
-    /// CLIProxyAPI's address, as it is typed.
-    proxy: ui.TextField = ui.TextField {}
-    proxy_changed: bool = false
     /// Counts keys, so that only the pause after the last one saves.
     keys: u64 = 0
     query: ui.TextField = ui.TextField {}
@@ -227,7 +224,6 @@ pub fn Screen.show(mut s: Screen, page: data.SettingsPage, revision: u64) {
     let whole = page.settings.clone()
     whole.voice = .Some(json.keep(whole.voice_now()))
     whole.skills = .Some(json.keep(whole.skills_now()))
-    whole.usage = .Some(json.keep(whole.usage_now()))
     let all = std.json.decode<std.json.Value>(std.json.encode(whole)) ?? return
     for one in tables.settings() {
         let value = value_at(all, one.key.split("."), 0)
@@ -247,7 +243,6 @@ priv fn Screen.fill(mut s: Screen) {
         if !s.texts[i].changed && s.texts[i].draft.text != text { s.texts[i].draft.set(text) }
     }
     if !s.template_changed && s.template.value != s.text(TEMPLATE) { s.template.set(s.text(TEMPLATE)) }
-    if !s.proxy_changed && s.proxy.value != s.text(PROXY) { s.proxy.set(s.text(PROXY)) }
     s.fill_actions()
     s.fill_tiles()
     s.order()
@@ -268,7 +263,6 @@ pub fn Screen.answered(mut s: Screen, key: str, why: str) {
     if left <= 1 { s.now.insert(key.clone(), s.saved.get_cloned_str(key) ?? "null") }
     if long_at(key) is .Some(i) { s.texts[i].changed = true }
     if key == TEMPLATE { s.template_changed = true }
-    if key == PROXY { s.proxy_changed = true }
     if key == ACTIONS {
         s.actions_changed = true
         s.actions_from = ""
@@ -292,7 +286,6 @@ fn Screen.save(mut s: Screen) {
         if std.mem.replace(mut s.texts[i].changed, false) { s.set(LONG[i], std.json.encode<str>(s.texts[i].draft.text)) }
     }
     if std.mem.replace(mut s.template_changed, false) { s.set(TEMPLATE, std.json.encode<str>(s.template.value)) }
-    if std.mem.replace(mut s.proxy_changed, false) { s.set(PROXY, std.json.encode<str>(s.proxy.value.trim())) }
     s.save_actions()
 }
 
@@ -371,7 +364,7 @@ pub fn Screen.search_id(s: Screen) -> ui.Id { s.at.child("rail").child("find").c
 
 pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
     // A page isn't to go away under someone who writes there.
-    if input is .Entry { .. } | .Template { .. } | .Proxy { .. } | .Typed { .. } | .Act(_) { s.asked.leads = false }
+    if input is .Entry { .. } | .Template { .. } | .Typed { .. } | .Act(_) { s.asked.leads = false }
     match move input {
         .Page { id } => {
             s.save()
@@ -415,12 +408,6 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             s.typed_one(mut cmds)
         }
         .Template { .. } => s.save()
-        .Proxy { what: .Change { change } } => {
-            let _ = s.proxy.apply_change(change)
-            s.proxy_changed = true
-            s.typed_one(mut cmds)
-        }
-        .Proxy { .. } => s.save()
         .Typed { at, heard } => if at < s.texts.len() {
             let was = s.texts[at].draft.text.clone()
             let leaves = heard is .Blur

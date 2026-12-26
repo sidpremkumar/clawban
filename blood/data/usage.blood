@@ -13,12 +13,12 @@ const LABEL: u64 = 40
 /// Nobody names an account with a longer word, but a key is one.
 const LONGEST_WORD: u64 = 24
 
-pub const NO_USAGE: str = "No quota source found. Connect T3 Code in Settings → T3 Code, run CLIProxyAPI on this Mac, or install codexbar or ai-usage-cli."
+pub const NO_USAGE: str = "No quota source found. Connect T3 Code in Settings → T3 Code, or install codexbar or ai-usage-cli."
 pub const USAGE_NOT_READ: str = "The quotas haven't been read yet. Clawban looks a few seconds after it starts."
 
 /// Who said it.
-@derive(std.Json, Copy, Eq) pub enum UsageSource { T3Code, CliProxy, ExternalCli }
-pub fn UsageSource.title(source: UsageSource) -> str { match source { .T3Code => "T3 Code", .CliProxy => "CLIProxyAPI", .ExternalCli => "a usage command" } }
+@derive(std.Json, Copy, Eq) pub enum UsageSource { T3Code, ExternalCli }
+pub fn UsageSource.title(source: UsageSource) -> str { match source { .T3Code => "T3 Code", .ExternalCli => "a usage command" } }
 
 /// One window of one account. The percents are whole, and together 100.
 @derive(std.Json, Eq) pub struct ProviderQuota {

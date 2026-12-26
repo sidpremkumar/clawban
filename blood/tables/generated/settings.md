@@ -42,7 +42,6 @@
 | Model | `t3.model` | .None | Unset, it is T3 Code's own choice. |
 | Model for each role | `t3.models` | no_models() | Unset, it is the model above. |
 | Provider | `t3.provider` | .None |  |
-| CLIProxyAPI address | `usage.cliProxyUrl` | "" | On this Mac only. Empty, it is http://127.0.0.1:8317. |
 | Speak acknowledgements | `voice.spokenAcks` | true | Says a few words when it has heard you. |
 | Speech to text | `voice.sttBackend` | .Apple | What writes down what you say. |
 | Text to speech | `voice.ttsBackend` | .Apple | What reads answers to you. |

@@ -299,7 +299,6 @@ test "a boards file from before reviews reads, and what a review board keeps com
 test "the groups for voice and skills are written once something in them was changed" {
     let s: Settings = Settings {}
     let text: str = std.json.encode(s)
-    assert !text.contains("\"usage\"") && s.usage_now() == SettingsUsage {}
     assert !text.contains("voice") && !text.contains("skills") && s.voice_now() == SettingsVoice {} && s.skills_now() == SettingsSkills {}
     s.voice = .Some(json.keep(SettingsVoice { stt_backend: .WhisperCpp, tts_backend: .Off }))
     assert std.json.encode(s).contains("\"voice\":{\"spokenAcks\":true,\"sttBackend\":\"whisper_cpp\",\"ttsBackend\":\"off\"}")

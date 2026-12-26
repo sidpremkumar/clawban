@@ -40,7 +40,6 @@ linear struct Own {
     redactor: Shared<std.sync.Mutex<keys.Redactor>>, tokens: Shared<std.sync.Mutex<engine.Tokens>>, denials: std.sync.Channel<data.Denial>, denied: std.sync.Sink<data.Denial>
     threads: Shared<std.sync.Mutex<t3.Known>>, panes: Shared<std.sync.Mutex<rex.Known>>, ear: Shared<std.sync.Mutex<rex.Ear>>, restarts: Shared<std.sync.Mutex<Map<str, data.Restarted>>>, voice: Shared<std.sync.Mutex<work.Voice>>
     followed: Shared<std.sync.Mutex<Map<u64, work.Followed>>>, github: Shared<std.sync.Mutex<github.Held>>, signing_in: Shared<std.sync.Mutex<engine.SignIns>>
-    quotas: Shared<std.sync.Mutex<usage.Chain>>
 }
 
 fn Own.of(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>) -> Own needs { std.sys.Fs, std.sys.Env, engine.Codes, work.Sys, files.Notes } fails { data.Refused } {
@@ -62,13 +61,13 @@ fn Own.of(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>) -> Own n
         places: rex.Places { states: folders[2].clone(), prompts: folders[3].clone(), logs: folders[1].clone(), home: home.clone() }
         redactor: Shared.new_mutex<keys.Redactor>(redactor), tokens: Shared.new_mutex<engine.Tokens>(tokens), denied: denials.sink(), denials: move denials
         threads: Shared.new_mutex<t3.Known>(t3.Known.new("$home/.t3")), panes: Shared.new_mutex<rex.Known>(rex.Known.new()), ear: Shared.new_mutex<rex.Ear>(rex.Ear.new()), restarts: Shared.new_mutex<Map<str, data.Restarted>>(Map.new()), voice: Shared.new_mutex<work.Voice>(work.Voice {})
-        followed: Shared.new_mutex<Map<u64, work.Followed>>(Map.new()), github: Shared.new_mutex<github.Held>(github.Held {}), signing_in: Shared.new_mutex<engine.SignIns>(engine.SignIns {}), home, quotas: Shared.new_mutex<usage.Chain>(usage.Chain.new())
+        followed: Shared.new_mutex<Map<u64, work.Followed>>(Map.new()), github: Shared.new_mutex<github.Held>(github.Held {}), signing_in: Shared.new_mutex<engine.SignIns>(engine.SignIns {}), home
         claude: std.sys.Env.var("CLAUDE_CONFIG_DIR"), grafana: Shared.new_mutex<str>(""), theme: Shared.new_mutex<themes.Follower>(themes.Follower.new(themes.theme_places(home)))
     }
 }
 
 fn Own.release(move o: Own) {
-    let Own { redactor, tokens, denials, denied, threads, panes, ear, restarts, voice, followed, github, signing_in, grafana, theme, quotas, .. } = move o
+    let Own { redactor, tokens, denials, denied, threads, panes, ear, restarts, voice, followed, github, signing_in, grafana, theme, .. } = move o
     denied.release()
     std.sync.Channel.release(move denials)
     Shared.release_mutex<keys.Redactor>(move redactor)
@@ -82,7 +81,6 @@ fn Own.release(move o: Own) {
     Shared.release_mutex<github.Held>(move github)
     Shared.release_mutex<engine.SignIns>(move signing_in)
     Shared.release_mutex<str>(move grafana)
-    Shared.release_mutex<usage.Chain>(move quotas)
     Shared.release_mutex<themes.Follower>(move theme)
 }
 
@@ -140,7 +138,7 @@ priv fn serve_over(mut b: Begun, o: Own) needs { Mac, System, engine.Rules, engi
     provide { engine.Downloaded, WithRex(o.panes, o.redactor, o.places), OwnAccounts(o.home, o.redactor, o.signing_in), engine.InStore(b.place, b.held) } {
     provide { EndsTokens(o.tokens, o.redactor, since(b.server.owner)) } { provide { engine.InKeeps(b.desk.door, b.desk.bell) } {
     provide { Follows(o.grafana), WithTokens(o.tokens, o.redactor), engine.InDrawer(b.desk.door, b.desk.bell, engine.user_home() ?? ""), engine.InSettingUp(b.desk.door, b.desk.bell, b.place.path(), o.signing_in, homes) } {
-    provide { InCarries, Quotas(o.quotas, o.redactor, "${o.home}/.t3"), engine.Callers(engine.Own.read()), engine.KnownBearers(o.tokens, o.redactor, o.denied), engine.InWorks(b.works.todo, b.works.bell), engine.InJobs(b.works.todo, b.works.rings, b.works.bell) } {
+    provide { InCarries, Quotas(o.redactor, "${o.home}/.t3"), engine.Callers(engine.Own.read()), engine.KnownBearers(o.tokens, o.redactor, o.denied), engine.InWorks(b.works.todo, b.works.bell), engine.InJobs(b.works.todo, b.works.rings, b.works.bell) } {
         run(mut b, first, homes, Sidecars { server: true, workshop: true }, o.denials, o.panes, o.redactor, o.places)
     } } } } } } }
 }

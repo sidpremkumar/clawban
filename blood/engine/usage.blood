@@ -1,13 +1,11 @@
 /// What is left of the providers' quotas. A task of its own asks the sources; the engine keeps what it hears in memory, so whoever reads it waits for nobody.
 namespace engine
 
-/// The sources, one after the other. Never fails: what went wrong is in the snapshot. `address` is that of CLIProxyAPI in the settings.
-pub shareable service Meters { fn look(address: str) -> data.UsageSnapshot; }
+/// The sources, one after the other. Never fails: what went wrong is in the snapshot.
+pub shareable service Meters { fn look() -> data.UsageSnapshot; }
 
 const MS_NS: u64 = 1_000_000
 const USAGE_EVERY_MS: u64 = 180_000
-/// How long after another address was typed it is asked: each letter saves one.
-const USAGE_SOON_MS: u64 = 2_000
 
 /// Until the engine is gone.
 pub fn keep_usage() needs { Meters, Posts, data.Engine, std.sys.Clock } { let _ = (try rounds()).is_err() }
@@ -15,22 +13,14 @@ pub fn keep_usage() needs { Meters, Posts, data.Engine, std.sys.Clock } { let _ 
 priv fn rounds() needs { Meters, Posts, data.Engine, std.sys.Clock } fails { data.Gone } {
     let last: data.News = data.Engine.news("", 0, 0)?
     loop {
-        let address: str = proxy_address()?
-        if !Posts.usage(Meters.look(address)) { return }
+        if !Posts.usage(Meters.look()) { return }
         let next: u64 = std.sys.Clock.now() / MS_NS + USAGE_EVERY_MS
         loop {
             let now: u64 = std.sys.Clock.now() / MS_NS
             if now >= next { break }
             last = data.Engine.news(last.engine, last.last, next - now)?
-            let is_other: bool = (last.missed || last.events.any({ e => e is .Changed(.Settings) })) && proxy_address()? != address
-            if is_other { next = std.num.min(next, std.sys.Clock.now() / MS_NS + USAGE_SOON_MS) }
         }
     }
-}
-
-priv fn proxy_address() -> str needs { data.Engine } fails { data.Gone } {
-    let page: data.Page = data.Engine.read(.Settings) catch { data.Refused { .. } => return "", _ => ? }
-    if page is .Settings(it) { it.settings.usage_now().cli_proxy_url } else { "" }
 }
 
 fn Owner.heard_usage(mut o: Owner, found: data.UsageSnapshot) {

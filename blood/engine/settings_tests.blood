@@ -27,7 +27,7 @@ test "each setting can be set to what it is at first, and one that can be unset 
             let at: Option<json.Node> = .Some(first.clone())
             for name in s.key.split(".") { at = if at is .Some(node) { node.get(name) } else { .None } }
             // Only one that isn't set isn't in the file, and what came after the Rust app, until something in it is changed.
-            let is_later: bool = s.section is "voice" | "skills" | "usage"
+            let is_later: bool = s.section is "voice" | "skills"
             assert at.is_some() != (is_later || s.kind.starts_with("Option<"))
             let first: str = if !is_later { "null" } else if s.kind == "VoiceBackend" { s.choices[0].0.clone() } else { s.start.clone() }
             let _ = o.act(setting(s.key, if at is .Some(node) { text[node.start..node.end].clone() } else { first }), AT)?
@@ -40,16 +40,16 @@ test "each setting can be set to what it is at first, and one that can be unset 
     }
 }
 
-test "voice, skills and the quotas' address are in the file from their first change until all is as it was" {
+test "voice and skills are in the file from their first change until all is as it was" {
     provide { files.Fake, Titles } {
         let o: Owner = opened("one")?
-        for (key, value) in [("voice.sttBackend", "\"whisper_cpp\""), ("voice.ttsBackend", "\"off\""), ("skills.trustedRepos", "[\"/w/garden\"]"), ("skills.selectedPacks", "[\"/w/garden:review\"]"), ("usage.cliProxyUrl", "\"http://localhost:9000\"")] { let _ = o.act(setting(key, value), AT)? }
+        for (key, value) in [("voice.sttBackend", "\"whisper_cpp\""), ("voice.ttsBackend", "\"off\""), ("skills.trustedRepos", "[\"/w/garden\"]"), ("skills.selectedPacks", "[\"/w/garden:review\"]")] { let _ = o.act(setting(key, value), AT)? }
         assert o.settings.value.voice_now() == data.SettingsVoice { stt_backend: .WhisperCpp, tts_backend: .Off }
         assert o.settings.value.skills_now() == data.SettingsSkills { selected_packs: ["/w/garden:review"], trusted_repos: ["/w/garden"] }
         assert std.json.decode<json.Kept<data.Settings>>(std.sys.Fs.read_text(SAVED)?)? == o.settings
-        for (key, value) in [("voice.sttBackend", "\"apple\""), ("voice.ttsBackend", "\"apple\""), ("skills.trustedRepos", "[]"), ("skills.selectedPacks", "[]"), ("usage.cliProxyUrl", "\"\"")] { let _ = o.act(setting(key, value), AT)? }
+        for (key, value) in [("voice.sttBackend", "\"apple\""), ("voice.ttsBackend", "\"apple\""), ("skills.trustedRepos", "[]"), ("skills.selectedPacks", "[]")] { let _ = o.act(setting(key, value), AT)? }
         let text: str = std.sys.Fs.read_text(SAVED)?
-        assert o.settings.value == data.Settings {} && !text.contains("voice") && !text.contains("skills") && !text.contains("usage")
+        assert o.settings.value == data.Settings {} && !text.contains("voice") && !text.contains("skills")
     }
 }
 

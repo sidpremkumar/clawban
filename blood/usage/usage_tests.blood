@@ -1,44 +1,21 @@
-/// CLIProxyAPI and the two usage commands, played by a list of answers. Nothing here opens a connection or starts a program.
+/// The two usage commands, played by a list of answers. Nothing here starts a program.
 namespace usage
 
 const NOW: base.Moment = base.Moment { ms: 1_800_000_000_000 }
-const KEY: str = "made-up-management-key"
-const FILES: str = r#"{"files":[
-    {"id":"a","provider":"claude","email":"mara@example.com","path":"/somewhere/private.json","quota":{"observed_at":"2027-01-15T07:50:00Z","signals":{
-        "Anthropic-Ratelimit-Unified-5h-Utilization":"0.61","anthropic-ratelimit-unified-5h-reset":"1800003600",
-        "Anthropic-Ratelimit-Unified-7d-Utilization":"0.9","Anthropic-Ratelimit-Unified-7d-Reset":"1800086400","Set-Cookie":"made-up-cookie-value"}}},
-    {"id":"b","provider":"codex","label":"Team","quota":{"observed_at":"2027-01-15T08:00:00Z","signals":{
-        "X-Codex-Primary-Used-Percent":"12.4","X-Codex-Primary-Window-Minutes":"300","X-Codex-Primary-Reset-After-Seconds":"600",
-        "X-Codex-Secondary-Used-Percent":"100","X-Codex-Secondary-Window-Minutes":"10080","X-Codex-Secondary-Reset-At":"1800086400"}}},
-    {"id":"c","provider":"claude","email":"off@example.com","disabled":true,"quota":{"signals":{"Anthropic-Ratelimit-Unified-5h-Utilization":"1"}}},
-    {"id":"d","provider":"gemini-cli","email":"mara@example.com"},{"id":"e"},7]}"#
+const KEY: str = "made-up-key-in-use"
 const BAR: str = r#"[{"provider":"codex","source":"oauth","usage":{"primary":{"usedPercent":28,"windowMinutes":300,"resetsAt":"2027-01-15T09:00:00Z"},"secondary":{"usedPercent":59,"windowMinutes":10080},"tertiary":null,
     "accountEmail":"mara@example.com","updatedAt":"2027-01-15T07:59:00Z"}},{"provider":"cursor","error":{"message":"cookie made-up-cookie-value was refused"}},{"provider":"zai","usage":{"primary":{"usedPercent":1}}}]"#
 const CLI: str = r#"{"updatedAt":"2027-01-15T08:00:00Z","recommendation":"Prefer Codex","providers":{"claude":{"ok":true,"provider":"Claude","primary":{"usedPercent":44,"resetsAtText":"3pm"},"secondary":{"usedPercent":7},"raw":"made-up-cookie-value"},
     "codex":{"ok":false,"provider":"Codex","error":"No snapshots under /somewhere/private"}}}"#
 
 struct World {
-    key: Option<str> = .Some(KEY)
-    status: u32 = 200
-    says: Option<str> = .Some(FILES)
     /// What each command prints, or why it doesn't.
     prints: Vec<(str, str)> = []
     fault: outside.Fault = .NotReady
-    asked: Vec<str> = []
     runs: Vec<outside.Run> = []
 }
 
-layer Played(world: Shared<std.sync.Mutex<World>>): outside.Web, outside.Secrets, outside.Programs {
-    fn ask(request: outside.Request) -> outside.Response fails { outside.Failed } {
-        Shared.with_mutex(world) { mut w =>
-            w.asked.push("${request.method} ${request.url} ${request.redirects} ${request.headers[0].name}: ${request.headers[0].value.expose()}")
-            let .Some(says) = w.says.clone() else { fail outside.failed(.Unreachable, "Nobody answers.") }
-            outside.Response { status: w.status, headers: Map.new(), body: std.bytes.of_str(says) }
-        }
-    }
-    fn get(name: str) -> Option<outside.Secret> fails { outside.Failed } { if name == data.CLIPROXY_KEY { Shared.with_mutex(world) { mut w => w.key.clone() }.map({ move it => outside.Secret.new(it) }) } else { .None } }
-    fn may_set() fails { outside.Failed } {}
-    fn set(name: str, value: Option<outside.Secret>) fails { outside.Failed } { fail outside.refused("Nothing here is ever kept.") }
+layer Played(world: Shared<std.sync.Mutex<World>>): outside.Programs {
     fn find(tool: str) -> Option<str> { .None }
     fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
         Shared.with_mutex(world) { mut w =>
@@ -53,13 +30,11 @@ layer Played(world: Shared<std.sync.Mutex<World>>): outside.Web, outside.Secrets
 }
 
 /// A round in that world, and the world after it.
-priv fn went(first: World, t3: Result<Vec<data.UsageReading>, outside.Failed>, address: str = "", rounds: u64 = 1) -> (data.UsageSnapshot, World) {
+priv fn went(first: World, t3: Result<Vec<data.UsageReading>, outside.Failed>) -> (data.UsageSnapshot, World) {
     let world: Shared<std.sync.Mutex<World>> = Shared.new_mutex<World>(first.clone())
     defer Shared.release_mutex<World>(move world)
     provide { Played(world) } {
-        let chain = Chain.new()
-        let out = data.UsageSnapshot {}
-        for _ in 0..rounds { out = chain.round(t3, address, NOW) { text => base.without_secrets(text, [KEY]) } }
+        let out = round(t3, NOW) { text => base.without_secrets(text, [KEY]) }
         (out, Shared.with_mutex(world) { mut w => w.clone() })
     }
 }
@@ -67,47 +42,16 @@ priv fn no_t3() -> Result<Vec<data.UsageReading>, outside.Failed> { .Err(outside
 priv fn has_t3(provider: str) -> Result<Vec<data.UsageReading>, outside.Failed> { .Ok([data.UsageReading { provider: provider.clone(), used: .Some(50.0), minutes: .Some(300) }]) }
 priv fn said(shot: data.UsageSnapshot) -> str { std.text.join(shot.lines(NOW), "\n") }
 
-test "CLIProxyAPI's signals become the windows of each account that is on" {
-    let (shot, world) = went(World {}, no_t3())
-    std.test.assert_eq("lines", said(shot), "Claude (m…@example.com), 5-hour: 39% left, resets in 1h\nClaude (m…@example.com), Weekly: 10% left, resets in 1d\nCodex (Team), 5-hour: 88% left, resets in 10m\nCodex (Team), Weekly: 0% left, resets in 1d")
-    assert shot.quotas.all({ q => q.source == .CliProxy }) && shot.quotas[0].fetched_at == NOW.minus(base.Span.minutes(10))
-    assert world.asked == ["GET http://127.0.0.1:8317/v0/management/auth-files 0 Authorization: Bearer $KEY"] && world.runs.is_empty()
-}
-
-test "what T3 Code says comes first, and CLIProxyAPI only adds the providers it doesn't have" {
-    let (shot, world) = went(World {}, has_t3("codex"))
-    assert shot.quotas.count({ q => q.provider == "Codex" }) == 1 && shot.quotas.count({ q => q.provider == "Claude" }) == 2
-    assert shot.quotas[0].source == .T3Code && world.runs.is_empty()
+test "what T3 Code says comes first, and a command is asked only when it has no number" {
+    let bar: World = World { prints: [("codexbar", BAR)] }
+    let (shot, spared) = went(bar, has_t3("codex"))
+    assert spared.runs.is_empty() && shot.quotas.len() == 1 && shot.quotas[0].source == .T3Code && shot.troubles.is_empty()
     // One that T3 Code couldn't read is another matter.
-    let (other, _) = went(World {}, .Ok([data.UsageReading { provider: "codex", failed: true }]))
-    assert other.quotas.count({ q => q.provider == "Codex" }) == 2 && other.quotas.all({ q => q.error.is_none() })
-    let (kept, _) = went(World { key: .None }, .Ok([data.UsageReading { provider: "codex", failed: true }]))
+    let failed: Vec<data.UsageReading> = [data.UsageReading { provider: "codex", failed: true }]
+    let (other, _) = went(bar, .Ok(failed.clone()))
+    assert other.quotas.count({ q => q.provider == "Codex" }) == 2 && other.quotas.all({ q => q.source == .ExternalCli })
+    let (kept, _) = went(World {}, .Ok(failed))
     assert said(kept) == "Codex: T3 Code couldn't read its limits."
-}
-
-test "only this Mac is ever asked" {
-    for (typed, want) in [
-        ("", "http://127.0.0.1:8317"), ("http://localhost:9000", "http://127.0.0.1:9000"), ("http://127.0.0.1:9000/", "http://127.0.0.1:9000"), ("http://[::1]:9000", "http://[::1]:9000"), ("localhost:9000", "http://127.0.0.1:9000"),
-        ("http://example.com:8317", ""), ("https://127.0.0.1:8317", ""), ("http://127.0.0.1.example.com", ""), ("http://localhost@example.com", ""), ("http://a:b@127.0.0.1:1", ""), ("http://0.0.0.0:8317", ""), ("http://127.0.0.1:8317/other", ""), ("file:///etc", ""), ("192.0.2.1", ""),
-        ("http://127.0.0.1:0", ""), ("http://127.0.0.1:8317/?x=1", ""),
-    ] {
-        std.test.assert_eq(typed, local_address(typed) ?? "", want.clone())
-        if want == "" {
-            let (shot, world) = went(World {}, no_t3(), typed)
-            assert world.asked.is_empty() && shot.troubles.any({ t => t.source == .CliProxy && t.why.contains("this Mac") })
-        }
-    }
-}
-
-test "without a key nobody is asked, and a key that was refused isn't sent again" {
-    let (none, quiet) = went(World { key: .None }, no_t3())
-    assert quiet.asked.is_empty() && none.troubles.any({ t => t.source == .CliProxy && t.why.contains("management key") })
-    for status in [401u32, 403] {
-        let (_, world) = went(World { status, says: .Some("{\"error\":\"$KEY\"}") }, no_t3(), "", 6)
-        assert world.asked.len() == 1
-    }
-    let (_, busy) = went(World { status: 500 }, no_t3(), "", 3)
-    assert busy.asked.len() == 3
 }
 
 test "a usage command runs only when nobody else knows, for three seconds, and only the two by name" {
@@ -115,28 +59,26 @@ test "a usage command runs only when nobody else knows, for three seconds, and o
         ("codexbar", BAR, "Codex (m…@example.com), 5-hour: 72% left, resets in 1h\nCodex (m…@example.com), Weekly: 41% left\nCursor: a usage command couldn't read its limits."),
         ("ai-usage-cli", CLI, "Claude, 5-hour: 56% left\nClaude, Weekly: 93% left\nCodex: a usage command couldn't read its limits."),
     ] {
-        let (shot, world) = went(World { key: .None, prints: [(tool.clone(), prints.clone())] }, no_t3())
+        let (shot, world) = went(World { prints: [(tool.clone(), prints.clone())] }, no_t3())
         std.test.assert_eq(tool, said(shot), want.clone())
         for run in world.runs { assert run.timeout_ms == 3_000 && run.reads && run.env.is_empty() && run.input == "" && (run.tool == "codexbar" && run.args == ["--format", "json"] || run.tool == "ai-usage-cli" && run.args == ["--json"]) }
         assert world.runs.len() == if tool == "codexbar" { 1 } else { 2 }
     }
-    let (_, spared) = went(World { key: .None, prints: [("codexbar", BAR)] }, has_t3("codex"))
-    assert spared.runs.is_empty()
 }
 
 test "whatever a source says, the round goes on and nothing it said in its own words is passed on" {
-    for says in ["", "null", "[]", "{", "{\"files\":7}", "{\"files\":[{\"provider\":\"claude\",\"quota\":{\"signals\":{\"Anthropic-Ratelimit-Unified-5h-Utilization\":\"NaN\"}}}]}", "made-up-cookie-value ${"[".repeat(5_000)}"] {
-        let (shot, _) = went(World { says: .Some(says.clone()), prints: [("codexbar", says.clone()), ("ai-usage-cli", says.clone())] }, no_t3())
-        assert shot.quotas.is_empty() && said(shot) == data.NO_USAGE && shot.troubles.len() == 3
+    for says in ["", "null", "[]", "{", "{\"providers\":7}", "made-up-cookie-value ${"[".repeat(5_000)}"] {
+        let (shot, _) = went(World { prints: [("codexbar", says.clone()), ("ai-usage-cli", says.clone())] }, no_t3())
+        assert shot.quotas.is_empty() && said(shot) == data.NO_USAGE && shot.troubles.len() == 2
     }
     for fault in [outside.Fault.NotReady, .TimedOut, .Unreachable, .DryRun] {
-        let (shot, _) = went(World { says: .None, fault }, no_t3())
-        assert shot.quotas.is_empty() && shot.troubles.len() == 3
+        let (shot, _) = went(World { fault }, no_t3())
+        assert shot.quotas.is_empty() && shot.troubles.len() == 2
     }
 }
 
 test "no key, cookie, path or whole address is in what comes out of any source" {
-    let worlds: Vec<World> = [World {}, World { key: .None, prints: [("codexbar", BAR)] }, World { key: .None, prints: [("ai-usage-cli", CLI)] }, World { status: 401, says: .Some(KEY) }, World { says: .None }]
+    let worlds: Vec<World> = [World {}, World { prints: [("codexbar", BAR)] }, World { prints: [("ai-usage-cli", CLI)] }, World { prints: [("codexbar", KEY)] }]
     for world in worlds {
         let (shot, _) = went(world, .Err(outside.Failed { fault: .Refused, why: "T3 Code refused it.", quoted: "Bearer $KEY" }))
         let out: str = "${std.json.encode<data.UsageSnapshot>(shot)}\n${said(shot)}"

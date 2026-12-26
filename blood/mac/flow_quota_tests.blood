@@ -26,16 +26,3 @@ test "the bar answers from what the window has, and asks the engine nothing for 
     r.hear(.Voice { what: .Heard("how much quota do I have left?") })
     assert r.a.window.command.bar.is_open() && r.says("Codex, 5-hour: 8% left") && r.commands().is_empty()
 }
-
-test "an address that is typed in Settings goes to the engine after a pause" {
-    let r = at_home()
-    r.hear(.Do { it: .Settings })
-    r.press("Integrations")
-    let _ = r.commands()
-    r.press("CLIProxyAPI address")
-    r.hear(.Prefs { what: .Proxy { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "http://127.0.0.1:9000" } } } })
-    assert r.says("http://127.0.0.1:9000")
-    r.hear(.Prefs { what: .Save { n: 1 } })
-    let sent = r.commands()
-    assert sent.len() == 1 && sent[0].1 == .App(.Set { key: "usage.cliProxyUrl", value: "\"http://127.0.0.1:9000\"" })
-}
