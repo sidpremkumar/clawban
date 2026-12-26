@@ -17,7 +17,7 @@ pub fn Call.may_come_from(call: Call, from: Option<Program>) -> bool {
         .Quit | .Granted { .. } => program == .App
         .Workshop(what) => what.may_come_from(program), .Memory(what) => program == .App && !(what is .Answer { .. })
         .Act(ask) => match program {
-            .App => ask.by == .User && !(ask.command is .Noticed(_)) && !(ask.command is .Card(.MoveIssue { .. })) && !(ask.command is .Card(.PushIssue(_))) && !(ask.command is .Crew(.Settle { .. } | .Reviewing { .. }))
+            .App => ask.by == .User && !(ask.command is .Noticed(_)) && !(ask.command is .Card(.MoveIssue { .. })) && !(ask.command is .Card(.PushIssue(_))) && !(ask.command is .Crew(.Settle { .. } | .Reviewing { .. } | .Deckhand { .. } | .Deckhanded { .. }))
             .Server => ask.by != .User && ask.by != .Clawban && ask.command.has_tool()
             .Workshop => false
         }

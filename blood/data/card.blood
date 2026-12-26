@@ -144,12 +144,16 @@ pub struct Reminder { pub count: u32, pub last_at: base.Moment, pub since: base.
     @std.Json(omit_empty: true) pub agent: Option<json.Kept<Agent>> = .None
     /// `.None` is false, as for every `Option<bool>` of a card but `auto_move`.
     @std.Json(omit_empty: true) pub allow_slash_passthrough: Option<bool> = .None
+    /// Where it came last and when, as far as its board's deckhands need to know: `deckhand.blood`.
+    @std.Json(omit_empty: true) pub arrived: Option<json.Kept<Arrival>> = .None
     /// Whether the card moves with its agent; `.None` is true.
     @std.Json(omit_empty: true) pub auto_move: Option<bool> = .None
     @std.Json(omit_empty: true) pub auto_move_off_by_move: Option<bool> = .None
     @std.Json(rename: "boardID") pub board_id: base.Id<base.of.Board>
     @std.Json(rename: "columnID") pub column_id: base.Id<base.of.Column>
     pub created_at: base.Moment
+    /// What the board's deckhands did on it, the newest last.
+    @std.Json(omit_empty: true) pub deckhand_runs: Vec<json.Kept<DeckhandRun>> = []
     /// Changed here since Linear last heard of it.
     pub dirty: bool = false
     @std.Json(omit_empty: true) pub due_date: Option<base.Moment> = .None
