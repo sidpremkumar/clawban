@@ -51,6 +51,8 @@ fn Standing.words(is: Standing) -> str {
     }
 }
 
+fn Standing.mood(is: Standing) -> kit.Bearing { match is { .Ready => .Ready, .Working => .Works, .NeedsUser => .Asks, .Failed | .Interrupted | .Gone => .Down, .Unseen | .Starting => .Asleep } }
+
 /// The same for the eye, beside a dot, where there is something to say.
 priv fn draw_word(mut v: ui.View<In>, is: Standing, t: kit.Theme) {
     if is is .Ready | .Unseen { return }
@@ -96,7 +98,7 @@ priv fn draw_bar(mut v: ui.View<In>, s: Panel, k: Known, t: kit.Theme) {
         let pulls: Vec<data.Pull> = if s.row_on_show(k) is .Some(row) { row.pulls.clone() } else { [] }
         if k.agent is .Some((title, who)) { draw_agent(mut v, title, who, k.captain is .Some(_), s.chats().len() > 0, pulls, t) }
         else if k.captain is .Some(captain) {
-            let (alone, bare) = (k.minion is .None, !s.has_line(k))
+            let (alone, bare) = (k.minion is .None, !s.has_line(k, t))
             // Where there is little room the menu alone has it.
             let app = s.room_width() >= t.scaled(340.0)
             if bare { draw_state(mut v, "state", "Captain", captain.is, false, t) }
@@ -113,7 +115,7 @@ priv fn draw_bar(mut v: ui.View<In>, s: Panel, k: Known, t: kit.Theme) {
         }
         kit.icon_button(mut v, "close", "Close", "xmark", kit.ButtonLook { tip: "Close the panel" }, t, .Close)
     }
-    if s.has_line(k) { draw_line(mut v, s, k, t) }
+    if s.has_line(k, t) { draw_line(mut v, s, k, t) }
 }
 
 /// The bar over the board's chat, a mission's or the message board. Over a chat it says how whoever has it is.
@@ -161,7 +163,7 @@ fn Known.about(k: Known, has_rex: bool) -> str {
 }
 
 priv fn draw_nobody(mut v: ui.View<In>, s: Panel, k: Known, t: kit.Theme) {
-    kit.empty_state(mut v, "nobody", .Empty, "sailboat", "No captain for this board", k.about(s.has_rex), t) { mut v =>
+    kit.empty_state(mut v, "nobody", .Vacant, "sailboat", "No captain for this board", k.about(s.has_rex), t) { mut v =>
         v.col("buttons", ui.Box { w: .Hug, align: .Center, gap: kit.SPACE_LG }) { mut v =>
             if k.works is .Nowhere { return kit.button(mut v, "settings", "Board Settings…", kit.ButtonLook { kind: .Primary }, t, .Settings) }
             let starting = s.is_changing(k, .Captain)

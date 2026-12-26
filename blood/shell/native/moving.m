@@ -45,13 +45,14 @@ static const struct { CGFloat part, peak; CFTimeInterval seconds; } BANDS[] = { 
 
 + (ShellMoving *)forSlot:(uint32_t)slot {
     uint32_t motion = (slot - MOVING_SLOTS) / TONES;
-    return [[(motion >= WAVE_LISTENS && motion <= WAVE_LANDS ? ShellWave.class : ShellMoving.class) alloc] initWithSlot:slot];
+    Class class = motion == AVATAR ? ShellAvatar.class : motion >= WAVE_LISTENS && motion <= WAVE_LANDS ? ShellWave.class : ShellMoving.class;
+    return [[class alloc] initWithSlot:slot];
 }
 - (instancetype)initWithSlot:(uint32_t)slot {
     self = [super initWithFrame:NSZeroRect];
     _motion = (slot - MOVING_SLOTS) / TONES;
     _tone = slot % TONES;
-    if (_motion >= FLAIR_MOTIONS) _flair = [[ShellFlair alloc] initWithMotion:_motion tone:_tone in:self];
+    if (_motion >= FLAIR_MOTIONS && _motion < AVATAR) _flair = [[ShellFlair alloc] initWithMotion:_motion tone:_tone in:self];
     self.wantsLayer = YES;
     self.accessibilityElement = NO;
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(redraw) name:SHELL_TINTED object:nil];
