@@ -356,3 +356,109 @@ test "without an engine what is there stays, and nothing is sent" {
     b.s.apart = "The engine stopped."
     assert b.says().contains("Clawban's engine isn't connected")
 }
+
+/// One project with that many cards in six columns: every fourth is a subtask, every tenth is in a mission, and every fifth waits for the user.
+priv fn crowded(cards: u64) -> Seat {
+    let (a, page, missions) = (empty(), samples.board(), samples.missions())
+    let roles: [data.ColumnRole] = [.Backlog, .Todo, .InProgress, .Triage, .Done, .Canceled]
+    page.board.columns = [json.keep(data.Column { id: samples.id(0x500 + i), name: "Column $i", role: roles[i] }) for i in 0..roles.len()]
+    let first = page.cards[0].clone()
+    page.cards = [data.CardRow {
+        id: samples.id(0x1000 + i), column: samples.id(0x500 + i % roles.len()), title: "Rope number $i, which hangs at the north pier", agent: if i % 3 == 0 { .Some(.Running) } else { .None }
+        parent: if i % 4 == 3 { .Some(samples.id(0x1000 + i - 3)) } else { .None }, mission: if i % 10 == 9 { .Some(samples.id(2)) } else { .None }, ..first.clone()
+    } for i in 0..cards]
+    missions.missions[1].stages[0].stage.card_id = .Some(samples.id(0x1000))
+    let asks: Vec<data.ActionItem> = [data.ActionItem { id: data.ActionId { subject: row.id.text(), generation: "1" }, verb: .TryIt, subject_id: row.id.text(), blocking: false, what: .Card { row: row.clone(), requests: [] } } for row in page.cards if row.id.uuid.lo % 5 == 0]
+    a.s.look(NOW)
+    a.s.take(.Boards, .Boards(data.BoardsPage { agents: [], boards: [data.BoardRow { id: page.board.id, name: "Harbour", symbol: "tray", open: 1 }] }), 1)
+    a.s.take(.NeedsYou, .Own(.NeedsYou(data.NeedsYouPage.of(asks, NOW))), 1)
+    a.s.take(.Missions(page.board.id), .Missions(missions), 1)
+    a.s.take(.Board(page.board.id), .Board(page), 1)
+    a
+}
+/// The mission of `crowded`, whose messages go to the captain: who that is stands on the board's page.
+priv fn ropes() -> Subject { .Mission { board: samples.id(9), mission: samples.id(2) } }
+/// 50 letters in the box and 50 turns of the wheel over the list.
+priv fn Seat.is_busy(mut a: Seat) {
+    for i in 0..50u64 {
+        a.s.on(typing("Rope $i"), mut a.cmds)
+        a.s.on(.List { what: .LineDown }, mut a.cmds)
+    }
+}
+
+test "what is typed, scrolled or done on the board leaves the list alone, and what changes it makes it anew" {
+    let a = crowded(300)
+    a.s.opens(ropes())
+    let calm: Vec<In> = [
+        typing("Slower"), .Say, .List { what: .LineDown }, .Talk { what: .LineDown }, .Detail { what: .LineDown }, .Layer { what: .Close }, .Filter { what: .Layer { what: .Close } }
+        .Tab { pick: kit.Pick { ix: 0, focus: .None } }, .Half { pick: kit.Pick { ix: 1, focus: .None } }, .Show(.Captain(samples.id(9))), .Try { act: .Start }, .Board { what: .Shut }
+        .Form { key: "older", ask: "q0", what: .Words { what: .Leave } }
+    ]
+    // An empty list stays empty until somebody fills it.
+    for what in move calm {
+        a.s.items = []
+        a.s.on(move what, mut a.cmds)
+        assert a.s.items.is_empty()
+    }
+    // A tab shows its own parts all the same.
+    assert a.s.parts == [Part.Try, .Checks]
+    a.s.on(.Tab { pick: kit.Pick { ix: 1, focus: .None } }, mut a.cmds)
+    assert a.s.items.is_empty() && a.s.parts.contains(.Controls) && a.s.parts.contains(.Stages(2))
+    let lively: Vec<In> = [.Turn { key: "state-Done" }, .Back, .Open(ropes()), .Mode { pick: kit.Pick { ix: 1, focus: .None } }, .Filter { what: .Pick { ix: 0 } }]
+    for what in move lively {
+        a.s.items = []
+        a.s.on(move what, mut a.cmds)
+        assert a.s.items.len() > 300
+    }
+}
+
+test "a letter and a turn of the wheel cost the same with 300 cards as with 75, and the list four times as much and not sixteen" {
+    let (typed, listed): (Vec<u64>, Vec<u64>) = ([], [])
+    for cards in [75u64, 300] {
+        let a = crowded(cards)
+        a.s.opens(ropes())
+        a.is_busy()
+        let before = std.perf.heap_allocs()
+        a.is_busy()
+        typed.push(std.perf.heap_allocs() - before)
+        let from = std.perf.heap_allocs()
+        a.s.relist()
+        listed.push(std.perf.heap_allocs() - from)
+    }
+    assert typed[1] <= typed[0] + 8
+    assert listed[1] <= listed[0] * 5
+}
+
+test "the columns copy a board's page only when it is a new one" {
+    let a = crowded(300)
+    a.s.mode = .Columns
+    let now = screens.board.Now { at: NOW }
+    a.s.arrange(now, mut a.cmds)
+    assert a.s.columns.on_show() == .Some(samples.id(9))
+    let costs: Vec<u64> = []
+    for _ in 0..2u64 {
+        let _ = a.says()
+        let before = std.perf.heap_allocs()
+        a.s.arrange(now, mut a.cmds)
+        let _ = a.says()
+        costs.push(std.perf.heap_allocs() - before)
+        // What no column shows: whoever copies the page pays for it.
+        a.s.reads_of[0].page.repos = [data.Named { id: "/harbour/$i", name: "The ropes of the north pier, number $i" } for i in 0..5_000u64]
+    }
+    assert costs[1] <= costs[0] + 100
+    a.s.reads_of[0].page.cards.truncate(1)
+    a.s.reads_of[0].revision = 2
+    a.s.arrange(now, mut a.cmds)
+    let words = a.says()
+    assert words.contains("Rope number 0,") && !words.contains("Rope number 1,")
+}
+
+/// Only a gross fault should break this: without optimisation it took 1 ms, and 5 s when each card copied its board's page.
+test "with 300 cards 50 letters, 50 turns of the wheel and a new list are soon done (timed)" {
+    let a = crowded(300)
+    a.s.opens(ropes())
+    let start = std.perf.now_ns()
+    a.is_busy()
+    a.s.relist()
+    assert std.perf.now_ns() - start < 1_000_000_000
+}
