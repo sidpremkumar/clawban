@@ -25,6 +25,8 @@ priv fn Rig.goes(mut r: Rig, on: sidebar.On) { r.hear(.Side { what: .Go(on) }) }
 priv fn Rig.sent_from_home(mut r: Rig) -> Vec<data.Command> { [one.1.clone() for one in r.commands()] }
 /// What the engine is told of what the user saw.
 priv fn Rig.marks(mut r: Rig) -> Vec<data.Command> { [one.clone() for one in r.sent_from_home() if one is .Journal(.MarkSeen { .. })] }
+/// When the user was caught up last, as the next start of the app has it.
+priv fn Rig.kept(r: Rig) -> Option<base.Moment> { r.a.window.left.value.home.value.caught_at }
 /// The time of the toast is over.
 priv fn Rig.waits_out(mut r: Rig) { r.hear(.Home { what: .Sure { n: r.a.window.home.screen.presses } }) }
 
@@ -51,8 +53,46 @@ test "neither a look, a scroll nor half an hour elsewhere moves the mark of what
     r.press("Caught up")
     assert r.marks().is_empty() && r.says("You're caught up")
     r.waits_out()
-    assert r.marks() == [data.Command.Journal(.MarkSeen { through_seq: 47 })]
-    assert r.a.window.left.value.home.value.caught_at == .Some(r.a.window.side.now) && !r.says("You're caught up")
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Journal(.MarkSeen { through_seq: 47 }) && r.kept() is .None && !r.says("You're caught up")
+    // The time of the press is kept, and only once the engine has it.
+    let (at, rests) = (r.a.window.side.now, r.a.window.rests)
+    r.clock(101)
+    r.came(.Ended { n: sent[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+    assert r.kept() == .Some(at) && r.a.window.rests > rests
+}
+
+test "a mark that never reaches the engine, or that it refuses, is kept nowhere, and Home shows again what was decided" {
+    let r = homely()
+    r.press("Caught up")
+    r.came(.Apart { why: data.Refused { why: "The engine stopped." }, gave_up: false })
+    r.waits_out()
+    assert r.marks().is_empty() && r.kept() is .None && !r.says("You're caught up")
+    assert r.says("Clawban Decided For You") && r.says("Nothing was marked as seen")
+    r.came(.Joined)
+    r.clock(1)
+    // The toast lies over the button.
+    r.press("Dismiss notification")
+    r.press("Caught up")
+    assert !r.says("Clawban Decided For You")
+    r.waits_out()
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 is .Journal(.MarkSeen { .. })
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "The disk is full.", quoted: "" }) })
+    assert r.kept() is .None && r.says("The disk is full.") && r.says("Clawban Decided For You")
+}
+
+test "what was caught up goes to the engine once its time is over, without waiting for the user's next move" {
+    let r = homely()
+    r.press("Caught up")
+    let now: u64 = 0
+    while r.a.window.orders.is_empty() && r.w.next_deadline_ns() is .Some(at) && at < 60_000_000_000 {
+        now = at
+        r.w.input_with(mut r.a, .Tick { now_ns: now }, shown, heard)
+    }
+    // The loop runs timers, waits, and only then gives the engine what they asked for. So another one has to end that wait.
+    assert r.a.window.home.screen.is_sure && r.w.next_deadline_ns() is .Some(next) && next <= now + 20_000_000
+    assert r.marks().len() == 1
 }
 
 test "Undo in the toast brings back what happened, and nothing went to the engine" {

@@ -143,11 +143,17 @@ pub fn Mission.note_defaults(mut m: Mission, at: base.Moment) {
 /// The reason of the record that took the place of `id`.
 pub fn revised_from(id: str) -> str { "Revised by the user from $id" }
 
-/// What an agent says it assumes from now on. What the user has put other words for doesn't come back.
+/// The assumptions that hold in the user's own words.
+pub fn Mission.users_defaults(m: Mission) -> Vec<str> { [one.value.text.clone() for one in m.default_records if one.value.status == .Active && one.value.reason.starts_with(revised_from(""))] }
+
+/// What an agent says it assumes from now on. What the user has put other words for doesn't come back, and their words stay, also when they
+/// are what an agent assumed before.
 pub fn Mission.set_defaults(mut m: Mission, texts: [str], at: base.Moment) {
     let since = m.updated_at
     m.note_defaults(since)
-    m.agent_defaults = [text.clone() for text in texts if !m.default_records.any({ one => one.value.status == .Revised && one.value.text == text })]
+    let own = m.users_defaults()
+    m.agent_defaults = [text.clone() for text in texts if own.contains(text) || !m.default_records.any({ one => one.value.status == .Revised && one.value.text == text })]
+    for text in own { if !m.agent_defaults.contains(text) { m.agent_defaults.push(text.clone()) } }
     m.note_defaults(at)
 }
 
