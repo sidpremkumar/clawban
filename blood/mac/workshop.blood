@@ -928,6 +928,7 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                 .OpenMultiverseSlot { slot, url, token, zoom } => {
                     shell.Stages.set_zoom(h, slot, zoom)
                     provide { WkStage(h, slot, token) } { let _ = workshop.LiveSurface.open(url) }
+                    shell.Stages.uncover(h, slot, a.window.workshop.screen.seam_of(slot))
                     a.window.workshop.open_host = .Some(h)
                     changed = true
                 }

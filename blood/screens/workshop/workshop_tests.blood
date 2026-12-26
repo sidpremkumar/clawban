@@ -769,3 +769,68 @@ test "what was picked in one run of an app is gone with the next run" {
     r.on(.DispatchPinToCaptain)
     assert r.a.s.latest_pin().is_none() && r.a.s.outs.is_empty() && r.says("from an earlier run of the app")
 }
+
+/// Three Worlds of one repository, with the one of `at` on the canvas.
+priv fn three_worlds(at: str, width: f32 = 1280.0) -> Rig {
+    let r = rig(width, 900.0)
+    r.a.s.apply_page(page_of([live("w-a", "/work/a", "base", 42100), live("w-b", "/work/a", "fix", 42101), live("w-c", "/work/a", "alt", 42102)]))
+    r.on(.SwitchWorld { id: data.WorldId.new(at) })
+    r
+}
+
+test "Compare opens from the shared divider: the World on the canvas stays, and those beside it uncover away from it" {
+    let r = three_worlds("w-b")
+    r.on(.ToggleMultiverse)
+    let s = r.a.s
+    // No World changes its place for it: base, fix, alt.
+    assert s.multiverse.worlds.len() == 3 && s.multiverse.worlds[0].branch == "base" && s.multiverse.worlds[1].branch == "fix" && s.multiverse.worlds[2].branch == "alt"
+    assert s.seam_of(s.slot) == 2 && s.seam_of(s.slot_b) == 0 && s.seam_of(s.slot_c) == 1
+    // The World on the canvas is the last one: all the others have their divider on the right.
+    let last = three_worlds("w-c")
+    last.on(.ToggleMultiverse)
+    assert last.a.s.seam_of(last.a.s.slot) == 2 && last.a.s.seam_of(last.a.s.slot_b) == 2 && last.a.s.seam_of(last.a.s.slot_c) == 0
+    // Two Worlds, and once Compare is closed nothing has a divider.
+    let two = rig()
+    two.a.s.apply_page(page_of([live("w-a", "/work/a", "base", 42100), live("w-b", "/work/a", "fix", 42101)]))
+    two.on(.SwitchWorld { id: data.WorldId.new("w-b") })
+    assert two.a.s.seam_of(two.a.s.slot) == 0
+    two.on(.ToggleMultiverse)
+    assert two.a.s.seam_of(two.a.s.slot) == 2 && two.a.s.seam_of(two.a.s.slot_b) == 0
+    two.on(.ToggleMultiverse)
+    assert two.a.s.seam_of(two.a.s.slot) == 0 && two.a.s.seam_of(two.a.s.slot_b) == 0
+}
+
+test "Compare in a narrow window uncovers only what it shows, away from a pane that is there" {
+    let r = three_worlds("w-c", 900.0)
+    let _ = r.a.s.set_canvas_width(820.0)
+    r.on(.ToggleMultiverse)
+    let s = r.a.s
+    let on: Vec<u32> = []
+    for at in r.w.surfaces() { on.push(at.slot_id) }
+    assert s.narrow_compare() && on.len() == 2
+    // One of the two stays, the other comes out from beneath it, and the World that has no pane has no divider.
+    assert on.filter({ slot => s.seam_of(slot) == 0 }).len() == 1
+    for slot in [s.slot, s.slot_b, s.slot_c] { assert on.contains(slot) || s.seam_of(slot) == 0 }
+}
+
+test "the headers and the pages of Compare are level in its first frame, and each says that it loads until it is there" {
+    let r = three_worlds("w-b")
+    r.on(.ToggleMultiverse)
+    let first = r.w.surfaces()[0].rect
+    assert r.w.surfaces().len == 3
+    for one in r.w.surfaces() { assert one.rect.y == first.y && one.rect.h == first.h && one.rect.w == first.w }
+    assert r.says("base") && r.says("fix") && r.says("alt")
+    assert r.count_says("Loading") == 3
+    assert r.count_says("Ready") == 0 && r.says("Comparing 3 branches") && !r.says("branches match")
+    // fix and alt are there, and base still starts.
+    for slot in [r.a.s.slot_b, r.a.s.slot_c] { let _ = r.a.s.on_multiverse_event(slot, .Loaded { url: "" }, 100) }
+    r.step()
+    assert r.count_says("Loading") == 1 && r.count_says("Ready") == 2
+    assert r.w.surfaces()[0].rect.y == first.y && r.w.surfaces()[0].rect.x == first.x && !r.says("branches match")
+    let _ = r.a.s.on_multiverse_event(r.a.s.slot, .Loaded { url: "" }, 150)
+    r.step()
+    assert r.count_says("Ready") == 3 && r.says("All 3 branches match")
+    let _ = r.a.s.on_multiverse_event(r.a.s.slot, .Failed { why: "Could not connect to the server." }, 200)
+    r.step()
+    assert r.count_says("Loading") == 0 && r.says("Didn't load") && !r.says("branches match")
+}
