@@ -1178,6 +1178,38 @@ test "a line over the title when there is something for it, and the due date by 
     }
 }
 
+test "a card that is with another one's agent has a line for it in place of Start, and one in review has neither" {
+    let start: Card = Card { id: "x", title: "X", agent: .None { can_start: true }, due: .Some(Due { text: "Friday" }) }
+    let with: Option<With> = .Some(With { name: "Backlog 1", state: "working" })
+    let slot = Slot { col: 0, ix: 0 }
+    for zoom in [0.7f64, 1.0, 1.8] {
+        let heights: Vec<f32> = []
+        for (card, starts) in [(start.clone(), true), (Card { with: with.clone(), ..start.clone() }, false), (Card { in_review: true, ..start.clone() }, false), (Card { in_review: true, can_take_over: true, ..start.clone() }, false)] {
+            let r = one_card(card.clone())
+            r.a.t = kit.Theme.new(.Dark, .Mac, kit.Zoom.nearest(zoom))
+            r.settle()
+            let body = r.a.b.card_id(slot).child("face").child("body")
+            let line = r.rect(body.child("with").child("card"))
+            assert (r.rect(body.child("actions").child("start")).w > 0.0) == starts && (line.w > 0.0) == card.with.is_some()
+            // The due date is said once.
+            assert (r.rect(body.child("meta")).w > 0.0) != (r.rect(body.child("actions").child("due")).w > 0.0)
+            assert card.with.is_none() || line.y + line.h <= r.card(0, 0).y + r.card(0, 0).h && line.x + line.w <= r.card(0, 0).x + r.card(0, 0).w
+            assert r.rect(body.child("works")).w <= 0.0 && r.rect(body.child("holds")).w <= 0.0
+            // The menu has it all the same.
+            assert r.a.b.card_menu<In>(slot, { what => what.clone() }).lines().contains("Start Agent in T3")
+            heights.push(r.card(0, 0).h)
+        }
+        assert heights[2] < heights[1] && heights[1] < heights[2] + 30.0 * zoom.to_f32()
+    }
+    // Before it is laid out it is guessed as high as it will be, about.
+    let bare = Card { id: "x", title: "X", issue: "HRB-1", agent: .None { can_start: true }, in_review: true }
+    for card in [bare.clone(), Card { with, in_review: false, ..bare.clone() }] { assert (guess(card) - one_card(card.clone()).card(0, 0).h).abs() < 12.0 }
+    let r = one_card(Card { with: .Some(With { name: "Backlog 1", state: "failed" }), ..start })
+    assert r.hears("with Backlog 1, failed") && r.a.b.card_menu<In>(slot, { what => what.clone() }).lines().contains("may already do this")
+    r.click(r.a.b.card_id(slot).child("face").child("body").child("with").child("card").child("press"))
+    assert r.outs() == [Out.Pressed { card: "x", what: .With }]
+}
+
 test "a stuck loop says its headline once" {
     for (why, seen) in [("CI failed 3 times", 1u64), ("Agent failed", 2)] {
         let r = rig([Column { id: "a", title: "A", color: kit.white(0.5), cards: [Card { id: "x", title: "X", stuck: "CI failed 3 times", agent: .Failed { why: why.clone(), detail: "" } }] }])

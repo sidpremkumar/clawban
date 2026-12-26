@@ -34,7 +34,7 @@ pub struct Pull {
 /// What the agent on a card does, or wants.
 @derive(Eq, Show)
 pub enum Agent {
-    /// None yet. `can_start` offers one.
+    /// None yet. `can_start` offers one, in the card's menu and mostly on its face: `Card.offers_start`.
     None { can_start: bool }
     Starting
     /// `help`, here and in `Holding`: why the card stays in its column, and where it goes next.
@@ -47,6 +47,10 @@ pub enum Agent {
     /// Anything else worth a line, such as "Agent finished 2 hours ago"; or nothing.
     Quiet { says: str }
 }
+
+/// The card over this one whose agent may do this one's work too: its name, and in a word how that agent does.
+@derive(Eq, Show)
+pub struct With { pub name: str, pub state: str }
 
 /// Whose an issue is.
 @derive(Eq, Show)
@@ -66,6 +70,10 @@ pub struct Card {
     pub parent: str = ""
     pub subtasks: Option<Subtasks> = .None
     pub agent: Agent = .None { can_start: false }
+    /// Only for a card without an agent of its own.
+    pub with: Option<With> = .None
+    /// Its work is done and waits for review, so its face offers no start.
+    pub in_review: bool = false
     /// Its agent keeps failing the same way: the words of its badge, and what went wrong.
     pub stuck: str = ""
     pub stuck_by: str = ""
@@ -105,6 +113,9 @@ pub struct Card {
     /// Whether this card can open its branch World directly in Workshop as Owned.
     pub can_take_over: bool = false
 }
+
+/// Whether there is a Start button on its face. Its menu goes by `can_start` alone.
+fn Card.offers_start(c: Card) -> bool { c.agent is .None { can_start: true } && c.with.is_none() && !c.in_review }
 
 pub fn Card.app(c: Card) -> str { if c.in_rex { "Rex" } else { "T3" } }
 

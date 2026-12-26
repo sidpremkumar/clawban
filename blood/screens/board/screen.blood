@@ -457,6 +457,7 @@ priv fn Screen.pressed(mut s: Screen, card: str, what: board.Press, mut cmds: ui
         .PullOnGitHub => if s.row(card) is .Some(row) && row.pulls.len() > 0 { s.opens(row.pulls[0].url, .GitHub) }
         .CopyPull => if s.row(card) is .Some(row) && row.pulls.len() > 0 { s.outs.push(.Copy { text: row.pulls[0].url.clone() }) }
         .Parent => if s.row(card) is .Some(row) && row.parent is .Some(whole) { s.show_card(whole, mut cmds) }
+        .With => if s.page is .Some(page) && s.row(card) is .Some(row) && page.agent_over(row, { whole => page.place(whole) }) is .Some(ix) { s.outs.push(.Go(.Card(page.cards[ix].id))) }
         .LinkIssue => s.outs.push(.Go(.LinkIssue(id)))
         .Labels => s.outs.push(.Go(.Labels(id)))
         .Thread => s.outs.push(.Go(.Thread(id)))

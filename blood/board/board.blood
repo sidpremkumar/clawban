@@ -8,6 +8,8 @@ pub enum Press {
     Start, Answer, Chat, OpenApp, Pulls
     /// The page of its issue, or the card it is part of.
     Issue, Parent
+    /// The page of the card in `Card.with`.
+    With
     CopyIssue, LinkIssue
     /// Makes an issue in Linear for it.
     CreateTicket
@@ -209,9 +211,10 @@ priv const OUTSIDE: f32 = 24.0
 priv const REACH: f32 = 120.0
 
 /// How high a card's row will be, before it is laid out: a line of its title holds about 36 letters.
-priv fn guess(card: Card) -> f32 {
+fn guess(card: Card) -> f32 {
     let lines = std.num.min(card.title.len() / 36 + 1, 3)
-    46.0 + 15.0 * lines.to_f32() + (if card.agent is .None { can_start: false } { 0.0 } else { 40.0 })
+    let under: f32 = if !(card.agent is .None { .. }) || card.offers_start() { 40.0 } else if card.with.is_some() { 20.0 } else { 0.0 }
+    46.0 + 15.0 * lines.to_f32() + under
 }
 
 priv fn lane(col: Column) -> Lane {

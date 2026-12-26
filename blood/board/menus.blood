@@ -31,7 +31,7 @@ pub fn Board.card_menu<Msg>(b: Board, at: Slot, send: |In| -> Msg) -> shell.Menu
     if card.agent.is_there() {
         if card.moves is .Some(is) { m.choice("Auto-move with agent", send(press(card.id, .AutoMove)), is) } else { m.item_if(false, "Auto-move with agent", send(press(card.id, .AutoMove))) }
     }
-    if card.agent is .None { can_start: true } { m.item("Start Agent in ${card.app()}", send(press(card.id, .Start))) }
+    if card.agent is .None { can_start: true } { m.item(if card.with.is_some() { "Start Agent in ${card.app()} (the one it is with may already do this)" } else { "Start Agent in ${card.app()}" }, send(press(card.id, .Start))) }
     if card.agent.is_there() {
         if card.agent is .Waiting { .. } && !card.your_turn { m.item("Answer", send(press(card.id, .Answer))) }
         if card.chats { m.item("Open Chat", send(press(card.id, .Chat))) }

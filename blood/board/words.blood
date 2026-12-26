@@ -93,7 +93,7 @@ fn card_words(cols: [Column], at: Slot) -> str {
     let col = cols[at.col]
     let card = col.cards[at.ix]
     let out = "${card.title}, ${col.title}, ${at.ix + 1} of ${col.cards.len()}"
-    for part in [card.issue.clone(), if card.priority is .None { "" } else { "${card.priority.word()} priority" }, card.stuck.clone(), card.agent.words(), pull_words(card.pulls, false)] {
+    for part in [card.issue.clone(), if card.priority is .None { "" } else { "${card.priority.word()} priority" }, card.stuck.clone(), card.agent.words(), if card.with is .Some(with) { "with ${with.name}, ${with.state}" } else { "" }, pull_words(card.pulls, false)] {
         if part != "" { out.push(", "); out.push(part) }
     }
     out

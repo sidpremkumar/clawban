@@ -56,6 +56,27 @@ test "what is typed and picked under the start options starts the agent" {
     assert !r.says().contains("New worktree") && r.went(.Refused(data.Refused { why: "No." })) && r.a.s.has_draft()
 }
 
+test "a card whose parent has an agent says so, and Return starts no second one" {
+    for (status, says) in [(data.AgentStatus.Running, true), (.Completed, true), (.Failed, true), (.Missing, false)] {
+        let r = rig({ mut m =>
+            m.page.row.parent = .Some(id(3))
+            m.board.cards[1].parent = .Some(id(3))
+            // A parent of the parent counts too.
+            m.board.cards[0].parent = .Some(id(4))
+            m.board.cards[2].agent = .Some(status)
+        })
+        assert r.says().contains("The agent on Weather may already do this.") == says && r.focus_says().contains("Start agent") != says
+        r.press("Start agent")
+        assert r.outs() == started(data.Start {})
+    }
+    let mine = rig({ mut m =>
+        m.page.row.parent = .Some(id(3))
+        m.page.row.hands_off = true
+        m.board.cards[0].agent = .Some(.Running)
+    })
+    assert !mine.says().contains("may already do this")
+}
+
 test "two quick presses start one agent, and so does one more before the page shows it" {
     let r = ticketed()
     for ev in [ui.Input.Key { key: .Enter }, .Key { key: .Enter }, .Key { key: .Char { ch: ' ' } }] { r.w.input_with(mut r.a, ev, draw_shown, hear) }

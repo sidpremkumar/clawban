@@ -400,6 +400,23 @@ test "what a card's menu asks for goes to the engine once, and what needs a shee
     assert r.picks(22, .Press { what: .Answer }) == [Out.Go(.App(two))]
 }
 
+test "the line of a card that is with another one opens that card" {
+    let p = few()
+    p.cards[0] = with_agent(21, 11, "Paint the pier", .Running)
+    p.cards[1].parent = .Some(id(21))
+    p.cards[2].parent = .Some(id(22))
+    let r = rig(p)
+    for ix in 1..3 {
+        r.click(r.s.board.card_id(board.Slot { col: 0, ix }).child("face").child("body").child("with").child("card").child("press"))
+        let outs = std.mem.replace(mut r.s.outs, [])
+        assert outs.any({ one => one == .Go(.Card(id<base.of.Card>(21))) })
+    }
+    // Its agent is let go of before the press is heard.
+    r.p.cards[0].agent = .None
+    r.news()
+    assert r.picks(22, .Press { what: .With }).is_empty()
+}
+
 test "a card goes to another board, and a column gets sessions and its usual colour, by the user's word alone" {
     let r = rig(few())
     let (card, away) = (id<base.of.Card>(21), id<base.of.Board>(9))
