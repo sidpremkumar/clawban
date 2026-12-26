@@ -106,6 +106,25 @@ test "Undo in the toast brings back what happened, and nothing went to the engin
     assert r.marks().is_empty() && r.a.window.left.value.home.value.caught_at.is_none()
 }
 
+test "what sinks or comes up goes to the native side right after its frame, once, and leaves the toast free" {
+    provide { shell.Stages } {
+        let r = homely()
+        assert r.a.window.home.screen.recess.is_none()
+        for name in ["Caught up", "Undo"] {
+            r.press(name)
+            let .Some(it) = r.a.window.home.screen.recess else { assert false; return }
+            assert it.lifts == (name == "Undo") && !it.rows.is_empty()
+            let toast = r.a.window.home.screen.over
+            assert toast.w > 0.0
+            for row in it.rows { for part in row.shows { assert part.x + part.w <= toast.x || part.x >= toast.x + toast.w || part.y >= toast.y + toast.h || part.y + part.h <= toast.y } }
+            // The loop wakes for it without another event.
+            assert shell.App.due(r.a) == .Some(r.a.window.asked)
+            r.a.sync_home(.Some(0))
+            assert r.a.window.home.screen.recess.is_none() && shell.App.due(r.a) != .Some(r.a.window.asked)
+        }
+    }
+}
+
 test "Home opens what happened by itself only as the user comes back after half an hour, and never under their hands" {
     let r = homely()
     r.goes(.Work)

@@ -638,6 +638,7 @@ impl shell.App<Win, Msg> for Mac {
         if a.window.panel.measured(scene, now_ns) { moved = true }
         let _ = a.window.card.slide.shown(a.window.card_fold(), now_ns)
         // Those that can have a secret in a field hear of a window without them, too.
+        a.window.covers_home(scene)
         if a.window.home.screen.measured(scene) { moved = true }
         if a.window.work.screen.measured(scene, now_ns) { moved = true }
         if a.window.memory.screen.measured(scene) { moved = true }
@@ -666,12 +667,12 @@ impl shell.App<Win, Msg> for Mac {
         let had = a.window.orders.len()
         a.window.heed_chat(a.window.chats.screen.take())
         a.window.read()
-        if a.window.orders.len() > had || !a.window.workshop.screen.outs.is_empty() { a.window.asked += 1 }
+        if a.window.orders.len() > had || !a.window.workshop.screen.outs.is_empty() || a.window.home.screen.recess.is_some() { a.window.asked += 1 }
         moved
     }
 
     /// The engine gets what a frame asked for only after the loop's wait, so there is none then. The loop takes each moment only once.
-    fn due(a: Self) -> Option<u64> { if a.window.orders.is_empty() && a.window.workshop.screen.outs.is_empty() { a.window.next_due() } else { .Some(a.window.asked) } }
+    fn due(a: Self) -> Option<u64> { if a.window.orders.is_empty() && a.window.workshop.screen.outs.is_empty() && a.window.home.screen.recess.is_none() { a.window.next_due() } else { .Some(a.window.asked) } }
 }
 
 extern service Live {
@@ -725,6 +726,7 @@ priv fn turn(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, hand: |mut Mac, mu
     let (host, changed) = (l.host(.Main), false)
     let goes_on = l.turn_keeping({ mut a =>
         if a.sync_workshop(host) { changed = true }
+        a.sync_home(host)
         hand(mut a, mut s)
     })
     if goes_on && changed { l.send(.WorkshopTick) }
