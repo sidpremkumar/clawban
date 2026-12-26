@@ -10,39 +10,55 @@ fn line_key(line: Line) -> str { match line { .Heading { state, .. } => "heading
 
 fn card_title(row: data.CardRow) -> str { if row.issue is .Some(issue) { "$issue ${row.title}" } else { row.title.clone() } }
 
-priv fn Work.card_item(s: Work, row: data.CardRow, under: str) -> Item {
-    let stands = s.card_stands(row)
+priv fn Work.card_item(s: Work, row: data.CardRow, asks: bool, under: str) -> Item {
+    let stands = of_card(row, asks, s.role_of(row), s.now)
     // What the pill says isn't said twice.
     let says = row.says.clone() ?? ""
     Item { key: "card-${row.id.text()}", subject: .Card(row.id), title: card_title(row), about: if says == stands.pill { "" } else { says }, at: if row.waiting_since.is_some() { row.waiting_since } else { row.agent_since }, under: under.clone(), stands: move stands }
 }
 
+/// Each card is looked at a few times, however many there are: what belongs to what is found by id.
 fn Work.all_items(s: Work) -> Vec<Item> {
     let out: Vec<Item> = []
+    let (asking, asking_missions) = s.asking()
     for board in s.listed() {
-        let cards = s.cards_of(board)
-        let staged: Vec<base.Id<base.of.Card>> = []
-        for row in s.missions_of(board) {
+        // Until its page is there, the cards with an agent are known.
+        let read = s.read_at(board)
+        let agents: Vec<data.CardRow> = if read.is_some() { [] } else { [row.clone() for row in s.boards.agents if row.board == board] }
+        let cards: [data.CardRow] = if read is .Some(i) { s.reads_of[i].page.cards } else { agents }
+        let none: Vec<data.MissionRow> = []
+        let missions: [data.MissionRow] = if s.missions.view_of().find_index({ one => one.board == board }) is .Some(i) { s.missions[i].page.missions } else { none }
+        // Where each card is, those of each mission, and the subtasks of each card, in the order of the board.
+        let at: Map<base.Id<base.of.Card>, u64> = Map.new()
+        let joined: Map<base.Id<base.of.Mission>, Vec<u64>> = Map.new()
+        let subtasks: Map<base.Id<base.of.Card>, Vec<u64>> = Map.new()
+        for i in 0..cards.len() {
+            at.insert(cards[i].id, i)
+            if cards[i].mission is .Some(id) { let of = joined.ensure(id, []); joined.push_at(of, i) }
+            if cards[i].parent is .Some(id) { let of = subtasks.ensure(id, []); subtasks.push_at(of, i) }
+        }
+        let staged: Set<base.Id<base.of.Card>> = Set.new()
+        for row in missions {
             let key = "mission-${row.mission.id.text()}"
             let subject: Subject = .Mission { board, mission: row.mission.id }
             let kids: Vec<Item> = []
             for stage in row.stages {
-                let card: Option<data.CardRow> = if stage.stage.card_id is .Some(id) { cards.find({ one => one.id == id }) } else { .None }
-                if card is .Some(one) { staged.push(one.id) }
-                let stands = of_stage(stage, if card is .Some(one) { .Some(s.card_stands(one)) } else { .None })
-                kids.push(Item { key: "$key-${stage.tag}", subject: if card is .Some(one) { .Card(one.id) } else { subject }, stands: move stands, title: "${stage.tag} ${stage.stage.title}", about: "", under: key.clone() })
+                let card: Option<u64> = if stage.stage.card_id is .Some(id) { at.lookup(id) } else { .None }
+                if card is .Some(i) { let _ = staged.insert(cards[i].id) }
+                let stands = of_stage(stage, if card is .Some(i) { .Some(of_card(cards[i], asking.contains(cards[i].id), s.role_of(cards[i]), s.now)) } else { .None })
+                kids.push(Item { key: "$key-${stage.tag}", subject: if card is .Some(i) { .Card(cards[i].id) } else { subject }, stands: move stands, title: "${stage.tag} ${stage.stage.title}", about: "", under: key.clone() })
             }
             // Cards that joined the mission and are none of its stages.
-            for one in cards { if one.mission == .Some(row.mission.id) && !staged.contains(one.id) { staged.push(one.id); kids.push(s.card_item(one, key)) } }
+            for i in joined.lookup(row.mission.id) ?? [] { if staged.insert(cards[i].id) { kids.push(s.card_item(cards[i], asking.contains(cards[i].id), key)) } }
             let merged: u64 = [true for stage in row.stages if stage.stands == .Merged].len()
-            out.push(Item { key: key.clone(), subject, stands: of_mission(row, s.asks_of(subject).is_some()), title: row.mission.title.clone(), about: if row.stages.is_empty() { row.mission.goal.clone() } else { "$merged of ${kit.counted(row.stages.len(), "stage")} merged" }, kids: kids.len() })
+            out.push(Item { key: key.clone(), subject, stands: of_mission(row, asking_missions.contains(row.mission.id)), title: row.mission.title.clone(), about: if row.stages.is_empty() { row.mission.goal.clone() } else { "$merged of ${kit.counted(row.stages.len(), "stage")} merged" }, kids: kids.len() })
             out.append_move(move kids)
         }
         for row in cards {
             // A subtask stands in the task it is part of, as long as that is a line of its own.
-            if staged.contains(row.id) || has_parent(row, cards, staged) { continue }
-            let item = s.card_item(row, "")
-            let kids = [s.card_item(kid, item.key) for kid in cards if kid.parent == .Some(row.id) && !staged.contains(kid.id) && has_parent(kid, cards, staged)]
+            if staged.contains(row.id) || has_parent(row, cards, at, staged) { continue }
+            let item = s.card_item(row, asking.contains(row.id), "")
+            let kids = [s.card_item(cards[i], asking.contains(cards[i].id), item.key) for i in subtasks.lookup(row.id) ?? [] if !staged.contains(cards[i].id) && has_parent(cards[i], cards, at, staged)]
             item.kids = kids.len()
             out.push(move item)
             out.append_move(move kids)
@@ -51,10 +67,10 @@ fn Work.all_items(s: Work) -> Vec<Item> {
     out
 }
 
-/// Whether the card is a subtask of one that stands in the list itself.
-priv fn has_parent(row: data.CardRow, cards: [data.CardRow], staged: Vec<base.Id<base.of.Card>>) -> bool {
+/// Whether the card is a subtask of one that stands in the list itself. `at` says where in `cards` each one is.
+priv fn has_parent(row: data.CardRow, cards: [data.CardRow], at: Map<base.Id<base.of.Card>, u64>, staged: Set<base.Id<base.of.Card>>) -> bool {
     let .Some(parent) = row.parent else { return false }
-    cards.any({ one => one.id == parent && one.parent.is_none() && !staged.contains(one.id) })
+    at.lookup(parent) is .Some(i) && cards[i].parent.is_none() && !staged.contains(parent)
 }
 
 /// Done is folded until the user opens it, and all others are open until they fold them.
@@ -71,7 +87,8 @@ fn Work.all_lines(s: Work) -> Vec<Line> {
         for i in tops {
             let key = s.items[i].key.clone()
             out.push(.Row(key.clone()))
-            if s.turned.contains(key) { for kid in s.items { if kid.under == key { out.push(.Row(kid.key.clone())) } } }
+            // They come right after the one they are folded into.
+            if s.turned.contains(key) { for kid in i + 1..i + 1 + s.items[i].kids { out.push(.Row(s.items[kid].key.clone())) } }
         }
     }
     if out.is_empty() { out.push(.Nothing) }

@@ -20,7 +20,7 @@
 # requests of cases/PACKAGE/pulls.json, and nothing it is asked to do about one is done. "engine closed" is "engine full" without T3 Code
 # running, until the app asks for it.
 # "engine reviews" is "engine pulls" without the review board: GitHub takes the user's review and comments, and Refresh finds a push.
-# A line "trial" beside one of them: the app of the first task, or of the first pull request, runs, and counts how often it was opened.
+# A line "trial" beside one of them: the app of the first task, or of the first pull request, runs, and counts how often it was opened. For words after it see remembered.py.
 # "engine flow" has what Home shows after three hours away, in cases/PACKAGE/flow.json. It ends when its last board is deleted.
 # DRIVE_BIN plays into another program instead of building PACKAGE.
 set -euo pipefail
@@ -65,7 +65,7 @@ if grep -qE '^engine( full| pulls| reviews| closed| flow)?$' "$script"; then
     ! grep -qxE "engine (pulls|reviews)" "$script" || cp "$here/cases/$package/pulls.json" "$out/home/pulls.json"
     ! grep -qx "engine reviews" "$script" || touch "$out/home/bare"
     ! grep -qx "engine flow" "$script" || cp "$here/cases/$package/flow.json" "$out/home/flow.json"
-    ! grep -qx "trial" "$script" || touch "$out/home/trial"
+    ! grep -qE "^trial( |$)" "$script" || sed -n 's/^trial *//p' "$script" > "$out/home/trial"
     codesign -s - -f "$app/Contents/MacOS/clawban-engine" "$app/Contents/MacOS/remembered.py" 2>/dev/null
 fi
 plutil -create xml1 "$app/Contents/Info.plist"

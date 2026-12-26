@@ -1,0 +1,28 @@
+/// A keycap goes down where it stands, and has its light only while it is down.
+namespace kit
+
+@derive(Copy)
+priv struct Pad { down: bool, mode: Look }
+priv fn draw_pad(p: Pad, mut v: ui.View<u64>) {
+    let t = Theme.new(p.mode)
+    v.col("pad", ui.Box.fill()) { mut v =>
+        keycap(mut v, "cap", "Hold fn", CapLook { legend: "fn", down: p.down, wide: 96.0 }, t, 1)
+        forge_mark(mut v, "mark", 96.0, p.down, t)
+    }
+}
+
+test "a keycap is one button that keeps its place while it is down, in both looks" {
+    for mode in [Look.Dark, .Light] {
+        let w = ui.Scene.open<u64>(1024, 300.0, 300.0)
+        w.prefer(.Instant)
+        let at = ui.key("pad").child("cap")
+        let places: Vec<ui.Rect> = []
+        for down in [false, true] {
+            w.invalidate()
+            let _ = w.step_with(Pad { down, mode }, mut ui.FakeShell {}, ui.OutlineText {}, draw_pad)
+            places.push(w.rect_of(at.child("press")) ?? ui.Rect.zero())
+            assert w.a11y.curr.nodes.count({ n => w.a11y.speak(n.id).contains("Hold fn") }) == 1 && !CanvasUse.of(w).lost
+        }
+        assert places[0].w >= 96.0 && places[0] == places[1]
+    }
+}

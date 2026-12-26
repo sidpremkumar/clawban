@@ -15,7 +15,7 @@ test "the first launch opens the tour once, and no other launch and no test does
         r.page(boards(1))
         assert !r.a.window.tour.is_open()
         r.brings(.Settings, first_page(seen))
-        assert r.a.window.tour.is_open() == opens && r.says("Meet the claw") == opens
+        assert r.a.window.tour.is_open() == opens && r.says("Hold fn. Watch it build.") == opens
         if !opens { continue }
         // Nobody looks at the board under it.
         r.hear(.Front { is: true })
@@ -28,7 +28,7 @@ test "the first launch opens the tour once, and no other launch and no test does
         // From the menu bar it comes again, and what is known already isn't saved again.
         r.brings(.Settings, first_page(true))
         r.hear(.Do { it: .GettingStarted })
-        assert r.says("Meet the claw")
+        assert r.says("Hold fn. Watch it build.")
         r.press("Skip")
         assert !r.a.window.tour.is_open() && seen_of(r.commands()) == 0
     }
@@ -48,18 +48,55 @@ test "that the tour was seen is saved once an engine is there" {
     assert r.commands().is_empty()
 }
 
-test "the tour leads to Settings and to a first board, and Settings lead to the tour" {
-    for (press, says) in [("Open Settings", "Close Settings"), ("Make My First Board", "New Board")] {
-        let r = rig()
-        r.page(boards(1))
-        r.brings(.Settings, first_page(true))
-        r.hear(.Do { it: .Settings })
-        r.hear(.Prefs { what: .Wish(.Tour) })
-        assert r.says("Meet the claw") && !r.says("Close Settings")
-        r.press("That's it")
-        r.press(press)
-        assert !r.a.window.tour.is_open() && r.says(says)
-    }
+/// A window with the tour open on this beat, from the command bar.
+priv fn replayed(beat: str) -> Rig needs { std.test.Asserts } {
+    let r = rig()
+    r.page(boards(1))
+    r.brings(.Settings, first_page(true))
+    r.hear(.Command { what: .Open { text: "" } })
+    let cmds = ui.Cmds.new<Msg>()
+    r.a.goes(.Tour, mut cmds)
+    r.hear(.Command { what: .Close })
+    r.press(beat)
+    r
+}
+
+test "Replay Tour in the bar opens it, and it leads Home, to the form with the picked folder and to the bar" {
+    let r = replayed("No browser scavenger hunts.")
+    r.press("Open Clawban")
+    assert !r.a.window.tour.is_open() && r.a.window.side.on is .Home && !r.a.window.making.is_open()
+    let r = replayed("No browser scavenger hunts.")
+    r.press("Pick a Repo Folder…")
+    r.a.window.took_folder("/tmp/ferry")
+    r.hear(.Minute)
+    r.press("Open Clawban")
+    assert !r.a.window.tour.is_open() && r.a.window.making.is_open()
+    assert r.commands().any({ one => one.1 == .App(.AddRepo { folder: "/tmp/ferry" }) })
+    let r = replayed("No browser scavenger hunts.")
+    r.press("⌘K, go anywhere")
+    assert !r.a.window.tour.is_open() && r.a.window.command.bar.is_open()
+    // Settings lead to it too.
+    let r = replayed("Hold fn. Watch it build.")
+    r.hear(.Do { it: .Settings })
+    r.hear(.Prefs { what: .Wish(.Tour) })
+    assert r.says("Hold fn. Watch it build.") && !r.says("Close Settings")
+}
+
+test "what is heard on the tour's first beat stays in the tour, and on any other it goes to the bar" {
+    let r = replayed("Hold fn. Watch it build.")
+    r.hear(.Voice { what: .Listening })
+    r.hear(.Voice { what: .Hearing("Ship the ferry") })
+    assert r.says("Ship the ferry")
+    r.hear(.Voice { what: .Heard("Ship the ferry") })
+    assert r.a.window.tour.is_open() && !r.a.window.command.bar.is_open() && r.says("“Ship the ferry” Got it.") && r.commands().is_empty()
+    r.hear(.Voice { what: .Speaks(true) })
+    assert r.a.window.tour.open[0].speaks && !r.a.window.command.bar.speaks
+    r.hear(.Voice { what: .Speaks(false) })
+    assert !r.a.window.tour.open[0].speaks
+    r.press("Clear the queue in one tap.")
+    r.hear(.Voice { what: .Listening })
+    r.hear(.Voice { what: .Heard("Ship the ferry") })
+    assert !r.a.window.tour.is_open() && r.a.window.command.bar.is_open()
 }
 
 test "what is set up in the tour goes to the engine once, and why it can't be is said there" {
@@ -87,7 +124,8 @@ test "macOS is asked about notifications only at a press, and what it says shows
     r.hear(.Do { it: .GettingStarted })
     assert r.a.window.prefs.does == [.Look]
     r.a.window.prefs.does.clear()
-    r.press("Let it tap your shoulder")
+    r.press("No browser scavenger hunts.")
+    r.press("Notifications")
     r.press("Allow Notifications")
     assert r.a.window.prefs.does.contains(.Ask) && r.a.toasts.is_empty()
     r.hear(.Alerts { is: .Off })
