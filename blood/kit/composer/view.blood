@@ -35,7 +35,7 @@ pub struct Dress {
 }
 
 /// Where Blood's own focus is while someone types in the box drawn with `key` inside `parent`, so that Tab goes on from there.
-pub fn stop_id(parent: ui.Id, key: str) -> ui.Id { parent.child(key).child("text") }
+pub fn stop_id(parent: ui.Id, key: str) -> ui.Id { parent.child(key).child("in").child("text") }
 
 pub fn Draft.text_height(d: Draft, t: kit.Theme) -> f32 { std.num.clamp(d.height, t.scaled(LOW), t.scaled(HIGH)) }
 
@@ -44,19 +44,22 @@ pub fn Draft.draw<Msg>(d: Draft, key: str, dress: Dress, t: kit.Theme, mut v: ui
     let (edge, edge_w): (kit.Tone, f32) = if d.dropping { (.Accent, 2.0) } else { (if d.focused { t.focused() } else { .HairlineStrong }, 1.0) }
     let frame = v.style(ui.Style { bg: .Some(t.color(.Card)), border: .Some(t.color(edge)), border_w: edge_w, radius: kit.RADIUS_MD })
     let side = 10.0 - BLOCK_ROOM
-    v.col(key, ui.Box { style: frame, gap: 8.0, pad: ui.Insets { left: side, top: 9.0, right: side, bottom: 7.0 } }) { mut v =>
-        v.surface("text", dress.slot, .Fill, .Fixed { pt: d.text_height(t) })
-        // AppKit has the keyboard then, and gives it back with the Tab that leaves the box.
-        v.on_input { move e => if e.kind is .Focus { .Send(on(.Focus)) } else { .Pass } }
-        v.decorative()
-        v.row("tools", ui.Box { gap: 4.0, align: .Center, pad: ui.Insets.xy(BLOCK_ROOM, 0.0) }) { mut v =>
-            v.row("left", ui.Box { gap: 4.0, align: .Center }) { mut v => tools(mut v) }
-            if !d.is_ready() {
-                v.text("coming", d.coming_line("Sends"), v.style(ui.Style { font: t.font(.Meta), color: .Some(t.color(.TextDim)) }))
+    v.stack(key, ui.Box {}) { mut v =>
+        v.col("in", ui.Box { style: frame, gap: 8.0, pad: ui.Insets { left: side, top: 9.0, right: side, bottom: 7.0 } }) { mut v =>
+            v.surface("text", dress.slot, .Fill, .Fixed { pt: d.text_height(t) })
+            // AppKit has the keyboard then, and gives it back with the Tab that leaves the box.
+            v.on_input { move e => if e.kind is .Focus { .Send(on(.Focus)) } else { .Pass } }
+            v.decorative()
+            v.row("tools", ui.Box { gap: 4.0, align: .Center, pad: ui.Insets.xy(BLOCK_ROOM, 0.0) }) { mut v =>
+                v.row("left", ui.Box { gap: 4.0, align: .Center }) { mut v => tools(mut v) }
+                if !d.is_ready() {
+                    v.text("coming", d.coming_line("Sends"), v.style(ui.Style { font: t.font(.Meta), color: .Some(t.color(.TextDim)) }))
+                }
+                // Return waits for them by itself.
+                draw_send(dress, d.is_ready(), t, mut v, on)
             }
-            // Return waits for them by itself.
-            draw_send(dress, d.is_ready(), t, mut v, on)
         }
+        if d.focused && !d.dropping { kit.glow(mut v, kit.RADIUS_MD, t) }
     }
 }
 
@@ -71,16 +74,19 @@ pub fn Draft.draw_plain<Msg>(d: Draft, key: str, slot: u32, lines: u32, t: kit.T
     let least = t.scaled(kit.TextRole.Body.points(t.device)) * 1.35 * lines.to_f32()
     let frame = v.style(ui.Style { bg: .Some(t.color(.Canvas)), border: .Some(t.color(if d.dropping { .Accent } else if d.focused { t.focused() } else { .HairlineStrong })), border_w: if d.dropping { 2.0 } else { 1.0 }, radius: kit.RADIUS_MD })
     let side = 10.0 - BLOCK_ROOM
-    v.col(key, ui.Box { style: frame, pad: ui.Insets { left: side, top: 8.0, right: side, bottom: 8.0 } }) { mut v =>
-        v.surface("text", slot, .Fill, .Fixed { pt: std.num.max(d.text_height(t), least) })
-        v.on_input { move e => if e.kind is .Focus { .Send(focus) } else { .Pass } }
-        v.decorative()
+    v.stack(key, ui.Box {}) { mut v =>
+        v.col("in", ui.Box { style: frame, pad: ui.Insets { left: side, top: 8.0, right: side, bottom: 8.0 } }) { mut v =>
+            v.surface("text", slot, .Fill, .Fixed { pt: std.num.max(d.text_height(t), least) })
+            v.on_input { move e => if e.kind is .Focus { .Send(focus) } else { .Pass } }
+            v.decorative()
+        }
+        if d.focused && !d.dropping { kit.glow(mut v, kit.RADIUS_MD, t) }
     }
 }
 
 /// Over a chat or a sheet while files are held over it.
 pub fn draw_dropping<Msg>(t: kit.Theme, mut v: ui.View<Msg>) {
-    let look = ui.Style { bg: .Some(t.color(.SelectionFill)), border: .Some(t.color(.FocusRing)), border_w: 2.0, radius: kit.RADIUS_MD }
+    let look = ui.Style { bg: .Some(t.color(.SelectionFill)), border: .Some(t.color(t.focused())), border_w: 2.0, radius: kit.RADIUS_MD }
     v.col("dropping", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(6.0) }) { mut v =>
         v.row("over", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_SM, align: .Center, justify: .Center, style: v.style(look) }) { mut v =>
             kit.symbol(mut v, "icon", "paperclip", t.icon(.Body), t.color(.Text))

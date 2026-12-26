@@ -174,7 +174,7 @@ test "the button in the corner sends or stops, and not while it can't" {
         let w = ui.Scene.open<Got>(256, 400.0, 300.0)
         let shell = ui.FakeShell {}
         let _ = w.step_with(d, mut shell, ui.OutlineText {}, { d, mut v => dressed(d, dress, mut v) })
-        let .Some(at) = w.rect_of(ui.key("window").child("write").child("tools").child(c.2).child("press")) else { assert c.2 == "no such button"; continue }
+        let .Some(at) = w.rect_of(ui.key("window").child("write").child("in").child("tools").child(c.2).child("press")) else { assert c.2 == "no such button"; continue }
         let (x, y) = (at.x + 4.0, at.y + 4.0)
         let seen: Vec<str> = []
         for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] {
@@ -185,6 +185,25 @@ test "the button in the corner sends or stops, and not while it can't" {
             let _ = w.step_with(d, mut shell, ui.OutlineText {}, { d, mut v => dressed(d, dress, mut v) })
         }
         std.test.assert_eq(c.2, std.text.join(seen, " "), c.3)
+    }
+}
+
+priv fn plain(d: Draft, t: kit.Theme, mut v: ui.View<Got>) { v.col("window", ui.Box {}) { mut v => d.draw_plain("write", 1, 4, t, mut v, Got.Attach) } }
+
+test "the box someone types in glows in Blood, and nowhere else" {
+    let .Some(blood) = kit.built_in_theme("blood") else { assert false; return }
+    let glow = kit.moving_slot(.Glow, .Accent)
+    for (look, focused, dropping, want) in [(kit.Look.Dark, true, false, 1u64), (.Dark, false, false, 0), (.Dark, true, true, 0), (.Light, true, false, 0)] {
+        let d = Draft.new("hello")
+        d.focused = focused
+        d.dropping = dropping
+        let t = kit.Theme.of(blood.palette(look))
+        let w = ui.Scene.open<Got>(256, 400.0, 300.0)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(d, mut shell, ui.OutlineText {}, { d, mut v => plain(d, t, mut v) })
+        let n: u64 = 0
+        for s in w.surfaces() { if s.slot_id == glow { n += 1 } }
+        assert n == want
     }
 }
 
