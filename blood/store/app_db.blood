@@ -1,0 +1,353 @@
+/// One BloodDB file with Clawban's own state, under keys that say what each value is. One process has it at a time: BloodDB holds a lock on the
+/// file, beside the one on the data folder. A commit is there whole or not at all, and once it is confirmed the drive has it.
+///
+/// Every value is text under one key, wrapped as `{"text": …}`. BloodDB's own numbers and depth are narrower than those of a board's file, and
+/// what a newer Clawban saved has to come back as it was. Bytes that are no text are written as hex.
+///
+/// A file only grows, so what was replaced or taken away stays in it until it is written anew: see [[AppDb.rebuild]].
+namespace store
+
+/// The engine's file. `clawban-workshop` has its own, `world-graph.bdb`, and neither opens the other's.
+pub const APP_DB: str = "clawban.bdb"
+pub const APP_BACKUP: str = "clawban.backup.bdb"
+/// How the window was left. The app writes it, also before there is an engine, so it can't be in a file that only the engine may open.
+pub const WINDOW_DB: str = "clawban-ui.bdb"
+
+/// About the file itself.
+const ABOUT: str = "about"
+const DB_SCHEMA: u32 = 1
+
+/// BloodDB takes 16 MiB for a value, and JSON writes some characters with six.
+const MOST_PART: u64 = 2 * 1024 * 1024
+/// It takes 32 MiB and 65,536 rows for a commit. What is bigger is saved as a whole new file, which is one step as well.
+const MOST_COMMIT: u64 = 24 * 1024 * 1024
+const MOST_ROWS: u64 = 60_000
+/// A file with more than this, and four times what is still used, is written anew.
+const MOST_SPENT: u64 = 32 * 1024 * 1024
+/// Between a key and the number of a part of its value. No key has one.
+const PART: str = "\t"
+
+/// A value to be, or `.None` to take it away.
+@derive(Eq) pub struct Change { pub key: str, pub value: Option<Vec<u8>> = .None }
+
+pub fn put_text(key: str, text: str) -> Change { Change { key: key.clone(), value: .Some(std.bytes.of_str(text)) } }
+
+pub enum NoDb {
+    Disk(files.Failed)
+    /// BloodDB's own word for it, such as `ERR_CORRUPT`.
+    Broken { name: str, code: str }
+    /// Somebody else has it open.
+    Held { name: str }
+    /// A newer Clawban wrote it.
+    Newer { name: str }
+}
+
+pub fn NoDb.text(e: NoDb) -> str {
+    match e {
+        .Disk(why) => why.text()
+        .Broken { name, code } => "$name isn't whole ($code)."
+        .Held { name } => "Another program has $name open."
+        .Newer { name } => "A newer Clawban saved $name. Update Clawban to open it."
+    }
+}
+
+@derive(std.Json, Eq) struct Imported { name: str, hash: str }
+
+@derive(std.Json, Eq) struct About {
+    schema: u32
+    /// Of the files that were taken into this one, those that still have to go.
+    @std.Json(omit_empty: true) imported: Vec<Imported> = []
+    /// It is the copy of another. What waited in it to go out may have gone out since.
+    is_backup: bool = false
+    /// How many bytes were used when the file was written anew.
+    used: u64 = 0
+}
+
+/// Linear, as it holds an open file with a lock on it.
+linear struct AppDb {
+    /// The folder it is in, and its name there.
+    folder: files.Folder
+    name: str
+    handle: Option<blooddb.Handle> = .None
+    /// Which file on the disk is open. Something else may put another in its place.
+    id: Option<std.sys.FileId> = .None
+    about: About = About { schema: DB_SCHEMA }
+    /// A commit failed, so what the drive has of it isn't known until the file is opened anew.
+    is_doubtful: bool = false
+}
+
+priv fn disk(doing: files.Doing, name: str, kind: std.sys.IoKind) -> NoDb {
+    if kind is .WouldBlock { return .Held { name: name.clone() } }
+    .Disk(files.failed(doing, name, kind))
+}
+
+priv fn close_quiet(move h: blooddb.Handle) needs { std.sys.Fs } { let _ = (try blooddb.close_v2(move h)).is_ok() }
+
+fn AppDb.closed(folder: files.Folder, name: str) -> AppDb { AppDb { folder: folder.clone(), name: name.clone() } }
+
+fn AppDb.close(move d: AppDb) needs { std.sys.Fs } {
+    let AppDb { handle, .. } = move d
+    if move handle is .Some(h) { close_quiet(move h) }
+}
+
+fn AppDb.shut(mut d: AppDb) needs { std.sys.Fs } {
+    d.id = .None
+    d.is_doubtful = false
+    if std.mem.replace(mut d.handle, .None) is .Some(h) { close_quiet(move h) }
+}
+
+/// `h` is the file's handle from now on.
+priv fn AppDb.takes(mut d: AppDb, move h: blooddb.Handle) needs { std.sys.Fs } { if std.mem.replace(mut d.handle, .Some(move h)) is .Some(old) { close_quiet(move old) } }
+
+fn AppDb.is_open(d: AppDb) -> bool { d.handle.is_some() }
+
+fn AppDb.path(d: AppDb) -> str { "${d.folder.path}/${d.name}" }
+
+/// Whether anything has its name, a link too.
+fn AppDb.is_there(d: AppDb) -> bool needs { std.sys.Fs } fails { NoDb } {
+    try { let _ = std.sys.Fs.lstat(d.path())?; true } catch { e => if e.kind is .NotFound { false } else { fail disk(.Load, d.name, e.kind) } }
+}
+
+/// Opens the file that is there, and reads every byte of it once: each is under a checksum. What a commit left that was cut off by a crash or
+/// a power cut is dropped, and what was confirmed before is all there.
+fn AppDb.open(mut d: AppDb) needs { std.sys.Fs, std.sys.Random } fails { NoDb } {
+    d.shut()
+    let (path, name) = (d.path(), d.name.clone())
+    let found: Option<blooddb.Handle> = try { .Some(blooddb.open_v2(path, blooddb.OpenMode { durable: true, write: true })?) } catch {
+        blooddb.Error { code, .. } => if code == "ERR_TORN_TAIL" { .None } else { fail .Broken { name, code } }
+        std.sys.IoError { kind, .. } => fail disk(.Load, name, kind)
+    }
+    let is_torn: bool = found.is_none()
+    if move found is .Some(h) { close_quiet(move h) }
+    if is_torn {
+        // BloodDB keeps the torn file under this name until the mended one has its place.
+        let torn: str = "$path.bak"
+        let _ = (try std.sys.Fs.remove(torn)).is_ok()
+        let code = blooddb.repair_file(path, torn).code
+        let _ = (try std.sys.Fs.remove(torn)).is_ok()
+        if code != 0 { fail .Broken { name, code: "ERR_TORN_TAIL" } }
+    }
+    if blooddb.verify_file(path).code != 0 { fail .Broken { name, code: "ERR_CORRUPT" } }
+    let (h, id) = handle_at(path, name)?
+    d.takes(move h)
+    d.id = id
+    let about = try { std.json.decode_bytes<About>(d.get(ABOUT)? ?? fail NoDb.Broken { name, code: "no $ABOUT" })? } catch {
+        std.json.Bad { .. } => { d.shut(); fail .Broken { name, code: "no $ABOUT" } }
+        e => { d.shut(); fail e }
+    }
+    if about.schema > DB_SCHEMA { d.shut(); fail .Newer { name } }
+    d.about = about
+}
+
+priv fn handle_at(path: str, name: str) -> (blooddb.Handle, Option<std.sys.FileId>) needs { std.sys.Fs } fails { NoDb } {
+    let h = blooddb.open_v2(path, blooddb.OpenMode { durable: true, write: true }) catch {
+        blooddb.Error { code, .. } => fail .Broken { name: name.clone(), code }
+        std.sys.IoError { kind, .. } => fail disk(.Load, name, kind)
+    }
+    let id: Option<std.sys.FileId> = (std.sys.Fs.lstat(path) ?? { close_quiet(move h); fail disk(.Load, name, .NotFound) }).file_id()
+    (h, id)
+}
+
+/// Whether the file that is open is the one that has the name.
+fn AppDb.is_same(d: AppDb) -> bool needs { std.sys.Fs } { d.id.is_some() && (std.sys.Fs.lstat(d.path()) ?? return false).file_id() == d.id }
+
+priv fn AppDb.raw(d: AppDb, key: str) -> Option<std.bytes.Bytes> needs { std.sys.Fs } fails { NoDb } {
+    let .Some(h) = d.handle else { fail .Broken { name: d.name.clone(), code: "ERR_CLOSED" } }
+    try { .Some(blooddb.get_json(h, key)?) } catch {
+        blooddb.Error { code, .. } => if code == "ERR_NOT_FOUND" { .None } else { fail .Broken { name: d.name.clone(), code } }
+        std.sys.IoError { kind, .. } => fail disk(.Load, d.name, kind)
+    }
+}
+
+/// The value's bytes, or `.None` when the key isn't there.
+fn AppDb.get(d: AppDb, key: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { NoDb } {
+    let .Some(first) = d.raw(key)? else { return .None }
+    let broken = NoDb.Broken { name: d.name.clone(), code: "ERR_VALUE" }
+    let doc: Wrapped = std.json.decode_bytes<Wrapped>(first) catch { _ => fail broken.clone() }
+    if doc.hex is .Some(hex) { return .Some(std.text.from_hex(hex) ?? fail broken.clone()) }
+    let out = std.bytes.Bytes.new()
+    out.push_str(doc.text ?? fail broken.clone())
+    for n in 1..(doc.parts ?? 1) {
+        let row = d.raw("$key$PART$n")? ?? fail broken.clone()
+        let next: Wrapped = std.json.decode_bytes<Wrapped>(row) catch { _ => fail broken.clone() }
+        out.push_str(next.text ?? fail broken.clone())
+    }
+    .Some(std.bytes.Bytes.into_vec(move out))
+}
+
+/// The keys that begin with `prefix`, in order.
+fn AppDb.keys(d: AppDb, prefix: str) -> Vec<str> needs { std.sys.Fs } fails { NoDb } {
+    let .Some(h) = d.handle else { fail .Broken { name: d.name.clone(), code: "ERR_CLOSED" } }
+    let all: Vec<str> = blooddb.list_keys_prefix(h, prefix) catch {
+        blooddb.Error { code, .. } => fail .Broken { name: d.name.clone(), code }
+        std.sys.IoError { kind, .. } => fail disk(.Load, d.name, kind)
+    }
+    all.filter({ key => !key.contains(PART) })
+}
+
+/// All values there are, but for what the file says about itself.
+fn AppDb.all(d: AppDb) -> Vec<Change> needs { std.sys.Fs } fails { NoDb } {
+    let out: Vec<Change> = []
+    for key in d.keys("")? { if key != ABOUT { out.push(Change { key: key.clone(), value: d.get(key)? }) } }
+    out
+}
+
+@derive(std.Json) priv struct Wrapped {
+    @std.Json(omit_empty: true) hex: Option<str> = .None
+    /// How many there are. The others have the key with [[PART]] and their number behind it.
+    @std.Json(omit_empty: true) parts: Option<u64> = .None
+    text: Option<str> = .None
+}
+
+priv fn row(at: str, w: Wrapped) -> (str, std.bytes.Bytes) {
+    let b = std.bytes.Bytes.new()
+    b.push_str(std.json.encode<Wrapped>(w))
+    (at.clone(), b)
+}
+
+/// The rows for a value: one, or more when it is long.
+priv fn rows_for(key: str, value: Vec<u8>) -> Vec<(str, std.bytes.Bytes)> {
+    let .Ok(text) = (try std.text.from_utf8(value)) else {
+        // Only a page that is no text, and those are short.
+        return [row(key, Wrapped { hex: .Some(std.text.to_hex(value)) })]
+    }
+    if text.len() <= MOST_PART { return [row(key, Wrapped { text: .Some(text.clone()) })] }
+    let (parts, at): (Vec<str>, u64) = ([], 0)
+    while at < text.len() {
+        // Not within a letter.
+        let end = text.floor_char_boundary(std.num.min(at + MOST_PART, text.len()))
+        parts.push(text[at..end].clone())
+        at = end
+    }
+    let out: Vec<(str, std.bytes.Bytes)> = []
+    for i in 0..parts.len() { out.push(row(if i == 0 { "$key" } else { "$key$PART$i" }, Wrapped { text: .Some(parts[i].clone()), parts: if i == 0 { .Some(parts.len()) } else { .None } })) }
+    out
+}
+
+/// Saves all of `changes` or nothing. When it returns, the drive has them. A key stands in it once.
+fn AppDb.commit(mut d: AppDb, changes: [Change]) needs { std.sys.Fs, std.sys.Random } fails { NoDb } {
+    if d.is_doubtful { d.open()? }
+    let (ops, size): (Vec<blooddb.BatchOp>, u64) = ([], 0)
+    for change in changes {
+        let rows = if change.value is .Some(value) { rows_for(change.key, value) } else { [] }
+        let had = d.parts(change.key)?
+        for n in rows.len()..had { ops.push(.Delete { id: if n == 0 { change.key.clone() } else { "${change.key}$PART$n" } }) }
+        for (id, doc) in rows { size += id.len() + doc.len() + 64; ops.push(.PutJson { id: id.clone(), doc: doc.clone() }) }
+    }
+    if ops.is_empty() { return }
+    let end: u64 = if d.handle is .Some(h) { blooddb.file_end(h) } else { 0 }
+    if size > MOST_COMMIT || ops.len() > MOST_ROWS || end + size > MOST_SPENT && end + size > 4 * d.about.used { d.rebuild(changes)?; return }
+    let .Some(h) = std.mem.replace(mut d.handle, .None) else { fail .Broken { name: d.name.clone(), code: "ERR_CLOSED" } }
+    let done: Result<(), NoDb> = committed(mut h, ops, d.name)
+    d.takes(move h)
+    if done is .Err(why) { d.is_doubtful = true; fail why }
+}
+
+priv fn committed(mut h: blooddb.Handle, ops: Vec<blooddb.BatchOp>, name: str) -> Result<(), NoDb> needs { std.sys.Fs } {
+    try { let _ = blooddb.commit_batch(mut h, ops, "")?; .Ok(()) } catch {
+        blooddb.Error { code, .. } => .Err(NoDb.Broken { name: name.clone(), code })
+        std.sys.IoError { kind, .. } => .Err(disk(.Save, name, kind))
+    }
+}
+
+/// How many rows a key's value has now.
+priv fn AppDb.parts(d: AppDb, key: str) -> u64 needs { std.sys.Fs } fails { NoDb } {
+    let .Some(first) = d.raw(key)? else { return 0 }
+    (std.json.decode_bytes<Wrapped>(first) catch { _ => fail .Broken { name: d.name.clone(), code: "ERR_VALUE" } }).parts ?? 1
+}
+
+/// What the file has with `changes` made to it.
+priv fn AppDb.with(d: AppDb, changes: [Change]) -> Vec<Change> needs { std.sys.Fs } fails { NoDb } {
+    let next: Map<str, Vec<u8>> = Map.new()
+    for one in d.all()? { if one.value is .Some(value) { next.insert(one.key.clone(), value.clone()) } }
+    for one in changes { if one.value is .Some(value) { next.insert(one.key.clone(), value.clone()) } else { let _ = next.remove(one.key) } }
+    [Change { key: key.clone(), value: next.lookup(key) } for key in next.keys()]
+}
+
+/// Writes the file anew with `changes`, and nothing that was replaced or taken away before is in it any more.
+fn AppDb.rebuild(mut d: AppDb, changes: [Change]) needs { std.sys.Fs, std.sys.Random } fails { NoDb } {
+    if d.is_doubtful { d.open()? }
+    let all = d.with(changes)?
+    d.replace(all, About { is_backup: false, ..d.about.clone() })?
+}
+
+/// Another file with all of this one's values but those under `without`.
+fn AppDb.copy_to(d: AppDb, name: str, without: str) needs { std.sys.Fs, std.sys.Random } fails { NoDb } {
+    let all = d.with([])?.filter({ one => !one.key.starts_with(without) })
+    let temp = built(d.folder, name, all, About { schema: DB_SCHEMA, is_backup: true })?
+    placed(d.folder, temp, name)?
+}
+
+/// Makes a whole new file of `all` and puts it in this one's place, in one step: until then what is there stays as it is.
+fn AppDb.replace(mut d: AppDb, all: Vec<Change>, about: About) needs { std.sys.Fs, std.sys.Random } fails { NoDb } {
+    let used: u64 = 0
+    for one in all { if one.value is .Some(value) { used += value.len() } }
+    let next = About { used, ..about.clone() }
+    let temp = built(d.folder, d.name, all, next)?
+    placed(d.folder, temp, d.name)?
+    d.shut()
+    d.about = next
+    // The new file is in its place by now, so it was saved, whatever comes.
+    if (try handle_at(d.path(), d.name)) is .Ok((h, id)) { d.takes(move h); d.id = id } else { d.is_doubtful = true }
+}
+
+/// Changes what the file says about itself.
+fn AppDb.say(mut d: AppDb, about: About) needs { std.sys.Fs, std.sys.Random } fails { NoDb } {
+    d.commit([put_text(ABOUT, std.json.encode<About>(about))])?
+    d.about = about.clone()
+}
+
+/// A new file under another name, with a note of the start that `files.Folder.clear_leftovers` knows, so none stays after a crash. Each value is read
+/// back from it, and all of its checksums are looked at. Gives its path.
+priv fn built(folder: files.Folder, name: str, all: Vec<Change>, about: About) -> str needs { std.sys.Fs, std.sys.Random } fails { NoDb } {
+    let random = std.sys.Random.bytes(8) catch { std.os.Errno { code } => fail .Disk(files.Failed { doing: .Save, name: name.clone(), why: .Other { code } }) }
+    let path = "${folder.path}/.$name.${std.text.to_hex(random)}.clawban-tmp"
+    if !folder.is_same() { fail .Disk(files.Failed { doing: .Save, name: name.clone(), why: .Gone }) }
+    errdefer { let _ = (try std.sys.Fs.remove(path)).is_ok() }
+    try {
+        blooddb.init_memory(path, false)?
+        let d = AppDb.closed(folder, name)
+        defer d.close()
+        d.takes(blooddb.open_v2(path, blooddb.OpenMode { durable: false, write: true })?)
+        let (ops, size): (Vec<blooddb.BatchOp>, u64) = ([], 0)
+        let whole = all.clone()
+        whole.push(put_text(ABOUT, std.json.encode<About>(about)))
+        for one in whole {
+            let .Some(value) = one.value else { continue }
+            let rows = rows_for(one.key, value)
+            for (id, doc) in rows {
+                if !ops.is_empty() && (size + doc.len() > MOST_COMMIT || ops.len() >= MOST_ROWS) { d.add(std.mem.replace(mut ops, []))?; size = 0 }
+                size += id.len() + doc.len() + 64
+                ops.push(.PutJson { id: id.clone(), doc: doc.clone() })
+            }
+        }
+        d.add(ops)?
+        for one in whole { if d.get(one.key)? != one.value { fail NoDb.Broken { name: name.clone(), code: "ERR_READ_BACK" } } }
+        if d.keys("")?.len() != whole.len() { fail NoDb.Broken { name: name.clone(), code: "ERR_READ_BACK" } }
+    } catch {
+        blooddb.Error { code, .. } => fail .Broken { name: name.clone(), code }
+        std.sys.IoError { kind, .. } => fail disk(.Save, name, kind)
+        std.os.Errno { code } => fail .Disk(files.Failed { doing: .Save, name: name.clone(), why: .Other { code } })
+        e => fail e
+    }
+    if blooddb.verify_file(path).code != 0 { fail .Broken { name: name.clone(), code: "ERR_CORRUPT" } }
+    path
+}
+
+priv fn AppDb.add(mut d: AppDb, ops: Vec<blooddb.BatchOp>) needs { std.sys.Fs } fails { NoDb } {
+    let .Some(h) = std.mem.replace(mut d.handle, .None) else { return }
+    let done: Result<(), NoDb> = committed(mut h, ops, d.name)
+    d.takes(move h)
+    done?
+}
+
+/// Gives the file at `temp` its name, once the drive has all of it.
+priv fn placed(folder: files.Folder, temp: str, name: str) needs { std.sys.Fs } fails { NoDb } {
+    errdefer { let _ = (try std.sys.Fs.remove(temp)).is_ok() }
+    try {
+        settled(temp)?
+        if !folder.is_same() { fail std.sys.io(.NotFound, temp) }
+        std.sys.Fs.rename(temp, "${folder.path}/$name")?
+        settled(folder.path)?
+    } catch { e => fail disk(.Save, name, e.kind) }
+}

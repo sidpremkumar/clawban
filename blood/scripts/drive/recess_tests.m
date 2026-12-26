@@ -42,21 +42,23 @@ static bool settles(void) {
 }
 static NSString *said(void) { return [NSString stringWithFormat:@"%lu views, %@, seen %.2f lower at %.2f", views().count, moves(0), now(0).frame.origin.y, now(0).opacity]; }
 
-// What is seen of a backing on its way: how far down it is and how strong, in steps.
-static void watch(int *steps, bool *lower, bool *paler, double *first, double *last) {
-    double y = -1, light = -1;
+// What is seen of a backing on its way: how far down it is and how strong, in steps. Says whether the first look came in time, by the clock.
+static bool watch(int *steps, bool *lower, bool *paler, double *first, double *last) {
+    double y = -1, light = -1, from = CACurrentMediaTime();
+    bool in_time = false;
     *steps = 0, *lower = *paler = true, *first = -1;
     // Until the window server has it, Core Animation only guesses when it began.
     run(0.02);
     while (view()) {
         if (moves(0) && backing(0).presentationLayer) {
             double is = now(0).frame.origin.y, much = now(0).opacity;
-            if (*first < 0) *first = is; else *steps += is != y, *lower &= is >= y - 0.001, *paler &= much <= light + 0.001;
+            if (*first < 0) *first = is, in_time = CACurrentMediaTime() - from < 0.04; else *steps += is != y, *lower &= is >= y - 0.001, *paler &= much <= light + 0.001;
             y = is, light = much;
         }
         run(0.004);
     }
     *last = y;
+    return in_time;
 }
 
 int main(void) {
@@ -84,16 +86,22 @@ int main(void) {
         int steps;
         bool lower, paler;
         double first, last;
-        watch(&steps, &lower, &paler, &first, &last);
-        // A busy Mac may leave this program no time to look while it moves.
-        for (int i = 0; i < 4 && steps < 3 && lower && paler; i++) go(SINKS, 3), watch(&steps, &lower, &paler, &first, &last);
+        bool in_time = watch(&steps, &lower, &paler, &first, &last);
+        // A busy Mac may leave this program no time to look while it moves, or let it look only when it is far down.
+        for (int i = 0; i < 40 && (!in_time || steps < 3) && lower && paler; i++) go(SINKS, 3), in_time = watch(&steps, &lower, &paler, &first, &last);
         see(steps >= 3 && lower && paler && first >= 0 && first < 1.2 && last <= 2 && last > 1.5, @"it goes down by 2 points and gets paler on the way", [NSString stringWithFormat:@"%d steps from %.2f to %.2f, lower %d, paler %d", steps, first, last, lower, paler]);
         see(rests() && CACurrentMediaTime() - began > 0.13, @"and nothing of it is left then", said());
 
         go(LIFTS, 1);
         see(moves(0).duration == 0.145 && backing(0).frame.origin.y == 0, @"taken back, it comes up in 145 ms", said());
-        run(0.02);
-        see(now(0).frame.origin.y > 0 && now(0).frame.origin.y <= 2, @"from 2 points lower", said());
+        bool below = false;
+        NSString *seen = nil;
+        for (int i = 0; i < 40; i++) {
+            double from = CACurrentMediaTime();
+            go(LIFTS, 1), run(0.02), below = now(0).frame.origin.y > 0 && now(0).frame.origin.y <= 2, seen = said();
+            if (CACurrentMediaTime() - from < 0.1) break;
+        }
+        see(below, @"from 2 points lower", seen);
         // Blood has the words there already, so only the edge of a line that comes up may be drawn on.
         CALayer *lies = backing(0);
         bool clear = !lies.backgroundColor || CGColorGetAlpha(lies.backgroundColor) == 0;
