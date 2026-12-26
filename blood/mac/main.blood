@@ -18,6 +18,8 @@ pub enum Msg {
     Command { what: screens.command.In }
     /// What was heard, from whatever listens.
     Voice { what: screens.command.Voice }
+    /// Of the recording for a box to write in.
+    Took { what: shell.Took }
     Bridge { what: screens.bridge.In }
     Workshop { what: screens.workshop.In }
     WorkshopTick
@@ -397,6 +399,7 @@ impl shell.App<Win, Msg> for Mac {
             .TryIt { act } => a.on_tryit(act)
             .Command { what } => a.on_command(what, mut cmds)
             .Voice { what } => a.on_voice(what, mut cmds)
+            .Took { what } => a.on_took(what, mut cmds)
             .Bridge { what } => a.ask_bridge(mut cmds) { mut s, mut asked => s.on(what.clone(), mut asked) }
             .Card { what } => a.on_card(what, mut cmds)
             .Folder { path } => a.window.took_folder(path)

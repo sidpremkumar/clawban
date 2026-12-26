@@ -15,6 +15,9 @@
 enum { HELD = 1, LET_GO, LEFT, WORDS, ALL_WORDS, RECORDED, NO_MICROPHONE, NO_SPEECH, NO_MODEL, ASKED, BROKE, SOUNDS, QUIET };
 // As `VoiceHears` there. With the last one the app only wants to know of the key.
 enum { HEARS_NOTHING, HEARS_APPLE, HEARS_PROGRAM, HEARS_ITSELF };
+// As `Take` there. What is told of a recording for a box to write in has OF_BOX added to its number, and BEGAN is only of those.
+enum { TAKE_BEGIN = 1, TAKE_END, TAKE_DROP };
+enum { BEGAN = QUIET + 1, OF_BOX = 32 };
 // As `VoiceKey` there. The first is either Option key.
 enum { KEY_OPTION, KEY_RIGHT_OPTION, KEY_FN };
 enum { LEFT_OPTION = 58, RIGHT_OPTION = 61, FN_KEY = 63, ESCAPE = 53, RATE = 16000 };
@@ -24,6 +27,8 @@ enum { LEFT_IS_DOWN = 0x20, RIGHT_IS_DOWN = 0x40 };
 static const double HOLD = 0.2;
 // Nobody dictates for longer into one line, and a key that macOS never says was let go doesn't keep the microphone on.
 static const double LONGEST = 60;
+// A press on the microphone beside a box begins a recording, and another ends it, so there is time for more than one line.
+static const double LONGEST_FOR_BOX = 600;
 // How long the last words may take once the key is up.
 static const double LAST_WORDS = 5;
 
@@ -40,7 +45,10 @@ void shell_voice_hush(void);
 
 // All on the main thread but for the objects of a hold, which belong to g_audio's queue.
 static bool g_on, g_down, g_open, g_writes, g_speaks;
-static uint64_t g_hears, g_key = KEY_OPTION;
+// The hold is none of the key's: the microphone beside a box was pressed.
+static bool g_box;
+// Who hears the next hold of the key, and who has this one.
+static uint64_t g_hears, g_has, g_key = KEY_OPTION;
 // The key code that began the hold, and which press of any key it is: a later one ends a hold before it began.
 static unsigned short g_held;
 static uint64_t g_press;
@@ -65,9 +73,11 @@ static void tell(uint64_t kind, NSString *text) {
     [g_heard addObject:one];
     shell_wake();
 }
+// To the key or to the box, whichever has the hold.
+static void tell_it(uint64_t kind, NSString *text) { tell(g_box ? kind + OF_BOX : kind, text); }
 // Says it if the hold is still the one it is about.
 static void tell_of(uint64_t hold, uint64_t kind, NSString *text) {
-    dispatch_async(dispatch_get_main_queue(), ^{ if (hold == g_hold) tell(kind, text); });
+    dispatch_async(dispatch_get_main_queue(), ^{ if (hold == g_hold) tell_it(kind, text); });
 }
 
 uint64_t shell_voice_next(uint64_t *length, size_t n) {
@@ -246,7 +256,13 @@ static void hear_for_program(uint64_t hold) {
         }];
         @synchronized(sound) { [sound appendBytes:out.int16ChannelData[0] length:out.frameLength * sizeof(int16_t)]; }
     });
-    if (!runs) g_sound = nil, tell_of(hold, NO_MICROPHONE, nil);
+    if (!runs) g_sound = nil;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (hold != g_hold) return;
+        if (!runs) tell_it(NO_MICROPHONE, nil);
+        // No key goes up that would end this one.
+        if (g_box && runs) tell_it(BEGAN, nil); else if (g_box) shell_voice_drop();
+    });
 }
 
 // `heard.wav` in the data folder's `voice`, for this one command. Never through a link, and nobody else can read it.
@@ -270,13 +286,13 @@ static bool says_why(NSString *key) { return [[NSBundle.mainBundle objectForInfo
 
 // Whether it may hear now. If not, it was said why. macOS asks the user at the first time, and then this hold is over: nobody holds a key
 // and answers a question at once.
-static bool may_hear(SFSpeechRecognizer **by) {
+static bool may_hear(uint64_t hears, SFSpeechRecognizer **by) {
     // macOS ends a program that asks without these.
-    if (!says_why(@"NSMicrophoneUsageDescription") || !says_why(@"NSSpeechRecognitionUsageDescription")) return tell(BROKE, nil), false;
-    bool apple = g_hears == HEARS_APPLE;
+    if (!says_why(@"NSMicrophoneUsageDescription") || !says_why(@"NSSpeechRecognitionUsageDescription")) return tell_it(BROKE, nil), false;
+    bool apple = hears == HEARS_APPLE;
     AVAuthorizationStatus sound = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
     SFSpeechRecognizerAuthorizationStatus words = apple ? SFSpeechRecognizer.authorizationStatus : SFSpeechRecognizerAuthorizationStatusAuthorized;
-    if (sound == AVAuthorizationStatusDenied || sound == AVAuthorizationStatusRestricted) return tell(NO_MICROPHONE, nil), false;
+    if (sound == AVAuthorizationStatusDenied || sound == AVAuthorizationStatusRestricted) return tell_it(NO_MICROPHONE, nil), false;
     if (words == SFSpeechRecognizerAuthorizationStatusDenied || words == SFSpeechRecognizerAuthorizationStatusRestricted) return tell(NO_SPEECH, nil), false;
     if (apple) {
         *by = [SFSpeechRecognizer new];
@@ -285,7 +301,7 @@ static bool may_hear(SFSpeechRecognizer **by) {
     }
     if (sound == AVAuthorizationStatusNotDetermined) {
         [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL yes) { if (!yes || !apple) return shell_wake(); [SFSpeechRecognizer requestAuthorization:^(SFSpeechRecognizerAuthorizationStatus is) { (void)is, shell_wake(); }]; }];
-        return tell(ASKED, nil), false;
+        return tell_it(ASKED, nil), false;
     }
     if (words == SFSpeechRecognizerAuthorizationStatusNotDetermined) {
         [SFSpeechRecognizer requestAuthorization:^(SFSpeechRecognizerAuthorizationStatus is) { (void)is, shell_wake(); }];
@@ -312,20 +328,42 @@ void shell_voice_open(void) {
     // The key is up by now.
     if (!g_down || g_hears == HEARS_NOTHING) return tell(LEFT, nil);
     SFSpeechRecognizer *by = nil;
-    if (g_hears != HEARS_ITSELF && !may_hear(&by)) return;
+    g_box = false;
+    if (g_hears != HEARS_ITSELF && !may_hear(g_hears, &by)) return;
     g_open = true, g_so_far = nil;
-    uint64_t hold = ++g_hold, hears = g_hears;
+    uint64_t hold = ++g_hold, hears = g_has = g_hears;
     if (hears == HEARS_APPLE) dispatch_async(g_audio, ^{ hear_apple(hold, by); });
     if (hears == HEARS_PROGRAM) dispatch_async(g_audio, ^{ hear_for_program(hold); });
     look_at_key(hold);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(LONGEST * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (hold == g_hold && g_open) shell_voice_close(), tell(LET_GO, nil); });
 }
 
-// The key is up. The microphone goes off, and what was said until now is written down.
+// The microphone beside a box was pressed, once to begin and once to end, or what is recorded for it is thrown away. The sound is for the
+// user's own program, whoever hears the key.
+void shell_voice_record(uint64_t what) {
+    if (!g_on) return;
+    if (what != TAKE_BEGIN) {
+        if (!g_box) return;
+        if (what == TAKE_END) shell_voice_close(); else shell_voice_drop();
+        return;
+    }
+    if (g_open) shell_voice_drop();
+    shell_voice_hush();
+    g_box = true;
+    SFSpeechRecognizer *by = nil;
+    if (!may_hear(HEARS_PROGRAM, &by)) return;
+    g_open = true, g_so_far = nil, g_has = HEARS_PROGRAM;
+    uint64_t hold = ++g_hold;
+    dispatch_async(g_audio, ^{ hear_for_program(hold); });
+    // Then it ends as if the user had pressed.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(LONGEST_FOR_BOX * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (hold == g_hold && g_open) shell_voice_close(); });
+}
+
+// The key is up, or the box has all. The microphone goes off, and what was said until now is written down.
 void shell_voice_close(void) {
     if (!g_open) return;
     g_open = false, g_writes = true;
-    uint64_t hold = g_hold, hears = g_hears;
+    uint64_t hold = g_hold, hears = g_has;
     NSString *path = in_folder(@"heard.wav");
     dispatch_async(g_audio, ^{
         stop_engine();
@@ -388,7 +426,7 @@ bool shell_voice_event(NSEvent *e) {
     if (!g_on) return false;
     bool is_key = e.type == NSEventTypeKeyDown;
     if (is_key || e.type == NSEventTypeLeftMouseDown || e.type == NSEventTypeRightMouseDown) {
-        bool stops = is_key && e.keyCode == ESCAPE && (g_open || g_writes);
+        bool stops = is_key && e.keyCode == ESCAPE && (g_open || g_writes) && !g_box;
         shell_voice_hush();
         // The key with another one, or with a click, is something of macOS's, or of this app's: Option and Delete take a word away.
         g_press++, leaves();
@@ -399,7 +437,8 @@ bool shell_voice_event(NSEvent *e) {
     unsigned short code = e.keyCode;
     uint64_t now = ++g_press;
     // The other Option key while one is held begins nothing: it is another key.
-    if (goes_down(e) && g_hears != HEARS_NOTHING && !(g_down && code != g_held)) {
+    // A box that is spoken to has the microphone.
+    if (goes_down(e) && g_hears != HEARS_NOTHING && !(g_box && g_open) && !(g_down && code != g_held)) {
         shell_voice_hush();
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(HOLD * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             if (now != g_press || !NSApp.isActive) return;

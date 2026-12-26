@@ -185,6 +185,25 @@ static void hears(void) {
     struct stat is;
     NSData *sound = [NSData dataWithContentsOfFile:in_folder(@"heard.wav")];
     see([heard() isEqual:@"2 6"] && stat(in_folder(@"heard.wav").fileSystemRepresentation, &is) == 0 && (is.st_mode & 0777) == 0600 && sound.length > 30000 && sound.length < 32100 && requests == asked, @"only the user's own program gets a file, which nobody else can read");
+    unlink(in_folder(@"heard.wav").fileSystemRepresentation);
+    // The microphone beside a box, with macOS hearing the key.
+    shell_voice_rules(HEARS_APPLE, 1, KEY_OPTION), asked = requests;
+    shell_voice_record(TAKE_BEGIN), run(0.05);
+    see([heard() isEqual:@"46"] && runs && requests == asked, @"a press on the microphone beside a box records, and asks macOS to write nothing down");
+    speaks_into_it(), key(true), run(HOLD + 0.03), key(false), run(0.02);
+    see(heard().length == 0 && runs && !escape() && runs, @"neither the key nor Esc takes the microphone from the box");
+    shell_voice_record(TAKE_END), run(0.1);
+    see([heard() isEqual:@"38"] && !runs && [NSData dataWithContentsOfFile:in_folder(@"heard.wav")].length > 30000, @"the second press turns it off and leaves the file");
+    unlink(in_folder(@"heard.wav").fileSystemRepresentation);
+    shell_voice_record(TAKE_BEGIN), run(0.05), heard(), speaks_into_it(), shell_voice_record(TAKE_DROP), run(0.1);
+    see(heard().length == 0 && !runs && files().count == 0, @"what is given up is written nowhere");
+    shell_voice_record(TAKE_BEGIN), shell_voice_record(TAKE_DROP), run(0.1);
+    see(heard().length == 0 && !runs, @"also right after the press");
+    may_record = 2, shell_voice_record(TAKE_BEGIN), run(0.05);
+    see([heard() isEqual:@"39"] && !runs && !g_open, @"microphone denied to a box: said so");
+    may_record = 3;
+    see([held() isEqual:@"1"] && runs && requests == asked + 1, @"and the key works as before");
+    key(false), run(0.02), shell_voice_drop(), run(0.05), heard();
     shell_voice_rules(HEARS_NOTHING, 1, KEY_OPTION);
     see(held().length == 0, @"with voice off the key does nothing");
     key(false);

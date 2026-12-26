@@ -154,8 +154,6 @@ pub shareable service Accounts {
     fn sign_in() -> SignedIn fails { Failed };
     /// Gets a token from the T3 Code on this Mac, and keeps it.
     fn connect_t3() fails { Failed };
-    /// Has Homebrew install Hex, which takes minutes. Nothing is started when Hex is there already.
-    fn install_hex() fails { Failed };
     /// Asks the service itself, with what is kept. What goes wrong is in the row.
     fn stands(service: data.Service) -> data.ServiceRow;
     /// What Rex needs on this Mac, thing by thing, and how Rex itself stands by the same look. It starts no Rex.
@@ -173,15 +171,12 @@ pub shareable service RexHooks {
     fn set_hook(cli: data.RexCli, on: bool) fails { Failed };
 }
 
-/// Dictation with Hex, which records for one box at a time.
+/// Dictation with Hex. The app has the microphone, for one box at a time.
 pub shareable service Dictation {
-    /// When nobody can tell whether it records after all, it is given up before this fails.
-    fn start() fails { Failed };
-    /// Gives what was said.
-    fn stop() -> str fails { Failed };
-    fn cancel() fails { Failed };
-    /// The engine ends: whatever still records is given up, a start under way first awaited, and none begins any more.
-    fn rest();
+    /// Fails when Hex isn't there, before anybody speaks.
+    fn ready() fails { Failed };
+    /// What was said in the file that the app left. The file is gone after this, whatever comes of it.
+    fn write_down() -> str fails { Failed };
 }
 
 /// An MCP server in the settings of the agents' command lines.

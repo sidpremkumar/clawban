@@ -1,60 +1,42 @@
-/// Hex, the user's own app that writes down what is said, by its command line, and its installing by Homebrew. Clawban never opens the app, and
+/// Blood Hex, the user's own app that writes down what is said, by its command line. Clawban never opens the app, which needn't run either, and
 /// what it prints is only text here.
 namespace work
 
-const HEX_MS: u64 = 5_000
-const BREW_MS: u64 = 180_000
 /// The most of what it says about itself that anybody sees.
 const HEX_SAYS: u64 = 160
 
-@derive(std.Json) struct HexReply {
-    status: str = "", text: str = "", code: Option<str> = .None, message: Option<str> = .None, app_version: Option<str> = .None
-    listener: HexPart = HexPart {}, permissions: HexPart = HexPart {}, model: HexPart = HexPart {}
-}
-@derive(std.Json) struct HexPart { running: bool = false, ready: bool = false, installed: bool = false, name: Option<str> = .None, id: Option<str> = .None }
-
-/// One command of Hex's, which answers with `wants`. It isn't marked as `reads`, as with Clove: in a dry run no app of the user's is started.
-fn hex(args: Vec<str>, wants: str, timeout_ms: u64 = HEX_MS) -> HexReply needs { outside.Programs } fails { outside.Failed } {
-    let ran: outside.Ran = outside.Programs.run(outside.Run { tool: "hex", args: args.clone(), timeout_ms })?
-    let reply: HexReply = std.json.decode<HexReply>(ran.output.trim()) ?? HexReply {}
-    if ran.status == 0 && reply.status == wants { return reply }
-    let code: str = reply.code.clone() ?? ""
-    if code == "not-running" || code == "" && ran.status == 3 { fail outside.Failed { fault: .NotReady, why: "Hex isn't running. Open Hex.app first." } }
-    if code == "no-speech" || code == "discarded" || code == "" && ran.status == 4 { fail heard_nothing() }
-    fail outside.Failed { fault: if ran.status == 0 && reply.status != "error" { .Unreadable } else { .Refused }, why: "Hex didn't do what Clawban asked it for.", quoted: hex_line(reply.message.clone() ?? ran.errors) }
+/// Its version. This also shows that it starts. It isn't marked as `reads`, as with Clove: in a dry run no app of the user's is started.
+priv fn hex_version() -> str needs { outside.Programs } fails { outside.Failed } {
+    let tool: str = outside.VoiceTool.Hex.program()
+    if outside.Programs.find(tool).is_none() { fail outside.Failed { fault: .NotReady, why: data.NO_HEX } }
+    let ran: outside.Ran = outside.Programs.run(outside.Run { tool: tool.clone(), args: ["--version"] })?
+    if ran.status != 0 { fail outside.Failed { fault: .Refused, why: "Hex doesn't start.", quoted: hex_line(ran.errors) } }
+    ran.output.trim().replace("$tool ", "")
 }
 
-fn heard_nothing() -> outside.Failed { outside.Failed { fault: .Refused, why: "Hex heard nothing." } }
 /// Secrets come out before it is cut.
 priv fn hex_line(text: str) -> str { base.cut(base.without_secrets(base.in_a_line(text), []), HEX_SAYS, true) }
 
-/// How it is doing, for a user who turned it on.
+/// How it is doing, for a user who turned it on. Whether it has a speech model shows only once it writes something down.
 pub fn hex_stands() -> (data.ServiceState, str) needs { outside.Programs } {
-    if outside.Programs.find("hex").is_none() { return (.NeedsSetup, data.NO_HEX) }
-    match (try hex(["status", "--json"], "status")) {
-        .Err(no) => (match no.fault { .NotReady => .NeedsSetup, .DryRun => .Unchecked, _ => .Refused }, if no.quoted == "" { no.why } else { "${no.why} ${no.quoted}" })
-        .Ok(is) => if !is.permissions.ready { (.NeedsSetup, "Finish setting up Hex's permissions in Hex.app.") } else if !is.model.installed { (.NeedsSetup, "Download a speech model in Hex.app.") }
-            else if !is.listener.running { (.NeedsSetup, "Hex is running, but it isn't listening.") }
-            else { (.Works, hex_line("Hex ${is.app_version ?? ""} · ${is.model.name ?? is.model.id ?? "no name for its model"}")) }
+    match (try hex_version()) {
+        .Ok(version) => (.Works, hex_line("Hex $version"))
+        .Err(no) => (match no.fault { .NotReady => .NeedsSetup, .DryRun => .Unchecked, _ => .Refused }, "${no.why} ${no.quoted}".trim().clone())
     }
 }
 
-/// Runs `data.GET_HEX`, once the user was shown it and said yes. The words are fixed, and no shell reads them. A full name like this is also what has
-/// Homebrew trust that one cask of somebody else's tap.
-pub fn install_hex() needs { outside.Programs } fails { outside.Failed } {
-    if outside.Programs.find("hex").is_some() { return }
-    if outside.Programs.find("brew").is_none() { fail outside.Failed { fault: .NotReady, why: "Homebrew wasn't found. Install it from brew.sh and try again, or get Hex.app from anoma.ly/hex." } }
-    let ran: outside.Ran = outside.Programs.run(outside.Run { tool: "brew", args: ["install", "--cask", "anomalyco/tap/hex"], timeout_ms: BREW_MS }) catch { why => fail outside.Failed { quoted: hex_line(why.quoted), ..why } }
-    if ran.status != 0 { fail outside.Failed { fault: .Refused, why: "Homebrew couldn't install Hex.", quoted: hex_line(telling(if ran.errors.trim() == "" { ran.output } else { ran.errors })) } }
-    if outside.Programs.find("hex").is_none() { fail outside.Failed { fault: .NotReady, why: "Homebrew is done, but Hex wasn't found. Get Hex.app from anoma.ly/hex." } }
+/// What was said in the file in `folder`, and "" for nothing. What it printed gets into no failure: it may be what was said.
+fn hex_hears(folder: str) -> str needs { outside.Programs } fails { outside.Failed } {
+    let ran: outside.Ran = outside.Programs.run(outside.VoiceTool.Hex.run(folder)) catch { why => fail outside.Failed { quoted: "", ..why } }
+    if ran.status != 0 { fail outside.Failed { fault: .Refused, why: if ran.errors.contains("invalid model") { "Hex has no speech model yet. Download one in Hex.app." } else { "Hex couldn't write that down." } } }
+    transcript(ran.output) ?? fail outside.Failed { fault: .Unreadable, why: "Clawban doesn't understand this version of Hex." }
 }
 
-/// The line that says what went wrong, or else the last one. Secrets come out first, as one may go over several lines.
-priv fn telling(said: str) -> str {
-    let last: str = ""
-    for line in base.without_secrets(said, []).split("\n") {
-        if line.starts_with("Error:") { return line.clone() }
-        if line.trim() != "" { last = line.clone() }
-    }
-    last
+/// It prints `transcript: ` with the words, and then a line `meta: ` about its work.
+priv fn transcript(output: str) -> Option<str> {
+    let lines: Vec<str> = output.trim().split("\n")
+    let last: u64 = lines.len() - 1
+    if last == 0 || !lines[0].starts_with("transcript:") || !lines[last].starts_with("meta: ") { return .None }
+    let words: Vec<str> = [line.clone() for line in lines[..last]]
+    .Some(std.text.join(words, "\n")["transcript:".len()..].trim().clone())
 }

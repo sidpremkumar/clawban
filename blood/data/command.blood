@@ -57,7 +57,7 @@ pub fn Command.takes_long(command: Command) -> bool {
         }
         // The user signs in, in the browser, or gives it up. A key is tried first, and put away outside the boards.
         .App(what) => match what {
-            .SetSecret { .. } | .SignIn | .EndSignIn | .InstallHex | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } | .Voice { .. } => true
+            .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } | .Voice { .. } => true
             .Set { .. } | .SaveAgain | .Look { .. } | .Open { .. } | .Reread { .. } => false
         }
         // A project in Linear, an icon from the web, or worktrees.
@@ -513,7 +513,12 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
     Run { action: str }
 }
 
-@derive(std.Json, std.Show, Copy, Eq) pub enum Dictate { Start, Stop, Cancel }
+@derive(std.Json, std.Show, Copy, Eq) pub enum Dictate {
+    /// Whether Hex is there, before the app turns the microphone on.
+    Ready
+    /// The app has recorded: `notes` has what was said, which is in no log and no file.
+    Write
+}
 
 /// What the user's own program for voice does. Where the sound lies the engine knows by itself.
 @derive(std.Json, std.Show, Eq) pub enum VoiceWork {
@@ -526,10 +531,8 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
     Speak { with: VoiceBackend, text: str }
 }
 
-/// How Hex is put on a Mac that has Homebrew, as the user is shown it before it runs. `work.install_hex` runs just this.
-pub const GET_HEX: str = "brew install --cask anomalyco/tap/hex"
-/// What is said of Hex when it isn't on this Mac. Settings then offer to install it.
-pub const NO_HEX: str = "Hex wasn't found. Install Hex.app from anoma.ly/hex."
+/// What is said when Blood Hex isn't on this Mac, also with the Hex from before it. Settings then lead to where it is to be had.
+pub const NO_HEX: str = "Blood Hex wasn't found. Get Hex 4 from anoma.ly/hex/blood."
 
 @derive(std.Json, Eq) pub enum AppCommand {
     /// A setting by its key in `tables`, with its value as JSON.
@@ -564,14 +567,10 @@ pub const NO_HEX: str = "Hex wasn't found. Install Hex.app from anoma.ly/hex."
     /// Registers Clawban's tools, or Hex's, with an agent's command line, or takes them out. Only the app sends it, when the user presses the
     /// button.
     Tools { cli: RexCli, on: bool, of: McpServer = .Clawban }
-    /// Has Homebrew install Hex by `GET_HEX`, and looks how Hex stands then. `notes` has what to do next. Only the app sends it, when the user
-    /// was shown the command and presses the button; words that were only heard never do it.
-    InstallHex
     /// Puts Clawban's hook into the settings of a command line, so that its agents in Rex say how they are doing, or takes it out.
     RexHook { cli: RexCli, on: bool }
     Clove { folder: str, on: bool }
-    /// Has Hex listen, or stop. With `Stop` `notes` has what was said, which is in no log and no file. Only the app sends it, when the user presses
-    /// the microphone.
+    /// Dictation with Hex. Only the app sends it, when the user presses the microphone.
     Dictate { what: Dictate }
     /// Only the app sends it, while the user holds the key to speak or after they did.
     Voice { what: VoiceWork }
