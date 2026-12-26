@@ -14,23 +14,27 @@ priv fn snapshot_of(readings: Vec<data.UsageReading>, ago_min: i64 = 0) -> data.
     data.UsageSnapshot.of([q for r in readings if r.quota(.T3Code, at, { text => text.clone() }) is .Some(q)], [], at)
 }
 
+/// What an agent hears, in words and as JSON: nothing without an answer.
+priv fn heard_of(snapshot: data.UsageSnapshot, args: str = "{}") -> (str, str) {
+    if does(usage_world(snapshot), "usage", args).said is .Some(said) { (said.words.clone(), std.json.encode<std.json.Value>(said.data ?? .Null)) } else { ("", "") }
+}
+
 test "an agent hears of each window what is left, when it starts again, where that is from and what is low" {
-    let w = usage_world(snapshot_of([reads("claude", "Weekly", 40.0, 1500), reads("codex", "5-hour", 95.0, 134)]))
-    let .Some(said) = does(w, "usage", "{}").said else { std.test.fail_msg("no answer"); return }
-    assert said.words.contains("Codex, 5-hour: 5% left, resets in 2h 14m") && said.words.contains("Low: Codex")
-    let json: str = std.json.encode<std.json.Value>(said.data ?? .Null)
-    for part in ["\"provider\":\"Codex\"", "\"remaining_pct\":5", "\"used_pct\":95", "\"source\":\"T3 Code\"", "\"stale\":false", "\"low\":true", "\"resets_at\":", "\"warnings\":["] { if !json.contains(part) { std.test.fail_msg("$part isn't in $json") } }
-    let .Some(one) = does(w, "usage", "{\"provider\":\"Claude\"}").said else { std.test.fail_msg("no answer"); return }
-    assert one.words.contains("60% left") && !one.words.contains("Codex")
+    let both = snapshot_of([reads("claude", "Weekly", 40.0, 1500), reads("codex", "5-hour", 95.0, 134)])
+    let (words, json) = heard_of(both)
+    assert words.contains("Codex, 5-hour: 5% left, resets in 2h 14m") && words.contains("Low: Codex")
+    assert ["\"provider\":\"Codex\"", "\"remaining_pct\":5", "\"used_pct\":95", "\"source\":\"T3 Code\"", "\"stale\":false", "\"low\":true", "\"resets_at\":", "\"warnings\":["].all({ part => json.contains(part) })
+    let (one, _) = heard_of(both, "{\"provider\":\"Claude\"}")
+    assert one.contains("60% left") && !one.contains("Codex")
 }
 
 test "an old number is told as old, and without a source the agent hears what the user can do" {
-    let .Some(old) = does(usage_world(snapshot_of([reads("claude", "Weekly", 40.0, 1500)], 45)), "usage", "{}").said else { std.test.fail_msg("no answer"); return }
-    assert std.json.encode<std.json.Value>(old.data ?? .Null).contains("\"stale\":true")
-    let .Some(none) = does(usage_world(snapshot_of([])), "usage", "{}").said else { std.test.fail_msg("no answer"); return }
-    assert none.words.contains(data.NO_USAGE)
-    let .Some(before) = does(usage_world(data.UsageSnapshot {}), "usage", "{}").said else { std.test.fail_msg("no answer"); return }
-    assert before.words.contains(data.USAGE_NOT_READ)
+    let (_, old) = heard_of(snapshot_of([reads("claude", "Weekly", 40.0, 1500)], 45))
+    assert old.contains("\"stale\":true")
+    let (none, _) = heard_of(snapshot_of([]))
+    assert none.contains(data.NO_USAGE)
+    let (before, _) = heard_of(data.UsageSnapshot {})
+    assert before.contains(data.USAGE_NOT_READ)
 }
 
 test "no key, cookie or address of an account comes out of the tool, wherever a source put it" {
@@ -38,7 +42,8 @@ test "no key, cookie or address of an account comes out of the tool, wherever a 
     let bad = data.UsageReading { account: "Bearer $key someone@example.com", label: "session=$key", ..reads("claude", "", 97.0, 60) }
     let failed = data.UsageReading { account: "Authorization: $key", label: "Bearer $key", failed: true, ..reads("gemini", "", 97.0, 60) }
     let named = data.UsageReading { account: "someone@example.com", label: "Weekly", ..reads("codex", "", 97.0, 60) }
-    let .Some(said) = does(usage_world(snapshot_of([bad, failed, named])), "usage", "{}").said else { std.test.fail_msg("no answer"); return }
-    let all: str = "${said.words}${std.json.encode<std.json.Value>(said.data ?? .Null)}"
-    for part in [key.clone(), "Ab1Ab1", "someone", "Bearer", "Authorization"] { if all.contains(part) { std.test.fail_msg("$part is in it") } }
+    let (words, json) = heard_of(snapshot_of([bad, failed, named]))
+    let all: str = "$words$json"
+    assert all.contains("Claude") && all.contains("Gemini") && all.contains("Codex")
+    assert !all.contains(key) && !["Ab1Ab1", "someone", "Bearer", "Authorization"].any({ part => all.contains(part) })
 }
