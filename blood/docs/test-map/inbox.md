@@ -17,10 +17,10 @@
 | `mac/src/screens/inbox/tests.rs` `the_tray_opens_with_the_keyboard_and_only_over_the_captains_chat` | `mac/inbox_tests.blood` "the inbox shows in its tab, and as the tray between the captain's chat and its box, but over no other chat" |
 | `mac/src/screens/inbox/tests.rs` `a_board_with_nothing_in_its_inbox_has_no_tray` | `screens/inbox/inbox_tests.blood` "the tab has the agents that wait, then the minion's items, the newest first and those with the captain last" |
 | `mac/src/screens/inbox/tests.rs` `the_bar_grows_with_the_text` | `screens/inbox/inbox_tests.blood` "the tray opens over the chat, has the last few settled ones, and is no taller than it may be" |
-| `mac/src/screens/inbox/goldens.rs` `an_agent_and_an_item` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/inbox/goldens.rs` `an_empty_inbox` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/inbox/goldens.rs` `an_item_in_each_state` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/inbox/goldens.rs` `resolved_items` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/inbox/goldens.rs` `the_message_board` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/inbox/goldens.rs` `the_tray` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/inbox/goldens.rs` `the_open_tray` | later: step 8: its picture, at the end of the step |
+| `mac/src/screens/inbox/goldens.rs` `an_agent_and_an_item` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/inbox/inbox_tests.blood` and `screens/inbox/crew_tests.blood` |
+| `mac/src/screens/inbox/goldens.rs` `an_empty_inbox` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/inbox/inbox_tests.blood` and `screens/inbox/crew_tests.blood` |
+| `mac/src/screens/inbox/goldens.rs` `an_item_in_each_state` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/inbox/inbox_tests.blood` and `screens/inbox/crew_tests.blood` |
+| `mac/src/screens/inbox/goldens.rs` `resolved_items` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/inbox/inbox_tests.blood` and `screens/inbox/crew_tests.blood` |
+| `mac/src/screens/inbox/goldens.rs` `the_message_board` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/inbox/inbox_tests.blood` and `screens/inbox/crew_tests.blood` |
+| `mac/src/screens/inbox/goldens.rs` `the_tray` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/inbox/inbox_tests.blood` and `screens/inbox/crew_tests.blood` |
+| `mac/src/screens/inbox/goldens.rs` `the_open_tray` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/inbox/inbox_tests.blood` and `screens/inbox/crew_tests.blood` |

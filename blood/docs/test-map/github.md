@@ -32,7 +32,7 @@ request's own repository, since whatever service is behind a check wrote that ad
 | `clawban-integrations/src/github/tests/bodies.rs` `body_gives_missions_their_proof` | `github/reading_tests.blood` "the proof is the first section that says so, up to the next heading of its level" |
 | `clawban-integrations/src/github/tests/bodies.rs` `diff_numbers_and_anchors` | `screens/review/files_tests.blood` "each line of a diff has its numbers before and after, and says where a word about it goes" |
 | `clawban-integrations/src/github/tests/bodies.rs` `diff_two_hunks_and_trailing_newline` | `screens/review/files_tests.blood` "each line of a diff has its numbers before and after, and says where a word about it goes" |
-| `clawban-integrations/src/github/tests/bodies.rs` `excerpt` | later: step 8: the chat beside a pull request, which quotes lines |
+| `clawban-integrations/src/github/tests/bodies.rs` `excerpt` | `screens/review/beside_tests.blood` "a press with Command names a file, lines, a comment and a check in the chat, and a place in an answer shows its line" |
 | `clawban-integrations/src/github/tests/bodies.rs` `tree_collapses_single_folder_chains` | `screens/review/files_tests.blood` "files stand in their folders, folders first, and a folder with nothing but one folder shares its row" |
 | `clawban-integrations/src/github/tests/bodies.rs` `lone_top_folder_merges_into_one_row` | `screens/review/files_tests.blood` "files stand in their folders, folders first, and a folder with nothing but one folder shares its row" |
 | `clawban-integrations/src/github/tests/bodies.rs` `a_file_that_became_a_folder_shows_as_both` | `screens/review/files_tests.blood` "files stand in their folders, folders first, and a folder with nothing but one folder shares its row" |

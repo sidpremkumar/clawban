@@ -15,7 +15,7 @@ is lost without a word:
 - **Right:** the test file from `blood/` and the test's name in quotes; more than one with a comma between. A case played into
   the app is named by its file: `scripts/drive/cases/mac/window.txt`.
 - **`not covered: why`** is for a test Blood never gets. **`later: step 6: why`** is for one that a later step of the plan
-  brings. The card that brings it replaces the row.
+  brings. The card that brings it replaces the row. All steps are closed: a row that says `open` now is one that nobody has shown.
 - Several Rust tests may share one Blood test. Prefer a table there to a test for each.
 
 `blood/scripts/check.sh` fails when a named Blood test or case doesn't exist, when a row says none of these, and when

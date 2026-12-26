@@ -449,8 +449,8 @@ Out of scope: merging into `main`, releasing and uploading. `rust/` is gone; whe
 As of 25 December 2026. A tick has its proof beside it, and an open one says what is missing. [Sign-off](docs/sign-off.md) has the whole of it.
 
 - [ ] Every behaviour the Rust tests check is covered by a passing Blood test or has a written reason; Blood's tests pass plain and with
-      its sanitizers. *The tests pass: 3,382, plain and with each sanitizer ([#826](https://github.com/sidpremkumar/clawban/pull/826)). Open: 385 of the
-      3,665 rows of the [test map](docs/test-map/README.md) still wait for a step*
+      its sanitizers. *The tests pass: 3,382, plain and with each sanitizer ([#826](https://github.com/sidpremkumar/clawban/pull/826)). Open: 41 of the
+      3,665 rows of the [test map](docs/test-map/README.md), two of them gaps*
 - [ ] The 313 pictures are redone, and the differences from Rust are listed and accepted by the captain. *Open: there is no such list*
 - [x] The size budget is met, or each step that went over has the captain's word. *`scripts/facts.py lines`, in every check; the lines "accepted" in
       `scripts/budget.txt`. The aim of about 95,000 lines wasn't reached*
