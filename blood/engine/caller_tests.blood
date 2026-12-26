@@ -105,7 +105,8 @@ test "the app's own program is let in by its code, and may speak for the user" {
         let own: Own = made(at.dir.path())?
         provide { Callers(own) } {
             let b: Bench = guarded(at.dir.path(), at.listener)?
-            let talk: str = "heard() { until [ $(wc -l < heard) -ge $1 ]; do sleep .02; done; }
+            // Its turns take a minute at least, twice what the test waits. Without an end it would go on alone once the test is stopped.
+            let talk: str = "heard() { n=0; until [ $(wc -l < heard) -ge $1 ]; do [ $((n += 1)) -lt 3000 ] || exit 1; sleep .02; done; }
                 (heard 1; cat hello; heard 2; cat claim; heard 3; touch done; sleep 60) | ./the-app > heard"
             let app: std.sys.IoChild = started(at.dir.path(), "/bin/sh", ["-c", talk])?
             defer std.sys.IoChild.abort(move app)
