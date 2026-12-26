@@ -140,7 +140,8 @@ fn Window.show_cards(mut w: Window, mut asked: ui.Cmds<screens.board.In>) {
     }
     if std.mem.replace(mut w.cards.find, .None) is .Some(id) {
         // Beside the agent's chat, or in its place where only one of them has room.
-        if w.cards.only_points { w.panel.place = .Cards } else { w.panel.show_place(.Cards) }
+        w.panel.place = .Cards
+        if !w.cards.only_points { w.panel.aside = true }
         w.cards.screen.show_card(id, mut asked)
         if std.mem.replace(mut w.cards.only_points, false) { w.cards.screen.outs.retain { out => out != .Go(.Card(id)) } }
     }

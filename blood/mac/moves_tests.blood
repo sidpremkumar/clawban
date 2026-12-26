@@ -120,18 +120,18 @@ test "each step of a drag of the panel's edge draws one frame, and the board is 
         m.r.a.window.panel.show_place(place)
         // With a talk whose lines break elsewhere at each width.
         let words = std.text.join(["Mend the net." for _ in 0..40], " ")
-        m.r.chat(1, [entry("e$n", if n % 2 == 0 { .User } else { .Agent }, words) for n in 0..12u64])
+        let said: Vec<data.ChatItem> = []
+        for n in 0..12u64 { said.push(entry("e$n", if n % 2 == 0 { data.Speaker.User } else { data.Speaker.Agent }, words)) }
+        m.r.chat(1, said)
         m.does(.Minute)
         let _ = m.rests()
         m.does(.Panel { what: .Edge { what: .Down { x: 900.0 } } })
         let _ = m.rests()
-        let all = ""
         for n in 1..30u64 {
             m.draws = 0
             m.does(.Panel { what: .Edge { what: .Move { x: 900.0 - 4.0 * n.to_f32() } } })
-            all.push("${m.draws}${if m.r.w.wants_frame_now() { "+" } else { "" }} ")
+            std.test.assert_eq("step $n, cards ${place == .Cards}", m.draws, 1u64)
         }
-        std.test.assert_eq("step $all", all.trim(), "")
     }
 }
 

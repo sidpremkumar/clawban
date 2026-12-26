@@ -322,13 +322,16 @@ fn Panel.on_page(s: Panel) -> str {
 /// The thread whose chat is on show, if one is.
 pub fn Panel.talk(s: Panel) -> Option<base.TextId<base.of.Thread>> { if s.is_on() && s.inside() is .Talk(thread) { .Some(thread.clone()) } else { .None } }
 
+/// It has the board's place where only one of them has room. Beside the board it takes nothing, also once the window gets smaller.
+priv fn Panel.comes(mut s: Panel) { s.aside = !s.is_narrow() }
+
 /// The Captain button: shows the panel as it was left, or hides it.
 pub fn Panel.toggle(mut s: Panel) {
     // From under what covers it, or has the one place there is, it comes out as it was.
     let (was_on, tab) = (s.is_on(), s.tab())
     s.covered = false
     if was_on { return s.close() }
-    s.aside = false
+    s.comes()
     if !s.is_on() { s.open(tab) }
 }
 
@@ -368,7 +371,7 @@ pub fn Panel.open(mut s: Panel, tab: Tab) {
     if tab is .Inbox { return s.show_place(.Inbox) }
     if tab is .Canvas { return s.show_place(.Canvas) }
     s.covered = false
-    s.aside = false
+    s.comes()
     if !(tab is .Chat && s.in_yard()) { s.left.open = true }
     s.left.tab = tab
     s.left.crew_open = false
@@ -380,7 +383,7 @@ pub fn Panel.open(mut s: Panel, tab: Tab) {
 /// Shows the chat of a card's agent, once `show` was called again. In the yard, the panel beside the board stays as it is.
 pub fn Panel.open_agent(mut s: Panel, card: base.Id<base.of.Card>) {
     s.covered = false
-    s.aside = false
+    s.comes()
     if !s.in_yard() { s.left.open = true }
     s.left.agent_card = .Some(card)
     s.left.crew_open = false

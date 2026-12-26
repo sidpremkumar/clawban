@@ -27,13 +27,13 @@ test "a link goes to its board, brings the window back, and waits for the first 
     assert r.a.open && r.a.window.side.on is .Nothing
     r.page(boards(3))
     assert r.is_on(2) && r.a.window.goal is .None
-    for (view_of_it, n, tab) in [("mate", 3u64, screens.captain.Tab.Chat), ("inbox", 1, .Inbox), ("inbox", 3, .Inbox), ("mate", 3, .Chat)] {
+    for (view_of_it, n, place) in [("mate", 3u64, screens.captain.Place.Cards), ("inbox", 1, .Inbox), ("inbox", 3, .Inbox), ("mate", 3, .Inbox)] {
         r.hear(.Link { url: "${at("board", n)}/$view_of_it" })
-        assert r.is_on(n) && r.a.window.panel.left.open && r.a.window.panel.left.tab == tab && left_of(r, n).open
+        assert r.is_on(n) && r.a.window.panel.left.open && r.a.window.panel.tab() is .Chat && r.a.window.panel.place == place
     }
-    // One in a chat goes the same way. To the board alone, its panel stays as it was.
+    // One in a chat goes the same way, and to the board alone it is the cards that show.
     r.hear(.Chat { it: .Open { url: at("board", 2) } })
-    assert r.is_on(2) && !r.a.window.panel.left.open
+    assert r.is_on(2) && r.a.window.panel.left.open && r.a.window.panel.place == .Cards
     for (url, says) in [(at("board", 9), "That is gone."), ("clawban://settings/1", "That link opens nothing in Clawban.")] {
         r.hear(.Link { url: url.clone() })
         assert r.is_on(2) && r.says(says)

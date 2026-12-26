@@ -68,8 +68,8 @@ test "the panel's tab picks the chat, its edge and its button give the board roo
     assert a.s.chat[0].now == 1
     let x = WIDTH - PANEL + 2.0
     for ev in [ui.Input.Move { x, y: 400.0 }, ui.Input.Down { x, y: 400.0 }, ui.Input.Move { x: 10.0, y: 400.0 }, ui.Input.Up { x: 10.0, y: 400.0 }] { scene.input(mut a, ev); assert settle(mut a, mut scene, mut sh) }
-    // Three quarters of what the sidebar leaves, and the chat goes along.
-    let most = std.f32.floor((WIDTH - 230.0) * 0.75)
+    // What the sidebar and the least of a board leave, and the chat goes along.
+    let most = std.num.min(std.f32.floor((WIDTH - 230.0) * 0.75), WIDTH - 230.0 - screens.captain.BOARD_LEAST)
     assert place(scene, a.s.chat[0].list_id()).w == most - 1.0 && place(scene, a.s.board.at).w == WIDTH - 230.0 - most
     shell.App.update(mut a.s, Msg.Tools { what: .Press { what: .Captain } }, mut ui.Cmds.new<Msg>())
     assert settle(mut a, mut scene, mut sh)

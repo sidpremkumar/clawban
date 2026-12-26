@@ -7,7 +7,7 @@ priv fn a_page(id: str, version: u32) -> screens.page.Got {
 
 test "the canvas on show has its page, which loads again for another version or other colours alone" {
     let r = rig()
-    r.press("Status")
+    r.press("Status, favorite")
     let _ = r.outs()
     assert r.a.s.wants() == .Some(cv("status")) && r.a.s.page.web() == [] && r.reads("Loading canvas…")
     // Late, and not on show any more.
@@ -42,7 +42,7 @@ test "the canvas on show has its page, which loads again for another version or 
 
 test "a page that can't be shown says why, and Tab reaches Try Again" {
     let r = rig()
-    r.press("Status")
+    r.press("Status, favorite")
     let _ = r.outs()
     r.a.s.came(cv("status"), .Failed { why: "The file is gone" })
     r.settle()

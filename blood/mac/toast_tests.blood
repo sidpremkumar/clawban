@@ -1,6 +1,6 @@
 namespace mac
 
-test "the toast lies inside the window, and the box to write in gets the focus beside it" {
+test "the toast lies inside the window, under the toolbar, and the box to write in gets the focus beside it" {
     let r = rig()
     r.a.notice = "Clawban hit a bug and closed."
     r.page(boards(1))
@@ -10,7 +10,7 @@ test "the toast lies inside the window, and the box to write in gets the focus b
     let said = [ask.clone() for ask in shell.App.asks(mut r.a) if ask is .Say { .. }]
     assert said.len() == 1 && said[0] is .Say { text, urgent: false } && text.contains("closed") && !shell.App.asks(mut r.a).any({ ask => ask is .Say { .. } })
     let .Some(toast) = r.w.rect_of(ui.key("mac").child("toasts").child("stack").index(1)) else { assert false; return }
-    assert toast.x > 640.0 && toast.x + toast.w <= 1280.0 && toast.y >= 0.0 && toast.h > 20.0
+    assert toast.x > 640.0 && toast.x + toast.w <= 1280.0 && toast.y >= kit.TOP_BAR && toast.h > 20.0
     // The press on "Dismiss" also brings what AppKit says when someone clicks into the box.
     let (x, y) = (toast.x + toast.w - 24.0, toast.y + 20.0)
     for ev in [ui.Input.Move { x, y }, .Down { x, y }, .Up { x, y }] {

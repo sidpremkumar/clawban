@@ -194,6 +194,17 @@ pub fn Scroll.resize(mut s: Scroll, row: u64, size: f32) {
     let _ = s.list.resize(row, size)
 }
 
+/// The size of a row that its caller knows before the layout, which then has nothing to correct. The end stays the end. True when it is another.
+pub fn Scroll.knows(mut s: Scroll, row: u64, size: f32) -> bool {
+    let holds = s.holds_end
+    let other = s.list.resize(row, size)
+    if other && holds {
+        s.move_to(s.most())
+        s.holds_end = true
+    }
+    other
+}
+
 /// Takes other rows, as when a row in the middle goes: `row`, one of the new ones, takes the place of the one now at the
 /// top of the view.
 pub fn Scroll.refill(mut s: Scroll, sizes: [f32], row: u64) {
