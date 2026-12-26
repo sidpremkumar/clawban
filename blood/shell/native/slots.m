@@ -180,7 +180,7 @@ void shell_slots_lay(NSView *content, const SlotAt *at, size_t count) {
     for (size_t i = 0; i < count; i++) {
         if (taken[i]) continue;
         ShellSlot *box = add(at[i].over ? over : content, at[i].slot);
-        if (box.slot >= MOVING_SLOTS) [box addSubview:[[ShellMoving alloc] initWithSlot:at[i].slot]];
+        if (box.slot >= MOVING_SLOTS) [box addSubview:[ShellMoving forSlot:at[i].slot]];
         place(box, &at[i]);
     }
     // Blood has a second view drawn while this one is there, so it goes when it is empty.

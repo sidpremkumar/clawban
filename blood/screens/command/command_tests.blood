@@ -58,6 +58,7 @@ impl ui.App<In> for Seat {
         let t = kit.Theme.new(.Dark)
         v.stack("window", ui.Box.fill()) { mut v =>
             v.col("rests", ui.Box { h: .Fill, justify: .End }) { mut v => draw_pill(mut v, "pill", a.s, t); draw_rest(mut v, "rest", a.s, t) }
+            draw_voice(mut v, "voice", a.s, t, false)
             draw_over(mut v, "over", a.s, t)
         }
     }
@@ -253,7 +254,7 @@ test "at rest it says what it is for, and what is heard while somebody speaks" {
 test "voice, from the key to the draft: it shows what it hears, proposes, and only the user's own press sends" {
     for (words, button) in [("merge PR 84", "Merge #84"), ("delete hang the bell", "Delete Task"), ("approve the beds plan", "Approve Plan"), ("tell garden: water twice", "Send")] {
         let a = seated()
-        for (voice, line) in [(Voice.Listening, "Listening…"), (.Hearing(words.clone()), words.clone()), (.Transcribing, "Writing it down…"), (.Recorded, "Writing it down…")] {
+        for (voice, line) in [(Voice.Listening, "Listening…"), (.Hearing(words.clone()), words.clone()), (.Transcribing, "Transcribing…"), (.Recorded, "Transcribing…")] {
             let did = a.does(.Voice(voice.clone()))
             assert did.sent.is_empty() && !a.s.is_open() && voice.line() == line && a.says().contains(plain(line).replace("…", "???"))
         }
@@ -266,6 +267,43 @@ test "voice, from the key to the draft: it shows what it hears, proposes, and on
         }
         assert a.enter().sent.is_empty()
     }
+}
+
+test "the wave listens, thinks and speaks, in the open bar too, for as long as there is a voice" {
+    let a = seated()
+    assert a.s.wave().is_none()
+    for (voice, wave) in [(Voice.Listening, kit.Motion.Listens), (.Hearing("go"), .Listens), (.Transcribing, .Settles), (.Recorded, .Thinks)] { let _ = a.does(.Voice(voice.clone())); assert a.s.wave() == .Some(wave) }
+    let _ = a.does(.Voice(.Trouble("The microphone is off.")))
+    assert a.s.is_open() && a.s.wave().is_none()
+    assert a.does(.Voice(.Speaks(true))).sent.is_empty() && a.s.is_open() && a.s.wave() == .Some(.Speaks) && a.says().contains("The microphone is off.")
+    // The bar's end isn't the voice's: that one tells its own.
+    let _ = a.does(.Close)
+    assert a.s.wave() == .Some(.Speaks) && a.says().contains("The microphone is off.") == false
+    let _ = a.does(.Voice(.Speaks(false)))
+    assert a.s.wave().is_none()
+}
+
+test "once the key is up the words so far stay, and the line runs into the caret only behind words that were heard" {
+    let a = seated()
+    for voice in [Voice.Listening, .Hearing("merge PR"), .Transcribing] { let _ = a.does(.Voice(voice.clone())) }
+    assert a.says().contains("merge PR") && a.says().contains("Transcribing") && !a.s.lands
+    let _ = a.does(.Voice(.Heard("merge PR 84")))
+    assert a.s.lands && a.s.wave().is_none() && a.s.text() == "merge PR 84" && a.s.partial == ""
+    let _ = a.does(.Landed)
+    assert !a.s.lands && a.s.text() == "merge PR 84"
+    // A key doesn't wait for it, and what was typed never has one.
+    for voice in [Voice.Transcribing, .Heard("merge PR 84")] { let _ = a.does(.Voice(voice.clone())) }
+    assert a.s.lands
+    let _ = a.does(.Move { down: true })
+    assert !a.s.lands
+    let b = seated()
+    let _ = b.does(.Open { text: "merge PR 84" })
+    assert !b.s.lands
+    // A place opens at once, and no field is left for a line. A hold that was given up leaves nothing either.
+    for voice in [Voice.Transcribing, .Heard("harbour")] { let _ = b.does(.Voice(voice.clone())) }
+    assert b.s.is_open() == b.s.lands
+    for voice in [Voice.Hearing("me"), .Off, .Transcribing] { let _ = b.does(.Voice(voice.clone())) }
+    assert b.s.partial == ""
 }
 
 test "voice that can't hear opens the bar to type in, says why, and is gone when the bar closes" {

@@ -29,7 +29,7 @@
 //   unless that many processes of the app run, guards too) · lacks WORDS (not in the accessibility tree now) · quit (as from the
 //   Dock or an updater; the app has to end by itself)
 //   cover on|off (as if other windows lay over it or not; it counts as seen until then) · hide · show · menu PATH (picks
-//   an item of the menu bar, such as View/Theme/Light) · pick PATH (the same in the right-click menu that opens next)
+//   an item of the menu bar, such as View/Theme/Light) · calm on|off (as if Reduce Motion were on in macOS's settings, or not) · pick PATH (the same in the right-click menu that opens next)
 // The app ends after the last line. Exit codes: 0 all done, 1 a command failed, 3 the focus isn't to be had, 4 the app
 // became active though it shouldn't, 5 macOS doesn't let us take pictures, 6 eyes.swift hung, 142 the script took over two minutes, or 8 seconds with the focus.
 #import <AppKit/AppKit.h>
@@ -477,7 +477,12 @@ static void run_line(NSString *line) {
     } else if (is(@"quit")) {
         mark("done"), on_main(^{ [NSApp terminate:nil]; });
         usleep(10000000), stop(1, "it didn't quit", "");
-    } else if (is(@"cover")) on_main(^{ g_covered = [words isEqual:@"on"], tell_seen(); });
+    } else if (is(@"calm")) on_main(^{
+        BOOL calm = [words isEqual:@"on"];
+        method_setImplementation(class_getInstanceMethod(NSWorkspace.class, @selector(accessibilityDisplayShouldReduceMotion)), imp_implementationWithBlock(^BOOL(id me) { (void)me; return calm; }));
+        [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification object:nil];
+    });
+    else if (is(@"cover")) on_main(^{ g_covered = [words isEqual:@"on"], tell_seen(); });
     else if (is(@"hide")) on_main(^{ [g_win orderOut:nil], tell_seen(); });
     else if (is(@"show")) on_main(^{ [g_win orderFront:nil], tell_seen(); });
     else if (is(@"menu")) on_main(^{ choose(NSApp.mainMenu, words); });
