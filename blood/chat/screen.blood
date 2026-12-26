@@ -123,6 +123,8 @@ pub struct Screen {
     /// What an "@" and a "/" list over the box. The window fills it.
     pub offers: kit.composer.Offers = kit.composer.Offers.new()
     index: kit.text.LinkIndex = kit.text.LinkIndex {}
+    /// The one that waits until nothing is selected.
+    next_index: Option<kit.text.LinkIndex> = .None
     /// The widest a line gets; 0 is as wide as the window.
     pub readable: f32 = 860.0
     /// Nothing is left of it in the window, so its bar makes room for the window's three buttons.
@@ -239,8 +241,16 @@ pub fn Screen.wants_skills(s: Screen) -> bool { kit.composer.wants_skills(s.talk
 /// Whether an "@" is being typed in the open conversation.
 pub fn Screen.wants_names(s: Screen) -> bool { kit.composer.wants_names(s.talks[s.now].draft) }
 
-/// What the names in messages link to. It changes what they say, so what is on screen is laid out again.
+/// What the names in messages link to. It changes what they say, so what is on screen is laid out again: once nothing in it is selected any more.
 pub fn Screen.set_index(mut s: Screen, move index: kit.text.LinkIndex) {
+    s.next_index = .Some(move index)
+    s.takes_index()
+}
+
+priv fn Screen.takes_index(mut s: Screen) {
+    let sel = s.talks[s.now].sel
+    if sel.dragging || !sel.is_empty() { return }
+    let .Some(index) = std.mem.replace(mut s.next_index, .None) else { return }
     s.index = move index
     s.talks[s.now].near = []
     s.talks[s.now].sel = Selection {}
@@ -276,6 +286,7 @@ pub fn Screen.prepare(mut s: Screen, w: f32, t: kit.Theme, measure: |str, ui.Fon
     }
     if s.hidden { return }
     let room = Room { w: s.column(w), zoom: t.zoom.factor() }
+    s.takes_index()
     s.talks[s.now].lay_near(room, t, s.index, mut s.sizes, measure)
     s.talks[s.now].settle(t, s.index, mut s.sizes, mut s.outs, measure, stops)
     s.want_pictures()

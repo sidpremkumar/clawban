@@ -861,6 +861,17 @@ test "links that become known are shown on what is on screen at once" {
     assert a.s.talks[0].near[0].bits[0].laid.links.len() == 1
 }
 
+test "a link that becomes known waits while text is selected, so that nothing moves under the pointer" {
+    let (a, w) = staged([talk([words("a", .Agent, "See PLA-142.")])])
+    a.s.talks[0].sel.whole(a.s.talks[0].near[0].row.seq)
+    a.s.set_index(samples.store_links())
+    a.frame(mut w)
+    assert !a.s.talks[0].sel.is_empty() && a.s.talks[0].near[0].bits[0].laid.links.len() == 0
+    a.s.talks[0].sel.clear()
+    a.frame(mut w)
+    assert a.s.talks[0].near[0].bits[0].laid.links.len() == 1
+}
+
 test "the conversation of the Rust app's picture says the same here" {
     let (a, w) = staged([samples.store()])
     a.s.set_index(samples.store_links())
