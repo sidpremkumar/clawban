@@ -27,7 +27,7 @@ fn draw_usage(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
 }
 
 priv fn draw_quota(mut v: ui.View<In>, key: str, q: data.ProviderQuota, now: base.Moment, t: kit.Theme) {
-    let left: str = if q.is_over(now) { "–" } else if q.remaining_pct is .Some(n) { "$n%" } else { "–" }
+    let left: str = if q.is_over(now) { "–" } else if q.remaining_pct is .Some(n) { "$n% left" } else { "–" }
     kit.labelled(mut v, key, q.name(), t) { mut v =>
         v.row("is", ui.Box { w: .Hug, align: .Center, gap: kit.SPACE_MD }) { mut v =>
             v.text("more", q.after(now), t.words(mut v, .Meta, .TextFaint))

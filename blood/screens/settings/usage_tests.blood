@@ -14,7 +14,7 @@ priv fn at_quotas(usage: data.UsageSnapshot) -> Rig {
 test "Settings say of each window what is left and when it starts again" {
     let resets: base.Moment = AT.plus(base.Span.minutes(134))
     let r = at_quotas(shot([data.UsageReading { provider: "codex", label: "5-hour", used: .Some(95.0), resets_at: .Some(resets) }, data.UsageReading { provider: "claude", label: "Weekly", used: .Some(40.0) }]))
-    for words in ["Provider quotas", "Codex, 5-hour", "5%", "resets in 2h 14m", "Claude, Weekly", "60%"] { if !r.says().contains(words) { std.test.fail_msg("$words isn't there") } }
+    for words in ["Provider quotas", "Codex, 5-hour", "5% left", "resets in 2h 14m", "Claude, Weekly", "60% left"] { if !r.says().contains(words) { std.test.fail_msg("$words isn't there") } }
     r.a.s.show_usage(r.a.s.around.usage.clone(), AT.plus(base.Span.minutes(60)))
     r.settle()
     assert r.says().contains("resets in 1h 14m")

@@ -1,0 +1,73 @@
+# What is left of the AI providers' quotas. The made-up engine finds a source once Settings has an address for one.
+# To see: 1 the section without a source, with what to do; 2 a line for each window, the low one in amber, dark and light; 3 the small amber badge beside
+# the bar at rest, dark and light; 4 the question's answer in the bar; 5 the section again, by a press on the badge.
+engine flow
+launch
+win Clawban
+expect Since 3h ago
+keys
+size 1280 800
+menu View/Theme/Dark
+expect Clawban: Go anywhere
+lacks Provider quota
+menu Board/Clawban…
+expect Esc closes
+type how much quota do I have left?
+key 36
+expect No quota source found
+wait 500
+shot 1-answer-none
+key 53
+gone Esc closes
+menu Clawban/Settings…
+expect Close Settings
+press Integrations
+expect CLIProxyAPI address
+wheel 800 500 -400 8
+see Provider quotas
+wait 500
+shot 1-none-dark
+ax 1-none
+menu View/Theme/Light
+wait 500
+shot 1-none-light
+menu View/Theme/Dark
+click 740 552
+type http://127.0.0.1:8317
+# Return saves at once.
+key 36
+expect Gemini, Daily
+wait 500
+shot 2-quotas-dark
+ax 2-quotas
+menu View/Theme/Light
+wait 500
+shot 2-quotas-light
+press Close Settings
+gone Close Settings
+expect Provider quota: Codex 12% left
+wait 500
+shot 3-pill-light
+menu View/Theme/Dark
+wait 500
+shot 3-pill-dark
+ax 3-pill
+menu Board/Clawban…
+expect Esc closes
+type how much quota do I have left?
+key 36
+expect Codex, 5-hour: 12% left
+wait 500
+shot 4-answer-dark
+ax 4-answer
+menu View/Theme/Light
+wait 500
+shot 4-answer-light
+key 53
+gone Esc closes
+press Provider quota: Codex 12% left
+expect Close Settings
+see Provider quotas
+wait 500
+shot 5-from-the-pill
+quit

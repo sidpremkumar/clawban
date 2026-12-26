@@ -376,7 +376,17 @@ def workshop():
     return {"health": {"Running": {"pid": 1, "restarts": 0}}, "worlds": ferries}
 
 
+# A source of quotas is there once Settings has an address for it: one window after another with less left, and one that is nearly used up.
+QUOTAS = [("Claude", "5-hour", 27, 130), ("Claude", "Weekly", 59, 5800), ("Codex", "5-hour", 88, 47), ("Codex", "Weekly", 34, 7300), ("Gemini", "Daily", 6, 610), ("Cursor", "Monthly", 52, 17000)]
+
+
+def usage():
+    if not settings.get("usage", {}).get("cliProxyUrl"): return {"looked_at": ago(1), "troubles": [{"source": "CliProxy", "why": "CLIProxyAPI doesn't answer."}]}
+    return {"looked_at": ago(1), "quotas": [{"provider": who, "window_label": window, "used_pct": used, "remaining_pct": 100 - used, "resets_at": ago(-left), "source": "CliProxy", "fetched_at": ago(1)} for who, window, used, left in QUOTAS]}
+
+
 def page(read, more=()):
+    if read == "Usage": return of("Own", of("Usage", usage()))
     if read == "Workshop": return of("Own", of("Workshop", workshop()))
     if read == "Boards":
         return of("Boards", {"boards": [{"id": board_id(n), "name": name, "symbol": "tray", "open": n, **({"icon": {"image": {"fileName": "lamp.gif"}}} if MISSIONS and n == 2 else {})} for name, n in BOARDS if board_id(n) not in gone] + list(more)})
@@ -468,7 +478,7 @@ def answer(call, gone):
             if "Set" in command.get("App", {}):
                 group, _, key = command["App"]["Set"]["key"].partition(".")
                 settings.setdefault(group, {})[key] = json.loads(command["App"]["Set"]["value"])
-                events.append(of("Changed", "Settings"))
+                events.extend(of("Changed", one) for one in ["Settings"] + ["Usage"] * (group == "usage"))
                 news.notify_all()
             if "Card" in command and moved(command["Card"]):
                 events.append(of("Changed", of("Board", board_id(1))))

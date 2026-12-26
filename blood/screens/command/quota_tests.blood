@@ -11,11 +11,11 @@ priv fn known(readings: Vec<data.UsageReading>) -> Known {
 }
 priv fn two() -> Known { known([reads("claude", "5-hour", 40.0, 65), reads("codex", "Weekly", 30.0, 3000), reads("codex", "5-hour", 95.0, 134)]) }
 
-test "how much is left is answered for each provider, the one with the least first, and all of it is said aloud" {
+test "how much is left has a line for each window, the provider with the least first, and the least of each is said aloud" {
     let k = two()
     for words in ["how much quota do I have left?", "How much quota do I have left", "which provider has the most quota?", "what are my limits left?", "when does my quota reset?"] {
         let it = k.answer(words)
-        std.test.assert_eq(words, [fact.text.clone() for fact in it.facts], ["Codex: 5-hour 5% left, resets in 2h 14m · Weekly 70% left, resets in 2d 2h", "Claude: 5-hour 60% left, resets in 1h 5m"])
+        std.test.assert_eq(words, [fact.text.clone() for fact in it.facts], ["Codex, 5-hour: 5% left, resets in 2h 14m", "Codex, Weekly: 70% left, resets in 2d 2h", "Claude, 5-hour: 60% left, resets in 1h 5m"])
         assert it.facts.view_of().all({ fact => fact.leads == .Setting("usage") && fact.source == "T3 Code" })
         assert it.aloud() == "Codex has 5% left, resets in 2h 14m. Claude has 60% left, resets in 1h 5m."
     }
@@ -24,12 +24,15 @@ test "how much is left is answered for each provider, the one with the least fir
 test "a provider that is named is the only one in the answer" {
     let k = two()
     let it = k.answer("how much claude do I have left?")
-    assert it.facts.len() == 1 && it.facts[0].text.starts_with("Claude: ") && it.aloud() == "Claude has 60% left, resets in 1h 5m."
+    assert it.facts.len() == 1 && it.facts[0].text.starts_with("Claude, ") && it.aloud() == "Claude has 60% left, resets in 1h 5m."
     assert k.answer("how much Gemini quota is left?").aloud() == "No source says what is left of Gemini."
 }
 
 test "without a source the answer says what to do, and before the first round that it is too early" {
-    assert known([]).answer("how much quota do I have left?").facts[0].text == data.NO_USAGE
+    let none = known([]).answer("how much quota do I have left?")
+    // A line of the bar that is longer than this is cut.
+    assert none.aloud() == data.NO_USAGE && none.facts.len() == 4 && none.facts.view_of().all({ fact => fact.text.len() < 60 && fact.leads == .Setting("usage") })
+    assert none.facts[3].text.contains("codexbar")
     assert (Known {}).answer("how much quota do I have left?").aloud() == data.USAGE_NOT_READ
 }
 
