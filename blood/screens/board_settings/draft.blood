@@ -18,6 +18,8 @@ struct Draft {
     address: ui.TextField = ui.TextField {}
     is_review: bool
     tells_captain: bool
+    /// What a new mission starts with.
+    missions: data.MissionDefaults
     /// What agents' pull requests get.
     labels: Vec<str>
     columns: Vec<ColumnEdit> = []
@@ -31,13 +33,15 @@ priv fn field_of(text: str) -> ui.TextField {
     field
 }
 
+priv fn missions_of(board: data.Board) -> data.MissionDefaults { if board.mission_defaults is .Some(own) { own.value } else { data.MissionDefaults {} } }
+
 fn Draft.of(board: data.Board) -> Draft {
     let (icon, emoji): (IconKind, str) = if board.icon is .Some(has) {
         if has.value.emoji is .Some(sign) { (.Emoji, sign.clone()) } else if has.value.image is .Some(_) { (.Image, "") } else { (.Symbol, "") }
     } else { (.Symbol, "") }
     let d = Draft {
         was: board.clone(), name: field_of(board.name), icon, symbol: board.symbol.clone(), emoji: field_of(emoji)
-        is_review: board.review is .Some(_), tells_captain: board.notify_captain ?? true, agents: Agents.of(board), labels: board.pr_labels.clone()
+        is_review: board.review is .Some(_), tells_captain: board.notify_captain ?? true, agents: Agents.of(board), labels: board.pr_labels.clone(), missions: missions_of(board)
     }
     for column in board.columns { d.add(.Some(column.value.clone())) }
     d
@@ -151,6 +155,7 @@ fn Draft.changes(d: Draft, instructions: str, settings: data.Settings) -> Vec<da
     if d.symbol != was.symbol { edits.push(.Symbol(d.symbol.clone())) }
     if d.icon_edit() is .Some(edit) { edits.push(edit) }
     if d.tells_captain != (was.notify_captain ?? true) { edits.push(.NotifyCaptain(d.tells_captain)) }
+    if d.missions != missions_of(was) { edits.push(.MissionDefaults(d.missions)) }
     if instructions.trim() != (was.captain_instructions.clone() ?? "").trim() { edits.push(.CaptainInstructions(.Some(instructions.clone()))) }
     for edit in d.agents.edits(was, settings) { edits.push(edit.clone()) }
     if !screens.pick.same_labels(d.labels, was.pr_labels) { edits.push(.PrLabels(d.labels.clone())) }

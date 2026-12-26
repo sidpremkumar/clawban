@@ -59,6 +59,9 @@ pub enum In {
     ChooseImage, FetchImage
     Review
     TellsCaptain
+    /// How a new mission runs, and whether it is a milestone in Linear.
+    Autonomy { pick: kit.Pick }
+    SyncsMissions
     /// What was done in the native box of the captain's instructions, and that Tab came to it.
     Typed { heard: kit.composer.Heard }
     Focus
@@ -82,7 +85,7 @@ pub enum In {
 }
 
 /// The groups of the page, from the top.
-@derive(Copy, Eq) enum Part { Kind, Day, General, Linear, Agents, Review, Captain, Columns, Shared, Worktrees, Delete }
+@derive(Copy, Eq) enum Part { Kind, Day, General, Linear, Agents, Review, Captain, Missions, Columns, Shared, Worktrees, Delete }
 
 pub struct Screen {
     /// The id of its view, which `draw` gets the last part of as its key.
@@ -274,7 +277,7 @@ pub fn Screen.dress(mut s: Screen, t: kit.Theme) {
 
 fn Screen.parts(s: Screen) -> Vec<Part> {
     if s.fresh is .Some(f) { return match f.kind { .Chores => [.Kind, .General, .Columns, .Agents, .Captain, .Review], .Linear => [.Kind, .Linear, .General, .Agents, .Captain, .Review], .Day => [.Kind, .Day, .General, .Agents, .Captain, .Review] } }
-    if s.draft.is_linear() { [.General, .Linear, .Agents, .Review, .Captain, .Columns, .Shared, .Worktrees, .Delete] } else { [.General, .Agents, .Review, .Captain, .Columns, .Shared, .Worktrees, .Delete] }
+    if s.draft.is_linear() { [.General, .Linear, .Agents, .Review, .Captain, .Missions, .Columns, .Shared, .Worktrees, .Delete] } else { [.General, .Agents, .Review, .Captain, .Missions, .Columns, .Shared, .Worktrees, .Delete] }
 }
 
 /// Takes the page. What the user typed stays, and what they didn't touch isn't sent. While it is saved nothing is taken, as the board
@@ -438,6 +441,11 @@ pub fn Screen.on(mut s: Screen, move input: In, t: kit.Theme, mut cmds: ui.Cmds<
         }
         .Review => s.draft.is_review = !s.draft.is_review
         .TellsCaptain => s.draft.tells_captain = !s.draft.tells_captain
+        .Autonomy { pick } => {
+            if pick.focus is .Some(id) { cmds.focus(id) }
+            s.draft.missions.autonomy = if pick.ix == 1 { .RunToEnd } else { .PauseEachStage }
+        }
+        .SyncsMissions => s.draft.missions.sync_to_linear = !s.draft.missions.sync_to_linear
         .Typed { heard } => { let _ = s.text.hear(move heard, false) }
         .Focus => s.text.focus()
         .AddColumn => s.draft.add(.None)
