@@ -29,12 +29,12 @@ Unless the table says otherwise an answer of a plain call may have 32 MB, and a 
 - **Canvases** stay offline in Blood; that is 2e's and not `web`'s.
 - **The MCP server** listens on `127.0.0.1`. That is step 7's own code and not `web`'s.
 - **The MCP bridge** asks the server on `127.0.0.1` (`/health` 2 s, `/tools` 15 s, `/call` 280 s, up to 64 MB) with a small client
-  of its own over `std.sys.Net`, as in `spikes/mcp`. So that small program needs neither `web` nor URLSession.
+  of its own over `std.sys.Net`, as in the MCP trial. So that small program needs neither `web` nor URLSession.
 - The links people click open in their browser.
 
 ## What `web` can leave out
 
-The trial in `spikes/https` proved more than the app needs:
+The [HTTPS trial](go-no-go.md#https) proved more than the app needs:
 
 - **No streaming over HTTP.** No caller reads an answer piece by piece, so `web` needs no stream, and none of holding up a
   fast server for a slow reader. `outside.Web.ask` gives the whole answer. Cancelling stays: a screen that closes, or a time

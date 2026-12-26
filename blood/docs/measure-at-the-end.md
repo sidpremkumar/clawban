@@ -28,8 +28,7 @@ Everything that waits for the end is listed here and nowhere else. What isn't me
 - **3b, the last step of a drag over text:** at a load of 47 it was missing 0.1 s after the drag, and there 1.5 s after it without another
   event. To take on a calm Mac: the case `chat drag` of [`scripts/drive`](../scripts/drive/cases/chat/drag.txt) (a release build, pictures
   after about 0.1, 0.4 and 0.8 s), and the same drag in 2c's text window, without the chat.
-- **4a, engine and MCP server:** `quick`, `extra` and `idle`, three rounds, 75 seconds to 2.5 minutes, no window. At 200% of a core or more
-  for the rest of the Mac a case is spoiled and repeated once. How: [the proof's README](../proofs/engine-mcp/README.md#still-to-measure).
+- **4a, engine and MCP server:** `quick`, `extra` and `idle` of the early proof are dropped, not measured. The proof went with step 12.
 - **5b, opening the boards:** a file of 5,000 cards takes 32 ms of work, the least of 15 on a busy Mac, of which 27 are the records and 5 the
   strict look before them. To see at the end: the middle of 15 on a calm Mac. `scripts/store/check.sh` ends with both times, no window, about 3 minutes.
 - **6c, the engine with 5,000 cards:** its memory, and the time and CPU of reads and changes, beside the same with 200 cards. No window, about half a minute.
@@ -88,7 +87,7 @@ The code for 1 and 2, and the script that took the figures below, are commit `5a
 - Three runs each, in turns: before, after, and after without each change alone.
 - Throw a run away when memory pressure isn't normal or swap moves, too.
 
-Rust's figures so far, from one run (start: the middle of five) of the [board](../spikes/board/README.md) and the [chat](../spikes/screen/README.md) in Rune:
+Rust's figures so far, from one run (start: the middle of five) of the [board](https://github.com/sidpremkumar/clawban/blob/617d59128e52bc174308618057650d81fad909b1/blood/spikes/board/README.md) and the [chat](https://github.com/sidpremkumar/clawban/blob/617d59128e52bc174308618057650d81fad909b1/blood/spikes/screen/README.md) in Rune:
 
 | | In view | Hidden | Peak while starting | Peak in a drag | Start |
 | --- | --- | --- | --- | --- | --- |

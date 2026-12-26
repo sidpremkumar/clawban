@@ -20,10 +20,10 @@ cd "$(dirname "$0")/.."
 VERBOSE="${1:-}"
 REPO=${CLAWBAN_RELEASES_REPO:-sidpremkumar/clawban}
 
-# What Clawban.app is built from: blood/, without its docs, tests, trials, samples and iPhone app, and the scripts that only check or
+# What Clawban.app is built from: blood/, without its docs, tests, samples and iPhone app, and the scripts that only check or
 # release it. Another Blood (blood/pack/toolchain.sh) counts. Extended regexes, matched per file.
 APP='^blood/'
-NOT_APP='^blood/(docs|proofs|spikes|scripts|ios)/|/samples/|_tests\.blood$'
+NOT_APP='^blood/(docs|scripts|ios)/|/samples/|_tests\.blood$'
 NOT_APP+='|^blood/(.*/)?(README|AGENTS|PLAN)\.md$|^blood/(.*/)?\.gitignore$|^blood/pack/(check\.(py|sh)|(publish|promote|feed|certificate|notes|appcast|ed25519)\.sh|ed25519\.swift|(first-beta|release)\.txt)$'
 
 say() { if [ "$VERBOSE" = "-v" ]; then printf '%s\n' "$@" >&2; fi; }

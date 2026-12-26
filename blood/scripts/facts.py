@@ -45,7 +45,7 @@ BESIDE = (".github/workflows", "scripts")
 # What tests read outside their own package: a change in there runs that package's tests.
 READS = {"scripts/drive": "mac", "pack/info.sh": "store"}
 # No test reads any of these, but for what READS has. A file that belongs to no package and isn't in here runs all tests.
-UNREAD = ("scripts", "spikes", "proofs", "pack", "docs", "..", "AGENTS.md", "PLAN.md")
+UNREAD = ("scripts", "pack", "docs", "..", "AGENTS.md", "PLAN.md")
 # What isn't run on macOS 27 and later: STEP NAME, a line each.
 NOT_ON_27 = "scripts/not-on-27.txt"
 # What `check.sh --release` leaves out: whoever merges a release runs these by hand, on exactly its head (docs/releasing.md).
@@ -59,15 +59,15 @@ ACCEPTED = {
     ("screens.theme.chosen", "bool_param_flag"): "the app has one call, with named values, and the second bool may be left out",
     ("screens.tour.facts", "bool_param_flag"): "the app has one call, with named values",
 }
-# The most lines of product in all, without the proofs, whatever the steps may take (PLAN.md).
+# The most lines of product in all, whatever the steps may take (PLAN.md).
 MOST = 102_500
 CODE = {".blood", ".c", ".h", ".m", ".metal", ".py", ".rs", ".sh", ".swift"}
 
 
 def files():
-    """Our own files as git sees them, also new ones; the trials are not part of the app."""
+    """Our own files as git sees them, also new ones."""
     listed = subprocess.run(["git", "ls-files", "-co", "--exclude-standard"], cwd=ROOT, check=True, capture_output=True, text=True)
-    return sorted(f for f in set(listed.stdout.splitlines()) if not f.startswith("spikes/") and (ROOT / f).is_file())
+    return sorted(f for f in set(listed.stdout.splitlines()) if (ROOT / f).is_file())
 
 
 def folder_of(pid):
@@ -356,7 +356,7 @@ def owner(file, have):
 
 
 def strangers(files, have):
-    """Code that no package and no script has, so nobody knows what it changes. The trials and proofs have checks of their own."""
+    """Code that no package and no script has, so nobody knows what it changes."""
     return [f for f in files if pathlib.PurePath(f).suffix in CODE and not owner(f, have) and not any(lies_in(f, k) for k in (*UNREAD, "workspace.blood"))]
 
 
@@ -474,10 +474,7 @@ def chosen(*args):
 
 
 def is_test(f):
-    """Tests, and scripts that only start, check or picture a proof. What a proof's app is made of, or the real app will take
-    over, such as a script that uploads it, is product."""
-    proof = r"proofs/[^/]+/(.*/)?((scripts|tests)/.*|(proof|drive)\.\w+|check-[^/]*)"
-    return bool(re.fullmatch(rf"scripts/.*|.*_tests\.blood|.*Tests\.swift|{proof}", f))
+    return bool(re.fullmatch(r"scripts/.*|.*_tests\.blood|.*Tests\.swift", f))
 
 
 def lines():
@@ -511,9 +508,8 @@ def lines():
                 step = paths[max(fits, key=len)]
                 count[step][is_test(f)] += n
                 wide[step] += 0 if is_test(f) else len(text)
-                if not f.startswith("proofs/"):
-                    lasting[is_test(f)] += n
-                    lasting[2] += 0 if is_test(f) else len(text)
+                lasting[is_test(f)] += n
+                lasting[2] += 0 if is_test(f) else len(text)
             else:
                 bad.append(f"{f} belongs to no step in scripts/budget.txt")
     for step, *most in steps:
@@ -534,8 +530,8 @@ def lines():
     elif MOST < lasting[0] <= also:
         print(f"all steps: OVER THE LIMIT by {lasting[0] - MOST:,} lines of product, accepted up to {also:,}: {why}")
     elif lasting[0] > MOST:
-        bad.append(f"{lasting[0]:,} lines of product without proofs/, {lasting[0] - MOST:,} over the {MOST:,} for all steps")
-    print(f"without proofs/, which step 12 removes: product {lasting[0]:,}, {lasting[2]:,} characters, tests {lasting[1]:,}")
+        bad.append(f"{lasting[0]:,} lines of product, {lasting[0] - MOST:,} over the {MOST:,} for all steps")
+    print(f"all steps: product {lasting[0]:,}, {lasting[2]:,} characters, tests {lasting[1]:,}")
     print(f"generated: {generated:,}")
     return bad
 
