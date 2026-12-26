@@ -30,7 +30,7 @@ pub fn Inspector.label(tab: Inspector) -> str {
 }
 
 pub enum In {
-    UrlField { what: kit.FieldIn }, UrlFieldB { what: kit.FieldIn }
+    Form { what: kit.ScrollIn }, UrlField { what: kit.FieldIn }, UrlFieldB { what: kit.FieldIn }
     BackToOrigin
     Open, OpenB, OpenTarget { target: str }, Reload, ReloadB, CloseStage, ToggleSplit, FocusUrl, PickRepo
     FocusPane { index: u64 }, SwitchWorld { id: data.WorldId }, DismissRecipeNotice
@@ -80,7 +80,8 @@ pub enum Out {
 priv struct Asked { id: data.WorldId, repo: str, worktree: str, branch: str, before: Option<data.WorldId>, before_url: str }
 
 pub struct Screen {
-    pub at: ui.Id, pub slot: u32, pub slot_b: u32, pub slot_c: u32, pub slot_tab: u32
+    /// `over` is where `draw_over` draws.
+    pub at: ui.Id, pub over: ui.Id, pub slot: u32, pub slot_b: u32, pub slot_c: u32, pub slot_tab: u32
     pub surface: Surface = .Web, pub layout: Layout = .Single, pub inspector: Inspector = .None, pub last_inspector: Inspector = .Trace
     pub transient: Transient = .None, pub bar_menu: BarMenu = .None
     pub strip_expanded: bool = false, pub show_verdict_details: bool = false, pub show_evidence_details: bool = false
@@ -94,6 +95,8 @@ pub struct Screen {
     pub http_mode: bool = false, pub http: data.HttpSurfaceState = data.HttpSurfaceState {}, pub gauntlet: Vec<data.GauntletEntry> = []
     pub canvas_w: f64 = 0.0, pub mv_secondary_idx: u64 = 1
     pub url_field: ui.TextField = ui.TextField {}, pub url_field_b: ui.TextField = ui.TextField {}
+    /// What the open question asks about, and which question that is.
+    form: kit.Scroll, priv form_of: str = ""
     pub url_error: str = "", pub selected_repo: str = "", pub selected_branch: str = "", pub card_title: str = "", pub recent_targets: Vec<str> = []
     pub missing_recipe_repo: str = "", pub show_xray_hint: bool = false, pub xray_hint_shown: bool = false, pub focused_pane: u64 = 0
     pub focused_capsule_id: str = "", pub focused_proof_label: str = "", pub compare_created_worlds: Vec<str> = []
@@ -117,6 +120,8 @@ pub struct Screen {
     priv held_capsule: data.CapsuleState = data.CapsuleState {}, priv capsule_seq: u64 = 0, pub outs: Vec<Out> = []
 }
 
+/// How high what a question asks about is taken to be until it was laid out.
+const FORM: f32 = 320.0
 /// A check is worth something only when it names the exact version it ran on.
 const NO_COMMIT: str = "Check unavailable: nobody knows which version of the app runs here. Start it again from its folder."
 
@@ -124,14 +129,14 @@ pub fn Screen.new(at: ui.Id, slot: u32, slot_b: u32 = 0, slot_c: u32 = 0, slot_t
     let second = if slot_b != 0 { slot_b } else { slot + 1 }
     let third = if slot_c != 0 { slot_c } else { second + 1 }
     Screen {
-        at, slot, slot_b: second, slot_c: third, slot_tab: if slot_tab != 0 { slot_tab } else { third + 1 }
+        at, over: ui.key("mac").child("workshop_over").child("sheet"), form: kit.Scroll.new([FORM]), slot, slot_b: second, slot_c: third, slot_tab: if slot_tab != 0 { slot_tab } else { third + 1 }
         web: workshop.Web.new(workshop.TrustPolicy {}, workshop.RING_CAP_BYTES, "First person")
         web_b: workshop.Web.new(workshop.TrustPolicy {}, workshop.RING_CAP_BYTES, "Second person")
     }
 }
 
 pub fn Screen.url_field_id(s: Screen) -> ui.Id {
-    if s.transient is .Address { ui.key("mac").child("workshop_over").child("sheet").child("address_sheet").child("url_box").child("url").child("text") }
+    if s.transient is .Address { kit.panel_id(s.over).child("body").child("address").child("url").child("text") }
     else { s.at.child("stage_row").child("empty").child("url_box").child("url").child("text") }
 }
 pub fn Screen.stage_visible(s: Screen) -> bool { s.multiverse.active || (s.web.status is .Loading | .Ready) }
@@ -141,6 +146,28 @@ pub fn Screen.supports_chaos(s: Screen) -> bool { s.stage_visible() && (s.surfac
 pub fn Screen.effective_canvas_w(s: Screen) -> f64 { if s.canvas_w > 0.0 { s.canvas_w } else { 1200.0 } }
 pub fn Screen.narrow_compare(s: Screen) -> bool { s.multiverse.worlds.len() == 3 && s.canvas_w > 0.0 && s.canvas_w < 1080.0 }
 pub fn Screen.visible_compare_count(s: Screen) -> u64 { if s.narrow_compare() { 2 } else { s.multiverse.worlds.len() } }
+
+/// The server that waits for the user's word, if it is still there.
+fn Screen.asked_server(s: Screen) -> Option<data.McpServerInfo> {
+    if s.pending_mcp_server is .Some(name) { s.mcp.servers.find({ x => x.name == name }) } else { .None }
+}
+
+/// The question that is over the window, in the order `draw_over` has them.
+priv fn Screen.asked_of(s: Screen) -> str {
+    if s.pending_mcp_tool is .Some((server, tool, op)) { return "tool $server $tool $op" }
+    if s.asked_server() is .Some(srv) { return "server ${srv.name}" }
+    if s.pending_approval is .Some(one) && !one.approved { return "boot ${one.repo} ${one.cwd}" }
+    ""
+}
+
+/// Hears how high the question over the window is. Each opens at its beginning.
+pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>) -> bool {
+    let of = s.asked_of()
+    let is_new = of != s.form_of
+    if is_new { s.form = kit.Scroll.new([FORM]); s.form_of = of }
+    if s.form_of == "" { return false }
+    s.form.measured(w, kit.sheet_list(s.over)) || is_new
+}
 
 /// Updates live measured canvas width (after sidebar & docked Inspector) and rescales Compare `pageZoom` immediately.
 pub fn Screen.set_canvas_width(mut s: Screen, width: f64) -> bool {
@@ -579,6 +606,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
     match move input {
         .UrlField { what: .Change { change } } => { let _ = s.url_field.apply_change(change); s.url_error = "" }
         .UrlField { what: .Submit } | .Open => s.submit_url(mut cmds)
+        .Form { what } => s.form.on(what, mut cmds, { what => .Form { what } })
         .UrlField { what: .Escape } => s.dismiss_innermost()
         .UrlField { what: .Leave } => ()
         .UrlFieldB { what: .Change { change } } => { let _ = s.url_field_b.apply_change(change); s.url_error = "" }

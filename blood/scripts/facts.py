@@ -330,12 +330,12 @@ def deps():
             if not native and "c_sources" in text:
                 bad.append(f"{manifest}: {name[1]} may not have native code")
     # Blood mixes in linear light, where a thinned colour comes out far too strong: see `kit.Srgb` in AGENTS.md.
-    own = tuple(f"{name}/" for name in table)
+    own = tuple(f"{name.replace('.', '/')}/" for name in table)
     bad += [f"{f}: draw see-through colours with Theme.laid, not scale_alpha" for f in files()
             if f.startswith(own) and f.endswith(".blood") and "scale_alpha(" in (ROOT / f).read_text()]
     # The window asks `kit.sheets` whether a sheet is open, before an agent or a key takes the user elsewhere.
     bad += [f"{f}: draw what covers the window with kit.sheet or kit.plain_sheet, or kit.sheets misses it" for f in files()
-            if f.startswith(own) and f.endswith(".blood") and not f.startswith("kit/") and not is_test(f) and unseen_sheet((ROOT / f).read_text())]
+            if f.startswith(own) and f.endswith(".blood") and not f.startswith(("kit/", "scripts/")) and not is_test(f) and unseen_sheet((ROOT / f).read_text())]
     bad += unlisted_writers({f: (ROOT / f).read_text() for f in files() if f.startswith(own) and f.endswith((".blood", ".c", ".m")) and not f.startswith("scripts/") and not is_test(f)})
     bad += [f"{f}: take the secrets out before a text is shortened, with base.start_of or base.end_of" for f in files()
             if f.startswith(own) and f.endswith(".blood") and not is_test(f) and cuts_first((ROOT / f).read_text())]

@@ -258,3 +258,11 @@ test "it leads to what a line is about, and to no address that isn't a web page"
 test "it reads the missions of the boards that have one here, and no others" {
     assert away().s.reads() == [.NeedsYou, .Journal, .Inbox(.None), .Missions(samples.beds_board())]
 }
+
+test "an assumption that the user changed is their own, and no news either" {
+    let (a, f) = (away(), samples.flow())
+    assert a.s.settled.any({ one => one.of is .Default { .. } })
+    for row in mut f.missions.missions { for one in mut row.mission.default_records { one.value.reason = data.revised_from("AD-9") } }
+    a.gets(f)
+    assert !a.s.settled.any({ one => one.of is .Default { .. } })
+}

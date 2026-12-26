@@ -907,3 +907,26 @@ test "Learn says what it found and never that routes passed when none was asked,
     r.on(.ApproveBoot)
     assert r.a.s.outs.len() == 1 && r.a.s.outs[0] is .ApproveAndBoot { repo: "/work/shop", steps, .. } && steps == [install, web]
 }
+
+test "a question about many commands is one sheet over the window, scrolls, and keeps its buttons in sight" {
+    let r = rig(900.0, 600.0)
+    r.a.s.over = ui.key("root").child("over")
+    let steps: Vec<data.BootStep> = []
+    for _ in 0..12 { for one in boot_steps() { steps.push(one.clone()) } }
+    r.a.s.prompt_approval(data.WorldId.new("w-card-1"), "/work/asked", "/work/asked", "/work", steps, "feat/asked")
+    for _ in 0..4 { r.step(); let _ = r.a.s.measured(r.w) }
+    r.step()
+    assert kit.sheets(r.w) == 1 && r.says("Start this app?") && r.says("Approve and start")
+    assert r.a.s.form.can_move()
+    let foot = kit.panel_id(r.a.s.over).child("foot")
+    assert r.w.rect_of(foot.child("yes")) is .Some(at) && at.y + at.h <= 600.0
+    r.a.s.form.to_end()
+    // The next question opens at its beginning.
+    r.on(.DismissApproval)
+    r.a.s.prompt_approval(data.WorldId.new("w-card-2"), "/work/other", "/work/other", "/work", steps, "feat/other")
+    r.step()
+    let _ = r.a.s.measured(r.w)
+    assert r.a.s.form.offset() == 0.0
+    r.on(.Escape)
+    assert kit.sheets(r.w) == 0 && r.a.s.pending_approval.is_none()
+}
