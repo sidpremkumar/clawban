@@ -126,6 +126,22 @@ def places(cores=None, memory=None):
     return max(2, int(min(cores / CORES_EACH, (memory - MEMORY_FOR_OTHERS) / MEMORY_EACH)))
 
 
+def places_for(locks=LOCKS, env=None):
+    """How many places this Mac's checks go by: CLAWBAN_CHECK_PLACES, or else what the file `places` beside the locks says, or else places().
+
+    What isn't a whole number from 1 to 9999 is passed over."""
+    def said():
+        yield (os.environ if env is None else env).get("CLAWBAN_CHECK_PLACES", "")
+        yield (locks / "places").read_text().strip().partition("\n")[0]
+    try:
+        for text in said():
+            if re.fullmatch(r"0*[1-9][0-9]{0,3}", text.strip()):
+                return int(text)
+    except (OSError, UnicodeDecodeError):
+        pass
+    return places()
+
+
 def lock(at, how, file=None):
     """Opens the file `at`, as number `file` if that is given, and gives the number once it has its lock, or None when that is taken and `how` has LOCK_NB.
 
@@ -149,9 +165,9 @@ def lock(at, how, file=None):
 def placed(*command, locks=LOCKS, many=None, minutes=50):
     """Becomes COMMAND, under `nice`, once this process has one of the places.
 
-    The wait is long enough for a whole check on the build Mac, which took 42 minutes. rune-release.yml's limit counts on it.
+    The wait is long enough for a whole check on the build Mac, which took 42 minutes. release.yml's limit counts on it.
     COMMAND has the lock open as file 9, whatever else was open, and can close that for what it starts."""
-    files = [locks / ("check.lock" if n == 1 else f"check-{n}.lock") for n in range(1, (many or places()) + 1)]
+    files = [locks / ("check.lock" if n == 1 else f"check-{n}.lock") for n in range(1, (many or places_for(locks)) + 1)]
     end, said = time.monotonic() + minutes * 60, None
     while all(lock(at, fcntl.LOCK_EX | fcntl.LOCK_NB, 9) is None for at in files):
         # A place that is taken this moment may not say yet by whom.

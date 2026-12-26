@@ -1,5 +1,5 @@
 #!/bin/bash
-# scripts/ci-release-plan.sh — should the push-to-main release (.github/workflows/rune-release.yml)
+# scripts/ci-release-plan.sh — should the push-to-main release (.github/workflows/release.yml)
 # publish a new beta build for HEAD? Prints one word:
 #
 #   release   something the app is built from changed since the last published build
