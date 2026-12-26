@@ -5,7 +5,7 @@ namespace engine
 /// A request whose answer surely got through, and when. T3 Code may go on listing it for a moment, so for a minute at most it is neither shown nor
 /// answered again. One that is still listed then comes back. A new one of the same agent has another id, and shows at once.
 struct Taken { thread: base.TextId<base.of.Thread>, request: str, at: base.Moment }
-const TAKEN: base.Span = base.Span { ms: 60_000 }
+const HIDDEN_FOR: base.Span = base.Span { ms: 60_000 }
 fn Owner.hides(o: Owner, thread: base.TextId<base.of.Thread>, request: str) -> bool { o.taken.any({ one => one.request == request && data.same_thread(one.thread, thread) }) }
 
 /// The chat for whoever reads it: what is hidden doesn't wait there.
@@ -17,7 +17,7 @@ fn Owner.without_taken(o: Owner, chat: data.ChatPage) -> data.ChatPage {
 /// Lets go of those whose minute is over, also when the clock was set back, and has their threads looked at and their chats read again.
 fn Owner.bring_back(mut o: Owner, at: base.Moment) {
     for one in std.mem.replace(mut o.taken, []) {
-        if at.ms >= one.at.ms && at.since(one.at).ms < TAKEN.ms { o.taken.push(one.clone()) } else { o.tell([.LookAtThread(one.thread.clone()), .Chat(one.thread.clone())]) }
+        if at.ms >= one.at.ms && at.since(one.at).ms < HIDDEN_FOR.ms { o.taken.push(one.clone()) } else { o.tell([.LookAtThread(one.thread.clone()), .Chat(one.thread.clone())]) }
     }
 }
 
