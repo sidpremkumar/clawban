@@ -7,6 +7,8 @@ namespace mac
 const WORKSHOP_SLOT: u32 = 2_000_000
 const WORKSHOP_SLOT_B: u32 = 2_000_001
 const WORKSHOP_SLOT_C: u32 = 2_000_002
+/// The Time Strip's tab, a view of its own. Not next to those, as drawings take the numbers after them (drawings.blood).
+const WORKSHOP_TAB_SLOT: u32 = 1_900_000
 
 @derive(Eq)
 enum WorkshopOrigin {
@@ -62,7 +64,7 @@ struct WorkshopHere {
 }
 
 fn WorkshopHere.new(at: ui.Id) -> WorkshopHere {
-    WorkshopHere { screen: screens.workshop.Screen.new(at.child("rest").child("middle").child("workshop").child("all"), WORKSHOP_SLOT, WORKSHOP_SLOT_B, WORKSHOP_SLOT_C) }
+    WorkshopHere { screen: screens.workshop.Screen.new(at.child("rest").child("middle").child("workshop").child("all"), WORKSHOP_SLOT, WORKSHOP_SLOT_B, WORKSHOP_SLOT_C, WORKSHOP_TAB_SLOT) }
 }
 
 priv fn board_workspace_of(b: data.Board) -> (str, str) {
@@ -736,6 +738,9 @@ priv fn WorkshopHere.run_at(ws: WorkshopHere, url: str) -> Option<(data.WorldId,
     ws.screen.worlds.find({ w => (w.state is .Live) && w.url == url }).map({ move w => (w.id.clone(), w.generation) })
 }
 
+/// Where a colour stands among those that `shell_tints` gets.
+priv fn nth(tone: kit.Tone) -> u32 { std.arena.Ordinal.index(tone).to_u32() }
+
 /// Synchronizes pending Workshop screen commands and live `ShellStage` events with `shell.Stages`.
 /// Returns `true` when stage state changed and the window needs a fresh frame.
 fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages, ui.WindowHost, std.sys.Fs, std.sys.Random, outside.Hashes } {
@@ -767,7 +772,7 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
         let .Some(h) = host else { return changed }
         let tab = a.window.workshop.screen.tab().map({ move tab => (h, tab) })
         if tab != a.window.workshop.tab {
-            if tab is .Some(now) { shell.Stages.playhead(h, screens.workshop.TAB_SLOT, std.bytes.of_str(now.1.text), if now.1.up { 1 } else { 0 }) }
+            if tab is .Some(now) { shell.Stages.playhead(h, WORKSHOP_TAB_SLOT, std.bytes.of_str(now.1.text), if now.1.up { 1 } else { 0 }, nth(.CardHover), nth(.HairlineStrong), nth(.Text)) }
             a.window.workshop.tab = tab
         }
         for out in std.mem.replace(mut a.window.workshop.screen.outs, []) {
