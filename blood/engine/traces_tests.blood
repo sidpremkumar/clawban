@@ -9,7 +9,7 @@ fn furnished(home: str) -> Owner needs { Rules, Saves } fails { files.Failed, st
         o.boards.value.boards[0].value.canvases.push(json.keep(data.Canvas { id: base.TextId<base.of.Canvas> { text: id.clone() }, title: "Beds", updated_at: AT }))
     }
     o.boards.value.boards[0].value.icon = .Some(json.keep(data.BoardIcon { image: .Some(json.keep(data.IconImage { file_name: "leaf.png" })) }))
-    files.Folder.open(std.path.join(home, "canvases"))?.save("Beds.html", std.bytes.of_str("beds"))?
+    files.Folder.open(std.path.join(home, "canvases"))?.save("beds.html", std.bytes.of_str("beds"))?
     files.Folder.open(std.path.join(home, "canvases"))?.save("other.html", std.bytes.of_str("other"))?
     files.Folder.open(std.path.join(home, "icons"))?.save("leaf.png", std.bytes.of_str("leaf"))?
     files.Folder.open(home)?.save("workspace.html", std.bytes.of_str("not a canvas"))?
@@ -20,9 +20,9 @@ test "files go once what they belong to is gone and that is saved, and nothing e
     provide { files.Fake, Titles } {
         let o: Owner = furnished(FOLDER)?
         let _ = o.act(asking("a", "Mow"), AT)?
-        assert there("/boards/canvases/Beds.html") && there("/boards/icons/leaf.png")
+        assert there("/boards/canvases/beds.html") && there("/boards/icons/leaf.png")
         let _ = o.act(asking("b", "clear"), AT)?
-        assert !there("/boards/canvases/Beds.html") && !there("/boards/icons/leaf.png")
+        assert !there("/boards/canvases/beds.html") && !there("/boards/icons/leaf.png")
         assert there("/boards/canvases/other.html") && there("/boards/workspace.html") && noted(o.boards) == .Some([])
     }
 }
@@ -34,13 +34,13 @@ test "files stay when the change isn't saved, and the next engine takes away wha
         let o: Owner = furnished(dir.path())?
         // A folder has the file's name, so the save fails.
         std.sys.Fs.create_dir_mode(dir.join("workspace.json")?, 448)?
-        assert (try o.act(asking("a", "clear"), AT)).is_err() && there(dir.join("canvases/Beds.html")?) && there(dir.join("icons/leaf.png")?)
+        assert (try o.act(asking("a", "clear"), AT)).is_err() && there(dir.join("canvases/beds.html")?) && there(dir.join("icons/leaf.png")?)
         std.sys.Fs.remove_tree(dir.join("workspace.json")?)?
         // As an engine leaves it that ended right after the save. One of the names isn't ours, and one is needed again.
         set_noted(mut o.boards, ["canvases/beds.html", "canvases/../workspace.html", "canvases/other.html", "logs/x"])
         let left: json.Kept<data.Workspace> = o.boards.clone()
         let next: Owner = Owner.new("two", dir.path(), left, data.Settings {}, data.Seen { at: base.Moment { ms: 0 }, zone_minutes: 0 })?
-        assert there(dir.join("canvases/Beds.html")?) && there(dir.join("workspace.html")?) && !there(dir.join("canvases/other.html")?)
+        assert there(dir.join("canvases/beds.html")?) && there(dir.join("workspace.html")?) && !there(dir.join("canvases/other.html")?)
         assert noted(next.boards) == .Some([])
     }
 }
@@ -51,7 +51,7 @@ test "a list of files that can't be read stays as it is, and stops no change" {
         let odd: json.Extra = json.Extra { key: REMOVALS, raw: "[1]" }
         o.boards.extras = [odd.clone()]
         let _ = o.act(asking("a", "clear"), AT)?
-        assert o.boards.extras == [odd] && titles(o)[0] == "clear" && there("/boards/canvases/Beds.html")
+        assert o.boards.extras == [odd] && titles(o)[0] == "clear" && there("/boards/canvases/beds.html")
     }
 }
 
@@ -60,10 +60,10 @@ test "a link in the place of a folder leads nowhere" {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let o: Owner = furnished(dir.join("home")?)?
-        std.sys.Fs.rename(dir.join("home/canvases")?, dir.join("elsewhere")?)?
-        std.sys.Fs.symlink(dir.join("elsewhere")?, dir.join("home/canvases")?)?
+        std.sys.Fs.rename(dir.join("home/icons")?, dir.join("elsewhere")?)?
+        std.sys.Fs.symlink(dir.join("elsewhere")?, dir.join("home/icons")?)?
         let _ = o.act(asking("a", "clear"), AT)?
-        assert there(dir.join("elsewhere/Beds.html")?) && !there(dir.join("home/icons/leaf.png")?)
+        assert there(dir.join("elsewhere/leaf.png")?) && !there(dir.join("home/canvases/beds.html")?)
     }
 }
 

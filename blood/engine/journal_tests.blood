@@ -87,8 +87,8 @@ priv fn decided(o: Owner, words: str, by: data.InboxVoice = .User) -> json.Kept<
     next
 }
 priv fn words_of(o: Owner, board: base.Id<base.of.Board> = HOME) -> Vec<str> { [row.text.clone() for row in o.diary.journal.of(board)] }
-priv fn rows_file(board: base.Id<base.of.Board>, older: bool = false) -> str needs { std.sys.Fs } fails { files.Failed } {
-    let bytes: Option<Vec<u8>> = files.Folder.open("$FOLDER/journal")?.load("${store.journal_file(board)}${if older { ".1" } else { "" }}", MOST_BYTES)?
+priv fn rows_file(board: base.Id<base.of.Board>) -> str needs { std.sys.Fs } fails { files.Failed } {
+    let bytes: Option<Vec<u8>> = files.Folder.open("$FOLDER/journal")?.load("${board.text()}.jsonl", MOST_BYTES)?
     std.text.from_utf8_lossy(bytes ?? [])
 }
 
@@ -124,10 +124,10 @@ test "what was decided, proven, merged and what failed each gets a row, and is t
     }
 }
 
-/// Of the files in the folder of the journal none can be written.
+/// No row of the journal can be saved.
 layer NoJournal: Keeper needs { Keeper } {
-    fn append(folder: files.Folder, name: str, entry: str, most: u64) fails { files.Failed } { fail files.Failed { doing: .Save, name: name.clone(), why: .Gone } }
-    fn put(home: str, which: Which, name: str, bytes: [u8]) -> bool fails { data.Refused } { if which == .Journal { fail data.Refused { why: "Full." } }; Keeper.put(home, which, name, bytes)? }
+    fn add_rows(home: str, rows: Vec<data.JournalEntry>) fails { data.Refused } { fail data.Refused { why: "Full." } }
+    fn set_rows(home: str, journal: store.Journal, board: base.Id<base.of.Board>) fails { data.Refused } { fail data.Refused { why: "Full." } }
     ..
 }
 /// The boards can't be saved.
@@ -249,7 +249,7 @@ test "Workshop is asked once what it has, gets what is missing, and each board s
     }
 }
 
-test "what the user has forgotten is gone from the journal's files and the page at once, with what it took the place of" {
+test "what the user has forgotten is gone from the journal and the page at once, with what it took the place of" {
     provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac } {
         let o: Owner = busy()?
         for words in ["SENTINEL-1", "SENTINEL-2"] { assert o.commit(decided(o, words), AT).is_none() }
@@ -261,7 +261,7 @@ test "what the user has forgotten is gone from the journal's files and the page 
         assert words_of(o).len() == 2 && words_of(o)[1].contains("SENTINEL-2")
         o.changes_memory(.Forget { board_id: HOME, id: "m-2" }, AT)?
         assert orders(mut o) == [.ForgetMemory { board_id: HOME, id: "m-2" }] && memory(o, HOME)?.entries.is_empty()
-        assert !rows_file(HOME)?.contains("SENTINEL") && !rows_file(HOME, true)?.contains("SENTINEL") && journal_page(o)?.rows.is_empty() && o.diary.journal.last() == 2
+        assert !rows_file(HOME)?.contains("SENTINEL") && journal_page(o)?.rows.is_empty() && o.diary.journal.last() == 2
     }
 }
 

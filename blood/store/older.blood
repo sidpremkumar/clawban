@@ -6,7 +6,9 @@ namespace store
 ///
 /// Not in it, for this Clawban leaves what is there alone: logs, which only grow; `renders`, `attachments` and `digests`; the locks; and
 /// what nobody knows. Nor keys and sign-ins, which lie nowhere twice: `secrets.json`, `t3-token`, `tokens`, and `mcp.json`, new at every start.
-const OLDER: [str; 6] = [BOARDS, BACKUP, "settings.json", "ui-state.json", "session-restarts.json", "outbox.json"]
+const OLDER: [str; 6] = [BOARDS, BACKUP, "settings.json", LEFT, "session-restarts.json", "outbox.json"]
+/// How the window was left, before [[WINDOW_DB]].
+const LEFT: str = "ui-state.json"
 /// All files right in these. `true`: who wrote them tells who had the folder last. The others the agents' hook writes, whichever app is open.
 const OLDER_IN: [(str, bool); 4] = [("canvases", true), ("icons", true), ("rex-prompts", false), ("rex-state", false)]
 
@@ -17,7 +19,7 @@ const COPIES: str = "older-clawban-"
 /// Until it is whole. Its name is never one of a copy.
 const HALF: str = ".older-clawban.clawban-tmp"
 const LIST: str = "copy.json"
-/// Only on a disk that takes no notes: the hash of the boards as this Clawban saved them last.
+/// Only on a disk that takes no notes: the hash of the `workspace.json` that this Clawban saved last.
 const SAVED: str = "workspace.saved"
 
 @derive(std.Json) struct Listed { name: str, bytes: u64, hash: str }
@@ -36,7 +38,7 @@ pub fn NoCopy.text(e: NoCopy) -> str {
 
 fn is_copied(name: str) -> bool { !NOT_COPIED.any({ one => one == name }) && !files.is_leftover(name) }
 
-/// A file that the copy is meant to hold and that isn't on this Mac, at any depth. Reading one would wait for iCloud, without a network for
+/// [[APP_DB]], or a file that the copy is meant to hold or that is taken over, and that isn't on this Mac, at any depth. Reading one would wait for iCloud, without a network for
 /// ever, and so would listing such a folder. So each is asked about before anything else is done with it. What else is away keeps nobody out,
 /// such as an old message's picture.
 fn away(place: Place) -> Option<str> needs { std.sys.Fs, files.Notes } fails { std.sys.IoError } {
@@ -48,7 +50,7 @@ fn away(place: Place) -> Option<str> needs { std.sys.Fs, files.Notes } fails { s
         let path = if folder.is_empty() { place.path() } else { "${place.path()}/$folder" }
         for entry in std.sys.Fs.list(path)? {
             let real = name_here(entry.name)
-            let is_one: bool = if folder.is_empty() { OLDER.any({ one => one == real }) || OLDER_IN.any({ one => one.0 == real }) } else { is_copied(real) }
+            let is_one: bool = if folder.is_empty() { real == APP_DB || real == "journal" || OLDER.any({ one => one == real }) || OLDER_IN.any({ one => one.0 == real }) } else { is_copied(real) }
             if !is_one { continue }
             let name = if folder.is_empty() { real.clone() } else { "$folder/$real" }
             if real != entry.name || !files.Notes.is_here("$path/${entry.name}") { return .Some(name) }
@@ -59,7 +61,7 @@ fn away(place: Place) -> Option<str> needs { std.sys.Fs, files.Notes } fails { s
 }
 
 /// The folder that `name` is in, and what it is called there. Made by nobody here: `.None` when it isn't there.
-priv fn Held.where_is(h: Held, name: str) -> Option<(files.Folder, str)> needs { std.sys.Fs } fails { files.Failed } {
+fn Held.where_is(h: Held, name: str) -> Option<(files.Folder, str)> needs { std.sys.Fs } fails { files.Failed } {
     let parts: Vec<str> = name.split("/")
     let (folder, path): (files.Folder, str) = (h.folder.clone(), h.place.path())
     for part in parts[..parts.len() - 1] {
@@ -128,16 +130,9 @@ fn Held.is_kept(h: Held, name: str) -> bool needs { std.sys.Fs, files.Notes } {
     list.files.any({ one => one.name == name && one.hash == std.text.to_hex(hash) })
 }
 
-/// The note of a backup that this Clawban made. It fits no boards: what waited in the backup has gone out since, so a start with that in the
-/// boards' place is a first one, and holds it.
-fn as_backup(bytes: [u8]) -> Vec<u8> needs { files.Notes } {
-    let of: Vec<u8> = files.Notes.hash(bytes)
-    of.push('b')
-    files.Notes.hash(of)
-}
-
-/// Makes a copy when somebody else wrote here since this Clawban last did, or never. The engine calls it right after [[Held.open]], before it
-/// writes anything. `is_unneeded` says of a file that is gone whether this Clawban took it away itself.
+/// Makes a copy when somebody else wrote here since this Clawban last did, or never, and before the files are taken into [[APP_DB]] and go. The
+/// engine calls it right after [[Held.open]], before it writes anything. `is_unneeded` says of a file that is gone whether this Clawban took it
+/// away itself. Once there is an [[APP_DB]] nobody else writes here: no older one starts without its own file.
 ///
 /// Somebody else wrote when a file hasn't the note of its content, when one of the last copy's is gone, and when there is a new one without
 /// a note. What the last copy has just like that isn't copied again: that start was cut off, or nobody has changed that file since.
@@ -145,50 +140,49 @@ pub fn Held.keep_older(mut h: Held, now: base.Moment, is_unneeded: |str| -> bool
     let all: u64 = 0
     try {
         let last = h.newest()
-        if h.is_as_saved()? {
-            h.has_notes = .Some(false)
-            return Older { is_first: false, copy: last.map({ move one => copy_of(one.0, one.1) }) }
-        }
+        if h.boards is .Open { return Older { is_first: h.db.about.is_backup, copy: last.map({ move one => copy_of(one.0, one.1) }) } }
+        let is_saved = h.is_as_saved()?
         let had: Map<str, str> = Map.new()
         if last is .Some((_, list)) { for one in list.files { had.insert(one.name.clone(), one.hash.clone()) } }
         let (is_first, differs, names): (bool, bool, Vec<str>) = (false, false, [])
         for (name, tells) in h.older_names()? {
-            let bytes = h.older(name)?
+            // The app may take its own away meanwhile.
+            let bytes = h.older(name) catch { e => if name == LEFT && e.why is .Gone { continue } else { fail e } }
             all += bytes.len()
             names.push(name.clone())
             if !tells { continue }
             let hash = files.Notes.hash(bytes)
-            let is_ours: bool = if h.where_is(name)? is .Some((folder, file)) { folder.has_note(file, if name == BACKUP { as_backup(bytes) } else { hash }) } else { false }
-            if is_ours { continue }
-            if name == BOARDS { is_first = true }
+            let is_ours: bool = is_saved || (if h.where_is(name)? is .Some((folder, file)) { folder.has_note(file, if name == BACKUP { as_backup(bytes) } else { hash }) } else { false })
+            if name == BOARDS && !is_ours { is_first = true }
+            // The boards are taken over and go, so there is a copy whoever wrote them.
+            if is_ours && !h.is_importing { continue }
             // The backup is what the boards were at the first start, and those are in the copy.
             let is_had: bool = had.lookup(name) == .Some(std.text.to_hex(hash)) || (name == BACKUP && had.lookup(BOARDS) == .Some(std.text.to_hex(hash)))
             if !is_had { differs = true }
         }
-        for name in had.keys_view() { if !names.contains(name) && tells_of(name) && !is_unneeded(name) { differs = true } }
-        if !differs { return Older { is_first, copy: if last is .Some((path, list)) { .Some(copy_of(path, list)) } else { .None } } }
-        Older { is_first, copy: .Some(h.copied(names, now)?) }
+        // Beside an [[APP_DB]] they are gone because they were taken over.
+        if !h.is_replacing { for name in had.keys_view() { if !names.contains(name) && tells_of(name) && name != LEFT && !is_unneeded(name) { differs = true } } }
+        let copy: Option<data.OlderCopy> = if differs { .Some(h.copied(names, now)?) } else { last.map({ move one => copy_of(one.0, one.1) }) }
+        h.is_older_kept = true
+        Older { is_first, copy }
     } catch { why => fail NoCopy { why, bytes: all } }
 }
 
-/// Whether the boards, without a note, are what this Clawban saved last. Then nothing else there counts as somebody else's either.
+/// The note of a backup that a Clawban before [[APP_DB]] made. It fits no boards: what waited in the backup has gone out since, so a start with
+/// that in the boards' place is a first one, and holds it.
+priv fn as_backup(bytes: [u8]) -> Vec<u8> needs { files.Notes } {
+    let of: Vec<u8> = files.Notes.hash(bytes)
+    of.push('b')
+    files.Notes.hash(of)
+}
+
+/// Whether the boards, without a note, are what a Clawban before [[APP_DB]] saved last. Then nothing else there counts as somebody else's either.
 priv fn Held.is_as_saved(h: Held) -> bool needs { std.sys.Fs, files.Notes } fails { files.Failed } {
     let read = h.folder.load_here(SAVED, MOST) catch { e => if e.why is .Away { return false } else { fail e } }
     let .Some(saved) = read else { return false }
     let hash = files.Notes.hash(h.folder.load_here(BOARDS, MOST)? ?? return false)
     !h.folder.has_note(BOARDS, hash) && std.bytes.of_str(std.text.to_hex(hash)) == saved
 }
-
-/// After a save of the boards. Whether the disk takes notes is found out once. Cut off before this, the next start is a first one again.
-fn Held.remember(mut h: Held, written: str) needs { std.sys.Fs, std.sys.Random, files.Notes } {
-    if h.has_notes == .Some(true) { return }
-    let hash = files.Notes.hash(written)
-    h.has_notes = .Some(h.folder.has_note(BOARDS, hash))
-    if h.has_notes == .Some(false) { let _ = (try h.folder.save(SAVED, std.bytes.of_str(std.text.to_hex(hash)))).is_ok() }
-}
-
-/// Whether the disk is known to take no notes.
-pub fn Held.is_without_notes(h: Held) -> bool { h.has_notes == .Some(false) }
 
 priv fn tells_of(name: str) -> bool { !OLDER_IN.any({ one => !one.1 && name.starts_with("${one.0}/") }) }
 
@@ -246,7 +240,7 @@ priv fn put(path: str, bytes: [u8], mode: u32, sync: std.os.SyncMode) needs { st
 }
 
 /// Waits until the drive has what a folder names.
-priv fn settled(folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+fn settled(folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let fd = std.sys.Fs.open(folder, .Read)?
     defer std.sys.Fs.close_quiet(move fd)
     std.sys.Fs.sync(fd, .Stable)?

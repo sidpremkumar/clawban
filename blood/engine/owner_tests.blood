@@ -1,6 +1,7 @@
 namespace engine
 
 const FOLDER: str = "/boards"
+/// What [[Plain]] calls the boards.
 const FILE: str = "workspace.json"
 const AT: base.Moment = base.Moment { ms: 1_772_400_000_000 }
 const FIRST: base.Id<base.of.Card> = base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 1 } }
@@ -184,14 +185,21 @@ layer Syncs: data.SyncRules {
 }
 
 priv fn folder_at(home: str, which: Which) -> files.Folder needs { std.sys.Fs } fails { files.Failed } {
-    files.Folder.open(match which { .Data => home.clone(), .Canvases => std.path.join(home, "canvases"), .Journal => std.path.join(home, "journal"), .Icons => std.path.join(home, "icons"), .Logs => std.path.join(home, "logs"), .Digests => std.path.join(home, "digests"), .Renders => std.path.join(home, "renders"), .Asks => std.path.join(home, "asks"), .Attachments => std.path.join(home, "attachments") })?
+    files.Folder.open(match which { .Data => home.clone(), .Icons => std.path.join(home, "icons"), .Logs => std.path.join(home, "logs"), .Digests => std.path.join(home, "digests"), .Renders => std.path.join(home, "renders"), .Asks => std.path.join(home, "asks"), .Attachments => std.path.join(home, "attachments") })?
+}
+
+/// `Plain` has a file for each key.
+priv fn plain_file(home: str, key: str) -> (str, str) {
+    if key == store.SEEN { return ("$home/journal", "seen.json") }
+    if key == store.RUST_OUTBOX { return (home.clone(), RUSTS.clone()) }
+    (std.path.parent("$home/$key") ?? home.clone(), std.path.file_name(key) ?? key.clone())
 }
 
 /// Saves without what `store` does besides: that needs a real folder, one for each engine. See `keep_tests`.
 layer Plain: Keeper needs { std.sys.Fs, std.sys.Random } {
     fn save(home: str, boards: json.Kept<data.Workspace>) -> Option<str> fails { data.Refused } {
         // `Folder.open` would make a folder that is gone again.
-        let _ = std.sys.Fs.stat(home) catch { _ => fail data.Refused { why: "Nothing was changed. The folder is gone." } }
+        if (try std.sys.Fs.stat(home)).is_err() { fail data.Refused { why: "Nothing was changed. The folder is gone." } }
         try { files.Folder.open(home)?.save(FILE, std.bytes.of_str(std.json.encode<json.Kept<data.Workspace>>(boards)))? } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
         .None
     }
@@ -201,9 +209,46 @@ layer Plain: Keeper needs { std.sys.Fs, std.sys.Random } {
     fn folder(home: str, which: Which) -> files.Folder fails { data.Refused } {
         folder_at(home, which) catch { e => fail data.Refused { why: e.text() } }
     }
-    fn put(home: str, which: Which, name: str, bytes: [u8]) -> bool fails { data.Refused } {
+    fn put(home: str, which: Which, name: str, bytes: [u8]) fails { data.Refused } {
         try { folder_at(home, which)?.save(name, bytes)? } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
-        false
+    }
+    fn doc(home: str, key: str) -> Option<Vec<u8>> fails { data.Refused } {
+        let (folder, name) = plain_file(home, key)
+        try { provide { files.NoNotes } { files.Folder.open(folder)?.load_here(name, MOST_BYTES)? } } catch { e => fail data.Refused { why: e.text() } }
+    }
+    fn keep(home: str, changes: Vec<store.Change>) fails { data.Refused } {
+        for one in changes {
+            let (folder, name) = plain_file(home, one.key)
+            try { let there = files.Folder.open(folder)?; if one.value is .Some(bytes) { there.save(name, bytes)? } else { there.remove(name)? } } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
+        }
+    }
+    fn journal(home: str, boards: Vec<base.Id<base.of.Board>>, last: Option<u64>) -> Diaries {
+        let (found, unread): (Vec<store.JournalFiles>, Vec<base.Id<base.of.Board>>) = ([], [])
+        for board in boards { try { found.push(store.JournalFiles { board, newer: files.Folder.open("$home/journal")?.load("${board.text()}.jsonl", MOST_BYTES)? }) } catch { files.Failed { .. } => unread.push(board) } }
+        let seen: Option<Vec<u8>> = try { files.Folder.open("$home/journal")?.load("seen.json", MOST_BYTES)? } catch { files.Failed { .. } => .None }
+        let (journal, torn) = store.Journal.open(found, seen, last)
+        Diaries { journal, torn, unread }
+    }
+    fn add_rows(home: str, rows: Vec<data.JournalEntry>) fails { data.Refused } {
+        for row in rows {
+            let name: str = "${row.board.text()}.jsonl"
+            try {
+                let folder: files.Folder = files.Folder.open("$home/journal")?
+                folder.save(name, std.bytes.of_str("${std.text.from_utf8_lossy(folder.load(name, MOST_BYTES)? ?? [])}${std.json.encode<data.JournalEntry>(row)}\n"))?
+            } catch { e => fail data.Refused { why: e.text() } }
+        }
+    }
+    fn set_rows(home: str, journal: store.Journal, board: base.Id<base.of.Board>) fails { data.Refused } {
+        let lines: Vec<str> = ["${std.json.encode<data.JournalEntry>(row)}\n" for row in journal.of(board)]
+        try { files.Folder.open("$home/journal")?.save("${board.text()}.jsonl", std.bytes.of_str(std.text.join(lines, "")))? } catch { e => fail data.Refused { why: e.text() } }
+    }
+    fn words(home: str) -> str fails { data.Refused } {
+        let bytes: Option<Vec<u8>> = try { files.Folder.open(home)?.load(FILE, MOST_BYTES)? } catch { e => fail data.Refused { why: e.text() } }
+        let .Some(all) = bytes else { fail data.Refused { why: "There are no boards." } }
+        if (try std.text.from_utf8(all)).is_err() { fail data.Refused { why: "The boards can't be read." } }
+        let text: str = std.text.from_utf8_lossy(all)
+        if (try std.json.Value.parse(text)).is_err() { fail data.Refused { why: "The boards can't be read." } }
+        text
     }
     fn read(folder: files.Folder, name: str, most: u64) -> Option<Vec<u8>> fails { files.Failed } { provide { files.NoNotes } { folder.load_here(name, most)? } }
     fn append(folder: files.Folder, name: str, entry: str, most: u64) fails { files.Failed } { provide { files.NoNotes } { folder.append(name, entry, most)? } }
@@ -212,6 +257,10 @@ layer Plain: Keeper needs { std.sys.Fs, std.sys.Random } {
 
 /// Of the files called `name` this Mac has only the names.
 layer InCloud(name: str): Keeper needs { Keeper } {
+    fn doc(home: str, key: str) -> Option<Vec<u8>> fails { data.Refused } {
+        if plain_file(home, key).1 == name { fail data.Refused { why: "$name can't be read: ${files.AWAY}" } }
+        Keeper.doc(home, key)?
+    }
     fn read(folder: files.Folder, file: str, most: u64) -> Option<Vec<u8>> fails { files.Failed } {
         if file == name { fail files.Failed { doing: .Load, name: file.clone(), why: .Away } }
         Keeper.read(folder, file, most)?

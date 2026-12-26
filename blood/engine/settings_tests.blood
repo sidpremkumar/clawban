@@ -123,14 +123,12 @@ test "what couldn't be saved is saved once more when the user asks for it, the b
         assert none.is_empty() && o.news("one", o.last() - 1).events == [.Changed(.Health)]
         assert std.json.decode<json.Kept<data.Settings>>(std.sys.Fs.read_text(SAVED)?)? == o.settings && !o.settings.value.rex.value.enabled
         // What no save mends stays, and the user reads so, also when something else was saved.
-        o.without_notes = .Some(AT)
-        assert why(try o.act(saving(.User), later)).contains("saving again doesn't change that")
         o.left_behind = .Some(data.Trouble { since: AT, text: "Left.", in_files: true })
         o.trouble = .Some(data.Trouble { since: AT, text: "Not saved.", in_files: true })
         let notes: Vec<str> = o.act(saving(.User), later)?.notes
-        assert notes.len() == 3 && notes[0].contains("saved again") && notes[1].contains("starts next") && o.trouble.is_none()
+        assert notes.len() == 2 && notes[0].contains("saved again") && notes[1].contains("starts next") && o.trouble.is_none()
         let .Health(stay) = o.read(.Health)? else { assert false; return }
-        assert stay.len() == 2 && stay.all({ one => one.in_files })
+        assert stay.len() == 1 && stay.all({ one => one.in_files })
     }
 }
 

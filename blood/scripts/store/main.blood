@@ -1,7 +1,7 @@
 /// Works on the folder in `CLAWBAN_HOME`, which can't be the installed app's.
 namespace store.rounds
 
-const USAGE: str = "open | copy | edit CARD COLUMN BOARD NAME | prefs | first | hold | churn | time RUNS [plain] | look RUNS"
+const USAGE: str = "open | start | dump [KEY..] | copy | edit CARD COLUMN BOARD NAME | prefs | first | hold | churn | time RUNS [plain] | look RUNS"
 
 struct Stop { why: str }
 
@@ -20,7 +20,7 @@ priv fn begin() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Ra
         defer held.release()
         let found = held.open()
         if found.refusal(place.path()) is .Some(no) { fail Stop { why: "${no.why} ${no.quoted}" } }
-        let .Boards(boards) = found else { fail Stop { why: "no boards" } }
+        let boards = match found { .Boards(boards) => boards.clone(), .New => json.keep(data.Workspace {}), _ => fail Stop { why: "no boards" } }
         run(mut held, boards, args)?
         0
     } catch { Stop { why } => { std.sys.Stdio.eprintln(why); 1 } }
@@ -30,7 +30,9 @@ priv fn say(line: str) needs { std.sys.Stdio } fails { Stop } {
     std.sys.Stdio.write_out("$line\n") catch { _ => fail Stop { why: "nobody listens" } }
 }
 
-priv fn save(mut held: store.Held, boards: json.Kept<data.Workspace>) needs { std.sys.Fs, std.sys.Random, files.Notes } fails { Stop } {
+/// The first save takes over what an older Clawban left, and that has to be copied before.
+priv fn save(mut held: store.Held, boards: json.Kept<data.Workspace>) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, files.Notes } fails { Stop } {
+    if held.needs_save() { let _ = held.keep_older(base.Moment.at(std.sys.Clock.wall()), { _ => false }) catch { e => fail Stop { why: e.text() } } }
     held.save(boards) catch { e => fail Stop { why: e.text() } }
 }
 
@@ -42,6 +44,24 @@ priv fn run(mut held: store.Held, boards: json.Kept<data.Workspace>, args: Vec<s
         // As the engine does once its first save is done.
         held.clear_leftovers(.None)
         say("${boards.value.boards.len()} boards, ${boards.value.cards.len()} cards; first: ${boards.value.boards[0].value.name}")?
+    } else if what == "start" {
+        // As the engine begins.
+        if held.needs_save() { save(mut held, boards)? }
+        held.clear_leftovers(.None)
+        say("started")?
+    } else if what == "dump" {
+        // One JSON object: the text of each value by its key, and the rows of the journal.
+        let all: Map<str, str> = Map.new()
+        all.insert("workspace", held.words() catch { e => fail Stop { why: e.text() } })
+        let keys: Vec<str> = [store.SETTINGS, store.SEEN, store.RUST_OUTBOX, store.RESTARTS]
+        for n in 1..args.len() { keys.push(args[n].clone()) }
+        for key in keys { let had = held.doc(key) catch { e => fail Stop { why: e.text() } }; if had is .Some(bytes) { all.insert(key.clone(), std.text.from_utf8_lossy(bytes)) } }
+        let (journal, _, unread) = held.journal([b.value.id for b in boards.value.boards], .None)
+        if !unread.is_empty() { fail Stop { why: "a journal can't be read" } }
+        let rows: Vec<data.JournalEntry> = []
+        for b in boards.value.boards { for row in journal.of(b.value.id) { rows.push(row.clone()) } }
+        all.insert("journal", std.json.encode<Vec<data.JournalEntry>>(rows))
+        say(std.json.encode<Map<str, str>>(all))?
     } else if what == "copy" {
         save(mut held, boards)?
     } else if what == "edit" && args.len() == 5 {
@@ -51,6 +71,7 @@ priv fn run(mut held: store.Held, boards: json.Kept<data.Workspace>, args: Vec<s
         for board in mut next.value.boards { if board.value.id.text() == args[3] { board.value.name = args[4].clone() } }
         save(mut held, next)?
     } else if what == "prefs" {
+        if held.needs_save() { save(mut held, boards)? }
         let settings = held.prefs<data.Settings>("settings", base.Moment.at(std.sys.Clock.wall())) catch { e => fail Stop { why: e.text() } }
         held.save_prefs<data.Settings>(settings) catch { e => fail Stop { why: e.text() } }
     } else if what == "first" {
