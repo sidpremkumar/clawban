@@ -154,7 +154,7 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asks that every line says "merged", 
 | Board settings say when a project's folder is no git repository, so that its agents work in the folder itself | 8 | 6g | merged | 15 / 15 |
 | The settings for links say which of the apps aren't on this Mac | 8 | 6g | merged | 40 / 25 |
 | Return in the search of Settings asks Claude when nothing was found, and Claude's first answer opens by itself | 8 | 6g | merged | 10 / 15 |
-| "Cards at work stand out" in Settings changes how a card with a working agent looks | 8 | 6g | merged | 20 / 15 |
+| A card at work has only its small sign and a quiet edge, so that one that waits for the user stands out; "Cards at work stand out" in Settings colors it whole, with a light round it | 8 | 6g | merged | 20 / 15 |
 | Settings show all that is wrong with the engine, and "Check Again" tries to save Clawban's own files once more | 8 | 6g | merged | 45 / 40 |
 | An address for a board's icon shows its picture before Save | 8 | 6g | merged | 90 / 60 |
 | A board's settings don't open over New Session or the form for a new board | 8 | 6g | merged | 1 / 7 |
@@ -376,6 +376,11 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asks that every line says "merged", 
 | Settings → Voice: what turns speech into text and what reads aloud, each from a closed list, and never a command to run | 8 | Flow Overhaul | merged | 40 / 40 |
 | Settings → Skill Packs: the user's own `SKILL.md` packs and those in a repository's `.claude/skills`, once the user trusts that repository, go into the prompt of every agent that starts | 8 | Flow Overhaul | merged | 330 / 230 |
 | A quieter look in every theme: surfaces a step apart, lines between things at 4 to 7 percent, a press that shows on every control, and layers that fade in, or are there at once where a key opens them | 8 | Flow Overhaul | merged | 90 / 80 |
+| Several pull requests as one icon have the colour of the one that is least far: draft, open, in the merge queue, merged; one that was closed counts only alone | 8 | Backlog 1 | merged | 25 / 25 |
+| A card's title is typed in a box that grows with it and then scrolls: for a new card, for its name on the board, and on its page | 8 | Backlog 1 | merged | 110 / 90 |
+| Where a board's agents work stands over the board only when that is another project or branch than usual | 8 | Backlog 1 | merged | 15 / 15 |
+| A pull request that a chat names by its number has its title behind it | 8 | Backlog 1 | merged | 45 / 20 |
+| An agent's approval is declined with a reason, on the card, in the chat, the Inbox and the Bridge | 8 | Backlog 1 | merged | 35 / 60 |
 
 ## Known limits
 
