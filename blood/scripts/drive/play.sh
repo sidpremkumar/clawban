@@ -48,7 +48,7 @@ jobs=()
 [ "$tools/drive.dylib" -nt "$here/drive.m" ] && [ "$tools/drive.dylib" -nt "$here/inside.m" ] || {
     clang -dynamiclib -fobjc-arc -O1 -Wall -Wextra -Werror -framework AppKit -framework QuartzCore -framework Metal -framework Vision "$here/drive.m" "$here/inside.m" -o "$tools/drive.dylib" & jobs+=($!); }
 [ "$root/build/usage" -nt "$here/../measure/usage.swift" ] || { swiftc -O "$here/../measure/usage.swift" -o "$root/build/usage" & jobs+=($!); }
-[ -n "${DRIVE_BIN:-}" ] || { (cd "$root" && blood build "$package.main" -o "build/$package") & jobs+=($!); }
+[ -n "${DRIVE_BIN:-}" ] || { (cd "$root" && blood build "$package.main" -o "build/$package" && { [ "$copies" = 0 ] || blood build recover.beside.main -o build/clawban-guard; }) & jobs+=($!); }
 for j in ${jobs[@]+"${jobs[@]}"}; do wait "$j"; done
 
 # A development id, never the real Clawban's, and a folder of its own.
@@ -56,6 +56,7 @@ app="$out/Clawban Blood.app"
 rm -rf "$app" "$out/home"
 mkdir -p "$app/Contents/MacOS" "$out/home"
 cp "${DRIVE_BIN:-$root/build/$package}" "$app/Contents/MacOS/app"
+[ "$copies" = 0 ] || { cp "$root/build/clawban-guard" "$app/Contents/MacOS/" && codesign -s - -f "$app/Contents/MacOS/clawban-guard" 2>/dev/null; }
 if grep -qE '^engine( full| pulls| reviews| closed| flow)?$' "$script"; then
     cp "$here/engine.py" "$app/Contents/MacOS/clawban-engine" && cp "$here/remembered.py" "$app/Contents/MacOS"
     # How the window was left: with the chats of its boards open.
@@ -124,13 +125,13 @@ app_pid=""
 end_ours() {
     local eyes_pid=""
     [ ! -f "$out/eyes.pid" ] || read -r eyes_pid < "$out/eyes.pid" || true
-    for one in $(ours); do end_one "$one" "$app/Contents/MacOS/app"; done
+    for one in $(ours); do end_one "$one" "$app/Contents/MacOS/app"; end_one "$one" "$app/Contents/MacOS/clawban-guard"; done
     end_one "$eyes_pid" "$tools/eyes"
     rm -f "$out/eyes.pid"
     app_pid=""
 }
 # Every process of the app, guards too, whoever started it.
-ours() { ps -axo pid=,comm= | awk -v app="$app/Contents/MacOS/app" '{ pid = $1; sub(/^ *[0-9]+ /, "") } $0 == app { print pid }'; }
+ours() { ps -axo pid=,comm= | awk -v app="$app/Contents/MacOS/app" -v guard="$app/Contents/MacOS/clawban-guard" '{ pid = $1; sub(/^ *[0-9]+ /, "") } $0 == app || $0 == guard { print pid }'; }
 end_one() {
     [ -n "$1" ] && [ "$(ps -o comm= -p "$1" 2>/dev/null)" = "$2" ] || return 0
     echo "play: ending $1, which was left over: $2" >&2

@@ -1,0 +1,10 @@
+/// `clawban-guard FOLDER PID`: `recover.guard` as a program of its own, so that Activity Monitor and macOS's reports tell it from the app.
+/// Only the app starts it, in `recover_guard_start`.
+namespace recover.beside
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, recover.Native, files.NoNotes } {
+        recover.guard(std.sys.Env.arg(0) ?? "", std.sys.Env.arg(1) ?? "")
+        0
+    }
+}
