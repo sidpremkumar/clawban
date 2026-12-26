@@ -33,7 +33,8 @@ pub enum In {
     HandsOff
     Words { what: kit.FieldIn }, Say, Stray { ask: str, how: Stray }
     Form { key: str, ask: str, what: kit.FormIn }
-    Do { act: Act }
+    /// `seen` is what the button stood under: the plan's revision, or the number of the change.
+    Do { act: Act, seen: Option<u32> = .None }
     Try { act: TrialAct }
     Board { what: screens.board.In }
 }
@@ -321,7 +322,7 @@ pub fn Work.on(mut s: Work, move input: In, mut cmds: ui.Cmds<In>) {
         .Say => s.says()
         .Stray { ask, how } => s.strays(ask, how, mut cmds)
         .Form { key, ask, what } => s.heard(key, ask, move what)
-        .Do { act } => s.does(act)
+        .Do { act, seen } => s.does(act, seen)
         .Try { act } => s.outs.push(.Try(act))
         .Board { what } => kit.hand_on(mut cmds, { move what => In.Board { what: move what } }) { mut asked => s.columns.on(what.clone(), mut asked) }
     }
@@ -351,16 +352,25 @@ pub fn Work.went(mut s: Work, n: u64, how: data.How) -> bool {
 
 fn act_key(row: data.MissionRow) -> str { "do-${row.mission.id.text()}" }
 
-priv fn Work.does(mut s: Work, act: Act) {
+/// What a button of this mission stands under, for its press. By then a page may have brought another plan or change, which nobody read.
+fn seen_by(row: data.MissionRow, act: Act) -> Option<u32> {
+    match act {
+        .Approve | .ApproveAnyway | .KeepPlanning => row.mission.plan_revision
+        .TakeChange | .LeaveChange => if waiting_change(row) is .Some(change) { .Some(change.seq) } else { .None }
+        _ => .None
+    }
+}
+
+priv fn Work.does(mut s: Work, act: Act, seen: Option<u32>) {
     if s.open_card() is .Some(row) { if act == .Accept { let _ = s.asks("do-${row.id.text()}", .Card(.DismissTurn { card: row.id, dismissed: true })) }; return }
     let .Some(row) = s.open_mission() else { return }
-    let (mission, plan_revision) = (row.mission.id, row.mission.plan_revision)
+    let (mission, plan_revision) = (row.mission.id, seen)
     let command: data.Command = match act {
         .Plan => .Mission(.Plan { mission, autonomy: row.mission.autonomy })
         .Approve => .Mission(.Approve { mission, plan_revision, skip_review: false })
         .ApproveAnyway => .Mission(.Approve { mission, plan_revision, skip_review: true })
         .KeepPlanning => .Mission(.SendBack { mission, plan_revision, note: .None })
-        .TakeChange | .LeaveChange => if waiting_change(row) is .Some(change) { .Mission(.ResolveAmendment { mission, seq: change.seq, approved: act == .TakeChange }) } else { return }
+        .TakeChange | .LeaveChange => if seen is .Some(seq) { .Mission(.ResolveAmendment { mission, seq, approved: act == .TakeChange }) } else { return }
         .Continue => if next_stages(row) is .Some((wave, stages)) { .Mission(.Continue { mission, stage: .Some(if stages.len() == 1 { stages[0].clone() } else { "Wave $wave (${std.text.join(stages, ", ")})" }) }) } else { return }
         .Rerun => .Mission(.Rerun { mission })
         .FinishAnyway => .Mission(.FinishAnyway { mission })

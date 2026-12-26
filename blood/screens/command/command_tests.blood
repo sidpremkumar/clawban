@@ -241,7 +241,12 @@ test "a message that wasn't sent is there again, and neither a heard one nor one
     let _ = b.does(.Open {})
     assert b.s.text() == "tell garden: water twice" && b.s.mode() == .Do
     let _ = b.does(.Voice(.Heard("tell garden: water once")))
-    assert b.s.unsent() == ""
+    assert b.s.unsent() == "tell garden: water twice"
+    let c = seated()
+    let _ = c.does(.Voice(.Heard("tell garden: water once")))
+    assert c.s.unsent() == ""
+    let _ = c.does(.Open { text: "tell garden: the key is sk${"-"}${"Ab1".repeat(14)}" })
+    assert c.s.unsent() == ""
 }
 
 test "at rest it says what it is for, and what is heard while somebody speaks" {
@@ -417,4 +422,86 @@ test "a refusal is said of the command that was refused, and not under the draft
         let _ = a.does(.Words { what: .Escape })
         assert a.s.is_open() && a.s.text() == "delete hang the bell"
     }
+}
+
+/// These words, sent by two Returns, and the number they went out under.
+priv fn Seat.sends(mut a: Seat, words: str) -> u64 {
+    let _ = a.does(.Open { text: words.clone() })
+    let _ = a.enter()
+    a.enter().sent[0].0
+}
+
+test "what was sent is gone from the bar once it is done, also when the bar was closed or opened again before the answer" {
+    for closes in [In.Close, .Words { what: .Escape }, .Open {}] {
+        for opens_early in [false, true] {
+            let a = seated()
+            let n = a.sends("tell garden: water twice")
+            // The first Escape would go back to the words, but not of a draft that is on its way.
+            let _ = a.does(closes.clone())
+            assert !a.s.is_open()
+            if opens_early {
+                let _ = a.does(.Open {})
+                // It says that it is on its way, and no press sends it again.
+                assert a.s.text() == "tell garden: water twice" && a.enter().sent.is_empty() && a.enter().sent.is_empty() && a.does(.Confirm).sent.is_empty()
+            }
+            let _ = a.s.went(n, .Done)
+            if !opens_early { let _ = a.does(.Open {}) }
+            assert a.s.is_open() && a.s.text() == "" && a.s.held.is_none() && a.s.unsent() == ""
+            assert a.enter().sent.is_empty() && a.enter().sent.is_empty()
+        }
+    }
+    // Words that were typed since then stay.
+    let b = seated()
+    let n = b.sends("tell garden: water twice")
+    let _ = b.does(.Close)
+    let _ = b.does(.Open { text: "tell garden: and rake" })
+    let _ = b.s.went(n, .Done)
+    assert b.s.text() == "tell garden: and rake"
+    // The one that it was refused for is there to be sent again.
+    let c = seated()
+    let refused_as = c.sends("tell garden: water twice")
+    let _ = c.does(.Close)
+    assert !c.s.went(refused_as, refused("Not now."))
+    let _ = c.does(.Open {})
+    assert c.s.text() == "tell garden: water twice" && !c.says().contains("may have been done")
+}
+
+test "a message whose answer never came is there again, and says that it may have been sent" {
+    let a = seated()
+    let n = a.sends("tell garden: water twice")
+    let _ = a.does(.Close)
+    let kept = a.s.unsent()
+    let next = seated()
+    next.s.bring_back(kept)
+    // It is still so when the app closes once more before anybody looked.
+    assert next.s.unsent() == kept
+    let _ = next.does(.Open {})
+    assert next.s.text() == "tell garden: water twice" && next.says().contains("It may have been done all the same.")
+    let _ = a.s.went(n, .Gone(data.Gone { may_have_acted: true }))
+    assert a.s.unsent() == kept
+    let _ = a.does(.Open {})
+    assert a.says().contains("It may have been done all the same.")
+    // Other words, and they were surely not sent.
+    let _ = a.does(.Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "!" } } })
+    assert !a.says().contains("may have been done") && !a.s.unsent().contains("may_be_sent")
+}
+
+test "a typed message is there again after something was heard, and is kept meanwhile" {
+    let a = seated()
+    let _ = a.does(.Open { text: "tell garden: water twice" })
+    let _ = a.does(.Voice(.Heard("tell garden: water once")))
+    assert a.s.text() == "tell garden: water once" && a.s.unsent() == "tell garden: water twice"
+    let _ = a.does(.Close)
+    let _ = a.does(.Open {})
+    assert a.s.text() == "tell garden: water twice" && !a.s.is_heard()
+    let _ = a.does(.Close)
+    assert a.s.unsent() == "tell garden: water twice"
+}
+
+test "a task for a board of Linear's says that a ticket may follow" {
+    let a = seated()
+    let _ = a.does(.Open { text: "add task Paint the pier to garden" })
+    assert !a.says().contains("Linear")
+    for i in 0..a.s.known.boards.boards.len() { a.s.known.boards.boards[i].linear = true }
+    assert a.says().contains("No agent starts. On this board it may get a Linear ticket too.")
 }
