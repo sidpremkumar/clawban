@@ -54,6 +54,8 @@ NSView *shell_page_view(uint64_t host, uint32_t slot);
 void shell_slot_put(uint64_t host, uint32_t slot, NSView *view);
 // The next frame has the slot elsewhere because the user made it larger, or 0 for smaller: it flies there and doesn't jump (slots.m).
 void shell_slot_fly(uint64_t host, uint32_t slot, uint64_t grows);
+// The page in the slot comes out from beneath what lies left (1) or right (2) of it, or is simply there with 0 (slots.m).
+void shell_slot_uncover(uint64_t host, uint32_t slot, uint64_t edge);
 // Whether a dialog or the like lies over what fills a slot.
 bool shell_slot_covered(NSView *view);
 

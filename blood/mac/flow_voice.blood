@@ -81,9 +81,13 @@ priv fn told_by(is: shell.Speech) -> screens.command.Voice {
 fn Mac.on_voice(mut a: Mac, what: screens.command.Voice, mut cmds: ui.Cmds<Msg>) {
     if !a.open { return }
     // What is said is no part of a hold: only the wave shows it.
-    if what is .Speaks(_) { return a.ask_command(mut cmds) { mut bar, mut asked => bar.on(.Voice(what.clone()), mut asked) } }
+    if what is .Speaks(_) {
+        if !a.tour_hears(what) { a.ask_command(mut cmds) { mut bar, mut asked => bar.on(.Voice(what.clone()), mut asked) } }
+        return
+    }
     let .Some(is) = a.window.hands_on(what) else { return }
     a.window.hears.wants = is is .Listening | .Hearing(_)
+    if a.tour_hears(is) { return }
     if is is .Heard(_) | .Trouble(_) | .Asks(_) && !(is is .Heard("")) {
         a.leave_prefs(mut cmds)
         if !a.window.finds.search.is_empty() { a.window.ends_finds() }
