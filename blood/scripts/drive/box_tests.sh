@@ -13,8 +13,9 @@ build -DNSBeep=beeped scripts/drive/opening_tests.m $native/opening.m $native/we
 build scripts/drive/box_tests.m $native/app.m $native/composer.m $native/menu.m $native/tray.m -o build/drive/box_tests
 build -framework WebKit -framework Network scripts/drive/ahead_tests.m $native/page.m -o build/drive/ahead_tests
 build -framework WebKit -framework Network scripts/drive/copy_tests.m $native/{page,pick}.m -o build/drive/copy_tests
-# With an id, for its settings are its own. They go at its end.
-echo '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.clawban.blood.place-tests</string></dict></plist>' >build/drive/place.plist
+# With an id of this run's, for its settings are its own, also beside another check's. They go at its end.
+place="dev.clawban.blood.place-tests.$$"
+echo "<plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>$place</string></dict></plist>" >build/drive/place.plist
 build -Wl,-sectcreate,__TEXT,__info_plist,build/drive/place.plist scripts/drive/place_tests.m $native/app.m -o build/drive/place_tests
 wait $pictures
 wait $slots
@@ -26,7 +27,7 @@ for one in picture place slot opening secret box ahead copy; do
     case $code in 0) ;; 75) late=75 ;; *) failed=1 ;; esac
 done
 # macOS leaves an empty file of them.
-rm -f "$HOME/Library/Preferences/dev.clawban.blood.place-tests.plist"
+rm -f "$HOME/Library/Preferences/$place.plist"
 # With 75 only when nothing was wrong but a time limit: then check.sh runs it once more.
 [ $failed = 1 ] || failed=$late
 exit $failed
