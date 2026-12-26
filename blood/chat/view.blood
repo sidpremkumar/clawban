@@ -45,20 +45,9 @@ priv fn Screen.fill_talk(s: Screen, t: kit.Theme, mut v: ui.View<In>, card: |mut
                 kit.icon_button(mut v, "latest", "Jump to latest", "arrow.down", kit.ButtonLook { kind: .Plain, on: .Some(true) }, t, .Latest)
             }
         }
-        if c.has_box() && c.draft.dropping { draw_dropping(t, mut v) }
+        if c.has_box() && c.draft.dropping { kit.composer.draw_dropping(t, mut v) }
     }
     if !c.sel.is_empty() { v.key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .CopySelected) }
-}
-
-/// Over the messages while files are held over the chat.
-priv fn draw_dropping(t: kit.Theme, mut v: ui.View<In>) {
-    let look = ui.Style { bg: .Some(t.color(.SelectionFill)), border: .Some(t.color(.FocusRing)), border_w: 2.0, radius: kit.RADIUS_MD }
-    v.col("dropping", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(6.0) }) { mut v =>
-        v.row("over", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_SM, align: .Center, justify: .Center, style: v.style(look) }) { mut v =>
-            kit.symbol(mut v, "icon", "paperclip", t.icon(.Body), t.color(.Text))
-            v.text("says", "Drop files to attach", t.strong(mut v, .Body, .Text))
-        }
-    }
 }
 
 priv fn Screen.fill_foot(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
@@ -183,7 +172,7 @@ priv fn Screen.draw_near(s: Screen, n: Near, left: f32, top: f32, t: kit.Theme, 
         v.col_at("press", i, ui.Box { pad: at(left + p.at.x, p.at.y) }) { mut v =>
             match p.act {
                 .ShowAll { id, all } => {
-                    let look = ui.Style { font: t.font_in(.Meta, ui.FACE_SEMIBOLD), color: .Some(t.color(.Accent)), radius: kit.RADIUS_SM, text_trim: .Cap }
+                    let look = ui.Style { font: t.font_in(.Meta, ui.FACE_SEMIBOLD), color: .Some(t.color(.Accent)), bg: .Some(ui.Color.clear()), hover_bg: .Some(t.wash(0.06)), pressed_bg: .Some(t.wash(0.1)), radius: kit.RADIUS_SM, text_trim: .Cap }
                     v.button_box("all", p.act.label(), .Hug, kit.pt(p.at.h), v.style(look), .Fold { id })
                     v.describe(if all { ui.EXPANDED } else { 0u8 }, "")
                 }
@@ -380,9 +369,10 @@ priv fn Screen.draw_form(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
                 }
             }
             kit.field(mut v, s.own_key(), "Your own answer", c.own, kit.FieldLook { hint: if choices.is_empty() { "Type your answer" } else { "Or type your own answer" }, secret }, t, { move what => .Own { what: move what, of: s.own_key() } })
-            let widths = [kit.button_width(mut v, "Write a message instead", t), kit.button_width(mut v, "Send answer", t)]
+            let widths = [kit.button_width(mut v, name, t) for name in ["Write a message instead", "Decline", "Send answer"] if secret || name != "Decline"]
             kit.flow(mut v, "acts", room, 8.0, widths, { mut v, i =>
                 if i == 0 { kit.button(mut v, "aside", "Write a message instead", kit.ButtonLook { kind: .Bare, room }, t, .Aside { on: true }) }
+                else if i + 1 < widths.len() { kit.button(mut v, "decline", "Decline", kit.ButtonLook { room, tip: "The agent hears that you won't give it this" }, t, .Decline { of: s.own_key() }) }
                 else { kit.button(mut v, "reply", "Send answer", kit.ButtonLook { kind: .Primary, disabled: s.answer().is_empty(), room }, t, .Reply) }
             }, .Apart)
         }

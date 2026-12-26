@@ -126,8 +126,23 @@ pub struct Spot {
     pub pane: u32 = 0
 }
 
+/// Those between 2300 and 2BFF that Unicode has in colour by themselves, first and last of each run. The others, such as ✓ and ★, are text
+/// unless U+FE0F follows. As an icon they would be black in every theme, since the emoji font hasn't got them.
+priv const COLOURED: [(u32, u32); 33] = [
+    (0x231a, 0x231b), (0x23e9, 0x23ec), (0x23f0, 0x23f0), (0x23f3, 0x23f3), (0x25fd, 0x25fe), (0x2b1b, 0x2b1c), (0x2b50, 0x2b50), (0x2b55, 0x2b55)
+    (0x2614, 0x2615), (0x2648, 0x2653), (0x267f, 0x267f), (0x2693, 0x2693), (0x26a1, 0x26a1), (0x26aa, 0x26ab), (0x26bd, 0x26be), (0x26c4, 0x26c5)
+    (0x26ce, 0x26ce), (0x26d4, 0x26d4), (0x26ea, 0x26ea), (0x26f2, 0x26f3), (0x26f5, 0x26f5), (0x26fa, 0x26fa), (0x26fd, 0x26fd), (0x2705, 0x2705)
+    (0x270a, 0x270b), (0x2728, 0x2728), (0x274c, 0x274c), (0x274e, 0x274e), (0x2753, 0x2755), (0x2757, 0x2757), (0x2795, 0x2797), (0x27b0, 0x27b0), (0x27bf, 0x27bf)
+]
+
 pub fn is_emoji(c: u32) -> bool {
-    (c >= 0x1f000 && c <= 0x1faff) || (c >= 0x2600 && c <= 0x27bf) || c == 0xfe0f || c == 0x200d
+    (c >= 0x1f000 && c <= 0x1faff) || c == 0xfe0f || (c >= 0x2300 && c <= 0x2bff && COLOURED.any({ run => c >= run.0 && c <= run.1 }))
+}
+
+/// Also one that is an emoji by what follows it, such as a heart on fire.
+pub fn has_emoji(text: view str) -> bool {
+    for c in text.chars() { if is_emoji(c) { return true } }
+    false
 }
 
 /// Puts each emoji in a span of its own, because Blood 0.0.19 draws them in colour only as an icon. One made of several,
@@ -140,9 +155,7 @@ pub fn part_emoji(spans: [Span]) -> Vec<Span> {
         let at: u64 = 0
         while at < span.text.len() {
             let next = std.text.next_grapheme(span.text, at)
-            let first = std.text.decode_char(span.text, at).c
-            let last = span.text[at..next].ends_with("\u{fe0f}")
-            if is_emoji(first) || last {
+            if span.text.byte(at) >= 0x80 && has_emoji(span.text[at..next]) {
                 if at > from { out.push(Span { text: span.text[from..at].clone(), marks: span.marks }) }
                 out.push(Span { text: span.text[at..next].clone(), marks: Marks { emoji: true, ..span.marks } })
                 from = next

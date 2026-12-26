@@ -230,7 +230,7 @@ test "after any change whose answer was lost nobody knows, and one that never go
         defer Shared.release_mutex<Server>(move state)
         provide { Made(state), std.sys.Clock.Test } { provide { Live } {
             for fault in [outside.Fault.TimedOut, .Unreachable] {
-                Shared.with_mutex(state) { mut s => s.fault = .Some(failed(fault, "The connection was lost.")) }
+                Shared.with_mutex(state) { mut s => s.fault = .Some(outside.failed(fault, "The connection was lost.")) }
                 assert [why.fault == fault for why in every_change()] == [true; 6].to_vec()
             }
             Shared.with_mutex(state) { mut s => s.fault = .None }

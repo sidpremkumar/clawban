@@ -73,8 +73,8 @@ priv fn kept(ask: str, words: str) -> str { { let all: Vec<screens.sent.Kept> = 
 test "an answer that comes back goes before what is typed there now, and one to another question stands beside it" {
     for (older, newer, want) in [(kept("q", "one"), kept("q", "two"), kept("q", "one two")), (kept("q", "one"), kept("r", "two"), "${kept("r", "two").replace("]", "")},${kept("q", "one").replace("[", "")}"), (kept("q", "one"), "", kept("q", "one"))] {
         let p = Host.new().phone
-        p.bridge.bring_back(newer)
-        assert p.bring_back("{\"inbox\":\"${older.replace("\"", "\\\"")}\"}") && p.bridge.unsent() == want
+        p.bridge.sent.read_back(newer)
+        assert p.bring_back("{\"inbox\":\"${older.replace("\"", "\\\"")}\"}") && p.bridge.sent.written() == want
     }
 }
 
@@ -87,8 +87,8 @@ test "an answer to several questions that comes back leaves what is typed there 
     let cases: Vec<(Vec<str>, Vec<str>, Vec<str>)> = [(["a"], ["b"], ["a b"]), ([], ["b"], ["b"]), (["a"], ["", "c"], ["a", "c"])]
     for (older, newer, want) in cases {
         let p = Host.new().phone
-        p.bridge.bring_back(several(newer))
-        assert p.bring_back("{\"inbox\":${std.json.encode(several(older))}}") && p.bridge.unsent() == several(want)
+        p.bridge.sent.read_back(several(newer))
+        assert p.bring_back("{\"inbox\":${std.json.encode(several(older))}}") && p.bridge.sent.written() == several(want)
     }
 }
 

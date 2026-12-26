@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""What check.sh can tell without Blood: whether the Mac is needed for something else, who depends on whom, how many lines
-each step has, and which Rust tests are covered. facts.py busy [check | timed | play | measurement] | deps | lines | map [STEP] | lint
-facts.py alone COMMAND.. runs COMMAND when no other Blood check runs. facts.py chosen [--all | --release | --base REF] is what check.sh runs.
+"""What check.sh can tell without Blood: whether the Mac is needed for something else, who depends on whom, and
+whether the tests that the map names are there. facts.py busy [check | timed | play | measurement] | deps | map [STEP] | lint
+facts.py alone COMMAND.. runs COMMAND when no other Blood check runs. facts.py chosen [--all | --release | --base REF] is what check.sh runs,
+and facts.py concerns --base REF says whether any of it is needed. facts.py tests test | asan | ubsan [PACKAGE..] runs the tests of those
+packages, or all. facts.py left_out STEP: what of a step this macOS doesn't run.
 facts.py build [--built] PACKAGE:PROGRAM.. builds programs into build/, or with --built says which of those there are of other code."""
 import fcntl
 import hashlib
@@ -22,35 +24,57 @@ KEEPS_OUT = {
     # A window that has to answer in time. Next to a sanitizer run it doesn't.
     "play": ("a measurement", "a sanitizer run"),
     "check": ("a measurement",),
-    "timed": ("a measurement", "the Rust check"),
-    "measurement": ("a measurement", "the Rust check", "a Blood check", "a sanitizer run"),
+    "timed": ("a measurement",),
+    "measurement": ("a measurement", "a Blood check", "a sanitizer run"),
 }
 # The steps of check.sh that only some changes need: the folders and files each one is about. Bar, drain, frame, drop and box build
 # parts of `shell`.
 ABOUT = {
-    "hands": ("scripts/measure", "scripts/drive", "scripts/takeover", "scripts/update", "scripts/facts.py"),
+    "hands": ("scripts/measure", "scripts/drive", "scripts/update", "scripts/facts.py"),
     "bar": ("scripts/bar_test.sh", "shell"),
     "drain": ("scripts/drain_test.sh", "shell"),
     "frame": ("scripts/frame_test.sh", "shell"),
     "drop": ("scripts/drop_test.sh", "shell"),
-    "box": ("scripts/drive", "shell"),
+    "box": ("scripts/drive", "shell", "scripts/not-on-27.txt"),
+    "phone": ("ios/app", "scripts/ios", "../scripts/app-store.sh", "../scripts/testflight.sh"),
     "pack": ("pack", "scripts/pack"),
-    "takeover": ("pack", "scripts/takeover", "takeover"),
+    "publishing": ("pack", "scripts/pack", "../.github/workflows", "../scripts", "scripts/facts.py", "scripts/check.sh"),
 }
+# What a change can be about beside blood/: what the tests of `publishing` read.
+BESIDE = (".github/workflows", "scripts")
+# What tests read outside their own package: a change in there runs those packages' tests.
+READS = {"scripts/drive": {"mac"}, "pack/info.sh": {"store"}, "scripts/workshop/fixtures": {"capsules", "learn", "workshop.main", "worlds"}}
+# No test reads any of these, but for what READS has. A file that belongs to no package and isn't in here runs all tests.
+UNREAD = ("scripts", "pack", "docs", "..", "AGENTS.md", "PLAN.md")
+# What isn't run on macOS 27 and later: STEP NAME, a line each.
+NOT_ON_27 = "scripts/not-on-27.txt"
 # What `check.sh --release` leaves out: whoever merges a release runs these by hand, on exactly its head (docs/releasing.md).
-NOT_FOR_A_RELEASE = ("test", "asan", "ubsan", "hands", "bar", "drain", "frame", "drop", "box", "engine", "mcp", "workshop")
-# The steps that run scripts/STEP/check.sh as `pack` does, and the programs that each of them starts.
-PROGRAMS = {"build": ("mac",), "engine": ("engine.rounds", "engine.trial"), "mcp": ("engine.rounds", "engine.trial", "mcp.server", "mcp.bridge"), "takeover": ("takeover.trial",),
-            "workshop": ("engine.rounds", "engine.trial", "workshop.main")}
-# The most lines of product in all, without the proofs, Flow Overhaul (F) and Workshop (W), whatever the steps may take (PLAN.md).
-MOST = 105_500
+NOT_FOR_A_RELEASE = ("test", "asan", "ubsan", "hands", "bar", "drain", "frame", "drop", "box", "phone", "engine", "mcp", "workshop")
+# The steps that run scripts/STEP/check.sh as `pack` does, and the programs that each of them starts, as PACKAGE:FILE.
+ENGINE = ("engine.rounds:engine-rounds", "engine.trial:engine-trial")
+PROGRAMS = {"build": ("mac:mac",), "engine": ENGINE, "mcp": (*ENGINE, "mcp.server:clawban-mcp-server", "mcp.bridge:clawban-mcp"), "recover": ("recover.trial:recover-trial",),
+            "workshop": (*ENGINE, "workshop.main:clawban-workshop")}
+# What `blood lint` finds in ours and stays as it is: the full name and the rule, and why. An entry that fits no finding is an error.
+ACCEPTED = {
+    ("screens.sent.Sent.fails", "swappable_str_params"): "a key, a reason and two more that most calls leave out: a struct for them would only add lines",
+    ("screens.theme.chosen", "bool_param_flag"): "the app has one call, with named values, and the second bool may be left out",
+    ("screens.tour.facts", "bool_param_flag"): "the app has one call, with named values",
+    ("screens.tour.Glide.turn", "bool_param_flag"): "only the tour calls it, and the second bool is its `still` each time",
+    ("screens.command.draw_line", "swappable_str_params"): "the two calls are beside it, and a struct for five words would only add lines",
+    ("screens.work.entry", "swappable_str_params"): "a key and the three words of a line, and all its calls are in its own file",
+    ("screens.workshop.Screen.focus_proof", "swappable_str_params"): "the app has one call, with each value under the name it has here",
+    ("screens.workshop.Screen.take_over", "swappable_str_params"): "the app has two calls, both with the fields of the same name",
+    ("screens.workshop.proof_state", "swappable_str_params"): "both calls are in its own file, and it puts each value in the field of its name",
+}
+# The steps of the plan that a row of the test map may wait for.
+STEPS = {"1", "2", "3", "5", "6", "7", "8", "9", "10", "11", "12"}
 CODE = {".blood", ".c", ".h", ".m", ".metal", ".py", ".rs", ".sh", ".swift"}
 
 
 def files():
-    """Our own files as git sees them, also new ones; the trials are not part of the app."""
+    """Our own files as git sees them, also new ones."""
     listed = subprocess.run(["git", "ls-files", "-co", "--exclude-standard"], cwd=ROOT, check=True, capture_output=True, text=True)
-    return sorted(f for f in set(listed.stdout.splitlines()) if not f.startswith("spikes/") and (ROOT / f).is_file())
+    return sorted(f for f in set(listed.stdout.splitlines()) if (ROOT / f).is_file())
 
 
 def folder_of(pid):
@@ -79,9 +103,9 @@ def running(listed, me, folder_of):
             # A try measures nothing that counts, so nothing has to wait for it.
             found |= set() if " --try" in command else {"a measurement"}
         elif path.name == "check.sh":
-            # Both have the same name, so a path that doesn't tell needs the folder the script works in.
+            # Others have that name too, so a path that doesn't tell needs the folder the script works in.
             folder = path.parts[-3] if len(path.parts) > 2 else folder_of(pid)
-            found |= {{"rust": "the Rust check", "blood": "a Blood check"}.get(folder)} - {None}
+            found |= {"a Blood check"} if folder == "blood" else set()
     return found
 
 
@@ -198,6 +222,31 @@ def runs_as_press(text):
     return bool(re.search(r"(evaluate|callAsync)JavaScript", rest))
 
 
+def slot_ranges(texts):
+    """Blood's and C's reserved slot starts agree and don't overlap (DROP_SLOTS < MOVING_SLOTS)."""
+    if not texts:
+        return []
+    found = {}
+    for file, name, pattern in (
+        ("kit/composer/view.blood", "DROPS", r"\bpub const DROPS:\s*u32\s*=\s*(0x[0-9a-fA-F_]+|\d[\d_]*)"),
+        ("kit/moving.blood", "MOVING_SLOTS", r"\bpub const MOVING_SLOTS:\s*u32\s*=\s*(0x[0-9a-fA-F_]+|\d[\d_]*)"),
+        ("shell/native/shell.h", "C DROP_SLOTS", r"\bDROP_SLOTS\s*=\s*(0x[0-9a-fA-F]+|\d+)"),
+        ("shell/native/shell.h", "C MOVING_SLOTS", r"\bMOVING_SLOTS\s*=\s*(0x[0-9a-fA-F]+|\d+)"),
+    ):
+        match = re.search(pattern, texts.get(file, ""))
+        if not match:
+            return [f"{file}: missing slot constant {name}"]
+        found[name] = int(match[1].replace("_", ""), 0)
+    bad = []
+    if found["DROPS"] != found["C DROP_SLOTS"]:
+        bad.append(f"kit/composer/view.blood DROPS ({found['DROPS']:#x}) != shell/native/shell.h DROP_SLOTS ({found['C DROP_SLOTS']:#x})")
+    if found["MOVING_SLOTS"] != found["C MOVING_SLOTS"]:
+        bad.append(f"kit/moving.blood MOVING_SLOTS ({found['MOVING_SLOTS']:#x}) != shell/native/shell.h MOVING_SLOTS ({found['C MOVING_SLOTS']:#x})")
+    if not (0 < found["DROPS"] < found["MOVING_SLOTS"]) or (found["DROPS"] & found["MOVING_SLOTS"]):
+        bad.append(f"DROPS ({found['DROPS']:#x}) overlaps or is not below MOVING_SLOTS ({found['MOVING_SLOTS']:#x})")
+    return bad
+
+
 def deps():
     table, bad = allowed(), []
     if not table:
@@ -229,10 +278,24 @@ def deps():
             if f.startswith(own) and f.endswith(".blood") and not is_test(f) and cuts_first((ROOT / f).read_text())]
     bad += [f"{f}: run a script in a page with shell_page_run, or the page may copy without a press" for f in files()
             if f.startswith("shell/") and runs_as_press((ROOT / f).read_text(errors="replace"))]
+    slot_files = ("kit/composer/view.blood", "kit/moving.blood", "shell/native/shell.h")
+    bad += slot_ranges({f: (ROOT / f).read_text() for f in slot_files if f in set(files())})
     bad += [f"{f}: only ios/host.blood and tests may name the made-up engine" for f in files()
             if re.fullmatch(r"ios/(?!host|made_up).*(?<!_tests)\.blood", f) and "made_up." in (ROOT / f).read_text()]
     bad += [f"{f}: std.crypto is forbidden in the workspace" for f in files()
             if f.endswith(".blood") and "std.crypto" in (ROOT / f).read_text()]
+    return bad + vendored()
+
+
+def vendored():
+    """What is wrong with the code of others under third_party/: each has its license, and the commit it was taken from."""
+    bad = []
+    for name in sorted({pathlib.PurePath(f).parts[1] for f in files() if f.startswith("third_party/") and len(pathlib.PurePath(f).parts) > 2}):
+        at = ROOT / "third_party" / name
+        if not (at / "LICENSE").is_file():
+            bad.append(f"third_party/{name}: missing LICENSE")
+        if not (at / "UPSTREAM.md").is_file() or not re.search(r"\b[0-9a-f]{40}\b", (at / "UPSTREAM.md").read_text()):
+            bad.append(f"third_party/{name}: UPSTREAM.md must exist and name a pinned 40-hex commit SHA")
     return bad
 
 
@@ -241,23 +304,30 @@ def lies_in(file, place):
 
 
 def packages():
-    """The workspace's: name -> (folder, whether it has native code, what it is built from)."""
+    """The workspace's: name -> (folder, whether it has native code, what it is built from, what only its tests need)."""
     members = re.search(r"members:\s*\[(.*?)\]", (ROOT / "workspace.blood").read_text(), re.S)
     found = {}
     for folder in re.findall(r'"([^"]+)"', members[1]):
         text = re.sub(r"//.*", "", (ROOT / folder / "package.blood").read_text())
-        found[re.search(r'\bname:\s*"([^"]+)"', text)[1]] = (folder, bool(re.search(r"\bffi:", text)), split_deps(text)[1])
+        tests, product = split_deps(text)
+        found[re.search(r'\bname:\s*"([^"]+)"', text)[1]] = (folder, bool(re.search(r"\bffi:", text)), product, tests)
     return found
 
 
-def made_of(name, have):
-    """The code that a program is built from: its package's, and that of each it uses. Tests aren't in it. What Blood itself has is named with its version."""
-    built, more = set(), [name]
+def used_by(*names, have):
+    """These packages and each that they use, but for what only tests need."""
+    built, more = set(), list(names)
     while more:
         one = more.pop()
         if one in have and one not in built:
             built.add(one)
             more += have[one][2]
+    return built
+
+
+def made_of(name, have):
+    """The code that a program is built from: its package's, and that of each it uses. Tests aren't in it. What Blood itself has is named with its version."""
+    built = used_by(name, have=have)
     code = hashlib.sha256()
     for f in ["workspace.blood", "package.lock", *files()]:
         if (ROOT / f).is_file() and (owner(f, have) in built or f in ("workspace.blood", "package.lock")) and not f.endswith("_tests.blood"):
@@ -266,9 +336,9 @@ def made_of(name, have):
 
 
 def build(*args):
-    """Beside each program lies what it was built from. Its time says nothing: Blood leaves a program alone that would come out the same."""
+    """Each is PACKAGE:FILE, or a step of PROGRAMS for all of its. Beside each program lies what it was built from. The file's time says nothing: Blood leaves a program alone that would come out the same."""
     have, bad = packages(), []
-    for name, to in (one.split(":") for one in args if one != "--built"):
+    for name, to in dict.fromkeys(tuple(one.split(":")) for arg in args if arg != "--built" for one in PROGRAMS.get(arg, (arg,))):
         program, note = ROOT / "build" / to, ROOT / "build" / f"{to}.made-of"
         if name not in have:
             return [f"FAIL  {name} is no package of the workspace"]
@@ -295,7 +365,8 @@ def changed(base):
         start = git("merge-base", "HEAD", base).strip()
         if toolchain(git("show", f"{start}:./workspace.blood")) != toolchain((ROOT / "workspace.blood").read_text()):
             return None
-        return sorted({*git("diff", "--name-only", "--no-renames", "--relative", start).splitlines(), *git("ls-files", "-o", "--exclude-standard").splitlines()})
+        beside = [f"../{f}" for f in git("diff", "--name-only", "--no-renames", start, "--", *(f":/{one}" for one in BESIDE)).splitlines()]
+        return sorted({*beside, *git("diff", "--name-only", "--no-renames", "--relative", start).splitlines(), *git("ls-files", "-o", "--exclude-standard").splitlines()})
     except (subprocess.CalledProcessError, OSError, TypeError):
         return None
 
@@ -306,37 +377,105 @@ def owner(file, have):
 
 
 def strangers(files, have):
-    """Code that no package and no script has, so nobody knows what it changes. The trials, proofs and vendored code
-    have checks of their own."""
-    known = ("scripts", "spikes", "proofs", "third_party", "workspace.blood", "pack")
-    return [f for f in files if pathlib.PurePath(f).suffix in CODE and not owner(f, have) and not any(lies_in(f, k) for k in known)]
+    """Code that no package and no script has, so nobody knows what it changes. `vendored` looks at the code of others."""
+    return [f for f in files if pathlib.PurePath(f).suffix in CODE and not owner(f, have) and not any(lies_in(f, k) for k in (*UNREAD, "third_party", "workspace.blood"))]
+
+
+def tested(files, have):
+    """The packages whose tests a change of `files` can break: its own, and all that use them. [] is all of them, None is none."""
+    reach = {owner(f, have) for f in files} - {None}
+    for place, names in READS.items():
+        if any(lies_in(f, place) and not owner(f, have) for f in files):
+            reach |= names
+    if NOT_ON_27 in files or any(not owner(f, have) and not any(lies_in(f, k) for k in UNREAD) for f in files):
+        return []
+    while more := {name for name in have if name not in reach and reach & {*have[name][2], *have[name][3]}}:
+        reach |= more
+    return sorted(reach) or None
 
 
 def choose(files, have):
     """The steps that a change of `files` needs, or all for None: name -> its packages, or none for all of them. And the others,
     with why not."""
-    every = {name: [] for name in ("asan", "ubsan", *ABOUT, *PROGRAMS)}
+    every = {name: [] for name in ("check", "lint", "test", "asan", "ubsan", *ABOUT, *PROGRAMS)}
     if files is None:
         return every, {}
     touched = {owner(f, have) for f in files} - {None}
     native = sorted(name for name in touched if have[name][1])
     left = {} if native else dict.fromkeys(("asan", "ubsan"), "no package with native code changed")
     left |= {step: f"nothing changed in {' or '.join(about)}" for step, about in ABOUT.items() if not any(lies_in(f, a) for f in files for a in about)}
+    names = {"asan": native, "ubsan": native, "test": tested(files, have)}
+    if names["test"] is None:
+        left["test"] = "nothing changed that a test is about"
+    if all(f.startswith("../") for f in files):
+        left |= dict.fromkeys(("check", "lint"), "nothing changed in blood/")
     for step, more in PROGRAMS.items():
-        built, more = set(), list(more)
-        while more:
-            name = more.pop()
-            if name in have and name not in built:
-                built.add(name)
-                more += have[name][2]
-        if not touched & built and f"scripts/{step}/check.sh" not in files:
+        if not touched & used_by(*(one.split(":")[0] for one in more), have=have) and f"scripts/{step}/check.sh" not in files:
             left[step] = "nothing changed that it builds"
-    return {step: native if step in ("asan", "ubsan") else [] for step in every if step not in left}, left
+    return {step: names.get(step, []) for step in every if step not in left}, left
+
+
+def base_of(args):
+    return args[args.index("--base") + 1] if "--base" in args else "origin/main"
+
+
+def concerns(*args):
+    """Whether anything changed that Blood's check is about. When that can't be told, yes."""
+    print("no" if changed(base_of(args)) == [] else "yes")
+    return []
+
+
+def not_on_27():
+    """What the list has: (step, name) each."""
+    return [tuple(line.split(" ", 1)) for line in (ROOT / NOT_ON_27).read_text().splitlines() if line and not line.startswith("#")]
+
+
+def is_27():
+    return int(subprocess.run(["sw_vers", "-productVersion"], check=True, capture_output=True, text=True).stdout.split(".")[0]) >= 27
+
+
+def left_out(step):
+    print("\n".join(name for of, name in not_on_27() if of == step and is_27()))
+    return []
+
+
+def without(command, wanted, out):
+    """These test files, but in place of one that has a test of `out` its others by name, for `command` with more of them behind. It names what it leaves out. When it can't tell, that as a text."""
+    asks = []
+    for f in wanted:
+        if not any(f'test "{name.split(".", 1)[1]}"' in (ROOT / f).read_text() for name in out):
+            asks.append(f)
+            continue
+        listed = subprocess.run([*command, "--list", f], cwd=ROOT, capture_output=True, text=True).stdout
+        there = re.findall(r"^(\S.*) \(depth \d+, \w+\) \w+$", listed, re.M)
+        if not out & set(there):
+            return f"FAIL  {f}: which tests it has can't be told"
+        for name in sorted(out & set(there)):
+            print(f"left  {name}: not run on macOS 27", flush=True)
+        asks += [name for name in there if name not in out]
+    return asks
+
+
+def tests(kind, *names):
+    """Becomes `blood test` for the tests of these packages, or all. What this macOS doesn't run isn't asked for, and is named."""
+    have, out = packages(), {name for step, name in not_on_27() if step == "test" and is_27()}
+    command = ["blood", "--db", f"build/db/{kind}", "test", *([] if kind == "test" else [f"--{kind}"])]
+    if names or out:
+        # By file: some packages have the name of something else, too.
+        wanted = without(command, [f for f in files() if f.endswith("_tests.blood") and (owner(f, have) in names if names else owner(f, have))], out)
+        if isinstance(wanted, str):
+            return [wanted]
+        if not wanted:
+            print("these packages have no tests of their own")
+            return []
+        command += ["--all-reaching", *wanted]
+    os.chdir(ROOT)
+    os.execvp(command[0], command)
 
 
 def chosen(*args):
     """For check.sh: "run STEP PACKAGES.." and "left STEP: WHY", a line each."""
-    base = args[args.index("--base") + 1] if "--base" in args else "origin/feat/blood-port"
+    base = base_of(args)
     have, files = packages(), None
     if "--all" not in args and "--release" not in args:
         files = changed(base)
@@ -346,131 +485,45 @@ def chosen(*args):
             print(f"note everything runs: no package has {', '.join(new)}")
             files = None
     run, left = choose(files, have)
-    run["test"] = []
     if "--release" in args:
         left |= {step: "the release job doesn't run it, so it is run by hand before" for step in NOT_FOR_A_RELEASE if run.pop(step, None) is not None}
     for step, names in run.items():
         print("run", step, *names)
     for step, why in left.items():
         print(f"left {step}: {why}")
+    here = is_27()
+    for step, name in not_on_27():
+        print(f"{'left' if here else 'note'} {step}: not run on macOS 27{'' if here else ', but here'}: {name}")
     return []
 
 
 def is_test(f):
-    """Tests, and scripts that only start, check or picture a proof. What a proof's app is made of, or the real app will take
-    over, such as a script that uploads it, is product."""
-    proof = r"proofs/[^/]+/(.*/)?((scripts|tests)/.*|(proof|drive)\.\w+|check-[^/]*)"
-    return bool(re.fullmatch(rf"scripts/.*|.*_tests\.blood|.*Tests\.swift|{proof}", f))
-
-
-def lines():
-    steps, paths, count, wide, generated, vendored, bad, lasting, accepted = [], {}, {}, {}, 0, 0, [], [0, 0, 0], {}
-    for row in (ROOT / "scripts/budget.txt").read_text().splitlines():
-        if row.startswith("accepted "):
-            _, step, product, tests, why = row.split(maxsplit=4)
-            accepted[step] = (int(product), int(tests), why)
-        elif row.startswith(" "):
-            path = row.strip()
-            if path in paths:
-                bad.append(f"scripts/budget.txt has {path} twice")
-            elif path < last:
-                bad.append(f"scripts/budget.txt has {path} after {last}: sort the paths of a step")
-            paths[path], last = step, path
-        elif row and not row.startswith("#"):
-            step, product, tests, *own = row.split()
-            steps.append((step, int(product), int(tests)))
-            count[step], wide[step], last = [0, 0], 0, ""
-            if own:
-                bad.append(f"scripts/budget.txt has paths in the row of step {step}: each goes on a line of its own below it")
-    for f in files():
-        path = pathlib.PurePath(f)
-        text = (ROOT / f).read_text() if path.suffix in CODE or path.suffix == ".lock" else ""
-        n = len(text.splitlines())
-        if path.suffix == ".lock" or "generated" in path.parts:
-            generated += n
-        elif "third_party" in path.parts:
-            vendored += n
-        elif path.suffix in CODE:
-            fits = [p for p in paths if f == p or f.startswith(p + "/")]
-            if fits:
-                step = paths[max(fits, key=len)]
-                count[step][is_test(f)] += n
-                wide[step] += 0 if is_test(f) else len(text)
-                if not f.startswith("proofs/") and step not in ("F", "W"):
-                    lasting[is_test(f)] += n
-                    lasting[2] += 0 if is_test(f) else len(text)
-            else:
-                bad.append(f"{f} belongs to no step in scripts/budget.txt")
-    for step, *most in steps:
-        *agreed, why = accepted.pop(step, (0, 0, ""))
-        if why and all(have <= limit for have, limit in zip(count[step], most)):
-            bad.append(f"step {step} is within its budget again: take its accepted line out of scripts/budget.txt")
-        for have, limit, also, kind in zip(count[step], most, agreed, ("product", "tests")):
-            if have > max(limit, also):
-                bad.append(f"step {step} has {have:,} lines of {kind}, {have - limit:,} over its budget" + (f", accepted up to {also:,}" if also > limit else ""))
-            elif have > limit:
-                print(f"step {step}: OVER BUDGET by {have - limit:,} lines of {kind}, accepted up to {also:,}: {why}")
-        if any(count[step] + most):
-            print("step {}: product {:,} of {:,}, {:,} characters, tests {:,} of {:,}".format(step, count[step][0], most[0], wide[step], count[step][1], most[1]))
-    also, _, why = accepted.pop("all", (0, 0, ""))
-    bad += [f"scripts/budget.txt accepts more for step {step}, which it doesn't have" for step in accepted]
-    if why and lasting[0] <= MOST:
-        bad.append("all steps are within their limit again: take the accepted line for all out of scripts/budget.txt")
-    elif MOST < lasting[0] <= also:
-        print(f"all steps: OVER THE LIMIT by {lasting[0] - MOST:,} lines of product, accepted up to {also:,}: {why}")
-    elif lasting[0] > MOST:
-        bad.append(f"{lasting[0]:,} lines of product without proofs/, {lasting[0] - MOST:,} over the {MOST:,} for all steps")
-    print(f"without proofs/, which step 12 removes: product {lasting[0]:,}, {lasting[2]:,} characters, tests {lasting[1]:,}")
-    if vendored:
-        print(f"vendored (third_party/): {vendored:,}")
-    for pkg in sorted({pathlib.PurePath(f).parts[1] for f in files() if f.startswith("third_party/") and len(pathlib.PurePath(f).parts) > 2}):
-        if not (ROOT / "third_party" / pkg / "LICENSE").is_file():
-            bad.append(f"third_party/{pkg}: missing LICENSE")
-        up = ROOT / "third_party" / pkg / "UPSTREAM.md"
-        if not up.is_file() or not re.search(r"\b[0-9a-f]{40}\b", up.read_text()):
-            bad.append(f"third_party/{pkg}: UPSTREAM.md must exist and name a pinned 40-hex commit SHA")
-    print(f"generated: {generated:,}")
-    return bad
-
-
-def rust_tests(text):
-    """The names of the tests in a Rust file, also those a macro of that file makes, such as `goldens!` or `webkit_tests!`."""
-    names = re.findall(r"#\[test\]\s*(?:#\[[^\n]*\]\s*|//[^\n]*\n\s*)*fn (\w+)", text)
-    for macro, body in re.findall(r"^macro_rules! (\w+) \{\n(.*?)^\}", text, re.M | re.S):
-        if "#[test]" in body:
-            for made in re.findall(rf"^{macro}! \{{\n(.*?)^\}}", text, re.M | re.S):
-                names += re.findall(r"^    (?:fn )?(\w+)(?:\(\)| =>|:) ", made, re.M)
-    return set(names)
+    return bool(re.fullmatch(r"scripts/.*|.*_tests\.blood|.*Tests\.swift", f))
 
 
 def test_map(closing=None):
     """Reads the tables of docs/test-map/*.md, whose README has their form. With a step, also lists what still waits for it.
-    With --notes, as in CI, a change in rust/ that the tables don't know yet is only named."""
-    rust, bad, rows, waived, later = ROOT.parent / "rust", [], 0, 0, 0
-    notes = closing == "--notes"
-    closing, behind = None if notes else closing, [] if notes else bad
-    # A line for two steps has both, as in 11+12.
-    steps = set(re.findall(r"\d+", " ".join(re.findall(r"(?m)^[\d+]+", (ROOT / "scripts/budget.txt").read_text()))))
-    if closing and closing not in steps:
-        bad.append(f"scripts/budget.txt has no step {closing}")
+
+    The left side is a record of what the older app checked. Ours, on the right, have to be there."""
+    bad, rows, waived, later = [], 0, 0, 0
+    if closing and closing not in STEPS:
+        bad.append(f"the plan has no step {closing} to wait for")
     for page in sorted((ROOT / "docs/test-map").glob("*.md")):
         if page.name == "README.md":
             continue
-        listed = {}
         for left, right in re.findall(r"^\| (`.*?) \| (.*) \|$", page.read_text(), re.M):
             rows += 1
             names = re.findall(r"`([^`]+)`", left)
             if len(names) != 2:
                 bad.append(f"{page.name}: {left}: wanted `file` `test`")
                 continue
-            listed.setdefault(names[0], set()).add(names[1])
             if re.match(r"not covered: \S", right):
                 waived += 1
                 continue
             if waits := re.match(r"later: step (\d+): \S", right):
                 later += 1
-                if waits[1] not in steps:
-                    bad.append(f"{page.name}: {names[1]}: scripts/budget.txt has no step {waits[1]}")
+                if waits[1] not in STEPS:
+                    bad.append(f"{page.name}: {names[1]}: the plan has no step {waits[1]} to wait for")
                 elif waits[1] == closing:
                     bad.append(f"{page.name}: {names[1]} still waits for step {closing}")
                 continue
@@ -482,14 +535,7 @@ def test_map(closing=None):
                 there = (ROOT / file).read_text() if (ROOT / file).is_file() else ""
                 bad += [f"{page.name}: no test {t} in {file}" for t in re.findall('"[^"]+"', tests) if f"test {t}" not in there]
             bad += [f"{page.name}: no case {c}" for c in cases if not (ROOT / c).is_file()]
-        for file, have in listed.items():
-            found = [f for f in (rust / part / file for part in ("crates", "apps", "bins")) if f.is_file()]
-            tests = rust_tests(found[0].read_text()) if found else set()
-            behind += [f"{page.name}: {file} has no test {t}" for t in sorted(have - tests)]
-            behind += [f"{page.name}: {file} {t} has no row" for t in sorted(tests - have)]
-    for one in behind if notes else []:
-        print(f"note {one}")
-    print(f"{rows} Rust tests mapped, {later} of them for a later step, {waived} never covered")
+    print(f"{rows} tests of the older app mapped, {later} of them for a later step, {waived} never covered")
     return bad
 
 
@@ -499,13 +545,16 @@ def lint():
     found = json.load(sys.stdin).get("findings")
     if found is None:
         return ["blood lint gave no findings; see check"]
-    table = allowed()
-    ours = [f for f in found if f["def_name"].split(".")[0] in table]
-    return [f"{f['def_name']}: {f['rule']}: {f['message']}" for f in ours or found if f in ours or f["severity"] == "warning"]
+    table, gone = allowed(), set(ACCEPTED) - {(f["def_name"], f["rule"]) for f in found}
+    found = [f for f in found if (f["def_name"], f["rule"]) not in ACCEPTED]
+    # A package's own name can have dots in it, and so can a test's.
+    ours = [f for f in found if any(f["def_name"].startswith(f"{name}.") for name in table)]
+    return [f"{f['def_name']}: {f['rule']}: {f['message']}" for f in ours or found if f in ours or f["severity"] == "warning"] + [
+        f"{name}: {rule}: lint doesn't find that any more, so take it out of ACCEPTED in facts.py" for name, rule in sorted(gone)]
 
 
 if __name__ == "__main__":
-    facts = {"busy": busy, "alone": alone, "deps": deps, "lines": lines, "map": test_map, "lint": lint, "chosen": chosen, "build": build}
+    facts = {"busy": busy, "alone": alone, "deps": deps, "map": test_map, "lint": lint, "chosen": chosen, "concerns": concerns, "left_out": left_out, "tests": tests, "build": build}
     problems = facts[sys.argv[1]](*sys.argv[2:])
     for problem in problems:
         print(problem)

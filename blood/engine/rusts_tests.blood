@@ -205,7 +205,7 @@ test "without a line for what isn't taken over the file stays" {
     }
 }
 
-test "while the older app may come back its messages are its own, and a quiet engine and a dry run never take them" {
+test "an engine that starts takes the older app's messages, and a quiet one and a dry run never do" {
     for (is_quiet, is_dry_run) in [(false, false), (true, false), (false, true)] {
         provide { std.sys.Host, Titles, From(.Some(.App)), Quiet, NoBearers } {
             let at: Place = place()?
@@ -217,17 +217,14 @@ test "while the older app may come back its messages are its own, and a quiet en
             b.server.owner.is_dry_run = is_dry_run
             let desk: Desk = Desk.open(mut b.hub)?
             defer desk.release()
-            // An app is there, asks for something and quits: nobody said that it is up for good.
             let app: std.os.Fd = b.joined(at.listener, .Some(.App))?
             defer std.sys.Net.close_quiet(move app)
             let _ = b.ask(at.listener, app, .Hello { build: "7" })?
             assert b.ask(at.listener, app, .Quit)? is .Did(_)
             b.server.serve(mut b.hub, at.listener, desk)?
-            assert texts(b.server.owner).is_empty() && std.sys.Fs.read_text(at.dir.join(RUSTS)?)? == THEIRS
-            // Then somebody did.
-            for _ in 0..2 { let _ = b.server.owner.grant(.Settled, AT) }
             let is_taken: bool = !is_quiet && !is_dry_run
             assert texts(b.server.owner) == (if is_taken { ["one", "two", "three"] } else { [] }) && there(at.dir.join(RUSTS)?) != is_taken
+            assert is_taken || std.sys.Fs.read_text(at.dir.join(RUSTS)?)? == THEIRS
         }
     }
 }

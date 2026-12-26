@@ -83,10 +83,10 @@ test "what goes wrong is told apart, and only Linear's own no is a refusal" {
         }
         // Whatever stops the Mac from sending it isn't Linear's word, so it undoes nothing.
         for (fault, wanted) in [(outside.Fault.Refused, "Unreachable"), (.NotFound, "Unreachable"), (.Unreachable, "Unreachable"), (.TimedOut, "TimedOut"), (.DryRun, "DryRun")] {
-            Shared.with_mutex(state) { mut s => s.fault = .Some(failed(fault, "The certificate is wrong.")) }
+            Shared.with_mutex(state) { mut s => s.fault = .Some(outside.failed(fault, "The certificate is wrong.")) }
             assert teams().starts_with("$wanted: ")
         }
-        Shared.with_mutex(state) { mut s => s.fault = .Some(failed(.TimedOut, "")) }
+        Shared.with_mutex(state) { mut s => s.fault = .Some(outside.failed(.TimedOut, "")) }
         assert told_failure((try outside.Linear.archive(issue_id("i"))).err() ?? unreadable()) == "TimedOut: No answer came from Linear, so nobody knows whether it was done."
         // Something in front of Linear may answer for it once the change is there.
         Shared.with_mutex(state) { mut s => s.fault = .None }

@@ -8,6 +8,14 @@ pub fn first_chars(text: str, most: u64) -> str {
     text[..at].clone()
 }
 
+/// Where the first `most` letters end, as a reader counts them: an emoji of several parts, or a letter with its accents, is one and is
+/// never cut in two.
+pub fn end_of_letters(text: str, most: u64) -> u64 {
+    let at: u64 = 0
+    for _ in 0..most { if at < text.len() { at = std.text.next_grapheme(text, at) } else { break } }
+    at
+}
+
 /// Without the white space around it, Unicode's too, as in the Rust app. `std.text.trim` only knows ASCII's.
 pub fn trimmed(text: str) -> str {
     let from: Option<u64> = .None
@@ -45,6 +53,9 @@ pub fn noted(text: str, most: u64 = 120) -> str { cut(in_a_line(text).replace("\
 /// The same for what must arrive whole, such as a mission's goal: neither cut nor with other quotes. It never stands between quotes.
 pub fn in_a_line(text: str) -> str { one_line(printable(one_line(without_codes(text)))) }
 
+/// Only letters, digits, "-" and "_", as the ids of T3's files are, so it can't be a way out of a folder.
+pub fn is_plain(text: str) -> bool { !text.is_empty() && text.skip_bytes(0, { b => std.text.is_ascii_alnum(b) || b == '-' || b == '_' }) == text.len() }
+
 /// On one line, each run of white space as one space.
 pub fn one_line(text: str) -> str { std.text.join([word.clone() for word in text.split_whitespace()], " ") }
 
@@ -74,4 +85,18 @@ priv fn place_in(text: str, wanted: u32) -> Option<u64> {
         i += 1
     }
     .None
+}
+
+/// Only the letters and digits, in lower case: how names, goals and questions are compared.
+pub fn letters_of(text: str) -> str {
+    let out: str = ""
+    for c in std.text.lower(text).chars() { if std.text.is_alphanumeric(c) { std.text.push_scalar(mut out, c) } }
+    out
+}
+
+/// `text` cut to `most` characters, with how much is missing.
+pub fn capped(text: str, most: u64) -> str {
+    let kept = first_chars(text, most)
+    let left: u64 = std.text.char_count(text[kept.len()..])
+    if left == 0 { kept } else { "$kept\n… ($left more characters)" }
 }

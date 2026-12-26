@@ -18,10 +18,7 @@ pub fn draw_queue(mut v: ui.View<QueueIn>, key: str, s: Queue, t: kit.Theme) {
         v.row("switch", ui.Box { pad: ui.Insets { left: EDGE, right: EDGE, top: EDGE } }) { mut v => draw_switch(mut v, true, t, { pick => QueueIn.View { cards: pick.ix == 1 } }) }
         v.col("find", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(EDGE) }) { mut v =>
             screens.pick.ask(mut v, "Search pull requests", "Search pull requests", s.find, t, { move what => QueueIn.Find { what: move what } }) { _ => }
-            if why != "" && !rows.is_empty() { v.row("why", ui.Box { gap: 6.0 }) { mut v =>
-                kit.symbol(mut v, "icon", "exclamationmark.triangle.fill", t.icon(.Meta), t.color(.AmberText))
-                v.text_box("words", why, .Fill, .Hug, t.words(mut v, .Meta, .AmberText))
-            } }
+            if why != "" && !rows.is_empty() { kit.warning(mut v, "why", why, t) }
             let what: screens.pick.Found = if !s.lines.is_empty() { .Here } else if s.page.is_none() && why == "" { .Looking { title: "Reading the pull requests…" } }
                 else if rows.is_empty() && why != "" { .Failed { title: "The pull requests can't be read", why } }
                 else if rows.is_empty() { .Nothing { icon: "checkmark.circle", title: "Nothing to review", why: "This board's searches find no open pull request." } }
@@ -161,12 +158,12 @@ pub fn draw_queue_over(mut v: ui.View<QueueIn>, key: str, s: Queue, t: kit.Theme
 }
 
 priv fn draw_add(mut v: ui.View<QueueIn>, key: str, s: Queue, add: Adding, t: kit.Theme) {
-    let look = kit.SheetLook { title: "Add a Pull Request", icon: "arrow.triangle.pull", subtitle: "It joins the queue even when no search finds it.", w: t.scaled(460.0), h: t.scaled(250.0) }
+    let look = kit.SheetLook { title: "Add a Pull Request", icon: "arrow.triangle.pull", subtitle: "It joins the queue even when no search finds it.", w: t.scaled(460.0), h: 0.0 }
     let (wide, all) = (look.wide(v.vp()), s.from_cards())
     let typed = !add.link.value.trim_view().is_empty()
     let why = if add.why != "" { add.why.clone() } else if typed && add.looks == "" && !add.can_go() { "That isn't a pull request link." } else { "" }
     kit.sheet(mut v, key, look, t, QueueIn.Form { what: .Close }, { mut _v => }, { mut v =>
-        v.col("all", ui.Box { h: .Fill, gap: EDGE, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
+        v.col("all", ui.Box { gap: EDGE, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
             kit.field(mut v, "link", "Link to the pull request", add.link, kit.FieldLook { hint: "https://github.com/owner/repo/pull/123", role: .Mono }, t, { move what => QueueIn.Form { what: .Link { what: move what } } })
             v.text_box("help", "A link of GitHub's, owner/repo#123, or a review link of Linear's.", .Fill, .Hug, t.words(mut v, .Meta, .TextFaint))
             if !all.is_empty() { kit.button(mut v, "cards", "Add the ${kit.counted(all.len(), "PR")} this board's cards opened", kit.ButtonLook {}, t, .Form { what: .FromCards }) }

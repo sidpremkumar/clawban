@@ -104,8 +104,7 @@ priv fn asks_from(boards: data.Workspace, place: data.Place, redactor: keys.Reda
 }
 
 priv fn mission_in_words(boards: data.Workspace, board: base.Id<base.of.Board>, id: base.Id<base.of.Mission>, redactor: keys.Redactor) -> str {
-    for m in boards.missions.lookup(board.text()) ?? [] { if m.value.id == id { return "🎯 Mission: ${short(m.value.title, redactor)}" } }
-    "🎯 Mission"
+    if boards.mission(board, id) is .Some(m) { "🎯 Mission: ${short(m.title, redactor)}" } else { "🎯 Mission" }
 }
 
 priv fn short(name: str, redactor: keys.Redactor) -> str { base.cut(redactor.line(name), NAME) }

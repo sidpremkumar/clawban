@@ -123,10 +123,11 @@ test "caller.c caches verified CDHash per live (pid, start_time, audit_token) an
     provide { std.sys.Host, Codes } {
         let at: Place = place()?
         defer Place.close(move at)
-        let own = Own.at("/usr/bin/nc", "/bin/cat")
+        // Not macOS's nc: that has code for several kinds of processor, and which of them runs is macOS's to say.
+        let own = made(at.dir.path())?
         let cmd = std.sys.command("/bin/sh")
         cmd.cwd = at.dir.path()
-        cmd.args = ["-c", "sleep 10 | /usr/bin/nc -U engine.sock >/dev/null 2>&1"]
+        cmd.args = ["-c", "sleep 10 | ./the-app >/dev/null 2>&1"]
         let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
         defer std.sys.IoChild.abort(move child)
         let peer_fd: std.os.Fd = loop {

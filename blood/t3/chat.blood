@@ -8,9 +8,10 @@ WHERE thread_id = ?1 AND (?2 = '' OR ordinal < (SELECT ordinal FROM orchestratio
                'error', 'notification', 'system_notice', 'compaction', 'run_interrupt_result', 'user_input_request', 'approval_request', 'secret_request', 'link_request')
 ORDER BY ordinal DESC LIMIT CAST(?3 AS INTEGER)"
 
-/// What waits for the user, wherever it is in the chat.
+/// What waits for the user, wherever it is in the chat. The plus leaves SQLite free to look for the few by kind instead of going
+/// through the whole chat in order.
 const OPEN: str = "SELECT turn_item_id, type, payload_json FROM orchestration_v2_projection_turn_items
-WHERE thread_id = ?1 AND status IN ('waiting', 'pending') AND type IN ('user_input_request', 'approval_request', 'secret_request', 'link_request') ORDER BY ordinal"
+WHERE thread_id = ?1 AND status IN ('waiting', 'pending') AND type IN ('user_input_request', 'approval_request', 'secret_request', 'link_request') ORDER BY +ordinal"
 
 /// The thread, and the model its provider works with when it has none of its own.
 const ONE: str = "SELECT t.thread_id, t.payload_json, t.project_id, json_extract(p.payload_json, '$.nativeMetadata.modelSelection')
@@ -30,7 +31,7 @@ fn model_in(row: Row) -> Option<Selection> { either(selection_in(json.parsed(row
 pub fn Db.chat(mut db: Db, folder: str, thread: str, most: u32, before: Option<str>, mask: |str| -> str) -> data.ChatPage needs { Sqlite, outside.Others } fails { outside.Failed } {
     db.begin()
     let ones = db.rows(ONE, [thread.clone()])?
-    if ones.is_empty() { fail failed(.NotFound, "T3 Code has no such thread any more.") }
+    if ones.is_empty() { fail outside.failed(.NotFound, "T3 Code has no such thread any more.") }
     let has = model_in(ones[0])
     let runs = db.runs(std.json.encode<Vec<str>>([thread.clone()]))?
     let page = data.ChatPage { thread: thread_of(ones[0], runs.lookup(thread) ?? []) }
@@ -48,7 +49,7 @@ pub fn Db.chat(mut db: Db, folder: str, thread: str, most: u32, before: Option<s
             page.more = true
             break
         }
-        if item_of(mut shelf, rows[i], mask) is .Some(item) { taken.push(item) }
+        if item_of(mut shelf, rows[i], i + 1 == rows.len(), mask) is .Some(item) { taken.push(item) }
     }
     for i in 0..taken.len() { page.items.push(taken[taken.len() - 1 - i].clone()) }
     for row in db.rows(OPEN, [thread.clone()])? {

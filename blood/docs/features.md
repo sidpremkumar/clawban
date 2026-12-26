@@ -1,15 +1,15 @@
-# What is still to be built
+# What was built, and what is open
 
-Every feature the app still lacks, with who builds it and how far it is. **Step 12 of [the plan](../PLAN.md#12-qa) doesn't close while a
-line here is open**, that is until every line says "merged" or "not built".
+Every feature of the app that was listed while it was built, with who built it and how far it is. **As of 25 December 2026, 22 lines are open**: those
+that say "not begun", "being built" or "in part". Eleven of them are step 12's, nearly all trials by hand, and five are the iPhone's. [Sign-off](sign-off.md) names what they
+leave unproven. [Step 12](../PLAN.md#12-qa) asks that every line says "merged", or one of the words for what won't be built.
 
-- **State** is one of: not begun, being built, in PR #n, merged, or not built with the reason, once that is decided. The PR that brings a feature changes its line; a line is never taken out.
+- **State** is one of: not begun, being built, in PR #n, merged, in part with what is missing, overtaken, or not built or not covered with the reason, once that is decided. The PR that brings a feature changes its line; a line is never taken out.
 - **Owner** is the card that builds it. "Open" means that nobody has it yet.
 - **(A)** at the end of a feature, **A:** in front of it, or **A** beside "not begun", means that somebody who uses the app daily would miss it or lose work, and **(B)** or **B:** is the rest. A is built first.
-- **Lines** are estimates, product / tests, made before the work. A dash means that nobody has counted. The plan's budget is what counts.
-- Read up to `main` at 4d34c6ede, and once more right before `feat/blood-port` goes into `main`.
-- A feature that turns up later gets a line here first. [The test map](test-map/README.md) says for each test what covers it; its rows
-  that wait for a step are still being gone through for steps 6 to 8, and what they show to be missing is added.
+- **Lines** are estimates, product / tests, made before the work. A dash means that nobody has counted.
+- Read up to `main` at 4d34c6ede, the last commit that changed the older app's code.
+- [The test map](test-map/README.md) says for each test of the older app what covers it.
 
 | Feature | Step | Owner | State | Lines |
 | --- | --- | --- | --- | --- |
@@ -85,6 +85,7 @@ line here is open**, that is until every line says "merged" or "not built".
 | Settings: Integrations, Reviews and Appearance | 8 | 6e | merged | – |
 | The look of T3 Code's theme, in the window and to pick under Appearance | 8 | 6e | merged | – |
 | Canvases in the colours of T3 Code's theme | 8 | 6e | merged | – |
+| B: two themes of ours, Blood and Hemo, light and dark, after the look of the Blood language's site | 8 | Open | merged | 59 / 20 |
 | Settings: the models | 8 | 6e | merged | – |
 | Settings: where agents run | 8 | 6e | merged | – |
 | Settings: what Rex still needs, line by line | 8 | 6e | merged | 112 / 94 |
@@ -298,13 +299,13 @@ line here is open**, that is until every line says "merged" or "not built".
 | A file that iCloud takes away while Clawban runs counts as unread, not as gone, also for the settings an older Clawban may have written, for which sessions were restarted, and for the older app's unsent messages: nothing is saved over it, and what was taken over stays known. A first save makes no boards beside some that only iCloud has, and no backup in the place of one. **Has to be in before anyone uses this on real data** | 6 | 6c | merged | 8 / 120 |
 | Every other file in the data folder that iCloud takes away while Clawban runs counts as unread too, and nothing waits for it: the boards before the first save, backups, handoffs, canvases, pictures, logs, Rex's state files and the file that names the engine's door. A first save over boards that only iCloud has is refused, and the window says why; boards that somebody else changed since the start are copied before it. **Has to be in before anyone uses this on real data** | 6 | 6c | merged | 15 / 221 |
 | A start with the backup in the boards' place holds what waited in it: messages, missions, changes for Linear and the crew's upkeep. Settings lists it under "From Before", and it goes at the user's press | 6 | 6d | merged | 14 / 80 |
-| A connection to T3 Code made in the older app is kept, and "Disconnect" ends it in both places. **Has to be in before anyone uses this on real data** | 5 | 6d | in review | 28 / 185 |
+| A connection to T3 Code made in the older app is kept, and "Disconnect" ends it in both places. **Has to be in before anyone uses this on real data** | 5 | 6d | merged | 28 / 185 |
 | Clawban open on two Macs over the same iCloud folder | 6 | – | not covered, on purpose | – |
 | Boards of the earlier Clawban (`store.json`) are not taken over, neither from the folder nor from a copy that the user picks at the first start: this app imports nothing from there. Such a folder never counts as a new user's; the window says which version to open first | 10 | – | not built, for that reason | – |
 | The iPhone app | 9 | 6b | merged | 4,413 / 2,291 |
 | Rows of the missions, the Bridge and the chat go under each other where there is little room or large text | 9 | 6b | merged | 190 / 113 |
 | The iPhone app's UIKit view, its build and the tests that touch the screen | 9 | 6b | merged | 660 / 180 |
-| The iPhone app's build keeps what it needs of the TestFlight trial in `ios/app`, before step 12 removes the proofs | 9 | 6b | merged | – |
+| The iPhone app's build keeps what it needs of the TestFlight trial in `ios/app`; the trial is gone | 9 | 6b | merged | – |
 | A finger that is taken away as the iPhone app goes to the background lets go of what it pressed | 9 | 6b | merged | – |
 | The iPhone's Inbox has what waits on every board, answered in place, and leads to its card, board, mission or web page | 9 | 6b | merged | – |
 | The iPhone shows the missions with their plans, runs and questions, and changes them | 9 | 6b | merged | – |
@@ -331,21 +332,23 @@ line here is open**, that is until every line says "merged" or "not built".
 | On the iPhone a page may copy only after the user's own press in it, and an open page follows the text size (A) | 9 | 6b | merged | 45 / 35 |
 | On the iPhone a card in hand stays that card when the board changes, and is let go when somebody else moved it; what is half written goes along to whoever has the card or the seat next, and to nobody else (A) | 9 | 3c | merged | 55 / 120 |
 | The iPhone's buttons beside the clock begin where iOS says that a bar may, under the clock and the Dynamic Island (A) | 9 | 3c | merged | 55 / 35 |
+| On the iPhone canvas pages stay offline, and open links only on a click (A) | 9 | 3c | merged | 35 / 10 |
+| The iPhone app uses only functions from Apple's headers, and has its icon and all that Apple asks for in the build | 9 | 3c | merged | 85 / 95 |
 | The iPhone's Settings have what can be set from the phone, in the place of the page that only says that the connection will be there | 9 | Open | not begun: A | – |
 | An item of the iPhone's Inbox says its question once | 9 | Open | not begun: B | – |
 | The iPhone's connection to a Mac: the app shows made-up data, and Settings only says that the connection will be there | 9 | Open | not begun: A | – |
 | The iPhone app is built with Xcode 27.1 or later, so that it reaches under the clock at the right, and is looked at there with a live activity running | 9 | Open | not begun: A | – |
-| The iPhone app runs on a real phone and goes through TestFlight, which the user does | 9 | Open | not begun: A | – |
+| The iPhone app runs on a real phone and goes through TestFlight, which the user does | 9 | Open | in part: build 1.0.11 (4816) went to App Store Connect on 25 December 2026 ([run](https://github.com/sidpremkumar/clawban/actions/runs/51859643711)). Not tried on a real phone: A | – |
 | New Session shows small pictures of the images that go with it, and opens images and videos on a press, as a chat does | 8 | 3b | merged | – |
-| Updates, signing, and the switch to the new app | 10 | 3b | being built | 1,513 / 1,317 |
-| Taking the older app's place when its updater starts this one, and going back when this one doesn't come up | 10 | 6d | merged | in the row above |
-| How long the app takes until it is up after a takeover, in its real window, at rest and on a busy Mac: up to 0.9 seconds from the moment it is in its place, in ten rounds. Its limit is two minutes | 10 | 6d, in a lab round with a window | merged | – |
+| Updates, signing, and the switch to the new app | 10 | 3b | merged, and released to everybody as 0.1.4734 on 25 December 2026 | 1,513 / 1,317 |
+| Taking the older app's place when its updater starts this one, and going back when this one doesn't come up | 10 | 6d | not built any more: release 0.1.4734 does it for every copy of the older app, and gets the next versions itself | – |
+| How long the app takes until it is up after a takeover, in its real window, at rest and on a busy Mac: up to 0.9 seconds from the moment it is in its place, in ten rounds. Its limit is two minutes | 10 | 6d, in a lab round with a window | not built any more: release 0.1.4734 does it for every copy of the older app, and gets the next versions itself | – |
 | Clawban stays in the background after an update that went in by itself, instead of coming to the front. **It does nothing until updates go in by themselves**, and none does without the user's press today | 10 | 6d | merged | in the row above |
 | Whether macOS really leaves it in the back then. Sparkle's own helper opens the new app, and may bring it to the front whatever the app does. To be seen with a window before automatic installs are turned on | 12 | 6d | not begun: B | – |
 | Updates: the app looks for a new version, says so, and gets it when the user presses for it, after our own look at who signed it. No setting, stored value or feed puts one in without that press | 10 | 3b | merged | – |
 | Updates: a feed that isn't signed with our key is never taken, however long that lasts. So if the key is ever lost, every copy has to be replaced by hand | 10 | 3b | merged | – |
-| A program signed with the release's certificate takes its own Sparkle and refuses another one: seen on made-up test apps | 10 | 3b | being built | – |
-| The engine of a release takes its own app and MCP server and nobody else's: `scripts/pack/signed.sh` has passed with programs signed ad hoc, and has to pass with the real certificate | 10 | Open | not begun: A | – |
+| A program signed with the release's certificate takes its own Sparkle and refuses another one: seen on made-up test apps | 10 | 3b | merged. Two such apps were signed with that certificate on 24 December 2026 ([run](https://github.com/sidpremkumar/clawban/actions/runs/51657757597)) and tried on another Mac: the one with its own Sparkle loaded it, the other was refused | – |
+| The engine of a release takes its own app and MCP server and nobody else's: `scripts/pack/signed.sh` has passed with programs signed ad hoc, and with the real certificate, before every beta | 10 | 3b | merged: the step "Whom the engine listens to" of the release job, which uploads nothing when it fails ([run](https://github.com/sidpremkumar/clawban/actions/runs/51876122217)) | – |
 | Updates: the whole trial of `scripts/update/check.sh`, the kill between the unpacking and our look included, a build that is taken back while it waits for the app to quit, and a press while Sparkle is busy that leads all the way to the new version. On 24 December 2026 it ran in full on one Mac, behind the locked screen: all steps passed, the script's own verdict was STOP because of two lines it didn't know, read and judged by the captain. `scripts/check.sh --all` on the build Mac is still to come. Automatic installs stay off until it has passed there | 10 | Open | being built: A | – |
 | A: a restart, a logout or a shutdown of the Mac goes on by itself once Clawban is gone, and waits for the answer when Clawban asks about an unsent draft on a pull request: Quit lets it go on, and Keep Writing calls it off | 10 | 6h | merged | 60 / 35 |
 | A: what is typed or pressed right before the app quits is with the engine first, which has up to five seconds for it. What the app doesn't hear to be saved by then is named at the next start | 8 | 6h | merged | 65 / 75 |
@@ -354,7 +357,7 @@ line here is open**, that is until every line says "merged" or "not built".
 | A quiet look, with nothing half done on the Mac, whether a real restart goes through with Clawban open: with its window open, and with only its item in the menu bar | 12 | Open, the user | not begun: B | – |
 | B: Clawban opened again while the last one is still ending opens once that is gone. Today the press does nothing then | 10 | Open | not begun: B | – |
 | B: going back to an older release after the newer one was withdrawn | 10 | 6h | not built, different on purpose: Clawban never goes back to an older build, and a withdrawn release is mended with a newer one | – |
-| No Blood release build, and no update offered to anybody, before the full run has passed: an install that the user presses for takes the same path | 10 | Open | not begun: A | – |
+| No Blood release build, and no update offered to anybody, before the full run has passed: an install that the user presses for takes the same path | 10 | Open | overtaken: 0.1.4734 went out on 25 December 2026. What still has to run is in the line of `scripts/update/check.sh` above | – |
 | The packed app looks at macOS's input monitoring when it starts, and asks for nothing. That macOS itself does this, and nothing of ours, isn't proved: look at the packed app again | 12 | 3b | not begun: B | – |
 | Flow Overhaul: one page says what waits on the user, by board and with teammates' pull requests that are on no board counted once. The Bridge, the sidebar, the Dock and the menu bar count from it | F | S3 | in PR #803 | – |
 | Flow Overhaul: a journal for each board of what was decided, proven, merged and what failed, with what the user has seen; a decision or a default can be taken back; what Workshop remembers for a board can be read, changed and forgotten | F | S3 | in PR #803 | – |

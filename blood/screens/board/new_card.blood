@@ -11,15 +11,6 @@ pub fn board_for(boards: Vec<data.BoardRow>, last: Option<base.Id<base.of.Board>
     if boards.is_empty() { .None } else { .Some(boards[0].id) }
 }
 
-/// The column that takes new work. The engine takes the same one for a command without a column.
-pub fn column_for(on: data.Board) -> Option<data.Column> {
-    for role in [data.ColumnRole.Todo, data.ColumnRole.Backlog] {
-        for c in on.columns { if c.value.role == role { return .Some(c.value.clone()) } }
-    }
-    for c in on.columns { if !c.value.hidden { return .Some(c.value.clone()) } }
-    .None
-}
-
 /// `.None` as long as there is no board or no title. The link of a pull request names the card after it, and goes into its notes.
 pub fn NewCard.command(new: NewCard) -> Option<data.Command> {
     let .Some(board) = new.board else { return .None }

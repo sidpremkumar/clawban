@@ -1,0 +1,47 @@
+/// What a World's traffic leaves on disk: the routes that Learn read from the code, and no name, id, folder or module of a bundler.
+namespace workshop.main
+
+priv fn files_text(folder: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = ""
+    for name in ["world-graph.jsonl", "world-graph.bdb"] { out = "$out${std.text.from_utf8_lossy(std.sys.Fs.read(std.path.join(folder, name))?)}" }
+    out
+}
+
+test "the World Graph keeps the routes of the code, and nothing else of a path, on disk" {
+    provide { std.sys.Host, engine.Codes, outside.CommonCrypto, worlds.Native, worlds.ProxyNative, worlds.OtelNative, work.ChanSys, web.Sys } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "ws-graph-routes")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (secrets_path, repo) = (dir.join("secrets")?, dir.join("shop")?)
+        for path in [secrets_path.clone(), repo.clone()] { std.sys.Fs.make_dir_all(path)? }
+        std.sys.Fs.write(std.path.join(repo, "app.py"), std.bytes.of_str("# @app.get(\"/staff/:id\")\n# @app.get(\"/api/orders\")\n"))?
+        let secrets = files.Folder.open(secrets_path) catch { _ => { assert false; return } }
+        provide { worlds.LiveWorlds(dir.path()), worlds.LiveProxy, worlds.LiveOtel, outside.AppleHashes, files.NoNotes, work.LiveChannels(dir.path()), web.Native.Live } {
+            let owner = GraphOwner.open(dir.path(), secrets, true) catch { _ => { assert false; return } }
+            let mgr = worlds.Manager.new(dir.path())
+            assert owner.apply_order(.StartLearn { repo: repo.clone(), extra_routes: ["/typed/mary-major"] }, mut mgr) && owner.learn_state.error == ""
+
+            let paths = [
+                "/api/orders?who=mary-major", "/staff/jane-doe", "/share/aB3dE6gH9jK2mN5p", "/shift/01HZX3V8Q0F7"
+                "/@fs/Users/sam/web/src/main.js", "/@vite/client", "/node_modules/.vite/deps/react.js?v=1", "/assets/app.js.map"
+            ]
+            let flows: Vec<data.ProxyFlow> = []
+            for i in 0..paths.len() { flows.push(data.ProxyFlow { seq: i + 1, transport: "http", method: "GET", path: paths[i].clone(), status: 200 }) }
+            let world = data.WorldSummary { id: data.WorldId.new("w-shop"), repo: repo.clone(), worktree: repo.clone(), state: .Live, proxy_flows: flows }
+            let before = owner.status().facts
+            assert owner.ingest_world_flows([world.clone()])
+            assert owner.status().facts == before + 4
+            // The modules are passed over for good: the next look writes nothing.
+            assert !owner.ingest_world_flows([world])
+            for sample in ["/staff/jane-doe", "/Users/sam/notes.txt"] {
+                assert owner.apply_order(.RecordGraphSample { id: "s:$sample", target_id: "", route: sample.clone(), method: "GET", status: 200, timing_ms: 1.0, sql: "", raw_body: "", snapshot: "" }, mut mgr)
+            }
+            owner.close()
+
+            let kept = files_text(std.path.join(dir.path(), GRAPH_SUBDIR))?
+            for text in ["/api/orders", "/staff/:param"] { assert kept.contains(text) }
+            for text in ["jane-doe", "mary-major", "/Users/", "sam/", "aB3dE6gH9jK2mN5p", "01HZX3V8Q0F7", "@fs", "@vite", ".vite", "app.js", ":email"] {
+                assert !kept.contains(text)
+            }
+        }
+    }
+}

@@ -8,7 +8,6 @@ const SCOPES_MOST: u64 = 50
 /// Decisions that wait on the user at once in one mission; more would bury the chat.
 const QUESTIONS_MOST: u64 = 3
 
-const SECTIONS: str = "Use these sections: **Goal** (one or two sentences on the outcome). **Context** (why, and the relevant links, Linear issues, PRs and prior decisions). **Steps** (numbered, concrete actions naming exact files, paths, commands, services and accounts). **Done when** (a checklist of verifiable acceptance criteria). **Verify** (the exact commands, tests or checks that prove it). **Out of scope** (what not to touch). Name things exactly; don't write 'fix the config' when you mean a specific file."
 /// Where a stage's agent writes its proof.
 const PROOF_IN_PR: str = "Put the proof in the PR description under a `## Proof` heading (numbered steps, what you saw, screenshot or video links)."
 const PROOF_SECTION: str = "Add a **Proof** section: how to show the change working in the running app (the steps to run in the app, what you should see, and a screenshot saved to a path), not just that tests pass."
@@ -27,7 +26,7 @@ fn proposed(all: Vec<json.Kept<data.Mission>>, goal: str, title: Option<str>, au
     let open: u64 = 0
     for i in 0..all.len() {
         if !all[i].value.phase.is_open() { continue }
-        if search_key(all[i].value.goal) == search_key(aim) { return .Err(i) }
+        if base.letters_of(all[i].value.goal) == base.letters_of(aim) { return .Err(i) }
         open += 1
     }
     if open >= OPEN_MOST { fail no("This board already has $OPEN_MOST open missions; finish or cancel one first.", "") }
@@ -89,7 +88,7 @@ fn ask(mut m: data.Mission, given: data.QuestionDraft, now: data.Now) -> Option<
     let .Some(question) = filled(.Some(given.question.clone())) else { fail no("Missing `question`.", "") }
     let waiting: u64 = m.questions.len()
     if waiting >= QUESTIONS_MOST { fail no("$waiting decisions already wait on the user. Wait for their answers before asking more.", "") }
-    if m.questions.any({ q => search_key(q.value.question) == search_key(question) }) { return .None }
+    if m.questions.any({ q => base.letters_of(q.value.question) == base.letters_of(question) }) { return .None }
     m.questions.push(json.keep(data.Question {
         asked_at: now.seen.at, blocks: filled(given.blocks), context: filled(given.context), id: base.Id<base.of.Question> { uuid: new_id(now, 0)? }
         options: entries(given.options, 4, std.u64.MAX), question: question.clone()
@@ -108,12 +107,6 @@ fn answer(mut m: data.Mission, question: base.Id<base.of.Question>, words: str, 
     m.decisions.push(json.keep(data.Decision { answer: said, answered_at: now, answered_by: by, number, question: asked.value.question.clone() }))
     m.updated_at = now
     m.decisions.len() - 1
-}
-
-/// Too short to hand to an agent, or without a way to tell that it is done.
-priv fn is_thin(brief: str) -> bool {
-    let words: str = std.text.lower(trimmed(brief))
-    std.text.char_count(words) < 280 || !(words.contains("done when") || words.contains("acceptance") || words.contains("- [ ]"))
 }
 
 /// What follows `name` when it is the first word of a line, whatever Markdown is around it.
@@ -139,11 +132,8 @@ fn has_proof(brief: str) -> bool {
             section = .Some("${section ?? ""}\n$line")
         }
     }
-    let left: str = trimmed(section ?? "")
     // Marks around the words are no words.
-    let from: u64 = std.text.skip_bytes(left, 0, { b => is_mark(b) })
-    let to: u64 = std.text.rskip_bytes(left, left.len(), { b => is_mark(b) })
-    from < to && std.text.char_count(left[from..to]) >= 20
+    std.text.char_count(std.text.trim_bytes(trimmed(section ?? ""), { b => is_mark(b) })) >= 20
 }
 
 priv fn is_mark(b: u8) -> bool { b == '*' || b == '_' || b == ':' || b == '#' || b == '-' || std.text.is_ascii_space(b) }
@@ -217,9 +207,9 @@ priv fn check_briefs(stages: Vec<data.StageDraft>) fails { data.Refused } {
         if trimmed(stages[i].title).is_empty() { fail no("Stage ${tag(i)} has no title.", "") }
         let scopes: u64 = (stages[i].write_scopes ?? []).len()
         if scopes > SCOPES_MOST { fail no("Stage ${tag(i)} names $scopes write_scopes, and at most $SCOPES_MOST fit. Name folders, like `Sources/Store/**`.", "") }
-        if is_thin(stages[i].brief) { thin.push(i) } else if !has_proof(stages[i].brief) { unproven.push(i) }
+        if data.is_thin(trimmed(stages[i].brief)) { thin.push(i) } else if !has_proof(stages[i].brief) { unproven.push(i) }
     }
-    if !thin.is_empty() { fail no("These briefs are too thin to hand to an agent: ${tags(thin)}. $SECTIONS $PROOF_SECTION $PROOF_IN_PR", "") }
+    if !thin.is_empty() { fail no("These briefs are too thin to hand to an agent: ${tags(thin)}. ${data.BRIEF_SECTIONS} $PROOF_SECTION $PROOF_IN_PR", "") }
     if !unproven.is_empty() { fail no("These briefs have no **Proof** section: ${tags(unproven)}. $PROOF_SECTION $PROOF_IN_PR", "") }
 }
 

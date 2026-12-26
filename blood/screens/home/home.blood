@@ -43,7 +43,7 @@ pub enum Out {
 }
 
 /// What a button of an item does.
-@derive(Eq) pub enum Act { Approve, KeepPlanning, Continue, Dismiss }
+@derive(Copy, Eq) pub enum Act { Approve, KeepPlanning, Continue, Dismiss }
 
 pub enum In {
     List { what: kit.ScrollIn }
@@ -199,7 +199,7 @@ fn Home.since(s: Home) -> Option<base.Moment> {
 
 priv fn Home.is_merged(s: Home, card: Option<base.Id<base.of.Card>>) -> bool {
     let .Some(id) = card else { return false }
-    s.boards.agents.any({ one => one.id == id && one.is_merged() }) || s.journal.rows.any({ row => row.entry.evidence is .Some(.Merge { card, .. }) && card == id })
+    s.boards.agents.any({ one => one.id == id && one.is_merged() }) || s.journal.rows.any({ row => row.entry.evidence is .Some(.Merge { card: merged, .. }) && merged == id })
 }
 
 fn Home.name_of(s: Home, board: base.Id<base.of.Board>) -> str { if s.boards.boards.find({ b => b.id == board }) is .Some(row) { row.name.clone() } else { "" } }
@@ -325,8 +325,8 @@ pub fn Home.went(mut s: Home, n: u64, how: data.How) -> bool {
     true
 }
 
-pub fn Home.on(mut s: Home, move what: In, mut cmds: ui.Cmds<In>) {
-    match move what {
+pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
+    match move input {
         .List { what } => s.list.on(what, mut cmds, { what => In.List { what } })
         .Show(place) => {
             let opens = match place { .Page { url } | .Pull { url } => base.is_web(url), _ => true }

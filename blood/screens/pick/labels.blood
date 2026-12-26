@@ -77,8 +77,8 @@ priv fn Labels.turn(mut l: Labels, key: str) {
 }
 
 /// Return in the field turns the first that it found.
-pub fn Labels.on<Msg>(mut l: Labels, move what: LabelIn, mut cmds: ui.Cmds<Msg>, wrap: |move LabelIn| -> Msg from {}) -> LabelDid {
-    match move what {
+pub fn Labels.on<Msg>(mut l: Labels, move input: LabelIn, mut cmds: ui.Cmds<Msg>, wrap: |move LabelIn| -> Msg from {}) -> LabelDid {
+    match move input {
         .Names { what: .Change { change } } => {
             let _ = l.names.apply_change(change)
             l.picked = data.tidy_labels([l.names.value.clone()])

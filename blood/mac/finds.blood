@@ -160,15 +160,20 @@ fn Mac.heed_finds(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     if std.mem.replace(mut a.window.finds.opens, .None) is .Some(words) { a.find_agent(mut cmds, words) }
 }
 
-priv fn Window.goes_to(mut w: Window, place: screens.search.Place) {
+/// Where one of the screens sends the user.
+fn Window.goes_to(mut w: Window, place: screens.sent.Place) {
     match place {
         .Board(id) => w.heads(.Some(.Board(id)))
         .Card(id) => w.heads(.Some(.Card(id)))
         .Chat(id) => w.heads(.Some(.Card(id)), .Some(.Agent(id)))
-        // The search knows the thread of an agent on any board, which the window doesn't.
         .App { card, thread, is_news, .. } => if thread is .Some(it) { w.brings_app(card, it, is_news) } else { w.show_app(card) }
         // Its link comes from outside, so it isn't opened: the engine makes the address from the thread's id.
         .Thread { thread, .. } => w.show_thread(thread)
+        .Inbox { board, .. } => w.heads(.Some(.Board(board)), .Some(.Tab(.Inbox)))
+        .Mission { board, mission } => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))
+        // An agent named the page, so nothing but a web address counts, not even a place in Clawban.
+        .Page { url } | .Pull { url } => w.open_web(url)
+        .Link { url } => { let _ = w.follow(url) }
     }
 }
 

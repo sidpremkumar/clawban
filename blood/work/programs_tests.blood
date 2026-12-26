@@ -52,7 +52,7 @@ priv fn allow(path: str, mode: u32) needs { std.sys.Fs, std.os.Libc } fails { st
 
 priv fn rex(args: Vec<str>) -> outside.Run { outside.Run { tool: "rex", args: args.clone(), timeout_ms: PATIENT_MS, reads: true } }
 
-priv fn failure<T>(got: Result<T, outside.Failed>) -> outside.Failed { if got is .Err(e) { e.clone() } else { refused("nothing failed") } }
+priv fn failure<T>(got: Result<T, outside.Failed>) -> outside.Failed { if got is .Err(e) { e.clone() } else { outside.refused("nothing failed") } }
 
 /// Waits until the process whose id is in the file is gone. One that isn't our child is reaped by launchd soon after.
 priv fn wait_until_gone(file: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.Overflow } {
@@ -228,7 +228,7 @@ test "a tool is found in its own folders, and one that is nowhere isn't installe
         provide { ThisMac(mac, h.state) } {
             let none = failure(try outside.Programs.run(outside.Run { tool: "t3", args: ["a-secret"] }))
             assert none == outside.Failed { fault: .NotReady, why: "t3 isn't installed where Clawban looks for it." } && missing("gh").kind == .NoGh
-            assert failure(try outside.Programs.run(outside.Run { tool: "sh", args: ["-c", "exit"] })) == refused("Clawban doesn't start sh.")
+            assert failure(try outside.Programs.run(outside.Run { tool: "sh", args: ["-c", "exit"] })) == outside.refused("Clawban doesn't start sh.")
             let nul = rex(["a\0b"])
             assert failure(try outside.Programs.run(nul)).fault is .Refused
             let nowhere = rex([])

@@ -554,3 +554,14 @@ test "what another app still writes goes with the prompt once it is there, and w
     last.a.s.leave()
     assert last.a.s.draft.is_ready() && !last.a.s.waits_for(last.a.s.files)
 }
+
+test "files dragged over New Session light up the whole sheet body" {
+    let r = in_t3(harbour(.Some(t3("pier"))))
+    let has_drops = false
+    for i in 0..r.w.surfaces().len { if r.w.surfaces()[i].slot_id == SLOT + kit.composer.DROPS && r.w.surfaces()[i].visible { has_drops = true } }
+    assert has_drops && !r.has("Drop files to attach")
+    r.hears(.Over { is: true })
+    assert r.has("Drop files to attach")
+    r.hears(.Over { is: false })
+    assert !r.has("Drop files to attach")
+}

@@ -20,19 +20,20 @@ NSWindow *shell_window(uint64_t host) { return host ? g_window : nil; }
 void shell_wake(void) {}
 void shell_hold(void) {}
 // Not the view beside it that takes what is dropped on the rest of a chat.
-void shell_slot_put(uint64_t host, uint32_t slot, NSView *view) { (void)host; if (!(slot >> 31)) g_box = view, [g_window.contentView addSubview:view]; }
+void shell_slot_put(uint64_t host, uint32_t slot, NSView *view) { (void)host; if (!(slot & DROP_SLOTS)) g_box = view, [g_window.contentView addSubview:view]; }
 static bool g_covered;
-bool shell_slot_covered(NSView *view) { (void)view; return g_covered; }
+bool shell_slot_takes(NSView *view, NSPoint at) { (void)view, (void)at; return !g_covered; }
 
 // What another app promises: macOS itself only has it written during a real drag. Nameless ones fail.
 @interface Promised : NSFilePromiseReceiver
 @property NSArray<NSString *> *names;
-@property bool elsewhere;
+@property bool elsewhere, refused;
 @end
 @implementation Promised
 - (NSArray<NSString *> *)fileNames { return self.names; }
 - (void)receivePromisedFilesAtDestination:(NSURL *)folder options:(NSDictionary *)options operationQueue:(NSOperationQueue *)queue reader:(void (^)(NSURL *, NSError *))reader {
     (void)options;
+    if (self.refused) [NSException raise:NSInternalInconsistencyException format:@"nobody drags"];
     NSArray<NSString *> *names = self.names;
     bool elsewhere = self.elsewhere;
     if (!names.count) [queue addOperationWithBlock:^{ reader(folder, [NSError errorWithDomain:NSCocoaErrorDomain code:1 userInfo:nil]); }];
@@ -132,6 +133,14 @@ int main(void) {
             is("  and nothing of it stays", [disk contentsOfDirectoryAtPath:folder error:NULL].count == kept);
             last = told;
         }
+        Promised *none = promise(@[@"none.eml", @"nor this.eml"]);
+        none.refused = true;
+        for (int beside = 0; beside < 2; beside++) {
+            drop(box, beside ? @[none, promise(@[@"there.eml"])] : @[none], nil), next(1), next(1);
+            told = next(1), came = next(1);
+            is(beside ? "a file beside one that macOS refuses still comes" : "one that macOS refuses is told as none, at once", (came & 0xff) == WRITTEN && came >> 8 == told >> 8 && files().count == (NSUInteger)beside);
+        }
+
         drop(box, @[promise(@[@"early.eml"])], nil), next(1), next(1);
         drop(box, @[[NSURL fileURLWithPath:@"/etc/hosts"]], nil);
         // Its own files, whichever comes first.

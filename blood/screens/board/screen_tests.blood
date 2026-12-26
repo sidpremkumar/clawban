@@ -168,7 +168,7 @@ test "an agent is settled once, and its button is busy until that is over" {
         // A page from before says nothing of it.
         r.news()
         assert settle(mut r) == 0 && r.s.listed()[0].cards[0].settling
-        r.ends(r.s.count, how.clone())
+        r.ends(r.s.count, how)
         assert !r.s.listed()[0].cards[0].settling
     }
 }
@@ -208,6 +208,11 @@ test "New Card is typed into To Do, or into the first column on show" {
     let r = rig(r.p)
     r.types("Buy tar")
     assert r.s.unsent() == [NewCard { board: .Some(id(1)), column: .Some(id(12)), title: "Buy tar" }]
+    // Another To Do is on show.
+    r.p.board.columns[2].value.role = .Todo
+    let r = rig(r.p)
+    r.types("Buy tar")
+    assert r.s.unsent() == [NewCard { board: .Some(id(1)), column: .Some(r.p.board.columns[2].value.id), title: "Buy tar" }]
 }
 
 test "a title that wasn't made is kept and comes back into its field, on its own board and after a restart" {
@@ -356,7 +361,7 @@ test "a label goes to GitHub once for a press, and the board looks at GitHub aga
         assert r.does(.List(.Do { out: .Labels { url: url.clone() } })) == [Out.Labels { pull: url.clone() }]
         assert r.does(.List(.Do { out: .Label { url: url.clone(), name: "docs", on: true } })) == [Out.Do { n: 1, command: .Pull(.Act { pull: url.clone(), act: .Labels { add: ["docs"], remove: [] } }) }]
         assert r.does(.List(.Do { out: .Label { url: url.clone(), name: "docs", on: true } })).is_empty()
-        r.ends(1, how.clone())
+        r.ends(1, how)
         let after = std.mem.replace(mut r.s.outs, [])
         if how is .Done { assert after == [Out.Do { n: 2, command: .App(.Reread { board: .Some(id(1)) }) }] } else { assert after.is_empty() }
         assert r.does(.List(.Do { out: .Label { url: url.clone(), name: "docs", on: false } })).len() == 1

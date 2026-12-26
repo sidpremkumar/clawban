@@ -55,7 +55,7 @@ fn Own.of(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>) -> Own n
     let troubles: Vec<data.Refused> = tokens.troubles()
     // One that iCloud hasn't brought yet isn't broken: the user reads of it in Settings.
     if tokens.blocks().is_empty() && troubles.find({ why => why.kind != .Away }) is .Some(why) { fail why.clone() }
-    let denials: std.sync.Channel<data.Denial> = std.sync.Channel.new<data.Denial>(64)
+    let denials: std.sync.Channel<data.Denial> = std.sync.Channel.new<data.Denial>(4_096)
     Own {
         is_real, bridge: bridge_of(beside, is_real), folder: folders[0].clone(), hook: hook_of(beside, place, home), mac: work.Mac.here()
         places: rex.Places { states: folders[2].clone(), prompts: folders[3].clone(), logs: folders[1].clone(), home: home.clone() }

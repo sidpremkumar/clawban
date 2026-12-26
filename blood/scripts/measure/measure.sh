@@ -1,13 +1,13 @@
 #!/bin/bash
 # CPU, memory, frames and start time of one app, scene after scene, in a table.
 #
-#   data.py and prepare-rust.sh make what is measured; this measures it:
+#   prepare-blood.sh makes the app of the two screens, and data.py what is shown; this measures it:
 #   measure.sh --app APP [--scene A,B] [--rounds N] [--out DIR]
 #
 #   --app APP       the .app, or the program in it. Its id has to begin with dev.clawban.blood
 #   --as KIND       whole for Clawban as a whole, screens for an app of the two screens. Told from the id when left out
 #   --scene LIST    from: start idle hidden spinner scroll drag chat chat-scroll (all of them when left out), long, and both:
-#                   the sidebar, the board and the captain's chat at rest, which "Rust two screens" doesn't have
+#                   the sidebar, the board and the captain's chat at rest
 #   --rounds N      5 when left out
 #   --seconds N     how long each scene is measured, instead of its own time
 #   --memory        only memory and frames at rest: idle, hidden and chat, on a Mac that is busy. README.md says what spoils these
@@ -59,7 +59,6 @@ id="$(key CFBundleIdentifier)" || die "no app at $app"
 app="$(cd "$app" && pwd)" program="$app/Contents/MacOS/$(key CFBundleExecutable)" source="$(key MeasuredSource || echo unknown)"
 [ -n "$kind" ] || { [[ "$id" == *whole ]] && kind=whole || kind=screens; }
 [[ "$kind" == whole || "$kind" == screens ]] || die "--as is whole or screens"
-[[ "$id" != *rust-two-screens || ",$scenes," != *,both,* ]] || die "Rust two screens shows one screen at a time; measure both with Rust whole"
 
 # seconds, the screen, and what happens to it
 scene() {
@@ -90,14 +89,14 @@ caffeinate -d -w $$ &
 trap 'rm -f "$lock/pid"; rmdir "$lock"; rm -rf "${place:?}"' EXIT
 trap 'exit 1' INT TERM
 
-# The build's own check for the Rust check and other measurements. A try would spoil them too.
+# The build's own check for other checks and measurements. A try would spoil them too.
 running="$(python3 "$here/../facts.py" busy "$([ -n "$trying" ] && echo window || echo measurement)")" || die "${running:-facts.py busy failed}"
-# Asked before each start of the whole app: 47822 is every development build's first choice, and the update lab is one.
+# Asked before each start of the whole app: 47822 is every development build's first choice.
 in_its_way() {
     [ "$kind" = whole ] || return 1
-    lsof -nP -iTCP:47822 -sTCP:LISTEN >/dev/null || ps -axo command= | grep -qE '^([^ ]*/)?(ba|z)?sh ([^ ]*/)?update-lab\.sh( |$)|^[^ ]*/update-lab/'
+    lsof -nP -iTCP:47822 -sTCP:LISTEN >/dev/null
 }
-if in_its_way; then die "something listens on 47822, or the update lab runs"; fi
+if in_its_way; then die "something listens on 47822"; fi
 
 usage="$out/bin/usage" stamp="$(cat "$here"/{usage.swift,probe.m,../drive/eyes.swift} | shasum | cut -c1-12)"
 if [ "$(cat "$out/bin/stamp" 2>/dev/null)" != "$stamp" ]; then
@@ -129,7 +128,7 @@ one() {
         with=(HOME="$own/home" CLAWBAN_HOME="$own/clawban" CLAWBAN_REOPEN=off)
     fi
     if [ "$1" = drag ] && [[ "$(key MeasuredStandIns)" == *board* ]]; then echo "drag round $2 not started: this app's board is a stand-in and can't drag" >&2; return 1; fi
-    if in_its_way; then echo "$1 round $2 not started: 47822 is taken, or the update lab runs" >&2; return 1; fi
+    if in_its_way; then echo "$1 round $2 not started: 47822 is taken" >&2; return 1; fi
     line="$(env "${with[@]}" MEASURE_SHARED="$own/shared" MEASURE_PROBE="$out/bin/probe.dylib" "$usage" "$([ -n "$trying" ] && echo try || echo run)" "$own/shared" \
         "$out/samples/$name.tsv" "$out/samples/$name.log" "$wait" "$seconds" "$action" "$picture" -- "${command[@]}")" || { echo "$1 round $2 failed; see $out/samples/$name.log" >&2; return 1; }
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%F' '%T)" "$kind" "$source" "$1" "$call" "$2" "$seconds" "${focus:-0}" "$line" >> "$results"

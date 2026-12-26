@@ -73,6 +73,18 @@ test "tables" {
     ])
 }
 
+test "a table that was put on one line is one again" {
+    let rows = "| a | b |\n| :-- | - |\n| 1 | - |\n| | x\\|y |"
+    let flat = rows.replace("\n", " ")
+    let cases: Vec<(str, str)> = [
+        ("plain", "plain"), ("", ""), ("run a | b | c", "run a | b | c"), ("| a | b |", "| a | b |"), (flat.clone(), rows.clone()), ("Said: $flat **End**", "Said:\n\n$rows\n\n**End**")
+        ("$flat and $flat", "$rows\n\nand\n\n$rows"), ("| a | | - | | 1 |", "| a |\n| - |\n| 1 |"), ("| a | b | |---|---| | 1…", "| a | b |\n|---|---|\n| 1…")
+        // Cut off before the first row, and dashes that nothing stands over.
+        ("| a | b | | --- | -…", "| a | b | | --- | -…"), ("| a | b | | --- | --- |", "| a | b | | --- | --- |"), ("| --- | --- | | 1 | 2 |", "| --- | --- | | 1 | 2 |")
+    ]
+    for (text, wanted) in cases { let got = unrolled(text); assert got == wanted }
+}
+
 test "widths of columns" {
     // They fit: their own widths. Narrow ones keep theirs, and the wide ones share the rest. Never below the floor.
     assert column_widths([50.0, 100.0], 300.0, 64.0) == [50.0, 100.0]

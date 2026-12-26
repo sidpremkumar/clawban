@@ -32,7 +32,7 @@ request's own repository, since whatever service is behind a check wrote that ad
 | `clawban-integrations/src/github/tests/bodies.rs` `body_gives_missions_their_proof` | `github/reading_tests.blood` "the proof is the first section that says so, up to the next heading of its level" |
 | `clawban-integrations/src/github/tests/bodies.rs` `diff_numbers_and_anchors` | `screens/review/files_tests.blood` "each line of a diff has its numbers before and after, and says where a word about it goes" |
 | `clawban-integrations/src/github/tests/bodies.rs` `diff_two_hunks_and_trailing_newline` | `screens/review/files_tests.blood` "each line of a diff has its numbers before and after, and says where a word about it goes" |
-| `clawban-integrations/src/github/tests/bodies.rs` `excerpt` | later: step 8: the chat beside a pull request, which quotes lines |
+| `clawban-integrations/src/github/tests/bodies.rs` `excerpt` | `screens/review/beside_tests.blood` "a press with Command names a file, lines, a comment and a check in the chat, and a place in an answer shows its line" |
 | `clawban-integrations/src/github/tests/bodies.rs` `tree_collapses_single_folder_chains` | `screens/review/files_tests.blood` "files stand in their folders, folders first, and a folder with nothing but one folder shares its row" |
 | `clawban-integrations/src/github/tests/bodies.rs` `lone_top_folder_merges_into_one_row` | `screens/review/files_tests.blood` "files stand in their folders, folders first, and a folder with nothing but one folder shares its row" |
 | `clawban-integrations/src/github/tests/bodies.rs` `a_file_that_became_a_folder_shows_as_both` | `screens/review/files_tests.blood` "files stand in their folders, folders first, and a folder with nothing but one folder shares its row" |
@@ -54,6 +54,7 @@ request's own repository, since whatever service is behind a check wrote that ad
 | `clawban-integrations/src/github/tests/discovery.rs` `reads_every_state_and_shares_the_pause` | `github/reading_tests.blood` "the pull requests of branches are found, whose names are variables only" |
 | `clawban-integrations/src/github/tests/discovery.rs` `many_branches_take_several_calls_and_none_takes_none` | `github/reading_tests.blood` "the pull requests of branches are found, whose names are variables only" |
 | `clawban-integrations/src/github/tests/discovery.rs` `a_failure_is_an_error_when_nothing_was_found` | `github/reading_tests.blood` "the pull requests of branches are found, whose names are variables only" |
+| `clawban-integrations/src/github/tests/discovery.rs` `a_forks_branch_with_the_same_name_is_left_out` | `github/reading_tests.blood` "a pull request of a fork's branch, or of the default one, isn't an agent's" |
 | `clawban-integrations/src/github/tests/labels.rs` `parse_sorts_by_name_and_skips_nameless_entries` | `github/reading_tests.blood` "labels and reviewers to choose from, also in a dry run" |
 | `clawban-integrations/src/github/tests/labels.rs` `result_from_gh_output` | `github/reading_tests.blood` "labels and reviewers to choose from, also in a dry run" |
 | `clawban-integrations/src/github/tests/labels.rs` `lists_run_gh_in_the_repo_folder_once_and_again_when_forced` | `github/reading_tests.blood` "labels and reviewers to choose from, also in a dry run". That a list is kept until it is asked for again is the page's, in step 8 |
@@ -90,6 +91,7 @@ request's own repository, since whatever service is behind a check wrote that ad
 | `clawban-integrations/src/github/tests/pull_requests.rs` `the_open_prs_fixture_has_every_state_the_pane_shows` | `github/reading_tests.blood` "every word GitHub has for a pull request is read, and one it adds later loses nothing" |
 | `clawban-integrations/src/github/tests/pull_requests.rs` `by_branch_passes_the_branch_as_a_variable` | `github/reading_tests.blood` "the pull requests of branches are found, whose names are variables only" |
 | `clawban-integrations/src/github/tests/pull_requests.rs` `the_cache_takes_seeded_details_without_asking` | not covered: nothing is kept here. `monitor` remembers only the pull requests that are on boards |
+| `clawban-integrations/src/github/tests/pull_requests.rs` `by_branch_leaves_out_a_forks_branch_with_the_same_name` | `github/reading_tests.blood` "a pull request of a fork's branch, or of the default one, isn't an agent's" |
 | `clawban-integrations/src/github/tests/review.rs` `detail_parsing` | `github/reading_tests.blood` "a page has all a reviewer reads" |
 | `clawban-integrations/src/github/tests/review.rs` `a_pr_that_is_gone_is_not_found` | `github/reading_tests.blood` "a page has all a reviewer reads" |
 | `clawban-integrations/src/github/tests/review.rs` `search_parsing` | `github/reading_tests.blood` "a search goes on to the last page, and finds only pull requests", `github/reading_tests.blood` "every word GitHub has for a pull request is read, and one it adds later loses nothing" |

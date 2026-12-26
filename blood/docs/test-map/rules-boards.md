@@ -7,13 +7,13 @@
 | `clawban-domain/src/board/canvas.rs` `mission_canvases_never_become_the_boards_canvas` | `rules/tidy_tests.blood` "a board's page has the favorites first, then the latest" |
 | `clawban-domain/src/board/canvas_data.rs` `a_page_gets_the_columns_and_what_their_agents_do` | `screens/page/page_tests.blood` "a page gets the columns that show, and what the agents on their cards do" |
 | `clawban-domain/src/board/canvas_data.rs` `a_hands_off_cards_agent_is_not_shown` | `screens/page/page_tests.blood` "a page gets the columns that show, and what the agents on their cards do" |
-| `clawban-domain/src/board/card_refs.rs` `counts_match_next_bar_and_mission_definitions` | later: step 8: the bar over the board, with its counts and popovers |
-| `clawban-domain/src/board/card_refs.rs` `groups_order_by_board_columns_and_sort_order` | later: step 8: the bar over the board, with its counts and popovers |
-| `clawban-domain/src/board/card_refs.rs` `mission_scoping_filters_counts_and_cards` | later: step 8: the bar over the board, with its counts and popovers |
-| `clawban-domain/src/board/card_refs.rs` `orphaned_column_cards_stay_visible_in_open_group` | later: step 8: the bar over the board, with its counts and popovers |
-| `clawban-domain/src/board/card_refs.rs` `display_prs_put_open_first` | later: step 8: the bar over the board, with its counts and popovers |
-| `clawban-domain/src/board/card_refs.rs` `copyable_reference_prefers_linear_then_pr_then_deep_link` | later: step 8: the bar over the board, with its counts and popovers |
-| `clawban-domain/src/board/card_refs.rs` `status_line_and_summary_formatting` | later: step 8: the bar over the board, with its counts and popovers |
+| `clawban-domain/src/board/card_refs.rs` `counts_match_next_bar_and_mission_definitions` | `board/lists_tests.blood` "the cards behind a count are by column, those at work in one list, and a mission has only its own" |
+| `clawban-domain/src/board/card_refs.rs` `groups_order_by_board_columns_and_sort_order` | `board/lists_tests.blood` "the cards behind a count are by column, those at work in one list, and a mission has only its own" |
+| `clawban-domain/src/board/card_refs.rs` `mission_scoping_filters_counts_and_cards` | `board/lists_tests.blood` "the cards behind a count are by column, those at work in one list, and a mission has only its own", `screens/board/page_tests.blood` "a picked mission shows its cards alone and says how far it is" |
+| `clawban-domain/src/board/card_refs.rs` `orphaned_column_cards_stay_visible_in_open_group` | later: step 8: open. not shown: that a card whose column is gone is still in the list of open cards |
+| `clawban-domain/src/board/card_refs.rs` `display_prs_put_open_first` | `board/lists_tests.blood` "pull requests are by card, the most urgent first, and one of two cards is there for each", `screens/pick/pulls_tests.blood` "the most urgent pull request comes first, each once, and every filter keeps its own" |
+| `clawban-domain/src/board/card_refs.rs` `copyable_reference_prefers_linear_then_pr_then_deep_link` | `screens/board/screen_tests.blood` "a card's reference is its issue, else its open pull request, else the card itself" |
+| `clawban-domain/src/board/card_refs.rs` `status_line_and_summary_formatting` | `board/lists_tests.blood` "the cards behind a count are by column, those at work in one list, and a mission has only its own" |
 | `clawban-domain/src/board/icon.rs` `the_first_bytes_tell_the_kind` | `engine/pictures_tests.blood` "a picture that can't be used refuses the whole command, and nothing is written", `engine/pictures_tests.blood` "a picture is known by its first bytes" |
 | `clawban-domain/src/board/link.rs` `a_captains_first_name_is_read_however_the_link_ends` | `mac/places_tests.blood` "each form of a link is read under both schemes, and other addresses are no links" |
 | `clawban-domain/src/board/review.rs` `a_board_from_before_presets_fits_the_one_its_searches_mean` | not covered: nothing in the Rust app calls it outside its tests. A board without a kind stays one, and `BoardRow.review` says so |
@@ -32,20 +32,20 @@
 | `clawban-domain/src/board/tests.rs` `old_board_json_without_flag_decodes` | `rules/pages_tests.blood` "a board from before inboxes, captains and colours of one's own still reads, and nothing is made up for it" |
 | `clawban-domain/src/board/tests.rs` `completed_board_gets_no_mate_notifications` | `rules/report_tests.blood` "an agent's news goes to its mission's mate, else to the minion, else to the captain" |
 | `clawban-domain/src/board/tests.rs` `sidebar_icon_shows_check_while_completed` | `sidebar/sidebar_tests.blood` "a completed board has a check in its row, under a title that folds" |
-| `clawban-domain/src/board/tests.rs` `visit_keeps_stable_slot_order` | later: step 8: `mac`: how many boards stay built |
-| `clawban-domain/src/board/tests.rs` `evicts_least_recently_visited_past_capacity` | later: step 8: `mac`: how many boards stay built |
-| `clawban-domain/src/board/tests.rs` `capacity_one_keeps_only_selected` | later: step 8: `mac`: how many boards stay built |
-| `clawban-domain/src/board/tests.rs` `prune_drops_deleted_boards` | later: step 8: `mac`: how many boards stay built |
-| `clawban-domain/src/board/tests.rs` `rendered_includes_selected_before_it_is_recorded` | later: step 8: `mac`: how many boards stay built |
-| `clawban-domain/src/board/tests.rs` `accent_precedence_and_linear_sync_toggle` | later: step 8: `mac`: the colour of a column |
-| `clawban-domain/src/board/tests.rs` `legacy_personal_board_color_hex_does_not_override_role_color` | later: step 8: `mac`: the colour of a column |
+| `clawban-domain/src/board/tests.rs` `visit_keeps_stable_slot_order` | later: step 8: open. not shown: how many boards stay built beside the one on show |
+| `clawban-domain/src/board/tests.rs` `evicts_least_recently_visited_past_capacity` | later: step 8: open. not shown: how many boards stay built beside the one on show |
+| `clawban-domain/src/board/tests.rs` `capacity_one_keeps_only_selected` | later: step 8: open. not shown: how many boards stay built beside the one on show |
+| `clawban-domain/src/board/tests.rs` `prune_drops_deleted_boards` | later: step 8: open. not shown: how many boards stay built beside the one on show |
+| `clawban-domain/src/board/tests.rs` `rendered_includes_selected_before_it_is_recorded` | later: step 8: open. not shown: how many boards stay built beside the one on show |
+| `clawban-domain/src/board/tests.rs` `accent_precedence_and_linear_sync_toggle` | `screens/board/page_tests.blood` "a column has the user's colour, else Linear's, else the user's for its kind, else the theme's" |
+| `clawban-domain/src/board/tests.rs` `legacy_personal_board_color_hex_does_not_override_role_color` | `screens/board/page_tests.blood` "a column has the user's colour, else Linear's, else the user's for its kind, else the theme's" |
 | `clawban-domain/src/board/tests.rs` `older_board_column_json_decodes_cleanly` | `rules/pages_tests.blood` "a board from before inboxes, captains and colours of one's own still reads, and nothing is made up for it" |
 | `clawban-domain/src/board/tests.rs` `sidebar_badge_counts_only_what_needs_the_user` | `rules/pages_tests.blood` "the sidebar counts what is open, at work and waiting on the user" |
 | `clawban-domain/src/board/tests.rs` `old_board_json_without_inbox_decodes` | `rules/pages_tests.blood` "a board from before inboxes, captains and colours of one's own still reads, and nothing is made up for it" |
 | `clawban-domain/src/board/tests.rs` `old_card_and_board_json_decode` | `rules/pages_tests.blood` "a board from before inboxes, captains and colours of one's own still reads, and nothing is made up for it", `rules/threads_tests.blood` "a session has an issue if that is asked for, else if the board says so" |
 | `clawban-domain/src/board/tests.rs` `inbox_deep_link_round_trip` | `mac/places_tests.blood` "each form of a link is read under both schemes, and other addresses are no links", `kit/text/inline_tests.blood` "an app link reads back as it was written" |
 | `clawban-domain/src/board/tests.rs` `a_full_board_round_trips_through_json` | `data/files_tests.blood` "a file with unknown keys at every level comes back as it was" |
-| `clawban-domain/src/board/tests.rs` `canvas_links_escape_and_parse` | later: step 8: links, history and what they open come with the screens |
+| `clawban-domain/src/board/tests.rs` `canvas_links_escape_and_parse` | `kit/text/inline_tests.blood` "an app link reads back as it was written", `mcp/tools/canvases_tests.blood` "a canvas is read by its id, its link, or as the latest" |
 | `clawban-domain/src/board/tests.rs` `later_fields_are_saved_and_left_out_when_unset` | `rules/pages_tests.blood` "a board from before inboxes, captains and colours of one's own still reads, and nothing is made up for it", `data/files_tests.blood` "a file with unknown keys at every level comes back as it was" |
 | `clawban-domain/src/board/tidy.rs` `a_mission_mate_tidies_only_its_own_missions_canvases` | `rules/tidy_tests.blood` "a mission's mate deletes its canvases, and everyone else the others" |
 | `clawban-domain/src/board/tidy.rs` `the_captain_leaves_an_open_missions_canvases_to_its_mate_then_tidies_them_once_it_is_done` | `rules/tidy_tests.blood` "a mission's mate deletes its canvases, and everyone else the others" |
@@ -68,7 +68,7 @@
 | `clawban-engine/src/command/tests/boards.rs` `cards_of_a_removed_column_go_to_the_first` | `rules/boards_tests.blood` "cards of a removed column go to the first with their issues, and a kept column keeps what it had", `rules/boards_tests.blood` "a refused board command says why and changes nothing" |
 | `clawban-engine/src/command/tests/boards.rs` `a_watch_is_replaced_kept_and_handed_to_a_new_thread` | `rules/watch_tests.blood` "watching again keeps since when, and a board watches only so many", `rules/crew_tests.blood` "who takes over has the digest and the pull requests of the one before, each once" |
 | `clawban-engine/src/command/tests/boards.rs` `there_is_one_review_board_of_each_kind` | `rules/boards_tests.blood` "there is one review board of each kind, and its settings can be edited" |
-| `clawban-engine/src/command/tests/boards.rs` `a_board_turns_into_a_review_board_whose_settings_can_be_edited` | later: step 8: the chat of a review. Its settings are in `rules/boards_tests.blood` "there is one review board of each kind, and its settings can be edited" |
+| `clawban-engine/src/command/tests/boards.rs` `a_board_turns_into_a_review_board_whose_settings_can_be_edited` | `rules/boards_tests.blood` "there is one review board of each kind, and its settings can be edited", `rules/boards_tests.blood` "a board becomes a review board and back, and one that is stays as it is" |
 | `clawban-engine/src/command/tests/boards.rs` `an_old_review_board_takes_the_kind_that_fits_when_it_is_free` | not covered: nothing in the Rust app calls it outside its tests. A board without a kind stays one, and `BoardRow.review` says so |
 | `clawban-engine/src/command/tests/boards.rs` `the_first_start_gets_a_board_to_try` | `rules/boards_tests.blood` "a new user gets a board to try, and nobody else does" |
 | `clawban-engine/src/command/tests/boards.rs` `a_due_today_board_is_made_once_and_then_filled` | `rules/due_today_tests.blood` "today's board is made once, the most urgent first, and then filled up" |
@@ -79,23 +79,24 @@
 | `clawban-engine/src/command/tests/panels.rs` `a_new_board_starts_closed_on_the_chat_at_the_usual_width` | `mac/panel_tests.blood` "each board has its panel as it was left, also the next time, and shows none before its page came" |
 | `clawban-engine/src/command/tests/panels.rs` `tab_and_width_are_each_boards_own_and_survive_a_restart` | `mac/panel_tests.blood` "each board has its panel as it was left, also the next time, and shows none before its page came". The width is the same for all boards |
 | `clawban-engine/src/command/tests/panels.rs` `a_width_stays_within_the_limits_and_the_shared_one_is_the_default` | `screens/captain/panel_tests.blood` "its edge makes it wider to the left, from 300 points to three quarters of the room" |
-| `clawban-engine/src/command/tests/panels.rs` `a_new_width_tells_only_of_the_width` | later: step 6: `engine` or the app's own state |
-| `clawban-engine/src/command/tests/panels.rs` `a_panel_left_as_new_and_a_deleted_boards_panel_are_not_kept` | later: step 6: `engine` or the app's own state |
-| `clawban-engine/src/command/tests/panels.rs` `a_mention_shows_a_chat_one_can_write_in` | later: step 6: `engine` or the app's own state |
-| `clawban-engine/src/command/tests/panels.rs` `the_filter_follows_the_mission_and_the_board_chat_clears_it` | later: step 6: `engine` or the app's own state |
+| `clawban-engine/src/command/tests/panels.rs` `a_new_width_tells_only_of_the_width` | `mac/panel_tests.blood` "a board's panel has a width of its own, and nothing is kept of one that is as new or whose board is gone" |
+| `clawban-engine/src/command/tests/panels.rs` `a_panel_left_as_new_and_a_deleted_boards_panel_are_not_kept` | `mac/panel_tests.blood` "a board's panel has a width of its own, and nothing is kept of one that is as new or whose board is gone" |
+| `clawban-engine/src/command/tests/panels.rs` `a_mention_shows_a_chat_one_can_write_in` | `mac/panel_tests.blood` "a card that is clicked with Command is named in the message, also from another tab, and opens when there is none" |
+| `clawban-engine/src/command/tests/panels.rs` `the_filter_follows_the_mission_and_the_board_chat_clears_it` | `screens/board/page_tests.blood` "a picked mission shows its cards alone and says how far it is", `screens/missions/missions_tests.blood` "a tab shows its mission, and the filter goes with it", `mac/cards_tests.blood` "only a mission's cards show with its filter, also while the panel is closed" |
 | `clawban-engine/src/command/tests/panels.rs` `picking_a_chat_closes_the_message_board` | `mac/yard_tests.blood` "the list switches the chat: a mission's, an agent's, the message board's, and the board's own again" |
 | `clawban-engine/src/command/tests/panels.rs` `the_message_board_takes_the_place_of_an_agents_chat` | `mac/yard_tests.blood` "the list switches the chat: a mission's, an agent's, the message board's, and the board's own again" |
-| `clawban-engine/src/command/tests/panels.rs` `small_things_of_the_panel_are_remembered` | later: step 6: `engine` or the app's own state |
+| `clawban-engine/src/command/tests/panels.rs` `small_things_of_the_panel_are_remembered` | `mac/missions_tests.blood` "a folded mission stays folded on its board alone, also the next time", `mac/workbench_tests.blood` "the board's canvas stands beside the board's chat alone, until the user hides it", `mac/canvases_tests.blood` "the panel's tab shows the canvas that was picked for the board, and only then its page is read" |
 | `clawban-engine/src/command/tests/panels.rs` `the_shipping_yard_covers_a_board_only_with_a_captain` | `mac/yard_tests.blood` "the menu offers the yard only on a board with a captain" |
 | `clawban-engine/src/command/tests/panels.rs` `switching_boards_takes_the_shipping_yard_along` | `mac/yard_tests.blood` "another board is in the yard too, one at a time, and one without a captain ends it" |
 | `clawban-engine/src/command/tests/panels.rs` `a_board_without_a_captain_closes_the_shipping_yard` | `mac/yard_tests.blood` "another board is in the yard too, one at a time, and one without a captain ends it" |
 | `clawban-engine/src/command/tests/panels.rs` `a_selected_card_is_not_covered_by_the_shipping_yard` | `mac/yard_tests.blood` "a card that a link leads to is on its board, not behind the yard" |
 | `clawban-engine/src/command/tests/panels.rs` `an_agents_chat_opens_inside_the_shipping_yard` | `mac/yard_tests.blood` "the list switches the chat: a mission's, an agent's, the message board's, and the board's own again" |
-| `clawban-engine/src/command/tests/panels.rs` `opening_a_finished_agents_chat_reads_the_finish` | later: step 6: `engine` or the app's own state |
+| `clawban-engine/src/command/tests/panels.rs` `opening_a_finished_agents_chat_reads_the_finish` | `mac/panel_tests.blood` "an agent's chat that is opened reads its finish, and the closed panel comes back with the captain" |
 | `clawban-engine/src/command/tests/panels.rs` `only_the_board_on_show_starts_in_its_shipping_yard` | `mac/yard_tests.blood` "another board is in the yard too, one at a time, and one without a captain ends it" |
-| `clawban-engine/src/command/tests/panels.rs` `the_rest_of_the_view_state_is_remembered` | later: step 6: `engine` or the app's own state |
-| `clawban-engine/src/command/tests/panels.rs` `a_mission_that_ends_no_longer_narrows_its_board` | later: step 6: `engine` or the app's own state |
-| `clawban-engine/src/command/tests/settings.rs` `every_group_of_settings_is_replaced_told_and_saved` | later: step 6: `engine` or the app's own state |
+| `clawban-engine/src/command/tests/panels.rs` `the_rest_of_the_view_state_is_remembered` | `mac/left_tests.blood` "the window comes back as the other app left it, and what this one doesn't know stays in the file" |
+| `clawban-engine/src/command/tests/panels.rs` `a_mission_that_ends_no_longer_narrows_its_board` | later: step 6: open. not shown: read in `mac/missions.blood`: the filter ends with its mission. No test names it |
+| `clawban-engine/src/command/tests/panels.rs` `an_agents_chat_switches_out_of_other_tabs_and_stands_over_remembered_tabs` | `mac/panel_tests.blood` "the way back from an agent's chat leads to the captain, whichever tab was open, and the yard leaves the tab as it was"; `screens/captain/panel_tests.blood` "a card's agent takes the captain's place until the user goes back or it is gone, and so does a mission's mate" |
+| `clawban-engine/src/command/tests/settings.rs` `every_group_of_settings_is_replaced_told_and_saved` | `engine/settings_tests.blood` "a setting is on the disk before it is answered, and is told once", `engine/settings_tests.blood` "each setting can be set to what it is at first, and one that can be unset is unset again" |
 | `clawban-engine/src/command/tests/settings.rs` `a_rig_starts_with_no_settings_from_this_machine` | `data/files_tests.blood` "the settings of an empty file are the first ones, and unknown groups stay" |
 | `clawban-engine/src/command/tests/linear.rs` `a_pass_brings_cards_up_to_date_and_asks_for_no_push` | `linear/sync_tests.blood` "a pull adds, changes and removes cards, and sends nothing back" |
 | `clawban-engine/src/command/tests/linear.rs` `a_local_card_is_left_alone_until_it_becomes_a_ticket` | `linear/sync_tests.blood` "a local card is left alone until it isn't local, and then becomes one issue" |
@@ -120,7 +121,7 @@
 | `clawban-engine/src/command/tests/missions.rs` `a_deleted_stage_card_does_not_hold_up_a_change_of_its_brief` | `missions/amendments_tests.blood` "a stage whose card the user deleted holds nothing up" |
 | `clawban-engine/src/command/tests/missions.rs` `a_caller_hears_its_own_step_in_the_answer_and_another_mate_as_an_errand` | `missions/rules_tests.blood` "a caller hears of its own step in the answer, and another by a message" |
 | `clawban-engine/src/command/tests/missions.rs` `a_stage_has_its_pull_request_and_says_when_its_proof_is_old` | `missions/page_tests.blood` "a mission's page says where each stage stands" |
-| `clawban-engine/src/demo.rs` `a_demo_stays_in_the_folder_it_is_given` | later: step 6: the demo in `scenes` |
-| `clawban-engine/src/demo.rs` `every_canvas_has_its_page` | later: step 6: the demo in `scenes` |
-| `clawban-engine/src/demo.rs` `an_empty_one_has_no_boards` | later: step 6: the demo in `scenes` |
-| `clawban-engine/src/demo.rs` `the_shipped_apps_folder_is_refused` | later: step 6: the demo in `scenes` |
+| `clawban-engine/src/demo.rs` `a_demo_stays_in_the_folder_it_is_given` | `mac/demo_tests.blood` "the demo has boards of its own, reads nothing of the user's and leaves nothing" |
+| `clawban-engine/src/demo.rs` `every_canvas_has_its_page` | `engine/drawn_tests.blood` "a canvas is read with its page, or it says why there is none", `mac/canvases_tests.blood` "the panel's tab shows the canvas that was picked for the board, and only then its page is read", `mac/canvases_tests.blood` "a canvas that can't be read says why in its place, and Try Again has it read again" |
+| `clawban-engine/src/demo.rs` `an_empty_one_has_no_boards` | `mac/demo_tests.blood` "the demo has boards of its own, reads nothing of the user's and leaves nothing" |
+| `clawban-engine/src/demo.rs` `the_shipped_apps_folder_is_refused` | `mac/demo_tests.blood` "the demo has boards of its own, reads nothing of the user's and leaves nothing" |

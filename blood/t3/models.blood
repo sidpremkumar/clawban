@@ -111,15 +111,15 @@ pub fn model_names(folder: str) -> Vec<data.Named> needs { outside.Others } fail
 fn checked(folder: str, model: data.T3Model, options: Vec<data.ModelOption>) -> Vec<(str, str)> needs { outside.Others } fails { outside.Failed } {
     if options.is_empty() { return [] }
     let known = models(folder)?.find { m => m.provider == model.provider && m.slug == model.model }
-        ?? fail failed(.Refused, "T3 Code doesn't list the model \"${model.provider}/${model.model}\", so Clawban can't set anything on it.")
+        ?? fail outside.failed(.Refused, "T3 Code doesn't list the model \"${model.provider}/${model.model}\", so Clawban can't set anything on it.")
     let out: Vec<(str, str)> = []
     for option in options {
         let values = [c.sets.value.clone() for c in known.choices if c.sets.id == option.id]
-        if values.is_empty() { fail failed(.Refused, "The model ${known.name} has no option \"${option.id}\".") }
+        if values.is_empty() { fail outside.failed(.Refused, "The model ${known.name} has no option \"${option.id}\".") }
         if !values.contains(option.value) {
-            fail failed(.Refused, "The model ${known.name} doesn't take \"${option.value}\" for \"${option.id}\". It takes ${std.text.join(values, ", ")}.")
+            fail outside.failed(.Refused, "The model ${known.name} doesn't take \"${option.value}\" for \"${option.id}\". It takes ${std.text.join(values, ", ")}.")
         }
-        if out.any({ set => set.0 == option.id }) { fail failed(.Refused, "\"${option.id}\" is set twice.") }
+        if out.any({ set => set.0 == option.id }) { fail outside.failed(.Refused, "\"${option.id}\" is set twice.") }
         out.push((option.id.clone(), if known.switches.contains(option.id) { option.value.clone() } else { quoted(option.value) }))
     }
     out
@@ -136,7 +136,7 @@ fn named(all: Vec<Model>, model: str, provider: Option<str>) -> data.T3Model fai
         wanted = wanted[slash + 1..].trim().clone()
     }
     if all.is_empty() {
-        let .Some(id) = from else { fail failed(.Refused, "Clawban couldn't read T3 Code's models, so say which of T3's providers \"$wanted\" is from.") }
+        let .Some(id) = from else { fail outside.failed(.Refused, "Clawban couldn't read T3 Code's models, so say which of T3's providers \"$wanted\" is from.") }
         return data.T3Model { provider: id, model: wanted }
     }
     let found: Vec<data.T3Model> = []
@@ -149,9 +149,9 @@ fn named(all: Vec<Model>, model: str, provider: Option<str>) -> data.T3Model fai
         }
     }
     if found.len() == 1 { return found[0].clone() }
-    if found.len() > 1 { fail failed(.Refused, "Several of T3's providers offer \"$wanted\". Say which: ${std.text.join([f.provider.clone() for f in found], ", ")}.") }
+    if found.len() > 1 { fail outside.failed(.Refused, "Several of T3's providers offer \"$wanted\". Say which: ${std.text.join([f.provider.clone() for f in found], ", ")}.") }
     let shown = ["${m.provider}/${m.slug}" for m in all if !m.hidden]
-    fail failed(.Refused, "T3 Code has no model \"$wanted\"${if from is .Some(name) { " from \"$name\"" } else { "" }}. It has ${std.text.join(shown, ", ")}.")
+    fail outside.failed(.Refused, "T3 Code has no model \"$wanted\"${if from is .Some(name) { " from \"$name\"" } else { "" }}. It has ${std.text.join(shown, ", ")}.")
 }
 
 priv fn same(a: str, b: str) -> bool { std.text.ascii_lower_str(a) == std.text.ascii_lower_str(b) }

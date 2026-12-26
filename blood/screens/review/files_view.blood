@@ -107,7 +107,7 @@ fn spoken_line(line: DiffLine) -> str {
 
 /// The one that the keyboard is on is pressed for a comment. The others are only words: whatever takes a press is a stop for Tab.
 priv fn draw_diff_line(mut v: ui.View<PageIn>, s: PullScreen, file: u64, at: u64, t: kit.Theme) {
-    let line: view DiffLine = s.files.lines[file][at]
+    let line = shown_line(s.files.lines[file], at)
     let (is_on, is_lit) = if s.files.cursor is .Some(c) && c.file == file { (c.at == at, at >= std.num.min(c.from, c.at) && at <= std.num.max(c.from, c.at)) } else { (false, false) }
     let (sign, tone, fill): (str, kit.Tone, Option<ui.Color>) = match line.kind {
         .Added { .. } => ("+", .Green, .Some(t.laid(t.shade(.Green), 0.14))), .Removed { .. } => ("−", .Red, .Some(t.laid(t.shade(.Red), 0.14)))

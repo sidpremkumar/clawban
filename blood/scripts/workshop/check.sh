@@ -216,6 +216,61 @@ sys.exit(0 if need.issubset(paths) and w.get("proxy_rejected", 0) >= 3 else 1)'
         no "StopWorld did not transition w-live-1 to Stopped"
     fi
 
+    # Two servers in one World, each on a port of its own, and a World of one command.
+    boot_as() {
+        say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"ApproveRepo":{"repo":sys.argv[1],"commands":json.loads(sys.argv[2])}}}}))' "$WORK_DIR" "$2")" >/dev/null
+        say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"BootWorld":{"id":{"id":sys.argv[4]},"repo":sys.argv[1],"worktree":sys.argv[1],"worktree_root":sys.argv[2],"steps":json.loads(sys.argv[3]),"approved":True}}}}))' "$WORK_DIR" "$WORK_ROOT" "$2" "$1")" >/dev/null
+    }
+    world_of() { say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; w=[x for x in json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["worlds"] if x["id"]["id"]==sys.argv[1]]; w and print(w[0]["state"], str(w[0]["progress"])+"/"+str(w[0]["total_steps"]), w[0]["step"], w[0]["port"], w[0]["url"], w[0]["auth_token"], w[0]["error"])' "$1"; }
+    is_over() { world_of "$1" | grep -qE '^(Live|Passed|Invalid) '; }
+    boot_as w-two-1 '[{"name":"web","command":"/usr/bin/python3","args":["-c","import http.server,os,urllib.request as u\nclass H(http.server.BaseHTTPRequestHandler):\n  def do_GET(s): b=u.urlopen(os.environ[\"API\"]).read(); s.send_response(200); s.end_headers(); s.wfile.write(b\"via web \"+b)\nhttp.server.HTTPServer((\"127.0.0.1\",int(os.environ[\"PORT\"])),H).serve_forever()"],"kind":"server","primary":true,"depends_on":["api-server"],"env":[{"key":"API","value":"http://127.0.0.1:${STEP_API_SERVER_PORT}/api/health"}]},{"name":"api-server","command":"/usr/bin/python3","args":["server.py","--port","$PORT"],"kind":"server","ready_path":"/api/health"}]'
+    until_so is_over w-two-1
+    read -r two_state two_steps two_page two_port two_url two_token two_error <<<"$(world_of w-two-1)"
+    is "a recipe with two servers reaches 2/2 Live on its primary one ($two_error)" "$two_state $two_steps $two_page" "Live 2/2 web"
+    two_says="$(curl -s --max-time 5 -H "X-Clawban-World-Token: $two_token" "$two_url/")"
+    if [[ "$two_says" == "via web "?* ]]; then ok "its page on port $two_port reached the api server on the other port"; else no "its page did not reach the api server: $two_says"; fi
+    say_app '{"Workshop":{"0":{"StopWorld":{"id":{"id":"w-two-1"}}}}}' >/dev/null
+
+    # A page of a dev server, whose api takes calls of http://localhost:* alone, and whose steps name the real PostHog.
+    boot_as w-page-1 '[{"name":"web","command":"/usr/bin/python3","args":["-c","import http.server,os,urllib.request as u\nprint(\"HOSTS\",os.environ[\"POSTHOG_HOST\"],os.environ[\"VITE_PUBLIC_POSTHOG_HOST\"],flush=True)\nclass H(http.server.BaseHTTPRequestHandler):\n  def log_message(s,*a): pass\n  def do_GET(s):\n    o=s.headers.get(\"Origin\",\"\"); s.send_response(200)\n    if o.startswith(\"http://localhost:\"): s.send_header(\"Access-Control-Allow-Origin\",o)\n    s.end_headers()\n    if s.path==\"/order\": s.wfile.write(u.urlopen(u.Request(os.environ[\"POSTHOG_HOST\"]+\"/batch/\",data=b\"{\\\"batch\\\":[{\\\"event\\\":\\\"order of jane-doe@clinic.example\\\",\\\"properties\\\":{\\\"$current_url\\\":\\\"/staff/jane-doe\\\"}}]}\")).read())\nhttp.server.ThreadingHTTPServer((\"127.0.0.1\",int(os.environ[\"PORT\"])),H).serve_forever()"],"kind":"server","ready_path":"/","env":[{"key":"POSTHOG_HOST","value":"https://us.i.posthog.com"},{"key":"VITE_PUBLIC_POSTHOG_HOST","value":"https://us.i.posthog.com"}]}]'
+    until_so is_over w-page-1
+    read -r page_state _ _ page_port page_url page_token page_error <<<"$(world_of w-page-1)"
+    is "a World's page opens at localhost ($page_error)" "$page_state ${page_url%:*}" "Live http://localhost"
+    allowed="$(curl -s -D - -o /dev/null --max-time 3 -H "Origin: $page_url" "http://localhost:$page_port/api/me" | tr -d '\r' | awk 'tolower($1) == "access-control-allow-origin:" { print $2 }')"
+    is "an api that takes calls of http://localhost:* alone takes those of the World's page" "$allowed" "$page_url"
+    names=""
+    for name in localhost 127.0.0.1; do
+        at="http://$name:${page_url##*:}"
+        names="$names $(curl -s -o /dev/null -w '%{http_code}' --max-time 3 -H "Origin: $at" -b "__clawban_ws_${page_url##*:}=$page_token" "$at/")$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$at/")$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 -H "Origin: https://evil.example" -b "__clawban_ws_${page_url##*:}=$page_token" "$at/")"
+    done
+    is "both names of the front door take its cookie, and refuse no token and a foreign Origin" "$names" " 200403403 200403403"
+    is "and a name that only starts with localhost is refused" "$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 -H "Host: localhost.evil.example:${page_url##*:}" -H "X-Clawban-World-Token: $page_token" "$page_url/")" "403"
+
+    python3 - "$page_url" "$page_token" <<'EOF'
+import sys, urllib.request as u
+modules = [p % i for i in range(40) for p in ("/@fs/Users/jane-doe/web/src/m%d.tsx", "/@id/m%d", "/node_modules/.vite/deps/m%d.js?v=1", "/assets/m%d.js.map")]
+for path in ["/staff/jane-doe", *modules, "/staff/01J9ZQ4T7V8W5X6Y3A2B1C0DEF", "/invite/q7Zk2p", "/order"]:
+    u.urlopen(u.Request(sys.argv[1] + path, headers={"X-Clawban-World-Token": sys.argv[2]}), timeout=5).read()
+EOF
+    page_holds() {
+        say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json, sys
+w = [x for x in json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["worlds"] if x["id"]["id"] == "w-page-1"][0]
+paths, logs = [f["path"] for f in w["proxy_flows"]], " ".join(l["text"] for l in w["logs"])
+at = "http://localhost:%d" % w["posthog_port"]
+good = {"every request counted": w["proxy_requests"] >= 164, "calls listed": {"/staff/jane-doe", "/order"} <= set(paths), "no module listed": not any("/@" in p or ".vite" in p or ".map" in p for p in paths),
+        "both PostHog hosts are the stand-in": "HOSTS %s %s" % (at, at) in logs, "one event, by its scrubbed name": w["posthog_received"] == 1 and w["posthog_events"] == ["order of [EMAIL]"]}
+print(", ".join(k for k, v in good.items() if not v) or "all")'
+    }
+    page_settled() { [ "$(page_holds)" = all ]; }
+    until_so page_settled
+    is "a page load of 160 modules leaves its calls in the traffic list, and its PostHog event stays on this Mac (else: what is missing)" "$(page_holds)" "all"
+    say_app '{"Workshop":{"0":{"StopWorld":{"id":{"id":"w-page-1"}}}}}' >/dev/null
+    boot_as w-command-1 '[{"name":"test","command":"/bin/sh","args":["-c","echo tested"],"kind":"command"}]'
+    until_so is_over w-command-1
+    is "a recipe of one command passes on exit 0" "$(world_of w-command-1 | cut -d' ' -f1-3)" "Passed 1/1 test"
+    say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"ApproveRepo":{"repo":sys.argv[1],"commands":json.loads(sys.argv[2])}}}}))' "$WORK_DIR" "$live_steps")" >/dev/null
+
     # Re-boot w-live-1 briefly before Section 5 so SIGKILL recovery verifies Live -> Invalid reconciliation.
     say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"BootWorld":{"id":{"id":"w-live-1"},"repo":sys.argv[1],"worktree":sys.argv[1],"worktree_root":sys.argv[2],"steps":json.loads(sys.argv[3]),"approved":True}}}}))' "$WORK_DIR" "$WORK_ROOT" "$live_steps")" >/dev/null
     if until_so is_live; then
@@ -262,7 +317,7 @@ fi
 
 # 6. AC-5: Pre-write Clean redactor + BloodDB World Graph (0 sentinel bytes, ERR_TORN_TAIL repair, delete+rebuild parity).
 say_app '{"Workshop":{"0":{"RecordGraphSample":{"id":"root:world","target_id":"","route":"/api/patients/987654321/elena.vance@clinic.example","method":"GET","status":200,"timing_ms":1.2,"sql":"SELECT id FROM encounters WHERE email = '\''elena.vance@clinic.example'\'' AND mrn = 987654321","raw_body":"{\"patient\":\"Elena Vance-Kowalski\",\"ssn\":\"123-45-6789\"}","snapshot":""}}}}' >/dev/null
-say_app '{"Workshop":{"0":{"RecordGraphSample":{"id":"hop:1","target_id":"root:world","route":"/api/orders/101","method":"POST","status":200,"timing_ms":1.4,"sql":"","raw_body":"{\"name\":\"Elena Vance-Kowalski\"}","snapshot":""}}}}' >/dev/null
+say_app '{"Workshop":{"0":{"RecordGraphSample":{"id":"hop:1","target_id":"root:world","route":"/api/orders/101","method":"POST","status":200,"timing_ms":1.4,"sql":"SELECT id FROM orders WHERE JWT_SECRET=made-up-value-1 AND POSTHOG_KEY=made-up-value-2 AND a = phc_made-up-value-3 AND b = sk_live_made-up-value-4 AND c = whsec_made-up-value-5 AND {\"password\":\"made-up-value-6\"}","raw_body":"{\"name\":\"Elena Vance-Kowalski\"}","snapshot":""}}}}' >/dev/null
 say_app '{"Workshop":{"0":{"RecordGraphSample":{"id":"hop:2","target_id":"hop:1","route":"/api/orders/102","method":"POST","status":200,"timing_ms":1.6,"sql":"","raw_body":"","snapshot":""}}}}' >/dev/null
 say_app '{"Workshop":{"0":{"RecordGraphSample":{"id":"hop:3","target_id":"hop:2","route":"/api/orders/103","method":"POST","status":200,"timing_ms":1.8,"sql":"","raw_body":"","snapshot":"s5-baseline"}}}}' >/dev/null
 
@@ -283,12 +338,16 @@ print(g["facts"], g["edges"], g["rev_edges"], g["latest_snapshot"], g["last_quer
     read -r g_facts g_edges g_rev g_snap g_digest <<<"$graph_before"
     ok "World Graph seeded (facts=$g_facts edges=$g_edges rev=$g_rev snap=$g_snap digest=$g_digest)"
 
+    # Learn read no routes yet, so no word of a path is known to be the code's.
+    is "the page's calls are in the World Graph without a word of their paths" "$(grep -c '/:param/:param' "$TMP/app.home/workshop-graph/world-graph.jsonl" | sed 's/^[1-9][0-9]*$/some/')" some
+
     # Raw byte scan of .bdb and plain JSON originals: 0 raw PII / SQL sentinel bytes on disk!
     bdb_file="$TMP/app.home/workshop-graph/world-graph.bdb"
     orig_file="$TMP/app.home/workshop-graph/world-graph.jsonl"
     leaks="$(python3 -c '
 import pathlib, sys
-sentinels = [b"Elena", b"Vance", b"Kowalski", b"elena.vance", b"123-45-6789", b"987654321"]
+sentinels = [b"Elena", b"Vance", b"Kowalski", b"elena.vance", b"123-45-6789", b"987654321",
+             b"jane-doe", b"/Users/", b"@fs", b".vite", b"01J9ZQ4T7V8W5X6Y3A2B1C0DEF", b"q7Zk2p", b"made-up-value"]
 found = []
 for p in sys.argv[1:]:
     data = pathlib.Path(p).read_bytes()
@@ -388,6 +447,18 @@ sys.exit(0 if bogus and ok_r else 1)'
         }
         if until_so learn_probed; then
             ok "AC-6 Pass 2 live front-door probe marked valid routes Proven and /api/does-not-exist Failed (HTTP 404)"
+            # A plain probe sends no POST. The one that the user picks is sent, and the others still aren't.
+            posts() {
+                say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+l=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["learn"]
+p={f["route"]:f["status"] for f in l["discovered"] if f["kind"]=="route" and f["method"]!="GET"}
+print(l.get("error",""), len(p)>1, "Proven" in p.get("/api/save",""), all(s=="NotTried" or "NotTried" in s for r,s in p.items() if r!="/api/save"))'
+            }
+            is "Probe sent no route that writes" "$(posts)" " True False True"
+            say_app '{"Workshop":{"0":{"ProbeLearn":{"world_id":{"id":"w-learn-1"},"mutating_route":"route:POST:/api/save"}}}}' >/dev/null
+            one_post() { [ "$(posts)" = " True True True" ]; }
+            if until_so one_post; then ok "Probe sent the one POST that was picked, and no other"; else no "the picked POST wasn't probed alone: $(posts)"; fi
             heads="$(say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; l=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["learn"]; print(l["main_head"], l["learn_head"])')"
             read -r mh lh <<<"$heads"
             # Guarded merge with stale head MUST fail closed with ERR_HEAD_CHANGED!

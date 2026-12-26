@@ -190,9 +190,7 @@ fn Canvases.heard(mut c: Canvases, slot: u32, it: kit.WebEvent) {
 fn Mac.on_canvases(mut a: Mac, at: u64, move what: screens.canvases.In, mut cmds: ui.Cmds<Msg>) {
     // A press may come after the board it was meant for.
     if a.window.canvases.spots[at].news.is_none() { return }
-    let asked = ui.Cmds.new<screens.canvases.In>()
-    a.window.canvases.spots[at].screen.on(move what, mut asked)
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Canvases { at, what: move what } })) })
+    kit.give(move what, mut cmds, { move what => Msg.Canvases { at, what: move what } }) { move what, mut asked => a.window.canvases.spots[at].screen.on(move what, mut asked) }
 }
 
 /// From the board's toolbar. The sheet has the board, so that it can unlink what is linked.

@@ -1,0 +1,122 @@
+/// The local PostHog stand-in: what it answers, whom it answers, what it keeps, and that every step of a World is pointed at it.
+namespace worlds
+
+const ASK_POSTHOG: str = r#"
+import base64, gzip, http.client, json, sys, urllib.parse
+port, door = int(sys.argv[1]), int(sys.argv[2])
+page = f"http://localhost:{door}"
+def ask(method, path, body=None, at="127.0.0.1", **h):
+    c = http.client.HTTPConnection(at, port, timeout=5)
+    headers = {"Host": f"localhost:{port}", **{k.replace("_", "-"): v for k, v in h.items()}}
+    c.request(method, path, body=body, headers={k: v for k, v in headers.items() if v is not None})
+    r = c.getresponse(); got = r.read().decode(); c.close()
+    return r.status, dict((k.lower(), v) for k, v in r.getheaders()), got
+
+# A browser asks first whether it may, then for the config and the flags.
+code, head, _ = ask("OPTIONS", "/flags/?v=4", Origin=page, Access_Control_Request_Method="POST", Access_Control_Request_Headers="content-type,x-posthog-token")
+assert code == 204 and head["access-control-allow-origin"] == page and "POST" in head["access-control-allow-methods"] and head["access-control-allow-headers"] == "content-type,x-posthog-token" and head["vary"] == "Origin", head
+for method, path in (("GET", "/array/phc_made_up/config?ip=0"), ("POST", "/flags/?v=4&compression=base64"), ("POST", "/decide/?v=3")):
+    for at in ("127.0.0.1", "::1"):
+        code, head, got = ask(method, path, body=b"{}" if method == "POST" else None, at=at, Origin=page)
+        said = json.loads(got)
+        assert code == 200 and head["access-control-allow-origin"] == page and head["content-type"] == "application/json"
+        assert said["featureFlags"] == {} and said["flags"] == {} and said["supportedCompression"] == [] and said["sessionRecording"] is False and said["surveys"] is False and said["capturePerformance"] is False
+code, head, got = ask("GET", "/array/phc_made_up/config.js", Origin=page)
+assert code == 200 and head["content-type"] == "text/javascript" and got == ""
+assert json.loads(ask("GET", "/api/feature_flag/local_evaluation?token=x")[2])["flags"] == []
+assert ask("GET", "/etc/passwd")[0] == 404 and ask("GET", "/")[0] == 404 and ask("PUT", "/flags/")[0] == 405
+
+# Events come in every shape that the SDKs send.
+one = {"event": "order placed", "properties": {"$current_url": "http://localhost/staff/jane-doe", "email": "jane@example.com"}}
+def form(e): return "data=" + urllib.parse.quote(base64.b64encode(json.dumps(e).encode()).decode(), safe="")
+sent = [
+    ("/e/?ip=0", json.dumps(one).encode(), {"Content_Type": "text/plain"}),
+    ("/i/v0/e/?compression=gzip-js", gzip.compress(json.dumps([{**one, "event": "$pageview"}, {**one, "event": "$autocapture"}]).encode()), {"Content_Type": "text/plain"}),
+    ("/batch/", json.dumps({"api_key": "phc_made_up", "batch": [{**one, "event": "mail to jane@example.com"}]}).encode(), {"Content_Type": "application/json"}),
+    ("/e/?compression=base64", form({**one, "event": "base64 one"}).encode(), {"Content_Type": "application/x-www-form-urlencoded"}),
+    ("/capture/", b"not json at all, jane-doe", {}),
+]
+for path, body, h in sent:
+    code, head, got = ask("POST", path, body=body, Origin=page, **h)
+    assert code == 200 and json.loads(got) == {"status": 1} and head["access-control-allow-origin"] == page, (path, code)
+assert ask("POST", "/batch/", body=sent[2][1], Content_Type="application/json")[0] == 200  # a server has no Origin
+
+# A stranger's page gets nothing, by whatever way.
+for origin in ("https://evil.example", "http://localhost.evil.example:80", "http://evil.localhost", "https://localhost:1", "null", "http://localhost:1/x", "http://localhost:80@evil.example"):
+    code, head, _ = ask("POST", "/e/", body=b"{}", Origin=origin)
+    assert code == 403 and "access-control-allow-origin" not in head, origin
+    assert ask("OPTIONS", "/e/", Origin=origin)[0] == 403
+for host in (f"evil.example:{port}", "localhost", f"localhost:{port + 1}", f"[::1]:{port}"): assert ask("GET", "/flags/", Host=host)[0] == 403, host
+assert ask("GET", "/flags/", Sec_Fetch_Site="cross-site")[0] == 403
+assert ask("GET", "/flags/", Origin=f"http://127.0.0.1:{door}", Sec_Fetch_Site="cross-site")[0] == 200  # the page by its other name
+print("POSTHOG_OK")
+"#
+
+test "the PostHog stand-in answers config, flags and events to local pages only, and keeps nothing of an event but its scrubbed name" {
+    provide { std.sys.Host, ProxyNative } { provide { LiveProxy } {
+        let stub = ProxyService.start_posthog()?
+        defer ProxyService.stop(stub.handle)
+        let (ok, out, err) = run_py(ASK_POSTHOG, ["${stub.port}", "43210"])
+        assert err == "" && out == "POSTHOG_OK" && ok
+        let names: Vec<str> = []
+        let bodies: u64 = 0
+        for body in ProxyService.poll_posthog(stub.handle) { bodies += 1; names.append_move(posthog_events(body, keys.Redactor.new())) }
+        assert names == ["order placed", "$$pageview", "$$autocapture", "mail to [EMAIL]", "base64 one", "mail to [EMAIL]"] && bodies == 6
+        assert ProxyService.poll_posthog(stub.handle).is_empty()
+    } }
+}
+
+test "PostHog's own paths are told apart, and an event is only its name" {
+    for path in ["/array/phc_x/config", "/flags/", "/flags", "/decide/"] { assert posthog_answer(path) == PH_CONFIG }
+    for path in ["/array/phc_x/config.js", "/static/array.js", "/static/web-vitals.js"] { assert posthog_answer(path) == PH_SCRIPT }
+    for path in ["/e/", "/i/v0/e/", "/batch/", "/capture", "/track/", "/engage/", "/s/"] { assert posthog_answer(path) == PH_EVENTS }
+    for path in ["/api/feature_flag/local_evaluation", "/api/surveys/"] { assert posthog_answer(path) == PH_LISTS }
+    for path in ["/", "", "/array/phc_x", "/elsewhere", "/static/x.css"] { assert posthog_answer(path) == PH_UNKNOWN }
+    let long = "x".repeat(200)
+    assert posthog_events(std.bytes.of_str("[{\"event\":\"$long\"},{\"event\":7},{\"other\":1},5]"), keys.Redactor.new()) == ["x".repeat(64)]
+    for bad in ["", "null", "[", "data=%%%", "{\"batch\":3}"] { assert posthog_events(std.bytes.of_str(bad), keys.Redactor.new()).is_empty() }
+}
+
+test "every step of a World sends its PostHog events to the stand-in, whatever the step's own variables say" {
+    let ws = Shared.new_mutex<outside.WorldsState>(outside.WorldsState {})
+    defer Shared.release_mutex<outside.WorldsState>(move ws)
+    let ps = Shared.new_mutex<FakeProxyState>(FakeProxyState {})
+    defer Shared.release_mutex<FakeProxyState>(move ps)
+    let os = Shared.new_mutex<FakeOtelState>(FakeOtelState {})
+    defer Shared.release_mutex<FakeOtelState>(move os)
+    provide { std.sys.Host, Native, outside.FakeWorlds(ws), FakeProxy(ps), FakeOtel(os) } {
+        let m = Manager.new()
+        let id = data.WorldId.new("w-posthog")
+        let real = "https://us.i.posthog.com"
+        let own: Vec<data.EnvVar> = [data.EnvVar { key: "POSTHOG_HOST", value: real.clone() }, data.EnvVar { key: "VITE_PUBLIC_POSTHOG_HOST", value: real.clone() }, data.EnvVar { key: "KEEP", value: "me" }]
+        let steps: Vec<data.BootStep> = [data.BootStep { name: "api", command: "api", ready_path: "/", env: own.clone() }, data.BootStep { name: "web", command: "web", env: own }]
+        m.approve_repo("/r", steps)
+        Shared.with_mutex(ws) { mut s => for _ in 0..2u64 { s.probes.push(outside.ProbeResult { ready: true, status: 200, pid_alive: true, detail: "HTTP 200" }) } }
+        let first = m.request_boot(id, "/r", "/w", "/w", steps)
+        assert first.error == ""
+        assert first.posthog_port == 44_100
+        assert m.tick(0) && m.tick(0) && m.summaries()[0].state == .Live
+        let spawned = Shared.with_mutex(ws) { mut s => s.spawned.clone() }
+        assert spawned.len() == 2
+        for spec in spawned {
+            let env = child_env(spec, "/Users/sam")
+            for line in ["POSTHOG_HOST=http://localhost:44100", "VITE_PUBLIC_POSTHOG_HOST=http://localhost:44100", "KEEP=me"] { assert env.contains(line) }
+            assert !env.any({ e => e.contains(real) })
+        }
+
+        Shared.with_mutex(ps) { mut s => s.events.push(std.bytes.of_str("[{\"event\":\"order placed\",\"properties\":{\"who\":\"jane-doe\"}},{\"event\":\"order placed\"}]")) }
+        assert m.tick(0)
+        let live = m.summaries()[0].clone()
+        assert live.posthog_events == ["order placed", "order placed"] && live.posthog_received == 2
+        assert live.logs.any({ l => l.text == "PostHog stand-in: event 'order placed'" }) && !live.logs.any({ l => l.text.contains("jane-doe") })
+
+        assert m.stop(id, 100) == 0
+        let ended = m.summaries()[0].clone()
+        assert ended.posthog_port == 0 && ended.posthog_events.is_empty()
+        assert Shared.with_mutex(ps) { mut s => s.stopped == [1, 1_001] }
+        // Without the stand-in the events would go to the real PostHog: nothing starts.
+        Shared.with_mutex(ps) { mut s => s.refuses_posthog = true }
+        assert m.request_boot(id, "/r", "/w", "/w", steps).state == .Invalid
+        assert Shared.with_mutex(ws) { mut s => s.spawned.len() == 2 } && Shared.with_mutex(os) { mut s => s.stopped.len() == s.started.len() }
+    }
+}

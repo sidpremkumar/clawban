@@ -26,19 +26,16 @@ pub enum Wish {
     ChatEnded { board: base.Id<base.of.Board>, chat: str }
     Card { card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue> }
     CardEnded(base.Id<base.of.Card>)
-    Acted(data.Topic)
+    Acted(data.Topic), Answering { thread: base.TextId<base.of.Thread>, request: str, went: bool }
     SendEnded(u64), Noted(str)
     /// For `InPosts`: something couldn't be done outside.
     Failed(str), HeldBack
-    /// For `InPosts`: the older app can't come back by itself any more, so its messages are taken now.
-    Settled
     /// For `InDrawer`.
     Canvas { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas> }
 }
 
 pub enum Granted { Sits(data.Coordinator), Words(str), Chair(Chair), Ready(Ready), Canvas { home: str, canvas: data.Canvas }, Done, Not(outside.Failed) }
 
-fn failed(fault: outside.Fault, why: str) -> outside.Failed { outside.Failed { fault, why: why.clone() } }
 
 /// Who sits there, if it is still that thread.
 priv fn sitter(boards: data.Workspace, who: crew.Sitter) -> Option<data.Coordinator> {
@@ -111,10 +108,10 @@ fn Owner.next_free(o: Owner, at: base.Moment) -> Option<base.Moment> {
 
 /// `NotFound` when the thread doesn't have the seat any more, and `Busy` while something else is done with it.
 priv fn Owner.lend(mut o: Owner, who: crew.Sitter, leaves: bool, at: base.Moment) -> data.Coordinator fails { outside.Failed } {
-    let .Some(there) = sitter(o.boards.value, who) else { fail failed(.NotFound, "That thread doesn't have the seat any more.") }
-    if o.boards.value.holds_seat(who.thread) { fail failed(.NotReady, "That thread is from before, and the user hasn't written to it yet.") }
+    let .Some(there) = sitter(o.boards.value, who) else { fail outside.failed(.NotFound, "That thread doesn't have the seat any more.") }
+    if o.boards.value.holds_seat(who.thread) { fail outside.failed(.NotReady, "That thread is from before, and the user hasn't written to it yet.") }
     let has_mail: bool = o.boards.value.outbox.any({ l => l.value.board == who.board && l.value.seat == who.seat && l.value.given_up.is_none() })
-    if o.is_busy(who.thread, at) || waits(o.waiting, who.thread) || (leaves && has_mail) { fail failed(.Busy { until: .None }, "A message to that thread is on its way.") }
+    if o.is_busy(who.thread, at) || waits(o.waiting, who.thread) || (leaves && has_mail) { fail outside.failed(.Busy { until: .None }, "A message to that thread is on its way.") }
     o.hold(who.thread, at.plus(MOST_HELD))
     there
 }
@@ -138,8 +135,10 @@ priv fn Owner.saw(mut o: Owner, found: Vec<crew.Found>) {
     for one in found { both.push(one.clone()) }
     for one in both {
         let (before, now): (crew.Found, crew.Found) = (found_of(old, one.thread), found_of(found, one.thread))
-        if before.filled != now.filled && !topics.contains(.Chat(one.thread.clone())) { topics.push(.Chat(one.thread.clone())) }
-        if (before.status != now.status || before.needs_user != now.needs_user) && seat_of(o.boards.value, one.thread) is .Some((board, _)) && !topics.contains(.Board(board)) { topics.push(.Board(board)) }
+        let is_other: bool = before.status != now.status || before.needs_user != now.needs_user
+        // The chat goes along, so that it, the panel and the title bar say the same.
+        if (is_other || before.filled != now.filled) && !topics.contains(.Chat(one.thread.clone())) { topics.push(.Chat(one.thread.clone())) }
+        if is_other && seat_of(o.boards.value, one.thread) is .Some((board, _)) && !topics.contains(.Board(board)) { topics.push(.Board(board)) }
     }
     o.tell(topics)
 }
@@ -149,8 +148,8 @@ fn found_of(all: Vec<crew.Found>, thread: base.TextId<base.of.Thread>) -> crew.F
     crew.Found { thread: thread.clone() }
 }
 
-fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rules, Saves, files.Notes } {
-    if o.hushed() is .Some(why) { return .Not(failed(.Refused, why.why)) }
+fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rules, Saves } {
+    if o.hushed() is .Some(why) { return .Not(outside.failed(.Refused, why.why)) }
     match wish {
         .Prompt(who) => {
             o.seen.at = at
@@ -160,10 +159,15 @@ fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rul
         .Hold { who, leaves } => match (try o.lend(who, leaves, at)) { .Ok(there) => .Sits(there.clone()), .Err(why) => .Not(why.clone()) }
         .Free { who, has_left } => { o.take_back(who, has_left, at); .Done }
         .Saw(found) => { o.saw(found); .Done }
-        .Chair(command) => match (try o.chair(command, at)) { .Ok(chair) => .Chair(chair.clone()), .Err(data.Refused { why, .. }) => .Not(failed(.NotReady, why)) }
-        .Card { card, how, by_user, ticket } => match (try o.ready(card, how, by_user, ticket)) { .Ok(ready) => .Ready(ready.clone()), .Err(data.Refused { why, .. }) => .Not(failed(.NotReady, why)) }
+        .Chair(command) => match (try o.chair(command, at)) { .Ok(chair) => .Chair(chair.clone()), .Err(data.Refused { why, .. }) => .Not(outside.failed(.NotReady, why)) }
+        .Card { card, how, by_user, ticket } => match (try o.ready(card, how, by_user, ticket)) { .Ok(ready) => .Ready(ready.clone()), .Err(data.Refused { why, .. }) => .Not(outside.failed(.NotReady, why)) }
         .CardEnded(card) => { o.end_card(card); .Done }
         .Acted(on) => { o.tell(o.answered(on)); o.tell([on.clone()]); .Done }
+        .Answering { thread, request, went } => {
+            if !went && o.hides(thread, request) { return .Not(outside.failed(.Refused, "That was answered a moment ago, so nothing was sent again. If the agent still asks in a minute, answer it then.")) }
+            if went { o.taken.push(Taken { thread: thread.clone(), request: request.clone(), at }) }
+            .Done
+        }
         .SendEnded(turn) => { o.send_ended(turn); .Done }
         .Failed(why) => { o.failed(why, at); .Done }
         .Noted(line) => {
@@ -173,7 +177,6 @@ fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rul
             .Done
         }
         .HeldBack => { o.held_back(at); .Done }
-        .Settled => { o.take_rusts(at); .Done }
         .Canvas { board, canvas } => o.canvas(board, canvas)
         .ChatEnded { board, chat } => { o.chat_ended(board, chat, at); .Done }
         .Seated { board, seat, trouble } => { o.start_ended(board, seat, trouble, at); .Done }
@@ -225,14 +228,14 @@ priv fn with_thread(desk: std.sync.Sink<Question>, bell: std.sys.Waker, who: cre
 priv fn is_at_rest(thread: base.TextId<base.of.Thread>) needs { outside.Agents } fails { outside.Failed } {
     for sight in outside.Agents.look([thread.clone()])? {
         match sight {
-            .Seen(agent) => if agent.is_working() || agent.needs_input() { fail failed(.Busy { until: .None }, "It is still at work.") }
-            .Gone => fail failed(.NotFound, "That thread is gone.")
+            .Seen(agent) => if agent.is_working() || agent.needs_input() { fail outside.failed(.Busy { until: .None }, "It is still at work.") }
+            .Gone => fail outside.failed(.NotFound, "That thread is gone.")
             .Unread(why) => fail why.clone()
         }
     }
 }
 
-fn gone_now() -> outside.Failed { failed(.NotReady, "Clawban's engine is gone.") }
+fn gone_now() -> outside.Failed { outside.failed(.NotReady, "Clawban's engine is gone.") }
 
 fn wished(desk: std.sync.Sink<Question>, bell: std.sys.Waker, move wish: Wish) -> Granted fails { outside.Failed } {
     match (try asked_of(desk, bell, .Wish(wish))) { .Ok(.Granted(it)) => it, _ => fail gone_now() }

@@ -442,11 +442,7 @@ priv fn draw_what(mut v: ui.View<ListIn>, l: List, i: u64, t: kit.Theme) {
     }
 }
 
-priv fn List.shown_in(l: List, col: u64) -> u64 {
-    let n: u64 = 0
-    for line in l.lines { if line.what is .Card { at } && at.col == col { n += 1 } }
-    n
-}
+priv fn List.shown_in(l: List, col: u64) -> u64 { l.lines.count({ line => line.what is .Card { at } && at.col == col }) }
 
 /// What the row says of the agent, in a few words, and how it looks.
 priv fn state_of(a: Agent) -> (str, kit.Tone) {

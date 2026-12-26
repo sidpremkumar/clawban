@@ -23,9 +23,9 @@ void shell_links_start(void) {
     [NSAppleEventManager.sharedAppleEventManager setEventHandler:links andSelector:@selector(open:reply:) forEventClass:kInternetEventClass andEventID:kAEGetURL];
 }
 
-uint64_t shell_link_next(void) { return g_link.length; }
-
-void shell_link_take(uint8_t *text, size_t n) {
-    [g_link getBytes:text length:n];
-    g_link = nil;
+// It is let go of once it is copied.
+uint64_t shell_link_next(uint8_t *text, size_t cap) {
+    uint64_t n = shell_copy(g_link, text, cap);
+    if (n <= cap) g_link = nil;
+    return n;
 }

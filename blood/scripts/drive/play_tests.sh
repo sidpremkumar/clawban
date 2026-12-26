@@ -28,7 +28,7 @@ fake() { printf '#!/bin/bash\n[ "$1" = end ] || exit 0\n%s\n' "$1" > "$MEASURE_U
 fake 'exit 126'
 play 7 "didn't start or died (126)" "idle 400" "$place/short"
 if grep -q started "$place/said"; then echo "FAIL  it started the app without a watch"; exit 1; fi
-fake "echo watching; until pgrep -qf '^/bin/sleep $long\$'; do sleep 0.05; done; kill -9 \$\$"
+fake "echo watching; turns=0; until pgrep -qf '^/bin/sleep $long\$'; do [ \$((turns += 1)) -lt 1200 ] || exit 1; sleep 0.05; done; kill -9 \$\$"
 play 7 "didn't start or died (137)" "idle 400" "$place/long"
 if pgrep -fl "^/bin/sleep $long$"; then echo "FAIL  left behind without a watch"; exit 1; fi
 unset MEASURE_USAGE

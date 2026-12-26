@@ -586,10 +586,10 @@ test "what git ignores keeps a worktree, unless a tool or a build makes it again
             assert stays(path, .GivenUp).is_empty()
             std.sys.write_text("${y.app}/.env", "KEY=made UP")?
             assert stays(path, .GivenUp) == "An ignored file is nowhere else: .env."
-            // A link isn't the file.
+            // A link to the project's own file goes, and that file stays where it is.
             std.sys.Fs.remove("$path/.env")?
             std.sys.Fs.symlink("${y.app}/.env", "$path/.env")?
-            assert stays(path, .GivenUp) == "An ignored file is nowhere else: .env."
+            assert stays(path, .GivenUp).is_empty()
             std.sys.Fs.remove("$path/.env")?
             // Any file, and a folder once all in it is there too.
             for folder in [path.clone(), y.app.clone()] {
@@ -610,6 +610,150 @@ test "what git ignores keeps a worktree, unless a tool or a build makes it again
             assert stays(path, .GivenUp) == "It holds files that git ignores: a.log, b.log, c.log and 2 more."
             let found = outside.Repos.worktrees(y.app, [])?
             assert found[0].ignored == ["a.log", "b.log", "c.log", "d.log", "e.log"] && found[0].why_not == ["No pull request of its branch is known"]
+        }
+    }
+}
+
+/// What is in the project of [[linked]].
+priv const OF_PROJECT: [(str, str); 6] = [(".env", "KEY=made up"), ("other/.env", "KEY=other"), ("web/.env", "KEY=web"), ("node_modules/left/index.js", "left"), ("node_modules/top.js", "top"), ("notes/kept.txt", "kept")]
+
+/// A worktree with one pushed commit of its own, of a project that has all of [[OF_PROJECT]], and its head.
+priv fn linked(y: Yard, branch: str) -> (str, str) needs { outside.Programs, outside.Repos, std.sys.Fs } fails { outside.Failed, std.sys.IoError } {
+    std.sys.write_text("${y.app}/.git/info/exclude", ".env\nnode_modules\nnotes\nown\n")?
+    for (file, text) in OF_PROJECT {
+        std.sys.Fs.make_dir_all(std.path.parent("${y.app}/$file") ?? "")?
+        std.sys.write_text("${y.app}/$file", text)?
+    }
+    let path = made(y, branch)?
+    let head = commit(path, "one.txt")?
+    let _ = by_hand(path, ["push", "-q", "-u", "origin", "HEAD"])?
+    (path, head)
+}
+
+test "an ignored link to the project's own file or folder goes with its worktree, and what it leads to stays as it was" {
+    provide { Yards } {
+        let y = Yard.new()?
+        defer Yard.close(move y)
+        provide { ThisMac(y.mac(), y.home.state), OtherFiles, Stage(y.cast), Checkouts(y.home.path) } {
+            y.settle()?
+            for by_sweep in [false, true] {
+                let branch = "feat/x-$by_sweep"
+                let (path, head) = linked(y, branch)?
+                std.sys.Fs.make_dir_all("$path/web")?
+                for name in [".env", "node_modules", "notes"] { std.sys.Fs.symlink("${y.app}/$name", "$path/$name")? }
+                std.sys.Fs.symlink("../../../app/web/.env", "$path/web/.env")?
+                let before = [std.sys.Fs.lstat("${y.app}/$file")?.modified for (file, _) in OF_PROJECT]
+                let rows = outside.Repos.worktrees(y.app, [pull(branch, head)])?
+                assert rows[0].why_not.is_empty() && rows[0].ignored.is_empty() && rows[0].made_again.is_empty()
+                let why: outside.Going = if by_sweep { .Swept { merged: [pull(branch, head)], ignored: [], made_again: [] } } else { .GivenUp }
+                assert stays(path, why).is_empty()
+                // One that leads elsewhere since then keeps it.
+                std.sys.Fs.remove("$path/.env")?
+                std.sys.Fs.symlink("${y.app}/other/.env", "$path/.env")?
+                let _ = y.changes()
+                assert (try outside.Repos.remove(path, why, .None)).is_err() && y.changes().is_empty() && std.sys.Fs.exists(path)?
+                std.sys.Fs.remove("$path/.env")?
+                std.sys.Fs.symlink("${y.app}/.env", "$path/.env")?
+                outside.Repos.remove(path, why, .None)?
+                assert !std.sys.Fs.exists(path)? && y.changes() == ["git -C ${y.app} worktree remove -- $path"]
+                for (file, text) in OF_PROJECT { assert std.sys.Fs.read_text("${y.app}/$file")? == text }
+                assert [std.sys.Fs.lstat("${y.app}/$file")?.modified for (file, _) in OF_PROJECT] == before
+            }
+        }
+    }
+}
+
+test "any other ignored link keeps its worktree, whether it is settled or swept" {
+    provide { Yards } {
+        let y = Yard.new()?
+        defer Yard.close(move y)
+        provide { ThisMac(y.mac(), y.home.state), OtherFiles, Stage(y.cast), Checkouts(y.home.path) } {
+            y.settle()?
+            let (path, head) = linked(y, "feat/x")?
+            std.sys.write_text("${y.home.path}/far.env", "KEY=made up")?
+            std.sys.Fs.symlink("${y.home.path}/far.env", "${y.app}/own")?
+            std.sys.Fs.symlink("${y.app}/.env", "${y.home.path}/hop")?
+            let _ = y.changes()
+            let (secret, other) = ("An ignored file is nowhere else: ", "It holds files that git ignores: ")
+            for (name, to, whys) in [
+                (".env", "${y.home.path}/nowhere", "$secret.env."), (".env", "$path/one.txt", "$secret.env."), (".env", ".env", "$secret.env."), (".env", "${y.home.path}/far.env", "$secret.env.")
+                (".env", "${y.app}/other/.env", "$secret.env."), (".env", y.app.clone(), "$secret.env."), ("node_modules", "${y.home.path}", "${other}node_modules.")
+                // Over another link, also when that ends at the project's own, and where the project's own is one.
+                (".env", "${y.home.path}/hop", "$secret.env."), (".env", "own", "$secret.env.")
+                ("own", "${y.app}/own", "${other}own."), ("own", "${y.home.path}/far.env", "${other}own.")
+            ] {
+                std.sys.Fs.symlink(to, "$path/$name")?
+                let row = outside.Repos.worktrees(y.app, [pull("feat/x", head)])?[0].clone()
+                assert "$name to $to: ${stays(path, .GivenUp)}" == "$name to $to: $whys"
+                // The clean-up says the same of what nobody may give up, and names the rest for the user's yes.
+                assert if name == ".env" { "${std.text.join(row.why_not, "; ")}." == whys } else { row.ignored == [name.clone()] }
+                for why in [outside.Going.GivenUp, .Swept { merged: [pull("feat/x", head)], ignored: [], made_again: [] }] { assert (try outside.Repos.remove(path, why, .None)).is_err() }
+                std.sys.Fs.remove("$path/$name")?
+            }
+            // Where the worktree lies in the project's folder, the same place can be in the worktree itself.
+            std.sys.Fs.symlink("$path/one.txt", "$path/own")?
+            assert is_link_to("$path/own", "$path/one.txt", "${y.home.path}/away") && !is_link_to("$path/own", "$path/one.txt", path)
+            std.sys.Fs.remove("$path/own")?
+            // No link at all.
+            std.sys.write_text("$path/.env", "KEY=mine")?
+            for why in [outside.Going.GivenUp, .Merged([pull("feat/x", head)])] { assert stays(path, why) == "$secret.env." && (try outside.Repos.remove(path, why, .None)).is_err() }
+            assert std.sys.Fs.read_text("$path/.env")? == "KEY=mine"
+            std.sys.Fs.remove("$path/.env")?
+            // A file of its own beside the links.
+            std.sys.Fs.make_dir_all("$path/notes")?
+            std.sys.Fs.symlink("${y.app}/notes/kept.txt", "$path/notes/kept.txt")?
+            assert stays(path, .GivenUp).is_empty()
+            std.sys.write_text("$path/notes/mine.txt", "work")?
+            assert stays(path, .GivenUp) == "${other}notes/mine.txt." && outside.Repos.worktrees(y.app, [])?[0].ignored == ["notes/mine.txt"]
+            assert y.changes().is_empty()
+        }
+    }
+}
+
+/// Puts a folder in a link's place once git was asked for `word`.
+priv layer Filled(link: str, folder: str, word: str): outside.Programs needs { outside.Programs, std.sys.Fs } {
+    fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
+        let ran = outside.Programs.run(what)?
+        if what.args.contains(word) && !is_folder(link) { let _ = try { std.sys.Fs.remove(link)?; std.sys.Fs.rename(folder, link)?; true } catch { std.sys.IoError { .. } => false } }
+        ran
+    }
+    ..
+}
+
+test "a link that becomes a folder with files after it was looked at keeps the worktree, and no file is lost" {
+    provide { Yards } {
+        let y = Yard.new()?
+        defer Yard.close(move y)
+        provide { ThisMac(y.mac(), y.home.state), OtherFiles, Stage(y.cast), Checkouts(y.home.path) } {
+            y.settle()?
+            let (path, head) = linked(y, "feat/x")?
+            let folder = "${y.home.path}/work"
+            for name in ["notes", "node_modules"] {
+                // Before the removal is asked for, while git says what is ignored, and after all of that was looked at.
+                for word in ["", "status", "ls-files"] {
+                    for why in [outside.Going.GivenUp, .Swept { merged: [pull("feat/x", head)], ignored: [], made_again: [] }] {
+                        // A settled worktree's own modules go, as always, when they were there from the start.
+                        if name == "node_modules" && word == "" && why is .GivenUp { continue }
+                        std.sys.Fs.symlink("${y.app}/$name", "$path/$name")?
+                        std.sys.Fs.make_dir_all("$folder/deep")?
+                        std.sys.write_text("$folder/deep/mine.txt", "work")?
+                        assert stays(path, why).is_empty()
+                        let _ = y.changes()
+                        if word == "" {
+                            std.sys.Fs.remove("$path/$name")?
+                            std.sys.Fs.rename(folder, "$path/$name")?
+                        }
+                        provide { Filled("$path/$name", folder, word) } { provide { Checkouts(y.home.path) } {
+                            let stayed = failure(try outside.Repos.remove(path, why, .None)).why
+                            assert "$name $word: ${stayed.starts_with("The worktree stays")}" == "$name $word: true"
+                            if word == "ls-files" { assert stayed == "The worktree stays, since its files changed meanwhile." }
+                        } }
+                        assert y.changes().is_empty() && std.sys.Fs.read_text("$path/$name/deep/mine.txt")? == "work"
+                        std.sys.Fs.remove_tree("$path/$name")?
+                    }
+                }
+            }
+            for (file, text) in OF_PROJECT { assert std.sys.Fs.read_text("${y.app}/$file")? == text }
         }
     }
 }
@@ -1028,6 +1172,7 @@ test "in a dry run no worktree is made or removed, and no t3.json is changed" {
 }
 
 test "what git and lsof list is read" {
+    assert read_status("R  new name\0old name\0 M a\nb\0?? c\0!! .env\0!! data/\0") == (3, 0, [".env", "data/"]) && read_status("").0 == 0
     let list = read_list("worktree /dev/app\nHEAD 1111\nbranch refs/heads/main\n\nworktree /dev/a b\nHEAD 2222\ndetached\nlocked on a disk\n\nworktree /dev/c\nHEAD 3333\nbranch refs/heads/feat/c\nlocked\nprunable gone\n")
     assert [w.path.clone() for w in list] == ["/dev/app", "/dev/a b", "/dev/c"] && [w.locked.clone() for w in list] == [.None, .Some("on a disk"), .Some("")]
     assert list[1].branch.is_none() && list[2].branch == .Some("feat/c") && list[0].head == .Some("1111")

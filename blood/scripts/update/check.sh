@@ -83,6 +83,9 @@ class Quiet(h.SimpleHTTPRequestHandler):
         print(self.path, file=sys.stderr, flush=True)
         if os.path.exists(sys.argv[1] + "/slow"): time.sleep(1.5)
         super().do_GET()
+        # Once the feed was read, it is another one, or none.
+        for one in ("next.xml", "none.xml"):
+            if self.path.startswith("/feed.xml") and os.path.exists(sys.argv[1] + "/" + one): os.replace(sys.argv[1] + "/" + one, sys.argv[1] + ("/feed.xml" if one == "next.xml" else "/away.xml")); one == "none.xml" and os.remove(sys.argv[1] + "/feed.xml")
 s = h.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=sys.argv[1])); print(s.server_port, flush=True); s.serve_forever()' "$T/www" >"$T/port" 2>"$T/asked" &
 server=$!
 for _ in {1..50}; do [ -s "$T/port" ] && break; sleep 0.1; done
@@ -166,6 +169,26 @@ what="and one while it only finds out when to look the next time"; pressed early
 what="and one, too, when Sparkle's own ends in an error"
 mv "$T/www/feed.xml" "$T/www/away.xml"; defaults delete "$id" >/dev/null; pressed press 2 "started ?busy checking refused ?left" 2
 mv "$T/www/away.xml" "$T/www/feed.xml"; rm "$T/www/slow"; defaults delete "$id" >/dev/null
+# Of the newer build there is no archive, so that nothing could be unpacked.
+what="a press after one was found gets the newer one that is out by then"
+offer new 3; mv "$T/www/feed.xml" "$T/www/next.xml"; offer new 2; mv "$T/www/new.zip" "$T/away.zip"
+pressed again 2 "started ?checking found 0.1.2checking found 0.1.3downloading 0(downloading 100)?refused ?left" 2
+what="  the same one when there is no other"; offer_same() { mv "$T/away.zip" "$T/www/new.zip"; offer new 2; mv "$T/www/new.zip" "$T/away.zip"; }
+offer_same; pressed again 2 "started ?checking found 0.1.2checking found 0.1.2downloading 0(downloading 100)?refused ?left" 2
+# zips NUMBER: how often the archive was asked for since the last time.
+zips() { local n; n="$(grep -c zip "$T/asked")"; [ $((n - asked)) = "$1" ] || bad "an archive was asked for $((n - asked)) times"; asked=$n; }
+asked="$(grep -c zip "$T/asked")"
+what="  the one from before when the feed can't be read by then, fetched once"
+: >"$T/www/none.xml"; pressed again 2 "started ?checking found 0.1.2checking found 0.1.2downloading 0(downloading 100)?refused ?left" 2; zips 1
+what="  the same when somebody changed the feed after it was signed"
+offer_same; sed 's/0\.1\.2/0.1.9/' "$T/www/feed.xml" >"$T/www/next.xml"; pressed again 2 "started ?checking found 0.1.2checking found 0.1.2downloading 0(downloading 100)?refused ?left" 2; zips 1
+what="  and none when the feed has none any more"
+offer new 1; mv "$T/www/feed.xml" "$T/www/next.xml"; offer_same; pressed again 2 "started ?checking found 0.1.2checking none " 2; zips 0
+what="  and that also when Sparkle looks by itself first"
+offer new 1; mv "$T/www/feed.xml" "$T/www/next.xml"; offer_same; pressed busy 2 "started ?checking found 0.1.2busy checking none " 3; zips 0
+what="  and the one from before when neither look can read the feed"
+offer_same; : >"$T/www/none.xml"; pressed busy 2 "started ?checking found 0.1.2busy checking found 0.1.2downloading 0(downloading 100)?refused ?left" 3; zips 1
+mv "$T/away.zip" "$T/www/new.zip"; defaults delete "$id" >/dev/null 2>&1
 [ "${1:-}" != --reads ] || exit $failed
 
 # From here on Sparkle's installer runs. All of it ends when somebody touches the Mac, when macOS asks something, or when nothing moves any more.

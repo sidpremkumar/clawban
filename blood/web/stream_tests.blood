@@ -1,6 +1,9 @@
 /// Tests for incremental HTTP streaming (`web.stream_ask`) and `redirects: 0` auth hygiene.
 namespace web
 
+/// What web.m says when an answer is over.
+priv const DONE: i32 = 3
+
 struct StreamFake { events: Vec<(i32, u32, Vec<u8>)>, fd: i32 }
 
 layer FakeStreamNative(state: Shared<std.sync.Mutex<StreamFake>>): Native {

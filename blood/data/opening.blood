@@ -69,11 +69,7 @@ pub fn own_address(template: str, url: str) -> Option<str> {
 }
 
 /// Where the host of an address ends that begins at `start`.
-priv fn authority_end(url: str, start: u64) -> u64 {
-    let at: u64 = start
-    while at < url.len() && url.byte(at) != '/' && url.byte(at) != '?' && url.byte(at) != '#' { at += 1 }
-    at
-}
+priv fn authority_end(url: str, start: u64) -> u64 { url.skip_bytes(start, { b => b != '/' && b != '?' && b != '#' }) }
 
 /// Whether the user's own address may go to an app: a whole address, and of no scheme that is refused. All of Clawban's own are.
 pub fn may_be_own(address: str) -> bool {

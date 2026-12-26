@@ -1,1 +1,0 @@
-**The mate is now the captain.** The thread the user talks to is called the board's **captain** now. Put items in the user's Inbox with `clawban_tell_mate` (same tool, new name for who reads it). The captain's messages to you start with `[Captain]`, and answers it settles arrive as `[Captain] Re: …`.

@@ -26,6 +26,25 @@ test "a look says what each thread waits for, how it failed and what it said las
     }
 }
 
+test "the last message is the newest finished one, also when it is empty, and an earlier one again once that is gone" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let db = with_thread(home.path(), "INSERT INTO orchestration_v2_projection_threads (thread_id, payload_json) VALUES ('u', '{}');${item("a", 1, "assistant_message", words("agent", "First"))}")?
+        for (more, said) in [
+            ("", Option<str>.Some("First")), (item("b", 2, "assistant_message", words("agent", "Sec"), "running"), Option<str>.Some("First")), (item("c", 3, "command_execution", words("agent", "ls")), Option<str>.Some("First"))
+            ("UPDATE orchestration_v2_projection_turn_items SET status = 'completed' WHERE turn_item_id = 'b';", Option<str>.Some("Sec")), (item("d", 4, "assistant_message", words("agent", "")), Option<str>.Some(""))
+            // Without a text it says nothing, and no earlier one speaks for it.
+            (item("e", 5, "assistant_message", "{}"), Option<str>.None), ("DELETE FROM orchestration_v2_projection_turn_items WHERE ordinal > 3;", Option<str>.Some("Sec")), ("DELETE FROM orchestration_v2_projection_turn_items;", Option<str>.None)
+        ] {
+            write_once("${home.path()}/state.sqlite", more)?
+            std.test.assert_eq("after $more", agent(mut db, "t")?.last_message, said)
+            assert agent(mut db, "u")?.last_message.is_none()
+        }
+        db.close()
+    }
+}
+
 test "of several requests the newest open one is shown, and secrets are masked" {
     provide { std.sys.Host, Sqlite, Writer } {
         let home = std.r#test.TempDir.with_prefix("t3-")?

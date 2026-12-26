@@ -11,7 +11,7 @@ priv const STILL: f32 = 3.0
 /// One that is open, as wide as it is there.
 struct Told { key: str, in_tray: bool, text: str, wide: f32, zoom: f32, laid: kit.text.Laid }
 
-pub enum ToldIn {
+@derive(Copy) pub enum ToldIn {
     /// Links and code count from 1.
     Link { link: u32 }
     Copy { pane: u32 }
@@ -129,7 +129,7 @@ priv fn Inbox.show_pages(mut s: Inbox) {
 }
 
 /// A link goes to a page of the web or to a place in the app, and nowhere else.
-priv fn place_of(url: str) -> Option<Place> {
+priv fn place_of(url: str) -> Option<screens.sent.Place> {
     if base.is_web(url) { .Some(.Page { url: url.clone() }) } else if kit.text.AppLink.parse(url) is .Some(_) { .Some(.Link { url: url.clone() }) } else { .None }
 }
 

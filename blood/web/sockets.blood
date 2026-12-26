@@ -12,14 +12,8 @@ priv const MOST_BYTES: u64 = 67_108_864
 pub layer AppleSockets: outside.Sockets needs { Native, std.sys.Poll, std.sys.Clock } {
     fn open(url: str, headers: Vec<outside.Header>) -> u64 fails { outside.Failed } {
         let id = Native.connect(std.bytes.of_str(url), packed(headers)?, OPEN_MS, MOST_BYTES)
-        let opened = try heard(id, .None)
-        match opened {
-            .Ok(_) => id,
-            .Err(trouble) => {
-                Native.close(id)
-                fail trouble.failed()
-            }
-        }
+        let _ = heard(id, .None) catch { trouble => { Native.close(id); fail trouble.failed() } }
+        id
     }
     /// The gate for dry runs reads `reads`. Here it changes nothing.
     fn send(socket: u64, text: str, reads: bool) fails { outside.Failed } {
@@ -28,12 +22,8 @@ pub layer AppleSockets: outside.Sockets needs { Native, std.sys.Poll, std.sys.Cl
     /// What the server said before it closed is all heard, and only then the end. After a hard reset the last messages may be
     /// missing, and Apple may not notice the end until the next `send`: a caller that hears nothing for long has to ask.
     fn next(socket: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } {
-        let got = try heard(socket, .Some(wait_ms))
-        match got {
-            .Ok(.Some(taken)) => .Some(std.text.from_utf8_lossy(taken.bytes)),
-            .Ok(.None) => .None,
-            .Err(trouble) => fail trouble.failed(),
-        }
+        let got = heard(socket, .Some(wait_ms)) catch { trouble => fail trouble.failed() }
+        if got is .Some(taken) { .Some(std.text.from_utf8_lossy(taken.bytes)) } else { .None }
     }
     fn close(socket: u64) { Native.close(socket) }
 }
@@ -42,8 +32,5 @@ priv fn heard(id: u64, wait_ms: Option<u64>) -> Option<Taken> needs { Native, st
     let watch = Watch.open(id)?
     let got = try watch.next(wait_ms)
     Watch.close(move watch)
-    match got {
-        .Ok(taken) => taken,
-        .Err(trouble) => fail trouble,
-    }
+    got?
 }

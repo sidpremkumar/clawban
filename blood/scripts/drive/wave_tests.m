@@ -73,7 +73,8 @@ static void measures(void) {
 
 static bool frame_drawn(ShellWave *wave) { return ((CAMetalLayer *)wave.layer).drawableSize.width > 1; }
 
-// macOS sends no frames to a window that isn't shown, so these come from here, at 120 in a second, until it wants no more.
+// macOS sends no frames to a window that isn't shown, so these come from here until it wants no more. Each says that it is 1/120 s after the
+// last one, whatever the Mac took for it: how long the wave moves is then the same on a busy Mac.
 @interface Frames : NSObject
 @property double targetTimestamp;
 @end
@@ -82,10 +83,12 @@ static bool frame_drawn(ShellWave *wave) { return ((CAMetalLayer *)wave.layer).d
 @interface ShellWave (Tests)
 - (void)tick:(id)link;
 @end
-static double frames(ShellWave *wave, double began) {
+static double frames(ShellWave *wave) {
     Frames *link = [Frames new];
-    while (shell_wave_moves() && CACurrentMediaTime() - began < 2) link.targetTimestamp = CACurrentMediaTime(), [wave tick:link], run(1.0 / 120);
-    return CACurrentMediaTime() - began;
+    // When it drew its first one, by itself.
+    double began = [[wave valueForKey:@"since"] doubleValue], took = 0;
+    while (shell_wave_moves() && took < 2) took += 1.0 / 120, link.targetTimestamp = began + took, [wave tick:link], run(1.0 / 120);
+    return took;
 }
 static ShellWave *shown(NSWindow *window) { return window.contentView.subviews.lastObject.subviews.firstObject; }
 
@@ -112,18 +115,17 @@ static void moves(void) {
         // The key is up, and then the words are there.
         at.slot = MOVING_SLOTS + WAVE_LISTENS * MOVING_TONES, shell_slots_lay(window.contentView, &at, 1), run(0.2);
         at.radius = 28, at.slot = MOVING_SLOTS + WAVE_SETTLES * MOVING_TONES;
-        double began = CACurrentMediaTime();
         shell_slots_lay(window.contentView, &at, 1);
         bool falls = shell_wave_moves() == 1;
-        double fell = frames(shown(window), began);
+        double fell = frames(shown(window));
         see(falls && fell > 0.09 && fell < 0.2, [NSString stringWithFormat:@"once the key is up it falls flat, and draws no more after %.0f ms", fell * 1000]);
         run(0.7), wave = shown(window);
         [wave run:false], [wave run:true], [wave viewDidChangeEffectiveAppearance];
         see(shell_wave_moves() == 0, @"the flat line lies there without another frame, also in another theme");
-        at.radius = 0, at.slot = MOVING_SLOTS + WAVE_LANDS * MOVING_TONES, began = CACurrentMediaTime();
+        at.radius = 0, at.slot = MOVING_SLOTS + WAVE_LANDS * MOVING_TONES;
         shell_slots_lay(window.contentView, &at, 1);
         bool runs_in = shell_wave_moves() == 1;
-        double ran = frames(shown(window), began);
+        double ran = frames(shown(window));
         see(runs_in && ran > 0.06 && ran < 0.17, [NSString stringWithFormat:@"with the words there it runs into the caret, and is gone after %.0f ms", ran * 1000]);
         at.slot = MOVING_SLOTS + WAVE_SPEAKS * MOVING_TONES, shell_slots_lay(window.contentView, &at, 1), run(0.05);
         see(shell_wave_moves() == 1, @"and the next one moves again");

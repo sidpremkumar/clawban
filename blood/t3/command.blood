@@ -15,9 +15,9 @@ const COMMAND_MS: u64 = 60_000
 /// Runs `t3` with `args`.
 fn t3(args: Vec<str>, input: str, due: Due, aim: Aim) -> str needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     let run = outside.Run { tool: "t3", args: args.clone(), env: [("NO_COLOR", "1")], input: input.clone(), timeout_ms: due.sooner(COMMAND_MS).left(), reads: aim == .Look }
-    if run.timeout_ms == 0 { fail failed(.Unreachable, "T3 Code took too long, so Clawban didn't ask it for the rest.") }
+    if run.timeout_ms == 0 { fail outside.failed(.Unreachable, "T3 Code took too long, so Clawban didn't ask it for the rest.") }
     let ran = outside.Programs.run(run) catch { e => fail match e.fault {
-        .NotReady | .NotFound => failed(.NotReady, "T3 Code's command isn't installed at ~/.t3/bin/t3. Open T3 Code once to install it."),
+        .NotReady | .NotFound => outside.failed(.NotReady, "T3 Code's command isn't installed at ~/.t3/bin/t3. Open T3 Code once to install it."),
         .TimedOut => unsure("T3 Code's command didn't end in time"),
         _ => e.clone(),
     } }
@@ -40,7 +40,7 @@ fn t3(args: Vec<str>, input: str, due: Due, aim: Aim) -> str needs { outside.Pro
 
 /// An id as the command is given it. One that begins with a dash could be read as a switch, and no id does.
 fn as_id(id: str) -> str fails { outside.Failed } {
-    if id.starts_with("-") { fail failed(.Refused, "\"$id\" begins with a dash, so Clawban doesn't give it to T3 Code's command. Nothing was sent.") }
+    if id.starts_with("-") { fail outside.failed(.Refused, "\"$id\" begins with a dash, so Clawban doesn't give it to T3 Code's command. Nothing was sent.") }
     id.clone()
 }
 
@@ -50,11 +50,10 @@ pub fn connect() needs { outside.Programs, outside.Secrets, std.sys.Clock } fail
 fn connect_by(due: Due) needs { outside.Programs, outside.Secrets, std.sys.Clock } fails { outside.Failed } {
     let asks = "auth session issue --scope orchestration:read --scope orchestration:operate --label Clawban --subject clawban --ttl 365d --token-only"
     let token = t3([word.clone() for word in asks.split(" ")], "", due, .Secret)?.trim().clone()
-    for odd in [" ", "\n", "\t"] { if token == "" || token.contains(odd) { fail failed(.Unreadable, "T3 didn't return a token.") } }
+    for odd in [" ", "\n", "\t"] { if token == "" || token.contains(odd) { fail outside.failed(.Unreadable, "T3 didn't return a token.") } }
     outside.Secrets.set(outside.T3_TOKEN, .Some(outside.Secret.new(token)))?
 }
 
 priv fn has(text: str, words: [str]) -> bool {
-    for word in words { if text.contains(word) { return true } }
-    false
+    words.any({ word => text.contains(word) })
 }

@@ -28,6 +28,7 @@ priv layer Unasked: engine.Pocket, engine.Chairs, engine.Lates, engine.Drawer, e
     fn card(card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue>) -> engine.Ready fails { outside.Failed } { fail down(.NotFound) }
     fn card_ended(card: base.Id<base.of.Card>) {}
     fn acted(on: data.Topic) {}
+    fn answering(thread: base.TextId<base.of.Thread>, request: str, went: bool) fails { outside.Failed } {}
     fn sent(turn: u64) {}
     fn left(why: str) {}
     fn noted(line: str) {}
@@ -86,7 +87,7 @@ priv layer WebOf(system: Shared<std.sync.Mutex<outside.System>>): outside.Web {
     fn ask(request: outside.Request) -> outside.Response fails { outside.Failed } { provide { outside.FakeSystem(system) } { outside.Web.ask(request)? } }
 }
 
-test "settling a card with its worktree keeps the worktree and its agent while anything in it would be lost" {
+test "settling a card with its worktree keeps the worktree and its agent while anything in it would be lost (timed)" {
     provide { std.sys.Host, std.os.Libc, work.Sys, std.tasks.PoolTasks } {
         let dir = std.r#test.TempDir.with_prefix("settling")?
         defer std.r#test.TempDir.close_quiet(move dir)
