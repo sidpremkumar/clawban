@@ -39,6 +39,20 @@ test "the next version of a canvas keeps what isn't given" {
     assert kept.value.favorite == .Some(true) && kept.value.version == version && kept.extras.len() == 1
 }
 
+test "a canvas keeps when it was made, also one from before that was kept while its first version is still there" {
+    let made = base.Moment { ms: 5 }
+    // What the board has, and when that was made once the next version is there.
+    let cases: Vec<(Option<data.Canvas>, Option<base.Moment>)> = [
+        (.None, .Some(now().seen.at)), (.Some(data.Canvas { id: canvas_id("plan"), title: "Plan", updated_at: made }), .Some(made)), (.Some(data.Canvas { id: canvas_id("plan"), title: "Plan", updated_at: made, version: 3 }), .None)
+        (.Some(data.Canvas { id: canvas_id("plan"), title: "Plan", made_at: .Some(made), updated_at: NOW, version: 3 }), .Some(made))
+    ]
+    for (old, wanted) in cases {
+        let w: data.Workspace = world()
+        if old is .Some(it) { w.boards[0].value.canvases = [json.keep(it.clone())] }
+        assert put_up(mut w, GARDEN, a_canvas("plan", "Plan")) == "" && w.boards[0].value.canvases[0].value.made() == wanted
+    }
+}
+
 test "a new canvas gets an id of its own, and a mission mate's is its mission's" {
     let w: data.Workspace = world()
     let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)

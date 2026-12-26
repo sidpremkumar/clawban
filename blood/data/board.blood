@@ -156,12 +156,17 @@ pub struct InboxOption { @std.Json(omit_empty: true) pub detail: Option<str> = .
     /// `.None` is false.
     @std.Json(omit_empty: true) pub favorite: Option<bool> = .None
     pub id: base.TextId<base.of.Canvas>
+    /// `.None` for one from before this was kept. `made` knows it for some of those.
+    @std.Json(omit_empty: true) pub made_at: Option<base.Moment> = .None
     @std.Json(omit_empty: true, rename: "mission") pub mission_id: Option<base.Id<base.of.Mission>> = .None
     @std.Json(omit_empty: true) pub queries: Map<str, json.Kept<CanvasQuery>> = Map.new()
     pub title: str
     pub updated_at: base.Moment
     pub version: u32 = 1
 }
+
+/// When its first version was drawn, if anybody knows.
+pub fn Canvas.made(c: Canvas) -> Option<base.Moment> { if c.made_at.is_none() && c.version == 1 { .Some(c.updated_at) } else { c.made_at } }
 
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
 pub struct LinkedCanvas { pub added_at: base.Moment, pub id: base.TextId<base.of.Canvas>, pub title: str }
