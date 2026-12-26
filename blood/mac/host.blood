@@ -3,6 +3,8 @@ namespace mac
 
 /// Its name, there and nowhere else.
 priv const PROGRAM: str = "clawban-engine"
+/// Whether macOS keeps large pieces of a program's memory after it gave them back.
+priv const GIVES_BACK: str = "MallocLargeCache"
 priv const MS: u64 = 1_000_000
 /// How long one is waited for: until it is up, and until it answers once.
 priv const UP_MS: u64 = 20_000
@@ -39,9 +41,12 @@ bundle Hosts = { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.
 
 /// What the engine's program gets of this one's environment: all of it, and always which data folder is meant. Whether it is
 /// quiet each start says anew.
+///
+/// macOS keeps large pieces of memory that a program gave back, to have them at hand. Each save of the engine makes copies of all boards
+/// and gives them back, so with thousands of cards that was twice what it uses itself. This says not to, and only counts from the start on.
 fn env_for(folder: str) -> Vec<str> needs { std.sys.Env } {
-    let env: Vec<str> = ["CLAWBAN_HOME=$folder"]
-    for (key, value) in std.sys.Env.vars() { if key != "CLAWBAN_HOME" && key != engine.QUIET { env.push("$key=$value") } }
+    let env: Vec<str> = ["CLAWBAN_HOME=$folder", "$GIVES_BACK=0"]
+    for (key, value) in std.sys.Env.vars() { if key != "CLAWBAN_HOME" && key != engine.QUIET && key != GIVES_BACK { env.push("$key=$value") } }
     env
 }
 

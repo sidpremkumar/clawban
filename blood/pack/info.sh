@@ -14,3 +14,5 @@ for pair in CFBundleDevelopmentRegion=en CFBundleExecutable=clawban CFBundleIcon
 done
 for key in NSHighResolutionCapable NSSupportsAutomaticGraphicsSwitching; do plutil -insert $key -bool true "$plist"; done
 plutil -insert CFBundleURLTypes -json "[{\"CFBundleURLName\":\"$id\",\"CFBundleURLSchemes\":[\"$links\"]}]" "$plist"
+# macOS keeps large pieces of memory that a program gave back, about 20 MB here. This says not to, and has to be there before the app starts.
+plutil -insert LSEnvironment -json '{"MallocLargeCache":"0"}' "$plist"
