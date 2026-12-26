@@ -1,16 +1,18 @@
-/// Draws a board's canvases: the row of tabs, what the one on show is for, the place of its page, and the two sheets.
+/// Draws a board's canvases: the list of them, or the one that is open with what it is for and the place of its page, and the two sheets.
 namespace screens.canvases
 
-/// How wide a title gets in a tab, and the space around it.
-priv const TITLE: f32 = 220.0
-priv const SIDE: f32 = 9.0
+priv const SIDE: f32 = 6.0
 
 /// `key` is the last part of `s.at`.
 pub fn draw(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
     v.col(key, ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.describe(0, "Canvases")
         if s.board is .None { return }
-        let .Some(id) = s.on_show() else {
+        if s.place is .Yard && s.rows.len() > 0 { draw_strip(mut v, s, t) }
+        let on: Option<data.Canvas> = if s.on_show() is .Some(id) { s.canvas(id) } else { .None }
+        if s.has_bar() { draw_bar(mut v, s, on, t) }
+        if on.is_none() && s.rows.len() > 0 { return draw_list(mut v, s, t) }
+        let .Some(c) = on else {
             if s.place is .Yard {
                 let says = "The captain keeps one page for the whole board here: what's running, what waits on you, where each mission stands."
                 return kit.empty_state(mut v, "none", .Empty, "square.stack", "No board canvas yet", says, t) { mut v => draw_ask(mut v, s, t) }
@@ -21,10 +23,7 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
             }
             return
         }
-        if s.place is .Yard { draw_strip(mut v, s, t) }
-        if s.has_tabs() { draw_bar(mut v, s, id, t) }
-        let name = if s.canvas(id) is .Some(c) { c.title.clone() } else { "" }
-        v.scope("on-show", { move what => In.Page(move what) }) { mut v => screens.page.draw(mut v, "page", s.page, "Canvas: $name", t) }
+        v.scope("on-show", { move what => In.Page(move what) }) { mut v => screens.page.draw(mut v, "page", s.page, "Canvas: ${c.title}", t) }
     }
 }
 
@@ -46,47 +45,68 @@ priv fn draw_ask(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     else { kit.button(mut v, "ask", "Make canvas", kit.ButtonLook { icon: "plus", kind: .Primary, busy: s.is_sending, tip: "Ask the captain to draw the board's canvas" }, t, .Ask) }
 }
 
-priv fn draw_bar(mut v: ui.View<In>, s: Screen, on: base.TextId<base.of.Canvas>, t: kit.Theme) {
-    let high = t.control() + 12.0
-    v.col("bar", ui.Box { w: .Fill }) { mut v =>
-        v.row("line", ui.Box { w: .Fill, h: kit.pt(high), align: .Center, gap: 6.0, pad: ui.Insets { left: 10.0, right: 6.0 } }) { mut v =>
-            v.stack("strip", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                kit.scroll(mut v, "tabs", "Canvases", s.tabs, kit.ScrollLook {}, t, { what => In.Tabs { what } }) { mut v, i => draw_tab(mut v, s.rows[i].canvas, s.rows[i].canvas.id == on, t) }
-            }
-            kit.icon_button(mut v, "options", "Canvas options", "ellipsis", kit.ButtonLook { tip: "Link a Studio page to this board, or open one that is linked" }, t, .Menu { of: .Options, at: .None })
+/// The way to the list, and what is open or how many there are.
+priv fn draw_bar(mut v: ui.View<In>, s: Screen, on: Option<data.Canvas>, t: kit.Theme) {
+    let look = if on.is_none() { kit.HeadLook { icon: "square.stack", title: "Canvases", says: if s.rows.len() > 0 { "${s.rows.len()}" } else { "" } } } else { kit.HeadLook {} }
+    kit.head(mut v, "bar", look, t) { mut v =>
+        if on is .Some(c) {
+            kit.button(mut v, "back", "All canvases", kit.ButtonLook { icon: "chevron.left", tip: "Back to the list of this board's canvases" }, t, .Back)
+            kit.one_line(mut v, "title", c.title, t.words(mut v, .Title, .Text))
         }
-        if s.canvas(on) is .Some(c) && c.summary is .Some(about) {
-            v.stack("about", ui.Box { w: .Fill, h: kit.pt(t.scaled(20.0)), pad: ui.Insets { left: 12.0, right: 12.0, bottom: 6.0 } }) { mut v =>
+        kit.icon_button(mut v, "options", "Canvas options", "ellipsis", kit.ButtonLook { tip: "What can be done with a canvas, and the Studio pages linked to this board" }, t, .Menu { of: .Options, at: .None })
+        if s.place is .Panel { kit.icon_button(mut v, "close", "Back to the board", "xmark", kit.ButtonLook { tip: "Back to the board" }, t, .Close) }
+    }
+    if on is .Some(c) && c.summary is .Some(about) {
+        v.col("about", ui.Box { w: .Fill }) { mut v =>
+            v.stack("words", ui.Box { w: .Fill, h: kit.pt(t.scaled(26.0)), pad: ui.Insets.xy(kit.SPACE_LG, 4.0) }) { mut v =>
                 kit.tip(mut v, about)
                 kit.row_name(mut v, about, 1.0, t.words(mut v, .Meta, .TextDim))
             }
+            kit.rule(mut v, "under", t)
         }
-        kit.rule(mut v, "under", t)
     }
 }
 
-/// What a tab hears besides its press.
+/// What a row hears besides its press.
 priv fn heard(id: base.TextId<base.of.Canvas>, e: ui.InputEvent) -> ui.Reply<In> {
-    if kit.menu_press(e) is .Some(press) { return .Send(.Menu { of: .Tab(id.clone()), at: if press.by_key { .None } else { .Some((press.x, press.y)) } }) }
+    if kit.menu_press(e) is .Some(press) { return .Send(.Menu { of: .Row(id.clone()), at: if press.by_key { .None } else { .Some((press.x, press.y)) } }) }
     if e.kind is .Down { button: .Left, .. } && e.mods.cmd { .Send(.Mention(id.clone())) } else { .Pass }
 }
 
-priv fn draw_tab(mut v: ui.View<In>, c: data.Canvas, on: bool, t: kit.Theme) {
-    let favorite = c.favorite == .Some(true)
-    let star: f32 = if favorite { t.icon(.Micro) * 1.2 + 4.0 } else { 0.0 }
-    let words = std.num.min(v.measure_text(c.title, t.font_in(.Meta, ui.FACE_SEMIBOLD)), t.scaled(TITLE))
-    let id = c.id.clone()
-    v.row(tab_key(id), ui.Box { w: .Hug, h: .Fill, align: .Center, pad: ui.Insets { right: 5.0 } }) { mut v =>
-        v.stack("tab", ui.Box { w: kit.pt(words + star + SIDE * 2.0 + 1.0), h: kit.pt(t.control()) }) { mut v =>
-            let help = "${c.summary ?? c.title}\n⌘-click to mention this canvas in the chat"
-            let (fill, edge): (kit.Tone, kit.Tone) = if on { (.SelectionFill, .SelectionBorder) } else { (.CardHover, .HairlineStrong) }
-            let bg = ui.Style { bg: .Some(t.color(fill)), radius: kit.RADIUS_MD, border_w: 1.0, border: .Some(t.color(edge)) }
-            v.rect("back", ui.Box { w: .Fill, h: .Fill, style: v.style(bg) })
-            kit.pressable(mut v, if favorite { "${c.title}, favorite" } else { c.title }, kit.RowLook { chosen: on, help }, t, .Go(id.clone()))
+/// "Made yesterday · changed 3h ago". One from before anybody kept it says only when it changed.
+fn Screen.when(s: Screen, c: data.Canvas) -> str {
+    let parts: Vec<str> = []
+    if c.made() is .Some(at) {
+        let day = at.due_words(s.page.now, s.page.zone)
+        parts.push("made ${if day == "Today" || day == "Yesterday" { std.text.lower(day) } else { day }}")
+    }
+    if c.made() != .Some(c.updated_at) {
+        let since = s.page.now.since(c.updated_at)
+        parts.push(if since.ms < 60_000 { "changed just now" } else { "changed ${since.compact()} ago" })
+    }
+    let said = std.text.join(parts, " · ")
+    "${std.text.upper(said[0..1])}${said[1..]}"
+}
+
+/// The favorites come first, as the engine has them.
+priv fn draw_list(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    kit.scroll(mut v, "list", "Canvases of this board", s.list, kit.ScrollLook { takes_keys: true }, t, { what => In.List { what } }) { mut v, i => draw_row(mut v, s, s.rows[i].canvas, t) }
+}
+
+priv fn draw_row(mut v: ui.View<In>, s: Screen, c: data.Canvas, t: kit.Theme) {
+    let (id, favorite, when, about) = (c.id.clone(), c.favorite == .Some(true), s.when(c), c.summary.clone() ?? "")
+    v.row(row_key(id), ui.Box { w: .Fill, pad: ui.Insets { left: SIDE, right: SIDE, top: 2.0 } }) { mut v =>
+        v.stack("line", ui.Box { w: .Fill, h: kit.pt(t.scaled(if about == "" { 44.0 } else { 60.0 })) }) { mut v =>
+            let help = "$when${if about == "" { "" } else { "\n$about" }}\n⌘-click to mention this canvas in the chat"
+            kit.pressable(mut v, if favorite { "${c.title}, favorite" } else { c.title }, kit.RowLook { help }, t, .Go(id.clone()))
             v.on_input { move e => heard(id, e) }
-            kit.row_face(mut v, SIDE, 4.0) { mut v =>
-                if favorite { kit.symbol(mut v, "star", "star.fill", t.icon(.Micro), t.color(.AmberText)) }
-                kit.row_name(mut v, c.title, 1.0, if on { t.strong(mut v, .Meta, .Text) } else { t.words(mut v, .Meta, .TextDim) })
+            kit.row_face(mut v, 10.0, 9.0) { mut v =>
+                kit.symbol(mut v, "icon", if favorite { "star.fill" } else { "square.stack" }, t.icon(.Meta), t.color(if favorite { .AmberText } else { .TextFaint }))
+                v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                    kit.one_line(mut v, "title", c.title, t.strong(mut v, .Body, .Text))
+                    kit.one_line(mut v, "when", when, t.words(mut v, .Meta, .TextDim))
+                    if about != "" { kit.one_line(mut v, "about", about, t.words(mut v, .Meta, .TextDim)) }
+                }
             }
         }
     }
