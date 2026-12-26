@@ -18,12 +18,5 @@ fn session_label(owner: outside.PaneOwner) -> str {
 fn one_line(text: str, longest: u64) -> str {
     let words = std.text.join([word.clone() for word in base.printable(text.replace("\r", " ")).split_whitespace()], " ")
     let start = words.skip_bytes(0) { c => c == '-' || c == ' ' }
-    let out = ""
-    let count: u64 = 0
-    for c in words[start..].chars() {
-        if count == longest { break }
-        std.text.push_char(mut out, c)
-        count += 1
-    }
-    out
+    base.first_chars(words[start..], longest)
 }

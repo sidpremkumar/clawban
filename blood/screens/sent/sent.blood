@@ -48,21 +48,17 @@ pub fn Sent.asks(mut s: Sent, key: str, ask: str = "", secret: bool = false) -> 
 /// it isn't one of these: then the window says what there is to say.
 pub fn Sent.went(mut s: Sent, n: u64, how: data.How) -> Option<Trouble> {
     let i = s.asked.view_of().find_index({ one => one.n == n && !one.is_over })?
-    let (why, quoted, unsure) = match how {
-        .Done => {
-            let (key, ask, words) = (s.asked[i].key.clone(), s.asked[i].ask.clone(), s.asked[i].words.clone())
-            // That page can have been the last: then none would end the wait.
-            if s.asked[i].had_news { let _ = s.asked.try_remove(i) } else { s.asked[i].is_over = true }
-            // What was typed since then wasn't sent.
-            s.typed.retain({ t => !(t.key == key && t.ask == ask && t.draft().fields() == words) })
-            return .None
-        }
-        // What is quoted may be the secret itself.
-        .Refused(it) => (it.why.clone(), if s.asked[i].secret { "" } else { it.quoted.clone() }, it.may_have_happened)
-        .Gone(it) => ("Clawban's engine didn't answer.", "", it.may_have_acted)
+    let .Some(no) = how.refusal() else {
+        let (key, ask, words) = (s.asked[i].key.clone(), s.asked[i].ask.clone(), s.asked[i].words.clone())
+        // That page can have been the last: then none would end the wait.
+        if s.asked[i].had_news { let _ = s.asked.try_remove(i) } else { s.asked[i].is_over = true }
+        // What was typed since then wasn't sent.
+        s.typed.retain({ t => !(t.key == key && t.ask == ask && t.draft().fields() == words) })
+        return .None
     }
     let one = s.asked.try_remove(i)?
-    s.fails(one.key, if unsure { "$why It may have been done all the same." } else { why }, quoted, if unsure { one.ask } else { "" })
+    // What is quoted may be the secret itself.
+    s.fails(one.key, if no.may_have_happened { "${no.why} It may have been done all the same." } else { no.why }, if one.secret { "" } else { no.quoted }, if no.may_have_happened { one.ask } else { "" })
     s.trouble_of(one.key)
 }
 

@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Runs the tests of these packages, or all, in GROUPS groups side by side. Blood runs the tests of one test program after those of another, so a
+whole run in one process leaves most of the Mac idle. Each group has a database of its own, as two commands at once in one cancel each other.
+
+It fails unless each test that the source has was in exactly one group, whatever Blood says of the groups themselves. The last line says how many ran and
+how many Blood took over from an earlier run, as nothing that they reach has changed: together they are all.
+It ends with 75 when nothing was wrong but that at most MOST_LATE tests came too late, and names them: `grouped.py --again LOG` runs those once more.
+With asan or ubsan it is the log of that step, whose failed tests run once more with that sanitizer.
+Usage: grouped.py [PACKAGE.. | --again LOG [test | asan | ubsan]]"""
+import collections
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+import facts
+
+GROUPS = 3
+# Seconds that the slowest packages took by themselves, and what any other takes. It only decides who goes with whom: when it is off, a run takes longer.
+TAKES = {"mac": 41, "work": 32, "engine": 21, "t3": 11, "store": 12, "shell": 11, "board": 11, "webtest": 10, "ios": 9, "update": 8, "engine.main": 7, "rex": 7}
+ANY = 5
+# More than these aren't late because the Mac is busy: something hangs.
+MOST_LATE = 10
+
+
+def grouped(names):
+    """The packages in GROUPS lists. It is given all there are each time, so that a package is always in the same one, where its database is."""
+    groups = [[] for _ in range(GROUPS)]
+    takes = lambda name: TAKES.get(name, ANY)
+    for name in sorted(names, key=lambda name: (-takes(name), name)):
+        min(groups, key=lambda group: sum(map(takes, group))).append(name)
+    return groups
+
+
+def named(text):
+    """The tests of a source file, as Blood names them."""
+    space = re.search(r"^namespace ([\w.#]+)", text, re.M)
+    return [f"{space[1] if space else ''}.{title}" for title in re.findall(r'^\s*test "((?:[^"\\]|\\.)*)"', text, re.M)]
+
+
+def compared(there, ran):
+    """What is wrong when these tests are there and those were run: two lists of names."""
+    there, ran = collections.Counter(there), collections.Counter(ran)
+    return [f"FAIL  in no group: {name}" for name in sorted(there - ran)] + [f"FAIL  {'in more than one group' if name in there else 'nobody knows of it'}: {name}" for name in sorted(ran - there)]
+
+
+def told(said):
+    """What Blood said of a group, as it says it without --json, for whatever didn't pass."""
+    for one in said["refusals"]:
+        yield f"FAIL  refused {one['name']}: {one['why']}"
+    for one in said["choices"]:
+        seen = one["observation"] or {}
+        if one["refusal"] or seen.get("stop") != "Complete":
+            yield f"FAIL  {one['name']}: {one['refusal'] or seen.get('stop', 'it has no result')}"
+            yield from (f"  {line}" for part in ("detail", "stdout", "stderr") for line in seen.get(part, "").splitlines())
+            if seen.get("rerun"):
+                yield f"  rerun: {seen['rerun']}"
+
+
+def run(step, asks):
+    """The result of a group, or what came in place of one."""
+    done = subprocess.run(["blood", "--db", f"build/db/{step}", "--json", "test", *asks], cwd=facts.ROOT, stdout=subprocess.PIPE, text=True)
+    try:
+        said = json.loads(done.stdout.strip().splitlines()[-1])
+        return done.returncode, {key: said[key] for key in ("refusals", "choices", "ok")}
+    except (IndexError, ValueError, KeyError, TypeError):
+        return done.returncode or 1, {"refusals": [{"name": step, "why": f"exit {done.returncode}, and no result: {done.stdout[-2000:]}"}], "choices": [], "ok": False}
+
+
+def again(log, kind="test"):
+    """Each test that LOG names as late, or as failed with a sanitizer, by itself, one after the other, with the limit it always has. 0 when all pass now."""
+    have, text = facts.packages(), pathlib.Path(log).read_text()
+    # Blood also names one that passed, when it has several cases.
+    names = re.findall(r"^late  (.*)$" if kind == "test" else r"^(\S.*) \(depth \d+, \w+\) native$(?!\n  pass )", text, re.M)
+    group = {name: number for number, group in enumerate(grouped(have), 1) for f in facts.files() if f.endswith(".blood") and facts.owner(f, have) in group for name in named((facts.ROOT / f).read_text())}
+    # Each that failed has to be among them.
+    bad = not names or kind != "test" and f" failed={len(names)} " not in text
+    for name in names:
+        code, said = run(f"test-{group[name]}", [name]) if kind == "test" else run(kind, [f"--{kind}", name])
+        passed = not code and said["ok"] and [(one["name"], (one["observation"] or {}).get("stop")) for one in said["choices"]] == [(name, "Complete")]
+        print(*told(said), f"{'ok  ' if passed else 'FAIL'}  {name}", sep="\n")
+        bad |= not passed
+    print(f"{len(names)} that {'came too late' if kind == 'test' else 'failed'} {'did so or failed again' if bad else 'passed'}: {'; '.join(names)}")
+    return int(bad)
+
+
+def main(*names):
+    have, out = facts.packages(), {name for step, name in facts.not_on_27() if step == "test" and facts.is_27()}
+    # Every file, for a test may be in one that no group is given.
+    there = {f: named((facts.ROOT / f).read_text()) for f in facts.files() if f.endswith(".blood") and facts.owner(f, have) and (not names or facts.owner(f, have) in names)}
+    files = [f for f in there if f.endswith("_tests.blood")]
+    groups = []
+    for number, group in enumerate(grouped(have), 1):
+        asks = facts.without(["blood", "--db", f"build/db/test-{number}", "test"], [f for f in files if facts.owner(f, have) in group], out)
+        if isinstance(asks, str):
+            print(asks)
+            return 1
+        if asks:
+            groups.append((f"test-{number}", asks))
+    if not groups:
+        print("these packages have no tests of their own")
+        return 0
+    with ThreadPoolExecutor(GROUPS) as pool:
+        results = list(pool.map(lambda one: run(*one), groups))
+    bad = [f"FAIL  {step} ended with {code}" for (step, _), (code, said) in zip(groups, results) if code or not said["ok"]]
+    for _, said in results:
+        for line in told(said):
+            print(line)
+    choices = [one for _, said in results for one in said["choices"]]
+    refused = sum(len(said["refusals"]) for _, said in results) + sum(bool(one["refusal"]) for one in choices)
+    # A group that didn't come to its tests has said why.
+    wrong = [] if refused else compared([name for f in there for name in there[f] if name not in out], [one["name"] for one in choices])
+    reused = sum(one["cached"] for one in choices)
+    stops = {one["name"]: (one["observation"] or {}).get("stop") for one in choices if not one["refusal"]}
+    failed = sum(stop != "Complete" for stop in stops.values())
+    # Blood ended these for their time, or their name says that they depend on speed.
+    late = [name for name, stop in stops.items() if stop == "Timeout" or stop != "Complete" and "(timed)" in name]
+    # And nothing else is wrong, with a group neither.
+    is_late = 0 < failed == len(late) <= MOST_LATE and not refused and not wrong and all({*late} & {one["name"] for one in said["choices"]} for code, said in results if code or not said["ok"])
+    bad += wrong
+    if not bad and (failed or refused):
+        bad = ["FAIL  Blood calls it good, and not all passed"]
+    for line in bad:
+        print(line)
+    print(f"{len(choices)} tests in {len(groups)} groups{'' if bad else ', each in exactly one'}: {len(choices) - reused} ran and {reused} were reused, failed={failed} refused={refused}")
+    if is_late:
+        print(*(f"late  {name}" for name in late), sep="\n")
+    return 75 if is_late else int(bool(bad))
+
+
+if __name__ == "__main__":
+    sys.exit(again(*sys.argv[2:]) if sys.argv[1:2] == ["--again"] else main(*sys.argv[1:]))

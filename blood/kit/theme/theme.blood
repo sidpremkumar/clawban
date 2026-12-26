@@ -87,6 +87,10 @@ pub fn Theme.laid(t: Theme, c: Srgb, by: f64 = 1.0) -> ui.Color { c.faded(by).ov
 /// The same for text and symbols.
 pub fn Theme.written(t: Theme, c: Srgb, by: f64 = 1.0) -> ui.Color { c.faded(by).over(t.over.lightest, t.over.darkest) }
 
+/// How much shows of what can't be used now, so that it is told from the rest at a glance and can still be read. Blood mixes in linear
+/// light, where one number for both looks leaves it nearly as bright as the rest on dark, and nearly gone on light.
+pub fn Theme.unusable(t: Theme) -> f32 { if t.look is .Dark { 0.2 } else { 0.65 } }
+
 /// White on dark, black on light.
 pub fn Theme.ink(t: Theme) -> Srgb { if t.look is .Dark { white(1.0) } else { black(1.0) } }
 

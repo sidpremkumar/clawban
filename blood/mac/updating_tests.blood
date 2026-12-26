@@ -22,13 +22,24 @@ test "a new version waits in Settings until the user presses for it" {
     for _ in 0..3 { r.hear(.Minute) }
     assert r.todo().is_empty() && !r.says("Install updates automatically")
     r.press("Restart to Update")
-    assert r.todo() == [.Fetch] && !r.says("Restart to Update")
+    // First whether there is a newer one by now.
+    assert r.todo() == [.Look] && !r.says("Restart to Update")
+    r.hear(.Update { it: .Said("checking ") })
+    assert r.says("Checking for updates, then restarting") && r.todo().is_empty()
+    r.hear(.Update { it: .Said("found 0.1.8") })
+    assert r.todo() == [.Fetch]
     r.hear(.Update { it: .Said("downloading 50") })
     assert r.says("Downloading 0.1.8: 50%, then restarting")
     r.hear(.Update { it: .Said("ready ") })
     assert r.todo() == [.Install] && r.says("0.1.8 goes in when Clawban quits")
     r.hear(.Update { it: .Said("refused it is another app") })
     assert r.says("Update refused: it is another app") && r.todo().is_empty()
+}
+
+test "what waits from before, or what nobody asked for, isn't let in" {
+    let r = with_updates()
+    for line in ["checking ", "found 0.1.8", "ready 202612240002", "gone ", "ready 202612240002", "ended "] { r.hear(.Update { it: .Said(line.clone()) }) }
+    assert !r.todo().contains(.Install)
 }
 
 test "Getting Started, opened after the updater began, has its switch" {

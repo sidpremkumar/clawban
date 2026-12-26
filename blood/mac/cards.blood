@@ -161,23 +161,21 @@ priv fn Window.keep_aside(mut w: Window, on: base.Id<base.of.Board>) {
     w.rests += 1
 }
 
-/// Does what the board gave out, but for a menu, which waits for its place. Whatever the app can't do yet is named.
+/// Does what the board gave out, but for a menu, which waits for its place.
 fn Mac.heed_cards(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
-    let later = ""
     for out in std.mem.replace(mut a.window.cards.screen.outs, []) {
         if out is .Go(.Sidebar) { a.on_side(.Toggle, mut cmds) } else if out is .Go(.LinkCanvas) { a.link_canvas(mut cmds) } else if out is .Go(.NewSession) { a.make(false, "", mut cmds) } else if out is .Go(.EndReviews) { a.ask_queue(mut cmds) { mut s, mut asked => s.asks_stop(mut asked) } } else if out is .Go(.FindAgent) { a.find_agent(mut cmds) } else if out is .Go(.Session { column, what }) {
             if what is .New { a.make(false, "", mut cmds, .Some(column)) } else { a.import_from(if what is .Rex { .Rex } else { .T3 }, .Some(column), mut cmds) }
-        } else if out is .Go(.Import(runtime)) { a.import_from(if runtime is .Rex { .Rex } else { .T3 }, .None, mut cmds) } else if out is .Go(.ImportIssue(column)) { a.import_from(.Linear, column, mut cmds) } else if out is .Go(.Delete(card)) { a.asks_delete(card, mut cmds) } else if out is .Go(.MissingTickets) { a.import_from(.Due, .None, mut cmds) } else { let no = a.window.heed_card(out); if no != "" { later = no } }
+        } else if out is .Go(.Import(runtime)) { a.import_from(if runtime is .Rex { .Rex } else { .T3 }, .None, mut cmds) } else if out is .Go(.ImportIssue(column)) { a.import_from(.Linear, column, mut cmds) } else if out is .Go(.Delete(card)) { a.asks_delete(card, mut cmds) } else if out is .Go(.MissingTickets) { a.import_from(.Due, .None, mut cmds) } else { a.window.heed_card(out) }
     }
-    if later != "" { a.not_yet(later, mut cmds) }
 }
 
-priv fn Window.heed_card(mut w: Window, out: screens.board.Out) -> str {
+priv fn Window.heed_card(mut w: Window, out: screens.board.Out) {
     match out {
         .Do { n, command } => {
             // The engine has what was typed on the card's page before anything that is done with the card.
             w.card.screen.save()
-            for one in std.mem.replace(mut w.card.screen.outs, []) { let _ = w.heed_page(one) }
+            for one in std.mem.replace(mut w.card.screen.outs, []) { w.heed_page(one) }
             w.act(command.clone())
             w.cards.asked.push((w.count, n))
         }
@@ -189,12 +187,11 @@ priv fn Window.heed_card(mut w: Window, out: screens.board.Out) -> str {
         .Menu { .. } => w.cards.screen.outs.push(out.clone())
         .Labels { pull } => w.cards.labels.push((w.asks_anew(.Sources(.PullLabels { pull: pull.clone() })), pull.clone()))
         .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
-        .Go(goes) => return w.goes(goes)
+        .Go(goes) => w.goes(goes)
     }
-    ""
 }
 
-priv fn Window.goes(mut w: Window, to: screens.board.Goes) -> str {
+priv fn Window.goes(mut w: Window, to: screens.board.Goes) {
     match to {
         .Chat(card) => w.panel.open_agent(card)
         .Captain => w.panel.toggle()
@@ -223,7 +220,6 @@ priv fn Window.goes(mut w: Window, to: screens.board.Goes) -> str {
         // `heed_cards` does these.
         .Delete(_) | .EndReviews | .Sidebar | .LinkCanvas | .NewSession | .Session { .. } | .FindAgent | .Import(_) | .ImportIssue(_) | .MissingTickets => ()
     }
-    ""
 }
 
 /// When a screen has something to show by itself.

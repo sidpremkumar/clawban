@@ -86,13 +86,15 @@ test "the numbers of the native side are read, and a part gets whole points arou
     assert shot_news([3.0, 7.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0], 3) is .Drew { trouble: 2 }
 }
 
-/// Draws all of them at once, with WebKit at work, and gives why each has no picture, or "".
+/// Draws all of them at once, with WebKit at work, and gives why each has no picture, or "". By the clock, for longer than `DRAWN_IN`, after which each has
+/// ended one way or the other.
 priv fn draws(shots: Vec<Shot>) -> Vec<(u32, str)> needs { Native, RunLoop } {
     let mode = RunLoop.text(0, c"kCFRunLoopDefaultMode", 0x0800_0100)
     let all = Shots {}
     for one in shots { all.begin(one.clone()) }
     let ends: Vec<(u32, str)> = []
-    for _ in 0..3000 {
+    let end = RunLoop.now() + 60.0
+    while RunLoop.now() < end {
         while next_page_event() is .Some(said) {
             let news: ShotNews = match said.it { .Loaded { .. } => .Loaded, .Failed { .. } => .Failed, _ => continue }
             if said.host == APART && all.goes_on(said.slot, news) is .Some(why) { ends.push((said.slot, why)) }
@@ -120,6 +122,7 @@ priv fn why_of(ends: [(u32, str)], slot: u32) -> str {
     "nothing"
 }
 
+@timeout(secs: 180)
 test "pages are drawn into files without a window, at once and each as it is in the end" {
     provide { std.sys.Host, Native, RunLoop } {
         let dir = std.r#test.TempDir.new_in("/tmp", "shots")?

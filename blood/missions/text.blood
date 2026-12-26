@@ -5,15 +5,7 @@ namespace missions
 fn trimmed(text: str) -> str { base.trimmed(text) }
 
 /// The first `most` characters.
-fn first(text: str, most: u64) -> str {
-    let at: u64 = 0
-    let left: u64 = most
-    while at < text.len() && left > 0 {
-        at += std.text.decode_char(text, at).len
-        left -= 1
-    }
-    text[0..at].clone()
-}
+fn first(text: str, most: u64) -> str { base.first_chars(text, most) }
 
 /// The trimmed text, unless nothing is left of it.
 fn filled(text: Option<str>) -> Option<str> {
@@ -60,13 +52,6 @@ fn noted_all(all: Vec<str>, between: str) -> str { std.text.join(all.map { one =
 
 /// The same but for upper and lower case.
 fn same(a: str, b: str) -> bool { std.text.lower(a) == std.text.lower(b) }
-
-/// Only the letters and digits, in lower case: how goals and questions are compared.
-fn search_key(text: str) -> str {
-    let out: str = ""
-    for c in std.text.lower(text).chars() { if std.text.is_alphanumeric(c) { std.text.push_scalar(mut out, c) } }
-    out
-}
 
 /// "s" unless there is one.
 fn plural(count: u64) -> str { if count == 1 { "" } else { "s" } }

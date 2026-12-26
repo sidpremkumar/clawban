@@ -42,6 +42,7 @@ The 29 tests of `rust/crates/clawban-integrations/src/process`, the 5 of `git`, 
 | `clawban-integrations/src/worktree/parse.rs` `git_lists_worktrees_with_spaces_and_locks` | `work/repos_tests.blood` "what git and lsof list is read" |
 | `clawban-integrations/src/worktree/parse.rs` `clove_lists_clones_in_every_shape` | `work/clove_tests.blood` "what Clove lists is read in every shape"; `work/repos_tests.blood` "a worktree is made by git or by Clove, with another name when the first is taken" |
 | `clawban-integrations/src/worktree/parse.rs` `sizes_are_in_bytes` | `work/repos_tests.blood` "a repository's worktrees are listed in order with their size, and why each has to stay" |
+| `clawban-integrations/src/worktree/parse.rs` `git_lists_changed_and_ignored_files` | `work/repos_tests.blood` "what git and lsof list is read" |
 | `clawban-integrations/src/worktree/paths.rs` `only_a_repos_own_folders_count` | `work/repos_tests.blood` "a locked worktree, a link, a repository itself and whatever lies elsewhere are never removed", "a worktree is made by git or by Clove, with another name when the first is taken" |
 | `clawban-integrations/src/worktree/paths.rs` `a_tilde_is_home` | `work/repos_tests.blood` "a repository's branches, files and default branch are git's", "a locked worktree, a link, a repository itself and whatever lies elsewhere are never removed" |
 | `clawban-integrations/src/worktree/state.rs` `nothing_is_deleted_without_a_confirmation_and_a_check` | not covered: there are no states and events; `remove_worktree` is the only code that removes, and its first line makes every check. `work/repos_tests.blood` "a worktree with work that is only there stays, and so does one that is in use" and "a locked worktree, a link, a repository itself and whatever lies elsewhere are never removed" see that nothing runs after a refusal |
@@ -72,7 +73,7 @@ The 29 tests of `rust/crates/clawban-integrations/src/process`, the 5 of `git`, 
 | `clawban-integrations/src/clove/tests.rs` `a_file_that_cannot_be_synced_leaves_the_old_one_and_nothing_else` | `work/others_tests.blood` "a file that can't be saved stays as it was with nothing beside it, and a folder that can't be synced is no failure" |
 | `clawban-integrations/src/clove/tests.rs` `a_folder_that_cannot_be_synced_is_no_failed_change` | `work/others_tests.blood` "a file that can't be saved stays as it was with nothing beside it, and a folder that can't be synced is no failure" |
 | `clawban-integrations/src/clove/tests.rs` `clove_repos_in_every_shape` | `work/clove_tests.blood` "what Clove lists is read in every shape"; `work/repos_tests.blood` "a repository's branches, files and default branch are git's" |
-| `clawban-integrations/src/clove/tests.rs` `a_failed_layout_says_what_to_do` | later: step 6: the words for a failed start belong to the package `t3` |
+| `clawban-integrations/src/clove/tests.rs` `a_failed_layout_says_what_to_do` | `mcp/tools/boards_tests.blood` "what to do about a failure goes by what it says" |
 
 Different from the Rust app, and meant to be:
 
@@ -84,5 +85,5 @@ Different from the Rust app, and meant to be:
 - What would be lost with a worktree keeps it: `work/repos_tests.blood` "what git ignores keeps a worktree, unless a tool or a build makes it again", "a folder is made again
   only when git ignores all of it, and tracks nothing in it", "a worktree stays when more is ignored in it than there are files or time to look at", "a clone stays for a stash,
   a branch or a commit that neither the remote nor the project has", "what the project still has may go with a clone, and is asked for again right before the removal". By the
-  user's own command: `engine/main/settling_tests.blood` "settling a card with its worktree keeps the worktree and its agent while anything in it would be lost".
+  user's own command: `engine/main/settling_tests.blood` "settling a card with its worktree keeps the worktree and its agent while anything in it would be lost (timed)".
 - Each reason why a worktree stays is given; that a dry run holds everything back: "in a dry run no worktree is made or removed, and no t3.json is changed".

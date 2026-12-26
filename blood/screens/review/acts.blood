@@ -82,7 +82,7 @@ pub fn PullScreen.went(mut s: PullScreen, n: u64, how: data.How, notes: Vec<str>
     let .Some(i) = s.acts.away.view_of().find_index({ one => one.0 == n }) else { return false }
     let (_, key, says) = s.acts.away[i].clone()
     let _ = s.acts.away.try_remove(i)
-    let is_unsure = match how { .Done => false, .Refused(it) => it.may_have_happened, .Gone(it) => it.may_have_acted }
+    let is_unsure = how.refusal() is .Some(no) && no.may_have_happened
     if s.acts.sent.went(n, how) is .Some(it) && is_unsure && !it.why.contains("Look on GitHub") { s.acts.sent.fails(key, "${it.why} Look on GitHub before you try again.", it.quoted) }
     if how is .Done {
         s.acts.done = .Some((key.clone(), says))
@@ -133,7 +133,7 @@ pub fn PullScreen.reopens(mut s: PullScreen, t: kit.Theme) {
 
 /// The page goes, and its boxes with it. The words stay.
 pub fn PullScreen.close(mut s: PullScreen) {
-    for i in 0..s.acts.boxes.len() { s.acts.boxes[i].close() }
+    for one in mut s.acts.boxes { one.close() }
     s.order()
 }
 

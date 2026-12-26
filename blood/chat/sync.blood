@@ -18,8 +18,8 @@ struct Sent { id: str, after: str, was_taken: bool = false, is_unsure: bool = fa
 /// `after` is the entry it was sent below.
 @derive(std.Json, Eq) pub struct Message { pub text: str, pub pictures: Vec<str> = [], pub after: str = "", pub is_blind: bool = false }
 
-/// An answer the engine hasn't taken yet, and the question as its page had it.
-struct Answered { item: str, text: str, was: Item, form: kit.FormDraft }
+/// An answer the engine hasn't taken yet, and the question as its page had it. `is_gone`: the question isn't in the chat any more, or was answered elsewhere.
+struct Answered { item: str, text: str, was: Item, form: kit.FormDraft, is_gone: bool = false }
 
 /// The newest entries, as the engine has them now. `more`: there are older ones. What was loaded above them stays.
 pub fn Talk.show(mut c: Talk, page: [Item], more: bool) {
@@ -36,7 +36,7 @@ pub fn Talk.show(mut c: Talk, page: [Item], more: bool) {
     list.truncate(at ?? 0)
     list.append_move([c.as_answered(i) for i in page])
     // A question that was answered elsewhere isn't asked again, whatever comes of the answer from here.
-    c.answers.retain { a => list.any({ i => i.id == a.item }) && !page.any({ i => i.id == a.item && !(i.state is .Waiting) }) }
+    for a in mut c.answers { if !list.any({ i => i.id == a.item }) || page.any({ i => i.id == a.item && !(i.state is .Waiting) }) { a.is_gone = true } }
     c.stand(move list)
 }
 
@@ -216,6 +216,9 @@ priv fn Talk.let_go(mut c: Talk, id: str) -> Option<(str, Vec<str>)> {
     m.held
 }
 
+/// What was typed for a question, in its one field or in those of its form.
+fn typed_in(own: str, form: kit.FormDraft) -> str { if own.trim() != "" { own.trim().clone() } else { std.text.join([one.trim().clone() for one in form.fields() if one.trim() != ""], "\n\n") } }
+
 /// Into the box, before what was typed since.
 fn Talk.give_back(mut c: Talk, text: str, move pictures: Vec<str>) {
     let typed = c.draft.markdown()
@@ -262,12 +265,18 @@ fn Talk.doubted(c: Talk) -> Option<str> {
 pub fn Screen.stop_went(mut s: Screen, key: str) { if s.talk_of(key) is .Some(ix) { s.talks[ix].stopping = false } }
 
 /// How the answer to question `item` went. When it didn't get through, or nobody knows, the question is as its page has it, with what
-/// was typed.
-pub fn Screen.answer_went(mut s: Screen, key: str, item: str, went: bool) {
+/// was typed. Where the question is gone or another one is on show, what surely didn't get through is in the message box.
+pub fn Screen.answer_went(mut s: Screen, key: str, item: str, went: Went) {
     let .Some(ix) = s.talk_of(key) else { return }
     let .Some(at) = s.talks[ix].answers.view_of().find_index({ a => a.item == item }) else { return }
     let .Some(a) = s.talks[ix].answers.try_remove(at) else { return }
-    if went { return }
-    s.talks[ix].put(a.was)
-    if s.talks[ix].waiting() is .Some(now) && s.talks[ix].items[now].id == item { s.talks[ix].own.set(a.text); s.talks[ix].form = a.form.clone() }
+    if went is .Did { return }
+    // Never what was typed for a secret: the box is kept on disk.
+    let may_return = went is .Not && !(a.was.body is .Question { secret: true, .. })
+    if !a.is_gone { s.talks[ix].put(a.was) }
+    if !a.is_gone && s.talks[ix].waiting() is .Some(now) && s.talks[ix].items[now].id == item {
+        s.talks[ix].own.set(a.text)
+        s.talks[ix].form = a.form.clone()
+        s.talks[ix].is_refused = may_return
+    } else if may_return { s.talks[ix].give_back(typed_in(a.text, a.form), []) }
 }

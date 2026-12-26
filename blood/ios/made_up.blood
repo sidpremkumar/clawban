@@ -272,7 +272,7 @@ priv fn MadeUp.answer(mut m: MadeUp, to: base.TextId<base.of.Thread>, request: s
     let .Some(at) = m.talk(to) else { fail data.Refused { why: "That chat is gone." } }
     let .Some(asked) = m.talks[at].requests.find({ r => r.id == request }) else { fail data.Refused { why: "That question has its answer." } }
     // A secret goes to the agent and stands nowhere.
-    let said: str = if asked.kind is .Secret { "what you gave me" } else { words.clone() }
+    let said: str = if asked.kind is .Secret { if words == "" { "I won't get that" } else { "what you gave me" } } else { words.clone() }
     m.send(to, said)?
     m.talks[at].requests = []
     for b in 0..m.boards.len() {

@@ -32,7 +32,7 @@ test "turning Clove on and off again leaves each byte of a t3.json as it was" {
     assert off(on("{}")).is_none()
     let new = std.text.from_utf8_lossy(with_clove(.None)?)
     let doc = std.json.Doc.parse(new)?
-    let layout = doc.root().get(LAYOUT) ?? fail refused("no layout")
+    let layout = doc.root().get(LAYOUT) ?? fail outside.refused("no layout")
     assert path_in(layout, ["create"]) == .Some(CREATE) && path_in(layout, ["remove"]) == .Some(REMOVE) && off(new).is_none()
     let first = "{\n  \"worktreeLayout\": { \"create\": \"clove new x\" },\n  \"iconPath\": \"a.png\"\n}"
     assert off(first) == .Some("{\n  \"iconPath\": \"a.png\"\n}")
@@ -43,9 +43,9 @@ test "Clove goes into a t3.json and out again with every other key, their order 
         T3_FILE, r#"{"zeta": 1, "alpha": {"z": [1, 2.50, 1e3], "a": "\u00e9 é"}, "mid": null}"#, "{\n\t\"b\": 2,\n\t\"a\": 1\n}", "{\r\n  \"b\": 2,\r\n  \"a\": 1\r\n}\r\n"
         "{ \"b\" :2 ,\n\n   \"a\":[ ],\"$$schema\":\"x\" }\n\n", "  {\n\"scripts\": [\n{\"worktreeLayout\": 5}\n]}"
     ] {
-        let (_, was) = json.root_of(std.bytes.of_str(text)) ?? fail refused("no file")
+        let (_, was) = json.root_of(std.bytes.of_str(text)) ?? fail outside.refused("no file")
         let with = on(text)
-        let (_, now) = json.root_of(std.bytes.of_str(with)) ?? fail refused(with)
+        let (_, now) = json.root_of(std.bytes.of_str(with)) ?? fail outside.refused(with)
         let keys: Vec<str> = [m.key.clone() for m in was.members()]
         keys.push(LAYOUT.clone())
         assert [m.key.clone() for m in now.members()] == keys

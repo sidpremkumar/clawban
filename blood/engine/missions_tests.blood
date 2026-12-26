@@ -183,9 +183,10 @@ fn paused() -> data.BridgeRow { row(true, .Continue { mission: MISSION, title: "
 
 /// Every state of the file that an engine which ends at any moment could leave. With `is_over` it ended before it saved.
 layer Remembers(states: Shared<std.sync.Mutex<Vec<data.Workspace>>>, is_over: bool): Keeper needs { std.sys.Fs, std.sys.Random } {
-    fn save(home: str, boards: json.Kept<data.Workspace>) fails { data.Refused } {
+    fn save(home: str, boards: json.Kept<data.Workspace>) -> Option<str> fails { data.Refused } {
         if is_over { fail data.Refused { why: "Nothing was changed. The engine ended." } }
         Shared.with_mutex(states) { mut all => all.push(boards.value.clone()) }
+        .None
     }
     fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused } {}
     fn folder(home: str, which: Which) -> files.Folder fails { data.Refused } { files.Folder.open(std.path.join(home, "logs")) catch { e => fail data.Refused { why: e.text() } } }

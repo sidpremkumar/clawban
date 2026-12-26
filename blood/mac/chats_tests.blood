@@ -124,6 +124,25 @@ test "a message with a picture comes back whole when it can't go, and an answer 
     assert r.a.window.orders == [ToLink.Act { n: r.a.window.count, command: .Agent(.Answer { thread: chat_of("captain-1"), request: "q", picked: ["Red", "Blue"], text: .None }) }]
 }
 
+test "an answer refused as the question was answered elsewhere is in the box, whichever the window hears first" {
+    for page_first in [true, false] {
+        let r = rig()
+        r.page(boards(1))
+        r.board(1)
+        r.chat(1, [entry("a", .Agent, "The pier is ready.")], [data.Request { id: "q", kind: .Question, text: "Which colour?" }])
+        r.hear(.Chat { it: .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Green" } } } })
+        let _ = r.commands()
+        r.hear(.Chat { it: .Reply })
+        let sent = r.commands()
+        assert sent.len() == 1 && r.draft() == ""
+        let done = data.ChatItem { body: .Question { kind: .Question, choices: [], answer: "Blue" }, ..entry("q", .Agent, "Which colour?") }
+        if page_first { r.chat(1, [done.clone()]) }
+        r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "That question isn't open any more." }) })
+        r.chat(1, [done])
+        assert r.draft() == "Green" && r.says("Blue") && r.says("That question isn't open any more.") && r.commands().is_empty()
+    }
+}
+
 test "a secret typed in a chat is gone with another board, the Bridge, another tab, the box in its place, a closed panel, a closed window and no engine" {
     for way in 0..7u64 {
         let r = rig()
@@ -186,6 +205,21 @@ test "a secret stays in a chat's field while the chat goes on, and goes to the a
     let sent = r.commands()
     assert sent.len() == 1 && sent[0].1 == .Agent(.Answer { thread: chat_of("captain-1"), request: "k", picked: [], text: .Some("made-up-key") })
     assert !r.leaks("made-up-key")
+}
+
+test "a secret that is declined in a chat reaches the engine without a word of what was typed" {
+    let r = rig()
+    r.page(boards(1))
+    r.board(1)
+    r.chat(1, [], [data.Request { id: "k", kind: .Secret, text: "The key?" }])
+    r.hear(.Chat { it: .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } } })
+    let _ = r.commands()
+    r.press("Decline")
+    assert !r.leaks("made-up-key")
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Agent(.Answer { thread: chat_of("captain-1"), request: "k", picked: [], text: .None })
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "It wasn't taken." }) })
+    assert r.says("The key?") && r.says("It wasn't taken.") && r.draft() == "" && !r.leaks("made-up-key")
 }
 
 test "a message that waits for the end of the turn shows once and says so, and the same again is another one" {
@@ -315,6 +349,39 @@ test "a window that closes and opens again has the draft in its box, and a messa
         r.hear(if id == 2 { .Reopened } else { .Tray { what: .Open } })
         let again = shell.App.asks(mut r.a)
         assert r.draft() == "Light the lamp" && again.any({ ask => ask is .Box { order: .Edit { fresh: true, .. }, .. } }) && again.any({ ask => ask is .Picture { id: found, path: "/tmp/pier.png", .. } && found == id })
+    }
+}
+
+test "a chat's pictures are let go when no chat follows it, with another board, the Bridge, another tab or a closed panel, and are read again with the chat, whose draft stayed" {
+    for way in 0..4u64 {
+        let r = rig()
+        r.page(boards(2))
+        r.board(1)
+        let said = [data.ChatItem { pictures: [data.ChatPicture { name: "Pier", path: "/tmp/pier.png" }], ..entry("a", .User, "The pier is ready.") }]
+        r.chat(1, said)
+        for heard in [kit.composer.Heard.PictureComing, .PastePicture { path: "/tmp/lamp.png" }] { r.hear(.Chat { it: .Typed { slot: 2, heard: heard.clone() } }) }
+        r.hear(.Chat { it: .Typed { slot: 2, heard: .Text { edit: 100_000, text: "Light the lamp", links: [], from: 0, to: 0, height: 20.0 } } })
+        assert shell.App.asks(mut r.a).any({ ask => ask is .Picture { id: 1, .. } })
+        match way {
+            0 => r.hear(.Side { what: .Go(.Board(number(2))) })
+            1 => r.hear(.Side { what: .Go(.Bridge) })
+            2 => r.hear(.Panel { what: .Tab { tab: .Inbox, focus: .None } })
+            _ => r.hear(.Captain)
+        }
+        let gone = shell.App.asks(mut r.a)
+        std.test.assert_eq("way $way: let go", gone.any({ ask => ask is .DropPicture { id: 1, .. } }), true)
+        // The file of the pasted one stays, as it isn't sent yet.
+        std.test.assert_eq("way $way: no file goes", gone.any({ ask => ask is .Box { order: .Forget { .. }, .. } }), false)
+        match way {
+            0 | 1 => r.hear(.Side { what: .Go(.Board(number(1))) })
+            2 => r.hear(.Panel { what: .Tab { tab: .Chat, focus: .None } })
+            _ => r.hear(.Captain)
+        }
+        r.board(1)
+        r.chat(1, said)
+        let again = shell.App.asks(mut r.a)
+        for wanted in ["/tmp/pier.png", "/tmp/lamp.png"] { std.test.assert_eq("way $way: $wanted is read again", again.any({ ask => ask is .Picture { path, .. } && path == wanted }), true) }
+        assert r.draft() == "Light the lamp" && r.a.window.chats.screen.unsent()[0].pictures == ["/tmp/lamp.png"]
     }
 }
 

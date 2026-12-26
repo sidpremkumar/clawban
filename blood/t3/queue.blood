@@ -13,8 +13,9 @@ LEFT JOIN orchestration_v2_projection_messages m ON m.message_id = json_extract(
 WHERE r.thread_id = ?1 AND r.status = 'queued'
 ORDER BY COALESCE(json_extract(r.payload_json, '$.queuePosition'), 1e9), r.ordinal"
 
+/// The plus has SQLite look for the few by status instead of going back through every run of an idle thread.
 const ACTIVE: str = "SELECT run_id FROM orchestration_v2_projection_runs
-WHERE thread_id = ?1 AND status IN ('preparing', 'starting', 'running', 'waiting') ORDER BY ordinal DESC LIMIT 1"
+WHERE thread_id = ?1 AND status IN ('preparing', 'starting', 'running', 'waiting') ORDER BY +ordinal DESC LIMIT 1"
 
 /// The agent has taken this one out of the queue: it works on it, or did.
 const TAKEN: str = "SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = ?1 AND run_id = ?2 AND status NOT IN ('queued', 'cancelled')"

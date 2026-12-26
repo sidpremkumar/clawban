@@ -13,6 +13,9 @@ const SHIPPED_PORT: u16 = 47_821
     /// How long those that go on have after the engine's end.
     pub grace_ms: u64 = 20_000
 }
+/// So many of the workers get every call that they can take. The others only get one while these are all at work: each keeps the memory that its
+/// largest call took.
+const FEW: u64 = 4
 /// Connections over the limit that are told so. Any more are just closed.
 const MOST_REFUSED: u64 = 16
 
@@ -58,6 +61,10 @@ struct Server {
     /// The listener, while anybody new is let in.
     door: Option<i32>
     open: Map<u64, State>
+    /// The calls that no worker has yet, and those that one has, with whether it is one of the few. A call counts until its worker is done with it,
+    /// also when its caller is gone.
+    line: Vec<Job> = []
+    out: Map<u64, bool> = Map.new()
     /// By when it ends, once the engine is gone.
     until: Option<u64>
 }
@@ -84,15 +91,16 @@ pub fn serve(move listener: std.os.Fd, folder: files.Folder, limits: Limits, is_
     let (s, hub): (Server, engine.Hub) = Server.new(move listener, limits)?
     let bell: std.sys.Waker = hub.bell() catch { _ => fail data.Refused { why: "The MCP server can't wait for its calls." } }
     defer std.sys.Waker.release(move bell)
-    let (jobs, told): (std.sync.Channel<Job>, std.sync.Channel<Told>) = (std.sync.Channel.unbounded<Job>(), std.sync.Channel.unbounded<Told>())
-    defer { std.sync.Channel.release(move jobs); std.sync.Channel.release(move told) }
+    let (jobs, more, told): (std.sync.Channel<Job>, std.sync.Channel<Job>, std.sync.Channel<Told>) = (std.sync.Channel.unbounded<Job>(), std.sync.Channel.unbounded<Job>(), std.sync.Channel.unbounded<Told>())
+    defer { std.sync.Channel.release(move jobs); std.sync.Channel.release(move more); std.sync.Channel.release(move told) }
     let done: Result<(), data.Refused> = scope {
         // The first of them listens to the engine.
-        let others = fork { std.tasks.parallel_for(limits.workers + 1, { i => if i == 0 { watch(told, bell) } else { work(jobs, told, bell) } }) }
-        let done: Result<(), data.Refused> = try s.run(mut hub, folder, jobs, told)
+        let others = fork { std.tasks.parallel_for(limits.workers + 1, { i => if i == 0 { watch(told, bell) } else if i <= FEW { work(jobs, told, bell) } else { work(more, told, bell) } }) }
+        let done: Result<(), data.Refused> = try s.run(mut hub, folder, jobs, more, told)
         s.shut(mut hub)
         s.withdraw(folder)
         jobs.close()
+        more.close()
         if is_program {
             if done is .Err(why) { std.sys.Stdio.eprintln(why.why) }
             std.os.exit(if done.is_ok() { 0 } else { 1 })
@@ -169,14 +177,14 @@ priv fn note(reason: str, asked: Request, known: data.Known) needs { Notes } {
     }
 }
 
-priv fn Server.run(mut s: Server, mut hub: engine.Hub, folder: files.Folder, jobs: std.sync.Channel<Job>, told: std.sync.Channel<Told>)
+priv fn Server.run(mut s: Server, mut hub: engine.Hub, folder: files.Folder, jobs: std.sync.Channel<Job>, more: std.sync.Channel<Job>, told: std.sync.Channel<Told>)
     needs { Sockets, std.sys.Fs, std.sys.Random, std.sys.Stdio, files.Notes } fails { data.Refused } {
     while !s.is_over() {
         let events: Vec<engine.Happened> = hub.next(s.until ?? engine.FOREVER) catch { e => fail data.Refused { why: "The MCP server can't go on: ${e.kind.message()}" } }
         for what in events {
             match what {
                 .Knock => s.let_in(mut hub)
-                .Came { id } => s.came(mut hub, id, jobs)
+                .Came { id } => s.came(mut hub, id)
                 .Gone { id } => { let _ = s.open.remove(id) }
                 .Due { .. } => {}
             }
@@ -185,14 +193,34 @@ priv fn Server.run(mut s: Server, mut hub: engine.Hub, folder: files.Folder, job
             match what {
                 // Only now, so that nobody finds a server without an engine.
                 .Ready => s.write_address(folder)?
-                .Answer { id, text } => if s.open.contains(id) { s.say(mut hub, id, text) }
+                .Answer { id, text } => {
+                    let _ = s.out.remove(id)
+                    if s.open.contains(id) { s.say(mut hub, id, text) }
+                }
                 .Over => {
                     s.end(mut hub)
                     s.withdraw(folder)
                 }
             }
         }
+        s.hand_out(jobs, more)
     }
+}
+
+/// Gives the calls that wait to workers, the oldest first, as far as there are any free.
+fn Server.hand_out(mut s: Server, jobs: std.sync.Channel<Job>, more: std.sync.Channel<Job>) {
+    while !s.line.is_empty() && s.next() is .Some(few) {
+        let .Some(job) = s.line.try_remove(0) else { break }
+        s.out.insert(job.id, few)
+        let _ = if few { jobs.send(move job) } else { more.send(move job) }
+    }
+}
+
+/// Whether one of the few gets the next call, or else one of the others. `.None` while all are at work.
+fn Server.next(s: Server) -> Option<bool> {
+    let few: u64 = s.out.values().filter({ is => is }).len()
+    let most: u64 = std.num.min(FEW, s.limits.workers)
+    if few < most { .Some(true) } else if s.out.len() - few < s.limits.workers - most { .Some(false) } else { .None }
 }
 
 priv fn Server.is_over(s: Server) -> bool needs { std.sys.Clock } { if s.until is .Some(until) { s.open.is_empty() || std.sys.Clock.now() >= until } else { false } }
@@ -251,7 +279,7 @@ priv fn Server.say(mut s: Server, mut hub: engine.Hub, id: u64, text: str) needs
     hub.say(id, text, true)
 }
 
-fn Server.came(mut s: Server, mut hub: engine.Hub, id: u64, jobs: std.sync.Channel<Job>) needs { Sockets } {
+fn Server.came(mut s: Server, mut hub: engine.Hub, id: u64) needs { Sockets } {
     let .Some(.Reading { head, looked_at }) = s.open.get_cloned(id) else {
         // Whoever has asked has nothing more to say.
         if hub.input(id).len > MOST_BODY + MOST_HEAD { hub.drop(id); let _ = s.open.remove(id) }
@@ -276,7 +304,7 @@ fn Server.came(mut s: Server, mut hub: engine.Hub, id: u64, jobs: std.sync.Chann
     if shown == .Own && asks is .Said(text) { return s.say(mut hub, id, text) }
     s.open.insert(id, .Waiting)
     hub.keep(id, engine.FOREVER)
-    let _ = jobs.send(Job { id, asks, shown: if shown is .Other(hash) { .Some(hash.clone()) } else { .None } })
+    s.line.push(Job { id, asks, shown: if shown is .Other(hash) { .Some(hash.clone()) } else { .None } })
 }
 
 /// The answer to whoever gets none, whatever the rest says.

@@ -35,12 +35,8 @@ pub fn proof_in(body: str) -> Option<str> {
 priv fn kept(lines: Vec<str>) -> Option<str> {
     let all = std.text.join(lines, "\n").trim()
     if all.is_empty() { return .None }
-    let count: u64 = 0
-    for (at, _) in all.char_indices() {
-        if count == PROOF { return .Some("${all[..at].trim()}…") }
-        count += 1
-    }
-    .Some(all.clone())
+    let first = base.first_chars(all, PROOF)
+    .Some(if first.len() == all.len() { first } else { "${first.trim()}…" })
 }
 
 /// The level of a Markdown heading, and its title in small letters without decoration.

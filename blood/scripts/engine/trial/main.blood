@@ -3,7 +3,7 @@
 /// With `WITH_SERVER` it keeps the MCP server running beside it, for `scripts/mcp/check.sh`. The panes' tokens in that folder count, and
 /// a refused tool goes into the log there, as with the real one. A few threads there wait for somebody's answer.
 /// Without that server, Linear is asked at once and never answers, as an app in trouble does. A message to `trap` is a mistake of ours that ends the engine.
-/// With `DIES_AT`, a number from 1 on, it kills itself right before that change to a file or a folder, for `back.py`.
+/// With `DIES_AT`, a number from 1 on, it kills itself right before that change to a file or a folder, for `check.py`.
 namespace engine.trial
 
 priv fn nothing() -> outside.Failed { outside.Failed { fault: .NotReady, why: "This is a trial, with nothing outside." } }
@@ -174,7 +174,7 @@ priv fn begin() -> u8 needs { Needs } {
         defer Shared.release_mutex<keys.Redactor>(move redactor)
         let panes: Shared<std.sync.Mutex<rex.Known>> = Shared.new_mutex<rex.Known>(rex.Known.new())
         defer Shared.release_mutex<rex.Known>(move panes)
-        let denials: std.sync.Channel<data.Denial> = std.sync.Channel.new<data.Denial>(64)
+        let denials: std.sync.Channel<data.Denial> = std.sync.Channel.new<data.Denial>(4_096)
         defer std.sync.Channel.release(move denials)
         let denied: std.sync.Sink<data.Denial> = denials.sink()
         defer denied.release()

@@ -109,9 +109,9 @@ test "a chat comes in pages, the newest first, each from the oldest to the newes
 
 test "what an agent is given and gives is cut, and secrets go before that" {
     provide { std.sys.Host, Sqlite, Writer } {
-        assert capped("") == "" && capped("short") == "short"
+        assert base.capped("", LONGEST_OUTPUT) == "" && base.capped("short", LONGEST_OUTPUT) == "short"
         let long = std.text.join(["é" for i in 0..6_005], "")
-        assert capped(long).ends_with("é\n… (5 more characters)")
+        assert base.capped(long, LONGEST_OUTPUT).ends_with("é\n… (5 more characters)")
         // The secret lies across the place where the output is cut, and where a line is.
         let output = "${std.text.join(["y" for i in 0..5_992], "")} hunter2hunter2"
         let command = "curl ${std.text.join(["x" for i in 0..58], "")} hunter2hunter2"
@@ -169,6 +169,31 @@ test "a message says who it is from, and only what came through Clawban can be s
         assert old[1].by == .Captain && old[1].text == "The sharing card is ready for review."
         let typed = page_of("t", rows_of([("user_message", "completed", "{\"createdBy\":\"user\",\"text\":\"[Master] hi\"}")]))?.items
         assert typed[0].by == .User && typed[0].text == "[Master] hi"
+    }
+}
+
+priv fn message(by: str, text: str) -> (str, str, str) { ("user_message", "completed", "{\"createdBy\":\"$by\",\"text\":${quoted(text)}}") }
+
+test "the first message that Clawban begins a chat with is its own, and what a user pastes of it is theirs" {
+    let fence = base.Fence.new(std.Uuid { hi: 1, lo: 7 })
+    let (line, tag) = (fence.instruction(), fence.inline("Mend it"))
+    let card = "$line\n\n# $tag\n\n${data.CARD_PLACE}your own git worktree on a fresh branch. Make the change.${data.CARD_ENDS}"
+    let review = "${data.REVIEW_BEGINS}do not edit files. $line\n\nTitle: $tag"
+    // In turn: as the first message, later on, and typed in T3.
+    let cases: Vec<(str, bool)> = [
+        (card.clone(), true), (review.clone(), true), ("# Mend it\n\n${data.CARD_PLACE}the project's own folder.${data.CARD_ENDS}", true), (line.clone(), false), (tag.clone(), false), ("$line\n\n$tag", false), ("Why does it say \"$line\"?", false)
+        ("See this:\n\n$card", false), ("$card\n\nWhat is that?", false), ("What is this? $review", false), ("Mend it.${data.CARD_ENDS}", false), ("a\n\n${data.CARD_PLACE}a shed", false)
+    ]
+    provide { std.sys.Host, Sqlite, Writer } {
+        for (text, is_ours) in cases {
+            let items = page_of("t", rows_of([message("agent", text), message("agent", text), message("user", text)]))?.items
+            std.test.assert_eq(text, items[0].by == .Instructions, is_ours)
+            for item in items[1..] { std.test.assert_eq(text, item.by == .User && item.text == text, true) }
+            // The first of a page that has more before it isn't the first of the chat.
+            let last = page_of("t", rows_of([message("agent", text), message("agent", text)]), 1)?
+            assert last.more && last.items[0].by == .User
+            assert page_of("t", rows_of([message("user", text)]))?.items[0].by == .User
+        }
     }
 }
 

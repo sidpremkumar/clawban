@@ -68,10 +68,11 @@ test "what an engine left in a seat ends when somebody sits down or the user emp
 /// The engine ends at one of its saves: `at` of them went well, and of the next one the file has all or nothing.
 @derive(Copy) struct Fate { saves: u64, at: u64, is_written: bool }
 layer Mortal(fate: Shared<std.sync.Mutex<Fate>>): Keeper needs { Keeper } {
-    fn save(home: str, boards: json.Kept<data.Workspace>) fails { data.Refused } {
+    fn save(home: str, boards: json.Kept<data.Workspace>) -> Option<str> fails { data.Refused } {
         let (is_last, is_over, is_written): (bool, bool, bool) = Shared.with_mutex(fate) { mut f => { f.saves += 1; (f.saves == f.at + 1, f.saves > f.at, f.is_written) } }
-        if !is_over || is_last && is_written { Keeper.save(home, boards)? }
+        if !is_over || is_last && is_written { let _ = Keeper.save(home, boards)? }
         if is_over { fail data.Refused { why: "The engine ended." } }
+        .None
     }
     fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused } { Keeper.save_settings(home, settings, at)? }
     fn folder(home: str, which: Which) -> files.Folder fails { data.Refused } { Keeper.folder(home, which)? }

@@ -11,15 +11,15 @@ pub shareable extern service ChanSys {
 
 pub layer LiveChannels(home: str): outside.Channels needs { ChanSys } {
     fn open(spec: outside.ChannelOpen) -> outside.ChannelProc fails { outside.Failed } {
-        if !spec.approved { fail refused("MCP server ${spec.server} has not been approved.") }
-        if spec.program.is_empty() { fail refused("MCP server requires an executable path.") }
+        if !spec.approved { fail outside.refused("MCP server ${spec.server} has not been approved.") }
+        if spec.program.is_empty() { fail outside.refused("MCP server requires an executable path.") }
         let words: Vec<str> = [spec.program.clone()]
         for a in spec.args { words.push(a.clone()) }
         let env: Vec<str> = ["PATH=$PATH_FIRST", "LANG=en_US.UTF-8"]
         if !home.is_empty() { env.push("HOME=$home") }
         for (k, v) in spec.env { if k != "CLAWBAN_HOME" { env.push("$k=$v") } }
         let cwd: Vec<str> = [spec.cwd.clone()]
-        if has_nul(words) || has_nul(env) || has_nul(cwd) { fail refused("MCP command contains a NUL byte.") }
+        if has_nul(words) || has_nul(env) || has_nul(cwd) { fail outside.refused("MCP command contains a NUL byte.") }
         let (pid, err): (u32, i32) = (0, 0)
         let id = ChanSys.open(ended(words), ended(env), ended(cwd), mut pid, mut err)
         if id == 0 { fail outside.Failed { fault: .Refused, why: "Could not start MCP server.", quoted: (std.os.Errno { code: err }).message() } }

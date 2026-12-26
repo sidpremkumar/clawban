@@ -14,7 +14,7 @@ const HEARS_NS: u64 = 10_000_000_000
 /// A connection, and what it sent so far.
 struct Caller { fd: i32, sent: std.bytes.Bytes, since: u64 }
 
-priv fn cant_listen() -> outside.Failed { failed(.Unreachable, "Clawban couldn't listen for the browser. Try again.") }
+priv fn cant_listen() -> outside.Failed { outside.failed(.Unreachable, "Clawban couldn't listen for the browser. Try again.") }
 
 /// On a port that macOS picks.
 priv fn listen() -> std.os.Fd needs { std.sys.Net } fails { outside.Failed } {
@@ -37,8 +37,8 @@ priv fn caught(listener: std.os.Fd, state: str, goes_on: || -> bool) -> outside.
     loop {
         let now: u64 = std.sys.Clock.now()
         // First, so that a redirect that comes too late is refused even if it is there already.
-        if now - start >= PATIENCE_NS { fail failed(.TimedOut, "Linear sign-in timed out. Try again.") }
-        if !goes_on() { fail failed(.NotReady, "The Linear sign-in was called off.") }
+        if now - start >= PATIENCE_NS { fail outside.failed(.TimedOut, "Linear sign-in timed out. Try again.") }
+        if !goes_on() { fail outside.failed(.NotReady, "The Linear sign-in was called off.") }
         while callers.len() < MOST_CALLERS {
             let came: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.accept_nonblocking(listener)
             match move came {
@@ -109,6 +109,6 @@ priv fn read(request: str, state: str) -> (str, str, Option<Result<outside.Secre
     }
     if words[0] != "GET" || target[0..at] != CALLBACK || said.lookup("state") != .Some(state.clone()) { return ("404 Not Found", "Not found.", .None) }
     let code: Result<outside.Secret, outside.Failed> = if said.lookup("error") is .Some(why) { .Err(no_sign_in(said.lookup("error_description") ?? why, [state.clone()])) }
-        else if said.lookup("code") is .Some(code) { .Ok(outside.Secret.new(code)) } else { .Err(failed(.Refused, "Linear sign-in failed: the reply didn't match the request.")) }
+        else if said.lookup("code") is .Some(code) { .Ok(outside.Secret.new(code)) } else { .Err(outside.failed(.Refused, "Linear sign-in failed: the reply didn't match the request.")) }
     ("200 OK", if code.is_ok() { "Signed in to Linear. You can close this tab and go back to Clawban." } else { "Linear sign-in didn't finish. You can close this tab." }, .Some(code))
 }

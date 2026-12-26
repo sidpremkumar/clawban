@@ -26,7 +26,7 @@ pub fn Opened.refusal(found: Opened, folder: str) -> Option<Refused> {
             why: "Your boards aren't in their folder any more, and Clawban wrote nothing. Put them back and open Clawban again. To begin anew, move the file ending in .had-boards beside the folder away too."
             quoted: folder.clone()
         })
-        .OldSwift => .Some(Refused { why: "Your boards are from an older Clawban. Open Clawban 0.1.515 or newer once, then open this one again." })
+        .OldSwift => .Some(Refused { why: "Your boards are from an older Clawban. Get Clawban 0.1.515 from its releases on GitHub, open it once and let it update. Until then your boards stay as they are." })
         .Unreadable { why } => .Some(Refused { why: "Your boards can't be read, and Clawban wrote nothing.", quoted: "$folder: $why" })
     }
 }
@@ -108,6 +108,12 @@ pub fn Opened.refusal(found: Opened, folder: str) -> Option<Refused> {
 /// How the key of a note begins that a sync keeps in `linear_sync`, among the issues, while it has an issue made for that card:
 /// `new:`, the card, when Linear was asked, and the id made up for the issue.
 pub fn issue_note(card: base.Id<base.of.Card>) -> str { "new:${card.text()}:" }
+
+pub fn Workspace.board(w: Workspace, id: base.Id<base.of.Board>) -> Option<Board> { .Some(w.boards.find({ b => b.value.id == id })?.value) }
+/// A mission of that board, whatever its phase.
+pub fn Workspace.mission(w: Workspace, board: base.Id<base.of.Board>, id: base.Id<base.of.Mission>) -> Option<Mission> {
+    .Some(w.missions.get_view(board.text())?.find({ m => m.value.id == id })?.value)
+}
 
 /// The threads of everybody with a seat, on any board. They outlive any card, so nothing settles them for one.
 pub fn Workspace.live_coordinators(w: Workspace) -> Vec<base.TextId<base.of.Thread>> {

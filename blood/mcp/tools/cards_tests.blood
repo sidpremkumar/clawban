@@ -33,7 +33,7 @@ test "cards are added all or none, in one change" {
 test "a whole brief isn't called thin" {
     let notes: str = "Goal: ${std.text.repeat("all of it ", 30)} Done when: it works"
     assert !with_engine(world(), a_call("add_cards", "{\"board\":\"Garden\",\"cards\":[{\"title\":\"Whole\",\"notes\":\"$notes\"}]}", .Agent, false), made([11])).words().contains("too thin")
-    assert is_thin("Done when: it works") && is_thin(std.text.repeat("all of it ", 30)) && !is_thin(notes)
+    assert data.is_thin("Done when: it works") && data.is_thin(std.text.repeat("all of it ", 30)) && !data.is_thin(notes)
 }
 
 test "a card is changed in one step, and only what is new" {

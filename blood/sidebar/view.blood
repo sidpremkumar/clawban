@@ -8,10 +8,12 @@ priv const PINNED: f32 = 240.0
 
 /// `key` is the last part of `s.at`.
 pub fn draw(mut v: ui.View<In>, key: str, s: Sidebar, t: kit.Theme) {
-    if s.hidden { return }
-    v.row(key, ui.Box { w: kit.pt(s.width), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Sidebar)) }) }) { mut v =>
+    let look = ui.Style { bg: .Some(t.color(.Sidebar)), clip_children: true, transition: s.slide.slide(s.stands(), v.now_ns) }
+    v.row(key, ui.Box { w: kit.pt(s.wide()), h: .Fill, style: v.style(look) }) { mut v =>
+        v.spring_size()
+        if s.hidden { return }
         v.describe(0, "Sidebar")
-        v.col("inside", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("inside", ui.Box { w: kit.pt(s.width - kit.EDGE_WIDE), h: .Fill }) { mut v =>
             // Room at the left for the window's own three buttons.
             v.row("top", ui.Box { h: kit.pt(kit.TOP_BAR), align: .Center, justify: .End, gap: 4.0, pad: ui.Insets.xy(SIDE, 0.0) }) { mut v =>
                 draw_nav(mut v, s, t)
@@ -32,8 +34,8 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Sidebar, t: kit.Theme) {
 
 /// Back, Forward and New.
 priv fn draw_nav(mut v: ui.View<In>, s: Sidebar, t: kit.Theme) {
-    kit.icon_button(mut v, "back", "Back", "chevron.left", kit.ButtonLook { tip: "Back (⌘[ or the mouse's back button)", disabled: !s.can_back }, t, .Back)
-    kit.icon_button(mut v, "forward", "Forward", "chevron.right", kit.ButtonLook { tip: "Forward (⌘] or the mouse's forward button)", disabled: !s.can_forward }, t, .Forward)
+    kit.icon_button(mut v, "back", "Back", "chevron.left", kit.ButtonLook { tip: "Back (⌘[ or the mouse's back button)", disabled: !s.can_back }, t, .Give(.Back))
+    kit.icon_button(mut v, "forward", "Forward", "chevron.right", kit.ButtonLook { tip: "Forward (⌘] or the mouse's forward button)", disabled: !s.can_forward }, t, .Give(.Forward))
     kit.icon_button(mut v, "new", "New", "plus", kit.ButtonLook { tip: "New board (⇧⌘N) or sidebar section" }, t, .Menu { of: .New, at: .None })
 }
 
@@ -55,7 +57,7 @@ priv fn heard(s: Sidebar, what: Moving, e: ui.InputEvent) -> ui.Reply<In> {
     let of: Of = match what { .Board(id) => .Board(id), .Section(id) => .Section(id) }
     let free = s.hold is .Free
     if kit.menu_press(e) is .Some(press) { return menu_of(of, press) }
-    if s.names && e.mods.cmd && e.kind is .Down { button: .Left, .. } && what is .Board(id) { return .Send(.NameBoard(id)) }
+    if s.names && e.mods.cmd && e.kind is .Down { button: .Left, .. } && what is .Board(id) { return .Send(.Give(.Name(id))) }
     match e.kind {
         .Down { button, .. } => if button is .Left { .Send(.Down { what, x, y }) } else { .Pass }
         .Move => if free { .Pass } else { .Send(.Move { x, y }) }
@@ -179,7 +181,7 @@ priv fn draw_fold(mut v: ui.View<In>, s: Sidebar, part: Part, count: u64, t: kit
 /// A project to make a board for. Grey, so that it reads as an offer and not as one of the user's boards.
 priv fn draw_offer(mut v: ui.View<In>, p: data.Named, t: kit.Theme) {
     v.stack("row", ui.Box { h: high(t), style: v.style(ui.Style { bg: .Some(t.wash(0.04)), radius: kit.RADIUS_MD }) }) { mut v =>
-        kit.pressable(mut v, if p.more == "" { p.name } else { "${p.name}, ${p.more}" }, kit.RowLook { help: "Make a board for ${p.name} and start its captain" }, t, .NewBoardFor { project: p.id.clone() })
+        kit.pressable(mut v, if p.more == "" { p.name } else { "${p.name}, ${p.more}" }, kit.RowLook { help: "Make a board for ${p.name} and start its captain" }, t, .Give(.NewBoardFor { project: p.id.clone() }))
         let of: Of = .Offer { project: p.id.clone() }
         v.on_input { move e => row_heard(of, e) }
         kit.row_face(mut v, SIDE, 7.0) { mut v =>
@@ -189,7 +191,7 @@ priv fn draw_offer(mut v: ui.View<In>, p: data.Named, t: kit.Theme) {
             v.spacer("room", kit.pt(t.icon_button()), .Fill)
         }
         v.row("tools", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { right: 5.0 } }) { mut v =>
-            kit.icon_button(mut v, "dismiss", "Don't suggest this project", "xmark", kit.ButtonLook {}, t, .Unsuggest { project: p.id.clone() })
+            kit.icon_button(mut v, "dismiss", "Don't suggest this project", "xmark", kit.ButtonLook {}, t, .Give(.Unsuggest { project: p.id.clone() }))
         }
     }
 }
@@ -198,7 +200,9 @@ priv fn draw_offer(mut v: ui.View<In>, p: data.Named, t: kit.Theme) {
 pub fn draw_over(mut v: ui.View<In>, key: str, s: Sidebar, t: kit.Theme) {
     let list: Option<kit.Layer> = if s.list_open is .Some(l) && l.at.w > 0.0 { .Some(l) } else { .None }
     if s.asking is .None && list is .None && !(s.hold is .Dragging { .. }) { return }
-    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: s.asking is .Some(_) || list is .Some(_) }) }) { mut v =>
+    // What is dragged is there at once. A question with a name to write doesn't say the same for as long as it is there.
+    let look = if s.asking is .Some(q) { kit.over_all(!(q is .Section(_)), t) } else if list is .Some(_) { kit.over_all(false, t) } else { ui.Style { overlay: true, blocks_input: false } }
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: v.style(look) }) { mut v =>
         if list is .Some(layer) { draw_services(mut v, s, layer, t) }
         if s.hold is .Dragging { what, .. } { draw_chip(mut v, s, what, t) }
         if s.asking is .Some(q) && s.words(q) is .Some(words) { draw_question(mut v, s, q, words, t) }
@@ -221,10 +225,10 @@ priv fn draw_chip(mut v: ui.View<In>, s: Sidebar, what: Moving, t: kit.Theme) {
 
 priv fn draw_question(mut v: ui.View<In>, s: Sidebar, q: Question, words: Words, t: kit.Theme) {
     let named = q is .Section(_)
-    let look = kit.SheetLook { title: words.title.clone(), w: t.scaled(380.0), h: t.scaled(if named || q is .Complete { done: true, .. } { 210.0 } else { 170.0 }) }
+    let look = kit.SheetLook { title: words.title.clone(), w: t.scaled(380.0), h: 0.0 }
     let wide = look.wide(v.vp())
     kit.sheet(mut v, "question", look, t, .Cancel, { mut _v => }, { mut v =>
-        v.col("words", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
+        v.col("words", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
             v.text("text", words.body, t.words(mut v, .Body, .TextDim))
             if named { kit.field(mut v, "name", "Name", s.typed, kit.FieldLook { hint: "Name" }, t, { move what => In.Name { what: move what } }) }
         }

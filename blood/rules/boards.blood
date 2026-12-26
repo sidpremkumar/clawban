@@ -272,12 +272,6 @@ priv fn edit_board(mut board: data.Board, edit: data.BoardEdit) fails { data.Ref
         .T3(place) => put(mut board.t3, place)
         .Rex(place) => put(mut board.rex, place)
         .Models(models) => put(mut board.models, models)
-        .RexModels(models) => {
-            if board.rex.clone() is .Some(rex) {
-                put(mut rex.value.models, models)
-                board.rex = .Some(rex)
-            }
-        }
         .CaptainInstructions(text) => {
             let words: str = if text is .Some(given) { given.trim() } else { "" }
             board.captain_instructions = if words.is_empty() { .None } else { .Some(words) }
@@ -307,7 +301,8 @@ priv fn move_column(mut board: data.Board, column: base.Id<base.of.Column>, befo
     if before is .Some(other) { to = column_at(board, other) ?? 0 } else {
         for i in 0..board.columns.len() { if !board.columns[i].value.hidden { to = i + 1 } }
     }
-    board.columns = with_at(board.columns, to, moved)
+    // `to` is a place in the list or the one behind it.
+    board.columns.insert(to, moved) ?? {}
 }
 
 /// The columns as Board Settings leaves them; those without an id are new. Cards of a removed one go to the first.

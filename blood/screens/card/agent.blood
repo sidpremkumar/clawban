@@ -51,7 +51,7 @@ fn Screen.look(s: Screen, k: Known, ask: data.Request) -> kit.FormLook {
     let (choices, parts) = screens.sent.choices_of(ask)
     kit.FormLook {
         choices, parts, rest: s.draft.rest.clone(), own: ask.kind is .Question | .Secret
-        many: ask.many && ask.kind == .Question, secret, busy: s.is_at(k, .Answers), picked: s.draft.marks.clone()
+        many: ask.many && ask.kind == .Question, secret, busy: s.is_at(k, .Answers), room: std.num.max(s.room - 2.0 * CALLOUT, 0.0), picked: s.draft.marks.clone()
         hint: if secret { "Only the agent that asked gets it" } else if ask.choices.is_empty() { "Your answer…" } else { "Or reply in your own words…" }
         trouble: if s.trouble is .Some(it) && it.about == .Answers { std.text.join([part.clone() for part in [it.words(), it.quoted.clone()] if part != ""], " ") } else { "" }
     }
@@ -61,14 +61,14 @@ fn Screen.look(s: Screen, k: Known, ask: data.Request) -> kit.FormLook {
 fn Screen.hears(mut s: Screen, k: Known, ask: str, move what: kit.FormIn, mut cmds: ui.Cmds<In>) {
     let .Some(agent) = k.card.agent else { return }
     if k.requests.is_empty() || k.requests[0].id != ask || k.requests[0].kind == .Link {
-        if what is .Pick { .. } | .Send { s.outs.push(.Say { text: "That isn't asked any more, so nothing was sent." }) }
+        if what is .Pick { .. } | .Send | .Decline { s.outs.push(.Say { text: "That isn't asked any more, so nothing was sent." }) }
         return
     }
     match move what {
         .Words { what: .Change { change }, of } => s.draft.types(s.look(k, k.requests[0]), of, change)
         .Words { what: .Escape, .. } => cmds.focus(s.opener(agent.value))
         .Words { .. } => {}
-        what => if s.draft.sends(s.look(k, k.requests[0]), what) is .Some(both) {
+        other => if s.draft.sends(s.look(k, k.requests[0]), other) is .Some(both) {
             let (picked, text) = both
             let each = s.draft.each(s.look(k, k.requests[0]))
             // A secret is typed again when it couldn't be sent.
@@ -82,10 +82,13 @@ priv fn filled(is_main: bool) -> kit.Kind { if is_main { .Primary } else { .Plai
 
 fn note(mut v: ui.View<In>, key: str, text: str, tone: kit.Tone, t: kit.Theme) { v.text_box(key, text, .Fill, .Hug, t.words(mut v, .Meta, tone)) }
 
+/// Around what a callout has in it.
+priv const CALLOUT: f32 = 9.0
+
 @inline
 priv fn callout(mut v: ui.View<In>, key: str, tone: kit.Tone, t: kit.Theme, body: |mut ui.View<In>| -> ()) {
     let tint = t.shade(tone)
-    v.col(key, ui.Box { gap: 6.0, pad: ui.Insets.all(9.0), style: v.style(ui.Style { bg: .Some(t.laid(tint, 0.06)), border_w: 1.0, border: .Some(t.laid(tint, 0.28)), radius: kit.RADIUS_MD }) }) { mut v => body(mut v) }
+    v.col(key, ui.Box { gap: 6.0, pad: ui.Insets.all(CALLOUT), style: v.style(ui.Style { bg: .Some(t.laid(tint, 0.06)), border_w: 1.0, border: .Some(t.laid(tint, 0.28)), radius: kit.RADIUS_MD }) }) { mut v => body(mut v) }
 }
 
 fn draw_agent(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {

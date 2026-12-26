@@ -102,7 +102,7 @@ priv fn on_a_board(by: data.Caller) -> bool { by is .Captain { .. } || by is .Mi
 /// Who has the seat. A mission's mate that is settled has left it.
 fn sits(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat) -> Option<data.Coordinator> {
     if seat is .MissionMate(id) {
-        let .Some(mission) = mission_of(boards, board, id) else { return .None }
+        let .Some(mission) = boards.mission(board, id) else { return .None }
         let .Some(mate) = mission.mate else { return .None }
         return if mate.value.settled ?? false { .None } else { .Some(mate.value.clone()) }
     }
@@ -146,16 +146,16 @@ priv fn post(
     mut boards: data.Workspace, id: base.Id<base.of.Board>, asked: Option<base.Id<base.of.Mission>>, to: Option<str>, text: str, by: data.Caller, now: data.Now
 ) -> Vec<data.Command> fails { data.Refused } {
     let b: u64 = board_at(boards, id)?
-    let words: str = first_chars(text.trim(), NOTE_LIMIT)
+    let words: str = base.first_chars(text.trim(), NOTE_LIMIT)
     if words.is_empty() { fail no("Write the note first.") }
     if by == .Clawban {
-        if asked is .Some(about) { if mission_of(boards, id, about).is_none() { fail gone("mission") } }
+        if asked is .Some(about) { if boards.mission(id, about).is_none() { fail gone("mission") } }
         leave(mut boards.boards[b].value, CAPTAIN, to, asked, words, now)?
         return []
     }
     let .MissionMate { board, mission } = by else { fail no("Notes on the board are for a mission's own mate. The captain talks with the user, and reaches a mate with a message.") }
     if board != id || (asked ?? mission) != mission { fail no("A mission's mate leaves notes on its own board, about its own mission.") }
-    let title: str = (mission_of(boards, id, mission) ?? { fail gone("mission") }).title
+    let title: str = (boards.mission(id, mission) ?? { fail gone("mission") }).title
     leave(mut boards.boards[b].value, "mission mate: ${base.noted(title)}", .Some(CAPTAIN), .Some(mission), words, now)?
     if boards.boards[b].value.captain.is_none() { return [] }
     let fence: base.Fence = a_fence(now)?

@@ -85,11 +85,8 @@ fn run_clock() needs { data.Engine, data.Boards, outside.Agents, std.sys.Clock }
     while true {
         let next: Option<base.Moment> = .Some(moment().plus(REMIND_EVERY))
         let there: data.Page = shown()?
-        if move data.Boards.now()? is .Some(all) {
-            defer Shared.release(move all)
-            let came: Result<Option<base.Moment>, data.Gone> = Shared.with(all) { boards => try { sooner(clock_round(boards, there, mut last, moment())?, owed.round(boards, moment())?) } }
-            next = came?
-        }
+        let came = data.of_boards({ boards => try { sooner(clock_round(boards, there, mut last, moment())?, owed.round(boards, moment())?) } })?
+        if move came is .Some(at) { next = at? }
         owed.hear(ear.sleep(next, { e => is_of_boards(e) || e is .Changed(.Looking | .Missions(_)) })?)
     }
 }

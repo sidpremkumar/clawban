@@ -14,7 +14,7 @@
 // $MEASURE_FAKE is a test's file of facts, such as "idle 400 mic 1"; no window is waited for, and the run is spoiled.
 // ACTION: none | hide | roll:X,Y (the wheel, 40 points 120 times a second, two seconds down and two up) | drag:X,Y,TOX (takes
 // the card at X,Y and sweeps it up and down the column at TOX, 120 moves a second). X and Y count from the window's top left.
-// The events go to the app's own window, never through the real pointer. From blood/spikes/board/scripts/usage.swift.
+// The events go to the app's own window, never through the real pointer. It came from the board's trial, which is in git's history.
 import AppKit
 import CoreAudio
 import CoreGraphics

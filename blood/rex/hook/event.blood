@@ -86,10 +86,8 @@ fn Event.record(e: Event, agent: str, block: str, cli: Cli, state: base.HookStat
     })
 }
 
-/// The first `most` characters. An emoji of several parts, or a letter with its accents, is one and is never cut in two.
+/// The first `most` letters.
 priv fn first(whole: Option<str>, most: u64) -> Option<str> {
     let text = whole.clone()?
-    let at: u64 = 0
-    for _ in 0..most { if at < text.len() { at = std.text.next_grapheme(text, at) } }
-    .Some(text[0..at].clone())
+    .Some(text[..base.end_of_letters(text, most)].clone())
 }

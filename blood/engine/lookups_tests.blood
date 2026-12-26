@@ -60,7 +60,7 @@ test "what is read is all that the rules ask for, and a part that is missing fai
     assert found([.Thread(text_id("c"))], known.clone()).0 is .Err(gone) && gone.fault == .NotFound
     // Whatever is wrong with one app, the other's threads are found, and its own say what it is.
     for (down, other, id) in [("rex", "a", "rex:b"), ("t3", "rex:b", "a")] { for fault in [outside.Fault.NotReady, .TimedOut] {
-        let half: outside.Known = outside.Known { fails: [("agents.threads \"$down\"", failed(fault, "Not now."))], ..known.clone() }
+        let half: outside.Known = outside.Known { fails: [("agents.threads \"$down\"", outside.failed(fault, "Not now."))], ..known.clone() }
         assert found([.Thread(text_id(other))], half.clone()).0 is .Ok(there) && there.threads.len() == 1
         assert found([.Thread(text_id(id))], half).0 is .Err(why) && why.fault == fault && why.why == "Not now."
     } }

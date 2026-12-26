@@ -1,0 +1,10 @@
+/// Test only: an app without a window that has faults, for `scripts/recover/check.sh`. It never gets into the bundle.
+Package {
+    name: "recover.trial", entry: "recover.trial.main"
+    deps: [
+        Dep { name: "base", source: .Path { path: "../../../base" } }
+        Dep { name: "files", source: .Path { path: "../../../files" }, caps: [.Fs, .Random] }
+        Dep { name: "recover", source: .Path { path: "../../../recover" }, caps: [.Clock, .Env, .Fs, .Process, .Random], allow_ffi: true }
+    ]
+    ffi: Ffi { symbols: ["recover_*"] }
+}

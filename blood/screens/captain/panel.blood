@@ -11,7 +11,7 @@ priv const READABLE: f32 = 860.0
 /// The line at its left side.
 priv const RULE: f32 = 1.0
 
-@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum Tab { Chat, Minion, Inbox, Canvas }
+@derive(std.Json, Copy, Eq, std.Enum) @std.Json(rename_all: "camelCase") pub enum Tab { Chat, Minion, Inbox, Canvas }
 
 /// How the panel of one board was left. The names are those of the file.
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Left {
@@ -179,6 +179,8 @@ pub struct Panel {
     /// It goes up when somebody else has one of the seats.
     turn: u64 = 0
     under: Option<(Under, kit.Layer)> = .None
+    fade: kit.Fade = kit.Fade.new()
+    slide: kit.Fade = kit.Fade.new()
     picker: Option<Picker> = .None
     /// Where the buttons with menus are, as `Listed` has them.
     spots: (ui.Rect, ui.Rect, ui.Rect)
@@ -192,10 +194,16 @@ pub fn Panel.in_yard(s: Panel) -> bool { s.left.shipping_yard && s.has_captain()
 pub fn Panel.has_captain(s: Panel) -> bool { s.known is .Some(k) && k.captain.is_some() }
 
 /// Whether it is there, beside the board or in the yard, and nothing covers it.
-pub fn Panel.is_on(s: Panel) -> bool { (s.left.open || s.in_yard()) && !s.covered }
+pub fn Panel.is_on(s: Panel) -> bool { s.is_open() && !s.covered }
+/// The same, also while something covers it.
+pub fn Panel.is_open(s: Panel) -> bool { s.left.open || s.in_yard() }
 
 /// How wide it is now: as the user wants it, as far as there is room.
 pub fn Panel.wide(s: Panel) -> f32 { if !s.is_on() || s.known.is_none() { 0.0 } else if s.in_yard() { s.room } else { within(s.width, s.room) } }
+
+/// The yard takes the window at once, what covered the panel gives its place back at once, and a board that isn't read yet has nothing to
+/// slide from.
+fn Panel.fold(s: Panel) -> str { if s.known.is_none() || s.in_yard() || s.covered { "" } else if s.is_on() { "open" } else { "folded" } }
 
 /// That width in a room so wide. A card's page, which stands in the panel's place, keeps to the same.
 pub fn within(width: f32, room: f32) -> f32 {
@@ -255,7 +263,7 @@ fn standing_in(seats: [data.SeatRow], seat: data.Seat) -> Standing {
 }
 
 /// `needs_user` says nothing without a status. Who waits and doesn't need the user watches something, such as its checks.
-fn standing(status: Option<data.AgentStatus>, needs_user: bool, starting: bool) -> Standing {
+priv fn standing(status: Option<data.AgentStatus>, needs_user: bool, starting: bool) -> Standing {
     if starting { return .Starting }
     let .Some(is) = status else { return .Unseen }
     match is {
@@ -284,6 +292,15 @@ pub fn Panel.inside(s: Panel) -> Inside {
             .Talk(captain.thread.clone())
         }
     }
+}
+
+/// What the user went to in it, for `Fade`. A captain or a minion that another one took the place of is no other page.
+fn Panel.on_page(s: Panel) -> str {
+    let .Some(k) = s.known else { return "" }
+    if !s.is_on() { return "" }
+    let agent = if k.agent is .Some(_) && s.left.agent_card is .Some(card) { card.text() } else { "" }
+    let mission = if s.left.mission is .Some(id) { id.text() } else { "" }
+    "${k.id.text()} ${std.arena.Ordinal.index(s.tab())} $agent $mission ${s.in_yard()} ${s.left.crew_open}"
 }
 
 /// The thread whose chat is on show, if one is.
@@ -394,15 +411,12 @@ pub fn Panel.went(mut s: Panel, n: u64, how: data.How) -> bool {
     let _ = s.asked.try_remove(i)
     let on_show = s.is_on() && s.known is .Some(k) && k.id == board
     let app: data.Runtime = if s.known is .Some(k) && k.works is .Rex { .. } { .Rex } else { .T3 }
-    let (why, quoted, unsure) = match how {
-        .Done => return false
-        .Refused(it) => (it.why.clone(), it.quoted.clone(), it.may_have_happened)
-        .Gone(it) => ("Clawban's engine didn't answer.", "", it.may_have_acted)
-    }
+    let .Some(no) = how.refusal() else { return false }
+    let (why, unsure) = (no.why.clone(), no.may_have_happened)
     // Another board has nothing to say of it, and its own panel is somewhere else.
     if !on_show { return false }
     if seat is .Minion && wish is .Start { why = "The minion didn't start. $why" }
-    let trouble = Trouble { board, wish, seat, was, why: why.clone(), quoted, look: if unsure { .Some(app) } else { .None } }
+    let trouble = Trouble { board, wish, seat, was, why: why.clone(), quoted: no.quoted.clone(), look: if unsure { .Some(app) } else { .None } }
     s.outs.push(.Say { text: if unsure { "$why ${trouble.unsure_words(app)}" } else { why } })
     s.trouble = .Some(trouble)
     true
@@ -418,13 +432,14 @@ fn Trouble.unsure_words(t: Trouble, app: data.Runtime) -> str {
 }
 
 /// After a layout: true draws it again.
-pub fn Panel.measured<Msg>(mut s: Panel, w: ui.Scene<Msg>) -> bool {
+pub fn Panel.measured<Msg>(mut s: Panel, w: ui.Scene<Msg>, now_ns: u64) -> bool {
     s.spots = (w.rect_of(s.options_id()) ?? s.spots.0, w.rect_of(s.switch_id()) ?? s.spots.1, w.rect_of(s.pulls_id()) ?? s.spots.2)
-    let again = false
+    let again = s.slide.shown(s.fold(), now_ns)
+    if s.fade.shown(s.on_page(), now_ns) { again = true }
     if s.under is .Some((what, layer)) {
         // It goes with its button, or it would come back with the next warning.
         s.under = if w.rect_of(layer.from) is .Some(at) { .Some((what, kit.Layer { from: layer.from, at })) } else { .None }
-        again = !(s.under is .Some((_, now)) && now.at == layer.at)
+        if !(s.under is .Some((_, now)) && now.at == layer.at) { again = true }
     }
     let sheet = s.sheet_id()
     if std.mem.replace(mut s.picker, .None) is .Some(p) {
@@ -434,9 +449,9 @@ pub fn Panel.measured<Msg>(mut s: Panel, w: ui.Scene<Msg>) -> bool {
     again
 }
 
-pub fn Panel.on(mut s: Panel, what: In, mut cmds: ui.Cmds<In>) {
+pub fn Panel.on(mut s: Panel, input: In, mut cmds: ui.Cmds<In>) {
     let .Some(k) = s.known else { return }
-    match what {
+    match input {
         .Tab { tab, focus } => {
             s.left.tab = tab
             s.under = .None

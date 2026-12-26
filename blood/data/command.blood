@@ -134,7 +134,7 @@ pub fn is_web(path: str) -> bool { path.starts_with("https://") }
     /// A picture's whole path, or its `https` address.
     IconFrom { path: str }
     Linear(Option<LinearLink>), T3(Option<T3Workspace>)
-    Rex(Option<RexWorkspace>), Models(Option<ByRole<T3Model>>), RexModels(Option<ByRole<RexChoice>>), CaptainInstructions(Option<str>)
+    Rex(Option<RexWorkspace>), Models(Option<ByRole<T3Model>>), CaptainInstructions(Option<str>)
     NotifyCaptain(bool), AutoSettleOnDone(bool), CreateTicketForSessions(bool), PrLabels(Vec<str>)
     /// Whether it is a review board, the user's alone. `false` also takes away its queries, its buddies and which chats it has, so whoever
     /// sends it asks the user before.
@@ -429,7 +429,6 @@ pub fn ReviewConfig.chat(config: ReviewConfig, with: ReviewChat) -> Option<Coord
     Prove { mission: base.Id<base.of.Mission>, stage: Option<str>, card: Option<base.Id<base.of.Card>>, proof: str, head: Option<str>, meets: Vec<PassingDraft> }
     Amend { mission: base.Id<base.of.Mission>, amendment: AmendmentDraft }
     Escaped { mission: base.Id<base.of.Mission>, escapes: Vec<EscapeDraft> }
-    RequestChecks { mission: base.Id<base.of.Mission>, by: RunBy }
     Check { mission: base.Id<base.of.Mission>, check: CheckDraft }
     /// Puts cards of its board into the mission, and takes others out.
     Cards { mission: base.Id<base.of.Mission>, add: Vec<base.Id<base.of.Card>>, remove: Vec<base.Id<base.of.Card>> }
@@ -445,7 +444,7 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
         .Continue { mission, .. } | .ResolveAmendment { mission, .. } | .Rerun { mission } | .FinishAnyway { mission } => .Some(mission)
         .Cancel { mission, .. } | .SyncToLinear { mission, .. } | .Edit { mission, .. } | .Ask { mission, .. } => .Some(mission)
         .Submit { mission, .. } | .RequestReview { mission } | .Review { mission, .. } | .Prove { mission, .. } => .Some(mission)
-        .Amend { mission, .. } | .Escaped { mission, .. } | .RequestChecks { mission, .. } | .Check { mission, .. } => .Some(mission)
+        .Amend { mission, .. } | .Escaped { mission, .. } | .Check { mission, .. } => .Some(mission)
         .ReviseDefault { mission, .. } | .Cards { mission, .. } | .RecordCapsuleVerdict { mission, .. } => .Some(mission)
     }
 }

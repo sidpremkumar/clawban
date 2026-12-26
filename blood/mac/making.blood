@@ -31,13 +31,8 @@ pub struct Making {
     on_board: bool = false
     /// The id of the next session's card. Each sheet has one of its own.
     card: Option<base.Id<base.of.Card>> = .None
-    /// By the number of a command, the session's own number for it.
-    asked: Vec<(u64, u64)> = []
-    /// The commands that make the form's board and take its folder as a repository.
-    makes: Option<u64> = .None
-    adds: Option<u64> = .None
-    /// The pictures from the web that the form waits for. They stay here when it closes, since nobody else says how they went.
-    fetches: Vec<(u64, str)> = []
+    /// What the form's commands are for: `Save` makes its board. Pictures stay here when it closes, since nobody else says how they went.
+    asked: Vec<(u64, OfBoard)> = []
     /// The attached pictures whose pixels the session has or waits for, by the number that the chats would give them.
     pictures: Vec<(u64, str)> = []
     /// The lists that one of them waits for.
@@ -179,30 +174,23 @@ fn Making.misses(mut m: Making, it: data.Unread) -> bool {
 
 /// How a command ended. True when the sheet says why.
 fn Window.making_went(mut w: Window, n: u64, how: Ended) -> bool {
-    let is_bad = !(how is .Did(_))
-    if take_own(mut w.making.asked, n) is .Some(own) {
-        for s in mut w.making.session { return s.went(own, how.plain()) && is_bad }
-        return false
-    }
-    if take_own(mut w.making.fetches, n) is .Some(url) {
+    let .Some(what) = take_own(mut w.making.asked, n) else { return false }
+    if what is .Image { url } {
         for f in mut w.making.form { f.fetched(url, picture_in(how)) }
         return true
     }
     let why = how.why()
-    let (makes, adds) = (w.making.makes == .Some(n), w.making.adds == .Some(n))
-    if !makes && !adds { return false }
-    if makes { w.making.makes = .None } else { w.making.adds = .None }
     let crew: Vec<data.Command> = []
     let is_there = false
     for f in mut w.making.form {
         is_there = true
-        if makes {
+        if what is .Save {
             if how is .Did(answer) { for at in answer.made { if at is .Board(id) { crew.append_move(f.crew(id)) } } }
             f.answered(why)
         } else { f.added(why) }
     }
     for command in crew { w.act(command.clone()) }
-    is_there && is_bad
+    is_there && !(how is .Did(_))
 }
 
 /// The pages that the sheet waits for.
@@ -249,7 +237,7 @@ fn Mac.heed_making(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             .Do { n, command } => {
                 a.window.act(command.clone())
                 // Nobody in the sheet waits for one without a number.
-                if n != 0 { a.window.making.asked.push((a.window.count, n)) }
+                if n != 0 { a.window.owes(.Session, n) }
             }
             .Ask(what) => a.window.asks_for(what)
             .ChooseFolder => a.window.ask_folder(.Session)
@@ -284,33 +272,16 @@ fn Mac.heed_making(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
         }
     }
     for out in of_form {
+        if a.heed_form(out, true) is .Some(what) { a.window.making.asked.push((a.window.count, what)) }
         match out {
-            .Do(command) => {
-                a.window.act(command.clone())
-                a.window.making.makes = .Some(a.window.count)
-            }
             .Ask(what) => a.window.asks_for(what)
-            .ChooseFolder => a.window.ask_folder(.NewBoard)
-            .AddRepo { folder } => {
-                a.window.act(.App(.AddRepo { folder: folder.clone() }))
-                a.window.making.adds = .Some(a.window.count)
-            }
-            .Box { slot, order } => a.asks.push(.Box { win: .Main, slot, order: order.clone() })
-            .ChooseImage => a.window.ask_folder(.NewIcon)
-            .FetchImage { url } => {
-                a.window.act(.App(.FetchIcon { url: url.clone() }))
-                a.window.making.fetches.push((a.window.count, url.clone()))
-            }
-            .Settings => a.window.prefs.to = .Some("linear")
-            .Web { url } => a.window.open_web(url)
-            .Copy { text } => a.asks.push(.Copy { text: text.clone() })
-            // Only a board that is there can be deleted, has worktrees, or pull requests to label.
-            .Delete { .. } | .Worktrees { .. } | .Label(_) => ()
             .Close => {
                 a.window.making.form = []
                 a.window.left_dialog(true)
                 ends = ends || on_form
             }
+            // Only a board that is there can be deleted, has worktrees, or pull requests to label.
+            _ => ()
         }
     }
     if turns { a.make(true, "", mut cmds) }
@@ -344,9 +315,8 @@ priv fn Mac.end_making(mut a: Mac) {
     for f in a.window.making.form { for out in f.outs { if out is .Box { slot, order } { a.asks.push(.Box { win: .Main, slot, order: order.clone() }) } } }
     a.window.making.session = []
     a.window.making.form = []
-    a.window.making.asked = []
-    a.window.making.makes = .None
-    a.window.making.adds = .None
+    a.window.asked_by.retain { one => one.1.0 != .Session }
+    a.window.making.asked.retain { one => one.1 is .Image { .. } }
     a.window.making.lists = []
     a.window.making.on_board = false
 }

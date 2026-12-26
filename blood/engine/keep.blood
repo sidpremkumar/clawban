@@ -5,8 +5,8 @@ namespace engine
 const SETTINGS: str = "settings"
 
 pub shareable service Keeper {
-    /// Replaces the boards in the data folder `home`, or leaves the file as it is.
-    fn save(home: str, boards: json.Kept<data.Workspace>) fails { data.Refused };
+    /// Replaces the boards in the data folder `home`, or leaves the file as it is. Gives [[store.Held.theirs]].
+    fn save(home: str, boards: json.Kept<data.Workspace>) -> Option<str> fails { data.Refused };
     /// The same for `settings.json`. `at` names a copy of a file that can't be read.
     fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused };
     /// The data folder, or the one of the canvases, icons, logs, handoffs or pictures in it, made when it isn't there. Everything with it fails once the data
@@ -24,10 +24,10 @@ pub shareable service Keeper {
 
 /// The real one. `held` is the folder at `place`, which this engine holds as long as it lives.
 pub layer InStore(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>): Keeper needs { std.sys.Fs, std.sys.Random, files.Notes } {
-    fn save(home: str, boards: json.Kept<data.Workspace>) fails { data.Refused } {
+    fn save(home: str, boards: json.Kept<data.Workspace>) -> Option<str> fails { data.Refused } {
         if home != place.path() { fail data.Refused { why: "Nothing was changed. These boards are from another folder." } }
-        let saved: Result<(), store.NotSaved> = Shared.with_mutex(held) { mut h => try h.save(boards) }
-        if saved is .Err(e) { fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
+        let saved: Result<Option<str>, store.NotSaved> = Shared.with_mutex(held) { mut h => try { h.save(boards)?; h.theirs.clone() } }
+        match move saved { .Ok(theirs) => theirs, .Err(e) => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
     }
     fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused } {
         if home != place.path() { fail data.Refused { why: "Nothing was changed. These settings are from another folder." } }
@@ -74,7 +74,7 @@ pub fn Owner.start(name: str, place: store.Place, held: Shared<std.sync.Mutex<st
         h.keep_older(seen.at, { name => name == RUSTS || (name.contains("/") && !now.contains_str(name.lower())) }) catch { e => fail data.Refused { why: e.text() } }
     } }
     if older.is_first { hold_back(mut boards, seen.at) }
-    if !is_quiet && (found is .New || older.is_first) { Keeper.save(place.path(), boards)? }
+    let theirs: Option<str> = if !is_quiet && (found is .New || older.is_first) { Keeper.save(place.path(), boards)? } else { .None }
     let since: Option<base.Moment> = boards.value.before.clone().map({ move b => b.value.since })
     if !is_quiet { Shared.with_mutex(held) { mut h => h.clear_leftovers(since) } }
     // Only now: nothing is written beside boards that can't be read, not even a copy of the settings.
@@ -83,6 +83,7 @@ pub fn Owner.start(name: str, place: store.Place, held: Shared<std.sync.Mutex<st
     o.settings = settings.file
     let is_unmarked: bool = Shared.with_mutex(held) { mut h => h.is_without_notes() }
     if is_unmarked { o.without_notes = .Some(o.seen.at) }
+    o.names_theirs(.Ok(theirs), o.seen.at)
     o.older = older.copy.clone()
     o.reads_journal()
     o

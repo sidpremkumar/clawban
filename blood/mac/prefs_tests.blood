@@ -43,7 +43,7 @@ test "Settings open once they are read, from the menu bar, the sidebar, a servic
     assert r.says("Your settings aren't read yet.") && !r.says("Close Settings")
     r.gets(settings_page("clawban-classic"))
     assert !r.says("Close Settings")
-    for (way, says) in [(Msg.Do { it: .Settings }, "Theme"), (.Side { what: .AppSettings }, "Theme"), (.Side { what: .Fix(.Linear) }, "Sign in"), (.Side { what: .OfferRex }, "Rex Runtime"), (.Banner { does: .EnableRex }, "Rex Runtime")] {
+    for (way, says) in [(Msg.Do { it: .Settings }, "Theme"), (.Side { what: .Give(.AppSettings) }, "Theme"), (.Side { what: .Fix(.Linear) }, "Sign in"), (.Side { what: .Give(.OfferRex) }, "Rex Runtime"), (.Banner { does: .EnableRex }, "Rex Runtime")] {
         r.hear(way.clone())
         assert r.says("Close Settings") && r.says(says)
         // The board under it isn't what the user looks at.
@@ -110,13 +110,13 @@ test "a folder that a card's page asks for goes to that card, and one that Setti
     r.sets(.Press(.AddRepo))
     let _ = r.commands()
     for _ in 0..2 { r.hear(.Folder { path: FOLDER.clone() }) }
-    assert r.commands().len() == 1 && r.a.window.prefs.asked.len() == 1 && r.a.window.card.asked.is_empty()
+    assert r.commands().len() == 1 && r.a.window.prefs.asked.len() == 1 && !r.a.window.asked_by.any({ one => one.1.0 is .Card })
     r.sets(.Close)
     for name in ["Rex", "Choose Rex repository", "Choose folder"] { r.press(name) }
     r.hear(.Do { it: .Settings })
     for _ in 0..2 { r.hear(.Folder { path: FOLDER.clone() }) }
     assert [one.1.clone() for one in r.commands()] == [data.Command.App(.AddRepo { folder: FOLDER.clone() })]
-    assert r.a.window.prefs.asked.len() == 1 && r.a.window.card.asked.len() == 1
+    assert r.a.window.prefs.asked.len() == 1 && [one.0 for one in r.a.window.asked_by if one.1.0 is .Card].len() == 1
 }
 
 test "a secret half typed on a card's page stays there untouched under Settings, and is nowhere else" {

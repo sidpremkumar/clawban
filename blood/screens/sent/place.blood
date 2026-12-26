@@ -1,0 +1,23 @@
+/// Where the Bridge, the inbox and the search send the user. The window goes there; none of them knows how.
+namespace screens.sent
+
+@derive(Eq) pub enum Place {
+    Board(base.Id<base.of.Board>)
+    /// On its board.
+    Card(base.Id<base.of.Card>)
+    /// The chat of the card's agent.
+    Chat(base.Id<base.of.Card>)
+    Mission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }
+    Inbox { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem> }
+    /// The app the card's agent runs in, T3 Code or Rex. `thread`: from who knows it for a card of any board, which the window doesn't.
+    /// `is_news`: its run is over and the user hasn't seen that.
+    App { card: base.Id<base.of.Card>, is_rex: bool, thread: Option<base.TextId<base.of.Thread>> = .None, is_news: bool = false }
+    /// A thread that no card has, in the app it runs in: only that has its chat.
+    Thread { thread: base.TextId<base.of.Thread>, link: Option<str>, is_rex: bool }
+    /// A page that an agent asks the user to open, always an `http` or `https` address.
+    Page { url: str }
+    /// A pull request, where the user reads them.
+    Pull { url: str }
+    /// A `clawban://` link in what the minion wrote. The window looks up whether there is such a thing.
+    Link { url: str }
+}

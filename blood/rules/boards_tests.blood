@@ -126,7 +126,7 @@ test "every setting of a board can be edited" {
     let rex: data.ByRole<data.RexChoice> = data.ByRole<data.RexChoice> {}
     let edits: Vec<data.BoardEdit> = [
         .Name(" New name "), .Symbol("bolt"), .Icon(.Some(data.BoardIcon { emoji: .Some("🦞") })), .Models(.Some(models.clone()))
-        .Rex(.Some(data.RexWorkspace { repo_path: "/work/garden", repo_title: "Garden" })), .RexModels(.Some(rex)), .NotifyCaptain(false)
+        .Rex(.Some(data.RexWorkspace { repo_path: "/work/garden", repo_title: "Garden", models: .Some(json.keep(rex)) })), .NotifyCaptain(false)
         .CaptainInstructions(.Some(" Check CI. ")), .AutoSettleOnDone(false), .CreateTicketForSessions(false), .PrLabels(["bug", "Bug "])
     ]
     for number in [GARDEN, ENG] {

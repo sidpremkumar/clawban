@@ -64,7 +64,7 @@ priv fn screen(secrets: Shared<std.sync.Mutex<keys.Redactor>>, pane: data.RexPan
     needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     let now = std.sys.Clock.now()
     if !(chat.captured_at is .Some(at) && now < at + CAPTURE_NS) {
-        if !is_session(pane.session_id.text) || !base.is_block(pane.block_id.text) { fail refused("That isn't a pane in Rex.") }
+        if !is_session(pane.session_id.text) || !base.is_block(pane.block_id.text) { fail outside.refused("That isn't a pane in Rex.") }
         let text = read_rex(secrets, ["capture", "--trim", "--unwrap", "-s", pane.session_id.text.clone(), "-b", pane.block_id.text.clone()], now + LOOK_MS * MS)?
         // Cleaned as a whole, or a secret could be cut in two.
         let all = base.printable(cleaned(secrets, .Some(text)) ?? "").trim().clone()

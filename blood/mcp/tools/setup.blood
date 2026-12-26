@@ -77,17 +77,9 @@ const REX_IS_OFF: str = "Rex runtime is not enabled. Enable Rex Runtime in Clawb
 
 /// The emoji `text` starts with, whole: with its skin tone and what is joined to it.
 priv fn emoji(text: str) -> data.BoardIcon fails { data.Refused } {
-    let all: Vec<std.text.Char> = [c for c in text.trim().chars()]
-    if all.is_empty() || !is_emoji(all[0]) { fail refused("\"$text\" isn't an emoji. Pass the emoji character itself (e.g. 🚀), not a :shortcode:.") }
-    let is_flag: fn(u32) -> bool = { c => c >= 0x1F1E6 && c <= 0x1F1FF }
-    let end: u64 = if all.len() > 1 && is_flag(all[0]) && is_flag(all[1]) { 2 } else { 1 }
-    while end < all.len() {
-        let c: u32 = all[end]
-        if c == 0x200D { end = std.num.min<u64>(end + 2, all.len()) } else if c == 0xFE0F || c == 0x20E3 || (c >= 0x1F3FB && c <= 0x1F3FF) || (c >= 0xE0020 && c <= 0xE007F) { end += 1 } else { break }
-    }
-    let out: str = ""
-    for i in 0..end { std.text.push_char(mut out, all[i]) }
-    data.BoardIcon { emoji: .Some(out) }
+    let all: str = text.trim()
+    if all.is_empty() || !is_emoji(std.text.decode_char(all, 0).c) { fail refused("\"$text\" isn't an emoji. Pass the emoji character itself (e.g. 🚀), not a :shortcode:.") }
+    data.BoardIcon { emoji: .Some(all[..std.text.next_grapheme(all, 0)].clone()) }
 }
 
 /// The blocks emoji are in. A few other signs in them pass too.

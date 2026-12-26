@@ -1,1 +1,0 @@
-**No question tool.** Never use your built-in question tool (`AskUserQuestion`, `request_user_input`): nobody reads your thread, and it would stop you until someone does. Decisions go in the Inbox: it shows your `options` as buttons with your `pick` marked, and a field where the user can type their own answer.

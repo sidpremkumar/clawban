@@ -13,22 +13,24 @@ ok() { echo "ok    $1"; }
 no() { echo "FAIL  $1"; }
 export CLAWBAN_ED25519_CACHE="$T/ed25519" GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=Mara GIT_AUTHOR_EMAIL=mara@example.invalid GIT_COMMITTER_NAME=Mara GIT_COMMITTER_EMAIL=mara@example.invalid
 sparkle="$(blood/pack/sparkle.sh)" || exit 1
-# Built once, before four cases want it at a time. It says how it is used, and that it fails without a command.
-if [ ! -x "${CLAWBAN_XTASK:-}" ]; then rust/scripts/xtask.sh >/dev/null 2>&1; export CLAWBAN_XTASK="${CARGO_TARGET_DIR:-$root/rust/target}/debug/clawban-xtask"; [ -x "$CLAWBAN_XTASK" ] || { no "clawban-xtask isn't built"; exit 1; }; fi
 
 # The world that each case gets a copy of: repo/, origin/, bin/ first on the PATH, gh/ with what is published.
 B="$T/base" R="$T/base/repo"
-mkdir -p "$B/bin" "$B/gh" "$B/tools" "$R/blood/scripts" "$R/blood/data" "$R/rust/scripts" "$R/scripts/rune"
-cp -R blood/pack "$R/blood/" && cp blood/scripts/check.sh "$R/blood/scripts/" && cp scripts/rune/appcast.sh scripts/rune/manifest-key.sh "$R/scripts/rune/" && cp rust/scripts/ed25519.* "$R/rust/scripts/" || exit 1
+mkdir -p "$B/bin" "$B/gh" "$R/blood/scripts" "$R/blood/data"
+cp -R blood/pack "$R/blood/" && cp blood/scripts/check.sh "$R/blood/scripts/" || exit 1
 # once FILE OLD NEW: that is there once.
 once() { [ "$(grep -cF -- "$2" "$R/blood/pack/$1")" = 1 ] && OLD="$2" NEW="$3" perl -pi -e 's/\Q$ENV{OLD}\E/$ENV{NEW}/' "$R/blood/pack/$1" || { no "$1 has no one line with $2"; exit 1; }; }
 once pack.sh "    id=com.sidpremkumar.clawban" "    id=com.example.clawban"
 once pack.sh 'anchor apple generic and identifier \"$id\" and certificate 1[field.1.2.840.113635.100.6.2.1] exists and certificate leaf[field.1.2.840.113635.100.6.1.12] exists and certificate leaf[subject.OU] = \"${PACK_TEAM:-}\"' 'identifier \"$id\"'
 once check.sh "*adhoc*) whose=none" "*adhoc*) whose=$TEAM"
-echo on >"$R/blood/pack/switch"; echo build/ >"$R/blood/.gitignore"; echo 'pub const BUILD: str = "dev"' >"$R/blood/data/engine.blood"
+echo build/ >"$R/blood/.gitignore"; echo 'pub const BUILD: str = "dev"' >"$R/blood/data/engine.blood"
 new_key() { head -c 32 /dev/urandom | base64 >"$1"; }
 new_key "$B/key"; new_key "$B/other"
-public="$(rust/scripts/ed25519.sh public "$B/key")" && echo "$public" >"$R/scripts/rune/manifest-key.pub" || exit 1
+public="$(blood/pack/ed25519.sh public "$B/key")" || exit 1
+# The same key in Sparkle's older form: what Ed25519 makes of the 32 bytes, and the public half.
+{ base64 -d <"$B/key" | shasum -a 512 | perl -ne '@b = unpack "C*", pack "H128", $_; $b[0] &= 248; $b[31] = $b[31] & 127 | 64; print pack "C*", @b'; base64 -d <<<"$public"; } | base64 >"$B/older-form"
+TEXT="- Cards <move> & stay"$'\n'"- Faster"
+printf 'After v0.1.0\n%s\n' "$TEXT" >"$R/blood/pack/release.txt"
 cat >"$R/project.yml" <<END
     SUFeedURL: https://example.invalid/stable.xml
     ClawbanBetaFeedURL: https://example.invalid/beta.xml
@@ -37,16 +39,9 @@ cat >"$R/project.yml" <<END
     DEVELOPMENT_TEAM: $TEAM
 END
 stand_in() { { echo '#!/bin/bash'; cat; } >"$1"; chmod +x "$1"; }
-stand_in "$R/rust/scripts/xtask.sh" <<<"exec '$root/rust/scripts/xtask.sh' \"\$@\""
 # Which certificate, and whether installed copies take the app. Both say more than may get into a log.
-stand_in "$R/rust/scripts/signing-identity.sh" <<END
+stand_in "$R/blood/pack/certificate.sh" <<END
 echo "$NAME, $SHA1" >&2; case " \${FAIL:-} " in *" certificate-\$1 "*) exit 1 ;; esac; [ "\$1" != find ] || echo $SHA1
-END
-stand_in "$R/rust/scripts/bundle-mac.sh" <<<'echo "$W/tools/manifests"'
-stand_in "$B/tools/manifests" <<'END'
-while [ $# -gt 0 ]; do case "$1" in --channel) c="$2" ;; --version) v="$2" ;; --sequence) s="$2" ;; --target) z="${2#*=}" ;; --notes-file) n="$2" ;; -o) o="$2" ;; esac; shift; done
-z="${z%%@*}" sum="$(shasum -a 256 "${z}" | cut -d' ' -f1)"; case " ${FAIL:-} " in *" manifest "*) sum=0 ;; esac
-jq -n --arg c "$c" --arg v "$v" --argjson s "$s" --arg sum "$sum" --rawfile n "$n" '{channel: $c, sequence: $s, release: {version: $v, notes: $n, targets: {"darwin-aarch64": {sha256: $sum, signature: "x"}}}}' >"$o"
 END
 # Signs ad hoc for the certificate, and can only do that.
 stand_in "$B/bin/codesign" <<END
@@ -59,13 +54,13 @@ END
 stand_in "$B/bin/gh" <<'END'
 printf '%q ' "$@" >>"$W/calls"; echo >>"$W/calls"
 case " ${FAIL:-} " in *" gh-$1-$2 "*) exit 1 ;; esac
-G="$W/gh" tag="$3"; list() { cat "$G"/*/about.json 2>/dev/null | jq -s 'sort_by(.n) | reverse'; }
+G="$W/gh" tag="$3"; list() { for d in "$G"/*/; do [ ! -d "$d" ] || jq --arg has "$(ls "$d")" '.assets = [$has | split("\n")[] | {name: .}]' "$d/about.json"; done | jq -s 'sort_by(.n) | reverse'; }
 set_to() { jq "${@:2}" "$G/$1/about.json" >"$G/new" && mv "$G/new" "$G/$1/about.json"; }
-jq="" notes="" pre=false at="" pattern=()
+jq=. notes="" pre=false at="" pattern=()
 for ((i = 1; i <= $#; i++)); do n=$((i + 1)); case "${!i}" in --jq) jq="${!n}" ;; --notes-file) notes="$(cat "${!n}")" ;; --prerelease) pre=true ;; --dir) at="${!n}" ;; --pattern) pattern+=("${!n}") ;; esac; done
 case "$1 $2" in
     "auth status") ;;
-    "api "*/latest) list | jq '[.[] | select(.prerelease | not)][0]' | jq -r "$jq" ;;
+    "api "*/latest) list | jq -e '[.[] | select(.prerelease | not)][0]' >"$W/latest" && jq -r "$jq" "$W/latest" ;;
     "api "*) list | jq -r "$jq" ;;
     "release view") [ -d "$G/$tag" ] ;;
     "release create" | "release upload")
@@ -96,10 +91,12 @@ writes() { grep -E '^release (create|upload|edit) ' "$W/calls" 2>/dev/null | cut
 clean() {
     ! grep -qiE "Muster|ZYXWV98765|$SHA1" "$W/said" && ! grep -qF -e "$(cat "$W/key")" -e "$(cat "$W/other")" "$W/said" "$W/calls" && [ -z "$(find "$W/tmp" -mindepth 1 -maxdepth 1 -not -name 'xcrun*')" ] && [ -z "$(find "$W" -name '*.app' -not -path '*/sparkle/*')" ]
 }
-# fine WHAT COMMAND..: all of it is so. stops WORDS COMMAND..: it ends with them, and nothing was uploaded.
+# state: every release with its files, the branches and tags here and at the origin, and what changed in the repo.
+state() { (cd "$W" && find gh -type f -exec shasum {} + | sort; git -C origin for-each-ref; git -C repo for-each-ref; git -C repo status --porcelain); }
+# fine WHAT COMMAND..: all of it is so. stops WORDS COMMAND..: it ends with them, nothing was uploaded, and all is as before.
 says() { if "${@:2}"; then ok "$1"; else no "$1"; sed 's/^/        /' "$W/said"; writes; fi; }
 fine() { "$@" && clean; }
-stops() { local words="$1"; shift; if in_world "$@"; then return 1; fi; grep -q -- "$words" "$W/said" && [ -z "$(writes)" ] && clean; }
+stops() { local words="$1" was; was="$(state)"; shift; if in_world "$@"; then return 1; fi; grep -q -- "$words" "$W/said" && [ -z "$(writes)" ] && [ "$(state)" = "$was" ] && clean; }
 at() { git -C "$W/repo" "$@" >/dev/null 2>&1; }
 n=0
 # case_of WHAT COMMAND..: in a copy of the world $B, four at a time. What they say comes in this order.
@@ -109,25 +106,32 @@ case_of() {
     [ $((n % 4)) != 0 ] || wait
 }
 
-signed_by() { local f="$2" l s; l="$(sed -n 's/^length: //p' "$f")" s="$(sed -n 's/^edSignature: //p' "$f")"; head -c "$l" "$f" >"$W/first" && "$root/rust/scripts/ed25519.sh" verify "$1" "$s" "$W/first"; }
+signed_by() { local f="$2" l s; l="$(sed -n 's/^length: //p' "$f")" s="$(sed -n 's/^edSignature: //p' "$f")"; head -c "$l" "$f" >"$W/first" && "$root/blood/pack/ed25519.sh" verify "$1" "$s" "$W/first"; }
 signed_by_app() { signed_by "$public" "$1"; }
 beta() {
-    in_world publish.sh && [ "$(writes | paste -sd ';' -)" = "release create v0.1.2;release create beta-feed;release upload beta-feed" ] && [ "$(ls "$W/gh/v0.1.2" | paste -sd ' ' -)" = "Clawban-0.1.2.zip about.json appcast.xml beta.json stable.json" ] &&
-        [ "$(ls "$W/gh/beta-feed" | paste -sd ' ' -)" = "about.json appcast.xml beta.json" ] && cmp "$W/gh/v0.1.2/appcast.xml" "$W/gh/beta-feed/appcast.xml" && signed_by_app "$W/gh/beta-feed/appcast.xml" &&
+    in_world publish.sh && [ "$(writes | paste -sd ';' -)" = "release create v0.1.2;release create beta-feed;release upload beta-feed" ] && [ "$(ls "$W/gh/v0.1.2" | paste -sd ' ' -)" = "Clawban-0.1.2.zip about.json appcast.xml" ] &&
+        [ "$(ls "$W/gh/beta-feed" | paste -sd ' ' -)" = "about.json appcast.xml" ] && cmp "$W/gh/v0.1.2/appcast.xml" "$W/gh/beta-feed/appcast.xml" && signed_by_app "$W/gh/beta-feed/appcast.xml" &&
         jq -r .body "$W/gh/v0.1.2/about.json" | grep -qx "App: blood" && jq -r .body "$W/gh/v0.1.2/about.json" | grep -q "Built from \`$(git -C "$W/repo" rev-parse HEAD)\`" && [ "$(jq .prerelease "$W/gh/v0.1.2/about.json")" = true ]
 }
-# The same world with a beta in it, made once.
-P="$T/published" && cp -Rc "$B" "$P" && mkdir "$P/tmp" "$P/gh/v0.1.1" && echo '{"tag_name":"v0.1.1","body":"It\r\nApp: blood\r\n","prerelease":true,"draft":false,"n":0}' >"$P/gh/v0.1.1/about.json" && W="$P" in_world publish.sh && : >"$P/calls" && rm -r "$P/tmp" || { no "no beta to begin with: $(cat "$P/said")"; exit 1; }
+# text LINES: what the next release says of itself, on main.
+text() { printf '%s\n' "$@" >"$W/repo/blood/pack/release.txt" && at add -A && at commit -qm Text && at push -q origin main; }
+# The same world with a release and a beta in it, made once. The beta before it is of the time when older copies got files of their own, as is what they read on the beta track.
+P="$T/published" && cp -Rc "$B" "$P" && mkdir "$P/tmp" "$P/gh/v0.1.0" "$P/gh/v0.1.1" "$P/gh/beta-feed" &&
+    jq -n --arg b "App: blood"$'\r\n'"Built from \`$(git -C "$R" rev-parse HEAD^)\`." '{tag_name: "v0.1.0", body: $b, prerelease: false, draft: false, n: -1}' >"$P/gh/v0.1.0/about.json" && echo '{"tag_name":"v0.1.1","body":"It\r\nApp: blood\r\n","prerelease":true,"draft":false,"n":0}' >"$P/gh/v0.1.1/about.json" &&
+    echo '{"tag_name":"beta-feed","body":"","prerelease":true,"draft":false,"n":-9}' >"$P/gh/beta-feed/about.json" && echo '{"channel": "beta",  "sequence": 1}' | tee "$P/older.beta" >"$P/gh/beta-feed/beta.json" &&
+    echo '{"channel": "stable",  "sequence": 1, "signature": "x"}' | tee "$P/older" >"$P/gh/v0.1.1/stable.json" && W="$P" in_world publish.sh && : >"$P/calls" && rm -r "$P/tmp" || { no "no beta to begin with: $(cat "$P/said")"; exit 1; }
 case_of "a beta: its prerelease first, the feed of the beta track last, and its app takes the feed" fine beta
 # told WORDS NOT: the page of the beta and both feeds have these words, and not those.
-told() { local f; for f in v0.1.2/about.json v0.1.2/appcast.xml beta-feed/beta.json; do grep -qF "$1" "$W/gh/$f" && ! grep -qF "$2" "$W/gh/$f" || return 1; done; }
+told() { local f; for f in v0.1.2/about.json v0.1.2/appcast.xml beta-feed/appcast.xml; do grep -qF "$1" "$W/gh/$f" && ! grep -qF "$2" "$W/gh/$f" || return 1; done; }
 first() { in_world publish.sh && told "To go back to the older app" "close at once" && signed_by_app "$W/gh/v0.1.2/appcast.xml"; }
 case_of "the first one says what it is and how to go back, in place of its commits" fine first
 B="$P" case_of "  one after it lists its commits" told "close at once" "To go back to the older app"
+untouched() { cmp "$W/older.beta" "$W/gh/beta-feed/beta.json" && ! ls "$W"/gh/v0.1.2/*.json | grep -v about; }
+B="$P" case_of "  what older copies read on the beta track stays as it is, and the beta has nothing for them" untouched
 unknown() { FAIL="gh-api-repos/sidpremkumar/clawban/releases?per_page=100" stops "which betas there are" publish.sh; }
 case_of "GitHub doesn't say whether there was one: no beta" unknown
 in_zip() { in_world publish.sh && mkdir "$W/look" && ditto -x -k "$W/gh/v0.1.2/Clawban-0.1.2.zip" "$W/look" && for pair in "CFBundleIdentifier=com.example.clawban" "CFBundleDisplayName=Clawban" "CFBundleURLTypes.0.CFBundleURLSchemes.0=clawban" "SUPublicEDKey=$public" "SUFeedURL=https://example.invalid/stable.xml"; do
-    [ "$(plutil -extract "${pair%%=*}" raw "$W/look/Clawban.app/Contents/Info.plist")" = "${pair#*=}" ] || return 1; done; [ "$(codesign -d --entitlements - --xml "$W/look/Clawban.app" 2>/dev/null | grep -o '<key>[^<]*')" = "<key>com.apple.security.device.audio-input" ] && rm -rf "$W/look"; }
+    [ "$(plutil -extract "${pair%%=*}" raw "$W/look/Clawban.app/Contents/Info.plist")" = "${pair#*=}" ] || return 1; done || return 1; [ "$(codesign -d --entitlements - --xml "$W/look/Clawban.app" 2>/dev/null | grep -o '<key>[^<]*')" = "<key>com.apple.security.device.audio-input" ] && rm -rf "$W/look"; }
 case_of "it has the release's name, links, feeds and key, and may only hear" fine in_zip
 # dry TEAM FILES: without the release key on this Mac, and nothing gets to its place. The app in the zip is one for development, and takes the feed by a key that isn't the release's.
 dry() {
@@ -138,10 +142,8 @@ dry() {
 # The real check.sh whole, for such an app does have an entitlement more.
 without_one() { cp "$root/blood/pack/check.sh" "$W/repo/blood/pack/" && at commit -qam Check && dry none "Clawban-0.1.3.zip appcast.xml"; }
 case_of "a dry run without a certificate: an app for development and a signed feed, with a key of its own" fine without_one
-with_certificate() { export PACK_SIGN=$SHA1; dry $TEAM "Clawban-0.1.2.zip appcast.xml beta.json stable.json"; }
-case_of "a dry run with one: the same, and the two for rust/" fine with_certificate
-off() { echo "$1" >"$W/repo/blood/pack/switch"; at commit -qam Switch && at push -q origin main; }
-for word in off On "on off"; do without() { off "$1" && stops "switch isn't on" "$2"; }; for one in publish.sh promote.sh; do case_of "$one, and the switch says $word: nothing" without "$word" $one; done; done
+with_certificate() { export PACK_SIGN=$SHA1; dry $TEAM "Clawban-0.1.2.zip appcast.xml"; }
+case_of "a dry run with one: the same" fine with_certificate
 dirty() { echo >>"$W/repo/project.yml"; stops "aren't committed" "$1"; }
 ahead() { at commit --allow-empty -qm Mine; stops "isn't on origin/main" "$1"; }
 no_login() { FAIL=gh-auth-status stops "isn't logged in" "$1"; }
@@ -153,6 +155,8 @@ for one in publish.sh promote.sh; do
 done
 export FAIL="" KEY=""
 case_of "without the key: no beta" no_key
+older_key() { mv "$W/older-form" "$W/key" && beta; }
+case_of "with the key in Sparkle's older form: a beta, and its app takes the feed" fine older_key
 wrong_key() { KEY=other stops "isn't the key of" publish.sh; }
 case_of "with another key: no beta" wrong_key
 again() { at tag v0.1.2 && at push -q origin v0.1.2 && stops "published already" publish.sh; }
@@ -164,28 +168,62 @@ case_of "installed copies wouldn't take it: no beta" fails certificate-check "wo
 case_of "a byte of the feed changed after it was signed: no beta" fails feed "signature of the feed"
 case_of "the zip changed after it was signed: no beta" fails zip "signature of its own zip"
 case_of "a feed that offers another zip: no beta" fails offer "the feed offers something else"
-case_of "a manifest for something else: no beta" fails manifest "isn't right"
 other_team() { export PACK_SIGN=$SHA1; stops "isn't the team of project.yml" publish.sh --dry-run --out "$W/out" --team ZZZZZ99999; }
 case_of "a dry run for another team: nothing" other_team
 
 B="$P"
 released() {
     at tag v0.1.2 && at push -q origin v0.1.2 && at commit -q --allow-empty -m Later && at push -q origin main && in_world promote.sh && [ "$(writes | paste -sd ';' -)" = "release upload v0.1.2;release edit v0.1.2" ] && signed_by_app "$W/gh/v0.1.2/appcast.xml" &&
-        grep -qF "<li>Boards &lt;open&gt; &amp; close at once</li>" "$W/gh/v0.1.2/appcast.xml" && [ "$(jq .prerelease "$W/gh/v0.1.2/about.json")" = false ] && jq -r .body "$W/gh/v0.1.2/about.json" | grep -q "Promoted at \`$(git -C "$W/repo" rev-parse HEAD)\`" &&
-        jq -r .body "$W/gh/v0.1.2/about.json" | grep -qx "App: blood" && jq -r .release.notes "$W/gh/v0.1.2/stable.json" | grep -qF "Boards <open> & close at once" && : >"$W/calls" && in_world promote.sh && grep -q "released already" "$W/said" && [ -z "$(writes)" ]
+        [ "$(jq .prerelease "$W/gh/v0.1.2/about.json")" = false ] && jq -r .body "$W/gh/v0.1.2/about.json" | grep -q "Promoted at \`$(git -C "$W/repo" rev-parse HEAD)\`" &&
+        jq -r .body "$W/gh/v0.1.2/about.json" | grep -qx "App: blood" && cmp "$W/older" "$W/gh/v0.1.2/stable.json" && : >"$W/calls" && in_world promote.sh && grep -q "released already" "$W/said" && [ -z "$(writes)" ]
 }
-case_of "a release: the feeds first, signed again with the new notes, then the release; a second time does nothing" fine released
+case_of "a release: the feed first, signed again with the new notes, then the release; a second time does nothing" fine released
 half() { ! FAIL=gh-release-edit in_world promote.sh && [ "$(jq .prerelease "$W/gh/v0.1.2/about.json")" = true ] && in_world promote.sh && signed_by_app "$W/gh/v0.1.2/appcast.xml" && [ "$(jq .prerelease "$W/gh/v0.1.2/about.json")" = false ]; }
 case_of "one that ended between the uploads is done by the next run" fine half
+# notes_are TAG LINES: the page and the feed have exactly these.
+notes_are() {
+    [ "$(jq -r .body "$W/gh/$1/about.json" | sed '/^$/,$d')" = "$2" ] && cmp "$W/older" "$W/gh/$1/stable.json" && signed_by_app "$W/gh/$1/appcast.xml" &&
+        [ "$(sed -n 's|^<li>\(.*\)</li>$|- \1|p' "$W/gh/$1/appcast.xml")" = "$(sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' <<<"$2")" ]
+}
+by_hand() { in_world promote.sh && notes_are v0.1.2 "$TEXT"; }
+case_of "a release has its text by hand as its notes, and none of its commits" fine by_hand
+# After that release comes another beta, and the text is still the one from before.
+used() { by_hand && at tag v0.1.2 && at push -q origin v0.1.2 && at commit -q --allow-empty -m Later && at push -q origin main && in_world publish.sh && : >"$W/calls" && stops 'begins with "After v0.1.0" and not with "After v0.1.2"' promote.sh; }
+case_of "a text left over from the release before: no release" used
+renewed() { used && text "After v0.1.2" "" "- Lists <open> & close" "- Quicker" && in_world promote.sh && notes_are v0.1.3 "- Lists <open> & close"$'\n'"- Quicker" && [ "$(jq .prerelease "$W/gh/v0.1.3/about.json")" = false ]; }
+case_of "  with a new one: a release" fine renewed
+none() { at rm -q blood/pack/release.txt && at commit -qm Text && at push -q origin main && stops 'has no text for this release: write "After v0.1.0"' promote.sh; }
+case_of "no text: no release" none
+# wrong WORDS LINES: with that text it ends with these words.
+wrong() { text "${@:2}" && stops "$1" promote.sh; }
+case_of "  an empty one: no release" wrong "has no text for this release" ""
+case_of "  only blanks below its first line: no release" wrong "has no text for this release" "After v0.1.0" "  " ""
+case_of "  one that doesn't say what it is for: no release" wrong "isn't for this release" "- Cards" "- Lists"
+case_of "  a line that is no point of a list: no release" wrong "has to begin with" "After v0.1.0" "- Cards" "Lists"
+silent() { FAIL="gh-api-repos/sidpremkumar/clawban/releases/latest" stops "what the latest release is" promote.sh; }
+case_of "GitHub doesn't say what the latest release is: no release" silent
 stays() { "${@:2}" && stops "$1" promote.sh; }
 changed() { sed -i '' "$1" "$W/gh/v0.1.2/$2"; }
 case_of "the newest isn't one of this app: no release" stays "isn't one of this app" changed 's/App: blood/App: other/' about.json
 case_of "a feed changed by a byte since the beta: no release" stays "isn't signed as it was" changed 's/<title>Clawban</<title>Clawbam</' appcast.xml
 swapped() { printf x >>"$W/gh/v0.1.2/Clawban-0.1.2.zip"; }
 case_of "another zip: no release" stays "offers something else" swapped
-case_of "a manifest for something else: no release" stays "stable.json of v0.1.2 offers" changed 's/"sha256": "./"sha256": "z/' stable.json
-gone() { rm "$W/gh/v0.1.2/stable.json"; }
+gone() { rm "$W/gh/v0.1.2/appcast.xml"; }
 case_of "a file is missing: no release" stays "can't be fetched" gone
+# goes_along: a release has what older copies read, byte for byte as in $W/older.
+goes_along() { "$@" && in_world promote.sh && cmp "$W/older" "$W/gh/v0.1.2/stable.json"; }
+its_own() { echo '{"channel":"stable", "sequence": 2}' | tee "$W/older" >"$W/gh/v0.1.2/stable.json"; }
+case_of "what older copies read: a build that has one keeps it" fine goes_along its_own
+several() { cp -R "$W/gh/v0.1.1" "$W/gh/v0.1.0" && echo '{"channel":"stable", "sequence": 0}' >"$W/gh/v0.1.0/stable.json" && jq '.n = -1 | .prerelease = false | .tag_name = "v0.1.0"' "$W/gh/v0.1.1/about.json" >"$W/gh/v0.1.0/about.json"; }
+case_of "  of several the newest goes along" fine goes_along several
+from_release_on() {
+    goes_along true && at commit -q --allow-empty -m Later && at push -q origin main && in_world publish.sh && [ ! -e "$W/gh/v0.1.3/stable.json" ] && rm "$W/gh/v0.1.1/stable.json" && text "After v0.1.2" "- Quicker" && in_world promote.sh && cmp "$W/older" "$W/gh/v0.1.3/stable.json"
+}
+case_of "  the release after it takes it from that one" fine from_release_on
+nowhere() { rm "$W/gh/v0.1.1/stable.json"; }
+case_of "  no build has one: no release" stays "no build has a stable.json" nowhere
+not_it() { echo '{"channel":"beta"}' >"$W/gh/v0.1.1/stable.json"; }
+case_of "  it is something else: no release" stays "stable.json of v0.1.1 can't be read" not_it
 elsewhere() { changed 's/Built from `[0-9a-f]*/Built from `0123456/' about.json; }
 case_of "built from a commit that isn't here: no release" stays "isn't here" elsewhere
 by_other_key() { KEY=other stops "isn't the key of" promote.sh; }

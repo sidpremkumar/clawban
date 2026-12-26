@@ -98,8 +98,8 @@ fn Rig.leaks(mut r: Rig, secret: str) -> bool needs { std.test.Asserts } {
 test "a command goes to the engine once, and nothing sends it again when the answer is lost or no" {
     let r = rig()
     r.page(boards(2))
-    r.hear(.Side { what: .Sync(number(1)) })
-    r.hear(.Side { what: .Sync(number(2)) })
+    r.hear(.Side { what: .Give(.Do(.Sync { board: number(1) })) })
+    r.hear(.Side { what: .Give(.Do(.Sync { board: number(2) })) })
     let sent = r.commands()
     assert sent.len() == 2 && sent[0].0 != sent[1].0 && sent[1].1 == .Board(.Sync { board: number(2) })
     r.came(.Ended { n: sent[0].0, how: .Gone(data.Gone { may_have_acted: true }) })
@@ -273,7 +273,7 @@ test "an app that a script of ours plays shows no notification, as macOS would a
 }
 
 test "the app takes the wishes that it can carry out, and says no to the others" {
-    for wish in [data.Wish.ComeForward(.Board(number(2))), .Badge(1), .Clear { ids: [] }, .Play(.Finished)] { assert is_ours(wish) }
+    for wish in [data.Wish.ComeForward(.Board(number(2))), .Badge(1), .Clear { ids: [] }] { assert is_ours(wish) }
     assert !is_ours(.Show { what: "https://example.com", app: .None })
 }
 

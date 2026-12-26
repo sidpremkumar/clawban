@@ -5,8 +5,8 @@ namespace mac
 /// Of the box with the captain's instructions.
 priv const OWN_SLOT: u32 = 810_000
 
-/// What a command from the settings is for. After `Labels { then: true }` the board has the labels, and its open pull requests are to get them.
-priv enum OfBoard { Save, Repo, Labels { then: bool }, Image { url: str } }
+/// What a command from the settings, or from the form for a new board, is for. After `Labels { then: true }` the board has the labels, and its open pull requests are to get them.
+enum OfBoard { Save, Repo, Labels { then: bool }, Image { url: str } }
 
 struct BoardPrefs {
     /// None or one of each.
@@ -196,41 +196,47 @@ fn Mac.on_sweep(mut a: Mac, what: screens.board_settings.SweepIn, mut cmds: ui.C
     kit.hand_on(mut cmds, { move what => Msg.Sweep { what: move what } }) { mut asked => for s in mut a.window.board_prefs.sweep { s.on(what.clone(), mut asked) } }
 }
 
+/// Does what a board's settings and the form for a new one have in common. It gives what the command is for that went out.
+fn Mac.heed_form(mut a: Mac, out: screens.board_settings.Out, is_new: bool) -> Option<OfBoard> {
+    let (command, what): (data.Command, OfBoard) = match out {
+        .Do(command) => (command.clone(), .Save)
+        .AddRepo { folder } => (.App(.AddRepo { folder: folder.clone() }), .Repo)
+        .FetchImage { url } => (.App(.FetchIcon { url: url.clone() }), .Image { url: url.clone() })
+        _ => {
+            match out {
+                .ChooseFolder => a.window.ask_folder(if is_new { .NewBoard } else { .Board })
+                .ChooseImage => a.window.ask_folder(if is_new { .NewIcon } else { .BoardIcon })
+                .Box { slot, order } => a.asks.push(.Box { win: .Main, slot, order: order.clone() })
+                .Settings => a.window.prefs.to = .Some(if is_new { "linear" } else { "" })
+                .Web { url } => a.window.open_web(url)
+                .Copy { text } => a.asks.push(.Copy { text: text.clone() })
+                _ => ()
+            }
+            return .None
+        }
+    }
+    a.window.act(command)
+    .Some(what)
+}
+
 /// Does what the two sheets gave out.
 fn Mac.heed_board_prefs(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     let (outs, swept): (Vec<screens.board_settings.Out>, Vec<screens.board_settings.SweepOut>) = ([], [])
     for s in mut a.window.board_prefs.open { outs = std.mem.replace(mut s.outs, []) }
     let turn = a.window.board_prefs.turn
     for out in outs {
+        if a.heed_form(out, false) is .Some(what) { a.window.board_prefs.asked.push((a.window.count, (turn, what))) }
         match out {
-            .Do(command) => {
-                a.window.act(command.clone())
-                a.window.board_prefs.asked.push((a.window.count, (turn, .Save)))
-            }
             .Label(.Board(.LabelPulls { board })) => a.window.label_pulls(board, turn)
             .Label(command) => {
                 a.window.act(command.clone())
                 a.window.board_prefs.asked.push((a.window.count, (turn, .Labels { then: true })))
-            }
-            .AddRepo { folder } => {
-                a.window.act(.App(.AddRepo { folder: folder.clone() }))
-                a.window.board_prefs.asked.push((a.window.count, (turn, .Repo)))
             }
             .Ask(what) => {
                 a.window.board_prefs.lists.push(what.clone())
                 // What a chat reads already doesn't come a second time.
                 if a.window.chats_models(what) is .Some(came) { a.window.board_prefs.hears(what, came) }
             }
-            .ChooseFolder => a.window.ask_folder(.Board)
-            .Box { slot, order } => a.asks.push(.Box { win: .Main, slot, order: order.clone() })
-            .ChooseImage => a.window.ask_folder(.BoardIcon)
-            .FetchImage { url } => {
-                a.window.act(.App(.FetchIcon { url: url.clone() }))
-                a.window.board_prefs.asked.push((a.window.count, (turn, .Image { url: url.clone() })))
-            }
-            .Settings => a.window.prefs.to = .Some("")
-            .Web { url } => a.window.open_web(url)
-            .Copy { text } => a.asks.push(.Copy { text: text.clone() })
             .Delete { board } => a.on_side(.Ask(.Delete(board)), mut cmds)
             .Worktrees { board, from } => {
                 a.window.board_prefs.from = .Some(from)
@@ -242,6 +248,7 @@ fn Mac.heed_board_prefs(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
                 a.window.board_prefs.hide_sweep()
                 a.window.board_prefs.lists.retain { what => what is .Worktrees { .. } }
             }
+            _ => ()
         }
     }
     for s in mut a.window.board_prefs.sweep { swept = std.mem.replace(mut s.outs, []) }

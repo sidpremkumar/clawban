@@ -62,8 +62,8 @@ fn Screen.labels_came(mut s: Screen, folder: str, came: Result<Vec<data.Named>, 
     if s.tags.rows.is_typed() { s.tags.from = .None }
 }
 
-fn Screen.on_labels(mut s: Screen, move what: LabelsIn, mut cmds: ui.Cmds<In>) {
-    match move what {
+fn Screen.on_labels(mut s: Screen, move input: LabelsIn, mut cmds: ui.Cmds<In>) {
+    match move input {
         .Open { from } => {
             s.tags.from = .Some(from)
             cmds.focus(s.tags.rows.field_id())
@@ -118,7 +118,7 @@ pub fn Screen.labelled(mut s: Screen, went: Option<data.LabelsWent>) {
     if went is .Some(_) { s.tags.report = labels_words(went) } else { s.tags.refused = labels_words(went) }
 }
 
-pub fn labels_words(went: Option<data.LabelsWent>) -> str {
-    let .Some(went) = went else { return "Clawban's engine stopped meanwhile, so nobody knows whether they were labelled. Look at them on GitHub." }
+pub fn labels_words(came: Option<data.LabelsWent>) -> str {
+    let .Some(went) = came else { return "Clawban's engine stopped meanwhile, so nobody knows whether they were labelled. Look at them on GitHub." }
     went.why.clone() ?? (if went.labelled == 0 && went.failed == 0 { "No open PRs." } else { "Labelled ${kit.counted(went.labelled.to_u64(), "PR")}${if went.failed > 0 { ", ${went.failed} failed" } else { "" }}." })
 }

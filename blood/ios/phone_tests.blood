@@ -901,6 +901,59 @@ test "an answer in the captain's chat goes out once, and not at all when the que
     }
 }
 
+fn Rig.writes_to_mate(mut r: Rig) {
+    r.p.on(.OpenMission { mission: ios.made_up.mission_id(0) }, mut ui.Cmds.new<In>())
+    r.p.typed("For the mate")
+}
+
+test "an answer that wasn't taken is in the box of its own chat, before what is typed there, once, and a secret never" {
+    // Which question it is, who hears first that it isn't asked any more, and whether another chat is on screen by then.
+    for (kind, told_first, elsewhere) in [
+        (data.RequestKind.Question, true, false), (.Question, true, true), (.Question, false, false), (.Question, false, true), (.Secret, true, false), (.Secret, true, true), (.Secret, false, false), (.Secret, false, true)
+    ] {
+        let r = rig()
+        r.p.typed("Later")
+        r.settle()
+        r.asks(data.Request { id: "q", kind, text: "Which key?" })
+        assert r.to_field("Your own answer")
+        r.input(.Commit { text: "hunter2" })
+        r.w.input_with(mut r.p, .Focus { id: r.p.talk.own_field() }, draw, hear)
+        r.w.input_with(mut r.p, .Key { key: .Enter }, draw, hear)
+        assert r.p.todo.len() == 1
+        if told_first {
+            // The page without the question comes while the answer is on its way.
+            let held = std.mem.take(mut r.p.todo)
+            r.made.talks[0].requests = []
+            r.made.changed(.Chat(r.made.talks[0].of.clone()))
+            r.settle()
+            r.p.todo = move held
+            if elsewhere { r.writes_to_mate() }
+            provide { Quotes() } { let _ = r.p.turn(r.now) }
+        } else {
+            // It is refused, stands in its field again, and only then the question goes.
+            provide { Quotes() } { let _ = r.p.turn(r.now) }
+            if elsewhere { r.writes_to_mate() }
+            r.made.talks[0].requests = []
+            r.made.changed(.Chat(r.made.talks[0].of.clone()))
+        }
+        r.settle()
+        let case = "$told_first $elsewhere"
+        if elsewhere {
+            std.test.assert_eq("the mate's, $case", r.p.draft(), "For the mate")
+            r.p.on(.Missions { what: .Tab { mission: .None } }, mut ui.Cmds.new<In>())
+            r.settle()
+        }
+        let want: str = if kind is .Secret { "Later" } else { "hunter2\n\nLater" }
+        std.test.assert_eq("the captain's, $case", r.p.draft(), want)
+        assert r.p.unsent().contains("hunter2") == (kind is .Question) && r.w.surface(SLOT_TEXT).is_some()
+        // It comes back once: what the user takes out of it stays out, and nothing went to anybody.
+        r.p.typed("Later")
+        r.made.changed(.Chat(r.made.talks[0].of.clone()))
+        r.settle()
+        assert r.p.draft() == "Later" && r.p.todo.is_empty() && r.made.talks[0].items.len() == 5
+    }
+}
+
 test "a secret half typed in the captain's chat is gone wherever the user goes" {
     let ways: [(In, bool); 5] = [(.Go { place: .Board }, true), (.Open { card: ios.made_up.card_id(208) }, true), (.OpenMission { mission: ios.made_up.mission_id(0) }, true), (.Talk { it: .Aside { on: true } }, true), (.Look, false)]
     for (way, gone) in ways {

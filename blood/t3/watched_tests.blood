@@ -27,12 +27,67 @@ test "only what the user typed is what they said, also without words" {
             (item("turn-item:message:async-answer%3Ar-1", 6, "user_message", words("user", "Blue")), "turn-item:message:async-answer%3Ar-1", "Blue"),
             (item("turn-item:message:approval-feedback%3Ar-2", 7, "user_message", words("user", "Not that")), "turn-item:message:approval-feedback%3Ar-2", "Not that"),
             (item("turn-item:message:m-async-answer%3A", 8, "user_message", words("user", "Go on")), "turn-item:message:m-async-answer%3A", "Go on"),
+            // Far back, behind what others sent and one that nobody knows of. T3 can also take the newest away.
+            (std.text.join([item("s$i", i + 9, "user_message", words("agent", "Moved")) for i in 0..60], ""), "turn-item:message:m-async-answer%3A", "Go on"),
+            (item("w", 90, "user_message", "{\"text\":\"Whose?\"}"), "turn-item:message:m-async-answer%3A", "Go on"), ("DELETE FROM orchestration_v2_projection_turn_items WHERE ordinal = 8;", "turn-item:message:approval-feedback%3Ar-2", "Not that"),
         ] {
             write_once("${home.path()}/state.sqlite", more)?
             let got = db.said([thread("t"), thread("new"), thread("odd"), thread("u")]) { text => text.replace("hunter2", "[REDACTED]") }?
             assert got == [.Some(data.Typed.Last { said: data.Said { id: id.clone(), text: text.clone(), is_answer: text == "Blue" || text == "Not that" } }), .Some(data.Typed.Nothing), .None, .None]
         }
         db.close()
+    }
+}
+
+/// What `db` says that the user typed last in `t`, and how many questions of the database that took.
+priv fn asked_for(mut db: Db, ids: Vec<str>) -> (str, u64) needs { Sqlite } fails { outside.Failed } {
+    let before: u64 = db.asked
+    let got = db.said([thread(id) for id in ids]) { text => text.clone() }?
+    (match got[0] { .Some(.Last { said }) => "${said.id}: ${said.text}", .Some(.Nothing) => "nothing", .None => "nobody knows" }, db.asked - before)
+}
+
+test "what the user typed is read again only after a user message came, went or changed" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let path = "${home.path()}/state.sqlite"
+        let db = with_thread(home.path(), "${item("a", 10, "user_message", words("user", "Hello"))}INSERT INTO orchestration_v2_projection_threads (thread_id, payload_json) VALUES ('u', '{}');${item("z", 1, "user_message", words("user", "Here")).replace("'t'", "'u'")}")?
+        let other = Db.at(path)
+        assert asked_for(mut db, ["t", "u"])? == ("a: Hello", 2)
+        // Whoever reads this message again learns nothing of any thread. Only `t` changes from now on, so nobody does.
+        write_once(path, "UPDATE orchestration_v2_projection_turn_items SET payload_json = 'broken' WHERE turn_item_id = 'z';")?
+        for (what, says, asks) in [
+            ("", "a: Hello", 1u64), (item("i", 11, "assistant_message", words("agent", "Hi")), "a: Hello", 1),
+            (item("b", 20, "user_message", words("agent", "Moved")), "a: Hello", 2), ("", "a: Hello", 1),
+            (item("c", 30, "user_message", words("user", "Go on")), "c: Go on", 2), ("", "c: Go on", 1),
+            // In place: the text, and later who wrote it. T3 writes the time with each.
+            ("UPDATE orchestration_v2_projection_turn_items SET payload_json = '${words("user", "Go back")}', updated_at = '2026-12-20T11:00:00Z' WHERE turn_item_id = 'c';", "c: Go back", 2),
+            (item("w", 40, "user_message", "{\"text\":\"Whose?\"}"), "c: Go back", 2),
+            ("UPDATE orchestration_v2_projection_turn_items SET payload_json = '${words("user", "Mine")}', updated_at = '2026-12-20T12:00:00Z' WHERE turn_item_id = 'w';", "w: Mine", 2),
+            // One that is put before the newest.
+            (item("x", 50, "user_message", words("agent", "Last")), "w: Mine", 2), (item("d", 45, "user_message", words("user", "Between")), "d: Between", 2),
+            // The newest goes, then the user's.
+            ("DELETE FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'x';", "d: Between", 2), ("DELETE FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'd';", "w: Mine", 2), ("", "w: Mine", 1),
+            ("UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-12-20T12:00:00Z' WHERE thread_id = 't';", "nobody knows", 1), ("UPDATE orchestration_v2_projection_threads SET deleted_at = NULL WHERE thread_id = 't';", "w: Mine", 1)
+        ] {
+            write_once(path, what)?
+            std.test.assert_eq(what, asked_for(mut db, ["t", "u"])?, (says.clone(), asks))
+            // Another connection finds the same by itself.
+            assert asked_for(mut other, ["t"])?.0 == says
+        }
+        assert asked_for(mut db, ["u", "t"])? == ("z: Here", 1) && asked_for(mut other, ["u", "t"])?.0 == "nobody knows"
+        write_once(path, "UPDATE orchestration_v2_projection_turn_items SET payload_json = '${words("user", "Here")}' WHERE turn_item_id = 'z';")?
+        assert asked_for(mut other, ["u", "t"])? == ("z: Here", 2)
+        // Another file may be there after it was opened again.
+        db.close()
+        assert asked_for(mut db, ["u"])? == ("z: Here", 2) && asked_for(mut db, ["t"])? == ("w: Mine", 2)
+        // Kept while only some are asked for, but not for ever.
+        assert db.typed.len() == 2
+        db.asked += FORGOTTEN
+        assert asked_for(mut db, ["t"])? == ("w: Mine", 1) && [id.clone() for id in db.typed.keys_view()] == ["t"]
+        // A secret that is known only since.
+        assert db.said([thread("t")]) { text => text.replace("Mine", "[REDACTED]") }? == [.Some(data.Typed.Last { said: data.Said { id: "w", text: "[REDACTED]", is_answer: false } })]
+        db.close(); other.close()
     }
 }
 
@@ -79,7 +134,7 @@ test "a chat counts from its last compaction that worked, and an item that grows
         write_once("${home.path()}/state.sqlite", "UPDATE orchestration_v2_projection_turn_items SET payload_json = '${long("x", 600_000)}' WHERE turn_item_id = 'i7';")?
         assert tokens(mut db)? == 161_000
         // More items than one page has, and then a new start.
-        write_once("${home.path()}/state.sqlite", std.text.join([item("m$i", i + 10, "assistant_message", long("m", 40)) for i in 0..450], ""))?
+        write_once("${home.path()}/state.sqlite", "BEGIN;${std.text.join([item("m$i", i + 10, "assistant_message", long("m", 40)) for i in 0..450], "")}COMMIT;")?
         let fresh = Db.at("${home.path()}/state.sqlite")
         assert tokens(mut fresh)? == 165_500
         write_once("${home.path()}/state.sqlite", item("z", 999, "compaction", long("z", 400)))?
@@ -87,6 +142,11 @@ test "a chat counts from its last compaction that worked, and an item that grows
         // Only what counts is kept, also when T3 touches an old item once more.
         write_once("${home.path()}/state.sqlite", "UPDATE orchestration_v2_projection_turn_items SET updated_at = '2026-12-21T10:00:00Z' WHERE turn_item_id = 'm1';")?
         assert tokens(mut fresh)? == 100 && (fresh.measured.lookup("t") ?? Measured {}).items.len() == 1
+        // T3 takes the end of the chat away, the new start with it, and later all of it. Something else then has the same place.
+        write_once("${home.path()}/state.sqlite", "DELETE FROM orchestration_v2_projection_turn_items WHERE ordinal > 400;")?
+        assert tokens(mut fresh)? == 164_910
+        write_once("${home.path()}/state.sqlite", "DELETE FROM orchestration_v2_projection_turn_items; ${item("n", 400, "assistant_message", long("n", 80))}")?
+        assert tokens(mut fresh)? == 20
         fresh.close()
         db.close()
     }

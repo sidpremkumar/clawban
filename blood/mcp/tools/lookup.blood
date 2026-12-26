@@ -190,31 +190,16 @@ pub fn column(board: data.Board, text: Option<str>) -> data.Column fails { data.
     let shown: Vec<data.Column> = [column.value.clone() for column in board.columns if !column.value.hidden]
     let wanted: str = (text ?? "").trim()
     if wanted.is_empty() {
-        for role in [data.ColumnRole.Todo, .Backlog] { if with_role(board, role) is .Some(usual) { return usual } }
-        if shown.get_cloned(0) is .Some(first) { return first }
+        if board.usual_column() is .Some(usual) { return usual }
         let why: str = if board.linear.is_some() { " (Linear sync hasn't run; check the Linear connection in Settings)" } else { "" }
         fail refused("Board \"${board.name}\" has no columns yet$why.")
     }
     let id: Option<base.Id<base.of.Column>> = base.Id.parse<base.of.Column>(wanted)
     for column in board.columns { if id == .Some(column.value.id) { return column.value.clone() } }
-    let name: str = letters_of(wanted)
-    for column in board.columns { if letters_of(column.value.name) == name { return column.value.clone() } }
-    if role_named(name) is .Some(role) && with_role(board, role) is .Some(found) { return found }
+    let name: str = base.letters_of(wanted)
+    for column in board.columns { if base.letters_of(column.value.name) == name { return column.value.clone() } }
+    if role_named(name) is .Some(role) && board.column_for(role) is .Some(at) { return board.columns[at].value.clone() }
     fail refused("No column \"$wanted\" on \"${board.name}\". Columns: ${listed([column.name.clone() for column in shown])}.")
-}
-
-/// The first column of that role that is shown, else the first.
-priv fn with_role(board: data.Board, role: data.ColumnRole) -> Option<data.Column> {
-    let all: Vec<data.Column> = [column.value.clone() for column in board.columns if column.value.role == role]
-    for column in all { if !column.hidden { return .Some(column.clone()) } }
-    all.get_cloned(0)
-}
-
-/// Letters and digits only, without regard to case.
-priv fn letters_of(text: str) -> str {
-    let out: str = ""
-    for c in std.text.lower(text).chars() { if std.text.is_alphanumeric(c) { out.push_char(c) } }
-    out
 }
 
 priv fn role_named(name: str) -> Option<data.ColumnRole> {
@@ -237,10 +222,10 @@ pub fn Call.mission(call: Call, text: Option<str>, board: data.Board) -> data.Mi
     let wanted: str = (text ?? "").trim()
     let id: Option<base.Id<base.of.Mission>> = if linked(wanted) is .Some(.Mission(known)) { .Some(known) } else { base.Id.parse<base.of.Mission>(wanted) }
     let open: Vec<data.Mission> = all.filter({ m => m.phase.is_open() })
-    let key: str = letters_of(wanted)
+    let key: str = base.letters_of(wanted)
     let named: Option<data.Mission> = all.find({ m => is_id(m, id) })
-    if named.is_none() && !key.is_empty() { named = only(all.filter({ m => letters_of(m.title) == key })) }
-    if named.is_none() && !key.is_empty() { named = only(all.filter({ m => letters_of(m.title).contains(key) || letters_of(m.goal).contains(key) })) }
+    if named.is_none() && !key.is_empty() { named = only(all.filter({ m => base.letters_of(m.title) == key })) }
+    if named.is_none() && !key.is_empty() { named = only(all.filter({ m => base.letters_of(m.title).contains(key) || base.letters_of(m.goal).contains(key) })) }
     if call.by is .MissionMate { mission, .. } {
         let own: data.Mission = all.find({ m => m.id == mission }) ?? { fail refused("Your mission no longer exists on \"${board.name}\".") }
         if named is .Some(other) && other.id != own.id {

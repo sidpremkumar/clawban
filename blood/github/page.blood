@@ -10,7 +10,7 @@ const MOST_LACKS: u64 = 200
 const PEOPLE_PAGES: u64 = 10
 
 fn read_page(held: Shared<std.sync.Mutex<Held>>, url: str) -> data.PullPage needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
-    let id = PullId.parse(url) ?? fail refused("That isn't the address of a pull request.")
+    let id = PullId.parse(url) ?? fail outside.refused("That isn't the address of a pull request.")
     let values: Vec<(str, str)> = [("owner", quoted(id.repo.owner)), ("name", quoted(id.repo.name)), ("number", "${id.number}")]
     let answer = ask(held, PAGE, values, true, REVIEWING_MS)?
     let node = pull_in(answer.data, "repository") ?? fail answer.missing()
@@ -169,7 +169,7 @@ fn read_names(held: Shared<std.sync.Mutex<Held>>, what: data.Source) -> Vec<data
                 after = next
             }
         }
-        _ => fail refused("GitHub has no such list.")
+        _ => fail outside.refused("GitHub has no such list.")
     }
     out
 }

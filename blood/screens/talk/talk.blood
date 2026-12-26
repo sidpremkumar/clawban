@@ -36,7 +36,7 @@ priv fn name_of(by: data.Speaker) -> str {
 priv fn item_of(i: data.ChatItem, draws: bool) -> chat.Item {
     let state: chat.State = match i.state { .Done => .Done, .Running => .Running, .Waiting => .Waiting, .Failed => .Failed, .Stopped => .Stopped }
     let body: chat.Body = match i.body {
-        .Words => .Words { who: if i.by == .Agent { .Agent } else { .You }, text: i.text.clone(), pictures: [p.path.clone() for p in i.pictures] }
+        .Words => .Words { who: if i.by == .Agent { .Agent } else { .You }, text: if i.by is .User | .Agent { i.text.clone() } else { to_read(i.text) }, pictures: [p.path.clone() for p in i.pictures] }
         .Call { tool, input, output, drawn } => .Call { tool: tool_of(tool), summary: i.text.clone(), input: input.clone(), output: output.clone(), drew: if draws { drew_of(drawn) } else { .None } }
         .Thought => .Thought { text: i.text.clone() }
         .Question { kind, choices, answer } => return question(i.id, kind, i.text, choices, answer, state)
@@ -45,10 +45,10 @@ priv fn item_of(i: data.ChatItem, draws: bool) -> chat.Item {
     chat.Item { id: i.id.clone(), body, state, by: if i.by is .User | .Agent { "" } else { name_of(i.by) } }
 }
 
-priv fn asked_in(page: data.ChatPage, id: str) -> Option<data.Request> {
-    for r in page.requests { if r.id == id { return .Some(r.clone()) } }
-    .None
-}
+/// What Clawban told an agent, for a person: the tags round others' words are for the agent alone, and a table among them is one again.
+priv fn to_read(text: str) -> str { base.unfenced(text, { said => if said.contains("\n") { said.clone() } else { kit.text.unrolled(said) } }) }
+
+priv fn asked_in(page: data.ChatPage, id: str) -> Option<data.Request> { page.requests.find({ r => r.id == id }) }
 
 /// A page to sign in on is only named, with its link: what is done there answers it.
 priv fn asking(r: data.Request) -> chat.Item {

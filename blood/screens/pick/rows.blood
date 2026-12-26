@@ -17,8 +17,8 @@ pub struct Rows {
 pub fn Rows.new(keeps: bool = false) -> Rows { Rows { list: kit.Scroll.new([]), keeps } }
 
 /// What someone does in the list. Where the keyboard goes then is left to the screen.
-pub fn Rows.on<Msg>(mut r: Rows, what: FindIn, mut cmds: ui.Cmds<Msg>, wrap: |move FindIn| -> Msg from {}) -> Did {
-    match what {
+pub fn Rows.on<Msg>(mut r: Rows, input: FindIn, mut cmds: ui.Cmds<Msg>, wrap: |move FindIn| -> Msg from {}) -> Did {
+    match input {
         .List { what } => {
             r.list.on(what, mut cmds, { what => wrap(.List { what }) })
             .Nothing

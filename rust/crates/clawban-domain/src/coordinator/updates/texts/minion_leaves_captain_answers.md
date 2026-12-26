@@ -1,1 +1,0 @@
-**The captain's own questions.** When the captain messaged an agent itself, Clawban gives the captain that agent's answer too, and your `[Clawban]` line says so: the captain brings it to the user, so don't file it in the Inbox.

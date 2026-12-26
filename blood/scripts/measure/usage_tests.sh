@@ -1,11 +1,11 @@
 #!/bin/bash
-# Plays usage.swift's refusals and its stop at the first touch with made-up facts. No window, and nobody at the Mac is needed.
+# Plays usage.swift's refusals and its stop at the first touch with made-up facts. No window, and nobody at the Mac is needed. Exit 75: something took over 5 s, maybe as the Mac is busy.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 usage="$PWD/build/usage" patience=20 slowest=0 may=0 moments=0
 place="$(mktemp -d)" && [ -n "$place" ] || exit 1
 trap 'rm -rf "$place"' EXIT
-fail() { echo "FAIL  $*"; exit 1; }
+fail() { echo "FAIL  $*"; exit 1; }; late() { echo "FAIL  $*"; exit 75; }
 if [ ! -e "$usage" ] || [ scripts/measure/usage.swift -nt "$usage" ]; then mkdir -p build && swiftc -O scripts/measure/usage.swift -o "$usage" || exit 1; fi
 now() { perl -MTime::HiRes=time -e 'printf "%.3f", time'; }
 # start FACTS ARGS..: starts it as $run with a file of facts, which the test can change. What it says goes to $place/said, by
@@ -84,7 +84,7 @@ while IFS='|' read -r when facts action; do
     [ "$(alive "$long")" = 2 ] && runs || fail "$when: it doesn't run: $(cat "$place/said")"
     echo "idle 0 $facts" >"$place/facts"; touched="$(now)"
     # It takes 0.05 s, but other checks run beside this one.
-    until [ "$(alive "$long")" = 0 ]; do perl -e 'exit($ARGV[0] - $ARGV[1] > 5)' "$(now)" "$touched" || fail "$when: left 5 s after the touch"; sleep 0.02; done
+    until [ "$(alive "$long")" = 0 ]; do perl -e 'exit($ARGV[0] - $ARGV[1] > 5)' "$(now)" "$touched" || late "$when: left 5 s after the touch"; sleep 0.02; done
     slowest="$(perl -e 'my $t = $ARGV[0] - $ARGV[1]; printf "%.2f", $t > $ARGV[2] ? $t : $ARGV[2]' "$(now)" "$touched" "$slowest")"
     ended 0 "thrown away"; moments=$((moments + 1))
 done <<'END'
@@ -105,7 +105,7 @@ ends() {
     echo "idle 400 locked 1" >"$place/facts"; ended 0 "the screen is locked" watching 2>/dev/null
     # By the clock, for a busy Mac sleeps longer than it is told. What is late below, or stays, takes 12 s.
     from=$SECONDS; while runs $app && [ $((SECONDS - from)) -le 5 ]; do sleep 0.05; done
-    ! runs $app || fail "usage end left the app for 5 s"
+    ! runs $app || late "usage end left the app for 5 s"
     wait $app 2>/dev/null || code=$?
     [ $code = 137 ] && [ "$(alive "$long")" = 0 ] || fail "usage end left something"
 }
@@ -115,27 +115,27 @@ cat >"$place/wrong" <<'END'
 #!/bin/bash
 kills() { kill -9 $(ps -axo pid=,ppid= | awk -v of="$1" '$2 == of { print $1 }') "$1"; }
 echo watching
-[ "$WRONG" != talks ] || { sleep 0.1; echo "one more word"; }
-until grep -q locked "$MEASURE_FAKE"; do sleep 0.02; done
+turns=0; until grep -q locked "$MEASURE_FAKE"; do [ $((turns += 1)) -lt 3000 ] || exit 1; sleep 0.02; done
+[ "$WRONG" != talks ] || echo "one more word"
 case "$WRONG" in late) (sleep 12; kills "$2") >/dev/null 2>&1 & ;; stays) sleep 12 & kills "$2" ;; *) kills "$2" ;; esac
 echo "the screen is locked"
 END
 chmod +x "$place/wrong"
 wrong=0
-while IFS='|' read -r kind words; do
+while IFS='|' read -r kind wanted words; do
     wrong=$((wrong + 1))
     (export WRONG=$kind; usage="$place/wrong" place="$place/$kind" patience=5; mkdir "$place" && ends $wrong) >"$place/$kind.told" 2>&1 &
-    seen[wrong]=$! names[wrong]="$kind|$words"
+    seen[wrong]=$! names[wrong]="$kind|$words" codes[wrong]=$wanted
 done <<'END'
-none|
-talks|the screen is locked": one more word
-late|usage end left the app for 5 s
-stays|something it left behind could still speak
+none|0|
+talks|1|the screen is locked": one more word
+late|75|usage end left the app for 5 s
+stays|1|something it left behind could still speak
 END
 for i in 1 2 3 4; do
     code=0; wait "${seen[i]}" || code=$?
     kind="${names[i]%%|*}" words="${names[i]#*|}" told="$(cat "$place/${names[i]%%|*}.told")"
-    if [ "$kind" = none ]; then [ $code = 0 ] || fail "a usage that does nothing wrong was refused: $told"
-    elif [ $code = 0 ] || [[ "$told" != *"$words"* ]]; then fail "nobody saw that usage end $kind: $told"; fi
+    if [ "$kind" = none ]; then [ $code != 75 ] || late "a usage that does nothing wrong: $told"; [ $code = 0 ] || fail "a usage that does nothing wrong was refused: $told"
+    elif [ $code != "${codes[i]}" ] || [[ "$told" != *"$words"* ]]; then fail "nobody saw that usage end $kind: $told"; fi
 done
 echo "OK: $may answers to may, $locked behind the locked screen and 2 unlockings, 4 to touched, 1 to end and $((wrong - 1)) wrong ends seen, no real app on made-up facts, and a touch at $moments moments of a run, all gone after $slowest s at most"

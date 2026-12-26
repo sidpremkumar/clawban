@@ -12,10 +12,7 @@ fn Which.keeps(w: Which, p: data.Pull) -> bool {
     of.keeps(p) && match w { .NeedsReview => !p.mine, .Mine => p.mine, _ => true }
 }
 
-fn tab_of(filter: Which) -> u64 {
-    for i in 0..FILTERS.len() { if FILTERS[i] == filter { return i } }
-    0
-}
+fn tab_of(filter: Which) -> u64 { FILTERS[..].find_index({ one => one == filter }) ?? 0 }
 
 /// What was typed or pasted into the search as an address: a pull request's, spelled as GitHub does, or not one. `.None` for other words.
 fn address_in(text: str) -> Option<Result<str, str>> {

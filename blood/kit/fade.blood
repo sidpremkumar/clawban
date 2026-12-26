@@ -1,0 +1,41 @@
+/// How new content comes in where other content was: the page of another board, tab or setting.
+///
+/// Blood fades a node in when it is new. A page that takes another's place has the same id, so that the focus and the lists in it
+/// are found, and there it takes two layouts: one that sees nothing of it, and one from which Blood brings it to where it belongs. Both
+/// are done before a frame is shown, and the frames after that need no drawing.
+namespace kit
+
+/// What it begins with, which nobody sees. At 0 Blood would give it no press.
+priv const FIRST: f32 = 0.01
+const FADE_IN: ui.motion.Spring = ui.motion.SWIFT.enter
+/// Until it is all there, also the last point of a slide, which takes longer than its spring says. Then it is as if nothing had been.
+priv const FADED_NS: u64 = 500_000_000
+
+/// What is on show in one place. `page` names what the user went to, and nothing that comes in by itself, so that only the user moves it.
+/// `""` is no page yet, and what follows on that is there at once.
+pub struct Fade { priv page: str = "", priv until_ns: u64 = 0 }
+
+pub fn Fade.new() -> Fade { Fade {} }
+
+/// The style of the box around it. `shown` says the same page after the layout.
+pub fn Fade.style(f: Fade, page: str, now_ns: u64) -> ui.Style {
+    if f.goes(page) { return ui.Style { opacity: FIRST, transition: .Snap } }
+    if now_ns < f.until_ns { ui.Style { transition: .Curve(FADE_IN) } } else { ui.Style {} }
+}
+
+/// For a panel that slides open and closed where `page` says which it is: how its box gets to its new width. Only then does it slide,
+/// so that its edge stays under the pointer. After the layout `shown` says it, too.
+pub fn Fade.slide(f: Fade, page: str, now_ns: u64) -> ui.Transition {
+    if now_ns < f.until_ns || f.goes(page) { .Curve(ui.motion.SETTLE.enter) } else { .Snap }
+}
+
+priv fn Fade.goes(f: Fade, page: str) -> bool { f.page != page && f.page != "" && page != "" }
+
+/// After a layout. For true it is laid out again.
+pub fn Fade.shown(mut f: Fade, page: str, now_ns: u64) -> bool {
+    if f.page == page { return false }
+    let was = std.mem.replace(mut f.page, page.clone())
+    if was == "" || page == "" { return false }
+    f.until_ns = now_ns + FADED_NS
+    true
+}

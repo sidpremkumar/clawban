@@ -251,6 +251,71 @@ def the_first_start_cut_off(t, rounds=100):
     assert seen["after the save"] and seen["before the copy"]
 
 
+TEXT = "Unsent, made up"
+
+
+def with_a_message(t):
+    """An older folder with a captain and a message to them that never went out."""
+    out = left_by_an_older_one(t)
+    boards = json.loads(out["workspace.json"])
+    boards["boards"][0]["captain"] = {"threadID": "made-up-thread", "startedAt": boards["boards"][0]["createdAt"]}
+    message = {"version": 2, "pending": {"made-up-thread": [{"text": TEXT}]}, "batches": []}
+    return {**out, "settings.json": (ROOT / "scripts/store/samples/settings.json").read_bytes(), "workspace.json": json.dumps(boards).encode(), "outbox.json": json.dumps(message).encode()}
+
+
+def places_of_the_message(home):
+    left = home / "outbox.json"
+    return ["outbox.json"] * (left.exists() and TEXT in left.read_text()) + ["workspace.json"] * (TEXT in json.dumps(json.loads((home / "workspace.json").read_text()).get("outbox", [])))
+
+
+def named(workspace):
+    boards = json.loads(workspace)
+    return {b["id"]: b["name"] for b in boards["boards"]}, {c["id"]: (c["title"], c["boardID"], c["columnID"]) for c in boards["cards"]}
+
+
+def every_step_of_a_first_start(t):
+    """It kills itself before each single change to the disk, one after the other. Each time the boards are whole and the unsent message is
+    somewhere, and an ordinary start goes on from there."""
+    def ends(p):
+        t.app("say", json.dumps("Quit"))
+        p.communicate(timeout=30)
+        assert p.returncode == 0
+
+    older = with_a_message(t)
+    names, steps, seen, saved = named(older["workspace.json"]), 0, {}, set()
+    while True:
+        lay_out(t.home, older)
+        steps += 1
+        t.dies_at = steps
+        p = t.start()
+        try:
+            # Some of its changes come after the hello, and the last ones when it is told to end. A hello it didn't finish is an empty line.
+            t.hello(p)
+            ends(p)
+            break
+        except (AssertionError, ValueError):
+            p.communicate(timeout=30)
+            assert p.returncode == -9, f"step {steps}: it ended with {p.returncode} by itself"
+        finally:
+            t.dies_at = None
+        text, count = (t.home / "workspace.json").read_bytes(), copies(t.home, older)
+        saved.add(text)
+        assert named(text) == names, f"step {steps}"
+        assert count == 1 or text == older["workspace.json"], f"step {steps}: changed without a copy"
+        where = " and ".join(places_of_the_message(t.home))
+        assert where, f"step {steps}: the message is gone"
+        seen[where] = seen.get(where, 0) + 1
+        p = t.start()
+        t.hello(p)
+        ends(p)
+        now = json.loads((t.home / "workspace.json").read_text())
+        lines = [line["text"] for letter in now["outbox"] for line in letter["lines"]]
+        assert named(json.dumps(now)) == names and lines == [TEXT] and places_of_the_message(t.home) == ["workspace.json"], f"after step {steps}: {lines}"
+        assert now["outbox"][0]["givenUp"] and now["before"]["since"], f"after step {steps}"
+    print(f"      killed before each of {steps - 1} changes. Where the unsent message was then: {seen}")
+    assert steps > 20 and len(saved) > 1
+
+
 PNG = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000001e221bc330000000049454e44ae426082")
 # What may be new or other after a day's work: the files in the copy, what is this Clawban's own, and what only says how it is reached.
 WRITTEN = r"(workspace|workspace\.backup|settings|session-restarts|outbox|mcp)\.json|(icons|canvases|rex-state|rex-prompts|logs|recovery)/.*|store\.lock|older-clawban-.*"
@@ -424,6 +489,7 @@ CASES = {
     "it quits at once, whoever doesn't answer it": quits_at_once,
     "only what the app itself asked for is the user's": only_the_app_is_the_user,
     "a first start that is killed loses nothing, and stays a first start until it is done": the_first_start_cut_off,
+    "a first start that is killed before any one of its changes loses no board and no unsent message, and the next one goes on": every_step_of_a_first_start,
     "after a first start and a day's work every older file is as it was or in the copy": every_older_file,
     "a quiet start changes no file, whatever it is asked and wherever it is killed, and the next one is a first start": a_quiet_start,
     "with a full disk nothing is changed, and with room it goes on": a_full_disk,
