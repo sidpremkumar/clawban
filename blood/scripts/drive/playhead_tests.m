@@ -8,7 +8,7 @@ static NSWindow *g_win;
 static CGFloat g_scale = 2;
 void *blood_mac_nswindow(uint64_t host) { (void)host; return (__bridge void *)g_win; }
 uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) { (void)host, (void)kind, (void)mods, (void)a, (void)b; return 0; }
-void shell_start(void), shell_watch(uint64_t);
+void shell_start(void), shell_watch(uint64_t), shell_tints(const float *parts, size_t count);
 
 enum { HOST = 1, TAB = 1900000, WIDE = 85, HIGH = 18 };
 static int g_failed;
@@ -20,7 +20,17 @@ static void lay(double x) {
     SlotAt at = { .slot = TAB, .shown = 1, .light = 1, .x = (float)x, .y = 100, .w = WIDE, .h = HIGH };
     shell_slots_place(HOST, &at, 1), [CATransaction flush];
 }
-static void say(NSString *text, bool up) { NSData *all = [text dataUsingEncoding:NSUTF8StringEncoding]; shell_playhead(HOST, TAB, all.bytes, all.length, up); }
+static void say(NSString *text, bool up) { NSData *all = [text dataUsingEncoding:NSUTF8StringEncoding]; shell_playhead(HOST, TAB, all.bytes, all.length, up, 1, 2, 3); }
+// A theme whose tones 1 to 3, the face, the edge and the words, are red, green and blue of this strength.
+static void theme(float strong) { shell_tints((float[16]){ [4] = strong, [7] = 1, [9] = strong, [11] = 0.5f, [14] = strong, [15] = 1 }, 16); }
+static bool is_tint(CGColorRef color, int part, float strong, float alpha) {
+    CGColorSpaceRef linear = CGColorSpaceCreateWithName(kCGColorSpaceLinearSRGB);
+    CGColorRef same = color ? CGColorCreateCopyByMatchingToColorSpace(linear, kCGRenderingIntentDefault, color, NULL) : NULL;
+    bool ok = same != NULL;
+    for (int i = 0; ok && i < 4; i++) ok = fabs(CGColorGetComponents(same)[i] - (i == 3 ? alpha : i == part ? strong : 0)) < 0.01;
+    CGColorRelease(same), CGColorSpaceRelease(linear);
+    return ok;
+}
 
 static NSView *tab(void) { return g_win.contentView.subviews.firstObject.subviews.firstObject; }
 static CALayer *card(void) { return tab().layer.sublayers.firstObject; }
@@ -113,6 +123,14 @@ int main(void) {
             for (CALayer *one in card().sublayers) { if ([one.name isEqual:@"bevel"]) bevel = one.opacity; if ([one.name isEqual:@"shade"]) shade = one.opacity; }
             see(dark ? bevel == 1 && shade == 0 : bevel == 0 && shade == 1, dark ? @"in the dark its upper edge is white" : @"in light it has a graphite underside", [NSString stringWithFormat:@"%.1f %.1f", bevel, shade]);
             say(@"100.00 ms", false), lay(200), settles();
+        }
+
+        for (float strong = 1; strong > 0.3f; strong -= 0.5f) {
+            theme(strong);
+            CALayer *face = nil;
+            for (CALayer *one in card().sublayers) if ([one.name isEqual:@"face"]) face = one;
+            see(is_tint(face.backgroundColor, 0, strong, 1) && is_tint(face.borderColor, 1, strong, 0.5f) && is_tint(words(card()).foregroundColor, 2, strong, 1),
+                strong == 1 ? @"its face, edge and words have the theme's colours" : @"and get another theme's at once", [NSString stringWithFormat:@"%@ %@", face.backgroundColor, face.borderColor]);
         }
 
         calm = YES;

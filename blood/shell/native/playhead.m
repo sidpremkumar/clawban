@@ -7,12 +7,14 @@ static const CGFloat UP = 3, ROOM = 20, ROUND = 5, UNDER = 4;
 
 @interface ShellTab : ShellMoving
 - (void)say:(NSString *)text up:(bool)up;
+- (void)tonesOfFace:(uint32_t)face edge:(uint32_t)edge words:(uint32_t)words;
 @end
 
 @implementation ShellTab {
     CALayer *_card, *_face, *_bevel;
     CAGradientLayer *_shade;
     CATextLayer *_words;
+    uint32_t _faceTone, _edgeTone, _wordsTone;
     bool _up;
     // Where it was seen when it was let go, and until when the frame that seats it is awaited.
     CGFloat _from;
@@ -23,7 +25,7 @@ static const CGFloat UP = 3, ROOM = 20, ROUND = 5, UNDER = 4;
     self = [super initWithSlot:slot];
     _card = [CALayer layer], _face = [CALayer layer], _bevel = [CALayer layer], _shade = [CAGradientLayer layer], _words = [CATextLayer layer];
     _face.cornerRadius = ROUND, _face.borderWidth = 1;
-    _bevel.name = @"bevel", _shade.name = @"shade";
+    _face.name = @"face", _bevel.name = @"bevel", _shade.name = @"shade";
     _shade.cornerRadius = ROUND, _shade.maskedCorners = kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
     _bevel.opacity = _shade.opacity = 0;
     _words.alignmentMode = kCAAlignmentCenter, _words.truncationMode = kCATruncationEnd;
@@ -39,16 +41,31 @@ static const CGFloat UP = 3, ROOM = 20, ROUND = 5, UNDER = 4;
 
 - (bool)dark { return [[self.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua]; }
 
+static CGColorRef tinted(uint32_t tone) CF_RETURNS_RETAINED {
+    static CGColorSpaceRef linear;
+    if (!linear) linear = CGColorSpaceCreateWithName(kCGColorSpaceLinearSRGB);
+    CGFloat part[4];
+    shell_tint(tone, part);
+    return CGColorCreate(linear, part);
+}
+
+- (void)tonesOfFace:(uint32_t)face edge:(uint32_t)edge words:(uint32_t)words {
+    if (face == _faceTone && edge == _edgeTone && words == _wordsTone) return;
+    _faceTone = face, _edgeTone = edge, _wordsTone = words;
+    [self redraw];
+}
+
+// Also when the theme changes (moving.m).
 - (void)redraw {
     if (!_card) return;
     bool dark = self.dark;
     [CATransaction begin], [CATransaction setDisableActions:YES];
-    _face.backgroundColor = (dark ? [NSColor colorWithSRGBRed:0.19 green:0.2 blue:0.22 alpha:1] : NSColor.whiteColor).CGColor;
-    _face.borderColor = (dark ? [NSColor colorWithWhite:1 alpha:0.16] : [NSColor colorWithSRGBRed:0.2 green:0.22 blue:0.26 alpha:0.28]).CGColor;
+    CGColorRef face = tinted(_faceTone), edge = tinted(_edgeTone), said = tinted(_wordsTone);
+    _face.backgroundColor = face, _face.borderColor = edge, _words.foregroundColor = said;
+    CGColorRelease(face), CGColorRelease(edge), CGColorRelease(said);
     _bevel.backgroundColor = [NSColor colorWithWhite:1 alpha:0.9].CGColor;
     NSColor *graphite = [NSColor colorWithSRGBRed:0.2 green:0.22 blue:0.26 alpha:0.42];
     _shade.colors = @[(id)graphite.CGColor, (id)[graphite colorWithAlphaComponent:0].CGColor];
-    _words.foregroundColor = (dark ? [NSColor colorWithWhite:0.96 alpha:1] : [NSColor colorWithSRGBRed:0.1 green:0.11 blue:0.13 alpha:1]).CGColor;
     _words.contentsScale = self.window.backingScaleFactor ?: 2;
     _bevel.opacity = _up && dark, _shade.opacity = _up && !dark;
     [CATransaction commit];
@@ -118,9 +135,10 @@ static void go(CALayer *layer, NSString *key, NSString *name, double was, double
 @end
 
 // What the tab in that slot says, and whether the user holds it up. The next frame places it.
-void shell_playhead(uint64_t host, uint32_t slot, const uint8_t *text, size_t len, uint64_t up) {
+void shell_playhead(uint64_t host, uint32_t slot, const uint8_t *text, size_t len, uint64_t up, uint32_t face, uint32_t edge, uint32_t words) {
     static ShellTab *tab;
     if (!tab) tab = [[ShellTab alloc] initWithSlot:MOVING_SLOTS];
     shell_slot_put(host, slot, tab);
+    [tab tonesOfFace:face edge:edge words:words];
     [tab say:[[NSString alloc] initWithBytes:text length:len encoding:NSUTF8StringEncoding] ?: @"" up:up != 0];
 }

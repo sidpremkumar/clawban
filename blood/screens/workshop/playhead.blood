@@ -2,7 +2,6 @@
 /// (shell/native/playhead.m). The line under it is drawn here, always on a start and never between two.
 namespace screens.workshop
 
-pub const TAB_SLOT: u32 = 1_900_000
 /// Odd, so that a line of one point is in its middle.
 pub const TAB_W: f32 = 85.0
 const TAB_H: f32 = 18.0
@@ -102,7 +101,7 @@ fn draw_scrub(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
         let at: Option<f32> = if s.scrub is .Some(on) { .Some(on.x) } else if picked is .Some(i) { .Some(line_left(start_x(all, i, wide)) + 0.5) } else { .None }
         if at is .Some(x) {
             let left = tab_left(x, wide)
-            v.col("tab", ui.Box { w: kit.pt(left + TAB_W), h: kit.pt(TAB_TOP + TAB_H), pad: ui.Insets { left, top: TAB_TOP } }) { mut v => v.surface("at", TAB_SLOT, .Fill, .Fill) }
+            v.col("tab", ui.Box { w: kit.pt(left + TAB_W), h: kit.pt(TAB_TOP + TAB_H), pad: ui.Insets { left, top: TAB_TOP } }) { mut v => v.surface("at", s.slot_tab, .Fill, .Fill) }
         }
     }
     v.on_input { move e =>
