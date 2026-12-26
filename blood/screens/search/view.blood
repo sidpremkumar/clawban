@@ -90,7 +90,8 @@ priv fn draw_hit(mut v: ui.View<In>, s: Search, hit: Hit, t: kit.Theme) {
         match hit {
             .Agent(card) => {
                 let (icon, state) = mark(card, s.now)
-                let tone = t.state_tone(state)
+                // A pull request in the merge queue is amber too, and waits for nobody.
+                let tone = if card.group(s.now) is .Some(.NeedsInput | .YourTurn) { t.asking_tone(state) } else { state }
                 kit.symbol(mut v, "icon", icon, size, t.color(tone))
             }
             .Card(_) => kit.symbol(mut v, "icon", "doc.text", size, t.color(.TextDim))
