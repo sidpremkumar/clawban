@@ -129,15 +129,36 @@ static CGRect place(NSView *v, NSRect part, NSView *all) {
     return r;
 }
 
+// The shadow of shell/native/slots.m under an app that flies to its other size, and the light on its upper edge.
+static void draw_lift(CGContextRef c, CALayer *now, CGRect at) {
+    // Core Graphics counts both in pixels, and its blur is twice Core Animation's radius.
+    enum { PIXELS = 2, BLUR = 2 };
+    CGColorRef dark = CGColorCreateCopyWithAlpha(now.shadowColor, now.shadowOpacity);
+    CGContextSaveGState(c);
+    CGContextSetShadowWithColor(c, CGSizeMake(0, -fabs(now.shadowOffset.height) * PIXELS), now.shadowRadius * BLUR * PIXELS, dark);
+    CGContextFillRect(c, at);
+    CGContextRestoreGState(c);
+    CGColorRelease(dark);
+    CALayer *edge = now.sublayers.firstObject;
+    if (!edge) return;
+    CGContextSetAlpha(c, edge.opacity), CGContextSetFillColorWithColor(c, edge.backgroundColor);
+    CGContextFillRect(c, CGRectMake(at.origin.x, CGRectGetMaxY(at), edge.bounds.size.width, 1));
+}
+
 // As the window server would: from the back, cut off, dimmed and with the holes of shell/native/slots.m.
 static void draw(CGContextRef c, NSView *v, NSView *all) {
     if (v.hidden) return;
-    CGRect at = place(v, v.bounds, all);
+    CGRect at = place(v, v.bounds, all), goal = at;
+    // On a flight Core Animation has it elsewhere than AppKit says, and what is in it along with it.
+    CALayer *now = [v.layer animationForKey:@"fly"] ? v.layer.presentationLayer : nil;
+    if (now) at = place(v.superview, now.frame, all);
     CGContextSaveGState(c);
+    if ([v isKindOfClass:NSClassFromString(@"ShellLift")]) { if (now) draw_lift(c, now, at); CGContextRestoreGState(c); return; }
     if (v.clipsToBounds || v.layer.masksToBounds) CGContextClipToRect(c, at);
     if (v.alphaValue < 1) CGContextSetAlpha(c, v.alphaValue);
     NSRect cut = [v isKindOfClass:NSClassFromString(@"ShellSlot")] ? [[v valueForKey:@"cut"] rectValue] : NSZeroRect;
     if (!NSIsEmptyRect(cut)) CGContextAddRect(c, at), CGContextAddRect(c, place(v, cut, all)), CGContextEOClip(c);
+    if (now && v.layer.backgroundColor) CGContextSetFillColorWithColor(c, v.layer.backgroundColor), CGContextFillRect(c, at);
     if ([v.layer isKindOfClass:CAMetalLayer.class]) draw_frame(c, (CAMetalLayer *)v.layer, at);
     NSImage *page = [g_pages objectForKey:v];
     if (page) CGContextDrawImage(c, at, [page CGImageForProposedRect:NULL context:nil hints:nil]);
@@ -151,6 +172,7 @@ static void draw(CGContextRef c, NSView *v, NSView *all) {
         if (v.layer.contentsAreFlipped) CGContextTranslateCTM(c, 0, at.size.height), CGContextScaleCTM(c, 1, -1);
         [v.layer.presentationLayer ?: v.layer renderInContext:c];
     } else {
+        CGContextTranslateCTM(c, at.origin.x - goal.origin.x, CGRectGetMaxY(at) - CGRectGetMaxY(goal));
         NSSortDescriptor *height = [NSSortDescriptor sortDescriptorWithKey:@"layer.zPosition" ascending:YES];
         for (NSView *below in [v.subviews sortedArrayUsingDescriptors:@[height]]) draw(c, below, all);
     }
