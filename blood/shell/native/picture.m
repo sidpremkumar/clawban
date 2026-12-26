@@ -193,7 +193,7 @@ static CGImageRef film(ShellPicture *p, NSString *path, double most_w, double mo
     return NULL;
 }
 
-// The pixels of `image`, or of `drawn`, as Blood wants them.
+// The pixels of `image`, which has that size, or of `drawn`, as Blood wants them.
 static NSData *pixels_of(CGImageRef image, NSImage *drawn, size_t w, size_t h) {
     size_t size = w * h * 4;
     // Straight from the system: malloc keeps 16 blocks of this size after they are freed, about 90 MB, and never gives them back.
@@ -201,17 +201,22 @@ static NSData *pixels_of(CGImageRef image, NSImage *drawn, size_t w, size_t h) {
     if (at == MAP_FAILED) return nil;
     NSData *pixels = [[NSData alloc] initWithBytesNoCopy:at length:size deallocator:^(void *all, NSUInteger n) { munmap(all, n); }];
     CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGContextRef to = CGBitmapContextCreate(at, w, h, 8, w * 4, srgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
-    if (to && drawn) {
+    CGContextRef to = drawn ? CGBitmapContextCreate(at, w, h, 8, w * 4, srgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast) : NULL;
+    vImage_Buffer all = { at, h, w, w * 4 };
+    bool there = to != NULL;
+    if (to) {
         NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:to flipped:NO];
         [drawn drawInRect:NSMakeRect(0, 0, w, h)];
         NSGraphicsContext.currentContext = nil;
-    } else if (to) CGContextDrawImage(to, CGRectMake(0, 0, w, h), image);
+    } else if (image && CGImageGetWidth(image) == w && CGImageGetHeight(image) == h) {
+        // Not drawn: macOS keeps the last 32 pictures that were drawn, decoded, whatever it is told.
+        vImage_CGImageFormat as = { 8, 32, srgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast, 0, NULL, 0 };
+        there = !vImageBuffer_InitWithCGImage(&all, &as, NULL, image, kvImageNoAllocate);
+    }
     // Blood wants the colours as they are without their alpha.
-    vImage_Buffer all = { at, h, w, w * 4 };
-    if (to) vImageUnpremultiplyData_RGBA8888(&all, &all, kvImageNoFlags);
+    if (there) vImageUnpremultiplyData_RGBA8888(&all, &all, kvImageNoFlags);
     CGContextRelease(to), CGColorSpaceRelease(srgb);
-    return to ? pixels : nil;
+    return there ? pixels : nil;
 }
 
 // Gives `p` the pixels of one of the two, `image` or `drawn`.
