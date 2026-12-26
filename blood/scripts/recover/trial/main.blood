@@ -14,10 +14,6 @@ fn note(what: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
 
 pub fn main() -> u8 {
     provide { std.sys.Host, recover.Native, files.NoNotes } {
-        if (std.sys.Env.arg(0) ?? "") == "guard" {
-            recover.guard(std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "")
-            return 0
-        }
         note("opens")
         let does = (std.sys.Fs.read_text("${std.sys.Env.var("HOME") ?? ""}/does") ?? "").trim().split(" ")
         if !does.contains("traps") {

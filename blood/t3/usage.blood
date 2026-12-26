@@ -1,0 +1,38 @@
+/// What T3 Code last read of its providers' limits. It answers with all its settings, and nothing but what stands here is taken from them.
+namespace t3
+
+const MOST_INSTANCES: u64 = 40
+const MOST_WINDOWS: u64 = 12
+
+/// Of every provider that is on. It changes nothing in T3 Code, and has nobody asked anew.
+pub fn usage(folder: str) -> Vec<data.UsageReading> needs { outside.Sockets, outside.Secrets, outside.Others, std.sys.Clock } fails { outside.Failed } {
+    limits_in(reads(folder, "server.getConfig", "{}", Due.within(CALL_MS))?)
+}
+
+fn limits_in(config: std.json.Value) -> Vec<data.UsageReading> {
+    let providers = json.objects_in(config, "providers") ?? []
+    let out: Vec<data.UsageReading> = []
+    for i in 0..std.num.min(providers.len(), MOST_INSTANCES) { for one in limits_of(providers[i]) { out.push(one.clone()) } }
+    out
+}
+
+priv fn limits_of(provider: std.json.Value) -> Vec<data.UsageReading> {
+    let (.Some(driver), .Some(limits)) = (json.text_in(provider, "driver"), json.object_in(provider, "usageLimits")) else { return [] }
+    if !flag_in(provider, "enabled") { return [] }
+    let who: str = json.filled(provider, "displayName") ?? ""
+    let read = time_in(limits, "checkedAt")
+    let windows = json.objects_in(limits, "windows") ?? []
+    let out: Vec<data.UsageReading> = []
+    for i in 0..std.num.min(windows.len(), MOST_WINDOWS) {
+        let window: view std.json.Value = windows[i]
+        let .Some(used) = window.get_view("usedPercent") else { continue }
+        let known: u64 = match json.text_in(window, "kind") ?? "" { "weekly" => 10_080, "monthly" => 43_200, _ => 0 }
+        let minutes: u64 = json.number_in(window, "windowDurationMins") ?? known
+        out.push(data.UsageReading {
+            provider: driver.clone(), account: who.clone(), label: json.text_in(window, "label") ?? "", is_part: if window.get_view("modelIds") is .Some(models) { models.len() > 0 } else { false }
+            used: used.as_f64(), minutes: if minutes > 0 { .Some(minutes) } else { .None }, resets_at: time_in(window, "resetsAt"), observed_at: read
+        })
+    }
+    if out.is_empty() && json.object_in(limits, "unavailable").is_some() { out.push(data.UsageReading { provider: driver, account: who, failed: true }) }
+    out
+}
