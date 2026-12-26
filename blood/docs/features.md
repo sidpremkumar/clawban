@@ -377,6 +377,12 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asks that every line says "merged", 
 | Settings → Voice: what turns speech into text and what reads aloud, each from a closed list, and never a command to run | 8 | Flow Overhaul | merged | 40 / 40 |
 | Settings → Skill Packs: the user's own `SKILL.md` packs and those in a repository's `.claude/skills`, once the user trusts that repository, go into the prompt of every agent that starts | 8 | Flow Overhaul | merged | 330 / 230 |
 | A quieter look in every theme: surfaces a step apart, lines between things at 4 to 7 percent, a press that shows on every control, and layers that fade in, or are there at once where a key opens them | 8 | Flow Overhaul | merged | 90 / 80 |
+| Missions: the workbench in the Shipping Yard is a mission's one home, and Work's page of it opens it. On top stand the way back to the board, the mission's name with a menu of all the board's missions and what each is at, and its phase | F | Backlog 2 | in this PR | – |
+| Missions: a board that shows one mission's cards says so on its own line, first and at every width: "Only" and the mission's name, how many cards are hidden, and one press that shows them all | F | Backlog 2 | in this PR | – |
+| Missions: a mission can be marked as done from every phase. What is still open is listed first, nothing is deleted, and Reopen puts it back where it was | F | Backlog 2 | in this PR | – |
+| Missions: in every state a mission says what goes on now and who is at it, and has at most one main button, the same in the workbench and in Work. Nothing asks for what is already under way | F | Backlog 2 | in this PR | – |
+| Missions: "Mission settings" has what a mission can be set to in one place, and a board's settings have how new missions begin | F | Backlog 2 | in this PR | – |
+| Missions: a node of a `clawban.diagram` may name a card with `card`. Its status then follows the card on the board, also where a filter hides it, and a press opens the card | F | Backlog 2 | in this PR | – |
 
 ## Known limits
 

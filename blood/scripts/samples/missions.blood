@@ -33,7 +33,7 @@ pub fn review(revision: u32) -> data.Review {
 pub fn plan() -> data.MissionRow {
     let criterion = data.Acceptance { id: "AC-1", stage_tag: "S1", text: "Every berth shows a lamp after dark", proof_signal: "a picture of the pier at night" }
     data.MissionRow {
-        done: 0, next: [.SendBack, .ApproveAnyway, .Cancel(data.CancelPreview {})]
+        done: 0, next: [.SendBack, .ApproveAnyway, .MarkDone, .Cancel(data.CancelPreview {})]
         stages: [
             stage(1, "Wire the pier", "Lay the cable along the pier and test each berth.", .M, [], 1, ["pier/cable", "pier/berths"])
             stage(2, "Hang the lamps", "One lamp for each berth, at the same height.", .S, [1], 2, ["lamps/a", "lamps/b", "lamps/c"])
@@ -70,7 +70,7 @@ pub fn missions() -> data.MissionsPage {
     count.stage.proof_head_sha = .Some("abc1234ff")
     data.MissionsPage { missions: [
         plan()
-        data.MissionRow { done: 2, cards: 5, next: [.Continue { wave: 2, stages: ["S2", "S3"], shared: true }, .Cancel(preview)], mission: ropes, stages: [
+        data.MissionRow { done: 2, cards: 5, next: [.Continue { wave: 2, stages: ["S2", "S3"], shared: true }, .MarkDone, .Cancel(preview)], mission: ropes, stages: [
             count, stage(2, "Splice the long ones", "", .M, [1], 2, []), stage(3, "Label the hooks", "", .S, [1], 2, [])
         ] }
         data.MissionRow { done: 0, next: [.Plan, .Decline], mission: asked }
@@ -98,7 +98,7 @@ pub fn closing(mut row: data.MissionRow) {
     row.mission.phase = .Checks
     row.mission.check_requested_at = .Some(base.Moment { ms: 1 })
     row.mission.checks = [json.keep(data.Check { kind: .Performance, state: .Failed, by: .Some(.Minion), summary: "Finding a rope takes a minute.", findings: ["The hooks aren't in order."] }), json.keep(data.Check { kind: .Bugs, state: .Running, by: .Some(.Minion) })]
-    row.next = [.Rerun, .FinishAnyway, .Cancel(data.CancelPreview {})]
+    row.next = [.Rerun, .FinishAnyway, .MarkDone, .Cancel(data.CancelPreview {})]
 }
 
 /// The board they are on, with a captain and linked to Linear.
