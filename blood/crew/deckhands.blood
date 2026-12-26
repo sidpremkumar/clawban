@@ -1,0 +1,67 @@
+/// How a deckhand comes aboard a card: a thread of its own where the card's agents work, with the user's instructions and the card.
+/// It isn't the card's agent, so it gets a worktree and a branch of its own, from the card's branch when its agent has one.
+namespace crew
+
+/// What a deckhand's agent is told of what it is, after the user's own instructions.
+const DECKHAND_ROLE: str = "The card has an agent of its own. Leave the card where it is: don't move it, change its notes or start other agents. Put what you found or did in your last reply."
+
+/// The start of a deckhand on a card, or why there is none. `fence` marks the card's words in Rex, as for the card's own agent.
+pub fn deckhand_launch(boards: data.Workspace, settings: data.Settings, id: base.Id<base.of.Card>, hand: base.Id<base.of.Deckhand>, fence: base.Fence) -> outside.Launch fails { data.Refused } {
+    let .Some(c) = boards.cards.find_index { one => one.value.id == id } else { fail data.card_gone() }
+    let card: data.Card = boards.cards[c].value.clone()
+    if card.pending_archive { fail no("That card is being deleted.") }
+    let .Some(b) = boards.boards.find_index { one => one.value.id == card.board_id } else { fail no("That board no longer exists.") }
+    let board: data.Board = boards.boards[b].value.clone()
+    let .Some(found) = board.deckhands.find({ d => d.value.id == hand }) else { fail no("That deckhand isn't on the board any more.") }
+    let d: data.Deckhand = found.value.clone()
+    if !d.on { fail data.Refused { why: "That deckhand is switched off.", quoted: d.name.clone() } }
+    let how: data.Start = data.Start { model: if d.model is .Some(m) { .Some(m.value.clone()) } else { .None }, rex: if d.rex is .Some(r) { .Some(r.value.clone()) } else { .None } }
+    let place: Place = place_of(card, board, settings, how, card.runs_in(board))?
+    let in_worktree: bool = !place.in_folder
+    let own_branch: Option<str> = if card.agent is .Some(agent) { filled(agent.value.branch) } else { .None }
+    let base_branch: str = if own_branch is .Some(branch) { branch.clone() } else { place.base_branch.trim().clone() }
+    if in_worktree && base_branch.is_empty() { fail no("This card's board has no base branch, so the deckhand can't get its own worktree. Choose a \"Base branch\" in Board Settings.") }
+    let in_t3: bool = place.works_in is .T3 { .. }
+    let title: str = "${d.name}: ${card.title}"
+    outside.Launch {
+        title: if in_t3 { data.with_mark(title, board.name) } else { title }
+        prompt: deckhand_prompt(card, board, d, place.works_in, in_worktree, own_branch, fence)
+        works_in: place.works_in.clone(), model: place.model.clone(), base_branch: if in_worktree { base_branch } else { "" }
+        branch: if in_worktree { .Some(deckhand_branch(card, d)) } else { .None }, worktree: if in_worktree { place.kind } else { .None }
+        packs: packs_for(settings, if place.works_in is .Rex { folder, .. } { folder.clone() } else { root_of(t3_of(card, board)) })
+    }
+}
+
+/// Its own branch for this card: the deckhand's name, the card's and a number of the run, so that the next arrival gets another.
+fn deckhand_branch(card: data.Card, d: data.Deckhand) -> str {
+    let slug: str = ""
+    let name: str = std.text.lower(d.name)
+    for i in 0..name.len() {
+        let b: u8 = name.byte(i)
+        if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') { slug.push(name[i..i + 1]) } else if !slug.is_empty() && !slug.ends_with("-") { slug.push("-") }
+    }
+    if slug.ends_with("-") { slug = slug[..slug.len() - 1].clone() }
+    if slug.len() > 24 { slug = slug[..24].clone() }
+    if slug.is_empty() { slug = "deckhand" }
+    "clawban/deckhand-$slug-${std.text.lower(card.id.text())[..4]}-${card.deckhand_runs.len()}"
+}
+
+/// The user's instructions, then the card: its words marked in Rex, its issue and its pull requests.
+fn deckhand_prompt(card: data.Card, board: data.Board, d: data.Deckhand, works_in: outside.Works, in_worktree: bool, own_branch: Option<str>, fence: base.Fence) -> str {
+    let mark: Option<base.Fence> = if works_in is .Rex { .. } || board.rex.is_some() { .Some(fence.clone()) } else { .None }
+    let parts: Vec<str> = []
+    if mark.is_some() { parts.push(fence.instruction()) }
+    let column: str = if board.columns.find({ c => c.value.id == card.column_id }) is .Some(c) { c.value.name.clone() } else { "its column" }
+    parts.push("You are ${base.noted(d.name, data.DECKHAND_NAME_MOST)}, a deckhand that the user set up on the Clawban board ${base.noted(board.name, 80)}. You came aboard because the card below came to ${base.noted(column, 80)}.")
+    if !d.instructions.trim().is_empty() { parts.push(d.instructions.trim()) }
+    parts.push("# ${marked_by(mark, card.title)}")
+    if data.issue_of(card) is .Some(link) { parts.push("Linear issue: ${link.value.identifier} (${link.value.url})") }
+    if !card.notes.trim().is_empty() { parts.push(marked_by(mark, card.notes)) }
+    if card.agent is .Some(agent) {
+        let pulls: Vec<str> = [p.value.url.clone() for p in agent.value.pull_requests if p.value.state != .Some(.Closed)]
+        if !pulls.is_empty() { parts.push("Pull requests: ${std.text.join(pulls, ", ")}") }
+    }
+    let place: str = if !in_worktree { "You work in the project's own folder." } else if own_branch is .Some(branch) { "You work in your own git worktree, on a fresh branch from the card's branch $branch." } else { "You work in your own git worktree on a fresh branch." }
+    parts.push("$place $DECKHAND_ROLE")
+    std.text.join(parts, "\n\n")
+}
