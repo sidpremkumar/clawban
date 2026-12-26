@@ -162,7 +162,7 @@ class Chosen(unittest.TestCase):
     # `hands` is what only the tests of `b` use.
     HAVE = {"a": ("a", False, [], []), "a.c": ("a/c", True, ["a"], []), "b": ("b", False, ["a"], ["hands"]), "hands": ("scripts/hands", False, [], []), "shell": ("shell", True, [], []), "engine.rounds": ("scripts/engine", True, ["a"], []), "mcp.server": ("mcp/server", False, ["b"], []), "mac": ("mac", False, ["b", "shell"], [])}
     ALWAYS = {"check", "lint"}
-    ALL = {"check", "lint", "test", "asan", "ubsan", "build", "engine", "mcp", *facts.ABOUT}
+    ALL = {"check", "lint", "test", "asan", "ubsan", *facts.ABOUT, *facts.PROGRAMS}
 
     def test_a_change_runs_what_it_can_have_broken(self):
         native = {"asan", "ubsan"}
@@ -178,7 +178,7 @@ class Chosen(unittest.TestCase):
             (["scripts/bar_test.sh"], self.ALWAYS | {"bar"}, [], None),
             (["scripts/ios/files_tests.c"], self.ALWAYS | {"phone"}, [], None),
             (["scripts/engine/check.sh"], self.ALWAYS | native | {"engine", "mcp"}, ["engine.rounds"], ["engine.rounds"]),
-            (["scripts/mcp/check.sh"], self.ALWAYS | {"mcp"}, [], None),
+            *(([f"scripts/{one}/check.sh"], self.ALWAYS | {one}, [], None) for one in ("mcp", "recover")),
             *(([one], self.ALWAYS | {"pack", "publishing"}, [], None) for one in ("pack/check.sh", "scripts/pack/signtrial/trial.sh")),
             (["scripts/facts.py"], self.ALWAYS | {"hands", "publishing"}, [], None),
             *(([one], self.ALWAYS | {"publishing"}, [], None) for one in ("scripts/check.sh", "scripts/kept.py")),
@@ -198,6 +198,12 @@ class Chosen(unittest.TestCase):
                 self.assertEqual(set(left), self.ALL - steps)
                 self.assertTrue(all(left.values()))
                 self.assertEqual((run.get("asan", []), run.get("ubsan", [])), (names, names))
+
+    def test_a_step_runs_for_all_that_its_programs_use(self):
+        have = facts.packages()
+        for step, more in facts.PROGRAMS.items():
+            for used in facts.used_by(*(one.split(":")[0] for one in more), have=have):
+                self.assertIn(step, facts.choose([f"{have[used][0]}/x.blood"], have)[0], used)
 
     def test_code_that_nobody_has_is_named(self):
         files = ["a/x.blood", "gone/x.blood", "c.m", "README.md", "scripts/new.sh", "pack/pack.sh", "proofs/x/x.m", "workspace.blood", "../scripts/x.sh"]
