@@ -51,8 +51,8 @@ is "what counts besides" "$more" "blood/pack/AppIcon.icns blood/pack/info.sh blo
 
 is "a change of the app" "$(plan Change blood/mac/main.blood)" release
 is "a change of the text for the captain" "$(plan Change blood/prompts/captain.md)" release
-is "docs, tests, scripts, proofs, spikes and the iPhone app" "$(plan Change blood/PLAN.md blood/AGENTS.md blood/docs/a.md blood/mac/a_tests.blood blood/rex/samples/a.json \
-    blood/scripts/check.sh blood/proofs/a/main.blood blood/spikes/a/main.blood blood/ios/main.blood blood/pack/check.sh blood/pack/publish.sh blood/pack/promote.sh blood/pack/certificate.sh blood/pack/notes.sh blood/pack/appcast.sh blood/pack/ed25519.sh blood/pack/ed25519.swift blood/.gitignore)" none
+is "docs, tests, scripts and the iPhone app" "$(plan Change blood/PLAN.md blood/AGENTS.md blood/docs/a.md blood/mac/a_tests.blood blood/rex/samples/a.json \
+    blood/scripts/check.sh blood/ios/main.blood blood/pack/check.sh blood/pack/publish.sh blood/pack/promote.sh blood/pack/certificate.sh blood/pack/notes.sh blood/pack/appcast.sh blood/pack/ed25519.sh blood/pack/ed25519.swift blood/.gitignore)" none
 is "the texts of the first beta and of a release" "$(plan Change blood/pack/first-beta.txt blood/pack/release.txt)" none
 is "a change beside blood/" "$(plan Change scripts/a.sh docs/a.md project.yml .github/workflows/a.yml)" none
 is "a change that opts out" "$(plan 'Change [skip release]' blood/mac/main.blood)" none

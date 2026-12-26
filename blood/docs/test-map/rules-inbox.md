@@ -3,7 +3,7 @@
 | Rust test | Blood |
 | --- | --- |
 | `clawban-domain/src/inbox/tests.rs` `notification_only_for_decisions_and_actions_still_open_after_mate_review` | `rules/triage_tests.blood` "a quiet captain is sent what is new, once, and the user hears of what it leaves once it has looked", `rules/triage_tests.blood` "without a captain and a minion the user hears of an item after ten minutes, and later when they just spoke" |
-| `clawban-domain/src/inbox/tests.rs` `inbox_chat_note` | later: step 8: Clawban's own notes in the chat |
+| `clawban-domain/src/inbox/tests.rs` `inbox_chat_note` | later: step 8: open. not shown: Clawban's own note about the Inbox in the chat |
 | `clawban-domain/src/inbox/tests.rs` `an_inbox_item_from_before_auto_resend_still_decodes` | `data/files_tests.blood` "a file with unknown keys at every level comes back as it was" |
 | `clawban-domain/src/inbox/tests.rs` `should_notify_and_inbox_item_needs_user_agree_on_the_captain_review_gate` | `rules/triage_tests.blood` "a quiet captain is sent what is new, once, and the user hears of what it leaves once it has looked" |
 | `clawban-domain/src/inbox/tests.rs` `watching_nudge_only_raises_the_open_cards_items` | `rules/triage_tests.blood` "a captain whose chat the user watches raises what waits about the open card, once" |

@@ -25,7 +25,7 @@
 | `mac/src/shell/history.rs` `back_stays_put_when_everything_behind_is_gone` | `sidebar/sidebar_tests.blood` "Back and Forward skip what is gone and where the user is already, and a new place drops what was ahead" |
 | `mac/src/shell/history.rs` `back_skips_places_that_come_to_where_you_are` | `sidebar/sidebar_tests.blood` "Back and Forward skip what is gone and where the user is already, and a new place drops what was ahead" |
 | `mac/src/shell/history.rs` `only_the_latest_places_are_kept` | `sidebar/sidebar_tests.blood` "Back and Forward skip what is gone and where the user is already, and a new place drops what was ahead" |
-| `mac/src/shell/history.rs` `switching_the_captains_chat_is_a_place_to_go_back_to` | later: step 8: `mac` says what a place is |
+| `mac/src/shell/history.rs` `switching_the_captains_chat_is_a_place_to_go_back_to` | not covered: which chat is open is no place for Back here. The boards, the Bridge and the yard are: `mac/places_tests.blood` and `mac/yard_tests.blood` |
 
 `shell.md` has the tests of `mac/src/shell/tests.rs` that are about the sidebar.
 

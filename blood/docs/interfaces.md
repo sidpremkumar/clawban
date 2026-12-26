@@ -508,6 +508,17 @@ that it may have happened. What takes long isn't asked again: it is
 answered only once something outside is done, and the next engine wouldn't know it. The same
 `change` from another connection meanwhile waits for the same answer, which comes through `engine.Lates` (`engine/late.blood`). Tests of screens, tools and watchers take `data.FakeEngine`.
 
+**Why a socket and not pipes.** With pipes nobody would have to look who is at the other end: only the child has them. Two things weigh more.
+
+- *An end that is gone can come back.* For up to 10 seconds a call waits for the next engine and asks it again with the same `change`. A pipe can't
+  be joined again: every call that waits would end with the engine.
+- *Many calls at once.* Each has a connection of its own, macOS keeps them apart, and closing one takes that call back. One stream would need numbers for
+  calls, a message for cancelling, and a rule against one large answer that holds up the rest.
+
+The price is the look at who connects, under "Whose word counts" below. An early proof with two programs showed it before the engine was written: 40 kills at
+random moments, of either program or both, with three agents adding 675 notes, and each note was there once. Of today's
+programs, `scripts/engine/check.sh` kills the engine 100 times while it saves, and `scripts/mcp/check.sh` has the bridge go on after another engine and server.
+
 **Pages from outside.** `Pull`, `Sources`, `AllPulls` and a review board's `Pulls` are read by one of the engine's workers
 (`engine/reads.blood`), at most four at once: whoever asked waits, for up to five and a half minutes, and nobody else does. Of each only one is
 under way, and who asks meanwhile gets the next one, so that nobody hears of a time before they asked. `AllPulls` is kept for two minutes and a

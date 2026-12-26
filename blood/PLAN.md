@@ -5,7 +5,7 @@
 
 Rewrite Clawban in [Blood](https://github.com/anomalyco/blood) 0.0.20, as released, with small Apple-native code beside it, until it
 can replace the Rust app, which it since has. This file is the build's record. It changes only by PR, and the mission canvas shows the same steps.
-What is still to be built, by whom, is in [docs/features.md](docs/features.md).
+What was built, by whom, and what is open is in [docs/features.md](docs/features.md); what was proven and what wasn't is in [docs/sign-off.md](docs/sign-off.md).
 What the seven trials found is in [docs/go-no-go.md](docs/go-no-go.md); fixes to the Rust app that must be carried over are in
 [docs/carry-over.md](docs/carry-over.md).
 
@@ -61,7 +61,7 @@ The last two columns are filled in as each step closes.
 | [1 Measuring](#1-measuring) | 0 | 1,201 | | |
 | [2 Window](#2-window) | 15,801 | 15,394 | | |
 | [3 Board and chat](#3-board-and-chat) | 7,805 | 6,483 | | |
-| [4 Early proofs](#4-early-proofs) | 0 | 0 | 902 | 561 |
+| [4 Early proofs](#4-early-proofs) | 0 | 0 | | |
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,784 | 5,291 | | |
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 28,533 | 32,941 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,209 | 5,542 | | |
@@ -77,14 +77,13 @@ on a busy Mac, the pictures an app holds and the verdict on memory. That is step
 script is written when the figures are taken. What serves only the verdict goes out again after it, and its lines go back to step 8.
 
 The captain has set every row anew since, and those of steps 2, 5, 6 and 8 once more: the review pages and the other screens were estimated
-too low, and no feature was added for it. **Product code, counted without the proofs, stays within 102,500 lines. That is
+too low, and no feature was added for it. **Product code stays within 102,500 lines. That is
 the working limit, which the captain allowed, until one clean-up round over all the code, after the features are in and before step 11.** It is
 exceeded now by the mends of the sweeps and by movement, which the captain accepted up to the number in `scripts/budget.txt`, never above 104,300. It is
 a loan until the clean-up round. After that round, the removal of `takeover` and the saving of windows, the limit is 103,050. The earlier aim of
 less than 101,000 wasn't reached. That round takes out what is written twice, and no feature,
 test or check is cut for it. The rows add up to 103,031. Below that, lines may move between steps when the pull request names it.
-Step 4 is the one proof that is left, and step 12 removes it, so its row is 0. Until then
-`blood/scripts/budget.txt` allows it the lines it has.
+Step 4's row is 0, as step 12 removed its proof.
 
 950 lines of product went to tests: 800 to steps 6 and 7, of which steps 2 and 3 gave 300 each and steps 11 and 12 gave 200, and 150 to
 step 2's own, with the made-up pages that moved out of the app into a test program. No feature is cut for it.
@@ -111,14 +110,11 @@ Whoever sees that step 7's packages don't fit says so before the lines are writt
 engine's side of the settings, `engine/settings.blood` and `engine/checking.blood` with their tests, counts in step 8, whose screen it is for. So does
 `engine/sweeping.blood`, for the worktrees of a board.
 
-- Each step reports its count when it closes, with native code in it. Generated files are counted apart, and so is `blood/spikes/`,
-  which step 12 removes.
-- Tests are `*_tests.blood`, `*Tests.swift` and `blood/scripts/`. In `blood/proofs/`, a script that only starts, checks or pictures a proof
-  counts as a test too: `scripts/`, `tests/`, `proof.*`, `drive.*` and `check-*`. Code that is part of a proof's app, or that the real app will
-  take over, is product.
+- Each step reports its count when it closes, with native code in it. Generated files are counted apart.
+- Tests are `*_tests.blood`, `*Tests.swift` and `blood/scripts/`.
 - `blood/scripts/store/check.sh` has its boards in `samples/`, as the older app's own store wrote them. What ran that store beside ours, there and in the check of the way
   back, went with `rust/`.
-- Step 12 removes `blood/proofs/`, so `blood/scripts/facts.py lines` also prints the total without it. Beside the lines of product it prints
+- `blood/scripts/facts.py lines` also prints the total of all steps. Beside the lines of product it prints
   their characters. Those have no limit: they show whether code got shorter or only denser.
 - A step that goes over its share goes to the captain with the reason before it continues. If they accept it, its budget and the total stay as
   they are, the table shows its true count beside the budget, and `blood/scripts/budget.txt` gets a line with the highest numbers allowed.
@@ -196,9 +192,9 @@ The board and one chat screen on made-up data. Text in past messages can be sele
 
 ### 4 Early proofs
 
-*Budget: none that lasts, since step 12 removes them. Until then up to 902 lines, 561 of tests. Beside steps 1 to 3, and never holding them up.*
+*Budget: none that lasts, since step 12 removed them. Beside steps 1 to 3, and never holding them up.*
 
-These cards work in `blood/proofs/`, so later cards find the code and the findings there.
+The code was in `blood/proofs/` until step 12. What was worth keeping is in [docs/interfaces.md](docs/interfaces.md).
 
 - The engine and MCP server as two processes, with the engine as the only owner of the boards: how they talk, and what happens to a call
   in flight when either ends.
@@ -294,8 +290,7 @@ crash.
 *Budget: in step 11's.*
 
 QA rounds: use both apps side by side, list what differs, fix, and repeat until a round finds nothing serious and both closing sweeps
-pass. This step also removes `blood/spikes/`, and `blood/proofs/` once what is worth keeping has
-moved into the real packages.
+pass. This step also removed `blood/spikes/` and `blood/proofs/`: [Sign-off](docs/sign-off.md#what-went) names the last commit that has them.
 
 - **Done when:** the last round found nothing serious, both closing sweeps pass, `carry-over.md` has no open row, every line of
   [features.md](docs/features.md) says "merged", and everything under [Done when](#done-when) is ticked.
@@ -423,7 +418,7 @@ cases. Coverage must not drop.
 
 The Rust app kept getting fixes on `main` until it was removed. When a step started, a PR brought `main` into `feat/blood-port`, and the captain merged it like
 the others. [docs/carry-over.md](docs/carry-over.md) lists each `main` commit that touched `rust/`, with the Blood
-change that carries it over or the reason it wasn't needed. Step 12 can't end with an open row.
+change that carries it over or the reason it wasn't needed. No row is open.
 
 ## What needs the user
 
@@ -451,16 +446,26 @@ Out of scope: merging into `main`, releasing and uploading. `rust/` is gone; whe
 
 ## Done when
 
+As of 25 December 2026. A tick has its proof beside it, and an open one says what is missing. [Sign-off](docs/sign-off.md) has the whole of it.
+
 - [ ] Every behaviour the Rust tests check is covered by a passing Blood test or has a written reason; Blood's tests pass plain and with
-      its sanitizers
-- [ ] The 313 pictures are redone, and the differences from Rust are listed and accepted by the captain
-- [ ] The size budget is met, or each step that went over has the captain's word
-- [ ] The 55 tools answer as Rust's do
-- [ ] Data goes from Rust to Blood and back with nothing lost
-- [ ] The whole app's own figures are written down beside their limits, and the user has seen the misses
-- [ ] After the switch: the before-and-after on the user's Mac, and the user has decided about a miss
-- [ ] A QA round finds nothing serious, `carry-over.md` has no open row, and every line of `features.md` says "merged"
-- [ ] `blood/docs/sign-off.md` says all this, with what was not proven
+      its sanitizers. *The tests pass: 3,382, plain and with each sanitizer ([#826](https://github.com/sidpremkumar/clawban/pull/826)). Open: 40 of the
+      3,665 rows of the [test map](docs/test-map/README.md), one of them a thing that
+      the older app did and this one doesn't, and one shown in part*
+- [ ] The 313 pictures are redone, and the differences from Rust are listed and accepted by the captain. *Open: there is no such list*
+- [x] The size budget is met, or each step that went over has the captain's word. *`scripts/facts.py lines`, in every check; the lines "accepted" in
+      `scripts/budget.txt`. The aim of about 95,000 lines wasn't reached*
+- [ ] The 55 tools answer as Rust's do. *Names, arguments and who may use each are Rust's, by test. Open: the answers of three tools were compared with Rust's
+      by running both, those of the other 52 weren't*
+- [ ] Data goes from Rust to Blood and back with nothing lost. *Boards, cards and their settings do. Four small facts don't come back, which the
+      captain accepted, as the Rust app is gone*
+- [ ] The whole app's own figures are written down beside their limits, and the user has seen the misses. *They are in
+      [sign-off](docs/sign-off.md#figures), with one miss: the engine's memory with 5,000 cards. Open: shown to the user on
+      25 December, no answer yet. Some were never measured*
+- [ ] After the switch: the before-and-after on the user's Mac, and the user has decided about a miss. *Open: not taken yet*
+- [ ] A QA round finds nothing serious, `carry-over.md` has no open row, and every line of `features.md` says "merged". *`carry-over.md` is closed. Open: 22
+      lines of `features.md`, and one more round, which is planned after the last pull request*
+- [ ] `blood/docs/sign-off.md` says all this, with what was not proven. *Open until the last round is in it*
 
 **Verify:** `blood/scripts/check.sh`, the measuring round of step 11, and the lab update run. The captain reruns them.
 

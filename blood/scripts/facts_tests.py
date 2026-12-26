@@ -65,10 +65,10 @@ class Beside(unittest.TestCase):
 
 class Lines(unittest.TestCase):
     def test_what_only_runs_tests_counts_as_tests(self):
-        tests = "base/ids_tests.blood scripts/drive/drive.m phone/ui/PhoneTests.swift proofs/a/proof.py proofs/a/tests/proof.sh proofs/a/scripts/x/y.sh"
-        for file in (tests + " proofs/a/native/drive.m proofs/a/check-archive.sh").split():
+        tests = "base/ids_tests.blood scripts/drive/drive.m phone/ui/PhoneTests.swift"
+        for file in tests.split():
             self.assertTrue(facts.is_test(file), file)
-        for file in "base/ids.blood shell/native/drive.m kit/scripts/a.blood proofs/a/src/app.blood proofs/a/native/mac.m proofs/a/upload.sh".split():
+        for file in "base/ids.blood shell/native/drive.m kit/scripts/a.blood".split():
             self.assertFalse(facts.is_test(file), file)
 
     def counted(self, budget, have, **limits):
@@ -86,26 +86,26 @@ class Lines(unittest.TestCase):
     def test_all_steps_together_have_a_limit_of_their_own(self):
         self.assertEqual(facts.MOST, 102_500)
         self.assertEqual(self.counted("4 20 5\n  a\n", (10, 5), MOST=10)[0], "")
-        self.assertEqual(self.counted("4 20 5\n  a\n", (11, 5), MOST=10)[0], "11 lines of product without proofs/, 1 over the 10 for all steps")
+        self.assertEqual(self.counted("4 20 5\n  a\n", (11, 5), MOST=10)[0], "11 lines of product, 1 over the 10 for all steps")
 
     def test_more_than_the_limit_of_all_steps_is_accepted_up_to_a_number(self):
         row = "4 20 5\n  a\naccepted all 12 0 the captain said so\n"
         found, said = self.counted(row, (12, 5), MOST=10)
         self.assertEqual(found, "")
         self.assertIn("all steps: OVER THE LIMIT by 2 lines of product, accepted up to 12: the captain said so", said)
-        self.assertEqual(self.counted(row, (13, 5), MOST=10)[0], "13 lines of product without proofs/, 3 over the 10 for all steps")
+        self.assertEqual(self.counted(row, (13, 5), MOST=10)[0], "13 lines of product, 3 over the 10 for all steps")
         self.assertIn("within their limit again", self.counted(row, (10, 5), MOST=10)[0])
 
     def test_the_characters_of_product_are_printed_beside_its_lines_and_have_no_limit(self):
         def text(path):
-            return "5 9 9\n  a\n6 9 9\n  proofs\n" if path.name == "budget.txt" else "é" * 900 + "\n\n"
+            return "5 9 9\n  a\n6 9 9\n  d\n" if path.name == "budget.txt" else "é" * 900 + "\n\n"
 
-        files, said = ["a/b.blood", "a/c.m", "a/b_tests.blood", "proofs/d/e.blood"], io.StringIO()
+        files, said = ["a/b.blood", "a/c.m", "a/b_tests.blood", "d/e.blood"], io.StringIO()
         with mock.patch.object(pathlib.Path, "read_text", text), mock.patch.object(facts, "files", lambda: files), contextlib.redirect_stdout(said):
             self.assertEqual(facts.lines(), [])
         self.assertIn("step 5: product 4 of 9, 1,804 characters, tests 2 of 9\n", said.getvalue())
         self.assertIn("step 6: product 2 of 9, 902 characters, tests 0 of 9\n", said.getvalue())
-        self.assertIn("without proofs/, which step 12 removes: product 4, 1,804 characters, tests 2\n", said.getvalue())
+        self.assertIn("all steps: product 6, 2,706 characters, tests 2\n", said.getvalue())
 
     def test_a_step_has_each_path_once_on_a_line_of_its_own_in_order(self):
         for budget, fails in (
@@ -206,7 +206,7 @@ class Chosen(unittest.TestCase):
                 self.assertIn(step, facts.choose([f"{have[used][0]}/x.blood"], have)[0], used)
 
     def test_code_that_nobody_has_is_named(self):
-        files = ["a/x.blood", "gone/x.blood", "c.m", "README.md", "scripts/new.sh", "pack/pack.sh", "proofs/x/x.m", "workspace.blood", "../scripts/x.sh"]
+        files = ["a/x.blood", "gone/x.blood", "c.m", "README.md", "scripts/new.sh", "pack/pack.sh", "workspace.blood", "../scripts/x.sh"]
         self.assertEqual(facts.strangers(files, self.HAVE), ["gone/x.blood", "c.m"])
 
     def test_everything_runs_when_it_cant_tell(self):
@@ -386,7 +386,7 @@ class NotOn27(unittest.TestCase):
 class Colours(unittest.TestCase):
     def test_no_package_thins_a_finished_colour(self):
         table = "| `a` | none | no |\n"
-        for file, text, found in (("a/b.blood", "x.scale_alpha(0.3)", True), ("a/b.blood", "t.laid(x, 0.3)", False), ("proofs/c.blood", "x.scale_alpha(0.3)", False)):
+        for file, text, found in (("a/b.blood", "x.scale_alpha(0.3)", True), ("a/b.blood", "t.laid(x, 0.3)", False), ("scripts/c.blood", "x.scale_alpha(0.3)", False)):
             with self.subTest(file=file, text=text), tempfile.TemporaryDirectory() as folder:
                 root = pathlib.Path(folder)
                 (root / file).parent.mkdir()
