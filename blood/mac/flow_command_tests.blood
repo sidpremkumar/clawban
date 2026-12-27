@@ -236,3 +236,39 @@ test "a pull request or an app that was heard starts nothing, also in an approve
         shell.Stages.close_all()
     }
 }
+
+test "making a new card from Home picks a board inline, and Start Agent hands off to New Session with the prompt prefilled" {
+    let r = at_home()
+    r.a.window.making.card = .Some(number(77))
+    let col_todo: base.Id<base.of.Column> = number<base.of.Column>(21)
+    r.brings(.Board(samples.beds_board()), .Board(data.BoardPage {
+        board: data.Board {
+            id: samples.beds_board(), name: "Garden", sort_order: json.Order {}, created_at: base.Moment { ms: 0 }
+            columns: [json.keep(data.Column { id: col_todo, name: "To Do", role: .Todo })]
+        }
+    }))
+    r.hear(.Do { it: .Clawban })
+    r.types_bar("make a new card Fix drip hose on Garden")
+    assert r.says("To: Garden") && r.says("Add Card") && r.says("Start Agent")
+    r.press("Start Agent")
+    assert !r.a.window.command.bar.is_open() && r.a.window.making.is_open() && !r.a.window.making.shows_form()
+    assert r.a.window.making.session[0].board_id() == samples.beds_board()
+    assert r.a.window.making.session[0].unsent() is .Some(it) && it.prompt == "Fix drip hose" && it.column == .Some(col_todo)
+}
+
+test "a freeform request in the bar sends AssistBar to the engine and turns its reply into a confirmable draft" {
+    let r = at_home()
+    r.hear(.Do { it: .Clawban })
+    r.types_bar("file a bug about the pump leaking")
+    r.enters_bar()
+    let orders = std.mem.replace(mut r.a.window.orders, [])
+    let assist_n: u64 = 0
+    for one in orders { if one is .Act { n, command: .App(.AssistBar { words, .. }), .. } && words == "file a bug about the pump leaking" { assist_n = n } }
+    assert assist_n != 0
+    let reply = data.BarReply { kind: "add_card", title: "Fix leaking pump", notes: "Check seals", board_id: .Some(samples.beds_board()) }
+    r.came(.Ended { n: assist_n, how: .Did(data.Answer { made: [], notes: [std.json.encode<data.BarReply>(reply)] }) })
+    assert r.says("To: Garden") && r.says("Add Card")
+    r.press("Add Card")
+    let sent = [one.clone() for one in r.a.window.orders if one is .Act { command: .Card(.Add { .. }), .. }]
+    assert sent.len() == 1
+}

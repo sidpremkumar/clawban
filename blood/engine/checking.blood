@@ -26,7 +26,7 @@ const LONGEST_KEY: u64 = 4_096
 const NOWHERE: str = "?"
 
 /// Whether it is for `set_up`. Such a command never comes to the owner, so neither it nor its answer is in a file.
-fn is_set_up(what: data.AppCommand) -> bool { what is .SetSecret { .. } || what is .SignIn || what is .EndSignIn || what is .InstallHex || what is .Recheck { .. } || what is .T3 { .. } || what is .ConnectT3 || what is .ConfirmGrafana { .. } || what is .Tools { .. } || what is .Dictate { .. } || what is .Voice { .. } || what is .AddRepo { .. } || what is .FindSetting { .. } || what is .FetchIcon { .. } }
+fn is_set_up(what: data.AppCommand) -> bool { what is .SetSecret { .. } || what is .SignIn || what is .EndSignIn || what is .InstallHex || what is .Recheck { .. } || what is .T3 { .. } || what is .ConnectT3 || what is .ConfirmGrafana { .. } || what is .Tools { .. } || what is .Dictate { .. } || what is .Voice { .. } || what is .AddRepo { .. } || what is .FindSetting { .. } || what is .AssistBar { .. } || what is .FetchIcon { .. } }
 
 /// Whether the user has these on.
 @derive(Copy, Eq) pub struct Uses { pub rex: bool, pub hex: bool }
@@ -36,7 +36,7 @@ pub shareable service SettingUp { fn set_up(change: str, what: data.AppCommand, 
 
 pub layer InSettingUp(desk: std.sync.Sink<Question>, bell: std.sys.Waker, home: str, signing_in: Shared<std.sync.Mutex<SignIns>>, homes: Homes): SettingUp needs { SetsUp, Finds, Fetches, Passes, outside.Others, data.Boards } {
     fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses) {
-        let found: Result<SetUp, outside.Failed> = if what is .FindSetting { words } { try { SetUp { answer: find_setting(home, words)? } } } else if what is .FetchIcon { url } { try { SetUp { answer: fetch_icon(home, url)? } } } else { try set_up(what, grafana, repos, uses, signing_in) }
+        let found: Result<SetUp, outside.Failed> = if what is .FindSetting { words } { try { SetUp { answer: find_setting(home, words)? } } } else if what is .AssistBar { words, here } { try { SetUp { answer: assist_bar(home, words, here)? } } } else if what is .FetchIcon { url } { try { SetUp { answer: fetch_icon(home, url)? } } } else { try set_up(what, grafana, repos, uses, signing_in) }
         let packs: Option<Vec<str>> = .None
         if found.is_ok() && what is .Recheck { by_itself } && by_itself != .Some(true) {
             // Those of the settings and those of the boards.

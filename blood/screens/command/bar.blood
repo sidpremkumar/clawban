@@ -3,6 +3,15 @@
 namespace screens.command
 
 @derive(Copy, Eq) pub enum Mode { Go, Ask, Do }
+/// Which inline picker is expanded inside a card-creation draft.
+@derive(Copy, Eq) pub enum CardPick { Board, Column }
+/// State of the Haiku assistant fallback for the current words.
+@derive(Eq) pub enum AssistState {
+    Idle
+    Asking { n: u64, words: str }
+    Replied { words: str, reply: data.BarReply }
+    Failed { words: str, why: str }
+}
 
 /// What whoever listens says, in plain words. The bar neither hears nor speaks itself.
 @derive(Eq) pub enum Voice {
@@ -41,6 +50,20 @@ pub enum In {
     Allow
     /// A press on the quota that is low.
     Quota
+    /// Switch into the inline new-card composer with `title` prefilled.
+    ComposeCard { title: str = "" }
+    /// Expand or collapse the board/column picker inside a card draft.
+    PickToggle(CardPick)
+    /// Pick the target board for the card draft.
+    PickBoard(base.Id<base.of.Board>)
+    /// Pick the target column for the card draft.
+    PickColumn(Option<base.Id<base.of.Column>>)
+    /// Hand off the current card draft to New Session so an agent starts on it.
+    StartAgent
+    /// Ask the Haiku assistant fallback to handle the current freeform words.
+    AskAssist
+    /// Jump to the place or source cited by the assistant's reply.
+    OpenAssistPlace
 }
 
 pub enum Out {
@@ -50,6 +73,10 @@ pub enum Out {
     Own(u64)
     /// For the engine. `went` hears how it went, by the same number.
     Do { n: u64, command: data.Command, origin: data.CommandOrigin }
+    /// Open New Session for `board` (and `column`) with `prompt` prefilled. Only from the user's own press.
+    StartAgent { board: base.Id<base.of.Board>, column: Option<base.Id<base.of.Column>>, prompt: str }
+    /// Ask the engine's Haiku fallback (`AppCommand.AssistBar`). `assisted` hears the reply by `n`.
+    Assist { n: u64, words: str, here: Option<base.Id<base.of.Board>> }
     Say { text: str }
     Allow
 }
@@ -107,6 +134,17 @@ pub struct Bar {
     unsure: Option<Unsure> = .None
     /// A typed message that wasn't sent when other words took the field. It is there again once the bar opens without any.
     aside: str = ""
+    /// Explicit inline card-creation mode: the whole field is the card title.
+    card_mode: bool = false
+    /// Board explicitly picked by the user inside the card draft.
+    card_board: Option<base.Id<base.of.Board>> = .None
+    /// Column explicitly picked by the user inside the card draft.
+    card_column: Option<base.Id<base.of.Column>> = .None
+    /// Which inline picker is expanded right now.
+    picking: Option<CardPick> = .None
+    /// Haiku fallback state for the current words.
+    assist: AssistState = .Idle
+    assist_seq: u64 = 0
 }
 
 priv const SENDS: str = "bar"
@@ -119,6 +157,8 @@ pub fn Bar.is_heard(s: Bar) -> bool { s.was_heard }
 pub fn Bar.text(s: Bar) -> str { s.words.value.clone() }
 
 pub fn Bar.mode(s: Bar) -> Mode {
+    if s.card_mode { return .Do }
+    if s.assist_draft().is_some() { return .Do }
     let text = s.words.value.trim()
     if s.found.ties > 0 && s.found.targets[0].is_called(text) { return .Go }
     if is_order(text) { .Do } else if is_question(text) { .Ask } else { .Go }
@@ -126,8 +166,20 @@ pub fn Bar.mode(s: Bar) -> Mode {
 /// A place whose name happens to begin like a question or an order.
 priv fn Target.is_called(it: Target, text: str) -> bool { !it.is_second && same(words_of(it.title), words_of(text)) }
 
+/// A draft proposed by the Haiku fallback for the current words, if any.
+fn Bar.assist_draft(s: Bar) -> Option<Draft> {
+    let .Replied { words, reply } = s.assist.clone() else { return .None }
+    if words != s.words.value.trim() { return .None }
+    s.known.draft_from_reply(reply, s.card_board, s.card_column)
+}
+
 /// What Return and the button are about: the draft the user is asked about, else the one that the words make.
-pub fn Bar.reading(s: Bar) -> Reading { if s.held is .Some(draft) { .Draft(draft.clone()) } else { s.known.drafts(s.words.value) } }
+pub fn Bar.reading(s: Bar) -> Reading {
+    if s.held is .Some(draft) { return .Draft(draft.clone()) }
+    if s.card_mode { return s.known.card_draft(s.words.value, s.card_board, s.card_column, CardDraftOpts { is_raw_title: true }) }
+    if s.assist_draft() is .Some(draft) { return .Draft(draft) }
+    s.known.drafts_with(s.words.value, s.card_board, s.card_column)
+}
 pub fn Bar.answer(s: Bar) -> Answer { s.known.answer(s.words.value) }
 
 /// The pages it needs now. Closed it needs none: ⌘K shows what is there, and the rest a moment later.
@@ -195,18 +247,105 @@ pub fn Bar.on(mut s: Bar, move what: In, mut cmds: ui.Cmds<In>) {
             if s.words.value != was { s.anew(false) }
         }
         .Words { what: .Submit } => s.enters(mut cmds)
-        // One step back: from the draft to its words, and from there out.
-        .Words { what: .Escape } => if s.held.is_some() && s.held_as.is_none() { s.drops() } else { s.closes() }
+        // One step back: from an open picker, then from the draft to its words, then out of card mode, and from there out.
+        .Words { what: .Escape } => {
+            if s.picking.is_some() { s.picking = .None }
+            else if s.held.is_some() && s.held_as.is_none() { s.drops() }
+            else if s.card_mode && s.words.value.trim() == "" { s.card_mode = false; s.finds() }
+            else { s.closes() }
+        }
         .Words { what: .Leave } => ()
         .Move { down } => s.moves(down)
-        .Pick { i } => s.picks(i)
-        .Confirm => if s.app is .Some(it) { s.goes(it.leads.clone()) } else { s.confirms(.UiGesture) }
-        .Change => { s.drops(); cmds.focus(s.field_id()) }
+        .Pick { i } => s.picks(i, false, mut cmds)
+        .Confirm => if s.app is .Some(it) { s.goes(it.leads.clone(), mut cmds) } else { s.confirms(.UiGesture) }
+        .Change => { s.drops(); s.assist = .Idle; cmds.focus(s.field_id()) }
         .Voice(voice) => s.hears(voice, mut cmds)
         .Landed => ()
         .Quota => s.outs.push(.Go { place: .Setting("usage"), is_heard: false })
         .Allow => if s.voice is .Asks(_) { s.voice = .Off; s.outs.push(.Allow) }
+        .ComposeCard { title } => s.enters_card_mode(title, mut cmds)
+        .PickToggle(which) => s.picking = if s.picking == .Some(which) { .None } else { .Some(which) }
+        .PickBoard(board) => {
+            s.card_board = .Some(board)
+            s.card_column = .None
+            s.picking = .None
+            s.refresh_held_card()
+        }
+        .PickColumn(col) => {
+            s.card_column = col
+            s.picking = .None
+            s.refresh_held_card()
+        }
+        .StartAgent => s.starts_agent()
+        .AskAssist => s.ask_assist()
+        .OpenAssistPlace => {
+            if s.assist is .Replied { reply, .. } && s.known.place_from_reply(reply) is .Some((_, _, place)) {
+                s.goes(.Place(place), mut cmds)
+            }
+        }
     }
+}
+
+priv fn Bar.enters_card_mode(mut s: Bar, title: str, mut cmds: ui.Cmds<In>) {
+    s.card_mode = true
+    s.was_heard = false
+    s.picking = .None
+    s.assist = .Idle
+    s.drops()
+    s.words.set(title)
+    cmds.focus(s.field_id())
+}
+
+/// Keeps a held card draft aligned with a board/column the user just clicked in the picker.
+priv fn Bar.refresh_held_card(mut s: Bar) {
+    let .Some(was) = s.held.clone() else { return }
+    let .Some(spec) = was.card else { return }
+    let board = s.card_board ?? spec.board
+    let col = s.card_column
+    if s.known.card_draft(spec.title, .Some(board), col, CardDraftOpts { notes: spec.notes, prefer_agent: spec.prefer_agent, is_raw_title: true }) is .Draft(next) {
+        s.held = .Some(next)
+    }
+}
+
+priv fn Bar.starts_agent(mut s: Bar) {
+    let .Draft(draft) = s.reading() else { return }
+    let .Some(spec) = draft.card else { return }
+    let prompt: str = if spec.notes != "" { "${spec.title}\n\n${spec.notes}" } else { spec.title.clone() }
+    s.closes()
+    s.outs.push(.StartAgent { board: spec.board, column: spec.column, prompt })
+}
+
+/// Sends the current typed words to the engine's Haiku fallback (`AppCommand.AssistBar`). Never sends secrets or voice proposals.
+priv fn Bar.ask_assist(mut s: Bar) {
+    let words = s.words.value.trim().clone()
+    if words == "" || s.apart != "" { return }
+    if base.without_secrets(words, []) != words {
+        s.assist = .Failed { words, why: NO_SECRETS }
+        return
+    }
+    if s.assist is .Asking { words: already, .. } { if already == words { return } }
+    s.assist_seq += 1
+    let n = s.assist_seq
+    s.assist = .Asking { n, words: words.clone() }
+    s.outs.push(.Assist { n, words, here: s.known.here })
+}
+
+/// Receives the Haiku fallback's reply (or error). Ignores stale replies for words that have changed since.
+pub fn Bar.assisted(mut s: Bar, n: u64, came: Result<data.BarReply, str>) -> bool {
+    let .Asking { n: at, words } = s.assist.clone() else { return false }
+    if at != n { return false }
+    match came {
+        .Err(why) => s.assist = .Failed { words, why: why.clone() }
+        .Ok(reply) => {
+            s.assist = .Replied { words: words.clone(), reply: reply.clone() }
+            if words == s.words.value.trim() {
+                if s.known.draft_from_reply(reply, s.card_board, s.card_column) is .Some(draft) {
+                    s.held = .Some(draft)
+                }
+            }
+        }
+    }
+    true
 }
 
 /// The field, to give it the focus.
@@ -227,6 +366,9 @@ priv fn Bar.opens(mut s: Bar, text: str, heard: bool) {
 priv fn Bar.is_on_its_way(s: Bar, words: str) -> bool { s.flights.any({ one => !one.is_proposal && one.words == words }) }
 priv fn Bar.closes(mut s: Bar) {
     s.open = false
+    s.card_mode = false
+    s.picking = .None
+    s.assist = .Idle
     if s.voice is .Trouble(_) | .Tells(_) | .Asks(_) { s.voice = .Off }
     if s.mode() != .Do || s.was_heard { s.words.set("") }
     s.anew(false)
@@ -238,6 +380,8 @@ priv fn Bar.anew(mut s: Bar, heard: bool) {
     s.picked = .None
     s.done = ""
     s.failed = ""
+    s.assist = .Idle
+    s.picking = .None
     s.drops()
     s.finds()
 }
@@ -261,8 +405,31 @@ fn Bar.lines(s: Bar) -> u64 { match s.mode() { .Go => if s.app.is_some() { 0 } e
 
 priv fn Bar.enters(mut s: Bar, mut cmds: ui.Cmds<In>) {
     match s.mode() {
-        .Go => if s.picked is .Some(i) { s.leads_to(i) } else if s.found.ties == 1 || s.words.value.trim() == "" { s.leads_to(0) } else if s.found.ties > 1 { s.asks_which = true }
-        .Ask => if s.picked is .Some(i) { s.picks(i) }
+        .Go => {
+            if s.picked is .Some(i) { s.leads_to(i, false, mut cmds) }
+            else if s.found.ties == 1 || s.words.value.trim() == "" { s.leads_to(0, false, mut cmds) }
+            else if s.found.ties > 1 { s.asks_which = true }
+            else if s.found.targets.is_empty() && s.words.value.trim() != "" && !s.was_heard {
+                if s.assist is .Replied { reply, .. } && s.known.place_from_reply(reply) is .Some((_, _, place)) {
+                    s.goes(.Place(place), mut cmds)
+                } else if s.assist is .Idle {
+                    s.ask_assist()
+                }
+            }
+        }
+        .Ask => {
+            if s.picked is .Some(i) { s.picks(i, false, mut cmds) }
+            else {
+                let it = s.answer()
+                if it.facts.is_empty() && !it.is_loading && s.words.value.trim() != "" && !s.was_heard {
+                    if s.assist is .Replied { reply, .. } && s.known.place_from_reply(reply) is .Some((_, _, place)) {
+                        s.goes(.Place(place), mut cmds)
+                    } else if s.assist is .Idle {
+                        s.ask_assist()
+                    }
+                }
+            }
+        }
         // The first Return holds the draft, and the second one confirms what was read. Heard words want the button.
         .Do => if s.held.is_none() { s.holds() } else if !s.was_heard { s.confirms(.KeyboardShortcut) }
     }
@@ -274,21 +441,27 @@ fn Bar.wants_press(s: Bar, i: u64) -> bool {
     s.was_heard && i < s.found.targets.len() && !(s.found.targets[i].leads is .Place(place) && !(place is .Live(_, _)))
 }
 /// Return, or the voice, on a line that was found. An app that was heard is shown first, with the button that opens it.
-priv fn Bar.leads_to(mut s: Bar, i: u64, by_voice: bool = false) {
-    if !s.wants_press(i) { return s.picks(i, by_voice) }
+priv fn Bar.leads_to(mut s: Bar, i: u64, by_voice: bool, mut cmds: ui.Cmds<In>) {
+    if !s.wants_press(i) { return s.picks(i, by_voice, mut cmds) }
     if s.found.targets[i].leads is .Place(_) { s.app = .Some(s.found.targets[i].clone()); s.asks_which = false }
 }
-priv fn Bar.picks(mut s: Bar, i: u64, by_voice: bool = false) {
+priv fn Bar.picks(mut s: Bar, i: u64, by_voice: bool, mut cmds: ui.Cmds<In>) {
     if s.mode() == .Ask {
         let facts = s.answer().facts.clone()
-        if i < facts.len() { s.goes(.Place(facts[i].leads.clone())) }
+        if i < facts.len() { s.goes(.Place(facts[i].leads.clone()), mut cmds) }
         return
     }
-    if i < s.found.targets.len() { s.goes(s.found.targets[i].leads.clone(), by_voice) }
+    if i < s.found.targets.len() { s.goes(s.found.targets[i].leads.clone(), mut cmds, by_voice) }
 }
-priv fn Bar.goes(mut s: Bar, leads: Leads, is_heard: bool = false) {
+priv fn Bar.goes(mut s: Bar, leads: Leads, mut cmds: ui.Cmds<In>, is_heard: bool = false) {
+    if leads is .ComposeCard {
+        let typed = s.words.value.trim().clone()
+        let low = std.text.lower(typed)
+        let prefill = if low == "" || low == "new card" || low == "card" || low == "new" { "" } else { typed }
+        return s.enters_card_mode(prefill, mut cmds)
+    }
     s.closes()
-    s.outs.push(match leads { .Place(place) => .Go { place: place.clone(), is_heard }, .Own(n) => .Own(n) })
+    s.outs.push(match leads { .Place(place) => .Go { place: place.clone(), is_heard }, .Own(n) => .Own(n), .ComposeCard => return })
 }
 
 /// Sends the draft that the user was shown. There is no other way for a command out of the bar but `proposes`.
@@ -331,6 +504,9 @@ pub fn Bar.went(mut s: Bar, n: u64, how: data.How) -> bool {
         if s.aside == flight.words { s.aside = "" }
         if s.words.value == flight.words {
             s.words.set("")
+            s.card_mode = false
+            s.assist = .Idle
+            s.picking = .None
             s.drops()
             s.finds()
         }
@@ -370,7 +546,7 @@ priv fn Bar.hears(mut s: Bar, voice: Voice, mut cmds: ui.Cmds<In>) {
     if text.trim() == "" { return }
     s.opens(base.one_line(text), true)
     match s.mode() {
-        .Go => if s.found.ties == 1 && s.found.targets[0].leads is .Place(_) { s.leads_to(0, true) } else { s.asks_which = s.found.ties > 1 }
+        .Go => if s.found.ties == 1 && s.found.targets[0].leads is .Place(_) { s.leads_to(0, true, mut cmds) } else { s.asks_which = s.found.ties > 1 }
         .Ask => { let it = s.answer(); if !it.is_loading { s.outs.push(.Say { text: it.aloud() }) } }
         .Do => if s.reading() is .Cannot(why) { s.outs.push(.Say { text: why.clone() }) } else { s.proposes() }
     }

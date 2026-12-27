@@ -7,6 +7,8 @@ struct AtCommand {
     bar: screens.command.Bar
     /// By the number of a command here, the bar's own number for it.
     asked: Vec<(u64, u64)> = []
+    /// By the number of an AssistBar command here, the bar's assist sequence number.
+    assisting: Vec<(u64, u64)> = []
     /// What the window found for the words, by the numbers that the bar has.
     actions: Vec<screens.workshop.JumpAction> = []
     /// The page of a task's app to open once the app runs.
@@ -62,6 +64,11 @@ fn Mac.heed_command(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
                 a.window.act(command.clone(), false, origin)
                 a.window.command.asked.push((a.window.count, n))
             }
+            .StartAgent { board, column, prompt } => a.make_session_for(board, column, prompt, mut cmds)
+            .Assist { n, words, here } => {
+                a.window.act(.App(.AssistBar { words: words.clone(), here }), false, .UiGesture)
+                a.window.command.assisting.push((a.window.count, n))
+            }
             .Say { text } => {
                 a.window.chats.asks.push(.Say { text: text.clone() })
                 if a.window.command.bar.is_heard() { a.window.speaks_answer(text) }
@@ -77,7 +84,10 @@ fn Window.tells_bar(mut w: Window, words: str) {
     if !w.command.bar.is_open() && words == "" { return }
     let (extras, actions) = w.found_here(words)
     w.command.actions = actions
-    if w.prefs.page is .Some((page, _)) { w.command.bar.known.method = page.settings.review.value.merge_method }
+    if w.prefs.page is .Some((page, _)) {
+        w.command.bar.known.method = page.settings.review.value.merge_method
+        w.command.bar.known.last_board = page.settings.app.value.quick_add_board
+    }
     let pulls: Vec<data.Pull> = w.pulls.list.pulls()
     if !w.pulls.page.is_empty() && w.pulls.page[0].read_page() is .Some(page) && !pulls.any({ one => one.url == page.pull.url }) { pulls.push(page.pull.clone()) }
     w.command.bar.look(w.here(), extras, pulls, w.side.now)
@@ -235,6 +245,20 @@ fn Window.command_takes(mut w: Window, came: Came) { if came is .Page { it } { w
 /// How a command ended. True when it was the bar's and the bar says how.
 fn Window.command_went(mut w: Window, n: u64, how: Ended) -> bool {
     if w.voice_went(n, how) { return true }
+    if take_own(mut w.command.assisting, n) is .Some(own) {
+        let came: Result<data.BarReply, str> = match how {
+            .Did(answer) => if answer.notes.len() > 0 {
+                match (try std.json.decode<data.BarReply>(answer.notes[0])) {
+                    .Ok(reply) => .Ok(reply)
+                    .Err(_) => .Err("The assistant returned an unreadable reply.")
+                }
+            } else { .Ok(data.BarReply {}) }
+            .Refused(why) => .Err(why.why.clone())
+            .Gone(gone) => .Err(in_one(no_answer(gone)))
+        }
+        let _ = w.command.bar.assisted(own, came)
+        return true
+    }
     let .Some(own) = take_own(mut w.command.asked, n) else { return false }
     w.command.bar.went(own, how.plain())
 }

@@ -2,6 +2,23 @@
 /// the user confirmed it, and the engine refuses whatever words alone propose: see `Bar.confirms` and `Owner.act`.
 namespace screens.command
 
+/// Options for building an inline card draft.
+pub struct CardDraftOpts {
+    pub notes: str = ""
+    pub prefer_agent: bool = false
+    pub is_raw_title: bool = false
+}
+
+/// Editable card-creation details attached to a card draft so the bar can show clickable board/column pickers and a Start Agent handoff.
+@derive(Eq) pub struct CardDraftSpec {
+    pub board: base.Id<base.of.Board>
+    pub column: Option<base.Id<base.of.Column>> = .None
+    pub title: str
+    pub notes: str = ""
+    /// True when the user (or assistant) specifically asked to start an agent rather than just add a plain card.
+    pub prefer_agent: bool = false
+}
+
 /// The command is made when the draft is, so what the user confirms is what they read: that commit, that revision, that run.
 @derive(Eq) pub struct Draft {
     pub to: str
@@ -12,6 +29,8 @@ namespace screens.command
     /// What nobody can take back.
     pub is_danger: bool = false
     pub command: data.Command
+    /// Present for card-creation drafts so the user can change the target board/column inline or hand off to New Session.
+    pub card: Option<CardDraftSpec> = .None
 }
 
 /// `Cannot`: why there is no draft, for the user.
@@ -21,20 +40,91 @@ priv const ORDERS: [str; 12] = ["tell", "message", "ask", "send", "merge", "appr
 
 /// Whether the words want something done.
 fn is_order(text: str) -> bool {
+    if parse_card_intent(text).is_some() { return true }
     let words = words_of(text)
     if words.is_empty() || !is_among(ORDERS, words[0]) { return false }
     // "New" and "create" alone may as well begin a name.
     if words[0] == "new" || words[0] == "create" { words.len() > 1 && (words[1] == "task" || words[1] == "card") } else { words.len() > 1 }
 }
 
+/// Recognizes natural phrasing for creating a card or starting an agent:
+/// "make a new card ...", "create a card ...", "new card", "add a task ...", "can you make a card ...", "start an agent for ...".
+/// Returns `(rest_after_trigger, prefer_agent)`.
+fn parse_card_intent(text: str) -> Option<(str, bool)> {
+    let line = base.one_line(text)
+    let raw: Vec<str> = [word.clone() for word in line.split_whitespace()]
+    if raw.is_empty() { return .None }
+    let low: Vec<str> = [std.text.lower(word) for word in raw]
+    let i: u64 = 0
+    let polite = false
+    if low[0] == "please" {
+        i = 1
+        polite = true
+    } else if low.len() >= 2 && (low[0] == "can" || low[0] == "could") && low[1] == "you" {
+        i = 2
+        polite = true
+    }
+    if i >= low.len() { return .None }
+    let verb = bare_word(low[i])
+    // Explicit card/task creation: make/create/new/add [a|an] [new] card|task [...]
+    if is_among(["make", "create", "new", "add"], verb) {
+        let j = i + 1
+        if j < low.len() && is_among(["a", "an"], bare_word(low[j])) { j += 1 }
+        if j < low.len() && bare_word(low[j]) == "new" { j += 1 }
+        if j < low.len() && is_among(["card", "task"], bare_word(low[j])) {
+            let after = join_from(raw, j + 1)
+            // Keep trailing punctuation attached to "card:" / "task:" cleanly stripped.
+            if raw[j].ends_with(":") { after = after.trim().clone() }
+            return .Some((after, false))
+        }
+        // Bare "add <something>" (without polite prefix) stays a card addition as before.
+        if !polite && verb == "add" && i + 1 < raw.len() {
+            return .Some((join_from(raw, i + 1), false))
+        }
+        return .None
+    }
+    // Agent/session launch: start/launch/(kick off) [a|an] [new] agent|session [...]
+    if is_among(["start", "launch", "kick"], verb) {
+        let j = i + 1
+        if verb == "kick" {
+            if j >= low.len() || bare_word(low[j]) != "off" { return .None }
+            j += 1
+        }
+        if j < low.len() && is_among(["a", "an"], bare_word(low[j])) { j += 1 }
+        if j < low.len() && bare_word(low[j]) == "new" { j += 1 }
+        if j < low.len() && is_among(["agent", "session"], bare_word(low[j])) {
+            return .Some((join_from(raw, j + 1), true))
+        }
+    }
+    .None
+}
+
+priv fn bare_word(word: str) -> str {
+    let parts = words_of(word)
+    if parts.is_empty() { "" } else { parts[0].clone() }
+}
+
+priv fn join_from(all: Vec<str>, from: u64) -> str {
+    if from >= all.len() { return "" }
+    std.text.join([all[k].clone() for k in from..all.len()], " ")
+}
+
 pub const NO_SECRETS: str = "Clawban never sends a key, a token or a password. Nothing was sent."
 
 /// What the words want done. It only reads what the engine gave, and starts nothing.
-pub fn Known.drafts(k: Known, text: str) -> Reading {
+pub fn Known.drafts(k: Known, text: str) -> Reading { k.drafts_with(text, .None, .None) }
+
+/// Same as `drafts`, honoring any board or column the user explicitly picked in the bar.
+pub fn Known.drafts_with(k: Known, text: str, picked_board: Option<base.Id<base.of.Board>>, picked_column: Option<base.Id<base.of.Column>>) -> Reading {
     let line = base.one_line(text)
-    let verb = words_of(line)[0]
+    let words_all = words_of(line)
+    if words_all.is_empty() { return .Cannot("Type what you want to do.") }
+    let verb = words_all[0].clone()
     let rest = after_word(line)
     if gives_away(verb, rest) { return .Cannot(NO_SECRETS) }
+    if parse_card_intent(line) is .Some((card_rest, prefer_agent)) {
+        return k.card_draft(card_rest, picked_board, picked_column, CardDraftOpts { prefer_agent })
+    }
     let words = words_of(rest)
     let is_many = words.view_of().any({ one => one == "all" || one == "every" || one == "everything" })
     match verb {
@@ -42,7 +132,7 @@ pub fn Known.drafts(k: Known, text: str) -> Reading {
         "approve" => if is_many { .Cannot("One at a time: name the plan to approve. Each is read before it starts.") } else { k.approves(words) }
         "delete" | "remove" => if is_many { .Cannot("One at a time: name the task to delete.") } else { k.deletes(rest) }
         "stop" => if is_many { .Cannot("One at a time: name the task whose agent stops.") } else { k.stops(rest) }
-        "add" | "create" | "new" => k.adds(rest)
+        "add" | "create" | "new" => k.card_draft(rest, picked_board, picked_column)
         "send" => k.sends(rest)
         _ => k.tells(rest)
     }
@@ -220,21 +310,114 @@ priv fn Known.stops(k: Known, rest: str) -> Reading {
     .Cannot("No agent works on “${row.title}”.")
 }
 
-priv fn Known.adds(k: Known, rest: str) -> Reading {
-    let line = rest.clone()
-    if is_among(["task", "card"], words_of(line).get(0) ?? "") { line = after_word(line) }
-    if line.starts_with(":") { line = line[1..].trim().clone() }
-    let board = k.scope("")
-    // The project at the end, if one is named there.
-    for word in [" to ", " in "] {
-        let last: Option<u64> = try line.rfind(word)
-        let .Some(at) = last else { continue }
-        let said = words_of(line[at + 4..])
-        if k.boards.boards.find({ b => !b.completed && words_of(b.name) == said }) is .Some(b) { board = .Some(b.id); line = line[..at].trim().clone(); break }
+/// Builds an inline card-creation draft. Always picks a real default board when none is named so the user can change it in place.
+pub fn Known.card_draft(
+    k: Known, raw: str, picked_board: Option<base.Id<base.of.Board>>, picked_column: Option<base.Id<base.of.Column>>,
+    opts: CardDraftOpts = CardDraftOpts {},
+) -> Reading {
+    let (extra_notes, prefer_agent, is_raw_title) = (opts.notes.clone(), opts.prefer_agent, opts.is_raw_title)
+    if base.without_secrets(raw, []) != raw || base.without_secrets(extra_notes, []) != extra_notes { return .Cannot(NO_SECRETS) }
+    let line = base.one_line(raw)
+    let parsed_board: Option<base.Id<base.of.Board>> = .None
+    if !is_raw_title {
+        line = strip_card_lead(line, prefer_agent)
+        let low = std.text.lower(line)
+        if low.len() == line.len() {
+            for word in [" to ", " in ", " on ", " for "] {
+                let last: Option<u64> = try low.rfind(word)
+                let .Some(at) = last else { continue }
+                let said = words_of(line[at + word.len()..])
+                if !said.is_empty() && k.boards.boards.find({ b => !b.completed && words_of(b.name) == said }) is .Some(b) {
+                    parsed_board = .Some(b.id)
+                    line = line[..at].trim().clone()
+                    break
+                }
+            }
+        }
+        line = strip_card_lead(line, prefer_agent)
     }
-    if line == "" { return .Cannot("What is the task called?") }
-    let .Some(id) = board else { return .Cannot("Which project? End with “to” and its name.") }
+    let board: Option<base.Id<base.of.Board>> = if picked_board is .Some(id) && k.active_boards().any({ b => b.id == id }) { .Some(id) }
+        else if parsed_board.is_some() { parsed_board }
+        else { k.default_board(.None) }
+    let .Some(id) = board else { return .Cannot("Create a board first.") }
+    if line == "" { return .Cannot("Type a title for the card.") }
+    let title = line.clone()
+    let notes = extra_notes.trim().clone()
+    if std.text.lower(title).starts_with("https://github.com/") && data.pull_parts(title) is .Some((repo, number)) {
+        notes = if notes == "" { title.clone() } else { "$title\n\n$notes" }
+        title = "#$number $repo"
+    }
+    let column = k.default_column(id, picked_column)
+    let col_name = k.column_name(id, column)
     let project = k.name_of(id)
+    let edits: Vec<data.CardEdit> = if notes != "" { [.Notes(notes.clone())] } else { [] }
     let ticket: str = if k.boards.boards.any({ b => b.id == id && b.linear }) { " On this board it may get a Linear ticket too." } else { "" }
-    .Draft(Draft { to: project, effect: "Adds the task “$line”. No agent starts.$ticket", button: "Add Task", command: .Card(.Add { board: id, cards: [data.CardDraft { title: line, column: .None, local_only: false, edits: [] }] }) })
+    let in_col: str = if col_name != "" { " in $col_name" } else { "" }
+    let effect: str = if prefer_agent {
+        "Ready to start an agent on $project$in_col, or add “$title” as a card.$ticket"
+    } else {
+        "Adds the card “$title”$in_col. No agent starts.$ticket"
+    }
+    .Draft(Draft {
+        to: project, effect, button: "Add Card"
+        command: .Card(.Add { board: id, cards: [data.CardDraft { title: title.clone(), column, local_only: false, edits }] })
+        card: .Some(CardDraftSpec { board: id, column, title, notes, prefer_agent })
+    })
+}
+
+priv fn strip_card_lead(text: str, prefer_agent: bool) -> str {
+    let line = text.trim().clone()
+    if line.starts_with(":") || line.starts_with("-") { line = line[1..].trim().clone() }
+    let low = std.text.lower(line)
+    if low.len() != line.len() { return line }
+    let leads: Vec<str> = ["called ", "named ", "titled ", "for ", "about "]
+    if prefer_agent { leads.append_move(["to ", "on "]) }
+    for lead in leads {
+        if low.starts_with(lead) { return line[lead.len()..].trim().clone() }
+    }
+    line
+}
+
+/// Turns an assistant reply into a confirmable Draft when it proposed an action. Never executes anything by itself.
+pub fn Known.draft_from_reply(
+    k: Known, reply: data.BarReply, picked_board: Option<base.Id<base.of.Board>>, picked_column: Option<base.Id<base.of.Column>>,
+) -> Option<Draft> {
+    let target_board = if picked_board.is_some() { picked_board } else { reply.board_id }
+    let target_col = if picked_column.is_some() { picked_column } else { reply.column_id }
+    match reply.kind {
+        "add_card" => match k.card_draft(reply.title, target_board, target_col, CardDraftOpts { notes: reply.notes.clone(), is_raw_title: true }) {
+            .Draft(d) => .Some(d), _ => .None
+        }
+        "start_agent" => match k.card_draft(reply.title, target_board, target_col, CardDraftOpts { notes: reply.notes.clone(), prefer_agent: true, is_raw_title: true }) {
+            .Draft(d) => .Some(d), _ => .None
+        }
+        "tell" => {
+            if reply.message.trim() == "" || base.without_secrets(reply.message, []) != reply.message { return .None }
+            let hearers: Vec<Hearer> = []
+            if reply.card_id is .Some(cid) && k.cards().find({ row => row.id == cid }) is .Some(row) {
+                hearers.push(Hearer { name: row.title.clone(), card: .Some(row.clone()), board: row.board })
+            } else if reply.board_id is .Some(bid) && k.boards.boards.find({ b => b.id == bid && !b.completed }) is .Some(b) {
+                hearers.push(Hearer { name: b.name.clone(), board: b.id })
+            }
+            match k.told("", hearers, reply.message.trim()) { .Draft(d) => .Some(d), _ => .None }
+        }
+        _ => .None
+    }
+}
+
+/// Resolves a jump target for a `"go"` or `"answer"` reply that cites a real board, card, or screen.
+pub fn Known.place_from_reply(k: Known, reply: data.BarReply) -> Option<(str, str, FlowPlace)> {
+    if reply.card_id is .Some(cid) && k.cards().find({ row => row.id == cid }) is .Some(row) {
+        return .Some((row.title.clone(), k.name_of(row.board), .Task(cid, .Task)))
+    }
+    if reply.board_id is .Some(bid) && k.boards.boards.find({ b => b.id == bid && !b.completed }) is .Some(b) {
+        return .Some((b.name.clone(), "Project", .Project(bid)))
+    }
+    match reply.place {
+        "home" => .Some(("Home", "What needs you and what happened", .Home))
+        "work" => .Some(("Work", "Every task and mission", .Work(.All)))
+        "reviews" => .Some(("Reviews", "Pull requests", .Reviews(.None)))
+        "settings" => .Some(("Settings", "How Clawban works and looks", .Setting("")))
+        _ => .None
+    }
 }

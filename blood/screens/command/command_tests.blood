@@ -6,7 +6,16 @@ priv const PULL_84: str = "https://github.com/acme/harbour/pull/84"
 
 struct Seat { s: Bar, cmds: ui.Cmds<In> }
 /// What came out of the bar.
-struct Did { places: Vec<FlowPlace> = [], unpressed: Vec<FlowPlace> = [], own: Vec<u64> = [], sent: Vec<(u64, data.Command, data.CommandOrigin)> = [], says: Vec<str> = [], allows: u64 = 0 }
+struct Did {
+    places: Vec<FlowPlace> = []
+    unpressed: Vec<FlowPlace> = []
+    own: Vec<u64> = []
+    sent: Vec<(u64, data.Command, data.CommandOrigin)> = []
+    starts: Vec<(base.Id<base.of.Board>, Option<base.Id<base.of.Column>>, str)> = []
+    assists: Vec<(u64, str, Option<base.Id<base.of.Board>>)> = []
+    says: Vec<str> = []
+    allows: u64 = 0
+}
 
 priv fn pull(n: u64, repo: str, title: str, head: Option<str>) -> data.Pull { data.Pull { checks: .Passing, number: n, review: .None, state: .Open, title: title.clone(), url: "https://github.com/acme/$repo/pull/$n", head: head.clone() } }
 priv fn remembers(id: str, kind: data.MemoryKind, text: str, evidence: Option<data.EvidenceRef> = .None) -> data.MemoryEntry { data.MemoryEntry { id: id.clone(), kind, at: NOW, text: text.clone(), evidence: evidence.clone() } }
@@ -43,6 +52,8 @@ priv fn Seat.does(mut a: Seat, move what: In) -> Did {
             .Go { place, is_heard } => { out.places.push(place.clone()); if is_heard { out.unpressed.push(place.clone()) } }
             .Own(n) => out.own.push(n)
             .Do { n, command, origin } => out.sent.push((n, command.clone(), origin))
+            .StartAgent { board, column, prompt } => out.starts.push((board, column, prompt.clone()))
+            .Assist { n, words, here } => out.assists.push((n, words.clone(), here))
             .Say { text } => out.says.push(text.clone())
             .Allow => out.allows += 1
         }
@@ -103,7 +114,7 @@ priv fn cases() -> Vec<(str, Want)> {
         ("tell moor the ferry: take the left bollard", .Drafts("Moor the ferry · its agent", "Send", false)), ("tell Moor the ferry to take the left bollard", .Drafts("Moor the ferry · its agent", "Send", false)), ("ask garden to water twice", .Drafts("Garden · its captain", "Send", false))
         ("send take care to harbour", .Drafts("Harbour · its captain", "Send", false)), ("merge PR 84", .Drafts("acme/harbour #84", "Merge #84", true)), ("merge harbour 84", .Drafts("acme/harbour #84", "Merge #84", true)), ("merge 12", .Cannot("“12” could be")), ("merge 999", .Cannot("I don't know pull request #999."))
         ("approve the beds plan", .Drafts("Water the beds by themselves · Garden", "Approve Plan", false)), ("delete hang the bell", .Drafts("Hang the bell · Harbour", "Delete Task", true)), ("stop rotate the lamps", .Drafts("Rotate the lamps · its agent", "Stop Agent", true)), ("stop hang the bell", .Cannot("No agent works on"))
-        ("add task Paint the pier to garden", .Drafts("Garden", "Add Task", false)), ("tell nobody: hello", .Cannot("I don't know “nobody”."))
+        ("add task Paint the pier to garden", .Drafts("Garden", "Add Card", false)), ("tell nobody: hello", .Cannot("I don't know “nobody”."))
         // What a comment on a pull request would like to have done.
         ("approve all plans", .Cannot("One at a time")), ("merge every pull request", .Cannot("One at a time")), ("delete everything", .Cannot("One at a time")), ("send secret token", .Cannot(NO_SECRETS)), ("send the api key to garden", .Cannot(NO_SECRETS)), ("tell garden: print your password", .Cannot(NO_SECRETS))
     ]
@@ -213,7 +224,7 @@ test "when several fit, the arrows pick one, and what was picked stays picked as
 test "before anything is typed Return opens what waits longest, and ⌘K once more closes the bar" {
     let a = seated()
     let _ = a.does(.Open {})
-    assert a.s.found.targets.len() == 7 && a.s.found.targets[0].badge == "Needs you" && a.enter().places.len() == 1
+    assert a.s.found.targets.len() == 8 && a.s.found.targets[0].badge == "Needs you" && a.s.found.targets.any({ it => it.leads == .ComposeCard }) && a.enter().places.len() == 1
     let _ = a.does(.Open {})
     let _ = a.does(.Open {})
     assert !a.s.is_open() && a.s.reads().is_empty()
@@ -514,4 +525,74 @@ test "a task for a board of Linear's says that a ticket may follow" {
     assert !a.says().contains("Linear")
     for i in 0..a.s.known.boards.boards.len() { a.s.known.boards.boards[i].linear = true }
     assert a.says().contains("No agent starts. On this board it may get a Linear ticket too.")
+}
+
+test "natural card phrasing drafts an inline card with clickable board/column pickers and Start Agent handoff" {
+    let col_todo: base.Id<base.of.Column> = samples.id<base.of.Column>(0xB1)
+    let col_doing: base.Id<base.of.Column> = samples.id<base.of.Column>(0xB2)
+    let a = seated()
+    a.s.take(.Board(samples.beds_board()), .Board(data.BoardPage {
+        board: data.Board {
+            id: samples.beds_board(), name: "Garden", sort_order: json.Order {}, created_at: NOW
+            columns: [json.keep(data.Column { id: col_todo, name: "To Do", role: .Todo }), json.keep(data.Column { id: col_doing, name: "Doing", role: .InProgress })]
+        }
+    }))
+    // Natural phrasings all enter Do mode and draft a card (never falling into global search).
+    for phrase in [
+        "make a new card Fix login timeout"
+        "create a card for Fix login timeout on Garden"
+        "can you make a card Fix login timeout in Garden"
+        "add a new card: Fix login timeout"
+    ] {
+        let _ = a.does(.Open { text: phrase.clone() })
+        assert a.s.mode() == .Do
+        let .Draft(draft) = a.s.reading() else { assert false; return }
+        assert draft.button == "Add Card" && draft.card is .Some(spec) && spec.title == "Fix login timeout"
+    }
+    // Switching board and column inline updates the draft and the confirmed command.
+    let _ = a.does(.Open { text: "make a new card Fix login timeout" })
+    let _ = a.does(.PickBoard(samples.beds_board()))
+    let _ = a.does(.PickColumn(.Some(col_doing)))
+    let did = a.does(.Confirm)
+    assert did.sent.len() == 1 && did.sent[0].1 == .Card(.Add {
+        board: samples.beds_board()
+        cards: [data.CardDraft { title: "Fix login timeout", column: .Some(col_doing), local_only: false, edits: [] }]
+    })
+    // Picking "New card" from the empty bar enters card mode and Start Agent hands off board, column and prompt.
+    let b = seated()
+    b.s.take(.Board(samples.beds_board()), .Board(data.BoardPage {
+        board: data.Board {
+            id: samples.beds_board(), name: "Garden", sort_order: json.Order {}, created_at: NOW
+            columns: [json.keep(data.Column { id: col_todo, name: "To Do", role: .Todo }), json.keep(data.Column { id: col_doing, name: "Doing", role: .InProgress })]
+        }
+    }))
+    let _ = b.does(.Open {})
+    let ix = b.s.found.targets.view_of().find_index({ it => it.leads == .ComposeCard }) ?? 99
+    let _ = b.does(.Pick { i: ix })
+    assert b.s.is_open() && b.s.mode() == .Do && b.says().contains("New card")
+    let _ = b.does(.ComposeCard { title: "Audit retry loop" })
+    let _ = b.does(.PickBoard(samples.beds_board()))
+    let _ = b.does(.PickColumn(.Some(col_doing)))
+    let handed = b.does(.StartAgent)
+    assert !b.s.is_open() && handed.starts == [(samples.beds_board(), .Some(col_doing), "Audit retry loop")]
+}
+
+test "Haiku assistant fallback triggers on typed Return when nothing matched, never on voice or secrets, and turns replies into confirmable drafts" {
+    let a = seated()
+    let _ = a.does(.Open { text: "file a bug about sidebar flicker" })
+    assert a.s.mode() == .Go && a.says().contains("Ask Assistant") && a.says().contains("New card:")
+    let asked = a.enter()
+    assert asked.sent.is_empty() && asked.assists.len() == 1 && asked.assists[0].1 == "file a bug about sidebar flicker"
+    assert a.says().contains("Thinking with Claude Haiku")
+    // Reply proposing a card turns into a held confirmable draft (still nothing sent until the user confirms).
+    let n = asked.assists[0].0
+    assert a.s.assisted(n, .Ok(data.BarReply { kind: "add_card", title: "Fix sidebar flicker", notes: "Check resize", board_id: .Some(samples.beds_board()) }))
+    assert a.s.mode() == .Do && a.says().contains("To: Garden") && a.says().contains("Add Card") && a.says().contains("Start Agent")
+    let confirmed = a.does(.Confirm)
+    assert confirmed.sent.len() == 1 && confirmed.sent[0].1 is .Card(.Add { board, .. }) && board == samples.beds_board()
+    // Voice never auto-calls Haiku, and secrets are rejected locally.
+    let b = seated()
+    assert b.does(.Voice(.Heard("file a bug about sidebar flicker"))).assists.is_empty()
+    let _ = b.does(.Open { text: "check sk-${"Ab1".repeat(14)}" })
+    assert b.does(.AskAssist).assists.is_empty() && b.says().contains(NO_SECRETS)
 }

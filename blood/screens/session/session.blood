@@ -175,6 +175,9 @@ pub fn Session.has_draft(s: Session) -> bool { !s.is_over && !s.draft.is_empty()
 /// Whether a menu is open, which Escape closes before anything else: `In.Shut`.
 pub fn Session.has_menu(s: Session) -> bool { s.menu is .Some(_) }
 
+/// The board this session's card belongs to.
+pub fn Session.board_id(s: Session) -> base.Id<base.of.Board> { s.board.board.id }
+
 pub fn Session.unsent(s: Session) -> Option<Unsent> {
     if s.has_draft() { .Some(Unsent { board: s.board.board.id, card: s.card, column: s.column, prompt: s.draft.markdown(), pictures: s.draft.pictures.clone(), copying: [f.name.clone() for f in s.draft.copying] }) } else { .None }
 }
