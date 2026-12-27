@@ -651,10 +651,19 @@ EXEC.each { |file, many| at_once { ok("#{file}: check.sh is the first program of
 
 # One whole check at a time on the build Mac, a release first, and the daily sanitizers give way to any other.
 at_once do
-  envs = ALL.to_h { |file, (_, flow)| [file, flow["jobs"].values.flat_map { |job| job["steps"] }.select { |step| step["run"].to_s.match?(%r{(blood/scripts/check|scripts/ci-bundle)\.sh}) }.map { |step| step["env"].to_h.slice(*%w[CLAWBAN_CHECK_PLACES CLAWBAN_CHECK_FIRST CLAWBAN_CHECK_GIVES_WAY]) }] }
+  envs = ALL.to_h { |file, (_, flow)| [file, flow["jobs"].values.flat_map { |job| job["steps"] }.select { |step| step["run"].to_s.match?(%r{(blood/scripts/check|scripts/ci-bundle)\.sh}) }.map { |step| step["env"].to_h.slice(*%w[CLAWBAN_CHECK_PLACES CLAWBAN_CHECK_FIRST CLAWBAN_CHECK_GIVES_WAY CLAWBAN_PROOFS]) }] }
   gives = [{ "CLAWBAN_CHECK_PLACES" => "1", "CLAWBAN_CHECK_GIVES_WAY" => "${{ steps.folder.outputs.folder }}/gave-way" }]
-  ok("each check takes the one place, a release goes first, and the sanitizers and the slow steps give way", envs["ci.yml"] == [{ "CLAWBAN_CHECK_PLACES" => "1" }] &&
-     envs["release.yml"] == [{ "CLAWBAN_CHECK_PLACES" => "1", "CLAWBAN_CHECK_FIRST" => "1" }] && envs["ios.yml"] == [] && envs["sanitizers.yml"] == gives && envs["slow.yml"] == gives, envs)
+  ok("each check takes the one place, a release goes first, both of these leave and go by proofs, and the sanitizers and the slow steps give way", envs["ci.yml"] == [{ "CLAWBAN_CHECK_PLACES" => "1", "CLAWBAN_PROOFS" => "1" }] &&
+     envs["release.yml"] == [{ "CLAWBAN_CHECK_PLACES" => "1", "CLAWBAN_CHECK_FIRST" => "1", "CLAWBAN_PROOFS" => "1" }] && envs["ios.yml"] == [] && envs["sanitizers.yml"] == gives && envs["slow.yml"] == gives, envs)
+end
+# What builds, signs and publishes goes by no proof: whether it runs hangs on the plan alone, and no step of it reads or names one.
+at_once do
+  release = FLOW["jobs"]["release"]
+  steps = release["steps"].select { |one| ["Whom the engine listens to", "Publish beta", "Release to everyone"].include?(one["name"]) }
+  ok("the job that publishes is left out by no proof, only by the plan, and follows a check that passed", release["needs"] == "check" && !release["if"].match?(/always|failure|cancelled/) && !release.to_s.match?(/proof/i) &&
+     steps.map { |one| one["if"] } == ["needs.check.outputs.plan == 'release'"] * 2 + ["needs.check.outputs.promote == 'promote'"], steps.map { |one| one["if"] })
+  scripts = Dir[*%w[blood/pack/* blood/scripts/pack/signed.sh scripts/ci-*-plan.sh].map { |one| "#{ROOT}/#{one}" }].select { |one| File.binread(one).match?(/CLAWBAN_PROOFS|proofs\.py/n) }
+  ok("  nor does any script that it runs, or a plan, know of proofs", scripts.empty?, scripts)
 end
 # The daily sanitizers and the slow steps after a release are built alike: they run when nothing else does, and give way to any other check.
 { "sanitizers.yml" => [SAN, "sanitizers", "The sanitizers on main are red"], "slow.yml" => [SLOW, "slow", "The slow steps on main are red"] }.each do |file, (flow, id, title)|
