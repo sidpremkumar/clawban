@@ -744,7 +744,7 @@ fn Window.launch_workshop_setup(mut w: Window, repo: str, prompt: str) {
         w.workshop.screen.setup.phase = .NeedsBoard { why: "No project board is linked to ${screens.workshop.short_repo_name(repo)} yet. Create a project for it first, then its agent will set up Workshop & X-Ray." }
         return
     }
-    w.act(.Agent(.QuickTask { board: board_id, column: .None, ticket: .None, hands_off: true, how: data.Start { prompt: .Some(prompt.clone()) } }))
+    w.act(.Agent(.QuickTask { board: board_id, column: .None, ticket: .None, hands_off: false, how: data.Start { prompt: .Some(prompt.clone()) } }))
     w.workshop.setup_ask = .Some((w.count, board_id, board_name.clone()))
     w.workshop.screen.setup.phase = .AgentWorking { board_id, board_name, card_id: .None }
 }

@@ -124,11 +124,12 @@ test "a session starts with one command, in the project that was picked, with wh
     r.picks("T3 project", "mole")
     assert r.a.s.in_worktree() && r.has("worktree:dev")
     r.press("Work in a new worktree")
+    assert r.has("in-place") && r.has("captain-managed") && !r.a.s.hands_off
     r.press("Captain hands-off")
-    assert r.has("in-place") && r.has("captain-managed")
+    assert r.has("in-place") && !r.has("captain-managed") && r.a.s.hands_off
     r.press("Start Session")
     let .Some(it) = r.started() else { assert false; return }
-    assert it.board == id(1) && it.column == .Some(id(50)) && it.ticket.is_none() && !it.hands_off && it.card == .Some(id(77)) && it.edits == [.T3(.Some(t3("mole", "dev")))]
+    assert it.board == id(1) && it.column == .Some(id(50)) && it.ticket.is_none() && it.hands_off && it.card == .Some(id(77)) && it.edits == [.T3(.Some(t3("mole", "dev")))]
     assert it.how == data.Start { prompt: .Some("Paint the mole\nTwice."), runtime: .Some(.T3), model: .Some(data.T3Model { model: "two", provider: "p" }), worktree: .Some(false) }
 }
 
@@ -139,6 +140,7 @@ test "a second press of Start sends nothing, a refusal keeps the words, and the 
     // Return in the box, then the button and Return again before the engine has answered.
     r.hears(.Return)
     let .Some(first) = r.started() else { assert false; return }
+    assert r.has("captain-managed") && !first.hands_off
     r.press("Start Session")
     r.hears(.Return)
     r.hears(.Steer)

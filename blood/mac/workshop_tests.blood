@@ -923,7 +923,7 @@ test "agentic Workshop setup launches a QuickTask coding agent on the repo's boa
     assert sent.len() == 1
     let (cmd_n, cmd) = sent[0].clone()
     let .Agent(.QuickTask { board, hands_off, how, .. }) = cmd else { assert false; return }
-    assert board == b_id && hands_off
+    assert board == b_id && !hands_off
     assert (how.prompt ?? "").contains(".clawban/workshop.json") && (how.prompt ?? "").contains("OTEL_EXPORTER_OTLP_ENDPOINT")
 
     // Engine creates the card -> Workshop subscribes to its board and shows "Open agent".
@@ -966,7 +966,7 @@ test "a window that has seen no board looks through them before it says that a f
     assert r.commands().is_empty() && r.a.window.workshop.screen.setup.phase is .Launching
     r.came(.Page { it: data.Held { read: .Board(b_id), revision: 2, page: setup_page(b_id, "/work/ferry/") } })
     let sent = r.commands()
-    assert sent.len() == 1 && sent[0].1 is .Agent(.QuickTask { board, .. }) && board == b_id
+    assert sent.len() == 1 && sent[0].1 is .Agent(.QuickTask { board, hands_off, .. }) && board == b_id && !hands_off
     // One agent, however often the boards' pages come again.
     r.came(.Page { it: data.Held { read: .Board(b_id), revision: 3, page: setup_page(b_id, "/work/ferry") } })
     assert r.commands().len() <= 1 && r.a.window.workshop.setup_waits.is_none()
