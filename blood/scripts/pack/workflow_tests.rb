@@ -102,8 +102,9 @@ class World
     stand_in("#{at}/bin/gh", "gh", <<~'SH')
       jq="" from=""
       for ((i = 1; i <= $#; i++)); do [ "${!i}" != --jq ] || { i=$((i + 1)); jq="${!i}"; }; done
-      # What ci.yml asks: the open PRs, a PR's files, a head's checks. Each check it makes gets the next number, from 71.
+      # What ci.yml asks: the open PRs, a PR's files, a head's checks and its runs. Each check it makes gets the next number, from 71.
       case "$*" in "api --paginate repos/o/r/pulls?"*) from=open ;; "api --paginate repos/o/r/pulls/"*/files*) from=files ;;
+        "api repos/o/r/actions/runs?head_sha="*) from="flows-$(sed 's#.*head_sha=\([0-9a-f]*\).*#\1#' <<<"$*")"; [ -e "$CALLS.$from" ] || from=noflows ;;
         "api repos/o/r/commits/"*/check-runs*) from="runs-$(sed 's#.*/commits/\([0-9a-f]*\)/.*#\1#' <<<"$*")"; [ -e "$CALLS.$from" ] || from=none ;;
         "api -X POST repos/o/r/check-runs "*) echo "{\"id\": $((70 + $(grep -c '^gh api -X POST' "$CALLS")))}" | jq -r "$jq"; exit ;;
         "api -X PATCH "* | "workflow run "*) exit ;; esac
@@ -122,8 +123,10 @@ class World
     if flow == CI
       git("checkout", "-q", "--detach"); git("update-ref", "refs/heads/main", base); git("update-ref", "refs/heads/#{@base}", base)
       git("remote", "add", "origin", @repo); git("config", "uploadpack.allowAnySHA1InWant", "true")
+      # One with `writes` writes that text into that file too, as a PR that conflicts with #5 when it is one of the files that #5 changes.
       @others = @others.map do |one|
         git("checkout", "-q", "--detach", base); FileUtils.mkdir_p("#{@repo}/blood/others"); File.write("#{@repo}/blood/others/#{one[:number]}", "#{one[:number]}\n")
+        one[:writes].to_h.each { |file, text| FileUtils.mkdir_p(File.dirname("#{@repo}/#{file}")); File.write("#{@repo}/#{file}", text) }
         git("add", "-A"); git("commit", "-qm", "PR #{one[:number]}")
         one.merge(sha: git("rev-parse", "HEAD"))
       end
@@ -145,9 +148,14 @@ class World
     File.write("#{calls}.open", JSON.dump((own + @others).sort_by { |one| one[:number] }.map { |one| { number: one[:number], draft: one[:draft] || false, base: { ref: one[:base] || "main" }, head: { sha: one[:sha], repo: { full_name: one[:from] || "o/r" } } } }))
     File.write("#{calls}.files", JSON.dump((@changes.empty? ? files : @changes).map { |one| { filename: one } }))
     File.write("#{calls}.none", JSON.dump(check_runs: []))
+    File.write("#{calls}.noflows", JSON.dump(workflow_runs: []))
+    # A result is STATUS CONCLUSION [BEGAN ENDED]. `rerun: WHEN` is a re-run of its run that waited and was cancelled then, as its newest run of ci.yml.
     (own + @others).each do |one|
-      runs = Array(one[:result]).each_with_index.map { |(status, conclusion), i| { id: 10 + i, status: status, conclusion: conclusion, app: { slug: "github-actions" } } }
+      runs = Array(one[:result]).each_with_index.map { |(status, conclusion, began, ended), i| { id: 10 + i, status: status, conclusion: conclusion, started_at: began || "2026-01-01T00:00:00Z", completed_at: ended || "2026-01-01T00:10:00Z", app: { slug: "github-actions" } } }
       File.write("#{calls}.runs-#{one[:sha]}", JSON.dump(check_runs: runs)) unless runs.empty?
+      flows = [{ id: 30, path: ".github/workflows/ios.yml", run_attempt: 3, conclusion: "cancelled", updated_at: "2026-01-02T00:00:00Z" }]
+      flows << { id: 20, path: ".github/workflows/ci.yml", run_attempt: one[:rerun] ? 2 : 1, conclusion: one[:rerun] ? "cancelled" : "failure", updated_at: one[:rerun] || "2026-01-01T00:10:00Z" }
+      File.write("#{calls}.flows-#{one[:sha]}", JSON.dump(workflow_runs: flows))
     end
     @github = { "github.event_name" => event, "github.ref" => ref, "github.token" => "a-token", "github.repository" => "o/r", "github.workspace" => @repo, "runner.temp" => @temp,
                 "inputs.force" => @force, "github.base_ref" => event == "pull_request" ? @base : "", "inputs.bundle" => @bundle, "github.server_url" => "https://github.com", "github.run_id" => "9",
@@ -358,6 +366,23 @@ pull("a PR that changes ci.yml is checked alone, and then main's check takes tho
   ok("  only it, and main's check starts after", told(w) == ["made #{w.pr(5)}", "gave 71 success", "started main's check"], told(w))
 end
 pull("  with nobody waiting, nothing is started", CHECKS, jobs: ALL_CI, others: [{ number: 6, result: [%w[completed success]] }], changes: [".github/workflows/ci.yml"]) { |w| ok("  nothing", told(w).last == "gave 71 success", told(w)) }
+# A re-run asked for while another check ran waits, and a newer run takes its place: GitHub cancels it and gives the head its earlier result back,
+# as a copy that begins when the re-run ended. The next check takes it all the same, and once a check that ran since has a result, it is done.
+AGAIN_AT = "2026-01-01T01:00:00Z"
+pull("a re-run that waited and was replaced: the next check takes its PR", CHECKS, jobs: ALL_CI, others: [{ number: 6, result: [["completed", "failure", AGAIN_AT, AGAIN_AT]], rerun: AGAIN_AT }]) do |w|
+  ok("  #5 and #6", told(w).grep(/^made/) == ["made #{w.pr(5)}", "made #{w.pr(6)}"], told(w))
+end
+pull("  once a check that ran after it has a result, it is done", CHECKS, jobs: ALL_CI, others: [{ number: 6, result: [["completed", "failure", "2026-01-01T01:02:00Z", "2026-01-01T01:20:00Z"]], rerun: AGAIN_AT }]) do |w|
+  ok("  #5 alone", told(w).grep(/^made/) == ["made #{w.pr(5)}"], told(w))
+end
+pull("  a re-run that wasn't replaced is the PR's own run", CHECKS, jobs: ALL_CI, others: [{ number: 6, result: [%w[completed failure]] }]) { |w| ok("  #5 alone", told(w).grep(/^made/) == ["made #{w.pr(5)}"], told(w)) }
+# One conflict costs the others no second round: those that merge have their result in this run, and the one that conflicts goes to the next check.
+pull("one that conflicts only with a PR before it: the others have their result at once, and the next check takes it", CHECKS, jobs: ALL_CI,
+     others: [{ number: 6, writes: { "blood/mac/main.blood" => "other\n" } }, { number: 8 }]) do |w|
+  ok("  #5 and #8 pass, #6 is for the next check, which starts", told(w) == ["made #{w.pr(5)}", "made #{w.pr(6)}", "made #{w.pr(8)}", "gave 71 success", "gave 72 cancelled", "gave 73 success", "started main's check"], told(w))
+  ok("  one check, without #6", w.calls.count { |one| one.start_with?("check ") } == 1 && w.has?("blood/others/8") && !w.has?("blood/others/6"), w.calls)
+  ok("  its text says why", w.log.include?("For the next check: #6.") && w.notes.grep(/check-runs\/72 /).first.to_s.include?("Checked next"), w.log)
+end
 case_of("ci.yml by hand with `bundle`: the PRs to main that wait, and no other", CHECKS, flow: CI, event: "workflow_dispatch", bundle: "true", room: [NEEDS_CI], jobs: ALL_CI, others: [{ number: 6 }, { number: 3, draft: true }]) do |w|
   ok("  #6", told(w) == ["made #{w.pr(6)}", "gave 71 success"], told(w))
 end
@@ -374,7 +399,7 @@ at_once do
   end
   ok("  the check has all of the history in its checkout, for the merges", jobs["check"]["steps"][0]["with"]["fetch-depth"] == 0, jobs["check"]["steps"][0])
   ok("  the job that runs the PRs' code can only read", CI["permissions"] == { "contents" => "read" } && !jobs["check"].key?("permissions"), CI["permissions"])
-  ok("  the two that write may write checks and nothing else, and the report may start main's check", jobs["bundle"]["permissions"] == { "checks" => "write", "pull-requests" => "read" } &&
+  ok("  the two that write may write checks and nothing else, the bundle may read runs, and the report may start main's check", jobs["bundle"]["permissions"] == { "checks" => "write", "pull-requests" => "read", "actions" => "read" } &&
      jobs["report"]["permissions"] == { "checks" => "write", "actions" => "write" }, jobs["bundle"]["permissions"], jobs["report"]["permissions"])
   small = jobs.values_at("bundle", "report").flat_map { |job| job["steps"] }
   ok("  they check out nothing, run nothing of the repo, and begin in the run's own folder", small.none? { |one| one["uses"] } &&
