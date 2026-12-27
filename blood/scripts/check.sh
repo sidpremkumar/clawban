@@ -7,6 +7,7 @@
 # with --slow, after the release (slow.yml): after the programs they start are built, two at a time, and `box` alone.
 # --release is what the release job runs: check, lint, the build, and what guards updating and coming back after a crash, publishing, pack and recover
 # (FOR_A_RELEASE in facts.py). Neither the tests, the sanitizers, the iPhone's scripts nor the other slow steps are its.
+# With CLAWBAN_PROOFS=1, a green check leaves behind which steps were right on which tree, and --release leaves out what is proven so (proofs.py).
 # The slow steps run side by side, each with a database of its own, which stays for the next time.
 # A PR's check and --keep begin from a copy of main's kept database where there is one (`take` in facts.py), and write nothing there. --keep is
 # main's own run after a release (slow.yml): check, the build and all tests, and when they pass, what they leave is kept for the next checks. The
@@ -24,6 +25,11 @@ case "$have" in "$WANTED"*) ;; *) echo "FAIL  version: wanted ${WANTED% }, found
 # As many Blood checks at a time as this Mac has places for, each under `nice`, so that whoever works beside them keeps most of the machine.
 if [ "${1:-}" != --placed ]; then
     case "$#${1:-}" in 0|1--all|1--release|1--slow|1--sanitizers|1--keep|2--base) ;; *) echo "usage: check.sh [--all | --release | --slow | --sanitizers | --keep | --base REF]"; exit 2 ;; esac
+    # A release that has only small steps left, or none, needs no place, so it neither waits for a PR's check nor holds one up. Under `nice` as well.
+    if [ "${CLAWBAN_PROOFS:-}" = 1 ] && [ "${1:-}" = --release ] && scripts/proofs.py light "$@"; then
+        echo "      no place needed: what a green check proved isn't run again, and little is left"
+        exec nice -n 10 "$PWD/scripts/check.sh" --placed "$@"
+    fi
     exec scripts/facts.py placed "$PWD/scripts/check.sh" --placed "$@"
 fi
 shift
@@ -48,6 +54,12 @@ pace() { scripts/facts.py pace .; }
 load() { echo "      load $(sysctl -n vm.loadavg | tr -d '{}' | xargs), $(sysctl -n hw.ncpu) cores $(busy) busy; $(ours)"; others; pace; }
 load
 chosen="$(scripts/facts.py chosen "$@")" || { echo "FAIL  chosen: scripts/facts.py can't say what to run"; exit 1; }
+# What green checks proved, for exactly what is here. Without `proofs`, or when anything about them is in doubt, all that was chosen runs.
+proofs=""
+if [ "${CLAWBAN_PROOFS:-}" = 1 ]; then proofs="$(scripts/proofs.py keys 2>&1)" || { echo "$proofs"; proofs=""; }; fi
+if [ -n "$proofs" ] && [ "${1:-}" = --release ]; then
+    if less="$(scripts/proofs.py left "$proofs" <<<"$chosen")" && [ -n "$less" ]; then chosen="$less"; fi
+fi
 grep -v '^run ' <<<"$chosen"
 # Whether the step NAME is to run, and with which packages, none for all.
 runs() { grep -Eq "^run $1( |$)" <<<"$chosen"; }
@@ -106,10 +118,12 @@ timed() {
     rm -f "$logs/$name.cpu"
     return $code
 }
-step deps scripts/facts.py deps
-step map scripts/facts.py map
+# These run in every check, unless they are proven.
+always() { if grep -q "^left $1: " <<<"$chosen"; then return 0; fi; step "$@"; }
+always deps scripts/facts.py deps
+always map scripts/facts.py map
 guard() { scripts/grouped_tests.py && scripts/facts_tests.py && scripts/workshop/facts_tests.py; }
-step guard guard
+always guard guard
 hands() { scripts/measure/usage_tests.sh && scripts/measure/beside_tests.sh && scripts/drive/play_tests.sh && scripts/update/gate_tests.sh; }
 some hands beside hands
 publishing() {
@@ -162,16 +176,18 @@ alone() {
         *) quiet scripts/grouped.py --again "$logs/$1.log" "$1" ;;
     esac
 }
-failed=0 again=()
+# For the proofs: what was right at its first run, and what was wrong. What was right only alone is neither.
+failed=0 again=() right=() wrong=()
 for i in "${!names[@]}"; do
     name="${names[$i]}"
     wait "${pids[$i]}"; code=$?
     if [ $code = 0 ]; then
+        right+=("$name")
         echo "ok    $name: $(tail -1 "$logs/$name.log")"
         [ "$name${GITHUB_ACTIONS:+ there}" != "box there" ] || sed 's/^/        /' "$logs/$name.log"
         [ "$name" != test ] || grep '^group ' "$logs/$name.log" | sed 's/^/      /'
     else
-        if only_late "$logs/$name.log" "$name" $code; then again+=("$name"); echo $code >"$logs/$name.first"; else failed=1; fi
+        if only_late "$logs/$name.log" "$name" $code; then again+=("$name"); echo $code >"$logs/$name.first"; else failed=1; wrong+=("$name"); fi
         echo "FAIL  $name"
         # What its programs say on their way stands before their results, and nothing else can tell why one ended there. The other has only what failed.
         if [ "$name" = box ] || [ "$name" = publishing ]; then sed 's/^/        /' "$logs/$name.log"; else shows "$logs/$name.log"; fi
@@ -193,7 +209,7 @@ for name in ${again[@]+"${again[@]}"}; do
     echo "      waited $((SECONDS - asked)) s for that"
     if [ -n "$why" ] && [ "$name" = box ] && [ -n "$pull" ]; then echo "      not free after 30 s: it runs all the same"; why=""; fi
     if [ -n "$why" ]; then
-        failed=1; echo "FAIL  $name: not repeated within 20 minutes: $why"
+        failed=1; wrong+=("$name"); echo "FAIL  $name: not repeated within 20 minutes: $why"
     elif { timed "$name-again" alone "$name" >"$logs/$name-again.log" 2>&1 & wait $!; }; then  # Beside it, as a signal is only heard while it waits.
         echo "ok    $name, alone: $(tail -1 "$logs/$name-again.log")"
         grep '^failed once, right alone: ' "$logs/$name-again.log" || true
@@ -201,7 +217,7 @@ for name in ${again[@]+"${again[@]}"}; do
     elif [ $? = 75 ] && [ "$name" = box ] && [ -n "$pull" ]; then
         echo "late  box, not seen: $(unseen "$logs/box-again.log" || true), as this Mac was too busy to look, also alone"
     else
-        failed=1; echo "FAIL  $name, alone"; shows "$logs/$name-again.log"
+        failed=1; wrong+=("$name"); echo "FAIL  $name, alone"; shows "$logs/$name-again.log"
     fi
 done
 
@@ -212,8 +228,8 @@ for name in engine mcp workshop pack recover; do
 done
 for i in "${!names[@]}"; do
     name="${names[$i]}"
-    if wait "${pids[$i]}"; then echo "ok    $name: $(tail -1 "$logs/$name.log")"; else
-        failed=1; echo "FAIL  $name"; shows "$logs/$name.log"
+    if wait "${pids[$i]}"; then right+=("$name"); echo "ok    $name: $(tail -1 "$logs/$name.log")"; else
+        failed=1; wrong+=("$name"); echo "FAIL  $name"; shows "$logs/$name.log"
     fi
 done
 # With --slow: the slow steps, after their programs are built and all else, two at a time, and `box`, which counts frames, alone, so that none of them is
@@ -258,6 +274,12 @@ if [ "${1:-}" = --keep ]; then
 fi
 echo "$(scripts/facts.py ticks) $SECONDS" >>"$logs/check.ticks"
 scripts/facts.py times "$logs"
+# Only a check that was green as a whole proves anything. `build` may have built other programs than the app: then it proves nothing.
+if [ -n "$proofs" ]; then
+    proven=()
+    for name in ${right[@]+"${right[@]}"}; do if [ "$name" != build ] || runs build; then proven+=("$name"); fi; done
+    if [ $failed = 0 ]; then scripts/proofs.py keep "$proofs" ${proven[@]+"${proven[@]}"} 2>&1; else scripts/proofs.py drop "$proofs" ${wrong[@]+"${wrong[@]}"} 2>&1; fi
+fi
 load
 echo "      exit $failed"
 exit $failed

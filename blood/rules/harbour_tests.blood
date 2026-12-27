@@ -1,0 +1,95 @@
+/// The Harbour Master: who starts it and where, what it is told, and what the captains hear from it.
+namespace rules
+
+priv fn harbour_does(mut w: data.Workspace, command: data.CrewCommand, by: data.Caller) -> (str, Vec<data.Command>) { crew_does(mut w, command, by) }
+priv fn came(thread: str, was: Option<str>) -> data.CrewCommand {
+    .Reviewing { board: n<base.of.Board>(GARDEN), with: .Harbour, was: if was is .Some(old) { .Some(threaded(old)) } else { .None }, now: talks_as(thread) }
+}
+priv fn start(board: u64, text: str) -> data.CrewCommand { .Review { board: n<base.of.Board>(board), with: .Harbour, text: data.PrivateNote.new(text) } }
+
+/// Garden and House with projects in T3 Code, and captains: Garden's with a minion.
+priv fn harbour() -> data.Workspace {
+    let w: data.Workspace = staffed(true, true)
+    w.boards[1].value.t3 = .Some(json.keep(a_place("p-2")))
+    w.boards[1].value.captain = a_seat("house-captain")
+    w
+}
+
+test "only the user starts the Harbour Master, in a board's project in T3 Code, and it is told about every open board" {
+    let w: data.Workspace = harbour()
+    for by in [data.Caller.Agent, .Captain { board: n<base.of.Board>(GARDEN) }, .Harbour, .Clawban] { assert harbour_does(mut w, start(GARDEN, ""), by).0 == ONLY_THE_USER }
+    let (why, next) = harbour_does(mut w, start(GARDEN, "What needs me?"), .User)
+    assert why == ""
+    let .Some(.Crew(.Review { board, with: .Harbour, text })) = next.get_cloned(0) else { assert false; return }
+    assert board == n<base.of.Board>(GARDEN) && next.len() == 1
+    let told: str = text.words()
+    assert told.starts_with("You are the **Harbour Master**")
+    assert told.contains("\"Garden\" (board id ${n<base.of.Board>(GARDEN).text()}, captain and minion)") && told.contains("\"House\" (board id ${n<base.of.Board>(HOUSE).text()}, captain)")
+    assert told.contains("\"Eng\" (board id ${n<base.of.Board>(ENG).text()}, no captain)")
+    assert told.ends_with("## The user's first message\n\nWhat needs me?")
+    // Eng has no project in T3 Code.
+    assert harbour_does(mut w, start(ENG, ""), .User).0 == "The Harbour Master works in a board's T3 Code project. Link one to a board in Board Settings first."
+    assert harbour_does(mut w, start(99, ""), .User).0 == "That board no longer exists."
+}
+
+test "a new Harbour Master works in the first open board that has a project, and none is named while no board has one" {
+    let w: data.Workspace = world()
+    assert harbour_home(w) == .None
+    w.boards[3].value.t3 = .Some(json.keep(a_place("p-4")))
+    w.boards[1].value.t3 = .Some(json.keep(a_place("p-2")))
+    assert harbour_home(w) == .Some(n<base.of.Board>(HOUSE))
+    w.boards[1].value.completed_at = .Some(NOW)
+    assert harbour_home(w) == .Some(n<base.of.Board>(OPS))
+    assert boards_page(w, now().seen).harbour_home == .Some(n<base.of.Board>(OPS))
+}
+
+test "the thread that came is the Harbour Master, unless another came first, and only Clawban says so" {
+    let w: data.Workspace = harbour()
+    assert harbour_does(mut w, came("one", .None), .User).0 == "Only Clawban itself says that a chat was started."
+    assert harbour_does(mut w, came("one", .None), .Clawban).0 == ""
+    assert w.harbour_chat() == .Some(talks_as("one")) && w.harbour is .Some(h) && h.value.board == n<base.of.Board>(GARDEN)
+    assert boards_page(w, now().seen).harbour == .Some(data.Harbour { board: n<base.of.Board>(GARDEN), chat: talks_as("one") })
+    assert harbour_does(mut w, came("two", .None), .Clawban).0 == "The Harbour Master has another thread by now."
+    assert harbour_does(mut w, came("three", .Some("one")), .Clawban).0 == "" && w.harbour_chat() == .Some(talks_as("three"))
+    // It is on no board: Garden's review settings and pull request chats stay as they were.
+    assert w.boards[0].value.review.is_none() && w.boards[0].value.pull_chats.is_empty()
+}
+
+test "a captain hears the Harbour Master as the user's direction, on two boards; a board without a captain, its minion and a mission's mate hear nothing" {
+    let w: data.Workspace = harbour()
+    for (board, words) in [(GARDEN, "Plan the spring beds."), (HOUSE, "Fix the gutter before the rain.")] {
+        let id: base.Id<base.of.Board> = n<base.of.Board>(board)
+        let (why, next) = harbour_does(mut w, .Tell { board: id, seat: .Captain, card: .None, text: " $words ", notes: [] }, .Harbour)
+        assert why == ""
+        assert next == [.Crew(.Tell { board: id, seat: .Captain, card: .None, text: "[Harbour Master] $words\n$HARBOUR_ASKS", notes: [] })]
+    }
+    let garden: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    assert harbour_does(mut w, .Tell { board: n<base.of.Board>(ENG), seat: .Captain, card: .None, text: "Go", notes: [] }, .Harbour).0 == "There is no captain to tell. [Eng]"
+    assert harbour_does(mut w, .Tell { board: garden, seat: .Minion, card: .None, text: "Go", notes: [] }, .Harbour).0 == "The Harbour Master tells a board's captain, which passes it on to its minion."
+    assert harbour_does(mut w, .Tell { board: garden, seat: .MissionMate(n<base.of.Mission>(1)), card: .None, text: "Go", notes: [] }, .Harbour).0 == "Only the captain of its board tells a mission's mate. A mate reports with a note on the board."
+    // Nothing of it stays on the board's message board: that is the user's and the crew's.
+    assert w.boards[0].value.crew_messages.is_empty()
+}
+
+test "a notification from the Harbour Master says who sent it, and it watches no pull requests" {
+    let w: data.Workspace = harbour()
+    let (_, next) = harbour_does(mut w, .NotifyUser { board: .None, card: .None, mission: .None, title: "", text: "Garden waits on you.", action: .None }, .Harbour)
+    assert next.get_cloned(0) is .Some(.Crew(.NotifyUser { title, .. })) && title == "Harbour Master update"
+}
+
+test "a workspace from before the Harbour Master opens without one, and keeps one it has" {
+    let old: data.Workspace = std.json.decode<data.Workspace>("{\"boards\":[],\"cards\":[],\"linearSync\":{},\"missions\":{},\"schema\":1,\"sections\":[]}")?
+    assert old.harbour.is_none() && old.harbour_chat().is_none()
+    let w: data.Workspace = harbour()
+    w.harbour = .Some(json.keep(data.Harbour { board: n<base.of.Board>(GARDEN), chat: talks_as("one") }))
+    let text: str = std.json.encode(w)
+    assert text.contains("\"harbour\":{\"board\":\"")
+    assert std.json.decode<data.Workspace>(text)?.harbour_chat() == .Some(talks_as("one"))
+}
+
+test "every tool its instructions name is one the Harbour Master may use" {
+    let allowed: Vec<str> = prompts.harbour_tools()
+    let named: Vec<str> = prompts.tools_in(HARBOUR)
+    assert named.len() > 10
+    for name in named { assert allowed.contains(name) }
+}

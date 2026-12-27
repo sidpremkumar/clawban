@@ -1,0 +1,82 @@
+/// Deckhands as Board Settings saves them, and what the engine says of their runs.
+namespace rules
+
+priv fn later() -> data.Now { data.Now { seen: data.Seen { at: NOW.plus(base.Span.minutes(5)), zone_minutes: 0 }, ids: [std.Uuid { hi: 3, lo: i } for i in 0..80] } }
+
+/// Like `run`, with ids enough for new deckhands, five minutes on.
+priv fn hire(mut w: data.Workspace, list: Vec<data.DeckhandDraft>, by: data.Caller = .User, now: data.Now = later()) -> str {
+    let before: data.Workspace = w.clone()
+    provide { Rules } {
+        try { let _ = data.BoardRules.apply(mut w, data.Settings {}, .Board(.Together([.Edit { board: b(GARDEN), edits: [.Deckhands(list.clone())] }])), by, now)?; "" } catch { data.Refused { why, .. } => {
+            if w != before { "IT CHANGED SOMETHING. $why" } else { why }
+        } }
+    }
+}
+priv fn mate(name: str) -> data.DeckhandDraft { data.DeckhandDraft { name: name.clone(), column: col(GARDEN, 2), needs_pull: .Some(true), instructions: " Review it. " } }
+priv fn hands(w: data.Workspace) -> Vec<data.Deckhand> { [d.value.clone() for d in w.boards[0].value.deckhands] }
+
+test "Board Settings signs deckhands on, changes them and lets them go, and only a new or switched-on one counts from now" {
+    let w: data.Workspace = world()
+    std.test.assert_eq("first", hire(mut w, [mate(" Second Mate "), data.DeckhandDraft { name: "Bilge Pump", column: col(GARDEN, 1), label: .Some(" leak "), on: false }]), "")
+    let first: Vec<data.Deckhand> = hands(w)
+    assert first.len() == 2 && first[0].name == "Second Mate" && first[0].instructions == "Review it." && first[0].since == later().seen.at && first[0].id.uuid == std.Uuid { hi: 3, lo: 64 }
+    assert first[1].id.uuid == std.Uuid { hi: 3, lo: 65 } && first[1].label == .Some("leak") && !first[1].on && first[1].needs_pull.is_none()
+    // An hour on: the same list changes nothing, words change only the words, and switching on or another column count from then.
+    let hour: data.Now = data.Now { seen: data.Seen { at: NOW.plus(base.Span.minutes(65)), zone_minutes: 0 }, ids: later().ids }
+    let same: Vec<data.DeckhandDraft> = [d.draft() for d in first]
+    assert hire(mut w, same, .User, hour) == "" && hands(w) == first
+    let changed: Vec<data.DeckhandDraft> = [d.draft() for d in first]
+    changed[0].instructions = "Look harder."
+    changed[1].on = true
+    assert hire(mut w, changed, .User, hour) == ""
+    assert hands(w)[0].since == later().seen.at && hands(w)[0].instructions == "Look harder." && hands(w)[1].since == hour.seen.at && hands(w)[1].on
+    let moved: Vec<data.DeckhandDraft> = [d.draft() for d in hands(w)]
+    moved[0].column = col(GARDEN, 3)
+    let day: data.Now = data.Now { seen: data.Seen { at: NOW.plus(base.Span.minutes(600)), zone_minutes: 0 }, ids: later().ids }
+    assert hire(mut w, moved, .User, day) == "" && hands(w)[0].since == day.seen.at && hands(w)[0].column == col(GARDEN, 3)
+    // One that is left out goes.
+    assert hire(mut w, [hands(w)[1].draft()]) == "" && hands(w).len() == 1 && hands(w)[0].name == "Bilge Pump"
+}
+
+test "a deckhand that can't be saved says why and changes nothing, and only the user signs one on" {
+    let long: str = std.text.join(["a" for _ in 0..(data.DECKHAND_NAME_MOST + 1)], "")
+    let cases: Vec<(Vec<data.DeckhandDraft>, str)> = [
+        ([mate("  ")], "Each deckhand needs a name."), ([mate(long)], "A deckhand's name can be 40 letters long.")
+        ([data.DeckhandDraft { column: col(HOUSE, 0), ..mate("A") }], "That deckhand's column isn't on the board any more.")
+        ([mate("A"), mate("A")], "Two deckhands have the same name."), ([mate("$i") for i in 0..13], "A board can have 12 deckhands at most.")
+    ]
+    for (list, why) in cases {
+        let w: data.Workspace = world()
+        std.test.assert_eq(why, hire(mut w, list), why.clone())
+    }
+    for by in [data.Caller.Agent, .Captain { board: b(GARDEN) }, .Minion { board: b(GARDEN) }, .CardAgent { board: b(GARDEN), card: n<base.of.Card>(1) }, .Clawban] {
+        let w: data.Workspace = world()
+        assert hire(mut w, [mate("A")], by) == "Only the user can do that, in Clawban." && hands(w).is_empty()
+    }
+    let w: data.Workspace = world()
+    assert run(mut w, .Board(.Create { name: "New", columns: [], edits: [.Deckhands([mate("A")])] }), .User) == "A board gets its deckhands once it is there, in Board Settings."
+}
+
+test "only Clawban says how a deckhand's start went, and only of a run that is starting" {
+    let w: data.Workspace = world()
+    assert hire(mut w, [mate("Second Mate")]) == ""
+    let hand: base.Id<base.of.Deckhand> = hands(w)[0].id
+    let i: u64 = with_card(mut w, 1, GARDEN, 2, "Plant the beds")
+    let came: base.Moment = NOW.plus(base.Span.minutes(6))
+    w.cards[i].value.deckhand_runs = [json.keep(data.DeckhandRun { arrived: came, column: col(GARDEN, 2), deckhand: hand, name: "Second Mate", started_at: came, state: .Starting })]
+    let who: data.Coordinator = data.Coordinator { link: .Some("t3://thread/d-1"), started_at: came, thread_id: base.TextId<base.of.Thread> { text: "d-1" } }
+    let said: data.Command = .Crew(.Deckhanded { card: n<base.of.Card>(1), deckhand: hand, arrived: came, came: .Some(who.clone()) })
+    for by in [data.Caller.User, .Agent, .Captain { board: b(GARDEN) }, .CardAgent { board: b(GARDEN), card: n<base.of.Card>(1) }] {
+        assert run(mut w, said, by) == "Only Clawban itself says how a deckhand's start went."
+        assert run(mut w, .Crew(.Deckhand { card: n<base.of.Card>(1), deckhand: hand, arrived: came }), by) == "A deckhand comes aboard by itself, when a card comes to its column."
+    }
+    assert run(mut w, said, .Clawban) == ""
+    let run_now: data.DeckhandRun = w.cards[i].value.deckhand_runs[0].value.clone()
+    assert run_now.state == .Started && run_now.thread is .Some(t) && t.value == who
+    // Once is all.
+    assert run(mut w, said, .Clawban) == "That deckhand's run isn't starting any more."
+    assert run(mut w, .Crew(.Deckhanded { card: n<base.of.Card>(1), deckhand: hand, arrived: NOW, came: .None }), .Clawban) == "That card has no such deckhand's run any more."
+    w.cards[i].value.deckhand_runs[0].value.state = .Starting
+    assert run(mut w, .Crew(.Deckhanded { card: n<base.of.Card>(1), deckhand: hand, arrived: came, came: .None, why: .Some("T3 Code isn't running.") }), .Clawban) == ""
+    assert w.cards[i].value.deckhand_runs[0].value.state == .Failed && w.cards[i].value.deckhand_runs[0].value.why == .Some("T3 Code isn't running.")
+}

@@ -586,3 +586,36 @@ test "two agents that start at the same time each take their own words out of th
         }
     }
 }
+
+test "streaming ChatPage updates render immediately in an open chat, stay subscribed side-by-side, and pause when hidden or closed" {
+    let r = rig()
+    r.page(boards(1))
+    r.board(1)
+    let read: data.Read = .Chat { thread: chat_of("captain-1"), most: 100, before: .None }
+    assert r.a.window.reads.contains(read)
+
+    // Side-by-side viewing (window open and visible, but not frontmost) keeps the chat subscribed so live updates stay instant.
+    r.hear(.Front { is: false })
+    assert r.a.window.reads.contains(read)
+
+    // Streaming text grows on an existing item while running, followed by a running tool call and a pending prompt.
+    let first = data.ChatItem { id: "a1", by: .Agent, state: .Running, text: "Working on" }
+    r.chat(1, [entry("u1", .User, "Status?"), first])
+    assert r.says("Working on")
+    let second = data.ChatItem { id: "a1", by: .Agent, state: .Running, text: "Working on the live sync now." }
+    let call = data.ChatItem { id: "c1", by: .Agent, state: .Running, text: "Ran blood test", body: .Call { tool: .Command, input: "blood test", output: "", drawn: .None } }
+    r.chat(1, [entry("u1", .User, "Status?"), second, call], [data.Request { id: "q1", kind: .Question, text: "Ship it?" }])
+    assert r.says("Working on the live sync now.")
+    assert r.says("Ran blood test")
+    assert r.says("Ship it?")
+
+    // Hiding or closing the window drops `.Chat` from `reads` so background watching rests; showing it again re-subscribes immediately.
+    r.hear(.Chat { it: .Seen { seen: false } })
+    assert !r.a.window.reads.contains(read)
+    r.hear(.Chat { it: .Seen { seen: true } })
+    assert r.a.window.reads.contains(read)
+    r.hear(.Closed)
+    assert !r.a.window.reads.contains(read)
+    r.hear(.Reopened)
+    assert r.a.window.reads.contains(read)
+}

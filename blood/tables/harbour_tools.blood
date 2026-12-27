@@ -1,0 +1,12 @@
+/// The Harbour Master's own tool. Beside `tools()` for the same reason as the workshop's: the older server had none. What else it may use is
+/// marked `harbour` in the rows of `tools()`.
+namespace tables
+
+pub fn harbour_tools() -> Vec<Tool> {
+    [Tool {
+        name: "tell_captain", family: .Coordinators, who: Who { harbour: true }, about: "Harbour Master only: hand a board's captain a task or the user's direction (what to work on, a priority, a decision), on any board. The captain plans the cards and starts the agents itself; this returns at once, and the captain replies in its own chat. Check on it later with clawban_board_status, or ask with clawban_ask_board_mate. Refused for a board without a captain: tell the user they can start one in that board's captain panel."
+        args: on_board([
+            Arg { name: "message", kind: .Text, about: "What the captain should do or know, with the context it needs.", needed: true }
+        ])
+    }]
+}

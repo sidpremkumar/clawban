@@ -959,7 +959,7 @@ saved before the memory changes, by itself: never with the boards, whose rules d
 
 `voice.holdKey` is the key that is held to speak: `option` (either one, at first), `rightOption`, `rightCommand`, `control`, `controlOption` or `fn`. Only the window needs it: `Window.rules_voice`
 sends it to `native/voice.m` with who hears and speaks, in `VoiceAsk.Rules`, whenever `Settings` brings other voice settings, and `Window.names_key`
-gives the bar, Home and Getting Started what it is called (`VoiceHoldKey.sign`). A hold counts from 200 ms on, and a key, a click or another
+gives the bar, Home and Getting Started what it is called (`VoiceHoldKey.sign`). A hold counts from 160 ms on (with pre-roll capture from key-down when already authorized, flushed on commit and discarded immediately on release or shortcut), and a key, a click or another
 modifier in that time makes it none. When Hex.app is running on Option, `shell_voice_hex_option` reports it read-only (zero TCC permissions) so Settings → Voice, the command bar and Getting Started offer a 1-click switch.
 
 Sparkle's two settings (look for updates, install them by itself) stay in the preferences and belong to `update`.

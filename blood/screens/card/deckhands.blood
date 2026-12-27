@@ -1,0 +1,41 @@
+/// The deckhands that came aboard the card, the newest first: each with its face, its name, how its start went and when, and a press
+/// that opens its thread where that has a web address.
+namespace screens.card
+
+/// How many the page shows.
+priv const RUNS_SHOWN: u64 = 5
+
+/// What the user reads of how it went.
+fn run_state(run: data.DeckhandRun) -> str {
+    match run.state { .Starting => "Coming aboard…", .Started => "Aboard", .Failed => "Didn't start", .Left => "May be aboard" }
+}
+
+/// The address of its thread, when that is one the window opens.
+fn run_link(run: data.DeckhandRun) -> Option<str> {
+    let .Some(who) = run.thread else { return .None }
+    let link: str = who.value.link.clone()?
+    if base.is_web(link) { .Some(link) } else { .None }
+}
+
+fn draw_runs(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
+    let runs = k.card.deckhand_runs
+    if runs.is_empty() { return }
+    v.col("deckhands", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+        v.text("title", "Deckhands", t.words(mut v, .Meta, .TextDim))
+        let shown: u64 = std.num.min(runs.len(), RUNS_SHOWN)
+        for n in 0..shown {
+            let ix: u64 = runs.len() - 1 - n
+            let run = runs[ix].value
+            let (state, when) = (run_state(run), s.now.since(run.started_at).ago())
+            v.row_ix(ix, ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                kit.deckhand_avatar(mut v, "face", run.name, run.seed, t.scaled(24.0), t)
+                v.col("words", ui.Box { w: .Fill }) { mut v =>
+                    v.text("name", run.name, t.strong(mut v, .Body, .Text))
+                    let tone: kit.Tone = match run.state { .Failed => .RedText, .Left => .AmberText, _ => .TextDim }
+                    v.text_box("state", if run.why is .Some(why) { "$state · $when · $why" } else { "$state · $when" }, .Fill, .Hug, t.words(mut v, .Meta, tone))
+                }
+                if run_link(run) is .Some(_) { kit.button(mut v, "open", "Open ${run.name}", kit.ButtonLook {}, t, .OpenRun { ix }) }
+            }
+        }
+    }
+}

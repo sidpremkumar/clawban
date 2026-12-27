@@ -40,12 +40,20 @@ pub enum ListIn {
 @derive(Copy) pub enum Step { Up, Down, First, Last }
 
 /// A line of the list. `at` is the place in `all`.
-enum Line { Heading { repo: str, count: u64 }, Row { at: u64 }, Nothing { repo: str }, Cut { repo: str } }
+enum Line {
+    AttentionHeading { count: u64 }
+    AttentionRow { at: u64 }
+    Heading { repo: str, count: u64 }
+    Row { at: u64 }
+    Nothing { repo: str }
+    Cut { repo: str }
+}
 
 /// What lies over the list.
 @derive(Eq) enum Over { Nothing, Menu(str), Labels(str), Review }
 
 const ROW: f32 = 32.0
+const ATTENTION_ROW: f32 = 54.0
 /// With more to choose from there is a search.
 const FEW: u64 = 5
 /// No more are opened at once.
@@ -71,6 +79,10 @@ pub struct List {
     filter: Which = .Open
     query: ui.TextField = ui.TextField {}
     page: Option<data.PullsPage> = .None
+    /// Whether the engine's `NeedsYouPage` review items have been supplied (single source of truth matching the sidebar badge).
+    has_needs: bool = false
+    need_items: Vec<data.ActionItem> = []
+    need_keys: std.Set<str> = std.Set.new()
     why: str = ""
     /// Refresh was pressed, and the answer isn't there yet.
     is_reading: bool = false
@@ -99,6 +111,27 @@ pub fn List.new(at: ui.Id, above: ui.Id) -> List { List { at, above, list: kit.S
 
 /// All that are in it, whatever it is narrowed to.
 pub fn List.pulls(s: List) -> Vec<data.Pull> { [row.pull.clone() for row in s.all] }
+
+/// Sets the exact waiting review items from `NeedsYouPage.reviews(now)`, matching the sidebar Reviews badge 1:1.
+pub fn List.take_needs(mut s: List, items: Vec<data.ActionItem>) {
+    if s.has_needs && s.need_items == items { return }
+    s.has_needs = true
+    s.need_items = items.clone()
+    let keys: std.Set<str> = std.Set.new()
+    for item in s.need_items { if item.what is .Review { url, .. } { let _ = keys.insert(data.pull_key(url)) } }
+    s.need_keys = move keys
+    if s.enabled && s.page.is_some() { s.gather() }
+}
+
+/// How many pull requests need the user's attention right now.
+pub fn List.attention_count(s: List) -> u64 { s.counts[tab_of(.NeedsYou)] }
+
+/// The pull request addresses currently needing the user's attention, in display order.
+pub fn List.attention_urls(s: List) -> Vec<str> {
+    [s.all[i].pull.url.clone() for i in visible(s.all, .NeedsYou, "", s.has_needs, s.need_keys)]
+}
+
+fn List.needs_attention(s: List, p: data.Pull) -> bool { is_attention(p, s.has_needs, s.need_keys) }
 
 /// The task that has this pull request, as `data.pull_key` spells it.
 pub fn List.card_of(s: List, key: str) -> Option<base.Id<base.of.Card>> {
@@ -167,18 +200,30 @@ fn clock(at: base.Moment, zone_minutes: i64) -> str {
 
 fn List.gather(mut s: List) {
     s.all = []
-    if s.page is .Some(page) {
-        for repo in page.repos { for row in repo.pulls { s.all.push(row.clone()) } }
-        for row in page.rest { s.all.push(row.clone()) }
+    if s.enabled && s.page is .Some(page) {
+        let have: std.Set<str> = std.Set.new()
+        for repo in page.repos { for row in repo.pulls { let _ = have.insert(data.pull_key(row.pull.url)); s.all.push(row.clone()) } }
+        for row in page.rest { let _ = have.insert(data.pull_key(row.pull.url)); s.all.push(row.clone()) }
+        for item in s.need_items {
+            if item.what is .Review { url, title } {
+                if !have.insert(data.pull_key(url)) { continue }
+                let number = if data.pull_parts(url) is .Some((_, n)) { n } else { 0 }
+                s.all.push(data.PullRow { pull: data.Pull { checks: .None, created_at: item.waiting_since, number, review: .ReviewRequired, state: .Open, title: title.clone(), url: url.clone() } })
+            }
+        }
     }
-    // Single pass for all filter counts and header summary, avoiding cloning every Pull repeatedly.
+    // Single pass for all filter counts and header summary, deduplicated by pull key.
     s.counts = [0, 0, 0, 0, 0, 0, 0]
+    let counted: std.Set<str> = std.Set.new()
     for row in s.all {
         let p: view data.Pull = row.pull
-        for i in 0..FILTERS.len() { if FILTERS[i].keeps(p) { s.counts[i] += 1 } }
+        if !counted.insert(data.pull_key(p.url)) { continue }
+        for i in 0..FILTERS.len() { if keeps(FILTERS[i], p, s.has_needs, s.need_keys) { s.counts[i] += 1 } }
     }
     let parts: Vec<str> = []
-    for (ix, label) in [(0u64, "open"), (3, "failing"), (4, "merged"), (5, "closed")] {
+    let needs = s.counts[tab_of(.NeedsYou)]
+    if needs > 0 { parts.push("$needs ${if needs == 1 { "needs" } else { "need" }} you") }
+    for (ix, label) in [(tab_of(.Open), "open"), (tab_of(.Failing), "failing"), (tab_of(.Merged), "merged"), (tab_of(.Closed), "closed")] {
         if s.counts[ix] > 0 { parts.push("${s.counts[ix]} $label") }
     }
     s.says = std.text.join(parts, " · ")
@@ -186,32 +231,66 @@ fn List.gather(mut s: List) {
     if s.is_choosing() { s.refind() }
 }
 
-/// By repository. Without a search, those of the boards come first, also one that has nothing to show. The others follow by what is most
-/// urgent in them.
+/// Attention pull requests pinned at the top of `Needs you` and `All open`; the rest grouped by repository.
+/// Without a search, the boards' repositories come first, also one that has nothing to show. The others follow by what is most urgent.
 fn List.relist(mut s: List) {
-    let groups: Vec<(str, Vec<u64>)> = []
-    let cut: Vec<str> = []
-    if s.page is .Some(page) && s.query.value.trim_view().is_empty() {
-        groups = [(repo.repo.clone(), []) for repo in page.repos]
-        cut = [repo.repo.clone() for repo in page.repos if repo.is_cut]
-    }
-    for i in visible(s.all, s.filter, s.query.value) {
-        let repo = screens.pulls.repo_of(s.all[i].pull)
-        if groups.view_of().find_index({ one => std.text.eq_ignore_ascii_case(one.0, repo) }) is .Some(g) { groups[g].1.push(i) } else { groups.push((repo, [i])) }
-    }
     let top = s.list.first()
     s.lines = []
     s.urls = []
-    for (repo, places) in move groups {
-        s.lines.push(.Heading { repo: repo.clone(), count: places.len() })
-        if places.is_empty() { s.lines.push(.Nothing { repo: repo.clone() }) }
-        for at in places {
-            s.lines.push(.Row { at })
-            s.urls.push(s.all[at].pull.url.clone())
+    let shown = visible(s.all, s.filter, s.query.value, s.has_needs, s.need_keys)
+    if s.filter is .NeedsYou {
+        if !shown.is_empty() {
+            s.lines.push(.AttentionHeading { count: shown.len() })
+            for at in shown {
+                s.lines.push(.AttentionRow { at })
+                s.urls.push(s.all[at].pull.url.clone())
+            }
         }
-        if cut.contains(repo) { s.lines.push(.Cut { repo }) }
+    } else {
+        let attention: Vec<u64> = []
+        let rest: Vec<u64> = []
+        let in_attention: std.Set<str> = std.Set.new()
+        if s.filter is .Open {
+            for i in shown {
+                if s.needs_attention(s.all[i].pull) {
+                    attention.push(i)
+                    let _ = in_attention.insert(std.text.lower(screens.pulls.repo_of(s.all[i].pull)))
+                } else { rest.push(i) }
+            }
+        } else { rest = shown }
+        if !attention.is_empty() {
+            s.lines.push(.AttentionHeading { count: attention.len() })
+            for at in attention {
+                s.lines.push(.AttentionRow { at })
+                s.urls.push(s.all[at].pull.url.clone())
+            }
+        }
+        let groups: Vec<(str, Vec<u64>)> = []
+        let cut: Vec<str> = []
+        if s.page is .Some(page) && s.query.value.trim_view().is_empty() {
+            groups = [(repo.repo.clone(), []) for repo in page.repos]
+            cut = [repo.repo.clone() for repo in page.repos if repo.is_cut]
+        }
+        for i in rest {
+            let repo = screens.pulls.repo_of(s.all[i].pull)
+            if groups.view_of().find_index({ one => std.text.eq_ignore_ascii_case(one.0, repo) }) is .Some(g) { groups[g].1.push(i) } else { groups.push((repo, [i])) }
+        }
+        for (repo, places) in move groups {
+            let has_pinned = in_attention.contains(std.text.lower(repo))
+            if places.is_empty() && has_pinned {
+                if cut.contains(repo) { s.lines.push(.Cut { repo }) }
+                continue
+            }
+            s.lines.push(.Heading { repo: repo.clone(), count: places.len() })
+            if places.is_empty() { s.lines.push(.Nothing { repo: repo.clone() }) }
+            for at in places {
+                s.lines.push(.Row { at })
+                s.urls.push(s.all[at].pull.url.clone())
+            }
+            if cut.contains(repo) { s.lines.push(.Cut { repo }) }
+        }
     }
-    let sizes: Vec<f32> = [ROW for _ in s.lines]
+    let sizes: Vec<f32> = [if line is .AttentionRow { .. } { ATTENTION_ROW } else { ROW } for line in s.lines]
     s.list.refill(sizes, std.num.min(top, s.lines.len()))
     if !s.urls.contains(s.picked) { s.picked = if s.urls.is_empty() { "" } else { s.urls[0].clone() } }
     s.list.kept = s.line_of(s.picked)
@@ -219,14 +298,16 @@ fn List.relist(mut s: List) {
 
 /// Those that can be reviewed: open or a draft.
 priv fn List.refind(mut s: List) {
-    s.found = visible(s.all, .Open, "${s.query.value} ${s.find.value}")
+    s.found = visible(s.all, .Open, "${s.query.value} ${s.find.value}", s.has_needs, s.need_keys)
     let sizes: Vec<f32> = [ROW for _ in s.found]
     s.offered = kit.Scroll.new(sizes)
 }
 /// How many there are without what is typed among them.
-fn List.offers(s: List) -> u64 { if s.query.value.trim_view().is_empty() { s.counts[0] } else { visible(s.all, .Open, s.query.value).len() } }
+fn List.offers(s: List) -> u64 { if s.query.value.trim_view().is_empty() { s.counts[tab_of(.Open)] } else { visible(s.all, .Open, s.query.value, s.has_needs, s.need_keys).len() } }
 
-fn List.line_of(s: List, url: str) -> Option<u64> { s.lines.view_of().find_index({ line => if line is .Row { at } { s.all[at].pull.url == url } else { false } }) }
+fn List.line_of(s: List, url: str) -> Option<u64> {
+    s.lines.view_of().find_index({ line => match line { .Row { at } | .AttentionRow { at } => s.all[at].pull.url == url, _ => false } })
+}
 fn List.row(s: List, url: str) -> Option<data.PullRow> { s.all.find { row => row.pull.url == url } }
 
 fn List.list_id(s: List) -> ui.Id { s.at.child("body").child("list") }

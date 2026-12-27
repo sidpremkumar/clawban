@@ -1,0 +1,64 @@
+/// A board's deckhands as Board Settings saves them, and what the engine says of a run. When one is owed a run is
+/// `data.Workspace.board_deckhands`, which the engine asks after every change.
+namespace rules
+
+/// Where their new ids begin among those of the command, after the columns' of the same save.
+const DECKHAND_IDS: u64 = 64
+
+/// The list as the user left it: what is new gets an id, and `since` is now for one that is new, was switched on, or watches another
+/// column. Only then do cards that come from now on count; those that were there wait for the next arrival.
+priv fn set_deckhands(mut board: data.Board, list: Vec<data.DeckhandDraft>, now: data.Now) fails { data.Refused } {
+    if list.len() > data.DECKHANDS_MOST { fail no("A board can have ${data.DECKHANDS_MOST} deckhands at most.") }
+    let out: Vec<json.Kept<data.Deckhand>> = []
+    let fresh_ones: u64 = 0
+    for draft in list {
+        let .Some(name) = typed(draft.name) else { fail no("Each deckhand needs a name.") }
+        if base.first_chars(name, data.DECKHAND_NAME_MOST) != name { fail no_for("A deckhand's name can be ${data.DECKHAND_NAME_MOST} letters long.", name) }
+        if column_at(board, draft.column).is_none() { fail no_for("That deckhand's column isn't on the board any more.", name) }
+        let words: str = draft.instructions.trim()
+        if base.first_chars(words, data.DECKHAND_WORDS_MOST) != words { fail no_for("A deckhand's instructions can be ${data.DECKHAND_WORDS_MOST} letters long.", name) }
+        let label: Option<str> = typed(draft.label ?? "")
+        if label is .Some(one) && base.first_chars(one, data.DECKHAND_LABEL_MOST) != one { fail no_for("That label is too long.", name) }
+        if out.any({ d => d.value.name == name }) { fail no_for("Two deckhands have the same name.", name) }
+        let was: Option<json.Kept<data.Deckhand>> = if draft.id is .Some(id) { board.deckhands.find({ d => d.value.id == id }) } else { .None }
+        let kept: json.Kept<data.Deckhand> = match was {
+            .Some(old) => old.clone()
+            .None => {
+                let id: base.Id<base.of.Deckhand> = fresh<base.of.Deckhand>(now, DECKHAND_IDS + fresh_ones)?
+                fresh_ones += 1
+                json.keep(data.Deckhand { column: draft.column, id, name: name.clone(), since: now.seen.at })
+            }
+        }
+        let is_new: bool = was.is_none()
+        if !is_new && draft.on && (!kept.value.on || kept.value.column != draft.column) { kept.value.since = now.seen.at }
+        kept.value.name = name
+        kept.value.column = draft.column
+        kept.value.instructions = words
+        kept.value.label = label
+        kept.value.needs_pull = draft.needs_pull
+        kept.value.on = draft.on
+        kept.value.seed = draft.seed
+        kept.value.model = if draft.model is .Some(m) { .Some(json.keep(m.clone())) } else { .None }
+        kept.value.rex = if draft.rex is .Some(r) { .Some(json.keep(r.clone())) } else { .None }
+        out.push(kept)
+    }
+    board.deckhands = out
+}
+
+/// What the engine says of a run that was starting: its thread, or why there is none. One that isn't starting any more, or that the
+/// card doesn't have, is refused: then nobody looks after that thread, and the engine stops it.
+priv fn deckhand_came(mut boards: data.Workspace, card: base.Id<base.of.Card>, deckhand: base.Id<base.of.Deckhand>, arrived: base.Moment, came: Option<data.Coordinator>, why: Option<str>) fails { data.Refused } {
+    let c: u64 = card_at(boards, card)?
+    let .Some(r) = boards.cards[c].value.run_of(deckhand, arrived) else { fail no("That card has no such deckhand's run any more.") }
+    if boards.cards[c].value.deckhand_runs[r].value.state != .Starting { fail no("That deckhand's run isn't starting any more.") }
+    let run: json.Kept<data.DeckhandRun> = boards.cards[c].value.deckhand_runs[r].clone()
+    if came is .Some(who) {
+        run.value.state = .Started
+        run.value.thread = .Some(json.keep(who.clone()))
+        run.value.why = .None
+    } else {
+        run.value.state = .Failed
+        run.value.why = .Some(if why is .Some(said) { said.clone() } else { "It didn't start." })
+    }
+    boards.cards[c].value.deckhand_runs[r] = run
+}

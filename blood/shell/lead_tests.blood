@@ -168,6 +168,60 @@ test "words, their field goes, and after a second a 1: it answers nothing, and d
     }
 }
 
+priv fn Loop.draws(mut l: Loop<Desk, Side, Wrote>) needs { ui.WindowHost, Native } { Pane.frame(mut l.panes[0], mut l.seat) }
+
+/// What of "v1" gets out of the queue for the box that has the keyboard, typed right after the last frame.
+priv fn Loop.types_on(l: Loop<Desk, Side, Wrote>, at: f64) -> u64 needs { Queue } {
+    // The window of a test never has the keyboard, so it says here what `typing_gone` would.
+    if !l.panes[0].missing.is_none() { Leads.rest(at) }
+    let box = Objects.ask(Objects.class(c"Composer"), Objects.selector(c"new"))
+    for (code, after) in [(V, 0.05f64), (ONE, 0.1)] {
+        let event = passed(key(DOWN, code, at + after))
+        if event != 0 { Objects.give(box, Objects.selector(c"insertText:"), Objects.ask(event, Objects.selector(c"characters"))) }
+        let _ = passed(key(UP, code, at + after + 0.01))
+    }
+    Objects.ask(Objects.ask(box, Objects.selector(c"string")), Objects.selector(c"length"))
+}
+
+test "Return in a box opens a dialog with a box of its own, and what is typed right after is in that one" {
+    provide { ui.WindowHost, Native, Composers, files.Fake, Objects, RunLoop, Leads } {
+        let l = desk()
+        l.panes[0].seen = true
+        l.seat.app.opens = true
+        l.fields(true, ui.key("all").child("page").child("field"))
+        l.draws()
+        assert l.panes[0].typing
+        l.answer(0, [(1, .Return)], [])
+        l.draws()
+        // The box behind can't have the keyboard any more, and the dialog's gets it only now.
+        assert l.seat.app.has_dialog && l.panes[0].scene.focused().is_none() && l.panes[0].lost
+        l.do_asks()
+        assert l.types_on(came() + 20.0) == 2
+        Native.listen()
+    }
+}
+
+test "a box that goes by itself has the keys rest, also when the app brings another one" {
+    provide { ui.WindowHost, Native, Composers, files.Fake, Objects, RunLoop, Leads } {
+        // The box goes in the frame before the app's order, or a Return went to something else long before.
+        for returned in [false, true] {
+            let l = desk()
+            l.panes[0].seen = true
+            l.fields(true, field_id())
+            if returned { l.answer(0, [(1, .Return)], []) }
+            l.draws()
+            l.do_asks()
+            l.fields(false, next_id())
+            l.draws()
+            l.seat.app.brings = true
+            l.do_asks()
+            assert l.rests() && l.types_on(came() + 20.0) == 0
+            assert l.seat.app.keys.is_empty() && l.seat.app.sent_after.is_empty()
+        }
+        Native.listen()
+    }
+}
+
 test "once what the user types in is gone a shortcut waits for the short pause only, and a held Tab ends none" {
     provide { Native, Objects, RunLoop, Leads } {
         let gone = came() + 20.0

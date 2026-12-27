@@ -31,6 +31,8 @@ layer Played(state: Shared<std.sync.Mutex<Rounds>>): Meters, Posts, data.Engine,
     fn held_back() {}
     fn begin(command: data.Command) -> Vec<Errand> fails { data.Refused, outside.Failed } { [] }
     fn usage(found: data.UsageSnapshot) -> bool { Shared.with_mutex(state) { mut s => s.now / MS_NS < s.ends } }
+    fn watched_chats() -> Vec<base.TextId<base.of.Thread>> fails { data.Gone } { [] }
+    fn chat_changed(_thread: base.TextId<base.of.Thread>) {}
     fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } { fail data.Gone { may_have_acted: false } }
     fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } { fail data.Gone { may_have_acted: false } }
     fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {

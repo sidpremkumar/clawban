@@ -343,7 +343,7 @@ impl shell.App<Win, Msg> for Mac {
         a.window.work.screen.sized(size.w, a.window.panel.room)
         a.window.memory.screen.width = a.window.panel.room
         a.window.graph.screen.sized(a.window.panel.room)
-        a.window.bridge.width = a.window.panel.room
+        a.window.bridge.sized(a.window.panel.room)
         a.window.show_bench()
         // Also T3 Code's, for the pages in a chat and for the canvases.
         let look = a.palette()
@@ -397,7 +397,7 @@ impl shell.App<Win, Msg> for Mac {
                     a.window.is_seen = seen
                     if seen { cmds.after(LAID, .Led) }
                 }
-                if a.window.chats.is_left_by(it) { if a.window.pull_talk().is_some() || a.window.side.on is .Pulls { a.leaves_beside(mut cmds) } else { a.on_panel(.Close, mut cmds) } }
+                if a.window.chats.is_left_by(it) { if a.window.harbour_talk().is_some() { a.ask_bridge(mut cmds) { mut s, mut asked => s.to_list(mut asked) } } else if a.window.pull_talk().is_some() || a.window.side.on is .Pulls { a.leaves_beside(mut cmds) } else { a.on_panel(.Close, mut cmds) } }
                 kit.hand_on(mut cmds, { move it => Msg.Chat { it: move it } }) { mut asked => a.window.chats.screen.update(it.clone(), mut asked) }
                 a.window.heed_chat(a.window.chats.screen.take())
                 if a.window.chats.models.wants_focus {
@@ -514,7 +514,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.panel.now = at
                 a.window.inbox.screen.look(at)
                 a.window.home.screen.look(at)
-                a.window.graph.screen.look(at)
+                a.window.graph.screen.look(at, a.window.side.on is .Graph)
                 a.window.bridge.look(at)
                 a.window.canvases.look(at, zone)
                 a.window.drawings.look(at, zone)
@@ -931,6 +931,7 @@ priv fn open_app(word: str) needs { Screen, Live, Started, std.sys.Host, std.tas
     a.window.diagnosing.bundle = shell.bundle_id()
     if prefs is .Some(p) { a.restore_left(p.file) }
     if (try held.inner(.Icons)) is .Ok(_) { a.window.icons.folder = "${place.path()}/icons" }
+    if (try held.inner(.Photos)) is .Ok(_) { a.window.card.screen.photos_folder = "${place.path()}/photos" }
     shell.Links.start()
     shell.Notices.start()
     let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())

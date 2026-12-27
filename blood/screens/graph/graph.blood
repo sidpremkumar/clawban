@@ -9,6 +9,8 @@ priv const MOST_BOARDS: u64 = 24
 priv const GUESS_ROW: f32 = 220.0
 /// Maximum existing cards listed in a thread's Link menu so the popover stays compact.
 priv const MOST_LINK_CARDS: u64 = 12
+/// Pointer travel in logical points required before a press becomes a canvas pan rather than a node click.
+const PAN_THRESHOLD: f32 = 4.0
 
 /// Which popover menu is currently open in `layers`.
 @derive(Eq) enum OpenMenu {
@@ -45,9 +47,10 @@ priv const MOST_LINK_CARDS: u64 = 12
 pub enum In {
     Scroll { what: kit.ScrollIn }
     BoardScroll { board: base.Id<base.of.Board>, what: kit.ScrollIn }
-    PanStart { board: base.Id<base.of.Board>, x: f32 }
-    PanMove { x: f32 }
+    PanStart { board: base.Id<base.of.Board>, x: f32, y: f32, node: Option<str> = .None }
+    PanMove { x: f32, y: f32 }
     PanEnd
+    PanCancel
     Scope { pick: kit.Pick }
     Layer { what: kit.LayerIn }
     FilterProject { what: kit.MenuIn }
@@ -64,24 +67,37 @@ pub enum In {
     AddCard { board: base.Id<base.of.Board> }
 }
 
-/// Active click-and-drag horizontal pan state on one board canvas.
-@derive(Copy, Eq) struct PanState {
+/// Active click-and-drag 2D pan state on one board canvas (optionally started over a node card).
+@derive(Eq) struct PanState {
     board: base.Id<base.of.Board>
     start_x: f32
-    start_offset: f32
+    start_y: f32
+    start_scroll_x: f32
+    start_scroll_y: f32
+    has_dragged: bool = false
+    node: Option<str> = .None
 }
 
-/// Cached per-board horizontal scroll state.
+/// Cached per-board horizontal scroll state and measured viewport geometry.
 struct BoardPan {
     board: base.Id<base.of.Board>
     scroll: kit.Scroll
     tree_width: f32 = 0.0
+    has_measured: bool = false
+    header_h: f32 = 44.0
 }
 
-/// Outer vertical scroll list rows: one per visible board tree, plus optional unlinked T3 rail.
+/// Flattened unlinked T3 thread row for virtualized scrolling in `s.list`.
+struct FlatUnlinked {
+    item: UnlinkedThread
+    depth: u32
+}
+
+/// Outer vertical scroll list rows: one per visible board tree, plus virtualized unlinked T3 rail header and items.
 @derive(Copy, Eq) enum SectionRow {
     Board(base.Id<base.of.Board>)
-    Unlinked
+    UnlinkedHead
+    UnlinkedItem(u64)
 }
 
 pub struct Graph {
@@ -108,6 +124,8 @@ pub struct Graph {
     pub collapsed: Set<str> = Set.new()
     /// Computed topology snapshot for the current engine pages and filters.
     pub topology: Topology = Topology {}
+    /// Number of times `build_topology` has been executed (scroll, pan, and hover never increment this).
+    pub build_count: u64 = 0
     /// Inline error message if T3 thread listing failed (e.g., T3 Code is closed).
     pub threads_error: str = ""
     /// True once `.Boards` has arrived at least once.
@@ -126,6 +144,12 @@ pub struct Graph {
     is_stale: bool = false
 
     rows: Vec<SectionRow> = []
+    unlinked_flat: Vec<FlatUnlinked> = []
+    unlinked_index: Map<str, u64> = Map.new()
+    node_index: Map<str, (u64, u64)> = Map.new()
+    lineage_active: Option<str> = .None
+    lineage_tree: Option<base.Id<base.of.Board>> = .None
+    lineage_nodes: Set<str> = Set.new()
     list: kit.Scroll
     board_pans: Vec<BoardPan> = []
     panning: Option<PanState> = .None
@@ -171,34 +195,48 @@ pub fn Graph.reads(s: Graph) -> Vec<data.Read> {
     out
 }
 
-/// Ingests an engine page and refreshes the topology snapshot.
+/// Ingests an engine page and refreshes the topology snapshot only when the underlying data changed.
 pub fn Graph.take(mut s: Graph, read: data.Read, page: data.Page) {
     match page {
         .Boards(boards) => {
+            if s.has_boards && s.boards == boards { return }
             s.boards = boards.clone()
             s.has_boards = true
             if s.project is .Some(id) && !boards.boards.view_of().any({ b => b.id == id }) { s.project = .None }
         }
-        .Own(.NeedsYou(needs)) => s.needs = needs.clone()
+        .Own(.NeedsYou(needs)) => {
+            if s.needs == needs { return }
+            s.needs = needs.clone()
+        }
         .Board(it) => {
-            s.pages.retain({ p => p.board.id != it.board.id })
-            s.pages.push(it.clone())
             s.sent.news()
+            if s.pages.view_of().find_index({ p => p.board.id == it.board.id }) is .Some(i) {
+                if s.pages[i] == it { return }
+                s.pages[i] = it.clone()
+            } else {
+                s.pages.push(it.clone())
+            }
         }
         .Missions(it) => {
             let .Missions(board) = read else { return }
-            s.missions.retain({ one => one.0 != board })
-            s.missions.push((board, it.clone()))
+            if s.missions.view_of().find_index({ one => one.0 == board }) is .Some(i) {
+                if s.missions[i].1 == it { return }
+                s.missions[i] = (board, it.clone())
+            } else {
+                s.missions.push((board, it.clone()))
+            }
         }
         .Own(.Importable(rows)) => {
             if !(read is .Importable { from: .Threads { .. }, .. }) { return }
+            s.sent.news()
+            if s.has_threads && s.threads_error == "" && s.importable == rows { return }
             s.importable = rows.clone()
             s.has_threads = true
             s.threads_error = ""
-            s.sent.news()
         }
         .Threads(all) => {
             if !(read is .Sources(.Threads { .. })) { return }
+            if s.has_threads && s.threads_error == "" && s.threads == all { return }
             s.threads = all.clone()
             s.has_threads = true
             s.threads_error = ""
@@ -243,6 +281,7 @@ pub fn Graph.look(mut s: Graph, now: base.Moment, is_shown: bool = true) {
     if s.now.ms / 60_000 != now.ms / 60_000 { s.is_stale = true }
     s.now = now
     s.is_shown = is_shown
+    if !is_shown { s.panning = .None }
     if s.is_shown && s.is_stale { s.rebuild() }
 }
 
@@ -268,13 +307,17 @@ pub fn Graph.project_filters(s: Graph) -> Vec<(Option<base.Id<base.of.Board>>, s
 pub fn Graph.choices_for(s: Graph, thread: data.Thread) -> Vec<LinkChoice> {
     let out: Vec<LinkChoice> = []
     let boards = s.live_boards()
+    let page_by_board: Map<base.Id<base.of.Board>, u64> = Map.new()
+    for i in 0..s.pages.len() { page_by_board.insert(s.pages[i].board.id, i) }
     // Put any board whose T3 workspace matches the thread's project first.
     let ordered: Vec<base.Id<base.of.Board>> = []
+    let picked: Set<base.Id<base.of.Board>> = Set.new()
     for id in boards {
-        let matches = thread.project is .Some(pid) && s.pages.any({ p => p.board.id == id && p.board.t3 is .Some(t3) && t3.value.project_id == pid })
-        if matches { ordered.push(id) }
+        let matches = thread.project is .Some(pid) && page_by_board.lookup(id) is .Some(pi)
+            && s.pages[pi].board.t3 is .Some(t3) && t3.value.project_id == pid
+        if matches && picked.insert(id) { ordered.push(id) }
     }
-    for id in boards { if !ordered.contains(id) { ordered.push(id) } }
+    for id in boards { if picked.insert(id) { ordered.push(id) } }
 
     for id in ordered {
         let name = s.board_name(id)
@@ -285,7 +328,8 @@ pub fn Graph.choices_for(s: Graph, thread: data.Thread) -> Vec<LinkChoice> {
     let added_cards: u64 = 0
     for id in ordered {
         if added_cards >= MOST_LINK_CARDS { break }
-        let .Some(page) = s.pages.find({ p => p.board.id == id }) else { continue }
+        let .Some(pi) = page_by_board.lookup(id) else { continue }
+        let page = s.pages[pi]
         let bname = page.board.name.clone()
         for card in page.cards {
             if added_cards >= MOST_LINK_CARDS { break }
@@ -308,9 +352,37 @@ fn Graph.pan_of(s: Graph, board: base.Id<base.of.Board>) -> kit.Scroll {
     if s.board_pans.find({ one => one.board == board }) is .Some(bp) { bp.scroll } else { kit.Scroll.new([], .Across) }
 }
 
-/// Ensures `board_pans` has an entry for every visible tree and keeps `rows` synced with `list`.
+/// Returns the cached `BoardPan` geometry for `board` (horizontal scroll + measured viewport/header sizes).
+fn Graph.board_pan_of(s: Graph, board: base.Id<base.of.Board>) -> BoardPan {
+    if s.board_pans.find({ one => one.board == board }) is .Some(bp) {
+        bp
+    } else {
+        BoardPan { board, scroll: kit.Scroll.new([], .Across) }
+    }
+}
+
+/// Returns true when the cached lineage belongs to `board` (no `lineage_of` recompute or set clone on draw frames).
+fn Graph.has_lineage_for(s: Graph, board: base.Id<base.of.Board>) -> bool { s.lineage_tree == .Some(board) }
+
+/// Recomputes cached lineage only when `active_node()` changes or after a topology rebuild.
+priv fn Graph.sync_lineage(mut s: Graph, force: bool = false) {
+    let active = s.active_node()
+    if !force && active == s.lineage_active { return }
+    s.lineage_active = active.clone()
+    if active is .Some(aid) && s.node_index.lookup(aid) is .Some((ti, _)) && ti < s.topology.trees.len() {
+        let tree = s.topology.trees[ti]
+        s.lineage_tree = .Some(tree.board_id)
+        s.lineage_nodes = lineage_of(tree.nodes, tree.edges, aid)
+    } else {
+        s.lineage_tree = .None
+        s.lineage_nodes = Set.new()
+    }
+}
+
+/// Ensures `board_pans` has an entry for every visible tree and keeps `rows`, node index, and lineage synced.
 priv fn Graph.rebuild(mut s: Graph) {
     s.is_stale = false
+    s.build_count += 1
     s.topology = build_topology(TopologySource {
         boards: s.boards.clone()
         pages: s.pages.clone()
@@ -324,21 +396,43 @@ priv fn Graph.rebuild(mut s: Graph) {
         now: s.now
     })
 
+    // Build O(1) node lookup index across all trees.
+    let nidx: Map<str, (u64, u64)> = Map.new()
+    for ti in 0..s.topology.trees.len() {
+        let nodes = s.topology.trees[ti].nodes
+        for ni in 0..nodes.len() { nidx.insert(nodes[ni].id.clone(), (ti, ni)) }
+    }
+    s.node_index = nidx
+
     // Keep hover/selection only if the node still exists in the rebuilt topology.
     if s.hovered is .Some(hid) && !s.has_node(hid) { s.hovered = .None }
     if s.selected is .Some(sid) && !s.has_node(sid) { s.selected = .None }
+    s.sync_lineage(true)
 
-    // Sync outer vertical scroll rows.
-    let rows: Vec<SectionRow> = [.Board(t.board_id) for t in s.topology.trees]
-    if !s.topology.unlinked.is_empty() || s.threads_error != "" { rows.push(.Unlinked) }
-    s.rows = rows
-    let sizes: Vec<f32> = [
-        match r {
-            .Board(id) => if s.topology.trees.find({ t => t.board_id == id }) is .Some(t) { t.height + 64.0 } else { GUESS_ROW }
-            .Unlinked => GUESS_ROW
+    // Flatten unlinked threads for virtualized scrolling and O(1) lookup.
+    let flat: Vec<FlatUnlinked> = []
+    flatten_unlinked(s.topology.unlinked, 0, mut flat)
+    let uidx: Map<str, u64> = Map.new()
+    for i in 0..flat.len() { uidx.insert(data.thread_key(flat[i].item.thread.id), i) }
+    s.unlinked_flat = flat
+    s.unlinked_index = uidx
+
+    // Sync outer vertical scroll rows (each board tree + virtualized unlinked header & item rows).
+    let rows: Vec<SectionRow> = []
+    let sizes: Vec<f32> = []
+    for t in s.topology.trees {
+        rows.push(.Board(t.board_id))
+        sizes.push(t.height + 64.0)
+    }
+    if !s.unlinked_flat.is_empty() || s.threads_error != "" {
+        rows.push(.UnlinkedHead)
+        sizes.push(if s.threads_error != "" { 96.0 } else { 44.0 })
+        for i in 0..s.unlinked_flat.len() {
+            rows.push(.UnlinkedItem(i))
+            sizes.push(58.0)
         }
-        for r in s.rows
-    ]
+    }
+    s.rows = rows
     let anchor = s.list.first()
     s.list.refill(sizes, anchor)
 
@@ -346,39 +440,38 @@ priv fn Graph.rebuild(mut s: Graph) {
     let kept: Vec<BoardPan> = []
     for tree in s.topology.trees {
         let existing = s.board_pans.find({ one => one.board == tree.board_id })
-        let scroll = if existing is .Some(bp) {
-            let sc = bp.scroll
+        let bp = if existing is .Some(old) {
+            let sc = old.scroll
             if sc.len() != 1 { sc.refill([tree.width], 0) }
-            else if bp.tree_width != tree.width { let _ = sc.knows(0, tree.width) }
-            sc
+            else if old.tree_width != tree.width { let _ = sc.knows(0, tree.width) }
+            BoardPan { board: tree.board_id, scroll: sc, tree_width: tree.width, has_measured: old.has_measured, header_h: old.header_h }
         } else {
-            kit.Scroll.new([tree.width], .Across)
+            BoardPan { board: tree.board_id, scroll: kit.Scroll.new([tree.width], .Across), tree_width: tree.width }
         }
-        kept.push(BoardPan { board: tree.board_id, scroll, tree_width: tree.width })
+        kept.push(bp)
     }
     s.board_pans = kept
 }
 
-priv fn Graph.has_node(s: Graph, id: str) -> bool {
-    for tree in s.topology.trees { if tree.nodes.any({ n => n.id == id }) { return true } }
-    false
+priv fn flatten_unlinked(items: [UnlinkedThread], depth: u32, mut out: Vec<FlatUnlinked>) {
+    for it in items {
+        out.push(FlatUnlinked { item: it.clone(), depth })
+        if depth < MAX_DEPTH { flatten_unlinked(it.children, depth + 1, mut out) }
+    }
 }
 
+priv fn Graph.has_node(s: Graph, id: str) -> bool { s.node_index.lookup(id).is_some() }
+
 priv fn Graph.find_node(s: Graph, id: str) -> Option<GraphNode> {
-    for tree in s.topology.trees {
-        if tree.nodes.find({ n => n.id == id }) is .Some(n) { return .Some(n.clone()) }
-    }
-    .None
+    let .Some((ti, ni)) = s.node_index.lookup(id) else { return .None }
+    if ti < s.topology.trees.len() && ni < s.topology.trees[ti].nodes.len() {
+        .Some(s.topology.trees[ti].nodes[ni].clone())
+    } else { .None }
 }
 
 priv fn Graph.find_unlinked(s: Graph, thread: base.TextId<base.of.Thread>) -> Option<data.Thread> {
-    find_unlinked_in(s.topology.unlinked, thread)
-}
-
-priv fn find_unlinked_in(items: [UnlinkedThread], thread: base.TextId<base.of.Thread>) -> Option<data.Thread> {
-    for it in items {
-        if data.same_thread(it.thread.id, thread) { return .Some(it.thread.clone()) }
-        if find_unlinked_in(it.children, thread) is .Some(found) { return .Some(found) }
+    if s.unlinked_index.lookup(data.thread_key(thread)) is .Some(i) && i < s.unlinked_flat.len() {
+        return .Some(s.unlinked_flat[i].item.thread.clone())
     }
     .None
 }
@@ -396,8 +489,24 @@ pub fn Graph.measured<Msg>(mut s: Graph, scene: ui.Scene<Msg>, now_ns: u64 = 0) 
     if s.list.measured(scene, list_id) { again = true }
     let strip = list_id.child("rows").child("strip")
     for bp in mut s.board_pans {
-        let pan_id = strip.child("board-${bp.board.text()}").child("card").child("wrap").child("viewport")
+        let board_id = strip.child("board-${bp.board.text()}")
+        let pan_id = board_id.child("card").child("wrap").child("viewport")
         if bp.scroll.measured(scene, pan_id) { again = true }
+        if scene.slab.v.decl.find(pan_id) is .Some(pan_node) {
+            if !bp.has_measured {
+                bp.has_measured = true
+                again = true
+            }
+            if scene.slab.v.decl.find(board_id) is .Some(row_node) {
+                let pan_box = scene.slab.laid.target[pan_node.to_u64()]
+                let row_box = scene.slab.laid.target[row_node.to_u64()]
+                let hdr = std.num.max(pan_box.y - row_box.y, 0.0)
+                if std.f32.abs(bp.header_h - hdr) > 1.0 {
+                    bp.header_h = hdr
+                    again = true
+                }
+            }
+        }
     }
     again
 }
@@ -416,20 +525,42 @@ pub fn Graph.on(mut s: Graph, move input: In, mut cmds: ui.Cmds<In>) {
                 s.board_pans[i].scroll.on(what, mut cmds, { w => In.BoardScroll { board: bid, what: w } })
             }
         }
-        .PanStart { board, x } => {
-            if s.board_pans.find({ one => one.board == board }) is .Some(bp) {
-                s.panning = .Some(PanState { board, start_x: x, start_offset: bp.scroll.offset() })
-            }
+        .PanStart { board, x, y, node } => {
+            if !std.f32.is_finite(x) || !std.f32.is_finite(y) { return }
+            let start_scroll_x = if s.board_pans.find({ one => one.board == board }) is .Some(bp) { bp.scroll.offset() } else { 0.0 }
+            s.panning = .Some(PanState {
+                board
+                start_x: x
+                start_y: y
+                start_scroll_x
+                start_scroll_y: s.list.offset()
+                has_dragged: false
+                node
+            })
         }
-        .PanMove { x } => {
-            if s.panning is .Some(pan) {
+        .PanMove { x, y } => {
+            if !std.f32.is_finite(x) || !std.f32.is_finite(y) { return }
+            let .Some(pan) = s.panning.take() else { return }
+            let dx = x - pan.start_x
+            let dy = y - pan.start_y
+            let dragged = pan.has_dragged || (dx * dx + dy * dy >= PAN_THRESHOLD * PAN_THRESHOLD)
+            if dragged {
                 if s.board_pans.view_of().find_index({ one => one.board == pan.board }) is .Some(i) {
-                    let next = std.num.max(pan.start_offset + (pan.start_x - x), 0.0)
-                    s.board_pans[i].scroll.to(next)
+                    let next_x = std.num.clamp(pan.start_scroll_x - dx, 0.0, s.board_pans[i].scroll.most())
+                    s.board_pans[i].scroll.to(next_x)
                 }
+                let next_y = std.num.clamp(pan.start_scroll_y - dy, 0.0, s.list.most())
+                s.list.to(next_y)
+            }
+            pan.has_dragged = dragged
+            s.panning = .Some(move pan)
+        }
+        .PanEnd => {
+            if s.panning.take() is .Some(pan) && !pan.has_dragged && pan.node is .Some(id) {
+                s.open_node(id)
             }
         }
-        .PanEnd => s.panning = .None
+        .PanCancel => s.panning = .None
         .Scope { pick } => {
             let next: Scope = if pick.ix == 0 { .ActiveOnly } else { .IncludeDone }
             if next != s.scope {
@@ -464,8 +595,14 @@ pub fn Graph.on(mut s: Graph, move input: In, mut cmds: ui.Cmds<In>) {
                 s.rebuild()
             }
         }
-        .Hover(id) => if s.hovered != id { s.hovered = id }
-        .Select(id) => if s.selected != id { s.selected = id }
+        .Hover(id) => if s.hovered != id {
+            s.hovered = id
+            s.sync_lineage(false)
+        }
+        .Select(id) => if s.selected != id {
+            s.selected = id
+            s.sync_lineage(false)
+        }
         .ToggleCollapse(id) => {
             if s.collapsed.contains(id) {
                 let _ = s.collapsed.remove(id)
@@ -474,10 +611,7 @@ pub fn Graph.on(mut s: Graph, move input: In, mut cmds: ui.Cmds<In>) {
             }
             s.rebuild()
         }
-        .Open(id) => {
-            s.selected = .Some(id.clone())
-            if s.find_node(id) is .Some(node) { s.outs.push(.Open(node.target)) }
-        }
+        .Open(id) => s.open_node(id)
         .OpenThread(thread) => s.outs.push(.Open(.Thread { thread, linked_card: .None, project: "" }))
         .OpenLinkMenu { thread, from } => {
             let found = s.find_unlinked(thread)
@@ -505,6 +639,13 @@ pub fn Graph.on(mut s: Graph, move input: In, mut cmds: ui.Cmds<In>) {
         .AddProject => s.outs.push(.AddProject)
         .AddCard { board } => s.outs.push(.AddCard { board })
     }
+}
+
+/// Selects `id` and emits `Out.Open` for its target node, if present.
+priv fn Graph.open_node(mut s: Graph, id: str) {
+    s.selected = .Some(id.clone())
+    s.sync_lineage(false)
+    if s.find_node(id) is .Some(node) { s.outs.push(.Open(node.target)) }
 }
 
 /// Sends `AgentCommand.Import` for an unlinked T3 thread to attach it to a board or card.

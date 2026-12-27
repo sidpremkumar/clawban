@@ -14,6 +14,7 @@ struct Did {
     starts: Vec<(base.Id<base.of.Board>, Option<base.Id<base.of.Column>>, str)> = []
     assists: Vec<(u64, str, Option<base.Id<base.of.Board>>)> = []
     says: Vec<str> = []
+    aloud: Vec<(str, bool)> = []
     hushes: u64 = 0
     allows: u64 = 0
     switched_keys: Vec<data.VoiceHoldKey> = []
@@ -56,7 +57,10 @@ priv fn Seat.does(mut a: Seat, move what: In) -> Did {
             .Do { n, command, origin } => out.sent.push((n, command.clone(), origin))
             .StartAgent { board, column, prompt } => out.starts.push((board, column, prompt.clone()))
             .Assist { n, words, here } => out.assists.push((n, words.clone(), here))
-            .Say { text } => out.says.push(text.clone())
+            .Say { text, aloud, quick } => {
+                out.says.push(text.clone())
+                if aloud { out.aloud.push((text.clone(), quick)) }
+            }
             .Hush => out.hushes += 1
             .Allow => out.allows += 1
             .SwitchVoiceKey(key) => out.switched_keys.push(key)
@@ -383,7 +387,8 @@ test "whether a program may hear only the button answers, once, and what was ask
     let _ = a.does(.Voice(.Asks("May this program write down what you say?")))
     assert a.does(.Allow).allows == 1 && a.does(.Allow).allows == 0
     let b = seated()
-    assert b.does(.Voice(.Heard("what is the wifi password?"))).says == [UNKNOWN]
+    let unk = b.does(.Voice(.Heard("what is the wifi password?")))
+    assert unk.says.len() == 1 && unk.says[0].contains("Harbour") && unk.says[0] != UNKNOWN && unk.aloud == [(unk.says[0].clone(), false)]
     assert b.does(.Voice(.Heard("merge 999"))).says.len() == 1
     assert b.does(.Open { text: "what is the wifi password?" }).says.is_empty() && b.enter().says.is_empty()
 }
@@ -582,14 +587,20 @@ test "what does Clawban know queries BloodDB memory and World Graph, speaks once
     assert wg.says == ["POST /api/checkout (proven)"]
     assert a.s.answer().facts[0].source == "World Graph · route · checkout.ts" && a.s.answer().facts[0].leads == .Workshop
 
-    // Delayed BloodDB memory load for a board whose memory page isn't cached yet waits, then speaks automatically when loaded.
+    // Delayed BloodDB memory load for a board whose memory page isn't cached yet speaks a brief checking cue, then speaks the answer when loaded.
     let b = seated()
     let pending = b.does(.Voice(.Heard("what does Clawban know about Garden?")))
-    assert pending.says.is_empty() && b.s.waits_answer && b.s.reads().contains(.Memory(samples.beds_board()))
+    assert pending.aloud == [("Checking Garden…", true)] && b.s.waits_answer && b.s.reads().contains(.Memory(samples.beds_board()))
     b.s.take(.Memory(samples.beds_board()), .Own(.Memory(data.MemoryPage {
         board: samples.beds_board(), entries: [remembers("g-1", .Decision, "Water the beds at sunrise")]
     })))
-    assert !b.s.waits_answer && b.s.outs.len() == 1 && b.s.outs[0] is .Say { text } && text == "Water the beds at sunrise"
+    assert !b.s.waits_answer && b.s.outs.len() == 1 && b.s.outs[0] is .Say { text, aloud: true, quick: false } && text == "Water the beds at sunrise"
+
+    // Empty BloodDB memory page still speaks a concrete board summary rather than bare UNKNOWN.
+    let empty_mem = seated()
+    let _ = empty_mem.does(.Voice(.Heard("what does Clawban know about Garden?")))
+    empty_mem.s.take(.Memory(samples.beds_board()), .Own(.Memory(data.MemoryPage { board: samples.beds_board(), entries: [] })))
+    assert !empty_mem.s.waits_answer && empty_mem.s.outs.len() == 1 && empty_mem.s.outs[0] is .Say { text, aloud: true, quick: false } && text.contains("Garden") && text != UNKNOWN
 
     // Esc while speaking or waiting for a memory answer emits Hush and cancels pending speech.
     let c = seated()
@@ -703,4 +714,89 @@ test "Hex conflict hint pill shows in the voice bar and open bar, and 1-click sw
     let _ = a.does(.Open {})
     let switched = a.does(.SwitchVoiceKey(.RightCommand))
     assert switched.switched_keys == [.RightCommand] && !a.s.hex_conflict && a.s.key == "Right ⌘" && !a.says().contains("Hex also uses")
+}
+
+test "spoken navigation confirms what opened with live details, and multiple or zero matches explain what to do" {
+    let a = seated()
+    let rev = a.does(.Voice(.Heard("open reviews")))
+    assert rev.places == [.Reviews(.None)] && rev.aloud == [("Opened Reviews — 4 pull requests waiting.", false)]
+
+    let home = a.does(.Voice(.Heard("open home")))
+    assert home.places == [.Home] && home.aloud == [("Opened Home — 4 items need you.", false)]
+
+    let graph = a.does(.Voice(.Heard("open graph")))
+    assert graph.places == [.Graph] && graph.aloud == [("Opened Graph — 1 agent active.", false)]
+
+    let board = a.does(.Voice(.Heard("open harbour")))
+    assert board.places == [.Project(samples.pier())] && board.aloud == [("Opened Harbour — 2 items waiting, 3 open.", false)]
+
+    let task = a.does(.Voice(.Heard("open moor the ferry")))
+    assert task.places == [.Task(ferry(), .Task)] && task.aloud == [("Opened Moor the ferry — its agent waits for you.", false)]
+
+    let ties = a.does(.Voice(.Heard("the")))
+    assert ties.places.is_empty() && ties.aloud == [("Found 5 matches — pick one in the bar.", false)]
+
+    let none = a.does(.Voice(.Heard("zebra")))
+    assert none.places.is_empty() && none.aloud.len() == 1 && none.aloud[0].0.contains("Nothing matched") && !none.aloud[0].1
+}
+
+test "conversational status prompts speak concise concrete answers with real counts and names" {
+    let a = seated()
+    for prompt in ["what's going on", "status", "summarize", "what's up"] {
+        let did = a.does(.Voice(.Heard(prompt.clone())))
+        assert a.s.mode() == .Ask && did.aloud.len() == 1 && !did.aloud[0].1
+        let spoke = did.aloud[0].0
+        assert spoke.contains("4 items need you") && spoke.contains("Water the beds by themselves") && spoke.contains("Garden")
+        assert spoke.contains("Rotate the lamps") && spoke.contains("4 pull requests open")
+    }
+    let needs = a.does(.Voice(.Heard("what needs me")))
+    assert needs.aloud.len() == 1 && needs.aloud[0].0.contains("4 items need you:") && needs.aloud[0].0.contains("Water the beds by themselves on Garden")
+
+    let running = a.does(.Voice(.Heard("what's running")))
+    assert running.aloud == [("1 agent is running: Rotate the lamps on Harbour.", false)]
+
+    let blockers = a.does(.Voice(.Heard("any blockers")))
+    assert blockers.aloud.len() == 1 && blockers.aloud[0].0.contains("3 blockers:") && blockers.aloud[0].0.contains("Water the beds by themselves on Garden")
+
+    let scoped = a.does(.Voice(.Heard("status of Garden")))
+    assert scoped.aloud == [("1 item needs you: Water the beds by themselves on Garden.", false)]
+}
+
+test "spoken action proposals announce the prepared draft once and Haiku replies speak concrete answers or drafts" {
+    let a = seated()
+    let card = a.does(.Voice(.Heard("make a new card Fix mic delay on Garden")))
+    assert card.sent.len() == 1 && card.aloud == [("Ready to create 'Fix mic delay' on Garden — click Add Card to confirm.", false)]
+    // Engine refusal of the voice proposal stays on screen without double-speaking aloud.
+    assert a.s.went(card.sent[0].0, refused("Only your own press adds a card. Nothing was done."))
+    assert a.s.outs.len() == 1 && a.s.outs[0] is .Say { aloud: false, .. }
+    a.s.outs.clear()
+    // Confirming via button and completing speaks the completion aloud.
+    let confirmed = a.does(.Confirm)
+    assert a.s.went(confirmed.sent[0].0, .Done)
+    assert a.s.outs.len() == 1 && a.s.outs[0] is .Say { text, aloud: true, quick: false } && text.contains("Done: Add Card")
+    a.s.outs.clear()
+
+    let agent = a.does(.Voice(.Heard("start an agent for Fix mic delay on Garden")))
+    assert agent.aloud == [("Ready to start an agent for 'Fix mic delay' on Garden — click Start Agent to run it.", false)]
+
+    // Haiku assist fallback from a spoken query speaks a quick cue while waiting and always speaks a helpful reply.
+    let b = seated()
+    let _ = b.does(.Voice(.Heard("file a bug about sidebar flicker")))
+    let asked = b.does(.AskAssist)
+    assert asked.assists.len() == 1 && asked.aloud == [("Checking Clawban…", true)]
+    assert b.s.assisted(asked.assists[0].0, .Ok(data.BarReply { kind: "add_card", title: "Fix sidebar flicker", board_id: .Some(samples.beds_board()) }))
+    assert b.s.outs.len() == 1 && b.s.outs[0] is .Say { text, aloud: true, quick: false } && text == "Ready to create 'Fix sidebar flicker' on Garden — click Add Card to confirm."
+
+    // Haiku returning answer or empty unknown both speak concrete non-empty responses.
+    let c = seated()
+    let _ = c.does(.Voice(.Heard("how is the harbour doing")))
+    let q1 = c.does(.AskAssist)
+    assert c.s.assisted(q1.assists[0].0, .Ok(data.BarReply { kind: "answer", answer: "Harbour has 1 running agent and 2 waiting items." }))
+    assert c.s.outs.len() == 1 && c.s.outs[0] is .Say { text, aloud: true, quick: false } && text == "Harbour has 1 running agent and 2 waiting items."
+
+    let d = seated()
+    let _ = d.does(.Voice(.Heard("something mysterious")))
+    let q2 = d.does(.AskAssist)
+    assert d.s.assisted(q2.assists[0].0, .Ok(data.BarReply { kind: "unknown" }))
+    assert d.s.outs.len() == 1 && d.s.outs[0] is .Say { text, aloud: true, quick: false } && text.contains("4 items need you") && text != UNKNOWN
 }

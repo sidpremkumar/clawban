@@ -47,6 +47,7 @@ fn Mac.heed_home(mut a: Mac, msg: Msg, was: sidebar.On, mut cmds: ui.Cmds<Msg>) 
                 a.window.owes(.Home, n)
             }
             .Show(place) => a.window.leaves_home(place)
+            .TryInWorkshop(target) => a.try_from_home(target, mut cmds)
             .Caught => {
                 let toast = kit.Toast { mood: .Success, title: "You're caught up", detail: "What comes next shows here as new.", actions: [kit.ToastAction { name: UNDO, label: "Undo" }], key: CAUGHT_UP, stays: true }
                 a.window.home.toast = .Some(a.toasts.show(move toast, mut cmds, { what => .Toasts { what } }))
@@ -78,6 +79,30 @@ priv fn Window.leaves_home(mut w: Window, place: screens.home.Place) {
     }
 }
 
+/// 1-click "Boot & Try in Workshop" from the Home inspector desk: dispatches Workshop's Take Over / boot flow for that card or branch.
+priv fn Mac.try_from_home(mut a: Mac, target: screens.home.TryTarget, mut cmds: ui.Cmds<Msg>) {
+    let card: Option<base.Id<base.of.Card>> = if target.card.is_some() { target.card } else if !target.pull_url.is_empty() { a.window.card_with(data.pull_key(target.pull_url)) } else { .None }
+    if card is .Some(cid) {
+        a.window.start_take_over(cid, false, target.board)
+        if !target.title.is_empty() && a.window.workshop.screen.card_title.is_empty() { a.window.workshop.screen.card_title = target.title.clone() }
+        if !target.branch.is_empty() && a.window.workshop.screen.selected_branch.is_empty() { a.window.workshop.screen.selected_branch = target.branch.clone() }
+        return
+    }
+    if target.board is .Some(bid) && a.window.workshop.cached_board_info(bid) is .Some(cb) && !cb.repo.is_empty() {
+        a.ensure_workshop_route(true)
+        if !target.branch.is_empty() {
+            let wid = data.WorldId.new("w-home-${base.first_chars(bid.text(), 8)}")
+            if a.window.launch_resolved_take_over(TakeOverTarget { id: wid, repo: cb.repo.clone(), worktree: cb.repo.clone(), branch: target.branch.clone(), title: target.title.clone(), compare_base: false }) is .Some(toast) {
+                a.show(toast, mut cmds)
+            }
+        } else {
+            a.on_workshop(.OpenTarget { target: cb.repo.clone() }, mut cmds)
+        }
+        return
+    }
+    a.show(kit.Toast { mood: .Warning, title: "No local repository linked", detail: "Link this pull request to a project board with a repository to boot it in Workshop." }, mut cmds)
+}
+
 /// "Undo" in the toast. After its time Home does nothing.
 fn Mac.undo_caught_up(mut a: Mac) {
     a.window.home.toast = .None
@@ -107,7 +132,7 @@ fn Mac.on_home(mut a: Mac, what: screens.home.In, mut cmds: ui.Cmds<Msg>) {
 
 /// What the engine's threads brought, of which Home takes its pages, also while it is hidden: then it is there at once.
 fn Window.home_takes(mut w: Window, came: Came) {
-    let .Page { it } = came else { return }
+    let it = match came { .Page { it } => it, .Fresh { it: .Ok(it), .. } => it, _ => return }
     if it.page is .Missions(page) { if it.read is .Missions(board) { w.home.screen.take_missions(board, page) }; return }
     // An inbox of one board isn't all of them.
     if it.page is .Inbox(_) && it.read != .Inbox(.None) { return }

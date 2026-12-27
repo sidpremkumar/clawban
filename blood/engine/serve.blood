@@ -193,6 +193,7 @@ priv fn Server.minds_app(mut s: Server) needs { std.sys.Clock } {
     s.had_app = false
     s.listens = false
     s.owner.look(.None, .None, today())
+    s.owner.watch_chats([])
 }
 
 priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, data.Ask)>) needs { Serves } {
@@ -275,6 +276,10 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
         }
         .Granted { number, granted, why } => {
             s.granted.push((number, if granted || why.is_empty() { .Ok(granted) } else { .Err(outside.failed(.Refused, why)) }))
+            say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), false)
+        }
+        .WatchChats { threads } => {
+            s.owner.watch_chats(threads)
             say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), false)
         }
         .Workshop(what) => s.workshop_called(mut hub, id, what)

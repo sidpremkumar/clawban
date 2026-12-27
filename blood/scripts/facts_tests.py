@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The rules of facts.py for what may run beside what, and for the test map. Processes, locks and files are made up."""
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -16,8 +17,31 @@ from unittest import mock
 
 sys.dont_write_bytecode = True
 import facts  # noqa: E402
+import proofs  # noqa: E402
 
 MENTIONS = "bash -c sleep 2; : blood/scripts/check.sh blood/scripts/measure/measure.sh"
+# What the made-up programs are links to, one file of each text. macOS looks at a program's file the first time it starts, for up to a second on a busy
+# Mac, and a new file is new to it: with a link that is once for all tests.
+PROGRAMS = tempfile.TemporaryDirectory()
+
+
+def program(path, text):
+    """A made-up program at PATH that runs TEXT, as a link. Nothing may write into it: the end of the run looks."""
+    one = pathlib.Path(PROGRAMS.name, hashlib.sha256(text.encode()).hexdigest())
+    if not one.exists():
+        new = one.with_suffix(".new")
+        new.write_text(text)
+        new.chmod(0o755)
+        new.rename(one)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.unlink(missing_ok=True)
+    os.link(one, path)
+
+
+def tearDownModule():
+    changed = [one.name for one in pathlib.Path(PROGRAMS.name).iterdir() if hashlib.sha256(one.read_bytes()).hexdigest() != one.name]
+    PROGRAMS.cleanup()
+    assert not changed, f"a test wrote into the made-up programs {changed}"
 
 
 def unread_in(text, root):
@@ -226,7 +250,7 @@ class Chosen(unittest.TestCase):
                          {line.split()[1] for line in said["--all"]})
         # These have no choice in check.sh, so a release has them too.
         script = (facts.ROOT / "scripts/check.sh").read_text()
-        self.assertEqual(re.findall(r"(?m)^step (\w+) ", script), ["deps", "map", "guard"])
+        self.assertEqual(re.findall(r"(?m)^always (\w+) ", script), ["deps", "map", "guard"])
         # Each of them is started by `some`, which keeps it for after the build.
         for step in facts.MOVED:
             self.assertRegex(script, rf"(?m)^(some {step} |.*\bsome \$name .*\b{step}\b|for name in .*\b{step}\b)")
@@ -495,20 +519,14 @@ class Again(unittest.TestCase):
 
     def results(self, *steps, alone=0, free=3, args=""):
         script = (facts.ROOT / "scripts/check.sh").read_text()
-        part = script[script.index("# Whether a busy Mac may be why"):script.index("step deps ")] + script[script.index("# What gets another run"):script.index("# These start real programs")]
+        part = script[script.index("# Whether a busy Mac may be why"):script.index("# These run in every check, unless")] + script[script.index("# What gets another run"):script.index("# These start real programs")]
         with tempfile.TemporaryDirectory() as folder:
             at = pathlib.Path(folder)
             (at / "scripts").mkdir()
-            stub = at / "scripts/facts.py"
-            stub.write_text(f'#!/bin/bash\n[ "$1" != ticks ] || {{ echo 0 0 0 0; exit; }}\n[ "$1" != quiet ] || if [ "$3" = --anyway ]; then [ "$2" -le 30 ] && shift 3 && exec "$@"; else [ "$2" -gt 1000 ] && shift 2 && exec "$@"; fi\nn=$(($(cat turns 2>/dev/null || echo 0) + 1)); echo $n >turns; [ $n -ge {free} ] || {{ echo "a measurement is running"; exit 1; }}\n')
-            box = at / "scripts/drive/box_tests.sh"
-            box.parent.mkdir()
-            box.write_text(f"#!/bin/bash\necho \"box${{*:+ $*}}, after $(cat turns) looks\"\n[ {alone} != 75 ] || printf 'recess:\\nlate it goes down by 2 points: this Mac was too busy to look\\nbox:\\nFAIL a picture took longer than 2 s\\n'\nexit {alone}\n")
-            again = at / "scripts/grouped.py"
-            again.write_text(f'#!/bin/bash\n[ {alone} != 0 ] || sed -n "s/^once  /failed once, right alone: /p" "$2"; echo "$*, after $(cat turns) looks"; exit {alone}\n')
-            for one in stub, box, again:
-                one.chmod(0o755)
-            begins = f"set -- {args}\nlogs=. names=() pids=()\nshows() {{ cat \"$1\"; }}\nsleep() {{ :; }}\nown() {{ (\"$@\"); }}\nhands() {{ echo hands, after $(cat turns) looks; return {alone}; }}\nguard() {{ echo guard, after $(cat turns) looks; return {alone}; }}\ntests() {{ echo tests $1, after $(cat turns) looks; return {alone}; }}\n"
+            program(at / "scripts/facts.py", f'#!/bin/bash\n[ "$1" != ticks ] || {{ echo 0 0 0 0; exit; }}\n[ "$1" != quiet ] || if [ "$3" = --anyway ]; then [ "$2" -le 30 ] && shift 3 && exec "$@"; else [ "$2" -gt 1000 ] && shift 2 && exec "$@"; fi\nn=$(($(cat turns 2>/dev/null || echo 0) + 1)); echo $n >turns; [ $n -ge {free} ] || {{ echo "a measurement is running"; exit 1; }}\n')
+            program(at / "scripts/drive/box_tests.sh", f"#!/bin/bash\necho \"box${{*:+ $*}}, after $(cat turns) looks\"\n[ {alone} != 75 ] || printf 'recess:\\nlate it goes down by 2 points: this Mac was too busy to look\\nbox:\\nFAIL a picture took longer than 2 s\\n'\nexit {alone}\n")
+            program(at / "scripts/grouped.py", f'#!/bin/bash\n[ {alone} != 0 ] || sed -n "s/^once  /failed once, right alone: /p" "$2"; echo "$*, after $(cat turns) looks"; exit {alone}\n')
+            begins = f"set -- {args}\nlogs=. names=() pids=()\nshows() {{ cat \"$1\"; }}\nsleep() {{ SECONDS=$((SECONDS + ${{1%.*}})); }}\nown() {{ (\"$@\"); }}\nhands() {{ echo hands, after $(cat turns) looks; return {alone}; }}\nguard() {{ echo guard, after $(cat turns) looks; return {alone}; }}\ntests() {{ echo tests $1, after $(cat turns) looks; return {alone}; }}\n"
             for name, code, lines in steps:
                 (at / f"{name}.log").write_text("\n".join(lines) + "\n")
                 begins += f"(exit {code}) & names+=({name}) pids+=($!)\n"
@@ -687,10 +705,8 @@ class Again(unittest.TestCase):
             with self.subTest(runs), tempfile.TemporaryDirectory() as folder:
                 at = pathlib.Path(folder, "scripts")
                 at.mkdir()
-                (at / "grouped.py").write_text("#!/bin/bash\necho test begins >>said; sleep 1; echo test ends >>said; exit 1\n")
-                (at / "facts.py").write_text('#!/bin/bash\n[ "$1" != beside ] || { shift; exec "$@"; }\necho $2 >>said\n')
-                for one in at.iterdir():
-                    one.chmod(0o755)
+                program(at / "grouped.py", "#!/bin/bash\necho test begins >>said; sleep 1; echo test ends >>said; exit 1\n")
+                program(at / "facts.py", '#!/bin/bash\n[ "$1" != beside ] || { shift; exec "$@"; }\necho $2 >>said\n')
                 begins = f"logs=.; echo 0 >check.code; packages() {{ :; }}; runs() {{ [[ ' {runs} ' = *\" $1 \"* ]]; }}; some() {{ ! runs $1 || \"${{@:2}}\" & }}\n"
                 subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part + "wait"], cwd=folder, timeout=180)
                 said = pathlib.Path(folder, "said").read_text().splitlines()
@@ -703,10 +719,8 @@ class Again(unittest.TestCase):
             with self.subTest(code=code), tempfile.TemporaryDirectory() as folder:
                 at = pathlib.Path(folder, "scripts")
                 at.mkdir()
-                (at / "grouped.py").write_text("#!/bin/bash\necho test begins >>said; sleep 0.2; echo test ends >>said\n")
-                (at / "facts.py").write_text('#!/bin/bash\n[ "$1" != beside ] || { shift; exec "$@"; }\necho $2 >>said\n')
-                for one in at.iterdir():
-                    one.chmod(0o755)
+                program(at / "grouped.py", "#!/bin/bash\necho test begins >>said; sleep 0.2; echo test ends >>said\n")
+                program(at / "facts.py", '#!/bin/bash\n[ "$1" != beside ] || { shift; exec "$@"; }\necho $2 >>said\n')
                 begins = f"logs=.; (sleep 5; echo check >>said; echo {code} >check.code) & packages() {{ :; }}; runs() {{ [[ ' check test asan ' = *\" $1 \"* ]]; }}; some() {{ ! runs $1 || \"${{@:2}}\" >>said & }}\n"
                 subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part.replace("for kind in asan ubsan", "for kind in asan") + "wait"], cwd=folder, timeout=180)
                 said = pathlib.Path(folder, "said").read_text().splitlines()
@@ -766,8 +780,7 @@ class Again(unittest.TestCase):
                 programs = pathlib.Path(folder, "build/drive")
                 programs.mkdir(parents=True)
                 for name in names:
-                    (programs / f"{name}_tests").write_text(f"#!/bin/bash\nexit {codes.get(name, 0)}\n")
-                    (programs / f"{name}_tests").chmod(0o755)
+                    program(programs / f"{name}_tests", f"#!/bin/bash\nexit {codes.get(name, 0)}\n")
                 begins = f"set -euo pipefail\nplace=it all='{' '.join(names)}' wanted='{' '.join(wanted)}'\n"
                 done = subprocess.run(["/bin/bash", "-c", begins + ends], cwd=folder, env={**os.environ, "HOME": folder}, capture_output=True, text=True)
                 ran = [f"{name}:" for name in names if name in wanted]
@@ -1044,6 +1057,298 @@ class Placed(Locks):
         self.assertEqual(self.check(many=None, places="5").stdout.readline(), "in\n")
 
 
+REAL_WORLD = proofs.world
+
+
+class Proofs(unittest.TestCase):
+    """What a green check leaves for the release check, in a made-up repo with a folder of proofs of its own."""
+    CHOSEN = "note x\nrun check\nrun lint\nrun build\nrun publishing\nrun pack\nrun recover\nleft test: why"
+    ALL = {*proofs.WHOLE, *proofs.READS}
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.at = pathlib.Path(folder.name).resolve()
+        self.repo = self.at / "repo"
+        package = lambda name, *deps: f'Package {{ name: "{name}", deps: [{", ".join(f"""Dep {{ name: "{one}" }}""" for one in deps)}] }}\n'
+        self.write({"blood/workspace.blood": 'toolchain: "1", members: ["mac", "files", "recover", "recover/beside", "scripts/recover/trial"]\n', "blood/package.lock": "", ".gitignore": "build/\n", "blood/.gitignore": "/build/\n",
+                    "blood/mac/package.blood": package("mac", "files"), "blood/mac/main.blood": "", "blood/files/package.blood": package("files"), "blood/files/folder.blood": "",
+                    "blood/recover/package.blood": package("recover", "files"), "blood/recover/guard.blood": "", "blood/recover/beside/package.blood": package("recover.beside", "recover"),
+                    "blood/scripts/recover/trial/package.blood": package("recover.trial", "recover"), "blood/scripts/recover/check.sh": "", "blood/scripts/pack/check.sh": "", "blood/pack/pack.sh": "", "blood/data/engine.blood": "",
+                    "blood/scripts/check.sh": "", "blood/scripts/facts.py": "", "blood/scripts/proofs.py": "", "blood/scripts/other.py": "", ".github/workflows/ci.yml": "", "scripts/ci.sh": "", "docs/a.md": ""})
+        self.git("init", "-q", "-b", "main")
+        self.commit({})
+        self.world = ["blood 1", "macOS 1", "clang 1", "SDK 1"]
+        for one in (mock.patch.object(facts, "ROOT", self.repo / "blood"), mock.patch.object(proofs, "AT", self.at / "proofs"), mock.patch.object(proofs, "world", lambda: self.world),
+                    mock.patch.dict(os.environ, {"CLAWBAN_PROOFS": "1", "GITHUB_RUN_ID": "77"})):
+            one.start()
+            self.addCleanup(one.stop)
+
+    def git(self, *args):
+        return subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false", *args], cwd=self.repo, check=True, capture_output=True, text=True).stdout.strip()
+
+    def write(self, files):
+        for name, text in files.items():
+            at = self.repo / name
+            at.parent.mkdir(parents=True, exist_ok=True)
+            at.write_text(text)
+
+    def commit(self, files):
+        self.write(files)
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", "Change")
+
+    def keep(self, *steps):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            proofs.keep(proofs.keys(), *(steps or self.ALL))
+        return out.getvalue()
+
+    def left(self):
+        """What a release's check leaves out here as proven."""
+        lines = proofs.less(self.CHOSEN, proofs.keys()).splitlines()
+        left = {line[5:].partition(":")[0]: line for line in lines if line.startswith("left ") and line != "left test: why"}
+        # The rest stands as it was, and a step is either run or left.
+        self.assertEqual([line for line in lines if not line.startswith("left ") or line == "left test: why"], [line for line in self.CHOSEN.splitlines() if line[4:] not in left])
+        return left
+
+    def test_what_was_green_on_this_very_tree_is_left_and_the_log_says_why(self):
+        self.assertEqual(self.left(), {})
+        said = self.keep()
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        self.assertIn(f"proven for tree {tree[:10]}: ", said)
+        # Another commit with the same tree, as a merge of what was checked makes one.
+        self.commit({})
+        left = self.left()
+        self.assertEqual(set(left), self.ALL)
+        for step, line in left.items():
+            self.assertRegex(line, rf"^left {step}: it was green on this very tree {tree[:10]}, \d+ s ago, in run 77$")
+
+    def test_only_the_steps_that_were_right_are_proven(self):
+        self.keep("check", "guard", "test", "nonsense")
+        self.assertEqual(set(self.left()), {"check", "guard"})
+        proofs.drop(proofs.keys(), "check", "test")
+        self.assertEqual(set(self.left()), {"guard"})
+
+    def test_on_another_tree_only_what_reads_nothing_that_changed_is_left(self):
+        self.keep()
+        small = {"publishing", "pack", "recover"}
+        for name, left in {
+            "docs/a.md": small, "blood/mac/main.blood": {"publishing", "pack"},
+            "scripts/ci.sh": {"pack", "recover"}, ".github/workflows/ci.yml": {"pack", "recover"}, "blood/scripts/other.py": {"pack"}, ".gitignore": {"pack", "recover"},
+            "blood/scripts/pack/check.sh": set(), "blood/pack/pack.sh": set(), "blood/data/engine.blood": {"publishing"}, "blood/recover/guard.blood": {"publishing", "pack"}, "blood/scripts/recover/check.sh": {"pack"},
+            # A new file: the plan tests ask which there are.
+            "blood/mac/new.blood": {"pack"}, "blood/mac/package.blood": {"pack"}, "blood/workspace.blood": {"pack"},
+            # How the steps are run: everything.
+            **{one: set() for one in proofs.HOW},
+        }.items():
+            with self.subTest(name=name):
+                before = self.git("rev-parse", "HEAD")
+                text = (self.repo / name).read_text() if (self.repo / name).exists() else ""
+                self.commit({name: text + "// changed\n"})
+                found = self.left()
+                self.assertEqual(set(found), left)
+                self.assertTrue(all("nothing that it reads changed since it was green on tree " in line for line in found.values()))
+                self.git("reset", "-q", "--hard", before)
+        self.assertEqual(set(self.left()), self.ALL)
+
+    def test_a_file_that_is_gone_or_runs_differently_is_a_change_too(self):
+        self.keep()
+        before = self.git("rev-parse", "HEAD")
+        (self.repo / "blood/scripts/pack/check.sh").chmod(0o755)
+        self.commit({})
+        self.assertEqual(self.left(), {})
+        self.git("reset", "-q", "--hard", before)
+        self.git("rm", "-q", "scripts/ci.sh")
+        self.commit({"scripts/new.sh": ""})
+        self.assertEqual(set(self.left()), {"pack", "recover"})
+        # A place that a step reads and that isn't there: nothing can be told.
+        self.git("rm", "-q", "-r", "blood/pack")
+        self.commit({})
+        with self.assertRaisesRegex(ValueError, "blood/pack, which isn't there"):
+            proofs.keys()
+
+    def test_another_blood_macos_or_clang_proves_nothing(self):
+        self.keep()
+        for n in range(4):
+            with self.subTest(n=n), mock.patch.object(self, "world", [*self.world[:n], "another", *self.world[n + 1:]]):
+                self.assertEqual(self.left(), {})
+        self.assertEqual(set(self.left()), self.ALL)
+
+    def told(self, **stubs):
+        """The real world() with these programs as stand-ins, NAME=BASH, before the Mac's own."""
+        for name, text in stubs.items():
+            self.write({f"../stubs/{name}": f"#!/bin/bash\n{text}\n"})
+            (self.at / "stubs" / name).chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": f"{self.at / 'stubs'}:{os.environ['PATH']}"}):
+            return REAL_WORLD()
+
+    def test_the_sdk_is_the_one_that_clang_names_and_what_cant_be_told_is_named_without_a_path(self):
+        version = "[ $1 != --version ] || echo clang 1"
+        good = {"blood": "echo blood 1", "sw_vers": "echo 26A1", "xcrun": "exit 1",
+                "clang": """if [ $1 = --version ]; then echo clang 1; echo /a/path; else echo ' "-target-sdk-version=26.5" "-isysroot" "/a/path"' >&2; fi"""}
+        # xcrun fails without --sdk on the build Mac, and isn't asked when clang tells.
+        self.assertEqual(self.told(**good), ["blood 1", "26A1", "clang 1", "26.5"])
+        self.assertEqual(self.told(**{**good, "clang": version, "xcrun": '[ "$*" = "--sdk macosx --show-sdk-version" ] && echo 27.0'}), ["blood 1", "26A1", "clang 1", "27.0"])
+        for stubs, says in (({"clang": version}, "SDK (xcrun ended with 1)"), ({"clang": version, "xcrun": ":"}, "SDK (it says nothing)"),
+                            ({"clang": "echo /a/path >&2; exit 3"}, "clang (clang ended with 3), SDK (clang ended with 3)"),
+                            ({"blood": "exit 2"}, "Blood (blood ended with 2)"), ({"sw_vers": ":"}, "macOS (it says nothing)")):
+            with self.subTest(says=says), self.assertRaises(ValueError) as error:
+                self.told(**{**good, **stubs})
+            self.assertEqual(str(error.exception), f"can't be told: {says}")
+
+    def test_on_this_mac_all_four_can_be_told(self):
+        # Where this fails, no check leaves a proof, and every release runs everything. Only Blood is a stand-in.
+        self.assertRegex("|".join(self.told(blood="echo blood 1")), r"^blood 1\|\w+\|.*clang.*\|[0-9]+(\.[0-9]+)*$")
+
+    def test_a_missing_damaged_old_or_foreign_proof_counts_for_nothing(self):
+        mine = proofs.keys()
+        at = proofs.AT / f"check-{mine['keys']['check']}"
+        now = int(time.time())
+        self.keep()
+        right = at.read_text()
+        good = lambda: json.loads(right)
+        def says(text):
+            return lambda: at.write_text(text if isinstance(text, str) else json.dumps(text(good())))
+        for what, does in {
+            "missing": lambda: at.unlink(), "empty": says(""), "cut off": lambda: at.write_text(at.read_text()[:-9]), "no text": lambda: at.write_bytes(b"\xff\xfe"), "a list": says("[]"), "a number": says("7"),
+            "of another step": says(lambda one: {**one, "step": "lint"}), "of another key": says(lambda one: {**one, "key": "0" * 64}), "no tree": says(lambda one: {**one, "tree": "x"}), "a tree of no text": says(lambda one: {**one, "tree": 7}),
+            "more in it": says(lambda one: {**one, "more": 1}), "less in it": says(lambda one: {k: v for k, v in one.items() if k != "at"}), "a run that is no number": says(lambda one: {**one, "run": "::error::x"}),
+            "too old": says(lambda one: {**one, "at": now - proofs.DAYS * 86400 - 5}), "from tomorrow": says(lambda one: {**one, "at": now + 86400}), "a time of no number": says(lambda one: {**one, "at": True}),
+            "others may write it": lambda: at.chmod(0o666), "a folder": lambda: (at.unlink(), at.mkdir()), "a link": lambda: (at.rename(self.at / "elsewhere"), at.symlink_to(self.at / "elsewhere")),
+        }.items():
+            with self.subTest(what=what):
+                at.write_text(right)
+                at.chmod(0o600)
+                self.assertIsNotNone(proofs.proof("check", mine["keys"]["check"]))
+                does()
+                self.assertIsNone(proofs.proof("check", mine["keys"]["check"]))
+                if at.is_dir() and not at.is_symlink():
+                    at.rmdir()
+                elif at.is_symlink():
+                    at.unlink()
+        # The others still count.
+        self.assertEqual(set(self.left()), self.ALL - {"check"})
+        self.keep()
+        proofs.AT.chmod(0o777)
+        self.assertEqual(self.left(), {})
+        with self.assertRaisesRegex(ValueError, "isn't this user's alone"):
+            self.keep()
+
+    def test_what_is_not_committed_has_no_proof_and_neither_has_what_changed_meanwhile(self):
+        self.keep("check")
+        mine = proofs.keys()
+        for name in "docs/a.md", "blood/new.blood", "scripts/new.sh", ".github/new.yml":
+            with self.subTest(name=name):
+                self.write({name: "new"})
+                with self.assertRaisesRegex(ValueError, "not all that is here is committed"):
+                    proofs.keys()
+                with self.assertRaises(ValueError):
+                    proofs.keep(mine, "lint")
+                self.git("reset", "-q", "--hard")
+                self.git("clean", "-fdq")
+        # What git ignores, and what lies where nothing reads.
+        self.write({"blood/build/x": "", "left.txt": ""})
+        self.assertEqual(set(self.left()), {"check"})
+        self.commit({"docs/a.md": "other"})
+        with self.assertRaisesRegex(ValueError, "changed during the check"):
+            proofs.keep(mine, "lint")
+
+    def test_old_proofs_go_and_nothing_else_in_there(self):
+        self.keep("check")
+        old, other, fresh = proofs.AT / f"lint-{'0' * 64}", proofs.AT / "notes", proofs.AT / f"lint-{'1' * 64}"
+        for one in old, other, fresh:
+            one.write_text("")
+        for one in old, other:
+            os.utime(one, (1, 1))
+        self.keep("guard")
+        self.assertEqual((old.exists(), other.exists(), fresh.exists()), (False, True, True))
+
+    def test_without_the_switch_or_with_an_error_there_are_none(self):
+        self.keep()
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+            for switch in "", "0", "yes":
+                with mock.patch.dict(os.environ, {"CLAWBAN_PROOFS": switch}):
+                    self.assertEqual([proofs.main(one, "{}") for one in ("keys", "left", "light", "keep", "drop")], [1] * 5)
+            self.assertEqual((out.getvalue(), err.getvalue()), ("", ""))
+            with mock.patch.object(proofs, "world", side_effect=OSError("no clang")):
+                self.assertEqual((proofs.main("keys"), proofs.main("light", "--release")), (1, 1))
+            self.assertEqual(proofs.main("keep", "not JSON", "check"), 1)
+        self.assertEqual(out.getvalue(), "")
+        self.assertIn("note  no proofs: OSError: no clang", err.getvalue())
+
+    def test_the_real_steps_that_a_release_runs_are_all_known_and_what_they_read_is_there(self):
+        # What a release's check runs, and nothing that it leaves to others.
+        self.assertEqual(self.ALL, {"deps", "map", "guard", "check", "lint", "build", *facts.FOR_A_RELEASE})
+        root = pathlib.Path(proofs.__file__).resolve().parents[2]
+        for one in (*proofs.HOW, *(place for places in proofs.READS.values() for place in places)):
+            self.assertTrue((root / one).exists(), one)
+
+    def real(self, *args, **more):
+        """The real check.sh, facts.py and proofs.py in the made-up repo. Blood and the steps are stand-ins that note that they ran. Gives its code, its output and the steps."""
+        calls = self.at / "calls"
+        calls.write_text("")
+        path = f"{self.at / 'bin'}:{os.environ['PATH']}"
+        env = {**{k: v for k, v in os.environ.items() if not k.startswith(("CLAWBAN_", "GITHUB_"))}, "HOME": str(self.at / "home"), "PATH": path, "CALLS": str(calls), "CLAWBAN_PROOFS": "1", "CLAWBAN_CHECK_PLACES": "1", "GITHUB_RUN_ID": "78", **more}
+        done = subprocess.run([self.repo / "blood/scripts/check.sh", *args], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
+        return done.returncode, done.stdout, set(calls.read_text().split())
+
+    def test_the_real_check_leaves_proofs_when_it_is_green_and_a_release_goes_by_them(self):
+        scripts = pathlib.Path(proofs.__file__).resolve().parent
+        note = lambda name, more="": f'#!/bin/bash\n[[ " $FAIL " != *" {name} "* ]] || exit 1\necho {name} >>"$CALLS"\n{more}'
+        # What needs the real repo or takes long says nothing here.
+        quick = "deps = test_map = pace = others = lambda *_: []\ndef lint():\n    sys.stdin.read()\n    return []\ndef build(*args):\n    open(os.environ['CALLS'], 'a').write(''.join(f'build-{one}\\n' for one in args))\n    return []\n"
+        real = (scripts / "facts.py").read_text().replace('\nif __name__ == "__main__":', f'\n{quick}\nif __name__ == "__main__":')
+        wanted = re.search(r'(?m)^WANTED="(.*)"$', (scripts / "check.sh").read_text())[1]
+        steps = {**{f"blood/scripts/{one}": note("guard") for one in ("grouped_tests.py", "facts_tests.py", "workshop/facts_tests.py")}, "blood/scripts/grouped.py": note("test"),
+                 **{f"blood/scripts/pack/{one}": note("publishing") for one in ("workflow_tests.rb", "signing_tests.rb", "plan_tests.sh", "tools_tests.sh", "publish_tests.sh")},
+                 "blood/scripts/pack/check.sh": note("pack"), "blood/scripts/recover/check.sh": note("recover"), "blood/pack/sparkle.sh": "#!/bin/bash\n",
+                 "blood/scripts/check.sh": (scripts / "check.sh").read_text(), "blood/scripts/facts.py": real, "blood/scripts/proofs.py": (scripts / "proofs.py").read_text(), "blood/scripts/not-on-27.txt": ""}
+        # `mac` is built in a release's check, and its change runs `build` in a PR's.
+        self.write({**steps, "../bin/blood": f'#!/bin/bash\n[ "$1" != --version ] || {{ echo "{wanted}(made up)"; exit; }}\n[[ " $FAIL " != *" ${{@: -1}} "* ]] || exit 1\necho "blood-${{@: -1}}" >>"$CALLS"\n',
+                    "../bin/top": "#!/bin/bash\necho 'CPU usage: 1% user, 1% sys, 98% idle'\n"})
+        for one in (*steps, "../bin/blood", "../bin/top"):
+            (self.repo / one).chmod(0o755)
+        (self.at / "home").mkdir()
+        self.commit({})
+        base = self.git("rev-parse", "HEAD")
+        self.commit({"blood/mac/main.blood": "new\n"})
+        everything = {"guard", "blood-check", "blood-lint", "build-build", "build-recover", "publishing", "pack", "recover"}
+        proven = {"guard", "blood-check", "blood-lint", "build-build"}
+        small = "no place needed"
+        # A red check of a PR proves nothing, not even its steps that were right.
+        code, said, ran = self.real("--base", base, FAIL="check")
+        self.assertEqual((code, "FAIL  check" in said, "proven for tree" in said), (1, True, False), said)
+        folder = self.at / "home/Library/Caches/clawban-blood-trials/proofs"
+        self.assertFalse(folder.exists())
+        code, said, ran = self.real("--base", base, FAIL="")
+        self.assertEqual((code, ran), (0, proven | {"test"} if "test" in ran else proven), said)
+        self.assertRegex(said, r"proven for tree [0-9a-f]{10}: deps map guard check lint build\n")
+        # The merge has that tree. The release runs only what the PR's check left to it, without waiting for the place that somebody has.
+        self.git("commit", "-q", "--allow-empty", "-m", "Merge")
+        code, said, ran = self.real("--release", FAIL="", CLAWBAN_PROOFS="")
+        self.assertEqual((code, ran, small in said), (0, everything, False), said)
+        code, said, ran = self.real("--release", FAIL="pack")
+        self.assertEqual((code, ran, small in said), (1, everything - proven - {"pack"}, True), said)
+        code, said, ran = self.real("--release", FAIL="")
+        self.assertEqual((code, ran, small in said), (0, everything - proven, True), said)
+        for step in "deps", "map", "guard", "check", "lint", "build":
+            self.assertRegex(said, rf"(?m)^left {step}: it was green on this very tree [0-9a-f]{{10}}, .* ago, in run 78$")
+        # Run again, there is nothing left to do.
+        self.assertEqual(self.real("--release", FAIL="")[::2], (0, set()))
+        # A docs-only merge is another tree, so all but the three runs, and has to have a place.
+        self.commit({"docs/a.md": "new"})
+        code, said, ran = self.real("--release", FAIL="")
+        self.assertEqual((code, ran, small in said), (0, proven, False), said)
+        self.assertIn("left recover: nothing that it reads changed since it was green on tree ", said)
+        # A damaged proof, and changed scripts of the steps.
+        for one in folder.glob("guard-*"):
+            one.write_text("{")
+        self.assertEqual(self.real("--release", FAIL="")[::2], (0, {"guard"}))
+        self.commit({"blood/scripts/check.sh": steps["blood/scripts/check.sh"] + "# changed\n"})
+        code, said, ran = self.real("--release", FAIL="")
+        self.assertEqual((code, ran, small in said), (0, everything, False), said)
+
+
 class Quiet(Locks):
     BESIDE, QUIET = "beside(*command, locks=locks)", "quiet({}, *command, locks=locks)"
 
@@ -1089,10 +1394,7 @@ class Quiet(Locks):
     def test_a_step_that_is_a_function_gets_what_it_needs_and_ends_as_it_did(self):
         line = next(line for line in (facts.ROOT / "scripts/check.sh").read_text().splitlines() if line.startswith("beside() "))
         with tempfile.TemporaryDirectory() as folder:
-            stub = pathlib.Path(folder, "scripts/facts.py")
-            stub.parent.mkdir()
-            stub.write_text('#!/bin/bash\n[ "$1" = beside ] && shift && exec "$@"\n')
-            stub.chmod(0o755)
+            program(pathlib.Path(folder, "scripts/facts.py"), '#!/bin/bash\n[ "$1" = beside ] && shift && exec "$@"\n')
             done = subprocess.run(["/bin/bash", "-c", f'logs=there; shows() {{ echo "$1 $logs"; }}; hands() {{ shows it; return 75; }}\n{line}\nbeside hands'], cwd=folder, capture_output=True, text=True)
         self.assertEqual((done.returncode, done.stdout, done.stderr), (75, "it there\n", ""))
 

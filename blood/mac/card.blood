@@ -4,6 +4,10 @@ namespace mac
 
 /// Those of its two boxes, for the notes and for an agent's extra instructions.
 const CARD_SLOT: u32 = 700_000
+/// Whom macOS's panel for files is open for: a card's photos.
+const CARD_PHOTOS: str = "card photos"
+/// The most pixels of a picture on the page: three to a point where it is drawn, and no more, as a card can have forty of them.
+priv const THUMB: (u32, u32) = (396, 288)
 
 pub enum CardIn { Page { what: screens.card.In }, Sheet { what: screens.card.SheetIn }, Edge { what: kit.EdgeIn }, Delete { yes: bool } }
 
@@ -35,12 +39,14 @@ struct CardHere {
     themed: u64 = 0
     /// What the page or a sheet wants to know. Each is read once.
     asks: Vec<data.Read> = []
-    /// Local checkpoint thumbnails asked of the shell, by their picture ids.
-    pictures: Vec<(u64, str)> = []
     /// As the user dragged it.
     width: f32 = screens.captain.WIDTH
     edge: kit.Edge = kit.Edge { side: .Left }
     slide: kit.Fade = kit.Fade.new()
+    /// The photos and the checkpoints' screenshots on the page that the shell reads small, by the number it has for each.
+    pictures: Vec<(u64, str)> = []
+    /// The card whose photos the panel for files is open for.
+    photos_for: Option<base.Id<base.of.Card>> = .None
 }
 /// Between a card's page and the open panel nothing slides: one is in the other's place at once.
 fn Window.card_fold(w: Window) -> str { if w.panel.is_open() { "" } else if w.card.on.is_some() { "open" } else { "folded" } }
@@ -143,6 +149,11 @@ fn Window.heed_page(mut w: Window, out: screens.card.Out) {
                 w.ask_folder(.Card(card))
             }
             .Look => if w.card.page is .Some((page, _)) && page.card.id == card && page.card.agent is .Some(agent) { w.act(.Agent(.LookAgain { thread: agent.value.thread_id.clone() })) }
+            .Photos => {
+                w.card.photos_for = .Some(card)
+                w.chats.picks_for = CARD_PHOTOS
+                w.chats.asks.push(.PickFiles { win: .Main })
+            }
             .Labels | .LinkIssue | .Delete => ()
         }
         // A folder is only shown there, never opened.
@@ -157,17 +168,19 @@ fn Window.heed_page(mut w: Window, out: screens.card.Out) {
         .App { card, .. } => w.show_app(card)
         .TakeOver { card, .. } => w.start_take_over(card, false)
         .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })
+        .Box { slot, order } => w.chats.asks.push(.Box { win: .Main, slot, order: order.clone() })
+        .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
+        // The shell looks at the file, and only a picture is shown.
         .Picture { path } => {
             w.chats.last_picture += 1
             w.card.pictures.push((w.chats.last_picture, path.clone()))
-            w.chats.asks.push(.Picture { win: .Main, id: w.chats.last_picture, path: path.clone(), most_w: 192, most_h: 120 })
+            w.chats.asks.push(.Picture { win: .Main, id: w.chats.last_picture, path: path.clone(), most_w: THUMB.0, most_h: THUMB.1 })
         }
         .DropPicture { path } => {
             for one in w.card.pictures { if one.1 == path { w.chats.asks.push(.DropPicture { win: .Main, id: one.0 }) } }
             w.card.pictures.retain({ one => one.1 != path })
         }
-        .Box { slot, order } => w.chats.asks.push(.Box { win: .Main, slot, order: order.clone() })
-        .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
+        .OpenPhoto { path } => w.chats.asks.push(.OpenMedia { path: path.clone() })
         .Close => w.close_card()
     }
 }
@@ -175,12 +188,6 @@ fn Window.heed_page(mut w: Window, out: screens.card.Out) {
 priv fn CardHere.page_of(c: CardHere, card: base.Id<base.of.Card>) -> Option<(data.CardPage, u64)> {
     if c.page is .Some(page) && page.0.card.id == card { return .Some(page.clone()) }
     c.known.find({ it => it.0.card.id == card })
-}
-
-/// What the card's page hears of picture `id`, for its UI Proof checkpoint thumbnails.
-fn CardHere.pictured(c: CardHere, id: u64, image: Option<ui.ImageId>, w: u32, h: u32) -> Option<Msg> {
-    let one = c.pictures.find({ one => one.0 == id })?
-    .Some(.Card { what: .Page { what: .Proof { what: .Picture { path: one.1.clone(), image, w: w.to_f32(), h: h.to_f32() } } } })
 }
 
 /// Opens a sheet of a card that may not be on show. A page of it that nobody reads any more may be old, so it is read again.
@@ -299,6 +306,12 @@ fn Mac.show_page(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
 fn Window.leaves_card(mut w: Window) {
     w.card.screen.close(false)
     w.card.seen = .None
+}
+
+/// What the page hears of picture `id`, as `Chats.pictured` has it for a chat.
+fn CardHere.pictured(c: CardHere, id: u64, image: Option<ui.ImageId>, w: u32, h: u32) -> Option<Msg> {
+    let one = c.pictures.find({ one => one.0 == id })?
+    .Some(.Card { what: .Page { what: .Picture { path: one.1.clone(), image, w: w.to_f32(), h: h.to_f32() } } })
 }
 
 /// The pages for it.

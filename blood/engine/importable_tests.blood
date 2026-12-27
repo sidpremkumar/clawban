@@ -26,6 +26,12 @@ test "what a board can take in is read from one app alone, and a failure is said
         assert asked.len() == 2 && asked[1] == "agents.threads \"t3\""
         let (came, asked) = taken_in(o, .Panes, known)
         assert came is .Ok(.Own(.Importable(rows))) && rows.len() == 1 && rows[0].project == "" && asked == ["agents.threads \"rex\""]
+        // What Clawban started itself isn't offered as if it were nobody's.
+        o.boards.value.harbour = .Some(json.keep(data.Harbour { board: HOME, chat: data.Coordinator { started_at: AT, thread_id: text_id("t-2") } }))
+        assert taken_in(o, .Threads { project: .None }, known).0 is .Ok(.Own(.Importable(rows))) && rows.len() == 1 && rows[0].on.is_some()
+        o.boards.value.harbour = .None
+        o.boards.value.cards[1].value.deckhand_runs.push(json.keep(data.DeckhandRun { arrived: AT, column: o.boards.value.cards[1].value.column_id, deckhand: base.Id<base.of.Deckhand> { uuid: std.Uuid { hi: 1, lo: 1 } }, name: "Second Mate", started_at: AT, state: .Started, thread: .Some(json.keep(data.Coordinator { started_at: AT, thread_id: text_id("t-2") })) }))
+        assert taken_in(o, .Threads { project: .None }, known).0 is .Ok(.Own(.Importable(rows))) && rows.len() == 2 && rows[1].on is .Some(on) && on.card == o.boards.value.cards[1].value.id
         for (from, app) in [(data.Source.Threads { project: .None }, "t3"), (.Panes, "rex")] {
             assert taken_in(o, from, outside.Known { fails: [("agents.threads \"$app\"", outside.failed(.NotReady, "It isn't running."))], ..known.clone() }).0 is .Err(why) && why.why == "It isn't running."
         }

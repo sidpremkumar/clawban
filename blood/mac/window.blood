@@ -122,6 +122,7 @@ pub struct Window {
     looks: Vec<u64> = []
     boards: data.BoardsPage = data.BoardsPage {}
     needs: data.NeedsYouPage = data.NeedsYouPage {}
+    has_needs: bool = false
     revision: u64 = 0
     /// How the window was left. `rests` counts its changes: once they stop for a moment, or the app quits, it is saved.
     left: json.Kept<Left> = json.keep(Left {})
@@ -147,7 +148,7 @@ fn Window.new() -> Window {
     let side = sidebar.Sidebar.new(at.child("left").child("sidebar"), ui.key("mac").child("over").child("above"))
     side.on = .Home
     side.beside = at.child("rest").child("bar").child("nav").child("beside")
-    Window { side, home: AtHome.new(at), work: AtWork.new(at), memory: AtMemory.new(at), graph: AtGraph.new(at), command: AtCommand.new(), chats: Chats.new(panel.room_id()), cards: Cards.new(at), card: CardHere.new(at.child("rest").child("middle")), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), canvases: Canvases.new(), yard: new_yard(panel.at), workshop: WorkshopHere.new(at), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT), orders: [.Show([.Boards, .NeedsYou, .Connections, .Settings, .Before, .Health])] }
+    Window { side, home: AtHome.new(at), work: AtWork.new(at), memory: AtMemory.new(at), graph: AtGraph.new(at), command: AtCommand.new(), chats: Chats.new(panel.room_id()), cards: Cards.new(at), card: CardHere.new(at.child("rest").child("middle")), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), canvases: Canvases.new(), yard: new_yard(panel.at), workshop: WorkshopHere.new(at), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT).drawn_in(at.child("rest").child("middle")), orders: [.Show([.Boards, .NeedsYou, .Connections, .Settings, .Before, .Health])] }
 }
 
 /// Beside Home in the sidebar stands what waits on the user now, the same number as on the Dock and in the menu bar.
@@ -262,6 +263,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 w.show_boards()
                 w.queue.screen.has_boards(page.boards)
                 w.pulls.beside.has_boards(page.boards)
+                w.bridge.harbour_is(page.harbour.clone(), page.harbour_home)
             }
             .Connections(known) => {
                 w.asking.sees(w.services, known)
@@ -307,6 +309,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 // Neither does the page that is open stay read, unless something unsent is on it. One that the user opens after that is.
                 if w.pulls.list.enabled && !rev.enabled && !w.on_queue() && !w.pulls.has_draft() { w.end_pull() }
                 w.pulls.list.turn(rev.enabled)
+                if rev.enabled && w.has_needs { w.count_reviews() }
                 w.pulls.list.scope = rev.scope
                 w.pulls.list.filter_text = rev.filter.trim().clone()
                 w.queue.screen.turn(rev.enabled)
@@ -378,6 +381,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
 
 priv fn Window.chat_came(mut w: Window, read: data.Read, page: data.ChatPage) {
     w.chats.page(read, page)
+    w.bridge.harbour_hears(page.thread.id, page.thread.status is .Missing)
     w.panel.filled.retain { one => one.0 != page.thread.id }
     if page.filled is .Some(how) { w.panel.filled.push((page.thread.id.clone(), how)) }
 }
@@ -412,7 +416,7 @@ fn Window.read(mut w: Window) {
     if on is .Some(board) { reads.append_move([data.Read.Board(board), .Inbox(.Some(board))]) }
     if on is .Some(board) && (w.panel.has_captain() || w.panel.left.open || w.panel.left.filter_mission.is_some()) { reads.push(.Missions(board)) }
     if w.side.on is .Home { for one in w.home.screen.reads() { if !reads.contains(one) { reads.push(one.clone()) } } }
-    if w.side.on is .Work { for one in w.work.screen.reads() { if !reads.contains(one) { reads.push(one.clone()) } } }
+    if w.side.on is .Work { for one in w.work.screen.reads() { if (w.is_open && w.is_seen || !(one is .Chat { .. })) && !reads.contains(one) { reads.push(one.clone()) } } }
     if w.side.on is .Graph { for one in w.graph.screen.reads() { if !reads.contains(one) { reads.push(one.clone()) } } }
     for one in w.memory_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     // Its rows come with what waits, which is there already.
@@ -430,7 +434,7 @@ fn Window.read(mut w: Window) {
     if w.goal is .Some(.Card(id)) && !reads.contains(.Card(id)) { reads.push(.Card(id)) }
     if w.goal is .Some(.Mission(id)) { reads.push(.Mission(id)) }
     if w.workshop.taking_over is .Some(id) && !reads.contains(.Card(id)) { reads.push(.Card(id)) }
-    reads.append_move(w.chats.reads())
+    if w.is_open && w.is_seen { reads.append_move(w.chats.reads()) }
     for one in w.card_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.inbox_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.board_prefs.reads() { if !reads.contains(one) { reads.push(one.clone()) } }
@@ -624,7 +628,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
                 if w.tryit.full { return draw_stage(w, t, mut v) }
                 if w.side.on is .Home { return draw_home(w, t, mut v) }
                 if w.side.on is .Work { return draw_work(w, t, mut v) }
-                if w.side.on is .Bridge { return v.scope("bridge", { move what: screens.bridge.In => Msg.Bridge { what: move what } }) { mut v => screens.bridge.draw(mut v, "all", w.bridge, t) } }
+                if w.side.on is .Bridge { return draw_bridge(w, t, mut v) }
                 if w.side.on is .Workshop { return draw_stage(w, t, mut v) }
                 if w.side.on is .Pulls { return draw_reviews(w, t, mut v) }
                 if w.side.on is .Graph { return draw_graph(w, t, mut v) }

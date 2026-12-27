@@ -239,8 +239,27 @@ priv fn has_captain(page: data.BoardPage) -> bool { page.seats.view_of().any({ o
 
 // Pull requests, plans and tasks.
 
+/// Concise spoken summary of a prepared action draft, telling the user what Clawban prepared and how to confirm it.
+fn Draft.spoken(d: Draft) -> str {
+    if d.card is .Some(spec) {
+        if spec.prefer_agent {
+            return "Ready to start an agent for '${spec.title}' on ${d.to} — click Start Agent to run it."
+        }
+        return "Ready to create '${spec.title}' on ${d.to} — click ${d.button} to confirm."
+    }
+    let to = spoken_label(d.to)
+    match d.command {
+        .Agent(.Send { .. }) | .Crew(.Tell { .. }) => "Ready to send '${base.cut(d.says, 80)}' to $to — click ${d.button} to confirm."
+        .Pull(.Act { .. }) => "Ready to merge $to — click ${d.button} to confirm."
+        .Mission(.Approve { .. }) | .Mission(.ResolveAmendment { .. }) => "Ready to approve the plan for $to — click ${d.button} to confirm."
+        .Card(.Delete { .. }) => "Ready to delete $to — click ${d.button} to confirm."
+        .Agent(.Stop { .. }) => "Ready to stop the agent on $to — click ${d.button} to confirm."
+        _ => "Ready: ${d.button} for $to — click ${d.button} to confirm."
+    }
+}
+
 /// Every pull request there is something of, each once: the one whose newest commit is known counts.
-priv fn Known.all_pulls(k: Known) -> Vec<data.Pull> {
+fn Known.all_pulls(k: Known) -> Vec<data.Pull> {
     let out: Vec<data.Pull> = []
     let all: Vec<data.Pull> = k.pulls.clone()
     for row in k.cards() { for pull in row.pulls { all.push(pull.clone()) } }

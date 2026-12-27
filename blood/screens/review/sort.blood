@@ -1,15 +1,34 @@
 /// The tabs of the list, which of its pull requests they show, and what the window does for it.
 namespace screens.review
 
-/// Which of them a tab shows. A review that waits is never the user's own.
-@derive(Copy, Eq, Show) enum Which { Open, NeedsReview, Mine, Failing, Merged, Closed, All }
+/// Which of them a tab shows. `NeedsYou` matches the Reviews badge 1:1.
+@derive(Copy, Eq, Show) enum Which { NeedsYou, Open, Mine, Failing, Merged, Closed, All }
 /// The tabs in their order.
-const FILTERS: [Which; 7] = [.Open, .NeedsReview, .Mine, .Failing, .Merged, .Closed, .All]
+const FILTERS: [Which; 7] = [.NeedsYou, .Open, .Mine, .Failing, .Merged, .Closed, .All]
 
-fn Which.title(w: Which) -> str { match w { .Open => "All open", .NeedsReview => "Needs review", .Mine => "My PRs", .Failing => "Failing", .Merged => "Merged", .Closed => "Closed", .All => "All" } }
-fn Which.keeps(w: Which, p: data.Pull) -> bool {
-    let of: screens.pick.Filter = match w { .Open | .Mine => .Open, .NeedsReview => .NeedsReview, .Failing => .Failing, .Merged => .Merged, .Closed => .Closed, .All => .All }
-    of.keeps(p) && match w { .NeedsReview => !p.mine, .Mine => p.mine, _ => true }
+fn Which.title(w: Which) -> str { match w { .NeedsYou => "Needs you", .Open => "All open", .Mine => "My PRs", .Failing => "Failing", .Merged => "Merged", .Closed => "Closed", .All => "All" } }
+
+/// Whether a pull request belongs in "Needs your attention": when `NeedsYouPage` has been delivered, exact key membership from it;
+/// otherwise the same `data.Pull.asks_review` predicate the engine uses to build `NeedsYouPage`.
+fn is_attention(p: data.Pull, has_needs: bool, need_keys: std.Set<str>) -> bool {
+    if has_needs { need_keys.contains(data.pull_key(p.url)) } else { p.asks_review() }
+}
+
+fn keeps(w: Which, p: data.Pull, has_needs: bool, need_keys: std.Set<str>) -> bool {
+    if w is .NeedsYou { return is_attention(p, has_needs, need_keys) }
+    let of: screens.pick.Filter = match w { .Open | .Mine => .Open, .Failing => .Failing, .Merged => .Merged, .Closed => .Closed, _ => .All }
+    of.keeps(p) && match w { .Mine => p.mine, _ => true }
+}
+
+/// Why a pull request needs the user's attention right now, and the clear primary action for it.
+struct Attention { reason: str, action: str, icon: str, tone: kit.Tone }
+
+fn attention_of(p: data.Pull) -> Attention {
+    if p.conflicts == .Some(true) { return Attention { reason: "Merge conflict", action: "Review", icon: "exclamationmark.triangle", tone: .Red } }
+    if p.checks == .Failing { return Attention { reason: "CI failed", action: "Check CI", icon: "xmark.circle", tone: .Red } }
+    if p.review == .ChangesRequested { return Attention { reason: "Changes requested", action: "Review", icon: "arrow.uturn.left", tone: .Amber } }
+    if p.review == .Approved && !p.draft { return Attention { reason: "Ready to merge", action: "Merge", icon: "arrow.triangle.merge", tone: .Green } }
+    Attention { reason: "Review requested", action: "Review", icon: "eye", tone: .Amber }
 }
 
 fn tab_of(filter: Which) -> u64 { FILTERS[..].find_index({ one => one == filter }) ?? 0 }
@@ -70,13 +89,13 @@ priv fn pull_rank(p: data.Pull) -> u8 {
 }
 
 /// The places of those that the filter and the search keep, the most urgent first, without cloning `data.Pull`.
-fn visible(all: Vec<data.PullRow>, filter: Which, query: str) -> Vec<u64> {
+fn visible(all: Vec<data.PullRow>, filter: Which, query: str, has_needs: bool, need_keys: std.Set<str>) -> Vec<u64> {
     let words: Vec<str> = [word.clone() for word in std.text.lower(query).split_whitespace()]
     let seen: std.Set<str> = std.Set.new()
     let kept: Vec<(u8, u64, u64)> = []
     for i in 0..all.len() {
         let p: view data.Pull = all[i].pull
-        if !filter.keeps(p) || !seen.insert(data.pull_key(p.url)) { continue }
+        if !keeps(filter, p, has_needs, need_keys) || !seen.insert(data.pull_key(p.url)) { continue }
         if !words.is_empty() {
             let text = std.text.lower("#${p.number}\n${p.title}\n${p.branch ?? ""}\n${p.url}")
             if !words.all({ word => text.contains(word) }) { continue }

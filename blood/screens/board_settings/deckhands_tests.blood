@@ -1,0 +1,67 @@
+/// The board's deckhands in its settings, worked as someone does, without a window and without an engine.
+namespace screens.board_settings
+
+/// A board with In Review, linked to a project, and a deckhand on it if `hired`.
+priv fn yard(hired: bool) -> data.BoardPage {
+    let p = chores()
+    p.board.columns = [column(10, "To Do", .Todo), column(11, "Doing", .InProgress), column(13, "In Review", .Review), column(12, "Done", .Done)]
+    p.board.t3 = .Some(json.keep(data.T3Workspace { project_id: base.TextId { text: "p-1" }, project_title: "Garden", workspace_root: "/made/up/garden" }))
+    if hired { p.board.deckhands = [json.keep(data.Deckhand { column: id(13), id: id(40), name: "Second Mate", needs_pull: .Some(true), since: base.Moment { ms: 5 }, instructions: "Review it." })] }
+    p
+}
+priv fn hands_saved(mut r: Rig) -> Vec<data.DeckhandDraft> needs { std.test.Asserts } {
+    for part in r.saves() { if part is .Edit { edits, .. } { for e in edits { if e is .Deckhands(all) { return all.clone() } } } }
+    []
+}
+
+test "a deckhand is signed on with a name, the In Review column and a PR to wait for, and goes with Save" {
+    let r = rig(yard(false))
+    r.go(.Deckhands)
+    assert r.says().contains("Deckhands") && r.says().contains("None yet")
+    r.press("Sign On a Deckhand")
+    assert r.says().contains("Second Mate") && r.says().contains("In Review")
+    r.types("Name of Second Mate", "Lookout Larry")
+    r.types("Instructions for Lookout Larry", "Review the PR and comment on GitHub.")
+    r.types("Label a card needs for Lookout Larry", "needs-review")
+    let all = hands_saved(mut r)
+    assert all.len() == 1 && all[0].id.is_none() && all[0].name == "Lookout Larry" && all[0].column == id(13) && all[0].needs_pull == .Some(true)
+    assert all[0].instructions == "Review the PR and comment on GitHub." && all[0].label == .Some("needs-review") && all[0].on && all[0].seed == 0
+}
+
+test "a deckhand that is there is switched off, gets another face, watches another column, or is let go" {
+    let r = rig(yard(true))
+    r.go(.Deckhands)
+    // Nobody touched it: Save has nothing of it.
+    assert r.a.s.draft.hands_edit().is_none()
+    r.press("On")
+    r.press("New look for Second Mate")
+    r.press("Any card")
+    r.press("Column that Second Mate watches")
+    r.press("Doing")
+    let all = hands_saved(mut r)
+    assert all.len() == 1 && all[0].id == .Some(id(40)) && !all[0].on && all[0].seed == 1 && all[0].needs_pull.is_none() && all[0].column == id(11) && all[0].instructions == "Review it."
+    let gone = rig(yard(true))
+    gone.go(.Deckhands)
+    gone.press("Let Second Mate go")
+    assert gone.a.s.draft.hands_edit() == .Some(.Deckhands([]))
+}
+
+test "a deckhand that can't be saved says why, and one the board got meanwhile comes in while the list is untouched" {
+    let r = rig(yard(true))
+    r.go(.Deckhands)
+    r.types("Name of Second Mate", " ")
+    r.settle()
+    assert r.says().contains("Each deckhand needs a name.")
+    r.press("Save")
+    assert r.outs() == ""
+    // Another hand changed them: the untouched sheet follows, a touched one keeps what the user did.
+    let other = rig(yard(false))
+    other.page = yard(true)
+    other.news()
+    assert other.a.s.draft.hands.len() == 1 && other.a.s.draft.hands_edit().is_none()
+    other.go(.Deckhands)
+    other.press("On")
+    other.page.board.deckhands[0].value.name = "Renamed"
+    other.news()
+    assert other.a.s.draft.hands[0].name.value == "Second Mate" && !other.a.s.draft.hands[0].on
+}

@@ -2,7 +2,7 @@
 # Does what .github/workflows/release.yml, ci.yml and ios.yml say, here, in a made-up repo: which jobs and steps run, in which order, and what is left
 # when one fails. At the end, what holds for every workflow there is. The texts of the workflows and of the plan scripts are the real ones. All that they call is a stand-in that only notes that it was called,
 # gh among them, so nothing is built, signed or uploaded. Usage: workflow_tests.rb
-require "yaml"; require "json"; require "tmpdir"; require "fileutils"; require "open3"
+require "yaml"; require "json"; require "tmpdir"; require "fileutils"; require "open3"; require "digest"
 ROOT = File.expand_path("../../..", __dir__)
 TEXT, IOS_TEXT = %w[release ios].map { |one| File.read("#{ROOT}/.github/workflows/#{one}.yml") }
 FLOW = YAML.load(TEXT)
@@ -26,10 +26,26 @@ def ok(what, right, *more)
   more.each { |one| Thread.current[:said] << one.to_s.gsub(/^/, "        ")[0, 4000] << "\n" }
 end
 
+# program PATH TEXT: a program of a world's, as a link to one file of that text that all worlds share. macOS looks at a program's file the first
+# time it starts, for up to a second on a busy Mac, and a new copy is a new file to it: with a link that is once for all worlds. What a world writes
+# at a program's place is a file of its own, and the end looks that none of these changed.
+PROGRAMS = Dir.mktmpdir("programs", "/private/tmp")
+at_exit { FileUtils.rm_rf(PROGRAMS) }
+SHARED = Mutex.new
+def program(path, text)
+  one = "#{PROGRAMS}/#{Digest::SHA256.hexdigest(text)}"
+  SHARED.synchronize { File.exist?(one) || (File.write("#{one}.new", text); File.chmod(0o755, "#{one}.new"); File.rename("#{one}.new", one)) }
+  FileUtils.mkdir_p(File.dirname(path)); FileUtils.rm_f(path); File.link(one, path)
+end
+
+# What a world writes where a program of it may be: a file of its own.
+def write(path, text)
+  FileUtils.mkdir_p(File.dirname(path)); FileUtils.rm_f(path); File.write(path, text)
+end
+
 # A stand-in: notes its name and what it was given. With its name in FAIL it fails. One that was given a certificate says it then, as codesign does.
 def stand_in(path, name, more = "")
-  FileUtils.mkdir_p(File.dirname(path))
-  File.write(path, <<~SH)
+  program(path, <<~SH)
     #!/bin/bash
     all="$*"; echo "#{name} ${all//$'\n'/\\n}" >>"$CALLS"
     echo "#{name}|$PWD|${TMPDIR:-}|${GH_CONFIG_DIR:-}|$HOME|${GH_TOKEN:-}|$(env | grep -c "a-token")" >>"$CALLS.env"
@@ -37,7 +53,6 @@ def stand_in(path, name, more = "")
       [ -z "$knows" ] || echo "#{NAME}: errSec, #{SHA1.downcase} and #{SHA1}" >&2; exit 3 ;; esac
     #{more}
   SH
-  File.chmod(0o755, path)
 end
 
 # What the check and the beta build. With "tracked" in FAIL git tracks it, so clear.sh leaves it.
@@ -79,7 +94,7 @@ class World
   def run(at, files, message, newest, labelled, event, ref, fails, room, flow, from)
     @at, @repo = at, "#{at}/repo"
     FileUtils.mkdir_p(%W[#{@repo}/scripts #{@repo}/blood/pack #{at}/bin #{at}/home #{@temp}])
-    %w[ci-release-plan.sh ci-promote-plan.sh ci-ios-plan.sh ci-bundle.sh].each { |one| FileUtils.cp("#{ROOT}/scripts/#{one}", "#{@repo}/scripts/") }
+    %w[ci-release-plan.sh ci-promote-plan.sh ci-ios-plan.sh ci-bundle.sh].each { |one| program("#{@repo}/scripts/#{one}", File.read("#{ROOT}/scripts/#{one}")) }
     stand_in("#{@repo}/blood/pack/certificate.sh", "certificate", "echo #{SHA1}")
     # Some folders of the real one can't be written, so they don't go by themselves.
     stand_in("#{@repo}/blood/pack/toolchain.sh", "toolchain", 'mkdir -p "$1/bin" "$1/shut" && touch "$1/shut/it" && printf "#!/bin/bash\n" >"$1/bin/blood" && chmod 755 "$1/bin/blood" && chmod 555 "$1/shut"')
@@ -94,9 +109,9 @@ class World
     stand_in("#{at}/bin/xcodegen", "xcodegen")
     stand_in("#{@repo}/blood/scripts/pack/signtrial/trial.sh", "trial", "echo 'Authority=#{NAME}'; case \" $FAIL \" in *' no-answer '*) echo 'NO ANSWER'; exit 10 ;; *' no-words '*) ;; *) echo 'ANSWER: it loads without the entitlement' ;; esac")
     stand_in("#{@repo}/blood/scripts/pack/signed.sh", "signed", 'echo "note  an engine signed for team $2, by $1"')
-    FileUtils.mkdir_p("#{@repo}/blood/scripts/pack"); %w[space.sh clear.sh].each { |one| FileUtils.cp("#{ROOT}/blood/scripts/pack/#{one}", "#{@repo}/blood/scripts/pack/") }
+    %w[space.sh clear.sh].each { |one| program("#{@repo}/blood/scripts/pack/#{one}", File.read("#{ROOT}/blood/scripts/pack/#{one}")) }
     File.write("#{@repo}/blood/.gitignore", "/build/\n")
-    FileUtils.cp("#{ROOT}/blood/scripts/facts.py", "#{@repo}/blood/scripts/"); File.write("#{@repo}/blood/workspace.blood", "Workspace { toolchain: \"1\" }\n")
+    program("#{@repo}/blood/scripts/facts.py", File.read("#{ROOT}/blood/scripts/facts.py")); File.write("#{@repo}/blood/workspace.blood", "Workspace { toolchain: \"1\" }\n")
     # What is free, first and once Blood was checked.
     stand_in("#{at}/bin/df", "df", "free='#{room[0]}'; ! grep -q ^check \"$CALLS\" || free='#{room[-1]}'; printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/disk1 9 9 %s 9%% /\\n' \"$free\"")
     stand_in("#{at}/bin/gh", "gh", <<~'SH')
@@ -114,10 +129,10 @@ class World
       jq -r "$jq" "$CALLS.$from"
     SH
     File.write("#{@repo}/project.yml", "settings:\n  CODE_SIGN_IDENTITY: \"#{NAME}\"\n  DEVELOPMENT_TEAM: #{TEAM}\n")
-    @moved.each_key { |one| FileUtils.mkdir_p("#{@repo}/#{File.dirname(one)}"); File.write("#{@repo}/#{one}", "the same\n" * 9) }
+    @moved.each_key { |one| write("#{@repo}/#{one}", "the same\n" * 9) }
     git("init", "-q", "-b", "main"); git("add", "-A"); git("commit", "-qm", "Base")
     base = git("rev-parse", "HEAD")
-    files.each { |one| FileUtils.mkdir_p("#{@repo}/#{File.dirname(one)}"); File.write("#{@repo}/#{one}", "changed\n") }
+    files.each { |one| write("#{@repo}/#{one}", "changed\n") }
     @moved.each { |one, to| to ? (FileUtils.mkdir_p("#{@repo}/#{File.dirname(to)}"); File.rename("#{@repo}/#{one}", "#{@repo}/#{to}")) : File.delete("#{@repo}/#{one}") }
     git("add", "-A"); git("commit", "-q", "--allow-empty", "-m", message)
     @head = git("rev-parse", "HEAD")
@@ -128,7 +143,7 @@ class World
       # One with `writes` writes that text into that file too, as a PR that conflicts with #5 when it is one of the files that #5 changes.
       @others = @others.map do |one|
         git("checkout", "-q", "--detach", base); FileUtils.mkdir_p("#{@repo}/blood/others"); File.write("#{@repo}/blood/others/#{one[:number]}", "#{one[:number]}\n")
-        one[:writes].to_h.each { |file, text| FileUtils.mkdir_p(File.dirname("#{@repo}/#{file}")); File.write("#{@repo}/#{file}", text) }
+        one[:writes].to_h.each { |file, text| write("#{@repo}/#{file}", text) }
         git("add", "-A"); git("commit", "-qm", "PR #{one[:number]}")
         one.merge(sha: git("rev-parse", "HEAD"))
       end
@@ -636,10 +651,19 @@ EXEC.each { |file, many| at_once { ok("#{file}: check.sh is the first program of
 
 # One whole check at a time on the build Mac, a release first, and the daily sanitizers give way to any other.
 at_once do
-  envs = ALL.to_h { |file, (_, flow)| [file, flow["jobs"].values.flat_map { |job| job["steps"] }.select { |step| step["run"].to_s.match?(%r{(blood/scripts/check|scripts/ci-bundle)\.sh}) }.map { |step| step["env"].to_h.slice(*%w[CLAWBAN_CHECK_PLACES CLAWBAN_CHECK_FIRST CLAWBAN_CHECK_GIVES_WAY]) }] }
+  envs = ALL.to_h { |file, (_, flow)| [file, flow["jobs"].values.flat_map { |job| job["steps"] }.select { |step| step["run"].to_s.match?(%r{(blood/scripts/check|scripts/ci-bundle)\.sh}) }.map { |step| step["env"].to_h.slice(*%w[CLAWBAN_CHECK_PLACES CLAWBAN_CHECK_FIRST CLAWBAN_CHECK_GIVES_WAY CLAWBAN_PROOFS]) }] }
   gives = [{ "CLAWBAN_CHECK_PLACES" => "1", "CLAWBAN_CHECK_GIVES_WAY" => "${{ steps.folder.outputs.folder }}/gave-way" }]
-  ok("each check takes the one place, a release goes first, and the sanitizers and the slow steps give way", envs["ci.yml"] == [{ "CLAWBAN_CHECK_PLACES" => "1" }] &&
-     envs["release.yml"] == [{ "CLAWBAN_CHECK_PLACES" => "1", "CLAWBAN_CHECK_FIRST" => "1" }] && envs["ios.yml"] == [] && envs["sanitizers.yml"] == gives && envs["slow.yml"] == gives, envs)
+  ok("each check takes the one place, a release goes first, both of these leave and go by proofs, and the sanitizers and the slow steps give way", envs["ci.yml"] == [{ "CLAWBAN_CHECK_PLACES" => "1", "CLAWBAN_PROOFS" => "1" }] &&
+     envs["release.yml"] == [{ "CLAWBAN_CHECK_PLACES" => "1", "CLAWBAN_CHECK_FIRST" => "1", "CLAWBAN_PROOFS" => "1" }] && envs["ios.yml"] == [] && envs["sanitizers.yml"] == gives && envs["slow.yml"] == gives, envs)
+end
+# What builds, signs and publishes goes by no proof: whether it runs hangs on the plan alone, and no step of it reads or names one.
+at_once do
+  release = FLOW["jobs"]["release"]
+  steps = release["steps"].select { |one| ["Whom the engine listens to", "Publish beta", "Release to everyone"].include?(one["name"]) }
+  ok("the job that publishes is left out by no proof, only by the plan, and follows a check that passed", release["needs"] == "check" && !release["if"].match?(/always|failure|cancelled/) && !release.to_s.match?(/proof/i) &&
+     steps.map { |one| one["if"] } == ["needs.check.outputs.plan == 'release'"] * 2 + ["needs.check.outputs.promote == 'promote'"], steps.map { |one| one["if"] })
+  scripts = Dir[*%w[blood/pack/* blood/scripts/pack/signed.sh scripts/ci-*-plan.sh].map { |one| "#{ROOT}/#{one}" }].select { |one| File.binread(one).match?(/CLAWBAN_PROOFS|proofs\.py/n) }
+  ok("  nor does any script that it runs, or a plan, know of proofs", scripts.empty?, scripts)
 end
 # The daily sanitizers and the slow steps after a release are built alike: they run when nothing else does, and give way to any other check.
 { "sanitizers.yml" => [SAN, "sanitizers", "The sanitizers on main are red"], "slow.yml" => [SLOW, "slow", "The slow steps on main are red"] }.each do |file, (flow, id, title)|
@@ -730,5 +754,8 @@ end
 said = $all.map { "" }
 todo = (0...$all.size).to_a
 4.times.map { Thread.new { while (i = todo.shift) do Thread.current[:said] = said[i] = +""; $all[i].call end } }.each(&:join)
-puts said
+Thread.current[:said] = +""
+shared = Dir["#{PROGRAMS}/*"].reject { |one| one.end_with?(".new") }
+ok("no world wrote into a program that it had as a link", shared.size > 10 && shared.all? { |one| Digest::SHA256.file(one).hexdigest == File.basename(one) }, shared.size)
+puts said, Thread.current[:said]
 exit $failed

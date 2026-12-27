@@ -1,0 +1,154 @@
+/// The board's deckhands as the sheet has them until Save: each a name, a face, the column it watches, what a card needs there, and what
+/// its agent is told. Save sends all of them in one `BoardEdit.Deckhands`, and only when something changed.
+namespace screens.board_settings
+
+/// What a card needs besides its column, in the order of the segments.
+pub const NEEDS: [str; 3] = ["Any card", "With a PR", "Without a PR"]
+
+pub enum HandsIn {
+    Add
+    Remove { hand: u64 }
+    Name { hand: u64, what: kit.FieldIn }
+    Label { hand: u64, what: kit.FieldIn }
+    Words { hand: u64, what: kit.FieldIn }
+    On { hand: u64 }
+    /// Another face for the same name.
+    Look { hand: u64 }
+    Needs { hand: u64, pick: kit.Pick }
+    /// The column menu of the one that is open.
+    Column { what: kit.MenuIn }
+}
+
+/// A deckhand as the sheet has it. `key` tells it from the others, and `was` is none for a new one.
+struct HandEdit {
+    key: u64
+    was: Option<data.Deckhand>
+    name: ui.TextField
+    column: Option<base.Id<base.of.Column>>
+    /// Its place in `NEEDS`.
+    needs: u64 = 0
+    label: ui.TextField = ui.TextField {}
+    words: ui.TextField = ui.TextField {}
+    on: bool = true
+    seed: u32 = 0
+}
+
+priv fn needs_of(needs_pull: Option<bool>) -> u64 { match needs_pull { .None => 0, .Some(true) => 1, .Some(false) => 2 } }
+priv fn needs_pull(needs: u64) -> Option<bool> { if needs == 1 { .Some(true) } else if needs == 2 { .Some(false) } else { .None } }
+
+fn HandEdit.of(key: u64, d: data.Deckhand) -> HandEdit {
+    HandEdit { key, was: .Some(d.clone()), name: field_of(d.name), column: .Some(d.column), needs: needs_of(d.needs_pull), label: field_of(d.label.clone() ?? ""), words: field_of(d.instructions), on: d.on, seed: d.seed }
+}
+
+/// What Save sends of it. Its model stays as it was.
+fn HandEdit.draft(h: HandEdit) -> Option<data.DeckhandDraft> {
+    let column: base.Id<base.of.Column> = h.column?
+    let label: str = h.label.value.trim().clone()
+    let was: Option<data.DeckhandDraft> = if h.was is .Some(d) { .Some(d.draft()) } else { .None }
+    .Some(data.DeckhandDraft {
+        id: if h.was is .Some(d) { .Some(d.id) } else { .None }, name: h.name.value.trim().clone(), column, instructions: h.words.value.trim().clone()
+        label: if label.is_empty() { .None } else { .Some(label) }, needs_pull: needs_pull(h.needs), on: h.on, seed: h.seed
+        model: if was is .Some(d) { d.model.clone() } else { .None }, rex: if was is .Some(d) { d.rex.clone() } else { .None }
+    })
+}
+
+/// The name it goes by while its field is empty.
+fn HandEdit.called(h: HandEdit) -> str { if h.name.value.trim() == "" { "New deckhand" } else { h.name.value.trim().clone() } }
+
+/// The columns a deckhand can watch: those the board has already, in the sheet's order, by their names there.
+fn Draft.hand_columns(d: Draft) -> Vec<(base.Id<base.of.Column>, str)> {
+    let out: Vec<(base.Id<base.of.Column>, str)> = []
+    for c in d.columns { if c.was is .Some(was) { out.push((was.id, if c.name.value.trim() == "" { was.name.clone() } else { c.name.value.trim().clone() })) } }
+    out
+}
+
+fn Draft.hand_at(d: Draft, key: u64) -> Option<u64> { d.hands.view_of().find_index({ h => h.key == key }) }
+
+/// A new one at the end, for the column In Review if there is one, else the last but one. Its name is one of the crew's words that the board
+/// doesn't have yet.
+fn Draft.add_hand(mut d: Draft) {
+    if d.hands.len() >= data.DECKHANDS_MOST { return }
+    let columns: Vec<(base.Id<base.of.Column>, str)> = d.hand_columns()
+    let review: Option<base.Id<base.of.Column>> = .None
+    for c in d.columns { if c.role == .Review && c.was is .Some(was) && review.is_none() { review = .Some(was.id) } }
+    let column: Option<base.Id<base.of.Column>> = if review.is_some() { review } else if columns.len() > 1 { .Some(columns[columns.len() - 2].0) } else if columns.len() == 1 { .Some(columns[0].0) } else { .None }
+    let name: str = "Deckhand"
+    for one in ["Second Mate", "Quartermaster", "Rigger", "Purser", "Cabin Boy", "Gull"] { if !d.hands.view_of().any({ h => h.name.value.trim() == one }) { name = one.clone(); break } }
+    let key = d.next_hand
+    d.next_hand += 1
+    d.hands.push(HandEdit { key, was: .None, name: field_of(name), column, needs: if review.is_some() { 1 } else { 0 } })
+}
+
+/// Whether the list isn't as the board has it any more.
+fn Draft.hands_changed(d: Draft) -> bool {
+    if d.hands.len() != d.was.deckhands.len() { return true }
+    for i in 0..d.hands.len() {
+        let .Some(now) = d.hands[i].draft() else { return true }
+        if now != d.was.deckhands[i].value.draft() { return true }
+    }
+    false
+}
+
+/// The edit of Save, if any.
+fn Draft.hands_edit(d: Draft) -> Option<data.BoardEdit> {
+    if !d.hands_changed() { return .None }
+    let all: Vec<data.DeckhandDraft> = []
+    for h in d.hands { if h.draft() is .Some(one) { all.push(one) } }
+    .Some(.Deckhands(all))
+}
+
+/// Why they can't be saved as they are, or nothing.
+fn Draft.hands_wrong(d: Draft) -> str {
+    let names: Vec<str> = []
+    let columns: Vec<base.Id<base.of.Column>> = [c.0 for c in d.hand_columns()]
+    for h in d.hands {
+        let name = h.name.value.trim().clone()
+        if name == "" { return "Each deckhand needs a name." }
+        if base.first_chars(name, data.DECKHAND_NAME_MOST) != name { return "A deckhand's name can be ${data.DECKHAND_NAME_MOST} letters long." }
+        if names.contains(name) { return "Two deckhands have the same name." }
+        names.push(name)
+        if !(h.column is .Some(c) && columns.contains(c)) { return "Choose the column that ${h.called()} watches." }
+        if base.first_chars(h.words.value.trim(), data.DECKHAND_WORDS_MOST) != h.words.value.trim() { return "A deckhand's instructions can be ${data.DECKHAND_WORDS_MOST} letters long." }
+    }
+    ""
+}
+
+/// The board has other deckhands now, by another hand: they come in when the user hasn't touched the list.
+fn Draft.follow_hands(mut d: Draft, board: data.Board) {
+    if board.deckhands == d.was.deckhands { return }
+    let is_own = d.hands_changed()
+    d.was.deckhands = board.deckhands.clone()
+    if is_own { return }
+    d.hands = []
+    for one in board.deckhands {
+        d.hands.push(HandEdit.of(d.next_hand, one.value))
+        d.next_hand += 1
+    }
+}
+
+/// The deckhand whose column menu is open.
+fn Screen.open_hand(s: Screen) -> Option<u64> { if s.menu is .Some(.HandColumn { hand }) { s.draft.hand_at(hand) } else { .None } }
+
+fn Screen.on_hands(mut s: Screen, move what: HandsIn, mut cmds: ui.Cmds<In>) {
+    match move what {
+        .Add => s.draft.add_hand()
+        .Remove { hand } => s.draft.hands.retain({ h => h.key != hand })
+        .Name { hand, what: .Change { change } } => if s.draft.hand_at(hand) is .Some(at) { let _ = s.draft.hands[at].name.apply_change(change) }
+        .Label { hand, what: .Change { change } } => if s.draft.hand_at(hand) is .Some(at) { let _ = s.draft.hands[at].label.apply_change(change) }
+        .Words { hand, what: .Change { change } } => if s.draft.hand_at(hand) is .Some(at) { let _ = s.draft.hands[at].words.apply_change(change) }
+        .Name { what: .Submit, .. } | .Label { what: .Submit, .. } | .Words { what: .Submit, .. } => s.save()
+        .Name { .. } | .Label { .. } | .Words { .. } => ()
+        .On { hand } => if s.draft.hand_at(hand) is .Some(at) { s.draft.hands[at].on = !s.draft.hands[at].on }
+        .Look { hand } => if s.draft.hand_at(hand) is .Some(at) { s.draft.hands[at].seed += 1 }
+        .Needs { hand, pick } => {
+            if s.draft.hand_at(hand) is .Some(at) { s.draft.hands[at].needs = pick.ix }
+            if pick.focus is .Some(id) { cmds.focus(id) }
+        }
+        .Column { what: .Layer { what: layer } } => if layer is .Close { s.shut(mut cmds) } else { s.layers.on(layer, mut cmds) }
+        .Column { what: .Pick { ix } } => {
+            let columns = s.draft.hand_columns()
+            if s.open_hand() is .Some(at) && ix < columns.len() { s.draft.hands[at].column = .Some(columns[ix].0) }
+            s.shut(mut cmds)
+        }
+    }
+}

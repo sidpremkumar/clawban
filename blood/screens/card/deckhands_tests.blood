@@ -1,0 +1,51 @@
+/// The deckhands' runs on the card's page.
+namespace screens.card
+
+priv fn hand_run(n: u64, name: str, state: data.RunState, link: Option<str>, why: Option<str> = .None) -> json.Kept<data.DeckhandRun> {
+    let thread: Option<json.Kept<data.Coordinator>> = if link is .Some(it) {
+        .Some(json.keep(data.Coordinator { link: .Some(it.clone()), started_at: NOON, thread_id: base.TextId { text: "d$n" } }))
+    } else { .None }
+    json.keep(data.DeckhandRun {
+        arrived: NOON.plus(base.Span.minutes(-10 * n.to_i64())), column: id(12), deckhand: id(70 + n), name: name.clone(), seed: 7,
+        started_at: NOON.plus(base.Span.minutes(-10 * n.to_i64())), state, thread, why: why.clone(),
+    })
+}
+priv fn with_runs(runs: Vec<json.Kept<data.DeckhandRun>>) -> Rig { rig({ mut m => m.page.card.deckhand_runs = runs.clone() }) }
+
+test "the runs show on the card, the newest first, with how they went" {
+    let none = plain()
+    assert !none.says().contains("Deckhands")
+    let r = with_runs([
+        hand_run(3, "Old Salt", .Failed, .None, .Some("T3 Code isn't running.")),
+        hand_run(2, "Second Mate", .Left, .None),
+        hand_run(1, "Quartermaster", .Started, .Some("https://t3.example/thread/d1")),
+    ])
+    let says = r.says()
+    for words in ["Deckhands", "Quartermaster", "Aboard", "Second Mate", "May be aboard", "Old Salt", "Didn't start", "T3 Code isn't running."] {
+        std.test.assert_eq("$words in $says", says.contains(words), true)
+    }
+    let (newest, oldest) = (says.find("Quartermaster") ?? 0, says.find("Old Salt") ?? 0)
+    assert newest < oldest
+}
+
+test "a run's thread is opened by a press, and only on the web" {
+    let r = with_runs([hand_run(1, "Quartermaster", .Started, .Some("https://t3.example/thread/d1"))])
+    r.press("Open Quartermaster")
+    assert r.outs() == "page https://t3.example/thread/d1"
+    for bad in ["file:///etc/hosts", "javascript:alert(1)", "clawban://card/1"] {
+        r = with_runs([hand_run(1, "Quartermaster", .Started, .Some(bad.clone()))])
+        assert !r.says().contains("Open Quartermaster")
+        r.tell(.OpenRun { ix: 0 })
+        assert r.outs() == ""
+    }
+    // A place that isn't there any more opens nothing.
+    r.tell(.OpenRun { ix: 9 })
+    assert r.outs() == ""
+}
+
+test "only the last five runs show" {
+    let r = with_runs([hand_run(n, "Hand $n", .Started, .None) for n in 1..8])
+    let says = r.says()
+    for n in 3..8 { std.test.assert_eq("Hand $n in $says", says.contains("Hand $n"), true) }
+    for n in 1..3 { std.test.assert_eq("Hand $n not in $says", says.contains("Hand $n"), false) }
+}

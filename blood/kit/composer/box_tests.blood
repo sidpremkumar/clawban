@@ -369,3 +369,36 @@ test "what was dictated goes in as text where the caret is, with a space only wh
         assert d.links.is_empty() && d.waiting.is_none() == (said.trim() != "")
     }
 }
+
+test "the composer mic renders the live reactive wave while recording or transcribing, and zero wave surfaces at rest" {
+    let t = kit.Theme.new(.Dark)
+    let listens = kit.moving_slot(.Listens, .Live)
+    let thinks = kit.moving_slot(.Thinks, .Live)
+    let cases: Vec<(Voice, Option<kit.Motion>, u64, u64)> = [
+        (.Off, .None, 0, 0), (.Ready, .None, 0, 0), (.Starts, .None, 0, 0), (.Elsewhere, .None, 0, 0)
+        (.Records, .Some(.Listens), 1, 0), (.Writes, .Some(.Thinks), 0, 1)
+    ]
+    for (voice, want_motion, want_listens, want_thinks) in cases {
+        assert voice.wave() == want_motion
+        let w = ui.Scene.open<VoicePress>(256, 400.0, 120.0)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(voice, mut shell, ui.OutlineText {}, { state, mut v =>
+            v.row("bar", ui.Box { gap: 4.0, align: .Center }) { mut v => draw_voice(mut v, state, t, { p => p }) }
+        })
+        let (n_listens, n_thinks): (u64, u64) = (0, 0)
+        for s in w.surfaces() {
+            if s.slot_id == listens { n_listens += 1 }
+            if s.slot_id == thinks { n_thinks += 1 }
+        }
+        assert n_listens == want_listens && n_thinks == want_thinks
+        let wave_rect = w.rect_of(ui.key("bar").child("voice-wave"))
+        if want_motion.is_some() {
+            assert wave_rect is .Some(r) && r.w > 0.0 && r.h > 0.0
+        } else {
+            assert wave_rect.is_none()
+        }
+    }
+    assert voice_width(.Records, t, 4.0) > voice_width(.Starts, t, 4.0)
+    assert voice_width(.Writes, t, 4.0) > voice_width(.Ready, t, 4.0)
+    assert voice_width(.Off, t, 4.0) == 0.0
+}

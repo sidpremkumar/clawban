@@ -17,7 +17,14 @@ pub struct Answer {
     pub says: str = ""
 }
 
-fn Answer.aloud(a: Answer) -> str { if a.facts.is_empty() { UNKNOWN } else if a.says != "" { a.says.clone() } else { a.facts[0].text.clone() } }
+fn spoken_label(text: str) -> str { text.replace(" · ", ", ") }
+
+fn Answer.aloud(a: Answer) -> str {
+    if a.says != "" { return a.says.clone() }
+    if !a.facts.is_empty() { return spoken_label(a.facts[0].text) }
+    if a.project != "" { "I don't know — nothing about that is written down for ${a.project}. Click Ask Assistant in the bar to check deeper." }
+    else { "I don't know — no project matched that question. Name a project or click Ask Assistant in the bar." }
+}
 
 /// So many facts at most, and how many active boards are read when a question names none.
 priv const MOST_FACTS: u64 = 4
@@ -30,10 +37,19 @@ priv const EMPTY: [str; 63] = [
 ]
 priv const ASKS: [str; 19] = ["what", "whats", "why", "who", "when", "which", "where", "how", "did", "does", "do", "is", "are", "was", "were", "has", "have", "can", "should"]
 
-/// Whether it is a question.
+/// Whether it is a question or a conversational status prompt.
 fn is_question(text: str) -> bool {
     let words = words_of(text)
-    text.trim().ends_with("?") || words.len() > 1 && is_among(ASKS, words[0])
+    if text.trim().ends_with("?") { return true }
+    if words.len() > 1 && is_among(ASKS, words[0]) { return true }
+    asks_status(words) || asks_blockers(words) || asks_what_waits(words) || asks_what_runs(words)
+}
+
+/// A board explicitly named in `words`, without falling back to the board currently in view.
+priv fn Known.named_board(k: Known, words: Vec<str>) -> Option<base.Id<base.of.Board>> {
+    let all: Vec<data.BoardRow> = [b.clone() for b in k.boards.boards if !b.completed && b.review.is_none()]
+    let named = all.filter({ b => stands_whole(words, words_of(b.name)) })
+    if named.len() == 1 { .Some(named[0].id) } else { .None }
 }
 
 /// The project that a question is about: the one it names, else the one in view, else the only one.
@@ -50,20 +66,13 @@ priv fn stands_whole(all: Vec<str>, few: Vec<str>) -> bool { !few.is_empty() && 
 pub fn Known.answer(k: Known, text: str) -> Answer {
     let words = words_of(text)
     let scope = k.scope(text)
+    let named = k.named_board(words)
     let out = Answer { project: if scope is .Some(board) { k.name_of(board) } else { "" } }
     if asks_what_is_left(words) { return k.what_is_left(words) }
-    if asks_what_waits(words) {
-        for item in k.needs.items { if item.waits(k.now) && k.leads_to(item) is .Some(place) { out.facts.push(Fact { text: "${title_of(item)} waits for you", source: if item.board_name == "" { "Reviews" } else { item.board_name.clone() }, leads: place }) } }
-        if out.facts.is_empty() { out.facts.push(Fact { text: "Nothing waits for you", source: "Home", leads: .Home }) }
-        out.facts.truncate(MOST_FACTS)
-        return out
-    }
-    if asks_what_runs(words) {
-        for row in k.cards() { if row.agent is .Some(status) && status.is_active() { out.facts.push(k.about_card(row)) } }
-        if out.facts.is_empty() { out.facts.push(Fact { text: "No agent works now", source: "Work", leads: .Work(.All) }) }
-        out.facts.truncate(MOST_FACTS)
-        return out
-    }
+    if asks_what_waits(words) { return k.what_waits(named) }
+    if asks_what_runs(words) { return k.what_runs(named) }
+    if asks_blockers(words) { return k.what_blocks(named) }
+    if asks_status(words) { return k.status_answer(named) }
     let project = words_of(out.project)
     let asked: Vec<str> = [word.clone() for word in words if !is_among(EMPTY, word) && !project.contains(word)]
     if asked.is_empty() {
@@ -81,6 +90,9 @@ pub fn Known.answer(k: Known, text: str) -> Answer {
             for fact in k.workshop.learn.merged_facts {
                 if out.facts.len() >= MOST_FACTS { break }
                 out.facts.push(world_graph_fact(fact))
+            }
+            if !out.is_loading && out.facts.is_empty() {
+                out.says = k.empty_memory_says(scope)
             }
         }
         return out
@@ -142,11 +154,221 @@ priv fn world_graph_fact(fact: data.LearnFact) -> Fact {
 
 priv fn asks_what_waits(words: Vec<str>) -> bool {
     let all = " ${std.text.join(words, " ")} "
-    ["needs me", "need me", "waits for me", "wait for me", "waiting for me", "waiting on me", "needs my"].any({ one => all.contains(" $one ") })
+    [
+        "needs me", "need me", "waits for me", "wait for me", "waiting for me", "waiting on me",
+        "needs my", "need my", "anything waiting", "what waits", "whats waiting", "what s waiting",
+        "my queue", "needs attention",
+    ].any({ one => all.contains(" $one ") })
 }
 priv fn asks_what_runs(words: Vec<str>) -> bool {
     let all = " ${std.text.join(words, " ")} "
-    ["is running", "s running", "whats running", "are running", "being worked on", "agents working", "agents doing"].any({ one => all.contains(" $one ") })
+    [
+        "is running", "s running", "whats running", "are running", "being worked on",
+        "agents working", "agents doing", "who s working", "whos working", "who is working",
+        "active agents", "running agents", "in progress",
+    ].any({ one => all.contains(" $one ") })
+}
+priv fn asks_blockers(words: Vec<str>) -> bool {
+    if words.any({ w => is_among(["why", "did", "remember", "remembers", "decide", "decided"], w) }) { return false }
+    if words.any({ w => is_among(["blocker", "blockers", "blocked", "stuck"], w) }) { return true }
+    let all = " ${std.text.join(words, " ")} "
+    [
+        "what s blocking", "whats blocking", "what is blocking", "anything blocking",
+        "what failed", "whats failed", "what s failed", "failing checks", "checks failing",
+    ].any({ one => all.contains(" $one ") })
+}
+priv fn asks_status(words: Vec<str>) -> bool {
+    if words.is_empty() { return false }
+    if words.any({ w => is_among(["why", "did", "remember", "remembers", "decide", "decided"], w) }) { return false }
+    if words.len() == 1 && is_among(["status", "summarize", "summary", "overview", "recap", "rundown", "briefing"], words[0]) { return true }
+    if words.len() <= 4 && is_among(["status", "summarize", "summary"], words[0]) { return true }
+    let all = " ${std.text.join(words, " ")} "
+    [
+        "going on", "happening", "catch me up", "give me a summary", "give me an update",
+        "how are things", "how s it going", "hows it going", "how is it going",
+        "where do things stand", "where are we", "what s the status", "whats the status",
+        "what is the status", "what s up", "whats up", "what is up",
+        "what s new", "whats new", "what is new", "status update", "status report",
+        "daily status", "workspace status", "summarize everything", "summarize my", "summarize the",
+    ].any({ one => all.contains(" $one ") })
+}
+
+priv fn item_spoken(item: data.ActionItem) -> str {
+    let title = title_of(item)
+    if item.board_name == "" { title } else { "$title on ${item.board_name}" }
+}
+
+priv fn Known.card_spoken(k: Known, row: data.CardRow) -> str {
+    let proj = k.name_of(row.board)
+    if proj == "" { row.title.clone() } else { "${row.title} on $proj" }
+}
+
+priv fn join_named(names: Vec<str>, total: u64) -> str {
+    let shown = names.clone()
+    shown.truncate(2)
+    let rest = if total > shown.len() { ", and ${total - shown.len()} more" } else { "" }
+    "${std.text.join(shown, ", ")}$rest"
+}
+
+priv fn Known.what_waits(k: Known, named: Option<base.Id<base.of.Board>>) -> Answer {
+    let out = Answer { project: if named is .Some(b) { k.name_of(b) } else { "" } }
+    let waiting: Vec<data.ActionItem> = [item.clone() for item in k.needs.items if item.waits(k.now) && (named.is_none() || item.board_id == named)]
+    for item in waiting {
+        if k.leads_to(item) is .Some(place) {
+            out.facts.push(Fact { text: "${title_of(item)} waits for you", source: if item.board_name == "" { "Reviews" } else { item.board_name.clone() }, leads: place })
+        }
+    }
+    let scope_in = if out.project == "" { "" } else { " on ${out.project}" }
+    if waiting.is_empty() {
+        out.facts.push(Fact { text: "Nothing waits for you", source: if out.project == "" { "Home" } else { out.project.clone() }, leads: if named is .Some(b) { .Project(b) } else { .Home } })
+        out.says = "Nothing waits for you$scope_in right now."
+    } else if waiting.len() == 1 {
+        out.says = "1 item needs you: ${item_spoken(waiting[0])}."
+    } else {
+        let labels = [item_spoken(item) for item in waiting]
+        out.says = "${kit.counted(waiting.len(), "item")} need you: ${join_named(labels, waiting.len())}."
+    }
+    out.facts.truncate(MOST_FACTS)
+    out
+}
+
+priv fn Known.what_runs(k: Known, named: Option<base.Id<base.of.Board>>) -> Answer {
+    let out = Answer { project: if named is .Some(b) { k.name_of(b) } else { "" } }
+    let running: Vec<data.CardRow> = [row.clone() for row in k.cards() if row.agent is .Some(status) && status.is_active() && (named.is_none() || named == .Some(row.board))]
+    for row in running { out.facts.push(k.about_card(row)) }
+    let scope_in = if out.project == "" { "" } else { " on ${out.project}" }
+    if running.is_empty() {
+        out.facts.push(Fact { text: "No agent works now", source: if out.project == "" { "Work" } else { out.project.clone() }, leads: if named is .Some(b) { .Project(b) } else { .Work(.All) } })
+        out.says = "No agents are running$scope_in right now."
+    } else if running.len() == 1 {
+        out.says = "1 agent is running: ${k.card_spoken(running[0])}."
+    } else {
+        let labels = [k.card_spoken(row) for row in running]
+        out.says = "${kit.counted(running.len(), "agent")} are running: ${join_named(labels, running.len())}."
+    }
+    out.facts.truncate(MOST_FACTS)
+    out
+}
+
+priv fn Known.what_blocks(k: Known, named: Option<base.Id<base.of.Board>>) -> Answer {
+    let out = Answer { project: if named is .Some(b) { k.name_of(b) } else { "" } }
+    let labels: Vec<str> = []
+    let seen_cards: Vec<base.Id<base.of.Card>> = []
+    for item in k.needs.items {
+        if !item.waits(k.now) || !item.blocking { continue }
+        if named.is_some() && item.board_id != named { continue }
+        if item.what is .Card { row, .. } { seen_cards.push(row.id) }
+        labels.push(item_spoken(item))
+        if k.leads_to(item) is .Some(place) {
+            out.facts.push(Fact { text: "${title_of(item)} is blocked on you", source: if item.board_name == "" { "Reviews" } else { item.board_name.clone() }, leads: place })
+        }
+    }
+    for row in k.cards() {
+        if row.agent != .Some(.Failed) || seen_cards.contains(row.id) { continue }
+        if named.is_some() && named != .Some(row.board) { continue }
+        labels.push("${k.card_spoken(row)} (agent failed)")
+        out.facts.push(k.about_card(row))
+    }
+    if named.is_none() {
+        for pull in k.all_pulls() {
+            if pull.state != .Open || pull.checks != .Failing { continue }
+            labels.push("PR #${pull.number} ${pull.title} (checks failing)")
+            if data.BarePrKey.of(pull.url) is .Some(key) {
+                out.facts.push(Fact { text: "#${pull.number} ${pull.title}: checks failing", source: key.repo.clone(), leads: .Reviews(.Some(key)) })
+            }
+        }
+    }
+    let scope_in = if out.project == "" { "" } else { " on ${out.project}" }
+    if labels.is_empty() {
+        let non_blocking = [true for item in k.needs.items if item.waits(k.now) && (named.is_none() || item.board_id == named)].len()
+        out.facts.push(Fact { text: "No blockers right now", source: if out.project == "" { "Home" } else { out.project.clone() }, leads: if named is .Some(b) { .Project(b) } else { .Home } })
+        out.says = if non_blocking > 0 {
+            "No blockers$scope_in right now, though ${kit.counted(non_blocking, "item")} ${if non_blocking == 1 { "is" } else { "are" }} waiting for review."
+        } else {
+            "No blockers$scope_in right now."
+        }
+    } else if labels.len() == 1 {
+        out.says = "1 blocker: ${labels[0]}."
+    } else {
+        out.says = "${kit.counted(labels.len(), "blocker")}: ${join_named(labels, labels.len())}."
+    }
+    out.facts.truncate(MOST_FACTS)
+    out
+}
+
+priv fn Known.status_answer(k: Known, named: Option<base.Id<base.of.Board>>) -> Answer {
+    let out = Answer { project: if named is .Some(b) { k.name_of(b) } else { "" } }
+    let waiting: Vec<data.ActionItem> = [item.clone() for item in k.needs.items if item.waits(k.now) && (named.is_none() || item.board_id == named)]
+    let running: Vec<data.CardRow> = [row.clone() for row in k.cards() if row.agent is .Some(status) && status.is_active() && (named.is_none() || named == .Some(row.board))]
+    for item in waiting {
+        if out.facts.len() >= MOST_FACTS { break }
+        if k.leads_to(item) is .Some(place) {
+            out.facts.push(Fact { text: "${title_of(item)} waits for you", source: if item.board_name == "" { "Reviews" } else { item.board_name.clone() }, leads: place })
+        }
+    }
+    for row in running {
+        if out.facts.len() >= MOST_FACTS { break }
+        let fact = k.about_card(row)
+        if !out.facts.contains(fact) { out.facts.push(fact) }
+    }
+    if named.is_none() {
+        for pull in k.all_pulls() {
+            if out.facts.len() >= MOST_FACTS { break }
+            if pull.state != .Open { continue }
+            if data.BarePrKey.of(pull.url) is .Some(key) {
+                let fact = Fact { text: "#${pull.number} ${pull.title}", source: key.repo.clone(), leads: .Reviews(.Some(key)) }
+                if !out.facts.contains(fact) { out.facts.push(fact) }
+            }
+        }
+    }
+    out.says = k.status_summary(named)
+    if out.facts.is_empty() {
+        out.facts.push(Fact { text: out.says.clone(), source: if out.project == "" { "Home" } else { out.project.clone() }, leads: if named is .Some(b) { .Project(b) } else { .Home } })
+    }
+    out
+}
+
+/// Concise 1–2 sentence live summary of what waits, what's running, and open PRs.
+fn Known.status_summary(k: Known, named: Option<base.Id<base.of.Board>> = .None) -> str {
+    let waiting: Vec<data.ActionItem> = [item.clone() for item in k.needs.items if item.waits(k.now) && (named.is_none() || item.board_id == named)]
+    let running: Vec<data.CardRow> = [row.clone() for row in k.cards() if row.agent is .Some(status) && status.is_active() && (named.is_none() || named == .Some(row.board))]
+    let pr_count: u64 = if named.is_none() { k.open_pull_count() } else { 0 }
+    let parts: Vec<str> = []
+    if waiting.len() == 1 {
+        parts.push("1 item needs you: ${item_spoken(waiting[0])}.")
+    } else if waiting.len() > 1 {
+        parts.push("${kit.counted(waiting.len(), "item")} need you, including ${item_spoken(waiting[0])}.")
+    }
+    if running.len() == 1 {
+        parts.push("1 agent is running: ${k.card_spoken(running[0])}.")
+    } else if running.len() > 1 {
+        parts.push("${kit.counted(running.len(), "agent")} are running, including ${k.card_spoken(running[0])}.")
+    }
+    if pr_count > 0 {
+        parts.push("${kit.counted(pr_count, "pull request")} open.")
+    }
+    if !parts.is_empty() { return std.text.join(parts, " ") }
+    if named is .Some(bid) {
+        let name = k.name_of(bid)
+        if k.boards.boards.find({ b => b.id == bid }) is .Some(b) && b.open > 0 {
+            return "$name has ${kit.counted(b.open.to_u64(), "open task")} and nothing waiting or running."
+        }
+        return "$name is all quiet — nothing waiting or running."
+    }
+    let active = k.active_boards()
+    if !active.is_empty() {
+        let names = [b.name.clone() for b in active]
+        return "All quiet across ${join_named(names, active.len())} — nothing waiting or running."
+    }
+    "All quiet — nothing waiting or running right now."
+}
+
+priv fn Known.empty_memory_says(k: Known, scope: Option<base.Id<base.of.Board>>) -> str {
+    if scope is .Some(bid) {
+        let name = k.name_of(bid)
+        return "Nothing is saved in memory for $name yet. ${k.status_summary(.Some(bid))}"
+    }
+    "Nothing is saved in memory yet. ${k.status_summary()}"
 }
 
 /// How many percent of the asked words stand in a text, when it is enough to be about them.

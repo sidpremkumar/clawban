@@ -29,7 +29,7 @@ pub fn draw_list(mut v: ui.View<ListIn>, key: str, s: List, t: kit.Theme) {
         v.col("filters", ui.Box { gap: SIDE, pad: ui.Insets.xy(12.0, 10.0) }) { mut v =>
             kit.field(mut v, "search", "Search pull requests", s.query, kit.FieldLook { hint: "Search, or paste the link of any pull request", all_keys: true }, t, { move what => ListIn.Search { what: move what } })
             let on = tab_of(s.filter)
-            let tabs: Vec<str> = [if s.counts[i] > 0 && (i == on || s.width >= t.scaled(480.0)) { "${FILTERS[i].title()} ${s.counts[i]}" } else { FILTERS[i].title() } for i in 0..FILTERS.len()]
+            let tabs: Vec<str> = [if s.counts[i] > 0 && (i == on || FILTERS[i] is .NeedsYou || s.width >= t.scaled(480.0)) { "${FILTERS[i].title()} ${s.counts[i]}" } else { FILTERS[i].title() } for i in 0..FILTERS.len()]
             kit.segmented(mut v, "tabs", "Which ones", tabs, on, t, { pick => ListIn.Filter { ix: pick.ix, focus: pick.focus } }, std.num.max(s.width - 24.0, 200.0))
             if s.scope != .AllOpen || !s.filter_text.is_empty() {
                 let parts: Vec<str> = []
@@ -50,6 +50,7 @@ pub fn draw_list(mut v: ui.View<ListIn>, key: str, s: List, t: kit.Theme) {
             else if s.all.is_empty() && s.trouble() != "" { kit.empty_state(mut v, "empty", .Failed, "", "The pull requests can't be read", s.trouble(), t) { mut v => kit.button(mut v, "again", if s.is_reading { "Trying…" } else { "Try Again" }, kit.ButtonLook { busy: s.is_reading }, t, .Refresh) } }
             else if s.page.is_none() { kit.empty_state(mut v, "empty", .Loading, "", "Reading the pull requests…", "", t) { _ => } }
             else if s.all.is_empty() { kit.empty_state(mut v, "empty", .Empty, "arrow.triangle.pull", "No pull requests", t.dry("No sails in sight.", "The open ones of your boards' repositories show up here, and those of your cards."), t) { _ => } }
+            else if s.filter is .NeedsYou && s.query.value.trim_view().is_empty() { kit.empty_state(mut v, "empty", .Empty, "checkmark.circle", "Nothing needs your attention", "All ${s.counts[tab_of(.Open)]} open pull requests are already covered.", t) { mut v => kit.button(mut v, "open", "Show all open", kit.ButtonLook {}, t, .Filter { ix: tab_of(.Open), focus: .None }) } }
             else { kit.empty_state(mut v, "empty", .Empty, "line.3.horizontal.decrease", "No matching pull requests", "None of the ${s.all.len()} fit the tab and the search.", t) { mut v => kit.button(mut v, "clear", "Show all", kit.ButtonLook {}, t, .ClearSearch) } }
         }
     }
@@ -57,6 +58,8 @@ pub fn draw_list(mut v: ui.View<ListIn>, key: str, s: List, t: kit.Theme) {
 
 priv fn draw_line(mut v: ui.View<ListIn>, s: List, i: u64, t: kit.Theme) {
     match s.lines[i] {
+        .AttentionHeading { count } => draw_attention_heading(mut v, s, count, t)
+        .AttentionRow { at } => kit.held(mut v, s.all[at].pull.url, s.list, i, ui.Insets.xy(SIDE, 2.0)) { mut v => draw_attention_row(mut v, s, s.all[at], t) }
         .Heading { repo, count } => v.row("repo-$repo", ui.Box { gap: 6.0, align: .Center, pad: ui.Insets { left: 2.0 * SIDE, right: 2.0 * SIDE, top: 12.0, bottom: 4.0 } }) { mut v =>
             v.text("name", repo, t.words(mut v, .Micro, .TextFaint))
             v.text("count", "$count", t.words(mut v, .Micro, .TextFaint))
@@ -69,6 +72,66 @@ priv fn draw_line(mut v: ui.View<ListIn>, s: List, i: u64, t: kit.Theme) {
             }
         } else { draw_note(mut v, "cut-$repo", "GitHub has more open pull requests in this repository than are read here.", t) }
         .Row { at } => kit.held(mut v, s.all[at].pull.url, s.list, i, ui.Insets.xy(SIDE, 1.0)) { mut v => draw_row(mut v, s, s.all[at], t) }
+    }
+}
+
+priv fn draw_attention_heading(mut v: ui.View<ListIn>, s: List, count: u64, t: kit.Theme) {
+    v.row("attention-head", ui.Box { gap: 6.0, align: .Center, pad: ui.Insets { left: 2.0 * SIDE, right: 2.0 * SIDE, top: 10.0, bottom: 6.0 } }) { mut v =>
+        v.describe(0, "Needs your attention ($count)")
+        let asks = t.asking()
+        kit.symbol(mut v, "icon", "exclamationmark.circle.fill", t.icon(.Meta), t.color(.AmberText))
+        v.text("name", "Needs your attention", t.strong(mut v, .Meta, .Text))
+        v.row("count-pill", ui.Box { w: .Hug, pad: ui.Insets.xy(6.0, 1.5), style: v.style(ui.Style { bg: .Some(asks.color()), radius: kit.RADIUS_SM }) }) { mut v =>
+            v.text("count", "$count", v.style(ui.Style { font: t.font_in(.Micro, ui.FACE_BOLD), color: .Some(asks.foreground().color()) }))
+        }
+        v.space()
+        if s.filter is .Open {
+            kit.button(mut v, "focus-needs", "Only needs you", kit.ButtonLook { kind: .Bare }, t, .Filter { ix: tab_of(.NeedsYou), focus: .None })
+        } else if s.filter is .NeedsYou && s.counts[tab_of(.Open)] > count {
+            kit.button(mut v, "show-open", "All open (${s.counts[tab_of(.Open)]})", kit.ButtonLook { kind: .Bare }, t, .Filter { ix: tab_of(.Open), focus: .None })
+        }
+    }
+}
+
+priv fn draw_attention_row(mut v: ui.View<ListIn>, s: List, row: data.PullRow, t: kit.Theme) {
+    let p: view data.Pull = row.pull
+    let url = p.url.clone()
+    let has_words = s.drafts.contains(data.pull_key(p.url))
+    let attn = attention_of(p)
+    let shade = t.shade(attn.tone)
+    v.stack("row", ui.Box { h: kit.pt(t.scaled(ATTENTION_ROW)) }) { mut v =>
+        v.rect("tint", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.laid(shade, 0.06)), border_w: 1.0, border: .Some(t.laid(shade, 0.22)), radius: kit.RADIUS_MD }) })
+        v.decorative()
+        kit.pressable(mut v, "${named(p)}${if has_words { ", Unsent" } else { "" }}", kit.RowLook { chosen: url == s.picked, help: "${attn.reason} · ${screens.pulls.about(p, s.now)}" }, t, .Open { url: url.clone() })
+        for (key, by) in [(ui.KeyIn.Up, Step.Up), (.Down, .Down), (.Home, .First), (.End, .Last)] { v.on_key(key, ui.Mods {}, .Move { by }) }
+        v.on_key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Copy { url: url.clone() })
+        v.on_input { move e => if kit.menu_press(e).is_some() { .Send(.Menu { url: url.clone() }) } else { .Pass } }
+        v.row("over", ui.Box { h: .Fill, align: .Center, gap: 6.0, pad: ui.Insets { right: 6.0 } }) { mut v =>
+            v.col("face", ui.Box { w: .Fill, h: .Fill, justify: .Center, gap: 3.0, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                v.decorative()
+                v.row("top", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                    let (icon, tone, _) = screens.pulls.state_of(p)
+                    kit.symbol(mut v, "state", icon, t.icon(.Meta), t.color(tone))
+                    v.text("number", "#${p.number}", t.words(mut v, .Mono, .TextFaint))
+                    kit.row_name(mut v, screens.pulls.title_of(p), 1.0, t.strong(mut v, .Body, .Text))
+                    if s.width > 760.0 && screens.pulls.size_of(p) != "" { v.text("size", screens.pulls.size_of(p), t.words(mut v, .Mono, .TextFaint)) }
+                    if has_words { kit.badge(mut v, "begun", "Unsent", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Amber)), tip: "You wrote something here that GitHub doesn't have yet" }, t) }
+                }
+                v.row("reason", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                    kit.badge(mut v, "why", attn.reason, kit.BadgeLook { as_: .Pill, icon: attn.icon.clone(), tint: .Some(shade) }, t)
+                    kit.one_line(mut v, "repo", screens.pulls.repo_of(p), t.words(mut v, .Meta, .TextFaint))
+                    if s.width > 640.0 && p.by is .Some(by) && by != "" { v.text("by", "by $by", t.words(mut v, .Meta, .TextFaint)) }
+                    if screens.pulls.is_live(p) && !(p.checks is .None) { kit.dot(mut v, "checks", 7.0, t.color(screens.pulls.checks_of(p).0)) }
+                }
+            }
+            if row.card is .Some(card) {
+                let tip = if row.card_title == "" { "Show its card" } else { "Show its card, ${row.card_title}" }
+                if s.width > 900.0 && row.card_title != "" { v.row("of", ui.Box { w: kit.pt(t.scaled(150.0)) }) { mut v => v.decorative(); kit.one_line(mut v, "card", row.card_title, t.words(mut v, .Micro, .TextFaint)) } }
+                kit.icon_button(mut v, "card", "Show the card of #${p.number}", "rectangle.on.rectangle", kit.ButtonLook { tip }, t, .Do(.Card(card)))
+            }
+            kit.button(mut v, "action", attn.action, kit.ButtonLook { icon: attn.icon, tint: .Some(shade), tip: "${attn.action} #${p.number} (${attn.reason})" }, t, .Open { url: url.clone() })
+            kit.copy_button(mut v, "Copy the link of #${p.number}", s.copied.is_on(p.url), t, .Copy { url: p.url.clone() })
+        }
     }
 }
 

@@ -60,9 +60,11 @@ fn Mac.heed_command(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
                 a.window.act(.App(.AssistBar { words: words.clone(), here }), false, .UiGesture)
                 a.window.owes(.Assist, n)
             }
-            .Say { text } => {
+            .Say { text, aloud, quick } => {
                 a.window.chats.asks.push(.Say { text: text.clone() })
-                if a.window.command.bar.is_heard() { a.window.speaks_answer(text) }
+                if aloud {
+                    if quick { a.window.speaks_quick(text) } else { a.window.speaks_answer(text) }
+                }
             }
             .Hush => a.window.hushes_voice()
             .Allow => a.window.allows_voice()
@@ -331,14 +333,14 @@ fn draw_command_pill(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
         }
     }
 }
-/// While somebody speaks and the bar is closed: over the bar as it rests, under the top bar when the small button sits there, or over the bottom of the window where it doesn't.
+/// While somebody speaks and the bar is closed: centered horizontally below the top bar, never overlapping the toolbar or a composer.
 fn draw_command_voice(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     if w.command.bar.is_open() || w.command.bar.wave().is_none() { return }
-    let is_small = w.rests() == .Pill
-    let pad = if is_small { ui.Insets { top: kit.TOP_BAR + kit.SPACE_SM, right: kit.SPACE_LG } } else { ui.Insets { left: w.side.wide() + kit.SPACE_LG, right: kit.SPACE_LG, bottom: kit.SPACE_SM } }
+    let pad = ui.Insets { left: kit.SPACE_LG, top: kit.TOP_BAR + kit.SPACE_SM, right: kit.SPACE_LG }
+    let look = kit.coming(ui.Style { overlay: true, blocks_input: false }, kit.COMING, -6.0, t.look is .Light)
     v.scope("command_voice", { move what: screens.command.In => Msg.Command { what: move what } }) { mut v =>
-        v.row("place", ui.Box { w: .Fill, h: .Fill, justify: if is_small { .End } else { .Center }, align: if is_small { .Start } else { .End }, pad, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
-            screens.command.draw_voice(mut v, "all", w.command.bar, t, is_small)
+        v.row("place", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Start, pad, style: v.style(look) }) { mut v =>
+            screens.command.draw_voice(mut v, "all", w.command.bar, t, w.rests() == .Pill)
         }
     }
 }

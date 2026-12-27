@@ -1,0 +1,64 @@
+/// How a deckhand comes aboard: where the board's agents work, on a branch of its own, told its instructions and the card.
+namespace crew
+
+priv fn reviewer() -> data.Deckhand {
+    data.Deckhand { column: id_of<base.of.Column>(1), id: id_of<base.of.Deckhand>(1), name: "Second Mate", needs_pull: .Some(true), since: NOW, instructions: "Review the pull request and leave comments." }
+}
+/// The card has an agent with a branch and a pull request, and the board this deckhand.
+priv fn aboard(rex: bool, hand: data.Deckhand) -> data.Workspace {
+    let w: data.Workspace = world(rex)
+    w.boards[0].value.columns = [json.keep(data.Column { id: id_of<base.of.Column>(1), name: "In Review", role: .Review })]
+    w.boards[0].value.deckhands = [json.keep(hand.clone())]
+    let agent: data.Agent = an_agent(.Completed)
+    agent.branch = .Some("clawban/do-it-abab")
+    if rex { agent.runtime = .Some(.Rex) }
+    agent.pull_requests = [json.keep(data.PullRequest { number: 7, state: .Some(.Open), url: "https://github.com/acme/garden/pull/7" }), json.keep(data.PullRequest { number: 6, state: .Some(.Closed), url: "https://github.com/acme/garden/pull/6" })]
+    w.cards[0].value.agent = .Some(json.keep(agent))
+    w
+}
+priv fn hand_of(w: data.Workspace) -> outside.Launch fails { data.Refused } { deckhand_launch(w, data.Settings {}, id_of<base.of.Card>(1), id_of<base.of.Deckhand>(1), fence())? }
+priv fn hand_refused(w: data.Workspace) -> str { try { let _ = hand_of(w)?; "" } catch { data.Refused { why, .. } => why.clone() } }
+
+test "a deckhand starts where the board's agents work, from the card's branch, told its instructions and the card" {
+    let t3: outside.Launch = hand_of(aboard(false, reviewer()))?
+    let .T3 { project, .. } = t3.works_in else { assert false; return }
+    assert project.text == "p-1" && t3.title == "[🦞 Work] Second Mate: Do it" && t3.worktree == .Git && t3.base_branch == "clawban/do-it-abab"
+    let branch: str = if t3.branch is .Some(one) { one.clone() } else { "" }
+    std.test.assert_eq(branch, branch, "clawban/deckhand-second-mate-abab-0")
+    assert t3.prompt.contains("You are Second Mate, a deckhand") && t3.prompt.contains("came to In Review") && t3.prompt.contains("Review the pull request and leave comments.")
+    assert t3.prompt.contains("# Do it\n\nSoon") && t3.prompt.contains("Pull requests: https://github.com/acme/garden/pull/7\n") && !t3.prompt.contains("pull/6")
+    assert t3.prompt.contains("from the card's branch clawban/do-it-abab") && t3.prompt.contains(DECKHAND_ROLE)
+    // Its own model, else the board's agents'.
+    let own: data.Deckhand = reviewer()
+    own.model = .Some(json.keep(model("gpt-6")))
+    let modelled: outside.Launch = hand_of(aboard(false, own))?
+    assert modelled.model == .Some("gpt-6") && modelled.works_in is .T3 { provider: .Some(p), .. } && p == "codex"
+    // In Rex the card's words are marked, and the pane is the card's.
+    let in_rex: data.Deckhand = reviewer()
+    in_rex.rex = .Some(json.keep(data.RexChoice { cli: .Codex }))
+    let rex: outside.Launch = hand_of(aboard(true, in_rex))?
+    let .Rex { cli, owner, .. } = rex.works_in else { assert false; return }
+    assert cli == .Codex && owner.seat == .Card(id_of<base.of.Card>(1)) && rex.title == "Second Mate: Do it" && rex.worktree == .Clove && rex.prompt.contains(fence().block("Soon"))
+    // Without an agent's branch it starts from the base branch, and the next run of the card gets another branch.
+    let plain: data.Workspace = aboard(false, reviewer())
+    plain.cards[0].value.agent = .None
+    plain.cards[0].value.deckhand_runs = [json.keep(data.DeckhandRun { arrived: NOW, column: id_of<base.of.Column>(1), deckhand: id_of<base.of.Deckhand>(1), name: "Second Mate", started_at: NOW, state: .Failed })]
+    let fresh: outside.Launch = hand_of(plain)?
+    assert fresh.base_branch == "main" && fresh.branch == .Some("clawban/deckhand-second-mate-abab-1") && !fresh.prompt.contains("Pull requests")
+}
+
+test "a deckhand that is let go, switched off, or on a card that is going doesn't start, and says why" {
+    let gone: data.Workspace = aboard(false, reviewer())
+    gone.boards[0].value.deckhands = []
+    assert hand_refused(gone) == "That deckhand isn't on the board any more."
+    assert hand_refused(aboard(false, data.Deckhand { on: false, ..reviewer() })) == "That deckhand is switched off."
+    let going: data.Workspace = aboard(false, reviewer())
+    going.cards[0].value.pending_archive = true
+    assert hand_refused(going) == "That card is being deleted."
+    let theirs: data.Workspace = aboard(false, reviewer())
+    theirs.cards[0].value.hands_off = .Some(true)
+    assert hand_refused(theirs) == "The user handles this card themselves, so the deckhand stayed ashore."
+    let nowhere: data.Workspace = aboard(false, reviewer())
+    nowhere.boards[0].value.t3 = .None
+    assert hand_refused(nowhere) == "Link the board to a project or repo in Board Settings first."
+}

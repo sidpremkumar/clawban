@@ -29,7 +29,7 @@ pub shareable service Keeper {
     fn is_away(folder: files.Folder, name: str) -> bool fails { files.Failed };
 }
 
-@derive(Copy, Eq) pub enum Which { Data, Icons, Logs, Digests, Renders, Asks, Attachments }
+@derive(Copy, Eq) pub enum Which { Data, Icons, Photos, Logs, Digests, Renders, Asks, Attachments }
 
 /// What the journal of each board has, the boards whose rows have to be written anew, and those whose rows can't be read.
 pub struct Diaries { pub journal: store.Journal = store.Journal.new(), pub torn: Vec<base.Id<base.of.Board>> = [], pub unread: Vec<base.Id<base.of.Board>> = [] }
@@ -92,7 +92,7 @@ priv fn from_store<T>(move came: Result<T, store.NotSaved>) -> T fails { data.Re
 priv fn folder_in(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>, home: str, which: Which) -> files.Folder needs { std.sys.Fs } fails { data.Refused } {
     if home != place.path() { fail data.Refused { why: "Nothing was changed. These boards are from another folder." } }
     let found: Result<files.Folder, files.Failed> = Shared.with_mutex(held) { mut h =>
-        try { match which { .Data => h.folder.clone(), .Icons => h.inner(.Icons)?, .Logs => h.inner(.Logs)?, .Digests => h.inner(.Digests)?, .Renders => h.inner(.Renders)?, .Asks => h.inner(.Asks)?, .Attachments => h.inner(.Attachments)? } }
+        try { match which { .Data => h.folder.clone(), .Icons => h.inner(.Icons)?, .Photos => h.inner(.Photos)?, .Logs => h.inner(.Logs)?, .Digests => h.inner(.Digests)?, .Renders => h.inner(.Renders)?, .Asks => h.inner(.Asks)?, .Attachments => h.inner(.Attachments)? } }
     }
     match move found { .Ok(folder) => folder, .Err(e) => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
 }

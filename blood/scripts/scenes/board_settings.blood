@@ -3,8 +3,12 @@ namespace scenes
 
 fn made_up_sheet(t: kit.Theme) -> screens.board_settings.Screen {
     let columns: Vec<json.Kept<data.Column>> = []
-    for (n, name, role) in [(1u64, "To Do", data.ColumnRole.Todo), (2, "Under way", .InProgress), (3, "Ashore", .Done)] { columns.push(json.keep(data.Column { id: id(n), name: name.clone(), role })) }
-    let page = data.BoardPage { board: data.Board { created_at: NOW, id: id(1), name: "Harbour", symbol: "shippingbox", sort_order: json.Order { value: 1.0 }, columns, captain_instructions: .Some("Tie up every open thread before you sail.") } }
+    for (n, name, role) in [(1u64, "To Do", data.ColumnRole.Todo), (2, "Under way", .InProgress), (4, "In Review", .Review), (3, "Ashore", .Done)] { columns.push(json.keep(data.Column { id: id(n), name: name.clone(), role })) }
+    let deckhands: Vec<json.Kept<data.Deckhand>> = [
+        json.keep(data.Deckhand { column: id(4), id: id(20), name: "Quartermaster", needs_pull: .Some(true), since: NOW, instructions: "Read the pull request against the card's notes. Leave one comment with what is missing, or say that it is ready." }),
+        json.keep(data.Deckhand { column: id(3), id: id(21), name: "Old Salt", on: false, seed: 2, label: .Some("docs"), since: NOW, instructions: "Write down in the changelog what came ashore." }),
+    ]
+    let page = data.BoardPage { board: data.Board { created_at: NOW, id: id(1), name: "Harbour", symbol: "shippingbox", sort_order: json.Order { value: 1.0 }, columns, deckhands, captain_instructions: .Some("Tie up every open thread before you sail.") } }
     screens.board_settings.Screen.new(ui.key("window").child("scene").child("all").child("sheet"), SETTINGS_SLOT, page, 1, data.Settings {}, t, ui.key("window").child("scene").child("all").child("above"))
 }
 

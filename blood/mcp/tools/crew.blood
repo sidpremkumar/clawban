@@ -85,6 +85,22 @@ priv fn tell_minion(call: Call) -> Said needs { data.Engine } fails { data.Refus
     said(with_notes(words, answer), ToldInfo { board: board.id.text(), thread_id: seat_of(board.minion) })?
 }
 
+/// The Harbour Master hands a board's captain work. Nobody is started for it: a board without a captain is the user's to start.
+priv fn tell_captain(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    if call.by != .Harbour { fail refused("clawban_tell_captain is for the Harbour Master. Ask a captain with clawban_ask_board_mate.") }
+    let board: data.Board = call.board(call.words("board")? ?? "")?.board
+    let text: str = call.needed("message")?
+    if board.captain.is_none() { fail refused(no_captain(board.name)) }
+    let answer: data.Answer = call.act("tell", .Crew(.Tell { board: board.id, seat: .Captain, card: .None, text, notes: [] }))?
+    let words: str = if is_dry(answer) { dry("the captain of \"${board.name}\" would have been told") } else {
+        "Handed to the captain of \"${board.name}\" (thread ${seat_of(board.captain)}). It replies in its own chat (${captain_link(board.id)}); check on it later with clawban_board_status or clawban_ask_board_mate."
+    }
+    said(with_notes(words, answer), ToldInfo { board: board.id.text(), thread_id: seat_of(board.captain) })?
+}
+
+/// What the Harbour Master hears of a board without a captain. It starts none: that is the user's press.
+fn no_captain(name: str) -> str { "\"$name\" has no captain, so nothing was sent. Tell the user they can start one in that board's captain panel; don't start one yourself." }
+
 priv fn tell_mission_mate(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
     let board: data.Board = call.board_or_own()?.board
     let text: str = call.needed("text")?

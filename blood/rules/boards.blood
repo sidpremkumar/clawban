@@ -32,7 +32,10 @@ priv fn board_command(mut boards: data.Workspace, settings: data.Settings, comma
             let b: u64 = board_at(boards, board)?
             if picture_in(edits, by)? is .Some(path) { next.push(read_picture(board, path)) }
             let new: data.Board = boards.boards[b].value.clone()
-            for edit in edits { edit_board(mut new, edit)? }
+            for edit in edits {
+                // They start agents by themselves, so only the user signs one on.
+                if edit is .Deckhands(list) { if by != .User { fail no(ONLY_THE_USER) } else { set_deckhands(mut new, list, now)? } } else { edit_board(mut new, edit)? }
+            }
             boards.boards[b].value = new
         }
         .Complete { board, done } => {
@@ -173,7 +176,7 @@ priv fn try_out(boards: data.Workspace, command: data.BoardCommand, by: data.Cal
             check_hooks_caller(edits, by)?
             let _ = picture_in(edits, by)?
             let new: data.Board = boards.boards[board_at(boards, board)?].value.clone()
-            for edit in edits { edit_board(mut new, edit)? }
+            for edit in edits { if edit is .Deckhands(list) { set_deckhands(mut new, list, now)? } else { edit_board(mut new, edit)? } }
         }
         _ => {}
     }
@@ -322,6 +325,8 @@ priv fn edit_board(mut board: data.Board, edit: data.BoardEdit) fails { data.Ref
             if tidy != board.pr_labels { board.pr_label_error = .None }
             board.pr_labels = tidy
         }
+        // Only a board that is there has any: `set_deckhands`, by an `Edit`.
+        .Deckhands(_) => fail no("A board gets its deckhands once it is there, in Board Settings.")
         // One that is a review board already keeps what it has.
         .Review(on) => { if !on { board.review = .None } else if board.review.is_none() { board.review = .Some(json.keep(data.ReviewConfig {})) } }
         .LifecycleHooks(hooks) => {

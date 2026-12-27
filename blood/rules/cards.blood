@@ -39,6 +39,8 @@ priv fn card_command(mut boards: data.Workspace, command: data.CardCommand, by: 
                 new.dirty = new.dirty || syncs(new, boards.boards[board_at(boards, new.board_id)?].value)
             }
             boards.cards[i].value = new
+            // The engine reads each file and saves it with the boards, or nothing of this is saved.
+            for edit in edits { if edit is .PhotoFrom { path } { next.push(.Card(.Edit { card, edits: [.PhotoFrom { path: path.clone() }] })) } }
         }
         .Move { card, column, before } => {
             // Only the user drops a card at the end. Whoever else names no place means the column, and the latest comes first.
@@ -145,6 +147,8 @@ priv fn usual_column(board: data.Board) -> base.Id<base.of.Column> fails { data.
 }
 
 priv fn edit_card(mut card: data.Card, edits: Vec<data.CardEdit>, boards: data.Workspace, by: data.Caller) fails { data.Refused } {
+    // Those that are still to come from their files.
+    let coming: u64 = 0
     for edit in edits {
         match edit {
             .Title(title) => {
@@ -174,8 +178,33 @@ priv fn edit_card(mut card: data.Card, edits: Vec<data.CardEdit>, boards: data.W
                 card.mission_id = mission
             }
             .TitleFollowsThread(on) => { card.title_follows_thread = flag(on) }
+            .PhotoFrom { path } => {
+                if by != .User { fail no(ONLY_THE_USER_PHOTOS) }
+                if !path.starts_with("/") { fail no("A photo needs its whole path.") }
+                coming += 1
+                if card.photos.len() + coming > data.MOST_PHOTOS { fail no(TOO_MANY_PHOTOS) }
+            }
+            .AddPhoto(photo) => {
+                if by != .Clawban { fail no(ONLY_THE_USER_PHOTOS) }
+                if card.photos.len() >= data.MOST_PHOTOS { fail no(TOO_MANY_PHOTOS) }
+                if !is_photo_name(photo.file_name) { fail no("That is no name of a photo's file.") }
+                if !card.photos.any({ one => one.value.file_name == photo.file_name }) { card.photos.push(json.keep(photo.clone())) }
+            }
+            // One that went already is gone all the same.
+            .RemovePhoto(name) => {
+                if by != .User { fail no(ONLY_THE_USER_PHOTOS) }
+                card.photos.retain { one => one.value.file_name != name }
+            }
         }
     }
+}
+
+priv const ONLY_THE_USER_PHOTOS: str = "Only the user adds and removes a card's photos, in Clawban."
+priv const TOO_MANY_PHOTOS: str = "A card has at most ${data.MOST_PHOTOS} photos. Remove one first."
+
+/// A name that the engine made: it leads nowhere out of `photos`.
+fn is_photo_name(name: str) -> bool {
+    !name.is_empty() && name.len() <= 100 && !name.starts_with(".") && std.bytes.of_str(name).all({ b => std.text.is_ascii_alnum(b) || b == '-' || b == '.' })
 }
 
 /// One that syncs stays, out of sight, until its issue is in Linear's archive.

@@ -315,3 +315,96 @@ pub fn Known.column_name(k: Known, board: base.Id<base.of.Board>, column: Option
     let .Some(id) = column else { return "" }
     if k.columns_of(board).find({ c => c.id == id }) is .Some(col) { col.name.clone() } else { "" }
 }
+
+/// Distinct open pull requests across `pulls`, cards, and pending review items.
+fn Known.open_pull_count(k: Known) -> u64 {
+    let seen: Vec<str> = []
+    for pull in k.all_pulls() {
+        if pull.state == .Open && !seen.contains(pull.url) { seen.push(pull.url.clone()) }
+    }
+    for item in k.needs.items {
+        if item.waits(k.now) && item.what is .Review { url, .. } && !seen.contains(url) { seen.push(url.clone()) }
+    }
+    seen.len()
+}
+
+/// Concise spoken confirmation after opening `place` via voice, with live counts when available.
+fn Known.describe_opened(k: Known, place: FlowPlace, target_title: str = "") -> str {
+    match place {
+        .Home => {
+            let waiting = [true for item in k.needs.items if item.waits(k.now)].len()
+            if waiting == 0 { "Opened Home — nothing waiting for you." }
+            else { "Opened Home — ${kit.counted(waiting, "item")} ${if waiting == 1 { "needs" } else { "need" }} you." }
+        }
+        .Work(.All) => {
+            let active = [true for row in k.cards() if row.agent is .Some(st) && st.is_active()].len()
+            if active > 0 { return "Opened Work — ${kit.counted(active, "agent")} running." }
+            let open: u64 = 0
+            for b in k.boards.boards { if !b.completed && b.review.is_none() { open += b.open.to_u64() } }
+            if open > 0 { "Opened Work — ${kit.counted(open, "open task")}." } else { "Opened Work." }
+        }
+        .Work(.Mission { board, mission }) => {
+            let proj = k.name_of(board)
+            for (bid, rows) in k.missions {
+                if bid != board { continue }
+                if rows.find({ r => r.mission.id == mission }) is .Some(row) {
+                    return if proj == "" { "Opened ${row.mission.title}." } else { "Opened ${row.mission.title} on $proj." }
+                }
+            }
+            if target_title != "" { "Opened $target_title." } else if proj != "" { "Opened mission on $proj." } else { "Opened mission." }
+        }
+        .Project(id) => {
+            let name = k.name_of(id)
+            let label = if name != "" { name } else if target_title != "" { target_title.clone() } else { "project" }
+            if k.boards.boards.find({ b => b.id == id }) is .Some(b) {
+                let waiting = b.waiting(k.now).to_u64()
+                let open = b.open.to_u64()
+                if waiting > 0 && open > 0 { return "Opened $label — ${kit.counted(waiting, "item")} waiting, $open open." }
+                if waiting > 0 { return "Opened $label — ${kit.counted(waiting, "item")} waiting." }
+                if b.at_work > 0 { return "Opened $label — ${kit.counted(b.at_work.to_u64(), "agent")} working." }
+                if open > 0 { return "Opened $label — ${kit.counted(open, "open task")}." }
+            }
+            "Opened $label."
+        }
+        .Task(id, pane) => {
+            if k.cards().find({ r => r.id == id }) is .Some(row) {
+                let stand = stands(row)
+                let what = if pane == .Chat { "chat for ${row.title}" } else { row.title.clone() }
+                return if stand != "" { "Opened $what — $stand." } else { "Opened $what." }
+            }
+            if target_title != "" { "Opened $target_title." } else { "Opened task." }
+        }
+        .Reviews(.None) => {
+            let count = k.open_pull_count()
+            if count == 0 { "Opened Reviews — no pull requests waiting." }
+            else { "Opened Reviews — ${kit.counted(count, "pull request")} waiting." }
+        }
+        .Reviews(.Some(key)) => {
+            if k.all_pulls().find({ p => data.BarePrKey.of(p.url) == .Some(key.clone()) }) is .Some(pull) {
+                return "Opened pull request #${key.number}, ${pull.title}."
+            }
+            for item in k.needs.items {
+                if item.what is .Review { url, title } && data.BarePrKey.of(url) == .Some(key.clone()) {
+                    return "Opened pull request #${key.number}, $title."
+                }
+            }
+            "Opened pull request #${key.number}."
+        }
+        .Graph => {
+            let active = [true for row in k.cards() if row.agent is .Some(st) && st.is_active()].len()
+            if active > 0 { "Opened Graph — ${kit.counted(active, "agent")} active." } else { "Opened Graph." }
+        }
+        .Workshop => "Opened Workshop."
+        .Memory(board) => {
+            let name = k.name_of(board)
+            if name != "" { "Opened Memory for $name." } else { "Opened Memory." }
+        }
+        .Setting(id) => {
+            if id == "" { "Opened Settings." }
+            else if target_title != "" && target_title != "Settings" { "Opened Settings — $target_title." }
+            else { "Opened $id settings." }
+        }
+        .Tour => "Opened Getting Started."
+        .Live(_, _) => if target_title != "" { "Opened $target_title." } else { "Opened app." }
+    }
+}
