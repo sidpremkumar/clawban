@@ -4,23 +4,28 @@
 namespace screens.graph
 
 /// Geometry of node cards and layered tiers at 100% zoom.
-pub const NODE_W: f32 = 232.0
+pub const NODE_W: f32 = 216.0
 pub const NODE_H: f32 = 76.0
-pub const GAP_X: f32 = 64.0
+pub const GAP_X: f32 = 48.0
 pub const GAP_Y: f32 = 14.0
-pub const PAD_X: f32 = 20.0
+pub const PAD_X: f32 = 16.0
 pub const PAD_Y: f32 = 18.0
 /// Hard recursion / lineage depth cap against cyclic or malformed parent references.
 pub const MAX_DEPTH: u32 = 6
+/// Sentinel board id for the unified All Projects hub tree.
+pub const HUB_BOARD_ID: base.Id<base.of.Board> = base.Id { uuid: std.Uuid { hi: 0, lo: 0 } }
+/// Node id of the top-level Clawban hub in All boards mode.
+pub const HUB_NODE_ID: str = "hub-all"
 
 /// Which nodes are included in the topology.
 @derive(Copy, Eq, Show) pub enum Scope { ActiveOnly, IncludeDone }
 
 /// What role a node plays in Clawban's orchestration hierarchy.
-@derive(Copy, Eq, Show) pub enum NodeKind { Board, Minion, MissionMate, Worker, Thread }
+@derive(Copy, Eq, Show) pub enum NodeKind { Hub, Board, Minion, MissionMate, Worker, Thread }
 
 pub fn NodeKind.eyebrow(kind: NodeKind) -> str {
     match kind {
+        .Hub => "CLAWBAN"
         .Board => "CAPTAIN"
         .Minion => "MINION"
         .MissionMate => "MISSION MATE"
@@ -31,6 +36,7 @@ pub fn NodeKind.eyebrow(kind: NodeKind) -> str {
 
 pub fn NodeKind.icon(kind: NodeKind) -> str {
     match kind {
+        .Hub => "point.3.connected.trianglepath.dotted"
         .Board => "crown"
         .Minion => "cpu"
         .MissionMate => "flag"
@@ -80,6 +86,7 @@ pub fn NodeStatus.text_tone(status: NodeStatus) -> kit.Tone {
 
 /// Where clicking a node navigates in Clawban.
 @derive(Eq) pub enum NodeTarget {
+    Overview
     Captain { board: base.Id<base.of.Board> }
     Minion { board: base.Id<base.of.Board> }
     MissionMate { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }
@@ -102,6 +109,9 @@ pub fn NodeStatus.text_tone(status: NodeStatus) -> kit.Tone {
     pub model: str = ""
     pub pr: Option<PrChip> = .None
     pub target: NodeTarget
+    pub has_children: bool = false
+    pub is_collapsed: bool = false
+    pub hidden_descendants: u64 = 0
     pub x: f32 = 0.0
     pub y: f32 = 0.0
     pub w: f32 = NODE_W
@@ -126,11 +136,12 @@ pub fn NodeStatus.text_tone(status: NodeStatus) -> kit.Tone {
     pub is_delegated: bool = false
 }
 
-/// One board's complete laid-out hierarchy tree.
+/// One board's (or unified fleet's) complete laid-out hierarchy tree.
 @derive(Eq) pub struct BoardTree {
     pub board_id: base.Id<base.of.Board>
     pub board_name: str
     pub symbol: str
+    pub is_unified: bool = false
     pub nodes: Vec<GraphNode> = []
     pub edges: Vec<GraphEdge> = []
     pub width: f32 = 0.0
@@ -176,6 +187,7 @@ pub struct TopologySource {
     pub threads: Vec<data.Thread> = []
     pub project: Option<base.Id<base.of.Board>> = .None
     pub scope: Scope = .ActiveOnly
+    pub collapsed: Set<str> = Set.new()
     pub now: base.Moment = base.Moment { ms: 0 }
 }
 
@@ -197,22 +209,32 @@ pub fn build_topology(src: TopologySource) -> Topology {
     let node_by_thread: Map<str, (base.Id<base.of.Board>, str)> = Map.new()
 
     let visible = visible_boards(src.boards, src.project, src.scope)
-    let trees: Vec<BoardTree> = []
+    let board_trees: Vec<BoardTree> = []
     for row in visible {
         let page = find_board_page(src.pages, row.id)
         let mission_page = find_missions_page(src.missions, row.id)
         let tree = build_board_tree(row, page, mission_page, src.boards.agents, need_cards, need_missions, src.scope, src.now, mut node_by_thread)
-        trees.push(tree)
+        board_trees.push(tree)
     }
 
     // Attach linked / delegated child T3 threads into their parent's board tree.
     let attached_keys: Set<str> = Set.new()
-    attach_child_threads(all_threads, src.scope, mut node_by_thread, mut trees, mut attached_keys)
+    attach_child_threads(all_threads, src.scope, mut node_by_thread, mut board_trees, mut attached_keys)
 
-    // Lay out each board tree deterministically and compute active-branch flow + counts.
+    let total_boards = board_trees.len()
+    // In All boards mode, link every board together into one unified graph rooted at the Clawban hub.
+    let trees: Vec<BoardTree> = if src.project is .None && !board_trees.is_empty() {
+        [unify_board_trees(board_trees)]
+    } else {
+        board_trees
+    }
+
+    // Compute active-branch flow on the full tree first (so collapsed active branches retain live incoming veins),
+    // prune collapsed subtrees with "+N" hidden descendant badges, then lay out the visible nodes cleanly.
     for tree in mut trees {
+        compute_flow_and_counts(mut tree, total_boards)
+        apply_collapse(mut tree, src.collapsed)
         layout_tree(mut tree)
-        compute_flow_and_counts(mut tree)
         out.total_running += tree.running
         out.total_waiting += tree.waiting
         out.total_workers += tree.workers
@@ -224,7 +246,7 @@ pub fn build_topology(src: TopologySource) -> Topology {
         if find_board_page(src.pages, bid) is .Some(p) && p.board.t3 is .Some(t3) { .Some(t3.value.project_id.clone()) } else { .None }
     } else { .None }
     let (unlinked, unlinked_hidden) = build_unlinked(all_threads, owned_threads, attached_keys, project_filter, src.scope)
-    out.total_boards = trees.len()
+    out.total_boards = total_boards
     out.total_unlinked = count_unlinked(unlinked)
     out.hidden_done += unlinked_hidden
     out.trees = trees
@@ -692,11 +714,103 @@ priv fn place_subtree(u: u64, top_y: f32, children: [Vec<u64>], heights: [f32], 
     }
 }
 
+/// Combines per-board trees into one unified fleet tree rooted at the top-level Clawban / All Projects hub.
+priv fn unify_board_trees(board_trees: Vec<BoardTree>) -> BoardTree {
+    let hub = GraphNode {
+        id: HUB_NODE_ID.clone()
+        parent_id: .None
+        board_id: .None
+        kind: .Hub
+        tier: 0
+        title: "All Projects"
+        subtitle: kit.counted(board_trees.len(), "board")
+        status: .Idle
+        status_label: "All quiet"
+        model: kit.counted(board_trees.len(), "board")
+        target: .Overview
+    }
+    let unified = BoardTree {
+        board_id: HUB_BOARD_ID
+        board_name: "All Projects"
+        symbol: "point.3.connected.trianglepath.dotted"
+        is_unified: true
+        nodes: [hub]
+    }
+    for bt in board_trees {
+        unified.hidden_done += bt.hidden_done
+        let board_root = "board-${bt.board_id.text()}"
+        for node in bt.nodes {
+            if node.id == board_root {
+                unified.nodes.push(GraphNode { parent_id: .Some(HUB_NODE_ID.clone()), tier: 1, ..node.clone() })
+            } else {
+                unified.nodes.push(node.clone())
+            }
+        }
+        unified.edges.push(GraphEdge { from_id: HUB_NODE_ID.clone(), to_id: board_root, from_tier: 0, to_tier: 1 })
+        for e in bt.edges { unified.edges.push(e.clone()) }
+    }
+    unified
+}
+
+/// Annotates `has_children`, `is_collapsed`, and `hidden_descendants` on every node, then prunes hidden subtrees.
+priv fn apply_collapse(mut tree: BoardTree, collapsed: Set<str>) {
+    if tree.nodes.is_empty() { return }
+    let n = tree.nodes.len()
+    let index_of: Map<str, u64> = Map.new()
+    for i in 0..n { index_of.insert(tree.nodes[i].id.clone(), i) }
+
+    let children: Vec<Vec<u64>> = [[] for _ in 0..n]
+    let has_parent: Vec<bool> = [false for _ in 0..n]
+    for e in tree.edges {
+        let (.Some(u), .Some(v)) = (index_of.lookup(e.from_id), index_of.lookup(e.to_id)) else { continue }
+        if u == v || has_parent[v] { continue }
+        children[u].push(v)
+        has_parent[v] = true
+    }
+
+    let hidden: Set<str> = Set.new()
+    for i in 0..n {
+        let has_kids = !children[i].is_empty()
+        tree.nodes[i].has_children = has_kids
+        if has_kids && collapsed.contains(tree.nodes[i].id) {
+            tree.nodes[i].is_collapsed = true
+            let desc = collect_descendants(i, children, tree.nodes)
+            tree.nodes[i].hidden_descendants = desc.len()
+            for id in desc { let _ = hidden.insert(id.clone()) }
+        }
+    }
+
+    if !hidden.is_empty() {
+        tree.nodes.retain({ node => !hidden.contains(node.id) })
+        tree.edges.retain({ e => !hidden.contains(e.from_id) && !hidden.contains(e.to_id) })
+    }
+}
+
+/// Collects all strict descendant node ids under index `root` (cycle-safe BFS).
+priv fn collect_descendants(root: u64, children: [Vec<u64>], nodes: [GraphNode]) -> Vec<str> {
+    let seen: Set<u64> = Set.new()
+    let _ = seen.insert(root)
+    let out: Vec<str> = []
+    let frontier: Vec<u64> = children[root].clone()
+    for _ in 0..nodes.len() {
+        if frontier.is_empty() { break }
+        let next: Vec<u64> = []
+        for u in frontier {
+            if !seen.insert(u) { continue }
+            out.push(nodes[u].id.clone())
+            for k in children[u] { if !seen.contains(k) { next.push(k) } }
+        }
+        frontier = next
+    }
+    out
+}
+
 /// Propagates active/waiting flags upward along edges so living veins pulse along the full running lineage.
-priv fn compute_flow_and_counts(mut tree: BoardTree) {
+priv fn compute_flow_and_counts(mut tree: BoardTree, total_boards: u64) {
     let active_nodes: Set<str> = Set.new()
     let waiting_nodes: Set<str> = Set.new()
     for node in tree.nodes {
+        if node.kind == .Hub { continue }
         if node.status.is_active() {
             tree.running += 1
             let _ = active_nodes.insert(node.id.clone())
@@ -707,6 +821,21 @@ priv fn compute_flow_and_counts(mut tree: BoardTree) {
         }
         if node.kind == .Worker { tree.workers += 1 }
         if node.kind == .Thread { tree.threads += 1 }
+    }
+
+    // Update unified Clawban hub summary from fleet-wide active/waiting counts.
+    if tree.is_unified && !tree.nodes.is_empty() && tree.nodes[0].kind == .Hub {
+        tree.nodes[0].model = kit.counted(total_boards, "board")
+        if tree.running > 0 {
+            tree.nodes[0].status = .Running
+            tree.nodes[0].status_label = if tree.waiting > 0 { "${tree.running} running · ${tree.waiting} waiting" } else { "${tree.running} running" }
+        } else if tree.waiting > 0 {
+            tree.nodes[0].status = .NeedsInput
+            tree.nodes[0].status_label = "${tree.waiting} waiting"
+        } else {
+            tree.nodes[0].status = .Idle
+            tree.nodes[0].status_label = "All quiet"
+        }
     }
 
     // Propagate bottom-up through edges (bounded by node count).

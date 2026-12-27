@@ -82,7 +82,18 @@ fn Window.new_session(mut w: Window, column: Option<base.Id<base.of.Column>>, t:
         return ""
     }
     if !(w.side.on is .Board(_)) { return w.new_board("", t) }
-    let (.Some((page, _)), .Some(settings)) = (w.page.clone(), w.making.settings.clone()) else { return "The board is still opening." }
+    let .Some((page, _)) = w.page.clone() else { return "The board is still opening." }
+    w.new_session_on(page, column, t)
+}
+
+/// Opens New Session scoped to `page` without leaving the current screen (used by board views and Graph sections).
+fn Window.new_session_on(mut w: Window, page: data.BoardPage, column: Option<base.Id<base.of.Column>>, t: kit.Theme) -> str {
+    if !w.making.session.is_empty() {
+        w.making.on_board = false
+        for s in mut w.making.session { s.on(.Focus, mut ui.Cmds.new<screens.session.In>()) }
+        return ""
+    }
+    let .Some(settings) = w.making.settings.clone() else { return "The board is still opening." }
     // What a fault left is for the card it had, so its start can't make a second one.
     let kept = w.making.kept.sessions.view_of().find_index({ one => one.board == page.board.id })
     let back: Option<screens.session.Unsent> = if kept is .Some(at) { w.making.kept.sessions.try_remove(at) } else { .None }
@@ -325,6 +336,16 @@ priv fn Mac.end_making(mut a: Mac) {
 fn Mac.make(mut a: Mac, on_board: bool, project: str, mut cmds: ui.Cmds<Msg>, column: Option<base.Id<base.of.Column>> = .None) {
     a.window.finds.close()
     let why = if on_board { a.window.new_board(project, a.theme) } else { a.window.new_session(column, a.theme) }
+    if why != "" { a.show(kit.Toast { mood: .Info, title: why.clone(), key: "later" }, mut cmds) }
+}
+
+/// Opens the New Session sheet scoped directly to `board` from a multi-board view such as Graph.
+fn Mac.make_for_board(mut a: Mac, board: base.Id<base.of.Board>, mut cmds: ui.Cmds<Msg>) {
+    if a.window.is_asked() { return }
+    a.window.finds.close()
+    let found = a.window.graph.screen.board_page(board)
+    let page: Option<data.BoardPage> = if found.is_some() { found } else if a.window.page is .Some((p, _)) && p.board.id == board { .Some(p.clone()) } else { .None }
+    let why = if page is .Some(p) { a.window.new_session_on(p, .None, a.theme) } else { "The board is still opening." }
     if why != "" { a.show(kit.Toast { mood: .Info, title: why.clone(), key: "later" }, mut cmds) }
 }
 

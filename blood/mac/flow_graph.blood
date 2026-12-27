@@ -43,6 +43,7 @@ fn Mac.heed_graph(mut a: Mac, msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 a.window.graph.refreshes.push(a.window.asks_anew(.Sources(.Threads { project: .None })))
             }
             .AddProject => a.make(true, "", mut cmds)
+            .AddCard { board, .. } => a.make_for_board(board, mut cmds)
             .Say { text } => a.window.chats.asks.push(.Say { text: text.clone() })
         }
     }
@@ -51,6 +52,7 @@ fn Mac.heed_graph(mut a: Mac, msg: Msg, mut cmds: ui.Cmds<Msg>) {
 /// Navigates from a clicked Graph node straight to its live chat, card detail, or T3 thread.
 priv fn Window.opens_from_graph(mut w: Window, target: screens.graph.NodeTarget) {
     match target {
+        .Overview => ()
         .Captain { board } => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)))
         .Minion { board } => w.heads(.Some(.Board(board)), .Some(.Tab(.Minion)))
         .MissionMate { board, mission } => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))

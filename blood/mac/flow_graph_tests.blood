@@ -146,3 +146,24 @@ test "linking an unlinked T3 thread from Graph dispatches Agent.Import and handl
     r.came(.Ended { n: sent[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
     assert r.a.window.graph.refreshes.len() == 2
 }
+
+test "clicking New task from a Graph board section opens the New Session modal scoped to that board" {
+    let r = rig()
+    r.came(.Joined)
+    provide { std.sys.Random.Live } { r.a.window.making.mint() }
+    r.gives(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+    let b = samples.board()
+    let p = b.board.id
+    r.gives(.Boards, .Boards(data.BoardsPage { boards: [data.BoardRow { id: p, name: b.board.name.clone(), symbol: "tray", open: 1 }] }))
+    r.hear(.Do { it: .Graph })
+
+    // Before the board page arrives, requesting New task shows a friendly loading toast instead of crashing.
+    r.hear(.Graph { what: .AddCard { board: p, mission: .None } })
+    assert !r.a.window.making.is_open() && r.says("The board is still opening.")
+
+    // Once the board page is in Graph, pressing the Board/Captain "+" opens New Session over Graph without leaving it.
+    r.gives(.Board(p), .Board(b.clone()))
+    r.press("New task on ${b.board.name}, ")
+    assert r.a.window.side.on is .Graph
+    assert r.a.window.making.is_open() && !r.a.window.making.shows_form()
+}

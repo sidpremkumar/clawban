@@ -427,7 +427,7 @@ def page(read, more=()):
     if read == "Workshop": return of("Own", of("Workshop", workshop()))
     if read == "Boards":
         def board_row(name, n):
-            sym = ("anchor" if n == 1 else "leaf") if GRAPH else "tray"
+            sym = ("tray" if n == 1 else "leaf") if GRAPH else "tray"
             extra = {} if GRAPH else ({"icon": {"image": {"fileName": "lamp.gif"}}} if MISSIONS and n == 2 else {})
             return {"id": board_id(n), "name": name, "symbol": sym, "open": n, **extra}
         return of("Boards", {"boards": [board_row(name, n) for name, n in BOARDS if board_id(n) not in gone] + list(more)})

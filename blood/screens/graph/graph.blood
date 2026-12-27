@@ -35,6 +35,8 @@ priv const MOST_LINK_CARDS: u64 = 12
     RefreshThreads
     /// Open the New Board / Add Project flow from the empty state.
     AddProject
+    /// Open the New Task / New Session creation flow scoped to a specific board (and optional mission).
+    AddCard { board: base.Id<base.of.Board>, mission: Option<base.Id<base.of.Mission>> }
     /// Announce feedback for accessibility / VoiceOver.
     Say { text: str }
 }
@@ -52,12 +54,14 @@ pub enum In {
     SelectProject(Option<base.Id<base.of.Board>>)
     Hover(Option<str>)
     Select(Option<str>)
+    ToggleCollapse(str)
     Open(str)
     OpenThread(base.TextId<base.of.Thread>)
     OpenLinkMenu { thread: base.TextId<base.of.Thread>, from: ui.Id }
     LinkPick { what: kit.MenuIn }
     RefreshThreads
     AddProject
+    AddCard { board: base.Id<base.of.Board>, mission: Option<base.Id<base.of.Mission>> }
 }
 
 /// Active click-and-drag horizontal pan state on one board canvas.
@@ -99,6 +103,8 @@ pub struct Graph {
     pub hovered: Option<str> = .None
     /// Focused / selected node id (fallback for lineage highlight).
     pub selected: Option<str> = .None
+    /// Node ids whose child subtrees are currently collapsed.
+    pub collapsed: Set<str> = Set.new()
     /// Computed topology snapshot for the current engine pages and filters.
     pub topology: Topology = Topology {}
     /// Inline error message if T3 thread listing failed (e.g., T3 Code is closed).
@@ -239,6 +245,11 @@ pub fn Graph.board_name(s: Graph, id: base.Id<base.of.Board>) -> str {
     if s.boards.boards.find({ b => b.id == id }) is .Some(row) { row.name.clone() } else { "" }
 }
 
+/// Returns the cached `BoardPage` for `board`, if Graph has already received it.
+pub fn Graph.board_page(s: Graph, board: base.Id<base.of.Board>) -> Option<data.BoardPage> {
+    if s.pages.find({ p => p.board.id == board }) is .Some(page) { .Some(page.clone()) } else { .None }
+}
+
 /// Project filter choices shown in the top-bar dropdown.
 pub fn Graph.project_filters(s: Graph) -> Vec<(Option<base.Id<base.of.Board>>, str)> {
     let out: Vec<(Option<base.Id<base.of.Board>>, str)> = [(.None, "All boards")]
@@ -301,6 +312,7 @@ priv fn Graph.rebuild(mut s: Graph) {
         threads: s.threads.clone()
         project: s.project
         scope: s.scope
+        collapsed: s.collapsed.clone()
         now: s.now
     })
 
@@ -439,6 +451,14 @@ pub fn Graph.on(mut s: Graph, move input: In, mut cmds: ui.Cmds<In>) {
         }
         .Hover(id) => if s.hovered != id { s.hovered = id }
         .Select(id) => if s.selected != id { s.selected = id }
+        .ToggleCollapse(id) => {
+            if s.collapsed.contains(id) {
+                let _ = s.collapsed.remove(id)
+            } else {
+                let _ = s.collapsed.insert(id)
+            }
+            s.rebuild()
+        }
         .Open(id) => {
             s.selected = .Some(id.clone())
             if s.find_node(id) is .Some(node) { s.outs.push(.Open(node.target)) }
@@ -468,6 +488,7 @@ pub fn Graph.on(mut s: Graph, move input: In, mut cmds: ui.Cmds<In>) {
         }
         .RefreshThreads => s.outs.push(.RefreshThreads)
         .AddProject => s.outs.push(.AddProject)
+        .AddCard { board, mission } => s.outs.push(.AddCard { board, mission })
     }
 }
 

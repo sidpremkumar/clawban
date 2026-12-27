@@ -183,49 +183,94 @@ priv fn populate_fleet(mut s: Graph) {
     s.take(.Sources(.Threads { project: .None }), .Threads([unlinked_main, unlinked_done, delegated, unlinked_child]))
 }
 
-test "hierarchy builds Captain -> Minion & Mission Mates -> Workers -> Subtasks -> Delegated T3 Threads with deterministic tiers" {
+test "hierarchy builds unified All Projects hub -> Captains -> Minion & Mission Mates -> Workers -> Subtasks -> Delegated T3 Threads" {
     let r = make_rig(kit.Theme.new(.Dark))
     populate_fleet(mut r.a.s)
     let topo = r.a.s.topology
-    // Harbour + Garden shown; Archive (completed) and Reviews (review board) omitted under ActiveOnly.
-    assert topo.total_boards == 2 && topo.trees.len() == 2
-    let harbour = topo.trees[0]
-    assert harbour.board_name == "Harbour"
-    // Captain (tier 0), Minion (1), Mission Mate 50 (1), Direct Worker 12 (1), Mission Worker 10 (2), Subtask 11 (3), Delegated T3 thread (3).
-    assert harbour.nodes.len() == 7
-    assert harbour.hidden_done == 2 // card 13 (done) + mission 51 (done)
+    // Harbour + Garden linked under ONE unified Clawban / All Projects hub; Archive (completed) and Reviews omitted under ActiveOnly.
+    assert topo.total_boards == 2 && topo.trees.len() == 1
+    let fleet = topo.trees[0]
+    assert fleet.is_unified && fleet.board_name == "All Projects"
+    // Hub (tier 0) + Harbour (7 nodes) + Garden (2 nodes: Captain + idle worker) = 10 nodes.
+    assert fleet.nodes.len() == 10
+    assert fleet.hidden_done == 2 // card 13 (done) + mission 51 (done)
 
-    let cap = harbour.nodes.find({ n => n.kind == .Board }) ?? { assert false; return }
-    let minion = harbour.nodes.find({ n => n.kind == .Minion }) ?? { assert false; return }
-    let mate = harbour.nodes.find({ n => n.kind == .MissionMate }) ?? { assert false; return }
-    let w1 = harbour.nodes.find({ n => n.id == "card-${id<base.of.Card>(10).text()}" }) ?? { assert false; return }
-    let sub = harbour.nodes.find({ n => n.id == "card-${id<base.of.Card>(11).text()}" }) ?? { assert false; return }
-    let direct = harbour.nodes.find({ n => n.id == "card-${id<base.of.Card>(12).text()}" }) ?? { assert false; return }
-    let child_t3 = harbour.nodes.find({ n => n.id == "thread-t-sub-1" }) ?? { assert false; return }
+    let hub = fleet.nodes.find({ n => n.kind == .Hub }) ?? { assert false; return }
+    let cap = fleet.nodes.find({ n => n.id == "board-${id<base.of.Board>(1).text()}" }) ?? { assert false; return }
+    let garden = fleet.nodes.find({ n => n.id == "board-${id<base.of.Board>(2).text()}" }) ?? { assert false; return }
+    let minion = fleet.nodes.find({ n => n.kind == .Minion }) ?? { assert false; return }
+    let mate = fleet.nodes.find({ n => n.kind == .MissionMate }) ?? { assert false; return }
+    let w1 = fleet.nodes.find({ n => n.id == "card-${id<base.of.Card>(10).text()}" }) ?? { assert false; return }
+    let sub = fleet.nodes.find({ n => n.id == "card-${id<base.of.Card>(11).text()}" }) ?? { assert false; return }
+    let direct = fleet.nodes.find({ n => n.id == "card-${id<base.of.Card>(12).text()}" }) ?? { assert false; return }
+    let child_t3 = fleet.nodes.find({ n => n.id == "thread-t-sub-1" }) ?? { assert false; return }
 
-    // Parentage and tiers.
-    assert cap.tier == 0 && minion.tier == 1 && mate.tier == 1 && direct.tier == 1
-    assert w1.parent_id == .Some(mate.id.clone()) && w1.tier == 2
-    assert sub.parent_id == .Some(w1.id.clone()) && sub.tier == 3
-    assert child_t3.parent_id == .Some(w1.id.clone()) && child_t3.tier == 3
+    // Parentage and tiers under unified All Projects hub.
+    assert hub.tier == 0 && cap.tier == 1 && garden.tier == 1 && minion.tier == 2 && mate.tier == 2 && direct.tier == 2
+    assert cap.parent_id == .Some(HUB_NODE_ID.clone()) && garden.parent_id == .Some(HUB_NODE_ID.clone())
+    assert w1.parent_id == .Some(mate.id.clone()) && w1.tier == 3
+    assert sub.parent_id == .Some(w1.id.clone()) && sub.tier == 4
+    assert child_t3.parent_id == .Some(w1.id.clone()) && child_t3.tier == 4
+    assert hub.has_children && cap.has_children && mate.has_children && w1.has_children && !direct.has_children
     // Monotonic X positions by tier, and edges connect right port to left port.
-    assert cap.x < mate.x && mate.x < w1.x && w1.x < child_t3.x
-    for e in harbour.edges {
-        let a = harbour.nodes.find({ n => n.id == e.from_id }) ?? { assert false; return }
-        let b = harbour.nodes.find({ n => n.id == e.to_id }) ?? { assert false; return }
+    assert hub.x < cap.x && cap.x < mate.x && mate.x < w1.x && w1.x < child_t3.x
+    for e in fleet.edges {
+        let a = fleet.nodes.find({ n => n.id == e.from_id }) ?? { assert false; return }
+        let b = fleet.nodes.find({ n => n.id == e.to_id }) ?? { assert false; return }
         assert e.from_x == a.x + a.w && e.to_x == b.x
     }
-    // Active flow propagates from running leaf all the way up Captain -> Mate -> Worker -> Child T3, while idle direct worker branch is quiet.
-    let e_cap_mate = harbour.edges.find({ e => e.from_id == cap.id && e.to_id == mate.id }) ?? { assert false; return }
-    let e_mate_w1 = harbour.edges.find({ e => e.from_id == mate.id && e.to_id == w1.id }) ?? { assert false; return }
-    let e_w1_t3 = harbour.edges.find({ e => e.from_id == w1.id && e.to_id == child_t3.id }) ?? { assert false; return }
-    let e_cap_direct = harbour.edges.find({ e => e.from_id == cap.id && e.to_id == direct.id }) ?? { assert false; return }
+    // Active flow propagates from running leaf all the way up Hub -> Harbour -> Mate -> Worker -> Child T3, while idle Garden & direct worker stay quiet.
+    let e_hub_harbour = fleet.edges.find({ e => e.from_id == hub.id && e.to_id == cap.id }) ?? { assert false; return }
+    let e_hub_garden = fleet.edges.find({ e => e.from_id == hub.id && e.to_id == garden.id }) ?? { assert false; return }
+    let e_cap_mate = fleet.edges.find({ e => e.from_id == cap.id && e.to_id == mate.id }) ?? { assert false; return }
+    let e_mate_w1 = fleet.edges.find({ e => e.from_id == mate.id && e.to_id == w1.id }) ?? { assert false; return }
+    let e_w1_t3 = fleet.edges.find({ e => e.from_id == w1.id && e.to_id == child_t3.id }) ?? { assert false; return }
+    let e_cap_direct = fleet.edges.find({ e => e.from_id == cap.id && e.to_id == direct.id }) ?? { assert false; return }
+    assert e_hub_harbour.is_active && !e_hub_garden.is_active
     assert e_cap_mate.is_active && e_mate_w1.is_active && e_w1_t3.is_active && e_w1_t3.is_delegated
     assert !e_cap_direct.is_active
     // Model pills & PR chips populated.
     assert cap.model == "claude-opus-5-5" && minion.model == "claude-sonnet-5-5" && w1.model == "codex-5"
     assert w1.pr is .Some(p) && p.number == 42 && p.checks == .Passing
     assert direct.pr is .Some(p2) && p2.number == 43 && p2.checks == .Failing
+}
+
+test "collapsing and expanding subtrees and boards hides descendants with +N badge, compacts layout, and preserves active incoming veins" {
+    let r = make_rig(kit.Theme.new(.Dark))
+    populate_fleet(mut r.a.s)
+    r.settle()
+    let full_nodes = r.a.s.topology.trees[0].nodes.len()
+    let full_height = r.a.s.topology.trees[0].height
+    let mate_id = "mate-${id<base.of.Mission>(50).text()}"
+    let cap_id = "board-${id<base.of.Board>(1).text()}"
+
+    // 1. Collapse Mission Mate (hides worker 10 + subtask 11 + delegated T3 thread = +3 descendants).
+    r.press("Collapse Agent Topology")
+    let after_mate = r.a.s.topology.trees[0]
+    assert after_mate.nodes.len() == full_nodes - 3
+    assert after_mate.height < full_height
+    assert !after_mate.nodes.any({ n => n.id == "thread-t-sub-1" })
+    let mate = after_mate.nodes.find({ n => n.id == mate_id }) ?? { assert false; return }
+    assert mate.is_collapsed && mate.hidden_descendants == 3
+    // Active vein feeding into the collapsed active branch stays alive.
+    let e_in = after_mate.edges.find({ e => e.to_id == mate_id }) ?? { assert false; return }
+    assert e_in.is_active
+    assert r.says("+3") && r.says("Expand Agent Topology")
+
+    // 2. Collapse Harbour Captain in unified view (hides all 6 Harbour descendants while Garden stays visible).
+    r.press("Collapse Harbour")
+    let after_board = r.a.s.topology.trees[0]
+    let harbour = after_board.nodes.find({ n => n.id == cap_id }) ?? { assert false; return }
+    assert harbour.is_collapsed && harbour.hidden_descendants == 6
+    assert after_board.nodes.any({ n => n.title == "Garden" }) && after_board.nodes.any({ n => n.title == "Water the beds" })
+    assert r.says("+6")
+
+    // 3. Expand both back -> original node count and layout height restore deterministically.
+    r.press("Expand Harbour")
+    r.press("Expand Agent Topology")
+    assert r.a.s.topology.trees[0].nodes.len() == full_nodes
+    assert r.a.s.topology.trees[0].height == full_height
+    assert r.says("Audit bezier math")
 }
 
 test "multi-board project filter and Active only vs Include Done toggle update topology cleanly" {
@@ -239,15 +284,15 @@ test "multi-board project filter and Active only vs Include Done toggle update t
     assert r.a.s.topology.trees[0].nodes.any({ n => n.title == "Old shipped fix" })
     assert r.a.s.topology.unlinked.any({ u => u.thread.id == tid("t-free-done") })
 
-    // Filter to Garden only -> 1 board, Harbour unlinked thread excluded because project mismatches.
+    // Filter to Garden only -> focused single-board tree (not unified hub), Harbour unlinked thread excluded.
     r.step(.SelectProject(.Some(id(2))))
-    assert r.a.s.topology.total_boards == 1 && r.a.s.topology.trees[0].board_name == "Garden"
+    assert r.a.s.topology.total_boards == 1 && !r.a.s.topology.trees[0].is_unified && r.a.s.topology.trees[0].board_name == "Garden"
     assert !r.a.s.topology.unlinked.any({ u => u.thread.id == tid("t-free-1") })
 
-    // Back to All boards + Active only.
+    // Back to All boards + Active only -> unified hub returns.
     r.step(.SelectProject(.None))
     r.step(.Scope { pick: kit.Pick { ix: 0, focus: .None } })
-    assert r.a.s.topology.total_boards == 2
+    assert r.a.s.topology.total_boards == 2 && r.a.s.topology.trees[0].is_unified
 }
 
 test "unlinked T3 threads exclude owned/delegated threads, preserve nesting, and link to board or card via Agent.Import" {
@@ -396,5 +441,18 @@ test "clicking nodes emits exact navigation targets, and loading, empty, and err
         .MissionMate { board: id(1), mission: id(50) },
         .CardChat { board: id(1), card: id(10) },
         .CardDetail { board: id(1), card: id(12) },
+    ]
+
+    // 5. Board/Captain "+" and Mission Mate "+" buttons emit board-scoped AddCard outputs in unified view,
+    // and single-board view header "+ New task" emits board-scoped AddCard too.
+    r.press("New task on Harbour")
+    r.press("New task in Agent Topology")
+    r.step(.SelectProject(.Some(id(1))))
+    r.press("New task")
+    let adds: Vec<Out> = [out.clone() for out in std.mem.replace(mut r.a.s.outs, []) if out is .AddCard { .. }]
+    assert adds == [
+        .AddCard { board: id(1), mission: .None },
+        .AddCard { board: id(1), mission: .Some(id(50)) },
+        .AddCard { board: id(1), mission: .None },
     ]
 }
