@@ -151,7 +151,29 @@ test "the sheet shows what goes to GitHub, and once GitHub has it nothing waits 
         assert sent.len() == 1 && sent[0].1 is .Pull(.Act { pull, act: .Review { head, verdict, comments, .. } }) && pull == mate_url(7) && head == HEAD_WAS && verdict is .Approve && comments.len() == 1 && comments[0].line == 2
         r.came(.Ended { n: sent[0].0, how: if is_done { .Did(data.Answer { made: [], notes: [] }) } else { .Refused(data.Refused { why: "GitHub said no." }) } })
         std.test.assert_eq("still waiting", (r.a.window.needs.items.len(), r.a.window.side.reviews, r.a.window.side.unlinked), if is_done { (1u64, 1u64, 1u64) } else { (2u64, 2u64, 2u64) })
+        std.test.assert_eq("list matches badge", r.a.window.pulls.list.attention_count(), r.a.window.side.reviews)
     }
+}
+
+test "the Reviews sidebar badge count matches Needs your attention in the Reviews list 1:1" {
+    let r = rig()
+    r.sized(1280.0, 800.0)
+    r.page(.Boards(data.BoardsPage { boards: [data.BoardRow { id: number(PROJECT), name: "Harbour", symbol: "tray", hosts_chats: true }] }))
+    // Two teammates' PRs wait on you in NeedsYouPage; a third open PR is yours and a fourth is approved.
+    r.brings(.NeedsYou, .Own(.NeedsYou(data.NeedsYouPage.of([waits_for(7), waits_for(8)], base.Moment { ms: 0 }))))
+    r.hear(.Do { it: .PullRequests })
+    let failing = data.Pull { checks: .Failing, ..mate(7) }
+    let asking = mate(8)
+    let own = data.Pull { mine: true, ..mate(9) }
+    let approved = data.Pull { review: .Approved, ..mate(10) }
+    r.brings(.AllPulls, .AllPulls(data.PullsPage { rest: [data.PullRow { group: "acme/harbour", pull: p.clone() } for p in [own, approved, failing, asking]] }))
+    // Badge count and Reviews list attention count & membership match 1:1.
+    std.test.assert_eq("badge equals list count", (r.a.window.side.reviews, r.a.window.side.unlinked, r.a.window.pulls.list.attention_count()), (2u64, 2u64, 2u64))
+    std.test.assert_eq("attention membership", r.a.window.pulls.list.attention_urls(), [mate_url(7), mate_url(8)])
+    assert r.says("Needs your attention (2)") && r.says("CI failed") && r.says("Review requested")
+    // Removing one from NeedsYou drops both the sidebar badge and the Reviews attention section in lockstep.
+    r.brings(.NeedsYou, .Own(.NeedsYou(data.NeedsYouPage.of([waits_for(8)], base.Moment { ms: 0 }))))
+    std.test.assert_eq("after update", (r.a.window.side.reviews, r.a.window.pulls.list.attention_count(), r.a.window.pulls.list.attention_urls()), (1u64, 1u64, [mate_url(8)]))
 }
 
 test "a push takes the sheet away: a comment whose lines only moved goes along, and one whose lines changed is outdated and stops the review" {

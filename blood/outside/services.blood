@@ -145,6 +145,29 @@ pub shareable service RexStirs {
     fn rest();
 }
 
+/// Lightweight fingerprint of one T3 chat thread, computed without reading or parsing a full `ChatPage`.
+@derive(Eq) pub struct ChatMark {
+    /// Equal while everything `Agents.chat` renders for the thread is unchanged.
+    pub digest: str = ""
+    /// True while the thread has an active run or a streaming/running/pending item.
+    pub active: bool = false
+}
+
+/// Watches T3 Code's SQLite database and `-wal` file for live changes to open chat threads.
+pub shareable service ChatWatch {
+    /// Arms file watching before polling `mark`, so writes occurring during `mark` are not missed.
+    fn arm();
+    /// Lightweight per-thread fingerprint. Uses `PRAGMA data_version` first, so an unchanged database does zero table queries.
+    /// Returns `.None` when the thread does not exist (or was deleted).
+    fn mark(thread: base.TextId<base.of.Thread>) -> Option<ChatMark> fails { Failed };
+    /// Waits up to `wait_ms` for a write to T3's database or `-wal`, or until `wake()` is called. True when a file event fired.
+    fn wait(wait_ms: u64) -> bool;
+    /// Wakes a waiting `wait()` immediately (for example when the open chat changes or closes).
+    fn wake();
+    /// Releases file watchers while no chat is open.
+    fn rest();
+}
+
 /// What the user signs in to, for the settings. No failure has a key in it, not even a part of one.
 pub shareable service Accounts {
     /// Tries a key that isn't kept yet, `name` as in `data.LINEAR_KEY`: whose it is, a user's or an organisation's name. `address` is

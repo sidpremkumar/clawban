@@ -37,7 +37,7 @@ test "a dry run holds back a message, a start, a push and a key, and a GET passe
 }
 
 test "a list of tokens that can't be read stops the start with a sentence, and stays as it is" {
-    provide { std.sys.Host, engine.Codes, work.Sys, files.NoNotes } {
+    provide { std.sys.Host, engine.Codes, work.Sys, t3.Sqlite, files.NoNotes } {
         let dir = std.r#test.TempDir.with_prefix("main")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let place: store.Place = store.Place.new(dir.join("data")?)?
@@ -150,7 +150,7 @@ layer Hushes: std.sys.Env needs { std.sys.Env } {
 }
 
 /// Starts as the program does, up to where it would serve, and gives how many boards there are.
-priv fn boards_after_a_start() -> u64 needs { std.sys.Host, engine.Limits, engine.Codes, work.Sys, engine.Rules, files.Notes } fails { data.Refused } {
+priv fn boards_after_a_start() -> u64 needs { std.sys.Host, engine.Limits, engine.Codes, work.Sys, t3.Sqlite, engine.Rules, files.Notes } fails { data.Refused } {
     provide { engine.OnThisMac, engine.NoBearers, Nothing, Nobody } {
         let b: Begun = begun("7")?
         let own: Own = Own.of(b.place, b.held) catch { why => { b.release(); fail why } }
@@ -162,7 +162,7 @@ priv fn boards_after_a_start() -> u64 needs { std.sys.Host, engine.Limits, engin
 }
 
 test "a quiet start in an empty folder leaves no file and no board there, and the next ordinary one makes the first board" {
-    provide { std.sys.Host, engine.Limits, engine.Codes, work.Sys, rules.Rules, missions.Rules, linear.Sync, outside.CommonCrypto, outside.AppleHashes, files.NoNotes } {
+    provide { std.sys.Host, engine.Limits, engine.Codes, work.Sys, t3.Sqlite, rules.Rules, missions.Rules, linear.Sync, outside.CommonCrypto, outside.AppleHashes, files.NoNotes } {
         let dir = std.r#test.TempDir.new_in("/tmp", "main")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let home: str = dir.join("data")?

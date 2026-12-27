@@ -63,6 +63,20 @@ test "what a box records is told once, and is no hold of the key" {
     assert Shared.with_mutex(opened) { mut n => n } == 0
 }
 
+test "a quick tap emits nothing, a short pre-roll hold transcribes cleanly, and a release before open never gets stuck" {
+    // Quick tap or cancelled shortcut produces zero Heard events: stays Idle and never opens Listening HUD.
+    let (none, opened_none) = goes([])
+    assert none.is_empty() && opened_none == 0
+    // Short utterance captured during pre-roll where the key lifts immediately after Held (no intermediate Words).
+    let (short_apple, opened_apple) = goes([.Held, .LetGo, .All("yes")])
+    assert short_apple == [.Listening(""), .Transcribing {}, .Ready("yes")] && opened_apple == 1
+    let (short_prog, opened_prog) = goes([.Held, .LetGo, .Recorded])
+    assert short_prog == [.Listening(""), .Transcribing {}, .Transcribing { is_recorded: true }] && opened_prog == 1
+    // Key released in the window between Held and Voice.open (shell_voice_open replies Left) followed by a real hold.
+    let (raced, opened_raced) = goes([.Held, .LetGo, .Left, .Held, .Words("ship"), .LetGo, .All("ship it")])
+    assert raced == [.Listening(""), .Transcribing {}, .Cancelled, .Listening(""), .Listening("ship"), .Transcribing {}, .Ready("ship it")] && opened_raced == 2
+}
+
 test "each number of voice.m is one thing, and any other nothing" {
     let all: Vec<Heard> = [.Held, .LetGo, .Left, .Words("a"), .All("a"), .Recorded, .NoMicrophone, .NoSpeech, .NoModel, .Asked, .Broke, .Sounds, .Quiet]
     for i in 0..all.len() { assert heard_of(i + 1, "a") == .Some(all[i].clone()) }

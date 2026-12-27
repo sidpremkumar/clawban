@@ -6,6 +6,8 @@ namespace screens.home
 pub const IDLE: base.Span = base.Span { ms: 1_800_000 }
 /// How long "Caught up" can be taken back. The engine hears of it only then, as it never takes a mark back.
 pub const UNDO_MS: i64 = 8_000
+/// Desktop width at which Home shows the 2-pane split power inbox (queue on left, inspector desk on right).
+pub const TWO_PANES: f32 = 760.0
 /// What a line may be high; the layout finds out how high they are.
 priv const GUESS: f32 = 64.0
 /// So many groups show before "Show all".
@@ -29,10 +31,21 @@ priv const CAUGHT: str = "caught-up"
     Agents(base.Id<base.of.Board>)
 }
 
+/// Target for 1-click "Boot & Try in Workshop" directly from a Home inbox item.
+@derive(Eq) pub struct TryTarget {
+    pub card: Option<base.Id<base.of.Card>> = .None
+    pub board: Option<base.Id<base.of.Board>> = .None
+    pub branch: str = ""
+    pub pull_url: str = ""
+    pub title: str = ""
+}
+
 pub enum Out {
     /// For the engine. `went` hears how it went, by the same number. `secret`: there is one in it, so the window hides it.
     Do { n: u64, command: data.Command, secret: bool = false }
     Show(Place)
+    /// Boot and try this card/PR branch live in Workshop without leaving via manual setup.
+    TryInWorkshop(TryTarget)
     /// The user said that they are caught up, which "Undo" takes back until `Sure`.
     Caught
     /// The time for "Undo" is over, so the engine is told now.
@@ -52,7 +65,24 @@ pub enum Out {
 
 pub enum In {
     List { what: kit.ScrollIn }
+    /// Scroll the right-pane inspector desk.
+    Pane { what: kit.ScrollIn }
+    /// Pick an item in the triage queue without leaving Home.
+    Select { key: str }
+    /// Keyboard navigation (`j`/`k` or `↓`/`↑`) through the Needs-You triage queue.
+    Step { down: bool }
+    /// Move keyboard focus from the queue into the selected item's inline action form.
+    FocusDesk
+    /// Return keyboard focus from the inspector desk back to the selected queue row.
+    FocusQueue
     Show(Place)
+    /// 1-click Boot & Try in Workshop for the item with this key.
+    TryInWorkshop { key: str }
+    /// Inline PR Approve / Merge right from the Home inspector desk.
+    ApprovePull { key: str, url: str }
+    MergePull { key: str, url: str }
+    /// Toggle a manual verification check in the "What to test" checklist.
+    ToggleCheck { key: str, ix: u64 }
     Do { key: str, act: screens.sent.Act }
     /// `ask` is the question that was on screen.
     Form { key: str, ask: str, what: kit.FormIn }
@@ -83,6 +113,8 @@ pub struct Home {
     pub key: str = "⌥"
     /// When the user last was caught up. The window keeps it: the journal doesn't say when a row was seen.
     pub caught_at: Option<base.Moment> = .None
+    /// The key of the currently selected Needs-You item shown in the right-pane inspector desk.
+    pub picked: str = ""
     needs: data.NeedsYouPage = data.NeedsYouPage {}
     boards: data.BoardsPage = data.BoardsPage {}
     journal: data.JournalPage = data.JournalPage {}
@@ -91,6 +123,11 @@ pub struct Home {
     has_journal: bool = false
     inbox: Vec<data.InboxRow> = []
     missions: Vec<(base.Id<base.of.Board>, Vec<data.MissionRow>)> = []
+    /// Loaded CardPages, PullPages, and board-repo flags for the selected item's inline desk.
+    cards: Vec<data.CardPage> = []
+    pulls: Vec<data.PullPage> = []
+    board_repos: Vec<(base.Id<base.of.Board>, bool)> = []
+    merge_method: data.MergeMethod = .Squash
     now: base.Moment = base.Moment { ms: 0 }
     /// Shows all that happened, not only that something did.
     is_open: bool = false
@@ -103,12 +140,19 @@ pub struct Home {
     presses: u64 = 0
     /// The keys of what is turned open.
     turned: Vec<str> = []
+    /// Local manual verification check ticks `(item_key, check_index)` for "What to test".
+    checked: Vec<(str, u64)> = []
     /// Changes on their way, and what happens as new work.
     changing: Vec<(u64, str)> = []
     lines: Vec<Line> = []
+    prev_needs: Vec<str> = []
     groups: Vec<Happened> = []
     settled: Vec<Settled> = []
     list: kit.Scroll
+    pane: kit.Scroll
+    was_split: bool = false
+    /// True while a text field inside Home holds keyboard focus, so `j`/`k`/`↑`/`↓` never hijack typing.
+    is_typing: bool = false
     /// What is to move now. The window takes it after a layout.
     pub recess: Option<Recess> = .None
     /// What lies over Home beside its own lines, such as the toast, and whether a dialog does. The window sets both before `measured`.
@@ -123,32 +167,178 @@ pub struct Home {
     sent: screens.sent.Sent = screens.sent.Sent.new()
 }
 
-pub fn Home.new(at: ui.Id) -> Home { Home { at, list: kit.Scroll.new([]) } }
+pub fn Home.new(at: ui.Id) -> Home { Home { at, list: kit.Scroll.new([]), pane: kit.Scroll.new([GUESS]) } }
 
 /// Tells an item from all others, as long as it waits.
 pub fn key_of(item: data.ActionItem) -> str { "${item.id.subject}@${item.id.generation}" }
 
-fn Home.item(s: Home, key: str) -> Option<data.ActionItem> { s.needs.items.find({ one => key_of(one) == key }) }
+pub fn Home.is_wide(s: Home) -> bool { s.width >= TWO_PANES }
+pub fn Home.is_split(s: Home) -> bool { s.is_wide() && !s.need_keys().is_empty() }
+/// Width of the left triage queue in 2-pane desktop mode.
+fn Home.side(s: Home) -> f32 { std.num.clamp(s.width * 0.36, 300.0, 420.0) }
+/// Width available to the right inspector desk.
+fn Home.desk_room(s: Home) -> f32 { std.num.max(s.width - s.side() - 1.0, 1.0) }
+
+pub fn Home.need_keys(s: Home) -> Vec<str> { [key_of(item) for item in s.needs.items if item.waits(s.now)] }
+pub fn Home.selected_item(s: Home) -> Option<data.ActionItem> { s.item(s.picked) }
+
+fn Home.item(s: Home, key: str) -> Option<data.ActionItem> { s.needs.items.find({ one => key_of(one) == key && one.waits(s.now) }) }
 fn Home.settled_of(s: Home, key: str) -> Option<Settled> { s.settled.find({ one => one.key == key }) }
+fn Home.card_of(s: Home, id: base.Id<base.of.Card>) -> Option<data.CardPage> { s.cards.find({ one => one.card.id == id }) }
+fn Home.pull_of(s: Home, url: str) -> Option<data.PullPage> {
+    let want = data.pull_key(url)
+    s.pulls.find({ one => data.pull_key(one.pull.url) == want })
+}
 fn Home.mission_of(s: Home, id: base.Id<base.of.Mission>) -> Option<data.MissionRow> {
     for (_, rows) in s.missions { if rows.find({ one => one.mission.id == id }) is .Some(row) { return .Some(row.clone()) } }
     .None
 }
 fn Home.is_turned(s: Home, key: str) -> bool { s.turned.contains(key) }
+fn Home.is_checked(s: Home, key: str, ix: u64) -> bool { s.checked.any({ one => one.0 == key && one.1 == ix }) }
 fn Home.has_projects(s: Home) -> bool { s.boards.boards.view_of().any({ b => !b.completed }) }
 /// How much needs the user now: what the sidebar says too.
 pub fn Home.waiting(s: Home) -> u32 { s.needs.at(s.now).total }
 
-/// The pages it needs now. A board's missions are read only when something on Home is about one.
+priv fn board_has_repo(b: data.Board) -> bool {
+    (b.rex is .Some(x) && !x.value.repo_path.is_empty()) || (b.t3 is .Some(x) && !x.value.workspace_root.is_empty())
+}
+
+priv fn card_page_has_repo(page: Option<data.CardPage>) -> bool {
+    let .Some(p) = page else { return false }
+    (p.card.rex is .Some(x) && !x.value.repo_path.is_empty())
+        || (p.card.t3 is .Some(x) && !x.value.workspace_root.is_empty())
+        || (p.card.agent is .Some(a) && a.value.worktree_path is .Some(w) && !w.trim().is_empty())
+}
+
+fn Home.board_repo_known(s: Home, board: base.Id<base.of.Board>) -> Option<bool> {
+    if s.board_repos.find({ one => one.0 == board }) is .Some(pair) { .Some(pair.1) } else { .None }
+}
+
+/// Finds the card id tied to an action item (direct card, inbox item referencing a card, or PR attached to a card).
+fn Home.card_id_of(s: Home, item: data.ActionItem) -> Option<base.Id<base.of.Card>> {
+    match item.what {
+        .Card { row, .. } => .Some(row.id)
+        .Inbox(one) => {
+            if one.card_id.is_some() { return one.card_id }
+            if s.inbox.find({ r => r.item.id == one.id }) is .Some(r) { r.card } else { .None }
+        }
+        .Review { url, .. } => {
+            let want = data.pull_key(url)
+            if s.boards.agents.find({ c => c.pulls.any({ p => data.pull_key(p.url) == want }) }) is .Some(c) { .Some(c.id) } else { .None }
+        }
+        _ => .None
+    }
+}
+
+/// Primary pull request associated with an action item (from card row or loaded PullPage).
+fn Home.pull_for(s: Home, item: data.ActionItem) -> Option<data.Pull> {
+    match item.what {
+        .Review { url, .. } => if s.pull_of(url) is .Some(pp) { .Some(pp.pull.clone()) } else {
+            let want = data.pull_key(url)
+            for c in s.boards.agents { if c.pulls.find({ p => data.pull_key(p.url) == want }) is .Some(p) { return .Some(p.clone()) } }
+            .None
+        }
+        .Card { row, .. } => {
+            if row.pulls.find({ p => p.state is .Open }) is .Some(p) { return .Some(p.clone()) }
+            if !row.pulls.is_empty() { return .Some(row.pulls[0].clone()) }
+            if s.card_of(row.id) is .Some(cp) && !cp.row.pulls.is_empty() { return .Some(cp.row.pulls[0].clone()) }
+            .None
+        }
+        _ => if s.card_id_of(item) is .Some(cid) && s.card_of(cid) is .Some(cp) && !cp.row.pulls.is_empty() { .Some(cp.row.pulls[0].clone()) } else { .None }
+    }
+}
+
+fn Home.pull_page_for(s: Home, item: data.ActionItem) -> Option<data.PullPage> {
+    match item.what {
+        .Review { url, .. } => s.pull_of(url)
+        _ => if s.pull_for(item) is .Some(p) { s.pull_of(p.url) } else { .None }
+    }
+}
+
+/// Branch name associated with an action item, if known from its card, agent, or pull request.
+fn Home.branch_of(s: Home, item: data.ActionItem) -> str {
+    if item.what is .Card { row, .. } {
+        if row.branch is .Some(b) && !b.trim().is_empty() { return b.trim().clone() }
+        for p in row.pulls { if p.branch is .Some(b) && !b.trim().is_empty() { return b.trim().clone() } }
+    }
+    if s.card_id_of(item) is .Some(cid) && s.card_of(cid) is .Some(cp) {
+        if cp.card.agent is .Some(a) && a.value.branch is .Some(b) && !b.trim().is_empty() { return b.trim().clone() }
+        if cp.row.branch is .Some(b) && !b.trim().is_empty() { return b.trim().clone() }
+        for p in cp.row.pulls { if p.branch is .Some(b) && !b.trim().is_empty() { return b.trim().clone() } }
+    }
+    if s.pull_for(item) is .Some(p) && p.branch is .Some(b) && !b.trim().is_empty() { return b.trim().clone() }
+    ""
+}
+
+/// Resolves the 1-click "Boot & Try in Workshop" target when the item is tied to a card/PR/branch with a repo.
+pub fn Home.try_target(s: Home, item: data.ActionItem) -> Option<TryTarget> {
+    let branch = s.branch_of(item)
+    let title = title_of(item)
+    match item.what {
+        .Card { row, .. } => {
+            let cp = s.card_of(row.id)
+            let repo_ok = match s.board_repo_known(row.board) {
+                .Some(has) => has || card_page_has_repo(cp)
+                .None => row.agent.is_some() || !branch.is_empty() || !row.pulls.is_empty() || card_page_has_repo(cp)
+            }
+            if !repo_ok { return .None }
+            let pull_url = if s.pull_for(item) is .Some(p) { p.url.clone() } else { "" }
+            .Some(TryTarget { card: .Some(row.id), board: .Some(row.board), branch, pull_url, title })
+        }
+        .Inbox(_) => {
+            let cid = s.card_id_of(item)?
+            let cp = s.card_of(cid)
+            let board = item.board_id
+            let repo_ok = if board is .Some(bid) {
+                match s.board_repo_known(bid) { .Some(has) => has || card_page_has_repo(cp), .None => true }
+            } else { card_page_has_repo(cp) || !branch.is_empty() }
+            if !repo_ok { return .None }
+            let pull_url = if s.pull_for(item) is .Some(p) { p.url.clone() } else { "" }
+            .Some(TryTarget { card: .Some(cid), board, branch, pull_url, title })
+        }
+        .Review { url, .. } => {
+            let cid = s.card_id_of(item)
+            let board: Option<base.Id<base.of.Board>> = if item.board_id.is_some() { item.board_id } else if cid is .Some(c) && s.boards.agents.find({ row => row.id == c }) is .Some(row) { .Some(row.board) } else { .None }
+            let has_repo = if board is .Some(bid) { s.board_repo_known(bid) ?? true } else { false }
+            if cid.is_none() && !has_repo && branch.is_empty() { return .None }
+            .Some(TryTarget { card: cid, board, branch, pull_url: url.clone(), title })
+        }
+        _ => .None
+    }
+}
+
+/// The pages it needs now. A board's missions are read only when something on Home is about one,
+/// and the selected item's card / pull / board repo are read lazily for the inline inspector desk.
 pub fn Home.reads(s: Home) -> Vec<data.Read> {
     let out: Vec<data.Read> = [.NeedsYou, .Journal, .Inbox(.None)]
     for board in s.with_missions() { out.push(.Missions(board)) }
+    if s.selected_item() is .Some(item) {
+        if s.card_id_of(item) is .Some(cid) {
+            if !out.contains(.Card(cid)) { out.push(.Card(cid)) }
+            let board: Option<base.Id<base.of.Board>> = if item.board_id.is_some() { item.board_id } else if s.boards.agents.find({ c => c.id == cid }) is .Some(c) { .Some(c.board) } else { .None }
+            if board is .Some(bid) && !out.contains(.Board(bid)) { out.push(.Board(bid)) }
+        }
+        match item.what {
+            .Review { url, .. } => if !out.contains(.Pull(url.clone())) { out.push(.Pull(url.clone())) }
+            .Card { .. } => if s.pull_for(item) is .Some(p) && !out.contains(.Pull(p.url.clone())) { out.push(.Pull(p.url.clone())) }
+            _ => ()
+        }
+    }
     out
 }
 
 priv fn Home.with_missions(s: Home) -> Vec<base.Id<base.of.Board>> {
     let out: Vec<base.Id<base.of.Board>> = []
-    for item in s.needs.items { if item.what is .Question { .. } | .Continue { .. } | .Approve { .. } | .SendBack { .. } && item.board_id is .Some(board) && !out.contains(board) { out.push(board) } }
+    for item in s.needs.items {
+        if item.board_id is .Some(board) {
+            let needs_mission = match item.what {
+                .Question { .. } | .Continue { .. } | .Approve { .. } | .SendBack { .. } => true
+                .Card { row, .. } => row.mission.is_some()
+                _ => false
+            }
+            if needs_mission && !out.contains(board) { out.push(board) }
+        }
+    }
     for card in s.boards.agents { if card.mission.is_some() && !out.contains(card.board) { out.push(card.board) } }
     out
 }
@@ -163,6 +353,27 @@ pub fn Home.take(mut s: Home, page: data.Page) {
             s.ends_mark()
             // The first look at it is an entry too.
             if !std.mem.replace(mut s.has_journal, true) { s.enter(IDLE) }
+        }
+        .Card(card) => {
+            s.cards.retain({ one => one.card.id != card.card.id })
+            s.cards.push(card.clone())
+            return
+        }
+        .Pull(pull) => {
+            let want = data.pull_key(pull.pull.url)
+            s.pulls.retain({ one => data.pull_key(one.pull.url) != want })
+            s.pulls.push(pull.clone())
+            return
+        }
+        .Board(bp) => {
+            let has = board_has_repo(bp.board)
+            s.board_repos.retain({ one => one.0 != bp.board.id })
+            s.board_repos.push((bp.board.id, has))
+            return
+        }
+        .Settings(settings) => {
+            s.merge_method = settings.settings.review.value.merge_method
+            return
         }
         _ => return
     }
@@ -253,6 +464,40 @@ fn Home.going_by_board(s: Home) -> Vec<(base.Id<base.of.Board>, u64)> {
     out
 }
 
+/// Finds the nearest surviving item after `key` in `was` (falling back to before, then first in `now_keys`).
+priv fn next_surviving(was: Vec<str>, now_keys: Vec<str>, key: str) -> str {
+    if now_keys.is_empty() { return "" }
+    let at = was.view_of().find_index({ k => k == key }) ?? 0
+    for i in at..was.len() { if now_keys.contains(was[i]) { return was[i].clone() } }
+    for i in 0..at { let candidate = was[at - 1 - i].clone(); if now_keys.contains(candidate) { return candidate } }
+    now_keys[0].clone()
+}
+
+/// Picks the next unresolved item right after `key` so triaging flows back-to-back without dead selections.
+priv fn Home.advance_after(mut s: Home, key: str) {
+    if s.picked != key { return }
+    let needs = s.need_keys()
+    let .Some(at) = needs.view_of().find_index({ k => k == key }) else { return }
+    let next = ""
+    for i in (at + 1)..needs.len() {
+        if !s.sent.is_busy(needs[i]) { next = needs[i].clone(); break }
+    }
+    if next == "" {
+        for i in 0..at {
+            let candidate = needs[at - 1 - i].clone()
+            if !s.sent.is_busy(candidate) { next = candidate; break }
+        }
+    }
+    if next != "" && next != s.picked { s.pick_key(next) }
+}
+
+priv fn Home.pick_key(mut s: Home, key: str) {
+    if key == s.picked { return }
+    s.picked = key.clone()
+    s.pane = kit.Scroll.new([GUESS])
+    if s.lines.view_of().find_index({ line => line == .Need(key.clone()) }) is .Some(i) { s.list.go_to(i) }
+}
+
 fn Home.relist(mut s: Home) {
     s.settled = s.all_settled()
     // What stands above with its reason isn't said twice, and what the user decided is no news to them.
@@ -260,7 +505,18 @@ fn Home.relist(mut s: Home) {
     for row in s.inbox { if row.item.resolved_by == .Some(.User) { own.push("settled-${row.item.id.text}") } }
     s.groups = groups_of([row.clone() for row in s.unseen() if !(row.entry.evidence is .Some(.Inbox(item)) && own.contains("settled-${item.text}"))])
     let lines: Vec<Line> = []
-    let needs: Vec<str> = [key_of(item) for item in s.needs.items if item.waits(s.now)]
+    let needs = s.need_keys()
+    // Maintain a live selection: never leave a dead selection when the picked item disappears.
+    let old_picked = s.picked.clone()
+    if needs.is_empty() {
+        s.picked = ""
+    } else if s.picked == "" || !needs.contains(s.picked) {
+        s.picked = next_surviving(s.prev_needs, needs, old_picked)
+        if s.picked != old_picked { s.pane = kit.Scroll.new([GUESS]) }
+    }
+    s.prev_needs = needs.clone()
+    s.checked.retain({ pair => needs.contains(pair.0) })
+    s.was_split = s.is_split()
     if needs.is_empty() { if s.has_needs { lines.push(.Cleared) } } else {
         lines.push(.Heading { title: "Needs You", count: needs.len() })
         for key in needs { lines.push(.Need(key.clone())) }
@@ -285,6 +541,17 @@ fn Home.relist(mut s: Home) {
         s.list.kept = .None
         s.lines = lines
     }
+    // Prune cached CardPages and PullPages that no waiting item references anymore.
+    let active_cards: Vec<base.Id<base.of.Card>> = []
+    let active_pulls: Vec<str> = []
+    for item in s.needs.items {
+        if !item.waits(s.now) { continue }
+        if s.card_id_of(item) is .Some(cid) && !active_cards.contains(cid) { active_cards.push(cid) }
+        if item.what is .Review { url, .. } { active_pulls.push(data.pull_key(url)) }
+        if item.what is .Card { row, .. } { for p in row.pulls { active_pulls.push(data.pull_key(p.url)) } }
+    }
+    s.cards.retain({ cp => active_cards.contains(cp.card.id) })
+    s.pulls.retain({ pp => active_pulls.contains(data.pull_key(pp.pull.url)) })
 }
 
 // Where things are.
@@ -295,10 +562,13 @@ fn line_key(line: Line) -> str {
         .Cleared => "cleared", .Folded => "folded", .Rest(_) => "rest", .Going(board) => "going-${board.text()}"
     }
 }
-fn Home.list_id(s: Home) -> ui.Id { s.at.child("list") }
+fn Home.list_id(s: Home) -> ui.Id { if s.is_split() { s.at.child("body").child("queue").child("list") } else { s.at.child("list") } }
+fn Home.pane_id(s: Home) -> ui.Id { s.at.child("body").child("desk").child("pane") }
 fn Home.line_id(s: Home, key: str) -> ui.Id { s.list_id().child("rows").child("strip").child(key) }
 /// The box that holds all of a line.
 fn Home.whole_id(s: Home, key: str) -> ui.Id { s.line_id(key).child("middle").child("whole") }
+fn Home.row_press_id(s: Home, key: str) -> ui.Id { s.whole_id(key).child("row").child("press") }
+fn Home.desk_whole_id(s: Home, key: str) -> ui.Id { s.pane_id().child("rows").child("strip").child(key).child("desk-whole") }
 
 /// What answers the item here, if it asks something that can be answered here.
 fn Home.asked(_s: Home, item: data.ActionItem) -> Option<screens.sent.Ask> {
@@ -367,6 +637,8 @@ pub fn Home.went(mut s: Home, n: u64, how: data.How) -> bool {
         s.sent.troubles.retain({ t => t.key != it.key })
         return false
     }
+    // If an optimistic auto-advance moved away from an item whose command failed, bring it back so the user sees why.
+    if s.item(it.key).is_some() { s.pick_key(it.key) }
     s.outs.push(.Say { text: it.why })
     true
 }
@@ -374,9 +646,33 @@ pub fn Home.went(mut s: Home, n: u64, how: data.How) -> bool {
 pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
     match move input {
         .List { what } => s.list.on(what, mut cmds, { what => In.List { what } })
+        .Pane { what } => s.pane.on(what, mut cmds, { what => In.Pane { what } })
+        .Select { key } => {
+            if s.item(key).is_some() {
+                s.pick_key(key)
+                s.is_typing = false
+            }
+        }
+        .Step { down } => s.step(down, mut cmds)
+        .FocusDesk => s.focus_desk(mut cmds)
+        .FocusQueue => {
+            s.is_typing = false
+            if s.is_split() && s.picked != "" { cmds.focus(s.row_press_id(s.picked)) }
+        }
         .Show(place) => {
             let opens = match place { .Page { url } | .Pull { url } => base.is_web(url), _ => true }
             if opens { s.outs.push(.Show(place.clone())) }
+        }
+        .TryInWorkshop { key } => {
+            if s.item(key) is .Some(item) && s.try_target(item) is .Some(target) {
+                s.outs.push(.TryInWorkshop(target))
+            }
+        }
+        .ApprovePull { key, url } => s.approve_pull(key, url)
+        .MergePull { key, url } => s.merge_pull(key, url)
+        .ToggleCheck { key, ix } => {
+            if s.is_checked(key, ix) { s.checked.retain({ one => !(one.0 == key && one.1 == ix) }) }
+            else { s.checked.push((key.clone(), ix)) }
         }
         .Do { key, act } => s.does(key, act)
         .Form { key, ask, what } => s.heard(key, ask, move what)
@@ -415,6 +711,34 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
     }
 }
 
+priv fn Home.step(mut s: Home, down: bool, mut cmds: ui.Cmds<In>) {
+    let needs = s.need_keys()
+    if needs.is_empty() { return }
+    let target: str = match needs.view_of().find_index({ k => k == s.picked }) {
+        .Some(at) => if down { needs[std.num.min(at + 1, needs.len() - 1)].clone() } else if at > 0 { needs[at - 1].clone() } else { needs[0].clone() }
+        .None => needs[0].clone()
+    }
+    s.pick_key(target)
+    if s.is_split() { cmds.focus(s.row_press_id(target)) }
+}
+
+priv fn Home.focus_desk(mut s: Home, mut cmds: ui.Cmds<In>) {
+    let .Some(item) = s.selected_item() else { return }
+    let key = key_of(item)
+    if s.asked(item) is .Some(ask) && ask.kind != .Link {
+        let form = (if s.is_split() { s.desk_whole_id(key).child("answer-well") } else { s.whole_id(key) }).child("ask-${ask.id}")
+        if ask.choices.is_empty() {
+            cmds.focus(kit.form_field(form))
+        } else {
+            cmds.focus(form.child("choices").child("choice-0").child("press"))
+        }
+        return
+    }
+    if s.is_split() {
+        cmds.focus(s.desk_whole_id(key).child("buttons").child("button-0").child("press"))
+    }
+}
+
 /// Takes "Caught up" back. The engine hasn't heard of it, so what was unseen still is.
 pub fn Home.undo(mut s: Home) {
     if s.mark.is_none() || s.is_sure { return }
@@ -427,7 +751,46 @@ pub fn Home.undo(mut s: Home) {
 priv fn Home.does(mut s: Home, key: str, act: screens.sent.Act) {
     let .Some(item) = s.item(key) else { return }
     let .Some(command) = screens.sent.command_of(act, item.what) else { return }
-    let _ = s.asks(key, command)
+    if s.asks(key, command).is_some() { s.advance_after(key) }
+}
+
+/// Whether `page` can be merged cleanly without admin bypass.
+fn can_merge_pull(page: data.PullPage) -> Result<(), str> {
+    if !(page.pull.state is .Open) { return .Err("Pull request is not open.") }
+    if page.pull.draft || page.merge is .Draft { return .Err("It is still a draft.") }
+    if page.merge is .Dirty || page.pull.conflicts == .Some(true) { return .Err("It has merge conflicts.") }
+    if (page.pull.head ?? "") == "" { return .Err("GitHub didn't report its head commit.") }
+    match page.merge {
+        .Behind => .Err("Branch is behind base; update it first.")
+        .Blocked => .Err("Required reviews or checks aren't met yet.")
+        _ => .Ok(())
+    }
+}
+
+/// Whether `page` can be approved right from Home.
+fn can_approve_pull(page: data.PullPage) -> Result<(), str> {
+    if !(page.pull.state is .Open) { return .Err("Pull request is not open.") }
+    if page.pull.draft { return .Err("Draft pull requests can't be approved.") }
+    if page.pull.mine { return .Err("You can't approve your own pull request.") }
+    if page.pull.review is .Approved { return .Err("Already approved.") }
+    if (page.pull.head ?? "") == "" { return .Err("GitHub didn't report its head commit.") }
+    .Ok(())
+}
+
+priv fn Home.approve_pull(mut s: Home, key: str, url: str) {
+    let .Some(page) = s.pull_of(url) else { return }
+    if can_approve_pull(page) is .Err(_) { return }
+    let head = page.pull.head.clone() ?? ""
+    let cmd: data.Command = .Pull(.Act { pull: url.clone(), act: .Review { head, verdict: .Approve, text: data.PublicDraft.new(""), comments: [] } })
+    if s.asks(key, cmd).is_some() { s.advance_after(key) }
+}
+
+priv fn Home.merge_pull(mut s: Home, key: str, url: str) {
+    let .Some(page) = s.pull_of(url) else { return }
+    if can_merge_pull(page) is .Err(_) { return }
+    let head = page.pull.head.clone() ?? ""
+    let cmd: data.Command = .Pull(.Act { pull: url.clone(), act: .Merge { head, method: s.merge_method, as_admin: false } })
+    if s.asks(key, cmd).is_some() { s.advance_after(key) }
 }
 
 priv fn Home.heard(mut s: Home, key: str, ask: str, move what: kit.FormIn) {
@@ -454,7 +817,11 @@ priv fn Home.answers(mut s: Home, item: data.ActionItem, ask: screens.sent.Ask, 
         .Card { row, .. } => if row.thread is .Some(thread) { .Agent(.Answer { thread: thread.clone(), request: ask.id.clone(), picked: said.picked.clone(), text: said.text.clone(), each: said.each.clone() }) } else { return }
         _ => return
     }
-    let _ = s.asks(key_of(item), command, ask.id, ask.kind == .Secret)
+    let key = key_of(item)
+    if s.asks(key, command, ask.id, ask.kind == .Secret).is_some() {
+        s.is_typing = false
+        s.advance_after(key)
+    }
 }
 
 /// The rules make the follow-up when the work is merged, so this only sends the new words.
@@ -467,20 +834,43 @@ priv fn Home.changes(mut s: Home, it: Settled, said: screens.sent.Said) {
     if s.asks(it.key, command, "change") is .Some(n) { s.changing.push((n, if it.is_merged { it.follow_up() } else { "" })) }
 }
 
+priv fn is_field_focused<Msg>(w: ui.Scene<Msg>) -> bool {
+    let focused = w.focused()
+    if focused.is_none() { return false }
+    let decl: view ui.engine.Decl = w.slab.v.decl
+    let .Some(at) = decl.find(focused) else { return false }
+    decl.marks.any({ m => m.node == at && (m.field_label.is_some() || m.multiline_field) })
+}
+
 /// After a layout, also of a window without it. True when it has to be laid out again.
 pub fn Home.measured<Msg>(mut s: Home, w: ui.Scene<Msg>) -> bool {
     let list = s.list_id().child("rows").child("strip")
-    s.sent.drop_unseen(w, { key, ask => [list.child(key).child("middle").child("whole").child("ask-$ask")] })
+    let desk = s.pane_id().child("rows").child("strip")
+    s.sent.drop_unseen(w, { key, ask => [list.child(key).child("middle").child("whole").child("ask-$ask"), desk.child(key).child("desk-whole").child("answer-well").child("ask-$ask")] })
     if !kit.is_there(w, s.at) {
         s.places = []
+        s.is_typing = false
         s.stops()
         return false
+    }
+    let split = s.is_split()
+    if split != s.was_split {
+        s.was_split = split
+        s.list.kept = .None
+        return true
+    }
+    let typing = kit.has_focus_in(w, s.at) && is_field_focused(w)
+    if typing != s.is_typing {
+        s.is_typing = typing
+        return true
     }
     // The line with the keyboard is drawn out of sight too, or it would lose it.
     let kept: Option<u64> = .None
     for i in 0..s.lines.len() { if kept.is_none() && kit.has_focus_in(w, s.line_id(line_key(s.lines[i]))) { kept = .Some(i) } }
     s.list.kept = kept
-    if s.list.measured(w, s.list_id()) { return true }
+    let again = s.list.measured(w, s.list_id())
+    if split && s.pane.measured(w, s.pane_id()) { again = true }
+    if again { return true }
     s.moves(w)
     false
 }

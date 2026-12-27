@@ -5,6 +5,8 @@ priv struct Far {
     /// How often the folder is still held: first by an older engine that answers, then by one that doesn't. How many engines there were. Nobody is there while `is_up` is false, and `can_start` says whether one comes up.
     engine: u64 = 1, is_up: bool = true, held: u64 = 0, can_start: bool = true, starts: u64 = 0, searches: u64 = 0
     events: Vec<data.Event> = [], name: str = "Garden", asks: Vec<data.Command> = [], answered: Vec<(u64, bool)> = [], forgot: Vec<data.MemoryCall> = []
+    watched_chats: Vec<Vec<base.TextId<base.of.Thread>>> = []
+    chat_text: str = ""
     /// A picture to draw and a sign-in wait for this.
     may_go_on: bool = false
     /// Why it is quiet, and how often the user ended that.
@@ -39,6 +41,13 @@ layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHos
             return .Own(.FoundThreads(data.FoundThreads {}))
         }
         if what is .Sources(.Opens { url }) { return .Own(.Opens(data.Opening { apps: [url.replace("https", "linear")] })) }
+        if what is .Chat { thread, .. } {
+            return Shared.with_mutex(state) { mut f =>
+                if !f.is_up { fail data.Gone { may_have_acted: false } }
+                if f.chat_text.is_empty() { fail data.Refused { why: "That board is gone." } }
+                .Chat(data.ChatPage { items: [data.ChatItem { id: "a1", by: .Agent, state: .Running, text: f.chat_text.clone() }], thread: data.Thread { id: thread.clone(), runtime: .T3, status: .Running, title: "Live" } })
+            }
+        }
         if !(what is .Boards | .Search(_)) { fail data.Refused { why: "That board is gone." } }
         Shared.with_mutex(state) { mut f =>
             if !f.is_up { fail data.Gone { may_have_acted: false } }
@@ -68,6 +77,13 @@ layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHos
     fn memory(call: data.MemoryCall) fails { data.Refused, data.Gone } {
         if call is .Edit { .. } { fail data.Refused { why: "This board doesn't have that memory any more.", kind: .Gone } }
         Shared.with_mutex(state) { mut f => f.forgot.push(call.clone()) }
+    }
+    fn watch_chats(threads: Vec<base.TextId<base.of.Thread>>) -> bool {
+        Shared.with_mutex(state) { mut f =>
+            if !f.is_up { return false }
+            f.watched_chats.push(threads.clone())
+            true
+        }
     }
     fn quit() {}
     fn why_quiet() -> str { Shared.with_mutex(state) { mut f => f.quiet.clone() } }
@@ -605,5 +621,41 @@ test "when even the quiet engine is given up, Try Again starts a quiet one, and 
             ok
         }
         assert !held.contains(false)
+    }
+}
+
+test "opening and closing a chat updates WatchChats, engine restart re-subscribes, and Topic.Chat delivers streaming updates immediately" {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
+        let held = with_link(Far { chat_text: "chunk-1" }) { l, state =>
+            // Wait for both `.Joined` and the initial startup `.Missed` before opening a chat so startup news is settled.
+            let ok: Vec<bool> = [hears(l) is .Some(.Joined), hears(l) is .Some(.Missed)]
+            let t = chat_of("t-live")
+            let read: data.Read = .Chat { thread: t.clone(), most: 100, before: .None }
+            l.show([read])
+            ok.push(next(l) is .Some(.Page { it: data.Held { page: .Chat(p), .. } }) && p.items[0].text == "chunk-1")
+            set(state) { mut f => ok.push(f.watched_chats == [[t.clone()]]) }
+
+            // Engine pushes `.Changed(.Chat(t))` -> reader immediately fetches updated streaming text without re-sending WatchChats.
+            set(state) { mut f => f.chat_text = "chunk-1 chunk-2"; f.events.push(.Changed(.Chat(t.clone()))) }
+            ok.push(next(l) is .Some(.Page { it: data.Held { page: .Chat(p), .. } }) && p.items[0].text == "chunk-1 chunk-2")
+            set(state) { mut f => ok.push(f.watched_chats.len() == 1) }
+
+            // Engine restarts (`missed: true`) -> reader re-subscribes `WatchChats([t])`.
+            set(state) { mut f => f.engine += 1; f.events = []; f.chat_text = "chunk-3" }
+            ok.push(hears(l) is .Some(.Missed))
+            ok.push(next(l) is .Some(.Page { it: data.Held { page: .Chat(p), .. } }) && p.items[0].text == "chunk-3")
+            set(state) { mut f => ok.push(f.watched_chats == [[t.clone()], [t.clone()]]) }
+
+            // Closing the chat clears `WatchChats([])`.
+            l.show([])
+            for _ in 0..80 {
+                let cleared = Shared.with_mutex(state) { mut f => f.watched_chats.len() == 3 }
+                if cleared { break }
+                moment()
+            }
+            set(state) { mut f => ok.push(f.watched_chats.len() == 3 && f.watched_chats[2].is_empty()) }
+            ok
+        }
+        std.test.assert_eq("live chat link steps", held, [true, true, true, true, true, true, true, true, true, true])
     }
 }

@@ -1,0 +1,178 @@
+namespace engine
+
+struct FakeWatchState {
+    marks: Map<str, Option<outside.ChatMark>> = Map.new()
+    mark_calls: u64 = 0
+    arms: u64 = 0
+    rests: u64 = 0
+    wakes: u64 = 0
+}
+
+layer FakeChatWatch(state: Shared<std.sync.Mutex<FakeWatchState>>, bell: std.sync.Channel<bool>, bell_sink: std.sync.Sink<bool>): outside.ChatWatch {
+    fn arm() { Shared.with_mutex(state) { mut s => s.arms += 1 } }
+    fn mark(thread: base.TextId<base.of.Thread>) -> Option<outside.ChatMark> fails { outside.Failed } {
+        Shared.with_mutex(state) { mut s =>
+            s.mark_calls += 1
+            s.marks.lookup(thread.text) ?? .None
+        }
+    }
+    fn wait(wait_ms: u64) -> bool {
+        match bell.recv_timeout(wait_ms * MS_NS) {
+            .Ok(is_file) => is_file
+            .Err(_) => false
+        }
+    }
+    fn wake() {
+        Shared.with_mutex(state) { mut s => s.wakes += 1 }
+        let _ = bell_sink.send(false)
+    }
+    fn rest() { Shared.with_mutex(state) { mut s => s.rests += 1 } }
+}
+
+test "LiveChat emits Topic.Chat on streaming digest changes without waiting for run completion, and ignores idle unchanged chats and Rex panes" {
+    let state: Shared<std.sync.Mutex<FakeWatchState>> = Shared.new_mutex<FakeWatchState>(FakeWatchState {})
+    defer Shared.release_mutex<FakeWatchState>(move state)
+    let bell: std.sync.Channel<bool> = std.sync.Channel.unbounded<bool>()
+    let sink: std.sync.Sink<bool> = bell.sink()
+    defer { sink.release(); std.sync.Channel.release(move bell) }
+
+    Shared.with_mutex(state) { mut s =>
+        s.marks.insert("t-stream", .Some(outside.ChatMark { digest: "v1", active: true }))
+        s.marks.insert("t-idle", .Some(outside.ChatMark { digest: "idle-1", active: false }))
+    }
+
+    provide { FakeChatWatch(state, bell, sink) } {
+        let live: LiveChat = LiveChat.new()
+        let t_stream = text_id("t-stream")
+        let t_idle = text_id("t-idle")
+        let rex_pane = text_id("rex:block-1")
+
+        // First observation records baseline without emitting redundant invalidation; Rex panes are skipped.
+        assert live.poll([t_stream.clone(), t_idle.clone(), rex_pane.clone()]).is_empty()
+        assert live.any_active && live.wait_ms() == CHAT_ACTIVE_WAIT_MS && Shared.with_mutex(state) { mut s => s.mark_calls } == 2
+
+        // Unchanged poll emits nothing.
+        assert live.poll([t_stream.clone(), t_idle.clone()]).is_empty()
+
+        // Streaming text grows while run is still active -> emits only `t-stream`.
+        Shared.with_mutex(state) { mut s => s.marks.insert("t-stream", .Some(outside.ChatMark { digest: "v2", active: true })) }
+        assert live.poll([t_stream.clone(), t_idle.clone()]) == [t_stream.clone()]
+        assert live.emitted && live.cooldown_ms() == CHAT_COALESCE_MS
+
+        // Run finishes -> flips `any_active` to false and backs off wait timeout to idle cadence.
+        Shared.with_mutex(state) { mut s => s.marks.insert("t-stream", .Some(outside.ChatMark { digest: "v3", active: false })) }
+        assert live.poll([t_stream.clone(), t_idle.clone()]) == [t_stream.clone()]
+        assert !live.any_active && live.wait_ms() == CHAT_IDLE_WAIT_MS
+
+        // Next idle poll with no change emits nothing and uses idle cooldown.
+        assert live.poll([t_stream.clone(), t_idle.clone()]).is_empty()
+        assert !live.emitted && live.cooldown_ms() == CHAT_IDLE_COOLDOWN_MS
+
+        // Thread deletion (`.Some` -> `.None`) emits `.Chat(thread)`.
+        Shared.with_mutex(state) { mut s => s.marks.insert("t-idle", .None) }
+        assert live.poll([t_stream.clone(), t_idle.clone()]) == [t_idle.clone()]
+
+        // Closing all chats prunes marks and queries nothing.
+        let calls_before = Shared.with_mutex(state) { mut s => s.mark_calls }
+        assert live.poll([]).is_empty()
+        assert Shared.with_mutex(state) { mut s => s.mark_calls } == calls_before
+    }
+}
+
+fn live_line(fd: std.os.Fd) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let input: std.bytes.Bytes = std.bytes.Bytes.new()
+    loop {
+        let count = std.sys.Net.recv_upto(fd, mut input, 65_536)?
+        if count == 0 { return "" }
+        if input.view_of()[input.len() - 1] == '\n' { return std.text.from_utf8_lossy(input) }
+    }
+}
+
+fn live_connect(path: str) -> std.os.Fd needs { std.sys.Unix, std.sys.Net } fails { std.sys.IoError } {
+    let fd: std.os.Fd = std.sys.Unix.connect(path)?
+    errdefer std.sys.Net.close_quiet(move fd)
+    let _ = live_line(fd)?
+    fd
+}
+
+fn live_call(fd: std.os.Fd, move c: data.Call) -> data.Reply needs { std.sys.Net } fails { std.sys.IoError, std.json.Bad } {
+    send(fd, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: move c })}\n")?
+    std.json.decode<Says>(live_line(fd)?)?.reply
+}
+
+fn drive_live_chats(path: str, state: Shared<std.sync.Mutex<FakeWatchState>>, sink: std.sync.Sink<bool>) -> bool needs { std.sys.Unix, std.sys.Net, std.sys.Clock } fails { std.sys.IoError, std.json.Bad } {
+    let app: std.os.Fd = live_connect(path)?
+    defer std.sys.Net.close_quiet(move app)
+    let _ = live_call(app, .Hello { build: "7" })?
+    let .News(start) = live_call(app, .News { engine: "", after: 0, wait_ms: 0 })? else { let _ = (try quit(path)).is_ok(); return false }
+
+    // With no chat open, the watcher rests and makes zero `ChatWatch.mark` calls.
+    for _ in 0..40 {
+        let rested = Shared.with_mutex(state) { mut s => s.rests > 0 }
+        if rested { break }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    let bad_idle = Shared.with_mutex(state) { mut s => s.mark_calls != 0 || s.rests == 0 }
+    if bad_idle { let _ = (try quit(path)).is_ok(); return false }
+
+    // Subscribe to `t-open` -> watcher arms and records baseline.
+    let .Did(_) = live_call(app, .WatchChats { threads: [text_id("t-open")] })? else { let _ = (try quit(path)).is_ok(); return false }
+    for _ in 0..80 {
+        let polled = Shared.with_mutex(state) { mut s => s.mark_calls >= 1 }
+        if polled { break }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    let bad_arm = Shared.with_mutex(state) { mut s => s.mark_calls == 0 || s.arms == 0 }
+    if bad_arm { let _ = (try quit(path)).is_ok(); return false }
+
+    // Simulate a streaming text chunk written to WAL -> wake watcher -> app receives `.Changed(.Chat("t-open"))` promptly.
+    Shared.with_mutex(state) { mut s => s.marks.insert("t-open", .Some(outside.ChatMark { digest: "chunk-2", active: true })) }
+    let _ = sink.send(true)
+    let .News(got) = live_call(app, .News { engine: start.engine.clone(), after: start.last, wait_ms: 2_000 })? else { let _ = (try quit(path)).is_ok(); return false }
+    if !got.events.contains(.Changed(.Chat(text_id("t-open")))) { let _ = (try quit(path)).is_ok(); return false }
+
+    // Closing the chat rests the watcher and stops polling.
+    let rests_before = Shared.with_mutex(state) { mut s => s.rests }
+    let .Did(_) = live_call(app, .WatchChats { threads: [] })? else { let _ = (try quit(path)).is_ok(); return false }
+    for _ in 0..80 {
+        let rested_again = Shared.with_mutex(state) { mut s => s.rests > rests_before }
+        if rested_again { break }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    let calls_at_rest = Shared.with_mutex(state) { mut s => s.mark_calls }
+    std.sys.Clock.sleep(std.time.millis(40))
+    let still_quiet = Shared.with_mutex(state) { mut s => s.mark_calls == calls_at_rest && s.rests > rests_before }
+    let _ = (try quit(path)).is_ok()
+    still_quiet
+}
+
+test "WatchChats wakes keep_live_chats, delivers Topic.Chat promptly on streaming growth, and rests with zero queries when no chat is open" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Titles, From(.Some(.App)), Quiet, NoBearers } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
+        let desk: Desk = Desk.open(mut b.hub)?
+        defer desk.release()
+
+        let state: Shared<std.sync.Mutex<FakeWatchState>> = Shared.new_mutex<FakeWatchState>(FakeWatchState {})
+        defer Shared.release_mutex<FakeWatchState>(move state)
+        let bell: std.sync.Channel<bool> = std.sync.Channel.unbounded<bool>()
+        let sink: std.sync.Sink<bool> = bell.sink()
+        defer { sink.release(); std.sync.Channel.release(move bell) }
+
+        Shared.with_mutex(state) { mut s => s.marks.insert("t-open", .Some(outside.ChatMark { digest: "chunk-1", active: true })) }
+
+        let path: str = b.path.clone()
+        let ok: bool = provide { Inside(desk.door, desk.bell), InPosts(desk.door, desk.bell), FakeChatWatch(state, bell, sink) } {
+            scope {
+                let watcher = fork { keep_live_chats() }
+                let driver = fork { try { drive_live_chats(path, state, sink)? } catch { std.sys.IoError { .. } => false, std.json.Bad { .. } => false } }
+                let _ = (try b.server.serve(mut b.hub, at.listener, desk)).is_ok()
+                desk.close()
+                std.tasks.Task.join_ok(move watcher)
+                std.tasks.Task.join_ok(move driver)
+            }
+        }
+        assert ok
+    }
+}

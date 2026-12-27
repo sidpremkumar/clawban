@@ -63,6 +63,11 @@ layer Beside(socket: str, build: str, program: str, env: Vec<str>, own: Shared<s
 
     fn memory(call: data.MemoryCall) fails { data.Refused, data.Gone } { engine.change_memory(socket, build, call, ANSWER_MS)? }
 
+    fn watch_chats(threads: Vec<base.TextId<base.of.Thread>>) -> bool {
+        let told: Option<()> = try engine.tell_engine(socket, build, .WatchChats { threads: threads.clone() }, ANSWER_MS)
+        told.is_some()
+    }
+
     fn listen(name: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {
         let news: data.News = provide { engine.Beside(socket, build, engine.Patience { asks_again: false }) } { data.Engine.news(name, after, wait_ms)? }
         let now = now_ms()

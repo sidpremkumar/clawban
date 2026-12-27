@@ -32,11 +32,13 @@ pub enum Wish {
     Failed(str), HeldBack
     /// What a round through the sources of the providers' quotas found.
     Usage(data.UsageSnapshot)
+    /// For live chat sync: which chat threads the app currently has open.
+    WatchedChats
     /// For `InDrawer`.
     Canvas { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas> }
 }
 
-pub enum Granted { Sits(data.Coordinator), Words(str), Chair(Chair), Ready(Ready), Canvas { home: str, canvas: data.Canvas }, Done, Not(outside.Failed) }
+pub enum Granted { Sits(data.Coordinator), Words(str), Chair(Chair), Ready(Ready), Canvas { home: str, canvas: data.Canvas }, Chats(Vec<base.TextId<base.of.Thread>>), Done, Not(outside.Failed) }
 
 
 /// Who sits there, if it is still that thread.
@@ -180,6 +182,7 @@ fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rul
         }
         .HeldBack => { o.held_back(at); .Done }
         .Usage(found) => { o.heard_usage(found); .Done }
+        .WatchedChats => .Chats(o.watched_chats.clone())
         .Canvas { board, canvas } => o.canvas(board, canvas)
         .ChatEnded { board, chat } => { o.chat_ended(board, chat, at); .Done }
         .Seated { board, seat, trouble } => { o.start_ended(board, seat, trouble, at); .Done }

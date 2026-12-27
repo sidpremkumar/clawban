@@ -9,6 +9,8 @@ priv const MOST_BOARDS: u64 = 24
 priv const GUESS_ROW: f32 = 220.0
 /// Maximum existing cards listed in a thread's Link menu so the popover stays compact.
 priv const MOST_LINK_CARDS: u64 = 12
+/// Pointer travel in logical points required before a press becomes a canvas pan rather than a node click.
+const PAN_THRESHOLD: f32 = 4.0
 
 /// Which popover menu is currently open in `layers`.
 @derive(Eq) enum OpenMenu {
@@ -45,9 +47,10 @@ priv const MOST_LINK_CARDS: u64 = 12
 pub enum In {
     Scroll { what: kit.ScrollIn }
     BoardScroll { board: base.Id<base.of.Board>, what: kit.ScrollIn }
-    PanStart { board: base.Id<base.of.Board>, x: f32 }
-    PanMove { x: f32 }
+    PanStart { board: base.Id<base.of.Board>, x: f32, y: f32, node: Option<str> = .None }
+    PanMove { x: f32, y: f32 }
     PanEnd
+    PanCancel
     Scope { pick: kit.Pick }
     Layer { what: kit.LayerIn }
     FilterProject { what: kit.MenuIn }
@@ -64,11 +67,15 @@ pub enum In {
     AddCard { board: base.Id<base.of.Board> }
 }
 
-/// Active click-and-drag horizontal pan state on one board canvas.
-@derive(Copy, Eq) struct PanState {
+/// Active click-and-drag 2D pan state on one board canvas (optionally started over a node card).
+@derive(Eq) struct PanState {
     board: base.Id<base.of.Board>
     start_x: f32
-    start_offset: f32
+    start_y: f32
+    start_scroll_x: f32
+    start_scroll_y: f32
+    has_dragged: bool = false
+    node: Option<str> = .None
 }
 
 /// Cached per-board horizontal scroll state.
@@ -243,6 +250,7 @@ pub fn Graph.look(mut s: Graph, now: base.Moment, is_shown: bool = true) {
     if s.now.ms / 60_000 != now.ms / 60_000 { s.is_stale = true }
     s.now = now
     s.is_shown = is_shown
+    if !is_shown { s.panning = .None }
     if s.is_shown && s.is_stale { s.rebuild() }
 }
 
@@ -416,20 +424,42 @@ pub fn Graph.on(mut s: Graph, move input: In, mut cmds: ui.Cmds<In>) {
                 s.board_pans[i].scroll.on(what, mut cmds, { w => In.BoardScroll { board: bid, what: w } })
             }
         }
-        .PanStart { board, x } => {
-            if s.board_pans.find({ one => one.board == board }) is .Some(bp) {
-                s.panning = .Some(PanState { board, start_x: x, start_offset: bp.scroll.offset() })
-            }
+        .PanStart { board, x, y, node } => {
+            if !std.f32.is_finite(x) || !std.f32.is_finite(y) { return }
+            let start_scroll_x = if s.board_pans.find({ one => one.board == board }) is .Some(bp) { bp.scroll.offset() } else { 0.0 }
+            s.panning = .Some(PanState {
+                board
+                start_x: x
+                start_y: y
+                start_scroll_x
+                start_scroll_y: s.list.offset()
+                has_dragged: false
+                node
+            })
         }
-        .PanMove { x } => {
-            if s.panning is .Some(pan) {
+        .PanMove { x, y } => {
+            if !std.f32.is_finite(x) || !std.f32.is_finite(y) { return }
+            let .Some(pan) = s.panning.take() else { return }
+            let dx = x - pan.start_x
+            let dy = y - pan.start_y
+            let dragged = pan.has_dragged || (dx * dx + dy * dy >= PAN_THRESHOLD * PAN_THRESHOLD)
+            if dragged {
                 if s.board_pans.view_of().find_index({ one => one.board == pan.board }) is .Some(i) {
-                    let next = std.num.max(pan.start_offset + (pan.start_x - x), 0.0)
-                    s.board_pans[i].scroll.to(next)
+                    let next_x = std.num.clamp(pan.start_scroll_x - dx, 0.0, s.board_pans[i].scroll.most())
+                    s.board_pans[i].scroll.to(next_x)
                 }
+                let next_y = std.num.clamp(pan.start_scroll_y - dy, 0.0, s.list.most())
+                s.list.to(next_y)
+            }
+            pan.has_dragged = dragged
+            s.panning = .Some(move pan)
+        }
+        .PanEnd => {
+            if s.panning.take() is .Some(pan) && !pan.has_dragged && pan.node is .Some(id) {
+                s.open_node(id)
             }
         }
-        .PanEnd => s.panning = .None
+        .PanCancel => s.panning = .None
         .Scope { pick } => {
             let next: Scope = if pick.ix == 0 { .ActiveOnly } else { .IncludeDone }
             if next != s.scope {
@@ -474,10 +504,7 @@ pub fn Graph.on(mut s: Graph, move input: In, mut cmds: ui.Cmds<In>) {
             }
             s.rebuild()
         }
-        .Open(id) => {
-            s.selected = .Some(id.clone())
-            if s.find_node(id) is .Some(node) { s.outs.push(.Open(node.target)) }
-        }
+        .Open(id) => s.open_node(id)
         .OpenThread(thread) => s.outs.push(.Open(.Thread { thread, linked_card: .None, project: "" }))
         .OpenLinkMenu { thread, from } => {
             let found = s.find_unlinked(thread)
@@ -505,6 +532,12 @@ pub fn Graph.on(mut s: Graph, move input: In, mut cmds: ui.Cmds<In>) {
         .AddProject => s.outs.push(.AddProject)
         .AddCard { board } => s.outs.push(.AddCard { board })
     }
+}
+
+/// Selects `id` and emits `Out.Open` for its target node, if present.
+priv fn Graph.open_node(mut s: Graph, id: str) {
+    s.selected = .Some(id.clone())
+    if s.find_node(id) is .Some(node) { s.outs.push(.Open(node.target)) }
 }
 
 /// Sends `AgentCommand.Import` for an unlinked T3 thread to attach it to a board or card.
