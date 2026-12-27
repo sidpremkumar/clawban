@@ -128,15 +128,22 @@ priv fn draw_empty(mut v: ui.View<In>, s: Graph, t: kit.Theme) {
 // --- Section Rows (Per-Board Tree Cards + Unlinked T3 Agents Rail) ---
 
 priv fn draw_section(mut v: ui.View<In>, s: Graph, row: SectionRow, i: u64, t: kit.Theme) {
-    let bottom = if i + 1 == s.rows.len() { AROUND } else { 14.0 }
+    let is_last = i + 1 == s.rows.len()
+    let bottom = if is_last { AROUND } else { 14.0 }
     match row {
         .Board(id) => if s.topology.trees.find({ tr => tr.board_id == id }) is .Some(tree) {
             v.col("board-${id.text()}", ui.Box { pad: ui.Insets { left: AROUND, right: AROUND, bottom } }) { mut v =>
-                draw_board_card(mut v, s, tree, t)
+                draw_board_card(mut v, s, tree, i, t)
             }
         }
-        .Unlinked => v.col("unlinked-rail", ui.Box { pad: ui.Insets { left: AROUND, right: AROUND, bottom } }) { mut v =>
-            draw_unlinked_section(mut v, s, t)
+        .UnlinkedHead => v.col("unlinked-head", ui.Box { pad: ui.Insets { left: AROUND, right: AROUND, bottom: if is_last { AROUND } else { 8.0 } } }) { mut v =>
+            draw_unlinked_head(mut v, s, t)
+        }
+        .UnlinkedItem(idx) => if idx < s.unlinked_flat.len() {
+            let flat = s.unlinked_flat[idx]
+            v.col("unlinked-row-$idx", ui.Box { pad: ui.Insets { left: AROUND, right: AROUND, bottom: if is_last { AROUND } else { 6.0 } } }) { mut v =>
+                draw_unlinked_item(mut v, s, flat.item, flat.depth, t)
+            }
         }
     }
 }
@@ -146,26 +153,32 @@ priv fn Graph.icon_of(s: Graph, id: base.Id<base.of.Board>, symbol: str) -> kit.
     .Symbol { name: symbol.clone() }
 }
 
-priv fn draw_board_card(mut v: ui.View<In>, s: Graph, tree: BoardTree, t: kit.Theme) {
+priv fn draw_board_card(mut v: ui.View<In>, s: Graph, tree: BoardTree, row_ix: u64, t: kit.Theme) {
     let z = t.zoom.factor()
     let viewport_w = std.num.max(s.width - 2.0 * AROUND - 2.0, NODE_W * z + 2.0 * PAD_X * z)
     let canvas_w = std.num.max(tree.width * z, viewport_w)
     let canvas_h = tree.height * z
     let pad_left = std.num.max((canvas_w - tree.width * z) * 0.5, 0.0)
     let active_id = s.active_node()
-    let has_lineage = active_id is .Some(aid) && tree.nodes.any({ n => n.id == aid })
-    let lineage: Set<str> = if has_lineage { lineage_of(tree.nodes, tree.edges, active_id ?? "") } else { Set.new() }
+    let has_lineage = s.has_lineage_for(tree.board_id)
     let card_style = ui.Style { bg: .Some(t.panel(t.shade(.Column))), border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: kit.RADIUS_LG, clip_children: true }
+
+    let bp = s.board_pan_of(tree.board_id)
+    let view_w = if bp.has_measured { bp.scroll.view() } else { viewport_w }
+    let scroll_x = bp.scroll.offset()
+    let row_top = if row_ix < s.list.len() { s.list.top(row_ix) } else { 0.0 }
+    let scroll_y = s.list.offset() - (row_top + bp.header_h)
+    let overscan = std.num.max(VIEWPORT_OVERSCAN, VIEWPORT_OVERSCAN * z)
+    let vp = visible_viewport(scroll_x, scroll_y, view_w, s.list.view(), overscan)
 
     v.col("card", ui.Box { style: v.style(card_style) }) { mut v =>
         v.describe(0, "${tree.board_name} topology")
         draw_board_header(mut v, s, tree, t)
         kit.rule(mut v, "rule", t, .Hairline)
-        let pan = s.pan_of(tree.board_id)
         let bid = tree.board_id
         v.col("wrap", ui.Box { w: .Fill, h: kit.pt(canvas_h) }) { mut v =>
-            kit.scroll(mut v, "viewport", "${tree.board_name} graph canvas", pan, kit.ScrollLook { inside: true }, t, { what => In.BoardScroll { board: bid, what } }) { mut v, _ =>
-                draw_tree_canvas(mut v, s, tree, canvas_w, canvas_h, pad_left, z, active_id, has_lineage, lineage, t)
+            kit.scroll(mut v, "viewport", "${tree.board_name} graph canvas", bp.scroll, kit.ScrollLook { inside: true }, t, { what => In.BoardScroll { board: bid, what } }) { mut v, _ =>
+                draw_tree_canvas(mut v, s, tree, canvas_w, canvas_h, pad_left, z, vp, active_id, has_lineage, s.lineage_nodes, t)
             }
         }
     }
@@ -227,6 +240,7 @@ priv fn draw_tree_canvas(
     canvas_h: f32,
     pad_left: f32,
     z: f32,
+    vp: ViewportRect,
     active_id: Option<str>,
     has_lineage: bool,
     lineage: Set<str>,
@@ -234,6 +248,8 @@ priv fn draw_tree_canvas(
 ) {
     let bid = tree.board_id
     let is_panning = s.panning.is_some()
+    let keep_node: Option<str> = if s.panning is .Some(pan) && pan.board == bid { pan.node.clone() } else { .None }
+    let vis = cull_tree(tree, pad_left, z, vp, keep_node)
     let size = ui.Size { w: canvas_w, h: canvas_h }
     let use_veins = t.traits.veins
     let pulse_veins = use_veins && !s.less_motion && tree.has_active_edge()
@@ -249,17 +265,17 @@ priv fn draw_tree_canvas(
             _ => .Pass
         } }
 
-        // Layer 1: Static vector connectors (always Rec.pure -> 0% idle GPU).
-        draw_static_edges(mut v, tree.edges, size, pad_left, z, has_lineage, lineage, use_veins, t)
+        // Layer 1: Static vector connectors for visible edges only (always Rec.pure -> 0% idle GPU).
+        draw_static_edges(mut v, tree.edges, vis.edges, size, pad_left, z, has_lineage, lineage, use_veins, t)
 
-        // Layer 2: Living vein pulse overlay (ONLY declared when Blood/Hemo effects are on, Reduce Motion is off, and >= 1 edge is active).
+        // Layer 2: Living vein pulse overlay (ONLY declared for visible active edges when Blood/Hemo effects are on & Reduce Motion is off).
         if pulse_veins {
-            draw_vein_pulses(mut v, tree.edges, size, pad_left, z, has_lineage, lineage, t)
+            draw_vein_pulses(mut v, tree.edges, vis.edges, size, pad_left, z, has_lineage, lineage, t)
         }
 
-        // Layer 3: Positioned Obsidian Forge node cards above connectors so text & badges are never obscured.
-        for i in 0..tree.nodes.len() {
-            let node = tree.nodes[i]
+        // Layer 3: Positioned Obsidian Forge node cards for visible nodes only.
+        for ni in vis.nodes {
+            let node = tree.nodes[ni]
             let is_focus = active_id == .Some(node.id.clone())
             let is_hovered = s.hovered == .Some(node.id.clone())
             let in_lineage = !has_lineage || lineage.contains(node.id)
@@ -268,10 +284,11 @@ priv fn draw_tree_canvas(
     }
 }
 
-/// Draws smooth bezier connectors (standard themes) or tapered living vessels (Blood / Hemo themes) in static pure canvases.
+/// Draws smooth bezier connectors (standard themes) or tapered living vessels (Blood / Hemo themes) for culled visible edges.
 priv fn draw_static_edges(
     mut v: ui.View<In>,
     edges: [GraphEdge],
+    vis_edges: [u64],
     size: ui.Size,
     pad_left: f32,
     z: f32,
@@ -280,14 +297,14 @@ priv fn draw_static_edges(
     use_veins: bool,
     t: kit.Theme,
 ) {
-    if edges.is_empty() { return }
-    let chunks = (edges.len() + STATIC_CHUNK - 1) / STATIC_CHUNK
+    if vis_edges.is_empty() { return }
+    let chunks = (vis_edges.len() + STATIC_CHUNK - 1) / STATIC_CHUNK
     for chunk in 0..chunks {
         let from = chunk * STATIC_CHUNK
-        let to = std.num.min(from + STATIC_CHUNK, edges.len())
+        let to = std.num.min(from + STATIC_CHUNK, vis_edges.len())
         v.canvas_static("edges-$chunk", size) { mut c =>
             for i in from..to {
-                let e = edges[i]
+                let e = edges[vis_edges[i]]
                 let on_path = !has_lineage || (lineage.contains(e.from_id) && lineage.contains(e.to_id))
                 let is_highlighted = has_lineage && on_path
                 if use_veins {
@@ -356,10 +373,11 @@ priv fn paint_vein_static(mut c: ui.canvas.Ctx, e: GraphEdge, pad_left: f32, z: 
     c.quad_bezier(mid, c1, p1, ui.canvas.StrokeStyle { width: w_far, ink: core_ink, caps, dash_period, dash_duty })
 }
 
-/// GPU-driven living vein pulse overlay: ONLY emitted for Blood/Hemo active running edges when Reduce Motion is off.
+/// GPU-driven living vein pulse overlay: ONLY emitted for visible Blood/Hemo active running edges when Reduce Motion is off.
 priv fn draw_vein_pulses(
     mut v: ui.View<In>,
     edges: [GraphEdge],
+    vis_edges: [u64],
     size: ui.Size,
     pad_left: f32,
     z: f32,
@@ -367,7 +385,7 @@ priv fn draw_vein_pulses(
     lineage: Set<str>,
     t: kit.Theme,
 ) {
-    let active: Vec<GraphEdge> = [e.clone() for e in edges if e.is_active]
+    let active: Vec<u64> = [ei for ei in vis_edges if edges[ei].is_active]
     if active.is_empty() { return }
     let chunks = (active.len() + PULSE_CHUNK - 1) / PULSE_CHUNK
     let pulse_base = t.shade(.Live).blended(t.shade(.Accent), 0.30)
@@ -376,7 +394,7 @@ priv fn draw_vein_pulses(
         let to = std.num.min(from + PULSE_CHUNK, active.len())
         v.canvas("vein-pulse-$chunk", size) { mut c, _ =>
             for i in from..to {
-                let e = active[i]
+                let e = edges[active[i]]
                 let on_path = !has_lineage || (lineage.contains(e.from_id) && lineage.contains(e.to_id))
                 let (p0, c0, mid, c1, p1) = s_curve(e, pad_left, z)
                 let (w_near, w_far) = vein_caliber(e.from_tier, z)
@@ -520,9 +538,9 @@ priv fn draw_pr_chip(mut v: ui.View<In>, pr: PrChip, t: kit.Theme) {
     kit.badge(mut v, "pr", pr.label, kit.BadgeLook { as_: .Pill, icon, tint: .Some(t.shade(tone)) }, t)
 }
 
-// --- Unlinked T3 Agents Rail ---
+// --- Virtualized Unlinked T3 Agents Rail ---
 
-priv fn draw_unlinked_section(mut v: ui.View<In>, s: Graph, t: kit.Theme) {
+priv fn draw_unlinked_head(mut v: ui.View<In>, s: Graph, t: kit.Theme) {
     let style = ui.Style { bg: .Some(t.panel(t.shade(.Column))), border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: kit.RADIUS_LG, clip_children: true }
     v.col("rail", ui.Box { style: v.style(style) }) { mut v =>
         v.describe(0, "Unlinked T3 Agents")
@@ -536,16 +554,11 @@ priv fn draw_unlinked_section(mut v: ui.View<In>, s: Graph, t: kit.Theme) {
             v.space()
             kit.button(mut v, "refresh", "Refresh", kit.ButtonLook { kind: .Bare, icon: "arrow.clockwise" }, t, .RefreshThreads)
         }
-        kit.rule(mut v, "rule", t, .Hairline)
-        v.col("rows", ui.Box { gap: 6.0, pad: ui.Insets.all(12.0) }) { mut v =>
-            if s.threads_error != "" {
-                v.row("err", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
-                    kit.warning(mut v, "warn", "Couldn't read T3 threads: ${s.threads_error}", t)
-                    kit.button(mut v, "retry", "Retry", kit.ButtonLook {}, t, .RefreshThreads)
-                }
-            }
-            for item in s.topology.unlinked {
-                draw_unlinked_item(mut v, s, item, 0, t)
+        if s.threads_error != "" {
+            kit.rule(mut v, "rule", t, .Hairline)
+            v.row("err", ui.Box { align: .Center, gap: 10.0, pad: ui.Insets.all(12.0) }) { mut v =>
+                kit.warning(mut v, "warn", "Couldn't read T3 threads: ${s.threads_error}", t)
+                kit.button(mut v, "retry", "Retry", kit.ButtonLook {}, t, .RefreshThreads)
             }
         }
     }
@@ -583,8 +596,5 @@ priv fn draw_unlinked_item(mut v: ui.View<In>, s: Graph, item: UnlinkedThread, d
             )
         }
         if err != "" { v.text("err", err, t.words(mut v, .Meta, .RedText)) }
-        for child in item.children {
-            if depth < MAX_DEPTH { draw_unlinked_item(mut v, s, child, depth + 1, t) }
-        }
     }
 }
