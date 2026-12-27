@@ -610,7 +610,6 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
             draw_command_rest(w, t, mut v)
         }
     }
-    draw_command_pill(w, t, mut v)
     draw_command_voice(w, t, mut v)
     if w.page is .Some(_) { v.scope("beside", { move what: screens.captain.In => Msg.Panel { what } }) { mut v => screens.captain.draw_over(mut v, w.panel, t) } }
     w.chats.screen.draw_tip(t, mut v)
@@ -638,7 +637,8 @@ priv fn draw_bar(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     v.row("bar", ui.Box { w: .Fill }) { mut v =>
         v.scope("nav", { move what: sidebar.In => Msg.Side { what: move what } }) { mut v => sidebar.draw_beside(mut v, "beside", w.side, t) }
         if w.side.on is .Workshop { return draw_workshop_bar(w, t, mut v) }
-        v.scope("tools", { move what: screens.board.In => Msg.Cards { what: move what } }) { mut v => screens.board.draw_tools(mut v, "all", w.cards.screen, w.panel.room - w.side.beside_wide(t), t) }
+        v.scope("tools", { move what: screens.board.In => Msg.Cards { what: move what } }) { mut v => screens.board.draw_tools(mut v, "all", w.cards.screen, w.panel.room - w.side.beside_wide(t) - w.command_pill_wide(t), t) }
+        draw_command_pill(w, t, mut v)
     }
 }
 

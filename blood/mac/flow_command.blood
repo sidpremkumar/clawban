@@ -11,15 +11,9 @@ struct AtCommand {
     actions: Vec<screens.workshop.JumpAction> = []
     /// The page of a task's app to open once the app runs.
     path: Option<(base.Id<base.of.Card>, str)> = .None
-    /// How far from the right and the bottom edge the small one stands.
-    inset: (f32, f32)
-    /// The window's.
-    size: ui.Size = ui.Size { w: 0.0, h: 0.0 }
 }
 
-const PILL_AWAY: f32 = 16.0
-
-fn AtCommand.new() -> AtCommand { AtCommand { bar: screens.command.Bar.new(ui.key("mac").child("command").child("all")), inset: (PILL_AWAY, PILL_AWAY) } }
+fn AtCommand.new() -> AtCommand { AtCommand { bar: screens.command.Bar.new(ui.key("mac").child("command").child("all")) } }
 
 fn Mac.ask_command(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut screens.command.Bar, mut ui.Cmds<screens.command.In>|) {
     kit.hand_on(mut cmds, { move what => Msg.Command { what: move what } }) { mut asked => act(mut a.window.command.bar, mut asked) }
@@ -253,26 +247,11 @@ fn Window.rests(w: Window) -> screens.command.Rests {
     if writes { .Pill } else { .Bar }
 }
 
-/// Keeps the small one off the boxes to write in: left of one that is at the right, else over it.
-fn Window.places_pill(mut w: Window, scene: ui.Scene<Msg>) -> bool {
-    if w.rests() != .Pill { return false }
-    let (is_at, size) = ((PILL_AWAY, PILL_AWAY), w.command.size)
-    if scene.rect_of(ui.key("mac").child("command_pill").child("place").child("all")) is .Some(pill) {
-        for id in [w.work.screen.composer_id(), w.chat_room().child("foot"), w.chat_room().child("inbox").child("all").child("foot")] {
-            let .Some(box) = scene.rect_of(id) else { continue }
-            let x = size.w - is_at.0 - pill.w
-            let y = size.h - is_at.1 - pill.h
-            if box.w <= 0.0 || box.h <= 0.0 || x >= box.x + box.w || x + pill.w <= box.x || y >= box.y + box.h || y + pill.h <= box.y { continue }
-            let left = w.side.wide()
-            is_at = if box.x - left >= PILL_ROOM { (size.w - box.x + PILL_AWAY, PILL_AWAY) } else { (is_at.0, size.h - box.y + PILL_AWAY / 2.0) }
-        }
-    }
-    if w.command.inset == is_at { return false }
-    w.command.inset = is_at
-    true
+/// How much of the top bar the small Clawban button (and any low-quota badge beside it) takes.
+fn Window.command_pill_wide(w: Window, t: kit.Theme) -> f32 {
+    if w.rests() != .Pill { return 0.0 }
+    t.scaled(if w.command.bar.low != "" { 260.0 } else { 124.0 })
 }
-/// So much has to be free at the left of a box.
-priv const PILL_ROOM: f32 = 320.0
 
 fn draw_command(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     v.scope("command", { move what: screens.command.In => Msg.Command { what: move what } }) { mut v => screens.command.draw_over(mut v, "all", w.command.bar, t) }
@@ -282,23 +261,22 @@ fn draw_command_rest(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     if w.rests() != .Bar { return }
     v.scope("command_rest", { move what: screens.command.In => Msg.Command { what: move what } }) { mut v => screens.command.draw_rest(mut v, "all", w.command.bar, t) }
 }
+/// In the top bar beside screens that have a box to write in, so it never sits over a composer, send button or question.
 fn draw_command_pill(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     if w.rests() != .Pill { return }
-    let (right, bottom) = w.command.inset
     v.scope("command_pill", { move what: screens.command.In => Msg.Command { what: move what } }) { mut v =>
-        v.row("place", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .End, pad: ui.Insets { left: 0.0, top: 0.0, right, bottom }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        v.row("place", ui.Box { w: .Hug, h: kit.pt(kit.TOP_BAR), align: .Center, pad: ui.Insets { right: kit.SPACE_LG }, style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)) }) }) { mut v =>
             screens.command.draw_pill(mut v, "all", w.command.bar, t)
         }
     }
 }
-/// While somebody speaks and the bar is closed: over the bar as it rests, or over the bottom of the window where it doesn't.
+/// While somebody speaks and the bar is closed: over the bar as it rests, under the top bar when the small button sits there, or over the bottom of the window where it doesn't.
 fn draw_command_voice(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     if w.command.bar.is_open() || w.command.bar.wave().is_none() { return }
     let is_small = w.rests() == .Pill
-    let (right, bottom) = if is_small { w.command.inset } else { (kit.SPACE_LG, kit.SPACE_SM) }
-    let left = if is_small { 0.0 } else { w.side.wide() + kit.SPACE_LG }
+    let pad = if is_small { ui.Insets { top: kit.TOP_BAR + kit.SPACE_SM, right: kit.SPACE_LG } } else { ui.Insets { left: w.side.wide() + kit.SPACE_LG, right: kit.SPACE_LG, bottom: kit.SPACE_SM } }
     v.scope("command_voice", { move what: screens.command.In => Msg.Command { what: move what } }) { mut v =>
-        v.row("place", ui.Box { w: .Fill, h: .Fill, justify: if is_small { .End } else { .Center }, align: .End, pad: ui.Insets { left, top: 0.0, right, bottom }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        v.row("place", ui.Box { w: .Fill, h: .Fill, justify: if is_small { .End } else { .Center }, align: if is_small { .Start } else { .End }, pad, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
             screens.command.draw_voice(mut v, "all", w.command.bar, t, is_small)
         }
     }

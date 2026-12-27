@@ -317,7 +317,6 @@ impl shell.App<Win, Msg> for Mac {
             a.icons_at = a.changes
             a.window.show_icons()
         }
-        a.window.command.size = size
         a.window.panel.room = size.w - a.window.side.wide()
         a.window.workshop.screen.strip_w = if a.window.tryit.full { size.w } else { a.window.panel.room }
         a.window.home.screen.width = a.window.panel.room
@@ -660,7 +659,6 @@ impl shell.App<Win, Msg> for Mac {
         if a.window.shows_pulls() && a.window.pulls.measured(scene, now_ns) { moved = true }
         if a.window.page is .Some(_) && a.window.queue.screen.measured(scene, now_ns) { moved = true }
         for s in mut a.window.prefs.open { if s.measured(scene, now_ns) { moved = true } }
-        if a.window.places_pill(scene) { moved = true }
         // There may be room for the page now, or none any more.
         if a.fill_queue() { moved = true }
         // The view came to where older entries are to be read.
