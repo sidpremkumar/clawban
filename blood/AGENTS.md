@@ -8,7 +8,8 @@ That one is in git's history, and so are the trials that answered "can Blood do 
 ```sh
 blood/scripts/check.sh                                       # what every change has to pass, as far as it needs it; names what it left out
 blood/scripts/check.sh --all                                 # with all of them
-blood/scripts/check.sh --release                             # what the release job runs: the facts, check, lint, build, pack and recover. The rest is run by hand before
+blood/scripts/check.sh --release                             # what the release job runs: check, lint, the build, publishing, pack and recover
+blood/scripts/check.sh --slow                                # what slow.yml runs after a release: the other slow steps alone, two at a time
 blood/scripts/store/check.sh                                 # after a change to store, files, json or data's records: boards as the older app left them, and 40 kills
 blood/scripts/engine/check.sh                                # check.sh runs it after a change to what the engine is built from: kills the engine 100 times while it saves, and all of the next line, a minute
 blood/scripts/engine/trial/check.py                          # after a change to how the engine's program begins or ends: the same order with nothing outside, and a first start on an older folder killed before each change. A minute
@@ -240,13 +241,13 @@ of the app's own process should.
   `see WORDS` does so in the window's picture. The picture can be a few tenths of a second behind the
   tree: use it before a `shot`.
 - `check.sh` always runs the facts. The rest goes by what changed since the branch left `main` (`--base REF` for another): `blood check` and
-  lint for anything in `blood/`, the tests of each changed package and of all that use it, and the native scripts and
-  `engine/check.sh`, `mcp/check.sh`, `pack/check.sh` and `recover/check.sh` only when their files or packages changed. What it can't tell, it runs. `facts.py chosen` shows it without running.
+  lint for anything in `blood/`, the tests of each changed package and of all that use it, and the build. What it can't tell, it runs. `facts.py chosen` shows it without running.
   **The sanitizers run only with `--all`**, for all packages: beside the rest they took half an hour more. `--sanitizers` runs them alone, which `main` does once a day
   (`docs/releasing.md`, "The sanitizers, once a day"). The check of a pull request names them as left out, with the changed
   packages that have native code. If you change native code, run `scripts/facts.py tests asan PACKAGE..` and `ubsan` for those yourself, and say so in the PR.
-  `publishing`, `pack` and `recover` a pull request leaves to the release check on `main`, unless it changes their own scripts (`NOT_FOR_A_PULL` and `OWN` in
-  `facts.py`; `docs/releasing.md`, "What a PR's check leaves to `main`").
+  The slow steps beside the tests (`MOVED` in `facts.py`) a pull request leaves to `main`, where the release check runs publishing, pack and recover,
+  and `slow.yml` the others after a release, two at a time and giving way to any other check, unless it changes their own scripts (`OWN` there; `docs/releasing.md`, "What a PR's check leaves to `main`"). If you change what one of them
+  checks, run it yourself (`scripts/bar_test.sh`, `scripts/drive/box_tests.sh`, `scripts/engine/check.sh` ..), and say so in the PR.
 - `scripts/grouped.py` runs the tests in three groups side by side, each with a database of its own, `build/db/test-1` to `-3`. It is red unless every test in the
   source ran in exactly one of them, and says how many ran and how many Blood took over from an earlier run. Three were the fastest: all tests, alone and from nothing on a
   developer's Mac, took 16.1 minutes in one group, 15.9 in two, 8.9 in three and 11.0 in four. `CLAWBAN_TEST_GROUPS=N` measures another number. With `--all`, `--asan` and `--ubsan` begin after them. A test stands in a file that ends with `_tests.blood`.

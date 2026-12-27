@@ -4,18 +4,20 @@
 # another branch are another bundle, checked after: one check at a time, as two at once on the build Mac run out of time.
 #
 #   - A PR that conflicts with BASE_REF itself fails: it can't be merged anyway.
-#   - One that conflicts only with a PR before it is left out, with no result in this run, so that the others get theirs as soon as they are
+#   - One that conflicts only with a PR before it is left out, without a result in this run, so that the others get theirs as soon as they are
 #     checked. Its NUMBER:SHA goes to $FOLDER/later, and ci.yml's job "report" starts the next check, which takes it.
-#   - When a bundle of more than one fails, it is split in halves, and each half is checked by itself, down to a PR alone. So a PR fails only
-#     when it fails alone, or in a half without the PRs that passed.
+#   - When a bundle of more than one fails, each of its PRs is told what failed, and only its first half is checked once more, by the same rule: the
+#     second half goes to $FOLDER/later, for the next check. So a run takes no more rounds than halving the bundle takes, three for ci.yml's four, and the
+#     oldest PR has a result at the end of it. A PR fails only when it fails alone.
 #   - A head is taken by its sha: what is pushed after the bundle began isn't in it, and that push has a check of its own.
 #
-# It writes one line of JSON a PR to $FOLDER/results: {number, sha, conclusion, title, text}, with conclusion success or failure. A PR without a
-# line has no result: the run ended first, its head couldn't be fetched, or it is for the next check. It exits 0 when every PR but those has a result, whatever it is.
+# It writes one line of JSON a PR to $FOLDER/results: {number, sha, conclusion, title, text}, with conclusion success or failure, or later for one
+# that the next check takes. A PR without a line has no result: the run ended first, or its head couldn't be fetched. It exits 0 when every PR but
+# those has a line, whatever it says.
 # It has no token that can write, and needs none: ci.yml's job "report" writes the results, and nothing else does.
 #
 # Usage: LIST="NUMBER:SHA:ANY:BASE .." FOLDER=DIR scripts/ci-bundle.sh   (FOLDER: an empty folder, for Blood and the results; BASE: main if empty)
-#        FOLDER=DIR scripts/ci-bundle.sh --all | --sanitizers                      (all of check.sh, or its sanitizers alone, on what is checked out)
+#        FOLDER=DIR scripts/ci-bundle.sh --all | --slow | --sanitizers             (all of check.sh, its slow steps or its sanitizers alone, on what is checked out)
 # The whole of it is a function, read before it runs: it checks out other trees, this file among them.
 set -uo pipefail
 
@@ -45,6 +47,18 @@ result() {
     jq -nc --argjson number "${pr%%:*}" --arg sha "${pr#*:}" --arg conclusion "$conclusion" --arg title "$title" --rawfile text "$FOLDER/story/${pr%%:*}" \
         '{number: $number, sha: $sha, conclusion: $conclusion, title: $title, text: $text}' >>"$FOLDER/results"
     say "result #${pr%%:*} ($(short "${pr#*:}")): $conclusion, $title"
+}
+
+# What the last check said failed, a few lines of its log: the steps and what in them.
+failing() {
+    local i
+    # tee, beside it, may still be writing: check.sh ends with its "exit" line.
+    for ((i = 0; i < 20; i++)); do grep -qs '^      exit ' "$FOLDER/check.log" && break; sleep 0.1; done
+    # A step that failed and then passed alone isn't why, and of the others the lines under them that say FAIL.
+    awk 'NR == FNR { if (/^ok    [^ ]+, alone/) { sub(/,$/, "", $2); again[$2] = 1 } next }
+        /^FAIL  / { name = $2; sub(/[:,]$/, "", name); red = !(name in again); if (red) print; next }
+        /^[^ ]/ { red = 0 } red && /^ +FAIL[: ]/' "$FOLDER/check.log" "$FOLDER/check.log" 2>/dev/null |
+        sed -E 's/^ +//; s/ +/ /g' | head -8 | paste -sd ';' - | sed 's/;/; /g'
 }
 
 # Blood for what is checked out now, in a folder of its own in FOLDER, fetched again only when the tree wants another one.
@@ -83,7 +97,7 @@ check() {
     done
     for pr in ${later[@]+"${later[@]}"}; do
         note "${pr%%:*}" "Left out of the bundle of $(heads "${merged[@]}"): it conflicts with what they bring. The next check takes it."
-        echo "$pr" >>"$FOLDER/later"
+        result "$pr" later "Checked next"; echo "$pr" >>"$FOLDER/later"
     done
     if [ ${#merged[@]} -gt 0 ]; then
         what="$(heads "${merged[@]}")"
@@ -98,19 +112,25 @@ check() {
             blood/scripts/pack/space.sh 12 "this check" || return 1
             blood_for_this || return 1
             say "-- blood/scripts/check.sh --base $(short "$base"), $what"
-            if patient blood/scripts/check.sh --base "$base"; then
+            if patient blood/scripts/check.sh --base "$base" > >(tee "$FOLDER/check.log"); then
                 for pr in "${merged[@]}"; do
                     note "${pr%%:*}" "Checked $what, on $BASE_REF at $(short "$base"): passed."
                     result "$pr" success "$([ ${#merged[@]} = 1 ] && echo "Passed" || echo "Passed in a bundle of ${#merged[@]}")"
                 done
-            elif [ ${#merged[@]} = 1 ]; then
-                note "${merged[0]%%:*}" "Checked $what, on $BASE_REF at $(short "$base"): failed. The log of the run says why."
-                result "${merged[0]}" failure "Failed"
             else
-                local half=$(((${#merged[@]} + 1) / 2))
-                for pr in "${merged[@]}"; do note "${pr%%:*}" "Checked $what, on $BASE_REF at $(short "$base"): failed, so it is split in halves."; done
+                local why half=$(((${#merged[@]} + 1) / 2))
+                why="$(failing)"; why="${why:+ with: $why.}"
+                if [ ${#merged[@]} = 1 ]; then
+                    note "${merged[0]%%:*}" "Checked $what, on $BASE_REF at $(short "$base"): failed${why:-. The log of the run says why.}"
+                    result "${merged[0]}" failure "Failed"
+                    return 0
+                fi
+                for pr in "${merged[@]}"; do note "${pr%%:*}" "Checked $what, on $BASE_REF at $(short "$base"): failed${why:-.}"; done
+                for pr in "${merged[@]:half}"; do
+                    note "${pr%%:*}" "So its first half, $(heads "${merged[@]:0:half}"), is checked next, and the next check takes this one."
+                    result "$pr" later "Checked next"; echo "$pr" >>"$FOLDER/later"
+                done
                 check "${merged[@]:0:half}" || return 1
-                check "${merged[@]:half}" || return 1
             fi
         fi
     fi
@@ -121,7 +141,7 @@ main() {
     trap stop INT TERM
     base_path="$PATH"
     cd "$(git rev-parse --show-toplevel)" || return 1
-    if [ "${1:-}" = --all ] || [ "${1:-}" = --sanitizers ]; then
+    if [ "${1:-}" = --all ] || [ "${1:-}" = --slow ] || [ "${1:-}" = --sanitizers ]; then
         blood/scripts/pack/space.sh 12 "this check" || return 1
         blood_for_this || return 1
         patient blood/scripts/check.sh "$1"

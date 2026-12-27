@@ -100,6 +100,8 @@ if [ "$copies" = 1 ]; then
     # Gives it the harness and the next part of the case, if that is for it.
     cat > "$reopen" <<END
 #!/bin/bash
+# Once play.sh is gone, nothing opens the app again.
+kill -0 $$ 2>/dev/null || exit 0
 cd "$out" && [ ! -e failed ] || exit 1
 n=\$((\$(cat at) + 1)) part="$out/launch-\$n"
 echo \$n > at

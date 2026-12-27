@@ -3,11 +3,13 @@
 # A push to main is release.yml's: it checks again, then publishes the Mac app. The iPhone app is ios.yml's.
 #
 # In bulk: one check of PRs runs at a time, as two at once on the build Mac run out of time, and of those that wait only the newest. When it starts, it
-# takes all open PRs of this repo that wait for a result, not drafts but its own: scripts/ci-bundle.sh merges those to one branch onto it, checks them
-# together, splits a bundle that fails, and then goes on with the next branch. So a PR whose run was replaced has its result from the run after, and a
-# head pushed later has a run of its own. A re-run that was replaced counts as waiting too. A PR that conflicts only with one before it is for the
-# next check, which "report" starts, so that the others have their result first. A PR that changes this file is checked alone, and then main's check takes the others. A run by hand checks
-# all of what it is run on, in a line of its own.
+# takes the open PRs of this repo that wait for a result, not drafts but its own, at most four, the oldest first: scripts/ci-bundle.sh merges those to
+# one branch onto it, checks them together, and then goes on with the next branch. A bundle that fails tells each PR what failed, and only its first
+# half is checked again, so a run is a round or two, three at most. So a PR whose run was replaced has its result from the run after, and a head
+# pushed later has a run of its own. A re-run that was replaced counts as waiting too. What this run leaves, the PRs past the four, the second half of
+# a bundle that failed, and a PR that conflicts only with one before it, is for the next check, which "report" starts, on main as it is then.
+# A PR labelled ci-first is checked alone and before all others, and so is one that changes this file, in its own run. A run by hand checks all of
+# what it is run on, in a line of its own.
 #
 # Three jobs, and only the two small ones may write, to the checks alone: "bundle" says which PRs, "report" gives their results. Neither checks out or
 # runs anything of the repo, and every step of theirs begins in the run's own temporary folder. "check" runs the PRs' code, with a token that can only read.
@@ -67,9 +69,9 @@ jobs:
           set -euo pipefail
           if [ "$EVENT" != pull_request ] && [ "$BUNDLE" != true ]; then echo "all=yes" >> "$GITHUB_OUTPUT"; exit 0; fi
           R="repos/$GITHUB_REPOSITORY"
-          # NUMBER HEAD DRAFT BASE, of open PRs from this repo, by number.
+          # NUMBER HEAD DRAFT BASE FIRST, of open PRs from this repo, by number. FIRST: whether it is labelled ci-first.
           open=$(gh api --paginate "$R/pulls?state=open&per_page=100" \
-            --jq ".[] | select(.head.repo.full_name == \"$GITHUB_REPOSITORY\") | \"\(.number) \(.head.sha) \(.draft) \(.base.ref)\"" | sort -n)
+            --jq ".[] | select(.head.repo.full_name == \"$GITHUB_REPOSITORY\") | \"\(.number) \(.head.sha) \(.draft) \(.base.ref) \([.labels[]?.name] | index(\"ci-first\") != null)\"" | sort -n)
           # A head's newest check "build-and-test" from GitHub Actions. Only "completed success" and "completed failure" are a result.
           # As STATUS CONCLUSION BEGAN ENDED.
           result() {
@@ -90,19 +92,33 @@ jobs:
             asked="$(again "$1")"
             [ -z "$asked" ] || { [[ "$began" > "$asked" ]] && [ "$began" != "$ended" ]; }
           }
-          # Its own PR always, as when the check is run again. Alone when it changes how CI works: then main's check takes those that wait, by main's rules.
-          wanted="" alone="" others=0
+          # Those that wait, by number: its own PR always, as when the check is run again, and the others that have no result.
+          waiting="" first="" alone=""
           if [ "$EVENT" = pull_request ]; then
-            wanted="$NUMBER:$HEAD:$BASE"
+            waiting="$NUMBER:$HEAD:$BASE"
             files=$(gh api --paginate "$R/pulls/$NUMBER/files?per_page=100" --jq '.[].filename')
             if grep -qx '.github/workflows/ci.yml' <<< "$files"; then alone="it changes .github/workflows/ci.yml"; fi
           fi
-          while read -r number head draft to; do
-            if [ -z "$number" ] || [ "$number" = "${NUMBER:-}" ] || [ "$draft" != false ]; then continue; fi
-            if done_with "$head"; then continue; fi
-            if [ -n "$alone" ]; then others=$((others + 1)); else wanted="$wanted $number:$head:$to"; fi
+          while read -r number head draft to label; do
+            if [ -z "$number" ]; then continue; fi
+            if [ "$number" = "${NUMBER:-}" ]; then
+              if [ "$label" = true ] && [ -z "$first" ]; then first="$NUMBER:$HEAD:$BASE"; fi
+              continue
+            fi
+            if [ "$draft" != false ] || done_with "$head"; then continue; fi
+            waiting="$waiting $number:$head:$to"
+            if [ "$label" = true ] && [ -z "$first" ]; then first="$number:$head:$to"; fi
           done <<< "$open"
-          if [ -n "$alone" ]; then echo "Checked alone, as $alone"; [ "$others" = 0 ] || echo "again=yes" >> "$GITHUB_OUTPUT"; fi
+          waiting=$(tr ' ' '\n' <<< "$waiting" | { grep . || true; } | sort -t: -k1,1n | tr '\n' ' ')
+          # Alone when it changes how CI works, then one labelled ci-first, the oldest of them, and else the four oldest. The report starts the next check
+          # for the rest.
+          if [ -n "$alone" ]; then wanted="$NUMBER:$HEAD:$BASE"; echo "Checked alone, as $alone"
+          elif [ -n "$first" ]; then wanted="$first"; echo "Checked alone and first, as #${first%%:*} is labelled ci-first"
+          else wanted=$(tr ' ' '\n' <<< "$waiting" | { grep . || true; } | awk 'NR <= 4' | tr '\n' ' '); fi
+          rest=""
+          for one in $waiting; do [[ " $wanted " == *" $one "* ]] || rest="$rest #${one%%:*}"; done
+          if [ -n "$rest" ]; then echo "For the next check:$rest"; echo "again=yes" >> "$GITHUB_OUTPUT"; fi
+          wanted="${wanted% }"
           list="" text="In this check, as NUMBER:HEAD:BRANCH: ${wanted:-none}"
           for one in $wanted; do
             IFS=: read -r number head to <<< "$one"
@@ -128,6 +144,9 @@ jobs:
           # All of it: the PRs are merged onto main here.
           fetch-depth: 0
           clean: false
+          # The check that "report" starts, or one by hand with "bundle", runs scripts/ci-bundle.sh of main as it is when it starts, so that a merged
+          # change of it counts at once. Its jobs are those of ci.yml on main when it was started: GitHub reads that before it waits in the line.
+          ref: ${{ inputs.bundle && 'main' || '' }}
 
       # What a cancelled run left in blood/ goes: files that git neither tracks nor ignores. Where they can't be cleared, the job ends here.
       - name: Clear what an earlier run left
@@ -145,8 +164,8 @@ jobs:
         timeout-minutes: 2
         run: echo "folder=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXX")" >> "$GITHUB_OUTPUT"
 
-      # For each bundle: room on the disk (12 GB), Blood, and what the PRs need of blood/scripts/check.sh against their branch. A bundle that fails is split,
-      # so this can take several checks. `exec`, as a job that is cancelled tells only the first program of its step; the script tells check.sh.
+      # For each bundle: room on the disk (12 GB), Blood, and what the PRs need of blood/scripts/check.sh against their branch. A bundle that fails has its
+      # first half checked again, so this can take up to three checks. `exec`, as a job that is cancelled tells only the first program of its step; the script tells check.sh.
       - name: Check
         timeout-minutes: 600
         env:
@@ -212,12 +231,13 @@ jobs:
             [[ "$number" =~ ^[0-9]+$ && "$head" =~ ^[0-9a-f]{40}$ && "$id" =~ ^[0-9]+$ ]] || { echo "::error::$one isn't NUMBER:HEAD:ID:BASE"; exit 1; }
             # Its result, if the check gave one for exactly this head.
             it=$(jq -c --argjson n "$number" --arg sha "$head" \
-              '[(. // [])[] | select(.number == $n and .sha == $sha and (.conclusion == "success" or .conclusion == "failure"))] | last // empty' <<< "${RESULTS:-[]}" 2>/dev/null || true)
+              '[(. // [])[] | select(.number == $n and .sha == $sha and (.conclusion == "success" or .conclusion == "failure" or .conclusion == "later"))] | last // empty' <<< "${RESULTS:-[]}" 2>/dev/null || true)
             if [ -n "$it" ]; then
-              conclusion=$(jq -r .conclusion <<< "$it") title=$(jq -r '.title | .[0:200]' <<< "$it")
-              summary="$(jq -r '.text | .[0:60000]' <<< "$it")"$'\n'"The run: $RUN"
+              # One for the next check is cancelled, as it has no result yet, with its text: why, and what failed in the bundle that had it.
+              conclusion=$(jq -r 'if .conclusion == "later" then "cancelled" else .conclusion end' <<< "$it") title=$(jq -r '.title | .[0:200]' <<< "$it")
+              summary="$(jq -r '.text | .[0:60000]' <<< "$it")"$'\n'"$([ "$conclusion" != cancelled ] || echo "The next check, which starts now, takes it. ")The run: $RUN"
             elif [[ " $LATER " == *" $number "* ]]; then
-              conclusion=cancelled title="Checked next" summary="It conflicts with a PR before it in this bundle, so the others had their result first. The next check, which starts now, takes it. The run: $RUN"
+              conclusion=cancelled title="Checked next" summary="The next check, which starts now, takes it. The run: $RUN"
             else
               conclusion=cancelled title="No result" summary="The check ended before it came to this PR. The next check of a PR to main takes it again, or run this one again. The run: $RUN"
             fi

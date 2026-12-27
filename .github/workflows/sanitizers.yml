@@ -67,7 +67,7 @@ jobs:
     if: needs.whether.outputs.run == 'yes'
     runs-on: [self-hosted, clawban-build-mac]
     # More than its steps may take together, so that the last one still removes Blood's folder.
-    timeout-minutes: 210
+    timeout-minutes: 215
     # To see the runs that wait. Nothing here can write.
     permissions:
       actions: read
@@ -99,6 +99,7 @@ jobs:
       # It gives way to any other run: one that waits for the runner is seen here, by the watch beside it, and a check that waits for a place on the Mac
       # by facts.py placed. Either writes the file and ends it with TERM.
       - name: Sanitizers
+        id: sanitizers
         timeout-minutes: 180
         env:
           GH_TOKEN: ${{ github.token }}
@@ -129,6 +130,24 @@ jobs:
             echo "It gave its place to another check: a later run tries again."
             echo "gave-way=yes" >> "$GITHUB_OUTPUT"
           fi
+
+      # As in release.yml: a real failure names what landed on main since the last run that passed.
+      - name: What came since the last green run
+        if: always() && steps.sanitizers.outcome == 'failure' && steps.gave-way.outputs.gave-way != 'yes'
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          R="repos/$GITHUB_REPOSITORY"
+          green=$(gh api "$R/actions/workflows/sanitizers.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""') || green=""
+          since=""
+          if [ -n "$green" ]; then
+            since=$(gh api "$R/compare/$green...$GITHUB_SHA" --jq '.commits[] | "\(.sha[0:10]) \(.commit.message | split("\n")[0])"') || since=""
+          fi
+          if [ -n "$since" ]; then what="since the last green run, of ${green:0:10}"; else since="${GITHUB_SHA:0:10}"; what="at least, as the last green run can't be told"; fi
+          { echo "### The sanitizers on main are red"; echo; echo "Landed $what:"; echo; sed 's/^/- /' <<<"$since"; } >>"$GITHUB_STEP_SUMMARY"
+          echo "::error title=The sanitizers on main are red::Landed $what: $(paste -sd ';' - <<<"$since" | sed -e 's/;/; /g' -e 's/%/%25/g')"
 
       - name: Clean up
         if: always() && steps.folder.outputs.folder != ''

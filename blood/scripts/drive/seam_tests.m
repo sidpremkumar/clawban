@@ -10,8 +10,10 @@ uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_
 void shell_start(void), shell_watch(uint64_t);
 
 enum { HOST = 1, WIDE = 1440, HIGH = 900, TOP = 90, GAP = 6, MOST = 3, STILL = 0, LEFT = 1, RIGHT = 2 };
-static int g_failed;
+static int g_failed, g_late;
 static void see(bool ok, NSString *what, NSString *is) { g_failed += !ok, printf("%s %s%s\n", ok ? "ok  " : "FAIL", what.UTF8String, ok ? "" : [@": " stringByAppendingString:is ?: @"nothing"].UTF8String); }
+// Not a fault of the shell: box_tests.sh then ends with 75 and check.sh runs it again, alone.
+static void busy(NSString *what) { g_late++, printf("late %s: this Mac was too busy to look\n", what.UTF8String); }
 static void run(double seconds) { CFRunLoopRunInMode(kCFRunLoopDefaultMode, seconds, false); }
 static bool until(double seconds, bool (^so)(void)) {
     for (double end = CACurrentMediaTime() + seconds; !so() && CACurrentMediaTime() < end;) run(0.004);
@@ -101,8 +103,11 @@ int main(void) {
             }
             held &= flat(0, 2, WIDE), run(0.004);
         }
-        see(steps >= 3 && held && grew, @"what shows of it grows from the divider, which stays where it is", [NSString stringWithFormat:@"%d steps, held %d, grew %d", steps, held, grew]);
-        see(thinned && thick < 2, @"its shadow there goes from 4 pt to a hairline", @(thick).stringValue);
+        // Seen in fewer than 3 steps, it was seen too seldom to tell how it grew and how its shadow thinned.
+        if (steps < 3 && held && grew && thinned) busy(@"what shows of it grows from the divider, and its shadow thins"); else {
+            see(steps >= 3 && held && grew, @"what shows of it grows from the divider, which stays where it is", [NSString stringWithFormat:@"%d steps, held %d, grew %d", steps, held, grew]);
+            see(thinned && thick < 2, @"its shadow there goes from 4 pt to a hairline", @(thick).stringValue);
+        }
         see(rests(0) && CACurrentMediaTime() - began > 0.17, @"nothing of either is left then", said(0));
         until(10, ^bool { return slow.asked != nil; });
         see(g_pages[0].loading && slow.asked, @"base still loads after that, as its server hasn't answered", g_pages[0].title);
@@ -111,7 +116,7 @@ int main(void) {
 
         // Three Worlds: both seams open in the same frame, away from the one in the middle.
         // They are on the way for 175 ms. On a Mac so busy that a look comes after that, by the clock and whatever it saw, they open once more.
-        bool both = false, away = false, own = false, quiet = false, follows = false;
+        bool both = false, away = false, own = false, quiet = false, follows = false, looked = false;
         NSString *ways = nil, *shadow = nil, *after = nil;
         for (int i = 0; i < 40; i++) {
             close_all(3), lay(0, WIDE);
@@ -126,13 +131,15 @@ int main(void) {
             lay(3, WIDE - 90);
             follows = moves(0) && flat(0, 3, WIDE - 90) && fabs(mask(0).bounds.size.width - NSWidth(g_pages[0].bounds)) < 0.01 && fabs(NSMaxX(seam(0).frame) - NSWidth(g_pages[0].frame)) < 0.01;
             after = said(0);
-            if (CACurrentMediaTime() - from < 0.17) break;
+            if ((looked = CACurrentMediaTime() - from < 0.17)) break;
         }
-        see(both, @"with three Worlds both seams open together", ways);
-        see(away, @"each away from the World between them", ways);
-        see(own, @"and each shadow lies at its own divider", shadow);
-        see(quiet, @"which takes no clicks and says nothing", @"it does");
-        see(follows, @"another size of the window on the way is followed at once", after);
+        if (!looked) busy(@"with three Worlds both seams open together"); else {
+            see(both, @"with three Worlds both seams open together", ways);
+            see(away, @"each away from the World between them", ways);
+            see(own, @"and each shadow lies at its own divider", shadow);
+            see(quiet, @"which takes no clicks and says nothing", @"it does");
+            see(follows, @"another size of the window on the way is followed at once", after);
+        }
         see(until(2, ^bool { return all_rest(3); }), @"three Worlds rest too", said(2));
 
         // Shift Command M again and again: each time it starts anew, and nothing of the last one stays.
@@ -147,13 +154,14 @@ int main(void) {
         see(until(2, ^bool { return all_rest(3); }) && flat(0, 3, WIDE), @"and rests at the end", said(0));
 
         bool uncovers = false;
+        looked = false;
         for (int i = 0; i < 40; i++) {
             double from = CACurrentMediaTime();
             put(3, three), run(0.02), uncovers = moves(0) && moves(2);
-            if (CACurrentMediaTime() - from < 0.17) break;
+            if ((looked = CACurrentMediaTime() - from < 0.17)) break;
             until(2, ^bool { return all_rest(3); });
         }
-        see(uncovers, @"a pane that is there already uncovers without another frame", said(0));
+        if (looked) see(uncovers, @"a pane that is there already uncovers without another frame", said(0)); else busy(@"a pane that is there already uncovers");
         lay(0, WIDE);
         see(all_rest(3) && g_pages[0].superview.hidden, @"it ends when Workshop goes", said(0));
         lay(3, WIDE);
@@ -172,5 +180,5 @@ int main(void) {
         calm = NO, run(0.05), lay(3, WIDE);
         see(all_rest(3), @"none of it waits until later", said(0));
     }
-    return g_failed > 0;
+    return g_failed ? 1 : g_late ? 75 : 0;
 }
