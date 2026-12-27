@@ -628,8 +628,9 @@ def test_map(closing=None):
 def lint():
     """Reads `blood --json lint` from standard input. It also reports on Blood's own packages, which aren't ours to mend: ours
     are all in the table, wherever they lie. A warning ends `blood lint` with an error, so without one of ours it is named too."""
-    found = json.load(sys.stdin).get("findings")
-    if found is None:
+    said = json.load(sys.stdin)
+    found = said.get("findings")
+    if found is None or said.get("errors"):
         return ["blood lint gave no findings; see check"]
     table, gone = allowed(), set(ACCEPTED) - {(f["def_name"], f["rule"]) for f in found}
     found = [f for f in found if (f["def_name"], f["rule"]) not in ACCEPTED]

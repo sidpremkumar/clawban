@@ -50,6 +50,9 @@ lint() {
     rm -rf build/db/lint
     if [ "$(cat "$logs/check.code" 2>/dev/null)" = 0 ]; then cp -cRp build/db/check build/db/lint || rm -rf build/db/lint; fi
     scripts/facts.py beside blood --db build/db/lint --json lint 2>/dev/null | scripts/facts.py lint
+    # Blood ends with 1 for any warning, also one that is accepted. Which count is for facts.py to say, and any other end is a failure.
+    local ends=("${PIPESTATUS[@]}")
+    [ "${ends[0]}" -le 1 ] && [ "${ends[1]}" = 0 ]
 }
 # What a step that failed said: its last 40 lines, and before them the first 20 further up that say what failed.
 shows() { { tail -r "$1" | sed 1,40d | tail -r | grep -iE '^[[:space:]]*fail(ed)?[^[:alpha:]]' | head -20; tail -40 "$1"; } | sed 's/^/        /'; }
