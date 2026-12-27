@@ -244,6 +244,23 @@ SERVICES = [{"service": "t3", "state": "works"}, {"service": "rex", "state": "of
 PACKS = {f"pack:{one}": True for one in ["handoff", "review", "write-tests", "/w/garden:release", "/w/garden:seed-data", "/w/orchard:deploy"]}
 
 
+def needs_page():
+    """All that waits on the user on the first board, as the rules count it: a plan to approve, the minion's decisions and actions, and the
+    cards whose agent waits. The Inbox has an item for each, and its tab says how many."""
+    def one(subject, verb, since, what, blocking=True):
+        return {"id": {"subject": subject, "generation": "1"}, "verb": verb, "board_id": board_id(1), "board_name": "Harbour", "subject_id": subject, "blocking": blocking, "waiting_since": since, "what": what}
+    items = []
+    for row in MISSIONS.get("missions", []):
+        m = row["mission"]
+        if m["phase"] == "approve": items.append(one("plan:" + m["id"], "Approve", ago(45), {"Approve": {"mission": m["id"], "title": m["title"], "revision": m.get("planRevision") or 0, "amendment": None}}))
+    for row in INBOX:
+        if row["item"]["kind"] != "fyi" and not row["item"].get("resolvedAt"): items.append(one("inbox:" + row["item"]["id"], "Decide" if row["item"]["kind"] == "decision" else "Unblock", row["item"]["createdAt"], {"Inbox": {"0": row["item"]}}))
+    for c in cards:
+        if c["board"] == board_id(1) and c.get("needs"):
+            items.append(one("card:" + c["id"], {"answer": "Unblock", "review": "Review", "look": "TryIt", "failed": "Fix"}[c["needs"]], c.get("waiting_since") or c.get("agent_since"), {"Card": {"row": c, "requests": []}}, c["needs"] == "answer"))
+    return {"items": items, "by_board": {board_id(1): len(items)} if items else {}, "unlinked_reviews": 0, "total": len(items)}
+
+
 def card_page(row):
     card = {"boardID": row["board"], "columnID": row["column"], "id": row["id"], "createdAt": ago(4000), "updatedAt": ago(12), "title": row["title"], "sortOrder": row["order"], "notes": NOTES, "labels": row.get("labels", []), "priority": row.get("priority", 0)}
     asks = []
@@ -427,7 +444,8 @@ def page(read, more=()):
     if read == "Connections": return of("Connections", {"rows": SERVICES if MISSIONS else [], "t3": "Closed" if os.path.exists(CLOSED) else "Fine"})
     if read == "Settings": return of("Settings", {"settings": settings, "services": SERVICES if MISSIONS else [], "ready": PACKS})
     if read == "Before": return of("Own", of("Before", {}))
-    if read in ("NeedsYou", "Journal"): return of("Own", of(read, {}))
+    if read == "NeedsYou": return of("Own", of(read, needs_page() if MISSIONS else {}))
+    if read == "Journal": return of("Own", of(read, {}))
     if read == "Health": return of("Health", [])
     return of("Bridge", []) if read == "Bridge" else None
 

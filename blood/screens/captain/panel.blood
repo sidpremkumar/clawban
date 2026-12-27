@@ -126,8 +126,6 @@ struct Known {
     starting: Vec<base.Id<base.of.Card>> = []
     /// The card of `Left.agent_card`, if its agent can be talked with.
     agent: Option<(str, Sitter)> = .None
-    /// Agents that wait for an answer.
-    waiting: u64 = 0
     /// What the captain and the minion, or those before them, left for the next.
     notes: Vec<(data.Seat, data.HandoffDigest)> = []
 }
@@ -152,7 +150,7 @@ pub struct Panel {
     pub room: f32 = 0.0
     /// What stands left of the chat in the Shipping Yard, where the panel has all the room.
     pub yard: f32 = 0.0
-    /// How much of the board's inbox waits for the user.
+    /// All that waits for the user on the board, agents' questions too: the sidebar's number, and one Inbox item each.
     pub inbox: u64 = 0
     /// Rex is in use, so a board can be linked to a repo too.
     pub has_rex: bool = false
@@ -256,8 +254,6 @@ pub fn Panel.show(mut s: Panel, page: data.BoardPage, revision: u64) {
     if page.board.handoff_digest is .Some(left) { k.notes.push((.Captain, left.value.clone())) }
     if page.board.minion_handoff_digest is .Some(left) { k.notes.push((.Minion, left.value.clone())) }
     for c in page.cards {
-        // Also one that a coordinator has: the tab leads to all that wait.
-        if c.needs is .Some(.Answer) { k.waiting += 1 }
         let .Some(thread) = c.thread else { continue }
         k.agents.push(c.clone())
         if s.left.agent_card == .Some(c.id) { k.agent = .Some((c.title.clone(), Sitter { thread: thread.clone(), is: standing(c.agent, c.needs is .Some(.Answer), page.starting.contains(c.id)), app: c.runtime ?? .T3 })) }
@@ -295,8 +291,8 @@ priv fn standing(status: Option<data.AgentStatus>, needs_user: bool, starting: b
 /// The tab on show, `Chat` or `Minion`. A board that lost its minion shows the captain's chat, and the yard has no tabs.
 pub fn Panel.tab(s: Panel) -> Tab { if !s.in_yard() && s.left.tab is .Minion && s.known is .Some(k) && k.minion.is_some() { .Minion } else { .Chat } }
 
-/// How much of the board's inbox waits for the user, with the agents that ask something.
-pub fn Panel.waiting(s: Panel) -> u64 { s.inbox + (if s.known is .Some(k) { k.waiting } else { 0 }) }
+/// How much of the board waits for the user. The agents that ask something are in it already.
+pub fn Panel.waiting(s: Panel) -> u64 { s.inbox }
 
 pub fn Panel.inside(s: Panel) -> Inside {
     let .Some(k) = s.known else { return .Nobody }

@@ -217,7 +217,7 @@ priv fn missed(cases: Vec<str>) -> str needs { std.sys.Host, engine.Codes, std.t
                 let (r, n) = (home_rig(), 0u64)
                 r.a.window.restore(std.json.decode<json.Kept<Left>>(std.sys.Fs.read_text("scripts/drive/cases/mac/left.json")?)?)
                 // Home is higher than the window, and macOS presses there what a hand would have to scroll to.
-                if case == "flow-home" { r.sized(1280.0, 2400.0) }
+                if case == "flow-home" || case == "flow-agents" { r.sized(1280.0, 2400.0) }
                 r.hear(.Now { at: base.Moment.at(std.sys.Clock.wall()), zone: base.Span.minutes(0) })
                 r.came(.Joined)
                 r.settles(mut n)
@@ -328,6 +328,11 @@ test "the made-up three hours away are what the scenes have, and each word that 
         missed(["flow-home"])?
     }
     assert gone == ""
+}
+
+test "each item, button and word that the window case of where the agents at work are asks for is there with the made-up engine" {
+    let gone = provide { std.sys.Host, engine.Codes } { missed(["flow-agents"])? }
+    std.test.assert_eq(gone, gone == "", true)
 }
 
 test "each item, button and word that the window case of Work asks for is there with the made-up engine" {

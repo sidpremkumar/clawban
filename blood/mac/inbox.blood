@@ -16,6 +16,10 @@ pub struct InboxHere {
 /// `room` is what the panel has its chat in, and the message board while the yard shows that.
 fn InboxHere.new(room: ui.Id) -> InboxHere { InboxHere { screen: screens.inbox.Inbox.new(room.child("inbox").child("all"), room.child("tray").child("all"), SLOT, INBOX_PAGES) } }
 
+/// The number of the Inbox tab and of the board's line: all that waits on the user on the board, as the sidebar counts it, so that each
+/// is one item in the Inbox.
+fn Window.count_inbox(mut w: Window) { w.panel.inbox = if w.on is .Some(board) { w.needs.at(w.side.now).on(board).to_u64() } else { 0 } }
+
 /// Whose chat the tray stands in: the captain's, and nobody else's.
 fn Window.is_with_captain(w: Window) -> bool {
     let .Some((page, _)) = w.page else { return false }

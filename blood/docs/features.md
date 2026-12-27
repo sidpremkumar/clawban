@@ -395,6 +395,8 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asks that every line says "merged", 
 | A pull request that a chat names by its number has its title behind it | 8 | Backlog 1 | merged | 45 / 20 |
 | An agent's approval is declined with a reason, on the card, in the chat, the Inbox and the Bridge | 8 | Backlog 1 | merged | 35 / 60 |
 | A card without an agent, whose parent or a parent of that has one, says "With: " and that card with how its agent does, in place of Start; a press opens it. In review there is no Start on the card either. Its menu and its page still start one, with a word that the other agent may already do it | 8 | Backlog | being built | 75 / 120 |
+| One Inbox: a board's Inbox has an item for everything on it that waits on the user, also a mission's question, plan or Continue, finished work to try or review, a failed agent and a pull request, each settled there or leading to its place. Its tab says the sidebar's number, and the captain points the user there instead of asking again in chat | 8 | One Inbox | in PR | 260 / 120 |
+| The board's list of its agents at work stands out on the board's line, and Home names each board with agents at work once, leading to that list | 8 | One Inbox | in PR | 60 / 30 |
 
 ## Known limits
 

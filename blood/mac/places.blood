@@ -4,7 +4,8 @@ namespace mac
 /// Where a link leads. The engine says which board a card or a mission is on.
 @derive(Copy, Eq) enum Goal { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Mission(base.Id<base.of.Mission>) }
 /// What of the panel it opens there. `Turn` is the agent's chat while the agent waits for the user, and else the card's page.
-@derive(Copy, Eq) enum Part { Tab(screens.captain.Tab), Agent(base.Id<base.of.Card>), Turn }
+/// `Working`: the board's list of its agents at work.
+@derive(Copy, Eq) enum Part { Tab(screens.captain.Tab), Agent(base.Id<base.of.Card>), Turn, Working }
 
 /// The scheme of a build that isn't made to ship, so that it doesn't take the installed app's links.
 priv const DEV: str = "clawban-runelab://"
@@ -182,7 +183,7 @@ fn Window.arrive(mut w: Window) -> Option<kit.Toast> {
         if w.has(id) {
             w.side.on = .Board(id)
             w.panel_comes(.Some(id))
-            match std.mem.replace(mut w.part, .None) { .Some(.Tab(tab)) => w.panel.open(tab), .Some(.Agent(card)) => w.panel.open_agent(card), .Some(.Turn) | .None => {} }
+            match std.mem.replace(mut w.part, .None) { .Some(.Tab(tab)) => w.panel.open(tab), .Some(.Agent(card)) => w.panel.open_agent(card), .Some(.Working) => w.cards.screen.wants_working = true, .Some(.Turn) | .None => {} }
             if std.mem.replace(mut w.card.next, .None) is .Some(card) { w.open_card(card) }
         } else {
             w.heads(.None)

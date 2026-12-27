@@ -510,3 +510,20 @@ test "the button in a card's corner opens the menu of the columns, which moves t
     assert outs.len() == 1 && outs[0] is .Menu { of: .Move(at), .. } && at == board.Slot { col: 0, ix: 0 }
     assert r.s.menu<In>(.Move(board.Slot { col: 0, ix: 0 }), { move what => what }).lines().contains("Doing")
 }
+
+test "Home's way to a board's agents opens its list of those at work once the board is on show, and only once" {
+    let r = rig(page([row(21, 11, "Paint the pier"), with_agent(22, 12, "Dig the well", .Running), with_agent(23, 12, "Oil the winch", .Running)]))
+    assert !r.s.list.is_open()
+    r.s.wants_working = true
+    r.news()
+    assert r.s.list.is_open() && !r.s.wants_working
+    assert r.s.list.kept == .Working
+    r.s.close_lists()
+    r.news()
+    assert !r.s.list.is_open()
+    // With nobody at work there is only the board.
+    r.p = page([row(21, 11, "Paint the pier")])
+    r.s.wants_working = true
+    r.news()
+    assert !r.s.list.is_open() && !r.s.wants_working
+}
