@@ -493,7 +493,7 @@ class Again(unittest.TestCase):
             at = pathlib.Path(folder)
             (at / "scripts").mkdir()
             stub = at / "scripts/facts.py"
-            stub.write_text(f'#!/bin/bash\n[ "$1" != quiet ] || if [ "$3" = --anyway ]; then [ "$2" -le 30 ] && shift 3 && exec "$@"; else [ "$2" -gt 1000 ] && shift 2 && exec "$@"; fi\nn=$(($(cat turns 2>/dev/null || echo 0) + 1)); echo $n >turns; [ $n -ge {free} ] || {{ echo "a measurement is running"; exit 1; }}\n')
+            stub.write_text(f'#!/bin/bash\n[ "$1" != ticks ] || {{ echo 0 0 0 0; exit; }}\n[ "$1" != quiet ] || if [ "$3" = --anyway ]; then [ "$2" -le 30 ] && shift 3 && exec "$@"; else [ "$2" -gt 1000 ] && shift 2 && exec "$@"; fi\nn=$(($(cat turns 2>/dev/null || echo 0) + 1)); echo $n >turns; [ $n -ge {free} ] || {{ echo "a measurement is running"; exit 1; }}\n')
             box = at / "scripts/drive/box_tests.sh"
             box.parent.mkdir()
             box.write_text(f"#!/bin/bash\necho \"box${{*:+ $*}}, after $(cat turns) looks\"\n[ {alone} != 75 ] || printf 'recess:\\nlate it goes down by 2 points: this Mac was too busy to look\\nbox:\\nFAIL a picture took longer than 2 s\\n'\nexit {alone}\n")
@@ -679,7 +679,7 @@ class Again(unittest.TestCase):
 
     def test_on_main_the_slow_steps_come_two_at_a_time_and_the_box_alone(self):
         script = (facts.ROOT / "scripts/check.sh").read_text()
-        part = script[script.index("batches=() pair="):script.index('\necho "$(scripts/ticks.py) $SECONDS"')]
+        part = script[script.index("batches=() pair="):script.index('\necho "$(scripts/facts.py ticks) $SECONDS"')]
         with tempfile.TemporaryDirectory() as folder:
             # Each notes when it begins and ends; hands is only late the first time, and mcp fails.
             one = 'echo "$1 begins" >>said; sleep 0.3; echo "$1 ends" >>said; case $1 in hands) [ -e again ] || { touch again; exit 75; } ;; mcp) exit 1 ;; esac'

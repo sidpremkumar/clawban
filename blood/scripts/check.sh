@@ -49,7 +49,7 @@ packages() { sed -n "s/^run $1//p" <<<"$chosen"; }
 logs=build/check
 rm -rf "$logs"; mkdir -p "$logs" build/db
 # All cores' time now, and again at the end: how busy the Mac was while this check ran (`facts.py times`).
-scripts/ticks.py >"$logs/check.ticks"
+scripts/facts.py ticks >"$logs/check.ticks"
 # `publishing` and `pack` take Sparkle out of build/. It is fetched before them, or several would do that at once, each in the others' way.
 if runs publishing || runs pack; then pack/sparkle.sh >/dev/null || { echo "FAIL  sparkle: it can't be fetched, so nothing was run"; exit 1; }; fi
 # Beside the tests, from a copy of the database that `check` just made: that is nearly all lint needs. Without a good one, from nothing.
@@ -79,12 +79,12 @@ only_late() {
     [[ "$2" = *san ]] && ! grep -qE "Sanitizer: |^ *crash cases=" "$1" && grep -qE " failed=([1-9]|10) .*refused=0" "$1"
 }
 # timed NAME COMMAND.. runs COMMAND and writes NAME.time: when it began and ended, in seconds since the check began, the processor time of all it
-# ran and waited for, and all cores' time before and after (scripts/ticks.py). `facts.py times` reads them at the end.
+# ran and waited for, and all cores' time before and after (scripts/facts.py ticks). `facts.py times` reads them at the end.
 timed() {
     local name="$1" from=$SECONDS before code TIMEFORMAT="%U %S"; shift
-    before="$(scripts/ticks.py 2>/dev/null || echo 0 0 0 0)"
+    before="$(scripts/facts.py ticks)"
     { time "$@" 2>&3 3>&-; } 3>&2 2>"$logs/$name.cpu"; code=$?
-    echo "$from $SECONDS $(tail -1 "$logs/$name.cpu") $before $(scripts/ticks.py 2>/dev/null || echo 0 0 0 0)" >"$logs/$name.time"
+    echo "$from $SECONDS $(tail -1 "$logs/$name.cpu") $before $(scripts/facts.py ticks)" >"$logs/$name.time"
     rm -f "$logs/$name.cpu"
     return $code
 }
@@ -227,7 +227,7 @@ for batch in "${batches[@]+"${batches[@]}"}"; do
         fi
     done
 done
-echo "$(scripts/ticks.py) $SECONDS" >>"$logs/check.ticks"
+echo "$(scripts/facts.py ticks) $SECONDS" >>"$logs/check.ticks"
 scripts/facts.py times "$logs"
 load
 echo "      exit $failed"

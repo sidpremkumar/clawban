@@ -692,6 +692,18 @@ def lint():
 
 
 
+def ticks():
+    """All cores' time since the Mac started, in ticks: user, system, idle and niced, as macOS counts it (HOST_CPU_LOAD_INFO). check.sh reads them
+    as each step begins and ends: what the Mac did meanwhile, and how much of it was niced, as our checks are."""
+    import ctypes
+    system = ctypes.CDLL("/usr/lib/libSystem.dylib")
+    info, count = (ctypes.c_uint * 4)(), ctypes.c_uint(4)
+    if system.host_statistics(system.mach_host_self(), 3, info, ctypes.byref(count)) != 0:
+        info = [0, 0, 0, 0]
+    print(" ".join(str(one) for one in info))
+    return []
+
+
 def seconds_of(text):
     """Seconds of a time as ps gives it: [[DAYS-]HOURS:]MINUTES:SECONDS[.HUNDREDTHS]."""
     days, _, rest = text.strip().rpartition("-")
@@ -769,7 +781,7 @@ def times(logs, cores=None):
 
 
 if __name__ == "__main__":
-    facts = {"busy": busy, "placed": placed, "beside": beside, "quiet": quiet, "deps": deps, "map": test_map, "lint": lint, "chosen": chosen, "concerns": concerns, "left_out": left_out, "tests": tests, "build": build, "others": others, "times": times}
+    facts = {"busy": busy, "placed": placed, "beside": beside, "quiet": quiet, "deps": deps, "map": test_map, "lint": lint, "chosen": chosen, "concerns": concerns, "left_out": left_out, "tests": tests, "build": build, "ticks": ticks, "others": others, "times": times}
     problems = facts[sys.argv[1]](*sys.argv[2:])
     for problem in problems:
         print(problem)
