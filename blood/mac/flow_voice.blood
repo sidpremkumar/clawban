@@ -101,7 +101,6 @@ fn Mac.on_voice(mut a: Mac, what: screens.command.Voice, mut cmds: ui.Cmds<Msg>)
             return a.show(kit.Toast { mood: .Info, title: if is is .Heard(_) { "Close what is open first, then say it again." } else { is.line() }, key: "voice" }, mut cmds)
         }
         if is is .Heard(text) {
-            a.window.says_that_it_heard()
             a.window.tells_bar(text)
         }
     }
@@ -229,8 +228,11 @@ priv fn Window.rules_voice(mut w: Window) {
     w.chats.asks.push(.Voice(.Rules { hears, speaks: own.tts_backend != .Off, key }))
 }
 
-/// A word at once, by macOS's own voice whoever speaks the answers. `Out.Say` brings what came of it.
-priv fn Window.says_that_it_heard(mut w: Window) { if w.hears.has is .Some(own) && own.spoken_acks && own.tts_backend != .Off { w.chats.asks.push(.Voice(.Say { text: "Got it.", quick: true })) } }
+/// Brief progress cue while waiting on an async answer (BloodDB memory or assistant fallback), gated by `spoken_acks`.
+fn Window.speaks_quick(mut w: Window, text: str) {
+    let own: data.SettingsVoice = if w.hears.has is .Some(v) { v } else if w.prefs.page is .Some((page, _)) { page.settings.voice_now() } else { return }
+    if own.spoken_acks && own.tts_backend != .Off { w.chats.asks.push(.Voice(.Say { text: text.clone(), quick: true })) }
+}
 
 /// Ends what is heard, written down, answered or said for the key.
 fn Window.hushes_voice(mut w: Window) {

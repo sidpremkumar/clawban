@@ -83,11 +83,12 @@ priv fn Rig.voice_work(mut r: Rig) -> Vec<(u64, data.VoiceWork)> {
     out
 }
 
-test "macOS hears and speaks by itself: a quick word first, then the answer, and nothing of it is a command for the engine" {
+test "macOS hears and speaks by itself: instant answers skip Got it, and nothing of it is a command for the engine" {
     let r = with_voice(data.SettingsVoice {})
     assert r.voices() == [.Rules { hears: .Apple, speaks: true, key: .Option }] && r.voice_work().is_empty()
     r.hear(.Voice { what: .Heard("what is the wifi password?") })
-    assert r.voices() == [.Say { text: "Got it.", quick: true }, .Say { text: screens.command.UNKNOWN }]
+    let spoke = r.voices()
+    assert spoke.len() == 1 && spoke[0] is .Say { text, quick: false } && !text.contains("Got it") && text != screens.command.UNKNOWN && text.contains("Ask Assistant")
     // Typed words are answered on the screen only.
     r.hear(.Command { what: .Close })
     r.asks_bar("tell nobody: hello")
@@ -200,15 +201,19 @@ test "two-way voice gives an immediate brief ack, speaks loaded BloodDB memory, 
     r.hear(.Voice { what: .Listening })
     assert r.a.window.reads.contains(.Workshop)
 
-    // Asking about Harbour before its memory page is cached gives an immediate "Got it." ack (<150ms) and waits for memory.
+    // Asking about Harbour before its memory page is cached gives a brief checking cue (<150ms) and waits for memory.
     r.hear(.Voice { what: .Heard("what does Clawban know about Harbour?") })
-    assert r.voices() == [.Say { text: "Got it.", quick: true }] && r.a.window.command.bar.waits_answer
+    assert r.voices() == [.Say { text: "Checking Harbour…", quick: true }] && r.a.window.command.bar.waits_answer
 
     // Once BloodDB memory arrives, Clawban speaks the answer automatically.
     r.brings(.Memory(samples.pier()), .Own(.Memory(data.MemoryPage {
         board: samples.pier()
         entries: [data.MemoryEntry { id: "m-1", kind: .Decision, at: samples.FLOW_NOW, text: "Ring the brass bell at dawn" }]
     })))
+    assert r.voices() == [.Say { text: "Ring the brass bell at dawn" }] && !r.a.window.command.bar.waits_answer
+
+    // Asking again now that Harbour's memory is loaded skips any checking cue and speaks the answer immediately.
+    r.hear(.Voice { what: .Heard("what does Clawban know about Harbour?") })
     assert r.voices() == [.Say { text: "Ring the brass bell at dawn" }] && !r.a.window.command.bar.waits_answer
 
     // Re-pressing push-to-talk while Clawban is speaking interrupts playback cleanly with Hush.
@@ -329,4 +334,60 @@ test "the floating voice HUD is horizontally centered below the top bar across s
     assert ((hud.x + hud.w / 2.0) - 640.0).abs() <= 1.0 && hud.y >= kit.TOP_BAR
     r.hear(.Voice { what: .Off })
     assert r.w.rect_of(command_voice_id()).is_none() && wave_surfaces(r.w) == 0
+}
+
+test "voice speaks concrete summaries for status, navigation, action drafts, and async Haiku fallback" {
+    let r = at_home()
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings { voice: .Some(json.keep(data.SettingsVoice {})) } }))
+    let _ = r.voices()
+
+    // Conversational status speaks live counts and names with no "Got it." ack.
+    r.hear(.Voice { what: .Heard("what's going on") })
+    let status = r.voices()
+    assert status.len() == 1 && status[0] is .Say { text, quick: false } && text.contains("4 items need you") && text.contains("Rotate the lamps") && !text.contains("Got it")
+
+    // Navigation closes the bar and still speaks the destination with live details.
+    r.hear(.Voice { what: .Heard("open reviews") })
+    assert r.a.window.side.on is .Pulls && !r.a.window.command.bar.is_open()
+    assert r.voices() == [.Say { text: "Opened Reviews — 1 pull request waiting." }]
+
+    r.hear(.Voice { what: .Heard("open home") })
+    assert r.a.window.side.on is .Home && r.voices() == [.Say { text: "Opened Home — 4 items need you." }]
+
+    // Action proposal speaks the prepared draft and skips double-speaking the engine's voice-proposal refusal.
+    r.hear(.Voice { what: .Heard("make a new card Fix mic delay on Garden") })
+    assert r.voices() == [.Say { text: "Ready to create 'Fix mic delay' on Garden — click Add Card to confirm." }]
+    let proposal_n: u64 = 0
+    for one in std.mem.replace(mut r.a.window.orders, []) {
+        if one is .Act { n, command: .Card(.Add { .. }), origin: .VoiceProposed, .. } { proposal_n = n }
+    }
+    assert proposal_n != 0
+    r.came(.Ended { n: proposal_n, how: .Refused(data.Refused { why: "Only your own press adds a card. Nothing was done." }) })
+    assert r.voices().is_empty()
+
+    // spoken_acks: false suppresses quick async checking cues while still speaking the real answer when it arrives.
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings { voice: .Some(json.keep(data.SettingsVoice { spoken_acks: false })) } }))
+    let _ = r.voices()
+    r.hear(.Voice { what: .Heard("what does Clawban know about Garden?") })
+    assert r.voices().is_empty() && r.a.window.command.bar.waits_answer
+    r.brings(.Memory(samples.beds_board()), .Own(.Memory(data.MemoryPage {
+        board: samples.beds_board(), entries: [data.MemoryEntry { id: "g-1", kind: .Decision, at: samples.FLOW_NOW, text: "Water the beds at sunrise" }]
+    })))
+    assert r.voices() == [.Say { text: "Water the beds at sunrise" }]
+
+    // Haiku assist fallback speaks a quick cue (when spoken_acks is on) and speaks the reply when it arrives.
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings { voice: .Some(json.keep(data.SettingsVoice { spoken_acks: true })) } }))
+    let _ = r.voices()
+    r.hear(.Voice { what: .Heard("file a bug about the pump leaking") })
+    let _ = r.voices()
+    r.hear(.Command { what: .AskAssist })
+    assert r.voices() == [.Say { text: "Checking Clawban…", quick: true }]
+    let assist_n: u64 = 0
+    for one in std.mem.replace(mut r.a.window.orders, []) {
+        if one is .Act { n, command: .App(.AssistBar { .. }), .. } { assist_n = n }
+    }
+    assert assist_n != 0
+    let reply = data.BarReply { kind: "answer", answer: "Garden has one waiting mission and Harbour has Rotate the lamps running." }
+    r.came(.Ended { n: assist_n, how: .Did(data.Answer { made: [], notes: [std.json.encode<data.BarReply>(reply)] }) })
+    assert r.voices() == [.Say { text: "Garden has one waiting mission and Harbour has Rotate the lamps running." }]
 }

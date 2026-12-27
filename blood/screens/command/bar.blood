@@ -81,7 +81,9 @@ pub enum Out {
     StartAgent { board: base.Id<base.of.Board>, column: Option<base.Id<base.of.Column>>, prompt: str }
     /// Ask the engine's Haiku fallback (`AppCommand.AssistBar`). `assisted` hears the reply by `n`.
     Assist { n: u64, words: str, here: Option<base.Id<base.of.Board>> }
-    Say { text: str }
+    /// `aloud`: speak via TTS (for voice-initiated flows, even when the bar closes after navigating).
+    /// `quick`: brief progress cue while waiting on async work, gated by `spoken_acks`.
+    Say { text: str, aloud: bool = false, quick: bool = false }
     /// Interrupts any active speech playback or pending spoken answer.
     Hush
     Allow
@@ -242,7 +244,7 @@ pub fn Bar.take(mut s: Bar, read: data.Read, page: data.Page) {
         let it = s.answer()
         if !it.is_loading {
             s.waits_answer = false
-            s.outs.push(.Say { text: it.aloud() })
+            s.outs.push(.Say { text: it.aloud(), aloud: true })
         }
     }
 }
@@ -361,18 +363,20 @@ priv fn Bar.starts_agent(mut s: Bar) {
     s.outs.push(.StartAgent { board: spec.board, column: spec.column, prompt })
 }
 
-/// Sends the current typed words to the engine's Haiku fallback (`AppCommand.AssistBar`). Never sends secrets or voice proposals.
+/// Sends the current words to the engine's Haiku fallback (`AppCommand.AssistBar`). Never sends secrets or auto-runs from voice.
 priv fn Bar.ask_assist(mut s: Bar) {
     let words = s.words.value.trim().clone()
     if words == "" || s.apart != "" { return }
     if base.without_secrets(words, []) != words {
         s.assist = .Failed { words, why: NO_SECRETS }
+        if s.was_heard { s.outs.push(.Say { text: NO_SECRETS, aloud: true }) }
         return
     }
     if s.assist is .Asking { words: already, .. } { if already == words { return } }
     s.assist_seq += 1
     let n = s.assist_seq
     s.assist = .Asking { n, words: words.clone() }
+    if s.was_heard { s.outs.push(.Say { text: "Checking Clawban…", aloud: true, quick: true }) }
     s.outs.push(.Assist { n, words, here: s.known.here })
 }
 
@@ -381,13 +385,30 @@ pub fn Bar.assisted(mut s: Bar, n: u64, came: Result<data.BarReply, str>) -> boo
     let .Asking { n: at, words } = s.assist.clone() else { return false }
     if at != n { return false }
     match came {
-        .Err(why) => s.assist = .Failed { words, why: why.clone() }
+        .Err(why) => {
+            s.assist = .Failed { words, why: why.clone() }
+            if s.was_heard { s.outs.push(.Say { text: why.clone(), aloud: true }) }
+        }
         .Ok(reply) => {
             // Nobody has read its draft yet: the next Return holds it, and only the one after that confirms.
             s.assist = .Replied { words: words.clone(), reply: reply.clone() }
+            if s.was_heard {
+                s.outs.push(.Say { text: s.spoken_assist_reply(reply), aloud: true })
+            }
         }
     }
     true
+}
+
+/// Concise spoken reply for a Haiku fallback result, never dropping to silence or bare `UNKNOWN`.
+priv fn Bar.spoken_assist_reply(s: Bar, reply: data.BarReply) -> str {
+    if s.assist_draft() is .Some(draft) { return draft.spoken() }
+    if reply.answer.trim() != "" { return reply.answer.trim().clone() }
+    if s.known.place_from_reply(reply) is .Some((title, about, _)) {
+        let where_str = if about == "" { title } else { "$title, $about" }
+        return "Found $where_str — click Open in the bar to go there."
+    }
+    "I couldn't find a direct match. ${s.known.status_summary()}"
 }
 
 /// The field, to give it the focus.
@@ -487,7 +508,12 @@ fn Bar.wants_press(s: Bar, i: u64) -> bool {
 /// Return, or the voice, on a line that was found. An app that was heard is shown first, with the button that opens it.
 priv fn Bar.leads_to(mut s: Bar, i: u64, by_voice: bool, mut cmds: ui.Cmds<In>) {
     if !s.wants_press(i) { return s.picks(i, by_voice, mut cmds) }
-    if s.found.targets[i].leads is .Place(_) { s.app = .Some(s.found.targets[i].clone()); s.asks_which = false }
+    if s.found.targets[i].leads is .Place(_) {
+        let target = s.found.targets[i].clone()
+        s.app = .Some(target.clone())
+        s.asks_which = false
+        if by_voice { s.outs.push(.Say { text: "Found ${target.title}. Click Open App in the bar to launch it.", aloud: true }) }
+    }
 }
 priv fn Bar.picks(mut s: Bar, i: u64, by_voice: bool, mut cmds: ui.Cmds<In>) {
     if s.mode() == .Ask {
@@ -495,17 +521,19 @@ priv fn Bar.picks(mut s: Bar, i: u64, by_voice: bool, mut cmds: ui.Cmds<In>) {
         if i < facts.len() { s.goes(.Place(facts[i].leads.clone()), mut cmds) }
         return
     }
-    if i < s.found.targets.len() { s.goes(s.found.targets[i].leads.clone(), mut cmds, by_voice) }
+    if i < s.found.targets.len() { s.goes(s.found.targets[i].leads.clone(), mut cmds, by_voice, s.found.targets[i].title.clone()) }
 }
-priv fn Bar.goes(mut s: Bar, leads: Leads, mut cmds: ui.Cmds<In>, is_heard: bool = false) {
+priv fn Bar.goes(mut s: Bar, leads: Leads, mut cmds: ui.Cmds<In>, is_heard: bool = false, title: str = "") {
     if leads is .ComposeCard {
         let typed = s.words.value.trim().clone()
         let low = std.text.lower(typed)
         let prefill = if low == "" || low == "new card" || low == "card" || low == "new" { "" } else { typed }
         return s.enters_card_mode(prefill, mut cmds)
     }
+    let spoke: str = if is_heard && leads is .Place(place) { s.known.describe_opened(place, title) } else { "" }
     s.closes()
     s.outs.push(match leads { .Place(place) => .Go { place: place.clone(), is_heard }, .Own(n) => .Own(n), .ComposeCard => return })
+    if spoke != "" { s.outs.push(.Say { text: spoke, aloud: true }) }
 }
 
 /// Sends the draft that the user was shown. There is no other way for a command out of the bar but `proposes`.
@@ -563,11 +591,12 @@ pub fn Bar.went(mut s: Bar, n: u64, how: data.How) -> bool {
             if !is_on_show { s.failed = "Not done: $what. ${it.line()}" }
             // It would stand under a draft that it isn't about, or there twice.
             if !is_on_show || s.refused != "" { s.sent.troubles.retain({ one => one.key != SENDS }) }
-            s.outs.push(.Say { text: if is_on_show { it.why.clone() } else { s.failed.clone() } })
+            let was_proposal_refusal = is_on_show && flight.is_proposal && how is .Refused(_)
+            s.outs.push(.Say { text: if is_on_show { it.why.clone() } else { s.failed.clone() }, aloud: s.was_heard && !was_proposal_refusal })
         }
         .None => {
             s.done = "Done: $what"
-            s.outs.push(.Say { text: s.done.clone() })
+            s.outs.push(.Say { text: s.done.clone(), aloud: s.was_heard })
         }
     }
     true
@@ -591,12 +620,39 @@ priv fn Bar.hears(mut s: Bar, voice: Voice, mut cmds: ui.Cmds<In>) {
     if text.trim() == "" { return }
     s.opens(base.one_line(text), true)
     match s.mode() {
-        .Go => if s.found.ties == 1 && s.found.targets[0].leads is .Place(_) { s.leads_to(0, true, mut cmds) } else { s.asks_which = s.found.ties > 1 }
+        .Go => {
+            if s.found.ties == 1 && s.found.targets[0].leads is .Place(_) {
+                s.leads_to(0, true, mut cmds)
+            } else if s.found.ties > 1 {
+                s.asks_which = true
+                s.outs.push(.Say { text: "Found ${s.found.ties} matches — pick one in the bar.", aloud: true })
+            } else if s.found.ties == 1 {
+                let target = s.found.targets[0].clone()
+                let cue = if target.leads is .ComposeCard { "Say or type a title for the new card in the bar." } else { "Found ${target.title} — click it in the bar to run it." }
+                s.outs.push(.Say { text: cue, aloud: true })
+            } else {
+                let typed = s.words.value.trim()
+                let hint = if s.apart == "" { " Click Ask Assistant or New card in the bar." } else { "" }
+                s.outs.push(.Say { text: "Nothing matched “${base.cut(typed, 60)}”.$hint", aloud: true })
+            }
+        }
         .Ask => {
             let it = s.answer()
-            if it.is_loading { s.waits_answer = true } else { s.outs.push(.Say { text: it.aloud() }) }
+            if it.is_loading {
+                s.waits_answer = true
+                let cue = if it.project != "" { "Checking ${it.project}…" } else { "Checking Clawban…" }
+                s.outs.push(.Say { text: cue, aloud: true, quick: true })
+            } else {
+                s.outs.push(.Say { text: it.aloud(), aloud: true })
+            }
         }
-        .Do => if s.reading() is .Cannot(why) { s.outs.push(.Say { text: why.clone() }) } else { s.proposes() }
+        .Do => match s.reading() {
+            .Cannot(why) => s.outs.push(.Say { text: why.clone(), aloud: true })
+            .Draft(draft) => {
+                s.proposes()
+                s.outs.push(.Say { text: draft.spoken(), aloud: true })
+            }
+        }
     }
     if !s.open { return }
     cmds.focus(s.field_id())
