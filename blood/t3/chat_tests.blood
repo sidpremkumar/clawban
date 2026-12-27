@@ -281,3 +281,101 @@ test "a page that an agent drew is found wherever the result has it, and only in
     for output in [drew.clone(), quoted(drew), "{\"structuredContent\":$drew}", "{\"content\":${quoted(drew)}}", "{\"content\":[{\"type\":\"text\",\"text\":${quoted(drew)}}]}"] { assert drawn_in("/t3", json.parsed(output), { t => t.clone() }) == want }
     for id in ["../../etc/passwd", "a/b", "a.b", ""] { assert drawn_in("/t3", json.parsed(drew.replace("page-1", id)), { t => t.clone() }).is_none() }
 }
+
+test "chat_mark catches streaming text growth, tool calls, pending prompts, and queued runs without false positives or redundant queries" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-mark-")?
+        defer std.r#test.TempDir.close(move home)?
+        let path = made(home.path(), "${sample(true)?}PRAGMA journal_mode = wal;")?
+        let t3 = writer(path)?
+        write(t3, "INSERT INTO orchestration_v2_projection_threads (thread_id, payload_json) VALUES ('t-live', '{\"title\":\"Live\"}'), ('t-other', '{\"title\":\"Other\"}')")?
+        write(t3, "INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal, status, payload_json) VALUES ('r1', 't-live', 1, 'running', '{}')")?
+        write(t3, "INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json) VALUES ('a1', 't-live', 1, 'assistant_message', 'running', '2026-12-07T10:00:00.000Z', '{\"text\":\"Hel\",\"streaming\":true}')")?
+
+        let db = Db.at(path)
+        let .Some(m0) = db.chat_mark("t-live")? else { assert false; return }
+        assert m0.active
+
+        // While nothing is written, `chat_mark` hits its data_version cache and runs only `PRAGMA data_version` (1 query, not 5).
+        let asked_before = db.asked
+        assert db.chat_mark("t-live")? == .Some(m0.clone())
+        assert db.asked == asked_before + 1
+
+        // Streaming text grows on the EXISTING `turn_item_id` with the EXACT SAME `updated_at` and run still running.
+        write(t3, "UPDATE orchestration_v2_projection_turn_items SET payload_json = '{\"text\":\"Hello world\",\"streaming\":true}' WHERE turn_item_id = 'a1'")?
+        let .Some(m1) = db.chat_mark("t-live")? else { assert false; return }
+        assert m1.digest != m0.digest && m1.active
+
+        // Same-length in-place edit on the existing streaming row with unchanged `updated_at` is also caught.
+        write(t3, "UPDATE orchestration_v2_projection_turn_items SET payload_json = '{\"text\":\"Hello there\",\"streaming\":true}' WHERE turn_item_id = 'a1'")?
+        let .Some(m2) = db.chat_mark("t-live")? else { assert false; return }
+        assert m2.digest != m1.digest && m2.active
+
+        // A new tool call and its output update change the mark immediately.
+        write(t3, "INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json) VALUES ('c1', 't-live', 2, 'command_execution', 'running', '2026-12-07T10:00:01.000Z', '{\"input\":\"ls\"}')")?
+        let .Some(m3) = db.chat_mark("t-live")? else { assert false; return }
+        assert m3.digest != m2.digest && m3.active
+        write(t3, "UPDATE orchestration_v2_projection_turn_items SET status = 'completed', payload_json = '{\"input\":\"ls\",\"output\":\"ok\"}' WHERE turn_item_id = 'c1'")?
+        let .Some(m4) = db.chat_mark("t-live")? else { assert false; return }
+        assert m4.digest != m3.digest
+
+        // A pending user prompt and its answer change the mark immediately.
+        write(t3, "INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json) VALUES ('q1', 't-live', 3, 'secret_request', 'waiting', '2026-12-07T10:00:02.000Z', '{\"label\":\"Key\",\"secretStatus\":\"pending\"}')")?
+        let .Some(m5) = db.chat_mark("t-live")? else { assert false; return }
+        assert m5.digest != m4.digest
+        write(t3, "UPDATE orchestration_v2_projection_turn_items SET payload_json = '{\"label\":\"Key\",\"secretStatus\":\"saved\"}' WHERE turn_item_id = 'q1'")?
+        let .Some(m6) = db.chat_mark("t-live")? else { assert false; return }
+        assert m6.digest != m5.digest
+
+        // Run completes and streaming stops -> mark flips to idle.
+        write(t3, "UPDATE orchestration_v2_projection_turn_items SET status = 'completed', payload_json = '{\"text\":\"Hello there\"}' WHERE turn_item_id = 'a1'; UPDATE orchestration_v2_projection_runs SET status = 'completed', completed_at = '2026-12-07T10:00:05.000Z' WHERE run_id = 'r1'")?
+        let .Some(m7) = db.chat_mark("t-live")? else { assert false; return }
+        assert m7.digest != m6.digest && !m7.active
+
+        // Writes to a DIFFERENT thread bump `data_version` but keep `t-live`'s digest identical (zero false invalidations).
+        write(t3, "INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json) VALUES ('o1', 't-other', 1, 'assistant_message', 'running', '2026-12-07T10:00:06.000Z', '{\"text\":\"noise\",\"streaming\":true}')")?
+        assert db.chat_mark("t-live")? == .Some(m7.clone())
+
+        // Queued message behind the thread changes the mark and makes it active again.
+        write(t3, "INSERT INTO orchestration_v2_projection_messages (message_id, payload_json) VALUES ('msg-q', '{\"text\":\"next\"}'); INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal, status, payload_json) VALUES ('r2', 't-live', 2, 'queued', '{\"userMessageId\":\"msg-q\"}')")?
+        let .Some(m8) = db.chat_mark("t-live")? else { assert false; return }
+        assert m8.digest != m7.digest && m8.active
+
+        // Deleting the thread flips `chat_mark` to `.None`.
+        write(t3, "UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-12-07T10:01:00.000Z' WHERE thread_id = 't-live'")?
+        assert db.chat_mark("t-live")?.is_none()
+
+        db.close()
+        let _ = Writer.close(t3)
+    }
+}
+
+test "the kqueue WAL watcher wakes promptly on a SQLite WAL write and on explicit wake" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-watch-")?
+        defer std.r#test.TempDir.close(move home)?
+        let path = made(home.path(), "${sample(true)?}PRAGMA journal_mode = wal;")?
+        let t3 = writer(path)?
+        write(t3, "INSERT INTO orchestration_v2_projection_threads (thread_id, payload_json) VALUES ('t-k', '{}')")?
+        let watch = Sqlite.watch_open()
+        assert watch != 0
+        defer Sqlite.watch_close(watch)
+
+        // Arm before writing, then write in WAL mode: `watch_wait` returns 1 well before the 2s timeout.
+        Sqlite.watch_arm(watch, path)
+        write(t3, "INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json) VALUES ('k1', 't-k', 1, 'assistant_message', 'running', '2026-12-07T10:00:00.000Z', '{\"text\":\"hi\",\"streaming\":true}')")?
+        let t0 = std.sys.Clock.now()
+        assert Sqlite.watch_wait(watch, 2_000) == 1
+        assert (std.sys.Clock.now() - t0) / 1_000_000 < 500
+
+        // Explicit `watch_wake` interrupts an idle wait immediately without reporting a file event.
+        Sqlite.watch_arm(watch, path)
+        Sqlite.watch_wake(watch)
+        let t1 = std.sys.Clock.now()
+        assert Sqlite.watch_wait(watch, 2_000) == 0
+        assert (std.sys.Clock.now() - t1) / 1_000_000 < 500
+
+        Sqlite.watch_rest(watch)
+        let _ = Writer.close(t3)
+    }
+}

@@ -23,6 +23,41 @@ pub fn Known.close(mut known: Known) needs { Sqlite } {
     known.kept = []
 }
 
+/// Dedicated read-only database connection and kqueue watcher for live open-chat sync.
+/// Keeping its own connection avoids contending with `Known.kept` and keeps `PRAGMA data_version` hot.
+pub struct ChatWatcher {
+    priv db: Db
+    priv path: str
+    /// Immutable kqueue handle from `open` until `close`, so `wake()` can signal without locking `db`.
+    pub watch: u64
+}
+
+/// `folder` is T3's, `~/.t3`. The database is not opened until the first watched chat polls it.
+pub fn ChatWatcher.open(folder: str) -> ChatWatcher needs { Sqlite } {
+    let path = "$folder/userdata/statev2.sqlite"
+    ChatWatcher { db: Db.at(path), path, watch: Sqlite.watch_open() }
+}
+
+/// Closes both the SQLite connection and the kqueue watcher, after all watcher threads have stopped.
+pub fn ChatWatcher.close(mut w: ChatWatcher) needs { Sqlite } {
+    w.db.close()
+    if w.watch != 0 { Sqlite.watch_close(w.watch) }
+    w.watch = 0
+}
+
+/// `outside.ChatWatch` backed by T3's SQLite database and macOS kqueue WAL watcher.
+/// `watch` is the immutable `ChatWatcher.watch` handle so `wake()` never blocks on `state`.
+pub layer ChatWatching(state: Shared<std.sync.Mutex<ChatWatcher>>, watch: u64, secrets: Shared<std.sync.Mutex<keys.Redactor>>): outside.ChatWatch needs { Sqlite } {
+    fn arm() { Shared.with_mutex(state) { mut w => if w.watch != 0 { Sqlite.watch_arm(w.watch, w.path) } } }
+    fn mark(thread: base.TextId<base.of.Thread>) -> Option<outside.ChatMark> fails { outside.Failed } {
+        let got: Result<Option<outside.ChatMark>, outside.Failed> = Shared.with_mutex(state) { mut w => try w.db.chat_mark(thread.text) }
+        match got { .Ok(mark) => mark, .Err(why) => fail quietly(secrets, why) }
+    }
+    fn wait(wait_ms: u64) -> bool { if watch != 0 { Sqlite.watch_wait(watch, wait_ms) != 0 } else { false } }
+    fn wake() { if watch != 0 { Sqlite.watch_wake(watch) } }
+    fn rest() { Shared.with_mutex(state) { mut w => if w.watch != 0 { Sqlite.watch_rest(w.watch) } } }
+}
+
 pub layer T3(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, folder: str): outside.Agents
     needs { Sqlite, outside.Desktop, outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } {
     fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<outside.Sight> fails { outside.Failed } {

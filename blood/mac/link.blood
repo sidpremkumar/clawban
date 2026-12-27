@@ -98,6 +98,8 @@ pub shareable service ForApp {
     fn workshop(call: data.WorkshopCall);
     /// What the user changes of what a board remembers. The engine's journal has it first, and Workshop hears it from there.
     fn memory(call: data.MemoryCall) fails { data.Refused, data.Gone };
+    /// Tells the engine which chat threads are currently open and visible, so it watches them live and rests when none are open.
+    fn watch_chats(threads: Vec<base.TextId<base.of.Thread>>) -> bool;
 }
 
 pub bundle Threads = { Copies, data.Engine, data.EngineHost, ForApp, shell.Waker, std.sys.Clock }
@@ -399,14 +401,14 @@ priv fn is_other_far(what: data.Read) -> bool { engine.is_far(what) && !is_chat_
 
 /// Reads what is on screen when it is new there or says something else, and tells of what changed. Chats, pull-request lists,
 /// single pull-request pages, and other remote reads each have their own reader thread so slow GitHub fetches never stall the rest of Clawban.
-fn read_pages(wants: std.sync.Channel<Need>, came: std.sync.Channel<Came>) needs { data.Engine, shell.Waker, std.sys.Clock, std.tasks.Tasks } {
+fn read_pages(wants: std.sync.Channel<Need>, came: std.sync.Channel<Came>) needs { data.Engine, ForApp, shell.Waker, std.sys.Clock, std.tasks.Tasks } {
     let chats = std.sync.Channel.unbounded<Need>()
     let pull_lists = std.sync.Channel.unbounded<Need>()
     let pull_pages = std.sync.Channel.unbounded<Need>()
     let far = std.sync.Channel.unbounded<Need>()
     let links = std.sync.Channel.unbounded<(u64, data.Read)>()
     scope {
-        let chat_task = fork { read_far(chats, came) }
+        let chat_task = fork { read_chats(chats, came) }
         let lists_task = fork { read_far(pull_lists, came) }
         let pages_task = fork { read_far(pull_pages, came) }
         let beside = fork { read_far(far, came) }
@@ -478,6 +480,43 @@ priv fn read_links(links: std.sync.Channel<(u64, data.Read)>, came: std.sync.Cha
             data.Gone { .. } => .Err(data.Refused { why: NO_ANSWER })
         }
         tell(came, .Fresh { n, it })
+    }
+}
+
+priv fn chat_threads(reads: Vec<data.Read>) -> Vec<base.TextId<base.of.Thread>> {
+    let out: Vec<base.TextId<base.of.Thread>> = []
+    for read in reads {
+        let .Chat { thread, before: .None, .. } = read else { continue }
+        if !thread.text.is_empty() && !out.any({ one => data.same_thread(one, thread) }) { out.push(thread.clone()) }
+    }
+    out
+}
+
+priv fn read_chats(chats: std.sync.Channel<Need>, came: std.sync.Channel<Came>) needs { data.Engine, ForApp, shell.Waker, std.sys.Clock } {
+    let r = Reader { pages: data.Pages.new() }
+    let sent_watch: Option<Vec<base.TextId<base.of.Thread>>> = .None
+    loop {
+        let next = r.waits(chats)
+        if next is .None && chats.is_closed() { return }
+        while move next is .Some(need) {
+            if need is .News(news) && news.missed { sent_watch = .None }
+            r.hears(need)
+            next = chats.try_recv().ok()
+        }
+        let want: Vec<base.TextId<base.of.Thread>> = chat_threads(r.shown)
+        // Subscribe BEFORE reading so any write during `r.reads()` still triggers a follow-up update.
+        let watch_changed: bool = match sent_watch { .Some(prev) => prev != want, .None => !want.is_empty() }
+        if watch_changed && ForApp.watch_chats(want) { sent_watch = .Some(want) }
+        let fresh = std.mem.replace(mut r.fresh, [])
+        let is_read = r.reads()
+        // That took a while. What left the screen meanwhile isn't told any more, and what is new there is read right after this.
+        while move (chats.try_recv()).ok() is .Some(need) {
+            if need is .News(news) && news.missed { sent_watch = .None }
+            r.hears(need)
+            r.due = .Some(0)
+        }
+        if chats.is_closed() { return }
+        r.tells(came, is_read, fresh)
     }
 }
 

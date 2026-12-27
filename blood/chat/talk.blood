@@ -237,8 +237,12 @@ fn Talk.find(c: Talk, id: str) -> Option<u64> {
 /// An item is another now. The rows of a message whose text went on stay as they are, but for the last.
 priv fn Talk.changed(mut c: Talk, at: u64, old: Item) {
     let (row, rev) = (c.row_of(c.first + at), c.rows[c.last_row(at)].rev + 1)
-    if c.items[at].body is .Words { who: .Agent, text, .. } && old.body is .Words { who: .Agent, text: before, .. } {
-        if text.starts_with(before) { c.cut_end(at) } else {
+    if c.items[at].body is .Words { who: .Agent, text, pictures } && old.body is .Words { who: .Agent, text: before, pictures: old_pictures } {
+        if text.starts_with(before) {
+            c.cut_end(at)
+            // When only the trailing text grew, earlier rows stay untouched and the last row keeps its `rev` so `Near.go_on` can append incrementally.
+            if c.items[at].state == old.state && c.items[at].by == old.by && c.items[at].at == old.at && c.items[at].waits == old.waits && pictures == old_pictures { return }
+        } else {
             let fresh = [Row { rev, ..r } for r in rows_of(c.items[at], c.first + at)]
             return c.swap_rows(at, row, fresh)
         }

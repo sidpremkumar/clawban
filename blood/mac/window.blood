@@ -416,7 +416,7 @@ fn Window.read(mut w: Window) {
     if on is .Some(board) { reads.append_move([data.Read.Board(board), .Inbox(.Some(board))]) }
     if on is .Some(board) && (w.panel.has_captain() || w.panel.left.open || w.panel.left.filter_mission.is_some()) { reads.push(.Missions(board)) }
     if w.side.on is .Home { for one in w.home.screen.reads() { if !reads.contains(one) { reads.push(one.clone()) } } }
-    if w.side.on is .Work { for one in w.work.screen.reads() { if !reads.contains(one) { reads.push(one.clone()) } } }
+    if w.side.on is .Work { for one in w.work.screen.reads() { if (w.is_open && w.is_seen || !(one is .Chat { .. })) && !reads.contains(one) { reads.push(one.clone()) } } }
     if w.side.on is .Graph { for one in w.graph.screen.reads() { if !reads.contains(one) { reads.push(one.clone()) } } }
     for one in w.memory_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     // Its rows come with what waits, which is there already.
@@ -434,7 +434,7 @@ fn Window.read(mut w: Window) {
     if w.goal is .Some(.Card(id)) && !reads.contains(.Card(id)) { reads.push(.Card(id)) }
     if w.goal is .Some(.Mission(id)) { reads.push(.Mission(id)) }
     if w.workshop.taking_over is .Some(id) && !reads.contains(.Card(id)) { reads.push(.Card(id)) }
-    reads.append_move(w.chats.reads())
+    if w.is_open && w.is_seen { reads.append_move(w.chats.reads()) }
     for one in w.card_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.inbox_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.board_prefs.reads() { if !reads.contains(one) { reads.push(one.clone()) } }

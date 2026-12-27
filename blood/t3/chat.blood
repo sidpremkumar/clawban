@@ -18,6 +18,35 @@ const ONE: str = "SELECT t.thread_id, t.payload_json, t.project_id, json_extract
 FROM orchestration_v2_projection_threads t LEFT JOIN orchestration_v2_projection_provider_threads p ON p.provider_thread_id = t.active_provider_thread_id
 WHERE t.thread_id = ?1 AND t.deleted_at IS NULL"
 
+/// Fast per-thread summary of all turn items: catches inserts, deletes, status flips, and payload length growth.
+const CHAT_ITEMS_SUMMARY: str = "SELECT COUNT(*), COALESCE(MAX(ordinal), -1), COALESCE(MAX(updated_at), ''), COALESCE(SUM(length(payload_json)), 0),
+       COALESCE(SUM(CASE status WHEN 'completed' THEN 1 WHEN 'running' THEN 2 WHEN 'pending' THEN 4 WHEN 'waiting' THEN 8 WHEN 'failed' THEN 16 WHEN 'interrupted' THEN 32 WHEN 'cancelled' THEN 64 ELSE 128 END), 0)
+FROM orchestration_v2_projection_turn_items WHERE thread_id = ?1"
+
+/// The newest few items plus every in-progress or waiting item for a thread: catches streaming text edits and request state changes
+/// even when `updated_at` and byte length stay the same.
+const CHAT_ITEMS_TAIL: str = "SELECT turn_item_id, ordinal, type, status, updated_at, payload_json
+FROM orchestration_v2_projection_turn_items
+WHERE thread_id = ?1 AND (ordinal >= COALESCE((SELECT MAX(ordinal) FROM orchestration_v2_projection_turn_items WHERE thread_id = ?1), 0) - 3 OR status IN ('pending', 'running', 'waiting'))
+ORDER BY ordinal DESC"
+
+/// Recent and open runs of one thread, plus any queued messages waiting behind them.
+const CHAT_RUNS_MARK: str = "SELECT run_id, ordinal, status, completed_at, payload_json
+FROM orchestration_v2_projection_runs
+WHERE run_id IN (
+  SELECT run_id FROM (SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id = ?1 ORDER BY ordinal DESC LIMIT 20)
+  UNION ALL SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id = ?1 AND status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+) ORDER BY ordinal"
+
+/// Queued messages waiting behind an active turn of one thread.
+const CHAT_QUEUED_MARK: str = "SELECT r.run_id, COALESCE(m.payload_json, '')
+FROM orchestration_v2_projection_runs r
+LEFT JOIN orchestration_v2_projection_messages m ON m.message_id = json_extract(r.payload_json, '$.userMessageId')
+WHERE r.thread_id = ?1 AND r.status = 'queued' ORDER BY r.ordinal"
+
+/// At most this many per-thread chat marks stay cached on one `Db`.
+const MOST_CHAT_MARKS: u64 = 16
+
 /// The most characters kept of what a tool was given or gave, as in the older app.
 const LONGEST_OUTPUT: u64 = 6_000
 /// Once a page has this many bytes, the rest comes with the next one.
@@ -64,4 +93,45 @@ pub fn Db.chat(mut db: Db, folder: str, thread: str, most: u32, before: Option<s
         page.waiting.push(data.ChatItem { by, id: queued.run.clone(), pictures: [data.ChatPicture { name: mask(p.name), path: p.path.clone() } for p in pictures], text })
     }
     page
+}
+
+priv fn mix_row(hash: u64, row: Row) -> u64 {
+    let out: u64 = hash
+    for cell in row.cells {
+        out = data.plain_hash("$out|${cell ?? "\u{0}"}")
+    }
+    out
+}
+
+/// Lightweight fingerprint of everything `Db.chat` shows for `thread`.
+/// Checks `PRAGMA data_version` first so an unchanged database runs zero table queries.
+/// When the database has moved, hashes only `thread`'s own rows (thread metadata, runs/queue, item summary, and newest/open items),
+/// catching streaming text growth on an existing `turn_item_id` even without an `updated_at` change while ignoring writes to other threads.
+pub fn Db.chat_mark(mut db: Db, thread: str) -> Option<outside.ChatMark> needs { Sqlite } fails { outside.Failed } {
+    db.begin()
+    let stamp = db.stamp()?
+    if db.chat_marks.lookup(thread) is .Some((at, mark)) && at == stamp { return mark }
+    if db.chat_marks.len() >= MOST_CHAT_MARKS { db.chat_marks = Map.new() }
+    let ones = db.rows(ONE, [thread.clone()])?
+    if ones.is_empty() {
+        db.chat_marks.insert(thread.clone(), (stamp, .None))
+        return .None
+    }
+    let h: u64 = mix_row(14_695_981_039_346_656_037, ones[0])
+    let active: bool = false
+    for row in db.rows(CHAT_RUNS_MARK, [thread.clone()])? {
+        h = mix_row(h, row)
+        if row.text(2) is .Some("preparing" | "queued" | "starting" | "running" | "waiting") { active = true }
+    }
+    for row in db.rows(CHAT_QUEUED_MARK, [thread.clone()])? { h = mix_row(h, row) }
+    for row in db.rows(CHAT_ITEMS_SUMMARY, [thread.clone()])? { h = mix_row(h, row) }
+    for row in db.rows(CHAT_ITEMS_TAIL, [thread.clone()])? {
+        h = mix_row(h, row)
+        let status = row.text(3) ?? ""
+        let payload = row.text(5) ?? ""
+        if status is "pending" | "running" || payload.contains("\"streaming\":true") { active = true }
+    }
+    let mark: Option<outside.ChatMark> = .Some(outside.ChatMark { digest: "$h", active })
+    db.chat_marks.insert(thread.clone(), (stamp, mark.clone()))
+    mark
 }

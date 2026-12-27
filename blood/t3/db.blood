@@ -16,6 +16,12 @@ pub shareable extern service Sqlite {
     fn waited(db: u64) -> i32 = "t3_waited";
     fn finish(query: u64) = "t3_finish";
     fn reason(db: u64, mut out: [u8]) -> i64 = "t3_reason";
+    fn watch_open() -> u64 = "t3_watch_open";
+    fn watch_arm(watch: u64, path: [u8]) = "t3_watch_arm";
+    fn watch_wait(watch: u64, wait_ms: u64) -> i32 = "t3_watch_wait";
+    fn watch_wake(watch: u64) = "t3_watch_wake";
+    fn watch_rest(watch: u64) = "t3_watch_rest";
+    fn watch_close(watch: u64) = "t3_watch_close";
 }
 
 /// Every table the queries read, with the columns they use.
@@ -56,6 +62,8 @@ pub struct Db {
     measured: Map<str, Measured> = Map.new()
     /// What the user typed last, by thread.
     typed: Map<str, Typing> = Map.new()
+    /// Lightweight per-thread chat fingerprints cached by database stamp (`PRAGMA data_version`).
+    chat_marks: Map<str, (str, Option<outside.ChatMark>)> = Map.new()
 }
 
 /// Doesn't touch the file yet.
