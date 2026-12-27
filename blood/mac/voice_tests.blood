@@ -1,17 +1,21 @@
-/// Dictation in the app's window. What the shell records and what Hex writes down are made up.
+/// Dictation in the app's window. What the shell hears and records, and what a program writes down, are made up.
 namespace mac
 
-priv const MIC: str = "Dictate with Hex"
-priv fn hex_page(is_on: bool) -> data.SettingsPage {
-    let all = data.Settings {}
-    all.hex.value.enabled = is_on
+priv const MIC: str = "Dictate,"
+priv fn voice_page(by: data.VoiceBackend, has_hex: bool = false) -> data.SettingsPage {
+    let all = data.Settings { voice: .Some(json.keep(data.SettingsVoice { stt_backend: by, stt_model: .WhisperSmall })) }
+    all.hex.value.enabled = has_hex
     data.SettingsPage { settings: all }
 }
+priv fn hex_page(is_on: bool) -> data.SettingsPage { voice_page(.Hex, is_on) }
 /// The chat of the first board's captain, or New Session on that board.
-priv fn at_box(in_session: bool, is_on: bool = true) -> Rig {
+priv fn at_box(in_session: bool, is_on: bool = true) -> Rig { at_box_with(in_session, hex_page(is_on)) }
+priv fn at_box_with(in_session: bool, page: data.SettingsPage, gate: Ended = .Did(data.Answer { made: [], notes: [] })) -> Rig {
     let r = rig()
     r.page(boards(2))
-    r.brings(.Settings, .Settings(hex_page(is_on)))
+    r.brings(.Settings, .Settings(page.clone()))
+    // The user's program was looked at.
+    for (n, command) in r.commands() { if command is .App(.Voice { what: .Check { .. } }) { r.came(.Ended { n, how: gate.clone() }) } }
     if in_session {
         r.brings(.Board(number(1)), .Board(board_page(1, false)))
         r.a.window.making.card = .Some(number(77))
@@ -20,16 +24,21 @@ priv fn at_box(in_session: bool, is_on: bool = true) -> Rig {
         r.board(1)
         r.chat(1, [entry("a", .Agent, "The pier is ready.")])
     }
-    let _ = r.commands()
+    let _ = r.voice()
     r
 }
 /// What the engine was asked about dictation since the last time and what the shell was, in that order, and anything else that went out.
 priv fn Rig.voice(mut r: Rig) -> str {
     let out: Vec<str> = []
-    for (_, command) in r.commands() { out.push(if command is .App(.Dictate { what }) { "$what".replace("Dictate.", "") } else { std.json.encode(command) }) }
-    for ask in std.mem.replace(mut r.a.window.chats.asks, []) { if ask is .Voice(.Record(what)) { out.push(match what { .Begin => "Begin", .End => "End", .Drop => "Drop" }) } }
+    for (_, command) in r.commands() { out.push(if command is .App(.Dictate { what }) { "$what".replace("Dictate.", "") } else if command is .App(.Voice { what: .Hear { with, model } }) { "${last_word("$with")} ${last_word("$model")}" } else { std.json.encode(command) }) }
+    for ask in std.mem.replace(mut r.a.window.chats.asks, []) { match ask {
+        .Voice(.Record(what)) => out.push(match what { .Begin => "Begin", .End => "End", .Drop => "Drop", .Hear => "Hear" })
+        .Voice(.Cancel) => out.push("Cancel")
+        _ => ()
+    } }
     std.text.join(out, " ")
 }
+priv fn last_word(name: str) -> str { let parts: Vec<str> = [one.clone() for one in name.split(".")]; parts[parts.len() - 1].clone() }
 priv fn Rig.took(mut r: Rig, what: shell.Took) { r.hear(.Took { what: what.clone() }) }
 priv fn Rig.answers_voice(mut r: Rig, how: Ended) { r.came(.Ended { n: r.a.window.count, how: how.clone() }) }
 priv fn did(notes: Vec<str> = []) -> Ended { .Did(data.Answer { made: [], notes: notes.clone() }) }
@@ -70,6 +79,109 @@ test "two presses on the microphone write what is said into that box, and nothin
         r.press("Cancel dictation")
         assert r.voice() == "Drop" && r.says(MIC) && r.written(in_session) == "Ship it. Now."
     }
+}
+
+test "one setting says who writes down what is said to a box, and Hex has its own switch beside it" {
+    for in_session in [false, true] {
+        for (by, has_hex, shows) in [(data.VoiceBackend.Apple, false, true), (.WhisperCpp, false, true), (.MlxAudio, false, true), (.Hex, true, true), (.Hex, false, false), (.Off, true, false)] {
+            std.test.assert_eq("$by, Hex $has_hex", at_box_with(in_session, voice_page(by, has_hex)).says(MIC), shows)
+        }
+    }
+}
+
+test "macOS writes down what is said to a box: nothing goes to the engine, to Hex or to the bar" {
+    for in_session in [false, true] {
+        let r = at_box_with(in_session, voice_page(.Apple, true))
+        for want in ["Ship it.", "Ship it. Now."] {
+            r.press(MIC)
+            assert r.voice() == "Hear" && !r.says("Stop dictation")
+            r.took(.Began)
+            assert r.says("Stop dictation") && r.says("Cancel dictation") && !r.says(MIC)
+            r.press("Stop dictation")
+            assert r.voice() == "End" && r.says("Writing down what you said")
+            r.took(.Said(if want == "Ship it." { want.clone() } else { "Now." }))
+            std.test.assert_eq("$in_session", r.written(in_session), want)
+            assert r.voice() == "" && r.says(MIC) && r.a.toasts.is_empty() && !r.a.window.command.bar.is_open()
+        }
+        r.press(MIC)
+        r.took(.Began)
+        r.press("Cancel dictation")
+        assert r.voice() == "Hear Drop" && r.says(MIC)
+        // Its last words come too late.
+        r.took(.Said("Never."))
+        assert r.written(in_session) == "Ship it. Now." && r.a.window.speaking.is_none()
+        // macOS ended it by itself, as after ten minutes.
+        r.press(MIC)
+        r.took(.Began)
+        r.took(.Said("Go."))
+        assert r.written(in_session) == "Ship it. Now. Go." && r.says(MIC)
+    }
+}
+
+test "the user's own program writes down what a box recorded, with the model that was picked" {
+    for by in [data.VoiceBackend.WhisperCpp, .MlxAudio] { for in_session in [false, true] {
+        let r = at_box_with(in_session, voice_page(by, true))
+        r.press(MIC)
+        assert r.voice() == "Begin"
+        r.took(.Began)
+        r.press("Stop dictation")
+        r.took(.Kept)
+        std.test.assert_eq("$in_session", r.voice(), "${last_word("$by")} WhisperSmall End")
+        r.answers_voice(did(["Run the build."]))
+        assert r.written(in_session) == "Run the build." && r.says(MIC) && r.a.toasts.is_empty()
+        // Nothing was said, or it failed.
+        for (how, says) in [(did([" "]), "I heard nothing."), (Ended.Gone(data.Gone { may_have_acted: false }), "Dictation didn't work.")] {
+            r.press(MIC)
+            r.took(.Began)
+            r.took(.Kept)
+            r.answers_voice(how)
+            assert r.says(says) && r.written(in_session) == "Run the build." && r.a.window.speaking.is_none()
+        }
+    } }
+}
+
+test "a program that the user hasn't allowed yet, or that isn't there, hears no box either, and says so also over New Session" {
+    let copy = did(["whisper-cli", "/opt/whisper-cli", "0123456789abcdef"])
+    for (gate, says) in [(copy, "May /opt/whisper-cli write down what you say?"), (Ended.Refused(data.Refused { why: "There is no whisper-cli." }), "There is no whisper-cli.")] {
+        for in_session in [false, true] {
+            let r = at_box_with(in_session, voice_page(.WhisperCpp), gate)
+            r.press(MIC)
+            assert r.a.window.speaking.is_none() && !r.voice().contains("Begin")
+            std.test.assert_eq("$in_session: $says", r.says(says), true)
+        }
+    }
+}
+
+test "the key and a box never have the microphone at once, and whatever ends the one leaves none open" {
+    let r = at_box_with(false, voice_page(.Apple))
+    r.press(MIC)
+    r.took(.Began)
+    let _ = r.voice()
+    // The key while the box is recorded, or still written down.
+    for _ in 0..2 {
+        for what in [screens.command.Voice.Listening, .Hearing("stray"), .Off] { r.hear(.Voice { what: what.clone() }) }
+        assert r.voice() == "Cancel" && !r.a.window.command.bar.is_open() && !r.a.window.hears.wants && !r.says("stray")
+        if r.a.window.speaking.clone() is .Some(one) && one.step == .Records { r.press("Stop dictation"); let _ = r.voice() }
+    }
+    r.took(.Said("Ship it."))
+    assert r.draft() == "Ship it."
+    // The microphone while the key is held.
+    r.hear(.Voice { what: .Listening })
+    assert r.a.window.hears.wants
+    let _ = r.voice()
+    r.press(MIC)
+    assert !r.a.window.hears.wants && r.voice() == "Cancel Hear"
+    r.took(.Began)
+    r.hear(.Voice { what: .Off })
+    assert r.says("Stop dictation") && r.voice() == ""
+    // The bar goes over the box, and another one is picked to hear.
+    r.hear(.Command { what: .Open { text: "" } })
+    assert r.voice() == "Drop" && r.a.window.speaking.is_none()
+    r.hear(.Command { what: .Close })
+    r.press(MIC)
+    r.took(.Began)
+    r.brings(.Settings, .Settings(voice_page(.Off)))
+    assert r.voice() == "Hear Drop" && r.a.window.speaking.is_none() && !r.says(MIC)
 }
 
 /// How the box goes out of sight.
