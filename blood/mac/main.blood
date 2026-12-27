@@ -16,8 +16,8 @@ pub enum Msg {
     Work { what: screens.work.In }, Memory { what: screens.memory.In }
     TryIt { act: screens.work.TrialAct }
     Command { what: screens.command.In }
-    /// What was heard, from whatever listens.
-    Voice { what: screens.command.Voice }
+    /// What was heard, from whatever listens. `for_box` when a chat or session microphone button began it.
+    Voice { what: screens.command.Voice, for_box: bool = false }
     Bridge { what: screens.bridge.In }
     Workshop { what: screens.workshop.In }
     WorkshopTick
@@ -396,7 +396,7 @@ impl shell.App<Win, Msg> for Mac {
             .Memory { what } => a.on_memory(what, mut cmds)
             .TryIt { act } => a.on_tryit(act)
             .Command { what } => a.on_command(what, mut cmds)
-            .Voice { what } => a.on_voice(what, mut cmds)
+            .Voice { what, for_box } => a.on_voice(what, for_box, mut cmds)
             .Bridge { what } => a.ask_bridge(mut cmds) { mut s, mut asked => s.on(what.clone(), mut asked) }
             .Card { what } => a.on_card(what, mut cmds)
             .Folder { path } => a.window.took_folder(path)

@@ -51,8 +51,26 @@ test "what is said comes and goes beside a hold, and changes nothing of it" {
     assert went == [.Idle, .Listening(""), .Listening(""), .Listening("merge"), .Transcribing {}, .Transcribing {}, .Ready("merge PR 84"), .Ready("merge PR 84")] && opened == 1
 }
 
+test "button-triggered dictation starts without opening push-to-talk, marks for_box, and uses button copy" {
+    let (left, opened) = (Shared.new_mutex<Vec<Heard>>([.Began, .Words("ship"), .LetGo, .All("ship it")]), Shared.new_mutex<u64>(0))
+    defer Shared.release_mutex<Vec<Heard>>(move left)
+    defer Shared.release_mutex<u64>(move opened)
+    let (talk, out, boxes): (PushToTalk, Vec<Speech>, Vec<bool>) = (PushToTalk {}, [], [])
+    provide { Played(left, opened) } {
+        for _ in 0..4 { if talk.next() { out.push(talk.is.clone()); boxes.push(talk.for_box) } }
+    }
+    assert out == [.Listening(""), .Listening("ship"), .Transcribing {}, .Ready("ship it")]
+    assert boxes == [true, true, true, true] && Shared.with_mutex(opened) { mut n => n } == 0
+    assert goes([.Began, .Left, .Words("x"), .All("x")]).0 == [.Listening(""), .Cancelled]
+    assert goes([.Began, .LetGo, .Recorded]).0 == [.Listening(""), .Transcribing {}, .Transcribing { is_recorded: true }]
+    assert goes([.Began, .LetGo, .All("  ")]).0[2] is .Denied(why) && why == NO_WORDS && !why.contains("Hold")
+    assert goes([.Began, .Asked]).0[1] is .Denied(asks) && asks == ASKED_BOX && !asks.contains("Hold")
+    assert goes([.Began, .NoModel]).0 == [.Listening(""), .ModelMissing]
+    assert goes([.Began, .NoMicrophone]).0 == [.Listening(""), .Denied(NO_MICROPHONE)]
+}
+
 test "each number of voice.m is one thing, and any other nothing" {
-    let all: Vec<Heard> = [.Held, .LetGo, .Left, .Words("a"), .All("a"), .Recorded, .NoMicrophone, .NoSpeech, .NoModel, .Asked, .Broke, .Sounds, .Quiet]
+    let all: Vec<Heard> = [.Held, .LetGo, .Left, .Words("a"), .All("a"), .Recorded, .NoMicrophone, .NoSpeech, .NoModel, .Asked, .Broke, .Sounds, .Quiet, .Began]
     for i in 0..all.len() { assert heard_of(i + 1, "a") == .Some(all[i].clone()) }
     assert heard_of(0, "a").is_none() && heard_of(all.len() + 1, "a").is_none()
 }
