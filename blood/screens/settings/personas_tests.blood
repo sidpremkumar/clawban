@@ -1,0 +1,51 @@
+/// Interactive UI tests for Settings -> Agent Personas: presets, CRUD, lifecycle switch, seed shuffle, and model selection.
+namespace screens.settings
+
+test "Agent Personas page shows starter presets, supports create, edit, lifecycle toggle, seed shuffle, and delete" {
+    let r = rig(1600.0)
+    r.go("personas")
+    let initial = r.says()
+    assert initial.contains("Agent personas") && initial.contains("Architect") && initial.contains("Reviewer") && initial.contains("UI Craft")
+    assert initial.contains("Persistent") && initial.contains("Clone per task")
+
+    // Create a new persona.
+    r.press("New Persona")
+    let added = r.outs()
+    assert added.contains("personas.items=") && added.contains("\"id\":\"persona\"")
+    assert r.a.s.personas.len() == 4
+    assert r.a.s.editing_persona == .Some("persona")
+
+    // Edit its name, role, prompt core, lifecycle, and seed.
+    let at: u64 = 3
+    r.a.s.personas[at].name.set("")
+    r.tell(.Persona(.Type { at, field: .Name, what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Security" } } }))
+    r.tell(.Persona(.Type { at, field: .Role, what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Threat modeler" } } }))
+    r.tell(.Persona(.Type { at, field: .PromptCore, what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Check OWASP and auth boundaries." } } }))
+    r.waits()
+    let edited = r.outs()
+    assert edited.contains("\"name\":\"Security\"") && edited.contains("\"role\":\"Threat modeler\"") && edited.contains("Check OWASP")
+
+    // Switch lifecycle to Persistent and shuffle seed.
+    let old_seed = r.a.s.personas[at].kept.value.avatar_seed
+    r.tell(.Persona(.Lifecycle { at, pick: kit.Pick { ix: 0, focus: .None } }))
+    assert r.a.s.personas[at].kept.value.lifecycle == .Persistent
+    r.tell(.Persona(.ShuffleSeed { at }))
+    assert r.a.s.personas[at].kept.value.avatar_seed != old_seed
+    let _ = r.outs()
+
+    // Pick a default model for the persona.
+    r.a.s.show_models([data.Named { id: "anthropic/claude-opus-4-6", name: "Claude Opus", more: "Anthropic" }])
+    r.a.s.pick_persona_model("persona", "anthropic/claude-opus-4-6")
+    let model_out = r.outs()
+    assert model_out.contains("claude-opus-4-6") && r.a.s.personas[at].kept.value.model == .Some(data.T3Model { provider: "anthropic", model: "claude-opus-4-6" })
+
+    // Delete a starter preset and verify the "+ Reviewer" restore button appears.
+    r.tell(.Persona(.Remove { at: 1 }))
+    let _ = r.outs()
+    assert r.a.s.personas.len() == 3 && r.says().contains("+ Reviewer")
+
+    // Re-adding the starter preset restores it.
+    r.tell(.Persona(.AddPreset { id: "reviewer" }))
+    let _ = r.outs()
+    assert r.a.s.personas.len() == 4
+}

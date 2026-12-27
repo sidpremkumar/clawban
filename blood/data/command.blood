@@ -58,7 +58,7 @@ pub fn Command.takes_long(command: Command) -> bool {
         // The user signs in, in the browser, or gives it up. A key is tried first, and put away outside the boards.
         .App(what) => match what {
             .SetSecret { .. } | .SignIn | .EndSignIn | .InstallHex | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } | .Voice { .. } => true
-            .Set { .. } | .SaveAgain | .Look { .. } | .Open { .. } | .Reread { .. } => false
+            .Set { .. } | .Persona(_) | .SaveAgain | .Look { .. } | .Open { .. } | .Reread { .. } => false
         }
         // A project in Linear, an icon from the web, or worktrees.
         .Board(what) => what is .Sweep { .. } || what.asks_first()
@@ -213,6 +213,8 @@ pub struct CardDraft {
     pub from_ticket: bool = false
     /// What isn't here stays at the model's own default. Only T3 Code takes any.
     pub options: Vec<ModelOption> = []
+    /// Optional reusable agent persona id: injects `prompt_core`, applies model default, and stamps lifecycle mode.
+    @std.Json(omit_empty: true) pub persona_id: Option<str> = .None
 }
 
 /// How a message reaches an agent at work: after its turn, into it, or instead of it.
@@ -531,9 +533,19 @@ pub const GET_HEX: str = "brew install --cask anomalyco/tap/hex"
 /// What is said of Hex when it isn't on this Mac. Settings then offer to install it.
 pub const NO_HEX: str = "Hex wasn't found. Install Hex.app from anoma.ly/hex."
 
+/// Operations on reusable agent personas stored in Settings.
+@derive(std.Json, Eq) pub enum PersonaCommand {
+    /// Creates or updates a persona by `id`.
+    Save(AgentPersona)
+    /// Deletes a persona by `id`.
+    Delete { id: str }
+}
+
 @derive(std.Json, Eq) pub enum AppCommand {
     /// A setting by its key in `tables`, with its value as JSON.
     Set { key: str, value: str }
+    /// Creates, updates or deletes a reusable agent persona in Settings.
+    Persona(PersonaCommand)
     /// A key or token; `.None` takes it away. It never comes back in an answer, an event or a log.
     SetSecret { name: str, value: Option<str> }
     /// Opens the browser to sign in to Linear, and answers when that is done or given up.

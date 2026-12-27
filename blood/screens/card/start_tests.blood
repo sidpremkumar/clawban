@@ -294,3 +294,21 @@ test "words for an agent are a draft until it starts" {
     r.news()
     assert r.a.s.extra.text == "For this one" && r.a.s.has_draft()
 }
+
+test "a card can pick an agent persona, passes persona_id in Start, and shows the persona on the running agent" {
+    let r = ticketed()
+    r.press("Agent persona")
+    r.press("Architect · Persistent")
+    assert r.a.s.start.choices.persona_id == .Some("architect")
+    assert r.says().contains(hands.spoken("Architect · Persistent"))
+    r.press("Start agent")
+    assert r.outs() == started(data.Start { from_ticket: true, persona_id: .Some("architect") })
+
+    let running = agent(.Running)
+    running.persona_id = .Some("architect")
+    running.persona_lifecycle = .Some(.Persistent)
+    r.page.card.agent = .Some(json.keep(running))
+    r.news()
+    let shown = r.says()
+    assert shown.contains("Architect") && shown.contains("Persistent")
+}

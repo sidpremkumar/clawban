@@ -1,0 +1,52 @@
+/// Tests for AgentPersona validation, starter presets, prompt injection, and Settings resolution.
+namespace data
+
+test "starter_personas are valid, distinct, and cover both lifecycle modes" {
+    let starters = starter_personas()
+    assert starters.len() == 3
+    assert validate_personas(starters).is_ok()
+    assert starters.any({ p => p.lifecycle == .Persistent })
+    assert starters.any({ p => p.lifecycle == .ClonePerTask })
+    for p in starters {
+        assert !p.prompt_core.trim().is_empty()
+        assert base.hex_color(p.accent).is_some()
+        assert p.avatar_seed > 0
+    }
+}
+
+test "validate_personas rejects bad ids, accents, duplicates, and oversized prompts" {
+    let ok = AgentPersona { id: "perf-lead", name: "Perf Lead", role: "Latency & profiling", prompt_core: "Profile before optimizing.", lifecycle: .ClonePerTask, avatar_seed: 42, accent: "#22C55E" }
+    assert validate_personas([ok.clone()]).is_ok()
+    assert validate_personas([ok.clone(), AgentPersona { id: "PERF-LEAD", ..ok.clone() }]).is_err()
+    assert validate_persona(AgentPersona { id: "bad id!", ..ok.clone() }).is_err()
+    assert validate_persona(AgentPersona { id: "", ..ok.clone() }).is_err()
+    assert validate_persona(AgentPersona { name: "   ", ..ok.clone() }).is_err()
+    assert validate_persona(AgentPersona { accent: "not-a-hex", ..ok.clone() }).is_err()
+    assert validate_persona(AgentPersona { model: .Some(T3Model { provider: "", model: "opus" }), ..ok.clone() }).is_err()
+    assert validate_persona(AgentPersona { prompt_core: std.text.repeat("x", MAX_PERSONA_PROMPT + 1), ..ok.clone() }).is_err()
+}
+
+test "persona_prompt_section includes name, role, lifecycle, and prompt core" {
+    let arch = starter_personas()[0].clone()
+    let section = persona_prompt_section(arch)
+    assert section.contains("## Persona: Architect (Systems & design lead)")
+    assert section.contains("Lifecycle: Persistent")
+    assert section.contains("first principles")
+
+    let rev = starter_personas()[1].clone()
+    let rev_sec = persona_prompt_section(rev)
+    assert rev_sec.contains("## Persona: Reviewer")
+    assert rev_sec.contains("Lifecycle: ClonePerTask")
+}
+
+test "Settings resolves starter personas by default and honors explicit customization including empty" {
+    let fresh = Settings {}
+    assert fresh.personas.is_none()
+    assert fresh.resolved_personas().len() == 3
+    assert fresh.persona_by_id("architect") is .Some(p) && p.name == "Architect"
+    assert fresh.persona_named("UI Craft") is .Some(p) && p.id == "ui-craft"
+
+    let custom = Settings { personas: .Some(json.keep(SettingsPersonas { items: .Some([]) })) }
+    assert custom.resolved_personas().is_empty()
+    assert custom.persona_by_id("architect").is_none()
+}

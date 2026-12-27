@@ -22,6 +22,29 @@ fn no_models() -> json.Kept<ByRole<T3Model>> { json.keep(ByRole<T3Model> {}) }
 /// The groups that the file leaves out while nothing in them was changed.
 pub fn Settings.voice_now(s: Settings) -> SettingsVoice { if s.voice is .Some(own) { own.value } else { SettingsVoice {} } }
 pub fn Settings.skills_now(s: Settings) -> SettingsSkills { if s.skills is .Some(own) { own.value.clone() } else { SettingsSkills {} } }
+pub fn Settings.personas_now(s: Settings) -> SettingsPersonas { if s.personas is .Some(own) { own.value.clone() } else { SettingsPersonas {} } }
+
+/// All active personas: the user's saved list once customized, or the built-in starter presets before that.
+pub fn Settings.resolved_personas(s: Settings) -> Vec<AgentPersona> {
+    let group: SettingsPersonas = s.personas_now()
+    if group.items is .Some(list) { [one.value.clone() for one in list] } else { starter_personas() }
+}
+
+/// Finds a persona by exact id (case-insensitive).
+pub fn Settings.persona_by_id(s: Settings, id: str) -> Option<AgentPersona> {
+    let want: str = id.trim()
+    if want.is_empty() { return .None }
+    s.resolved_personas().find({ p => std.text.eq_ignore_ascii_case(p.id, want) })
+}
+
+/// Finds a persona by id first, else by exact name (case-insensitive).
+pub fn Settings.persona_named(s: Settings, query: str) -> Option<AgentPersona> {
+    let want: str = query.trim()
+    if want.is_empty() { return .None }
+    let all: Vec<AgentPersona> = s.resolved_personas()
+    if all.find({ p => std.text.eq_ignore_ascii_case(p.id, want) }) is .Some(p) { return .Some(p) }
+    all.find({ p => std.text.eq_ignore_ascii_case(p.name, want) })
+}
 
 /// Before each pack in `SettingsPage.ready`, where its name follows: `review` for the user's own, `/w/garden:review` for a repository's.
 pub const PACK: str = "pack:"

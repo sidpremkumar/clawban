@@ -43,6 +43,9 @@ pub enum Motion {
     Stamp
     /// A drop with eyes, which blinks and looks where the pointer is.
     Creature
+    /// A procedural 3D Obsidian Forge avatar medallion: static (0% idle GPU) or gently pulsing while an agent works.
+    AvatarIdle
+    AvatarActive
 }
 
 /// How what someone opened comes up: it settles in this many seconds, without going past its place.
@@ -77,4 +80,34 @@ pub fn moving<Msg>(mut v: ui.View<Msg>, key: str, motion: Motion, tone: Tone, w:
 
 pub fn spinner<Msg>(mut v: ui.View<Msg>, key: str, tone: Tone, side: f32) {
     moving(mut v, key, .Spinner, tone, .Fixed { pt: side }, .Fixed { pt: side })
+}
+
+/// Maps a persona hex accent (e.g. `#6366F1`) or tone name to the closest `Tone` for native 3D medallion tinting.
+pub fn accent_tone(accent: str) -> Tone {
+    let low = std.text.lower(accent.trim())
+    match low {
+        "indigo" => return .Indigo, "cyan" => return .Cyan, "purple" => return .Purple
+        "blue" => return .Blue, "green" => return .Green, "amber" => return .Amber, "red" => return .Red
+        _ => {}
+    }
+    let .Some(c) = parse_css(accent) else { return .Indigo }
+    let hi = std.f64.max(c.r, std.f64.max(c.g, c.b))
+    let lo = std.f64.min(c.r, std.f64.min(c.g, c.b))
+    let delta = hi - lo
+    if delta < 0.08 { return .Accent }
+    let h: f64 = if hi == c.r { 60.0 * (((c.g - c.b) / delta) % 6.0) } else if hi == c.g { 60.0 * ((c.b - c.r) / delta + 2.0) } else { 60.0 * ((c.r - c.g) / delta + 4.0) }
+    let deg: f64 = if h < 0.0 { h + 360.0 } else { h }
+    if deg < 22.0 || deg >= 335.0 { .Red }
+    else if deg < 65.0 { .Amber }
+    else if deg < 160.0 { .Green }
+    else if deg < 200.0 { .Cyan }
+    else if deg < 232.0 { .Blue }
+    else if deg < 268.0 { .Indigo }
+    else { .Purple }
+}
+
+/// Procedural 3D avatar medallion rendered by `shell/native/avatar.m` (0% idle GPU when `active` is false).
+pub fn avatar<Msg>(mut v: ui.View<Msg>, key: str, seed: u32, accent: str, side: f32, active: bool = false) {
+    let encoded: f32 = ((seed % 4095) + 1).to_f32()
+    moving(mut v, key, if active { .AvatarActive } else { .AvatarIdle }, accent_tone(accent), .Fixed { pt: side }, .Fixed { pt: side }, encoded)
 }

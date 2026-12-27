@@ -256,3 +256,25 @@ test "an agent, a coordinator and a chat know which packs are picked and where t
     assert packed.prompt.starts_with(launch.prompt) && packed.prompt.ends_with("Read it cold.") && packed.packs == outside.Packs {}
     assert with_packs(launch, []).prompt == launch.prompt
 }
+
+test "a card agent started with a persona injects prompt_core, lifecycle, and model default" {
+    let settings: data.Settings = data.Settings {}
+    let custom = data.AgentPersona {
+        id: "architect", name: "Architect", role: "Systems lead", prompt_core: "Map boundaries before editing."
+        model: .Some(data.T3Model { provider: "anthropic", model: "claude-opus-4-6" }), lifecycle: .Persistent, avatar_seed: 101, accent: "#6366F1"
+    }
+    settings.personas = .Some(json.keep(data.SettingsPersonas { items: .Some([json.keep(custom.clone())]) }))
+    let how: data.Start = data.Start { persona_id: .Some("architect") }
+    let launch: outside.Launch = start_of(world(false), settings, how)?
+    assert launch.prompt.contains("## Persona: Architect (Systems lead)")
+    assert launch.prompt.contains("Lifecycle: Persistent")
+    assert launch.prompt.contains("Map boundaries before editing.")
+    assert launch.model == .Some("claude-opus-4-6") && launch.works_in is .T3 { provider: .Some("anthropic"), .. }
+
+    // An explicit model on Start overrides the persona default.
+    let overridden: outside.Launch = start_of(world(false), settings, data.Start { persona_id: .Some("architect"), model: .Some(data.T3Model { provider: "openai", model: "gpt-5" }) })?
+    assert overridden.model == .Some("gpt-5") && overridden.works_in is .T3 { provider: .Some("openai"), .. }
+
+    // Unknown persona id is refused cleanly.
+    assert (try start_of(world(false), settings, data.Start { persona_id: .Some("does-not-exist") })).is_err()
+}

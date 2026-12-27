@@ -77,10 +77,31 @@ pub fn usage_tools() -> Vec<Tool> {
     }]
 }
 
-/// All MCP tools served to agents: the unmodified 55 Blood port tools, the 6 Workshop tools and `clawban_usage`.
+/// Reusable Agent Personas: inspect (any agent) or create/update/delete (interactive callers) named personas with shared prompt cores, default models, lifecycle modes, and 3D avatar seeds.
+pub fn persona_tools() -> Vec<Tool> {
+    [Tool {
+        name: "personas", family: .Personas, who: EVERYBODY
+        about: "List, inspect, create, update or delete reusable Agent Personas (shared prompt core, default model/provider, lifecycle mode Persistent vs ClonePerTask, 3D avatar seed and accent). Any agent may list or get personas; creating, updating or deleting requires an interactive caller."
+        args: [
+            Arg { name: "action", kind: .OneOf(["list", "get", "create", "update", "delete"]), about: "What to do: list (default), get, create, update, or delete." }
+            Arg { name: "id", kind: .Text, about: "Persona id (slug) or name for get, or target id for create/update/delete." }
+            Arg { name: "name", kind: .Text, about: "Display name for create/update (e.g. Architect, Reviewer, UI Craft)." }
+            Arg { name: "role", kind: .Text, about: "Short role summary (e.g. Systems & design lead)." }
+            Arg { name: "prompt_core", kind: .Text, about: "Shared prompt core injected when a card agent starts with this persona." }
+            Arg { name: "model", kind: .Text, about: "Default model as \"provider/model\" (e.g. \"anthropic/claude-opus-4-6\") or model id with `provider`. Empty string clears back to default." }
+            Arg { name: "provider", kind: .Text, about: "Optional model provider when `model` omits the provider prefix." }
+            Arg { name: "lifecycle", kind: .OneOf(["persistent", "clonePerTask"]), about: "Lifecycle mode: \"persistent\" (long-lived thread) or \"clonePerTask\" (fresh clone per card)." }
+            Arg { name: "avatar_seed", kind: .Count { min: .Some(1), max: .Some(1000000) }, about: "Deterministic integer seed for the native 3D procedural medallion." }
+            Arg { name: "accent", kind: .Text, about: "Hex accent color (e.g. #6366F1)." }
+        ]
+    }]
+}
+
+/// All MCP tools served to agents: the unmodified 55 Blood port tools, the 6 Workshop tools, `clawban_usage`, and `clawban_personas`.
 pub fn all_tools() -> Vec<Tool> {
     let out = tools()
     for t in move workshop_tools() { out.push(move t) }
     for t in move usage_tools() { out.push(move t) }
+    for t in move persona_tools() { out.push(move t) }
     out
 }

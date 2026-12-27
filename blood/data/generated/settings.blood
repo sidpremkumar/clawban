@@ -62,6 +62,11 @@ pub struct SettingsMissions {
     pub max_parallel_stages: u32 = 0
 }
 
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct SettingsPersonas {
+    @std.Json(omit_empty: true) pub items: Option<Vec<json.Kept<AgentPersona>>> = .None
+}
+
 @derive(std.Json, Eq, Copy) @std.Json(rename_all: "camelCase")
 pub struct SettingsReminders {
     pub after_hours: u32 = 4
@@ -129,6 +134,7 @@ pub struct Settings {
     pub linear: json.Kept<SettingsLinear> = json.keep(SettingsLinear {})
     pub links: json.Kept<SettingsLinks> = json.keep(SettingsLinks {})
     pub missions: json.Kept<SettingsMissions> = json.keep(SettingsMissions {})
+    @std.Json(omit_empty: true) pub personas: Option<json.Kept<SettingsPersonas>> = .None
     pub reminders: json.Kept<SettingsReminders> = json.keep(SettingsReminders {})
     pub review: json.Kept<SettingsReview> = json.keep(SettingsReview {})
     pub rex: json.Kept<SettingsRex> = json.keep(SettingsRex {})

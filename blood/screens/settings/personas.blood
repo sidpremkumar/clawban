@@ -1,0 +1,277 @@
+/// The page Agent Personas: create, edit, and delete reusable personas, add built-in starter presets, pick default models,
+/// switch Persistent vs ClonePerTask lifecycles, and preview their native 3D procedural medallions.
+namespace screens.settings
+
+const PERSONAS: str = "personas.items"
+const PERSONA_MODEL_OF: str = "persona model of "
+
+/// A persona as it is edited in Settings. `kept` preserves any fields from newer versions.
+struct PersonaRow {
+    kept: json.Kept<data.AgentPersona>
+    name: ui.TextField
+    role: ui.TextField
+    prompt_core: ui.TextField
+}
+
+priv fn PersonaRow.of(kept: json.Kept<data.AgentPersona>) -> PersonaRow {
+    let one = PersonaRow { kept: kept.clone(), name: ui.TextField {}, role: ui.TextField {}, prompt_core: ui.TextField {} }
+    one.name.set(kept.value.name)
+    one.role.set(kept.value.role)
+    one.prompt_core.set(kept.value.prompt_core)
+    one
+}
+
+@derive(Copy, Eq, Show) pub enum PersonaField { Name, Role, PromptCore }
+
+pub enum PersonaIn {
+    Add
+    AddPreset { id: str }
+    RestorePresets
+    ToggleEdit { id: str }
+    Remove { at: u64 }
+    Type { at: u64, field: PersonaField, what: kit.FieldIn }
+    Lifecycle { at: u64, pick: kit.Pick }
+    Accent { at: u64, hex: str }
+    ShuffleSeed { at: u64 }
+}
+
+/// Fills the persona rows from Settings (falling back to built-in starter presets until customized).
+fn Screen.fill_personas(mut s: Screen) {
+    if s.personas_changed { return }
+    let raw = std.json.decode<Option<Vec<json.Kept<data.AgentPersona>>>>(s.value(PERSONAS)) ?? .None
+    let list: Vec<json.Kept<data.AgentPersona>> = raw ?? [json.keep(p.clone()) for p in data.starter_personas()]
+    let from = std.json.encode(list)
+    if from == s.personas_from { return }
+    s.personas_from = move from
+    s.personas = [PersonaRow.of(one) for one in list]
+}
+
+/// Persists all valid persona rows to `personas.items` when edited.
+fn Screen.save_personas(mut s: Screen) {
+    if !std.mem.replace(mut s.personas_changed, false) { return }
+    let all: Vec<json.Kept<data.AgentPersona>> = []
+    for row in mut s.personas {
+        let trimmed: str = row.name.value.trim()
+        if !trimmed.is_empty() { row.kept.value.name = trimmed }
+        row.kept.value.role = row.role.value.trim().clone()
+        row.kept.value.prompt_core = row.prompt_core.value.trim().clone()
+        if data.validate_persona(row.kept.value).is_ok() { all.push(row.kept.clone()) }
+    }
+    let now = std.json.encode(all)
+    if now == s.personas_from { return }
+    s.personas_from = now.clone()
+    s.set(PERSONAS, now)
+}
+
+priv fn Screen.next_persona_id(s: Screen, base_slug: str) -> str {
+    if !s.personas.view_of().any({ r => std.text.eq_ignore_ascii_case(r.kept.value.id, base_slug) }) { return base_slug.clone() }
+    let n: u64 = 2
+    while s.personas.view_of().any({ r => std.text.eq_ignore_ascii_case(r.kept.value.id, "$base_slug-$n") }) { n += 1 }
+    "$base_slug-$n"
+}
+
+fn Screen.on_persona(mut s: Screen, move what: PersonaIn, mut cmds: ui.Cmds<In>) {
+    match move what {
+        .Add => {
+            let id = s.next_persona_id("persona")
+            let seed: u32 = ((s.personas.len() + 1) * 137 + 41).to_u32()
+            let accent = data.PERSONA_ACCENTS[s.personas.len() % data.PERSONA_ACCENTS.len()].0.clone()
+            let fresh = data.AgentPersona { id: id.clone(), name: "New Persona", role: "", prompt_core: "", lifecycle: .ClonePerTask, avatar_seed: seed, accent }
+            s.personas.push(PersonaRow.of(json.keep(fresh)))
+            s.editing_persona = .Some(id.clone())
+            s.personas_changed = true
+            s.save()
+            cmds.focus(s.section_id("personas").child(PERSONAS).child("persona-$id").child("editor").child("name-row").child("name-col").child("name").child("text"))
+        }
+        .AddPreset { id } => {
+            let .Some(preset) = data.starter_personas().find({ p => p.id == id }) else { return }
+            if s.personas.view_of().any({ r => std.text.eq_ignore_ascii_case(r.kept.value.id, preset.id) }) { return }
+            s.personas.push(PersonaRow.of(json.keep(preset)))
+            s.personas_changed = true
+            s.save()
+        }
+        .RestorePresets => {
+            s.personas = [PersonaRow.of(json.keep(p.clone())) for p in data.starter_personas()]
+            s.editing_persona = .None
+            s.personas_changed = true
+            s.save()
+        }
+        .ToggleEdit { id } => {
+            s.save_personas()
+            s.editing_persona = if s.editing_persona == .Some(id.clone()) { .None } else { .Some(id) }
+        }
+        .Remove { at } => if at < s.personas.len() {
+            let removed_id = s.personas[at].kept.value.id.clone()
+            if (try s.personas.remove(at)).is_ok() {
+                if s.editing_persona == .Some(removed_id) { s.editing_persona = .None }
+                s.personas_changed = true
+                s.save()
+            }
+        }
+        .Type { at, field, what: .Change { change } } => if at < s.personas.len() {
+            let _ = match field {
+                .Name => s.personas[at].name.apply_change(change)
+                .Role => s.personas[at].role.apply_change(change)
+                .PromptCore => s.personas[at].prompt_core.apply_change(change)
+            }
+            s.personas_changed = true
+            s.typed_one(mut cmds)
+        }
+        .Type { .. } => s.save()
+        .Lifecycle { at, pick } => if at < s.personas.len() {
+            s.personas[at].kept.value.lifecycle = if pick.ix == 0 { .Persistent } else { .ClonePerTask }
+            s.personas_changed = true
+            s.save()
+            if pick.focus is .Some(id) { cmds.focus(id) }
+        }
+        .Accent { at, hex } => if at < s.personas.len() {
+            s.personas[at].kept.value.accent = hex
+            s.personas_changed = true
+            s.save()
+        }
+        .ShuffleSeed { at } => if at < s.personas.len() {
+            let next: u32 = ((s.personas[at].kept.value.avatar_seed.to_u64() * 31 + 73) % 999_983 + 1).to_u32()
+            s.personas[at].kept.value.avatar_seed = next
+            s.personas_changed = true
+            s.save()
+        }
+    }
+}
+
+fn Screen.persona_model_menu(s: Screen, id: str) -> Menu {
+    let current: Option<data.T3Model> = .None
+    let title = "Persona model"
+    for row in s.personas {
+        if row.kept.value.id == id {
+            current = row.kept.value.model.clone()
+            title = "${row.kept.value.name} model"
+        }
+    }
+    let rows = screens.pick.models(s.models.all ?? [], current, "Use board / Settings default")
+    let now = ""
+    let choices: Vec<(str, str)> = []
+    for row in rows {
+        if row.chosen { now = row.id.clone() }
+        choices.push((row.id.clone(), if row.under == "" { row.words.clone() } else { "${row.words} · ${row.under}" }))
+    }
+    Menu { title, choices, now }
+}
+
+fn Screen.pick_persona_model(mut s: Screen, id: str, picked_id: str) {
+    let picked = screens.pick.model_of(picked_id)
+    for row in mut s.personas {
+        if row.kept.value.id == id {
+            if row.kept.value.model == picked { return }
+            row.kept.value.model = picked.clone()
+            s.personas_changed = true
+            s.save()
+            return
+        }
+    }
+}
+
+priv fn model_label(s: Screen, m: Option<data.T3Model>) -> str {
+    let .Some(chosen) = m else { return "Default model" }
+    let full = "${chosen.provider}/${chosen.model}"
+    if s.models.all is .Some(all) {
+        if all.find({ one => one.id == full }) is .Some(one) { return one.name.clone() }
+    }
+    full
+}
+
+fn draw_personas(mut v: ui.View<In>, s: Screen, title: str, t: kit.Theme) {
+    v.row("heading", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+        v.text("name", title, t.strong(mut v, .Meta, .Text))
+        v.space()
+        kit.button(mut v, "add", "New Persona", kit.ButtonLook { kind: .Primary, icon: "plus" }, t, .Persona(.Add))
+    }
+    let missing_presets: Vec<data.AgentPersona> = [p.clone() for p in data.starter_personas() if !s.personas.view_of().any({ r => std.text.eq_ignore_ascii_case(r.kept.value.id, p.id) })]
+    if !missing_presets.is_empty() {
+        v.row("presets", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            v.text("label", "Starter presets:", t.words(mut v, .Meta, .TextFaint))
+            for preset in missing_presets {
+                kit.button(mut v, "add-${preset.id}", "+ ${preset.name}", kit.ButtonLook {}, t, .Persona(.AddPreset { id: preset.id.clone() }))
+            }
+            v.space()
+            kit.button(mut v, "restore", "Reset Presets", kit.ButtonLook { kind: .Bare }, t, .Persona(.RestorePresets))
+        }
+    }
+    if s.personas.is_empty() {
+        v.text("empty", "No agent personas yet. Add a starter preset above or create a custom persona.", t.words(mut v, .Meta, .TextDim))
+        return
+    }
+    for at in 0..s.personas.len() {
+        let row = s.personas[at]
+        let p: data.AgentPersona = row.kept.value.clone()
+        let is_editing: bool = s.editing_persona == .Some(p.id.clone())
+        let accent_tone = kit.accent_tone(p.accent)
+        v.col("persona-${p.id}", ui.Box {
+            gap: 8.0, pad: ui.Insets.all(10.0)
+            style: v.style(ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(t.color(if is_editing { .FocusRing } else { .CardBorder })), radius: kit.RADIUS_MD })
+        }) { mut v =>
+            v.row("summary", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+                kit.avatar(mut v, "avatar", p.avatar_seed, p.accent, 28.0, false)
+                v.col("meta", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                    v.row("top", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                        let shown_name = if row.name.value.trim().is_empty() { p.name.clone() } else { row.name.value.trim() }
+                        v.text("title", shown_name, t.strong(mut v, .Body, .Text))
+                        kit.badge(mut v, "lifecycle", p.lifecycle.title(), kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(accent_tone)) }, t)
+                        kit.badge(mut v, "model", model_label(s, p.model), kit.BadgeLook { as_: .Mono }, t)
+                    }
+                    let role_text = row.role.value.trim()
+                    if !role_text.is_empty() { v.text("role", role_text, t.words(mut v, .Meta, .TextDim)) }
+                    let core_preview = row.prompt_core.value.trim()
+                    if !is_editing && !core_preview.is_empty() {
+                        v.text("core", base.first_chars(core_preview, 110), t.words(mut v, .Meta, .TextFaint))
+                    }
+                }
+                kit.button(mut v, "edit", if is_editing { "Done" } else { "Edit" }, kit.ButtonLook { kind: if is_editing { .Primary } else { .Plain } }, t, .Persona(.ToggleEdit { id: p.id.clone() }))
+                kit.icon_button(mut v, "remove", "Delete ${p.name}", "trash", kit.ButtonLook { tip: "Delete persona" }, t, .Persona(.Remove { at }))
+            }
+            if is_editing {
+                kit.rule(mut v, "sep", t)
+                v.col("editor", ui.Box { gap: 8.0 }) { mut v =>
+                    v.row("name-row", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                        v.col("name-col", ui.Box { w: kit.pt(t.scaled(160.0)), gap: 2.0 }) { mut v =>
+                            v.text("lbl", "Name", t.words(mut v, .Meta, .TextDim))
+                            kit.field(mut v, "name", "Persona name", row.name, kit.FieldLook { hint: "Architect" }, t, { move what => In.Persona(.Type { at, field: .Name, what: move what }) })
+                        }
+                        v.col("role-col", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                            v.text("lbl", "Role", t.words(mut v, .Meta, .TextDim))
+                            kit.field(mut v, "role", "Persona role", row.role, kit.FieldLook { hint: "Systems & design lead" }, t, { move what => In.Persona(.Type { at, field: .Role, what: move what }) })
+                        }
+                    }
+                    v.col("core-col", ui.Box { gap: 2.0 }) { mut v =>
+                        v.text("lbl", "Shared prompt core", t.words(mut v, .Meta, .TextDim))
+                        kit.field(mut v, "prompt", "Shared prompt core", row.prompt_core, kit.FieldLook { hint: "Instructions injected whenever a card agent starts with this persona" }, t, { move what => In.Persona(.Type { at, field: .PromptCore, what: move what }) })
+                    }
+                    kit.labelled(mut v, "lifecycle-row", "Lifecycle", t) { mut v =>
+                        kit.segmented(mut v, "lifecycle", "Persona lifecycle", ["Persistent", "Clone per task"], if p.lifecycle == .Persistent { 0 } else { 1 }, t, { pick => In.Persona(.Lifecycle { at, pick }) })
+                    }
+                    v.text("lifecycle-about", p.lifecycle.about(), t.words(mut v, .Meta, .TextFaint))
+                    kit.labelled(mut v, "model-row", "Default model", t) { mut v =>
+                        let menu = s.persona_model_menu(p.id)
+                        let chosen_label = ""
+                        for (val, words) in menu.choices { if val == menu.now { chosen_label = words.clone() } }
+                        kit.menu_button(mut v, "model", menu.title, if chosen_label.is_empty() { model_label(s, p.model) } else { chosen_label }, kit.pt(t.scaled(MENU)), s.layers, t, { what => In.Menu { key: "$PERSONA_MODEL_OF${p.id}", what } })
+                    }
+                    v.row("avatar-row", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                        kit.avatar(mut v, "preview", p.avatar_seed, p.accent, 36.0, false)
+                        v.col("swatch-col", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                            v.row("seed-line", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                                v.text("lbl", "3D Medallion · Seed #${p.avatar_seed}", t.words(mut v, .Meta, .TextDim))
+                                kit.button(mut v, "shuffle", "Shuffle", kit.ButtonLook { icon: "arrow.clockwise" }, t, .Persona(.ShuffleSeed { at }))
+                            }
+                            v.row("accents", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+                                for (hex, label) in data.PERSONA_ACCENTS {
+                                    let on = std.text.eq_ignore_ascii_case(p.accent, hex)
+                                    kit.button(mut v, "acc-$label", label, kit.ButtonLook { on: .Some(on) }, t, .Persona(.Accent { at, hex: hex.clone() }))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
