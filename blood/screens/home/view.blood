@@ -1,14 +1,19 @@
-/// Draws Home: its headline, and one list of what needs the user, what was decided for them, what happened and what still goes on.
+/// Draws Home: a fast Linear/Gmail-style 2-pane power inbox on desktop widths (compact triage queue on the left,
+/// full inline inspector and action desk on the right) that collapses gracefully to a single-column list on narrow widths.
 namespace screens.home
 
-/// The most room a line takes, so that it can be read in a wide window too.
+/// The most room a line takes in single-column mode, so that it can be read in a wide window too.
 const WHOLE: f32 = 720.0
 priv const SIDE: f32 = 8.0
 /// Around the text of a card, and around the list.
 priv const INSIDE: f32 = 14.0
 priv const AROUND: f32 = 24.0
+priv const QUEUE_SIDE: f32 = 10.0
 
-fn Home.whole(s: Home) -> f32 { std.num.max(std.num.min(WHOLE, s.width - 2.0 * AROUND), 1.0) }
+fn Home.whole(s: Home) -> f32 {
+    if s.is_split() { std.num.max(s.side() - 2.0 * QUEUE_SIDE, 1.0) }
+    else { std.num.max(std.num.min(WHOLE, s.width - 2.0 * AROUND), 1.0) }
+}
 fn Home.inside(s: Home) -> f32 { std.num.max(s.whole() - 2.0 * (INSIDE + 1.0), 1.0) }
 
 /// `key` is the last part of `s.at`.
@@ -18,8 +23,41 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Home, t: kit.Theme) {
         if !s.has_needs && s.apart != "" { return kit.empty_state(mut v, "apart", .Empty, "wifi.slash", "Clawban's engine isn't connected", "Home fills in as soon as it is back. Nothing is lost meanwhile.", t) { _ => } }
         if !s.has_needs || !s.has_boards { return v.row("coming", ui.Box { justify: .Center, pad: ui.Insets.all(AROUND) }) { mut v => v.col("whole", ui.Box { max_w: WHOLE }) { mut v => kit.skeleton(mut v, "rows", "Opening Home", 3, t.scaled(64.0), WHOLE, t) } } }
         if !s.has_projects() && s.waiting() == 0 && s.going().is_empty() { return draw_first(mut v, s, t) }
+
+        // Keyboard triage navigation (only when not typing in a text field!).
+        if !s.is_typing && !s.need_keys().is_empty() {
+            v.key(.Down, ui.Mods {}, .Step { down: true })
+            v.key(.Up, ui.Mods {}, .Step { down: false })
+            v.key(.Char { ch: 'j' }, ui.Mods {}, .Step { down: true })
+            v.key(.Char { ch: 'k' }, ui.Mods {}, .Step { down: false })
+        }
+        if s.is_split() { v.key(.Escape, ui.Mods {}, .FocusQueue) }
+
         draw_top(mut v, s, t)
-        kit.scroll(mut v, "list", "What needs you and what happened", s.list, kit.ScrollLook {}, t, { what => In.List { what } }) { mut v, i => draw_line(mut v, s, i, t) }
+        if s.is_split() {
+            kit.rule(mut v, "top-rule", t)
+            v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.col("queue", ui.Box { w: kit.pt(s.side()), h: .Fill }) { mut v =>
+                    kit.scroll(mut v, "list", "What needs you and what happened", s.list, kit.ScrollLook {}, t, { what => In.List { what } }) { mut v, i => draw_line(mut v, s, i, t) }
+                    if t.touch() == 0.0 {
+                        kit.rule(mut v, "keys-rule", t)
+                        v.row("keys", ui.Box { pad: ui.Insets.xy(12.0, 6.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                            v.text("words", "j/k or ↑↓ triage · ⏎ reply · esc queue", t.words(mut v, .Micro, .TextFaint))
+                        }
+                    }
+                }
+                v.rect("divider", ui.Box { w: kit.pt(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.HairlineStrong)) }) })
+                v.col("desk", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v =>
+                    kit.scroll(mut v, "pane", "Selected item", s.pane, kit.ScrollLook {}, t, { what => In.Pane { what } }) { mut v, _ =>
+                        v.row(s.picked, ui.Box { w: .Fill, justify: .Center, pad: ui.Insets.xy(DESK_AROUND, 20.0) }) { mut v =>
+                            if s.selected_item() is .Some(item) { draw_desk(mut v, s, item, t) }
+                        }
+                    }
+                }
+            }
+        } else {
+            kit.scroll(mut v, "list", "What needs you and what happened", s.list, kit.ScrollLook {}, t, { what => In.List { what } }) { mut v, i => draw_line(mut v, s, i, t) }
+        }
     }
 }
 
@@ -56,14 +94,24 @@ fn Home.since_words(s: Home) -> str {
 }
 
 priv fn draw_top(mut v: ui.View<In>, s: Home, t: kit.Theme) {
-    v.row("top", ui.Box { justify: .Center, pad: ui.Insets { left: AROUND, right: AROUND, top: 20.0, bottom: 12.0 } }) { mut v =>
-        v.row("whole", ui.Box { max_w: WHOLE, align: .Center, gap: kit.SPACE_XL }) { mut v =>
+    let split = s.is_split()
+    let has_catchup = !(s.groups.is_empty() && s.settled.is_empty())
+    let pad = if split { ui.Insets { left: 18.0, right: 18.0, top: 14.0, bottom: 12.0 } } else { ui.Insets { left: AROUND, right: AROUND, top: 20.0, bottom: 12.0 } }
+    v.row("top", ui.Box { justify: if split { .Start } else { .Center }, pad }) { mut v =>
+        v.row("whole", ui.Box { w: .Fill, max_w: if split { 100_000.0 } else { WHOLE }, align: .Center, gap: kit.SPACE_LG }) { mut v =>
             v.col("words", ui.Box { gap: 2.0 }) { mut v =>
                 v.text("headline", s.says(), t.words(mut v, .Title, .Text))
                 v.text("since", if s.apart == "" { s.since_words() } else { "Not connected. This is from the last look, and answers wait." }, t.words(mut v, .Meta, if s.apart == "" { .TextFaint } else { .AmberText }))
             }
-            if s.mark.is_none() && !(s.groups.is_empty() && s.settled.is_empty()) {
-                kit.button(mut v, "caught-up", "Caught up", kit.ButtonLook { icon: "checkmark", disabled: s.apart != "", tip: "Mark all of this as seen. Only this button does." }, t, .CaughtUp)
+            v.row("top-actions", ui.Box { w: .Hug, align: .Center, gap: SIDE }) { mut v =>
+                if has_catchup {
+                    let count = s.groups.len() + s.settled.len()
+                    let label = if s.is_open { "Hide catch-up" } else { "Catch-up ($count)" }
+                    kit.button(mut v, "toggle-catchup", label, kit.ButtonLook { kind: .Bare, icon: "clock.arrow.circlepath", on: .Some(s.is_open), tip: if s.is_open { "Collapse what happened so the queue stays compact" } else { "Show what happened and what Clawban decided for you" } }, t, .CatchUp { open: !s.is_open })
+                }
+                if s.mark.is_none() && has_catchup {
+                    kit.button(mut v, "caught-up", "Caught up", kit.ButtonLook { icon: "checkmark", disabled: s.apart != "", tip: "Mark all of this as seen. Only this button does." }, t, .CaughtUp)
+                }
             }
         }
     }
@@ -71,34 +119,43 @@ priv fn draw_top(mut v: ui.View<In>, s: Home, t: kit.Theme) {
 
 priv fn draw_line(mut v: ui.View<In>, s: Home, i: u64, t: kit.Theme) {
     let line = s.lines[i].clone()
-    let below: f32 = if i + 1 == s.lines.len() { AROUND } else { match line { .Heading { .. } => 6.0, .Going(_) | .Happened(_) => 0.0, _ => 8.0 } }
-    kit.held(mut v, line_key(line), s.list, i, ui.Insets { left: AROUND, right: AROUND, bottom: below }) { mut v => draw_one(mut v, s, line, i == 0, t) }
+    let split = s.is_split()
+    let side = if split { QUEUE_SIDE } else { AROUND }
+    let below: f32 = if i + 1 == s.lines.len() { AROUND } else {
+        match line {
+            .Heading { .. } => 6.0
+            .Need(_) if split => 3.0
+            .Going(_) | .Happened(_) => 0.0
+            _ => 8.0
+        }
+    }
+    kit.held(mut v, line_key(line), s.list, i, ui.Insets { left: side, right: side, bottom: below }) { mut v => draw_one(mut v, s, line, i == 0, t) }
 }
 
 priv fn draw_one(mut v: ui.View<In>, s: Home, line: Line, is_first: bool, t: kit.Theme) {
-    v.row("middle", ui.Box { justify: .Center }) { mut v =>
+    v.row("middle", ui.Box { justify: if s.is_split() { .Start } else { .Center } }) { mut v =>
         match line {
-            .Heading { title, count } => draw_heading(mut v, title, count, is_first, t)
-            .Need(key) => if s.item(key) is .Some(item) { draw_need(mut v, s, item, t) }
+            .Heading { title, count } => draw_heading(mut v, s, title, count, is_first, t)
+            .Need(key) => if s.item(key) is .Some(item) { if s.is_split() { draw_queue_row(mut v, s, item, t) } else { draw_need(mut v, s, item, t) } }
             .Settled(key) => if s.settled_of(key) is .Some(it) { draw_settled(mut v, s, it, t) }
             .Happened(key) => if s.groups.find({ one => one.key == key }) is .Some(group) { draw_group(mut v, s, group, t) }
             .Going(board) => if s.going_by_board().find({ one => one.0 == board }) is .Some((_, n)) { draw_going(mut v, s, board, n, t) }
             .Cleared => draw_cleared(mut v, s, t)
-            .Folded => draw_more(mut v, "Show what happened", kit.ButtonLook { icon: "clock.arrow.circlepath", tip: s.says() }, 12.0, t, .CatchUp { open: true })
-            .Rest(n) => draw_more(mut v, "Show $n more", kit.ButtonLook { kind: .Bare }, 0.0, t, .All)
+            .Folded => draw_more(mut v, s, "Show what happened", kit.ButtonLook { icon: "clock.arrow.circlepath", tip: s.says() }, 12.0, t, .CatchUp { open: true })
+            .Rest(n) => draw_more(mut v, s, "Show $n more", kit.ButtonLook { kind: .Bare }, 0.0, t, .All)
         }
     }
 }
 
-priv fn draw_heading(mut v: ui.View<In>, title: str, count: u64, is_first: bool, t: kit.Theme) {
-    v.row("whole", ui.Box { max_w: WHOLE, gap: 6.0, align: .Center, pad: ui.Insets { left: 2.0, top: if is_first { 4.0 } else { 16.0 } } }) { mut v =>
+priv fn draw_heading(mut v: ui.View<In>, s: Home, title: str, count: u64, is_first: bool, t: kit.Theme) {
+    v.row("whole", ui.Box { max_w: if s.is_split() { 100_000.0 } else { WHOLE }, gap: 6.0, align: .Center, pad: ui.Insets { left: 2.0, top: if is_first { if s.is_split() { 10.0 } else { 4.0 } } else { 16.0 } } }) { mut v =>
         v.text("title", title, t.strong(mut v, .Meta, .TextDim))
         v.text("count", "$count", t.words(mut v, .Mono, .TextFaint))
     }
 }
 
-priv fn draw_more(mut v: ui.View<In>, label: str, look: kit.ButtonLook, above: f32, t: kit.Theme, does: In) {
-    v.col("whole", ui.Box { max_w: WHOLE, pad: ui.Insets { top: above } }) { mut v => kit.button(mut v, "more", label, look, t, does.clone()) }
+priv fn draw_more(mut v: ui.View<In>, s: Home, label: str, look: kit.ButtonLook, above: f32, t: kit.Theme, does: In) {
+    v.col("whole", ui.Box { max_w: if s.is_split() { 100_000.0 } else { WHOLE }, pad: ui.Insets { top: above } }) { mut v => kit.button(mut v, "more", label, look, t, does.clone()) }
 }
 
 /// Nothing waits. The mark glows only while agents are at work.
@@ -119,9 +176,9 @@ priv fn draw_cleared(mut v: ui.View<In>, s: Home, t: kit.Theme) {
 
 /// The well a card stands in.
 @inline
-priv fn draw_card(mut v: ui.View<In>, name: str, t: kit.Theme, body: |mut ui.View<In>| -> ()) {
+priv fn draw_card(mut v: ui.View<In>, s: Home, name: str, t: kit.Theme, body: |mut ui.View<In>| -> ()) {
     let look = ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: kit.RADIUS_LG }
-    v.col("whole", ui.Box { max_w: WHOLE, gap: 10.0, pad: ui.Insets.all(INSIDE), style: v.style(look) }) { mut v =>
+    v.col("whole", ui.Box { max_w: if s.is_split() { 100_000.0 } else { WHOLE }, gap: 10.0, pad: ui.Insets.all(INSIDE), style: v.style(look) }) { mut v =>
         v.describe(0, name)
         body(mut v)
     }
@@ -142,7 +199,69 @@ priv fn draw_about(mut v: ui.View<In>, s: Home, title: str, board: Option<base.I
     }
 }
 
-// Needs You.
+// Needs You — Left-pane compact triage row (desktop 2-pane mode).
+
+priv fn draw_queue_row(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
+    let (key, title) = (key_of(item), title_of(item))
+    let chosen = key == s.picked
+    let failed = item.what is .Card { row, .. } && row.needs == .Some(.Failed)
+    let busy = s.sent.is_busy(key)
+    let board_label = if item.board_id.is_some() { item.board_name.clone() } else { "Reviews" }
+    let under = "$board_label · ${sort_words(item)}"
+    let wait = if item.waiting_since is .Some(since) { s.now.since(since).compact() } else { "" }
+    let dot_tone: kit.Tone = if failed { .Red } else if item.blocking { t.asking_tone() } else { .Blue }
+    let clear = ui.Color.clear()
+    let (rest, over) = if chosen { (t.color(.SelectionFill), t.color(.SelectionFill)) } else { (clear, t.color(.CardHover)) }
+    let press_style = ui.Style {
+        font: ui.Font.sized(0.0, 0), color: .Some(clear), radius: kit.RADIUS_MD, border_w: 1.0
+        border: .Some(if chosen { t.color(.SelectionBorder) } else { clear })
+        bg: .Some(rest), hover_bg: .Some(over), pressed_bg: .Some(over), focus_for: v.scope_id().child("whole").child("row").child("press")
+    }
+    let a11y_label = "$title, $under${if wait == "" { "" } else { ", waiting $wait" }}"
+
+    v.col("whole", ui.Box { w: .Fill }) { mut v =>
+        v.stack("row", ui.Box { w: .Fill, h: kit.pt(t.scaled(36.0) + 16.0) }) { mut v =>
+            v.button_box("press", a11y_label, .Fill, .Fill, v.style(press_style), .Select { key: key.clone() })
+            v.describe(ui.SELECTABLE | (if chosen { ui.SELECTED } else { 0u8 }), "")
+            if !s.is_typing {
+                v.on_key(.Down, ui.Mods {}, .Step { down: true })
+                v.on_key(.Up, ui.Mods {}, .Step { down: false })
+                v.on_key(.Char { ch: 'j' }, ui.Mods {}, .Step { down: true })
+                v.on_key(.Char { ch: 'k' }, ui.Mods {}, .Step { down: false })
+                v.on_key(.Enter, ui.Mods {}, .FocusDesk)
+            }
+
+            v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 9.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                v.decorative()
+                if busy {
+                    v.stack("mark", ui.Box { w: kit.pt(12.0), h: kit.pt(12.0) }) { mut v => kit.spinner(mut v, "spin", .TextDim, 10.0) }
+                } else {
+                    kit.dot(mut v, "dot", 7.0, t.color(dot_tone))
+                }
+                v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                    v.row("first", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                        kit.one_line(mut v, "title", title, if chosen { t.strong(mut v, .Body, .Text) } else { t.words(mut v, .Body, .Text) }, if busy { 0.65 } else { 1.0 })
+                        if wait != "" { v.text("at", wait, t.words(mut v, .Micro, .TextFaint)) }
+                    }
+                    v.row("second", ui.Box { w: .Fill, align: .Center, gap: 5.0 }) { mut v =>
+                        if item.board_id is .Some(bid) && s.icons.view_of().find_index({ one => one.0 == bid }) is .Some(i) {
+                            kit.board_icon(mut v, "icon", s.icons[i].1, t.scaled(11.0), t.color(.TextDim))
+                        }
+                        kit.one_line(mut v, "under", under, t.words(mut v, .Meta, .TextDim))
+                        if s.pull_for(item) is .Some(p) {
+                            let (_, ctone, _) = checks_badge_info(p.checks)
+                            kit.badge(mut v, "pr", "#${p.number}", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(ctone)) }, t)
+                        } else if s.try_target(item).is_some() {
+                            kit.badge(mut v, "try", "Try", kit.BadgeLook { as_: .Pill }, t)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Needs You — Single-column card (narrow widths).
 
 fn title_of(item: data.ActionItem) -> str { screens.sent.title_of(item.what) }
 
@@ -161,18 +280,19 @@ fn Home.behind(s: Home, item: data.ActionItem) -> str {
     words.trim().clone()
 }
 
-/// The buttons of an item, the main one first, and what each does.
+/// The buttons of an item in narrow mode, the main one first, and what each does.
 priv fn Home.buttons(s: Home, item: data.ActionItem) -> Vec<(str, In)> {
     let (key, open): (str, In) = (key_of(item), .Show(place_of(item)))
     let acts: Vec<(str, In)> = [(screens.sent.act_words(act, item.what), .Do { key: key.clone(), act }) for act in screens.sent.acts_of(item.what)]
-    // A look at what an agent finished comes before the word that it was looked at.
     if item.what is .Card { row, .. } {
         let out: Vec<(str, In)> = []
+        if s.try_target(item).is_some() { out.push(("Boot & Try in Workshop", .TryInWorkshop { key: key.clone() })) }
         if row.needs == .Some(.Answer) && s.asked(item) is .Some(ask) && ask.url is .Some(url) { out.push(("Open Page", .Show(.Page { url: url.clone() }))) }
         out.push(("Open", open))
         out.append_move(move acts)
         return out
     }
+    if s.try_target(item).is_some() { acts.push(("Boot & Try in Workshop", .TryInWorkshop { key: key.clone() })) }
     acts.push(("Open", open))
     acts
 }
@@ -180,7 +300,7 @@ priv fn Home.buttons(s: Home, item: data.ActionItem) -> Vec<(str, In)> {
 priv fn draw_need(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
     let (key, title, behind, ask) = (key_of(item), title_of(item), s.behind(item), s.asked(item))
     let failed = item.what is .Card { row, .. } && row.needs == .Some(.Failed)
-    draw_card(mut v, title, t) { mut v =>
+    draw_card(mut v, s, title, t) { mut v =>
         draw_about(mut v, s, title, item.board_id, "${if item.board_id.is_some() { item.board_name.clone() } else { "Reviews" }} · ${sort_words(item)}", item.waiting_since, if failed { .Red } else if item.blocking { t.asking_tone() } else { .Blue }, t)
         if behind != "" { kit.long_text(mut v, "behind", behind, kit.LongLook { open: s.is_turned(key) }, t, .Turn { key: key.clone() }) }
         if ask is .Some(it) && it.kind != .Link { draw_form(mut v, s, key, it, if it.kind == .Secret { "The secret" } else { "Your answer" }, t) }
@@ -204,7 +324,7 @@ priv fn draw_buttons(mut v: ui.View<In>, s: Home, key: str, all: Vec<(str, In)>,
     kit.flow(mut v, "buttons", room, SIDE, widths, { mut v, i =>
         let (name, does) = all[i].clone()
         let sends = does is .Do { .. }
-        kit.button(mut v, "button-$i", name, kit.ButtonLook { kind: if i == 0 && leads { .Primary } else { .Plain }, busy: i == 0 && sends && s.sent.is_busy(key), disabled: sends && (s.apart != "" || s.sent.is_busy(key)), room }, t, does)
+        kit.button(mut v, "button-$i", name, kit.ButtonLook { kind: if i == 0 && leads { .Primary } else { .Plain }, busy: i == 0 && sends && s.sent.is_busy(key), disabled: (sends || does is .TryInWorkshop { .. }) && (s.apart != "" || (sends && s.sent.is_busy(key))), room }, t, does)
     }, .Whole)
 }
 
@@ -212,7 +332,7 @@ priv fn draw_buttons(mut v: ui.View<In>, s: Home, key: str, all: Vec<(str, In)>,
 
 priv fn draw_settled(mut v: ui.View<In>, s: Home, it: Settled, t: kit.Theme) {
     let turned = s.is_turned(it.key)
-    draw_card(mut v, it.question, t) { mut v =>
+    draw_card(mut v, s, it.question, t) { mut v =>
         draw_about(mut v, s, it.question, .Some(it.board), "${it.board_name} · ${it.who}", .Some(it.at), .Purple, t)
         v.row("answer", ui.Box { align: .Center, gap: kit.SPACE_LG, pad: ui.Insets { left: 17.0 } }) { mut v =>
             v.col("words", ui.Box { gap: 2.0 }) { mut v =>
@@ -265,7 +385,7 @@ priv fn draw_group(mut v: ui.View<In>, s: Home, group: Happened, t: kit.Theme) {
     let turned = more > 0 && s.is_turned(key)
     let (icon, tone) = icon_of(group.sort)
     let does: In = if more > 0 { .Turn { key: key.clone() } } else { .Show(s.leads_to(face)) }
-    v.col("whole", ui.Box { max_w: WHOLE }) { mut v =>
+    v.col("whole", ui.Box { max_w: if s.is_split() { 100_000.0 } else { WHOLE } }) { mut v =>
         draw_pressed(mut v, "${face.entry.text}, ${face.board_name}${if more > 0 { ", $more more" } else { "" }}", .Some(turned), t, does) { mut v =>
             kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.color(tone))
             kit.one_line(mut v, "words", face.entry.text, t.words(mut v, .Body, .Text))
@@ -290,7 +410,7 @@ priv fn draw_group(mut v: ui.View<In>, s: Home, group: Happened, t: kit.Theme) {
 /// A board with agents at work, as one line: its own list has them, with what each does.
 priv fn draw_going(mut v: ui.View<In>, s: Home, board: base.Id<base.of.Board>, n: u64, t: kit.Theme) {
     let (name, working) = (s.name_of(board), "${kit.counted(n, "agent")} working")
-    v.col("whole", ui.Box { max_w: WHOLE }) { mut v =>
+    v.col("whole", ui.Box { max_w: if s.is_split() { 100_000.0 } else { WHOLE } }) { mut v =>
         draw_pressed(mut v, "$name, $working. Show them on the board", .None, t, .Show(.Agents(board))) { mut v =>
             v.stack("mark", ui.Box { w: kit.pt(t.icon(.Meta)), h: kit.pt(t.icon(.Meta)) }) { mut v => kit.spinner(mut v, "spinner", .TextDim, t.icon(.Meta)) }
             if s.icons.view_of().find_index({ one => one.0 == board }) is .Some(i) { kit.board_icon(mut v, "icon", s.icons[i].1, t.scaled(14.0), t.color(.TextDim)) }
