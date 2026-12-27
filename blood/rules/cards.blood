@@ -18,7 +18,7 @@ priv fn together(mut boards: data.Workspace, all: Vec<data.CardCommand>, by: dat
 priv fn card_in(what: data.CardCommand) -> Option<base.Id<base.of.Card>> {
     match what {
         .Edit { card, .. } | .Move { card, .. } | .MoveToBoard { card, .. } | .Delete { card } | .CreateTicket { card } | .LinkIssue { card, .. } => .Some(card)
-        .SetParent { card, .. } | .SetAutoMove { card, .. } | .SetHandsOff { card, .. } | .DismissTurn { card, .. } => .Some(card)
+        .SetParent { card, .. } | .SetAutoMove { card, .. } | .SetHandsOff { card, .. } | .DismissTurn { card, .. } | .RecordCheckpoint { card, .. } => .Some(card)
         .MarkRead { card } => card
         .Add { .. } | .ImportIssue { .. } | .MoveIssue { .. } | .PushIssue(_) | .Together(_) => .None
     }
@@ -101,6 +101,10 @@ priv fn card_command(mut boards: data.Workspace, command: data.CardCommand, by: 
                 boards.cards[i].value.agent = .Some(agent)
                 made.push(.Card(boards.cards[i].value.id))
             }
+        }
+        .RecordCheckpoint { card, label, image_path, baseline_path, verdict, summary } => {
+            let cid: str = record_checkpoint(mut boards, card, label, image_path, baseline_path, verdict, summary, by, now)?
+            return data.Outcome { answer: data.Answer { made: [.Card(card)], notes: [cid] }, next: [] }
         }
     }
     data.Outcome { answer: data.Answer { made, notes: [] }, next }
@@ -246,4 +250,56 @@ priv fn set_hands_off(mut boards: data.Workspace, id: base.Id<base.of.Card>, on:
     let watched: Vec<json.Kept<data.PrWatch>> = boards.boards[b].value.watched_prs.clone()
     watched.retain({ w => if w.value.card_id is .Some(card) { card != id } else { !pulls.contains(data.pull_key(w.value.url)) } })
     boards.boards[b].value.watched_prs = watched
+}
+
+/// Validates and appends a timestamped visual UI checkpoint to a card. Returns the new checkpoint's id.
+priv fn record_checkpoint(
+    mut boards: data.Workspace
+    id: base.Id<base.of.Card>
+    label: str
+    image_path: str
+    baseline_path: Option<str>
+    verdict: data.UiCheckVerdict
+    summary: str
+    by: data.Caller
+    now: data.Now
+) -> str fails { data.Refused } {
+    let i: u64 = card_at(boards, id)?
+    let clean_label: str = typed(label) ?? fail no("Give the UI checkpoint a label.")
+    if std.text.char_count(clean_label) > data.MAX_CHECKPOINT_LABEL {
+        fail no("UI checkpoint label is too long (at most ${data.MAX_CHECKPOINT_LABEL} characters).")
+    }
+    let clean_image: str = image_path.trim()
+    if !data.is_valid_checkpoint_path(clean_image) {
+        fail no("UI checkpoint `image_path` must be a non-empty path or URL without line breaks.")
+    }
+    let clean_baseline: Option<str> = match baseline_path {
+        .Some(raw) => {
+            let trimmed: str = raw.trim()
+            if trimmed.is_empty() { .None } else if !data.is_valid_checkpoint_path(trimmed) {
+                fail no("UI checkpoint `baseline_path` must be a valid path or URL without line breaks.")
+            } else { .Some(trimmed) }
+        }
+        .None => .None
+    }
+    let clean_summary: str = base.trimmed(summary)
+    if std.text.char_count(clean_summary) > data.MAX_CHECKPOINT_SUMMARY {
+        fail no("UI checkpoint summary is too long (at most ${data.MAX_CHECKPOINT_SUMMARY} characters).")
+    }
+    if boards.cards[i].value.visual_checkpoints.len() >= data.MAX_VISUAL_CHECKPOINTS {
+        fail no("This card already has ${data.MAX_VISUAL_CHECKPOINTS} visual checkpoints.")
+    }
+    let cid: str = data.checkpoint_id(fresh<base.of.Card>(now, 0)?.uuid)
+    let checkpoint: data.VisualCheckpoint = data.VisualCheckpoint {
+        id: cid.clone()
+        label: clean_label
+        image_path: clean_image
+        baseline_path: clean_baseline
+        verdict
+        summary: clean_summary
+        recorded_at: now.seen.at
+        recorded_by: mover(by)
+    }
+    boards.cards[i].value.visual_checkpoints.push(json.keep(checkpoint))
+    cid
 }

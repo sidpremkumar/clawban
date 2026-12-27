@@ -107,7 +107,7 @@ priv fn CardCommand.has_tool(what: CardCommand) -> bool {
     match what {
         .Add { cards, .. } => !cards.any({ c => c.id.is_some() || c.edits.any({ e => !e.has_tool() }) })
         .Edit { edits, .. } => !edits.any({ e => !e.has_tool() })
-        .Move { .. } | .ImportIssue { .. } | .SetParent { .. } | .SetAutoMove { .. } => true
+        .Move { .. } | .ImportIssue { .. } | .SetParent { .. } | .SetAutoMove { .. } | .RecordCheckpoint { .. } => true
         // Nothing comes in this way that couldn't by itself.
         .Together(all) => !all.any({ one => one is .Together(_) || !one.has_tool() })
         _ => false
