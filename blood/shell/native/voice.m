@@ -6,6 +6,7 @@
 #import <Accelerate/Accelerate.h>
 #import <Speech/Speech.h>
 #include <fcntl.h>
+#include <os/lock.h>
 #include <simd/simd.h>
 #include <stdatomic.h>
 #include <sys/stat.h>
@@ -28,8 +29,10 @@ enum {
     LEFT_CMD_DOWN = 0x0008, RIGHT_CMD_DOWN = 0x0010,
     LEFT_IS_DOWN = 0x0020, RIGHT_IS_DOWN = 0x0040,
 };
-// A tap on the key is macOS's own. After this long it is meant for Clawban.
-static const double HOLD = 0.2;
+// A tap on the key is macOS's own. After this long it is meant for Clawban; capture starts on key-down into a bounded pre-roll buffer
+// (only when permissions are already granted) and is flushed on commit or discarded immediately on release/shortcut.
+static const double HOLD = 0.16;
+static const double PREROLL_MAX = 1.5;
 // Nobody dictates for longer into one line, and a key that macOS never says was let go doesn't keep the microphone on.
 static const double LONGEST = 60;
 // A press on the microphone beside a box begins a recording, and another ends it, so there is time for more than one line.
@@ -48,7 +51,7 @@ void shell_voice_hush(void);
 @implementation ShellHeard
 @end
 
-// All on the main thread but for the objects of a hold, which belong to g_audio's queue.
+// All on the main thread but for the objects of a hold, which belong to g_audio's queue, and the tap state guarded by g_tap_lock.
 static bool g_on, g_down, g_open, g_writes, g_speaks;
 // The hold is none of the key's: the microphone beside a box was pressed.
 static bool g_box;
@@ -57,18 +60,40 @@ static uint64_t g_hears, g_has, g_key = KEY_OPTION;
 // The key code that began the hold, and which press of any key it is: a later one ends a hold before it began.
 static unsigned short g_held;
 static uint64_t g_press;
+// Pre-roll state on main thread (whether a pre-roll was started for `g_preroll_press`), and atomic handoff to g_audio.
+static bool g_preroll_active;
+static uint64_t g_preroll_press;
+static _Atomic uint64_t g_preroll_wanted;
 // Which hold it is: whatever macOS says about an earlier one is dropped.
 static uint64_t g_hold;
+static _Atomic uint64_t g_hold_atomic;
 static NSString *g_folder;
 static NSMutableArray<ShellHeard *> *g_heard;
 static NSString *g_so_far;
 static dispatch_queue_t g_audio;
-// These are the objects of a hold.
+// Pre-allocated non-mic objects (reused across holds so key-down and chat mic click do zero heavy setup).
+static AVAudioFormat *g_pcm16_format;
+static SFSpeechRecognizer *g_recognizer;
+static bool g_warming_recognizer;
+// These are the objects of a hold (owned by g_audio's serial queue).
 static AVAudioEngine *g_engine;
+static uint64_t g_engine_preroll_press;
 static SFSpeechAudioBufferRecognitionRequest *g_request;
 static SFSpeechRecognitionTask *g_task;
 static SFSpeechRecognizer *g_by;
 static NSMutableData *g_sound;
+// Shared between g_audio and CoreAudio's tap thread under g_tap_lock.
+enum { TAP_OFF = 0, TAP_PREROLL, TAP_APPLE, TAP_PROGRAM };
+static os_unfair_lock g_tap_lock = OS_UNFAIR_LOCK_INIT;
+static int g_tap_mode;
+static uint64_t g_tap_gen;
+static _Atomic uint64_t g_tap_gen_atomic;
+static NSMutableArray<AVAudioPCMBuffer *> *g_preroll;
+static AVAudioFrameCount g_preroll_frames, g_preroll_max_frames;
+static SFSpeechAudioBufferRecognitionRequest *g_tap_request;
+static NSMutableData *g_tap_sound;
+static AVAudioConverter *g_tap_converter;
+static AVAudioFormat *g_tap_converter_format;
 
 static void tell(uint64_t kind, NSString *text) {
     // Only the newest of what was understood so far.
@@ -112,9 +137,17 @@ static FFTSetup g_fft;
 static float g_hann[WINDOW], g_piece[WINDOW], g_real[WINDOW / 2], g_imag[WINDOW / 2], g_power[WINDOW / 2], g_smooth[VALUES], g_norm;
 static vDSP_Length g_edges[SHELL_BANDS + 1];
 
+// Pre-allocates the FFT setup and Hann window once (touches no audio hardware).
+static void warm_dsp(void) {
+    if (g_fft) return;
+    g_fft = vDSP_create_fftsetup(WINDOW_LOG2, FFT_RADIX2);
+    vDSP_hann_window(g_hann, WINDOW, vDSP_HANN_NORM);
+    vDSP_svesq(g_hann, 1, &g_norm, WINDOW);
+}
+
 // Before the microphone is on.
 static void ready_to_measure(double rate) {
-    if (!g_fft) g_fft = vDSP_create_fftsetup(WINDOW_LOG2, FFT_RADIX2), vDSP_hann_window(g_hann, WINDOW, vDSP_HANN_NORM), vDSP_svesq(g_hann, 1, &g_norm, WINDOW);
+    warm_dsp();
     memset(g_smooth, 0, sizeof g_smooth);
     for (int i = 0; i <= SHELL_BANDS; i++) {
         vDSP_Length bin = (vDSP_Length)lround(LOWEST * pow(HIGHEST / LOWEST, (double)i / SHELL_BANDS) * WINDOW / rate);
@@ -185,31 +218,149 @@ static bool measured(ShellLevel *out) {
 
 // MARK: The microphone
 
-// On g_audio's queue: the microphone is off after this.
+static AVAudioFormat *pcm16_format(void) {
+    if (!g_pcm16_format) g_pcm16_format = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatInt16 sampleRate:RATE channels:1 interleaved:YES];
+    return g_pcm16_format;
+}
+
+// Deep-copies a CoreAudio tap buffer because AVAudioEngine may reuse its backing memory once the tap block returns.
+static AVAudioPCMBuffer *copy_pcm_buffer(AVAudioPCMBuffer *src) {
+    AVAudioFrameCount n = src.frameLength;
+    if (!n || !src.format) return nil;
+    AVAudioPCMBuffer *dst = [[AVAudioPCMBuffer alloc] initWithPCMFormat:src.format frameCapacity:n];
+    if (!dst) return nil;
+    dst.frameLength = n;
+    const AudioBufferList *in_abl = src.audioBufferList;
+    AudioBufferList *out_abl = dst.mutableAudioBufferList;
+    if (!in_abl || !out_abl || in_abl->mNumberBuffers != out_abl->mNumberBuffers) return nil;
+    for (UInt32 i = 0; i < in_abl->mNumberBuffers; i++) {
+        UInt32 bytes = MIN(in_abl->mBuffers[i].mDataByteSize, out_abl->mBuffers[i].mDataByteSize);
+        if (bytes && in_abl->mBuffers[i].mData && out_abl->mBuffers[i].mData) memcpy(out_abl->mBuffers[i].mData, in_abl->mBuffers[i].mData, bytes);
+        out_abl->mBuffers[i].mDataByteSize = bytes;
+    }
+    return dst;
+}
+
+// Called with g_tap_lock held in TAP_PROGRAM mode. Reuses g_tap_converter across holds.
+static void append_pcm16_locked(AVAudioPCMBuffer *piece) {
+    if (!g_tap_sound || !piece.frameLength || piece.format.sampleRate <= 0) return;
+    AVAudioFormat *wanted = pcm16_format();
+    if (!g_tap_converter || ![g_tap_converter_format isEqual:piece.format]) {
+        g_tap_converter = [[AVAudioConverter alloc] initFromFormat:piece.format toFormat:wanted];
+        g_tap_converter_format = piece.format;
+    }
+    if (!g_tap_converter) return;
+    AVAudioFrameCount cap = (AVAudioFrameCount)(piece.frameLength * RATE / piece.format.sampleRate) + 32;
+    AVAudioPCMBuffer *out = [[AVAudioPCMBuffer alloc] initWithPCMFormat:wanted frameCapacity:cap];
+    if (!out) return;
+    __block bool given = false;
+    [g_tap_converter convertToBuffer:out error:nil withInputFromBlock:^AVAudioBuffer *(AVAudioPacketCount n, AVAudioConverterInputStatus *how) {
+        (void)n;
+        *how = given ? AVAudioConverterInputStatus_NoDataNow : AVAudioConverterInputStatus_HaveData;
+        AVAudioPCMBuffer *next = given ? nil : piece;
+        given = true;
+        return next;
+    }];
+    if (out.frameLength && out.int16ChannelData) [g_tap_sound appendBytes:out.int16ChannelData[0] length:out.frameLength * sizeof(int16_t)];
+}
+
+// Runs on CoreAudio's tap thread: buffers into g_preroll until commit, then streams live in exact order.
+static void on_tap_buffer(uint64_t gen, AVAudioPCMBuffer *piece) {
+    if (gen != atomic_load_explicit(&g_tap_gen_atomic, memory_order_acquire)) return;
+    measure_all(piece);
+    os_unfair_lock_lock(&g_tap_lock);
+    if (gen != g_tap_gen) {
+        os_unfair_lock_unlock(&g_tap_lock);
+        return;
+    }
+    if (g_tap_mode == TAP_PREROLL) {
+        AVAudioPCMBuffer *copy = copy_pcm_buffer(piece);
+        if (copy) {
+            if (!g_preroll) g_preroll = [NSMutableArray new];
+            [g_preroll addObject:copy];
+            g_preroll_frames += copy.frameLength;
+            while (g_preroll.count > 1 && g_preroll_frames > g_preroll_max_frames) {
+                g_preroll_frames -= g_preroll.firstObject.frameLength;
+                [g_preroll removeObjectAtIndex:0];
+            }
+        }
+    } else if (g_tap_mode == TAP_APPLE) {
+        if (g_tap_request) [g_tap_request appendAudioPCMBuffer:piece];
+    } else if (g_tap_mode == TAP_PROGRAM) {
+        append_pcm16_locked(piece);
+    }
+    os_unfair_lock_unlock(&g_tap_lock);
+}
+
+// On g_audio's queue: the microphone is off and any pre-roll audio is discarded after this.
 static void stop_engine(void) {
+    os_unfair_lock_lock(&g_tap_lock);
+    g_tap_mode = TAP_OFF;
+    uint64_t next_gen = ++g_tap_gen;
+    atomic_store_explicit(&g_tap_gen_atomic, next_gen, memory_order_release);
+    g_tap_request = nil;
+    g_tap_sound = nil;
+    [g_preroll removeAllObjects];
+    g_preroll = nil;
+    g_preroll_frames = 0;
+    os_unfair_lock_unlock(&g_tap_lock);
+    g_engine_preroll_press = 0;
     if (!g_engine) return;
     [g_engine.inputNode removeTapOnBus:0];
     [g_engine stop];
     g_engine = nil;
 }
 
-// Hands on each piece of sound. `take` runs on a thread of macOS's.
-static bool start_engine(void (^take)(AVAudioPCMBuffer *)) {
+// On g_audio's queue: starts AVAudioEngine into `mode` (`TAP_PREROLL` or `TAP_PROGRAM`).
+static bool start_engine_mode(int mode, uint64_t preroll_press, NSMutableData *sound) {
+    if (g_engine) stop_engine();
     AVAudioEngine *engine = [AVAudioEngine new];
     AVAudioFormat *is = [engine.inputNode outputFormatForBus:0];
     // No microphone at all: a tap on that would raise an exception.
     if (is.sampleRate <= 0 || is.channelCount == 0) return false;
     ready_to_measure(is.sampleRate);
+    os_unfair_lock_lock(&g_tap_lock);
+    uint64_t gen = ++g_tap_gen;
+    atomic_store_explicit(&g_tap_gen_atomic, gen, memory_order_release);
+    g_tap_mode = mode;
+    g_tap_request = nil;
+    g_tap_sound = sound;
+    [g_preroll removeAllObjects];
+    g_preroll = nil;
+    g_preroll_frames = 0;
+    g_preroll_max_frames = (AVAudioFrameCount)(is.sampleRate * PREROLL_MAX);
+    if (mode == TAP_PROGRAM && g_tap_converter) [g_tap_converter reset];
+    os_unfair_lock_unlock(&g_tap_lock);
     // macOS 27 has a call with an error beside this one. That says it takes no less than 100 ms at a time, which this one makes of 1024 by itself.
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-    [engine.inputNode installTapOnBus:0 bufferSize:1024 format:is block:^(AVAudioPCMBuffer *piece, AVAudioTime *when) { (void)when, measure_all(piece), take(piece); }];
+    [engine.inputNode installTapOnBus:0 bufferSize:1024 format:is block:^(AVAudioPCMBuffer *piece, AVAudioTime *when) { (void)when, on_tap_buffer(gen, piece); }];
 #pragma clang diagnostic pop
     [engine prepare];
     g_engine = engine;
+    g_engine_preroll_press = preroll_press;
     if ([engine startAndReturnError:nil]) return true;
     stop_engine();
     return false;
+}
+
+// On g_audio's queue: begins pre-roll capture for `press` unless it was already cancelled.
+static void start_preroll(uint64_t press) {
+    if (atomic_load_explicit(&g_preroll_wanted, memory_order_acquire) != press) return;
+    // Never disturb an active committed hold or box recording.
+    if (g_engine && !g_engine_preroll_press) return;
+    start_engine_mode(TAP_PREROLL, press, nil);
+    // If the key was released or a shortcut fired while the engine was starting, stop immediately.
+    if (g_engine && g_engine_preroll_press == press && atomic_load_explicit(&g_preroll_wanted, memory_order_acquire) != press) stop_engine();
+}
+
+// Main thread: immediately cancels any pending pre-roll without touching a committed hold or box recording.
+static void cancel_preroll(void) {
+    atomic_store_explicit(&g_preroll_wanted, 0, memory_order_release);
+    if (!g_preroll_active) return;
+    uint64_t press = g_preroll_press;
+    g_preroll_active = false, g_preroll_press = 0;
+    if (g_on && press) dispatch_async(g_audio, ^{ if (g_engine_preroll_press == press) stop_engine(); });
 }
 
 // macOS's own words for "nobody said anything", which are written down nowhere.
@@ -225,7 +376,21 @@ static void began(uint64_t hold, bool runs) {
     });
 }
 
-static void hear_apple(uint64_t hold, SFSpeechRecognizer *by) {
+static void hear_apple(uint64_t hold, SFSpeechRecognizer *by, uint64_t preroll_press) {
+    if (hold != atomic_load_explicit(&g_hold_atomic, memory_order_acquire)) {
+        if (preroll_press && g_engine_preroll_press == preroll_press) stop_engine();
+        return;
+    }
+    if (g_task) [g_task cancel], g_task = nil, g_request = nil, g_by = nil;
+    bool runs = false;
+    if (preroll_press && g_engine && g_engine_preroll_press == preroll_press) {
+        g_engine_preroll_press = 0;
+        runs = true;
+    } else {
+        // Start audio capture in TAP_PREROLL before recognitionTaskWithRequest so chat mic clicks capture frames during task startup too.
+        runs = start_engine_mode(TAP_PREROLL, 0, nil);
+    }
+    if (!runs) return began(hold, false);
     SFSpeechAudioBufferRecognitionRequest *request = [SFSpeechAudioBufferRecognitionRequest new];
     // Never without these: otherwise macOS sends the sound to Apple. `may_hear` has looked that the model is on this Mac.
     request.requiresOnDeviceRecognition = YES;
@@ -246,32 +411,41 @@ static void hear_apple(uint64_t hold, SFSpeechRecognizer *by) {
             } else if (text.length && !g_box) tell(WORDS, text); // A box shows none until it has all.
         });
     }];
-    bool runs = start_engine(^(AVAudioPCMBuffer *piece) { [request appendAudioPCMBuffer:piece]; });
-    if (!runs) {
-        [g_task cancel];
-        g_task = nil, g_request = nil, g_by = nil;
-    }
-    began(hold, runs);
+    os_unfair_lock_lock(&g_tap_lock);
+    NSArray<AVAudioPCMBuffer *> *buffered = g_preroll;
+    g_preroll = nil;
+    g_preroll_frames = 0;
+    for (AVAudioPCMBuffer *chunk in buffered) [request appendAudioPCMBuffer:chunk];
+    g_tap_request = request;
+    g_tap_mode = TAP_APPLE;
+    os_unfair_lock_unlock(&g_tap_lock);
+    began(hold, true);
 }
 
 // Keeps it in memory, as whisper.cpp wants it: one channel, 16 bits.
-static void hear_for_program(uint64_t hold) {
+static void hear_for_program(uint64_t hold, uint64_t preroll_press) {
+    if (hold != atomic_load_explicit(&g_hold_atomic, memory_order_acquire)) {
+        if (preroll_press && g_engine_preroll_press == preroll_press) stop_engine();
+        return;
+    }
+    if (g_task) [g_task cancel], g_task = nil, g_request = nil, g_by = nil;
     NSMutableData *sound = g_sound = [NSMutableData new];
-    AVAudioFormat *wanted = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatInt16 sampleRate:RATE channels:1 interleaved:YES];
-    __block AVAudioConverter *by;
-    bool runs = start_engine(^(AVAudioPCMBuffer *piece) {
-        if (!by) by = [[AVAudioConverter alloc] initFromFormat:piece.format toFormat:wanted];
-        AVAudioPCMBuffer *out = [[AVAudioPCMBuffer alloc] initWithPCMFormat:wanted frameCapacity:(AVAudioFrameCount)(piece.frameLength * RATE / piece.format.sampleRate) + 32];
-        __block bool given = false;
-        [by convertToBuffer:out error:nil withInputFromBlock:^AVAudioBuffer *(AVAudioPacketCount n, AVAudioConverterInputStatus *how) {
-            (void)n;
-            *how = given ? AVAudioConverterInputStatus_NoDataNow : AVAudioConverterInputStatus_HaveData;
-            AVAudioPCMBuffer *next = given ? nil : piece;
-            given = true;
-            return next;
-        }];
-        @synchronized(sound) { [sound appendBytes:out.int16ChannelData[0] length:out.frameLength * sizeof(int16_t)]; }
-    });
+    bool runs = false;
+    if (preroll_press && g_engine && g_engine_preroll_press == preroll_press) {
+        g_engine_preroll_press = 0;
+        os_unfair_lock_lock(&g_tap_lock);
+        NSArray<AVAudioPCMBuffer *> *buffered = g_preroll;
+        g_preroll = nil;
+        g_preroll_frames = 0;
+        if (g_tap_converter) [g_tap_converter reset];
+        g_tap_sound = sound;
+        g_tap_mode = TAP_PROGRAM;
+        for (AVAudioPCMBuffer *chunk in buffered) append_pcm16_locked(chunk);
+        os_unfair_lock_unlock(&g_tap_lock);
+        runs = true;
+    } else {
+        runs = start_engine_mode(TAP_PROGRAM, 0, sound);
+    }
     if (!runs) g_sound = nil;
     began(hold, runs);
 }
@@ -295,6 +469,41 @@ static bool write_sound(NSData *sound, NSString *path) {
 
 static bool says_why(NSString *key) { return [[NSBundle.mainBundle objectForInfoDictionaryKey:key] length] > 0; }
 
+static SFSpeechRecognizer *speech_recognizer(void) {
+    if (!g_recognizer) g_recognizer = [SFSpeechRecognizer new];
+    return g_recognizer;
+}
+
+// Pre-allocates SFSpeechRecognizer and probes on-device readiness off the main thread, ONLY when already authorized (zero TCC prompts, zero mic).
+static void warm_recognizer(void) {
+    if (!g_on || g_recognizer || g_warming_recognizer) return;
+    if (!says_why(@"NSSpeechRecognitionUsageDescription")) return;
+    if (SFSpeechRecognizer.authorizationStatus != SFSpeechRecognizerAuthorizationStatusAuthorized) return;
+    g_warming_recognizer = true;
+    dispatch_async(g_audio, ^{
+        SFSpeechRecognizer *rec = [SFSpeechRecognizer new];
+        (void)rec.supportsOnDeviceRecognition;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            g_warming_recognizer = false;
+            if (!g_recognizer) g_recognizer = rec;
+        });
+    });
+}
+
+// Read-only check for pre-roll on key-down: true only when every required permission (and on-device model for Apple STT) is already granted.
+// Never triggers TCC prompts and never emits errors on a tap.
+static bool can_preroll(uint64_t hears) {
+    if (hears != HEARS_APPLE && hears != HEARS_PROGRAM) return false;
+    if (!says_why(@"NSMicrophoneUsageDescription") || !says_why(@"NSSpeechRecognitionUsageDescription")) return false;
+    if ([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] != AVAuthorizationStatusAuthorized) return false;
+    if (hears == HEARS_APPLE) {
+        if (SFSpeechRecognizer.authorizationStatus != SFSpeechRecognizerAuthorizationStatusAuthorized) return false;
+        SFSpeechRecognizer *rec = speech_recognizer();
+        if (!rec || !rec.supportsOnDeviceRecognition) return false;
+    }
+    return true;
+}
+
 // Whether it may hear now. If not, it was said why. macOS asks the user at the first time, and then this hold is over: nobody holds a key
 // and answers a question at once.
 static bool may_hear(uint64_t hears, SFSpeechRecognizer **by) {
@@ -306,7 +515,7 @@ static bool may_hear(uint64_t hears, SFSpeechRecognizer **by) {
     if (sound == AVAuthorizationStatusDenied || sound == AVAuthorizationStatusRestricted) return tell_it(NO_MICROPHONE, nil), false;
     if (words == SFSpeechRecognizerAuthorizationStatusDenied || words == SFSpeechRecognizerAuthorizationStatusRestricted) return tell_it(NO_SPEECH, nil), false;
     if (apple) {
-        *by = [SFSpeechRecognizer new];
+        *by = speech_recognizer();
         // Before anybody is asked for anything: without the model there is nothing to allow.
         if (!*by || !(*by).supportsOnDeviceRecognition) return tell_it(NO_MODEL, nil), false;
     }
@@ -346,16 +555,23 @@ static void look_at_key(uint64_t hold) {
 void shell_voice_open(void) {
     if (!g_on || g_open) return;
     // What was said to a box is still being written down.
-    if (g_box && g_writes) return tell(LEFT, nil);
+    if (g_box && g_writes) { cancel_preroll(); return tell(LEFT, nil); }
     // The key is up by now.
-    if (!g_down || g_hears == HEARS_NOTHING) return tell(LEFT, nil);
+    if (!g_down || g_hears == HEARS_NOTHING) { cancel_preroll(); return tell(LEFT, nil); }
     SFSpeechRecognizer *by = nil;
     g_box = false;
-    if (g_hears != HEARS_ITSELF && !may_hear(g_hears, &by)) return;
+    if (g_hears != HEARS_ITSELF && !may_hear(g_hears, &by)) { cancel_preroll(); return; }
+    uint64_t preroll_press = g_preroll_active ? g_preroll_press : 0;
+    g_preroll_active = false, g_preroll_press = 0;
+    if (g_hears == HEARS_ITSELF && preroll_press) {
+        atomic_store_explicit(&g_preroll_wanted, 0, memory_order_release);
+        dispatch_async(g_audio, ^{ if (g_engine_preroll_press == preroll_press) stop_engine(); });
+    }
     g_open = true, g_so_far = nil;
     uint64_t hold = ++g_hold, hears = g_has = g_hears;
-    if (hears == HEARS_APPLE) dispatch_async(g_audio, ^{ hear_apple(hold, by); });
-    if (hears == HEARS_PROGRAM) dispatch_async(g_audio, ^{ hear_for_program(hold); });
+    atomic_store_explicit(&g_hold_atomic, hold, memory_order_release);
+    if (hears == HEARS_APPLE) dispatch_async(g_audio, ^{ hear_apple(hold, by, preroll_press); });
+    if (hears == HEARS_PROGRAM) dispatch_async(g_audio, ^{ hear_for_program(hold, preroll_press); });
     look_at_key(hold);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(LONGEST * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (hold == g_hold && g_open) shell_voice_close(), tell(LET_GO, nil); });
 }
@@ -371,6 +587,7 @@ void shell_voice_record(uint64_t what) {
     }
     // A key that is still down has no say in it, and neither has what the last hold waits for.
     g_press++, g_down = false;
+    cancel_preroll();
     if (g_open || g_writes) shell_voice_drop();
     shell_voice_hush();
     g_box = true;
@@ -379,7 +596,8 @@ void shell_voice_record(uint64_t what) {
     if (!may_hear(hears, &by)) return;
     g_open = true, g_so_far = nil, g_has = hears;
     uint64_t hold = ++g_hold;
-    dispatch_async(g_audio, ^{ if (hears == HEARS_APPLE) hear_apple(hold, by); else hear_for_program(hold); });
+    atomic_store_explicit(&g_hold_atomic, hold, memory_order_release);
+    dispatch_async(g_audio, ^{ if (hears == HEARS_APPLE) hear_apple(hold, by, 0); else hear_for_program(hold, 0); });
     // Then it ends as if the user had pressed.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(LONGEST_FOR_BOX * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (hold == g_hold && g_open) shell_voice_close(); });
 }
@@ -396,12 +614,10 @@ void shell_voice_close(void) {
         NSMutableData *sound = g_sound;
         g_sound = nil;
         if (!sound) return;
-        @synchronized(sound) {
-            // Under a tenth of a second nobody said anything.
-            if (sound.length < RATE / 5) tell_of(hold, ALL_WORDS, nil);
-            else tell_of(hold, write_sound(sound, path) ? RECORDED : BROKE, nil);
-            dispatch_async(dispatch_get_main_queue(), ^{ if (hold == g_hold) g_writes = false; });
-        }
+        // Under a tenth of a second nobody said anything.
+        if (sound.length < RATE / 5) tell_of(hold, ALL_WORDS, nil);
+        else tell_of(hold, write_sound(sound, path) ? RECORDED : BROKE, nil);
+        dispatch_async(dispatch_get_main_queue(), ^{ if (hold == g_hold) g_writes = false; });
     });
     if (hears != HEARS_APPLE) return;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(LAST_WORDS * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -414,6 +630,9 @@ void shell_voice_close(void) {
 // Whatever is being heard is thrown away.
 void shell_voice_drop(void) {
     g_open = g_writes = false, g_so_far = nil, g_hold++;
+    atomic_store_explicit(&g_hold_atomic, g_hold, memory_order_release);
+    g_preroll_active = false, g_preroll_press = 0;
+    atomic_store_explicit(&g_preroll_wanted, 0, memory_order_release);
     if (g_on) dispatch_async(g_audio, ^{
         stop_engine();
         [g_task cancel];
@@ -430,6 +649,7 @@ void shell_voice_cancel(void) {
 // MARK: The key
 
 static void leaves(void) {
+    cancel_preroll();
     if (!g_down) return;
     g_down = false;
     if (g_open) shell_voice_drop();
@@ -496,14 +716,23 @@ bool shell_voice_event(NSEvent *e) {
     // A box that is spoken to has the microphone, also until all of it is written down.
     if (!g_down && goes_down(e) && g_hears != HEARS_NOTHING && !(g_box && (g_open || g_writes))) {
         shell_voice_hush();
+        cancel_preroll();
+        if (can_preroll(g_hears)) {
+            g_preroll_active = true, g_preroll_press = now;
+            atomic_store_explicit(&g_preroll_wanted, now, memory_order_release);
+            dispatch_async(g_audio, ^{ start_preroll(now); });
+        }
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(HOLD * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (now != g_press || !NSApp.isActive) return;
+            if (now != g_press) return;
+            NSEventModifierFlags need = key_flag();
+            if (!NSApp.isActive || (NSEvent.modifierFlags & need) != need) return cancel_preroll();
             g_down = true, g_held = code;
             tell(HELD, nil);
         });
     } else if (g_down && (g_key == KEY_CONTROL_OPTION ? (is_talk_key(code) && (e.modifierFlags & key_flag()) != key_flag()) : code == g_held)) {
         g_down = false;
-        shell_voice_close(), tell(LET_GO, nil);
+        if (g_open) shell_voice_close(); else cancel_preroll();
+        tell(LET_GO, nil);
     } else leaves();
     return false;
 }
@@ -634,6 +863,7 @@ void shell_voice_rules(uint64_t hears, uint64_t speaks, uint64_t key) {
     if (!g_on) return;
     if (hears != g_hears || key != g_key) g_press++, leaves();
     g_hears = hears, g_speaks = speaks != 0, g_key = key;
+    if (g_hears != HEARS_NOTHING) warm_recognizer();
     static bool is_clean;
     if (!is_clean) {
         // What a run that ended in the middle left behind.
@@ -720,11 +950,20 @@ void shell_voice_begin(const uint8_t *folder, size_t n) {
     if (g_on) return;
     g_folder = [[NSString alloc] initWithBytes:folder length:n encoding:NSUTF8StringEncoding] ?: @"";
     g_heard = [NSMutableArray new], g_lines = [NSMutableArray new], g_told = [ShellSpeaker new];
-    g_audio = dispatch_queue_create("clawban.voice", DISPATCH_QUEUE_SERIAL);
+    g_audio = dispatch_queue_create("clawban.voice", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
+    warm_dsp();
+    (void)pcm16_format();
     g_on = true;
     refresh_hex_option();
-    [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification *it) { (void)it, shell_voice_hush(), leaves(); }];
-    [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *it) { (void)it, refresh_hex_option(); }];
+    [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification *it) { (void)it, g_press++, shell_voice_hush(), leaves(); }];
+    [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *it) {
+        (void)it, refresh_hex_option();
+        if (g_hears != HEARS_NOTHING) warm_recognizer();
+    }];
+    [NSNotificationCenter.defaultCenter addObserverForName:NSCurrentLocaleDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *it) {
+        (void)it, g_recognizer = nil;
+        if (g_hears != HEARS_NOTHING) warm_recognizer();
+    }];
     NSNotificationCenter *ws = NSWorkspace.sharedWorkspace.notificationCenter;
     for (NSNotificationName name in @[NSWorkspaceDidLaunchApplicationNotification, NSWorkspaceDidTerminateApplicationNotification]) {
         [ws addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *it) {
