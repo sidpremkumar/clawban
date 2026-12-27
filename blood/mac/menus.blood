@@ -37,6 +37,8 @@ pub enum Command {
 /// What the menus depend on.
 pub struct MenuState {
     pub can_update: bool = false
+    /// An update is waiting for the user to restart into it.
+    pub has_update: bool = false
     /// Rex is on, so sessions aren't T3 Code's alone.
     pub has_rex: bool = false
     pub zoom: kit.Zoom = kit.Zoom.actual()
@@ -65,7 +67,7 @@ pub fn menu_bar(s: MenuState) -> shell.Menu<Msg> {
     let m = shell.Menu.new<Msg>()
     m.begin("Clawban")
     m.item_if(s.can_update, "Check for Updates…", .Do { it: .CheckForUpdates })
-    m.item_if(s.can_update, "Restart to Update", .Do { it: .InstallUpdate })
+    if s.can_update && s.has_update { m.item("Restart to Update", .Do { it: .InstallUpdate }) }
     m.item_if(s.can_update, "Switch Between Beta and Stable", .Do { it: .SwitchUpdateTrack })
     m.line()
     m.item("Settings…", .Do { it: .Settings }, "⌘,")
