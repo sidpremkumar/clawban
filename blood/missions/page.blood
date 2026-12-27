@@ -33,8 +33,8 @@ priv fn presses(m: data.Mission, site: Site, next: Option<Next>) -> Vec<data.Pre
 /// The verdict that counts for the plan as it is. One of an earlier plan only does while it blocks.
 priv fn counted(m: data.Mission) -> Option<data.Verdict> {
     let .Some(review) = m.review else { return .None }
-    let verdict: data.Verdict = effective(review.value)
-    if is_reviewed(m) || verdict == .Blocked { .Some(verdict) } else { .None }
+    let verdict: data.Verdict = review.value.effective()
+    if m.is_reviewed() || verdict == .Blocked { .Some(verdict) } else { .None }
 }
 
 fn row(m: data.Mission, site: Site) -> data.MissionRow {

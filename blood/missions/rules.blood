@@ -495,7 +495,7 @@ priv fn Step.take(mut step: Step, mut m: data.Mission, what: data.MissionCommand
             let by: data.RunBy = if step.by is .Minion { .. } { .Minion } else { .Mate }
             // Who planned it doesn't talk a blocked plan free.
             let lifts: bool = match step.by { .User | .Minion { .. } => true, .Captain { .. } => step.board.minion.is_none(), _ => false }
-            if m.phase == .Approve && !lifts && is_reviewed(m) && m.review is .Some(there) && effective(there.value) == .Blocked {
+            if m.phase == .Approve && !lifts && m.is_reviewed() && m.review is .Some(there) && there.value.effective() == .Blocked {
                 fail no("The review blocked this plan, and for this revision that stays. Fix what it found and send a new plan.", m.title)
             }
             review(mut m, given, by, step.now.seen.at)?

@@ -246,7 +246,7 @@ test "the worst of a review's verdicts counts" {
     let cases: Vec<(data.Verdict, Vec<json.Kept<data.LensVerdict>>, data.Verdict)> = [
         (.Blocked, [], .Blocked), (.Blocked, every, .Blocked), (.Pass, five(.Blocked), .Blocked), (.Pass, five(.NeedsWork), .NeedsWork), (.NeedsWork, [], .NeedsWork), (.Pass, five(.Pass), .Pass)
     ]
-    for (whole, lenses, want) in cases { assert effective(data.Review { by: .Minion, lenses: lenses.clone(), summary: "", verdict: whole }) == want }
+    for (whole, lenses, want) in cases { assert data.Review { by: .Minion, lenses: lenses.clone(), summary: "", verdict: whole }.effective() == want }
     // What the lenses disagree on goes along, up to ten, with what was found. Without a minion a review isn't needed, but still blocks.
     let w: World = submitted_to_minion()?
     let more: data.ReviewDraft = data.ReviewDraft { disagreements: Vec.from_fn(13, { i => "Tension $i" }), findings: ["S2: no cache?"], lenses: five(.Pass).map({ l => l.value.clone() }), plan_revision: .Some(1), summary: "Hm", verdict: .Blocked }

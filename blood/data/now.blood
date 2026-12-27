@@ -72,14 +72,17 @@ priv fn planning(who: str, lead: Lead) -> MissionNow {
     }
 }
 
+/// Whether the user is asked to approve its plan.
+pub fn MissionRow.may_approve(row: MissionRow) -> bool { row.next.contains(.Approve) }
+
 /// Whether the minion still looks at its plan, so that nobody has to approve it yet. A review that asks for changes is over.
 pub fn MissionRow.in_review(row: MissionRow) -> bool {
-    row.mission.phase == .Approve && row.next.contains(.ApproveAnyway) && !row.next.contains(.Approve) && (row.verdict ?? .Pass) == .Pass
+    row.mission.phase == .Approve && row.next.contains(.ApproveAnyway) && !row.may_approve() && (row.verdict ?? .Pass) == .Pass
 }
 
 priv fn MissionRow.approving(row: MissionRow, page: BoardPage, who: str, lead: Lead) -> MissionNow {
     let m: view Mission = row.mission
-    let may = row.next.contains(.Approve)
+    let may = row.may_approve()
     if row.verdict is .Some(verdict) && verdict != .Pass {
         let blocks = verdict == .Blocked
         if lead is .Works { return MissionNow {

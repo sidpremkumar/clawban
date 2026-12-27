@@ -15,7 +15,8 @@ fn ago(hours: i64) -> base.Moment { base.Moment { ms: NOW - hours * HOUR } }
 fn mission(n: u64, title: str, phase: data.Phase = .Build, asks: u64 = 0, hours: i64 = 0) -> data.MissionRow {
     let questions: Vec<json.Kept<data.Question>> = []
     for i in 0..asks { questions.push(json.keep(data.Question { id: id(900 + i), question: "Which?" })) }
-    data.MissionRow { done: 0, mission: data.Mission { goal: "", id: id(n), phase, questions, title: title.clone(), updated_at: ago(hours) } }
+    // Nobody reviews its plan.
+    data.MissionRow { done: 0, next: if phase == .Approve { [.Approve, .SendBack] } else { [] }, mission: data.Mission { goal: "", id: id(n), phase, questions, title: title.clone(), updated_at: ago(hours) } }
 }
 fn card(n: u64, title: str, agent: data.AgentStatus = .Running, needs: Option<data.Needs> = .None, of: Option<u64> = .None, hours: i64 = 0) -> data.CardRow {
     let waiting_since: Option<base.Moment> = if needs.is_some() { .Some(ago(hours)) } else { .None }
@@ -90,16 +91,17 @@ test "questions come first, then plans, what is paused, the cards, and the Inbox
     same(told(steps(id(1), [], [asked(mission(5, "Pond", .Build, 1)), inbox(1)], base.Moment { ms: NOW })), "Answer 1 question: Pond / Decide 1 inbox item: Open the Inbox")
 }
 
-test "a plan that the minion still reviews asks for nothing yet" {
+test "a plan that the minion still reviews or that its review blocked asks for nothing" {
     let of = mission(21, "Sharing", .Approve)
     let looked = data.MissionRow { next: [.ApproveAnyway, .SendBack], ..of.clone() }
     assert steps(id(1), [looked.clone()], [], base.Moment { ms: NOW }).is_empty()
     assert under_way([looked.clone(), mission(22, "Offline", .Planning, 2)], [], base.Moment { ms: NOW }) == [1, 0]
     // Once the review is in it does, with changes asked for too.
-    for (next, verdict) in [(data.Press.Approve, data.Verdict.Pass), (.ApproveAnyway, .NeedsWork)] {
-        let row = data.MissionRow { next: [next.clone()], verdict: .Some(verdict), ..of.clone() }
+    for verdict in [data.Verdict.Pass, .NeedsWork] {
+        let row = data.MissionRow { next: [.Approve], verdict: .Some(verdict), ..of.clone() }
         same(told(steps(id(1), [row], [], base.Moment { ms: NOW })), "Approve the plan: Sharing")
     }
+    assert steps(id(1), [data.MissionRow { next: [.SendBack], verdict: .Some(.Blocked), ..of.clone() }], [], base.Moment { ms: NOW }).is_empty()
 }
 
 test "a card is a step once its coordinator has had it long enough, and says what its agent said" {

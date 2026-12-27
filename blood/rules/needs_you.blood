@@ -91,6 +91,8 @@ priv fn mission_asks(mut ranked: Vec<(u32, data.ActionItem)>, board: data.Board,
     }
     let revision: u32 = m.plan_revision ?? 0
     if m.phase == .Approve {
+        // Nobody is asked for what would be refused.
+        if m.approval_problem(board.minion.is_some()) != "" { return }
         ranked.push((1, action(board, .Approve, "plan", id, "$revision", true, .Some(m.review_requested_at ?? m.updated_at), .Approve { mission: m.id, title, revision, amendment: .None })))
         return
     }

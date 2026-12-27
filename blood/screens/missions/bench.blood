@@ -45,14 +45,14 @@ fn has_focus(m: data.Mission) -> bool {
 /// How much of `whole` the chat gets while it is open.
 fn chat_height(whole: f32, focus: bool) -> f32 { if focus { std.num.max(whole * 0.44, 210.0) } else { std.num.max(whole * 0.68, 260.0) } }
 
-/// "Mate · D5": what it does goes before what it waits for.
-fn mate_words(m: data.Mission, mate: Mate) -> (str, kit.Tone) {
-    if mate.gets != "" { return (mate.gets.clone(), .Green) }
-    if mate.sends { return ("Mate · sending", .Accent) }
-    if mate.works { return ("Mate · updating", .Accent) }
-    if m.questions.len() > 0 { return ("Mate · D${m.next_decision_number()}", .Amber) }
-    if m.phase == .Approve { return ("Mate · approve", .Amber) }
-    ("Mate · ready", if mate.waits { .Amber } else { .TextFaint })
+/// "Mate · D5": what it does goes before what it waits for. With no tone it waits for the user.
+fn mate_words(row: data.MissionRow, mate: Mate) -> (str, Option<kit.Tone>) {
+    if mate.gets != "" { return (mate.gets.clone(), .Some(.Green)) }
+    if mate.sends { return ("Mate · sending", .Some(.Accent)) }
+    if mate.works { return ("Mate · updating", .Some(.Accent)) }
+    if row.mission.questions.len() > 0 { return ("Mate · D${row.mission.next_decision_number()}", .None) }
+    if row.may_approve() { return ("Mate · approve", .None) }
+    ("Mate · ready", if mate.waits { .None } else { .Some(.TextFaint) })
 }
 
 /// Whether the mission on show can have a workbench.

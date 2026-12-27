@@ -372,8 +372,11 @@ test "a folded mission keeps what it waits for in reach, and says what goes on" 
     r.page.missions[1].next = [.Continue { wave: 3, stages: ["S3"], shared: false }]
     r.news()
     assert r.shows("Continue S3")
+    // The minion still reviews this plan, so nothing asks for it.
     r.press("Light the pier")
-    assert !r.shows("Approve the plan?")
+    assert !r.shows("Approve the plan?") && !r.shows("Review plan")
+    r.page.missions[0].next = [.Approve, .SendBack]
+    r.news()
     r.press("Review plan")
     assert r.shows("Approve the plan?")
 }

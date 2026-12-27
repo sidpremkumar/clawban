@@ -29,7 +29,7 @@ test "a review from before there were lenses counts" {
         "review":{"verdict":"needs_work","summary":"No error path","findings":["S1: time-out"],"by":"minion","at":"2026-02-02T10:00:00Z"}"#)?
     w.gets_minion()
     w.set(m)
-    assert is_reviewed(m) && w.does(.User, .Approve { mission: mission_id(), plan_revision: .None, skip_review: false }) == ""
+    assert m.is_reviewed() && w.does(.User, .Approve { mission: mission_id(), plan_revision: .None, skip_review: false }) == ""
 }
 
 test "a mission with everything in it survives a save" {

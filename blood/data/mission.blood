@@ -220,6 +220,29 @@ pub fn Phase.is_started(phase: Phase) -> bool { !(phase is .Proposed | .Done | .
 /// The phase as the user sees it: a build whose mate asks something is planned again.
 pub fn Mission.phase_label(m: Mission) -> str { (if m.phase == .Build && !m.questions.is_empty() { Phase.Planning } else { m.phase }).label() }
 
+/// What counts of a review: the worst of its own verdict and its lenses'.
+pub fn Review.effective(review: Review) -> Verdict {
+    let out: Verdict = review.verdict
+    for lens in review.lenses {
+        if lens.value.verdict == .Blocked || (lens.value.verdict == .NeedsWork && out == .Pass) { out = lens.value.verdict }
+    }
+    out
+}
+
+/// The review is of the plan as it is. A mission from before plans had revisions counts any.
+pub fn Mission.is_reviewed(m: Mission) -> bool {
+    m.review is .Some(review) && (m.plan_revision.is_none() || review.value.plan_revision == m.plan_revision)
+}
+
+/// Why the user can't approve its plan now, or "". `needs_review`: the board has a minion, and the user didn't say to go on without its word. Nobody goes
+/// ahead of one that blocks. What asks the user for it and what does it both go by this.
+pub fn Mission.approval_problem(m: Mission, needs_review: bool) -> str {
+    if m.phase != .Approve || m.stages.is_empty() { return "There is no plan to approve." }
+    if m.review is .Some(review) && review.value.effective() == .Blocked { return "The review blocked this plan. It has to be revised first." }
+    if needs_review && !m.is_reviewed() { return "The minion hasn't reviewed this plan yet." }
+    ""
+}
+
 /// Whether the user is reading its plan, or the new one of an amendment. Nothing may change under their eyes then.
 pub fn Mission.is_being_read(m: Mission) -> bool { m.phase == .Approve || m.amendments.any { a => a.value.status == .Pending } }
 

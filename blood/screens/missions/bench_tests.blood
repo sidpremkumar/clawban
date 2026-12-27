@@ -174,11 +174,14 @@ test "how far a mission is and what its mate does are in a few words" {
     // What it does goes before what it waits for.
     row.mission.phase = .Planning
     let idle = Mate {}
-    assert mate_words(row.mission, idle).0 == "Mate · ready"
+    assert mate_words(row, idle).0 == "Mate · ready"
     row.mission.phase = .Approve
-    assert mate_words(row.mission, idle).0 == "Mate · approve"
+    // The minion still reviews it.
+    assert row.in_review() && mate_words(row, idle).0 == "Mate · ready" && mate_words(row, idle).1 == .Some(.TextFaint)
+    row.next = [.Approve, .SendBack]
+    assert mate_words(row, idle).0 == "Mate · approve" && mate_words(row, idle).1.is_none()
     row.mission.questions = [json.keep(data.Question { id: samples.id(71), question: "Which lamps?" })]
-    assert mate_words(row.mission, idle).0 == "Mate · D1" && mate_words(row.mission, Mate { works: true }).0 == "Mate · updating" && mate_words(row.mission, Mate { works: true, sends: true }).0 == "Mate · sending"
+    assert mate_words(row, idle).0 == "Mate · D1" && mate_words(row, Mate { works: true }).0 == "Mate · updating" && mate_words(row, Mate { works: true, sends: true }).0 == "Mate · sending"
     // Criteria that were met on an older commit are counted apart.
     let one = row.mission.acceptance[0].value.clone()
     row.mission.acceptance = [json.keep(data.Acceptance { id: "AC-$n", status: if n == 4 { .Superseded } else if n == 3 { .Failing } else { .Passing }, ..one.clone() }) for n in 1..5u64]
