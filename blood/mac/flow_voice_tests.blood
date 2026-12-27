@@ -391,3 +391,50 @@ test "voice speaks concrete summaries for status, navigation, action drafts, and
     r.came(.Ended { n: assist_n, how: .Did(data.Answer { made: [], notes: [std.json.encode<data.BarReply>(reply)] }) })
     assert r.voices() == [.Say { text: "Garden has one waiting mission and Harbour has Rotate the lamps running." }]
 }
+
+test "Settings Voice preview, MLX Audio check/allow, and refocus auto-recheck wire cleanly through mac" {
+    let r = with_voice(data.SettingsVoice { stt_backend: .Apple, tts_backend: .Apple })
+    let _ = r.voices()
+    let _ = r.voice_work()
+
+    // Open Settings and navigate to Voice page via rail -> checks MLX Audio once.
+    r.hear(.Do { it: .Settings })
+    r.hear(.Prefs { what: .Page { id: "voice" } })
+    let checks = r.voice_work()
+    assert checks.len() == 1 && checks[0].1 == .Check { with: .MlxAudio, speaks: true }
+    assert r.a.window.prefs.open[0].around.mlx_tts == .Checking
+
+    // Simulate MLX Audio missing on disk.
+    r.came(.Ended { n: checks[0].0, how: .Refused(data.Refused { why: "mlx_audio.tts.generate isn't on this Mac." }) })
+    assert r.a.window.prefs.open[0].around.mlx_tts is .Missing(_)
+
+    // Preview Apple speaks locally through Apple TTS immediately.
+    let _ = r.voices()
+    r.hear(.Prefs { what: .Wish(.PreviewVoice { backend: .Apple, voice: .Default }) })
+    assert r.voices() == [.Say { text: VOICE_PREVIEW_TEXT.clone() }]
+
+    // Returning to Clawban from Terminal (VoiceHost activated) updates Apple voice info and auto-rechecks MLX Audio.
+    r.hear(.VoiceHost { apple: screens.settings.AppleVoiceInfo { name: "Zoe (Premium)", enhanced: true }, activated: true })
+    assert r.a.window.prefs.open[0].around.apple_voice == screens.settings.AppleVoiceInfo { name: "Zoe (Premium)", enhanced: true }
+    let rechecks = r.voice_work()
+    assert rechecks.len() == 1 && rechecks[0].1 == .Check { with: .MlxAudio, speaks: true }
+
+    // Now MLX Audio is installed and awaits SHA-256 allow.
+    r.came(.Ended { n: rechecks[0].0, how: did(["mlx_audio.tts.generate", "/Users/ada/.local/bin/mlx_audio.tts.generate", "deadbeef01234567"]) })
+    assert r.a.window.prefs.open[0].around.mlx_tts is .NeedsAllow { .. }
+
+    // User clicks Allow MLX Audio -> emits VoiceWork.Allow and transitions to Ready without closing Settings.
+    r.hear(.Prefs { what: .Wish(.AllowMlxAudio) })
+    let allows = r.voice_work()
+    assert allows.len() == 1 && allows[0].1 == .Allow { tool: "mlx_audio.tts.generate", path: "/Users/ada/.local/bin/mlx_audio.tts.generate", sha256: "deadbeef01234567" }
+    r.came(.Ended { n: allows[0].0, how: did([]) })
+    assert r.a.window.prefs.open[0].around.mlx_tts == .Ready && r.a.window.prefs.is_open()
+
+    // Now 1-click Preview of Kokoro Nova dispatches VoiceWork.Speak with closed voice enum.
+    let _ = r.voices()
+    r.hear(.Prefs { what: .Wish(.PreviewVoice { backend: .MlxAudio, voice: .KokoroNova }) })
+    let speaks = r.voice_work()
+    assert speaks.len() == 1 && speaks[0].1 == .Speak { with: .MlxAudio, text: VOICE_PREVIEW_TEXT.clone(), voice: .KokoroNova }
+    r.came(.Ended { n: speaks[0].0, how: did([]) })
+    assert r.voices() == [.Play]
+}

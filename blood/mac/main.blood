@@ -23,6 +23,7 @@ pub enum Msg {
     Took { what: shell.Took }
     /// Whether Hex.app is currently running and bound to Option.
     HexOption { is: bool }
+    VoiceHost { apple: screens.settings.AppleVoiceInfo, activated: bool }
     Bridge { what: screens.bridge.In }
     Workshop { what: screens.workshop.In }
     WorkshopTick
@@ -438,6 +439,13 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.hears.hex_option = is
                 a.window.names_key()
             }
+            .VoiceHost { apple, activated } => {
+                a.window.hears.apple_voice = apple.clone()
+                a.window.sync_voice_around()
+                if activated && a.window.prefs.open.any({ s => s.page == "voice" }) && !(a.window.hears.mlx_tts is .Ready) {
+                    a.window.check_mlx_tts()
+                }
+            }
             .Bridge { what } => a.ask_bridge(mut cmds) { mut s, mut asked => s.on(what.clone(), mut asked) }
             .Card { what } => a.on_card(what, mut cmds)
             .Folder { path } => a.window.took_folder(path)
@@ -450,7 +458,10 @@ impl shell.App<Win, Msg> for Mac {
             .Shot { slot, why } => a.window.shot(slot, why)
             .Missions { what } => a.on_missions(what.clone(), mut cmds)
             .Inbox { what } => a.on_inbox(what.clone(), mut cmds)
-            .Prefs { what } => a.ask_prefs(mut cmds) { mut s, mut asked => s.on(what.clone(), mut asked) }
+            .Prefs { what } => {
+                a.ask_prefs(mut cmds) { mut s, mut asked => s.on(what.clone(), mut asked) }
+                if what is .Page { id: "voice" } { a.window.maybe_check_voice_page() }
+            }
             .Canvases { at, what } => a.on_canvases(at, what.clone(), mut cmds)
             .Yard { what } => a.on_yard(what.clone(), mut cmds)
             .Pulls { what } => a.on_pulls(what.clone(), mut cmds)
@@ -785,6 +796,13 @@ priv fn turn(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, hand: |mut Mac, mu
     goes_on
 }
 
+priv fn read_apple_voice_raw() -> str needs { shell.Native } {
+    let buf: [u8; 256] = [0; 256]
+    let n = shell.Native.voice_apple_info(mut buf)
+    if n == 0 || n > 256 { return "" }
+    std.text.from_utf8_lossy(buf[0..n])
+}
+
 /// The window in front of an engine, until the app quits.
 fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, prefs: Option<store.Prefs<Left>>, times: std.sync.Channel<ForLogs>, trouble: str) needs { Screen, Started, shell.Links, shell.Notices, shell.Stages, shell.Waker, shell.Watch, update.Sparkle, std.sys.Clock, std.sys.Env } {
     let minute: i64 = 0
@@ -794,6 +812,7 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
     let is_up = false
     let (ear, key) = (VoiceEar.new(), "")
     let hex_uses_option = false
+    let (apple_voice_raw, voice_active_seq): (str, u64) = ("", 0)
     let (stand, well): (Stand, Well) = (.Starting, Well {})
     while turn(mut l, mut s, { mut a, mut saving =>
         stand = a.window.stand.clone()
@@ -844,6 +863,18 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
         if hex_option != hex_uses_option {
             hex_uses_option = hex_option
             told.push(.HexOption { is: hex_option })
+        }
+        if !is_played() {
+            let seq = shell.Native.voice_active_seq()
+            let activated = seq != voice_active_seq
+            if activated || apple_voice_raw == "" {
+                let raw = read_apple_voice_raw()
+                if activated || raw != apple_voice_raw {
+                    apple_voice_raw = raw.clone()
+                    voice_active_seq = seq
+                    told.push(.VoiceHost { apple: screens.settings.parse_apple_voice_info(raw), activated })
+                }
+            }
         }
         let now = base.Moment.at(std.sys.Clock.wall())
         if now.ms / 60_000 != minute {

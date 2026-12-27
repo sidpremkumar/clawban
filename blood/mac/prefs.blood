@@ -66,6 +66,8 @@ fn Mac.new_setup(mut a: Mac, at: ui.Id) -> screens.settings.Screen {
     s.around.alerts = a.window.prefs.alerts
     s.around.updates = a.window.updating.on_show()
     s.around.hex_option = a.window.hears.hex_option
+    s.around.mlx_tts = a.window.hears.mlx_tts.clone()
+    s.around.apple_voice = a.window.hears.apple_voice.clone()
     if a.window.prefs.page is .Some((page, revision)) { s.show(page, revision) }
     a.window.prefs.turn += 1
     a.window.prefs.does.push(.Look)
@@ -191,7 +193,10 @@ fn Window.heed_prefs(mut w: Window) {
             }
             // What is wrong stays there until it is mended, and why it still is comes over the window.
             .Wish(.CheckFiles) => w.act(.App(.SaveAgain))
-            .Wish(.TestVoice) => w.speaks_answer("Clawban voice assistant ready.")
+            .Wish(.TestVoice) => w.speaks_answer(VOICE_PREVIEW_TEXT)
+            .Wish(.PreviewVoice { backend, voice }) => w.preview_voice(backend, voice)
+            .Wish(.CheckMlxAudio) => w.check_mlx_tts()
+            .Wish(.AllowMlxAudio) => w.allow_mlx_tts()
         }
     }
 }
