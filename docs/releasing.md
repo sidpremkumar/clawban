@@ -184,12 +184,44 @@ The run summary shows both plans and the links.
   runs after it (above).
 - Of several pushes to `main` in a row only the newest is checked: a newer push cancels the check of an older one, and the plan compares with the
   last published build, so nothing is lost. A release that has begun is never cancelled.
+- **What was just proven isn't run again** ([below](#what-the-release-check-leaves-out-as-proven)).
 - **Room**: before the check, and again before the beta, `blood/scripts/pack/space.sh` looks at how much of the disk is free. With less than a release
   needs, the run ends there and says so. It asks for 8 GB: measured from nothing on a developer's Mac, the check took 2.8 GB at once, and the release 3.3
   without the zip and the copy that `publish.sh` unpacks.
 - **Every run builds from nothing**: right after the checkout, and at its end, also after a failure, each job removes `blood/build` in its own checkout with
   `blood/scripts/pack/clear.sh`, and at its end the folder with Blood itself. The script removes no other path, and nothing that is a link or that git
   tracks or doesn't ignore: then it says so and leaves it. The log says what was free before and after, and how much went.
+
+### What the release check leaves out as proven
+
+A PR's check merges its PRs onto `main`, so once all of a bundle are merged, `main` has the very tree that was checked. Its release check doesn't run the
+same steps on it again (`blood/scripts/proofs.py`).
+
+- **The proof**: a check of `ci.yml` or `release.yml` that was green as a whole leaves a small file for each step that was right at its first run, in a folder
+  of the build Mac's user, outside the checkouts. Nothing in a PR's text, a comment or on GitHub counts. A PR's code runs as that user and could write
+  there, as it could already make its own check green: that is why PRs from forks never run.
+- **What it holds for**: the same Blood, macOS and clang, for 7 days, and
+  - `deps`, `map`, `guard`, `check`, `lint` and `build`: exactly the same tree of the whole repo;
+  - `publishing`, `pack` and `recover`: the same content of all that they read, below. So they are left out also when a merge changed other things.
+- **Everything else runs as before**: no proof, another tree, a red check, a step that was right only when run again alone, a damaged or old file, one that
+  somebody else could have written, something not committed, or an error in the script itself. A step that fails loses its proof.
+- **The log says it**: `left STEP:` with why, how long ago and in which run. `proven for tree` names what a check leaves behind.
+- **To run everything once more**: Actions → CI → Run workflow without `bundle` runs all of `check.sh` on a branch, whatever is proven.
+
+| Step | What it protects | What it reads |
+|---|---|---|
+| `publishing` | the workflows, the plans, and `publish.sh` and `promote.sh`: that a beta or a release goes out only when it should, and whole | `.github`, `scripts`, `blood/scripts`, `blood/pack`, the names of all files in `blood/`, and what each package there uses |
+| `pack` | that `pack.sh` makes a right app, and that `pack/check.sh` finds a wrong one | `blood/pack`, `blood/scripts/pack` |
+| `recover` | that the guard opens the app again after a crash, once, and not after a normal end | all of `blood/`, as Blood reads the whole workspace for its two programs |
+
+All three also hang on `check.sh`, `facts.py` and `proofs.py`. Who makes one of them read something else adds that to `READS`
+in `proofs.py`.
+
+**What the job `release` does is never left out**: whom the engine listens to, and building, signing, checking and publishing the beta itself. It goes by no proof.
+
+**The place on the build Mac**: a release check with nothing left but some of `publishing`, `pack` and `recover` takes no place, so it neither waits for a PR's
+check nor holds up the next. These build only two small programs with Blood, and run beside other steps in a PR's check too. With more left, it waits for the
+place as before, and goes first. The place is free again when the check ends: the job `release` never held one.
 
 ## Stopping releases
 
