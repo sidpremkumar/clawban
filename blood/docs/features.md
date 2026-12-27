@@ -394,6 +394,7 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asks that every line says "merged", 
 | Where a board's agents work stands over the board only when that is another project or branch than usual | 8 | Backlog 1 | merged | 15 / 15 |
 | A pull request that a chat names by its number has its title behind it | 8 | Backlog 1 | merged | 45 / 20 |
 | An agent's approval is declined with a reason, on the card, in the chat, the Inbox and the Bridge | 8 | Backlog 1 | merged | 35 / 60 |
+| A card without an agent, whose parent or a parent of that has one, says "With: " and that card with how its agent does, in place of Start; a press opens it. In review there is no Start on the card either. Its menu and its page still start one, with a word that the other agent may already do it | 8 | Backlog | being built | 75 / 120 |
 
 ## Known limits
 

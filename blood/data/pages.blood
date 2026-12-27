@@ -443,6 +443,23 @@ pub fn Stuck.shows(stuck: Stuck, at: base.Moment) -> bool { if stuck is .Item { 
     pub stuck: Vec<Stuck> = []
 }
 
+pub fn BoardPage.place(page: BoardPage, card: base.Id<base.of.Card>) -> Option<u64> { page.cards.view_of().find_index({ row => row.id == card }) }
+
+/// The nearest card over `row` whose agent may do that one's work too, by its place in `cards`: its parent, or a parent of that. `place` finds a card there.
+/// One whose thread or pane is gone has nobody.
+pub fn BoardPage.agent_over(page: BoardPage, row: CardRow, place: |base.Id<base.of.Card>| -> Option<u64>) -> Option<u64> {
+    let up = row.parent
+    // Two cards may each say that they are part of the other.
+    for _ in 0..page.cards.len() {
+        let ix = place(up?)?
+        let whole: view CardRow = page.cards[ix]
+        if whole.id == row.id { return .None }
+        if page.starting.contains(whole.id) || whole.agent is .Some(status) && status != .Missing { return .Some(ix) }
+        up = whole.parent
+    }
+    .None
+}
+
 @derive(std.Json, Eq) pub struct CardPage {
     pub card: Card, pub children: Vec<CardRow> = []
     /// What the agent waits with.

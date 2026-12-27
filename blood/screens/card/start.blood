@@ -169,6 +169,8 @@ priv fn Screen.can_place(s: Screen, k: Known) -> bool { !k.has_place && (s.aroun
 
 /// What has the keyboard when a card without an agent opens.
 fn Screen.first_of_start(s: Screen, k: Known) -> ui.Id {
+    // Return on a card that just opened starts no second agent on the same work.
+    if k.with.is_some() { return s.button(.More) }
     if s.can_start(k) { s.part("agent").child("go").child("start").child("press") } else if s.can_place(k) { s.button(.Place) } else { s.button(.More) }
 }
 
@@ -264,8 +266,9 @@ fn draw_start(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
     let hears = if issue.is_some() && !s.start.choices.skips_ticket { "Linear ticket" } else { "card" }
     let tip = if !k.has_place { if rex { "Pick a local git repository first." } else { "Pick a T3 Code project first." } }
         else if s.lacks_linear(k) { data.NO_LINEAR } else { "Starts a ${if rex { "Rex pane" } else { "thread" }} with the $hears as the prompt." }
+    if k.with is .Some(row) { note(mut v, "with", "The agent on ${row.issue.clone() ?? base.cut_after(row.title, PARENT)} may already do this. Start one here only if this card needs its own.", .TextDim, t) }
     v.row("go", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-        kit.button(mut v, "start", if busy { if rex { "Starting Rex pane…" } else { "Starting thread…" } } else if rex { "Start in Rex" } else { "Start agent" }, kit.ButtonLook { kind: .Primary, icon: "play.fill", busy, disabled: !s.can_start(k), tip }, t, .Start { what: .Go })
+        kit.button(mut v, "start", if busy { if rex { "Starting Rex pane…" } else { "Starting thread…" } } else if rex { "Start in Rex" } else { "Start agent" }, kit.ButtonLook { kind: filled(k.with.is_none()), icon: "play.fill", busy, disabled: !s.can_start(k), tip }, t, .Start { what: .Go })
         if k.take_over_target().is_some() {
             kit.button(mut v, "take_over", "Take Over", kit.ButtonLook { kind: .Plain, icon: "wrench.and.screwdriver", tip: "Boot and open this card's branch World in Workshop as Owned" }, t, .Act { act: .TakeOver })
         }
