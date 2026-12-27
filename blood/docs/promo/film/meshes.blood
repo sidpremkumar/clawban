@@ -1,0 +1,191 @@
+/// Procedural 3D sculpted meshes for the Clawban Obsidian Forge launch promo film.
+/// Built once into `Geometry3D` before rendering; every frame instances them deterministically.
+namespace bloodshot.clawban_launch
+
+priv struct PromoMeshes {
+    sweep: bloodshot.MeshId
+    card: bloodshot.MeshId
+    // Scene 1: Command Center monolith
+    monolith_frame: bloodshot.MeshId
+    monolith_rim: bloodshot.MeshId
+    monolith_screen: bloodshot.MeshId
+    monolith_stand: bloodshot.MeshId
+    // Scene 2: Sculpted 3D Option (⌥) keycap + housing + 3D voice wave rods
+    keycap_housing: bloodshot.MeshId
+    keycap_skirt: bloodshot.MeshId
+    keycap_body: bloodshot.MeshId
+    keycap_top_plate: bloodshot.MeshId
+    keycap_rim_glow: bloodshot.MeshId
+    keycap_led: bloodshot.MeshId
+    wave_rod: bloodshot.MeshId
+    // Scene 3: Workshop Try it & Compare panes
+    ws_frame: bloodshot.MeshId
+    ws_screen: bloodshot.MeshId
+    ws_divider: bloodshot.MeshId
+    // Scene 4: Time Strip tactile console & playhead
+    strip_chassis: bloodshot.MeshId
+    strip_plate: bloodshot.MeshId
+    strip_rail: bloodshot.MeshId
+    strip_tick: bloodshot.MeshId
+    flow_bar: bloodshot.MeshId
+    playhead_tab: bloodshot.MeshId
+    playhead_laser: bloodshot.MeshId
+    // Scene 5: Sculpted 3D Obsidian Forge Emblem
+    forge_outer_seg: bloodshot.MeshId
+    forge_inner_ring: bloodshot.MeshId
+    forge_peak: bloodshot.MeshId
+    forge_bar: bloodshot.MeshId
+    forge_core: bloodshot.MeshId
+}
+
+/// Builds a `+Z`-facing unit screen quad (`[-w/2, +w/2] x [-h/2, +h/2]`) with crisp `[0, 1]` UVs.
+priv fn screen_quad(w: f32, h: f32) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let hw = w * 0.5
+    let hh = h * 0.5
+    m.vertex(v(-hw, -hh, 0.0), v(0.0, 0.0, 1.0), 0.0, 0.0)
+    m.vertex(v(hw, -hh, 0.0), v(0.0, 0.0, 1.0), 1.0, 0.0)
+    m.vertex(v(-hw, hh, 0.0), v(0.0, 0.0, 1.0), 0.0, 1.0)
+    m.vertex(v(hw, hh, 0.0), v(0.0, 0.0, 1.0), 1.0, 1.0)
+    m.triangle(0, 1, 2)
+    m.triangle(2, 1, 3)
+    m
+}
+
+/// Builds a `+Y`-facing flat plate (`[-w/2, +w/2] x [-d/2, +d/2]`) so top-down textures read upright.
+priv fn top_plate_quad(w: f32, d: f32) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let hw = w * 0.5
+    let hd = d * 0.5
+    // Bottom of texture (v=0) is toward +Z (near viewer); top of texture (v=1) is toward -Z (far edge).
+    m.vertex(v(-hw, 0.0, hd), v(0.0, 1.0, 0.0), 0.0, 0.0)
+    m.vertex(v(hw, 0.0, hd), v(0.0, 1.0, 0.0), 1.0, 0.0)
+    m.vertex(v(-hw, 0.0, -hd), v(0.0, 1.0, 0.0), 0.0, 1.0)
+    m.vertex(v(hw, 0.0, -hd), v(0.0, 1.0, 0.0), 1.0, 1.0)
+    m.triangle(0, 1, 2)
+    m.triangle(2, 1, 3)
+    m
+}
+
+/// Extruded rounded rectangle centered in XZ, thickness along Y (lying flat on the desk).
+priv fn flat_rounded_slab(w: f32, d: f32, h: f32, corner_r: f32, bevel: f32) -> bloodshot.Mesh3D {
+    let pts = bloodshot.rounded_rect_pts(w, d, corner_r, 8u64)
+    let m = bloodshot.Mesh3D.extrude_polygon(pts.view_of(), [], bloodshot.ExtrudeOptions {
+        depth: h, bevel, bevel_segments: 3u32, centered: true
+    })
+    bloodshot.mesh_transform(mut m, bloodshot.Transform3D {}.pitch(-std.f32.PI * 0.5))
+    m
+}
+
+/// Extruded hollow rounded bezel lying flat in XZ with a rectangular inner cutout.
+priv fn flat_bezel(outer_w: f32, outer_d: f32, inner_w: f32, inner_d: f32, h: f32, r_out: f32, r_in: f32, bevel: f32) -> bloodshot.Mesh3D {
+    let outer = bloodshot.rounded_rect_pts(outer_w, outer_d, r_out, 8u64)
+    let inner = bloodshot.rounded_rect_pts(inner_w, inner_d, r_in, 8u64)
+    let holes: Vec<Vec<bloodshot.Point2>> = [move inner]
+    let m = bloodshot.Mesh3D.extrude_polygon(outer.view_of(), holes.view_of(), bloodshot.ExtrudeOptions {
+        depth: h, bevel, bevel_segments: 2u32, hole_bevel: .Some(bevel * 0.5), centered: true
+    })
+    bloodshot.mesh_transform(mut m, bloodshot.Transform3D {}.pitch(-std.f32.PI * 0.5))
+    m
+}
+
+/// Extruded vertical display bezel facing +Z with recessed screen cutout.
+priv fn display_frame(w: f32, h: f32, depth: f32, corner_r: f32, bevel: f32) -> bloodshot.Mesh3D {
+    let pts = bloodshot.rounded_rect_pts(w, h, corner_r, 8u64)
+    bloodshot.Mesh3D.extrude_polygon(pts.view_of(), [], bloodshot.ExtrudeOptions {
+        depth, bevel, bevel_segments: 3u32, centered: true
+    })
+}
+
+/// Thin glowing perimeter rim around a display or keycap.
+priv fn display_rim(w: f32, h: f32, border: f32, depth: f32, corner_r: f32) -> bloodshot.Mesh3D {
+    let outer = bloodshot.rounded_rect_pts(w, h, corner_r, 8u64)
+    let inner = bloodshot.rounded_rect_pts(w - border * 2.0, h - border * 2.0, std.f32.max(0.01, corner_r - border), 8u64)
+    let holes: Vec<Vec<bloodshot.Point2>> = [move inner]
+    bloodshot.Mesh3D.extrude_polygon(outer.view_of(), holes.view_of(), bloodshot.ExtrudeOptions {
+        depth, bevel: depth * 0.18, bevel_segments: 1u32, hole_bevel: .Some(0.0), centered: true
+    })
+}
+
+/// Sculpted 3D hardware keycap body (slightly tapered mechanical profile with chamfered top lip).
+priv fn sculpted_keycap_body() -> bloodshot.Mesh3D {
+    // Two stacked beveled tiers joined smoothly: tapered dark lower body + crisp beveled upper crown
+    let m = flat_rounded_slab(1.18, 1.18, 0.24, 0.18, 0.035)
+    let crown = flat_rounded_slab(1.06, 1.06, 0.20, 0.15, 0.045)
+    m.push_mesh(crown, bloodshot.Transform3D.at(v(0.0, 0.16, 0.0)))
+    m
+}
+
+/// Sculpted 3D Obsidian Forge triangular peak with hollow center window (exact 3D elevation of `emblem.blood`).
+priv fn forge_peak_mesh() -> bloodshot.Mesh3D {
+    let outer: Vec<bloodshot.Point2> = [
+        bloodshot.pt2(0.0, 0.92)
+        bloodshot.pt2(-0.82, -0.50)
+        bloodshot.pt2(0.82, -0.50)
+    ]
+    let inner: Vec<bloodshot.Point2> = [
+        bloodshot.pt2(0.0, 0.62)
+        bloodshot.pt2(-0.55, -0.34)
+        bloodshot.pt2(0.55, -0.34)
+    ]
+    let holes: Vec<Vec<bloodshot.Point2>> = [move inner]
+    bloodshot.Mesh3D.extrude_polygon(outer.view_of(), holes.view_of(), bloodshot.ExtrudeOptions {
+        depth: 0.22, bevel: 0.035, bevel_segments: 3u32, hole_bevel: .Some(0.02), centered: true
+    })
+}
+
+/// One arc segment of the outer dashed Obsidian Forge ring (facing +Z, rotated around Z).
+priv fn forge_ring_segment() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D.arc_shell(bloodshot.ArcShellOptions {
+        r_inner: 1.24, r_outer: 1.33, height: 0.10, start_rad: -0.075, sweep_rad: 0.15, segments: 6u64
+    })
+    bloodshot.mesh_transform(mut m, bloodshot.Transform3D {}.pitch(std.f32.PI * 0.5))
+    m
+}
+
+/// Continuous inner brushed-steel ring of the Obsidian Forge emblem (facing +Z).
+priv fn forge_inner_ring_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D.ring(0.88, 0.95, 0.11, 0.018, 128u64)
+    bloodshot.mesh_transform(mut m, bloodshot.Transform3D {}.pitch(std.f32.PI * 0.5))
+    m
+}
+
+priv fn build_meshes(mut g: bloodshot.Geometry3D) -> PromoMeshes {
+    let keycap_rim = flat_bezel(1.09, 1.09, 1.03, 1.03, 0.022, 0.15, 0.13, 0.004)
+    let forge_bar = bloodshot.Mesh3D.slab_segs(v(0.76, 0.085, 0.16), 0.025, 2u64)
+    PromoMeshes {
+        sweep: g.add(bloodshot.Mesh3D.cyclorama(42.0, 14.0, -14.0, 5.5, 16.0))
+        card: g.add(bloodshot.Mesh3D.panel())
+        // Scene 1 monolith (16:10 aspect 3.84 x 2.40 screen)
+        monolith_frame: g.add(display_frame(4.12, 2.66, 0.18, 0.16, 0.032))
+        monolith_rim: g.add(display_rim(4.14, 2.68, 0.035, 0.12, 0.165))
+        monolith_screen: g.add(screen_quad(3.84, 2.40))
+        monolith_stand: g.add(flat_rounded_slab(1.75, 0.85, 0.09, 0.12, 0.022))
+        // Scene 2 Option keycap hardware
+        keycap_housing: g.add(flat_bezel(4.60, 2.15, 1.30, 1.30, 0.34, 0.28, 0.20, 0.035))
+        keycap_skirt: g.add(flat_rounded_slab(1.22, 1.22, 0.22, 0.18, 0.02))
+        keycap_body: g.add(sculpted_keycap_body())
+        keycap_top_plate: g.add(top_plate_quad(0.92, 0.92))
+        keycap_rim_glow: g.add(move keycap_rim)
+        keycap_led: g.add(bloodshot.Mesh3D.cylinder(0.055, 0.03, 32u64, true))
+        wave_rod: g.add(bloodshot.Mesh3D.slab_segs(v(0.052, 1.0, 0.052), 0.022, 2u64))
+        // Scene 3 Workshop frames
+        ws_frame: g.add(display_frame(3.20, 2.18, 0.12, 0.13, 0.024))
+        ws_screen: g.add(screen_quad(2.98, 1.98))
+        ws_divider: g.add(bloodshot.Mesh3D.slab_segs(v(0.032, 2.38, 0.032), 0.012, 2u64))
+        // Scene 4 Time Strip hardware deck
+        strip_chassis: g.add(flat_rounded_slab(6.40, 2.10, 0.24, 0.18, 0.035))
+        strip_plate: g.add(top_plate_quad(6.00, 1.50))
+        strip_rail: g.add(bloodshot.Mesh3D.slab_segs(v(5.70, 0.035, 0.045), 0.012, 2u64))
+        strip_tick: g.add(bloodshot.Mesh3D.slab_segs(v(0.022, 0.06, 0.18), 0.006, 1u64))
+        flow_bar: g.add(bloodshot.Mesh3D.slab_segs(v(1.0, 0.11, 0.24), 0.032, 2u64))
+        playhead_tab: g.add(flat_rounded_slab(0.68, 0.30, 0.14, 0.07, 0.025))
+        playhead_laser: g.add(bloodshot.Mesh3D.slab_segs(v(0.024, 0.14, 1.72), 0.008, 1u64))
+        // Scene 5 Obsidian Forge emblem
+        forge_outer_seg: g.add(forge_ring_segment())
+        forge_inner_ring: g.add(forge_inner_ring_mesh())
+        forge_peak: g.add(forge_peak_mesh())
+        forge_bar: g.add(move forge_bar)
+        forge_core: g.add(bloodshot.Mesh3D.icosphere(0.145, 2u32))
+    }
+}

@@ -1,0 +1,627 @@
+/// Five-scene 60-second Obsidian Forge storyboard implementation:
+///   1. 00:00-00:12  Quiet caught-up Command Center
+///   2. 00:12-00:25  Sculpted 3D Option (⌥) keycap press + Vermilion reactive voice wave
+///   3. 00:25-00:39  Workshop `Try it` lift & `Compare` split-pane reveal
+///   4. 00:39-00:50  Time Strip tactile playhead scrub
+///   5. 00:50-00:60  Clawban 3D Obsidian Forge logo & tagline finale
+namespace bloodshot.clawban_launch
+
+priv const CUT_S2_MS: u64 = 12_000u64
+priv const CUT_S3_MS: u64 = 25_000u64
+priv const CUT_S4_MS: u64 = 39_000u64
+priv const CUT_S5_MS: u64 = 50_000u64
+
+priv struct PromoTextures {
+    cmd_center: bloodshot.Map3D
+    key_opt: bloodshot.Map3D
+    key_cmd: bloodshot.Map3D
+    key_esc: bloodshot.Map3D
+    ws_card: bloodshot.Map3D
+    ws_left: bloodshot.Map3D
+    ws_right: bloodshot.Map3D
+    strip_plate: bloodshot.Map3D
+}
+
+@derive(Copy)
+priv struct PromoSettings {
+    spp: u32
+    exposure: f32
+    vermilion: f32
+    f_stop: f32
+}
+
+priv struct PromoRig {
+    settings: PromoSettings
+    m: PromoMeshes
+    tex: PromoTextures
+}
+
+// ── Motion & Timing Helpers ──────────────────────────────────────────────────
+
+priv fn ease_snap(u: f32) -> f32 { bloodshot.ease_at(bloodshot.Ease.snap(), ui.clamp01(u)) }
+priv fn ease_whip(u: f32) -> f32 { bloodshot.ease_at(bloodshot.Ease.whip(), ui.clamp01(u)) }
+priv fn ease_glide(u: f32) -> f32 { bloodshot.ease_at(bloodshot.Ease.glide(), ui.clamp01(u)) }
+
+priv fn win(t: f32, start: f32, dur: f32) -> f32 {
+    if dur <= 0.0 { return if t >= start { 1.0 } else { 0.0 } }
+    ui.clamp01((t - start) / dur)
+}
+
+priv fn lerp3(a: bloodshot.V3, b: bloodshot.V3, u: f32) -> bloodshot.V3 {
+    v(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u, a.z + (b.z - a.z) * u)
+}
+
+priv fn cam_focused(eye: bloodshot.V3, target: bloodshot.V3, focus_pt: bloodshot.V3, focal: f32, stop: f32) -> bloodshot.Camera3D {
+    let fwd = target.sub(eye).unit()
+    let dist = std.f32.max(0.25, focus_pt.sub(eye).dot(fwd))
+    bloodshot.Camera3D.photograph(eye, target, dist, 0.24, focal, stop)
+}
+
+priv fn trace_cfg(r: PromoRig, env: bloodshot.V3, key_seed: u64, exposure_mul: f32) -> bloodshot.Trace3D {
+    bloodshot.Trace3D {
+        spp: r.settings.spp
+        bounces: 5u32
+        sample_key: .Some(key_seed)
+        denoise_passes: 3u32
+        coverage_filter: 0.60
+        environment: env
+        exposure: r.settings.exposure * exposure_mul
+        firefly_limit: 16.0
+    }
+}
+
+/// Studio softbox lighting shared across obsidian hardware hero shots.
+priv fn add_obsidian_studio_lights(mut s: bloodshot.Scene3D, card: bloodshot.MeshId, target: bloodshot.V3, key_x: f32, key_flux: f32, rim_flux: f32) {
+    let up = v(0.0, 1.0, 0.0)
+    // Cool-neutral overhead key silk to carve sharp anodized bevel highlights
+    s.aimed_silk(card, bloodshot.AimedSilk {
+        position: v(key_x, 5.4, 3.2), target, up, width: 4.8, height: 2.2
+        flux: v(1.0, 0.99, 0.98).mul(key_flux)
+    })
+    // Crisp cool steel rim kicker from back-right
+    s.aimed_silk(card, bloodshot.AimedSilk {
+        position: v(4.2, 3.6, -2.8), target, up, width: 1.4, height: 3.4
+        flux: v(0.76, 0.86, 1.0).mul(rim_flux)
+    })
+    // Subtle dark-slate left fill to reveal chamfered contours without washing out blacks
+    s.aimed_silk(card, bloodshot.AimedSilk {
+        position: v(-4.6, 2.2, 1.4), target, up, width: 2.6, height: 2.2
+        flux: v(0.72, 0.78, 0.92).mul(rim_flux * 0.34)
+    })
+}
+
+// ── 2D Obsidian Forge HUD Helpers (960 x 540 pt canvas) ──────────────────────
+
+priv fn draw_lower_third(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    id: str,
+    eyebrow: str,
+    headline: str,
+    sub: str,
+    accent: ui.Color,
+    alpha: f32,
+    y_offset: f32,
+) {
+    if alpha <= 0.01 { return }
+    let x0 = 52.0f32
+    let y0 = 432.0f32
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { ty: y_offset, opacity: ui.clamp01(alpha) })
+    let box_rect = ui.Rect.new(x0 - 16.0, y0 - 14.0, 520.0, 84.0)
+    let _ = bloodshot.draw_panel_spec(mut v, "${id}_bg", box_rect, bloodshot.PanelSpec {
+        radius: 12.0, fill: INK_GLASS_BG, border_w: 1.0, border: INK_GLASS_BORDER
+    })
+    let pip = ui.Rect.new(x0, y0 + 4.0, 7.0, 7.0)
+    let _ = bloodshot.draw_panel_spec(mut v, "${id}_pip", pip, bloodshot.PanelSpec { radius: 3.5, fill: accent })
+
+    let eye_st = bloodshot.TypeStyle.new(11.0, ui.FACE_MONO, INK_DIM)
+    let head_st = bloodshot.TypeStyle.new(22.0, ui.FACE_SEMIBOLD, INK_TEXT)
+    let sub_st = bloodshot.TypeStyle.new(13.0, ui.FACE_REGULAR, INK_DIM)
+    stage.type_line(mut v, "${id}_eye", eyebrow, x0 + 14.0, y0, eye_st)
+    stage.type_line(mut v, "${id}_head", headline, x0, y0 + 18.0, head_st)
+    stage.type_line(mut v, "${id}_sub", sub, x0, y0 + 46.0, sub_st)
+    stage.layer_end(v)
+}
+
+priv fn draw_top_watermark(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, id: str, step: str, alpha: f32) {
+    if alpha <= 0.01 { return }
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: ui.clamp01(alpha) })
+    let st = bloodshot.TypeStyle.new(11.0, ui.FACE_MONO, INK_FAINT)
+    stage.type_line(mut v, "${id}_wml", "CLAWBAN · OBSIDIAN FORGE", 52.0, 26.0, st)
+    let w = st.width(step)
+    stage.type_line(mut v, "${id}_wmr", step, 960.0 - 52.0 - w, 26.0, st)
+    stage.layer_end(v)
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// SCENE 1 (00:00 – 00:12): Quiet Caught-Up Command Center
+// ═════════════════════════════════════════════════════════════════════════════
+
+priv fn s1_camera(t: f32, stop: f32) -> bloodshot.Camera3D {
+    let u = ease_glide(win(t, 0.0, 11.5))
+    let eye = lerp3(v(-2.65, 2.35, 7.60), v(0.32, 1.98, 6.45), u)
+    let aim = lerp3(v(0.08, 1.44, 0.0), v(0.0, 1.48, 0.0), u)
+    cam_focused(eye, aim, v(0.0, 1.72, 0.09), 0.46, stop)
+}
+
+priv fn draw_scene_1(r: PromoRig, t: f32, shutter: f32, mut stage: bloodshot.Stage, mut view: ui.View<bloodshot.PreviewMsg>) {
+    let open = s1_camera(t, r.settings.f_stop)
+    let close = s1_camera(t + shutter, r.settings.f_stop)
+    stage.scene3d.begin_shutter(open, close, trace_cfg(r, v(0.016, 0.018, 0.024), 101u64, 1.05))
+
+    // Volcanic glass studio sweep
+    stage.scene3d.instance(r.m.sweep, bloodshot.Transform3D {}, mat_obsidian_floor())
+
+    // Command Center obsidian monolith rising calmly above its brushed stand
+    let wake = bloodshot.smoother(win(t, 0.4, 2.2))
+    let screen_glow = 0.20 + 0.92 * wake
+    let monolith_xf = bloodshot.Transform3D.at(v(0.0, 1.76, 0.0)).pitch(-0.04)
+    let stand_xf = bloodshot.Transform3D.at(v(0.0, 0.06, -0.05))
+    let screen_xf = monolith_xf.compose(bloodshot.Transform3D.at(v(0.0, 0.0, 0.095)))
+
+    stage.scene3d.instance(r.m.monolith_stand, stand_xf, mat_obsidian_chassis())
+    stage.scene3d.instance(r.m.monolith_frame, monolith_xf, mat_obsidian_chassis())
+    stage.scene3d.instance(r.m.monolith_rim, monolith_xf, mat_titanium_bevel())
+    stage.scene3d.instance(r.m.monolith_screen, screen_xf, mat_screen(r.tex.cmd_center, screen_glow))
+
+    // Subtle breathing vermilion status LED along monolith chin ("4 at work")
+    let pulse = 0.55 + 0.45 * std.f32.sin(t * 2.4)
+    let led_xf = monolith_xf.compose(bloodshot.Transform3D.at(v(0.0, -1.26, 0.095)).scaled(1.2, 0.5, 1.2))
+    stage.scene3d.instance(r.m.keycap_led, led_xf, mat_vermilion_emitter(wake * pulse * 3.8 * r.settings.vermilion))
+
+    // Sculpted overhead silk sweep across the titanium bezel
+    let light_u = ease_glide(win(t, 0.0, 12.0))
+    add_obsidian_studio_lights(mut stage.scene3d, r.m.card, v(0.0, 1.65, 0.0), -2.4 + 3.2 * light_u, 128.0, 68.0)
+
+    // 2D Obsidian Forge caption
+    let cap_in = ease_snap(win(t, 2.0, 0.65))
+    let cap_out = 1.0 - bloodshot.smoother(win(t, 11.2, 0.6))
+    let alpha = cap_in * cap_out
+    draw_top_watermark(mut view, mut stage, "s1", "01 / 05 · COMMAND CENTER", alpha)
+    draw_lower_third(mut view, mut stage, "s1_lt", "COMMAND CENTER", "Zero fires. Everything running.", "Calm when caught up. Only what needs you surfaces.", INK_GREEN, alpha, (1.0 - cap_in) * 14.0)
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// SCENE 2 (00:12 – 00:25): Sculpted 3D Option (⌥) Keycap + Vermilion Voice Wave
+// ═════════════════════════════════════════════════════════════════════════════
+
+priv fn s2_press(t: f32) -> f32 {
+    // Crisp tactile depression at 15.0s, held through voice wave, crisp release at 22.5s
+    let down = ease_snap(win(t, 14.78, 0.22))
+    let up = ease_snap(win(t, 22.50, 0.26))
+    ui.clamp01(down - up)
+}
+
+priv fn s2_camera(t: f32, stop: f32) -> bloodshot.Camera3D {
+    let u = ease_glide(win(t, 12.0, 12.5))
+    let press = s2_press(t)
+    let eye = lerp3(v(-2.20, 1.88, 3.92), v(1.25, 1.64, 3.55), u)
+    let aim = v(0.0, 0.46 + 0.12 * press, -0.08)
+    cam_focused(eye, aim, v(0.0, 0.46, 0.16), 0.52, std.f32.max(2.6, stop * 0.70))
+}
+
+priv fn draw_scene_2(r: PromoRig, t: f32, shutter: f32, mut stage: bloodshot.Stage, mut view: ui.View<bloodshot.PreviewMsg>) {
+    let open = s2_camera(t, r.settings.f_stop)
+    let close = s2_camera(t + shutter, r.settings.f_stop)
+    stage.scene3d.begin_shutter(open, close, trace_cfg(r, v(0.012, 0.013, 0.018), 202u64, 1.12))
+
+    stage.scene3d.instance(r.m.sweep, bloodshot.Transform3D {}, mat_obsidian_floor())
+
+    // Machined anodized switch deck housing seated on obsidian surface
+    stage.scene3d.instance(r.m.keycap_housing, bloodshot.Transform3D.at(v(0.0, 0.17, 0.0)), mat_obsidian_chassis())
+    // Dark skirt well beneath hero keycap
+    stage.scene3d.instance(r.m.keycap_skirt, bloodshot.Transform3D.at(v(0.0, 0.14, 0.0)), mat_keycap_skirt())
+
+    // Companion keycaps (⌘ left, esc right) in shallow bokeh for tactile keyboard context
+    let left_xf = bloodshot.Transform3D.at(v(-1.52, 0.38, 0.0))
+    let right_xf = bloodshot.Transform3D.at(v(1.52, 0.38, 0.0))
+    stage.scene3d.instance(r.m.keycap_body, left_xf, mat_keycap_body())
+    stage.scene3d.instance(r.m.keycap_top_plate, bloodshot.Transform3D.at(v(-1.52, 0.642, 0.0)), mat_keycap_top(r.tex.key_cmd))
+    stage.scene3d.instance(r.m.keycap_body, right_xf, mat_keycap_body())
+    stage.scene3d.instance(r.m.keycap_top_plate, bloodshot.Transform3D.at(v(1.52, 0.642, 0.0)), mat_keycap_top(r.tex.key_esc))
+
+    // Hero sculpted 3D Option (⌥) keycap with physical travel & motion blur
+    let press_o = s2_press(t)
+    let press_c = s2_press(t + shutter)
+    let travel = 0.145f32
+    let y_o = 0.39 - press_o * travel
+    let y_c = 0.39 - press_c * travel
+
+    let cap_o = bloodshot.Transform3D.at(v(0.0, y_o, 0.0))
+    let cap_c = bloodshot.Transform3D.at(v(0.0, y_c, 0.0))
+    stage.scene3d.moving_instance(r.m.keycap_body, cap_o, cap_c, mat_keycap_body())
+    stage.scene3d.moving_instance(
+        r.m.keycap_top_plate,
+        bloodshot.Transform3D.at(v(0.0, y_o + 0.262, 0.0)),
+        bloodshot.Transform3D.at(v(0.0, y_c + 0.262, 0.0)),
+        mat_keycap_top(r.tex.key_opt),
+    )
+
+    // Vermilion corner LED + perimeter hairline rim — ignites ONLY while pressed!
+    let live = bloodshot.smoother(press_o)
+    let led_power = live * 11.5 * r.settings.vermilion
+    let rim_power = live * 2.4 * r.settings.vermilion
+    stage.scene3d.moving_instance(
+        r.m.keycap_led,
+        bloodshot.Transform3D.at(v(0.35, y_o + 0.265, -0.35)),
+        bloodshot.Transform3D.at(v(0.35, y_c + 0.265, -0.35)),
+        mat_vermilion_emitter(led_power),
+    )
+    stage.scene3d.moving_instance(
+        r.m.keycap_rim_glow,
+        bloodshot.Transform3D.at(v(0.0, y_o + 0.254, 0.0)),
+        bloodshot.Transform3D.at(v(0.0, y_c + 0.254, 0.0)),
+        if live > 0.02 { mat_vermilion_emitter(rim_power) } else { mat_titanium_bevel() },
+    )
+
+    // Real vermilion point-light bounce onto brushed keycap & obsidian desk when live
+    if live > 0.02 {
+        stage.scene3d.point_light(r.m.card, bloodshot.PointLight3D {
+            position: v(0.0, 0.85, -0.15)
+            intensity: col_vermilion().mul(1.65 * live * r.settings.vermilion)
+            softening2: 0.16
+            radius: 0.18
+        })
+    }
+
+    // 3D Vermilion Reactive Voice Wave: 27 floating sculptural light rods above the pressed keycap
+    let wave_env = bloodshot.smoother(win(t, 15.0, 0.25)) * (1.0 - bloodshot.smoother(win(t, 22.35, 0.35)))
+    let rods = 27u32
+    let span_w = 2.86f32
+    for i in 0u32..rods {
+        let u = i.to_f32() / (rods - 1u32).to_f32()
+        let x = (u - 0.5) * span_w
+        let bell = std.f32.sin(u * std.f32.PI)
+        let speech_a = std.f32.abs(std.f32.sin(u * 9.5 + t * 6.4))
+        let speech_b = std.f32.abs(std.f32.sin(u * 14.0 - t * 4.8))
+        let speech_c = 0.65 + 0.35 * std.f32.sin(t * 9.0 + u * 5.0)
+        let h = 0.04 + wave_env * (0.09 + 0.52 * bell * bell * (0.55 * speech_a + 0.45 * speech_b) * speech_c)
+        let rod_xf = bloodshot.Transform3D.at(v(x, 0.90, -0.78)).scaled(1.0, h, 1.0)
+        let glow = if wave_env > 0.02 { (2.0 + 3.6 * bell * speech_a) * wave_env * r.settings.vermilion } else { 0.0 }
+        let mat = if wave_env > 0.02 { mat_vermilion_emitter(glow) } else { mat_titanium_bevel() }
+        stage.scene3d.instance(r.m.wave_rod, rod_xf, mat)
+    }
+
+    // Sculpted macro studio lighting
+    add_obsidian_studio_lights(mut stage.scene3d, r.m.card, v(0.0, 0.45, 0.0), -1.8 + 0.9 * win(t, 12.0, 13.0), 96.0, 52.0)
+
+    // 2D Voice transcript HUD pill when live + lower-third
+    let hud_in = ease_snap(win(t, 12.6, 0.55))
+    let hud_out = 1.0 - bloodshot.smoother(win(t, 24.2, 0.6))
+    let alpha = hud_in * hud_out
+    draw_top_watermark(mut view, mut stage, "s2", "02 / 05 · HOLD ⌥ TO SPEAK", alpha)
+
+    // Voice transcript pill appears cleanly at top-center while Option is pressed
+    let v_pill = ease_snap(win(t, 15.5, 0.45)) * (1.0 - bloodshot.smoother(win(t, 22.3, 0.45)))
+    if v_pill > 0.01 {
+        let px = 260.0f32
+        let py = 64.0f32
+        stage.layer_begin(view, bloodshot.gpu.LayerTransform { ty: (1.0 - v_pill) * 8.0, opacity: v_pill })
+        let _ = bloodshot.draw_panel_spec(mut view, "vp_bg", ui.Rect.new(px, py, 440.0, 40.0), bloodshot.PanelSpec {
+            radius: 20.0, fill: INK_GLASS_BG, border_w: 1.0, border: INK_VERMILION
+        })
+        let _ = bloodshot.draw_panel_spec(mut view, "vp_dot", ui.Rect.new(px + 18.0, py + 16.0, 8.0, 8.0), bloodshot.PanelSpec {
+            radius: 4.0, fill: INK_VERMILION
+        })
+        let q_st = bloodshot.TypeStyle.new(13.5, ui.FACE_MEDIUM, INK_TEXT)
+        let tag_st = bloodshot.TypeStyle.new(11.0, ui.FACE_MONO, INK_VERMILION)
+        stage.type_line(mut view, "vp_txt", "“Compare checkout retry against main”", px + 36.0, py + 11.0, q_st)
+        stage.type_line(mut view, "vp_tag", "LIVE · ⌥", px + 368.0, py + 13.0, tag_st)
+        stage.layer_end(view)
+    }
+
+    draw_lower_third(mut view, mut stage, "s2_lt", "HOLD ⌥ TO SPEAK", "Say what you want. Watch it build.", "Physical tactile cue. Local voice wave. Zero context switch.", INK_VERMILION, alpha, (1.0 - hud_in) * 14.0)
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// SCENE 3 (00:25 – 00:39): Workshop `Try it` Lift & `Compare` Split-Pane Reveal
+// ═════════════════════════════════════════════════════════════════════════════
+
+priv fn s3_camera(t: f32, stop: f32) -> bloodshot.Camera3D {
+    let lift = ease_whip(win(t, 27.5, 2.2))
+    let split = ease_whip(win(t, 32.5, 2.2))
+    // Start close 3/4 over card -> sweep level for Try it lift -> pull back symmetrically for Compare
+    let e0 = v(-1.90, 2.55, 5.75)
+    let e1 = v(-0.42, 1.96, 6.25)
+    let e2 = v(0.0, 1.88, 8.65)
+    let eye = lerp3(lerp3(e0, e1, lift), e2, split)
+    let aim = lerp3(lerp3(v(0.0, 1.15, 0.0), v(0.0, 1.62, 0.0), lift), v(0.0, 1.56, 0.0), split)
+    cam_focused(eye, aim, v(0.0, 1.86, 0.08), 0.44, stop)
+}
+
+priv fn draw_scene_3(r: PromoRig, t: f32, shutter: f32, mut stage: bloodshot.Stage, mut view: ui.View<bloodshot.PreviewMsg>) {
+    let open = s3_camera(t, r.settings.f_stop)
+    let close = s3_camera(t + shutter, r.settings.f_stop)
+    stage.scene3d.begin_shutter(open, close, trace_cfg(r, v(0.015, 0.017, 0.024), 303u64, 1.08))
+
+    stage.scene3d.instance(r.m.sweep, bloodshot.Transform3D {}, mat_obsidian_floor())
+
+    let lift_o = ease_snap(win(t, 27.5, 1.9))
+    let lift_c = ease_snap(win(t + shutter, 27.5, 1.9))
+    let split_o = ease_snap(win(t, 32.5, 1.8))
+    let split_c = ease_snap(win(t + shutter, 32.5, 1.8))
+
+    // Before Compare opens, keep the base Workshop card receding gently underneath
+    if split_o < 0.92 {
+        let card_y = 0.72 - 0.35 * lift_o
+        let card_z = -0.35 - 0.95 * lift_o
+        let card_xf = bloodshot.Transform3D.at(v(0.0, card_y, card_z)).pitch(-0.42 - 0.30 * lift_o)
+        let card_bright = 0.95 * (1.0 - 0.75 * lift_o) * (1.0 - split_o)
+        stage.scene3d.instance(r.m.ws_frame, card_xf, mat_obsidian_chassis())
+        stage.scene3d.instance(r.m.ws_screen, card_xf.compose(bloodshot.Transform3D.at(v(0.0, 0.0, 0.065))), mat_screen(r.tex.ws_card, card_bright))
+    }
+
+    // Hero Left / Driving Workshop pane: lifts off the card, then slides cleanly to left seam on Compare
+    let lx_o = -1.78 * split_o
+    let lx_c = -1.78 * split_c
+    let ly_o = 1.02 + 0.88 * lift_o
+    let ly_c = 1.02 + 0.88 * lift_c
+    let lz_o = -0.15 + 0.35 * lift_o
+    let lz_c = -0.15 + 0.35 * lift_c
+    let pitch_o = -0.34 * (1.0 - lift_o)
+    let pitch_c = -0.34 * (1.0 - lift_c)
+    let yaw_l_o = 0.08 * split_o
+    let yaw_l_c = 0.08 * split_c
+
+    let left_o = bloodshot.Transform3D.at(v(lx_o, ly_o, lz_o)).yaw(yaw_l_o).pitch(pitch_o)
+    let left_c = bloodshot.Transform3D.at(v(lx_c, ly_c, lz_c)).yaw(yaw_l_c).pitch(pitch_c)
+    let scr_off = bloodshot.Transform3D.at(v(0.0, 0.0, 0.066))
+
+    if lift_o > 0.02 {
+        stage.scene3d.moving_instance(r.m.ws_frame, left_o, left_c, mat_obsidian_chassis())
+        stage.scene3d.moving_instance(r.m.ws_screen, left_o.compose(scr_off), left_c.compose(scr_off), mat_screen(r.tex.ws_left, 0.98 * ui.clamp01(lift_o * 1.4)))
+    }
+
+    // Right Compare pane (`main` branch) unfolds smoothly out of the right seam at 32.5s
+    if split_o > 0.01 {
+        let rx_o = 0.25 + 1.53 * split_o
+        let rx_c = 0.25 + 1.53 * split_c
+        let rz_o = -0.22 + 0.42 * split_o
+        let rz_c = -0.22 + 0.42 * split_c
+        let right_o = bloodshot.Transform3D.at(v(rx_o, 1.90, rz_o)).yaw(-0.08 * split_o)
+        let right_c = bloodshot.Transform3D.at(v(rx_c, 1.90, rz_c)).yaw(-0.08 * split_c)
+        stage.scene3d.moving_instance(r.m.ws_frame, right_o, right_c, mat_obsidian_chassis())
+        stage.scene3d.moving_instance(r.m.ws_screen, right_o.compose(scr_off), right_c.compose(scr_off), mat_screen(r.tex.ws_right, 0.94 * split_o))
+
+        // Glowing vertical Cyan seam divider between the two live branch Worlds
+        let div_h = 0.1 + 0.88 * split_o
+        let div_xf = bloodshot.Transform3D.at(v(0.0, 1.90, 0.14)).scaled(1.0, div_h, 1.0)
+        stage.scene3d.instance(r.m.ws_divider, div_xf, mat_accent_emitter(col_cyan(), 4.2 * split_o))
+    }
+
+    add_obsidian_studio_lights(mut stage.scene3d, r.m.card, v(0.0, 1.65, 0.0), -1.6 + 2.8 * win(t, 25.0, 14.0), 120.0, 64.0)
+
+    // 2D Compare header pill & cleanly separated lower-thirds
+    let alpha = ease_snap(win(t, 25.5, 0.55)) * (1.0 - bloodshot.smoother(win(t, 38.2, 0.6)))
+    draw_top_watermark(mut view, mut stage, "s3", "03 / 05 · WORKSHOP", alpha)
+    let cmp_in = ease_snap(win(t, 33.2, 0.5)) * (1.0 - bloodshot.smoother(win(t, 38.2, 0.6)))
+    if cmp_in > 0.01 {
+        let px = 282.0f32
+        let py = 58.0f32
+        stage.layer_begin(view, bloodshot.gpu.LayerTransform { opacity: cmp_in })
+        let _ = bloodshot.draw_panel_spec(mut view, "cmp_bg", ui.Rect.new(px, py, 396.0, 34.0), bloodshot.PanelSpec {
+            radius: 17.0, fill: INK_GLASS_BG, border_w: 1.0, border: INK_CYAN
+        })
+        let st = bloodshot.TypeStyle.new(12.0, ui.FACE_MONO, INK_TEXT)
+        let w = st.width("Comparing 2 versions · fix-retry vs main · Sync On")
+        stage.type_line(mut view, "cmp_txt", "Comparing 2 versions · fix-retry vs main · Sync On", 480.0 - w * 0.5, py + 10.0, st)
+        stage.layer_end(view)
+    }
+
+    let lt_try_a = ease_snap(win(t, 25.6, 0.55)) * (1.0 - bloodshot.smoother(win(t, 31.6, 0.45)))
+    let lt_cmp_a = ease_snap(win(t, 32.8, 0.55)) * (1.0 - bloodshot.smoother(win(t, 38.2, 0.6)))
+    draw_lower_third(mut view, mut stage, "s3_try", "WORKSHOP · TRY IT", "Try it lifts the live app right here.", "Zero tab-hunting. Esc snaps back without reloading.", INK_CYAN, lt_try_a, 0.0)
+    draw_lower_third(mut view, mut stage, "s3_cmp", "WORKSHOP · COMPARE", "Compare two real branches side by side.", "Synced clicks expose the duplicate-charge regression instantly.", INK_CYAN, lt_cmp_a, 0.0)
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// SCENE 4 (00:39 – 00:50): Time Strip Tactile Playhead Scrub
+// ═════════════════════════════════════════════════════════════════════════════
+
+/// Tactile playhead X position in scene units (`[-2.5, +2.5]`) and lift height (`up` while gliding).
+priv fn s4_playhead(t: f32) -> (f32, f32, str) {
+    // 39.0-41.2: rests on 14.20 ms (-2.15)
+    // 41.2-42.6: glides to 42.80 ms (-1.10)
+    // 42.6-44.0: glides & snaps onto 118.40 ms HELD (+0.08) — focal lock!
+    // 44.0-46.2: holds locked on HELD retry bar
+    // 46.2-47.2: glides to 210.00 ms (+1.28)
+    // 47.2-50.0: settles on 210.00 ms
+    if t < 41.2 {
+        return (-2.15, 0.0, "14.20 ms · POST /cart")
+    }
+    if t < 42.6 {
+        let u = ease_whip(win(t, 41.2, 1.1))
+        let lift = std.f32.sin(ui.clamp01((t - 41.2) / 1.1) * std.f32.PI)
+        return (-2.15 + 1.05 * u, lift, "42.80 ms · POST /checkout")
+    }
+    if t < 44.0 {
+        let u = ease_whip(win(t, 42.8, 1.0))
+        let lift = std.f32.sin(ui.clamp01((t - 42.8) / 1.0) * std.f32.PI)
+        return (-1.10 + 1.18 * u, lift, "118.40 ms · RETRY [HELD]")
+    }
+    if t < 46.2 {
+        return (0.08, 0.0, "118.40 ms · RETRY [HELD]")
+    }
+    let u = ease_snap(win(t, 46.2, 1.0))
+    let lift = std.f32.sin(ui.clamp01((t - 46.2) / 1.0) * std.f32.PI)
+    (0.08 + 1.20 * u, lift, "210.00 ms · GET /orders")
+}
+
+priv fn s4_camera(t: f32, stop: f32) -> bloodshot.Camera3D {
+    let (px, _, _) = s4_playhead(t)
+    let u = ease_glide(win(t, 39.0, 10.5))
+    let eye = lerp3(v(-3.45, 2.38, 4.70), v(1.55, 2.65, 5.15), u)
+    let aim = v(px * 0.28, 0.22, 0.08)
+    cam_focused(eye, aim, v(px, 0.36, 0.0), 0.44, stop)
+}
+
+priv fn draw_scene_4(r: PromoRig, t: f32, shutter: f32, mut stage: bloodshot.Stage, mut view: ui.View<bloodshot.PreviewMsg>) {
+    let open = s4_camera(t, r.settings.f_stop)
+    let close = s4_camera(t + shutter, r.settings.f_stop)
+    stage.scene3d.begin_shutter(open, close, trace_cfg(r, v(0.013, 0.015, 0.022), 404u64, 1.10))
+
+    stage.scene3d.instance(r.m.sweep, bloodshot.Transform3D {}, mat_obsidian_floor())
+
+    // Machined Time Strip hardware console resting on the obsidian studio table
+    stage.scene3d.instance(r.m.strip_chassis, bloodshot.Transform3D.at(v(0.0, 0.12, 0.0)), mat_obsidian_chassis())
+    stage.scene3d.instance(r.m.strip_plate, bloodshot.Transform3D.at(v(0.0, 0.244, 0.0)), mat_screen(r.tex.strip_plate, 0.85))
+    stage.scene3d.instance(r.m.strip_rail, bloodshot.Transform3D.at(v(0.0, 0.275, -0.34)), mat_titanium_bevel())
+
+    // Measured tick markers along the Time Strip axis
+    let ticks: [f32; 5] = [-2.15, -1.10, 0.08, 1.28, 2.30]
+    for tx in ticks {
+        stage.scene3d.instance(r.m.strip_tick, bloodshot.Transform3D.at(v(tx, 0.285, -0.34)), mat_titanium_bevel())
+    }
+
+    let (px_o, lift_o, _) = s4_playhead(t)
+    let (px_c, lift_c, _) = s4_playhead(t + shutter)
+
+    // Proportional extruded acrylic request & span bars (matching `timestrip.blood`)
+    // (x_center, z_lane, width, color, base_glow)
+    let bars: [(f32, f32, f32, bloodshot.V3, f32); 6] = [
+        (-2.15, 0.02, 0.56, col_green(), 0.72)
+        (-1.10, 0.02, 0.92, col_green(), 0.85)
+        (0.08, 0.02, 1.18, col_purple(), 1.15)
+        (1.28, 0.02, 0.78, col_cyan(), 0.85)
+        (0.65, 0.34, 1.65, col_cyan(), 0.65)
+        (2.30, 0.02, 0.64, col_amber(), 0.90)
+    ]
+    for (bx, bz, bw, bcol, bglow) in bars {
+        let near = 1.0 - ui.clamp01(std.f32.abs(px_o - bx) / 0.65)
+        let h_scale = 1.0 + 0.42 * near
+        let bar_xf = bloodshot.Transform3D.at(v(bx, 0.31 + 0.03 * near, bz)).scaled(bw, h_scale, 1.0)
+        stage.scene3d.instance(r.m.flow_bar, bar_xf, mat_acrylic_bar(bcol, bglow + 1.25 * near))
+    }
+
+    // Sculpted tactile playhead shuttle cap (lifts while scrubbing, snaps down on lock!)
+    let tab_o = bloodshot.Transform3D.at(v(px_o, 0.44 + 0.14 * lift_o, -0.34))
+    let tab_c = bloodshot.Transform3D.at(v(px_c, 0.44 + 0.14 * lift_c, -0.34))
+    stage.scene3d.moving_instance(r.m.playhead_tab, tab_o, tab_c, mat_titanium_bevel())
+
+    // Razor-thin glowing Cyan laser sightline slicing across all lanes under the playhead
+    let laser_o = bloodshot.Transform3D.at(v(px_o, 0.33, 0.04))
+    let laser_c = bloodshot.Transform3D.at(v(px_c, 0.33, 0.04))
+    stage.scene3d.moving_instance(r.m.playhead_laser, laser_o, laser_c, mat_accent_emitter(col_cyan(), 8.5))
+
+    // Real cyan bounce light from the playhead onto the milled aluminum rail
+    stage.scene3d.point_light(r.m.card, bloodshot.PointLight3D {
+        position: v(px_o, 0.62, -0.10)
+        intensity: col_cyan().mul(1.15)
+        softening2: 0.14
+        radius: 0.14
+    })
+
+    add_obsidian_studio_lights(mut stage.scene3d, r.m.card, v(0.0, 0.32, 0.0), -2.2 + 4.0 * win(t, 39.0, 11.0), 115.0, 62.0)
+
+    // 2D Playhead readout pill (steady highlighted lock readout) & lower-third
+    let alpha = ease_snap(win(t, 39.5, 0.55)) * (1.0 - bloodshot.smoother(win(t, 49.2, 0.6)))
+    draw_top_watermark(mut view, mut stage, "s4", "04 / 05 · TIME STRIP", alpha)
+    let lock_pill = ease_snap(win(t, 43.7, 0.40)) * (1.0 - bloodshot.smoother(win(t, 49.2, 0.6)))
+    if lock_pill > 0.01 {
+        let px = 315.0f32
+        let py = 58.0f32
+        stage.layer_begin(view, bloodshot.gpu.LayerTransform { opacity: lock_pill })
+        let _ = bloodshot.draw_panel_spec(mut view, "ts_bg", ui.Rect.new(px, py, 330.0, 34.0), bloodshot.PanelSpec {
+            radius: 17.0, fill: INK_GLASS_BG, border_w: 1.0, border: INK_CYAN
+        })
+        let st = bloodshot.TypeStyle.new(12.5, ui.FACE_MONO, INK_CYAN)
+        let txt = "118.40 ms · POST /checkout [HELD]"
+        let w = st.width(txt)
+        stage.type_line(mut view, "ts_read", txt, 480.0 - w * 0.5, py + 10.0, st)
+        stage.layer_end(view)
+    }
+
+    draw_lower_third(mut view, mut stage, "s4_lt", "TIME STRIP", "Scrub every request. Hold or replay time.", "Tactile playhead snaps to measured network starts and active chaos rules.", INK_CYAN, alpha, 0.0)
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// SCENE 5 (00:50 – 00:60): Clawban 3D Obsidian Forge Logo & Tagline Finale
+// ═════════════════════════════════════════════════════════════════════════════
+
+priv fn s5_camera(t: f32, stop: f32) -> bloodshot.Camera3D {
+    let u = ease_glide(win(t, 50.0, 5.0))
+    let eye = lerp3(v(-1.35, 1.55, 5.10), v(0.0, 1.62, 6.95), u)
+    let aim = lerp3(v(0.0, 1.85, 0.0), v(0.0, 1.38, 0.0), u)
+    cam_focused(eye, aim, v(0.0, 2.02, 0.0), 0.46, stop)
+}
+
+priv fn draw_scene_5(r: PromoRig, t: f32, shutter: f32, mut stage: bloodshot.Stage, mut view: ui.View<bloodshot.PreviewMsg>) {
+    let open = s5_camera(t, r.settings.f_stop)
+    let close = s5_camera(t + shutter, r.settings.f_stop)
+    let fade_out = 1.0 - bloodshot.smoother(win(t, 59.1, 0.85))
+    stage.scene3d.begin_shutter(open, close, trace_cfg(r, v(0.012, 0.013, 0.018), 505u64, 1.12 * fade_out))
+
+    stage.scene3d.instance(r.m.sweep, bloodshot.Transform3D {}, mat_obsidian_floor())
+
+    // Monumental 3D Sculpted Obsidian Forge Emblem hovering above mirror-dark volcanic glass
+    let center = v(0.0, 2.02, 0.0)
+    let settle = ease_glide(win(t, 50.0, 3.2))
+    let yaw_emblem = -0.36 * (1.0 - settle)
+    let base_xf = bloodshot.Transform3D.at(center).yaw(yaw_emblem).scaled(0.88, 0.88, 0.88)
+
+    // Outer segmented brushed-titanium ring (20 segments rotating slowly)
+    let segs = 20u32
+    let step = std.f32.TAU / segs.to_f32()
+    let outer_spin = (t - 50.0) * 0.14
+    for i in 0u32..segs {
+        let ang = i.to_f32() * step + outer_spin
+        let seg_xf = base_xf.compose(bloodshot.Transform3D {}.rotated_about(v(0.0, 0.0, 1.0), ang))
+        stage.scene3d.instance(r.m.forge_outer_seg, seg_xf, mat_titanium_bevel())
+    }
+
+    // Inner continuous chamfered obsidian-steel ring
+    let inner_xf = base_xf.compose(bloodshot.Transform3D {}.rotated_about(v(0.0, 0.0, 1.0), -(t - 50.0) * 0.08))
+    stage.scene3d.instance(r.m.forge_inner_ring, inner_xf, mat_titanium_bevel())
+
+    // Equilateral beveled Forge Peak + crossbar
+    stage.scene3d.instance(r.m.forge_peak, base_xf, mat_titanium_bevel())
+    stage.scene3d.instance(r.m.forge_bar, base_xf.compose(bloodshot.Transform3D.at(v(0.0, -0.16, 0.02))), mat_obsidian_chassis())
+
+    // Faceted Crystalline Core Node: ignites fiery Vermilion #FF3B2F at 52.0s!
+    let ignite = ease_snap(win(t, 52.0, 0.65))
+    let breathe = 0.88 + 0.12 * std.f32.sin((t - 52.0) * 3.0)
+    let core_xf = base_xf.compose(bloodshot.Transform3D.at(v(0.0, 0.08, 0.04)).rotated_about(v(0.0, 1.0, 0.0), t * 0.6))
+    stage.scene3d.instance(r.m.forge_core, core_xf, mat_vermilion_emitter(ignite * breathe * 9.5 * r.settings.vermilion))
+
+    if ignite > 0.01 {
+        stage.scene3d.point_light(r.m.card, bloodshot.PointLight3D {
+            position: v(0.0, 2.08, 0.35)
+            intensity: col_vermilion().mul(2.1 * ignite * breathe * r.settings.vermilion)
+            softening2: 0.18
+            radius: 0.22
+        })
+    }
+
+    // Sweeping dramatic studio key + crisp rim silks across the 3D Forge Peak and titanium rings
+    let sweep_u = ease_glide(win(t, 50.0, 6.5))
+    add_obsidian_studio_lights(mut stage.scene3d, r.m.card, center, -3.2 + 5.8 * sweep_u, 145.0 * fade_out, 98.0 * fade_out)
+
+    // Kinetic Brand Wordmark & Tagline Lockup (enters cleanly at 52.8s)
+    let title_in = ease_snap(win(t, 52.8, 0.75))
+    let tag_in = ease_snap(win(t, 53.5, 0.75))
+    let foot_in = ease_snap(win(t, 54.2, 0.70))
+
+    if title_in * fade_out > 0.01 {
+        stage.layer_begin(view, bloodshot.gpu.LayerTransform { ty: (1.0 - title_in) * 12.0, opacity: title_in * fade_out })
+        let word_st = bloodshot.TypeStyle.new(44.0, ui.FACE_SEMIBOLD, INK_TEXT).tracking(0.24)
+        let w = word_st.width("CLAWBAN")
+        stage.type_line(mut view, "fin_word", "CLAWBAN", 480.0 - w * 0.5, 366.0, word_st)
+        stage.layer_end(view)
+    }
+    if tag_in * fade_out > 0.01 {
+        stage.layer_begin(view, bloodshot.gpu.LayerTransform { ty: (1.0 - tag_in) * 10.0, opacity: tag_in * fade_out })
+        let tag = "Run a fleet of coding agents. Keep one hand on the wheel."
+        let tag_st = bloodshot.TypeStyle.new(16.0, ui.FACE_REGULAR, INK_DIM)
+        let w = tag_st.width(tag)
+        stage.type_line(mut view, "fin_tag", tag, 480.0 - w * 0.5, 424.0, tag_st)
+        stage.layer_end(view)
+    }
+    if foot_in * fade_out > 0.01 {
+        stage.layer_begin(view, bloodshot.gpu.LayerTransform { opacity: foot_in * fade_out })
+        let foot = "NATIVE MACOS · BUILT IN BLOOD · OBSIDIAN FORGE"
+        let foot_st = bloodshot.TypeStyle.new(11.0, ui.FACE_MONO, INK_FAINT)
+        let w = foot_st.width(foot)
+        stage.type_line(mut view, "fin_foot", foot, 480.0 - w * 0.5, 466.0, foot_st)
+        stage.layer_end(view)
+    }
+}
