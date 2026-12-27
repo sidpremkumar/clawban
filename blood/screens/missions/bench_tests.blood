@@ -112,7 +112,7 @@ test "in every state the one main button is there and can be pressed, and nothin
     // A proposal has no workbench. Of the others, those that the plan's sample is brought to and those of the build's.
     let of_plan: Vec<data.NextStep> = [.Answer, .Approve, .KeepPlanning, .Talk]
     let of_build: Vec<data.NextStep> = [.Continue, .TakeChange { seq: 2 }, .Look { pull: "https://example.com/harbour/pull/12" }, .Rerun, .MarkDone]
-    for second in [false, true] { for step in if second { of_build.clone() } else { of_plan.clone() } {
+    for (second, steps) in [(false, of_plan), (true, of_build)] { for step in steps {
         let r = at_bench_with(second, false) { mut row => leads_to(step, mut row) }
         if step == .Talk {
             r.mate(Mate { waits: true })

@@ -25,9 +25,9 @@ fn Window.panel_comes(mut w: Window, on: Option<base.Id<base.of.Board>>) {
     w.picking = .None
     w.panel.left = if on is .Some(id) { w.panel_left(id).value } else { screens.captain.Left {} }
     // One panel stands beside all boards. A file from before has it a board at a time.
-    let kept = w.left.value.panels.value
-    w.panel.width = (kept.captain ?? w.panel.left.width ?? screens.captain.WIDTH.to_f64()).to_f32()
-    if on.is_some() { w.panel.left.open = kept.captain_open ?? w.panel.left.open }
+    let (wide, open) = (w.left.value.panels.value.captain, w.left.value.panels.value.captain_open)
+    w.panel.width = (wide ?? w.panel.left.width ?? screens.captain.WIDTH.to_f64()).to_f32()
+    if on.is_some() { w.panel.left.open = open ?? w.panel.left.open }
     // Whoever comes to a board sees its cards first, and of its canvases the list.
     w.panel.left.canvas = .None
     w.canvases.spots[IN_PLACE].screen.to_list()
