@@ -134,6 +134,8 @@ priv fn check_free(boards: data.Workspace, thread: base.TextId<base.of.Thread>, 
 priv fn is_held(boards: data.Workspace, by: Holder, what: str) -> data.Refused {
     match by {
         .Seat(board) => no_for("That $what coordinates a board, so it can't be on a card.", board)
+        .Deckhand(i) => no_for("That $what is a deckhand's, and shows on the card it came aboard.", boards.cards[i].value.title)
+        .Harbour => no("That $what is the Harbour Master's, so it can't be on a card.")
         .Card(i) => no_for("That $what is on a card already.", boards.cards[i].value.title)
     }
 }

@@ -55,6 +55,9 @@ test "a deckhand that is let go, switched off, or on a card that is going doesn'
     let going: data.Workspace = aboard(false, reviewer())
     going.cards[0].value.pending_archive = true
     assert hand_refused(going) == "That card is being deleted."
+    let theirs: data.Workspace = aboard(false, reviewer())
+    theirs.cards[0].value.hands_off = .Some(true)
+    assert hand_refused(theirs) == "The user handles this card themselves, so the deckhand stayed ashore."
     let nowhere: data.Workspace = aboard(false, reviewer())
     nowhere.boards[0].value.t3 = .None
     assert hand_refused(nowhere) == "Link the board to a project or repo in Board Settings first."

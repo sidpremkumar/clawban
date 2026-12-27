@@ -17,6 +17,8 @@ pub fn Bridge.harbour_talk(s: Bridge) -> Option<base.TextId<base.of.Thread>> {
     if !s.is_talking() { return .None }
     if s.harbour is .Some(h) { .Some(h.chat.thread_id.clone()) } else { .None }
 }
+/// What T3 Code says of a thread. One that comes back, as when T3 Code was only starting, is the Harbour Master again.
+pub fn Bridge.harbour_hears(mut s: Bridge, thread: base.TextId<base.of.Thread>, is_gone: bool) { if s.harbour is .Some(h) && h.chat.thread_id == thread { s.harbour_lost = is_gone } }
 pub fn Bridge.harbour_wide(s: Bridge) -> f32 { if s.is_talking() { std.num.clamp(HARBOUR_WIDE, HARBOUR_LEAST, std.num.max(std.f32.floor(s.room * 0.5), HARBOUR_LEAST)) } else { 0.0 } }
 /// Where the window puts the chat: in `draw_harbour`, drawn in the view that `beside` names.
 pub fn Bridge.room_id(s: Bridge) -> ui.Id { s.beside.child("harbour").child("room") }
@@ -34,7 +36,10 @@ pub fn Bridge.sized(mut s: Bridge, room: f32) {
 
 /// The boards page says who it is, and where a new one would work.
 pub fn Bridge.harbour_is(mut s: Bridge, now: Option<data.Harbour>, home: Option<base.Id<base.of.Board>>) {
-    if now != s.harbour { s.sent.news() }
+    if now != s.harbour {
+        s.sent.news()
+        s.harbour_lost = false
+    }
     s.harbour = now.clone()
     s.harbour_home = home
 }
@@ -67,7 +72,7 @@ pub fn draw_harbour<Msg: std.Clone>(mut v: ui.View<Msg>, s: Bridge, t: kit.Theme
             kit.head(mut v, "head", kit.HeadLook { icon: "binoculars", title: "Harbour Master", says: "all boards" }, t) { mut v =>
                 kit.icon_button(mut v, "hide", "Hide the Harbour Master", "xmark", kit.ButtonLook {}, t, send(.Harbour))
             }
-            if s.harbour.is_some() { talk(mut v) } else { draw_unmanned(mut v, s, t, send) }
+            if s.harbour.is_some() && !s.harbour_lost { talk(mut v) } else { draw_unmanned(mut v, s, t, send) }
         }
     }
 }
@@ -76,10 +81,11 @@ pub fn draw_harbour<Msg: std.Clone>(mut v: ui.View<Msg>, s: Bridge, t: kit.Theme
 priv fn draw_unmanned<Msg: std.Clone>(mut v: ui.View<Msg>, s: Bridge, t: kit.Theme, send: |move In| -> Msg from {}) {
     let busy = s.sent.is_busy(HARBOUR_ROW)
     let (title, why) = if busy { ("Starting the Harbour Master", "It reads every board, then says what needs you.") }
+        else if s.harbour_lost { ("The Harbour Master's chat is gone", "T3 Code doesn't have its thread any more. A new one begins without what was said.") }
         else if s.harbour_home.is_none() { ("No Harbour Master yet", NO_HOME) } else { ("No Harbour Master yet", HARBOUR_TIP) }
     kit.empty_state(mut v, "none", if busy { .Loading } else { .Empty }, "binoculars", title, why, t) { mut v =>
         if busy { return }
         if s.sent.trouble_of(HARBOUR_ROW) is .Some(it) { v.text_box("trouble", it.line(), .Fill, .Hug, t.words(mut v, .Meta, .RedText)) }
-        kit.button(mut v, "start", "Start the Harbour Master", kit.ButtonLook { kind: .Primary, disabled: s.harbour_home.is_none() }, t, send(.StartHarbour))
+        kit.button(mut v, "start", if s.harbour_lost { "Start a New One" } else { "Start the Harbour Master" }, kit.ButtonLook { kind: .Primary, disabled: s.harbour_home.is_none() }, t, send(.StartHarbour))
     }
 }

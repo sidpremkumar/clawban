@@ -17,6 +17,13 @@ pub const DECKHAND_NAME_MOST: u64 = 40
 pub const DECKHAND_LABEL_MOST: u64 = 60
 pub const DECKHAND_WORDS_MOST: u64 = 8000
 
+/// They start agents by themselves, so there is an end to it: how often one comes aboard the same card within a day, as when a card goes
+/// round and round, and how many come aboard on one board within an hour, as when a sync brings many cards at once.
+pub const DECKHAND_LAPS: u64 = 3
+pub const DECKHAND_RUSH: u64 = 10
+pub const DECKHAND_LAPPED: str = "It came aboard this card ${DECKHAND_LAPS} times within a day already, so Clawban held it back."
+pub const DECKHAND_RUSHED: str = "${DECKHAND_RUSH} deckhands came aboard on this board within an hour, so Clawban held this one back. Take the card out of the column and back to have it come."
+
 /// What a run that the engine before didn't finish starting says.
 pub const DECKHAND_LEFT: str = "Clawban ended while this deckhand was coming aboard. It may be running all the same, so look before you start another."
 
@@ -120,33 +127,48 @@ priv fn guessed(card: Card, board: Board) -> base.Moment {
 
 /// Notes where each card of a board with deckhands came, and claims a run for each deckhand that is owed one now: the card is in its
 /// column, it came there after the deckhand was switched on as it is, it has what the deckhand needs, and no run of that deckhand is
-/// there for that arrival. A card the user handles themselves, or that is being deleted, gets none. Gives the claimed ones, for the engine
-/// to start once this is saved.
+/// there for that arrival. A card the user handles themselves, or that is being deleted, gets none, and a board that is completed neither.
+/// One over `DECKHAND_LAPS` or `DECKHAND_RUSH` is noted as `Failed` with why, and isn't started. Gives the claimed ones, for the engine to
+/// start once this is saved.
 pub fn Workspace.board_deckhands(mut boards: Workspace, at: base.Moment) -> Vec<Boarding> {
     let out: Vec<Boarding> = []
-    for i in 0..boards.cards.len() {
-        let card: Card = boards.cards[i].value.clone()
-        let .Some(b) = boards.boards.find_index({ one => one.value.id == card.board_id }) else { continue }
-        if boards.boards[b].value.deckhands.is_empty() { continue }
-        let hands: Vec<Deckhand> = [d.value.clone() for d in boards.boards[b].value.deckhands]
-        let arrival: Arrival = match card.arrived {
-            .Some(was) if was.value.column == card.column_id => was.value
-            .Some(_) => Arrival { at, column: card.column_id }
-            .None => Arrival { at: guessed(card, boards.boards[b].value), column: card.column_id }
+    for b in 0..boards.boards.len() {
+        // This is asked after every change, and most boards have none.
+        if boards.boards[b].value.deckhands.is_empty() || boards.boards[b].value.completed_at.is_some() { continue }
+        let board: Board = boards.boards[b].value.clone()
+        let hands: Vec<Deckhand> = [d.value.clone() for d in board.deckhands]
+        let hour: u64 = 0
+        for card in boards.cards { if card.value.board_id == board.id { hour += card.value.deckhand_runs.count({ r => r.value.came_since(at.minus(base.Span.hours(1))) }) } }
+        for i in 0..boards.cards.len() {
+            if boards.cards[i].value.board_id != board.id { continue }
+            let card: Card = boards.cards[i].value.clone()
+            let arrival: Arrival = match card.arrived {
+                .Some(was) if was.value.column == card.column_id => was.value
+                .Some(_) => Arrival { at, column: card.column_id }
+                .None => Arrival { at: guessed(card, board), column: card.column_id }
+            }
+            let is_noted: bool = if card.arrived is .Some(was) { was.value == arrival } else { false }
+            if !is_noted { boards.cards[i].value.arrived = .Some(json.keep(arrival)) }
+            if card.pending_archive || (card.hands_off ?? false) { continue }
+            for d in hands {
+                if !d.on || d.column != arrival.column || arrival.at.ms <= d.since.ms || !d.takes(card) || card.run_of(d.id, arrival.at).is_some() { continue }
+                let laps: u64 = card.deckhand_runs.count({ r => r.value.deckhand == d.id && r.value.came_since(at.minus(base.Span.days(1))) })
+                let held: Option<str> = if laps >= DECKHAND_LAPS { .Some(DECKHAND_LAPPED.clone()) } else if hour >= DECKHAND_RUSH { .Some(DECKHAND_RUSHED.clone()) } else { .None }
+                if held.is_none() {
+                    hour += 1
+                    out.push(Boarding { card: card.id, deckhand: d.id, arrived: arrival.at })
+                }
+                boards.cards[i].value.deckhand_runs.push(json.keep(DeckhandRun { arrived: arrival.at, column: arrival.column, deckhand: d.id, name: d.name.clone(), seed: d.seed, started_at: at, state: if held.is_some() { .Failed } else { .Starting }, why: held }))
+            }
+            let runs: u64 = boards.cards[i].value.deckhand_runs.len()
+            if runs > RUNS_KEPT { boards.cards[i].value.deckhand_runs = boards.cards[i].value.deckhand_runs[runs - RUNS_KEPT..].to_vec() }
         }
-        let is_noted: bool = if card.arrived is .Some(was) { was.value == arrival } else { false }
-        if !is_noted { boards.cards[i].value.arrived = .Some(json.keep(arrival)) }
-        if card.pending_archive || (card.hands_off ?? false) { continue }
-        for d in hands {
-            if !d.on || d.column != arrival.column || arrival.at.ms <= d.since.ms || !d.takes(card) || card.run_of(d.id, arrival.at).is_some() { continue }
-            boards.cards[i].value.deckhand_runs.push(json.keep(DeckhandRun { arrived: arrival.at, column: arrival.column, deckhand: d.id, name: d.name.clone(), seed: d.seed, started_at: at, state: .Starting }))
-            out.push(Boarding { card: card.id, deckhand: d.id, arrived: arrival.at })
-        }
-        let runs: u64 = boards.cards[i].value.deckhand_runs.len()
-        if runs > RUNS_KEPT { boards.cards[i].value.deckhand_runs = boards.cards[i].value.deckhand_runs[runs - RUNS_KEPT..].to_vec() }
     }
     out
 }
+
+/// Whether an agent was started for it, or may have been, after that moment.
+priv fn DeckhandRun.came_since(run: DeckhandRun, then: base.Moment) -> bool { run.state != .Failed && run.started_at.ms > then.ms }
 
 /// Says of each run that is still starting that the engine before ended meanwhile. Only an engine that hasn't started any itself calls
 /// this. Whether anything changed.

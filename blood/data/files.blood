@@ -90,9 +90,9 @@ pub fn Opened.refusal(found: Opened, folder: str) -> Option<Refused> {
     pub boards: Vec<json.Kept<Board>> = []
     pub cards: Vec<json.Kept<Card>> = []
     @std.Json(omit_empty: true) pub changes: Vec<json.Kept<Done>> = []
-    /// The number of the journal's last row that these boards know of. A row after it was written, and this file then wasn't.
     /// The Harbour Master, over all boards. Older files have none, and the older app keeps it without knowing it.
     @std.Json(omit_empty: true) pub harbour: Option<json.Kept<Harbour>> = .None
+    /// The number of the journal's last row that these boards know of. A row after it was written, and this file then wasn't.
     @std.Json(omit_empty: true) pub last_seq: Option<u64> = .None
     /// By board id, then by issue id.
     pub linear_sync: Map<str, Map<str, json.Kept<AgreedIssue>>> = Map.new()
@@ -183,6 +183,7 @@ pub fn Workspace.everybody(w: Workspace) -> Vec<(base.TextId<base.of.Thread>, Op
     for card in w.cards {
         if card.value.agent is .Some(agent) { out.push((agent.value.thread_id.clone(), app_in(agent.value.runtime, agent.value.rex.is_some(), agent.value.thread_id))) }
         for past in card.value.past_thread_ids { named.push(past.clone()) }
+        for run in card.value.deckhand_runs { seats.push(run.value.thread.clone()) }
     }
     for board in w.boards {
         for one in [board.value.captain.clone(), board.value.minion.clone()] { seats.push(one.clone()) }
@@ -198,6 +199,7 @@ pub fn Workspace.everybody(w: Workspace) -> Vec<(base.TextId<base.of.Thread>, Op
         seats.push(mission.value.mate.clone())
         if mission.value.handoff_digest is .Some(digest) { named.push(digest.value.session_id.clone()) }
     } }
+    if w.harbour is .Some(one) { seats.push(.Some(json.keep(one.value.chat.clone()))) }
     for one in w.asked { given.push(one.value.thread.clone()) }
     for seat in seats { if seat is .Some(who) { out.push((who.value.thread_id.clone(), app_in(who.value.runtime, who.value.rex.is_some(), who.value.thread_id))) } }
     // Only agents and seats are in `out` by now.

@@ -379,6 +379,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
 
 priv fn Window.chat_came(mut w: Window, read: data.Read, page: data.ChatPage) {
     w.chats.page(read, page)
+    w.bridge.harbour_hears(page.thread.id, page.thread.status is .Missing)
     w.panel.filled.retain { one => one.0 != page.thread.id }
     if page.filled is .Some(how) { w.panel.filled.push((page.thread.id.clone(), how)) }
 }

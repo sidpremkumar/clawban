@@ -367,6 +367,7 @@ priv fn collect_all_owned_threads(
     threads: [KnownThread],
 ) -> Set<str> {
     let owned: Set<str> = Set.new()
+    if boards.harbour is .Some(h) { let _ = owned.insert(data.thread_key(h.chat.thread_id)) }
     for card in boards.agents { if card.thread is .Some(tid) { let _ = owned.insert(data.thread_key(tid)) } }
     for p in pages {
         if p.board.captain is .Some(c) { let _ = owned.insert(data.thread_key(c.value.thread_id)) }

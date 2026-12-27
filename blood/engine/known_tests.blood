@@ -131,6 +131,9 @@ test "the Harbour Master's thread is known by its own name, held to its tools, a
         for (thread, want) in [("t-harbour", "harbour confined"), ("MCP:t-harbour", "harbour confined"), ("t-cap", "captain"), ("t-0", "agent")] {
             std.test.assert_eq(thread, seen_as(known(boards, .None, .None, .Some(thread_id(thread)))), want)
         }
+        // A deckhand's is the card's that it came aboard, and no more than that.
+        boards.cards[1].value.deckhand_runs.push(json.keep(data.DeckhandRun { arrived: AT, column: boards.cards[1].value.column_id, deckhand: base.Id<base.of.Deckhand> { uuid: std.Uuid { hi: 1, lo: 1 } }, name: "Second Mate", started_at: AT, state: .Started, thread: .Some(json.keep(sits_at("t-hand", ""))) }))
+        std.test.assert_eq("deckhand", seen_as(known(boards, .None, .None, .Some(thread_id("t-hand")))), "card 2 confined")
         // Without one, the same thread is the user's own.
         boards.harbour = .None
         assert seen_as(known(boards, .None, .None, .Some(thread_id("t-harbour")))) == "agent"

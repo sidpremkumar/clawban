@@ -57,6 +57,10 @@ fn known(boards: data.Workspace, token: Option<str>, block: Option<base.TextId<b
             if !data.same_thread(agent.value.thread_id, id) { continue }
             return .Is { agent: .None, block: .None, by: .CardAgent { board: card.value.board_id, card: card.value.id }, is_confined: agent.value.is_ours_in_t3() }
         }
+        // A deckhand came by itself, so it may do no more than the agent of the card it is on: never what the user's own agent may.
+        for card in boards.cards {
+            if card.value.deckhand_runs.any({ r => r.value.thread is .Some(who) && data.same_thread(who.value.thread_id, id) }) { return .Is { agent: .None, block: .None, by: .CardAgent { board: card.value.board_id, card: card.value.id }, is_confined: true } }
+        }
     }
     .Is { agent: .None, block: block.clone(), by: .Agent, is_confined: false }
 }

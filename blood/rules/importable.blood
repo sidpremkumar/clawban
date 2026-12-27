@@ -1,8 +1,9 @@
 /// What the user can still put on a board, and what is on one already. The commands that import go by the same.
 namespace rules
 
-/// Who has a thread or a pane: the coordinator of the board with that name, or the card at that place.
-priv enum Holder { Seat(str), Card(u64) }
+/// Who has a thread or a pane: the coordinator of the board with that name, the card at that place, a deckhand that came
+/// aboard the card at that place, or the Harbour Master.
+priv enum Holder { Seat(str), Card(u64), Deckhand(u64), Harbour }
 /// By `data.thread_key` and `pane_key`.
 priv struct Held { threads: Map<str, Holder> = Map.new(), panes: Map<str, Holder> = Map.new() }
 
@@ -16,6 +17,13 @@ priv fn held(boards: data.Workspace, but: Option<base.Id<base.of.Card>>) -> Held
         if agent.value.rex is .Some(pane) { out.panes.insert(pane_key(pane.value), .Card(i)) }
         if !card.pending_archive && agent.value.runs_in() == .T3 { out.threads.insert(data.thread_key(agent.value.thread_id), .Card(i)) }
     }
+    // Nor what Clawban started beside the cards.
+    for i in 0..boards.cards.len() { for run in boards.cards[i].value.deckhand_runs {
+        let .Some(who) = run.value.thread else { continue }
+        if who.value.rex is .Some(pane) { out.panes.insert(pane_key(pane.value), .Deckhand(i)) }
+        if who.value.runs_in() == .T3 { out.threads.insert(data.thread_key(who.value.thread_id), .Deckhand(i)) }
+    } }
+    if boards.harbour_chat() is .Some(who) { out.threads.insert(data.thread_key(who.thread_id), .Harbour) }
     // A coordinator's is never offered, whatever a card says.
     for (board, one) in coordinators(boards) {
         if one.rex is .Some(pane) { out.panes.insert(pane_key(pane.value), .Seat(board.clone())) }
@@ -40,8 +48,8 @@ priv fn importable(boards: data.Workspace, board: Option<data.Board>, from: data
     threads.sort_by { a, b => at_ms(b).cmp(at_ms(a)) }
     for thread in threads {
         let on: Option<data.OnCard> = match (if thread.pane is .Some(pane) { held.panes.lookup(pane_key(pane)) } else { held.threads.lookup(data.thread_key(thread.id)) }) {
-            .Some(.Seat(_)) => continue
-            .Some(.Card(i)) => .Some(on_card(boards, boards.cards[i].value))
+            .Some(.Seat(_) | .Harbour) => continue
+            .Some(.Card(i) | .Deckhand(i)) => .Some(on_card(boards, boards.cards[i].value))
             .None => .None
         }
         out.push(data.Importable { what: .Thread(thread.clone()), on })

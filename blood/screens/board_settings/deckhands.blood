@@ -144,7 +144,7 @@ fn Screen.on_hands(mut s: Screen, move what: HandsIn, mut cmds: ui.Cmds<In>) {
             if s.draft.hand_at(hand) is .Some(at) { s.draft.hands[at].needs = pick.ix }
             if pick.focus is .Some(id) { cmds.focus(id) }
         }
-        .Column { what: .Layer { what } } => if what is .Close { s.shut(mut cmds) } else { s.layers.on(what, mut cmds) }
+        .Column { what: .Layer { what: layer } } => if layer is .Close { s.shut(mut cmds) } else { s.layers.on(layer, mut cmds) }
         .Column { what: .Pick { ix } } => {
             let columns = s.draft.hand_columns()
             if s.open_hand() is .Some(at) && ix < columns.len() { s.draft.hands[at].column = .Some(columns[ix].0) }
