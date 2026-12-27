@@ -5,8 +5,6 @@ namespace mac
 /// What the bar needs of the window besides its own state.
 struct AtCommand {
     bar: screens.command.Bar
-    /// By the number of a command here, the bar's own number for it.
-    asked: Vec<(u64, u64)> = []
     /// What the window found for the words, by the numbers that the bar has.
     actions: Vec<screens.workshop.JumpAction> = []
     /// The page of a task's app to open once the app runs.
@@ -63,7 +61,7 @@ fn Mac.heed_command(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             .Own(n) => if n < a.window.command.actions.len() { a.does_found(a.window.command.actions[n].clone(), mut cmds) }
             .Do { n, command, origin } => {
                 a.window.act(command.clone(), false, origin)
-                a.window.command.asked.push((a.window.count, n))
+                a.window.owes(.Command, n)
             }
             .Say { text } => {
                 a.window.chats.asks.push(.Say { text: text.clone() })
@@ -234,13 +232,6 @@ priv fn Mac.opens_path(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
 
 /// What the engine's threads brought. The bar keeps its pages also while it is closed: ⌘K shows them at once.
 fn Window.command_takes(mut w: Window, came: Came) { if came is .Page { it } { w.command.bar.take(it.read, it.page) } }
-
-/// How a command ended. True when it was the bar's and the bar says how.
-fn Window.command_went(mut w: Window, n: u64, how: Ended) -> bool {
-    if w.voice_went(n, how) { return true }
-    let .Some(own) = take_own(mut w.command.asked, n) else { return false }
-    w.command.bar.went(own, how.plain())
-}
 
 /// What the bar looks like while it is closed. Beside a box to write in it is small, so that there are never two such boxes, and over
 /// an app that fills the window it isn't there: ⌘K opens it from there too.

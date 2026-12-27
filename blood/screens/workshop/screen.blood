@@ -376,7 +376,7 @@ pub fn Screen.apply_page(mut s: Screen, page: data.WorkshopPage) {
                 s.web.flows.retain({ f => !(f.coverage is .Uncovered) || (!workshop.url_matches_loopback_port(f.url, w.front_door_port) && !f.url.starts_with("/")) })
                 for pf in w.proxy_flows {
                     let st: workshop.FlowState = match pf.state { "held" => .Held, "delayed" => .Delayed, "dropped" => .Dropped, "refused" => .Refused, _ => .Done }
-                    s.web.apply(.Flow(workshop.FlowUnit { id: 1_000_000 + pf.seq, transport: pf.transport.clone(), method: pf.method.clone(), url: pf.path.clone(), status: pf.status.to_u32(), duration_ms: pf.duration_ms, coverage: .Covered, state: st, detail: pf.detail.clone() }))
+                    s.web.apply(.Flow(workshop.FlowUnit { id: 1_000_000 + pf.seq, transport: pf.transport.clone(), method: pf.method.clone(), url: pf.path.clone(), status: pf.status.to_u32(), start_ms: pf.start_ms, duration_ms: pf.duration_ms, coverage: .Covered, state: st, detail: pf.detail.clone() }))
                     if !pf.traceparent.is_empty() { s.web.ring.attach_traceparent(pf.method, pf.path, pf.traceparent) }
                 }
             }
