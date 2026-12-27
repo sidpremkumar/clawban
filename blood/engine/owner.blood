@@ -731,6 +731,10 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
         .SearchThreads(_) => return o.found_threads(what)?
         .Settings => return .Settings(o.settings_page())
         .Usage => return .Own(.Usage(o.usage.clone()))
+        .Hooks { board, card } => {
+            let .Some(input) = hook_input_for(o.boards.value, o.settings.value, board, card) else { fail not_there(.Gone) }
+            return .Own(.Hooks(resolve_hooks_memory(input, "")))
+        }
         .Before => return .Own(.Before(o.before_page()))
         .Connections => return .Connections(o.connections())
         .Workshop => return .Own(.Workshop(o.workshop.page()))

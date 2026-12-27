@@ -1,0 +1,415 @@
+/// Declarative per-repo and per-board lifecycle hooks: PR review flavor, per-task token/cost budgets,
+/// UI verification recipes, and explicit repository trust.
+namespace data
+
+/// PR review rigor / focus flavor injected into agent startup instructions.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase")
+pub enum ReviewFlavor { Strict, Fast, Security, Design }
+
+pub const REVIEW_FLAVORS: [ReviewFlavor; 4] = [.Strict, .Fast, .Security, .Design]
+
+pub fn ReviewFlavor.name(flavor: ReviewFlavor) -> str {
+    match flavor { .Strict => "strict", .Fast => "fast", .Security => "security", .Design => "design" }
+}
+
+pub fn ReviewFlavor.label(flavor: ReviewFlavor) -> str {
+    match flavor { .Strict => "Strict", .Fast => "Fast", .Security => "Security", .Design => "Design" }
+}
+
+pub fn ReviewFlavor.parse(text: str) -> Option<ReviewFlavor> {
+    match std.text.lower(text.trim()) {
+        "strict" => .Some(.Strict)
+        "fast" => .Some(.Fast)
+        "security" => .Some(.Security)
+        "design" => .Some(.Design)
+        _ => .None
+    }
+}
+
+pub fn ReviewFlavor.guidance(flavor: ReviewFlavor) -> str {
+    match flavor {
+        .Strict => "Require thorough edge-case coverage, strict invariants, full regression tests, and zero shortcuts before opening the PR."
+        .Fast => "Keep changes minimal and tightly scoped with fast verification of the touched paths; avoid unrelated refactors."
+        .Security => "Prioritize threat modeling, strict input validation, fail-closed trust boundaries, least privilege, and secret/injection hygiene before opening the PR."
+        .Design => "Prioritize visual hierarchy, spacing/contrast consistency, responsive states, accessibility, and clear before/after UI evidence before opening the PR."
+    }
+}
+
+/// Whether a repository is explicitly trusted by the user for `.clawban/hooks.json` and declarative verify commands.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase")
+pub enum RepoTrust { Untrusted, Trusted }
+
+pub fn RepoTrust.name(trust: RepoTrust) -> str { match trust { .Untrusted => "untrusted", .Trusted => "trusted" } }
+pub fn RepoTrust.label(trust: RepoTrust) -> str { match trust { .Untrusted => "Untrusted", .Trusted => "Trusted" } }
+
+pub fn RepoTrust.parse(text: str) -> Option<RepoTrust> {
+    match std.text.lower(text.trim()) {
+        "untrusted" => .Some(.Untrusted)
+        "trusted" => .Some(.Trusted)
+        _ => .None
+    }
+}
+
+/// Where a hook config originated when validating.
+@derive(Copy, Eq) pub enum HookOrigin { RepoFile, BoardOverride }
+
+/// Where an effective resolved hook value came from.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase")
+pub enum HookSource { Default, Repo, Board }
+
+pub fn HookSource.name(source: HookSource) -> str { match source { .Default => "default", .Repo => "repo", .Board => "board" } }
+pub fn HookSource.label(source: HookSource) -> str { match source { .Default => "Default", .Repo => "Repo", .Board => "Board" } }
+
+/// Declarative UI verification recipe for a repository or board.
+@derive(std.Json, Eq)
+pub struct UiVerifyHook {
+    /// Declarative command (no shell operators). Permitted only when `repo_trust == .Trusted`.
+    @std.Json(omit_empty: true) pub command: Option<str> = .None
+    /// Named recipe or preset (e.g. `verify-web`, `verify-ios`, `verify-desktop`, `ui-evidence`).
+    @std.Json(omit_empty: true) pub recipe: Option<str> = .None
+    /// Whether UI verification must pass before opening a PR. `.None` is false.
+    @std.Json(omit_empty: true) pub required: Option<bool> = .None
+    /// Optional target URL, route, or screen name.
+    @std.Json(omit_empty: true) pub target: Option<str> = .None
+}
+
+/// Per-task token and USD cost budget limits.
+@derive(std.Json, Copy, Eq)
+pub struct TokenBudgetHook {
+    /// Maximum cost in USD cents (1..=100_000, i.e. $0.01..=$1,000.00).
+    @std.Json(omit_empty: true) pub max_cost_cents: Option<u64> = .None
+    /// Maximum total tokens for a single task (1_000..=50_000_000).
+    @std.Json(omit_empty: true) pub max_tokens: Option<u64> = .None
+    /// Soft warning threshold as a percentage of budget (1..=99).
+    @std.Json(omit_empty: true) pub warn_at_pct: Option<u8> = .None
+}
+
+/// Declarative lifecycle hooks as stored in `.clawban/hooks.json` or as a board override in `workspace.json`.
+@derive(std.Json, Eq)
+pub struct LifecycleHooks {
+    @std.Json(omit_empty: true) pub repo_trust: Option<RepoTrust> = .None
+    @std.Json(omit_empty: true) pub review_flavor: Option<ReviewFlavor> = .None
+    @std.Json(omit_empty: true) pub token_budget: Option<json.Kept<TokenBudgetHook>> = .None
+    @std.Json(omit_empty: true) pub ui_verify: Option<json.Kept<UiVerifyHook>> = .None
+}
+
+/// Effective resolved hooks for a board or card after combining repo `.clawban/hooks.json`, board overrides, and trust policy.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct EffectiveHooks {
+    pub has_board_override: bool = false
+    @std.Json(omit_empty: true) pub repo_error: Option<str> = .None
+    pub repo_file_found: bool = false
+    @std.Json(omit_empty: true) pub repo_path: Option<str> = .None
+    pub repo_trust: RepoTrust = .Untrusted
+    @std.Json(omit_empty: true) pub review_flavor: Option<ReviewFlavor> = .None
+    pub review_flavor_source: HookSource = .Default
+    @std.Json(omit_empty: true) pub token_budget: Option<TokenBudgetHook> = .None
+    pub token_budget_source: HookSource = .Default
+    @std.Json(omit_empty: true) pub ui_verify: Option<UiVerifyHook> = .None
+    pub ui_verify_source: HookSource = .Default
+}
+
+pub const HOOK_MIN_TOKENS: u64 = 1_000
+pub const HOOK_MAX_TOKENS: u64 = 50_000_000
+pub const HOOK_MIN_COST_CENTS: u64 = 1
+pub const HOOK_MAX_COST_CENTS: u64 = 100_000
+pub const HOOK_MAX_RECIPE_LEN: u64 = 80
+pub const HOOK_MAX_TARGET_LEN: u64 = 256
+pub const HOOK_MAX_COMMAND_LEN: u64 = 256
+
+/// Shell wrappers, privilege escalation, and network/destructive tools refused in declarative `ui_verify.command`.
+const BLOCKED_COMMANDS: [str; 22] = [
+    "sh", "bash", "zsh", "dash", "fish", "csh", "tcsh", "ksh"
+    "sudo", "su", "doas", "eval", "exec"
+    "curl", "wget", "nc", "ncat", "ssh", "scp", "rm", "dd", "mkfs"
+]
+
+priv fn hook_refused(why: str) -> Refused { Refused { why: why.clone() } }
+
+pub fn TokenBudgetHook.is_empty(b: TokenBudgetHook) -> bool {
+    b.max_tokens.is_none() && b.max_cost_cents.is_none() && b.warn_at_pct.is_none()
+}
+
+pub fn UiVerifyHook.is_empty(u: UiVerifyHook) -> bool {
+    u.recipe.is_none() && u.command.is_none() && u.target.is_none() && u.required.is_none()
+}
+
+pub fn LifecycleHooks.is_empty(h: LifecycleHooks) -> bool {
+    h.repo_trust.is_none() && h.review_flavor.is_none() && h.token_budget.is_none() && h.ui_verify.is_none()
+}
+
+/// Trims an optional text field; empty becomes `.None`.
+priv fn clean_opt(text: Option<str>) -> Option<str> {
+    let .Some(raw) = text else { return .None }
+    let trimmed = raw.trim()
+    if trimmed.is_empty() { .None } else { .Some(trimmed) }
+}
+
+priv fn has_control_char(text: str) -> bool {
+    for b in std.bytes.of_str(text) { if b < 32 || b == 127 { return true } }
+    false
+}
+
+/// Validates `ui_verify.recipe`: short, safe identifier characters, no traversal or control bytes.
+pub fn validate_ui_verify_recipe(raw: str) -> str fails { Refused } {
+    let text = raw.trim()
+    if text.is_empty() { fail hook_refused("ui_verify.recipe cannot be empty.") }
+    if text.len() > HOOK_MAX_RECIPE_LEN { fail hook_refused("ui_verify.recipe must be at most $HOOK_MAX_RECIPE_LEN characters.") }
+    if text.contains("..") { fail hook_refused("ui_verify.recipe cannot contain '..'.") }
+    for b in std.bytes.of_str(text) {
+        let ok = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '.' || b == '_' || b == '-' || b == ':' || b == '/' || b == ' '
+        if !ok { fail hook_refused("ui_verify.recipe contains an unsupported character.") }
+    }
+    text
+}
+
+/// Validates `ui_verify.target`: printable single-line text up to 256 bytes.
+pub fn validate_ui_verify_target(raw: str) -> str fails { Refused } {
+    let text = raw.trim()
+    if text.is_empty() { fail hook_refused("ui_verify.target cannot be empty.") }
+    if text.len() > HOOK_MAX_TARGET_LEN { fail hook_refused("ui_verify.target must be at most $HOOK_MAX_TARGET_LEN characters.") }
+    if has_control_char(text) { fail hook_refused("ui_verify.target cannot contain control characters or line breaks.") }
+    text
+}
+
+/// Validates `ui_verify.command` with fail-closed trust and shell-metacharacter checks.
+pub fn validate_ui_verify_command(raw: str, trust: RepoTrust) -> str fails { Refused } {
+    if trust != .Trusted { fail hook_refused("ui_verify.command is only allowed in explicitly trusted repositories.") }
+    let text = raw.trim()
+    if text.is_empty() { fail hook_refused("ui_verify.command cannot be empty.") }
+    if text.len() > HOOK_MAX_COMMAND_LEN { fail hook_refused("ui_verify.command must be at most $HOOK_MAX_COMMAND_LEN characters.") }
+    if has_control_char(text) { fail hook_refused("ui_verify.command cannot contain control characters or line breaks.") }
+    for b in std.bytes.of_str(text) {
+        if b == ';' || b == '|' || b == '&' || b == '`' || b == '$' || b == '(' || b == ')' || b == '<' || b == '>' || b == '\\' || b == '{' || b == '}' || b == '*' || b == '?' || b == '~' {
+            fail hook_refused("ui_verify.command cannot contain shell metacharacters or operators.")
+        }
+    }
+    let tokens: Vec<str> = [tok.clone() for tok in text.split(" ") if !tok.is_empty()]
+    if tokens.is_empty() { fail hook_refused("ui_verify.command cannot be empty.") }
+    let first = tokens[0].clone()
+    let parts: Vec<str> = first.split("/")
+    let prog = std.text.lower(parts[parts.len() - 1])
+    if BLOCKED_COMMANDS[..].any({ blocked => blocked == prog }) {
+        fail hook_refused("ui_verify.command cannot invoke '$prog'; use a direct verification command instead.")
+    }
+    text
+}
+
+/// Validates `TokenBudgetHook` bounds.
+pub fn validate_token_budget(budget: TokenBudgetHook) -> TokenBudgetHook fails { Refused } {
+    if budget.max_tokens is .Some(n) {
+        if n < HOOK_MIN_TOKENS || n > HOOK_MAX_TOKENS {
+            fail hook_refused("token_budget.max_tokens must be between $HOOK_MIN_TOKENS and $HOOK_MAX_TOKENS.")
+        }
+    }
+    if budget.max_cost_cents is .Some(cents) {
+        if cents < HOOK_MIN_COST_CENTS || cents > HOOK_MAX_COST_CENTS {
+            fail hook_refused("token_budget.max_cost_cents must be between $HOOK_MIN_COST_CENTS and $HOOK_MAX_COST_CENTS.")
+        }
+    }
+    if budget.warn_at_pct is .Some(pct) {
+        if pct < 1 || pct > 99 { fail hook_refused("token_budget.warn_at_pct must be between 1 and 99.") }
+        if budget.max_tokens.is_none() && budget.max_cost_cents.is_none() {
+            fail hook_refused("token_budget.warn_at_pct requires max_tokens or max_cost_cents.")
+        }
+    }
+    budget
+}
+
+/// Validates a whole `LifecycleHooks` record fail-closed, returning a normalized copy.
+pub fn validate_lifecycle_hooks(hooks: LifecycleHooks, trust: RepoTrust, origin: HookOrigin) -> LifecycleHooks fails { Refused } {
+    if origin == .RepoFile && hooks.repo_trust == .Some(.Trusted) {
+        fail hook_refused("A repository's .clawban/hooks.json cannot grant itself repo_trust: trusted.")
+    }
+    let active_trust: RepoTrust = match origin {
+        .RepoFile => trust
+        .BoardOverride => hooks.repo_trust ?? trust
+    }
+    let out = LifecycleHooks { repo_trust: hooks.repo_trust, review_flavor: hooks.review_flavor }
+    if hooks.token_budget is .Some(kept) {
+        let checked = validate_token_budget(kept.value)?
+        if !checked.is_empty() { out.token_budget = .Some(json.Kept<TokenBudgetHook> { value: checked, extras: kept.extras.clone() }) }
+    }
+    if hooks.ui_verify is .Some(kept) {
+        let u = kept.value.clone()
+        let next = UiVerifyHook {
+            recipe: if clean_opt(u.recipe) is .Some(r) { .Some(validate_ui_verify_recipe(r)?) } else { .None }
+            command: if clean_opt(u.command) is .Some(c) { .Some(validate_ui_verify_command(c, active_trust)?) } else { .None }
+            target: if clean_opt(u.target) is .Some(t) { .Some(validate_ui_verify_target(t)?) } else { .None }
+            required: if u.required == .Some(true) { .Some(true) } else { .None }
+        }
+        if !next.is_empty() { out.ui_verify = .Some(json.Kept<UiVerifyHook> { value: next, extras: kept.extras.clone() }) }
+    }
+    out
+}
+
+/// Inputs to deterministic effective-hook resolution.
+pub struct ResolveHooksInput {
+    pub repo: Option<LifecycleHooks> = .None
+    pub board: Option<LifecycleHooks> = .None
+    pub trust: RepoTrust = .Untrusted
+    pub repo_path: Option<str> = .None
+    pub repo_file_found: bool = false
+    pub repo_error: Option<str> = .None
+}
+
+priv fn opt_or<T: std.Clone>(first: Option<T>, fallback: Option<T>) -> Option<T> { if first.is_some() { first.clone() } else { fallback.clone() } }
+
+/// Resolves effective lifecycle hooks deterministically: Board override > trusted Repo `.clawban/hooks.json` > Default.
+/// Untrusted repos never contribute repo hook values and never allow `ui_verify.command`.
+pub fn resolve_hooks(input: ResolveHooksInput) -> EffectiveHooks {
+    let trusted_repo: Option<LifecycleHooks> = if input.trust == .Trusted { input.repo.clone() } else { .None }
+    let board: Option<LifecycleHooks> = input.board.clone()
+    let has_board_override = if board is .Some(b) { !b.is_empty() } else { false }
+
+    // 1. Review flavor
+    let (review_flavor, review_flavor_source): (Option<ReviewFlavor>, HookSource) =
+        if board is .Some(b) && b.review_flavor is .Some(f) { (.Some(f), .Board) }
+        else if trusted_repo is .Some(r) && r.review_flavor is .Some(f) { (.Some(f), .Repo) }
+        else { (.None, .Default) }
+
+    // 2. Token budget (field-level merge: board overrides repo)
+    let r_budget: Option<TokenBudgetHook> = if trusted_repo is .Some(r) && r.token_budget is .Some(k) { .Some(k.value) } else { .None }
+    let b_budget: Option<TokenBudgetHook> = if board is .Some(b) && b.token_budget is .Some(k) { .Some(k.value) } else { .None }
+    let (b_tok, b_cost, b_warn): (Option<u64>, Option<u64>, Option<u8>) = if b_budget is .Some(b) { (b.max_tokens, b.max_cost_cents, b.warn_at_pct) } else { (.None, .None, .None) }
+    let (r_tok, r_cost, r_warn): (Option<u64>, Option<u64>, Option<u8>) = if r_budget is .Some(r) { (r.max_tokens, r.max_cost_cents, r.warn_at_pct) } else { (.None, .None, .None) }
+    let merged_budget = TokenBudgetHook {
+        max_tokens: opt_or(b_tok, r_tok)
+        max_cost_cents: opt_or(b_cost, r_cost)
+        warn_at_pct: opt_or(b_warn, r_warn)
+    }
+    let has_b_budget = if b_budget is .Some(b) { !b.is_empty() } else { false }
+    let has_r_budget = if r_budget is .Some(r) { !r.is_empty() } else { false }
+    let (token_budget, token_budget_source): (Option<TokenBudgetHook>, HookSource) =
+        if merged_budget.is_empty() { (.None, .Default) }
+        else if has_b_budget { (.Some(merged_budget), .Board) }
+        else if has_r_budget { (.Some(merged_budget), .Repo) }
+        else { (.None, .Default) }
+
+    // 3. UI verify (field-level merge: board overrides repo; command stripped fail-closed if untrusted)
+    let r_ui: Option<UiVerifyHook> = if trusted_repo is .Some(r) && r.ui_verify is .Some(k) { .Some(k.value.clone()) } else { .None }
+    let b_ui: Option<UiVerifyHook> = if board is .Some(b) && b.ui_verify is .Some(k) { .Some(k.value.clone()) } else { .None }
+    let (b_rec, b_cmd, b_tgt, b_req): (Option<str>, Option<str>, Option<str>, Option<bool>) = if b_ui is .Some(b) { (b.recipe.clone(), b.command.clone(), b.target.clone(), b.required) } else { (.None, .None, .None, .None) }
+    let (r_rec, r_cmd, r_tgt, r_req): (Option<str>, Option<str>, Option<str>, Option<bool>) = if r_ui is .Some(r) { (r.recipe.clone(), r.command.clone(), r.target.clone(), r.required) } else { (.None, .None, .None, .None) }
+    let raw_cmd: Option<str> = opt_or(b_cmd, r_cmd)
+    let safe_cmd: Option<str> = if input.trust == .Trusted { raw_cmd } else { .None }
+    let merged_ui = UiVerifyHook {
+        recipe: opt_or(b_rec, r_rec)
+        command: safe_cmd
+        target: opt_or(b_tgt, r_tgt)
+        required: opt_or(b_req, r_req)
+    }
+    let has_b_ui = if b_ui is .Some(b) { !b.is_empty() } else { false }
+    let has_r_ui = if r_ui is .Some(r) { !r.is_empty() } else { false }
+    let (ui_verify, ui_verify_source): (Option<UiVerifyHook>, HookSource) =
+        if merged_ui.is_empty() { (.None, .Default) }
+        else if has_b_ui { (.Some(merged_ui), .Board) }
+        else if has_r_ui { (.Some(merged_ui), .Repo) }
+        else { (.None, .Default) }
+
+    EffectiveHooks {
+        repo_trust: input.trust
+        review_flavor, review_flavor_source
+        token_budget, token_budget_source
+        ui_verify, ui_verify_source
+        repo_path: input.repo_path.clone()
+        repo_file_found: input.repo_file_found
+        repo_error: input.repo_error.clone()
+        has_board_override
+    }
+}
+
+/// Formats USD cents as `$X.XX`.
+pub fn format_cost_cents(cents: u64) -> str {
+    let dollars = cents / 100
+    let rem = cents % 100
+    let pad = if rem < 10 { "0$rem" } else { "$rem" }
+    "$$$dollars.$pad"
+}
+
+/// Parses a dollar amount such as `"5"`, `"5.00"`, `"$2.50"`, or `"0.25"` into USD cents.
+pub fn parse_cost_dollars(raw: str) -> Option<u64> {
+    let s = raw.trim()
+    if s.starts_with("$") { s = s[1..].trim() }
+    if s.is_empty() { return .None }
+    let parts: Vec<str> = s.split(".")
+    if parts.len() > 2 { return .None }
+    let whole_str = parts[0].clone()
+    if whole_str.is_empty() || !all_ascii_digits(whole_str) { return .None }
+    let whole_opt: Option<u64> = try std.num.parse_u64(whole_str)
+    let .Some(whole) = whole_opt else { return .None }
+    if whole > HOOK_MAX_COST_CENTS / 100 { return .None }
+    let frac: u64 = if parts.len() == 2 {
+        let f = parts[1].clone()
+        if f.is_empty() || f.len() > 2 || !all_ascii_digits(f) { return .None }
+        let parsed_opt: Option<u64> = try std.num.parse_u64(f)
+        let .Some(parsed) = parsed_opt else { return .None }
+        if f.len() == 1 { parsed * 10 } else { parsed }
+    } else { 0 }
+    let total = whole * 100 + frac
+    if total < HOOK_MIN_COST_CENTS || total > HOOK_MAX_COST_CENTS { .None } else { .Some(total) }
+}
+
+priv fn all_ascii_digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for b in std.bytes.of_str(s) { if b < '0' || b > '9' { return false } }
+    true
+}
+
+/// Formats a token count with comma separators (e.g. `200,000`).
+pub fn format_token_count(tokens: u64) -> str {
+    let s = "$tokens"
+    let n = s.len()
+    if n <= 3 { return s }
+    let out = ""
+    for i in 0..n {
+        if i > 0 && (n - i) % 3 == 0 { out.push(",") }
+        out.push(s[i..i + 1])
+    }
+    out
+}
+
+pub fn TokenBudgetHook.summary(b: TokenBudgetHook) -> str {
+    let parts: Vec<str> = []
+    if b.max_tokens is .Some(n) { parts.push("${format_token_count(n)} tokens") }
+    if b.max_cost_cents is .Some(c) { parts.push(format_cost_cents(c)) }
+    if b.warn_at_pct is .Some(p) { parts.push("warn at $p%") }
+    std.text.join(parts, " · ")
+}
+
+pub fn UiVerifyHook.summary(u: UiVerifyHook) -> str {
+    let parts: Vec<str> = []
+    if u.recipe is .Some(r) { parts.push(if u.required == .Some(true) { "$r (required)" } else { r.clone() }) }
+    else if u.required == .Some(true) { parts.push("required") }
+    if u.target is .Some(t) { parts.push(t.clone()) }
+    if u.command is .Some(c) { parts.push("`$c`") }
+    std.text.join(parts, " · ")
+}
+
+pub fn EffectiveHooks.has_active(h: EffectiveHooks) -> bool {
+    h.review_flavor.is_some() || h.token_budget.is_some() || h.ui_verify.is_some()
+}
+
+/// Deterministic prompt section injected into card agent startup prompts when any lifecycle hook is active.
+/// Returns `""` when no hook is configured so boards without hooks remain unchanged.
+pub fn EffectiveHooks.prompt_section(h: EffectiveHooks) -> str {
+    if !h.has_active() { return "" }
+    let lines: Vec<str> = ["## Lifecycle hooks"]
+    if h.review_flavor is .Some(flavor) {
+        lines.push("- **PR review flavor (${flavor.name()})**: ${flavor.guidance()}")
+    }
+    if h.token_budget is .Some(budget) {
+        let cap = budget.summary()
+        lines.push("- **Task budget ($cap)**: Stay within this per-task token/cost cap. Checkpoint progress and ask the user before exceeding it.")
+    }
+    if h.ui_verify is .Some(ui) {
+        let req = if ui.required == .Some(true) { "Required before opening the PR." } else { "Run when UI surfaces change." }
+        let details: Vec<str> = []
+        if ui.recipe is .Some(r) { details.push("recipe `$r`") }
+        if ui.target is .Some(t) { details.push("target `$t`") }
+        if h.repo_trust == .Trusted && ui.command is .Some(c) { details.push("command `$c`") }
+        let spec = if details.is_empty() { "" } else { " (${std.text.join(details, ", ")})" }
+        lines.push("- **UI verification$spec**: $req")
+    }
+    std.text.join(lines, "\n")
+}

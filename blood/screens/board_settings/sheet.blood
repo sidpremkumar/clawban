@@ -48,6 +48,7 @@ pub enum AgentsIn {
 
 pub enum In {
     Agents { what: AgentsIn }
+    Hooks { what: HooksIn }
     Labels { what: LabelsIn }
     Fresh { what: FreshIn }
     Choose { what: kit.MenuIn }
@@ -82,7 +83,7 @@ pub enum In {
 }
 
 /// The groups of the page, from the top.
-@derive(Copy, Eq) enum Part { Kind, Day, General, Linear, Agents, Review, Captain, Columns, Shared, Worktrees, Delete }
+@derive(Copy, Eq) enum Part { Kind, Day, General, Linear, Agents, Review, Hooks, Captain, Columns, Shared, Worktrees, Delete }
 
 pub struct Screen {
     /// The id of its view, which `draw` gets the last part of as its key.
@@ -111,6 +112,8 @@ pub struct Screen {
     has_threads: bool = false
     /// The repositories that its cards use.
     repos: Vec<data.Named> = []
+    /// Effective resolved lifecycle hooks for this board from the engine.
+    hooks: Option<data.EffectiveHooks> = .None
     tags: Tags = Tags {}
     /// Why the chosen folder can't be a board's repository.
     no_repo: str = ""
@@ -174,7 +177,7 @@ pub fn Screen.fill(mut s: Screen, project: str, page: data.BoardsPage) {
 fn Screen.lay(mut s: Screen) {
     let sizes: Vec<f32> = [120.0 for _ in s.parts()]
     s.list = kit.Scroll.new(sizes)
-    s.list.peek = 0.45
+    s.list.peek = 0.8
 }
 
 /// Whether Linear is connected, as often as the app hears of it.
@@ -215,7 +218,13 @@ fn Screen.ask(mut s: Screen) {
 }
 
 /// Why it can't be saved as it is, or nothing.
-pub fn Screen.wrong(s: Screen) -> str { if s.fresh is .Some(f) { f.wrong(s.draft) } else { s.draft.wrong(s.draft.is_linear()) } }
+pub fn Screen.wrong(s: Screen) -> str {
+    let trust = s.draft.hooks.active_trust(s.hooks, s.settings, s.draft.was)
+    if s.fresh is .Some(f) { f.wrong(s.draft) } else { s.draft.wrong(s.draft.is_linear(), trust) }
+}
+
+/// Takes effective lifecycle hooks from the engine for display and trust-aware editing.
+pub fn Screen.show_hooks(mut s: Screen, effective: data.EffectiveHooks) { s.hooks = .Some(effective.clone()) }
 
 pub fn Screen.is_new(s: Screen) -> bool { s.fresh is .Some(_) }
 
@@ -274,7 +283,7 @@ pub fn Screen.dress(mut s: Screen, t: kit.Theme) {
 
 fn Screen.parts(s: Screen) -> Vec<Part> {
     if s.fresh is .Some(f) { return match f.kind { .Chores => [.Kind, .General, .Columns, .Agents, .Captain, .Review], .Linear => [.Kind, .Linear, .General, .Agents, .Captain, .Review], .Day => [.Kind, .Day, .General, .Agents, .Captain, .Review] } }
-    if s.draft.is_linear() { [.General, .Linear, .Agents, .Review, .Captain, .Columns, .Shared, .Worktrees, .Delete] } else { [.General, .Agents, .Review, .Captain, .Columns, .Shared, .Worktrees, .Delete] }
+    if s.draft.is_linear() { [.General, .Linear, .Agents, .Review, .Hooks, .Captain, .Columns, .Shared, .Worktrees, .Delete] } else { [.General, .Agents, .Review, .Hooks, .Captain, .Columns, .Shared, .Worktrees, .Delete] }
 }
 
 /// Takes the page. What the user typed stays, and what they didn't touch isn't sent. While it is saved nothing is taken, as the board
@@ -341,7 +350,7 @@ pub fn Screen.leave(mut s: Screen) {
 }
 
 /// The user changed something that isn't saved.
-pub fn Screen.is_changed(s: Screen) -> bool { s.saving || s.draft.changes(s.text.text, s.settings).len() > 0 || (s.fresh is .None && s.draft.agents.clove_command() is .Some(_)) }
+pub fn Screen.is_changed(s: Screen) -> bool { s.saving || s.draft.changes(s.text.text, s.settings, s.hooks).len() > 0 || (s.fresh is .None && s.draft.agents.clove_command() is .Some(_)) }
 
 /// Ends it: the box goes, and what wasn't saved with it.
 pub fn Screen.close(mut s: Screen) {
@@ -362,7 +371,7 @@ pub fn Screen.save(mut s: Screen) {
         s.refused = ""
         return s.outs.push(.Do(f.command(s.draft, s.text.text, s.settings)))
     }
-    let parts = s.draft.changes(s.text.text, s.settings)
+    let parts = s.draft.changes(s.text.text, s.settings, s.hooks)
     let all: Vec<data.Command> = if parts.len() > 0 { [.Board(.Together(parts))] } else { [] }
     if s.draft.agents.clove_command() is .Some(clove) { all.push(clove) }
     if all.is_empty() { return s.close() }
@@ -413,6 +422,7 @@ pub fn Screen.on(mut s: Screen, move input: In, t: kit.Theme, mut cmds: ui.Cmds<
     match move input {
         .Fresh { what } => s.on_fresh(move what, mut cmds)
         .Agents { what } => s.on_agents(move what, mut cmds)
+        .Hooks { what } => s.on_hooks(move what, mut cmds)
         .Labels { what } => s.on_labels(move what, mut cmds)
         .Choose { what: .Pick { ix } } => if s.menu is .Some(.Team | .Project) { s.on_fresh(.Choose { ix }, mut cmds) } else { s.pick(ix, mut cmds) }
         .Choose { what: .Layer { what } } => if what is .Close { s.shut(mut cmds) } else { s.layers.on(what, mut cmds) }

@@ -1,0 +1,119 @@
+namespace engine
+
+priv fn hooks_board(repo: Option<str>, override: Option<data.LifecycleHooks>) -> data.Board {
+    data.Board {
+        columns: [json.keep(data.Column { id: base.Id<base.of.Column> { uuid: std.Uuid { hi: 3, lo: 1 } }, name: "To Do", role: .Todo })]
+        created_at: AT, id: HOME, name: "Garden", sort_order: json.Order { value: 1.0 }
+        lifecycle_hooks: if override is .Some(h) { .Some(json.keep(h.clone())) } else { .None }
+        t3: if repo is .Some(path) { .Some(json.keep(data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "p-1" }, project_title: "Garden", workspace_root: path.clone() })) } else { .None }
+    }
+}
+
+priv fn hooks_card(repo: Option<str> = .None) -> data.Card {
+    data.Card {
+        board_id: HOME, column_id: base.Id<base.of.Column> { uuid: std.Uuid { hi: 3, lo: 1 } }
+        created_at: AT, id: FIRST, notes: "Build the settings view.", sort_order: json.Order { value: 1.0 }
+        title: "Add settings", updated_at: AT
+        t3: if repo is .Some(path) { .Some(json.keep(data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "p-card" }, project_title: "CardRepo", workspace_root: path.clone() })) } else { .None }
+    }
+}
+
+priv fn hooks_settings(trusted: Vec<str> = []) -> data.Settings {
+    let s = data.Settings {}
+    if !trusted.is_empty() { s.skills = .Some(json.keep(data.SettingsSkills { trusted_repos: trusted.clone() })) }
+    s
+}
+
+test "resolve_hooks_for applies board > trusted repo > default precedence and fails closed when untrusted or invalid" {
+    let repo_hooks = data.LifecycleHooks {
+        review_flavor: .Some(.Fast)
+        token_budget: .Some(json.keep(data.TokenBudgetHook { max_tokens: .Some(200_000), max_cost_cents: .Some(400), warn_at_pct: .Some(80) }))
+        ui_verify: .Some(json.keep(data.UiVerifyHook { recipe: .Some("verify-web"), command: .Some("pnpm verify:ui"), target: .Some("/app"), required: .Some(true) }))
+    }
+    let board_override = data.LifecycleHooks {
+        repo_trust: .Some(.Trusted)
+        review_flavor: .Some(.Security)
+        token_budget: .Some(json.keep(data.TokenBudgetHook { max_cost_cents: .Some(750) }))
+    }
+    let known = outside.Known {}
+    known.repo_hooks.insert("/Users/dev/garden", repo_hooks.clone())
+    known.repo_hooks_fails.insert("/Users/dev/broken", outside.refused("Unknown field \"bad\" in .clawban/hooks.json."))
+    let state = Shared.new_mutex<outside.Known>(move known)
+    defer Shared.release_mutex<outside.Known>(move state)
+
+    provide { outside.FakeRepos(state) } {
+        // 1. Trusted via board override: board review_flavor + max_cost_cents override repo, repo fills rest
+        let ws = data.Workspace { boards: [json.keep(hooks_board(.Some("~/garden"), .Some(board_override.clone())))], cards: [json.keep(hooks_card())] }
+        let .Some(input) = hook_input_for(ws, hooks_settings(), HOME, .Some(FIRST)) else { assert false; return }
+        let eff = resolve_hooks_for(input, "/Users/dev")
+        assert eff.repo_trust == .Trusted && eff.repo_file_found && eff.repo_error.is_none()
+        assert eff.review_flavor == .Some(.Security) && eff.review_flavor_source == .Board
+        assert eff.token_budget == .Some(data.TokenBudgetHook { max_tokens: .Some(200_000), max_cost_cents: .Some(750), warn_at_pct: .Some(80) })
+        assert eff.token_budget_source == .Board
+        assert eff.ui_verify == .Some(data.UiVerifyHook { recipe: .Some("verify-web"), command: .Some("pnpm verify:ui"), target: .Some("/app"), required: .Some(true) })
+        assert eff.ui_verify_source == .Repo
+
+        // 2. Untrusted repo: `.clawban/hooks.json` is refused fail-closed, zero repo hooks applied
+        let ws_untrusted = data.Workspace { boards: [json.keep(hooks_board(.Some("/Users/dev/garden"), .None))], cards: [json.keep(hooks_card())] }
+        let .Some(input_untrusted) = hook_input_for(ws_untrusted, hooks_settings(), HOME, .Some(FIRST)) else { assert false; return }
+        let eff_untrusted = resolve_hooks_for(input_untrusted, "/Users/dev")
+        assert eff_untrusted.repo_trust == .Untrusted && eff_untrusted.repo_file_found && eff_untrusted.repo_error is .Some(err) && err.contains("untrusted")
+        assert !eff_untrusted.has_active()
+
+        // 3. Trusted globally via Settings.skills.trusted_repos, but board explicitly sets Untrusted -> Untrusted wins
+        let board_untrust = data.LifecycleHooks { repo_trust: .Some(.Untrusted) }
+        let ws_locked = data.Workspace { boards: [json.keep(hooks_board(.Some("/Users/dev/garden"), .Some(board_untrust)))], cards: [json.keep(hooks_card())] }
+        let .Some(input_locked) = hook_input_for(ws_locked, hooks_settings(["/Users/dev/garden"]), HOME, .None) else { assert false; return }
+        let eff_locked = resolve_hooks_for(input_locked, "/Users/dev")
+        assert eff_locked.repo_trust == .Untrusted && !eff_locked.has_active()
+
+        // 4. Invalid `.clawban/hooks.json` in a trusted repo fails closed with repo_error
+        let ws_broken = data.Workspace { boards: [json.keep(hooks_board(.Some("/Users/dev/broken"), .None))], cards: [json.keep(hooks_card())] }
+        let .Some(input_broken) = hook_input_for(ws_broken, hooks_settings(["/Users/dev/broken"]), HOME, .None) else { assert false; return }
+        let eff_broken = resolve_hooks_for(input_broken, "/Users/dev")
+        assert eff_broken.repo_trust == .Trusted && eff_broken.repo_file_found
+        assert eff_broken.repo_error is .Some(err) && err.contains("Unknown field")
+        assert !eff_broken.has_active()
+
+        // 5. Card-specific repo overrides board repo for hook resolution
+        let ws_card_repo = data.Workspace { boards: [json.keep(hooks_board(.Some("/Users/dev/other"), .None))], cards: [json.keep(hooks_card(.Some("/Users/dev/garden")))] }
+        let .Some(input_card) = hook_input_for(ws_card_repo, hooks_settings(["/Users/dev/garden"]), HOME, .Some(FIRST)) else { assert false; return }
+        let eff_card = resolve_hooks_for(input_card, "/Users/dev")
+        assert eff_card.repo_path == .Some("/Users/dev/garden") && eff_card.review_flavor == .Some(.Fast) && eff_card.review_flavor_source == .Repo
+    }
+}
+
+test "card agent startup injects active lifecycle hooks into the prompt and omits them when untrusted" {
+    let repo_hooks = data.LifecycleHooks {
+        review_flavor: .Some(.Strict)
+        token_budget: .Some(json.keep(data.TokenBudgetHook { max_tokens: .Some(100_000), max_cost_cents: .Some(250), warn_at_pct: .Some(80) }))
+        ui_verify: .Some(json.keep(data.UiVerifyHook { recipe: .Some("verify-web"), command: .Some("npm run verify:ui"), target: .Some("/dashboard"), required: .Some(true) }))
+    }
+    let board = hooks_board(.Some("/w/garden"), .Some(data.LifecycleHooks { repo_trust: .Some(.Trusted) }))
+    let card = hooks_card()
+    let ws = data.Workspace { boards: [json.keep(board)], cards: [json.keep(card)] }
+    let base_launch = crew.card_launch(ws, data.Settings {}, data.Seen { at: AT, zone_minutes: 0 }, FIRST, data.Start {}, .None, base.Fence.new(std.Uuid { hi: 9, lo: 1 }), false)?
+
+    let known = outside.Known {}
+    known.repo_hooks.insert("/w/garden", repo_hooks)
+    let state = Shared.new_mutex<outside.Known>(move known)
+    defer Shared.release_mutex<outside.Known>(move state)
+
+    provide { outside.FakeRepos(state) } {
+        let .Some(input) = hook_input_for(ws, data.Settings {}, HOME, .Some(FIRST)) else { assert false; return }
+        let eff = resolve_hooks_for(input, "/Users/dev")
+        let enriched = crew.with_hooks(base_launch, eff)
+        assert enriched.prompt.contains("## Lifecycle hooks")
+        assert enriched.prompt.contains("PR review flavor (strict)")
+        assert enriched.prompt.contains("100,000 tokens · $2.50 · warn at 80%")
+        assert enriched.prompt.contains("recipe `verify-web`")
+        assert enriched.prompt.contains("command `npm run verify:ui`")
+
+        // Untrusted repo does NOT inject repo hooks into prompt
+        let ws_untrusted = data.Workspace { boards: [json.keep(hooks_board(.Some("/w/garden"), .None))], cards: [json.keep(hooks_card())] }
+        let .Some(input_untrusted) = hook_input_for(ws_untrusted, data.Settings {}, HOME, .Some(FIRST)) else { assert false; return }
+        let eff_untrusted = resolve_hooks_for(input_untrusted, "/Users/dev")
+        let plain = crew.with_hooks(base_launch, eff_untrusted)
+        assert plain.prompt == base_launch.prompt && !plain.prompt.contains("## Lifecycle hooks")
+    }
+}

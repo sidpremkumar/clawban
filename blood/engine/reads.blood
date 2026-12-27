@@ -24,7 +24,7 @@ const MOST_DRAWN: u64 = 2_000_000
 
 /// What a list is made of: folders or searches, and the addresses of pull requests that it has in any case. For issues `from` is today, for the theme the one the settings name. `cards` is only for worktrees: whose
 /// agents work, and where.
-@derive(Eq) pub struct Needed { pub from: Vec<str> = [], pub named: Vec<str> = [], pub cards: Vec<outside.AtWork> = [], pub apps: Vec<data.Runtime> = [], pub links: data.SettingsLinks = data.SettingsLinks {} }
+@derive(Eq) pub struct Needed { pub from: Vec<str> = [], pub named: Vec<str> = [], pub cards: Vec<outside.AtWork> = [], pub apps: Vec<data.Runtime> = [], pub links: data.SettingsLinks = data.SettingsLinks {}, pub hooks: Option<HookInput> = .None }
 /// Where the user keeps the skills of the agents' command lines. `claude` is `$CLAUDE_CONFIG_DIR`.
 pub struct Homes { pub home: str, pub claude: Option<str> = .None }
 /// T3 Code may name a project's folder from the user's own, as `~/…`, and neither `gh`, `git` nor a look at files knows that way.
@@ -55,7 +55,7 @@ pub layer InT3(follower: Shared<std.sync.Mutex<themes.Follower>>): Looks needs {
 }
 
 /// Whether it may be read outside, which takes long.
-pub fn is_far(what: data.Read) -> bool { what is .Pull(_) || what is .SearchIssues(_) || what is .SearchThreads(_) || what is .IssueAt(_) || what is .Sources(_) || what is .AllPulls || what is .Pulls(_) || what is .Query { .. } || what is .Drawn { .. } || what is .Theme { .. } || what is .Importable { .. } || what is .Chat { .. } }
+pub fn is_far(what: data.Read) -> bool { what is .Pull(_) || what is .SearchIssues(_) || what is .SearchThreads(_) || what is .IssueAt(_) || what is .Sources(_) || what is .AllPulls || what is .Pulls(_) || what is .Query { .. } || what is .Drawn { .. } || what is .Theme { .. } || what is .Importable { .. } || what is .Chat { .. } || what is .Hooks { .. } }
 
 /// What is to be read outside for it. `.None` when the engine has it: a list that was read lately, or a page of the boards.
 fn Owner.wants(o: Owner, what: data.Read, at: base.Moment) -> Option<Needed> {
@@ -72,6 +72,12 @@ fn Owner.wants(o: Owner, what: data.Read, at: base.Moment) -> Option<Needed> {
         .Importable { from, board } => return o.wants_importable(from, board)
         .Theme { .. } => {
             out.from = [o.settings.value.appearance.value.theme.clone()]
+            return .Some(out)
+        }
+        .Hooks { board, card } => {
+            let .Some(input) = hook_input_for(o.boards.value, o.settings.value, board, card) else { return .None }
+            if input.repo.is_none() { return .None }
+            out.hooks = .Some(input)
             return .Some(out)
         }
         .Sources(source) => {
@@ -282,6 +288,10 @@ fn read_far(what: data.Read, wants: Needed, homes: Homes) -> data.Page needs { o
         .Chat { thread, most, before } => .Chat(outside.Agents.chat(thread, most, before)?)
         .Drawn { path } => .Own(.Drawn(drawn_page(path, "${homes.home}/$DRAWN_IN")?))
         .Theme { picks } => .Own(.Theme(Looks.look(wants.from[0], picks)))
+        .Hooks { .. } => {
+            let .Some(input) = wants.hooks else { fail outside.failed(.NotFound, "That board no longer exists.") }
+            .Own(.Hooks(resolve_hooks_for(input, homes.home)))
+        }
         .AllPulls | .Pulls(_) => .AllPulls(all_pulls(what is .AllPulls, wants, homes))
         .Sources(source) => match source {
             .Threads { project } => .Threads(outside.Agents.threads(project, .Some(.T3))?)

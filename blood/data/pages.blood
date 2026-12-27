@@ -70,6 +70,8 @@ namespace data
     Cards { board: base.Id<base.of.Board> }
     /// What is left of the quotas of the AI providers, as the engine heard last: `Own.Usage`. Nobody outside is asked for it.
     Usage
+    /// Effective resolved lifecycle hooks for a board (or a specific card): `Own.Hooks`.
+    Hooks { board: base.Id<base.of.Board>, card: Option<base.Id<base.of.Card>> = .None }
     /// The app's last `Look`. Only within the engine's process and for the MCP server, whose `list_boards` says which board is open.
     Looking
     /// Who made a call to the MCP server, which alone may ask. `token` is the hash of the pane's token, never the token: SHA-256, in small
@@ -120,6 +122,7 @@ namespace data
     Drawn(str)
     /// What a search in the threads found.
     FoundThreads(FoundThreads)
+    Hooks(EffectiveHooks)
     Importable(Vec<Importable>)
     IssueAt(IssueAt)
     Journal(JournalPage), Memory(MemoryPage), NeedsYou(NeedsYouPage)

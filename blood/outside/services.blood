@@ -307,4 +307,7 @@ pub shareable service Repos {
     /// `make`, for what Clove does at the end: it counts when the worktree is one of that repository.
     fn remove(worktree: str, why: Going, allowed: Option<str>) fails { Failed };
     fn set_clove(folder: str, on: bool) fails { Failed };
+    /// Reads and strictly validates `.clawban/hooks.json` inside `folder` (no symlinks, bounded size, fail-closed schema & trust gate).
+    /// Fails with `NotFound` when no `.clawban/hooks.json` exists, or `Refused` / `Unreadable` when invalid or untrusted.
+    fn hooks(folder: str, trust: data.RepoTrust) -> data.LifecycleHooks fails { Failed };
 }

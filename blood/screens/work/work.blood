@@ -69,6 +69,7 @@ pub struct Work {
     reads_of: Vec<Read> = []
     missions: Vec<Missions> = []
     card: Option<data.CardPage> = .None
+    hooks: Option<data.EffectiveHooks> = .None
     chat: Option<data.ChatPage> = .None
     pulls: Vec<data.PullPage> = []
     /// The pull requests that couldn't be read, and why.
@@ -114,7 +115,10 @@ fn Work.shown_at(s: Work) -> Option<u64> { s.read_at(s.shown_board()?) }
 pub fn Work.reads(s: Work) -> Vec<data.Read> {
     let out: Vec<data.Read> = [.NeedsYou, .Journal, .Inbox(.None)]
     for board in s.listed() { out.append_move([data.Read.Board(board), .Missions(board)]) }
-    if s.open is .Some(.Card(id)) { out.push(.Card(id)) }
+    if s.open is .Some(.Card(id)) {
+        out.push(.Card(id))
+        if s.row_of(id) is .Some(row) { out.push(.Hooks { board: row.board, card: .Some(id) }) }
+    }
     if s.open is .Some(.Mission { board, .. }) && !out.contains(.Missions(board)) { out.append_move([data.Read.Board(board), .Missions(board)]) }
     if s.thread() is .Some(thread) { out.push(.Chat { thread, most: MOST_TALK, before: .None }) }
     if s.open.is_some() && s.tab != .Plan { for url in s.pull_urls() { out.push(.Pull(url.clone())) } }
@@ -158,6 +162,10 @@ pub fn Work.take(mut s: Work, read: data.Read, page: data.Page, revision: u64) {
             if s.open != .Some(.Card(it.card.id)) { return }
             s.card = .Some(it.clone())
             s.sent.news()
+        }
+        .Own(.Hooks(eff)) => {
+            if !(read is .Hooks { card: .Some(cid), .. } && s.open == .Some(.Card(cid))) { return }
+            s.hooks = .Some(eff.clone())
         }
         .Chat(it) => { if s.thread() != .Some(it.thread.id.clone()) || read is .Chat { before: .Some(_), .. } { return }; s.chat = .Some(it.clone()) }
         .Pull(it) => {
@@ -259,6 +267,7 @@ pub fn Work.opens(mut s: Work, subject: Subject) {
     if s.open == .Some(subject) { return }
     s.open = .Some(subject)
     s.card = .None
+    s.hooks = .None
     s.chat = .None
     s.hands_off = .None
     s.is_talk = true

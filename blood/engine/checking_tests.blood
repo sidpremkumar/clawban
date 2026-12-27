@@ -63,6 +63,7 @@ layer KeyRings(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.syn
     fn can_remove(worktree: str, why: outside.Going) fails { outside.Failed } { fail not_that("Not here.") }
     fn remove(worktree: str, why: outside.Going, allowed: Option<str>) fails { outside.Failed } { fail not_that("Not here.") }
     fn set_clove(folder: str, on: bool) fails { outside.Failed } { fail not_that("Not here.") }
+    fn hooks(folder: str, trust: data.RepoTrust) -> data.LifecycleHooks fails { outside.Failed } { fail outside.failed(.NotFound, "No .clawban/hooks.json in this repository.") }
     fn needs() -> outside.Needs {
         Shared.with_mutex(ring) { mut d => d.asked.push("look at what Rex needs") }
         outside.Needs { rex: data.ServiceRow { service: .Rex, state: .Works }, rows: [data.NeedRow { name: "Rex CLI", state: .Works, says: "v1" }] }

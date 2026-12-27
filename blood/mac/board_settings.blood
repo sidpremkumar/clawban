@@ -44,7 +44,10 @@ priv fn BoardPrefs.board(p: BoardPrefs) -> Option<base.Id<base.of.Board>> { if p
 
 fn BoardPrefs.reads(p: BoardPrefs) -> Vec<data.Read> {
     let out: Vec<data.Read> = [.Sources(what.clone()) for what in p.lists]
-    if p.board() is .Some(id) { out.push(.Board(id)) }
+    if p.board() is .Some(id) {
+        out.push(.Board(id))
+        if p.is_open() { out.push(.Hooks { board: id, card: .None }) }
+    }
     out
 }
 
@@ -74,6 +77,7 @@ fn BoardPrefs.takes(mut p: BoardPrefs, it: data.Held) {
         }
         .Named(all) => if it.read is .Sources(what) { p.hears(what, .Ok(all.clone())) }
         .Own(.Repo(page)) => if it.read is .Sources(what) && what is .Repo { folder } && p.stops(what) { for s in mut p.open { s.looked(folder, page) } }
+        .Own(.Hooks(eff)) => if it.read is .Hooks { board, card: .None } && p.board() == .Some(board) { for s in mut p.open { s.show_hooks(eff) } }
         .Own(.Worktrees(rows)) => if it.read is .Sources(what) && p.stops(what) { for s in mut p.sweep { if is_of(what, s.board) { s.heard(.Ok(rows.clone())) } } }
         _ => ()
     }
