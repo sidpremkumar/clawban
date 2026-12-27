@@ -2,21 +2,29 @@
 /// what it is told.
 namespace screens.board_settings
 
-priv const HANDS_NOTE: str = "Deckhands come aboard by themselves: when a card reaches their column with what they need, each starts its own agent once, with your instructions and the card, where this board's agents work. They are told to leave the card where it is. One comes at most ${data.DECKHAND_LAPS} times a day to the same card, and ${data.DECKHAND_RUSH} an hour on this board."
+priv const HANDS_NOTE: str = "When a card reaches their column with what they need, each starts its own agent once, by itself, with your instructions and the card."
+/// It stands under the button: the more there is above that, the further Tab would have to look for it.
+priv const HANDS_LIMITS: str = "They work where this board's agents work, and are told to leave the card where it is. One comes at most ${data.DECKHAND_LAPS} times a day to the same card, and ${data.DECKHAND_RUSH} come an hour on this board."
 priv const NO_PLACE: str = "Link a project or repo under Agents first. Deckhands start where this board's agents work."
 
 fn draw_hands(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     let d = s.draft
+    // Nothing here can be pressed then, and with more words Tab wouldn't see the group after this one.
+    if d.hands.is_empty() && d.hand_columns().is_empty() {
+        kit.group(mut v, "deckhands", kit.GroupLook { title: "Deckhands", icon: "person.2" }, t) { mut v => draw_note(mut v, "none", "A deckhand watches a column. Add one and save, then sign one on.", t) }
+        return
+    }
     kit.group(mut v, "deckhands", kit.GroupLook { title: "Deckhands", icon: "person.2", note: HANDS_NOTE }, t) { mut v =>
         if !d.agents.on && d.was.t3.is_none() && d.was.rex.is_none() { draw_note(mut v, "place", NO_PLACE, t, .AmberText) }
         for at in 0..d.hands.len() {
             if at > 0 { kit.rule(mut v, "line-${d.hands[at].key}", t) }
             draw_hand(mut v, s, at, t)
         }
-        if d.hands.is_empty() { draw_note(mut v, "none", "None yet. A deckhand can review each card that comes to In Review with a PR, for instance.", t) }
         v.row("buttons", ui.Box {}) { mut v =>
             kit.button(mut v, "add", "Sign On a Deckhand", kit.ButtonLook { icon: "plus", disabled: d.hands.len() >= data.DECKHANDS_MOST || d.hand_columns().is_empty() }, t, .Hands { what: .Add })
         }
+        if d.hands.is_empty() { draw_note(mut v, "none", "None yet. A deckhand can review each card that comes to In Review with a PR, for instance.", t) }
+        draw_note(mut v, "limits", HANDS_LIMITS, t)
     }
 }
 
