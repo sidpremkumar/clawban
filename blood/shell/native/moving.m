@@ -45,7 +45,7 @@ static const struct { CGFloat part, peak; CFTimeInterval seconds; } BANDS[] = { 
 
 + (ShellMoving *)forSlot:(uint32_t)slot {
     uint32_t motion = (slot - MOVING_SLOTS) / TONES;
-    Class class = motion == AVATAR ? ShellAvatar.class : motion == CREW ? ShellCrew.class : motion >= WAVE_LISTENS && motion <= WAVE_LANDS ? ShellWave.class : ShellMoving.class;
+    Class class = motion == AVATAR ? ShellAvatar.class : motion == CREW ? ShellCrew.class : motion == MEDALLION || motion == MEDALLION_WORKS ? ShellMedallion.class : motion >= WAVE_LISTENS && motion <= WAVE_LANDS ? ShellWave.class : ShellMoving.class;
     return [[class alloc] initWithSlot:slot];
 }
 - (instancetype)initWithSlot:(uint32_t)slot {

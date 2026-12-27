@@ -94,6 +94,24 @@ priv fn callout(mut v: ui.View<In>, key: str, tone: kit.Tone, t: kit.Theme, body
 fn draw_agent(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
     let .Some(kept) = k.card.agent else { return draw_start(mut v, s, k, t) }
     let agent: data.Agent = kept.value.clone()
+    if agent.persona_id is .Some(pid) {
+        let found = s.personas().find({ p => std.text.eq_ignore_ascii_case(p.id, pid) })
+        let (title, role, seed, accent, lc): (str, str, u32, str, data.PersonaLifecycle) = if found is .Some(p) {
+            (p.name.clone(), p.role.clone(), p.avatar_seed, p.accent.clone(), agent.persona_lifecycle ?? p.lifecycle)
+        } else {
+            (pid.clone(), "", 1, "#6366F1", agent.persona_lifecycle ?? .ClonePerTask)
+        }
+        v.row("persona", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            kit.medallion(mut v, "medallion", seed, accent, 24.0, agent.status.is_active(), t)
+            v.col("info", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                v.row("top", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                    v.text("name", title, t.strong(mut v, .Meta, .Text))
+                    kit.badge(mut v, "lifecycle", lc.title(), kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(kit.accent_tone(accent))) }, t)
+                }
+                if !role.is_empty() { v.text("role", role, t.words(mut v, .Micro, .TextDim)) }
+            }
+        }
+    }
     let (main, rex, gone) = (main_of(agent, k.has_rex), in_rex(agent), in_rex(agent) && agent.status is .Missing)
     let app = if rex { "Rex" } else { "T3 Code" }
     if agent.stuck() is .Some(guard) {

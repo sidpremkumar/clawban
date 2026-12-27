@@ -1,0 +1,146 @@
+/// `clawban_personas`: list, inspect, create, update, or delete reusable Agent Personas.
+namespace mcp.tools
+
+@derive(std.Json) struct PersonaInfo {
+    id: str
+    name: str
+    role: str
+    prompt_core: str
+    @std.Json(omit_empty: true) model: Option<data.T3Model>
+    lifecycle: str
+    avatar_seed: u32
+    accent: str
+    @std.Json(omit_empty: true) persistent_thread_id: Option<str>
+}
+
+@derive(std.Json) struct PersonasListInfo {
+    count: u64
+    customized: bool
+    personas: Vec<PersonaInfo>
+}
+
+@derive(std.Json) struct PersonaDeletedInfo {
+    id: str
+    deleted: bool
+}
+
+priv fn info_of(p: data.AgentPersona) -> PersonaInfo {
+    PersonaInfo {
+        id: p.id.clone(), name: p.name.clone(), role: p.role.clone(), prompt_core: p.prompt_core.clone()
+        model: p.model.clone(), lifecycle: p.lifecycle.word(), avatar_seed: p.avatar_seed, accent: p.accent.clone()
+        persistent_thread_id: if p.persistent_thread_id is .Some(tid) { .Some(tid.text.clone()) } else { .None }
+    }
+}
+
+priv fn parse_lifecycle(call: Call) -> Option<data.PersonaLifecycle> fails { data.Refused } {
+    let .Some(raw) = call.words("lifecycle")? else { return .None }
+    match std.text.lower(raw) {
+        "persistent" => .Some(.Persistent)
+        "clonepertask" | "clone_per_task" | "clone" => .Some(.ClonePerTask)
+        _ => fail call.wrong("lifecycle", "\"persistent\" or \"clonePerTask\"")
+    }
+}
+
+priv fn parse_model(call: Call) -> Option<Option<data.T3Model>> needs { data.Engine } fails { data.Refused, data.Gone } {
+    let .Some(raw) = call.text("model")? else {
+        if call.words("provider")?.is_some() { fail refused("Pass `model` along with `provider`.") }
+        return .None
+    }
+    let trimmed: str = raw.trim()
+    if trimmed.is_empty() { return .Some(.None) }
+    if (try trimmed.split_once("/")) is .Ok(both) {
+        let (prov, name): (str, str) = (both.before.trim(), both.after.trim())
+        if prov.is_empty() || name.is_empty() { fail call.wrong("model", "\"provider/model\"") }
+        return .Some(.Some(data.T3Model { provider: prov, model: name }))
+    }
+    // A name alone is one that T3 Code knows.
+    let .Some(prov) = call.words("provider")? else { return .Some(.Some(t3_model(trimmed, .None)?)) }
+    .Some(.Some(data.T3Model { provider: prov, model: trimmed }))
+}
+
+priv fn persona_line(p: data.AgentPersona) -> str {
+    let model: str = if p.model is .Some(m) { " · ${m.provider}/${m.model}" } else { "" }
+    let role: str = if p.role.trim().is_empty() { "" } else { " — ${p.role}" }
+    "- `${p.id}` (${p.name}$role) [${p.lifecycle.title()}$model]"
+}
+
+fn personas(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let explicit: Option<str> = call.choice("action", ["list", "get", "create", "update", "delete"])?
+    let id_arg: Option<str> = call.words("id")?
+    let action: str = explicit ?? (if id_arg.is_some() { "get" } else { "list" })
+    match action {
+        "list" => personas_list(call)?
+        "get" => personas_get(call, id_arg)?
+        "create" => personas_upsert(call, false)?
+        "update" => personas_upsert(call, true)?
+        "delete" => personas_delete(call, id_arg)?
+        _ => fail call.wrong("action", "list, get, create, update, or delete")
+    }
+}
+
+priv fn personas_list(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let all: data.Settings = settings()?
+    let list: Vec<data.AgentPersona> = all.resolved_personas()
+    let lines: Vec<str> = [persona_line(p) for p in list]
+    let words: str = if list.is_empty() { "No agent personas configured." } else { "${list.len()} agent persona(s):\n${call.fence.block(std.text.join(lines, "\n"))}" }
+    said(words, PersonasListInfo {
+        count: list.len(), customized: all.personas_now().items.is_some()
+        personas: [info_of(p) for p in list]
+    })?
+}
+
+priv fn personas_get(call: Call, id_arg: Option<str>) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let query: str = id_arg ?? { fail refused("Missing `id`. Pass a persona id or name (see clawban_personas action: \"list\").") }
+    let all: data.Settings = settings()?
+    let .Some(found) = all.persona_named(query) else { fail refused("No agent persona matching \"$query\".") }
+    let summary: str = "${found.name} (`${found.id}`, ${found.lifecycle.title()})${if found.role.is_empty() { "" } else { " — ${found.role}" }}"
+    said(call.fence.block(summary), info_of(found))?
+}
+
+priv fn require_interactive(call: Call, verb: str) fails { data.Refused } {
+    if call.by != .Agent { fail refused("Only interactive callers may $verb agent personas. Board and card agents may only list or inspect them.") }
+}
+
+priv fn personas_upsert(call: Call, is_update: bool) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    require_interactive(call, if is_update { "update" } else { "create" })?
+    let current: data.Settings = settings()?
+    let list: Vec<data.AgentPersona> = current.resolved_personas()
+    let id_arg: Option<str> = call.words("id")?
+    let name_arg: Option<str> = call.words("name")?
+    let base_persona: data.AgentPersona = if is_update {
+        let target: str = id_arg ?? { fail refused("Missing `id` for update.") }
+        current.persona_by_id(target) ?? { fail refused("No agent persona with id \"$target\".") }
+    } else {
+        let name: str = name_arg.clone() ?? { fail refused("Missing `name` for create.") }
+        let id: str = id_arg ?? data.persona_slug(name)
+        if list.any({ p => std.text.eq_ignore_ascii_case(p.id, id) }) {
+            fail refused("An agent persona with id \"$id\" already exists. Use action: \"update\" to modify it.")
+        }
+        let seed_hash: u64 = (data.plain_hash(id) % 999_999) + 1
+        data.AgentPersona { id, name, avatar_seed: seed_hash.to_u32() }
+    }
+    if name_arg is .Some(n) { base_persona.name = n }
+    if call.text("role")? is .Some(r) { base_persona.role = r.trim().clone() }
+    if call.text("prompt_core")? is .Some(pc) { base_persona.prompt_core = pc.trim().clone() }
+    if parse_model(call)? is .Some(m) { base_persona.model = m }
+    if parse_lifecycle(call)? is .Some(lc) { base_persona.lifecycle = lc }
+    if call.number("avatar_seed")? is .Some(n) {
+        if n < 1 || n > 1_000_000 { fail call.wrong("avatar_seed", "a whole number between 1 and 1000000") }
+        base_persona.avatar_seed = n.to_u32()
+    }
+    if call.words("accent")? is .Some(acc) {
+        let .Some(norm) = base.hex_color(acc) else { fail call.wrong("accent", "a hex color like #6366F1") }
+        base_persona.accent = norm
+    }
+    if data.validate_persona(base_persona) is .Err(why) { fail refused(why) }
+    let answer: data.Answer = call.act("persona-save", .App(.Persona(.Save(base_persona.clone()))))?
+    let verb: str = if is_update { "Updated" } else { "Created" }
+    said(with_notes("$verb agent persona \"${base_persona.name}\" (`${base_persona.id}`, ${base_persona.lifecycle.title()}).", answer), info_of(base_persona))?
+}
+
+priv fn personas_delete(call: Call, id_arg: Option<str>) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    require_interactive(call, "delete")?
+    let id: str = (id_arg ?? { fail refused("Missing `id` for delete.") }).clone()
+    let answer: data.Answer = call.act("persona-delete", .App(.Persona(.Delete { id: id.clone() })))?
+    said(with_notes("Deleted agent persona `$id`.", answer), PersonaDeletedInfo { id, deleted: true })?
+}

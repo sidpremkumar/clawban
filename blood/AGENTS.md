@@ -175,6 +175,7 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `t.color(.Card)` | A `kit.Tone` as a `ui.Color`. The table with dark and light side by side is `kit/theme/tones.blood` |
 | `t.traits`, `kit.glow`, `kit.ground`, `kit.weather`, `kit.creature`, `t.page()`, `t.named(name)` | What a theme has besides colours, from `kit/theme/traits.blood`; every one but Blood and Hemo has none of it. A screen calls these and never asks which theme it is in. `shell/native/flair.m` draws them |
 | `kit.avatar`, `kit.Bearing`, `t.avatar_side(spare)` | The captain as the claw of the app's icon, alive, in every theme while Effects is on. `shell/native/avatar.m` draws it with Metal, and only while something of it moves |
+| `kit.medallion`, `kit.accent_tone` | A persona's medallion, a cut stone in a frame that its seed says. `shell/native/medallion.m` draws it with the captain's engine: one picture, and a slow turn now and then while its agent works |
 | `kit.crew`, `kit.Hand` | Its crew, the icon's blocks, one for each kind of work, in one strip that `shell/native/crew.m` draws the same way. `screens/captain/crew.blood` says which work gets whom |
 | `t.dry(pun, says)` | A dry word before what an empty place says. Never in an error, a question, a button or a setting, nor in what agents read |
 | `t.font(.Body)` | A `kit.TextRole`: Title, Body, Meta, Mono, Micro. No other sizes |

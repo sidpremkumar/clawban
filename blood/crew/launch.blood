@@ -38,7 +38,10 @@ pub fn card_launch(
         fail no("Couldn't fetch ${issue.value.identifier}: it hasn't been read from Linear. Nothing was started.")
     }
 
-    let place: Place = place_of(card, board, settings, how, runtime)?
+    let persona: Option<data.AgentPersona> = if how.persona_id is .Some(pid) && !pid.trim().is_empty() {
+        .Some(settings.persona_by_id(pid) ?? { fail no("Clawban has no agent persona with id \"${pid.trim()}\".") })
+    } else { .None }
+    let place: Place = place_of(card, board, settings, how, persona, runtime)?
     let in_worktree: bool = how.worktree ?? !place.in_folder
     let base_branch: str = filled(how.base_branch) ?? filled(mission_branch(boards, card)) ?? place.base_branch.trim()
     if in_worktree && base_branch.is_empty() {
@@ -50,7 +53,7 @@ pub fn card_launch(
         fail no("This $whose$what has no base branch, so the agent can't get its own worktree. $choose Nothing was started.")
     }
     outside.Launch {
-        title: title_of(card, board, place.works_in is .T3 { .. }, can_ask), prompt: card_prompt(card, board, how.prompt ?? "", if how.from_ticket { ticket.clone() } else { .None }, place.works_in, in_worktree, fence)
+        title: title_of(card, board, place.works_in is .T3 { .. }, can_ask), prompt: card_prompt(card, board, how.prompt ?? "", if how.from_ticket { ticket.clone() } else { .None }, place.works_in, in_worktree, fence, persona)
         works_in: place.works_in.clone(), model: place.model.clone(), base_branch: if in_worktree { base_branch } else { "" }
         options: if place.works_in is .T3 { .. } { how.options.clone() } else { [] }
         branch: if in_worktree { .Some(filled(how.branch) ?? branch_for(card)) } else { .None }, worktree: if in_worktree { place.kind } else { .None }
@@ -123,16 +126,21 @@ priv fn works_in_rex(at: data.RexWorkspace, board: data.Board, settings: data.Se
     } }
 }
 
-priv fn place_of(card: data.Card, board: data.Board, settings: data.Settings, how: data.Start, runtime: data.Runtime) -> Place fails { data.Refused } {
+priv fn place_of(card: data.Card, board: data.Board, settings: data.Settings, how: data.Start, persona: Option<data.AgentPersona>, runtime: data.Runtime) -> Place fails { data.Refused } {
     let rex: Option<json.Kept<data.RexWorkspace>> = rex_of(card, board)
     let t3: Option<json.Kept<data.T3Workspace>> = t3_of(card, board)
+    let persona_model: Option<data.T3Model> = if persona is .Some(p) { p.model.clone() } else { .None }
     if runtime == .Rex && rex is .Some(at) {
         let usual: Option<data.RexChoice> = at.value.for_agents()
         let choice: data.RexChoice = how.rex.clone() ?? usual ?? data.RexChoice { cli: settings.rex.value.default_cli.value.card }
+        // What was picked for this start, then the persona's, then the board's.
+        let picked: Option<str> = if how.rex is .Some(own) { filled(own.model) } else { .None }
+        let fits: bool = persona_model is .Some(m) && runs_models_of(choice.cli, m.provider)
+        let chosen_model: Option<str> = if picked.is_some() { picked } else if fits && persona_model is .Some(m) { filled(.Some(m.model)) } else { filled(choice.model) }
         return Place {
             of_card: card.rex.is_some()
             works_in: works_in_rex(at.value, board, settings, choice.cli, .Card(card.id))
-            model: filled(choice.model), base_branch: at.value.base_branch.clone(), in_folder: at.value.project_folder ?? false
+            model: chosen_model, base_branch: at.value.base_branch.clone(), in_folder: at.value.project_folder ?? false
             kind: if at.value.use_clove { .Clove } else { .Git }
         }
     }
@@ -141,12 +149,17 @@ priv fn place_of(card: data.Card, board: data.Board, settings: data.Settings, ho
     let .Some(at) = t3 else {
         fail no(if rex.is_some() { "Neither this card nor its board has a T3 Code project. Link one in Board Settings first. Nothing was started." } else { "Link the board to a project or repo in Board Settings first." })
     }
-    let model: Option<data.T3Model> = if how.model.is_some() { how.model.clone() } else { settings.card_model(board) }
+    let model: Option<data.T3Model> = if how.model.is_some() { how.model.clone() } else if persona_model.is_some() { persona_model } else { settings.card_model(board) }
     let (provider, name): (Option<str>, Option<str>) = match model { .Some(m) => (.Some(m.provider.clone()), .Some(m.model.clone())), .None => (.None, .None) }
     Place {
         of_card: card.t3.is_some(), works_in: .T3 { project: at.value.project_id.clone(), provider }, model: name
         base_branch: at.value.base_branch.clone(), in_folder: at.value.project_folder ?? false, kind: .Git
     }
+}
+
+/// Whether this command line has the models of that provider. To another one a persona's model is a name that it doesn't know, and it would not start.
+priv fn runs_models_of(cli: data.RexCli, provider: str) -> bool {
+    data.usage_provider(provider) == .Some(match cli { .Claude => "Claude", .Codex => "Codex", .Agy => "Gemini" })
 }
 
 priv fn rex_args(settings: data.Settings, cli: data.RexCli) -> Vec<str> {

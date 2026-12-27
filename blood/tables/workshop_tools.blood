@@ -122,6 +122,26 @@ pub fn navigate_tools() -> Vec<Tool> {
     }]
 }
 
+/// Agent personas: every agent may read them, and only an interactive caller changes them.
+pub fn persona_tools() -> Vec<Tool> {
+    [Tool {
+        name: "personas", family: .Personas, who: EVERYBODY
+        about: "List, read, create, update or delete Agent Personas: a name with a role, words that its agents get when they start, a default model, and a medallion. The user picks one when starting a card's agent. Every start has its own thread, whatever the lifecycle says. Any agent may list or get personas; creating, updating or deleting requires an interactive caller."
+        args: [
+            Arg { name: "action", kind: .OneOf(["list", "get", "create", "update", "delete"]), about: "What to do: list (default), get, create, update, or delete." }
+            Arg { name: "id", kind: .Text, about: "Persona id (slug) or name for get, or target id for create/update/delete." }
+            Arg { name: "name", kind: .Text, about: "Display name for create/update (e.g. Architect, Reviewer, UI Craft)." }
+            Arg { name: "role", kind: .Text, about: "Short role summary (e.g. Systems & design lead)." }
+            Arg { name: "prompt_core", kind: .Text, about: "The words that a card's agent gets when it starts with this persona." }
+            Arg { name: "model", kind: .Text, about: "Default model, by its name or id in T3 Code, or as \"provider/model\". Empty string clears back to default. In Rex it counts only for a command line that has such models." }
+            Arg { name: "provider", kind: .Text, about: "Optional model provider when `model` omits the provider prefix." }
+            Arg { name: "lifecycle", kind: .OneOf(["persistent", "clonePerTask"]), about: "What its agents are told: \"persistent\" (keep to earlier decisions and conventions) or \"clonePerTask\" (stay with this card alone)." }
+            Arg { name: "avatar_seed", kind: .Count { min: .Some(1), max: .Some(1000000) }, about: "Which medallion it has: the same number is always the same one." }
+            Arg { name: "accent", kind: .Text, about: "Hex accent color (e.g. #6366F1)." }
+        ]
+    }]
+}
+
 /// All MCP tools served to agents: the unmodified 55 Blood port tools, the 6 Workshop tools, and those that came later.
 pub fn all_tools() -> Vec<Tool> {
     let out = tools()
@@ -130,5 +150,6 @@ pub fn all_tools() -> Vec<Tool> {
     for t in move ui_checkpoint_tools() { out.push(move t) }
     for t in move hooks_tools() { out.push(move t) }
     for t in move navigate_tools() { out.push(move t) }
+    for t in move persona_tools() { out.push(move t) }
     out
 }

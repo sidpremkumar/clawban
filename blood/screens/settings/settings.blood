@@ -92,6 +92,7 @@ pub enum In {
     /// Into the list of a setting, or out of it.
     Flip { key: str, one: str }
     Act(ActionIn)
+    Persona(PersonaIn)
     Colour { what: kit.ColourIn }
     Wish(Wish)
     Before { act: data.BeforeAct }
@@ -154,6 +155,10 @@ pub struct Screen {
     actions_from: str = ""
     actions_changed: bool = false
     board_actions: Vec<json.Kept<data.ReviewAction>> = []
+    personas: Vec<PersonaRow> = []
+    personas_from: str = ""
+    personas_changed: bool = false
+    editing_persona: Option<str> = .None
     before: data.BeforePage = data.BeforePage {}
 }
 
@@ -203,6 +208,7 @@ fn Screen.menu_of(s: Screen) -> Menu {
         return Menu { title: "Icon", choices, now }
     }
     if s.menu == ARGS { return Menu { title: "CLI", choices: arg_choices(), now: s.agents.cli.word() } }
+    if s.menu.starts_with(PERSONA_MODEL_OF) { return s.persona_model_menu(s.menu[PERSONA_MODEL_OF.len()..]) }
     if s.menu.starts_with(MODEL_OF) { return s.models_menu(s.menu[MODEL_OF.len()..]) }
     let one = setting(s.menu)
     if s.menu == THEME { for tile in s.tiles { choices.push((std.json.encode<str>(tile.offer.id), tile.offer.name.clone())) } } else { choices = s.choices(one) }
@@ -240,6 +246,7 @@ pub fn Screen.show(mut s: Screen, page: data.SettingsPage, revision: u64) {
     let whole = page.settings.clone()
     whole.voice = .Some(json.keep(whole.voice_now()))
     whole.skills = .Some(json.keep(whole.skills_now()))
+    whole.personas = .Some(json.keep(whole.personas_now()))
     let all = std.json.decode<std.json.Value>(std.json.encode(whole)) ?? return
     for one in tables.settings() {
         let value = value_at(all, one.key.split("."), 0)
@@ -261,6 +268,7 @@ priv fn Screen.fill(mut s: Screen) {
     if !s.template_changed && s.template.value != s.text(TEMPLATE) { s.template.set(s.text(TEMPLATE)) }
     if !s.review_filter_changed && s.review_filter.value != s.text(REVIEW_FILTER) { s.review_filter.set(s.text(REVIEW_FILTER)) }
     s.fill_actions()
+    s.fill_personas()
     s.fill_tiles()
     s.order()
 }
@@ -285,6 +293,10 @@ pub fn Screen.answered(mut s: Screen, key: str, why: str) {
         s.actions_changed = true
         s.actions_from = ""
     }
+    if key == PERSONAS {
+        s.personas_changed = true
+        s.personas_from = ""
+    }
     if key == MODE { s.fill_tiles() }
 }
 
@@ -306,6 +318,7 @@ fn Screen.save(mut s: Screen) {
     if std.mem.replace(mut s.template_changed, false) { s.set(TEMPLATE, std.json.encode<str>(s.template.value)) }
     if std.mem.replace(mut s.review_filter_changed, false) { s.set(REVIEW_FILTER, std.json.encode<str>(s.review_filter.value.trim().clone())) }
     s.save_actions()
+    s.save_personas()
 }
 
 fn Screen.typed_one(mut s: Screen, mut cmds: ui.Cmds<In>) {
@@ -384,7 +397,7 @@ pub fn Screen.search_id(s: Screen) -> ui.Id { s.at.child("rail").child("find").c
 
 pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
     // A page isn't to go away under someone who writes there.
-    if input is .Entry { .. } | .Template { .. } | .ReviewFilter { .. } | .Typed { .. } | .Act(_) { s.asked.leads = false }
+    if input is .Entry { .. } | .Template { .. } | .ReviewFilter { .. } | .Typed { .. } | .Act(_) | .Persona(_) { s.asked.leads = false }
     match move input {
         .Page { id } => {
             s.save()
@@ -414,7 +427,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             let choices = s.menu_of().choices
             if ix < choices.len() {
                 let value = choices[ix].0.clone()
-                if s.menu.starts_with(ICON_OF) { s.pick_icon(s.menu[ICON_OF.len()..].clone(), value) } else if s.menu.starts_with(MODEL_OF) { s.pick_model(s.menu[MODEL_OF.len()..].clone(), value) } else if s.menu == ARGS { s.pick_args(value) } else { s.set(s.menu.clone(), value) }
+                if s.menu.starts_with(ICON_OF) { s.pick_icon(s.menu[ICON_OF.len()..].clone(), value) } else if s.menu.starts_with(PERSONA_MODEL_OF) { s.pick_persona_model(s.menu[PERSONA_MODEL_OF.len()..].clone(), value) } else if s.menu.starts_with(MODEL_OF) { s.pick_model(s.menu[MODEL_OF.len()..].clone(), value) } else if s.menu == ARGS { s.pick_args(value) } else { s.set(s.menu.clone(), value) }
             }
         }
         .Search { what: .Change { change } } => {
@@ -474,6 +487,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         .Bot { login } => s.flip_bot(login)
         .Flip { key, one } => s.flip(key, one)
         .Act(what) => s.act(move what, mut cmds)
+        .Persona(what) => s.on_persona(move what, mut cmds)
         .Colour { what } => s.colour(move what)
         .Wish(wish) => s.outs.push(.Wish(wish))
         .Before { act } => s.outs.push(.Do(.Crew(.FromBefore(act))))

@@ -331,6 +331,36 @@ test "with another address a Grafana token has to be entered again, and the page
     }
 }
 
+test "reusable agent personas persist in settings, enforce validation, and block confined agents from mutating" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        // Out of the box, settings resolve the 3 starter presets without mutating settings.json.
+        assert o.settings.value.personas.is_none()
+        assert o.settings_page().settings.resolved_personas().len() == 3
+
+        // Interactive caller (.Agent) and .User can create, update, and delete personas.
+        let perf = data.AgentPersona {
+            id: "perf-lead", name: "Perf Lead", role: "Latency profiler", prompt_core: "Measure first."
+            model: .Some(data.T3Model { provider: "anthropic", model: "claude-sonnet-4-6" }), lifecycle: .ClonePerTask, avatar_seed: 777, accent: "#22C55E"
+        }
+        let _ = o.act(data.Ask { change: "p1", by: .Agent, command: .App(.Persona(.Save(perf.clone()))) }, AT)?
+        assert o.settings_page().settings.resolved_personas().len() == 4
+        assert o.settings_page().settings.persona_by_id("perf-lead") == .Some(perf.clone())
+
+        // Confined board agents cannot mutate personas.
+        let denied = try o.act(data.Ask { change: "p2", by: .CardAgent { board: o.boards.value.boards[0].value.id, card: o.boards.value.cards[0].value.id }, command: .App(.Persona(.Delete { id: "perf-lead" })) }, AT)
+        assert denied.is_err()
+
+        // Invalid persona is refused before saving.
+        let bad = data.AgentPersona { id: "bad id!", name: "Bad", accent: "nope" }
+        assert (try o.act(data.Ask { change: "p3", by: .User, command: .App(.Persona(.Save(bad))) }, AT)).is_err()
+
+        // Deleting removes only the target persona.
+        let _ = o.act(data.Ask { change: "p4", by: .User, command: .App(.Persona(.Delete { id: "perf-lead" })) }, AT)?
+        assert o.settings_page().settings.persona_by_id("perf-lead").is_none() && o.settings_page().settings.resolved_personas().len() == 3
+    }
+}
+
 test "a repository is there once, by its name, and whatever a newer build noted of it stays" {
     let noted: Vec<json.Kept<data.LocalRepo>> = std.json.decode<Vec<json.Kept<data.LocalRepo>>>("[{\"path\":\"/w/beet\",\"title\":\"beet\",\"defaultBranch\":\"old\",\"later\":1}]")?
     let all: Vec<json.Kept<data.LocalRepo>> = noted

@@ -25,6 +25,7 @@
 | Open pull requests in | `links.pullRequests` | .None | Unset, it goes by which apps are there. |
 | Open agents in | `links.sessions` | .Clawban |  |
 | Stages at once | `missions.maxParallelStages` | 0 | 0 is no choice and counts as 2; 12 at most. |
+| Agent personas | `personas.items` | .None | Named roles for agents: the words each gets, its default model, and its medallion. |
 | Remind me after | `reminders.afterHours` | 4 | Hours that a card has waited for you. |
 | Remind me of waiting cards | `reminders.waitingThreads` | true |  |
 | Actions | `review.actions` | .None | Commands for a pull request. Unset, each board has its own. |

@@ -47,6 +47,9 @@ pub enum Motion {
     Avatar
     /// Its crew, the icon's blocks, side by side. `radius` says who stands where: `crew_number`.
     Crew
+    /// A persona's medallion, which the crew's engine draws: a cut stone in a frame. It stands still, and in the second its agent works.
+    /// `radius` is its seed.
+    Medallion, MedallionWorks
 }
 
 /// How what someone opened comes up: it settles in this many seconds, without going past its place.
@@ -81,4 +84,35 @@ pub fn moving<Msg>(mut v: ui.View<Msg>, key: str, motion: Motion, tone: Tone, w:
 
 pub fn spinner<Msg>(mut v: ui.View<Msg>, key: str, tone: Tone, side: f32) {
     moving(mut v, key, .Spinner, tone, .Fixed { pt: side }, .Fixed { pt: side })
+}
+
+/// The tone nearest to a persona's accent, which is a hex colour like `#6366F1` or a tone's name.
+pub fn accent_tone(accent: str) -> Tone {
+    let low = std.text.lower(accent.trim())
+    match low {
+        "indigo" => return .Indigo, "cyan" => return .Cyan, "purple" => return .Purple
+        "blue" => return .Blue, "green" => return .Green, "amber" => return .Amber, "red" => return .Red
+        _ => {}
+    }
+    let .Some(c) = parse_css(accent) else { return .Indigo }
+    let hi = std.f64.max(c.r, std.f64.max(c.g, c.b))
+    let lo = std.f64.min(c.r, std.f64.min(c.g, c.b))
+    let delta = hi - lo
+    if delta < 0.08 { return .Accent }
+    let h: f64 = if hi == c.r { 60.0 * (((c.g - c.b) / delta) % 6.0) } else if hi == c.g { 60.0 * ((c.b - c.r) / delta + 2.0) } else { 60.0 * ((c.r - c.g) / delta + 4.0) }
+    let deg: f64 = if h < 0.0 { h + 360.0 } else { h }
+    if deg < 22.0 || deg >= 335.0 { .Red }
+    else if deg < 65.0 { .Amber }
+    else if deg < 160.0 { .Green }
+    else if deg < 200.0 { .Cyan }
+    else if deg < 232.0 { .Blue }
+    else if deg < 268.0 { .Indigo }
+    else { .Purple }
+}
+
+/// A persona's medallion, which shell/native/medallion.m draws. The same seed is always the same one. It moves a little now and then while
+/// its agent `works`, unless Effects is off, and else it is one picture.
+pub fn medallion<Msg>(mut v: ui.View<Msg>, key: str, seed: u32, accent: str, side: f32, works: bool, t: Theme) {
+    let number: f32 = ((seed % 4095) + 1).to_f32()
+    moving(mut v, key, if works && t.traits.avatar { .MedallionWorks } else { .Medallion }, accent_tone(accent), .Fixed { pt: side }, .Fixed { pt: side }, number)
 }
