@@ -134,7 +134,11 @@ for i in "${!names[@]}"; do
     fi
 done
 
-# What was only late gets one more run while no check on this Mac builds or tests, and that result counts.
+# What was only late gets one more run while no check on this Mac builds or tests, and that result counts. But in a PR's check, a box that was only
+# late again passes, as "late, not seen", with what it couldn't look at: a busy Mac is no fault of the PR. What it did see wrong still fails, and
+# so does a second late box in slow.yml, --all or wherever it runs but a PR's check.
+pull=yes; for one in "$@"; do case "$one" in --release | --slow | --all | --sanitizers) pull="" ;; esac; done
+unseen() { grep -E '^ *late |took longer than' "$1" | sed -E 's/^ *(late|FAIL) +//; s/: this Mac was too busy to look$//' | head -6 | paste -sd ';' - | sed 's/;/; /g'; }
 end=$((SECONDS + 1200))
 for name in ${again[@]+"${again[@]}"}; do
     echo "wait  $name again, when the Mac is free"
@@ -143,6 +147,8 @@ for name in ${again[@]+"${again[@]}"}; do
         failed=1; echo "FAIL  $name: not repeated within 20 minutes: $why"
     elif { alone "$name" >"$logs/$name-again.log" 2>&1 & wait $!; }; then  # Beside it, as a signal is only heard while it waits.
         echo "ok    $name, alone: $(tail -1 "$logs/$name-again.log")"
+    elif [ $? = 75 ] && [ "$name" = box ] && [ -n "$pull" ]; then
+        echo "late  box, not seen: $(unseen "$logs/box-again.log" || true), as this Mac was too busy to look, also alone"
     else
         failed=1; echo "FAIL  $name, alone"; shows "$logs/$name-again.log"
     fi

@@ -109,6 +109,8 @@ time, and `box`, which counts frames, alone. Neither a beta nor a PR's check wai
 - A PR still runs one when it changes that step's own scripts (`OWN` there), such as `scripts/bar_test.sh` for `bar`, `scripts/drive` for `box`,
   `.github/workflows` or the top `scripts/` for `publishing`, and the list of tools (`mcp/tools`) for `mcp`. That a change reaches a step is not enough.
   When what changed can't be told, all of them run.
+- A busy Mac is no fault of a PR: when `box` couldn't look in time, it runs once more alone, and when it couldn't then either, a PR's check says
+  "late  box, not seen" with the cases and passes. What it did see wrong fails. In `slow.yml` (and with `--all`) a second late `box` is red.
 - `slow.yml` is built like the daily sanitizers (below): it begins only when no other run of this repo runs or waits, and gives its place to any
   check of a PR or a release that comes while it runs; that run is cancelled, not failed. The release that came starts the next one, and every hour
   the clock tries again for one that found the Mac busy. It runs on `main` as it is when it starts, so of several pushes in a row the newest counts,

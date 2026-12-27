@@ -486,7 +486,7 @@ class Again(unittest.TestCase):
     TIMED = "  rerun: blood test 'a.b (timed)'"
     ANOTHER = "  rerun: blood test 'a.c'"
 
-    def results(self, *steps, alone=0, free=3):
+    def results(self, *steps, alone=0, free=3, args=""):
         script = (facts.ROOT / "scripts/check.sh").read_text()
         part = script[script.index("# Whether a busy Mac may be why"):script.index("step deps ")] + script[script.index("# What gets another run"):script.index("# These start real programs")]
         with tempfile.TemporaryDirectory() as folder:
@@ -496,18 +496,18 @@ class Again(unittest.TestCase):
             stub.write_text(f'#!/bin/bash\n[ "$1" != quiet ] || {{ [ "$2" -gt 1000 ] && shift 2 && exec "$@"; }}\nn=$(($(cat turns 2>/dev/null || echo 0) + 1)); echo $n >turns; [ $n -ge {free} ] || {{ echo "a measurement is running"; exit 1; }}\n')
             box = at / "scripts/drive/box_tests.sh"
             box.parent.mkdir()
-            box.write_text(f"#!/bin/bash\necho box, after $(cat turns) looks; exit {alone}\n")
+            box.write_text(f"#!/bin/bash\necho box, after $(cat turns) looks\n[ {alone} != 75 ] || printf 'recess:\\nlate it goes down by 2 points: this Mac was too busy to look\\nbox:\\nFAIL a picture took longer than 2 s\\n'\nexit {alone}\n")
             again = at / "scripts/grouped.py"
             again.write_text(f'#!/bin/bash\necho "$*, after $(cat turns) looks"; exit {alone}\n')
             for one in stub, box, again:
                 one.chmod(0o755)
-            begins = f"logs=. names=() pids=()\nshows() {{ cat \"$1\"; }}\nsleep() {{ :; }}\nown() {{ (\"$@\"); }}\nhands() {{ echo hands, after $(cat turns) looks; return {alone}; }}\nguard() {{ echo guard, after $(cat turns) looks; return {alone}; }}\ntests() {{ echo tests $1, after $(cat turns) looks; return {alone}; }}\n"
+            begins = f"set -- {args}\nlogs=. names=() pids=()\nshows() {{ cat \"$1\"; }}\nsleep() {{ :; }}\nown() {{ (\"$@\"); }}\nhands() {{ echo hands, after $(cat turns) looks; return {alone}; }}\nguard() {{ echo guard, after $(cat turns) looks; return {alone}; }}\ntests() {{ echo tests $1, after $(cat turns) looks; return {alone}; }}\n"
             for name, code, lines in steps:
                 (at / f"{name}.log").write_text("\n".join(lines) + "\n")
                 begins += f"(exit {code}) & names+=({name}) pids+=($!)\n"
             done = subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part + "exit $failed"], cwd=at, capture_output=True, text=True, timeout=180)
             self.assertEqual(done.stderr, "")
-            return done.returncode, [line for line in done.stdout.splitlines() if "after 3 looks" in line and "FAIL" not in line or ", alone" in line]
+            return done.returncode, [line for line in done.stdout.splitlines() if "after 3 looks" in line and "FAIL" not in line or ", alone" in line or line.startswith("late  box, not seen")]
 
     def test_what_was_only_late_runs_again_once_the_mac_is_free_and_that_counts(self):
         late = ("asan", 1, [self.ANOTHER, "listed=0 failed=10 skipped=0 refused=0"])
@@ -519,6 +519,20 @@ class Again(unittest.TestCase):
                 self.assertEqual(self.results(step), (0, [says]))
                 code, said = self.results(step, alone=1)
                 self.assertEqual((code, said[0]), (1, f"FAIL  {step[0]}, alone"))
+
+    def test_a_box_that_is_late_again_passes_in_a_prs_check_naming_what_it_couldnt_see_and_fails_elsewhere(self):
+        box = ("box", 75, ["late it goes down by 2 points: this Mac was too busy to look"])
+        for args in ("", "--base main"):
+            with self.subTest(args=args):
+                self.assertEqual(self.results(box, alone=75, args=args), (0, ["late  box, not seen: it goes down by 2 points; a picture took longer than 2 s, as this Mac was too busy to look, also alone"]))
+        for args in ("--slow", "--all"):
+            with self.subTest(args=args):
+                code, said = self.results(box, alone=75, args=args)
+                self.assertEqual((code, said[0]), (1, "FAIL  box, alone"))
+        # Only box: another step late again is red in a PR's check too, and so is a box that saw something wrong.
+        for step, alone in ((("hands", 75, ["FAIL  that took longer than 5 s"]), 75), (box, 1)):
+            code, said = self.results(step, alone=alone)
+            self.assertEqual((code, said[0]), (1, f"FAIL  {step[0]}, alone"))
 
     def test_what_failed_in_another_way_too_is_red_at_once(self):
         for step in (("asan", 1, [self.TIMED, "listed=0 failed=11 skipped=0 refused=0"]), ("ubsan", 1, ["  crash cases=1: signal 11: ", self.TIMED, "listed=0 failed=1 skipped=0 refused=0"]), ("asan", 1, [self.TIMED, "listed=0 failed=1 skipped=0 refused=1"]), ("test", 1, [self.TIMED]),
