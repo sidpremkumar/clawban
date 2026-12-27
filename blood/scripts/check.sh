@@ -100,8 +100,8 @@ beside() { export logs; export -f shows "$1"; scripts/facts.py beside bash -c "$
 # In a PR's check, guard gets its second run alone whatever it failed with, and `test` ends with 75 also for up to 10 tests that failed: right alone
 # is green, with "failed once, right alone" in the log and the PR's result; a real fault fails twice.
 only_late() {
-    if [ "$2" = guard ] && [ -n "$pull" ]; then return 0; fi
-    if [[ "$2" =~ ^(guard|hands|box|test)$ ]]; then [ "$3" = 75 ]; return; fi
+    if [[ "$2" =~ ^(guard|tree)$ ]] && [ -n "$pull" ]; then return 0; fi
+    if [[ "$2" =~ ^(guard|tree|hands|box|test)$ ]]; then [ "$3" = 75 ]; return; fi
     [[ "$2" = *san ]] && ! grep -qE "Sanitizer: |^ *crash cases=" "$1" && grep -qE " failed=([1-9]|10) .*refused=0" "$1"
 }
 # A PR's check, not main's: there a test or guard that failed gets one more run alone (`grouped.py`, `only_late`), and box may pass unseen (below).
@@ -124,6 +124,9 @@ always deps scripts/facts.py deps
 always map scripts/facts.py map
 guard() { scripts/grouped_tests.py && scripts/facts_tests.py && scripts/workshop/facts_tests.py; }
 always guard guard
+# Guard without the tests that read only scripts (APART in facts.py), in a PR's check that changes none of those.
+tree() { scripts/grouped_tests.py && CLAWBAN_GUARD=tree scripts/facts_tests.py && scripts/workshop/facts_tests.py; }
+some tree tree
 hands() { scripts/measure/usage_tests.sh && scripts/measure/beside_tests.sh && scripts/drive/play_tests.sh && scripts/update/gate_tests.sh; }
 some hands beside hands
 publishing() {
@@ -171,7 +174,7 @@ quiet() { own scripts/facts.py quiet $((end - SECONDS)) "$@"; }
 # In a PR's check, box waits for a quiet Mac until `soon`, at most 30 s, and then runs all the same.
 alone() {
     case "$1" in
-        guard|hands) export -f "$1"; quiet bash -c "$1" ;;
+        guard|tree|hands) export -f "$1"; quiet bash -c "$1" ;;
         box) if [ -n "${pull:-}" ]; then own scripts/facts.py quiet $((soon - SECONDS)) --anyway scripts/drive/box_tests.sh $(sed -n 's/^to run again://p' "$logs/box.log"); else quiet scripts/drive/box_tests.sh $(sed -n 's/^to run again://p' "$logs/box.log"); fi ;;
         *) quiet scripts/grouped.py --again "$logs/$1.log" "$1" ;;
     esac
@@ -213,7 +216,7 @@ for name in ${again[@]+"${again[@]}"}; do
     elif { timed "$name-again" alone "$name" >"$logs/$name-again.log" 2>&1 & wait $!; }; then  # Beside it, as a signal is only heard while it waits.
         echo "ok    $name, alone: $(tail -1 "$logs/$name-again.log")"
         grep '^failed once, right alone: ' "$logs/$name-again.log" || true
-        if [ "$name" = guard ] && [ "$(cat "$logs/guard.first")" != 75 ]; then f="$(failures "$logs/guard.log")"; echo "failed once, right alone: guard${f:+ ($f)}"; fi
+        if [[ "$name" =~ ^(guard|tree)$ ]] && [ "$(cat "$logs/$name.first")" != 75 ]; then f="$(failures "$logs/$name.log")"; echo "failed once, right alone: $name${f:+ ($f)}"; fi
     elif [ $? = 75 ] && [ "$name" = box ] && [ -n "$pull" ]; then
         echo "late  box, not seen: $(unseen "$logs/box-again.log" || true), as this Mac was too busy to look, also alone"
     else

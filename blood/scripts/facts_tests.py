@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """The rules of facts.py for what may run beside what, and for the test map. Processes, locks and files are made up."""
+import ast
 import contextlib
 import hashlib
 import io
@@ -185,8 +186,11 @@ class Chosen(unittest.TestCase):
                     self.assertEqual(facts.chosen(*args), [])
                 said = out.getvalue().splitlines()
                 self.assertEqual([line for line in said if "san: " in line], [f"left {step}: {why}{names}" for step in ("asan", "ubsan")])
-                moved = set() if changed is None else set(facts.MOVED)
-                self.assertEqual({line.split()[1] for line in said if line.startswith("run ")}, set(facts.choose(changed, self.HAVE)[0]) - {"asan", "ubsan"} - moved)
+                # Of the slow steps, those whose own files changed: box, for shell/native/menu.m.
+                moved = set() if changed is None else {step for step in facts.MOVED if not any(facts.lies_in(f, one) for f in changed for one in facts.OWN[step])}
+                # And guard's tests that read the tree in place of all of guard, as no script changed.
+                tree = set() if changed is None else {"tree"}
+                self.assertEqual({line.split()[1] for line in said if line.startswith("run ")}, set(facts.choose(changed, self.HAVE)[0]) - {"asan", "ubsan"} - moved | tree)
 
     def test_a_pull_request_leaves_the_slow_steps_to_main_unless_their_own_scripts_changed(self):
         # Each has its own scripts, and main's check runs all of them.
@@ -205,7 +209,12 @@ class Chosen(unittest.TestCase):
             (["scripts/bar_test.sh"], {"bar"}),
             (["scripts/drop_test.sh", "shell/links.blood"], {"drop"}),
             (["scripts/drive/box_tests.m"], {"box"}),
-            (["scripts/drive/play_tests.sh"], {"hands", "box"}),
+            (["scripts/drive/play_tests.sh"], {"hands"}),
+            # Box: what its programs are built from, and nothing else of scripts/drive.
+            (["shell/native/menu.m"], {"box"}),
+            (["scripts/drive/still.h"], {"box"}),
+            (["scripts/drive/box_tests.sh"], {"box"}),
+            (["scripts/drive/drive.m", "scripts/drive/eyes.swift"], set()),
             (["scripts/measure/usage_tests.sh"], {"hands"}),
             (["scripts/engine/check.sh"], {"engine"}),
             (["scripts/mcp/check.sh"], {"mcp"}),
@@ -228,6 +237,66 @@ class Chosen(unittest.TestCase):
                     where = "main's release check runs it" if step in facts.FOR_A_RELEASE else "main's run of the slow steps has it"
                     self.assertTrue(any(line.startswith(f"left {step}: {where}, and nothing changed in ") for line in said), step)
                 self.assertTrue(set(facts.OWN) - runs <= {line.split(":")[0][5:] for line in said if line.startswith("left ")})
+
+    def test_a_pull_request_that_changes_no_script_runs_only_the_guards_tests_that_read_the_tree(self):
+        def said(*args, files):
+            with mock.patch.multiple(facts, changed=lambda _base: files, not_on_27=list), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(facts.chosen(*args), [])
+            lines = out.getvalue().splitlines()
+            return "tree" if "run tree" in lines and any(line.startswith("left guard: ") for line in lines) else "guard" if not any(line.split()[1] in ("tree", "guard:") for line in lines) else lines
+        for files, wants in ((["base/ids.blood"], "tree"), (["shell/native/menu.m", "docs/a.md"], "tree"), (["../docs/releasing.md"], "tree"), ([], "tree"),
+                             (["base/ids.blood", "scripts/check.sh"], "guard"), (["scripts/drive/box_tests.m"], "guard"), (["../.github/workflows/ci.yml"], "guard"),
+                             (["../scripts/ci-bundle.sh"], "guard"), (["workspace.blood"], "guard"), (None, "guard")):
+            with self.subTest(files=files):
+                self.assertEqual(said(files=files), wants)
+        for how in "--all", "--release", "--slow", "--sanitizers":
+            with self.subTest(how=how):
+                self.assertEqual(said(how, files=["base/ids.blood"]), "guard")
+
+    def test_what_tree_leaves_out_reads_only_scripts_and_is_named_by_what_is_there(self):
+        every = lambda suite: [one for part in suite for one in (every(part) if isinstance(part, unittest.TestSuite) else [part])]
+        with mock.patch.dict(os.environ):
+            os.environ.pop("CLAWBAN_GUARD", None)
+            names = {f"{type(one).__name__}.{one._testMethodName}" for one in every(unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__]))}
+        self.assertLessEqual(set(facts.REAL), names)
+        self.assertLessEqual(set(facts.APART), {name.split(".")[0] for name in names})
+        with mock.patch.dict(os.environ, {"CLAWBAN_GUARD": "tree"}), contextlib.redirect_stderr(io.StringIO()) as told:
+            kept = {f"{type(one).__name__}.{one._testMethodName}" for one in every(unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__]))}
+        self.assertEqual(names - kept, {name for name in names if name.split(".")[0] in facts.APART} - set(facts.REAL))
+        self.assertRegex(told.getvalue(), r"^tree: \d+ of \d+ tests; ")
+        # Where they name a file of the tree, it is a script: a test that reads anything else belongs in REAL.
+        source = pathlib.Path(__file__).read_text()
+        for node in ast.parse(source).body:
+            if isinstance(node, ast.ClassDef) and node.name in facts.APART:
+                for one in node.body:
+                    if isinstance(one, ast.FunctionDef) and f"{node.name}.{one.name}" not in facts.REAL:
+                        text = ast.get_source_segment(source, one)
+                        self.assertEqual([m for m in re.findall(r"facts\.ROOT\s*/\s*f?\"([^\"]*)", text) if not any(facts.lies_in(m, place) for place in facts.GUARD_READS)], [], one.name)
+                        self.assertNotIn("ROOT.parent", text, one.name)
+                        self.assertNotRegex(text, r"facts\.(files|packages|not_on_27)\(\)", one.name)
+
+    def test_box_runs_for_every_file_its_programs_are_built_from(self):
+        script = (facts.ROOT / "scripts/drive/box_tests.sh").read_text()
+        self.assertEqual(re.search(r'(?m)^all="(.*)"$', script)[1].split(), list(facts.BOX))
+        made = script.split("\nmade() {")[1].split("\n}\n")[0]
+        cases = re.findall(r"(?m)^ +([a-z |]+)\) (build .*?) ;;$", made)
+        self.assertEqual(sorted(one for names, _ in cases for one in names.split(" | ")), sorted(facts.BOX))
+        files = set()
+        for names, line in cases:
+            for one in names.split(" | "):
+                line = re.sub(r"\$native/\{([^}]*)\}\.m", lambda m: " ".join(f"shell/native/{x}.m" for x in m[1].split(",")), line.replace("$1", one))
+                files |= set(re.findall(r"[\w/.$]+\.[mh]\b", line.replace("$native", "shell/native").replace('"', "")))
+        seen, todo = set(), sorted(files)
+        while todo:
+            at = todo.pop()
+            if at in seen:
+                continue
+            seen.add(at)
+            self.assertTrue((facts.ROOT / at).is_file(), at)
+            for name in re.findall(r'#(?:include|import) "([^"]+)"', (facts.ROOT / at).read_text()):
+                todo.append(str(pathlib.PurePath(at).parent.joinpath(name)).replace("scripts/drive/../../", ""))
+        self.assertGreater(len(seen), 30)
+        self.assertEqual(sorted(at for at in seen if not any(facts.lies_in(at, one) for one in facts.OWN["box"])), [])
 
     def test_a_release_runs_all_but_the_tests_the_sanitizers_the_iphones_scripts_and_the_slow_steps_which_have_a_run_of_their_own(self):
         self.assertEqual(set(facts.SLOW) | set(facts.FOR_A_RELEASE), set(facts.MOVED))
@@ -502,6 +571,16 @@ class Shows(unittest.TestCase):
                 log.flush()
                 said = subprocess.run(["/bin/bash", "-c", shows + '; shows "$1"', "-", log.name], check=True, capture_output=True, text=True).stdout
                 self.assertEqual(said.splitlines(), ["        " + line for line in [*first, "FAIL  at the end", *end]])
+
+
+def load_tests(loader, tests, pattern):
+    """With CLAWBAN_GUARD=tree, as check.sh's `tree` asks: all but APART, whose tests read only scripts, and of those REAL all the same."""
+    if os.environ.get("CLAWBAN_GUARD") != "tree":
+        return tests
+    every = lambda suite: [one for part in suite for one in (every(part) if isinstance(part, unittest.TestSuite) else [part])]
+    kept = [one for one in every(tests) if type(one).__name__ not in facts.APART or f"{type(one).__name__}.{one._testMethodName}" in facts.REAL]
+    print(f"tree: {len(kept)} of {len(every(tests))} tests; those of {', '.join(facts.APART)} read only scripts, which didn't change", file=sys.stderr)
+    return unittest.TestSuite(kept)
 
 
 def code(result):
@@ -786,6 +865,54 @@ class Again(unittest.TestCase):
                 ran = [f"{name}:" for name in names if name in wanted]
                 self.assertEqual((done.returncode, done.stdout.splitlines()), (wants, ran + ([f"to run again: {' '.join(late)}"] if late else [])), done.stderr)
 
+class BoxKept(unittest.TestCase):
+    """box_tests.sh with a stand-in for clang, whose programs only say that they ran, in a folder of their own."""
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.at = pathlib.Path(folder.name)
+        self.repo, self.kept = self.at / "repo", self.at / "kept"
+        drive = self.repo / "scripts/drive"
+        drive.mkdir(parents=True)
+        (drive / "box_tests.sh").write_text((facts.ROOT / "scripts/drive/box_tests.sh").read_text())
+        for one in facts.BOX:
+            (drive / f"{one}_tests.m").write_text(f"// {one}\n")
+        (drive / "still.h").write_text("")
+        (self.repo / "shell/native").mkdir(parents=True)
+        for one in "app", "page", "voice":
+            (self.repo / f"shell/native/{one}.m").write_text(f"// {one}\n")
+        program(self.repo / "scripts/facts.py", "#!/bin/bash\n")
+
+    def run_it(self, world="9"):
+        (self.at / "calls").write_text("")
+        env = {**os.environ, "PATH": f"{self.at / 'bin'}:{os.environ['PATH']}", "CALLS": str(self.at / "calls"), "CLAWBAN_BOX_KEPT": str(self.kept), "HOME": str(self.at)}
+        program(self.at / "bin/clang", f'#!/bin/bash\ncase "$1" in --version) echo clang {world} ;; -###) echo "target 9" >&2 ;; *) while [ "$1" != -o ]; do shift; done\n'
+                "echo \"${2#build/drive/}\" >>\"$CALLS\"; printf '#!/bin/bash\\necho ran\\n' >\"$2\"; chmod +x \"$2\" ;; esac\n")
+        done = subprocess.run(["bash", "scripts/drive/box_tests.sh"], cwd=self.repo, env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual((done.returncode, done.stdout.count("ran\n")), (0, 16), done.stderr)
+        return sorted(line.removesuffix("_tests") for line in (self.at / "calls").read_text().split())
+
+    def test_a_program_is_built_once_for_its_files_and_clang_and_place_every_time(self):
+        self.assertEqual(self.run_it(), sorted(facts.BOX))
+        self.assertEqual(self.run_it(), ["place"])
+        # Linked, not copied: macOS has looked through it before.
+        self.assertEqual(os.stat(self.repo / "build/drive/box_tests").st_ino, os.stat(next(self.kept.glob("box-*"))).st_ino)
+        (self.repo / "scripts/drive/seam_tests.m").write_text("// seam, later\n")
+        self.assertEqual(self.run_it(), ["place", "seam"])
+        (self.repo / "scripts/drive/still.h").write_text("// later\n")
+        self.assertEqual(self.run_it(), sorted(facts.BOX))
+        (self.repo / "shell/native/web.m").write_text("// new\n")
+        self.assertEqual(self.run_it(), sorted(facts.BOX))
+        self.assertEqual(self.run_it(world="10"), sorted(facts.BOX))
+        self.assertEqual(self.run_it(world="10"), ["place"])
+        # One that wasn't used for a week goes.
+        old = time.time() - 8 * 86400
+        for one in self.kept.iterdir():
+            os.utime(one, (old, old))
+        self.assertEqual(self.run_it(world="10"), sorted(facts.BOX))
+        self.assertEqual(len(list(self.kept.iterdir())), 15)
+
+
 class Kept(unittest.TestCase):
     """Main's kept database and the copies that checks begin from, in a folder of their own, with made-up databases."""
     KEY = "kept 1\nblood 9.9.9\nmacOS 99A1 arm64\n"
@@ -929,6 +1056,61 @@ class Kept(unittest.TestCase):
                          (0, "gave up what main's check kept for PRs, as only 1 GB were free\n20 GB are free, and this check needs 12 GB\n", ["lock"]))
         done = run(30)
         self.assertEqual((done.returncode, done.stdout.split(",")[0], [one.name for one in kept.iterdir()]), (1, "::error::Only 20 GB are free on this Mac", ["lock"]))
+
+
+class Toolchain(unittest.TestCase):
+    """pack/toolchain.sh with a made-up archive of a made-up Blood, and stand-ins for curl and for what Blood fetches, in a folder of their own."""
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.at = pathlib.Path(folder.name)
+        made = self.at / "made"
+        made.mkdir()
+        (made / "blood").write_text('#!/bin/bash\npkgs="$HOME/.cache/blood/v1/pkgs"\ncase "$1" in --version) echo "blood 9.9.9 (made up)" ;;\n'
+                                    'pkg) echo "fetch $(ls "$pkgs" 2>/dev/null | tr "\\n" " ")" >>"$CALLS"; [ ! -e "$pkgs/bad" ] || exit 1; mkdir -p "$pkgs/one"; [ -e "$pkgs/one/a" ] || { echo a >"$pkgs/one/a"; chmod a-w "$pkgs/one/a"; } ;; esac\n')
+        (made / "blood").chmod(0o755)
+        subprocess.run(["tar", "-czf", self.at / "it.tar.gz", "-C", made, "blood"], check=True)
+        sum = hashlib.sha256((self.at / "it.tar.gz").read_bytes()).hexdigest()
+        script = re.sub(r"(?m)^version=\S+ sum=\S+$", f"version=9.9.9 sum={sum}", (facts.ROOT / "pack/toolchain.sh").read_text())
+        self.assertIn(f"sum={sum}", script)
+        program(self.at / "repo/blood/pack/toolchain.sh", script)
+        (self.at / "repo/blood/scripts").mkdir(parents=True)
+        (self.at / "repo/blood/scripts/check.sh").write_text('WANTED="blood 9.9.9 "\n')
+        (self.at / "repo/blood/package.lock").write_text("one\n")
+        program(self.at / "bin/curl", f'#!/bin/bash\necho curl >>"$CALLS"\nwhile [ "$1" != -o ]; do shift; done\ncp "{self.at / "it.tar.gz"}" "$2"\n')
+        self.kept, self.n = self.at / "kept", 0
+
+    def fetch(self):
+        self.n += 1
+        (self.at / "calls").write_text("")
+        env = {**os.environ, "PATH": f"{self.at / 'bin'}:{os.environ['PATH']}", "CALLS": str(self.at / "calls"), "CLAWBAN_TOOLCHAIN_KEPT": str(self.kept), "HOME": str(self.at)}
+        done = subprocess.run([self.at / "repo/blood/pack/toolchain.sh", self.at / f"blood-{self.n}"], env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual((self.at / f"blood-{self.n}/home/.cache/blood/v1/pkgs/one/a").read_text(), "a\n")
+        return done.stdout.strip(), (self.at / "calls").read_text().splitlines()
+
+    def test_the_archive_and_the_packages_of_an_earlier_fetch_are_taken_when_they_do(self):
+        self.assertEqual(self.fetch(), ("Blood 9.9.9 and its packages", ["curl", "fetch "]))
+        self.assertEqual(self.fetch(), ("Blood 9.9.9 and its packages, with the archive and the packages of an earlier fetch", ["fetch one "]))
+        # What isn't the archive is fetched again, and kept in its place.
+        archive = self.kept / "blood-9.9.9-macos-arm64.tar.gz"
+        archive.write_bytes(archive.read_bytes()[:-9])
+        self.assertEqual(self.fetch(), ("Blood 9.9.9 and its packages, with the packages of an earlier fetch", ["curl", "fetch one "]))
+        self.assertEqual(self.fetch()[1], ["fetch one "])
+        # Packages that Blood refuses: all of them again, and the copy of this package.lock stays the one that was good.
+        kept = next(self.kept.glob("pkgs-9.9.9-*"))
+        kept.chmod(0o755)
+        (kept / "bad").write_text("")
+        self.assertEqual(self.fetch(), ("Blood 9.9.9 and its packages, with the archive of an earlier fetch", ["fetch bad one ", "fetch "]))
+        # Another package.lock gets a copy of its own, from the newest one, and old ones go.
+        (kept / "bad").unlink()
+        (self.at / "repo/blood/package.lock").write_text("two\n")
+        self.assertEqual(self.fetch()[1], ["fetch one "])
+        self.assertEqual(len(list(self.kept.glob("pkgs-9.9.9-*"))), 2)
+        old = time.time() - 8 * 86400
+        os.utime(kept, (old, old))
+        self.assertEqual(self.fetch()[1], ["fetch one "])
+        self.assertEqual(sorted(one.name for one in self.kept.iterdir() if one != archive), [one.name for one in self.kept.glob("pkgs-9.9.9-*") if one != kept])
 
 
 class Locks(unittest.TestCase):
@@ -1351,6 +1533,12 @@ class Proofs(unittest.TestCase):
         self.assertEqual((code, "FAIL  check" in said, "proven for tree" in said), (1, True, False), said)
         folder = self.at / "home/Library/Caches/clawban-blood-trials/proofs"
         self.assertFalse(folder.exists())
+        # A PR that changes no script runs only those of guard's tests that read the tree: that proves no guard.
+        code, said, ran = self.real("--base", base, FAIL="")
+        self.assertEqual((code, "ok    tree: " in said, "ok    guard: " in said), (0, True, False), said)
+        self.assertRegex(said, r"proven for tree [0-9a-f]{10}: deps map check lint build\n")
+        # With a script that changed, all of guard.
+        self.commit({"blood/scripts/notes.txt": "new\n"})
         code, said, ran = self.real("--base", base, FAIL="")
         self.assertEqual((code, ran), (0, proven | {"test"} if "test" in ran else proven), said)
         self.assertRegex(said, r"proven for tree [0-9a-f]{10}: deps map guard check lint build\n")
