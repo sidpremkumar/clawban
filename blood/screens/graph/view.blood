@@ -233,17 +233,19 @@ priv fn draw_tree_canvas(
     t: kit.Theme,
 ) {
     let bid = tree.board_id
+    let is_panning = s.panning.is_some()
     let size = ui.Size { w: canvas_w, h: canvas_h }
     let use_veins = t.traits.veins
     let pulse_veins = use_veins && !s.less_motion && tree.has_active_edge()
 
     v.stack("canvas", ui.Box { w: kit.pt(canvas_w), h: kit.pt(canvas_h) }) { mut v =>
-        // Background drag-to-pan surface beneath nodes.
+        // Background drag-to-pan surface beneath nodes (2D X/Y pan; Blood ui has no grab cursor API).
         v.spacer("pan", .Fill, .Fill)
         v.on_input { move e => match e.kind {
-            .Down { button: .Left, .. } => .Send(.PanStart { board: bid, x: e.rect.x + e.x })
-            .Move => if s.panning is .Some(_) { .Send(.PanMove { x: e.rect.x + e.x }) } else { .Pass }
-            .Up { button: .Left } | .Cancel => if s.panning is .Some(_) { .Send(.PanEnd) } else { .Pass }
+            .Down { button: .Left, .. } => .Send(.PanStart { board: bid, x: e.rect.x + e.x, y: e.rect.y + e.y, node: .None })
+            .Move => if is_panning { .Send(.PanMove { x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass }
+            .Up { button: .Left } => if is_panning { .Send(.PanEnd) } else { .Pass }
+            .Cancel => if is_panning { .Send(.PanCancel) } else { .Pass }
             _ => .Pass
         } }
 
@@ -261,7 +263,7 @@ priv fn draw_tree_canvas(
             let is_focus = active_id == .Some(node.id.clone())
             let is_hovered = s.hovered == .Some(node.id.clone())
             let in_lineage = !has_lineage || lineage.contains(node.id)
-            draw_node(mut v, node, pad_left, z, is_focus, is_hovered, in_lineage, s.apart != "", t)
+            draw_node(mut v, bid, node, pad_left, z, is_focus, is_hovered, in_lineage, is_panning, s.apart != "", t)
         }
     }
 }
@@ -409,7 +411,7 @@ priv fn s_curve(e: GraphEdge, pad_left: f32, z: f32) -> (ui.canvas.Pt, ui.canvas
 
 // --- Positioned Obsidian Forge Node Cards ---
 
-priv fn draw_node(mut v: ui.View<In>, node: GraphNode, pad_left: f32, z: f32, is_focus: bool, is_hovered: bool, in_lineage: bool, disabled: bool, t: kit.Theme) {
+priv fn draw_node(mut v: ui.View<In>, pan_board: base.Id<base.of.Board>, node: GraphNode, pad_left: f32, z: f32, is_focus: bool, is_hovered: bool, in_lineage: bool, is_panning: bool, disabled: bool, t: kit.Theme) {
     let (x, y, w, h) = (pad_left + node.x * z, node.y * z, node.w * z, node.h * z)
     let opacity: f32 = if in_lineage { 1.0 } else { 0.42 }
     let border_color: ui.Color = if is_focus {
@@ -440,7 +442,16 @@ priv fn draw_node(mut v: ui.View<In>, node: GraphNode, pad_left: f32, z: f32, is
             }
             kit.pressable(mut v, a11y_label, kit.RowLook { chosen: is_focus, help: "${node.title} · ${node.status_label}" }, t, .Open(nid.clone()))
             v.on_input { move e => match e.kind {
-                .Move => if is_hovered { .Pass } else { .Send(.Hover(.Some(nid.clone()))) }
+                .Down { button: .Left, .. } => .Send(.PanStart { board: pan_board, x: e.rect.x + e.x, y: e.rect.y + e.y, node: .Some(nid.clone()) })
+                .Move => if is_panning {
+                    .Send(.PanMove { x: e.rect.x + e.x, y: e.rect.y + e.y })
+                } else if is_hovered {
+                    .Pass
+                } else {
+                    .Send(.Hover(.Some(nid.clone())))
+                }
+                .Up { button: .Left } => if is_panning { .Send(.PanEnd) } else { .Pass }
+                .Cancel => if is_panning { .Send(.PanCancel) } else { .Pass }
                 .Leave => if is_hovered { .Send(.Hover(.None)) } else { .Pass }
                 .Focus => .Send(.Select(.Some(nid.clone())))
                 _ => .Pass
