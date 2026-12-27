@@ -29,7 +29,7 @@ test "a program hears only as the copy that the user allowed, and the sound is g
         furnish(home)?
         provide { Copies(home, runs, [outside.Ran { status: 0, output: " merge PR 84\n", errors: "" }]) } { provide { LocalVoice(home) } {
             let sound: str = "$home/$HEARD"
-            assert (try outside.VoicePrograms.hear(.WhisperCli)) is .Err(why) && why.why.contains("haven't allowed")
+            assert (try outside.VoicePrograms.hear(.WhisperCli, .Default)) is .Err(why) && why.why.contains("haven't allowed")
             assert !std.sys.Fs.exists(sound)?
             std.sys.write_text(sound, "RIFF")?
             let .Ok(.Some(copy)) = (try outside.VoicePrograms.check(.WhisperCli)) else { assert false; return }
@@ -37,11 +37,11 @@ test "a program hears only as the copy that the user allowed, and the sound is g
             // Only what is there now, and only a program of the list.
             for other in [outside.VoiceCopy { sha256: "00", ..copy.clone() }, outside.VoiceCopy { path: "/bin/sh", ..copy.clone() }, outside.VoiceCopy { tool: "zsh", ..copy.clone() }] { assert (try outside.VoicePrograms.allow(other)).is_err() }
             assert (try outside.VoicePrograms.allow(copy)).is_ok() && (try outside.VoicePrograms.check(.WhisperCli)) is .Ok(.None)
-            assert (try outside.VoicePrograms.hear(.WhisperCli)) is .Ok(said) && said == "merge PR 84" && !std.sys.Fs.exists(sound)?
+            assert (try outside.VoicePrograms.hear(.WhisperCli, .Default)) is .Ok(said) && said == "merge PR 84" && !std.sys.Fs.exists(sound)?
             assert !std.sys.Fs.exists("$home/settings.json")? && std.sys.Fs.stat("$home/$ALLOWED")?.mode & 511 == 384
             // An update of the program asks again.
             std.sys.write_text("$home/whisper-cli", "two")?
-            assert (try outside.VoicePrograms.check(.WhisperCli)) is .Ok(.Some(_)) && (try outside.VoicePrograms.hear(.WhisperCli)).is_err()
+            assert (try outside.VoicePrograms.check(.WhisperCli)) is .Ok(.Some(_)) && (try outside.VoicePrograms.hear(.WhisperCli, .Default)).is_err()
             std.sys.write_text("$home/$ALLOWED", "[{}")?
             assert (try outside.VoicePrograms.check(.WhisperCli)) is .Ok(.Some(_))
         } }
@@ -61,9 +61,9 @@ test "without its model or with a failure nothing is made up, and what it printe
         provide { Copies(home, runs, [outside.Ran { status: 1, output: "", errors: "my secret plan" }]) } { provide { LocalVoice(home) } {
             let .Ok(.Some(copy)) = (try outside.VoicePrograms.check(.WhisperCli)) else { assert false; return }
             assert (try outside.VoicePrograms.allow(copy)).is_ok()
-            assert (try outside.VoicePrograms.hear(.WhisperCli)) is .Err(why) && !"${why.why}${why.quoted}".contains("secret")
+            assert (try outside.VoicePrograms.hear(.WhisperCli, .Default)) is .Err(why) && !"${why.why}${why.quoted}".contains("secret")
             std.sys.Fs.remove("$home/voice/whisper.bin")?
-            assert (try outside.VoicePrograms.hear(.WhisperCli)) is .Err(none) && none.fault == .NotReady && none.why.contains("voice/whisper.bin")
+            assert (try outside.VoicePrograms.hear(.WhisperCli, .Default)) is .Err(none) && none.fault == .NotReady && none.why.contains("voice/whisper.bin")
             assert (try outside.VoicePrograms.check(.MlxHears)) is .Err(gone) && gone.fault == .NotReady
         } }
         let runs = Shared.with_mutex(runs) { mut all => all.clone() }
@@ -73,7 +73,12 @@ test "without its model or with a failure nothing is made up, and what it printe
 
 test "every argument is Clawban's, the words go in by standard input, and no model is fetched" {
     for tool in outside.VOICE_TOOLS {
-        let run = tool.run("/d/voice", "Say $$(this)")
+        let run = tool.run("/d/voice", "Say $$(this)", .ParakeetTdt, .KokoroSky)
         assert run.input == "Say $$(this)" && !run.args.any({ one => one.contains("this") }) && run.env.contains(("HF_HUB_OFFLINE", "1")) && folders(run.tool).is_some()
     }
+    assert outside.VoiceTool.MlxHears.run("/d/voice", "", .ParakeetTdt).args.contains("mlx-community/parakeet-tdt-0.6b-v2")
+    assert outside.VoiceTool.WhisperCli.run("/d/voice", "", .WhisperMedium).args.contains("/d/voice/ggml-medium.bin")
+    let kokoro = outside.VoiceTool.MlxSpeaks.run("/d/voice", "Hello", .Default, .KokoroSky)
+    assert kokoro.args.contains("--voice") && kokoro.args.contains("af_sky")
+    assert !outside.VoiceTool.MlxSpeaks.run("/d/voice", "Hello", .Default, .Default).args.contains("--voice")
 }

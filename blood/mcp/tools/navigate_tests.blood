@@ -1,0 +1,78 @@
+/// Tests for `clawban_navigate`: typed read-only UI navigation, confinement, validation, and dry-run.
+namespace mcp.tools
+
+priv fn nav_cmds(did: Did) -> Vec<data.Command> { [a.command.clone() for a in did.asks] }
+
+test "clawban_navigate dispatches typed NavigateTarget for all six destinations without mutating state" {
+    let w: World = world()
+    let home: Did = does(w, "navigate", "{\"destination\":\"home\"}")
+    assert home.words() == "Navigated Clawban to Home." && home.at("destination") == "home"
+    assert nav_cmds(home) == [data.Command.App(.Navigate { target: .Home })]
+
+    let work_all: Did = does(w, "navigate", "{\"destination\":\"work\"}")
+    assert nav_cmds(work_all) == [data.Command.App(.Navigate { target: .Work { board: .None, card: .None } })]
+
+    let work_board: Did = does(w, "navigate", "{\"destination\":\"work\",\"board\":\"Garden\"}")
+    assert work_board.at("board_id") == board_id(GARDEN)
+    assert nav_cmds(work_board) == [data.Command.App(.Navigate { target: .Work { board: .Some(n<base.of.Board>(GARDEN)), card: .None } })]
+
+    let work_card: Did = does(w, "navigate", "{\"destination\":\"work\",\"card\":\"Mend the fence\"}")
+    assert work_card.at("card_id") == card_id(11)
+    assert nav_cmds(work_card) == [data.Command.App(.Navigate { target: .Work { board: .Some(n<base.of.Board>(GARDEN)), card: .Some(n<base.of.Card>(11)) } })]
+
+    let reviews_all: Did = does(w, "navigate", "{\"destination\":\"reviews\"}")
+    assert nav_cmds(reviews_all) == [data.Command.App(.Navigate { target: .Reviews { pr: .None } })]
+
+    let reviews_url: Did = does(w, "navigate", "{\"destination\":\"reviews\",\"pr\":\"https://github.com/Acme/Garden/pull/84\"}")
+    let expected_pr = data.BarePrKey { host: "github.com", repo: "acme/garden", number: 84 }
+    assert reviews_url.at("pr") == "https://github.com/acme/garden/pull/84"
+    assert nav_cmds(reviews_url) == [data.Command.App(.Navigate { target: .Reviews { pr: .Some(expected_pr.clone()) } })]
+
+    let reviews_short: Did = does(w, "navigate", "{\"destination\":\"reviews\",\"pr\":\"acme/garden#84\"}")
+    assert nav_cmds(reviews_short) == [data.Command.App(.Navigate { target: .Reviews { pr: .Some(expected_pr) } })]
+
+    let ws_world: Did = does(w, "navigate", "{\"destination\":\"workshop\",\"repo\":\"/code/garden\",\"world\":\"w-1\"}")
+    assert ws_world.at("world") == "w-1" && ws_world.at("repo") == "/code/garden"
+    assert nav_cmds(ws_world) == [data.Command.App(.Navigate { target: .Workshop { repo: .Some("/code/garden"), world: .Some(data.WorldId.new("w-1")) } })]
+
+    let mem: Did = does(w, "navigate", "{\"destination\":\"memory\",\"board\":\"Garden\"}")
+    assert mem.at("board_id") == board_id(GARDEN)
+    assert nav_cmds(mem) == [data.Command.App(.Navigate { target: .Memory { board: .Some(n<base.of.Board>(GARDEN)) } })]
+
+    let settings_voice: Did = does(w, "navigate", "{\"destination\":\"settings\",\"section\":\"Voice\"}")
+    assert settings_voice.at("section") == "voice" && settings_voice.words().contains("Settings · Voice")
+    assert nav_cmds(settings_voice) == [data.Command.App(.Navigate { target: .Settings { section: .Some("voice") } })]
+
+    let settings_reviews: Did = does(w, "navigate", "{\"destination\":\"settings\",\"section\":\"Pull request reviews\"}")
+    assert settings_reviews.at("section") == "reviews"
+    assert nav_cmds(settings_reviews) == [data.Command.App(.Navigate { target: .Settings { section: .Some("reviews") } })]
+}
+
+test "clawban_navigate enforces board and card confinement for scoped callers" {
+    let w: World = world()
+    let cap_garden: data.Caller = .Captain { board: n<base.of.Board>(GARDEN) }
+    // Confined captain on Garden cannot navigate to House.
+    let cross_board: Did = held(w, "navigate", "{\"destination\":\"work\",\"board\":\"${board_id(HOUSE)}\"}", cap_garden)
+    assert cross_board.said.is_none() && cross_board.asks.is_empty() && cross_board.why.contains("Access denied")
+
+    // Confined captain on Memory defaults to its own board when `board` is omitted.
+    let own_mem: Did = held(w, "navigate", "{\"destination\":\"memory\"}", cap_garden)
+    assert nav_cmds(own_mem) == [data.Command.App(.Navigate { target: .Memory { board: .Some(n<base.of.Board>(GARDEN)) } })]
+
+    // Confined card agent on card 11 cannot jump to card 12.
+    let card_11: data.Caller = .CardAgent { board: n<base.of.Board>(GARDEN), card: n<base.of.Card>(11) }
+    let cross_card: Did = held(w, "navigate", "{\"destination\":\"work\",\"card\":\"${card_id(12)}\"}", card_11)
+    assert cross_card.said.is_none() && cross_card.asks.is_empty() && cross_card.why.contains("Access denied")
+}
+
+test "clawban_navigate validates arguments and respects dry-run" {
+    let w: World = world()
+    assert does(w, "navigate", "{}").why.contains("`destination`")
+    assert does(w, "navigate", "{\"destination\":\"mars\"}").why.contains("`destination`")
+    assert does(w, "navigate", "{\"destination\":\"reviews\",\"pr\":\"not-a-pr\"}").why.contains("`pr`")
+    assert does(w, "navigate", "{\"destination\":\"settings\",\"section\":\"nonexistent\"}").why.contains("`section`")
+    assert does(w, "navigate", "{\"destination\":\"home\",\"repo\":123}").why.contains("`repo`")
+
+    let dry: Did = with_engine(w, a_call("navigate", "{\"destination\":\"home\"}", .Agent, false), data.Pretend { answers: [data.Answer { made: [], notes: [], dry_run: .Some(true) }] })
+    assert dry.words().contains("dry run")
+}

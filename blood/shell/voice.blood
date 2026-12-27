@@ -32,6 +32,8 @@ namespace shell
     Say { text: str, quick: bool = false }
     /// What the user's own program made of the words.
     Play
+    /// Interrupts any active speech playback immediately.
+    Hush
 }
 
 pub service Voice {
@@ -130,5 +132,6 @@ fn do_voice(ask: VoiceAsk) needs { Native } {
         }
         .Say { text, quick } => Native.voice_say(std.bytes.of_str(text), if quick { 1 } else { 0 })
         .Play => Native.voice_play()
+        .Hush => Native.voice_hush()
     }
 }

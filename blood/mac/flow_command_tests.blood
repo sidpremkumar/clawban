@@ -236,3 +236,49 @@ test "a pull request or an app that was heard starts nothing, also in an approve
         shell.Stages.close_all()
     }
 }
+
+test "typed NavigateTarget jumps cleanly to all six destinations without booting worlds or mutating state" {
+    let r = at_home()
+    let world_id = data.WorldId.new("w-live-1")
+    r.a.window.workshop.screen.worlds = [data.WorldSummary { id: world_id.clone(), repo: "/code/harbour", worktree: "/code/harbour", branch: "main", state: .Live, url: "http://127.0.0.1:4100" }]
+
+    // Settings -> Voice
+    r.hear(.Navigate { target: .Settings { section: .Some("voice") } })
+    assert r.a.window.prefs.is_open() && r.a.window.prefs.open[0].page == "voice"
+
+    // Reviews (optional PR) closes Settings and opens Reviews.
+    let pr = data.BarePrKey { host: "github.com", repo: "acme/harbour", number: 84 }
+    r.hear(.Navigate { target: .Reviews { pr: .Some(pr) } })
+    assert !r.a.window.prefs.is_open() && r.a.window.side.on is .Pulls
+
+    // Workshop (repo/world): switches to existing world cleanly and NEVER emits BootWorld.
+    r.hear(.Navigate { target: .Workshop { repo: .None, world: .Some(world_id.clone()) } })
+    assert r.a.window.side.on is .Workshop && r.a.window.workshop.screen.active_world == .Some(world_id)
+    assert !r.a.window.orders.any({ o => o is .Workshop(.BootWorld { .. }) })
+
+    // Memory (board)
+    r.hear(.Navigate { target: .Memory { board: .Some(samples.pier()) } })
+    assert r.a.window.side.on is .Work && r.a.window.work.screen.shows_known() && r.a.window.work.screen.project == .Some(samples.pier())
+
+    // Work (card)
+    r.hear(.Navigate { target: .Work { board: .Some(samples.pier()), card: .Some(samples.id(0x72)) } })
+    assert r.a.window.side.on is .Work && r.a.window.work.screen.open == .Some(.Card(samples.id(0x72)))
+
+    // Home
+    r.hear(.Navigate { target: .Home })
+    assert r.a.window.side.on is .Home
+    assert r.commands().is_empty()
+}
+
+test "voice phrases jump to Reviews, open Settings -> Voice, and open Workshop read-only" {
+    let r = at_home()
+    r.hear(.Voice { what: .Heard("jump to Reviews") })
+    assert r.a.window.side.on is .Pulls && !r.a.window.command.bar.is_open()
+
+    r.hear(.Voice { what: .Heard("open Settings → Voice") })
+    assert (r.a.window.prefs.is_open() && r.a.window.prefs.open[0].page == "voice") && !r.a.window.command.bar.is_open()
+
+    r.hear(.Voice { what: .Heard("open Workshop") })
+    assert r.a.window.side.on is .Workshop && !r.a.window.prefs.is_open()
+    assert !r.a.window.orders.any({ o => o is .Workshop(.BootWorld { .. }) })
+}

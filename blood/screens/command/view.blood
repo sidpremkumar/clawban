@@ -106,7 +106,10 @@ priv fn draw_app(mut v: ui.View<In>, it: Target, t: kit.Theme) {
 priv fn draw_answer(mut v: ui.View<In>, s: Bar, t: kit.Theme) {
     let answer = s.answer()
     if answer.facts.is_empty() {
-        if answer.is_loading { return note(mut v, "loading", "clock", "Looking in what Clawban knows about ${answer.project}…", .TextDim, t) }
+        if answer.is_loading {
+            let about = if answer.project == "" { "Looking in what Clawban knows…" } else { "Looking in what Clawban knows about ${answer.project}…" }
+            return note(mut v, "loading", "clock", about, .TextDim, t)
+        }
         v.col("unknown", ui.Box { gap: 4.0, pad: ui.Insets.all(kit.SPACE_MD) }) { mut v =>
             v.text("title", UNKNOWN, t.strong(mut v, .Body, .Text))
             v.text("why", if answer.project == "" { "No project is meant that I can tell. Name one in the question." } else { "Nothing about it is written down for ${answer.project}." }, t.words(mut v, .Meta, .TextDim))

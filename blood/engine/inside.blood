@@ -108,6 +108,14 @@ fn Server.opens(mut s: Server, at: data.Place) -> data.Reply needs { std.sys.Clo
     .Did(data.Answer { made: [], notes: [] })
 }
 
+/// Jumps the active Clawban window cleanly to a read-only view or section. Never mutates state or boots worlds.
+fn Server.navigates(mut s: Server, target: data.NavigateTarget) -> data.Reply needs { std.sys.Clock } {
+    if !s.has_app() || !(s.listens || s.is_connected()) { return .Refused(data.Refused { why: "Clawban isn't open on this Mac, so it navigated nowhere." }) }
+    if s.owner.is_dry_run { return .Did(data.Answer { made: [], notes: [], dry_run: .Some(true) }) }
+    let _ = s.wish(.Navigate(target.clone()))
+    .Did(data.Answer { made: [], notes: [] })
+}
+
 /// `outside.Desktop` for real: the app that is connected does it, and says how it went. When it quits before that, or takes too long, it may
 /// have happened.
 pub layer InApp(desk: std.sync.Sink<Question>, bell: std.sys.Waker): outside.Desktop {

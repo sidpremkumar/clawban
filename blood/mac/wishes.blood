@@ -6,7 +6,7 @@ namespace mac
 @derive(std.Json, Eq) pub struct Opens { pub at: Option<data.Place> = .None, pub board: Option<base.Id<base.of.Board>> = .None, pub title: str = "", pub who: str = "" }
 
 /// Whether the window's thread does it by itself. To open something is for [[Window.opens]], to draw a canvas for [[Window.drawings_take]], and the other wishes are still refused.
-fn is_ours(wish: data.Wish) -> bool { wish is .Notify { .. } | .Clear { .. } | .Badge(_) | .ComeForward(_) }
+fn is_ours(wish: data.Wish) -> bool { wish is .Notify { .. } | .Clear { .. } | .Badge(_) | .ComeForward(_) | .Navigate(_) }
 
 /// Whether it gets to macOS. `is_held`: the first notification would make macOS ask the user, and nobody may do that now, see [[FirstAsk]]. Then
 /// none goes out.

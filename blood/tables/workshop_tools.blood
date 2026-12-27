@@ -77,10 +77,28 @@ pub fn usage_tools() -> Vec<Tool> {
     }]
 }
 
-/// All MCP tools served to agents: the unmodified 55 Blood port tools, the 6 Workshop tools and `clawban_usage`.
+/// Typed read-only UI navigation for the active Clawban window. Kept beside `tools()` to preserve the 55-tool Blood port invariant.
+pub fn navigate_tools() -> Vec<Tool> {
+    [Tool {
+        name: "navigate", family: .Navigation, who: EVERYBODY
+        about: "Jump the active Clawban window cleanly to Home, Work (optional board or card), Reviews (optional PR), Workshop (optional repo or world), Memory (optional board), or Settings (optional section). Read-only navigation: never mutates state or boots worlds."
+        args: [
+            Arg { name: "board", kind: .Text, about: "For destination `work` or `memory`: optional board id (UUID), clawban://board/<id> link, or board name." }
+            Arg { name: "card", kind: .Text, about: "For destination `work`: optional card id (UUID), Linear identifier (e.g. ENG-12), exact title, or PR URL." }
+            Arg { name: "destination", kind: .OneOf(["home", "work", "reviews", "workshop", "memory", "settings"]), about: "Top-level view to open in the active Clawban window.", needed: true }
+            Arg { name: "pr", kind: .Text, about: "For destination `reviews`: optional GitHub pull request URL (https://github.com/owner/repo/pull/12) or owner/repo#12." }
+            Arg { name: "repo", kind: .Text, about: "For destination `workshop`: optional repository path or title to focus (never boots a world)." }
+            Arg { name: "section", kind: .Text, about: "For destination `settings`: optional Settings section id or title (e.g. voice, appearance, linear, mcp)." }
+            Arg { name: "world", kind: .Text, about: "For destination `workshop`: optional existing World id to select (never boots a world)." }
+        ]
+    }]
+}
+
+/// All MCP tools served to agents: the unmodified 55 Blood port tools, the 6 Workshop tools, `clawban_usage`, and `clawban_navigate`.
 pub fn all_tools() -> Vec<Tool> {
     let out = tools()
     for t in move workshop_tools() { out.push(move t) }
     for t in move usage_tools() { out.push(move t) }
+    for t in move navigate_tools() { out.push(move t) }
     out
 }
