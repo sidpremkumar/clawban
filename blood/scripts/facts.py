@@ -523,7 +523,7 @@ def choose(files, have):
     if all(f.startswith("../") for f in files):
         left |= dict.fromkeys(("check", "lint"), "nothing changed in blood/")
     for step, more in PROGRAMS.items():
-        if not touched & used_by(*(one.split(":")[0] for one in more), have=have) and f"scripts/{step}/check.sh" not in files:
+        if not touched & used_by(*(one.split(":")[0] for one in more), have=have) and not any(lies_in(f, f"scripts/{step}") for f in files):
             left[step] = "nothing changed that it builds"
     return {step: names.get(step, []) for step in every if step not in left}, left
 

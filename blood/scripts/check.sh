@@ -164,28 +164,30 @@ for one in "${later[@]+"${later[@]}"}"; do
     if [ "${one%% *}" = box ]; then batches+=("$one"); elif [ -z "$pair" ]; then pair="$one"; else batches+=("$pair|$one"); pair=""; fi
 done
 [ -z "$pair" ] || batches+=("$pair")
+# What was only late (hands and box can be) runs again once the others of its pair are done, by `alone` as above.
+shown() { if [ "$1" = box ] || [ "$1" = publishing ]; then sed 's/^/        /' "$2"; else shows "$2"; fi; }
 for batch in "${batches[@]+"${batches[@]}"}"; do
     IFS='|' read -ra ones <<<"$batch"
-    names=() pids=()
+    names=() pids=() late=()
     # shellcheck disable=SC2086 # NAME COMMAND.., as `some` was given it
     for one in "${ones[@]}"; do step $one; done
     for j in "${!names[@]}"; do
-        name="${names[$j]}" one="${ones[$j]}"
+        name="${names[$j]}"
         wait "${pids[$j]}"; code=$?
-        log="$logs/$name.log"
-        if [ $code != 0 ] && only_late "$log" "$name" $code; then
-            echo "wait  $name again, alone"
-            log="$logs/$name-again.log"
-            # shellcheck disable=SC2086
-            { own ${one#* } >"$log" 2>&1 & wait $!; }; code=$?
-            name="$name, alone"
-        fi
         if [ $code = 0 ]; then
-            echo "ok    $name: $(tail -1 "$log")"
-            [ "${name%%,*}${GITHUB_ACTIONS:+ there}" != "box there" ] || sed 's/^/        /' "$log"
+            echo "ok    $name: $(tail -1 "$logs/$name.log")"
+            [ "$name${GITHUB_ACTIONS:+ there}" != "box there" ] || sed 's/^/        /' "$logs/$name.log"
+        elif only_late "$logs/$name.log" "$name" $code; then
+            late+=("$name"); echo "late  $name"
         else
-            failed=1; echo "FAIL  $name"
-            if [ "${name%%,*}" = box ] || [ "${name%%,*}" = publishing ]; then sed 's/^/        /' "$log"; else shows "$log"; fi
+            failed=1; echo "FAIL  $name"; shown "$name" "$logs/$name.log"
+        fi
+    done
+    for name in "${late[@]+"${late[@]}"}"; do
+        echo "wait  $name again, alone"
+        end=$((SECONDS + 1200))
+        if { alone "$name" >"$logs/$name-again.log" 2>&1 & wait $!; }; then echo "ok    $name, alone: $(tail -1 "$logs/$name-again.log")"; else
+            failed=1; echo "FAIL  $name, alone"; shown "$name" "$logs/$name-again.log"
         fi
     done
 done

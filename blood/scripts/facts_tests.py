@@ -185,6 +185,8 @@ class Chosen(unittest.TestCase):
             (["scripts/measure/usage_tests.sh"], {"hands"}),
             (["scripts/engine/check.sh"], {"engine"}),
             (["scripts/mcp/check.sh"], {"mcp"}),
+            (["scripts/mcp/tools.py"], {"mcp"}),
+            (["scripts/workshop/fixtures/workshop-demo/server.py"], {"workshop"}),
             (["mcp/tools/x.blood"], {"mcp"}),
             (["scripts/workshop/check.sh"], {"workshop"}),
             # What can't be told runs them all.
@@ -604,7 +606,7 @@ class Again(unittest.TestCase):
             names = ["hands", "publishing", "bar", "drain", "frame", "drop", "box", "engine", "mcp", "workshop", "pack", "recover"]
             begins = (f"logs=.; failed=0; one() {{ {one}; }}; later=({' '.join(f'\'{name} one {name}\'' for name in names)})\n"
                       "own() { \"$@\"; }; step() { local name=\"$1\"; shift; own \"$@\" >\"$logs/$name.log\" 2>&1 & names+=(\"$name\") pids+=($!); }\n"
-                      "only_late() { [ \"$3\" = 75 ]; }; shows() { :; }\n")
+                      "only_late() { [ \"$3\" = 75 ]; }; shows() { :; }; alone() { one \"$1\"; }\n")
             done = subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part + "\necho failed=$failed"], cwd=folder, capture_output=True, text=True, timeout=60)
             self.assertTrue(pathlib.Path(folder, "said").exists(), done.stdout + done.stderr)
             said = pathlib.Path(folder, "said").read_text().splitlines()
@@ -615,6 +617,8 @@ class Again(unittest.TestCase):
                 most = max(most, len(going))
                 self.assertFalse("box" in going and len(going) > 1, said)
             self.assertEqual(most, 2, said)
+            # The late one runs again only once the other of its pair is done.
+            self.assertLess(said.index("publishing ends"), len(said) - 1 - said[::-1].index("hands begins"), said)
             self.assertEqual(sorted({line.split()[0] for line in said}), sorted(names))
             out = done.stdout.splitlines()
             self.assertIn("wait  hands again, alone", out, done.stdout)
