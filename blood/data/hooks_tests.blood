@@ -1,0 +1,140 @@
+namespace data
+
+test "review flavor and repo trust parse and round-trip cleanly" {
+    for (raw, want) in [("strict", ReviewFlavor.Strict), ("FAST", .Fast), (" security ", .Security), ("Design", .Design)] {
+        assert ReviewFlavor.parse(raw) == .Some(want)
+        let encoded = std.json.encode(want)
+        assert encoded == "\"${want.name()}\""
+        assert std.json.decode<ReviewFlavor>(encoded)? == want
+        assert !want.guidance().is_empty() && !want.label().is_empty()
+    }
+    assert ReviewFlavor.parse("aggressive").is_none()
+    assert ReviewFlavor.parse("").is_none()
+
+    assert RepoTrust.parse("trusted") == .Some(.Trusted)
+    assert RepoTrust.parse("UNTRUSTED") == .Some(.Untrusted)
+    assert RepoTrust.parse("maybe").is_none()
+}
+
+test "lifecycle hooks schema validation rejects invalid budgets, recipes, targets, and commands" {
+    // Valid trusted config passes
+    let good = LifecycleHooks {
+        review_flavor: .Some(.Security)
+        token_budget: .Some(json.keep(TokenBudgetHook { max_tokens: .Some(150_000), max_cost_cents: .Some(500), warn_at_pct: .Some(80) }))
+        ui_verify: .Some(json.keep(UiVerifyHook { recipe: .Some("verify-web"), command: .Some("npm run test:ui"), target: .Some("http://localhost:3000/settings"), required: .Some(true) }))
+    }
+    let checked = validate_lifecycle_hooks(good, .Trusted, .RepoFile)?
+    assert checked.review_flavor == .Some(.Security)
+    assert checked.ui_verify is .Some(u) && u.value.command == .Some("npm run test:ui")
+
+    // Repo file cannot self-grant trust
+    let self_trust = LifecycleHooks { repo_trust: .Some(.Trusted) }
+    assert (try validate_lifecycle_hooks(self_trust, .Trusted, .RepoFile)).is_err()
+
+    // Board override CAN grant trust
+    let board_trust = validate_lifecycle_hooks(LifecycleHooks { repo_trust: .Some(.Trusted), ui_verify: .Some(json.keep(UiVerifyHook { command: .Some("playwright test") })) }, .Untrusted, .BoardOverride)?
+    assert board_trust.repo_trust == .Some(.Trusted)
+
+    // Command refused when untrusted
+    let with_cmd = LifecycleHooks { ui_verify: .Some(json.keep(UiVerifyHook { command: .Some("npm test") })) }
+    assert (try validate_lifecycle_hooks(with_cmd, .Untrusted, .RepoFile)).is_err()
+    assert (try validate_lifecycle_hooks(with_cmd, .Untrusted, .BoardOverride)).is_err()
+
+    // Shell metacharacters and blocked wrappers refused even when trusted
+    for bad_cmd in ["npm test; rm -rf /", "npm test && echo hi", "npm test | cat", "echo $(whoami)", "echo `id`", "sh -c whoami", "/bin/bash -c ls", "sudo npm test", "curl https://evil.test", "npm test\nwhoami"] {
+        assert (try validate_ui_verify_command(bad_cmd, .Trusted)).is_err()
+    }
+
+    // Invalid recipes and targets
+    for bad_recipe in ["", "   ", "../escape", "bad;recipe", "bad\nrecipe"] { assert (try validate_ui_verify_recipe(bad_recipe)).is_err() }
+    for bad_target in ["", "   ", "http://localhost\n/evil"] { assert (try validate_ui_verify_target(bad_target)).is_err() }
+
+    // Invalid token budgets
+    assert (try validate_token_budget(TokenBudgetHook { max_tokens: .Some(0) })).is_err()
+    assert (try validate_token_budget(TokenBudgetHook { max_tokens: .Some(999) })).is_err()
+    assert (try validate_token_budget(TokenBudgetHook { max_tokens: .Some(50_000_001) })).is_err()
+    assert (try validate_token_budget(TokenBudgetHook { max_cost_cents: .Some(0) })).is_err()
+    assert (try validate_token_budget(TokenBudgetHook { max_cost_cents: .Some(100_001) })).is_err()
+    assert (try validate_token_budget(TokenBudgetHook { warn_at_pct: .Some(0), max_tokens: .Some(10_000) })).is_err()
+    assert (try validate_token_budget(TokenBudgetHook { warn_at_pct: .Some(100), max_tokens: .Some(10_000) })).is_err()
+    assert (try validate_token_budget(TokenBudgetHook { warn_at_pct: .Some(80) })).is_err()
+}
+
+test "resolve_hooks enforces board > trusted repo > default precedence and strips untrusted repo hooks" {
+    let repo = LifecycleHooks {
+        review_flavor: .Some(.Fast)
+        token_budget: .Some(json.keep(TokenBudgetHook { max_tokens: .Some(200_000), max_cost_cents: .Some(400), warn_at_pct: .Some(75) }))
+        ui_verify: .Some(json.keep(UiVerifyHook { recipe: .Some("verify-web"), command: .Some("npm run verify"), target: .Some("/app"), required: .Some(true) }))
+    }
+    let board = LifecycleHooks {
+        review_flavor: .Some(.Strict)
+        token_budget: .Some(json.keep(TokenBudgetHook { max_cost_cents: .Some(800) }))
+    }
+
+    // Trusted repo + board override merges deterministically
+    let trusted = resolve_hooks(ResolveHooksInput { repo: .Some(repo.clone()), board: .Some(board.clone()), trust: .Trusted, repo_path: .Some("/w/app"), repo_file_found: true })
+    assert trusted.repo_trust == .Trusted
+    assert trusted.review_flavor == .Some(.Strict) && trusted.review_flavor_source == .Board
+    assert trusted.token_budget == .Some(TokenBudgetHook { max_tokens: .Some(200_000), max_cost_cents: .Some(800), warn_at_pct: .Some(75) })
+    assert trusted.token_budget_source == .Board
+    assert trusted.ui_verify == .Some(UiVerifyHook { recipe: .Some("verify-web"), command: .Some("npm run verify"), target: .Some("/app"), required: .Some(true) })
+    assert trusted.ui_verify_source == .Repo
+    assert trusted.has_board_override
+
+    // Untrusted repo ignores repo hooks completely and strips any command
+    let board_with_cmd = LifecycleHooks {
+        review_flavor: .Some(.Design)
+        ui_verify: .Some(json.keep(UiVerifyHook { recipe: .Some("verify-ios"), command: .Some("xcodebuild test") }))
+    }
+    let untrusted = resolve_hooks(ResolveHooksInput { repo: .Some(repo), board: .Some(board_with_cmd), trust: .Untrusted, repo_path: .Some("/w/app"), repo_file_found: true, repo_error: .Some("Repository is untrusted.") })
+    assert untrusted.repo_trust == .Untrusted
+    assert untrusted.review_flavor == .Some(.Design) && untrusted.review_flavor_source == .Board
+    assert untrusted.token_budget.is_none() && untrusted.token_budget_source == .Default
+    assert untrusted.ui_verify == .Some(UiVerifyHook { recipe: .Some("verify-ios"), command: .None })
+    assert untrusted.repo_error == .Some("Repository is untrusted.")
+}
+
+test "prompt_section is empty when no hooks are active and includes all active hooks deterministically" {
+    let empty = EffectiveHooks {}
+    assert !empty.has_active() && empty.prompt_section() == ""
+
+    let active = EffectiveHooks {
+        repo_trust: .Trusted
+        review_flavor: .Some(.Security)
+        token_budget: .Some(TokenBudgetHook { max_tokens: .Some(120_000), max_cost_cents: .Some(350), warn_at_pct: .Some(80) })
+        ui_verify: .Some(UiVerifyHook { recipe: .Some("verify-web"), command: .Some("pnpm verify:ui"), target: .Some("/checkout"), required: .Some(true) })
+    }
+    let text = active.prompt_section()
+    assert text.contains("## Lifecycle hooks")
+    assert text.contains("PR review flavor (security)")
+    assert text.contains("120,000 tokens · $3.50 · warn at 80%")
+    assert text.contains("recipe `verify-web`")
+    assert text.contains("target `/checkout`")
+    assert text.contains("command `pnpm verify:ui`")
+    assert text.contains("Required before opening the PR.")
+
+    // Cost formatting & parsing helpers
+    assert format_cost_cents(5) == "$0.05"
+    assert format_cost_cents(500) == "$5.00"
+    assert parse_cost_dollars("5") == .Some(500)
+    assert parse_cost_dollars("$2.50") == .Some(250)
+    assert parse_cost_dollars("0.5") == .Some(50)
+    assert parse_cost_dollars("-1").is_none()
+    assert parse_cost_dollars("0").is_none()
+    assert parse_cost_dollars("1.234").is_none()
+    assert format_token_count(1_250_000) == "1,250,000"
+}
+
+test "peer auth allows reading hooks from MCP server but restricts editing lifecycle hooks to the user app" {
+    let bid = base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 7 } }
+    assert Call.Read(.Hooks { board: bid, card: .None }).may_come_from(.Some(.App))
+    assert Call.Read(.Hooks { board: bid, card: .None }).may_come_from(.Some(.Server))
+    assert !Call.Read(.Hooks { board: bid, card: .None }).may_come_from(.None)
+
+    let edit: Command = .Board(.Edit { board: bid, edits: [.LifecycleHooks(.Some(LifecycleHooks { repo_trust: .Some(.Trusted) }))] })
+    assert !edit.has_tool()
+    assert Call.Act(Ask { change: "c", by: .User, command: edit.clone() }).may_come_from(.Some(.App))
+    assert !Call.Act(Ask { change: "c", by: .Agent, command: edit.clone() }).may_come_from(.Some(.Server))
+    assert !Call.Act(Ask { change: "c", by: .Captain { board: bid }, command: edit }).may_come_from(.Some(.Server))
+}
+

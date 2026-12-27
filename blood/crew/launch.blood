@@ -70,6 +70,24 @@ pub fn with_packs(launch: outside.Launch, packs: Vec<outside.Pack>) -> outside.L
     outside.Launch { prompt: "${launch.prompt}${prompts.skill_packs(packs.map({ p => (p.name.clone(), p.folder.clone(), p.text.clone()) }))}", packs: outside.Packs {}, ..launch.clone() }
 }
 
+/// `launch` with active lifecycle hooks (review flavor, task budget, UI verify recipe) injected into the prompt.
+/// Leaves `launch` untouched when no hooks are active.
+pub fn with_hooks(launch: outside.Launch, hooks: data.EffectiveHooks) -> outside.Launch {
+    let section = hooks.prompt_section()
+    if section.is_empty() { return launch.clone() }
+    outside.Launch { prompt: "${launch.prompt}\n\n$section", ..launch.clone() }
+}
+
+/// The repository folder that a card's agent works in, regardless of worktree mode.
+pub fn card_repo_path(card: data.Card, board: data.Board) -> Option<str> {
+    if card.runs_in(board) == .Rex {
+        if rex_of(card, board) is .Some(at) && !at.value.repo_path.trim().is_empty() { return .Some(at.value.repo_path.clone()) }
+    }
+    if t3_of(card, board) is .Some(at) && !at.value.workspace_root.trim().is_empty() { return .Some(at.value.workspace_root.clone()) }
+    if rex_of(card, board) is .Some(at) && !at.value.repo_path.trim().is_empty() { return .Some(at.value.repo_path.clone()) }
+    .None
+}
+
 /// The folder of whose repository the card's agent would get a worktree. `.None` when it works in the folder itself.
 pub fn repo_folder(card: data.Card, board: data.Board, how: data.Start) -> Option<str> {
     let (folder, in_folder): (str, Option<bool>) = if (how.runtime ?? card.runs_in(board)) == .Rex && rex_of(card, board) is .Some(at) {

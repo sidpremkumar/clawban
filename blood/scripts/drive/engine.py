@@ -421,6 +421,7 @@ def usage():
 def page(read, more=()):
     if read == "Usage": return of("Own", of("Usage", usage()))
     if read == "Workshop": return of("Own", of("Workshop", workshop()))
+    if isinstance(read, dict) and "Hooks" in read: return of("Own", of("Hooks", {}))
     if read == "Boards":
         return of("Boards", {"boards": [{"id": board_id(n), "name": name, "symbol": "tray", "open": n, **({"icon": {"image": {"fileName": "lamp.gif"}}} if MISSIONS and n == 2 else {})} for name, n in BOARDS if board_id(n) not in gone] + list(more)})
     if "Board" in read:

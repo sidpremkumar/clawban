@@ -25,6 +25,7 @@ struct Draft {
     columns: Vec<ColumnEdit> = []
     next_key: u64 = 0
     agents: Agents
+    hooks: HooksDraft = HooksDraft {}
 }
 
 priv fn field_of(text: str) -> ui.TextField {
@@ -41,7 +42,7 @@ fn Draft.of(board: data.Board) -> Draft {
     } else { (.Symbol, "") }
     let d = Draft {
         was: board.clone(), name: field_of(board.name), icon, symbol: board.symbol.clone(), emoji: field_of(emoji)
-        is_review: board.review is .Some(_), tells_captain: board.notify_captain ?? true, agents: Agents.of(board), labels: board.pr_labels.clone(), missions: missions_of(board)
+        is_review: board.review is .Some(_), tells_captain: board.notify_captain ?? true, agents: Agents.of(board), labels: board.pr_labels.clone(), missions: missions_of(board), hooks: HooksDraft.of(board)
     }
     for column in board.columns { d.add(.Some(column.value.clone())) }
     d
@@ -126,13 +127,15 @@ fn last_emoji(text: str) -> Option<str> {
 }
 
 /// Why it can't be saved as it is, or nothing. `given`: its columns come from Linear.
-fn Draft.wrong(d: Draft, given: bool) -> str {
+fn Draft.wrong(d: Draft, given: bool, trust: data.RepoTrust = .Untrusted) -> str {
     let address = d.address.value.trim()
     if d.name.value.trim() == "" { return "The board needs a name." }
     if d.icon is .Emoji && d.emoji.value.trim() != "" && last_emoji(d.emoji.value) is .None { return "The icon isn't an emoji." }
     if d.icon is .Image && address != "" && !data.is_web(address) { return "The image's address has to start with https://." }
     if !given && d.columns.view_of().any({ c => c.name.value.trim() == "" }) { return "Each column needs a name." }
-    d.agents.wrong()
+    let agents_err = d.agents.wrong()
+    if agents_err != "" { return agents_err }
+    d.hooks.wrong(trust)
 }
 
 fn Draft.icon_edit(d: Draft) -> Option<data.BoardEdit> {
@@ -147,7 +150,7 @@ fn Draft.icon_edit(d: Draft) -> Option<data.BoardEdit> {
 }
 
 /// What makes the board as the sheet says, for one `Together`. Empty when nothing changed.
-fn Draft.changes(d: Draft, instructions: str, settings: data.Settings) -> Vec<data.BoardCommand> {
+fn Draft.changes(d: Draft, instructions: str, settings: data.Settings, effective_hooks: Option<data.EffectiveHooks> = .None) -> Vec<data.BoardCommand> {
     let board = d.was.id
     let (was, edits): (data.Board, Vec<data.BoardEdit>) = (d.was.clone(), [])
     let name = d.name.value.trim().clone()
@@ -160,6 +163,8 @@ fn Draft.changes(d: Draft, instructions: str, settings: data.Settings) -> Vec<da
     for edit in d.agents.edits(was, settings) { edits.push(edit.clone()) }
     if !screens.pick.same_labels(d.labels, was.pr_labels) { edits.push(.PrLabels(d.labels.clone())) }
     if d.is_review != (was.review is .Some(_)) { edits.push(.Review(d.is_review)) }
+    let hook_trust = d.hooks.active_trust(effective_hooks, settings, was)
+    if d.hooks.edit(was, hook_trust) is .Some(edit) { edits.push(edit) }
     let out: Vec<data.BoardCommand> = []
     if edits.len() > 0 { out.push(.Edit { board, edits }) }
     let order = d.ids()

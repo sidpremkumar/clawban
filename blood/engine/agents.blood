@@ -1,8 +1,8 @@
 /// Starting an agent on a card: from the save that asks for it until the agent is on the card, or surely isn't.
 namespace engine
 
-/// A start as the boards are when it is its turn. `allowed` as in `start`.
-pub struct Ready { launch: outside.Launch, was: Option<data.Agent>, allowed: Option<str> }
+/// A start as the boards are when it is its turn. `allowed` as in `start`. `hooks` carries the board/repo hook inputs resolved on the worker thread.
+pub struct Ready { launch: outside.Launch, was: Option<data.Agent>, allowed: Option<str>, hooks: HookInput = HookInput {} }
 
 /// Notes that the card's agent is being started. False when it is already.
 fn Owner.begin_card(mut o: Owner, card: base.Id<base.of.Card>) -> bool {
@@ -40,7 +40,8 @@ fn Owner.ready(o: Owner, card: base.Id<base.of.Card>, how: data.Start, by_user: 
     if launch.works_in is .Rex { .. } { o.needs_rex()? }
     let place: Option<json.Kept<data.RexWorkspace>> = .None
     for b in o.boards.value.boards { if b.value.id == there.board_id { place = crew.rex_of(there, b.value) } }
-    Ready { launch, was: if there.agent is .Some(agent) { .Some(agent.value.clone()) } else { .None }, allowed: if by_user && place is .Some(rex) { rex.value.allowed() } else { .None } }
+    let hooks: HookInput = hook_input_for(o.boards.value, o.settings.value, there.board_id, .Some(card)) ?? HookInput {}
+    Ready { launch, was: if there.agent is .Some(agent) { .Some(agent.value.clone()) } else { .None }, allowed: if by_user && place is .Some(rex) { rex.value.allowed() } else { .None }, hooks }
 }
 
 /// The whole of a start. When nothing runs in the end, the card says so.
@@ -50,7 +51,9 @@ fn start_card(card: base.Id<base.of.Card>, how: data.Start, by_user: bool) -> Re
         .Ok(ready) => ready
         .Err(why) => return not_started(card, how, why)?
     }
-    let agent: data.Agent = match (try start(ready.launch, ready.allowed)) {
+    let effective: data.EffectiveHooks = resolve_hooks_for(ready.hooks, "")
+    let launch: outside.Launch = crew.with_hooks(ready.launch, effective)
+    let agent: data.Agent = match (try start(launch, ready.allowed)) {
         .Ok(agent) => agent
         .Err(why) => return not_started(card, how, why)?
     }

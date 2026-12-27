@@ -93,11 +93,24 @@ pub fn ui_checkpoint_tools() -> Vec<Tool> {
     }]
 }
 
-/// All MCP tools served to agents: the unmodified 55 Blood port tools, the 6 Workshop tools, `clawban_usage`, and `clawban_ui_checkpoint`.
+/// Read-only inspection of effective per-repo / per-board lifecycle hooks. Beside `tools()` to keep the 55-tool Blood port invariant untouched.
+pub fn hooks_tools() -> Vec<Tool> {
+    [Tool {
+        name: "hooks", family: .Boards, who: EVERYBODY
+        about: "Read the effective lifecycle hooks for a board (or a specific card): active PR review flavor, per-task token/cost budget, UI verification recipe, repository trust state, precedence source (default, repo, board), and any fail-closed .clawban/hooks.json validation error. Read-only."
+        args: [
+            Arg { name: "board", kind: .Text, about: OPEN_BOARD }
+            Arg { name: "card", kind: .Text, about: CARD }
+        ]
+    }]
+}
+
+/// All MCP tools served to agents: the unmodified 55 Blood port tools, the 6 Workshop tools, and those that came later.
 pub fn all_tools() -> Vec<Tool> {
     let out = tools()
     for t in move workshop_tools() { out.push(move t) }
     for t in move usage_tools() { out.push(move t) }
     for t in move ui_checkpoint_tools() { out.push(move t) }
+    for t in move hooks_tools() { out.push(move t) }
     out
 }

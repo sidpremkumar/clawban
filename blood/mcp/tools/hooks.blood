@@ -1,0 +1,105 @@
+/// `clawban_hooks`: read-only inspection of effective per-repo / per-board lifecycle hooks
+/// (PR review flavor, per-task token/cost budget, UI verify recipe, repo trust, and any fail-closed validation error).
+namespace mcp.tools
+
+@derive(std.Json) struct TokenBudgetInfo {
+    @std.Json(omit_empty: true) max_tokens: Option<u64>
+    @std.Json(omit_empty: true) max_cost_cents: Option<u64>
+    @std.Json(omit_empty: true) max_cost_usd: Option<str>
+    @std.Json(omit_empty: true) warn_at_pct: Option<u8>
+}
+
+@derive(std.Json) struct UiVerifyInfo {
+    @std.Json(omit_empty: true) recipe: Option<str>
+    @std.Json(omit_empty: true) command: Option<str>
+    @std.Json(omit_empty: true) target: Option<str>
+    required: bool
+}
+
+@derive(std.Json) struct HooksInfo {
+    board_id: str
+    board_name: str
+    @std.Json(omit_empty: true) card_id: Option<str>
+    repo_trust: str
+    @std.Json(omit_empty: true) repo_path: Option<str>
+    repo_file_found: bool
+    @std.Json(omit_empty: true) repo_error: Option<str>
+    has_board_override: bool
+    @std.Json(omit_empty: true) review_flavor: Option<str>
+    review_flavor_source: str
+    @std.Json(omit_empty: true) token_budget: Option<TokenBudgetInfo>
+    token_budget_source: str
+    @std.Json(omit_empty: true) ui_verify: Option<UiVerifyInfo>
+    ui_verify_source: str
+    @std.Json(omit_empty: true) prompt_section: Option<str>
+}
+
+fn hooks(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let (board_id, board_name, card_id): (base.Id<base.of.Board>, str, Option<base.Id<base.of.Card>>) =
+        if call.words("card")?.is_some() {
+            let found = call.card()?
+            let page = board_page(found.board_id)?
+            (page.board.id, page.board.name.clone(), .Some(found.id))
+        } else if call.words("board")?.is_some() || call.own_board().is_some() {
+            let page = call.board_or_own()?
+            let own_card: Option<base.Id<base.of.Card>> = if call.by is .CardAgent { card, .. } { .Some(card) } else { .None }
+            (page.board.id, page.board.name.clone(), own_card)
+        } else {
+            let open = open_board()? ?? { fail refused("Pass `board` or `card`, or open a board in Clawban.") }
+            let page = board_page(open)?
+            (page.board.id, page.board.name.clone(), .None)
+        }
+
+    let .Own(.Hooks(eff)) = data.Engine.read(.Hooks { board: board_id, card: card_id })? else { fail unexpected() }
+
+    let lines: Vec<str> = ["Lifecycle hooks for \"${base.noted(board_name)}\" (repo trust: ${eff.repo_trust.name()})."]
+    if eff.review_flavor is .Some(flavor) {
+        lines.push("Review flavor: ${flavor.name()} (${eff.review_flavor_source.name()}).")
+    } else {
+        lines.push("Review flavor: default.")
+    }
+    if eff.token_budget is .Some(budget) {
+        lines.push("Token budget: ${budget.summary()} (${eff.token_budget_source.name()}).")
+    } else {
+        lines.push("Token budget: none.")
+    }
+    if eff.ui_verify is .Some(ui) {
+        lines.push("UI verify: ${call.fence.inline(ui.summary())} (${eff.ui_verify_source.name()}).")
+    } else {
+        lines.push("UI verify: none.")
+    }
+    if eff.repo_error is .Some(err) {
+        lines.push("Repo hooks blocked/invalid: ${call.fence.inline(err)}")
+    }
+
+    let budget_info: Option<TokenBudgetInfo> = if eff.token_budget is .Some(b) {
+        .Some(TokenBudgetInfo {
+            max_tokens: b.max_tokens
+            max_cost_cents: b.max_cost_cents
+            max_cost_usd: if b.max_cost_cents is .Some(c) { .Some(data.format_cost_cents(c)) } else { .None }
+            warn_at_pct: b.warn_at_pct
+        })
+    } else { .None }
+    let ui_info: Option<UiVerifyInfo> = if eff.ui_verify is .Some(u) {
+        .Some(UiVerifyInfo {
+            recipe: u.recipe.clone()
+            command: if eff.repo_trust == .Trusted { u.command.clone() } else { .None }
+            target: u.target.clone()
+            required: u.required == .Some(true)
+        })
+    } else { .None }
+    let prompt_text = eff.prompt_section()
+
+    said(std.text.join(lines, "\n"), HooksInfo {
+        board_id: board_id.text(), board_name
+        card_id: if card_id is .Some(cid) { .Some(cid.text()) } else { .None }
+        repo_trust: eff.repo_trust.name(), repo_path: eff.repo_path.clone()
+        repo_file_found: eff.repo_file_found, repo_error: eff.repo_error.clone()
+        has_board_override: eff.has_board_override
+        review_flavor: if eff.review_flavor is .Some(f) { .Some(f.name()) } else { .None }
+        review_flavor_source: eff.review_flavor_source.name()
+        token_budget: budget_info, token_budget_source: eff.token_budget_source.name()
+        ui_verify: ui_info, ui_verify_source: eff.ui_verify_source.name()
+        prompt_section: if prompt_text.is_empty() { .None } else { .Some(prompt_text) }
+    })?
+}

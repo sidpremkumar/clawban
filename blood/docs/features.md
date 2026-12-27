@@ -398,6 +398,7 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asks that every line says "merged", 
 | A card without an agent, whose parent or a parent of that has one, says "With: " and that card with how its agent does, in place of Start; a press opens it. In review there is no Start on the card either. Its menu and its page still start one, with a word that the other agent may already do it | 8 | Backlog | being built | 75 / 120 |
 | One Inbox: a board's Inbox has an item for everything on it that waits on the user, also a mission's question, plan or Continue, finished work to try or review, a failed agent and a pull request, each settled there or leading to its place. Its tab says the sidebar's number, and the captain points the user there instead of asking again in chat | 8 | One Inbox | in PR | 260 / 120 |
 | The board's list of its agents at work stands out on the board's line, and Home names each board with agents at work once, leading to that list | 8 | One Inbox | in PR | 60 / 30 |
+| Programmable Lifecycle Hooks: declarative per-repo `.clawban/hooks.json` (fail-closed validation, explicit repository trust) and per-board overrides for PR review flavors (`strict \| fast \| security \| design`), per-task token/cost budgets, and UI verification recipes; injected into card agent prompts, exposed via read-only `clawban_hooks` MCP tool, and surfaced/editable in Board Settings and Work card metadata | 8 | Open | being built | – |
 
 ## Known limits
 
