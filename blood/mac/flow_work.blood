@@ -5,8 +5,7 @@ namespace mac
 /// What Work needs of the window besides its own state.
 struct AtWork {
     screen: screens.work.Work
-    /// By the number of a command here, Work's own number for it, and the columns' own.
-    asked: Vec<(u64, u64)> = []
+    /// By the number of a command here, the columns' own number for it.
     moved: Vec<(u64, u64)> = []
     /// Lists of labels that are being read, each by the number of its order.
     labels: Vec<(u64, str)> = []
@@ -51,7 +50,7 @@ fn Mac.heed_work(mut a: Mac, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         match out {
             .Do { n, command } => {
                 a.window.act(command.clone())
-                a.window.work.asked.push((a.window.count, n))
+                a.window.owes(.Work, n)
             }
             .Show(place) => a.window.leaves_work(place)
             .Say { text } => a.window.chats.asks.push(.Say { text: text.clone() })
@@ -114,12 +113,6 @@ fn Mac.work_came(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
         }
         _ => ()
     }
-}
-
-/// How a command ended. True when it was Work's and Work says why. What the columns moved is said by the window.
-fn Window.work_went(mut w: Window, n: u64, how: Ended) -> bool {
-    let .Some(own) = take_own(mut w.work.asked, n) else { return false }
-    w.work.screen.went(own, how.plain())
 }
 
 fn draw_work(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {

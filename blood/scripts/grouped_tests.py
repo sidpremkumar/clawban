@@ -22,9 +22,12 @@ def result(name, stop="Complete", cached=False, refusal="", **more):
 class Grouped(unittest.TestCase):
     TEXTS = {"a/a_tests.blood": 'namespace a\ntest "one" {}\ntest "a \\"b\\" $c." {}\n', "a/in/b_tests.blood": 'namespace a.in\n    test "too" {}\n', "b/b_tests.blood": 'namespace b\ntest "two" {}\n',
              "a/a.blood": 'namespace a\n// test "no"\n', "c/c.blood": "namespace c\n", "docs/x_tests.blood": 'namespace x\ntest "never" {}\n'}
+    # What Blood itself reports for `TEXTS`, with escaped quotes unescaped (not reused from `grouped.named`).
+    BLOOD_NAMES = {"a/a_tests.blood": ["a.one", 'a.a "b" $c.'], "a/in/b_tests.blood": ["a.in.too"], "b/b_tests.blood": ["b.two"], "a/a.blood": [], "c/c.blood": [], "docs/x_tests.blood": ["x.never"]}
 
     def run_with(self, *names, change=lambda number, said: None, code=0, texts=None, left=()):
         """What main says, with a Blood that runs what it is asked for, and `change` for what it says of a group."""
+        custom = texts is not None
         texts, self.asked = texts or self.TEXTS, []
         with tempfile.TemporaryDirectory() as folder:
             root = pathlib.Path(folder)
@@ -32,12 +35,15 @@ class Grouped(unittest.TestCase):
                 (root / f).parent.mkdir(parents=True, exist_ok=True)
                 (root / f).write_text(text)
 
+            def blood_names(f):
+                return grouped.named(texts[f]) if custom else self.BLOOD_NAMES[f]
+
             def blood(command, **how):
                 if "--list" in command:
-                    return mock.Mock(stdout="".join(f"{name} (depth 0, Direct) native\n" for name in grouped.named(texts[command[-1]])))
+                    return mock.Mock(stdout="".join(f"{name} (depth 0, Direct) native\n" for name in blood_names(command[-1])))
                 number, asks = command[2][-1], command[command.index("test") + 1:]
                 self.asked.append(asks)
-                said = {"refusals": [], "ok": code == 0, "choices": [result(name) for ask in asks for name in (grouped.named(texts[ask]) if ask in texts else [ask])]}
+                said = {"refusals": [], "ok": code == 0, "choices": [result(name) for ask in asks for name in (blood_names(ask) if ask in texts else [ask])]}
                 change(number, said)
                 return mock.Mock(returncode=said.get("code", code), stdout=said.get("instead", json.dumps(said)))
             have = {"a": ("a",), "b": ("b",), "c": ("c",)}
@@ -130,6 +136,10 @@ class Grouped(unittest.TestCase):
                 self.assertTrue(bad)
                 self.assertIn(says, "\n".join(said))
                 self.assertNotIn("refused=0", said[-1])
+
+    def test_named_unescapes_quotes_and_backslashes(self):
+        src = 'namespace work\ntest "say \\"hi\\" now" {}\ntest "a \\\\ b" {}\ntest "keep \\\\\\"both\\\\\\"" {}\n'
+        self.assertEqual(grouped.named(src), ['work.say "hi" now', 'work.a \\ b', 'work.keep \\"both\\"'])
 
     def test_a_package_is_always_in_the_same_group_and_the_slow_ones_are_apart(self):
         have = facts.packages()

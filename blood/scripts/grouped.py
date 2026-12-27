@@ -39,7 +39,7 @@ def grouped(names):
 def named(text):
     """The tests of a source file, as Blood names them."""
     space = re.search(r"^namespace ([\w.#]+)", text, re.M)
-    return [f"{space[1] if space else ''}.{title}" for title in re.findall(r'^\s*test "((?:[^"\\]|\\.)*)"', text, re.M)]
+    return [f"{space[1] if space else ''}.{re.sub(r'\\([\"\\])', r'\1', title)}" for title in re.findall(r'^\s*test "((?:[^"\\]|\\.)*)"', text, re.M)]
 
 
 def compared(there, ran):
