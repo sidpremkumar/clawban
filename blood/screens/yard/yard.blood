@@ -100,7 +100,7 @@ priv fn Yard.relist(mut s: Yard) {
     let .Some(page) = s.board.clone() else { return }
     let top = s.list.first()
     s.steps = steps(page.board.id, s.missions, s.waits, s.now)
-    let open = under_way(s.missions, page.cards, s.now)
+    let open = under_way(s.missions, page.cards, s.now, s.steps)
     let lines: Vec<Line> = [.Heading { title: "Board", count: 0 }, .Board, .Crew, .Heading { title: "Missions", count: open.len() }]
     if open.is_empty() { lines.push(.NoMissions) }
     for at in open { lines.push(.Mission { at }) }
@@ -142,7 +142,7 @@ fn Yard.stage_of(s: Yard, card: data.CardRow) -> str {
 pub fn Yard.on(mut s: Yard, move input: In, mut cmds: ui.Cmds<In>) {
     match move input {
         .Take { step } => s.outs.push(match step {
-            .Answer { mission, .. } | .Approve { mission, .. } | .Continue { mission, .. } => .Show(.Mission(mission))
+            .Answer { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Continue { mission, .. } => .Show(.Mission(mission))
             .Card { card, .. } => .Show(.Agent(card)), .Inbox { .. } => .Inbox
         })
         .Show { chat, mention } => s.outs.push(if !mention { .Show(chat) } else { match chat { .Mission(id) => .MentionMission(id), .Agent(id) => .MentionCard(id), _ => .Show(chat) } })

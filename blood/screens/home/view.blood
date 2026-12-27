@@ -149,7 +149,7 @@ fn title_of(item: data.ActionItem) -> str {
         .Card { row, .. } => if row.issue is .Some(issue) { "$issue ${row.title}" } else { row.title.clone() }
         .Inbox(one) => data.without_tag(one.summary)
         .Question { question, .. } => question.question.clone()
-        .Continue { title, .. } | .Approve { title, .. } | .Review { title, .. } => title.clone()
+        .Continue { title, .. } | .Approve { title, .. } | .SendBack { title, .. } | .Review { title, .. } => title.clone()
     }
 }
 
@@ -160,6 +160,7 @@ fn sort_words(item: data.ActionItem) -> str {
         .Question { title, .. } => "Decision for $title"
         .Continue { wave, stages, .. } => data.continues(wave, stages)
         .Approve { revision, amendment, .. } => if amendment is .Some(seq) { "Amendment #$seq to approve" } else { "Plan to approve, rev $revision" }
+        .SendBack { .. } => data.PLAN_BLOCKED
         .Review { .. } => "Pull request to review"
     }
 }
@@ -171,6 +172,7 @@ fn Home.behind(s: Home, item: data.ActionItem) -> str {
         .Inbox(one) => one.detail.clone()
         .Card { row, .. } => if row.needs == .Some(.Failed) { row.failure.clone() ?? "" } else if s.asked(item) is .Some(ask) { ask.text.clone() } else { "" }
         .Approve { mission, .. } => if s.mission_of(mission) is .Some(row) { row.mission.plan ?? row.mission.goal.clone() } else { "" }
+        .SendBack { .. } => data.BLOCKED_HELP
         _ => ""
     }
     words.trim().clone()
@@ -181,6 +183,7 @@ priv fn Home.buttons(s: Home, item: data.ActionItem) -> Vec<(str, In)> {
     let (key, open): (str, In) = (key_of(item), .Show(place_of(item)))
     match item.what {
         .Approve { amendment, .. } => [("Approve", .Do { key: key.clone(), act: .Approve }), (if amendment.is_some() { "Decline" } else { "Keep planning" }, .Do { key: key.clone(), act: .KeepPlanning }), ("Open", open)]
+        .SendBack { .. } => [(data.SEND_BACK, .Do { key: key.clone(), act: .KeepPlanning }), ("Open", open)]
         .Continue { wave, stages, .. } => [("Continue to ${wave_name(wave, stages)}", .Do { key: key.clone(), act: .Continue }), ("Open", open)]
         .Card { row, .. } => {
             if row.needs == .Some(.Answer) { if s.asked(item) is .Some(ask) && ask.url is .Some(url) { return [("Open Page", .Show(.Page { url: url.clone() })), ("Open", open)] } }

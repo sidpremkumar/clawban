@@ -180,6 +180,19 @@ test "a plan without a single card is approved or sent back where it stands, wit
     assert sent(b.does(.Do { key: "mission-beds@1", act: .KeepPlanning })) == [.Mission(.SendBack { mission: id, plan_revision: .Some(1), note: .None })]
 }
 
+test "a blocked plan that nobody mends says why it waits, and is sent back where it stands" {
+    let (a, f) = (away(), samples.flow())
+    let id: base.Id<base.of.Mission> = samples.id(0xE3)
+    let item = f.needs.items.find({ one => one.id.subject == "mission-beds" })
+    let .Some(it) = item else { assert false; return }
+    it.what = .SendBack { mission: id, title: "Raise the beds", revision: 1 }
+    f.needs = data.NeedsYouPage.of([it], base.Moment { ms: NOW.ms })
+    a.gets(f)
+    for words in ["The review blocked this plan", "Send it back to be mended.", "Send it back"] { std.test.assert_eq(words, a.says().contains(words), true) }
+    assert !a.says().contains("Approve")
+    assert sent(a.does(.Do { key: "mission-beds@1", act: .KeepPlanning })) == [.Mission(.SendBack { mission: id, plan_revision: .Some(1), note: .None })]
+}
+
 test "a decision and an agent's question are answered in their cards" {
     let a = away()
     let picked = sent(a.does(.Form { key: "inbox-paint@1", ask: "paint", what: .Pick { ix: 0 } }))

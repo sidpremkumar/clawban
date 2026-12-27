@@ -114,6 +114,8 @@ test "in every state the one main button is there and can be pressed, and nothin
     let of_build: Vec<data.NextStep> = [.Continue, .TakeChange { seq: 2 }, .Look { pull: "https://example.com/harbour/pull/12" }, .Rerun, .MarkDone]
     for (second, steps) in [(false, of_plan), (true, of_build)] { for step in steps {
         let r = at_bench_with(second, false) { mut row => leads_to(step, mut row) }
+        // As long as nobody knows how the mate is, a blocked plan is taken for one being mended.
+        if step == .KeepPlanning { r.mate(Mate { waits: true }) }
         if step == .Talk {
             r.mate(Mate { waits: true })
             r.a.s.on(.Chat { open: false }, mut ui.Cmds.new<In>())

@@ -143,6 +143,7 @@ fn Owner.seats(o: Owner, board: base.Id<base.of.Board>) -> Vec<data.SeatRow> {
             row.status = last.status
             row.needs_user = last.needs_user
         }
+        row.has_mail = there.is_some() && o.boards.value.outbox.any({ l => l.value.board == board && l.value.seat == seat && l.value.given_up.is_none() })
         if there.is_some() || row.starting { out.push(row) }
     }
     out

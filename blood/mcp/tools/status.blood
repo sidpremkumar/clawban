@@ -103,7 +103,7 @@ fn Call.crew(call: Call, r: Report, inbox: Vec<data.InboxItem>, mut lines: Vec<s
     for row in page.missions {
         let m: view data.Mission = row.mission
         if !m.phase.is_open() { continue }
-        let is_waiting: bool = m.phase is .Proposed || row.may_approve() || !m.questions.is_empty() || m.amendments.any({ one => one.value.status == .Pending })
+        let is_waiting: bool = m.phase is .Proposed || row.may_approve() || m.waits_to_go_back(r.page.lead_of(m)) || !m.questions.is_empty() || m.amendments.any({ one => one.value.status == .Pending })
         let mate: str = if m.has_mate() { "has its own mate" } else { "no mate of its own (the board's captain runs it)" }
         missions.push("\"${m.title}\" ${mission_link(m.id)} — ${m.phase_label()}${if is_waiting { ", waiting on the user" } else { "" }}, $mate")
     }

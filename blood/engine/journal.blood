@@ -9,7 +9,27 @@ fn Owner.needs_you(o: Owner) -> data.NeedsYouPage needs { Rules } {
 }
 
 priv fn Owner.paused_now(o: Owner) -> Vec<data.BridgeRow> needs { Rules } {
-    if data.MissionRules.page(o.boards.value, o.settings.value, .Bridge, o.seen) is .Some(.Bridge(rows)) { rows.clone() } else { [] }
+    let rows: Vec<data.BridgeRow> = if data.MissionRules.page(o.boards.value, o.settings.value, .Bridge, o.seen) is .Some(.Bridge(rows)) { rows.clone() } else { [] }
+    for row in o.left_plans() { rows.push(row.clone()) }
+    rows
+}
+
+/// The plans that a review blocked and that nobody mends. A mission with a question isn't among them, as that comes first. The engine looks
+/// at it at every turn, so it copies nothing until it has found one.
+fn Owner.left_plans(o: Owner) -> Vec<data.BridgeRow> {
+    let out: Vec<data.BridgeRow> = []
+    for all in o.boards.value.missions.values_view() { for one in all {
+        let m: view data.Mission = one.value
+        if !m.is_blocked() || !m.questions.is_empty() { continue }
+        for kept in o.boards.value.boards {
+            let board: view data.Board = kept.value
+            if board.completed_at.is_some() || !(o.boards.value.missions.lookup(board.id.text()) ?? []).any({ other => other.value.id == m.id }) { continue }
+            if !m.waits_to_go_back(m.lead_in(o.seats(board.id), board.captain.is_some())) { continue }
+            let since: Option<base.Moment> = if m.review is .Some(review) { .Some(review.value.at) } else { .None }
+            out.push(data.BridgeRow { blocking: true, board: board.id, board_name: board.name.clone(), since, what: .SendBack { mission: m.id, title: m.title.clone(), revision: m.plan_revision ?? 0 } })
+        }
+    } }
+    out
 }
 
 /// Of the lists of pull requests that were read, those that may ask the user for a review.
@@ -25,6 +45,12 @@ fn Owner.asked_pulls(o: Owner) -> Vec<data.SeenPull> {
 
 /// Looks at it anew after any change, and tells whoever shows the sidebar when that is another one now. Without a change it does nothing.
 fn Owner.tell_waits(mut o: Owner) needs { Rules } {
+    // How a mate is and what is on its way to them aren't in the boards, so no revision says that they changed.
+    let left: Vec<data.BridgeRow> = o.left_plans()
+    if o.left != left {
+        o.left = left
+        o.revision += 1
+    }
     if o.waits_at == .Some(o.revision) { return }
     let paused: Vec<data.BridgeRow> = o.paused_now()
     let is_other: bool = std.mem.replace(mut o.paused, paused.clone()) != paused

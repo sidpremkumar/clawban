@@ -409,6 +409,8 @@ pub fn BoardRow.waiting(row: BoardRow, at: base.Moment) -> u32 {
 /// screen gets: the captain's, the minion's, then the mates' in the order of their missions.
 @derive(std.Json, Copy, Eq) pub struct SeatRow {
     pub needs_user: bool = false, pub seat: Seat
+    /// A message is on its way to them, so whoever rests is about to work.
+    pub has_mail: bool = false
     /// Somebody new is on the way, in an empty seat or in the place of who is there.
     pub starting: bool = false
     /// `.None` as long as the engine hasn't seen the thread, and `.Missing` once it is gone: only the user puts somebody new there.
@@ -475,6 +477,8 @@ pub fn count_waiting(rows: [BridgeRow], at: base.Moment) -> u64 { [true for row 
     Continue { mission: base.Id<base.of.Mission>, title: str, wave: u32, stages: Vec<str> }
     /// A plan to read, by its revision, or that change of an approved one.
     Approve { mission: base.Id<base.of.Mission>, title: str, revision: u32, amendment: Option<u32> }
+    /// A plan that a review blocked, while nobody mends it. Only the user gets it going again.
+    SendBack { mission: base.Id<base.of.Mission>, title: str, revision: u32 }
     /// A teammate's pull request.
     Review { url: str, title: str }
 }

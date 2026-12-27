@@ -22,18 +22,28 @@ namespace data
 /// `is_busy`: somebody works, so the user waits.
 @derive(Eq) pub struct MissionNow { pub title: str, pub about: str, pub who: AtIt, pub next: Option<NextStep> = .None, pub is_busy: bool = false }
 
+/// Whether nobody goes on by themselves. As long as nobody has seen the lead, this isn't said of them. What a blocked plan needs then is a
+/// word from the user: the mission's page and what waits on the user both go by this.
+pub fn Lead.has_stopped(lead: Lead) -> bool { lead is .Asks | .Rests | .Broken | .Nobody }
+
+/// Whether its plan is blocked and only the user gets it going again. Its questions come first.
+pub fn Mission.waits_to_go_back(m: Mission, lead: Lead) -> bool { m.is_blocked() && m.questions.is_empty() && lead.has_stopped() }
+
 /// How the mission's lead is, as its board has it.
-pub fn BoardPage.lead_of(page: BoardPage, m: Mission) -> Lead {
-    let own = page.seats.find({ one => one.seat == .MissionMate(m.id) })
+pub fn BoardPage.lead_of(page: BoardPage, m: Mission) -> Lead { m.lead_in(page.seats, page.board.captain.is_some()) }
+
+/// The same, by the seats of its board.
+pub fn Mission.lead_in(m: Mission, seats: Vec<SeatRow>, has_captain: bool) -> Lead {
+    let own = seats.find({ one => one.seat == .MissionMate(m.id) })
     if own is .Some(seat) && seat.starting { return .Starting }
-    if !m.has_mate() && page.board.captain.is_none() { return .Nobody }
-    let seat = if m.has_mate() { own } else { page.seats.find({ one => one.seat == .Captain }) }
+    if !m.has_mate() && !has_captain { return .Nobody }
+    let seat = if m.has_mate() { own } else { seats.find({ one => one.seat == .Captain }) }
     let .Some(there) = seat else { return .Unknown }
     if there.starting { return .Starting }
     let .Some(status) = there.status else { return .Unknown }
     if status.is_active() { return .Works }
     if status is .Waiting || there.needs_user { return .Asks }
-    match status { .Failed | .Missing => .Broken, .Unknown => .Unknown, _ => .Rests }
+    match status { .Failed | .Missing => .Broken, .Unknown => .Unknown, _ => if there.has_mail { .Works } else { .Rests } }
 }
 
 /// The first change to its plan that the user hasn't decided on.
@@ -85,13 +95,14 @@ priv fn MissionRow.approving(row: MissionRow, page: BoardPage, who: str, lead: L
     let may = row.may_approve()
     if row.verdict is .Some(verdict) && verdict != .Pass {
         let blocks = verdict == .Blocked
-        if lead is .Works { return MissionNow {
-            title: "$who works on what the review found", who: .Mate, is_busy: true
+        // One that can be approved as it is waits for the user also while nobody knows how the lead is.
+        if lead is .Works || (blocks && !lead.has_stopped()) { return MissionNow {
+            title: "$who works on what the review found", who: .Mate, is_busy: !(lead is .Unknown)
             about: if blocks { "The review blocked this plan. A new one comes to you when it is ready." } else { "A new plan may come. You can also approve this one as it is." }
         } }
         return MissionNow {
-            title: if blocks { "The review blocked this plan" } else { "The review asks for changes" }, who: .You, next: .Some(.KeepPlanning)
-            about: if blocks { "It can't be approved like this. Send it back to be mended." } else { "Send the plan back to be mended, or approve it as it is." }
+            title: if blocks { PLAN_BLOCKED } else { "The review asks for changes" }, who: .You, next: .Some(.KeepPlanning)
+            about: if blocks { BLOCKED_HELP } else { "Send the plan back to be mended, or approve it as it is." }
         }
     }
     if may { return MissionNow {

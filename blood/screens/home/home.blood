@@ -148,7 +148,7 @@ pub fn Home.reads(s: Home) -> Vec<data.Read> {
 
 priv fn Home.with_missions(s: Home) -> Vec<base.Id<base.of.Board>> {
     let out: Vec<base.Id<base.of.Board>> = []
-    for item in s.needs.items { if item.what is .Question { .. } | .Continue { .. } | .Approve { .. } && item.board_id is .Some(board) && !out.contains(board) { out.push(board) } }
+    for item in s.needs.items { if item.what is .Question { .. } | .Continue { .. } | .Approve { .. } | .SendBack { .. } && item.board_id is .Some(board) && !out.contains(board) { out.push(board) } }
     for card in s.boards.agents { if card.mission.is_some() && !out.contains(card.board) { out.push(card.board) } }
     out
 }
@@ -311,7 +311,7 @@ fn place_of(item: data.ActionItem) -> Place {
     match item.what {
         .Card { row, .. } => if row.needs == .Some(.Answer) && !row.can_chat { .App { card: row.id } } else if row.can_chat { .Chat(row.id) } else { .Card(row.id) }
         .Inbox(one) => if item.board_id is .Some(board) { .Inbox { board, item: one.id.clone() } } else { .Page { url: "" } }
-        .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } => if item.board_id is .Some(board) { .Mission { board, mission } } else { .Page { url: "" } }
+        .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } => if item.board_id is .Some(board) { .Mission { board, mission } } else { .Page { url: "" } }
         .Review { url, .. } => .Pull { url: url.clone() }
     }
 }
@@ -419,6 +419,7 @@ priv fn Home.does(mut s: Home, key: str, act: Act) {
     let command: data.Command = match (act, item.what) {
         (.Approve, .Approve { mission, revision, amendment, .. }) => if amendment is .Some(seq) { .Mission(.ResolveAmendment { mission, seq, approved: true }) } else { .Mission(.Approve { mission, plan_revision: .Some(revision), skip_review: false }) }
         (.KeepPlanning, .Approve { mission, revision, amendment, .. }) => if amendment is .Some(seq) { .Mission(.ResolveAmendment { mission, seq, approved: false }) } else { .Mission(.SendBack { mission, plan_revision: .Some(revision), note: .None }) }
+        (.KeepPlanning, .SendBack { mission, revision, .. }) => .Mission(.SendBack { mission, plan_revision: .Some(revision), note: .None })
         (.Continue, .Continue { mission, wave, stages, .. }) => .Mission(.Continue { mission, stage: .Some(wave_name(wave, stages)) })
         (.Dismiss, .Card { row, .. }) => .Card(.DismissTurn { card: row.id, dismissed: true })
         _ => return

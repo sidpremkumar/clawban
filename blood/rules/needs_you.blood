@@ -16,7 +16,7 @@ priv fn waiting_by_column(boards: data.Workspace) -> Map<str, Vec<u64>> {
 }
 
 /// In the order to take it. A card a coordinator has is in it with its `held_until`, as only the clock says when it is the user's.
-/// `paused` is what `missions` knows of: the missions that wait for a Continue. `pulls` are the lists of pull requests that were read.
+/// `paused` is what isn't in the boards: the missions that wait for a Continue, and the blocked plans that nobody mends. `pulls` are the lists of pull requests that were read.
 ///
 /// Each thing is in it once. A mission has one item for its questions, as they are answered one after the other, and one for its plan once
 /// they are; how many cards it has makes no difference.
@@ -53,9 +53,9 @@ priv fn needs_you(boards: data.Workspace, seen: data.Seen, paused: [data.BridgeR
         }
     }
     for row in paused {
-        let .Continue { mission, wave, .. } = row.what else { continue }
+        let (kind, mission, generation): (str, base.Id<base.of.Mission>, u32) = match row.what { .Continue { mission, wave, .. } => ("continue", mission, wave), .SendBack { mission, revision, .. } => ("blocked", mission, revision), _ => continue }
         let one: data.ActionItem = data.ActionItem {
-            id: data.ActionId { subject: "continue:${mission.text()}", generation: "$wave" }, verb: .Unblock, board_id: .Some(row.board), board_name: row.board_name.clone()
+            id: data.ActionId { subject: "$kind:${mission.text()}", generation: "$generation" }, verb: .Unblock, board_id: .Some(row.board), board_name: row.board_name.clone()
             subject_id: mission.text(), blocking: true, waiting_since: row.since, what: row.what.clone()
         }
         ranked.push((2, one))
@@ -91,7 +91,7 @@ priv fn mission_asks(mut ranked: Vec<(u32, data.ActionItem)>, board: data.Board,
     }
     let revision: u32 = m.plan_revision ?? 0
     if m.phase == .Approve {
-        // Nobody is asked for what would be refused.
+        // Nobody is asked for what would be refused. A blocked plan comes with `paused`, once nobody mends it.
         if m.approval_problem(board.minion.is_some()) != "" { return }
         ranked.push((1, action(board, .Approve, "plan", id, "$revision", true, .Some(m.review_requested_at ?? m.updated_at), .Approve { mission: m.id, title, revision, amendment: .None })))
         return

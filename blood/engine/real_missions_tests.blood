@@ -70,6 +70,48 @@ test "a plan that was changed since the user read it isn't approved, and the rig
     }
 }
 
+test "a blocked plan waits for the user on Home and on the mission's page once its mate has stopped, and on neither while the mate is at it" {
+    let thread: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: "mate" }
+    let cases: Vec<(str, Option<data.AgentStatus>, bool, bool)> = [
+        ("nobody has seen the mate", .None, false, false), ("works", .Some(.Running), false, false), ("is about to", .Some(.Queued), false, false), ("rests", .Some(.Idle), false, true)
+        ("has the review on its way", .Some(.Idle), true, false), ("is through", .Some(.Completed), false, true), ("failed with a letter", .Some(.Failed), true, true), ("is gone", .Some(.Missing), false, true)
+        ("asks", .Some(.Waiting), false, true), ("works again", .Some(.Running), false, false)
+    ]
+    provide { Real } {
+        let o: Owner = with_missions()?
+        o.boards.value.missions.with_value_mut(0) { mut all =>
+            all[0].value.questions = []
+            all[0].value.phase = .Approve
+            all[0].value.plan_revision = .Some(2)
+            all[0].value.stages = [json.keep(data.Stage { brief: BRIEF, id: base.Id<base.of.Stage> { uuid: std.Uuid { hi: 7, lo: 1 } }, title: "Beds" })]
+            all[0].value.review = .Some(json.keep(data.Review { at: AT, by: .Minion, findings: ["Too shallow"], plan_revision: .Some(2), summary: "", verdict: .Blocked }))
+        }
+        o.revision += 1
+        for (name, status, has_mail, asks) in cases {
+            o.boards.value.outbox = if has_mail { [json.keep(data.Letter { at: AT, board: HOME, id: "l1", lines: [], seat: .MissionMate(MISSION), since: AT })] } else { [] }
+            // Only the engine's loop says that they are otherwise now.
+            let _ = o.grant(.Saw(if status.is_some() { [crew.Found { thread: thread.clone(), status }] } else { [] }), AT)
+            o.tell_waits()
+            let page: data.NeedsYouPage = o.needs_you()
+            std.test.assert_eq(name, page.total, if asks { 1 } else { 0 })
+            if asks { assert page.items[0].what == .SendBack { mission: MISSION, title: "Grow mate", revision: 2 } && page.items[0].waiting_since == .Some(AT) && page.items[0].blocking }
+            let .Boards(side) = o.read(.Boards)? else { assert false; return }
+            assert side.boards[0].needs_user == page.total
+            let .Board(board) = o.read(.Board(HOME))? else { assert false; return }
+            let .Missions(plots) = o.read(.Missions(HOME))? else { assert false; return }
+            let row: data.MissionRow = plots.missions[0].clone()
+            let now: data.MissionNow = row.now(board, board.lead_of(row.mission))
+            std.test.assert_eq(name, "${now.who} ${now.next}", if asks { "${data.AtIt.You} ${Option<data.NextStep>.Some(.KeepPlanning)}" } else { "${data.AtIt.Mate} ${Option<data.NextStep>.None}" })
+            assert !asks || (now.title == data.PLAN_BLOCKED && now.about == data.BLOCKED_HELP)
+        }
+        // Sent back, it is planned again and asks for nothing.
+        let _ = o.act(asked_by(.User, .SendBack { mission: MISSION, plan_revision: .Some(2), note: .None }), AT)?
+        let _ = o.grant(.Saw([crew.Found { thread, status: .Some(.Idle) }]), AT)
+        o.tell_waits()
+        assert o.needs_you().total == 0
+    }
+}
+
 test "when the user completes or reopens a board, its threads are settled as by the user, and no worktree goes" {
     provide { Real } {
         let o: Owner = with_missions()?

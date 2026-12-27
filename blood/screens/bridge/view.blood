@@ -128,7 +128,7 @@ fn title_of(row: data.BridgeRow) -> str {
         .Card { row: card, .. } => if card.issue is .Some(issue) { "$issue ${card.title}" } else { card.title.clone() }
         .Inbox(item) => data.without_tag(item.summary)
         .Question { question, .. } => question.question.clone()
-        .Continue { title, .. } | .Approve { title, .. } | .Review { title, .. } => title.clone()
+        .Continue { title, .. } | .Approve { title, .. } | .SendBack { title, .. } | .Review { title, .. } => title.clone()
     }
 }
 
@@ -142,6 +142,7 @@ fn Bridge.sort_of(s: Bridge, row: data.BridgeRow) -> str {
         .Question { mission, title, .. } => if s.mission_of(mission) is .Some(one) { "D${one.mission.next_decision_number()} · $title" } else { "Decision · $title" }
         .Continue { wave, stages, .. } => data.continues(wave, stages)
         .Approve { amendment, .. } => if amendment is .Some(seq) { "Approve Amendment #$seq" } else { "Approve the plan" }
+        .SendBack { .. } => data.PLAN_BLOCKED
         .Review { .. } => "Review the pull request"
     }
 }
