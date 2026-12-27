@@ -8,7 +8,8 @@ That one is in git's history, and so are the trials that answered "can Blood do 
 ```sh
 blood/scripts/check.sh                                       # what every change has to pass, as far as it needs it; names what it left out
 blood/scripts/check.sh --all                                 # with all of them
-blood/scripts/check.sh --release                             # what the release job runs: all but the tests, the sanitizers and the iPhone's scripts
+blood/scripts/check.sh --release                             # what the release job runs: check, lint and the build
+blood/scripts/check.sh --slow                                # what slow.yml runs after a release: the slow steps alone, two at a time
 blood/scripts/store/check.sh                                 # after a change to store, files, json or data's records: boards as the older app left them, and 40 kills
 blood/scripts/engine/check.sh                                # check.sh runs it after a change to what the engine is built from: kills the engine 100 times while it saves, and all of the next line, a minute
 blood/scripts/engine/trial/check.py                          # after a change to how the engine's program begins or ends: the same order with nothing outside, and a first start on an older folder killed before each change. A minute
@@ -244,8 +245,8 @@ of the app's own process should.
   **The sanitizers run only with `--all`**, for all packages: beside the rest they took half an hour more. `--sanitizers` runs them alone, which `main` does once a day
   (`docs/releasing.md`, "The sanitizers, once a day"). The check of a pull request names them as left out, with the changed
   packages that have native code. If you change native code, run `scripts/facts.py tests asan PACKAGE..` and `ubsan` for those yourself, and say so in the PR.
-  The slow steps beside the tests (`MOVED` in `facts.py`) a pull request leaves to the release check on `main`, which runs them after the build, two at a
-  time, unless it changes their own scripts (`OWN` there; `docs/releasing.md`, "What a PR's check leaves to `main`"). If you change what one of them
+  The slow steps beside the tests (`MOVED` in `facts.py`) a pull request leaves to `main`, where `slow.yml` runs them after a release, two at a time
+  and giving way to any other check, unless it changes their own scripts (`OWN` there; `docs/releasing.md`, "What a PR's check leaves to `main`"). If you change what one of them
   checks, run it yourself (`scripts/bar_test.sh`, `scripts/drive/box_tests.sh`, `scripts/engine/check.sh` ..), and say so in the PR.
 - `scripts/grouped.py` runs the tests in three groups side by side, each with a database of its own, `build/db/test-1` to `-3`. It is red unless every test in the
   source ran in exactly one of them, and says how many ran and how many Blood took over from an earlier run. Three were the fastest: all tests, alone and from nothing on a

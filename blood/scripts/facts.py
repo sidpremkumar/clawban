@@ -2,7 +2,7 @@
 """What check.sh can tell without Blood: whether the Mac is needed for something else, who depends on whom, and
 whether the tests that the map names are there. facts.py busy [check | timed | play | measurement] | deps | map [STEP] | lint
 facts.py placed COMMAND.. runs COMMAND, a whole check, once one of this Mac's places for them is free. In a check, facts.py beside COMMAND.. runs a step
-that keeps the Mac busy, and facts.py quiet SECONDS COMMAND.. one while no check has such a step. facts.py chosen [--all | --release | --sanitizers | --base REF] is what check.sh runs,
+that keeps the Mac busy, and facts.py quiet SECONDS COMMAND.. one while no check has such a step. facts.py chosen [--all | --release | --slow | --sanitizers | --base REF] is what check.sh runs,
 and facts.py concerns --base REF says whether any of it is needed. facts.py tests test | asan | ubsan [PACKAGE..] runs the tests of those
 packages, or all. facts.py left_out STEP: what of a step this macOS doesn't run.
 facts.py build [--built] PACKAGE:PROGRAM.. builds programs into build/, or with --built says which of those there are of other code."""
@@ -58,9 +58,9 @@ NOT_FOR_A_RELEASE = ("test", "asan", "ubsan", "phone")
 # What only `check.sh --all` and `--sanitizers` run: next to the other steps these took half an hour more. For a pull request they are named, with the packages
 # they would have had.
 SANITIZERS = ("asan", "ubsan")
-# What a pull request's check leaves to the release check on main, unless the pull request changes the step's own scripts (OWN): on main they run after the
-# build, two at a time (check.sh), so that the tests have the Mac to themselves in a PR's check. A red one on main names the merges since the last green one
-# (release.yml).
+# What a pull request's check leaves to main, unless the pull request changes the step's own scripts (OWN). Nor does the release check run them: on main
+# they have a run of their own after the release (slow.yml, check.sh --slow), two at a time, which gives way to any other check, so that neither a PR's
+# tests nor a beta waits for them. A red one names the merges since the last green one.
 MOVED = ("hands", "bar", "drain", "frame", "drop", "box", "publishing", "pack", "recover", "engine", "mcp", "workshop")
 NOT_FOR_A_PULL = (*SANITIZERS, *MOVED)
 OWN = {
@@ -590,7 +590,7 @@ def chosen(*args):
     """For check.sh: "run STEP PACKAGES.." and "left STEP: WHY", a line each."""
     base = base_of(args)
     have, files = packages(), None
-    if not {"--all", "--release", "--sanitizers"} & set(args):
+    if not {"--all", "--release", "--sanitizers", "--slow"} & set(args):
         files = changed(base)
         if files is None:
             print(f"note everything runs: what changed against {base} can't be told")
@@ -601,14 +601,19 @@ def chosen(*args):
     if "--sanitizers" in args:
         run = {step: run[step] for step in SANITIZERS if step in run}
         left["all but the sanitizers"] = "the daily run on main runs only them, of all packages"
+    elif "--slow" in args:
+        # Of the programs, only those that these steps start: the app is the release check's.
+        left |= {step: "the release check runs it" if step in ("check", "lint", "build") else "a PR's check or the daily run has it" for step in run if step not in MOVED}
+        run = {step: names for step, names in run.items() if step in MOVED}
+        print("after", *(step for step in MOVED if step in run))
     elif "--release" in args:
         left |= {step: "the release job doesn't run it: a PR's check has the tests, the daily run the sanitizers" if step != "phone" else "a PR that changes the iPhone's scripts checks them" for step in NOT_FOR_A_RELEASE if run.pop(step, None) is not None}
-        print("after", *(step for step in MOVED if step in run))
+        left |= {step: "main's run of the slow steps has it, after the release" for step in MOVED if run.pop(step, None) is not None}
     elif "--all" not in args:
         left |= {step: f"a pull request's check doesn't run the sanitizers, only --all does; for {' '.join(names) or 'all packages'}" for step in SANITIZERS if (names := run.pop(step, None)) is not None}
         # What can't be told runs: then all of them.
         mine = lambda step: files is None or any(lies_in(f, about) for f in files for about in OWN[step])
-        left |= {step: f"main's release check runs it, and nothing changed in {' or '.join(OWN[step])}" for step in MOVED if step in run and not mine(step)}
+        left |= {step: f"main's run of the slow steps has it, and nothing changed in {' or '.join(OWN[step])}" for step in MOVED if step in run and not mine(step)}
         run = {step: names for step, names in run.items() if step not in left}
     for step, names in run.items():
         print("run", step, *names)

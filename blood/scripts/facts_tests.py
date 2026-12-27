@@ -201,19 +201,25 @@ class Chosen(unittest.TestCase):
                 self.assertFalse([line for line in said if line.startswith("after")])
                 # What the change would have run says why it doesn't.
                 for step in (set(facts.OWN) - runs) & set(facts.choose(files, facts.packages())[0]):
-                    self.assertTrue(any(line.startswith(f"left {step}: main's release check runs it, and nothing changed in ") for line in said), step)
+                    self.assertTrue(any(line.startswith(f"left {step}: main's run of the slow steps has it, and nothing changed in ") for line in said), step)
                 self.assertTrue(set(facts.OWN) - runs <= {line.split(":")[0][5:] for line in said if line.startswith("left ")})
 
-    def test_a_release_runs_all_but_the_tests_the_sanitizers_and_the_iphones_scripts_and_the_slow_steps_after_the_build(self):
+    def test_a_release_runs_all_but_the_tests_the_sanitizers_the_iphones_scripts_and_the_slow_steps_which_have_a_run_of_their_own(self):
         said = {}
-        for how in ("--all", "--release"):
+        for how in ("--all", "--release", "--slow"):
             with mock.patch.object(facts, "not_on_27", list), contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(facts.chosen(how), [])
             said[how] = out.getvalue().splitlines()
         self.assertEqual({line.split()[1] for line in said["--all"]}, set(facts.ABOUT) | set(facts.PROGRAMS) | {"check", "lint", "asan", "ubsan", "test"})
-        self.assertEqual(sorted(line.split()[1] for line in said["--release"] if line.startswith("run ")), sorted({"build", "check", "lint", *facts.MOVED}))
-        self.assertEqual(sorted(line.split(":")[0] for line in said["--release"] if line.startswith("left ")), ["left asan", "left phone", "left test", "left ubsan"])
-        self.assertEqual([line for line in said["--release"] if line.startswith("after ")], ["after " + " ".join(facts.MOVED)])
+        self.assertEqual(sorted(line.split()[1] for line in said["--release"] if line.startswith("run ")), ["build", "check", "lint"])
+        self.assertEqual(sorted(line.split(":")[0][5:] for line in said["--release"] if line.startswith("left ")), sorted({"asan", "phone", "test", "ubsan", *facts.MOVED}))
+        self.assertFalse([line for line in said["--release"] if line.startswith("after")])
+        # The run of the slow steps has them alone, after their programs are built, and not the app's.
+        self.assertEqual(sorted(line.split()[1] for line in said["--slow"] if line.startswith("run ")), sorted(facts.MOVED))
+        self.assertEqual([line for line in said["--slow"] if line.startswith("after ")], ["after " + " ".join(facts.MOVED)])
+        self.assertIn("left build: the release check runs it", said["--slow"])
+        self.assertEqual({line.split()[1] for line in said["--release"] + said["--slow"] if line.startswith("run ")} | {"test", "asan", "ubsan", "phone"},
+                         {line.split()[1] for line in said["--all"]})
         # These have no choice in check.sh, so a release has them too.
         script = (facts.ROOT / "scripts/check.sh").read_text()
         self.assertEqual(re.findall(r"(?m)^step (\w+) ", script), ["deps", "map", "guard"])

@@ -18,6 +18,8 @@ on:
 permissions:
   contents: read
 
+# Its check is check.sh --release: check, lint and the build. The slow steps are slow.yml's, which runs after this one and gives way to any other, so
+# that no beta and no PR waits for them.
 # Of several pushes in a row only the newest is checked: a newer push cancels the check of an older one, so that main's check holds up the PRs' checks
 # on the build Mac no longer than one check takes. The plan compares with the last published build, so nothing from the skipped ones is lost. A release
 # that has begun is never cancelled: the job "release" has a line of its own.
@@ -94,8 +96,7 @@ jobs:
         id: check
         run: exec blood/scripts/check.sh --release
 
-      # A PR's check leaves some steps to this one (NOT_FOR_A_PULL, in docs/releasing.md), so a red check here names what was merged since the last
-      # run that was green. The run stays red, and nothing is published.
+      # A red check here names what was merged since the last run that was green. The run stays red, and nothing is published.
       - name: What came since the last green run
         if: always() && steps.check.outcome == 'failure'
         timeout-minutes: 5

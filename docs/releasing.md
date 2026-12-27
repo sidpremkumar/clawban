@@ -68,13 +68,22 @@ PRs from forks get no CI: the repo is public, and their code would run on Sid's 
 ### PRs are checked in bulk
 
 Only one check of PRs runs at a time, as two at once on the build Mac run out of time. Of the runs that wait, only the newest stays, and when it
-starts it takes along every open PR of this repo whose newest head has no result yet (drafts only for their own run). `scripts/ci-bundle.sh` merges the
+starts it takes along the open PRs of this repo whose newest head has no result yet (drafts only for their own run), **at most four, the oldest
+first**. The others wait for the next check, which `report` starts at the end of this one. `scripts/ci-bundle.sh` merges the
 PRs to one branch by their number onto it and runs `check.sh --base` against that branch once for all of them; PRs to another branch are a bundle of
 their own, checked after. Each head then gets the check `build-and-test`, which `main` requires, with the PRs and heads of the bundle in its text.
 
-- A bundle that fails is split in halves, down to a PR alone, so only a PR that fails without the others fails. One PR alone is checked as before.
+- A bundle that fails tells each of its PRs, in the text of its check, which steps failed and what in them (a step that passed when run again alone
+  isn't named). Then only its **first half** is checked again, by the same rule; the second half is marked "Checked next" and goes to the next
+  check. So a run of four takes two rounds when the first half passes and three at most (four, two, one), and the oldest PR has a result at its end.
+  Only a PR that fails alone fails. One PR alone is checked as before.
 - A PR that conflicts with its branch fails at once. One that conflicts only with an earlier PR of the bundle gets no result in that run, so the
   others have theirs as soon as they are checked: it is marked "Checked next", and `report` starts the next check (main's, with `bundle`), which takes it.
+- **A PR labelled `ci-first`** is checked alone and before all others; of several, the oldest. The next check takes those that waited. The label
+  starts nothing by itself: it counts for the next check that starts.
+- The check that `report` starts runs `scripts/ci-bundle.sh` of `main` as it is when that check begins, so a merged change of it counts at once. The
+  jobs of `ci.yml` themselves are those of `main` when the check was started: GitHub reads them then, before the run waits in the line. So a merged
+  change of `ci.yml` is first in the check that starts after the merge. A run of a PR's own push has its PR's `ci.yml` and scripts.
 - A re-run asked for while another check runs waits, and a newer run may take its place. GitHub then cancels it and gives the head its earlier result
   back. The next check takes that PR all the same, until a check that ran after the re-run was asked for has a result.
 - A head pushed after a bundle began isn't in it: that push has a run of its own. A check that ends early marks the PRs it didn't come to as
@@ -86,21 +95,27 @@ their own, checked after. Each head then gets the check `build-and-test`, which 
   the repo.
 - One whole check at a time on the build Mac, of PRs and releases together: `ci.yml` and `release.yml` set `CLAWBAN_CHECK_PLACES=1`, so each waits
   for the one place of `facts.py placed`. A release that waits there (`CLAWBAN_CHECK_FIRST=1`) goes before the PR checks that wait with it, also between
-  the halves of a bundle that failed. It can't cut short a check that already runs.
+  the rounds of a bundle that failed. It can't cut short a check that already runs.
 
 ### What a PR's check leaves to `main`
 
 A PR's check runs the facts, `blood check`, lint, the tests of the packages that the change reaches, and the build. The slow steps that ran beside the
 tests (`hands`, `bar`, `drain`, `frame`, `drop`, `box`, `publishing`, `pack`, `recover`, `engine`, `mcp`, `workshop`: `MOVED` in `blood/scripts/facts.py`) it
-leaves to the release check on `main`, which runs them before a beta goes out: after the build, two at a time, and `box`, which counts frames, alone.
+leaves to `main`. Nor does the release check run them: `.github/workflows/slow.yml` does, after a release run that passed (`check.sh --slow`): after
+the programs they start are built, two at a time, and `box`, which counts frames, alone. So neither a beta nor a PR's check waits for them.
 
 - A PR still runs one when it changes that step's own scripts (`OWN` there), such as `scripts/bar_test.sh` for `bar`, `scripts/drive` for `box`,
   `.github/workflows` or the top `scripts/` for `publishing`, and the list of tools (`mcp/tools`) for `mcp`. That a change reaches a step is not enough.
   When what changed can't be told, all of them run.
-- When one of them is red on `main`, the run of Release is red, nothing is published, and its step "What came since the last green run" names, as an
-  error and in the run's summary, every change merged to `main` since the last run of Release that passed.
-- Of several pushes to `main` in a row only the newest is checked: a newer push cancels the check of an older one. A release that has begun is never
-  cancelled.
+- `slow.yml` is built like the daily sanitizers (below): it begins only when no other run of this repo runs or waits, and gives its place to any
+  check of a PR or a release that comes while it runs; that run is cancelled, not failed. The release that came starts the next one, and every hour
+  the clock tries again for one that found the Mac busy. It runs on `main` as it is when it starts, so of several pushes in a row the newest counts,
+  and only when `blood/`, `.github/` or `scripts/` changed since its last run that passed or failed.
+- When one of them is red, the run of Slow steps is red, and its step "What came since the last green run" names, as an error and in the run's
+  summary, every change that landed on `main` since its last run that passed. It holds up no PR and no release: mend it on `main`.
+- A beta can go out before its slow steps have run, and with one of them red. What they cover is the scripts around the app (packing, publishing,
+  the guard after a crash, the hands, the programs beside it), and `publish.sh` checks the packed app itself before anything is uploaded.
+- Actions → Slow steps → Run workflow runs it now, but still not beside another run.
 
 ### The sanitizers, once a day
 
@@ -153,9 +168,9 @@ The run summary shows both plans and the links.
 ### What the release job checks
 
 - `blood/scripts/check.sh --release` uses a Blood that the run fetches into a folder of its own and removes again. It runs the facts, `blood check`,
-  lint, the build, the tests of these scripts, and the checks of the packed app and of the guard that opens it again after a crash.
-  It also runs what a PR's check leaves to it (above). **It doesn't run the tests of the app**, which every PR's check runs, nor the sanitizers, which
-  `main` runs once a day.
+  lint and the build. **It doesn't run the tests of the app**, which every PR's check runs, nor the sanitizers, which `main` runs once a day, nor the
+  slow steps, among them the tests of these scripts and the checks of the packed app and of the guard that opens it again after a crash, which
+  `slow.yml` runs after it (above).
 - **Room**: before the check, and again before the beta, `blood/scripts/pack/space.sh` looks at how much of the disk is free. With less than a release
   needs, the run ends there and says so. It asks for 8 GB: measured from nothing on a developer's Mac, the check took 2.8 GB at once, and the release 3.3
   without the zip and the copy that `publish.sh` unpacks.

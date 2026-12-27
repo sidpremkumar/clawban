@@ -1,10 +1,11 @@
 #!/bin/bash
 # What a change under blood/ has to pass: always the facts, and of `blood check`, lint, the tests and the slow
-# steps those that the change against the base (origin/main) needs. It names what it left out, and what it can't tell, it runs. Usage: check.sh [--all | --release | --sanitizers | --base REF]
+# steps those that the change against the base (origin/main) needs. It names what it left out, and what it can't tell, it runs.
+# Usage: check.sh [--all | --release | --slow | --sanitizers | --base REF]
 # The sanitizers, `asan` and `ubsan`, run only with --all, and alone with --sanitizers: the daily run on main. The slow steps beside the tests a pull request
-# leaves to the release check on main, unless it changes their own scripts (MOVED and OWN in facts.py).
-# --release is what the release job runs: all but the tests, the sanitizers and the iPhone's scripts (NOT_FOR_A_RELEASE in facts.py). What a pull request
-# leaves to it comes after the build, two at a time.
+# leaves to main, unless it changes their own scripts (MOVED and OWN in facts.py), and there they run alone with --slow, after the release (slow.yml):
+# after the programs they start are built, two at a time, and `box` alone.
+# --release is what the release job runs: check, lint and the build, as neither the tests, the sanitizers, the iPhone's scripts nor the slow steps are its.
 # The slow steps run side by side, each with a database of its own, which stays for the next time.
 # It opens no window and takes no focus; scripts/drive/play.sh is for that.
 set -uo pipefail
@@ -17,7 +18,7 @@ have="$(blood --version 2>/dev/null)"
 case "$have" in "$WANTED"*) ;; *) echo "FAIL  version: wanted ${WANTED% }, found ${have:-no blood}"; exit 1 ;; esac
 # As many Blood checks at a time as this Mac has places for, each under `nice`, so that whoever works beside them keeps most of the machine.
 if [ "${1:-}" != --placed ]; then
-    case "$#${1:-}" in 0|1--all|1--release|1--sanitizers|2--base) ;; *) echo "usage: check.sh [--all | --release | --sanitizers | --base REF]"; exit 2 ;; esac
+    case "$#${1:-}" in 0|1--all|1--release|1--slow|1--sanitizers|2--base) ;; *) echo "usage: check.sh [--all | --release | --slow | --sanitizers | --base REF]"; exit 2 ;; esac
     exec scripts/facts.py placed "$PWD/scripts/check.sh" --placed "$@"
 fi
 shift
@@ -61,7 +62,7 @@ names=() pids=()
 # In a shell of its own, as bash would keep a copy of it for a function.
 own() { (exec 9>&-; "$@"); }
 step() { local name="$1"; shift; own "$@" >"$logs/$name.log" 2>&1 & names+=("$name") pids+=($!); }
-# On main, what a PR's check leaves to it waits until all else is done ("after" of `facts.py chosen`, MOVED there): see below.
+# With --slow, the slow steps wait until all else is done ("after" of `facts.py chosen`, MOVED there): see below.
 after=" $(sed -n 's/^after //p' <<<"$chosen") " later=()
 some() { runs "$1" || return 0; if [[ "$after" = *" $1 "* ]]; then later+=("$*"); else step "$@"; fi; }
 # `facts.py beside` stands before every step that keeps the Mac busy: it lets another check's second run go first. This is for a step that is a function here.
@@ -157,7 +158,7 @@ for i in "${!names[@]}"; do
         failed=1; echo "FAIL  $name"; shows "$logs/$name.log"
     fi
 done
-# On main: what a PR's check left to it, after the build and all else, two at a time, and `box`, which counts frames, alone, so that none of them is
+# With --slow: the slow steps, after their programs are built and all else, two at a time, and `box`, which counts frames, alone, so that none of them is
 # starved. One that was only late gets one more run, alone.
 batches=() pair=""
 for one in "${later[@]+"${later[@]}"}"; do
