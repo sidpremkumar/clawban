@@ -861,6 +861,17 @@ test "links that become known are shown on what is on screen at once" {
     assert a.s.talks[0].near[0].bits[0].laid.links.len() == 1
 }
 
+test "a link that becomes known waits while text is selected, so that nothing moves under the pointer" {
+    let (a, w) = staged([talk([words("a", .Agent, "See PLA-142.")])])
+    a.s.talks[0].sel.whole(a.s.talks[0].near[0].row.seq)
+    a.s.set_index(samples.store_links())
+    a.frame(mut w)
+    assert !a.s.talks[0].sel.is_empty() && a.s.talks[0].near[0].bits[0].laid.links.len() == 0
+    a.s.talks[0].sel.clear()
+    a.frame(mut w)
+    assert a.s.talks[0].near[0].bits[0].laid.links.len() == 1
+}
+
 test "the conversation of the older app's picture says the same here" {
     let (a, w) = staged([samples.store()])
     a.s.set_index(samples.store_links())
@@ -1389,5 +1400,72 @@ test "the buttons under a question and the pasted pictures go under each other i
         let strip = a.s.id.child("chat").child("write").child("middle").child("attached")
         let last = w.rect_of(line(strip, 2, under).child("picture2")) ?? ui.Rect.zero()
         assert last.h > 0.0 && last.x >= 0.0 && last.x + last.w <= wide
+    }
+}
+
+/// Ten chats, each with 300 entries that a page and two older ones had.
+priv fn ten() -> Vec<Talk> { [Talk.new("t$n", "Agent $n", "The agent", said_lines(n, 0, 300)) for n in 0..10u64] }
+priv fn said_lines(n: u64, from: u64, to: u64) -> Vec<Item> { [words("$n-$i", if i % 2 == 0 { .You } else { .Agent }, "Line $i of $n") for i in from..to] }
+priv fn Stage.turns(mut a: Stage, mut w: ui.Scene<In>, ix: u64) {
+    a.s.show(ix)
+    a.frame(mut w)
+}
+priv fn Stage.closed(a: Stage) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for o in a.outs { if o is .Box { slot, order: .Close } { out.push(slot) } }
+    out
+}
+
+test "a chat that wasn't on show for a while has no box and few entries, and opens with its words, its place and what was unfolded" {
+    let (a, w) = staged(ten())
+    // The second is read further up, with something unfolded there, and the first has something written in it.
+    a.s.talks[0].draft.set("Half [a word](https://example.com) written")
+    a.s.talks[0].draft.set_caret(4)
+    a.turns(mut w, 1)
+    a.s.talks[1].scroll.to(a.s.talks[1].scroll.top(150))
+    let unfolded = fold_id((a.s.talks[1].first + 120) * 65536, GROUP)
+    a.s.talks[1].open.push(unfolded)
+    a.frame(mut w)
+    let (place, seq) = (a.find("Line 151 of 1"), a.s.talks[1].rows[a.s.talks[1].scroll.first()].seq)
+    // One that a file is still copied for keeps its box, or the copy would be lost.
+    a.turns(mut w, 2)
+    a.s.talks[2].draft.copying.push(kit.composer.Copying { id: 1, name: "tides.txt" })
+    for ix in 3..8u64 { a.turns(mut w, ix) }
+    assert a.closed().is_empty() && a.s.talks[0].len() == 300
+    for ix in [8u64, 9, 3, 4, 5] { a.turns(mut w, ix) }
+    assert a.closed() == [1u32, 2] && a.s.talks[2].dressed is .Some(_)
+    // What is unfolded or on screen is among what stays.
+    assert a.s.talks[0].len() == FEW && a.s.talks[0].has_older && a.s.talks[1].len() == 180 && a.s.talks[2].len() == 300
+    a.outs.clear()
+    a.turns(mut w, 1)
+    assert a.find("Line 151 of 1") == place && a.s.talks[1].rows[a.s.talks[1].scroll.first()].seq == seq && a.s.talks[1].open == [unfolded]
+    a.s.talks[1].show(said_lines(1, 205, 305), true)
+    a.frame(mut w)
+    assert a.find("Line 151 of 1") == place && a.s.talks[1].len() == 185 && a.s.talks[1].open == [unfolded]
+    a.outs.clear()
+    a.turns(mut w, 0)
+    same(a.s.talks[0].draft.markdown(), "Half [a word](https://example.com) written")
+    assert a.s.talks[0].draft.caret() == 4 && a.s.place().1
+    assert a.outs.any({ o => o is .Box { slot: 1, order: .Dress { .. } } }) && a.outs.any({ o => o is .Box { slot: 1, order: .Edit { fresh: true, .. } } })
+    // What came meanwhile stands below, and what went comes again as older ones do.
+    a.s.talks[0].show(said_lines(0, 220, 320), true)
+    assert a.s.talks[0].len() == 100 && a.s.place().1
+    a.s.talks[0].older(said_lines(0, 120, 220), true)
+    assert a.s.talks[0].len() == 200 && a.s.talks[0].items[0].id == "0-120" && a.s.talks[0].items[199].id == "0-319"
+}
+
+test "a chat with something under way keeps all its entries" {
+    for what in 0..3u64 {
+        let (a, w) = staged(ten())
+        if what == 0 { a.s.talks[0].sent.push(Sent { id: "0-299", after: "0-298" }) }
+        if what == 1 { a.s.talks[0].asking.push(Asking { item: "0-3", what: .Steer, text: "", after: "" }) }
+        // A question that waits far up, and what was typed for it.
+        if what == 2 {
+            a.s.talks[0].put(Item { id: "0-50", state: .Waiting, body: .Question { text: "Which rope?", choices: [], answer: "" } })
+            a.s.talks[0].own.set("Hemp")
+        }
+        for ix in 1..10u64 { a.turns(mut w, ix) }
+        assert a.s.talks[0].dressed is .None && a.s.talks[0].len() == (if what == 2 { 250 } else { 300 })
+        if what == 2 { assert a.s.talks[0].waiting() is .Some(_) && a.s.talks[0].own.value == "Hemp" }
     }
 }

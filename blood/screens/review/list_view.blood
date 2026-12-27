@@ -10,17 +10,36 @@ pub fn draw_list(mut v: ui.View<ListIn>, key: str, s: List, t: kit.Theme) {
         v.row("header", ui.Box { h: kit.pt(t.bar(.Header)), align: .Center, gap: SIDE, pad: ui.Insets.xy(kit.SPACE_LG, 0.0), style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)) }) }) { mut v =>
             // Beside an open page there is no room for all the numbers.
             kit.one_line(mut v, "summary", if s.all.is_empty() { "Pull requests" } else if s.width < t.scaled(480.0) { s.says.split(" \u{b7} ")[0] } else { s.says }, t.words(mut v, .Mono, .TextDim))
-            let open = s.offers()
-            let tip = if open == 1 { "Review the open pull request" } else { "Choose which of $open open pull requests to review" }
-            if open > 0 { kit.button(mut v, "review", if open == 1 { "Review" } else { "Review $open" }, kit.ButtonLook { icon: "eye", tip }, t, .Review) }
-            kit.icon_button(mut v, "refresh", if s.is_reading { "Reading pull requests" } else { "Refresh from GitHub" }, "arrow.clockwise", kit.ButtonLook { busy: s.is_reading }, t, .Refresh)
+            if s.enabled {
+                let open = s.offers()
+                let tip = if open == 1 { "Review the open pull request" } else { "Choose which of $open open pull requests to review" }
+                if open > 0 { kit.button(mut v, "review", if open == 1 { "Review" } else { "Review $open" }, kit.ButtonLook { icon: "eye", tip }, t, .Review) }
+                if s.has_more() { kit.button(mut v, "more", if s.is_loading_more { "Loading…" } else { "Load more" }, kit.ButtonLook { busy: s.is_loading_more, tip: "Load the next chunk of pull requests from GitHub" }, t, .LoadMore) }
+                kit.icon_button(mut v, "refresh", if s.is_reading { "Reading pull requests" } else { "Refresh from GitHub" }, "arrow.clockwise", kit.ButtonLook { busy: s.is_reading }, t, .Refresh)
+            }
+            kit.icon_button(mut v, "settings", "Pull request settings (scope, filter, chunk size, disable)", "slider.horizontal.3", kit.ButtonLook {}, t, .OpenSettings)
         }
         kit.rule(mut v, "under", t, .ToolbarBorder)
+        if !s.enabled {
+            return kit.empty_state(mut v, "disabled", .Empty, "eye.slash", "Reviews are turned off", "Turn Reviews back on to load pull requests from GitHub.", t) { mut v =>
+                kit.button(mut v, "enable", "Enable Reviews", kit.ButtonLook { kind: .Primary }, t, .Enable)
+                kit.button(mut v, "prefs", "Review Settings…", kit.ButtonLook {}, t, .OpenSettings)
+            }
+        }
         v.col("filters", ui.Box { gap: SIDE, pad: ui.Insets.xy(12.0, 10.0) }) { mut v =>
             kit.field(mut v, "search", "Search pull requests", s.query, kit.FieldLook { hint: "Search, or paste the link of any pull request", all_keys: true }, t, { move what => ListIn.Search { what: move what } })
             let on = tab_of(s.filter)
             let tabs: Vec<str> = [if s.counts[i] > 0 && (i == on || s.width >= t.scaled(480.0)) { "${FILTERS[i].title()} ${s.counts[i]}" } else { FILTERS[i].title() } for i in 0..FILTERS.len()]
             kit.segmented(mut v, "tabs", "Which ones", tabs, on, t, { pick => ListIn.Filter { ix: pick.ix, focus: pick.focus } }, std.num.max(s.width - 24.0, 200.0))
+            if s.scope != .AllOpen || !s.filter_text.is_empty() {
+                let parts: Vec<str> = []
+                if s.scope is .InvolvingMe { parts.push("Involving me") } else if s.scope is .ReviewRequested { parts.push("Review requested") }
+                if !s.filter_text.is_empty() { parts.push(s.filter_text.clone()) }
+                v.row("scope", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                    v.text("label", "GitHub filter: ${std.text.join(parts, " · ")}", t.words(mut v, .Meta, .TextFaint))
+                    kit.button(mut v, "change", "Change…", kit.ButtonLook { kind: .Bare }, t, .OpenSettings)
+                }
+            }
         }
         // A link that isn't one says so at once, whatever else the list has.
         if address_in(s.query.value) is .Some(.Err(why)) { return kit.empty_state(mut v, "empty", .Failed, "", "That isn't a pull request's link", why, t) { mut v => kit.button(mut v, "clear", "Show all", kit.ButtonLook {}, t, .ClearSearch) } }
@@ -30,7 +49,7 @@ pub fn draw_list(mut v: ui.View<ListIn>, key: str, s: List, t: kit.Theme) {
             if s.asked() is .Some(url) { kit.empty_state(mut v, "empty", .Empty, "arrow.triangle.pull", "It isn't in this list", "Any pull request that you can read on GitHub opens here.", t) { mut v => kit.button(mut v, "open", "Open ${data.pull_name(url) ?? url}", kit.ButtonLook { kind: .Primary, shortcut: "⏎" }, t, .OpenAsked) } }
             else if s.all.is_empty() && s.trouble() != "" { kit.empty_state(mut v, "empty", .Failed, "", "The pull requests can't be read", s.trouble(), t) { mut v => kit.button(mut v, "again", if s.is_reading { "Trying…" } else { "Try Again" }, kit.ButtonLook { busy: s.is_reading }, t, .Refresh) } }
             else if s.page.is_none() { kit.empty_state(mut v, "empty", .Loading, "", "Reading the pull requests…", "", t) { _ => } }
-            else if s.all.is_empty() { kit.empty_state(mut v, "empty", .Empty, "arrow.triangle.pull", "No pull requests", "The open ones of your boards' repositories show up here, and those of your cards.", t) { _ => } }
+            else if s.all.is_empty() { kit.empty_state(mut v, "empty", .Empty, "arrow.triangle.pull", "No pull requests", t.dry("No sails in sight.", "The open ones of your boards' repositories show up here, and those of your cards."), t) { _ => } }
             else { kit.empty_state(mut v, "empty", .Empty, "line.3.horizontal.decrease", "No matching pull requests", "None of the ${s.all.len()} fit the tab and the search.", t) { mut v => kit.button(mut v, "clear", "Show all", kit.ButtonLook {}, t, .ClearSearch) } }
         }
     }
@@ -43,7 +62,12 @@ priv fn draw_line(mut v: ui.View<ListIn>, s: List, i: u64, t: kit.Theme) {
             v.text("count", "$count", t.words(mut v, .Micro, .TextFaint))
         }
         .Nothing { repo } => draw_note(mut v, "none-$repo", if s.filter is .Open | .All { "No open pull requests" } else { "Nothing here" }, t)
-        .Cut { repo } => draw_note(mut v, "cut-$repo", "GitHub has more open pull requests in this repository than are read here.", t)
+        .Cut { repo } => if s.has_more() {
+            v.row("cut-$repo", ui.Box { align: .Center, gap: 8.0, pad: ui.Insets.xy(2.0 * SIDE, 6.0) }) { mut v =>
+                v.text("words", "More open pull requests on GitHub.", t.words(mut v, .Meta, .TextFaint))
+                kit.button(mut v, "more", if s.is_loading_more { "Loading…" } else { "Load more" }, kit.ButtonLook { busy: s.is_loading_more }, t, .LoadMore)
+            }
+        } else { draw_note(mut v, "cut-$repo", "GitHub has more open pull requests in this repository than are read here.", t) }
         .Row { at } => kit.held(mut v, s.all[at].pull.url, s.list, i, ui.Insets.xy(SIDE, 1.0)) { mut v => draw_row(mut v, s, s.all[at], t) }
     }
 }

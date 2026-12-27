@@ -1,0 +1,153 @@
+/// State and validation of per-board lifecycle hook overrides in Board Settings.
+namespace screens.board_settings
+
+pub enum HooksIn {
+    Trust
+    Flavor { pick: kit.Pick }
+    MaxTokens { what: kit.FieldIn }
+    MaxCost { what: kit.FieldIn }
+    WarnPct { what: kit.FieldIn }
+    Recipe { what: kit.FieldIn }
+    Target { what: kit.FieldIn }
+    Command { what: kit.FieldIn }
+    Required
+    Clear
+}
+
+struct HooksDraft {
+    trust: Option<data.RepoTrust> = .None
+    flavor: Option<data.ReviewFlavor> = .None
+    max_tokens: ui.TextField = ui.TextField {}
+    max_cost: ui.TextField = ui.TextField {}
+    warn_pct: ui.TextField = ui.TextField {}
+    recipe: ui.TextField = ui.TextField {}
+    target: ui.TextField = ui.TextField {}
+    command: ui.TextField = ui.TextField {}
+    required: bool = false
+}
+
+priv fn cost_field_text(cents: u64) -> str {
+    let dollars = cents / 100
+    let rem = cents % 100
+    let pad = if rem < 10 { "0$rem" } else { "$rem" }
+    "$dollars.$pad"
+}
+
+fn HooksDraft.of(board: data.Board) -> HooksDraft {
+    let d = HooksDraft {}
+    let .Some(kept) = board.lifecycle_hooks else { return d }
+    let h = kept.value.clone()
+    d.trust = h.repo_trust
+    d.flavor = h.review_flavor
+    if h.token_budget is .Some(b) {
+        if b.value.max_tokens is .Some(n) { d.max_tokens.set("$n") }
+        if b.value.max_cost_cents is .Some(c) { d.max_cost.set(cost_field_text(c)) }
+        if b.value.warn_at_pct is .Some(p) { d.warn_pct.set("$p") }
+    }
+    if h.ui_verify is .Some(u) {
+        if u.value.recipe is .Some(r) { d.recipe.set(r) }
+        if u.value.target is .Some(t) { d.target.set(t) }
+        if u.value.command is .Some(c) { d.command.set(c) }
+        d.required = u.value.required == .Some(true)
+    }
+    d
+}
+
+fn HooksDraft.has_any(d: HooksDraft) -> bool {
+    d.trust.is_some() || d.flavor.is_some() || !d.max_tokens.value.trim().is_empty() || !d.max_cost.value.trim().is_empty()
+        || !d.warn_pct.value.trim().is_empty() || !d.recipe.value.trim().is_empty() || !d.target.value.trim().is_empty()
+        || !d.command.value.trim().is_empty() || d.required
+}
+
+fn HooksDraft.clear(mut d: HooksDraft) {
+    d = HooksDraft {}
+}
+
+/// Active repository trust level considering the current draft toggle, engine effective hooks, and Settings trusted repos.
+fn HooksDraft.active_trust(d: HooksDraft, effective: Option<data.EffectiveHooks>, settings: data.Settings, board: data.Board) -> data.RepoTrust {
+    if d.trust is .Some(explicit) { return explicit }
+    if effective is .Some(eff) { return eff.repo_trust }
+    let repo: str = if board.t3 is .Some(t3) && !t3.value.workspace_root.is_empty() { t3.value.workspace_root.clone() } else if board.rex is .Some(rex) { rex.value.repo_path.clone() } else { "" }
+    if !repo.is_empty() && settings.skills_now().trusted_repos.contains(repo) { .Trusted } else { .Untrusted }
+}
+
+/// Parses and validates the current board override draft fail-closed.
+fn HooksDraft.built(d: HooksDraft, base_trust: data.RepoTrust) -> Result<Option<data.LifecycleHooks>, str> {
+    let raw = data.LifecycleHooks { repo_trust: d.trust, review_flavor: d.flavor }
+    let budget = data.TokenBudgetHook {}
+    let tokens_str = d.max_tokens.value.trim()
+    if !tokens_str.is_empty() {
+        let parsed: Option<u64> = try std.num.parse_u64(tokens_str)
+        let .Some(n) = parsed else { return .Err("Max tokens must be a whole number.") }
+        budget.max_tokens = .Some(n)
+    }
+    let cost_str = d.max_cost.value.trim()
+    if !cost_str.is_empty() {
+        let .Some(cents) = data.parse_cost_dollars(cost_str) else { return .Err("Max cost must be a USD amount between 0.01 and 1000.00.") }
+        budget.max_cost_cents = .Some(cents)
+    }
+    let warn_str = d.warn_pct.value.trim()
+    if !warn_str.is_empty() {
+        let parsed: Option<u64> = try std.num.parse_u64(warn_str)
+        let .Some(n) = parsed else { return .Err("Warn threshold must be a whole number between 1 and 99.") }
+        if n < 1 || n > 99 { return .Err("Warn threshold must be between 1 and 99.") }
+        budget.warn_at_pct = .Some(n.to_u8())
+    }
+    if !budget.is_empty() { raw.token_budget = .Some(json.keep(budget)) }
+
+    let ui = data.UiVerifyHook {
+        recipe: if d.recipe.value.trim().is_empty() { .None } else { .Some(d.recipe.value.trim()) }
+        target: if d.target.value.trim().is_empty() { .None } else { .Some(d.target.value.trim()) }
+        command: if d.command.value.trim().is_empty() { .None } else { .Some(d.command.value.trim()) }
+        required: if d.required { .Some(true) } else { .None }
+    }
+    if !ui.is_empty() { raw.ui_verify = .Some(json.keep(ui)) }
+
+    match (try data.validate_lifecycle_hooks(raw, base_trust, .BoardOverride)) {
+        .Ok(checked) => .Ok(if checked.is_empty() { .None } else { .Some(checked) })
+        .Err(why) => .Err(why.why)
+    }
+}
+
+fn HooksDraft.wrong(d: HooksDraft, base_trust: data.RepoTrust) -> str {
+    match d.built(base_trust) { .Ok(_) => "", .Err(why) => why }
+}
+
+fn HooksDraft.edit(d: HooksDraft, was: data.Board, base_trust: data.RepoTrust) -> Option<data.BoardEdit> {
+    let .Ok(now) = d.built(base_trust) else { return .None }
+    let had: Option<data.LifecycleHooks> = if was.lifecycle_hooks is .Some(kept) { .Some(kept.value.clone()) } else { .None }
+    if now == had { .None } else { .Some(.LifecycleHooks(now)) }
+}
+
+/// Live preview of effective hooks while editing board overrides in the sheet.
+fn Screen.effective_hooks(s: Screen) -> data.EffectiveHooks {
+    let base_trust = s.draft.hooks.active_trust(s.hooks, s.settings, s.draft.was)
+    if s.hooks is .Some(eff) {
+        return eff.clone()
+    }
+    let board_override: Option<data.LifecycleHooks> = if s.draft.was.lifecycle_hooks is .Some(k) { .Some(k.value.clone()) } else { .None }
+    data.resolve_hooks(data.ResolveHooksInput { board: board_override, trust: base_trust })
+}
+
+fn Screen.on_hooks(mut s: Screen, move what: HooksIn, mut cmds: ui.Cmds<In>) {
+    match move what {
+        .Trust => {
+            let currently_trusted = s.draft.hooks.active_trust(s.hooks, s.settings, s.draft.was) == .Trusted
+            s.draft.hooks.trust = .Some(if currently_trusted { .Untrusted } else { .Trusted })
+        }
+        .Flavor { pick } => {
+            s.draft.hooks.flavor = match pick.ix { 1 => .Some(.Strict), 2 => .Some(.Fast), 3 => .Some(.Security), 4 => .Some(.Design), _ => .None }
+            if pick.focus is .Some(id) { cmds.focus(id) }
+        }
+        .MaxTokens { what: .Change { change } } => { let _ = s.draft.hooks.max_tokens.apply_change(change) }
+        .MaxCost { what: .Change { change } } => { let _ = s.draft.hooks.max_cost.apply_change(change) }
+        .WarnPct { what: .Change { change } } => { let _ = s.draft.hooks.warn_pct.apply_change(change) }
+        .Recipe { what: .Change { change } } => { let _ = s.draft.hooks.recipe.apply_change(change) }
+        .Target { what: .Change { change } } => { let _ = s.draft.hooks.target.apply_change(change) }
+        .Command { what: .Change { change } } => { let _ = s.draft.hooks.command.apply_change(change) }
+        .MaxTokens { what: .Submit } | .MaxCost { what: .Submit } | .WarnPct { what: .Submit } | .Recipe { what: .Submit } | .Target { what: .Submit } | .Command { what: .Submit } => s.save()
+        .MaxTokens { .. } | .MaxCost { .. } | .WarnPct { .. } | .Recipe { .. } | .Target { .. } | .Command { .. } => ()
+        .Required => s.draft.hooks.required = !s.draft.hooks.required
+        .Clear => s.draft.hooks.clear()
+    }
+}

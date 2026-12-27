@@ -398,7 +398,7 @@ fn speaking() -> Vec<data.MissionCommand> {
     for what in [
         data.MissionCommand.Plan { mission: MISSION, autonomy: .RunToEnd }, .Approve { mission: MISSION, plan_revision: .None, skip_review: true }
         .SendBack { mission: MISSION, plan_revision: .None, note: .None }, .ResolveAmendment { mission: MISSION, seq: 1, approved: true }, .Rerun { mission: MISSION }
-        .FinishAnyway { mission: MISSION }, .Cancel { mission: MISSION, delete_unstarted: true }, .SyncToLinear { mission: MISSION, on: true }
+        .FinishAnyway { mission: MISSION }, .MarkDone { mission: MISSION }, .Reopen { mission: MISSION }, .SetAutonomy { mission: MISSION, autonomy: .RunToEnd }, .Cancel { mission: MISSION, delete_unstarted: true }, .SyncToLinear { mission: MISSION, on: true }
     ] {
         let once: data.MissionCommand = .Together([.RequestReview { mission: MISSION }, what.clone()])
         out.push(what.clone())
@@ -590,7 +590,7 @@ fn never_by_words() -> Vec<(data.Command, str)> {
         (.Mission(.Approve { mission: MISSION, plan_revision: .None, skip_review: true }), APPROVES), (.Mission(.Together([.RequestReview { mission: MISSION }, .Together([.Approve { mission: MISSION, plan_revision: .None, skip_review: true }])])), APPROVES)
         (.Mission(.ResolveAmendment { mission: MISSION, seq: 1, approved: true }), APPROVES), (.Mission(.Continue { mission: MISSION, stage: .None }), APPROVES), (.Mission(.FinishAnyway { mission: MISSION }), APPROVES), (.Mission(.SyncToLinear { mission: MISSION, on: true }), WRITES)
         (.Canvas(.Delete { board: HOME, canvas: base.TextId { text: "beds" } }), DELETES), (.App(.SetSecret { name: data.LINEAR_KEY, value: .Some("made-up") }), KEYS), (.App(.SignIn), KEYS), (.App(.ConnectT3), KEYS), (.App(.ConfirmGrafana { address: "a" }), KEYS)
-        (.App(.Set { key: "agent.permission", value: "\"all\"" }), A_HAND), (.App(.InstallHex), "Only your own press installs that.")
+        (.App(.Set { key: "agent.permission", value: "\"all\"" }), A_HAND)
     ]
     out
 }

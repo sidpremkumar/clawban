@@ -113,7 +113,7 @@ fn Pulls.look(mut p: Pulls, at: base.Moment, zone: base.Span) {
 fn Window.pull_reads(w: Window) -> Vec<data.Read> {
     let out: Vec<data.Read> = []
     if !w.shows_pulls() || !w.is_open || !w.is_seen { return out }
-    if w.side.on is .Pulls && w.pulls.has_list() { out = w.pulls.list.reads() }
+    if w.side.on is .Pulls && w.pulls.has_list() && w.pulls.list.enabled { out = w.pulls.list.reads() }
     for page in w.pulls.page { out.append_move(page.reads()) }
     if w.pulls.has_chat() && w.pulls.board is .Some(board) {
         out.push(.Board(board))
@@ -297,12 +297,13 @@ fn Mac.asks_leave(mut a: Mac, why: Leaving, mut cmds: ui.Cmds<Msg>) {
     cmds.focus(kit.panel_id(pulls_over().child("question")).child("foot").child("cancel").child("press"))
 }
 
-/// What is typed on a card's page goes to the engine first, and so does a name that is typed on the board or in the sidebar.
+/// What is typed on a card's page goes to the engine first, and so does a name that is typed on the board, in Work's columns or in the sidebar.
 fn Mac.quits(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     a.is_over = true
     a.window.is_due = true
     a.window.card.screen.save()
     a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.put_down(mut asked) }
+    a.puts_down_columns(mut cmds)
     a.window.side.put_down()
     let _ = a.window.heed()
     cmds.quit()
@@ -356,6 +357,13 @@ fn Window.reads_anew(mut w: Window, read: data.Read) {
     w.pulls.anew.push((w.count, read.clone()))
 }
 
+/// Asks the engine to load the next chunk of a pull list, and reads it once acknowledged.
+fn Window.reads_more(mut w: Window, read: data.Read) {
+    let board: Option<base.Id<base.of.Board>> = if read is .Pulls(id) { .Some(id) } else { .None }
+    w.act(.App(.MorePulls { board }))
+    w.pulls.anew.push((w.count, read.clone()))
+}
+
 /// Does what the two gave out.
 fn Mac.heed_pulls(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     let outs = std.mem.replace(mut a.window.pulls.list.outs, [])
@@ -377,12 +385,14 @@ fn Mac.heed_pulls(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             }
             .Again(read) => a.window.pulls.fresh.push(read.clone())
             .Anew(read) => a.window.reads_anew(read)
+            .More(read) => a.window.reads_more(read)
             .Viewed { url, files } => {
                 a.window.queue.screen.marks(url, files)
                 // The queue's own were done before these, and the board is told at once.
                 a.heed_queue(mut cmds)
             }
-            .ToPage | .Reviews => ()
+            .ToPage => ()
+            .Reviews => a.window.prefs.to = .Some("reviews")
             .Mention(words) => a.names_beside(words, mut cmds)
             .Box { slot, order } => a.window.chats.asks.push(.Box { win: .Main, slot, order: order.clone() })
         }

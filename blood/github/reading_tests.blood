@@ -422,3 +422,19 @@ test "labels and reviewers to choose from, also in a dry run" {
         assert outside.GitHub.names(.Reviewers { pull: "o/r#1" })? == [data.Named { id: "ann", name: "ann" }] && failure(try outside.GitHub.names(.Repos)).fault is .Refused
     } } } }
 }
+
+test "chunked search respects the limit, returns the next cursor, and omits PR bodies" {
+    assert !SEARCH.contains(" body ") && !F_LIST.contains(" body ") && F.contains(" body ")
+    let page1 = "{\"data\":{\"search\":{\"nodes\":[${node(1)},${node(2)}],\"pageInfo\":{\"hasNextPage\":true,\"endCursor\":\"c1\"}}}}"
+    let page2 = "{\"data\":{\"search\":{\"nodes\":[${node(3)}],\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":\"c2\"}}}}"
+    let d = Desk.new([ok(page1), ok(page2)])
+    defer Desk.close(move d)
+    provide { Desks, Hub(d.wire), Gh(d.held) } {
+        let first = outside.GitHub.search_chunk("repo:acme/garden is:open", 2, .None)?
+        assert numbers(first.pulls) == [1, 2] && first.has_more && first.next_cursor == .Some("c1")
+        assert d.value(0, "first") == "2" && d.value(0, "after") == "null"
+        let second = outside.GitHub.search_chunk("repo:acme/garden is:open", 2, first.next_cursor)?
+        assert numbers(second.pulls) == [3] && !second.has_more && second.next_cursor.is_none()
+        assert d.value(1, "first") == "2" && d.value(1, "after") == "\"c1\""
+    }
+}

@@ -1,16 +1,28 @@
 // The app's item in the menu bar.
 #import "shell.h"
 
-// A small board of three columns: outlines, or filled. macOS tints it for the menu bar.
-static NSImage *tray_icon(bool filled) {
-    NSImage *image = [NSImage imageWithSize:NSMakeSize(22, 22) flipped:YES drawingHandler:^BOOL(NSRect all) {
+// The claw of the app's icon, by itself: its cable, the housing with the visor cut out, the stub under it and two prongs. Once something waits on the
+// user it holds a block. macOS tints it for the menu bar.
+static NSImage *tray_icon(bool holds) {
+    NSImage *image = [NSImage imageWithSize:NSMakeSize(20, 22) flipped:YES drawingHandler:^BOOL(NSRect all) {
         (void)all;
-        const NSRect columns[] = { { { 2, 4 }, { 5.5, 14 } }, { { 8.5, 4 }, { 5.5, 9 } }, { { 15, 4 }, { 5.5, 11.5 } } };
-        for (int i = 0; i < 3; i++) {
-            NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:filled ? columns[i] : NSInsetRect(columns[i], 0.75, 0.75) xRadius:1 yRadius:1];
-            path.lineWidth = 1.5;
-            if (filled) [path fill]; else [path stroke];
+        [NSColor.blackColor set];
+        NSBezierPath *body = [NSBezierPath bezierPathWithRect:NSMakeRect(9, 1.5, 2, 4)];
+        [body appendBezierPathWithRoundedRect:NSMakeRect(8.5, 9, 3, 3.5) xRadius:1 yRadius:1];
+        [body fill];
+        NSBezierPath *head = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(5.5, 4.5, 9, 6) xRadius:2.75 yRadius:2.75];
+        [head appendBezierPathWithRoundedRect:NSMakeRect(7.5, 6.5, 5, 1.5) xRadius:0.75 yRadius:0.75];
+        head.windingRule = NSWindingRuleEvenOdd;
+        [head fill];
+        for (int side = -1; side <= 1; side += 2) {
+            NSBezierPath *prong = [NSBezierPath bezierPath];
+            [prong moveToPoint:NSMakePoint(10 + side * 3.5, 10)];
+            [prong appendBezierPathWithArcFromPoint:NSMakePoint(10 + side * 9.25, 12.75) toPoint:NSMakePoint(10 + side * 5.75, 19.25) radius:2];
+            [prong lineToPoint:NSMakePoint(10 + side * 5.75, 19.25)];
+            prong.lineWidth = 2.25, prong.lineCapStyle = NSLineCapStyleRound;
+            [prong stroke];
         }
+        if (holds) [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(7, 14, 6, 6) xRadius:1.5 yRadius:1.5] fill];
         return YES;
     }];
     image.template = YES;

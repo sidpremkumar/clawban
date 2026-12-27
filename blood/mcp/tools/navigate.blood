@@ -1,0 +1,127 @@
+/// `clawban_navigate`: read-only typed UI navigation for the active Clawban window.
+/// Jumps cleanly to Home, Work (optional board/card), Reviews (optional PR), Workshop (optional repo/world),
+/// Memory (optional board), or Settings (optional section). Never mutates state or boots worlds.
+namespace mcp.tools
+
+@derive(std.Json) struct NavigateInfo {
+    destination: str
+    @std.Json(omit_empty: true) board_id: Option<str> = .None
+    @std.Json(omit_empty: true) card_id: Option<str> = .None
+    @std.Json(omit_empty: true) pr: Option<str> = .None
+    @std.Json(omit_empty: true) repo: Option<str> = .None
+    @std.Json(omit_empty: true) world: Option<str> = .None
+    @std.Json(omit_empty: true) section: Option<str> = .None
+    @std.Json(omit_empty: true) link: Option<str> = .None
+}
+
+const DESTINATIONS: [str; 6] = ["home", "work", "reviews", "workshop", "memory", "settings"]
+
+priv fn navigate(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let raw_dest: str = call.needed("destination")?
+    let dest: str = std.text.lower(raw_dest)
+    if !DESTINATIONS[..].any({ one => one == dest }) {
+        fail refused("clawban_navigate: `destination` must be one of ${listed(DESTINATIONS.to_vec())}.")
+    }
+    let board_arg: Option<str> = call.words("board")?
+    let card_arg: Option<str> = call.words("card")?
+    let pr_arg: Option<str> = call.words("pr")?
+    let repo_arg: Option<str> = call.words("repo")?
+    let world_arg: Option<str> = call.words("world")?
+    let section_arg: Option<str> = call.words("section")?
+
+    let info: NavigateInfo = NavigateInfo { destination: dest.clone() }
+    let label: str = ""
+    let target: data.NavigateTarget = match dest {
+        "home" => {
+            label = "Home"
+            .Home
+        }
+        "work" => {
+            if card_arg.is_some() {
+                let card: data.Card = call.card()?
+                info.board_id = .Some(card.board_id.text())
+                info.card_id = .Some(card.id.text())
+                info.link = .Some(card_link(card.id))
+                label = "Work · card \"${card.title}\""
+                .Work { board: .Some(card.board_id), card: .Some(card.id) }
+            } else if board_arg is .Some(named) {
+                let page: data.BoardPage = call.board(named)?
+                info.board_id = .Some(page.board.id.text())
+                info.link = .Some(board_link(page.board.id))
+                label = "Work · board \"${page.board.name}\""
+                .Work { board: .Some(page.board.id), card: .None }
+            } else {
+                label = "Work"
+                .Work { board: .None, card: .None }
+            }
+        }
+        "reviews" => {
+            let key: Option<data.BarePrKey> = if pr_arg is .Some(raw) { .Some(parse_pr_key(raw)?) } else { .None }
+            if key is .Some(k) {
+                info.pr = .Some(k.url())
+                label = "Reviews · ${k.repo}#${k.number}"
+            } else {
+                label = "Reviews"
+            }
+            .Reviews { pr: key }
+        }
+        "workshop" => {
+            let world: Option<data.WorldId> = if world_arg is .Some(w) {
+                info.world = .Some(w.clone())
+                .Some(data.WorldId.new(w))
+            } else { .None }
+            if repo_arg is .Some(r) { info.repo = .Some(r.clone()) }
+            label = if world_arg is .Some(w) { "Workshop · world $w" } else if repo_arg is .Some(r) { "Workshop · $r" } else { "Workshop" }
+            .Workshop { repo: repo_arg, world }
+        }
+        "memory" => {
+            let board_id: Option<base.Id<base.of.Board>> = if board_arg.is_some() || call.own_board().is_some() {
+                let page: data.BoardPage = call.board_or_own()?
+                label = "Memory · \"${page.board.name}\""
+                .Some(page.board.id)
+            } else {
+                label = "Memory"
+                .None
+            }
+            if board_id is .Some(id) { info.board_id = .Some(id.text()) }
+            .Memory { board: board_id }
+        }
+        "settings" => {
+            let section: Option<str> = if section_arg is .Some(raw) {
+                let resolved: tables.Section = find_settings_section(raw)?
+                info.section = .Some(resolved.id.clone())
+                label = "Settings · ${resolved.title}"
+                .Some(resolved.id)
+            } else {
+                label = "Settings"
+                .None
+            }
+            .Settings { section }
+        }
+        _ => fail refused("clawban_navigate: unknown `destination`.")
+    }
+
+    let answer: data.Answer = call.act("navigate", .App(.Navigate { target }))?
+    if answer.dry_run == .Some(true) { return Said { words: "This is a dry run, so Clawban showed nothing." } }
+    let suffix: str = if info.link is .Some(l) { " ${open_in_clawban(l)}" } else { "" }
+    said("Asked Clawban to show $label. If the user is busy there, they are asked first.$suffix", info)?
+}
+
+priv fn parse_pr_key(raw: str) -> data.BarePrKey fails { data.Refused } {
+    if data.BarePrKey.of(raw) is .Some(key) { return key }
+    if on_github(raw) is .Some(.Pull { repo, number }) && repo.contains("/") {
+        return data.BarePrKey { host: "github.com", repo: std.text.lower(repo), number }
+    }
+    fail refused("`pr` must be a GitHub pull request URL (https://github.com/owner/repo/pull/12) or owner/repo#12.")
+}
+
+priv fn find_settings_section(raw: str) -> tables.Section fails { data.Refused } {
+    let wanted: str = raw.trim()
+    let norm: str = base.letters_of(wanted)
+    for one in tables.sections() {
+        if is_same(one.id, wanted) || is_same(one.title, wanted) || (!norm.is_empty() && (base.letters_of(one.id) == norm || base.letters_of(one.title) == norm)) {
+            return one.clone()
+        }
+    }
+    fail refused("Unknown Settings `section` \"$wanted\". Sections: ${listed([one.id.clone() for one in tables.sections()])}.")
+}

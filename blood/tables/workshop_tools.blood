@@ -93,11 +93,63 @@ pub fn ui_checkpoint_tools() -> Vec<Tool> {
     }]
 }
 
-/// All MCP tools served to agents: the unmodified 55 Blood port tools, the 6 Workshop tools, `clawban_usage`, and `clawban_ui_checkpoint`.
+/// Read-only inspection of effective per-repo / per-board lifecycle hooks. Beside `tools()` to keep the 55-tool Blood port invariant untouched.
+pub fn hooks_tools() -> Vec<Tool> {
+    [Tool {
+        name: "hooks", family: .Boards, who: EVERYBODY
+        about: "Read the effective lifecycle hooks for a board (or a specific card): active PR review flavor, per-task token/cost budget, UI verification recipe, repository trust state, precedence source (default, repo, board), and any fail-closed .clawban/hooks.json validation error. Read-only."
+        args: [
+            Arg { name: "board", kind: .Text, about: OPEN_BOARD }
+            Arg { name: "card", kind: .Text, about: CARD }
+        ]
+    }]
+}
+
+/// Typed read-only UI navigation for the active Clawban window. Kept beside `tools()` to preserve the 55-tool Blood port invariant.
+pub fn navigate_tools() -> Vec<Tool> {
+    [Tool {
+        name: "navigate", family: .Navigation, who: EVERYBODY
+        about: "Show the user a page of the Clawban app: Home, Work (optional board or card), Reviews (optional PR), Workshop (optional repo or world), Memory (optional board), or Settings (optional section). Changes nothing and boots no World. While the user is busy in Clawban they are asked first, and it works once every 30 seconds, so give them a link for the rest."
+        args: [
+            Arg { name: "board", kind: .Text, about: "For destination `work` or `memory`: optional board id (UUID), clawban://board/<id> link, or board name." }
+            Arg { name: "card", kind: .Text, about: "For destination `work`: optional card id (UUID), Linear identifier (e.g. ENG-12), exact title, or PR URL." }
+            Arg { name: "destination", kind: .OneOf(["home", "work", "reviews", "workshop", "memory", "settings"]), about: "Top-level view to open in the active Clawban window.", needed: true }
+            Arg { name: "pr", kind: .Text, about: "For destination `reviews`: optional GitHub pull request URL (https://github.com/owner/repo/pull/12) or owner/repo#12." }
+            Arg { name: "repo", kind: .Text, about: "For destination `workshop`: optional repository path or title to focus (never boots a world)." }
+            Arg { name: "section", kind: .Text, about: "For destination `settings`: optional Settings section id or title (e.g. voice, appearance, linear, mcp)." }
+            Arg { name: "world", kind: .Text, about: "For destination `workshop`: optional existing World id to select (never boots a world)." }
+        ]
+    }]
+}
+
+/// Agent personas: every agent may read them, and only an interactive caller changes them.
+pub fn persona_tools() -> Vec<Tool> {
+    [Tool {
+        name: "personas", family: .Personas, who: EVERYBODY
+        about: "List, read, create, update or delete Agent Personas: a name with a role, words that its agents get when they start, a default model, and a medallion. The user picks one when starting a card's agent. Every start has its own thread, whatever the lifecycle says. Any agent may list or get personas; creating, updating or deleting requires an interactive caller."
+        args: [
+            Arg { name: "action", kind: .OneOf(["list", "get", "create", "update", "delete"]), about: "What to do: list (default), get, create, update, or delete." }
+            Arg { name: "id", kind: .Text, about: "Persona id (slug) or name for get, or target id for create/update/delete." }
+            Arg { name: "name", kind: .Text, about: "Display name for create/update (e.g. Architect, Reviewer, UI Craft)." }
+            Arg { name: "role", kind: .Text, about: "Short role summary (e.g. Systems & design lead)." }
+            Arg { name: "prompt_core", kind: .Text, about: "The words that a card's agent gets when it starts with this persona." }
+            Arg { name: "model", kind: .Text, about: "Default model, by its name or id in T3 Code, or as \"provider/model\". Empty string clears back to default. In Rex it counts only for a command line that has such models." }
+            Arg { name: "provider", kind: .Text, about: "Optional model provider when `model` omits the provider prefix." }
+            Arg { name: "lifecycle", kind: .OneOf(["persistent", "clonePerTask"]), about: "What its agents are told: \"persistent\" (keep to earlier decisions and conventions) or \"clonePerTask\" (stay with this card alone)." }
+            Arg { name: "avatar_seed", kind: .Count { min: .Some(1), max: .Some(1000000) }, about: "Which medallion it has: the same number is always the same one." }
+            Arg { name: "accent", kind: .Text, about: "Hex accent color (e.g. #6366F1)." }
+        ]
+    }]
+}
+
+/// All MCP tools served to agents: the unmodified 55 Blood port tools, the 6 Workshop tools, and those that came later.
 pub fn all_tools() -> Vec<Tool> {
     let out = tools()
     for t in move workshop_tools() { out.push(move t) }
     for t in move usage_tools() { out.push(move t) }
     for t in move ui_checkpoint_tools() { out.push(move t) }
+    for t in move hooks_tools() { out.push(move t) }
+    for t in move navigate_tools() { out.push(move t) }
+    for t in move persona_tools() { out.push(move t) }
     out
 }

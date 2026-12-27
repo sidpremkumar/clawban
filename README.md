@@ -134,7 +134,7 @@ With **Sync to Linear** on (off by default, per mission), a mission mirrors a Li
 
 The captain and the mates talk through a message board per board. A mission's mate posts status, hand-offs and questions to the board's captain (`clawban_post_to_board`); the board's captain writes to a mission's mate (`clawban_tell_mission_mate`). The board's captain hears how missions are going from the board, not from every card event, so it stays an overview.
 
-You can read the whole thread and message the captain or any mate yourself: it's the **Crew** chip beside the mission tabs, and the second page of the Inbox tab. Each board keeps the last 200 messages, up to 4,000 characters each.
+You can read the whole thread and message the captain or any mate yourself: it's the **Crew** chip beside the mission tabs, and the second page of the Inbox. Each board keeps the last 200 messages, up to 4,000 characters each.
 
 ### The Inbox
 
@@ -208,7 +208,7 @@ Screenshots use the demo board, which a [development build](#development) opens 
 2. **Linear**: Settings (⌘,) → **Sign in with Linear**. It signs in through Linear's MCP server (mcp.linear.app) in your browser, so there's no API key to create. Its tokens only work on the MCP server, so a signed-in Clawban talks to Linear through the server's tools. They have no archive tool, so deleting a card moves its issue to Canceled. States come without Linear's colors or exact order, so columns follow the state types (Triage → Backlog → Todo → started → Done → Canceled). A personal API key still works ("Use a personal API key instead") and uses the GraphQL API with none of those limits. Both are saved in `~/Library/Application Support/Clawban/secrets.json` (mode 0600), so they survive updates whatever they are signed with; a key saved in the Keychain by an older version is moved there on first use.
 3. **T3 Code**: keep it running. Clawban uses its CLI (`~/.t3/bin/t3`) and reads its state database read-only. To settle threads, connect in Settings → T3 Code (a limited loopback session; the token lives in `~/Library/Application Support/Clawban/t3-token`).
 4. **Rex Runtime (optional)**: run Claude Code, Codex, or Antigravity (`agy`) directly in [Rex](https://rex.app) terminal panes with optional [Clove](https://clove.fast) copy-on-write worktrees. Off by default with zero impact on T3 boards. Enable in **Settings → Rex Runtime** — see [docs/rex-runtime.md](docs/rex-runtime.md) for Remote Control, signed hooks, Codex `/hooks` trust, and troubleshooting.
-5. **Hex (optional)**: local voice dictation and no-bot meeting transcription with [Hex](https://anoma.ly/hex/). Off by default with zero background probes. Enable in **Settings → Integrations → Hex** to add a microphone dictation button to Captain chat and New Session composers, show Hex status in the Integrations popover, and register `hex mcp` with Claude Code, Codex, and Antigravity.
+5. **Hex (optional)**: local voice dictation and no-bot meeting transcription with [Blood Hex](https://anoma.ly/hex/blood/) (Hex 4, a beta for Apple silicon; Hex 3 no longer works here). Off by default with zero background probes. Enable in **Settings → Integrations → Hex** to add a microphone dictation button to Captain chat and New Session composers, show Hex status in the Integrations popover, and register `blood-hex mcp` with Claude Code, Codex, and Antigravity.
 
 Data lives in `~/Library/Application Support/Clawban/workspace.json`. The app updates itself: Settings → Updates.
 

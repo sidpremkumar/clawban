@@ -56,6 +56,7 @@ pub enum In {
     Runtime { pick: kit.Pick }
     Menu { menu: Menu, what: kit.LayerIn }
     Choose { what: kit.MenuIn }
+    ModelCombo { what: screens.pick.ComboIn }
     Folder
     Cli { pick: kit.Pick }
     Slug { what: kit.FieldIn }
@@ -77,8 +78,9 @@ pub enum In {
 @derive(Copy, Eq) enum Part { Runtime, Prompt, Place, Labels }
 
 pub struct Session {
-    /// The id of its view, which `draw` gets the last part of as its key.
+    /// The id of its view, which `draw` gets the last part of as its key, and that of `draw_over`.
     pub at: ui.Id
+    pub over: ui.Id
     /// Of the native box with the prompt.
     pub slot: u32
     pub outs: Vec<Out> = []
@@ -132,6 +134,7 @@ pub struct Session {
     list: kit.Scroll
     layers: kit.Layers = kit.Layers.new()
     menu: Option<Menu> = .None
+    combo: screens.pick.Combo
 }
 
 /// What is typed in a sheet, for the app to keep through a fault, and the card it is for: a start that was on its way may have made it.
@@ -144,8 +147,8 @@ pub struct Session {
 }
 
 /// `card` is a new id, for this sheet alone, or the one of what `bring_back` gets. `column` is where its card goes, or `.None` for where the board has work in progress.
-pub fn Session.new(at: ui.Id, slot: u32, card: base.Id<base.of.Card>, board: data.BoardPage, column: Option<base.Id<base.of.Column>>, page: data.SettingsPage, t: kit.Theme) -> Session {
-    let s = Session { at, slot, card, column, board: board.clone(), page: page.clone(), list: kit.Scroll.new([]) }
+pub fn Session.new(at: ui.Id, slot: u32, card: base.Id<base.of.Card>, board: data.BoardPage, column: Option<base.Id<base.of.Column>>, page: data.SettingsPage, t: kit.Theme, over: ui.Id = ui.Id.none()) -> Session {
+    let s = Session { at, over, slot, card, column, board: board.clone(), page: page.clone(), list: kit.Scroll.new([]), combo: screens.pick.Combo.new(over) }
     s.draft.name = "What the agent should do"
     if s.rex_choice() is .Some(choice) { s.slug.set(choice.model.clone() ?? "") }
     s.lay()
@@ -241,9 +244,15 @@ pub fn Session.heard(mut s: Session, what: data.Source, came: Result<Vec<data.Na
     let all: Vec<data.Named> = if came is .Ok(found) { found.clone() } else { [] }
     match what {
         .Projects => s.projects = .Some(came.clone())
-        .Models(_) => s.models = all
+        .Models(_) => {
+            s.models = all
+            if s.layers.open.len() > 0 && s.menu is .Some(.Model) { s.combo.refresh(s.choices.models(s.offer())) }
+        }
         // A project that T3 can't be asked about starts with T3's own choice.
-        .StartsWith { project } => if all.len() > 0 { s.first.insert(project.clone(), all[0].clone()) }
+        .StartsWith { project } => if all.len() > 0 {
+            s.first.insert(project.clone(), all[0].clone())
+            if s.layers.open.len() > 0 && s.menu is .Some(.Model) { s.combo.refresh(s.choices.models(s.offer())) }
+        }
         // The first one is what new work starts from, if the repository says so.
         .Branches { folder } => s.branches.insert(folder.clone(), if all.len() > 0 && all[0].more.contains("default") { all[0].name.clone() } else { "main" })
         // Without them a "/" is sent as it was typed.
@@ -572,7 +581,8 @@ priv fn Session.shut(mut s: Session, mut cmds: ui.Cmds<In>) {
 pub fn Session.measured<Msg>(mut s: Session, w: ui.Scene<Msg>, now_ns: u64) -> bool {
     let again = s.list.measured(w, kit.panel_id(s.at).child("body").child("area").child("page"))
     let offers = s.offers.measured(w, kit.panel_id(s.at).child("body").child("area").child("page").child("rows").child("strip").index(if s.runtime().1 { 1 } else { 0 }).child("offers"))
-    s.layers.measured(w, now_ns) || again || offers
+    let combo = s.layers.open.len() > 0 && s.menu is .Some(.Model) && s.combo.measured(w)
+    s.layers.measured(w, now_ns) || again || offers || combo
 }
 
 /// When the main loop has to call `measured` again for a tooltip, if nothing else happens.
@@ -627,6 +637,15 @@ pub fn Session.on(mut s: Session, move input: In, mut cmds: ui.Cmds<In>) {
         .Menu { menu, what } => {
             s.menu = .Some(menu)
             s.layers.on(what, mut cmds)
+            if what is .Open { .. } && menu is .Model { s.combo.open(s.choices.models(s.offer()), mut cmds) }
+        }
+        .ModelCombo { what } => match s.combo.on(move what, mut cmds, { move what => In.ModelCombo { what: move what } }) {
+            .Pick { id } => {
+                s.choose(id)
+                s.shut(mut cmds)
+            }
+            .Close => s.shut(mut cmds)
+            .Nothing => ()
         }
         .Choose { what: .Layer { what } } => if what is .Close { s.shut(mut cmds) } else { s.layers.on(what, mut cmds) }
         .Choose { what: .Pick { ix } } => {

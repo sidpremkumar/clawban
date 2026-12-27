@@ -1,0 +1,86 @@
+namespace screens.board_settings
+
+priv fn field_type(text: str) -> kit.FieldIn {
+    .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } }
+}
+
+test "board settings displays active effective hooks and saves validated board overrides" {
+    let r = rig(chores())
+    r.a.s.show_hooks(data.EffectiveHooks {
+        repo_trust: .Trusted
+        repo_path: .Some("/w/chores")
+        repo_file_found: true
+        review_flavor: .Some(.Fast)
+        review_flavor_source: .Repo
+        token_budget: .Some(data.TokenBudgetHook { max_tokens: .Some(150_000), max_cost_cents: .Some(300), warn_at_pct: .Some(75) })
+        token_budget_source: .Repo
+        ui_verify: .Some(data.UiVerifyHook { recipe: .Some("verify-web"), target: .Some("/app"), required: .Some(true) })
+        ui_verify_source: .Repo
+    })
+    r.go(.Hooks)
+    let shown = r.says()
+    assert shown.contains("Lifecycle hooks")
+    assert shown.contains("Trusted")
+    assert shown.contains("Fast (repo)")
+    assert shown.contains(hands.spoken("150,000 tokens · $3.00 · warn at 75% (repo)"))
+    assert shown.contains(hands.spoken("verify-web (required) · /app (repo)"))
+
+    // Edit board overrides: pick Security flavor, set max_tokens 200000, max_cost 5.00, warn 80, recipe verify-desktop, required
+    r.tell(.Hooks { what: .Flavor { pick: kit.Pick { ix: 3, focus: .None } } })
+    r.tell(.Hooks { what: .MaxTokens { what: field_type("200000") } })
+    r.tell(.Hooks { what: .MaxCost { what: field_type("5.00") } })
+    r.tell(.Hooks { what: .WarnPct { what: field_type("80") } })
+    r.tell(.Hooks { what: .Recipe { what: field_type("verify-desktop") } })
+    r.tell(.Hooks { what: .Target { what: field_type("/settings") } })
+    r.tell(.Hooks { what: .Command { what: field_type("pnpm test:ui") } })
+    r.tell(.Hooks { what: .Required })
+
+    assert r.a.s.wrong() == ""
+    assert r.a.s.is_changed()
+    r.tell(.Save)
+    let raw_outs = std.mem.replace(mut r.a.s.outs, [])
+    assert raw_outs.len() == 1
+    let first_out = raw_outs[0].clone()
+    let .Do(.Board(.Together(cmds))) = first_out else { assert false; return }
+    assert cmds.len() == 1
+    let first_cmd = cmds[0].clone()
+    let .Edit { edits, .. } = first_cmd else { assert false; return }
+    assert edits.len() == 1
+    let first_edit = edits[0].clone()
+    let .LifecycleHooks(.Some(saved)) = first_edit else { assert false; return }
+    assert saved.review_flavor == .Some(.Security)
+    assert saved.token_budget is .Some(b) && b.value == data.TokenBudgetHook { max_tokens: .Some(200_000), max_cost_cents: .Some(500), warn_at_pct: .Some(80) }
+    assert saved.ui_verify is .Some(u) && u.value == data.UiVerifyHook { recipe: .Some("verify-desktop"), command: .Some("pnpm test:ui"), target: .Some("/settings"), required: .Some(true) }
+}
+
+test "board settings blocks saving invalid budgets or untrusted/shell-injected commands fail-closed" {
+    let r = rig(chores())
+    r.a.s.show_hooks(data.EffectiveHooks {
+        repo_trust: .Untrusted
+        repo_file_found: true
+        repo_error: .Some("Repository is untrusted; .clawban/hooks.json is ignored.")
+    })
+    r.go(.Hooks)
+    assert r.says().contains("Repository is untrusted")
+
+    // Command while untrusted fails validation
+    r.tell(.Hooks { what: .Command { what: field_type("pnpm test") } })
+    assert r.a.s.wrong().contains("trusted")
+    r.tell(.Save)
+    assert r.outs().is_empty()
+
+    // Trust repo -> shell injection still blocked fail-closed!
+    r.tell(.Hooks { what: .Trust })
+    assert r.a.s.wrong() == ""
+    r.tell(.Hooks { what: .Clear })
+    r.tell(.Hooks { what: .Trust })
+    r.tell(.Hooks { what: .Command { what: field_type("pnpm test; whoami") } })
+    assert r.a.s.wrong().contains("metacharacters")
+
+    // Invalid budget blocks save
+    r.tell(.Hooks { what: .Clear })
+    r.tell(.Hooks { what: .MaxTokens { what: field_type("500") } })
+    assert r.a.s.wrong().contains("between")
+    r.tell(.Save)
+    assert r.outs().is_empty()
+}

@@ -1,0 +1,97 @@
+/// Draws the Lifecycle Hooks section in Board Settings: effective hooks summary + safe board override controls.
+namespace screens.board_settings
+
+priv fn source_suffix(source: data.HookSource) -> str {
+    match source { .Default => "", .Repo => " (repo)", .Board => " (board)" }
+}
+
+priv fn draw_hooks(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let d = s.draft.hooks
+    let eff = s.effective_hooks()
+    let trust = d.active_trust(s.hooks, s.settings, s.draft.was)
+    let is_trusted = trust == .Trusted
+    let err = d.wrong(trust)
+
+    kit.group(mut v, "hooks", kit.GroupLook {
+        title: "Lifecycle hooks", icon: "checklist"
+        note: "Declarative PR review flavor, per-task token/cost budgets, and UI verification recipes. Board overrides take precedence over a trusted repository's .clawban/hooks.json."
+    }, t) { mut v =>
+        // Effective hooks summary
+        v.col("effective", ui.Box { gap: 4.0, pad: ui.Insets.all(10.0), style: v.style(ui.Style { bg: .Some(t.wash(0.03)), border_w: 1.0, border: .Some(t.color(.Hairline)), radius: kit.RADIUS_LG }) }) { mut v =>
+            v.row("head", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                v.text("label", "Active effective hooks", t.strong(mut v, .Meta, .TextDim))
+                v.space()
+                kit.badge(mut v, "trust", eff.repo_trust.label(), kit.BadgeLook {
+                    as_: .Pill, tint: if eff.repo_trust == .Trusted { .Some(t.shade(.Green)) } else { .None }
+                }, t)
+            }
+            let flavor_text = if eff.review_flavor is .Some(f) { "${f.label()}${source_suffix(eff.review_flavor_source)}" } else { "Default" }
+            let budget_text = if eff.token_budget is .Some(b) { "${b.summary()}${source_suffix(eff.token_budget_source)}" } else { "None" }
+            let ui_text = if eff.ui_verify is .Some(u) { "${u.summary()}${source_suffix(eff.ui_verify_source)}" } else { "None" }
+            kit.labelled(mut v, "eff-flavor", "Review flavor", t) { mut v => v.text("val", flavor_text, t.words(mut v, .Meta, .Text)) }
+            kit.labelled(mut v, "eff-budget", "Token budget", t) { mut v => v.text("val", budget_text, t.words(mut v, .Meta, .Text)) }
+            kit.labelled(mut v, "eff-ui", "UI verify", t) { mut v => v.text("val", ui_text, t.words(mut v, .Meta, .Text)) }
+            if eff.repo_error is .Some(why) {
+                draw_note(mut v, "repo-err", why, t, .RedText)
+            }
+        }
+
+        kit.rule(mut v, "after-effective", t)
+
+        // Repo trust toggle
+        kit.toggle(mut v, "trust", "Trust this repository for .clawban/hooks.json", kit.ToggleLook { on: is_trusted }, t, .Hooks { what: .Trust })
+        draw_note(mut v, "trust-note", if is_trusted {
+            "Trusted: .clawban/hooks.json in this repository is validated fail-closed and applied before board overrides."
+        } else {
+            "Untrusted (fail-closed): .clawban/hooks.json and custom UI verify commands are blocked until you trust this repository."
+        }, t)
+
+        kit.rule(mut v, "after-trust", t)
+
+        // Board override: PR review flavor
+        let flavor_ix: u64 = match d.flavor { .None => 0, .Some(.Strict) => 1, .Some(.Fast) => 2, .Some(.Security) => 3, .Some(.Design) => 4 }
+        kit.labelled(mut v, "flavor", "PR review flavor", t) { mut v =>
+            kit.segmented(mut v, "pick", "PR review flavor override", ["Default", "Strict", "Fast", "Security", "Design"], flavor_ix, t, { pick => In.Hooks { what: .Flavor { pick } } })
+        }
+
+        // Board override: Token budget
+        v.row("budget-row", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            v.col("tokens", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                v.text("label", "Max tokens", t.words(mut v, .Meta, .TextDim))
+                kit.field(mut v, "field", "Max tokens", d.max_tokens, kit.FieldLook { hint: "200000", role: .Mono }, t, { move what => In.Hooks { what: .MaxTokens { what: move what } } })
+            }
+            v.col("cost", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                v.text("label", "Max cost (USD)", t.words(mut v, .Meta, .TextDim))
+                kit.field(mut v, "field", "Max cost USD", d.max_cost, kit.FieldLook { hint: "5.00", role: .Mono }, t, { move what => In.Hooks { what: .MaxCost { what: move what } } })
+            }
+            v.col("warn", ui.Box { w: kit.pt(t.scaled(84.0)), gap: 4.0 }) { mut v =>
+                v.text("label", "Warn (%)", t.words(mut v, .Meta, .TextDim))
+                kit.field(mut v, "field", "Warn percent", d.warn_pct, kit.FieldLook { hint: "80", role: .Mono }, t, { move what => In.Hooks { what: .WarnPct { what: move what } } })
+            }
+        }
+
+        // Board override: UI verify recipe
+        v.row("ui-row", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            v.col("recipe", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                v.text("label", "UI verify recipe", t.words(mut v, .Meta, .TextDim))
+                kit.field(mut v, "field", "UI verify recipe", d.recipe, kit.FieldLook { hint: "verify-web", role: .Mono }, t, { move what => In.Hooks { what: .Recipe { what: move what } } })
+            }
+            v.col("target", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                v.text("label", "Target URL or route", t.words(mut v, .Meta, .TextDim))
+                kit.field(mut v, "field", "UI verify target", d.target, kit.FieldLook { hint: "http://localhost:3000", role: .Mono }, t, { move what => In.Hooks { what: .Target { what: move what } } })
+            }
+        }
+        v.col("cmd-col", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            v.text("label", "Verify command (trusted repos only)", t.words(mut v, .Meta, .TextDim))
+            kit.field(mut v, "field", "UI verify command", d.command, kit.FieldLook { hint: if is_trusted { "pnpm verify:ui" } else { "Trust repository to set a command" }, role: .Mono, disabled: !is_trusted && d.command.value.is_empty() }, t, { move what => In.Hooks { what: .Command { what: move what } } })
+        }
+        kit.toggle(mut v, "required", "Require UI verification before opening a PR", kit.ToggleLook { on: d.required }, t, .Hooks { what: .Required })
+
+        if err != "" { draw_note(mut v, "wrong", err, t, .RedText) }
+        if d.has_any() {
+            v.row("clear-row", ui.Box {}) { mut v =>
+                kit.button(mut v, "clear", "Clear Board Overrides", kit.ButtonLook { kind: .Bare }, t, .Hooks { what: .Clear })
+            }
+        }
+    }
+}

@@ -19,13 +19,14 @@ pub struct Answer {
 
 fn Answer.aloud(a: Answer) -> str { if a.facts.is_empty() { UNKNOWN } else if a.says != "" { a.says.clone() } else { a.facts[0].text.clone() } }
 
-/// So many facts at most.
+/// So many facts at most, and how many active boards are read when a question names none.
 priv const MOST_FACTS: u64 = 4
+const MOST_UNSCOPED_MEMORY: u64 = 6
 
 /// Words that say nothing about what is asked.
-priv const EMPTY: [str; 58] = [
-    "a", "about", "all", "an", "and", "any", "are", "at", "be", "by", "can", "clawban", "decide", "decided", "did", "do", "does", "for", "from", "had", "has", "have", "how", "i", "in", "is", "it", "its", "know"
-    "me", "my", "of", "on", "or", "our", "remember", "s", "should", "tell", "that", "the", "their", "there", "this", "to", "us", "was", "we", "were", "what", "when", "where", "which", "who", "why", "will", "with", "you"
+priv const EMPTY: [str; 63] = [
+    "a", "about", "all", "an", "and", "any", "are", "at", "be", "by", "can", "clawban", "decide", "decided", "did", "do", "does", "for", "from", "had", "has", "have", "how", "i", "in", "is", "it", "its", "know", "knows", "learned"
+    "me", "memories", "memory", "my", "of", "on", "or", "our", "remember", "remembers", "s", "should", "tell", "that", "the", "their", "there", "this", "to", "us", "was", "we", "were", "what", "when", "where", "which", "who", "why", "will", "with", "you"
 ]
 priv const ASKS: [str; 19] = ["what", "whats", "why", "who", "when", "which", "where", "how", "did", "does", "do", "is", "are", "was", "were", "has", "have", "can", "should"]
 
@@ -65,22 +66,78 @@ pub fn Known.answer(k: Known, text: str) -> Answer {
     }
     let project = words_of(out.project)
     let asked: Vec<str> = [word.clone() for word in words if !is_among(EMPTY, word) && !project.contains(word)]
-    if asked.is_empty() { return out }
+    if asked.is_empty() {
+        if asks_memory_overview(words) {
+            if scope is .Some(board) {
+                let seen_page = false
+                for page in k.memory {
+                    if page.board != board { continue }
+                    seen_page = true
+                    out.is_loading = page.is_loading
+                    for entry in page.entries { if out.facts.len() < MOST_FACTS { out.facts.push(k.remembered(board, entry)) } }
+                }
+                if !seen_page { out.is_loading = true }
+            }
+            for fact in k.workshop.learn.merged_facts {
+                if out.facts.len() >= MOST_FACTS { break }
+                out.facts.push(world_graph_fact(fact))
+            }
+        }
+        return out
+    }
     let found: Vec<(u64, Fact)> = []
-    // What was settled says more than where a task stands.
+    let loading_any = false
+    // What was settled in BloodDB memory says more than where a task stands.
     if scope is .Some(board) {
+        let seen_page = false
         for page in k.memory {
             if page.board != board { continue }
+            seen_page = true
             out.is_loading = page.is_loading
-            for entry in page.entries { if share(asked, entry.text) is .Some(part) { found.push((part + 1, k.remembered(board, entry))) } }
+            for entry in page.entries { if share(asked, entry.text) is .Some(part) { found.push((part + 2, k.remembered(board, entry))) } }
         }
+        if !seen_page { out.is_loading = true }
+    } else {
+        for page in k.memory {
+            if page.is_loading { loading_any = true }
+            for entry in page.entries { if share(asked, entry.text) is .Some(part) { found.push((part + 2, k.remembered(page.board, entry))) } }
+        }
+        let checked: u64 = 0
+        for b in k.boards.boards {
+            if b.completed || b.review.is_some() || checked >= MOST_UNSCOPED_MEMORY { continue }
+            checked += 1
+            if !k.memory.any({ page => page.board == b.id }) { loading_any = true }
+        }
+    }
+    // BloodDB World Graph facts (proven routes, merged facts, and discovered graph entries).
+    for fact in k.workshop.learn.merged_facts {
+        if share(asked, world_graph_text(fact)) is .Some(part) { found.push((part + 1, world_graph_fact(fact))) }
+    }
+    for fact in k.workshop.learn.discovered {
+        if share(asked, world_graph_text(fact)) is .Some(part) { found.push((part, world_graph_fact(fact))) }
     }
     for row in k.cards() { if share(asked, row.title) is .Some(part) { found.push((part, k.about_card(row))) } }
     for (board, rows) in k.missions { for row in rows { if share(asked, row.mission.title) is .Some(part) { found.push((part, k.about_mission(board, row))) } } }
     // Those that fit best, and of those the ones that were found first.
     found.sort_by({ a, b => b.0.cmp(a.0) })
     for (_, fact) in found { if out.facts.len() < MOST_FACTS && !out.facts.contains(fact) { out.facts.push(fact.clone()) } }
+    if scope.is_none() && loading_any && out.facts.is_empty() { out.is_loading = true }
     out
+}
+
+priv fn asks_memory_overview(words: Vec<str>) -> bool {
+    words.any({ w => is_among(["know", "knows", "remember", "remembers", "memory", "memories", "learned"], w) })
+}
+
+priv fn world_graph_text(fact: data.LearnFact) -> str {
+    "${fact.kind} ${fact.method} ${fact.route} ${fact.source_file} ${fact.key}"
+}
+
+priv fn world_graph_fact(fact: data.LearnFact) -> Fact {
+    let status = match fact.status { .Proven { .. } => " (proven)", .Stale { .. } => " (stale)", .Failed { .. } => " (failed)", .NotTried => "" }
+    let text = if fact.route != "" { "${fact.method} ${fact.route}$status" } else { "${fact.key}$status" }
+    let source = if fact.source_file != "" { "World Graph · ${fact.kind} · ${fact.source_file}" } else { "World Graph · ${fact.kind}" }
+    Fact { text: base.one_line(text), source, leads: .Workshop }
 }
 
 priv fn asks_what_waits(words: Vec<str>) -> bool {
@@ -112,7 +169,8 @@ fn Known.about_card(k: Known, row: data.CardRow) -> Fact {
     Fact { text: "${row.title}: ${if stand == "" { "nobody works on it" } else { stand }}${std.text.join(pulls, "")}", source: beside(k.name_of(row.board), "task"), leads: .Task(row.id, .Task) }
 }
 priv fn Known.about_mission(k: Known, board: base.Id<base.of.Board>, row: data.MissionRow) -> Fact {
-    let stand = if row.next.view_of().any({ press => press is .Approve }) { "its plan waits for you" } else if row.stages.is_empty() { "no plan yet" } else { "${[true for one in row.stages if one.stands == .Merged].len()} of ${kit.counted(row.stages.len(), "stage")} merged" }
+    let goes_back = k.needs.items.view_of().any({ one => one.what is .SendBack { mission, .. } && mission == row.mission.id })
+    let stand = if row.may_approve() { "its plan waits for you" } else if goes_back { "the review blocked its plan, and it waits for you to send it back" } else if row.stages.is_empty() { "no plan yet" } else { "${[true for one in row.stages if one.stands == .Merged].len()} of ${kit.counted(row.stages.len(), "stage")} merged" }
     Fact { text: "${row.mission.title}: $stand", source: beside(k.name_of(board), "mission"), leads: .Work(.Mission { board, mission: row.mission.id }) }
 }
 

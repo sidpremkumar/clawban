@@ -10,8 +10,8 @@ pub enum Out {
     Stop { chat: str }
     /// For a message that waits, by its entry's id. `queue_went` says how it went.
     Queue { chat: str, item: str, what: Queue }
-    /// `picked` are labels of its choices, and `each` the words for each question where it asks several. Without either, `text` was typed. `answer_went` says how it went.
-    Answer { chat: str, item: str, text: str, picked: Vec<str>, secret: bool, each: Vec<str> = [] }
+    /// `picked` are labels of its choices, and `each` the words for each question where it asks several. Without either, `text` was typed. `note` is the reason that goes with what was picked. `answer_went` says how it went.
+    Answer { chat: str, item: str, text: str, picked: Vec<str>, secret: bool, each: Vec<str> = [], note: str = "" }
     /// The view is near the top: `Talk.older` takes what comes.
     Older { chat: str }
     /// The menu of that `Setting`, at its button.
@@ -120,9 +120,13 @@ pub enum LiveIn { Form { what: kit.FormIn }, More, Go, Dismiss }
 pub struct Screen {
     pub talks: Vec<Talk>
     pub now: u64 = 0
+    /// The others that still have a box or all their entries, the one shown last first.
+    recent: Vec<u64> = []
     /// What an "@" and a "/" list over the box. The window fills it.
     pub offers: kit.composer.Offers = kit.composer.Offers.new()
     index: kit.text.LinkIndex = kit.text.LinkIndex {}
+    /// The one that waits until nothing is selected.
+    next_index: Option<kit.text.LinkIndex> = .None
     /// The widest a line gets; 0 is as wide as the window.
     pub readable: f32 = 860.0
     /// Nothing is left of it in the window, so its bar makes room for the window's three buttons.
@@ -239,8 +243,16 @@ pub fn Screen.wants_skills(s: Screen) -> bool { kit.composer.wants_skills(s.talk
 /// Whether an "@" is being typed in the open conversation.
 pub fn Screen.wants_names(s: Screen) -> bool { kit.composer.wants_names(s.talks[s.now].draft) }
 
-/// What the names in messages link to. It changes what they say, so what is on screen is laid out again.
+/// What the names in messages link to. It changes what they say, so what is on screen is laid out again: once nothing in it is selected any more.
 pub fn Screen.set_index(mut s: Screen, move index: kit.text.LinkIndex) {
+    s.next_index = .Some(move index)
+    s.takes_index()
+}
+
+priv fn Screen.takes_index(mut s: Screen) {
+    let sel = s.talks[s.now].sel
+    if sel.dragging || !sel.is_empty() { return }
+    let .Some(index) = std.mem.replace(mut s.next_index, .None) else { return }
     s.index = move index
     s.talks[s.now].near = []
     s.talks[s.now].sel = Selection {}
@@ -270,12 +282,14 @@ pub fn Screen.prepare(mut s: Screen, w: f32, t: kit.Theme, measure: |str, ui.Fon
         s.talks[now].draft.dress(hint, t)
         // After `leave` the words are only here.
         if new_box && !s.talks[now].draft.text.is_empty() {
-            let kept = s.talks[now].draft.markdown()
+            let (kept, at) = (s.talks[now].draft.markdown(), s.talks[now].draft.caret())
             s.talks[now].draft.set(kept)
+            if at < kept.len() { s.talks[now].draft.set_caret(at) }
         }
     }
     if s.hidden { return }
     let room = Room { w: s.column(w), zoom: t.zoom.factor() }
+    s.takes_index()
     s.talks[s.now].lay_near(room, t, s.index, mut s.sizes, measure)
     s.talks[s.now].settle(t, s.index, mut s.sizes, mut s.outs, measure, stops)
     s.want_pictures()
@@ -455,13 +469,13 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
             let was = std.mem.replace(mut s.talks[now].picked, [])
             s.talks[now].picked = if !many { [ix] } else { [one for one in was if one != ix] }
             if many && !was.contains(ix) { s.talks[now].picked.push(ix) }
-            s.talks[now].own = ui.TextField {}
+            if !s.talks[now].takes_note() { s.talks[now].own = ui.TextField {} }
         }
         .Own { of, .. } if of != "" && of != s.own_key() => {}
         .Own { what, .. } => match what {
             .Change { change } => {
                 let _ = s.talks[now].own.apply_change(change)
-                if s.talks[now].own.value != "" { s.talks[now].picked = [] }
+                if s.talks[now].own.value != "" && !s.talks[now].takes_note() { s.talks[now].picked = [] }
             }
             .Submit => s.reply()
             .Escape | .Leave => {}
@@ -572,12 +586,37 @@ fn Screen.show(mut s: Screen, ix: u64) {
     s.talks[s.now].near = []
     s.talks[s.now].sel = Selection {}
     s.focused = .None
+    let was = s.now
     s.now = ix
+    s.let_go(was)
     // Whoever left while older ones were on their way gets none, so they are asked for anew.
     s.talks[ix].asked_older = false
     // A picture that both show isn't asked for again, so its size goes along.
     for p in s.pixels { if p.w > 0.0 { let _ = s.talks[ix].pictures.insert(p.path.clone(), (p.w, p.h)) } }
     s.offers.look_again(mut s.talks[s.now].draft)
+}
+
+/// As many chats as stay whole beside the one on show.
+const WHOLE: u64 = 7
+
+/// After `was` was on show: a chat that wasn't for a while has no box and only its newest entries. What is written in it stays, and it opens
+/// where it was. One whose files are still on their way is looked at again next time, as they come through its box.
+priv fn Screen.let_go(mut s: Screen, was: u64) {
+    let now = s.now
+    let others = [ix for ix in s.recent if ix != was && ix != now]
+    s.recent = [was]
+    for ix in others { s.recent.push(ix) }
+    if s.recent.len() <= WHOLE { return }
+    let rest = s.recent[WHOLE..].to_vec()
+    s.recent.truncate(WHOLE)
+    for ix in rest {
+        if !s.talks[ix].draft.is_ready() { s.recent.push(ix); continue }
+        if s.talks[ix].dressed.is_some() {
+            s.talks[ix].dressed = .None
+            s.talks[ix].draft.leave()
+        }
+        s.talks[ix].drop_old()
+    }
 }
 
 /// Says why something doesn't go with the message, over its box and aloud.
@@ -663,7 +702,7 @@ priv fn Screen.send(mut s: Screen, now: u64, steer: bool) {
 fn Screen.answer(s: Screen) -> str {
     let c = s.talks[s.now]
     let own = c.own.value.trim()
-    if own.is_empty() { std.text.join(c.labels(), ", ") } else { own }
+    if own.is_empty() || c.takes_note() { std.text.join(c.labels(), ", ") } else { own }
 }
 
 /// What is picked, in the order of the choices.
@@ -689,7 +728,7 @@ priv fn Screen.fills(mut s: Screen, what: kit.FormIn) {
 
 priv fn Screen.reply(mut s: Screen) {
     let c = s.talks[s.now]
-    let (said, picked) = (s.answer(), if c.own.value.trim_view().is_empty() { c.labels() } else { [] })
+    let (said, picked) = (s.answer(), if c.own.value.trim_view().is_empty() || c.takes_note() { c.labels() } else { [] })
     if !said.is_empty() && c.look().is_none() { s.answers(said, picked, []) }
 }
 
@@ -697,10 +736,11 @@ priv fn Screen.answers(mut s: Screen, move said: str, picked: Vec<str>, each: Ve
     let now = s.now
     let .Some(at) = s.talks[now].waiting() else { return }
     let seq = s.talks[now].first + at
+    let why: str = if s.talks[now].takes_note() { s.talks[now].own.value.trim() } else { "" }
     let (was, own, hides) = (s.talks[now].items[at].clone(), !s.talks[now].own.value.trim_view().is_empty(), s.talks[now].items[at].body is .Question { secret: true, .. })
-    s.talks[now].answers.push(Answered { item: was.id.clone(), text: if own && !hides { said.clone() } else { "" }, was, form: s.talks[now].form.clone() })
+    s.talks[now].answers.push(Answered { item: was.id.clone(), text: if why != "" { why.clone() } else if own && !hides { said.clone() } else { "" }, was, form: s.talks[now].form.clone() })
     match move std.mem.replace(mut s.talks[now].items[at].body, .Thought { text: "" }) {
-        .Question { text, choices, many, url, secret, parts, .. } => s.talks[now].items[at].body = .Question { text, choices, many, url, answer: if !secret { said.clone() } else if said.is_empty() { "Declined" } else { "Not shown" }, secret, parts }
+        .Question { text, choices, many, url, secret, parts, note, .. } => s.talks[now].items[at].body = .Question { text, choices, many, url, answer: if !secret { said.clone() } else if said.is_empty() { "Declined" } else { "Not shown" }, secret, parts, note }
         other => s.talks[now].items[at].body = move other
     }
     s.talks[now].items[at].state = .Done
@@ -708,7 +748,7 @@ priv fn Screen.answers(mut s: Screen, move said: str, picked: Vec<str>, each: Ve
     let row = s.talks[now].row_of(seq)
     s.talks[now].rows[row].rev += 1
     s.talks[now].seek_question()
-    s.outs.push(.Answer { chat: s.talks[now].key.clone(), item: s.talks[now].items[at].id.clone(), text: said, picked: picked.clone(), secret: hides, each: each.clone() })
+    s.outs.push(.Answer { chat: s.talks[now].key.clone(), item: s.talks[now].items[at].id.clone(), text: said, picked: picked.clone(), secret: hides, each: each.clone(), note: why })
 }
 
 /// Message `id` of conversation `chat` is whole. It is announced, once.

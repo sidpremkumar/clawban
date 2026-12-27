@@ -20,10 +20,12 @@ priv fn presses(m: data.Mission, site: Site, next: Option<Next>) -> Vec<data.Pre
             if m.check_requested_at.is_some() { out.push(.Rerun) }
             if can_finish(m) { out.push(.FinishAnyway) }
         }
+        .Done => { return [.Reopen] }
         _ => {}
     }
     if !m.phase.is_open() { return out }
     if m.amendments.any({ a => a.value.status == .Pending }) { out.push(.ResolveAmendment) }
+    out.push(.MarkDone)
     out.push(.Cancel(touched_by_cancel(m, site).1))
     out
 }
@@ -31,8 +33,8 @@ priv fn presses(m: data.Mission, site: Site, next: Option<Next>) -> Vec<data.Pre
 /// The verdict that counts for the plan as it is. One of an earlier plan only does while it blocks.
 priv fn counted(m: data.Mission) -> Option<data.Verdict> {
     let .Some(review) = m.review else { return .None }
-    let verdict: data.Verdict = effective(review.value)
-    if is_reviewed(m) || verdict == .Blocked { .Some(verdict) } else { .None }
+    let verdict: data.Verdict = review.value.effective()
+    if m.is_reviewed() || verdict == .Blocked { .Some(verdict) } else { .None }
 }
 
 fn row(m: data.Mission, site: Site) -> data.MissionRow {

@@ -14,7 +14,7 @@ priv fn draw_shown(a: Shown, mut v: ui.View<In>) {
 
 fn rig(high: f32 = 620.0) -> Rig {
     let t = kit.Theme.new(.Dark)
-    let r = Rig { a: Shown { s: Screen.new(ui.key("window").child("settings"), 10, t), t }, w: ui.Scene.open<In>(8192, 760.0, high) }
+    let r = Rig { a: Shown { s: Screen.new(ui.key("window").child("settings"), 10, t, ui.key("window").child("over")), t }, w: ui.Scene.open<In>(8192, 760.0, high) }
     r.w.prefer(.Instant)
     r.news(data.Settings {})
     let _ = r.outs()
@@ -98,6 +98,7 @@ test "a page has its sections, and each setting a row or a reason" {
     all.links.value.pull_requests = .Some(.Custom)
     all.rex.value.enabled = true
     all.appearance.value.theme = "blood"
+    all.voice = .Some(json.keep(data.SettingsVoice { stt_backend: .MlxAudio, tts_backend: .MlxAudio }))
     r.a.s.around.updates = .Some(Updates {})
     r.news(all)
     for page in pages() {
@@ -170,6 +171,31 @@ test "switches, steps and menus change a setting at once, and go back when it is
     r.press("Open agents in")
     r.press("In T3 Code / Rex")
     assert r.outs() == ""
+}
+
+test "Settings Voice shows local model and Kokoro voice pickers only for matching backends and offers Test Voice" {
+    let r = rig(1200.0)
+    r.go("voice")
+    // Apple default: hides sttModel & ttsVoice, shows Test Voice.
+    assert !r.says().contains("Speech model") && !r.says().contains("Speech voice") && r.says().contains("Test Voice")
+    r.press("Test Voice")
+    assert r.outs().contains("TestVoice")
+
+    // whisper.cpp: shows Speech model (without Parakeet TDT).
+    r.news(data.Settings { voice: .Some(json.keep(data.SettingsVoice { stt_backend: .WhisperCpp, tts_backend: .Apple })) })
+    assert r.says().contains("Speech model") && !r.says().contains("Speech voice")
+    let whisper_choices = r.a.s.choices(setting("voice.sttModel"))
+    assert !whisper_choices.any({ c => c.0 == "\"parakeet_tdt\"" })
+
+    // MLX Audio STT + TTS: shows Speech model (including Parakeet TDT) and Speech voice (Kokoro).
+    r.news(data.Settings { voice: .Some(json.keep(data.SettingsVoice { stt_backend: .MlxAudio, tts_backend: .MlxAudio })) })
+    assert r.says().contains("Speech model") && r.says().contains("Speech voice")
+    let mlx_choices = r.a.s.choices(setting("voice.sttModel"))
+    assert mlx_choices.any({ c => c.0 == "\"parakeet_tdt\"" })
+
+    // TTS Off: hides Speech voice, Speak acknowledgements, and Test Voice.
+    r.news(data.Settings { voice: .Some(json.keep(data.SettingsVoice { stt_backend: .Apple, tts_backend: .Off })) })
+    assert !r.says().contains("Speech voice") && !r.says().contains("Speak acknowledgements") && !r.says().contains("Test Voice")
 }
 
 test "what is typed is saved after a pause, with another page and on closing" {

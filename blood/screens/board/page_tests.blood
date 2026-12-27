@@ -151,6 +151,49 @@ test "an agent is offered only where one can start" {
     assert !offers(p, false)
 }
 
+/// What the last card of `cards` says of another one's agent, on a board where agents can start.
+priv fn stands_with(cards: Vec<data.CardRow>, starting: bool = false) -> (str, bool) {
+    let p = page(cards)
+    p.board.t3 = .Some(json.keep(data.T3Workspace { project_id: base.TextId { text: "p-1" }, project_title: "harbour", workspace_root: "/made-up/harbour" }))
+    if starting { p.starting = [cards[0].id] }
+    let all: Vec<board.Card> = []
+    for c in columns(p, Site { shows_done: true, ..site() }) { for one in c.cards { if one.id == cards[cards.len() - 1].id.text() { all.push(one.clone()) } } }
+    (if all[0].with is .Some(it) { "${it.name}: ${it.state}" } else { "" }, all[0].agent == .None { can_start: true })
+}
+priv fn part(n: u64, of: u64, column: u64 = 12) -> data.CardRow { data.CardRow { parent: .Some(id(of)), ..row(n, column, "Part $n") } }
+
+test "a card without an agent says which one over it has one, and how that does" {
+    let whole = row(21, 12, "Backlog 1")
+    let kinds: Vec<(data.CardRow, str)> = [
+        (with_agent(21, 12, "Backlog 1", .Running), "working"), (with_agent(21, 12, "Backlog 1", .Completed), "finished"), (with_agent(21, 12, "Backlog 1", .Completed, .Some(.Look)), "finished")
+        (with_agent(21, 12, "Backlog 1", .Failed, .Some(.Failed)), "failed"), (with_agent(21, 12, "Backlog 1", .Interrupted), "stopped"), (with_agent(21, 12, "Backlog 1", .Waiting, .Some(.Answer)), "waits for you")
+        (data.CardRow { background: true, ..with_agent(21, 12, "Backlog 1", .Completed) }, "working"), (data.CardRow { pulls: [pr(7)], ..with_agent(21, 13, "Backlog 1", .Completed) }, "finished")
+    ]
+    // Its menu can start one all the same.
+    for (over, state) in kinds { assert stands_with([over.clone(), part(22, 21)]) == ("Backlog 1: $state", true) }
+    assert stands_with([whole.clone(), part(22, 21)], true) == ("Backlog 1: starting", true)
+    // Nobody is there, or nobody any more.
+    assert stands_with([whole.clone(), part(22, 21)]) == ("", true) && stands_with([with_agent(21, 12, "Backlog 1", .Missing), part(22, 21)]) == ("", true)
+    // The nearest one counts, also over one without an agent.
+    let top = with_agent(21, 12, "Backlog 1", .Running)
+    assert stands_with([top.clone(), part(22, 21), part(23, 22)]) == ("Backlog 1: working", true)
+    assert stands_with([top.clone(), data.CardRow { parent: .Some(id(21)), issue: .Some("HRB-2"), ..with_agent(22, 12, "Nearer", .Completed) }, part(23, 22)]) == ("HRB-2: finished", true)
+    // The user has it, it is done, it has an agent, or two are each a part of the other.
+    assert stands_with([top.clone(), data.CardRow { hands_off: true, ..part(22, 21) }]) == ("", false) && stands_with([top.clone(), part(22, 21, 14)]) == ("", false)
+    assert stands_with([top.clone(), data.CardRow { parent: .Some(id(21)), ..with_agent(22, 12, "Own", .Completed) }]) == ("", false)
+    assert stands_with([part(21, 22), part(22, 21)]) == ("", true)
+    let long = data.CardRow { title: "Everything the harbour master asked for", ..top }
+    assert stands_with([long, part(22, 21)]).0 == "Everything the harbour m…: working"
+}
+
+test "a card in review says so, and one that is done can't start an agent" {
+    let p = page([row(21, 13, "Paint the pier"), row(22, 14, "Moor the ferry"), row(23, 12, "Dig")])
+    p.board.t3 = .Some(json.keep(data.T3Workspace { project_id: base.TextId { text: "p-1" }, project_title: "harbour", workspace_root: "/made-up/harbour" }))
+    let all = columns(p, Site { shows_done: true, ..site() })
+    assert all[2].cards[0].in_review && all[2].cards[0].agent == .None { can_start: true }
+    assert !all[3].cards[0].in_review && all[3].cards[0].agent == .None { can_start: false } && !all[1].cards[0].in_review
+}
+
 test "failed cards come before questions, and those before what is the user's turn" {
     let p = page([
         with_agent(21, 11, "Look at it", .Completed, .Some(.Look)), with_agent(22, 11, "Which rope", .Waiting, .Some(.Answer), "Which rope?")
@@ -177,7 +220,7 @@ test "a picked mission shows its cards alone and says how far it is" {
     let p = page([data.CardRow { mission: .Some(id(30)), ..row(21, 11, "Paint") }, row(22, 11, "Dig")])
     let mission = data.MissionRow { done: 1, cards: 2, mission: data.Mission { goal: "", id: id(30), title: "Season start" } }
     let with = Site { mission: .Some(mission.clone()), ..site() }
-    assert bar(p, with).mission == .Some(board.MissionShown { id: id<base.of.Mission>(30).text(), title: "Season start", cards: 2, done: 1 })
+    assert bar(p, with).mission == .Some(board.MissionShown { id: id<base.of.Mission>(30).text(), title: "Season start", cards: 2, done: 1, hidden: 1 })
     let cards = columns(p, with)[0].cards
     assert cards.len() == 1 && cards[0].title == "Paint"
 }
@@ -197,13 +240,23 @@ test "Linear says its project, then when it synced, then what failed" {
     assert !bar(page([]), site(), 0, true).syncing
 }
 
-test "the line names the repository, and whether cards move on their own" {
+test "the line says where agents work only when that is another project or branch than usual, and whether cards move on their own" {
     let p = page([])
     let t3 = data.T3Workspace { project_id: base.TextId { text: "p-1" }, project_title: "harbour", workspace_root: "/made-up/harbour" }
-    p.board.t3 = .Some(json.keep(t3.clone()))
-    assert (bar(p, site()).repo, bar(p, site()).repo_help) == ("harbour (main)", "Cards move on their own as their agents work")
-    p.board.t3 = .Some(json.keep(data.T3Workspace { auto_move_cards: false, ..t3.clone() }))
-    assert bar(p, site()).repo_help == "Cards stay where you put them"
+    let table: [(str, str, str, str); 7] = [
+        ("Harbour", "harbour", "main", ""), ("Harbour App", "harbour-app", "master", ""), ("Harbour", "harbour", "develop", "Agents start from develop")
+        ("Season", "harbour", "main", "Agents work in harbour"), ("Season", "harbour", "develop", "Agents work in harbour, from develop"), ("Harbour", "", "main", ""), ("Harbour", "harbour", "", "")
+    ]
+    for (name, project, branch, says) in table {
+        p.board.name = name.clone()
+        p.board.t3 = .Some(json.keep(data.T3Workspace { project_title: project.clone(), base_branch: branch.clone(), ..t3.clone() }))
+        std.test.assert_eq("$name $project $branch", bar(p, site()).repo, says)
+        assert (bar(p, site()).repo_help == "") == (says == "")
+    }
+    p.board.t3 = .Some(json.keep(data.T3Workspace { base_branch: "develop", ..t3.clone() }))
+    std.test.assert_eq("help", bar(p, site()).repo_help, "New agents work in harbour and begin at its branch develop. Cards move on their own as their agents work. Board Settings has both.")
+    p.board.t3 = .Some(json.keep(data.T3Workspace { auto_move_cards: false, base_branch: "develop", ..t3.clone() }))
+    assert bar(p, site()).repo_help.contains("Cards stay where you put them.")
 }
 
 priv fn captain(needs_user: bool, status: data.AgentStatus) -> board.CaptainIs {

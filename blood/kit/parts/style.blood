@@ -113,5 +113,11 @@ fn unseen() -> ui.Style {
     ui.Style { bg: .Some(clear), hover_bg: .Some(clear), pressed_bg: .Some(clear), color: .Some(clear), pad: ui.Insets.zero(), radius: RADIUS_MD }
 }
 
+/// A button over something else that says what it is, as large as its box. Only its edge shows, while it has the keyboard.
+pub fn unseen_button<Msg>(mut v: ui.View<Msg>, label: str, t: Theme, move msg: Msg) {
+    let look = ui.Style { hover_bg: .Some(t.wash(0.06)), pressed_bg: .Some(t.wash(0.10)), ..unseen() }
+    v.button_box("press", label, .Fill, .Fill, v.style(look.with_focus_for(v.scope_id().child("press"))), move msg)
+}
+
 /// "1 PR", "3 PRs": how every count is written and read out.
 pub fn counted(count: u64, noun: str) -> str { if count == 1 { "1 $noun" } else { "$count ${noun}s" } }

@@ -23,7 +23,7 @@ priv fn with_rex() -> data.Settings {
 }
 priv fn rig_with(move page: data.BoardPage, settings: data.Settings) -> Rig {
     let t = kit.Theme.new(.Dark)
-    let r = rig_of(Screen.new(ui.key("window").child("sheet"), 10, page, 1, settings, t), t, page.clone())
+    let r = rig_of(Screen.new(ui.key("window").child("sheet"), 10, page, 1, settings, t, ui.key("window").child("over")), t, page.clone())
     r.go(.Agents)
     r
 }
@@ -198,6 +198,13 @@ test "each role has a model of T3's or the one of the settings, and one that fai
     r.press("Minion model")
     r.press("Use Settings")
     assert r.saves().is_empty()
+    // Typing in the model combobox filters and Return selects the matching model.
+    r.press("Captain model")
+    assert r.w.focused() == r.a.s.combo.field_id()
+    r.input(.Commit { text: "opus" })
+    assert r.a.s.combo.shown_labels() == ["Opus"]
+    r.input(.Key { key: .Enter, mods: ui.Mods {} })
+    assert !r.a.s.has_menu() && r.a.s.draft.agents.model(.Captain) == .Some(data.T3Model { provider: "claude", model: "opus" })
 }
 
 test "a board in Rex keeps what the sheet doesn't show, and a wrong model can't be saved" {

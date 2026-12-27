@@ -23,7 +23,7 @@ priv fn is_back(msg: Msg) -> bool { msg is .Front { is: true } | .Reopened | .Ch
 priv fn is_by_hand(msg: Msg) -> bool {
     match msg {
         .Home { what } => !(what is .Sure { .. })
-        .Do { .. } | .Side { .. } | .Bridge { .. } | .Cards { .. } | .Card { .. } | .Panel { .. } | .Missions { .. } | .Inbox { .. } | .Pulls { .. } | .Queue { .. } | .Prefs { .. } | .Workshop { .. } | .Command { .. } | .Voice { .. } | .Chat { it: .Typed { .. } } | .Front { .. } | .Closed => true
+        .Do { .. } | .Side { .. } | .Bridge { .. } | .Cards { .. } | .Card { .. } | .Panel { .. } | .Missions { .. } | .Inbox { .. } | .Pulls { .. } | .Queue { .. } | .Prefs { .. } | .Workshop { .. } | .Command { .. } | .Voice { .. } | .Took { .. } | .Chat { it: .Typed { .. } } | .Front { .. } | .Closed => true
         _ => false
     }
 }
@@ -74,6 +74,7 @@ priv fn Window.leaves_home(mut w: Window, place: screens.home.Place) {
         .Mission { board, mission } => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))
         .App { card } => w.show_app(card)
         .Page { url } | .Pull { url } => w.open_web(url)
+        .Agents(board) => w.heads(.Some(.Board(board)), .Some(.Working))
     }
 }
 

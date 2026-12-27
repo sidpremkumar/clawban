@@ -37,10 +37,12 @@ fn MissionsScene.on(mut on: MissionsScene, move what: screens.missions.In, mut c
     for one in std.mem.replace(mut on.s.outs, []) {
         let .Do(.Mission(command)) = one else { continue }
         let .Some(id) = command.mission() else { continue }
-        let over = command is .Approve { .. } | .Cancel { .. } | .FinishAnyway { .. }
+        let over = command is .Approve { .. } | .Cancel { .. } | .FinishAnyway { .. } | .MarkDone { .. }
         for i in 0..on.page.missions.len() { if on.page.missions[i].mission.id == id {
             if over { on.page.missions[i].mission.phase = .Done }
             if command is .SyncToLinear { on: syncs, .. } { on.page.missions[i].mission.sync_to_linear = syncs }
+            if command is .Reopen { .. } { on.page.missions[i].mission.phase = .Checks }
+            if command is .SetAutonomy { autonomy, .. } { on.page.missions[i].mission.autonomy = autonomy }
             if command is .SendBack { .. } { on.reviewed(i) }
             // A build that was let go asks no more, and one whose change is decided comes to its closing checks.
             if command is .Continue { .. } { let left = on.page.missions[i].next.filter({ press => !(press is .Continue { .. }) }); on.page.missions[i].next = move left }

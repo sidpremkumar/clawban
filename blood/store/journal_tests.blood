@@ -160,3 +160,10 @@ test "a journal in the file comes back with its rows, and what was forgotten or 
         assert numbers(last.of(POND)) == [1, 3] && last.of(LAKE) == j.of(LAKE)
     }
 }
+
+test "with every row gone, as when the last board was deleted, the numbers go on where they were" {
+    let j = Journal.open([], .None, .Some(7)).0
+    assert j.last() == 7 && told(mut j, POND, "Dig").seq == 8
+    // Nothing that the user saw before counts for the new one.
+    assert !j.seen().has(8)
+}

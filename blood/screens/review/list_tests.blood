@@ -74,7 +74,7 @@ priv fn Rig.tab(mut r: Rig, filter: Which) {
 priv fn Rig.says(r: Rig, words: str) -> bool { hands.says(r.w).contains(hands.spoken(words)) }
 priv fn Rig.numbers(r: Rig) -> str { std.text.join(["${(data.pull_parts(url) ?? ("", 0)).1}" for url in r.a.s.urls], " ") }
 fn wished(mut outs: Vec<Wish>) -> str {
-    std.text.join([match one { .ToPage => "to the page", .Reviews => "settings", .Viewed { files, .. } => "viewed ${std.text.join(files, " ")}", .Pull(url) => "pull $url", .Web(url) => "web $url", .Link(url) => "link $url", .Linear(url) => "linear $url", .Copy(text) => "copy $text", .Mention(words) => "mention $words", .Again(_) => "again", .Anew(_) => "anew", .Card(card) => if card == id(4) { "card 4" } else { "card" }, .Do { n, .. } => "do $n", .Box { slot, .. } => "box $slot" } for one in std.mem.replace(mut outs, [])], "; ")
+    std.text.join([match one { .ToPage => "to the page", .Reviews => "settings", .Viewed { files, .. } => "viewed ${std.text.join(files, " ")}", .Pull(url) => "pull $url", .Web(url) => "web $url", .Link(url) => "link $url", .Linear(url) => "linear $url", .Copy(text) => "copy $text", .Mention(words) => "mention $words", .Again(_) => "again", .Anew(_) => "anew", .More(_) => "more", .Card(card) => if card == id(4) { "card 4" } else { "card" }, .Do { n, .. } => "do $n", .Box { slot, .. } => "box $slot" } for one in std.mem.replace(mut outs, [])], "; ")
 }
 priv fn Rig.outs(mut r: Rig) -> str { wished(mut r.a.s.outs) }
 
@@ -420,4 +420,22 @@ test "the user's own are apart from those that wait for a review, one with unsen
     r.a.s.refused(data.GH_SIGNED_OUT)
     r.settle()
     assert r.says("isn't signed in. Run `gh auth login` in Terminal")
+}
+
+test "reviews can be disabled, show the active GitHub filter, and load more chunks" {
+    let r = rig([row(a_pull(1, "First"))], [])
+    r.a.s.scope = .ReviewRequested
+    r.a.s.filter_text = "-author:app/dependabot"
+    r.a.s.take(.AllPulls, .AllPulls(data.PullsPage { repos: [data.RepoPulls { repo: "acme/garden", is_cut: true, pulls: [row(a_pull(1, "First"))] }], has_more: true }))
+    r.settle()
+    assert r.says("GitHub filter: Review requested · -author:app/dependabot") && r.says("Load more")
+    r.press("Load more")
+    assert r.outs() == "more" && r.a.s.is_loading_more
+    // Turning reviews off stops reads and offers a one-click re-enable button.
+    r.a.s.enabled = false
+    r.w.invalidate()
+    r.settle()
+    assert r.a.s.reads().is_empty() && r.says("Reviews are turned off")
+    r.press("Enable Reviews")
+    assert r.outs() == "do 0"
 }

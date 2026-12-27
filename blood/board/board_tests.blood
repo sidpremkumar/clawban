@@ -504,27 +504,40 @@ test "new cards over those on screen don't move them" {
 }
 
 priv fn Rig.types(mut r: Rig, text: str) { r.input(.Commit { text: text.clone() }) }
+/// The box of a card's title has this text now, which takes so much height.
+priv fn Rig.titles(mut r: Rig, text: str, height: f32 = 20.0) { r.title(.Text { edit: 99, text: text.clone(), links: [], from: text.len(), to: text.len(), height }) }
+/// The box heard something. Through a view, so that it can move the focus.
+priv fn Rig.title(mut r: Rig, move heard: kit.composer.Heard) {
+    let cmds = ui.Cmds.new<In>()
+    r.a.b.on(.Title { heard: move heard }, mut cmds)
+    let goes = hands.focuses(mut cmds)
+    if goes.len() > 0 { r.input(.Focus { id: goes[goes.len() - 1] }) } else { r.settle() }
+}
+priv fn Rig.orders(mut r: Rig) -> Vec<kit.composer.Order> { r.a.b.box_orders(r.a.t) }
 
 test "a title is edited where it stands: Return and leaving save it, Escape doesn't" {
     let r = rig(cols([2]))
     let on: Part = .Card { at: Slot { col: 0, ix: 0 } }
-    for (key, title) in [(ui.KeyIn.Enter, "New name"), (.Escape, "Card a0"), (.Tab, "New name")] {
+    for (heard, title) in [(kit.composer.Heard.Return, "New name"), (.Submit, "New name"), (.Escape, "Card a0"), (.Blur, "New name")] {
         r.a.b.cols[0].cards[0].title = "Card a0"
         // Through a click on the card, so that the message comes from a view and can move the focus.
         r.input(.Focus { id: r.a.b.card_id(Slot { col: 0, ix: 0 }) })
         r.rename(on)
-        r.types("New name")
-        r.key(key)
+        r.title(.Focus)
+        r.titles("New name")
+        let leaves = heard == .Blur
+        r.title(heard.clone())
         assert r.a.b.cols[0].cards[0].title == title && r.a.b.editing is .None
+        assert leaves || r.w.focused() == r.a.b.card_id(Slot { col: 0, ix: 0 })
         let _ = r.outs()
     }
     // One that is empty, or as it was, changes nothing.
     r.a.b.cols[0].cards[0].title = "Card a0"
     r.rename(on)
-    r.types(" ")
-    r.key(.Enter)
+    r.titles(" ")
+    r.title(.Return)
     r.rename(on)
-    r.key(.Enter)
+    r.title(.Return)
     assert r.a.b.cols[0].cards[0].title == "Card a0" && r.outs().len() == 0
 }
 
@@ -554,13 +567,13 @@ test "new cards are typed one after another" {
     let r = rig(cols([0]))
     r.click(r.a.b.list_id(0).child("rows").child("strip").child(FOOT).child("new").child("add").child("press"))
     assert r.a.b.editing == .Some(.NewCard { col: 0 })
-    r.types("One")
-    r.key(.Enter)
-    r.types("Two")
-    r.key(.Enter)
+    r.titles("One")
+    r.title(.Return)
+    r.titles("Two")
+    r.title(.Return)
     assert r.outs() == [Out.Added { column: "a", title: "One" }, Out.Added { column: "a", title: "Two" }] && r.a.b.editing is .Some(_)
     // An empty title adds nothing.
-    r.key(.Enter)
+    r.title(.Return)
     assert r.a.b.editing is .None && r.outs().len() == 0
 }
 
@@ -645,6 +658,20 @@ test "long titles and larger text stay inside their card, and nothing runs over 
     }
 }
 
+test "however many cards work, one that waits for the user stands out more, unless the user wants those at work loud" {
+    let (r, col) = (rig(cols([1])), Column { id: "a", title: "A", color: kit.white(0.5) })
+    let id = r.a.b.card_id(Slot { col: 0, ix: 0 })
+    for mode in [kit.Look.Dark, .Light] {
+        let t = kit.Theme.new(mode)
+        let look: fn(Agent, bool, ui.Id, Column, kit.Theme) -> ui.Style = { agent, loud, id, col, t => face_style(Card { id: "x", title: "X", agent: agent.clone() }, id, col, FaceLook { loud }, t) }
+        let (rests, works, waits) = (look(.Quiet { says: "" }, false, id, col, t), look(.Working { since: "4m" }, false, id, col, t), look(.Waiting { asks: "", detail: "" }, false, id, col, t))
+        // The same surface as a card at rest, on an edge no wider.
+        assert works.bg == rests.bg && works.border_w == rests.border_w && works.border != rests.border
+        assert waits.border_w > works.border_w
+        assert look(.Working { since: "4m" }, true, id, col, t).bg != rests.bg
+    }
+}
+
 /// How many places for a thing that moves are on screen.
 priv fn Rig.movers(r: Rig, motion: kit.Motion) -> u64 {
     let n: u64 = 0
@@ -654,9 +681,12 @@ priv fn Rig.movers(r: Rig, motion: kit.Motion) -> u64 {
 
 priv fn one_card(move card: Card) -> Rig { rig([Column { id: "a", title: "A", color: kit.white(0.5), cards: [move card] }, Column { id: "b", title: "B", color: kit.white(0.5) }]) }
 
-test "a card at work has a claw and a light on its edge, and a board without one draws no frame by itself" {
+test "a card at work has a claw, and a light on its edge only for whoever wants it loud, and a board without one draws no frame by itself" {
     for (agent, works) in [(Agent.Starting, 1u64), (.Working { since: "4m" }, 1), (.Holding { says: "Waiting for a build" }, 0), (.Quiet { says: "" }, 0)] {
         let r = one_card(Card { id: "x", title: "X", agent: agent.clone() })
+        assert r.movers(.Claw) == works && r.movers(.Comet) == 0
+        r.a.b.loud = true
+        r.settle()
         assert r.movers(.Claw) == works && r.movers(.Comet) == works
         let light = r.rect(r.a.b.card_id(Slot { col: 0, ix: 0 }).child("light"))
         assert works == 0 || light == r.card(0, 0)
@@ -779,6 +809,48 @@ test "a card that is done stays for its stamp where the Done column is out of si
     r.a.b.sees_off([])
     r.a.b.show(with(false))
     assert r.a.b.cols[0].cards.len() == 3
+}
+
+/// Only a gross fault should break this: a search through all cards for each of them took 25 ms, and without it 0.1.
+test "with 5,000 cards an update is soon compared with what the board showed (timed)" {
+    let (r, all) = (rig([]), cols([1_000, 1_000, 1_000, 1_000, 1_000]))
+    r.a.b.moments = true
+    r.a.b.show(all.clone())
+    all[4].cards[999].finished = true
+    let start = std.perf.now_ns()
+    r.a.b.show(move all)
+    assert std.perf.now_ns() - start < 1_000_000_000
+}
+
+test "a card at the edge goes on scrolling while another card's moment waits for it, and the moment is seen after" {
+    let all = cols([3, 200])
+    for ix in 1..3u64 { all[0].cards[ix].agent = .Working { since: "4m" } }
+    let r = themed("blood", all.clone())
+    all[0].cards[1].agent = .Quiet { says: "Agent finished" }
+    all[0].cards[1].finished = true
+    r.a.b.show(all.clone())
+    r.frames(2)
+    assert r.a.b.moment("a1") == .Some(.Swept)
+    r.carry(0, 0, 326.0, 680.0)
+    all[0].cards[2].agent = .Quiet { says: "Agent finished" }
+    all[0].cards[2].finished = true
+    r.a.b.show(all.clone())
+    let seen = r.a.b.next_due()
+    // As the main loop does: a time that it has looked at once is no reason to look again.
+    for _ in 0..400u64 {
+        r.frames(1)
+        let due = r.a.b.next_due()
+        assert due is .Some(at) && at > r.now && due != seen
+        seen = due
+    }
+    assert r.a.b.lanes[1].list.offset() > 1_000.0 && r.a.b.moment("a2") is .None
+    r.drop()
+    let steps: u64 = 0
+    while r.a.b.moment("a2") is .None && steps < 600 { r.frames(1); steps += 1 }
+    assert r.a.b.moment("a2") == .Some(.Swept)
+    r.frames(1, 1500)
+    r.settle()
+    assert r.a.b.shows.len() == 0
 }
 
 /// All a screen reader comes by, a line each.
@@ -988,15 +1060,16 @@ test "what is typed stays when cards come over it or it goes to another column" 
         let r = rig(cols([2, 1]))
         r.input(.Focus { id: r.a.b.card_id(Slot { col: 0, ix: 1 }) })
         r.rename(.Card { at: Slot { col: 0, ix: 1 } })
-        r.types("New ")
+        r.title(.Focus)
+        r.titles("New ")
         let next = cols([2, 1])
         next[0].cards.insert(0, Card { id: "new", title: "New" })?
         if elsewhere { let card = next[0].cards.remove(2)?; next[1].cards.push(move card) }
         r.shows(move next)
         assert r.a.b.name.text.value == "New " && r.a.b.editing is .Some(_)
         if elsewhere { r.input(.Focus { id: r.a.b.field_id(.Name { of: .Card { at: Slot { col: 1, ix: 1 } } }) }) }
-        r.types("name")
-        r.key(.Enter)
+        r.titles("New name")
+        r.title(.Return)
         assert r.outs() == [Out.Renamed { card: "a1", title: "New name" }]
     }
 }
@@ -1007,8 +1080,8 @@ test "the field for new cards stays in sight in a column longer than the window"
     let field = r.a.b.field_id(.NewCard { col: 0 })
     r.input(.Focus { id: field })
     for i in 0..3 {
-        r.types("One more")
-        r.key(.Enter)
+        r.titles("One more")
+        r.title(.Return)
         r.shows(cols([41 + i]))
         let at = r.rect(field)
         assert at.w > 0.0 && at.y + at.h < 690.0
@@ -1017,6 +1090,66 @@ test "the field for new cards stays in sight in a column longer than the window"
     r.tell(.Cards { column: "a", what: .Home })
     r.shows(cols([50]))
     assert r.a.b.lanes[0].list.offset() == 0.0
+}
+
+test "the box of a title grows with its text up to a height, and a new card's stays in sight" {
+    let r = rig(cols([40]))
+    for add in [true, false] {
+        r.tell(if add { .Add { col: 0 } } else { .Rename { on: .Card { at: Slot { col: 0, ix: 39 } } } })
+        let field = r.a.b.field_id(if add { .NewCard { col: 0 } } else { .Name { of: .Card { at: Slot { col: 0, ix: 39 } } } })
+        let one = r.rect(field)
+        r.titles("A title of four lines", 70.0)
+        let four = r.rect(field)
+        r.titles("A title of a hundred", 1700.0)
+        let most = r.rect(field)
+        std.test.assert_eq("four lines", four.h, 70.0)
+        assert one.h > 0.0 && one.h < 40.0 && most.h > four.h && most.h < 200.0
+        if add { for at in [four, most] { assert at.y + at.h < 690.0 } }
+        r.title(.Escape)
+    }
+}
+
+test "the box of a title gets its text and look when it opens, and goes when it is done" {
+    let r = rig(cols([2]))
+    let _ = r.orders()
+    assert r.orders().is_empty()
+    r.rename(.Card { at: Slot { col: 0, ix: 1 } })
+    let all = r.orders()
+    assert all.view_of().any({ one => one is .Edit { parts, fresh: true, .. } && parts.len() == 1 && parts[0].text == "Card a1" })
+    assert all.contains(.SelectAll) && all.contains(.Focus) && all.view_of().any({ one => one is .Dress { .. } })
+    r.a.b.redress()
+    assert r.orders().view_of().any({ one => one is .Dress { .. } })
+    // Its card goes meanwhile.
+    r.shows(cols([1]))
+    assert r.orders() == [kit.composer.Order.Close] && r.a.b.editing is .None
+    r.a.b.redress()
+    assert r.orders().is_empty()
+    // The same box takes one new card after another, so the keyboard stays in it.
+    r.tell(.Add { col: 0 })
+    r.titles("One")
+    let _ = r.orders()
+    r.title(.Return)
+    let next = r.orders()
+    assert next.view_of().any({ one => one is .Edit { .. } }) && !next.contains(.Close) && r.a.b.name.text.value == ""
+    // A column's name has no such box.
+    r.title(.Escape)
+    let _ = r.orders()
+    r.rename(.Header { col: 0 })
+    assert r.orders().is_empty()
+}
+
+test "words for a new card wait in their box while the board is out of sight, and pasted lines are one title" {
+    let r = rig(cols([1]))
+    r.tell(.Add { col: 0 })
+    r.title(.Focus)
+    r.title(.Paste { text: "Mend\nthe pier" })
+    assert r.a.b.written() == .Some(("a", "Mend the pier"))
+    r.a.b.put_down(mut ui.Cmds.new<In>())
+    r.title(.Blur)
+    assert r.a.b.written() == .Some(("a", "Mend the pier")) && r.outs().is_empty()
+    r.title(.Focus)
+    r.title(.Blur)
+    assert r.a.b.written() is .None && r.outs() == [Out.Added { column: "a", title: "Mend the pier" }]
 }
 
 test "a collapsed column opens for a new card and for a new name" {
@@ -1176,6 +1309,38 @@ test "a line over the title when there is something for it, and the due date by 
         let body = r.a.b.card_id(Slot { col: 0, ix: 0 }).child("face").child("body")
         assert (r.rect(body.child("meta")).w > 0.0) == line && (r.rect(body.child("actions").child("due")).w > 0.0) == by_start
     }
+}
+
+test "a card that is with another one's agent has a line for it in place of Start, and one in review has neither" {
+    let start: Card = Card { id: "x", title: "X", agent: .None { can_start: true }, due: .Some(Due { text: "Friday" }) }
+    let with: Option<With> = .Some(With { name: "Backlog 1", state: "working" })
+    let slot = Slot { col: 0, ix: 0 }
+    for zoom in [0.7f64, 1.0, 1.8] {
+        let heights: Vec<f32> = []
+        for (card, starts) in [(start.clone(), true), (Card { with: with.clone(), ..start.clone() }, false), (Card { in_review: true, ..start.clone() }, false), (Card { in_review: true, can_take_over: true, ..start.clone() }, false)] {
+            let r = one_card(card.clone())
+            r.a.t = kit.Theme.new(.Dark, .Mac, kit.Zoom.nearest(zoom))
+            r.settle()
+            let body = r.a.b.card_id(slot).child("face").child("body")
+            let line = r.rect(body.child("with").child("card"))
+            assert (r.rect(body.child("actions").child("start")).w > 0.0) == starts && (line.w > 0.0) == card.with.is_some()
+            // The due date is said once.
+            assert (r.rect(body.child("meta")).w > 0.0) != (r.rect(body.child("actions").child("due")).w > 0.0)
+            assert card.with.is_none() || line.y + line.h <= r.card(0, 0).y + r.card(0, 0).h && line.x + line.w <= r.card(0, 0).x + r.card(0, 0).w
+            assert r.rect(body.child("works")).w <= 0.0 && r.rect(body.child("holds")).w <= 0.0
+            // The menu has it all the same.
+            assert r.a.b.card_menu<In>(slot, { what => what.clone() }).lines().contains("Start Agent in T3")
+            heights.push(r.card(0, 0).h)
+        }
+        assert heights[2] < heights[1] && heights[1] < heights[2] + 30.0 * zoom.to_f32()
+    }
+    // Before it is laid out it is guessed as high as it will be, about.
+    let bare = Card { id: "x", title: "X", issue: "HRB-1", agent: .None { can_start: true }, in_review: true }
+    for card in [bare.clone(), Card { with, in_review: false, ..bare.clone() }] { assert (guess(card) - one_card(card.clone()).card(0, 0).h).abs() < 12.0 }
+    let r = one_card(Card { with: .Some(With { name: "Backlog 1", state: "failed" }), ..start })
+    assert r.hears("with Backlog 1, failed") && r.a.b.card_menu<In>(slot, { what => what.clone() }).lines().contains("may already do this")
+    r.click(r.a.b.card_id(slot).child("face").child("body").child("with").child("card").child("press"))
+    assert r.outs() == [Out.Pressed { card: "x", what: .With }]
 }
 
 test "a stuck loop says its headline once" {

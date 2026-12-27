@@ -1,5 +1,5 @@
 /// Hold a key and speak: what a hold of the key goes through, from what native/voice.m says. The sound never leaves this Mac, and there is
-/// none without the key. Tests stand a `Voice` of their own in the place of `NativeVoice`, so that none hears or speaks.
+/// none without the key or a press on the microphone beside a box. Tests stand a `Voice` of their own in the place of `NativeVoice`, so that none hears or speaks.
 namespace shell
 
 /// What voice.m has to say, in its order there.
@@ -17,11 +17,16 @@ namespace shell
     Broke
     /// Clawban's own voice, or the user's program for it, begins and is done.
     Sounds, Quiet
-    /// Dictation begun by a press on a box's microphone button.
-    Began
+    /// Of the recording for a box to write in, and none of a hold's.
+    Box(Took)
 }
 
-/// Who hears. `Program` gets the sound as a file, and `Itself` is told of the key and listens for itself, or nobody may hear yet.
+/// What the window wants of the recording for a box. `Begin` keeps the sound for a program, and with `Hear` macOS writes it down itself.
+@derive(Copy, Eq) pub enum Take { Begin, End, Drop, Hear }
+/// What came of it. `Kept`: the sound is in the data folder. `Said`: all that macOS understood. `No` says why there is none.
+@derive(Eq) pub enum Took { Began, Kept, Said(str), No(str) }
+
+/// Who hears. `Program` gets the sound as a file. With `Itself` the app is only told of the key: nobody may hear yet.
 @derive(Copy, Eq) pub enum VoiceHears { Nobody, Apple, Program, Itself }
 
 /// The key that is held to speak. `Option` is either of the two.
@@ -30,12 +35,15 @@ namespace shell
 /// What the window wants of the voice, through `Ask.Voice`.
 @derive(Eq) pub enum VoiceAsk {
     Rules { hears: VoiceHears, speaks: bool, key: VoiceKey }
+    Record(Take)
     /// `quick` is the word that says that it heard: it goes before whatever is being said.
     Say { text: str, quick: bool = false }
     /// What the user's own program made of the words.
     Play
-    /// Button-triggered dictation for a box: start, stop and transcribe, or cancel.
-    Start, Stop, Cancel
+    /// Nothing more is said.
+    Hush
+    /// A hold of the key ends, and what was said is thrown away. A recording for a box goes on.
+    Cancel
 }
 
 pub service Voice {
@@ -56,10 +64,20 @@ pub layer NativeVoice: Voice needs { Native } {
     }
 }
 
+/// From here on the numbers are of the recording for a box.
+priv const OF_BOX: u64 = 32
+
 fn heard_of(kind: u64, text: str) -> Option<Heard> {
+    if kind > OF_BOX { return took(kind - OF_BOX, text).map({ move is => Heard.Box(move is) }) }
     match kind {
         1 => .Some(.Held), 2 => .Some(.LetGo), 3 => .Some(.Left), 4 => .Some(.Words(text.clone())), 5 => .Some(.All(text.clone())), 6 => .Some(.Recorded)
-        7 => .Some(.NoMicrophone), 8 => .Some(.NoSpeech), 9 => .Some(.NoModel), 10 => .Some(.Asked), 11 => .Some(.Broke), 12 => .Some(.Sounds), 13 => .Some(.Quiet), 14 => .Some(.Began), _ => .None
+        7 => .Some(.NoMicrophone), 8 => .Some(.NoSpeech), 9 => .Some(.NoModel), 10 => .Some(.Asked), 11 => .Some(.Broke), 12 => .Some(.Sounds), 13 => .Some(.Quiet), _ => .None
+    }
+}
+
+priv fn took(kind: u64, text: str) -> Option<Took> {
+    match kind {
+        5 => .Some(if text.trim() == "" { .No(NOTHING) } else { .Said(text.clone()) }), 6 => .Some(.Kept), 7 => .Some(.No(NO_MICROPHONE_FOR_BOX)), 8 => .Some(.No(NO_SPEECH)), 9 => .Some(.No(NO_MODEL)), 10 => .Some(.No(ASKED_FOR_BOX)), 11 => .Some(.No(BROKE_FOR_BOX)), 14 => .Some(.Began), _ => .None
     }
 }
 
@@ -81,8 +99,10 @@ pub const NO_MODEL: str = "This Mac has no speech model for your language, and C
 pub const NO_MICROPHONE: str = "Clawban can't use the microphone. Allow it in System Settings > Privacy & Security > Microphone, or type it here."
 priv const NO_SPEECH: str = "Clawban may not turn speech into text. Allow it in System Settings > Privacy & Security > Speech Recognition, or type it here."
 priv const BROKE: str = "This copy of Clawban can't listen. Type it here."
-priv const NO_WORDS: str = "I heard nothing. Press the microphone again to try once more."
-priv const ASKED_BOX: str = "macOS asks whether Clawban may listen. Allow it, then press the microphone again."
+priv const NOTHING: str = "Clawban heard nothing."
+priv const NO_MICROPHONE_FOR_BOX: str = "Clawban can't use the microphone. Allow it in System Settings > Privacy & Security > Microphone."
+priv const ASKED_FOR_BOX: str = "macOS asks whether Clawban may listen. Allow it, then press the microphone again."
+priv const BROKE_FOR_BOX: str = "This copy of Clawban can't record."
 priv fn asked(key: str) -> str { "macOS asks whether Clawban may listen. Then hold $key and say it again, or type it here." }
 pub fn silence(key: str) -> str { "I heard nothing. Hold $key while you speak, or type it here." }
 
@@ -90,26 +110,20 @@ pub struct PushToTalk {
     pub is: Speech = .Idle
     /// Whether an answer or a quick word is being said right now, which has nothing to do with a hold.
     pub speaks: bool = false
-    /// Whether the current speech was begun by a box's microphone button instead of holding the key.
-    pub for_box: bool = false
+    /// What came of the recording for a box, until somebody takes it.
+    pub took: Option<Took> = .None
     /// What the key is called, for the words that tell the user to hold it.
     pub key: str = "⌥"
 }
 
 pub fn Speech.is_busy(is: Speech) -> bool { is is .Listening(_) | .Transcribing { .. } }
 
-/// Takes what was said since the last time, one thing for each call. True when `is` or `speaks` tells something new.
+/// Takes what was said since the last time, one thing for each call. True when `is`, `speaks` or `took` tells something new.
 pub fn PushToTalk.next(mut p: PushToTalk) -> bool needs { Voice } {
     let .Some(heard) = Voice.next() else { return false }
     // A second hold gives up what the first one still waits for.
     if heard == .Held {
         Voice.open()
-        p.for_box = false
-        p.is = .Listening("")
-        return true
-    }
-    if heard == .Began {
-        p.for_box = true
         p.is = .Listening("")
         return true
     }
@@ -117,19 +131,23 @@ pub fn PushToTalk.next(mut p: PushToTalk) -> bool needs { Voice } {
         p.speaks = heard == .Sounds
         return true
     }
+    if heard is .Box(what) {
+        p.took = .Some(what.clone())
+        return true
+    }
     // The end of a hold that was given up.
     if !p.is.is_busy() { return false }
     p.is = match heard {
-        .Held | .Began | .Sounds | .Quiet => return false
+        .Held | .Sounds | .Quiet | .Box(_) => return false
         .LetGo => .Transcribing {}
         .Left => .Cancelled
         .Words(text) => if p.is is .Listening(_) { .Listening(text) } else { return false }
-        .All(text) => if text.trim() == "" { .Denied(if p.for_box { NO_WORDS } else { silence(p.key) }) } else { .Ready(text) }
+        .All(text) => if text.trim() == "" { .Denied(silence(p.key)) } else { .Ready(text) }
         .Recorded => .Transcribing { is_recorded: true }
         .NoMicrophone => .Denied(NO_MICROPHONE)
         .NoSpeech => .Denied(NO_SPEECH)
         .NoModel => .ModelMissing
-        .Asked => .Denied(if p.for_box { ASKED_BOX } else { asked(p.key) })
+        .Asked => .Denied(asked(p.key))
         .Broke => .Denied(BROKE)
     }
     true
@@ -143,9 +161,9 @@ fn do_voice(ask: VoiceAsk) needs { Native } {
             Native.voice_rules(match hears { .Nobody => 0, .Apple => 1, .Program => 2, .Itself => 3 }, if speaks { 1 } else { 0 }, match key { .Option => 0, .RightOption => 1, .Fn => 2 })
         }
         .Say { text, quick } => Native.voice_say(std.bytes.of_str(text), if quick { 1 } else { 0 })
+        .Record(what) => Native.voice_record(match what { .Begin => 1, .End => 2, .Drop => 3, .Hear => 4 })
         .Play => Native.voice_play()
-        .Start => Native.voice_start()
-        .Stop => Native.voice_stop()
+        .Hush => Native.voice_hush()
         .Cancel => Native.voice_cancel()
     }
 }

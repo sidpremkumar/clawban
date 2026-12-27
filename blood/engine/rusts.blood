@@ -1,4 +1,4 @@
-/// The Rust app kept its unsent messages in `outbox.json`, which `store` has under [[store.RUST_OUTBOX]]. After a change to this app they are
+/// The older app kept its unsent messages in `outbox.json`, which `store` has under [[store.RUST_OUTBOX]]. After a change to this app they are
 /// taken into the boards once, given up: they are shown, and go out only when the user says so. Then what was in the file goes.
 ///
 /// Any of them may have arrived. The file is from before the last send, so when that was cut off, what was on its way stands there
@@ -60,7 +60,7 @@ priv fn Owner.take(mut o: Owner, at: base.Moment) needs { Rules, Saves } fails {
     let lost: Moves = Moves.new(next.value, o.on_way, o.redactor)
     for b in batches {
         let .Some((board, seat)) = seat_of(next.value, base.TextId<base.of.Thread> { text: b.thread.clone() }) else {
-            // The Rust app forgets them too, but not without a word here. What they say isn't for a log.
+            // The older app forgets them too, but not without a word here. What they say isn't for a log.
             lost.log(at, "${b.lines.len()} unsent message(s) of the older Clawban left out: no board has the thread ${b.thread} any more")
             continue
         }

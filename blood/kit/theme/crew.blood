@@ -1,0 +1,42 @@
+/// The captain's crew: the blocks of the app's icon, alive, each for a kind of work.
+namespace kit
+
+/// Who stands for a kind of work. shell/native/crew.m has them in this order.
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Hand {
+    /// Yellow, with a hammer: it builds.
+    Shipwright
+    /// Purple, with a spyglass: it reviews, or hunts a bug.
+    Lookout
+    /// Green, with a rope and a patch on a plank: it mends a failed check or a conflict.
+    Bosun
+    /// Blue, with a chart and a compass: it plans, reads or finds out.
+    Navigator
+}
+
+pub fn Hand.name(is: Hand) -> str { match is { .Shipwright => "Shipwright", .Lookout => "Lookout", .Bosun => "Bosun", .Navigator => "Navigator" } }
+
+/// A dry word from the ship before what an empty place says. Only where nothing is wrong and nothing is asked, and not where a creature has its own.
+pub fn Theme.dry(t: Theme, pun: str, says: str) -> str { if t.traits.creature is .None { "$pun $says" } else { says.clone() } }
+
+/// So many of them have a place, and the rest are a number.
+pub const PLACES: u64 = 4
+
+/// How wide one place is in a strip of this height. crew.m has the same.
+pub fn hand_wide(high: f32) -> f32 { high * 28.0 / 44.0 }
+
+/// Everybody in one strip with room for `places`. `at` says who stands at each of the [[PLACES]] and whether the one before them there was an odd one:
+/// the next of the same kind is somebody else, and the claw takes the one away and brings the other. With another `ship` they are simply there.
+pub fn crew<Msg>(mut v: ui.View<Msg>, key: str, at: [Option<(Hand, bool)>], ship: bool, places: u64, high: f32, t: Theme) {
+    if !t.traits.avatar || places == 0 { return }
+    moving(mut v, key, .Crew, .Accent, pt(hand_wide(high) * places.to_f32()), pt(high), crew_number(at, ship))
+    v.decorative()
+}
+fn crew_number(at: [Option<(Hand, bool)>], ship: bool) -> f32 {
+    let n: u64 = if ship { 1 } else { 0 }
+    for i in 0..PLACES {
+        let here: u64 = if i < PLACES && at[PLACES - 1 - i] is .Some((hand, odd)) { 1 + std.arena.Ordinal.index(hand) + (if odd { PLACES } else { 0 }) } else { 0 }
+        n = n * 9 + here
+    }
+    n.to_f32()
+}

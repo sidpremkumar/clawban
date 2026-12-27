@@ -4,12 +4,15 @@ namespace github
 /// What is read of each pull request, however often. A whole batch costs one point of the hour's 5,000.
 const F: str = "fragment F on PullRequest{number url title body state isDraft reviewDecision additions deletions headRefName headRefOid createdAt mergedAt mergeable isInMergeQueue mergeQueueEntry{position} autoMergeRequest{enabledAt} labels(first:100){nodes{name color}} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"
 
+/// Same fields without `body`, used for list and queue searches so hundreds of PRs don't pull megabytes of markdown.
+const F_LIST: str = "fragment FList on PullRequest{number url title state isDraft reviewDecision additions deletions headRefName headRefOid createdAt mergedAt mergeable isInMergeQueue mergeQueueEntry{position} autoMergeRequest{enabledAt} labels(first:100){nodes{name color}} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"
+
 /// The rest a list shows.
-const S: str = "fragment S on PullRequest{...F viewerDidAuthor updatedAt author{login} comments{totalCount} viewerLatestReview{state} viewerLatestReviewRequest{id} reviewThreads(last:50){nodes{isResolved comments(first:1){nodes{author{login}}}}}}"
+const S: str = "fragment S on PullRequest{...FList viewerDidAuthor updatedAt author{login} comments{totalCount} viewerLatestReview{state} viewerLatestReviewRequest{id} reviewThreads(last:50){nodes{isResolved comments(first:1){nodes{author{login}}}}}}"
 
 const LIMIT: str = "rateLimit{remaining resetAt}"
 
-const SEARCH: str = "query($$q:String!,$$after:String){$LIMIT search(query:$$q,type:ISSUE,first:50,after:$$after){nodes{...S} pageInfo{hasNextPage endCursor}}}$S$F"
+const SEARCH: str = "query($$q:String!,$$first:Int!,$$after:String){$LIMIT search(query:$$q,type:ISSUE,first:$$first,after:$$after){nodes{...S} pageInfo{hasNextPage endCursor}}}$S$F_LIST"
 
 const REVIEWERS: str = "query($$owner:String!,$$name:String!,$$after:String){$LIMIT repository(owner:$$owner,name:$$name){assignableUsers(first:100,after:$$after){nodes{login} pageInfo{hasNextPage endCursor}}}}"
 
@@ -32,7 +35,7 @@ fn by_name(pulls: Vec<PullId>, fields: str) -> str {
         let p = pulls[i]
         parts.push("p$i:repository(owner:\"${p.repo.owner}\",name:\"${p.repo.name}\"){pullRequest(number:${p.number}){...$fields}}")
     }
-    "query{${std.text.join(parts, " ")}}${if fields == "S" { S } else { "" }}$F"
+    "query{${std.text.join(parts, " ")}}${if fields == "S" { "$S$F_LIST" } else { F }}"
 }
 
 /// The five latest pull requests of each of `count` branches, whose names are the variables `b0`, `b1` and so on. Those of forks come too.

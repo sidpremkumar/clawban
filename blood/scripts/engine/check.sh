@@ -39,7 +39,7 @@ for right in get-task-allow cs.allow-dyld-environment-variables; do
 done
 ENGINE="$TMP/link/clawban-engine" CLAWBAN_HOME="$TMP/linked" check "started by a link, the engine still knows its own app" "$APP" kill 1
 ENGINE="$TMP/link/clawban-engine" WHY="take that from this program" check "and not the one beside the link" no "$TMP/link/clawban" kill 1
-check "what a program was started with is closed" "$APP" begins 99</dev/null
+MallocLargeCache=0 check "what a program was started with is closed, and what it starts isn't told how macOS keeps memory" "$APP" begins 99</dev/null
 # How it begins, refuses and ends, and that it quits at once while somebody outside doesn't answer. And whom it listens to, by who signed them.
 scripts/engine/trial/check.py --built || failed=1
 # In the longest folder that the workflow gives it, 75 letters, its sockets have the 103 that macOS takes. With one letter more it doesn't begin.

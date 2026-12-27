@@ -23,24 +23,25 @@ pub layer LocalVoice(home: str): outside.VoicePrograms needs { outside.Programs,
         all.push(copy.clone())
         try { files.Folder.open(home)?.save(ALLOWED, std.bytes.of_str(std.json.encode(all)))? } catch { files.Failed { .. } => fail outside.refused("Clawban couldn't save that.") }
     }
-    fn hear(tool: outside.VoiceTool) -> str fails { outside.Failed } {
+    fn hear(tool: outside.VoiceTool, model: data.VoiceSttModel) -> str fails { outside.Failed } {
         let folder: str = "$home/${outside.VOICE_FOLDER}"
-        let came: Result<str, outside.Failed> = try { heard_by(home, folder, tool)? }
+        let came: Result<str, outside.Failed> = try { heard_by(home, folder, tool, model)? }
         let _ = (try std.sys.Fs.remove("$folder/${outside.VOICE_HEARD}")).is_ok()
         came?
     }
-    fn speak(tool: outside.VoiceTool, text: str) fails { outside.Failed } {
+    fn speak(tool: outside.VoiceTool, text: str, voice: data.VoiceTtsVoice) fails { outside.Failed } {
         is_allowed_to_run(home, tool)?
-        let _ = ran_well(tool.run("$home/${outside.VOICE_FOLDER}", base.cut(base.without_secrets(base.in_a_line(text), []), VOICE_READS)))?
+        let _ = ran_well(tool.run("$home/${outside.VOICE_FOLDER}", base.cut(base.without_secrets(base.in_a_line(text), []), VOICE_READS), .Default, voice))?
     }
 }
 
-priv fn heard_by(home: str, folder: str, tool: outside.VoiceTool) -> str needs { outside.Programs, outside.Hashes, std.sys.Fs } fails { outside.Failed } {
+priv fn heard_by(home: str, folder: str, tool: outside.VoiceTool, model: data.VoiceSttModel) -> str needs { outside.Programs, outside.Hashes, std.sys.Fs } fails { outside.Failed } {
     is_allowed_to_run(home, tool)?
-    if tool == .WhisperCli && !(std.sys.Fs.exists("$folder/${outside.WHISPER_MODEL}") ?? false) { fail outside.Failed { fault: .NotReady, why: "whisper.cpp has no model yet. Put one into Clawban's data folder as ${outside.VOICE_FOLDER}/${outside.WHISPER_MODEL}." } }
+    let model_file: str = outside.whisper_model_file(model)
+    if tool == .WhisperCli && !(std.sys.Fs.exists("$folder/$model_file") ?? false) { fail outside.Failed { fault: .NotReady, why: "whisper.cpp has no model yet. Put one into Clawban's data folder as ${outside.VOICE_FOLDER}/$model_file." } }
     // Whoever holds the key again at once has the first sound taken away.
     if !(std.sys.Fs.exists("$folder/${outside.VOICE_HEARD}") ?? false) { fail outside.refused("The sound is gone. Say it again.") }
-    base.cut(base.in_a_line(ran_well(tool.run(folder))?).trim(), VOICE_HEARS)
+    base.cut(base.in_a_line(if tool == .Hex { hex_hears(folder)? } else { ran_well(tool.run(folder, "", model))? }).trim(), VOICE_HEARS)
 }
 
 priv fn is_allowed_to_run(home: str, tool: outside.VoiceTool) needs { outside.Programs, outside.Hashes, std.sys.Fs } fails { outside.Failed } {
@@ -56,7 +57,7 @@ priv fn ran_well(what: outside.Run) -> str needs { outside.Programs } fails { ou
 
 /// The copy that would run now.
 priv fn copy_of(tool: str) -> outside.VoiceCopy needs { outside.Programs, outside.Hashes, std.sys.Fs } fails { outside.Failed } {
-    let .Some(path) = outside.Programs.find(tool) else { fail missing(tool) }
+    let .Some(path) = outside.Programs.find(tool) else { fail if tool == outside.VoiceTool.Hex.program() { outside.refused(data.NO_HEX) } else { missing(tool) } }
     let bytes: Vec<u8> = try { if std.sys.Fs.stat(path)?.len > LARGEST { [] } else { std.sys.Fs.read(path)? } } catch { std.sys.IoError { .. } => [] }
     if bytes.is_empty() { fail outside.refused("Clawban can't read $tool, so it doesn't run it.") }
     outside.VoiceCopy { tool: tool.clone(), path, sha256: std.enc.hex_str(outside.Hashes.sha256(bytes)) }

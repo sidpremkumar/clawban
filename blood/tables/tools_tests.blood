@@ -1,8 +1,16 @@
 /// Against the recorded list of the shipped server, in `samples/`.
 namespace tables
 
-/// Where the table differs from the recorded list on purpose, and why: the line as `lines` has it. None does so far.
-const ON_PURPOSE: [(str, str); 0] = []
+/// Where the table differs from the recorded list on purpose: the start of the line as `lines` has it, the recorded words, and ours.
+const ON_PURPOSE: [(str, str, str); 5] = [
+    // The board's settings say how a new mission begins.
+    ("start_mission.inputSchema.properties.autonomy.description = ", "Default pause_each_stage", "Leave it out unless they said so: the board's own setting decides then")
+    // A diagram's node can stand for a card.
+    ("canvas_publish.description = ", "detail?,group?}]", "detail?,group?,card?}]")
+    ("canvas_publish.description = ", "it explains how something works. ", "it explains how something works. A node that stands for a card (a mission's stage, a ticket) gets `card: '<card id>'`: its status then follows the card by itself and a press on it opens the card, so never set `status` by hand there or republish for it (a `status` beside `card` only counts while the card isn't on this board). ")
+    ("sketch.description = ", "status?,group?}]", "status?,group?,card?}]")
+    ("sketch.description = ", "running ones pulse, ", "running ones pulse, `card` (a card's id) makes a node follow that card's status by itself and open it on a press, ")
+]
 
 /// One line for each word of `value`, with the way to it. The order counts, but not that of the keys and of what is required.
 priv fn lines(value: std.json.Value, path: str, mut into: Vec<str>) {
@@ -24,16 +32,21 @@ test "the tools are the recorded ones, name by name and argument by argument" {
         let list = recorded("tools")?
         let ours = tools()
         assert ours.len() == 55 && list.len() == 55
-        let differs: Vec<str> = []
+        let (differs, meant): (Vec<str>, u64) = ([], 0)
         for i in 0..ours.len() {
             let (mine, theirs): (Vec<str>, Vec<str>) = ([], [])
             lines(std.json.Value.parse(ours[i].definition())?, "${ours[i].name}", mut mine)
             lines(list.at(i)?, "${ours[i].name}", mut theirs)
             assert theirs.len() > 2
+            for i in 0..theirs.len() { for (at, was, now) in ON_PURPOSE { if theirs[i].starts_with(at) && theirs[i].contains(was) {
+                theirs[i] = theirs[i].replace(was, now)
+                meant += 1
+            } } }
             for line in mine { if !theirs.contains(line) { differs.push("ours: $line") } }
             for line in theirs { if !mine.contains(line) { differs.push("recorded: $line") } }
         }
-        std.test.assert_eq("differences", differs, [line.clone() for (line, _) in ON_PURPOSE])
+        std.test.assert_eq("differences", differs, [])
+        assert meant == ON_PURPOSE.len()
     }
 }
 
