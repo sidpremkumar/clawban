@@ -59,6 +59,11 @@ pub fn NeedsYouPage.on(page: NeedsYouPage, board: base.Id<base.of.Board>) -> u32
 /// The pull requests of no board.
 pub fn NeedsYouPage.unlinked(page: NeedsYouPage) -> Vec<ActionItem> { [item.clone() for item in page.items if item.board_id.is_none()] }
 
+/// Every pull request waiting on the user at `at`, in order: the single source of truth shared by the Reviews badge and Reviews screen.
+pub fn NeedsYouPage.reviews(page: NeedsYouPage, at: base.Moment) -> Vec<ActionItem> {
+    [item.clone() for item in page.items if item.waits(at) && item.what is .Review { .. }]
+}
+
 pub fn NeedsYouPage.is_sound(page: NeedsYouPage) -> bool {
     let sum: u32 = page.unlinked_reviews
     for one in page.by_board.values_view() { sum += one }

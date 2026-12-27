@@ -81,10 +81,10 @@ priv fn Rig.outs(mut r: Rig) -> str { wished(mut r.a.s.outs) }
 test "the most urgent of a repository comes first, those of the boards before the others, and one with nothing to show says so" {
     let r = open()
     assert r.a.s.reads() == [.AllPulls]
-    std.test.assert_eq("rows", r.numbers(), "36 42 31 37 38 43 90")
-    assert r.a.s.lines.len() == 9
-    assert r.says("8 open") == false && r.says("7 open · 1 failing · 1 merged · 1 closed")
-    for (filter, numbers) in [(Which.NeedsReview, "42 31 90"), (.Mine, ""), (.Failing, "36"), (.Merged, "41"), (.Closed, "25"), (.All, "36 42 31 37 38 43 41 25 90")] {
+    std.test.assert_eq("rows", r.numbers(), "36 90 42 31 37 38 43")
+    assert r.a.s.lines.len() == 9 && r.says("Needs your attention (4)")
+    assert r.says("8 open") == false && r.says("4 need you · 7 open · 1 failing · 1 merged · 1 closed")
+    for (filter, numbers) in [(Which.NeedsYou, "36 90 42 31"), (.Mine, ""), (.Failing, "36"), (.Merged, "41"), (.Closed, "25"), (.All, "36 42 31 37 38 43 41 25 90")] {
         r.tab(filter)
         std.test.assert_eq("rows", r.numbers(), numbers)
     }
@@ -102,15 +102,15 @@ test "the most urgent of a repository comes first, those of the boards before th
     more.repos[1].is_cut = true
     r.tab(.Open)
     r.take(more)
-    std.test.assert_eq("rows", r.numbers(), "31 90")
-    assert r.a.s.lines.len() == 7 && r.says("No open pull requests") && r.says("GitHub has more open pull requests in this repository")
+    std.test.assert_eq("rows", r.numbers(), "90 31")
+    assert r.a.s.lines.len() == 6 && r.says("No open pull requests") && r.says("GitHub has more open pull requests in this repository")
     r.tab(.Merged)
     assert r.a.s.urls.is_empty() && r.says("Nothing here") && !r.says("No open pull requests")
     r.tab(.Open)
     r.a.s.query = ui.TextField { value: "pull" }
     r.a.s.relist()
     std.test.assert_eq("rows", r.numbers(), "90 31")
-    assert r.a.s.lines.len() == 4
+    assert r.a.s.lines.len() == 3
 }
 
 test "every word of the search has to be in the number, title, repository, branch or address" {
@@ -139,12 +139,12 @@ test "the keyboard goes through the rows, opens one, and copies its link" {
     r.to_rows()
     r.key(.Down)
     r.key(.Enter)
-    std.test.assert_eq("wishes", r.outs(), "pull ${address(42)}")
+    std.test.assert_eq("wishes", r.outs(), "pull ${address(90)}")
     r.key(.Char { ch: 'c' }, true)
-    std.test.assert_eq("wishes", r.outs(), "copy ${address(42)}")
-    assert r.a.s.copied.is_on(address(42)) && !r.a.s.copied.is_on(address(36))
+    std.test.assert_eq("wishes", r.outs(), "copy ${address(90)}")
+    assert r.a.s.copied.is_on(address(90)) && !r.a.s.copied.is_on(address(36))
     r.key(.End)
-    assert r.a.s.picked == address(90) && r.w.focused() == r.a.s.row_id(address(90))
+    assert r.a.s.picked == address(43) && r.w.focused() == r.a.s.row_id(address(43))
     r.key(.Down)
     r.key(.Home)
     r.key(.Up)
@@ -411,7 +411,7 @@ test "a pasted link opens its pull request, also one that no board has, and any 
 test "the user's own are apart from those that wait for a review, one with unsent words says so, and a signed out gh says what to run" {
     let own = data.Pull { mine: true, ..a_pull(44, "Move the gate") }
     let r = rig([row(own), row(a_pull(31, "Draw the chart"))], [])
-    for (filter, numbers) in [(Which.Mine, "44"), (.NeedsReview, "31"), (.Open, "44 31")] { r.tab(filter); std.test.assert_eq("rows", r.numbers(), numbers) }
+    for (filter, numbers) in [(Which.Mine, "44"), (.NeedsYou, "31"), (.Open, "31 44")] { r.tab(filter); std.test.assert_eq("rows", r.numbers(), numbers) }
     assert r.says("My PRs 1") && !r.says("Unsent")
     r.a.s.drafts = [data.pull_key(address(31))]
     r.w.invalidate()
@@ -420,6 +420,81 @@ test "the user's own are apart from those that wait for a review, one with unsen
     r.a.s.refused(data.GH_SIGNED_OUT)
     r.settle()
     assert r.says("isn't signed in. Run `gh auth login` in Terminal")
+}
+
+priv fn review_item(n: u64, title: str) -> data.ActionItem {
+    data.ActionItem { id: data.ActionId { subject: "pull:$n", generation: "1" }, verb: .Review, subject_id: address(n), blocking: false, what: .Review { url: address(n), title: title.clone() } }
+}
+
+test "needs your attention matches NeedsYouPage reviews 1:1 in count and membership" {
+    let r = open()
+    // Without NeedsYouPage, standalone List uses the same `Pull.asks_review` predicate (including failing CI, excluding already-reviewed).
+    std.test.assert_eq("fallback count", r.a.s.attention_count(), 4u64)
+    std.test.assert_eq("fallback urls", r.a.s.attention_urls(), [address(36), address(90), address(42), address(31)])
+    // With NeedsYouPage supplied: hidden or card-waiting PRs excluded by the engine leave the attention section, and extra review-board PRs join it.
+    let needs = data.NeedsYouPage.of([review_item(36, "Save a search and run it again"), review_item(90, "Light the pier"), review_item(95, "Board-only review")], base.Moment { ms: NOW })
+    let badge_items = needs.reviews(base.Moment { ms: NOW })
+    r.a.s.take_needs(badge_items)
+    r.settle()
+    std.test.assert_eq("badge matches count", r.a.s.attention_count(), badge_items.len())
+    assert r.says("Needs you 3") && r.says("Needs your attention (3)")
+    r.tab(.NeedsYou)
+    std.test.assert_eq("badge matches rows", r.numbers(), "36 95 90")
+    // Already-reviewed PRs do not appear in fallback attention either.
+    let reviewed = rig([row(data.Pull { reviewed: true, ..a_pull(12, "Already seen") }), row(a_pull(13, "Fresh ask"))], [])
+    std.test.assert_eq("reviewed excluded", reviewed.a.s.attention_count(), 1u64)
+    std.test.assert_eq("fresh only", reviewed.a.s.attention_urls(), [address(13)])
+}
+
+test "each attention PR renders its concrete reason label and primary action at the top of Reviews" {
+    let pulls: Vec<data.PullRow> = [
+        row(data.Pull { conflicts: .Some(true), ..a_pull(50, "Rebase me") })
+        row(data.Pull { checks: .Failing, ..a_pull(51, "Fix flaky spec") })
+        row(data.Pull { review: .ChangesRequested, ..a_pull(52, "Address feedback") })
+        row(data.Pull { review: .Approved, ..a_pull(53, "Ship it") })
+        row(a_pull(54, "Please look"))
+        row(data.Pull { mine: true, ..a_pull(55, "My own open PR") })
+    ]
+    let r = rig(pulls, [])
+    // Supply all five attention items to verify every concrete reason label + primary action renders above non-attention PR #55.
+    let items: Vec<data.ActionItem> = [review_item(50, "Rebase me"), review_item(51, "Fix flaky spec"), review_item(52, "Address feedback"), review_item(53, "Ship it"), review_item(54, "Please look")]
+    r.a.s.take_needs(items)
+    r.settle()
+    assert r.says("Needs your attention (5)")
+    // All five attention PRs appear at the top, strictly before non-attention open PR #55.
+    let urls = r.a.s.urls.clone()
+    assert urls.len() == 6 && urls[5] == address(55)
+    for reason in ["Merge conflict", "CI failed", "Changes requested", "Ready to merge", "Review requested"] {
+        std.test.assert_eq(reason, r.says(reason), true)
+    }
+    for action in ["Check CI", "Merge", "Review"] {
+        std.test.assert_eq(action, r.says(action), true)
+    }
+    // Pressing the primary action button on an attention PR opens that PR.
+    r.press("Check CI")
+    std.test.assert_eq("opened failing PR", r.outs(), "pull ${address(51)}")
+}
+
+test "switching between Needs you and All open preserves search query and Load more pagination" {
+    let r = open()
+    r.take(data.PullsPage { repos: [data.RepoPulls { repo: "acme/garden", is_cut: true, pulls: garden() }], rest: harbour(), has_more: true })
+    r.input(.Focus { id: r.a.s.search_id() })
+    r.type_in("search")
+    std.test.assert_eq("open filtered", r.numbers(), "36")
+    r.tab(.NeedsYou)
+    std.test.assert_eq("needs you keeps query", r.a.s.query.value, "search")
+    std.test.assert_eq("needs you filtered", r.numbers(), "36")
+    assert r.says("Load more")
+    r.tab(.Open)
+    std.test.assert_eq("back to open keeps query", r.a.s.query.value, "search")
+    r.press("Load more")
+    assert r.outs() == "more" && r.a.s.is_loading_more
+    // When nothing needs attention, Needs you shows a caught-up state with a one-click jump to All open.
+    let caught = rig([row(data.Pull { mine: true, ..a_pull(44, "My PR") })], [])
+    caught.tab(.NeedsYou)
+    assert caught.says("Nothing needs your attention") && caught.says("Show all open")
+    caught.press("Show all open")
+    std.test.assert_eq("switched to open", caught.numbers(), "44")
 }
 
 test "reviews can be disabled, show the active GitHub filter, and load more chunks" {

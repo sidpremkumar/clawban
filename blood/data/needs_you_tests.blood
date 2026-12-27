@@ -17,6 +17,13 @@ test "the boards' numbers and the unlinked reviews always add up to the total" {
     assert page.is_sound()
 }
 
+test "reviews returns only waiting review action items at the given moment" {
+    let r1 = ActionItem { id: ActionId { subject: "pull:1", generation: "1" }, verb: .Review, subject_id: "https://github.com/acme/garden/pull/1", blocking: false, what: .Review { url: "https://github.com/acme/garden/pull/1", title: "First" } }
+    let r2 = ActionItem { id: ActionId { subject: "pull:2", generation: "1" }, verb: .Review, board_id: .Some(nth<base.of.Board>(1)), board_name: "Garden", subject_id: "https://github.com/acme/garden/pull/2", blocking: false, held_until: .Some(base.Moment { ms: 1_000 }), what: .Review { url: "https://github.com/acme/garden/pull/2", title: "Second" } }
+    let page = NeedsYouPage.of([wait_of(1, .Some(1), .None), r1, r2], base.Moment { ms: 1_000 })
+    assert page.reviews(base.Moment { ms: 1_000 }).len() == 1 && page.reviews(base.Moment { ms: 1_001 }).len() == 2
+}
+
 test "a card that a coordinator has counts only once its time is over, without a new page" {
     let page = NeedsYouPage.of([wait_of(1, .Some(1), .Some(1_000)), wait_of(2, .Some(1), .None)], base.Moment { ms: 1_000 })
     assert page.total == 1 && page.items.len() == 2
