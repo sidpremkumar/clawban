@@ -330,3 +330,46 @@ test "an answer that is read aloud, or still to come, ends when the user dictate
         assert !r.a.window.command.bar.speaks && !r.a.window.command.bar.waits_answer && r.a.window.speaking.is_some()
     }
 }
+
+priv fn composer_wave_count(w: ui.Scene<Msg>, motion: kit.Motion) -> u64 {
+    let want = kit.moving_slot(motion, .Live)
+    let n: u64 = 0
+    for s in w.surfaces() { if s.slot_id == want { n += 1 } }
+    n
+}
+
+test "dictating into a chat or session composer shows the live reactive wave while listening and transcribing, and tears it down cleanly at rest" {
+    for in_session in [false, true] {
+        let r = at_box_with(in_session, voice_page(.Apple, true))
+        // At rest: zero wave surfaces.
+        assert composer_wave_count(r.w, .Listens) == 0 && composer_wave_count(r.w, .Thinks) == 0
+
+        // Start recording: reactive Listens wave mounts beside stop/cancel controls.
+        r.press(MIC)
+        assert composer_wave_count(r.w, .Listens) == 0 && composer_wave_count(r.w, .Thinks) == 0
+        r.took(.Began)
+        assert composer_wave_count(r.w, .Listens) == 1 && composer_wave_count(r.w, .Thinks) == 0
+        if !in_session {
+            let tools = r.a.window.panel.room_id().child("foot").child("chat").child("write").child("middle").child("box").child("in").child("tools")
+            let wave_id = tools.child("left").child("voice-wave")
+            let action_id = tools.child("stop").child("press")
+            let (.Some(wave), .Some(action)) = (r.w.rect_of(wave_id), r.w.rect_of(action_id)) else { assert false; return }
+            assert wave.w > 0.0 && wave.h > 0.0 && wave.x + wave.w <= action.x
+        }
+
+        // Stop recording: transitions to Thinks breathing wave while transcribing.
+        r.press("Stop dictation")
+        assert composer_wave_count(r.w, .Listens) == 0 && composer_wave_count(r.w, .Thinks) == 1
+
+        // Transcription finishes: wave tears down completely (0 GPU frames at rest).
+        r.took(.Said("Ship it."))
+        assert composer_wave_count(r.w, .Listens) == 0 && composer_wave_count(r.w, .Thinks) == 0 && r.written(in_session) == "Ship it."
+
+        // Cancelling recording tears down the wave immediately too.
+        r.press(MIC)
+        r.took(.Began)
+        assert composer_wave_count(r.w, .Listens) == 1
+        r.press("Cancel dictation")
+        assert composer_wave_count(r.w, .Listens) == 0 && composer_wave_count(r.w, .Thinks) == 0
+    }
+}

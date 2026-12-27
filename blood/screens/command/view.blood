@@ -272,32 +272,36 @@ priv const WAVE_HIGH: f32 = 72.0
 priv const WORDS_HIGH: f32 = 28.0
 /// Between the flat line and the edge of its card.
 priv const LINE_UP: f32 = 2.0
-priv const SMALL_WIDE: f32 = 320.0
+priv const VOICE_WIDE: f32 = 420.0
+priv const SMALL_WIDE: f32 = 360.0
 /// The flat line is of the ink of the words that it is under, and all else of the wave is live.
 priv fn kit.Motion.inks(moves: kit.Motion) -> kit.Tone { if moves == .Settles { .Text } else { .Live } }
 priv fn Voice.is_written(voice: Voice) -> bool { voice is .Transcribing | .Recorded }
 
-/// The wave over the words, while the bar is closed. It lies on the resting bar, or on the small one with `is_small`, whose line stays where
-/// it was: the bar grows up from its place at once, and the page behind it doesn't move.
+/// The floating wave over the words while the bar is closed, centered below the top bar so the page behind it never moves.
 pub fn draw_voice(mut v: ui.View<In>, key: str, s: Bar, t: kit.Theme, is_small: bool) {
     let .Some(moves) = s.wave() else { return }
     let says = if s.voice.live() == "" { Voice.Speaks(true).line() } else { s.voice.live() }
     let look = ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(t.color(.HairlineStrong)), radius: kit.RADIUS_LG }
     let foot = t.scaled(WORDS_HIGH)
-    v.stack(key, ui.Box { max_w: t.scaled(if is_small { SMALL_WIDE } else { RESTS_WIDE }), h: .Fixed { pt: kit.SPACE_SM + WAVE_HIGH + foot }, style: v.style(look) }) { mut v =>
-        v.col("words", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
-            v.row("line", ui.Box { h: .Fixed { pt: foot }, align: .Center, gap: kit.SPACE_MD, pad: ui.Insets.xy(kit.SPACE_LG, 0.0) }) { mut v =>
-                kit.symbol(mut v, "icon", if moves == .Speaks { "speaker.wave.2" } else { "mic" }, t.icon(.Meta), t.color(.Text))
-                let partial = if s.voice.is_written() { s.partial.clone() } else { "" }
-                if partial != "" { kit.one_line(mut v, "partial", partial, t.words(mut v, .Meta, .Text)) }
-                if partial == "" { kit.one_line(mut v, "says", says, t.words(mut v, .Meta, .Text)) } else { v.text("says", says, t.words(mut v, .Meta, .TextDim)) }
-                if s.hex_conflict && moves != .Speaks {
-                    v.space()
-                    kit.badge(mut v, "hex-hint", "Hex also uses ${s.key} · Settings → Voice", kit.BadgeLook { tint: .Some(t.shade(.Amber)), icon: "exclamationmark.triangle" }, t)
+    let wide = t.scaled(if s.hex_conflict && moves != .Speaks { RESTS_WIDE } else if is_small { SMALL_WIDE } else { VOICE_WIDE })
+    v.stack(key, ui.Box { max_w: wide, h: .Fixed { pt: kit.SPACE_SM + WAVE_HIGH + foot } }) { mut v =>
+        kit.draw_shadow(mut v, 14.0, 6.0, 0.35, .Some(kit.RADIUS_LG), t)
+        v.stack("card", ui.Box { w: .Fill, h: .Fill, style: v.style(look) }) { mut v =>
+            v.col("words", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
+                v.row("line", ui.Box { h: .Fixed { pt: foot }, align: .Center, gap: kit.SPACE_MD, pad: ui.Insets.xy(kit.SPACE_LG, 0.0) }) { mut v =>
+                    kit.symbol(mut v, "icon", if moves == .Speaks { "speaker.wave.2" } else { "mic" }, t.icon(.Meta), t.color(.Text))
+                    let partial = if s.voice.is_written() { s.partial.clone() } else { "" }
+                    if partial != "" { kit.one_line(mut v, "partial", partial, t.words(mut v, .Meta, .Text)) }
+                    if partial == "" { kit.one_line(mut v, "says", says, t.words(mut v, .Meta, .Text)) } else { v.text("says", says, t.words(mut v, .Meta, .TextDim)) }
+                    if s.hex_conflict && moves != .Speaks {
+                        v.space()
+                        kit.badge(mut v, "hex-hint", "Hex also uses ${s.key} · Settings → Voice", kit.BadgeLook { tint: .Some(t.shade(.Amber)), icon: "exclamationmark.triangle" }, t)
+                    }
                 }
             }
+            v.row("wave", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: kit.SPACE_LG, top: kit.SPACE_SM, right: kit.SPACE_LG, bottom: LINE_UP } }) { mut v => kit.moving(mut v, "all", moves, moves.inks(), .Fill, .Fill, foot - LINE_UP) }
         }
-        v.row("wave", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: kit.SPACE_LG, top: kit.SPACE_SM, right: kit.SPACE_LG, bottom: LINE_UP } }) { mut v => kit.moving(mut v, "all", moves, moves.inks(), .Fill, .Fill, foot - LINE_UP) }
     }
 }
 
