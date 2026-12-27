@@ -61,12 +61,14 @@ priv fn draw_acts(mut v: ui.View<In>, s: Screen, row: data.MissionRow, waits: bo
         small(mut v, "words", "The plan changed while you were reading. This is rev $revision now.", .AmberText, t)
         v.row("line", ui.Box {}) { mut v => kit.button(mut v, "read", "Read rev $revision", kit.ButtonLook { kind: .Primary }, t, .Newest) }
     } }
-    if s.own_at(id) is .Some(i) { kit.field(mut v, "note", "What's missing", s.own[i].note, kit.FieldLook { hint: "What's missing? (for Keep planning)" }, t, { move what => In.Note { mission: id, what: move what } }) }
+    // It does the same as on Home, so it is called the same.
+    let back = if blocked { data.SEND_BACK } else { "Keep planning" }
+    if s.own_at(id) is .Some(i) { kit.field(mut v, "note", "What's missing", s.own[i].note, kit.FieldLook { hint: "What's missing? (for $back)" }, t, { move what => In.Note { mission: id, what: move what } }) }
     let title = "Approve and make ${kit.counted(row.stages.len(), "card")}"
-    draw_pair(mut v, "acts", s.inside(), (title.clone(), "Keep planning"), t) { mut v, i =>
-        let tip = if blocked { "Blocked by plan review. Keep planning to resolve." } else if waits { "Waiting for the minion's 5-lens review on rev $revision." } else { "" }
+    draw_pair(mut v, "acts", s.inside(), (title.clone(), back.clone()), t) { mut v, i =>
+        let tip = if blocked { "The review blocked this plan, so it can't be approved." } else if waits { "Waiting for the minion's 5-lens review on rev $revision." } else { "" }
         if i == 0 { act_button(mut v, "approve", title, kit.ButtonLook { kind: s.kind(row, .Approve), tip }, s, id, .Approve, t) }
-        else { act_button(mut v, "keep", "Keep planning", kit.ButtonLook { kind: s.kind(row, .KeepPlanning) }, s, id, .SendBack, t) }
+        else { act_button(mut v, "keep", back, kit.ButtonLook { kind: s.kind(row, .KeepPlanning) }, s, id, .SendBack, t) }
     }
     if waits { kit.flow(mut v, "skip", s.inside(), 8.0, [kit.button_width(mut v, "Approve anyway", t), t.scaled(120.0)]) { mut v, i =>
         if i == 1 { small(mut v, "words", "Skip waiting for rev $revision review", .TextFaint, t); return }
@@ -75,7 +77,7 @@ priv fn draw_acts(mut v: ui.View<In>, s: Screen, row: data.MissionRow, waits: bo
         kit.button(mut v, "anyway", "Approve anyway", kit.ButtonLook { busy, disabled: !busy && !s.may(id, .ApproveAnyway) }, t, .Ask { mission: id, act: .ApproveAnyway, from })
     } }
     let linear = s.board is .Some(page) && page.board.linear is .Some(_)
-    small(mut v, "foot", if blocked { "The review blocked this plan. Keep planning to fix it." }
+    small(mut v, "foot", if blocked { "${data.PLAN_BLOCKED}. ${data.SEND_BACK} to fix it." }
         else if waits { "Waiting for the minion's 5-lens review to unlock Approve, or use Approve anyway to proceed now." }
         else if linear { "The cards sync to Linear as issues. Merging stays your call." } else { "Merging stays your call." }, .TextDim, t)
 }

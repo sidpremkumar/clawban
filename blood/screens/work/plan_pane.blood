@@ -75,7 +75,7 @@ fn acts_of(row: data.MissionRow) -> Vec<(str, Act)> {
     let out: Vec<(str, Act)> = []
     for one in row.next {
         match one {
-            .Plan => out.push(("Plan it", .Plan)), .Approve => out.push(("Approve plan", .Approve)), .SendBack => out.push(("Keep planning", .KeepPlanning)), .ApproveAnyway => out.push(("Approve anyway", .ApproveAnyway))
+            .Plan => out.push(("Plan it", .Plan)), .Approve => out.push(("Approve plan", .Approve)), .SendBack => out.push((if row.verdict == .Some(.Blocked) { data.SEND_BACK } else { "Keep planning" }, .KeepPlanning)), .ApproveAnyway => out.push(("Approve anyway", .ApproveAnyway))
             .ResolveAmendment => out.append_move([("Approve change", Act.TakeChange), ("Leave it as it was", Act.LeaveChange)])
             .Continue { wave, stages, .. } => out.push((data.continues(wave, stages), .Continue))
             .Rerun => out.push(("Run the checks again", .Rerun)), .FinishAnyway => out.push(("Finish anyway", .FinishAnyway)), .Reopen => out.push(("Reopen", .Reopen))
