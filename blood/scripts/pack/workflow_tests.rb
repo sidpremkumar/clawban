@@ -413,7 +413,8 @@ end
 # A run that ends, also one that was cancelled, starts the next check only when none waits that takes the PRs: else it would take the place of that one.
 CONFLICTS = [{ number: 6, writes: { "blood/mac/main.blood" => "other\n" } }, { number: 8 }]
 { "a PR's own run" => [{ id: 12, event: "pull_request", head_branch: "pr12", head_repository: { full_name: "o/r" } }, false],
-  "a check on main" => [{ id: 13, event: "workflow_dispatch", head_branch: "main", head_repository: { full_name: "o/r" } }, false],
+  "a check of the PRs on main" => [{ id: 13, event: "workflow_dispatch", head_branch: "main", display_title: "Check of the PRs that wait", head_repository: { full_name: "o/r" } }, false],
+  "only a check by hand of all of main, which takes no PR" => [{ id: 15, event: "workflow_dispatch", head_branch: "main", display_title: "CI", head_repository: { full_name: "o/r" } }, true],
   "only a fork's run, which takes no PR" => [{ id: 14, event: "pull_request", head_branch: "x", head_repository: { full_name: "somebody/r" } }, true] }.each do |what, (run, starts)|
   pull("one is left for the next check, and #{what} waits: #{starts ? "the next check starts" : "none is started"}", CHECKS, jobs: ALL_CI, others: CONFLICTS, waits: [run]) do |w|
     ok("  #{starts ? "started" : "not started, and it says why"}", (told(w).last == "started main's check") == starts && (starts || w.log.include?("A check of PRs already waits")), told(w))

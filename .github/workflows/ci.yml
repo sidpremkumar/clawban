@@ -18,6 +18,8 @@
 # PRs from forks get no CI: this repo is public, and their code would run on Sid's Mac. They never take a place in the line either.
 # Blood isn't installed on that Mac: each run fetches its own (blood/pack/toolchain.sh) and removes it.
 name: CI
+# A check of the PRs that wait has a name of its own, which "report" looks for: a run by hand of all of a branch has GitHub's usual one.
+run-name: ${{ inputs.bundle && 'Check of the PRs that wait' || '' }}
 
 on:
   pull_request:
@@ -252,7 +254,7 @@ jobs:
             local status many all=0
             for status in queued waiting pending requested; do
               many=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?status=$status&per_page=100" \
-                --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID and ((.event == \"pull_request\" and .head_repository.full_name == \"$GITHUB_REPOSITORY\") or (.event == \"workflow_dispatch\" and .head_branch == \"main\")))] | length") || return 1
+                --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID and ((.event == \"pull_request\" and .head_repository.full_name == \"$GITHUB_REPOSITORY\") or (.event == \"workflow_dispatch\" and .display_title == \"Check of the PRs that wait\")))] | length") || return 1
               all=$((all + many))
             done
             [ "$all" != 0 ]
