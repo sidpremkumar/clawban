@@ -98,11 +98,15 @@ says() { if "${@:2}"; then ok "$1"; else no "$1"; sed 's/^/        /' "$W/said";
 fine() { "$@" && clean; }
 stops() { local words="$1" was; was="$(state)"; shift; if in_world "$@"; then return 1; fi; grep -q -- "$words" "$W/said" && [ -z "$(writes)" ] && [ "$(state)" = "$was" ] && clean; }
 at() { git -C "$W/repo" "$@" >/dev/null 2>&1; }
+# copy FROM TO: a world of its own, whose programs are links to those of FROM. macOS looks at a program's file the first time it starts, for up to a
+# second on a busy Mac, and a copy is a new file to it: with a link that is once for all cases. No case writes into one, as the end looks.
+copy() { cp -Rc "$1" "$2" && (cd "$1" && find . -type f -perm -u+x -not -path '*/hooks/*') | while IFS= read -r one; do ln -f "$1/$one" "$2/$one" || exit 1; done; }
+programs() { (cd "$1" && find . -type f -perm -u+x -not -path '*/hooks/*' -exec shasum {} + | sort); }
 n=0
 # case_of WHAT COMMAND..: in a copy of the world $B, four at a time. What they say comes in this order.
 case_of() {
     n=$((n + 1)); local mine="$T/$n"
-    (cp -Rc "$B" "$mine" && mkdir "$mine/tmp" && W="$mine" && says "$@" >"$T/said$n"; [ -s "$T/said$n" ] || no "$1: said nothing" >"$T/said$n"; rm -rf "$mine") &
+    (copy "$B" "$mine" && mkdir "$mine/tmp" && W="$mine" && says "$@" >"$T/said$n"; [ -s "$T/said$n" ] || no "$1: said nothing" >"$T/said$n"; rm -rf "$mine") &
     [ $((n % 4)) != 0 ] || wait
 }
 
@@ -116,10 +120,12 @@ beta() {
 # text LINES: what the next release says of itself, on main.
 text() { printf '%s\n' "$@" >"$W/repo/blood/pack/release.txt" && at add -A && at commit -qm Text && at push -q origin main; }
 # The same world with a release and a beta in it, made once. The beta before it is of the time when older copies got files of their own, as is what they read on the beta track.
-P="$T/published" && cp -Rc "$B" "$P" && mkdir "$P/tmp" "$P/gh/v0.1.0" "$P/gh/v0.1.1" "$P/gh/beta-feed" &&
+base_programs="$(programs "$B")"
+P="$T/published" && copy "$B" "$P" && mkdir "$P/tmp" "$P/gh/v0.1.0" "$P/gh/v0.1.1" "$P/gh/beta-feed" &&
     jq -n --arg b "App: blood"$'\r\n'"Built from \`$(git -C "$R" rev-parse HEAD^)\`." '{tag_name: "v0.1.0", body: $b, prerelease: false, draft: false, n: -1}' >"$P/gh/v0.1.0/about.json" && echo '{"tag_name":"v0.1.1","body":"It\r\nApp: blood\r\n","prerelease":true,"draft":false,"n":0}' >"$P/gh/v0.1.1/about.json" &&
     echo '{"tag_name":"beta-feed","body":"","prerelease":true,"draft":false,"n":-9}' >"$P/gh/beta-feed/about.json" && echo '{"channel": "beta",  "sequence": 1}' | tee "$P/older.beta" >"$P/gh/beta-feed/beta.json" &&
     echo '{"channel": "stable",  "sequence": 1, "signature": "x"}' | tee "$P/older" >"$P/gh/v0.1.1/stable.json" && W="$P" in_world publish.sh && : >"$P/calls" && rm -r "$P/tmp" || { no "no beta to begin with: $(cat "$P/said")"; exit 1; }
+published_programs="$(programs "$P")"
 case_of "a beta: its prerelease first, the feed of the beta track last, and its app takes the feed" fine beta
 # told WORDS NOT: the page of the beta and both feeds have these words, and not those.
 told() { local f; for f in v0.1.2/about.json v0.1.2/appcast.xml beta-feed/appcast.xml; do grep -qF "$1" "$W/gh/$f" && ! grep -qF "$2" "$W/gh/$f" || return 1; done; }
@@ -140,7 +146,8 @@ dry() {
     [ "$(has CFBundleIdentifier) $(has CFBundleURLTypes.0.CFBundleURLSchemes.0)" = "dev.clawban.blood.pack clawban-pack" ] && [ "$(has SUPublicEDKey)" != "$public" ] && signed_by "$(has SUPublicEDKey)" "$W/out/appcast.xml" && rm -rf "$W/look"
 }
 # The real check.sh whole, for such an app does have an entitlement more.
-without_one() { cp "$root/blood/pack/check.sh" "$W/repo/blood/pack/" && at commit -qam Check && dry none "Clawban-0.1.3.zip appcast.xml"; }
+# Into a file of its own: the one there is a link.
+without_one() { rm "$W/repo/blood/pack/check.sh" && cp "$root/blood/pack/check.sh" "$W/repo/blood/pack/" && at commit -qam Check && dry none "Clawban-0.1.3.zip appcast.xml"; }
 case_of "a dry run without a certificate: an app for development and a signed feed, with a key of its own" fine without_one
 with_certificate() { export PACK_SIGN=$SHA1; dry $TEAM "Clawban-0.1.2.zip appcast.xml"; }
 case_of "a dry run with one: the same" fine with_certificate
@@ -234,7 +241,8 @@ other_offer() { FAIL=offer stops "offers something else than before" promote.sh;
 case_of "the feed offers another zip once it is signed again: no release" other_offer
 case_of "a release has no dry run" stops "no dry run" promote.sh --dry-run
 wait
-for ((i = 1; i <= n; i++)); do cat "$T/said$i"; done >"$T/all"
+if [ "$(programs "$T/base")" = "$base_programs" ] && [ "$(programs "$P")" = "$published_programs" ]; then ok "no case wrote into a program of the worlds' that it had as a link"; else no "a case wrote into a program it had as a link"; fi >"$T/said$((n + 1))"
+for ((i = 1; i <= n + 1; i++)); do cat "$T/said$i"; done >"$T/all"
 cat "$T/all"
 ! grep -q '^FAIL' "$T/all" || failed=1
 exit $failed
