@@ -204,7 +204,7 @@ server beside the engine in an app, a real agent as the client, and a day's runn
 | No momentum when scrolling | A `UIScrollView` that draws nothing |
 | No light mode or text size | Our view passes both in |
 | A clickable card has no name for VoiceOver | A button as big as the card |
-| **Blood calls two functions Apple doesn't publish** | `PublicWaits.c` replaces them with public ones |
+| **Blood calls two functions Apple doesn't publish** | `PublicWaits.c` replaced them with public ones, until Blood 0.0.24 called those itself |
 | **The name `proc_pid_rusage` stays in the program** | None found. It is only looked up when `BLOOD_PROFILE_STATS_FD` is set, which iOS doesn't do. [Only an upload shows](https://github.com/sidpremkumar/clawban/blob/617d59128e52bc174308618057650d81fad909b1/blood/spikes/ios/README.md#private-apple-names) whether Apple minds |
 | Text of several lines wasn't tried | Probably a `UITextView` in the same kind of slot |
 

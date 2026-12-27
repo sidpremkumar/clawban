@@ -6,7 +6,7 @@
 #import <WebKit/WebKit.h>
 #include <stdint.h>
 
-// Exported by Blood 0.0.20 (pkg/ui/mac/ui_abi.h).
+// Exported by Blood 0.0.24 (pkg/ui/mac/ui_abi.h).
 void *blood_mac_nswindow(uint64_t host);
 uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b);
 // 0 once the GPU is done with a window's last frame (token 0).

@@ -1,5 +1,5 @@
 // Blood lists a folder with __getdirentries64 and takes random bytes from getentropy, which no header of the iPhone's SDK has. The app has its
-// own functions with those names, as in PublicWaits.c.
+// own functions with those names, so the linker takes these and imports only Apple's public ones.
 #include <Security/SecRandom.h>
 #include <dirent.h>
 #include <errno.h>

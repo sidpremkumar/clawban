@@ -431,7 +431,7 @@ on; the captain checks and merges into `feat/blood-port`.
 ## Limits
 
 - Only `blood/` changes, apart from the PRs that bring `main` in.
-- Blood stays 0.0.24, unpatched. `PublicWaits.c` is tied to that version, and the build fails if Blood's wait operations change.
+- Blood stays 0.0.24, unpatched. `PublicFiles.c` is tied to that version, and the iPhone build fails if Blood waits with functions that Apple doesn't publish.
 - No Blood crypto or TLS protects the user.
 - One plain PR a card into `feat/blood-port`: no stacks, no labels.
 - No builds while a measurement runs, and at least 10 GB of disk stay free.
