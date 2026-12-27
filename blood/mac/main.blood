@@ -214,6 +214,8 @@ fn Mac.reopen(mut a: Mac) {
 
 fn Mac.on_side(mut a: Mac, move what: sidebar.In, mut cmds: ui.Cmds<Msg>) {
     if what is .Services { open: true } { a.window.asking.wants = true }
+    // Its row in the sidebar leaves a way back, as its key does.
+    if what is .Go(.Workshop) && !(a.window.side.on is .Workshop) { a.window.notes_way_back() }
     kit.give(move what, mut cmds, { move what => Msg.Side { what: move what } }) { move what, mut asked => a.window.side.on(move what, mut asked) }
     let makes: Option<str> = .None
     for out in a.window.side.outs {

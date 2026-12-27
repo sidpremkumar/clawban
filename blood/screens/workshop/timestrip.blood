@@ -373,7 +373,7 @@ pub fn draw_trace_inspector(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
             }
             if m.request is .None { draw_recent_requests_picker(mut v, s, t) }
 
-            // 2. Nested proportional local OTel spans + normalized SQL + file:line.
+            // 2. Nested proportional local OTel spans + normalized SQL + file:line (or agentic X-Ray wiring CTA).
             if !m.spans.is_empty() {
                 let sql_box = v.style(ui.Style { bg: .Some(t.color(.Column)), pad: ui.Insets.xy(kit.SPACE_SM, 4.0), radius: kit.RADIUS_SM, border_w: 1.0, border: .Some(t.color(.Hairline)) })
                 v.col("tr_otel", ui.Box { w: .Fill, gap: 6.0, style: card }) { mut v =>
@@ -395,6 +395,15 @@ pub fn draw_trace_inspector(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
                             let loc = if !sp.symbol.is_empty() { "${sp.file_line} · ${sp.symbol}" } else { sp.file_line.clone() }
                             v.text("tr_fl_$i", loc, t.words(mut v, .Mono, .TextDim))
                         }
+                    }
+                }
+            } else if m.request.is_some() && (s.web.tier is .Owned) {
+                let repo = if s.current_world() is .Some(w) { w.repo.clone() } else { s.selected_repo.clone() }
+                if !repo.is_empty() {
+                    v.col("tr_wire_otel", ui.Box { w: .Fill, gap: 6.0, style: card }) { mut v =>
+                        v.text("tr_wo_hdr", "Server & SQL X-Ray not wired yet", t.strong(mut v, .Meta, .Text))
+                        v.text_box("tr_wo_desc", "Let a coding agent wire OpenTelemetry so Option X-Ray shows backend handlers, file:line, and SQL.", .Fill, .Hug, t.words(mut v, .Micro, .TextDim))
+                        kit.button(mut v, "tr_wo_btn", "Wire X-Ray with agent", kit.ButtonLook { kind: .Plain, icon: "sparkles" }, t, .StartAgentSetup { repo, goal: .XrayOnly })
                     }
                 }
             }

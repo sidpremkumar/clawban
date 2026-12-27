@@ -21,6 +21,8 @@ priv const WAKES_NS: u64 = 260_000_000
     Start { folder: str }
     /// ⌘K.
     Bar
+    /// Open Workshop with its interactive X-Ray walkthrough.
+    Workshop
     PickFolder
     /// Out loud, if the user's settings let anything speak.
     Say { text: str }
@@ -49,6 +51,7 @@ pub enum In {
     /// The key itself: back to the window from the app, or out of the tour.
     Esc
     Approve, Undo, TryIt, Pay
+    Workshop
     PickFolder
     /// Opens what is set up there, or closes it.
     Open { section: str }
@@ -183,6 +186,7 @@ pub fn Tour.on(mut s: Tour, move input: In, mut cmds: ui.Cmds<In>) {
             cmds.focus(s.stage().child("app").child("at").child("page").child("pay").child("press"))
         }
         .Pay => s.paid += 1
+        .Workshop => s.leave(.Workshop)
         .PickFolder => s.outs.push(.PickFolder)
         .Open { section } => {
             s.section = if s.section == section { "" } else { section.clone() }
