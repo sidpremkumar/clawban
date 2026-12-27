@@ -98,6 +98,25 @@ test "clicking Captain, Minion, Mission Mate, Worker, and Unlinked T3 nodes navi
     r.brings(.Board(board_id), .Board(page.clone()))
     r.brings(.Missions(board_id), .Missions(mpage))
 
+    // Verify top-down tier Y ordering, horizontal sibling spread, centered parent alignment, and bottom->top edge anchors.
+    let tree = r.a.window.graph.screen.topology.trees[0]
+    let hub = tree.nodes.find({ n => n.kind == .Hub }) ?? { assert false; return }
+    let cap = tree.nodes.find({ n => n.id == "board-${board_id.text()}" }) ?? { assert false; return }
+    let minion = tree.nodes.find({ n => n.kind == .Minion }) ?? { assert false; return }
+    let mate = tree.nodes.find({ n => n.kind == .MissionMate }) ?? { assert false; return }
+    let w_chat = tree.nodes.find({ n => n.id == "card-${card_chat_id.text()}" }) ?? { assert false; return }
+    let w_plain = tree.nodes.find({ n => n.id == "card-${card_plain_id.text()}" }) ?? { assert false; return }
+    assert hub.y < cap.y && cap.y < minion.y && minion.y == mate.y && mate.y == w_plain.y && mate.y < w_chat.y
+    assert minion.x < mate.x && mate.x < w_plain.x
+    assert cap.x + cap.w * 0.5 == (minion.x + w_plain.x + w_plain.w) * 0.5
+    assert mate.x == w_chat.x
+    for e in tree.edges {
+        let a = tree.nodes.find({ n => n.id == e.from_id }) ?? { assert false; return }
+        let b = tree.nodes.find({ n => n.id == e.to_id }) ?? { assert false; return }
+        assert e.from_x == a.x + a.w * 0.5 && e.from_y == a.y + a.h
+        assert e.to_x == b.x + b.w * 0.5 && e.to_y == b.y && e.to_y > e.from_y
+    }
+
     // 1. Click Captain -> opens board with Captain Chat tab.
     r.press("CAPTAIN: Garden")
     assert r.a.window.side.on == .Board(board_id) && r.a.window.panel.left.open && r.a.window.panel.left.tab is .Chat
@@ -117,8 +136,9 @@ test "clicking Captain, Minion, Mission Mate, Worker, and Unlinked T3 nodes navi
     r.press("WORKER: Irrigate beds")
     assert r.a.window.goal == .Some(.Card(card_chat_id)) && r.a.window.part == .Some(.Agent(card_chat_id))
 
-    // 5. Back to Graph, click Worker (can_chat: false) -> heads to card detail.
+    // 5. Back to Graph, scroll right across the wide canvas to click Worker (can_chat: false) -> heads to card detail.
     r.hear(.Do { it: .Graph })
+    r.hear(.Graph { what: .BoardScroll { board: screens.graph.HUB_BOARD_ID, what: .End } })
     r.press("WORKER: Trim hedges")
     assert r.a.window.goal == .Some(.Card(card_plain_id)) && r.a.window.part.is_none()
 

@@ -66,6 +66,7 @@ fn Mac.heed_command(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             }
             .Hush => a.window.hushes_voice()
             .Allow => a.window.allows_voice()
+            .SwitchVoiceKey(key) => a.window.act(.App(.Set { key: "voice.holdKey", value: std.json.encode(key) }))
         }
     }
     a.opens_path(mut cmds)

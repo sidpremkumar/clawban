@@ -64,6 +64,10 @@ pub enum In {
     AskAssist
     /// Jump to the place or source cited by the assistant's reply.
     OpenAssistPlace
+    /// Jump to Settings → Voice from the Hex hotkey conflict hint pill.
+    VoiceSettings
+    /// 1-click switch of Push to talk away from Option when Hex is running on Option too.
+    SwitchVoiceKey(data.VoiceHoldKey)
 }
 
 pub enum Out {
@@ -81,6 +85,8 @@ pub enum Out {
     /// Interrupts any active speech playback or pending spoken answer.
     Hush
     Allow
+    /// 1-click switch of `voice.holdKey` from the user's own press on the Hex conflict hint.
+    SwitchVoiceKey(data.VoiceHoldKey)
 }
 
 /// What the bar looks like while it isn't open: along the bottom, or a small one beside a box to write in.
@@ -102,6 +108,8 @@ pub struct Bar {
     pub apart: str = ""
     /// What the key is called that is held to talk, by the user's settings.
     pub key: str = "⌥"
+    /// True when Hex.app is running on Option and Clawban's hold key also uses lone Option.
+    pub hex_conflict: bool = false
     pub voice: Voice = .Off
     /// Clawban is saying something.
     pub speaks: bool = false
@@ -311,6 +319,15 @@ pub fn Bar.on(mut s: Bar, move what: In, mut cmds: ui.Cmds<In>) {
             if s.assist is .Replied { reply, .. } && s.known.place_from_reply(reply) is .Some((_, _, place)) {
                 s.goes(.Place(place), mut cmds)
             }
+        }
+        .VoiceSettings => {
+            s.closes()
+            s.outs.push(.Go { place: .Setting("voice"), is_heard: false })
+        }
+        .SwitchVoiceKey(key) => {
+            s.key = key.sign()
+            s.hex_conflict = false
+            s.outs.push(.SwitchVoiceKey(key))
         }
     }
 }

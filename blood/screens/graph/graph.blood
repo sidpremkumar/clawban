@@ -75,6 +75,7 @@ pub enum In {
 struct BoardPan {
     board: base.Id<base.of.Board>
     scroll: kit.Scroll
+    tree_width: f32 = 0.0
 }
 
 /// Outer vertical scroll list rows: one per visible board tree, plus optional unlinked T3 rail.
@@ -341,12 +342,19 @@ priv fn Graph.rebuild(mut s: Graph) {
     let anchor = s.list.first()
     s.list.refill(sizes, anchor)
 
-    // Sync per-board horizontal scroll containers.
+    // Sync per-board horizontal scroll containers without clobbering zoomed width/offset on status-only rebuilds.
     let kept: Vec<BoardPan> = []
     for tree in s.topology.trees {
-        let scroll = s.pan_of(tree.board_id)
-        scroll.refill([tree.width], 0)
-        kept.push(BoardPan { board: tree.board_id, scroll })
+        let existing = s.board_pans.find({ one => one.board == tree.board_id })
+        let scroll = if existing is .Some(bp) {
+            let sc = bp.scroll
+            if sc.len() != 1 { sc.refill([tree.width], 0) }
+            else if bp.tree_width != tree.width { let _ = sc.knows(0, tree.width) }
+            sc
+        } else {
+            kit.Scroll.new([tree.width], .Across)
+        }
+        kept.push(BoardPan { board: tree.board_id, scroll, tree_width: tree.width })
     }
     s.board_pans = kept
 }

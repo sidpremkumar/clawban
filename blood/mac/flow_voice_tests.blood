@@ -108,7 +108,14 @@ test "the key that is picked in Settings goes to the shell at once, and every sc
     r.a.window.tour.to = true
     r.hear(.Minute)
     assert r.says("Hold ⌥. Watch it build.") && r.a.window.command.bar.key == "⌥" && r.a.window.home.screen.key == "⌥"
-    for (picked, key, sign) in [(data.VoiceHoldKey.RightOption, shell.VoiceKey.RightOption, "Right ⌥"), (.Fn, .Fn, "fn"), (.Option, .Option, "⌥")] {
+    for (picked, key, sign) in [
+        (data.VoiceHoldKey.RightOption, shell.VoiceKey.RightOption, "Right ⌥")
+        (.RightCommand, .RightCommand, "Right ⌘")
+        (.Control, .Control, "⌃")
+        (.ControlOption, .ControlOption, "⌃⌥")
+        (.Fn, .Fn, "fn")
+        (.Option, .Option, "⌥")
+    ] {
         let _ = r.voices()
         r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings { voice: .Some(json.keep(data.SettingsVoice { hold_key: picked, stt_backend: .Hex })) } }))
         assert r.voices() == [.Rules { hears: .Itself, speaks: true, key }]
@@ -232,4 +239,39 @@ test "local STT model and TTS voice choices flow to VoiceWork and Settings Test 
     r.press("Test Voice")
     let says = r.voice_work()
     assert says.len() == 1 && says[0].1 == .Speak { with: .MlxAudio, text: "Clawban voice assistant ready.", voice: .KokoroSky }
+}
+
+test "Hex running on Option surfaces conflict notice in Settings Voice, Command Bar, and Tour, and 1-click switch resolves it" {
+    let r = with_voice(data.SettingsVoice {})
+    let _ = r.voices()
+    assert !r.a.window.command.bar.hex_conflict
+
+    // Shell detects Hex.app running on Option.
+    r.hear(.HexOption { is: true })
+    assert r.a.window.command.bar.hex_conflict
+
+    // Command Bar 1-click switch emits AppCommand.Set for voice.holdKey="rightCommand" with UiGesture origin.
+    r.hear(.Command { what: .Open {} })
+    r.hear(.Command { what: .SwitchVoiceKey(.RightCommand) })
+    let sets: Vec<str> = [value.clone() for (_, cmd) in r.commands() if cmd is .App(.Set { key: "voice.holdKey", value })]
+    assert sets == ["\"rightCommand\""]
+
+    // Once the updated SettingsPage arrives, shell gets VoiceKey.RightCommand and conflict stays cleared.
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings { voice: .Some(json.keep(data.SettingsVoice { hold_key: .RightCommand })) } }))
+    assert r.voices() == [.Rules { hears: .Apple, speaks: true, key: .RightCommand }] && !r.a.window.command.bar.hex_conflict
+
+    // Switching back to RightOption with Hex running re-triggers conflict in Settings -> Voice and Tour.
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings { voice: .Some(json.keep(data.SettingsVoice { hold_key: .RightOption })) } }))
+    assert r.a.window.command.bar.hex_conflict
+    r.is_shown(.Settings { section: .Some("voice") })
+    assert r.says("Hex is running") && r.says("Use Right")
+    r.press("Use Right ⌘")
+    let pref_sets: Vec<str> = [value.clone() for (_, cmd) in r.commands() if cmd is .App(.Set { key: "voice.holdKey", value })]
+    assert pref_sets == ["\"rightCommand\""]
+
+    // Quitting Hex clears conflict even on Option.
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings { voice: .Some(json.keep(data.SettingsVoice { hold_key: .Option })) } }))
+    assert r.a.window.command.bar.hex_conflict
+    r.hear(.HexOption { is: false })
+    assert !r.a.window.command.bar.hex_conflict
 }

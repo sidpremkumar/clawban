@@ -97,15 +97,22 @@ test "the key stays down as long as it is held, its wave runs meanwhile, and the
 }
 
 test "the first beat names the key that is picked in Settings, and its words stay short" {
-    for key in ["⌥", "Right ⌥", "fn"] {
+    for key in ["⌥", "Right ⌥", "Right ⌘", "⌃", "⌃⌥", "fn"] {
         let r = rig(data.Settings {}, [])
         r.a.s.key = key.clone()
         r.settle()
         assert r.says().contains(hands.spoken("Hold $key. Watch it build.")) && r.says().contains(hands.spoken("Hold $key to talk")) && Step.Talk.title(key).char_count() <= 32 && !hands.CanvasUse.of(r.w).lost
-        for other in ["Hold fn", "Hold ⌥", "Hold Right ⌥"] { assert other == "Hold $key" || !r.says().contains(hands.spoken(other)) }
+        for other in ["Hold fn.", "Hold ⌥.", "Hold Right ⌥.", "Hold Right ⌘.", "Hold ⌃.", "Hold ⌃⌥."] { assert other == "Hold $key." || !Step.Talk.title(key).contains(other) }
         r.press("Hold $key to talk")
         assert r.a.s.is_down(.Talk) || r.a.s.met
     }
+    // Hex conflict hint pill in Beat 1 offers 1-click switch to Right Command.
+    let h = rig(data.Settings {}, [])
+    h.a.s.hex_conflict = true
+    h.settle()
+    assert h.says().contains(hands.spoken("Hex also uses ⌥")) && h.says().contains(hands.spoken("Use Right ⌘"))
+    h.press("Use Right ⌘")
+    assert !h.a.s.hex_conflict && h.a.s.key == "Right ⌘" && h.a.s.setup.outs == [screens.settings.Out.Do(.App(.Set { key: "voice.holdKey", value: "\"rightCommand\"" }))]
 }
 
 test "the real key shows what is heard, and why nothing was" {

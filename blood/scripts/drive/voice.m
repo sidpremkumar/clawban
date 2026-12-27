@@ -48,20 +48,34 @@ static void make_up(void) {
     put(object_getClass(NSEvent.class), @selector(modifierFlags), ^NSEventModifierFlags(id me) { (void)me; return holds; });
 }
 
-// Another flag that is down meanwhile, such as Command's, and whether the two Option keys say which of them it is, as a real keyboard does.
+// Another flag that is down meanwhile, such as Command's, and whether left/right modifier keys say which side they are on, as a real keyboard does.
 static NSEventModifierFlags beside;
 static bool has_sides = true;
-// A key such as fn or Option goes down or up. The flags stay for those that are still down, as macOS has them.
+// A modifier key goes down or up. The flags stay for those that are still down, as macOS has them.
 static void moves(unsigned short code, bool down) {
-    static bool left, right, function;
-    *(code == LEFT_OPTION ? &left : code == RIGHT_OPTION ? &right : &function) = down;
-    holds = beside | (left || right ? NSEventModifierFlagOption : 0) | (function ? NSEventModifierFlagFunction : 0);
-    if (has_sides) holds |= (left ? LEFT_IS_DOWN : 0) | (right ? RIGHT_IS_DOWN : 0);
+    static bool left_opt, right_opt, left_ctl, right_ctl, left_cmd, right_cmd, function;
+    if (code == LEFT_OPTION) left_opt = down;
+    else if (code == RIGHT_OPTION) right_opt = down;
+    else if (code == LEFT_CONTROL) left_ctl = down;
+    else if (code == RIGHT_CONTROL) right_ctl = down;
+    else if (code == LEFT_COMMAND) left_cmd = down;
+    else if (code == RIGHT_COMMAND) right_cmd = down;
+    else if (code == FN_KEY) function = down;
+    holds = beside
+        | (left_opt || right_opt ? NSEventModifierFlagOption : 0)
+        | (left_ctl || right_ctl ? NSEventModifierFlagControl : 0)
+        | (left_cmd || right_cmd ? NSEventModifierFlagCommand : 0)
+        | (function ? NSEventModifierFlagFunction : 0);
+    if (has_sides) {
+        holds |= (left_opt ? LEFT_IS_DOWN : 0) | (right_opt ? RIGHT_IS_DOWN : 0)
+            | (left_ctl ? LEFT_CTL_DOWN : 0) | (right_ctl ? RIGHT_CTL_DOWN : 0)
+            | (left_cmd ? LEFT_CMD_DOWN : 0) | (right_cmd ? RIGHT_CMD_DOWN : 0);
+    }
     shell_voice_event([NSEvent keyEventWithType:NSEventTypeFlagsChanged location:NSZeroPoint modifierFlags:holds timestamp:0 windowNumber:0 context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:code]);
 }
 static unsigned short by = LEFT_OPTION;
 static void key(bool down) { moves(by, down); }
-enum { BACKSPACE = 51, LEFT_ARROW = 123 };
+enum { KEY_A = 0, KEY_C = 8, KEY_V = 9, KEY_TAB = 48, BACKSPACE = 51, LEFT_ARROW = 123 };
 static bool types(unsigned short code) { return shell_voice_event([NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:holds timestamp:0 windowNumber:0 context:nil characters:@"x" charactersIgnoringModifiers:@"x" isARepeat:NO keyCode:code]); }
 static void clicks(NSEventType type) { shell_voice_event([NSEvent mouseEventWithType:type location:NSZeroPoint modifierFlags:holds timestamp:0 windowNumber:0 context:nil eventNumber:0 clickCount:1 pressure:1]); }
 static bool escape(void) { return shell_voice_event([NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil characters:@"\e" charactersIgnoringModifiers:@"\e" isARepeat:NO keyCode:ESCAPE]); }
@@ -155,6 +169,101 @@ static void knows_the_key(void) {
     by = LEFT_OPTION, held(), shell_voice_rules(HEARS_APPLE, 1, KEY_FN), run(0.02);
     see([heard() isEqual:@"3"] && !runs, @"and a hold of it is given up");
     key(false), run(0.02), shell_voice_rules(HEARS_APPLE, 1, KEY_OPTION), heard();
+
+    // Control (⌃): either Control key triggers after 200ms; shortcuts (⌃C, ⌃A, ⌃+click) and other modifiers never open the mic.
+    shell_voice_rules(HEARS_APPLE, 1, KEY_CONTROL);
+    see(holds_with(LEFT_CONTROL) && holds_with(RIGHT_CONTROL), @"with Control picked, either Control key turns the microphone on and off");
+    see(ignores(LEFT_OPTION) && ignores(RIGHT_OPTION) && ignores(RIGHT_COMMAND) && ignores(FN_KEY), @"and Option, Command or fn do nothing");
+    before = starts;
+    for (int k = 0; k < 3; k++) {
+        by = k == 1 ? RIGHT_CONTROL : LEFT_CONTROL, key(true), run(HOLD / 4);
+        if (k == 0) types(KEY_C); else if (k == 1) types(KEY_A); else clicks(NSEventTypeLeftMouseDown);
+        run(HOLD * 1.5), key(false), run(0.02);
+    }
+    see(heard().length == 0 && starts == before && !g_down, @"Control with C, A or a click (context menu) never opens the microphone");
+    by = LEFT_CONTROL;
+    began = [held() isEqual:@"1"] && runs;
+    see(began && !types(KEY_C) && !g_open && [heard() isEqual:@"3"] && !runs, @"⌃C during a Control hold cancels cleanly and lets the key pass");
+    key(false), run(0.02), heard();
+    before = starts;
+    for (int i = 0; i < 3; i++) {
+        beside = (NSEventModifierFlags[]){ NSEventModifierFlagCommand, NSEventModifierFlagOption, NSEventModifierFlagShift }[i];
+        by = LEFT_CONTROL, key(true), run(HOLD * 1.5), key(false);
+    }
+    beside = 0;
+    see(heard().length == 0 && starts == before, @"nor does Control with Command, Option or Shift");
+    has_sides = false;
+    see(holds_with(LEFT_CONTROL) && holds_with(RIGHT_CONTROL), @"Control keys without side bits work as well");
+    has_sides = true, heard();
+
+    // Right Command (Right ⌘): only Right Command triggers; Left Command and shortcuts (Right ⌘+V/C/Tab) never open the mic.
+    shell_voice_rules(HEARS_APPLE, 1, KEY_RIGHT_COMMAND);
+    see(holds_with(RIGHT_COMMAND), @"with Right Command picked, Right ⌘ turns the microphone on and off");
+    see(ignores(LEFT_COMMAND) && ignores(LEFT_OPTION) && ignores(RIGHT_OPTION) && ignores(LEFT_CONTROL) && ignores(FN_KEY), @"and Left ⌘, Option, Control or fn do nothing");
+    before = starts;
+    for (int k = 0; k < 4; k++) {
+        by = RIGHT_COMMAND, key(true), run(HOLD / 4);
+        if (k == 0) types(KEY_V); else if (k == 1) types(KEY_C); else if (k == 2) types(KEY_TAB); else clicks(NSEventTypeLeftMouseDown);
+        run(HOLD * 1.5), key(false), run(0.02);
+    }
+    see(heard().length == 0 && starts == before && !g_down, @"Right ⌘ with V, C, Tab or a click never opens the microphone");
+    by = RIGHT_COMMAND;
+    began = [held() isEqual:@"1"] && runs;
+    see(began && !types(KEY_V) && !g_open && [heard() isEqual:@"3"] && !runs, @"Right ⌘+V during a hold cancels cleanly");
+    key(false), run(0.02), heard();
+    by = RIGHT_COMMAND, held(), moves(LEFT_COMMAND, true), run(HOLD * 1.5);
+    see([heard() isEqual:@"3"] && !runs, @"adding Left ⌘ cancels a Right ⌘ hold");
+    moves(LEFT_COMMAND, false), key(false), run(0.02), heard();
+    has_sides = false;
+    see(holds_with(RIGHT_COMMAND) && ignores(LEFT_COMMAND), @"Right ⌘ without side bits still ignores Left ⌘");
+    has_sides = true, heard();
+
+    // Control + Option (⌃⌥): lone ⌥ or lone ⌃ never fire; holding both opens the mic after 200ms; lifting either key ends cleanly.
+    shell_voice_rules(HEARS_APPLE, 1, KEY_CONTROL_OPTION);
+    see(ignores(LEFT_OPTION) && ignores(RIGHT_OPTION) && ignores(LEFT_CONTROL) && ignores(RIGHT_CONTROL) && ignores(RIGHT_COMMAND) && ignores(FN_KEY), @"with Control+Option picked, lone Option, lone Control, Command or fn never open the microphone");
+    // Press Control then Option -> hold 200ms -> lift Control first (not g_held!) -> LET_GO cleanly.
+    before = starts;
+    moves(LEFT_CONTROL, true), run(0.02), moves(LEFT_OPTION, true), run(HOLD + 0.03);
+    bool chord_on = [heard() isEqual:@"1"] && runs && starts == before + 1;
+    moves(LEFT_CONTROL, false), run(0.02);
+    bool chord_off = [heard() isEqual:@"2"] && !runs && !g_down;
+    moves(LEFT_OPTION, false), run(0.02);
+    shell_voice_drop(), run(0.02);
+    see(chord_on && chord_off && heard().length == 0, @"⌃ then ⌥ holds after 200ms and lifting ⌃ first ends cleanly with LET_GO");
+    // Reverse order: Option then Control -> hold 200ms -> lift Option first -> LET_GO cleanly.
+    before = starts;
+    moves(RIGHT_OPTION, true), run(0.02), moves(LEFT_CONTROL, true), run(HOLD + 0.03);
+    chord_on = [heard() isEqual:@"1"] && runs && starts == before + 1;
+    moves(RIGHT_OPTION, false), run(0.02);
+    chord_off = [heard() isEqual:@"2"] && !runs && !g_down;
+    moves(LEFT_CONTROL, false), run(0.02);
+    shell_voice_drop(), run(0.02);
+    see(chord_on && chord_off && heard().length == 0, @"Right ⌥ then ⌃ holds after 200ms and lifting Right ⌥ first ends cleanly with LET_GO");
+    // Quick tap of ⌃⌥ (< 200ms) and shortcut ⌃⌥C never open the mic.
+    before = starts;
+    moves(LEFT_CONTROL, true), moves(LEFT_OPTION, true), run(HOLD / 2), moves(LEFT_OPTION, false), moves(LEFT_CONTROL, false), run(HOLD);
+    moves(LEFT_CONTROL, true), moves(LEFT_OPTION, true), run(HOLD / 4), types(KEY_C), run(HOLD * 1.5), moves(LEFT_OPTION, false), moves(LEFT_CONTROL, false), run(0.02);
+    see(heard().length == 0 && starts == before && !g_down, @"quick ⌃⌥ tap and ⌃⌥C shortcut never open the microphone");
+    // Adding Shift or Command during ⌃⌥ cancels cleanly.
+    moves(LEFT_CONTROL, true), moves(LEFT_OPTION, true), run(HOLD + 0.03), heard();
+    beside = NSEventModifierFlagShift, moves(RIGHT_COMMAND, true), run(0.02);
+    see([heard() isEqual:@"3"] && !runs, @"another modifier during ⌃⌥ cancels cleanly");
+    beside = 0, moves(RIGHT_COMMAND, false), moves(LEFT_OPTION, false), moves(LEFT_CONTROL, false), run(0.02), heard();
+    // look_at_key detects when one half of the ⌃⌥ chord is dropped without an event.
+    moves(LEFT_CONTROL, true), moves(LEFT_OPTION, true), run(HOLD + 0.03), heard();
+    holds = NSEventModifierFlagControl, run(0.15);
+    see([heard() isEqual:@"2"] && !runs, @"dropping Option while Control stays held ends the ⌃⌥ hold via modifier polling");
+    shell_voice_drop(), g_down = false, moves(LEFT_OPTION, false), moves(LEFT_CONTROL, false), run(0.02), heard();
+
+    // Hex settings.json hotkey parser (read-only).
+    see(hex_settings_uses_option(nil), @"missing Hex settings defaults to Option collision");
+    see(hex_settings_uses_option([@"{not json" dataUsingEncoding:NSUTF8StringEncoding]), @"unreadable Hex settings defaults to Option collision");
+    see(hex_settings_uses_option([@"{\"dictation_hotkey\":{\"keys\":[{\"modifier\":\"option\",\"side\":\"any\"}]}}" dataUsingEncoding:NSUTF8StringEncoding]), @"Hex default Option hotkey is detected as colliding");
+    see(!hex_settings_uses_option([@"{\"dictation_hotkey\":{\"keys\":[{\"modifier\":\"control\",\"side\":\"any\"}]}}" dataUsingEncoding:NSUTF8StringEncoding]), @"Hex rebound to Control does not collide with Option");
+    see(!hex_settings_uses_option([@"{\"dictation_hotkey\":{\"keys\":[{\"modifier\":\"control\",\"side\":\"any\"},{\"modifier\":\"option\",\"side\":\"any\"}]}}" dataUsingEncoding:NSUTF8StringEncoding]), @"Hex bound to Control+Option chord does not collide with lone Option");
+    see(hex_settings_uses_option([@"{\"dictation_hotkey\":{\"keys\":[{\"modifier\":\"control\",\"side\":\"any\"}]},\"second_dictation_hotkey\":{\"keys\":[{\"modifier\":\"option\",\"side\":\"right\"}]}}" dataUsingEncoding:NSUTF8StringEncoding]), @"Hex second dictation hotkey on Option is still detected");
+
+    shell_voice_rules(HEARS_APPLE, 1, KEY_OPTION), by = LEFT_OPTION, heard();
 }
 
 static void hears(void) {

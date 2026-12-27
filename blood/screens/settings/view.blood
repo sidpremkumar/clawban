@@ -171,7 +171,23 @@ priv fn draw_row(mut v: ui.View<In>, s: Screen, row: tables.Setting, t: kit.Them
         } else if long_at(row.key) is .Some(at) {
             s.texts[at].draft.draw_plain("control", s.slot + at.to_u32(), if at == 0 { 5 } else { 4 }, t, mut v, .Focus { at })
         }
+        if row.key == "voice.holdKey" && s.has_hex_conflict() { draw_hex_conflict(mut v, t) }
         if s.refused.get_cloned_str(row.key) is .Some(why) { draw_said(mut v, "refused", why, true, t) }
+    }
+}
+
+/// Inline notice under Push to talk when Hex.app is running with Option too, offering 1-click non-colliding keys.
+priv fn draw_hex_conflict(mut v: ui.View<In>, t: kit.Theme) {
+    v.col("hex-conflict", ui.Box {
+        gap: kit.SPACE_SM
+        pad: ui.Insets.xy(kit.SPACE_MD, kit.SPACE_SM)
+        style: v.style(ui.Style { bg: .Some(t.laid(t.shade(.Amber), 0.12)), border_w: 1.0, border: .Some(t.laid(t.shade(.Amber), 0.32)), radius: kit.RADIUS_MD })
+    }) { mut v =>
+        draw_warning(mut v, "warn", "Hex is running and uses ⌥ too. Switch Clawban to Right ⌘ or ⌃ so both don't open at once.", t)
+        v.row("actions", ui.Box { align: .Center, gap: kit.SPACE_SM }) { mut v =>
+            kit.button(mut v, "use-right-cmd", "Use Right ⌘", kit.ButtonLook { kind: .Primary }, t, .Set { key: "voice.holdKey", value: "\"rightCommand\"" })
+            kit.button(mut v, "use-ctrl", "Use ⌃", kit.ButtonLook {}, t, .Set { key: "voice.holdKey", value: "\"control\"" })
+        }
     }
 }
 
@@ -253,7 +269,7 @@ priv fn draw_after(mut v: ui.View<In>, s: Screen, section: str, t: kit.Theme) {
         "mcp" => draw_mcp(mut v, s, t)
         "usage" => draw_usage(mut v, s, t)
         "voice" => {
-            let key_sign: str = (std.json.decode<data.VoiceHoldKey>(s.value("voice.holdKey")) ?? data.VoiceHoldKey.Option).sign()
+            let key_sign: str = s.held().sign()
             v.text("voice-local", "Runs 100% locally on this Mac. Hold $key_sign to speak; press Esc or hold $key_sign again to interrupt.", t.words(mut v, .Meta, .TextFaint))
             if s.value("voice.ttsBackend") != "\"off\"" {
                 v.row("voice-buttons", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
