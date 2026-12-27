@@ -12,10 +12,18 @@ pub fn title_of(p: data.Pull) -> str { if p.title == "" { "Pull request #${p.num
 
 /// Its icon, its colour and the word for it.
 pub fn state_of(p: data.Pull) -> (str, kit.Tone, str) {
-    match p.state {
-        .Merged => ("arrow.triangle.merge", .Purple, "Merged"), .Closed => ("xmark.circle", .Red, "Closed")
-        .Open => if p.draft { ("circle.dashed", .TextDim, "Draft") } else { ("arrow.triangle.pull", .Green, "Open") }
-    }
+    let (icon, tone): (str, kit.Tone) = step_of(p).mark()
+    (icon, tone, match p.state { .Merged => "Merged", .Closed => "Closed", .Open => if p.draft { "Draft" } else { "Open" } })
+}
+
+pub fn step_of(p: data.Pull) -> kit.PullStep {
+    match p.state { .Merged => .Merged, .Closed => .Closed, .Open => if p.draft { .Draft } else if p.queued { .Queued } else { .Open } }
+}
+
+/// The icon and colour for several at once, as a card has them: those of the one that is least far.
+pub fn mark_of(pulls: [data.Pull]) -> (str, kit.Tone) {
+    let steps: Vec<kit.PullStep> = [step_of(p) for p in pulls]
+    kit.lowest(steps).mark()
 }
 
 pub fn checks_of(p: data.Pull) -> (kit.Tone, str) { match p.checks { .Passing => (.Green, "Checks passing"), .Failing => (.Red, "Checks failing"), .Pending => (.Amber, "Checks pending"), .Unknown => (.TextFaint, "Checks not known"), .None => (.TextFaint, "No checks") } }

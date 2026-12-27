@@ -97,7 +97,7 @@ priv fn git(repo: str, args: Vec<str>, timeout_ms: u64, is_cleanup: bool = false
     std.sys.IoChild.abort(move child)
     match exit {
         .Some(.Code { code: 0 }) => .Ok(std.text.from_utf8_lossy(out).trim().clone())
-        .Some(_) => .Err(base.first_chars(std.text.from_utf8_lossy(err).trim(), 140))
+        .Some(_) => .Err(base.start_of(std.text.from_utf8_lossy(err), 140))
         .None => .Err(why)
     }
 }

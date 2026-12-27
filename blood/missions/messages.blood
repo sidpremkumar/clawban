@@ -8,6 +8,12 @@ fn planning_started(m: data.Mission) -> str {
     "[Clawban] The user started planning mission \"${base.noted(m.title)}\" (${base.in_a_line(m.goal)}). Autonomy: ${std.text.lower(m.autonomy.label())}. You are in the Plan phase: don't create cards or start agents for it yet. Ask one decision at a time with `clawban_mission_ask`, and keep what you assume in `clawban_update_mission` agent_defaults. When the decisions are in, submit the plan as stages with `clawban_submit_plan`; the cards are made only when the user approves it."
 }
 
+/// `goes` is what else there is to say when a wave that waited may go.
+fn runs_so(m: data.Mission, goes: Option<str>) -> str {
+    let how: str = if m.autonomy == .RunToEnd { "Clawban starts each stage once what it builds on has merged, and nobody presses Continue any more." } else { "From here on it stops after each stage until the user presses Continue. What runs already goes on." }
+    "[Clawban] The user changed how mission \"${base.noted(m.title)}\" runs: ${std.text.lower(m.autonomy.label())}. $how${if goes is .Some(text) { "\n$text" } else { "" }}"
+}
+
 fn declined(m: data.Mission) -> str {
     "[Clawban] The user said not now to mission \"${base.noted(m.title)}\". Drop it; don't propose it again unless they ask."
 }

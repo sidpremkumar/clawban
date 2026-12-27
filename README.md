@@ -134,7 +134,7 @@ With **Sync to Linear** on (off by default, per mission), a mission mirrors a Li
 
 The captain and the mates talk through a message board per board. A mission's mate posts status, hand-offs and questions to the board's captain (`clawban_post_to_board`); the board's captain writes to a mission's mate (`clawban_tell_mission_mate`). The board's captain hears how missions are going from the board, not from every card event, so it stays an overview.
 
-You can read the whole thread and message the captain or any mate yourself: it's the **Crew** chip beside the mission tabs, and the second page of the Inbox tab. Each board keeps the last 200 messages, up to 4,000 characters each.
+You can read the whole thread and message the captain or any mate yourself: it's the **Crew** chip beside the mission tabs, and the second page of the Inbox. Each board keeps the last 200 messages, up to 4,000 characters each.
 
 ### The Inbox
 

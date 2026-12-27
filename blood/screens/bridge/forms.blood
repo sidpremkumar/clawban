@@ -91,7 +91,7 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) 
     look.room = s.inside()
     draw_form(mut v, t) { mut v =>
         v.text("title", title_of(row), t.words(mut v, .Title, .Text))
-        v.text("sort", s.sort_of(row), t.words(mut v, .Meta, if row.blocking { .AmberText } else { .TextDim }))
+        v.text("sort", s.sort_of(row), t.words(mut v, .Meta, if row.blocking { t.asking_tone(.AmberText) } else { .TextDim }))
         if row.what is .Question { question, .. } {
             if question.blocks is .Some(blocks) { v.text("blocks", "Blocks $blocks", t.words(mut v, .Meta, .TextDim)) }
             if question.context is .Some(why) && why.trim() != "" { kit.long_text(mut v, "context", why, kit.LongLook { open: s.sent.draft(key, question.id.text()) is .Some(it) && it.more, role: .Meta }, t, .More { key: key.clone(), ask: question.id.text() }) }

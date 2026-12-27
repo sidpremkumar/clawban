@@ -173,6 +173,8 @@ uint64_t engine_user_home(uint8_t *out, size_t room) {
 // Closes what this process was started with but 0, 1 and 2. 0 when it can't, or when one of those is a connection to the
 // engine: whoever opened it may have spoken on it already, or still have it.
 int32_t engine_begins_clean(void) {
+    // Only for our own programs, and macOS has read it by now. What they start, as agents' commands and an app to try, would else get it too.
+    unsetenv("MallocLargeCache");
     int size = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, NULL, 0);
     struct proc_fdinfo *open = size > 0 ? malloc((size_t)size) : NULL;
     if (open == NULL) { return 0; }

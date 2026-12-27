@@ -22,18 +22,7 @@ const W_GONE: i32 = 5
 const E_REFUSED: i32 = 61
 const E_TIMED_OUT: i32 = 60
 
-const SAFE_PATH: str = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
-/// Where toolchains install themselves below the home folder.
-const HOME_TOOLS: [str; 4] = [".bun/bin", ".cargo/bin", ".blood/bin", ".local/bin"]
 const MAX_ENV_FILE: u64 = 65_536
-
-/// The `PATH` of every World. The home folder's tools come last, so that none of them hides one of the system's.
-priv fn tool_path(home: str) -> str {
-    if !home.starts_with("/") || home.contains(":") || home.contains("\0") { return SAFE_PATH.clone() }
-    let all: Vec<str> = [SAFE_PATH.clone()]
-    for tools in HOME_TOOLS { all.push(std.path.join(home, tools)) }
-    std.text.join(all, ":")
-}
 
 /// The variables of a `.env` file: `NAME=value` lines, also with `export` and in quotes. `$NAME` in a value stays as it is.
 /// `.Err` is the number of the first line that is none of these: what a line holds is never told, as it may be a secret.
@@ -87,7 +76,7 @@ priv fn has_nul(texts: Vec<str>) -> bool { std.text.join(texts, "").contains("\0
 /// Builds a clean, minimal environment for a world child process: never passes `CLAWBAN_HOME` or secrets.
 pub fn child_env(spec: outside.WorldSpawn, home: str) -> Vec<str> {
     let env: Map<str, str> = Map.new()
-    env.insert("PATH", tool_path(home))
+    env.insert("PATH", outside.tool_path(home))
     if !home.is_empty() { env.insert("HOME", home.clone()) }
     env.insert("LANG", "en_US.UTF-8")
     env.insert("HOST", spec.host.clone())
@@ -132,8 +121,7 @@ pub layer LiveWorlds(home: str): outside.Worlds needs { Native, std.sys.Fs } {
         if spec.program.is_empty() || spec.cwd.is_empty() {
             fail outside.Failed { fault: .Refused, why: "World boot step requires a program and working directory." }
         }
-        // `env` looks a bare name up on the World's PATH; the system call that starts a process takes only a path.
-        let words: Vec<str> = if spec.program.contains("/") { [spec.program.clone()] } else { ["/usr/bin/env", spec.program.clone()] }
+        let words = outside.program_words(spec.program)
         for a in spec.args { words.push(a.clone()) }
         let filled = spec.clone()
         filled.env = read_env_file(spec)?

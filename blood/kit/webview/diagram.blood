@@ -6,11 +6,22 @@ const DIAGRAM: str = r#"var SC={done:'#4DCC85',running:'#5C85FF',review:'#B37AFA
 var SL={done:'Done',running:'Running',review:'In review',todo:'Not started',blocked:'Blocked',warn:'Needs attention'};
 var flowSeq=0,calm=!!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches),NSV='http://www.w3.org/2000/svg';
 function fq(r,s){return Array.prototype.slice.call(r.querySelectorAll(s))}
+/* A node with a card stands as the card does. The board says so on every change, for all the diagrams that are still on the page. */
+var flows=[];
+function cardStatus(role,a){if(role==='done')return'done';if(role==='canceled')return'';
+ if(a){var has=function(s){return(a.prs||[]).some(function(p){return p.state===s})};
+  if(a.needsInput)return'warn';if(a.working)return'running';if(a.status==='failed')return'blocked';if(has('open'))return'review';if(has('merged'))return'done'}
+ return role==='review'?'review':role==='inProgress'?'running':'todo'}
+function cardsNow(b){var m=Object.create(null);(b&&b.columns||[]).forEach(function(c){(c.cards||[]).forEach(function(k){m[String(k.id).toUpperCase()]=cardStatus(c.role,k.agent)})});
+ (b&&b.elsewhere||[]).forEach(function(k){m[String(k.id).toUpperCase()]=cardStatus(k.role,null)});return m}
+cb.onBoard(function(b){flows=flows.filter(function(f){return f.box.isConnected});if(flows.length){var m=cardsNow(b);flows.forEach(function(f){f.follow(m)})}});
 function fnorm(n,i){var s=String(n.status||'');return{id:String(n.id!=null?n.id:'n'+i),label:String(n.label!=null?n.label:(n.id!=null?n.id:'')),sub:n.sub!=null?String(n.sub):'',
-  detail:n.detail!=null?String(n.detail):'',status:Object.keys(SC).indexOf(s)>=0?s:'',group:n.group!=null&&n.group!==''?String(n.group):''}}
+  detail:n.detail!=null?String(n.detail):'',status:Object.keys(SC).indexOf(s)>=0?s:'',card:n.card?String(n.card).replace(/^clawban:\/\/card\//i,''):'',group:n.group!=null&&n.group!==''?String(n.group):''}}
 cb.diagram=function(target,spec){var t=el(target);if(!t)return;spec=spec||{};
  var lr=(spec.direction||'LR')!=='TB',nodes=(spec.nodes||[]).map(fnorm);
  if(!nodes.length)return empty(t,'Empty diagram');
+ var known=cardsNow(cb.board);nodes.forEach(function(n){n._own=n.status;n.status=stands(n,known)});
+ function stands(n,m){var is=n.card?m[n.card.toUpperCase()]:null;return is==null?n._own:is}
  var by=Object.create(null),edges=[],uid='cbf'+(++flowSeq);
  nodes.forEach(function(n,i){if(by[n.id]){n.id=n.id+'#'+i}by[n.id]=n;n._in=[];n._out=[];n._l=0;n._i=i});
  (spec.edges||[]).forEach(function(e){var o=Array.isArray(e)?{from:e[0],to:e[1],label:e[2]}:e,a=by[o.from],b=by[o.to];
@@ -45,7 +56,8 @@ cb.diagram=function(target,spec){var t=el(target);if(!t)return;spec=spec||{};
  svg.innerHTML='<defs><marker id="'+uid+'a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="cbf-ah"/></marker>'
   +'<marker id="'+uid+'b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="cbf-ah on"/></marker></defs>';
  wd.appendChild(svg);var labs=document.createElement('div');wd.appendChild(labs);
- nodes.forEach(function(n){var d=document.createElement('div'),c=SC[n.status]||'var(--faint)';d.className='cbf-n'+(n.status==='running'?' run':'');
+ nodes.forEach(function(n){var d=document.createElement(n.card?'a':'div'),c=SC[n.status]||'var(--faint)';d.className='cbf-n'+(n.status==='running'?' run':'');
+  if(n.card){d.href='clawban://card/'+encodeURIComponent(n.card);d.draggable=false;d.title=n.detail||n.sub}
   d.style.cssText='left:'+n.x+'px;top:'+n.y+'px;width:'+n.w+'px;height:'+n.h+'px;--c:'+c;d.setAttribute('data-id',n.id);
   n._ask=n.label+(n.detail?' — '+n.detail:n.sub?' — '+n.sub:'')+(n._out.length?'. Feeds: '+n._out.map(function(m){return m.label}).join(', '):'')+(n._in.length?'. Fed by: '+n._in.map(function(m){return m.label}).join(', '):'');
   d.setAttribute('data-ask',n._ask);
@@ -55,9 +67,11 @@ cb.diagram=function(target,spec){var t=el(target);if(!t)return;spec=spec||{};
  /* groups */
  var groups=[];Object.keys(gorder).forEach(function(g){var d=document.createElement('div');d.className='cbf-g';d.innerHTML='<span></span>';d.firstChild.textContent=g;gl.appendChild(d);groups.push({name:g,el:d})});
  /* legend */
- var used={};nodes.forEach(function(n){if(n.status)used[n.status]=1});var lg=spec.legend||{};
- if(Object.keys(used).length){var L=document.createElement('div');L.className='cbf-lg';Object.keys(SC).forEach(function(k){if(!used[k])return;var s=document.createElement('span');
-  s.innerHTML='<i style="background:'+SC[k]+'"></i>';s.appendChild(document.createTextNode(lg[k]||SL[k]));L.appendChild(s)});box.appendChild(L)}
+ var lg=spec.legend||{},L=document.createElement('div');L.className='cbf-lg';box.appendChild(L);
+ function mark(host,k){host.innerHTML='<i style="background:'+SC[k]+'"></i>';host.appendChild(document.createTextNode(lg[k]||SL[k]))}
+ function legends(){var used={};nodes.forEach(function(n){if(n.status)used[n.status]=1;if(n.card)n._el.setAttribute('aria-label',n.label+(n.status?', '+(lg[n.status]||SL[n.status]):'')+', opens its card')});
+  L.innerHTML='';L.style.display=Object.keys(used).length?'':'none';Object.keys(SC).forEach(function(k){if(used[k]){var s=document.createElement('span');mark(s,k);L.appendChild(s)}})}
+ legends();
  /* controls */
  var ctl=document.createElement('div');ctl.className='cbf-ctl';
  [['+','Zoom in','in'],['\u2212','Zoom out','out'],['\u2922','Fit to screen','fit'],['\u26F6','Expand','big']].forEach(function(b){var x=document.createElement('button');x.type='button';x.textContent=b[0];x.title=b[1];x.setAttribute('aria-label',b[1]);x.setAttribute('data-a',b[2]);ctl.appendChild(x)});
@@ -84,8 +98,10 @@ cb.diagram=function(target,spec){var t=el(target);if(!t)return;spec=spec||{};
   else if(!lr&&b._l>a._l){x1=a.x+a.w/2;y1=a.y+a.h;x2=b.x+b.w/2;y2=b.y;var k2=Math.max(30,(y2-y1)/2);d='M'+x1+' '+y1+'C'+x1+' '+(y1+k2)+' '+x2+' '+(y2-k2)+' '+x2+' '+y2;mx=(x1+x2)/2;my=(y1+y2)/2}
   else{x1=a.x+a.w/2;y1=a.y+a.h;x2=b.x+b.w/2;y2=b.y+b.h;var dy=Math.max(y1,y2)+46;d='M'+x1+' '+y1+'C'+x1+' '+dy+' '+x2+' '+dy+' '+x2+' '+y2;mx=(x1+x2)/2;my=(Math.max(y1,y2)+dy)/2+8}
   return{d:d,mx:mx,my:my}}
- edges.forEach(function(e){var pth=document.createElementNS(NSV,'path');pth.setAttribute('class','cbf-e'+(e.dashed?' dash':'')+((e.live||e.a.status==='running')?' live':''));pth.setAttribute('marker-end','url(#'+uid+'a)');svg.appendChild(pth);e._p=pth;
+ edges.forEach(function(e){var pth=document.createElementNS(NSV,'path');pth.setAttribute('class','cbf-e'+(e.dashed?' dash':''));pth.setAttribute('marker-end','url(#'+uid+'a)');svg.appendChild(pth);e._p=pth;
   if(e.label){var l=document.createElement('div');l.className='cbf-el';l.textContent=e.label;labs.appendChild(l);e._l=l}});
+ function flowing(){edges.forEach(function(e){e._p.classList.toggle('live',e.live||e.a.status==='running')})}
+ flowing();
  function redraw(){edges.forEach(function(e){var g=ends(e);e._p.setAttribute('d',g.d);if(e._l){e._l.style.left=g.mx+'px';e._l.style.top=g.my+'px'}});
   groups.forEach(function(g){var m=nodes.filter(function(n){return n.group===g.name}),x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
    m.forEach(function(n){x0=Math.min(x0,n.x);y0=Math.min(y0,n.y);x1=Math.max(x1,n.x+n.w);y1=Math.max(y1,n.y+n.h)});
@@ -114,14 +130,15 @@ cb.diagram=function(target,spec){var t=el(target);if(!t)return;spec=spec||{};
   nodes.forEach(function(n){n._el.classList.toggle('on',!!on&&on.indexOf(n)>=0);n._el.classList.toggle('seen',!!seen&&seen.indexOf(n)>=0&&on.indexOf(n)<0);n._el.classList.toggle('sel',n===sel)});
   edges.forEach(function(e){var h=hot&&hot.indexOf(e)>=0;e._p.classList.toggle('hot',h);e._p.classList.toggle('done',!!done&&done.indexOf(e)>=0);e._p.setAttribute('marker-end','url(#'+uid+(h?'b':'a')+')')})}
  function clearPacket(){fq(svg,'.cbf-pkt').forEach(function(p){p.remove()})}
+ function stand(){var st=panel.querySelector('.cbf-st');st.style.display=sel.status?'':'none';if(sel.status)mark(st,sel.status)}
  function select(n,pan){stop();cur=-1;sel=n;clearPacket();if(bar)render();
   if(!n){panel.hidden=true;paint(null);return}
   var nb=[n].concat(n._in,n._out),hot=edges.filter(function(e){return e.a===n||e.b===n});paint(nb,null,hot);
   panel.innerHTML='<button type="button" class="cbf-x" aria-label="Close">\u00D7</button><h4></h4><div class="cbf-st"></div><p></p><div class="cbf-rel"></div>';
-  panel.querySelector('h4').textContent=n.label;var st=panel.querySelector('.cbf-st');
-  if(n.status){st.innerHTML='<i style="background:'+SC[n.status]+'"></i>';st.appendChild(document.createTextNode(lg[n.status]||SL[n.status]))}else st.hidden=true;
+  panel.querySelector('h4').textContent=n.label;stand();
   var tx=n.detail||n.sub;panel.querySelector('p').textContent=tx;panel.querySelector('p').hidden=!tx;
   var rel=panel.querySelector('.cbf-rel');
+  if(n.card){var go=document.createElement('a');go.className='cbf-chip';go.href=n._el.href;go.textContent='Open card';rel.appendChild(go)}
   [['Fed by',n._in],['Feeds',n._out]].forEach(function(r){if(!r[1].length)return;var h=document.createElement('div');h.className='cbf-rl';h.textContent=r[0];rel.appendChild(h);
    r[1].forEach(function(m){var b=document.createElement('button');b.type='button';b.className='cbf-chip';b.textContent=m.label;b.onclick=function(){select(m);centre(m,true)};rel.appendChild(b)})});
   panel.hidden=false;panel.querySelector('.cbf-x').onclick=function(){select(null)};if(pan)centre(n,true)}
@@ -145,17 +162,20 @@ cb.diagram=function(target,spec){var t=el(target);if(!t)return;spec=spec||{};
   bPlay.onclick=function(){if(timer){stop();render();return}if(cur>=steps.length-1)cur=-1;
    timer=setInterval(function(){if(cur>=steps.length-1){stop();render();return}go(cur+1)},2800);go(cur+1)};render()}
  /* ---- pointer: pan the background, drag a node, click to select ---- */
- var drag=null;
+ var drag=null,slid=false;
  function nodeAt(e){var n=e.target.closest&&e.target.closest('.cbf-n');return n?by[n.getAttribute('data-id')]||nodes.filter(function(m){return m._el===n})[0]:null}
- box.addEventListener('pointerdown',function(e){if(e.button!==0||e.metaKey||e.target.closest('.cbf-ctl,.cbf-panel,.cbf-mini,.cbf-lg'))return;
+ box.addEventListener('pointerdown',function(e){slid=false;if(e.button!==0||e.metaKey||e.target.closest('.cbf-ctl,.cbf-panel,.cbf-mini,.cbf-lg'))return;
   drag={n:nodeAt(e),x:e.clientX,y:e.clientY,cx:cam.x,cy:cam.y,moved:false,nx:0,ny:0};if(drag.n){drag.nx=drag.n.x;drag.ny=drag.n.y}
-  try{box.setPointerCapture(e.pointerId)}catch(_){}});
+  });
  box.addEventListener('pointermove',function(e){if(!drag)return;var dx=e.clientX-drag.x,dy=e.clientY-drag.y;
-  if(!drag.moved&&Math.abs(dx)+Math.abs(dy)<4)return;if(!drag.moved){drag.moved=true;touched=true;box.classList.add('cbf-grab')}
+  if(!drag.moved&&Math.abs(dx)+Math.abs(dy)<4)return;if(!drag.moved){drag.moved=slid=touched=true;box.classList.add('cbf-grab');try{box.setPointerCapture(e.pointerId)}catch(_){}}
   if(drag.n){drag.n.x=drag.nx+dx/cam.k;drag.n.y=drag.ny+dy/cam.k;drag.n._el.style.left=drag.n.x+'px';drag.n._el.style.top=drag.n.y+'px';redraw()}
   else{cam.x=drag.cx+dx;cam.y=drag.cy+dy;view()}});
- function up(e){if(!drag)return;var d=drag;drag=null;box.classList.remove('cbf-grab');if(d.moved)return;
+ function up(e){if(!drag)return;var d=drag;drag=null;box.classList.remove('cbf-grab');if(d.moved||d.n&&d.n.card)return;
   if(d.n)select(sel===d.n?null:d.n);else if(sel)select(null);else if(cur>=0){stop();go(-1)}}
+ /* a card's node is a link, which a press follows and a drag doesn't */
+ box.addEventListener('click',function(e){if(slid&&e.target.closest('a.cbf-n'))e.preventDefault();slid=false},true);
+ box.addEventListener('focusin',function(e){var n=nodeAt(e);if(n&&n._el.matches(':focus-visible')){box.scrollLeft=box.scrollTop=0;touched=true;centre(n,true)}});
  box.addEventListener('pointerup',up);box.addEventListener('pointercancel',function(){drag=null;box.classList.remove('cbf-grab')});
  box.addEventListener('wheel',function(e){if(!(e.ctrlKey||e.metaKey))return;e.preventDefault();touched=true;var r=box.getBoundingClientRect();
   zoomAt(Math.exp(-e.deltaY*(e.ctrlKey&&!e.metaKey?.01:.004)),e.clientX-r.left,e.clientY-r.top)},{passive:false});
@@ -170,4 +190,7 @@ cb.diagram=function(target,spec){var t=el(target);if(!t)return;spec=spec||{};
  redraw();home(false);paint(null);
  if(window.ResizeObserver)new ResizeObserver(function(){if(!touched)home(false);else view()}).observe(box);
  hint.style.opacity=1;setTimeout(function(){hint.style.opacity=0},5200);
+ if(nodes.some(function(n){return n.card}))flows.push({box:box,follow:function(m){var was=nodes.map(function(n){return n.status}).join();
+  nodes.forEach(function(n){n.status=stands(n,m);n._el.style.setProperty('--c',SC[n.status]||'var(--faint)');n._el.classList.toggle('run',n.status==='running')});
+  if(was===nodes.map(function(n){return n.status}).join())return;legends();flowing();redraw();if(sel)stand()}});
  t.__flow={select:function(id){select(by[id]||null,true)},go:go,fit:function(){home(false)},nodes:nodes,edges:edges,camera:cam}};"#

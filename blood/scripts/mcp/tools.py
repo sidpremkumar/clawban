@@ -11,7 +11,8 @@ sys.path.insert(0, str(ROOT / "scripts/store"))
 from state import boards
 SAMPLES = ROOT / "tables/samples"
 AT = "2026-03-01T09:00:00Z"
-TOOLS = json.loads((SAMPLES / "tools.json").read_text())
+# As the table has them now. How they differ from the recorded ones on purpose, tables/tools_tests.blood says.
+TOOLS = json.loads((ROOT / "tables/generated/tools.json").read_text())["tools"]
 ROLES = json.loads((SAMPLES / "roles.json").read_text())
 
 

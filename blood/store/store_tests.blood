@@ -209,6 +209,44 @@ test "unknown keys at every level come back byte for byte, and a deleted board t
     }
 }
 
+test "a mission, a canvas and a board from before their newest fields come over from the files, and those fields are in the one file from then on" {
+    provide { std.sys.Host, files.NoNotes } {
+        let dir = std.r#test.TempDir.with_prefix("store")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = Place.new(dir.join("data")?)?
+        std.sys.Fs.make_dir_all(place.path())?
+        let home = "00000000-0000-4000-8000-0000000000B1"
+        let missions = r#"[{"goal":"Offline","id":"00000000-0000-4000-8000-0000000000D1","phase":"build","title":"Maps"},{"goal":"g","id":"00000000-0000-4000-8000-0000000000D2","phase":"done","title":"Old"}]"#
+        let canvases = r#""localCanvases":[{"id":"beds","title":"Beds","updatedAt":"2026-03-01T09:00:00Z","version":2}],"name":"Garden""#
+        std.sys.write_text("${place.path()}/workspace.json", FILE.replace("\"minor\":7,", "\"minor\":7,\"missions\":{\"$home\":$missions},").replace("\"name\":\"Garden\"", canvases))?
+        edit(place) { mut w => {
+            let all = w.missions.lookup(home) ?? []
+            assert all.len() == 2 && all[0].value.phase == .Build && all[1].value.phase == .Done && all[1].value.done_from.is_none()
+            assert w.boards[0].value.mission_defaults.is_none() && w.boards[0].value.canvases[0].value.made().is_none()
+        } }?
+        let text = saved_in(place)?
+        assert text.contains("\"Offline\"") && !["doneFrom", "missionDefaults", "madeAt"].any({ key => text.contains(key) })
+        assert !std.sys.Fs.exists("${place.path()}/workspace.json")?
+
+        let usual = data.MissionDefaults { autonomy: .RunToEnd, sync_to_linear: true }
+        edit(place) { mut w => {
+            let all = w.missions.lookup(home) ?? []
+            all[0].value.phase = .Done
+            all[0].value.done_from = .Some(.Build)
+            w.missions.insert(home.clone(), all)
+            w.boards[0].value.mission_defaults = .Some(json.keep(usual))
+            w.boards[0].value.canvases[0].value.made_at = .Some(now())
+        } }?
+        edit(place) { mut w => {
+            let all = w.missions.lookup(home) ?? []
+            assert all.len() == 2 && all[0].value.phase == .Done && all[0].value.done_from == .Some(.Build) && all[1].value.done_from.is_none()
+            assert w.boards[0].value.mission_defaults is .Some(kept) && kept.value == usual
+            assert w.boards[0].value.canvases[0].value.made() == .Some(now())
+        } }?
+        assert !std.sys.Fs.exists("${place.path()}/workspace.json")?
+    }
+}
+
 test "a key that this build has learnt since is written once, and its own value wins" {
     provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes } {
         std.sys.Fs.make_dir_all("/home/data")?

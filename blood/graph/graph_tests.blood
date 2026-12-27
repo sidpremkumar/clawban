@@ -438,6 +438,8 @@ test "post-commit JSONL omits failed writes and multi-segment JSONL rotation reb
             if ent.name.starts_with("world-graph.0") && ent.name.ends_with(".jsonl") { rotated_files += 1 }
         }
         assert rotated_files >= 2
+        // Half a line, as a full disk leaves it, costs no other: neither one before nor one after it.
+        std.sys.write_text("${dir.path()}/$ORIGINALS_FILE", "{\"Fact\":{\"branch\":\"ma\n${std.sys.Fs.read_text("${dir.path()}/$ORIGINALS_FILE")?}")?
 
         let bdb_path = folder.path_of(BDB_FILE)?
         let _ = (try std.sys.Fs.remove(bdb_path)).is_ok()

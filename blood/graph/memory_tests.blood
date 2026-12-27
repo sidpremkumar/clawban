@@ -138,7 +138,8 @@ test "a store that can't be opened fails for its own board only, and says a code
         let _ = files.Folder.open("${dir.path()}/memory")?
         std.sys.write_text(store_of(dir.path(), POND), "a file where the folder goes")?
         let done: Done = remembers(dir.path(), [upsert(POND, 1, "Lost"), upsert(HILL, 1, "Kept")], keys.Redactor.new())
-        assert done.failed.len() == 1 && done.failed[0].starts_with("ERR_") && !done.failed[0].contains("/") && done.answers.len() == 1
+        assert done.failed.len() == 1 && done.failed[0].starts_with("ERR_") && !done.failed[0].contains("/") && done.answers.len() == 2
+        assert done.answers.any({ one => one is .Failed { board_id, code } && board_id == POND && code == done.failed[0] }) && done.answers.any({ one => one is .Answer { board_id, .. } && board_id == HILL })
     }
 }
 

@@ -272,7 +272,7 @@ WRITES = re.compile(r"\.append\([^()]*,|\.Logs\b|\bStdio\.(?:eprint|write_err)|\
 CLEANED = {"engine/debug.blood", "engine/notices.blood", "engine/traces.blood", "mac/chats.blood", "mac/logs.blood", "rex/audit.blood"}
 # These only hand on what was cleaned, open the folder, or have nothing but Clawban's own words.
 OWN_WORDS = {"engine/keep.blood", "engine/main/main.blood", "engine/server.blood", "engine/workshop.blood", "files/folder.blood", "graph/originals.blood", "ios/app/PhoneView.m", "mac/demo.blood", "mac/main.blood",
-             "mac/window.blood", "mcp/bridge/main.blood", "mcp/serve.blood", "mcp/server/main.blood", "shell/native/app.m", "shell/native/composer.m", "shell/native/voice_wave.m", "store/held.blood", "workshop/main/main.blood"}
+             "mac/window.blood", "mcp/bridge/main.blood", "mcp/serve.blood", "mcp/server/main.blood", "shell/native/app.m", "shell/native/avatar.m", "shell/native/composer.m", "shell/native/voice_wave.m", "store/held.blood", "workshop/main/main.blood"}
 
 
 def unlisted_writers(texts):
@@ -359,12 +359,12 @@ def deps():
             if not native and "c_sources" in text:
                 bad.append(f"{manifest}: {name[1]} may not have native code")
     # Blood mixes in linear light, where a thinned colour comes out far too strong: see `kit.Srgb` in AGENTS.md.
-    own = tuple(f"{name}/" for name in table)
+    own = tuple(f"{name.replace('.', '/')}/" for name in table)
     bad += [f"{f}: draw see-through colours with Theme.laid, not scale_alpha" for f in files()
             if f.startswith(own) and f.endswith(".blood") and "scale_alpha(" in (ROOT / f).read_text()]
     # The window asks `kit.sheets` whether a sheet is open, before an agent or a key takes the user elsewhere.
     bad += [f"{f}: draw what covers the window with kit.sheet or kit.plain_sheet, or kit.sheets misses it" for f in files()
-            if f.startswith(own) and f.endswith(".blood") and not f.startswith("kit/") and not is_test(f) and unseen_sheet((ROOT / f).read_text())]
+            if f.startswith(own) and f.endswith(".blood") and not f.startswith(("kit/", "scripts/")) and not is_test(f) and unseen_sheet((ROOT / f).read_text())]
     bad += unlisted_writers({f: (ROOT / f).read_text() for f in files() if f.startswith(own) and f.endswith((".blood", ".c", ".m")) and not f.startswith("scripts/") and not is_test(f)})
     bad += [f"{f}: take the secrets out before a text is shortened, with base.start_of or base.end_of" for f in files()
             if f.startswith(own) and f.endswith(".blood") and not is_test(f) and cuts_first((ROOT / f).read_text())]

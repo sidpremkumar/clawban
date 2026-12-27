@@ -87,6 +87,7 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asks that every line says "merged", 
 | Canvases in the colours of T3 Code's theme | 8 | 6e | merged | – |
 | B: two themes of ours, Blood and Hemo, light and dark, after the look of the Blood language's site | 8 | Open | merged | 59 / 20 |
 | B: effects of Blood and Hemo: glow, serif titles, ink edges, halftone, a filling drop, rain, a sweep and a stamp, a creature; with a switch | 8 | Open | merged | – |
+| The captain's avatar in every theme: the claw of the app's icon in 3D in the captain's panel, which shows how the captain is: ripped at work, folded up where there is none; the switch Effects turns it off | – | – | open | – |
 | Settings: the models | 8 | 6e | merged | – |
 | Settings: where agents run | 8 | 6e | merged | – |
 | Settings: what Rex still needs, line by line | 8 | 6e | merged | 112 / 94 |
@@ -101,7 +102,7 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asks that every line says "merged", 
 | A: What is half written to a captain, a minion or a mission's mate goes along to the new one when the seat changes | 8 | 3c | merged | 40 / 40 |
 | A: The chat of a card's agent whose thread is gone says so over its box: a new agent that gets what was typed, another thread, or Dismiss; and the same for a seat sends what was typed along | 8 | 3c | merged | 90 / 60 |
 | A: A chat that couldn't be read says why, with Try Again, and doesn't stay at "Opening the chat" | 8 | 3c | merged | 30 / 30 |
-| A: What an agent drew in a chat is shown in the window: its page or canvas as a card, taller or smaller, opened in the canvas tab, and what it says once the canvas is deleted | 8 | 3c | merged | 140 / 90 |
+| A: What an agent drew in a chat is shown in the window: its page or canvas as a card, taller or smaller, opened among the board's canvases, and what it says once the canvas is deleted | 8 | 3c | merged | 140 / 90 |
 | A: An agent that waits with a question that can't be answered here: its chat says so, with the button that opens its own app | 8 | 3c | merged | 30 / 25 |
 | A: Over the chat of a card's agent whose loop is paused: that it is stuck and why, with the button that lets it go on | 8 | 3c | merged | 35 / 30 |
 | A: The pull requests of a card's agent over its chat, one as a link and more of them as a menu | 8 | 3c | merged | 40 / 25 |
@@ -126,11 +127,11 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asks that every line says "merged", 
 | The Inbox: an item's full message as Markdown, with its links and code | 8 | 6a | merged | – |
 | The Inbox in the app's window, the tab and the tray | 8 | 6a | merged | – |
 | The Inbox: a message's words selected with the mouse, on the message board and in an item | 8 | 6a | merged | 60 / 30 |
-| Canvases: their tabs, menus and sheets, also to link one to a board | 8 | 6h | merged | – |
+| Canvases: a list of them with when each was made and changed, favorites first, one at a time open, their menus and sheets, also to link one to a board | 8 | 6h | merged | – |
 | Canvases: what a page can use, which is the app's colours, styles, charts and diagrams | 8 | 6h | merged | – |
 | Canvases: the page on show, with its board, its links, and a part of it quoted in the chat | 8 | 6h | merged | 330 / 200, with the next one |
 | Canvases: the queries of the page on show, and the button that runs them again | 8 | 6h | merged |  |
-| Canvases: in the window, in the captain's panel, and beside a screen that asks for one | 8 | 6h | merged | 260 / 170 |
+| Canvases: in the window, in the board's place with the chat beside them, and beside a screen that asks for one | 8 | 6h | merged | 260 / 170 |
 | Canvases: "Show the Captain's Canvas" and "Link Canvas…" in the board's toolbar | 8 | 6h | merged | 25 / 40 |
 | Canvases: the page of an inbox item, in the Bridge | 8 | 6h | merged | 260 / 150 with the next one |
 | Canvases: the page of an inbox item, in the Inbox, in the same frame | 8 | 6a | merged | – |
@@ -155,7 +156,7 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asks that every line says "merged", 
 | Board settings say when a project's folder is no git repository, so that its agents work in the folder itself | 8 | 6g | merged | 15 / 15 |
 | The settings for links say which of the apps aren't on this Mac | 8 | 6g | merged | 40 / 25 |
 | Return in the search of Settings asks Claude when nothing was found, and Claude's first answer opens by itself | 8 | 6g | merged | 10 / 15 |
-| "Cards at work stand out" in Settings changes how a card with a working agent looks | 8 | 6g | merged | 20 / 15 |
+| A card at work has only its small sign and a quiet edge, so that one that waits for the user stands out; "Cards at work stand out" in Settings colors it whole, with a light round it | 8 | 6g | merged | 20 / 15 |
 | Settings show all that is wrong with the engine, and "Check Again" tries to save Clawban's own files once more | 8 | 6g | merged | 45 / 40 |
 | An address for a board's icon shows its picture before Save | 8 | 6g | merged | 90 / 60 |
 | A board's settings don't open over New Session or the form for a new board | 8 | 6g | merged | 1 / 7 |
@@ -211,7 +212,7 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asks that every line says "merged", 
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | merged | 20 / – |
 | A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | merged | 85 / 170 |
 | Times on screen are renewed every minute, but not in a hidden window | 8 | 3b | merged | 15 / – |
-| The captain's panel comes back as it was left, and what closes or covers it | 8 | 3b | merged | 150 / – |
+| The captain's panel is a pane beside the board that is resized at its edge, with one width for all boards; it comes back as it was left, takes the board's place where there is no room for both, and what closes it | 8 | 3b | merged | 150 / – |
 | `--demo`: made-up boards in a folder of their own, never in the folder of the installed app | 8 | 6a, with the program | merged | 136 / – |
 | The first board of a new user, with its two hints | 6 | 6a | merged | – |
 | The sheet for a new card, the board's counts with their popovers, and the filter by mission, also when the Missions screen asks for one mission's cards | 8 | 6a | merged | 265 / 85 |
@@ -379,6 +380,20 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asks that every line says "merged", 
 | Settings → Skill Packs: the user's own `SKILL.md` packs and those in a repository's `.claude/skills`, once the user trusts that repository, go into the prompt of every agent that starts | 8 | Flow Overhaul | merged | 330 / 230 |
 | Settings → Provider quotas: what is left of Claude, Codex, Gemini and Cursor and when it comes back, read every three minutes in the engine from T3 Code or, when that knows nothing, an installed `codexbar` or `ai-usage-cli`. A badge beside the Clawban bar below 15 percent, ⌘K and the voice answer "how much quota do I have left?", and agents ask the read-only `clawban_usage`. No key or token is kept, shown or passed on | 8 | Flow Overhaul | in PR #849 | – |
 | A quieter look in every theme: surfaces a step apart, lines between things at 4 to 7 percent, a press that shows on every control, and layers that fade in, or are there at once where a key opens them | 8 | Flow Overhaul | merged | 90 / 80 |
+| Missions: the workbench in the Shipping Yard is a mission's one home, and Work's page of it opens it. On top stand the way back to the board, the mission's name with a menu of all the board's missions and what each is at, and its phase | F | Backlog 2 | in this PR | – |
+| Missions: a board that shows one mission's cards says so on its own line, first and at every width: "Only" and the mission's name, how many cards are hidden, and one press that shows them all | F | Backlog 2 | in this PR | – |
+| Missions: a mission can be marked as done from every phase. What is still open is listed first, nothing is deleted, and Reopen puts it back where it was | F | Backlog 2 | in this PR | – |
+| Missions: in every state a mission says what goes on now and who is at it, and has at most one main button, the same in the workbench and in Work. Nothing asks for what is already under way | F | Backlog 2 | in this PR | – |
+| Missions: "Mission settings" has what a mission can be set to in one place, and a board's settings have how new missions begin | F | Backlog 2 | in this PR | – |
+| Missions: a node of a `clawban.diagram` may name a card with `card`. Its status then follows the card on the board, also where a filter hides it, and a press opens the card | F | Backlog 2 | in this PR | – |
+| A chat that wasn't on show for a while lets go of its box and of old entries, and opens with its words, its place and what was unfolded. macOS keeps none of its pictures decoded | 8 | Backlog 4 | merged | 55 / 65 |
+| The Inbox and the canvases open in the board's place from the toolbar and leave the captain's chat open, with its draft and its place in the talk | 8 | Flow Overhaul | in this PR | – |
+| The toolbar in groups: what is only for the cards, what can take their place, New Session as its one main button, and the captain over its pane. A board without cards leads to New Session, too | 8 | Flow Overhaul | in this PR | – |
+| Several pull requests as one icon have the colour of the one that is least far: draft, open, in the merge queue, merged; one that was closed counts only alone | 8 | Backlog 1 | merged | 25 / 25 |
+| A card's title is typed in a box that grows with it and then scrolls: for a new card, for its name on the board, and on its page | 8 | Backlog 1 | merged | 110 / 90 |
+| Where a board's agents work stands over the board only when that is another project or branch than usual | 8 | Backlog 1 | merged | 15 / 15 |
+| A pull request that a chat names by its number has its title behind it | 8 | Backlog 1 | merged | 45 / 20 |
+| An agent's approval is declined with a reason, on the card, in the chat, the Inbox and the Bridge | 8 | Backlog 1 | merged | 35 / 60 |
 
 ## Known limits
 

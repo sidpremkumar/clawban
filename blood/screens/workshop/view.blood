@@ -294,14 +294,16 @@ priv fn draw_insp_tab(mut v: ui.View<In>, tab: Inspector, active: bool, t: kit.T
 /// Renders Workshop's active transient overlay (Approval sheets, Address ⌘L, or World Bar popovers).
 pub fn draw_over(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
     if s.pending_mcp_tool is .Some((srv, tool, op)) {
-        draw_mcp_tool_approval_sheet(mut v, key, s, srv, tool, op, t)
+        let does = In.ApproveMcpTool { server: srv.clone(), tool: tool.clone(), op: op.clone() }
+        draw_asked(mut v, key, s, "Approve Tool: $tool", 540.0, "Approve Tool", t, .DismissMcpToolApproval, does)
         return
     }
-    if s.pending_mcp_server is .Some(name) {
-        if s.mcp.servers.find({ x => x.name == name }) is .Some(srv) { draw_mcp_approval_sheet(mut v, key, srv, t); return }
+    if s.asked_server() is .Some(srv) {
+        draw_asked(mut v, key, s, "Approve Connection: ${srv.name}", 560.0, "Approve & Connect", t, .DismissMcpApproval, .ApproveMcpServer { name: srv.name.clone() })
+        return
     }
     if s.pending_approval is .Some(approval) && !approval.approved {
-        draw_boot_approval_sheet(mut v, key, approval, t)
+        draw_asked(mut v, key, s, "Start this app?", 600.0, "Approve and start", t, .DismissApproval, .ApproveBoot)
         return
     }
     match s.transient {
@@ -317,27 +319,28 @@ pub fn draw_over(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
     }
 }
 
+/// A question over the window. What it asks about scrolls where it is higher than its room, and the buttons stay in sight.
+priv fn draw_asked(mut v: ui.View<In>, key: str, s: Screen, title: str, wide: f32, go: str, t: kit.Theme, move close: In, move does: In) {
+    let look = kit.SheetLook { title: title.clone(), icon: "checkmark.shield.fill", w: t.scaled(wide), fits: s.form.total() }
+    let below = kit.Foot { wide: look.wide(v.vp()), go: go.clone() }
+    kit.sheet(mut v, key, look, t, close.clone(), { mut _v => }, { mut v => kit.sheet_body(mut v, title, s.form, t, { what => In.Form { what } }) { mut v =>
+        v.col("asked", ui.Box { w: .Fill, gap: kit.SPACE_MD, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
+            if s.pending_mcp_tool is .Some((srv, tool, op)) { draw_mcp_tool_asked(mut v, s, srv, tool, op, t) }
+            else if s.asked_server() is .Some(srv) { draw_mcp_asked(mut v, srv, t) }
+            else if s.pending_approval is .Some(approval) { draw_boot_asked(mut v, approval, t) }
+        }
+    } }, { mut v => kit.foot(mut v, below, t, close.clone(), does.clone()) })
+}
+
 priv fn draw_address_transient(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
-    let scrim = v.style(ui.Style { bg: .Some(t.laid(t.shade(.Canvas), 0.65)), overlay: true, blocks_input: true })
-    v.col(key, ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { top: 72.0 }, style: scrim }) { mut v =>
-        v.key(.Escape, ui.Mods {}, .Escape)
-        let card = v.style(ui.Style { bg: .Some(t.color(.Card)), radius: kit.RADIUS_LG, pad: ui.Insets.all(kit.SPACE_LG), border_w: 1.0, border: .Some(t.color(.HairlineStrong)) })
-        v.col("address_sheet", ui.Box { w: kit.pt(560.0), gap: kit.SPACE_SM, style: card }) { mut v =>
-            v.describe(0, "Open Address")
-            v.row("addr_hdr", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                v.text("addr_title", "Open Address", t.strong(mut v, .Meta, .Text))
-                v.space()
-                kit.icon_button(mut v, "addr_close", "Close", "xmark", kit.ButtonLook {}, t, .CloseTransient)
-            }
-            v.row("url_box", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
-                v.col("url_wrap", ui.Box { w: .Fill }) { mut v =>
-                    kit.field(mut v, "url", "Target URL", s.url_field, kit.FieldLook { hint: "http://127.0.0.1:port or repository path", role: .Mono, invalid: !s.url_error.is_empty(), all_keys: true }, t, { move what => In.UrlField { what: move what } })
-                }
-                kit.button(mut v, "addr_open", "Open", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)) }, t, .Open)
-            }
+    let look = kit.SheetLook { title: "Open Address", icon: "link", w: t.scaled(560.0), h: 0.0, now: true }
+    let below = kit.Foot { wide: look.wide(v.vp()), close: "Close", go: "Open" }
+    kit.sheet(mut v, key, look, t, .CloseTransient, { mut _v => }, { mut v =>
+        v.col("address", ui.Box { w: .Fill, gap: kit.SPACE_SM, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
+            kit.field(mut v, "url", "Target URL", s.url_field, kit.FieldLook { hint: "http://127.0.0.1:port or repository path", role: .Mono, invalid: !s.url_error.is_empty(), all_keys: true }, t, { move what => In.UrlField { what: move what } })
             if !s.url_error.is_empty() { v.text("addr_err", s.url_error, t.words(mut v, .Micro, .RedText)) }
         }
-    }
+    }, { mut v => kit.foot(mut v, below, t, .CloseTransient, .Open) })
 }
 
 @inline

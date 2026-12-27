@@ -42,6 +42,14 @@ test "engine rejects cross-board access (including guessed IDs) and enforces def
         let _ = o.workshop.on_call(.Auth(.SetAgentRead { repo: "/work/beta", enabled: true }))
         let ok_a = o.workshop_scoped(data.WorkshopQuery { by: cap_a, board: b1, action: .Evidence {} })?
         assert ok_a.data_json.contains("ev-a1") && !ok_a.data_json.contains("ev-b1")
+        // What a page asked for is told without what its path held.
+        o.workshop.worlds = [data.WorldSummary {
+            id: data.WorldId.new("w-a"), repo: "/work/alpha", worktree: "/work/alpha", state: .Live
+            proxy_flows: [data.ProxyFlow { seq: 1, transport: "http", method: "GET", path: "/orders/987654321?token=made-up-words&to=elena@clinic.example", status: 200 }]
+        }]
+        let flows = o.workshop_scoped(data.WorkshopQuery { by: cap_a, board: b1, action: .Evidence {} })?
+        assert flows.data_json.contains("GET /orders/:id") && !flows.data_json.contains("made-up") && !flows.data_json.contains("elena") && !flows.data_json.contains("987654321")
+        o.workshop.worlds = []
 
         // 3. Cross-board target board B rejected.
         let x_board = try o.workshop_scoped(data.WorkshopQuery { by: cap_a, board: b2, action: .Evidence {} })

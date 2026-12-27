@@ -381,3 +381,11 @@ test "another layout on the way ends it, and so does leaving Home" {
     assert a.moves(500.0) is .Some(it) && it.rows.is_empty()
     assert a.moves(500.0).is_none()
 }
+
+test "an assumption that the user changed is their own, and no news either" {
+    let (a, f) = (away(), samples.flow())
+    assert a.s.settled.any({ one => one.of is .Default { .. } })
+    for row in mut f.missions.missions { for one in mut row.mission.default_records { one.value.reason = data.revised_from("AD-9") } }
+    a.gets(f)
+    assert !a.s.settled.any({ one => one.of is .Default { .. } })
+}

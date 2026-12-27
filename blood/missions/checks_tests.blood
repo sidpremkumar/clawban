@@ -155,6 +155,64 @@ test "the user may finish without the checks, but only then" {
     assert can_finish(old.m()) && old.does(.Captain { board: board_id() }, result(.Bugs, true, "Fine")) == "" && old.states() == [.Pending, .Passed]
 }
 
+test "the user marks a mission done with things still open, and taking it back loses none of them" {
+    let id: base.Id<base.of.Mission> = mission_id()
+    let w: World = World.building(numbered(2), .PauseEachStage, [])?
+    w.agent(0, .Running)
+    assert w.does(mate(), .Ask { mission: id, question: data.QuestionDraft { question: "Which edit wins?" } }) == ""
+    let before: data.Mission = w.m()
+    assert w.does(.User, .MarkDone { mission: id }) == ""
+    assert w.m() == data.Mission { phase: .Done, done_from: .Some(.Build), updated_at: LATER, ..before.clone() }
+    assert w.told().starts_with("captain: [Clawban] The user marked mission \"Offline mode\" as done (it was in Plan).") && w.last.next.len() == 1
+    // Nothing is owed or asked for a mission that is over, and it opens again as it was saved.
+    assert w.looks() == "" && std.json.decode<data.Mission>(std.json.encode<data.Mission>(w.m()))? == w.m()
+    assert w.does(.User, .Reopen { mission: id }) == "" && w.m() == before && w.boards.boards[0].value.live_mission_id == .Some(id)
+    // Its cards stayed in it, and with no mate of its own it gets one, that is told all of it.
+    assert w.boards.cards.all({ c => c.value.mission_id == .Some(id) }) && w.told() == "starts a mate\n"
+
+    before.mate = .Some(json.keep(data.Coordinator { started_at: LATER, thread_id: base.TextId<base.of.Thread> { text: "t-mate" } }))
+    w.set(before)
+    assert w.does(.User, .MarkDone { mission: id }) == "" && w.does(.User, .Reopen { mission: id }) == ""
+    assert w.told().starts_with("mate: [Clawban] The user took back that mission \"Offline mode\" is done. It is in Plan again")
+}
+
+test "how a mission runs changes on the way, and what waited for a Continue goes along" {
+    let id: base.Id<base.of.Mission> = mission_id()
+    let w: World = World.building(diamond(), .PauseEachStage, [])?
+    w.pr(0, .Open)
+    let _ = w.looks()
+    assert w.does(.User, .SetAutonomy { mission: id, autonomy: .RunToEnd }) == "" && w.m().autonomy == .RunToEnd
+    assert missing(w.told(), ["changed how mission \"Offline mode\" runs: run to the end", "S2", "S4"]) == [] && w.buttons() == [.MarkDone, STOP]
+    assert w.does(.User, .SetAutonomy { mission: id, autonomy: .RunToEnd }) == "" && w.told() == ""
+    assert w.does(.User, .SetAutonomy { mission: id, autonomy: .PauseEachStage }) == "" && w.told().contains("stops after each stage")
+}
+
+priv fn wished(goal: str, autonomy: Option<data.Autonomy>) -> data.MissionCommand { .Propose { board: board_id(), goal: goal.clone(), title: .None, autonomy, milestone: .None } }
+
+test "a new mission starts out as its board says, unless somebody says else, and those that are there stay" {
+    let w: World = World.new()?
+    let before: data.Mission = w.m()
+    w.boards.boards[0].value.mission_defaults = .Some(json.keep(data.MissionDefaults { autonomy: .RunToEnd, sync_to_linear: true }))
+    assert w.does(.Agent, wished("One", .None)) == "" && w.does(.Agent, wished("Two", .Some(.PauseEachStage))) == ""
+    w.boards.boards[0].value.linear = .Some(json.keep(data.LinearLink { project_id: .Some(base.TextId { text: "p" }), team_id: base.TextId { text: "t" }, team_key: "T", team_name: "Team" }))
+    assert w.does(.Agent, wished("Three", .None)) == ""
+    let all: Vec<json.Kept<data.Mission>> = w.boards.missions.values_view()[0].clone()
+    // Without a project in Linear there is nothing to sync with.
+    assert all[1].value.autonomy == .RunToEnd && !all[1].value.sync_to_linear && all[2].value.autonomy == .PauseEachStage && all[3].value.sync_to_linear
+    assert all[0].value == before
+}
+
+test "one that its checks or an earlier build ended goes back to the checks, and no plan goes to Linear by being done" {
+    let w: World = checking(true)?
+    let _ = w.looks()
+    for kind in [data.CheckKind.Bugs, .Performance] { assert w.does(minion(), result(kind, true, "Fine")) == "" }
+    assert w.m().phase == .Done && w.m().done_from.is_none() && w.m().may_write_milestone()
+    assert w.does(.User, .Reopen { mission: mission_id() }) == "" && w.m().phase == .Checks && !can_finish(w.m())
+    assert w.does(.User, .MarkDone { mission: mission_id() }) == "" && w.m().phase == .Done
+    let new: World = World.new()?
+    assert new.does(.User, .MarkDone { mission: mission_id() }) == "" && !new.m().may_write_milestone()
+}
+
 test "cancelling stops nothing that runs, and deletes only what nothing was started on" {
     for (delete, pull, open_prs) in [(true, data.PrState.Open, 1u32), (false, .Merged, 0), (false, .Closed, 0)] {
         let w: World = World.building(numbered(5), .RunToEnd, [])?

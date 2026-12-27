@@ -64,7 +64,7 @@ priv fn Rig.opens_sheet(mut r: Rig, which: str) {
         "delete a canvas" => {
             r.presses(.Tab { tab: .Canvas, focus: .None })
             r.lists(1, ["reef", "quay"])
-            r.hear(.Canvases { at: IN_PANEL, what: .Delete(cv("reef")) })
+            r.hear(.Canvases { at: IN_PLACE, what: .Delete(cv("reef")) })
         }
         "pick a captain" => r.presses(.PickThread)
         "cancel a mission" => r.hear(.Missions { what: .Ask { mission: samples.missions().missions[1].mission.id, act: .Cancel, from: ui.Id.none() } })
@@ -137,7 +137,7 @@ priv fn types(text: str) -> kit.FieldIn { .Change { change: ui.FieldChange { ope
 priv fn typed(is_card: bool) -> Rig {
     let r = on_board()
     r.hear(.Cards { what: .Board(.Rename { on: if is_card { .Card { at: board.Slot { col: 0, ix: 1 } } } else { .Header { col: 1 } } }) })
-    r.hear(.Cards { what: .Board(.Field { what: types("Now: ") }) })
+    if is_card { r.titles_card("Now: Paint the pier") } else { r.hear(.Cards { what: .Board(.Field { what: types("Now: ") }) }) }
     r
 }
 

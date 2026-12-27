@@ -193,7 +193,7 @@ static CGImageRef film(ShellPicture *p, NSString *path, double most_w, double mo
     return NULL;
 }
 
-// The pixels of `image`, or of `drawn`, as Blood wants them.
+// The pixels of `image`, or of `drawn`, in that size and as Blood wants them.
 static NSData *pixels_of(CGImageRef image, NSImage *drawn, size_t w, size_t h) {
     size_t size = w * h * 4;
     // Straight from the system: malloc keeps 16 blocks of this size after they are freed, about 90 MB, and never gives them back.
@@ -201,24 +201,39 @@ static NSData *pixels_of(CGImageRef image, NSImage *drawn, size_t w, size_t h) {
     if (at == MAP_FAILED) return nil;
     NSData *pixels = [[NSData alloc] initWithBytesNoCopy:at length:size deallocator:^(void *all, NSUInteger n) { munmap(all, n); }];
     CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGContextRef to = CGBitmapContextCreate(at, w, h, 8, w * 4, srgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
-    if (to && drawn) {
+    CGContextRef to = drawn ? CGBitmapContextCreate(at, w, h, 8, w * 4, srgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast) : NULL;
+    vImage_Buffer all = { at, h, w, w * 4 };
+    bool there = to != NULL;
+    if (to) {
         NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:to flipped:NO];
         [drawn drawInRect:NSMakeRect(0, 0, w, h)];
         NSGraphicsContext.currentContext = nil;
-    } else if (to) CGContextDrawImage(to, CGRectMake(0, 0, w, h), image);
+    } else if (image) {
+        // Not drawn: macOS keeps the last 32 pictures that were drawn, decoded, whatever it is told.
+        vImage_Buffer whole = { NULL, CGImageGetHeight(image), CGImageGetWidth(image), CGImageGetWidth(image) * 4 };
+        size_t most = whole.height * whole.rowBytes;
+        whole.data = mmap(NULL, most, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+        vImage_CGImageFormat as = { 8, 32, srgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast, 0, NULL, 0 };
+        // What it needs besides is several megabytes too.
+        ssize_t more = vImageScale_ARGB8888(&whole, &all, NULL, kvImageHighQualityResampling | kvImageGetTempBufferSize);
+        void *room = more > 0 ? mmap(NULL, (size_t)more, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0) : MAP_FAILED;
+        there = whole.data != MAP_FAILED && !vImageBuffer_InitWithCGImage(&whole, &as, NULL, image, kvImageNoAllocate)
+            && !vImageScale_ARGB8888(&whole, &all, room == MAP_FAILED ? NULL : room, kvImageHighQualityResampling);
+        if (room != MAP_FAILED) munmap(room, (size_t)more);
+        if (whole.data != MAP_FAILED) munmap(whole.data, most);
+    }
     // Blood wants the colours as they are without their alpha.
-    vImage_Buffer all = { at, h, w, w * 4 };
-    if (to) vImageUnpremultiplyData_RGBA8888(&all, &all, kvImageNoFlags);
+    if (there) vImageUnpremultiplyData_RGBA8888(&all, &all, kvImageNoFlags);
     CGContextRelease(to), CGColorSpaceRelease(srgb);
-    return to ? pixels : nil;
+    return there ? pixels : nil;
 }
 
-// Gives `p` the pixels of one of the two, `image` or `drawn`.
+// Gives `p` the pixels of one of the two, `image` or `drawn`. Its size is the image's when it has none yet.
 static void paint(ShellPicture *p, CGImageRef image, NSImage *drawn, double most_w, double most_h) {
-    double by = drawn ? fit(drawn.size.width, drawn.size.height, most_w, most_h) : 0;
-    p.w = drawn ? (size_t)fmax(1, floor(drawn.size.width * by)) : CGImageGetWidth(image);
-    p.h = drawn ? (size_t)fmax(1, floor(drawn.size.height * by)) : CGImageGetHeight(image);
+    if (drawn) {
+        double by = fit(drawn.size.width, drawn.size.height, most_w, most_h);
+        p.w = (size_t)fmax(1, floor(drawn.size.width * by)), p.h = (size_t)fmax(1, floor(drawn.size.height * by));
+    } else if (!p.w) p.w = CGImageGetWidth(image), p.h = CGImageGetHeight(image);
     p.pixels = pixels_of(image, drawn, p.w, p.h);
 }
 
@@ -226,6 +241,14 @@ static void paint(ShellPicture *p, CGImageRef image, NSImage *drawn, double most
 static CGImageRef small(CGImageSourceRef source, size_t i, double side) {
     return CGImageSourceCreateThumbnailAtIndex(source, i, (__bridge CFDictionaryRef)@{ (id)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
         (id)kCGImageSourceCreateThumbnailWithTransform: @YES, (id)kCGImageSourceThumbnailMaxPixelSize: @(side), (id)kCGImageSourceShouldCache: @NO });
+}
+
+// The first picture in a file as it is, for one that stands upright. macOS keeps what `small` gives, but not this. A JPEG is read in half its
+// size, a quarter or an eighth where that is still enough for `by`, which takes a tenth of the time for a phone's.
+static CGImageRef whole(CGImageSourceRef source, double by) {
+    int part = 1;
+    if ([(__bridge NSString *)CGImageSourceGetType(source) isEqual:@"public.jpeg"]) while (part < 8 && by * part * 2 <= 1) part *= 2;
+    return CGImageSourceCreateImageAtIndex(source, 0, (__bridge CFDictionaryRef)@{ (id)kCGImageSourceShouldCache: @NO, (id)kCGImageSourceSubsampleFactor: @(part) });
 }
 
 static double pixels(NSDictionary *is) { return [is[(id)kCGImagePropertyPixelWidth] doubleValue] * [is[(id)kCGImagePropertyPixelHeight] doubleValue]; }
@@ -275,7 +298,11 @@ static void decode(ShellPicture *p, NSData *file, bool svg, double most_w, doubl
         // From 5 on, the camera lay on its side.
         if ([is[(id)kCGImagePropertyOrientation] intValue] >= 5) { double was = w; w = h, h = was; }
         double side = fmax(1, floor(fmax(w, h) * fit(w, h, most_w, most_h)));
-        image = small(source, 0, side);
+        if ([is[(id)kCGImagePropertyOrientation] intValue] > 1) image = small(source, 0, side);
+        else {
+            double by = side / fmax(w, h);
+            image = whole(source, by), p.w = (size_t)fmax(1, round(w * by)), p.h = (size_t)fmax(1, round(h * by));
+        }
     }
     CFRelease(source);
     NSImage *drawn = !image && svg ? drawing(file) : nil;

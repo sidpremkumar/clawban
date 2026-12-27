@@ -8,6 +8,11 @@ test "a mission from before a field was there still loads" {
     let bare: data.Mission = reads("")?
     assert bare.phase == .Proposed && bare.autonomy == .PauseEachStage && bare.mate.is_none() && bare.base_branch.is_none() && bare.canvas_id.is_none()
     assert !bare.sync_to_linear && bare.original_plan_digest.is_none() && bare.checks.is_empty() && !can_finish(bare)
+    // One that was done or cancelled before it could be marked says nothing of where it was, and is written as it came.
+    for phase in ["done", "cancelled"] {
+        let over: data.Mission = reads(",\"phase\":\"$phase\"")?
+        assert over.done_from.is_none() && !std.json.encode<data.Mission>(over).contains("doneFrom")
+    }
     let built: data.Mission = reads(r#","phase":"build","decisions":[{"number":1,"question":"Size?","answer":"50 MB","answeredAt":"2026-02-02T10:00:00Z"}],"stages":[
         {"id":"00000000-0000-4000-8000-0000000000E1","title":"One","brief":"b","cardID":"00000000-0000-4000-8000-0000000000A1","proof":"Saw it"},
         {"id":"00000000-0000-4000-8000-0000000000E2","title":"Two","brief":"b","depStageIDs":[],"writeScopes":["Sources/GPX.swift"],"size":"S","proof":"Verified","provedAt":"2026-02-02T11:00:00Z","proofSource":"pr","proofHeadSHA":"abc1234567890"}]"#)?
@@ -46,6 +51,7 @@ test "a mission with everything in it survives a save" {
     m.linear = .Some(json.keep(data.MissionLinear { milestone_id: base.TextId<base.of.LinearMilestone> { text: "ms" }, project_id: base.TextId<base.of.LinearProject> { text: "p" }, pushed_goal: "g", pushed_name: "n" }))
     m.canvas_id = .Some(base.TextId<base.of.Canvas> { text: "c-1" })
     m.base_branch = .Some("feat/x")
+    m.done_from = .Some(.Build)
     restart_checks(mut m, LATER)
     let text: str = std.json.encode<data.Mission>(m)
     assert std.json.decode<data.Mission>(text)? == m
