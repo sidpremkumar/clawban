@@ -159,15 +159,16 @@ test "Home's count is that of the projects and of the reviews in none, with a pl
 
 test "an answer, a plan and a change go to the engine from Home, and it says how the change ended" {
     let r = homely()
+    // Approving the first selected item auto-advances the right pane straight to the inbox decision.
+    r.press("Approve plan")
     r.press("White, There today, recommended")
-    r.press("Approve")
     r.hear(.Home { what: .Form { key: "settled-bell", ask: "change", what: .Pick { ix: 0 } } })
     let sent = r.commands()
-    assert sent.len() == 3 && sent[0].1 is .Inbox(.Answer { answer, .. }) && answer == "White" && sent[1].1 is .Mission(.Approve { .. })
+    assert sent.len() == 3 && sent[0].1 is .Mission(.Approve { .. }) && sent[1].1 is .Inbox(.Answer { answer, .. }) && answer == "White"
     assert sent[2].1 is .Inbox(.ReviseDecision { replacement: "The large one", .. })
     r.came(.Ended { n: sent[2].0, how: .Did(data.Answer { made: [], notes: [] }) })
     assert r.says("Changed, as follow-up work")
-    r.came(.Ended { n: sent[1].0, how: .Refused(data.Refused { why: "The plan changed.", quoted: "" }) })
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "The plan changed.", quoted: "" }) })
     assert r.says("The plan changed.") && r.a.window.side.on is .Home
 }
 
@@ -222,4 +223,49 @@ test "Home and Work have fade places and fade on switch, while Workshop and full
     r.a.window.tryit.full = false
     r.a.window.side.on = .Workshop
     assert r.a.window.place() == ""
+}
+
+test "Home split-pane triage stays on Home on click, steps with j/k, and auto-advances" {
+    let r = homely()
+    assert r.a.window.home.screen.is_split() && r.a.window.home.screen.picked == "mission-beds@1"
+    // Clicking a row in the queue shows its inline options in the right pane without leaving Home.
+    r.press("Which paint for the crane?")
+    assert r.a.window.side.on is .Home && r.a.window.home.screen.picked == "inbox-paint@1"
+    assert r.says("White, There today, recommended")
+    // Keyboard j steps down to the agent card and k steps back up.
+    r.hear(.Home { what: .Step { down: true } })
+    assert r.a.window.home.screen.picked == "card-ferry@1" && r.says("Boot & Try in Workshop")
+    r.hear(.Home { what: .Step { down: false } })
+    assert r.a.window.home.screen.picked == "inbox-paint@1"
+    // Answering inline stays on Home and immediately auto-advances to card-ferry@1.
+    r.press("White, There today, recommended")
+    assert r.a.window.side.on is .Home && r.a.window.home.screen.picked == "card-ferry@1"
+}
+
+test "Boot & Try in Workshop from Home launches Workshop Take Over for that card and branch" {
+    let r = homely()
+    let ferry_id: base.Id<base.of.Card> = samples.id(0x72)
+    // Cache board repo (loaded automatically when selecting a card on Home).
+    r.brings(.Board(samples.pier()), .Board(samples.on_repo(samples.pier())))
+    r.press("Moor the ferry")
+    assert r.a.window.side.on is .Home && r.a.window.home.screen.picked == "card-ferry@1"
+    let ferry_card = data.Card {
+        id: ferry_id, board_id: samples.pier(), column_id: samples.id(0xC1), created_at: samples.FLOW_NOW, updated_at: samples.FLOW_NOW
+        sort_order: json.Order { value: 1.0 }, title: "Moor the ferry"
+        notes: "## Verify\n- [ ] Check mooring lines in Workshop"
+        agent: .Some(json.keep(data.Agent { status: .Waiting, started_at: samples.FLOW_NOW, thread_id: base.TextId { text: "flow-114" }, branch: .Some("feat/moor-ferry"), worktree_path: .Some(samples.REPO) }))
+    }
+    let ferry_row = samples.flow().boards.agents[0].clone()
+    ferry_row.branch = .Some("feat/moor-ferry")
+    let cpage = data.CardPage { card: ferry_card, row: ferry_row }
+    r.brings(.Card(ferry_id), .Card(cpage.clone()))
+    assert r.says("What to test") && r.says("Check mooring lines in Workshop") && r.says("Boot & Try in Workshop")
+
+    // Clicking Boot & Try in Workshop enters Workshop and triggers Take Over for that exact card & branch.
+    r.press("Boot & Try in Workshop")
+    assert r.a.window.side.on is .Workshop && r.a.window.workshop.taking_over == .Some(ferry_id)
+    assert r.a.window.workshop.screen.card_title == "Moor the ferry" && r.a.window.workshop.screen.selected_branch == "feat/moor-ferry"
+    // When CardPage arrives for Take Over, Workshop emits Out.TakeOverWorld for the exact repo and branch.
+    r.brings(.Card(ferry_id), .Card(cpage))
+    assert r.a.window.workshop.screen.outs.any({ out => out is .TakeOverWorld { repo, branch, .. } && repo == samples.REPO && branch == "feat/moor-ferry" })
 }

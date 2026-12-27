@@ -47,7 +47,7 @@ fn Window.tried(w: Window) -> Option<Tried> {
 }
 
 /// The task with this pull request, as the list of all says, or a board that is open or was.
-priv fn Window.card_with(w: Window, key: str) -> Option<base.Id<base.of.Card>> {
+fn Window.card_with(w: Window, key: str) -> Option<base.Id<base.of.Card>> {
     if w.pulls.list.card_of(key) is .Some(card) { return .Some(card) }
     if w.page is .Some(it) { for row in it.0.cards { if row.pulls.any({ p => data.pull_key(p.url) == key }) { return .Some(row.id) } } }
     for board in w.workshop.cached_boards { for row in board.cards { if row.pulls.any({ p => data.pull_key(p.url) == key }) { return .Some(row.id) } } }
