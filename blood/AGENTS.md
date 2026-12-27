@@ -242,10 +242,14 @@ of the app's own process should.
 - `check.sh` always runs the facts. The rest goes by what changed since the branch left `main` (`--base REF` for another): `blood check` and
   lint for anything in `blood/`, the tests of each changed package and of all that use it, and the native scripts and
   `engine/check.sh`, `mcp/check.sh`, `pack/check.sh` and `recover/check.sh` only when their files or packages changed. What it can't tell, it runs. `facts.py chosen` shows it without running.
-  **The sanitizers run only with `--all`**, for all packages: beside the rest they took half an hour more. The check of a pull request names them as left out, with the changed
+  **The sanitizers run only with `--all`**, for all packages: beside the rest they took half an hour more. `--sanitizers` runs them alone, which `main` does once a day
+  (`docs/releasing.md`, "The sanitizers, once a day"). The check of a pull request names them as left out, with the changed
   packages that have native code. If you change native code, run `scripts/facts.py tests asan PACKAGE..` and `ubsan` for those yourself, and say so in the PR.
+  `publishing`, `pack` and `recover` a pull request leaves to the release check on `main`, unless it changes their own scripts (`NOT_FOR_A_PULL` and `OWN` in
+  `facts.py`; `docs/releasing.md`, "What a PR's check leaves to `main`").
 - `scripts/grouped.py` runs the tests in three groups side by side, each with a database of its own, `build/db/test-1` to `-3`. It is red unless every test in the
-  source ran in exactly one of them, and says how many ran and how many Blood took over from an earlier run. With `--all`, `--asan` and `--ubsan` begin after them. A test stands in a file that ends with `_tests.blood`.
+  source ran in exactly one of them, and says how many ran and how many Blood took over from an earlier run. Three were the fastest: all tests, alone and from nothing on a
+  developer's Mac, took 16.1 minutes in one group, 15.9 in two, 8.9 in three and 11.0 in four. `CLAWBAN_TEST_GROUPS=N` measures another number. With `--all`, `--asan` and `--ubsan` begin after them. A test stands in a file that ends with `_tests.blood`.
 - `scripts/not-on-27.txt` names the tests that aren't run on macOS 27, which the build Mac has. Whoever mends one takes its line out.
 - Tests don't run Objective-C: play a case for that.
 
@@ -283,6 +287,7 @@ answer is exit 0, or exit 1 with the reason:
   what the check of a large change takes, with nothing built before: it keeps most of 12 cores busy by itself, so more places give no more
   checks in an hour, only less waiting for the small ones. Two large ones swap on a Mac with 36 GB, and stay green.
   A Mac can have another number: `CLAWBAN_CHECK_PLACES`, or else the number in `~/Library/Caches/clawban-blood-trials/places`, goes before the count.
+  With `CLAWBAN_CHECK_FIRST=1` a check goes before the others that wait, and with `CLAWBAN_CHECK_GIVES_WAY=FILE` it gives its place to any that waits.
 - **A check shares nothing with another one but the Mac.** Build output goes into `blood/build`, temporary files into a folder made with `mktemp`, ports are
   those that macOS picks, and whatever is kept under a name for the whole Mac (settings, a pasteboard, a job) has this run's own number in the name.
 - **Nothing is skipped or shortened for that, and no test gets a looser time limit.** Put `(timed)` in the name of a test that

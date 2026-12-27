@@ -161,7 +161,32 @@ class Chosen(unittest.TestCase):
                     self.assertEqual(facts.chosen(*args), [])
                 said = out.getvalue().splitlines()
                 self.assertEqual([line for line in said if "san: " in line], [f"left {step}: {why}{names}" for step in ("asan", "ubsan")])
-                self.assertEqual({line.split()[1] for line in said if line.startswith("run ")}, set(facts.choose(changed, self.HAVE)[0]) - {"asan", "ubsan"})
+                moved = set() if changed is None else {"publishing", "pack", "recover"}
+                self.assertEqual({line.split()[1] for line in said if line.startswith("run ")}, set(facts.choose(changed, self.HAVE)[0]) - {"asan", "ubsan"} - moved)
+
+    def test_a_pull_request_leaves_publishing_pack_and_recover_to_main_unless_their_own_scripts_changed(self):
+        # What a release runs, as NOT_FOR_A_RELEASE leaves them in; everything else of NOT_FOR_A_PULL is a sanitizer.
+        self.assertEqual(set(facts.NOT_FOR_A_PULL) - set(facts.SANITIZERS), set(facts.OWN))
+        self.assertFalse(set(facts.OWN) & set(facts.NOT_FOR_A_RELEASE))
+        for files, runs in (
+            (["pack/pack.sh", "scripts/facts.py", "scripts/check.sh", "recover/keep.blood"], set()),
+            (["scripts/pack/workflow_tests.rb"], {"publishing"}),
+            (["../.github/workflows/ci.yml"], {"publishing"}),
+            (["../scripts/ci-bundle.sh"], {"publishing"}),
+            (["scripts/pack/check.sh"], {"publishing", "pack"}),
+            (["scripts/recover/check.sh"], {"recover"}),
+            (None, {"publishing", "pack", "recover"}),
+        ):
+            with self.subTest(files=files), contextlib.redirect_stdout(io.StringIO()) as out:
+                with mock.patch.multiple(facts, packages=facts.packages, changed=lambda _base, files=files: files, not_on_27=list):
+                    self.assertEqual(facts.chosen(), [])
+                said = out.getvalue().splitlines()
+                ran = {line.split()[1] for line in said if line.startswith("run ")}
+                self.assertEqual(ran & set(facts.OWN), runs)
+                # What the change would have run says why it doesn't.
+                for step in (set(facts.OWN) - runs) & set(facts.choose(files, facts.packages())[0]):
+                    self.assertTrue(any(line.startswith(f"left {step}: main's release check runs it, and nothing changed in ") for line in said), step)
+                self.assertTrue(set(facts.OWN) - runs <= {line.split(":")[0][5:] for line in said if line.startswith("left ")})
 
     def test_a_release_leaves_out_what_is_run_by_hand_and_nothing_else(self):
         said = {}
@@ -176,6 +201,11 @@ class Chosen(unittest.TestCase):
         # These have no choice in check.sh, so a release has them too.
         script = (facts.ROOT / "scripts/check.sh").read_text()
         self.assertEqual(re.findall(r"(?m)^step (\w+) ", script), ["deps", "map", "guard"])
+
+    def test_the_daily_run_has_the_sanitizers_alone_of_all_packages_whatever_changed(self):
+        with mock.patch.multiple(facts, not_on_27=list, changed=lambda _base: self.fail("it asked what changed")), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(facts.chosen("--sanitizers"), [])
+        self.assertEqual(out.getvalue().splitlines(), ["run asan", "run ubsan", "left all but the sanitizers: the daily run on main runs only them, of all packages"])
 
     def test_what_changed_is_all_since_the_branch_began(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -531,6 +561,23 @@ class Again(unittest.TestCase):
                 said = pathlib.Path(folder, "said").read_text().splitlines()
                 self.assertEqual(said[:-2] + sorted(said[-2:]), wants)
 
+    def test_the_groups_begin_beside_check_and_the_sanitizers_wait_for_its_word(self):
+        script = (facts.ROOT / "scripts/check.sh").read_text()
+        part = script[script.index("tests() {"):script.index("some box ")]
+        for code, last in (0, "asan"), (1, "FAIL  not run, as check failed"):
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as folder:
+                at = pathlib.Path(folder, "scripts")
+                at.mkdir()
+                (at / "grouped.py").write_text("#!/bin/bash\necho test begins >>said; sleep 0.2; echo test ends >>said\n")
+                (at / "facts.py").write_text('#!/bin/bash\n[ "$1" != beside ] || { shift; exec "$@"; }\necho $2 >>said\n')
+                for one in at.iterdir():
+                    one.chmod(0o755)
+                begins = f"logs=.; (sleep 2; echo check >>said; echo {code} >check.code) & packages() {{ :; }}; runs() {{ [[ ' check test asan ' = *\" $1 \"* ]]; }}; some() {{ ! runs $1 || \"${{@:2}}\" >>said & }}\n"
+                subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part.replace("for kind in asan ubsan", "for kind in asan") + "wait"], cwd=folder, timeout=30)
+                said = pathlib.Path(folder, "said").read_text().splitlines()
+                # The groups began before check had said anything, and the sanitizers only after it.
+                self.assertEqual((sorted(said), said.index("test begins") < said.index("check"), said[-1]), (sorted(["test begins", "test ends", "check", last]), True, last))
+
     def test_lint_begins_with_what_a_good_check_made_and_else_from_nothing(self):
         part = (facts.ROOT / "scripts/check.sh").read_text().split("\nlint() {")[1].split("\n}\n")[0]
         for code, there, clean, wants in (0, 1, 0, ["copy"]), (0, 1, 1, ["copy"]), (1, 1, 0, ["nothing"]), (0, 0, 0, ["nothing"]):
@@ -562,9 +609,9 @@ class Locks(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.locks = pathlib.Path(folder.name)
 
-    def start(self, call, *command, first="pass", places=None):
-        """`places` is what CLAWBAN_CHECK_PLACES says. What this Mac says there is never passed on."""
-        env = {name: value for name, value in os.environ.items() if name != "CLAWBAN_CHECK_PLACES"} | ({} if places is None else {"CLAWBAN_CHECK_PLACES": places})
+    def start(self, call, *command, first="pass", places=None, more=None):
+        """`places` is what CLAWBAN_CHECK_PLACES says, `more` other settings. What this Mac says there is never passed on."""
+        env = {name: value for name, value in os.environ.items() if not name.startswith("CLAWBAN_CHECK_")} | ({} if places is None else {"CLAWBAN_CHECK_PLACES": places}) | (more or {})
         code = first + f"; import facts, pathlib, sys; locks = pathlib.Path(sys.argv[1]); command = sys.argv[2:]; print(*facts.{call})"
         process = subprocess.Popen([sys.executable, "-B", "-c", code, str(self.locks), *command], cwd=pathlib.Path(__file__).parent, env=env, stdout=subprocess.PIPE, text=True)
         self.addCleanup(process.stdout.close)
@@ -612,6 +659,30 @@ class Placed(Locks):
                 for one in holders:
                     one.kill()
                     one.wait()
+
+    def test_a_release_that_waits_goes_before_the_checks_that_wait_with_it(self):
+        holder = self.holder()
+        other = self.check(minutes=0.5)
+        self.assertIn("taken by process", other.stdout.readline())
+        release = self.check("/bin/bash", "-c", "echo release; sleep 2", minutes=0.5, more={"CLAWBAN_CHECK_FIRST": "1"})
+        time.sleep(1)
+        self.assertIn("and a release waits, which goes first", other.stdout.readline())
+        holder.terminate()
+        self.assertIn("release\n", iter(release.stdout.readline, ""))
+        self.assertIsNone(other.poll())
+        self.assertEqual(other.communicate(timeout=20)[0].splitlines()[-1], "in")
+
+    def test_the_daily_sanitizers_give_way_to_a_check_that_waits_and_are_told_so(self):
+        told = self.locks / "told"
+        sanitizers = self.check("/bin/bash", "-c", "trap 'kill $!; echo ended; exit 143' TERM; echo running; sleep 30 >/dev/null & wait", minutes=0.5, more={"CLAWBAN_CHECK_GIVES_WAY": str(told)})
+        self.assertEqual(sanitizers.stdout.readline(), "running\n")
+        self.assertEqual(self.check(minutes=0.5).communicate(timeout=20)[0].splitlines()[-1], "in")
+        self.assertEqual((sanitizers.communicate(timeout=20)[0], sanitizers.returncode), ("ended\n", 143))
+        self.assertRegex(told.read_text(), r"^gave way to process \d+ in ")
+        # One that gives way takes nobody's place.
+        holder = self.holder()
+        self.assertIn("FAIL  busy", self.check(minutes=0.02, more={"CLAWBAN_CHECK_GIVES_WAY": str(told) + "2"}).communicate(timeout=20)[0])
+        self.assertIsNone(holder.poll())
 
     def test_a_check_from_before_there_were_places_takes_the_first(self):
         old = "import fcntl, os, sys, time; f = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT); fcntl.lockf(f, fcntl.LOCK_EX); print('has it', flush=True); time.sleep(30)"
