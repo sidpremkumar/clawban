@@ -93,16 +93,16 @@ fn Window.new_session_on(mut w: Window, page: Option<data.BoardPage>, column: Op
         }
         return ""
     }
-    let (.Some(page), .Some(settings)) = (page.clone(), w.making.settings.clone()) else { return "The board is still opening." }
+    let (.Some(there), .Some(settings)) = (page.clone(), w.making.settings.clone()) else { return "The board is still opening." }
     // What a fault left is for the card it had, so its start can't make a second one.
-    let kept = w.making.kept.sessions.view_of().find_index({ one => one.board == page.board.id })
+    let kept = w.making.kept.sessions.view_of().find_index({ one => one.board == there.board.id })
     let back: Option<screens.session.Unsent> = if kept is .Some(at) { w.making.kept.sessions.try_remove(at) } else { .None }
     let of: Option<base.Id<base.of.Card>> = if back is .Some(one) { .Some(one.card) } else { std.mem.replace(mut w.making.card, .None) }
     let .Some(card) = of else { return "macOS gave no random number, so there is no new card." }
     let into = column
-    if back is .Some(one) && into is .None && page.board.columns.any({ has => one.column == .Some(has.value.id) }) { into = one.column }
+    if back is .Some(one) && into is .None && there.board.columns.any({ has => one.column == .Some(has.value.id) }) { into = one.column }
     w.making.on_board = false
-    w.making.session.push(screens.session.Session.new(making_id().child("session").child("new"), SESSION_SLOT, card, page, into, settings, t, making_id().child("session").child("over")))
+    w.making.session.push(screens.session.Session.new(making_id().child("session").child("new"), SESSION_SLOT, card, there, into, settings, t, making_id().child("session").child("over")))
     for s in mut w.making.session { s.files = w.making.files }
     if back is .Some(one) { for s in mut w.making.session { s.bring_back(one.prompt, one.pictures) } }
     if prompt.trim() != "" { for s in mut w.making.session { s.adds(prompt) } }

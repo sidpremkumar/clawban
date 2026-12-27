@@ -17,7 +17,7 @@ pub fn Screen.reads(s: Screen) -> Vec<data.Read> { if s.page == "t3" || s.page =
 
 pub fn Screen.show_models(mut s: Screen, all: Vec<data.Named>) {
     s.models = Models { all: .Some(all.clone()), picks: s.models.picks.clone() }
-    if s.layers.open.len() > 0 && s.menu.starts_with(MODEL_OF) { s.combo.refresh(s.model_rows(s.menu[MODEL_OF.len()..])) }
+    if s.layers.open.len() > 0 && s.combo_rows() is .Some(rows) { s.combo.refresh(rows) }
 }
 
 /// What is chosen stays, and so does the list from before.
@@ -81,16 +81,25 @@ fn Screen.model_rows(s: Screen, kind: str) -> Vec<screens.pick.Row> {
 }
 
 fn Screen.models_menu(s: Screen, kind: str) -> Menu {
-    let rows = s.model_rows(kind)
+    let title = ""
+    for (id, name) in THREADS { if id == kind { title = "$name model" } }
+    menu_of_rows(title, s.model_rows(kind))
+}
+
+fn menu_of_rows(title: str, rows: Vec<screens.pick.Row>) -> Menu {
     let now = ""
     let choices: Vec<(str, str)> = []
     for row in rows {
         if row.chosen { now = row.id.clone() }
         choices.push((row.id.clone(), if row.under == "" { row.words.clone() } else { "${row.words} · ${row.under}" }))
     }
-    let title = ""
-    for (id, name) in THREADS { if id == kind { title = "$name model" } }
-    Menu { title, choices, now }
+    Menu { title: title.clone(), choices, now }
+}
+
+/// The models to choose from in the menu that is open, a thread's or a persona's, or `.None` for a menu of something else.
+fn Screen.combo_rows(s: Screen) -> Option<Vec<screens.pick.Row>> {
+    if s.menu.starts_with(PERSONA_MODEL_OF) { return .Some(s.persona_model_rows(s.menu[PERSONA_MODEL_OF.len()..])) }
+    if s.menu.starts_with(MODEL_OF) { .Some(s.model_rows(s.menu[MODEL_OF.len()..])) } else { .None }
 }
 
 fn draw_models(mut v: ui.View<In>, s: Screen, width: f32, t: kit.Theme) {

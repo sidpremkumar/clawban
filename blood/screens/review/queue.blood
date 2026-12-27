@@ -122,6 +122,17 @@ pub fn Queue.reads(s: Queue) -> Vec<data.Read> {
     out
 }
 
+/// Reviews were turned on or off. Off, nothing that was read before stays.
+pub fn Queue.turn(mut s: Queue, on: bool) {
+    if s.enabled == on { return }
+    s.enabled = on
+    if on { return }
+    s.page = .None
+    s.why = ""
+    s.is_loading_more = false
+    s.relist()
+}
+
 fn Queue.has_more(s: Queue) -> bool { if s.page is .Some(page) { page.has_more } else { false } }
 
 /// Takes the board on show again. Another one begins anew, but for a form that is open.

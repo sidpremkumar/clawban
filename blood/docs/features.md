@@ -406,6 +406,11 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asks that every line says "merged", 
 | ⌘K and the voice answer from what Memory and Workshop know of a board, and talking or Esc stops what is read aloud | 8 | Open | being built | – |
 | Reviews load the pull requests in parts, 50 a repository at first, with "Load more", and have a filter for GitHub, a choice of whose reviews, and a switch that turns them off | 8 | Open | being built | – |
 | Agent Topology Graph (`Home \| Work \| Reviews \| Graph \| Workshop`, `⌘4`): top-level multi-board hierarchy view (Captain -> Minion & Mission Mates -> Worker Card Agents -> linked/delegated T3 Agent Threads) with pure native Blood vector edges, hover/select lineage highlight, board and active/done filters, pan/scroll, and an Unlinked T3 Agents rail to link live T3 threads directly onto a board or card | 8 | Flow Overhaul | being built | – |
+| ⌘K makes a card with its board and column picked in the bar, or hands the words to New Session. Words that nothing fits go to the user's own Claude Code with Return, never by voice and never with a secret in them, and what comes back is a draft that waits for a yes | 8 | Open | being built | – |
+| Workshop in the sidebar, and an agent that writes a missing recipe: "Set up with agent" starts it on the board of that repository, and the first start still waits for the user's yes | 8 | Open | being built | – |
+| The small Clawban button stands in the top bar, where it lies over nothing | 8 | Open | being built | – |
+| Agents ask with their app's own question tool, on cards and as captain, minion and mate, so that every question reaches the Inbox | 8 | Open | being built | – |
+| "Restart to Update" is in the menu only while an update waits | 8 | Open | being built | – |
 
 ## Known limits
 

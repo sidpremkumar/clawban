@@ -322,3 +322,13 @@ test "from the first page after a start a typed answer is kept on the card, in t
         }
     }
 }
+
+test "a card's page shows the hooks as the engine reads them, also a repository's own and why they can't be read" {
+    let r = with_card()
+    let read: data.Read = .Hooks { board: number(1), card: .Some(number(21)) }
+    assert r.a.window.reads.contains(read) && !r.says("Security")
+    r.gives(read.clone(), .Own(.Hooks(data.EffectiveHooks { repo_trust: .Trusted, review_flavor: .Some(.Security) })))
+    assert r.says("Security")
+    r.gives(read.clone(), .Own(.Hooks(data.EffectiveHooks { repo_error: .Some("hooks.json is no JSON.") })))
+    assert r.says("hooks.json is no JSON.")
+}
