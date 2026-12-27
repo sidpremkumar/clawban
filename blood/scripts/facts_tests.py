@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The rules of facts.py for what may run beside what, and for the test map. Processes, locks and files are made up."""
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -18,6 +19,28 @@ sys.dont_write_bytecode = True
 import facts  # noqa: E402
 
 MENTIONS = "bash -c sleep 2; : blood/scripts/check.sh blood/scripts/measure/measure.sh"
+# What the made-up programs are links to, one file of each text. macOS looks at a program's file the first time it starts, for up to a second on a busy
+# Mac, and a new file is new to it: with a link that is once for all tests.
+PROGRAMS = tempfile.TemporaryDirectory()
+
+
+def program(path, text):
+    """A made-up program at PATH that runs TEXT, as a link. Nothing may write into it: the end of the run looks."""
+    one = pathlib.Path(PROGRAMS.name, hashlib.sha256(text.encode()).hexdigest())
+    if not one.exists():
+        new = one.with_suffix(".new")
+        new.write_text(text)
+        new.chmod(0o755)
+        new.rename(one)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.unlink(missing_ok=True)
+    os.link(one, path)
+
+
+def tearDownModule():
+    changed = [one.name for one in pathlib.Path(PROGRAMS.name).iterdir() if hashlib.sha256(one.read_bytes()).hexdigest() != one.name]
+    PROGRAMS.cleanup()
+    assert not changed, f"a test wrote into the made-up programs {changed}"
 
 
 def unread_in(text, root):
@@ -492,16 +515,10 @@ class Again(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             at = pathlib.Path(folder)
             (at / "scripts").mkdir()
-            stub = at / "scripts/facts.py"
-            stub.write_text(f'#!/bin/bash\n[ "$1" != ticks ] || {{ echo 0 0 0 0; exit; }}\n[ "$1" != quiet ] || if [ "$3" = --anyway ]; then [ "$2" -le 30 ] && shift 3 && exec "$@"; else [ "$2" -gt 1000 ] && shift 2 && exec "$@"; fi\nn=$(($(cat turns 2>/dev/null || echo 0) + 1)); echo $n >turns; [ $n -ge {free} ] || {{ echo "a measurement is running"; exit 1; }}\n')
-            box = at / "scripts/drive/box_tests.sh"
-            box.parent.mkdir()
-            box.write_text(f"#!/bin/bash\necho \"box${{*:+ $*}}, after $(cat turns) looks\"\n[ {alone} != 75 ] || printf 'recess:\\nlate it goes down by 2 points: this Mac was too busy to look\\nbox:\\nFAIL a picture took longer than 2 s\\n'\nexit {alone}\n")
-            again = at / "scripts/grouped.py"
-            again.write_text(f'#!/bin/bash\n[ {alone} != 0 ] || sed -n "s/^once  /failed once, right alone: /p" "$2"; echo "$*, after $(cat turns) looks"; exit {alone}\n')
-            for one in stub, box, again:
-                one.chmod(0o755)
-            begins = f"set -- {args}\nlogs=. names=() pids=()\nshows() {{ cat \"$1\"; }}\nsleep() {{ :; }}\nown() {{ (\"$@\"); }}\nhands() {{ echo hands, after $(cat turns) looks; return {alone}; }}\nguard() {{ echo guard, after $(cat turns) looks; return {alone}; }}\ntests() {{ echo tests $1, after $(cat turns) looks; return {alone}; }}\n"
+            program(at / "scripts/facts.py", f'#!/bin/bash\n[ "$1" != ticks ] || {{ echo 0 0 0 0; exit; }}\n[ "$1" != quiet ] || if [ "$3" = --anyway ]; then [ "$2" -le 30 ] && shift 3 && exec "$@"; else [ "$2" -gt 1000 ] && shift 2 && exec "$@"; fi\nn=$(($(cat turns 2>/dev/null || echo 0) + 1)); echo $n >turns; [ $n -ge {free} ] || {{ echo "a measurement is running"; exit 1; }}\n')
+            program(at / "scripts/drive/box_tests.sh", f"#!/bin/bash\necho \"box${{*:+ $*}}, after $(cat turns) looks\"\n[ {alone} != 75 ] || printf 'recess:\\nlate it goes down by 2 points: this Mac was too busy to look\\nbox:\\nFAIL a picture took longer than 2 s\\n'\nexit {alone}\n")
+            program(at / "scripts/grouped.py", f'#!/bin/bash\n[ {alone} != 0 ] || sed -n "s/^once  /failed once, right alone: /p" "$2"; echo "$*, after $(cat turns) looks"; exit {alone}\n')
+            begins = f"set -- {args}\nlogs=. names=() pids=()\nshows() {{ cat \"$1\"; }}\nsleep() {{ SECONDS=$((SECONDS + ${{1%.*}})); }}\nown() {{ (\"$@\"); }}\nhands() {{ echo hands, after $(cat turns) looks; return {alone}; }}\nguard() {{ echo guard, after $(cat turns) looks; return {alone}; }}\ntests() {{ echo tests $1, after $(cat turns) looks; return {alone}; }}\n"
             for name, code, lines in steps:
                 (at / f"{name}.log").write_text("\n".join(lines) + "\n")
                 begins += f"(exit {code}) & names+=({name}) pids+=($!)\n"
@@ -680,10 +697,8 @@ class Again(unittest.TestCase):
             with self.subTest(runs), tempfile.TemporaryDirectory() as folder:
                 at = pathlib.Path(folder, "scripts")
                 at.mkdir()
-                (at / "grouped.py").write_text("#!/bin/bash\necho test begins >>said; sleep 1; echo test ends >>said; exit 1\n")
-                (at / "facts.py").write_text('#!/bin/bash\n[ "$1" != beside ] || { shift; exec "$@"; }\necho $2 >>said\n')
-                for one in at.iterdir():
-                    one.chmod(0o755)
+                program(at / "grouped.py", "#!/bin/bash\necho test begins >>said; sleep 1; echo test ends >>said; exit 1\n")
+                program(at / "facts.py", '#!/bin/bash\n[ "$1" != beside ] || { shift; exec "$@"; }\necho $2 >>said\n')
                 begins = f"logs=.; echo 0 >check.code; packages() {{ :; }}; runs() {{ [[ ' {runs} ' = *\" $1 \"* ]]; }}; some() {{ ! runs $1 || \"${{@:2}}\" & }}\n"
                 subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part + "wait"], cwd=folder, timeout=180)
                 said = pathlib.Path(folder, "said").read_text().splitlines()
@@ -696,10 +711,8 @@ class Again(unittest.TestCase):
             with self.subTest(code=code), tempfile.TemporaryDirectory() as folder:
                 at = pathlib.Path(folder, "scripts")
                 at.mkdir()
-                (at / "grouped.py").write_text("#!/bin/bash\necho test begins >>said; sleep 0.2; echo test ends >>said\n")
-                (at / "facts.py").write_text('#!/bin/bash\n[ "$1" != beside ] || { shift; exec "$@"; }\necho $2 >>said\n')
-                for one in at.iterdir():
-                    one.chmod(0o755)
+                program(at / "grouped.py", "#!/bin/bash\necho test begins >>said; sleep 0.2; echo test ends >>said\n")
+                program(at / "facts.py", '#!/bin/bash\n[ "$1" != beside ] || { shift; exec "$@"; }\necho $2 >>said\n')
                 begins = f"logs=.; (sleep 5; echo check >>said; echo {code} >check.code) & packages() {{ :; }}; runs() {{ [[ ' check test asan ' = *\" $1 \"* ]]; }}; some() {{ ! runs $1 || \"${{@:2}}\" >>said & }}\n"
                 subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part.replace("for kind in asan ubsan", "for kind in asan") + "wait"], cwd=folder, timeout=180)
                 said = pathlib.Path(folder, "said").read_text().splitlines()
@@ -758,8 +771,7 @@ class Again(unittest.TestCase):
                 programs = pathlib.Path(folder, "build/drive")
                 programs.mkdir(parents=True)
                 for name in names:
-                    (programs / f"{name}_tests").write_text(f"#!/bin/bash\nexit {codes.get(name, 0)}\n")
-                    (programs / f"{name}_tests").chmod(0o755)
+                    program(programs / f"{name}_tests", f"#!/bin/bash\nexit {codes.get(name, 0)}\n")
                 begins = f"set -euo pipefail\nplace=it all='{' '.join(names)}' wanted='{' '.join(wanted)}'\n"
                 done = subprocess.run(["/bin/bash", "-c", begins + ends], cwd=folder, env={**os.environ, "HOME": folder}, capture_output=True, text=True)
                 ran = [f"{name}:" for name in names if name in wanted]
@@ -967,10 +979,7 @@ class Quiet(Locks):
     def test_a_step_that_is_a_function_gets_what_it_needs_and_ends_as_it_did(self):
         line = next(line for line in (facts.ROOT / "scripts/check.sh").read_text().splitlines() if line.startswith("beside() "))
         with tempfile.TemporaryDirectory() as folder:
-            stub = pathlib.Path(folder, "scripts/facts.py")
-            stub.parent.mkdir()
-            stub.write_text('#!/bin/bash\n[ "$1" = beside ] && shift && exec "$@"\n')
-            stub.chmod(0o755)
+            program(pathlib.Path(folder, "scripts/facts.py"), '#!/bin/bash\n[ "$1" = beside ] && shift && exec "$@"\n')
             done = subprocess.run(["/bin/bash", "-c", f'logs=there; shows() {{ echo "$1 $logs"; }}; hands() {{ shows it; return 75; }}\n{line}\nbeside hands'], cwd=folder, capture_output=True, text=True)
         self.assertEqual((done.returncode, done.stdout, done.stderr), (75, "it there\n", ""))
 
