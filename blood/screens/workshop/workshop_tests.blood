@@ -1015,3 +1015,130 @@ test "Workshop interactive walkthrough navigates all 4 steps, closes on Esc with
     let setup_hits = match_jump_items("setup", JumpContext {})
     assert setup_hits.any({ h => h.action == .SetupWorkshopWithAgent })
 }
+
+priv fn moving_surface_count(r: Rig) -> u64 {
+    let n: u64 = 0
+    for s in r.w.surfaces() { if s.slot_id >= kit.MOVING_SLOTS { n += 1 } }
+    n
+}
+
+test "active agentic setup on an empty stage transforms the page into the live 5-step setup view and suppresses the duplicate top banner" {
+    let r = rig(1280.0, 900.0)
+    let banner_id = ui.key("root").child("workshop").child("body").child("setup_banner")
+    let stage_id = ui.key("root").child("workshop").child("body").child("stage_row").child("canvas_pane").child("setup_stage")
+    let b_id = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0010 } }
+    let c_id = base.Id<base.of.Card> { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0020 } }
+
+    // 1. Idle: standard empty state, zero moving surfaces, no setup views.
+    assert r.says("What are we opening?") && !r.a.s.shows_setup_stage()
+    assert r.w.rect_of(stage_id).is_none() && r.w.rect_of(banner_id).is_none()
+    assert moving_surface_count(r) == 0
+
+    // 2. Launching: replaces empty state with in-stage 5-step canvas and suppresses top banner.
+    r.on(.StartAgentSetup { repo: "/work/web-app", goal: .Full })
+    assert r.a.s.shows_setup_stage()
+    assert r.w.rect_of(stage_id).is_some() && r.w.rect_of(banner_id).is_none()
+    assert !r.says("What are we opening?")
+    assert r.says("Setting up web-app") && r.says("Launching") && r.says("Prepare & Agent Setup")
+    assert r.says("Approve & Boot World") && r.says("Discover Routes & Auth") && r.says("Probe Live X-Ray") && r.says("Workshop Ready")
+    assert r.says("Cancel / Open URL instead") && moving_surface_count(r) > 0
+
+    // 3. AgentWorking: shows board name, Open agent, and Check & Boot directly in-stage.
+    r.a.s.setup.phase = .AgentWorking { board_id: b_id, board_name: "Web App Board", card_id: .Some(c_id) }
+    r.step()
+    assert r.w.rect_of(stage_id).is_some() && r.w.rect_of(banner_id).is_none()
+    assert r.says("Agent working") && r.says("Web App Board") && r.says("Open agent") && r.says("Check & Boot")
+    assert moving_surface_count(r) > 0
+
+    // 4. ReadyToBoot: surfaces Check & Boot CTA in-stage and emits 0 moving surfaces at rest.
+    r.a.s.setup.phase = .ReadyToBoot
+    r.step()
+    assert r.says("Ready to boot") && r.says("Check & Boot") && r.says("Review exact boot commands")
+    assert r.w.rect_of(banner_id).is_none() && moving_surface_count(r) == 0
+
+    // 5. Booting: shows live boot step & progress and active indicator.
+    let wid = data.WorldId.new("w-web-app")
+    r.a.s.active_world = .Some(wid.clone())
+    r.a.s.worlds = [data.WorldSummary {
+        id: wid, repo: "/work/web-app", worktree: "/work/web-app", branch: "main", state: .Prepared
+        step: "web", progress: 1, total_steps: 2, logs: [data.WorldLogLine { seq: 1, stream: "stdout", text: "listening on port" }]
+    }]
+    r.a.s.setup.phase = .Booting
+    r.step()
+    assert r.says("Booting web-app") && r.says("Running web") && r.says("1/2") && r.says("Cancel boot")
+    assert r.w.rect_of(banner_id).is_none() && moving_surface_count(r) > 0
+
+    // 6. Learning: shows live discovered route & sign-in counts from s.learn.discovered.
+    r.a.s.learn = data.LearnState {
+        repo: "/work/web-app", branch: "learn/run-1"
+        discovered: [
+            data.LearnFact { key: "route:GET:/orders", kind: "route", method: "GET", route: "/orders", status: .NotTried }
+            data.LearnFact { key: "route:GET:/health", kind: "route", method: "GET", route: "/health", status: .NotTried }
+            data.LearnFact { key: "persona:admin", kind: "persona", method: "GET", route: "/login?user=admin", status: .NotTried }
+        ]
+    }
+    r.a.s.setup.phase = .Learning
+    r.step()
+    assert r.says("Discovering web-app") && r.says("Discovered 2 routes and 1 sign-in") && r.says("Open Learn")
+    assert r.w.rect_of(banner_id).is_none() && moving_surface_count(r) > 0
+
+    // 7. Probing: shows live proven vs pending route counts from s.learn.discovered.
+    r.a.s.learn.discovered = [
+        data.LearnFact { key: "route:GET:/health", kind: "route", method: "GET", route: "/health", status: .Proven { when: "now", evidence: "200" } }
+        data.LearnFact { key: "route:GET:/orders", kind: "route", method: "GET", route: "/orders", status: .NotTried }
+        data.LearnFact { key: "route:GET:/billing", kind: "route", method: "GET", route: "/billing", status: .NotTried }
+    ]
+    r.a.s.setup.phase = .Probing
+    r.step()
+    assert r.says("Probing web-app") && r.says("1 proven") && r.says("2 pending") && r.says("View routes")
+    assert r.w.rect_of(banner_id).is_none() && moving_surface_count(r) > 0
+
+    // 8. Done: confirms Workshop Ready with Open Trace CTA and 0 moving surfaces.
+    r.a.s.learn.discovered = [
+        data.LearnFact { key: "route:GET:/health", kind: "route", method: "GET", route: "/health", status: .Proven { when: "now", evidence: "200" } }
+        data.LearnFact { key: "route:GET:/orders", kind: "route", method: "GET", route: "/orders", status: .Proven { when: "now", evidence: "200" } }
+    ]
+    r.a.s.setup.phase = .Done
+    r.step()
+    assert r.says("web-app is ready") && r.says("Open Trace") && r.says("2 routes proven live")
+    assert r.w.rect_of(banner_id).is_none() && moving_surface_count(r) == 0
+
+    // 9. NeedsBoard: inline callout + Create project CTA and 0 moving surfaces.
+    r.a.s.setup.phase = .NeedsBoard { why: "No project board is linked to web-app yet." }
+    r.step()
+    assert r.says("Needs project") && r.says("No project board is linked to web-app yet.") && r.says("Create project")
+    assert r.w.rect_of(banner_id).is_none() && moving_surface_count(r) == 0
+
+    // 10. Failed: inline error detail + Try setup again CTA and 0 moving surfaces.
+    r.a.s.setup.phase = .Failed { why: "Missing start script in package.json" }
+    r.step()
+    assert r.says("Needs attention") && r.says("Missing start script in package.json") && r.says("Try setup again")
+    assert r.w.rect_of(banner_id).is_none() && moving_surface_count(r) == 0
+
+    // 11. DismissSetup returns immediately to the standard empty state with 0 moving surfaces.
+    r.on(.DismissSetup)
+    assert !r.a.s.setup.is_active() && !r.a.s.shows_setup_stage()
+    assert r.says("What are we opening?") && r.w.rect_of(stage_id).is_none() && r.w.rect_of(banner_id).is_none()
+    assert r.w.surfaces().len == 0
+}
+
+test "running X-Ray setup over an already-Ready live stage keeps the live app visible with the compact top setup banner" {
+    let r = rig(1280.0, 900.0)
+    let banner_id = ui.key("root").child("workshop").child("body").child("setup_banner")
+    let stage_id = ui.key("root").child("workshop").child("body").child("stage_row").child("canvas_pane").child("setup_stage")
+
+    r.a.s.web.url = "http://127.0.0.1:42100"
+    r.a.s.web.tier = .Owned
+    r.a.s.web.status = .Ready
+    r.on(.StartAgentSetup { repo: "/work/web-app", goal: .XrayOnly })
+
+    assert r.a.s.setup.is_active() && !r.a.s.shows_setup_stage()
+    assert r.w.rect_of(banner_id).is_some() && r.w.rect_of(stage_id).is_none()
+    assert r.w.surfaces().len == 1 && r.w.surfaces()[0].slot_id == 42
+    assert r.says("Starting setup agent for web-app")
+
+    // Dismissing setup removes the banner and leaves the live stage untouched.
+    r.on(.DismissSetup)
+    assert !r.a.s.setup.is_active() && r.w.rect_of(banner_id).is_none()
+    assert r.w.surfaces().len == 1 && r.w.surfaces()[0].slot_id == 42
+}
