@@ -149,9 +149,13 @@ main() {
     if [ "${1:-}" = --all ] || [ "${1:-}" = --slow ] || [ "${1:-}" = --sanitizers ] || [ "${1:-}" = --keep ]; then
         blood/scripts/pack/space.sh 12 "this check" || return 1
         blood_for_this || return 1
-        # --keep --slow: main's database is kept first, as the checks wait for that, then the slow steps, whatever came of it.
+        # --keep --slow: main's database is kept first, as the checks wait for that, then the slow steps, whatever came of it. Each from nothing:
+        # --slow takes nothing of what was kept.
         local one code=0
-        for one in "$@"; do patient blood/scripts/check.sh "$one" || code=$?; done
+        for one in "$@"; do
+            [ "$one" = "$1" ] || blood/scripts/pack/clear.sh blood/build >/dev/null || true
+            patient blood/scripts/check.sh "$one" || code=$?
+        done
         return $code
     fi
     local pr prs gone=() all=() remote="${CI_BUNDLE_REMOTE:-origin}" failed=0

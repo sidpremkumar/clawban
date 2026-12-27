@@ -900,6 +900,37 @@ class Kept(unittest.TestCase):
                 self.assertEqual((done.stdout, done.stderr), (f"{wants}\n" * bool(wants) + f"end {failed}\n", ""))
 
 
+    def test_the_key_has_blood_macos_clang_the_sdk_and_the_processor_and_where_one_cant_be_told_a_check_begins_from_nothing(self):
+        world = ["blood 9.9.9", "99A1", "clang 1", "26.5"]
+        with mock.patch.object(facts, "world", lambda: world):
+            key = facts.kept_key()
+            self.assertEqual(key, f"kept 2\nblood 9.9.9\n99A1\nclang 1\n26.5\n{os.uname().machine}\n")
+            for n in range(4):
+                with self.subTest(n=n), mock.patch.object(facts, "world", lambda n=n: [*world[:n], "another", *world[n + 1:]]):
+                    self.assertNotEqual(facts.kept_key(), key)
+        with mock.patch.object(facts, "world", side_effect=ValueError("can't be told: clang (clang ended with 1)")), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(facts.kept("take"), [])
+        self.assertEqual(out.getvalue(), "from nothing: can't be told: clang (clang ended with 1)\n")
+
+    def test_where_room_is_short_space_sh_gives_up_what_is_kept_but_the_lock_and_only_then(self):
+        home, bin = self.at / "home", self.at / "bin"
+        kept = home / "Library/Caches/clawban-blood-kept"
+        bin.mkdir()
+        (bin / "df").write_text('#!/bin/bash\n[ -e "$HOME/Library/Caches/clawban-blood-kept/now" ] && free=1048576 || free=20971520\n'
+                                'printf "Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/disk1 9 9 %s 9%% /\\n" "$free"\n')
+        (bin / "df").chmod(0o755)
+        run = lambda gb: subprocess.run([facts.ROOT / "scripts/pack/space.sh", str(gb), "this check"], env={**os.environ, "HOME": str(home), "PATH": f"{bin}:{os.environ['PATH']}"}, capture_output=True, text=True)
+        for name in "now", "kept.1", "lock", "box":
+            (kept / name).mkdir(parents=True) if name != "lock" else (kept / name).write_text("")
+        done = run(1)
+        self.assertEqual((done.returncode, done.stdout, sorted(one.name for one in kept.iterdir())), (0, "1 GB are free, and this check needs 1 GB\n", ["box", "kept.1", "lock", "now"]))
+        done = run(12)
+        self.assertEqual((done.returncode, done.stdout, sorted(one.name for one in kept.iterdir())),
+                         (0, "gave up what main's check kept for PRs, as only 1 GB were free\n20 GB are free, and this check needs 12 GB\n", ["lock"]))
+        done = run(30)
+        self.assertEqual((done.returncode, done.stdout.split(",")[0], [one.name for one in kept.iterdir()]), (1, "::error::Only 20 GB are free on this Mac", ["lock"]))
+
+
 class Locks(unittest.TestCase):
     """Real processes and locks, in a folder of their own."""
     def setUp(self):

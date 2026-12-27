@@ -65,8 +65,9 @@ A check of PRs begins from a copy (`cp -c`) of main's own Blood database, which 
 place of what was kept, in `~/Library/Caches/clawban-blood-kept`, one at a time and in one step (`take` and `keep` in `blood/scripts/facts.py`). A
 check writes nothing there, so what a PR leaves reaches no other PR. Blood reuses a test only when nothing it reaches changed, and never one that
 reads files, starts programs or asks the system (`HostEffectful`), nor where it can't prove the native code it links; those always run. Of another
-Blood, macOS build or processor, or when it isn't whole, too big (16 GB) or there is too little room beside it, a check begins from nothing. The
-release check, whose build goes to every copy, always begins from nothing, and so do the daily sanitizers, which run every test: a test that was
+Blood, macOS build, clang, SDK or processor (the same that the proofs below hang on), or when it isn't whole, too big (16 GB) or there is too little
+room beside it, a check begins from nothing. Where a job finds less room than it needs, `space.sh` first gives up what is kept. `--slow`, which runs
+after `--keep` in the same job, begins from nothing too. The release check, whose build goes to every copy, always begins from nothing, and so do the daily sanitizers, which run every test: a test that was
 reused where it shouldn't have been still runs within a day.
 (Until 25 Dec 2026 PR checks kept their own databases of check, lint and the build; that was given up, as Blood 0.0.20 then could hang.)
 The job has a token that can only read.

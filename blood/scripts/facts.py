@@ -741,10 +741,38 @@ def ticks():
 WORK = "import time; a, b = time.perf_counter(), time.process_time(); sum(i * i for i in range(1_500_000)); print(time.perf_counter() - a, time.process_time() - b)"
 
 
+def sdk():
+    """The version of the SDK that clang takes by itself, as it says it. Where it says none, macOS's from xcrun. (Without --sdk, xcrun fails on the build Mac.)"""
+    told = subprocess.run(["clang", "-###", "-x", "c", "-c", "/dev/null"], check=True, capture_output=True, text=True).stderr
+    if found := re.search(r'"-target-sdk-version=([0-9.]+)"', told):
+        return found[1]
+    return subprocess.run(["xcrun", "--sdk", "macosx", "--show-sdk-version"], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def world():
+    """What a step's result hangs on beside the files: which Blood, macOS, clang and SDK. toolchain.sh, which is in the tree, takes only the Blood with its
+    checksum. Proofs (proofs.py) and what is kept hang on it. The error names each that can't be told, and no path, as it stands in a public log."""
+    says = lambda *command: subprocess.run(command, check=True, capture_output=True, text=True).stdout.strip().partition("\n")[0]
+    asks = {"Blood": lambda: says("blood", "--version"), "macOS": lambda: says("sw_vers", "-buildVersion"), "clang": lambda: says("clang", "--version"), "SDK": sdk}
+    parts, unknown = [], []
+    for what, ask in asks.items():
+        try:
+            parts.append(ask())
+            why = "" if parts[-1] else "it says nothing"
+        except subprocess.CalledProcessError as error:
+            why = f"{error.cmd[0]} ended with {error.returncode}"
+        except OSError as error:
+            why = type(error).__name__
+        if why:
+            unknown.append(f"{what} ({why})")
+    if unknown:
+        raise ValueError(f"can't be told: {', '.join(unknown)}")
+    return parts
+
+
 def kept_key():
-    """What a kept database is of: Blood's version, macOS's build and the processor. Of another, a check begins from nothing."""
-    said = lambda *command: subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout.strip()
-    return f"kept 1\n{said('blood', '--version')}\nmacOS {said('sw_vers', '-buildVersion')} {os.uname().machine}\n"
+    """What a kept database is of: world(), and the processor. Of another, a check begins from nothing. ValueError when any of it can't be told."""
+    return "kept 2\n" + "\n".join([*world(), os.uname().machine]) + "\n"
 
 
 def take(at=KEPT, into=None, key=None):
@@ -825,6 +853,9 @@ def kept(how, *args):
             return take()
         except OSError as e:
             print(f"from nothing: what is kept can't be read: {e.strerror}")
+            return []
+        except ValueError as e:
+            print(f"from nothing: {e}")
             return []
     return keep(*args) if how == "keep" else [f"facts.py kept: no {how}"]
 

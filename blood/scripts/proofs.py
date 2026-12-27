@@ -46,33 +46,8 @@ def git(*args):
     return subprocess.run(["git", *args], cwd=facts.ROOT.parent, check=True, capture_output=True, text=True).stdout
 
 
-def sdk():
-    """The version of the SDK that clang takes by itself, as it says it. Where it says none, macOS's from xcrun. (Without --sdk, xcrun fails on the build Mac.)"""
-    told = subprocess.run(["clang", "-###", "-x", "c", "-c", "/dev/null"], check=True, capture_output=True, text=True).stderr
-    if found := re.search(r'"-target-sdk-version=([0-9.]+)"', told):
-        return found[1]
-    return subprocess.run(["xcrun", "--sdk", "macosx", "--show-sdk-version"], check=True, capture_output=True, text=True).stdout.strip()
-
-
-def world():
-    """What a step's result hangs on beside the files: which Blood, macOS, clang and SDK. toolchain.sh, which is in the tree, takes only the Blood with its
-    checksum. The error names each that can't be told, and no path, as it stands in a public log."""
-    says = lambda *command: subprocess.run(command, check=True, capture_output=True, text=True).stdout.strip().partition("\n")[0]
-    asks = {"Blood": lambda: says("blood", "--version"), "macOS": lambda: says("sw_vers", "-buildVersion"), "clang": lambda: says("clang", "--version"), "SDK": sdk}
-    parts, unknown = [], []
-    for what, ask in asks.items():
-        try:
-            parts.append(ask())
-            why = "" if parts[-1] else "it says nothing"
-        except subprocess.CalledProcessError as error:
-            why = f"{error.cmd[0]} ended with {error.returncode}"
-        except OSError as error:
-            why = type(error).__name__
-        if why:
-            unknown.append(f"{what} ({why})")
-    if unknown:
-        raise ValueError(f"can't be told: {', '.join(unknown)}")
-    return parts
+# Which Blood, macOS, clang and SDK: facts.py has them, for what is kept too.
+sdk, world = facts.sdk, facts.world
 
 
 def key(step, tree, listed, about):
