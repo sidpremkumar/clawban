@@ -13,12 +13,12 @@ priv fn no(who: data.Known, has_pane_token: bool, asked: Request) -> str {
 priv fn callers() -> Vec<(data.Caller, str)> {
     [
         (.CardAgent { board: id_of(), card: id_of() }, "card"), (.Captain { board: id_of() }, "mate"), (.MissionMate { board: id_of(), mission: id_of() }, "mate")
-        (.Minion { board: id_of() }, "minion")
+        (.Minion { board: id_of() }, "minion"), (.Harbour, "harbour")
     ]
 }
 priv fn is_users(tool: str) -> bool { tool == "delete_board" || tool == "import_rex_session" || tool == "set_mate" }
 priv fn lets_in(who: tables.Who, by: data.Caller) -> bool {
-    match by { .CardAgent { .. } => who.card, .Captain { .. } => who.captain, .MissionMate { .. } => who.mate, .Minion { .. } => who.minion, _ => true }
+    match by { .CardAgent { .. } => who.card, .Captain { .. } => who.captain, .MissionMate { .. } => who.mate, .Minion { .. } => who.minion, .Harbour => who.harbour, _ => true }
 }
 
 test "each role gets its tools and no others" {
@@ -76,4 +76,14 @@ test "the user and Clawban itself are refused every tool, confined or not" {
             }
         }
     }
+}
+
+test "the Harbour Master is held to its own tools, on every board" {
+    let may: Vec<str> = []
+    for tool in tables.all_tools() {
+        let said: str = try { let _ = may_use(is_by(.Harbour, true), false, wants("clawban_${tool.name}", ""), tables.all_tools())?; "" } catch { e => e.why }
+        if said == "" { may.push(tool.name.clone()) } else { assert said.contains("not allowed for role \"harbour\"") || said.contains("restricted to interactive callers") }
+    }
+    assert may.contains("ask_board_mate") && may.contains("tell_captain") && may.contains("board_status") && may.len() == 13
+    for name in ["set_pr_labels", "start_agent", "update_card", "delete_board", "set_mate"] { assert !may.contains(name) }
 }

@@ -37,7 +37,9 @@ struct Expert { board: data.Board, name: str, seat: data.Seat, sits: data.Coordi
 priv fn Call.expert(call: Call) -> Expert needs { data.Engine } fails { data.Refused, data.Gone } {
     let .Some(text) = call.words("mission")? else {
         let board: data.Board = call.board(call.words("board")? ?? "")?.board
-        let .Some(captain) = board.captain.clone() else { fail refused("\"${board.name}\" has no captain to ask. Tell the user, or read its canvases with clawban_canvas_get.") }
+        let .Some(captain) = board.captain.clone() else {
+            fail refused(if call.by == .Harbour { no_captain(board.name) } else { "\"${board.name}\" has no captain to ask. Tell the user, or read its canvases with clawban_canvas_get." })
+        }
         return Expert { name: "\"${board.name}\"'s captain", seat: .Captain, sits: captain.value, board }
     }
     let on: Option<data.Board> = .None
@@ -51,7 +53,7 @@ priv fn Call.expert(call: Call) -> Expert needs { data.Engine } fails { data.Ref
 }
 
 priv fn ask_board_mate(call: Call) -> Said needs { data.Engine, std.sys.Clock } fails { data.Refused, data.Gone } {
-    if call.by != .Agent { fail refused("clawban_ask_board_mate is for chats with the user (such as a PR review), not for a board's own agents.") }
+    if call.by != .Agent && call.by != .Harbour { fail refused("clawban_ask_board_mate is for chats with the user (such as a PR review), not for a board's own agents.") }
     let question: str = call.needed("question")?
     let expert: Expert = call.expert()?
     let (board, name): (data.Board, str) = (expert.board.clone(), expert.name.clone())

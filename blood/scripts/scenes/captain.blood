@@ -48,7 +48,10 @@ priv fn few_threads() -> Vec<data.Thread> {
 }
 
 /// The room the chat has for its text.
-fn Scenes.chat_room(s: Scenes, window: f32) -> f32 { if s.scene is .Some(.Both) { std.num.max(s.both.panel.room_width(), screens.captain.LEAST) } else { window } }
+fn Scenes.chat_room(s: Scenes, window: f32) -> f32 {
+    if s.scene is .Some(.Harbour) { return s.bridge.s.harbour_wide() - 1.0 }
+    if s.scene is .Some(.Both) { std.num.max(s.both.panel.room_width(), screens.captain.LEAST) } else { window }
+}
 
 fn draw_panel(s: Scenes, mut v: ui.View<Msg>) { screens.captain.draw(mut v, "panel", s.both.panel, s.theme, { move what => Msg.Panel { what: move what } }, { mut _v => }) { mut v => draw_room(s, mut v) } }
 

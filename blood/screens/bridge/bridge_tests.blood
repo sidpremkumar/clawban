@@ -7,7 +7,13 @@ struct Rig { a: Shown, w: ui.Scene<In>, rows: Vec<data.BridgeRow> }
 priv const NOW: i64 = 1_800_000_000_000
 priv const HOUR: i64 = 3_600_000
 
-fn draw_shown(a: Shown, mut v: ui.View<In>) { v.row("window", ui.Box.fill()) { mut v => draw(mut v, "bridge", a.s, a.t) } }
+/// With the Harbour Master beside it when that is open, and a stand-in for the window's chat in its room.
+fn draw_shown(a: Shown, mut v: ui.View<In>) {
+    v.row("window", ui.Box.fill()) { mut v =>
+        draw(mut v, "bridge", a.s, a.t)
+        if a.s.is_talking() { draw_harbour(mut v, a.s, a.t, { move what => what }) { mut v => v.text("chat", "The window's chat", a.t.words(mut v, .Body, .Text)) } }
+    }
+}
 
 fn id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
 fn waits(board: u64, blocking: bool, hours: i64, what: data.Waits) -> data.BridgeRow {

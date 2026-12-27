@@ -91,6 +91,8 @@ pub fn Opened.refusal(found: Opened, folder: str) -> Option<Refused> {
     pub cards: Vec<json.Kept<Card>> = []
     @std.Json(omit_empty: true) pub changes: Vec<json.Kept<Done>> = []
     /// The number of the journal's last row that these boards know of. A row after it was written, and this file then wasn't.
+    /// The Harbour Master, over all boards. Older files have none, and the older app keeps it without knowing it.
+    @std.Json(omit_empty: true) pub harbour: Option<json.Kept<Harbour>> = .None
     @std.Json(omit_empty: true) pub last_seq: Option<u64> = .None
     /// By board id, then by issue id.
     pub linear_sync: Map<str, Map<str, json.Kept<AgreedIssue>>> = Map.new()
@@ -104,6 +106,15 @@ pub fn Opened.refusal(found: Opened, folder: str) -> Option<Refused> {
     pub schema: u32 = SCHEMA
     pub sections: Vec<json.Kept<Section>> = []
 }
+
+/// The Harbour Master's seat: its chat, and the board in whose project it works. That board is only where it runs: it reads them all.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Harbour {
+    pub board: base.Id<base.of.Board>
+    pub chat: Coordinator
+}
+
+/// Who is the Harbour Master now, if anybody.
+pub fn Workspace.harbour_chat(w: Workspace) -> Option<Coordinator> { if w.harbour is .Some(one) { .Some(one.value.chat.clone()) } else { .None } }
 
 /// How the key of a note begins that a sync keeps in `linear_sync`, among the issues, while it has an issue made for that card:
 /// `new:`, the card, when Linear was asked, and the id made up for the issue.

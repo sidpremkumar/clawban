@@ -411,6 +411,7 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asks that every line says "merged", 
 | The small Clawban button stands in the top bar, where it lies over nothing | 8 | Open | being built | – |
 | Agents ask with their app's own question tool, on cards and as captain, minion and mate, so that every question reaches the Inbox | 8 | Open | being built | – |
 | "Restart to Update" is in the menu only while an update waits | 8 | Open | being built | – |
+| The Harbour Master: one chat beside the Bridge over all boards. It answers about any board, asks a captain (`clawban_ask_board_mate`) and hands captains work (`clawban_tell_captain`), held to tools that change nothing on a board; a board without a captain is the user's to man. Only the user's press starts it, in the first board's project in T3 Code; not on the iPhone, and not in Rex | F | Harbour Master | being built | – |
 
 ## Known limits
 

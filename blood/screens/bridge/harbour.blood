@@ -1,0 +1,85 @@
+/// The Harbour Master beside the Bridge: one chat over all boards, which answers about any of them and hands their captains work. The
+/// window draws its chat in `room_id`; this screen draws what stands around it, and starts it at the user's press.
+namespace screens.bridge
+
+/// How wide its pane is, at most half the room.
+pub const HARBOUR_WIDE: f32 = 380.0
+const HARBOUR_LEAST: f32 = 300.0
+/// The row of `sent` that its start is.
+const HARBOUR_ROW: str = "harbour"
+const HARBOUR_TIP: str = "One chat over all your boards: ask about any of them, or have it hand their captains work."
+const NO_HOME: str = "The Harbour Master works in a board's T3 Code project. Link one to a board in Board Settings first."
+
+/// Its pane is open. The window keeps nothing of it: the Bridge opens without it.
+pub fn Bridge.is_talking(s: Bridge) -> bool { s.talking && s.room >= TWO_PANES + HARBOUR_LEAST }
+/// The Harbour Master's thread, when its pane is open and there is one.
+pub fn Bridge.harbour_talk(s: Bridge) -> Option<base.TextId<base.of.Thread>> {
+    if !s.is_talking() { return .None }
+    if s.harbour is .Some(h) { .Some(h.chat.thread_id.clone()) } else { .None }
+}
+pub fn Bridge.harbour_wide(s: Bridge) -> f32 { if s.is_talking() { std.num.clamp(HARBOUR_WIDE, HARBOUR_LEAST, std.num.max(std.f32.floor(s.room * 0.5), HARBOUR_LEAST)) } else { 0.0 } }
+/// Where the window puts the chat: in `draw_harbour`, drawn in the view that `beside` names.
+pub fn Bridge.room_id(s: Bridge) -> ui.Id { s.beside.child("harbour").child("room") }
+/// The view that the window draws the Bridge and its Harbour Master in.
+pub fn Bridge.drawn_in(move s: Bridge, beside: ui.Id) -> Bridge {
+    s.beside = beside
+    s
+}
+
+/// The room the window gives the Bridge and its pane. The list has what the pane leaves.
+pub fn Bridge.sized(mut s: Bridge, room: f32) {
+    s.room = room
+    s.width = room - s.harbour_wide()
+}
+
+/// The boards page says who it is, and where a new one would work.
+pub fn Bridge.harbour_is(mut s: Bridge, now: Option<data.Harbour>, home: Option<base.Id<base.of.Board>>) {
+    if now != s.harbour { s.sent.news() }
+    s.harbour = now.clone()
+    s.harbour_home = home
+}
+
+/// The button: the pane opens, and without a Harbour Master one is started, in the project of the board the engine named.
+fn Bridge.harbour_pressed(mut s: Bridge) {
+    s.talking = !s.talking
+    s.sized(s.room)
+    if !s.talking || s.harbour.is_some() { return }
+    s.start_harbour()
+}
+
+fn Bridge.start_harbour(mut s: Bridge) {
+    let .Some(board) = s.harbour_home else { return }
+    s.asks(HARBOUR_ROW, .Crew(.Review { board, with: .Harbour, text: data.PrivateNote.new("") }))
+}
+
+/// Its button in the Bridge's header.
+fn draw_harbour_button(mut v: ui.View<In>, s: Bridge, t: kit.Theme) {
+    let look = kit.ButtonLook { icon: "binoculars", on: .Some(s.is_talking()), tip: HARBOUR_TIP, disabled: s.harbour.is_none() && s.harbour_home.is_none() }
+    kit.button(mut v, "harbour", "Harbour Master", look, t, .Harbour)
+}
+
+/// Its pane, with `talk` in it once there is a thread.
+pub fn draw_harbour<Msg: std.Clone>(mut v: ui.View<Msg>, s: Bridge, t: kit.Theme, send: |move In| -> Msg from {}, talk: |mut ui.View<Msg>| -> ()) {
+    v.row("harbour", ui.Box { w: kit.pt(s.harbour_wide()), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
+        v.rect("line", ui.Box { w: kit.pt(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.HairlineStrong)) }) })
+        v.col("room", ui.Box.fill()) { mut v =>
+            v.describe(0, "Harbour Master")
+            kit.head(mut v, "head", kit.HeadLook { icon: "binoculars", title: "Harbour Master", says: "all boards" }, t) { mut v =>
+                kit.icon_button(mut v, "hide", "Hide the Harbour Master", "xmark", kit.ButtonLook {}, t, send(.Harbour))
+            }
+            if s.harbour.is_some() { talk(mut v) } else { draw_unmanned(mut v, s, t, send) }
+        }
+    }
+}
+
+/// While there is no Harbour Master: it is starting, or why it can't, and the button that starts it.
+priv fn draw_unmanned<Msg: std.Clone>(mut v: ui.View<Msg>, s: Bridge, t: kit.Theme, send: |move In| -> Msg from {}) {
+    let busy = s.sent.is_busy(HARBOUR_ROW)
+    let (title, why) = if busy { ("Starting the Harbour Master", "It reads every board, then says what needs you.") }
+        else if s.harbour_home.is_none() { ("No Harbour Master yet", NO_HOME) } else { ("No Harbour Master yet", HARBOUR_TIP) }
+    kit.empty_state(mut v, "none", if busy { .Loading } else { .Empty }, "binoculars", title, why, t) { mut v =>
+        if busy { return }
+        if s.sent.trouble_of(HARBOUR_ROW) is .Some(it) { v.text_box("trouble", it.line(), .Fill, .Hug, t.words(mut v, .Meta, .RedText)) }
+        kit.button(mut v, "start", "Start the Harbour Master", kit.ButtonLook { kind: .Primary, disabled: s.harbour_home.is_none() }, t, send(.StartHarbour))
+    }
+}

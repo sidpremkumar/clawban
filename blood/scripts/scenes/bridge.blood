@@ -40,6 +40,30 @@ pub fn BridgeScene.new() -> BridgeScene {
     a
 }
 
+/// The same with the Harbour Master open beside it, drawn by `draw_harbour` in the window's row "dock".
+pub fn BridgeScene.harboured() -> BridgeScene {
+    let a = BridgeScene { s: screens.bridge.Bridge.new(ui.key("window").child("dock").child("scene").child("bridge"), BRIDGE_SLOT).drawn_in(ui.key("window").child("dock")), rows: few_waits() }
+    a.s.icons = [(id(1), .Emoji { text: "⚓" }), (id(5), .Symbol { name: "leaf" })]
+    a.s.look(NOW)
+    a.read(mut ui.Cmds.new<screens.bridge.In>())
+    a.s.harbour_is(.Some(data.Harbour { board: id(1), chat: data.Coordinator { started_at: NOW, thread_id: base.TextId { text: "t-harbour" } } }), .Some(id(1)))
+    a.s.sized(WIDTH)
+    a.s.on(.Harbour, mut ui.Cmds.new<screens.bridge.In>())
+    a
+}
+
+/// The Bridge, and beside it the Harbour Master with its made-up chat.
+fn draw_harbour(s: Scenes, mut v: ui.View<Msg>) {
+    v.row("dock", ui.Box.fill()) { mut v =>
+        v.scope("scene", { move what => Msg.Bridge { what: move what } }) { mut v => screens.bridge.draw(mut v, "bridge", s.bridge.s, s.theme) }
+        screens.bridge.draw_harbour(mut v, s.bridge.s, s.theme, { move what => Msg.Bridge { what: move what } }) { mut v => draw_harbour_chat(mut v, s) }
+    }
+}
+fn draw_harbour_chat(mut v: ui.View<Msg>, s: Scenes) {
+    if s.chat.is_empty() { return }
+    v.scope("talk", { move it => .Chat { it } }, { mut v => s.chat[0].draw(s.theme, mut v, { mut _v, _item => }) })
+}
+
 priv fn BridgeScene.read(mut a: BridgeScene, mut cmds: ui.Cmds<screens.bridge.In>) {
     a.s.take(.Bridge(a.rows.clone()), mut cmds)
     for row in a.rows { if row.what is .Card { row: card, .. } { a.s.take(.Card(card_page(card)), mut cmds) } }

@@ -81,7 +81,12 @@ fn Window.show_panel(mut w: Window) {
         at = .Some((w.pulls.beside.folder(), .T3))
         place = ""
     }
-    w.chats.link_places(w.pull_talk().is_some())
+    if w.harbour_talk() is .Some(them) {
+        who = (.Some(them.0.clone()), them.1.clone(), them.2.clone())
+        at = .Some((.None, .T3))
+        place = ""
+    }
+    w.chats.link_places(w.pull_talk().is_some() || w.harbour_talk().is_some())
     w.chats.go(who.0, who.1, who.2, place)
     w.panel.is_answered_here = w.chats.screen.talks[w.chats.screen.now].is_answered_here()
     w.chats.works(at)
@@ -96,8 +101,8 @@ fn Window.needs_chat(mut w: Window) {
 }
 
 /// What the chat is drawn in: the captain's panel, or beside a pull request.
-fn Window.chat_room(w: Window) -> ui.Id { if w.pull_talk().is_some() { w.pulls.beside.room_id() } else { w.panel.room_id() } }
-fn Window.chat_width(w: Window) -> f32 { if w.pull_talk().is_some() { w.pulls.beside.wide() - kit.EDGE_WIDE } else { w.panel.room_width() } }
+fn Window.chat_room(w: Window) -> ui.Id { if w.harbour_talk().is_some() { w.bridge.room_id() } else if w.pull_talk().is_some() { w.pulls.beside.room_id() } else { w.panel.room_id() } }
+fn Window.chat_width(w: Window) -> f32 { if w.harbour_talk().is_some() { w.bridge.harbour_wide() - 1.0 } else if w.pull_talk().is_some() { w.pulls.beside.wide() - kit.EDGE_WIDE } else { w.panel.room_width() } }
 
 /// What the user is told once command `n` did what it was for: somebody new is there. Empty for any other.
 fn Window.started(w: Window, n: u64) -> str {

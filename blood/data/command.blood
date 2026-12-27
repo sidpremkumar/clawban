@@ -27,6 +27,8 @@ pub enum NavigateTarget {
     MissionMate { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }
     Minion { board: base.Id<base.of.Board> }
     CardAgent { board: base.Id<base.of.Board>, card: base.Id<base.of.Card> }
+    /// The Harbour Master: the one chat over all boards, which asks their captains and hands them work. It is on no board.
+    Harbour
     /// One of the engine's own watchers.
     Clawban
 }
@@ -363,18 +365,22 @@ pub const INSTRUCTIONS: u32 = 29
 }
 
 /// Whose chat beside a pull request: its own, or a buddy's that goes along from one to the next. `title` is the pull request's.
-@derive(std.Json, Eq) pub enum ReviewChat { Pull { pull: str, title: str }, NewBuddy { emoji: str, name: str }, Buddy(base.Id<base.of.Buddy>) }
+/// `Harbour` is the Harbour Master's chat, over all boards: it starts the same way, at the user's press alone, in the project of `board`.
+@derive(std.Json, Eq) pub enum ReviewChat { Pull { pull: str, title: str }, NewBuddy { emoji: str, name: str }, Buddy(base.Id<base.of.Buddy>), Harbour }
 
 /// What names it on its board, also in the maps of `ReviewConfig`. `.None` for the address of anything but a pull request.
 pub fn ReviewChat.key(c: ReviewChat) -> Option<str> {
-    match c { .Pull { pull, .. } => pull_name(pull), .NewBuddy { name, .. } => .Some("new $name"), .Buddy(id) => .Some(id.text()) }
+    match c { .Pull { pull, .. } => pull_name(pull), .NewBuddy { name, .. } => .Some("new $name"), .Buddy(id) => .Some(id.text()), .Harbour => .Some(HARBOUR_KEY) }
 }
+
+/// The key of the Harbour Master's chat among those that are starting. Those of a pull request have no space, and those of a new buddy begin with "new ".
+pub const HARBOUR_KEY: str = "harbour master"
 
 /// Who has that chat now.
 pub fn ReviewConfig.chat(config: ReviewConfig, with: ReviewChat) -> Option<Coordinator> {
     match with {
         .Pull { .. } => { let one = config.threads.lookup(with.key()?)?; .Some(one.value) }
-        .NewBuddy { .. } => .None
+        .NewBuddy { .. } | .Harbour => .None
         .Buddy(id) => { let one = config.buddies.find({ b => b.value.id == id })?; .Some(one.value.thread.value) }
     }
 }
