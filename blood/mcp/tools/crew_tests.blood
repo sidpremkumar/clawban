@@ -48,7 +48,7 @@ test "the user is asked or told, in the name of whoever asks" {
     }
     let fence: Option<base.Id<base.of.Card>> = .Some(n<base.of.Card>(11))
     let question: Did = notify(w, r#"{"message":" Retry? "}"#, roles(GARDEN)[0])
-    assert question.commands() == asked(.Some(garden()), .None, "", .Question) && question.words().contains("AskUserQuestion") && question.words().contains("clawban://board/${board_id(GARDEN)}/mate") && question.at("kind") == "question"
+    assert question.commands() == asked(.Some(garden()), .None, "", .Question) && question.words().contains("AskUserQuestion, request_user_input, or ask_question") && question.words().contains("never plain chat text") && question.words().contains("clawban://board/${board_id(GARDEN)}/mate") && question.at("kind") == "question"
     let mate: Did = notify(w, r#"{"message":"Retry?","kind":"reply_to_agent","card":"Mend the fence"}"#, roles(GARDEN)[1])
     assert mate.commands() == asked(.Some(garden()), fence, "", .ReplyToAgent) && mate.words().contains("clawban://mission/")
     let update: Did = notify(w, r#"{"message":"Retry?","kind":"update","card":"Mend the fence"}"#, .Agent)

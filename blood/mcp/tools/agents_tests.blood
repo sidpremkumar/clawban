@@ -88,7 +88,7 @@ test "an agent's chat is read from its end, with what it asks" {
     let did: Did = does(w, "read_agent", r#"{"card":"Mend the fence","messages":2}"#)
     assert did.at("messages.0") == r#"{"role":"user","text":"second"}"# && did.at("messages.1.role") == "assistant" && did.at("messages.1.text") == "${"x".repeat(2000)}…" && did.at("messages.2") == ""
     assert did.at("pending_questions.0.id") == "q-1" && did.at("pending_questions.0.options.1.label") == "Pine" && did.at("pending_questions.1") == "" && did.at("other_requests.0.title") == "A key" && did.at("needs_input") == "true"
-    assert did.words().contains("needs input, 2 message(s). It asked the user a question (pending_questions)") && did.asks.is_empty()
+    assert did.words().contains("needs input, 2 message(s). It asked the user a question (pending_questions): ask them it with your built-in question tool (AskUserQuestion, request_user_input, or ask_question — never plain chat text)") && did.asks.is_empty()
     assert does(w, "read_agent", r#"{"card":"Mend the fence"}"#).at("messages.0.text") == "first" && does(w, "read_agent", r#"{"card":"Mend the fence","messages":500}"#).said.is_some()
     w.more = []
     assert does(w, "read_agent", r#"{"card":"Mend the fence"}"#).said.is_none()

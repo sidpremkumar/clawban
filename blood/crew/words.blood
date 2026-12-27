@@ -26,7 +26,8 @@ fn card_prompt(card: data.Card, board: data.Board, extra: str, ticket: Option<da
     if !board.linked_canvases.is_empty() { parts.push(canvases(board)) }
     let mentions: str = if issue is .Some(link) { " whose title or description mentions ${link.identifier}" } else { "" }
     let (place, push): (str, str) = if in_worktree { ("your own git worktree on a fresh branch", "push the branch") } else { ("the project's own folder", "push") }
-    parts.push("${data.CARD_PLACE}$place. Make the change, run the relevant checks, commit, $push and open a pull request$mentions.${data.CARD_ENDS}")
+    let ends: str = if works_in is .T3 { .. } { data.CARD_ENDS_T3 } else { data.CARD_ENDS }
+    parts.push("${data.CARD_PLACE}$place. Make the change, run the relevant checks, commit, $push and open a pull request$mentions.$ends")
     std.text.join(parts, "\n\n")
 }
 

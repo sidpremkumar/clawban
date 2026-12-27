@@ -142,7 +142,7 @@ priv fn send_to_agent(call: Call) -> Said needs { data.Engine } fails { data.Ref
         if agent.needs_input() { fail refused("The Rex agent on \"${card.title}\" is waiting for the user's answer in Rex. Don't answer or steer it. $link") }
     } else if agent.needs_input() || !(open_requests(agent.thread_id)? ?? []).is_empty() {
         // One that watches its pull request waits too, but asks nothing and takes messages.
-        fail refused("The agent on \"${card.title}\" is waiting for the user's answer to its question, so it can't take messages now. Read the question with clawban_read_agent, ask the user it with your question tool (same questions and options), then pass on exactly what they answer with clawban_answer_agent. Never answer it yourself. $link")
+        fail refused("The agent on \"${card.title}\" is waiting for the user's answer to its question, so it can't take messages now. Read the question with clawban_read_agent, ask the user it with your built-in question tool (AskUserQuestion, request_user_input, or ask_question — never plain chat text; same questions and options), then pass on exactly what they answer with clawban_answer_agent. Never answer it yourself. $link")
     }
     let answer: data.Answer = call.act("send", .Agent(.Send { thread: agent.thread_id.clone(), text, deliver, reset_loop: call.flag("reset_loop")? ?? false }))?
     let words: str = if is_dry(answer) { dry("the message would have been sent to the agent on \"${card.title}\"") } else { "Sent to the agent on \"${card.title}\" (thread ${agent.thread_id.text}).$how" }
@@ -163,7 +163,7 @@ priv fn read_agent(call: Call) -> Said needs { data.Engine } fails { data.Refuse
     let idle: Option<str> = idle_reason(now)
     let note: str = if now.needs_input() { ", needs input" } else if idle == .Some("watching_pr") { ", idle watching its PR (takes messages)" } else if idle.is_some() { ", idle waiting on background work (takes messages)" } else { "" }
     let asked: Vec<AskedInfo> = [AskedInfo { id: r.id.clone(), question: r.text.clone(), multi_select: r.many, options: r.choices.clone() } for r in page.requests if r.kind == .Question]
-    let asks: str = if asked.is_empty() { "" } else { " It asked the user a question (pending_questions): ask them it with your question tool, then pass on their answer with clawban_answer_agent." }
+    let asks: str = if asked.is_empty() { "" } else { " It asked the user a question (pending_questions): ask them it with your built-in question tool (AskUserQuestion, request_user_input, or ask_question — never plain chat text), then pass on their answer with clawban_answer_agent." }
     let info: SaysInfo = SaysInfo {
         card: card.title.clone(), card_link: card_link(card.id), thread_id: agent.thread_id.text.clone(), runtime: if agent.runs_in() == .Rex { .Some(.Rex) } else { .None }
         status: now.status, needs_input: now.needs_input(), idle_reason: idle, branch: agent.branch.clone(), t3_link: if page.thread.link.is_some() { page.thread.link.clone() } else { agent.link.clone() }

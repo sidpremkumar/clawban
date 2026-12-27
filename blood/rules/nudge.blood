@@ -48,7 +48,7 @@ priv fn nudge(mut boards: data.Workspace, b: u64, i: u64, at: base.Moment, mut o
     put(mut kept.value.nudge, .Some(next))
     boards.cards[i].value.agent = .Some(kept)
     let again: str = if next.count > 1 { " (reminder ${next.count} of $NUDGES)" } else { "" }
-    let bring: str = if boards.boards[b].value.minion.is_some() { "put it in the user's Inbox (`clawban_tell_mate`), with its questions as options and your pick" } else { "tell the user (`clawban_notify_user`) and ask them with options" }
+    let bring: str = if boards.boards[b].value.minion.is_some() { "put it in the user's Inbox (`clawban_tell_mate`), with its questions as options and your pick" } else { "tell the user (`clawban_notify_user`) and ask them with your built-in question tool (`AskUserQuestion`, `request_user_input`, or `ask_question`), never plain chat text" }
     let waited: str = at.since(since).compact()
     let words: str = if failed {
         "still waiting on the user$again: its agent failed $waited ago and nothing in the Inbox is about it. Read the agent (`clawban_read_agent`). If the failure is one you can fix (retry, a fresh agent, a clearer brief), fix it; if it's the user's to sort out, $bring"

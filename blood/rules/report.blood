@@ -8,7 +8,7 @@ const QUESTION: u64 = 300
 /// How many inbox items ride along with one message.
 const MOST_ITEMS: u64 = 6
 
-const HINT: str = "Read more with clawban_read_agent; use clawban_send_to_agent only for feedback. An agent's question to the user goes to the user (your question tool), and their answer back with clawban_answer_agent: never answer it yourself. Move the plan forward yourself; ask the user (clawban_notify_user) only when you're unsure."
+const HINT: str = "Read more with clawban_read_agent; use clawban_send_to_agent only for feedback. An agent's question to the user goes to the user (your built-in question tool: AskUserQuestion, request_user_input, or ask_question — never plain chat text), and their answer back with clawban_answer_agent: never answer it yourself. Move the plan forward yourself; ask the user (clawban_notify_user + your built-in question tool) only when you're unsure."
 const ASKER_HAS_IT: str = " The captain sent this agent that message and has been given its answer to pass to the user: don't put it in the Inbox; update the board and canvas if it changes anything"
 const YOUR_MOVE: str = "Its agent isn't watching the PR, so nothing will act on this unless you do: "
 
@@ -103,11 +103,11 @@ priv fn said_of(agent: data.Agent, what: data.Happening, fence: base.Fence) -> s
         .Asks => {
             let said: str = "agent needs your input${quoted(agent.last_message, QUESTION, fence)}. "
             if agent.runs_in() == .Rex { "${said}This is the user's to answer in Rex: do not answer it or message the agent; tell the user it is waiting" } else {
-                "${said}If it asked the user a question, ask them it here with your question tool (`clawban_read_agent` shows the exact questions and options), then pass on exactly what they answer with `clawban_answer_agent`; never answer it yourself, and don't send them to T3. An approval or a secret is theirs alone: tell them to use the card's Answer button in Clawban"
+                "${said}If it asked the user a question, ask them it here with your built-in question tool (`AskUserQuestion`, `request_user_input`, or `ask_question` — never plain chat text; `clawban_read_agent` shows the exact questions and options), then pass on exactly what they answer with `clawban_answer_agent`; never answer it yourself, and don't send them to T3. An approval or a secret is theirs alone: tell them to use the card's Answer button in Clawban"
             }
         }
         .Answered { text } => "the user answered the agent's question${if text is .Some(words) { " — \"${base.noted(words, WORDS)}\"" } else { "" }}. The agent has it; just note it, don't repeat it to the agent"
-        .Finished => "agent finished${quoted(agent.last_message, LAST_WORDS, fence)}. Its run has ended, so it is doing nothing until someone messages it. Read it (`clawban_read_agent`) before deciding: the quote may be cut. If it ends with a plan, a proposal or questions for the user, it is waiting on them: bring it to them as an Inbox item whose summary is the one concrete thing they do next (\"Run terraform apply in monitoring/\"), since that line is what their \"Your Turn\" list shows. If it stopped partway, saying what it would do next, send it on with `clawban_send_to_agent`. Otherwise move the plan on"
+        .Finished => "agent finished${quoted(agent.last_message, LAST_WORDS, fence)}. Its run has ended, so it is doing nothing until someone messages it. Read it (`clawban_read_agent`) before deciding: the quote may be cut. If it ends with a plan, a proposal or questions for the user, it is waiting on them: bring it to them as an Inbox item whose summary is the one concrete thing they do next (\"Run terraform apply in monitoring/\"), since that line is what their \"Your Turn\" list shows (or, without a minion, call `clawban_notify_user` and ask with your built-in question tool: `AskUserQuestion`, `request_user_input`, or `ask_question`, never plain chat text). If it stopped partway, saying what it would do next, send it on with `clawban_send_to_agent`. Otherwise move the plan on"
         .Stopped => match agent.status { .Missing => "agent's thread is missing", .Interrupted => "agent stopped (interrupted)", .RolledBack => "agent stopped (rolled back)", _ => "agent stopped (cancelled)" }
         .Failed => {
             let why: str = (agent.failure ?? "The run failed without saying why.").clone()
