@@ -36,7 +36,7 @@ test "without a microphone, the user's yes or a model it says what to do instead
         assert went.len() == 2 && went[1] is .Denied(why) && why.contains("ype it here")
     }
     assert goes([.Held, .NoModel, .LetGo]).0 == [.Listening(""), .ModelMissing] && NO_MODEL.contains("never sends your voice to Apple")
-    for key in ["⌥", "Right ⌥", "fn"] {
+    for key in ["⌥", "Right ⌥", "Right ⌘", "⌃", "⌃⌥", "fn"] {
         assert goes([.Held, .LetGo, .All("  ")], key).0[2] is .Denied(why) && why == "I heard nothing. Hold $key while you speak, or type it here."
         assert goes([.Held, .Asked], key).0[1] is .Denied(asks) && asks.contains("Then hold $key and say it again")
     }

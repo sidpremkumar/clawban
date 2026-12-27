@@ -21,6 +21,8 @@ pub enum Msg {
     Voice { what: screens.command.Voice }
     /// Of the recording for a box to write in.
     Took { what: shell.Took }
+    /// Whether Hex.app is currently running and bound to Option.
+    HexOption { is: bool }
     Bridge { what: screens.bridge.In }
     Workshop { what: screens.workshop.In }
     WorkshopTick
@@ -432,6 +434,10 @@ impl shell.App<Win, Msg> for Mac {
             .Command { what } => a.on_command(what, mut cmds)
             .Voice { what } => a.on_voice(what, mut cmds)
             .Took { what } => a.on_took(what, mut cmds)
+            .HexOption { is } => {
+                a.window.hears.hex_option = is
+                a.window.names_key()
+            }
             .Bridge { what } => a.ask_bridge(mut cmds) { mut s, mut asked => s.on(what.clone(), mut asked) }
             .Card { what } => a.on_card(what, mut cmds)
             .Folder { path } => a.window.took_folder(path)
@@ -787,6 +793,7 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
     let (posted, first) = (Posted {}, FirstAsk.of(shell.bundle_id(), is_played()))
     let is_up = false
     let (ear, key) = (VoiceEar.new(), "")
+    let hex_uses_option = false
     let (stand, well): (Stand, Well) = (.Starting, Well {})
     while turn(mut l, mut s, { mut a, mut saving =>
         stand = a.window.stand.clone()
@@ -833,6 +840,11 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
         if shell.next_link() is .Some(url) { told.push(.Link { url }) }
         ear.talk.key = key.clone()
         if ear.next() is .Some(heard) { told.push(move heard) }
+        let hex_option = !is_played() && shell.Native.voice_hex_option() == 1
+        if hex_option != hex_uses_option {
+            hex_uses_option = hex_option
+            told.push(.HexOption { is: hex_option })
+        }
         let now = base.Moment.at(std.sys.Clock.wall())
         if now.ms / 60_000 != minute {
             // Before the first turn there is no window to hear anything.

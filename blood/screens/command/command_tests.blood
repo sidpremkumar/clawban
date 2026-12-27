@@ -16,6 +16,7 @@ struct Did {
     says: Vec<str> = []
     hushes: u64 = 0
     allows: u64 = 0
+    switched_keys: Vec<data.VoiceHoldKey> = []
 }
 
 priv fn pull(n: u64, repo: str, title: str, head: Option<str>) -> data.Pull { data.Pull { checks: .Passing, number: n, review: .None, state: .Open, title: title.clone(), url: "https://github.com/acme/$repo/pull/$n", head: head.clone() } }
@@ -58,6 +59,7 @@ priv fn Seat.does(mut a: Seat, move what: In) -> Did {
             .Say { text } => out.says.push(text.clone())
             .Hush => out.hushes += 1
             .Allow => out.allows += 1
+            .SwitchVoiceKey(key) => out.switched_keys.push(key)
         }
     }
     out
@@ -78,7 +80,7 @@ impl ui.App<In> for Seat {
     fn on(mut a: Self, msg: In, mut cmds: ui.Cmds<In>) { a.s.on(msg.clone(), mut cmds) }
 }
 /// Blood's `speak` writes a letter that isn't ASCII as a `?` for each of its bytes.
-priv fn plain(words: str) -> str { words.replace("·", "??").replace("“", "???").replace("”", "???").replace("’", "???").replace("⌥", "???") }
+priv fn plain(words: str) -> str { words.replace("·", "??").replace("“", "???").replace("”", "???").replace("’", "???").replace("⌥", "???").replace("⌘", "???").replace("⌃", "???") }
 /// All that a screen reader finds.
 priv fn Seat.says(mut a: Seat) -> str {
     let (scene, sh) = (ui.Scene.open<In>(4096, 1280.0, 800.0), ui.Window.headless(.Dark))
@@ -290,7 +292,7 @@ test "at rest it says what it is for, and what is heard while somebody speaks" {
     let a = seated()
     assert a.says().contains("Clawban: $HINT")
     // How to talk stands there and in the open bar, with the key that is picked in Settings.
-    for key in ["⌥", "Right ⌥", "fn"] {
+    for key in ["⌥", "Right ⌥", "Right ⌘", "⌃", "⌃⌥", "fn"] {
         let b = seated()
         b.s.key = key.clone()
         assert b.says().contains(plain("Hold $key to talk"))
@@ -682,4 +684,23 @@ test "Graph is reachable from the command bar by name and topology keywords" {
         let did = a.enter()
         assert did.places == [.Graph]
     }
+}
+
+test "Hex conflict hint pill shows in the voice bar and open bar, and 1-click switch clears it" {
+    let a = seated()
+    a.s.hex_conflict = true
+    assert a.says().contains(plain("Hex also uses ⌥"))
+    // Live voice overlay shows the hint while listening.
+    let _ = a.does(.Voice(.Listening))
+    assert a.says().contains(plain("Hex also uses ⌥"))
+    // Open bar shows both 1-click switch and Voice Settings link.
+    let _ = a.does(.Open {})
+    assert a.says().contains(plain("Use Right ⌘")) && a.says().contains("Voice Settings")
+    // Clicking Voice Settings jumps straight to Settings -> Voice.
+    let jumped = a.does(.VoiceSettings)
+    assert !a.s.is_open() && jumped.places == [.Setting("voice")]
+    // Clicking 1-click switch emits SwitchVoiceKey(.RightCommand) and clears the hint.
+    let _ = a.does(.Open {})
+    let switched = a.does(.SwitchVoiceKey(.RightCommand))
+    assert switched.switched_keys == [.RightCommand] && !a.s.hex_conflict && a.s.key == "Right ⌘" && !a.says().contains("Hex also uses")
 }

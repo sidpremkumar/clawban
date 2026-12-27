@@ -63,6 +63,8 @@ const COLOUR_OF: str = "color of "
     /// What is left of the providers' quotas, and the minute it is said at.
     pub usage: data.UsageSnapshot = data.UsageSnapshot {}
     pub now: base.Moment = base.Moment { ms: 0 }
+    /// Whether Hex.app is running and using Option as its dictation hotkey.
+    pub hex_option: bool = false
 }
 
 pub enum In {
@@ -231,6 +233,8 @@ fn Screen.is_on(s: Screen, key: str) -> bool { s.value(key) == "true" }
 fn Screen.is_open(s: Screen, fold: str) -> bool { s.folds.view_of().any({ one => one == fold }) }
 fn Screen.text(s: Screen, key: str) -> str { std.json.decode<str>(s.value(key)) ?? "" }
 fn Screen.stages(s: Screen) -> u64 { data.stages_at_once(std.json.decode<u32>(s.value("missions.maxParallelStages")) ?? 0) }
+/// True when Hex.app is running on Option and Clawban's Push to talk key also uses lone Option.
+pub fn Screen.has_hex_conflict(s: Screen) -> bool { s.around.hex_option && s.held().is_option() }
 
 /// Below `from`, the value at a key such as `app.dockBadge`.
 priv fn value_at(from: std.json.Value, parts: [str], i: u64) -> str {

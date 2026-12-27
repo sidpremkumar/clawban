@@ -125,6 +125,12 @@ priv fn draw_talk(mut v: ui.View<In>, s: Tour, t: kit.Theme) {
         kit.keycap(mut v, "key", "Hold ${s.key} to talk", kit.CapLook { legend: s.key.clone(), down, wide: if s.key.char_count() > 2 { 120.0 } else { 96.0 } }, t, .Press { cap: .Talk })
         v.row("says", ui.Box { w: .Hug, max_w: t.scaled(560.0), min_h: t.scaled(20.0), align: .Center }) { mut v => v.text("words", s.says(), v.style(ui.Style { font: t.font(.Body), color: .Some(t.color(if s.trouble != "" && !down { .AmberText } else if down || s.met { .Text } else { .TextDim })), text_align: .Some(.Center) })) }
         kit.telemetry(mut v, "state", [if down { "LIVE" } else { "READY" }, s.key.clone(), "LOCAL"], t, if down { .Live } else { .TextFaint })
+        if s.hex_conflict {
+            v.row("hex-hint", ui.Box { w: .Hug, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+                kit.badge(mut v, "pill", "Hex also uses ${s.key}", kit.BadgeLook { tint: .Some(t.shade(.Amber)), icon: "exclamationmark.triangle" }, t)
+                kit.button(mut v, "switch", "Use Right ⌘", kit.ButtonLook { kind: .Bare }, t, .SwitchVoiceKey(.RightCommand))
+            }
+        }
     }
 }
 

@@ -46,16 +46,27 @@ pub fn found(all: Vec<tables.Section>, query: str) -> Vec<tables.Section> {
 }
 
 /// The key that is held to speak. What this Clawban doesn't know, such as from a newer version, counts as the first choice.
-priv fn Screen.held(s: Screen) -> data.VoiceHoldKey { match s.value("voice.holdKey") { "\"rightOption\"" => .RightOption, "\"fn\"" => .Fn, _ => .Option } }
+fn Screen.held(s: Screen) -> data.VoiceHoldKey { std.json.decode<data.VoiceHoldKey>(s.value("voice.holdKey")) ?? data.VoiceHoldKey.Option }
 
 /// What a user should know of a section's rows.
 fn Screen.note(s: Screen, section: str) -> str {
     match section {
         "voice" => {
             let key = s.held()
-            let hold = if key == .Option { "either Option key (⌥)" } else { key.sign() }
+            let hold = match key {
+                .Option => "either Option key (⌥)"
+                .Control => "either Control key (⌃)"
+                .ControlOption => "Control + Option (⌃⌥)"
+                _ => key.sign()
+            }
             // What else on this Mac may take the key for itself.
-            let beside = if key == .Fn { " If macOS also does something at fn, change \"Press fn key to\" in System Settings > Keyboard." } else { " A shortcut with it, such as ⌥⌫, stays a shortcut, and then nothing listens." }
+            let beside = match key {
+                .Fn => " If macOS also does something at fn, change \"Press fn key to\" in System Settings > Keyboard."
+                .RightCommand => " A shortcut with it, such as ⌘C or ⌘V, stays a shortcut, and then nothing listens."
+                .Control => " A shortcut with it, such as ⌃C or ⌃A, stays a shortcut, and then nothing listens."
+                .ControlOption => " Lone ⌥ or ⌃ won't open the mic, and a shortcut with it stays a shortcut."
+                _ => " A shortcut with it, such as ⌥⌫, stays a shortcut, and then nothing listens."
+            }
             let hex = if s.is_on("hex.enabled") || s.value("voice.sttBackend") == "\"hex\"" { " Hex has a key of its own: if it is the same one, change one of them, or both listen." } else { "" }
             "Hold $hold and speak, and let go: the words come into the Clawban bar, and only your own press does what they say. Apple's speech recognition runs on this Mac alone, and your voice is never sent away.$beside$hex A program of your own hears nothing before you allow that very copy, and a command can't be entered here or in the settings file."
         }

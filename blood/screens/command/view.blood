@@ -39,6 +39,15 @@ pub fn draw_over(mut v: ui.View<In>, key: str, s: Bar, t: kit.Theme) {
             match mode { .Go => draw_found(mut v, s, t), .Ask => draw_answer(mut v, s, t), .Do => draw_reading(mut v, s, t) }
         }
         if s.wave() is .Some(moves) { v.row("wave", ui.Box { pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_XS) }) { mut v => kit.moving(mut v, "all", moves, moves.inks(), .Fill, .Fixed { pt: WAVE_HIGH }) } }
+        if s.hex_conflict {
+            kit.rule(mut v, "hex-rule", t, .Hairline)
+            v.row("hex-hint", ui.Box { align: .Center, gap: kit.SPACE_SM, pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_XS) }) { mut v =>
+                kit.badge(mut v, "pill", "Hex also uses ${s.key}", kit.BadgeLook { tint: .Some(t.shade(.Amber)), icon: "exclamationmark.triangle" }, t)
+                v.space()
+                kit.button(mut v, "use-right-cmd", "Use Right ⌘", kit.ButtonLook { kind: .Bare }, t, .SwitchVoiceKey(.RightCommand))
+                kit.button(mut v, "voice-settings", "Voice Settings…", kit.ButtonLook { kind: .Bare }, t, .VoiceSettings)
+            }
+        }
         kit.rule(mut v, "foot-rule", t, .Hairline)
         v.row("foot", ui.Box { align: .Center, pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_SM) }) { mut v => v.text("keys", s.keys(), t.words(mut v, .Micro, .TextFaint)) }
     }
@@ -282,6 +291,10 @@ pub fn draw_voice(mut v: ui.View<In>, key: str, s: Bar, t: kit.Theme, is_small: 
                 let partial = if s.voice.is_written() { s.partial.clone() } else { "" }
                 if partial != "" { kit.one_line(mut v, "partial", partial, t.words(mut v, .Meta, .Text)) }
                 if partial == "" { kit.one_line(mut v, "says", says, t.words(mut v, .Meta, .Text)) } else { v.text("says", says, t.words(mut v, .Meta, .TextDim)) }
+                if s.hex_conflict && moves != .Speaks {
+                    v.space()
+                    kit.badge(mut v, "hex-hint", "Hex also uses ${s.key} · Settings → Voice", kit.BadgeLook { tint: .Some(t.shade(.Amber)), icon: "exclamationmark.triangle" }, t)
+                }
             }
         }
         v.row("wave", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: kit.SPACE_LG, top: kit.SPACE_SM, right: kit.SPACE_LG, bottom: LINE_UP } }) { mut v => kit.moving(mut v, "all", moves, moves.inks(), .Fill, .Fill, foot - LINE_UP) }
@@ -306,6 +319,16 @@ pub fn draw_rest(mut v: ui.View<In>, key: str, s: Bar, t: kit.Theme) {
             }
         }
         draw_low(mut v, s, t)
+        draw_hex_hint(mut v, s, t)
+    }
+}
+/// Subtle one-line hint pill beside the resting bar when Hex.app is running on the same Option key.
+priv fn draw_hex_hint(mut v: ui.View<In>, s: Bar, t: kit.Theme) {
+    if !s.hex_conflict { return }
+    v.stack("hex-hint", ui.Box.hug()) { mut v =>
+        kit.badge(mut v, "badge", "Hex also uses ${s.key}", kit.BadgeLook { tint: .Some(t.shade(.Amber)), icon: "exclamationmark.triangle" }, t)
+        v.decorative()
+        kit.pressable(mut v, "Hex also uses ${s.key}. Open Voice settings", kit.RowLook { help: "Switch Clawban's push-to-talk key in Settings → Voice" }, t, .VoiceSettings)
     }
 }
 /// A quota that is low, beside the resting bar. A press leads to all of them.
