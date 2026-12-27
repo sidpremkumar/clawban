@@ -406,7 +406,7 @@ end
 [["a pull request: an archive", ARCHIVE, ["build"], { event: "pull_request", ref: "refs/pull/5/merge", from: "o/r" }], ["a push to main: an upload", UPLOAD, ["testflight"], {}]].each do |what, wants, jobs, how|
   iphone(what, wants, jobs: jobs, **how) do |w|
     ok("  room is looked for before Blood is fetched", room_of(w) == ROOM, w.notes)
-    ok("  Blood and its packages are the run's own", w.signs.match?(%r{\A#{w.temp}/blood\.\w{6}/blood/home/\.cache/blood/pkgs wait=#{jobs == ["testflight"] ? 1 : ""}\z}), w.signs)
+    ok("  Blood and its packages are the run's own", w.signs.match?(%r{\A#{w.temp}/blood\.\w{6}/blood/home/\.cache/blood/v1/pkgs wait=#{jobs == ["testflight"] ? 1 : ""}\z}), w.signs)
     ok("  no step is given a token", w.envs.all? { |one| one[5] == "" && one[6] == "0" }, w.envs)
     ok("  the archive has no version of an upload", w.calls.last == "iphone archive 0.0.1 1", w.calls) if jobs == ["build"]
   end
