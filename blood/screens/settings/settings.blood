@@ -9,6 +9,7 @@ priv const LIT_MS: i64 = 1400
 /// The long texts, which are native boxes, each in the slot after `Screen.slot`.
 pub const LONG: [str; 2] = ["captain.instructions", "dueToday.instructions"]
 const TEMPLATE: str = "links.pullRequestTemplate"
+const REVIEW_FILTER: str = "review.filter"
 /// How the menus that aren't a setting's are called: a button's icon and a kind's colour, each before its id.
 const ICON_OF: str = "icon of "
 const COLOUR_OF: str = "color of "
@@ -73,6 +74,7 @@ pub enum In {
     Search { what: kit.FieldIn }
     ClearSearch, Ask
     Template { what: kit.FieldIn }
+    ReviewFilter { what: kit.FieldIn }
     /// What was done in the native box of `LONG[at]`, and that Tab came to it.
     Typed { at: u64, heard: kit.composer.Heard }
     Focus { at: u64 }
@@ -116,6 +118,8 @@ pub struct Screen {
     texts: Vec<Text>
     template: ui.TextField = ui.TextField {}
     template_changed: bool = false
+    review_filter: ui.TextField = ui.TextField {}
+    review_filter_changed: bool = false
     /// Counts keys, so that only the pause after the last one saves.
     keys: u64 = 0
     query: ui.TextField = ui.TextField {}
@@ -243,6 +247,7 @@ priv fn Screen.fill(mut s: Screen) {
         if !s.texts[i].changed && s.texts[i].draft.text != text { s.texts[i].draft.set(text) }
     }
     if !s.template_changed && s.template.value != s.text(TEMPLATE) { s.template.set(s.text(TEMPLATE)) }
+    if !s.review_filter_changed && s.review_filter.value != s.text(REVIEW_FILTER) { s.review_filter.set(s.text(REVIEW_FILTER)) }
     s.fill_actions()
     s.fill_tiles()
     s.order()
@@ -263,6 +268,7 @@ pub fn Screen.answered(mut s: Screen, key: str, why: str) {
     if left <= 1 { s.now.insert(key.clone(), s.saved.get_cloned_str(key) ?? "null") }
     if long_at(key) is .Some(i) { s.texts[i].changed = true }
     if key == TEMPLATE { s.template_changed = true }
+    if key == REVIEW_FILTER { s.review_filter_changed = true }
     if key == ACTIONS {
         s.actions_changed = true
         s.actions_from = ""
@@ -286,6 +292,7 @@ fn Screen.save(mut s: Screen) {
         if std.mem.replace(mut s.texts[i].changed, false) { s.set(LONG[i], std.json.encode<str>(s.texts[i].draft.text)) }
     }
     if std.mem.replace(mut s.template_changed, false) { s.set(TEMPLATE, std.json.encode<str>(s.template.value)) }
+    if std.mem.replace(mut s.review_filter_changed, false) { s.set(REVIEW_FILTER, std.json.encode<str>(s.review_filter.value.trim().clone())) }
     s.save_actions()
 }
 
@@ -364,7 +371,7 @@ pub fn Screen.search_id(s: Screen) -> ui.Id { s.at.child("rail").child("find").c
 
 pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
     // A page isn't to go away under someone who writes there.
-    if input is .Entry { .. } | .Template { .. } | .Typed { .. } | .Act(_) { s.asked.leads = false }
+    if input is .Entry { .. } | .Template { .. } | .ReviewFilter { .. } | .Typed { .. } | .Act(_) { s.asked.leads = false }
     match move input {
         .Page { id } => {
             s.save()
@@ -408,6 +415,12 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             s.typed_one(mut cmds)
         }
         .Template { .. } => s.save()
+        .ReviewFilter { what: .Change { change } } => {
+            let _ = s.review_filter.apply_change(change)
+            s.review_filter_changed = true
+            s.typed_one(mut cmds)
+        }
+        .ReviewFilter { .. } => s.save()
         .Typed { at, heard } => if at < s.texts.len() {
             let was = s.texts[at].draft.text.clone()
             let leaves = heard is .Blur

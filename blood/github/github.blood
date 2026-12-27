@@ -6,6 +6,7 @@ pub layer Gh(held: Shared<std.sync.Mutex<Held>>): outside.GitHub needs { outside
     fn look(pulls: Vec<str>) -> Vec<data.Pull> fails { outside.Failed } { read_named(held, pulls, "F", true)?.pulls.clone() }
     fn find(folder: str, branches: Vec<str>) -> Vec<data.Pull> fails { outside.Failed } { read_branches(held, folder, branches)? }
     fn search(query: str) -> outside.FoundPulls fails { outside.Failed } { read_search(held, query)? }
+    fn search_chunk(query: str, limit: u64, after: Option<str>) -> outside.FoundPulls fails { outside.Failed } { read_search_chunk(held, query, limit, after)? }
     fn repo(folder: str) -> str fails { outside.Failed } { repo_in(folder)?.text() }
     fn open(pull: str) -> data.PullPage fails { outside.Failed } { read_page(held, pull)? }
     fn act(pull: str, what: data.PullAct) fails { outside.Failed } { act_on(held, pull, what)? }

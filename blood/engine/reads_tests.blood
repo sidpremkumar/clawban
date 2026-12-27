@@ -334,11 +334,12 @@ test "the open pull requests are read by repository, then those of cards, and no
         assert came is .Ok(.AllPulls(page)) && page.trouble == .Some("No, ….") && page.paused_until == (if is_paused { Option<base.Moment>.Some(AT) } else { .None }) && page.repos.is_empty()
         assert asked.filter({ line => line.starts_with("github.search") }).len() == count
     }
-    // So many that there may be more.
+    // So many that there may be more: chunked load reports `has_more`, and an unchunked 500-item hit reports the ceiling.
     let many: Vec<data.PullPage> = [data.PullPage { pull: pull_at(n) } for n in 0..MOST_FOUND]
-    assert far(.AllPulls, Needed { from: ["/garden"] }, outside.Known { pulls: many.clone() }).0 is .Ok(.AllPulls(page)) && page.repos[0].is_cut
-    // The user's own searches say so too.
-    assert far(.Pulls(HOME), Needed { from: ["author:@me"] }, outside.Known { pulls: many }).0 is .Ok(.AllPulls(cut)) && cut.trouble == .Some("Only the first 500 that GitHub found are here.")
+    assert far(.AllPulls, Needed { from: ["/garden"] }, outside.Known { pulls: many.clone() }).0 is .Ok(.AllPulls(page)) && page.repos[0].is_cut && page.has_more && page.repos[0].pulls.len() == 50
+    // The user's own searches report `has_more` for chunks and the 500-item ceiling when chunk_size reaches MOST_FOUND.
+    assert far(.Pulls(HOME), Needed { from: ["author:@me"] }, outside.Known { pulls: many.clone() }).0 is .Ok(.AllPulls(chunked)) && chunked.has_more && chunked.rest.len() == 50
+    assert far(.Pulls(HOME), Needed { from: ["author:@me"], chunk_size: MOST_FOUND }, outside.Known { pulls: many }).0 is .Ok(.AllPulls(cut)) && cut.trouble == .Some("Only the first 500 that GitHub found are here.")
     // A part of them is shown, and it says why it isn't all, whoever asked. After "too often" nothing more is asked.
     for (fault, count) in [(outside.Fault.Refused, 3u64), (.Busy { until: .Some(AT) }, 1)] {
         let (came, asked) = far(.AllPulls, Needed { from: ["/a", "/b"], named: [SEVEN.clone()] }, outside.Known { pulls: pages.clone(), pulls_lack: .Some(outside.failed(fault, "No, xoxb-1.")) })
@@ -550,5 +551,40 @@ test "an agent has only the chats of coordinators and of agents on cards that ar
                 assert std.json.decode<Says>(heard_now(guest))?.reply == .Page(.Chat(data.ChatPage { filled, ..page })) && b.server.reading.is_empty()
             }
         }
+    }
+}
+
+test "reviews can be disabled, scoped, filtered, and loaded in chunks with MorePulls" {
+    provide { Lists } {
+        let o: Owner = opened("one")?
+        with_pull(mut o.boards.value)
+        // Scope and extra filter propagate into `Needed` and into the GitHub query.
+        let _ = o.act(data.Ask { change: "s1", by: .User, command: .App(.Set { key: "review.scope", value: "\"reviewRequested\"" }) }, AT)?
+        let _ = o.act(data.Ask { change: "s2", by: .User, command: .App(.Set { key: "review.filter", value: "\"-author:app/dependabot\"" }) }, AT)?
+        let _ = o.act(data.Ask { change: "s3", by: .User, command: .App(.Set { key: "review.chunkSize", value: "2" }) }, AT)?
+        let .Some(wants) = o.wants(.AllPulls, AT) else { assert false; return }
+        assert wants.review_scope == .ReviewRequested && wants.review_filter == "-author:app/dependabot" && wants.chunk_size == 2
+        let many: Vec<data.PullPage> = [data.PullPage { pull: pull_at(n) } for n in 10..15]
+        let (first_res, asked1) = far(.AllPulls, wants.clone(), outside.Known { pulls: many.clone() })
+        assert asked1.contains("github.search repo:acme/garden is:pr is:open review-requested:@me -author:app/dependabot sort:created-desc")
+        let .Ok(.AllPulls(chunk1)) = first_res else { assert false; return }
+        assert chunk1.repos[0].pulls.len() == 2 && chunk1.has_more
+        let cursors1: Vec<PullCursor> = [PullCursor { repo: "acme/garden", query: "repo:acme/garden is:pr is:open review-requested:@me -author:app/dependabot sort:created-desc", cursor: "2" }]
+        o.list(.AllPulls, wants.clone(), chunk1, AT, cursors1)
+        assert o.wants(.AllPulls, AT).is_none()
+        // Requesting another chunk appends the next slice using saved cursors without re-reading chunk 1.
+        o.lists[0].wants_more = true
+        let .Some(more_wants) = o.wants(.AllPulls, AT) else { assert false; return }
+        assert more_wants.is_more && more_wants.cursors.len() == 1
+        let (second_res, asked2) = far(.AllPulls, more_wants.clone(), outside.Known { pulls: many })
+        assert asked2 == ["github.search repo:acme/garden is:pr is:open review-requested:@me -author:app/dependabot sort:created-desc after 2"]
+        let .Ok(.AllPulls(chunk2)) = second_res else { assert false; return }
+        o.list(.AllPulls, more_wants, chunk2, AT, [PullCursor { repo: "acme/garden", query: "repo:acme/garden is:pr is:open review-requested:@me -author:app/dependabot sort:created-desc", cursor: "4" }])
+        let .AllPulls(combined) = o.read(.AllPulls)? else { assert false; return }
+        assert [r.pull.number for r in combined.repos[0].pulls] == [10, 11, 12, 13] && combined.has_more
+        // Turning reviews off clears cached lists, stops GitHub reads, and removes review counts from NeedsYou.
+        let _ = o.act(data.Ask { change: "s4", by: .User, command: .App(.Set { key: "review.enabled", value: "false" }) }, AT)?
+        assert o.lists.is_empty() && o.wants(.AllPulls, AT).is_none() && o.asked_pulls().is_empty()
+        assert o.read(.AllPulls)? == .AllPulls(data.PullsPage {})
     }
 }

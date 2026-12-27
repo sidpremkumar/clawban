@@ -369,3 +369,18 @@ test "the sheet for a link shows all that it says, also in the smallest window a
         std.test.assert_eq("at $size", hands.cut_off(p.w, sheet, [all.child("link"), all.child("help"), all.child("cards")]), "")
     }
 }
+
+test "a review queue handles disabled reviews and loading more chunks" {
+    let p = pier(data.ReviewConfig { seen: seen_all([37]) })
+    p.takes(data.PullsPage { has_more: true, ..queued([37]) })
+    assert p.says("Load more")
+    let _ = p.edits()
+    p.press("Load more")
+    assert p.edits().1 == "more" && p.a.s.is_loading_more
+    p.a.s.enabled = false
+    p.w.invalidate()
+    p.settle()
+    assert p.a.s.reads().is_empty() && p.says("Reviews are turned off")
+    p.press("Enable Reviews")
+    assert p.edits().1 == "do 0"
+}
