@@ -95,6 +95,21 @@ test "Columns shows the first project's own columns, and a card moved there is t
     assert r.says("Water the beds by themselves") && r.says("Count the ropes")
 }
 
+test "a name that is typed in Work's columns is kept when the app quits" {
+    let r = working()
+    let page = samples.board()
+    page.board.id = samples.pier()
+    page.board.columns = [json.keep(data.Column { id: samples.id(8), name: "On the quay", role: .Todo }), json.keep(data.Column { id: samples.id(7), name: "At sea", role: .InProgress })]
+    r.brings(.Board(samples.pier()), .Board(page))
+    r.press("Columns")
+    r.hear(.Work { what: .Board { what: .Board(.Rename { on: .Header { col: 1 } }) } })
+    r.hear(.Work { what: .Board { what: .Board(.Field { what: types("Far ") }) } })
+    assert r.orders_of().is_empty()
+    r.hear(.Quit)
+    let sent = r.orders_of()
+    assert sent.len() == 1 && sent[0] is .Board(.EditColumn { board, column, edit: .Name(name) }) && board == samples.pier() && column == samples.id(7) && name == "Far At sea"
+}
+
 test "a project's work leads to what Clawban knows of it" {
     let r = working()
     assert !r.says("What Clawban Knows")

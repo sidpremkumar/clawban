@@ -60,8 +60,16 @@ fn Mac.heed_work(mut a: Mac, msg: Msg, mut cmds: ui.Cmds<Msg>) {
             .Try(act) => a.on_tryit(act)
         }
     }
-    for out in std.mem.replace(mut a.window.work.screen.columns.outs, []) { a.window.heed_column(out) }
+    a.window.heed_columns()
 }
+
+/// The app quits: a name that is typed in a column is kept.
+fn Mac.puts_down_columns(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    a.ask_columns(mut cmds) { mut s, mut asked => s.put_down(mut asked) }
+    a.window.heed_columns()
+}
+
+priv fn Window.heed_columns(mut w: Window) { for out in std.mem.replace(mut w.work.screen.columns.outs, []) { w.heed_column(out) } }
 
 priv fn Window.leaves_work(mut w: Window, place: screens.work.Place) {
     match place {
