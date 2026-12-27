@@ -184,6 +184,15 @@ pub fn is_web(path: str) -> bool { path.starts_with("https://") }
     DismissTurn { card: base.Id<base.of.Card>, dismissed: bool }
     /// `.None` for all cards.
     MarkRead { card: Option<base.Id<base.of.Card>> }
+    /// Appends a timestamped visual UI checkpoint and wireframe self-check verdict to a card.
+    RecordCheckpoint {
+        card: base.Id<base.of.Card>
+        label: str
+        image_path: str
+        baseline_path: Option<str> = .None
+        verdict: UiCheckVerdict
+        summary: str = ""
+    }
     /// One tool call that does several things to one card: all of them, in this order, or none. None of them is a `Together`.
     Together(Vec<CardCommand>)
 }

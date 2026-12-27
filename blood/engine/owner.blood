@@ -189,7 +189,7 @@ priv fn needs_a_hand(command: data.Command) -> Option<str> {
             .Delete { .. } => .Some("Only your own press deletes that.")
             .CreateTicket { .. } | .LinkIssue { .. } | .ImportIssue { .. } | .MoveIssue { .. } | .PushIssue(_) => .Some("Only your own press writes to Linear or GitHub.")
             .Together(all) => first_hand([data.Command.Card(one.clone()) for one in all])
-            .Add { .. } | .Edit { .. } | .Move { .. } | .MoveToBoard { .. } | .SetParent { .. } | .SetAutoMove { .. } | .SetHandsOff { .. } | .DismissTurn { .. } | .MarkRead { .. } => .Some(A_HAND)
+            .Add { .. } | .Edit { .. } | .Move { .. } | .MoveToBoard { .. } | .SetParent { .. } | .SetAutoMove { .. } | .SetHandsOff { .. } | .DismissTurn { .. } | .MarkRead { .. } | .RecordCheckpoint { .. } => .Some(A_HAND)
         }
         .Agent(what) => match what {
             .Send { .. } | .Push { .. } | .Answer { .. } => .Some("Only your own press sends that to an agent.")
@@ -644,7 +644,7 @@ pub fn is_outside(command: data.Command) -> bool {
             // Of these the rules change the card, and the sync with Linear does the rest.
             .CreateTicket { .. } | .LinkIssue { .. } | .ImportIssue { .. } => false
             .Add { .. } | .Edit { .. } | .Move { .. } | .MoveToBoard { .. } | .Delete { .. } | .SetParent { .. } | .SetAutoMove { .. } => false
-            .SetHandsOff { .. } | .DismissTurn { .. } | .MarkRead { .. } | .Together(_) => false
+            .SetHandsOff { .. } | .DismissTurn { .. } | .MarkRead { .. } | .RecordCheckpoint { .. } | .Together(_) => false
         }
         .Board(what) => what is .Sync { .. } || what is .LabelPulls { .. } || what is .Sweep { .. } || what.asks_first()
         .Canvas(what) => what is .Draw { .. }

@@ -1,0 +1,111 @@
+/// Visual UI checkpoints and wireframe/mockup self-checks attached to a card, plus PR proof markdown formatting.
+namespace data
+
+/// Maximum visual checkpoints stored per card so workspace JSON stays bounded.
+pub const MAX_VISUAL_CHECKPOINTS: u64 = 50
+pub const MAX_CHECKPOINT_LABEL: u64 = 160
+pub const MAX_CHECKPOINT_PATH: u64 = 1024
+pub const MAX_CHECKPOINT_SUMMARY: u64 = 2000
+
+/// Wireframe/mockup self-check verdict for a visual UI checkpoint.
+@derive(std.Json, Copy, Eq, Show) @std.Json(rename_all: "lowercase")
+pub enum UiCheckVerdict { Match, Improved, Drift }
+
+pub fn UiCheckVerdict.label(v: UiCheckVerdict) -> str {
+    match v { .Match => "Match", .Improved => "Improved", .Drift => "Drift" }
+}
+
+pub fn UiCheckVerdict.word(v: UiCheckVerdict) -> str {
+    match v { .Match => "match", .Improved => "improved", .Drift => "drift" }
+}
+
+pub fn UiCheckVerdict.parse(text: str) -> Option<UiCheckVerdict> {
+    match std.text.lower(text.trim()) {
+        "match" => .Some(.Match)
+        "improved" => .Some(.Improved)
+        "drift" => .Some(.Drift)
+        _ => .None
+    }
+}
+
+/// A timestamped visual UI checkpoint and wireframe self-check attached to a card.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct VisualCheckpoint {
+    pub id: str
+    pub label: str
+    pub image_path: str
+    @std.Json(omit_empty: true) pub baseline_path: Option<str> = .None
+    pub verdict: UiCheckVerdict
+    @std.Json(omit_empty: true) pub summary: str = ""
+    pub recorded_at: base.Moment
+    @std.Json(omit_empty: true) pub recorded_by: str = ""
+}
+
+/// Deterministic short id (`cp-` + 8 lowercase hex digits) from a UUID.
+pub fn checkpoint_id(random: std.Uuid) -> str {
+    let raw: [u8; 16] = [0; 16]
+    std.bytes.store_u64_be_slice(mut raw, 0, random.hi)
+    std.bytes.store_u64_be_slice(mut raw, 8, random.lo)
+    let hex: str = std.enc.hex_str_in(raw, .Lower)
+    "cp-${hex[hex.len() - 8..]}"
+}
+
+/// Whether `path` is a safe non-empty path or URL for a checkpoint artifact (no NUL or line breaks, bounded length).
+pub fn is_valid_checkpoint_path(path: str) -> bool {
+    let clean: str = path.trim()
+    if clean.is_empty() || std.text.char_count(clean) > MAX_CHECKPOINT_PATH { return false }
+    for b in std.bytes.of_str(clean) { if b == 0 || b == 10 || b == 13 { return false } }
+    true
+}
+
+/// Counts `(match, improved, drift)` across a card's visual checkpoints.
+pub fn verdict_counts(checkpoints: [VisualCheckpoint]) -> (u64, u64, u64) {
+    let (m, imp, d): (u64, u64, u64) = (0, 0, 0)
+    for cp in checkpoints {
+        match cp.verdict { .Match => m += 1, .Improved => imp += 1, .Drift => d += 1 }
+    }
+    (m, imp, d)
+}
+
+/// Escapes markdown table cell text onto a single safe line.
+priv fn md_cell(text: str) -> str {
+    base.one_line(text).replace("\\", "\\\\").replace("|", "\\|")
+}
+
+/// Formats a screenshot or baseline path as a markdown table cell: web URLs as links, local paths as inline code.
+priv fn md_artifact(path: str, kind: str) -> str {
+    let clean: str = base.one_line(path)
+    if clean.is_empty() { return "—" }
+    if base.is_web(clean) {
+        let safe_url: str = clean.replace("(", "%28").replace(")", "%29").replace("|", "%7C")
+        "[$kind]($safe_url)"
+    } else {
+        let safe_code: str = clean.replace("`", "'").replace("|", "\\|")
+        "`$safe_code`"
+    }
+}
+
+/// Formats a card's visual checkpoints as a copyable GitHub PR / Linear markdown proof table.
+/// Returns an empty string when there are no checkpoints.
+pub fn pr_proof_markdown(card_title: str, checkpoints: [VisualCheckpoint]) -> str {
+    if checkpoints.is_empty() { return "" }
+    let (m, imp, d): (u64, u64, u64) = verdict_counts(checkpoints)
+    let title: str = base.one_line(card_title)
+    let heading: str = if title.is_empty() { "### UI Proof" } else { "### UI Proof — $title" }
+    let noun: str = if checkpoints.len() == 1 { "checkpoint" } else { "checkpoints" }
+    let lines: Vec<str> = [
+        heading
+        ""
+        "${checkpoints.len()} $noun · $m Match · $imp Improved · $d Drift"
+        ""
+        "| # | Checkpoint | Verdict | Screenshot | Baseline | Notes |"
+        "| --- | --- | --- | --- | --- | --- |"
+    ]
+    for i in 0..checkpoints.len() {
+        let cp: view VisualCheckpoint = checkpoints[i]
+        let base_cell: str = if cp.baseline_path is .Some(bp) && !bp.trim().is_empty() { md_artifact(bp, "Baseline") } else { "—" }
+        let note_cell: str = if cp.summary.trim().is_empty() { "—" } else { md_cell(cp.summary) }
+        lines.push("| ${i + 1} | ${md_cell(cp.label)} | **${cp.verdict.label()}** | ${md_artifact(cp.image_path, "View")} | $base_cell | $note_cell |")
+    }
+    std.text.join(lines, "\n")
+}
