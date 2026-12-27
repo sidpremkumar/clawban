@@ -24,6 +24,8 @@ const COLOUR_OF: str = "color of "
     HexSite
     /// Lets the user pick a folder; what they picked goes to `Screen.picked`.
     PickRepo
+    /// Speaks a short local phrase to verify the selected text-to-speech backend and voice.
+    TestVoice
 }
 
 @derive(Eq) pub enum Out {
@@ -201,7 +203,14 @@ fn Screen.menu_of(s: Screen) -> Menu {
 }
 
 /// What there is to choose from, with a word at each app that isn't on this Mac. It can be chosen all the same: the link then opens elsewhere.
-fn Screen.choices(s: Screen, row: tables.Setting) -> Vec<(str, str)> { [(value.clone(), if s.around.lacks.contains(words) { "$words (not installed)" } else { words.clone() }) for (value, words) in row.choices] }
+fn Screen.choices(s: Screen, row: tables.Setting) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for (value, words) in row.choices {
+        if row.key == "voice.sttModel" && s.value("voice.sttBackend") == "\"whisper_cpp\"" && value == "\"parakeet_tdt\"" { continue }
+        out.push((value.clone(), if s.around.lacks.contains(words) { "$words (not installed)" } else { words.clone() }))
+    }
+    out
+}
 
 /// The value of a setting as JSON. One that nobody set is `null`.
 fn Screen.value(s: Screen, key: str) -> str { s.now.get_cloned_str(key) ?? "null" }

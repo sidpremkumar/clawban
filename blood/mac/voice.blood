@@ -99,7 +99,8 @@ fn Window.box_heard(mut w: Window, what: screens.command.Voice) -> Option<kit.To
         .Listening | .Hearing(_) => if one.step == .Starts { w.speaking = .Some(Speaking { step: .Records, ..one }) }
         .Transcribing => if one.step == .Starts || one.step == .Records { w.speaking = .Some(Speaking { step: .Writes, n: 0, ..one }) }
         .Recorded => if one.with == .WhisperCpp || one.with == .MlxAudio {
-            w.act(.App(.Voice { what: .Hear { with: one.with } }))
+            let model: data.VoiceSttModel = if w.hears.has is .Some(own) { own.stt_model } else { .Default }
+            w.act(.App(.Voice { what: .Hear { with: one.with, model } }))
             w.speaking = .Some(Speaking { step: .Writes, n: w.count, ..one })
         }
         .Heard(text) => {

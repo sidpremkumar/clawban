@@ -258,6 +258,7 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
                 return say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), false)
             }
             if ask.command is .App(.Open { at }) { return say(mut hub, id, s.opens(at), false) }
+            if ask.command is .App(.Navigate { target }) { return say(mut hub, id, s.navigates(target), false) }
             let .App(.Look { at, chat }) = ask.command else { return acts.push((id, ask)) }
             // Only the app gets here with it, and nothing of it is saved.
             s.owner.look(at, chat, today())

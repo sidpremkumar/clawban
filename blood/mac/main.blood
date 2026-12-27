@@ -110,6 +110,8 @@ pub enum Msg {
     Clicked { at: Opens }
     /// An agent opens a place.
     Leads { at: data.Place }
+    /// Typed read-only navigation (`clawban_navigate`).
+    Navigate { target: data.NavigateTarget }
     /// The window may be laid out since then.
     Led
     Quit
@@ -517,6 +519,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.go(at)
             }
             .Leads { at } => a.leads(at, mut cmds)
+            .Navigate { target } => a.navigate(target, mut cmds)
             .Led => a.led(was_laid, mut cmds)
             .Quit => {
                 a.leave_prefs(mut cmds)
@@ -590,6 +593,7 @@ impl shell.App<Win, Msg> for Mac {
             .Shot { slot, why } => .Some(.Shot { slot, why: why.clone() })
             // A key that is let go counts wherever it went down.
             .Key { win: .Main, key: .Char { ch }, mods, down: true } if mods.cmd && !mods.shift && !mods.opt && !mods.ctrl && ch == 'v' => .Some(.Paste)
+            .Key { win: .Main, key: .Escape, mods, down: true } if !mods.cmd && !mods.shift && !mods.opt && !mods.ctrl && !a.window.command.bar.is_open() && (a.window.command.bar.speaks || a.window.hears.wants || a.window.command.bar.wave().is_some()) => .Some(.Voice { what: .Off })
             .Pasted { text, .. } => .Some(.Pasted { text: text.clone() })
             .Key { win: .Main, key, mods, down } => if kit.digit(key, ui.Mods {}).is_some() && (!down || (a.window.is_open && a.window.has_missions())) { .Some(.MissionKey { key, mods, down }) } else { .None }
             .Key { .. } => .None
@@ -770,6 +774,7 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
                 // A script of ours that runs the app opens no other.
                 .Wished { number, wish: .Show { .. } } => if is_played() { link.answer(number, false, "A script runs this Clawban, so it opens nothing.") } else { told.push(.Came { it: it.clone() }) }
                 .Wished { wish: .ComeForward(at), .. } => told.push(.Leads { at: at.clone() })
+                .Wished { wish: .Navigate(target), .. } => told.push(.Navigate { target: target.clone() })
                 .Wished { wish: .Draw { .. }, .. } => told.push(.Came { it: it.clone() })
                 .Wished { wish, .. } => if gets_out(wish, is_played() || !first.lets_out(is)) {
                     posted.hears(wish)

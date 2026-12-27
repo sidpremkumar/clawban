@@ -36,6 +36,8 @@ namespace shell
     Play
     /// Button-triggered dictation for a box: start, stop and transcribe, or cancel.
     Start, Stop, Cancel
+    /// Interrupts any active speech playback immediately.
+    Hush
 }
 
 pub service Voice {
@@ -147,5 +149,6 @@ fn do_voice(ask: VoiceAsk) needs { Native } {
         .Start => Native.voice_start()
         .Stop => Native.voice_stop()
         .Cancel => Native.voice_cancel()
+        .Hush => Native.voice_hush()
     }
 }

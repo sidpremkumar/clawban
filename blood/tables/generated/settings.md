@@ -46,4 +46,6 @@
 | Push to talk | `voice.holdKey` | .Option | The key that you hold to speak. |
 | Speak acknowledgements | `voice.spokenAcks` | true | Says a few words when it has heard you. |
 | Speech to text | `voice.sttBackend` | .Apple | What writes down what you say. |
+| Speech model | `voice.sttModel` | .Default | Local model for whisper.cpp or MLX Audio. |
 | Text to speech | `voice.ttsBackend` | .Apple | What reads answers to you. |
+| Speech voice | `voice.ttsVoice` | .Default | Local voice for MLX Audio. |

@@ -139,8 +139,8 @@ priv fn voice_work(what: data.VoiceWork) -> Vec<str> needs { outside.VoiceProgra
     match what {
         .Check { with, speaks } => if outside.VoicePrograms.check(tool_for(with, speaks)?)? is .Some(copy) { [copy.tool.clone(), copy.path.clone(), copy.sha256.clone()] } else { [] }
         .Allow { tool, path, sha256 } => { outside.VoicePrograms.allow(outside.VoiceCopy { tool: tool.clone(), path: path.clone(), sha256: sha256.clone() })?; [] }
-        .Hear { with } => [outside.VoicePrograms.hear(tool_for(with, false)?)?]
-        .Speak { with, text } => { outside.VoicePrograms.speak(tool_for(with, true)?, text)?; [] }
+        .Hear { with, model } => [outside.VoicePrograms.hear(tool_for(with, false)?, model)?]
+        .Speak { with, text, voice } => { outside.VoicePrograms.speak(tool_for(with, true)?, text, voice)?; [] }
     }
 }
 priv fn tool_for(with: data.VoiceBackend, speaks: bool) -> outside.VoiceTool fails { outside.Failed } { outside.voice_tool(with, speaks) ?? fail not_that("No program is picked for that.") }
