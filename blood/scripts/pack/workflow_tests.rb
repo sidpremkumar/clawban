@@ -574,6 +574,10 @@ at_once do
   python = runs.select { |one| File.file?(one) && File.binread(one).match?(/python|\.py\b/in) }
   ok("nothing that it runs needs Python, but for blood/scripts/check.sh", runs.size > 10 && python.empty?, python)
   ok("only the release job may write", FLOW["jobs"].select { |_, job| job["permissions"].to_h.value?("write") }.keys == ["release"])
+  lines = FLOW["jobs"].transform_values { |job| job["concurrency"].to_h.values_at("group", "cancel-in-progress") }
+  ok("of several pushes only the newest is checked, and a release or a dry run that has begun is never cancelled",
+     !FLOW.key?("concurrency") && lines["check"] == ["rune-release-check-${{ github.ref }}", true] && lines["release"] == ["clawban-release", false] &&
+     lines["dry-run"][1] == false && lines.values.map(&:first).uniq.size == 3, lines)
 end
 [["push", "refs/heads/other"], ["pull_request", "refs/heads/main"], ["schedule", "refs/heads/main"]].each { |event, ref| case_of("#{event} on #{ref} would run no job", [], jobs: [], event: event, ref: ref) }
 

@@ -161,21 +161,34 @@ class Chosen(unittest.TestCase):
                     self.assertEqual(facts.chosen(*args), [])
                 said = out.getvalue().splitlines()
                 self.assertEqual([line for line in said if "san: " in line], [f"left {step}: {why}{names}" for step in ("asan", "ubsan")])
-                moved = set() if changed is None else {"publishing", "pack", "recover"}
+                moved = set() if changed is None else set(facts.MOVED)
                 self.assertEqual({line.split()[1] for line in said if line.startswith("run ")}, set(facts.choose(changed, self.HAVE)[0]) - {"asan", "ubsan"} - moved)
 
-    def test_a_pull_request_leaves_publishing_pack_and_recover_to_main_unless_their_own_scripts_changed(self):
-        # What a release runs, as NOT_FOR_A_RELEASE leaves them in; everything else of NOT_FOR_A_PULL is a sanitizer.
+    def test_a_pull_request_leaves_the_slow_steps_to_main_unless_their_own_scripts_changed(self):
+        # Each has its own scripts, and main's check runs all of them.
         self.assertEqual(set(facts.NOT_FOR_A_PULL) - set(facts.SANITIZERS), set(facts.OWN))
+        self.assertEqual(set(facts.MOVED), set(facts.OWN))
         self.assertFalse(set(facts.OWN) & set(facts.NOT_FOR_A_RELEASE))
+        everything = ["base/ids.blood", "shell/links.blood", "pack/pack.sh", "scripts/facts.py", "scripts/check.sh", "recover/keep.blood", "mcp/server/x.blood", "workshop/main/x.blood"]
         for files, runs in (
-            (["pack/pack.sh", "scripts/facts.py", "scripts/check.sh", "recover/keep.blood"], set()),
+            # A change that reaches all of them runs none: as #866 did, which changed `shell`.
+            (everything, set()),
             (["scripts/pack/workflow_tests.rb"], {"publishing"}),
             (["../.github/workflows/ci.yml"], {"publishing"}),
             (["../scripts/ci-bundle.sh"], {"publishing"}),
             (["scripts/pack/check.sh"], {"publishing", "pack"}),
             (["scripts/recover/check.sh"], {"recover"}),
-            (None, {"publishing", "pack", "recover"}),
+            (["scripts/bar_test.sh"], {"bar"}),
+            (["scripts/drop_test.sh", "shell/links.blood"], {"drop"}),
+            (["scripts/drive/box_tests.m"], {"box"}),
+            (["scripts/drive/play_tests.sh"], {"hands", "box"}),
+            (["scripts/measure/usage_tests.sh"], {"hands"}),
+            (["scripts/engine/check.sh"], {"engine"}),
+            (["scripts/mcp/check.sh"], {"mcp"}),
+            (["mcp/tools/x.blood"], {"mcp"}),
+            (["scripts/workshop/check.sh"], {"workshop"}),
+            # What can't be told runs them all.
+            (None, set(facts.MOVED)),
         ):
             with self.subTest(files=files), contextlib.redirect_stdout(io.StringIO()) as out:
                 with mock.patch.multiple(facts, packages=facts.packages, changed=lambda _base, files=files: files, not_on_27=list):
@@ -183,24 +196,28 @@ class Chosen(unittest.TestCase):
                 said = out.getvalue().splitlines()
                 ran = {line.split()[1] for line in said if line.startswith("run ")}
                 self.assertEqual(ran & set(facts.OWN), runs)
+                self.assertFalse([line for line in said if line.startswith("after")])
                 # What the change would have run says why it doesn't.
                 for step in (set(facts.OWN) - runs) & set(facts.choose(files, facts.packages())[0]):
                     self.assertTrue(any(line.startswith(f"left {step}: main's release check runs it, and nothing changed in ") for line in said), step)
                 self.assertTrue(set(facts.OWN) - runs <= {line.split(":")[0][5:] for line in said if line.startswith("left ")})
 
-    def test_a_release_leaves_out_what_is_run_by_hand_and_nothing_else(self):
+    def test_a_release_runs_all_but_the_tests_the_sanitizers_and_the_iphones_scripts_and_the_slow_steps_after_the_build(self):
         said = {}
         for how in ("--all", "--release"):
             with mock.patch.object(facts, "not_on_27", list), contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(facts.chosen(how), [])
             said[how] = out.getvalue().splitlines()
-        out = ["asan", "bar", "box", "drain", "drop", "engine", "frame", "hands", "mcp", "phone", "test", "ubsan", "workshop"]
         self.assertEqual({line.split()[1] for line in said["--all"]}, set(facts.ABOUT) | set(facts.PROGRAMS) | {"check", "lint", "asan", "ubsan", "test"})
-        self.assertEqual(sorted(line for line in said["--release"] if line.startswith("run ")), ["run build", "run check", "run lint", "run pack", "run publishing", "run recover"])
-        self.assertEqual(sorted(line.split(":")[0] for line in said["--release"] if not line.startswith("run ")), [f"left {step}" for step in out])
+        self.assertEqual(sorted(line.split()[1] for line in said["--release"] if line.startswith("run ")), sorted({"build", "check", "lint", *facts.MOVED}))
+        self.assertEqual(sorted(line.split(":")[0] for line in said["--release"] if line.startswith("left ")), ["left asan", "left phone", "left test", "left ubsan"])
+        self.assertEqual([line for line in said["--release"] if line.startswith("after ")], ["after " + " ".join(facts.MOVED)])
         # These have no choice in check.sh, so a release has them too.
         script = (facts.ROOT / "scripts/check.sh").read_text()
         self.assertEqual(re.findall(r"(?m)^step (\w+) ", script), ["deps", "map", "guard"])
+        # Each of them is started by `some`, which keeps it for after the build.
+        for step in facts.MOVED:
+            self.assertRegex(script, rf"(?m)^(some {step} |.*\bsome \$name .*\b{step}\b|for name in .*\b{step}\b)")
 
     def test_the_daily_run_has_the_sanitizers_alone_of_all_packages_whatever_changed(self):
         with mock.patch.multiple(facts, not_on_27=list, changed=lambda _base: self.fail("it asked what changed")), contextlib.redirect_stdout(io.StringIO()) as out:
@@ -572,11 +589,39 @@ class Again(unittest.TestCase):
                 (at / "facts.py").write_text('#!/bin/bash\n[ "$1" != beside ] || { shift; exec "$@"; }\necho $2 >>said\n')
                 for one in at.iterdir():
                     one.chmod(0o755)
-                begins = f"logs=.; (sleep 2; echo check >>said; echo {code} >check.code) & packages() {{ :; }}; runs() {{ [[ ' check test asan ' = *\" $1 \"* ]]; }}; some() {{ ! runs $1 || \"${{@:2}}\" >>said & }}\n"
+                begins = f"logs=.; (sleep 5; echo check >>said; echo {code} >check.code) & packages() {{ :; }}; runs() {{ [[ ' check test asan ' = *\" $1 \"* ]]; }}; some() {{ ! runs $1 || \"${{@:2}}\" >>said & }}\n"
                 subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part.replace("for kind in asan ubsan", "for kind in asan") + "wait"], cwd=folder, timeout=30)
                 said = pathlib.Path(folder, "said").read_text().splitlines()
                 # The groups began before check had said anything, and the sanitizers only after it.
                 self.assertEqual((sorted(said), said.index("test begins") < said.index("check"), said[-1]), (sorted(["test begins", "test ends", "check", last]), True, last))
+
+    def test_on_main_the_slow_steps_come_two_at_a_time_and_the_box_alone(self):
+        script = (facts.ROOT / "scripts/check.sh").read_text()
+        part = script[script.index("batches=() pair="):script.index('\nload\necho "      exit')]
+        with tempfile.TemporaryDirectory() as folder:
+            # Each notes when it begins and ends; hands is only late the first time, and mcp fails.
+            one = 'echo "$1 begins" >>said; sleep 0.3; echo "$1 ends" >>said; case $1 in hands) [ -e again ] || { touch again; exit 75; } ;; mcp) exit 1 ;; esac'
+            names = ["hands", "publishing", "bar", "drain", "frame", "drop", "box", "engine", "mcp", "workshop", "pack", "recover"]
+            begins = (f"logs=.; failed=0; one() {{ {one}; }}; later=({' '.join(f'\'{name} one {name}\'' for name in names)})\n"
+                      "own() { \"$@\"; }; step() { local name=\"$1\"; shift; own \"$@\" >\"$logs/$name.log\" 2>&1 & names+=(\"$name\") pids+=($!); }\n"
+                      "only_late() { [ \"$3\" = 75 ]; }; shows() { :; }\n")
+            done = subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part + "\necho failed=$failed"], cwd=folder, capture_output=True, text=True, timeout=60)
+            self.assertTrue(pathlib.Path(folder, "said").exists(), done.stdout + done.stderr)
+            said = pathlib.Path(folder, "said").read_text().splitlines()
+            going, most = set(), 0
+            for line in said:
+                name, what = line.split()
+                going = going | {name} if what == "begins" else going - {name}
+                most = max(most, len(going))
+                self.assertFalse("box" in going and len(going) > 1, said)
+            self.assertEqual(most, 2, said)
+            self.assertEqual(sorted({line.split()[0] for line in said}), sorted(names))
+            out = done.stdout.splitlines()
+            self.assertIn("wait  hands again, alone", out, done.stdout)
+            self.assertTrue(any(line.startswith("ok    hands, alone") for line in out), done.stdout)
+            self.assertIn("FAIL  mcp", out, done.stdout)
+            self.assertEqual(out[-1], "failed=1", done.stdout + done.stderr)
+            self.assertEqual(sum(line.startswith("ok    ") for line in out), len(names) - 1, done.stdout)
 
     def test_lint_begins_with_what_a_good_check_made_and_else_from_nothing(self):
         part = (facts.ROOT / "scripts/check.sh").read_text().split("\nlint() {")[1].split("\n}\n")[0]

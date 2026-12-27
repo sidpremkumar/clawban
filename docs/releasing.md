@@ -90,13 +90,17 @@ their own, checked after. Each head then gets the check `build-and-test`, which 
 
 ### What a PR's check leaves to `main`
 
-`publishing` (the tests of the workflows and release scripts), `pack` and `recover` run in `check.sh --release`, so a PR's check leaves them to the
-release check on `main`, which runs them before a beta goes out (`NOT_FOR_A_PULL` in `blood/scripts/facts.py`). A PR still runs one when it changes that
-step's own scripts (`OWN` there): `scripts/pack`, `.github/workflows` and the top `scripts/` for `publishing`, `scripts/pack/check.sh` for `pack`,
-`scripts/recover` for `recover`. When one of them is red on `main`, the run of Release is red, nothing is published, and its step "What came since the
-last green run" names, as an error and in the run's summary, every change merged to `main` since the last run of Release that passed.
+A PR's check runs the facts, `blood check`, lint, the tests of the packages that the change reaches, and the build. The slow steps that ran beside the
+tests (`hands`, `bar`, `drain`, `frame`, `drop`, `box`, `publishing`, `pack`, `recover`, `engine`, `mcp`, `workshop`: `MOVED` in `blood/scripts/facts.py`) it
+leaves to the release check on `main`, which runs them before a beta goes out: after the build, two at a time, and `box`, which counts frames, alone.
 
-The other slow steps (`hands`, `bar`, `drain`, `frame`, `drop`, `box`, `engine`, `mcp`, `workshop`) aren't in `--release`, so a PR's check keeps them.
+- A PR still runs one when it changes that step's own scripts (`OWN` there), such as `scripts/bar_test.sh` for `bar`, `scripts/drive` for `box`,
+  `.github/workflows` or the top `scripts/` for `publishing`, and the list of tools (`mcp/tools`) for `mcp`. That a change reaches a step is not enough.
+  When what changed can't be told, all of them run.
+- When one of them is red on `main`, the run of Release is red, nothing is published, and its step "What came since the last green run" names, as an
+  error and in the run's summary, every change merged to `main` since the last run of Release that passed.
+- Of several pushes to `main` in a row only the newest is checked: a newer push cancels the check of an older one. A release that has begun is never
+  cancelled.
 
 ### The sanitizers, once a day
 
@@ -150,9 +154,8 @@ The run summary shows both plans and the links.
 
 - `blood/scripts/check.sh --release` uses a Blood that the run fetches into a folder of its own and removes again. It runs the facts, `blood check`,
   lint, the build, the tests of these scripts, and the checks of the packed app and of the guard that opens it again after a crash.
-  **It doesn't run the tests of the app**: not `blood test`, neither sanitizer, and not the steps `hands`, `bar`, `drain`, `frame`, `drop`, `box`, `phone`, `engine`
-  and `mcp`. Some of those don't pass on the build Mac yet. So whoever merges a release runs `blood/scripts/check.sh --all` by hand first, on exactly the
-  commit that is merged. Bringing the tests back into the job is the next piece of work.
+  It also runs what a PR's check leaves to it (above). **It doesn't run the tests of the app**, which every PR's check runs, nor the sanitizers, which
+  `main` runs once a day.
 - **Room**: before the check, and again before the beta, `blood/scripts/pack/space.sh` looks at how much of the disk is free. With less than a release
   needs, the run ends there and says so. It asks for 8 GB: measured from nothing on a developer's Mac, the check took 2.8 GB at once, and the release 3.3
   without the zip and the copy that `publish.sh` unpacks.

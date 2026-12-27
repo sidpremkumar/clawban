@@ -1,9 +1,10 @@
 #!/bin/bash
 # What a change under blood/ has to pass: always the facts, and of `blood check`, lint, the tests and the slow
 # steps those that the change against the base (origin/main) needs. It names what it left out, and what it can't tell, it runs. Usage: check.sh [--all | --release | --sanitizers | --base REF]
-# The sanitizers, `asan` and `ubsan`, run only with --all, and alone with --sanitizers: the daily run on main. publishing, pack and recover a pull request
-# leaves to the release check on main, unless it changes their own scripts (NOT_FOR_A_PULL and OWN in facts.py).
-# --release is what the release job runs: all but the steps that are run by hand before (NOT_FOR_A_RELEASE in facts.py).
+# The sanitizers, `asan` and `ubsan`, run only with --all, and alone with --sanitizers: the daily run on main. The slow steps beside the tests a pull request
+# leaves to the release check on main, unless it changes their own scripts (MOVED and OWN in facts.py).
+# --release is what the release job runs: all but the tests, the sanitizers and the iPhone's scripts (NOT_FOR_A_RELEASE in facts.py). What a pull request
+# leaves to it comes after the build, two at a time.
 # The slow steps run side by side, each with a database of its own, which stays for the next time.
 # It opens no window and takes no focus; scripts/drive/play.sh is for that.
 set -uo pipefail
@@ -60,7 +61,9 @@ names=() pids=()
 # In a shell of its own, as bash would keep a copy of it for a function.
 own() { (exec 9>&-; "$@"); }
 step() { local name="$1"; shift; own "$@" >"$logs/$name.log" 2>&1 & names+=("$name") pids+=($!); }
-some() { ! runs "$1" || step "$@"; }
+# On main, what a PR's check leaves to it waits until all else is done ("after" of `facts.py chosen`, MOVED there): see below.
+after=" $(sed -n 's/^after //p' <<<"$chosen") " later=()
+some() { runs "$1" || return 0; if [[ "$after" = *" $1 "* ]]; then later+=("$*"); else step "$@"; fi; }
 # `facts.py beside` stands before every step that keeps the Mac busy: it lets another check's second run go first. This is for a step that is a function here.
 beside() { export logs; export -f shows "$1"; scripts/facts.py beside bash -c "$1"; }
 # Whether a busy Mac may be why NAME failed: `test`, `box`, `guard` and the hands' scripts end with 75 then. In a sanitizer's step it may be when no more than 10
@@ -153,6 +156,38 @@ for i in "${!names[@]}"; do
     if wait "${pids[$i]}"; then echo "ok    $name: $(tail -1 "$logs/$name.log")"; else
         failed=1; echo "FAIL  $name"; shows "$logs/$name.log"
     fi
+done
+# On main: what a PR's check left to it, after the build and all else, two at a time, and `box`, which counts frames, alone, so that none of them is
+# starved. One that was only late gets one more run, alone.
+batches=() pair=""
+for one in "${later[@]+"${later[@]}"}"; do
+    if [ "${one%% *}" = box ]; then batches+=("$one"); elif [ -z "$pair" ]; then pair="$one"; else batches+=("$pair|$one"); pair=""; fi
+done
+[ -z "$pair" ] || batches+=("$pair")
+for batch in "${batches[@]+"${batches[@]}"}"; do
+    IFS='|' read -ra ones <<<"$batch"
+    names=() pids=()
+    # shellcheck disable=SC2086 # NAME COMMAND.., as `some` was given it
+    for one in "${ones[@]}"; do step $one; done
+    for j in "${!names[@]}"; do
+        name="${names[$j]}" one="${ones[$j]}"
+        wait "${pids[$j]}"; code=$?
+        log="$logs/$name.log"
+        if [ $code != 0 ] && only_late "$log" "$name" $code; then
+            echo "wait  $name again, alone"
+            log="$logs/$name-again.log"
+            # shellcheck disable=SC2086
+            { own ${one#* } >"$log" 2>&1 & wait $!; }; code=$?
+            name="$name, alone"
+        fi
+        if [ $code = 0 ]; then
+            echo "ok    $name: $(tail -1 "$log")"
+            [ "${name%%,*}${GITHUB_ACTIONS:+ there}" != "box there" ] || sed 's/^/        /' "$log"
+        else
+            failed=1; echo "FAIL  $name"
+            if [ "${name%%,*}" = box ] || [ "${name%%,*}" = publishing ]; then sed 's/^/        /' "$log"; else shows "$log"; fi
+        fi
+    done
 done
 load
 echo "      exit $failed"

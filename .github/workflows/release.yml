@@ -18,14 +18,14 @@ on:
 permissions:
   contents: read
 
-# Never cancel a run mid-release. Of several waiting pushes only the newest runs; the plan compares with the last
-# published build, so nothing from the skipped ones is lost.
-concurrency:
-  group: rune-release-${{ github.ref }}
-  cancel-in-progress: false
-
+# Of several pushes in a row only the newest is checked: a newer push cancels the check of an older one, so that main's check holds up the PRs' checks
+# on the build Mac no longer than one check takes. The plan compares with the last published build, so nothing from the skipped ones is lost. A release
+# that has begun is never cancelled: the job "release" has a line of its own.
 jobs:
   check:
+    concurrency:
+      group: rune-release-check-${{ github.ref }}
+      cancel-in-progress: true
     # The guard ci.yml has too: this repo is public, and a fork's code would run on Sid's Mac.
     if: >-
       github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -247,6 +247,9 @@ jobs:
   # By hand, from any branch: has no token to write with, and uploads nothing, not even as a workflow artifact.
   dry-run:
     if: github.event_name == 'workflow_dispatch'
+    concurrency:
+      group: rune-release-dry-run-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: [self-hosted, clawban-build-mac]
     # More than its steps may take together, so that the last one still removes Blood's folder.
     timeout-minutes: 100
