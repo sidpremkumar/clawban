@@ -402,6 +402,23 @@ test "without effects, or with more contrast, the panel is as it was before the 
     }
 }
 
+test "a captain without a minion is named in the bar alone, and by the line to a screen reader" {
+    let r = rig(crewed())
+    let name = r.own(["crew", "captain", "shown", "name"])
+    for effects in [true, false] {
+        r.a.t = kit.Theme.of(kit.Palette.plain(.Dark), .Mac, kit.Zoom.actual(), effects, false)
+        // Too full a chat gives the line a reason to be there without the avatar.
+        r.a.s.filled = [(thread("captain"), data.Filled { tokens: 170_000, limit: 200_000, exact: false })]
+        r.p.board.minion = .None
+        r.p.seats = [data.SeatRow { needs_user: false, seat: .Captain, starting: false, status: .Some(.Running) }]
+        r.news()
+        assert r.rect(r.own(["crew", "captain"])).w > 0.0 && r.rect(name).w == 0.0 && r.says().contains("Captain: working")
+        r.p.board.minion = seated("minion")
+        r.news()
+        assert r.rect(name).w > 0.0 && r.says().contains("Captain: working")
+    }
+}
+
 test "in a narrow panel the avatar gets smaller or goes, and takes no name, tab or button its place" {
     let names: fn(Rig) -> bool = { r => r.rect(r.own(["crew", "captain", "shown", "name"])).w > 0.0 }
     let (sides, before) = (Vec<f32>.new(), true)

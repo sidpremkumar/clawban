@@ -23,12 +23,12 @@ fn draw_line(mut v: ui.View<In>, s: Panel, k: Known, t: kit.Theme) {
     let (stuck, full, chats) = (s.stuck_lines(), s.warned(), s.has_more(k) && s.chats().len() > 0)
     let warns = stuck.len() > 0 || full.is_some()
     let count = "${stuck.len()}"
-    // The names go where there is no room for them: the dots say them too.
-    let (font, names) = (t.font(.Meta), if k.minion.is_some() { "CaptainMinion" } else { "Captain" })
+    // The names go where there is no room for them: the dots say them too. A captain without a minion has theirs in the bar above.
+    let (font, names) = (t.font(.Meta), if k.minion.is_some() { "CaptainMinion" } else { "" })
     let need = 2.0 * kit.SPACE_LG + v.measure_text(names, font) + t.scaled(28.0) + (if chats { t.icon_button() } else { 0.0 }) + 4.0 * kit.SPACE_MD
     if stuck.len() > 0 { need += v.measure_text(count, font) + t.scaled(42.0) }
     if full is .Some(f) { need += v.measure_text(percent(f), font) + t.scaled(42.0) }
-    let named = need <= s.room_width()
+    let named = names != "" && need <= s.room_width()
     // It takes only what they leave.
     let spare = s.room_width() - need + (if named { 0.0 } else { v.measure_text(names, font) })
     let side = t.avatar_side(spare)

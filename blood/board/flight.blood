@@ -196,11 +196,13 @@ fn Board.leaving(b: Board, next: [Column], held: str) -> Vec<Flight> {
     if b.less_motion { return out }
     // One whose title is being typed stays with the keyboard.
     let typed = if b.editing is .Some(.Name { of: .Card { at } }) { b.cols[at.col].cards[at.ix].id.clone() } else { "" }
+    let likely = Slot { col: 0, ix: 0 }
     for col in 0..b.cols.len() {
         for ix in 0..b.cols[col].cards.len() {
             let id = b.cols[col].cards[ix].id
             if id == held || id == typed { continue }
-            let .Some(to) = find_card(next, id) else { continue }
+            let .Some(to) = find_soon(next, id, likely) else { continue }
+            likely = behind(next, to)
             if next[to.col].id == b.cols[col].id { continue }
             if b.flights.view_of().find_index({ f => f.card == id }) is .Some(i) && b.goes_on(b.flights[i]) is .Some(on) { out.push(move on); continue }
             if out.len() >= MOST_FLIGHTS { continue }

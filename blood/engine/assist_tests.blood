@@ -11,7 +11,7 @@ priv fn assist_workspace() -> (data.Workspace, base.Id<base.of.Board>, base.Id<b
     let col_done: base.Id<base.of.Column> = base.Id.parse<base.of.Column>("00000000-0000-4000-8000-000000000022") ?? base.Id<base.of.Column> { uuid: HOME.uuid }
     let card_id: base.Id<base.of.Card> = base.Id.parse<base.of.Card>("00000000-0000-4000-8000-000000000031") ?? FIRST
     let board = data.Board {
-        id: b_id, name: "Harbour", sort_order: json.Order {}, created_at: AT
+        id: b_id, name: "Harbour $KEPT", sort_order: json.Order {}, created_at: AT
         columns: [
             json.keep(data.Column { id: col_todo, name: "To Do", role: .Todo })
             json.keep(data.Column { id: col_done, name: "Done", role: .Done })
@@ -31,7 +31,7 @@ test "assist_bar sends scrubbed workspace context to Haiku and validates returne
     defer Shared.release_mutex<Vec<outside.Run>>(move runs)
     let mac: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
     defer Shared.release_mutex<outside.System>(move mac)
-    provide { files.Fake, Titles, FixedBoards(w) } {
+    provide { files.Fake, Titles, FixedBoards(w), Knows(KEPT) } {
         // Valid fenced add_card reply keeps real board & column ids.
         let fenced = "```json\n{\"kind\":\"add_card\",\"title\":\"Fix sidebar flicker\",\"notes\":\"Check resize\",\"board_id\":\"${b_id.text()}\",\"column_id\":\"${col_todo.text()}\"}\n```"
         provide { Claude(runs, outside.Ran { status: 0, output: fenced, errors: "" }) } {
@@ -57,6 +57,7 @@ test "assist_bar sends scrubbed workspace context to Haiku and validates returne
         provide { Claude(runs, outside.Ran { status: 0, output: "{}", errors: "" }) } {
             assert (try assist_bar(FOLDER, "save sk-${"Ab1".repeat(14)}", .None)).is_err()
             assert (try assist_bar(FOLDER, "   ", .None)).is_err()
+            assert (try assist_bar(FOLDER, "make a card about $KEPT", .None)).is_err()
         }
         // Dry run refuses to spawn Claude.
         provide { outside.FakeSystem(mac) } {
@@ -69,5 +70,6 @@ test "assist_bar sends scrubbed workspace context to Haiku and validates returne
     assert all.len() == 3
     // Card title secret was redacted before sending to Haiku, and tools are disabled.
     assert !all[0].input.contains("AKIAIOSFODNN7EXAMPLE") && all[0].input.contains("[REDACTED]") && all[0].input.contains("[current]")
+    assert all[0].input.contains("Harbour [REDACTED]") && all.view_of().all({ run => !run.input.contains(KEPT) })
     assert std.text.join(all[0].args[2..].to_vec(), " ").contains("--model haiku --tools  --disallowedTools mcp__* --strict-mcp-config")
 }

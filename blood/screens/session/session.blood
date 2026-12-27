@@ -160,8 +160,9 @@ pub fn Session.new(at: ui.Id, slot: u32, card: base.Id<base.of.Card>, board: dat
 
 /// The box again in the theme's colours and size.
 pub fn Session.dress(mut s: Session, t: kit.Theme) {
-    s.is_away = false
     s.draft.dress("What should the agent do?", t)
+    if s.is_away { s.draft.restore() }
+    s.is_away = false
     s.order()
 }
 

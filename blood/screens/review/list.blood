@@ -129,6 +129,8 @@ fn List.has_more(s: List) -> bool { if s.page is .Some(page) { page.has_more } e
 
 /// Takes the page that a read gave.
 pub fn List.take(mut s: List, what: data.Read, page: data.Page) {
+    // One that was still on its way when Reviews were turned off.
+    if !s.enabled { return }
     if what is .AllPulls && page is .AllPulls(all) {
         s.why = ""
         s.is_reading = false

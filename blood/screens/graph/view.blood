@@ -498,17 +498,9 @@ priv fn draw_node(mut v: ui.View<In>, node: GraphNode, z: f32, is_focus: bool, i
 }
 
 priv fn draw_pr_chip(mut v: ui.View<In>, pr: PrChip, t: kit.Theme) {
-    let tone: kit.Tone = match pr.state {
-        .Merged => .Purple
-        .Closed => .Red
-        .Open => match pr.checks {
-            .Passing => .Green
-            .Failing => .Red
-            .Pending => .Amber
-            _ => .Blue
-        }
-    }
-    let icon = match pr.state { .Merged => "arrow.triangle.merge", .Closed => "xmark.circle", .Open => "arrow.triangle.pull" }
+    let (icon, tone): (str, kit.Tone) = pr.step.mark()
+    // Its checks are what counts while it is open.
+    if pr.step is .Open { match pr.checks { .Failing => tone = .Red, .Pending => tone = .Amber, _ => () } }
     kit.badge(mut v, "pr", pr.label, kit.BadgeLook { as_: .Pill, icon, tint: .Some(t.shade(tone)) }, t)
 }
 

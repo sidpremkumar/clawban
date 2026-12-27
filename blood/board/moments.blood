@@ -29,15 +29,13 @@ fn Board.notice(mut b: Board, old: [Column]) {
     for (card, what) in b.noticed(old) { b.mark(card.clone(), what) }
 }
 
-/// Nearly every card stands behind the same one as before, so only the others are searched for: with thousands of cards that would take
-/// as long as the rest of an update.
 priv fn Board.noticed(b: Board, old: [Column]) -> Vec<(str, Moment)> {
-    let (out, next): (Vec<(str, Moment)>, Slot) = ([], Slot { col: 0, ix: 0 })
+    let (out, likely): (Vec<(str, Moment)>, Slot) = ([], Slot { col: 0, ix: 0 })
     for c in b.cols {
         for card in c.cards {
-            if !(next.col < old.len() && next.ix < old[next.col].cards.len() && old[next.col].cards[next.ix].id == card.id) { next = find_card(old, card.id) ?? continue }
-            if moment_of(old[next.col].cards[next.ix], old[next.col].done, card, c.done) is .Some(what) { out.push((card.id.clone(), what)) }
-            next = if next.ix + 1 < old[next.col].cards.len() { Slot { ix: next.ix + 1, ..next } } else { Slot { col: next.col + 1, ix: 0 } }
+            let .Some(was) = find_soon(old, card.id, likely) else { continue }
+            likely = behind(old, was)
+            if moment_of(old[was.col].cards[was.ix], old[was.col].done, card, c.done) is .Some(what) { out.push((card.id.clone(), what)) }
         }
     }
     out
@@ -47,10 +45,12 @@ priv fn Board.noticed(b: Board, old: [Column]) -> Vec<(str, Moment)> {
 /// before `show`, each time.
 pub fn Board.sees_off(mut b: Board, done: Vec<str>) {
     let floats = if b.drag.held() is .Some(h) { b.id_of(h) } else { "" }
-    let stay: Vec<str> = []
-    for id in done {
-        let .Some(at) = find_card(b.cols, id) else { continue }
-        if !b.moments || b.cols[at.col].done || id == floats { continue }
+    let (stay, all, here): (Vec<str>, std.Set<str>, Vec<str>) = ([], std.Set.new(), [])
+    if b.moments && !done.is_empty() {
+        for id in done { let _ = all.insert(id.clone()) }
+        for c in b.cols { if !c.done { for card in c.cards { if card.id != floats && all.contains(card.id) { here.push(card.id.clone()) } } } }
+    }
+    for id in here {
         if !b.parting.contains(id) { b.mark(id.clone(), .Done) }
         if b.shows.view_of().any({ s => s.card == id }) { stay.push(id.clone()) }
     }

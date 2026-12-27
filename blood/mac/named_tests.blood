@@ -4,7 +4,7 @@ namespace mac
 const LINK: str = "https://github.com/acme/harbour/pull/12"
 
 /// Where the link is pasted.
-@derive(Copy) priv enum From { Board, QuickAdd }
+@derive(Copy) priv enum From { Board, QuickAdd, Bar }
 
 /// The link was sent, and the engine made card 40 of it.
 priv fn pasted(from: From) -> Rig {
@@ -12,7 +12,7 @@ priv fn pasted(from: From) -> Rig {
     r.page(boards(2))
     let page = board_page(1, true)
     page.board.columns = [json.keep(data.Column { id: number(70), name: "To Do", role: .Todo })]
-    r.shows(page)
+    r.shows(page.clone())
     match from {
         .Board => {
             r.titles(LINK)
@@ -23,6 +23,12 @@ priv fn pasted(from: From) -> Rig {
             r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
             r.a.window.quick.title.set(LINK)
             r.hear(.Quick { it: .Field { it: .Submit } })
+        }
+        .Bar => {
+            let .Boards(all) = boards(2) else { assert false; return r }
+            let known = screens.command.Known { boards: all.clone(), pages: [page.clone()] }
+            let .Draft(draft) = known.card_draft(LINK, .None, .None) else { assert false; return r }
+            r.a.window.act(draft.command.clone())
         }
     }
     let sent = r.commands()
@@ -44,7 +50,7 @@ priv fn Rig.github_says(mut r: Rig, title: str) {
 }
 
 test "a card made of a pasted pull request gets its title once, from the board and from the menu bar" {
-    for from in [From.Board, .QuickAdd] {
+    for from in [From.Board, .QuickAdd, .Bar] {
         for card_first in [true, false] {
             let r = pasted(from)
             if card_first { r.is_called("#12 acme/harbour") } else { r.github_says("Offline maps") }
