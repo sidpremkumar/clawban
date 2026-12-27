@@ -122,6 +122,7 @@ pub struct Window {
     looks: Vec<u64> = []
     boards: data.BoardsPage = data.BoardsPage {}
     needs: data.NeedsYouPage = data.NeedsYouPage {}
+    has_needs: bool = false
     revision: u64 = 0
     /// How the window was left. `rests` counts its changes: once they stop for a moment, or the app quits, it is saved.
     left: json.Kept<Left> = json.keep(Left {})
@@ -307,6 +308,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 // Neither does the page that is open stay read, unless something unsent is on it. One that the user opens after that is.
                 if w.pulls.list.enabled && !rev.enabled && !w.on_queue() && !w.pulls.has_draft() { w.end_pull() }
                 w.pulls.list.turn(rev.enabled)
+                if rev.enabled && w.has_needs { w.count_reviews() }
                 w.pulls.list.scope = rev.scope
                 w.pulls.list.filter_text = rev.filter.trim().clone()
                 w.queue.screen.turn(rev.enabled)

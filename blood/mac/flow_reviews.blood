@@ -5,8 +5,10 @@ namespace mac
 /// All reviews that wait, on a board or not, and those that are on none: with the projects' counts these make Home's.
 fn Window.count_reviews(mut w: Window) {
     let now = w.side.now
-    w.side.reviews = w.needs.items.count({ item => item.waits(now) && item.what is .Review { .. } })
+    let waiting = w.needs.reviews(now)
+    w.side.reviews = waiting.len()
     w.side.unlinked = w.needs.at(now).unlinked_reviews.to_u64()
+    if w.has_needs { w.pulls.list.take_needs(waiting) }
 }
 
 fn draw_reviews(w: Window, t: kit.Theme, mut v: ui.View<Msg>) { draw_pulls(w, t, mut v) }
@@ -85,5 +87,6 @@ fn Window.reviewed(mut w: Window, n: u64, how: Ended) {
     if !(how is .Did(_)) { return }
     let left: Vec<data.ActionItem> = [item.clone() for item in w.needs.items if !(item.what is .Review { url, .. } && data.pull_key(url) == key)]
     w.needs = data.NeedsYouPage.of(left, w.side.now)
+    w.has_needs = true
     w.count_waiting()
 }

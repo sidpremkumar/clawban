@@ -21,6 +21,7 @@ fn Mac.bridge_reads(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
     let .Page { it } = came else { return }
     let (waits, page): (bool, data.Page) = if it.page is .Own(.NeedsYou(needs)) {
         a.window.needs = needs.clone()
+        a.window.has_needs = true
         (true, .Bridge(needs.rows()))
     } else { (false, it.page.clone()) }
     if a.window.side.on is .Bridge { a.ask_bridge(mut cmds) { mut s, mut asked => s.take(page, mut asked) } } else if waits { a.window.bridge.take(page, mut ui.Cmds.new<screens.bridge.In>()) }
