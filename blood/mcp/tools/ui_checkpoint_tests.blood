@@ -1,0 +1,60 @@
+/// Unit tests for the `clawban_ui_checkpoint` MCP tool (read-only journey, append, scoping, hands-off, and schema checks).
+namespace mcp.tools
+
+test "clawban_ui_checkpoint reads a card's visual journey in read-only mode without issuing commands" {
+    let w: World = world()
+    w.cards[0].visual_checkpoints = [
+        json.keep(data.VisualCheckpoint {
+            id: "cp-1111aaaa", label: "Dark header", image_path: "/tmp/proof/header-dark.png", baseline_path: .Some("/tmp/wf/header.png")
+            verdict: .Match, summary: "Aligned with wireframe.", recorded_at: NOW, recorded_by: "an agent"
+        })
+        json.keep(data.VisualCheckpoint {
+            id: "cp-2222bbbb", label: "Light header", image_path: "https://example.com/light.png", baseline_path: .None
+            verdict: .Drift, summary: "Padding off by 4px.", recorded_at: NOW, recorded_by: "the captain"
+        })
+    ]
+    let did: Did = does(w, "ui_checkpoint", "{\"card\":\"${card_id(11)}\"}")
+    assert did.said.is_some() && did.asks.is_empty()
+    assert did.at("count") == "2" && did.at("verdicts.match_count") == "1" && did.at("verdicts.drift_count") == "1"
+    assert did.at("checkpoints.0.id") == "cp-1111aaaa" && did.at("checkpoints.0.verdict") == "match"
+    assert did.at("checkpoints.1.verdict") == "drift" && did.at("pr_markdown").contains("| 1 | Dark header | **Match** |")
+    // Empty card reads cleanly too.
+    let empty: Did = does(w, "ui_checkpoint", "{\"card\":\"${card_id(12)}\"}")
+    assert empty.said.is_some() && empty.asks.is_empty() && empty.at("count") == "0" && empty.at("pr_markdown") == ""
+}
+
+test "clawban_ui_checkpoint appends a checkpoint with RecordCheckpoint and enforces validation, scope, and hands-off" {
+    let w: World = world()
+    let did: Did = does(w, "ui_checkpoint", "{\"card\":\"${card_id(11)}\",\"label\":\"Dark mode card\",\"image_path\":\"/tmp/dark.png\",\"baseline_path\":\"/tmp/wireframe.png\",\"verdict\":\"Improved\",\"summary\":\"Crisper contrast\"}")
+    assert did.said.is_some() && did.asks.len() == 1
+    assert did.asks[0].command == .Card(.RecordCheckpoint {
+        card: n<base.of.Card>(11), label: "Dark mode card", image_path: "/tmp/dark.png", baseline_path: .Some("/tmp/wireframe.png"), verdict: .Improved, summary: "Crisper contrast"
+    })
+
+    // Missing or invalid fields refuse before asking the engine.
+    for (args, needle) in [
+        ("{\"card\":\"${card_id(11)}\",\"image_path\":\"/tmp/a.png\",\"verdict\":\"match\"}", "`label`")
+        ("{\"card\":\"${card_id(11)}\",\"label\":\"Step 1\",\"verdict\":\"match\"}", "`image_path`")
+        ("{\"card\":\"${card_id(11)}\",\"label\":\"Step 1\",\"image_path\":\"/tmp/a.png\"}", "`verdict`")
+        ("{\"card\":\"${card_id(11)}\",\"label\":\"Step 1\",\"image_path\":\"/tmp/a.png\",\"verdict\":\"bogus\"}", "`verdict`")
+        ("{\"card\":\"${card_id(11)}\",\"label\":[[1]],\"image_path\":\"/tmp/a.png\",\"verdict\":\"match\"}", "`label`")
+        ("{\"card\":\"${card_id(11)}\",\"label\":\"Step 1\",\"image_path\":\"/tmp/a\\nb.png\",\"verdict\":\"match\"}", "`image_path`")
+    ] {
+        let bad: Did = does(w, "ui_checkpoint", args)
+        assert bad.said.is_none() && bad.asks.is_empty() && bad.why.contains(needle)
+    }
+
+    // Confined card agent may record on its own card (11), but is refused on another card (12).
+    let own_agent: data.Caller = .CardAgent { board: n<base.of.Board>(GARDEN), card: n<base.of.Card>(11) }
+    let ok: Did = held(w, "ui_checkpoint", "{\"card\":\"${card_id(11)}\",\"label\":\"Own\",\"image_path\":\"/tmp/own.png\",\"verdict\":\"match\"}", own_agent)
+    assert ok.said.is_some() && ok.asks.len() == 1
+    let cross: Did = held(w, "ui_checkpoint", "{\"card\":\"${card_id(12)}\",\"label\":\"Other\",\"image_path\":\"/tmp/other.png\",\"verdict\":\"match\"}", own_agent)
+    assert cross.said.is_none() && cross.asks.is_empty() && reason_of(data.Refused { why: cross.why }) == "cross_card"
+
+    // Hands-off card refuses writes, but still permits read-only retrieval.
+    w.cards[0].hands_off = .Some(true)
+    let refused_write: Did = does(w, "ui_checkpoint", "{\"card\":\"${card_id(11)}\",\"label\":\"Nope\",\"image_path\":\"/tmp/no.png\",\"verdict\":\"drift\"}")
+    assert refused_write.said.is_none() && refused_write.asks.is_empty() && refused_write.why.contains("hands-off")
+    let allowed_read: Did = does(w, "ui_checkpoint", "{\"card\":\"${card_id(11)}\"}")
+    assert allowed_read.said.is_some() && allowed_read.asks.is_empty()
+}

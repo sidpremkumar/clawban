@@ -24,6 +24,10 @@ test "a summary at the top counts by where it comes from" {
     let item: std.json.Value = json_of("{\"summary\":\"s\"}")?
     assert marked(item, "", mark()) == item
     assert json.text_in(marked(item, "inbox", mark()), "summary") == .Some(block("s"))
+    assert json.text_in(marked(item, "checkpoints", mark()), "summary") == .Some(block("s"))
+    assert json.text_in(marked(item, "checkpoint", mark()), "summary") == .Some(block("s"))
+    let proof: std.json.Value = json_of("{\"pr_markdown\":\"| 1 | step |\"}")?
+    assert json.text_in(marked(proof, "", mark()), "pr_markdown") == .Some(block("| 1 | step |"))
 }
 
 test "the reader is told only when something is marked, and only by our own mark" {

@@ -1,0 +1,116 @@
+/// `clawban_ui_checkpoint`: append a timestamped visual UI checkpoint with a wireframe self-check verdict, or read a card's visual journey.
+namespace mcp.tools
+
+@derive(std.Json) struct CheckpointInfo {
+    id: str
+    label: str
+    image_path: str
+    @std.Json(omit_empty: true) baseline_path: Option<str> = .None
+    verdict: data.UiCheckVerdict
+    @std.Json(omit_empty: true) summary: str = ""
+    recorded_at: str
+    @std.Json(omit_empty: true) recorded_by: str = ""
+}
+
+@derive(std.Json, Copy) struct VerdictCountsInfo { match_count: u64, improved_count: u64, drift_count: u64 }
+
+@derive(std.Json) struct UiJourneyInfo {
+    card_id: str
+    card_title: str
+    link: str
+    count: u64
+    verdicts: VerdictCountsInfo
+    @std.Json(omit_empty: true) checkpoint: Option<CheckpointInfo> = .None
+    checkpoints: Vec<CheckpointInfo>
+    @std.Json(omit_empty: true) pr_markdown: str = ""
+}
+
+priv fn checkpoint_info(cp: data.VisualCheckpoint) -> CheckpointInfo {
+    CheckpointInfo {
+        id: cp.id.clone()
+        label: cp.label.clone()
+        image_path: cp.image_path.clone()
+        baseline_path: cp.baseline_path.clone()
+        verdict: cp.verdict
+        summary: cp.summary.clone()
+        recorded_at: iso(cp.recorded_at)
+        recorded_by: cp.recorded_by.clone()
+    }
+}
+
+priv fn journey_info(card: data.Card, added: Option<data.VisualCheckpoint>) -> UiJourneyInfo {
+    let raw: Vec<data.VisualCheckpoint> = [one.value.clone() for one in card.visual_checkpoints]
+    let (m, imp, d): (u64, u64, u64) = data.verdict_counts(raw)
+    UiJourneyInfo {
+        card_id: card.id.text()
+        card_title: card.title.clone()
+        link: card_link(card.id)
+        count: raw.len()
+        verdicts: VerdictCountsInfo { match_count: m, improved_count: imp, drift_count: d }
+        checkpoint: if added is .Some(cp) { .Some(checkpoint_info(cp)) } else { .None }
+        checkpoints: [checkpoint_info(cp) for cp in raw]
+        pr_markdown: data.pr_proof_markdown(card.title, raw)
+    }
+}
+
+priv fn ui_checkpoint(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    // Validate argument types before any write or lookup side effects.
+    let label_arg: Option<str> = call.text("label")?
+    let image_arg: Option<str> = call.text("image_path")?
+    let baseline_arg: Option<str> = call.text("baseline_path")?
+    let verdict_arg: Option<str> = call.text("verdict")?
+    let summary_arg: Option<str> = call.text("summary")?
+
+    let is_write: bool = label_arg.is_some() || image_arg.is_some() || baseline_arg.is_some() || verdict_arg.is_some() || summary_arg.is_some()
+    let card: data.Card = call.card()?
+
+    if !is_write {
+        let info: UiJourneyInfo = journey_info(card, .None)
+        let words: str = if info.count == 0 {
+            "No UI checkpoints recorded yet on \"${card.title}\". ${open_in_clawban(card_link(card.id))}"
+        } else {
+            let noun: str = if info.count == 1 { "checkpoint" } else { "checkpoints" }
+            "\"${card.title}\" has ${info.count} UI $noun (${info.verdicts.match_count} Match, ${info.verdicts.improved_count} Improved, ${info.verdicts.drift_count} Drift). ${open_in_clawban(card_link(card.id))}"
+        }
+        return said(words, info)?
+    }
+
+    call.leave_alone(card)?
+    let label: str = (label_arg ?? "").trim()
+    if label.is_empty() { fail refused("Missing `label`. Give the UI checkpoint a short milestone label.") }
+    let image_path: str = (image_arg ?? "").trim()
+    if image_path.is_empty() { fail refused("Missing `image_path`. Pass a screenshot path or https URL.") }
+    let raw_verdict: str = (verdict_arg ?? "").trim()
+    if raw_verdict.is_empty() { fail refused("Missing `verdict`. Pass `match`, `improved`, or `drift`.") }
+    let .Some(verdict) = data.UiCheckVerdict.parse(raw_verdict) else {
+        fail refused("clawban_ui_checkpoint: `verdict` must be match, improved, or drift (got \"$raw_verdict\").")
+    }
+    let baseline_path: Option<str> = match baseline_arg {
+        .Some(raw) => {
+            let trimmed: str = raw.trim()
+            if trimmed.is_empty() { .None } else { .Some(trimmed) }
+        }
+        .None => .None
+    }
+    let summary: str = (summary_arg ?? "").trim()
+    if !data.is_valid_checkpoint_path(image_path) {
+        fail refused("clawban_ui_checkpoint: `image_path` must be a valid path or URL without line breaks.")
+    }
+    if baseline_path is .Some(bp) && !data.is_valid_checkpoint_path(bp) {
+        fail refused("clawban_ui_checkpoint: `baseline_path` must be a valid path or URL without line breaks.")
+    }
+
+    let answer: data.Answer = call.act("checkpoint", .Card(.RecordCheckpoint {
+        card: card.id, label: label.clone(), image_path: image_path.clone(), baseline_path: baseline_path.clone(), verdict, summary: summary.clone()
+    }))?
+    let updated: data.Card = card_by_id(card.id)? ?? card
+    let added: Option<data.VisualCheckpoint> = if answer.notes.get_cloned(0) is .Some(cid) {
+        if updated.visual_checkpoints.find({ one => one.value.id == cid }) is .Some(found) { .Some(found.value.clone()) } else { .None }
+    } else if !updated.visual_checkpoints.is_empty() {
+        .Some(updated.visual_checkpoints[updated.visual_checkpoints.len() - 1].value.clone())
+    } else { .None }
+
+    let info: UiJourneyInfo = journey_info(updated, added)
+    let words: str = "Recorded UI checkpoint \"${call.fence.inline(label)}\" (${verdict.label()}) on \"${updated.title}\" (${info.count} total). ${open_in_clawban(card_link(updated.id))}"
+    said(words, info)?
+}

@@ -1,7 +1,8 @@
 #!/bin/bash
 # What a change under blood/ has to pass: always the facts, and of `blood check`, lint, the tests and the slow
-# steps those that the change against the base (origin/main) needs. It names what it left out, and what it can't tell, it runs. Usage: check.sh [--all | --release | --base REF]
-# The sanitizers, `asan` and `ubsan`, run only with --all (NOT_FOR_A_PULL in facts.py).
+# steps those that the change against the base (origin/main) needs. It names what it left out, and what it can't tell, it runs. Usage: check.sh [--all | --release | --sanitizers | --base REF]
+# The sanitizers, `asan` and `ubsan`, run only with --all, and alone with --sanitizers: the daily run on main. publishing, pack and recover a pull request
+# leaves to the release check on main, unless it changes their own scripts (NOT_FOR_A_PULL and OWN in facts.py).
 # --release is what the release job runs: all but the steps that are run by hand before (NOT_FOR_A_RELEASE in facts.py).
 # The slow steps run side by side, each with a database of its own, which stays for the next time.
 # It opens no window and takes no focus; scripts/drive/play.sh is for that.
@@ -15,7 +16,7 @@ have="$(blood --version 2>/dev/null)"
 case "$have" in "$WANTED"*) ;; *) echo "FAIL  version: wanted ${WANTED% }, found ${have:-no blood}"; exit 1 ;; esac
 # As many Blood checks at a time as this Mac has places for, each under `nice`, so that whoever works beside them keeps most of the machine.
 if [ "${1:-}" != --placed ]; then
-    case "$#${1:-}" in 0|1--all|1--release|2--base) ;; *) echo "usage: check.sh [--all | --release | --base REF]"; exit 2 ;; esac
+    case "$#${1:-}" in 0|1--all|1--release|1--sanitizers|2--base) ;; *) echo "usage: check.sh [--all | --release | --sanitizers | --base REF]"; exit 2 ;; esac
     exec scripts/facts.py placed "$PWD/scripts/check.sh" --placed "$@"
 fi
 shift
@@ -87,14 +88,15 @@ some bar scripts/bar_test.sh
 some drain scripts/drain_test.sh
 some frame scripts/frame_test.sh
 some drop scripts/drop_test.sh
-# What `check` refuses has no tests to run: the steps with tests wait for its word.
+# What `check` refuses has no tests to run. The three groups begin beside it all the same: `blood test` checks what it runs by itself, and the wait was
+# a third of the check. The sanitizers, which come after them, wait for its word.
 check() { local code=0; scripts/facts.py beside blood --db build/db/check check || code=$?; echo $code >"$logs/check.code"; return $code; }
 some check check
 some lint lint
 # shellcheck disable=SC2046 # the packages are a list
 tests() {
-    if runs check; then until [ -s "$logs/check.code" ]; do sleep 0.2; done; [ "$(cat "$logs/check.code")" = 0 ] || { echo "FAIL  not run, as check failed"; return 1; }; fi
     if [ "$1" = test ]; then local code=0; scripts/facts.py beside scripts/grouped.py $(packages test) || code=$?; echo $code >"$logs/test.code"; return $code; fi
+    if runs check; then until [ -s "$logs/check.code" ]; do sleep 0.2; done; [ "$(cat "$logs/check.code")" = 0 ] || { echo "FAIL  not run, as check failed"; return 1; }; fi
     # Not beside the three groups: all five at once are more than the build Mac can carry, and tests come too late.
     if runs test; then until [ -s "$logs/test.code" ]; do sleep 0.2; done; fi
     scripts/facts.py beside scripts/facts.py tests "$1" $(packages "$1")

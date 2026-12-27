@@ -12,7 +12,7 @@
 #include <unistd.h>
 
 // As `Heard` in shell/voice.blood reads them.
-enum { HELD = 1, LET_GO, LEFT, WORDS, ALL_WORDS, RECORDED, NO_MICROPHONE, NO_SPEECH, NO_MODEL, ASKED, BROKE, SOUNDS, QUIET };
+enum { HELD = 1, LET_GO, LEFT, WORDS, ALL_WORDS, RECORDED, NO_MICROPHONE, NO_SPEECH, NO_MODEL, ASKED, BROKE, SOUNDS, QUIET, BEGAN };
 // As `VoiceHears` there. With the last one the app only wants to know of the key.
 enum { HEARS_NOTHING, HEARS_APPLE, HEARS_PROGRAM, HEARS_ITSELF };
 // As `VoiceKey` there. The first is either Option key.
@@ -39,7 +39,7 @@ void shell_voice_hush(void);
 @end
 
 // All on the main thread but for the objects of a hold, which belong to g_audio's queue.
-static bool g_on, g_down, g_open, g_writes, g_speaks;
+static bool g_on, g_down, g_button, g_open, g_writes, g_speaks;
 static uint64_t g_hears, g_key = KEY_OPTION;
 // The key code that began the hold, and which press of any key it is: a later one ends a hold before it began.
 static unsigned short g_held;
@@ -68,6 +68,15 @@ static void tell(uint64_t kind, NSString *text) {
 // Says it if the hold is still the one it is about.
 static void tell_of(uint64_t hold, uint64_t kind, NSString *text) {
     dispatch_async(dispatch_get_main_queue(), ^{ if (hold == g_hold) tell(kind, text); });
+}
+
+// Drops queued microphone events from an earlier capture while keeping TTS wave events intact.
+static void drop_stale(void) {
+    NSIndexSet *stale = [g_heard indexesOfObjectsPassingTest:^BOOL(ShellHeard *one, NSUInteger i, BOOL *stop) {
+        (void)i, (void)stop;
+        return one.kind != SOUNDS && one.kind != QUIET;
+    }];
+    [g_heard removeObjectsAtIndexes:stale];
 }
 
 uint64_t shell_voice_next(uint64_t *length, size_t n) {
@@ -224,7 +233,7 @@ static void hear_apple(uint64_t hold, SFSpeechRecognizer *by) {
     if (!start_engine(^(AVAudioPCMBuffer *piece) { [request appendAudioPCMBuffer:piece]; })) {
         [g_task cancel];
         g_task = nil, g_request = nil, g_by = nil;
-        tell_of(hold, NO_MICROPHONE, nil);
+        dispatch_async(dispatch_get_main_queue(), ^{ if (hold == g_hold) tell(NO_MICROPHONE, nil), shell_voice_drop(); });
     }
 }
 
@@ -246,7 +255,10 @@ static void hear_for_program(uint64_t hold) {
         }];
         @synchronized(sound) { [sound appendBytes:out.int16ChannelData[0] length:out.frameLength * sizeof(int16_t)]; }
     });
-    if (!runs) g_sound = nil, tell_of(hold, NO_MICROPHONE, nil);
+    if (!runs) {
+        g_sound = nil;
+        dispatch_async(dispatch_get_main_queue(), ^{ if (hold == g_hold) tell(NO_MICROPHONE, nil), shell_voice_drop(); });
+    }
 }
 
 // `heard.wav` in the data folder's `voice`, for this one command. Never through a link, and nobody else can read it.
@@ -308,7 +320,7 @@ static void look_at_key(uint64_t hold) {
 
 // The app heard of the hold and wants to listen.
 void shell_voice_open(void) {
-    if (!g_on || g_open) return;
+    if (!g_on || g_open || g_button) return;
     // The key is up by now.
     if (!g_down || g_hears == HEARS_NOTHING) return tell(LEFT, nil);
     SFSpeechRecognizer *by = nil;
@@ -319,6 +331,32 @@ void shell_voice_open(void) {
     if (hears == HEARS_PROGRAM) dispatch_async(g_audio, ^{ hear_for_program(hold); });
     look_at_key(hold);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(LONGEST * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (hold == g_hold && g_open) shell_voice_close(), tell(LET_GO, nil); });
+}
+
+// Button-triggered dictation: starts without a held modifier key, still under LONGEST and Esc.
+void shell_voice_start(void) {
+    if (!g_on) return;
+    g_press++;
+    if (g_down) g_down = false;
+    if (g_open || g_writes) shell_voice_drop();
+    drop_stale();
+    if (g_hears != HEARS_APPLE && g_hears != HEARS_PROGRAM) return tell(BEGAN, nil), tell(LEFT, nil);
+    shell_voice_hush();
+    tell(BEGAN, nil);
+    SFSpeechRecognizer *by = nil;
+    if (!may_hear(&by)) return;
+    g_open = true, g_button = true, g_so_far = nil;
+    uint64_t hold = ++g_hold, hears = g_hears;
+    if (hears == HEARS_APPLE) dispatch_async(g_audio, ^{ hear_apple(hold, by); });
+    if (hears == HEARS_PROGRAM) dispatch_async(g_audio, ^{ hear_for_program(hold); });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(LONGEST * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (hold == g_hold && g_open) shell_voice_close(), tell(LET_GO, nil); });
+}
+
+// Button-triggered stop: turns the microphone off and finishes transcribing what was said.
+void shell_voice_stop(void) {
+    if (!g_on || !g_open || !g_button) return;
+    shell_voice_close();
+    tell(LET_GO, nil);
 }
 
 // The key is up. The microphone goes off, and what was said until now is written down.
@@ -337,7 +375,7 @@ void shell_voice_close(void) {
             // Under a tenth of a second nobody said anything.
             if (sound.length < RATE / 5) tell_of(hold, ALL_WORDS, nil);
             else tell_of(hold, write_sound(sound, path) ? RECORDED : BROKE, nil);
-            dispatch_async(dispatch_get_main_queue(), ^{ if (hold == g_hold) g_writes = false; });
+            dispatch_async(dispatch_get_main_queue(), ^{ if (hold == g_hold) g_writes = false, g_button = false; });
         }
     });
     if (hears != HEARS_APPLE) return;
@@ -350,7 +388,7 @@ void shell_voice_close(void) {
 
 // Whatever is being heard is thrown away.
 void shell_voice_drop(void) {
-    g_open = g_writes = false, g_so_far = nil, g_hold++;
+    g_open = g_writes = g_button = false, g_so_far = nil, g_hold++;
     if (g_on) dispatch_async(g_audio, ^{
         stop_engine();
         [g_task cancel];
@@ -364,6 +402,15 @@ static void leaves(void) {
     if (!g_down) return;
     g_down = false;
     if (g_open) shell_voice_drop();
+    tell(LEFT, nil);
+}
+
+// Cancels an active button dictation or key hold without transcribing.
+void shell_voice_cancel(void) {
+    if (!g_on) return;
+    if (g_down) return leaves();
+    if (!g_button && !g_open && !g_writes) return;
+    shell_voice_drop();
     tell(LEFT, nil);
 }
 
@@ -392,17 +439,17 @@ bool shell_voice_event(NSEvent *e) {
         shell_voice_hush();
         // The key with another one, or with a click, is something of macOS's, or of this app's: Option and Delete take a word away.
         g_press++, leaves();
-        if (stops && g_writes) shell_voice_drop(), tell(LEFT, nil);
+        if (stops && (g_open || g_writes)) shell_voice_drop(), tell(LEFT, nil);
         return stops;
     }
     if (e.type != NSEventTypeFlagsChanged) return false;
     unsigned short code = e.keyCode;
     uint64_t now = ++g_press;
-    // The other Option key while one is held begins nothing: it is another key.
-    if (goes_down(e) && g_hears != HEARS_NOTHING && !(g_down && code != g_held)) {
+    // The other Option key while one is held begins nothing: it is another key. While a box button dictates, a key hold is ignored.
+    if (goes_down(e) && !g_button && g_hears != HEARS_NOTHING && !(g_down && code != g_held)) {
         shell_voice_hush();
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(HOLD * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (now != g_press || !NSApp.isActive) return;
+            if (now != g_press || !NSApp.isActive || g_button) return;
             g_down = true, g_held = code;
             tell(HELD, nil);
         });
@@ -537,7 +584,11 @@ double shell_voice_took(void) { return g_took; }
 // `key` is the one that is held to speak.
 void shell_voice_rules(uint64_t hears, uint64_t speaks, uint64_t key) {
     if (!g_on) return;
-    if (hears != g_hears || key != g_key) g_press++, leaves();
+    if (hears != g_hears || key != g_key) {
+        g_press++;
+        if (g_down) leaves();
+        else if (hears != g_hears && (g_button || g_open || g_writes)) shell_voice_drop(), tell(LEFT, nil);
+    }
     g_hears = hears, g_speaks = speaks != 0, g_key = key;
     static bool is_clean;
     if (!is_clean) {

@@ -5,14 +5,14 @@ priv const FRAME: u64 = 16_666_667
 priv const SOME_TIME: u64 = 1_000_000_000
 priv const CHOICES: [str; 3] = ["Cards", "Review", "Everything else"]
 
-priv struct Shows { look: Look = .Dark, page: str = "one", fade: Fade = Fade {}, words: str = "", menu: bool = false, sheet: bool = false, toasts: Toasts = Toasts.new(), pressed: u64 = 0, choice: u64 = 0, most: f32 = 0.0 }
+priv struct Shows { look: Look = .Dark, device: Device = .Mac, page: str = "one", fade: Fade = Fade {}, words: str = "", menu: bool = false, sheet: bool = false, toasts: Toasts = Toasts.new(), pressed: u64 = 0, choice: u64 = 0, most: f32 = 0.0 }
 
 @derive(Copy, Eq) priv enum Did { Open, Close, Item, Under, Pick { it: Pick }, Toast { what: ToastIn } }
 
 priv struct Fading { a: Shows, w: ui.Scene<Did>, shell: ui.Window, now: u64 = SOME_TIME, drawn: u64 = 0 }
 
 priv fn draw_fading(a: Shows, mut v: ui.View<Did>) {
-    let t = Theme.new(a.look)
+    let t = Theme.new(a.look, a.device)
     v.stack("window", ui.Box.fill()) { mut v =>
         v.col("page", ui.Box { w: .Fill, h: .Fill, style: v.style(a.fade.style(a.page, v.now_ns)) }) { mut v =>
             v.text("name", a.page, t.words(mut v, .Body, .Text))
@@ -177,6 +177,25 @@ test "toasts fade in and out, and those under one that goes glide up" {
     let mid = r.top(card)
     let _ = r.rests()
     assert mid < was && mid > r.top(card) && r.seen(card) == 1.0
+}
+
+test "in light or on an iPhone toasts appear and leave at once without fading" {
+    for (look, device) in [(Look.Light, Device.Mac), (.Dark, .IPhone), (.Light, .IPhone)] {
+        let (r, cmds) = (fading(), ui.Cmds.new<Did>())
+        r.a.look = look
+        r.a.device = device
+        r.changed()
+        let _ = r.rests()
+        let id = r.a.toasts.show(Toast { mood: .Info, title: "Saved", stays: true }, mut cmds, { what => Did.Toast { what } })
+        r.changed()
+        let card = ui.key("window").child("toasts").child("stack").index(id)
+        std.test.assert_eq("seen", r.seen(card), 1.0)
+        std.test.assert_eq("wants", r.w.wants_frame_now(), false)
+        r.a.toasts.dismiss(id)
+        r.changed()
+        std.test.assert_eq("gone", r.seen(card), -1.0)
+        std.test.assert_eq("gone wants", r.w.wants_frame_now(), false)
+    }
 }
 
 /// Where the mark of the chosen one is, and where the choice itself is.
