@@ -223,6 +223,10 @@ pub shareable service Posts {
     fn held_back();
     /// What is left of the providers' quotas. False once the engine is gone.
     fn usage(found: data.UsageSnapshot) -> bool;
+    /// The chat threads currently open and visible in the app. Fails with `Gone` once the engine ends.
+    fn watched_chats() -> Vec<base.TextId<base.of.Thread>> fails { data.Gone };
+    /// Emits `Topic.Chat(thread)` so subscribed clients immediately fetch the updated `ChatPage`.
+    fn chat_changed(thread: base.TextId<base.of.Thread>);
     /// Does the command as Clawban, and gives what is to be done outside for it. What follows from it goes the usual way.
     fn begin(command: data.Command) -> Vec<Errand> fails { data.Refused, outside.Failed };
 }
@@ -232,6 +236,10 @@ pub layer InPosts(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Posts {
     fn failed(why: str) { let _ = (try wished(desk, bell, .Failed(why.clone()))).is_ok() }
     fn held_back() { let _ = (try wished(desk, bell, .HeldBack)).is_ok() }
     fn usage(found: data.UsageSnapshot) -> bool { (try wished(desk, bell, .Usage(found.clone()))).is_ok() }
+    fn watched_chats() -> Vec<base.TextId<base.of.Thread>> fails { data.Gone } {
+        match asked_of(desk, bell, .Wish(.WatchedChats))? { .Granted(.Chats(threads)) => threads, _ => [] }
+    }
+    fn chat_changed(thread: base.TextId<base.of.Thread>) { let _ = (try wished(desk, bell, .Acted(.Chat(thread.clone())))).is_ok() }
     fn begin(command: data.Command) -> Vec<Errand> fails { data.Refused, outside.Failed } {
         match asked_of(desk, bell, .Carry(command.clone())) catch { _ => fail gone_now() } { .Carries(errands) => errands, .Reply(.Refused(why)) => fail why, _ => fail gone_now() }
     }

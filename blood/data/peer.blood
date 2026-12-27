@@ -14,7 +14,7 @@ pub fn Call.may_come_from(call: Call, from: Option<Program>) -> bool {
         .Hello { .. } | .News { .. } => true
         .Read(.Who { .. }) | .Denied(_) => program == .Server
         .Read(what) => if program == .Server { what.has_tool() } else { !(what is .Pushes { .. } || what is .Looking || what is .Cards { .. }) }
-        .Quit | .Granted { .. } => program == .App
+        .Quit | .Granted { .. } | .WatchChats { .. } => program == .App
         .Workshop(what) => what.may_come_from(program), .Memory(what) => program == .App && !(what is .Answer { .. } | .Failed { .. })
         .Act(ask) => match program {
             .App => ask.by == .User && !(ask.command is .Noticed(_)) && !(ask.command is .Card(.MoveIssue { .. })) && !(ask.command is .Card(.PushIssue(_))) && !(ask.command is .Crew(.Settle { .. } | .Reviewing { .. }))

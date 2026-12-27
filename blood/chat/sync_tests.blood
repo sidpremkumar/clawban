@@ -449,3 +449,32 @@ test "a form with many questions scrolls, and leaves room for the chat" {
     play(mut a, mut w, [.Move { x: at.x + 20.0, y: at.y + 60.0 }, .Wheel { dy: 90.0, x: at.x + 20.0, y: at.y + 60.0 }])
     assert a.s.talks[0].roll.offset() != before
 }
+
+test "streaming text growth on an existing agent item updates only the last row and never relayouts earlier rows" {
+    let (a, w) = staged([talk([])])
+    let para1 = "First paragraph. ".repeat(35)
+    let para2 = "Second paragraph. ".repeat(5)
+    let streaming = Item { id: "a1", state: .Running, body: .Words { who: .Agent, text: "$para1\n\n$para2\n", pictures: [] } }
+    a.show(mut w, [words("u1", .You, "Go"), streaming])
+    // Multi-row agent message: row 0 is user, row 1 is para1, row 2 is para2.
+    assert a.s.talks[0].rows.len() == 3
+    let r0_before = a.s.talks[0].rows[0]
+    let r1_before = a.s.talks[0].rows[1]
+    let r2_rev_before = a.s.talks[0].rows[2].rev
+
+    // Streaming chunk appends to the same item while still `.Running`: earlier rows keep exact `Row`, and last row keeps its `rev` while `to` grows.
+    let more = Item { id: "a1", state: .Running, body: .Words { who: .Agent, text: "$para1\n\n$para2\nmore words", pictures: [] } }
+    a.show(mut w, [words("u1", .You, "Go"), more.clone()])
+    assert a.s.talks[0].rows[0] == r0_before && a.s.talks[0].rows[1] == r1_before
+    assert a.s.talks[0].rows[2].rev == r2_rev_before && a.s.talks[0].rows[2].to > a.s.talks[0].rows[1].to
+
+    // Identical page re-delivery touches zero rows.
+    let snapshot = a.s.talks[0].rows.clone()
+    a.show(mut w, [words("u1", .You, "Go"), more])
+    assert a.s.talks[0].rows == snapshot
+
+    // Finishing the item (`state: .Running -> .Done`) bumps `rev` so final state/footer renders.
+    let done = Item { id: "a1", state: .Done, body: .Words { who: .Agent, text: "$para1\n\n$para2\nmore words", pictures: [] } }
+    a.show(mut w, [words("u1", .You, "Go"), done])
+    assert a.s.talks[0].rows[2].rev == r2_rev_before + 1
+}

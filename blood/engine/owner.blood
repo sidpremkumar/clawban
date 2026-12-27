@@ -70,6 +70,8 @@ pub struct Owner {
     differs: Map<str, Differs> = Map.new()
     /// What the app said last of what the user looks at. In memory only.
     looking: data.Page = .Looking { at: .None, board: .None, chat: .None, since: .None }
+    /// The chat threads currently open and visible in the app, for fast live sync. In memory only.
+    pub watched_chats: Vec<base.TextId<base.of.Thread>> = []
     /// Threads that something is done with, and the messages of others that wait for one of those.
     holds: Vec<Hold> = []
     waiting: Vec<Errand> = []
@@ -673,6 +675,18 @@ fn Owner.look(mut o: Owner, at: Option<data.Place>, chat: Option<base.TextId<bas
     let next: data.Page = .Looking { at: at.clone(), board, chat: chat.clone(), since }
     if next == o.looking { return }
     o.looking = next
+    o.tell([.Looking])
+}
+
+/// The chat threads currently open and visible in the app. In memory only; wakes the live chat watcher when the set changes.
+pub fn Owner.watch_chats(mut o: Owner, threads: Vec<base.TextId<base.of.Thread>>) {
+    let next: Vec<base.TextId<base.of.Thread>> = []
+    for thread in threads {
+        if thread.text.is_empty() || next.any({ one => data.same_thread(one, thread) }) { continue }
+        next.push(thread.clone())
+    }
+    if next == o.watched_chats { return }
+    o.watched_chats = next
     o.tell([.Looking])
 }
 

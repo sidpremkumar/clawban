@@ -1,0 +1,125 @@
+/// Fast live sync for open T3 chats: watches T3 Code's SQLite database and `-wal` file only while the app has a chat open,
+/// checks a lightweight per-thread fingerprint (`ChatWatch.mark`), and emits `Topic.Chat(thread)` as soon as any row of that
+/// thread changes (streaming text, tool calls, pending prompts, queued messages, or run state).
+/// When no chat is open it releases file watchers and sleeps until `Looking` changes — zero CPU and zero SQLite work at rest.
+namespace engine
+
+/// Minimum interval between consecutive checks during continuous streaming bursts on an active chat.
+const CHAT_COALESCE_MS: u64 = 100
+/// Minimum interval between checks when an idle open chat is woken by writes to other threads in T3's database.
+const CHAT_IDLE_COOLDOWN_MS: u64 = 250
+/// Fallback wait timeout while an open chat is active/streaming (kqueue wakes immediately on any WAL write).
+const CHAT_ACTIVE_WAIT_MS: u64 = 250
+/// Fallback wait timeout while all open chats are idle (kqueue wakes immediately on any WAL write).
+const CHAT_IDLE_WAIT_MS: u64 = 2_000
+/// Long-poll wait when no chat is open.
+const CHAT_SLEEP_MS: u64 = 3_600_000
+
+/// Tracks the last seen fingerprint for each watched T3 thread so only actual changes to that thread emit `Topic.Chat`.
+pub struct LiveChat {
+    marks: Map<str, Option<outside.ChatMark>> = Map.new()
+    pub any_active: bool = false
+    pub emitted: bool = false
+}
+
+pub fn LiveChat.new() -> LiveChat { LiveChat {} }
+
+/// Filters to T3 threads (Rex panes are watched by `RexStirs` and have no SQLite chat projection).
+fn t3_chats(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<base.TextId<base.of.Thread>> {
+    threads.filter { t => !t.text.is_empty() && !t.text.starts_with("rex:") }
+}
+
+/// Checks each watched T3 thread once and returns the threads whose chat state changed since the previous check.
+/// The first observation of a newly opened thread records its baseline without emitting a duplicate invalidation;
+/// any subsequent change — including streaming text growth on an existing `turn_item_id`, tool call updates, pending
+/// prompts, queued messages, run status flips, or thread deletion — emits `.Chat(thread)` immediately.
+pub fn LiveChat.poll(mut l: LiveChat, threads: Vec<base.TextId<base.of.Thread>>) -> Vec<base.TextId<base.of.Thread>> needs { outside.ChatWatch } {
+    let watched: Vec<base.TextId<base.of.Thread>> = t3_chats(threads)
+    let keys: Vec<str> = [data.thread_key(t) for t in watched]
+    l.marks.retain { key, _ => keys.contains(key) }
+    l.any_active = false
+    l.emitted = false
+    let changed: Vec<base.TextId<base.of.Thread>> = []
+    for thread in watched {
+        let key: str = data.thread_key(thread)
+        let now: Option<outside.ChatMark> = outside.ChatWatch.mark(thread) catch { outside.Failed { .. } => continue }
+        if now is .Some(m) && m.active { l.any_active = true }
+        let was: Option<Option<outside.ChatMark>> = l.marks.lookup(key)
+        if was is .Some(prev) {
+            if prev != now {
+                l.marks.insert(key, now)
+                changed.push(thread.clone())
+            }
+        } else {
+            l.marks.insert(key, now)
+        }
+    }
+    l.emitted = !changed.is_empty()
+    changed
+}
+
+/// How long to wait in `ChatWatch.wait` after a poll.
+pub fn LiveChat.wait_ms(l: LiveChat) -> u64 { if l.any_active { CHAT_ACTIVE_WAIT_MS } else { CHAT_IDLE_WAIT_MS } }
+
+/// Minimum pause before polling again after a vnode wakeup so rapid bursts coalesce cleanly without delaying the first update.
+pub fn LiveChat.cooldown_ms(l: LiveChat) -> u64 { if l.emitted || l.any_active { CHAT_COALESCE_MS } else { CHAT_IDLE_COOLDOWN_MS } }
+
+/// Runs until the engine ends: watches open T3 chats on one task and wakes the file watcher immediately whenever the open
+/// chat set changes or the user acts on a thread.
+pub fn keep_live_chats() needs { outside.ChatWatch, Posts, data.Engine, std.sys.Clock, std.tasks.Tasks } {
+    scope {
+        let waker = fork { wake_chats() }
+        let _ = (try watch_chats()).is_err()
+        outside.ChatWatch.rest()
+        std.tasks.Task.join_ok(move waker)
+    }
+}
+
+priv fn wake_chats() needs { outside.ChatWatch, data.Engine } {
+    let last: data.News = data.Engine.news("", 0, 0) catch { data.Gone { .. } => { outside.ChatWatch.wake(); return } }
+    loop {
+        last = data.Engine.news(last.engine, last.last, CHAT_SLEEP_MS) catch { data.Gone { .. } => { outside.ChatWatch.wake(); return } }
+        if last.missed || last.events.any({ e => e is .Changed(.Looking | .LookAtThread(_)) }) { outside.ChatWatch.wake() }
+    }
+}
+
+priv fn watch_chats() needs { outside.ChatWatch, Posts, data.Engine, std.sys.Clock } fails { data.Gone } {
+    let last: data.News = data.Engine.news("", 0, 0)?
+    let live: LiveChat = LiveChat.new()
+    let last_poll_ns: u64 = 0
+    loop {
+        let watched: Vec<base.TextId<base.of.Thread>> = t3_chats(Posts.watched_chats()?)
+        if watched.is_empty() {
+            live.marks.clear()
+            live.any_active = false
+            live.emitted = false
+            outside.ChatWatch.rest()
+            loop {
+                last = data.Engine.news(last.engine, last.last, CHAT_SLEEP_MS)?
+                if last.missed || last.events.any({ e => e == .Changed(.Looking) }) { break }
+            }
+            last_poll_ns = 0
+            continue
+        }
+        if last_poll_ns != 0 {
+            let cooldown_ns: u64 = live.cooldown_ms() * MS_NS
+            let elapsed_ns: u64 = std.sys.Clock.now().saturating_sub(last_poll_ns)
+            if elapsed_ns < cooldown_ns {
+                let left_ms: u64 = (cooldown_ns - elapsed_ns + MS_NS - 1) / MS_NS
+                last = data.Engine.news(last.engine, last.last, left_ms)?
+                if last.missed || last.events.any({ e => e == .Changed(.Looking) }) {
+                    last_poll_ns = 0
+                    continue
+                }
+            }
+        }
+        // Arm file watching BEFORE polling so writes during `poll` cannot slip through a gap.
+        outside.ChatWatch.arm()
+        let changed: Vec<base.TextId<base.of.Thread>> = live.poll(watched)
+        last_poll_ns = std.sys.Clock.now()
+        for thread in changed { Posts.chat_changed(thread) }
+        let _ = outside.ChatWatch.wait(live.wait_ms())
+        last = data.Engine.news(last.engine, last.last, 0)?
+        if last.missed || last.events.any({ e => e is .Changed(.Looking | .LookAtThread(_)) }) { last_poll_ns = 0 }
+    }
+}
