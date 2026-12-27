@@ -21,11 +21,13 @@ priv fn Rig.starts(mut r: Rig) -> Vec<(base.Id<base.of.Board>, u64)> {
     out
 }
 
-test "the Harbour Master's button opens its pane beside the list, and the first press starts one in the board the engine named" {
+test "the Harbour Master's button only opens its pane beside the list, and the button in there starts one in the board the engine named" {
     let r = harboured(.None, .Some(id(2)))
     assert r.says().contains("Harbour Master") && !r.a.s.is_talking() && r.a.s.width == 1200.0
     r.press(.Harbour)
     assert r.a.s.is_talking() && r.a.s.harbour_wide() == HARBOUR_WIDE && r.a.s.width == 1200.0 - HARBOUR_WIDE
+    assert r.starts().is_empty() && r.says().contains("Start the Harbour Master")
+    r.press(.StartHarbour)
     let first = r.starts()
     assert first.len() == 1 && first[0].0 == id(2)
     assert r.says().contains("Starting the Harbour Master")

@@ -4,6 +4,9 @@ namespace screens.card
 /// The most room for a photo on the page.
 priv const PHOTO: (f32, f32) = (132.0, 96.0)
 
+/// How long a removed photo can be had back. Nothing has gone from the card until then.
+pub const PHOTO_UNDO_MS: i64 = 8_000
+
 /// The photos' files of the card on show, while the page is there. Each is a path in `photos_folder`.
 priv fn Screen.photo_paths(s: Screen) -> Vec<str> {
     let .Some(k) = s.known else { return [] }
@@ -36,16 +39,31 @@ pub fn Screen.add_photos(mut s: Screen, card: base.Id<base.of.Card>, paths: [str
     let .Some(k) = s.known else { return }
     if k.card.id != card || paths.is_empty() { return }
     s.save()
+    // Those that went make room for these.
+    s.lets_photos_go(k)
     s.run(k, .Card(.Edit { card, edits: [data.CardEdit.PhotoFrom { path: path.clone() } for path in paths] }))
 }
 
 fn Screen.opens_photo(mut s: Screen, k: Known, name: str) {
     if k.card.photos.any({ one => one.value.file_name == name }) && is_file_name(name) && s.photos_folder != "" { s.outs.push(.OpenPhoto { path: s.photo_path(name) }) }
 }
-/// The file goes once the engine saved the card without it.
-fn Screen.removes_photo(mut s: Screen, k: Known, name: str) {
-    if k.card.photos.any({ one => one.value.file_name == name }) { s.run(k, .Card(.Edit { card: k.card.id, edits: [.RemovePhoto(name.clone())] })) }
+/// It goes from the page at once, and the engine hears of it when the time for "Undo" is over or the page goes. The app that ends before
+/// that keeps the photo. Another one meanwhile gives all of them the whole time again.
+fn Screen.removes_photo(mut s: Screen, k: Known, name: str, mut cmds: ui.Cmds<In>) {
+    if !s.photos_left(k).any({ one => one.file_name == name }) { return }
+    s.removed.push(name.clone())
+    s.removals += 1
+    cmds.after(std.time.millis(PHOTO_UNDO_MS), .PhotosGo { n: s.removals })
 }
+/// The removed ones go from the card, in one command. Their files go once the engine saved it.
+fn Screen.lets_photos_go(mut s: Screen, k: Known) {
+    let names: Vec<str> = [name.clone() for name in std.mem.replace(mut s.removed, []) if k.card.photos.any({ one => one.value.file_name == name })]
+    if names.is_empty() { return }
+    s.run(k, .Card(.Edit { card: k.card.id, edits: [data.CardEdit.RemovePhoto(name.clone()) for name in names] }))
+    for name in names { s.going.push((s.count, name.clone())) }
+}
+/// Those that the page shows: not one that the user removed, also while the card still has it.
+fn Screen.photos_left(s: Screen, k: Known) -> Vec<data.Photo> { [one.value.clone() for one in k.card.photos if !s.removed.contains(one.value.file_name) && !s.going.any({ it => it.1 == one.value.file_name })] }
 fn Screen.pictured(mut s: Screen, path: str, image: Option<ui.ImageId>, w: f32, h: f32) {
     for one in mut s.thumbs { if one.0 == path { one.1 = if image is .Some(it) { .Some((it, w, h)) } else { .None } } }
 }
@@ -55,25 +73,33 @@ fn photo_name(photo: data.Photo, i: u64) -> str { if photo.name == "" { "Photo $
 
 /// The section with the photos, each with a button that removes it, and the one that adds more.
 fn draw_photos(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
+    let photos: Vec<data.Photo> = s.photos_left(k)
     v.row("head", ui.Box { align: .Center, gap: 6.0, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
-        v.text("name", if k.card.photos.is_empty() { "Photos" } else { "Photos (${k.card.photos.len()})" }, t.strong(mut v, .Meta, .TextDim))
+        v.text("name", if photos.is_empty() { "Photos" } else { "Photos (${photos.len()})" }, t.strong(mut v, .Meta, .TextDim))
         v.space()
-        if k.card.photos.len() < data.MOST_PHOTOS { kit.button(mut v, "add", "Add photo…", kit.ButtonLook { kind: .Bare, icon: "photo.badge.plus", tip: "Add photos from a file: PNG, JPEG, GIF, WebP or HEIC, up to ${data.MOST_PHOTO / 1_048_576} MB each" }, t, .AddPhotos) }
+        if photos.len() < data.MOST_PHOTOS { kit.button(mut v, "add", "Add photo…", kit.ButtonLook { kind: .Bare, icon: "photo.badge.plus", tip: "Add photos from a file: PNG, JPEG, GIF, WebP or HEIC, up to ${data.MOST_PHOTO / 1_048_576} MB each" }, t, .AddPhotos) }
     }
-    if k.card.photos.is_empty() {
+    if !s.removed.is_empty() {
+        v.row("removed", ui.Box { align: .Center, gap: 6.0, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+            v.text("what", "Removed ${kit.counted(s.removed.len(), "photo")}.", t.words(mut v, .Meta, .TextDim))
+            kit.button(mut v, "undo", "Undo", kit.ButtonLook { kind: .Bare, tip: "Put back what you just removed" }, t, .PhotosBack)
+        }
+    }
+    if photos.is_empty() {
+        if !s.removed.is_empty() { return }
         v.text("none", "No photos yet. Add a screenshot, a sketch or a picture of the whiteboard.", t.words(mut v, .Meta, .TextFaint))
         return
     }
     let (most_w, most_h) = (t.scaled(PHOTO.0), t.scaled(PHOTO.1))
     let sizes: Vec<(f32, f32)> = []
-    for one in k.card.photos {
-        let (w, h): (f32, f32) = if s.thumb(s.photo_path(one.value.file_name)) is .Some((_, w, h)) { (w, h) } else { (most_w, most_h) }
+    for one in photos {
+        let (w, h): (f32, f32) = if s.thumb(s.photo_path(one.file_name)) is .Some((_, w, h)) { (w, h) } else { (most_w, most_h) }
         let by = std.num.min(std.num.min(most_w / std.num.max(w, 1.0), most_h / std.num.max(h, 1.0)), 1.0)
         sizes.push(((w * by).round(), (h * by).round()))
     }
     let widths: Vec<f32> = [one.0 for one in sizes]
     kit.flow(mut v, "photos", std.num.max(s.room - 8.0, most_w), 8.0, widths[..]) { mut v, i =>
-        let photo: data.Photo = k.card.photos[i].value.clone()
+        let photo: data.Photo = photos[i].clone()
         let (w, h) = sizes[i]
         let name = photo_name(photo, i)
         v.stack("photo$i", ui.Box { w: kit.pt(w), h: kit.pt(h), style: v.style(ui.Style { radius: kit.RADIUS_MD, clip_children: true, bg: .Some(t.wash(0.05)), border_w: 1.0, border: .Some(t.color(.Hairline)) }) }) { mut v =>
