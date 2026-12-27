@@ -25,6 +25,9 @@ pub layer Checkouts(home: str): outside.Repos needs { outside.Programs, outside.
         let now: Option<Vec<u8>> = if on { .Some(with_clove(was)?) } else if was is .Some(bytes) { without_clove(bytes) } else { .None }
         if now != was { outside.Others.save(file, was, now) catch { why => fail about_layout(why) } }
     }
+    fn hooks(folder: str, trust: data.RepoTrust) -> data.LifecycleHooks fails { outside.Failed } {
+        load_repo_hooks(folder, home, trust)?
+    }
 }
 
 /// A sheet that saves more than this says which part didn't work.

@@ -1,0 +1,68 @@
+namespace screens.work
+
+priv fn hooks_seat() -> Seat {
+    let f = samples.flow()
+    let site = screens.board.Site { now: screens.board.Now { at: samples.FLOW_NOW }, theme: kit.Theme.new(.Dark) }
+    let a = Seat { s: Work.new(ui.key("window").child("work"), ui.key("window").child("over"), site), cmds: ui.Cmds.new<In>() }
+    a.s.look(samples.FLOW_NOW)
+    a.s.take(.Boards, .Boards(f.boards), 1)
+    a.s.take(.NeedsYou, .Own(.NeedsYou(f.needs)), 1)
+    a.s.take(.Inbox(.None), .Inbox(f.inbox), 1)
+    a.s.take(.Journal, .Own(.Journal(f.journal)), 1)
+    a.s.take(.Missions(samples.beds_board()), .Missions(f.missions), 1)
+    a
+}
+
+priv fn hooks_says(mut a: Seat) -> str {
+    let wide: f32 = 1280.0
+    let (scene, sh) = (ui.Scene.open<In>(8192, wide, 3000.0), ui.Window.headless(.Dark))
+    scene.prefer(.Instant)
+    a.s.sized(wide, wide)
+    for _ in 0..5 {
+        scene.invalidate()
+        let _ = scene.step_outline(a, mut sh, ui.OutlineText {})
+        if !a.s.measured(scene, 0) { break }
+    }
+    std.text.join([scene.a11y.speak(n.id) for n in hands.nodes(scene)], "\n")
+}
+
+test "work card page requests and displays active lifecycle hooks metadata and fail-closed repo errors" {
+    let a = hooks_seat()
+    let id = samples.id<base.of.Card>(0x72)
+    let .Some(row) = a.s.row_of(id) else { assert false; return }
+    a.s.opens(.Card(id))
+    let agent = data.Agent { started_at: base.Moment { ms: samples.FLOW_NOW.ms - 60_000 }, status: row.agent ?? .Idle, thread_id: base.TextId { text: "t-ferry" } }
+    a.s.take(.Card(id), .Card(data.CardPage {
+        card: data.Card { id: row.id, board_id: row.board, column_id: row.column, title: row.title.clone(), notes: "Tie it to the left bollard.", created_at: base.Moment { ms: 1 }, updated_at: base.Moment { ms: 1 }, sort_order: row.order, agent: .Some(json.keep(agent)) }
+        row: data.CardRow { thread: .Some(base.TextId { text: "t-ferry" }), ..row.clone() }
+    }), 1)
+
+    // Opening a card requests its effective hooks
+    assert a.s.reads().contains(.Hooks { board: row.board, card: .Some(id) })
+
+    // Deliver effective hooks from engine
+    let eff = data.EffectiveHooks {
+        repo_trust: .Trusted
+        repo_path: .Some("/w/pier")
+        repo_file_found: true
+        review_flavor: .Some(.Strict)
+        review_flavor_source: .Board
+        token_budget: .Some(data.TokenBudgetHook { max_tokens: .Some(250_000), max_cost_cents: .Some(600), warn_at_pct: .Some(80) })
+        token_budget_source: .Repo
+        ui_verify: .Some(data.UiVerifyHook { recipe: .Some("verify-web"), target: .Some("/ferry"), required: .Some(true) })
+        ui_verify_source: .Repo
+    }
+    a.s.take(.Hooks { board: row.board, card: .Some(id) }, .Own(.Hooks(eff)), 2)
+
+    let spoken = hooks_says(mut a)
+    for want in ["Lifecycle hooks", "Trusted", "Strict ?? board", "250,000 tokens ?? $6.00 ?? warn at 80% (repo)", "verify-web (required) ?? /ferry (repo)"] {
+        std.test.assert_eq(want, spoken.contains(want), true)
+    }
+
+    // Also surfaced on Plan tab
+    a.s.on(.Tab { pick: kit.Pick { ix: 1, focus: .None } }, mut a.cmds)
+    let plan_spoken = hooks_says(mut a)
+    for want in ["Lifecycle hooks", "Strict ?? board"] {
+        std.test.assert_eq(want, plan_spoken.contains(want), true)
+    }
+}

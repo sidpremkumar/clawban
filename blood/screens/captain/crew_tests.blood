@@ -145,6 +145,17 @@ test "without a captain they stand under the claw that is folded up" {
     p.cards = [works(20, "Plant the beds")]
     let r = rig(move p)
     assert r.strip() == "s..." && r.says().contains("No captain for this board") && r.says().contains("Shipwright: building Plant the beds, button")
+    // The room is measured here too, and a mission's mate has a chat to go to.
+    r.a.s.crew.places = 0
+    r.settle()
+    assert r.a.s.crew.places == kit.PLACES
+    r.a.s.mates = [(id(50), thread("mate"))]
+    r.a.s.pick(.Some(id(50)))
+    r.news()
+    assert r.a.s.inside() is .Talk(who) && who == thread("mate") && r.says().contains("Mission mate") && !r.says().contains("No captain for this board")
+    r.a.s.pick(.None)
+    r.news()
+    assert r.says().contains("No captain for this board")
     r.p.cards = []
     r.news()
     assert r.strip() == "none"

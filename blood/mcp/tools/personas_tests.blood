@@ -1,0 +1,58 @@
+/// Tests for `clawban_personas`: listing/inspecting presets, creating/updating/deleting personas, and role authorization.
+namespace mcp.tools
+
+priv fn personas_world(settings: data.Settings) -> World {
+    let w = world()
+    w.settings = settings.clone()
+    w
+}
+
+test "clawban_personas lists starter presets and inspects by id or name" {
+    let listed: Did = does(personas_world(data.Settings {}), "personas", "{}")
+    let .Some(out) = listed.said else { assert false; return }
+    assert out.words.contains("architect") && out.words.contains("reviewer") && out.words.contains("ui-craft")
+    let json = std.json.encode<std.json.Value>(out.data ?? .Null)
+    assert json.contains("\"count\":3") && json.contains("\"persistent\"") && json.contains("\"clonePerTask\"")
+
+    let got: Did = does(personas_world(data.Settings {}), "personas", "{\"id\":\"UI Craft\"}")
+    let .Some(one) = got.said else { assert false; return }
+    let one_json = std.json.encode<std.json.Value>(one.data ?? .Null)
+    assert one_json.contains("\"id\":\"ui-craft\"") && one_json.contains("\"avatar_seed\":313")
+
+    let missing: Did = does(personas_world(data.Settings {}), "personas", "{\"action\":\"get\",\"id\":\"nobody\"}")
+    assert missing.said.is_none() && missing.why.contains("No agent persona")
+}
+
+test "clawban_personas creates, updates, and deletes for interactive callers, and refuses confined agents" {
+    let w = personas_world(data.Settings {})
+    let created: Did = does(w, "personas", "{\"action\":\"create\",\"name\":\"Perf Lead\",\"role\":\"Latency\",\"prompt_core\":\"Profile first.\",\"model\":\"anthropic/claude-sonnet-4-6\",\"lifecycle\":\"clonePerTask\",\"avatar_seed\":888,\"accent\":\"#22C55E\"}")
+    assert created.said is .Some(s) && s.words.contains("Created agent persona")
+    assert created.asks.len() == 1
+    assert created.asks[0].command is .App(.Persona(.Save(saved)))
+        && saved.id == "perf-lead" && saved.avatar_seed == 888 && std.text.eq_ignore_ascii_case(saved.accent, "#22C55E")
+        && saved.model == .Some(data.T3Model { provider: "anthropic", model: "claude-sonnet-4-6" })
+
+    let updated: Did = does(w, "personas", "{\"action\":\"update\",\"id\":\"architect\",\"role\":\"Principal Architect\",\"lifecycle\":\"persistent\"}")
+    assert updated.said is .Some(u) && u.words.contains("Updated agent persona")
+    assert updated.asks.len() == 1 && updated.asks[0].command is .App(.Persona(.Save(upd))) && upd.role == "Principal Architect"
+
+    let deleted: Did = does(w, "personas", "{\"action\":\"delete\",\"id\":\"reviewer\"}")
+    assert deleted.said is .Some(d) && d.words.contains("Deleted agent persona")
+    assert deleted.asks.len() == 1 && deleted.asks[0].command == .App(.Persona(.Delete { id: "reviewer" }))
+
+    // Confined card/board agents may inspect, never mutate.
+    let card_caller: data.Caller = .CardAgent { board: n<base.of.Board>(GARDEN), card: n<base.of.Card>(11) }
+    let card_list: Did = held(w, "personas", "{\"action\":\"list\"}", card_caller)
+    assert card_list.said.is_some()
+    let card_mutate: Did = held(w, "personas", "{\"action\":\"delete\",\"id\":\"architect\"}", card_caller)
+    assert card_mutate.said.is_none() && card_mutate.why.contains("interactive callers")
+}
+
+test "clawban_personas validates bad arguments before calling the engine" {
+    let w = personas_world(data.Settings {})
+    assert does(w, "personas", "{\"action\":\"bogus\"}").said.is_none()
+    assert does(w, "personas", "{\"action\":\"create\",\"name\":\"X\",\"accent\":\"nope\"}").said.is_none()
+    assert does(w, "personas", "{\"action\":\"create\",\"name\":\"X\",\"lifecycle\":\"forever\"}").said.is_none()
+    assert does(w, "personas", "{\"action\":\"create\",\"name\":\"X\",\"avatar_seed\":0}").said.is_none()
+    assert does(w, "personas", "{\"action\":\"create\",\"name\":\"X\",\"model\":\"no-provider\"}").said.is_none()
+}

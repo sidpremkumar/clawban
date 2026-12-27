@@ -536,3 +536,19 @@ test "a press with Command on another board names it in the chat, and not the bo
     r.press("Hide the chat")
     assert !r.a.window.side.names
 }
+
+test "disabling reviews hides the sidebar entry and stops reading AllPulls, and Load more sends MorePulls" {
+    let r = on_list()
+    r.reads_as(.AllPulls, .AllPulls(data.PullsPage { repos: [data.RepoPulls { repo: "acme/garden", is_cut: true, pulls: [data.PullRow { pull: a_pull(7) }] }], has_more: true }))
+    assert r.a.window.reads.contains(.AllPulls) && r.a.window.side.reviews_enabled
+    r.hear(.Pulls { what: .List { what: .LoadMore } })
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .App(.MorePulls { board: .None })
+    r.came(.Ended { n: sent[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+    assert r.a.window.orders.any({ one => one is .Fresh { read, .. } && read == .AllPulls })
+    // Turning Reviews off in Settings hides Reviews in the sidebar and stops asking for AllPulls.
+    let settings = data.Settings {}
+    settings.review.value.enabled = false
+    r.reads_as(.Settings, .Settings(data.SettingsPage { settings }))
+    assert !r.a.window.side.reviews_enabled && !r.a.window.reads.contains(.AllPulls) && r.says("Reviews are turned off")
+}

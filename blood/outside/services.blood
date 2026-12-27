@@ -212,7 +212,8 @@ pub shareable service Linear {
 @derive(Eq) pub struct Picture { pub png: Vec<u8>, pub name: str, pub alt: str, pub caption: Option<str> = .None }
 
 /// What a search found. `why` says why there is less than GitHub has, such as a later page that failed.
-pub struct FoundPulls { pub pulls: Vec<data.Pull> = [], pub why: Option<Failed> = .None }
+/// `next_cursor` and `has_more` report when GitHub has additional pages past the requested chunk.
+pub struct FoundPulls { pub pulls: Vec<data.Pull> = [], pub why: Option<Failed> = .None, pub next_cursor: Option<str> = .None, pub has_more: bool = false }
 
 /// Pull requests go by their address.
 pub shareable service GitHub {
@@ -222,6 +223,8 @@ pub shareable service GitHub {
     /// Those of these branches of the repository in `folder`, but none of a fork's or of the default branch. At most 15 seconds.
     fn find(folder: str, branches: Vec<str>) -> Vec<data.Pull> fails { Failed };
     fn search(query: str) -> FoundPulls fails { Failed };
+    /// Fetches at most `limit` pull requests starting after `after`, returning `next_cursor` and `has_more` when more remain.
+    fn search_chunk(query: str, limit: u64, after: Option<str>) -> FoundPulls fails { Failed };
     /// The name of the repository in `folder`, such as `acme/garden`, by its remote. GitHub isn't asked.
     fn repo(folder: str) -> str fails { Failed };
     fn open(pull: str) -> data.PullPage fails { Failed };
@@ -302,4 +305,7 @@ pub shareable service Repos {
     /// `make`, for what Clove does at the end: it counts when the worktree is one of that repository.
     fn remove(worktree: str, why: Going, allowed: Option<str>) fails { Failed };
     fn set_clove(folder: str, on: bool) fails { Failed };
+    /// Reads and strictly validates `.clawban/hooks.json` inside `folder` (no symlinks, bounded size, fail-closed schema & trust gate).
+    /// Fails with `NotFound` when no `.clawban/hooks.json` exists, or `Refused` / `Unreadable` when invalid or untrusted.
+    fn hooks(folder: str, trust: data.RepoTrust) -> data.LifecycleHooks fails { Failed };
 }

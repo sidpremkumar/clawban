@@ -30,7 +30,7 @@ fn Read.has_tool(what: Read) -> bool {
     match what {
         .Boards | .Board(_) | .Card(_) | .Cards { .. } | .Inbox(_) | .Missions(_) | .Bridge | .Pulls(_) | .Pull(_) | .Canvas { .. } | .Canvases { .. } => true
         // The engine refuses a chat that no board has.
-        .Chat { .. } | .Search(_) | .Settings | .Query { .. } | .Health | .Connections | .Looking | .Usage => true
+        .Chat { .. } | .Search(_) | .Settings | .Query { .. } | .Health | .Connections | .Looking | .Usage | .Hooks { .. } => true
         .Sources(.Projects | .Repos | .Branches { .. } | .Models(_) | .Model { .. } | .Labels { .. } | .Reviewers { .. } | .Panes | .DueIssues { .. }) => true
         .Sources(.LinearTeams | .LinearProjects { .. } | .LinearStates { .. } | .LinearMilestones { .. } | .GrafanaSources) => true
         .WorkshopScoped(q) => q.by != .User && q.by != .Clawban, _ => false
@@ -85,7 +85,7 @@ pub fn Command.has_tool(command: Command) -> bool {
             .Watch { .. } | .Unwatch { .. } => true
             _ => false
         }
-        .App(what) => (what is .Open { .. })
+        .App(what) => (what is .Open { .. } | .Navigate { .. } | .Persona(_))
         .Noticed(_) => false
     }
 }
@@ -107,7 +107,7 @@ priv fn CardCommand.has_tool(what: CardCommand) -> bool {
     match what {
         .Add { cards, .. } => !cards.any({ c => c.id.is_some() || c.edits.any({ e => !e.has_tool() }) })
         .Edit { edits, .. } => !edits.any({ e => !e.has_tool() })
-        .Move { .. } | .ImportIssue { .. } | .SetParent { .. } | .SetAutoMove { .. } => true
+        .Move { .. } | .ImportIssue { .. } | .SetParent { .. } | .SetAutoMove { .. } | .RecordCheckpoint { .. } => true
         // Nothing comes in this way that couldn't by itself.
         .Together(all) => !all.any({ one => one is .Together(_) || !one.has_tool() })
         _ => false

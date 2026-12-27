@@ -47,7 +47,8 @@ fn works_of(page: data.BoardPage, missions: Vec<(base.Id<base.of.Mission>, str, 
     }
     for seat in page.seats {
         let .MissionMate(id) = seat.seat else { continue }
-        if seat.needs_user || !(seat.starting || seat.status is .Some(is) && is.is_active()) { continue }
+        // As the panel says it of whoever has the seat.
+        if !(stands_as(seat) is .Working | .Starting) { continue }
         let .Some(one) = missions.find({ one => one.0 == id }) else { continue }
         let (hand, doing) = hand_in(one.2)
         out.push(Work { job: .Mission(id), hand, doing, title: one.1.clone() })
@@ -90,6 +91,8 @@ fn Crew.hint(c: Crew, w: Work) -> str {
 fn all_hands(n: u64) -> str { "All hands on deck: $n at work." }
 
 fn Panel.crew_id(s: Panel) -> ui.Id { s.line_id().child("hands") }
+/// The strip of blocks, which stands with the buttons where there is no captain.
+fn Panel.strip_id(s: Panel) -> ui.Id { (if s.has_captain() { s.crew_id() } else { s.own_id().child("nobody").child("actions").child("buttons").child("hands") }).child("strip") }
 
 /// How many places there is room for.
 priv fn fit(room: f32, place: f32) -> u64 { std.num.min(std.f32.floor(std.num.max(room, 0.0) / place).to_u64(), kit.PLACES) }

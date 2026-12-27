@@ -1,0 +1,183 @@
+# Once a day on main: the sanitizers, asan and ubsan, over all packages (blood/scripts/check.sh --sanitizers). A PR's check and a release leave them
+# out, as they took more than half an hour. It runs only when something in blood/ changed since the last run that ended with a result.
+#
+# It holds up nothing. It begins only when no other run of this repo runs or waits, and a check of a PR or a release that comes while it runs takes
+# its place: blood/scripts/facts.py placed ends it then, and this run is cancelled, not failed, so a later one tries again. A failure is a red run
+# here, which holds up no PR and no release: it is for whoever looks after main to mend.
+#
+# Three jobs: "whether" asks GitHub if it is to run, "check" runs it with a token that can only read, and "gave-way", which checks out nothing,
+# cancels the run when it gave way.
+# Everything runs on Sid's Mac (self-hosted runner clawban-build-mac), never on GitHub-hosted runners.
+name: Sanitizers
+
+on:
+  schedule:
+    # Every three hours, as one that finds the Mac busy tries again later. It runs at most once in 20 hours.
+    - cron: "41 */3 * * *"
+  # By hand: whatever ran before, but still not while another run runs or waits.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sanitizers
+  cancel-in-progress: false
+
+jobs:
+  whether:
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, clawban-build-mac]
+    timeout-minutes: 15
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.whether.outputs.run }}
+    steps:
+      - name: Whether it runs
+        id: whether
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          cd "$RUNNER_TEMP"
+          set -euo pipefail
+          R="repos/$GITHUB_REPOSITORY"
+          others=0
+          for status in queued in_progress waiting pending requested; do
+            many=$(gh api "$R/actions/runs?status=$status&per_page=100" --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID)] | length")
+            others=$((others + many))
+          done
+          if [ "$others" != 0 ]; then echo "Not now: $others other runs run or wait"; exit 0; fi
+          # The last run of this workflow that ended with a result, as HEAD WHEN.
+          last=$(gh api "$R/actions/workflows/sanitizers.yml/runs?branch=main&status=completed&per_page=100" \
+            --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")] | first // empty | "\(.head_sha) \(.created_at)"')
+          if [ -n "$last" ] && [ "$EVENT" != workflow_dispatch ]; then
+            read -r head at <<< "$last"
+            if [ $(($(date -u +%s) - $(date -u -j -f %Y-%m-%dT%H:%M:%SZ "$at" +%s))) -lt 72000 ]; then echo "Not now: the last one began at $at"; exit 0; fi
+            changed=$(gh api "$R/compare/$head...$GITHUB_SHA" --jq '[.files[].filename | select(startswith("blood/"))] | length')
+            if [ "$changed" = 0 ]; then echo "Not now: blood/ is as it was at ${head:0:7}"; exit 0; fi
+          fi
+          echo "run=yes" >> "$GITHUB_OUTPUT"
+          echo "It runs, on ${GITHUB_SHA:0:7}"
+
+  check:
+    needs: whether
+    if: needs.whether.outputs.run == 'yes'
+    runs-on: [self-hosted, clawban-build-mac]
+    # More than its steps may take together, so that the last one still removes Blood's folder.
+    timeout-minutes: 215
+    # To see the runs that wait. Nothing here can write.
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      gave-way: ${{ steps.gave-way.outputs.gave-way }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: false
+
+      # What a cancelled run left in blood/ goes: files that git neither tracks nor ignores. Where they can't be cleared, the job ends here.
+      - name: Clear what an earlier run left
+        timeout-minutes: 5
+        run: blood/scripts/pack/clear.sh blood
+
+      # What an earlier run built of Blood goes, and nothing else.
+      - name: Clear Blood's build folder
+        timeout-minutes: 5
+        run: blood/scripts/pack/clear.sh blood/build || true
+
+      # For Blood, gone at the end. Nothing is installed.
+      - name: A folder for the run
+        id: folder
+        timeout-minutes: 2
+        run: echo "folder=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXX")" >> "$GITHUB_OUTPUT"
+
+      # Room on the disk (12 GB), Blood, and the sanitizers. `exec`, as a job that is cancelled tells only the first program of its step.
+      # It gives way to any other run: one that waits for the runner is seen here, by the watch beside it, and a check that waits for a place on the Mac
+      # by facts.py placed. Either writes the file and ends it with TERM.
+      - name: Sanitizers
+        id: sanitizers
+        timeout-minutes: 180
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FOLDER: ${{ steps.folder.outputs.folder }}
+          CLAWBAN_CHECK_PLACES: "1"
+          CLAWBAN_CHECK_GIVES_WAY: ${{ steps.folder.outputs.folder }}/gave-way
+        run: |
+          it=$$
+          (
+            cd "$RUNNER_TEMP" || exit
+            while sleep 30 && kill -0 "$it" 2>/dev/null; do
+              for status in queued in_progress; do
+                many=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?status=$status&per_page=100" --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID)] | length") || continue
+                if [ "$many" != 0 ]; then echo "another run, $status" >"$CLAWBAN_CHECK_GIVES_WAY"; kill -TERM "$it"; exit; fi
+              done
+            done
+          ) </dev/null >/dev/null 2>&1 &
+          exec scripts/ci-bundle.sh --sanitizers
+
+      - name: Gave way
+        id: gave-way
+        if: failure() && steps.folder.outputs.folder != ''
+        timeout-minutes: 2
+        env:
+          FOLDER: ${{ steps.folder.outputs.folder }}
+        run: |
+          if [ -s "$FOLDER/gave-way" ]; then
+            echo "It gave its place to another check: a later run tries again."
+            echo "gave-way=yes" >> "$GITHUB_OUTPUT"
+          fi
+
+      # As in release.yml: a real failure names what landed on main since the last run that passed.
+      - name: What came since the last green run
+        if: always() && steps.sanitizers.outcome == 'failure' && steps.gave-way.outputs.gave-way != 'yes'
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          R="repos/$GITHUB_REPOSITORY"
+          green=$(gh api "$R/actions/workflows/sanitizers.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""') || green=""
+          since=""
+          if [ -n "$green" ]; then
+            since=$(gh api "$R/compare/$green...$GITHUB_SHA" --jq '.commits[] | "\(.sha[0:10]) \(.commit.message | split("\n")[0])"') || since=""
+          fi
+          if [ -n "$since" ]; then what="since the last green run, of ${green:0:10}"; else since="${GITHUB_SHA:0:10}"; what="at least, as the last green run can't be told"; fi
+          { echo "### The sanitizers on main are red"; echo; echo "Landed $what:"; echo; sed 's/^/- /' <<<"$since"; } >>"$GITHUB_STEP_SUMMARY"
+          echo "::error title=The sanitizers on main are red::Landed $what: $(paste -sd ';' - <<<"$since" | sed -e 's/;/; /g' -e 's/%/%25/g')"
+
+      - name: Clean up
+        if: always() && steps.folder.outputs.folder != ''
+        timeout-minutes: 5
+        env:
+          FOLDER: ${{ steps.folder.outputs.folder }}
+        run: |
+          # What the check built: the sanitizers' builds come to several GB. Both are tried, whatever becomes of the first.
+          cleared=0
+          blood/scripts/pack/clear.sh blood/build || cleared=1
+          case "$FOLDER" in "$RUNNER_TEMP"/blood.??????) ;; *) echo "::error::That isn't the folder of this run"; exit 1 ;; esac
+          chmod -R u+w "$FOLDER" || true
+          rm -rf "$FOLDER"
+          exit "$cleared"
+
+  # A run that gave way found nothing: it is cancelled, so it isn't red, and the next one doesn't count it as the last.
+  gave-way:
+    needs: check
+    if: always() && needs.check.outputs.gave-way == 'yes'
+    runs-on: [self-hosted, clawban-build-mac]
+    timeout-minutes: 15
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel this run
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+          # Until GitHub has cancelled it, this job included.
+          sleep 120

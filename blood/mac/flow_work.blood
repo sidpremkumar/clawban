@@ -85,7 +85,7 @@ priv fn Window.leaves_work(mut w: Window, place: screens.work.Place) {
 }
 
 /// A card opens its page here. All that needs the board around it, such as a new session in a column, leads to the board.
-priv fn Window.heed_column(mut w: Window, out: screens.board.Out) {
+fn Window.heed_column(mut w: Window, out: screens.board.Out) {
     // Also once no board is on show: then it closes.
     if out is .Box { slot, order } { return w.chats.asks.push(.Box { win: .Main, slot, order: order.clone() }) }
     let Some(board) = w.work.screen.shown_board() else { return }
@@ -107,6 +107,7 @@ priv fn Window.heed_column(mut w: Window, out: screens.board.Out) {
         .Labels { pull } => w.work.labels.push((w.asks_anew(.Sources(.PullLabels { pull: pull.clone() })), pull.clone()))
         .Go(.Card(id)) => w.work.screen.opens(.Card(id))
         .Go(.Chat(id)) => w.leaves_work(.Chat(id))
+        .Go(.Inbox) => w.heads(.Some(.Board(board)), .Some(.Tab(.Inbox)))
         .Go(_) => w.heads(.Some(.Board(board)))
         .Box { .. } => ()
     }

@@ -108,7 +108,9 @@ fn spoken_line(line: DiffLine) -> str {
 
 /// The one that the keyboard is on is pressed for a comment. The others are only words: whatever takes a press is a stop for Tab.
 priv fn draw_diff_line(mut v: ui.View<PageIn>, s: PullScreen, file: u64, at: u64, t: kit.Theme) {
-    let line = shown_line(s.files.lines[file], at)
+    let raw: view DiffLine = s.files.lines[file][at]
+    let display = raw.display()
+    let line = DiffLine { kind: raw.kind, text: display.clone() }
     let (is_on, is_lit) = if s.files.cursor is .Some(c) && c.file == file { (c.at == at, at >= std.num.min(c.from, c.at) && at <= std.num.max(c.from, c.at)) } else { (false, false) }
     let (sign, tone, fill): (str, kit.Tone, Option<ui.Color>) = match line.kind {
         .Added { .. } => ("+", .Green, .Some(t.laid(t.shade(.Green), 0.14))), .Removed { .. } => ("−", .Red, .Some(t.laid(t.shade(.Red), 0.14)))
@@ -130,7 +132,8 @@ priv fn draw_diff_line(mut v: ui.View<PageIn>, s: PullScreen, file: u64, at: u64
                 v.row(name, ui.Box { w: kit.pt(t.scaled(NUMBER)), justify: .End }) { mut v => v.text("n", if number is .Some(n) { "$n" } else { "" }, t.words(mut v, .Mono, .TextFaint)) }
             }
             v.row("sign", ui.Box { w: kit.pt(t.scaled(20.0)), justify: .Center }) { mut v => if is_on { kit.symbol(mut v, "write", "plus.bubble", t.icon(.Micro), t.color(.Accent)) } else { v.text("s", sign, t.words(mut v, .Mono, tone)) } }
-            v.text_box("text", line.text.replace("\t", "    "), .Fill, .Hug, t.words(mut v, .Mono, match line.kind { .Part => .Blue, .Note => .TextFaint, _ => .Text }))
+            let shown_text = if display.contains("\t") { display.replace("\t", "    ") } else { display }
+            v.text_box("text", shown_text, .Fill, .Hug, t.words(mut v, .Mono, match line.kind { .Part => .Blue, .Note => .TextFaint, _ => .Text }))
         }
     }
 }

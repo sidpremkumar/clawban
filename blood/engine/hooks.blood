@@ -1,0 +1,95 @@
+/// Effective lifecycle hooks resolution for boards and cards in the engine.
+/// Combines repo `.clawban/hooks.json` (read fail-closed via `outside.Repos.hooks`) with per-board overrides.
+namespace engine
+
+/// Snapshot of in-memory inputs needed to resolve effective hooks on a worker thread without touching `Owner`.
+@derive(Eq) pub struct HookInput {
+    pub repo: Option<str> = .None
+    /// The board's own repository. Its override trusts only that one, not another that a card works in.
+    pub boards_repo: Option<str> = .None
+    pub board: Option<data.LifecycleHooks> = .None
+    pub trusted_repos: Vec<str> = []
+}
+
+/// Returns the primary repository path linked to a board, if any.
+pub fn board_repo_path(board: data.Board) -> Option<str> {
+    if board.t3 is .Some(t3) && !t3.value.workspace_root.trim().is_empty() { return .Some(t3.value.workspace_root.clone()) }
+    if board.rex is .Some(rex) && !rex.value.repo_path.trim().is_empty() { return .Some(rex.value.repo_path.clone()) }
+    .None
+}
+
+/// Captures the board override, repo path, and global trusted repo list for `(board_id, card_id)`.
+/// Returns `.None` when `board_id` does not exist.
+pub fn hook_input_for(boards: data.Workspace, settings: data.Settings, board_id: base.Id<base.of.Board>, card_id: Option<base.Id<base.of.Card>>) -> Option<HookInput> {
+    let b: u64 = boards.boards.find_index({ one => one.value.id == board_id })?
+    let board: view data.Board = boards.boards[b].value
+    let repo: Option<str> = if card_id is .Some(cid) {
+        if boards.cards.find({ c => c.value.id == cid && c.value.board_id == board_id }) is .Some(card) {
+            crew.card_repo_path(card.value, board)
+        } else { board_repo_path(board) }
+    } else { board_repo_path(board) }
+    let board_override: Option<data.LifecycleHooks> = if board.lifecycle_hooks is .Some(kept) { .Some(kept.value.clone()) } else { .None }
+    .Some(HookInput { repo, boards_repo: board_repo_path(board), board: board_override, trusted_repos: settings.skills_now().trusted_repos })
+}
+
+/// The folder as the settings keep it: whole, without `~`, `..` and a slash at the end.
+priv fn expand_home(path: str, home: str) -> str {
+    let trimmed = path.trim()
+    let whole: str = if home.is_empty() { trimmed } else { Homes { home: home.clone() }.whole(trimmed) }
+    if whole.starts_with("/") { skills.plain_path(whole) } else { whole }
+}
+
+/// `input` for whoever doesn't know the user's folder.
+fn HookInput.at_home(input: HookInput, home: str) -> HookInput {
+    HookInput { repo: input.repo.clone().map({ move one => expand_home(one, home) }), boards_repo: input.boards_repo.clone().map({ move one => expand_home(one, home) }), trusted_repos: [expand_home(one, home) for one in input.trusted_repos], ..input.clone() }
+}
+
+/// Effective trust level for `input`: explicit board override wins for the board's own repository, else global `trusted_repos`, else `Untrusted`.
+pub fn trust_for(input: HookInput, home: str) -> data.RepoTrust {
+    if input.board is .Some(b) && b.repo_trust is .Some(explicit) {
+        let is_boards: bool = if input.repo is .Some(one) && input.boards_repo is .Some(own) { expand_home(one, home) == expand_home(own, home) } else { input.repo.is_none() }
+        if explicit == .Untrusted || is_boards { return explicit }
+    }
+    let .Some(raw) = input.repo else { return .Untrusted }
+    let normalized = expand_home(raw, home)
+    for trusted in input.trusted_repos {
+        if expand_home(trusted, home) == normalized { return .Trusted }
+    }
+    .Untrusted
+}
+
+/// Resolves effective hooks from in-memory inputs alone (used when no repo is linked).
+pub fn resolve_hooks_memory(input: HookInput, home: str) -> data.EffectiveHooks {
+    let trust = trust_for(input, home)
+    let repo_path: Option<str> = if input.repo is .Some(r) { .Some(expand_home(r, home)) } else { .None }
+    data.resolve_hooks(data.ResolveHooksInput {
+        repo: .None, board: input.board.clone(), trust, repo_path, repo_file_found: false, repo_error: .None
+    })
+}
+
+/// Resolves effective hooks, reading `.clawban/hooks.json` fail-closed through `outside.Repos.hooks` when a repo is linked.
+pub fn resolve_hooks_for(input: HookInput, home: str) -> data.EffectiveHooks needs { outside.Repos } {
+    let trust = trust_for(input, home)
+    let .Some(raw) = input.repo else {
+        return data.resolve_hooks(data.ResolveHooksInput {
+            repo: .None, board: input.board.clone(), trust, repo_path: .None, repo_file_found: false, repo_error: .None
+        })
+    }
+    let repo_path = expand_home(raw, home)
+    match (try outside.Repos.hooks(repo_path, trust)) {
+        .Ok(repo_hooks) => data.resolve_hooks(data.ResolveHooksInput {
+            repo: .Some(repo_hooks), board: input.board.clone(), trust, repo_path: .Some(repo_path), repo_file_found: true, repo_error: .None
+        })
+        .Err(why) => {
+            if why.fault == .NotFound {
+                data.resolve_hooks(data.ResolveHooksInput {
+                    repo: .None, board: input.board.clone(), trust, repo_path: .Some(repo_path), repo_file_found: false, repo_error: .None
+                })
+            } else {
+                data.resolve_hooks(data.ResolveHooksInput {
+                    repo: .None, board: input.board.clone(), trust, repo_path: .Some(repo_path), repo_file_found: true, repo_error: .Some(why.why.clone())
+                })
+            }
+        }
+    }
+}

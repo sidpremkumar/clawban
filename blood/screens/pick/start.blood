@@ -11,6 +11,8 @@ pub struct Offer { pub models: Vec<data.Named> = [], pub set: Option<data.T3Mode
     pub worktree: Option<bool> = .None, pub skips_ticket: bool = false
     /// Which command line runs in Rex, and its model.
     pub rex: Option<data.RexChoice> = .None
+    /// Optional reusable agent persona id.
+    pub persona_id: Option<str> = .None
 }
 
 /// The model it would start with now, and what is set on that. `.None` when only T3 knows.
@@ -52,6 +54,7 @@ pub fn Choices.start(c: Choices, runtime: data.Runtime, has_ticket: bool, extra:
     data.Start {
         prompt: if extra.trim() == "" { .None } else { .Some(extra.trim().clone()) }, runtime: c.runtime, worktree: c.worktree, from_ticket: has_ticket && !c.skips_ticket
         model: if in_t3 { c.model.clone() } else { .None }, options: if in_t3 { c.options.clone() } else { [] }, rex: if in_t3 { .None } else { c.rex.clone() }
+        persona_id: c.persona_id.clone()
     }
 }
 

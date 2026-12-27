@@ -218,3 +218,17 @@ test "on a review board a file is marked viewed, which folds it, and a folder co
     }
     std.test.assert_eq("all open again", spots(d), "H0 t1 0 1 2 3 4 t0 5 6 H1 0 1 2 t2 H2 - H3 -")
 }
+
+test "files past the line budget auto-fold and parse lazily when unfolded" {
+    let big = "@@ -0,0 +1,1600 @@\n${"+line\n".repeat(1_600)}"
+    let page = data.PullPage {
+        files: [a_file("first.rs", .Some(big)), a_file("second.rs", .Some("@@ -1 +1,2 @@\n a\n+b"))]
+        ..a_page()
+    }
+    let d = on_files(page)
+    // File 0 stays open; file 1 exceeds AUTO_FOLD_LINES so it starts folded and unparsed.
+    assert d.a.s.files.parsed == [true, false] && d.a.s.files.shut == ["second.rs"]
+    // Clicking file 1 in the file tree unfolds it and parses its patch on demand.
+    d.press("second.rs, changed")
+    assert d.a.s.files.parsed == [true, true] && d.a.s.files.shut.is_empty() && d.a.s.files.lines[1].len() == 3
+}

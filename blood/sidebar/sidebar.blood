@@ -91,6 +91,8 @@ pub struct Sidebar {
     pub unlinked: u64 = 0
     /// All reviews that wait, on a board or not.
     pub reviews: u64 = 0
+    /// Whether Reviews is enabled in settings; when false, hides the Reviews top nav row.
+    pub reviews_enabled: bool = true
     /// What counts as waiting now: a card that a coordinator has doesn't until its time is over. Whoever owns the window sets it
     /// each minute and when something happened; the sidebar reads no clock.
     pub now: base.Moment = base.Moment { ms: 0 }
@@ -176,9 +178,16 @@ priv fn top_of(list: kit.Scroll, rows: Vec<Row>, page: data.BoardsPage) -> str {
 /// The least a row can be high; the layout finds out how high it is.
 priv const GUESS: f32 = 20.0
 
+/// Shows or hides the Reviews top nav item when `review.enabled` changes.
+pub fn Sidebar.set_reviews_enabled(mut s: Sidebar, on: bool) {
+    if s.reviews_enabled == on { return }
+    s.reviews_enabled = on
+    s.list(s.tops())
+}
+
 priv fn Sidebar.list(mut s: Sidebar, tops: (str, str)) {
     s.made += 1
-    s.rows = upper(s.page)
+    s.rows = upper(s.page, s.reviews_enabled)
     s.pinned = lower(s.page, s.folded)
     refill(mut s.upper, s.rows, s.page, tops.0)
     refill(mut s.lower, s.pinned, s.page, tops.1)

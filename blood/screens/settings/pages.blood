@@ -10,9 +10,10 @@ pub fn pages() -> Vec<Page> {
         ("integrations", "Integrations", "checklist", "Linear sign-in, API key, Grafana data sources, and Hex"),
         ("voice", "Voice", "mic", "What hears you and what speaks to you"),
         ("skills", "Skill Packs", "sparkles", "What your agents know, and which repositories you trust"),
+        ("personas", "Agent Personas", "person.2.fill", "Named roles for your agents, with their own words, default model, and medallion"),
         ("links", "Links", "link", "Where pasted PRs, pull requests, and Linear tickets open"),
         ("captain", "Captain & Daily", "text.bubble", "Standing captain instructions, mission stages, and daily Due Today boards"),
-        ("reviews", "Reviews", "arrow.triangle.pull", "Your own review buttons, review bots, and how PRs merge"),
+        ("reviews", "Reviews", "arrow.triangle.pull", "Turn Reviews on or off, filter what GitHub loads, chunk size, bots, buttons, and how PRs merge"),
         ("t3", "T3 Code & Models", "terminal", "T3 Code CLI, thread control, and default thread models"),
         ("rex", "Rex Runtime", "bolt.fill", "Local Rex terminal runtime, readiness checks, repos, and CLI defaults"),
         ("mcp", "MCP", "server.rack", "Local MCP bridge registration for Claude Code, Codex, and other clients"),
@@ -71,6 +72,7 @@ fn Screen.note(s: Screen, section: str) -> str {
             "Hold $hold and speak, and let go: the words come into the Clawban bar, and only your own press does what they say. Apple's speech recognition runs on this Mac alone, and your voice is never sent away.$beside$hex A program of your own hears nothing before you allow that very copy, and a command can't be entered here or in the settings file."
         }
         "skills" => "What a picked pack says goes into the prompt of every captain, minion and agent that starts from now on. A repository's packs are somebody else's instructions until you trust it: before that Clawban puts none of them into a prompt, picked or not, and they only ever go to agents that work in that repository."
+        "personas" => "A persona is a role that you give an agent when you start it on a card: its words go into the agent's prompt, and its model is used unless you pick another. Every start has its own thread, also with a persistent persona. Agents that you talk to yourself can change personas with clawban_personas; the agents of cards and boards can only read them."
         "links" => {
             let pulls = if s.value("links.pullRequests") == "\"custom\"" { "Placeholders: {owner} {repo} {number} {url} (URL-encoded). Falls back to GitHub if nothing handles the link." }
                 else { "Review and Open use the pull request app above. Right-click a PR for \"Open on GitHub\"." }
@@ -88,7 +90,7 @@ fn Screen.note(s: Screen, section: str) -> str {
         "diagnostics" => "Times board switches and the captain panel. Written to logs/perf.log in Clawban's data folder: timings and card counts only, no card text."
         "linear" => "Signs in through Linear's MCP server (mcp.linear.app) in your browser: no API key to create. Linear's MCP server can't archive, so deleting a card cancels its issue; an API key archives it. The sign-in is used over an API key when both are set. Both are saved on this Mac in a file only you can read, so updates keep them."
         "grafana" => "A data source for the canvases the captain and mates draw: they can chart Prometheus and ClickHouse queries live. Create a service account with the Viewer role in Grafana → Administration → Service accounts and paste its token. It is saved on this Mac in a file only you can read; neither the captain nor the mates ever see it, they only name queries Clawban runs. Logs and SQL databases are not queryable."
-        "hex" => "Hex is an app of its own that writes down what you say and your meetings, on this Mac (anoma.ly/hex). With its MCP server your coding agents can read the transcripts of your meetings. Only a button here adds it, to the files named beside it, or takes it out. Turning Hex off here leaves it in those files."
+        "hex" => "Hex is an app of its own that writes down what you say and your meetings, on this Mac (anoma.ly/hex/blood). With its MCP server your coding agents can read the transcripts of your meetings. Only a button here adds it, to the files named beside it, or takes it out. Turning Hex off here leaves it in those files."
         "t3" => "Thread control lets Clawban settle T3 Code's threads. It uses a session of T3 Code's that can only read and operate threads. Disconnect forgets it here; revoke it in T3 Code or with `t3 auth session revoke`."
         "rex" => if s.is_on(REX) { "The CLIs above are for boards that leave a role on Use Settings. Each board can choose its own in Board Settings." }
             else { "Runs agents in Rex's terminal panes on this Mac, with Claude Code, Codex or Antigravity. Off unless you turn it on; boards on T3 Code stay as they are." }

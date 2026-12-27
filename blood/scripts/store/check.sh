@@ -85,6 +85,10 @@ from state import *
 def is_set(x): return {k: is_set(v) for k, v in x.items() if v is not None} if isinstance(x, dict) else x
 was, now = (as_written(state(p)["settings"]) for p in sys.argv[1:])
 if now["appearance"].pop("effects", None) is not True: sys.exit("the effects aren't on at first")
+if now["review"].pop("chunkSize", None) != "50": sys.exit("review chunkSize isn't 50 at first")
+if now["review"].pop("enabled", None) is not True: sys.exit("review enabled isn't on at first")
+if now["review"].pop("filter", None) != "": sys.exit("review filter isn't empty at first")
+if now["review"].pop("scope", None) != "allOpen": sys.exit("review scope isn't allOpen at first")
 sys.exit(None if is_set(was) == now else "there are other differences")
 P
 }

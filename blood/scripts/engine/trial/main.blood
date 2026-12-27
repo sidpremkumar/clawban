@@ -39,6 +39,7 @@ layer NoGitHub: outside.GitHub {
     fn look(pulls: Vec<str>) -> Vec<data.Pull> fails { outside.Failed } { fail nothing() }
     fn find(folder: str, branches: Vec<str>) -> Vec<data.Pull> fails { outside.Failed } { fail nothing() }
     fn search(query: str) -> outside.FoundPulls fails { outside.Failed } { fail nothing() }
+    fn search_chunk(query: str, limit: u64, after: Option<str>) -> outside.FoundPulls fails { outside.Failed } { fail nothing() }
     fn open(pull: str) -> data.PullPage fails { outside.Failed } { fail nothing() }
     fn act(pull: str, what: data.PullAct) fails { outside.Failed } { fail nothing() }
     fn run(pull: str, command: str) -> str fails { outside.Failed } { fail nothing() }
@@ -87,6 +88,7 @@ layer NoRepos: outside.Repos, outside.RexHooks, outside.Restarts, engine.Passes,
     fn can_remove(worktree: str, why: outside.Going) fails { outside.Failed } { fail nothing() }
     fn remove(worktree: str, why: outside.Going, allowed: Option<str>) fails { outside.Failed } { fail nothing() }
     fn set_clove(folder: str, on: bool) fails { outside.Failed } { fail nothing() }
+    fn hooks(folder: str, trust: data.RepoTrust) -> data.LifecycleHooks fails { outside.Failed } { fail outside.failed(.NotFound, "No .clawban/hooks.json in this repository.") }
     fn hook(cli: data.RexCli) -> data.HookState fails { outside.Failed } { fail nothing() }
     fn set_hook(cli: data.RexCli, on: bool) fails { outside.Failed } { fail nothing() }
     fn of(thread: base.TextId<base.of.Thread>) -> data.Restarted fails { outside.Failed } { fail nothing() }
@@ -120,8 +122,8 @@ layer NoHex: outside.Dictation {
 layer NoVoice: outside.VoicePrograms {
     fn check(tool: outside.VoiceTool) -> Option<outside.VoiceCopy> fails { outside.Failed } { fail nothing() }
     fn allow(copy: outside.VoiceCopy) fails { outside.Failed } { fail nothing() }
-    fn hear(tool: outside.VoiceTool) -> str fails { outside.Failed } { fail nothing() }
-    fn speak(tool: outside.VoiceTool, text: str) fails { outside.Failed } { fail nothing() }
+    fn hear(tool: outside.VoiceTool, model: data.VoiceSttModel) -> str fails { outside.Failed } { fail nothing() }
+    fn speak(tool: outside.VoiceTool, text: str, voice: data.VoiceTtsVoice) fails { outside.Failed } { fail nothing() }
 }
 layer Utc: engine.Zone { fn minutes() -> i64 { 0 } }
 

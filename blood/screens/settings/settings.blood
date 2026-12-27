@@ -9,6 +9,7 @@ priv const LIT_MS: i64 = 1400
 /// The long texts, which are native boxes, each in the slot after `Screen.slot`.
 pub const LONG: [str; 2] = ["captain.instructions", "dueToday.instructions"]
 const TEMPLATE: str = "links.pullRequestTemplate"
+const REVIEW_FILTER: str = "review.filter"
 /// How the menus that aren't a setting's are called: a button's icon and a kind's colour, each before its id.
 const ICON_OF: str = "icon of "
 const COLOUR_OF: str = "color of "
@@ -24,6 +25,8 @@ const COLOUR_OF: str = "color of "
     HexSite
     /// Lets the user pick a folder; what they picked goes to `Screen.picked`.
     PickRepo
+    /// Speaks a short local phrase to verify the selected text-to-speech backend and voice.
+    TestVoice
 }
 
 @derive(Eq) pub enum Out {
@@ -74,6 +77,7 @@ pub enum In {
     Search { what: kit.FieldIn }
     ClearSearch, Ask
     Template { what: kit.FieldIn }
+    ReviewFilter { what: kit.FieldIn }
     /// What was done in the native box of `LONG[at]`, and that Tab came to it.
     Typed { at: u64, heard: kit.composer.Heard }
     Focus { at: u64 }
@@ -88,6 +92,7 @@ pub enum In {
     /// Into the list of a setting, or out of it.
     Flip { key: str, one: str }
     Act(ActionIn)
+    Persona(PersonaIn)
     Colour { what: kit.ColourIn }
     Wish(Wish)
     Before { act: data.BeforeAct }
@@ -118,6 +123,8 @@ pub struct Screen {
     texts: Vec<Text>
     template: ui.TextField = ui.TextField {}
     template_changed: bool = false
+    review_filter: ui.TextField = ui.TextField {}
+    review_filter_changed: bool = false
     /// Counts keys, so that only the pause after the last one saves.
     keys: u64 = 0
     query: ui.TextField = ui.TextField {}
@@ -148,6 +155,10 @@ pub struct Screen {
     actions_from: str = ""
     actions_changed: bool = false
     board_actions: Vec<json.Kept<data.ReviewAction>> = []
+    personas: Vec<PersonaRow> = []
+    personas_from: str = ""
+    personas_changed: bool = false
+    editing_persona: Option<str> = .None
     before: data.BeforePage = data.BeforePage {}
 }
 
@@ -197,6 +208,7 @@ fn Screen.menu_of(s: Screen) -> Menu {
         return Menu { title: "Icon", choices, now }
     }
     if s.menu == ARGS { return Menu { title: "CLI", choices: arg_choices(), now: s.agents.cli.word() } }
+    if s.menu.starts_with(PERSONA_MODEL_OF) { return s.persona_model_menu(s.menu[PERSONA_MODEL_OF.len()..]) }
     if s.menu.starts_with(MODEL_OF) { return s.models_menu(s.menu[MODEL_OF.len()..]) }
     let one = setting(s.menu)
     if s.menu == THEME { for tile in s.tiles { choices.push((std.json.encode<str>(tile.offer.id), tile.offer.name.clone())) } } else { choices = s.choices(one) }
@@ -204,7 +216,14 @@ fn Screen.menu_of(s: Screen) -> Menu {
 }
 
 /// What there is to choose from, with a word at each app that isn't on this Mac. It can be chosen all the same: the link then opens elsewhere.
-fn Screen.choices(s: Screen, row: tables.Setting) -> Vec<(str, str)> { [(value.clone(), if s.around.lacks.contains(words) { "$words (not installed)" } else { words.clone() }) for (value, words) in row.choices] }
+fn Screen.choices(s: Screen, row: tables.Setting) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for (value, words) in row.choices {
+        if row.key == "voice.sttModel" && s.value("voice.sttBackend") == "\"whisper_cpp\"" && value == "\"parakeet_tdt\"" { continue }
+        out.push((value.clone(), if s.around.lacks.contains(words) { "$words (not installed)" } else { words.clone() }))
+    }
+    out
+}
 
 /// The value of a setting as JSON. One that nobody set is `null`.
 fn Screen.value(s: Screen, key: str) -> str { s.now.get_cloned_str(key) ?? "null" }
@@ -227,6 +246,7 @@ pub fn Screen.show(mut s: Screen, page: data.SettingsPage, revision: u64) {
     let whole = page.settings.clone()
     whole.voice = .Some(json.keep(whole.voice_now()))
     whole.skills = .Some(json.keep(whole.skills_now()))
+    whole.personas = .Some(json.keep(whole.personas_now()))
     let all = std.json.decode<std.json.Value>(std.json.encode(whole)) ?? return
     for one in tables.settings() {
         let value = value_at(all, one.key.split("."), 0)
@@ -246,7 +266,9 @@ priv fn Screen.fill(mut s: Screen) {
         if !s.texts[i].changed && s.texts[i].draft.text != text { s.texts[i].draft.set(text) }
     }
     if !s.template_changed && s.template.value != s.text(TEMPLATE) { s.template.set(s.text(TEMPLATE)) }
+    if !s.review_filter_changed && s.review_filter.value != s.text(REVIEW_FILTER) { s.review_filter.set(s.text(REVIEW_FILTER)) }
     s.fill_actions()
+    s.fill_personas()
     s.fill_tiles()
     s.order()
 }
@@ -266,9 +288,14 @@ pub fn Screen.answered(mut s: Screen, key: str, why: str) {
     if left <= 1 { s.now.insert(key.clone(), s.saved.get_cloned_str(key) ?? "null") }
     if long_at(key) is .Some(i) { s.texts[i].changed = true }
     if key == TEMPLATE { s.template_changed = true }
+    if key == REVIEW_FILTER { s.review_filter_changed = true }
     if key == ACTIONS {
         s.actions_changed = true
         s.actions_from = ""
+    }
+    if key == PERSONAS {
+        s.personas_changed = true
+        s.personas_from = ""
     }
     if key == MODE { s.fill_tiles() }
 }
@@ -289,7 +316,9 @@ fn Screen.save(mut s: Screen) {
         if std.mem.replace(mut s.texts[i].changed, false) { s.set(LONG[i], std.json.encode<str>(s.texts[i].draft.text)) }
     }
     if std.mem.replace(mut s.template_changed, false) { s.set(TEMPLATE, std.json.encode<str>(s.template.value)) }
+    if std.mem.replace(mut s.review_filter_changed, false) { s.set(REVIEW_FILTER, std.json.encode<str>(s.review_filter.value.trim().clone())) }
     s.save_actions()
+    s.save_personas()
 }
 
 fn Screen.typed_one(mut s: Screen, mut cmds: ui.Cmds<In>) {
@@ -368,7 +397,7 @@ pub fn Screen.search_id(s: Screen) -> ui.Id { s.at.child("rail").child("find").c
 
 pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
     // A page isn't to go away under someone who writes there.
-    if input is .Entry { .. } | .Template { .. } | .Typed { .. } | .Act(_) { s.asked.leads = false }
+    if input is .Entry { .. } | .Template { .. } | .ReviewFilter { .. } | .Typed { .. } | .Act(_) | .Persona(_) { s.asked.leads = false }
     match move input {
         .Page { id } => {
             s.save()
@@ -398,7 +427,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             let choices = s.menu_of().choices
             if ix < choices.len() {
                 let value = choices[ix].0.clone()
-                if s.menu.starts_with(ICON_OF) { s.pick_icon(s.menu[ICON_OF.len()..].clone(), value) } else if s.menu.starts_with(MODEL_OF) { s.pick_model(s.menu[MODEL_OF.len()..].clone(), value) } else if s.menu == ARGS { s.pick_args(value) } else { s.set(s.menu.clone(), value) }
+                if s.menu.starts_with(ICON_OF) { s.pick_icon(s.menu[ICON_OF.len()..].clone(), value) } else if s.menu.starts_with(PERSONA_MODEL_OF) { s.pick_persona_model(s.menu[PERSONA_MODEL_OF.len()..].clone(), value) } else if s.menu.starts_with(MODEL_OF) { s.pick_model(s.menu[MODEL_OF.len()..].clone(), value) } else if s.menu == ARGS { s.pick_args(value) } else { s.set(s.menu.clone(), value) }
             }
         }
         .Search { what: .Change { change } } => {
@@ -422,6 +451,12 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             s.typed_one(mut cmds)
         }
         .Template { .. } => s.save()
+        .ReviewFilter { what: .Change { change } } => {
+            let _ = s.review_filter.apply_change(change)
+            s.review_filter_changed = true
+            s.typed_one(mut cmds)
+        }
+        .ReviewFilter { .. } => s.save()
         .Typed { at, heard } => if at < s.texts.len() {
             let was = s.texts[at].draft.text.clone()
             let leaves = heard is .Blur
@@ -452,6 +487,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         .Bot { login } => s.flip_bot(login)
         .Flip { key, one } => s.flip(key, one)
         .Act(what) => s.act(move what, mut cmds)
+        .Persona(what) => s.on_persona(move what, mut cmds)
         .Colour { what } => s.colour(move what)
         .Wish(wish) => s.outs.push(.Wish(wish))
         .Before { act } => s.outs.push(.Do(.Crew(.FromBefore(act))))

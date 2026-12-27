@@ -117,8 +117,11 @@ priv fn draw_section(mut v: ui.View<In>, s: Screen, one: tables.Section, t: kit.
 priv const PLACED: u64 = 5
 priv fn place_of(key: str) -> u64 {
     match key {
-        "appearance.theme" | "rex.enabled" => 0, "appearance.mode" | "review.mergeMethod" | "appearance.effects" => 1, "appearance.roleColors" | "links.pullRequestTemplate" | "reminders.afterHours" | "review.actions" | "voice.spokenAcks" => 3
-        "appearance.loudWorkingCards" => 4, _ => 2
+        "appearance.theme" | "rex.enabled" | "review.enabled" | "voice.holdKey" | "voice.sttBackend" => 0
+        "appearance.mode" | "appearance.effects" | "review.scope" | "review.filter" | "review.chunkSize" | "voice.sttModel" => 1
+        "appearance.roleColors" | "links.pullRequestTemplate" | "reminders.afterHours" | "review.actions" | "voice.ttsVoice" => 3
+        "appearance.loudWorkingCards" | "voice.spokenAcks" => 4
+        _ => 2
     }
 }
 
@@ -128,8 +131,11 @@ fn Screen.has_row(s: Screen, row: tables.Setting) -> bool {
         "links.pullRequestTemplate" => s.value("links.pullRequests") == "\"custom\""
         "reminders.afterHours" => s.is_on("reminders.waitingThreads")
         "rex.defaultCli.captain" | "rex.defaultCli.card" | "rex.defaultCli.minion" => s.is_on("rex.enabled")
+        "review.scope" | "review.filter" | "review.chunkSize" | "review.mergeMethod" | "review.bots" | "review.actions" => s.is_on("review.enabled")
         "appearance.mode" => screens.theme.has_looks(s.text(THEME), s.known)
         "grafana.url" => !s.is_unreadable(.Grafana)
+        "voice.sttModel" => s.value("voice.sttBackend") is "\"whisper_cpp\"" | "\"mlx_audio\""
+        "voice.ttsVoice" => s.value("voice.ttsBackend") == "\"mlx_audio\""
         "voice.spokenAcks" => s.value("voice.ttsBackend") != "\"off\""
         "app.betaUpdates" => s.around.updates is .Some(_)
         _ => is_drawn(row)
@@ -137,7 +143,7 @@ fn Screen.has_row(s: Screen, row: tables.Setting) -> bool {
 }
 
 /// The settings with a row of their own; those of the pages T3 Code and Rex get theirs with them.
-priv const OWN: [str; 9] = [TEMPLATE, "missions.maxParallelStages", THEME, COLOURS, "grafana.url", ACTIONS, "review.bots", PACKS, TRUSTED]
+priv const OWN: [str; 11] = [TEMPLATE, REVIEW_FILTER, "missions.maxParallelStages", THEME, COLOURS, "grafana.url", ACTIONS, "review.bots", PACKS, TRUSTED, PERSONAS]
 
 /// Whether its kind alone says how it is drawn, or it has a row of its own.
 fn is_drawn(row: tables.Setting) -> bool { row.kind == "bool" || row.choices.len() > 0 || OWN[..].any({ key => key == row.key }) || long_at(row.key) is .Some(_) }
@@ -147,6 +153,7 @@ priv fn draw_row(mut v: ui.View<In>, s: Screen, row: tables.Setting, t: kit.Them
         if row.key == THEME { draw_theme(mut v, s, row.title, t) } else if row.key == MODE { draw_mode(mut v, s, row, t) } else if row.key == COLOURS { draw_colours(mut v, s, t) }
         else if row.key == "grafana.url" { draw_address(mut v, s, row.title, t) } else if row.key == ACTIONS { draw_actions(mut v, s, t) } else if row.key == "review.bots" { draw_bots(mut v, s, row.title, t) }
         else if row.key == PACKS { draw_packs(mut v, s, row.title, t) } else if row.key == TRUSTED { draw_trusted(mut v, s, row.title, t) }
+        else if row.key == PERSONAS { draw_personas(mut v, s, row.title, t) }
         else if row.kind == "bool" {
             let on = s.is_on(row.key)
             kit.toggle(mut v, "control", row.title, kit.ToggleLook { on }, t, .Set { key: row.key.clone(), value: if on { "false" } else { "true" } })
@@ -157,6 +164,10 @@ priv fn draw_row(mut v: ui.View<In>, s: Screen, row: tables.Setting, t: kit.Them
         } else if row.key == "missions.maxParallelStages" { draw_stages(mut v, s, row, t) } else if row.key == TEMPLATE {
             v.text("name", row.title, t.words(mut v, .Body, .TextDim))
             kit.field(mut v, "control", row.title, s.template, kit.FieldLook { hint: "myapp://pr/{owner}/{repo}/{number}", role: .Mono, all_keys: true }, t, { move what => In.Template { what: move what } })
+        } else if row.key == REVIEW_FILTER {
+            v.text("name", row.title, t.words(mut v, .Body, .TextDim))
+            kit.field(mut v, "control", row.title, s.review_filter, kit.FieldLook { hint: "-author:app/dependabot label:needs-review", role: .Mono, all_keys: true }, t, { move what => In.ReviewFilter { what: move what } })
+            v.text("note", row.about, t.words(mut v, .Meta, .TextFaint))
         } else if long_at(row.key) is .Some(at) {
             s.texts[at].draft.draw_plain("control", s.slot + at.to_u32(), if at == 0 { 5 } else { 4 }, t, mut v, .Focus { at })
         }
@@ -241,6 +252,15 @@ priv fn draw_after(mut v: ui.View<In>, s: Screen, section: str, t: kit.Theme) {
         "rex" => draw_rex(mut v, s, t)
         "mcp" => draw_mcp(mut v, s, t)
         "usage" => draw_usage(mut v, s, t)
+        "voice" => {
+            let key_sign: str = (std.json.decode<data.VoiceHoldKey>(s.value("voice.holdKey")) ?? data.VoiceHoldKey.Option).sign()
+            v.text("voice-local", "Runs 100% locally on this Mac. Hold $key_sign to speak; press Esc or hold $key_sign again to interrupt.", t.words(mut v, .Meta, .TextFaint))
+            if s.value("voice.ttsBackend") != "\"off\"" {
+                v.row("voice-buttons", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    kit.button(mut v, "test-voice", "Test Voice", kit.ButtonLook {}, t, .Wish(.TestVoice))
+                }
+            }
+        }
         "models" => draw_models(mut v, s, t.scaled(MENU), t)
         "dueToday" => {
             v.row("buttons", ui.Box { align: .Center, gap: 8.0 }) { mut v =>

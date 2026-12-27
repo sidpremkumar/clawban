@@ -3,15 +3,15 @@
 namespace mcp
 
 /// Prose from outside wherever it stands.
-const PROSE: [str; 21] = [
+const PROSE: [str; 22] = [
     "notes", "description", "detail", "failure", "last_failure_signature", "text", "question", "answer", "reply", "why", "sync_error", "pr_label_error"
-    "post_error", "goal", "plan", "brief", "reason", "limit_reason", "proof_signal", "replacement_text", "evidence"
+    "post_error", "goal", "plan", "brief", "reason", "limit_reason", "proof_signal", "replacement_text", "evidence", "pr_markdown"
 ]
 /// Lists, however deep, whose every text is prose. The last three are what a query found; a board's columns are no texts, so their names
 /// stay.
 const PROSE_LISTS: [str; 8] = ["findings", "disagreements", "citations", "agent_defaults", "waiting_on_user", "columns", "series", "rows"]
 /// Under these a `summary` is prose. Under `subtasks` it is Clawban's own count.
-const PROSE_SUMMARIES: [str; 8] = ["open", "resolved", "inbox", "checks", "review", "lenses", "amendments", "loop_state"]
+const PROSE_SUMMARIES: [str; 10] = ["open", "resolved", "inbox", "checks", "review", "lenses", "amendments", "loop_state", "checkpoint", "checkpoints"]
 
 priv fn has(names: [str], name: str) -> bool { names.any({ one => one == name }) }
 
@@ -20,7 +20,7 @@ priv fn is_prose(key: str, under: str, text: str) -> bool {
         // Clawban's own word for a proof nobody has given.
         "proof" => text != "missing"
         "summary" => has(PROSE_SUMMARIES, under)
-        "label" => under == "options"
+        "label" => under == "options" || under == "checkpoint" || under == "checkpoints"
         "title" => under == "other_requests" || under == "pull"
         _ => has(PROSE, key)
     }

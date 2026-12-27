@@ -22,7 +22,12 @@ fn Phone.show_tray(mut p: Phone) {
 /// What it needs beside the pages the phone has anyway. The missions are for the message board.
 fn Phone.tray_reads(p: Phone) -> Vec<data.Read> {
     if p.wall.is_some() && p.on is .Some(board) { return [.Board(board), .Missions(board)] }
-    if p.is_with_captain() { [r.clone() for r in p.tray.reads() if !(r is .Missions(_))] } else { [] }
+    if p.is_with_captain() {
+        // All that waits on the user on this board, as the number in the list of boards counts it.
+        let out: Vec<data.Read> = [r.clone() for r in p.tray.reads() if !(r is .Missions(_))]
+        out.push(.NeedsYou)
+        out
+    } else { [] }
 }
 
 fn Phone.in_tray(mut p: Phone, move what: screens.inbox.In, mut cmds: ui.Cmds<In>) {
@@ -40,6 +45,8 @@ fn Phone.heed_tray(mut p: Phone) {
             .Show(.Link { url }) => p.follow(url)
             .Say { text } => p.says.push(text.clone())
             .Copy { text } => p.copies.push(text.clone())
+            .Show(.Mission { board, mission }) => p.go(.Captain, .Some(board), .None, .Some(mission))
+            .Show(.Pull { url }) => p.link(url)
             // The box is the Mac's, for the message board, and the inbox sends nobody anywhere else.
             .Box { .. } | .Show(_) => {}
         }

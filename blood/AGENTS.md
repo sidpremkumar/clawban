@@ -8,7 +8,8 @@ That one is in git's history, and so are the trials that answered "can Blood do 
 ```sh
 blood/scripts/check.sh                                       # what every change has to pass, as far as it needs it; names what it left out
 blood/scripts/check.sh --all                                 # with all of them
-blood/scripts/check.sh --release                             # what the release job runs: the facts, check, lint, build, pack and recover. The rest is run by hand before
+blood/scripts/check.sh --release                             # what the release job runs: check, lint, the build, publishing, pack and recover
+blood/scripts/check.sh --slow                                # what slow.yml runs after a release: the other slow steps alone, two at a time
 blood/scripts/store/check.sh                                 # after a change to store, files, json or data's records: boards as the older app left them, and 40 kills
 blood/scripts/engine/check.sh                                # check.sh runs it after a change to what the engine is built from: kills the engine 100 times while it saves, and all of the next line, a minute
 blood/scripts/engine/trial/check.py                          # after a change to how the engine's program begins or ends: the same order with nothing outside, and a first start on an older folder killed before each change. A minute
@@ -176,6 +177,7 @@ blood --db build/db/build build ios.host --emit staticlib --target ios-sim-arm64
 | `t.color(.Card)` | A `kit.Tone` as a `ui.Color`. The table with dark and light side by side is `kit/theme/tones.blood` |
 | `t.traits`, `kit.glow`, `kit.ground`, `kit.weather`, `kit.creature`, `t.page()`, `t.named(name)` | What a theme has besides colours, from `kit/theme/traits.blood`; every one but Blood and Hemo has none of it. A screen calls these and never asks which theme it is in. `shell/native/flair.m` draws them |
 | `kit.avatar`, `kit.Bearing`, `t.avatar_side(spare)` | The captain as the claw of the app's icon, alive, in every theme while Effects is on. `shell/native/avatar.m` draws it with Metal, and only while something of it moves |
+| `kit.medallion`, `kit.accent_tone` | A persona's medallion, a cut stone in a frame that its seed says. `shell/native/medallion.m` draws it with the captain's engine: one picture, and a slow turn now and then while its agent works |
 | `kit.crew`, `kit.Hand` | Its crew, the icon's blocks, one for each kind of work, in one strip that `shell/native/crew.m` draws the same way. `screens/captain/crew.blood` says which work gets whom |
 | `t.dry(pun, says)` | A dry word before what an empty place says. Never in an error, a question, a button or a setting, nor in what agents read |
 | `t.font(.Body)` | A `kit.TextRole`: Title, Body, Meta, Mono, Micro. No other sizes |
@@ -244,12 +246,16 @@ of the app's own process should.
   `see WORDS` does so in the window's picture. The picture can be a few tenths of a second behind the
   tree: use it before a `shot`.
 - `check.sh` always runs the facts. The rest goes by what changed since the branch left `main` (`--base REF` for another): `blood check` and
-  lint for anything in `blood/`, the tests of each changed package and of all that use it, and the native scripts and
-  `engine/check.sh`, `mcp/check.sh`, `pack/check.sh` and `recover/check.sh` only when their files or packages changed. What it can't tell, it runs. `facts.py chosen` shows it without running.
-  **The sanitizers run only with `--all`**, for all packages: beside the rest they took half an hour more. The check of a pull request names them as left out, with the changed
+  lint for anything in `blood/`, the tests of each changed package and of all that use it, and the build. What it can't tell, it runs. `facts.py chosen` shows it without running.
+  **The sanitizers run only with `--all`**, for all packages: beside the rest they took half an hour more. `--sanitizers` runs them alone, which `main` does once a day
+  (`docs/releasing.md`, "The sanitizers, once a day"). The check of a pull request names them as left out, with the changed
   packages that have native code. If you change native code, run `scripts/facts.py tests asan PACKAGE..` and `ubsan` for those yourself, and say so in the PR.
+  The slow steps beside the tests (`MOVED` in `facts.py`) a pull request leaves to `main`, where the release check runs publishing, pack and recover,
+  and `slow.yml` the others after a release, two at a time and giving way to any other check, unless it changes their own scripts (`OWN` there; `docs/releasing.md`, "What a PR's check leaves to `main`"). If you change what one of them
+  checks, run it yourself (`scripts/bar_test.sh`, `scripts/drive/box_tests.sh`, `scripts/engine/check.sh` ..), and say so in the PR.
 - `scripts/grouped.py` runs the tests in three groups side by side, each with a database of its own, `build/db/test-1` to `-3`. It is red unless every test in the
-  source ran in exactly one of them, and says how many ran and how many Blood took over from an earlier run. With `--all`, `--asan` and `--ubsan` begin after them. A test stands in a file that ends with `_tests.blood`.
+  source ran in exactly one of them, and says how many ran and how many Blood took over from an earlier run. Three were the fastest: all tests, alone and from nothing on a
+  developer's Mac, took 16.1 minutes in one group, 15.9 in two, 8.9 in three and 11.0 in four. `CLAWBAN_TEST_GROUPS=N` measures another number. With `--all`, `--asan` and `--ubsan` begin after them. A test stands in a file that ends with `_tests.blood`.
 - `scripts/not-on-27.txt` names the tests that aren't run on macOS 27, which the build Mac has. Whoever mends one takes its line out.
 - Tests don't run Objective-C: play a case for that.
 
@@ -287,6 +293,7 @@ answer is exit 0, or exit 1 with the reason:
   what the check of a large change takes, with nothing built before: it keeps most of 12 cores busy by itself, so more places give no more
   checks in an hour, only less waiting for the small ones. Two large ones swap on a Mac with 36 GB, and stay green.
   A Mac can have another number: `CLAWBAN_CHECK_PLACES`, or else the number in `~/Library/Caches/clawban-blood-trials/places`, goes before the count.
+  With `CLAWBAN_CHECK_FIRST=1` a check goes before the others that wait, and with `CLAWBAN_CHECK_GIVES_WAY=FILE` it gives its place to any that waits.
 - **A check shares nothing with another one but the Mac.** Build output goes into `blood/build`, temporary files into a folder made with `mktemp`, ports are
   those that macOS picks, and whatever is kept under a name for the whole Mac (settings, a pasteboard, a job) has this run's own number in the name.
 - **Nothing is skipped or shortened for that, and no test gets a looser time limit.** Put `(timed)` in the name of a test that

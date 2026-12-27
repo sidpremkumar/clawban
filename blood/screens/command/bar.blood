@@ -51,6 +51,8 @@ pub enum Out {
     /// For the engine. `went` hears how it went, by the same number.
     Do { n: u64, command: data.Command, origin: data.CommandOrigin }
     Say { text: str }
+    /// Interrupts any active speech playback or pending spoken answer.
+    Hush
     Allow
 }
 
@@ -76,6 +78,8 @@ pub struct Bar {
     pub voice: Voice = .Off
     /// Clawban is saying something.
     pub speaks: bool = false
+    /// A spoken question is waiting for BloodDB memory / World Graph to finish loading before speaking its answer.
+    pub waits_answer: bool = false
     /// The quota that is low, such as "Codex 5% left", or "".
     pub low: str = ""
     /// What was understood so far, which stays to be read until all of it is there.
@@ -138,19 +142,33 @@ pub fn Bar.reads(s: Bar) -> Vec<data.Read> {
         if board.completed || board.today || out.len() > 2 * MOST_BOARDS { continue }
         out.append_move([data.Read.Board(board.id), .Missions(board.id)])
     }
-    // One project's memory, never two at once.
-    if s.mode() == .Ask && s.known.scope(s.words.value) is .Some(board) { out.push(.Memory(board)) }
+    // One project's memory when scoped, else active boards + World Graph for unscoped questions.
+    if s.mode() == .Ask {
+        if s.known.scope(s.words.value) is .Some(board) {
+            out.push(.Memory(board))
+        } else {
+            let count: u64 = 0
+            for board in s.known.boards.boards {
+                if board.completed || board.review.is_some() || count >= MOST_UNSCOPED_MEMORY { continue }
+                out.push(.Memory(board.id))
+                count += 1
+            }
+        }
+        out.push(.Workshop)
+    }
     out
 }
 /// How many projects are read at once.
 priv const MOST_BOARDS: u64 = 24
 
 pub fn Bar.take(mut s: Bar, read: data.Read, page: data.Page) {
+    let mem_updated = false
     match page {
         .Boards(boards) => s.known.boards = boards.clone()
         .Own(.NeedsYou(needs)) => s.known.needs = needs.clone()
         .Own(.Usage(usage)) => s.known.usage = usage.clone()
-        .Own(.Memory(memory)) => { s.known.memory.retain({ one => one.board != memory.board }); s.known.memory.push(memory.clone()) }
+        .Own(.Memory(memory)) => { s.known.memory.retain({ one => one.board != memory.board }); s.known.memory.push(memory.clone()); mem_updated = true }
+        .Own(.Workshop(ws)) => { s.known.workshop = ws.clone(); mem_updated = true }
         .Board(it) => { s.known.pages.retain({ one => one.board.id != it.board.id }); s.known.pages.push(it.clone()) }
         .Missions(it) => {
             let .Missions(board) = read else { return }
@@ -160,6 +178,13 @@ pub fn Bar.take(mut s: Bar, read: data.Read, page: data.Page) {
         _ => return
     }
     s.finds()
+    if mem_updated && s.waits_answer && s.open && s.was_heard && s.mode() == .Ask {
+        let it = s.answer()
+        if !it.is_loading {
+            s.waits_answer = false
+            s.outs.push(.Say { text: it.aloud() })
+        }
+    }
 }
 
 /// After each message, while it is open: what the window knows by itself.
@@ -195,8 +220,11 @@ pub fn Bar.on(mut s: Bar, move what: In, mut cmds: ui.Cmds<In>) {
             if s.words.value != was { s.anew(false) }
         }
         .Words { what: .Submit } => s.enters(mut cmds)
-        // One step back: from the draft to its words, and from there out.
-        .Words { what: .Escape } => if s.held.is_some() && s.held_as.is_none() { s.drops() } else { s.closes() }
+        // One step back: from the draft to its words, and from there out. Esc also hushes any active speech or pending spoken answer.
+        .Words { what: .Escape } => if s.held.is_some() && s.held_as.is_none() {
+            if s.speaks || s.waits_answer { s.waits_answer = false; s.outs.push(.Hush) }
+            s.drops()
+        } else { s.closes() }
         .Words { what: .Leave } => ()
         .Move { down } => s.moves(down)
         .Pick { i } => s.picks(i)
@@ -226,6 +254,7 @@ priv fn Bar.opens(mut s: Bar, text: str, heard: bool) {
 /// Whether the engine hasn't answered yet to what these words asked for.
 priv fn Bar.is_on_its_way(s: Bar, words: str) -> bool { s.flights.any({ one => !one.is_proposal && one.words == words }) }
 priv fn Bar.closes(mut s: Bar) {
+    if s.speaks || s.waits_answer { s.outs.push(.Hush) }
     s.open = false
     if s.voice is .Trouble(_) | .Tells(_) | .Asks(_) { s.voice = .Off }
     if s.mode() != .Do || s.was_heard { s.words.set("") }
@@ -235,6 +264,7 @@ priv fn Bar.closes(mut s: Bar) {
 /// Other words: nothing that was found or asked for the old ones counts.
 priv fn Bar.anew(mut s: Bar, heard: bool) {
     s.was_heard = heard
+    s.waits_answer = false
     s.picked = .None
     s.done = ""
     s.failed = ""
@@ -365,13 +395,17 @@ priv fn Bar.hears(mut s: Bar, voice: Voice, mut cmds: ui.Cmds<In>) {
         if !s.open { s.opens("", false) }
         cmds.focus(s.field_id())
     }
+    if voice is .Listening | .Off { s.waits_answer = false }
     let .Heard(text) = voice else { return }
     s.voice = .Off
     if text.trim() == "" { return }
     s.opens(base.one_line(text), true)
     match s.mode() {
         .Go => if s.found.ties == 1 && s.found.targets[0].leads is .Place(_) { s.leads_to(0, true) } else { s.asks_which = s.found.ties > 1 }
-        .Ask => { let it = s.answer(); if !it.is_loading { s.outs.push(.Say { text: it.aloud() }) } }
+        .Ask => {
+            let it = s.answer()
+            if it.is_loading { s.waits_answer = true } else { s.outs.push(.Say { text: it.aloud() }) }
+        }
         .Do => if s.reading() is .Cannot(why) { s.outs.push(.Say { text: why.clone() }) } else { s.proposes() }
     }
     if !s.open { return }
@@ -382,7 +416,7 @@ priv fn Bar.hears(mut s: Bar, voice: Voice, mut cmds: ui.Cmds<In>) {
 priv const LANDS_MS: i64 = 100
 
 /// The user goes away from the window, or closes it.
-pub fn Bar.leave(mut s: Bar) { s.voice = .Off; s.speaks = false; s.lands = false; s.partial = "" }
+pub fn Bar.leave(mut s: Bar) { s.voice = .Off; s.speaks = false; s.waits_answer = false; s.lands = false; s.partial = "" }
 /// A message that was typed and not sent, for the next time the app opens. One with a secret in it isn't kept.
 /// What was on its way then is told as such.
 pub fn Bar.unsent(s: Bar) -> str {

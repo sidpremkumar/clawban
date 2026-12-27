@@ -125,6 +125,10 @@ test "missions that wait on the user come first, in the board's order" {
     let r = rig(all, [card(4, "Rope", .Completed, .Some(.Look), .Some(26))])
     same(r.titles(), "B approve, D replan, F amended, G card, A build, C checks, Rope")
     for row in ["B approve, Approve, approve", "D replan, Plan, asks", "G card, Build, 1 waiting", "A build, Build"] { std.test.assert_eq(row, r.has(row), true) }
+    // One whose plan was blocked and that nobody mends says so.
+    r.a.s.steps = [.SendBack { mission: id(20), title: "A build" }]
+    r.settle()
+    assert r.has("A build, Build, blocked")
 }
 
 test "what waits is open, what is in motion or finished is folded, and a press turns it" {

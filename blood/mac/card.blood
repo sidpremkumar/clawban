@@ -35,6 +35,8 @@ struct CardHere {
     themed: u64 = 0
     /// What the page or a sheet wants to know. Each is read once.
     asks: Vec<data.Read> = []
+    /// Local checkpoint thumbnails asked of the shell, by their picture ids.
+    pictures: Vec<(u64, str)> = []
     /// As the user dragged it.
     width: f32 = screens.captain.WIDTH
     edge: kit.Edge = kit.Edge { side: .Left }
@@ -155,6 +157,15 @@ fn Window.heed_page(mut w: Window, out: screens.card.Out) {
         .App { card, .. } => w.show_app(card)
         .TakeOver { card, .. } => w.start_take_over(card, false)
         .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })
+        .Picture { path } => {
+            w.chats.last_picture += 1
+            w.card.pictures.push((w.chats.last_picture, path.clone()))
+            w.chats.asks.push(.Picture { win: .Main, id: w.chats.last_picture, path: path.clone(), most_w: 192, most_h: 120 })
+        }
+        .DropPicture { path } => {
+            for one in w.card.pictures { if one.1 == path { w.chats.asks.push(.DropPicture { win: .Main, id: one.0 }) } }
+            w.card.pictures.retain({ one => one.1 != path })
+        }
         .Box { slot, order } => w.chats.asks.push(.Box { win: .Main, slot, order: order.clone() })
         .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
         .Close => w.close_card()
@@ -164,6 +175,12 @@ fn Window.heed_page(mut w: Window, out: screens.card.Out) {
 priv fn CardHere.page_of(c: CardHere, card: base.Id<base.of.Card>) -> Option<(data.CardPage, u64)> {
     if c.page is .Some(page) && page.0.card.id == card { return .Some(page.clone()) }
     c.known.find({ it => it.0.card.id == card })
+}
+
+/// What the card's page hears of picture `id`, for its UI Proof checkpoint thumbnails.
+fn CardHere.pictured(c: CardHere, id: u64, image: Option<ui.ImageId>, w: u32, h: u32) -> Option<Msg> {
+    let one = c.pictures.find({ one => one.0 == id })?
+    .Some(.Card { what: .Page { what: .Proof { what: .Picture { path: one.1.clone(), image, w: w.to_f32(), h: h.to_f32() } } } })
 }
 
 /// Opens a sheet of a card that may not be on show. A page of it that nobody reads any more may be old, so it is read again.

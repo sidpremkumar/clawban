@@ -1,8 +1,12 @@
 #!/bin/bash
 # What a change under blood/ has to pass: always the facts, and of `blood check`, lint, the tests and the slow
-# steps those that the change against the base (origin/main) needs. It names what it left out, and what it can't tell, it runs. Usage: check.sh [--all | --release | --base REF]
-# The sanitizers, `asan` and `ubsan`, run only with --all (NOT_FOR_A_PULL in facts.py).
-# --release is what the release job runs: all but the steps that are run by hand before (NOT_FOR_A_RELEASE in facts.py).
+# steps those that the change against the base (origin/main) needs. It names what it left out, and what it can't tell, it runs.
+# Usage: check.sh [--all | --release | --slow | --sanitizers | --base REF]
+# The sanitizers, `asan` and `ubsan`, run only with --all, and alone with --sanitizers: the daily run on main. The slow steps beside the tests a pull request
+# leaves to main, unless it changes their own scripts (MOVED and OWN in facts.py). There the release check runs three of them, and the others run alone
+# with --slow, after the release (slow.yml): after the programs they start are built, two at a time, and `box` alone.
+# --release is what the release job runs: check, lint, the build, and what guards updating and coming back after a crash, publishing, pack and recover
+# (FOR_A_RELEASE in facts.py). Neither the tests, the sanitizers, the iPhone's scripts nor the other slow steps are its.
 # The slow steps run side by side, each with a database of its own, which stays for the next time.
 # It opens no window and takes no focus; scripts/drive/play.sh is for that.
 set -uo pipefail
@@ -15,7 +19,7 @@ have="$(blood --version 2>/dev/null)"
 case "$have" in "$WANTED"*) ;; *) echo "FAIL  version: wanted ${WANTED% }, found ${have:-no blood}"; exit 1 ;; esac
 # As many Blood checks at a time as this Mac has places for, each under `nice`, so that whoever works beside them keeps most of the machine.
 if [ "${1:-}" != --placed ]; then
-    case "$#${1:-}" in 0|1--all|1--release|2--base) ;; *) echo "usage: check.sh [--all | --release | --base REF]"; exit 2 ;; esac
+    case "$#${1:-}" in 0|1--all|1--release|1--slow|1--sanitizers|2--base) ;; *) echo "usage: check.sh [--all | --release | --slow | --sanitizers | --base REF]"; exit 2 ;; esac
     exec scripts/facts.py placed "$PWD/scripts/check.sh" --placed "$@"
 fi
 shift
@@ -62,7 +66,9 @@ names=() pids=()
 # In a shell of its own, as bash would keep a copy of it for a function.
 own() { (exec 9>&-; "$@"); }
 step() { local name="$1"; shift; own "$@" >"$logs/$name.log" 2>&1 & names+=("$name") pids+=($!); }
-some() { ! runs "$1" || step "$@"; }
+# With --slow, the slow steps wait until all else is done ("after" of `facts.py chosen`, MOVED there): see below.
+after=" $(sed -n 's/^after //p' <<<"$chosen") " later=()
+some() { runs "$1" || return 0; if [[ "$after" = *" $1 "* ]]; then later+=("$*"); else step "$@"; fi; }
 # `facts.py beside` stands before every step that keeps the Mac busy: it lets another check's second run go first. This is for a step that is a function here.
 beside() { export logs; export -f shows "$1"; scripts/facts.py beside bash -c "$1"; }
 # Whether a busy Mac may be why NAME failed: `test`, `box`, `guard` and the hands' scripts end with 75 then. In a sanitizer's step it may be when no more than 10
@@ -90,14 +96,15 @@ some bar scripts/bar_test.sh
 some drain scripts/drain_test.sh
 some frame scripts/frame_test.sh
 some drop scripts/drop_test.sh
-# What `check` refuses has no tests to run: the steps with tests wait for its word.
+# What `check` refuses has no tests to run. The three groups begin beside it all the same: `blood test` checks what it runs by itself, and the wait was
+# a third of the check. The sanitizers, which come after them, wait for its word.
 check() { local code=0; scripts/facts.py beside blood --db build/db/check check || code=$?; echo $code >"$logs/check.code"; return $code; }
 some check check
 some lint lint
 # shellcheck disable=SC2046 # the packages are a list
 tests() {
-    if runs check; then until [ -s "$logs/check.code" ]; do sleep 0.2; done; [ "$(cat "$logs/check.code")" = 0 ] || { echo "FAIL  not run, as check failed"; return 1; }; fi
     if [ "$1" = test ]; then local code=0; scripts/facts.py beside scripts/grouped.py $(packages test) || code=$?; echo $code >"$logs/test.code"; return $code; fi
+    if runs check; then until [ -s "$logs/check.code" ]; do sleep 0.2; done; [ "$(cat "$logs/check.code")" = 0 ] || { echo "FAIL  not run, as check failed"; return 1; }; fi
     # Not beside the three groups: all five at once are more than the build Mac can carry, and tests come too late.
     if runs test; then until [ -s "$logs/test.code" ]; do sleep 0.2; done; fi
     scripts/facts.py beside scripts/facts.py tests "$1" $(packages "$1")
@@ -130,7 +137,11 @@ for i in "${!names[@]}"; do
     fi
 done
 
-# What was only late gets one more run while no check on this Mac builds or tests, and that result counts.
+# What was only late gets one more run while no check on this Mac builds or tests, and that result counts. But in a PR's check, a box that was only
+# late again passes, as "late, not seen", with what it couldn't look at: a busy Mac is no fault of the PR. What it did see wrong still fails, and
+# so does a second late box in slow.yml, --all or wherever it runs but a PR's check.
+pull=yes; for one in "$@"; do case "$one" in --release | --slow | --all | --sanitizers) pull="" ;; esac; done
+unseen() { grep -E '^ *late |took longer than' "$1" | sed -E 's/^ *(late|FAIL) +//; s/: this Mac was too busy to look$//' | head -6 | paste -sd ';' - | sed 's/;/; /g'; }
 end=$((SECONDS + 1200))
 for name in ${again[@]+"${again[@]}"}; do
     echo "wait  $name again, when the Mac is free"
@@ -139,6 +150,8 @@ for name in ${again[@]+"${again[@]}"}; do
         failed=1; echo "FAIL  $name: not repeated within 20 minutes: $why"
     elif { alone "$name" >"$logs/$name-again.log" 2>&1 & wait $!; }; then  # Beside it, as a signal is only heard while it waits.
         echo "ok    $name, alone: $(tail -1 "$logs/$name-again.log")"
+    elif [ $? = 75 ] && [ "$name" = box ] && [ -n "$pull" ]; then
+        echo "late  box, not seen: $(unseen "$logs/box-again.log" || true), as this Mac was too busy to look, also alone"
     else
         failed=1; echo "FAIL  $name, alone"; shows "$logs/$name-again.log"
     fi
@@ -154,6 +167,40 @@ for i in "${!names[@]}"; do
     if wait "${pids[$i]}"; then echo "ok    $name: $(tail -1 "$logs/$name.log")"; else
         failed=1; echo "FAIL  $name"; shows "$logs/$name.log"
     fi
+done
+# With --slow: the slow steps, after their programs are built and all else, two at a time, and `box`, which counts frames, alone, so that none of them is
+# starved. One that was only late gets one more run, alone.
+batches=() pair=""
+for one in "${later[@]+"${later[@]}"}"; do
+    if [ "${one%% *}" = box ]; then batches+=("$one"); elif [ -z "$pair" ]; then pair="$one"; else batches+=("$pair|$one"); pair=""; fi
+done
+[ -z "$pair" ] || batches+=("$pair")
+# What was only late (hands and box can be) runs again once the others of its pair are done, by `alone` as above.
+shown() { if [ "$1" = box ] || [ "$1" = publishing ]; then sed 's/^/        /' "$2"; else shows "$2"; fi; }
+for batch in "${batches[@]+"${batches[@]}"}"; do
+    IFS='|' read -ra ones <<<"$batch"
+    names=() pids=() late=()
+    # shellcheck disable=SC2086 # NAME COMMAND.., as `some` was given it
+    for one in "${ones[@]}"; do step $one; done
+    for j in "${!names[@]}"; do
+        name="${names[$j]}"
+        wait "${pids[$j]}"; code=$?
+        if [ $code = 0 ]; then
+            echo "ok    $name: $(tail -1 "$logs/$name.log")"
+            [ "$name${GITHUB_ACTIONS:+ there}" != "box there" ] || sed 's/^/        /' "$logs/$name.log"
+        elif only_late "$logs/$name.log" "$name" $code; then
+            late+=("$name"); echo "late  $name"
+        else
+            failed=1; echo "FAIL  $name"; shown "$name" "$logs/$name.log"
+        fi
+    done
+    for name in "${late[@]+"${late[@]}"}"; do
+        echo "wait  $name again, alone"
+        end=$((SECONDS + 1200))
+        if { alone "$name" >"$logs/$name-again.log" 2>&1 & wait $!; }; then echo "ok    $name, alone: $(tail -1 "$logs/$name-again.log")"; else
+            failed=1; echo "FAIL  $name, alone"; shown "$name" "$logs/$name-again.log"
+        fi
+    done
 done
 load
 echo "      exit $failed"

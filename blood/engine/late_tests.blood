@@ -116,8 +116,8 @@ priv fn heard_in(command: data.Command) -> str {
         .Canvas(what) => match what { .Draw { .. } => "", .Publish { .. } | .Favorite { .. } | .Delete { .. } | .ForMission { .. } | .Link { .. } | .Unlink { .. } => BOARDS }
         .App(what) => match what {
             .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } | .Voice { .. } => ""
-            .Set { .. } | .SaveAgain => "the answer, which comes after the save"
-            .Look { .. } | .Open { .. } | .Reread { .. } => "the window itself"
+            .Set { .. } | .Persona(_) | .SaveAgain => "the answer, which comes after the save"
+            .Look { .. } | .Open { .. } | .Navigate { .. } | .Reread { .. } | .MorePulls { .. } => "the window itself"
         }
         .Pull(what) => match what { .Act { .. } => "", .Watch { .. } | .Unwatch { .. } => BOARDS }
         .Card(what) => match what {
@@ -125,7 +125,7 @@ priv fn heard_in(command: data.Command) -> str {
             .MoveIssue { .. } => "the log"
             .Delete { .. } => "Health"
             .Add { .. } | .Edit { .. } | .Move { .. } | .MoveToBoard { .. } | .SetParent { .. } | .SetAutoMove { .. } | .CreateTicket { .. } | .LinkIssue { .. } | .ImportIssue { .. } => BOARDS
-            .SetHandsOff { .. } | .DismissTurn { .. } | .MarkRead { .. } | .Together(_) => BOARDS
+            .SetHandsOff { .. } | .DismissTurn { .. } | .MarkRead { .. } | .RecordCheckpoint { .. } | .Together(_) => BOARDS
         }
         .Board(what) => match what {
             .Sweep { .. } => ""

@@ -164,17 +164,17 @@ fn Home.behind(s: Home, item: data.ActionItem) -> str {
 /// The buttons of an item, the main one first, and what each does.
 priv fn Home.buttons(s: Home, item: data.ActionItem) -> Vec<(str, In)> {
     let (key, open): (str, In) = (key_of(item), .Show(place_of(item)))
-    match item.what {
-        .Approve { amendment, .. } => [("Approve", .Do { key: key.clone(), act: .Approve }), (if amendment.is_some() { "Decline" } else { "Keep planning" }, .Do { key: key.clone(), act: .KeepPlanning }), ("Open", open)]
-        .SendBack { .. } => [(data.SEND_BACK, .Do { key: key.clone(), act: .KeepPlanning }), ("Open", open)]
-        .Continue { wave, stages, .. } => [("Continue to ${wave_name(wave, stages)}", .Do { key: key.clone(), act: .Continue }), ("Open", open)]
-        .Card { row, .. } => {
-            if row.needs == .Some(.Answer) { if s.asked(item) is .Some(ask) && ask.url is .Some(url) { return [("Open Page", .Show(.Page { url: url.clone() })), ("Open", open)] } }
-            else if row.needs != .Some(.Failed) { return [("Open", open), ("Dismiss", .Do { key: key.clone(), act: .Dismiss })] }
-            [("Open", open)]
-        }
-        _ => [("Open", open)]
+    let acts: Vec<(str, In)> = [(screens.sent.act_words(act, item.what), .Do { key: key.clone(), act }) for act in screens.sent.acts_of(item.what)]
+    // A look at what an agent finished comes before the word that it was looked at.
+    if item.what is .Card { row, .. } {
+        let out: Vec<(str, In)> = []
+        if row.needs == .Some(.Answer) && s.asked(item) is .Some(ask) && ask.url is .Some(url) { out.push(("Open Page", .Show(.Page { url: url.clone() }))) }
+        out.push(("Open", open))
+        out.append_move(move acts)
+        return out
     }
+    acts.push(("Open", open))
+    acts
 }
 
 priv fn draw_need(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {

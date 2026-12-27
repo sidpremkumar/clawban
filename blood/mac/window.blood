@@ -301,7 +301,13 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
             .Settings(page) => {
                 w.timings.on = page.settings.app.value.perf_timings
                 w.cards.settle(page.settings)
-                w.queue.screen.bots = page.settings.review.value.bots.clone()
+                let rev: view data.SettingsReview = page.settings.review.value
+                w.side.set_reviews_enabled(rev.enabled)
+                w.pulls.list.enabled = rev.enabled
+                w.pulls.list.scope = rev.scope
+                w.pulls.list.filter_text = rev.filter.trim().clone()
+                w.queue.screen.enabled = rev.enabled
+                w.queue.screen.bots = rev.bots.clone()
                 w.takes_settings(page, it.revision)
             }
             _ => ()
@@ -408,6 +414,10 @@ fn Window.read(mut w: Window) {
     // Its rows come with what waits, which is there already.
     if w.side.on is .Bridge { for one in w.bridge.reads() { if one != .Bridge && !reads.contains(one) { reads.push(one.clone()) } } }
     for one in w.command.bar.reads() { if !reads.contains(one) { reads.push(one.clone()) } }
+    if w.hears.wants {
+        if w.here() is .Some(here) && !reads.contains(.Memory(here)) { reads.push(.Memory(here)) }
+        if !reads.contains(.Workshop) { reads.push(.Workshop) }
+    }
     if (w.side.on is .Workshop || w.command.bar.is_open() || w.tried().is_some()) && !reads.contains(.Workshop) { reads.push(.Workshop) }
     if w.picking is .Some(threads) { reads.push(threads.clone()) }
     if w.debug is .Some(board) { reads.push(.Debug(board)) }

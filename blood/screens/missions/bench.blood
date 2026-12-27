@@ -52,6 +52,7 @@ fn mate_words(row: data.MissionRow, mate: Mate) -> (str, Option<kit.Tone>) {
     if mate.works { return ("Mate · updating", .Some(.Accent)) }
     if row.mission.questions.len() > 0 { return ("Mate · D${row.mission.next_decision_number()}", .None) }
     if row.may_approve() { return ("Mate · approve", .None) }
+    if row.mission.is_blocked() { return ("Mate · plan blocked", .None) }
     ("Mate · ready", if mate.waits { .None } else { .Some(.TextFaint) })
 }
 

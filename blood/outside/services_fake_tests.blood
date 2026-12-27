@@ -11,6 +11,10 @@ pub struct Known {
     /// Why a search for pull requests finds only some.
     pub pulls_lack: Option<Failed> = .None
     pub names: Vec<(data.Source, Vec<data.Named>)> = [], pub repos: Vec<Repo> = [], pub worktrees: Vec<Worktree> = []
+    /// Repo `.clawban/hooks.json` fixtures and explicit hook read errors, keyed by repo folder path.
+    pub repo_hooks: Map<str, data.LifecycleHooks> = Map.new(), pub repo_hooks_fails: Map<str, Failed> = Map.new()
+    /// Exact prompts handed to `FakeAgents.start`, in order.
+    pub launched_prompts: Vec<str> = []
     /// What `news` gives, from its front. With none left it doesn't know since when.
     pub news: Vec<AgentNews> = []
     /// What `start`, `save`, `make` and `query` give, each from its front.
@@ -60,7 +64,10 @@ pub layer FakeAgents(state: Shared<std.sync.Mutex<Known>>): Agents {
     }
     fn start(launch: Launch) -> data.Agent fails { Failed } {
         let _ = told(state, "agents.start ${if launch.works_in is .Rex { folder, owner, .. } { "$folder ${launch.branch ?? "-"} ${owner.agent.text} ${owner.token_file}" } else { "in T3" }}")?
-        Shared.with_mutex(state) { mut k => first(mut k.started, "a start")? }
+        Shared.with_mutex(state) { mut k =>
+            k.launched_prompts.push(launch.prompt.clone())
+            first(mut k.started, "a start")?
+        }
     }
     fn act(thread: base.TextId<base.of.Thread>, what: AgentAct, by_user: bool) fails { Failed } {
         let _ = told(state, "agents.act ${thread.text} ${std.json.encode<AgentAct>(what)}${if by_user { " by the user" } else { "" }}")?
@@ -136,6 +143,15 @@ pub layer FakeGitHub(state: Shared<std.sync.Mutex<Known>>): GitHub {
         let known: Known = told(state, "github.search $query")?
         FoundPulls { pulls: [p.pull.clone() for p in known.pulls], why: known.pulls_lack.clone() }
     }
+    fn search_chunk(query: str, limit: u64, after: Option<str>) -> FoundPulls fails { Failed } {
+        let label = if after is .Some(cursor) { "github.search $query after $cursor" } else { "github.search $query" }
+        let known: Known = told(state, label)?
+        let start: u64 = if after is .Some(cursor) { (try std.num.parse_u64(cursor)).ok() ?? 0 } else { 0 }
+        let end: u64 = std.num.min(start + std.num.max(limit, 1), known.pulls.len())
+        let pulls: Vec<data.Pull> = if start < known.pulls.len() { [known.pulls[i].pull.clone() for i in start..end] } else { [] }
+        let has_more: bool = end < known.pulls.len()
+        FoundPulls { pulls, why: known.pulls_lack.clone(), next_cursor: if has_more { .Some("$end") } else { .None }, has_more }
+    }
     fn repo(folder: str) -> str fails { Failed } { let _ = told(state, "github.repo $folder")?; "acme${folder}" }
     fn open(pull: str) -> data.PullPage fails { Failed } { told(state, "github.open $pull")?.pulls.find({ p => p.pull.url == pull }) ?? fail lacks("pull request") }
     fn act(pull: str, what: data.PullAct) fails { Failed } { let _ = told(state, "github.act $pull ${std.json.encode<data.PullAct>(what)}")? }
@@ -195,6 +211,15 @@ pub layer FakeRepos(state: Shared<std.sync.Mutex<Known>>): Repos {
         let _ = told(state, "repos.remove $worktree ${going(why)}${if allowed.is_some() && allowed == of { " with steps" } else { "" }}")?
     }
     fn set_clove(folder: str, on: bool) fails { Failed } { let _ = told(state, "repos.clove $folder $on")? }
+    fn hooks(folder: str, trust: data.RepoTrust) -> data.LifecycleHooks fails { Failed } {
+        let (found, err): (Option<data.LifecycleHooks>, Option<Failed>) = Shared.with_mutex(state) { mut k =>
+            (k.repo_hooks.lookup(folder), k.repo_hooks_fails.lookup(folder))
+        }
+        if err is .Some(why) { fail why.clone() }
+        let .Some(hooks) = found else { fail failed(.NotFound, "No .clawban/hooks.json in this repository.") }
+        if trust != .Trusted { fail refused("Repository is untrusted; .clawban/hooks.json is ignored until you trust this repository in Board Settings or Settings.") }
+        hooks
+    }
 }
 
 test "the fake says what it was asked, finds what it was given and fails where it should" {

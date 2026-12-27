@@ -258,12 +258,12 @@ test "Hex's server is written through no link, over nothing that can't be read w
         }
         std.test.assert_eq("Claude Code", std.text.join(Shared.with_mutex(desk) { mut d => d.runs.clone() }, "\n"), "mcp add --scope user hex -- /bin/blood-hex mcp\nmcp remove --scope user hex")
         Shared.with_mutex(desk) { mut d => d.has_none = true }
-        provide { Registered(here(BRIDGE)) } { assert state(.Codex, .Hex) == "Hex wasn't found on this Mac." }
+        provide { Registered(here(BRIDGE)) } { assert state(.Codex, .Hex) == data.NO_HEX }
     } }
 }
 
 test "an entry of a Hex that is no longer on this Mac is shown and taken out, and none is added or repaired" {
-    let no: str = "Hex wasn't found on this Mac."
+    let no: str = data.NO_HEX
     for (cli, entry) in [
         (data.RexCli.Codex, "[mcp_servers.hex]\ncommand = \"/bin/blood-hex\"\nargs = [\"mcp\"]\n"), (.Codex, "[mcp_servers.hex]\ncommand = \"/old\"\n")
         (.Agy, "{\"mcpServers\":{\"hex\":{\"command\":\"/bin/blood-hex\",\"args\":[\"mcp\"]}}}"), (.Claude, "{\"mcpServers\":{\"hex\":{\"command\":\"/bin/blood-hex\",\"args\":[\"mcp\"]}}}")

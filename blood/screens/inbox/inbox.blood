@@ -166,8 +166,7 @@ pub fn Inbox.take(mut s: Inbox, page: data.Page) {
             if s.board != .Some(it.board.id) { return }
             s.cards = it.cards.clone()
             s.has_cards = true
-            s.agents = [card.clone() for card in it.cards if card.needs == .Some(.Answer)]
-            s.agents.sort_by { a, b => since(a).cmp(since(b)) }
+            let _ = s.sees_agents()
             s.crew.captain = it.board.captain.is_some()
             s.crew_orders()
             s.sent.news("agent-")
@@ -187,7 +186,17 @@ pub fn Inbox.take_missions(mut s: Inbox, of: base.Id<base.of.Board>, page: data.
 /// The time now, for how long ago something came, and what a coordinator has given over to the user since.
 pub fn Inbox.look(mut s: Inbox, now: base.Moment) {
     s.now = now
-    if s.board_needs() != s.needs { s.relist() }
+    let other = s.sees_agents()
+    if other || s.board_needs() != s.needs { s.relist() }
+}
+
+/// The agents that ask the user now, the longest first. One that a coordinator has is the user's only once that takes too long. True when they are others.
+priv fn Inbox.sees_agents(mut s: Inbox) -> bool {
+    let now: Vec<data.CardRow> = [card.clone() for card in s.cards if card.asks(s.now) == .Some(.Answer)]
+    now.sort_by { a, b => since(a).cmp(since(b)) }
+    if now == s.agents { return false }
+    s.agents = move now
+    true
 }
 
 /// Takes all that waits on the user. What the inbox shows already, its own items and the agents with a question, it leaves out.

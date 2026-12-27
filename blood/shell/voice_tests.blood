@@ -68,7 +68,8 @@ test "each number of voice.m is one thing, and any other nothing" {
     for i in 0..all.len() { assert heard_of(i + 1, "a") == .Some(all[i].clone()) }
     assert heard_of(0, "a").is_none() && heard_of(all.len() + 1, "a").is_none()
     assert heard_of(OF_BOX + 14, "") == .Some(.Box(.Began)) && heard_of(OF_BOX + 6, "") == .Some(.Box(.Kept)) && heard_of(OF_BOX, "").is_none()
-    for n in [5u64, 7, 10, 11] { assert heard_of(OF_BOX + n, "") is .Some(.Box(.No(why))) && why != "" && !why.contains("fn") }
+    assert heard_of(OF_BOX + 5, "Ship it.") == .Some(.Box(.Said("Ship it.")))
+    for n in [5u64, 7, 8, 9, 10, 11] { assert heard_of(OF_BOX + n, "") is .Some(.Box(.No(why))) && why != "" && !why.contains("fn") }
     // Nothing of a hold's own is ever told of a box.
-    for n in [1u64, 2, 3, 4, 8, 9, 12, 13, 15] { assert heard_of(OF_BOX + n, "").is_none() }
+    for n in [1u64, 2, 3, 4, 12, 13, 15] { assert heard_of(OF_BOX + n, "").is_none() }
 }

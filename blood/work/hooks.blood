@@ -1,0 +1,159 @@
+/// Strict, fail-closed loader and parser for per-repository `.clawban/hooks.json`.
+///
+/// Security guarantees:
+/// - Rejects relative paths, `..` / `.` segments, NUL bytes, root `/`, symlinks (`Others.part`), non-regular files, and files over 64 KB.
+/// - Refuses to apply `.clawban/hooks.json` in untrusted repositories (fail-closed trust gate).
+/// - Rejects invalid UTF-8, unpaired JSON surrogates, duplicate keys, unknown keys, wrong types, self-granted `repo_trust: trusted`,
+///   out-of-range budgets, and shell metacharacters / blocked wrappers in `ui_verify.command`.
+namespace work
+
+pub const HOOKS_REL_PATH: str = ".clawban/hooks.json"
+const MOST_HOOKS_BYTES: u64 = 65_536
+
+const TOP_KEYS: [str; 4] = ["repo_trust", "review_flavor", "token_budget", "ui_verify"]
+const BUDGET_KEYS: [str; 3] = ["max_tokens", "max_cost_cents", "warn_at_pct"]
+const UI_KEYS: [str; 4] = ["recipe", "command", "target", "required"]
+
+/// Normalizes and validates a repository root path fail-closed.
+pub fn validate_repo_root(raw: str, home: str) -> str fails { outside.Failed } {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() || trimmed.contains("\0") { fail outside.refused("Repository path is empty or invalid.") }
+    let expanded = at_home(trimmed, home)
+    while expanded.len() > 1 && expanded.ends_with("/") { expanded = expanded[..expanded.len() - 1].clone() }
+    if !expanded.starts_with("/") || expanded == "/" { fail outside.refused("Repository path must be a full path inside a directory.") }
+    let parts: Vec<str> = expanded.split("/")
+    for part in parts[1..] {
+        if part.is_empty() || part == "." || part == ".." || part.contains("\0") {
+            fail outside.refused("Repository path cannot contain relative or empty segments.")
+        }
+    }
+    expanded
+}
+
+/// Loads, trust-checks, and strictly parses `.clawban/hooks.json` under `repo_folder`.
+pub fn load_repo_hooks(repo_folder: str, home: str, trust: data.RepoTrust) -> data.LifecycleHooks needs { outside.Others } fails { outside.Failed } {
+    let clean_repo = validate_repo_root(repo_folder, home)?
+    let path = "$clean_repo/$HOOKS_REL_PATH"
+    if !outside.is_below(path, clean_repo) { fail outside.refused("Hooks path escapes the repository root.") }
+    let .Some(part) = outside.Others.part(path, clean_repo, 0, MOST_HOOKS_BYTES + 1)? else {
+        fail outside.failed(.NotFound, "No .clawban/hooks.json in this repository.")
+    }
+    if part.size > MOST_HOOKS_BYTES || part.bytes.len() > MOST_HOOKS_BYTES {
+        fail outside.refused(".clawban/hooks.json is larger than 64 KB.")
+    }
+    if trust != .Trusted {
+        fail outside.refused("Repository is untrusted; .clawban/hooks.json is ignored until you trust this repository in Board Settings or Settings.")
+    }
+    let text = std.text.from_utf8(part.bytes) ?? fail outside.failed(.Unreadable, ".clawban/hooks.json is not valid UTF-8.")
+    parse_hooks_json(text, trust, .RepoFile)?
+}
+
+/// Strictly parses and validates a JSON lifecycle hooks document.
+pub fn parse_hooks_json(text: str, trust: data.RepoTrust, origin: data.HookOrigin) -> data.LifecycleHooks fails { outside.Failed } {
+    let trimmed = text.trim()
+    if trimmed.is_empty() { fail outside.refused(".clawban/hooks.json is empty.") }
+    let _ = std.json.Doc.parse_bytes_with(std.bytes.of_str(trimmed), std.json.ParseOptions { surrogates: .Reject }) catch {
+        e => fail outside.failed(.Unreadable, "Invalid JSON in .clawban/hooks.json at byte ${e.at}.")
+    }
+    let root = std.json.Value.parse(trimmed) catch {
+        e => fail outside.failed(.Unreadable, "Invalid JSON in .clawban/hooks.json at byte ${e.at}.")
+    }
+    if !root.is_object() { fail outside.refused(".clawban/hooks.json must be a JSON object.") }
+    let top_fields = strict_members(trimmed, TOP_KEYS[..], ".clawban/hooks.json")?
+    let hooks = data.LifecycleHooks {}
+    for entry in top_fields {
+        let val = root.get_view(entry.key) ?? std.json.Value.Null
+        if val.is_null() { continue }
+        match entry.key {
+            "repo_trust" => {
+                let .Some(word) = val.as_str() else { fail outside.refused("repo_trust must be a string (\"untrusted\" or \"trusted\").") }
+                hooks.repo_trust = .Some(data.RepoTrust.parse(word) ?? fail outside.refused("Invalid repo_trust \"$word\"; expected \"untrusted\" or \"trusted\"."))
+            }
+            "review_flavor" => {
+                let .Some(word) = val.as_str() else { fail outside.refused("review_flavor must be a string (\"strict\", \"fast\", \"security\", or \"design\").") }
+                hooks.review_flavor = .Some(data.ReviewFlavor.parse(word) ?? fail outside.refused("Invalid review_flavor \"$word\"; expected one of strict, fast, security, design."))
+            }
+            "token_budget" => {
+                if !val.is_object() { fail outside.refused("token_budget must be a JSON object.") }
+                hooks.token_budget = .Some(json.keep(parse_token_budget(entry.raw, val)?))
+            }
+            "ui_verify" => {
+                if !val.is_object() { fail outside.refused("ui_verify must be a JSON object.") }
+                hooks.ui_verify = .Some(json.keep(parse_ui_verify(entry.raw, val)?))
+            }
+            _ => fail outside.refused("Unknown field \"${entry.key}\" in .clawban/hooks.json.")
+        }
+    }
+    data.validate_lifecycle_hooks(hooks, trust, origin) catch {
+        data.Refused { why, .. } => fail outside.refused(why)
+    }
+}
+
+priv fn strict_members(raw: str, allowed: [str], where: str) -> Vec<json.Extra> fails { outside.Failed } {
+    let entries = json.members(std.bytes.of_str(raw)) catch {
+        e => {
+            let name = e.field ?? ""
+            if !name.is_empty() { fail outside.refused("Duplicate field \"$name\" in $where.") }
+            fail outside.failed(.Unreadable, "Invalid JSON object in $where.")
+        }
+    }
+    for entry in entries {
+        if !allowed.any({ k => k == entry.key }) { fail outside.refused("Unknown field \"${entry.key}\" in $where.") }
+    }
+    entries
+}
+
+priv fn parse_token_budget(raw: str, obj: view std.json.Value) -> data.TokenBudgetHook fails { outside.Failed } {
+    let entries = strict_members(raw, BUDGET_KEYS[..], "token_budget")?
+    let out = data.TokenBudgetHook {}
+    for entry in entries {
+        let val = obj.get_view(entry.key) ?? std.json.Value.Null
+        if val.is_null() { continue }
+        match entry.key {
+            "max_tokens" => {
+                let .Some(n) = val.as_u64() else { fail outside.refused("token_budget.max_tokens must be a positive integer.") }
+                out.max_tokens = .Some(n)
+            }
+            "max_cost_cents" => {
+                let .Some(n) = val.as_u64() else { fail outside.refused("token_budget.max_cost_cents must be a positive integer (USD cents).") }
+                out.max_cost_cents = .Some(n)
+            }
+            "warn_at_pct" => {
+                let .Some(n) = val.as_u64() else { fail outside.refused("token_budget.warn_at_pct must be an integer between 1 and 99.") }
+                if n > 99 { fail outside.refused("token_budget.warn_at_pct must be between 1 and 99.") }
+                out.warn_at_pct = .Some(n.to_u8())
+            }
+            _ => fail outside.refused("Unknown field \"${entry.key}\" in token_budget.")
+        }
+    }
+    out
+}
+
+priv fn parse_ui_verify(raw: str, obj: view std.json.Value) -> data.UiVerifyHook fails { outside.Failed } {
+    let entries = strict_members(raw, UI_KEYS[..], "ui_verify")?
+    let out = data.UiVerifyHook {}
+    for entry in entries {
+        let val = obj.get_view(entry.key) ?? std.json.Value.Null
+        if val.is_null() { continue }
+        match entry.key {
+            "recipe" => {
+                let .Some(s) = val.as_str() else { fail outside.refused("ui_verify.recipe must be a string.") }
+                out.recipe = .Some(s.clone())
+            }
+            "command" => {
+                let .Some(s) = val.as_str() else { fail outside.refused("ui_verify.command must be a string.") }
+                out.command = .Some(s.clone())
+            }
+            "target" => {
+                let .Some(s) = val.as_str() else { fail outside.refused("ui_verify.target must be a string.") }
+                out.target = .Some(s.clone())
+            }
+            "required" => {
+                let .Some(flag) = val.as_bool() else { fail outside.refused("ui_verify.required must be a boolean.") }
+                out.required = .Some(flag)
+            }
+            _ => fail outside.refused("Unknown field \"${entry.key}\" in ui_verify.")
+        }
+    }
+    out
+}

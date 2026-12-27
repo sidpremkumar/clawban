@@ -173,12 +173,13 @@ uploaded 13; together "Merge pull request #9: a bundle" "One [skip testflight] b
 is "  when all of the iPhone's changes opt out, there is none" "$(iphone)" none
 
 # The bundle of ci.yml: scripts/ci-bundle.sh, in a checkout of a made-up repo whose origin is a bare one. What it calls is a stand-in that notes the
-# tree it was called on. The check fails when the tree has a PR's file that says "bad".
+# tree it was called on. The check fails when the tree has a PR's file that says "bad", and says so as check.sh would.
 B="$T/bundle" && mkdir -p "$B/seed/scripts" "$B/seed/blood/scripts/pack" "$B/seed/blood/pack" || exit 1
 cp scripts/ci-bundle.sh "$B/seed/scripts/" && cp blood/scripts/pack/clear.sh "$B/seed/blood/scripts/pack/" || exit 1
 stub() { printf '#!/bin/bash\n%s\n' "$2" >"$B/seed/$1" && chmod +x "$B/seed/$1"; }
 stub blood/scripts/check.sh 'echo "check $* $(git rev-parse HEAD) $(cat blood/prs/* 2>/dev/null | tr "\n" " ")with $(command -v blood)" >>"$CALLS"
-grep -qs slow blood/prs/* && { trap "echo told >>\"\$CALLS\"; exit 143" TERM; sleep 30 & wait; }; ! grep -qs bad blood/prs/*'
+grep -qs slow blood/prs/* && { trap "echo told >>\"\$CALLS\"; exit 143" TERM; sleep 30 & wait; }
+if grep -qs bad blood/prs/*; then printf "FAIL  test\n        FAIL  a.late: Timeout\nok    test, alone: it passed\nFAIL  box\n        FAIL it goes down: 0 steps\n      exit 1\n"; exit 1; fi'
 # The stand-in for facts, with its name quoted: the test that the release needs no such language looks for the name.
 stub blood/scripts/facts."py" '[ "$1 $2" = "concerns --base" ] || exit 9; [ -n "$(git diff --name-only "$3" HEAD -- blood)" ] && echo yes || echo no'
 stub blood/scripts/pack/space.sh 'echo "space $*" >>"$CALLS"; [ ! -e "$CALLS.full" ]'
@@ -218,15 +219,23 @@ base="$(bgit seed rev-parse origin/main)"
 bgit seed checkout -q -B pr6 origin/main && echo six >"$B/seed/blood/shared" && bgit seed commit -qam "PR 6" && bgit seed push -q -f origin pr6 && six="6:$(bgit seed rev-parse HEAD)"
 bgit seed checkout -q -B pr7 origin/main && echo seven >"$B/seed/blood/shared" && mkdir -p "$B/seed/blood/prs" && echo good >"$B/seed/blood/prs/7" && bgit seed add -A && bgit seed commit -qm "PR 7" && bgit seed push -q -f origin pr7 && seven="7:$(bgit seed rev-parse HEAD)"
 bundle "$one $with_main $six $seven $two"
-is "one conflicts with main, one with a PR before it" "$code $(got '"\(.number)=\(.conclusion)"')" "0 5=failure 1=success 2=success 6=success 7=success"
-is "  the first fails without a check, the other is checked after the bundle" "$(checks) $(got 'select(.number == 5) | .title')" "2 Conflicts with main"
-is "  and says so" "$(got 'select(.number == 7) | .text' | sed 's/: it conflicts .*//')" "- Left out of the bundle of #1 (${one:2:7}), #2 (${two:2:7}), #6 (${six:2:7})"
-is "  then checked alone" "$(got 'select(.number == 7) | .title')" "Passed"
+is "one conflicts with main, one with a PR before it" "$code $(got '"\(.number)=\(.conclusion)"')" "0 5=failure 7=later 1=success 2=success 6=success"
+is "  the first fails without a check, the other has no result in this run, so the rest have theirs at once" "$(checks) $(got 'select(.number == 5) | .title')" "1 Conflicts with main"
+is "  it is for the next check" "$(cat "$B/folder/later") $(grep -c 'For the next check: #7.' "$B/log")" "$seven 1"
+is "  and its story says why" "$(sed 's/: it conflicts .*//' "$B/folder/story/7")" "- Left out of the bundle of #1 (${one:2:7}), #2 (${two:2:7}), #6 (${six:2:7})"
+bundle "$seven"
+is "  the next check takes it alone" "$code $(checks) $(got '"\(.number) \(.conclusion) \(.title)"')" "0 1 7 success Passed"
 bad="$(pr 3 bad)"
 bundle "$one $two $bad $four"
-is "one of four fails: by halves, and only it fails" "$code $(checks) $(got '"\(.number)=\(.conclusion)"')" "0 5 1=success 2=success 3=failure 4=success"
-is "  its text says how it got there" "$(jq -r 'select(.number == 3) | .text' "$B/results" | sed 's/ (.*//' | grep . | tr '\n' '|')" "- Checked together: #1|- Checked together: #3|- Checked alone, as #3|"
-is "  and that of a good one too" "$(got 'select(.number == 4) | .title')" "Passed"
+is "one of four fails: only its first half is checked again, and the other is for the next check" "$code $(checks) $(got '"\(.number)=\(.conclusion)"')" "0 2 3=later 4=later 1=success 2=success"
+is "  each text names what failed, but not what passed alone" "$(jq -r 'select(.number == 3) | .text' "$B/results" | head -1 | sed 's/.*failed with: //')" "FAIL box; FAIL it goes down: 0 steps."
+is "  and says what comes next" "$(jq -r 'select(.number == 4) | .text' "$B/results" | sed -n 2p | cut -d, -f1)" "- So its first half"
+is "  which the report starts" "$(tr '\n' ' ' <"$B/folder/later")" "$bad $four "
+bundle "$bad $four"
+is "  the next check: again a half, and so the oldest has a result" "$code $(checks) $(got '"\(.number)=\(.conclusion)"')" "0 2 4=later 3=failure"
+is "  its text says how it got there" "$(jq -r 'select(.number == 3) | .text' "$B/results" | sed 's/ (.*//' | grep . | tr '\n' '|')" "- Checked together: #3|- Checked alone, as #3|"
+bundle "$four"
+is "  and the one after it passes" "$code $(got '"\(.number)=\(.conclusion) \(.title)"')" "0 4=success Passed"
 bundle "$bad"
 is "one alone fails, as it would today" "$code $(checks) $(got '"\(.conclusion) \(.title)"')" "0 1 failure Failed"
 old="$one"; bgit seed checkout -q pr1 && echo bad >"$B/seed/blood/prs/1" && bgit seed commit -qam "Pushed late" && bgit seed push -q origin pr1
@@ -240,8 +249,8 @@ is "nothing in blood/ changed: passed, with nothing fetched or checked" "$code $
 bgit seed checkout -q -B pr10 origin/main && echo "# new" >>"$B/seed/blood/pack/toolchain.sh" && mkdir -p "$B/seed/blood/prs" && echo bad >"$B/seed/blood/prs/10"
 bgit seed add -A && bgit seed commit -qm "PR 10" && bgit seed push -q -f origin pr10 && ten="10:$(bgit seed rev-parse HEAD)"
 bundle "$two $ten"
-is "a PR that wants another Blood: each tree is checked with the Blood it wants" "$(grep '^toolchain' "$B/calls" | tr '\n' '|')" "toolchain new|toolchain |toolchain new|"
-is "  and each check with the Blood that was fetched last" "$(awk '/^toolchain/ { n++ } /^check/ { print n }' "$B/calls" | tr '\n' ' ')" "1 2 3 "
+is "a PR that wants another Blood: each tree is checked with the Blood it wants, the bundle and then its first half" "$(grep '^toolchain' "$B/calls" | tr '\n' '|')" "toolchain new|toolchain |"
+is "  and each check with the Blood that was fetched last" "$(awk '/^toolchain/ { n++ } /^check/ { print n }' "$B/calls" | tr '\n' ' ')" "1 2 "
 bgit seed checkout -q -B next origin/main && echo next >"$B/seed/blood/next" && bgit seed add -A && bgit seed commit -qm Next && bgit seed push -q origin next
 bgit seed checkout -q -B pr11 next && mkdir -p "$B/seed/blood/prs" && echo good >"$B/seed/blood/prs/11" && bgit seed add -A && bgit seed commit -qm "PR 11" && bgit seed push -q -f origin pr11 && eleven="11:$(bgit seed rev-parse HEAD)"
 bundle "$eleven:71:next $two:72:main $four:73"
@@ -254,4 +263,9 @@ for ((i = 0; i < 100; i++)); do grep -q '^check' "$B/calls" && break; sleep 0.1;
 is "told to stop, as a cancelled job is: it tells check.sh, and stops without a result" "$code $(grep -c told "$B/calls") $(grep -c . "$B/folder/results")" "143 1 0"
 BUNDLE_FULL=1 bundle "$two"
 is "no room: no result, and the run fails" "$([ $code != 0 ] && echo failed) $(got .number)$(grep -c '^check' "$B/calls")" "failed 0"
+for how in --all --slow --sanitizers; do
+    rm -rf "$B/work" "$B/folder" "$B/calls"* && command git clone -q "$B/remote.git" "$B/work" && mkdir "$B/folder" && : >"$B/calls" || exit 1
+    (cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder" scripts/ci-bundle.sh $how >"$B/log" 2>&1); code=$?
+    is "$how: room, Blood, and check.sh $how on what is checked out" "$code $(cut -d' ' -f1-3 "$B/calls" | tr '\n' '|')" "0 space 12 this|toolchain |check $how $(bgit work rev-parse HEAD)|"
+done
 exit $failed

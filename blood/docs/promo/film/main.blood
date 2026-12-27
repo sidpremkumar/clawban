@@ -1,0 +1,162 @@
+/// Clawban Launch Promo Film (60s · 1080p60 · MetalRT 3D Path-Traced + Synchronized Audio).
+/// "Obsidian Forge": Command Center, 3D Option (⌥) keycap + Vermilion voice wave,
+/// Workshop Try it & Compare split-pane, Time Strip playhead scrub, and Forge logo finale.
+namespace bloodshot.clawban_launch
+
+priv fn controls(mut params: bloodshot.FilmParams) -> PromoSettings fails { bloodshot.Error } {
+    let spp = params.integer(bloodshot.IntParam {
+        name: "spp", domain: .Look, initial: 48, min: 4, max: 256
+        help: "Path-tracing samples per pixel (override with --set spp=16 for fast previews)"
+    })?
+    let exposure = params.float(bloodshot.FloatParam {
+        name: "exposure", domain: .Look, initial: 1.12, min: 0.4, max: 2.5
+        help: "Master linear plate exposure multiplier"
+    })?
+    let vermilion = params.float(bloodshot.FloatParam {
+        name: "vermilion", domain: .Look, initial: 1.0, min: 0.2, max: 2.5
+        help: "Vermilion (#FF3B2F) live LED and 3D voice wave radiance scale"
+    })?
+    let f_stop = params.float(bloodshot.FloatParam {
+        name: "f_stop", domain: .Camera, initial: 4.0, min: 1.4, max: 16.0
+        help: "Physical camera f-number (lower = shallower macro depth of field)"
+    })?
+    PromoSettings {
+        spp: spp.to_u32()
+        exposure: exposure.to_f32()
+        vermilion: vermilion.to_f32()
+        f_stop: f_stop.to_f32()
+    }
+}
+
+impl bloodshot.Painter for PromoRig {
+    fn draw(r: PromoRig, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut view: ui.View<bloodshot.PreviewMsg>) {
+        view.stack("obsidian_forge_promo", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            let t_ns = sample.t_ns
+            let t = bloodshot.secs(t_ns)
+            let sh = stage.shutter_s
+
+            if t_ns < bloodshot.ms(CUT_S2_MS) {
+                draw_scene_1(r, t, sh, mut stage, mut v)
+            } else if t_ns < bloodshot.ms(CUT_S3_MS) {
+                draw_scene_2(r, t, sh, mut stage, mut v)
+            } else if t_ns < bloodshot.ms(CUT_S4_MS) {
+                draw_scene_3(r, t, sh, mut stage, mut v)
+            } else if t_ns < bloodshot.ms(CUT_S5_MS) {
+                draw_scene_4(r, t, sh, mut stage, mut v)
+            } else {
+                draw_scene_5(r, t, sh, mut stage, mut v)
+            }
+
+            // Calibrated Obsidian Forge cinema grade (subtle crimson/vermilion halation bloom + crisp darks)
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
+                log_contrast: 1.04
+                bloom_threshold: 1.28
+                bloom_intensity: 0.052
+                bloom_radius_px: 20.0
+                vignette: 0.18
+            })
+        }
+    }
+}
+
+priv fn build_scene(settings: PromoSettings, wav_path: str) -> bloodshot.Scene<PromoRig>
+    needs { std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let meshes = build_meshes(mut g)
+    let textures = PromoTextures {
+        cmd_center: bake_command_center_tex(mut g)?
+        key_opt: bake_keycap_tex(mut g, "⌥", "option", true)?
+        key_cmd: bake_keycap_tex(mut g, "⌘", "command", false)?
+        key_esc: bake_keycap_tex(mut g, "esc", "", false)?
+        ws_card: bake_workshop_card_tex(mut g)?
+        ws_left: bake_workshop_pane_tex(
+            mut g, true, "fix-retry", "1 order",
+            "Order confirmed · zero doubles",
+            "idempotency_key matched · 1 row written",
+        )?
+        ws_right: bake_workshop_pane_tex(
+            mut g, false, "main", "2 orders",
+            "Duplicate order created",
+            "retry race inserted 2 charges ($48.00)",
+        )?
+        strip_plate: bake_timestrip_plate_tex(mut g)?
+    }
+
+    // Build synchronized 60s soundtrack & tactile hardware foley
+    build_soundtrack(wav_path)?
+
+    // Named beats on the 120 BPM master clock
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("CommandCenter")
+    seq.seek(bloodshot.ms(CUT_S2_MS))
+    let _ = seq.beat("OptionApproach")
+    seq.seek(bloodshot.ms(15_000))
+    let _ = seq.beat("OptionPress")
+    seq.seek(bloodshot.ms(18_500))
+    let _ = seq.beat("VoiceWave")
+    seq.seek(bloodshot.ms(CUT_S3_MS))
+    let _ = seq.beat("WorkshopCard")
+    seq.seek(bloodshot.ms(29_500))
+    let _ = seq.beat("WorkshopTryIt")
+    seq.seek(bloodshot.ms(34_800))
+    let _ = seq.beat("WorkshopCompare")
+    seq.seek(bloodshot.ms(CUT_S4_MS))
+    let _ = seq.beat("TimeStripIntro")
+    seq.seek(bloodshot.ms(44_800))
+    let _ = seq.beat("TimeStripScrub")
+    seq.seek(bloodshot.ms(CUT_S5_MS))
+    let _ = seq.beat("ForgeReveal")
+    seq.seek(bloodshot.ms(55_500))
+    let _ = seq.beat("LogoFinale")
+    seq.seek(bloodshot.ms(FILM_DURATION_MS))
+
+    let rig = PromoRig { settings, m: meshes, tex: textures }
+    bloodshot.Scene<PromoRig> {
+        title: "Clawban — Obsidian Forge Launch Promo"
+        duration_ns: bloodshot.ms(FILM_DURATION_MS)
+        rig: move rig
+        geometry: move g
+        spec: bloodshot.CanvasSpec.hd1080p60()
+        auto_glide: true
+        tl: seq.compile_timeline()?
+        audio: [bloodshot.AudioClip.single(wav_path)]
+        cuts: [
+            bloodshot.ms(CUT_S2_MS)
+            bloodshot.ms(CUT_S3_MS)
+            bloodshot.ms(CUT_S4_MS)
+            bloodshot.ms(CUT_S5_MS)
+        ]
+        holds: [
+            bloodshot.Span { start_ns: bloodshot.ms(55_000), end_ns: bloodshot.ms(59_000) }
+        ]
+    }
+}
+
+pub fn run(args: Vec<str>) -> u8 needs {
+    std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock,
+    ui.WindowHost, bloodshot.Host, bloodshot.TextHost
+} {
+    let params = try { bloodshot.FilmParams.parse(args)? } catch { u => return cli.report(u) }
+    try {
+        params.apply_cli_overrides()?
+        let settings = controls(mut params)?
+        match params.finish()? {
+            .Some(opts) => {
+                let tmp_dir = std.sys.temp_dir()
+                let (pid, nonce) = std.sys.Fs.temp_seed("clawban-launch")
+                let wav = std.path.join_in(std.path.host_flavor(), tmp_dir, "bloodshot-clawban-launch-${pid}-${nonce}.wav")
+                defer { std.sys.Fs.remove(wav) ?? () }
+                bloodshot.run_scene_cli(build_scene(settings, wav)?, opts)
+            }
+            .None => 0u8
+        }
+    } catch {
+        e => { std.sys.Stdio.eprintln("Clawban Launch Promo: ${e.detail}"); 1u8 }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        run(std.os.args())
+    }
+}

@@ -209,6 +209,73 @@ static void hears(void) {
     key(false);
 }
 
+@interface FakeWords : NSObject
+@property NSString *formattedString;
+@end
+@implementation FakeWords
+@end
+@interface FakeResult : NSObject
+@property FakeWords *bestTranscription;
+@property BOOL isFinal;
+@end
+@implementation FakeResult
+@end
+static id fake_result(NSString *text, BOOL is_final) {
+    FakeWords *words = [FakeWords new];
+    words.formattedString = text;
+    FakeResult *one = [FakeResult new];
+    one.bestTranscription = words, one.isFinal = is_final;
+    return one;
+}
+
+// The words that came with the last thing that was heard.
+static NSString *last_words(void) {
+    uint64_t length;
+    if (!shell_voice_next(&length, 1)) return @"";
+    NSMutableData *text = [NSMutableData dataWithLength:(NSUInteger)length];
+    shell_voice_take(text.mutableBytes, (size_t)length);
+    return [[NSString alloc] initWithData:text encoding:NSUTF8StringEncoding];
+}
+
+// macOS writes down what is said to a box, whoever hears the key.
+static void hears_a_box(void) {
+    may_record = 3, may_write_down = 3, has_model = true, holds = 0, by = LEFT_OPTION;
+    shell_voice_rules(HEARS_PROGRAM, 1, KEY_OPTION), heard();
+    int before = starts, asked = requests;
+    shell_voice_record(TAKE_HEAR), run(0.15);
+    see([heard() isEqual:@"46"] && runs && starts == before + 1 && requests == asked + 1 && only_here, @"macOS hears a box without a key that is held, and only on this Mac");
+    answers(fake_result(@"ship", NO), nil), clicks(NSEventTypeLeftMouseDown), key(true), run(HOLD + 0.03), key(false), run(0.02);
+    see(heard().length == 0 && runs && g_open, @"what it understood so far is told to nobody, and neither a click nor the key ends it");
+    shell_voice_cancel(), run(0.02);
+    see(heard().length == 0 && runs && g_open, @"nor does the end of a hold");
+    shell_voice_record(TAKE_END), run(0.02);
+    see(!runs && !g_open && heard().length == 0, @"the second press turns the microphone off");
+    before = starts, key(true), run(HOLD + 0.03), key(false), run(0.02);
+    see(heard().length == 0 && starts == before, @"and until all of it is there the key begins nothing that would drop it");
+    answers(fake_result(@"ship it", YES), nil), run(0.02);
+    see([last_words() isEqual:@"ship it"] && !g_writes && files().count == 0, @"then all of it is there, and no sound was written to disk");
+    shell_voice_record(TAKE_HEAR), run(0.05), heard(), shell_voice_record(TAKE_DROP), run(0.05);
+    see(heard().length == 0 && !runs && !g_open, @"what is given up is told to nobody");
+    // Without an answer of macOS's it ends by itself.
+    shell_voice_record(TAKE_HEAR), run(0.05), heard(), answers(fake_result(@"so far", NO), nil), run(0.02), shell_voice_record(TAKE_END), run(LAST_WORDS + 0.1);
+    see([last_words() isEqual:@"so far"] && !g_writes && !runs, @"when macOS never says that it has all, what it had counts");
+    has_model = false, shell_voice_record(TAKE_HEAR), run(0.05);
+    see([heard() isEqual:@"41"] && !runs && !g_open, @"without the model on this Mac: said so to the box");
+    has_model = true, may_write_down = 1, shell_voice_record(TAKE_HEAR), run(0.05);
+    see([heard() isEqual:@"40"] && !runs && !g_open, @"speech recognition denied to a box: said so");
+    may_write_down = 3;
+    // The key is down when the microphone beside a box is pressed.
+    shell_voice_rules(HEARS_APPLE, 1, KEY_OPTION), held(), shell_voice_cancel(), shell_voice_record(TAKE_HEAR), run(0.15);
+    see([heard() isEqual:@"3 46"] && runs && g_box, @"a hold gives the microphone to the box");
+    key(false), run(0.02);
+    see(runs && g_open && heard().length == 0, @"and the key coming up doesn't end it there");
+    shell_voice_record(TAKE_DROP), run(0.05), heard();
+    see([held() isEqual:@"1"] && runs, @"a hold after that is heard");
+    shell_voice_cancel(), run(0.02);
+    see([heard() isEqual:@"3"] && !runs && !g_open, @"and the window can give it up");
+    key(false), run(0.02), heard();
+}
+
 static void speaks(void) {
     // `g_word_at` is when macOS comes to the first word, which is later than when it says that it began.
     double all[20], most = 0, began = 0;
@@ -259,6 +326,7 @@ int main(int argc, char **argv) {
         if (NSWorkspace.sharedWorkspace.voiceOverEnabled) printf("      VoiceOver is on, so Clawban says nothing: not measured\n"); else speaks();
         knows_the_key();
         hears();
+        hears_a_box();
     }
     return failed;
 }

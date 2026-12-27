@@ -117,8 +117,8 @@ _Static_assert(DROP_SLOTS < MOVING_SLOTS, "drop zones collide with moving slots"
 - (void)takesText:(bool)is;
 @end
 // The numbers of kit.Motion (kit/moving.blood) after those that moving.m draws: first the voice's wave (voice_wave.m), and from FLAIR_MOTIONS on
-// those of a theme's own (flair.m), and after those the captain's avatar (avatar.m) and its crew (crew.m).
-enum { WAVE_LISTENS = 6, WAVE_THINKS, WAVE_SPEAKS, WAVE_SETTLES, WAVE_LANDS, FLAIR_MOTIONS, AVATAR = 22, CREW, MOVING_TONES = 256 };
+// those of a theme's own (flair.m), and after those the captain's avatar (avatar.m), its crew (crew.m) and a persona's medallion (medallion.m).
+enum { WAVE_LISTENS = 6, WAVE_THINKS, WAVE_SPEAKS, WAVE_SETTLES, WAVE_LANDS, FLAIR_MOTIONS, AVATAR = 22, CREW, MEDALLION, MEDALLION_WORKS, MOVING_TONES = 256 };
 // Whether one lies under everything Blood draws, on the window's ground.
 bool shell_flair_under(uint32_t motion);
 @interface ShellFlair : NSObject
@@ -129,7 +129,7 @@ bool shell_flair_under(uint32_t motion);
 - (void)run:(bool)run calm:(bool)calm;
 @end
 @interface ShellMoving : NSView
-// One for that slot: a ShellWave if it is the voice's, a ShellAvatar if it is the captain's and a ShellCrew if it is the crew's.
+// One for that slot: a ShellWave if it is the voice's, a ShellAvatar if it is the captain's, a ShellCrew if it is the crew's and a ShellMedallion if it is a persona's.
 + (ShellMoving *)forSlot:(uint32_t)slot;
 - (instancetype)initWithSlot:(uint32_t)slot;
 // How far it draws past its slot's edge.
@@ -165,12 +165,17 @@ bool shell_flair_under(uint32_t motion);
 // The captain's crew, side by side in one picture (crew.m).
 @interface ShellCrew : ShellActor
 @end
+// A persona's medallion (medallion.m).
+@interface ShellMedallion : ShellActor
+@end
 // Makes the shaders, once. `SHELL_SOLIDS` stands before each: the shapes they are built from.
 void shell_actors_warm(void);
-extern NSString *const SHELL_SOLIDS, *const SHELL_CREW;
-// Begins a clear picture that the crew's shader draws, once that is ready.
+extern NSString *const SHELL_SOLIDS, *const SHELL_CREW, *const SHELL_MEDALLION;
+// Begins a clear picture that the crew's shader draws, or the medallion's, once that is ready.
 bool shell_crew_ready(void);
 id<MTLRenderCommandEncoder> shell_crew_begun(id<MTLCommandBuffer> work, id<MTLTexture> onto);
+bool shell_medallion_ready(void);
+id<MTLRenderCommandEncoder> shell_medallion_begun(id<MTLCommandBuffer> work, id<MTLTexture> onto);
 // Linear red, green, blue and alpha of a kit.Tone, clear for one that isn't there (moving.m).
 void shell_tint(uint32_t tone, CGFloat part[4]);
 // The same as a colour for a layer, with this much of its alpha.

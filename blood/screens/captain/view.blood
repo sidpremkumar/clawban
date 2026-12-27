@@ -87,7 +87,7 @@ fn draw_state(mut v: ui.View<In>, key: str, who: str, is: Standing, named: bool,
 
 priv fn draw_bar(mut v: ui.View<In>, s: Panel, k: Known, t: kit.Theme) {
     // A captain without a minion has no tabs.
-    let look = if k.agent is .None && (k.captain is .None || k.minion is .None) { kit.HeadLook { icon: "sailboat", title: "Captain" } } else { kit.HeadLook {} }
+    let look = if k.agent is .None && (k.captain is .None || k.minion is .None) { kit.HeadLook { icon: "sailboat", title: if k.captain is .None && s.inside() is .Talk(_) { "Mission mate" } else { "Captain" } } } else { kit.HeadLook {} }
     kit.head(mut v, "bar", look, t) { mut v =>
         if s.fills() { kit.button(mut v, "to-board", s.place.name(), kit.ButtonLook { icon: "chevron.left", tip: if s.place is .Cards { "Back to the board" } else { "Back to it. The chat stays open behind it" } }, t, .Close) }
         let pulls: Vec<data.Pull> = if s.row_on_show(k) is .Some(row) { row.pulls.clone() } else { [] }

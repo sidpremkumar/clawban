@@ -7,27 +7,37 @@ priv const EDGE: f32 = 10.0
 
 /// `key` is the last part of `s.at`.
 pub fn draw_queue(mut v: ui.View<QueueIn>, key: str, s: Queue, t: kit.Theme) {
-    let (rows, why) = (s.rows(), trouble_of(s.why, s.page, s.zone_minutes))
+    let (count, why) = (s.row_count(), trouble_of(s.why, s.page, s.zone_minutes))
     v.col(key, ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Sidebar)) }) }) { mut v =>
         v.describe(0, "Pull requests to review")
-        kit.head(mut v, "head", kit.HeadLook { title: "Pull requests", says: "${rows.len()}" }, t) { mut v =>
-            kit.icon_button(mut v, "again", "Read the queue again", "arrow.clockwise", kit.ButtonLook {}, t, .Find { what: .Again })
-            kit.icon_button(mut v, "add", "Add a PR by its link", "plus", kit.ButtonLook {}, t, .Add)
+        kit.head(mut v, "head", kit.HeadLook { title: "Pull requests", says: "$count" }, t) { mut v =>
+            if s.enabled {
+                kit.icon_button(mut v, "again", "Read the queue again", "arrow.clockwise", kit.ButtonLook {}, t, .Find { what: .Again })
+                kit.icon_button(mut v, "add", "Add a PR by its link", "plus", kit.ButtonLook {}, t, .Add)
+            }
             kit.icon_button(mut v, "settings", "What this board searches for", "slider.horizontal.3", kit.ButtonLook {}, t, .Settings)
         }
         v.row("switch", ui.Box { pad: ui.Insets { left: EDGE, right: EDGE, top: EDGE } }) { mut v => draw_switch(mut v, true, t, { pick => QueueIn.View { cards: pick.ix == 1 } }) }
+        if !s.enabled {
+            return kit.empty_state(mut v, "disabled", .Empty, "eye.slash", "Reviews are turned off", "Turn Reviews back on to load this queue.", t) { mut v =>
+                kit.button(mut v, "enable", "Enable Reviews", kit.ButtonLook { kind: .Primary }, t, .Enable)
+            }
+        }
         v.col("find", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(EDGE) }) { mut v =>
             screens.pick.ask(mut v, "Search pull requests", "Search pull requests", s.find, t, { move what => QueueIn.Find { what: move what } }, { _ => }, false)
-            if why != "" && !rows.is_empty() { kit.warning(mut v, "why", why, t) }
+            if why != "" && count > 0 { kit.warning(mut v, "why", why, t) }
             let what: screens.pick.Found = if !s.lines.is_empty() { .Here } else if s.page.is_none() && why == "" { .Looking { title: "Reading the pull requests…" } }
-                else if rows.is_empty() && why != "" { .Failed { title: "The pull requests can't be read", why } }
-                else if rows.is_empty() { .Nothing { icon: "checkmark.circle", title: "Nothing to review", why: "This board's searches find no open pull request." } }
+                else if count == 0 && why != "" { .Failed { title: "The pull requests can't be read", why } }
+                else if count == 0 { .Nothing { icon: "checkmark.circle", title: "Nothing to review", why: "This board's searches find no open pull request." } }
                 else { .Nothing { icon: "line.3.horizontal.decrease", title: "No matching pull requests", why: "" } }
             screens.pick.results(mut v, "Review queue", s.find.rows, what, t, { move what => QueueIn.Find { what: move what } }) { mut v, i =>
                 match s.lines[i] {
                     .Repo { repo, count, fresh, folded } => draw_repo(mut v, s, repo, count, fresh, folded, t)
-                    .Pull { at } => draw_queued(mut v, s, i, rows[at].pull, t)
+                    .Pull { at } => if s.page is .Some(page) && at < page.rest.len() { draw_queued(mut v, s, i, page.rest[at].pull, t) }
                 }
+            }
+            if s.has_more() {
+                kit.button(mut v, "more", if s.is_loading_more { "Loading more…" } else { "Load more" }, kit.ButtonLook { busy: s.is_loading_more }, t, .LoadMore)
             }
             let hidden = s.config.hidden_repos.len()
             if hidden > 0 { kit.button(mut v, "repos", "${kit.counted(hidden, "hidden repo")}: show again", kit.ButtonLook {}, t, .ShowRepos) }

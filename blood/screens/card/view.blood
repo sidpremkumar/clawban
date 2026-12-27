@@ -19,7 +19,7 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
         if s.layers.open.len() == 0 { v.key(.Escape, ui.Mods {}, .Close) }
         if k.card.agent is .Some(agent) && agent.value.stuck() is .Some(_) { v.key(.Enter, ui.Mods { cmd: true, shift: true }, .Act { act: k.resets() }) }
         kit.scroll(mut v, "page", "Card", s.list, kit.ScrollLook {}, t, { what => In.Scroll { what } }) { mut v, i =>
-            let gap: f32 = if i == 3 && s.pulls.all.is_empty() { 0.0 } else { 5.0 }
+            let gap: f32 = if (i == 3 && k.card.visual_checkpoints.is_empty()) || (i == 4 && s.pulls.all.is_empty()) { 0.0 } else { 5.0 }
             let pad = ui.Insets { left: SIDE, right: SIDE, top: if i == 0 { SIDE } else { gap }, bottom: if i + 1 == PARTS.len() { SIDE } else { gap } }
             kit.held(mut v, PARTS[i], s.list, i, pad) { mut v => draw_part(mut v, s, k, i, t) }
         }
@@ -28,7 +28,7 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
 
 priv fn draw_part(mut v: ui.View<In>, s: Screen, k: Known, i: u64, t: kit.Theme) {
     v.col("all", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-        match i { 0 => draw_head(mut v, s, k, t), 1 => draw_agent(mut v, s, k, t), 2 => draw_facts(mut v, s, k, t), 3 => draw_pulls(mut v, s.pulls, s.now, t), _ => draw_notes(mut v, s, k, t) }
+        match i { 0 => draw_head(mut v, s, k, t), 1 => draw_agent(mut v, s, k, t), 2 => draw_facts(mut v, s, k, t), 3 => draw_proof(mut v, s, k, t), 4 => draw_pulls(mut v, s.pulls, s.now, t), _ => draw_notes(mut v, s, k, t) }
     }
 }
 
@@ -159,6 +159,17 @@ priv fn draw_facts(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
         if k.card.agent is .Some(agent) {
             kit.rule(mut v, "after-due", t)
             fact(mut v, "runtime", "Runtime", t) { mut v => draw_runtime(mut v, s, agent.value, t) }
+        }
+        if k.board.lifecycle_hooks is .Some(kept) && !kept.value.is_empty() {
+            let eff = data.resolve_hooks(data.ResolveHooksInput { board: .Some(kept.value.clone()), trust: kept.value.repo_trust ?? .Untrusted })
+            if eff.has_active() {
+                kit.rule(mut v, "after-hooks", t)
+                fact(mut v, "hooks", "Hooks", t) { mut v =>
+                    if eff.review_flavor is .Some(f) { kit.badge(mut v, "flavor", f.label(), kit.BadgeLook { as_: .Mono }, t) }
+                    if eff.token_budget is .Some(b) { kit.badge(mut v, "budget", b.summary(), kit.BadgeLook { as_: .Mono }, t) }
+                    if eff.ui_verify is .Some(u) { kit.badge(mut v, "ui", u.summary(), kit.BadgeLook { as_: .Mono }, t) }
+                }
+            }
         }
         draw_capsule(mut v, k, t)
     }

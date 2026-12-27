@@ -86,6 +86,7 @@ priv fn draw_part(mut v: ui.View<In>, s: Screen, part: Part, t: kit.Theme) {
             draw_note(mut v, "note", if s.draft.is_review { REVIEWED } else { NOT_REVIEWED }, t)
             if !s.draft.is_review && s.draft.was.review is .Some(_) { draw_note(mut v, "loses", NO_MORE_REVIEW, t, .RedText) }
         }
+        .Hooks => draw_hooks(mut v, s, t)
         .Captain => draw_captain(mut v, s, t)
         .Columns => draw_columns(mut v, s, t)
         .Missions => kit.group(mut v, "missions", kit.GroupLook { title: "New missions", icon: "flag", note: "Each mission can be changed by itself, under Mission settings. Those that are there stay as they are." }, t) { mut v =>

@@ -12,7 +12,7 @@ pub fn draw_voice<Msg>(mut v: ui.View<Msg>, voice: Voice, t: kit.Theme, on: |Voi
     if voice == .Off { return }
     let (name, tip): (str, str) = match voice {
         .Starts => ("Starting dictation", ""), .Records => ("Stop dictation", "Stop, and write down what you said"), .Writes => ("Writing down what you said", "")
-        .Elsewhere => ("Dictate with Hex", "Dictation is on in another box."), _ => ("Dictate with Hex", "Dictate with Hex. Press again to stop.")
+        .Elsewhere => ("Dictate", "Dictation is on in another box."), _ => ("Dictate", "Dictate. Press again to stop.")
     }
     let look = kit.ButtonLook { busy: voice == .Starts || voice == .Writes, disabled: voice == .Elsewhere, tint: if voice == .Records { .Some(t.shade(.Red)) } else { .None }, tip }
     kit.icon_button(mut v, "voice", name, if voice == .Records { "stop.fill" } else { "mic" }, look, t, on(.Go))

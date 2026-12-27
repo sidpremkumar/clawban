@@ -1,15 +1,21 @@
-/// Dictation with Hex, for one box at a time. Only the user's press on its microphone begins it: no page, link or agent gets here. The shell
-/// records, and Hex writes the file down once the user has pressed again. It ends once that box is out of sight, and what was said until then is
+/// Dictation for one box at a time, by whom Settings' "Speech to text" names, who also hears the key. Only the user's press on its microphone
+/// begins it: no page, link or agent gets here. macOS hears it itself. For any other the shell records, and that program writes the file down
+/// once the user has pressed again. It ends once that box is out of sight, and what was said until then is
 /// kept only if a question took its place. It goes only into the draft it was begun in, which is never sent by itself.
 namespace mac
 
 @derive(Eq) enum VoiceBox { Chat(str), Session(base.Id<base.of.Card>) }
-/// `Asks`: the engine looks whether Hex is there. `Opens`: the microphone is on its way. `Ends`: the sound is being saved.
+/// `Asks`: the engine looks whether Hex is there, which the others need not. `Opens`: the microphone is on its way. `Ends`: the sound is being saved.
 @derive(Copy, Eq) enum VoiceStep { Asks, Opens, Records, Ends, Writes }
 /// `n` is the command it waits for, in `Asks` and `Writes`.
-struct Speaking { box: VoiceBox, step: VoiceStep, n: u64 = 0 }
+struct Speaking { box: VoiceBox, with: data.VoiceBackend, step: VoiceStep, n: u64 = 0 }
 
-priv fn Window.has_hex(w: Window) -> bool { w.prefs.page is .Some((page, _)) && page.settings.hex.value.enabled }
+/// Who writes down what is said to a box, if anybody may. Hex has a switch of its own for it.
+priv fn Window.voice_by(w: Window) -> Option<data.VoiceBackend> {
+    let .Some((page, _)) = w.prefs.page else { return .None }
+    let with: data.VoiceBackend = page.settings.voice_now().stt_backend
+    if with == .Off || with == .Hex && !page.settings.hex.value.enabled { .None } else { .Some(with) }
+}
 
 priv fn Window.records(mut w: Window, what: shell.Take) { w.chats.asks.push(.Voice(.Record(what))) }
 
@@ -28,9 +34,19 @@ priv fn Window.has_voice_place(w: Window, box: VoiceBox) -> bool {
 /// The user pressed the microphone at that box, or what gives the dictation up.
 fn Window.speaks(mut w: Window, box: VoiceBox, what: kit.composer.VoicePress) {
     let .Some(one) = w.speaking.clone() else {
-        if what == .Cancel || !w.has_hex() || !w.has_voice_box(box) { return }
-        w.act(.App(.Dictate { what: .Ready }))
-        w.speaking = .Some(Speaking { box: box.clone(), step: .Asks, n: w.count })
+        if what == .Cancel || !w.has_voice_box(box) { return }
+        let .Some(with) = w.voice_by() else { return }
+        // There is one microphone, and the last press has it.
+        if w.hears.is_busy() { w.stops_listening() }
+        if with == .Hex {
+            w.act(.App(.Dictate { what: .Ready }))
+            w.speaking = .Some(Speaking { box: box.clone(), with, step: .Asks, n: w.count })
+            return
+        }
+        // The same yes counts for the key and for a box.
+        if with != .Apple && w.program_says(false) is .Some(why) { w.hears.told = .Some(why); return }
+        w.records(if with == .Apple { .Hear } else { .Begin })
+        w.speaking = .Some(Speaking { box: box.clone(), with, step: .Opens })
         return
     }
     if one.box != box { return }
@@ -56,8 +72,12 @@ fn Mac.on_took(mut a: Mac, what: shell.Took, mut cmds: ui.Cmds<Msg>) {
         .Began => if one.step == .Opens { a.window.speaking = .Some(Speaking { step: .Records, ..one }) }
         // Also when it had gone on for so long that the shell ended it.
         .Kept => {
-            a.window.act(.App(.Dictate { what: .Write }))
+            a.window.act(.App(if one.with == .Hex { .Dictate { what: .Write } } else { .Voice { what: .Hear { with: one.with, model: a.window.hears_model() } } }))
             a.window.speaking = .Some(Speaking { step: .Writes, n: a.window.count, ..one })
+        }
+        .Said(text) => {
+            a.window.speaking = .None
+            a.window.writes(one.box, text)
         }
         .No(why) => {
             a.window.speaking = .None
@@ -73,7 +93,11 @@ fn Window.spoke(mut w: Window, n: u64, how: Ended) -> Option<Option<kit.Toast>> 
     if one.step != .Asks && one.step != .Writes || one.n != n { return .None }
     w.speaking = .None
     let .Did(answer) = how else { return .Some(.Some(no_voice(how.why()))) }
-    if one.step == .Writes { w.writes(one.box, std.text.join(answer.notes, "\n")) } else {
+    if one.step == .Writes {
+        let text: str = std.text.join(answer.notes, "\n")
+        if text.trim() == "" { return .Some(.Some(kit.Toast { mood: .Info, title: "I heard nothing.", key: "voice" })) }
+        w.writes(one.box, text)
+    } else {
         w.records(.Begin)
         w.speaking = .Some(Speaking { step: .Opens, ..one })
     }
@@ -93,11 +117,12 @@ priv fn Window.writes(mut w: Window, box: VoiceBox, text: str) {
 
 /// After each message.
 fn Window.heed_voice(mut w: Window) {
-    if w.speaking.clone() is .Some(one) && (!w.has_hex() || !w.has_voice_box(one.box)) {
+    let by: Option<data.VoiceBackend> = w.voice_by()
+    if w.speaking.clone() is .Some(one) && (by != .Some(one.with) || !w.has_voice_box(one.box)) {
         // The user still speaks when the agent asks something, and didn't give it up: that goes into the draft, which is back after the answer.
-        if one.step == .Records && w.has_hex() && w.has_voice_place(one.box) { w.speaks(one.box, .Go) } else { w.stops_speaking() }
+        if one.step == .Records && by == .Some(one.with) && w.has_voice_place(one.box) { w.speaks(one.box, .Go) } else { w.stops_speaking() }
     }
-    let (is_on, one) = (w.has_hex(), w.speaking.clone())
+    let (is_on, one) = (by.is_some(), w.speaking.clone())
     w.chats.screen.voice = voice_in(is_on, one, .Chat(w.chats.screen.talks[w.chats.screen.now].key.clone()))
     for s in mut w.making.session { s.voice = voice_in(is_on, one, .Session(s.card)) }
 }

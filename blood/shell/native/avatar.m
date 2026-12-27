@@ -235,7 +235,7 @@ fragment float4 avatar_fragment(Out r [[stage_in]], constant Look &l [[buffer(0)
 // MARK: What is made once
 
 static id<MTLCommandQueue> g_queue;
-static id<MTLRenderPipelineState> g_drawn_by, g_crew_by;
+static id<MTLRenderPipelineState> g_drawn_by, g_crew_by, g_medallion_by;
 static dispatch_queue_t g_maker;
 static NSString *const MADE = @"ShellAvatarMade";
 
@@ -249,7 +249,7 @@ static id<MTLRenderPipelineState> made(id<MTLDevice> device, NSString *text, NSS
     if (!by) NSLog(@"clawban: the %@ can't be drawn: %@", name, why.localizedDescription);
     return by;
 }
-// The captain first, for the crew comes after it.
+// The captain first, for the crew comes after it, and the medallions last.
 static void make(void) {
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     id<MTLCommandQueue> queue = [device newCommandQueue];
@@ -257,6 +257,8 @@ static void make(void) {
     dispatch_async(dispatch_get_main_queue(), ^{ g_queue = queue, g_drawn_by = avatar, [NSNotificationCenter.defaultCenter postNotificationName:MADE object:nil]; });
     id<MTLRenderPipelineState> crew = made(device, SHELL_CREW, @"crew");
     dispatch_async(dispatch_get_main_queue(), ^{ g_crew_by = crew, [NSNotificationCenter.defaultCenter postNotificationName:MADE object:nil]; });
+    id<MTLRenderPipelineState> medallion = made(device, SHELL_MEDALLION, @"medallion");
+    dispatch_async(dispatch_get_main_queue(), ^{ g_medallion_by = medallion, [NSNotificationCenter.defaultCenter postNotificationName:MADE object:nil]; });
 }
 // Off the main thread: macOS takes a moment to make a program for the GPU of the text above. The user waits for it, before an empty place.
 void shell_actors_warm(void) {
@@ -274,6 +276,8 @@ static id<MTLRenderCommandEncoder> begun(id<MTLCommandBuffer> work, id<MTLTextur
 }
 bool shell_crew_ready(void) { return g_crew_by; }
 id<MTLRenderCommandEncoder> shell_crew_begun(id<MTLCommandBuffer> work, id<MTLTexture> onto) { return begun(work, onto, g_crew_by, MTLLoadActionClear); }
+bool shell_medallion_ready(void) { return g_medallion_by; }
+id<MTLRenderCommandEncoder> shell_medallion_begun(id<MTLCommandBuffer> work, id<MTLTexture> onto) { return begun(work, onto, g_medallion_by, MTLLoadActionClear); }
 static void encode(id<MTLCommandBuffer> work, id<MTLTexture> onto, const Look *look) {
     id<MTLRenderCommandEncoder> draw = begun(work, onto, g_drawn_by, MTLLoadActionDontCare);
     [draw setVertexBytes:look length:sizeof *look atIndex:0];

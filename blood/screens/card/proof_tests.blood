@@ -1,0 +1,99 @@
+/// Unit tests for the card detail view's "UI Proof" visual checkpoint timeline strip in Dark & Light modes.
+namespace screens.card
+
+priv fn sample_checkpoints() -> Vec<json.Kept<data.VisualCheckpoint>> {
+    [
+        json.keep(data.VisualCheckpoint {
+            id: "cp-1111aaaa"
+            label: "Dark header bar"
+            image_path: "/made-up/proof/header-dark.png"
+            baseline_path: .Some("/made-up/wireframes/header-wf.png")
+            verdict: .Match
+            summary: "Spacing and contrast match the wireframe."
+            recorded_at: NOON.plus(base.Span.minutes(-10))
+            recorded_by: "an agent"
+        })
+        json.keep(data.VisualCheckpoint {
+            id: "cp-2222bbbb"
+            label: "Light mode card"
+            image_path: "https://example.com/proof/card-light.png"
+            baseline_path: .None
+            verdict: .Improved
+            summary: "Tighter badge alignment."
+            recorded_at: NOON.plus(base.Span.minutes(-4))
+            recorded_by: "an agent"
+        })
+        json.keep(data.VisualCheckpoint {
+            id: "cp-3333cccc"
+            label: "Narrow panel wrap"
+            image_path: "/made-up/proof/narrow.png"
+            baseline_path: .Some("https://example.com/wf/narrow.png")
+            verdict: .Drift
+            summary: "Footer wraps onto 2 lines."
+            recorded_at: NOON.plus(base.Span.minutes(-1))
+            recorded_by: "the captain"
+        })
+    ]
+}
+
+test "a card without visual checkpoints renders no UI Proof section" {
+    let r = plain()
+    assert !r.says().contains("UI Proof")
+    assert !r.says().contains("Copy PR Proof Table")
+}
+
+test "UI Proof renders checkpoints, verdicts, thumbnails, and links cleanly in Dark and Light modes" {
+    for look in [kit.Look.Dark, kit.Look.Light] {
+        let r = rig { mut m => m.page.card.visual_checkpoints = sample_checkpoints() }
+        r.a.t = kit.Theme.new(look)
+        r.settle()
+        let says: str = r.says()
+        assert says.contains("UI Proof")
+        assert says.contains(hands.spoken("1 Match · 1 Improved · 1 Drift"))
+        assert says.contains("Copy PR Proof Table")
+        assert says.contains("Dark header bar") && says.contains("Match")
+        assert says.contains("Light mode card") && says.contains("Improved")
+        assert says.contains("Narrow panel wrap") && says.contains("Drift")
+        assert says.contains("header-dark.png") && says.contains("header-wf.png")
+        assert says.contains("card-light.png") && says.contains("narrow.png")
+
+        // Feed a loaded native thumbnail and verify layout stays clean without dropping canvas ops.
+        r.tell(.Proof { what: .Picture { path: "/made-up/proof/header-dark.png", image: .Some(ui.ImageId { raw: 42 }), w: 320.0, h: 180.0 } })
+        assert !hands.CanvasUse.of(r.w).lost
+        let proof_rect = r.w.rect_of(r.a.s.part("proof"))
+        assert proof_rect is .Some(box) && box.h > 80.0 && box.w > 100.0
+    }
+}
+
+test "Copy PR Proof Table copies formatted markdown and opening artifacts routes local paths and web URLs" {
+    let r = rig { mut m => m.page.card.visual_checkpoints = sample_checkpoints() }
+    r.press("Copy PR Proof Table")
+    let copied: str = r.outs()
+    assert copied.contains("copy ### UI Proof — Share a trip")
+    assert copied.contains("3 checkpoints · 1 Match · 1 Improved · 1 Drift")
+    assert copied.contains("| 1 | Dark header bar | **Match** | `/made-up/proof/header-dark.png` | `/made-up/wireframes/header-wf.png` |")
+    assert copied.contains("| 2 | Light mode card | **Improved** | [View](https://example.com/proof/card-light.png) | — |")
+    assert copied.contains("say Copied PR proof table")
+    assert r.says().contains("Copied PR Table")
+    // After the copied timer fires, the button label reverts.
+    r.waits()
+    assert r.says().contains("Copy PR Proof Table")
+
+    // Clicking a local screenshot reveals/opens it via Out.Reveal; a web URL opens via Out.Page.
+    r.press("Screenshot: header-dark.png")
+    assert r.outs() == "reveal /made-up/proof/header-dark.png"
+    r.press("Baseline: header-wf.png")
+    assert r.outs() == "reveal /made-up/wireframes/header-wf.png"
+    r.press("Screenshot: card-light.png")
+    assert r.outs() == "page https://example.com/proof/card-light.png"
+    r.press("Baseline: narrow.png")
+    assert r.outs() == "page https://example.com/wf/narrow.png"
+
+    // Closing the card drops all requested local checkpoint thumbnails cleanly.
+    r.a.s.close(false)
+    let dropped: Vec<str> = []
+    for out in std.mem.replace(mut r.a.s.outs, []) { if out is .DropPicture { path } { dropped.push(path.clone()) } }
+    assert dropped.contains("/made-up/proof/header-dark.png")
+    assert dropped.contains("/made-up/wireframes/header-wf.png")
+    assert dropped.contains("/made-up/proof/narrow.png")
+}

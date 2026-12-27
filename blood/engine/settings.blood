@@ -13,6 +13,7 @@ fn Owner.choose(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Map<u64, 
     for i in 0..asks.len() {
         let came: Result<Vec<str>, data.Refused> = match asks[i].command {
             .App(.Set { key, value }) => if asks[i].by == .User { try { o.set(key, value, at)?; [] } } else { .Err(data.Refused { why: "Only the user changes a setting." }) }
+            .App(.Persona(what)) => if asks[i].by is .User | .Agent { try { o.set_persona(what, at)?; [] } } else { .Err(data.Refused { why: "Only the user or an interactive caller changes agent personas." }) }
             .App(.SaveAgain) => if asks[i].by == .User { try o.save_again(at) } else { .Err(data.Refused { why: ONLY_THE_USER.clone() }) }
             _ => continue
         }
@@ -40,9 +41,48 @@ priv fn Owner.set(mut o: Owner, key: str, value: str, at: base.Moment) needs { d
         o.stood.retain({ row => row.service != .Rex })
         o.needs = []
     }
+    if key is "review.enabled" | "review.scope" | "review.filter" | "review.chunkSize" {
+        if !o.settings.value.review.value.enabled { o.lists.clear() } else { for one in mut o.lists { one.is_old = true; one.wants_more = false; one.cursors = [] } }
+        let topics: Vec<data.Topic> = [.AllPulls]
+        for b in o.boards.value.boards { if b.value.review.is_some() { topics.push(.Pulls(b.value.id)) } }
+        o.tell(topics)
+    }
     o.tell([.Settings])
     if o.settings_trouble.take().is_some() { o.tell([.Health]) }
     if o.sidebar_changed() { o.tell([.Boards]) }
+}
+
+/// Applies a create/update/delete on `personas.items`, validating and persisting atomically to `settings.json`.
+priv fn Owner.set_persona(mut o: Owner, what: data.PersonaCommand, at: base.Moment) needs { data.BoardRules, Keeper } fails { data.Refused } {
+    let items: Vec<json.Kept<data.AgentPersona>> = if o.settings.value.personas_now().items is .Some(list) {
+        list.clone()
+    } else {
+        [json.keep(p.clone()) for p in data.starter_personas()]
+    }
+    match what {
+        .Save(persona) => {
+            if data.validate_persona(persona) is .Err(why) { fail data.Refused { why } }
+            let clean: data.AgentPersona = data.AgentPersona {
+                id: persona.id.trim().clone(), name: persona.name.trim().clone(), role: persona.role.trim().clone()
+                accent: if persona.accent.trim().is_empty() { "#6366F1" } else { base.hex_color(persona.accent) ?? persona.accent.trim().clone() }
+                ..persona.clone()
+            }
+            if items.find_index({ one => std.text.eq_ignore_ascii_case(one.value.id, clean.id) }) is .Some(i) {
+                items[i].value = clean
+            } else {
+                items.push(json.keep(clean))
+            }
+        }
+        .Delete { id } => {
+            let .Some(i) = items.find_index({ one => std.text.eq_ignore_ascii_case(one.value.id, id.trim()) }) else {
+                fail data.Refused { why: "No agent persona with id \"${id.trim()}\"." }
+            }
+            let _ = items.try_remove(i)
+        }
+    }
+    let plain: Vec<data.AgentPersona> = [one.value.clone() for one in items]
+    if data.validate_personas(plain) is .Err(why) { fail data.Refused { why } }
+    o.set("personas.items", std.json.encode(items), at)?
 }
 
 /// A save that failed: since when, and why the last time.
@@ -108,8 +148,8 @@ priv fn left_out(settings: data.Settings, cli: data.RexCli) -> Vec<str> {
 fn with_setting(settings: json.Kept<data.Settings>, key: str, value: str) -> json.Kept<data.Settings> fails { data.Refused } {
     let .Some(row) = tables.settings().find({ s => s.key == key }) else { fail data.Refused { why: "Clawban has no such setting.", quoted: key.clone() } }
     let bad: data.Refused = data.Refused { why: "That is no value for this setting.", quoted: key.clone() }
-    // What hears may not speak, and the other way round, though both are of one kind.
-    if row.kind == "VoiceBackend" && !row.choices.any({ one => one.0 == value }) { fail bad }
+    // What hears may not speak, and local model / voice choices stay within the closed lists.
+    if row.kind is "VoiceBackend" | "VoiceSttModel" | "VoiceTtsVoice" && !row.choices.any({ one => one.0 == value }) { fail bad }
     // By itself first: in the middle of the others half a value could pass for more than one.
     let _ = json.located(value) catch { _ => fail bad }
     let text: str = std.json.encode<json.Kept<data.Settings>>(settings)
@@ -131,9 +171,14 @@ fn with_setting(settings: json.Kept<data.Settings>, key: str, value: str) -> jso
         std.json.decode<json.Kept<data.Settings>>(text)?
     } catch { std.json.Bad { .. } => fail bad }
     if !are_packs(next.value.skills_now()) { fail bad }
+    if !is_review_valid(next.value.review.value) { fail bad }
+    if next.value.personas_now().items is .Some(list) {
+        if data.validate_personas([one.value.clone() for one in list]) is .Err(why) { fail data.Refused { why, quoted: key.clone() } }
+    }
     // As it was before anybody changed it, so that the file is what the older app writes too.
     if next.value.voice == .Some(json.keep(data.SettingsVoice {})) { next.value.voice = .None }
     if next.value.skills == .Some(json.keep(data.SettingsSkills {})) { next.value.skills = .None }
+    if next.value.personas == .Some(json.keep(data.SettingsPersonas {})) { next.value.personas = .None }
     next
 }
 
@@ -146,6 +191,11 @@ priv fn are_packs(s: data.SettingsSkills) -> bool {
     s.selected_packs.len() <= MOST_PACKS && s.trusted_repos.len() <= MOST_PACKS
         && s.selected_packs.all({ one => one != "" && one.len() <= LONGEST_PACK && base.printable(one) == one })
         && s.trusted_repos.all({ one => one != "/" && one.len() <= LONGEST_PACK && skills.plain_path(one) == one })
+}
+
+/// Valid review settings: positive chunk size up to `MAX_REVIEW_CHUNK` and a plain single-line GitHub filter.
+priv fn is_review_valid(r: data.SettingsReview) -> bool {
+    r.chunk_size >= 1 && r.chunk_size <= data.MAX_REVIEW_CHUNK && r.filter.len() <= 500 && !r.filter.contains("\n") && !r.filter.contains("\r") && base.printable(r.filter) == r.filter
 }
 
 /// The page of the settings. No key or token is in it, not even a part of one.
@@ -257,6 +307,6 @@ fn app_done(what: data.AppCommand) needs { outside.RexHooks, outside.Repos } fai
     match what {
         .RexHook { cli, on } => outside.RexHooks.set_hook(cli, on)?
         .Clove { folder, on } => outside.Repos.set_clove(folder, on)?
-        .Set { .. } | .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .Look { .. } | .Open { .. } | .Reread { .. } | .Tools { .. } | .SaveAgain | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Dictate { .. } | .Voice { .. } => fail outside.Failed { fault: .NotReady, why: NOT_YET }
+        .Set { .. } | .Persona(_) | .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .Look { .. } | .Open { .. } | .Navigate { .. } | .Reread { .. } | .MorePulls { .. } | .Tools { .. } | .SaveAgain | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Dictate { .. } | .Voice { .. } => fail outside.Failed { fault: .NotReady, why: NOT_YET }
     }
 }
