@@ -6,7 +6,15 @@ namespace kit.composer
 /// `Go` begins, and ends the recording once there is one.
 @derive(Copy, Eq) pub enum VoicePress { Go, Cancel }
 
+/// How much horizontal room the compact reactive voice wave takes beside the dictation buttons.
+pub const WAVE_WIDE: f32 = 84.0
+
 priv fn Voice.can_cancel(voice: Voice) -> bool { voice == .Starts || voice == .Records }
+
+/// What the wave shows while dictation is active in this box, and `.None` at rest so zero GPU frames run.
+pub fn Voice.wave(voice: Voice) -> Option<kit.Motion> {
+    match voice { .Records => .Some(.Listens), .Writes => .Some(.Thinks), _ => .None }
+}
 
 pub fn draw_voice<Msg>(mut v: ui.View<Msg>, voice: Voice, t: kit.Theme, on: |VoicePress| -> Msg) {
     if voice == .Off { return }
@@ -17,9 +25,19 @@ pub fn draw_voice<Msg>(mut v: ui.View<Msg>, voice: Voice, t: kit.Theme, on: |Voi
     let look = kit.ButtonLook { busy: voice == .Starts || voice == .Writes, disabled: voice == .Elsewhere, tint: if voice == .Records { .Some(t.shade(.Red)) } else { .None }, tip }
     kit.icon_button(mut v, "voice", name, if voice == .Records { "stop.fill" } else { "mic" }, look, t, on(.Go))
     if voice.can_cancel() { kit.icon_button(mut v, "voice-off", "Cancel dictation", "xmark", kit.ButtonLook { tip: "Cancel. Nothing is written." }, t, on(.Cancel)) }
+    if voice.wave() is .Some(moves) {
+        let wave_look = ui.Style { bg: .Some(t.color(.Column)), border_w: 1.0, border: .Some(t.color(.HairlineStrong)), radius: kit.RADIUS_SM }
+        v.row("voice-wave", ui.Box { w: kit.pt(t.scaled(WAVE_WIDE)), h: kit.pt(t.icon_button()), align: .Center, pad: ui.Insets.xy(kit.SPACE_XS, 2.0), style: v.style(wave_look) }) { mut v =>
+            v.decorative()
+            kit.moving(mut v, "wave", moves, .Live, .Fill, .Fill)
+        }
+    }
 }
 /// How much room those take in a row whose parts stand `gap` apart.
-pub fn voice_width(voice: Voice, t: kit.Theme, gap: f32) -> f32 { (t.icon_button() + gap) * (if voice == .Off { 0.0 } else if voice.can_cancel() { 2.0 } else { 1.0 }) }
+pub fn voice_width(voice: Voice, t: kit.Theme, gap: f32) -> f32 {
+    let buttons = (t.icon_button() + gap) * (if voice == .Off { 0.0 } else if voice.can_cancel() { 2.0 } else { 1.0 })
+    buttons + (if voice.wave().is_some() { t.scaled(WAVE_WIDE) + gap } else { 0.0 })
+}
 
 /// Puts what was said in the place of what is selected, as text, with a space before it where one is needed. A Return that still waits for a
 /// picture was about the text without it, so it is dropped: nothing dictated is ever sent unseen.

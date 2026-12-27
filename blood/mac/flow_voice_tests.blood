@@ -275,3 +275,58 @@ test "Hex running on Option surfaces conflict notice in Settings Voice, Command 
     r.hear(.HexOption { is: false })
     assert !r.a.window.command.bar.hex_conflict
 }
+
+priv fn command_voice_id() -> ui.Id { ui.key("mac").child("command_voice").child("place").child("all") }
+
+priv fn wave_surfaces(w: ui.Scene<Msg>) -> u64 {
+    let n: u64 = 0
+    for s in w.surfaces() {
+        for m in [kit.Motion.Listens, .Thinks, .Speaks, .Settles] {
+            if s.slot_id == kit.moving_slot(m, .Live) || s.slot_id == kit.moving_slot(m, .Text) { n += 1 }
+        }
+    }
+    n
+}
+
+test "the floating voice HUD is horizontally centered below the top bar across screens and clears toolbar and composers" {
+    // Home (rests == .Bar), Mission with composer (rests == .Pill), and Workshop (rests == .Away).
+    let r = at_home()
+    assert r.a.window.rests() == .Bar
+    for what in [screens.command.Voice.Listening, .Hearing("open work"), .Transcribing, .Recorded, .Speaks(true)] {
+        r.hear(.Voice { what: what.clone() })
+        for (w, h) in [(1280.0f32, 800.0f32), (960.0, 700.0), (1600.0, 1000.0)] {
+            r.sized(w, h)
+            let .Some(hud) = r.w.rect_of(command_voice_id()) else { assert false; return }
+            let center = hud.x + hud.w / 2.0
+            assert (center - w / 2.0).abs() <= 1.0
+            assert hud.y >= kit.TOP_BAR && hud.x >= 0.0 && hud.x + hud.w <= w
+            assert wave_surfaces(r.w) == 1
+        }
+        r.hear(.Voice { what: if what is .Speaks(_) { .Speaks(false) } else { .Off } })
+        assert r.w.rect_of(command_voice_id()).is_none() && wave_surfaces(r.w) == 0
+    }
+
+    // With a composer open (rests == .Pill), the HUD stays centered below the top bar and never overlaps the top-right pill or bottom composer.
+    r.asks_bar("Water the beds by themselves")
+    r.enters_bar()
+    assert r.a.window.rests() == .Pill
+    r.hear(.Voice { what: .Listening })
+    for (w, h) in [(1280.0f32, 800.0f32), (960.0, 700.0), (1600.0, 1000.0)] {
+        r.sized(w, h)
+        let (.Some(hud), .Some(pill), .Some(box)) = (r.w.rect_of(command_voice_id()), r.w.rect_of(command_pill_id()), r.w.rect_of(r.a.window.work.screen.composer_id())) else { assert false; return }
+        assert ((hud.x + hud.w / 2.0) - w / 2.0).abs() <= 1.0
+        assert hud.y >= pill.y + pill.h && hud.y + hud.h <= box.y
+    }
+    r.hear(.Voice { what: .Off })
+    assert r.w.rect_of(command_voice_id()).is_none() && wave_surfaces(r.w) == 0
+
+    // Over Workshop (rests == .Away), it stays centered below the top bar too.
+    r.hear(.Do { it: .ToggleWorkshop })
+    assert r.a.window.rests() == .Away
+    r.hear(.Voice { what: .Listening })
+    r.sized(1280.0, 800.0)
+    let .Some(hud) = r.w.rect_of(command_voice_id()) else { assert false; return }
+    assert ((hud.x + hud.w / 2.0) - 640.0).abs() <= 1.0 && hud.y >= kit.TOP_BAR
+    r.hear(.Voice { what: .Off })
+    assert r.w.rect_of(command_voice_id()).is_none() && wave_surfaces(r.w) == 0
+}
