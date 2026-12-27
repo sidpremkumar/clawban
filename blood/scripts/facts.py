@@ -13,14 +13,24 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 # Outside the worktrees, so that all of them share it. The first place has the name that the one lock had: a branch from then takes that one.
 LOCKS = pathlib.Path.home() / "Library/Caches/clawban-blood-trials"
+# Main's database, that a check begins from a copy of. Only main's own green run of check.sh --keep (slow.yml) fills it, and nothing writes into it:
+# a PR's results reach no other PR. Of the steps that fill a database and read it again: lint begins from a copy of check's, the sanitizers from nothing.
+KEPT = pathlib.Path.home() / "Library/Caches/clawban-blood-kept"
+KEPT_DBS = ("check", "build", "test-1", "test-2", "test-3")
+# What it may come to, and what has to be free beside it then, in GB.
+KEPT_GB, KEPT_FREE_GB = 16, 12
+# The steps of --keep, that fill it.
+KEEPS = ("check", "build", "test")
 # What one whole check takes, by the runs that places() goes by, and what is left for everything else on the Mac, in GB.
 CORES_EACH, MEMORY_EACH, MEMORY_FOR_OTHERS = 10, 18, 12
 # What each kind of work can't have beside it. "window" is also for release builds and simulators.
@@ -617,7 +627,7 @@ def chosen(*args):
     """For check.sh: "run STEP PACKAGES.." and "left STEP: WHY", a line each."""
     base = base_of(args)
     have, files = packages(), None
-    if not {"--all", "--release", "--sanitizers", "--slow"} & set(args):
+    if not {"--all", "--release", "--sanitizers", "--slow", "--keep"} & set(args):
         files = changed(base)
         if files is None:
             print(f"note everything runs: what changed against {base} can't be told")
@@ -634,6 +644,9 @@ def chosen(*args):
         left |= {step: "the release check runs it" for step in FOR_A_RELEASE if step in run}
         run = {step: names for step, names in run.items() if step in SLOW}
         print("after", *(step for step in SLOW if step in run))
+    elif "--keep" in args:
+        left |= {step: "--keep fills main's database: check, the build and the tests" for step in run if step not in KEEPS}
+        run = {step: names for step, names in run.items() if step in KEEPS}
     elif "--release" in args:
         left |= {step: "the release job doesn't run it: a PR's check has the tests, the daily run the sanitizers" if step != "phone" else "a PR that changes the iPhone's scripts checks them" for step in NOT_FOR_A_RELEASE if run.pop(step, None) is not None}
         left |= {step: "main's run of the slow steps has it, after the release" for step in SLOW if run.pop(step, None) is not None}
@@ -726,6 +739,94 @@ def ticks():
 
 # A fixed small piece of work for one core: the same each time, so that what it takes says how fast this check's programs get on now.
 WORK = "import time; a, b = time.perf_counter(), time.process_time(); sum(i * i for i in range(1_500_000)); print(time.perf_counter() - a, time.process_time() - b)"
+
+
+def kept_key():
+    """What a kept database is of: Blood's version, macOS's build and the processor. Of another, a check begins from nothing."""
+    said = lambda *command: subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout.strip()
+    return f"kept 1\n{said('blood', '--version')}\nmacOS {said('sw_vers', '-buildVersion')} {os.uname().machine}\n"
+
+
+def take(at=KEPT, into=None, key=None):
+    """Copies main's kept database into build/db, each part that isn't there yet, by `cp -c`. With nothing kept, one of another Blood or macOS, or one
+    that isn't whole, the check begins from nothing, as before. It never fails a check, and it writes nothing where it is kept."""
+    at, into, key = pathlib.Path(at), pathlib.Path(into or ROOT / "build/db"), key or kept_key()
+    if not (at / "now").is_symlink():
+        print("from nothing: nothing is kept")
+        return []
+    held = lock(at / "lock", fcntl.LOCK_SH)
+    try:
+        whose = at / os.readlink(at / "now")
+        why = ("what is kept isn't whole" if not (whose / "whole").is_file() else
+               "what is kept is of another Blood or macOS" if not (whose / "key").is_file() or (whose / "key").read_text() != key else "")
+        if why:
+            print(f"from nothing: {why}")
+            return []
+        into.mkdir(parents=True, exist_ok=True)
+        taken = [name for name in KEPT_DBS if (whose / "db" / name).is_dir() and not (into / name).exists()]
+        for name in taken:
+            if subprocess.run(["cp", "-cRp", whose / "db" / name, into / name]).returncode:
+                for one in taken:
+                    shutil.rmtree(into / one, ignore_errors=True)
+                print("from nothing: what is kept couldn't be copied")
+                return []
+        head, hours = (whose / "whole").read_text().strip(), (time.time() - (whose / "whole").stat().st_mtime) / 3600
+        print(f"from main's database of {head[:9]}, kept {hours:.0f} h ago: {' '.join(taken) or 'nothing that is not here'}")
+    finally:
+        os.close(held)
+    return []
+
+
+def keep(head, at=KEPT, of=None, key=None, most_gb=KEPT_GB, free_gb=KEPT_FREE_GB):
+    """For check.sh --keep, when all of it passed on main at HEAD: build/db's parts of KEPT_DBS, by `cp -c`, in the place of what was kept. That is
+    replaced at once, under the lock that a check's copy holds while it copies; a run that was killed meanwhile leaves no half of it there. Bigger
+    than MOST_GB, or with less than FREE_GB free beside it, nothing is kept, and the one before stays."""
+    at, of, key = pathlib.Path(at), pathlib.Path(of or ROOT / "build/db"), key or kept_key()
+    have = [name for name in KEPT_DBS if (of / name).is_dir()]
+    if not re.fullmatch(r"[0-9a-f]{40}", head) or not have:
+        return [f"nothing to keep of {head!r}: build/db has none of {', '.join(KEPT_DBS)}"]
+    gb = sum(int(subprocess.run(["du", "-sk", of / name], stdout=subprocess.PIPE, text=True).stdout.split()[0]) for name in have) / 1048576
+    at.mkdir(parents=True, exist_ok=True)
+    free = shutil.disk_usage(at).free / 2**30
+    if gb > most_gb or free < gb + free_gb:
+        print(f"not kept: it is {gb:.1f} GB, and {most_gb} GB at most may be kept, with {free_gb} GB free beside it; {free:.0f} GB are free")
+        return []
+    new = pathlib.Path(tempfile.mkdtemp(prefix="new.", dir=at))
+    try:
+        (new / "db").mkdir()
+        for name in have:
+            subprocess.run(["cp", "-cRp", of / name, new / "db" / name], check=True)
+        (new / "key").write_text(key)
+        (new / "whole").write_text(head + "\n")
+        held = lock(at / "lock", fcntl.LOCK_EX)
+        try:
+            done = at / f"kept.{head[:12]}.{os.getpid()}"
+            new.rename(done)
+            (at / "now.new").unlink(missing_ok=True)
+            os.symlink(done.name, at / "now.new")
+            os.replace(at / "now.new", at / "now")
+            # The one before, and what a run that was killed left over a day ago.
+            for one in at.iterdir():
+                if one.name.startswith("kept.") and one != done or one.name.startswith("new.") and time.time() - one.stat().st_mtime > 86400:
+                    shutil.rmtree(one, ignore_errors=True)
+        finally:
+            os.close(held)
+    except BaseException:
+        shutil.rmtree(new, ignore_errors=True)
+        raise
+    print(f"kept: {' '.join(have)} of {head[:9]}, {gb:.1f} GB")
+    return []
+
+
+def kept(how, *args):
+    """facts.py kept take | kept keep HEAD. What goes wrong on the way to what is kept has a check begin from nothing."""
+    if how == "take":
+        try:
+            return take()
+        except OSError as e:
+            print(f"from nothing: what is kept can't be read: {e.strerror}")
+            return []
+    return keep(*args) if how == "keep" else [f"facts.py kept: no {how}"]
 
 
 def pace(folder, cores=None):
@@ -832,7 +933,7 @@ def times(logs, cores=None):
 
 
 if __name__ == "__main__":
-    facts = {"busy": busy, "placed": placed, "beside": beside, "quiet": quiet, "deps": deps, "map": test_map, "lint": lint, "chosen": chosen, "concerns": concerns, "left_out": left_out, "tests": tests, "build": build, "ticks": ticks, "others": others, "times": times, "pace": pace}
+    facts = {"busy": busy, "placed": placed, "beside": beside, "quiet": quiet, "deps": deps, "map": test_map, "lint": lint, "chosen": chosen, "concerns": concerns, "left_out": left_out, "tests": tests, "build": build, "ticks": ticks, "others": others, "times": times, "pace": pace, "kept": kept}
     problems = facts[sys.argv[1]](*sys.argv[2:])
     for problem in problems:
         print(problem)

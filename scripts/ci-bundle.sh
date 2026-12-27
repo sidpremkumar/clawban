@@ -17,7 +17,8 @@
 # It has no token that can write, and needs none: ci.yml's job "report" writes the results, and nothing else does.
 #
 # Usage: LIST="NUMBER:SHA:ANY:BASE .." FOLDER=DIR scripts/ci-bundle.sh   (FOLDER: an empty folder, for Blood and the results; BASE: main if empty)
-#        FOLDER=DIR scripts/ci-bundle.sh --all | --slow | --sanitizers             (all of check.sh, its slow steps or its sanitizers alone, on what is checked out)
+#        FOLDER=DIR scripts/ci-bundle.sh --all | --slow | --sanitizers | --keep [--slow]   (all of check.sh, its slow steps, its sanitizers alone, or
+#        main's run that keeps its database, and the slow steps after it, on what is checked out)
 # The whole of it is a function, read before it runs: it checks out other trees, this file among them.
 set -uo pipefail
 
@@ -145,11 +146,13 @@ main() {
     trap stop INT TERM
     base_path="$PATH"
     cd "$(git rev-parse --show-toplevel)" || return 1
-    if [ "${1:-}" = --all ] || [ "${1:-}" = --slow ] || [ "${1:-}" = --sanitizers ]; then
+    if [ "${1:-}" = --all ] || [ "${1:-}" = --slow ] || [ "${1:-}" = --sanitizers ] || [ "${1:-}" = --keep ]; then
         blood/scripts/pack/space.sh 12 "this check" || return 1
         blood_for_this || return 1
-        patient blood/scripts/check.sh "$1"
-        return
+        # --keep --slow: main's database is kept first, as the checks wait for that, then the slow steps, whatever came of it.
+        local one code=0
+        for one in "$@"; do patient blood/scripts/check.sh "$one" || code=$?; done
+        return $code
     fi
     local pr prs gone=() all=() remote="${CI_BUNDLE_REMOTE:-origin}" failed=0
     mkdir -p "$FOLDER/story" && : >"$FOLDER/results" && : >"$FOLDER/later" || return 1

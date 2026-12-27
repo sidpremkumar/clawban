@@ -236,6 +236,13 @@ class Chosen(unittest.TestCase):
             self.assertEqual(facts.chosen("--sanitizers"), [])
         self.assertEqual(out.getvalue().splitlines(), ["run asan", "run ubsan", "left all but the sanitizers: the daily run on main runs only them, of all packages"])
 
+    def test_main_keeps_its_database_with_check_the_build_and_all_tests_and_nothing_else_whatever_changed(self):
+        with mock.patch.multiple(facts, not_on_27=list, changed=lambda _base: self.fail("it asked what changed")), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(facts.chosen("--keep"), [])
+        said = out.getvalue().splitlines()
+        self.assertEqual(sorted(line for line in said if line.startswith("run ")), ["run build", "run check", "run test"])
+        self.assertEqual({line.split(":")[0][5:] for line in said if line.startswith("left ")} | {"build", "check", "test"}, set(facts.choose(None, facts.packages())[0]))
+
     def test_what_changed_is_all_since_the_branch_began(self):
         with tempfile.TemporaryDirectory() as folder:
             root = pathlib.Path(folder) / "blood"
@@ -765,6 +772,120 @@ class Again(unittest.TestCase):
                 done = subprocess.run(["/bin/bash", "-c", begins + ends], cwd=folder, env={**os.environ, "HOME": folder}, capture_output=True, text=True)
                 ran = [f"{name}:" for name in names if name in wanted]
                 self.assertEqual((done.returncode, done.stdout.splitlines()), (wants, ran + ([f"to run again: {' '.join(late)}"] if late else [])), done.stderr)
+
+class Kept(unittest.TestCase):
+    """Main's kept database and the copies that checks begin from, in a folder of their own, with made-up databases."""
+    KEY = "kept 1\nblood 9.9.9\nmacOS 99A1 arm64\n"
+    HEAD, LATER = "1" * 40, "2" * 40
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.at = pathlib.Path(folder.name)
+        self.kept, self.main = self.at / "kept", self.at / "main/build/db"
+
+    def made(self, of, text, names=facts.KEPT_DBS):
+        for name in names:
+            (of / name / "k2").mkdir(parents=True, exist_ok=True)
+            (of / name / "k2/verdicts").write_text(f"{name} {text}")
+
+    def said(self, call, *args, **how):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(call(*args, at=self.kept, key=how.pop("key", self.KEY), **how), [])
+        return out.getvalue().strip()
+
+    def taken(self, key=KEY):
+        into = self.at / f"check{len(list(self.at.glob('check*')))}"
+        return self.said(facts.take, into=into, key=key), into
+
+    def test_with_nothing_kept_a_check_begins_from_nothing(self):
+        said, into = self.taken()
+        self.assertEqual((said, into.exists()), ("from nothing: nothing is kept", False))
+
+    def test_a_check_begins_from_a_copy_of_what_main_kept_and_what_it_writes_there_reaches_nothing_kept(self):
+        self.made(self.main, "of main")
+        self.assertRegex(self.said(facts.keep, self.HEAD, of=self.main), r"^kept: check build test-1 test-2 test-3 of 111111111, 0\.0 GB$")
+        said, into = self.taken()
+        self.assertEqual(said, "from main's database of 111111111, kept 0 h ago: check build test-1 test-2 test-3")
+        self.assertEqual({one.name: (one / "k2/verdicts").read_text() for one in into.iterdir()}, {name: f"{name} of main" for name in facts.KEPT_DBS})
+        # A PR's verdicts are its own.
+        for name in facts.KEPT_DBS:
+            (into / name / "k2/verdicts").write_text("of a PR")
+        (into / "test-1/k2/more").write_text("of a PR")
+        _, other = self.taken()
+        self.assertEqual({(one / "k2/verdicts").read_text() for one in other.iterdir()} | {str((other / "test-1/k2/more").exists())}, {f"{name} of main" for name in facts.KEPT_DBS} | {"False"})
+        # What a check has already, it keeps: the sanitizers' and lint's are never there.
+        (self.at / "check9/test-2").mkdir(parents=True)
+        self.assertEqual(self.said(facts.take, into=self.at / "check9"), "from main's database of 111111111, kept 0 h ago: check build test-1 test-3")
+        self.assertEqual(list((self.at / "check9/test-2").iterdir()), [])
+
+    def test_one_of_another_blood_or_macos_or_one_that_isnt_whole_is_not_taken(self):
+        self.made(self.main, "of main")
+        self.said(facts.keep, self.HEAD, of=self.main)
+        self.assertEqual(self.taken(key=self.KEY.replace("9.9.9", "9.9.10"))[0], "from nothing: what is kept is of another Blood or macOS")
+        (self.kept / os.readlink(self.kept / "now") / "whole").unlink()
+        said, into = self.taken()
+        self.assertEqual((said, into.exists()), ("from nothing: what is kept isn't whole", False))
+
+    def test_a_later_keep_takes_the_place_of_the_one_before_and_one_is_kept(self):
+        self.made(self.main, "of main")
+        self.said(facts.keep, self.HEAD, of=self.main)
+        # Half of one that was killed, a day ago and now: the older goes.
+        for name, age in ("new.old", 2 * 86400), ("new.now", 0):
+            (self.kept / name / "db/check").mkdir(parents=True)
+            os.utime(self.kept / name, (time.time() - age, time.time() - age))
+        self.made(self.main, "later")
+        self.assertIn(" of 222222222,", self.said(facts.keep, self.LATER, of=self.main))
+        self.assertEqual(sorted(one.name for one in self.kept.iterdir()), sorted(["lock", "now", f"kept.{self.LATER[:12]}.{os.getpid()}", "new.now"]))
+        said, into = self.taken()
+        self.assertTrue(said.startswith("from main's database of 222222222,"), said)
+        self.assertEqual((into / "test-3/k2/verdicts").read_text(), "test-3 later")
+
+    def test_too_big_or_with_too_little_free_beside_it_nothing_is_kept_and_the_one_before_stays(self):
+        self.made(self.main, "of main")
+        self.said(facts.keep, self.HEAD, of=self.main)
+        self.made(self.main, "later")
+        for how in {"most_gb": 0}, {"free_gb": 10**9}:
+            with self.subTest(how=how):
+                self.assertRegex(self.said(facts.keep, self.LATER, of=self.main, **how), r"^not kept: it is \d+\.\d GB, and \d+ GB at most may be kept, with \d+ GB free beside it; \d+ GB are free$")
+                self.assertTrue(self.taken()[0].startswith("from main's database of 111111111,"))
+        # Nor of what isn't a commit, or without databases.
+        for head, of in ("main", self.main), (self.LATER, self.at / "none"):
+            self.assertEqual(facts.keep(head, at=self.kept, of=of, key=self.KEY)[0].split(":")[0], f"nothing to keep of {head!r}")
+
+    def test_a_keep_waits_for_a_copy_that_is_being_made(self):
+        self.made(self.main, "of main")
+        self.said(facts.keep, self.HEAD, of=self.main)
+        holds = subprocess.Popen([sys.executable, "-c", "import fcntl, os, sys, time; f = os.open(sys.argv[1], os.O_RDWR); fcntl.lockf(f, fcntl.LOCK_SH); print(1, flush=True); time.sleep(2)", str(self.kept / "lock")],
+                                 stdout=subprocess.PIPE, text=True)
+        self.addCleanup(holds.wait)
+        self.addCleanup(holds.kill)
+        self.assertEqual(holds.stdout.readline(), "1\n")
+        holds.stdout.close()
+        started = time.monotonic()
+        self.made(self.main, "later")
+        self.said(facts.keep, self.LATER, of=self.main)
+        self.assertGreater(time.monotonic() - started, 1)
+
+    def test_check_sh_keeps_only_with_keep_when_all_passed_and_all_is_committed(self):
+        script = (facts.ROOT / "scripts/check.sh").read_text()
+        part = script[script.index("# Only what passed whole"):script.index('echo "$(scripts/facts.py ticks) $SECONDS"')]
+        self.assertIn('case "${1:-}" in --all | --release | --sanitizers | --slow) ;; *) echo "      database: $(scripts/facts.py kept take)" ;; esac', script)
+        for args, failed, dirty, wants in (("--keep", 0, False, "      kept it"), ("--keep", 1, False, "      not kept: the check failed"), ("--keep", 0, True, "      not kept: what is checked out isn't committed"), ("--release", 0, False, "")):
+            with self.subTest(args=args, failed=failed, dirty=dirty), tempfile.TemporaryDirectory() as folder:
+                subprocess.run(["git", "init", "-q"], cwd=folder, check=True)
+                subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-q", "--allow-empty", "-m", "a"], cwd=folder, check=True)
+                stub = pathlib.Path(folder, "scripts/facts.py")
+                stub.parent.mkdir()
+                stub.write_text('#!/bin/bash\n[ "$1 $2" = "kept keep" ] && [ ${#3} = 40 ] && echo "kept it"\n')
+                stub.chmod(0o755)
+                if dirty:
+                    pathlib.Path(folder, "new").write_text("")
+                else:
+                    pathlib.Path(folder, ".gitignore").write_text("*\n")
+                done = subprocess.run(["/bin/bash", "-c", f"set -- {args}; failed={failed}\n{part}echo end $failed"], cwd=folder, capture_output=True, text=True)
+                self.assertEqual((done.stdout, done.stderr), (f"{wants}\n" * bool(wants) + f"end {failed}\n", ""))
+
 
 class Locks(unittest.TestCase):
     """Real processes and locks, in a folder of their own."""

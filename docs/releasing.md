@@ -60,7 +60,15 @@ Everything runs on the self-hosted runner `clawban-build-mac` on Sid's Mac. Noth
 Before the merge, `.github/workflows/ci.yml` runs as much of `blood/scripts/check.sh` on the PR as its change needs, and nothing when it changes
 neither `blood/` nor what its tests read beside it. Blood comes from
 `blood/pack/toolchain.sh`, into a folder that the run removes at its end, with all that was built. Before that it looks whether the disk has room.
-Every run begins from nothing: keeping Blood's databases for the next one made the checks slower, as most changes reach nearly all of the code.
+A check of PRs begins from a copy (`cp -c`) of main's own Blood database, which only main fills: after a release,
+`slow.yml` first runs `check.sh --keep` (check, the build and all tests) from a copy of it, and when all of that passes, what it leaves takes the
+place of what was kept, in `~/Library/Caches/clawban-blood-kept`, one at a time and in one step (`take` and `keep` in `blood/scripts/facts.py`). A
+check writes nothing there, so what a PR leaves reaches no other PR. Blood reuses a test only when nothing it reaches changed, and never one that
+reads files, starts programs or asks the system (`HostEffectful`), nor where it can't prove the native code it links; those always run. Of another
+Blood, macOS build or processor, or when it isn't whole, too big (16 GB) or there is too little room beside it, a check begins from nothing. The
+release check, whose build goes to every copy, always begins from nothing, and so do the daily sanitizers, which run every test: a test that was
+reused where it shouldn't have been still runs within a day.
+(Until 25 Dec 2026 PR checks kept their own databases of check, lint and the build; that was given up, as Blood 0.0.20 then could hang.)
 The job has a token that can only read.
 Tests that aren't run on macOS 27 are in `blood/scripts/not-on-27.txt`, and every run names them.
 PRs from forks get no CI: the repo is public, and their code would run on Sid's Mac.
