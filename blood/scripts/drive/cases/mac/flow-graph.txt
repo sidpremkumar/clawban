@@ -1,0 +1,58 @@
+# Agent Topology Graph view across Dark, Light, and Blood themes (with living veins),
+# Link to Card / Board popover, hover lineage highlight, and 0-turns/s rest check when idle or under Reduce Motion.
+engine full
+graph
+launch
+win Clawban
+expect Harbour
+keys
+size 1440 900
+menu Board/Graph
+expect Agent Topology
+expect Sort the ropes
+expect Verify knot tension tests
+expect Audit tide sensor firmware
+menu View/Theme/Dark
+wait 500
+shot 1-graph-dark
+ax 1-graph-dark
+say standard Dark theme stays at rest even with running nodes
+turns 1000 0 12
+menu View/Theme/Light
+wait 500
+shot 2-graph-light
+menu View/Theme/Blood
+menu View/Theme/Dark
+wait 600
+shot 3-graph-blood
+ax 3-graph-blood
+say Reduce Motion silences Blood vein pulses
+calm on
+wait 400
+turns 1000 0 12
+calm off
+wait 300
+say open Link to Card / Board popover on an unlinked T3 thread
+menu View/Theme/T3 Default
+menu View/Theme/Dark
+wait 400
+press Link to Card / Board
+expect New card on Harbour
+wait 400
+shot 4-graph-link-popover
+key 53
+wait 300
+say hover Mission Mate node to highlight ancestor and descendant lineage
+move 660 285
+wait 400
+shot 5-graph-hover-lineage
+say filter to idle Garden board in Blood theme and confirm 0 turns/s at rest
+menu View/Theme/Blood
+menu View/Theme/Dark
+press Board filter
+expect Garden
+press Garden
+wait 400
+shot 6-graph-blood-idle
+turns 1000 0 12
+quit
