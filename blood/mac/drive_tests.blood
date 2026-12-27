@@ -137,7 +137,7 @@ priv fn Rig.settles(mut r: Rig, mut n: u64) needs { data.Engine, ForApp } {
 /// Whether something to press is called just this, as `eyes press` looks for it.
 priv fn Rig.has(r: Rig, name: str) -> bool {
     let wanted = hands.spoken(name)
-    r.w.a11y.curr.nodes.view_of().any({ n =>
+    hands.nodes(r.w).any({ n =>
         let words = r.w.a11y.speak(n.id)
         words.starts_with("$wanted, button") || words.starts_with("$wanted, menu item") || words.starts_with("$wanted, tab") || words.starts_with("$wanted, radio button")
     })

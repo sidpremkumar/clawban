@@ -176,6 +176,28 @@ done 2>/dev/null
 [ $wrong = 0 ] && ok "$rounds kills while files are taken over: before the new file had its name each older one was as it was, and the next start had it all" || bad "$wrong of $rounds kills while files are taken over went wrong"
 [ $early -gt 0 ] && ok "$early of them were before it had its name, $late after" || bad "no kill was early enough, so this shows nothing"
 
+# A file that a Clawban built with an older Blood left. samples/blood-0.0.20.bdb is what `rounds start` of 0.0.20 made of demo.json, settings.json,
+# one page and forty rows of journal. Each update of Blood has to open it as it is.
+mkdir -m 700 aged && cp "$SAMPLES/blood-0.0.20.bdb" aged/clawban.bdb && chmod 600 aged/clawban.bdb || exit 1
+cp -Rp aged aged-was
+aged_whole() { # folder: its boards are those of demo.json, and the page and the journal are there
+    python3 - "$1" "$SAMPLES/demo.json" <<'P'
+import json, sys
+from pathlib import Path
+from state import *
+now = state(sys.argv[1], "canvases/plan-0.html")
+bad = [] if as_written(now["workspace"]) == as_written(Path(sys.argv[2]).read_text()) else ["the boards"]
+if now.get("canvases/plan-0.html") != "<p>Bärlauch 🌿 made up</p>\n": bad.append("the page")
+if [row["text"] for row in json.loads(now["journal"])] != [f"Row {n}" for n in range(1, 41)]: bad.append("the journal")
+sys.exit(f"other than before: {bad}" if bad else None)
+P
+}
+check "aged: a file of Blood 0.0.20 opens" blood aged open
+check "aged: its boards, page and journal are as they were" aged_whole aged
+check "aged: and opening it changed nothing" cmp aged/clawban.bdb aged-was/clawban.bdb
+check "aged: a card is moved and a board renamed in it" blood aged edit "$card" "$column" "$board" "Renamed by Blood ✅"
+check "aged: these two edits are there and nothing else" only_two aged-was aged
+
 # What a crash leaves behind the last commit.
 cp -Rp taken torn
 printf 'TXN2\001\002\003\004torn' >>torn/clawban.bdb

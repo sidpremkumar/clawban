@@ -738,12 +738,13 @@ class Again(unittest.TestCase):
 
     def test_lint_begins_with_what_a_good_check_made_and_else_from_nothing(self):
         part = (facts.ROOT / "scripts/check.sh").read_text().split("\nlint() {")[1].split("\n}\n")[0]
-        for code, there, clean, wants in (0, 1, 0, ["copy"]), (0, 1, 1, ["copy"]), (1, 1, 0, ["nothing"]), (0, 0, 0, ["nothing"]):
-            with self.subTest(code=code, there=there, clean=clean), tempfile.TemporaryDirectory() as folder:
+        # Blood ends with 1 for a warning, also one that is accepted, and with another number when it found out nothing.
+        for code, there, ends, clean, fails, wants in (0, 1, 0, 0, 0, ["copy"]), (0, 1, 1, 0, 0, ["copy"]), (0, 1, 2, 0, 1, ["copy"]), (0, 1, 0, 1, 1, ["copy"]), (1, 1, 0, 0, 0, ["nothing"]), (0, 0, 0, 0, 0, ["nothing"]):
+            with self.subTest(code=code, there=there, ends=ends, clean=clean), tempfile.TemporaryDirectory() as folder:
                 does = f"""mkdir -p build/db/lint scripts; {'mkdir build/db/check; ' * there}logs=.; runs() {{ :; }}; (sleep 0.3; echo {code} >check.code) &
-                    blood() {{ [ -d build/db/lint ] && echo copy >>said || echo nothing >>said; }}; export -f blood; printf '#!/bin/bash\n[ $1 = lint ] || {{ shift; "$@"; exit; }}\nexit {clean}\n' >scripts/facts.py; chmod +x scripts/facts.py\n"""
+                    blood() {{ [ -d build/db/lint ] && echo copy >>said || echo nothing >>said; return {ends}; }}; export -f blood; printf '#!/bin/bash\n[ $1 = lint ] || {{ shift; "$@"; exit; }}\nexit {clean}\n' >scripts/facts.py; chmod +x scripts/facts.py\n"""
                 done = subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + does + "lint() {" + part + "\n}\nlint"], cwd=folder, capture_output=True, text=True, timeout=180)
-                self.assertEqual((done.returncode, pathlib.Path(folder, "said").read_text().split()), (clean, wants), done.stderr)
+                self.assertEqual((done.returncode, pathlib.Path(folder, "said").read_text().split()), (fails, wants), done.stderr)
 
     def test_the_box_is_only_late_when_no_program_of_it_failed_in_another_way(self):
         script = (facts.ROOT / "scripts/drive/box_tests.sh").read_text()
@@ -1108,8 +1109,9 @@ class Lint(unittest.TestCase):
         self.assertEqual(self.found("web.ask", "ui.row", severity="warning", accepted=[ask]), ["ui.row: sleep_in_test: it sleeps"])
 
     def test_no_findings_at_all_is_not_a_pass(self):
-        with mock.patch("sys.stdin", io.StringIO("{}")):
-            self.assertEqual(facts.lint(), ["blood lint gave no findings; see check"])
+        for said in ["{}", '{"findings": [], "errors": 1}']:
+            with mock.patch("sys.stdin", io.StringIO(said)):
+                self.assertEqual(facts.lint(), ["blood lint gave no findings; see check"])
 
 
 if __name__ == "__main__":

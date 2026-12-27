@@ -117,7 +117,7 @@ test "on a narrow column the title has the whole width, and no fact, label or bu
         if (title.w == wide - 32.0) != (wide < 500.0) || (wide == 380.0 && title.h >= 30.0) { log.push("title $wide ${title.w} ${title.h}; ") }
         for (name, high) in [("Open", 26.0f32), ("#37", 26.0), ("ada", 26.0), ("work/37 → main", 26.0), ("+12 −3 in 2 files", 26.0), ("Approved", 26.0), ("updated 1h ago", 26.0), ("trips", 26.0), ("Checks: 1 failed, 1 passed", 32.0), ("Review", 32.0), ("Merge", 32.0), ("Open on GitHub", 32.0), ("Copy the link", 32.0), ("Read it again", 32.0)] {
             let at = ui.Rect.zero()
-            for node in d.w.a11y.curr.nodes { if at.w == 0.0 && d.w.a11y.speak(node.id).starts_with(hands.spoken(name)) { at = d.w.rect_of(node.id) ?? at } }
+            for node in hands.nodes(d.w) { if at.w == 0.0 && d.w.a11y.speak(node.id).starts_with(hands.spoken(name)) { at = d.w.rect_of(node.id) ?? at } }
             if !(at.w > 0.0 && at.h <= high && at.x >= 0.0 && at.x + at.w <= wide - 15.0) { log.push("$wide $name ${at.x} ${at.w} ${at.h}; ") }
         }
     }

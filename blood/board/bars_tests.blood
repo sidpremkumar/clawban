@@ -78,7 +78,7 @@ priv fn BarRig.shows(r: BarRig, id: ui.Id) -> bool { r.w.rect_of(id) is .Some(_)
 
 priv fn BarRig.spoken(r: BarRig) -> str {
     let out = ""
-    for n in r.w.a11y.curr.nodes { out.push(r.w.a11y.speak(n.id)); out.push("\n") }
+    for n in hands.nodes(r.w) { out.push(r.w.a11y.speak(n.id)); out.push("\n") }
     out
 }
 
@@ -142,7 +142,7 @@ test "the first card, the others and the counts are a press away" {
     assert !r.shows(list)
     r.click(r.next(["lead", "more", "more", "press"]))
     let row: Option<ui.Id> = .None
-    for n in r.w.a11y.curr.nodes { if r.w.a11y.speak(n.id).contains("Pick a berth: ") { row = .Some(n.id) } }
+    for n in hands.nodes(r.w) { if r.w.a11y.speak(n.id).contains("Pick a berth: ") { row = .Some(n.id) } }
     r.click(row ?? list)
     assert !r.shows(list)
     r.click(r.next(["facts", "counts", "open", "press"]))

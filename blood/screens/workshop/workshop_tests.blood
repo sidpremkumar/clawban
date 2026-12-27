@@ -31,10 +31,10 @@ fn Rig.on(mut r: Rig, move what: In) {
     r.step()
 }
 
-fn Rig.says(r: Rig, text: str) -> bool { r.w.a11y.curr.nodes.view_of().any({ n => r.w.a11y.speak(n.id).contains(text) }) }
+fn Rig.says(r: Rig, text: str) -> bool { hands.nodes(r.w).any({ n => r.w.a11y.speak(n.id).contains(text) }) }
 fn Rig.count_says(r: Rig, text: str) -> u64 {
     let n: u64 = 0
-    for node in r.w.a11y.curr.nodes { if r.w.a11y.speak(node.id).contains(text) { n += 1 } }
+    for node in hands.nodes(r.w) { if r.w.a11y.speak(node.id).contains(text) { n += 1 } }
     n
 }
 

@@ -8,7 +8,7 @@ out="$(mkdir -p "${1:?usage: prepare-blood.sh OUT}" && cd "$1" && pwd)"
 export PATH="$PATH:$HOME/.blood/bin"
 cd "$root"
 mkdir -p build
-blood build scenes.main --release -o build/scenes-release
+blood --db build/db/build build scenes.main --release -o build/scenes-release
 
 app="$out/Blood two screens.app"
 rm -rf "${out:?}/Blood two screens.app"

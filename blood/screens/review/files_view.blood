@@ -14,8 +14,9 @@ priv fn draw_both(mut v: ui.View<PageIn>, s: PullScreen, page: data.PullPage, t:
     v.col("tree", ui.Box { w: wide, h: high, gap: 6.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { bg: .Some(t.color(.Sidebar)), clip_children: true }) }) { mut v =>
         screens.pick.keys(mut v, { move what => PageIn.Tree { what } })
         // While nothing is typed, the arrows have nothing to do in the field.
-        if s.files.tree.field.value == "" { for (key, on) in [(ui.KeyIn.Left, true), (.Right, false)] { v.key(key, ui.Mods {}, .Shut { on }) } }
-        screens.pick.ask(mut v, "Filter files", "Filter files", s.files.tree, t, { move what => PageIn.Tree { what } }) { _ => }
+        let folds: Vec<(ui.KeyIn, PageIn)> = if s.files.tree.field.value == "" { [(.Left, .Shut { on: true }), (.Right, .Shut { on: false })] } else { [] }
+        for (key, what) in folds { v.key(key, ui.Mods {}, what.clone()) }
+        screens.pick.ask(mut v, "Filter files", "Filter files", s.files.tree, t, { move what => PageIn.Tree { what } }, { _ => }, true, folds)
         let (added, removed): (u64, u64) = (0, 0)
         for file in page.files { added += file.added.to_u64(); removed += file.removed.to_u64() }
         let seen = if s.viewed is .Some(viewed) { " · ${page.files.count({ file => viewed.contains(file.path) })} viewed" } else { "" }

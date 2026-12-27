@@ -121,7 +121,7 @@ pub fn draw_labels(mut v: ui.View<LabelIn>, l: Labels, t: kit.Theme) {
         } }
         return
     }
-    ask(mut v, "Search labels", "Search labels", l.finder, t, { move what => LabelIn.Find { what: move what } }) { mut _v => }
+    ask(mut v, "Search labels", "Search labels", l.finder, t, { move what => LabelIn.Find { what: move what } }, { mut _v => }, false)
     let found: Found = if l.all.is_none() { .Looking { title: "Loading labels…" } } else if l.lines.len() > 0 { .Here }
         else if l.finder.field.value.trim() != "" { .Nothing { icon: "tag", title: "No labels match.", why: "" } } else { .Nothing { icon: "tag", title: "${l.repo} has no labels.", why: "Create them on GitHub." } }
     results(mut v, "Labels", l.finder.rows, found, t, { move what => LabelIn.Find { what: move what } }) { mut v, i =>

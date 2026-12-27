@@ -364,7 +364,7 @@ test "a child that is made just when its program is ended goes too" {
             let (kind, length, number): (i32, u64, i32) = (NOTHING, 0, 0)
             while kind != CLOSED && std.sys.Clock.now() < until {
                 kind = Sys.take(id, mut buffer, mut length, mut number)
-                if kind == NOTHING { std.sys.Clock.sleep(std.time.millis(1)) }
+                if kind == NOTHING { let _ = wait(id, until)? }
             }
             Sys.forget(id)
             assert kind == CLOSED

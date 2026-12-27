@@ -75,7 +75,7 @@ fn Rig.click(mut r: Rig, at: ui.Id) {
 }
 /// Blood's `speak` writes a letter that isn't ASCII as a `?` for each of its bytes.
 fn plain(words: str) -> str { words.replace("·", "??") }
-fn Rig.says(r: Rig) -> str { std.text.join([r.w.a11y.speak(n.id) for n in r.w.a11y.curr.nodes], "\n") }
+fn Rig.says(r: Rig) -> str { std.text.join([r.w.a11y.speak(n.id) for n in hands.nodes(r.w)], "\n") }
 fn Rig.focused(r: Rig) -> str { r.w.a11y.speak(r.w.focused()) }
 /// The titles in their order.
 fn Rig.titles(r: Rig) -> str {
@@ -338,7 +338,7 @@ test "all of an item stays in its window, just wide enough for two panes or narr
             r.a.t = kit.Theme.new(.Dark, device, kit.Zoom.of_phone(text))
             r.w.input_with(mut r.a, .Resize { width, height: 4000.0 }, draw_shown, hear)
             r.settle()
-            for node in r.w.a11y.curr.nodes { if r.w.rect_of(node.id) is .Some(at) { assert at.x >= 0.0 && at.x + at.w <= width } }
+            for node in hands.nodes(r.w) { if r.w.rect_of(node.id) is .Some(at) { assert at.x >= 0.0 && at.x + at.w <= width } }
             let (main, wide) = (r.w.rect_of(r.button("main")) ?? ui.Rect.zero(), text == 1.0)
             assert main.h > 0.0 && r.w.rect_of(r.a.s.main_id(r.a.s.picked)) == .Some(main)
             // Beside each other at the usual size, each under the last at the largest.

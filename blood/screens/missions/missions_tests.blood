@@ -77,12 +77,12 @@ priv fn plain(words: str) -> str {
 /// Whether a screen reader finds these words.
 fn Rig.shows(r: Rig, words: str) -> bool {
     let want = plain(words)
-    r.w.a11y.curr.nodes.any({ n => r.w.a11y.speak(n.id).contains(want) })
+    hands.nodes(r.w).any({ n => r.w.a11y.speak(n.id).contains(want) })
 }
 
 fn Rig.find(r: Rig, name: str) -> ui.Id {
     let at = ui.Id.none()
-    for n in r.w.a11y.curr.nodes { if at.is_none() && r.w.a11y.speak(n.id).starts_with(plain(name)) && !r.w.a11y.speak(n.id).ends_with(", text") { at = n.id } }
+    for n in hands.nodes(r.w) { if at.is_none() && r.w.a11y.speak(n.id).starts_with(plain(name)) && !r.w.a11y.speak(n.id).ends_with(", text") { at = n.id } }
     at
 }
 
@@ -692,7 +692,7 @@ test "on a phone nothing of a mission sticks out at the side, at the usual size 
             }
             if tab > 0 { r.a.s.open(.Some(samples.id(tab))) }
             r.news()
-            for node in r.w.a11y.curr.nodes { if r.w.rect_of(node.id) is .Some(at) && !r.w.a11y.speak(node.id).contains("tab") { assert at.x + at.w <= 375.0 || at.y < 60.0 * text || is_cut(r.w, node.id, 375.0) } }
+            for node in hands.nodes(r.w) { if r.w.rect_of(node.id) is .Some(at) && !r.w.a11y.speak(node.id).contains("tab") { assert at.x + at.w <= 375.0 || at.y < 60.0 * text || is_cut(r.w, node.id, 375.0) } }
         }
     }
 }

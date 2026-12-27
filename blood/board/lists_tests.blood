@@ -141,7 +141,7 @@ test "a row says its card and its agent, its buttons do what they say, and an em
     let r = lister()
     r.opens(.Some(.Working), .None)
     let says = ""
-    for n in r.w.a11y.curr.nodes { says.push(r.w.a11y.speak(n.id)); says.push("\n") }
+    for n in hands.nodes(r.w) { says.push(r.w.a11y.speak(n.id)); says.push("\n") }
     assert says.contains("Oil the winch, In progress") && says.contains("Open PR #40") && says.contains("Open agent chat")
     for row in ["Show Card", "Open Agent Chat", "Open PR #40", "Copy Reference"] { assert r.a.l.menu(0, { what => what.clone() }).lines().contains(row) }
     r.shows([])

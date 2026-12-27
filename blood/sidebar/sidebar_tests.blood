@@ -116,7 +116,7 @@ priv fn Rig.has(r: Rig, at: ui.Id) -> bool { r.w.rect_of(at) is .Some(_) }
 /// All a screen reader finds, a line each.
 priv fn Rig.says(r: Rig) -> str {
     let out = ""
-    for n in r.w.a11y.curr.nodes { out.push(r.w.a11y.speak(n.id)); out.push("\n") }
+    for n in hands.nodes(r.w) { out.push(r.w.a11y.speak(n.id)); out.push("\n") }
     out
 }
 
@@ -576,7 +576,7 @@ test "a redraw lists nothing again, and more boards draw no more rows" {
             r.settle()
         }
         assert r.a.s.made == made && r.a.timers == 0
-        drawn.push(r.w.a11y.curr.nodes.len())
+        drawn.push(r.w.a11y_count())
     }
     assert drawn[0] == drawn[1]
 }
@@ -643,7 +643,7 @@ test "everything in the sidebar is reached with Tab, and has a name" {
         r.key(.Tab)
     }
     let count: u64 = 0
-    for n in r.w.a11y.curr.nodes {
+    for n in hands.nodes(r.w) {
         if !(n.role is .Button) { continue }
         count += 1
         assert stops.contains(n.id) && !r.w.a11y.speak(n.id).starts_with("button")

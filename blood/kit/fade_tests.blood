@@ -235,7 +235,7 @@ test "the mark of a choice glides to the next one, and is there at once when the
     assert away(mark, at) < 0.5 && !r.w.wants_frame_now()
 }
 
-priv fn Fading.reads(r: Fading, words: str) -> bool { r.w.a11y.curr.nodes.view_of().any({ n => r.w.a11y.speak(n.id).contains(words) }) }
+priv fn Fading.reads(r: Fading, words: str) -> bool { hands.nodes(r.w).any({ n => r.w.a11y.speak(n.id).contains(words) }) }
 
 test "two quick changes end on the last one, which a screen reader has from the first frame on" {
     let r = fading()

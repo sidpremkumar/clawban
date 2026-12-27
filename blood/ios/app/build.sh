@@ -10,8 +10,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 export PATH="$PATH:$HOME/.blood/bin"
 scripts/facts.py busy
-# PublicWaits.c is written for exactly this Blood. After an update, read what waits.sh says before changing it.
-want="blood 0.0.20 (#9858feae, store vintage #c0ae8ad1)"
+# PublicFiles.c is written for exactly this Blood. After an update, build an `archive` too: public.sh looks for calls that Apple doesn't publish.
+want="blood 0.0.24 (store vintage #e480e909)"
 [ "$(blood --version)" = "$want" ] || { echo "error: this needs $want" >&2; exit 1; }
 
 mode=${1:-} kind=iphonesimulator target=ios-sim-arm64 triple=arm64-apple-ios18.0-simulator version=${2:-} number=${3:-} id=dev.clawban.blood.phone
@@ -23,9 +23,10 @@ fi
 out=build/ios sdk=$(xcrun --sdk $kind --show-sdk-path)
 hash=$(awk '/name: "ui"$/ { ours = 1 } ours && /hash:/ { gsub(/.*blake3:|"/, ""); print; exit }' package.lock)
 mkdir -p "$out"
-ln -sfn "${BLOOD_PACKAGES:-$HOME/.cache/blood/pkgs}/$hash" "$out/blood-ui"
+ln -sfn "${BLOOD_PACKAGES:-$HOME/.cache/blood/v1/pkgs}/$hash" "$out/blood-ui"
 nice blood --db build/db/ios build ios.host --emit staticlib --target $target --emit-header "$out/BloodApp.h" -o "$out/libblood.a"
-ios/app/waits.sh "$out/libblood.a"
+# Blood waits with Apple's public functions since 0.0.24. Before, it was with __ulock_wait, which Apple refuses.
+! { nm -u "$out/libblood.a" 2>/dev/null; strings -a "$out/libblood.a"; } | grep ulock || { echo "error: Blood waits in a way that Apple doesn't publish" >&2; exit 1; }
 xcrun clang -target $triple -isysroot "$sdk" -std=c23 -fobjc-arc -O2 -I "$out/blood-ui" -I "$out/blood-ui/mac" \
     -c "$out/blood-ui/mac/metal_mac.m" -o "$out/metal.o"
 xcrun libtool -static -o "$out/libphone.a" "$out/libblood.a" "$out/metal.o"

@@ -13,7 +13,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 export PATH="$PATH:$HOME/.blood/bin"
 # Before you change it, see "At every Blood update" in AGENTS.md.
-WANTED="blood 0.0.20 "
+WANTED="blood 0.0.24 "
 
 have="$(blood --version 2>/dev/null)"
 case "$have" in "$WANTED"*) ;; *) echo "FAIL  version: wanted ${WANTED% }, found ${have:-no blood}"; exit 1 ;; esac
@@ -61,6 +61,9 @@ lint() {
     rm -rf build/db/lint
     if [ "$(cat "$logs/check.code" 2>/dev/null)" = 0 ]; then cp -cRp build/db/check build/db/lint || rm -rf build/db/lint; fi
     scripts/facts.py beside blood --db build/db/lint --json lint 2>/dev/null | scripts/facts.py lint
+    # Blood ends with 1 for any warning, also one that is accepted. Which count is for facts.py to say, and any other end is a failure.
+    local ends=("${PIPESTATUS[@]}")
+    [ "${ends[0]}" -le 1 ] && [ "${ends[1]}" = 0 ]
 }
 # What a step that failed said: its last 40 lines, and before them the first 20 further up that say what failed.
 shows() { { tail -r "$1" | sed 1,40d | tail -r | grep -iE '^[[:space:]]*fail(ed)?[^[:alpha:]]' | head -20; tail -40 "$1"; } | sed 's/^/        /'; }
@@ -133,7 +136,7 @@ tests() {
 some test tests test
 for kind in asan ubsan; do some $kind tests $kind; done
 some box scripts/facts.py beside scripts/drive/box_tests.sh
-phone() { scripts/ios/files_tests.sh && scripts/ios/waits_tests.sh && scripts/ios/upload_tests.sh && scripts/ios/app_store_tests.sh; }
+phone() { scripts/ios/files_tests.sh && scripts/ios/upload_tests.sh && scripts/ios/app_store_tests.sh; }
 some phone phone
 # Beside the tests, and one after the other, as they share a database: the programs of the last steps, and the app.
 built=()

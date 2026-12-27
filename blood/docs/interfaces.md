@@ -892,8 +892,8 @@ come in Messages is all it may offer.
 Blood's own list for UIKit has only what has a name. The text of a chat is a description, so `spoken` in `ios/host.blood` makes the whole
 list after each frame, and `PhoneView` takes only that one. Of a secret it says "Filled in", never the words or how many.
 
-Nothing in `ios` may make a `Shared` with a mutex: its lock brings Blood's threads along, and those look up `__ulock_wait`, which
-Apple doesn't publish, by name. What has to outlive a call stands in a box of `std.hot` instead, as `Host` does.
+Nothing in `ios` may make a `Shared` with a mutex: its lock brings Blood's threads along, and up to 0.0.20 those looked up `__ulock_wait`, which
+Apple doesn't publish, by name. Nobody has tried it with a newer one. What has to outlive a call stands in a box of `std.hot` instead, as `Host` does.
 
 ## The tools
 

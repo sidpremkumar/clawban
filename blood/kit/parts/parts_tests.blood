@@ -62,7 +62,7 @@ priv fn Rig.says(r: Rig, id: ui.Id) -> str { r.w.a11y.speak(id) }
 
 priv fn Rig.all_says(r: Rig) -> str {
     let out = ""
-    for n in r.w.a11y.curr.nodes {
+    for n in hands.nodes(r.w) {
         out.push(r.says(n.id))
         out.push("\n")
     }
@@ -95,7 +95,7 @@ test "Tab reaches every control of every part, and each has a role, a name and a
     for part in 0..14 {
         r.s.parts.reveal(part)
         r.settle()
-        for n in r.w.a11y.curr.nodes {
+        for n in hands.nodes(r.w) {
             let control = n.role is .Button | .Switch | .TextField
             if control {
                 let words = r.says(n.id)
@@ -556,7 +556,7 @@ test "sizes on a Mac are the older app's, and on an iPhone everything pressed is
 
 /// Fails for anything on screen that a finger would miss.
 priv fn Rig.all_tappable(r: Rig) {
-    for n in r.w.a11y.curr.nodes {
+    for n in hands.nodes(r.w) {
         if !(n.role is .Button | .Switch | .TextField) { continue }
         let at = r.rect(n.id)
         if at.h < 44.0 || at.w < 44.0 { let _ = dbg("${r.says(n.id)} is ${at.w} by ${at.h}"); assert false }
@@ -566,7 +566,7 @@ priv fn Rig.all_tappable(r: Rig) {
 /// Fails for a label that Blood would draw at the top of a tall control.
 priv fn Rig.all_centred(r: Rig) {
     let shown = r.w.slab.shown
-    for n in r.w.a11y.curr.nodes {
+    for n in hands.nodes(r.w) {
         if !(n.role is .Button | .Switch | .TextField) { continue }
         let .Some(i) = shown.id.find_index({ id => id == n.id }) else { continue }
         let style = shown.style[i]
