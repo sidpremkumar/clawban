@@ -83,7 +83,7 @@ priv fn draw_hooks(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
         }
         v.col("cmd-col", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
             v.text("label", "Verify command (trusted repos only)", t.words(mut v, .Meta, .TextDim))
-            kit.field(mut v, "field", "UI verify command", d.command, kit.FieldLook { hint: if is_trusted { "pnpm verify:ui" } else { "Trust repository to set a command" }, role: .Mono, disabled: !is_trusted }, t, { move what => In.Hooks { what: .Command { what: move what } } })
+            kit.field(mut v, "field", "UI verify command", d.command, kit.FieldLook { hint: if is_trusted { "pnpm verify:ui" } else { "Trust repository to set a command" }, role: .Mono, disabled: !is_trusted && d.command.value.is_empty() }, t, { move what => In.Hooks { what: .Command { what: move what } } })
         }
         kit.toggle(mut v, "required", "Require UI verification before opening a PR", kit.ToggleLook { on: d.required }, t, .Hooks { what: .Required })
 

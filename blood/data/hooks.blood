@@ -147,7 +147,8 @@ priv fn clean_opt(text: Option<str>) -> Option<str> {
 
 priv fn has_control_char(text: str) -> bool {
     for b in std.bytes.of_str(text) { if b < 32 || b == 127 { return true } }
-    false
+    // What nobody sees would be read by the agent all the same.
+    base.printable(text) != text
 }
 
 /// Validates `ui_verify.recipe`: short, safe identifier characters, no traversal or control bytes.

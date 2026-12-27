@@ -138,6 +138,8 @@ pub fn Read.shows(what: Read, topic: Topic) -> bool {
         .Connections => topic is .Settings || topic is .Health
         .Pushes { board } => topic == .Pushes(board)
         .Workshop => topic is .Workshop
+        // The board's own, the repository of either, and those that the settings trust.
+        .Hooks { board, card } => topic == .Board(board) || topic is .Settings || (if card is .Some(one) { topic == .Card(one) } else { false })
         .Usage => topic is .Usage
         _ => false
     }

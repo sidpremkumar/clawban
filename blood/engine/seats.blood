@@ -198,9 +198,7 @@ pub layer InChairs(desk: std.sync.Sink<Question>, bell: std.sys.Waker, homes: Ho
     fn card(card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue>) -> Ready fails { outside.Failed } {
         match wished(desk, bell, .Card { card, how: how.clone(), by_user, ticket: ticket.clone() })? {
             .Ready(it) => {
-                let hooks = it.hooks.clone()
-                if hooks.repo is .Some(r) { hooks.repo = .Some(expand_home(r, homes.home)) }
-                Ready { launch: homes.packed(it.launch), hooks, ..it }
+                Ready { launch: homes.packed(it.launch), hooks: it.hooks.at_home(homes.home), ..it }
             }
             .Not(why) => fail why, _ => fail gone_now()
         }

@@ -13,7 +13,7 @@ priv fn board_command(mut boards: data.Workspace, settings: data.Settings, comma
     let next: Vec<data.Command> = []
     if command is .Together(parts) { return save_together(mut boards, settings, parts, by, now)? }
     if command.asks_first() {
-        try_out(boards, settings, command, by, now)?
+        try_out(boards, command, by, now)?
         return outside(.Board(command.clone()))
     }
     match command {
@@ -22,7 +22,7 @@ priv fn board_command(mut boards: data.Workspace, settings: data.Settings, comma
         .Create { name, columns, edits } => {
             check_hooks_caller(edits, by)?
             let picture: Option<str> = picture_in(edits, by)?
-            let id: base.Id<base.of.Board> = create_board(mut boards, name, columns, edits, now, settings)?
+            let id: base.Id<base.of.Board> = create_board(mut boards, name, columns, edits, now)?
             made = [.Board(id)]
             if picture is .Some(path) { next.push(read_picture(id, path)) }
         }
@@ -32,7 +32,7 @@ priv fn board_command(mut boards: data.Workspace, settings: data.Settings, comma
             let b: u64 = board_at(boards, board)?
             if picture_in(edits, by)? is .Some(path) { next.push(read_picture(board, path)) }
             let new: data.Board = boards.boards[b].value.clone()
-            for edit in edits { edit_board(mut new, edit, settings.skills_now().trusted_repos)? }
+            for edit in edits { edit_board(mut new, edit)? }
             boards.boards[b].value = new
         }
         .Complete { board, done } => {
@@ -154,7 +154,7 @@ priv fn save_together(mut boards: data.Workspace, settings: data.Settings, parts
 
 /// Whether the boards would take it once the engine has from outside what it needs: nothing can be taken back there. The engine then
 /// asks for the same with what it has.
-priv fn try_out(boards: data.Workspace, settings: data.Settings, command: data.BoardCommand, by: data.Caller, now: data.Now) fails { data.Refused } {
+priv fn try_out(boards: data.Workspace, command: data.BoardCommand, by: data.Caller, now: data.Now) fails { data.Refused } {
     if by == .Clawban { fail no("Clawban asks for that only with what it has from outside.") }
     match command {
         .CreateForProject { project, name, columns, edits } => {
@@ -162,18 +162,18 @@ priv fn try_out(boards: data.Workspace, settings: data.Settings, command: data.B
             let _ = named(project.name)?
             if !edits.any({ edit => edit is .Linear(.Some(link)) && link.project_id.is_none() }) { fail no("A new project needs its team in Linear.") }
             let _ = picture_in(edits, by)?
-            let _ = new_board(boards, name, columns, edits, now, settings)?
+            let _ = new_board(boards, name, columns, edits, now)?
         }
         .Create { name, columns, edits } => {
             check_hooks_caller(edits, by)?
             let _ = picture_in(edits, by)?
-            let _ = new_board(boards, name, columns, edits, now, settings)?
+            let _ = new_board(boards, name, columns, edits, now)?
         }
         .Edit { board, edits } => {
             check_hooks_caller(edits, by)?
             let _ = picture_in(edits, by)?
             let new: data.Board = boards.boards[board_at(boards, board)?].value.clone()
-            for edit in edits { edit_board(mut new, edit, settings.skills_now().trusted_repos)? }
+            for edit in edits { edit_board(mut new, edit)? }
         }
         _ => {}
     }
@@ -224,18 +224,18 @@ priv fn plain_board(boards: data.Workspace, name: str, columns: Vec<data.ColumnD
 }
 
 /// Adds a board below the others. Without columns it gets the usual three; a Linear board waits for its team's.
-priv fn create_board(mut boards: data.Workspace, name: str, columns: Vec<data.ColumnDraft>, edits: Vec<data.BoardEdit>, now: data.Now, settings: data.Settings = data.Settings {}) -> base.Id<base.of.Board> fails { data.Refused } {
-    let board: data.Board = new_board(boards, name, columns, edits, now, settings)?
+priv fn create_board(mut boards: data.Workspace, name: str, columns: Vec<data.ColumnDraft>, edits: Vec<data.BoardEdit>, now: data.Now) -> base.Id<base.of.Board> fails { data.Refused } {
+    let board: data.Board = new_board(boards, name, columns, edits, now)?
     let id: base.Id<base.of.Board> = board.id
     boards.boards.push(json.keep(board))
     id
 }
 
-priv fn new_board(boards: data.Workspace, name: str, columns: Vec<data.ColumnDraft>, edits: Vec<data.BoardEdit>, now: data.Now, settings: data.Settings = data.Settings {}) -> data.Board fails { data.Refused } {
+priv fn new_board(boards: data.Workspace, name: str, columns: Vec<data.ColumnDraft>, edits: Vec<data.BoardEdit>, now: data.Now) -> data.Board fails { data.Refused } {
     let is_linear: bool = edits.any({ edit => edit is .Linear(.Some(_)) })
     let list: Vec<data.ColumnDraft> = if columns.is_empty() && !is_linear { personal_columns() } else { columns.clone() }
     let board: data.Board = plain_board(boards, name, list, now)?
-    for edit in edits { edit_board(mut board, edit, settings.skills_now().trusted_repos)? }
+    for edit in edits { edit_board(mut board, edit)? }
     board
 }
 
@@ -270,7 +270,20 @@ pub fn first_board(mut boards: data.Workspace, now: data.Now) fails { data.Refus
     }
 }
 
-priv fn edit_board(mut board: data.Board, edit: data.BoardEdit, trusted_repos: Vec<str> = []) fails { data.Refused } {
+priv fn repo_of(board: data.Board) -> str {
+    if board.t3 is .Some(t3) && !t3.value.workspace_root.trim().is_empty() { t3.value.workspace_root.clone() } else if board.rex is .Some(rex) { rex.value.repo_path.clone() } else { "" }
+}
+
+/// The user trusted the repository that the board had, `was`, and not whichever comes after it.
+priv fn untrusts(mut board: data.Board, was: str) {
+    if repo_of(board) == was { return }
+    if board.lifecycle_hooks is .Some(kept) && kept.value.repo_trust == .Some(.Trusted) {
+        let new: data.LifecycleHooks = data.LifecycleHooks { repo_trust: .None, ..kept.value.clone() }
+        put(mut board.lifecycle_hooks, if new.is_empty() { .None } else { .Some(new) })
+    }
+}
+
+priv fn edit_board(mut board: data.Board, edit: data.BoardEdit) fails { data.Refused } {
     match edit {
         .Name(name) => { board.name = named(name)? }
         .Symbol(symbol) => { board.symbol = symbol.clone() }
@@ -282,8 +295,16 @@ priv fn edit_board(mut board: data.Board, edit: data.BoardEdit, trusted_repos: V
         // `picture_in` has it already.
         .IconFrom { .. } => {}
         .Linear(link) => put(mut board.linear, link)
-        .T3(place) => put(mut board.t3, place)
-        .Rex(place) => put(mut board.rex, place)
+        .T3(place) => {
+            let was: str = repo_of(board)
+            put(mut board.t3, place)
+            untrusts(mut board, was)
+        }
+        .Rex(place) => {
+            let was: str = repo_of(board)
+            put(mut board.rex, place)
+            untrusts(mut board, was)
+        }
         .Models(models) => put(mut board.models, models)
         .CaptainInstructions(text) => {
             let words: str = if text is .Some(given) { given.trim() } else { "" }
@@ -305,9 +326,8 @@ priv fn edit_board(mut board: data.Board, edit: data.BoardEdit, trusted_repos: V
         .Review(on) => { if !on { board.review = .None } else if board.review.is_none() { board.review = .Some(json.keep(data.ReviewConfig {})) } }
         .LifecycleHooks(hooks) => {
             if hooks is .Some(given) {
-                let repo: str = if board.t3 is .Some(t3) && !t3.value.workspace_root.is_empty() { t3.value.workspace_root.clone() } else if board.rex is .Some(rex) { rex.value.repo_path.clone() } else { "" }
-                let trust: data.RepoTrust = if repo != "" && trusted_repos.contains(repo) { .Trusted } else { .Untrusted }
-                let checked = data.validate_lifecycle_hooks(given, trust, .BoardOverride)?
+                // Whether the settings trust the repository, the engine asks each time an agent starts, and leaves the command out if not.
+                let checked = data.validate_lifecycle_hooks(given, .Trusted, .BoardOverride)?
                 put(mut board.lifecycle_hooks, if checked.is_empty() { .None } else { .Some(checked) })
             } else {
                 board.lifecycle_hooks = .None

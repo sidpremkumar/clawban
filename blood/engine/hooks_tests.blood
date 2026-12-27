@@ -80,6 +80,13 @@ test "resolve_hooks_for applies board > trusted repo > default precedence and fa
         let .Some(input_card) = hook_input_for(ws_card_repo, hooks_settings(["/Users/dev/garden"]), HOME, .Some(FIRST)) else { assert false; return }
         let eff_card = resolve_hooks_for(input_card, "/Users/dev")
         assert eff_card.repo_path == .Some("/Users/dev/garden") && eff_card.review_flavor == .Some(.Fast) && eff_card.review_flavor_source == .Repo
+
+        // 6. The board's own trust is for its own repository only, however that is written
+        let ws_other = data.Workspace { boards: [json.keep(hooks_board(.Some("/Users/dev/other"), .Some(data.LifecycleHooks { repo_trust: .Some(.Trusted) })))], cards: [json.keep(hooks_card(.Some("/Users/dev/garden")))] }
+        let .Some(input_other) = hook_input_for(ws_other, hooks_settings(), HOME, .Some(FIRST)) else { assert false; return }
+        assert trust_for(input_other, "/Users/dev") == .Untrusted
+        let whole = HookInput { repo: .Some("~/garden/"), trusted_repos: ["/Users/dev/garden"] }
+        assert trust_for(whole, "/Users/dev") == .Trusted && trust_for(whole.at_home("/Users/dev"), "") == .Trusted
     }
 }
 

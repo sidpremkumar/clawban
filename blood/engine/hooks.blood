@@ -5,6 +5,8 @@ namespace engine
 /// Snapshot of in-memory inputs needed to resolve effective hooks on a worker thread without touching `Owner`.
 @derive(Eq) pub struct HookInput {
     pub repo: Option<str> = .None
+    /// The board's own repository. Its override trusts only that one, not another that a card works in.
+    pub boards_repo: Option<str> = .None
     pub board: Option<data.LifecycleHooks> = .None
     pub trusted_repos: Vec<str> = []
 }
@@ -27,23 +29,27 @@ pub fn hook_input_for(boards: data.Workspace, settings: data.Settings, board_id:
         } else { board_repo_path(board) }
     } else { board_repo_path(board) }
     let board_override: Option<data.LifecycleHooks> = if board.lifecycle_hooks is .Some(kept) { .Some(kept.value.clone()) } else { .None }
-    .Some(HookInput { repo, board: board_override, trusted_repos: settings.skills_now().trusted_repos })
+    .Some(HookInput { repo, boards_repo: board_repo_path(board), board: board_override, trusted_repos: settings.skills_now().trusted_repos })
 }
 
-priv fn trim_slash(path: str) -> str {
-    let out = path.trim()
-    while out.len() > 1 && out.ends_with("/") { out = out[..out.len() - 1].clone() }
-    out
-}
-
+/// The folder as the settings keep it: whole, without `~`, `..` and a slash at the end.
 priv fn expand_home(path: str, home: str) -> str {
-    let trimmed = trim_slash(path)
-    if !home.is_empty() && (trimmed == "~" || trimmed.starts_with("~/")) { trim_slash("$home${trimmed[1..]}") } else { trimmed }
+    let trimmed = path.trim()
+    let whole: str = if home.is_empty() { trimmed } else { Homes { home: home.clone() }.whole(trimmed) }
+    if whole.starts_with("/") { skills.plain_path(whole) } else { whole }
 }
 
-/// Effective trust level for `input`: explicit board override wins, else global `trusted_repos`, else `Untrusted`.
+/// `input` for whoever doesn't know the user's folder.
+fn HookInput.at_home(input: HookInput, home: str) -> HookInput {
+    HookInput { repo: input.repo.clone().map({ move one => expand_home(one, home) }), boards_repo: input.boards_repo.clone().map({ move one => expand_home(one, home) }), trusted_repos: [expand_home(one, home) for one in input.trusted_repos], ..input.clone() }
+}
+
+/// Effective trust level for `input`: explicit board override wins for the board's own repository, else global `trusted_repos`, else `Untrusted`.
 pub fn trust_for(input: HookInput, home: str) -> data.RepoTrust {
-    if input.board is .Some(b) && b.repo_trust is .Some(explicit) { return explicit }
+    if input.board is .Some(b) && b.repo_trust is .Some(explicit) {
+        let is_boards: bool = if input.repo is .Some(one) && input.boards_repo is .Some(own) { expand_home(one, home) == expand_home(own, home) } else { input.repo.is_none() }
+        if explicit == .Untrusted || is_boards { return explicit }
+    }
     let .Some(raw) = input.repo else { return .Untrusted }
     let normalized = expand_home(raw, home)
     for trusted in input.trusted_repos {
