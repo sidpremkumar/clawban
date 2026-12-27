@@ -255,10 +255,15 @@ def beside(*command, locks=LOCKS):
 
 
 def quiet(seconds, *command, locks=LOCKS):
-    end = time.monotonic() + float(seconds)
+    """Runs COMMAND once no other check builds or tests, for SECONDS at most. Then it fails, or with --anyway before COMMAND it runs all the same."""
+    end, anyway = time.monotonic() + float(seconds), command[:1] == ("--anyway",)
+    command = command[1:] if anyway else command
     for name in "turn.lock", "busy.lock":
         while lock(locks / name, fcntl.LOCK_EX | fcntl.LOCK_NB) is None:
             if time.monotonic() > end:
+                if anyway:
+                    print(f"the Mac wasn't free within {float(seconds):.0f} s: it runs all the same", flush=True)
+                    sys.exit(ran(command))
                 return ["FAIL  not repeated in time: another Blood check still builds or tests"]
             time.sleep(0.5)
     sys.exit(ran(command))
@@ -705,9 +710,11 @@ def span(seconds):
     return f"{seconds} s"
 
 
-def others(me, listed=None):
+def others(me, listed=None, cores=None):
     """One line on the programs named Clawban (or clawban-...) that this check didn't start: how many, how old the oldest is, the processor time
-    they have used in all, and how many cores they keep busy now. Nothing else of them: no names or paths, as the line stands in a public log."""
+    they have used in all, and how many cores they keep busy now. Then how many cores all that this check didn't start keeps busy, as one number.
+    Nothing else of them: no names or paths, as the line stands in a public log. "Now" is what ps says: about the last minute."""
+    cores = int(cores or os.cpu_count())
     listed = listed if listed is not None else subprocess.run(["ps", "-axo", "pid=,ppid=,etime=,time=,pcpu=,comm="], check=True, capture_output=True, text=True).stdout
     rows = [line.split(None, 5) for line in listed.splitlines() if len(line.split(None, 5)) == 6]
     ours, children = {int(me)}, {}
@@ -719,11 +726,13 @@ def others(me, listed=None):
             if child not in ours:
                 ours.add(child), ahead.append(child)
     found = [row for row in rows if int(row[0]) not in ours and re.match(r"[Cc]lawban", os.path.basename(row[5]))]
+    elsewhere = sum(float(row[4]) for row in rows if int(row[0]) not in ours) / 100
+    all_else = f"; all that this check didn't start: {elsewhere:.1f} of {cores} cores ({elsewhere / cores:.0%})"
     if not found:
-        print("      no clawban that this check didn't start")
+        print(f"      no clawban that this check didn't start{all_else}")
         return []
     oldest, used, now = max(seconds_of(row[2]) for row in found), sum(seconds_of(row[3]) for row in found), sum(float(row[4]) for row in found)
-    print(f"      {len(found)} clawban that this check didn't start: the oldest for {span(oldest)}, {used:.0f} s of processor time in all, {now / 100:.1f} cores now")
+    print(f"      {len(found)} clawban that this check didn't start: the oldest for {span(oldest)}, {used:.0f} s of processor time in all, {now / 100:.1f} cores now{all_else}")
     return []
 
 

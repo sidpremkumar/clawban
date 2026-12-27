@@ -134,7 +134,14 @@ for name in engine mcp workshop recover build; do if runs $name; then built+=($n
 quiet() { own scripts/facts.py quiet $((end - SECONDS)) "$@"; }
 # Of box, only the programs that were late, as its first run names them: the others' results stand.
 # shellcheck disable=SC2046 # the programs are a list
-alone() { case "$1" in guard|hands) export -f "$1"; quiet bash -c "$1" ;; box) quiet scripts/drive/box_tests.sh $(sed -n 's/^to run again://p' "$logs/box.log") ;; *) quiet scripts/grouped.py --again "$logs/$1.log" "$1" ;; esac; }
+# In a PR's check, box waits for a quiet Mac until `soon`, at most 30 s, and then runs all the same.
+alone() {
+    case "$1" in
+        guard|hands) export -f "$1"; quiet bash -c "$1" ;;
+        box) if [ -n "${pull:-}" ]; then own scripts/facts.py quiet $((soon - SECONDS)) --anyway scripts/drive/box_tests.sh $(sed -n 's/^to run again://p' "$logs/box.log"); else quiet scripts/drive/box_tests.sh $(sed -n 's/^to run again://p' "$logs/box.log"); fi ;;
+        *) quiet scripts/grouped.py --again "$logs/$1.log" "$1" ;;
+    esac
+}
 failed=0 again=()
 for i in "${!names[@]}"; do
     name="${names[$i]}"
@@ -158,9 +165,12 @@ unseen() { grep -E '^ *late |took longer than' "$1" | sed -E 's/^ *(late|FAIL) +
 end=$((SECONDS + 1200))
 for name in ${again[@]+"${again[@]}"}; do
     echo "wait  $name again, when the Mac is free"
-    asked=$SECONDS
-    while ! why="$(scripts/facts.py busy timed)" && [ $SECONDS -lt $end ]; do sleep 2; done
+    asked=$SECONDS soon=$end
+    # In a PR's check, box waits 30 s at most: as it passes when it is late again, a busy Mac is no reason to hold up the PR.
+    if [ "$name" = box ] && [ -n "$pull" ]; then soon=$((SECONDS + 30)); fi
+    while ! why="$(scripts/facts.py busy timed)" && [ $SECONDS -lt $soon ]; do sleep 2; done
     echo "      waited $((SECONDS - asked)) s for that"
+    if [ -n "$why" ] && [ "$name" = box ] && [ -n "$pull" ]; then echo "      not free after 30 s: it runs all the same"; why=""; fi
     if [ -n "$why" ]; then
         failed=1; echo "FAIL  $name: not repeated within 20 minutes: $why"
     elif { timed "$name-again" alone "$name" >"$logs/$name-again.log" 2>&1 & wait $!; }; then  # Beside it, as a signal is only heard while it waits.
