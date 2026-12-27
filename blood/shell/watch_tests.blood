@@ -38,7 +38,7 @@ test "the watch sees how long the thread is busy and where, and that waiting for
         let is_over = std.sync.Atomic.new(false)
         let (waits, _) = scope {
             let beside = fork {
-                let seen = look(120)
+                let seen = look(250)
                 is_over.store(true, .Release)
                 seen
             }
@@ -46,7 +46,7 @@ test "the watch sees how long the thread is busy and where, and that waiting for
             while !is_over.load(.Acquire) { let _ = RunLoop.run(mode, 0.3, 0) }
             std.tasks.Task.join_ok(move beside)
         }
-        // Not 0, as the loop may just have woken. Waiting that counted would be over 100 ms by the look.
+        // Not 0, as the loop may just have woken. Waiting that counted would be over 200 ms by the look.
         assert waits < 50
     }
 }

@@ -498,7 +498,7 @@ class Again(unittest.TestCase):
             box.parent.mkdir()
             box.write_text(f"#!/bin/bash\necho \"box${{*:+ $*}}, after $(cat turns) looks\"\n[ {alone} != 75 ] || printf 'recess:\\nlate it goes down by 2 points: this Mac was too busy to look\\nbox:\\nFAIL a picture took longer than 2 s\\n'\nexit {alone}\n")
             again = at / "scripts/grouped.py"
-            again.write_text(f'#!/bin/bash\necho "$*, after $(cat turns) looks"; exit {alone}\n')
+            again.write_text(f'#!/bin/bash\n[ {alone} != 0 ] || sed -n "s/^once  /failed once, right alone: /p" "$2"; echo "$*, after $(cat turns) looks"; exit {alone}\n')
             for one in stub, box, again:
                 one.chmod(0o755)
             begins = f"set -- {args}\nlogs=. names=() pids=()\nshows() {{ cat \"$1\"; }}\nsleep() {{ :; }}\nown() {{ (\"$@\"); }}\nhands() {{ echo hands, after $(cat turns) looks; return {alone}; }}\nguard() {{ echo guard, after $(cat turns) looks; return {alone}; }}\ntests() {{ echo tests $1, after $(cat turns) looks; return {alone}; }}\n"
@@ -508,7 +508,7 @@ class Again(unittest.TestCase):
             done = subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part + "exit $failed"], cwd=at, capture_output=True, text=True, timeout=180)
             self.assertEqual(done.stderr, "")
             self.turns = int((at / "turns").read_text()) if (at / "turns").exists() else 0
-            return done.returncode, [line for line in done.stdout.splitlines() if "after 3 looks" in line and "FAIL" not in line or ", alone" in line or line.startswith("late  box, not seen")]
+            return done.returncode, [line for line in done.stdout.splitlines() if "after 3 looks" in line and "FAIL" not in line or ", alone" in line or line.startswith(("late  box, not seen", "failed once"))]
 
     def test_what_was_only_late_runs_again_once_the_mac_is_free_and_that_counts(self):
         late = ("asan", 1, [self.ANOTHER, "listed=0 failed=10 skipped=0 refused=0"])
@@ -545,11 +545,26 @@ class Again(unittest.TestCase):
         # Elsewhere box waits as long as anything: here the stand-in's Mac is free after 3 looks.
         self.assertEqual(self.results(box, args="--all"), (0, ["ok    box, alone: box recess, after 3 looks"]))
 
+    def test_in_a_prs_check_a_test_or_guard_that_failed_in_any_way_runs_again_alone_and_right_alone_it_is_green_and_named(self):
+        guard = ("guard", 1, ["FAIL: test_one (__main__.A.test_one)", "AssertionError: 1 != 2", "ERROR: test_two (__main__.A.test_two)", "FAIL: test_one (__main__.A.test_one)"])
+        test = ("test", 75, ["FAIL  a.c: Failed", "once  a.c"])
+        self.assertEqual(self.results(guard), (0, ["ok    guard, alone: guard, after 3 looks", "failed once, right alone: guard (test_one, test_two)"]))
+        self.assertEqual(self.results(test), (0, ["ok    test, alone: --again ./test.log test, after 3 looks", "failed once, right alone: a.c"]))
+        # Late, it passes as before, without that line.
+        self.assertEqual(self.results(("guard", 75, ["subprocess.TimeoutExpired: that timed out after 10 seconds"])), (0, ["ok    guard, alone: guard, after 3 looks"]))
+        # A real fault fails twice: red.
+        for step in guard, test:
+            with self.subTest(step=step[0]):
+                code, said = self.results(step, alone=1)
+                self.assertEqual((code, said[0], any(line.startswith("failed once") for line in said)), (1, f"FAIL  {step[0]}, alone", False))
+
     def test_what_failed_in_another_way_too_is_red_at_once(self):
         for step in (("asan", 1, [self.TIMED, "listed=0 failed=11 skipped=0 refused=0"]), ("ubsan", 1, ["  crash cases=1: signal 11: ", self.TIMED, "listed=0 failed=1 skipped=0 refused=0"]), ("asan", 1, [self.TIMED, "listed=0 failed=1 skipped=0 refused=1"]), ("test", 1, [self.TIMED]),
-                     ("hands", 1, ["FAIL  that took longer than 5 s", "FAIL  the box"]), ("box", 1, ["FAIL a picture took longer than 2 s", "FAIL a letter"]), ("guard", 1, ["subprocess.TimeoutExpired: that timed out after 10 seconds", "AssertionError: 1 != 2"]), ("map", 75, [])):
+                     ("hands", 1, ["FAIL  that took longer than 5 s", "FAIL  the box"]), ("box", 1, ["FAIL a picture took longer than 2 s", "FAIL a letter"]), ("map", 75, [])):
             with self.subTest(step=step):
                 self.assertEqual(self.results(step), (1, []))
+        # Elsewhere than in a PR's check, a guard that failed otherwise than late.
+        self.assertEqual(self.results(("guard", 1, ["subprocess.TimeoutExpired: that timed out after 10 seconds", "AssertionError: 1 != 2"]), args="--all"), (1, []))
         # What a sanitizer finds says nothing about how busy the Mac is.
         for found in "AddressSanitizer: heap-buffer-overflow", "UndefinedBehaviorSanitizer: undefined-behavior":
             self.assertEqual(self.results(("asan", 1, [f"SUMMARY: {found}", self.TIMED, "listed=0 failed=1 skipped=0 refused=0"])), (1, []))
@@ -596,10 +611,24 @@ class Again(unittest.TestCase):
     def test_the_check_says_how_busy_the_mac_is_when_it_begins_and_ends(self):
         script = (facts.ROOT / "scripts/check.sh").read_text().splitlines()
         self.assertEqual((script.count("load"), script.index("load") < script.index("logs=build/check"), script[-3]), (2, True, "load"))
-        said = subprocess.run(["/bin/bash", "-c", "\n".join(line for line in script if line.startswith(("load() ", "ours() ", "busy() ", "others() "))) + "\nload"], capture_output=True, text=True, cwd=facts.ROOT).stdout
+        said = subprocess.run(["/bin/bash", "-c", "\n".join(line for line in script if line.startswith(("load() ", "ours() ", "busy() ", "others() ", "pace() "))) + "\nload"], capture_output=True, text=True, cwd=facts.ROOT).stdout
         self.assertRegex(said, r"^      load \d+[.,]\d+ \d+[.,]\d+ \d+[.,]\d+, \d+ cores \d+% busy; \d+ blood, \d+ clawban, \d+ of our tests\n"
                                r"      (no clawban that this check didn't start|\d+ clawban that this check didn't start: the oldest for [^,]+, \d+ s of processor time in all, \d+\.\d cores now)"
-                               r"; all that this check didn't start: \d+\.\d of \d+ cores \(\d+%\)\n$")
+                               r"; all that this check didn't start: \d+\.\d of \d+ cores \(\d+%\)\n"
+                               r"      pace: one core \d+\.\d\d s \(\d+\.\d\d s of processor\), all \d+ at once \d+\.\d\d s at the median and \d+\.\d\d s the slowest; "
+                               r"a write with fsync \d+\.\d ms \(\d+\.\d at most\); nice -?\d+, (not )?in the background; memory pressure \d+, swap \d+\.\d GB\n$")
+        self.assertNotIn("/", said)
+
+    def test_the_pace_line_says_whether_the_check_is_niced_or_in_the_background_and_leaves_nothing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            # Whatever this check runs with itself: a guard that is niced, or in the background, still passes.
+            mine = os.getpriority(os.PRIO_PROCESS, 0)
+            for before, wants in (([], f"; nice {mine}, "), (["nice", "-n", "7"], f"; nice {min(mine + 7, 20)}, "), (["taskpolicy", "-b"], ", in the background;")):
+                with self.subTest(before=before):
+                    said = subprocess.run([*before, sys.executable, str(facts.ROOT / "scripts/facts.py"), "pace", folder, "4"], check=True, capture_output=True, text=True).stdout
+                    self.assertIn(wants, said)
+                    self.assertIn("all 4 at once", said)
+            self.assertEqual(os.listdir(folder), [])
 
     def test_of_the_clawban_programs_that_the_check_didnt_start_it_says_how_many_how_old_and_what_they_cost_and_nothing_else(self):
         listed = "\n".join([

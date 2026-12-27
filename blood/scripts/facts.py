@@ -704,6 +704,37 @@ def ticks():
     return []
 
 
+# A fixed small piece of work for one core: the same each time, so that what it takes says how fast this check's programs get on now.
+WORK = "import time; a, b = time.perf_counter(), time.process_time(); sum(i * i for i in range(1_500_000)); print(time.perf_counter() - a, time.process_time() - b)"
+
+
+def pace(folder, cores=None):
+    """One line on how fast this check gets on, in numbers only: WORK on one core and on all at once (wall time, and the processor time of one), one
+    small write with fsync in FOLDER, this process's nice value and whether it is in the background (getpriority with PRIO_DARWIN_PROCESS: there
+    macOS gives it only the slow cores and throttles its disk), and the memory pressure and swap. What the Mac runs besides is in `others`."""
+    cores = int(cores or os.cpu_count())
+    def run(n):
+        started = [subprocess.Popen([sys.executable, "-c", WORK], stdout=subprocess.PIPE, text=True) for _ in range(n)]
+        return sorted(tuple(map(float, one.communicate()[0].split())) for one in started)
+    (alone, cpu), = run(1)
+    walls = [wall for wall, _ in run(cores)]
+    writes, file = [], pathlib.Path(folder) / "pace.write"
+    for _ in range(5):
+        a = time.perf_counter()
+        with open(file, "wb") as out:
+            out.write(b"\0" * 4096), out.flush(), os.fsync(out.fileno())
+        writes.append((time.perf_counter() - a) * 1000)
+    file.unlink()
+    sysctl = lambda name: subprocess.run(["sysctl", "-n", name], capture_output=True, text=True).stdout.strip()
+    swap = re.search(r"used = ([\d.]+)M", sysctl("vm.swapusage"))
+    background = os.getpriority(4, 0)  # PRIO_DARWIN_PROCESS: 1 in the background
+    print(f"      pace: one core {alone:.2f} s ({cpu:.2f} s of processor), all {cores} at once {sorted(walls)[len(walls) // 2]:.2f} s at the median and "
+          f"{max(walls):.2f} s the slowest; a write with fsync {sorted(writes)[2]:.1f} ms ({max(writes):.1f} at most); nice {os.getpriority(os.PRIO_PROCESS, 0)}, "
+          f"{'in the background' if background else 'not in the background'}; memory pressure {sysctl('kern.memorystatus_vm_pressure_level') or '?'}, "
+          f"swap {float(swap[1]) / 1024 if swap else 0:.1f} GB")
+    return []
+
+
 def seconds_of(text):
     """Seconds of a time as ps gives it: [[DAYS-]HOURS:]MINUTES:SECONDS[.HUNDREDTHS]."""
     days, _, rest = text.strip().rpartition("-")
@@ -781,7 +812,7 @@ def times(logs, cores=None):
 
 
 if __name__ == "__main__":
-    facts = {"busy": busy, "placed": placed, "beside": beside, "quiet": quiet, "deps": deps, "map": test_map, "lint": lint, "chosen": chosen, "concerns": concerns, "left_out": left_out, "tests": tests, "build": build, "ticks": ticks, "others": others, "times": times}
+    facts = {"busy": busy, "placed": placed, "beside": beside, "quiet": quiet, "deps": deps, "map": test_map, "lint": lint, "chosen": chosen, "concerns": concerns, "left_out": left_out, "tests": tests, "build": build, "ticks": ticks, "others": others, "times": times, "pace": pace}
     problems = facts[sys.argv[1]](*sys.argv[2:])
     for problem in problems:
         print(problem)
