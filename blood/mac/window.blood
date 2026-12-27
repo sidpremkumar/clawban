@@ -200,7 +200,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         // How it went is said as for any other command.
         if w.canvases.sending == .Some(n) { w.canvases.sends(.None) }
         // The screen says it where the user pressed.
-        if w.screen_went(n, how) || w.home_went(n, how) || w.work_went(n, how) || w.memory_went(n, how) || w.command_went(n, how) || w.mission_went(n, how) || w.making_went(n, how) || w.finds_went(n, how) || w.prefs_went(n, how) || w.pulls_went(n, how) || w.board_prefs_went(n, how) { return .None }
+        if w.screen_went(n, how) || w.home_went(n, how) || w.work_went(n, how) || w.memory_went(n, how) || w.command_went(n, how) || w.mission_went(n, how) || w.making_went(n, how) || w.finds_went(n, how) || w.prefs_went(n, how) || w.pulls_went(n, how) || w.board_prefs_went(n, how) || w.workshop_went(n, how) { return .None }
     }
     if what is .Ended { n, how } {
         if w.gate.press == .Some(n) { w.gate.press = .None }
@@ -408,6 +408,7 @@ fn Window.read(mut w: Window) {
     if w.side.on is .Bridge { for one in w.bridge.reads() { if one != .Bridge && !reads.contains(one) { reads.push(one.clone()) } } }
     for one in w.command.bar.reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     if (w.side.on is .Workshop || w.command.bar.is_open() || w.tried().is_some()) && !reads.contains(.Workshop) { reads.push(.Workshop) }
+    if w.workshop.setup_card is .Some((bid, _, _)) && !reads.contains(.Board(bid)) { reads.push(.Board(bid)) }
     if w.picking is .Some(threads) { reads.push(threads.clone()) }
     if w.debug is .Some(board) { reads.push(.Debug(board)) }
     if w.goal is .Some(.Card(id)) && !reads.contains(.Card(id)) { reads.push(.Card(id)) }

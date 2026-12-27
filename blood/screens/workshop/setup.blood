@@ -1,0 +1,143 @@
+/// Agentic Workshop & X-Ray setup: builds a coding-agent brief for `.clawban/workshop.json` + OpenTelemetry
+/// wiring, tracks setup progress, drives automatic Learn -> Probe -> Merge once an approved World goes Live,
+/// and renders a single contextual status row only while setup is active (0pt at rest).
+namespace screens.workshop
+
+@derive(Copy, Eq, Show)
+pub enum SetupGoal { Full, RecipeOnly, XrayOnly }
+
+@derive(Eq)
+pub enum SetupPhase {
+    Idle
+    Launching
+    AgentWorking { board_id: base.Id<base.of.Board>, board_name: str, card_id: Option<base.Id<base.of.Card>> }
+    ReadyToBoot
+    Booting
+    Learning
+    Probing
+    Done
+    NeedsBoard { why: str }
+    Failed { why: str }
+}
+
+pub struct SetupState {
+    pub phase: SetupPhase = .Idle
+    pub goal: SetupGoal = .Full
+    pub repo: str = ""
+    /// Armed when the user starts agentic setup or boots after setup: runs Learn -> Probe -> Merge once Live.
+    pub auto_learn: bool = false
+}
+
+pub fn SetupState.is_active(st: SetupState) -> bool { !(st.phase is .Idle) }
+
+/// Builds a concrete, self-contained coding-agent brief so the agent sets up Workshop boot & X-Ray without human hand-editing.
+pub fn build_setup_prompt(repo: str, goal: SetupGoal) -> str {
+    let name = short_repo_name(repo)
+    let headline = match goal {
+        .Full => "Set up Workshop and X-Ray for $name"
+        .RecipeOnly => "Set up Workshop boot recipe for $name"
+        .XrayOnly => "Wire OpenTelemetry X-Ray for $name"
+    }
+    let parts: Vec<str> = [headline]
+    parts.push("Repository: $repo")
+    parts.push("Configure this repository for Clawban Workshop so the user can approve and boot it with one click, without editing config by hand.")
+    if goal is .Full | .RecipeOnly {
+        parts.push(std.text.join([
+            "1. Create or update `.clawban/workshop.json` with exact `steps` to run the app locally:"
+            "   - Inspect package.json / lockfile / workspace manifests / Makefile / docker-compose / backend entrypoints."
+            "   - Use `kind: \"command\"` for install/build steps and `kind: \"server\"` for servers with `ready_path`, `depends_on`, and `primary: true` on the main UI server."
+            "   - Bind every server to `$$PORT` (and reference sibling ports via `$${STEP_<NAME>_PORT}`) — never hardcode fixed ports."
+            "   - If a step needs local env vars from a tracked/local dotenv file in the repo, use `env_file` (relative path, <= 64 KiB, no symlinks). Never put real secrets into `.clawban/workshop.json`."
+        ], "\n"))
+    }
+    if goal is .Full | .XrayOnly {
+        parts.push(std.text.join([
+            "2. Wire OpenTelemetry trace export so Workshop Option X-Ray (`⌥` hover) correlates UI elements -> HTTP requests -> server handlers -> SQL queries -> `file:line`:"
+            "   - Workshop automatically injects `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS`, and `OTEL_TRACES_EXPORTER=otlp` into every booted step, and propagates W3C `traceparent` headers through its front-door proxy."
+            "   - Ensure the backend honors those standard OTel env vars (sending OTLP/HTTP JSON or protobuf to `$$OTEL_EXPORTER_OTLP_ENDPOINT/v1/traces` with `$$OTEL_EXPORTER_OTLP_HEADERS`) and extracts incoming `traceparent` headers."
+            "   - Keep OTel opt-in via env vars (no-op when `OTEL_EXPORTER_OTLP_ENDPOINT` is unset) and include HTTP route, DB/SQL query (`db.statement` or `db.query.text`), and source location attributes where supported."
+        ], "\n"))
+    }
+    parts.push("3. Validate that `.clawban/workshop.json` is valid JSON, run any relevant checks/typechecks, and summarize what you configured so the user can review and approve the boot commands in Workshop.")
+    std.text.join(parts, "\n\n")
+}
+
+/// Drives automatic Learn -> Probe -> Merge once an approved World reaches Live after agentic setup.
+pub fn Screen.advance_auto_learn(mut s: Screen, live: data.WorldSummary) {
+    if !s.setup.auto_learn || s.setup.repo.is_empty() || s.setup.repo != live.repo { return }
+    if !(live.state is .Live) || live.front_door_port == 0 || !s.approved_repos.contains(live.repo) { return }
+    if !s.learn.error.is_empty() && s.learn.repo == live.repo {
+        s.setup.auto_learn = false
+        s.setup.phase = .Failed { why: s.learn.error.clone() }
+        return
+    }
+    if s.learn.repo != live.repo || s.learn.branch.is_empty() {
+        if !(s.setup.phase is .Learning) {
+            s.setup.phase = .Learning
+            s.outs.push(.StartLearn { repo: live.repo.clone() })
+        }
+        return
+    }
+    let has_unprobed_get = s.learn.discovered.any({ f => f.kind == "route" && f.method == "GET" && (f.status is .NotTried) })
+    if has_unprobed_get {
+        if !(s.setup.phase is .Probing) {
+            s.setup.phase = .Probing
+            s.outs.push(.ProbeLearn { world_id: live.id.clone() })
+        }
+        return
+    }
+    let has_proven = s.learn.discovered.any({ f => f.status is .Proven { .. } })
+    if has_proven && s.learn.merged_facts.is_empty() {
+        s.outs.push(.MergeLearn { expected_head: s.learn.main_head, expected_source: s.learn.learn_head })
+    }
+    s.setup.auto_learn = false
+    s.setup.phase = .Done
+}
+
+/// Renders a single contextual row ONLY while agentic Workshop/X-Ray setup is active (0pt at rest).
+pub fn draw_setup_banner(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let st = s.setup
+    if !st.is_active() { return }
+    let name = if st.repo.is_empty() { "this repository" } else { short_repo_name(st.repo) }
+    let (tint, tone, icon, msg): (kit.Srgb, kit.Tone, str, str) = match st.phase {
+        .Launching => (t.shade(.Purple), .Cyan, "sparkles", "Starting setup agent for $name…")
+        .AgentWorking { board_name, .. } => (t.shade(.Purple), .Cyan, "sparkles", "Agent is setting up Workshop & X-Ray for $name on $board_name. When it finishes, click Check & Boot.")
+        .ReadyToBoot => (t.shade(.Green), .Green, "checkmark.circle", "Setup agent finished for $name. Review and approve the boot commands to start & auto-probe.")
+        .Booting => (t.shade(.Cyan), .Cyan, "play.circle", "Booting $name — Learn and Probe will run automatically once it is Live.")
+        .Learning => (t.shade(.Cyan), .Cyan, "sparkles", "Scanning routes and sign-ins in $name…")
+        .Probing => (t.shade(.Cyan), .Cyan, "waveform.path.ecg", "Probing live routes in $name…")
+        .Done => (t.shade(.Green), .Green, "checkmark.seal.fill", "Workshop & X-Ray ready for $name. Hold ⌥ over anything in the app to inspect its trace.")
+        .NeedsBoard { why } => (t.shade(.Amber), .AmberText, "folder.badge.plus", why.clone())
+        .Failed { why } => (t.shade(.Red), .RedText, "exclamationmark.triangle", "Setup couldn't finish: $why")
+        .Idle => return
+    }
+    let style = v.style(ui.Style { bg: .Some(t.laid(tint, 0.10)), pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_XS) })
+    v.row("setup_banner", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM, style }) { mut v =>
+        kit.symbol(mut v, "sb_icon", icon, t.icon(.Meta), t.color(tone))
+        v.text("sb_msg", msg, t.words(mut v, .Meta, tone))
+        v.space()
+        match st.phase {
+            .AgentWorking { card_id, .. } => {
+                if card_id.is_some() {
+                    kit.button(mut v, "sb_open_agent", "Open agent", kit.ButtonLook { kind: .Plain, icon: "bubble.left" }, t, .OpenSetupAgent)
+                }
+                kit.button(mut v, "sb_check_boot", "Check & Boot", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)), icon: "play.fill" }, t, .RetryBootAfterSetup)
+            }
+            .ReadyToBoot => {
+                kit.button(mut v, "sb_approve_boot", "Check & Boot", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)), icon: "play.fill" }, t, .RetryBootAfterSetup)
+            }
+            .NeedsBoard { .. } => {
+                kit.button(mut v, "sb_make_board", "Create project…", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)), icon: "plus" }, t, .CreateProjectForRepo { repo: st.repo.clone() })
+            }
+            .Failed { .. } => {
+                kit.button(mut v, "sb_retry", "Try setup again", kit.ButtonLook { kind: .Plain, icon: "arrow.clockwise" }, t, .StartAgentSetup { repo: st.repo.clone(), goal: st.goal })
+            }
+            .Done => {
+                kit.button(mut v, "sb_trace", "Open Trace", kit.ButtonLook { kind: .Plain, icon: "waveform.path.ecg" }, t, .SetInspector { tab: .Trace })
+            }
+            _ => ()
+        }
+        kit.button(mut v, "sb_dismiss", "Dismiss", kit.ButtonLook { kind: .Bare }, t, .DismissSetup)
+    }
+    kit.rule(mut v, "setup_rule", t, .Hairline)
+}

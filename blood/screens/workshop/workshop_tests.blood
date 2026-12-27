@@ -907,3 +907,88 @@ test "Learn says what it found and never that routes passed when none was asked,
     r.on(.ApproveBoot)
     assert r.a.s.outs.len() == 1 && r.a.s.outs[0] is .ApproveAndBoot { repo: "/work/shop", steps, .. } && steps == [install, web]
 }
+
+test "agentic setup builds recipe and OTel prompt, arms auto-Learn/Probe/Merge once approved World goes Live, and offers X-Ray wiring in Trace" {
+    let full = build_setup_prompt("/work/ferry", .Full)
+    assert full.starts_with("Set up Workshop and X-Ray for ferry")
+    assert full.contains(".clawban/workshop.json") && full.contains("$$PORT") && full.contains("OTEL_EXPORTER_OTLP_ENDPOINT") && full.contains("traceparent")
+    let xray_only = build_setup_prompt("/work/ferry", .XrayOnly)
+    assert xray_only.starts_with("Wire OpenTelemetry X-Ray for ferry") && !xray_only.contains("1. Create or update") && xray_only.contains("OTEL_EXPORTER_OTLP_ENDPOINT")
+
+    let r = rig(1280.0, 900.0)
+    r.a.s.missing_recipe_repo = "/work/ferry"
+    r.step()
+    assert r.says("Set up with agent")
+
+    r.a.s.outs.clear()
+    r.on(.StartAgentSetup { repo: "/work/ferry", goal: .Full })
+    assert r.a.s.setup.auto_learn && r.a.s.setup.repo == "/work/ferry"
+    assert r.a.s.outs.len() == 1 && r.a.s.outs[0] is .LaunchSetupAgent { repo: "/work/ferry", goal: .Full, .. }
+
+    // After agent finishes, user approves boot -> auto-Learn -> auto-Probe -> auto-Merge runs once Live.
+    r.a.s.outs.clear()
+    let id = data.WorldId.new("w-local-1")
+    let steps: Vec<data.BootStep> = [data.BootStep { name: "web", command: "bun", args: ["run", "dev"], ready_path: "/", kind: .Some(.Server) }]
+    r.a.s.prompt_approval(id, "/work/ferry", "/work/ferry", "/work", steps, "main")
+    r.on(.ApproveBoot)
+    assert r.a.s.setup.phase is .Booting
+    r.a.s.outs.clear()
+
+    let live_w = data.WorldSummary {
+        id: id.clone(), repo: "/work/ferry", worktree: "/work/ferry", branch: "main", state: .Live
+        url: "http://127.0.0.1:42500", front_door_port: 42500, auth_token: "tok-ferry"
+    }
+    r.a.s.apply_page(data.WorkshopPage { health: .Running { pid: 10, restarts: 0 }, approved_repos: ["/work/ferry"], worlds: [live_w.clone()] })
+    assert r.a.s.setup.phase is .Learning && r.a.s.outs.contains(.StartLearn { repo: "/work/ferry" })
+
+    r.a.s.outs.clear()
+    let route = data.LearnFact { key: "route:GET:/orders", kind: "route", method: "GET", route: "/orders", status: .NotTried }
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Running { pid: 10, restarts: 0 }, approved_repos: ["/work/ferry"], worlds: [live_w.clone()]
+        learn: data.LearnState { repo: "/work/ferry", branch: "learn/run-1", main_head: 1, learn_head: 2, discovered: [route.clone()] }
+    })
+    assert r.a.s.setup.phase is .Probing && r.a.s.outs == [.ProbeLearn { world_id: id.clone() }]
+
+    r.a.s.outs.clear()
+    let proven = data.LearnFact { status: .Proven { when: "now", evidence: "200" }, ..route }
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Running { pid: 10, restarts: 0 }, approved_repos: ["/work/ferry"], worlds: [live_w.clone()]
+        learn: data.LearnState { repo: "/work/ferry", branch: "learn/run-1", main_head: 1, learn_head: 3, discovered: [proven.clone()] }
+    })
+    assert r.a.s.setup.phase is .Done && !r.a.s.setup.auto_learn
+    assert r.a.s.outs == [.MergeLearn { expected_head: 1, expected_source: 3 }]
+
+    // Trace inspector with Owned World + request + 0 OTel spans offers 1-click X-Ray wiring.
+    r.a.s.web.tier = .Owned
+    r.a.s.web.apply(.Request(workshop.RequestRecord { id: 1, method: "POST", url: "/api/orders", status: 200, duration_ms: 4.2 }))
+    r.a.s.web.apply(.Mutated { id: 1, selectors: ["button#buy"] })
+    r.a.s.apply_web_event(.Hovered(workshop.XrayHit { selector: "button#buy", chain: ["button#buy"], tag: "button" }))
+    r.step()
+    assert r.says("Wire X-Ray with agent")
+}
+
+test "Workshop interactive walkthrough navigates all 4 steps, closes on Esc without stopping Worlds, and is searchable in Cmd-K" {
+    let r = rig(1280.0, 900.0)
+    assert r.says("How Workshop & X-Ray work") && r.says("Walkthrough")
+    assert r.a.s.at_rest()
+
+    r.on(.OpenGuide)
+    assert r.a.s.guide_open && !r.a.s.at_rest()
+    assert r.says("STEP 01 / 04") && r.says("Open Workshop from anywhere")
+
+    r.on(.GuideNext)
+    assert r.a.s.guide_step == 1 && r.says("Let an agent set up boot & X-Ray")
+    r.on(.GuideNext)
+    assert r.a.s.guide_step == 2 && r.says(hands.spoken("Hold ⌥ to X-Ray anything in the app"))
+    r.on(.GuideNext)
+    assert r.a.s.guide_step == 3 && r.says("Time Machine, Checks & Compare")
+    r.on(.GuideBack)
+    assert r.a.s.guide_step == 2
+    r.on(.Escape)
+    assert !r.a.s.guide_open && r.a.s.at_rest()
+
+    let hits = match_jump_items("tutorial", JumpContext {})
+    assert hits.any({ h => h.action == .OpenWorkshopGuide })
+    let setup_hits = match_jump_items("setup", JumpContext {})
+    assert setup_hits.any({ h => h.action == .SetupWorkshopWithAgent })
+}

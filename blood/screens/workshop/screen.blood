@@ -51,6 +51,8 @@ pub enum In {
     ToggleMultiverse, OpenMultiverse { worlds: Vec<(str, str, str, str)> }, SetMasterDriver { index: u64 }, ToggleMultiverseSync, CycleMultiverseViewport
     SelectCompareBranch { index: u64 }, RemoveCompareBranch { index: u64 }, InspectCompareDiff, ResumeMultiverse, CloseMultiverse
     ToggleAgentRead { repo: str }, ToggleHttpMode, HttpSend { duplicate: u32 = 0 }, InspectJsonPath { path: str }, PinJsonField { path: str }, RunGauntlet { root: str }
+    StartAgentSetup { repo: str = "", goal: SetupGoal = .Full }, OpenSetupAgent, RetryBootAfterSetup, CreateProjectForRepo { repo: str }, DismissSetup
+    OpenGuide, CloseGuide, GuideStep { index: u64 }, GuideNext, GuideBack, GuidePickRepo, GuideOpenTrace
 }
 
 @derive(Eq)
@@ -74,6 +76,7 @@ pub enum Out {
     RecordMultiverseObs { run_id: str, world: str, route: str, method: str, status: u16, order_count: u64, timing_ms: f64, missing_anchor: str = "" }
     StopMultiverse { run_id: str, world_ids: Vec<data.WorldId> }, SetAgentRead { repo: str, enabled: bool }
     SendHttpSurface { world_id: data.WorldId, method: str, path: str, body: str = "", duplicate: u32 = 0 }, RunGauntlet { root: str }
+    LaunchSetupAgent { repo: str, goal: SetupGoal, prompt: str }, OpenSetupCard { board_id: base.Id<base.of.Board>, card_id: base.Id<base.of.Card> }, CreateProject { repo: str }
 }
 
 /// A World someone asked for that no page lists yet, and what to go back to when it's turned down.
@@ -107,6 +110,7 @@ pub struct Screen {
     pub mcp: data.McpState = data.McpState {}, pub pending_mcp_server: Option<str> = .None, pub pending_mcp_tool: Option<(str, str, str)> = .None
     pub last_captain_dispatch: str = "", pub active_world: Option<data.WorldId> = .None, pub pending_approval: Option<data.WorldApproval> = .None
     pub pending_worktree_root: str = "", pub last_boot_steps: Vec<data.BootStep> = [], pub dismissed_restart: u32 = 0
+    pub setup: SetupState = SetupState {}, pub guide_open: bool = false, pub guide_step: u64 = 0
     /// Another place says which World is on the stage: no page of the engine opens one.
     pub is_held: bool = false
     pub auto_opened_url: str = "", pub now_ms: u64 = 0, priv next_multiverse_run: u64 = 0, priv asked: Option<Asked> = .None
@@ -355,6 +359,7 @@ pub fn Screen.apply_page(mut s: Screen, page: data.WorkshopPage) {
             }
             let xspans: Vec<workshop.XraySpan> = [workshop.XraySpan { trace_id: sp.trace_id.clone(), span_id: sp.span_id.clone(), parent_span_id: sp.parent_span_id.clone(), name: sp.name.clone(), duration_ms: sp.duration_ms, normalized_sql: sp.normalized_sql.clone(), table: sp.table.clone(), file_line: sp.file_line.clone(), symbol: sp.symbol.clone() } for sp in w.otel_spans]
             s.web.set_spans(move xspans)
+            s.advance_auto_learn(w)
             if (s.surface is .Http) && s.http.status > 0 {
                 let want_id = 2_000_000u64 + s.http.exchanges.to_u64()
                 if s.web.ring.latest().map({ move r => r.id }) != .Some(want_id) {
@@ -403,7 +408,7 @@ pub fn Screen.mounts(mut s: Screen, w: data.WorldSummary) {
 
 /// Nothing lies open that Esc would close first.
 pub fn Screen.at_rest(s: Screen) -> bool {
-    s.drag_flow.is_none() && s.bar_menu is .None && s.transient is .None && s.pending_approval.is_none() && !s.strip_expanded && !s.capsule_composer_open && s.inspector is .None
+    !s.guide_open && s.drag_flow.is_none() && s.bar_menu is .None && s.transient is .None && s.pending_approval.is_none() && !s.strip_expanded && !s.capsule_composer_open && s.inspector is .None
 }
 
 /// Takes back what was just opened: it isn't what was asked for.
@@ -568,6 +573,7 @@ priv fn Screen.dismiss_innermost(mut s: Screen) {
     if s.pending_mcp_tool.is_some() { s.pending_mcp_tool = .None; if s.pending_approval.is_none() && s.pending_mcp_server.is_none() && (s.transient is .Approval) { s.transient = .None }; return }
     if s.pending_mcp_server.is_some() { s.pending_mcp_server = .None; if s.pending_approval.is_none() && (s.transient is .Approval) { s.transient = .None }; return }
     if s.pending_approval.is_some() { s.give_up_asked(); if s.transient is .Approval { s.transient = .None }; return }
+    if s.guide_open { s.guide_open = false; return }
     if !(s.transient is .None) { s.transient = .None; return }
     if s.strip_expanded { s.strip_expanded = false; return }
     if s.capsule_composer_open { s.capsule_composer_open = false; return }
@@ -689,6 +695,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             let root = if s.pending_worktree_root.is_empty() { approval.cwd.clone() } else { s.pending_worktree_root.clone() }
             if !s.approved_repos.contains(approval.repo) { s.approved_repos.push(approval.repo.clone()) }
             s.last_boot_steps = approval.commands.clone()
+            if s.setup.auto_learn && s.setup.repo == approval.repo { s.setup.phase = .Booting }
             s.outs.push(.ApproveAndBoot { id, repo: approval.repo, worktree: approval.cwd, worktree_root: root, steps: approval.commands, branch })
         }
         .DismissApproval => { s.give_up_asked(); if s.transient is .Approval { s.transient = .None } }
@@ -864,6 +871,47 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             s.outs.push(.FreezeCapsule { id: s.new_capsule_id("cap-http"), repo, commit, persona: "http", start_route: s.http.path.clone(), anchor: clean, schedule_json: "", assertion_name: aname, expected: exp })
         }
         .RunGauntlet { root } => s.outs.push(.RunGauntlet { root })
+        .StartAgentSetup { repo, goal } => {
+            s.guide_open = false
+            s.bar_menu = .None
+            let target = if !repo.trim().is_empty() { repo.trim().clone() }
+                else if !s.selected_repo.is_empty() { s.selected_repo.clone() }
+                else if s.current_world() is .Some(w) { w.repo.clone() }
+                else { "" }
+            if target.is_empty() { s.outs.push(.PickRepo); return }
+            s.selected_repo = target.clone()
+            s.missing_recipe_repo = ""
+            s.url_error = ""
+            s.setup = SetupState { phase: .Launching, goal, repo: target.clone(), auto_learn: true }
+            s.outs.push(.LaunchSetupAgent { repo: target.clone(), goal, prompt: build_setup_prompt(target, goal) })
+        }
+        .OpenSetupAgent => {
+            if s.setup.phase is .AgentWorking { board_id, card_id: .Some(cid), .. } {
+                s.outs.push(.OpenSetupCard { board_id, card_id: cid })
+            }
+        }
+        .RetryBootAfterSetup => {
+            let target = if !s.setup.repo.is_empty() { s.setup.repo.clone() } else { s.selected_repo.clone() }
+            if target.is_empty() { s.outs.push(.PickRepo); return }
+            s.selected_repo = target.clone()
+            s.setup.repo = target.clone()
+            s.setup.auto_learn = true
+            s.missing_recipe_repo = ""
+            s.url_error = ""
+            s.outs.push(.LoadRepoRecipe { repo: target })
+        }
+        .CreateProjectForRepo { repo } => {
+            let target = if !repo.is_empty() { repo } else { s.setup.repo.clone() }
+            s.outs.push(.CreateProject { repo: target })
+        }
+        .DismissSetup => s.setup = SetupState {}
+        .OpenGuide => { s.bar_menu = .None; s.guide_open = true }
+        .CloseGuide => s.guide_open = false
+        .GuideStep { index } => if index < GUIDE_STEP_COUNT { s.guide_step = index }
+        .GuideNext => if s.guide_step + 1 < GUIDE_STEP_COUNT { s.guide_step += 1 } else { s.guide_open = false }
+        .GuideBack => if s.guide_step > 0 { s.guide_step -= 1 }
+        .GuidePickRepo => { s.guide_open = false; s.outs.push(.PickRepo) }
+        .GuideOpenTrace => { s.guide_open = false; s.open_inspector(.Trace) }
     }
 }
 

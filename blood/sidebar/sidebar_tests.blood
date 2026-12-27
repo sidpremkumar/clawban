@@ -146,10 +146,10 @@ test "a section goes only before another section" {
 
 test "boards stand in their groups, and one whose section is gone in none" {
     let r = rig(page())
-    assert r.names() == "[home] [work] [pulls] [boards] Trips Chores [add] [linear] Trailhead [Home] Garden [Work] "
+    assert r.names() == "[home] [work] [pulls] [workshop] [boards] Trips Chores [add] [linear] Trailhead [Home] Garden [Work] "
     let _ = r.p.sections.remove(0)?
     r.news()
-    assert r.names() == "[home] [work] [pulls] [boards] Trips Chores Garden [add] [linear] Trailhead [Work] "
+    assert r.names() == "[home] [work] [pulls] [workshop] [boards] Trips Chores Garden [add] [linear] Trailhead [Work] "
 }
 
 test "a review board stands among the projects" {
@@ -169,13 +169,13 @@ test "a click on a board shows it, and it is marked" {
 
 test "the three places are at the top, each with its own count, and a project is added right below the others" {
     let r = rig(page())
-    for (key, on) in [("work", On.Work), ("pulls", On.Pulls)] {
+    for (key, on) in [("work", On.Work), ("pulls", On.Pulls), ("workshop", On.Workshop)] {
         r.click(r.a.s.press_id(key))
         assert r.outs() == [Out.Show(on)]
     }
     r.click(r.a.s.press_id("add"))
     assert r.outs() == [Out.NewBoard]
-    assert r.says().contains("Work, button") && r.says().contains("Reviews, button")
+    assert r.says().contains("Work, button") && r.says().contains("Reviews, button") && r.says().contains("Workshop, button")
     // One of three reviews is in no project, and that one adds up with the projects to Home's number.
     r.a.s.waiting = 3
     r.a.s.unlinked = 1
@@ -641,8 +641,8 @@ test "everything in the sidebar is reached with Tab, and has a name" {
         count += 1
         assert stops.contains(n.id) && !r.w.a11y.speak(n.id).starts_with("button")
     }
-    // Back, Forward and New, the services and the settings, Home, Work, Reviews, Add project, four boards with their pencils, two sections, two folds, an offer and its cross.
-    assert count == 23 && stops.contains(r.a.s.edge_id())
+    // Back, Forward and New, the services and the settings, Home, Work, Reviews, Workshop, Add project, four boards with their pencils, two sections, two folds, an offer and its cross.
+    assert count == 24 && stops.contains(r.a.s.edge_id())
 }
 
 // Services and history.
