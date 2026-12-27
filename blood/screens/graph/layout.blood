@@ -6,8 +6,8 @@ namespace screens.graph
 /// Geometry of node cards and layered tiers at 100% zoom.
 pub const NODE_W: f32 = 216.0
 pub const NODE_H: f32 = 76.0
-pub const GAP_X: f32 = 48.0
-pub const GAP_Y: f32 = 14.0
+pub const SIBLING_GAP_X: f32 = 20.0
+pub const TIER_GAP_Y: f32 = 44.0
 pub const PAD_X: f32 = 16.0
 pub const PAD_Y: f32 = 18.0
 /// Hard recursion / lineage depth cap against cyclic or malformed parent references.
@@ -618,7 +618,7 @@ priv fn count_unlinked(items: [UnlinkedThread]) -> u64 {
     n
 }
 
-// --- Deterministic Left-to-Right Layered Tree Layout ---
+// --- Deterministic Top-Down Wide Horizontal Tree Layout ---
 
 priv fn layout_tree(mut tree: BoardTree) {
     if tree.nodes.is_empty() { return }
@@ -636,20 +636,21 @@ priv fn layout_tree(mut tree: BoardTree) {
         has_parent[v] = true
     }
 
-    // Recompute exact depth/tier from the root so visual columns align with edges.
+    // Recompute exact depth/tier from the root so visual rows align with edges.
     let visited: Vec<bool> = [false for _ in 0..n]
-    let heights: Vec<f32> = [NODE_H for _ in 0..n]
+    let widths: Vec<f32> = [NODE_W for _ in 0..n]
     let roots: Vec<u64> = [i for i in 0..n if !has_parent[i]]
-    for r in roots { let _ = measure_subtree(r, 0, children, mut tree.nodes, mut visited, mut heights) }
+    for r in roots { let _ = measure_subtree(r, 0, children, mut tree.nodes, mut visited, mut widths) }
 
+    // Lay out root trees side-by-side horizontally along x, expanding top-down by tier.
     let placed: Vec<bool> = [false for _ in 0..n]
-    let cursor_y: f32 = PAD_Y
+    let cursor_x: f32 = PAD_X
     for r in roots {
-        place_subtree(r, cursor_y, children, heights, mut tree.nodes, mut placed)
-        cursor_y += heights[r] + GAP_Y
+        place_subtree(r, cursor_x, children, widths, mut tree.nodes, mut placed)
+        cursor_x += widths[r] + SIBLING_GAP_X
     }
 
-    // Compute exact bounding box and edge anchor coordinates.
+    // Compute exact bounding box and edge anchor coordinates (parent bottom-center -> child top-center).
     let (max_x, max_y): (f32, f32) = (PAD_X + NODE_W, PAD_Y + NODE_H)
     for node in tree.nodes {
         max_x = std.num.max(max_x, node.x + node.w)
@@ -662,55 +663,55 @@ priv fn layout_tree(mut tree: BoardTree) {
         let (.Some(u), .Some(v)) = (index_of.lookup(e.from_id), index_of.lookup(e.to_id)) else { continue }
         e.from_tier = tree.nodes[u].tier
         e.to_tier = tree.nodes[v].tier
-        e.from_x = tree.nodes[u].x + tree.nodes[u].w
-        e.from_y = tree.nodes[u].y + tree.nodes[u].h * 0.5
-        e.to_x = tree.nodes[v].x
-        e.to_y = tree.nodes[v].y + tree.nodes[v].h * 0.5
+        e.from_x = tree.nodes[u].x + tree.nodes[u].w * 0.5
+        e.from_y = tree.nodes[u].y + tree.nodes[u].h
+        e.to_x = tree.nodes[v].x + tree.nodes[v].w * 0.5
+        e.to_y = tree.nodes[v].y
     }
 }
 
-priv fn measure_subtree(u: u64, depth: u32, children: [Vec<u64>], mut nodes: Vec<GraphNode>, mut visited: Vec<bool>, mut heights: Vec<f32>) -> f32 {
-    if visited[u] || depth > MAX_DEPTH { return NODE_H }
+priv fn measure_subtree(u: u64, depth: u32, children: [Vec<u64>], mut nodes: Vec<GraphNode>, mut visited: Vec<bool>, mut widths: Vec<f32>) -> f32 {
+    if visited[u] || depth > MAX_DEPTH { return NODE_W }
     visited[u] = true
     nodes[u].tier = depth
     let kids = children[u]
     if kids.is_empty() {
-        heights[u] = NODE_H
-        return NODE_H
+        widths[u] = NODE_W
+        return NODE_W
     }
     let total: f32 = 0.0
     for i in 0..kids.len() {
-        let h = measure_subtree(kids[i], depth + 1, children, mut nodes, mut visited, mut heights)
-        total += h
-        if i + 1 < kids.len() { total += GAP_Y }
+        let w = measure_subtree(kids[i], depth + 1, children, mut nodes, mut visited, mut widths)
+        total += w
+        if i + 1 < kids.len() { total += SIBLING_GAP_X }
     }
-    let h = std.num.max(NODE_H, total)
-    heights[u] = h
-    h
+    let w = std.num.max(NODE_W, total)
+    widths[u] = w
+    w
 }
 
-priv fn place_subtree(u: u64, top_y: f32, children: [Vec<u64>], heights: [f32], mut nodes: Vec<GraphNode>, mut placed: Vec<bool>) {
+priv fn place_subtree(u: u64, left_x: f32, children: [Vec<u64>], widths: [f32], mut nodes: Vec<GraphNode>, mut placed: Vec<bool>) {
     if placed[u] { return }
     placed[u] = true
-    nodes[u].x = PAD_X + nodes[u].tier.to_f32() * (NODE_W + GAP_X)
+    nodes[u].y = PAD_Y + nodes[u].tier.to_f32() * (NODE_H + TIER_GAP_Y)
     nodes[u].w = NODE_W
     nodes[u].h = NODE_H
     let kids = children[u]
     if kids.is_empty() {
-        nodes[u].y = top_y
+        nodes[u].x = left_x
         return
     }
-    let sub_h = heights[u]
-    nodes[u].y = top_y + (sub_h - NODE_H) * 0.5
+    let sub_w = widths[u]
+    nodes[u].x = left_x + (sub_w - NODE_W) * 0.5
     let kids_total: f32 = 0.0
     for i in 0..kids.len() {
-        kids_total += heights[kids[i]]
-        if i + 1 < kids.len() { kids_total += GAP_Y }
+        kids_total += widths[kids[i]]
+        if i + 1 < kids.len() { kids_total += SIBLING_GAP_X }
     }
-    let y = top_y + std.num.max((sub_h - kids_total) * 0.5, 0.0)
+    let x = left_x + std.num.max((sub_w - kids_total) * 0.5, 0.0)
     for k in kids {
-        place_subtree(k, y, children, heights, mut nodes, mut placed)
-        y += heights[k] + GAP_Y
+        place_subtree(k, x, children, widths, mut nodes, mut placed)
+        x += widths[k] + SIBLING_GAP_X
     }
 }
 
