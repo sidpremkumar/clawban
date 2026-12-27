@@ -85,9 +85,9 @@ priv fn draw_field(mut v: ui.View<In>, s: Import, t: kit.Theme) {
         .Rex => ("Filter Rex sessions", "Filter Rex sessions, panes, CLI, or folder…")
         _ => ("Search sessions", "Search sessions by title or project")
     }
-    screens.pick.ask(mut v, label, hint, s.find, t, finds) { mut v =>
+    screens.pick.ask(mut v, label, hint, s.find, t, finds, { mut v =>
         if s.from == .Rex { kit.icon_button(mut v, "again", "Refresh Rex sessions", "arrow.clockwise", kit.ButtonLook { disabled: s.found is .Looking }, t, .Find { what: .Again }) }
-    }
+    }, s.has_choice())
 }
 
 priv fn draw_found(mut v: ui.View<In>, s: Import, t: kit.Theme) {

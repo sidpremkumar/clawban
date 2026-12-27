@@ -36,13 +36,13 @@ all of them, a few at a time.** Before you hand a PR over, merge the current `ma
 the PR text that you did.
 
 **A PR that changes product code builds the programs that use it, once on its head**, and names them in its text. A build refuses some
-things that `blood check` and the tests let through, such as two forks in one loop. In `blood/`:
+things that `blood check` and the tests let through, such as two forks in one loop. In `blood/`, always with a store in the checkout, since Blood's own place for one is in `~/.cache`, where nothing clears it away:
 
 ```sh
-blood build mac.main -o build/app                 # the app
-blood build engine.main.main -o build/engine      # the engine
-blood build mcp.server.main -o build/server       # also mcp.bridge.main and rex.hook.main, each when what it uses changed
-blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a    # the iPhone app, after a change to ios, kit or its screens
+blood --db build/db/build build mac.main -o build/app                 # the app
+blood --db build/db/build build engine.main.main -o build/engine      # the engine
+blood --db build/db/build build mcp.server.main -o build/server       # also mcp.bridge.main and rex.hook.main, each when what it uses changed
+blood --db build/db/build build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a    # the iPhone app, after a change to ios, kit or its screens
 ```
 
 ## Packages

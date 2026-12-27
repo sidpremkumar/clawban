@@ -49,7 +49,7 @@ jobs=()
 [ "$tools/drive.dylib" -nt "$here/drive.m" ] && [ "$tools/drive.dylib" -nt "$here/inside.m" ] || {
     clang -dynamiclib -fobjc-arc -O1 -Wall -Wextra -Werror -framework AppKit -framework QuartzCore -framework Metal -framework Vision "$here/drive.m" "$here/inside.m" -o "$tools/drive.dylib" & jobs+=($!); }
 [ "$root/build/usage" -nt "$here/../measure/usage.swift" ] || { swiftc -O "$here/../measure/usage.swift" -o "$root/build/usage" & jobs+=($!); }
-[ -n "${DRIVE_BIN:-}" ] || { (cd "$root" && blood build "$package.main" -o "build/$package" && { [ "$copies" = 0 ] || blood build recover.beside.main -o build/clawban-guard; }) & jobs+=($!); }
+[ -n "${DRIVE_BIN:-}" ] || { (cd "$root" && blood --db build/db/build build "$package.main" -o "build/$package" && { [ "$copies" = 0 ] || blood --db build/db/build build recover.beside.main -o build/clawban-guard; }) & jobs+=($!); }
 for j in ${jobs[@]+"${jobs[@]}"}; do wait "$j"; done
 
 # A development id, never the real Clawban's, and a folder of its own.

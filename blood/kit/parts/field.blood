@@ -38,9 +38,10 @@ pub fn is_secret<Msg>(w: ui.Scene<Msg>, id: ui.Id) -> bool {
     decl.find(decl.id[decl.parent[at.to_u64()].to_u64()].child(SECRET)).is_some()
 }
 
-/// A field of one line. The screen keeps the `ui.TextField`.
+/// A field of one line. The screen keeps the `ui.TextField`. `keys` are those that the screen wants before the field, such as Up and Down for
+/// a list under it: with the keyboard in a field, `v.key` hears none that moves its caret.
 pub fn field<Msg: std.Clone>(
-    mut v: ui.View<Msg>, key: str, label: str, f: ui.TextField, look: FieldLook, t: Theme, send: |move FieldIn| -> Msg from {},
+    mut v: ui.View<Msg>, key: str, label: str, f: ui.TextField, look: FieldLook, t: Theme, send: |move FieldIn| -> Msg from {}, keys: Vec<(ui.KeyIn, Msg)> = [],
 ) {
     let h = t.control()
     // Blood shows a field's label while it is empty, and in the same ink the words an input method hasn't finished in its
@@ -71,6 +72,7 @@ pub fn field<Msg: std.Clone>(
         // Only the window knows it has the focus.
         v.describe(if look.disabled { ui.DISABLED } else { 0u8 }, "")
         v.on_key(.Enter, ui.Mods {}, send(.Submit))
+        for (pressed, msg) in keys { v.on_key(pressed, ui.Mods {}, msg.clone()) }
         if look.all_keys {
             v.on_key(.Escape, ui.Mods {}, send(.Escape))
             v.on_input { move e => if e.kind is .Blur { .Send(send(.Leave)) } else { .Pass } }
