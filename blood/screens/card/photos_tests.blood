@@ -26,13 +26,11 @@ test "a card's photos are read small from their folder while the page is there, 
     assert r.outs() == "drop picture $FOLDER/a-2.jpg; close"
 }
 
-test "a photo opens in macOS and is removed with its button, and more come from the panel" {
+test "a photo opens in macOS, and more come from the panel" {
     let r = with_photos()
     let _ = r.outs()
     r.press("Open Trail map.png")
     assert r.outs() == "open photo $FOLDER/a-1.png"
-    r.press("Remove Trail map.png")
-    assert r.outs() == "{\"RemovePhoto\":{\"0\":\"a-1.png\"}}"
     r.press("Add photo…")
     assert r.outs() == "Wish.Photos"
     // What the user picked goes in one command; for another card, or none at all, nothing goes.
@@ -91,4 +89,43 @@ test "notes read with their headings, lists and checklists, and the box comes fo
 
 test "a checklist's boxes read as boxes, and nothing else changes" {
     assert checked("- [ ] a\n* [x] b\n- [X] c\n[ ] d") == "- ☐ a\n* ☑ b\n- ☑ c\n[ ] d"
+}
+
+test "a removed photo is off the page at once, comes back with Undo, and goes from the card once the time for that is over" {
+    let r = with_photos()
+    let _ = r.outs()
+    r.press("Remove Trail map.png")
+    assert r.outs() == "" && r.says().contains("Photos (1)") && r.says().contains("Removed 1 photo") && !r.says().contains("Open Trail map.png")
+    r.press("Undo")
+    assert r.outs() == "" && r.says().contains("Photos (2)") && r.says().contains("Open Trail map.png") && !r.says().contains("Removed")
+    // The end of a time that was taken back removes nothing.
+    r.tell(.PhotosGo { n: 1 })
+    assert r.outs() == ""
+    // A second one gives both the whole time again.
+    r.press("Remove Trail map.png")
+    r.tell(.RemovePhoto { name: "a-2.jpg" })
+    r.tell(.PhotosGo { n: 2 })
+    assert r.outs() == "" && r.says().contains("Removed 2 photos")
+    r.tell(.PhotosGo { n: 3 })
+    assert r.outs() == "{\"RemovePhoto\":{\"0\":\"a-1.png\"}} {\"RemovePhoto\":{\"0\":\"a-2.jpg\"}}"
+    assert !r.says().contains("Undo") && !r.says().contains("Open Trail map.png")
+    // The engine refused it, so they are there again.
+    assert r.went(.Refused(data.Refused { why: "The disk is full." })) && r.says().contains("Photos (2)")
+}
+
+test "what was removed goes from the card too when the page goes or more photos come, and not from a card that is gone" {
+    for (how, goes) in [("close", true), ("add", true), ("gone", false)] {
+        let r = with_photos()
+        let _ = r.outs()
+        r.press("Remove Trail map.png")
+        match how {
+            "close" => r.tell(.Close)
+            "add" => r.a.s.add_photos(id(2), ["/made-up/shed.png"])
+            _ => r.a.s.close(true)
+        }
+        assert r.outs().contains("RemovePhoto") == goes
+        // Its time ends later, and nothing goes twice.
+        r.tell(.PhotosGo { n: 1 })
+        assert !r.outs().contains("RemovePhoto")
+    }
 }

@@ -91,6 +91,9 @@ pub enum In {
     /// By the photo's `file_name`.
     OpenPhoto { name: str }
     RemovePhoto { name: str }
+    /// "Undo" for all that were removed and are still on the card, and the end of its time, of the removal with that number.
+    PhotosBack
+    PhotosGo { n: u64 }
     /// The pixels of a photo or a checkpoint's screenshot, from the window.
     Picture { path: str, image: Option<ui.ImageId>, w: f32, h: f32 }
 }
@@ -164,6 +167,11 @@ pub struct Screen {
     pub photos_folder: str = ""
     /// The photos on show, each with its pixels and size once the window has them.
     thumbs: Vec<(str, Option<(ui.ImageId, f32, f32)>)> = []
+    /// The photos that the user removed while "Undo" can bring them back, by `file_name`, and how many times one was removed. Then those that
+    /// the engine was told of, with the number of the command.
+    removed: Vec<str> = []
+    removals: u64 = 0
+    going: Vec<(u64, str)> = []
     /// Something was typed since the last time it went out. Counted by key, so that only the pause after the last one saves.
     typed: bool = false
     keys: u64 = 0
@@ -226,6 +234,8 @@ pub fn Screen.show(mut s: Screen, page: data.CardPage, board: data.BoardPage, re
     s.asked.retain({ one => !one.is_over })
     let k = known_of(page, board)
     s.known = .Some(k.clone())
+    s.removed.retain({ name => k.card.photos.any({ one => one.value.file_name == name }) })
+    s.going.retain({ it => k.card.photos.any({ one => one.value.file_name == it.1 }) })
     s.pulls.take(page.row.pulls)
     let is_theirs = same && was is .Some(old) && old.thread() == k.thread()
     let (ask, kind): (str, data.RequestKind) = if !k.requests.is_empty() { (k.requests[0].id.clone(), k.requests[0].kind) } else if is_theirs && s.kind == .Question && k.waits() { (s.ask.clone(), .Question) } else { ("", .Question) }
@@ -307,6 +317,7 @@ pub fn Screen.close(mut s: Screen, gone: bool) {
     if gone { s.asked.retain({ one => one.card != k.card.id }) } else {
         s.typed = true
         s.save()
+        s.lets_photos_go(k)
         s.sets_aside()
     }
     s.notes.close()
@@ -315,6 +326,7 @@ pub fn Screen.close(mut s: Screen, gone: bool) {
     s.title.height = 0.0
     s.order()
     s.known = .None
+    s.removed = []
     s.title_was = .None
     s.order_photos()
     s.notes_open = false
@@ -380,6 +392,8 @@ pub fn Screen.went(mut s: Screen, n: u64, how: data.How) -> bool {
         return false
     }
     let .Some(one) = s.asked.try_remove(i) else { return false }
+    // Photos that couldn't go are on the page again.
+    if how.refusal().is_some() { s.going.retain({ it => it.0 != n }) }
     if one.about == .Folder { s.took_folder(how is .Done) }
     // The card is gone, and its words with it.
     if how is .Refused(data.Refused { kind: .Gone, .. }) { return false }
@@ -514,7 +528,9 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         .NoteLink { url } => if base.is_web(url) { s.outs.push(.Page { url: url.clone() }) }
         .AddPhotos => s.outs.push(.Wish { card: k.card.id, wish: .Photos })
         .OpenPhoto { name } => s.opens_photo(k, name)
-        .RemovePhoto { name } => s.removes_photo(k, name)
+        .RemovePhoto { name } => s.removes_photo(k, name, mut cmds)
+        .PhotosBack => s.removed = []
+        .PhotosGo { n } => if n == s.removals { s.lets_photos_go(k) }
         .Picture { path, image, w, h } => {
             s.pictured(path, image, w, h)
             s.on_proof(k, .Picture { path, image, w, h }, mut cmds)

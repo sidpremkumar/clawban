@@ -44,14 +44,13 @@ pub fn Bridge.harbour_is(mut s: Bridge, now: Option<data.Harbour>, home: Option<
     s.harbour_home = home
 }
 
-/// The button: the pane opens, and without a Harbour Master one is started, in the project of the board the engine named.
+/// The button only opens the pane. Without a Harbour Master, the button in there starts one: an agent costs tokens.
 fn Bridge.harbour_pressed(mut s: Bridge) {
     s.talking = !s.talking
     s.sized(s.room)
-    if !s.talking || s.harbour.is_some() { return }
-    s.start_harbour()
 }
 
+/// In the project of the board that the engine named.
 fn Bridge.start_harbour(mut s: Bridge) {
     let .Some(board) = s.harbour_home else { return }
     s.asks(HARBOUR_ROW, .Crew(.Review { board, with: .Harbour, text: data.PrivateNote.new("") }))

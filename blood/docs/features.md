@@ -411,7 +411,7 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asks that every line says "merged", 
 | The small Clawban button stands in the top bar, where it lies over nothing | 8 | Open | being built | – |
 | Agents ask with their app's own question tool, on cards and as captain, minion and mate, so that every question reaches the Inbox | 8 | Open | being built | – |
 | "Restart to Update" is in the menu only while an update waits | 8 | Open | being built | – |
-| The Harbour Master: one chat beside the Bridge over all boards. It answers about any board, asks a captain (`clawban_ask_board_mate`) and hands captains work (`clawban_tell_captain`), held to tools that change nothing on a board; a board without a captain is the user's to man. Only the user's press starts it, in the first board's project in T3 Code; not on the iPhone, and not in Rex | F | Harbour Master | being built | – |
+| The Harbour Master: one chat beside the Bridge over all boards. It answers about any board, asks a captain (`clawban_ask_board_mate`) and hands captains work (`clawban_tell_captain`), held to tools that change nothing on a board; a board without a captain is the user's to man. Only the user's press on Start in its pane starts it, in the first board's project in T3 Code; not on the iPhone, and not in Rex | F | Harbour Master | being built | – |
 | Deckhands: helpers that the user signs on in Board Settings, each with a name, a face drawn from it and instructions. When a card comes to its column, with or without a pull request and with a label if asked, its agent starts once for that arrival, also across a restart, and its runs show on the card. Switched off, it does nothing | 8 | Deckhands | being built | 780 / 540 |
 
 ## Known limits
