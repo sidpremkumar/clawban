@@ -7,7 +7,7 @@ test "workshop_tools exposes 6 Family.Workshop tools without mutating tables.too
     let combined = all_tools()
     assert port.len() == 55
     assert ws.len() == 6
-    assert combined.len() == 64 && usage_tools().len() == 1 && ui_checkpoint_tools().len() == 1 && hooks_tools().len() == 1
+    assert combined.len() == 65 && usage_tools().len() == 1 && ui_checkpoint_tools().len() == 1 && hooks_tools().len() == 1 && navigate_tools().len() == 1
     let names = [t.name.clone() for t in ws]
     std.test.assert_eq("workshop names", names, ["workshop_map", "workshop_evidence", "workshop_capsule", "workshop_compare", "workshop_run", "workshop_result"])
     let seen: Set<str> = Set.new()
@@ -40,4 +40,15 @@ test "ui_checkpoint tool exposes expected schema and allows every role without b
     assert tool.args[1].needed && !tool.args[0].needed && !tool.args[3].needed
     let parsed = std.json.Value.parse(tool.definition())?
     assert parsed.is_object() && parsed.get_view("name").is_some() && parsed.get_view("inputSchema").is_some()
+}
+
+test "clawban_navigate is read-only navigation for every agent, with destination required and optional typed targets" {
+    let tool = navigate_tools()[0].clone()
+    assert tool.name == "navigate" && tool.family == .Navigation
+    assert tool.who.captain && tool.who.mate && tool.who.minion && tool.who.card && !tool.who.interactive_only
+    let names = [arg.name.clone() for arg in tool.args]
+    assert names == ["board", "card", "destination", "pr", "repo", "section", "world"]
+    assert tool.args.filter({ a => a.needed }).map({ a => a.name.clone() }) == ["destination"]
+    let parsed = std.json.Value.parse(tool.definition())?
+    assert parsed.is_object() && parsed.get_view("inputSchema").is_some()
 }

@@ -396,6 +396,12 @@ void shell_voice_drop(void) {
     });
 }
 
+// The window gives a hold of the key up. What is recorded for a box goes on: the user began that on its own.
+void shell_voice_cancel(void) {
+    if (g_box || !(g_open || g_writes)) return;
+    shell_voice_drop(), tell(LEFT, nil);
+}
+
 // MARK: The key
 
 static void leaves(void) {

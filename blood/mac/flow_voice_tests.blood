@@ -183,3 +183,53 @@ test "the program that reads aloud is asked about once, and until then macOS's o
     r.came(.Ended { n: says[0].0, how: did([]) })
     assert r.voices() == [.Play]
 }
+
+test "two-way voice gives an immediate brief ack, speaks loaded BloodDB memory, and cleanly interrupts on re-press or Esc" {
+    let r = at_home()
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings { voice: .Some(json.keep(data.SettingsVoice {})) } }))
+    let _ = r.voices()
+
+    // Holding push-to-talk pre-warms BloodDB memory + Workshop before speech finishes.
+    r.hear(.Voice { what: .Listening })
+    assert r.a.window.reads.contains(.Workshop)
+
+    // Asking about Harbour before its memory page is cached gives an immediate "Got it." ack (<150ms) and waits for memory.
+    r.hear(.Voice { what: .Heard("what does Clawban know about Harbour?") })
+    assert r.voices() == [.Say { text: "Got it.", quick: true }] && r.a.window.command.bar.waits_answer
+
+    // Once BloodDB memory arrives, Clawban speaks the answer automatically.
+    r.brings(.Memory(samples.pier()), .Own(.Memory(data.MemoryPage {
+        board: samples.pier()
+        entries: [data.MemoryEntry { id: "m-1", kind: .Decision, at: samples.FLOW_NOW, text: "Ring the brass bell at dawn" }]
+    })))
+    assert r.voices() == [.Say { text: "Ring the brass bell at dawn" }] && !r.a.window.command.bar.waits_answer
+
+    // Re-pressing push-to-talk while Clawban is speaking interrupts playback cleanly with Hush.
+    r.hear(.Voice { what: .Speaks(true) })
+    assert r.a.window.command.bar.speaks
+    r.hear(.Voice { what: .Listening })
+    assert r.voices() == [.Hush] && !r.a.window.command.bar.speaks
+
+    // Esc while speaking also hushes cleanly and drops any pending spoken answer.
+    r.hear(.Voice { what: .Heard("what does Clawban know about Garden?") })
+    let _ = r.voices()
+    r.hear(.Voice { what: .Speaks(true) })
+    r.presses_key(.Escape)
+    assert r.voices() == [.Hush] && !r.a.window.command.bar.speaks && !r.a.window.command.bar.waits_answer
+}
+
+test "local STT model and TTS voice choices flow to VoiceWork and Settings Test Voice speaks locally" {
+    let r = with_voice(data.SettingsVoice { stt_backend: .MlxAudio, stt_model: .ParakeetTdt, tts_backend: .MlxAudio, tts_voice: .KokoroSky })
+    let checks = r.voice_work()
+    for (n, _) in checks { r.came(.Ended { n, how: did([]) }) }
+    let _ = r.voices()
+    for what in [screens.command.Voice.Listening, .Transcribing, .Recorded] { r.hear(.Voice { what: what.clone() }) }
+    let hears = r.voice_work()
+    assert hears.len() == 1 && hears[0].1 == .Hear { with: .MlxAudio, model: .ParakeetTdt }
+
+    // Open Settings -> Voice and press Test Voice.
+    r.is_shown(.Settings { section: .Some("voice") })
+    r.press("Test Voice")
+    let says = r.voice_work()
+    assert says.len() == 1 && says[0].1 == .Speak { with: .MlxAudio, text: "Clawban voice assistant ready.", voice: .KokoroSky }
+}

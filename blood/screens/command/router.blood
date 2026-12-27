@@ -16,6 +16,8 @@ namespace screens.command
     Live(base.Id<base.of.Card>, str)
     /// `.None` is the list of them.
     Reviews(Option<data.BarePrKey>)
+    /// Workshop view (read-only switch; never boots a world).
+    Workshop
     /// What Clawban knows about a project.
     Memory(base.Id<base.of.Board>)
     /// A section of Settings, by its id. "" is where they open.
@@ -46,6 +48,8 @@ pub struct Known {
     pub pages: Vec<data.BoardPage> = []
     pub missions: Vec<(base.Id<base.of.Board>, Vec<data.MissionRow>)> = []
     pub memory: Vec<data.MemoryPage> = []
+    /// BloodDB World Graph & Repo Learn state from `clawban-workshop`.
+    pub workshop: data.WorkshopPage = data.WorkshopPage {}
     /// What is left of the providers' quotas.
     pub usage: data.UsageSnapshot = data.UsageSnapshot {}
     /// What the window has beside the cards' own: those of its lists and of its open page.
@@ -64,7 +68,7 @@ pub fn words_of(text: str) -> Vec<str> {
     for c in base.bare(text).chars() { if is_sign(c) { plain.push(" ") } else { plain.push_char(c) } }
     [word.clone() for word in plain.split_whitespace()]
 }
-priv fn is_sign(c: u32) -> bool { c < 128 && !(c >= 48 && c <= 57) && !(c >= 97 && c <= 122) }
+priv fn is_sign(c: std.text.Char) -> bool { !std.text.is_alphanumeric(c) }
 
 fn same(a: Vec<str>, b: Vec<str>) -> bool { a == b }
 
@@ -201,6 +205,7 @@ priv fn places() -> Vec<Target> {
         Target { title: "Home", about: "What needs you and what happened", icon: "house", leads: .Place(.Home) }
         Target { title: "Work", about: "Every task and mission", icon: "list.bullet", words: "tasks missions", leads: .Place(.Work(.All)) }
         Target { title: "Reviews", about: "Pull requests", icon: "arrow.triangle.pull", words: "prs", leads: .Place(.Reviews(.None)) }
+        Target { title: "Workshop", about: "Live apps and World Graph", icon: "play.rectangle", words: "world graph live", leads: .Place(.Workshop) }
         Target { title: "Settings", about: "How Clawban works and looks", icon: "gearshape", words: "preferences", leads: .Place(.Setting("")) }
         Target { title: "Replay Tour", about: "Four beats, one minute", icon: "play.circle", words: "getting started tutorial help", leads: .Place(.Tour) }
     ]
@@ -227,8 +232,12 @@ priv fn Known.targets(k: Known) -> Vec<Target> {
         if k.leads_to(item) is .Some(place) && !out.any({ one => one.leads == .Place(place.clone()) }) { out.push(Target { title: title_of(item), about: beside(item.board_name, "waits for you"), icon: "exclamationmark.circle", words: number_word(item), leads: .Place(place) }) }
     }
     for pull in k.pulls { if data.BarePrKey.of(pull.url) is .Some(key) && !out.any({ one => one.leads == .Place(.Reviews(.Some(key.clone()))) }) { out.push(of_pull(pull, key)) } }
-    for board in k.boards.boards {
-        if board.completed || board.review.is_some() { continue }
+    let active_mem: Vec<data.BoardRow> = [b.clone() for b in k.boards.boards if !b.completed && b.review.is_none()]
+    let default_mem: Option<base.Id<base.of.Board>> = if k.here is .Some(id) && active_mem.any({ b => b.id == id }) { .Some(id) } else if !active_mem.is_empty() { .Some(active_mem[0].id) } else { .None }
+    if default_mem is .Some(id) {
+        out.push(Target { title: "Memory", about: "What Clawban knows · ${k.name_of(id)}", icon: "brain", words: "remembers knowledge", leads: .Place(.Memory(id)) })
+    }
+    for board in active_mem {
         out.push(Target { title: "What Clawban knows: ${board.name}", about: "Decisions, preferences and proof", icon: "brain", words: "memory remembers", leads: .Place(.Memory(board.id)), is_second: true })
     }
     out

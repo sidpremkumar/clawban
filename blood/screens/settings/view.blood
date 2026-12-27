@@ -117,10 +117,11 @@ priv fn draw_section(mut v: ui.View<In>, s: Screen, one: tables.Section, t: kit.
 priv const PLACED: u64 = 5
 priv fn place_of(key: str) -> u64 {
     match key {
-        "appearance.theme" | "rex.enabled" | "review.enabled" => 0
-        "appearance.mode" | "appearance.effects" | "review.scope" | "review.filter" | "review.chunkSize" => 1
-        "appearance.roleColors" | "links.pullRequestTemplate" | "reminders.afterHours" | "review.actions" | "voice.spokenAcks" => 3
-        "appearance.loudWorkingCards" => 4, _ => 2
+        "appearance.theme" | "rex.enabled" | "review.enabled" | "voice.holdKey" | "voice.sttBackend" => 0
+        "appearance.mode" | "appearance.effects" | "review.scope" | "review.filter" | "review.chunkSize" | "voice.sttModel" => 1
+        "appearance.roleColors" | "links.pullRequestTemplate" | "reminders.afterHours" | "review.actions" | "voice.ttsVoice" => 3
+        "appearance.loudWorkingCards" | "voice.spokenAcks" => 4
+        _ => 2
     }
 }
 
@@ -133,6 +134,8 @@ fn Screen.has_row(s: Screen, row: tables.Setting) -> bool {
         "review.scope" | "review.filter" | "review.chunkSize" | "review.mergeMethod" | "review.bots" | "review.actions" => s.is_on("review.enabled")
         "appearance.mode" => screens.theme.has_looks(s.text(THEME), s.known)
         "grafana.url" => !s.is_unreadable(.Grafana)
+        "voice.sttModel" => s.value("voice.sttBackend") is "\"whisper_cpp\"" | "\"mlx_audio\""
+        "voice.ttsVoice" => s.value("voice.ttsBackend") == "\"mlx_audio\""
         "voice.spokenAcks" => s.value("voice.ttsBackend") != "\"off\""
         "app.betaUpdates" => s.around.updates is .Some(_)
         _ => is_drawn(row)
@@ -248,6 +251,15 @@ priv fn draw_after(mut v: ui.View<In>, s: Screen, section: str, t: kit.Theme) {
         "rex" => draw_rex(mut v, s, t)
         "mcp" => draw_mcp(mut v, s, t)
         "usage" => draw_usage(mut v, s, t)
+        "voice" => {
+            let key_sign: str = (std.json.decode<data.VoiceHoldKey>(s.value("voice.holdKey")) ?? data.VoiceHoldKey.Option).sign()
+            v.text("voice-local", "Runs 100% locally on this Mac. Hold $key_sign to speak; press Esc or hold $key_sign again to interrupt.", t.words(mut v, .Meta, .TextFaint))
+            if s.value("voice.ttsBackend") != "\"off\"" {
+                v.row("voice-buttons", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    kit.button(mut v, "test-voice", "Test Voice", kit.ButtonLook {}, t, .Wish(.TestVoice))
+                }
+            }
+        }
         "models" => draw_models(mut v, s, t.scaled(MENU), t)
         "dueToday" => {
             v.row("buttons", ui.Box { align: .Center, gap: 8.0 }) { mut v =>

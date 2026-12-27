@@ -19,8 +19,8 @@ struct KeyRing {
 layer KeyRings(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.sync.Mutex<SignIns>>): outside.Accounts, outside.Desktop, outside.Secrets, outside.RexHooks, outside.AgentTools, outside.Repos, outside.Dictation, outside.VoicePrograms {
     fn check(tool: outside.VoiceTool) -> Option<outside.VoiceCopy> fails { outside.Failed } { told_ring(ring, "look at ${tool.program()}")?; .Some(outside.VoiceCopy { tool: tool.program(), path: "/bin/w", sha256: "ab" }) }
     fn allow(copy: outside.VoiceCopy) fails { outside.Failed } { told_ring(ring, "allow ${copy.tool} ${copy.path} ${copy.sha256}")? }
-    fn hear(tool: outside.VoiceTool) -> str fails { outside.Failed } { told_ring(ring, "hear with ${tool.program()}")?; "Ship it." }
-    fn speak(tool: outside.VoiceTool, text: str) fails { outside.Failed } { told_ring(ring, "say $text with ${tool.program()}")? }
+    fn hear(tool: outside.VoiceTool, model: data.VoiceSttModel) -> str fails { outside.Failed } { told_ring(ring, "hear with ${tool.program()} ${std.json.encode(model)}")?; "Ship it." }
+    fn speak(tool: outside.VoiceTool, text: str, voice: data.VoiceTtsVoice) fails { outside.Failed } { told_ring(ring, "say $text with ${tool.program()} ${std.json.encode(voice)}")? }
     fn grant(wish: data.Wish) -> bool fails { outside.Failed } {
         told_ring(ring, "wish ${std.json.encode<data.Wish>(wish)}")?
         Shared.with_mutex(ring) { mut d => d.here.contains(.T3) }
@@ -256,8 +256,8 @@ test "Hex is looked for only while the user has it on, and its server is added o
 
 test "a voice program is looked at, allowed, given the sound and given the words by the closed list, and macOS's own voice is none of it" {
     let copy: data.VoiceWork = .Allow { tool: "whisper-cli", path: "/bin/w", sha256: "ab" }
-    let (came, ring) = at_ring([.Voice { what: .Check { with: .WhisperCpp, speaks: false } }, .Voice { what: copy.clone() }, .Voice { what: .Hear { with: .MlxAudio } }, .Voice { what: .Speak { with: .MlxAudio, text: "Done." } }], KeyRing {})
-    assert ring.asked == ["look at whisper-cli", "allow whisper-cli /bin/w ab", "hear with mlx_audio.stt.generate", "say Done. with mlx_audio.tts.generate"]
+    let (came, ring) = at_ring([.Voice { what: .Check { with: .WhisperCpp, speaks: false } }, .Voice { what: copy.clone() }, .Voice { what: .Hear { with: .MlxAudio, model: .ParakeetTdt } }, .Voice { what: .Speak { with: .MlxAudio, text: "Done.", voice: .KokoroSky } }], KeyRing {})
+    assert ring.asked == ["look at whisper-cli", "allow whisper-cli /bin/w ab", "hear with mlx_audio.stt.generate \"parakeet_tdt\"", "say Done. with mlx_audio.tts.generate \"kokoro_sky\""]
     assert came[0] is .Ok(one) && one.answer.notes == ["whisper-cli", "/bin/w", "ab"] && came[2] is .Ok(two) && two.answer.notes == ["Ship it."]
     let (none, asked) = at_ring([.Voice { what: .Hear { with: .Apple } }, .Voice { what: .Hear { with: .Off } }, .Voice { what: .Speak { with: .WhisperCpp, text: "a" } }, .Voice { what: .Speak { with: .Hex, text: "a" } }], KeyRing {})
     assert asked.asked.is_empty() && !none.any({ one => one.is_ok() })

@@ -223,7 +223,7 @@ def lists_the_tools(c):
             status == 200
             and in_order(said["tools"][:55]) == in_order(TOOLS)
             and [t["name"][:17] for t in said["tools"][55:61]] == ["clawban_workshop_"] * 6
-            and [t["name"] for t in said["tools"][61:]] == ["clawban_usage", "clawban_ui_checkpoint", "clawban_hooks"]
+            and [t["name"] for t in said["tools"][61:]] == ["clawban_usage", "clawban_ui_checkpoint", "clawban_hooks", "clawban_navigate"]
         )
     assert len(ASKED) == 55 and {f"clawban_{tool}" for tool in ASKED} == {t["name"] for t in TOOLS}
 

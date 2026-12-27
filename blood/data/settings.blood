@@ -14,6 +14,10 @@ namespace data
 @derive(std.Json, std.Show, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum VoiceHoldKey { Option, RightOption, Fn }
 /// What the key is called wherever the user is told to hold it.
 pub fn VoiceHoldKey.sign(key: VoiceHoldKey) -> str { match key { .Option => "⌥", .RightOption => "Right ⌥", .Fn => "fn" } }
+/// Local speech-to-text model for whisper.cpp or MLX Audio. Closed list so `settings.json` never injects CLI arguments.
+@derive(std.Json, std.Show, Copy, Eq) @std.Json(rename_all: "snake_case") pub enum VoiceSttModel { Default, WhisperLargeV3Turbo, WhisperMedium, WhisperSmall, ParakeetTdt }
+/// Local text-to-speech voice for MLX Audio (Kokoro). Closed list so `settings.json` never injects CLI arguments.
+@derive(std.Json, std.Show, Copy, Eq) @std.Json(rename_all: "snake_case") pub enum VoiceTtsVoice { Default, KokoroHeart, KokoroSky, KokoroAdam, KokoroBella }
 
 /// Default and maximum pull requests loaded per chunk from GitHub.
 pub const DEFAULT_REVIEW_CHUNK: u32 = 50

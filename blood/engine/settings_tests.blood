@@ -29,7 +29,7 @@ test "each setting can be set to what it is at first, and one that can be unset 
             // Only one that isn't set isn't in the file, and what came after the older app, until something in it is changed.
             let is_later: bool = s.section is "voice" | "skills"
             assert at.is_some() != (is_later || s.kind.starts_with("Option<"))
-            let first: str = if !is_later { "null" } else if s.kind == "VoiceBackend" || s.kind == "VoiceHoldKey" { s.choices[0].0.clone() } else { s.start.clone() }
+            let first: str = if !is_later { "null" } else if s.kind is "VoiceBackend" | "VoiceHoldKey" | "VoiceSttModel" | "VoiceTtsVoice" { s.choices[0].0.clone() } else { s.start.clone() }
             let _ = o.act(setting(s.key, if at is .Some(node) { text[node.start..node.end].clone() } else { first }), AT)?
         }
         assert o.settings.value == data.Settings {} && o.last() == 0
