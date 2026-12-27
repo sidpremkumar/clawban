@@ -8,6 +8,7 @@ fn draw_top(mut v: ui.View<In>, s: Sidebar, r: Row, t: kit.Theme) {
     let (name, icon, on): (str, str, On) = match r {
         .Work => ("Work", "hammer", .Work)
         .Pulls => ("Reviews", "arrow.triangle.pull", .Pulls)
+        .Graph => ("Graph", "point.3.connected.trianglepath.dotted", .Graph)
         .Workshop => ("Workshop", "wrench.and.screwdriver", .Workshop)
         _ => ("Home", "house", .Home)
     }
@@ -15,6 +16,7 @@ fn draw_top(mut v: ui.View<In>, s: Sidebar, r: Row, t: kit.Theme) {
     let (waits, quiet, help): (u64, u64, str) = match r {
         .Work => { let n = s.running(); (0, n, if n > 0 { "${kit.counted(n, "agent")} at work" } else { "Your projects and what their agents do" }) }
         .Pulls => (s.unlinked, if s.reviews > s.unlinked { s.reviews } else { 0 }, if s.reviews > 0 { "${kit.counted(s.reviews, "review")} waiting, ${s.unlinked} in no project" } else { "Pull requests to review" })
+        .Graph => { let n = s.running(); (0, n, if n > 0 { "Agent topology, ${kit.counted(n, "agent")} running (⌘4)" } else { "Live agent topology across all boards (⌘4)" }) }
         .Workshop => (0, 0, "Run your app live, inspect with X-Ray, and verify fixes (⌥⌘W)")
         _ => (s.waiting, 0, if s.waiting > 0 { "${s.waiting} waiting for you" } else { "What needs you, and what happened" })
     }

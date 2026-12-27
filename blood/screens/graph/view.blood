@@ -1,0 +1,582 @@
+/// Native Blood vector rendering for the Agent Topology Graph screen.
+/// Standard themes render crisp Obsidian Forge node cards, smooth bezier connectors, and subtle directional/lineage highlights (0% idle GPU).
+/// Blood and Hemo themes (when `t.traits.veins` is enabled) render tapered crimson/vermilion living veins with a GPU-driven flowing pulse
+/// exclusively along actively running branches — quiet on idle/done branches and 0% idle GPU when nothing is running or Reduce Motion is on.
+namespace screens.graph
+
+priv const AROUND: f32 = 20.0
+priv const CARD_PAD: f32 = 10.0
+/// Max edges drawn per static canvas chunk (up to 4 strokes/edge -> 192 <= 256 Blood canvas stroke limit).
+priv const STATIC_CHUNK: u64 = 48
+/// Max active edges drawn per live vein-pulse canvas chunk (2 strokes/edge -> 192 <= 256).
+priv const PULSE_CHUNK: u64 = 96
+/// Duration of one pulse travelling down an active living vein segment (2.1s).
+priv const VEIN_PERIOD_NS: u64 = 2_100_000_000
+
+/// Draws the Agent Topology Graph screen. `key` is the last segment of `s.at`.
+pub fn draw(mut v: ui.View<In>, key: str, s: Graph, t: kit.Theme) {
+    v.col(key, ui.Box { h: .Fill, style: v.style(ui.Style { bg: t.page() }) }) { mut v =>
+        v.describe(0, "Agent Topology Graph")
+        if !s.has_boards {
+            if s.apart != "" {
+                return kit.empty_state(mut v, "apart", .Empty, "wifi.slash", "Clawban's engine isn't connected", "The topology graph fills in as soon as the engine is back.", t) { _ => }
+            }
+            return kit.empty_state(mut v, "coming", .Loading, "", "Opening Agent Topology", "", t) { _ => }
+        }
+        draw_top(mut v, s, t)
+        if s.apart != "" {
+            v.row("apart-bar", ui.Box { pad: ui.Insets { left: AROUND, right: AROUND, bottom: 8.0 } }) { mut v =>
+                kit.warning(mut v, "msg", "Engine disconnected — showing the last known topology.", t)
+            }
+        }
+        if s.rows.is_empty() {
+            return draw_empty(mut v, s, t)
+        }
+        kit.scroll(mut v, "sections", "Agent topology by board", s.list, kit.ScrollLook { takes_keys: true }, t, { what => In.Scroll { what } }) { mut v, i =>
+            if i < s.rows.len() { draw_section(mut v, s, s.rows[i], i, t) }
+        }
+    }
+}
+
+/// Draws popovers (Board filter menu and "Link to Card / Board" menu) over the window.
+pub fn draw_over(mut v: ui.View<In>, key: str, s: Graph, t: kit.Theme) {
+    if s.layers.open.is_empty() { return }
+    v.stack(key, ui.Box.fill()) { mut v =>
+        let layer = s.layers.open[0]
+        match s.open_menu {
+            .ProjectFilter => {
+                let items: Vec<kit.MenuItem> = [kit.MenuItem { label: one.1.clone(), on: .Some(one.0 == s.project) } for one in s.project_filters()]
+                kit.menu(mut v, "projects", "Board filter", layer, items, t.scaled(220.0), t, { what => In.FilterProject { what } })
+            }
+            .LinkThread { .. } => {
+                let items: Vec<kit.MenuItem> = [
+                    kit.MenuItem {
+                        label: c.label.clone()
+                        icon: if c.card.is_some() { "checklist" } else { "plus.square" }
+                        group: c.starts_group
+                    }
+                    for c in s.link_choices
+                ]
+                kit.menu(mut v, "link-targets", "Link to Card or Board", layer, items, t.scaled(280.0), t, { what => In.LinkPick { what } })
+            }
+            .None => ()
+        }
+    }
+}
+
+// --- Top Control Bar & Empty State ---
+
+priv fn draw_top(mut v: ui.View<In>, s: Graph, t: kit.Theme) {
+    let shown = if s.project is .Some(id) { s.board_name(id) } else { "All boards" }
+    let menu_w = std.num.min(t.scaled(190.0), std.num.max(s.width * 0.28, 100.0))
+    v.row("top", ui.Box { align: .Center, gap: 12.0, pad: ui.Insets { left: AROUND, right: AROUND, top: 14.0, bottom: 10.0 } }) { mut v =>
+        v.col("lead", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+            v.row("head", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                kit.symbol(mut v, "mark", "point.3.connected.trianglepath.dotted", t.icon(.Title), t.color(if s.topology.total_running > 0 { .Live } else { .TextDim }))
+                v.text("title", t.named("Agent Topology"), t.name_words(mut v, .Title, .Text))
+            }
+            kit.telemetry(mut v, "stats", telemetry_stats(s.topology), t, if s.topology.total_running > 0 { .Live } else { .TextFaint })
+        }
+        kit.menu_button(mut v, "project", "Board filter", shown, kit.pt(menu_w), s.layers, t, { what => In.Layer { what } })
+        kit.segmented(mut v, "scope", "Topology scope", ["Active only", "Include Done"], if s.scope == .ActiveOnly { 0 } else { 1 }, t, { pick => In.Scope { pick } })
+        kit.icon_button(mut v, "refresh", "Refresh T3 threads", "arrow.clockwise", kit.ButtonLook { tip: "Refresh live T3 threads" }, t, .RefreshThreads)
+    }
+}
+
+priv fn telemetry_stats(topo: Topology) -> Vec<str> {
+    let out: Vec<str> = [kit.counted(topo.total_boards, "board"), "${topo.total_running} running"]
+    if topo.total_waiting > 0 { out.push("${topo.total_waiting} waiting") }
+    out.push(kit.counted(topo.total_workers, "worker"))
+    if topo.total_unlinked > 0 { out.push("${topo.total_unlinked} unlinked") }
+    out
+}
+
+priv fn draw_empty(mut v: ui.View<In>, s: Graph, t: kit.Theme) {
+    v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 12.0, pad: ui.Insets.all(AROUND) }) { mut v =>
+        if t.traits.creature is .None {
+            kit.forge_mark(mut v, "mark", t.scaled(92.0), false, t)
+        } else {
+            kit.creature(mut v, "creature", "agent-topology-empty", t.scaled(72.0), t)
+        }
+        let has_hidden = s.scope == .ActiveOnly && s.topology.hidden_done > 0
+        let title = if s.boards.boards.is_empty() { "No boards yet" } else if has_hidden { "All agents are quiet" } else { "No active agents in view" }
+        let detail = if s.boards.boards.is_empty() {
+            "Add a project to start a Captain and see your fleet topology here."
+        } else if has_hidden {
+            "${kit.counted(s.topology.hidden_done, "completed node")} hidden under Active only."
+        } else {
+            "Start a Captain, Mission Mate, or Card Agent — or launch a T3 thread to see it appear live."
+        }
+        v.text("title", title, v.style(ui.Style { font: t.headline(), color: .Some(t.color(.Text)) }))
+        v.row("room", ui.Box { w: .Hug, max_w: t.scaled(420.0) }) { mut v =>
+            v.text("detail", detail, v.style(ui.Style { font: t.font(.Body), color: .Some(t.color(.TextDim)), text_align: .Some(.Center) }))
+        }
+        v.row("actions", ui.Box { w: .Hug, gap: 8.0, pad: ui.Insets { top: 4.0 } }) { mut v =>
+            if has_hidden {
+                kit.button(mut v, "show-done", "Include Done", kit.ButtonLook { kind: .Primary }, t, .Scope { pick: kit.Pick { ix: 1, focus: .None } })
+            }
+            if s.project.is_some() {
+                kit.button(mut v, "all-boards", "Show All Boards", kit.ButtonLook {}, t, .SelectProject(.None))
+            }
+            if s.boards.boards.is_empty() {
+                kit.button(mut v, "add", "Add Project…", kit.ButtonLook { kind: .Primary, disabled: s.apart != "" }, t, .AddProject)
+            }
+        }
+    }
+}
+
+// --- Section Rows (Per-Board Tree Cards + Unlinked T3 Agents Rail) ---
+
+priv fn draw_section(mut v: ui.View<In>, s: Graph, row: SectionRow, i: u64, t: kit.Theme) {
+    let bottom = if i + 1 == s.rows.len() { AROUND } else { 14.0 }
+    match row {
+        .Board(id) => if s.topology.trees.find({ tr => tr.board_id == id }) is .Some(tree) {
+            v.col("board-${id.text()}", ui.Box { pad: ui.Insets { left: AROUND, right: AROUND, bottom } }) { mut v =>
+                draw_board_card(mut v, s, tree, t)
+            }
+        }
+        .Unlinked => v.col("unlinked-rail", ui.Box { pad: ui.Insets { left: AROUND, right: AROUND, bottom } }) { mut v =>
+            draw_unlinked_section(mut v, s, t)
+        }
+    }
+}
+
+priv fn Graph.icon_of(s: Graph, id: base.Id<base.of.Board>, symbol: str) -> kit.BoardIcon {
+    if s.icons.find({ one => one.0 == id }) is .Some(pair) { return pair.1.clone() }
+    .Symbol { name: symbol.clone() }
+}
+
+priv fn draw_board_card(mut v: ui.View<In>, s: Graph, tree: BoardTree, t: kit.Theme) {
+    let z = t.zoom.factor()
+    let canvas_w = std.num.max(tree.width * z, std.num.max(s.width - 2.0 * AROUND - 2.0, NODE_W * z + 2.0 * PAD_X * z))
+    let canvas_h = tree.height * z
+    let active_id = s.active_node()
+    let has_lineage = active_id is .Some(aid) && tree.nodes.any({ n => n.id == aid })
+    let lineage: Set<str> = if has_lineage { lineage_of(tree.nodes, tree.edges, active_id ?? "") } else { Set.new() }
+    let card_style = ui.Style { bg: .Some(t.panel(t.shade(.Column))), border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: kit.RADIUS_LG, clip_children: true }
+
+    v.col("card", ui.Box { style: v.style(card_style) }) { mut v =>
+        v.describe(0, "${tree.board_name} topology")
+        draw_board_header(mut v, s, tree, t)
+        kit.rule(mut v, "rule", t, .Hairline)
+        let pan = s.pan_of(tree.board_id)
+        let bid = tree.board_id
+        v.col("wrap", ui.Box { w: .Fill, h: kit.pt(canvas_h) }) { mut v =>
+            kit.scroll(mut v, "viewport", "${tree.board_name} graph canvas", pan, kit.ScrollLook { inside: true }, t, { what => In.BoardScroll { board: bid, what } }) { mut v, _ =>
+                draw_tree_canvas(mut v, s, tree, canvas_w, canvas_h, z, active_id, has_lineage, lineage, t)
+            }
+        }
+    }
+}
+
+priv fn draw_board_header(mut v: ui.View<In>, s: Graph, tree: BoardTree, t: kit.Theme) {
+    v.row("head", ui.Box { align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 9.0) }) { mut v =>
+        if tree.is_unified {
+            kit.symbol(mut v, "icon", "point.3.connected.trianglepath.dotted", t.icon(.Meta), t.color(.TextDim))
+        } else {
+            kit.board_icon(mut v, "icon", s.icon_of(tree.board_id, tree.symbol), t.scaled(15.0), t.color(.TextDim))
+        }
+        v.text("name", t.named(tree.board_name), t.name_words(mut v, .Body, .Text))
+        if tree.running > 0 {
+            kit.badge(mut v, "running", "${tree.running} running", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Live)) }, t)
+        }
+        if tree.waiting > 0 {
+            kit.badge(mut v, "waiting", "${tree.waiting} waiting", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Amber)) }, t)
+        }
+        if tree.workers > 0 || tree.threads > 0 {
+            let counts = if tree.workers > 0 && tree.threads > 0 {
+                "${kit.counted(tree.workers, "worker")} · ${kit.counted(tree.threads, "T3 thread")}"
+            } else if tree.workers > 0 {
+                kit.counted(tree.workers, "worker")
+            } else {
+                kit.counted(tree.threads, "T3 thread")
+            }
+            v.text("counts", counts, t.words(mut v, .Mono, .TextFaint))
+        }
+        v.space()
+        if s.scope == .ActiveOnly && tree.hidden_done > 0 {
+            kit.button(mut v, "done-count", "+${tree.hidden_done} done", kit.ButtonLook { kind: .Bare, tip: "Show completed nodes" }, t, .Scope { pick: kit.Pick { ix: 1, focus: .None } })
+        }
+        let tiers = if tree.is_unified { "Clawban → Boards → Mates → Workers → T3" } else { "Captain → Mates → Workers → T3" }
+        v.text("tiers", tiers, t.words(mut v, .Micro, .TextFaint))
+        if tree.is_unified {
+            kit.button(
+                mut v, "add-project", "Add project",
+                kit.ButtonLook { icon: "plus", disabled: s.apart != "", tip: "Create a new board" },
+                t, .AddProject,
+            )
+        } else {
+            kit.button(
+                mut v, "add", "New task",
+                kit.ButtonLook { icon: "plus", disabled: s.apart != "", tip: "Start a new task or agent session on ${tree.board_name}" },
+                t, .AddCard { board: tree.board_id },
+            )
+        }
+    }
+}
+
+// --- Native Vector Graph Canvas (Edges + Living Veins + Positioned Nodes) ---
+
+priv fn draw_tree_canvas(
+    mut v: ui.View<In>,
+    s: Graph,
+    tree: BoardTree,
+    canvas_w: f32,
+    canvas_h: f32,
+    z: f32,
+    active_id: Option<str>,
+    has_lineage: bool,
+    lineage: Set<str>,
+    t: kit.Theme,
+) {
+    let bid = tree.board_id
+    let size = ui.Size { w: canvas_w, h: canvas_h }
+    let use_veins = t.traits.veins
+    let pulse_veins = use_veins && !s.less_motion && tree.has_active_edge()
+
+    v.stack("canvas", ui.Box { w: kit.pt(canvas_w), h: kit.pt(canvas_h) }) { mut v =>
+        // Background drag-to-pan surface beneath nodes.
+        v.spacer("pan", .Fill, .Fill)
+        v.on_input { move e => match e.kind {
+            .Down { button: .Left, .. } => .Send(.PanStart { board: bid, x: e.rect.x + e.x })
+            .Move => if s.panning is .Some(_) { .Send(.PanMove { x: e.rect.x + e.x }) } else { .Pass }
+            .Up { button: .Left } | .Cancel => if s.panning is .Some(_) { .Send(.PanEnd) } else { .Pass }
+            _ => .Pass
+        } }
+
+        // Layer 1: Static vector connectors (always Rec.pure -> 0% idle GPU).
+        draw_static_edges(mut v, tree.edges, size, z, has_lineage, lineage, use_veins, t)
+
+        // Layer 2: Living vein pulse overlay (ONLY declared when Blood/Hemo effects are on, Reduce Motion is off, and >= 1 edge is active).
+        if pulse_veins {
+            draw_vein_pulses(mut v, tree.edges, size, z, has_lineage, lineage, t)
+        }
+
+        // Layer 3: Positioned Obsidian Forge node cards above connectors so text & badges are never obscured.
+        for i in 0..tree.nodes.len() {
+            let node = tree.nodes[i]
+            let is_focus = active_id == .Some(node.id.clone())
+            let is_hovered = s.hovered == .Some(node.id.clone())
+            let in_lineage = !has_lineage || lineage.contains(node.id)
+            draw_node(mut v, node, z, is_focus, is_hovered, in_lineage, s.apart != "", t)
+        }
+    }
+}
+
+/// Draws smooth bezier connectors (standard themes) or tapered living vessels (Blood / Hemo themes) in static pure canvases.
+priv fn draw_static_edges(
+    mut v: ui.View<In>,
+    edges: [GraphEdge],
+    size: ui.Size,
+    z: f32,
+    has_lineage: bool,
+    lineage: Set<str>,
+    use_veins: bool,
+    t: kit.Theme,
+) {
+    if edges.is_empty() { return }
+    let chunks = (edges.len() + STATIC_CHUNK - 1) / STATIC_CHUNK
+    for chunk in 0..chunks {
+        let from = chunk * STATIC_CHUNK
+        let to = std.num.min(from + STATIC_CHUNK, edges.len())
+        v.canvas_static("edges-$chunk", size) { mut c =>
+            for i in from..to {
+                let e = edges[i]
+                let on_path = !has_lineage || (lineage.contains(e.from_id) && lineage.contains(e.to_id))
+                let is_highlighted = has_lineage && on_path
+                if use_veins {
+                    paint_vein_static(mut c, e, z, on_path, is_highlighted, t)
+                } else {
+                    paint_standard_edge(mut c, e, z, on_path, is_highlighted, t)
+                }
+            }
+        }
+        v.decorative()
+    }
+}
+
+/// Standard Dark / Light / custom themes: crisp S-curve bezier connectors with subtle directional & lineage highlights.
+priv fn paint_standard_edge(mut c: ui.canvas.Ctx, e: GraphEdge, z: f32, on_path: bool, is_highlighted: bool, t: kit.Theme) {
+    let (p0, c0, mid, c1, p1) = s_curve(e, z)
+    let caps: u32 = if e.is_delegated { ui.CAP_ROUND | ui.CAP_DASH } else { ui.CAP_ROUND }
+    let (dash_period, dash_duty): (f32, f32) = if e.is_delegated { (9.0 * z, 0.55) } else { (0.0, 1.0) }
+    let (width, ink): (f32, ui.Color) = if is_highlighted {
+        let tone: kit.Tone = if e.is_active { .Live } else { .Accent }
+        (2.1 * z, t.laid(t.shade(tone), 0.92))
+    } else if !on_path {
+        (1.0 * z, t.color(.Hairline))
+    } else if e.is_active {
+        (1.75 * z, t.laid(t.shade(.Live), 0.72))
+    } else if e.is_waiting {
+        (1.5 * z, t.laid(t.shade(.Amber), 0.65))
+    } else {
+        (1.25 * z, t.color(.HairlineStrong))
+    }
+    let st = ui.canvas.StrokeStyle { width, ink, caps, dash_period, dash_duty }
+    c.quad_bezier(p0, c0, mid, st)
+    c.quad_bezier(mid, c1, p1, st)
+}
+
+/// Blood & Hemo themes: tapered crimson/vermilion vessels (thickest from Captain, tapering cleanly toward Workers & T3 Threads).
+priv fn paint_vein_static(mut c: ui.canvas.Ctx, e: GraphEdge, z: f32, on_path: bool, is_highlighted: bool, t: kit.Theme) {
+    let (p0, c0, mid, c1, p1) = s_curve(e, z)
+    let (w_near, w_far) = vein_caliber(e.from_tier, z)
+    let vessel = t.shade(.Accent).blended(t.shade(.Live), if e.is_active { 0.35 } else { 0.0 })
+    let caps: u32 = if e.is_delegated { ui.CAP_ROUND | ui.CAP_DASH } else { ui.CAP_ROUND }
+    let (dash_period, dash_duty): (f32, f32) = if e.is_delegated { (10.0 * z, 0.62) } else { (0.0, 1.0) }
+
+    if e.is_active || is_highlighted {
+        // Subtle translucent vascular sheath behind the tapered core vessel.
+        let sheath_alpha = if !on_path { 0.06 } else if is_highlighted { 0.24 } else { 0.16 }
+        let sheath_ink = t.laid(vessel, sheath_alpha)
+        c.quad_bezier(p0, c0, mid, ui.canvas.StrokeStyle { width: w_near + 2.4 * z, ink: sheath_ink, caps: ui.CAP_ROUND })
+        c.quad_bezier(mid, c1, p1, ui.canvas.StrokeStyle { width: w_far + 1.8 * z, ink: sheath_ink, caps: ui.CAP_ROUND })
+    }
+
+    let core_alpha = if !on_path {
+        if e.is_active { 0.24 } else { 0.11 }
+    } else if is_highlighted {
+        0.94
+    } else if e.is_active {
+        0.78
+    } else if e.is_waiting {
+        0.52
+    } else {
+        // Quiet, calm vessel on idle / done branches.
+        0.26
+    }
+    let core_ink = t.laid(vessel, core_alpha)
+    c.quad_bezier(p0, c0, mid, ui.canvas.StrokeStyle { width: w_near, ink: core_ink, caps, dash_period, dash_duty })
+    c.quad_bezier(mid, c1, p1, ui.canvas.StrokeStyle { width: w_far, ink: core_ink, caps, dash_period, dash_duty })
+}
+
+/// GPU-driven living vein pulse overlay: ONLY emitted for Blood/Hemo active running edges when Reduce Motion is off.
+priv fn draw_vein_pulses(
+    mut v: ui.View<In>,
+    edges: [GraphEdge],
+    size: ui.Size,
+    z: f32,
+    has_lineage: bool,
+    lineage: Set<str>,
+    t: kit.Theme,
+) {
+    let active: Vec<GraphEdge> = [e.clone() for e in edges if e.is_active]
+    if active.is_empty() { return }
+    let chunks = (active.len() + PULSE_CHUNK - 1) / PULSE_CHUNK
+    let pulse_base = t.shade(.Live).blended(t.shade(.Accent), 0.30)
+    for chunk in 0..chunks {
+        let from = chunk * PULSE_CHUNK
+        let to = std.num.min(from + PULSE_CHUNK, active.len())
+        v.canvas("vein-pulse-$chunk", size) { mut c, _ =>
+            for i in from..to {
+                let e = active[i]
+                let on_path = !has_lineage || (lineage.contains(e.from_id) && lineage.contains(e.to_id))
+                let (p0, c0, mid, c1, p1) = s_curve(e, z)
+                let (w_near, w_far) = vein_caliber(e.from_tier, z)
+                let ink = t.laid(pulse_base, if on_path { 0.95 } else { 0.30 })
+                let drift = ui.canvas.Drift.Slide { period_ns: VEIN_PERIOD_NS }
+                c.quad_bezier(p0, c0, mid, ui.canvas.StrokeStyle { width: w_near + 0.5 * z, ink, s0: 0.0, s1: 0.36, tail_feather_px: 16.0 * z, caps: ui.CAP_ROUND, drift })
+                c.quad_bezier(mid, c1, p1, ui.canvas.StrokeStyle { width: w_far + 0.4 * z, ink, s0: 0.0, s1: 0.36, tail_feather_px: 14.0 * z, caps: ui.CAP_ROUND, drift })
+            }
+        }
+        v.decorative()
+    }
+}
+
+/// Proximal and distal stroke widths for tapered living veins by parent tier.
+priv fn vein_caliber(from_tier: u32, z: f32) -> (f32, f32) {
+    match from_tier {
+        0 => (3.6 * z, 2.8 * z)
+        1 => (2.8 * z, 2.1 * z)
+        2 => (2.1 * z, 1.5 * z)
+        _ => (1.5 * z, 1.15 * z)
+    }
+}
+
+/// Smooth C1-continuous S-curve geometry from parent right port to child left port.
+priv fn s_curve(e: GraphEdge, z: f32) -> (ui.canvas.Pt, ui.canvas.Pt, ui.canvas.Pt, ui.canvas.Pt, ui.canvas.Pt) {
+    let (x0, y0) = (e.from_x * z, e.from_y * z)
+    let (x1, y1) = (e.to_x * z, e.to_y * z)
+    let mx = (x0 + x1) * 0.5
+    let my = (y0 + y1) * 0.5
+    (ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(mx, y0), ui.canvas.Pt.new(mx, my), ui.canvas.Pt.new(mx, y1), ui.canvas.Pt.new(x1, y1))
+}
+
+// --- Positioned Obsidian Forge Node Cards ---
+
+priv fn draw_node(mut v: ui.View<In>, node: GraphNode, z: f32, is_focus: bool, is_hovered: bool, in_lineage: bool, disabled: bool, t: kit.Theme) {
+    let (x, y, w, h) = (node.x * z, node.y * z, node.w * z, node.h * z)
+    let opacity: f32 = if in_lineage { 1.0 } else { 0.42 }
+    let border_color: ui.Color = if is_focus {
+        t.color(if node.status.is_active() { .Live } else { .SelectionBorder })
+    } else if node.status == .NeedsInput {
+        t.laid(t.shade(.Amber), 0.55)
+    } else if node.status == .Failed {
+        t.laid(t.shade(.Red), 0.55)
+    } else if node.status.is_active() {
+        t.laid(t.shade(if t.traits.veins { .Accent } else { .Live }), 0.50)
+    } else {
+        t.color(.CardBorder)
+    }
+    let card_style = ui.Style {
+        bg: .Some(t.color(if is_focus { .CardHover } else { .Card }))
+        border_w: if is_focus { 1.5 } else { 1.0 }
+        border: .Some(border_color)
+        radius: kit.RADIUS_LG
+        opacity
+    }
+    let a11y_label = "${node.kind.eyebrow()}: ${node.title}, ${node.status_label}"
+    let nid = node.id.clone()
+
+    v.col("node-${node.id}", ui.Box { w: kit.pt(x + w), h: kit.pt(y + h), pad: ui.Insets { left: x, top: y } }) { mut v =>
+        v.stack("card", ui.Box { w: kit.pt(w), h: kit.pt(h), style: v.style(card_style) }) { mut v =>
+            if t.traits.bloom && in_lineage && (is_focus || node.status.is_active()) {
+                kit.glow(mut v, kit.RADIUS_LG, t)
+            }
+            kit.pressable(mut v, a11y_label, kit.RowLook { chosen: is_focus, help: "${node.title} · ${node.status_label}" }, t, .Open(nid.clone()))
+            v.on_input { move e => match e.kind {
+                .Move => if is_hovered { .Pass } else { .Send(.Hover(.Some(nid.clone()))) }
+                .Leave => if is_hovered { .Send(.Hover(.None)) } else { .Pass }
+                .Focus => .Send(.Select(.Some(nid.clone())))
+                _ => .Pass
+            } }
+            v.col("face", ui.Box { w: .Fill, h: .Fill, justify: .SpaceBetween, pad: ui.Insets.xy(CARD_PAD, 8.0) }) { mut v =>
+                v.decorative()
+                // Row 1: role icon, live status dot, role eyebrow, PR chip (leaves room for top-right collapse/add buttons)
+                let meta_right: f32 = if node.pr.is_some() && node.has_children {
+                    if node.is_collapsed { 52.0 } else { 26.0 }
+                } else { 0.0 }
+                v.row("meta", ui.Box { w: .Fill, align: .Center, gap: 5.0, pad: ui.Insets { right: meta_right } }) { mut v =>
+                    kit.symbol(mut v, "icon", node.kind.icon(), t.icon(.Micro), t.color(.TextDim))
+                    kit.dot(mut v, "dot", 6.0, t.color(node.status.tone()))
+                    v.text("role", node.kind.eyebrow(), t.words(mut v, .Micro, .TextFaint))
+                    v.space()
+                    if node.pr is .Some(pr) { draw_pr_chip(mut v, pr, t) }
+                }
+                // Row 2: node title
+                kit.one_line(mut v, "title", node.title, t.strong(mut v, .Body, .Text))
+                // Row 3: live status label + model pill
+                v.row("foot", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                    kit.one_line(mut v, "status", node.status_label, t.words(mut v, .Meta, node.status.text_tone()))
+                    if node.model != "" {
+                        kit.badge(mut v, "model", node.model, kit.BadgeLook { as_: .Mono }, t)
+                    }
+                }
+            }
+            let has_add = node.target is .Captain { .. } | .MissionMate { .. }
+            if node.has_children || has_add {
+                v.row("actions", ui.Box { w: .Fill, align: .Center, justify: .End, gap: 2.0, pad: ui.Insets { right: 4.0, top: 3.0 } }) { mut v =>
+                    if node.is_collapsed && node.hidden_descendants > 0 {
+                        kit.badge(
+                            mut v, "hidden", "+${node.hidden_descendants}",
+                            kit.BadgeLook { as_: .Mono, tint: if node.status.is_active() { .Some(t.shade(.Live)) } else { .None } },
+                            t,
+                        )
+                    }
+                    if node.has_children {
+                        let toggle_label = if node.is_collapsed { "Expand ${node.title}" } else { "Collapse ${node.title}" }
+                        let toggle_icon = if node.is_collapsed { "chevron.right" } else { "chevron.down" }
+                        let toggle_tip = if node.is_collapsed {
+                            "Expand ${kit.counted(node.hidden_descendants, "hidden node")}"
+                        } else {
+                            "Collapse branch"
+                        }
+                        kit.icon_button(mut v, "toggle", toggle_label, toggle_icon, kit.ButtonLook { tip: toggle_tip }, t, .ToggleCollapse(nid.clone()))
+                    }
+                    match node.target {
+                        .Captain { board } => kit.icon_button(
+                            mut v, "add", "New task on ${node.title}", "plus",
+                            kit.ButtonLook { disabled, tip: "Start a new task or agent session on ${node.title}" },
+                            t, .AddCard { board },
+                        )
+                        _ => ()
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_pr_chip(mut v: ui.View<In>, pr: PrChip, t: kit.Theme) {
+    let tone: kit.Tone = match pr.state {
+        .Merged => .Purple
+        .Closed => .Red
+        .Open => match pr.checks {
+            .Passing => .Green
+            .Failing => .Red
+            .Pending => .Amber
+            _ => .Blue
+        }
+    }
+    let icon = match pr.state { .Merged => "arrow.triangle.merge", .Closed => "xmark.circle", .Open => "arrow.triangle.pull" }
+    kit.badge(mut v, "pr", pr.label, kit.BadgeLook { as_: .Pill, icon, tint: .Some(t.shade(tone)) }, t)
+}
+
+// --- Unlinked T3 Agents Rail ---
+
+priv fn draw_unlinked_section(mut v: ui.View<In>, s: Graph, t: kit.Theme) {
+    let style = ui.Style { bg: .Some(t.panel(t.shade(.Column))), border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: kit.RADIUS_LG, clip_children: true }
+    v.col("rail", ui.Box { style: v.style(style) }) { mut v =>
+        v.describe(0, "Unlinked T3 Agents")
+        v.row("head", ui.Box { align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 9.0) }) { mut v =>
+            kit.symbol(mut v, "icon", "bubble.left.and.bubble.right", t.icon(.Meta), t.color(.TextDim))
+            v.text("title", t.named("Unlinked T3 Agents"), t.name_words(mut v, .Body, .Text))
+            if s.topology.total_unlinked > 0 {
+                kit.badge(mut v, "count", "${s.topology.total_unlinked}", kit.BadgeLook { as_: .Mono }, t)
+            }
+            v.text("about", "Live T3 threads not yet attached to a card or board", t.words(mut v, .Meta, .TextFaint))
+            v.space()
+            kit.button(mut v, "refresh", "Refresh", kit.ButtonLook { kind: .Bare, icon: "arrow.clockwise" }, t, .RefreshThreads)
+        }
+        kit.rule(mut v, "rule", t, .Hairline)
+        v.col("rows", ui.Box { gap: 6.0, pad: ui.Insets.all(12.0) }) { mut v =>
+            if s.threads_error != "" {
+                v.row("err", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+                    kit.warning(mut v, "warn", "Couldn't read T3 threads: ${s.threads_error}", t)
+                    kit.button(mut v, "retry", "Retry", kit.ButtonLook {}, t, .RefreshThreads)
+                }
+            }
+            for item in s.topology.unlinked {
+                draw_unlinked_item(mut v, s, item, 0, t)
+            }
+        }
+    }
+}
+
+priv fn draw_unlinked_item(mut v: ui.View<In>, s: Graph, item: UnlinkedThread, depth: u32, t: kit.Theme) {
+    let indent = depth.to_f32() * 20.0
+    let tid = item.thread.id.clone()
+    let linking = s.is_linking(tid)
+    let err = s.link_error(tid)
+    let can_link = s.apart == "" && !s.live_boards().is_empty() && !linking
+    let row_style = ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: kit.RADIUS_MD }
+
+    v.col("u-${item.id}", ui.Box { gap: 4.0, pad: ui.Insets { left: indent } }) { mut v =>
+        v.row("box", ui.Box { align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 8.0), style: v.style(row_style) }) { mut v =>
+            v.stack("open", ui.Box { w: .Fill, h: kit.pt(t.scaled(36.0)) }) { mut v =>
+                kit.pressable(mut v, "${item.thread.title}, ${item.status_label}", kit.RowLook { help: "Open in T3 Code" }, t, .OpenThread(tid.clone()))
+                v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+                    v.decorative()
+                    kit.dot(mut v, "dot", 7.0, t.color(item.status.tone()))
+                    v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                        kit.one_line(mut v, "title", data.without_mark(item.thread.title), t.strong(mut v, .Body, .Text))
+                        let sub = if item.project != "" { "${item.project} · ${item.status_label}" } else { item.status_label.clone() }
+                        kit.one_line(mut v, "sub", sub, t.words(mut v, .Meta, item.status.text_tone()))
+                    }
+                    if item.pr is .Some(pr) { draw_pr_chip(mut v, pr, t) }
+                    if item.model != "" { kit.badge(mut v, "model", item.model, kit.BadgeLook { as_: .Mono }, t) }
+                }
+            }
+            let link_id = v.scope_id().child("link").child("press")
+            kit.button(
+                mut v, "link", "Link to Card / Board",
+                kit.ButtonLook { icon: "link", busy: linking, disabled: !can_link, tip: "Attach this T3 thread to a board or card" },
+                t, .OpenLinkMenu { thread: tid.clone(), from: link_id },
+            )
+        }
+        if err != "" { v.text("err", err, t.words(mut v, .Meta, .RedText)) }
+        for child in item.children {
+            if depth < MAX_DEPTH { draw_unlinked_item(mut v, s, child, depth + 1, t) }
+        }
+    }
+}

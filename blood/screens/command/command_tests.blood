@@ -649,3 +649,13 @@ test "Haiku assistant fallback triggers on typed Return when nothing matched, ne
     let _ = b.does(.Open { text: "check sk-${"Ab1".repeat(14)}" })
     assert b.does(.AskAssist).assists.is_empty() && b.says().contains(NO_SECRETS)
 }
+
+test "Graph is reachable from the command bar by name and topology keywords" {
+    for words in ["graph", "go to graph", "topology", "fleet"] {
+        let a = seated()
+        let _ = a.does(.Open { text: words.clone() })
+        a.looks(words)
+        let did = a.enter()
+        assert did.places == [.Graph]
+    }
+}

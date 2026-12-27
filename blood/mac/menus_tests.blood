@@ -32,7 +32,10 @@ priv const MENUS: str = "0|e||Clawban
 1|e|⌘]|Forward
 1|||-
 1|e|⇧⌘B|The Bridge
-1|e||Pull Requests
+1|e|⌘1|Home
+1|e|⌘2|Work
+1|e|⌘3|Pull Requests
+1|e|⌘4|Graph
 1|e|⌥⌘W|Workshop
 1|e|⇧⌘P|Point at Something
 1||⌥⌘Y|Shipping Yard
@@ -56,7 +59,7 @@ test "the menus have every command with its shortcut, and no shortcut twice" {
         assert !seen.contains(parts[2])
         seen.push(parts[2].clone())
     }
-    assert seen.len() == 20
+    assert seen.len() == 24
 }
 
 /// The flags of the item with this title, `.None` when there is none.
@@ -103,7 +106,7 @@ test "every command of the menu bar brings the window when it is closed or can't
     let all: Vec<Command> = [
         .CheckForUpdates, .InstallUpdate, .SwitchUpdateTrack, .Settings, .NewBoard, .NewTask, .ImportSession, .NewCard, .ImportLinearIssue,
         .TextBigger, .TextSmaller, .TextActual, .Theme { at: .None }, .Theme { at: .Some(0) }, .Look { mode: .System }, .Look { mode: .Dark }, .Look { mode: .Light },
-        .ToggleSidebar, .Back, .Forward, .ToggleBridge, .PullRequests, .ToggleShippingYard, .ToggleWorkshop, .TogglePinMode, .Clawban, .FindAgent, .SyncLinear, .BoardSettings, .GettingStarted, .Diagnostics,
+        .ToggleSidebar, .Back, .Forward, .ToggleBridge, .Home, .Work, .PullRequests, .Graph, .ToggleShippingYard, .ToggleWorkshop, .TogglePinMode, .Clawban, .FindAgent, .SyncLinear, .BoardSettings, .GettingStarted, .Diagnostics,
     ]
     // One that is new in the menus has to be here too.
     let rows: Vec<Vec<str>> = [row.split("\t") for row in menu_bar(MenuState { can_update: true, has_update: true }).lines().split("\n")]

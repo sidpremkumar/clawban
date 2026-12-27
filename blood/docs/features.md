@@ -405,6 +405,7 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asks that every line says "merged", 
 | `clawban_navigate`: an agent shows the user a page of the app, at most once every 30 seconds. A user who is busy there is asked first, and nothing else is done | 8 | Open | being built | – |
 | ⌘K and the voice answer from what Memory and Workshop know of a board, and talking or Esc stops what is read aloud | 8 | Open | being built | – |
 | Reviews load the pull requests in parts, 50 a repository at first, with "Load more", and have a filter for GitHub, a choice of whose reviews, and a switch that turns them off | 8 | Open | being built | – |
+| Agent Topology Graph (`Home \| Work \| Reviews \| Graph \| Workshop`, `⌘4`): top-level multi-board hierarchy view (Captain -> Minion & Mission Mates -> Worker Card Agents -> linked/delegated T3 Agent Threads) with pure native Blood vector edges, hover/select lineage highlight, board and active/done filters, pan/scroll, and an Unlinked T3 Agents rail to link live T3 threads directly onto a board or card | 8 | Flow Overhaul | being built | – |
 
 ## Known limits
 

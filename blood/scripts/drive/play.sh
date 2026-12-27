@@ -71,6 +71,7 @@ if grep -qE '^engine( full| pulls| reviews| closed| flow)?$' "$script"; then
     ! grep -qx "engine flow" "$script" || cp "$here/cases/$package/flow.json" "$out/home/flow.json"
     ! grep -qE "^trial( |$)" "$script" || sed -n 's/^trial *//p' "$script" > "$out/home/trial"
     ! grep -qx quotas "$script" || touch "$out/home/quotas"
+    ! grep -qx graph "$script" || touch "$out/home/graph"
     codesign -s - -f "$app/Contents/MacOS/clawban-engine" "$app/Contents/MacOS/remembered.py" 2>/dev/null
 fi
 plutil -create xml1 "$app/Contents/Info.plist"

@@ -42,6 +42,8 @@ FULL = os.path.join(HOME, "missions.json")
 MISSIONS = json.load(open(FULL)) if os.path.exists(FULL) else {}
 # There while T3 Code doesn't run, in a case with the line "engine closed".
 CLOSED = os.path.join(HOME, "t3-closed")
+# A case with the line "graph" seeds a rich multi-tier topology (Captain -> Minion/Mission Mate -> Workers -> child T3 thread) plus unlinked T3 threads and a calm idle board.
+GRAPH = os.path.exists(os.path.join(HOME, "graph"))
 
 
 def moving(colours, side=16):
@@ -85,8 +87,9 @@ if MISSIONS:
         drew("Drew a canvas", {"Canvas": {"canvas": "berths"}}), entry("agent", "Both are up to date."),
     ]
     talks["mate-2"] = [entry("user", "Plan the beds."), entry("agent", "I ask for one decision at a time.")]
-    os.makedirs(os.path.join(HOME, "icons"), exist_ok=True)
-    with open(os.path.join(HOME, "icons", "lamp.gif"), "wb") as lamp: lamp.write(moving(["d03030", "3050d0"]))
+    if not GRAPH:
+        os.makedirs(os.path.join(HOME, "icons"), exist_ok=True)
+        with open(os.path.join(HOME, "icons", "lamp.gif"), "wb") as lamp: lamp.write(moving(["d03030", "3050d0"]))
 
 
 def column_id(n): return f"00000000-0000-4000-8000-0000000000C{n}"
@@ -148,7 +151,41 @@ CARDS = [
 ]
 # The cards of the stages in missions.json. drive_tests.blood compares them.
 STAGES = {"Count the ropes": 30, "Splice the long ones": 31, "Label the hooks": 32}
-cards = [{"board": board_id(1), "column": column_id(c), "id": card_id(STAGES.get(title, 40 + i)), "order": i + 1, "title": title, **more} for i, (c, title, more) in enumerate(CARDS if MISSIONS else [])]
+GRAPH_CARDS = [
+    (0, "Order white paint for the crane", {"due": ago(60 * 30), "labels": ["paint", "harbour"], "priority": 1}),
+    (0, "Oil the gate", {"due": ago(-60 * 24)}),
+    (1, "Splice the long ones", {"mission": ROPES, "priority": 2, "agent": "running", "agent_since": ago(12), "thread": "agent-4", "can_chat": True, "runtime": "t3", "says": "Splicing hawser at berth 4", "branch": "ropes/splice"}),
+    (2, "Count the ropes", {"mission": ROPES, "agent": "completed", "agent_since": ago(180), "thread": "agent-3", "can_chat": True, "runtime": "t3", "needs": "review", "pulls": [PULL], "to_review": True}),
+    (1, "Moor the ferry", {"agent": "waiting", "agent_since": ago(50), "thread": "agent-2", "can_chat": True, "runtime": "t3", "needs": "answer", "waiting_since": ago(8), "says": "Which of the two bollards?"}),
+    (3, "Sweep the pier", {"agent": "completed", "agent_since": ago(320), "thread": "agent-9", "can_chat": True, "runtime": "t3"}),
+]
+GRAPH_THREADS = [
+    {"id": "sub-1", "title": "Verify knot tension tests", "parent": "agent-4", "project": "harbour", "runtime": "t3", "status": "running", "pulls": []},
+    {"id": "unlinked-1", "title": "Audit tide sensor firmware", "project": "harbour", "runtime": "t3", "status": "running", "pulls": [{"number": 27, "url": "https://example.com/harbour/pull/27", "state": "open"}]},
+    {"id": "unlinked-2", "title": "Draft winter drydock checklist", "project": "garden", "runtime": "t3", "status": "idle", "pulls": []},
+]
+GRAPH_IMPORTABLE = [
+    {"what": of("Thread", t), "project": t.get("project", "")}
+    for t in GRAPH_THREADS
+]
+GRAPH_MODELS = {
+    1: {"captain": {"model": "claude-opus-4-6", "provider": "anthropic"}, "minion": {"model": "claude-sonnet-4-6", "provider": "anthropic"}, "agent": {"model": "gpt-5.4", "provider": "openai"}},
+    2: {"captain": {"model": "claude-sonnet-4-6", "provider": "anthropic"}, "agent": {"model": "claude-sonnet-4-6", "provider": "anthropic"}},
+}
+GRAPH_SEATS = {
+    1: [{"seat": "Captain", "status": "running"}, {"seat": "Minion", "status": "running"}, {"seat": of("MissionMate", ROPES), "status": "running"}],
+    2: [{"seat": "Captain", "status": "idle"}, {"seat": of("MissionMate", BEDS["id"]), "status": "idle"}],
+}
+if GRAPH:
+    talks["minion-1"] = [entry("user", "Watch the harbour."), entry("agent", "Checking the berth tests.")]
+    talks["mate-1"] = [entry("user", "Coordinate the ropes."), entry("agent", "Splicing is in progress.")]
+    talks["agent-4"] = [entry("user", "Splice the long ones."), entry("agent", "Working through hawser #4.")]
+    talks["agent-9"] = [entry("user", "Sweep the pier."), entry("agent", "Done.")]
+    if MISSIONS:
+        ropes_row = next(m for m in MISSIONS["missions"] if m["mission"]["id"] == ROPES)
+        ropes_row["mission"]["mate"] = {"startedAt": ago(35), "threadID": "mate-1"}
+        MISSIONS = {"missions": [ropes_row]}
+cards = [{"board": board_id(1), "column": column_id(c), "id": card_id(STAGES.get(title, 40 + i)), "order": i + 1, "title": title, **more} for i, (c, title, more) in enumerate((GRAPH_CARDS if GRAPH else CARDS) if MISSIONS else [])]
 
 
 # A case with the line "engine flow" has what Home shows after three hours away: `samples.flow()` as JSON, with its times moved to now.
@@ -423,12 +460,18 @@ def page(read, more=()):
     if read == "Workshop": return of("Own", of("Workshop", workshop()))
     if isinstance(read, dict) and "Hooks" in read: return of("Own", of("Hooks", {}))
     if read == "Boards":
-        return of("Boards", {"boards": [{"id": board_id(n), "name": name, "symbol": "tray", "open": n, **({"icon": {"image": {"fileName": "lamp.gif"}}} if MISSIONS and n == 2 else {})} for name, n in BOARDS if board_id(n) not in gone] + list(more)})
+        def board_row(name, n):
+            sym = ("tray" if n == 1 else "leaf") if GRAPH else "tray"
+            extra = {} if GRAPH else ({"icon": {"image": {"fileName": "lamp.gif"}}} if MISSIONS and n == 2 else {})
+            return {"id": board_id(n), "name": name, "symbol": sym, "open": n, **extra}
+        return of("Boards", {"boards": [board_row(name, n) for name, n in BOARDS if board_id(n) not in gone] + list(more)})
     if "Board" in read:
         for name, n in BOARDS:
             if read["Board"] == board_id(n) and read["Board"] not in gone:
                 captain = {"startedAt": "2026-03-01T09:00:00Z", "threadID": seats[n]}
-                return of("Board", {"board": {"id": board_id(n), "name": name, "createdAt": "2026-03-01T09:00:00Z", "sortOrder": n, "columns": [{"id": column_id(i), "name": c, "role": role, **more} for i, (c, role, more) in enumerate(COLUMNS)] if (MISSIONS or flow) and n == 1 else [], **({} if n in home else {"captain": captain}), "localCanvases": CANVASES[2:] if MISSIONS and n == 2 else [], "crewMessages": CREW if MISSIONS and n == 1 else []}, "seats": stances.get(n, []), "cards": crews.get(n, cards if n == 1 else [])})
+                graph_board = {"models": GRAPH_MODELS[n], "t3": {"projectID": name.lower(), "projectTitle": name.lower(), "workspaceRoot": f"/src/{name.lower()}"}, **({"minion": {"startedAt": ago(40), "threadID": "minion-1"}} if n == 1 else {})} if GRAPH else {}
+                graph_page = {"seats": GRAPH_SEATS[n]} if GRAPH else {}
+                return of("Board", {"board": {"id": board_id(n), "name": name, "createdAt": "2026-03-01T09:00:00Z", "sortOrder": n, "columns": [{"id": column_id(i), "name": c, "role": role, **more} for i, (c, role, more) in enumerate(COLUMNS)] if (MISSIONS or flow) and n == 1 else [], **({} if n in home else {"captain": captain}), "localCanvases": CANVASES[2:] if MISSIONS and n == 2 else [], "crewMessages": CREW if MISSIONS and n == 1 else [], **graph_board}, "seats": stances.get(n, []), "cards": crews.get(n, cards if n == 1 else []), **graph_page})
     if "Chat" in read and read["Chat"]["thread"] in talks:
         what = read["Chat"]
         items = talks[what["thread"]]
@@ -444,11 +487,15 @@ def page(read, more=()):
     if "Canvas" in read:
         one = next((c for c in CANVASES if c["id"] == read["Canvas"]["canvas"]), None)
         return one and of("Canvas", {"canvas": one, "html": {"tides": HTML, "plan": PLAN}.get(one["id"], BERTHS)})
-    if "Sources" in read: return of("Named", SOURCES.get(what if isinstance(what := read["Sources"], str) else next(iter(what)), []) if MISSIONS else [])
+    if "Sources" in read:
+        what = read["Sources"]
+        if isinstance(what, dict) and "Threads" in what: return of("Threads", GRAPH_THREADS if GRAPH else [])
+        return of("Named", SOURCES.get(what if isinstance(what, str) else next(iter(what)), []) if MISSIONS else [])
+    if "Importable" in read: return of("Own", of("Importable", GRAPH_IMPORTABLE if GRAPH else []))
     if "Names" in read: return of("Own", of("Names", {}))
     if "Sessions" in read: return of("Own", of("Sessions", {}))
     if "Inbox" in read: return of("Inbox", INBOX if MISSIONS and read["Inbox"] in (None, board_id(1)) else [])
-    if "Missions" in read: return of("Missions", MISSIONS if read["Missions"] == board_id(1) else {"missions": [{"done": 0, "mission": BEDS}]} if MISSIONS else {})
+    if "Missions" in read: return of("Missions", MISSIONS if read["Missions"] == board_id(1) else {"missions": [{"done": 0, "mission": {**BEDS, "questions": []} if GRAPH else BEDS}]} if MISSIONS else {})
     if "Drawn" in read: return of("Own", of("Drawn", PLAN))
     if read == "Connections": return of("Connections", {"rows": SERVICES if MISSIONS else [], "t3": "Closed" if os.path.exists(CLOSED) else "Fine"})
     if read == "Settings": return of("Settings", {"settings": settings, "services": SERVICES if MISSIONS else [], "ready": PACKS})
