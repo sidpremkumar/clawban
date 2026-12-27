@@ -26,6 +26,9 @@ test "a summary at the top counts by where it comes from" {
     assert json.text_in(marked(item, "inbox", mark()), "summary") == .Some(block("s"))
     assert json.text_in(marked(item, "checkpoints", mark()), "summary") == .Some(block("s"))
     assert json.text_in(marked(item, "checkpoint", mark()), "summary") == .Some(block("s"))
+    let step: std.json.Value = json_of("{\"label\":\"s\"}")?
+    assert marked(step, "inbox", mark()) == step
+    assert json.text_in(marked(step, "checkpoints", mark()), "label") == .Some(block("s")) && json.text_in(marked(step, "checkpoint", mark()), "label") == .Some(block("s"))
     let proof: std.json.Value = json_of("{\"pr_markdown\":\"| 1 | step |\"}")?
     assert json.text_in(marked(proof, "", mark()), "pr_markdown") == .Some(block("| 1 | step |"))
 }

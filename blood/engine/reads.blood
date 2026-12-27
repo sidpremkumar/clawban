@@ -34,9 +34,11 @@ const MOST_DRAWN: u64 = 2_000_000
     pub from: Vec<str> = [], pub named: Vec<str> = [], pub cards: Vec<outside.AtWork> = [], pub apps: Vec<data.Runtime> = [], pub links: data.SettingsLinks = data.SettingsLinks {}
     pub review_scope: data.ReviewScope = .AllOpen, pub review_filter: str = "", pub chunk_size: u64 = 50
     pub cursors: Vec<PullCursor> = [], pub is_more: bool = false
+    /// How many chunks were loaded already, so that a list that is read again stays as long as the user made it.
+    pub chunks: u64 = 1
 }
 
-priv fn Needed.base(n: Needed) -> Needed { Needed { cursors: [], is_more: false, ..n.clone() } }
+priv fn Needed.base(n: Needed) -> Needed { Needed { cursors: [], is_more: false, chunks: 1, ..n.clone() } }
 /// Where the user keeps the skills of the agents' command lines. `claude` is `$CLAUDE_CONFIG_DIR`.
 pub struct Homes { pub home: str, pub claude: Option<str> = .None }
 /// T3 Code may name a project's folder from the user's own, as `~/…`, and neither `gh`, `git` nor a look at files knows that way.
@@ -47,7 +49,7 @@ fn Homes.claude_now(h: Homes) -> str needs { outside.Others } { skills.claude_fo
 /// Who searches in the threads waits for one reading, whatever their words are, which `words` has.
 struct Reading { what: data.Read, guests: Vec<u64>, later: Vec<u64> = [], words: Vec<(u64, str)> = [] }
 /// A review board's are all in `rest`. `cursors` holds any paused searches so `MorePulls` loads only the next chunk.
-struct Listed { what: data.Read, wants: Needed, at: base.Moment, page: data.PullsPage, is_old: bool = false, cursors: Vec<PullCursor> = [], wants_more: bool = false }
+struct Listed { what: data.Read, wants: Needed, at: base.Moment, page: data.PullsPage, is_old: bool = false, cursors: Vec<PullCursor> = [], wants_more: bool = false, chunks: u64 = 1 }
 /// The threads of these `apps`.
 struct Searched { apps: Vec<data.Runtime>, at: base.Moment, found: data.FoundThreads }
 
@@ -117,8 +119,9 @@ fn Owner.wants(o: Owner, what: data.Read, at: base.Moment) -> Option<Needed> {
     if o.lists[i].wants == out && o.lists[i].wants_more && !o.lists[i].cursors.is_empty() {
         return .Some(Needed { cursors: o.lists[i].cursors.clone(), is_more: true, ..out })
     }
+    if o.lists[i].wants == out { out.chunks = o.lists[i].chunks }
     let age: i64 = at.since(o.lists[i].at).ms
-    if !o.lists[i].is_old && o.lists[i].wants == out && age >= 0 && age < (if what is .AllPulls { ALL_FOR } else { REVIEWS_FOR }).ms { .None } else { .Some(out) }
+    if !o.lists[i].is_old && o.lists[i].wants == out.base() && age >= 0 && age < (if what is .AllPulls { ALL_FOR } else { REVIEWS_FOR }).ms { .None } else { .Some(out) }
 }
 
 /// Where the boards that go on have their repositories, each once. The list of all pull requests is asked for there.
@@ -205,7 +208,7 @@ fn Owner.list(mut o: Owner, what: data.Read, wants: Needed, move page: data.Pull
             merged.trouble = page.trouble.clone()
             merged.paused_until = page.paused_until
             merged.has_more = !cursors.is_empty()
-            o.lists.push(Listed { what: what.clone(), wants: wants.base(), at, page: merged, cursors: cursors.clone(), wants_more: false })
+            o.lists.push(Listed { what: what.clone(), wants: wants.base(), at, page: merged, cursors: cursors.clone(), chunks: old.chunks + (if page.trouble.is_none() { 1 } else { 0 }) })
             o.revision += 1
             return
         }
@@ -218,7 +221,7 @@ fn Owner.list(mut o: Owner, what: data.Read, wants: Needed, move page: data.Pull
         }
     }
     page.has_more = !cursors.is_empty()
-    o.lists.push(Listed { what: what.clone(), wants: wants.base(), at, page, cursors: cursors.clone(), wants_more: false })
+    o.lists.push(Listed { what: what.clone(), wants: wants.base(), at, page, cursors: cursors.clone(), chunks: wants.chunks })
     o.revision += 1
 }
 
@@ -437,7 +440,8 @@ priv fn all_pulls(of_repos: bool, wants: Needed, homes: Homes) -> (data.PullsPag
     let (out, known, cursors): (data.PullsPage, Set<str>, Vec<PullCursor>) = (data.PullsPage {}, Set.new(), [])
     let limit: u64 = if wants.chunk_size == 0 { data.DEFAULT_REVIEW_CHUNK.to_u64() } else { wants.chunk_size }
     if wants.is_more {
-        for c in wants.cursors {
+        for i in 0..wants.cursors.len() {
+            let c: PullCursor = wants.cursors[i].clone()
             match (try outside.GitHub.search_chunk(c.query, limit, .Some(c.cursor.clone()))) {
                 .Ok(found) => {
                     let rows: Vec<data.PullRow> = [data.PullRow { pull: pull.clone() } for pull in found.pulls if pull.state == .Open && known.insert(data.pull_key(pull.url))]
@@ -445,9 +449,13 @@ priv fn all_pulls(of_repos: bool, wants: Needed, homes: Homes) -> (data.PullsPag
                     if of_repos { out.repos.push(data.RepoPulls { repo: c.repo.clone(), is_cut: found.has_more || found.why.is_some(), pulls: rows }) } else {
                         for row in rows { out.rest.push(row.clone()) }
                     }
-                    if found.why is .Some(why) { if is_no_use(mut out, why) { out.has_more = !cursors.is_empty(); return (out, cursors) } }
+                    if found.why is .Some(why) { if is_no_use(mut out, why) { cursors.append_move(wants.cursors[i + 1..].to_vec()); break } }
                 }
-                .Err(why) => if is_no_use(mut out, why) { out.has_more = !cursors.is_empty(); return (out, cursors) }
+                // Where it stopped is kept, or the rest could only be had by reading all of it again.
+                .Err(why) => {
+                    cursors.push(c)
+                    if is_no_use(mut out, why) { cursors.append_move(wants.cursors[i + 1..].to_vec()); break }
+                }
             }
         }
         out.has_more = !cursors.is_empty()
@@ -458,7 +466,7 @@ priv fn all_pulls(of_repos: bool, wants: Needed, homes: Homes) -> (data.PullsPag
         let repo: str = if of_repos { (try outside.GitHub.repo(homes.whole(one))).ok() ?? { continue } } else { "" }
         if of_repos && out.repos.any({ r => std.text.eq_ignore_ascii_case(r.repo, repo) }) { continue }
         let query: str = if of_repos { repo_query(repo, wants.review_scope, wants.review_filter) } else { one.clone() }
-        match (try outside.GitHub.search_chunk(query, limit, .None)) {
+        match (try outside.GitHub.search_chunk(query, limit * wants.chunks, .None)) {
             .Ok(found) => {
                 let rows: Vec<data.PullRow> = [data.PullRow { pull: pull.clone() } for pull in found.pulls if pull.state == .Open && known.insert(data.pull_key(pull.url))]
                 let more: bool = found.has_more || found.pulls.len() >= MOST_FOUND
