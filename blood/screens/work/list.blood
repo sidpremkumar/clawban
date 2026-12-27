@@ -127,7 +127,7 @@ priv fn draw_item(mut v: ui.View<In>, s: Work, item: Item, t: kit.Theme) {
         v.stack("line", ui.Box { h: kit.pt(t.scaled(22.0) + 12.0) }) { mut v =>
             kit.pressable(mut v, "${item.title}, ${item.stands.state.label()}", kit.RowLook {}, t, .Open(item.subject))
             kit.row_face(mut v, 8.0, 10.0) { mut v =>
-                kit.dot(mut v, "dot", 7.0, t.color(item.stands.state.tone()))
+                kit.dot(mut v, "dot", 7.0, t.color(item.stands.state.tone(t)))
                 v.row("words", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                     kit.one_line(mut v, "title", item.title, t.words(mut v, .Body, .Text))
                     // Only what may be long shares the room with the title, so that all short words and pills end at the right.
@@ -145,7 +145,7 @@ priv fn draw_item(mut v: ui.View<In>, s: Work, item: Item, t: kit.Theme) {
 }
 
 fn draw_pill(mut v: ui.View<In>, it: Stands, t: kit.Theme) {
-    kit.badge(mut v, "pill", base.first_chars(it.pill, 44), kit.BadgeLook { as_: .Pill, tint: if it.state is .NeedsYou { .Some(t.shade(.Amber)) } else { .None } }, t)
+    kit.badge(mut v, "pill", base.first_chars(it.pill, 44), kit.BadgeLook { as_: .Pill, tint: if it.state is .NeedsYou { .Some(t.asking()) } else { .None } }, t)
 }
 
 priv fn Work.board_name(s: Work, item: Item) -> str {

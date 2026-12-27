@@ -1,0 +1,172 @@
+/// Agent personas: the words that their agents get, a default model, what they are told about earlier work, and a medallion.
+namespace data
+
+/// Limits on user-configured personas kept in `settings.json`.
+pub const MOST_PERSONAS: u64 = 50
+pub const MAX_PERSONA_ID: u64 = 64
+pub const MAX_PERSONA_NAME: u64 = 80
+pub const MAX_PERSONA_ROLE: u64 = 120
+pub const MAX_PERSONA_PROMPT: u64 = 8_192
+pub const MAX_PERSONA_MODEL: u64 = 200
+
+/// What a persona's agents are told about earlier work. Every start has its own thread with either.
+@derive(std.Json, Copy, Eq, Show) @std.Json(rename_all: "camelCase")
+pub enum PersonaLifecycle {
+    /// They keep to earlier decisions and conventions.
+    Persistent
+    /// They stay with their card alone.
+    ClonePerTask
+}
+
+pub fn PersonaLifecycle.title(l: PersonaLifecycle) -> str {
+    match l { .Persistent => "Persistent", .ClonePerTask => "Clone per task" }
+}
+
+pub fn PersonaLifecycle.word(l: PersonaLifecycle) -> str {
+    match l { .Persistent => "persistent", .ClonePerTask => "clonePerTask" }
+}
+
+pub fn PersonaLifecycle.about(l: PersonaLifecycle) -> str {
+    match l {
+        .Persistent => "Its agents are told to keep to earlier decisions and conventions. Every start still has its own thread."
+        .ClonePerTask => "Its agents are told to stay with their card alone. Every start has its own thread."
+    }
+}
+
+/// A named, reusable agent persona persisted in Settings and selectable when starting a card agent.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct AgentPersona {
+    pub id: str
+    pub name: str
+    pub role: str = ""
+    pub prompt_core: str = ""
+    @std.Json(omit_empty: true) pub model: Option<T3Model> = .None
+    pub lifecycle: PersonaLifecycle = .ClonePerTask
+    pub avatar_seed: u32 = 1
+    pub accent: str = "#6366F1"
+    /// Kept as it is: nothing starts or goes on in it yet.
+    @std.Json(omit_empty: true, rename: "persistentThreadID") pub persistent_thread_id: Option<base.TextId<base.of.Thread>> = .None
+}
+
+/// Built-in starter presets offered out of the box before the user customizes their personas.
+pub fn starter_personas() -> Vec<AgentPersona> {
+    [
+        AgentPersona {
+            id: "architect"
+            name: "Architect"
+            role: "Systems & design lead"
+            prompt_core: "Think from first principles about component boundaries, data flow, failure modes, and invariants before editing code. Keep interfaces narrow, preserve existing contracts, and state trade-offs clearly."
+            model: .None
+            lifecycle: .Persistent
+            avatar_seed: 101
+            accent: "#6366F1"
+        }
+        AgentPersona {
+            id: "reviewer"
+            name: "Reviewer"
+            role: "Correctness & edge-case auditor"
+            prompt_core: "Audit changes for bugs, race conditions, security gaps, missing edge cases, and weak tests. Cite exact files and line numbers, prioritize blocking issues first, and verify fixes with concrete checks."
+            model: .None
+            lifecycle: .ClonePerTask
+            avatar_seed: 207
+            accent: "#06B6D4"
+        }
+        AgentPersona {
+            id: "ui-craft"
+            name: "UI Craft"
+            role: "Interface & motion engineer"
+            prompt_core: "Craft crisp, high-contrast interfaces with disciplined typography, Retina-sharp rendering, 0% idle GPU motion, and full Reduce Motion and Dark/Light mode parity. Prefer tactile clarity over decorative noise."
+            model: .None
+            lifecycle: .ClonePerTask
+            avatar_seed: 313
+            accent: "#A855F7"
+        }
+    ]
+}
+
+/// The colours that Settings offers for a medallion.
+pub const PERSONA_ACCENTS: [(str, str); 7] = [
+    ("#6366F1", "Indigo"), ("#06B6D4", "Cyan"), ("#A855F7", "Purple"), ("#3B82F6", "Blue")
+    ("#22C55E", "Green"), ("#F59E0B", "Amber"), ("#EF4444", "Red")
+]
+
+/// Whether `id` is a safe persona slug: lowercase/uppercase ASCII letters, digits, hyphens or underscores, starting with an alphanumeric character.
+pub fn is_persona_id(id: str) -> bool {
+    if id.is_empty() || id.len() > MAX_PERSONA_ID { return false }
+    let first: u8 = id.byte(0)
+    if !std.text.is_ascii_alnum(first) { return false }
+    for b in std.bytes.of_str(id) {
+        if !(std.text.is_ascii_alnum(b) || b == '-' || b == '_') { return false }
+    }
+    true
+}
+
+/// Turns a human name into a valid persona slug, falling back to `"persona"` when no alphanumeric characters remain.
+pub fn persona_slug(name: str) -> str {
+    let out: str = ""
+    let low: str = std.text.lower(name.trim())
+    for i in 0..low.len() {
+        let b: u8 = low.byte(i)
+        if std.text.is_ascii_alnum(b) { out.push(low[i..i + 1]) }
+        else if !out.is_empty() && !out.ends_with("-") { out.push("-") }
+    }
+    while out.ends_with("-") { out = out[..out.len() - 1].clone() }
+    if out.len() > MAX_PERSONA_ID { out = out[..MAX_PERSONA_ID].clone() }
+    if out.is_empty() { "persona" } else { out }
+}
+
+/// Validates a single persona before saving. Returns `.Err(reason)` on invalid fields.
+pub fn validate_persona(p: AgentPersona) -> Result<(), str> {
+    if !is_persona_id(p.id) { return .Err("Persona id must be 1–64 letters, digits, hyphens or underscores.") }
+    let name: str = p.name.trim()
+    if name.is_empty() || name.len() > MAX_PERSONA_NAME || base.printable(name) != name {
+        return .Err("Persona name must be 1–80 printable characters.")
+    }
+    if p.role.len() > MAX_PERSONA_ROLE || base.printable(p.role) != p.role {
+        return .Err("Persona role must be at most 120 printable characters.")
+    }
+    if p.prompt_core.len() > MAX_PERSONA_PROMPT {
+        return .Err("Persona prompt core must be at most 8,192 characters.")
+    }
+    // The agent would follow what nobody sees who reads them.
+    if base.printable(p.prompt_core) != p.prompt_core {
+        return .Err("Persona prompt core has hidden characters. Take them out first.")
+    }
+    if !p.accent.is_empty() && base.hex_color(p.accent).is_none() {
+        return .Err("Persona accent must be a hex color like #6366F1.")
+    }
+    if p.model is .Some(m) {
+        if m.provider.trim().is_empty() || m.model.trim().is_empty() {
+            return .Err("Persona model requires both provider and model.")
+        }
+        for name in [m.provider.clone(), m.model.clone()] {
+            if name.len() > MAX_PERSONA_MODEL || base.in_a_line(name) != name || base.printable(name) != name { return .Err("Persona model must be the name of a model.") }
+        }
+    }
+    if p.persistent_thread_id is .Some(tid) && tid.text.trim().is_empty() {
+        return .Err("Persistent thread id cannot be blank.")
+    }
+    .Ok(())
+}
+
+/// Validates a full persona list (count limit, unique case-insensitive ids, and per-item rules).
+pub fn validate_personas(items: Vec<AgentPersona>) -> Result<(), str> {
+    if items.len() > MOST_PERSONAS { return .Err("Clawban holds at most $MOST_PERSONAS agent personas.") }
+    let seen: Set<str> = Set.new()
+    for p in items {
+        validate_persona(p)?
+        if !seen.insert(std.text.lower(p.id)) { return .Err("Duplicate persona id \"${p.id}\".") }
+    }
+    .Ok(())
+}
+
+/// Prompt section injected when a card agent starts with a persona.
+pub fn persona_prompt_section(p: AgentPersona) -> str {
+    let head: str = if p.role.trim().is_empty() { "## Persona: ${p.name.trim()}" } else { "## Persona: ${p.name.trim()} (${p.role.trim()})" }
+    let mode: str = match p.lifecycle {
+        .Persistent => "Lifecycle: Persistent (this thread is new, so read the earlier decisions and conventions in the card, the board and the repository, and keep to them)."
+        .ClonePerTask => "Lifecycle: ClonePerTask (stay with this card's scope and deliverables)."
+    }
+    let core: str = p.prompt_core.trim()
+    if core.is_empty() { "$head\n\n$mode" } else { "$head\n\n$mode\n\n$core" }
+}

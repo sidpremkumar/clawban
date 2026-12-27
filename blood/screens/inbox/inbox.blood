@@ -45,12 +45,14 @@ pub enum In {
     Page { pick: kit.Pick }
     Crew { what: CrewIn }
     Copied { turn: u64 }
+    /// What settles one of `needs`.
+    Act { key: str, act: screens.sent.Act }
 }
 
-@derive(Copy, Eq) enum Group { Agents, Minion, Review }
+@derive(Copy, Eq) enum Group { Agents, Needs, Minion, Review }
 
 /// A line of a list. `at` is the place in `agents` or in `rows`.
-@derive(Copy, Eq) enum Line { Heading { of: Group, count: u64 }, Agent { at: u64 }, Item { at: u64 }, Nothing, Fold { count: u64 }, Settled { at: u64 } }
+@derive(Copy, Eq) enum Line { Heading { of: Group, count: u64 }, Agent { at: u64 }, Need { at: u64 }, Item { at: u64 }, Nothing, Fold { count: u64 }, Settled { at: u64 } }
 
 struct List { lines: Vec<Line> = [], scroll: kit.Scroll }
 
@@ -66,6 +68,11 @@ pub struct Inbox {
     cards: Vec<data.CardRow> = []
     /// The cards whose agent waits, the longest wait first.
     agents: Vec<data.CardRow> = []
+    /// The rest of what waits on the user on every board, from the one walk that counts it: missions' questions, plans and Continues,
+    /// what agents finished, failed agents and pull requests to review. `needs` are this board's, in the order to take them.
+    all_needs: Vec<data.ActionItem> = []
+    needs: Vec<data.ActionItem> = []
+    has_needs: bool = false
     /// What they ask, once their pages are here.
     asks: Vec<(base.Id<base.of.Card>, Vec<data.Request>)> = []
     /// Whether the board's items and its cards are here yet. Until then nobody knows what isn't asked any more.
@@ -159,8 +166,7 @@ pub fn Inbox.take(mut s: Inbox, page: data.Page) {
             if s.board != .Some(it.board.id) { return }
             s.cards = it.cards.clone()
             s.has_cards = true
-            s.agents = [card.clone() for card in it.cards if card.needs == .Some(.Answer)]
-            s.agents.sort_by { a, b => since(a).cmp(since(b)) }
+            let _ = s.sees_agents()
             s.crew.captain = it.board.captain.is_some()
             s.crew_orders()
             s.sent.news("agent-")
@@ -177,21 +183,53 @@ pub fn Inbox.take(mut s: Inbox, page: data.Page) {
 /// Takes the page of the message board. It doesn't say whose it is: `of` is the board it was read for.
 pub fn Inbox.take_missions(mut s: Inbox, of: base.Id<base.of.Board>, page: data.MissionsPage) { if s.board == .Some(of) { s.crew_takes(page) } }
 
-/// The time now, for how long ago something came.
-pub fn Inbox.look(mut s: Inbox, now: base.Moment) { s.now = now }
+/// The time now, for how long ago something came, and what a coordinator has given over to the user since.
+pub fn Inbox.look(mut s: Inbox, now: base.Moment) {
+    s.now = now
+    let other = s.sees_agents()
+    if other || s.board_needs() != s.needs { s.relist() }
+}
+
+/// The agents that ask the user now, the longest first. One that a coordinator has is the user's only once that takes too long. True when they are others.
+priv fn Inbox.sees_agents(mut s: Inbox) -> bool {
+    let now: Vec<data.CardRow> = [card.clone() for card in s.cards if card.asks(s.now) == .Some(.Answer)]
+    now.sort_by { a, b => since(a).cmp(since(b)) }
+    if now == s.agents { return false }
+    s.agents = move now
+    true
+}
+
+/// Takes all that waits on the user. What the inbox shows already, its own items and the agents with a question, it leaves out.
+pub fn Inbox.take_needs(mut s: Inbox, page: data.NeedsYouPage) {
+    s.all_needs = page.items.clone()
+    s.has_needs = true
+    s.sent.news("need-")
+    s.relist()
+}
+
+priv fn Inbox.board_needs(s: Inbox) -> Vec<data.ActionItem> {
+    let .Some(board) = s.board else { return [] }
+    [item.clone() for item in s.all_needs if item.board_id == .Some(board) && item.waits(s.now) && is_more(item.what)]
+}
+
+/// Whether the inbox has no other line for it.
+fn is_more(what: data.Waits) -> bool { match what { .Inbox(_) => false, .Card { row, .. } => row.needs != .Some(.Answer), _ => true } }
 
 fn is_held(row: data.InboxRow) -> bool { row.item.discussed_at.is_some() && row.item.resolved_at.is_none() }
 priv fn since(card: data.CardRow) -> i64 { if card.waiting_since is .Some(at) { at.ms } else { std.i64.MAX } }
 
 fn item_key(row: data.InboxRow) -> str { "inbox-${row.board.text()}-${row.item.id.text}" }
 fn agent_key(card: data.CardRow) -> str { "agent-${card.board.text()}-${card.id.text()}" }
+fn need_key(item: data.ActionItem) -> str { "need-${if item.board_id is .Some(board) { board.text() } else { "" }}-${item.id.subject}@${item.id.generation}" }
 
 fn Inbox.item(s: Inbox, key: str) -> Option<data.InboxRow> { s.rows.find { row => row.item.resolved_at.is_none() && item_key(row) == key } }
 fn Inbox.agent(s: Inbox, key: str) -> Option<data.CardRow> { s.agents.find { card => agent_key(card) == key } }
-priv fn Inbox.has(s: Inbox, key: str) -> bool { s.item(key).is_some() || s.agent(key).is_some() || key == s.crew_key() }
+fn Inbox.need(s: Inbox, key: str) -> Option<data.ActionItem> { s.needs.find { item => need_key(item) == key } }
+priv fn Inbox.has(s: Inbox, key: str) -> bool { s.item(key).is_some() || s.agent(key).is_some() || s.need(key).is_some() || key == s.crew_key() }
 
 /// What is asked there. None too for an agent whose question isn't known here.
 fn Inbox.ask(s: Inbox, key: str) -> Option<screens.sent.Ask> {
+    if s.need(key) is .Some(item) { return screens.sent.question_ask(item.what) }
     if s.agent(key) is .Some(card) { return if s.asks.find({ one => one.0 == card.id }) is .Some(it) { screens.sent.ask_of(it.1, card.thread) } else { .None } }
     let row = s.item(key)?
     let pick: Option<u64> = if row.item.pick is .Some(at) { .Some(at.to_u64()) } else { .None }
@@ -208,23 +246,26 @@ fn Inbox.counts(s: Inbox) -> (u64, u64, u64) {
     (needs, mine.len() - held - needs, held)
 }
 
-/// What waits for the user, the agents with it.
-pub fn Inbox.waiting(s: Inbox) -> u64 { s.counts().0 + s.agents.len() }
+/// What waits for the user, the agents and the rest of what the board has with it.
+pub fn Inbox.waiting(s: Inbox) -> u64 { s.counts().0 + s.agents.len() + s.needs.len() }
 
 priv fn Inbox.relist(mut s: Inbox) {
+    s.needs = s.board_needs()
     let agents: Vec<Line> = [.Agent { at: i } for i in 0..s.agents.len()]
+    let needs: Vec<Line> = [.Need { at: i } for i in 0..s.needs.len()]
     let (mine, review, settled): (Vec<Line>, Vec<Line>, Vec<Line>) = ([], [], [])
     for i in 0..s.rows.len() {
         if s.rows[i].item.resolved_at.is_some() { settled.push(.Settled { at: i }) } else if s.rows[i].in_review { review.push(.Item { at: i }) } else { mine.push(.Item { at: i }) }
     }
     let (tab, tray): (Vec<Line>, Vec<Line>) = ([], [])
-    for (of, lines) in [(Group.Agents, agents.clone()), (.Minion, mine.clone()), (.Review, review)] {
+    for (of, lines) in [(Group.Agents, agents.clone()), (.Needs, needs.clone()), (.Minion, mine.clone()), (.Review, review)] {
         if lines.is_empty() { continue }
         tab.push(.Heading { of, count: lines.len() })
         tab.append_move(lines.clone())
     }
     if tab.is_empty() { tab.push(.Nothing) }
     tray.append_move(move agents)
+    tray.append_move(move needs)
     tray.append_move(move mine)
     settled.truncate(SETTLED)
     // A bar that only says "Hide resolved" has them right under it.
@@ -254,7 +295,7 @@ priv fn List.fill(mut l: List, move lines: Vec<Line>) {
 /// Whether that is on another board, or its page isn't here yet: nothing is known of it now.
 priv fn Inbox.is_elsewhere(s: Inbox, key: str) -> bool {
     let .Some(board) = s.board else { return true }
-    !key.contains(board.text()) || (key.starts_with("inbox-") && !s.has_items) || (key.starts_with("agent-") && !s.has_cards)
+    !key.contains(board.text()) || (key.starts_with("inbox-") && !s.has_items) || (key.starts_with("agent-") && !s.has_cards) || (key.starts_with("need-") && !s.has_needs)
 }
 
 /// Forgets what was typed for a question that doesn't wait any more, and a secret once another form is used.
@@ -269,7 +310,7 @@ priv fn Inbox.still_asks(s: Inbox, t: screens.sent.Typed) -> bool {
     !t.secret && s.agent(t.key) is .Some(card) && screens.sent.name_of(card.thread) == t.who
 }
 
-fn Inbox.key_at(s: Inbox, line: Line) -> str { match line { .Agent { at } => agent_key(s.agents[at]), .Item { at } => item_key(s.rows[at]), _ => "" } }
+fn Inbox.key_at(s: Inbox, line: Line) -> str { match line { .Agent { at } => agent_key(s.agents[at]), .Need { at } => need_key(s.needs[at]), .Item { at } => item_key(s.rows[at]), _ => "" } }
 
 priv fn Inbox.line_of(s: Inbox, lines: Vec<Line>) -> Option<u64> { if s.used == "" { .None } else { lines.view_of().find_index({ line => s.key_at(line) == s.used }) } }
 
@@ -329,6 +370,7 @@ pub fn Inbox.on(mut s: Inbox, move input: In, mut cmds: ui.Cmds<In>) {
             if pick.focus is .Some(at) { cmds.focus(at) }
         }
         .Crew { what } => s.on_crew(what, mut cmds)
+        .Act { key, act } => if s.need(key) is .Some(item) && screens.sent.command_of(act, item.what) is .Some(command) { s.asks_for(key, command) }
     }
 }
 
@@ -339,7 +381,9 @@ priv fn Inbox.heard(mut s: Inbox, key: str, ask: str, move what: kit.FormIn) {
     if s.ask(key) is .Some(it) && it.id == ask {
         s.use_form(key)
         let .Some(said) = s.sent.hears(key, it, move what) else { return }
-        if s.agent(key) is .Some(card) && card.thread is .Some(thread) {
+        if s.need(key) is .Some(item) {
+            if screens.sent.answer_of(item.what, said) is .Some(command) { s.asks_for(key, command, ask) }
+        } else if s.agent(key) is .Some(card) && card.thread is .Some(thread) {
             s.asks_for(key, .Agent(.Answer { thread: thread.clone(), request: ask.clone(), picked: said.picked, text: said.text, each: said.each }), ask, it.kind == .Secret)
         } else if s.item(key) is .Some(row) {
             let answer = if said.picked.is_empty() { said.text ?? "" } else { said.picked[0].clone() }

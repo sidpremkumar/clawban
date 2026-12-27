@@ -67,7 +67,13 @@ layer Saves(is_full: bool): engine.Keeper {
     fn save(home: str, boards: json.Kept<data.Workspace>) -> Option<str> fails { data.Refused } { .None }
     fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused } { if is_full { fail data.Refused { why: "The disk is full." } } }
     fn folder(home: str, which: engine.Which) -> files.Folder fails { data.Refused } { fail data.Refused { why: "None here." } }
-    fn put(home: str, which: engine.Which, name: str, bytes: [u8]) -> bool fails { data.Refused } { fail data.Refused { why: "Gone." } }
+    fn put(home: str, which: engine.Which, name: str, bytes: [u8]) fails { data.Refused } { fail data.Refused { why: "Gone." } }
+    fn doc(home: str, key: str) -> Option<Vec<u8>> fails { data.Refused } { fail data.Refused { why: "Gone." } }
+    fn keep(home: str, changes: Vec<store.Change>) fails { data.Refused } { fail data.Refused { why: "Gone." } }
+    fn journal(home: str, boards: Vec<base.Id<base.of.Board>>, last: Option<u64>) -> engine.Diaries { engine.Diaries {} }
+    fn add_rows(home: str, rows: Vec<data.JournalEntry>) fails { data.Refused } { fail data.Refused { why: "Gone." } }
+    fn set_rows(home: str, journal: store.Journal, board: base.Id<base.of.Board>) fails { data.Refused } { fail data.Refused { why: "Gone." } }
+    fn words(home: str) -> str fails { data.Refused } { fail data.Refused { why: "Gone." } }
     fn read(folder: files.Folder, name: str, most: u64) -> Option<Vec<u8>> fails { files.Failed } { fail files.Failed { doing: .Load, name: name.clone(), why: .Gone } }
     fn append(folder: files.Folder, name: str, entry: str, most: u64) fails { files.Failed } { fail files.Failed { doing: .Save, name: name.clone(), why: .Gone } }
     fn is_away(folder: files.Folder, name: str) -> bool fails { files.Failed } { fail files.Failed { doing: .Load, name: name.clone(), why: .Gone } }

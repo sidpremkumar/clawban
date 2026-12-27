@@ -11,6 +11,7 @@ pub extern service Composers {
     fn edit(host: u64, slot: u32, edit: u64, from: u64, to: u64, parts: [u8], caret: u64, fresh: u64) = "shell_composer_edit";
     fn looks(host: u64, slot: u32, looks: [u32]) = "shell_composer_looks";
     fn list(host: u64, slot: u32, open: u64) = "shell_composer_list";
+    fn select_all(host: u64, slot: u32) = "shell_composer_select_all";
     fn focus(host: u64, slot: u32) = "shell_composer_focus";
     fn heard(host: u64, slot: u32) -> u64 = "shell_composer_heard";
     fn text(host: u64, slot: u32, mut out: [u8]) -> u64 = "shell_composer_text";
@@ -61,6 +62,7 @@ pub fn compose(host: u64, slot: u32, order: kit.composer.Order) needs { Composer
         }
         .Looks { parts } => Composers.looks(host, slot, parts)
         .List { open } => Composers.list(host, slot, if open { 1 } else { 0 })
+        .SelectAll => Composers.select_all(host, slot)
         .Focus => Composers.focus(host, slot)
         .Close => Composers.close(host, slot)
         .Forget { .. } => {}

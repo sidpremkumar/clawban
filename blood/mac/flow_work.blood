@@ -5,8 +5,7 @@ namespace mac
 /// What Work needs of the window besides its own state.
 struct AtWork {
     screen: screens.work.Work
-    /// By the number of a command here, Work's own number for it, and the columns' own.
-    asked: Vec<(u64, u64)> = []
+    /// By the number of a command here, the columns' own number for it.
     moved: Vec<(u64, u64)> = []
     /// Lists of labels that are being read, each by the number of its order.
     labels: Vec<(u64, str)> = []
@@ -16,7 +15,9 @@ struct AtWork {
 /// `at` is the scope of all screens.
 fn AtWork.new(at: ui.Id) -> AtWork {
     let site = screens.board.Site { now: screens.board.Now { at: base.Moment { ms: 0 } }, theme: kit.Theme.new(.Dark) }
-    AtWork { screen: screens.work.Work.new(at.child("rest").child("middle").child("work").child("all"), ui.key("mac").child("work_over").child("all").child("columns").child("all"), site) }
+    let screen = screens.work.Work.new(at.child("rest").child("middle").child("work").child("all"), ui.key("mac").child("work_over").child("all").child("columns").child("all"), site)
+    screen.columns.board.slot = TITLE_SLOT + 1
+    AtWork { screen: move screen }
 }
 
 fn Mac.ask_work(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut Window, mut ui.Cmds<screens.work.In>|) {
@@ -38,7 +39,7 @@ fn Mac.heed_work(mut a: Mac, msg: Msg, mut cmds: ui.Cmds<Msg>) {
     if a.window.side.on is .Work {
         if a.window.work.themed != a.window.cards.themed {
             a.window.work.themed = a.window.cards.themed
-            a.window.work.screen.columns.site.theme = a.window.cards.screen.site.theme.clone()
+            a.window.work.screen.columns.takes_theme(a.window.cards.screen.site.theme)
         }
         a.window.work.screen.columns.site.look = a.window.cards.look.clone()
         a.window.work.screen.columns.board.less_motion = a.window.cards.screen.board.less_motion
@@ -51,28 +52,42 @@ fn Mac.heed_work(mut a: Mac, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         match out {
             .Do { n, command } => {
                 a.window.act(command.clone())
-                a.window.work.asked.push((a.window.count, n))
+                a.window.owes(.Work, n)
             }
             .Show(place) => a.window.leaves_work(place)
             .Say { text } => a.window.chats.asks.push(.Say { text: text.clone() })
             .Try(act) => a.on_tryit(act)
         }
     }
-    for out in std.mem.replace(mut a.window.work.screen.columns.outs, []) { a.window.heed_column(out) }
+    a.window.heed_columns()
 }
+
+/// The app quits: a name that is typed in a column is kept.
+fn Mac.puts_down_columns(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    a.ask_columns(mut cmds) { mut s, mut asked => s.put_down(mut asked) }
+    a.window.heed_columns()
+}
+
+priv fn Window.heed_columns(mut w: Window) { for out in std.mem.replace(mut w.work.screen.columns.outs, []) { w.heed_column(out) } }
 
 priv fn Window.leaves_work(mut w: Window, place: screens.work.Place) {
     match place {
         .Card(id) => w.heads(.Some(.Card(id)))
         .Chat(id) => w.heads(.Some(.Card(id)), .Some(.Agent(id)))
-        .Mission { board, mission } => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))
+        // The workbench is a mission's home.
+        .Mission { board, mission } => {
+            w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))
+            w.missions.to_bench = true
+        }
         .Captain(board) => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)))
         .Page { url } => w.open_web(url)
     }
 }
 
 /// A card opens its page here. All that needs the board around it, such as a new session in a column, leads to the board.
-priv fn Window.heed_column(mut w: Window, out: screens.board.Out) {
+fn Window.heed_column(mut w: Window, out: screens.board.Out) {
+    // Also once no board is on show: then it closes.
+    if out is .Box { slot, order } { return w.chats.asks.push(.Box { win: .Main, slot, order: order.clone() }) }
     let Some(board) = w.work.screen.shown_board() else { return }
     match out {
         .Do { n, command } => {
@@ -92,7 +107,9 @@ priv fn Window.heed_column(mut w: Window, out: screens.board.Out) {
         .Labels { pull } => w.work.labels.push((w.asks_anew(.Sources(.PullLabels { pull: pull.clone() })), pull.clone()))
         .Go(.Card(id)) => w.work.screen.opens(.Card(id))
         .Go(.Chat(id)) => w.leaves_work(.Chat(id))
+        .Go(.Inbox) => w.heads(.Some(.Board(board)), .Some(.Tab(.Inbox)))
         .Go(_) => w.heads(.Some(.Board(board)))
+        .Box { .. } => ()
     }
 }
 
@@ -114,12 +131,6 @@ fn Mac.work_came(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
         }
         _ => ()
     }
-}
-
-/// How a command ended. True when it was Work's and Work says why. What the columns moved is said by the window.
-fn Window.work_went(mut w: Window, n: u64, how: Ended) -> bool {
-    let .Some(own) = take_own(mut w.work.asked, n) else { return false }
-    w.work.screen.went(own, how.plain())
 }
 
 fn draw_work(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {

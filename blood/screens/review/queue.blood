@@ -20,6 +20,10 @@ pub enum QueueIn {
     /// "Add a PR", what the board searches for, and the question before it is no review board any more.
     Add
     Settings
+    /// Loads the next chunk of pull requests for this review board.
+    LoadMore
+    /// Turns Reviews back on from the disabled state.
+    Enable
 }
 
 /// `y` is in the window.
@@ -44,6 +48,8 @@ pub struct Queue {
     pub zone_minutes: i64 = 0
     /// Whose open threads are counted, from the user's settings.
     pub bots: Vec<str> = []
+    /// Whether Reviews is enabled in settings.
+    pub enabled: bool = true
     pub outs: Vec<Wish> = []
     board: Option<base.Id<base.of.Board>> = .None
     config: data.ReviewConfig = data.ReviewConfig {}
@@ -51,6 +57,7 @@ pub struct Queue {
     cards: Vec<data.ReviewPr> = []
     page: Option<data.PullsPage> = .None
     why: str = ""
+    is_loading_more: bool = false
     /// The one on show, as `owner/repo#12`. The search may hide its row.
     on: str = ""
     /// Those picked here that the board hasn't said back yet.
@@ -108,11 +115,14 @@ pub fn Queue.has_draft(s: Queue) -> bool { if s.form is .Some(open) { open.1.has
 
 /// The engine's pages for it. A review link of Linear's is looked up on GitHub.
 pub fn Queue.reads(s: Queue) -> Vec<data.Read> {
+    if !s.enabled { return [] }
     let out: Vec<data.Read> = []
     if s.board is .Some(board) { out.push(.Pulls(board)) }
     if s.form is .Some((_, .Add(add))) && add.looks != "" { out.push(.Pull(add.looks.clone())) }
     out
 }
+
+fn Queue.has_more(s: Queue) -> bool { if s.page is .Some(page) { page.has_more } else { false } }
 
 /// Takes the board on show again. Another one begins anew, but for a form that is open.
 pub fn Queue.show(mut s: Queue, page: data.BoardPage) {
@@ -123,7 +133,7 @@ pub fn Queue.show(mut s: Queue, page: data.BoardPage) {
     }
     let picked: str = if review.value.selected is .Some(pr) { name_of(pr.value) } else { "" }
     if s.board != .Some(page.board.id) {
-        let fresh = Queue { now: s.now, zone_minutes: s.zone_minutes, bots: s.bots.clone(), form: s.form.clone(), board: .Some(page.board.id), on: picked.clone(), ..Queue.new(s.at, s.above) }
+        let fresh = Queue { now: s.now, zone_minutes: s.zone_minutes, bots: s.bots.clone(), enabled: s.enabled, form: s.form.clone(), board: .Some(page.board.id), on: picked.clone(), ..Queue.new(s.at, s.above) }
         fresh.outs = std.mem.replace(mut s.outs, [])
         s = move fresh
     } else if s.picks.view_of().find_index({ one => one == picked }) is .Some(i) { s.picks = [one.clone() for one in s.picks[i + 1..]] } else if s.picks.is_empty() { s.on = picked }
@@ -148,6 +158,7 @@ pub fn Queue.take(mut s: Queue, what: data.Read, page: data.Page) {
     if what != data.Read.Pulls(s.board ?? { return }) || !(page is .Pulls(_)) { return }
     let .Pulls(all) = page else { return }
     s.why = ""
+    s.is_loading_more = false
     if s.page == .Some(all.clone()) { return }
     s.page = .Some(all.clone())
     s.settles()
@@ -161,6 +172,7 @@ pub fn Queue.refused(mut s: Queue, what: data.Read, why: str) -> bool {
     }
     if s.board is .Some(board) && what == .Pulls(board) {
         s.why = why.clone()
+        s.is_loading_more = false
         return true
     }
     false
@@ -168,17 +180,18 @@ pub fn Queue.refused(mut s: Queue, what: data.Read, why: str) -> bool {
 
 fn Queue.edit(mut s: Queue, move edit: data.ReviewEdit) { if s.board is .Some(board) { s.outs.push(.Do { n: 0, command: .Board(.Review { board, edit: move edit }) }) } }
 
+fn Queue.row_count(s: Queue) -> u64 { if s.page is .Some(page) { page.rest.len() } else { 0 } }
 fn Queue.rows(s: Queue) -> Vec<data.PullRow> { if s.page is .Some(page) { page.rest.clone() } else { [] } }
 
 /// After another page: the first is picked where none is, and the one on show counts as seen. The first queue a board ever has is seen as a
 /// whole, so that not everything begins as new.
 priv fn Queue.settles(mut s: Queue) {
     s.relist()
-    let rows = s.rows()
-    if rows.is_empty() { return }
-    if s.on == "" { s.picks_one(named_pull(rows[0].pull)) }
-    let (names, told): (Vec<str>, str) = if s.config.seen.is_empty() { ([named_pull(row.pull) for row in rows], "all") } else {
-        let .Some(row) = rows.find { row => named_pull(row.pull) == s.on } else { return }
+    let .Some(page) = s.page else { return }
+    if page.rest.is_empty() { return }
+    if s.on == "" { s.picks_one(named_pull(page.rest[0].pull)) }
+    let (names, told): (Vec<str>, str) = if s.config.seen.is_empty() { ([named_pull(row.pull) for row in page.rest], "all") } else {
+        let .Some(row) = page.rest.find { row => named_pull(row.pull) == s.on } else { return }
         if !s.is_new(row.pull) { return }
         ([s.on.clone()], "${s.on} ${if row.pull.updated_at is .Some(at) { at.ms } else { 0 }}")
     }
@@ -198,26 +211,43 @@ fn Queue.flags(s: Queue, p: data.Pull) -> bool { s.is_new(p) && named_pull(p) !=
 
 /// The repositories in their order, also those that the search leaves out.
 fn Queue.repos(s: Queue) -> Vec<str> {
-    let out: Vec<str> = []
-    for row in s.rows() { if !has(out, row.group) { out.push(row.group.clone()) } }
+    let (out, seen): (Vec<str>, std.Set<str>) = ([], std.Set.new())
+    if s.page is .Some(page) {
+        for row in page.rest { if seen.insert(std.text.lower(row.group)) { out.push(row.group.clone()) } }
+    }
     out
 }
 
-/// The lines again. What is typed looks into folded repositories too.
+/// The lines again in a single O(N) pass. What is typed looks into folded repositories too.
 fn Queue.relist(mut s: Queue) {
-    let (rows, words) = (s.rows(), [std.text.lower(word) for word in s.find.field.value.split(" ") if word != ""])
+    let words = [std.text.lower(word) for word in s.find.field.value.split(" ") if word != ""]
     let keys: Vec<Option<str>> = []
     s.lines = []
-    for repo in s.repos() {
-        let some = [i for i in 0..rows.len() if same(rows[i].group, repo) && fits(rows[i].pull, words)]
-        if some.is_empty() { continue }
-        let folded = words.is_empty() && has(s.config.collapsed_repos, repo)
-        s.lines.push(.Repo { repo: repo.clone(), count: some.len(), fresh: [i for i in some if s.flags(rows[i].pull)].len(), folded })
-        keys.push(.None)
-        if folded { continue }
-        for at in some {
-            s.lines.push(.Pull { at })
-            keys.push(.Some(named_pull(rows[at].pull)))
+    if s.page is .Some(page) {
+        let repo_order: Vec<(str, str)> = []
+        let by_repo: Map<str, Vec<u64>> = Map.new()
+        for i in 0..page.rest.len() {
+            let row: view data.PullRow = page.rest[i]
+            if !words.is_empty() && !fits(row.pull, words) { continue }
+            let low = std.text.lower(row.group)
+            let list = by_repo.remove(low) ?? { repo_order.push((row.group.clone(), low.clone())); [] }
+            list.push(i)
+            by_repo.insert(low, list)
+        }
+        let collapsed: std.Set<str> = std.Set.new()
+        if words.is_empty() { for r in s.config.collapsed_repos { let _ = collapsed.insert(std.text.lower(r)) } }
+        for (repo, low) in move repo_order {
+            let some = by_repo.remove(low) ?? continue
+            let folded = words.is_empty() && collapsed.contains(low)
+            let fresh: u64 = 0
+            for i in some { if s.flags(page.rest[i].pull) { fresh += 1 } }
+            s.lines.push(.Repo { repo: repo.clone(), count: some.len(), fresh, folded })
+            keys.push(.None)
+            if folded { continue }
+            for at in some {
+                s.lines.push(.Pull { at })
+                keys.push(.Some(named_pull(page.rest[at].pull)))
+            }
         }
     }
     s.find.rows.lay(keys, 56.0)
@@ -425,6 +455,11 @@ pub fn Queue.on(mut s: Queue, move input: QueueIn, mut cmds: ui.Cmds<QueueIn>) {
         .Haul { repo, what } => s.hauls(repo, what)
         .Add => s.begins(.Add(Adding {}), mut cmds)
         .Settings => s.begins(s.form_now(), mut cmds)
+        .LoadMore => if !s.is_loading_more && s.has_more() && s.board is .Some(board) {
+            s.is_loading_more = true
+            s.outs.push(.More(.Pulls(board)))
+        }
+        .Enable => s.outs.push(.Do { n: 0, command: .App(.Set { key: "review.enabled", value: "true" }) })
         .Form { what } => s.on_form(move what, mut cmds)
     }
 }

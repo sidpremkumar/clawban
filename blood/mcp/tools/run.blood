@@ -45,6 +45,7 @@ priv fn done(command: data.Command, answer: data.Answer) -> str {
     let out: str = match command {
         .Board(.Create { name, .. } | .CreateForProject { name, .. }) => "the board \"$name\" was made", .Board(.DueToday { .. }) => "the board for today was asked for"
         .Card(.Add { cards, .. }) => "${cards.len()} card(s) were added", .Card(.ImportIssue { issue, .. }) => "$issue was imported"
+        .Card(.RecordCheckpoint { .. }) => "the UI checkpoint was recorded"
         .Board(_) => "the board was changed", .Card(_) => "the card was changed"
         .Agent(.Start { .. }) => "an agent is starting on the card", .Agent(.Send { .. }) => "the message was sent to the agent", .Agent(.Import { thread, .. }) => "${thread.text} was imported"
         .Crew(.Start { seat, .. }) => if seat == .Minion { "a minion is starting" } else { "a captain is starting" }, .Crew(.Seat { thread, .. }) => if thread.is_some() { "the captain was set" } else { "the captain was removed" }
@@ -53,6 +54,7 @@ priv fn done(command: data.Command, answer: data.Answer) -> str {
         .Inbox(.Add { item, .. }) => "${item.id.text} was added to the user's inbox", .Inbox(.Discuss { item, .. }) => "${item.text} was taken out of the user's inbox count"
         .Inbox(.Withdraw { item, .. } | .Answer { item, .. } | .Dismiss { item, .. }) => "${item.text} was settled"
         .Canvas(.Publish { .. }) => "the canvas was published", .Canvas(.Delete { canvas, .. }) => "the canvas ${canvas.text} was deleted", .Canvas(.Draw { .. }) => "the canvas was drawn", .Canvas(_) => "the canvas was linked or unlinked"
+        .App(.Persona(.Save(p))) => "the persona \"${p.name}\" was saved", .App(.Persona(.Delete { id })) => "the persona \"$id\" was deleted"
         _ => "the change was made"
     }
     for place in answer.made {
@@ -100,12 +102,14 @@ priv fn do(call: Call) -> Said needs { data.Engine, std.sys.Clock } fails { data
         "board_status" => board_status(call)?
         "show_board" => show_board(call)?
         "open" => open(call)?
+        "navigate" => navigate(call)?
         "list_repos" => list_repos(call)?
         "list_t3_projects" => list_t3_projects(call)?
         "list_linear_teams" => list_linear_teams(call)?
         "list_linear_projects" => list_linear_projects(call)?
         "add_cards" => add_cards(call)?
         "update_card" => update_card(call)?
+        "ui_checkpoint" => ui_checkpoint(call)?
         "set_pr_labels" => set_pr_labels(call)?
         "import_linear_issue" => import_linear_issue(call)?
         "import_t3_thread" => import_t3_thread(call)?
@@ -139,6 +143,8 @@ priv fn do(call: Call) -> Said needs { data.Engine, std.sys.Clock } fails { data
         "tell_mate" => tell_mate(call)?
         "inbox" => inbox(call)?
         "usage" => usage(call)?
+        "hooks" => hooks(call)?
+        "personas" => personas(call)?
         "inbox_resolve" => inbox_resolve(call)?
         "canvas_publish" => canvas_publish(call)?
         "canvas_get" => canvas_get(call)?

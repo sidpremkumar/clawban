@@ -18,7 +18,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import facts
 
-GROUPS = 3
+# CLAWBAN_TEST_GROUPS=N for another number, to measure: each has its database, build/db/test-1 to -N.
+GROUPS = int(os.environ.get("CLAWBAN_TEST_GROUPS") or 3)
 # Seconds that the slowest packages took by themselves, and what any other takes. It only decides who goes with whom: when it is off, a run takes longer.
 TAKES = {"mac": 41, "work": 32, "engine": 21, "t3": 11, "store": 12, "shell": 11, "board": 11, "webtest": 10, "ios": 9, "update": 8, "engine.main": 7, "rex": 7}
 ANY = 5
@@ -38,7 +39,7 @@ def grouped(names):
 def named(text):
     """The tests of a source file, as Blood names them."""
     space = re.search(r"^namespace ([\w.#]+)", text, re.M)
-    return [f"{space[1] if space else ''}.{title}" for title in re.findall(r'^\s*test "((?:[^"\\]|\\.)*)"', text, re.M)]
+    return [f"{space[1] if space else ''}.{re.sub(r'\\([\"\\])', r'\1', title)}" for title in re.findall(r'^\s*test "((?:[^"\\]|\\.)*)"', text, re.M)]
 
 
 def compared(there, ran):

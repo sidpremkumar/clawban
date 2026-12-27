@@ -3,8 +3,12 @@ namespace github
 
 /// Most in one question.
 const BATCH: u64 = 20
-/// Most pages of 50 that a search reads.
+/// Most pull requests per GraphQL search page.
+const PAGE_SIZE: u64 = 50
+/// Most pages of 50 that an unchunked search reads.
 const PAGES: u64 = 10
+/// GitHub gives no more than these of any search.
+const MOST_GIVEN: u64 = 1_000
 const READING_MS: u64 = 30_000
 const FINDING_MS: u64 = 15_000
 const REVIEWING_MS: u64 = 90_000
@@ -96,40 +100,70 @@ fn read_branches(held: Shared<std.sync.Mutex<Held>>, folder: str, branches: Vec<
 /// What a search in GitHub's own words finds, or the pull requests whose addresses stand there, or the one that a review link of
 /// Linear's is about. It asks also while polling waits.
 fn read_search(held: Shared<std.sync.Mutex<Held>>, query: str) -> outside.FoundPulls needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    read_search_chunk(held, query, PAGES * PAGE_SIZE, .None)?
+}
+
+/// Chunked variant of `read_search`: fetches at most `limit` pull requests starting after `cursor`, setting `next_cursor` and `has_more`
+/// when GitHub reports additional pages.
+fn read_search_chunk(held: Shared<std.sync.Mutex<Held>>, query: str, limit: u64, cursor: Option<str>) -> outside.FoundPulls needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     let words = [word.clone() for word in query.trim().split_whitespace()]
     if words.is_empty() { return outside.FoundPulls {} }
     if words.all({ word => PullId.parse(word).is_some() }) { return read_named(held, words, "S", false)? }
     if data.title_in_review(query) is .Some(slug) { return outside.FoundPulls { pulls: read_titled(held, slug)? } }
     // Without that it would find issues as well.
     let asked = if query.contains("is:pr") || query.contains("type:pr") { query.trim().clone() } else { "is:pr ${query.trim()}" }
-    let found = search(held, asked, PAGES)?
+    let capped = std.num.min(std.num.max(limit, 1), MOST_GIVEN)
+    let found = search_limited(held, asked, capped, cursor)?
     whole(move found)?
 }
 
-priv fn search(held: Shared<std.sync.Mutex<Held>>, query: str, pages: u64) -> outside.FoundPulls needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+priv fn search_limited(held: Shared<std.sync.Mutex<Held>>, query: str, limit: u64, cursor: Option<str>) -> outside.FoundPulls needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     let found = outside.FoundPulls {}
-    let after = "null"
-    for _ in 0..pages {
-        let got = try ask(held, SEARCH, [("q", quoted(query)), ("after", after.clone())], true, REVIEWING_MS)
+    let from = cursor.clone()
+    let after = if cursor is .Some(c) { quoted(c) } else { "null" }
+    let left = limit
+    while left > 0 {
+        let take = std.num.min(left, PAGE_SIZE)
+        let got = try ask(held, SEARCH, [("q", quoted(query)), ("first", "$take"), ("after", after.clone())], true, REVIEWING_MS)
         if got is .Err(why) {
             found.why = .Some(why.clone())
+            // The rest can still be asked for from here.
+            found.has_more = from.is_some()
+            found.next_cursor = from
             break
         }
         let answer = got?
         // An issue comes back empty.
-        for node in nodes(answer.data, "search") { if pull_of(node, .None, answer.hides_checks) is .Some(pull) { found.pulls.push(pull) } }
+        let batch = nodes(answer.data, "search")
+        for node in batch { if pull_of(node, .None, answer.hides_checks) is .Some(pull) { found.pulls.push(pull) } }
         if answer.refused is .Some(why) { found.why = .Some(why) }
-        let next = next_in(answer.data, "search") ?? break
-        after = next
+        let raw_next = cursor_in(answer.data, "search")
+        let consumed = std.num.max(batch.len(), take)
+        left = left.saturating_sub(consumed)
+        let .Some(next) = raw_next else {
+            found.next_cursor = .None
+            found.has_more = false
+            break
+        }
+        if left == 0 {
+            found.next_cursor = .Some(next)
+            found.has_more = true
+            break
+        }
+        after = quoted(next)
+        from = .Some(next)
     }
     found
 }
 
-/// Where the list `key` goes on, ready for the next question.
-fn next_in(from: std.json.Value, key: str) -> Option<str> {
+/// The raw `endCursor` when `hasNextPage` is true.
+priv fn cursor_in(from: std.json.Value, key: str) -> Option<str> {
     let page = json.object_in(from.get_view(key)?, "pageInfo")?
-    if is_true(page, "hasNextPage") { .Some(quoted(json.text_in(page, "endCursor")?)) } else { .None }
+    if is_true(page, "hasNextPage") { json.text_in(page, "endCursor") } else { .None }
 }
+
+/// Where the list `key` goes on, ready for the next question.
+fn next_in(from: std.json.Value, key: str) -> Option<str> { .Some(quoted(cursor_in(from, key)?)) }
 
 /// Whether a title makes the same words, or the start of them: Linear cuts long ones.
 fn is_titled(slug: str, title: str) -> bool {
@@ -147,7 +181,7 @@ priv fn read_titled(held: Shared<std.sync.Mutex<Held>>, slug: str) -> Vec<data.P
     let few = std.text.join([word.clone() for word in words[..std.num.min(words.len(), 8)]], " ")
     let why: Option<outside.Failed> = .None
     for scope in ["involves:@me ", ""] {
-        let found = search(held, "is:pr $scope$few in:title", 1)?
+        let found = search_limited(held, "is:pr $scope$few in:title", PAGE_SIZE, .None)?
         if found.pulls.find({ p => is_titled(slug, p.title) }) is .Some(pull) { return [pull] }
         if why.is_none() { why = found.why.clone() }
     }

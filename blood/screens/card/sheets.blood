@@ -298,7 +298,7 @@ priv fn draw_switching(mut v: ui.View<SheetIn>, w: Switching, now: base.Moment, 
         let line = screens.pick.Line { key: one.id.text.clone(), title: title.clone(), under: under.clone(), spoken: "$title, ${is.state()}${if one.settled { ", settled" } else { "" }}, $under", help: "Double-click or press Return to switch the card to this thread" }
         screens.pick.line(mut v, line, w.finder.rows, t, { move what => SheetIn.Find { what: move what } }, { mut _v => }, { mut v =>
             if one.settled { kit.badge(mut v, "settled", "Settled", kit.BadgeLook {}, t) }
-            kit.badge(mut v, "is", is.state(), kit.BadgeLook { tint: if one.status is .Waiting { .Some(t.shade(.Amber)) } else if one.status.is_active() { .Some(t.shade(.Blue)) } else { .None } }, t)
+            kit.badge(mut v, "is", is.state(), kit.BadgeLook { tint: if one.status is .Waiting { .Some(t.asking()) } else if one.status.is_active() { .Some(t.shade(.Blue)) } else { .None } }, t)
         })
     }
 }

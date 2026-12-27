@@ -177,6 +177,12 @@ print("SEC_AND_5OF5_OK")
             assert snap1.flows.any({ f => f.path == "/api/order" && f.method == "POST" })
             assert snap1.flows.any({ f => f.path == "/api/save" && f.method == "POST" })
             assert snap1.flows.any({ f => f.path == "/api/events" && f.transport == "sse" })
+            // Every captured flow carries a positive start time relative to front-door start, in non-decreasing order for sequential requests.
+            let prev_start: f64 = 0.0
+            for f in snap1.flows {
+                assert f.start_ms > 0.0 && f.start_ms >= prev_start
+                prev_start = f.start_ms
+            }
 
             // 2. 20/20 deterministic HTTP/1.1 HoldUntil race + WebSocket upgrade/echo/CSRF + WS Drop rule!
             let hold_sched = """

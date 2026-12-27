@@ -96,7 +96,7 @@ test "the MCP server reads only what is named for it, and the app all of the res
     let query: CanvasQuery = CanvasQuery { datasource: "metrics" }
     let both: Vec<Read> = [
         .Boards, .Board(board()), .Card(card()), .Inbox(.None), .Missions(board()), .Bridge, .Pulls(board()), .Pull("p"), .Canvas { canvas: canvas(), minutes: 0 }, .Canvases { board: board() }
-        .Chat { thread: thread(), most: 1, before: .None }, .Search("w"), .Settings, .Query { query, minutes: 15 }, .Health, .Connections
+        .Chat { thread: thread(), most: 1, before: .None }, .Search("w"), .Settings, .Query { query, minutes: 15 }, .Health, .Connections, .Hooks { board: board(), card: .None }
     ]
     for from in [
         Source.Projects, .Repos, .Branches { folder: "/w" }, .Models(.T3), .Model { name: "m", provider: .None }, .Labels { folder: "/w" }, .Reviewers { pull: "p" }, .Panes, .DueIssues { overdue: false }
@@ -118,6 +118,7 @@ test "an agent gets only what a tool does" {
         .Card(.Together([.Edit { card: card(), edits: [.Notes("n")] }, .Move { card: card(), column: column(), before: .None }])),
         .Board(.CreateForProject { project: NewProject { name: "Beds" }, name: "Garden", columns: [], edits: [.Name("n")] }),
         .Card(.SetParent { card: card(), parent: .None }), .Card(.SetAutoMove { card: card(), on: true }),
+        .Card(.RecordCheckpoint { card: card(), label: "Dark header", image_path: "/tmp/shot.png", verdict: .Match }),
         .Card(.ImportIssue { board: board(), issue: "GAR-1", column: .None }),
         .Agent(.Settle { card: card(), settled: true, remove_worktree: false }), .Agent(.Send { thread: thread(), text: "t", deliver: .Steer }),
         .Agent(.Import { board: board(), thread: thread(), card: .None, column: .None, ticket: .None, hands_off: true }),
@@ -126,7 +127,7 @@ test "an agent gets only what a tool does" {
         .Mission(.Together([.Edit { mission: mission(), edits: [.Notes("n")] }, .Continue { mission: mission(), stage: .None }])),
         .Mission(.Cards { mission: mission(), add: [card()], remove: [] }), submit(), amend(), note(), .Inbox(.Discuss { board: board(), item: item(), on: true }),
         .Inbox(.Answer { board: board(), item: item(), answer: "a", on_own: false }), .Inbox(.Dismiss { board: board(), item: item(), on_own: true }),
-        .Canvas(.Unlink { board: board(), canvas: canvas() }), .App(.Open { at: .Board(board()) }),
+        .Canvas(.Unlink { board: board(), canvas: canvas() }), .App(.Open { at: .Board(board()) }), .App(.Navigate { target: .Home }),
     ]
     for command in open { assert command.has_tool() }
 
@@ -199,7 +200,7 @@ test "an agent gets only what a tool does" {
         .Mission(.SendBack { mission: mission(), plan_revision: .None, note: .None }),
         .Mission(.ResolveAmendment { mission: mission(), seq: 1, approved: true }),
         .Mission(.Rerun { mission: mission() }),
-        .Mission(.FinishAnyway { mission: mission() }),
+        .Mission(.FinishAnyway { mission: mission() }), .Mission(.MarkDone { mission: mission() }), .Mission(.Reopen { mission: mission() }), .Mission(.SetAutonomy { mission: mission(), autonomy: .RunToEnd }),
         .Mission(.Cancel { mission: mission(), delete_unstarted: false }),
         .Mission(.SyncToLinear { mission: mission(), on: true }),
         .Mission(.RequestReview { mission: mission() }),
@@ -220,7 +221,7 @@ test "an agent gets only what a tool does" {
         .App(.SetSecret { name: "n", value: .None }),
         .App(.SetSecret { name: LINEAR_KEY.clone(), value: .Some("made-up") }),
         .App(.SignIn),
-        .App(.EndSignIn), .App(.InstallHex),
+        .App(.EndSignIn),
         .App(.Recheck {}),
         .App(.SaveAgain),
         .App(.T3 { opens: true }),
@@ -234,7 +235,7 @@ test "an agent gets only what a tool does" {
         .App(.Tools { cli: .Claude, on: true }),
         .App(.RexHook { cli: .Codex, on: true }),
         .App(.Clove { folder: "/work/garden", on: true }),
-        .App(.Dictate { what: .Start }), .App(.Voice { what: .Allow { tool: "whisper-cli", path: "/bin/w", sha256: "ab" } }),
+        .App(.Dictate { what: .Ready }), .App(.Voice { what: .Allow { tool: "whisper-cli", path: "/bin/w", sha256: "ab" } }),
         .App(.Tools { cli: .Claude, on: true, of: .Hex }),
     ]
     for i in 0..refused.len() {
@@ -288,10 +289,10 @@ test "what is done outside before the answer takes long, and nothing else" {
     let long: Vec<Command> = [
         .Agent(.Start { card: card(), how: start() }), .Agent(.QuickTask { board: board(), column: .None, ticket: .None, hands_off: false, how: start() })
         .Crew(.Start { board: board(), seat: .Captain, how: start() }), .Crew(.Replace { board: board(), seat: .Captain })
-        .Canvas(.Draw { board: board(), canvas: canvas(), path: .None, width: 1, scale: 1, pull: .None }), .App(.SignIn), .App(.EndSignIn), .App(.InstallHex), .App(.Recheck {}), .App(.FetchIcon { url: "https://example.com/a.png" }), .App(.SetSecret { name: "n", value: .None })
+        .Canvas(.Draw { board: board(), canvas: canvas(), path: .None, width: 1, scale: 1, pull: .None }), .App(.SignIn), .App(.EndSignIn), .App(.Recheck {}), .App(.FetchIcon { url: "https://example.com/a.png" }), .App(.SetSecret { name: "n", value: .None })
         .Agent(.Unsend { thread: thread(), message: "m" }), .Agent(.Push { thread: thread(), message: "m", deliver: .Steer }), .Agent(.Answer { thread: thread(), request: "r", picked: [], text: .None }), .Agent(.Stop { thread: thread() })
         .Agent(.Show { thread: thread() }), .Agent(.LookAgain { thread: thread() }), .Agent(.SetModel { thread: thread(), model: T3Model { model: "m", provider: "p" } }), .Agent(.Rename { thread: thread(), title: .None }), .Agent(.Settle { card: card(), settled: true, remove_worktree: false }), .Agent(.Detach { card: card() })
-        .Agent(.Send { thread: thread(), text: "t", deliver: .Steer }), .App(.Tools { cli: .Claude, on: true }), .App(.RexHook { cli: .Claude, on: true }), .App(.Clove { folder: "/w", on: true }), .App(.Dictate { what: .Stop })
+        .Agent(.Send { thread: thread(), text: "t", deliver: .Steer }), .App(.Tools { cli: .Claude, on: true }), .App(.RexHook { cli: .Claude, on: true }), .App(.Clove { folder: "/w", on: true }), .App(.Dictate { what: .Write })
         .App(.T3 { opens: false }), .App(.ConnectT3), .App(.ConfirmGrafana { address: "a" }), .App(.AddRepo { folder: "/w" })
         .Board(.Sweep { board: board(), picks: [] }), new_board(web), board_edit(web), .Board(.CreateForProject { project: NewProject { name: "Garden" }, name: "Garden", columns: [], edits: [] })
         .Board(.Edit { board: board(), edits: [mac.clone(), web.clone()] }), act(.Comment { text: PublicDraft.new("t") }), act(.Resolve { thread: "t", resolved: true }), act(.Labels { add: ["a"], remove: [] })
@@ -299,7 +300,7 @@ test "what is done outside before the answer takes long, and nothing else" {
         act(.Review { head: "h", verdict: .Approve, text: PublicDraft.new(""), comments: [] }), act(.Reply { thread: "t", text: PublicDraft.new("t") }), act(.Reviewers { add: ["a"], remove: [] }), act(.RerunFailed { check: "c" })
     ]
     for one in long { assert one.takes_long() }
-    for one in [board_edit(mac), .Board(.Edit { board: board(), edits: [web, mac] }), note(), amend(), submit(), new_board(.Name("Garden")), .Pull(.Watch { board: board(), pull: "p", thread: .None, why: .None }), .Pull(.Unwatch { board: board(), pull: "p", thread: .None }), .App(.Look { at: .None }), .Agent(.ResetLoop { card: card() }), .Card(.CreateTicket { card: card() })] { assert !one.takes_long() }
+    for one in [board_edit(mac), .Board(.Edit { board: board(), edits: [web, mac] }), note(), amend(), submit(), new_board(.Name("Garden")), .Pull(.Watch { board: board(), pull: "p", thread: .None, why: .None }), .Pull(.Unwatch { board: board(), pull: "p", thread: .None }), .App(.Look { at: .None }), .App(.Navigate { target: .Home }), .Agent(.ResetLoop { card: card() }), .Card(.CreateTicket { card: card() })] { assert !one.takes_long() }
 }
 
 test "a debug text is for the app alone, and what says of a worktree that its forks stay is no in an older message" {

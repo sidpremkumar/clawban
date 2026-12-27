@@ -2,26 +2,9 @@
 /// never two that could write the same file.
 namespace missions
 
-/// What counts of a review: the worst of its own verdict and its lenses'.
-fn effective(review: data.Review) -> data.Verdict {
-    let out: data.Verdict = review.verdict
-    for lens in review.lenses {
-        if lens.value.verdict == .Blocked || (lens.value.verdict == .NeedsWork && out == .Pass) { out = lens.value.verdict }
-    }
-    out
-}
-
-/// The review is of the plan as it is. A mission from before plans had revisions counts any.
-fn is_reviewed(m: data.Mission) -> bool {
-    m.review is .Some(review) && (m.plan_revision.is_none() || review.value.plan_revision == m.plan_revision)
-}
-
-/// Whether the user may approve. With a minion on the board they wait for its review or say that they don't; nobody goes
-/// ahead of one that blocks.
 fn check_approval(m: data.Mission, board: data.Board, skip_review: bool) fails { data.Refused } {
-    if m.phase != .Approve || m.stages.is_empty() { fail no("There is no plan to approve.", m.title) }
-    if m.review is .Some(review) && effective(review.value) == .Blocked { fail no("The review blocked this plan. It has to be revised first.", m.title) }
-    if board.minion.is_some() && !skip_review && !is_reviewed(m) { fail no("The minion hasn't reviewed this plan yet.", m.title) }
+    let why: str = m.approval_problem(board.minion.is_some() && !skip_review)
+    if why != "" { fail no(why, m.title) }
 }
 
 /// Freezes the plan and moves on to Build. Returns the cards to make, one for each stage.

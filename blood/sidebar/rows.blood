@@ -36,9 +36,9 @@ fn section_of(page: data.BoardsPage, b: data.BoardRow) -> Option<base.Id<base.of
 /// Open, and in no section.
 priv fn is_loose(page: data.BoardsPage, b: data.BoardRow) -> bool { !b.completed && section_of(page, b) is .None }
 
-/// The rows that scroll: the three places, and the open boards in their groups.
-fn upper(page: data.BoardsPage) -> Vec<Row> {
-    let out: Vec<Row> = [.Home, .Work, .Pulls, .Boards]
+/// The rows that scroll: the top places, and the open boards in their groups.
+fn upper(page: data.BoardsPage, reviews_enabled: bool = true) -> Vec<Row> {
+    let out: Vec<Row> = if reviews_enabled { [.Home, .Work, .Pulls, .Boards] } else { [.Home, .Work, .Boards] }
     boards(page, .None, mut out, { b => is_loose(page, b) && !b.linear })
     out.push(.Add)
     let before = out.len()

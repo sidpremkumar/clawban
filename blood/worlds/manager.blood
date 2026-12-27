@@ -110,6 +110,9 @@ pub struct Manager {
     priv last_generation: u64 = 0
 }
 
+/// Takes what `redactor` knows out of all that a World's programs write from now on.
+pub fn Manager.hide(mut m: Manager, redactor: keys.Redactor) { m.redactor = redactor.clone() }
+
 pub fn Manager.new(state_dir: str = "") -> Manager needs { Native } {
     let _ = reap_orphaned_pgids(state_dir, 200)
     Manager { state_dir: state_dir.clone() }
@@ -261,7 +264,8 @@ priv fn Manager.poll_procs(mut m: Manager, idx: u64, wait_ms: u64) -> bool needs
         let (handle, name) = (m.entries[idx].procs[at].handle, m.entries[idx].procs[at].name.clone())
         let .Ok(.Polled(polled)) = (try outside.Worlds.step(.Poll { handle, wait_ms: if at == 0 { wait_ms } else { 0 } })) else { continue }
         for (stream, line) in polled.lines {
-            push_world_log(mut m.log_seq, mut m.entries[idx].summary, stream, if many { "[$name] $line" } else { line.clone() })
+            let clean = redact.strip_secrets_and_pii(line, m.redactor)
+            push_world_log(mut m.log_seq, mut m.entries[idx].summary, stream, if many { "[$name] $clean" } else { clean })
             changed = true
         }
         if ended.is_none() && polled.exited is .Some(code) { ended = .Some((at, code)) }

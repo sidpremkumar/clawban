@@ -95,7 +95,7 @@ fn Rig.outs(mut r: Rig) -> str {
             .Crew(.Replace { seat, without_handoff, .. }) => "another ${seat.name()}${if without_handoff { " without notes" } else { "" }}"
             .Crew(.SendAgain { .. }) => "again", .Crew(.SendInbox { .. }) => "inbox", .Crew(.DropGivenUp { letters, .. }) => "clear ${std.text.join(letters, " ")}", _ => "?"
         }}"
-        .Keep => "keep", .Settings(_) => "settings", .Threads { project, .. } => "threads of ${project.text}", .Menu { .. } => "menu", .CopyDebug(_) => "debug", .OpenChat(them) => "open ${them.text}", .Pull { url } => "pull $url", .CopyLink(_) => "link", .Opened(_) => "opened", .ShowCard(_) => "card", .OpenApp(app) => app_name(app), .Say { text } => text.clone()
+        .Keep => "keep", .Settings(_) => "settings", .Threads { project, .. } => "threads of ${project.text}", .Menu { .. } => "menu", .CopyDebug(_) => "debug", .OpenChat(them) => "open ${them.text}", .Pull { url } => "pull $url", .CopyLink(_) => "link", .Opened(_) => "opened", .ShowCard(_) => "card", .Mission(_) => "mission", .OpenApp(app) => app_name(app), .Say { text } => text.clone()
     } for one in std.mem.replace(mut r.a.s.outs, [])], "; ")
 }
 
@@ -198,21 +198,18 @@ test "why no captain started stands at the button, and one that may have started
     assert !r.says().contains("in time") && !r.says().contains("Starting") && !r.a.s.went(3, .Gone(data.Gone { may_have_acted: true }))
 }
 
-test "the bar has the captain's state, the tabs with what waits, and Close, and all is reached with Tab" {
+test "the bar has the captain's state, a tab for the minion where there is one, and Close, and all is reached with Tab" {
     let r = rig(crewed())
-    r.a.s.inbox = 2
-    r.settle()
-    assert !r.says().contains("Minion")
-    r.click(r.own(["bar", "tabs", "Inbox · 3"]))
-    assert r.outs() == "keep" && r.a.s.inside() == .Inbox && r.a.s.talk() is .None
-    r.key(.Right)
-    assert r.a.s.inside() == .Canvas(.None) && r.w.focused() == r.own(["bar", "tabs", "Canvas"])
-    r.p.main_canvas = .Some(base.TextId { text: "tides" })
+    assert !r.says().contains("Minion") && r.rect(r.own(["bar", "tabs"])).w == 0.0
     r.p.board.minion = seated("minion")
     r.p.seats = [data.SeatRow { needs_user: true, ..seat(.Captain, .Running) }, seat(.Minion, .Running)]
     r.news()
-    assert r.a.s.inside() == .Canvas(.Some(base.TextId { text: "tides" })) && r.says().contains("Captain: needs you") && r.says().contains("Minion: working")
+    assert r.says().contains("Captain: needs you") && r.says().contains("Minion: working")
     r.click(r.own(["bar", "tabs", "Minion"]))
+    assert r.a.s.talk() == .Some(thread("minion")) && r.outs() == "keep"
+    r.key(.Left)
+    assert r.a.s.talk() == .Some(thread("captain")) && r.w.focused() == r.own(["bar", "tabs", "Chat"])
+    r.key(.Right)
     assert r.a.s.talk() == .Some(thread("minion"))
     // Without its minion the board shows the captain.
     r.p.board.minion = .None
@@ -223,12 +220,57 @@ test "the bar has the captain's state, the tabs with what waits, and Close, and 
         r.key(.Tab)
         stops.push(r.w.a11y.speak(r.w.focused()))
     }
-    for name in ["Chat", "Inbox", "Canvas", "Close", "Another screen", "Captain panel width, 380"] { assert stops.view_of().any({ stop => stop.contains(name) }) }
+    for name in ["Captain options", "Close", "Another screen", "Captain panel width, 380"] { assert stops.view_of().any({ stop => stop.contains(name) }) }
     let _ = r.outs()
     r.click(r.own(["bar", "close", "press"]))
-    assert r.outs() == "keep" && r.a.s.wide() == 0.0 && r.a.s.talk() is .None && !r.says().contains("Chat")
+    assert r.outs() == "keep" && r.a.s.wide() == 0.0 && r.a.s.talk() is .None && !r.says().contains("Close")
     r.a.s.toggle()
     assert r.a.s.talk() == .Some(thread("captain")) && r.outs() == "keep"
+}
+
+test "the inbox and the canvases show beside the chat, which stays as it is, and a second press brings the cards back" {
+    let r = rig(crewed())
+    r.a.s.open_agent(id(9))
+    r.settle()
+    let _ = r.outs()
+    for place in [Place.Inbox, .Canvas] {
+        r.a.s.turn_place(place)
+        r.settle()
+        assert r.a.s.beside() == .Some(place) && r.a.s.talk() == .Some(thread("agent")) && r.a.s.wide() == 380.0 && r.outs() == ""
+    }
+    r.a.s.turn_place(.Canvas)
+    assert r.a.s.beside() == .Some(.Cards) && r.a.s.talk() == .Some(thread("agent"))
+    // Also while the chat is closed. From the yard it is the way to the board's place.
+    r.a.s.on(.Close, mut ui.Cmds.new<In>())
+    r.a.s.on(.Tab { tab: .Inbox, focus: .None }, mut ui.Cmds.new<In>())
+    assert r.a.s.beside() == .Some(.Inbox) && !r.a.s.is_on()
+    r.a.s.toggle_yard()
+    assert r.a.s.beside() is .None
+    r.a.s.turn_place(.Inbox)
+    assert r.a.s.beside() == .Some(.Inbox) && !r.a.s.in_yard()
+}
+
+test "where only one of the two has room, the chat takes the board's place and leads back to it" {
+    let r = rig(crewed())
+    r.a.s.room = 600.0
+    r.settle()
+    // It was open beside the board, which keeps its place.
+    assert r.a.s.beside() == .Some(.Cards) && !r.a.s.is_on() && r.a.s.wide() == 0.0
+    r.a.s.toggle()
+    r.settle()
+    assert r.a.s.fills() && r.a.s.beside() is .None && r.a.s.wide() == 600.0 && r.says().contains("Back to the board") && !r.says().contains("Captain panel width")
+    r.click(r.own(["bar", "to-board", "press"]))
+    assert r.a.s.beside() == .Some(.Cards) && !r.a.s.is_on() && r.outs() == ""
+    // The button for the inbox gives that the room, and the chat is still open once there is more.
+    r.a.s.toggle()
+    r.a.s.turn_place(.Inbox)
+    assert r.a.s.beside() == .Some(.Inbox) && !r.a.s.is_on()
+    r.a.s.toggle()
+    r.settle()
+    r.key(.Escape)
+    assert r.a.s.beside() == .Some(.Inbox)
+    r.a.s.room = 1000.0
+    assert r.a.s.is_on() && r.a.s.wide() == 380.0
 }
 
 test "how somebody is, in a word" {
@@ -267,31 +309,31 @@ test "a card's agent takes the captain's place until the user goes back or it is
     assert r.a.s.talk() == .Some(thread("agent")) && r.says().contains("Close") && !r.says().contains("Back to")
 }
 
-test "its edge makes it wider to the left, from 300 points to three quarters of the room" {
+test "its edge makes it wider to the left, from 300 points to what leaves the board a column" {
     let r = rig(crewed())
     assert r.a.s.wide() == 380.0 && r.rect(r.a.s.at).x == 620.0 && r.rect(r.a.s.room_id()).w == r.a.s.room_width() && r.a.s.room_width() == 379.0
     r.drag(622.0, 522.0)
     assert r.a.s.wide() == 480.0 && r.outs() == ""
     r.input(.Move { x: 50.0, y: 300.0 })
-    assert r.a.s.wide() == 750.0
+    assert r.a.s.wide() == 1000.0 - BOARD_LEAST
     r.input(.Up { x: 50.0, y: 300.0 })
     assert r.outs() == "keep"
-    r.drag(252.0, 990.0)
+    r.drag(322.0, 990.0)
     assert r.a.s.wide() == LEAST
     r.key(.Escape)
     r.input(.Up { x: 990.0, y: 300.0 })
-    assert r.a.s.wide() == 750.0 && r.outs() == "" && r.a.s.left.open
+    assert r.a.s.wide() == 680.0 && r.outs() == "" && r.a.s.left.open
     // A smaller window takes some of it, and gives it back.
-    r.a.s.room = 600.0
-    assert r.a.s.wide() == 450.0
-    r.a.s.room = 200.0
+    r.a.s.room = 800.0
+    assert r.a.s.wide() == 480.0
+    r.a.s.room = 620.0
     assert r.a.s.wide() == LEAST
     r.a.s.room = 1000.0
-    assert r.a.s.wide() == 750.0
+    assert r.a.s.wide() == 680.0
     r.input(.Focus { id: r.a.s.edge_id() })
     r.key(.Left)
     r.key(.Right)
-    assert r.a.s.wide() == 740.0 && r.outs() == "keep"
+    assert r.a.s.wide() == 670.0 && r.outs() == "keep"
     r.a.s.width = std.f32.NAN
     assert r.a.s.wide() == WIDTH
 }
@@ -305,7 +347,7 @@ test "at its narrowest nothing in the bar leaves the panel or meets, also with l
         r.a.s.width = LEAST
         r.a.s.inbox = 4
         r.settle()
-        let (panel, tabs, close, last) = (r.rect(r.a.s.at), r.rect(r.own(["bar", "tabs"])), r.rect(r.own(["bar", "close"])), r.rect(r.own(["bar", "tabs", "Canvas"])))
+        let (panel, tabs, close, last) = (r.rect(r.a.s.at), r.rect(r.own(["bar", "tabs"])), r.rect(r.own(["bar", "close"])), r.rect(r.own(["bar", "tabs", "Minion"])))
         assert tabs.x > panel.x && last.x + last.w <= tabs.x + tabs.w && tabs.x + tabs.w <= close.x && close.x + close.w <= panel.x + panel.w
         r.p = page()
         r.news()
@@ -316,17 +358,85 @@ test "at its narrowest nothing in the bar leaves the panel or meets, also with l
     }
 }
 
+/// The avatar's side and its number, if it is there.
+priv fn Rig.avatar(r: Rig) -> Option<(f32, f32)> {
+    for s in r.w.surfaces() { if s.slot_id == kit.moving_slot(.Avatar, .Accent) { return .Some((s.rect.w, s.radii.tl)) } }
+    .None
+}
+
+test "the captain's avatar is as the captain is, folded up where there is none, and is silent" {
+    let r = rig(crewed())
+    for (status, needs, starting, mood) in [
+        (Option.Some(data.AgentStatus.Idle), false, false, 0.0f32), (.Some(.Running), false, false, 1.0), (.Some(.Waiting), true, false, 2.0), (.Some(.Failed), false, false, 3.0)
+        (.Some(.Cancelled), false, false, 3.0), (.Some(.Missing), false, false, 3.0), (.None, false, false, 4.0), (.Some(.Idle), false, true, 4.0)
+    ] {
+        r.p.seats = [data.SeatRow { needs_user: needs, seat: .Captain, starting, status }]
+        r.news()
+        assert r.avatar() == .Some((40.0, mood)) && r.says().contains("Captain: ")
+    }
+    assert !r.says().contains("vatar") && !r.w.wants_frame_now()
+    // The same in a theme with a look of its own, which prints with one ink.
+    for id in ["hemo", "blood"] {
+        if kit.built_in_theme(id) is .Some(s) { r.a.t = kit.Theme.of(s.palette(.Dark)) }
+        r.settle()
+        assert r.avatar() == .Some((40.0, 9.0))
+    }
+    r.p = page()
+    r.news()
+    assert r.avatar() == .Some((96.0, 9.0))
+}
+
+test "without effects, or with more contrast, the panel is as it was before the avatar" {
+    for t in [kit.Theme.of(kit.Palette.plain(.Dark), .Mac, kit.Zoom.actual(), false, false), kit.Theme.new(.Dark, .Mac, kit.Zoom.actual(), true)] {
+        let r = rig(crewed())
+        r.a.t = t.clone()
+        r.settle()
+        // A captain who is alone and well has a dot in the bar, and no line under it.
+        assert r.avatar() is .None && r.rect(r.own(["bar", "state"])).w > 0.0 && r.rect(r.own(["crew"])).h == 0.0
+        r.p.board.minion = seated("minion")
+        r.news()
+        assert r.avatar() is .None && r.rect(r.own(["crew"])).h == 30.0
+        r.p = page()
+        r.news()
+        assert r.avatar() is .None && r.says().contains("No captain for this board")
+    }
+}
+
+test "in a narrow panel the avatar gets smaller or goes, and takes no name, tab or button its place" {
+    let names: fn(Rig) -> bool = { r => r.rect(r.own(["crew", "captain", "shown", "name"])).w > 0.0 }
+    let (sides, before) = (Vec<f32>.new(), true)
+    for wide in [380.0f32, 340.0, 320.0, 300.0] { for size in [1.0f64, 1.4, 1.8] {
+        let p = crewed()
+        p.board.minion = seated("minion")
+        p.stuck = [.Letter { id: "l1", seat: .Minion, parts: 2, tries: 5, why: "", since: base.Moment { ms: 0 } }]
+        let r = rig(move p)
+        r.a.s.filled = [(thread("captain"), data.Filled { tokens: 170_000, limit: 200_000, exact: false })]
+        r.a.s.width = wide
+        r.a.t = kit.Theme.of(kit.Palette.plain(.Dark), .Mac, kit.Zoom.nearest(size), false, false)
+        r.settle()
+        before = names(r)
+        r.a.t = kit.Theme.new(.Dark, .Mac, kit.Zoom.nearest(size))
+        r.settle()
+        let (panel, line, full, avatar) = (r.rect(r.a.s.at), r.rect(r.own(["crew"])), r.rect(r.own(["crew", "full"])), r.rect(r.own(["crew", "avatar"])))
+        assert names(r) == before && full.w > 0.0 && full.x + full.w <= panel.x + panel.w && avatar.h <= line.h
+        if avatar.w > 0.0 { assert avatar.x >= panel.x && avatar.x + avatar.w <= r.rect(r.own(["crew", "captain"])).x }
+        sides.push(avatar.w / r.a.t.scaled(40.0))
+    } }
+    assert sides[0] == 1.0 && sides.view_of().any({ part => part < 1.0 })
+}
+
 test "a page of 2,000 cards is read once" {
     let p = crewed()
     let one = p.cards[0].clone()
     for n in 100..2100 { p.cards.push(data.CardRow { id: id(n), ..one.clone() }) }
     let r = rig(move p)
-    let tab = r.own(["bar", "tabs", "Inbox · 99+"])
-    assert r.rect(tab).w > 0.0
+    // The window gives what waits on the board, each an item of the Inbox, so no agent of the page is counted beside it.
+    r.a.s.inbox = 3
+    assert r.a.s.waiting() == 3 && r.a.s.known is .Some(k) && k.agents.len() > 2_000
     // The same page again changes nothing, whatever is in it.
     r.p.cards = []
     r.settle()
-    assert r.rect(tab).w > 0.0
+    assert r.a.s.known is .Some(k) && k.agents.len() > 2_000
     r.news()
-    assert r.rect(tab).w == 0.0 && r.rect(r.own(["bar", "tabs", "Inbox"])).w > 0.0
+    assert r.a.s.known is .Some(k) && k.agents.is_empty()
 }

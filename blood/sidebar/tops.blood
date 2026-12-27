@@ -20,9 +20,9 @@ fn draw_top(mut v: ui.View<In>, s: Sidebar, r: Row, t: kit.Theme) {
             kit.row_name(mut v, name, 1.0, if chosen { t.strong(mut v, .Body, .SidebarText) } else { t.words(mut v, .Body, .SidebarText) })
             if quiet > 0 { v.text("quiet", "$quiet", t.words(mut v, .Mono, .SidebarMuted)) }
             if waits > 0 {
-                let amber = t.shade(.Amber)
-                v.row("badge", ui.Box { w: .Hug, pad: ui.Insets.xy(6.0, 1.5), style: v.style(ui.Style { bg: .Some(amber.color()), radius: kit.RADIUS_SM }) }) { mut v =>
-                    v.text("count", "$waits", v.style(ui.Style { font: t.font_in(.Micro, ui.FACE_BOLD), color: .Some(amber.foreground().color()) }))
+                let asks = t.asking()
+                v.row("badge", ui.Box { w: .Hug, pad: ui.Insets.xy(6.0, 1.5), style: v.style(ui.Style { bg: .Some(asks.color()), radius: kit.RADIUS_SM }) }) { mut v =>
+                    v.text("count", "$waits", v.style(ui.Style { font: t.font_in(.Micro, ui.FACE_BOLD), color: .Some(asks.foreground().color()) }))
                 }
             }
         }

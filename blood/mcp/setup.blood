@@ -10,7 +10,7 @@ struct Entry { name: str, program: str, args: Vec<str> = [] }
 /// `raw` is a list as JSON or TOML has it. Clawban's own entry says nothing of arguments, and leaves those that somebody wrote there.
 fn Entry.has_args(e: Entry, raw: str) -> bool { e.args.is_empty() || (std.json.decode<Vec<str>>(raw.replace("'", "\"")) ?? []) == e.args }
 /// Hex's may also go by its name alone, as its own words tell people to write it.
-priv fn Entry.is_it(e: Entry, runs: str) -> bool { runs == e.program || !e.args.is_empty() && runs == e.name }
+priv fn Entry.is_it(e: Entry, runs: str) -> bool { runs == e.program || !e.args.is_empty() && !runs.contains("/") && e.program.ends_with("/$runs") }
 const JSON_SERVERS: str = "mcpServers"
 /// Claude Code takes a while to start.
 const CLAUDE_MS: u64 = 60_000
@@ -37,14 +37,14 @@ pub layer Registered(all: Registration): outside.AgentTools needs { outside.Othe
     fn tool_files(cli: data.RexCli) -> Vec<str> { [if path.starts_with("${all.home}/") { "~${path[all.home.len()..]}" } else { path.clone() } for path in all.files(cli)] }
 }
 
-priv fn no_hex() -> outside.Failed { outside.refused("Hex wasn't found on this Mac.") }
+priv fn no_hex() -> outside.Failed { outside.refused(data.NO_HEX) }
 
 /// A development build changes no settings but its own, so not Hex's entry either.
 priv fn Registration.entry(r: Registration, of: data.McpServer) -> Entry needs { outside.Programs } fails { outside.Failed } {
     let .Some(bridge) = r.bridge else { fail outside.refused("Only the installed Clawban changes agents' command lines, not a development build.") }
     let e: Entry = match of {
         .Clawban => Entry { name: "clawban", program: bridge.clone() }
-        .Hex => Entry { name: "hex", program: outside.Programs.find("hex") ?? "", args: ["mcp"] }
+        .Hex => Entry { name: "hex", program: outside.Programs.find(outside.VoiceTool.Hex.program()) ?? "", args: ["mcp"] }
     }
     if of == .Hex && e.program.is_empty() { return e }
     if !e.program.starts_with("/") || std.bytes.of_str(e.program).any({ b => b < 32 || b == 127 }) { fail outside.refused("The path of ${if of == .Hex { "Hex" } else { "Clawban's bridge" }} can't be written into a settings file.") }

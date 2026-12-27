@@ -10,17 +10,18 @@ priv fn washed(tone: kit.Tone, by: Option<(kit.Srgb, f64)>, t: kit.Theme) -> ui.
 }
 
 @derive(Copy)
-/// With `lit` a light runs round on its edge, and with `loud` a card at work is colored all over.
+/// With `loud` a card at work is colored all over, and with `lit` a light runs round on its edge.
 struct FaceLook { selected: bool = false, floats: bool = false, tint: bool = false, lit: bool = false, loud: bool = false }
 
 priv fn face_style(card: Card, id: ui.Id, column: Column, look: FaceLook, t: kit.Theme) -> ui.Style {
+    // Many work at once, so one that does has only a quiet edge and its sign. What waits for the user is to be seen first.
     let works = card.agent.works()
-    let wash: Option<(kit.Srgb, f64)> = if works { .Some((t.shade(.Purple), if look.loud { 0.22 } else { 0.06 })) } else if look.tint { .Some((column.color, 0.10)) } else { .None }
+    let wash: Option<(kit.Srgb, f64)> = if works && look.loud { .Some((t.shade(.Purple), 0.22)) } else if look.tint { .Some((column.color, 0.10)) } else { .None }
     let (edge, hover, wide): (ui.Color, ui.Color, f32) = match card.agent {
         .Waiting { .. } => (t.laid(t.asking(), 0.8), t.laid(t.asking(), 0.8), 1.5)
         .Failed { .. } => (t.laid(t.shade(.Red), 0.8), t.laid(t.shade(.Red), 0.8), 1.5)
         _ => if look.selected { (t.color(.FocusRing), t.color(.FocusRing), 1.5) }
-            else if works { (t.laid(t.shade(.Purple), 0.35), t.laid(t.shade(.Purple), 0.55), 1.0) }
+            else if works { (t.laid(t.shade(.Purple), if look.loud { 0.35 } else { 0.2 }), t.laid(t.shade(.Purple), if look.loud { 0.55 } else { 0.4 }), 1.0) }
             else if look.tint { (t.laid(column.color, 0.4), t.laid(column.color, 0.65), 1.0) }
             else { (t.color(.CardBorder), t.color(.HairlineStrong), 1.0) }
     }
@@ -67,14 +68,14 @@ fn draw_corner(mut v: ui.View<In>, at: Slot, column: Column, here: bool, t: kit.
     }
 }
 
-/// The face of a card, as wide as the box it is in. `name` is the field its title is edited in, while it is.
-fn draw_face(mut v: ui.View<In>, card: Card, at: Slot, id: ui.Id, column: Column, look: FaceLook, name: Option<ui.TextField>, t: kit.Theme) {
+/// The face of a card, as wide as the box it is in. `name` is the box its title is edited in, and its slot, while it is.
+fn draw_face(mut v: ui.View<In>, card: Card, at: Slot, id: ui.Id, column: Column, look: FaceLook, name: Option<(kit.composer.Draft, u32)>, t: kit.Theme) {
     let banded = has_band(card)
     v.col("face", ui.Box { style: v.style(face_style(card, id, column, look, t)) }) { mut v =>
         v.col("body", ui.Box { gap: 5.0, pad: ui.Insets { left: 11.0, right: 11.0, top: 9.0, bottom: if banded { 8.0 } else { 9.0 } } }) { mut v =>
             draw_meta(mut v, card, at, column.done, t)
-            if name is .Some(f) {
-                kit.field(mut v, "name", "Card title", f, kit.FieldLook { all_keys: true }, t, { move what => In.Field { what: move what } })
+            if name is .Some((title, slot)) {
+                title.draw_plain("name", slot, 1, t, mut v, .ToTitle)
             } else {
                 // Blood can't end a text after so many lines, so what is over three is cut off.
                 v.col("title", ui.Box { max_h: t.scaled(LINE) * 3.0 + 1.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
@@ -108,7 +109,7 @@ priv fn draw_due(mut v: ui.View<In>, due: Due, done: bool, t: kit.Theme) {
 /// The small line over the title: issue, priority, due date and labels.
 priv fn draw_meta(mut v: ui.View<In>, card: Card, at: Slot, done: bool, t: kit.Theme) {
     // The due date stands by the Start button when there is one.
-    let due_here = card.due is .Some(_) && !(card.agent is .None { can_start: true })
+    let due_here = card.due is .Some(_) && !card.offers_start()
     let labels = if card.labels.len() > 1 { "${card.labels[0]} · ${card.labels[1]}" } else if card.labels.len() == 1 { card.labels[0].clone() } else { "" }
     if card.issue == "" && card.priority is .None && !due_here && labels == "" && !card.hands_off && card.stays == "" && card.linear_column == "" && card.cloud is .InStep { return }
     v.row("meta", ui.Box { h: kit.pt(t.scaled(16.0)), gap: 5.0, align: .Center }) { mut v =>
@@ -196,13 +197,23 @@ priv fn draw_status(mut v: ui.View<In>, card: Card, at: Slot, t: kit.Theme) {
         if card.stuck_by != "" { v.text_box("by", card.stuck_by, .Fill, .Hug, t.words(mut v, .Meta, .TextDim)) }
     }
     match card.agent {
-        .None { .. } => {}
+        .None { .. } => if card.with is .Some(with) { draw_with(mut v, with, at, t) }
         .Starting => at_work(mut v, at, "Starting agent…", "", "", t)
         .Working { since, help } => at_work(mut v, at, "Agent working", since, help, t)
         .Holding { says, help } => at_rest(mut v, at, says, help, t)
         .Waiting { asks, detail } => wants(mut v, card, at, asks, detail, .Text, t)
         .Failed { why, detail } => wants(mut v, card, at, why, detail, .RedText, t)
         .Quiet { says } => if says != "" { v.text_box("quiet", says, .Fill, .Hug, t.words(mut v, .Meta, .TextDim)) }
+    }
+}
+
+/// Whose agent may have this card too. Without the claw and its colour, as it is no agent of the card's own.
+priv fn draw_with(mut v: ui.View<In>, with: With, at: Slot, t: kit.Theme) {
+    // Cut off at the end of the line, not wrapped.
+    v.row("with", ui.Box { w: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        pressed_words(mut v, "card", "With ${with.name}, whose agent may do this too: ${with.state}. Opens that card", t, .Pressed { at, what: .With }) { mut v =>
+            v.text("words", "With: ${with.name} · ${with.state}", t.words(mut v, .Meta, .TextFaint))
+        }
     }
 }
 
@@ -253,13 +264,14 @@ priv fn wants(mut v: ui.View<In>, card: Card, at: Slot, what: str, detail: str, 
 
 /// The last line: what can be done with the card.
 priv fn draw_actions(mut v: ui.View<In>, card: Card, at: Slot, done: bool, t: kit.Theme) {
-    if card.agent is .None { can_start } {
-        if !can_start && !card.can_take_over { return }
+    if card.agent is .None { .. } {
+        let starts = card.offers_start()
+        if !starts && !card.can_take_over { return }
         v.row("actions", ui.Box { align: .Center, gap: kit.SPACE_SM }) { mut v =>
-            if card.due is .Some(due) { draw_due(mut v, due, done, t) }
+            if starts && card.due is .Some(due) { draw_due(mut v, due, done, t) }
             v.space()
             if card.can_take_over { kit.button(mut v, "take_over", "Take Over", kit.ButtonLook { icon: "wrench.and.screwdriver", tip: "Open this card's branch World in Workshop as Owned" }, t, .Pressed { at, what: .TakeOver }) }
-            if can_start { kit.button(mut v, "start", "Start", kit.ButtonLook { tip: "Start an agent on this card in ${card.app()}" }, t, .Pressed { at, what: .Start }) }
+            if starts { kit.button(mut v, "start", "Start", kit.ButtonLook { tip: "Start an agent on this card in ${card.app()}" }, t, .Pressed { at, what: .Start }) }
         }
         return
     }

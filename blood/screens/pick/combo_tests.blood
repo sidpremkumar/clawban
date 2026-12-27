@@ -1,0 +1,118 @@
+/// A searchable model combobox, worked with a pointer and a keyboard, without a window.
+namespace screens.pick
+
+enum ComboMsg { Trigger { what: kit.LayerIn }, Combo { what: ComboIn } }
+
+struct ComboRig {
+    layers: kit.Layers = kit.Layers.new()
+    combo: Combo
+    rows: Vec<Row>
+    picked: Option<str> = .None
+    closed: u64 = 0
+    t: kit.Theme
+}
+
+struct ComboTest { a: ComboRig, w: ui.Scene<ComboMsg> }
+
+priv fn sample_rows() -> Vec<Row> {
+    [
+        Row { id: "", words: "Automatic", chosen: false }
+        Row { id: "claude/claude-opus-4", words: "Claude Opus 4", under: "Claude", chosen: true }
+        Row { id: "claude/claude-sonnet-4", words: "Claude Sonnet 4", under: "Claude", chosen: false }
+        Row { id: "codex/gpt-5", words: "GPT-5", under: "Codex", chosen: false }
+        Row { id: "codex/o3-mini", words: "o3-mini", under: "Codex", chosen: false }
+    ]
+}
+
+priv fn draw_combo_rig(a: ComboRig, mut v: ui.View<ComboMsg>) {
+    v.stack("window", ui.Box.fill()) { mut v =>
+        v.col("body", ui.Box { pad: ui.Insets.all(20.0) }) { mut v =>
+            kit.menu_button(mut v, "model", "Model", chosen_of(a.rows), kit.pt(240.0), a.layers, a.t, { what => ComboMsg.Trigger { what } })
+        }
+        if a.layers.open.len() > 0 {
+            draw_combo(mut v, "over", "Model", a.layers.open[0], a.combo, 280.0, a.t, { move what => ComboMsg.Combo { what: move what } })
+        }
+    }
+}
+
+priv fn hear_combo(mut a: ComboRig, move m: ComboMsg, move cmds: ui.Cmds<ComboMsg>) -> ui.Cmds<ComboMsg> {
+    match move m {
+        .Trigger { what } => {
+            a.layers.on(what, mut cmds)
+            if what is .Open { .. } { a.combo.open(a.rows, mut cmds) }
+        }
+        .Combo { what } => match a.combo.on(move what, mut cmds, { move what => ComboMsg.Combo { what: move what } }) {
+            .Pick { id } => {
+                a.picked = .Some(id)
+                a.layers.on(.Close, mut cmds)
+            }
+            .Close => {
+                a.closed += 1
+                a.layers.on(.Close, mut cmds)
+            }
+            .Nothing => ()
+        }
+    }
+    move cmds
+}
+
+priv fn combo_rig(rows: Vec<Row> = sample_rows()) -> ComboTest {
+    let over = ui.key("window").child("over")
+    let a = ComboRig { combo: Combo.new(over), rows: rows.clone(), t: kit.Theme.new(.Dark) }
+    let r = ComboTest { a, w: ui.Scene.open<ComboMsg>(8192, 900.0, 600.0) }
+    r.w.prefer(.Instant)
+    r.settle()
+    r
+}
+
+priv fn ComboTest.settle(mut r: ComboTest) {
+    hands.settle(mut r.a, mut r.w, draw_combo_rig, { mut a, w =>
+        let l = a.layers.measured(w, 0)
+        let c = a.layers.open.len() > 0 && a.combo.measured(w)
+        l || c
+    })
+}
+priv fn ComboTest.input(mut r: ComboTest, ev: ui.Input) { r.w.input_with(mut r.a, ev, draw_combo_rig, hear_combo); r.settle() }
+priv fn ComboTest.key(mut r: ComboTest, key: ui.KeyIn) { r.input(.Key { key, mods: ui.Mods {} }) }
+priv fn ComboTest.press(mut r: ComboTest, name: str) needs { std.test.Asserts } { for ev in hands.press(r.w, name) { r.input(ev) } }
+
+test "opening focuses the search field, typing filters by name, provider and id, and Return picks" {
+    let r = combo_rig()
+    r.press("Model")
+    assert r.w.focused() == r.a.combo.field_id()
+    assert r.a.combo.shown_labels() == ["Automatic", "Claude Opus 4", "Claude Sonnet 4", "GPT-5", "o3-mini"]
+    // Multi-word search across provider and model name.
+    r.input(.Commit { text: "codex mini" })
+    assert r.a.combo.shown_labels() == ["o3-mini"]
+    r.key(.Enter)
+    assert r.a.picked == .Some("codex/o3-mini") && r.a.layers.open.is_empty()
+    assert r.w.focused() == ui.key("window").child("body").child("model").child("press")
+}
+
+test "arrows skip provider headings, click picks at once, and Escape closes without picking" {
+    let r = combo_rig()
+    r.press("Model")
+    // Starts on the chosen row (Claude Opus 4). Down goes to Sonnet, then skips Codex heading to GPT-5.
+    r.key(.Down)
+    r.key(.Down)
+    r.key(.Enter)
+    assert r.a.picked == .Some("codex/gpt-5")
+    // Single click picks the unset row (empty id) immediately.
+    r.a.picked = .None
+    r.press("Model")
+    r.press("Automatic")
+    assert r.a.picked == .Some("") && r.a.layers.open.is_empty()
+    // Escape closes without changing the pick.
+    r.a.picked = .None
+    r.press("Model")
+    r.input(.Commit { text: "zzz" })
+    assert hands.says(r.w).contains("No models match.")
+    // Return on empty results does nothing.
+    r.key(.Enter)
+    assert r.a.picked is .None && r.a.layers.open.len() == 1
+    // Clear restores all rows and keeps focus in the search field.
+    r.press("Clear")
+    assert r.a.combo.shown_labels().len() == 5 && r.w.focused() == r.a.combo.field_id()
+    r.key(.Escape)
+    assert r.a.picked is .None && r.a.closed == 1 && r.a.layers.open.is_empty()
+}

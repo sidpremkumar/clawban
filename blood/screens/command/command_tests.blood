@@ -6,7 +6,7 @@ priv const PULL_84: str = "https://github.com/acme/harbour/pull/84"
 
 struct Seat { s: Bar, cmds: ui.Cmds<In> }
 /// What came out of the bar.
-struct Did { places: Vec<FlowPlace> = [], unpressed: Vec<FlowPlace> = [], own: Vec<u64> = [], sent: Vec<(u64, data.Command, data.CommandOrigin)> = [], says: Vec<str> = [], allows: u64 = 0 }
+struct Did { places: Vec<FlowPlace> = [], unpressed: Vec<FlowPlace> = [], own: Vec<u64> = [], sent: Vec<(u64, data.Command, data.CommandOrigin)> = [], says: Vec<str> = [], hushes: u64 = 0, allows: u64 = 0 }
 
 priv fn pull(n: u64, repo: str, title: str, head: Option<str>) -> data.Pull { data.Pull { checks: .Passing, number: n, review: .None, state: .Open, title: title.clone(), url: "https://github.com/acme/$repo/pull/$n", head: head.clone() } }
 priv fn remembers(id: str, kind: data.MemoryKind, text: str, evidence: Option<data.EvidenceRef> = .None) -> data.MemoryEntry { data.MemoryEntry { id: id.clone(), kind, at: NOW, text: text.clone(), evidence: evidence.clone() } }
@@ -44,6 +44,7 @@ priv fn Seat.does(mut a: Seat, move what: In) -> Did {
             .Own(n) => out.own.push(n)
             .Do { n, command, origin } => out.sent.push((n, command.clone(), origin))
             .Say { text } => out.says.push(text.clone())
+            .Hush => out.hushes += 1
             .Allow => out.allows += 1
         }
     }
@@ -65,7 +66,7 @@ impl ui.App<In> for Seat {
     fn on(mut a: Self, msg: In, mut cmds: ui.Cmds<In>) { a.s.on(msg.clone(), mut cmds) }
 }
 /// Blood's `speak` writes a letter that isn't ASCII as a `?` for each of its bytes.
-priv fn plain(words: str) -> str { words.replace("·", "??").replace("“", "???").replace("”", "???").replace("’", "???") }
+priv fn plain(words: str) -> str { words.replace("·", "??").replace("“", "???").replace("”", "???").replace("’", "???").replace("⌥", "???") }
 /// All that a screen reader finds.
 priv fn Seat.says(mut a: Seat) -> str {
     let (scene, sh) = (ui.Scene.open<In>(4096, 1280.0, 800.0), ui.Window.headless(.Dark))
@@ -213,7 +214,7 @@ test "when several fit, the arrows pick one, and what was picked stays picked as
 test "before anything is typed Return opens what waits longest, and ⌘K once more closes the bar" {
     let a = seated()
     let _ = a.does(.Open {})
-    assert a.s.found.targets.len() == 7 && a.s.found.targets[0].badge == "Needs you" && a.enter().places.len() == 1
+    assert a.s.found.targets.len() == 8 && a.s.found.targets[0].badge == "Needs you" && a.enter().places.len() == 1
     let _ = a.does(.Open {})
     let _ = a.does(.Open {})
     assert !a.s.is_open() && a.s.reads().is_empty()
@@ -252,6 +253,16 @@ test "a message that wasn't sent is there again, and neither a heard one nor one
 test "at rest it says what it is for, and what is heard while somebody speaks" {
     let a = seated()
     assert a.says().contains("Clawban: $HINT")
+    // How to talk stands there and in the open bar, with the key that is picked in Settings.
+    for key in ["⌥", "Right ⌥", "fn"] {
+        let b = seated()
+        b.s.key = key.clone()
+        assert b.says().contains(plain("Hold $key to talk"))
+        let _ = b.does(.Open {})
+        assert b.says().contains(plain("Hold $key to talk · Esc closes"))
+        let _ = b.does(.Voice(.Heard("tell garden: water twice")))
+        assert !b.says().contains(plain("Hold $key to talk · Esc closes"))
+    }
     let _ = a.does(.Voice(.Hearing("go to the har")))
     assert !a.s.is_open()
     for voice in [Voice.Listening, .Trouble("The microphone is off.")] { let _ = a.does(.Voice(voice.clone())); assert a.does(.Voice(voice.clone())).sent.is_empty() && voice.line() != "" }
@@ -504,4 +515,53 @@ test "a task for a board of Linear's says that a ticket may follow" {
     assert !a.says().contains("Linear")
     for i in 0..a.s.known.boards.boards.len() { a.s.known.boards.boards[i].linear = true }
     assert a.says().contains("No agent starts. On this board it may get a Linear ticket too.")
+}
+
+test "Workshop and Memory are read-only navigation targets and Unicode arrows split Settings sections" {
+    let a = seated()
+    assert words_of("open Settings → Voice") == ["open", "settings", "voice"]
+    assert words_of("Settings › Appearance — Dark") == ["settings", "appearance", "dark"]
+    let ws = a.does(.Voice(.Heard("open Workshop")))
+    assert ws.places == [.Workshop] && ws.sent.is_empty()
+    let mem = a.does(.Voice(.Heard("open Memory")))
+    assert mem.places == [.Memory(samples.pier())] && mem.sent.is_empty()
+}
+
+test "what does Clawban know queries BloodDB memory and World Graph, speaks once loaded, and Esc hushes cleanly" {
+    let a = seated()
+    // Project overview query ("what does Clawban know about Harbour?") surfaces Harbour's BloodDB memories.
+    let overview = a.does(.Voice(.Heard("what does Clawban know about Harbour?")))
+    assert !overview.says.is_empty() && overview.says[0] != UNKNOWN
+    assert a.s.answer().facts.len() > 0 && a.s.answer().facts[0].source.contains("Harbour remembers")
+
+    // BloodDB World Graph facts (merged proven routes) answer directly and lead to Workshop.
+    a.s.take(.Workshop, .Own(.Workshop(data.WorkshopPage {
+        learn: data.LearnState {
+            merged_facts: [data.LearnFact { key: "route:/api/checkout", kind: "route", method: "POST", route: "/api/checkout", source_file: "checkout.ts", status: .Proven { when: "now", evidence: "200" } }]
+        }
+    })))
+    let wg = a.does(.Voice(.Heard("what does Clawban know about checkout?")))
+    assert wg.says == ["POST /api/checkout (proven)"]
+    assert a.s.answer().facts[0].source == "World Graph · route · checkout.ts" && a.s.answer().facts[0].leads == .Workshop
+
+    // Delayed BloodDB memory load for a board whose memory page isn't cached yet waits, then speaks automatically when loaded.
+    let b = seated()
+    let pending = b.does(.Voice(.Heard("what does Clawban know about Garden?")))
+    assert pending.says.is_empty() && b.s.waits_answer && b.s.reads().contains(.Memory(samples.beds_board()))
+    b.s.take(.Memory(samples.beds_board()), .Own(.Memory(data.MemoryPage {
+        board: samples.beds_board(), entries: [remembers("g-1", .Decision, "Water the beds at sunrise")]
+    })))
+    assert !b.s.waits_answer && b.s.outs.len() == 1 && b.s.outs[0] is .Say { text } && text == "Water the beds at sunrise"
+
+    // Esc while speaking or waiting for a memory answer emits Hush and cancels pending speech.
+    let c = seated()
+    let _ = c.does(.Voice(.Heard("what does Clawban know about Garden?")))
+    assert c.s.waits_answer
+    let _ = c.does(.Voice(.Speaks(true)))
+    let esc = c.does(.Words { what: .Escape })
+    assert esc.hushes == 1 && !c.s.waits_answer && !c.s.is_open()
+    c.s.take(.Memory(samples.beds_board()), .Own(.Memory(data.MemoryPage {
+        board: samples.beds_board(), entries: [remembers("g-2", .Decision, "Never spoken after Esc")]
+    })))
+    assert c.s.outs.is_empty()
 }

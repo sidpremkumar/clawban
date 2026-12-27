@@ -43,6 +43,26 @@ test "a mission is approved on its page in Work, and Escape goes back to the lis
     assert r.a.window.work.screen.open.is_none() && r.says("Moor the ferry") && r.a.window.side.on is .Work
 }
 
+test "a mission in Work opens on its workbench, its home" {
+    let r = in_yard()
+    r.turns()
+    let page = samples.missions()
+    r.missions(1, page)
+    assert !r.a.window.has_yard()
+    r.a.window.work.screen.outs = [.Show(.Mission { board: number(1), mission: page.missions[1].mission.id })]
+    r.hear(.Minute)
+    r.missions(1, page)
+    assert r.a.window.has_yard() && r.says("Mission Sort the ropes, switch")
+    // What is only proposed is on the board's own chat.
+    let other = in_yard()
+    other.turns()
+    other.missions(1, page)
+    other.a.window.work.screen.outs = [.Show(.Mission { board: number(1), mission: page.missions[2].mission.id })]
+    other.hear(.Minute)
+    other.missions(1, page)
+    assert !other.a.window.has_yard()
+}
+
 test "what is typed about a mission is there again after a look elsewhere and after a new start of the app" {
     let r = working()
     r.press("Water the beds by themselves")
@@ -68,11 +88,29 @@ test "Columns shows the first project's own columns, and a card moved there is t
     r.brings(.Board(samples.pier()), .Board(page))
     r.press("Columns")
     assert r.says("On the quay") && r.says("At sea") && r.says("Count the ropes")
+    // The number of the board's Inbox is there too, as in the sidebar.
+    let waits = r.a.window.work.screen.needs.on(samples.pier()).to_u64()
+    assert waits > 0 && r.a.window.work.screen.columns.inbox == waits
     r.hear(.Work { what: .Board { what: .Board(.Picked { id: samples.id<base.of.Card>(30).text(), what: .MoveTo { column: samples.id<base.of.Column>(7).text() } }) } })
     let sent = r.orders_of()
     assert sent.len() == 1 && sent[0] is .Card(.Move { card, column, .. }) && card == samples.id(30) && column == samples.id(7)
     r.press("List")
     assert r.says("Water the beds by themselves") && r.says("Count the ropes")
+}
+
+test "a name that is typed in Work's columns is kept when the app quits" {
+    let r = working()
+    let page = samples.board()
+    page.board.id = samples.pier()
+    page.board.columns = [json.keep(data.Column { id: samples.id(8), name: "On the quay", role: .Todo }), json.keep(data.Column { id: samples.id(7), name: "At sea", role: .InProgress })]
+    r.brings(.Board(samples.pier()), .Board(page))
+    r.press("Columns")
+    r.hear(.Work { what: .Board { what: .Board(.Rename { on: .Header { col: 1 } }) } })
+    r.hear(.Work { what: .Board { what: .Board(.Field { what: types("Far ") }) } })
+    assert r.orders_of().is_empty()
+    r.hear(.Quit)
+    let sent = r.orders_of()
+    assert sent.len() == 1 && sent[0] is .Board(.EditColumn { board, column, edit: .Name(name) }) && board == samples.pier() && column == samples.id(7) && name == "Far At sea"
 }
 
 test "a project's work leads to what Clawban knows of it" {
@@ -95,4 +133,14 @@ test "a narrow window shows the chat or the details of a task, and a wide one bo
     assert r.says("To: Water the beds by themselves") && !r.says("Plan, rev 1")
     r.press("Details")
     assert !r.says("To: Water the beds by themselves") && r.says("Plan, rev 1")
+}
+
+test "the Inbox over Work's columns opens the board's Inbox" {
+    let r = working()
+    let page = samples.board()
+    page.board.id = samples.pier()
+    r.brings(.Board(samples.pier()), .Board(page))
+    r.press("Columns")
+    r.a.window.heed_column(.Go(.Inbox))
+    assert r.a.window.goal == .Some(.Board(samples.pier())) && r.a.window.part == .Some(.Tab(.Inbox))
 }

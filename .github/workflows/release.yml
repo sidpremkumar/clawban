@@ -18,25 +18,30 @@ on:
 permissions:
   contents: read
 
-# Never cancel a run mid-release. Of several waiting pushes only the newest runs; the plan compares with the last
-# published build, so nothing from the skipped ones is lost.
-concurrency:
-  group: rune-release-${{ github.ref }}
-  cancel-in-progress: false
-
+# Its check is check.sh --release: check, lint, the build, and what guards updating and coming back after a crash (publishing, pack, recover). The
+# other slow steps are slow.yml's, which runs after this one and gives way to any other, so that no beta and no PR waits for them; when it has had no
+# result for a day, this run's summary says so.
+# Of several pushes in a row only the newest is checked: a newer push cancels the check of an older one, so that main's check holds up the PRs' checks
+# on the build Mac no longer than one check takes. The plan compares with the last published build, so nothing from the skipped ones is lost. A release
+# that has begun is never cancelled: the job "release" has a line of its own.
 jobs:
   check:
+    concurrency:
+      group: rune-release-check-${{ github.ref }}
+      cancel-in-progress: true
     # The guard ci.yml has too: this repo is public, and a fork's code would run on Sid's Mac.
     if: >-
       github.event_name == 'push' && github.ref == 'refs/heads/main'
       && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: [self-hosted, clawban-build-mac]
     # More than its steps may take together, so that the last one still removes Blood's folder.
-    timeout-minutes: 165
+    timeout-minutes: 175
     permissions:
       contents: read
       # ci-promote-plan.sh looks for merged PRs labelled "release".
       pull-requests: read
+      # A red check looks for the last green run.
+      actions: read
     outputs:
       plan: ${{ steps.plan.outputs.plan }}
       promote: ${{ steps.plan.outputs.promote }}
@@ -84,7 +89,32 @@ jobs:
       - name: Check
         # Up to 50 minutes of waiting for a place beside other checkouts' checks, and then its own time.
         timeout-minutes: 120
+        env:
+          # One whole check at a time on the build Mac, of PRs and releases together. The release goes before the PR checks that wait with it, and
+          # the daily sanitizers give it their place.
+          CLAWBAN_CHECK_PLACES: "1"
+          CLAWBAN_CHECK_FIRST: "1"
+        id: check
         run: exec blood/scripts/check.sh --release
+
+      # A red check here names what was merged since the last run that was green. The run stays red, and nothing is published.
+      - name: What came since the last green run
+        if: always() && steps.check.outcome == 'failure'
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          green=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""') || green=""
+          if [ -n "$green" ] && git cat-file -e "$green^{commit}" 2>/dev/null && git merge-base --is-ancestor "$green" HEAD; then
+            since=$(git log --first-parent --format='%h %s' "$green..HEAD")
+            what="since the last green run, of $(git rev-parse --short "$green")"
+          else
+            since=$(git log --first-parent -1 --format='%h %s' HEAD)
+            what="at least, as the last green run can't be told"
+          fi
+          { echo "### The check on main is red"; echo; echo "Merged $what:"; echo; sed 's/^/- /' <<<"$since"; } >>"$GITHUB_STEP_SUMMARY"
+          echo "::error title=The check on main is red::Merged $what: $(paste -sd ';' - <<<"$since" | sed -e 's/;/; /g' -e 's/%/%25/g')"
 
       - name: Plan
         id: plan
@@ -98,6 +128,32 @@ jobs:
           echo "plan=$plan" >> "$GITHUB_OUTPUT"
           echo "promote=$promote" >> "$GITHUB_OUTPUT"
           echo "### Beta: \`$plan\`, release: \`$promote\` ($(git rev-parse --short HEAD))" >> "$GITHUB_STEP_SUMMARY"
+
+      # slow.yml only begins when nothing else runs, so on a busy Mac it may wait long. When its last run that passed or failed ended more than a day
+      # ago and something it is about changed since, that is said here, as a warning and in the summary. It holds up nothing.
+      - name: Whether the slow steps keep up
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          R="repos/$GITHUB_REPOSITORY"
+          last=$(gh api "$R/actions/workflows/slow.yml/runs?branch=main&status=completed&per_page=100" \
+            --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")] | first // empty | "\(.head_sha) \(.updated_at)"') || exit 0
+          if [ -n "$last" ]; then
+            read -r head at <<< "$last"
+            age=$(( ($(date -u +%s) - $(date -u -j -f %Y-%m-%dT%H:%M:%SZ "$at" +%s)) / 3600 ))
+            [ "$age" -ge 24 ] || exit 0
+            changed=$(gh api "$R/compare/$head...$GITHUB_SHA" --jq '[.files[].filename | select(startswith("blood/") or startswith(".github/") or startswith("scripts/"))] | length') || exit 0
+            [ "$changed" != 0 ] || exit 0
+            says="The slow steps on main last ended ${age} hours ago, on ${head:0:10}, and $changed files they are about changed since"
+          else
+            says="The slow steps on main have never ended with a result"
+          fi
+          echo "::warning title=The slow steps don't keep up::$says. See Actions, Slow steps: run it by hand when the Mac is free."
+          { echo "### The slow steps don't keep up"; echo; echo "$says. See Actions, Slow steps: run it by hand when the Mac is free."; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Clean up
         if: always() && steps.blood.outputs.folder != ''
@@ -219,6 +275,9 @@ jobs:
   # By hand, from any branch: has no token to write with, and uploads nothing, not even as a workflow artifact.
   dry-run:
     if: github.event_name == 'workflow_dispatch'
+    concurrency:
+      group: rune-release-dry-run-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: [self-hosted, clawban-build-mac]
     # More than its steps may take together, so that the last one still removes Blood's folder.
     timeout-minutes: 100

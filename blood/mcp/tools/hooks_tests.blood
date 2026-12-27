@@ -1,0 +1,58 @@
+namespace mcp.tools
+
+test "clawban_hooks returns effective hooks, sources, and fail-closed repo errors without mutating anything" {
+    let w = world()
+    let eff = data.EffectiveHooks {
+        repo_trust: .Trusted
+        repo_path: .Some("/w/garden")
+        repo_file_found: true
+        has_board_override: true
+        review_flavor: .Some(.Security)
+        review_flavor_source: .Board
+        token_budget: .Some(data.TokenBudgetHook { max_tokens: .Some(200_000), max_cost_cents: .Some(500), warn_at_pct: .Some(80) })
+        token_budget_source: .Repo
+        ui_verify: .Some(data.UiVerifyHook { recipe: .Some("verify-web"), command: .Some("pnpm verify:ui"), target: .Some("/settings"), required: .Some(true) })
+        ui_verify_source: .Repo
+    }
+    w.more.push((.Hooks { board: n<base.of.Board>(GARDEN), card: .None }, .Own(.Hooks(eff.clone()))))
+    w.more.push((.Hooks { board: n<base.of.Board>(GARDEN), card: .Some(n<base.of.Card>(11)) }, .Own(.Hooks(eff))))
+
+    let did = does(w, "hooks", "{\"board\":\"Garden\"}")
+    assert did.asks.is_empty() && did.why.is_empty()
+    let .Some(s) = did.said else { assert false; return }
+    let encoded = std.json.encode<std.json.Value>(s.data ?? .Null)
+    assert s.words.contains("Review flavor: security (board)")
+    assert s.words.contains("200,000 tokens · $5.00 · warn at 80% (repo)")
+    assert encoded.contains("\"repo_trust\":\"trusted\"")
+    assert encoded.contains("\"review_flavor\":\"security\"")
+    assert encoded.contains("\"max_cost_usd\":\"$5.00\"")
+    assert encoded.contains("\"recipe\":\"verify-web\"")
+    assert encoded.contains("\"prompt_section\":\"## Lifecycle hooks")
+
+    // Card-scoped query resolves board from card and passes card_id
+    let by_card = does(w, "hooks", "{\"card\":\"Mend the fence\"}")
+    assert by_card.why.is_empty() && by_card.asks.is_empty()
+    assert by_card.reads.contains(.Hooks { board: n<base.of.Board>(GARDEN), card: .Some(n<base.of.Card>(11)) })
+}
+
+test "clawban_hooks enforces board scoping and surfaces untrusted repo errors" {
+    let w = world()
+    let blocked = data.EffectiveHooks {
+        repo_trust: .Untrusted
+        repo_path: .Some("/w/house")
+        repo_file_found: true
+        repo_error: .Some("Repository is untrusted; .clawban/hooks.json is ignored.")
+    }
+    w.more.push((.Hooks { board: n<base.of.Board>(HOUSE), card: .None }, .Own(.Hooks(blocked))))
+
+    // Cross-board confined card agent on Garden cannot read House hooks
+    let confined = a_call("hooks", "{\"board\":\"House\"}", .CardAgent { board: n<base.of.Board>(GARDEN), card: n<base.of.Card>(11) }, true)
+    let denied = with_engine(w, confined)
+    assert denied.said.is_none() && denied.why.contains("Access denied")
+
+    // Unconfined interactive caller sees untrusted repo error clearly
+    let seen = does(w, "hooks", "{\"board\":\"House\"}")
+    let .Some(s) = seen.said else { assert false; return }
+    assert s.words.contains("repo trust: untrusted") && s.words.contains("Repository is untrusted")
+    assert std.json.encode<std.json.Value>(s.data ?? .Null).contains("\"repo_error\":")
+}

@@ -1,0 +1,81 @@
+/// The rest of what waits on the user stands in the board's Inbox too, one item each, and is settled there.
+namespace screens.inbox
+
+fn need(board: u64, subject: str, verb: data.ActionVerb, move what: data.Waits, hours: i64 = 2) -> data.ActionItem {
+    data.ActionItem { id: data.ActionId { subject: subject.clone(), generation: "1" }, verb, board_id: .Some(id(board)), board_name: "Harbour", subject_id: subject.clone(), blocking: true, waiting_since: .Some(ago(hours)), what }
+}
+fn plan(board: u64 = 1) -> data.ActionItem { need(board, "plan:m-$board", .Approve, .Approve { mission: id(60 + board), title: "Repaint the pier", revision: 2, amendment: .None }) }
+fn question() -> data.ActionItem {
+    let asked = data.Question { id: id(70), question: "Which paint for the crane?", options: ["Teal (Recommended)", "Slate"], context: .Some("The old coat is peeling.") }
+    need(1, "question:m-1", .Decide, .Question { mission: id(61), title: "Repaint the pier", question: asked, waiting: 1 })
+}
+fn go_on() -> data.ActionItem { need(1, "continue:m-1", .Unblock, .Continue { mission: id(61), title: "Repaint the pier", wave: 2, stages: ["S2", "S3"] }) }
+fn finished(n: u64, title: str, needs: data.Needs) -> data.ActionItem { need(1, "card:$n", if needs == .Failed { .Fix } else { .TryIt }, .Card { row: card(n, title, .Some(needs)), requests: [] }) }
+fn pull() -> data.ActionItem { need(1, "pull:boats/1", .Review, .Review { url: "https://github.com/harbour/boats/pull/1", title: "Brighter lamps" }) }
+
+fn Rig.needs(mut r: Rig, move items: Vec<data.ActionItem>) { r.a.s.take_needs(data.NeedsYouPage.of(move items, base.Moment { ms: NOW })); r.settle() }
+
+test "missions, finished work, failed agents and pull requests stand in the Inbox, each once, and nothing of another board does" {
+    let r = rig([item(1, 3, "Which colour?", .Decision, ["Teal", "Slate"])], [card(4, "Moor the ferry", .Some(.Answer))])
+    let agent: data.ActionItem = need(1, "card:4", .Unblock, .Card { row: card(4, "Moor the ferry", .Some(.Answer)), requests: [] })
+    let minion: data.ActionItem = need(1, "inbox:ib-1", .Decide, .Inbox(item(1, 3, "Which colour?").item))
+    r.needs([agent, plan(), question(), go_on(), finished(5, "Weed the path", .Look), finished(6, "Mend the net", .Failed), pull(), minion, plan(2)])
+    assert r.in_order(["Agents waiting, 1", "Moor the ferry", "To settle, 6", "Repaint the pier", "Plan to approve, rev 2", "Which paint for the crane?", "Weed the path", "Mend the net", "Brighter lamps", "From the minion, 1", "Which colour?"])
+    // What the inbox shows already isn't there twice, and the tab's number is all of it.
+    assert r.says().split("Moor the ferry").len() == 2 && r.says().split("Which colour?").len() == 2 && r.a.s.waiting() == 8
+    assert r.says().contains(hands.spoken("Inbox: 1 agent waiting · 6 to settle · 1 need you"))
+    // Until the page that counts comes again, a board without any has none.
+    r.needs([plan(2)])
+    assert !r.says().contains("To settle") && r.a.s.waiting() == 2
+}
+
+test "a plan is approved or sent back, a Continue goes, and finished work is marked as seen, each with one press" {
+    let r = rig([])
+    r.needs([plan(), go_on(), finished(5, "Weed the path", .Look), finished(7, "Paint the hull", .Review)])
+    r.press("Approve plan")
+    r.press("Approve plan")
+    assert r.sent() == [(.Mission(.Approve { mission: id(61), plan_revision: .Some(2), skip_review: false }), false)]
+    r.press("Keep planning")
+    // The first press still waits for the engine.
+    assert r.sent().is_empty()
+    r.press("Continue to Wave 2 (S2, S3)")
+    assert r.sent() == [(.Mission(.Continue { mission: id(61), stage: .Some("Wave 2 (S2, S3)") }), false)]
+    r.press("Tried it")
+    r.press("Reviewed")
+    assert r.sent() == [(.Card(.DismissTurn { card: id(5), dismissed: true }), false), (.Card(.DismissTurn { card: id(7), dismissed: true }), false)]
+}
+
+test "a blocked plan that nobody mends stands here too, says so, and is sent back with one press" {
+    let r = rig([])
+    r.needs([need(1, "blocked:m-1", .Unblock, .SendBack { mission: id(61), title: "Repaint the pier", revision: 2 })])
+    assert r.in_order(["To settle, 1", "Repaint the pier", "The review blocked this plan", "Send it back to be mended."]) && r.a.s.waiting() == 1
+    r.press("Send it back")
+    assert r.sent() == [(.Mission(.SendBack { mission: id(61), plan_revision: .Some(2), note: .None }), false)]
+}
+
+test "a mission's question is answered in place, and what only its own place settles leads there" {
+    let r = rig([])
+    r.needs([question(), finished(6, "Mend the net", .Failed), pull()])
+    assert r.says().contains("The old coat is peeling.") && r.says().contains("Teal, recommended")
+    r.press("Teal")
+    assert r.sent() == [(.Mission(.Answer { mission: id(61), question: id(70), answer: "Teal (Recommended)" }), false)]
+    r.press("Open Mission")
+    r.press("Open Card")
+    r.press("Open Pull Request")
+    assert r.shown() == [.Mission { board: id(1), mission: id(61) }, .Card(id(6)), .Pull { url: "https://github.com/harbour/boats/pull/1" }]
+    // A failed agent has nothing to press here that would hide it.
+    assert !r.says().contains("Tried it") && !r.says().contains("Dismiss")
+}
+
+test "what a coordinator still has comes once its time is over, and the tray over the captain's chat has it too" {
+    let r = rig([])
+    let held: data.ActionItem = finished(5, "Weed the path", .Look)
+    held.held_until = .Some(base.Moment { ms: NOW + HOUR })
+    r.needs([held])
+    assert !r.says().contains("Weed the path") && !r.a.s.has_tray()
+    r.a.s.look(base.Moment { ms: NOW + 2 * HOUR })
+    r.settle()
+    assert r.says().contains("Weed the path") && r.a.s.has_tray()
+    r.press("Inbox: 1 to settle")
+    assert r.says().split("Weed the path").len() == 3
+}

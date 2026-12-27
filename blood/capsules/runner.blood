@@ -97,7 +97,7 @@ priv fn git(repo: str, args: Vec<str>, timeout_ms: u64, is_cleanup: bool = false
     std.sys.IoChild.abort(move child)
     match exit {
         .Some(.Code { code: 0 }) => .Ok(std.text.from_utf8_lossy(out).trim().clone())
-        .Some(_) => .Err(base.first_chars(std.text.from_utf8_lossy(err).trim(), 140))
+        .Some(_) => .Err(base.start_of(std.text.from_utf8_lossy(err), 140))
         .None => .Err(why)
     }
 }
@@ -149,10 +149,11 @@ pub fn validate_boot_steps(steps: Vec<data.BootStep>, worktree: str) -> Result<V
     .Ok(ordered)
 }
 
+/// The whole value: whoever shows it takes the secrets out first and cuts it after that. Cut here, half a key would be left that nobody knows.
 priv fn lookup_json_field(body: str, anchor: str) -> Option<str> {
     let raw = if anchor.trim().starts_with("json:") { anchor.trim()[5..].trim() } else { anchor.trim() }
     let want = if raw.starts_with("$") { raw.clone() } else { "$.$raw" }
-    workshop.flatten_json_paths(body).find({ e => e.path == want }).map({ move e => e.value })
+    workshop.flatten_json_paths(body, body.len()).find({ e => e.path == want }).map({ move e => e.value })
 }
 priv fn fail_assert(name: str, detail: str) -> RunOutcome { .AssertionFailed { assertion: name.clone(), detail: detail.clone() } }
 

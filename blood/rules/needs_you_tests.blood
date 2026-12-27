@@ -18,10 +18,31 @@ priv fn shown_as(page: data.NeedsYouPage) -> str {
 priv fn planned(phase: data.Phase, revision: u32) -> json.Kept<data.Mission> {
     let m: json.Kept<data.Mission> = a_mission(phase, [])
     m.value.plan_revision = .Some(revision)
+    m.value.stages = [json.keep(data.Stage { id: n<base.of.Stage>(1), title: "Dig", brief: "Dig" })]
     m
 }
 priv fn for_review(mut w: data.Workspace, b: u64) {
     w.boards[b].value.review = .Some(json.keep(data.ReviewConfig { queries: ["is:pr is:open review-requested:@me"] }))
+}
+
+priv fn plan_review(verdict: data.Verdict, revision: u32) -> data.Review { data.Review { by: .Minion, findings: [], plan_revision: .Some(revision), summary: "", verdict } }
+
+test "a plan asks for nothing while the minion reviews it or once the review blocked it, and it does when it can be approved" {
+    let w: data.Workspace = world()
+    let garden: str = n<base.of.Board>(GARDEN).text()
+    let b: u64 = w.boards.find_index({ one => one.value.id == n<base.of.Board>(GARDEN) }) ?? 0
+    let cases: Vec<(str, bool, Option<data.Review>, bool)> = [
+        ("nobody reviews", false, .None, true), ("it is being reviewed", true, .None, false), ("only the plan before it was", true, .Some(plan_review(.Pass, 1)), false)
+        ("passed", true, .Some(plan_review(.Pass, 2)), true), ("with wishes", true, .Some(plan_review(.NeedsWork, 2)), true), ("blocked", true, .Some(plan_review(.Blocked, 2)), false)
+        ("blocked by the mate", false, .Some(plan_review(.Blocked, 2)), false)
+    ]
+    for (name, has_minion, review, asks) in cases {
+        w.boards[b].value.minion = if has_minion { .Some(json.keep(data.Coordinator { started_at: NOW, thread_id: base.TextId<base.of.Thread> { text: "min" } })) } else { .None }
+        let m = planned(.Approve, 2)
+        m.value.review = if review is .Some(it) { .Some(json.keep(it.clone())) } else { .None }
+        w.missions.insert(garden.clone(), [m])
+        std.test.assert_eq(name, waiting_now(w, [], []).total, if asks { 1 } else { 0 })
+    }
 }
 
 test "a plan that waits for approval is one, without a card, on every page, and none once it is approved" {
@@ -146,4 +167,23 @@ test "with all of it at once the boards and the unlinked reviews add up, now and
     assert page.total == 6 && page.items.len() == 7
     let later: data.NeedsYouPage = page.at(NOW.plus(base.Span.days(4)))
     assert later.total == 7 && later.on(n<base.of.Board>(GARDEN)) == 2 && later.is_sound()
+}
+
+test "hundreds of review pull requests across multiple boards stay indexed and respect hidden repos and PRs" {
+    let w: data.Workspace = world()
+    for_review(mut w, 1)
+    if w.boards[1].value.review.clone() is .Some(rev) {
+        rev.value.hidden_repos = ["acme/Noisy"]
+        rev.value.hidden = [json.keep(data.ReviewPr { number: 5, repo: "acme/pond" })]
+        w.boards[1].value.review = .Some(rev)
+    }
+    let pulls: Vec<data.SeenPull> = []
+    for i in 1..=250u64 {
+        pulls.push(in_list(.Some(HOUSE), teammates(i)))
+        pulls.push(in_list(.None, teammates(i)))
+    }
+    pulls.push(in_list(.None, data.Pull { url: "https://github.com/acme/noisy/pull/999", number: 999, title: "Noisy", state: .Open, checks: .Passing, review: .ReviewRequired, by: .Some("bot") }))
+    let page: data.NeedsYouPage = waiting_now(w, [], pulls)
+    // PR #5 is hidden on House and acme/noisy#999 is in a hidden repo, leaving 249 unique reviews on House.
+    assert page.total == 249 && page.on(n<base.of.Board>(HOUSE)) == 249 && page.unlinked_reviews == 0 && page.is_sound()
 }

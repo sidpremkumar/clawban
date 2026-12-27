@@ -1,6 +1,7 @@
 // What native code in this package can build on. Everything here is for the main thread, except shell_wake and most of watch.m.
 #pragma once
 #import <AppKit/AppKit.h>
+#import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 #import <WebKit/WebKit.h>
 #include <stdint.h>
@@ -66,6 +67,10 @@ void shell_slot_fly(uint64_t host, uint32_t slot, uint64_t grows);
 void shell_slot_uncover(uint64_t host, uint32_t slot, uint64_t edge);
 // The Time Strip's tab is in that slot, says this and is held up or not (playhead.m). `face`, `edge` and `words` are tones for shell_tint.
 void shell_playhead(uint64_t host, uint32_t slot, const uint8_t *text, size_t len, uint64_t up, uint32_t face, uint32_t edge, uint32_t words);
+// All of a line on Home, and a piece of it that nothing lies on, as `RecessAt` in shell/stage.blood says it: points from the content's top left.
+typedef struct { float x, y, w, h, part_x, part_y, part_w, part_h, radius; } RecessAt;
+// The backings of these lines sink into the page, or with `lifts` come up out of it. What still moves ends first. `face` is a tone for shell_tint (recess.m).
+void shell_recess(uint64_t host, uint64_t lifts, const RecessAt *rows, size_t count, uint32_t face);
 // Whether a dialog or the like lies over what fills a slot.
 bool shell_slot_covered(NSView *view);
 // Whether a view in a slot can get what is dragged to `at` in its window: not once it is hidden or gone, nor under what is drawn over it.
@@ -112,8 +117,8 @@ _Static_assert(DROP_SLOTS < MOVING_SLOTS, "drop zones collide with moving slots"
 - (void)takesText:(bool)is;
 @end
 // The numbers of kit.Motion (kit/moving.blood) after those that moving.m draws: first the voice's wave (voice_wave.m), and from FLAIR_MOTIONS on
-// those of a theme's own (flair.m).
-enum { WAVE_LISTENS = 6, WAVE_THINKS, WAVE_SPEAKS, WAVE_SETTLES, WAVE_LANDS, FLAIR_MOTIONS, MOVING_TONES = 256 };
+// those of a theme's own (flair.m), and after those the captain's avatar (avatar.m), its crew (crew.m) and a persona's medallion (medallion.m).
+enum { WAVE_LISTENS = 6, WAVE_THINKS, WAVE_SPEAKS, WAVE_SETTLES, WAVE_LANDS, FLAIR_MOTIONS, AVATAR = 22, CREW, MEDALLION, MEDALLION_WORKS, MOVING_TONES = 256 };
 // Whether one lies under everything Blood draws, on the window's ground.
 bool shell_flair_under(uint32_t motion);
 @interface ShellFlair : NSObject
@@ -124,7 +129,7 @@ bool shell_flair_under(uint32_t motion);
 - (void)run:(bool)run calm:(bool)calm;
 @end
 @interface ShellMoving : NSView
-// One for that slot: a ShellWave if it is the voice's.
+// One for that slot: a ShellWave if it is the voice's, a ShellAvatar if it is the captain's, a ShellCrew if it is the crew's and a ShellMedallion if it is a persona's.
 + (ShellMoving *)forSlot:(uint32_t)slot;
 - (instancetype)initWithSlot:(uint32_t)slot;
 // How far it draws past its slot's edge.
@@ -135,6 +140,42 @@ bool shell_flair_under(uint32_t motion);
 // The wave of the voice, which Metal draws (voice_wave.m).
 @interface ShellWave : ShellMoving
 @end
+// Something alive, which Metal draws too, and only while it moves: in its rests, behind another app and with Reduce Motion it is the last picture (avatar.m).
+@interface ShellActor : ShellMoving {
+@protected
+    uint32_t _tone;
+    NSSize _size;
+    bool _drawn, _stale; // What it is to show was said, and it is another than the picture there is.
+}
+// Its shader is made.
+- (bool)isMade;
+// Takes up the pose in which it stands still. True when that is another than it had.
+- (bool)stand;
+- (void)moveTo:(double)now;
+// In how many seconds it moves again: 0 while it does, at `rate` pictures a second, and never before something else is said.
+- (double)restsAt:(double)now rate:(float *)rate;
+- (NSSize)drawnSize;
+- (void)encode:(id<MTLCommandBuffer>)work onto:(id<MTLTexture>)onto dark:(bool)dark scale:(CGFloat)scale;
+// Starts and stops it, as things are now.
+- (void)go;
+@end
+// The captain's avatar (avatar.m).
+@interface ShellAvatar : ShellActor
+@end
+// The captain's crew, side by side in one picture (crew.m).
+@interface ShellCrew : ShellActor
+@end
+// A persona's medallion (medallion.m).
+@interface ShellMedallion : ShellActor
+@end
+// Makes the shaders, once. `SHELL_SOLIDS` stands before each: the shapes they are built from.
+void shell_actors_warm(void);
+extern NSString *const SHELL_SOLIDS, *const SHELL_CREW, *const SHELL_MEDALLION;
+// Begins a clear picture that the crew's shader draws, or the medallion's, once that is ready.
+bool shell_crew_ready(void);
+id<MTLRenderCommandEncoder> shell_crew_begun(id<MTLCommandBuffer> work, id<MTLTexture> onto);
+bool shell_medallion_ready(void);
+id<MTLRenderCommandEncoder> shell_medallion_begun(id<MTLCommandBuffer> work, id<MTLTexture> onto);
 // Linear red, green, blue and alpha of a kit.Tone, clear for one that isn't there (moving.m).
 void shell_tint(uint32_t tone, CGFloat part[4]);
 // The same as a colour for a layer, with this much of its alpha.

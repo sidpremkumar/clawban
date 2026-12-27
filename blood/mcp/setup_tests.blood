@@ -201,11 +201,11 @@ test "Hex's server stands under its own name with its argument, and nothing else
     let agy: str = "{\n  \"mcpServers\": {\n    \"clawban\": {\n      \"command\": \"$BRIDGE\"\n    }\n  },\n  \"theme\": \"dark\"\n}"
     // What is there, how that stands, and what it is once Hex is added.
     let cases: Vec<(data.RexCli, str, str, str)> = [
-        (.Codex, codex.clone(), "missing", "$codex\n[mcp_servers.hex]\ncommand = \"/bin/hex\"\nargs = [\"mcp\"]\n"), (.Codex, "", "missing", "[mcp_servers.hex]\ncommand = \"/bin/hex\"\nargs = [\"mcp\"]\n")
-        (.Codex, "[mcp_servers.hex]\ncommand = \"/old/hex\" # mine\nargs = [\"mcp\"]\n", "elsewhere", "[mcp_servers.hex]\ncommand = \"/bin/hex\" # mine\nargs = [\"mcp\"]\n")
-        (.Codex, "[mcp_servers.hex]\ncommand = \"/bin/hex\"\nargs = [\"serve\"]\n", "elsewhere", "[mcp_servers.hex]\ncommand = \"/bin/hex\"\nargs = [\"mcp\"]\n"), (.Codex, "[mcp_servers.hex]\ncommand = 'hex'\nargs = ['mcp']\n", "installed", "")
-        (.Agy, agy.clone(), "missing", agy.replace("$BRIDGE\"\n    }\n", "$BRIDGE\"\n    },\n    \"hex\": {\n      \"command\": \"/bin/hex\",\n      \"args\": [\n        \"mcp\"\n      ]\n    }\n"))
-        (.Agy, "{\"mcpServers\": {\"hex\": {\"command\": \"/old\"}}}", "elsewhere", "{\"mcpServers\": {\"hex\": {\"command\": \"/bin/hex\", \"args\": [\"mcp\"]}}}"), (.Agy, "{\"mcpServers\": {\"hex\": {\"command\": \"hex\", \"args\": [\"mcp\"]}}}", "installed", "")
+        (.Codex, codex.clone(), "missing", "$codex\n[mcp_servers.hex]\ncommand = \"/bin/blood-hex\"\nargs = [\"mcp\"]\n"), (.Codex, "", "missing", "[mcp_servers.hex]\ncommand = \"/bin/blood-hex\"\nargs = [\"mcp\"]\n")
+        (.Codex, "[mcp_servers.hex]\ncommand = \"/old/hex\" # mine\nargs = [\"mcp\"]\n", "elsewhere", "[mcp_servers.hex]\ncommand = \"/bin/blood-hex\" # mine\nargs = [\"mcp\"]\n")
+        (.Codex, "[mcp_servers.hex]\ncommand = \"/bin/blood-hex\"\nargs = [\"serve\"]\n", "elsewhere", "[mcp_servers.hex]\ncommand = \"/bin/blood-hex\"\nargs = [\"mcp\"]\n"), (.Codex, "[mcp_servers.hex]\ncommand = 'blood-hex'\nargs = ['mcp']\n", "installed", "")
+        (.Agy, agy.clone(), "missing", agy.replace("$BRIDGE\"\n    }\n", "$BRIDGE\"\n    },\n    \"hex\": {\n      \"command\": \"/bin/blood-hex\",\n      \"args\": [\n        \"mcp\"\n      ]\n    }\n"))
+        (.Agy, "{\"mcpServers\": {\"hex\": {\"command\": \"/old\"}}}", "elsewhere", "{\"mcpServers\": {\"hex\": {\"command\": \"/bin/blood-hex\", \"args\": [\"mcp\"]}}}"), (.Agy, "{\"mcpServers\": {\"hex\": {\"command\": \"blood-hex\", \"args\": [\"mcp\"]}}}", "installed", "")
     ]
     for (cli, before, stands, after) in cases {
         let system = Shared.new_mutex<outside.System>(outside.System {})
@@ -253,24 +253,24 @@ test "Hex's server is written through no link, over nothing that can't be read w
         // Claude Code writes its own files, and gets the argument, too.
         provide { Registered(here(BRIDGE)) } {
             assert sets(.Claude, true, .Hex) == "" && outside.AgentTools.tool_files(.Claude) == ["~/.claude.json"] && outside.AgentTools.tool_files(.Codex) == ["~/.codex/config.toml"]
-            write(system, "/h/.claude.json", "{\"mcpServers\":{\"hex\":{\"command\":\"/bin/hex\",\"args\":[\"mcp\"]}}}")
+            write(system, "/h/.claude.json", "{\"mcpServers\":{\"hex\":{\"command\":\"/bin/blood-hex\",\"args\":[\"mcp\"]}}}")
             assert state(.Claude, .Hex) == "installed" && state(.Claude) == "missing" && sets(.Claude, false, .Hex) == ""
         }
-        std.test.assert_eq("Claude Code", std.text.join(Shared.with_mutex(desk) { mut d => d.runs.clone() }, "\n"), "mcp add --scope user hex -- /bin/hex mcp\nmcp remove --scope user hex")
+        std.test.assert_eq("Claude Code", std.text.join(Shared.with_mutex(desk) { mut d => d.runs.clone() }, "\n"), "mcp add --scope user hex -- /bin/blood-hex mcp\nmcp remove --scope user hex")
         Shared.with_mutex(desk) { mut d => d.has_none = true }
-        provide { Registered(here(BRIDGE)) } { assert state(.Codex, .Hex) == "Hex wasn't found on this Mac." }
+        provide { Registered(here(BRIDGE)) } { assert state(.Codex, .Hex) == data.NO_HEX }
     } }
 }
 
 test "an entry of a Hex that is no longer on this Mac is shown and taken out, and none is added or repaired" {
-    let no: str = "Hex wasn't found on this Mac."
+    let no: str = data.NO_HEX
     for (cli, entry) in [
-        (data.RexCli.Codex, "[mcp_servers.hex]\ncommand = \"/bin/hex\"\nargs = [\"mcp\"]\n"), (.Codex, "[mcp_servers.hex]\ncommand = \"/old\"\n")
-        (.Agy, "{\"mcpServers\":{\"hex\":{\"command\":\"/bin/hex\",\"args\":[\"mcp\"]}}}"), (.Claude, "{\"mcpServers\":{\"hex\":{\"command\":\"/bin/hex\",\"args\":[\"mcp\"]}}}")
+        (data.RexCli.Codex, "[mcp_servers.hex]\ncommand = \"/bin/blood-hex\"\nargs = [\"mcp\"]\n"), (.Codex, "[mcp_servers.hex]\ncommand = \"/old\"\n")
+        (.Agy, "{\"mcpServers\":{\"hex\":{\"command\":\"/bin/blood-hex\",\"args\":[\"mcp\"]}}}"), (.Claude, "{\"mcpServers\":{\"hex\":{\"command\":\"/bin/blood-hex\",\"args\":[\"mcp\"]}}}")
     ] {
         let system = Shared.new_mutex<outside.System>(outside.System {})
         defer Shared.release_mutex<outside.System>(move system)
-        let desk = Shared.new_mutex<Desk>(Desk { lacks: "hex" })
+        let desk = Shared.new_mutex<Desk>(Desk { lacks: "blood-hex" })
         defer Shared.release_mutex<Desk>(move desk)
         let path: str = here("/b").file(cli)
         provide { outside.FakeSystem(system) } { provide { Plays(desk), Registered(here(BRIDGE)) } {
@@ -296,7 +296,7 @@ test "what stood beside the entry of a Hex that is gone comes back to the byte" 
         write(system, path, before)
         provide { outside.FakeSystem(system) } { provide { Plays(desk), Registered(here(BRIDGE)) } {
             assert sets(cli, true, .Hex) == "" && read(system, path) != before
-            Shared.with_mutex(desk) { mut d => d.lacks = "hex" }
+            Shared.with_mutex(desk) { mut d => d.lacks = "blood-hex" }
             std.test.assert_eq(before, "${sets(cli, false, .Hex)}${read(system, path)}", before)
         } }
     }

@@ -22,8 +22,6 @@ pub struct Owner {
     pub trouble: Option<data.Trouble> = .None
     /// The same of the settings.
     settings_trouble: Option<data.Trouble> = .None
-    /// Since when it is known that the data folder's disk takes no notes, see [[store.Held.keep_older]].
-    without_notes: Option<base.Moment> = .None
     /// The data folder, by its path.
     home: str
     /// The same as it is held: everything with it fails once it was moved or replaced.
@@ -101,11 +99,13 @@ pub struct Owner {
     waits: data.NeedsYouPage = data.NeedsYouPage {}
     waits_at: Option<u64> = .None
     paused: Vec<data.BridgeRow> = []
+    /// `left_plans` as of then.
+    left: Vec<data.BridgeRow> = []
     /// What was decided and learned, and what Workshop remembers of it: `journal.blood`.
     diary: Diary = Diary {}
     /// What is left of the providers' quotas. In memory only.
     usage: data.UsageSnapshot = data.UsageSnapshot {}
-    /// In-memory Workshop supervision and world state (never saved to `workspace.json`).
+    /// In-memory Workshop supervision and world state (never saved to `clawban.bdb`).
     pub workshop: WorkshopState = WorkshopState {}
     priv events: Vec<data.Event> = []
     /// How many events went before those in `events`.
@@ -189,7 +189,7 @@ priv fn needs_a_hand(command: data.Command) -> Option<str> {
             .Delete { .. } => .Some("Only your own press deletes that.")
             .CreateTicket { .. } | .LinkIssue { .. } | .ImportIssue { .. } | .MoveIssue { .. } | .PushIssue(_) => .Some("Only your own press writes to Linear or GitHub.")
             .Together(all) => first_hand([data.Command.Card(one.clone()) for one in all])
-            .Add { .. } | .Edit { .. } | .Move { .. } | .MoveToBoard { .. } | .SetParent { .. } | .SetAutoMove { .. } | .SetHandsOff { .. } | .DismissTurn { .. } | .MarkRead { .. } => .Some(A_HAND)
+            .Add { .. } | .Edit { .. } | .Move { .. } | .MoveToBoard { .. } | .SetParent { .. } | .SetAutoMove { .. } | .SetHandsOff { .. } | .DismissTurn { .. } | .MarkRead { .. } | .RecordCheckpoint { .. } => .Some(A_HAND)
         }
         .Agent(what) => match what {
             .Send { .. } | .Push { .. } | .Answer { .. } => .Some("Only your own press sends that to an agent.")
@@ -205,7 +205,7 @@ priv fn needs_a_hand(command: data.Command) -> Option<str> {
             .Approve { .. } | .SendBack { .. } | .ResolveAmendment { .. } | .Continue { .. } | .FinishAnyway { .. } => .Some("Only your own press approves a plan.")
             .SyncToLinear { .. } => .Some("Only your own press writes to Linear or GitHub.")
             .Together(all) => first_hand([data.Command.Mission(one.clone()) for one in all])
-            .Propose { .. } | .Plan { .. } | .ShowLive { .. } | .Answer { .. } | .ReviseDefault { .. } | .Rerun { .. } | .Cancel { .. } | .Edit { .. } | .Ask { .. } | .Submit { .. } => .Some(A_HAND)
+            .Propose { .. } | .Plan { .. } | .ShowLive { .. } | .Answer { .. } | .ReviseDefault { .. } | .Rerun { .. } | .Cancel { .. } | .MarkDone { .. } | .Reopen { .. } | .SetAutonomy { .. } | .Edit { .. } | .Ask { .. } | .Submit { .. } => .Some(A_HAND)
             .RequestReview { .. } | .Review { .. } | .Prove { .. } | .Amend { .. } | .Escaped { .. } | .Check { .. } | .Cards { .. } | .RecordCapsuleVerdict { .. } => .Some(A_HAND)
         }
         .Inbox(what) => match what {
@@ -224,11 +224,10 @@ priv fn needs_a_hand(command: data.Command) -> Option<str> {
             .Watch { .. } | .Unwatch { .. } => .Some(A_HAND)
         }
         .App(what) => match what {
-            // The only two: another place on the screen, and pages read anew.
-            .Open { .. } | .Reread { .. } => .None
+            // The only ones: another place on the screen, and pages read anew or in chunks.
+            .Open { .. } | .Navigate { .. } | .Reread { .. } | .MorePulls { .. } => .None
             .SetSecret { .. } | .SignIn | .EndSignIn | .ConnectT3 | .ConfirmGrafana { .. } => .Some("Only your own press touches a key or a sign-in.")
-            .InstallHex => .Some("Only your own press installs that.")
-            .Set { .. } | .Recheck { .. } | .T3 { .. } | .Look { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } | .Voice { .. } | .SaveAgain | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } => .Some(A_HAND)
+            .Set { .. } | .Persona(_) | .Recheck { .. } | .T3 { .. } | .Look { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } | .Voice { .. } | .SaveAgain | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } => .Some(A_HAND)
         }
         .Journal(what) => match what { .MarkSeen { .. } => .Some(A_HAND) }
         .Noticed(_) => .Some(A_HAND)
@@ -428,7 +427,7 @@ priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Sett
         // The rules allowed it, else it wouldn't follow.
         let command: data.Command = if i > 0 && wanted(todo[i]) is .Some((board, path)) { moves.picture(board, path)? } else { todo[i].clone() }
         // It would be remembered with the change, and nobody but the app knows it anyway.
-        if command is .App(.Look { .. } | .Reread { .. }) { fail data.Refused { why: "Only the app says what the user looks at." } }
+        if command is .App(.Look { .. } | .Reread { .. } | .MorePulls { .. } | .Navigate { .. }) { fail data.Refused { why: "Only the app says what the user looks at." } }
         if i == 0 && command is .App(what) {
             if ask.by != .User { fail data.Refused { why: ONLY_THE_USER } }
             if !is_built(what) { fail data.Refused { why: NOT_YET } }
@@ -577,7 +576,7 @@ priv fn is_the_users(what: data.MissionCommand, follows: bool) -> bool {
     match what {
         .Answer { .. } | .Continue { .. } => follows
         .Plan { .. } | .Approve { .. } | .SendBack { .. } | .ResolveAmendment { .. } => true
-        .Rerun { .. } | .FinishAnyway { .. } | .Cancel { .. } | .SyncToLinear { .. } | .ReviseDefault { .. } => true
+        .Rerun { .. } | .FinishAnyway { .. } | .Cancel { .. } | .MarkDone { .. } | .Reopen { .. } | .SetAutonomy { .. } | .SyncToLinear { .. } | .ReviseDefault { .. } => true
         .Together(all) => all.any({ one => is_the_users(one, follows) })
         .Propose { .. } | .ShowLive { .. } | .Edit { .. } | .Ask { .. } | .Submit { .. } | .RequestReview { .. } | .Review { .. } => false
         .Prove { .. } | .Amend { .. } | .Escaped { .. } | .Check { .. } | .Cards { .. } | .RecordCapsuleVerdict { .. } => false
@@ -645,7 +644,7 @@ pub fn is_outside(command: data.Command) -> bool {
             // Of these the rules change the card, and the sync with Linear does the rest.
             .CreateTicket { .. } | .LinkIssue { .. } | .ImportIssue { .. } => false
             .Add { .. } | .Edit { .. } | .Move { .. } | .MoveToBoard { .. } | .Delete { .. } | .SetParent { .. } | .SetAutoMove { .. } => false
-            .SetHandsOff { .. } | .DismissTurn { .. } | .MarkRead { .. } | .Together(_) => false
+            .SetHandsOff { .. } | .DismissTurn { .. } | .MarkRead { .. } | .RecordCheckpoint { .. } | .Together(_) => false
         }
         .Board(what) => what is .Sync { .. } || what is .LabelPulls { .. } || what is .Sweep { .. } || what.asks_first()
         .Canvas(what) => what is .Draw { .. }
@@ -708,7 +707,6 @@ fn Owner.troubles(o: Owner, of: Option<base.Id<base.of.Board>> = .None) -> Vec<d
     for trouble in [o.trouble.clone(), o.settings_trouble.clone(), o.replaced.clone()] { if trouble is .Some(one) { troubles.push(one.clone()) } }
     if o.hushed() is .Some(why) { troubles.push(data.Trouble { since: o.seen.at, text: why.why }) }
     if o.left_behind is .Some(trouble) { troubles.push(trouble.clone()) }
-    if o.without_notes is .Some(since) { troubles.push(data.Trouble { since, text: "The disk with your boards can't mark what this Clawban wrote. If another Clawban saves there, or a save is cut off, the next start holds back what is under way and makes a further copy.", in_files: true }) }
     if o.dry_run is .Some(since) { troubles.push(data.Trouble { since, text: "Nothing is done outside, this is a dry run: messages to captains, minions and mission mates aren't sent either." }) }
     for trouble in undelivered(o.boards.value, of, of.is_some()) { troubles.push(trouble.clone()) }
     // In a dry run nobody can start, and one line says so.
@@ -734,6 +732,10 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
         .SearchThreads(_) => return o.found_threads(what)?
         .Settings => return .Settings(o.settings_page())
         .Usage => return .Own(.Usage(o.usage.clone()))
+        .Hooks { board, card } => {
+            let .Some(input) = hook_input_for(o.boards.value, o.settings.value, board, card) else { fail not_there(.Gone) }
+            return .Own(.Hooks(resolve_hooks_memory(input, "")))
+        }
         .Before => return .Own(.Before(o.before_page()))
         .Connections => return .Connections(o.connections())
         .Workshop => return .Own(.Workshop(o.workshop.page()))

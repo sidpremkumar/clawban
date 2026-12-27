@@ -180,7 +180,7 @@ test "the scene of the canvases does what its commands say, and its menus come a
     assert asks.len() == 1 && asks[0] is .Menu { y: at, menu, .. } && at > y && menu.lines().contains("Roadmap")
     let cmds = ui.Cmds.new<Msg>()
     let nets = base.TextId<base.of.Canvas> { text: "nets" }
-    for what in [screens.canvases.In.Favorite { canvas: nets.clone(), on: true }, .Link { address: "roadmap-1", title: "Chart" }, .Confirm, .Delete(base.TextId<base.of.Canvas> { text: "status" }), .Confirm] {
+    for what in [screens.canvases.In.Go(nets.clone()), .Favorite { canvas: nets.clone(), on: true }, .Link { address: "roadmap-1", title: "Chart" }, .Confirm, .Delete(base.TextId<base.of.Canvas> { text: "status" }), .Confirm] {
         shell.App.update(mut a.s, Msg.Canvases { what: what.clone() }, mut cmds)
     }
     let _ = shell.App.asks(mut a.s)
@@ -281,9 +281,9 @@ test "the scene of the Bridge has each kind of item, and one that is dismissed g
 
 test "each scene is drawn, and says what it shows" {
     // In the order of `SCENES`.
-    let words: [str; 17] = ["Write the harbour guide", "Is the harbour board ready?", "The pier is ready", "Lighthouse", "Lighthouse", "Harbour lights", "Appearance", "Save", "Kind of board", "Light the lamps", "Light the pier", "Tide", "Needs You", "Water the beds by themselves", "posts to GitHub", "To: Moor the ferry", "White paint for whatever stands in the sun"]
+    let words: [str; 18] = ["Write the harbour guide", "Is the harbour board ready?", "The pier is ready", "Lighthouse", "Lighthouse", "Harbour lights", "Appearance", "Save", "Kind of board", "Light the lamps", "Light the pier", "Tide", "Needs You", "Water the beds by themselves", "posts to GitHub", "To: Moor the ferry", "White paint for whatever stands in the sun", "Ask before a berth is deleted"]
     let missing: Vec<str> = []
-    for i in 0..17 {
+    for i in 0..18 {
         let sh = ui.Window.headless(.Dark)
         let a = Seat { s: Scenes.new(.Some(SCENES[i].0), few_columns(), true) }
         let scene = still(8192)

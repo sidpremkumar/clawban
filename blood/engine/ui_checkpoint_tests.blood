@@ -1,0 +1,61 @@
+/// End-to-end engine + rules tests for CardCommand.RecordCheckpoint: append, read-only page load, topics, idempotency, hands-off, and voice guard.
+namespace engine
+
+test "RecordCheckpoint appends to the card, saves to workspace.json, emits Card topic, and deduplicates retries" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
+        let o: Owner = opened("ui-checkpoints")?
+        let before: u64 = o.last()
+        let cmd: data.Command = .Card(.RecordCheckpoint {
+            card: FIRST
+            label: "Dark mode proof strip"
+            image_path: "/tmp/proof/dark-strip.png"
+            baseline_path: .Some("/tmp/wireframes/strip.png")
+            verdict: .Match
+            summary: "Verdict pills and copy button aligned."
+        })
+        let done: Done = o.act_all([data.Ask { change: "cp-call-1", by: .CardAgent { board: HOME, card: FIRST }, command: cmd.clone() }], AT)
+        assert done.after.is_empty()
+        let .Ok(ans) = done.answers[0] else { assert false; return }
+        assert ans.made == [.Card(FIRST)] && ans.notes.len() == 1 && ans.notes[0].starts_with("cp-")
+
+        // Read back through the engine's Card page.
+        let .Card(page) = o.read(.Card(FIRST))? else { assert false; return }
+        assert page.card.visual_checkpoints.len() == 1
+        let cp: data.VisualCheckpoint = page.card.visual_checkpoints[0].value.clone()
+        assert cp.id == ans.notes[0] && cp.label == "Dark mode proof strip" && cp.verdict == .Match
+        assert cp.image_path == "/tmp/proof/dark-strip.png" && cp.baseline_path == .Some("/tmp/wireframes/strip.png")
+        assert cp.recorded_at == AT && cp.recorded_by == "an agent"
+
+        // Card topic emitted automatically so the UI refreshes live.
+        let events: Vec<data.Event> = o.news(o.name, before, true).events
+        assert events.contains(.Changed(.Card(FIRST)))
+
+        // Persisted cleanly in workspace.json.
+        let bytes: Vec<u8> = o.folder.load(FILE, 1_000_000)? ?? []
+        let saved: str = std.text.from_utf8_lossy(bytes)
+        assert saved.contains("\"visualCheckpoints\"") && saved.contains("\"imagePath\":\"/tmp/proof/dark-strip.png\"")
+
+        // Retrying the exact same `change` key is idempotent and does not append a duplicate.
+        let retry: Done = o.act_all([data.Ask { change: "cp-call-1", by: .CardAgent { board: HOME, card: FIRST }, command: cmd.clone() }], AT)
+        assert retry.answers[0].is_ok()
+        let .Card(after_retry) = o.read(.Card(FIRST))? else { assert false; return }
+        assert after_retry.card.visual_checkpoints.len() == 1
+
+        // Second distinct checkpoint appends in order.
+        let second: data.Command = .Card(.RecordCheckpoint {
+            card: FIRST, label: "Light mode", image_path: "/tmp/proof/light-strip.png", verdict: .Drift, summary: "Border too faint"
+        })
+        assert o.act_all([data.Ask { change: "cp-call-2", by: .Captain { board: HOME }, command: second }], AT).answers[0].is_ok()
+        let .Card(two) = o.read(.Card(FIRST))? else { assert false; return }
+        assert two.card.visual_checkpoints.len() == 2 && two.card.visual_checkpoints[1].value.verdict == .Drift
+
+        // VoiceProposed origin is refused without mutating state.
+        let voiced: Done = o.act_all([data.Ask { change: "cp-voice", by: .User, origin: .VoiceProposed, command: cmd.clone() }], AT)
+        assert voiced.answers[0] is .Err(_)
+
+        // Hands-off card refuses agent RecordCheckpoint.
+        o.boards.value.cards[0].value.hands_off = .Some(true)
+        let blocked: Done = o.act_all([data.Ask { change: "cp-hands-off", by: .CardAgent { board: HOME, card: FIRST }, command: cmd }], AT)
+        assert blocked.answers[0] is .Err(_)
+    }
+}

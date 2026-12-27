@@ -161,21 +161,80 @@ class Chosen(unittest.TestCase):
                     self.assertEqual(facts.chosen(*args), [])
                 said = out.getvalue().splitlines()
                 self.assertEqual([line for line in said if "san: " in line], [f"left {step}: {why}{names}" for step in ("asan", "ubsan")])
-                self.assertEqual({line.split()[1] for line in said if line.startswith("run ")}, set(facts.choose(changed, self.HAVE)[0]) - {"asan", "ubsan"})
+                moved = set() if changed is None else set(facts.MOVED)
+                self.assertEqual({line.split()[1] for line in said if line.startswith("run ")}, set(facts.choose(changed, self.HAVE)[0]) - {"asan", "ubsan"} - moved)
 
-    def test_a_release_leaves_out_what_is_run_by_hand_and_nothing_else(self):
+    def test_a_pull_request_leaves_the_slow_steps_to_main_unless_their_own_scripts_changed(self):
+        # Each has its own scripts, and main's check runs all of them.
+        self.assertEqual(set(facts.NOT_FOR_A_PULL) - set(facts.SANITIZERS), set(facts.OWN))
+        self.assertEqual(set(facts.MOVED), set(facts.OWN))
+        self.assertFalse(set(facts.OWN) & set(facts.NOT_FOR_A_RELEASE))
+        everything = ["base/ids.blood", "shell/links.blood", "pack/pack.sh", "scripts/facts.py", "scripts/check.sh", "recover/keep.blood", "mcp/server/x.blood", "workshop/main/x.blood"]
+        for files, runs in (
+            # A change that reaches all of them runs none: as #866 did, which changed `shell`.
+            (everything, set()),
+            (["scripts/pack/workflow_tests.rb"], {"publishing"}),
+            (["../.github/workflows/ci.yml"], {"publishing"}),
+            (["../scripts/ci-bundle.sh"], {"publishing"}),
+            (["scripts/pack/check.sh"], {"publishing", "pack"}),
+            (["scripts/recover/check.sh"], {"recover"}),
+            (["scripts/bar_test.sh"], {"bar"}),
+            (["scripts/drop_test.sh", "shell/links.blood"], {"drop"}),
+            (["scripts/drive/box_tests.m"], {"box"}),
+            (["scripts/drive/play_tests.sh"], {"hands", "box"}),
+            (["scripts/measure/usage_tests.sh"], {"hands"}),
+            (["scripts/engine/check.sh"], {"engine"}),
+            (["scripts/mcp/check.sh"], {"mcp"}),
+            (["scripts/mcp/tools.py"], {"mcp"}),
+            (["scripts/workshop/fixtures/workshop-demo/server.py"], {"workshop"}),
+            (["mcp/tools/x.blood"], {"mcp"}),
+            (["scripts/workshop/check.sh"], {"workshop"}),
+            # What can't be told runs them all.
+            (None, set(facts.MOVED)),
+        ):
+            with self.subTest(files=files), contextlib.redirect_stdout(io.StringIO()) as out:
+                with mock.patch.multiple(facts, packages=facts.packages, changed=lambda _base, files=files: files, not_on_27=list):
+                    self.assertEqual(facts.chosen(), [])
+                said = out.getvalue().splitlines()
+                ran = {line.split()[1] for line in said if line.startswith("run ")}
+                self.assertEqual(ran & set(facts.OWN), runs)
+                self.assertFalse([line for line in said if line.startswith("after")])
+                # What the change would have run says why it doesn't.
+                for step in (set(facts.OWN) - runs) & set(facts.choose(files, facts.packages())[0]):
+                    where = "main's release check runs it" if step in facts.FOR_A_RELEASE else "main's run of the slow steps has it"
+                    self.assertTrue(any(line.startswith(f"left {step}: {where}, and nothing changed in ") for line in said), step)
+                self.assertTrue(set(facts.OWN) - runs <= {line.split(":")[0][5:] for line in said if line.startswith("left ")})
+
+    def test_a_release_runs_all_but_the_tests_the_sanitizers_the_iphones_scripts_and_the_slow_steps_which_have_a_run_of_their_own(self):
+        self.assertEqual(set(facts.SLOW) | set(facts.FOR_A_RELEASE), set(facts.MOVED))
+        self.assertFalse(set(facts.SLOW) & set(facts.FOR_A_RELEASE))
         said = {}
-        for how in ("--all", "--release"):
+        for how in ("--all", "--release", "--slow"):
             with mock.patch.object(facts, "not_on_27", list), contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(facts.chosen(how), [])
             said[how] = out.getvalue().splitlines()
-        out = ["asan", "bar", "box", "drain", "drop", "engine", "frame", "hands", "mcp", "phone", "test", "ubsan", "workshop"]
         self.assertEqual({line.split()[1] for line in said["--all"]}, set(facts.ABOUT) | set(facts.PROGRAMS) | {"check", "lint", "asan", "ubsan", "test"})
-        self.assertEqual(sorted(line for line in said["--release"] if line.startswith("run ")), ["run build", "run check", "run lint", "run pack", "run publishing", "run recover"])
-        self.assertEqual(sorted(line.split(":")[0] for line in said["--release"] if not line.startswith("run ")), [f"left {step}" for step in out])
+        # What guards updating and coming back after a crash holds up a beta.
+        self.assertEqual(sorted(line.split()[1] for line in said["--release"] if line.startswith("run ")), sorted({"build", "check", "lint", *facts.FOR_A_RELEASE}))
+        self.assertEqual(sorted(line.split(":")[0][5:] for line in said["--release"] if line.startswith("left ")), sorted({"asan", "phone", "test", "ubsan", *facts.SLOW}))
+        self.assertFalse([line for line in said["--release"] if line.startswith("after")])
+        # The run of the slow steps has them alone, after their programs are built, and not the app's.
+        self.assertEqual(sorted(line.split()[1] for line in said["--slow"] if line.startswith("run ")), sorted(facts.SLOW))
+        self.assertEqual([line for line in said["--slow"] if line.startswith("after ")], ["after " + " ".join(facts.SLOW)])
+        self.assertIn("left build: the release check runs it", said["--slow"])
+        self.assertEqual({line.split()[1] for line in said["--release"] + said["--slow"] if line.startswith("run ")} | {"test", "asan", "ubsan", "phone"},
+                         {line.split()[1] for line in said["--all"]})
         # These have no choice in check.sh, so a release has them too.
         script = (facts.ROOT / "scripts/check.sh").read_text()
         self.assertEqual(re.findall(r"(?m)^step (\w+) ", script), ["deps", "map", "guard"])
+        # Each of them is started by `some`, which keeps it for after the build.
+        for step in facts.MOVED:
+            self.assertRegex(script, rf"(?m)^(some {step} |.*\bsome \$name .*\b{step}\b|for name in .*\b{step}\b)")
+
+    def test_the_daily_run_has_the_sanitizers_alone_of_all_packages_whatever_changed(self):
+        with mock.patch.multiple(facts, not_on_27=list, changed=lambda _base: self.fail("it asked what changed")), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(facts.chosen("--sanitizers"), [])
+        self.assertEqual(out.getvalue().splitlines(), ["run asan", "run ubsan", "left all but the sanitizers: the daily run on main runs only them, of all packages"])
 
     def test_what_changed_is_all_since_the_branch_began(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -427,7 +486,7 @@ class Again(unittest.TestCase):
     TIMED = "  rerun: blood test 'a.b (timed)'"
     ANOTHER = "  rerun: blood test 'a.c'"
 
-    def results(self, *steps, alone=0, free=3):
+    def results(self, *steps, alone=0, free=3, args=""):
         script = (facts.ROOT / "scripts/check.sh").read_text()
         part = script[script.index("# Whether a busy Mac may be why"):script.index("step deps ")] + script[script.index("# What gets another run"):script.index("# These start real programs")]
         with tempfile.TemporaryDirectory() as folder:
@@ -437,18 +496,18 @@ class Again(unittest.TestCase):
             stub.write_text(f'#!/bin/bash\n[ "$1" != quiet ] || {{ [ "$2" -gt 1000 ] && shift 2 && exec "$@"; }}\nn=$(($(cat turns 2>/dev/null || echo 0) + 1)); echo $n >turns; [ $n -ge {free} ] || {{ echo "a measurement is running"; exit 1; }}\n')
             box = at / "scripts/drive/box_tests.sh"
             box.parent.mkdir()
-            box.write_text(f"#!/bin/bash\necho box, after $(cat turns) looks; exit {alone}\n")
+            box.write_text(f"#!/bin/bash\necho box, after $(cat turns) looks\n[ {alone} != 75 ] || printf 'recess:\\nlate it goes down by 2 points: this Mac was too busy to look\\nbox:\\nFAIL a picture took longer than 2 s\\n'\nexit {alone}\n")
             again = at / "scripts/grouped.py"
             again.write_text(f'#!/bin/bash\necho "$*, after $(cat turns) looks"; exit {alone}\n')
             for one in stub, box, again:
                 one.chmod(0o755)
-            begins = f"logs=. names=() pids=()\nshows() {{ cat \"$1\"; }}\nsleep() {{ :; }}\nown() {{ (\"$@\"); }}\nhands() {{ echo hands, after $(cat turns) looks; return {alone}; }}\nguard() {{ echo guard, after $(cat turns) looks; return {alone}; }}\ntests() {{ echo tests $1, after $(cat turns) looks; return {alone}; }}\n"
+            begins = f"set -- {args}\nlogs=. names=() pids=()\nshows() {{ cat \"$1\"; }}\nsleep() {{ :; }}\nown() {{ (\"$@\"); }}\nhands() {{ echo hands, after $(cat turns) looks; return {alone}; }}\nguard() {{ echo guard, after $(cat turns) looks; return {alone}; }}\ntests() {{ echo tests $1, after $(cat turns) looks; return {alone}; }}\n"
             for name, code, lines in steps:
                 (at / f"{name}.log").write_text("\n".join(lines) + "\n")
                 begins += f"(exit {code}) & names+=({name}) pids+=($!)\n"
-            done = subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part + "exit $failed"], cwd=at, capture_output=True, text=True, timeout=60)
+            done = subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part + "exit $failed"], cwd=at, capture_output=True, text=True, timeout=180)
             self.assertEqual(done.stderr, "")
-            return done.returncode, [line for line in done.stdout.splitlines() if "after 3 looks" in line and "FAIL" not in line or ", alone" in line]
+            return done.returncode, [line for line in done.stdout.splitlines() if "after 3 looks" in line and "FAIL" not in line or ", alone" in line or line.startswith("late  box, not seen")]
 
     def test_what_was_only_late_runs_again_once_the_mac_is_free_and_that_counts(self):
         late = ("asan", 1, [self.ANOTHER, "listed=0 failed=10 skipped=0 refused=0"])
@@ -460,6 +519,20 @@ class Again(unittest.TestCase):
                 self.assertEqual(self.results(step), (0, [says]))
                 code, said = self.results(step, alone=1)
                 self.assertEqual((code, said[0]), (1, f"FAIL  {step[0]}, alone"))
+
+    def test_a_box_that_is_late_again_passes_in_a_prs_check_naming_what_it_couldnt_see_and_fails_elsewhere(self):
+        box = ("box", 75, ["late it goes down by 2 points: this Mac was too busy to look"])
+        for args in ("", "--base main"):
+            with self.subTest(args=args):
+                self.assertEqual(self.results(box, alone=75, args=args), (0, ["late  box, not seen: it goes down by 2 points; a picture took longer than 2 s, as this Mac was too busy to look, also alone"]))
+        for args in ("--slow", "--all"):
+            with self.subTest(args=args):
+                code, said = self.results(box, alone=75, args=args)
+                self.assertEqual((code, said[0]), (1, "FAIL  box, alone"))
+        # Only box: another step late again is red in a PR's check too, and so is a box that saw something wrong.
+        for step, alone in ((("hands", 75, ["FAIL  that took longer than 5 s"]), 75), (box, 1)):
+            code, said = self.results(step, alone=alone)
+            self.assertEqual((code, said[0]), (1, f"FAIL  {step[0]}, alone"))
 
     def test_what_failed_in_another_way_too_is_red_at_once(self):
         for step in (("asan", 1, [self.TIMED, "listed=0 failed=11 skipped=0 refused=0"]), ("ubsan", 1, ["  crash cases=1: signal 11: ", self.TIMED, "listed=0 failed=1 skipped=0 refused=0"]), ("asan", 1, [self.TIMED, "listed=0 failed=1 skipped=0 refused=1"]), ("test", 1, [self.TIMED]),
@@ -505,7 +578,7 @@ class Again(unittest.TestCase):
             time.sleep(1)
             if told:
                 check.send_signal(told)
-            self.assertIn(check.wait(10), (code, 128 - code), what)
+            self.assertIn(check.wait(60), (code, 128 - code), what)
             left = subprocess.run(["pgrep", "-f", f"^{long}$"], capture_output=True, text=True).stdout.split()
             self.assertEqual(len(left), wants, (what, told))
 
@@ -527,9 +600,56 @@ class Again(unittest.TestCase):
                 for one in at.iterdir():
                     one.chmod(0o755)
                 begins = f"logs=.; echo 0 >check.code; packages() {{ :; }}; runs() {{ [[ ' {runs} ' = *\" $1 \"* ]]; }}; some() {{ ! runs $1 || \"${{@:2}}\" & }}\n"
-                subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part + "wait"], cwd=folder, timeout=30)
+                subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part + "wait"], cwd=folder, timeout=180)
                 said = pathlib.Path(folder, "said").read_text().splitlines()
                 self.assertEqual(said[:-2] + sorted(said[-2:]), wants)
+
+    def test_the_groups_begin_beside_check_and_the_sanitizers_wait_for_its_word(self):
+        script = (facts.ROOT / "scripts/check.sh").read_text()
+        part = script[script.index("tests() {"):script.index("some box ")]
+        for code, last in (0, "asan"), (1, "FAIL  not run, as check failed"):
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as folder:
+                at = pathlib.Path(folder, "scripts")
+                at.mkdir()
+                (at / "grouped.py").write_text("#!/bin/bash\necho test begins >>said; sleep 0.2; echo test ends >>said\n")
+                (at / "facts.py").write_text('#!/bin/bash\n[ "$1" != beside ] || { shift; exec "$@"; }\necho $2 >>said\n')
+                for one in at.iterdir():
+                    one.chmod(0o755)
+                begins = f"logs=.; (sleep 5; echo check >>said; echo {code} >check.code) & packages() {{ :; }}; runs() {{ [[ ' check test asan ' = *\" $1 \"* ]]; }}; some() {{ ! runs $1 || \"${{@:2}}\" >>said & }}\n"
+                subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part.replace("for kind in asan ubsan", "for kind in asan") + "wait"], cwd=folder, timeout=180)
+                said = pathlib.Path(folder, "said").read_text().splitlines()
+                # The groups began before check had said anything, and the sanitizers only after it.
+                self.assertEqual((sorted(said), said.index("test begins") < said.index("check"), said[-1]), (sorted(["test begins", "test ends", "check", last]), True, last))
+
+    def test_on_main_the_slow_steps_come_two_at_a_time_and_the_box_alone(self):
+        script = (facts.ROOT / "scripts/check.sh").read_text()
+        part = script[script.index("batches=() pair="):script.index('\nload\necho "      exit')]
+        with tempfile.TemporaryDirectory() as folder:
+            # Each notes when it begins and ends; hands is only late the first time, and mcp fails.
+            one = 'echo "$1 begins" >>said; sleep 0.3; echo "$1 ends" >>said; case $1 in hands) [ -e again ] || { touch again; exit 75; } ;; mcp) exit 1 ;; esac'
+            names = ["hands", "publishing", "bar", "drain", "frame", "drop", "box", "engine", "mcp", "workshop", "pack", "recover"]
+            begins = (f"logs=.; failed=0; one() {{ {one}; }}; later=({' '.join(f'\'{name} one {name}\'' for name in names)})\n"
+                      "own() { \"$@\"; }; step() { local name=\"$1\"; shift; own \"$@\" >\"$logs/$name.log\" 2>&1 & names+=(\"$name\") pids+=($!); }\n"
+                      "only_late() { [ \"$3\" = 75 ]; }; shows() { :; }; alone() { one \"$1\"; }\n")
+            done = subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part + "\necho failed=$failed"], cwd=folder, capture_output=True, text=True, timeout=180)
+            self.assertTrue(pathlib.Path(folder, "said").exists(), done.stdout + done.stderr)
+            said = pathlib.Path(folder, "said").read_text().splitlines()
+            going, most = set(), 0
+            for line in said:
+                name, what = line.split()
+                going = going | {name} if what == "begins" else going - {name}
+                most = max(most, len(going))
+                self.assertFalse("box" in going and len(going) > 1, said)
+            self.assertEqual(most, 2, said)
+            # The late one runs again only once the other of its pair is done.
+            self.assertLess(said.index("publishing ends"), len(said) - 1 - said[::-1].index("hands begins"), said)
+            self.assertEqual(sorted({line.split()[0] for line in said}), sorted(names))
+            out = done.stdout.splitlines()
+            self.assertIn("wait  hands again, alone", out, done.stdout)
+            self.assertTrue(any(line.startswith("ok    hands, alone") for line in out), done.stdout)
+            self.assertIn("FAIL  mcp", out, done.stdout)
+            self.assertEqual(out[-1], "failed=1", done.stdout + done.stderr)
+            self.assertEqual(sum(line.startswith("ok    ") for line in out), len(names) - 1, done.stdout)
 
     def test_lint_begins_with_what_a_good_check_made_and_else_from_nothing(self):
         part = (facts.ROOT / "scripts/check.sh").read_text().split("\nlint() {")[1].split("\n}\n")[0]
@@ -537,7 +657,7 @@ class Again(unittest.TestCase):
             with self.subTest(code=code, there=there, clean=clean), tempfile.TemporaryDirectory() as folder:
                 does = f"""mkdir -p build/db/lint scripts; {'mkdir build/db/check; ' * there}logs=.; runs() {{ :; }}; (sleep 0.3; echo {code} >check.code) &
                     blood() {{ [ -d build/db/lint ] && echo copy >>said || echo nothing >>said; }}; export -f blood; printf '#!/bin/bash\n[ $1 = lint ] || {{ shift; "$@"; exit; }}\nexit {clean}\n' >scripts/facts.py; chmod +x scripts/facts.py\n"""
-                done = subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + does + "lint() {" + part + "\n}\nlint"], cwd=folder, capture_output=True, text=True, timeout=30)
+                done = subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + does + "lint() {" + part + "\n}\nlint"], cwd=folder, capture_output=True, text=True, timeout=180)
                 self.assertEqual((done.returncode, pathlib.Path(folder, "said").read_text().split()), (clean, wants), done.stderr)
 
     def test_the_box_is_only_late_when_no_program_of_it_failed_in_another_way(self):
@@ -562,9 +682,9 @@ class Locks(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.locks = pathlib.Path(folder.name)
 
-    def start(self, call, *command, first="pass", places=None):
-        """`places` is what CLAWBAN_CHECK_PLACES says. What this Mac says there is never passed on."""
-        env = {name: value for name, value in os.environ.items() if name != "CLAWBAN_CHECK_PLACES"} | ({} if places is None else {"CLAWBAN_CHECK_PLACES": places})
+    def start(self, call, *command, first="pass", places=None, more=None):
+        """`places` is what CLAWBAN_CHECK_PLACES says, `more` other settings. What this Mac says there is never passed on."""
+        env = {name: value for name, value in os.environ.items() if not name.startswith("CLAWBAN_CHECK_")} | ({} if places is None else {"CLAWBAN_CHECK_PLACES": places}) | (more or {})
         code = first + f"; import facts, pathlib, sys; locks = pathlib.Path(sys.argv[1]); command = sys.argv[2:]; print(*facts.{call})"
         process = subprocess.Popen([sys.executable, "-B", "-c", code, str(self.locks), *command], cwd=pathlib.Path(__file__).parent, env=env, stdout=subprocess.PIPE, text=True)
         self.addCleanup(process.stdout.close)
@@ -613,6 +733,30 @@ class Placed(Locks):
                     one.kill()
                     one.wait()
 
+    def test_a_release_that_waits_goes_before_the_checks_that_wait_with_it(self):
+        holder = self.holder()
+        other = self.check(minutes=0.5)
+        self.assertIn("taken by process", other.stdout.readline())
+        release = self.check("/bin/bash", "-c", "echo release; sleep 2", minutes=0.5, more={"CLAWBAN_CHECK_FIRST": "1"})
+        time.sleep(1)
+        self.assertIn("and a release waits, which goes first", other.stdout.readline())
+        holder.terminate()
+        self.assertIn("release\n", iter(release.stdout.readline, ""))
+        self.assertIsNone(other.poll())
+        self.assertEqual(other.communicate(timeout=60)[0].splitlines()[-1], "in")
+
+    def test_the_daily_sanitizers_give_way_to_a_check_that_waits_and_are_told_so(self):
+        told = self.locks / "told"
+        sanitizers = self.check("/bin/bash", "-c", "trap 'kill $!; echo ended; exit 143' TERM; echo running; sleep 30 >/dev/null & wait", minutes=0.5, more={"CLAWBAN_CHECK_GIVES_WAY": str(told)})
+        self.assertEqual(sanitizers.stdout.readline(), "running\n")
+        self.assertEqual(self.check(minutes=0.5).communicate(timeout=60)[0].splitlines()[-1], "in")
+        self.assertEqual((sanitizers.communicate(timeout=60)[0], sanitizers.returncode), ("ended\n", 143))
+        self.assertRegex(told.read_text(), r"^gave way to process \d+ in ")
+        # One that gives way takes nobody's place.
+        holder = self.holder()
+        self.assertIn("FAIL  busy", self.check(minutes=0.02, more={"CLAWBAN_CHECK_GIVES_WAY": str(told) + "2"}).communicate(timeout=60)[0])
+        self.assertIsNone(holder.poll())
+
     def test_a_check_from_before_there_were_places_takes_the_first(self):
         old = "import fcntl, os, sys, time; f = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT); fcntl.lockf(f, fcntl.LOCK_EX); print('has it', flush=True); time.sleep(30)"
         old = subprocess.Popen([sys.executable, "-c", old, str(self.locks / "check.lock")], stdout=subprocess.PIPE, text=True)
@@ -637,12 +781,12 @@ class Placed(Locks):
 
     def test_waiting_ends(self):
         self.holder()
-        self.assertIn("FAIL  busy: waited 0.01 minutes for one of the 1 places for a Blood check, taken by process", self.check(minutes=0.01).communicate(timeout=20)[0])
+        self.assertIn("FAIL  busy: waited 0.01 minutes for one of the 1 places for a Blood check, taken by process", self.check(minutes=0.01).communicate(timeout=60)[0])
 
     def test_what_it_starts_can_do_without_the_lock_and_it_keeps_it(self):
         first = self.check("/bin/bash", "-c", "[ -e /dev/fd/9 ] && bash -c '[ -e /dev/fd/9 ] || echo closed' 9>&-; read -r _ < <(sleep 5)")
         self.assertEqual(first.stdout.readline(), "closed\n")
-        self.assertIn("FAIL  busy", self.check(minutes=0.01).communicate(timeout=20)[0])
+        self.assertIn("FAIL  busy", self.check(minutes=0.01).communicate(timeout=60)[0])
 
     def test_it_runs_under_nice(self):
         nice = self.check("/bin/bash", "-c", "ps -o nice= -p $$").stdout.readline()
@@ -684,7 +828,7 @@ class Placed(Locks):
         (self.locks / "places").write_text("4\n")
         for _ in range(4):
             self.holder(None)
-        self.assertIn("for one of the 4 places for a Blood check", self.check(many=None, minutes=0.01).communicate(timeout=20)[0])
+        self.assertIn("for one of the 4 places for a Blood check", self.check(many=None, minutes=0.01).communicate(timeout=60)[0])
         self.assertEqual(self.check(many=None, places="5").stdout.readline(), "in\n")
 
 
@@ -705,7 +849,7 @@ class Quiet(Locks):
         going.child()
         self.assertEqual(again.stdout.readline(), "in\n")
         self.assertIsNone(late.poll())
-        self.assertEqual((late.stdout.readline(), again.wait(10)), ("in\n", 0))
+        self.assertEqual((late.stdout.readline(), again.wait(60)), ("in\n", 0))
 
     def test_two_second_runs_go_one_after_the_other(self):
         first = self.owner(self.QUIET.format(60))
@@ -716,7 +860,7 @@ class Quiet(Locks):
 
     def test_waiting_ends_and_then_nothing_waits_for_it(self):
         going = self.owner(self.BESIDE)
-        self.assertEqual(self.start(self.QUIET.format(0), "/bin/echo", "in").communicate(timeout=20)[0], "FAIL  not repeated in time: another Blood check still builds or tests\n")
+        self.assertEqual(self.start(self.QUIET.format(0), "/bin/echo", "in").communicate(timeout=60)[0], "FAIL  not repeated in time: another Blood check still builds or tests\n")
         self.assertEqual(self.start(self.BESIDE, "/bin/echo", "in").stdout.readline(), "in\n")
         # One that is killed leaves nothing locked, though its child lives.
         going.kill()
@@ -728,7 +872,7 @@ class Quiet(Locks):
             for ends, code in (("exit 75", 75), ("exit 0", 0), ("kill -9 $$", 137)):
                 with self.subTest(call=call, ends=ends):
                     one = self.start(call, "/bin/bash", "-c", "for n in 3 4 5 6 7 8 9; do [ ! -e /dev/fd/$n ] || echo $n; done; " + ends)
-                    self.assertEqual((one.communicate(timeout=20)[0], one.returncode), ("", code))
+                    self.assertEqual((one.communicate(timeout=60)[0], one.returncode), ("", code))
 
     def test_a_step_that_is_a_function_gets_what_it_needs_and_ends_as_it_did(self):
         line = next(line for line in (facts.ROOT / "scripts/check.sh").read_text().splitlines() if line.startswith("beside() "))

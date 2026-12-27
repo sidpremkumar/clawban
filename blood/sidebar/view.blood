@@ -135,8 +135,9 @@ priv fn draw_board(mut v: ui.View<In>, s: Sidebar, b: data.BoardRow, aimed: bool
             v.decorative()
             if b.trouble is .Some(_) { kit.symbol(mut v, "trouble", "exclamationmark.triangle.fill", t.icon(.Micro), t.color(.AmberText)) }
             if waiting > 0 {
-                kit.dot(mut v, "dot", 6.0, t.color(.Amber))
-                v.text("waiting", "$waiting", v.style(ui.Style { font: t.font(.Mono), color: .Some(t.color(.AmberText)) }))
+                kit.dot(mut v, "dot", 6.0, t.color(t.asking_tone()))
+                // Red and amber are too pale for words on the rows of Blood and Hemo by day; there the dot says it.
+                v.text("waiting", "$waiting", v.style(ui.Style { font: t.font(.Mono), color: .Some(t.color(if t.traits.one_ink { .SidebarText } else { .AmberText })) }))
             } else if b.open > 0 { v.text("open", "${b.open}", t.words(mut v, .Mono, .SidebarMuted)) }
         }
         v.row("tools", ui.Box { style: v.style(ui.Style { opacity: if here { 1.0 } else { UNSEEN }, hover_opacity: .Some(1.0), inherit_hover: true }), ..end }) { mut v =>

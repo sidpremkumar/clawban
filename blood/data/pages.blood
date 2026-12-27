@@ -70,6 +70,8 @@ namespace data
     Cards { board: base.Id<base.of.Board> }
     /// What is left of the quotas of the AI providers, as the engine heard last: `Own.Usage`. Nobody outside is asked for it.
     Usage
+    /// Effective resolved lifecycle hooks for a board (or a specific card): `Own.Hooks`.
+    Hooks { board: base.Id<base.of.Board>, card: Option<base.Id<base.of.Card>> = .None }
     /// The app's last `Look`. Only within the engine's process and for the MCP server, whose `list_boards` says which board is open.
     Looking
     /// Who made a call to the MCP server, which alone may ask. `token` is the hash of the pane's token, never the token: SHA-256, in small
@@ -120,6 +122,7 @@ namespace data
     Drawn(str)
     /// What a search in the threads found.
     FoundThreads(FoundThreads)
+    Hooks(EffectiveHooks)
     Importable(Vec<Importable>)
     IssueAt(IssueAt)
     Journal(JournalPage), Memory(MemoryPage), NeedsYou(NeedsYouPage)
@@ -409,6 +412,8 @@ pub fn BoardRow.waiting(row: BoardRow, at: base.Moment) -> u32 {
 /// screen gets: the captain's, the minion's, then the mates' in the order of their missions.
 @derive(std.Json, Copy, Eq) pub struct SeatRow {
     pub needs_user: bool = false, pub seat: Seat
+    /// A message is on its way to them, so whoever rests is about to work.
+    pub has_mail: bool = false
     /// Somebody new is on the way, in an empty seat or in the place of who is there.
     pub starting: bool = false
     /// `.None` as long as the engine hasn't seen the thread, and `.Missing` once it is gone: only the user puts somebody new there.
@@ -439,6 +444,23 @@ pub fn Stuck.shows(stuck: Stuck, at: base.Moment) -> bool { if stuck is .Item { 
     pub starting: Vec<base.Id<base.of.Card>> = []
     /// The messages first, each kind with the oldest first. Screens ask `Stuck.shows`.
     pub stuck: Vec<Stuck> = []
+}
+
+pub fn BoardPage.place(page: BoardPage, card: base.Id<base.of.Card>) -> Option<u64> { page.cards.view_of().find_index({ row => row.id == card }) }
+
+/// The nearest card over `row` whose agent may do that one's work too, by its place in `cards`: its parent, or a parent of that. `place` finds a card there.
+/// One whose thread or pane is gone has nobody.
+pub fn BoardPage.agent_over(page: BoardPage, row: CardRow, place: |base.Id<base.of.Card>| -> Option<u64>) -> Option<u64> {
+    let up = row.parent
+    // Two cards may each say that they are part of the other.
+    for _ in 0..page.cards.len() {
+        let ix = place(up?)?
+        let whole: view CardRow = page.cards[ix]
+        if whole.id == row.id { return .None }
+        if page.starting.contains(whole.id) || whole.agent is .Some(status) && status != .Missing { return .Some(ix) }
+        up = whole.parent
+    }
+    .None
 }
 
 @derive(std.Json, Eq) pub struct CardPage {
@@ -475,6 +497,8 @@ pub fn count_waiting(rows: [BridgeRow], at: base.Moment) -> u64 { [true for row 
     Continue { mission: base.Id<base.of.Mission>, title: str, wave: u32, stages: Vec<str> }
     /// A plan to read, by its revision, or that change of an approved one.
     Approve { mission: base.Id<base.of.Mission>, title: str, revision: u32, amendment: Option<u32> }
+    /// A plan that a review blocked, while nobody mends it. Only the user gets it going again.
+    SendBack { mission: base.Id<base.of.Mission>, title: str, revision: u32 }
     /// A teammate's pull request.
     Review { url: str, title: str }
 }
@@ -507,7 +531,7 @@ pub fn count_waiting(rows: [BridgeRow], at: base.Moment) -> u64 { [true for row 
 
 /// What the user can do for a mission now. Each is a `MissionCommand` of theirs.
 @derive(std.Json, Eq) pub enum Press {
-    Plan, Decline, Approve, SendBack, ApproveAnyway, ResolveAmendment, Rerun, FinishAnyway, Cancel(CancelPreview)
+    Plan, Decline, Approve, SendBack, ApproveAnyway, ResolveAmendment, Rerun, FinishAnyway, MarkDone, Reopen, Cancel(CancelPreview)
     /// The stages of that wave that haven't started, by their tags. `shared` when the wave has more than one, started or not.
     Continue { wave: u32, stages: Vec<str>, shared: bool }
 }
