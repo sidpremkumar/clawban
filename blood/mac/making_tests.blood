@@ -28,14 +28,14 @@ test "a session starts once with what the user chose, says why when it is refuse
     r.a.window.cards.screen.outs.push(.Go(.NewSession))
     r.hear(.Minute)
     r.named(.Projects, [data.Named { id: "harbour", name: "harbour", more: "/src/harbour" }])
-    assert r.says("New T3 Session") && r.reads(.Models(.T3)) && !r.reads(.Projects)
+    assert r.says("New T3 Session") && r.says("captain-managed") && r.reads(.Models(.T3)) && !r.reads(.Projects)
     r.prompts("Paint the mole")
     r.press("Work in a new worktree")
     r.press("Start Session")
     let sent = r.commands()
     assert sent.len() == 1
     let .Agent(.QuickTask { board, card, how, hands_off, .. }) = sent[0].1 else { assert false; return }
-    assert board == number(1) && card == .Some(number(77)) && hands_off
+    assert board == number(1) && card == .Some(number(77)) && !hands_off
     assert how.prompt == .Some("Paint the mole") && how.runtime == .Some(.T3) && how.worktree == .Some(false)
     r.press("Start Session")
     assert r.commands().is_empty()
