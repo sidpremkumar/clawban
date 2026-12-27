@@ -180,6 +180,19 @@ test "a plan without a single card is approved or sent back where it stands, wit
     assert sent(b.does(.Do { key: "mission-beds@1", act: .KeepPlanning })) == [.Mission(.SendBack { mission: id, plan_revision: .Some(1), note: .None })]
 }
 
+test "a blocked plan that nobody mends says why it waits, and is sent back where it stands" {
+    let (a, f) = (away(), samples.flow())
+    let id: base.Id<base.of.Mission> = samples.id(0xE3)
+    let item = f.needs.items.find({ one => one.id.subject == "mission-beds" })
+    let .Some(it) = item else { assert false; return }
+    it.what = .SendBack { mission: id, title: "Raise the beds", revision: 1 }
+    f.needs = data.NeedsYouPage.of([it], base.Moment { ms: NOW.ms })
+    a.gets(f)
+    for words in ["The review blocked this plan", "Send it back to be mended.", "Send it back"] { std.test.assert_eq(words, a.says().contains(words), true) }
+    assert !a.says().contains("Approve")
+    assert sent(a.does(.Do { key: "mission-beds@1", act: .KeepPlanning })) == [.Mission(.SendBack { mission: id, plan_revision: .Some(1), note: .None })]
+}
+
 test "a decision and an agent's question are answered in their cards" {
     let a = away()
     let picked = sent(a.does(.Form { key: "inbox-paint@1", ask: "paint", what: .Pick { ix: 0 } }))
@@ -231,7 +244,7 @@ test "without an engine it keeps what it has and sends nothing" {
     a.s.apart = "The engine stopped."
     assert a.does(.Do { key: "mission-beds@1", act: .Approve }).is_empty() && a.does(.CaughtUp).is_empty()
     let words = a.says()
-    assert words.contains("Not connected. This is from the last look") && words.contains("Approve, button, dimmed") && words.contains("Which paint for the crane?")
+    assert words.contains("Not connected. This is from the last look") && words.contains("Approve plan, button, dimmed") && words.contains("Which paint for the crane?")
     let none = Seat { s: Home.new(ui.key("window").child("home")), cmds: ui.Cmds.new<In>() }
     none.s.apart = "The engine stopped."
     assert none.says().contains("Clawban's engine isn't connected")
@@ -380,4 +393,26 @@ test "another layout on the way ends it, and so does leaving Home" {
     assert a.moves(3000.0) is .Some(it) && it.lifts
     assert a.moves(500.0) is .Some(it) && it.rows.is_empty()
     assert a.moves(500.0).is_none()
+}
+
+test "an assumption that the user changed is their own, and no news either" {
+    let (a, f) = (away(), samples.flow())
+    assert a.s.settled.any({ one => one.of is .Default { .. } })
+    for row in mut f.missions.missions { for one in mut row.mission.default_records { one.value.reason = data.revised_from("AD-9") } }
+    a.gets(f)
+    assert !a.s.settled.any({ one => one.of is .Default { .. } })
+}
+
+test "what is still going is a line for each board, and it leads to the board's own list of its agents" {
+    let f = samples.flow()
+    let second = f.boards.agents[1].clone()
+    second.id = base.Id<base.of.Card> { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0099 } }
+    second.title = "Trim the hedge"
+    f.boards.agents.push(second)
+    let a = after(SOON, f)
+    let says = a.says()
+    assert says.contains("Harbour, 2 agents working. Show them on the board") && !says.contains("Trim the hedge") && !says.contains("Rotate the lamps")
+    assert a.s.lines.count({ line => line is .Going(_) }) == 1
+    let outs = a.does(.Show(.Agents(samples.pier())))
+    assert outs.len() == 1 && outs[0] is .Show(.Agents(board)) && board == samples.pier()
 }

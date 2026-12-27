@@ -226,7 +226,7 @@ priv fn quits_after(l: Link, keys: Vec<str>, most_ms: u64, dir: str, orders: std
         scope {
             let one = fork { pass_on(orders, came) }
             let other = fork { pass_on(long, came) }
-            for i in 0..keys.len() { l.act(i, if keys[i] == "draw" { .App(.SignIn) } else if keys[i] == "mic" { .App(.Dictate { what: .Stop }) } else if keys[i].starts_with("Room") { .Board(.AddSection { name: keys[i].clone() }) } else { .App(.Set { key: keys[i].clone(), value: "1" }) }) }
+            for i in 0..keys.len() { l.act(i, if keys[i] == "draw" { .App(.SignIn) } else if keys[i] == "mic" { .App(.Dictate { what: .Write }) } else if keys[i].starts_with("Room") { .Board(.AddSection { name: keys[i].clone() }) } else { .App(.Set { key: keys[i].clone(), value: "1" }) }) }
             l.finish(most_ms) { _ => }
             let left = l.left()
             end_all(l, times)

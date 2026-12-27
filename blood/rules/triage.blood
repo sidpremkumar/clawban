@@ -8,7 +8,7 @@ const WATCHED: base.Span = base.Span { ms: 20_000 }
 /// How long an item waits after the user spoke elsewhere, or on a board without a captain, before it notifies.
 const PATIENCE: base.Span = base.Span { ms: 600_000 }
 
-const TRIAGE: str = "Triage them now: the user is notified about an item only once you finish reviewing it and leave it open. Read an item's details with `clawban_inbox` when the summary isn't enough. Settle what you can yourself with `clawban_inbox_resolve` {item, answer, by: \"captain\"} (omit `answer` to dismiss an FYI): FYIs, and decisions the user's standing instructions or what they've already told you cover, or where the minion's pick is a small, reversible choice. Leave for the user: anything about money, merging, production, deleting or other irreversible steps, a real preference you can't know, and every `action` item (only they can do it). Whenever you take an item to the user in chat yourself, or decide it shouldn't be acted on yet (\"parked\": the plan is changing, you're waiting on something), call `clawban_inbox_resolve` {item, hold: true} so it leaves their inbox count and notifications; resolve it once it's decided, or to clear it say so with an `answer`. Never leave an item open and just mention it in chat. When you take a decision item to the user in chat, post the short decision brief first (read the full Inbox item with `clawban_inbox`, the card or its agent if you're missing context) before opening the picker. Then tell the user in one or two sentences what you settled and what's still waiting"
+const TRIAGE: str = "Triage them now: the user is notified about an item only once you finish reviewing it and leave it open. Read an item's details with `clawban_inbox` when the summary isn't enough. Settle what you can yourself with `clawban_inbox_resolve` {item, answer, by: \"captain\"} (omit `answer` to dismiss an FYI): FYIs, and decisions the user's standing instructions or what they've already told you cover, or where the minion's pick is a small, reversible choice. Leave for the user: anything about money, merging, production, deleting or other irreversible steps, a real preference you can't know, and every `action` item (only they can do it). What is left for the user stays open in their Inbox, where each item has its options and what settles it: don't ask it again in this chat, and don't hold it to ask here. Hold an item (`clawban_inbox_resolve` {item, hold: true}) only when it shouldn't be acted on yet (\"parked\": the plan is changing, you're waiting on something), and resolve it once it's decided. Then tell the user in one or two sentences what you settled and that the rest waits in their Inbox"
 const DRAW_NOTHING: str = "Don't draw a page for what you settled; for what's left, a dead-simple `html_render` page, one card per item, if there are more than one."
 
 /// One look at a board's Inbox.
@@ -81,7 +81,7 @@ priv fn digest(mut boards: data.Workspace, b: u64, look: data.InboxLook, now: da
     if !taken.is_empty() { parts.push(taken_back(boards, taken, fence)) }
     if !fresh.is_empty() || !taken.is_empty() { notes.push(.Inbox { items: ids_of(both_of(fresh, taken)), mark: .Digested }) }
     if !raise.is_empty() {
-        parts.push(raised(boards, raise, fence))
+        parts.push(raised(boards, id, raise, fence))
         notes.push(.Inbox { items: ids_of(raise), mark: .Presented })
     }
     if parts.is_empty() { return }
@@ -156,7 +156,7 @@ priv fn taken_back(boards: data.Workspace, items: Vec<data.InboxItem>, fence: ba
     "[Clawban] Inbox update: the minion withdrew ${if lines.len() == 1 { "an item" } else { "${lines.len()} items" }} you had heard about; it's resolved, nothing is waiting on the user for it.\n${std.text.join(lines, "\n")}\n\nNo action needed. If you told the user it was still waiting, say it's settled next time you talk; don't message them just for this."
 }
 
-priv fn raised(boards: data.Workspace, items: Vec<data.InboxItem>, fence: base.Fence) -> str {
+priv fn raised(boards: data.Workspace, board: base.Id<base.of.Board>, items: Vec<data.InboxItem>, fence: base.Fence) -> str {
     let count: str = if items.len() == 1 { "1 Inbox item is" } else { "${items.len()} Inbox items are" }
-    "[Clawban] The user has your chat open, and $count still waiting on them:\n${std.text.join(item_lines(boards, items, fence), "\n")}\n\nBring them up now, while they're here (if you're in the middle of something with them, finish that first). Call `clawban_inbox_resolve` {item, hold: true} for each, post the short decision brief (read the item with `clawban_inbox` if the summary isn't enough), then ask with your question tool (AskUserQuestion), one question per item, several in one call. For an action only they can do, ask whether they'll do it or want you or the minion to take the step you can. Then `clawban_inbox_resolve` {item, answer} with what they pick. This is the only reminder for these items."
+    "[Clawban] The user has your chat open, and $count still waiting on them:\n${std.text.join(item_lines(boards, items, fence), "\n")}\n\nPoint them to their Inbox (clawban://board/${board.text()}/inbox) in one line once you've finished anything you're in the middle of with them: each item is answered there, with its options. Don't ask them here and don't hold the items. If they'd rather talk one through with you, help them decide, then `clawban_inbox_resolve` {item, answer} with what they pick. This is the only reminder for these items."
 }

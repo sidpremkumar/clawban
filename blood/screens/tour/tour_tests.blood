@@ -176,29 +176,15 @@ test "what is set up in Settings is done here, and the rest is set up with its c
     let r = rig(data.Settings {}, [])
     r.press("No browser scavenger hunts.")
     r.press("Dictate with Hex")
-    // It asks here as it does in Settings.
-    r.press("Install Hex")
-    assert r.says().contains("brew install --cask") && r.a.s.setup.outs.is_empty()
-    r.press("Cancel")
-    assert !r.says().contains("brew install --cask")
-    // Each button is in sight, also under what went wrong.
-    r.press("Install Hex")
-    r.press("Run & Install")
-    assert r.a.s.setup.outs == [screens.settings.Out.Do(.App(.InstallHex))]
+    // It leads to the same page as Settings do.
+    r.press("Get Blood Hex")
+    assert r.a.s.setup.outs == [screens.settings.Out.Wish(.HexSite)]
     r.a.s.setup.outs.clear()
-    r.a.s.setup.told(.Hex, "Homebrew couldn't install Hex.", true)
-    r.settle()
-    r.press("Try Again")
-    assert r.a.s.setup.outs == [screens.settings.Out.Do(.App(.InstallHex))]
-    r.a.s.setup.outs.clear()
-    r.a.s.setup.told(.Hex, "Homebrew couldn't install Hex.", true)
-    r.settle()
-    r.press("Cancel")
     r.press("Turn On Hex")
     assert r.a.s.setup.outs.len() == 1 && r.a.s.setup.outs[0] == .Do(.App(.Set { key: "hex.enabled", value: "true" }))
     r.a.s.setup.outs.clear()
     r.press("Linear")
-    assert !r.says().contains("brew install --cask")
+    assert !r.says().contains("Get Blood Hex")
     r.press("Sign in with Linear")
     assert r.a.s.setup.outs == [screens.settings.Out.Do(.App(.SignIn))]
     r.press("Use a personal API key")

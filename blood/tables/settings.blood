@@ -33,15 +33,16 @@ pub fn sections() -> Vec<Section> {
         ("appearance", "appearance", "Appearance", "paintpalette", "Theme, status colors, animated working border, light or dark", "theme dark light color colour border look swatch mode"),
         ("linear", "integrations", "Linear", "checklist", "Sign in with Linear or an API key", "login sign in api key issues tickets oauth account"),
         ("grafana", "integrations", "Grafana", "chart.bar", "Grafana URL and token so the captain and mates can chart live queries on canvases", "charts prometheus clickhouse token metrics canvas"),
-        ("hex", "integrations", "Hex", "mic", "Hex's MCP server for the agents' command lines (anoma.ly/hex)", "voice dictation speech microphone mic meetings transcript whisper parakeet anoma.ly mcp"),
+        ("hex", "integrations", "Hex", "mic", "Hex's MCP server for the agents' command lines (anoma.ly/hex/blood)", "voice dictation speech microphone mic meetings transcript whisper parakeet anoma.ly mcp"),
         ("usage", "integrations", "Provider quotas", "chart.bar", "What is left of your Claude, Codex, Gemini and Cursor limits, and when they start again", "usage quota limit remaining left weekly session reset claude codex gemini cursor codexbar"),
         ("voice", "voice", "Voice", "mic", "What hears you and what speaks to you, on this Mac", "speech to text speaking listening push to talk key hold option fn stt tts whisper mlx apple spoken acknowledgement"),
         ("links", "links", "Links", "link", "Where Linear tickets, pull requests and pasted PR links open: Clawban's chat, T3 Code, Rex, the browser, Donzo", "open paste pr pull request github url browser donzo t3 chat cmd v cmd n session review link"),
         ("captainInstructions", "captain", "Captain instructions", "text.bubble", "Standing instructions every board's captain follows", "prompt rules system prompt standing global instructions"),
         ("skills", "skills", "Skill packs", "sparkles", "SKILL.md packs that every agent Clawban starts is given, and the repositories trusted to bring theirs", "skill.md skills pack trust repository repo project global prompt instructions"),
+        ("personas", "personas", "Agent Personas", "person.2.fill", "Named roles for your agents, with their own words, default model, and medallion", "persona personas agent reusable persistent clone avatar medallion prompt template preset architect reviewer ui craft"),
         ("missions", "captain", "Missions", "flag", "How many of a mission's stages build in parallel", "mission stages parallel concurrency limit wave worktree at once"),
         ("dueToday", "captain", "Due Today board", "calendar", "A daily board of Linear tickets due today, with a captain", "due overdue daily automatic today"),
-        ("reviews", "reviews", "Pull request reviews", "arrow.triangle.pull", "Your own review buttons, the bots whose open threads are flagged, and how PRs merge", "action command button bugbot bot merge squash rebase github"),
+        ("reviews", "reviews", "Pull request reviews", "arrow.triangle.pull", "Turn Reviews on or off, filter what GitHub loads, chunk size, review bots, buttons, and how PRs merge", "action command button bugbot bot merge squash rebase github disable filter chunk scope limit"),
         ("rex", "rex", "Rex Runtime", "bolt.fill", "Turn on the Rex runtime, its CLI, hooks and workspace", "runtime claude code cli hooks agent runtime"),
         ("t3", "t3", "T3 Code", "terminal", "T3 Code connection, projects and thread control", "t3 code projects thread control connect"),
         ("models", "t3", "Models", "cpu", "Default model and one per kind of thread (captain, minion, agent)", "model claude opus sonnet haiku gpt codex provider"),
@@ -56,6 +57,7 @@ pub fn sections() -> Vec<Section> {
 /// By a setting's key, or else by its kind.
 priv fn choices_of(key: str, kind: str) -> Vec<(str, str)> {
     if key == "reminders.afterHours" { return [("2", "2 hours"), ("4", "4 hours"), ("8", "8 hours"), ("24", "24 hours")] }
+    if key == "review.chunkSize" { return [("25", "25"), ("50", "50"), ("100", "100"), ("250", "250"), ("500", "500")] }
     if key == "voice.ttsBackend" { return [("\"apple\"", "Apple"), ("\"mlx_audio\"", "MLX Audio"), ("\"off\"", "Off")] }
     match kind {
         "base.LookMode" => [("\"system\"", "System"), ("\"dark\"", "Dark"), ("\"light\"", "Light")]
@@ -65,9 +67,12 @@ priv fn choices_of(key: str, kind: str) -> Vec<(str, str)> {
         ]
         "SessionTarget" => [("\"clawban\"", "In Clawban"), ("\"agentApp\"", "In T3 Code / Rex")]
         "MergeMethod" => [("\"squash\"", "Squash and merge"), ("\"merge\"", "Create a merge commit"), ("\"rebase\"", "Rebase and merge")]
+        "ReviewScope" => [("\"allOpen\"", "All open in board repos"), ("\"involvingMe\"", "Involving me (@me)"), ("\"reviewRequested\"", "Review requested (@me)")]
         "RexCli" => [("\"claude\"", "Claude Code"), ("\"codex\"", "Codex"), ("\"agy\"", "Antigravity")]
         "VoiceBackend" => [("\"apple\"", "Apple"), ("\"whisper_cpp\"", "whisper.cpp"), ("\"mlx_audio\"", "MLX Audio"), ("\"hex\"", "Hex")]
         "VoiceHoldKey" => [("\"option\"", "Option (⌥)"), ("\"rightOption\"", "Right Option (Right ⌥)"), ("\"fn\"", "fn")]
+        "VoiceSttModel" => [("\"default\"", "Default"), ("\"whisper_large_v3_turbo\"", "Whisper large-v3-turbo"), ("\"whisper_medium\"", "Whisper medium"), ("\"whisper_small\"", "Whisper small"), ("\"parakeet_tdt\"", "Parakeet TDT")]
+        "VoiceTtsVoice" => [("\"default\"", "Default"), ("\"kokoro_heart\"", "Kokoro — Heart"), ("\"kokoro_sky\"", "Kokoro — Sky"), ("\"kokoro_adam\"", "Kokoro — Adam"), ("\"kokoro_bella\"", "Kokoro — Bella")]
         _ => []
     }
 }
@@ -82,8 +87,8 @@ pub fn settings() -> Vec<Setting> {
         ("app.perfTimings", "bool", "false", "diagnostics", "Record timings", "Writes how long things take to the log in Diagnostics."),
         ("app.quickAddBoard", "Option<base.Id<base.of.Board>>", ".None", "", "Board for quick tasks", "Unset, it is the first personal board."),
         ("app.tourSeen", "bool", "false", "", "", "Whether Getting Started was shown."),
-        ("appearance.effects", "bool", "true", "appearance", "Effects", "The glow, the rain and the little creature of Blood and Hemo. Without them they keep their colors and fonts."),
-        ("appearance.loudWorkingCards", "bool", "false", "appearance", "Cards at work stand out", "Colors the whole card while its agent works."),
+        ("appearance.effects", "bool", "true", "appearance", "Effects", "The captain's living claw and its crew in every theme, and the glow, the rain and the little creature of Blood and Hemo. Without them a theme keeps its colors and fonts."),
+        ("appearance.loudWorkingCards", "bool", "false", "appearance", "Cards at work stand out", "Colors the whole card while its agent works, and a light runs round it."),
         ("appearance.mode", "base.LookMode", ".System", "appearance", "Appearance", "Light, dark, or as the Mac is."),
         ("appearance.roleColors", "Map<str, str>", "Map.new()", "appearance", "Column colors", "A hex color by the column's role."),
         ("appearance.statusColors", "bool", "false", "appearance", "Color columns by status", ""),
@@ -102,11 +107,16 @@ pub fn settings() -> Vec<Setting> {
         ("links.pullRequests", "Option<PrTarget>", ".None", "links", "Open pull requests in", "Unset, it goes by which apps are there."),
         ("links.sessions", "SessionTarget", ".Clawban", "links", "Open agents in", ""),
         ("missions.maxParallelStages", "u32", "0", "missions", "Stages at once", "0 is no choice and counts as 2; 12 at most."),
+        ("personas.items", "Option<Vec<json.Kept<AgentPersona>>>", ".None", "personas", "Agent personas", "Named roles for agents: the words each gets, its default model, and its medallion."),
         ("reminders.afterHours", "u32", "4", "notifications", "Remind me after", "Hours that a card has waited for you."),
         ("reminders.waitingThreads", "bool", "true", "notifications", "Remind me of waiting cards", ""),
         ("review.actions", "Option<Vec<json.Kept<ReviewAction>>>", ".None", "reviews", "Actions", "Commands for a pull request. Unset, each board has its own."),
         ("review.bots", "Vec<str>", "[\"cursor\"]", "reviews", "Review bots", "Logins whose comments are a bot's."),
+        ("review.chunkSize", "u32", "50", "reviews", "PRs per chunk", "How many pull requests to load per repository or search before loading more."),
+        ("review.enabled", "bool", "true", "reviews", "Enable Reviews", "While it is off, Clawban hides Reviews and stops fetching pull request lists from GitHub."),
+        ("review.filter", "str", "\"\"", "reviews", "GitHub filter", "Extra GitHub search terms added to Reviews, such as -author:app/dependabot or label:needs-review."),
         ("review.mergeMethod", "MergeMethod", ".Squash", "reviews", "Merge by", ""),
+        ("review.scope", "ReviewScope", ".AllOpen", "reviews", "Reviews scope", "Which open pull requests to fetch from your boards' repositories."),
         ("rex.arguments.agy", "Vec<str>", "[]", "rex", "Arguments for Antigravity", ""),
         ("rex.arguments.claude", "Vec<str>", "[]", "rex", "Arguments for Claude Code", ""),
         ("rex.arguments.codex", "Vec<str>", "[]", "rex", "Arguments for Codex", ""),
@@ -123,6 +133,8 @@ pub fn settings() -> Vec<Setting> {
         ("voice.holdKey", "VoiceHoldKey", ".Option", "voice", "Push to talk", "The key that you hold to speak."),
         ("voice.spokenAcks", "bool", "true", "voice", "Speak acknowledgements", "Says a few words when it has heard you."),
         ("voice.sttBackend", "VoiceBackend", ".Apple", "voice", "Speech to text", "What writes down what you say."),
+        ("voice.sttModel", "VoiceSttModel", ".Default", "voice", "Speech model", "Local model for whisper.cpp or MLX Audio."),
         ("voice.ttsBackend", "VoiceBackend", ".Apple", "voice", "Text to speech", "What reads answers to you."),
+        ("voice.ttsVoice", "VoiceTtsVoice", ".Default", "voice", "Speech voice", "Local voice for MLX Audio."),
     ]]
 }

@@ -12,6 +12,7 @@ pub fn Work.arrange(mut s: Work, now: screens.board.Now, mut cmds: ui.Cmds<In>) 
     let is_later = s.columns.site.now.at != now.at || s.columns.site.now.zone != now.zone
     s.columns.site.now = now
     s.columns.boards = [(b.id.text(), b.name.clone()) for b in s.boards.boards if !b.completed && !b.today]
+    s.columns.inbox = if s.shown_board() is .Some(board) { s.needs.at(now.at).on(board).to_u64() } else { 0 }
     kit.hand_on(mut cmds, { move what => In.Board { what: move what } }) { mut asked =>
         // With the revision it has already, this copies nothing.
         s.columns.show(s.reads_of[i].page, s.reads_of[i].revision, mut asked)

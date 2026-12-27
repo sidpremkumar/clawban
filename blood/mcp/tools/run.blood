@@ -54,6 +54,7 @@ priv fn done(command: data.Command, answer: data.Answer) -> str {
         .Inbox(.Add { item, .. }) => "${item.id.text} was added to the user's inbox", .Inbox(.Discuss { item, .. }) => "${item.text} was taken out of the user's inbox count"
         .Inbox(.Withdraw { item, .. } | .Answer { item, .. } | .Dismiss { item, .. }) => "${item.text} was settled"
         .Canvas(.Publish { .. }) => "the canvas was published", .Canvas(.Delete { canvas, .. }) => "the canvas ${canvas.text} was deleted", .Canvas(.Draw { .. }) => "the canvas was drawn", .Canvas(_) => "the canvas was linked or unlinked"
+        .App(.Persona(.Save(p))) => "the persona \"${p.name}\" was saved", .App(.Persona(.Delete { id })) => "the persona \"$id\" was deleted"
         _ => "the change was made"
     }
     for place in answer.made {
@@ -101,6 +102,7 @@ priv fn do(call: Call) -> Said needs { data.Engine, std.sys.Clock } fails { data
         "board_status" => board_status(call)?
         "show_board" => show_board(call)?
         "open" => open(call)?
+        "navigate" => navigate(call)?
         "list_repos" => list_repos(call)?
         "list_t3_projects" => list_t3_projects(call)?
         "list_linear_teams" => list_linear_teams(call)?
@@ -141,6 +143,8 @@ priv fn do(call: Call) -> Said needs { data.Engine, std.sys.Clock } fails { data
         "tell_mate" => tell_mate(call)?
         "inbox" => inbox(call)?
         "usage" => usage(call)?
+        "hooks" => hooks(call)?
+        "personas" => personas(call)?
         "inbox_resolve" => inbox_resolve(call)?
         "canvas_publish" => canvas_publish(call)?
         "canvas_get" => canvas_get(call)?

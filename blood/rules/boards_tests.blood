@@ -128,6 +128,7 @@ test "every setting of a board can be edited" {
         .Name(" New name "), .Symbol("bolt"), .Icon(.Some(data.BoardIcon { emoji: .Some("🦞") })), .Models(.Some(models.clone()))
         .Rex(.Some(data.RexWorkspace { repo_path: "/work/garden", repo_title: "Garden", models: .Some(json.keep(rex)) })), .NotifyCaptain(false)
         .CaptainInstructions(.Some(" Check CI. ")), .AutoSettleOnDone(false), .CreateTicketForSessions(false), .PrLabels(["bug", "Bug "])
+        .MissionDefaults(data.MissionDefaults { autonomy: .RunToEnd })
     ]
     for number in [GARDEN, ENG] {
         w.boards[number - 1].value.pr_label_error = .Some("no such label")
@@ -137,12 +138,12 @@ test "every setting of a board can be edited" {
         assert board.notify_captain == .Some(false) && board.auto_settle_on_done == .Some(false) && board.pr_labels == ["bug"]
         assert board.models == .Some(json.keep(models.clone())) && board.pr_label_error.is_none()
         let .Some(place) = board.rex.clone() else { assert false; return }
-        assert place.value.models.is_some()
+        assert place.value.models.is_some() && board.mission_defaults == .Some(json.keep(data.MissionDefaults { autonomy: .RunToEnd }))
         // Only a Linear board remembers whether sessions get tickets.
         assert board.create_ticket_for_sessions == (if number == ENG { .Some(false) } else { .None })
     }
-    assert board_does(mut w, .Edit { board: b(GARDEN), edits: [.CaptainInstructions(.Some(" \n")), .NotifyCaptain(true), .Icon(.None)] }) == ""
-    assert w.boards[0].value.captain_instructions.is_none() && w.boards[0].value.notify_captain.is_none() && w.boards[0].value.icon.is_none()
+    assert board_does(mut w, .Edit { board: b(GARDEN), edits: [.CaptainInstructions(.Some(" \n")), .NotifyCaptain(true), .Icon(.None), .MissionDefaults(data.MissionDefaults {})] }) == ""
+    assert w.boards[0].value.mission_defaults.is_none() && w.boards[0].value.captain_instructions.is_none() && w.boards[0].value.notify_captain.is_none() && w.boards[0].value.icon.is_none()
 }
 
 test "the yes to a repository's own commands doesn't go along to another repository" {

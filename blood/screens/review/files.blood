@@ -16,13 +16,17 @@ pub struct Files {
     folded: Vec<str> = []
     shut: Vec<str> = []
     shown: Vec<str> = []
-    /// Of each file, in the page's order.
+    /// Of each file, in the page's order. Folded files are parsed lazily on first unfold.
     lines: Vec<Vec<DiffLine>> = []
+    parsed: Vec<bool> = []
     talks: Vec<Talk> = []
     spots: Vec<Spot> = []
     cursor: Option<Cursor> = .None
     list: kit.Scroll
 }
+
+/// Files past this cumulative unfolded line budget start folded on initial load so huge PRs open immediately.
+const AUTO_FOLD_LINES: u64 = 1_500
 
 /// About how high a line of a diff is.
 priv const LINE_HIGH: f32 = 18.0
@@ -37,21 +41,56 @@ fn Files.new(at: ui.Id) -> Files {
     Files { tree: move tree, list: kit.Scroll.new([]) }
 }
 
+/// Parses file `file`'s patch once on demand.
+fn PullScreen.ensure_parsed(mut s: PullScreen, file: u64) {
+    if file >= s.files.parsed.len() || s.files.parsed[file] { return }
+    let .Some(page) = s.known else { return }
+    if file >= page.files.len() { return }
+    s.files.lines[file] = lines_of(page.files[file].patch.clone() ?? "")
+    s.files.parsed[file] = true
+}
+
+/// Packs `(side, line)` into a single `u64` key for O(1) lookup.
+priv fn place_key(side: data.DiffSide, line: u32) -> u64 { (line.to_u64() << 1) | (if side is .Left { 0u64 } else { 1u64 }) }
+
 /// The page's files, and the threads on them. Those on a file that isn't among them can't be shown. `around` has the part of the diff that
 /// each pending comment stood in until now, and `writes` that of the box for lines.
 fn PullScreen.take_files(mut s: PullScreen, page: data.PullPage, around: Vec<Vec<DiffLine>>, writes: Vec<DiffLine>) {
+    let is_first = s.files.lines.is_empty() && s.files.shut.is_empty()
     if s.acts.lines is .Some(on) && !page.files.any({ one => one.path == on.path }) { s.acts.lines = .None }
-    s.files.lines = [lines_of(file.patch.clone() ?? "") for file in page.files]
+    s.files.lines = [Vec.new() for _ in page.files]
+    s.files.parsed = [false for _ in page.files]
+    let need_parse: std.Set<str> = std.Set.new()
+    for p in s.acts.pending { let _ = need_parse.insert(p.on.path.clone()) }
+    if s.acts.lines is .Some(on) { let _ = need_parse.insert(on.path.clone()) }
+    // Unfold from the top until `AUTO_FOLD_LINES`, auto-folding later files on initial load so huge PRs stay instant.
+    let shown_lines: u64 = 0
+    for i in 0..page.files.len() {
+        let path = page.files[i].path.clone()
+        if is_first && i > 0 && shown_lines >= AUTO_FOLD_LINES && !need_parse.contains(path) {
+            if !s.files.shut.contains(path) { s.files.shut.push(path) }
+            continue
+        }
+        if !s.files.shut.contains(path) || need_parse.contains(path) {
+            s.files.lines[i] = lines_of(page.files[i].patch.clone() ?? "")
+            s.files.parsed[i] = true
+            shown_lines += s.files.lines[i].len()
+        }
+    }
     for i in 0..s.acts.pending.len() { s.acts.pending[i].on = s.anchored(s.acts.pending[i].on, around[i]) }
     if s.acts.lines.clone() is .Some(on) { s.acts.lines = .Some(s.anchored(on, writes)) }
+    let file_ix: Map<str, u64> = Map.new()
+    for i in 0..page.files.len() { file_ix.insert(page.files[i].path.clone(), i) }
+    let talk_ix: Map<str, u64> = Map.new()
     s.files.talks = []
     for c in page.comments {
         let (.Some(id), .Some(path)) = (c.thread.clone(), c.path.clone()) else { continue }
         s.said.push(Said { by: c.by.clone(), at: c.at, does: "commented", url: c.url.clone() ?? "", text: clean(c.text) })
         let last = s.said.len() - 1
-        if s.files.talks.view_of().find_index({ one => one.id == id }) is .Some(k) { s.files.talks[k].said.push(last); continue }
-        let .Some(file) = page.files.view_of().find_index({ one => one.path == path }) else { continue }
+        if talk_ix.lookup(id) is .Some(k) { s.files.talks[k].said.push(last); continue }
+        let .Some(file) = file_ix.lookup(path) else { continue }
         let line: str = if c.line is .Some(to) { if c.start_line is .Some(from) && from != to { "$from–$to" } else { "$to" } } else { "" }
+        talk_ix.insert(id.clone(), s.files.talks.len())
         s.files.talks.push(Talk { id, file, place: if c.line is .Some(to) && !c.outdated { .Some((c.side, to)) } else { .None }, line, resolved: c.resolved, outdated: c.outdated, said: [last] })
     }
     s.releaf()
@@ -75,24 +114,52 @@ fn PullScreen.respot(mut s: PullScreen) {
     let paths = s.paths()
     let top = s.files.list.first()
     let was: Option<Spot> = if top < s.files.spots.len() { .Some(s.files.spots[top]) } else { .None }
+    let shut_set: std.Set<str> = std.Set.new()
+    for p in s.files.shut { let _ = shut_set.insert(p.clone()) }
+    // Group talks and pending drafts by file in a single pass instead of scanning per file and per line.
+    let talks_by_file: Vec<Vec<u64>> = [Vec.new() for _ in paths]
+    for k in 0..s.files.talks.len() {
+        let f = s.files.talks[k].file
+        if f < talks_by_file.len() { talks_by_file[f].push(k) }
+    }
     let spots: Vec<Spot> = []
     for file in 0..paths.len() {
         spots.push(.Head { file })
-        if s.files.shut.contains(paths[file]) { continue }
-        let here: Vec<u64> = [k for k in 0..s.files.talks.len() if s.files.talks[k].file == file]
-        // Those on lines that aren't in the diff any more come first.
-        for k in here { if !s.files.lines[file].any({ line => line.place().is_some() && line.place() == s.files.talks[k].place }) { spots.push(.Talk { talk: k }) } }
+        if shut_set.contains(paths[file]) { continue }
+        s.ensure_parsed(file)
+        let here: [u64] = talks_by_file[file].view_of()
         let mine: Vec<(Lines, Spot)> = [(s.acts.pending[at].on.clone(), Spot.Pending { at }) for at in 0..s.acts.pending.len() if s.acts.pending[at].on.path == paths[file]]
         if s.acts.lines is .Some(on) && on.path == paths[file] { mine.push((on.clone(), .Write)) }
-        for (on, spot) in mine { if !s.still_there(on) { spots.push(spot) } }
-        mine.retain({ one => s.still_there(one.0) })
+        let (talk_at, draft_at): (Map<u64, Vec<u64>>, Map<u64, Vec<Spot>>) = (Map.new(), Map.new())
+        if !here.is_empty() || !mine.is_empty() {
+            let present: std.Set<u64> = std.Set.new()
+            for line in s.files.lines[file] { if line.place() is .Some((side, n)) { let _ = present.insert(place_key(side, n)) } }
+            for k in here {
+                if s.files.talks[k].place is .Some((side, n)) && present.contains(place_key(side, n)) {
+                    let key = place_key(side, n)
+                    let list = talk_at.remove(key) ?? []
+                    list.push(k)
+                    talk_at.insert(key, list)
+                } else { spots.push(.Talk { talk: k }) }
+            }
+            for (on, spot) in mine {
+                if s.still_there(on) {
+                    let key = place_key(on.side, on.last)
+                    let list = draft_at.remove(key) ?? []
+                    list.push(spot)
+                    draft_at.insert(key, list)
+                } else { spots.push(spot) }
+            }
+        }
         if s.files.lines[file].is_empty() { spots.push(.Nothing { file }) }
         for line in 0..s.files.lines[file].len() {
             spots.push(.Line { file, line })
-            if here.is_empty() && mine.is_empty() { continue }
-            let place = s.files.lines[file][line].place()
-            for k in here { if place.is_some() && place == s.files.talks[k].place { spots.push(.Talk { talk: k }) } }
-            for (on, spot) in mine { if place == .Some((on.side, on.last)) { spots.push(spot) } }
+            if talk_at.is_empty() && draft_at.is_empty() { continue }
+            if s.files.lines[file][line].place() is .Some((side, n)) {
+                let key = place_key(side, n)
+                if talk_at.get_view(key) is .Some(ks) { for k in ks.view_of() { spots.push(.Talk { talk: k }) } }
+                if draft_at.get_view(key) is .Some(ds) { for spot in ds.view_of() { spots.push(spot) } }
+            }
         }
     }
     let to: u64 = 0
@@ -112,6 +179,7 @@ fn PullScreen.go_to(mut s: PullScreen, file: u64) {
     let paths = s.paths()
     if file >= paths.len() { return }
     s.files.shut.retain { path => path != paths[file] }
+    s.ensure_parsed(file)
     s.respot()
     if s.files.spots.view_of().find_index({ one => one == Spot.Head { file } }) is .Some(row) { s.files.list.to(s.files.list.top(row)) }
 }

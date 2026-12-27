@@ -156,12 +156,17 @@ pub struct InboxOption { @std.Json(omit_empty: true) pub detail: Option<str> = .
     /// `.None` is false.
     @std.Json(omit_empty: true) pub favorite: Option<bool> = .None
     pub id: base.TextId<base.of.Canvas>
+    /// `.None` for one from before this was kept. `made` knows it for some of those.
+    @std.Json(omit_empty: true) pub made_at: Option<base.Moment> = .None
     @std.Json(omit_empty: true, rename: "mission") pub mission_id: Option<base.Id<base.of.Mission>> = .None
     @std.Json(omit_empty: true) pub queries: Map<str, json.Kept<CanvasQuery>> = Map.new()
     pub title: str
     pub updated_at: base.Moment
     pub version: u32 = 1
 }
+
+/// When its first version was drawn, if anybody knows.
+pub fn Canvas.made(c: Canvas) -> Option<base.Moment> { if c.made_at.is_none() && c.version == 1 { .Some(c.updated_at) } else { c.made_at } }
 
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
 pub struct LinkedCanvas { pub added_at: base.Moment, pub id: base.TextId<base.of.Canvas>, pub title: str }
@@ -269,6 +274,9 @@ pub const COMMAND_PLACES: [(str, str); 8] = [("url", "PR_URL"), ("number", "PR_N
 
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum ReviewPreset { NeedsReview, Mine }
 
+/// How a new mission of a board starts out when whoever proposes it doesn't say.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub struct MissionDefaults { pub autonomy: Autonomy = .PauseEachStage, pub sync_to_linear: bool = false }
+
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Board {
     /// `.None` is true.
     @std.Json(omit_empty: true) pub auto_settle_on_done: Option<bool> = .None
@@ -287,12 +295,15 @@ pub const COMMAND_PLACES: [(str, str); 8] = [("url", "PR_URL"), ("number", "PR_N
     pub id: base.Id<base.of.Board>
     @std.Json(omit_empty: true) pub inbox: Vec<json.Kept<InboxItem>> = []
     @std.Json(omit_empty: true, rename: "lastTaskProjectID") pub last_task_project_id: Option<base.TextId<base.of.Project>> = .None
+    @std.Json(omit_empty: true) pub lifecycle_hooks: Option<json.Kept<LifecycleHooks>> = .None
     @std.Json(omit_empty: true) pub linear: Option<json.Kept<LinearLink>> = .None
     @std.Json(omit_empty: true, rename: "liveMissionID") pub live_mission_id: Option<base.Id<base.of.Mission>> = .None
     @std.Json(omit_empty: true, rename: "localCanvases") pub canvases: Vec<json.Kept<Canvas>> = []
     @std.Json(omit_empty: true) pub minion: Option<json.Kept<Coordinator>> = .None
     @std.Json(omit_empty: true) pub minion_handoff_digest: Option<json.Kept<HandoffDigest>> = .None
     @std.Json(omit_empty: true) pub models: Option<json.Kept<ByRole<T3Model>>> = .None
+    /// `.None` is what `MissionDefaults` says by itself.
+    @std.Json(omit_empty: true) pub mission_defaults: Option<json.Kept<MissionDefaults>> = .None
     pub name: str
     /// `.None` is true.
     @std.Json(omit_empty: true) pub notify_captain: Option<bool> = .None

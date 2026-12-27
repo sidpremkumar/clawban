@@ -1,0 +1,135 @@
+/// The crew beside the captain: whoever works on this board now, each as the block that stands for its kind of work. The kind comes from what the board's
+/// page says of the work, never from what somebody wrote in a chat. Work that waits, for the user or a coordinator, has nobody.
+namespace screens.captain
+
+/// What a press opens.
+@derive(Copy, Eq) pub enum Job { Card(base.Id<base.of.Card>), Mission(base.Id<base.of.Mission>) }
+
+/// `doing` goes before the title: "Lookout: reviewing Plant the beds". `leak` is a check that failed.
+@derive(Eq) struct Work { job: Job, hand: kit.Hand, doing: str, title: str, leak: bool = false }
+fn Work.says(w: Work) -> str { "${w.hand.name()}: ${w.doing} ${w.title}" }
+
+/// Who stands where. Whoever has a place keeps it until their work ends.
+struct Crew {
+    works: Vec<Work> = [], at: Vec<Option<(Job, bool)>> = [.None, .None, .None, .None]
+    /// How many places there was room for last, and one that is another with each board.
+    places: u64 = kit.PLACES, ship: bool = false
+}
+
+/// Whether it has one of these labels, as teams name them, in small letters.
+priv fn labelled(row: data.CardRow, names: [str]) -> bool {
+    for label in row.labels { for name in names { if std.text.ascii_lower_str(label.trim()) == name { return true } } }
+    false
+}
+
+fn hand_of(row: data.CardRow, reviews: bool, phase: Option<data.Phase>) -> (kit.Hand, str) {
+    let is_open: fn(data.Pull) -> bool = { p => p.state is .Open }
+    if row.pulls.any({ p => is_open(p) && p.checks is .Failing }) { return (.Bosun, "mending a failed check of") }
+    if row.pulls.any({ p => is_open(p) && p.conflicts == .Some(true) }) { return (.Bosun, "mending a conflict of") }
+    if reviews || labelled(row, ["review", "code review"]) { return (.Lookout, "reviewing") }
+    if labelled(row, ["bug", "bugs"]) { return (.Lookout, "hunting a bug in") }
+    if labelled(row, ["research", "spike", "investigation", "discovery"]) { return (.Navigator, "looking into") }
+    if labelled(row, ["plan", "planning", "design doc"]) || phase is .Some(.Proposed | .Planning | .Approve) { return (.Navigator, "planning") }
+    (.Shipwright, "building")
+}
+
+/// A mate goes by how far its mission is.
+priv fn hand_in(phase: data.Phase) -> (kit.Hand, str) { match phase { .Checks => (.Lookout, "checking"), .Build => (.Navigator, "steering"), _ => (.Navigator, "planning") } }
+
+fn works_of(page: data.BoardPage, missions: Vec<(base.Id<base.of.Mission>, str, data.Phase)>) -> Vec<Work> {
+    let out: Vec<Work> = []
+    for row in page.cards {
+        let at_work = row.agent is .Some(is) && is.is_active() && row.needs.is_none()
+        if row.settled || !(at_work || page.starting.contains(row.id)) { continue }
+        let phase: Option<data.Phase> = if missions.find({ one => row.mission == .Some(one.0) }) is .Some(one) { .Some(one.2) } else { .None }
+        let (hand, doing) = hand_of(row, page.board.review.is_some(), phase)
+        out.push(Work { job: .Card(row.id), hand, doing, title: row.title.clone(), leak: hand is .Bosun && row.pulls.any({ p => p.state is .Open && p.checks is .Failing }) })
+    }
+    for seat in page.seats {
+        let .MissionMate(id) = seat.seat else { continue }
+        // As the panel says it of whoever has the seat.
+        if !(stands_as(seat) is .Working | .Starting) { continue }
+        let .Some(one) = missions.find({ one => one.0 == id }) else { continue }
+        let (hand, doing) = hand_in(one.2)
+        out.push(Work { job: .Mission(id), hand, doing, title: one.1.clone() })
+    }
+    out
+}
+
+fn Crew.has(c: Crew, job: Job) -> bool { c.at.view_of().any({ one => one is .Some((here, _)) && here == job }) }
+/// Whoever is done goes, and whoever comes gets the first place that is free. Nobody else moves, but for one whose place there is no room for.
+fn Crew.takes(mut c: Crew, move works: Vec<Work>, places: u64) {
+    c.works = move works
+    c.places = places
+    let odd: Vec<bool> = [one is .Some((_, true)) for one in c.at]
+    let gone: Vec<bool> = [if one is .Some((job, _)) { !c.works.view_of().any({ w => w.job == job }) } else { false } for one in c.at]
+    for i in 0..kit.PLACES { if gone[i] { c.at[i] = .None } }
+    for i in 0..kit.PLACES {
+        if c.at[i].is_some() { continue }
+        let next = c.works.find({ w => !c.has(w.job) })
+        let job: Option<Job> = if next is .Some(w) { .Some(w.job) } else { .None }
+        if job is .None && i < places {
+            for from in places..kit.PLACES { if job is .None && std.mem.replace(mut c.at[from], .None) is .Some((other, _)) { job = .Some(other) } }
+        }
+        if job is .Some(them) { c.at[i] = .Some((them, !odd[i])) }
+    }
+}
+fn Crew.work_at(c: Crew, i: u64) -> Option<Work> {
+    let .Some((job, _)) = c.at[i] else { return .None }
+    if c.works.find({ w => w.job == job }) is .Some(w) { .Some(w.clone()) } else { .None }
+}
+
+/// Small numbers as words.
+priv fn many(n: u64) -> str { if n >= 2 && n <= 9 { ["Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"][n - 2].clone() } else { "$n" } }
+fn Crew.leaks(c: Crew) -> u64 { [one.job for one in c.works if one.leak].len() }
+/// What the pointer finds on one of them, and on the number.
+fn Crew.hint(c: Crew, w: Work) -> str {
+    let leaks = c.leaks()
+    if !w.leak || leaks < 2 { return w.says() }
+    "${w.says()}. ${many(leaks)} leaks below: ${std.text.ascii_lower_str(many(leaks))} checks failed."
+}
+fn all_hands(n: u64) -> str { "All hands on deck: $n at work." }
+
+fn Panel.crew_id(s: Panel) -> ui.Id { s.line_id().child("hands") }
+/// The strip of blocks, which stands with the buttons where there is no captain.
+fn Panel.strip_id(s: Panel) -> ui.Id { (if s.has_captain() { s.crew_id() } else { s.own_id().child("nobody").child("actions").child("buttons").child("hands") }).child("strip") }
+
+/// How many places there is room for.
+priv fn fit(room: f32, place: f32) -> u64 { std.num.min(std.f32.floor(std.num.max(room, 0.0) / place).to_u64(), kit.PLACES) }
+
+/// The strip in so much room, `high` as it is, with a button over each. Its places stay when nobody is there, to let the last one be taken away.
+fn draw_crew(mut v: ui.View<In>, s: Panel, spare: f32, high: f32, t: kit.Theme) {
+    if !t.traits.avatar { return }
+    let font = t.font(.Meta)
+    let place = kit.hand_wide(high)
+    let places = fit(spare, place)
+    // The number needs some of it too.
+    if s.crew.works.len() > places { places = fit(spare - v.measure_text("+99", font) - kit.SPACE_XS, place) }
+    if places == 0 { return }
+    let c = s.crew
+    let shown: u64 = 0
+    v.row("hands", ui.Box { w: .Hug, h: kit.pt(high), align: .Center, gap: kit.SPACE_XS }) { mut v =>
+        v.stack("strip", ui.Box { w: kit.pt(place * places.to_f32()), h: kit.pt(high) }) { mut v =>
+            let at: Vec<Option<(kit.Hand, bool)>> = [if c.at[i] is .Some((_, odd)) && c.work_at(i) is .Some(w) { .Some((w.hand, odd)) } else { .None } for i in 0..kit.PLACES]
+            kit.crew(mut v, "blocks", at, c.ship, places, high, t)
+            v.row("over", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                for i in 0..places {
+                    v.stack("at-$i", ui.Box { w: kit.pt(place), h: .Fill }) { mut v =>
+                        let .Some(w) = c.work_at(i) else { return }
+                        shown += 1
+                        kit.unseen_button(mut v, w.says(), t, .Work { job: w.job })
+                        kit.tip(mut v, c.hint(w))
+                    }
+                }
+            }
+        }
+        let rest = c.works.len() - shown
+        if rest > 0 {
+            v.stack("rest", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                v.text("count", "+${std.num.min(rest, 99u64)}", t.words(mut v, .Meta, .TextDim))
+                v.describe(ui.READ_ONLY, "${kit.counted(rest, "more agent")} at work")
+                kit.tip(mut v, all_hands(c.works.len()))
+            }
+        }
+    }
+}

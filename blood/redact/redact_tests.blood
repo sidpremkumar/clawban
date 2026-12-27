@@ -244,3 +244,13 @@ test "normalize_route calls only an address an email, and masks short tokens wit
         ("/api/v2/oauth2-callback", "/api/v2/oauth2-callback"), ("/facade/decade", "/facade/decade"), ("/array/phc_FAKEfake0123/config", "/array/:param/config")
     ] { assert normalize_route(raw, redactor) == want }
 }
+
+test "a page is cut only after its secrets are out, so no start of one stays" {
+    let redactor = keys.Redactor.new()
+    redactor.register("super-secret-clinical-key-999")
+    let uuid = std.Uuid.parse("01234567-89ab-4cde-8f01-23456789abcd")?
+    for most in 1..40u64 {
+        let fenced = fence_dom("Key: super-secret-clinical-key-999, and more", uuid, redactor, most)
+        assert !fenced.body.contains("super")
+    }
+}

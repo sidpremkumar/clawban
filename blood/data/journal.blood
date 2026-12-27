@@ -88,6 +88,8 @@ pub fn SeenCursor.mark(c: SeenCursor, through_seq: u64, ranges: [SeqRange], last
     pub board: base.Id<base.of.Board>, pub entries: Vec<MemoryEntry> = []
     /// Workshop hasn't said yet what it has.
     pub is_loading: bool = false
+    /// The code of why its store can't be opened, or "".
+    @std.Json(omit_empty: true) pub trouble: str = ""
 }
 
 /// What only Workshop does, as it alone writes the store. A board's memory is its own, so each names the board.
@@ -106,6 +108,8 @@ pub fn MemoryOrder.board(order: MemoryOrder) -> base.Id<base.of.Board> {
 @derive(std.Json, Eq) pub enum MemoryCall {
     /// Sent ONLY by `Program.Workshop`: all it has of a board that fits `query`, after every order for that board.
     Answer { board_id: base.Id<base.of.Board>, query: str, entries: Vec<MemoryEntry> }
+    /// Sent ONLY by `Program.Workshop`: the orders for this board weren't done.
+    Failed { board_id: base.Id<base.of.Board>, code: str }
     /// Sent ONLY by `Program.App`. Both change the journal first.
     Edit { board_id: base.Id<base.of.Board>, id: str, text: str }
     Forget { board_id: base.Id<base.of.Board>, id: str }

@@ -159,6 +159,8 @@ pub struct LensVerdict { pub findings: Vec<str> = [], pub lens: Lens, pub summar
     pub created_at: base.Moment = LONG_AGO
     pub decisions: Vec<json.Kept<Decision>> = []
     @std.Json(omit_empty: true) pub default_records: Vec<json.Kept<AgentDefaultRecord>> = []
+    /// The phase it was in when the user marked it done themselves. It goes back there when they take that back.
+    @std.Json(omit_empty: true) pub done_from: Option<Phase> = .None
     @std.Json(omit_empty: true) pub effective_plan_digest: Option<str> = .None
     @std.Json(omit_empty: true) pub escapes: Vec<json.Kept<Escape>> = []
     @std.Json(omit_empty: true) pub frozen_at: Option<base.Moment> = .None
@@ -218,6 +220,32 @@ pub fn Phase.is_started(phase: Phase) -> bool { !(phase is .Proposed | .Done | .
 /// The phase as the user sees it: a build whose mate asks something is planned again.
 pub fn Mission.phase_label(m: Mission) -> str { (if m.phase == .Build && !m.questions.is_empty() { Phase.Planning } else { m.phase }).label() }
 
+/// What counts of a review: the worst of its own verdict and its lenses'.
+pub fn Review.effective(review: Review) -> Verdict {
+    let out: Verdict = review.verdict
+    for lens in review.lenses {
+        if lens.value.verdict == .Blocked || (lens.value.verdict == .NeedsWork && out == .Pass) { out = lens.value.verdict }
+    }
+    out
+}
+
+/// The review is of the plan as it is. A mission from before plans had revisions counts any.
+pub fn Mission.is_reviewed(m: Mission) -> bool {
+    m.review is .Some(review) && (m.plan_revision.is_none() || review.value.plan_revision == m.plan_revision)
+}
+
+/// A review blocks its plan. Until there is another one, it can only be mended.
+pub fn Mission.is_blocked(m: Mission) -> bool { m.phase == .Approve && m.review is .Some(review) && review.value.effective() == .Blocked }
+
+/// Why the user can't approve its plan now, or "". `needs_review`: the board has a minion, and the user didn't say to go on without its word. Nobody goes
+/// ahead of one that blocks. What asks the user for it and what does it both go by this.
+pub fn Mission.approval_problem(m: Mission, needs_review: bool) -> str {
+    if m.phase != .Approve || m.stages.is_empty() { return "There is no plan to approve." }
+    if m.is_blocked() { return "The review blocked this plan. It has to be revised first." }
+    if needs_review && !m.is_reviewed() { return "The minion hasn't reviewed this plan yet." }
+    ""
+}
+
 /// Whether the user is reading its plan, or the new one of an amendment. Nothing may change under their eyes then.
 pub fn Mission.is_being_read(m: Mission) -> bool { m.phase == .Approve || m.amendments.any { a => a.value.status == .Pending } }
 
@@ -225,7 +253,10 @@ pub fn Mission.is_being_read(m: Mission) -> bool { m.phase == .Approve || m.amen
 pub fn Mission.is_synced(m: Mission) -> bool { m.sync_to_linear && m.phase != .Cancelled }
 
 /// Whether Linear may have its milestone from here. Not before the plan is approved, nor while the user reads one.
-pub fn Mission.may_write_milestone(m: Mission) -> bool { m.phase is .Build | .Checks | .Done && !m.is_being_read() }
+pub fn Mission.may_write_milestone(m: Mission) -> bool {
+    let phase: Phase = if m.phase == .Done { m.done_from ?? .Checks } else { m.phase }
+    phase is .Build | .Checks && !m.is_being_read()
+}
 
 /// Whether its milestone in that project hasn't its words yet, or isn't there.
 pub fn Mission.is_unsent(m: Mission, project: base.TextId<base.of.LinearProject>) -> bool {

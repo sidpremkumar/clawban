@@ -47,6 +47,8 @@ pub enum Order {
     Looks { parts: Vec<u32> }
     /// Whether a list over the box, such as the cards after "@", takes the arrows and Tab.
     List { open: bool }
+    /// All of its text is selected, as in a name that is about to be changed.
+    SelectAll
     Focus
     /// The box is gone from the screen for good.
     Close
@@ -221,12 +223,18 @@ pub fn Draft.complete(mut d: Draft, typed: u64, markdown: str) {
     d.edit(to - std.num.min(typed, to), to, parts(markdown), std.u64.MAX, false)
 }
 
+pub fn Draft.select_all(mut d: Draft) {
+    d.from = 0
+    d.to = d.text.len()
+    d.orders.push(.SelectAll)
+}
+
 pub fn Draft.focus(mut d: Draft) { d.orders.push(.Focus) }
 
 /// How the box looks and what it is called. For when it is first shown, and again when the theme, the zoom or the hint changes.
-pub fn Draft.dress(mut d: Draft, hint: str, t: kit.Theme) {
+pub fn Draft.dress(mut d: Draft, hint: str, t: kit.Theme, role: kit.TextRole = .Body) {
     d.orders.push(.Dress {
-        label: d.name.clone(), hint: hint.clone(), points: t.scaled(kit.TextRole.Body.points(t.device))
+        label: d.name.clone(), hint: hint.clone(), points: t.scaled(role.points(t.device))
         colors: [t.shade(.Text), t.shade(.TextFaint), t.shade(.Accent), t.shade(.Hairline), t.shade(.CodeBackground)]
     })
     // The letters that are there already take the new colours and size with their looks.

@@ -11,7 +11,8 @@ sys.path.insert(0, str(ROOT / "scripts/store"))
 from state import boards
 SAMPLES = ROOT / "tables/samples"
 AT = "2026-03-01T09:00:00Z"
-TOOLS = json.loads((SAMPLES / "tools.json").read_text())
+# As the table has them now. How they differ from the recorded ones on purpose, tables/tools_tests.blood says.
+TOOLS = json.loads((ROOT / "tables/generated/tools.json").read_text())["tools"]
 ROLES = json.loads((SAMPLES / "roles.json").read_text())
 
 
@@ -222,7 +223,7 @@ def lists_the_tools(c):
             status == 200
             and in_order(said["tools"][:55]) == in_order(TOOLS)
             and [t["name"][:17] for t in said["tools"][55:61]] == ["clawban_workshop_"] * 6
-            and [t["name"] for t in said["tools"][61:]] == ["clawban_usage", "clawban_ui_checkpoint"]
+            and [t["name"] for t in said["tools"][61:]] == ["clawban_usage", "clawban_ui_checkpoint", "clawban_hooks", "clawban_navigate", "clawban_personas"]
         )
     assert len(ASKED) == 55 and {f"clawban_{tool}" for tool in ASKED} == {t["name"] for t in TOOLS}
 

@@ -59,6 +59,16 @@ def moving(colours, side=16):
 # The Garden of such a case: its captain drew a page and a canvas and has little room left, and its mission asks. Who sits in a seat can change,
 # and a board can go.
 seats, gone = {n: f"captain-{n}" for _, n in BOARDS}, set()
+# How each captain is, as the user's message "Be failed" to it says: see `stands`.
+stances = {}
+# Who works on a board, as "Crew of 4" says, and the boards whose captain went at "Go home".
+def hand(i, title, **more): return {"agent": "running", "board": board_id(1), "column": "00000000-0000-4000-8000-0000000000C9", "id": f"00000000-0000-4000-8000-0000000000D{i}", "order": i, "title": title, "thread": f"captain-{1 + i % 2}", **more}
+def torn(i, **more): return {"checks": "passing", "number": i, "review": "none", "state": "open", "title": "A pull request", "url": f"https://github.com/acme/harbour/pull/{i}", **more}
+HANDS = [
+    hand(1, "Lay the new planks"), hand(2, "Lamp nine goes out at noon", labels=["bug"]), hand(3, "Tide tables", pulls=[torn(3, checks="failing")]), hand(4, "Where the ferry could moor", labels=["research"]),
+    hand(5, "Paint the ladder", pulls=[torn(5, checks="failing")]), hand(6, "Oil the crane"),
+]
+crews, home = {}, set()
 PLAN = "<html><body><h1>The beds</h1><p>Beans in the south, kale in the north.</p></body></html>"
 def drew(title, what): return {**entry("agent", title), "body": {"Call": {"tool": "mcp", "input": "", "output": "", "drawn": what}}}
 ASKS = [
@@ -223,9 +233,15 @@ CREW = [{"id": f"00000000-0000-4000-8000-0000000000{0xD0 + i:X}", "createdAt": a
     ("captain", "The crane comes first today."), ("minion", "All eleven cards of the first column have a size now."),
     ("captain", "Then the ropes, and after them the lamps along the whole of the long pier up to the lighthouse."), ("minion", "Noted.")])]
 DRAWN = {"id": "tides", "title": "Tides this week", "description": "High and low water", "updatedAt": ago(30), "favorite": True}
-CANVASES = [DRAWN, {"id": "berths", "title": "Berths", "updatedAt": ago(400)}]
+CANVASES = [DRAWN, {"id": "plan", "title": "Plan of the ropes", "updatedAt": ago(200)}, {"id": "berths", "title": "Berths", "updatedAt": ago(400)}]
 HTML = "<html><body><h1>Tides this week</h1><p>High water at 6:12 and 18:40.</p><table><tr><th>Day</th><th>High</th></tr><tr><td>Monday</td><td>4.1 m</td></tr><tr><td>Tuesday</td><td>4.3 m</td></tr></table></body></html>"
 BERTHS = "<html><body><h1>Berths</h1><ul><li>Berth 1 is free</li><li>Berth 4 has the ferry</li><li>Berth 9 waits for its lamp</li></ul></body></html>"
+# Its nodes stand for cards, but for the last one: their status is the board's, also of one that a filter hides.
+PLAN = """<html><body><h1>Plan of the ropes</h1><div id="plan"></div><script>clawban.diagram(document.getElementById('plan'), {
+  nodes: [{id: 'count', label: 'Count the ropes', card: 'CARD30'}, {id: 'splice', label: 'Splice the long ones', card: 'CARD31'}, {id: 'label', label: 'Label the hooks', card: 'CARD32'},
+          {id: 'lamps', label: 'Rotate the lamps', card: 'CARD51'}, {id: 'ferry', label: 'Moor the ferry', card: 'CARD52'}, {id: 'path', label: 'Weed the path', card: 'CARD55'}, {id: 'crane', label: 'The crane', sub: 'no card', status: 'blocked'}],
+  edges: [['count', 'splice'], ['count', 'label'], ['splice', 'ferry'], ['label', 'lamps'], ['ferry', 'crane'], ['lamps', 'path']]})</script></body></html>"""
+for i in (30, 31, 32, 51, 52, 55): PLAN = PLAN.replace(f"CARD{i}", card_id(i))
 # For New Session.
 SOURCES = {
     "Projects": [{"id": "harbour", "name": "harbour", "more": "/src/harbour"}, {"id": "garden", "name": "garden", "more": "/src/garden"}], "Branches": [{"id": "main", "name": "main"}, {"id": "lamps", "name": "lamps"}],
@@ -234,6 +250,23 @@ SOURCES = {
 NOTES = "Three lamps stand the wrong way round.\n\n- [x] Berth 1\n- [ ] Berth 4\n- [ ] Berth 9\n\nThe ladder is in the shed. `harbour light --berth 4` tries one."
 SERVICES = [{"service": "t3", "state": "works"}, {"service": "rex", "state": "off"}, {"service": "linear", "state": "needsSetup", "says": "Sign in"}, {"service": "grafana", "state": "off"}]
 PACKS = {f"pack:{one}": True for one in ["handoff", "review", "write-tests", "/w/garden:release", "/w/garden:seed-data", "/w/orchard:deploy"]}
+
+
+def needs_page():
+    """All that waits on the user on the first board, as the rules count it: a plan to approve, the minion's decisions and actions, and the
+    cards whose agent waits. The Inbox has an item for each, and its tab says how many."""
+    def one(subject, verb, since, what, blocking=True):
+        return {"id": {"subject": subject, "generation": "1"}, "verb": verb, "board_id": board_id(1), "board_name": "Harbour", "subject_id": subject, "blocking": blocking, "waiting_since": since, "what": what}
+    items = []
+    for row in MISSIONS.get("missions", []):
+        m = row["mission"]
+        if m["phase"] == "approve": items.append(one("plan:" + m["id"], "Approve", ago(45), {"Approve": {"mission": m["id"], "title": m["title"], "revision": m.get("planRevision") or 0, "amendment": None}}))
+    for row in INBOX:
+        if row["item"]["kind"] != "fyi" and not row["item"].get("resolvedAt"): items.append(one("inbox:" + row["item"]["id"], "Decide" if row["item"]["kind"] == "decision" else "Unblock", row["item"]["createdAt"], {"Inbox": {"0": row["item"]}}))
+    for c in cards:
+        if c["board"] == board_id(1) and c.get("needs"):
+            items.append(one("card:" + c["id"], {"answer": "Unblock", "review": "Review", "look": "TryIt", "failed": "Fix"}[c["needs"]], c.get("waiting_since") or c.get("agent_since"), {"Card": {"row": c, "requests": []}}, c["needs"] == "answer"))
+    return {"items": items, "by_board": {board_id(1): len(items)} if items else {}, "unlinked_reviews": 0, "total": len(items)}
 
 
 def card_page(row):
@@ -388,13 +421,14 @@ def usage():
 def page(read, more=()):
     if read == "Usage": return of("Own", of("Usage", usage()))
     if read == "Workshop": return of("Own", of("Workshop", workshop()))
+    if isinstance(read, dict) and "Hooks" in read: return of("Own", of("Hooks", {}))
     if read == "Boards":
         return of("Boards", {"boards": [{"id": board_id(n), "name": name, "symbol": "tray", "open": n, **({"icon": {"image": {"fileName": "lamp.gif"}}} if MISSIONS and n == 2 else {})} for name, n in BOARDS if board_id(n) not in gone] + list(more)})
     if "Board" in read:
         for name, n in BOARDS:
             if read["Board"] == board_id(n) and read["Board"] not in gone:
                 captain = {"startedAt": "2026-03-01T09:00:00Z", "threadID": seats[n]}
-                return of("Board", {"board": {"id": board_id(n), "name": name, "createdAt": "2026-03-01T09:00:00Z", "sortOrder": n, "columns": [{"id": column_id(i), "name": c, "role": role, **more} for i, (c, role, more) in enumerate(COLUMNS)] if (MISSIONS or flow) and n == 1 else [], "captain": captain, "localCanvases": CANVASES[1:] if MISSIONS and n == 2 else [], "crewMessages": CREW if MISSIONS and n == 1 else []}, "cards": cards if n == 1 else []})
+                return of("Board", {"board": {"id": board_id(n), "name": name, "createdAt": "2026-03-01T09:00:00Z", "sortOrder": n, "columns": [{"id": column_id(i), "name": c, "role": role, **more} for i, (c, role, more) in enumerate(COLUMNS)] if (MISSIONS or flow) and n == 1 else [], **({} if n in home else {"captain": captain}), "localCanvases": CANVASES[2:] if MISSIONS and n == 2 else [], "crewMessages": CREW if MISSIONS and n == 1 else []}, "seats": stances.get(n, []), "cards": crews.get(n, cards if n == 1 else [])})
     if "Chat" in read and read["Chat"]["thread"] in talks:
         what = read["Chat"]
         items = talks[what["thread"]]
@@ -406,10 +440,10 @@ def page(read, more=()):
     if "Card" in read:
         row = next((c for c in cards if c["id"] == read["Card"]), None)
         return row and of("Card", card_page(row))
-    if "Canvases" in read: return of("Canvases", {"canvases": [{"canvas": c} for c in (CANVASES if read["Canvases"]["board"] == board_id(1) else CANVASES[1:])] if MISSIONS else []})
+    if "Canvases" in read: return of("Canvases", {"canvases": [{"canvas": c} for c in (CANVASES if read["Canvases"]["board"] == board_id(1) else CANVASES[2:])] if MISSIONS else []})
     if "Canvas" in read:
         one = next((c for c in CANVASES if c["id"] == read["Canvas"]["canvas"]), None)
-        return one and of("Canvas", {"canvas": one, "html": HTML if one is DRAWN else BERTHS})
+        return one and of("Canvas", {"canvas": one, "html": {"tides": HTML, "plan": PLAN}.get(one["id"], BERTHS)})
     if "Sources" in read: return of("Named", SOURCES.get(what if isinstance(what := read["Sources"], str) else next(iter(what)), []) if MISSIONS else [])
     if "Names" in read: return of("Own", of("Names", {}))
     if "Sessions" in read: return of("Own", of("Sessions", {}))
@@ -419,7 +453,8 @@ def page(read, more=()):
     if read == "Connections": return of("Connections", {"rows": SERVICES if MISSIONS else [], "t3": "Closed" if os.path.exists(CLOSED) else "Fine"})
     if read == "Settings": return of("Settings", {"settings": settings, "services": SERVICES if MISSIONS else [], "ready": PACKS})
     if read == "Before": return of("Own", of("Before", {}))
-    if read in ("NeedsYou", "Journal"): return of("Own", of(read, {}))
+    if read == "NeedsYou": return of("Own", of(read, needs_page() if MISSIONS else {}))
+    if read == "Journal": return of("Own", of(read, {}))
     if read == "Health": return of("Health", [])
     return of("Bridge", []) if read == "Bridge" else None
 
@@ -428,6 +463,20 @@ def says(thread, by, text):
     with news:
         talks[thread].append(entry(by, text))
         events.append(of("Changed", of("Chat", thread)))
+        news.notify_all()
+
+
+def stands(thread, text):
+    """For the captain's avatar and its crew: the user's "Be working", "Crew of 4" and their like say how things are from now on."""
+    how = {"ready": ("idle", False), "working": ("running", False), "asking": ("waiting", True), "failed": ("failed", False), "unseen": (None, False)}.get(text.removeprefix("Be "))
+    crew = re.fullmatch(r"Crew of (\d)", text)
+    if not (text.startswith("Be ") and how or crew or text == "Go home"): return
+    n = next(n for n in seats if seats[n] == thread)
+    with news:
+        if crew: crews[n] = [{**one, "board": board_id(n)} for one in HANDS[:int(crew[1])]]
+        elif not how: home.add(n)
+        else: stances[n] = [{"seat": "Captain", "needs_user": how[1], **({"status": how[0]} if how[0] else {})}]
+        events.append(of("Changed", of("Board", board_id(n))))
         news.notify_all()
 
 
@@ -474,6 +523,14 @@ def answer(call, gone):
         if "Run" in on_pull: return of("Did", {"made": [], "notes": ["Staged at https://stage.example.com/37"]})
         # GitHub takes nothing here, so what a page says then can be seen.
         if on_pull and not (BARE and ("Review" in on_pull or "Comment" in on_pull)): return of("Refused", {"why": "GitHub didn't take it: your sign-in may only read acme/garden."})
+        if isinstance(over := command.get("Mission", {}), dict) and MISSIONS and ({"MarkDone", "Reopen"} & set(over)):
+            is_done, asked = "MarkDone" in over, next(iter(over.values()))["mission"]
+            for one in MISSIONS["missions"]:
+                if one["mission"]["id"].lower() == asked.lower(): one["mission"]["phase"], one["next"] = ("done", ["Reopen"]) if is_done else ("checks", ["Rerun", "MarkDone"])
+            with news:
+                events.append(of("Changed", of("Missions", board_id(1))))
+                news.notify_all()
+            return DID
         with news:
             if "Set" in command.get("App", {}):
                 group, _, key = command["App"]["Set"]["key"].partition(".")
@@ -490,6 +547,7 @@ def answer(call, gone):
         if "Send" in sent:
             thread, text = sent["Send"]["thread"], sent["Send"]["text"]
             says(thread, "user", text)
+            stands(thread, text)
             threading.Timer(1, says, (thread, "agent", f"I read {len(text.split())} words.")).start()
     return DID
 

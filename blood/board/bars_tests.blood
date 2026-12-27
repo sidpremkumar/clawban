@@ -34,7 +34,7 @@ priv fn bars(wide: f32) -> BarRig {
     let bars = ui.key("window").child("bars")
     let next = NextBar {
         waiting: [waiter("a", "Rotate the lamps in every tower along the whole northern shore", false), waiter("b", "Pick a berth", false)], inbox: 2, working: 3, open: 12
-        repo: "harbour-monorepo (main)", repo_help: "Cards stay where you put them", linear: .Some(.Failed { error: "401 Unauthorized" }), canvases: ["Tide table"]
+        repo: "Agents work in harbour", repo_help: "Cards stay where you put them.", linear: .Some(.Failed { error: "401 Unauthorized" }), canvases: ["Tide table"]
         ..NextBar.new(bars.child("b").child("next"))
     }
     let tools = Toolbar { title: "Harbour", tools: .Some(Tools { review: true, pulls: .Some(PullCount { open: 4, failing: 1 }), yard: .Some(2) }), ..Toolbar.new(bars.child("a").child("tools")) }
@@ -99,7 +99,7 @@ test "the line drops what matters least as it narrows, and says a failed sync at
     }
     assert seen == ["full", "compact", "narrow"]
     // Larger text needs more room.
-    let z = bars(1200.0)
+    let z = bars(1260.0)
     assert z.shows(z.next(["facts", "repo"]))
     z.a.t = kit.Theme.new(.Dark, .Mac, kit.Zoom.nearest(1.8))
     z.settle()
@@ -156,13 +156,39 @@ test "the first card, the others and the counts are a press away" {
     assert !r.shows(list) && !r.shows(r.next(["lead", "more"]))
 }
 
+test "a board that shows one mission alone says so at every width, with what it hides and one press to end it" {
+    let r = bars(1300.0)
+    r.a.next.mission = .Some(MissionShown { title: "A new light for the old pier", cards: 5, done: 1, hidden: 12 })
+    for i in 0..45 {
+        let wide = 1300.0 - 22.0 * i.to_f32()
+        r.a.wide = wide
+        r.settle()
+        let (name, clear, sync) = (r.w.rect_of(r.next(["lead", "mission", "name"])), r.w.rect_of(r.next(["lead", "mission", "clear"])), r.w.rect_of(r.next(["facts", "linear"])))
+        let (.Some(a), .Some(b), .Some(c)) = (name, clear, sync) else { assert false; return }
+        assert a.w >= 30.0 && a.x + a.w <= b.x && b.x + b.w <= c.x && c.x + c.w <= wide
+    }
+    r.click(r.next(["lead", "mission", "clear", "press"]))
+    assert r.a.next.outs == [NextOut.ClearMission]
+    // Beside the captain's panel in the smallest window: the name on one line, the number, and what the first card needs.
+    r.a.next.linear = .None
+    r.a.wide = 194.0
+    r.settle()
+    let (.Some(name), .Some(clear), .Some(show)) = (r.w.rect_of(r.next(["lead", "mission", "name"])), r.w.rect_of(r.next(["lead", "mission", "clear"])), r.w.rect_of(r.next(["lead", "first", "show"]))) else { assert false; return }
+    assert name.w >= 30.0 && name.h < 20.0 && name.x + name.w <= clear.x && clear.x + clear.w <= show.x && show.x + show.w <= 194.0
+    r.a.wide = 1300.0
+    // With nothing hidden it can be ended as well.
+    r.a.next.mission = .Some(MissionShown { title: "Lighthouse", cards: 5 })
+    r.settle()
+    assert r.shows(r.next(["lead", "mission", "clear"])) && !r.spoken().contains("0 hidden")
+}
+
 test "a failed card is shown and not answered, a quiet board says so, and a mission says how far it is" {
     let r = bars(1300.0)
     r.a.next.waiting[0].failed = true
-    r.a.next.mission = .Some(MissionShown { title: "Lighthouse", cards: 5, done: 1 })
+    r.a.next.mission = .Some(MissionShown { title: "Lighthouse", cards: 5, done: 1, hidden: 12 })
     r.settle()
     let says = r.spoken()
-    assert says.contains("Show") && !says.contains("Answer") && says.contains("5 cards") && says.contains("1 done")
+    assert says.contains("Show") && !says.contains("Answer") && says.contains("5 cards") && says.contains("1 done") && says.contains("Only Lighthouse") && says.contains("12 hidden")
     r.click(r.next(["lead", "mission", "clear", "press"]))
     assert r.a.next.outs == [NextOut.ClearMission]
     r.a.next = NextBar { open: 3, ..NextBar.new(r.a.next.at) }
@@ -177,9 +203,9 @@ test "the tools fit the smallest window, in their order, and a menu opens under 
         r.a.tools.sidebar_hidden = hidden
         r.settle()
         let last: f32 = 0.0
-        for key in ["sidebar", "title", "options", "review", "pulls", "new", "captain", "yard", "filter", "find"] {
-            let .Some(q) = r.w.rect_of(r.a.tools.at.child(key)) else { assert false; return }
-            assert q.x >= last && q.w > 0.0 && q.x + q.w <= wide
+        for key in ["sidebar", "title", "options", "review", "pulls", "filter", "before-views", "views", "find", "before-new", "new", "before-captain", "captain"] {
+            let .Some(q) = r.w.rect_of(r.a.tools.at.child(key)) else { std.test.assert_eq("$key at $wide", "", "there"); return }
+            std.test.assert_eq("$key at $wide from ${q.x} to ${q.x + q.w} after $last", q.x >= last && q.w > 0.0 && q.x + q.w <= wide, true)
             last = q.x + q.w
         }
     }
@@ -191,6 +217,38 @@ test "the tools fit the smallest window, in their order, and a menu opens under 
     r.a.tools.tools = .None
     r.settle()
     assert !r.shows(r.tool(["options"])) && r.shows(r.tool(["find"]))
+}
+
+test "New Session is the one main button of the bar, in a place of its own, and has its words in the smallest window" {
+    for zoom in [1.0f64, 1.4] {
+        let r = bars(900.0)
+        r.a.t = kit.Theme.new(.Dark, .Mac, kit.Zoom.nearest(zoom))
+        if zoom > 1.0 { r.a.wide = 1200.0 }
+        r.settle()
+        let (new, icon) = (r.w.rect_of(r.tool(["new", "session"])) ?? ui.Rect.zero(), r.w.rect_of(r.tool(["find"])) ?? ui.Rect.zero())
+        assert new.w > 2.5 * icon.w && r.spoken().contains("New Session, button")
+    }
+    // A line on either side of it.
+    let r = bars(1200.0)
+    let (left, new, right) = (r.w.rect_of(r.tool(["before-new"])) ?? ui.Rect.zero(), r.w.rect_of(r.tool(["new"])) ?? ui.Rect.zero(), r.w.rect_of(r.tool(["before-captain"])) ?? ui.Rect.zero())
+    assert left.w > 0.0 && left.x + left.w < new.x && new.x + new.w < right.x
+}
+
+test "what takes the board's place stands together, away from the captain, and stays under the pointer when it is pressed" {
+    let r = bars(1300.0)
+    r.a.tools.tools = .Some(Tools { pulls: .Some(PullCount { open: 4 }), yard: .Some(2), inbox: 3 })
+    r.settle()
+    let was = r.w.rect_of(r.tool(["views", "inbox"])) ?? ui.Rect.zero()
+    for key in ["inbox", "canvases", "yard"] { r.click(r.tool(["views", key.clone(), "press"])) }
+    assert r.a.tools.outs == [ToolOut.Pressed { what: .Inbox }, .Pressed { what: .Canvases }, .Pressed { what: .Yard }]
+    assert r.spoken().contains("Inbox, 3 waiting on you") && r.spoken().contains("Shipping Yard, 2 waiting on you")
+    let (yard, captain) = (r.w.rect_of(r.tool(["views", "yard"])) ?? ui.Rect.zero(), r.w.rect_of(r.tool(["captain"])) ?? ui.Rect.zero())
+    let new = r.w.rect_of(r.tool(["new"])) ?? ui.Rect.zero()
+    assert yard.x + yard.w < new.x && new.x + new.w < captain.x
+    r.a.tools.is_away = true
+    r.a.tools.tools = .Some(Tools { shows: .Inbox, ..r.a.tools.tools ?? Tools {} })
+    r.settle()
+    assert !r.shows(r.tool(["filter"])) && (r.w.rect_of(r.tool(["views", "inbox"])) ?? ui.Rect.zero()).x == was.x
 }
 
 test "the captain's button says that it needs the user, and what it does otherwise" {

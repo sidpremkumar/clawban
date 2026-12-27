@@ -27,8 +27,13 @@ priv fn draw_waiting(mut v: ui.View<In>, s: Memory, t: kit.Theme) {
     if s.offline {
         return kit.empty_state(mut v, "offline", .Empty, "moon.zzz", "Workshop isn't running", "It keeps what Clawban knows. Nothing is lost, and it shows here once Workshop is back.", t) { mut v => kit.button(mut v, "open", "Open Workshop", kit.ButtonLook {}, t, .Workshop) }
     }
+    if s.trouble != "" {
+        return kit.empty_state(mut v, "trouble", .Empty, "exclamationmark.triangle", "What this project knows can't be opened", trouble_words(s), t) { mut v => kit.button(mut v, "open", "Open Workshop", kit.ButtonLook {}, t, .Workshop) }
+    }
     v.row("coming", ui.Box { justify: .Center, pad: ui.Insets.all(AROUND) }) { mut v => v.col("whole", ui.Box { max_w: WHOLE }) { mut v => kit.skeleton(mut v, "rows", "Opening what Clawban knows", 3, t.scaled(64.0), WHOLE, t) } }
 }
+
+priv fn trouble_words(s: Memory) -> str { "Workshop reports ${s.trouble}. Nothing is lost: the journal has all of it, and Clawban tries again with the next change to a board." }
 
 priv fn Memory.check_words(s: Memory) -> str { if s.apart == "" { s.checked.clone() } else { "Not connected" } }
 
@@ -53,6 +58,7 @@ priv fn draw_one(mut v: ui.View<In>, s: Memory, page: Page, line: Line, is_first
     v.row("middle", ui.Box { justify: .Center }) { mut v =>
         match line {
             .Offline => draw_note(mut v, "moon.zzz", .AmberText, "Workshop isn't running", "This is what it said last. What you change is saved, and shows once Workshop is back.", t)
+            .Trouble => draw_note(mut v, "exclamationmark.triangle", .AmberText, "What is new here isn't saved in Workshop yet", trouble_words(s), t)
             .Heading(section, count) => draw_heading(mut v, section.title(), count, is_first, t)
             .Entry(id) => if s.entry(id) is .Some(one) { draw_entry(mut v, s, one, t) }
             .Fresh => draw_note(mut v, "checkmark.circle", .Green, "Nothing looks out of date", if page.is_learned { "Every source is still there, and no file that Workshop learned from has changed." } else { "Every source is still there. Workshop hasn't learned this repository, so its files aren't looked at." }, t)

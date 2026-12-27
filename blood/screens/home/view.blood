@@ -82,7 +82,7 @@ priv fn draw_one(mut v: ui.View<In>, s: Home, line: Line, is_first: bool, t: kit
             .Need(key) => if s.item(key) is .Some(item) { draw_need(mut v, s, item, t) }
             .Settled(key) => if s.settled_of(key) is .Some(it) { draw_settled(mut v, s, it, t) }
             .Happened(key) => if s.groups.find({ one => one.key == key }) is .Some(group) { draw_group(mut v, s, group, t) }
-            .Going(card) => if s.boards.agents.find({ one => one.id == card }) is .Some(row) { draw_going(mut v, s, row, t) }
+            .Going(board) => if s.going_by_board().find({ one => one.0 == board }) is .Some((_, n)) { draw_going(mut v, s, board, n, t) }
             .Cleared => draw_cleared(mut v, s, t)
             .Folded => draw_more(mut v, "Show what happened", kit.ButtonLook { icon: "clock.arrow.circlepath", tip: s.says() }, 12.0, t, .CatchUp { open: true })
             .Rest(n) => draw_more(mut v, "Show $n more", kit.ButtonLook { kind: .Bare }, 0.0, t, .All)
@@ -144,25 +144,9 @@ priv fn draw_about(mut v: ui.View<In>, s: Home, title: str, board: Option<base.I
 
 // Needs You.
 
-fn title_of(item: data.ActionItem) -> str {
-    match item.what {
-        .Card { row, .. } => if row.issue is .Some(issue) { "$issue ${row.title}" } else { row.title.clone() }
-        .Inbox(one) => data.without_tag(one.summary)
-        .Question { question, .. } => question.question.clone()
-        .Continue { title, .. } | .Approve { title, .. } | .Review { title, .. } => title.clone()
-    }
-}
+fn title_of(item: data.ActionItem) -> str { screens.sent.title_of(item.what) }
 
-fn sort_words(item: data.ActionItem) -> str {
-    match item.what {
-        .Card { row, .. } => row.waits_for()
-        .Inbox(one) => one.kind.name()
-        .Question { title, .. } => "Decision for $title"
-        .Continue { wave, stages, .. } => data.continues(wave, stages)
-        .Approve { revision, amendment, .. } => if amendment is .Some(seq) { "Amendment #$seq to approve" } else { "Plan to approve, rev $revision" }
-        .Review { .. } => "Pull request to review"
-    }
-}
+fn sort_words(item: data.ActionItem) -> str { screens.sent.sort_of(item.what) }
 
 /// What stands behind it: a plan, a reason or what an agent said.
 fn Home.behind(s: Home, item: data.ActionItem) -> str {
@@ -171,6 +155,7 @@ fn Home.behind(s: Home, item: data.ActionItem) -> str {
         .Inbox(one) => one.detail.clone()
         .Card { row, .. } => if row.needs == .Some(.Failed) { row.failure.clone() ?? "" } else if s.asked(item) is .Some(ask) { ask.text.clone() } else { "" }
         .Approve { mission, .. } => if s.mission_of(mission) is .Some(row) { row.mission.plan ?? row.mission.goal.clone() } else { "" }
+        .SendBack { .. } => data.BLOCKED_HELP
         _ => ""
     }
     words.trim().clone()
@@ -179,23 +164,24 @@ fn Home.behind(s: Home, item: data.ActionItem) -> str {
 /// The buttons of an item, the main one first, and what each does.
 priv fn Home.buttons(s: Home, item: data.ActionItem) -> Vec<(str, In)> {
     let (key, open): (str, In) = (key_of(item), .Show(place_of(item)))
-    match item.what {
-        .Approve { amendment, .. } => [("Approve", .Do { key: key.clone(), act: .Approve }), (if amendment.is_some() { "Decline" } else { "Keep planning" }, .Do { key: key.clone(), act: .KeepPlanning }), ("Open", open)]
-        .Continue { wave, stages, .. } => [("Continue to ${wave_name(wave, stages)}", .Do { key: key.clone(), act: .Continue }), ("Open", open)]
-        .Card { row, .. } => {
-            if row.needs == .Some(.Answer) { if s.asked(item) is .Some(ask) && ask.url is .Some(url) { return [("Open Page", .Show(.Page { url: url.clone() })), ("Open", open)] } }
-            else if row.needs != .Some(.Failed) { return [("Open", open), ("Dismiss", .Do { key: key.clone(), act: .Dismiss })] }
-            [("Open", open)]
-        }
-        _ => [("Open", open)]
+    let acts: Vec<(str, In)> = [(screens.sent.act_words(act, item.what), .Do { key: key.clone(), act }) for act in screens.sent.acts_of(item.what)]
+    // A look at what an agent finished comes before the word that it was looked at.
+    if item.what is .Card { row, .. } {
+        let out: Vec<(str, In)> = []
+        if row.needs == .Some(.Answer) && s.asked(item) is .Some(ask) && ask.url is .Some(url) { out.push(("Open Page", .Show(.Page { url: url.clone() }))) }
+        out.push(("Open", open))
+        out.append_move(move acts)
+        return out
     }
+    acts.push(("Open", open))
+    acts
 }
 
 priv fn draw_need(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
     let (key, title, behind, ask) = (key_of(item), title_of(item), s.behind(item), s.asked(item))
     let failed = item.what is .Card { row, .. } && row.needs == .Some(.Failed)
     draw_card(mut v, title, t) { mut v =>
-        draw_about(mut v, s, title, item.board_id, "${if item.board_id.is_some() { item.board_name.clone() } else { "Reviews" }} · ${sort_words(item)}", item.waiting_since, if failed { .Red } else if item.blocking { .Amber } else { .Blue }, t)
+        draw_about(mut v, s, title, item.board_id, "${if item.board_id.is_some() { item.board_name.clone() } else { "Reviews" }} · ${sort_words(item)}", item.waiting_since, if failed { .Red } else if item.blocking { t.asking_tone() } else { .Blue }, t)
         if behind != "" { kit.long_text(mut v, "behind", behind, kit.LongLook { open: s.is_turned(key) }, t, .Turn { key: key.clone() }) }
         if ask is .Some(it) && it.kind != .Link { draw_form(mut v, s, key, it, if it.kind == .Secret { "The secret" } else { "Your answer" }, t) }
         // The form says itself what went wrong with it.
@@ -301,15 +287,16 @@ priv fn draw_group(mut v: ui.View<In>, s: Home, group: Happened, t: kit.Theme) {
     }
 }
 
-priv fn draw_going(mut v: ui.View<In>, s: Home, card: data.CardRow, t: kit.Theme) {
-    let board = s.name_of(card.board)
-    let does: In = .Show(if card.can_chat { .Chat(card.id) } else { .Card(card.id) })
+/// A board with agents at work, as one line: its own list has them, with what each does.
+priv fn draw_going(mut v: ui.View<In>, s: Home, board: base.Id<base.of.Board>, n: u64, t: kit.Theme) {
+    let (name, working) = (s.name_of(board), "${kit.counted(n, "agent")} working")
     v.col("whole", ui.Box { max_w: WHOLE }) { mut v =>
-        draw_pressed(mut v, "${card.title}, $board, at work", .None, t, does) { mut v =>
+        draw_pressed(mut v, "$name, $working. Show them on the board", .None, t, .Show(.Agents(board))) { mut v =>
             v.stack("mark", ui.Box { w: kit.pt(t.icon(.Meta)), h: kit.pt(t.icon(.Meta)) }) { mut v => kit.spinner(mut v, "spinner", .TextDim, t.icon(.Meta)) }
-            kit.one_line(mut v, "words", card.title, t.words(mut v, .Body, .Text))
-            v.text("board", board, t.words(mut v, .Meta, .TextFaint))
-            if card.agent_since is .Some(at) { v.text("at", s.now.since(at).compact(), t.words(mut v, .Mono, .TextFaint)) }
+            if s.icons.view_of().find_index({ one => one.0 == board }) is .Some(i) { kit.board_icon(mut v, "icon", s.icons[i].1, t.scaled(14.0), t.color(.TextDim)) }
+            kit.one_line(mut v, "words", name, t.words(mut v, .Body, .Text))
+            v.text("working", working, t.words(mut v, .Meta, .TextDim))
+            kit.symbol(mut v, "arrow", "chevron.right", t.icon(.Micro), t.color(.TextFaint))
         }
     }
 }

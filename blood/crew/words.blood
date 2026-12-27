@@ -6,12 +6,16 @@ const COMMENTS: u64 = 8
 
 /// The card's own words or, of a `ticket`, the issue's, then `extra`, then what every agent hears. A quick task that is a slash command goes as the user typed
 /// it. For one that starts in Rex, or on a board that is there, what others may have written is marked as such.
-fn card_prompt(card: data.Card, board: data.Board, extra: str, ticket: Option<data.Issue>, works_in: outside.Works, in_worktree: bool, fence: base.Fence) -> str {
+fn card_prompt(card: data.Card, board: data.Board, extra: str, ticket: Option<data.Issue>, works_in: outside.Works, in_worktree: bool, fence: base.Fence, persona: Option<data.AgentPersona> = .None) -> str {
     let notes: str = card.notes.trim()
-    if ticket.is_none() && (card.allow_slash_passthrough ?? false) && notes.starts_with("/") { return if extra.trim().is_empty() { notes } else { "$notes\n\n${extra.trim()}" } }
+    if ticket.is_none() && (card.allow_slash_passthrough ?? false) && notes.starts_with("/") {
+        let out: str = if extra.trim().is_empty() { notes } else { "$notes\n\n${extra.trim()}" }
+        return if persona is .Some(p) { "$out\n\n${data.persona_prompt_section(p)}" } else { out }
+    }
     let mark: Option<base.Fence> = if works_in is .Rex { .. } || board.rex.is_some() { .Some(fence.clone()) } else { .None }
     let parts: Vec<str> = []
     if mark.is_some() { parts.push(fence.instruction()) }
+    if persona is .Some(p) { parts.push(data.persona_prompt_section(p)) }
     let issue: Option<data.IssueLink> = if ticket is .Some(read) { .Some(read.link.clone()) } else if data.issue_of(card) is .Some(link) { .Some(link.value.clone()) } else { .None }
     if ticket is .Some(read) {
         parts.append_move(ticket_parts(read, mark, fence))

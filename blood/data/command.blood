@@ -6,6 +6,17 @@ namespace data
 @derive(std.Json, Eq)
 pub enum Place { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Inbox(base.Id<base.of.Board>), Mission(base.Id<base.of.Mission>), Canvas(base.TextId<base.of.Canvas>), Thread(base.TextId<base.of.Thread>) }
 
+/// Read-only destination for `clawban_navigate` and voice / command-bar jumps. Never mutates state or boots worlds.
+@derive(std.Json, Eq)
+pub enum NavigateTarget {
+    Home
+    Work { @std.Json(omit_empty: true) board: Option<base.Id<base.of.Board>> = .None, @std.Json(omit_empty: true) card: Option<base.Id<base.of.Card>> = .None }
+    Reviews { @std.Json(omit_empty: true) pr: Option<BarePrKey> = .None }
+    Workshop { @std.Json(omit_empty: true) repo: Option<str> = .None, @std.Json(omit_empty: true) world: Option<WorldId> = .None }
+    Memory { @std.Json(omit_empty: true) board: Option<base.Id<base.of.Board>> = .None }
+    Settings { @std.Json(omit_empty: true) section: Option<str> = .None }
+}
+
 /// Who asks. It is only a claim: `Call.may_come_from` says whose word counts. What each may do is `tables.Tool.who`.
 @derive(std.Json, Copy, Eq) pub enum Caller {
     /// The user in the app.
@@ -57,8 +68,8 @@ pub fn Command.takes_long(command: Command) -> bool {
         }
         // The user signs in, in the browser, or gives it up. A key is tried first, and put away outside the boards.
         .App(what) => match what {
-            .SetSecret { .. } | .SignIn | .EndSignIn | .InstallHex | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } | .Voice { .. } => true
-            .Set { .. } | .SaveAgain | .Look { .. } | .Open { .. } | .Reread { .. } => false
+            .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } | .Voice { .. } => true
+            .Set { .. } | .Persona(_) | .SaveAgain | .Look { .. } | .Open { .. } | .Navigate { .. } | .Reread { .. } | .MorePulls { .. } => false
         }
         // A project in Linear, an icon from the web, or worktrees.
         .Board(what) => what is .Sweep { .. } || what.asks_first()
@@ -135,10 +146,12 @@ pub fn is_web(path: str) -> bool { path.starts_with("https://") }
     IconFrom { path: str }
     Linear(Option<LinearLink>), T3(Option<T3Workspace>)
     Rex(Option<RexWorkspace>), Models(Option<ByRole<T3Model>>), CaptainInstructions(Option<str>)
-    NotifyCaptain(bool), AutoSettleOnDone(bool), CreateTicketForSessions(bool), PrLabels(Vec<str>)
+    NotifyCaptain(bool), AutoSettleOnDone(bool), CreateTicketForSessions(bool), PrLabels(Vec<str>), MissionDefaults(MissionDefaults)
     /// Whether it is a review board, the user's alone. `false` also takes away its queries, its buddies and which chats it has, so whoever
     /// sends it asks the user before.
     Review(bool)
+    /// Per-board lifecycle hook overrides (review flavor, token budget, UI verify recipe, repo trust). The user's alone.
+    LifecycleHooks(Option<LifecycleHooks>)
     /// Changes nothing. The whole edit is refused when these aren't the board's any more: whoever read them would write over the user's.
     Still { t3: Option<T3Workspace>, models: Option<ByRole<T3Model>> }
 }
@@ -222,6 +235,8 @@ pub struct CardDraft {
     pub from_ticket: bool = false
     /// What isn't here stays at the model's own default. Only T3 Code takes any.
     pub options: Vec<ModelOption> = []
+    /// Optional reusable agent persona id: injects `prompt_core`, applies model default, and stamps lifecycle mode.
+    @std.Json(omit_empty: true) pub persona_id: Option<str> = .None
 }
 
 /// How a message reaches an agent at work: after its turn, into it, or instead of it.
@@ -429,6 +444,10 @@ pub fn ReviewConfig.chat(config: ReviewConfig, with: ReviewChat) -> Option<Coord
     ReviseDefault { mission: base.Id<base.of.Mission>, default_id: str, replacement: str }
     Rerun { mission: base.Id<base.of.Mission> }, FinishAnyway { mission: base.Id<base.of.Mission> }
     Cancel { mission: base.Id<base.of.Mission>, delete_unstarted: bool }
+    /// The user calls it done, whatever is still open, and takes that back. Nothing of it is lost on the way.
+    MarkDone { mission: base.Id<base.of.Mission> }, Reopen { mission: base.Id<base.of.Mission> }
+    /// Whether it stops for the user after each stage, also while it is being built.
+    SetAutonomy { mission: base.Id<base.of.Mission>, autonomy: Autonomy }
     SyncToLinear { mission: base.Id<base.of.Mission>, on: bool }
     Edit { mission: base.Id<base.of.Mission>, edits: Vec<MissionEdit> }
     Ask { mission: base.Id<base.of.Mission>, question: QuestionDraft }
@@ -452,7 +471,7 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
     match what {
         .Propose { .. } | .ShowLive { .. } | .Together(_) => .None
         .Plan { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Answer { mission, .. } => .Some(mission)
-        .Continue { mission, .. } | .ResolveAmendment { mission, .. } | .Rerun { mission } | .FinishAnyway { mission } => .Some(mission)
+        .Continue { mission, .. } | .ResolveAmendment { mission, .. } | .Rerun { mission } | .FinishAnyway { mission } | .MarkDone { mission } | .Reopen { mission } | .SetAutonomy { mission, .. } => .Some(mission)
         .Cancel { mission, .. } | .SyncToLinear { mission, .. } | .Edit { mission, .. } | .Ask { mission, .. } => .Some(mission)
         .Submit { mission, .. } | .RequestReview { mission } | .Review { mission, .. } | .Prove { mission, .. } => .Some(mission)
         .Amend { mission, .. } | .Escaped { mission, .. } | .Check { mission, .. } => .Some(mission)
@@ -522,7 +541,12 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
     Run { action: str }
 }
 
-@derive(std.Json, std.Show, Copy, Eq) pub enum Dictate { Start, Stop, Cancel }
+@derive(std.Json, std.Show, Copy, Eq) pub enum Dictate {
+    /// Whether Hex is there, before the app turns the microphone on.
+    Ready
+    /// The app has recorded: `notes` has what was said, which is in no log and no file.
+    Write
+}
 
 /// What the user's own program for voice does. Where the sound lies the engine knows by itself.
 @derive(std.Json, std.Show, Eq) pub enum VoiceWork {
@@ -531,18 +555,26 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
     /// Only that very copy. What was heard never says this: `needs_a_hand`.
     Allow { tool: str, path: str, sha256: str }
     /// `notes` has what was said, which is in no log and no file.
-    Hear { with: VoiceBackend }
-    Speak { with: VoiceBackend, text: str }
+    Hear { with: VoiceBackend, model: VoiceSttModel = .Default }
+    Speak { with: VoiceBackend, text: str, voice: VoiceTtsVoice = .Default }
 }
 
-/// How Hex is put on a Mac that has Homebrew, as the user is shown it before it runs. `work.install_hex` runs just this.
-pub const GET_HEX: str = "brew install --cask anomalyco/tap/hex"
-/// What is said of Hex when it isn't on this Mac. Settings then offer to install it.
-pub const NO_HEX: str = "Hex wasn't found. Install Hex.app from anoma.ly/hex."
+/// What is said when Blood Hex isn't on this Mac, also with the Hex from before it. Settings then lead to where it is to be had.
+pub const NO_HEX: str = "Blood Hex wasn't found. Get Hex 4 from anoma.ly/hex/blood."
+
+/// Operations on reusable agent personas stored in Settings.
+@derive(std.Json, Eq) pub enum PersonaCommand {
+    /// Creates or updates a persona by `id`.
+    Save(AgentPersona)
+    /// Deletes a persona by `id`.
+    Delete { id: str }
+}
 
 @derive(std.Json, Eq) pub enum AppCommand {
     /// A setting by its key in `tables`, with its value as JSON.
     Set { key: str, value: str }
+    /// Creates, updates or deletes a reusable agent persona in Settings.
+    Persona(PersonaCommand)
     /// A key or token; `.None` takes it away. It never comes back in an answer, an event or a log.
     SetSecret { name: str, value: Option<str> }
     /// Opens the browser to sign in to Linear, and answers when that is done or given up.
@@ -566,21 +598,22 @@ pub const NO_HEX: str = "Hex wasn't found. Install Hex.app from anoma.ly/hex."
     Look { at: Option<Place>, chat: Option<base.TextId<base.of.Thread>> = .None }
     /// Brings the app to the front there.
     Open { at: Place }
+    /// Jumps the active Clawban window cleanly to a top-level view or section without mutating state.
+    Navigate { target: NavigateTarget }
     /// Refresh. What the engine keeps of lists of pull requests is old from here on, so that the next read asks GitHub; it is still shown until
     /// then. With a `board` its cards' pull requests are looked at now instead, unless that was just done. While one is being read, or GitHub
     /// said to wait, nothing more is asked. Only the app sends it.
     Reread { board: Option<base.Id<base.of.Board>> = .None }
+    /// Loads the next chunk of pull requests for `AllPulls` (`.None`) or a review board's queue (`.Some(board)`), continuing from the
+    /// saved GitHub search cursors. Only the app sends it.
+    MorePulls { board: Option<base.Id<base.of.Board>> = .None }
     /// Registers Clawban's tools, or Hex's, with an agent's command line, or takes them out. Only the app sends it, when the user presses the
     /// button.
     Tools { cli: RexCli, on: bool, of: McpServer = .Clawban }
-    /// Has Homebrew install Hex by `GET_HEX`, and looks how Hex stands then. `notes` has what to do next. Only the app sends it, when the user
-    /// was shown the command and presses the button; words that were only heard never do it.
-    InstallHex
     /// Puts Clawban's hook into the settings of a command line, so that its agents in Rex say how they are doing, or takes it out.
     RexHook { cli: RexCli, on: bool }
     Clove { folder: str, on: bool }
-    /// Has Hex listen, or stop. With `Stop` `notes` has what was said, which is in no log and no file. Only the app sends it, when the user presses
-    /// the microphone.
+    /// Dictation with Hex. Only the app sends it, when the user presses the microphone.
     Dictate { what: Dictate }
     /// Only the app sends it, while the user holds the key to speak or after they did.
     Voice { what: VoiceWork }

@@ -73,7 +73,7 @@ test "a Continue lets go the stages on screen, once, and Return alone doesn't pr
     assert r.says().contains("S2: Rails ?? starts once S1 is merged") && r.says().contains("S3: Gate") && !r.says().contains("S1: Posts")
     r.click(r.button("go"))
     r.key(.Enter, true)
-    assert r.sent() == [.Mission(.Continue { mission: id(22), stage: .Some("Wave 2 (S2, S3)") })] && wave_name(2, ["S3"]) == "S3"
+    assert r.sent() == [.Mission(.Continue { mission: id(22), stage: .Some("Wave 2 (S2, S3)") })]
     assert r.a.s.went(1, .Gone(data.Gone { may_have_acted: false }))
     r.settle()
     assert r.says().contains("Clawban's engine didn't answer.")
@@ -90,6 +90,18 @@ test "only a press on what it offers answers an approval, once, and Return alone
     r.click(r.option("a-1", 0))
     r.click(r.option("a-1", 1))
     assert r.sent() == answer("a-1", ["Approve"])
+}
+
+test "why an approval is declined goes with the press on Decline" {
+    let r = waiting([asks("a-1", .Approval, ["Approve", "Decline"])])
+    r.input(.Focus { id: kit.form_field(r.form("a-1")) })
+    r.types(" too broad ")
+    for cmd in [false, true] { r.key(.Enter, cmd) }
+    assert r.sent().is_empty() && r.kept() == " too broad "
+    r.click(r.option("a-1", 1))
+    assert r.sent() == answer("a-1", ["Decline"], .Some("too broad"))
+    // It is there again when that didn't get through.
+    assert r.a.s.went(1, .Refused(data.Refused { why: "It couldn't be sent." })) && r.kept() == " too broad "
 }
 
 test "an answer is for the request that was on screen, and for no other one" {

@@ -5,8 +5,8 @@
 | Record timings | `app.perfTimings` | false | Writes how long things take to the log in Diagnostics. |
 | Board for quick tasks | `app.quickAddBoard` | .None | Unset, it is the first personal board. |
 |  | `app.tourSeen` | false | Whether Getting Started was shown. |
-| Effects | `appearance.effects` | true | The glow, the rain and the little creature of Blood and Hemo. Without them they keep their colors and fonts. |
-| Cards at work stand out | `appearance.loudWorkingCards` | false | Colors the whole card while its agent works. |
+| Effects | `appearance.effects` | true | The captain's living claw and its crew in every theme, and the glow, the rain and the little creature of Blood and Hemo. Without them a theme keeps its colors and fonts. |
+| Cards at work stand out | `appearance.loudWorkingCards` | false | Colors the whole card while its agent works, and a light runs round it. |
 | Appearance | `appearance.mode` | .System | Light, dark, or as the Mac is. |
 | Column colors | `appearance.roleColors` | Map.new() | A hex color by the column's role. |
 | Color columns by status | `appearance.statusColors` | false |  |
@@ -25,11 +25,16 @@
 | Open pull requests in | `links.pullRequests` | .None | Unset, it goes by which apps are there. |
 | Open agents in | `links.sessions` | .Clawban |  |
 | Stages at once | `missions.maxParallelStages` | 0 | 0 is no choice and counts as 2; 12 at most. |
+| Agent personas | `personas.items` | .None | Named roles for agents: the words each gets, its default model, and its medallion. |
 | Remind me after | `reminders.afterHours` | 4 | Hours that a card has waited for you. |
 | Remind me of waiting cards | `reminders.waitingThreads` | true |  |
 | Actions | `review.actions` | .None | Commands for a pull request. Unset, each board has its own. |
 | Review bots | `review.bots` | ["cursor"] | Logins whose comments are a bot's. |
+| PRs per chunk | `review.chunkSize` | 50 | How many pull requests to load per repository or search before loading more. |
+| Enable Reviews | `review.enabled` | true | While it is off, Clawban hides Reviews and stops fetching pull request lists from GitHub. |
+| GitHub filter | `review.filter` | "" | Extra GitHub search terms added to Reviews, such as -author:app/dependabot or label:needs-review. |
 | Merge by | `review.mergeMethod` | .Squash |  |
+| Reviews scope | `review.scope` | .AllOpen | Which open pull requests to fetch from your boards' repositories. |
 | Arguments for Antigravity | `rex.arguments.agy` | [] |  |
 | Arguments for Claude Code | `rex.arguments.claude` | [] |  |
 | Arguments for Codex | `rex.arguments.codex` | [] |  |
@@ -46,4 +51,6 @@
 | Push to talk | `voice.holdKey` | .Option | The key that you hold to speak. |
 | Speak acknowledgements | `voice.spokenAcks` | true | Says a few words when it has heard you. |
 | Speech to text | `voice.sttBackend` | .Apple | What writes down what you say. |
+| Speech model | `voice.sttModel` | .Default | Local model for whisper.cpp or MLX Audio. |
 | Text to speech | `voice.ttsBackend` | .Apple | What reads answers to you. |
+| Speech voice | `voice.ttsVoice` | .Default | Local voice for MLX Audio. |

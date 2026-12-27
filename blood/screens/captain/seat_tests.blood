@@ -30,7 +30,7 @@ test "how full a chat is, in words" {
 
 test "a full chat warns in the line, and its captain is replaced once, by whoever is there then" {
     let r = rig(crewed())
-    assert r.rect(r.own(["crew"])).w == 0.0
+    assert r.rect(r.own(["crew", "full"])).w == 0.0
     r.a.s.filled = [(thread("captain"), filled(170_000, true))]
     r.settle()
     r.click(r.own(["crew", "full", "press"]))
@@ -55,7 +55,7 @@ test "a full chat warns in the line, and its captain is replaced once, by whoeve
     r.p.board.captain = seated("captain 2")
     r.news()
     // The new one has room, and a late press doesn't hit it.
-    assert r.rect(r.own(["crew"])).w == 0.0
+    assert r.rect(r.own(["crew", "full"])).w == 0.0
     r.a.s.on(.Run { wish: .Leave, seat: .Captain, turn }, mut ui.Cmds.new<In>())
     assert r.outs() == ""
     r.a.s.on(.Run { wish: .Leave, seat: .Captain, turn: r.a.s.turn }, mut ui.Cmds.new<In>())

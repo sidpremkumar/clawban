@@ -55,7 +55,8 @@ pub fn Board.field_id(b: Board, what: Editing) -> ui.Id {
         .Name { of: .Header { col } } => b.header_id(col)
         .NewCard { col } => strip(b.list_id(col)).child(FOOT)
     }
-    holder.child("name").child("text")
+    // A card's title is typed in AppKit's box, a column's name in Blood's own field.
+    if what is .Name { of: .Header { .. } } { holder.child("name").child("text") } else { kit.composer.stop_id(holder, "name") }
 }
 
 /// A card's place, and a column's, by their lists. Right also for one that is out of sight, but not while something floats.
@@ -105,6 +106,9 @@ priv fn look<Msg>(w: ui.Scene<Msg>, list: ui.Id, s: kit.Scroll, floats: Option<u
     }
     (move out, gap)
 }
+
+/// How wide it will be, for who knows that before the layout: while an edge beside it is dragged, it is laid out once for each step.
+pub fn Board.sized(mut b: Board, wide: f32) { let _ = b.across.sized(wide) }
 
 /// Takes from a layout what the board goes by. The main loop calls it after each, and for true lays out again.
 pub fn Board.measured<Msg>(mut b: Board, w: ui.Scene<Msg>, now_ns: u64) -> bool {

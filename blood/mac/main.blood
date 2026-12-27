@@ -16,8 +16,10 @@ pub enum Msg {
     Work { what: screens.work.In }, Memory { what: screens.memory.In }
     TryIt { act: screens.work.TrialAct }
     Command { what: screens.command.In }
-    /// What was heard, from whatever listens. `for_box` when a chat or session microphone button began it.
-    Voice { what: screens.command.Voice, for_box: bool = false }
+    /// What was heard, from whatever listens.
+    Voice { what: screens.command.Voice }
+    /// Of the recording for a box to write in.
+    Took { what: shell.Took }
     Bridge { what: screens.bridge.In }
     Workshop { what: screens.workshop.In }
     WorkshopTick
@@ -77,6 +79,7 @@ pub enum Msg {
     Chat { it: chat.In }
     /// A line of a menu under the chat's box.
     Model { it: Choice }
+    ModelCombo { what: screens.pick.ComboIn }
     Panel { what: screens.captain.In }
     /// The button that shows the captain's panel or hides it.
     Captain
@@ -110,6 +113,8 @@ pub enum Msg {
     Clicked { at: Opens }
     /// An agent opens a place.
     Leads { at: data.Place }
+    /// An agent wants the user to see that page (`clawban_navigate`).
+    Navigate { target: data.NavigateTarget }
     /// The window may be laid out since then.
     Led
     Quit
@@ -201,6 +206,8 @@ fn Mac.reopen(mut a: Mac) {
         a.window.making.dress(a.theme)
         for s in mut a.window.board_prefs.open { s.dress(a.theme) }
         a.window.pulls.dress(a.theme)
+        a.window.cards.screen.window_opens()
+        a.window.work.screen.columns.window_opens()
     }
     a.open = true
 }
@@ -319,6 +326,8 @@ impl shell.App<Win, Msg> for Mac {
         }
         a.window.command.size = size
         a.window.panel.room = size.w - a.window.side.wide()
+        a.window.drags_pill()
+        if a.window.has_cards() { a.window.cards.screen.board.sized(a.window.panel.room - a.window.beside_wide()) }
         a.window.workshop.screen.strip_w = if a.window.tryit.full { size.w } else { a.window.panel.room }
         a.window.home.screen.width = a.window.panel.room
         a.window.work.screen.sized(size.w, a.window.panel.room)
@@ -353,7 +362,7 @@ impl shell.App<Win, Msg> for Mac {
 
     fn page_html(a: Self, _win: Win, slot: u32) -> str { if slot < INBOX_PAGES { a.window.bridge.pages.web_html(slot) } else if slot < CANVAS_SLOT { a.window.inbox.screen.pages.web_html(slot) } else if slot >= DRAWN_SLOT { a.window.chats.pages.cards.web_html(slot) } else { a.window.canvases.web_html(slot) } }
 
-    fn typed(_a: Self, _win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg> { .Some(if slot >= CARD_SLOT && slot < CARD_SLOT + 2 { .Card { what: .Page { what: .Typed { at: (slot - CARD_SLOT).to_u64(), heard: move heard } } } } else if slot == SLOT { .Inbox { what: .Crew { what: .Typed { heard: move heard } } } } else if slot == OWN_SLOT { .BoardPrefs { what: .Typed { heard: move heard } } } else if slot == SESSION_SLOT { .Making { what: .Session { what: .Typed { heard: move heard } } } } else if slot == BOARD_SLOT { .Making { what: .Board { what: .Typed { heard: move heard } } } } else if slot >= PULL_SLOT && slot < PULL_SLOT + 4 { .Pulls { what: .Page { what: screens.review.typed_in((slot - PULL_SLOT).to_u64(), move heard) } } } else if prefs_box(slot) is .Some(at) { .Prefs { what: .Typed { at, heard: move heard } } } else { .Chat { it: .Typed { slot, heard: move heard } } }) }
+    fn typed(_a: Self, _win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg> { .Some(if slot >= CARD_SLOT && slot < CARD_SLOT + 3 { .Card { what: .Page { what: .Typed { at: (slot - CARD_SLOT).to_u64(), heard: move heard } } } } else if slot == TITLE_SLOT { .Cards { what: .Board(.Title { heard: move heard }) } } else if slot == TITLE_SLOT + 1 { .Work { what: .Board { what: .Board(.Title { heard: move heard }) } } } else if slot == SLOT { .Inbox { what: .Crew { what: .Typed { heard: move heard } } } } else if slot == OWN_SLOT { .BoardPrefs { what: .Typed { heard: move heard } } } else if slot == SESSION_SLOT { .Making { what: .Session { what: .Typed { heard: move heard } } } } else if slot == BOARD_SLOT { .Making { what: .Board { what: .Typed { heard: move heard } } } } else if slot >= PULL_SLOT && slot < PULL_SLOT + 4 { .Pulls { what: .Page { what: screens.review.typed_in((slot - PULL_SLOT).to_u64(), move heard) } } } else if prefs_box(slot) is .Some(at) { .Prefs { what: .Typed { at, heard: move heard } } } else { .Chat { it: .Typed { slot, heard: move heard } } }) }
 
     fn update(mut a: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         a.changes += 1
@@ -380,8 +389,23 @@ impl shell.App<Win, Msg> for Mac {
                 if a.window.chats.is_left_by(it) { if a.window.pull_talk().is_some() || a.window.side.on is .Pulls { a.leaves_beside(mut cmds) } else { a.on_panel(.Close, mut cmds) } }
                 kit.hand_on(mut cmds, { move it => Msg.Chat { it: move it } }) { mut asked => a.window.chats.screen.update(it.clone(), mut asked) }
                 a.window.heed_chat(a.window.chats.screen.take())
+                if a.window.chats.models.wants_focus {
+                    a.window.chats.models.wants_focus = false
+                    cmds.focus(a.window.chats.models.combo.field_id())
+                }
             }
             .Model { it } => a.window.choose(it)
+            .ModelCombo { what } => {
+                let key = a.window.chats.models.open_for.clone()
+                match a.window.chats.models.combo.on(what.clone(), mut cmds, { move what => Msg.ModelCombo { what: move what } }) {
+                    .Pick { id } => {
+                        a.window.chats.models.close_model(mut cmds)
+                        if key != "" { a.window.choose(Choice { key, thinks: false, id }) }
+                    }
+                    .Close => a.window.chats.models.close_model(mut cmds)
+                    .Nothing => ()
+                }
+            }
             .Files { paths } => {
                 let was = a.window.chats.in_box()
                 a.window.took_files(paths)
@@ -396,7 +420,8 @@ impl shell.App<Win, Msg> for Mac {
             .Memory { what } => a.on_memory(what, mut cmds)
             .TryIt { act } => a.on_tryit(act)
             .Command { what } => a.on_command(what, mut cmds)
-            .Voice { what, for_box } => a.on_voice(what, for_box, mut cmds)
+            .Voice { what } => a.on_voice(what, mut cmds)
+            .Took { what } => a.on_took(what, mut cmds)
             .Bridge { what } => a.ask_bridge(mut cmds) { mut s, mut asked => s.on(what.clone(), mut asked) }
             .Card { what } => a.on_card(what, mut cmds)
             .Folder { path } => a.window.took_folder(path)
@@ -496,6 +521,8 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.leads_end()
                 a.window.inbox.screen.leave()
                 a.window.leaves_card()
+                a.window.cards.screen.window_closes()
+                a.window.work.screen.columns.window_closes()
                 a.window.making.leave()
                 for s in mut a.window.board_prefs.open { s.leave() }
                 a.window.pulls.leave()
@@ -516,7 +543,8 @@ impl shell.App<Win, Msg> for Mac {
                 a.leave_prefs(mut cmds)
                 a.window.go(at)
             }
-            .Leads { at } => a.leads(at, mut cmds)
+            .Leads { at } => a.leads(.Place(at.clone()), mut cmds)
+            .Navigate { target } => a.leads(.Page(target.clone()), mut cmds)
             .Led => a.led(was_laid, mut cmds)
             .Quit => {
                 a.leave_prefs(mut cmds)
@@ -570,6 +598,7 @@ impl shell.App<Win, Msg> for Mac {
         a.window.read()
         a.window.show_diagnostics()
         a.window.heed_voice()
+        a.tells_voice(mut cmds)
         a.window.look(a.open)
         a.window.ask_services(a.open)
         a.window.time_leads(mut cmds)
@@ -590,6 +619,7 @@ impl shell.App<Win, Msg> for Mac {
             .Shot { slot, why } => .Some(.Shot { slot, why: why.clone() })
             // A key that is let go counts wherever it went down.
             .Key { win: .Main, key: .Char { ch }, mods, down: true } if mods.cmd && !mods.shift && !mods.opt && !mods.ctrl && ch == 'v' => .Some(.Paste)
+            .Key { win: .Main, key: .Escape, mods, down: true } if !mods.cmd && !mods.shift && !mods.opt && !mods.ctrl && !a.window.command.bar.is_open() && (a.window.command.bar.speaks || a.window.hears.wants || a.window.command.bar.wave().is_some()) => .Some(.Voice { what: .Off })
             .Pasted { text, .. } => .Some(.Pasted { text: text.clone() })
             .Key { win: .Main, key, mods, down } => if kit.digit(key, ui.Mods {}).is_some() && (!down || (a.window.is_open && a.window.has_missions())) { .Some(.MissionKey { key, mods, down }) } else { .None }
             .Key { .. } => .None
@@ -642,15 +672,16 @@ impl shell.App<Win, Msg> for Mac {
         if a.window.home.screen.measured(scene) { moved = true }
         if a.window.work.screen.measured(scene, now_ns) { moved = true }
         if a.window.memory.screen.measured(scene) { moved = true }
+        if a.window.workshop.screen.measured(scene) { moved = true }
         if a.window.bridge.measured(scene) { moved = true }
         if a.window.has_yard() && a.window.yard.measured(scene) { moved = true }
-        if a.window.page is .Some(_) && !a.window.has_yard() && !a.window.on_queue() && a.window.cards.screen.measured(scene, now_ns) { moved = true }
+        if a.window.page is .Some(_) && a.window.has_cards() && a.window.cards.screen.measured(scene, now_ns) { moved = true }
         if a.window.card.screen.measured(scene, now_ns) { moved = true }
         if a.window.card.sheets.measured(scene) { moved = true }
         if a.window.has_missions() && a.window.missions.screen.measured(scene, now_ns) { moved = true }
         if a.window.crane.measured(a.window.missions.screen.ends(scene), now_ns) { moved = true }
         if a.window.chats.screen.laid_out(scene) { moved = true }
-        a.window.chats.models.measured(scene, a.window.chat_room().child("foot"))
+        if a.window.chats.models.measured(scene, a.window.chat_room().child("foot"), now_ns) { moved = true }
         if a.window.inbox.screen.measured(scene, now_ns) { moved = true }
         if a.window.canvases.measured(scene, now_ns) { moved = true }
         for one in mut a.window.tour.open { if !a.window.prefs.is_open() && one.measured(scene, now_ns) { moved = true } }
@@ -770,6 +801,7 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
                 // A script of ours that runs the app opens no other.
                 .Wished { number, wish: .Show { .. } } => if is_played() { link.answer(number, false, "A script runs this Clawban, so it opens nothing.") } else { told.push(.Came { it: it.clone() }) }
                 .Wished { wish: .ComeForward(at), .. } => told.push(.Leads { at: at.clone() })
+                .Wished { wish: .Navigate(target), .. } => told.push(.Navigate { target: target.clone() })
                 .Wished { wish: .Draw { .. }, .. } => told.push(.Came { it: it.clone() })
                 .Wished { wish, .. } => if gets_out(wish, is_played() || !first.lets_out(is)) {
                     posted.hears(wish)

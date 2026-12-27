@@ -24,6 +24,12 @@ pub enum ListIn {
     OpenAll
     Close
     Refresh
+    /// Loads the next chunk of pull requests from GitHub.
+    LoadMore
+    /// Turns Reviews back on from the disabled state.
+    Enable
+    /// Opens Settings → Reviews to configure scope, filter, chunk size, or disable Reviews.
+    OpenSettings
     /// Puts a label on the pull request whose labels are open, or takes it off.
     Label { name: str }
     LabelScroll { what: kit.ScrollIn }
@@ -57,12 +63,19 @@ pub struct List {
     pub outs: Vec<Wish> = []
     /// Those with words that GitHub doesn't have, as `data.pull_key` spells them.
     pub drafts: Vec<str> = []
+    /// Whether Reviews is enabled in settings.
+    pub enabled: bool = true
+    /// Active GitHub search scope and extra filter from settings, shown as context in the list.
+    pub scope: data.ReviewScope = .AllOpen
+    pub filter_text: str = ""
     filter: Which = .Open
     query: ui.TextField = ui.TextField {}
     page: Option<data.PullsPage> = .None
     why: str = ""
     /// Refresh was pressed, and the answer isn't there yet.
     is_reading: bool = false
+    /// Load more was pressed, and the next chunk isn't there yet.
+    is_loading_more: bool = false
     all: Vec<data.PullRow> = []
     counts: Vec<u64> = [0, 0, 0, 0, 0, 0, 0]
     /// "12 open · 2 failing"
@@ -94,13 +107,20 @@ pub fn List.card_of(s: List, key: str) -> Option<base.Id<base.of.Card>> {
 }
 
 /// The page it needs. The window reads it, and gives it each new one with `take`.
-pub fn List.reads(s: List) -> Vec<data.Read> { if s.over is .Labels(pull) { [.AllPulls, .Sources(.PullLabels { pull: pull.clone() })] } else { [.AllPulls] } }
+pub fn List.reads(s: List) -> Vec<data.Read> {
+    if !s.enabled { return [] }
+    if s.over is .Labels(pull) { [.AllPulls, .Sources(.PullLabels { pull: pull.clone() })] } else { [.AllPulls] }
+}
+
+/// Whether GitHub has another chunk of pull requests past what is loaded.
+fn List.has_more(s: List) -> bool { if s.page is .Some(page) { page.has_more } else { false } }
 
 /// Takes the page that a read gave.
 pub fn List.take(mut s: List, what: data.Read, page: data.Page) {
     if what is .AllPulls && page is .AllPulls(all) {
         s.why = ""
         s.is_reading = false
+        s.is_loading_more = false
         if s.page == .Some(all.clone()) { return }
         s.page = .Some(all.clone())
         s.gather()
@@ -111,6 +131,7 @@ pub fn List.take(mut s: List, what: data.Read, page: data.Page) {
 pub fn List.refused(mut s: List, why: str) {
     s.why = why.clone()
     s.is_reading = false
+    s.is_loading_more = false
 }
 
 /// What is wrong, or "".
@@ -136,10 +157,19 @@ fn List.gather(mut s: List) {
         for repo in page.repos { for row in repo.pulls { s.all.push(row.clone()) } }
         for row in page.rest { s.all.push(row.clone()) }
     }
-    for i in 0..FILTERS.len() { s.counts[i] = s.all.count { row => FILTERS[i].keeps(row.pull) } }
-    s.says = screens.pick.summary([row.pull.clone() for row in s.all])
+    // Single pass for all filter counts and header summary, avoiding cloning every Pull repeatedly.
+    s.counts = [0, 0, 0, 0, 0, 0, 0]
+    for row in s.all {
+        let p: view data.Pull = row.pull
+        for i in 0..FILTERS.len() { if FILTERS[i].keeps(p) { s.counts[i] += 1 } }
+    }
+    let parts: Vec<str> = []
+    for (ix, label) in [(0u64, "open"), (3, "failing"), (4, "merged"), (5, "closed")] {
+        if s.counts[ix] > 0 { parts.push("${s.counts[ix]} $label") }
+    }
+    s.says = std.text.join(parts, " · ")
     s.relist()
-    s.refind()
+    if s.is_choosing() { s.refind() }
 }
 
 /// By repository. Without a search, those of the boards come first, also one that has nothing to show. The others follow by what is most
@@ -226,7 +256,7 @@ priv fn List.opens(mut s: List, url: str) {
     s.query = ui.TextField {}
     s.outs.push(.Pull(url.clone()))
     s.relist()
-    s.refind()
+    if s.is_choosing() { s.refind() }
 }
 
 /// Closes what lies on top. Under the menu of one that is offered for a review, that choice is still there.
@@ -254,13 +284,13 @@ pub fn List.on(mut s: List, move input: ListIn, mut cmds: ui.Cmds<ListIn>) {
             // More than a key gives at once was pasted, and an address that was pasted is opened.
             if s.query.value.len() > before + 8 && s.asked() is .Some(url) { return s.opens(url) }
             s.relist()
-            s.refind()
+            if s.is_choosing() { s.refind() }
         }
         .Search { what: .Submit } | .OpenAsked => if s.asked() is .Some(url) { s.opens(url) } else { s.to_rows(mut cmds) }
         .Search { what: .Escape } => {
             s.query = ui.TextField {}
             s.relist()
-            s.refind()
+            if s.is_choosing() { s.refind() }
             s.to_rows(mut cmds)
         }
         .Search { what: .Leave } => {}
@@ -268,7 +298,7 @@ pub fn List.on(mut s: List, move input: ListIn, mut cmds: ui.Cmds<ListIn>) {
             s.query = ui.TextField {}
             s.filter = .All
             s.relist()
-            s.refind()
+            if s.is_choosing() { s.refind() }
             cmds.focus(s.search_id())
         }
         .Move { by } => if s.urls.view_of().find_index({ url => url == s.picked }) is .Some(at) {
@@ -287,8 +317,15 @@ pub fn List.on(mut s: List, move input: ListIn, mut cmds: ui.Cmds<ListIn>) {
         .Copied { turn } => s.copied.ends(turn)
         .Refresh => if !s.is_reading {
             s.is_reading = true
+            s.is_loading_more = false
             s.outs.push(.Anew(.AllPulls))
         }
+        .LoadMore => if !s.is_loading_more && !s.is_reading && s.has_more() {
+            s.is_loading_more = true
+            s.outs.push(.More(.AllPulls))
+        }
+        .Enable => s.outs.push(.Do { n: 0, command: .App(.Set { key: "review.enabled", value: "true" }) })
+        .OpenSettings => s.outs.push(.Reviews)
         .Menu { url } => {
             s.layers.on(.Open { from: s.opener(url) }, mut cmds)
             if s.over is .Nothing {
@@ -315,10 +352,13 @@ pub fn List.on(mut s: List, move input: ListIn, mut cmds: ui.Cmds<ListIn>) {
         }
         .Label { name } => s.labels_with(name)
         .LabelScroll { what } => s.labels.list.on(what, mut cmds, { what => ListIn.LabelScroll { what } })
-        .Review => if s.found.len() == 1 { s.outs.push(.Pull(s.all[s.found[0]].pull.url.clone())) } else {
-            s.layers.on(.Open { from: s.review_id() }, mut cmds)
-            s.over = .Review
-            if s.found.len() > FEW { cmds.focus(s.panel_id().child("find").child("text")) }
+        .Review => {
+            s.refind()
+            if s.found.len() == 1 { s.outs.push(.Pull(s.all[s.found[0]].pull.url.clone())) } else {
+                s.layers.on(.Open { from: s.review_id() }, mut cmds)
+                s.over = .Review
+                if s.found.len() > FEW { cmds.focus(s.panel_id().child("find").child("text")) }
+            }
         }
         .Find { what: .Change { change } } => {
             let _ = s.find.apply_change(change)

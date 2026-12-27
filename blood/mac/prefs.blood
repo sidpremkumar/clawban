@@ -9,7 +9,7 @@ const PREFS_SLOTS: u32 = 100
 /// Which of its boxes that slot is, if it is one of them.
 fn prefs_box(slot: u32) -> Option<u64> { if slot >= PREFS_SLOT && slot < PREFS_SLOT + PREFS_SLOTS { .Some((slot - PREFS_SLOT).to_u64()) } else { .None } }
 priv const LINEAR_KEYS: str = "https://linear.app/settings/account/security"
-priv const HEX_SITE: str = "https://anoma.ly/hex/"
+priv const HEX_SITE: str = "https://anoma.ly/hex/blood/"
 priv const PREFS_WIDE: f32 = 760.0
 priv const PREFS_HIGH: f32 = 620.0
 
@@ -61,7 +61,7 @@ fn Mac.open_prefs(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
 
 /// One as things stand, for Settings or for the steps of Getting Started.
 fn Mac.new_setup(mut a: Mac, at: ui.Id) -> screens.settings.Screen {
-    let s = screens.settings.Screen.new(at, PREFS_SLOT, a.theme)
+    let s = screens.settings.Screen.new(at, PREFS_SLOT, a.theme, ui.key("mac").child("settings").child("above"))
     s.around.version = data.BUILD.clone()
     s.around.alerts = a.window.prefs.alerts
     s.around.updates = a.window.updating.on_show()
@@ -190,6 +190,7 @@ fn Window.heed_prefs(mut w: Window) {
             }
             // What is wrong stays there until it is mended, and why it still is comes over the window.
             .Wish(.CheckFiles) => w.act(.App(.SaveAgain))
+            .Wish(.TestVoice) => w.speaks_answer("Clawban voice assistant ready.")
         }
     }
 }

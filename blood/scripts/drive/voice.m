@@ -185,6 +185,25 @@ static void hears(void) {
     struct stat is;
     NSData *sound = [NSData dataWithContentsOfFile:in_folder(@"heard.wav")];
     see([heard() isEqual:@"2 6"] && stat(in_folder(@"heard.wav").fileSystemRepresentation, &is) == 0 && (is.st_mode & 0777) == 0600 && sound.length > 30000 && sound.length < 32100 && requests == asked, @"only the user's own program gets a file, which nobody else can read");
+    unlink(in_folder(@"heard.wav").fileSystemRepresentation);
+    // The microphone beside a box, with macOS hearing the key.
+    shell_voice_rules(HEARS_APPLE, 1, KEY_OPTION), asked = requests;
+    shell_voice_record(TAKE_BEGIN), run(0.05);
+    see([heard() isEqual:@"46"] && runs && requests == asked, @"a press on the microphone beside a box records, and asks macOS to write nothing down");
+    speaks_into_it(), key(true), run(HOLD + 0.03), key(false), run(0.02);
+    see(heard().length == 0 && runs && !escape() && runs, @"neither the key nor Esc takes the microphone from the box");
+    shell_voice_record(TAKE_END), run(0.1);
+    see([heard() isEqual:@"38"] && !runs && [NSData dataWithContentsOfFile:in_folder(@"heard.wav")].length > 30000, @"the second press turns it off and leaves the file");
+    unlink(in_folder(@"heard.wav").fileSystemRepresentation);
+    shell_voice_record(TAKE_BEGIN), run(0.05), heard(), speaks_into_it(), shell_voice_record(TAKE_DROP), run(0.1);
+    see(heard().length == 0 && !runs && files().count == 0, @"what is given up is written nowhere");
+    shell_voice_record(TAKE_BEGIN), shell_voice_record(TAKE_DROP), run(0.1);
+    see(heard().length == 0 && !runs, @"also right after the press");
+    may_record = 2, shell_voice_record(TAKE_BEGIN), run(0.05);
+    see([heard() isEqual:@"39"] && !runs && !g_open, @"microphone denied to a box: said so");
+    may_record = 3;
+    see([held() isEqual:@"1"] && runs && requests == asked + 1, @"and the key works as before");
+    key(false), run(0.02), shell_voice_drop(), run(0.05), heard();
     shell_voice_rules(HEARS_NOTHING, 1, KEY_OPTION);
     see(held().length == 0, @"with voice off the key does nothing");
     key(false);
@@ -209,87 +228,52 @@ static id fake_result(NSString *text, BOOL is_final) {
     return one;
 }
 
-static void speaks_tone(void) {
-    AVAudioPCMBuffer *piece = [[AVAudioPCMBuffer alloc] initWithPCMFormat:[[Microphone new] outputFormatForBus:0] frameCapacity:48000];
-    piece.frameLength = 48000;
-    float *samples = piece.floatChannelData[0];
-    for (AVAudioFrameCount i = 0; i < piece.frameLength; i++) samples[i] = 0.25f * sinf(2.f * (float)M_PI * 440.f * i / 48000.f);
-    if (gives) gives(piece, nil);
+// The words that came with the last thing that was heard.
+static NSString *last_words(void) {
+    uint64_t length;
+    if (!shell_voice_next(&length, 1)) return @"";
+    NSMutableData *text = [NSMutableData dataWithLength:(NSUInteger)length];
+    shell_voice_take(text.mutableBytes, (size_t)length);
+    return [[NSString alloc] initWithData:text encoding:NSUTF8StringEncoding];
 }
 
-static NSString *heard_with(NSMutableArray<NSString *> *texts) {
-    NSMutableArray *all = [NSMutableArray new];
-    uint64_t length, kind;
-    while ((kind = shell_voice_next(&length, 1))) {
-        [all addObject:@(kind).stringValue];
-        NSMutableData *buf = [NSMutableData dataWithLength:(NSUInteger)length];
-        shell_voice_take(buf.mutableBytes, (size_t)length);
-        if (texts) [texts addObject:[[NSString alloc] initWithData:buf encoding:NSUTF8StringEncoding] ?: @""];
-        if (kind == HELD) shell_voice_open();
-    }
-    run(0.02);
-    return [all componentsJoinedByString:@" "];
-}
-
-static void button_dictation(void) {
+// macOS writes down what is said to a box, whoever hears the key.
+static void hears_a_box(void) {
     may_record = 3, may_write_down = 3, has_model = true, holds = 0, by = LEFT_OPTION;
-    shell_voice_rules(HEARS_APPLE, 1, KEY_OPTION), heard();
-    int before = starts, asked = requests;
-    shell_voice_start(), run(0.15);
-    see([heard() isEqual:@"14"] && runs && g_open && g_button && !g_down && starts == before + 1 && requests == asked + 1 && only_here,
-        @"button start opens Apple recognition without a held key and does not stop without modifier flags");
-    speaks_tone();
-    ShellLevel lvl;
-    see(shell_voice_level(&lvl) && lvl.level > 0.1f, @"button dictation feeds live audio level metering");
-    clicks(NSEventTypeLeftMouseDown), run(0.02);
-    see(runs && g_open && g_button && heard().length == 0, @"clicking the UI while button-dictating does not cancel it");
-    key(true), run(HOLD + 0.03), key(false), run(0.02);
-    see(runs && g_open && g_button && !g_down && heard().length == 0, @"holding the talk key while button-dictating is ignored");
-    shell_voice_stop(), run(0.02);
-    see([heard() isEqual:@"2"] && !runs && !g_open && g_writes, @"button stop turns the microphone off and emits LET_GO");
-    answers(fake_result(@"ship it", YES), nil), run(0.02);
-    NSMutableArray<NSString *> *texts = [NSMutableArray new];
-    see([heard_with(texts) isEqual:@"5"] && [texts.firstObject isEqual:@"ship it"] && !g_button && !g_writes,
-        @"Apple final words arrive and button state resets cleanly");
-
-    // Cancel and Esc discard without writing.
-    shell_voice_start(), run(0.02), heard();
-    shell_voice_cancel(), run(0.02);
-    see([heard() isEqual:@"3"] && !runs && !g_open && !g_button && !g_writes, @"button cancel discards recording cleanly");
-    shell_voice_start(), run(0.02), heard();
-    see(escape() && (run(0.02), [heard() isEqual:@"3"] && !runs && !g_open && !g_button), @"Esc cancels active button dictation");
-    shell_voice_start(), run(0.02), heard(), shell_voice_stop(), run(0.02), heard();
-    see(escape() && (run(0.02), [heard() isEqual:@"3"] && !g_writes && !g_button), @"Esc cancels button dictation while finalizing");
-
-    // Program backend (whisper.cpp / MLX Audio): writes heard.wav on stop, nothing on cancel/Esc.
-    unlink(in_folder(@"heard.wav").fileSystemRepresentation);
     shell_voice_rules(HEARS_PROGRAM, 1, KEY_OPTION), heard();
-    asked = requests;
-    shell_voice_start(), run(0.02), heard(), speaks_tone(), shell_voice_stop(), run(0.1);
-    struct stat is;
-    NSData *sound = [NSData dataWithContentsOfFile:in_folder(@"heard.wav")];
-    see([heard() isEqual:@"2 6"] && stat(in_folder(@"heard.wav").fileSystemRepresentation, &is) == 0 && (is.st_mode & 0777) == 0600 && sound.length > 30000 && requests == asked && !g_button && !g_writes,
-        @"button dictation with a local program writes 0600 heard.wav and never calls Apple speech recognition");
-    unlink(in_folder(@"heard.wav").fileSystemRepresentation);
-    shell_voice_start(), run(0.02), heard(), speaks_tone(), shell_voice_cancel(), run(0.05);
-    see([heard() isEqual:@"3"] && stat(in_folder(@"heard.wav").fileSystemRepresentation, &is) != 0, @"cancelling program button dictation writes no file");
-
-    // Missing model and voice-off paths.
-    shell_voice_rules(HEARS_APPLE, 1, KEY_OPTION), heard();
-    has_model = false;
-    shell_voice_start(), run(0.02);
-    see([heard() isEqual:@"14 9"] && !runs && !g_button, @"button start without an on-device model reports NO_MODEL");
-    has_model = true;
-    shell_voice_rules(HEARS_NOTHING, 1, KEY_OPTION), heard();
-    shell_voice_start(), run(0.02);
-    see([heard() isEqual:@"14 3"] && !runs && !g_button, @"button start with voice off reports LEFT and does not open the mic");
-
-    // Mutual exclusion: button start cleanly takes over from an active key hold.
-    shell_voice_rules(HEARS_APPLE, 1, KEY_OPTION), heard();
-    see([held() isEqual:@"1"] && g_down && g_open && !g_button, @"key hold is active before button takeover");
-    shell_voice_start(), run(0.02);
-    see([heard() isEqual:@"14"] && !g_down && g_open && g_button && runs, @"button start cleanly takes over from a key hold");
-    key(false), shell_voice_cancel(), run(0.02), heard();
+    int before = starts, asked = requests;
+    shell_voice_record(TAKE_HEAR), run(0.15);
+    see([heard() isEqual:@"46"] && runs && starts == before + 1 && requests == asked + 1 && only_here, @"macOS hears a box without a key that is held, and only on this Mac");
+    answers(fake_result(@"ship", NO), nil), clicks(NSEventTypeLeftMouseDown), key(true), run(HOLD + 0.03), key(false), run(0.02);
+    see(heard().length == 0 && runs && g_open, @"what it understood so far is told to nobody, and neither a click nor the key ends it");
+    shell_voice_cancel(), run(0.02);
+    see(heard().length == 0 && runs && g_open, @"nor does the end of a hold");
+    shell_voice_record(TAKE_END), run(0.02);
+    see(!runs && !g_open && heard().length == 0, @"the second press turns the microphone off");
+    before = starts, key(true), run(HOLD + 0.03), key(false), run(0.02);
+    see(heard().length == 0 && starts == before, @"and until all of it is there the key begins nothing that would drop it");
+    answers(fake_result(@"ship it", YES), nil), run(0.02);
+    see([last_words() isEqual:@"ship it"] && !g_writes && files().count == 0, @"then all of it is there, and no sound was written to disk");
+    shell_voice_record(TAKE_HEAR), run(0.05), heard(), shell_voice_record(TAKE_DROP), run(0.05);
+    see(heard().length == 0 && !runs && !g_open, @"what is given up is told to nobody");
+    // Without an answer of macOS's it ends by itself.
+    shell_voice_record(TAKE_HEAR), run(0.05), heard(), answers(fake_result(@"so far", NO), nil), run(0.02), shell_voice_record(TAKE_END), run(LAST_WORDS + 0.1);
+    see([last_words() isEqual:@"so far"] && !g_writes && !runs, @"when macOS never says that it has all, what it had counts");
+    has_model = false, shell_voice_record(TAKE_HEAR), run(0.05);
+    see([heard() isEqual:@"41"] && !runs && !g_open, @"without the model on this Mac: said so to the box");
+    has_model = true, may_write_down = 1, shell_voice_record(TAKE_HEAR), run(0.05);
+    see([heard() isEqual:@"40"] && !runs && !g_open, @"speech recognition denied to a box: said so");
+    may_write_down = 3;
+    // The key is down when the microphone beside a box is pressed.
+    shell_voice_rules(HEARS_APPLE, 1, KEY_OPTION), held(), shell_voice_cancel(), shell_voice_record(TAKE_HEAR), run(0.15);
+    see([heard() isEqual:@"3 46"] && runs && g_box, @"a hold gives the microphone to the box");
+    key(false), run(0.02);
+    see(runs && g_open && heard().length == 0, @"and the key coming up doesn't end it there");
+    shell_voice_record(TAKE_DROP), run(0.05), heard();
+    see([held() isEqual:@"1"] && runs, @"a hold after that is heard");
+    shell_voice_cancel(), run(0.02);
+    see([heard() isEqual:@"3"] && !runs && !g_open, @"and the window can give it up");
+    key(false), run(0.02), heard();
 }
 
 static void speaks(void) {
@@ -342,7 +326,7 @@ int main(int argc, char **argv) {
         if (NSWorkspace.sharedWorkspace.voiceOverEnabled) printf("      VoiceOver is on, so Clawban says nothing: not measured\n"); else speaks();
         knows_the_key();
         hears();
-        button_dictation();
+        hears_a_box();
     }
     return failed;
 }

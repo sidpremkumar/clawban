@@ -43,16 +43,37 @@ pub fn columns(page: data.BoardPage, site: Site) -> Vec<board.Column> {
             id: c.id.text(), title: c.name.clone(), color: colour(c, site), done: c.role == .Done, canceled: c.role == .Canceled, collapsed: c.collapsed ?? false
         })
     }
-    let names: Map<str, str> = Map.new()
-    for row in page.cards { names.insert(row.id.text(), row.issue.clone() ?? row.title.clone()) }
+    let places: Map<str, u64> = Map.new()
+    for i in 0..page.cards.len() { places.insert(page.cards[i].id.text(), i) }
     for row in page.cards {
         if site.mission is .Some(only) { if row.mission != .Some(only.mission.id) { continue } }
-        if at.lookup(row.column.text()) is .Some(ix) { out[ix].cards.push(card(page, row, names, site)) }
+        if at.lookup(row.column.text()) is .Some(ix) { out[ix].cards.push(card(page, row, places, site)) }
     }
     out
 }
 
-priv fn card(page: data.BoardPage, row: data.CardRow, names: Map<str, str>, site: Site) -> board.Card {
+priv fn name_of(row: data.CardRow) -> str { row.issue.clone() ?? row.title.clone() }
+
+/// How much of a card's title stands in the line of another one.
+priv const WITH: u64 = 24
+
+/// Whose agent may do the work of a card that has none. One that the user handles is with nobody.
+priv fn agent_with(page: data.BoardPage, row: data.CardRow, places: Map<str, u64>, now: Now) -> Option<board.With> {
+    if row.agent.is_some() || row.hands_off || page.starting.contains(row.id) { return .None }
+    let ix = page.agent_over(row, { id => places.lookup(id.text()) })?
+    let whole: view data.CardRow = page.cards[ix]
+    .Some(board.With { name: base.cut_after(name_of(whole), WITH), state: state_word(agent(page, whole, false, now), whole) })
+}
+
+priv fn state_word(is: board.Agent, row: data.CardRow) -> str {
+    match is {
+        .Starting => "starting", .Working { .. } | .Holding { .. } => "working", .Failed { .. } => "failed"
+        .Waiting { .. } => if row.needs == .Some(.Answer) { "waits for you" } else { "finished" }
+        .None { .. } | .Quiet { .. } => if row.agent is .Some(status) && status.ended_badly() { "stopped" } else if row.agent == .Some(.Waiting) { "waiting" } else { "finished" }
+    }
+}
+
+priv fn card(page: data.BoardPage, row: data.CardRow, places: Map<str, u64>, site: Site) -> board.Card {
     let (closed, starts) = (is_closed(role_of(page, row)), page.starting.contains(row.id))
     let in_rex = if row.runtime is .Some(runs) { runs == .Rex } else { page.board.rex.is_some() }
     let asks: Option<data.Needs> = if starts { .None } else { row.asks(site.now.at) }
@@ -61,13 +82,14 @@ priv fn card(page: data.BoardPage, row: data.CardRow, names: Map<str, str>, site
         who: if row.assignee is .Some(who) { .Some(board.Person { name: who.name.clone(), you: who.is_you }) } else { .None }
         priority: match row.priority { 1 => .Urgent, 2 => .High, 3 => .Medium, 4 => .Low, _ => .None }
         due: if row.due is .Some(day) { .Some(board.Due { text: day.due_words(site.now.at, site.now.zone), late: !closed && day.is_late(site.now.at, site.now.zone) }) } else { .None }
-        parent: if row.parent is .Some(whole) { names.get_cloned_str(whole.text()) ?? "" } else { row.parent_issue.clone() ?? "" }
+        parent: if row.parent is .Some(whole) { if places.lookup(whole.text()) is .Some(ix) { name_of(page.cards[ix]) } else { "" } } else { row.parent_issue.clone() ?? "" }
         subtasks: if row.subtasks.len() == 2 { .Some(board.Subtasks { done: row.subtasks[0].to_u64(), all: row.subtasks[1].to_u64(), canceled: row.canceled.to_u64() }) } else if row.canceled > 0 { .Some(board.Subtasks { all: 0, done: 0, canceled: row.canceled.to_u64() }) } else { .None }
-        agent: agent(page, row, closed, site.now), settled: if row.agent.is_some() && row.agent != .Some(.Missing) && !(in_rex && row.settled) { .Some(row.settled) } else { .None }
+        agent: agent(page, row, closed, site.now), with: if closed { .None } else { agent_with(page, row, places, site.now) }, in_review: role_of(page, row) == .Review
+        settled: if row.agent.is_some() && row.agent != .Some(.Missing) && !(in_rex && row.settled) { .Some(row.settled) } else { .None }
         stuck: if row.stuck is .Some(guard) && !starts { guard.badge() } else { "" }, stuck_by: if row.stuck is .Some(guard) && !starts { guard.summary.clone() ?? "" } else { "" }, pulls: [pull(p) for p in row.pulls]
         mission: if row.mission is .Some(id) { id.text() } else { "" }
         in_rex, chats: row.can_chat, finished: row.agent == .Some(.Completed) && !starts, your_turn: asks is .Some(.Review | .Look), has_place: row.agent.is_some() || has_workspace(page.board)
-        parent_id: if row.parent is .Some(whole) && names.get_cloned_str(whole.text()).is_some() { whole.text() } else { "" }
+        parent_id: if row.parent is .Some(whole) && places.lookup(whole.text()).is_some() { whole.text() } else { "" }
         moves: match row.moves { .Never => .None, .Along => .Some(true), .Stays | .Reopened => .Some(false) }
         stays: match row.moves { .Stays => STAYS.clone(), .Reopened => REOPENED.clone(), _ => "" }
         linear_column: if row.linear_column is .Some(has) && page.board.columns.find({ c => c.value.id == has }) is .Some(c) { c.value.name.clone() } else { "" }
@@ -119,8 +141,13 @@ priv fn pull(p: data.Pull) -> board.Pull {
         else if p.review == .Approved { .Approved } else if p.auto_merge { .AutoMerge } else { .None }
     board.Pull {
         number: p.number, state: match p.state { .Merged => .Merged, .Closed => .Closed, .Open => if p.draft { .Draft } else { .Open } }
-        failing: open && p.checks == .Failing, signal, title: p.title.clone(), url: p.url.clone(), repo: data.pull_repo(p.url), added: p.added ?? 0, removed: p.removed ?? 0, labels: [one.name.clone() for one in p.labels]
+        failing: open && p.checks == .Failing, signal, queued: open && p.queued, title: p.title.clone(), url: p.url.clone(), repo: data.pull_repo(p.url), added: p.added ?? 0, removed: p.removed ?? 0, labels: [one.name.clone() for one in p.labels]
     }
+}
+
+/// How many cards the mission's filter keeps out of the columns on show.
+priv fn hidden_by(only: data.MissionRow, page: data.BoardPage, site: Site) -> u64 {
+    page.cards.count { row => row.mission != .Some(only.mission.id) && page.board.columns.view_of().any({ c => c.value.id == row.column && !c.value.hidden && (site.shows_done || !is_closed(c.value.role)) }) }
 }
 
 /// Fills in what the page knows of the line over the board. Its lists stay open. `inbox` is how many items wait for the user.
@@ -148,15 +175,24 @@ pub fn fill_next(mut bar: board.NextBar, page: data.BoardPage, inbox: u64, synci
     bar.inbox = inbox
     bar.working = working
     bar.open = open
-    bar.mission = if site.mission is .Some(m) { .Some(board.MissionShown { id: m.mission.id.text(), title: m.mission.title.clone(), cards: m.cards.to_u64(), done: m.done.to_u64() }) } else { .None }
-    let (repo, moves) = if page.board.t3 is .Some(w) { ("${w.value.project_title} (${w.value.base_branch})", w.value.auto_move_cards) }
-        else if page.board.rex is .Some(w) { ("${w.value.repo_title} (${w.value.base_branch})", w.value.auto_move_cards) } else { ("", false) }
-    bar.repo_help = if repo == "" { "" } else if moves { "Cards move on their own as their agents work" } else { "Cards stay where you put them" }
-    bar.repo = repo
+    bar.mission = if site.mission is .Some(m) { .Some(board.MissionShown { id: m.mission.id.text(), title: m.mission.title.clone(), cards: m.cards.to_u64(), done: m.done.to_u64(), hidden: hidden_by(m, page, site) }) } else { .None }
+    let (project, branch, moves) = if page.board.t3 is .Some(w) { (w.value.project_title.clone(), w.value.base_branch.clone(), w.value.auto_move_cards) }
+        else if page.board.rex is .Some(w) { (w.value.repo_title.clone(), w.value.base_branch.clone(), w.value.auto_move_cards) } else { ("", "", false) }
+    bar.repo = where_agents_work(page.board.name, project, branch)
+    bar.repo_help = if bar.repo == "" { "" } else { "New agents work in ${project} and begin at its branch ${branch}. ${if moves { "Cards move on their own as their agents work." } else { "Cards stay where you put them." }} Board Settings has both." }
     bar.linear = linear_note(page.board, site.now)
     bar.canvases = [c.value.title.clone() for c in page.board.linked_canvases]
     bar.syncing = syncing && page.board.linear.is_some()
 }
+
+/// Nothing in the usual case, a board named after its project whose agents begin at the main branch: then it says only what everybody knows.
+priv fn where_agents_work(board: str, project: str, branch: str) -> str {
+    let elsewhere = project != "" && plain_name(project) != plain_name(board)
+    let aside = branch != "" && branch != "main" && branch != "master"
+    if elsewhere && aside { "Agents work in $project, from $branch" } else if elsewhere { "Agents work in $project" } else if aside { "Agents start from $branch" } else { "" }
+}
+/// "Harbour App" and "harbour-app" are one name.
+priv fn plain_name(name: str) -> str { std.text.lower(name).replace(" ", "").replace("-", "").replace("_", "") }
 
 priv fn linear_note(on: data.Board, now: Now) -> Option<board.LinearNote> {
     let .Some(link) = on.linear else { return .None }

@@ -59,10 +59,11 @@ priv fn parse_http_exchange(raw: [u8]) -> capsules.HttpExchangeRes {
     capsules.HttpExchangeRes { status: if status <= 999 { status.to_u16() } else { 0 }, headers, body: text }
 }
 
+/// `last_err` is the whole line as the program wrote it: `boot` takes the secrets out of it before it cuts it.
 priv fn drain_world_err(handle: u64, wait_ms: u64, mut last_err: str) -> Option<i32> needs { outside.Worlds } {
     for pass in 0..8u64 {
         let .Ok(.Polled(p)) = (try outside.Worlds.step(.Poll { handle, wait_ms: if pass == 0 { wait_ms } else { 0 } })) else { break }
-        for (stream, line) in p.lines { if stream == "stderr" && !line.trim().is_empty() { last_err = base.first_chars(line.trim(), 160) } }
+        for (stream, line) in p.lines { if stream == "stderr" && !line.trim().is_empty() { last_err = line.trim().clone() } }
         if p.exited is .Some(code) { return .Some(code) }
         if p.lines.is_empty() { break }
     }
@@ -77,7 +78,7 @@ pub fn front_door_exchange(world: capsules.BootedWorld, req: capsules.HttpExchan
     defer std.sys.Net.close_quiet(move fd)
     let _ = engine.Codes.socket_timeout(fd.borrow().raw_fd(), timeout_ms)
     let (deadline, wire) = (std.sys.Clock.now() + timeout_ms * 1_000_000, std.bytes.Bytes.new())
-    wire.push_str("${req.method} ${req.path} HTTP/1.1\r\nHost: 127.0.0.1:${world.front_door_port}\r\nX-Clawban-World-Token: ${world.auth_token}\r\n")
+    wire.push_str("${req.method} ${req.path} HTTP/1.1\r\nHost: localhost:${world.front_door_port}\r\nX-Clawban-World-Token: ${world.auth_token}\r\n")
     if !cookie.is_empty() { wire.push_str("Cookie: $cookie\r\n") }
     for (hk, hv) in req.headers { wire.push_str("$hk: $hv\r\n") }
     if !req.body.is_empty() { wire.push_str("Content-Type: application/json\r\nContent-Length: ${req.body.len()}\r\n") } else if req.method == "POST" || req.method == "PUT" { wire.push_str("Content-Length: 0\r\n") }
@@ -164,8 +165,12 @@ priv fn stop_servers(handles: Vec<u64>, grace_ms: u64) needs { outside.Worlds } 
     for i in 0..handles.len() { stop_quiet(handles[handles.len() - 1 - i], grace_ms) }
 }
 
+/// The most of why a boot failed that is told, with the last line of the program in it.
+const MOST_WHY: u64 = 320
+
 /// Production `capsules.CapsuleWorldRuntime` using `outside.Worlds` + `worlds.ProxyService` + `std.sys.Net`.
-pub layer LiveWorldRuntime: capsules.CapsuleWorldRuntime needs { capsules.Halt, outside.Worlds, worlds.ProxyService, std.sys.Net, std.sys.Clock, std.sys.Process, engine.Codes } {
+/// What a program wrote is told without what `redactor` knows.
+pub layer LiveWorldRuntime(redactor: keys.Redactor): capsules.CapsuleWorldRuntime needs { capsules.Halt, outside.Worlds, worlds.ProxyService, std.sys.Net, std.sys.Clock, std.sys.Process, engine.Codes } {
     fn boot(repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep>, schedule_json: str, limits: capsules.Limits) -> Result<capsules.BootedWorld, str> {
         if data.page_step(steps).is_none() { return .Err("this boot recipe has only command steps: a Capsule checks HTTP answers, so it needs a server step") }
         let ports = worlds.allocate_ports(steps) catch { e => return .Err("port allocation failed: ${e.why}") }
@@ -174,7 +179,7 @@ pub layer LiveWorldRuntime: capsules.CapsuleWorldRuntime needs { capsules.Halt, 
         let up: Vec<(str, u64)> = []
         let booted = boot_steps(repo, worktree, worktree_root, steps, ports, worlds.posthog_env_vars(posthog.port), limits, mut up)
         let handles: Vec<u64> = [s.1 for s in up]
-        if booted is .Err(why) { stop_servers(handles, 200); worlds.ProxyService.stop(posthog.handle); return .Err(why) }
+        if booted is .Err(why) { stop_servers(handles, 200); worlds.ProxyService.stop(posthog.handle); return .Err(base.first_chars(redact.strip_secrets_and_pii(why, redactor), MOST_WHY)) }
         let proxy = worlds.ProxyService.start(ports.page) catch { e => { stop_servers(handles, 200); worlds.ProxyService.stop(posthog.handle); return .Err("S4 front door failed: ${e.why}") } }
         if !schedule_json.is_empty() { worlds.ProxyService.set_schedule(proxy.handle, schedule_json) }
         .Ok(capsules.BootedWorld { world_handles: handles, proxy_handle: proxy.handle, front_door_port: proxy.front_door_port, auth_token: proxy.token, posthog_handle: posthog.handle })

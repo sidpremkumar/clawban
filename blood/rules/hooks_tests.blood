@@ -1,0 +1,46 @@
+namespace rules
+
+priv fn place(folder: str) -> data.BoardEdit { .T3(.Some(data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "p" }, project_title: "P", workspace_root: folder.clone() })) }
+
+test "only the user can edit board lifecycle hooks and invalid overrides are refused fail-closed" {
+    let ws = data.Workspace {}
+    let now = data.Now { seen: data.Seen { at: base.Moment { ms: 1_000 }, zone_minutes: 0 }, ids: [std.Uuid { hi: 99, lo: i } for i in 1..20] }
+    let outcome = board_command(mut ws, data.Settings {}, .Create { name: "HooksBoard", columns: [], edits: [] }, .User, now)?
+    let .Board(board_id) = outcome.answer.made[0] else { assert false; return }
+
+    let valid = data.LifecycleHooks {
+        repo_trust: .Some(.Trusted)
+        review_flavor: .Some(.Strict)
+        token_budget: .Some(json.keep(data.TokenBudgetHook { max_tokens: .Some(100_000), max_cost_cents: .Some(300) }))
+        ui_verify: .Some(json.keep(data.UiVerifyHook { recipe: .Some("verify-web"), command: .Some("pnpm verify:ui"), required: .Some(true) }))
+    }
+
+    // Non-user callers cannot edit lifecycle hooks (defense-in-depth)
+    for caller in [data.Caller.Agent, .Captain { board: board_id }, .Minion { board: board_id }] {
+        let denied = try board_command(mut ws, data.Settings {}, .Edit { board: board_id, edits: [.LifecycleHooks(.Some(valid.clone()))] }, caller, now)
+        assert denied is .Err(e) && e.why.contains("Only the user")
+    }
+
+    // User can set valid hooks
+    let _ = board_command(mut ws, data.Settings {}, .Edit { board: board_id, edits: [.LifecycleHooks(.Some(valid.clone()))] }, .User, now)?
+    assert ws.boards[0].value.lifecycle_hooks is .Some(kept) && kept.value.review_flavor == .Some(.Strict)
+
+    // Invalid command on untrusted board is refused fail-closed
+    let bad = data.LifecycleHooks {
+        repo_trust: .Some(.Untrusted)
+        ui_verify: .Some(json.keep(data.UiVerifyHook { command: .Some("npm test") }))
+    }
+    let refused_cmd = try board_command(mut ws, data.Settings {}, .Edit { board: board_id, edits: [.LifecycleHooks(.Some(bad))] }, .User, now)
+    assert refused_cmd is .Err(e) && e.why.contains("trusted")
+
+    // The trust was for the repository that the board had.
+    let _ = board_command(mut ws, data.Settings {}, .Edit { board: board_id, edits: [place("/w/garden"), .LifecycleHooks(.Some(valid.clone()))] }, .User, now)?
+    let _ = board_command(mut ws, data.Settings {}, .Edit { board: board_id, edits: [place("/w/garden")] }, .User, now)?
+    assert ws.boards[0].value.lifecycle_hooks is .Some(same) && same.value.repo_trust == .Some(.Trusted)
+    let _ = board_command(mut ws, data.Settings {}, .Edit { board: board_id, edits: [place("/w/other")] }, .Captain { board: board_id }, now)?
+    assert ws.boards[0].value.lifecycle_hooks is .Some(left) && left.value.repo_trust.is_none() && left.value.review_flavor == .Some(.Strict)
+
+    // Clearing hooks resets to None
+    let _ = board_command(mut ws, data.Settings {}, .Edit { board: board_id, edits: [.LifecycleHooks(.None)] }, .User, now)?
+    assert ws.boards[0].value.lifecycle_hooks.is_none()
+}

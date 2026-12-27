@@ -61,12 +61,14 @@ priv fn draw_acts(mut v: ui.View<In>, s: Screen, row: data.MissionRow, waits: bo
         small(mut v, "words", "The plan changed while you were reading. This is rev $revision now.", .AmberText, t)
         v.row("line", ui.Box {}) { mut v => kit.button(mut v, "read", "Read rev $revision", kit.ButtonLook { kind: .Primary }, t, .Newest) }
     } }
-    if s.own_at(id) is .Some(i) { kit.field(mut v, "note", "What's missing", s.own[i].note, kit.FieldLook { hint: "What's missing? (for Keep planning)" }, t, { move what => In.Note { mission: id, what: move what } }) }
+    // It does the same as on Home, so it is called the same.
+    let back = if blocked { data.SEND_BACK } else { "Keep planning" }
+    if s.own_at(id) is .Some(i) { kit.field(mut v, "note", "What's missing", s.own[i].note, kit.FieldLook { hint: "What's missing? (for $back)" }, t, { move what => In.Note { mission: id, what: move what } }) }
     let title = "Approve and make ${kit.counted(row.stages.len(), "card")}"
-    draw_pair(mut v, "acts", s.inside(), (title.clone(), "Keep planning"), t) { mut v, i =>
-        let tip = if blocked { "Blocked by plan review. Keep planning to resolve." } else if waits { "Waiting for the minion's 5-lens review on rev $revision." } else { "" }
-        if i == 0 { act_button(mut v, "approve", title, kit.ButtonLook { kind: .Primary, tip }, s, id, .Approve, t) }
-        else { act_button(mut v, "keep", "Keep planning", kit.ButtonLook {}, s, id, .SendBack, t) }
+    draw_pair(mut v, "acts", s.inside(), (title.clone(), back.clone()), t) { mut v, i =>
+        let tip = if blocked { "The review blocked this plan, so it can't be approved." } else if waits { "Waiting for the minion's 5-lens review on rev $revision." } else { "" }
+        if i == 0 { act_button(mut v, "approve", title, kit.ButtonLook { kind: s.kind(row, .Approve), tip }, s, id, .Approve, t) }
+        else { act_button(mut v, "keep", back, kit.ButtonLook { kind: s.kind(row, .KeepPlanning) }, s, id, .SendBack, t) }
     }
     if waits { kit.flow(mut v, "skip", s.inside(), 8.0, [kit.button_width(mut v, "Approve anyway", t), t.scaled(120.0)]) { mut v, i =>
         if i == 1 { small(mut v, "words", "Skip waiting for rev $revision review", .TextFaint, t); return }
@@ -75,7 +77,7 @@ priv fn draw_acts(mut v: ui.View<In>, s: Screen, row: data.MissionRow, waits: bo
         kit.button(mut v, "anyway", "Approve anyway", kit.ButtonLook { busy, disabled: !busy && !s.may(id, .ApproveAnyway) }, t, .Ask { mission: id, act: .ApproveAnyway, from })
     } }
     let linear = s.board is .Some(page) && page.board.linear is .Some(_)
-    small(mut v, "foot", if blocked { "The review blocked this plan. Keep planning to fix it." }
+    small(mut v, "foot", if blocked { "${data.PLAN_BLOCKED}. ${data.SEND_BACK} to fix it." }
         else if waits { "Waiting for the minion's 5-lens review to unlock Approve, or use Approve anyway to proceed now." }
         else if linear { "The cards sync to Linear as issues. Merging stays your call." } else { "Merging stays your call." }, .TextDim, t)
 }
@@ -226,9 +228,9 @@ fn draw_scoping(mut v: ui.View<In>, m: data.Mission, room: f32, t: kit.Theme) {
 /// What a control showed more of. A long text scrolls.
 fn draw_peek(mut v: ui.View<In>, key: str, s: Screen, row: data.MissionRow, what: Peek, t: kit.Theme) {
     let m: view data.Mission = row.mission
-    let (name, wide): (str, f32) = match what { .Scope(lens) => (scope_words(lens).0.clone(), 340.0), .Proof(_) => ("Proof", 360.0), .Digest => ("Frozen plan digests", 380.0), .Decision(_) => ("Locked decision", 340.0), .Assumed => ("Assumed by the mate", 320.0), .Details => ("Mission details", 360.0) }
+    let (name, wide): (str, f32) = match what { .Scope(lens) => (scope_words(lens).0.clone(), 340.0), .Proof(_) => ("Proof", 360.0), .Digest => ("Frozen plan digests", 380.0), .Decision(_) => ("Locked decision", 340.0), .Assumed => ("Assumed by the mate", 320.0), .Settings => ("Mission settings", 380.0) }
     kit.popover(mut v, key, name.clone(), s.layers.open[0], t.scaled(wide), t, .Layer { what: .Close }) { mut v =>
-        v.col("found", ui.Box { h: kit.pt(std.num.min(s.found.total(), t.scaled(300.0))) }) { mut v =>
+        v.col("found", ui.Box { h: kit.pt(std.num.min(s.found.total(), t.scaled(if what is .Settings { 440.0 } else { 300.0 }))) }) { mut v =>
             kit.scroll(mut v, "text", name, s.found, kit.ScrollLook {}, t, { what => In.Found { what } }) { mut v, _i =>
                 v.col("all", ui.Box { gap: 6.0, pad: ui.Insets.all(12.0) }) { mut v =>
                     match what {
@@ -237,7 +239,7 @@ fn draw_peek(mut v: ui.View<In>, key: str, s: Screen, row: data.MissionRow, what
                         .Digest => draw_digests(mut v, m, s.zone_minutes, t)
                         .Decision(number) => draw_decision(mut v, m, number, t)
                         .Assumed => draw_assumed(mut v, m, t)
-                        .Details => draw_details(mut v, s, m, std.num.min(t.scaled(wide), v.vp().w - 16.0) - 24.0, t)
+                        .Settings => draw_settings(mut v, s, m, std.num.min(t.scaled(wide), v.vp().w - 16.0) - 24.0, t)
                     }
                 }
             }
