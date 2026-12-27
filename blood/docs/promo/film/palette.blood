@@ -1,0 +1,486 @@
+/// Obsidian Forge palette, OpenPBR materials, and procedural 4x4-supersampled UI & keycap textures.
+/// Colors match Clawban's `blood/kit/theme/forge.blood` and `blood/kit/theme/tones.blood`.
+namespace bloodshot.clawban_launch
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+// ── Linear sRGB conversions & Obsidian Forge tokens ──────────────────────────
+
+priv fn srgb_lin(c: f32) -> f32 {
+    let x = ui.clamp01(c)
+    if x <= 0.04045 { x / 12.92 } else { std.f32.pow((x + 0.055) / 1.055, 2.4) }
+}
+
+priv fn lin_rgba(r: f32, g: f32, b: f32, a: f32) -> bloodshot.Rgba2D {
+    bloodshot.Rgba2D { r: srgb_lin(r), g: srgb_lin(g), b: srgb_lin(b), a }
+}
+
+priv fn v_srgb(r: f32, g: f32, b: f32) -> bloodshot.V3 {
+    v(srgb_lin(r), srgb_lin(g), srgb_lin(b))
+}
+
+// Exact Obsidian Forge sRGB colors from Clawban's kit/theme/{forge,tones}.blood:
+// - Ground:    (0.035, 0.035, 0.043)   #09090B volcanic glass
+// - Canvas:    (0.031, 0.031, 0.039)   #08080A
+// - Column:    (0.051, 0.051, 0.061)   #0D0D10
+// - Card:      (0.082, 0.082, 0.096)   #151518
+// - Cap top:   (0.153, 0.153, 0.173)   #27272C
+// - Cap low:   (0.090, 0.090, 0.106)   #17171B
+// - Cap side:  (0.020, 0.020, 0.027)   #050507
+// - Live LED:  (1.000, 0.231, 0.184)   #FF3B2F vermilion
+// - Cyan:      (0.250, 0.780, 0.880)   #40C7E0
+// - Green:     (0.300, 0.800, 0.520)   #4DCC85
+// - Amber:     (0.980, 0.720, 0.220)   #FAB838
+// - Purple:    (0.700, 0.480, 0.980)   #B37AFA
+
+priv const INK_ROOT_BG: ui.Color = ui.Color.srgb(8u8, 8u8, 10u8, 1.0)
+priv const INK_VERMILION: ui.Color = ui.Color.srgb(255u8, 59u8, 47u8, 1.0)
+priv const INK_CYAN: ui.Color = ui.Color.srgb(86u8, 212u8, 236u8, 1.0)
+priv const INK_GREEN: ui.Color = ui.Color.srgb(88u8, 214u8, 144u8, 1.0)
+priv const INK_AMBER: ui.Color = ui.Color.srgb(250u8, 184u8, 56u8, 1.0)
+priv const INK_TEXT: ui.Color = ui.Color.srgb(240u8, 242u8, 248u8, 1.0)
+priv const INK_DIM: ui.Color = ui.Color.srgb(176u8, 182u8, 196u8, 1.0)
+priv const INK_FAINT: ui.Color = ui.Color.srgb(154u8, 160u8, 176u8, 1.0)
+priv const INK_GLASS_BG: ui.Color = ui.Color.srgb(10u8, 10u8, 14u8, 0.88)
+priv const INK_GLASS_BORDER: ui.Color = ui.Color.srgb(255u8, 255u8, 255u8, 0.16)
+
+priv fn col_vermilion() -> bloodshot.V3 { v_srgb(1.0, 0.231373, 0.184314) }
+priv fn col_cyan() -> bloodshot.V3 { v_srgb(0.25, 0.78, 0.88) }
+priv fn col_green() -> bloodshot.V3 { v_srgb(0.30, 0.80, 0.52) }
+priv fn col_amber() -> bloodshot.V3 { v_srgb(0.98, 0.72, 0.22) }
+priv fn col_purple() -> bloodshot.V3 { v_srgb(0.70, 0.48, 0.98) }
+
+// ── OpenPBR Material Library ─────────────────────────────────────────────────
+
+priv fn mat_obsidian_floor() -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo: v_srgb(0.036, 0.036, 0.045)
+        roughness: 0.26
+        base_ior: 1.54
+        clearcoat: 0.55
+        coat_roughness: 0.11
+        coat_ior: 1.52
+        weather: bloodshot.Weathering {
+            ao_strength: 0.45, ao_radius: 0.28, ao_color: v(0.01, 0.01, 0.015)
+            mottle: 0.06, roughness_breakup: 0.08, scale: 3.5
+        }
+    }
+}
+
+priv fn mat_obsidian_chassis() -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo: v_srgb(0.065, 0.067, 0.082)
+        metallic: 0.78
+        roughness: 0.24
+        clearcoat: 0.28
+        coat_roughness: 0.14
+        weather: bloodshot.Weathering {
+            ao_strength: 0.55, ao_radius: 0.12, ao_color: v(0.01, 0.01, 0.014)
+            roughness_breakup: 0.06, scale: 14.0
+        }
+    }
+}
+
+priv fn mat_titanium_bevel() -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo: v_srgb(0.36, 0.37, 0.41)
+        metallic: 0.96
+        roughness: 0.19
+        anisotropy: -0.45
+        weather: bloodshot.Weathering {
+            ao_strength: 0.40, ao_radius: 0.08, ao_color: v(0.04, 0.04, 0.05)
+            roughness_breakup: 0.05, scale: 22.0
+        }
+    }
+}
+
+priv fn mat_keycap_body() -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo: v_srgb(0.115, 0.117, 0.136)
+        metallic: 0.18
+        roughness: 0.34
+        base_ior: 1.50
+        clearcoat: 0.24
+        coat_roughness: 0.22
+        weather: bloodshot.Weathering {
+            ao_strength: 0.60, ao_radius: 0.09, ao_color: v(0.008, 0.008, 0.012)
+            mottle: 0.05, roughness_breakup: 0.09, micro_bump: 0.03, scale: 28.0
+        }
+    }
+}
+
+priv fn mat_keycap_skirt() -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo: v_srgb(0.025, 0.025, 0.033)
+        metallic: 0.30
+        roughness: 0.42
+    }
+}
+
+priv fn mat_keycap_top(legend: bloodshot.Map3D) -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo: v(1.0, 1.0, 1.0)
+        albedo_map: legend
+        metallic: 0.12
+        roughness: 0.30
+        clearcoat: 0.32
+        coat_roughness: 0.18
+        emission: v(0.24, 0.25, 0.28)
+        emissive_map: legend
+    }
+}
+
+priv fn mat_vermilion_emitter(power: f32) -> bloodshot.Material3D {
+    let p = std.f32.max(0.0, power)
+    if p <= 0.01 {
+        return bloodshot.Material3D {
+            albedo: v_srgb(0.14, 0.08, 0.08)
+            roughness: 0.22
+            clearcoat: 0.65
+            coat_roughness: 0.08
+        }
+    }
+    bloodshot.Material3D {
+        albedo: v(0.0, 0.0, 0.0)
+        base_ior: 1.0
+        emission: col_vermilion().mul(p)
+    }
+}
+
+priv fn mat_accent_emitter(color: bloodshot.V3, power: f32) -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo: v(0.0, 0.0, 0.0)
+        base_ior: 1.0
+        emission: color.mul(std.f32.max(0.01, power))
+    }
+}
+
+priv fn mat_screen(tex: bloodshot.Map3D, brightness: f32) -> bloodshot.Material3D {
+    let b = std.f32.max(0.0, brightness)
+    bloodshot.Material3D {
+        albedo: v(0.06, 0.06, 0.07)
+        roughness: 0.12
+        clearcoat: 0.85
+        coat_roughness: 0.05
+        coat_ior: 1.52
+        emission: v(b, b, b)
+        emissive_map: tex
+    }
+}
+
+priv fn mat_acrylic_bar(color: bloodshot.V3, glow: f32) -> bloodshot.Material3D {
+    let base = color.mul(0.22)
+    bloodshot.Material3D {
+        albedo: base
+        roughness: 0.18
+        clearcoat: 0.72
+        coat_roughness: 0.08
+        emission: color.mul(glow)
+    }
+}
+
+// ── 2D Procedural Texture Drawing Helpers ────────────────────────────────────
+
+priv fn blend_px(mut img: bloodshot.Color2D, x: u32, y: u32, src: bloodshot.Rgba2D) {
+    let a = ui.clamp01(src.a)
+    if a <= 0.0 { return }
+    if a >= 0.999 {
+        img.set(x, y, bloodshot.Rgba2D { r: src.r, g: src.g, b: src.b, a: 1.0 })
+        return
+    }
+    let dst = img.get(x, y)
+    let inv = 1.0 - a
+    img.set(x, y, bloodshot.Rgba2D {
+        r: src.r * a + dst.r * inv
+        g: src.g * a + dst.g * inv
+        b: src.b * a + dst.b * inv
+        a: 1.0
+    })
+}
+
+priv fn fill_rounded_rect(
+    mut img: bloodshot.Color2D,
+    x0: f32, y0: f32, w: f32, h: f32, r: f32,
+    fill: bloodshot.Rgba2D,
+    border_w: f32,
+    border: bloodshot.Rgba2D,
+) {
+    let cx = x0 + w * 0.5
+    let cy = y0 + h * 0.5
+    let hw = w * 0.5
+    let hh = h * 0.5
+    let rad = std.f32.min(r, std.f32.min(hw, hh))
+    let bx0 = std.f32.max(0.0, std.f32.floor(x0 - 2.0)).to_u32()
+    let by0 = std.f32.max(0.0, std.f32.floor(y0 - 2.0)).to_u32()
+    let bx1 = std.num.min<u32>(img.w, std.f32.ceil(x0 + w + 2.0).to_u32())
+    let by1 = std.num.min<u32>(img.h, std.f32.ceil(y0 + h + 2.0).to_u32())
+    for py in by0..by1 {
+        let dy = std.f32.abs(py.to_f32() + 0.5 - cy) - (hh - rad)
+        let qy = std.f32.max(dy, 0.0)
+        for px in bx0..bx1 {
+            let dx = std.f32.abs(px.to_f32() + 0.5 - cx) - (hw - rad)
+            let qx = std.f32.max(dx, 0.0)
+            let dist = std.f32.sqrt(qx * qx + qy * qy) + std.f32.min(std.f32.max(dx, dy), 0.0) - rad
+            let cov = ui.clamp01(0.5 - dist)
+            if cov <= 0.0 { continue }
+            if fill.a > 0.0 {
+                blend_px(mut img, px, py, bloodshot.Rgba2D { r: fill.r, g: fill.g, b: fill.b, a: fill.a * cov })
+            }
+            if border_w > 0.0 && border.a > 0.0 {
+                let inner_cov = ui.clamp01(0.5 - (dist + border_w))
+                let rim = ui.clamp01(cov - inner_cov)
+                if rim > 0.0 {
+                    blend_px(mut img, px, py, bloodshot.Rgba2D { r: border.r, g: border.g, b: border.b, a: border.a * rim })
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_forge_mark_tex(mut img: bloodshot.Color2D, cx: f32, cy: f32, radius: f32, live: bool) {
+    let soft = lin_rgba(0.68, 0.70, 0.78, 0.24)
+    let ink = lin_rgba(0.84, 0.86, 0.92, 0.85)
+    let live_c = lin_rgba(1.0, 0.231, 0.184, 1.0)
+    // Outer dashed ring (20 segments)
+    let segs: u32 = 20u32
+    let step = std.f32.TAU / segs.to_f32()
+    for i in 0u32..segs {
+        let a0 = i.to_f32() * step
+        img.draw_arc(bloodshot.ArcDrawOptions {
+            center: bloodshot.pt2(cx, cy), radius_px: radius, width_px: 2.0
+            start_rad: a0, end_rad: a0 + step * 0.44, color: soft
+        })
+    }
+    // Inner solid ring
+    img.draw_arc(bloodshot.ArcDrawOptions {
+        center: bloodshot.pt2(cx, cy), radius_px: radius * 0.695, width_px: 2.2
+        start_rad: 0.0, end_rad: std.f32.TAU, color: soft
+    })
+    // Peak triangle
+    let top = bloodshot.pt2(cx, cy - radius * 0.82)
+    let bl = bloodshot.pt2(cx - radius * 0.69, cy + radius * 0.40)
+    let br = bloodshot.pt2(cx + radius * 0.69, cy + radius * 0.40)
+    img.draw_line(top, br, 3.0, ink)
+    img.draw_line(br, bl, 3.0, ink)
+    img.draw_line(bl, top, 3.0, ink)
+    // Center live node
+    if live {
+        img.draw_disc(bloodshot.pt2(cx, cy), radius * 0.24, lin_rgba(1.0, 0.231, 0.184, 0.25))
+    }
+    img.draw_disc(bloodshot.pt2(cx, cy), radius * 0.105, if live { live_c } else { ink })
+}
+
+priv fn stamp_text(
+    mut img: bloodshot.Color2D, text: str, x: f32, y: f32, size: f32, face: u8,
+    color: bloodshot.Rgba2D, align: ui.TextAlign = .Left, tracking: f32 = 0.0,
+) needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    img.draw_text(text, bloodshot.TextRasterOptions {
+        size_px: size, face, align, tracking_em: tracking, x_px: x, y_px: y, color
+    })?
+}
+
+// ── Texture 1: Scene 1 Command Center (Caught Up) ────────────────────────────
+
+priv fn bake_command_center_tex(mut g: bloodshot.Geometry3D) -> bloodshot.Map3D
+    needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    let w = 1024u32
+    let h = 640u32
+    let img = bloodshot.Color2D.fill(w, h, lin_rgba(0.031, 0.031, 0.039, 1.0))
+
+    let card_bg = lin_rgba(0.072, 0.074, 0.088, 1.0)
+    let card_bd = lin_rgba(0.95, 0.96, 1.0, 0.10)
+    let hairline = lin_rgba(0.95, 0.96, 1.0, 0.08)
+    let txt = lin_rgba(0.93, 0.94, 0.97, 1.0)
+    let dim = lin_rgba(0.56, 0.58, 0.65, 1.0)
+    let faint = lin_rgba(0.36, 0.38, 0.45, 1.0)
+    let green = lin_rgba(0.30, 0.80, 0.52, 1.0)
+    let cyan = lin_rgba(0.25, 0.78, 0.88, 1.0)
+    let verm = lin_rgba(1.0, 0.231, 0.184, 1.0)
+
+    // Top window chrome bar
+    fill_rounded_rect(mut img, 0.0, 0.0, 1024.0, 48.0, 0.0, lin_rgba(0.042, 0.042, 0.052, 1.0), 0.0, hairline)
+    img.draw_line(bloodshot.pt2(0.0, 48.0), bloodshot.pt2(1024.0, 48.0), 1.5, hairline)
+    img.draw_disc(bloodshot.pt2(28.0, 24.0), 5.5, lin_rgba(0.30, 0.31, 0.36, 1.0))
+    img.draw_disc(bloodshot.pt2(46.0, 24.0), 5.5, lin_rgba(0.30, 0.31, 0.36, 1.0))
+    img.draw_disc(bloodshot.pt2(64.0, 24.0), 5.5, lin_rgba(0.30, 0.31, 0.36, 1.0))
+    stamp_text(mut img, "CLAWBAN · COMMAND CENTER", 512.0, 15.0, 15.0, ui.FACE_MONO, faint, .Center, 0.08)?
+    fill_rounded_rect(mut img, 872.0, 11.0, 124.0, 26.0, 13.0, lin_rgba(0.30, 0.80, 0.52, 0.14), 1.2, lin_rgba(0.30, 0.80, 0.52, 0.40))
+    stamp_text(mut img, "Caught up", 934.0, 16.0, 14.0, ui.FACE_SEMIBOLD, green, .Center)?
+
+    // Headline row
+    stamp_text(mut img, "Zero fires.", 112.0, 76.0, 34.0, ui.FACE_SEMIBOLD, txt, .Left, -0.02)?
+    stamp_text(mut img, "Since 2m ago  ·  3 decided for you", 112.0, 118.0, 16.0, ui.FACE_REGULAR, faint)?
+
+    // Central Forge Mark caught-up hero panel
+    fill_rounded_rect(mut img, 112.0, 162.0, 800.0, 166.0, 16.0, card_bg, 1.5, card_bd)
+    draw_forge_mark_tex(mut img, 206.0, 245.0, 46.0, true)
+    stamp_text(mut img, "Nothing needs you", 286.0, 198.0, 28.0, ui.FACE_SEMIBOLD, txt, .Left, -0.02)?
+    stamp_text(mut img, "Your agents are on it. Go get a coffee, or hit ⌘K.", 286.0, 236.0, 17.0, ui.FACE_REGULAR, dim)?
+    stamp_text(mut img, "0 waiting  ·  4 at work  ·  LOCAL", 286.0, 274.0, 15.0, ui.FACE_MONO, faint, .Left, 0.03)?
+    img.draw_disc(bloodshot.pt2(404.0, 283.0), 4.5, verm)
+
+    // Active agent fleet rows
+    stamp_text(mut img, "AT WORK   4", 114.0, 352.0, 13.0, ui.FACE_MONO, faint, .Left, 0.08)?
+    let rows: [(f32, str, str, str, bloodshot.Rgba2D); 3] = [
+        (380.0, "Fix checkout retry race", "payments · fix-retry · PR #864", "Green", green)
+        (434.0, "Workshop Compare split-pane", "clawban · compare-worlds", "Running", cyan)
+        (488.0, "Time Strip tactile playhead", "clawban · time-strip · 118ms", "Live", verm)
+    ]
+    for (ry, title, sub, badge, bcol) in rows {
+        fill_rounded_rect(mut img, 112.0, ry, 800.0, 46.0, 10.0, lin_rgba(0.056, 0.058, 0.070, 1.0), 1.0, hairline)
+        img.draw_disc(bloodshot.pt2(134.0, ry + 23.0), 4.5, bcol)
+        stamp_text(mut img, title, 152.0, ry + 8.0, 16.0, ui.FACE_MEDIUM, txt)?
+        stamp_text(mut img, sub, 152.0, ry + 27.0, 12.0, ui.FACE_MONO, faint)?
+        fill_rounded_rect(mut img, 814.0, ry + 11.0, 82.0, 24.0, 12.0, bloodshot.Rgba2D { r: bcol.r, g: bcol.g, b: bcol.b, a: 0.16 }, 1.0, bloodshot.Rgba2D { r: bcol.r, g: bcol.g, b: bcol.b, a: 0.45 })
+        stamp_text(mut img, badge, 855.0, ry + 15.0, 13.0, ui.FACE_MONO, bcol, .Center)?
+    }
+
+    // Resting command bar along bottom
+    fill_rounded_rect(mut img, 212.0, 566.0, 600.0, 46.0, 14.0, lin_rgba(0.088, 0.090, 0.108, 1.0), 1.5, lin_rgba(1.0, 1.0, 1.0, 0.16))
+    stamp_text(mut img, "Go anywhere, ask, or say what to do", 242.0, 580.0, 16.0, ui.FACE_REGULAR, dim)?
+    fill_rounded_rect(mut img, 742.0, 576.0, 54.0, 26.0, 7.0, lin_rgba(0.14, 0.145, 0.17, 1.0), 1.0, card_bd)
+    stamp_text(mut img, "⌘K", 769.0, 581.0, 14.0, ui.FACE_MONO, txt, .Center)?
+
+    img.upload_srgb(mut g)?
+}
+
+// ── Texture 2: Sculpted Option (⌥) & Companion Keycap Legends ────────────────
+
+priv fn bake_keycap_tex(mut g: bloodshot.Geometry3D, glyph: str, sub: str, accent: bool) -> bloodshot.Map3D
+    needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    let s = 512u32
+    let img = bloodshot.Color2D.fill(s, s, lin_rgba(0.125, 0.128, 0.148, 1.0))
+    // Subtle vertical studio dish gradient from cap -> cap_low
+    for py in 0u32..s {
+        let u = py.to_f32() / s.to_f32()
+        let v_top = 0.158 - 0.056 * u
+        let v_b = 0.178 - 0.062 * u
+        let c = lin_rgba(v_top, v_top, v_b, 1.0)
+        for px in 0u32..s {
+            img.set(px, py, c)
+        }
+    }
+    // Crisp recessed hairline frame inside dish
+    fill_rounded_rect(mut img, 22.0, 22.0, 468.0, 468.0, 46.0, lin_rgba(0.0, 0.0, 0.0, 0.0), 3.0, lin_rgba(1.0, 1.0, 1.0, 0.10))
+    let main_col = if accent { lin_rgba(0.96, 0.97, 1.0, 1.0) } else { lin_rgba(0.58, 0.60, 0.68, 1.0) }
+    let sub_col = if accent { lin_rgba(0.76, 0.78, 0.86, 1.0) } else { lin_rgba(0.42, 0.44, 0.52, 1.0) }
+    stamp_text(mut img, glyph, 64.0, 56.0, 132.0, ui.FACE_SEMIBOLD, main_col)?
+    stamp_text(mut img, sub, 68.0, 380.0, 54.0, ui.FACE_MONO, sub_col, .Left, 0.04)?
+    img.upload_srgb(mut g)?
+}
+
+// ── Texture 3: Scene 3 Workshop `Try it` & `Compare` Panes ───────────────────
+
+priv fn bake_workshop_card_tex(mut g: bloodshot.Geometry3D) -> bloodshot.Map3D
+    needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    let img = bloodshot.Color2D.fill(1024u32, 640u32, lin_rgba(0.040, 0.042, 0.052, 1.0))
+    let card_bg = lin_rgba(0.082, 0.084, 0.098, 1.0)
+    let card_bd = lin_rgba(1.0, 1.0, 1.0, 0.12)
+    let txt = lin_rgba(0.94, 0.95, 0.98, 1.0)
+    let dim = lin_rgba(0.56, 0.58, 0.66, 1.0)
+    let green = lin_rgba(0.30, 0.80, 0.52, 1.0)
+    let cyan = lin_rgba(0.25, 0.78, 0.88, 1.0)
+
+    fill_rounded_rect(mut img, 48.0, 48.0, 928.0, 544.0, 22.0, card_bg, 2.0, card_bd)
+    stamp_text(mut img, "WORKSHOP  ·  CARD READY", 92.0, 96.0, 16.0, ui.FACE_MONO, cyan, .Left, 0.08)?
+    stamp_text(mut img, "Fix checkout retry race", 92.0, 134.0, 42.0, ui.FACE_SEMIBOLD, txt, .Left, -0.02)?
+    stamp_text(mut img, "Agent finished · 42 tests green · live app running on :3000", 92.0, 194.0, 20.0, ui.FACE_REGULAR, dim)?
+
+    // Try it primary button
+    fill_rounded_rect(mut img, 92.0, 252.0, 194.0, 58.0, 14.0, txt, 0.0, card_bd)
+    stamp_text(mut img, "▶  Try it", 189.0, 267.0, 24.0, ui.FACE_SEMIBOLD, lin_rgba(0.04, 0.04, 0.05, 1.0), .Center)?
+
+    // Embedded mini preview box on right
+    fill_rounded_rect(mut img, 548.0, 248.0, 384.0, 294.0, 16.0, lin_rgba(0.048, 0.050, 0.062, 1.0), 1.8, lin_rgba(0.25, 0.78, 0.88, 0.45))
+    stamp_text(mut img, "fix-retry · localhost:3000", 576.0, 272.0, 15.0, ui.FACE_MONO, cyan)?
+    stamp_text(mut img, "Checkout", 576.0, 316.0, 30.0, ui.FACE_SEMIBOLD, txt)?
+    stamp_text(mut img, "1 ferry ticket  ·  $24.00", 576.0, 358.0, 19.0, ui.FACE_REGULAR, dim)?
+    fill_rounded_rect(mut img, 576.0, 408.0, 324.0, 48.0, 10.0, lin_rgba(0.30, 0.80, 0.52, 0.16), 1.2, lin_rgba(0.30, 0.80, 0.52, 0.5))
+    stamp_text(mut img, "Idempotency key verified", 738.0, 422.0, 17.0, ui.FACE_MONO, green, .Center)?
+
+    stamp_text(mut img, "● Owned   ·   ⌘⇧M Compare versions", 92.0, 514.0, 16.0, ui.FACE_MONO, green)?
+    img.upload_srgb(mut g)?
+}
+
+priv fn bake_workshop_pane_tex(
+    mut g: bloodshot.Geometry3D,
+    is_driver: bool,
+    branch: str,
+    outcome: str,
+    status_line: str,
+    detail_line: str,
+) -> bloodshot.Map3D needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    let img = bloodshot.Color2D.fill(1024u32, 700u32, lin_rgba(0.044, 0.046, 0.056, 1.0))
+    let txt = lin_rgba(0.94, 0.95, 0.98, 1.0)
+    let dim = lin_rgba(0.58, 0.60, 0.68, 1.0)
+    let faint = lin_rgba(0.38, 0.40, 0.48, 1.0)
+    let cyan = lin_rgba(0.25, 0.78, 0.88, 1.0)
+    let green = lin_rgba(0.30, 0.80, 0.52, 1.0)
+    let amber = lin_rgba(0.98, 0.72, 0.22, 1.0)
+    let accent = if is_driver { green } else { amber }
+    let hdr_bg = if is_driver { lin_rgba(0.075, 0.135, 0.155, 1.0) } else { lin_rgba(0.068, 0.070, 0.084, 1.0) }
+
+    // Slim 56px branch header bar
+    fill_rounded_rect(mut img, 0.0, 0.0, 1024.0, 58.0, 0.0, hdr_bg, 0.0, faint)
+    img.draw_line(bloodshot.pt2(0.0, 58.0), bloodshot.pt2(1024.0, 58.0), 2.0, if is_driver { cyan } else { lin_rgba(1.0, 1.0, 1.0, 0.12) })
+    stamp_text(mut img, if is_driver { "You're driving" } else { "Synced branch" }, 28.0, 18.0, 18.0, ui.FACE_SEMIBOLD, if is_driver { cyan } else { dim })?
+    stamp_text(mut img, branch, 218.0, 18.0, 20.0, ui.FACE_MONO, txt)?
+    fill_rounded_rect(mut img, 760.0, 12.0, 236.0, 34.0, 17.0, bloodshot.Rgba2D { r: accent.r, g: accent.g, b: accent.b, a: 0.18 }, 1.5, bloodshot.Rgba2D { r: accent.r, g: accent.g, b: accent.b, a: 0.60 })
+    stamp_text(mut img, outcome, 878.0, 19.0, 17.0, ui.FACE_MONO, accent, .Center)?
+
+    // App body: Checkout card
+    fill_rounded_rect(mut img, 84.0, 106.0, 856.0, 488.0, 20.0, lin_rgba(0.074, 0.076, 0.092, 1.0), 1.8, lin_rgba(1.0, 1.0, 1.0, 0.10))
+    stamp_text(mut img, "CHECKOUT  ·  LIVE STAGE", 128.0, 142.0, 15.0, ui.FACE_MONO, faint, .Left, 0.08)?
+    stamp_text(mut img, "Harbour Ferry Pass", 128.0, 176.0, 38.0, ui.FACE_SEMIBOLD, txt, .Left, -0.02)?
+    stamp_text(mut img, "Retry test: 2x rapid submit · 500ms delayed network", 128.0, 230.0, 19.0, ui.FACE_REGULAR, dim)?
+
+    // Outcome callout card
+    fill_rounded_rect(mut img, 128.0, 294.0, 768.0, 142.0, 14.0, bloodshot.Rgba2D { r: accent.r, g: accent.g, b: accent.b, a: 0.13 }, 2.0, bloodshot.Rgba2D { r: accent.r, g: accent.g, b: accent.b, a: 0.55 })
+    img.draw_disc(bloodshot.pt2(174.0, 365.0), 16.0, accent)
+    stamp_text(mut img, status_line, 214.0, 326.0, 30.0, ui.FACE_SEMIBOLD, txt)?
+    stamp_text(mut img, detail_line, 214.0, 372.0, 19.0, ui.FACE_MONO, accent)?
+
+    // Request summary strip
+    fill_rounded_rect(mut img, 128.0, 474.0, 768.0, 76.0, 12.0, lin_rgba(0.048, 0.050, 0.062, 1.0), 1.2, lin_rgba(1.0, 1.0, 1.0, 0.08))
+    stamp_text(mut img, "POST /api/checkout", 156.0, 498.0, 18.0, ui.FACE_MONO, txt)?
+    stamp_text(mut img, if is_driver { "200 OK · deduplicated · 118.4 ms" } else { "200 OK · 2x INSERT · 118.4 ms" }, 440.0, 498.0, 18.0, ui.FACE_MONO, accent)?
+
+    // Bottom activity strip preview
+    fill_rounded_rect(mut img, 0.0, 646.0, 1024.0, 54.0, 0.0, lin_rgba(0.032, 0.034, 0.042, 1.0), 0.0, faint)
+    img.draw_line(bloodshot.pt2(0.0, 646.0), bloodshot.pt2(1024.0, 646.0), 1.5, lin_rgba(1.0, 1.0, 1.0, 0.08))
+    stamp_text(mut img, "7 requests  ·  1 active rule  ·  Hold ⌥ to inspect", 28.0, 663.0, 16.0, ui.FACE_MONO, faint)?
+
+    img.upload_srgb(mut g)?
+}
+
+// ── Texture 4: Scene 4 Time Strip Deck Top Plate ─────────────────────────────
+
+priv fn bake_timestrip_plate_tex(mut g: bloodshot.Geometry3D) -> bloodshot.Map3D
+    needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    let img = bloodshot.Color2D.fill(1024u32, 256u32, lin_rgba(0.048, 0.050, 0.062, 1.0))
+    let txt = lin_rgba(0.90, 0.92, 0.96, 1.0)
+    let dim = lin_rgba(0.55, 0.58, 0.66, 1.0)
+    let cyan = lin_rgba(0.25, 0.78, 0.88, 1.0)
+    let purple = lin_rgba(0.70, 0.48, 0.98, 1.0)
+    let line = lin_rgba(1.0, 1.0, 1.0, 0.14)
+
+    img.draw_line(bloodshot.pt2(36.0, 72.0), bloodshot.pt2(988.0, 72.0), 2.0, line)
+    stamp_text(mut img, "TIME MACHINE  ·  REQUESTS & SPANS", 36.0, 24.0, 20.0, ui.FACE_MONO, txt, .Left, 0.06)?
+    stamp_text(mut img, "1 ACTIVE RULE: HOLD RETRY", 640.0, 24.0, 18.0, ui.FACE_MONO, purple, .Left, 0.04)?
+
+    // Millisecond scale labels
+    stamp_text(mut img, "14.20 ms", 72.0, 92.0, 16.0, ui.FACE_MONO, dim)?
+    stamp_text(mut img, "42.80 ms", 242.0, 92.0, 16.0, ui.FACE_MONO, dim)?
+    stamp_text(mut img, "118.40 ms", 456.0, 92.0, 18.0, ui.FACE_MONO, cyan)?
+    stamp_text(mut img, "210.00 ms", 662.0, 92.0, 16.0, ui.FACE_MONO, dim)?
+    stamp_text(mut img, "348.10 ms", 856.0, 92.0, 16.0, ui.FACE_MONO, dim)?
+
+    // Track lane headers along bottom
+    stamp_text(mut img, "POST /cart", 72.0, 188.0, 15.0, ui.FACE_MONO, dim)?
+    stamp_text(mut img, "POST /checkout", 232.0, 188.0, 15.0, ui.FACE_MONO, dim)?
+    stamp_text(mut img, "RETRY [HELD]", 446.0, 188.0, 16.0, ui.FACE_MONO, purple)?
+    stamp_text(mut img, "GET /orders", 662.0, 188.0, 15.0, ui.FACE_MONO, cyan)?
+    stamp_text(mut img, "GET /receipt", 856.0, 188.0, 15.0, ui.FACE_MONO, dim)?
+
+    img.upload_srgb(mut g)?
+}

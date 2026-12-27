@@ -22,8 +22,10 @@ trap 'clears; rm -rf "$T"' EXIT
 mkdir -p "$HOME" "$in" && cp build/recover-trial "$app" && cp build/clawban-guard "$in/" || exit 1
 printf '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.clawban.blood.lab</string><key>CFBundleExecutable</key><string>crash-on-purpose</string></dict></plist>\n' >"$T/Lab.app/Contents/Info.plist"
 codesign --force --options runtime --sign - "$in/clawban-guard" "$T/Lab.app" 2>/dev/null || exit 1
-# macOS opens it again in the real one. The guard waits for this, so once the guard is gone the log tells whether it was asked.
-printf '#!/bin/bash\necho again >>"$HOME/log"; echo "$NEXT" >"$HOME/does"\n"${@: -1}/Contents/MacOS/crash-on-purpose" &\n' >"$T/opens"; chmod +x "$T/opens"
+# macOS opens it again in the real one. The guard waits for this, so once the guard is gone the log tells whether it was asked. Not after this check is
+# gone: ended by force (a timeout, a cancelled run), it has no trap left to clear the folder, and a trial that stands would crash and be opened for good.
+export LAB_CHECK=$$
+printf '#!/bin/bash\nkill -0 "$LAB_CHECK" 2>/dev/null || exit 0\necho again >>"$HOME/log"; echo "$NEXT" >"$HOME/does"\n"${@: -1}/Contents/MacOS/crash-on-purpose" &\n' >"$T/opens"; chmod +x "$T/opens"
 log() { tr '\n' ';' <"$HOME/log"; }
 says() { [[ "$(log)" == *"$1" ]]; }
 ends() { if [ "$(log)" = "$2" ]; then echo "ok    $1"; else no "$1: $(log) instead of $2"; fi; }
@@ -45,5 +47,9 @@ done
 begins "traps stands" 7<"$T/opens"; until_so says "stands;"
 guard="$(pgrep -f "^$in/clawban-guard .* $one\$")"
 if [ -n "$(lsof -a -p "$one" -d 7 -t)" ] && [ -n "$guard" ] && [ -z "$(lsof -a -p "$guard" -d 7 -t)" ]; then echo "ok    the guard has a name of its own, and nothing that the app had open"; else no "the guard isn't there, or has what the app had open"; fi
+# Once this check is gone, nothing opens the app again.
+clears; : >"$HOME/log"; (exit 0) & gone=$!; wait $gone
+LAB_CHECK=$gone "$T/opens" "$T/Lab.app"; sleep 1
+if [ ! -s "$HOME/log" ] && none; then echo "ok    once the check is gone, nobody opens the app again"; else no "the app was opened again after the check was gone: $(log)"; fi
 echo "      exit $failed"
 exit $failed

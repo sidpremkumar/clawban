@@ -73,7 +73,10 @@ PRs to one branch by their number onto it and runs `check.sh --base` against tha
 their own, checked after. Each head then gets the check `build-and-test`, which `main` requires, with the PRs and heads of the bundle in its text.
 
 - A bundle that fails is split in halves, down to a PR alone, so only a PR that fails without the others fails. One PR alone is checked as before.
-- A PR that conflicts with its branch fails at once; one that conflicts with an earlier PR of the bundle is checked after it, and its text says so.
+- A PR that conflicts with its branch fails at once. One that conflicts only with an earlier PR of the bundle gets no result in that run, so the
+  others have theirs as soon as they are checked: it is marked "Checked next", and `report` starts the next check (main's, with `bundle`), which takes it.
+- A re-run asked for while another check runs waits, and a newer run may take its place. GitHub then cancels it and gives the head its earlier result
+  back. The next check takes that PR all the same, until a check that ran after the re-run was asked for has a result.
 - A head pushed after a bundle began isn't in it: that push has a run of its own. A check that ends early marks the PRs it didn't come to as
   cancelled, and the next run takes them again.
 - A passed bundle says that the PRs work together. Merged without the others, a PR is checked once more on `main` before anything is published.
@@ -81,6 +84,30 @@ their own, checked after. Each head then gets the check `build-and-test`, which 
   workflow with `bundle` does the same by hand).
 - Rights: the job `check` runs the PRs' code and can only read. The jobs `bundle` and `report` may write checks, check out nothing and run nothing of
   the repo.
+- One whole check at a time on the build Mac, of PRs and releases together: `ci.yml` and `release.yml` set `CLAWBAN_CHECK_PLACES=1`, so each waits
+  for the one place of `facts.py placed`. A release that waits there (`CLAWBAN_CHECK_FIRST=1`) goes before the PR checks that wait with it, also between
+  the halves of a bundle that failed. It can't cut short a check that already runs.
+
+### What a PR's check leaves to `main`
+
+`publishing` (the tests of the workflows and release scripts), `pack` and `recover` run in `check.sh --release`, so a PR's check leaves them to the
+release check on `main`, which runs them before a beta goes out (`NOT_FOR_A_PULL` in `blood/scripts/facts.py`). A PR still runs one when it changes that
+step's own scripts (`OWN` there): `scripts/pack`, `.github/workflows` and the top `scripts/` for `publishing`, `scripts/pack/check.sh` for `pack`,
+`scripts/recover` for `recover`. When one of them is red on `main`, the run of Release is red, nothing is published, and its step "What came since the
+last green run" names, as an error and in the run's summary, every change merged to `main` since the last run of Release that passed.
+
+The other slow steps (`hands`, `bar`, `drain`, `frame`, `drop`, `box`, `engine`, `mcp`, `workshop`) aren't in `--release`, so a PR's check keeps them.
+
+### The sanitizers, once a day
+
+A PR's check and a release leave out `asan` and `ubsan`. `.github/workflows/sanitizers.yml` runs them on `main` (`check.sh --sanitizers`, all packages)
+every three hours when something in `blood/` changed since its last run that passed or failed, and at most once in 20 hours. It holds up nothing:
+
+- It begins only when no other run of this repo runs or waits.
+- A run that comes while it runs takes its place. A watch beside it sees a run that waits for the runner, and `facts.py placed` a check that waits for
+  the Mac (`CLAWBAN_CHECK_GIVES_WAY`). Either ends it, and its run is cancelled, not failed, so a later one tries again.
+- A failure is a red run of Sanitizers, and holds up no PR and no release. Mend it on `main`: the next run after that change checks again.
+- Actions → Sanitizers → Run workflow runs it now, however long ago the last one was, but still not beside another run.
 
 On the push, `.github/workflows/release.yml`:
 

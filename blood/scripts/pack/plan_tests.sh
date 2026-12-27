@@ -218,10 +218,12 @@ base="$(bgit seed rev-parse origin/main)"
 bgit seed checkout -q -B pr6 origin/main && echo six >"$B/seed/blood/shared" && bgit seed commit -qam "PR 6" && bgit seed push -q -f origin pr6 && six="6:$(bgit seed rev-parse HEAD)"
 bgit seed checkout -q -B pr7 origin/main && echo seven >"$B/seed/blood/shared" && mkdir -p "$B/seed/blood/prs" && echo good >"$B/seed/blood/prs/7" && bgit seed add -A && bgit seed commit -qm "PR 7" && bgit seed push -q -f origin pr7 && seven="7:$(bgit seed rev-parse HEAD)"
 bundle "$one $with_main $six $seven $two"
-is "one conflicts with main, one with a PR before it" "$code $(got '"\(.number)=\(.conclusion)"')" "0 5=failure 1=success 2=success 6=success 7=success"
-is "  the first fails without a check, the other is checked after the bundle" "$(checks) $(got 'select(.number == 5) | .title')" "2 Conflicts with main"
-is "  and says so" "$(got 'select(.number == 7) | .text' | sed 's/: it conflicts .*//')" "- Left out of the bundle of #1 (${one:2:7}), #2 (${two:2:7}), #6 (${six:2:7})"
-is "  then checked alone" "$(got 'select(.number == 7) | .title')" "Passed"
+is "one conflicts with main, one with a PR before it" "$code $(got '"\(.number)=\(.conclusion)"')" "0 5=failure 1=success 2=success 6=success"
+is "  the first fails without a check, the other has no result in this run, so the rest have theirs at once" "$(checks) $(got 'select(.number == 5) | .title')" "1 Conflicts with main"
+is "  it is for the next check" "$(cat "$B/folder/later") $(grep -c 'For the next check: #7.' "$B/log")" "$seven 1"
+is "  and its story says why" "$(sed 's/: it conflicts .*//' "$B/folder/story/7")" "- Left out of the bundle of #1 (${one:2:7}), #2 (${two:2:7}), #6 (${six:2:7})"
+bundle "$seven"
+is "  the next check takes it alone" "$code $(checks) $(got '"\(.number) \(.conclusion) \(.title)"')" "0 1 7 success Passed"
 bad="$(pr 3 bad)"
 bundle "$one $two $bad $four"
 is "one of four fails: by halves, and only it fails" "$code $(checks) $(got '"\(.number)=\(.conclusion)"')" "0 5 1=success 2=success 3=failure 4=success"
@@ -254,4 +256,9 @@ for ((i = 0; i < 100; i++)); do grep -q '^check' "$B/calls" && break; sleep 0.1;
 is "told to stop, as a cancelled job is: it tells check.sh, and stops without a result" "$code $(grep -c told "$B/calls") $(grep -c . "$B/folder/results")" "143 1 0"
 BUNDLE_FULL=1 bundle "$two"
 is "no room: no result, and the run fails" "$([ $code != 0 ] && echo failed) $(got .number)$(grep -c '^check' "$B/calls")" "failed 0"
+for how in --all --sanitizers; do
+    rm -rf "$B/work" "$B/folder" "$B/calls"* && command git clone -q "$B/remote.git" "$B/work" && mkdir "$B/folder" && : >"$B/calls" || exit 1
+    (cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder" scripts/ci-bundle.sh $how >"$B/log" 2>&1); code=$?
+    is "$how: room, Blood, and check.sh $how on what is checked out" "$code $(cut -d' ' -f1-3 "$B/calls" | tr '\n' '|')" "0 space 12 this|toolchain |check $how $(bgit work rev-parse HEAD)|"
+done
 exit $failed
