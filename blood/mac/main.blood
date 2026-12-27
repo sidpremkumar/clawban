@@ -311,7 +311,7 @@ impl shell.App<Win, Msg> for Mac {
     fn menus(a: Self) -> shell.Menu<Msg> {
         // Of the board on show, so that one has to be linked.
         let linked: bool = a.window.board() is .Some(row) && row.linear
-        let state = MenuState { can_sync_linear: linked && a.window.side.can_sync, has_rex: a.window.cards.runtime == .Rex, has_yard: a.window.may_have_yard(), can_update: a.window.updating.its.is_on, ..a.menu.clone() }
+        let state = MenuState { can_sync_linear: linked && a.window.side.can_sync, has_rex: a.window.cards.runtime == .Rex, has_yard: a.window.may_have_yard(), can_update: a.window.updating.its.is_on, has_update: a.window.updating.waiting().is_some(), ..a.menu.clone() }
         a.window.set_themes(mut state)
         menu_bar(state)
     }

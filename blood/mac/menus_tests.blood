@@ -3,7 +3,6 @@ namespace mac
 /// Depth, flags (e: on, c: checked), keys and title, as `shell.Menu` writes them but with bars for tabs.
 priv const MENUS: str = "0|e||Clawban
 1|||Check for Updates…
-1|||Restart to Update
 1|||Switch Between Beta and Stable
 1|||-
 1|e|⌘,|Settings…
@@ -77,7 +76,10 @@ test "items are off when they can't do anything, and some come and go" {
         big = big.larger()
     }
     let cases: Vec<(MenuState, str, Option<str>)> = [
-        (MenuState { can_update: true }, "Restart to Update", .Some("e")),
+        (MenuState { can_update: true }, "Check for Updates…", .Some("e")),
+        (MenuState { can_update: true }, "Restart to Update", .None),
+        (MenuState { has_update: true }, "Restart to Update", .None),
+        (MenuState { can_update: true, has_update: true }, "Restart to Update", .Some("e")),
         (MenuState { zoom: big }, "Make Text Bigger", .Some("")),
         (MenuState { zoom: big }, "Actual Size", .Some("e")),
         (MenuState { zoom: small }, "Make Text Smaller", .Some("")),
@@ -104,7 +106,7 @@ test "every command of the menu bar brings the window when it is closed or can't
         .ToggleSidebar, .Back, .Forward, .ToggleBridge, .PullRequests, .ToggleShippingYard, .ToggleWorkshop, .TogglePinMode, .Clawban, .FindAgent, .SyncLinear, .BoardSettings, .GettingStarted, .Diagnostics,
     ]
     // One that is new in the menus has to be here too.
-    let rows: Vec<Vec<str>> = [row.split("\t") for row in menu_bar(MenuState {}).lines().split("\n")]
+    let rows: Vec<Vec<str>> = [row.split("\t") for row in menu_bar(MenuState { can_update: true, has_update: true }).lines().split("\n")]
     let items: u64 = 0
     for i in 0..rows.len() {
         if rows[i].len() != 4 || rows[i][3] == "-" { continue }
