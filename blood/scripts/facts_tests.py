@@ -161,7 +161,32 @@ class Chosen(unittest.TestCase):
                     self.assertEqual(facts.chosen(*args), [])
                 said = out.getvalue().splitlines()
                 self.assertEqual([line for line in said if "san: " in line], [f"left {step}: {why}{names}" for step in ("asan", "ubsan")])
-                self.assertEqual({line.split()[1] for line in said if line.startswith("run ")}, set(facts.choose(changed, self.HAVE)[0]) - {"asan", "ubsan"})
+                moved = set() if changed is None else {"publishing", "pack", "recover"}
+                self.assertEqual({line.split()[1] for line in said if line.startswith("run ")}, set(facts.choose(changed, self.HAVE)[0]) - {"asan", "ubsan"} - moved)
+
+    def test_a_pull_request_leaves_publishing_pack_and_recover_to_main_unless_their_own_scripts_changed(self):
+        # What a release runs, as NOT_FOR_A_RELEASE leaves them in; everything else of NOT_FOR_A_PULL is a sanitizer.
+        self.assertEqual(set(facts.NOT_FOR_A_PULL) - set(facts.SANITIZERS), set(facts.OWN))
+        self.assertFalse(set(facts.OWN) & set(facts.NOT_FOR_A_RELEASE))
+        for files, runs in (
+            (["pack/pack.sh", "scripts/facts.py", "scripts/check.sh", "recover/keep.blood"], set()),
+            (["scripts/pack/workflow_tests.rb"], {"publishing"}),
+            (["../.github/workflows/ci.yml"], {"publishing"}),
+            (["../scripts/ci-bundle.sh"], {"publishing"}),
+            (["scripts/pack/check.sh"], {"publishing", "pack"}),
+            (["scripts/recover/check.sh"], {"recover"}),
+            (None, {"publishing", "pack", "recover"}),
+        ):
+            with self.subTest(files=files), contextlib.redirect_stdout(io.StringIO()) as out:
+                with mock.patch.multiple(facts, packages=facts.packages, changed=lambda _base, files=files: files, not_on_27=list):
+                    self.assertEqual(facts.chosen(), [])
+                said = out.getvalue().splitlines()
+                ran = {line.split()[1] for line in said if line.startswith("run ")}
+                self.assertEqual(ran & set(facts.OWN), runs)
+                # What the change would have run says why it doesn't.
+                for step in (set(facts.OWN) - runs) & set(facts.choose(files, facts.packages())[0]):
+                    self.assertTrue(any(line.startswith(f"left {step}: main's release check runs it, and nothing changed in ") for line in said), step)
+                self.assertTrue(set(facts.OWN) - runs <= {line.split(":")[0][5:] for line in said if line.startswith("left ")})
 
     def test_a_release_leaves_out_what_is_run_by_hand_and_nothing_else(self):
         said = {}

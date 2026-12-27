@@ -64,9 +64,9 @@ def value(text, known)
 end
 
 class World
-  attr_reader :calls, :envs, :log, :jobs, :left, :notes, :signs, :temp, :builds, :main, :parents
-  def initialize(files: ["blood/mac/main.blood"], message: "Change", newest: "Built from `BASE`", labelled: false, event: "push", ref: "refs/heads/main", fails: "", letters: nil, room: [NEEDS], flow: FLOW, from: "", moved: {}, force: "", sent: nil, base: "main", bundle: "", others: [], own: nil, changes: [])
-    @moved, @force, @sent, @base, @bundle, @others, @own, @changes = moved, force, sent, base, bundle, others, own, changes
+  attr_reader :calls, :envs, :log, :summary, :jobs, :left, :notes, :signs, :temp, :builds, :main, :parents
+  def initialize(files: ["blood/mac/main.blood"], message: "Change", newest: "Built from `BASE`", labelled: false, event: "push", ref: "refs/heads/main", fails: "", letters: nil, room: [NEEDS], flow: FLOW, from: "", moved: {}, force: "", sent: nil, green: :base, base: "main", bundle: "", others: [], own: nil, changes: [])
+    @moved, @force, @sent, @base, @bundle, @others, @own, @changes, @green = moved, force, sent, base, bundle, others, own, changes, green
     # In /tmp, for the workflow takes no long path. The folder of a dry run has 13 letters more than this one of all runs.
     Dir.mktmpdir("flow", "/private/tmp") { |at| @temp = letters ? "#{at}/#{"x" * (letters - 14 - at.size)}" : "#{at}/temp"; run(File.realpath(at), files, message, newest, labelled, event, ref, fails, room, flow, from) }
   end
@@ -105,6 +105,7 @@ class World
       # What ci.yml asks: the open PRs, a PR's files, a head's checks and its runs. Each check it makes gets the next number, from 71.
       case "$*" in "api --paginate repos/o/r/pulls?"*) from=open ;; "api --paginate repos/o/r/pulls/"*/files*) from=files ;;
         "api repos/o/r/actions/runs?head_sha="*) from="flows-$(sed 's#.*head_sha=\([0-9a-f]*\).*#\1#' <<<"$*")"; [ -e "$CALLS.$from" ] || from=noflows ;;
+        "api repos/o/r/actions/workflows/release.yml/runs?branch=main&event=push&status=success&per_page=1 "*) from=green ;;
         "api repos/o/r/commits/"*/check-runs*) from="runs-$(sed 's#.*/commits/\([0-9a-f]*\)/.*#\1#' <<<"$*")"; [ -e "$CALLS.$from" ] || from=none ;;
         "api -X POST repos/o/r/check-runs "*) echo "{\"id\": $((70 + $(grep -c '^gh api -X POST' "$CALLS")))}" | jq -r "$jq"; exit ;;
         "api -X PATCH "* | "workflow run "*) exit ;; esac
@@ -143,6 +144,8 @@ class World
     File.write("#{calls}.latest", JSON.dump(release["Promoted at `#{base}`"]))
     File.write("#{calls}.releases", JSON.dump([release[newest]]))
     File.write("#{calls}.view", JSON.dump(tagName: "v0.1.2", url: "u"))
+    # The last green run of release.yml was of the base, or of a commit that isn't there.
+    File.write("#{calls}.green", JSON.dump(workflow_runs: @green == :none ? [] : [{ head_sha: @green == :gone ? "0" * 40 : base }]))
     File.write("#{calls}.pulls", JSON.dump(labelled ? [{ number: 5, title: "It", mergeCommit: { oid: @head } }] : []))
     own = event == "pull_request" ? [{ number: 5, sha: @head, draft: false, from: "o/r", base: @base }.merge(@own || {})] : []
     File.write("#{calls}.open", JSON.dump((own + @others).sort_by { |one| one[:number] }.map { |one| { number: one[:number], draft: one[:draft] || false, base: { ref: one[:base] || "main" }, head: { sha: one[:sha], repo: { full_name: one[:from] || "o/r" } } } }))
@@ -168,6 +171,7 @@ class World
     @notes = File.readlines(calls, chomp: true)
     @envs = File.readlines("#{calls}.env", chomp: true).map { |one| one.split("|", -1) }
     @signs = File.read("#{calls}.sign").strip
+    @summary = File.exist?("#{at}/summary") ? File.read("#{at}/summary") : ""
     @left = Dir.children(@temp)
     @builds = [LEFT, "blood/build", "build/other/old"].select { |one| File.exist?("#{@repo}/#{one}") }
     # What ci.yml's check left checked out: the last tree it merged, and on what.
@@ -259,6 +263,17 @@ case_of("a change of the app, in a PR with the label: a beta and a release", BET
 { "toolchain" => 1, "check" => 2, "certificate" => 4, "signed" => 5, "publish" => 6 }.each do |one, runs|
   case_of("#{one} fails: nothing after it, no upload and no release", BETA[0, runs], labelled: true, fails: one, good: false)
 end
+
+# A red check on main names what was merged since the last green run, and the run stays red.
+{ base: "since the last green run, of", gone: "at least, as the last green run can't be told", none: "at least, as the last green run can't be told" }.each do |green, says|
+  case_of("the check is red, and the last green run #{green == :base ? "was of the commit before" : green == :gone ? "is of a commit that isn't there" : "can't be found"}: it is named", BETA[0, 2],
+          jobs: ["check"], fails: "check", good: false, green: green) do |w|
+    named = w.log.lines.grep(/\A::error title=The check on main is red::Merged /)
+    ok("  as an error that names the change", named.size == 1 && named[0].include?(says) && named[0].include?(" Change"), w.log)
+    ok("  and in the run's summary", w.summary.include?("### The check on main is red") && w.summary.include?("- ") && w.summary.include?(" Change"), w.summary)
+  end
+end
+case_of("a green check names nothing", BETA) { |w| ok("  no such error", !w.log.include?("The check on main is red"), w.log) }
 
 # The room on the disk. What is needed is enough.
 case_of("room enough: it is looked at before the check and before the beta", BETA, room: [NEEDS, AFTER]) do |w|

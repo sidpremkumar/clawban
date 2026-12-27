@@ -88,6 +88,16 @@ their own, checked after. Each head then gets the check `build-and-test`, which 
   for the one place of `facts.py placed`. A release that waits there (`CLAWBAN_CHECK_FIRST=1`) goes before the PR checks that wait with it, also between
   the halves of a bundle that failed. It can't cut short a check that already runs.
 
+### What a PR's check leaves to `main`
+
+`publishing` (the tests of the workflows and release scripts), `pack` and `recover` run in `check.sh --release`, so a PR's check leaves them to the
+release check on `main`, which runs them before a beta goes out (`NOT_FOR_A_PULL` in `blood/scripts/facts.py`). A PR still runs one when it changes that
+step's own scripts (`OWN` there): `scripts/pack`, `.github/workflows` and the top `scripts/` for `publishing`, `scripts/pack/check.sh` for `pack`,
+`scripts/recover` for `recover`. When one of them is red on `main`, the run of Release is red, nothing is published, and its step "What came since the
+last green run" names, as an error and in the run's summary, every change merged to `main` since the last run of Release that passed.
+
+The other slow steps (`hands`, `bar`, `drain`, `frame`, `drop`, `box`, `engine`, `mcp`, `workshop`) aren't in `--release`, so a PR's check keeps them.
+
 ### The sanitizers, once a day
 
 A PR's check and a release leave out `asan` and `ubsan`. `.github/workflows/sanitizers.yml` runs them on `main` (`check.sh --sanitizers`, all packages)

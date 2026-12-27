@@ -32,11 +32,13 @@ jobs:
       && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: [self-hosted, clawban-build-mac]
     # More than its steps may take together, so that the last one still removes Blood's folder.
-    timeout-minutes: 165
+    timeout-minutes: 170
     permissions:
       contents: read
       # ci-promote-plan.sh looks for merged PRs labelled "release".
       pull-requests: read
+      # A red check looks for the last green run.
+      actions: read
     outputs:
       plan: ${{ steps.plan.outputs.plan }}
       promote: ${{ steps.plan.outputs.promote }}
@@ -89,7 +91,28 @@ jobs:
           # the daily sanitizers give it their place.
           CLAWBAN_CHECK_PLACES: "1"
           CLAWBAN_CHECK_FIRST: "1"
+        id: check
         run: exec blood/scripts/check.sh --release
+
+      # A PR's check leaves some steps to this one (NOT_FOR_A_PULL, in docs/releasing.md), so a red check here names what was merged since the last
+      # run that was green. The run stays red, and nothing is published.
+      - name: What came since the last green run
+        if: always() && steps.check.outcome == 'failure'
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          green=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""') || green=""
+          if [ -n "$green" ] && git cat-file -e "$green^{commit}" 2>/dev/null && git merge-base --is-ancestor "$green" HEAD; then
+            since=$(git log --first-parent --format='%h %s' "$green..HEAD")
+            what="since the last green run, of $(git rev-parse --short "$green")"
+          else
+            since=$(git log --first-parent -1 --format='%h %s' HEAD)
+            what="at least, as the last green run can't be told"
+          fi
+          { echo "### The check on main is red"; echo; echo "Merged $what:"; echo; sed 's/^/- /' <<<"$since"; } >>"$GITHUB_STEP_SUMMARY"
+          echo "::error title=The check on main is red::Merged $what: $(paste -sd ';' - <<<"$since" | sed -e 's/;/; /g' -e 's/%/%25/g')"
 
       - name: Plan
         id: plan

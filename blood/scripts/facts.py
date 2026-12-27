@@ -56,7 +56,11 @@ NOT_ON_27 = "scripts/not-on-27.txt"
 # What `check.sh --release` leaves out: whoever merges a release runs these by hand, on exactly its head (docs/releasing.md).
 NOT_FOR_A_RELEASE = ("test", "asan", "ubsan", "hands", "bar", "drain", "frame", "drop", "box", "phone", "engine", "mcp", "workshop")
 # What only `check.sh --all` runs: next to the other steps these took half an hour more. For a pull request they are named, with the packages they would have had.
-NOT_FOR_A_PULL = ("asan", "ubsan")
+SANITIZERS = ("asan", "ubsan")
+# What a pull request's check leaves to the release check on main, which runs them before a beta goes out: the sanitizers, and the steps that are in
+# --release, unless the pull request changes their own scripts (OWN). A red one on main names the merges since the last green one (release.yml).
+NOT_FOR_A_PULL = (*SANITIZERS, "publishing", "pack", "recover")
+OWN = {"publishing": ("scripts/pack", "../.github/workflows", "../scripts"), "pack": ("scripts/pack/check.sh",), "recover": ("scripts/recover",)}
 # The steps that run scripts/STEP/check.sh as `pack` does, and the programs that each of them starts, as PACKAGE:FILE.
 # The last one reads what is saved, for the scripts: scripts/store/state.py.
 ENGINE = ("engine.rounds:engine-rounds", "engine.trial:engine-trial", "store.rounds:rounds")
@@ -578,12 +582,16 @@ def chosen(*args):
             files = None
     run, left = choose(files, have)
     if "--sanitizers" in args:
-        run = {step: run[step] for step in NOT_FOR_A_PULL if step in run}
+        run = {step: run[step] for step in SANITIZERS if step in run}
         left["all but the sanitizers"] = "the daily run on main runs only them, of all packages"
     elif "--release" in args:
         left |= {step: "the release job doesn't run it, so it is run by hand before" for step in NOT_FOR_A_RELEASE if run.pop(step, None) is not None}
     elif "--all" not in args:
-        left |= {step: f"a pull request's check doesn't run the sanitizers, only --all does; for {' '.join(names) or 'all packages'}" for step in NOT_FOR_A_PULL if (names := run.pop(step, None)) is not None}
+        left |= {step: f"a pull request's check doesn't run the sanitizers, only --all does; for {' '.join(names) or 'all packages'}" for step in SANITIZERS if (names := run.pop(step, None)) is not None}
+        # What can't be told runs: then all of them.
+        mine = lambda step: files is None or any(lies_in(f, about) for f in files for about in OWN[step])
+        left |= {step: f"main's release check runs it, and nothing changed in {' or '.join(OWN[step])}" for step in NOT_FOR_A_PULL if step in OWN and step in run and not mine(step)}
+        run = {step: names for step, names in run.items() if step not in left}
     for step, names in run.items():
         print("run", step, *names)
     for step, why in left.items():
