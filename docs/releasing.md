@@ -200,18 +200,19 @@ same steps on it again (`blood/scripts/proofs.py`).
 - **The proof**: a check of `ci.yml` or `release.yml` that was green as a whole leaves a small file for each step that was right at its first run, in a folder
   of the build Mac's user, outside the checkouts. Nothing in a PR's text, a comment or on GitHub counts. A PR's code runs as that user and could write
   there, as it could already make its own check green: that is why PRs from forks never run.
-- **What it holds for**: the same Blood, macOS and clang, for 7 days, and
+- **What it holds for**: the same Blood, macOS, clang and SDK, for 7 days, and
   - `deps`, `map`, `guard`, `check`, `lint` and `build`: exactly the same tree of the whole repo;
   - `publishing`, `pack` and `recover`: the same content of all that they read, below. So they are left out also when a merge changed other things.
 - **Everything else runs as before**: no proof, another tree, a red check, a step that was right only when run again alone, a damaged or old file, one that
-  somebody else could have written, something not committed, or an error in the script itself. A step that fails loses its proof.
+  somebody else could have written, something not committed, or an error in the script itself. When it can't tell which Blood,
+  macOS, clang or SDK there is, the log names which: `note  no proofs: .. can't be told: SDK (..)`. A step that fails loses its proof.
 - **The log says it**: `left STEP:` with why, how long ago and in which run. `proven for tree` names what a check leaves behind.
 - **To run everything once more**: Actions → CI → Run workflow without `bundle` runs all of `check.sh` on a branch, whatever is proven.
 
 | Step | What it protects | What it reads |
 |---|---|---|
 | `publishing` | the workflows, the plans, and `publish.sh` and `promote.sh`: that a beta or a release goes out only when it should, and whole | `.github`, `scripts`, `blood/scripts`, `blood/pack`, the names of all files in `blood/`, and what each package there uses |
-| `pack` | that `pack.sh` makes a right app, and that `pack/check.sh` finds a wrong one | `blood/pack`, `blood/scripts/pack` |
+| `pack` | that `pack.sh` makes a right app, and that `pack/check.sh` finds a wrong one | `blood/pack`, `blood/scripts/pack`, `blood/data/engine.blood` |
 | `recover` | that the guard opens the app again after a crash, once, and not after a normal end | all of `blood/`, as Blood reads the whole workspace for its two programs |
 
 All three also hang on `check.sh`, `facts.py` and `proofs.py`. Who makes one of them read something else adds that to `READS`

@@ -42,7 +42,7 @@ ABOUT = {
     "drop": ("scripts/drop_test.sh", "shell"),
     "box": ("scripts/drive", "shell", "scripts/not-on-27.txt"),
     "phone": ("ios/app", "scripts/ios", "../scripts/app-store.sh", "../scripts/testflight.sh"),
-    "pack": ("pack", "scripts/pack"),
+    "pack": ("pack", "scripts/pack", "data/engine.blood"),
     "publishing": ("pack", "scripts/pack", "../.github/workflows", "../scripts", "scripts/facts.py", "scripts/check.sh"),
 }
 # What a change can be about beside blood/: what the tests of `publishing` read.

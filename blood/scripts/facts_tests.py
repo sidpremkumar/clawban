@@ -924,6 +924,9 @@ class Placed(Locks):
         self.assertEqual(self.check(many=None, places="5").stdout.readline(), "in\n")
 
 
+REAL_WORLD = proofs.world
+
+
 class Proofs(unittest.TestCase):
     """What a green check leaves for the release check, in a made-up repo with a folder of proofs of its own."""
     CHOSEN = "note x\nrun check\nrun lint\nrun build\nrun publishing\nrun pack\nrun recover\nleft test: why"
@@ -938,7 +941,7 @@ class Proofs(unittest.TestCase):
         self.write({"blood/workspace.blood": 'toolchain: "1", members: ["mac", "files", "recover", "recover/beside", "scripts/recover/trial"]\n', "blood/package.lock": "", ".gitignore": "build/\n", "blood/.gitignore": "/build/\n",
                     "blood/mac/package.blood": package("mac", "files"), "blood/mac/main.blood": "", "blood/files/package.blood": package("files"), "blood/files/folder.blood": "",
                     "blood/recover/package.blood": package("recover", "files"), "blood/recover/guard.blood": "", "blood/recover/beside/package.blood": package("recover.beside", "recover"),
-                    "blood/scripts/recover/trial/package.blood": package("recover.trial", "recover"), "blood/scripts/recover/check.sh": "", "blood/scripts/pack/check.sh": "", "blood/pack/pack.sh": "",
+                    "blood/scripts/recover/trial/package.blood": package("recover.trial", "recover"), "blood/scripts/recover/check.sh": "", "blood/scripts/pack/check.sh": "", "blood/pack/pack.sh": "", "blood/data/engine.blood": "",
                     "blood/scripts/check.sh": "", "blood/scripts/facts.py": "", "blood/scripts/proofs.py": "", "blood/scripts/other.py": "", ".github/workflows/ci.yml": "", "scripts/ci.sh": "", "docs/a.md": ""})
         self.git("init", "-q", "-b", "main")
         self.commit({})
@@ -999,7 +1002,7 @@ class Proofs(unittest.TestCase):
         for name, left in {
             "docs/a.md": small, "blood/mac/main.blood": {"publishing", "pack"},
             "scripts/ci.sh": {"pack", "recover"}, ".github/workflows/ci.yml": {"pack", "recover"}, "blood/scripts/other.py": {"pack"}, ".gitignore": {"pack", "recover"},
-            "blood/scripts/pack/check.sh": set(), "blood/pack/pack.sh": set(), "blood/recover/guard.blood": {"publishing", "pack"}, "blood/scripts/recover/check.sh": {"pack"},
+            "blood/scripts/pack/check.sh": set(), "blood/pack/pack.sh": set(), "blood/data/engine.blood": {"publishing"}, "blood/recover/guard.blood": {"publishing", "pack"}, "blood/scripts/recover/check.sh": {"pack"},
             # A new file: the plan tests ask which there are.
             "blood/mac/new.blood": {"pack"}, "blood/mac/package.blood": {"pack"}, "blood/workspace.blood": {"pack"},
             # How the steps are run: everything.
@@ -1037,6 +1040,32 @@ class Proofs(unittest.TestCase):
             with self.subTest(n=n), mock.patch.object(self, "world", [*self.world[:n], "another", *self.world[n + 1:]]):
                 self.assertEqual(self.left(), {})
         self.assertEqual(set(self.left()), self.ALL)
+
+    def told(self, **stubs):
+        """The real world() with these programs as stand-ins, NAME=BASH, before the Mac's own."""
+        for name, text in stubs.items():
+            self.write({f"../stubs/{name}": f"#!/bin/bash\n{text}\n"})
+            (self.at / "stubs" / name).chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": f"{self.at / 'stubs'}:{os.environ['PATH']}"}):
+            return REAL_WORLD()
+
+    def test_the_sdk_is_the_one_that_clang_names_and_what_cant_be_told_is_named_without_a_path(self):
+        version = "[ $1 != --version ] || echo clang 1"
+        good = {"blood": "echo blood 1", "sw_vers": "echo 26A1", "xcrun": "exit 1",
+                "clang": """if [ $1 = --version ]; then echo clang 1; echo /a/path; else echo ' "-target-sdk-version=26.5" "-isysroot" "/a/path"' >&2; fi"""}
+        # xcrun fails without --sdk on the build Mac, and isn't asked when clang tells.
+        self.assertEqual(self.told(**good), ["blood 1", "26A1", "clang 1", "26.5"])
+        self.assertEqual(self.told(**{**good, "clang": version, "xcrun": '[ "$*" = "--sdk macosx --show-sdk-version" ] && echo 27.0'}), ["blood 1", "26A1", "clang 1", "27.0"])
+        for stubs, says in (({"clang": version}, "SDK (xcrun ended with 1)"), ({"clang": version, "xcrun": ":"}, "SDK (it says nothing)"),
+                            ({"clang": "echo /a/path >&2; exit 3"}, "clang (clang ended with 3), SDK (clang ended with 3)"),
+                            ({"blood": "exit 2"}, "Blood (blood ended with 2)"), ({"sw_vers": ":"}, "macOS (it says nothing)")):
+            with self.subTest(says=says), self.assertRaises(ValueError) as error:
+                self.told(**{**good, **stubs})
+            self.assertEqual(str(error.exception), f"can't be told: {says}")
+
+    def test_on_this_mac_all_four_can_be_told(self):
+        # Where this fails, no check leaves a proof, and every release runs everything. Only Blood is a stand-in.
+        self.assertRegex("|".join(self.told(blood="echo blood 1")), r"^blood 1\|\w+\|.*clang.*\|[0-9]+(\.[0-9]+)*$")
 
     def test_a_missing_damaged_old_or_foreign_proof_counts_for_nothing(self):
         mine = proofs.keys()
