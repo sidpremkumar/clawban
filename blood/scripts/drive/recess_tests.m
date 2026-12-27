@@ -12,6 +12,8 @@ void shell_start(void), shell_watch(uint64_t), shell_tints(const float *parts, s
 enum { HOST = 1, WIDE = 800, HIGH = 600, SINKS = 0, LIFTS = 1, FACE = 1 };
 static int g_failed, g_late;
 static void see(bool ok, NSString *what, NSString *is) { g_failed += !ok, printf("%s %s%s\n", ok ? "ok  " : "FAIL", what.UTF8String, ok ? "" : [@": " stringByAppendingString:is ?: @"nothing"].UTF8String); }
+// Not a fault of the shell: box_tests.sh then ends with 75 and check.sh runs it again, alone.
+static void busy(NSString *what) { g_late++, printf("late %s: this Mac was too busy to look\n", what.UTF8String); }
 static void run(double seconds) { CFRunLoopRunInMode(kCFRunLoopDefaultMode, seconds, false); }
 
 // Two lines: all of the first shows, and of the second only what is left and right of something that lies on it.
@@ -99,7 +101,7 @@ int main(void) {
             double from = CACurrentMediaTime();
             go(SINKS, 3), in_time = watch(from, &steps, &lower, &paler, &first, &last);
         }
-        if (!in_time && lower && paler) g_late++, printf("FAIL this Mac was too busy to look at it going down\n");
+        if (!in_time && lower && paler) busy(@"it goes down by 2 points and gets paler on the way");
         else see(steps >= 3 && lower && paler && first >= 0 && first < 1.2 && last <= 2 && last > 1.5, @"it goes down by 2 points and gets paler on the way", [NSString stringWithFormat:@"%d steps from %.2f to %.2f, lower %d, paler %d", steps, first, last, lower, paler]);
         see(rests() && CACurrentMediaTime() - began > 0.13, @"and nothing of it is left then", said());
 
@@ -112,7 +114,7 @@ int main(void) {
             go(LIFTS, 1), run(0.02), below = now(0).frame.origin.y > 0 && now(0).frame.origin.y <= 2, seen = said();
             looked = CACurrentMediaTime() - from < 0.1;
         }
-        if (!looked) g_late++, printf("FAIL this Mac was too busy to look at it coming up\n");
+        if (!looked) busy(@"from 2 points lower");
         else see(below, @"from 2 points lower", seen);
         // Blood has the words there already, so only the edge of a line that comes up may be drawn on.
         CALayer *lies = backing(0);

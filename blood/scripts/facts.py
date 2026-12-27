@@ -2,7 +2,7 @@
 """What check.sh can tell without Blood: whether the Mac is needed for something else, who depends on whom, and
 whether the tests that the map names are there. facts.py busy [check | timed | play | measurement] | deps | map [STEP] | lint
 facts.py placed COMMAND.. runs COMMAND, a whole check, once one of this Mac's places for them is free. In a check, facts.py beside COMMAND.. runs a step
-that keeps the Mac busy, and facts.py quiet SECONDS COMMAND.. one while no check has such a step. facts.py chosen [--all | --release | --sanitizers | --base REF] is what check.sh runs,
+that keeps the Mac busy, and facts.py quiet SECONDS COMMAND.. one while no check has such a step. facts.py chosen [--all | --release | --slow | --sanitizers | --base REF] is what check.sh runs,
 and facts.py concerns --base REF says whether any of it is needed. facts.py tests test | asan | ubsan [PACKAGE..] runs the tests of those
 packages, or all. facts.py left_out STEP: what of a step this macOS doesn't run.
 facts.py build [--built] PACKAGE:PROGRAM.. builds programs into build/, or with --built says which of those there are of other code."""
@@ -53,14 +53,34 @@ READS = {"scripts/drive": {"mac"}, "pack/info.sh": {"store"}, "scripts/workshop/
 UNREAD = ("scripts", "pack", "docs", "..", "AGENTS.md", "PLAN.md")
 # What isn't run on macOS 27 and later: STEP NAME, a line each.
 NOT_ON_27 = "scripts/not-on-27.txt"
-# What `check.sh --release` leaves out: whoever merges a release runs these by hand, on exactly its head (docs/releasing.md).
-NOT_FOR_A_RELEASE = ("test", "asan", "ubsan", "hands", "bar", "drain", "frame", "drop", "box", "phone", "engine", "mcp", "workshop")
-# What only `check.sh --all` runs: next to the other steps these took half an hour more. For a pull request they are named, with the packages they would have had.
+# What `check.sh --release` leaves out: the tests of the app, which a PR's check runs, the sanitizers, which main runs once a day, and the iPhone's scripts.
+NOT_FOR_A_RELEASE = ("test", "asan", "ubsan", "phone")
+# What only `check.sh --all` and `--sanitizers` run: next to the other steps these took half an hour more. For a pull request they are named, with the packages
+# they would have had.
 SANITIZERS = ("asan", "ubsan")
-# What a pull request's check leaves to the release check on main, which runs them before a beta goes out: the sanitizers, and the steps that are in
-# --release, unless the pull request changes their own scripts (OWN). A red one on main names the merges since the last green one (release.yml).
-NOT_FOR_A_PULL = (*SANITIZERS, "publishing", "pack", "recover")
-OWN = {"publishing": ("scripts/pack", "../.github/workflows", "../scripts"), "pack": ("scripts/pack/check.sh",), "recover": ("scripts/recover",)}
+# What a pull request's check leaves to main, unless the pull request changes the step's own scripts (OWN). Three of them the release check runs, as
+# they guard updating and coming back after a crash (FOR_A_RELEASE). The others, SLOW, have a run of their own on main after the release (slow.yml,
+# check.sh --slow), two at a time, which gives way to any other check, so that neither a PR's tests nor a beta waits for them. A red one names the
+# merges since the last green one.
+MOVED = ("hands", "bar", "drain", "frame", "drop", "box", "publishing", "pack", "recover", "engine", "mcp", "workshop")
+FOR_A_RELEASE = ("publishing", "pack", "recover")
+SLOW = tuple(step for step in MOVED if step not in FOR_A_RELEASE)
+NOT_FOR_A_PULL = (*SANITIZERS, *MOVED)
+OWN = {
+    "hands": ("scripts/measure", "scripts/update", "scripts/drive/play.sh", "scripts/drive/play_tests.sh"),
+    "bar": ("scripts/bar_test.sh",),
+    "drain": ("scripts/drain_test.sh",),
+    "frame": ("scripts/frame_test.sh",),
+    "drop": ("scripts/drop_test.sh",),
+    "box": ("scripts/drive", "scripts/not-on-27.txt"),
+    "publishing": ("scripts/pack", "../.github/workflows", "../scripts"),
+    "pack": ("scripts/pack/check.sh",),
+    "recover": ("scripts/recover",),
+    "engine": ("scripts/engine",),
+    # And the list of the tools that it gives agents.
+    "mcp": ("scripts/mcp", "mcp/tools"),
+    "workshop": ("scripts/workshop",),
+}
 # The steps that run scripts/STEP/check.sh as `pack` does, and the programs that each of them starts, as PACKAGE:FILE.
 # The last one reads what is saved, for the scripts: scripts/store/state.py.
 ENGINE = ("engine.rounds:engine-rounds", "engine.trial:engine-trial", "store.rounds:rounds")
@@ -506,7 +526,7 @@ def choose(files, have):
     if all(f.startswith("../") for f in files):
         left |= dict.fromkeys(("check", "lint"), "nothing changed in blood/")
     for step, more in PROGRAMS.items():
-        if not touched & used_by(*(one.split(":")[0] for one in more), have=have) and f"scripts/{step}/check.sh" not in files:
+        if not touched & used_by(*(one.split(":")[0] for one in more), have=have) and not any(lies_in(f, f"scripts/{step}") for f in files):
             left[step] = "nothing changed that it builds"
     return {step: names.get(step, []) for step in every if step not in left}, left
 
@@ -573,7 +593,7 @@ def chosen(*args):
     """For check.sh: "run STEP PACKAGES.." and "left STEP: WHY", a line each."""
     base = base_of(args)
     have, files = packages(), None
-    if not {"--all", "--release", "--sanitizers"} & set(args):
+    if not {"--all", "--release", "--sanitizers", "--slow"} & set(args):
         files = changed(base)
         if files is None:
             print(f"note everything runs: what changed against {base} can't be told")
@@ -584,13 +604,21 @@ def chosen(*args):
     if "--sanitizers" in args:
         run = {step: run[step] for step in SANITIZERS if step in run}
         left["all but the sanitizers"] = "the daily run on main runs only them, of all packages"
+    elif "--slow" in args:
+        # Of the programs, only those that these steps start: the app is the release check's.
+        left |= {step: "the release check runs it" if step in ("check", "lint", "build") else "a PR's check or the daily run has it" for step in run if step not in MOVED}
+        left |= {step: "the release check runs it" for step in FOR_A_RELEASE if step in run}
+        run = {step: names for step, names in run.items() if step in SLOW}
+        print("after", *(step for step in SLOW if step in run))
     elif "--release" in args:
-        left |= {step: "the release job doesn't run it, so it is run by hand before" for step in NOT_FOR_A_RELEASE if run.pop(step, None) is not None}
+        left |= {step: "the release job doesn't run it: a PR's check has the tests, the daily run the sanitizers" if step != "phone" else "a PR that changes the iPhone's scripts checks them" for step in NOT_FOR_A_RELEASE if run.pop(step, None) is not None}
+        left |= {step: "main's run of the slow steps has it, after the release" for step in SLOW if run.pop(step, None) is not None}
     elif "--all" not in args:
         left |= {step: f"a pull request's check doesn't run the sanitizers, only --all does; for {' '.join(names) or 'all packages'}" for step in SANITIZERS if (names := run.pop(step, None)) is not None}
         # What can't be told runs: then all of them.
         mine = lambda step: files is None or any(lies_in(f, about) for f in files for about in OWN[step])
-        left |= {step: f"main's release check runs it, and nothing changed in {' or '.join(OWN[step])}" for step in NOT_FOR_A_PULL if step in OWN and step in run and not mine(step)}
+        where = lambda step: "main's release check runs it" if step in FOR_A_RELEASE else "main's run of the slow steps has it"
+        left |= {step: f"{where(step)}, and nothing changed in {' or '.join(OWN[step])}" for step in MOVED if step in run and not mine(step)}
         run = {step: names for step, names in run.items() if step not in left}
     for step, names in run.items():
         print("run", step, *names)
