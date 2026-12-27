@@ -193,57 +193,68 @@ static CGImageRef film(ShellPicture *p, NSString *path, double most_w, double mo
     return NULL;
 }
 
-// The pixels of `image`, or of `drawn`, in that size and as Blood wants them.
-static NSData *pixels_of(CGImageRef image, NSImage *drawn, size_t w, size_t h) {
-    size_t size = w * h * 4;
-    // Straight from the system: malloc keeps 16 blocks of this size after they are freed, about 90 MB, and never gives them back.
-    void *at = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
-    if (at == MAP_FAILED) return nil;
-    NSData *pixels = [[NSData alloc] initWithBytesNoCopy:at length:size deallocator:^(void *all, NSUInteger n) { munmap(all, n); }];
+// Memory straight from the system, and back to it: malloc keeps large pieces after they are freed.
+static vImage_Buffer room_for(size_t w, size_t h) {
+    void *at = mmap(NULL, w * h * 4, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    return (vImage_Buffer){ at == MAP_FAILED ? NULL : at, h, w, w * 4 };
+}
+static void let_go(vImage_Buffer all) { if (all.data) munmap(all.data, all.height * all.rowBytes); }
+
+// Puts `image` into `all`, turned upright from how `turn` says that it lies, as in EXIF: 1 is upright.
+// It isn't drawn: macOS keeps the last 32 pictures that were drawn, decoded, whatever it is told.
+static bool put(CGImageRef image, int turn, CGColorSpaceRef srgb, vImage_Buffer all) {
+    static uint8_t const QUARTERS[] = { 0, 0, 0, 2, 2, 3, 3, 1, 1 };
+    static bool const MIRRORED[] = { 0, 0, 1, 0, 1, 1, 0, 1, 0 };
+    vImage_CGImageFormat as = { 8, 32, srgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast, 0, NULL, 0 };
+    vImage_Buffer whole = room_for(CGImageGetWidth(image), CGImageGetHeight(image));
+    vImage_Buffer lying = turn > 4 ? room_for(all.height, all.width) : turn > 1 ? room_for(all.width, all.height) : all;
+    // What scaling needs besides is several megabytes too.
+    ssize_t more = vImageScale_ARGB8888(&whole, &lying, NULL, kvImageHighQualityResampling | kvImageGetTempBufferSize);
+    vImage_Buffer room = more > 0 ? room_for((size_t)more / 4 + 1, 1) : (vImage_Buffer){ 0 };
+    bool there = whole.data && lying.data && !vImageBuffer_InitWithCGImage(&whole, &as, NULL, image, kvImageNoAllocate)
+        && !vImageScale_ARGB8888(&whole, &lying, room.data, kvImageHighQualityResampling);
+    if (there && turn > 1) there = !vImageRotate90_ARGB8888(&lying, &all, QUARTERS[turn], (Pixel_8888){ 0 }, kvImageNoFlags)
+        && (!MIRRORED[turn] || !vImageHorizontalReflect_ARGB8888(&all, &all, kvImageNoFlags));
+    let_go(room), let_go(whole);
+    if (turn > 1) let_go(lying);
+    return there;
+}
+
+// The pixels of `image`, upright, or of `drawn`, in that size and as Blood wants them.
+static NSData *pixels_of(CGImageRef image, int turn, NSImage *drawn, size_t w, size_t h) {
+    vImage_Buffer all = room_for(w, h);
+    if (!all.data) return nil;
+    NSData *pixels = [[NSData alloc] initWithBytesNoCopy:all.data length:w * h * 4 deallocator:^(void *at, NSUInteger n) { munmap(at, n); }];
     CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGContextRef to = drawn ? CGBitmapContextCreate(at, w, h, 8, w * 4, srgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast) : NULL;
-    vImage_Buffer all = { at, h, w, w * 4 };
+    CGContextRef to = drawn ? CGBitmapContextCreate(all.data, w, h, 8, w * 4, srgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast) : NULL;
     bool there = to != NULL;
     if (to) {
         NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:to flipped:NO];
         [drawn drawInRect:NSMakeRect(0, 0, w, h)];
         NSGraphicsContext.currentContext = nil;
-    } else if (image) {
-        // Not drawn: macOS keeps the last 32 pictures that were drawn, decoded, whatever it is told.
-        vImage_Buffer whole = { NULL, CGImageGetHeight(image), CGImageGetWidth(image), CGImageGetWidth(image) * 4 };
-        size_t most = whole.height * whole.rowBytes;
-        whole.data = mmap(NULL, most, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
-        vImage_CGImageFormat as = { 8, 32, srgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast, 0, NULL, 0 };
-        // What it needs besides is several megabytes too.
-        ssize_t more = vImageScale_ARGB8888(&whole, &all, NULL, kvImageHighQualityResampling | kvImageGetTempBufferSize);
-        void *room = more > 0 ? mmap(NULL, (size_t)more, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0) : MAP_FAILED;
-        there = whole.data != MAP_FAILED && !vImageBuffer_InitWithCGImage(&whole, &as, NULL, image, kvImageNoAllocate)
-            && !vImageScale_ARGB8888(&whole, &all, room == MAP_FAILED ? NULL : room, kvImageHighQualityResampling);
-        if (room != MAP_FAILED) munmap(room, (size_t)more);
-        if (whole.data != MAP_FAILED) munmap(whole.data, most);
-    }
+    } else if (image) there = put(image, turn, srgb, all);
     // Blood wants the colours as they are without their alpha.
     if (there) vImageUnpremultiplyData_RGBA8888(&all, &all, kvImageNoFlags);
     CGContextRelease(to), CGColorSpaceRelease(srgb);
     return there ? pixels : nil;
 }
 
-// Gives `p` the pixels of one of the two, `image` or `drawn`. Its size is the image's when it has none yet.
-static void paint(ShellPicture *p, CGImageRef image, NSImage *drawn, double most_w, double most_h) {
+// Gives `p` the pixels of one of the two, `image`, which lies as `turn` says, or `drawn`. Its size is the image's when it has none yet.
+static void paint(ShellPicture *p, CGImageRef image, int turn, NSImage *drawn, double most_w, double most_h) {
     if (drawn) {
         double by = fit(drawn.size.width, drawn.size.height, most_w, most_h);
         p.w = (size_t)fmax(1, floor(drawn.size.width * by)), p.h = (size_t)fmax(1, floor(drawn.size.height * by));
     } else if (!p.w) p.w = CGImageGetWidth(image), p.h = CGImageGetHeight(image);
-    p.pixels = pixels_of(image, drawn, p.w, p.h);
+    p.pixels = pixels_of(image, turn, drawn, p.w, p.h);
 }
 
-// One of the pictures in a file, at most `side` pixels wide and high.
+// One of the pictures in a file that moves, upright and at most `side` pixels wide and high.
 static CGImageRef small(CGImageSourceRef source, size_t i, double side) {
     return CGImageSourceCreateThumbnailAtIndex(source, i, (__bridge CFDictionaryRef)@{ (id)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
         (id)kCGImageSourceCreateThumbnailWithTransform: @YES, (id)kCGImageSourceThumbnailMaxPixelSize: @(side), (id)kCGImageSourceShouldCache: @NO });
 }
 
-// The first picture in a file as it is, for one that stands upright. macOS keeps what `small` gives, but not this. A JPEG is read in half its
+// The first picture in a file as it lies. macOS keeps what `small` gives, but not this. A JPEG is read in half its
 // size, a quarter or an eighth where that is still enough for `by`, which takes a tenth of the time for a phone's.
 static CGImageRef whole(CGImageSourceRef source, double by) {
     int part = 1;
@@ -276,7 +287,7 @@ static void decode_frames(ShellPicture *p, ShellPicture *of) {
         if (!i) first = pixels(is);
         if (pixels(is) > first) break;
         CGImageRef image = small(source, i, fmax(p.w, p.h));
-        NSData *one = image ? pixels_of(image, nil, p.w, p.h) : nil;
+        NSData *one = image ? pixels_of(image, 1, nil, p.w, p.h) : nil;
         CGImageRelease(image);
         if (!one) break;
         [frames addObject:one], [ends addObject:@(stays(is))];
@@ -291,22 +302,20 @@ static void decode(ShellPicture *p, NSData *file, bool svg, double most_w, doubl
     if (!source) return;
     NSDictionary *is = is_shown(source) ? CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL)) : nil;
     double w = [is[(id)kCGImagePropertyPixelWidth] doubleValue], h = [is[(id)kCGImagePropertyPixelHeight] doubleValue];
+    int turn = [is[(id)kCGImagePropertyOrientation] intValue];
+    if (turn < 1 || turn > 8) turn = 1;
     CGImageRef image = NULL;
     size_t count = p.moves && is && may_move(source) ? CGImageSourceGetCount(source) : 1;
     if (count > 1 && count <= MOST_FRAMES && w * h * count <= MOST_WORK) p.file = file, most_w = fmin(most_w, MOVING_SIDE), most_h = fmin(most_h, MOVING_SIDE);
     if (w >= 1 && h >= 1 && w * h <= MOST_PIXELS) {
         // From 5 on, the camera lay on its side.
-        if ([is[(id)kCGImagePropertyOrientation] intValue] >= 5) { double was = w; w = h, h = was; }
-        double side = fmax(1, floor(fmax(w, h) * fit(w, h, most_w, most_h)));
-        if ([is[(id)kCGImagePropertyOrientation] intValue] > 1) image = small(source, 0, side);
-        else {
-            double by = side / fmax(w, h);
-            image = whole(source, by), p.w = (size_t)fmax(1, round(w * by)), p.h = (size_t)fmax(1, round(h * by));
-        }
+        if (turn >= 5) { double was = w; w = h, h = was; }
+        double by = fmax(1, floor(fmax(w, h) * fit(w, h, most_w, most_h))) / fmax(w, h);
+        image = whole(source, by), p.w = (size_t)fmax(1, round(w * by)), p.h = (size_t)fmax(1, round(h * by));
     }
     CFRelease(source);
     NSImage *drawn = !image && svg ? drawing(file) : nil;
-    if (image || drawn) paint(p, image, drawn, most_w, most_h);
+    if (image || drawn) paint(p, image, turn, drawn, most_w, most_h);
     CGImageRelease(image);
 }
 
@@ -350,7 +359,7 @@ void shell_picture_ask(uint64_t host, uint64_t number, const uint8_t *path, size
         @autoreleasepool {
             CGImageRef still = is_film && !p.dropped ? film(p, at, w, h) : NULL;
             dispatch_semaphore_wait(g_room, DISPATCH_TIME_FOREVER);
-            if (still) paint(p, still, nil, w, h);
+            if (still) paint(p, still, 1, nil, w, h);
             else if (!is_film && !p.dropped) decode(p, contents(at), [at.pathExtension.lowercaseString isEqual:@"svg"], w, h);
             CGImageRelease(still);
         }
