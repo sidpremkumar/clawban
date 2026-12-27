@@ -212,12 +212,24 @@ test "hierarchy builds unified All Projects hub -> Captains -> Minion & Mission 
     assert sub.parent_id == .Some(w1.id.clone()) && sub.tier == 4
     assert child_t3.parent_id == .Some(w1.id.clone()) && child_t3.tier == 4
     assert hub.has_children && cap.has_children && mate.has_children && w1.has_children && !direct.has_children
-    // Monotonic X positions by tier, and edges connect right port to left port.
-    assert hub.x < cap.x && cap.x < mate.x && mate.x < w1.x && w1.x < child_t3.x
+    // Monotonic Y positions by tier, horizontal sibling spread, centered parent alignment, and bottom->top edge anchors.
+    assert hub.y < cap.y && cap.y == garden.y && cap.y < mate.y && mate.y == minion.y && mate.y == direct.y && mate.y < w1.y && w1.y < sub.y && sub.y == child_t3.y
+    for node in fleet.nodes {
+        assert node.y == PAD_Y + node.tier.to_f32() * (NODE_H + TIER_GAP_Y)
+    }
+    assert cap.x < garden.x
+    assert minion.x + NODE_W + SIBLING_GAP_X <= mate.x && mate.x < direct.x
+    assert sub.x + NODE_W + SIBLING_GAP_X == child_t3.x
+    // Parents are centered horizontally over their children's span.
+    assert w1.x + w1.w * 0.5 == (sub.x + child_t3.x + child_t3.w) * 0.5
+    assert mate.x == w1.x
+    assert cap.x + cap.w * 0.5 == (minion.x + direct.x + direct.w) * 0.5
+    assert hub.x + hub.w * 0.5 == (PAD_X + garden.x + garden.w) * 0.5
     for e in fleet.edges {
         let a = fleet.nodes.find({ n => n.id == e.from_id }) ?? { assert false; return }
         let b = fleet.nodes.find({ n => n.id == e.to_id }) ?? { assert false; return }
-        assert e.from_x == a.x + a.w && e.to_x == b.x
+        assert e.from_x == a.x + a.w * 0.5 && e.from_y == a.y + a.h
+        assert e.to_x == b.x + b.w * 0.5 && e.to_y == b.y && e.to_y > e.from_y
     }
     // Active flow propagates from running leaf all the way up Hub -> Harbour -> Mate -> Worker -> Child T3, while idle Garden & direct worker stay quiet.
     let e_hub_harbour = fleet.edges.find({ e => e.from_id == hub.id && e.to_id == cap.id }) ?? { assert false; return }
@@ -247,6 +259,7 @@ test "collapsing and expanding subtrees and boards hides descendants with +N bad
     populate_fleet(mut r.a.s)
     r.settle()
     let full_nodes = r.a.s.topology.trees[0].nodes.len()
+    let full_width = r.a.s.topology.trees[0].width
     let full_height = r.a.s.topology.trees[0].height
     let mate_id = "mate-${id<base.of.Mission>(50).text()}"
     let cap_id = "board-${id<base.of.Board>(1).text()}"
@@ -254,8 +267,9 @@ test "collapsing and expanding subtrees and boards hides descendants with +N bad
     // 1. Collapse Mission Mate (hides worker 10 + subtask 11 + delegated T3 thread = +3 descendants).
     r.press("Collapse Agent Topology")
     let after_mate = r.a.s.topology.trees[0]
+    let mate_width = after_mate.width
     assert after_mate.nodes.len() == full_nodes - 3
-    assert after_mate.height < full_height
+    assert mate_width < full_width && after_mate.height < full_height
     assert !after_mate.nodes.any({ n => n.id == "thread-t-sub-1" })
     let mate = after_mate.nodes.find({ n => n.id == mate_id }) ?? { assert false; return }
     assert mate.is_collapsed && mate.hidden_descendants == 3
@@ -267,15 +281,17 @@ test "collapsing and expanding subtrees and boards hides descendants with +N bad
     // 2. Collapse Harbour Captain in unified view (hides all 6 Harbour descendants while Garden stays visible).
     r.press("Collapse Harbour")
     let after_board = r.a.s.topology.trees[0]
+    assert after_board.width < mate_width
     let harbour = after_board.nodes.find({ n => n.id == cap_id }) ?? { assert false; return }
     assert harbour.is_collapsed && harbour.hidden_descendants == 6
     assert after_board.nodes.any({ n => n.title == "Garden" }) && after_board.nodes.any({ n => n.title == "Water the beds" })
     assert r.says("+6")
 
-    // 3. Expand both back -> original node count and layout height restore deterministically.
+    // 3. Expand both back -> original node count and layout bounds restore deterministically.
     r.press("Expand Harbour")
     r.press("Expand Agent Topology")
     assert r.a.s.topology.trees[0].nodes.len() == full_nodes
+    assert r.a.s.topology.trees[0].width == full_width
     assert r.a.s.topology.trees[0].height == full_height
     assert r.says("Audit bezier math")
 }
@@ -461,4 +477,55 @@ test "clicking nodes emits exact navigation targets, and loading, empty, and err
         .AddCard { board: id(1) },
         .AddCard { board: id(1) },
     ]
+}
+
+test "wide multi-board fleet spreads horizontally, scrolls left-to-right cleanly, and lays multiple roots side by side" {
+    let r = make_rig(kit.Theme.new(.Dark), 900.0, 720.0)
+    let rows: Vec<data.BoardRow> = [make_board_row(i, "Board $i", 2) for i in 1..=6]
+    r.a.s.take(.Boards, .Boards(data.BoardsPage { boards: rows }))
+    for i in 1..=6 {
+        let cards: Vec<data.CardRow> = [
+            make_card(100 * i + 1, i, "Worker ${i}A", .Running, "t-${i}-a"),
+            make_card(100 * i + 2, i, "Worker ${i}B", .Idle, "t-${i}-b"),
+        ]
+        let seats: Vec<data.SeatRow> = [data.SeatRow { seat: .Captain, status: .Some(.Running) }]
+        r.a.s.take(.Board(id(i)), .Board(make_board_page(i, "Board $i", cards, seats, .Some("t-cap-$i"))))
+        r.a.s.take(.Missions(id(i)), .Missions(data.MissionsPage {}))
+    }
+    r.settle()
+
+    let tree = r.a.s.topology.trees[0]
+    assert tree.width > 900.0 && tree.width > tree.height * 4.0
+    // All 6 Captains sit on tier 1 with strictly increasing horizontal X.
+    let caps: Vec<GraphNode> = [n.clone() for n in tree.nodes if n.kind == .Board]
+    assert caps.len() == 6
+    for i in 1..caps.len() {
+        assert caps[i].y == caps[0].y && caps[i].x > caps[i - 1].x
+    }
+    // Horizontal scroll viewport expands to full wide tree.width and scrolls smoothly left-to-right.
+    let pan = r.a.s.pan_of(HUB_BOARD_ID)
+    assert pan.can_move() && pan.total() == tree.width
+    r.step(.BoardScroll { board: HUB_BOARD_ID, what: .Wheel { by: 420.0, t_ns: 1, precise: true } })
+    let scrolled = r.a.s.pan_of(HUB_BOARD_ID).offset()
+    assert scrolled > 0.0
+    // A status-only rebuild preserves the user's horizontal scroll position.
+    r.a.s.take(.NeedsYou, .Own(.NeedsYou(data.NeedsYouPage {})))
+    r.settle()
+    assert r.a.s.pan_of(HUB_BOARD_ID).offset() == scrolled
+    assert !hands.CanvasUse.of(r.w).lost
+    assert r.says("Clawban ↓ Boards ↓ Mates ↓ Workers ↓ T3")
+
+    // Multiple roots in one tree lay out side-by-side horizontally along x.
+    let multi = BoardTree {
+        board_id: id(99)
+        board_name: "Multi"
+        symbol: "sailboat"
+        nodes: [
+            GraphNode { id: "r1", kind: .Board, title: "One", status: .Idle, status_label: "Idle", target: .Overview },
+            GraphNode { id: "r2", kind: .Board, title: "Two", status: .Idle, status_label: "Idle", target: .Overview },
+        ]
+    }
+    layout_tree(mut multi)
+    assert multi.nodes[0].y == PAD_Y && multi.nodes[1].y == PAD_Y
+    assert multi.nodes[1].x == multi.nodes[0].x + NODE_W + SIBLING_GAP_X
 }

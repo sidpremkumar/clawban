@@ -148,8 +148,10 @@ priv fn Graph.icon_of(s: Graph, id: base.Id<base.of.Board>, symbol: str) -> kit.
 
 priv fn draw_board_card(mut v: ui.View<In>, s: Graph, tree: BoardTree, t: kit.Theme) {
     let z = t.zoom.factor()
-    let canvas_w = std.num.max(tree.width * z, std.num.max(s.width - 2.0 * AROUND - 2.0, NODE_W * z + 2.0 * PAD_X * z))
+    let viewport_w = std.num.max(s.width - 2.0 * AROUND - 2.0, NODE_W * z + 2.0 * PAD_X * z)
+    let canvas_w = std.num.max(tree.width * z, viewport_w)
     let canvas_h = tree.height * z
+    let pad_left = std.num.max((canvas_w - tree.width * z) * 0.5, 0.0)
     let active_id = s.active_node()
     let has_lineage = active_id is .Some(aid) && tree.nodes.any({ n => n.id == aid })
     let lineage: Set<str> = if has_lineage { lineage_of(tree.nodes, tree.edges, active_id ?? "") } else { Set.new() }
@@ -163,7 +165,7 @@ priv fn draw_board_card(mut v: ui.View<In>, s: Graph, tree: BoardTree, t: kit.Th
         let bid = tree.board_id
         v.col("wrap", ui.Box { w: .Fill, h: kit.pt(canvas_h) }) { mut v =>
             kit.scroll(mut v, "viewport", "${tree.board_name} graph canvas", pan, kit.ScrollLook { inside: true }, t, { what => In.BoardScroll { board: bid, what } }) { mut v, _ =>
-                draw_tree_canvas(mut v, s, tree, canvas_w, canvas_h, z, active_id, has_lineage, lineage, t)
+                draw_tree_canvas(mut v, s, tree, canvas_w, canvas_h, pad_left, z, active_id, has_lineage, lineage, t)
             }
         }
     }
@@ -197,7 +199,7 @@ priv fn draw_board_header(mut v: ui.View<In>, s: Graph, tree: BoardTree, t: kit.
         if s.scope == .ActiveOnly && tree.hidden_done > 0 {
             kit.button(mut v, "done-count", "+${tree.hidden_done} done", kit.ButtonLook { kind: .Bare, tip: "Show completed nodes" }, t, .Scope { pick: kit.Pick { ix: 1, focus: .None } })
         }
-        let tiers = if tree.is_unified { "Clawban → Boards → Mates → Workers → T3" } else { "Captain → Mates → Workers → T3" }
+        let tiers = if tree.is_unified { "Clawban ↓ Boards ↓ Mates ↓ Workers ↓ T3" } else { "Captain ↓ Mates ↓ Workers ↓ T3" }
         v.text("tiers", tiers, t.words(mut v, .Micro, .TextFaint))
         if tree.is_unified {
             kit.button(
@@ -223,6 +225,7 @@ priv fn draw_tree_canvas(
     tree: BoardTree,
     canvas_w: f32,
     canvas_h: f32,
+    pad_left: f32,
     z: f32,
     active_id: Option<str>,
     has_lineage: bool,
@@ -245,11 +248,11 @@ priv fn draw_tree_canvas(
         } }
 
         // Layer 1: Static vector connectors (always Rec.pure -> 0% idle GPU).
-        draw_static_edges(mut v, tree.edges, size, z, has_lineage, lineage, use_veins, t)
+        draw_static_edges(mut v, tree.edges, size, pad_left, z, has_lineage, lineage, use_veins, t)
 
         // Layer 2: Living vein pulse overlay (ONLY declared when Blood/Hemo effects are on, Reduce Motion is off, and >= 1 edge is active).
         if pulse_veins {
-            draw_vein_pulses(mut v, tree.edges, size, z, has_lineage, lineage, t)
+            draw_vein_pulses(mut v, tree.edges, size, pad_left, z, has_lineage, lineage, t)
         }
 
         // Layer 3: Positioned Obsidian Forge node cards above connectors so text & badges are never obscured.
@@ -258,7 +261,7 @@ priv fn draw_tree_canvas(
             let is_focus = active_id == .Some(node.id.clone())
             let is_hovered = s.hovered == .Some(node.id.clone())
             let in_lineage = !has_lineage || lineage.contains(node.id)
-            draw_node(mut v, node, z, is_focus, is_hovered, in_lineage, s.apart != "", t)
+            draw_node(mut v, node, pad_left, z, is_focus, is_hovered, in_lineage, s.apart != "", t)
         }
     }
 }
@@ -268,6 +271,7 @@ priv fn draw_static_edges(
     mut v: ui.View<In>,
     edges: [GraphEdge],
     size: ui.Size,
+    pad_left: f32,
     z: f32,
     has_lineage: bool,
     lineage: Set<str>,
@@ -285,9 +289,9 @@ priv fn draw_static_edges(
                 let on_path = !has_lineage || (lineage.contains(e.from_id) && lineage.contains(e.to_id))
                 let is_highlighted = has_lineage && on_path
                 if use_veins {
-                    paint_vein_static(mut c, e, z, on_path, is_highlighted, t)
+                    paint_vein_static(mut c, e, pad_left, z, on_path, is_highlighted, t)
                 } else {
-                    paint_standard_edge(mut c, e, z, on_path, is_highlighted, t)
+                    paint_standard_edge(mut c, e, pad_left, z, on_path, is_highlighted, t)
                 }
             }
         }
@@ -295,9 +299,9 @@ priv fn draw_static_edges(
     }
 }
 
-/// Standard Dark / Light / custom themes: crisp S-curve bezier connectors with subtle directional & lineage highlights.
-priv fn paint_standard_edge(mut c: ui.canvas.Ctx, e: GraphEdge, z: f32, on_path: bool, is_highlighted: bool, t: kit.Theme) {
-    let (p0, c0, mid, c1, p1) = s_curve(e, z)
+/// Standard Dark / Light / custom themes: crisp top-to-bottom S-curve bezier connectors with subtle directional & lineage highlights.
+priv fn paint_standard_edge(mut c: ui.canvas.Ctx, e: GraphEdge, pad_left: f32, z: f32, on_path: bool, is_highlighted: bool, t: kit.Theme) {
+    let (p0, c0, mid, c1, p1) = s_curve(e, pad_left, z)
     let caps: u32 = if e.is_delegated { ui.CAP_ROUND | ui.CAP_DASH } else { ui.CAP_ROUND }
     let (dash_period, dash_duty): (f32, f32) = if e.is_delegated { (9.0 * z, 0.55) } else { (0.0, 1.0) }
     let (width, ink): (f32, ui.Color) = if is_highlighted {
@@ -318,8 +322,8 @@ priv fn paint_standard_edge(mut c: ui.canvas.Ctx, e: GraphEdge, z: f32, on_path:
 }
 
 /// Blood & Hemo themes: tapered crimson/vermilion vessels (thickest from Captain, tapering cleanly toward Workers & T3 Threads).
-priv fn paint_vein_static(mut c: ui.canvas.Ctx, e: GraphEdge, z: f32, on_path: bool, is_highlighted: bool, t: kit.Theme) {
-    let (p0, c0, mid, c1, p1) = s_curve(e, z)
+priv fn paint_vein_static(mut c: ui.canvas.Ctx, e: GraphEdge, pad_left: f32, z: f32, on_path: bool, is_highlighted: bool, t: kit.Theme) {
+    let (p0, c0, mid, c1, p1) = s_curve(e, pad_left, z)
     let (w_near, w_far) = vein_caliber(e.from_tier, z)
     let vessel = t.shade(.Accent).blended(t.shade(.Live), if e.is_active { 0.35 } else { 0.0 })
     let caps: u32 = if e.is_delegated { ui.CAP_ROUND | ui.CAP_DASH } else { ui.CAP_ROUND }
@@ -355,6 +359,7 @@ priv fn draw_vein_pulses(
     mut v: ui.View<In>,
     edges: [GraphEdge],
     size: ui.Size,
+    pad_left: f32,
     z: f32,
     has_lineage: bool,
     lineage: Set<str>,
@@ -371,7 +376,7 @@ priv fn draw_vein_pulses(
             for i in from..to {
                 let e = active[i]
                 let on_path = !has_lineage || (lineage.contains(e.from_id) && lineage.contains(e.to_id))
-                let (p0, c0, mid, c1, p1) = s_curve(e, z)
+                let (p0, c0, mid, c1, p1) = s_curve(e, pad_left, z)
                 let (w_near, w_far) = vein_caliber(e.from_tier, z)
                 let ink = t.laid(pulse_base, if on_path { 0.95 } else { 0.30 })
                 let drift = ui.canvas.Drift.Slide { period_ns: VEIN_PERIOD_NS }
@@ -393,19 +398,19 @@ priv fn vein_caliber(from_tier: u32, z: f32) -> (f32, f32) {
     }
 }
 
-/// Smooth C1-continuous S-curve geometry from parent right port to child left port.
-priv fn s_curve(e: GraphEdge, z: f32) -> (ui.canvas.Pt, ui.canvas.Pt, ui.canvas.Pt, ui.canvas.Pt, ui.canvas.Pt) {
-    let (x0, y0) = (e.from_x * z, e.from_y * z)
-    let (x1, y1) = (e.to_x * z, e.to_y * z)
+/// Smooth C1-continuous top-to-bottom S-curve geometry from parent bottom-center to child top-center.
+priv fn s_curve(e: GraphEdge, pad_left: f32, z: f32) -> (ui.canvas.Pt, ui.canvas.Pt, ui.canvas.Pt, ui.canvas.Pt, ui.canvas.Pt) {
+    let (x0, y0) = (pad_left + e.from_x * z, e.from_y * z)
+    let (x1, y1) = (pad_left + e.to_x * z, e.to_y * z)
     let mx = (x0 + x1) * 0.5
     let my = (y0 + y1) * 0.5
-    (ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(mx, y0), ui.canvas.Pt.new(mx, my), ui.canvas.Pt.new(mx, y1), ui.canvas.Pt.new(x1, y1))
+    (ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x0, my), ui.canvas.Pt.new(mx, my), ui.canvas.Pt.new(x1, my), ui.canvas.Pt.new(x1, y1))
 }
 
 // --- Positioned Obsidian Forge Node Cards ---
 
-priv fn draw_node(mut v: ui.View<In>, node: GraphNode, z: f32, is_focus: bool, is_hovered: bool, in_lineage: bool, disabled: bool, t: kit.Theme) {
-    let (x, y, w, h) = (node.x * z, node.y * z, node.w * z, node.h * z)
+priv fn draw_node(mut v: ui.View<In>, node: GraphNode, pad_left: f32, z: f32, is_focus: bool, is_hovered: bool, in_lineage: bool, disabled: bool, t: kit.Theme) {
+    let (x, y, w, h) = (pad_left + node.x * z, node.y * z, node.w * z, node.h * z)
     let opacity: f32 = if in_lineage { 1.0 } else { 0.42 }
     let border_color: ui.Color = if is_focus {
         t.color(if node.status.is_active() { .Live } else { .SelectionBorder })
