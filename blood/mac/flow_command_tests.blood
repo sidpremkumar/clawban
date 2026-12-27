@@ -138,19 +138,46 @@ test "nothing is heard while the window is closed or something else is asked" {
     assert !r.a.window.command.bar.is_open() && r.a.window.side.on is .Home
 }
 
-test "at rest the bar is along the bottom, beside a box to write in it is small and off that box, and over an app it is gone" {
+fn command_pill_id() -> ui.Id { ui.key("mac").child("screens").child("rest").child("bar").child("command_pill").child("place").child("all") }
+
+test "at rest the bar is along the bottom, beside a box to write in it sits in the top bar off composers and questions, and over an app it is gone" {
     let r = at_home()
     assert r.a.window.rests() == .Bar && r.says("Clawban: Go anywhere")
     r.jumps("Water the beds by themselves")
     assert r.a.window.rests() == .Pill && r.a.window.work.screen.open is .Some(.Mission { .. })
     for (w, h) in [(1280.0f32, 800.0f32), (960.0, 700.0), (1600.0, 1000.0)] {
         r.sized(w, h)
-        let (.Some(pill), .Some(box)) = (r.w.rect_of(ui.key("mac").child("command_pill").child("place").child("all")), r.w.rect_of(r.a.window.work.screen.composer_id())) else { assert false; return }
-        assert pill.x >= 0.0 && pill.x + pill.w <= w && pill.y + pill.h <= h
+        let (.Some(pill), .Some(box)) = (r.w.rect_of(command_pill_id()), r.w.rect_of(r.a.window.work.screen.composer_id())) else { assert false; return }
+        assert pill.x >= 0.0 && pill.x + pill.w <= w && pill.y >= 0.0 && pill.y + pill.h <= kit.TOP_BAR + 1.0
         assert pill.x >= box.x + box.w || pill.x + pill.w <= box.x || pill.y >= box.y + box.h || pill.y + pill.h <= box.y
     }
+    r.press("Clawban")
+    assert r.a.window.command.bar.is_open()
+    r.hear(.Command { what: .Close })
     r.hear(.Do { it: .ToggleWorkshop })
     assert r.a.window.rests() == .Away
+}
+
+test "in a chat panel with a composer or a T3 question, the Clawban button stays in the top bar clear of the send button and question form" {
+    let r = rig()
+    r.page(boards(1))
+    r.board(1)
+    let room = r.a.window.panel.room_id()
+    let foot_id = room.child("foot").child("chat")
+    let send_id = foot_id.child("write").child("middle").child("box").child("in").child("tools").child("send").child("press")
+    assert r.a.window.rests() == .Pill
+    for (w, h) in [(1280.0f32, 800.0f32), (960.0, 700.0)] {
+        r.sized(w, h)
+        let (.Some(pill), .Some(foot), .Some(send)) = (r.w.rect_of(command_pill_id()), r.w.rect_of(foot_id), r.w.rect_of(send_id)) else { assert false; return }
+        assert pill.y + pill.h <= kit.TOP_BAR + 1.0 && pill.x + pill.w <= w
+        assert pill.y + pill.h <= foot.y && pill.y + pill.h <= send.y
+    }
+    // A pending T3 question replaces the composer with a form whose "Send answer" button sits in the bottom right.
+    r.chat(1, [entry("a", .Agent, "The pier is ready.")], [data.Request { id: "q", kind: .Question, text: "Which database?" }])
+    let reply_id = foot_id.child("form").child("middle").child("acts").child("row-0").child("reply").child("press")
+    let (.Some(pill), .Some(foot)) = (r.w.rect_of(command_pill_id()), r.w.rect_of(foot_id)) else { assert false; return }
+    assert r.says("Send answer") && pill.y + pill.h <= kit.TOP_BAR + 1.0 && pill.y + pill.h <= foot.y
+    if r.w.rect_of(reply_id) is .Some(reply) { assert pill.y + pill.h <= reply.y }
 }
 
 test "what was to be done is there again after a new start, and nothing of a question is kept" {
