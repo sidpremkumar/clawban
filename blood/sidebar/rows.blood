@@ -12,6 +12,10 @@ namespace sidebar
     Work
     /// Every pull request to review.
     Pulls
+    /// Live multi-board agent topology graph.
+    Graph
+    /// Live app workbench with Option X-Ray and checks.
+    Workshop
     /// The boards in no section. The user knows a board as a project, also two of one repo.
     Boards
     Add
@@ -38,7 +42,7 @@ priv fn is_loose(page: data.BoardsPage, b: data.BoardRow) -> bool { !b.completed
 
 /// The rows that scroll: the top places, and the open boards in their groups.
 fn upper(page: data.BoardsPage, reviews_enabled: bool = true) -> Vec<Row> {
-    let out: Vec<Row> = if reviews_enabled { [.Home, .Work, .Pulls, .Boards] } else { [.Home, .Work, .Boards] }
+    let out: Vec<Row> = if reviews_enabled { [.Home, .Work, .Pulls, .Graph, .Workshop, .Boards] } else { [.Home, .Work, .Graph, .Workshop, .Boards] }
     boards(page, .None, mut out, { b => is_loose(page, b) && !b.linear })
     out.push(.Add)
     let before = out.len()
@@ -79,6 +83,8 @@ fn Row.key(r: Row, page: data.BoardsPage) -> str {
         .Home => "home"
         .Work => "work"
         .Pulls => "pulls"
+        .Graph => "graph"
+        .Workshop => "workshop"
         .Add => "add"
         .Boards => "boards"
         .Linear => "linear"

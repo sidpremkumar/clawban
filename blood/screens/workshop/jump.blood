@@ -14,6 +14,7 @@ pub enum JumpAction {
     OpenUrl { url: str }, OpenRepo { path: str }, PickRepo, OpenAddress, DelayResponse { ms: u64 }
     CompareWithBase, ToggleTimeStrip, TogglePinMode, ToggleHttpMode
     OpenInspector { tab: Inspector }, CloseSurface, StopWorld { id: data.WorldId }, FilterAgents
+    OpenWorkshopGuide, SetupWorkshopWithAgent
 }
 
 pub struct JumpBoard { pub id: base.Id<base.of.Board>, pub name: str, pub open: u32 = 0 }
@@ -257,6 +258,8 @@ priv fn contextual_workshop_actions(ctx: JumpContext) -> Vec<JumpResult> {
         JumpResult { category: "Action", title: "Find Agent", subtitle: "List agents across boards", badge: "Agents", score: 72, action: .FilterAgents }
         JumpResult { category: "Action", title: "Open repository…", subtitle: "Pick a repository folder for Workshop", score: 70, action: .PickRepo }
         JumpResult { category: "Action", title: "Open Address…", subtitle: "Edit target URL", shortcut: "⌘L", score: 69, action: .OpenAddress }
+        JumpResult { category: "Guide", title: "Workshop & X-Ray guide", subtitle: "Interactive tutorial for Workshop setup, Option X-Ray, and checks", badge: "Tutorial", score: 68, action: .OpenWorkshopGuide }
+        JumpResult { category: "Action", title: "Set up Workshop & X-Ray with agent", subtitle: "Agentic setup: configure .clawban/workshop.json and OpenTelemetry X-Ray", badge: "Agent", score: 68, action: .SetupWorkshopWithAgent }
     ]
     if ctx.on_workshop && ctx.can_back {
         out.push(JumpResult { category: "Navigation", title: "Back to ${if ctx.back_label.is_empty() { "Origin" } else { ctx.back_label }}", subtitle: "Your apps keep running", shortcut: "⌥⌘W", score: 75, action: .BackToOrigin })

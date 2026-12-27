@@ -68,7 +68,7 @@ pub fn Command.takes_long(command: Command) -> bool {
         }
         // The user signs in, in the browser, or gives it up. A key is tried first, and put away outside the boards.
         .App(what) => match what {
-            .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } | .Voice { .. } => true
+            .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .AddRepo { .. } | .FindSetting { .. } | .AssistBar { .. } | .FetchIcon { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } | .Voice { .. } => true
             .Set { .. } | .Persona(_) | .SaveAgain | .Look { .. } | .Open { .. } | .Navigate { .. } | .Reread { .. } | .MorePulls { .. } => false
         }
         // A project in Linear, an icon from the web, or worktrees.
@@ -315,7 +315,7 @@ pub fn Seat.name(seat: Seat) -> str { match seat { .Captain => "captain", .Minio
 
 /// The version of what coordinators are told when they start. It goes up when that says something else. A thread that knows an
 /// earlier one, or none, is sent the whole once.
-pub const INSTRUCTIONS: u32 = 28
+pub const INSTRUCTIONS: u32 = 29
 
 @derive(std.Json, Eq) pub enum CrewCommand {
     Start { board: base.Id<base.of.Board>, seat: Seat, how: Start }
@@ -625,9 +625,36 @@ pub const NO_HEX: str = "Blood Hex wasn't found. Get Hex 4 from anoma.ly/hex/blo
     /// Asks the user's Claude Code which sections of the settings fit these words; `notes` has their ids. Only the app sends it, when the
     /// user presses the button.
     FindSetting { words: str }
+    /// Asks the user's Claude Code (Haiku, no tools) to answer a freeform question or draft an action for the Clawban bar, using only the
+    /// workspace snapshot the engine already holds. `notes` has one JSON [[BarReply]]. Only the app sends it, never a voice proposal.
+    AssistBar { words: str, @std.Json(omit_empty: true) here: Option<base.Id<base.of.Board>> = .None }
     /// Fetches the picture at an address in the web, to look at before it is a board's icon. `notes` has the path of a copy, which stays for a
     /// week. Only the app sends it, when the user presses the button.
     FetchIcon { url: str }
+}
+
+/// What the bar's Haiku fallback suggests for a freeform query. Never executes anything by itself: the bar shows an answer or turns a
+/// proposed action into a draft that the user must confirm.
+@derive(std.Json, Eq)
+pub struct BarReply {
+    /// One of `"answer"`, `"add_card"`, `"start_agent"`, `"tell"`, `"go"`, `"unknown"`.
+    pub kind: str = "unknown"
+    /// Concise answer text for `"answer"` or `"unknown"`.
+    @std.Json(omit_empty: true) pub answer: str = ""
+    /// Proposed card title for `"add_card"` or `"start_agent"`.
+    @std.Json(omit_empty: true) pub title: str = ""
+    /// Proposed card notes or agent prompt for `"add_card"` or `"start_agent"`.
+    @std.Json(omit_empty: true) pub notes: str = ""
+    /// Target board id, validated against real active boards in the engine.
+    @std.Json(omit_empty: true) pub board_id: Option<base.Id<base.of.Board>> = .None
+    /// Target column id on `board_id`, validated against real columns in the engine.
+    @std.Json(omit_empty: true) pub column_id: Option<base.Id<base.of.Column>> = .None
+    /// Target card id, validated against real cards in the engine.
+    @std.Json(omit_empty: true) pub card_id: Option<base.Id<base.of.Card>> = .None
+    /// Proposed message text for `"tell"`.
+    @std.Json(omit_empty: true) pub message: str = ""
+    /// Target place for `"go"`: `"home"`, `"work"`, `"reviews"`, `"settings"`, `"board"`, `"card"`.
+    @std.Json(omit_empty: true) pub place: str = ""
 }
 
 /// What happened on a card between two looks, and wasn't so already when Clawban began to look. Who hears of it, and in which

@@ -377,10 +377,10 @@ test "a review queue handles disabled reviews and loading more chunks" {
     let _ = p.edits()
     p.press("Load more")
     assert p.edits().1 == "more" && p.a.s.is_loading_more
-    p.a.s.enabled = false
+    p.a.s.turn(false)
     p.w.invalidate()
     p.settle()
-    assert p.a.s.reads().is_empty() && p.says("Reviews are turned off")
+    assert p.a.s.reads().is_empty() && p.a.s.row_count() == 0 && p.says("Reviews are turned off")
     p.press("Enable Reviews")
     assert p.edits().1 == "do 0"
 }

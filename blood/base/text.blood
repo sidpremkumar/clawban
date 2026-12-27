@@ -65,6 +65,13 @@ priv const LETTERS: str = "aaaaaaaaacccccdeeeeeeeeegggghiiiiiiiijklllnnnnooooooo
 /// None of `ACCENTED` is this far on, so other scripts and emoji needn't be looked up.
 priv const PAST_ACCENTED: u32 = 0x220
 
+/// The words of a text as they are compared: small letters, no accents, no signs.
+pub fn words_of(text: str) -> Vec<str> {
+    let plain: str = ""
+    for c in bare(text).chars() { if std.text.is_alphanumeric(c) { plain.push_char(c) } else { plain.push(" ") } }
+    [word.clone() for word in plain.split_whitespace()]
+}
+
 /// Trimmed, lowercase, and without the accents of Latin letters.
 pub fn bare(text: str) -> str {
     let out: str = ""

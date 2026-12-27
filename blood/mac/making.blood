@@ -76,24 +76,36 @@ fn Making.mint(mut m: Making) needs { std.sys.Random } {
 
 /// Opens New Session for the board on show, whose card goes into `column`, or shows the one that is open. It gives why it can't.
 fn Window.new_session(mut w: Window, column: Option<base.Id<base.of.Column>>, t: kit.Theme) -> str {
+    if !w.making.session.is_empty() || w.side.on is .Board(_) {
+        let page: Option<data.BoardPage> = if w.page is .Some((page, _)) { .Some(page.clone()) } else { .None }
+        return w.new_session_on(page, column, t)
+    }
+    w.new_board("", t)
+}
+
+/// The same for `page`, from any screen. `prompt` is there to be read and changed, below what the user had written before and not sent.
+fn Window.new_session_on(mut w: Window, page: Option<data.BoardPage>, column: Option<base.Id<base.of.Column>>, t: kit.Theme, prompt: str = "") -> str {
     if !w.making.session.is_empty() {
         w.making.on_board = false
-        for s in mut w.making.session { s.on(.Focus, mut ui.Cmds.new<screens.session.In>()) }
+        for s in mut w.making.session {
+            if prompt.trim() != "" { s.adds(prompt) }
+            s.on(.Focus, mut ui.Cmds.new<screens.session.In>())
+        }
         return ""
     }
-    if !(w.side.on is .Board(_)) { return w.new_board("", t) }
-    let (.Some((page, _)), .Some(settings)) = (w.page.clone(), w.making.settings.clone()) else { return "The board is still opening." }
+    let (.Some(there), .Some(settings)) = (page.clone(), w.making.settings.clone()) else { return "The board is still opening." }
     // What a fault left is for the card it had, so its start can't make a second one.
-    let kept = w.making.kept.sessions.view_of().find_index({ one => one.board == page.board.id })
+    let kept = w.making.kept.sessions.view_of().find_index({ one => one.board == there.board.id })
     let back: Option<screens.session.Unsent> = if kept is .Some(at) { w.making.kept.sessions.try_remove(at) } else { .None }
     let of: Option<base.Id<base.of.Card>> = if back is .Some(one) { .Some(one.card) } else { std.mem.replace(mut w.making.card, .None) }
     let .Some(card) = of else { return "macOS gave no random number, so there is no new card." }
     let into = column
-    if back is .Some(one) && into is .None && page.board.columns.any({ has => one.column == .Some(has.value.id) }) { into = one.column }
+    if back is .Some(one) && into is .None && there.board.columns.any({ has => one.column == .Some(has.value.id) }) { into = one.column }
     w.making.on_board = false
-    w.making.session.push(screens.session.Session.new(making_id().child("session").child("new"), SESSION_SLOT, card, page, into, settings, t, making_id().child("session").child("over")))
+    w.making.session.push(screens.session.Session.new(making_id().child("session").child("new"), SESSION_SLOT, card, there, into, settings, t, making_id().child("session").child("over")))
     for s in mut w.making.session { s.files = w.making.files }
     if back is .Some(one) { for s in mut w.making.session { s.bring_back(one.prompt, one.pictures) } }
+    if prompt.trim() != "" { for s in mut w.making.session { s.adds(prompt) } }
     ""
 }
 
@@ -196,7 +208,10 @@ fn Window.making_went(mut w: Window, n: u64, how: Ended) -> bool {
 /// The pages that the sheet waits for.
 fn Making.reads(m: Making) -> Vec<data.Read> {
     let out: Vec<data.Read> = [.Sources(what.clone()) for what in m.lists]
-    for s in m.session { if s.looks_for() is .Some(prompt) { out.push(.Sessions(prompt)) } }
+    for s in m.session {
+        out.push(.Board(s.board_id()))
+        if s.looks_for() is .Some(prompt) { out.push(.Sessions(prompt)) }
+    }
     out
 }
 
@@ -325,6 +340,14 @@ priv fn Mac.end_making(mut a: Mac) {
 fn Mac.make(mut a: Mac, on_board: bool, project: str, mut cmds: ui.Cmds<Msg>, column: Option<base.Id<base.of.Column>> = .None) {
     a.window.finds.close()
     let why = if on_board { a.window.new_board(project, a.theme) } else { a.window.new_session(column, a.theme) }
+    if why != "" { a.show(kit.Toast { mood: .Info, title: why.clone(), key: "later" }, mut cmds) }
+}
+
+/// Opens New Session for a chosen board and column, prefilled with `prompt`, from the Clawban bar and from Graph.
+fn Mac.make_session_for(mut a: Mac, board: base.Id<base.of.Board>, column: Option<base.Id<base.of.Column>>, prompt: str, mut cmds: ui.Cmds<Msg>) {
+    a.window.finds.close()
+    let page: Option<data.BoardPage> = if a.window.page is .Some((on, _)) && on.board.id == board { .Some(on.clone()) } else if a.window.command.bar.known.pages.find({ p => p.board.id == board }) is .Some(known) { .Some(known.clone()) } else { a.window.graph.screen.board_page(board) }
+    let why = a.window.new_session_on(page, column, a.theme, prompt)
     if why != "" { a.show(kit.Toast { mood: .Info, title: why.clone(), key: "later" }, mut cmds) }
 }
 

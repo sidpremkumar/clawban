@@ -64,7 +64,8 @@ priv fn draw_words(mut v: ui.View<In>, s: Tour, t: kit.Theme) {
     if !(s.step is .SetUp) { return }
     v.row("bar-row", ui.Box { w: .Fill, gap: 10.0, align: .Center, pad: ui.Insets { top: 6.0 } }) { mut v =>
         kit.button(mut v, "folder", if s.folder == "" { "Pick a Repo Folder…" } else { "${kit.text.file_name(s.folder)}" }, kit.ButtonLook { icon: if s.folder == "" { "folder" } else { "checkmark" }, tip: s.folder.clone(), room: t.scaled(260.0) }, t, .PickFolder)
-        v.text("why", if s.folder == "" { "Or go straight in. ⌘K gets you anywhere." } else { "It becomes your next project." }, t.words(mut v, .Meta, .TextFaint))
+        kit.button(mut v, "workshop", "Workshop & X-Ray Guide", kit.ButtonLook { kind: .Plain, icon: "wrench.and.screwdriver", tip: "Agentic app setup and Option X-Ray walkthrough" }, t, .Workshop)
+        if s.folder != "" { v.text("why", "It becomes your next project.", t.words(mut v, .Meta, .TextFaint)) }
     }
     draw_section(mut v, s, t)
 }

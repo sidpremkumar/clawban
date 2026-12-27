@@ -161,13 +161,21 @@ priv fn Rig.canvas(r: Rig) -> str {
 }
 
 /// What this item of the menu bar sends, for those that the cases choose.
-priv fn chosen(path: str) -> Option<Command> {
+priv fn chosen(path: str, w: Window) -> Option<Command> {
     match path {
         "View/Theme/Dark" => .Some(.Look { mode: .Dark }), "View/Theme/Light" => .Some(.Look { mode: .Light }), "View/Toggle Sidebar" => .Some(.ToggleSidebar)
         "File/New T3 Session or Board…" => .Some(.NewTask), "File/New Board…" => .Some(.NewBoard), "Board/Shipping Yard" => .Some(.ToggleShippingYard)
         "Clawban/Settings…" => .Some(.Settings), "Board/Board Settings…" => .Some(.BoardSettings), "Board/The Bridge" => .Some(.ToggleBridge)
-        "Board/Pull Requests" => .Some(.PullRequests), "Board/Clawban…" => .Some(.Clawban), "Board/Workshop" => .Some(.ToggleWorkshop), "Board/Back" => .Some(.Back), "Board/Find Agent…" => .Some(.FindAgent), "Help/Diagnostics" => .Some(.Diagnostics)
-        "Help/Getting Started" => .Some(.GettingStarted), _ => .None
+        "Board/Pull Requests" => .Some(.PullRequests), "Board/Graph" => .Some(.Graph), "Board/Clawban…" => .Some(.Clawban), "Board/Workshop" => .Some(.ToggleWorkshop), "Board/Back" => .Some(.Back), "Board/Find Agent…" => .Some(.FindAgent), "Help/Diagnostics" => .Some(.Diagnostics)
+        "Help/Getting Started" => .Some(.GettingStarted)
+        _ => {
+            let name = path.strip_prefix("View/Theme/") ?? ""
+            if name != "" {
+                let state = MenuState {}
+                w.set_themes(mut state)
+                if state.themes.view_of().find_index({ one => one == name }) is .Some(at) { .Some(.Theme { at: .Some(at) }) } else { .None }
+            } else { .None }
+        }
     }
 }
 
@@ -204,6 +212,7 @@ priv fn missed(cases: Vec<str>) -> str needs { std.sys.Host, engine.Codes, std.t
             defer std.r#test.TempDir.close_quiet(move dir)
             let socket = dir.join(engine.SOCKET)?
             if script.contains("\nengine full\n") { std.sys.write_text(dir.join("missions.json")?, std.sys.Fs.read_text("scripts/drive/cases/mac/missions.json")?)? }
+            if script.contains("\ngraph\n") { std.sys.write_text(dir.join("graph")?, "")? }
             if script.contains("\nengine reviews\n") { std.sys.write_text(dir.join("bare")?, "")? }
             if script.contains("\nengine pulls\n") || script.contains("\nengine reviews\n") { std.sys.write_text(dir.join("pulls.json")?, std.sys.Fs.read_text("scripts/drive/cases/mac/pulls.json")?.replace("\"wait\": 2", "\"wait\": 0"))? }
             if script.contains("\nengine flow\n") { std.sys.write_text(dir.join("flow.json")?, std.sys.Fs.read_text("scripts/drive/cases/mac/flow.json")?)? }
@@ -235,7 +244,7 @@ priv fn missed(cases: Vec<str>) -> str needs { std.sys.Host, engine.Codes, std.t
                         _ => true
                     }
                     if !is_there { missing.push("$case: $line") }
-                    if what == "menu" && chosen(words) is .Some(it) { r.hear(.Do { it }) }
+                    if what == "menu" && chosen(words, r.a.window) is .Some(it) { r.hear(.Do { it }) }
                     // The window has a fence at hand for each question.
                     if line == "press Start" { provide { std.sys.Random.Live } { r.a.window.pulls.mint() } }
                     if is_there && what == "press" { r.press("$words, ") }
@@ -246,7 +255,7 @@ priv fn missed(cases: Vec<str>) -> str needs { std.sys.Host, engine.Codes, std.t
                     }
                     if what == "heard" { r.hear(.Voice { what: .Heard(words.clone()) }) }
                     if what == "type" && case == "flow-command" { r.types_bar(words) } else if what == "type" && case == "flow-memory" { r.types_memory(words) } else if what == "type" && case == "flow-work" { r.hear(.Work { what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: words.clone() } } } }) } else if what == "type" && case == "flow-reviews" { r.writes_review(words) } else if what == "type" { r.writes(words) }
-                    if what == "size" && case == "flow-work" { let to = words.split(" "); r.sized((std.num.parse_u64(to[0]) ?? 0).to_f32(), (std.num.parse_u64(to[1]) ?? 0).to_f32()) }
+                    if what == "size" && (case == "flow-work" || case == "inbox" || case == "panes" || case == "flow-graph") { let to = words.split(" "); r.sized((std.num.parse_u64(to[0]) ?? 0).to_f32(), (std.num.parse_u64(to[1]) ?? 0).to_f32()) }
                     if what == "wheel" && is_sized {
                         let at: Vec<f32> = [(std.num.parse_i64(one) ?? 0).to_f32() for one in words.split(" ")]
                         // Down is less than 0 for a mouse.
@@ -352,5 +361,10 @@ test "each item, button and word that the window case of the Clawban bar asks fo
 
 test "each item, button and word that the window case of What Clawban Knows asks for is there with the made-up engine, and what is forgotten is in no file" {
     let gone = provide { std.sys.Host, engine.Codes } { missed(["flow-memory"])? }
+    std.test.assert_eq(gone, gone == "", true)
+}
+
+test "each item, button and word that the window case of Graph asks for is there with the made-up engine" {
+    let gone = provide { std.sys.Host, engine.Codes } { missed(["flow-graph"])? }
     std.test.assert_eq(gone, gone == "", true)
 }

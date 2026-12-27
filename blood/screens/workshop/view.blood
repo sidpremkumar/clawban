@@ -77,6 +77,7 @@ pub fn draw_world_bar_inner(mut v: ui.View<In>, key: str, s: Screen, show_title:
             let next_tab = if open { Inspector.None } else { s.last_inspector }
             kit.button(mut v, "inspector_toggle", "Inspector", kit.ButtonLook { kind: .Plain, on: .Some(open), tint: if open { .Some(t.shade(.Cyan)) } else { .None }, icon: "sidebar.right", tip: "Toggle Inspector drawer" }, t, .ToggleInspector { tab: next_tab })
         }
+        kit.icon_button(mut v, "guide_btn", "Workshop guide", "questionmark.circle", kit.ButtonLook { on: .Some(s.guide_open), tip: "Workshop & X-Ray walkthrough" }, t, .OpenGuide)
         kit.icon_button(mut v, "overflow", "Workshop menu", "ellipsis", kit.ButtonLook { on: .Some(s.bar_menu is .Overflow), tip: "More Workshop actions" }, t, .ToggleBarMenu { menu: .Overflow })
     }
 }
@@ -96,6 +97,7 @@ pub fn draw_body(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
         // Contextual single-row banners ONLY when needed (0pt on healthy live worlds).
         draw_crash_banner(mut v, s, t)
         draw_boot_progress(mut v, s, t)
+        draw_setup_banner(mut v, s, t)
         draw_multiverse_bar(mut v, s, t)
         if !s.missing_recipe_repo.is_empty() { draw_missing_recipe_notice(mut v, s.missing_recipe_repo, t) }
         if !s.url_error.is_empty() { draw_error(mut v, s.url_error, t) }
@@ -127,8 +129,9 @@ priv fn draw_missing_recipe_notice(mut v: ui.View<In>, repo: str, t: kit.Theme) 
     let style = v.style(ui.Style { bg: .Some(t.laid(t.shade(.Amber), 0.10)), pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_XS) })
     v.row("missing_recipe", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM, style }) { mut v =>
         kit.symbol(mut v, "mr_icon", "doc.questionmark", t.icon(.Meta), t.color(.AmberText))
-        v.text("mr_msg", "Clawban doesn't know how to start ${short_repo_name(repo)}. Add clawban-workshop.json or .clawban/workshop.json, or paste a running URL.", t.words(mut v, .Meta, .AmberText))
+        v.text("mr_msg", "Clawban doesn't know how to start ${short_repo_name(repo)} yet. Let an agent set up Workshop & X-Ray, or paste a running URL.", t.words(mut v, .Meta, .AmberText))
         v.space()
+        kit.button(mut v, "mr_agent_setup", "Set up with agent", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)), icon: "sparkles" }, t, .StartAgentSetup { repo: repo.clone(), goal: .Full })
         kit.button(mut v, "mr_addr", "Open Address ⌘L", kit.ButtonLook { kind: .Plain }, t, .OpenTransient { what: .Address })
         kit.button(mut v, "mr_dismiss", "Dismiss", kit.ButtonLook { kind: .Bare }, t, .DismissRecipeNotice)
     }
@@ -201,6 +204,7 @@ priv fn draw_empty_state(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
                 }
             }
         }
+        draw_quick_start(mut v, s, t)
     }
 }
 
@@ -306,6 +310,10 @@ pub fn draw_over(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
         draw_asked(mut v, key, s, "Start this app?", 600.0, "Approve and start", t, .DismissApproval, .ApproveBoot)
         return
     }
+    if s.guide_open {
+        draw_guide_sheet(mut v, key, s, t)
+        return
+    }
     match s.transient {
         .Address => { draw_address_transient(mut v, key, s, t); return }
         .None | .Jump | .Approval => ()
@@ -395,6 +403,8 @@ priv fn draw_overflow_menu(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme
         }
         kit.rule(mut v, "ov_r1", t, .Hairline)
         kit.button(mut v, "ov_learn", "Look through this repository", kit.ButtonLook { kind: .Bare, icon: "sparkles" }, t, .StartLearn)
+        kit.button(mut v, "ov_agent_setup", "Set up Workshop & X-Ray with agent", kit.ButtonLook { kind: .Bare, icon: "wand.and.stars" }, t, .StartAgentSetup {})
+        kit.button(mut v, "ov_guide", "Workshop & X-Ray guide", kit.ButtonLook { kind: .Bare, icon: "questionmark.circle" }, t, .OpenGuide)
         kit.button(mut v, "ov_graph", "What Clawban knows", kit.ButtonLook { kind: .Bare, icon: "map" }, t, .SetInspector { tab: .Graph })
         kit.button(mut v, "ov_conn", "Connections", kit.ButtonLook { kind: .Bare, icon: "cable.connector" }, t, .SetInspector { tab: .Connections })
         kit.button(mut v, "ov_proof", "Checks", kit.ButtonLook { kind: .Bare, icon: "checkmark.seal" }, t, .SetInspector { tab: .Proof })

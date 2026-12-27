@@ -138,19 +138,46 @@ test "nothing is heard while the window is closed or something else is asked" {
     assert !r.a.window.command.bar.is_open() && r.a.window.side.on is .Home
 }
 
-test "at rest the bar is along the bottom, beside a box to write in it is small and off that box, and over an app it is gone" {
+fn command_pill_id() -> ui.Id { ui.key("mac").child("screens").child("rest").child("bar").child("command_pill").child("place").child("all") }
+
+test "at rest the bar is along the bottom, beside a box to write in it sits in the top bar off composers and questions, and over an app it is gone" {
     let r = at_home()
     assert r.a.window.rests() == .Bar && r.says("Clawban: Go anywhere")
     r.jumps("Water the beds by themselves")
     assert r.a.window.rests() == .Pill && r.a.window.work.screen.open is .Some(.Mission { .. })
     for (w, h) in [(1280.0f32, 800.0f32), (960.0, 700.0), (1600.0, 1000.0)] {
         r.sized(w, h)
-        let (.Some(pill), .Some(box)) = (r.w.rect_of(ui.key("mac").child("command_pill").child("place").child("all")), r.w.rect_of(r.a.window.work.screen.composer_id())) else { assert false; return }
-        assert pill.x >= 0.0 && pill.x + pill.w <= w && pill.y + pill.h <= h
+        let (.Some(pill), .Some(box)) = (r.w.rect_of(command_pill_id()), r.w.rect_of(r.a.window.work.screen.composer_id())) else { assert false; return }
+        assert pill.x >= 0.0 && pill.x + pill.w <= w && pill.y >= 0.0 && pill.y + pill.h <= kit.TOP_BAR + 1.0
         assert pill.x >= box.x + box.w || pill.x + pill.w <= box.x || pill.y >= box.y + box.h || pill.y + pill.h <= box.y
     }
+    r.press("Clawban")
+    assert r.a.window.command.bar.is_open()
+    r.hear(.Command { what: .Close })
     r.hear(.Do { it: .ToggleWorkshop })
     assert r.a.window.rests() == .Away
+}
+
+test "in a chat panel with a composer or a T3 question, the Clawban button stays in the top bar clear of the send button and question form" {
+    let r = rig()
+    r.page(boards(1))
+    r.board(1)
+    let room = r.a.window.panel.room_id()
+    let foot_id = room.child("foot").child("chat")
+    let send_id = foot_id.child("write").child("middle").child("box").child("in").child("tools").child("send").child("press")
+    assert r.a.window.rests() == .Pill
+    for (w, h) in [(1280.0f32, 800.0f32), (960.0, 700.0)] {
+        r.sized(w, h)
+        let (.Some(pill), .Some(foot), .Some(send)) = (r.w.rect_of(command_pill_id()), r.w.rect_of(foot_id), r.w.rect_of(send_id)) else { assert false; return }
+        assert pill.y + pill.h <= kit.TOP_BAR + 1.0 && pill.x + pill.w <= w
+        assert pill.y + pill.h <= foot.y && pill.y + pill.h <= send.y
+    }
+    // A pending T3 question replaces the composer with a form whose "Send answer" button sits in the bottom right.
+    r.chat(1, [entry("a", .Agent, "The pier is ready.")], [data.Request { id: "q", kind: .Question, text: "Which database?" }])
+    let reply_id = foot_id.child("form").child("middle").child("acts").child("row-0").child("reply").child("press")
+    let (.Some(pill), .Some(foot)) = (r.w.rect_of(command_pill_id()), r.w.rect_of(foot_id)) else { assert false; return }
+    assert r.says("Send answer") && pill.y + pill.h <= kit.TOP_BAR + 1.0 && pill.y + pill.h <= foot.y
+    if r.w.rect_of(reply_id) is .Some(reply) { assert pill.y + pill.h <= reply.y }
 }
 
 test "what was to be done is there again after a new start, and nothing of a question is kept" {
@@ -321,4 +348,55 @@ test "voice phrases jump to Reviews, open Settings -> Voice, and open Workshop r
     r.hear(.Voice { what: .Heard("open Workshop") })
     assert r.a.window.side.on is .Workshop && !r.a.window.prefs.is_open()
     assert !r.a.window.orders.any({ o => o is .Workshop(.BootWorld { .. }) })
+}
+
+test "making a new card from Home picks a board inline, and Start Agent hands off to New Session with the prompt prefilled" {
+    let r = at_home()
+    r.a.window.making.card = .Some(number(77))
+    let col_todo: base.Id<base.of.Column> = number<base.of.Column>(21)
+    r.brings(.Board(samples.beds_board()), .Board(data.BoardPage {
+        board: data.Board {
+            id: samples.beds_board(), name: "Garden", sort_order: json.Order {}, created_at: base.Moment { ms: 0 }
+            columns: [json.keep(data.Column { id: col_todo, name: "To Do", role: .Todo })]
+        }
+    }))
+    r.hear(.Do { it: .Clawban })
+    r.types_bar("make a new card Fix drip hose on Garden")
+    assert r.says("To: Garden") && r.says("Add Card") && r.says("Start Agent")
+    r.press("Start Agent")
+    assert !r.a.window.command.bar.is_open() && r.a.window.making.is_open() && !r.a.window.making.shows_form()
+    assert r.a.window.making.session[0].board_id() == samples.beds_board()
+    assert r.a.window.making.session[0].unsent() is .Some(it) && it.prompt == "Fix drip hose" && it.column == .Some(col_todo)
+}
+
+test "a freeform request in the bar sends AssistBar to the engine and turns its reply into a confirmable draft" {
+    let r = at_home()
+    r.hear(.Do { it: .Clawban })
+    r.types_bar("file a bug about the pump leaking")
+    r.enters_bar()
+    let orders = std.mem.replace(mut r.a.window.orders, [])
+    let assist_n: u64 = 0
+    for one in orders { if one is .Act { n, command: .App(.AssistBar { words, .. }), .. } && words == "file a bug about the pump leaking" { assist_n = n } }
+    assert assist_n != 0
+    let reply = data.BarReply { kind: "add_card", title: "Fix leaking pump", notes: "Check seals", board_id: .Some(samples.beds_board()) }
+    r.came(.Ended { n: assist_n, how: .Did(data.Answer { made: [], notes: [std.json.encode<data.BarReply>(reply)] }) })
+    assert r.says("To: Garden") && r.says("Add Card")
+    r.press("Add Card")
+    let sent = [one.clone() for one in r.a.window.orders if one is .Act { command: .Card(.Add { .. }), .. }]
+    assert sent.len() == 1
+}
+
+test "what was written in New Session and not sent stays above the words that come from the bar" {
+    let r = at_home()
+    r.a.window.making.card = .Some(number(77))
+    r.brings(.Board(samples.beds_board()), .Board(data.BoardPage { board: data.Board {
+        id: samples.beds_board(), name: "Garden", sort_order: json.Order {}, created_at: base.Moment { ms: 0 }
+        columns: [json.keep(data.Column { id: number<base.of.Column>(21), name: "To Do", role: .Todo })]
+    } }))
+    r.a.window.making.kept.sessions = [screens.session.Unsent { board: samples.beds_board(), card: number(78), prompt: "Count the roses", pictures: ["/p/rose.png"] }]
+    for (words, left) in [("Fix drip hose", "Count the roses\n\nFix drip hose"), ("Mend the gate", "Count the roses\n\nFix drip hose\n\nMend the gate")] {
+        r.a.make_session_for(samples.beds_board(), .None, words, mut ui.Cmds.new<Msg>())
+        assert r.a.window.making.session.len() == 1
+        assert r.a.window.making.session[0].unsent() is .Some(it) && it.prompt == left && it.pictures == ["/p/rose.png"] && it.card == number(78)
+    }
 }

@@ -319,3 +319,14 @@ test "what was said is in no log and in no order to the engine" {
     r.came(.Ended { n, how: did(["tarred-twine"]) })
     assert !r.leaks("tarred-twine")
 }
+
+test "an answer that is read aloud, or still to come, ends when the user dictates to a box" {
+    for in_session in [false, true] {
+        let r = at_box(in_session)
+        r.a.window.command.bar.speaks = true
+        r.a.window.command.bar.waits_answer = true
+        r.press(MIC)
+        assert r.a.window.chats.asks.any({ ask => ask is .Voice(.Hush) })
+        assert !r.a.window.command.bar.speaks && !r.a.window.command.bar.waits_answer && r.a.window.speaking.is_some()
+    }
+}

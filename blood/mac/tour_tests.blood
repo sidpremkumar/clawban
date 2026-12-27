@@ -75,6 +75,9 @@ test "Replay Tour in the bar opens it, and it leads Home, to the form with the p
     let r = replayed("No browser scavenger hunts.")
     r.press("⌘K, go anywhere")
     assert !r.a.window.tour.is_open() && r.a.window.command.bar.is_open()
+    let r = replayed("No browser scavenger hunts.")
+    r.press("Workshop & X-Ray Guide")
+    assert !r.a.window.tour.is_open() && (r.a.window.side.on is .Workshop) && r.a.window.workshop.screen.guide_open && r.a.window.workshop.screen.guide_step == 0
     // Settings lead to it too.
     let r = replayed("Hold ⌥. Watch it build.")
     r.hear(.Do { it: .Settings })

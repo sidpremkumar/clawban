@@ -206,7 +206,7 @@ priv fn check_asks_nothing(boards: data.Workspace, thread: base.TextId<base.of.T
         let .Some(agent) = kept.value.agent.clone() else { continue }
         if !agent.value.needs_input() || !has_thread(kept.value, thread) { continue }
         fail no_for(if agent.value.runs_in() == .Rex { "The Rex agent on that card is waiting for the user's answer in Rex. Don't answer or steer it." } else {
-            "The agent on that card is waiting for the user's answer to its question, so it can't take messages now. Read the question with clawban_read_agent, ask the user it with your question tool (same questions and options), then pass on exactly what they answer with clawban_answer_agent. Never answer it yourself."
+            "The agent on that card is waiting for the user's answer to its question, so it can't take messages now. The question waits in their Inbox, so don't ask it again. If they answer it in chat, pass on exactly what they said with clawban_answer_agent. Never answer it yourself."
         }, kept.value.title)
     }
 }

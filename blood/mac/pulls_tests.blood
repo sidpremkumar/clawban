@@ -551,4 +551,6 @@ test "disabling reviews hides the sidebar entry and stops reading AllPulls, and 
     settings.review.value.enabled = false
     r.reads_as(.Settings, .Settings(data.SettingsPage { settings }))
     assert !r.a.window.side.reviews_enabled && !r.a.window.reads.contains(.AllPulls) && r.says("Reviews are turned off")
+    // Nor does ⌘K find what was read before.
+    assert r.a.window.pulls.list.pulls().is_empty()
 }

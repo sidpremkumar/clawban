@@ -112,6 +112,18 @@ pub fn List.reads(s: List) -> Vec<data.Read> {
     if s.over is .Labels(pull) { [.AllPulls, .Sources(.PullLabels { pull: pull.clone() })] } else { [.AllPulls] }
 }
 
+/// Reviews were turned on or off. Off, nothing that was read before stays, neither here nor for ⌘K.
+pub fn List.turn(mut s: List, on: bool) {
+    if s.enabled == on { return }
+    s.enabled = on
+    if on { return }
+    s.page = .None
+    s.why = ""
+    s.is_reading = false
+    s.is_loading_more = false
+    s.gather()
+}
+
 /// Whether GitHub has another chunk of pull requests past what is loaded.
 fn List.has_more(s: List) -> bool { if s.page is .Some(page) { page.has_more } else { false } }
 

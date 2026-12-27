@@ -25,12 +25,13 @@ test "a mission mate is told of its own mission and no other" {
         let parts: Vec<str> = [
             "Offline mode", "(clawban://mission/${mission_id().text()})", "clawban://board/${board_id().text()}", "`clawban_post_to_board` {text}"
             "`clawban_mission_ask` {question, context, options}", "never message", "## Proof", "can run up to 7 in parallel"
+            "`AskUserQuestion`, `request_user_input`, or `ask_question`", "never plain chat text"
             "Phase: Plan. Autonomy: Run to the end.", "- D1 When do edits sync? -> When back online", "No canvas yet"
         ]
         assert missing(told, parts) == []
         assert told.ends_with("For every board:\nBe brief.\n\nFor this board:\nLabel PRs.")
         // Nothing of another mission, of taking over, or left unfilled.
-        for other in ["Faster trail search", "taking this mission over", "{{", "Stages:"] { assert !told.contains(other) }
+        for other in ["Faster trail search", "taking this mission over", "{{", "Stages:", "ask the user in this chat"] { assert !told.contains(other) }
         assert told.contains("Rex terminal panes") == is_rex
         // Every tool it names is on the list.
         let known: Vec<str> = prompts.tools()

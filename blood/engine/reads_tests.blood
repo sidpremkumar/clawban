@@ -127,6 +127,14 @@ test "Refresh has the lists read anew at the next look, asks nothing more while 
             assert Shared.with_mutex(asked) { mut all => all.len() } == 1
             b.server.has_read(mut b.hub, .AllPulls, b.server.owner.wants(.AllPulls, today()) ?? Needed {}, .Ok(.AllPulls(list.clone())))
             assert b.line(listener, fd)?.contains("P7") && b.server.owner.wants(.AllPulls, today()).is_none() && Shared.with_mutex(asked) { mut all => all.len() } == 1
+            // Reviews are turned off while GitHub is still answering: what comes then isn't kept.
+            assert b.ask(listener, fd, rereads(.User))? is .Did(_)
+            let wants: Needed = b.server.owner.wants(.AllPulls, today()) ?? Needed {}
+            send(fd, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: .Read(.AllPulls) })}\n")?
+            b.server.turn(mut b.hub, listener)?
+            let _ = b.server.owner.act(data.Ask { change: "off", by: .User, command: .App(.Set { key: "review.enabled", value: "false" }) }, today())?
+            b.server.has_read(mut b.hub, .AllPulls, wants, .Ok(.AllPulls(list.clone())))
+            assert b.server.owner.lists.is_empty() && !b.line(listener, fd)?.contains("P7")
         }
     }
 }
