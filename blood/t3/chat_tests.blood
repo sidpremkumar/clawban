@@ -178,11 +178,12 @@ test "the first message that Clawban begins a chat with is its own, and what a u
     let fence = base.Fence.new(std.Uuid { hi: 1, lo: 7 })
     let (line, tag) = (fence.instruction(), fence.inline("Mend it"))
     let card = "$line\n\n# $tag\n\n${data.CARD_PLACE}your own git worktree on a fresh branch. Make the change.${data.CARD_ENDS}"
+    let t3_card = "# Mend it\n\n${data.CARD_PLACE}your own git worktree on a fresh branch. Make the change.${data.CARD_ENDS_T3}"
     let review = "${data.REVIEW_BEGINS}do not edit files. $line\n\nTitle: $tag"
     // In turn: as the first message, later on, and typed in T3.
     let cases: Vec<(str, bool)> = [
-        (card.clone(), true), (review.clone(), true), ("# Mend it\n\n${data.CARD_PLACE}the project's own folder.${data.CARD_ENDS}", true), (line.clone(), false), (tag.clone(), false), ("$line\n\n$tag", false), ("Why does it say \"$line\"?", false)
-        ("See this:\n\n$card", false), ("$card\n\nWhat is that?", false), ("What is this? $review", false), ("Mend it.${data.CARD_ENDS}", false), ("a\n\n${data.CARD_PLACE}a shed", false)
+        (card.clone(), true), (t3_card.clone(), true), (review.clone(), true), ("# Mend it\n\n${data.CARD_PLACE}the project's own folder.${data.CARD_ENDS}", true), (line.clone(), false), (tag.clone(), false), ("$line\n\n$tag", false), ("Why does it say \"$line\"?", false)
+        ("See this:\n\n$card", false), ("$card\n\nWhat is that?", false), ("What is this? $review", false), ("Mend it.${data.CARD_ENDS}", false), ("Mend it.${data.CARD_ENDS_T3}", false), ("a\n\n${data.CARD_PLACE}a shed", false)
     ]
     provide { std.sys.Host, Sqlite, Writer } {
         for (text, is_ours) in cases {

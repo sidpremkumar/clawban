@@ -69,7 +69,7 @@ priv fn notify_user(call: Call) -> Said needs { data.Engine } fails { data.Refus
     // As a click on the notification.
     let link: Option<str> = if kind == .Update && about.is_some() { about } else if chat.is_some() { chat } else { about }
     let next: str = if kind == .Update { "" } else {
-        " Now ask it with your question tool (AskUserQuestion) so they can pick an answer, or else stop and wait for their reply in this thread; don't act on it yet."
+        " Now ask it with your built-in question tool (AskUserQuestion, request_user_input, or ask_question) — never plain chat text — so they get a prompt they can answer in one click or type into; don't act on it yet. Fall back to waiting in chat only if your runtime has no question tool."
     }
     let words: str = if is_dry(answer) { dry("the user would have been notified") } else { "Notified the user." }
     said("${with_notes(words, answer)}${if link is .Some(to) { " ${open_in_clawban(to)}" } else { "" }}$next", NotifiedInfo { kind: named })?

@@ -5,14 +5,18 @@ priv fn in_project() -> outside.Works { .T3 { project: base.TextId<base.of.Proje
 
 test "an agent hears its card, what was added, its stage's proof, the board's canvases, and how to hand over" {
     let (board, card): (data.Board, data.Card) = (a_board("B"), a_card("T", "/x"))
-    let end: str = "---\nYou are working in your own git worktree on a fresh branch. Make the change, run the relevant checks, commit, push the branch and open a pull request. If something is ambiguous, ask before guessing."
+    let end: str = "---\nYou are working in your own git worktree on a fresh branch. Make the change, run the relevant checks, commit, push the branch and open a pull request.${data.CARD_ENDS_T3}"
     assert card_prompt(card, board, " ", .None, in_project(), true, fence()) == "# T\n\n/x\n\n$end"
+    assert end.contains("AskUserQuestion") && end.contains("request_user_input") && end.contains("ask_question") && end.contains("never plain chat text")
     let in_folder: str = card_prompt(card, board, "", .None, in_project(), false, fence())
-    assert in_folder.contains("You are working in the project's own folder. Make the change, run the relevant checks, commit, push and open a pull request. If") && !in_folder.contains("worktree") && !in_folder.contains("branch")
+    assert in_folder.contains("You are working in the project's own folder. Make the change, run the relevant checks, commit, push and open a pull request.${data.CARD_ENDS_T3}") && !in_folder.contains("worktree") && !in_folder.contains("branch")
+    let rex_works: outside.Works = .Rex { folder: "/r", cli: .Claude, args: [], owner: outside.PaneOwner { agent: base.TextId<base.of.Agent> { text: "" }, token_file: "", board: board.id, board_name: "B", session: .None, seat: .Card(card.id) } }
+    let rex_prompt: str = card_prompt(card, board, "", .None, rex_works, true, fence())
+    assert rex_prompt.ends_with(data.CARD_ENDS) && !rex_prompt.contains("AskUserQuestion")
     card.linear = an_issue()
     card.notes = ""
     let with_issue: str = card_prompt(card, board, "Keep it small.", .None, in_project(), true, fence())
-    assert with_issue.starts_with("# T\n\nLinear issue: ENG-42 (https://example.com/ENG-42)\n\nKeep it small.\n\n---") && with_issue.contains("open a pull request whose title or description mentions ENG-42. If")
+    assert with_issue.starts_with("# T\n\nLinear issue: ENG-42 (https://example.com/ENG-42)\n\nKeep it small.\n\n---") && with_issue.contains("open a pull request whose title or description mentions ENG-42.${data.CARD_ENDS_T3}")
     card.mission_id = .Some(id_of<base.of.Mission>(1))
     board.linked_canvases = [json.keep(data.LinkedCanvas { added_at: NOW, id: base.TextId<base.of.Canvas> { text: "c9" }, title: "Tracker" })]
     let of_stage: str = card_prompt(card, board, "", .None, in_project(), true, fence())

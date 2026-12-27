@@ -28,6 +28,7 @@ pub const YOU_MISSION_MATE: str = "You are the **mission mate**"
 pub const REVIEW_BEGINS: str = "You are helping me review a GitHub pull request. Read-only: "
 pub const CARD_PLACE: str = "---\nYou are working in "
 pub const CARD_ENDS: str = " If something is ambiguous, ask before guessing."
+pub const CARD_ENDS_T3: str = " If something is ambiguous, ask before guessing — always use your built-in question tool (`AskUserQuestion`, `request_user_input`, or `ask_question`), never plain chat text (questions in chat aren't bubbled up to the user; every prompt already lets them type their own answer)."
 
 /// What is added at the end for the thread that gets the message, and not for who reads the chat: from the minion to the captain, twice
 /// from the captain to the minion, and from the captain to a mission's mate.
@@ -98,6 +99,6 @@ pub fn spoken(text: str, by_agent: bool) -> (Speaker, str) {
 /// The same for the first message of a chat, which can be what Clawban begins one with. Later on the same words were pasted.
 pub fn first_spoken(text: str, by_agent: bool) -> (Speaker, str) {
     let body = text.trim()
-    let is_card = body.contains("\n\n$CARD_PLACE") && body.ends_with(CARD_ENDS) && (body.starts_with("# ") || base.Fence.found_in(body).any({ fence => body.starts_with(fence.instruction()) }))
+    let is_card = body.contains("\n\n$CARD_PLACE") && (body.ends_with(CARD_ENDS) || body.ends_with(CARD_ENDS_T3)) && (body.starts_with("# ") || base.Fence.found_in(body).any({ fence => body.starts_with(fence.instruction()) }))
     if by_agent && (is_card || body.starts_with(REVIEW_BEGINS)) { (.Instructions, body.clone()) } else { spoken(text, by_agent) }
 }
