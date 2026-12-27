@@ -25,6 +25,9 @@ TAKES = {"mac": 41, "work": 32, "engine": 21, "t3": 11, "store": 12, "shell": 11
 ANY = 5
 # More than these aren't late because the Mac is busy: something hangs.
 MOST_LATE = 10
+# The limit of a late test's second run, in seconds, in place of the usual 30. On a full Mac a test that starts real programs (git, clove) can
+# take longer than that and be right; one that hangs still ends red, at this limit.
+AGAIN_SECONDS = 120
 
 
 def grouped(names):
@@ -72,7 +75,8 @@ def run(step, asks):
 
 
 def again(log, kind="test"):
-    """Each test that LOG names as late, or as failed with a sanitizer, by itself, one after the other, with the limit it always has. 0 when all pass now."""
+    """Each test that LOG names as late, or as failed with a sanitizer, by itself, one after the other: a late one with AGAIN_SECONDS as its limit,
+    one that failed with the limit it always has. 0 when all pass now."""
     have, text = facts.packages(), pathlib.Path(log).read_text()
     # Blood also names one that passed, when it has several cases.
     names = re.findall(r"^late  (.*)$" if kind == "test" else r"^(\S.*) \(depth \d+, \w+\) native$(?!\n  pass )", text, re.M)
@@ -80,7 +84,7 @@ def again(log, kind="test"):
     # Each that failed has to be among them.
     bad = not names or kind != "test" and f" failed={len(names)} " not in text
     for name in names:
-        code, said = run(f"test-{group[name]}", [name]) if kind == "test" else run(kind, [f"--{kind}", name])
+        code, said = run(f"test-{group[name]}", [f"--timeout={AGAIN_SECONDS}", name]) if kind == "test" else run(kind, [f"--{kind}", name])
         passed = not code and said["ok"] and [(one["name"], (one["observation"] or {}).get("stop")) for one in said["choices"]] == [(name, "Complete")]
         print(*told(said), f"{'ok  ' if passed else 'FAIL'}  {name}", sep="\n")
         bad |= not passed

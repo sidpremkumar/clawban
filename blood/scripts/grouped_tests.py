@@ -104,7 +104,7 @@ class Grouped(unittest.TestCase):
                 said = self.run_with(change=change, code=code, texts=many)[1]
                 self.assertEqual((self.code, [line[6:] for line in said if line.startswith("late  ")]), (wants, list(stops) if wants == 75 else []))
 
-    def test_each_that_was_late_runs_by_itself_with_its_usual_limit_and_has_to_pass(self):
+    def test_each_that_was_late_runs_by_itself_with_a_longer_limit_and_one_that_failed_with_its_usual_one_and_has_to_pass(self):
         seen = "a.many (depth 0, Direct) native\n  pass cases=8\n" + "".join(f"a.{name} (depth 0, Direct) native\n  fail cases=1: a wrong answer\n" for name in ("one", "two"))
         for kind, stop, ran, code, wants in (("test", "Complete", "a.one", 0, 0), ("test", "Timeout", "a.one", 1, 1), ("test", "Failed", "a.one", 1, 1), ("test", "Complete", "a.other", 0, 1),
                                              ("asan", "Complete", "a.one", 0, 0), ("asan", "Failed", "a.one", 1, 1), ("ubsan", "Complete", "a.one", 0, 1)):
@@ -121,7 +121,7 @@ class Grouped(unittest.TestCase):
                 with mock.patch.multiple(facts, ROOT=root, files=lambda: ["a_tests.blood"], packages=lambda: {"a": ("",)}, owner=lambda f, have: "a"), mock.patch.object(subprocess, "run", blood), \
                         contextlib.redirect_stdout(io.StringIO()) as out:
                     self.assertEqual(grouped.again(root / "log", kind), wants)
-                self.assertEqual(asked, [["blood", "--db", f"build/db/{'test-1' if kind == 'test' else kind}", "--json", "test", *([] if kind == "test" else [f"--{kind}"]), name] for name in ("a.one", "a.two")])
+                self.assertEqual(asked, [["blood", "--db", f"build/db/{'test-1' if kind == 'test' else kind}", "--json", "test", *(["--timeout=120"] if kind == "test" else [f"--{kind}"]), name] for name in ("a.one", "a.two")])
                 self.assertIn("a.one; a.two", out.getvalue().splitlines()[-1])
 
     def test_a_group_that_never_came_to_its_tests_is_red_and_says_why(self):

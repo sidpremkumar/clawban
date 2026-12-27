@@ -129,8 +129,9 @@ jobs:
           echo "promote=$promote" >> "$GITHUB_OUTPUT"
           echo "### Beta: \`$plan\`, release: \`$promote\` ($(git rev-parse --short HEAD))" >> "$GITHUB_STEP_SUMMARY"
 
-      # slow.yml only begins when nothing else runs, so on a busy Mac it may wait long. When its last run that passed or failed ended more than a day
-      # ago and something it is about changed since, that is said here, as a warning and in the summary. It holds up nothing.
+      # slow.yml and sanitizers.yml only begin when nothing else runs, so on a busy Mac they may wait long. When the last run of one that passed or
+      # failed ended more than a day ago (the sanitizers, which run at most once in 20 hours: two days) and something in blood/ changed since, that is
+      # said here, as a warning and in the summary. It holds up nothing.
       - name: Whether the slow steps keep up
         if: always()
         continue-on-error: true
@@ -140,20 +141,23 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           R="repos/$GITHUB_REPOSITORY"
-          last=$(gh api "$R/actions/workflows/slow.yml/runs?branch=main&status=completed&per_page=100" \
-            --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")] | first // empty | "\(.head_sha) \(.updated_at)"') || exit 0
-          if [ -n "$last" ]; then
-            read -r head at <<< "$last"
-            age=$(( ($(date -u +%s) - $(date -u -j -f %Y-%m-%dT%H:%M:%SZ "$at" +%s)) / 3600 ))
-            [ "$age" -ge 24 ] || exit 0
-            changed=$(gh api "$R/compare/$head...$GITHUB_SHA" --jq '[.files[].filename | select(startswith("blood/") or startswith(".github/") or startswith("scripts/"))] | length') || exit 0
-            [ "$changed" != 0 ] || exit 0
-            says="The slow steps on main last ended ${age} hours ago, on ${head:0:10}, and $changed files they are about changed since"
-          else
-            says="The slow steps on main have never ended with a result"
-          fi
-          echo "::warning title=The slow steps don't keep up::$says. See Actions, Slow steps: run it by hand when the Mac is free."
-          { echo "### The slow steps don't keep up"; echo; echo "$says. See Actions, Slow steps: run it by hand when the Mac is free."; } >> "$GITHUB_STEP_SUMMARY"
+          while read -r file hours name; do
+            last=$(gh api "$R/actions/workflows/$file/runs?branch=main&status=completed&per_page=100" \
+              --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")] | first // empty | "\(.head_sha) \(.updated_at)"') || continue
+            if [ -n "$last" ]; then
+              read -r head at <<< "$last"
+              age=$(( ($(date -u +%s) - $(date -u -j -f %Y-%m-%dT%H:%M:%SZ "$at" +%s)) / 3600 ))
+              [ "$age" -ge "$hours" ] || continue
+              changed=$(gh api "$R/compare/$head...$GITHUB_SHA" --jq '[.files[].filename | select(startswith("blood/"))] | length') || continue
+              [ "$changed" != 0 ] || continue
+              says="The $name on main last ended ${age} hours ago, on ${head:0:10}, and $changed files in blood/ changed since"
+            else
+              says="The $name on main have never ended with a result"
+            fi
+            echo "::warning title=The $name don't keep up::$says. See Actions, $file: run it by hand when the Mac is free."
+            { echo "### The $name don't keep up"; echo; echo "$says. See Actions, $file: run it by hand when the Mac is free."; } >> "$GITHUB_STEP_SUMMARY"
+          done <<< "slow.yml 24 slow steps
+          sanitizers.yml 48 sanitizers"
 
       - name: Clean up
         if: always() && steps.blood.outputs.folder != ''

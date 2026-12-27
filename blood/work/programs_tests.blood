@@ -74,6 +74,9 @@ priv layer Busy(looks: Shared<std.sync.Mutex<u64>>): std.sys.Clock {
     fn sleep(_d: std.time.Duration) {}
 }
 
+/// Time to leave for one that ignores being asked, where only that it is ended counts: it is all waited for, as it never goes.
+priv const SHORT_GRACE_MS: u64 = 50
+
 /// How a run that never ends by itself fails at its limit. A busy Mac can take long to start a script, so one that hadn't
 /// written the file `ready` by then gets another run with twice the time.
 priv fn timed_out(ready: str, reads: bool = true, what: outside.Run = rex([])) -> outside.Failed needs { outside.Programs, std.sys.Fs } {
@@ -284,7 +287,9 @@ test "at its limit a program ends with all it started, and its last line is in t
         let h = Home.new()?
         defer Home.close(move h)
         let home = h.path.clone()
-        provide { ThisMac(mac(home, "echo first; echo 'the last'; $WITH_A_STUBBORN_CHILD; exec sleep 600")?, h.state) } {
+        let mac = mac(home, "echo first; echo 'the last'; $WITH_A_STUBBORN_CHILD; exec sleep 600")?
+        mac.grace_ms = SHORT_GRACE_MS
+        provide { ThisMac(mac, h.state) } {
             let why = timed_out("$home/parent")
             assert why.fault is .TimedOut
             std.test.assert_eq("said", why.why, "rex took too long and was ended.")
@@ -377,11 +382,16 @@ test "a program that ignores being asked is ended, and one that has closed its s
     provide { Tests } {
         let h = Home.new()?
         defer Home.close(move h)
-        provide { ThisMac(mac(h.path, r#"trap '' TERM; echo $$ > pid; while alive; do :; done"#)?, h.state) } {
+        let stubborn = mac(h.path, r#"trap '' TERM; echo $$ > pid; while alive; do :; done"#)?
+        stubborn.grace_ms = SHORT_GRACE_MS
+        provide { ThisMac(stubborn, h.state) } {
             assert timed_out("${h.path}/pid").fault is .TimedOut
             wait_until_gone("${h.path}/pid")?
         }
-        provide { ThisMac(mac(h.path, r#"echo $$ > pid; exec >&- 2>&-; sleep 0.5; echo > late; exec sleep 600"#)?, h.state) } {
+        // `late` comes five times later than one that is ended gets to leave, or to say its last words, and inside the first run's 500 ms.
+        let closed = mac(h.path, r#"echo $$ > pid; exec >&- 2>&-; sleep 0.25; echo > late; exec sleep 600"#)?
+        closed.grace_ms = SHORT_GRACE_MS
+        provide { ThisMac(closed, h.state) } {
             assert timed_out("${h.path}/late").fault is .TimedOut
             wait_until_gone("${h.path}/pid")?
         }
@@ -510,7 +520,9 @@ test "stopping a program that is followed ends all it started, also when it has 
             let h = Home.new()?
             defer Home.close(move h)
             let home = h.path.clone()
-            provide { ThisMac(mac(home, body)?, h.state) } {
+            let mac = mac(home, body)?
+            mac.grace_ms = SHORT_GRACE_MS
+            provide { ThisMac(mac, h.state) } {
                 let (said, why) = followed()?
                 // On a busy Mac such a child can be so late that the program has ended before its first word.
                 if body == WITH_A_STUBBORN_CHILD || body.contains("PIPE") && said.is_empty() { assert said.is_empty() && why == "rex ended with status 0." } else { assert said == ["last"] && why == STOPPED }

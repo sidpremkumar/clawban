@@ -39,35 +39,46 @@ static int moving(CALayer *layer) {
 }
 static bool rests(void) { return views().count == 0 && moving(g_win.contentView.layer) == 0; }
 static bool settles(void) {
-    for (double end = CACurrentMediaTime() + 2; !rests() && CACurrentMediaTime() < end;) run(0.004);
+    for (double end = CACurrentMediaTime() + 20; !rests() && CACurrentMediaTime() < end;) run(0.004);
     return rests();
 }
 static NSString *said(void) { return [NSString stringWithFormat:@"%lu views, %@, seen %.2f lower at %.2f", views().count, moves(0), now(0).frame.origin.y, now(0).opacity]; }
 
-// How long a motion is begun again because this program got to look too late. After that the test says that it was late, not that it is well.
-static const double PATIENCE = 60;
+// The test's own clock: the window's layers stand still from before a motion begins, so it begins at that moment and is looked at where the
+// test says, however few frames a busy Mac gives this program. `let_go` gives them the real time again, and the motion ends.
+static const double STILL_AT = 1000;
+// Up to this long in real time, for what is seen to take the clock's new time, and for what is left to be gone once it goes on.
+static const double REST = 20;
+static CALayer *root(void) { return g_win.contentView.layer; }
+// Whether what is seen took that time: on a busy Mac that may come late, and after REST this program couldn't look.
+static bool at(double seconds) {
+    double want = STILL_AT + seconds;
+    [CATransaction begin], [CATransaction setDisableActions:YES], root().speed = 0, root().timeOffset = want, [CATransaction commit], [CATransaction flush];
+    for (double end = CACurrentMediaTime() + REST; CACurrentMediaTime() < end;) {
+        run(0.001);
+        CALayer *seen = root().presentationLayer;
+        if (seen && seen.speed == 0 && fabs(seen.timeOffset - want) < 1e-6) return true;
+    }
+    return false;
+}
+static void let_go(void) { [CATransaction begin], [CATransaction setDisableActions:YES], root().speed = 1, root().timeOffset = 0, [CATransaction commit], [CATransaction flush]; }
+// Whether the motion began when the clock stood still: else this program can't step through it.
+static bool held(void) { return moves(0) && fabs(moves(0).beginTime - STILL_AT) < 0.001; }
 
-// What is seen of a backing on its way since `from`: how far down it is and how strong, in steps. Says whether this program got to look at
-// its beginning, on the way and near its end, by the clock and whatever it saw: a motion that is missing is seen in time too.
-static bool watch(double from, int *steps, bool *lower, bool *paler, double *first, double *last) {
-    double y = -1, light = -1, at = 0, soonest = 0, latest = 0;
-    int looks = 0;
+// What is seen of a backing on its way, at 14 moments of its 135 ms by the test's own clock: how far down it is and how strong, in steps.
+// Says whether it could look at each of them.
+static bool watch(int *steps, bool *lower, bool *paler, double *first, double *last) {
+    double y = -1, light = -1;
     *steps = 0, *lower = *paler = true, *first = -1;
-    // Until the window server has it, Core Animation only guesses when it began.
-    run(0.02);
-    while (view() || at < 0.12) {
-        if (moves(0) && backing(0).presentationLayer) {
-            double is = now(0).frame.origin.y, much = now(0).opacity;
-            if (*first < 0) *first = is; else *steps += is != y && much < light, *lower &= is >= y - 0.001, *paler &= much <= light + 0.001;
-            y = is, light = much;
-        }
-        at = CACurrentMediaTime() - from;
-        if (!looks++) soonest = at;
-        if (at < 0.12) latest = at;
-        run(0.004);
+    for (int i = 0; i < 14; i++) {
+        if (!at(i * 0.01)) return false;
+        if (!moves(0) || !backing(0).presentationLayer) continue;
+        double is = now(0).frame.origin.y, much = now(0).opacity;
+        if (*first < 0) *first = is; else *steps += is != y && much < light, *lower &= is >= y - 0.001, *paler &= much <= light + 0.001;
+        y = is, light = much;
     }
     *last = y;
-    return soonest < 0.05 && latest > 0.09 && looks > 5;
+    return true;
 }
 
 int main(void) {
@@ -82,8 +93,7 @@ int main(void) {
         shell_watch(HOST);
         shell_tints((float[8]){ [4] = 1, [7] = 1 }, 8);
 
-        double began = CACurrentMediaTime();
-        go(SINKS, 3);
+        at(0), go(SINKS, 3);
         see(views().count == 1 && view().layer.sublayers.count == 3, @"one view has a layer for each piece", said());
         see(moves(0).duration == 0.135 && moves(1).duration == 0.135 && moves(2).duration == 0.135, @"caught up, all of them sink in 135 ms", said());
         CGPoint off = [view().layer convertPoint:CGPointZero fromLayer:part(0)];
@@ -95,32 +105,33 @@ int main(void) {
         int steps;
         bool lower, paler;
         double first, last;
-        bool in_time = watch(began, &steps, &lower, &paler, &first, &last);
-        // A busy Mac may leave this program no time to look while it moves, or let it look only when it is far down or at rest.
-        for (double end = CACurrentMediaTime() + PATIENCE; !in_time && lower && paler && CACurrentMediaTime() < end;) {
-            double from = CACurrentMediaTime();
-            go(SINKS, 3), in_time = watch(from, &steps, &lower, &paler, &first, &last);
+        if (!held()) busy([@"it goes down by 2 points and gets paler on the way, as it didn't begin when the clock stood still: " stringByAppendingString:said()]);
+        else if (!watch(&steps, &lower, &paler, &first, &last)) busy(@"it goes down by 2 points and gets paler on the way, as what is seen didn't take the test's time");
+        else {
+            see(steps >= 3 && lower && paler && first >= 0 && first < 1.2 && last <= 2 && last > 1.5, @"it goes down by 2 points and gets paler on the way", [NSString stringWithFormat:@"%d steps from %.2f to %.2f, lower %d, paler %d", steps, first, last, lower, paler]);
+            // At 130 of its 135 ms it is still there: it doesn't end before its time.
+            see(views().count == 1 && moves(0), @"it is there until its time is up", said());
         }
-        if (!in_time && lower && paler) busy(@"it goes down by 2 points and gets paler on the way");
-        else see(steps >= 3 && lower && paler && first >= 0 && first < 1.2 && last <= 2 && last > 1.5, @"it goes down by 2 points and gets paler on the way", [NSString stringWithFormat:@"%d steps from %.2f to %.2f, lower %d, paler %d", steps, first, last, lower, paler]);
-        see(rests() && CACurrentMediaTime() - began > 0.13, @"and nothing of it is left then", said());
+        let_go();
+        see(settles(), @"and nothing of it is left then", said());
 
-        go(LIFTS, 1);
+        at(0), go(LIFTS, 1);
         see(moves(0).duration == 0.145 && backing(0).frame.origin.y == 0, @"taken back, it comes up in 145 ms", said());
-        bool below = false, looked = false;
-        NSString *seen = nil;
-        for (double end = CACurrentMediaTime() + PATIENCE; !looked && CACurrentMediaTime() < end;) {
-            double from = CACurrentMediaTime();
-            go(LIFTS, 1), run(0.02), below = now(0).frame.origin.y > 0 && now(0).frame.origin.y <= 2, seen = said();
-            looked = CACurrentMediaTime() - from < 0.1;
+        if (!held()) busy([@"from 2 points lower, as it didn't begin when the clock stood still: " stringByAppendingString:said()]);
+        else {
+            bool looked = at(0);
+            double from = now(0).frame.origin.y;
+            looked &= at(0.02);
+            double on = now(0).frame.origin.y;
+            if (!looked) busy(@"from 2 points lower, as what is seen didn't take the test's time");
+            else see(fabs(from - 2) < 0.01 && on > 0 && on < 2, @"from 2 points lower", [NSString stringWithFormat:@"%.2f lower at first, %.2f after 20 ms; %@", from, on, said()]);
         }
-        if (!looked) busy(@"from 2 points lower");
-        else see(below, @"from 2 points lower", seen);
         // Blood has the words there already, so only the edge of a line that comes up may be drawn on.
         CALayer *lies = backing(0);
         bool clear = !lies.backgroundColor || CGColorGetAlpha(lies.backgroundColor) == 0;
         for (CALayer *one in lies.sublayers) clear &= NSMaxY(one.frame) <= 6 || NSMinY(one.frame) >= 74;
         see(clear, @"and nothing lies on its words", lies.sublayers.description);
+        let_go();
         see(settles(), @"it rests too", said());
 
         int ran = 0;
