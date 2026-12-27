@@ -114,14 +114,14 @@ time, and `box`, which counts frames, alone. Neither a beta nor a PR's check wai
 - `slow.yml` is built like the daily sanitizers (below): it begins only when no other run of this repo runs or waits, and gives its place to any
   check of a PR or a release that comes while it runs; that run is cancelled, not failed. The release that came starts the next one, and every hour
   the clock tries again for one that found the Mac busy. It runs on `main` as it is when it starts, so of several pushes in a row the newest counts,
-  and only when `blood/`, `.github/` or `scripts/` changed since its last run that passed or failed.
+  and only when something in `blood/` changed since its last run that passed or failed: none of the nine reads anything else.
 - When one of them is red, the run of Slow steps is red, and its step "What came since the last green run" names, as an error and in the run's
   summary, every change that landed on `main` since its last run that passed. It holds up no PR and no release: mend it on `main`.
 - A beta can go out before those nine have run, and with one of them red: they cover the hands, the frames, the box and the programs beside the
   app, not updating.
 - **It can't starve unseen.** As it only begins when nothing else runs, a busy Mac may hold it back. When its last run that passed or failed ended
-  more than a day ago and something it is about changed since, every run of Release says so, as a warning ("The slow steps don't keep up") and in
-  its summary. Run it by hand then, when the Mac is free.
+  more than a day ago and something in `blood/` changed since, every run of Release says so, as a warning ("The slow steps don't keep up") and in
+  its summary. Run it by hand then, when the Mac is free. The same holds for the sanitizers, after two days ("The sanitizers don't keep up").
 - Actions → Slow steps → Run workflow runs it now, but still not beside another run.
 
 ### The sanitizers, once a day

@@ -1,6 +1,6 @@
 # After a release on main: the slow steps (blood/scripts/check.sh --slow, SLOW in blood/scripts/facts.py), which neither a PR's check nor the release
 # check runs, but where a PR changes their own scripts (OWN there). It runs on main as it is when it starts, so of several pushes in a row the
-# newest counts, and only when something changed since the last run that ended with a result.
+# newest counts, and only when something in blood/ changed since the last run that ended with a result.
 #
 # It holds up nothing. It begins only when no other run of this repo runs or waits, and a check of a PR or a release that comes while it runs takes
 # its place: blood/scripts/facts.py placed ends it then, and this run is cancelled, not failed. The release that came starts the next one, and the
@@ -65,7 +65,7 @@ jobs:
             --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")] | first // empty | .head_sha')
           if [ -n "$last" ] && [ "$EVENT" != workflow_dispatch ]; then
             if [ "$last" = "$GITHUB_SHA" ]; then echo "Not now: ${GITHUB_SHA:0:7} has its result"; exit 0; fi
-            changed=$(gh api "$R/compare/$last...$GITHUB_SHA" --jq '[.files[].filename | select(startswith("blood/") or startswith(".github/") or startswith("scripts/"))] | length')
+            changed=$(gh api "$R/compare/$last...$GITHUB_SHA" --jq '[.files[].filename | select(startswith("blood/"))] | length')
             if [ "$changed" = 0 ]; then echo "Not now: nothing it is about changed since ${last:0:7}"; exit 0; fi
           fi
           echo "run=yes" >> "$GITHUB_OUTPUT"

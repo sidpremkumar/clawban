@@ -245,7 +245,23 @@ jobs:
               -f "output[title]=$title" -f "output[summary]=$summary" --silent
             echo "#$number ($head): $conclusion, $title"
           done
+          # When a run of this workflow already waits that takes the PRs, a PR's own or one on main, it takes these too: one started here would only
+          # take its place in the line, as GitHub keeps only the newest that waits, and a PR's own run may be one that has to check it alone. When
+          # that can't be told, it starts one.
+          waits() {
+            local status many all=0
+            for status in queued waiting pending requested; do
+              many=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?status=$status&per_page=100" \
+                --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID and ((.event == \"pull_request\" and .head_repository.full_name == \"$GITHUB_REPOSITORY\") or (.event == \"workflow_dispatch\" and .head_branch == \"main\")))] | length") || return 1
+              all=$((all + many))
+            done
+            [ "$all" != 0 ]
+          }
           if [ "$AGAIN" = yes ] || [ -n "${LATER// /}" ]; then
-            gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref main -f bundle=true ||
-              echo "::warning::main's check of the PRs that waited didn't start: run it by hand (Actions, CI, bundle), or push to one of them"
+            if waits; then
+              echo "A check of PRs already waits, and it takes those that are left: none is started here"
+            else
+              gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref main -f bundle=true ||
+                echo "::warning::main's check of the PRs that waited didn't start: run it by hand (Actions, CI, bundle), or push to one of them"
+            fi
           fi
