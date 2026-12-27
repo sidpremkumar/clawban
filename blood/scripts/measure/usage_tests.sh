@@ -21,7 +21,7 @@ runs() { kill -0 "${1:-$run}" 2>/dev/null; }
 ended() {
     local code=0 said from=$SECONDS
     while { runs || runs $hears; } && [ $((SECONDS - from)) -le $patience ]; do sleep 0.05; done
-    ! runs || fail "it still runs, and should say: $2"
+    ! runs || late "it still runs, and should say: $2"
     ! runs $hears || fail "something it left behind could still speak"
     wait "$run" || code=$?
     said="$(cat "$place/said")"
@@ -100,6 +100,7 @@ ends() {
     /bin/bash -c "/bin/sleep $long & wait" & app=$!
     start "idle 400" end $app
     for _ in {1..100}; do [ ! -s "$place/said" ] || break; sleep 0.05; done
+    [ -s "$place/said" ] || late "usage end said nothing yet"
     [ "$(cat "$place/said")" = watching ] || fail "usage end doesn't say that it runs"
     sleep 0.3; runs $app && runs || fail "it didn't wait for a reason"
     echo "idle 400 locked 1" >"$place/facts"; ended 0 "the screen is locked" watching 2>/dev/null
@@ -136,6 +137,7 @@ for i in 1 2 3 4; do
     code=0; wait "${seen[i]}" || code=$?
     kind="${names[i]%%|*}" words="${names[i]#*|}" told="$(cat "$place/${names[i]%%|*}.told")"
     if [ "$kind" = none ]; then [ $code != 75 ] || late "a usage that does nothing wrong: $told"; [ $code = 0 ] || fail "a usage that does nothing wrong was refused: $told"
+    elif [ $code = 75 ] && [[ "$told" != *"$words"* ]]; then late "usage end $kind: $told"
     elif [ $code != "${codes[i]}" ] || [[ "$told" != *"$words"* ]]; then fail "nobody saw that usage end $kind: $told"; fi
 done
 echo "OK: $may answers to may, $locked behind the locked screen and 2 unlockings, 4 to touched, 1 to end and $((wrong - 1)) wrong ends seen, no real app on made-up facts, and a touch at $moments moments of a run, all gone after $slowest s at most"

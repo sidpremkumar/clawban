@@ -16,7 +16,8 @@ class H(http.server.BaseHTTPRequestHandler):
         if what == "web" and self.path == "/orders": body = "web got " + urllib.request.urlopen(os.environ["API_URL"], timeout=5).read().decode()
         self.send_response(code); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body.encode())
 if what == "idle": time.sleep(60)
-elif what == "build": print("built on", port, sys.argv[2:], flush=True)
+# In one write: with -u, print writes each word by itself, and a read between two of them makes two lines of it.
+elif what == "build": sys.stdout.write(f"built on {port} {sys.argv[2:]}\n")
 elif what == "broken": sys.exit(3)
 elif what == "v6": V6(("::1", port), H).serve_forever()
 else: V4(("127.0.0.1", port), H).serve_forever()
