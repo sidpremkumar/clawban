@@ -182,6 +182,10 @@ test "how far a mission is and what its mate does are in a few words" {
     assert row.in_review() && mate_words(row, idle).0 == "Mate · ready" && mate_words(row, idle).1 == .Some(.TextFaint)
     row.next = [.Approve, .SendBack]
     assert mate_words(row, idle).0 == "Mate · approve" && mate_words(row, idle).1.is_none()
+    let blocked = row.clone()
+    blocked.next = [.SendBack]
+    blocked.mission.review = .Some(json.keep(data.Review { by: .Minion, summary: "It frays", verdict: .Blocked }))
+    assert mate_words(blocked, idle).0 == "Mate · plan blocked" && mate_words(blocked, idle).1.is_none() && mate_words(blocked, Mate { works: true }).0 == "Mate · updating"
     row.mission.questions = [json.keep(data.Question { id: samples.id(71), question: "Which lamps?" })]
     assert mate_words(row, idle).0 == "Mate · D1" && mate_words(row, Mate { works: true }).0 == "Mate · updating" && mate_words(row, Mate { works: true, sends: true }).0 == "Mate · sending"
     // Criteria that were met on an older commit are counted apart.

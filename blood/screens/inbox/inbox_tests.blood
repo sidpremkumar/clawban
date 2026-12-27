@@ -549,3 +549,11 @@ test "an answer typed for an agent waits while nobody knows yet what it asks, fo
         assert r.a.s.sent.typed.is_empty()
     }
 }
+
+test "an agent that a coordinator has is the user's only once that takes too long" {
+    let r = rig([], [data.CardRow { held_until: .Some(base.Moment { ms: NOW }), ..card(4, "Moor the ferry", .Some(.Answer)) }])
+    assert r.a.s.agents.is_empty() && !r.says().contains("Moor the ferry")
+    r.a.s.look(base.Moment { ms: NOW + 1 })
+    r.settle()
+    assert r.a.s.agents.len() == 1 && r.says().contains("Moor the ferry")
+}

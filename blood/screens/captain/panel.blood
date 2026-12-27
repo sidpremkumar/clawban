@@ -283,9 +283,11 @@ priv fn sitter(page: data.BoardPage, who: Option<json.Kept<data.Coordinator>>, s
 }
 
 fn standing_in(seats: [data.SeatRow], seat: data.Seat) -> Standing {
-    for row in seats { if row.seat == seat { return standing(row.status, row.needs_user, row.starting) } }
+    for row in seats { if row.seat == seat { return stands_as(row) } }
     .Unseen
 }
+
+fn stands_as(row: data.SeatRow) -> Standing { standing(row.status, row.needs_user, row.starting) }
 
 /// `needs_user` says nothing without a status. Who waits and doesn't need the user watches something, such as its checks.
 priv fn standing(status: Option<data.AgentStatus>, needs_user: bool, starting: bool) -> Standing {
@@ -309,7 +311,11 @@ pub fn Panel.waiting(s: Panel) -> u64 { s.inbox }
 pub fn Panel.inside(s: Panel) -> Inside {
     let .Some(k) = s.known else { return .Nobody }
     if k.agent is .Some((_, who)) { return .Talk(who.thread.clone()) }
-    let .Some(captain) = k.captain else { return .Nobody }
+    let .Some(captain) = k.captain else {
+        // A mission's mate can be there without one.
+        for (mission, thread) in s.mates { if s.left.mission == .Some(mission) { return .Talk(thread.clone()) } }
+        return .Nobody
+    }
     if s.in_yard() && s.left.crew_open { return .Crew }
     match s.tab() {
         .Minion => if k.minion is .Some(who) { .Talk(who.thread.clone()) } else { .Nobody }
@@ -484,7 +490,7 @@ pub fn Panel.measured<Msg>(mut s: Panel, w: ui.Scene<Msg>, now_ns: u64) -> bool 
     s.spots = (w.rect_of(s.options_id()) ?? s.spots.0, w.rect_of(s.switch_id()) ?? s.spots.1, w.rect_of(s.pulls_id()) ?? s.spots.2)
     let again = s.slide.shown(s.fold(), now_ns)
     if s.fade.shown(s.on_page(), now_ns) { again = true }
-    if w.rect_of(s.crew_id().child("strip")) is .Some(at) && at.h > 0.0 {
+    if w.rect_of(s.strip_id()) is .Some(at) && at.h > 0.0 {
         let places = std.f32.round(at.w / kit.hand_wide(at.h)).to_u64()
         // There was more room, or less: the first places are filled first.
         if places != s.crew.places {

@@ -57,7 +57,7 @@ priv fn ran_well(what: outside.Run) -> str needs { outside.Programs } fails { ou
 
 /// The copy that would run now.
 priv fn copy_of(tool: str) -> outside.VoiceCopy needs { outside.Programs, outside.Hashes, std.sys.Fs } fails { outside.Failed } {
-    let .Some(path) = outside.Programs.find(tool) else { fail missing(tool) }
+    let .Some(path) = outside.Programs.find(tool) else { fail if tool == outside.VoiceTool.Hex.program() { outside.refused(data.NO_HEX) } else { missing(tool) } }
     let bytes: Vec<u8> = try { if std.sys.Fs.stat(path)?.len > LARGEST { [] } else { std.sys.Fs.read(path)? } } catch { std.sys.IoError { .. } => [] }
     if bytes.is_empty() { fail outside.refused("Clawban can't read $tool, so it doesn't run it.") }
     outside.VoiceCopy { tool: tool.clone(), path, sha256: std.enc.hex_str(outside.Hashes.sha256(bytes)) }

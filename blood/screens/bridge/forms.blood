@@ -5,7 +5,7 @@ namespace screens.bridge
 /// None too for an agent whose question isn't known here. Then it is answered in its app.
 fn Bridge.asked(s: Bridge, row: data.BridgeRow) -> Option<screens.sent.Ask> {
     match row.what {
-        .Question { question, .. } => .Some(screens.sent.Ask { id: question.id.text(), choices: question.options.map({ raw => kit.choice_of(raw) }), text: question.question.clone() })
+        .Question { .. } => screens.sent.question_ask(row.what)
         .Card { row: card, requests } => if card.needs != .Some(.Answer) { .None } else if requests.is_empty() && s.page_of(card.id) is .Some(page) { screens.sent.ask_of(page.requests, card.thread) } else { screens.sent.ask_of(requests, card.thread) }
         _ => .None
     }
@@ -43,14 +43,11 @@ fn Bridge.heard(mut s: Bridge, key: str, ask: str, move what: kit.FormIn, mut cm
 priv fn Bridge.answers(mut s: Bridge, row: data.BridgeRow, ask: screens.sent.Ask, said: screens.sent.Said) {
     let key = key_of(row)
     match row.what {
-        .Question { mission, question, .. } => s.asks(key, .Mission(.Answer { mission, question: question.id, answer: if said.picked.is_empty() { said.text.clone() ?? "" } else { said.picked[0].clone() } }), ask.id)
+        .Question { .. } => if screens.sent.answer_of(row.what, said) is .Some(answer) { s.asks(key, answer, ask.id) }
         .Card { row: card, .. } => if card.thread is .Some(thread) { s.asks(key, .Agent(.Answer { thread: thread.clone(), request: ask.id.clone(), picked: said.picked.clone(), text: said.text.clone(), each: said.each.clone() }), ask.id, ask.kind == .Secret) }
         _ => {}
     }
 }
-
-/// What a Continue lets go: "Wave 2 (S2, S3)", or the one stage that is left of it.
-fn wave_name(wave: u32, stages: Vec<str>) -> str { if stages.len() == 1 { stages[0].clone() } else { "Wave $wave (${std.text.join(stages, ", ")})" } }
 
 /// Each stage a Continue lets go, and what it still waits for then.
 fn Bridge.stages_of(s: Bridge, mission: base.Id<base.of.Mission>, stages: Vec<str>) -> Vec<str> {
@@ -69,7 +66,7 @@ fn Bridge.submit(mut s: Bridge, mut cmds: ui.Cmds<In>) {
 }
 
 fn Bridge.go_on(mut s: Bridge, key: str) {
-    if s.item(key) is .Some(row) && row.what is .Continue { mission, wave, stages, .. } { s.asks(key, .Mission(.Continue { mission, stage: .Some(wave_name(wave, stages)) })) }
+    if s.item(key) is .Some(row) && screens.sent.command_of(.Continue, row.what) is .Some(command) { s.asks(key, command) }
 }
 
 /// To the field, or to the button that only opens something: Return twice answers nothing.
@@ -96,6 +93,7 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) 
             if question.blocks is .Some(blocks) { v.text("blocks", "Blocks $blocks", t.words(mut v, .Meta, .TextDim)) }
             if question.context is .Some(why) && why.trim() != "" { kit.long_text(mut v, "context", why, kit.LongLook { open: s.sent.draft(key, question.id.text()) is .Some(it) && it.more, role: .Meta }, t, .More { key: key.clone(), ask: question.id.text() }) }
         }
+        if row.what is .SendBack { .. } { v.text_box("blocked", data.BLOCKED_HELP, .Fill, .Hug, t.words(mut v, .Body, .TextDim)) }
         if row.what is .Inbox(_) { v.scope("drawn", { move what: screens.page.CardIn => In.Drawn(move what) }) { mut v => screens.page.draw_card(mut v, "page", s.pages, key, t) } }
         if row.what is .Continue { mission, stages, .. } { for words in s.stages_of(mission, stages) { v.text("stage-$words", words, t.words(mut v, .Body, .TextDim)) } }
         if ask is .Some(it) {
@@ -107,7 +105,7 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) 
         }
         if app != "" && (ask.is_none() || (ask is .Some(it) && it.kind == .Link)) { v.text("where", if on_phone { "Answer it in $app on your Mac" } else { "Answer it in $app" }, t.words(mut v, .Body, .Text)) }
         if ask.is_none() && look.trouble != "" { v.text("trouble", look.trouble, t.words(mut v, .Meta, .RedText)) }
-        let (room, go): (f32, str) = (s.inside(), if row.what is .Continue { wave, stages, .. } { "Continue to ${wave_name(wave, stages)}" } else { "" })
+        let (room, go): (f32, str) = (s.inside(), screens.sent.act_words(.Continue, row.what))
         let page: str = if ask is .Some(it) { it.url ?? "" } else { "" }
         let names: Vec<str> = [name.clone() for name in [go.clone(), if page == "" { "" } else { "Open Page" }, open.clone()] if name != ""]
         let widths: Vec<f32> = [kit.button_width(mut v, name, t) for name in names]

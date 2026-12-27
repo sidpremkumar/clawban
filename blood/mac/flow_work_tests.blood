@@ -88,6 +88,9 @@ test "Columns shows the first project's own columns, and a card moved there is t
     r.brings(.Board(samples.pier()), .Board(page))
     r.press("Columns")
     assert r.says("On the quay") && r.says("At sea") && r.says("Count the ropes")
+    // The number of the board's Inbox is there too, as in the sidebar.
+    let waits = r.a.window.work.screen.needs.on(samples.pier()).to_u64()
+    assert waits > 0 && r.a.window.work.screen.columns.inbox == waits
     r.hear(.Work { what: .Board { what: .Board(.Picked { id: samples.id<base.of.Card>(30).text(), what: .MoveTo { column: samples.id<base.of.Column>(7).text() } }) } })
     let sent = r.orders_of()
     assert sent.len() == 1 && sent[0] is .Card(.Move { card, column, .. }) && card == samples.id(30) && column == samples.id(7)
@@ -130,4 +133,14 @@ test "a narrow window shows the chat or the details of a task, and a wide one bo
     assert r.says("To: Water the beds by themselves") && !r.says("Plan, rev 1")
     r.press("Details")
     assert !r.says("To: Water the beds by themselves") && r.says("Plan, rev 1")
+}
+
+test "the Inbox over Work's columns opens the board's Inbox" {
+    let r = working()
+    let page = samples.board()
+    page.board.id = samples.pier()
+    r.brings(.Board(samples.pier()), .Board(page))
+    r.press("Columns")
+    r.a.window.heed_column(.Go(.Inbox))
+    assert r.a.window.goal == .Some(.Board(samples.pier())) && r.a.window.part == .Some(.Tab(.Inbox))
 }

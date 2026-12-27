@@ -123,14 +123,7 @@ priv fn draw_row(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Them
 
 // What an item says.
 
-fn title_of(row: data.BridgeRow) -> str {
-    match row.what {
-        .Card { row: card, .. } => if card.issue is .Some(issue) { "$issue ${card.title}" } else { card.title.clone() }
-        .Inbox(item) => data.without_tag(item.summary)
-        .Question { question, .. } => question.question.clone()
-        .Continue { title, .. } | .Approve { title, .. } | .SendBack { title, .. } | .Review { title, .. } => title.clone()
-    }
-}
+fn title_of(row: data.BridgeRow) -> str { screens.sent.title_of(row.what) }
 
 fn has_failed(row: data.BridgeRow) -> bool { row.what is .Card { row: card, .. } && card.needs == .Some(.Failed) }
 

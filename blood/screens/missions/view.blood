@@ -213,7 +213,7 @@ priv fn draw_header(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.
         parts.push((.Mate, kit.badge_width(mut v, mate, t)))
     } else if n > 0 { parts.push((.Needs, kit.badge_width(mut v, needs, t) + 12.0)) }
     if !m.has_mate() && !s.is_folded() && s.board is .Some(_) { parts.push((.With, kit.badge_width(mut v, with, t))) }
-    if s.is_folded() && next_words(row) is .Some(words) { parts.push((.Next, kit.button_width(mut v, words, t))) }
+    if s.is_folded() && s.next_words(row) is .Some(words) { parts.push((.Next, kit.button_width(mut v, words, t))) }
     if !s.is_at_bench && (bench.is_some() || s.offers_canvas(m)) { parts.push((.Canvas, if bench is .Some(_) && !small { kit.button_width(mut v, "Workbench", t, true) } else { t.icon_button() })) }
     parts.push((.Filter, t.icon_button()))
     parts.push((.Menu, t.icon_button()))
@@ -269,18 +269,23 @@ priv fn draw_header(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.
 }
 
 /// What the button of a folded mission says.
-priv fn next_words(row: data.MissionRow) -> Option<str> {
+priv fn Screen.next_words(s: Screen, row: data.MissionRow) -> Option<str> {
     if row.may_approve() { return .Some("Review plan") }
+    if s.goes_back(row) { return .Some(data.SEND_BACK) }
     let .Some(go) = continue_of(row) else { return .None }
     let of = std.text.join(go.stages, ", ")
     .Some(if go.shared { "Continue W${go.wave} · $of" } else { "Continue $of" })
 }
 
+/// Whether its plan is blocked and nobody mends it, so that the user is asked to send it back.
+priv fn Screen.goes_back(s: Screen, row: data.MissionRow) -> bool { row.mission.waits_to_go_back(s.lead(row.mission)) }
+
 /// Folded, the one thing the mission needs from the user stays in reach. It says what it starts.
 priv fn draw_next(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme) {
     let id = row.mission.id
-    let words = next_words(row) ?? ""
+    let words = s.next_words(row) ?? ""
     if row.may_approve() { kit.button(mut v, "review", words, kit.ButtonLook { kind: if s.now(row).who is .You { .Primary } else { .Plain } }, t, .Fold) }
+    else if s.goes_back(row) { act_button(mut v, "back", words, kit.ButtonLook { kind: .Primary, tip: data.BLOCKED_HELP }, s, id, .SendBack, t) }
     else if continue_of(row) is .Some(go) {
         act_button(mut v, "continue", words, kit.ButtonLook { kind: .Primary, tip: go.titles(row) }, s, id, .Continue, t)
     }
