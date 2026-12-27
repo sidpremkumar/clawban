@@ -549,8 +549,17 @@ test "disabling reviews hides the sidebar entry and stops reading AllPulls, and 
     // Turning Reviews off in Settings hides Reviews in the sidebar and stops asking for AllPulls.
     let settings = data.Settings {}
     settings.review.value.enabled = false
+    let off = settings.clone()
     r.reads_as(.Settings, .Settings(data.SettingsPage { settings }))
     assert !r.a.window.side.reviews_enabled && !r.a.window.reads.contains(.AllPulls) && r.says("Reviews are turned off")
     // Nor does ⌘K find what was read before.
     assert r.a.window.pulls.list.pulls().is_empty()
+    // The page that was open goes too, but not one with unsent words. One that is opened after that is read.
+    for unsent in [false, true] {
+        let open = on_seven()
+        if unsent { open.comments("Half a thought") }
+        open.reads_as(.Settings, .Settings(data.SettingsPage { settings: off.clone() }))
+        assert open.shows_page(7) == unsent && open.a.window.reads.contains(.Pull(url(7))) == unsent
+        if !unsent { open.opens_pull(8); assert open.a.window.reads.contains(.Pull(url(8))) }
+    }
 }

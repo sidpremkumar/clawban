@@ -496,6 +496,19 @@ test "an attached picture shows its pixels, opens on a press, and lets go of the
     assert r.outs().any({ one => one == gone })
 }
 
+test "what is typed is in the box again when the window opens anew" {
+    let r = in_t3(harbour(.Some(t3("pier"))))
+    r.writes("Paint the pier")
+    r.a.s.leave()
+    let _ = r.outs()
+    r.a.s.dress(r.a.t)
+    assert r.a.s.outs.any({ one => one is .Box { order: .Edit { fresh: true, .. }, .. } }) && r.a.s.draft.markdown() == "Paint the pier"
+    // Another theme has the same box.
+    let _ = r.outs()
+    r.a.s.dress(r.a.t)
+    assert !r.a.s.outs.any({ one => one is .Box { order: .Edit { .. }, .. } })
+}
+
 test "a file that can't be copied is said and starts nothing, there are ten at most, and closing lets go of all" {
     let r = in_t3(harbour(.Some(t3("pier"))))
     r.writes("Paint")

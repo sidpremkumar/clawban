@@ -118,6 +118,21 @@ test "the caret is told in markdown" {
     assert d.caret() == d.markdown().len()
 }
 
+test "a new box gets the words back that were in the one before, and the caret where it was" {
+    let d = Draft.new("see $CARD now")
+    d.set_caret(3)
+    d.leave()
+    let _ = d.take_orders()
+    d.restore()
+    assert d.markdown() == "see $CARD now" && d.caret() == 3
+    assert d.take_orders().any({ o => o is .Edit { fresh: true, .. } })
+    // Nothing was written.
+    let none = Draft.new("")
+    let _ = none.take_orders()
+    none.restore()
+    assert none.take_orders().is_empty()
+}
+
 test "what the box said before an edit reached it is old" {
     let d = Draft.new("one")
     d.set("two")

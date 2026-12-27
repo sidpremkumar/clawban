@@ -334,3 +334,22 @@ test "neither side of the workbench sticks out, in a narrow window and in large 
         }
     }
 }
+
+test "the strip shows as many of its pills as fit whole, and how many more there are" {
+    assert whole([50.0, 60.0, 70.0], 180.0, 20.0) == (3, 180.0) && whole([50.0, 60.0, 70.0], 179.0, 20.0) == (2, 110.0)
+    assert whole([50.0, 60.0, 70.0], 129.0, 20.0) == (1, 50.0) && whole([50.0], 40.0, 20.0) == (0, 0.0) && whole([], 40.0, 20.0) == (0, 0.0)
+    let r = at_bench(false, true)
+    let strip = ui.key("window").child("bench").child("left").child("all").child("strip")
+    let more = strip.child("more").child("count")
+    assert r.w.rect_of(more) is .None
+    for (wide, has_more) in [(700.0f32, true), (1700.0, false)] {
+        r.w = ui.Scene.open<In>(8192, wide, 2400.0)
+        r.w.prefer(.Instant)
+        r.settle()
+        assert r.w.rect_of(more).is_some() == has_more
+        if has_more {
+            assert r.w.rect_of(strip.child("pills")) is .Some(pills) && r.w.rect_of(more) is .Some(count) && pills.w > 0.0 && pills.x + pills.w <= count.x + 0.5
+            assert r.w.rect_of(strip.child("progress")) is .Some(at) && at.x > 0.0
+        }
+    }
+}

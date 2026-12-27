@@ -80,7 +80,7 @@ pub fn NodeStatus.text_tone(status: NodeStatus) -> kit.Tone {
     pub number: u64
     pub label: str
     pub checks: data.PrChecks
-    pub state: data.PrState
+    pub step: kit.PullStep
     pub url: str
 }
 
@@ -906,9 +906,8 @@ priv fn card_status(row: data.CardRow, is_starting: bool, col_role: Option<data.
     if row.is_merged() || row.settled || col_role == .Some(.Done) || col_role == .Some(.Canceled) {
         return (.Done, if row.is_merged() { "PR merged" } else { "Done" })
     }
-    if pr_chip_of(row.pulls) is .Some(pr) && pr.state == .Open {
-        let check_word = match pr.checks { .Passing => "passing", .Failing => "failing", .Pending => "pending", _ => "open" }
-        return (.PrOpen, "PR #${pr.number} · $check_word")
+    if pr_chip_of(row.pulls) is .Some(pr) && pr.step is .Draft | .Open | .Queued {
+        return (.PrOpen, pr.words())
     }
     if row.to_review { return (.PrOpen, "To review") }
     if row.asks(now) is .Some(.Review | .Look) { return (.NeedsInput, "Your turn") }
@@ -975,13 +974,22 @@ priv fn worker_subtitle(row: data.CardRow) -> str {
     ""
 }
 
-priv fn pr_chip_of(pulls: [data.Pull]) -> Option<PrChip> {
+/// "PR #7 · passing": what counts for one that isn't merged or closed.
+fn PrChip.words(pr: PrChip) -> str {
+    let how = match pr.step {
+        .Draft => "draft", .Queued => "in merge queue"
+        _ => match pr.checks { .Passing => "passing", .Failing => "failing", .Pending => "pending", _ => "open" }
+    }
+    "PR #${pr.number} · $how"
+}
+
+fn pr_chip_of(pulls: [data.Pull]) -> Option<PrChip> {
     let best: Option<data.Pull> = .None
     for p in pulls {
         if p.state == .Open || !(best is .Some(prev) && prev.state == .Open) { best = .Some(p.clone()) }
     }
     let .Some(p) = best else { return .None }
-    .Some(PrChip { number: p.number, label: "#${p.number}", checks: p.checks, state: p.state, url: p.url.clone() })
+    .Some(PrChip { number: p.number, label: "#${p.number}", checks: p.checks, step: screens.pulls.step_of(p), url: p.url.clone() })
 }
 
 priv fn thread_pr_chip(pulls: [data.PullRequest]) -> Option<PrChip> {
@@ -990,5 +998,5 @@ priv fn thread_pr_chip(pulls: [data.PullRequest]) -> Option<PrChip> {
         if p.state == .Some(.Open) || !(best is .Some(prev) && prev.state == .Some(.Open)) { best = .Some(p.clone()) }
     }
     let .Some(p) = best else { return .None }
-    .Some(PrChip { number: p.number, label: "#${p.number}", checks: .None, state: p.state ?? .Open, url: p.url.clone() })
+    .Some(PrChip { number: p.number, label: "#${p.number}", checks: .None, step: match p.state ?? .Open { .Merged => .Merged, .Closed => .Closed, .Open => .Open }, url: p.url.clone() })
 }

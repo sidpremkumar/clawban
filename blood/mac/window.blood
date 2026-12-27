@@ -304,6 +304,8 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 w.cards.settle(page.settings)
                 let rev: view data.SettingsReview = page.settings.review.value
                 w.side.set_reviews_enabled(rev.enabled)
+                // Neither does the page that is open stay read, unless something unsent is on it. One that the user opens after that is.
+                if w.pulls.list.enabled && !rev.enabled && !w.on_queue() && !w.pulls.has_draft() { w.end_pull() }
                 w.pulls.list.turn(rev.enabled)
                 w.pulls.list.scope = rev.scope
                 w.pulls.list.filter_text = rev.filter.trim().clone()
