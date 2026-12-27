@@ -25,6 +25,7 @@ blood/scripts/drive/play.sh probe events /tmp/blood-probe    # the harness itsel
 Blood is exactly 0.0.24, unpatched. `blood guide list` has its manual, `blood show SYM` any symbol's source.
 
 **At every Blood update**, also play `drive/play.sh windows dialog`, `windows boxes`, `mac menus`, `mac write` and `mac recover`.
+Run `scripts/store/check.sh` too: it opens `samples/blood-0.0.20.bdb`, a file that an older Blood wrote.
 `shell/native/` knows three things about Blood's views that Blood doesn't promise: it hands clicks, the wheel and keys to any view
 beside its own, and keeps them only where a dialog covers all of that view (`slots.m`, for native views in dialogs); the one that takes keys is of
 the class `UiMetalView` (`composer.m`, for a box to write in that gives up the keyboard); and all their classes start with `Ui`
