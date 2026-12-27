@@ -17,10 +17,25 @@ static void put(Class in, SEL name, id with) { method_setImplementation(class_ge
 static NSInteger may_record, may_write_down;
 static bool has_model, runs;
 static NSEventModifierFlags holds;
-static int starts, requests;
+static int starts, requests, tcc_prompts;
 static bool only_here;
 static void (^gives)(AVAudioPCMBuffer *, AVAudioTime *);
 static void (^answers)(SFSpeechRecognitionResult *, NSError *);
+static NSMutableArray<NSNumber *> *appended_markers;
+static NSMutableArray<NSNumber *> *appended_frames;
+
+static NSUInteger preroll_count(void) {
+    os_unfair_lock_lock(&g_tap_lock);
+    NSUInteger n = g_preroll.count;
+    os_unfair_lock_unlock(&g_tap_lock);
+    return n;
+}
+static bool is_idle_audio(void) {
+    os_unfair_lock_lock(&g_tap_lock);
+    bool off = g_tap_mode == TAP_OFF && g_preroll.count == 0 && g_preroll_frames == 0;
+    os_unfair_lock_unlock(&g_tap_lock);
+    return !runs && !g_engine && off && !g_preroll_active;
+}
 
 @interface Microphone : NSObject
 @end
@@ -33,16 +48,26 @@ static void (^answers)(SFSpeechRecognitionResult *, NSError *);
 static void make_up(void) {
     static Microphone *one;
     one = [Microphone new];
+    appended_markers = [NSMutableArray new];
+    appended_frames = [NSMutableArray new];
     put(AVAudioEngine.class, @selector(inputNode), ^(id me) { (void)me; return one; });
     put(AVAudioEngine.class, @selector(prepare), ^(id me) { (void)me; });
     put(AVAudioEngine.class, @selector(startAndReturnError:), ^BOOL(id me, NSError **why) { (void)me, (void)why, starts++; return runs = true; });
     put(AVAudioEngine.class, @selector(stop), ^(id me) { (void)me, runs = false; });
     put(object_getClass(AVCaptureDevice.class), @selector(authorizationStatusForMediaType:), ^NSInteger(id me, id type) { (void)me, (void)type; return may_record; });
+    put(object_getClass(AVCaptureDevice.class), @selector(requestAccessForMediaType:completionHandler:), ^(id me, id type, void (^then)(BOOL)) { (void)me, (void)type, (void)then, tcc_prompts++; });
     put(object_getClass(SFSpeechRecognizer.class), @selector(authorizationStatus), ^NSInteger(id me) { (void)me; return may_write_down; });
+    put(object_getClass(SFSpeechRecognizer.class), @selector(requestAuthorization:), ^(id me, void (^then)(SFSpeechRecognizerAuthorizationStatus)) { (void)me, (void)then, tcc_prompts++; });
     put(SFSpeechRecognizer.class, @selector(supportsOnDeviceRecognition), ^BOOL(id me) { (void)me; return has_model; });
     put(SFSpeechRecognizer.class, @selector(recognitionTaskWithRequest:resultHandler:), ^id(id me, SFSpeechRecognitionRequest *what, void (^then)(SFSpeechRecognitionResult *, NSError *)) {
         (void)me, requests++, only_here = what.requiresOnDeviceRecognition, answers = then;
         return nil;
+    });
+    put(SFSpeechAudioBufferRecognitionRequest.class, @selector(appendAudioPCMBuffer:), ^(id me, AVAudioPCMBuffer *piece) {
+        (void)me;
+        float first = (piece.frameLength && piece.floatChannelData) ? piece.floatChannelData[0][0] : 0.f;
+        [appended_markers addObject:@(first)];
+        [appended_frames addObject:@(piece.frameLength)];
     });
     put(NSApplication.class, @selector(isActive), ^BOOL(id me) { (void)me; return YES; });
     put(object_getClass(NSEvent.class), @selector(modifierFlags), ^NSEventModifierFlags(id me) { (void)me; return holds; });
@@ -115,6 +140,19 @@ static void speaks_into_it(void) {
     piece.frameLength = 48000;
     if (gives) gives(piece, nil);
 }
+static AVAudioPCMBuffer *marked_audio(float marker, AVAudioFrameCount frames) {
+    AVAudioPCMBuffer *piece = [[AVAudioPCMBuffer alloc] initWithPCMFormat:[[Microphone new] outputFormatForBus:0] frameCapacity:frames];
+    piece.frameLength = frames;
+    float *samples = piece.floatChannelData[0];
+    for (AVAudioFrameCount i = 0; i < frames; i++) samples[i] = i == 0 ? marker : 0.25f * (float)sin(2 * M_PI * 440.0 * i / 48000.0);
+    return piece;
+}
+static void feed_marked(float marker, AVAudioFrameCount frames, bool clobber_after) {
+    AVAudioPCMBuffer *piece = marked_audio(marker, frames);
+    if (gives) gives(piece, nil);
+    // Simulate CoreAudio reusing the tap buffer immediately after the callback returns.
+    if (clobber_after) memset(piece.floatChannelData[0], 0, frames * sizeof(float));
+}
 static NSArray *files(void) { return [NSFileManager.defaultManager contentsOfDirectoryAtPath:g_folder error:nil]; }
 
 // Which key it is, and that the key with anything else is no hold.
@@ -123,13 +161,13 @@ static void knows_the_key(void) {
     see(holds_with(LEFT_OPTION) && holds_with(RIGHT_OPTION), @"at first either Option key turns the microphone on, and off once it is up");
     see(ignores(FN_KEY), @"and fn does nothing");
 
-    int before = starts;
+    int before = starts, asked = requests;
     for (int i = 0; i < 2; i++) for (int k = 0; k < 4; k++) {
         by = i ? RIGHT_OPTION : LEFT_OPTION, key(true), run(HOLD / 4);
         if (k == 0) types(BACKSPACE); else if (k == 1) types(LEFT_ARROW); else clicks(k == 2 ? NSEventTypeLeftMouseDown : NSEventTypeRightMouseDown);
         run(HOLD * 1.5), key(false), run(0.02);
     }
-    see(heard().length == 0 && starts == before && !g_down, @"Option with Delete, an arrow or a click never turned the microphone on, however long it stayed down");
+    see(heard().length == 0 && requests == asked && !g_down && is_idle_audio(), @"Option with Delete, an arrow or a click cancels pre-roll silently, never emits HELD and leaves the microphone off");
     by = LEFT_OPTION;
     bool began = [held() isEqual:@"1"] && runs;
     see(began && !types(BACKSPACE) && !g_open && [heard() isEqual:@"3"] && !runs, @"a key during a hold gives it up, and goes on to where the user types");
@@ -164,23 +202,23 @@ static void knows_the_key(void) {
     beside = 0;
 
     // Another key is picked while this one is on its way down, and while it is held.
-    before = starts, by = FN_KEY, key(true), run(HOLD / 2), shell_voice_rules(HEARS_APPLE, 1, KEY_OPTION), run(HOLD * 1.5), key(false);
-    see(heard().length == 0 && starts == before, @"a press of the old key begins nothing once another one is picked");
+    asked = requests, by = FN_KEY, key(true), run(HOLD / 2), shell_voice_rules(HEARS_APPLE, 1, KEY_OPTION), run(HOLD * 1.5), key(false), run(0.02);
+    see(heard().length == 0 && requests == asked && is_idle_audio(), @"a press of the old key begins nothing once another one is picked, and stops pre-roll");
     by = LEFT_OPTION, held(), shell_voice_rules(HEARS_APPLE, 1, KEY_FN), run(0.02);
     see([heard() isEqual:@"3"] && !runs, @"and a hold of it is given up");
     key(false), run(0.02), shell_voice_rules(HEARS_APPLE, 1, KEY_OPTION), heard();
 
-    // Control (⌃): either Control key triggers after 200ms; shortcuts (⌃C, ⌃A, ⌃+click) and other modifiers never open the mic.
+    // Control (⌃): either Control key triggers after HOLD; shortcuts (⌃C, ⌃A, ⌃+click) and other modifiers cancel silently and leave mic off.
     shell_voice_rules(HEARS_APPLE, 1, KEY_CONTROL);
     see(holds_with(LEFT_CONTROL) && holds_with(RIGHT_CONTROL), @"with Control picked, either Control key turns the microphone on and off");
     see(ignores(LEFT_OPTION) && ignores(RIGHT_OPTION) && ignores(RIGHT_COMMAND) && ignores(FN_KEY), @"and Option, Command or fn do nothing");
-    before = starts;
+    asked = requests;
     for (int k = 0; k < 3; k++) {
         by = k == 1 ? RIGHT_CONTROL : LEFT_CONTROL, key(true), run(HOLD / 4);
         if (k == 0) types(KEY_C); else if (k == 1) types(KEY_A); else clicks(NSEventTypeLeftMouseDown);
         run(HOLD * 1.5), key(false), run(0.02);
     }
-    see(heard().length == 0 && starts == before && !g_down, @"Control with C, A or a click (context menu) never opens the microphone");
+    see(heard().length == 0 && requests == asked && !g_down && is_idle_audio(), @"Control with C, A or a click (context menu) cancels pre-roll silently and leaves the microphone off");
     by = LEFT_CONTROL;
     began = [held() isEqual:@"1"] && runs;
     see(began && !types(KEY_C) && !g_open && [heard() isEqual:@"3"] && !runs, @"⌃C during a Control hold cancels cleanly and lets the key pass");
@@ -196,17 +234,17 @@ static void knows_the_key(void) {
     see(holds_with(LEFT_CONTROL) && holds_with(RIGHT_CONTROL), @"Control keys without side bits work as well");
     has_sides = true, heard();
 
-    // Right Command (Right ⌘): only Right Command triggers; Left Command and shortcuts (Right ⌘+V/C/Tab) never open the mic.
+    // Right Command (Right ⌘): only Right Command triggers; Left Command and shortcuts (Right ⌘+V/C/Tab) cancel silently and leave mic off.
     shell_voice_rules(HEARS_APPLE, 1, KEY_RIGHT_COMMAND);
     see(holds_with(RIGHT_COMMAND), @"with Right Command picked, Right ⌘ turns the microphone on and off");
     see(ignores(LEFT_COMMAND) && ignores(LEFT_OPTION) && ignores(RIGHT_OPTION) && ignores(LEFT_CONTROL) && ignores(FN_KEY), @"and Left ⌘, Option, Control or fn do nothing");
-    before = starts;
+    asked = requests;
     for (int k = 0; k < 4; k++) {
         by = RIGHT_COMMAND, key(true), run(HOLD / 4);
         if (k == 0) types(KEY_V); else if (k == 1) types(KEY_C); else if (k == 2) types(KEY_TAB); else clicks(NSEventTypeLeftMouseDown);
         run(HOLD * 1.5), key(false), run(0.02);
     }
-    see(heard().length == 0 && starts == before && !g_down, @"Right ⌘ with V, C, Tab or a click never opens the microphone");
+    see(heard().length == 0 && requests == asked && !g_down && is_idle_audio(), @"Right ⌘ with V, C, Tab or a click cancels pre-roll silently and leaves the microphone off");
     by = RIGHT_COMMAND;
     began = [held() isEqual:@"1"] && runs;
     see(began && !types(KEY_V) && !g_open && [heard() isEqual:@"3"] && !runs, @"Right ⌘+V during a hold cancels cleanly");
@@ -218,10 +256,10 @@ static void knows_the_key(void) {
     see(holds_with(RIGHT_COMMAND) && ignores(LEFT_COMMAND), @"Right ⌘ without side bits still ignores Left ⌘");
     has_sides = true, heard();
 
-    // Control + Option (⌃⌥): lone ⌥ or lone ⌃ never fire; holding both opens the mic after 200ms; lifting either key ends cleanly.
+    // Control + Option (⌃⌥): lone ⌥ or lone ⌃ never fire; holding both opens the mic after HOLD; lifting either key ends cleanly.
     shell_voice_rules(HEARS_APPLE, 1, KEY_CONTROL_OPTION);
     see(ignores(LEFT_OPTION) && ignores(RIGHT_OPTION) && ignores(LEFT_CONTROL) && ignores(RIGHT_CONTROL) && ignores(RIGHT_COMMAND) && ignores(FN_KEY), @"with Control+Option picked, lone Option, lone Control, Command or fn never open the microphone");
-    // Press Control then Option -> hold 200ms -> lift Control first (not g_held!) -> LET_GO cleanly.
+    // Press Control then Option -> hold HOLD -> lift Control first (not g_held!) -> LET_GO cleanly.
     before = starts;
     moves(LEFT_CONTROL, true), run(0.02), moves(LEFT_OPTION, true), run(HOLD + 0.03);
     bool chord_on = [heard() isEqual:@"1"] && runs && starts == before + 1;
@@ -229,8 +267,8 @@ static void knows_the_key(void) {
     bool chord_off = [heard() isEqual:@"2"] && !runs && !g_down;
     moves(LEFT_OPTION, false), run(0.02);
     shell_voice_drop(), run(0.02);
-    see(chord_on && chord_off && heard().length == 0, @"⌃ then ⌥ holds after 200ms and lifting ⌃ first ends cleanly with LET_GO");
-    // Reverse order: Option then Control -> hold 200ms -> lift Option first -> LET_GO cleanly.
+    see(chord_on && chord_off && heard().length == 0, @"⌃ then ⌥ holds after HOLD and lifting ⌃ first ends cleanly with LET_GO");
+    // Reverse order: Option then Control -> hold HOLD -> lift Option first -> LET_GO cleanly.
     before = starts;
     moves(RIGHT_OPTION, true), run(0.02), moves(LEFT_CONTROL, true), run(HOLD + 0.03);
     chord_on = [heard() isEqual:@"1"] && runs && starts == before + 1;
@@ -238,12 +276,12 @@ static void knows_the_key(void) {
     chord_off = [heard() isEqual:@"2"] && !runs && !g_down;
     moves(LEFT_CONTROL, false), run(0.02);
     shell_voice_drop(), run(0.02);
-    see(chord_on && chord_off && heard().length == 0, @"Right ⌥ then ⌃ holds after 200ms and lifting Right ⌥ first ends cleanly with LET_GO");
-    // Quick tap of ⌃⌥ (< 200ms) and shortcut ⌃⌥C never open the mic.
-    before = starts;
+    see(chord_on && chord_off && heard().length == 0, @"Right ⌥ then ⌃ holds after HOLD and lifting Right ⌥ first ends cleanly with LET_GO");
+    // Quick tap of ⌃⌥ (< HOLD) and shortcut ⌃⌥C cancel pre-roll silently and leave the mic off.
+    asked = requests;
     moves(LEFT_CONTROL, true), moves(LEFT_OPTION, true), run(HOLD / 2), moves(LEFT_OPTION, false), moves(LEFT_CONTROL, false), run(HOLD);
     moves(LEFT_CONTROL, true), moves(LEFT_OPTION, true), run(HOLD / 4), types(KEY_C), run(HOLD * 1.5), moves(LEFT_OPTION, false), moves(LEFT_CONTROL, false), run(0.02);
-    see(heard().length == 0 && starts == before && !g_down, @"quick ⌃⌥ tap and ⌃⌥C shortcut never open the microphone");
+    see(heard().length == 0 && requests == asked && !g_down && is_idle_audio(), @"quick ⌃⌥ tap and ⌃⌥C shortcut cancel pre-roll silently and leave the microphone off");
     // Adding Shift or Command during ⌃⌥ cancels cleanly.
     moves(LEFT_CONTROL, true), moves(LEFT_OPTION, true), run(HOLD + 0.03), heard();
     beside = NSEventModifierFlagShift, moves(RIGHT_COMMAND, true), run(0.02);
@@ -269,7 +307,7 @@ static void knows_the_key(void) {
 static void hears(void) {
     may_record = 3, may_write_down = 3, has_model = true, by = LEFT_OPTION, starts = requests = 0;
     key(true), run(HOLD / 2), key(false), run(HOLD);
-    see(heard().length == 0 && !starts, @"a tap on the key is nothing");
+    see(heard().length == 0 && !requests && is_idle_audio(), @"a tap on the key emits nothing, starts no recognition, and leaves the microphone off");
     see([held() isEqual:@"1"] && runs && requests == 1 && only_here, @"a hold turns the microphone on, and requiresOnDeviceRecognition is YES");
     speaks_into_it(), key(false), run(0.02);
     see([heard() isEqual:@"2"] && !runs, @"the microphone is off once the key is up");
@@ -385,6 +423,129 @@ static void hears_a_box(void) {
     key(false), run(0.02), heard();
 }
 
+// Pre-allocation, pre-roll ring buffer capture/flush, immediate cancel on taps/shortcuts, TCC safety and idle mic release.
+static void preroll_and_latency(void) {
+    may_record = 3, may_write_down = 3, has_model = true, holds = 0, by = LEFT_OPTION, tcc_prompts = 0;
+    shell_voice_rules(HEARS_APPLE, 1, KEY_OPTION), run(0.05), heard();
+
+    // Pre-allocated non-mic objects exist once and are reused across holds and box recordings.
+    SFSpeechRecognizer *initial_rec = g_recognizer;
+    AVAudioFormat *initial_fmt = g_pcm16_format;
+    see(g_fft != NULL && initial_fmt != nil && initial_rec != nil && is_idle_audio(), @"FFT setup, 16kHz format and authorized SFSpeechRecognizer are pre-allocated once while idle with zero open engines");
+
+    // 1. Apple STT pre-roll: captures on key-down (t = 0ms), deep-copies frames, flushes in exact order on commit, then streams live.
+    [appended_markers removeAllObjects], [appended_frames removeAllObjects];
+    int before = starts, asked = requests;
+    key(true), run(0.02);
+    see(runs && g_engine != nil && heard().length == 0 && requests == asked && appended_markers.count == 0, @"hold-key down starts pre-roll capture immediately before HOLD without emitting HELD or starting recognition");
+    feed_marked(0.25f, 4800, true);
+    feed_marked(0.50f, 4800, true);
+    see(preroll_count() == 2 && appended_markers.count == 0, @"pre-roll deep-copies opening PCM chunks into the ring buffer");
+    run(HOLD);
+    NSString *committed = heard();
+    bool flushed = [committed isEqual:@"1"] && starts == before + 1 && requests == asked + 1 && preroll_count() == 0
+        && appended_markers.count == 2 && fabsf(appended_markers[0].floatValue - 0.25f) < 1e-5f && fabsf(appended_markers[1].floatValue - 0.50f) < 1e-5f;
+    see(flushed, @"crossing HOLD reuses the running engine without restart and flushes every pre-roll frame in exact order into SFSpeechAudioBufferRecognitionRequest");
+    feed_marked(0.75f, 4800, true);
+    see(appended_markers.count == 3 && fabsf(appended_markers[2].floatValue - 0.75f) < 1e-5f && g_recognizer == initial_rec, @"live frames stream seamlessly after flushed pre-roll and reuse the pre-allocated recognizer");
+    key(false), run(0.02);
+    see([heard() isEqual:@"2"] && !runs && !g_engine, @"key-up stops and releases AVAudioEngine immediately");
+    shell_voice_drop(), run(0.02), heard();
+    see(is_idle_audio(), @"idle state holds zero open audio engines after Apple STT hold");
+
+    // 2. Program STT (Whisper/MLX/Hex) pre-roll: audio spoken ONLY during the initial HOLD window is preserved in heard.wav.
+    shell_voice_rules(HEARS_PROGRAM, 1, KEY_OPTION), run(0.02), heard();
+    before = starts, asked = requests;
+    key(true), run(0.02);
+    see(runs && heard().length == 0, @"HEARS_PROGRAM also captures pre-roll immediately on key-down");
+    feed_marked(0.35f, 24000, true);
+    run(HOLD);
+    see([heard() isEqual:@"1"] && starts == before + 1 && preroll_count() == 0, @"HEARS_PROGRAM commit flushes pre-roll into g_sound without restarting the engine");
+    // Release immediately with ZERO live audio after HOLD.
+    key(false), run(0.1);
+    NSData *wav = [NSData dataWithContentsOfFile:in_folder(@"heard.wav")];
+    bool has_nonzero = false;
+    if (wav.length > 44) {
+        const int16_t *pcm = (const int16_t *)((const uint8_t *)wav.bytes + 44);
+        size_t samples = (wav.length - 44) / sizeof(int16_t);
+        for (size_t i = 0; i < samples; i++) if (pcm[i] != 0) { has_nonzero = true; break; }
+    }
+    AVAudioConverter *first_conv = g_tap_converter;
+    see([heard() isEqual:@"2 6"] && wav.length > 15000 && wav.length < 17000 && has_nonzero && first_conv != nil && requests == asked && is_idle_audio(), @"pre-roll-only speech is preserved whole in heard.wav with cached converter and mic closed at rest");
+    unlink(in_folder(@"heard.wav").fileSystemRepresentation);
+
+    // 3. Pre-roll ring buffer stays bounded when more than PREROLL_MAX audio arrives before commit.
+    shell_voice_rules(HEARS_APPLE, 1, KEY_OPTION), run(0.02), heard();
+    key(true), run(0.02);
+    for (int i = 1; i <= 10; i++) feed_marked((float)i / 16.f, 16000, true);
+    os_unfair_lock_lock(&g_tap_lock);
+    AVAudioFrameCount buffered_frames = g_preroll_frames, max_frames = g_preroll_max_frames;
+    float newest_first = g_preroll.lastObject.floatChannelData[0][0];
+    os_unfair_lock_unlock(&g_tap_lock);
+    see(buffered_frames <= max_frames && fabsf(newest_first - 10.f / 16.f) < 1e-5f, @"pre-roll ring buffer evicts oldest chunks past PREROLL_MAX and keeps newest audio");
+    key(false), run(0.05);
+    see(heard().length == 0 && is_idle_audio(), @"cancelling a full pre-roll ring drops all buffered frames and closes the mic");
+
+    // 4. Quick tap and shortcuts drop pre-roll audio cleanly and NEVER leak into the next hold.
+    [appended_markers removeAllObjects], [appended_frames removeAllObjects];
+    asked = requests;
+    // Quick tap with audio
+    key(true), run(0.02), feed_marked(0.99f, 4800, true), key(false), run(HOLD + 0.03);
+    bool tap_clean = heard().length == 0 && requests == asked && is_idle_audio() && files().count == 0;
+    // Option + Backspace with audio
+    key(true), run(0.02), feed_marked(0.98f, 4800, true), types(BACKSPACE), run(HOLD + 0.03), key(false), run(0.02);
+    bool shortcut_clean = heard().length == 0 && requests == asked && is_idle_audio() && files().count == 0;
+    // App resigns active during pre-roll
+    key(true), run(0.02), feed_marked(0.97f, 4800, true);
+    [NSNotificationCenter.defaultCenter postNotificationName:NSApplicationDidResignActiveNotification object:NSApp];
+    run(HOLD + 0.03), key(false), run(0.02);
+    bool resign_clean = heard().length == 0 && requests == asked && is_idle_audio();
+    // Swallowed key-up (flags cleared without FlagsChanged event) during pre-roll
+    key(true), run(0.02), feed_marked(0.96f, 4800, true), holds = 0, run(HOLD + 0.05);
+    bool swallowed_clean = heard().length == 0 && requests == asked && is_idle_audio() && !g_down;
+    moves(LEFT_OPTION, false), run(0.02);
+    see(tap_clean && shortcut_clean && resign_clean && swallowed_clean, @"taps, shortcuts, focus loss and swallowed key-up all drop pre-roll audio, emit nothing and close the mic");
+    // Now a real hold must contain ONLY its own audio (zero bleed from 0.99/0.98/0.97/0.96).
+    key(true), run(0.02), feed_marked(0.125f, 4800, true), run(HOLD);
+    see([heard() isEqual:@"1"] && appended_markers.count == 1 && fabsf(appended_markers[0].floatValue - 0.125f) < 1e-5f, @"cancelled pre-roll audio never bleeds into the next real hold");
+    key(false), run(0.02), shell_voice_drop(), run(0.02), heard();
+
+    // 5. Permissions NotDetermined: quick taps NEVER start AVAudioEngine and NEVER trigger TCC prompts.
+    before = starts;
+    may_record = 0, may_write_down = 3;
+    key(true), run(HOLD / 2), key(false), run(HOLD);
+    may_record = 3, may_write_down = 0;
+    key(true), run(HOLD / 2), key(false), run(HOLD);
+    see(starts == before && tcc_prompts == 0 && heard().length == 0 && is_idle_audio(), @"taps without granted permissions never open the microphone or trigger TCC prompts");
+    may_record = 3, may_write_down = 3;
+
+    // 6. Key released in the race window AFTER HELD is queued and BEFORE shell_voice_open() runs.
+    key(true), run(HOLD + 0.03);
+    // Lift key BEFORE calling heard() (which calls shell_voice_open()).
+    key(false), run(0.02);
+    (void)heard(), run(0.05);
+    see(!g_open && !g_down && is_idle_audio(), @"releasing the key between HELD and shell_voice_open() never leaks the pre-roll microphone");
+
+    // 7. Chat composer mic button (g_box == true): zero HOLD delay, captures immediately with pre-allocated objects.
+    [appended_markers removeAllObjects], [appended_frames removeAllObjects];
+    before = starts, asked = requests;
+    shell_voice_record(TAKE_HEAR), run(0.03);
+    see([heard() isEqual:@"46"] && runs && starts == before + 1 && requests == asked + 1 && g_recognizer == initial_rec, @"chat mic TAKE_HEAR starts immediately without HOLD delay using pre-allocated recognizer");
+    feed_marked(0.625f, 4800, true);
+    see(appended_markers.count == 1 && fabsf(appended_markers[0].floatValue - 0.625f) < 1e-5f, @"chat mic TAKE_HEAR streams audio immediately");
+    shell_voice_record(TAKE_END), run(0.03), shell_voice_record(TAKE_DROP), run(0.03), heard();
+    see(is_idle_audio(), @"chat mic TAKE_HEAR releases the microphone completely when stopped");
+
+    before = starts;
+    shell_voice_record(TAKE_BEGIN), run(0.03);
+    see([heard() isEqual:@"46"] && runs && starts == before + 1 && g_pcm16_format == initial_fmt, @"chat mic TAKE_BEGIN starts immediately without HOLD delay using pre-allocated format");
+    feed_marked(0.45f, 24000, true);
+    shell_voice_record(TAKE_END), run(0.1);
+    NSData *box_wav = [NSData dataWithContentsOfFile:in_folder(@"heard.wav")];
+    see([heard() isEqual:@"38"] && box_wav.length > 15000 && g_tap_converter == first_conv && is_idle_audio(), @"chat mic TAKE_BEGIN reuses cached converter, writes heard.wav and releases mic completely");
+    unlink(in_folder(@"heard.wav").fileSystemRepresentation);
+}
+
 static void speaks(void) {
     // `g_word_at` is when macOS comes to the first word, which is later than when it says that it began.
     double all[20], most = 0, began = 0;
@@ -436,6 +597,7 @@ int main(int argc, char **argv) {
         knows_the_key();
         hears();
         hears_a_box();
+        preroll_and_latency();
     }
     return failed;
 }
