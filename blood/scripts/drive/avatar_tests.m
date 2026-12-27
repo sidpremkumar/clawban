@@ -182,7 +182,7 @@ int main(void) {
         answer(NSApplication.class, @selector(isActive), &g_front), answer(NSWorkspace.class, @selector(accessibilityDisplayShouldReduceMotion), &g_less);
         float tints[36][4] = { [17] = { 0.03f, 0.15f, 0.88f, 1 }, [18] = { 1, 0.017f, 0.038f, 1 }, [AMBER] = { 0.95f, 0.47f, 0.04f, 1 } };
         shell_tints(&tints[0][0], 36 * 4);
-        warm(), dispatch_sync(g_maker, ^{}), run(0.05);
+        shell_actors_warm(), dispatch_sync(g_maker, ^{}), run(0.05);
         see(g_drawn_by, @"its shader is made");
         if (g_drawn_by) looks(), moves();
     }

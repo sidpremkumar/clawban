@@ -61,6 +61,14 @@ def moving(colours, side=16):
 seats, gone = {n: f"captain-{n}" for _, n in BOARDS}, set()
 # How each captain is, as the user's message "Be failed" to it says: see `stands`.
 stances = {}
+# Who works on a board, as "Crew of 4" says, and the boards whose captain went at "Go home".
+def hand(i, title, **more): return {"agent": "running", "board": board_id(1), "column": "00000000-0000-4000-8000-0000000000C9", "id": f"00000000-0000-4000-8000-0000000000D{i}", "order": i, "title": title, "thread": f"captain-{1 + i % 2}", **more}
+def torn(i, **more): return {"checks": "passing", "number": i, "review": "none", "state": "open", "title": "A pull request", "url": f"https://github.com/acme/harbour/pull/{i}", **more}
+HANDS = [
+    hand(1, "Lay the new planks"), hand(2, "Lamp nine goes out at noon", labels=["bug"]), hand(3, "Tide tables", pulls=[torn(3, checks="failing")]), hand(4, "Where the ferry could moor", labels=["research"]),
+    hand(5, "Paint the ladder", pulls=[torn(5, checks="failing")]), hand(6, "Oil the crane"),
+]
+crews, home = {}, set()
 PLAN = "<html><body><h1>The beds</h1><p>Beans in the south, kale in the north.</p></body></html>"
 def drew(title, what): return {**entry("agent", title), "body": {"Call": {"tool": "mcp", "input": "", "output": "", "drawn": what}}}
 ASKS = [
@@ -419,7 +427,7 @@ def page(read, more=()):
         for name, n in BOARDS:
             if read["Board"] == board_id(n) and read["Board"] not in gone:
                 captain = {"startedAt": "2026-03-01T09:00:00Z", "threadID": seats[n]}
-                return of("Board", {"board": {"id": board_id(n), "name": name, "createdAt": "2026-03-01T09:00:00Z", "sortOrder": n, "columns": [{"id": column_id(i), "name": c, "role": role, **more} for i, (c, role, more) in enumerate(COLUMNS)] if (MISSIONS or flow) and n == 1 else [], "captain": captain, "localCanvases": CANVASES[2:] if MISSIONS and n == 2 else [], "crewMessages": CREW if MISSIONS and n == 1 else []}, "seats": stances.get(n, []), "cards": cards if n == 1 else []})
+                return of("Board", {"board": {"id": board_id(n), "name": name, "createdAt": "2026-03-01T09:00:00Z", "sortOrder": n, "columns": [{"id": column_id(i), "name": c, "role": role, **more} for i, (c, role, more) in enumerate(COLUMNS)] if (MISSIONS or flow) and n == 1 else [], **({} if n in home else {"captain": captain}), "localCanvases": CANVASES[2:] if MISSIONS and n == 2 else [], "crewMessages": CREW if MISSIONS and n == 1 else []}, "seats": stances.get(n, []), "cards": crews.get(n, cards if n == 1 else [])})
     if "Chat" in read and read["Chat"]["thread"] in talks:
         what = read["Chat"]
         items = talks[what["thread"]]
@@ -458,12 +466,15 @@ def says(thread, by, text):
 
 
 def stands(thread, text):
-    """For the captain's avatar: the user's "Be working" and its like say how the captain is from now on."""
+    """For the captain's avatar and its crew: the user's "Be working", "Crew of 4" and their like say how things are from now on."""
     how = {"ready": ("idle", False), "working": ("running", False), "asking": ("waiting", True), "failed": ("failed", False), "unseen": (None, False)}.get(text.removeprefix("Be "))
-    if not (text.startswith("Be ") and how): return
+    crew = re.fullmatch(r"Crew of (\d)", text)
+    if not (text.startswith("Be ") and how or crew or text == "Go home"): return
     n = next(n for n in seats if seats[n] == thread)
     with news:
-        stances[n] = [{"seat": "Captain", "needs_user": how[1], **({"status": how[0]} if how[0] else {})}]
+        if crew: crews[n] = [{**one, "board": board_id(n)} for one in HANDS[:int(crew[1])]]
+        elif not how: home.add(n)
+        else: stances[n] = [{"seat": "Captain", "needs_user": how[1], **({"status": how[0]} if how[0] else {})}]
         events.append(of("Changed", of("Board", board_id(n))))
         news.notify_all()
 

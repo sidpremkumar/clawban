@@ -4,7 +4,6 @@
 // The app draws it only while it is in front, somebody can see the window and something of it moves: in its breaks, and with Reduce Motion,
 // it is the last picture.
 #import "shell.h"
-#import <Metal/Metal.h>
 #include <simd/simd.h>
 
 uint64_t shell_avatar_moves(void), shell_avatar_frames(void);
@@ -30,14 +29,29 @@ typedef struct {
 } Look;
 
 #define SOURCE(...) @#__VA_ARGS__
-static NSString *const SHADER = @"#include <metal_stdlib>\nusing namespace metal;\n" SOURCE(
+NSString *const SHELL_SOLIDS = @"#include <metal_stdlib>\nusing namespace metal;\n" SOURCE(
+struct Out { float4 at [[position]]; float2 place; };
+constant float2 OFF[4] = { float2(-0.125, -0.375), float2(0.375, -0.125), float2(-0.375, 0.125), float2(0.125, 0.375) };
+static float2 turned(float2 p, float by) { float c = cos(by); float s = sin(by); return float2(c * p.x - s * p.y, s * p.x + c * p.y); }
+static float joined(float a, float b, float k) { float h = max(k - abs(a - b), 0.0) / k; return min(a, b) - h * h * k * 0.25; }
+static float egg(float3 p, float3 r) { float k = length(p / r); return k * (k - 1.0) / max(length(p / (r * r)), 1e-4); }
+static float block(float3 p, float3 r, float soft) { float3 q = abs(p) - r + soft; return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0) - soft; }
+// From `a` to `b`, as thick as `r` at the one and `e` at the other.
+static float stick(float3 p, float3 a, float3 b, float r, float e) { float3 q = p - a; float3 d = b - a; float h = clamp(dot(q, d) / dot(d, d), 0.0, 1.0); return length(q - d * h) - mix(r, e, h); }
+// Four rays of a pixel, of which `c` is the light and `a` how much they cover, as its colour.
+static float4 inked(float3 c, float a) {
+    if (a < 0.002) return float4(0.0);
+    c /= a;
+    c = mix(c * 12.92, 1.055 * pow(max(c, 1e-5), 1.0 / 2.4) - 0.055, step(0.0031308, c));
+    return float4(c * a, a);
+}
+);
+static NSString *const SHADER = SOURCE(
 struct Look {
     float4 glow; float4 elbow[2]; float4 hand[2];
     float lean; float turn; float sink; float open; float wide; float look; float knit; float power; float dull; float slack; float cap; float buff; float bar;
     float zoom; float dark; float pixel;
 };
-struct Out { float4 at [[position]]; float2 place; };
-
 constant float3 KEY = float3(-0.42, 0.72, 0.55);
 constant float PIVOT = 1.5;
 constant float FRONT = 0.3;
@@ -50,12 +64,6 @@ vertex Out avatar_vertex(uint v [[vertex_id]], constant Look &l [[buffer(0)]]) {
     return r;
 }
 
-static float2 turned(float2 p, float by) { float c = cos(by); float s = sin(by); return float2(c * p.x - s * p.y, s * p.x + c * p.y); }
-static float joined(float a, float b, float k) { float h = max(k - abs(a - b), 0.0) / k; return min(a, b) - h * h * k * 0.25; }
-static float egg(float3 p, float3 r) { float k = length(p / r); return k * (k - 1.0) / max(length(p / (r * r)), 1e-4); }
-static float block(float3 p, float3 r, float soft) { float3 q = abs(p) - r + soft; return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0) - soft; }
-// From `a` to `b`, as thick as `r` at the one and `e` at the other.
-static float stick(float3 p, float3 a, float3 b, float r, float e) { float3 q = p - a; float3 d = b - a; float h = clamp(dot(q, d) / dot(d, d), 0.0, 1.0); return length(q - d * h) - mix(r, e, h); }
 
 // From the room to the claw's own space, where it hangs straight.
 static float3 own(constant Look &l, float3 p) {
@@ -215,50 +223,59 @@ fragment float4 avatar_fragment(Out r [[stage_in]], constant Look &l [[buffer(0)
     float a = 0.0;
     // Four rays a pixel, turned a little, so that its edges are smooth.
     for (int i = 0; i < 4; i++) {
-        float2 off = i == 0 ? float2(-0.125, -0.375) : i == 1 ? float2(0.375, -0.125) : i == 2 ? float2(-0.375, 0.125) : float2(0.125, 0.375);
         float much;
-        float3 one = looked(l, r.place + off * l.pixel, much);
+        float3 one = looked(l, r.place + OFF[i] * l.pixel, much);
         c += min(one, float3(1.0)) * 0.25 * much;
         a += much * 0.25;
     }
-    if (a < 0.002) return float4(0.0);
-    c /= a;
-    c = mix(c * 12.92, 1.055 * pow(max(c, 1e-5), 1.0 / 2.4) - 0.055, step(0.0031308, c));
-    return float4(c * a, a);
+    return inked(c, a);
 }
 );
 
 // MARK: What is made once
 
 static id<MTLCommandQueue> g_queue;
-static id<MTLRenderPipelineState> g_drawn_by;
+static id<MTLRenderPipelineState> g_drawn_by, g_crew_by;
 static dispatch_queue_t g_maker;
 static NSString *const MADE = @"ShellAvatarMade";
 
-static void make(void) {
-    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+static id<MTLRenderPipelineState> made(id<MTLDevice> device, NSString *text, NSString *name) {
     NSError *why = nil;
-    id<MTLLibrary> all = [device newLibraryWithSource:SHADER options:nil error:&why];
+    id<MTLLibrary> all = [device newLibraryWithSource:[SHELL_SOLIDS stringByAppendingString:text] options:nil error:&why];
     MTLRenderPipelineDescriptor *how = [MTLRenderPipelineDescriptor new];
-    how.vertexFunction = [all newFunctionWithName:@"avatar_vertex"], how.fragmentFunction = [all newFunctionWithName:@"avatar_fragment"];
+    how.vertexFunction = [all newFunctionWithName:[name stringByAppendingString:@"_vertex"]], how.fragmentFunction = [all newFunctionWithName:[name stringByAppendingString:@"_fragment"]];
     how.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
     id<MTLRenderPipelineState> by = how.vertexFunction && how.fragmentFunction ? [device newRenderPipelineStateWithDescriptor:how error:&why] : nil;
-    if (!by) return NSLog(@"clawban: the avatar can't be drawn: %@", why.localizedDescription);
+    if (!by) NSLog(@"clawban: the %@ can't be drawn: %@", name, why.localizedDescription);
+    return by;
+}
+// The captain first, for the crew comes after it.
+static void make(void) {
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     id<MTLCommandQueue> queue = [device newCommandQueue];
-    dispatch_async(dispatch_get_main_queue(), ^{ g_queue = queue, g_drawn_by = by, [NSNotificationCenter.defaultCenter postNotificationName:MADE object:nil]; });
+    id<MTLRenderPipelineState> avatar = made(device, SHADER, @"avatar");
+    dispatch_async(dispatch_get_main_queue(), ^{ g_queue = queue, g_drawn_by = avatar, [NSNotificationCenter.defaultCenter postNotificationName:MADE object:nil]; });
+    id<MTLRenderPipelineState> crew = made(device, SHELL_CREW, @"crew");
+    dispatch_async(dispatch_get_main_queue(), ^{ g_crew_by = crew, [NSNotificationCenter.defaultCenter postNotificationName:MADE object:nil]; });
 }
 // Off the main thread: macOS takes a moment to make a program for the GPU of the text above. The user waits for it, before an empty place.
-static void warm(void) {
+void shell_actors_warm(void) {
     if (g_maker) return;
     g_maker = dispatch_queue_create("clawban.avatar", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
     dispatch_async(g_maker, ^{ @autoreleasepool { make(); } });
 }
 
-static void encode(id<MTLCommandBuffer> work, id<MTLTexture> onto, const Look *look) {
+static id<MTLRenderCommandEncoder> begun(id<MTLCommandBuffer> work, id<MTLTexture> onto, id<MTLRenderPipelineState> by, MTLLoadAction first) {
     MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-    pass.colorAttachments[0].texture = onto, pass.colorAttachments[0].loadAction = MTLLoadActionDontCare, pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    pass.colorAttachments[0].texture = onto, pass.colorAttachments[0].loadAction = first, pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0), pass.colorAttachments[0].storeAction = MTLStoreActionStore;
     id<MTLRenderCommandEncoder> draw = [work renderCommandEncoderWithDescriptor:pass];
-    [draw setRenderPipelineState:g_drawn_by];
+    [draw setRenderPipelineState:by];
+    return draw;
+}
+bool shell_crew_ready(void) { return g_crew_by; }
+id<MTLRenderCommandEncoder> shell_crew_begun(id<MTLCommandBuffer> work, id<MTLTexture> onto) { return begun(work, onto, g_crew_by, MTLLoadActionClear); }
+static void encode(id<MTLCommandBuffer> work, id<MTLTexture> onto, const Look *look) {
+    id<MTLRenderCommandEncoder> draw = begun(work, onto, g_drawn_by, MTLLoadActionDontCare);
     [draw setVertexBytes:look length:sizeof *look atIndex:0];
     [draw setFragmentBytes:look length:sizeof *look atIndex:0];
     [draw drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
@@ -366,20 +383,14 @@ static Pose over(Pose a, Pose b, double t) {
     return is;
 }
 static uint64_t g_moving, g_frames;
-// How many of them move now or will by themselves, and how many pictures they drew.
+// How many of them and of the crew's strips move now or will by themselves, and how many pictures they drew.
 uint64_t shell_avatar_moves(void) { return g_moving; }
 uint64_t shell_avatar_frames(void) { return g_frames; }
 
-@implementation ShellAvatar {
-    uint32_t _tone;
+@implementation ShellActor {
     CADisplayLink *_link;
     NSTimer *_wakes;
-    NSSize _size;
-    Mood _mood;
-    bool _stopped, _drawn, _stale, _inked;
-@public
-    Pose _was, _is;
-    double _since;
+    bool _stopped;
 }
 
 - (instancetype)initWithSlot:(uint32_t)slot {
@@ -400,40 +411,35 @@ uint64_t shell_avatar_frames(void) { return g_frames; }
     CGColorSpaceRelease(space);
     return layer;
 }
-// Room for the light round it.
-- (CGFloat)reach { return 6; }
+
+// What each of them says for itself.
+- (bool)isMade { return false; }
+- (bool)stand { return false; }
+- (void)moveTo:(double)now { (void)now; }
+- (double)restsAt:(double)now rate:(float *)rate { (void)now, (void)rate; return INFINITY; }
+- (NSSize)drawnSize { return _size; }
+- (void)encode:(id<MTLCommandBuffer>)work onto:(id<MTLTexture>)onto dark:(bool)dark scale:(CGFloat)scale { (void)work, (void)onto, (void)dark, (void)scale; }
 
 - (bool)isCalm { return !NSApp.isActive || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion; }
-- (bool)isLive { return !_stopped && _drawn && g_drawn_by && self.window; }
+- (bool)isLive { return !_stopped && _drawn && self.isMade && self.window; }
 
 // The theme, the display or macOS's settings changed.
 - (void)redraw { _stale = true; [self go]; }
 - (void)viewDidChangeEffectiveAppearance { [super viewDidChangeEffectiveAppearance]; [self redraw]; }
-- (void)drawWithRadius:(CGFloat)number {
-    warm();
-    Mood mood = (Mood)((int)number % MOODS);
-    // From MOODS on the theme prints with one ink, and it waits in that too, not in amber.
-    bool inked = (int)number >= MOODS;
-    NSSize size = self.bounds.size;
-    if (_drawn && mood == _mood && inked == _inked && NSEqualSizes(size, _size)) return;
-    if (!_drawn || mood != _mood) _was = _is, _since = CACurrentMediaTime();
-    // The first picture of all has nothing to go over from.
-    if (!_drawn) _since -= PUMPS;
-    _drawn = _stale = true, _mood = mood, _inked = inked, _size = size;
-    [self go];
-}
 
 // Starts and stops it, as things are now. What changed while nobody could see it is drawn once somebody can.
 - (void)go {
     [self rest];
     if (!self.isLive) return;
     if (self.isCalm) {
-        Pose still = pose(_mood, BEATS[_mood].still);
         // The same picture again would be for nothing.
-        if (_stale || memcmp(&still, &_is, sizeof still)) _is = still, [self draw:true];
+        if ([self stand] || _stale) [self draw:true];
         return;
     }
-    if (_stale) [self drawAt:CACurrentMediaTime() first:true];
+    double now = CACurrentMediaTime();
+    if (_stale) [self moveTo:now], [self draw:true];
+    float rate = 30;
+    if (isinf([self restsAt:now rate:&rate])) return;
     _link = [self displayLinkWithTarget:self selector:@selector(tick:)];
     [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     [self pace:30];
@@ -449,44 +455,35 @@ uint64_t shell_avatar_frames(void) { return g_frames; }
 
 - (void)tick:(CADisplayLink *)link {
     if (self.isCalm) return [self go];
-    double now = link.targetTimestamp, t = MAX(now - _since, 0);
-    [self drawAt:now first:false];
-    if (t < PUMPS) return [self pace:30];
-    [self pace:BEATS[_mood].rate];
-    double at = fmod(t, BEATS[_mood].round);
-    if (at < BEATS[_mood].moves) return;
+    double now = link.targetTimestamp;
+    [self moveTo:now], [self draw:false];
+    float rate = 30;
+    double rests = [self restsAt:now rate:&rate];
+    if (rests <= 0) return [self pace:rate];
     // Not a picture until it moves again.
     link.paused = YES;
-    __weak ShellAvatar *me = self;
-    _wakes = [NSTimer timerWithTimeInterval:BEATS[_mood].round - at repeats:NO block:^(NSTimer *timer) { (void)timer; [me wake]; }];
+    if (isinf(rests)) return;
+    __weak ShellActor *me = self;
+    _wakes = [NSTimer timerWithTimeInterval:rests repeats:NO block:^(NSTimer *timer) { (void)timer; [me wake]; }];
     _wakes.tolerance = 0.1;
     [NSRunLoop.mainRunLoop addTimer:_wakes forMode:NSRunLoopCommonModes];
 }
 - (void)wake { _wakes = nil, _link.paused = NO; }
 
-- (void)drawAt:(double)now first:(bool)first {
-    double t = MAX(now - _since, 0);
-    _is = pose(_mood, t);
-    if (t < PUMPS) _is = over(_was, _is, t);
-    [self draw:first];
-}
-
 // With `first` in the same moment as what Blood draws around it.
 - (void)draw:(bool)first {
     CAMetalLayer *layer = (CAMetalLayer *)self.layer;
-    CGFloat scale = self.window.backingScaleFactor ?: 2, side = MIN(_size.width, _size.height);
-    if (side <= 2 * self.reach) return;
-    CGSize size = CGSizeMake(ceil(side * scale), ceil(side * scale));
+    CGFloat scale = self.window.backingScaleFactor ?: 2;
+    NSSize drawn = self.drawnSize;
+    if (MIN(drawn.width, drawn.height) <= 2 * self.reach) return;
+    CGSize size = CGSizeMake(ceil(drawn.width * scale), ceil(drawn.height * scale));
     if (!layer.device) layer.device = g_queue.device;
     if (!CGSizeEqualToSize(layer.drawableSize, size)) layer.contentsScale = scale, layer.drawableSize = size;
     layer.presentsWithTransaction = first;
     id<CAMetalDrawable> frame = [layer nextDrawable];
     if (!frame) return;
-    bool dark = [[self.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua];
-    Look look = look_of(_is, _tone, dark, (float)side, (float)self.reach, (float)scale);
-    if (_inked) look.glow = simd_make_float4(tint(_tone).xyz, look.glow.w);
     id<MTLCommandBuffer> work = [g_queue commandBuffer];
-    encode(work, frame.texture, &look);
+    [self encode:work onto:frame.texture dark:[[self.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua] scale:scale];
     if (first) [work commit], [work waitUntilScheduled], [frame present];
     else [work presentDrawable:frame], [work commit];
     _stale = false, g_frames++;
@@ -501,5 +498,56 @@ uint64_t shell_avatar_frames(void) { return g_frames; }
 - (void)viewDidMoveToWindow {
     [super viewDidMoveToWindow];
     [self go];
+}
+@end
+
+@implementation ShellAvatar {
+    Mood _mood;
+    bool _inked;
+@public
+    Pose _was, _is;
+    double _since;
+}
+
+// Room for the light round it.
+- (CGFloat)reach { return 6; }
+- (bool)isMade { return g_drawn_by; }
+
+- (void)drawWithRadius:(CGFloat)number {
+    shell_actors_warm();
+    Mood mood = (Mood)((int)number % MOODS);
+    // From MOODS on the theme prints with one ink, and it waits in that too, not in amber.
+    bool inked = (int)number >= MOODS;
+    NSSize size = self.bounds.size;
+    if (_drawn && mood == _mood && inked == _inked && NSEqualSizes(size, _size)) return;
+    if (!_drawn || mood != _mood) _was = _is, _since = CACurrentMediaTime();
+    // The first picture of all has nothing to go over from.
+    if (!_drawn) _since -= PUMPS;
+    _drawn = _stale = true, _mood = mood, _inked = inked, _size = size;
+    [self go];
+}
+
+- (bool)stand {
+    Pose still = pose(_mood, BEATS[_mood].still);
+    bool same = !memcmp(&still, &_is, sizeof still);
+    _is = still;
+    return !same;
+}
+- (void)moveTo:(double)now {
+    double t = MAX(now - _since, 0);
+    _is = pose(_mood, t);
+    if (t < PUMPS) _is = over(_was, _is, t);
+}
+- (double)restsAt:(double)now rate:(float *)rate {
+    double t = MAX(now - _since, 0), at = fmod(t, BEATS[_mood].round);
+    if (t < PUMPS) return 0;
+    *rate = BEATS[_mood].rate;
+    return at < BEATS[_mood].moves ? 0 : BEATS[_mood].round - at;
+}
+- (NSSize)drawnSize { CGFloat side = MIN(_size.width, _size.height); return NSMakeSize(side, side); }
+- (void)encode:(id<MTLCommandBuffer>)work onto:(id<MTLTexture>)onto dark:(bool)dark scale:(CGFloat)scale {
+    Look look = look_of(_is, _tone, dark, (float)self.drawnSize.width, (float)self.reach, (float)scale);
+    if (_inked) look.glow = simd_make_float4(tint(_tone).xyz, look.glow.w);
+    encode(work, onto, &look);
 }
 @end

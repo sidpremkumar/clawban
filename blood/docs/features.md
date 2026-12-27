@@ -88,6 +88,7 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asks that every line says "merged", 
 | B: two themes of ours, Blood and Hemo, light and dark, after the look of the Blood language's site | 8 | Open | merged | 59 / 20 |
 | B: effects of Blood and Hemo: glow, serif titles, ink edges, halftone, a filling drop, rain, a sweep and a stamp, a creature; with a switch | 8 | Open | merged | – |
 | The captain's avatar in every theme: the claw of the app's icon in 3D in the captain's panel, which shows how the captain is: ripped at work, folded up where there is none; the switch Effects turns it off | – | – | open | – |
+| The captain's crew beside it, one for each kind of work on the board: the Shipwright builds, the Lookout reviews and hunts bugs, the Bosun mends failed checks and conflicts, the Navigator plans and reads. The claw brings and takes them, four and a number at most, and a press opens the work | – | – | open | – |
 | Settings: the models | 8 | 6e | merged | – |
 | Settings: where agents run | 8 | 6e | merged | – |
 | Settings: what Rex still needs, line by line | 8 | 6e | merged | 112 / 94 |
