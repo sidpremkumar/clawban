@@ -667,3 +667,148 @@ test "pan clamps cleanly to [0, max_scroll] on both axes, resets panning on PanE
     r.press("New task on Board 1")
     assert std.mem.replace(mut r.a.s.outs, []) == [.AddCard { board: id(1) }] && r.a.s.panning.is_none()
 }
+
+/// Counts emitted graph node cards in the rendered accessibility tree (Hub, Captain, Minion, Mission Mate, Worker, Thread).
+priv fn rendered_graph_nodes(w: ui.Scene<In>) -> u64 {
+    let count: u64 = 0
+    for n in hands.nodes(w) {
+        let words = w.a11y.speak(n.id)
+        if words.starts_with("CLAWBAN: ") || words.starts_with("CAPTAIN: ") || words.starts_with("MINION: ")
+            || words.starts_with("MISSION MATE: ") || words.starts_with("WORKER: ") || words.starts_with("T3 THREAD: ")
+        {
+            count += 1
+        }
+    }
+    count
+}
+
+/// Total canvas strokes emitted across every canvas in the last layout frame.
+priv fn total_canvas_strokes(w: ui.Scene<In>) -> u64 {
+    let total: u64 = 0
+    for c in w.slab.v.decl.canvases { total += (c.to - c.from).to_u64() }
+    total
+}
+
+test "500-node multi-board Include Done + All boards virtualizes nodes, edges, and unlinked rows while keeping exact scroll bounds and zero rebuilds on pan/scroll/hover" {
+    let blood_src = kit.built_in_theme("blood") ?? { assert false; return }
+    let r = make_rig(kit.Theme.of(blood_src.palette(.Dark), .Mac, kit.Zoom.actual(), false, true), 1200.0, 800.0)
+
+    // Build 10 boards x 50 done cards (+ 1 running card on Board 5 + 10 done missions + 10 delegated done threads + 60 unlinked done threads).
+    let board_rows: Vec<data.BoardRow> = [make_board_row(b, "Fleet $b", 1) for b in 1..=10]
+    r.a.s.take(.Boards, .Boards(data.BoardsPage { boards: board_rows }))
+    let extra_threads: Vec<data.Thread> = []
+    for b in 1..=10 {
+        let cards: Vec<data.CardRow> = []
+        let m_id = 5000 + b
+        for c in 1..=50 {
+            let cid = 10_000 + b * 100 + c
+            let is_live = b == 5 && c == 25
+            let st: data.AgentStatus = if is_live { .Running } else { .Completed }
+            let col: u64 = if is_live { 2 } else { 3 }
+            let mission: Option<u64> = if c <= 10 { .Some(m_id) } else { .None }
+            cards.push(make_card(cid, b, "DoneTask B${b}C${c}", st, "t-b${b}-c${c}", mission, .None, col))
+        }
+        let seats: Vec<data.SeatRow> = [data.SeatRow { seat: .Captain, status: .Some(.Idle) }]
+        r.a.s.take(.Board(id(b)), .Board(make_board_page(b, "Fleet $b", cards, seats, .Some("t-cap-$b"))))
+        r.a.s.take(.Missions(id(b)), .Missions(data.MissionsPage { missions: [make_mission(m_id, "DoneMission $b", .Done, .Some("t-mate-$b"))] }))
+        extra_threads.push(data.Thread { id: tid("t-del-$b"), parent: .Some(tid("t-b${b}-c1")), runtime: .T3, status: .Completed, title: "Delegated $b", settled: true })
+    }
+    for u in 1..=60 {
+        extra_threads.push(data.Thread { id: tid("t-unlinked-done-$u"), runtime: .T3, status: .Completed, title: "Archived Thread $u", settled: true })
+    }
+    r.a.s.take(.Sources(.Threads { project: .None }), .Threads(extra_threads))
+    r.settle()
+    // Under ActiveOnly, the 500+ done items are hidden cleanly.
+    assert r.a.s.topology.hidden_done > 500
+
+    // Toggle to Include Done + All boards -> 1 Hub + 10 Captains + 10 Missions + 500 Workers + 10 Delegated = 531 nodes, 530 edges, 60 unlinked.
+    r.step(.Scope { pick: kit.Pick { ix: 1, focus: .None } })
+    assert r.a.s.scope == .IncludeDone && r.a.s.topology.total_boards == 10 && r.a.s.topology.trees.len() == 1
+    let tree = r.a.s.topology.trees[0]
+    assert tree.nodes.len() == 531 && tree.edges.len() == 530 && r.a.s.topology.total_unlinked == 60
+
+    // Full canvas scroll bounds stay exact despite virtualization.
+    let pan = r.a.s.pan_of(HUB_BOARD_ID)
+    assert pan.can_move() && pan.total() == tree.width && tree.width > 100_000.0
+
+    // Viewport culling emits only a small visible slice (not all 531 nodes or 530 edges), with zero dropped strokes.
+    let drawn_left = rendered_graph_nodes(r.w)
+    let strokes_left = total_canvas_strokes(r.w)
+    assert drawn_left > 0 && drawn_left < 40
+    assert strokes_left > 0 && strokes_left < 200
+    assert !hands.CanvasUse.of(r.w).lost
+    assert r.w.slab.v.decl.len() < 4000
+    // Leftmost Board 1 card is visible, while Board 5 middle card and Board 10 rightmost card are culled.
+    assert r.says("DoneTask B1C1") && !r.says("DoneTask B5C25") && !r.says("DoneTask B10C50")
+
+    // Pan/scroll across the virtualized canvas and hover/select nodes: MUST NEVER re-run build_topology!
+    let builds_before = r.a.s.build_count
+    let mid_node = tree.nodes.find({ n => n.title == "DoneTask B5C25" }) ?? { assert false; return }
+    let target_x = std.num.clamp(mid_node.x - 400.0, 0.0, pan.most())
+    r.step(.PanStart { board: HUB_BOARD_ID, x: target_x, y: 100.0, node: .None })
+    r.step(.PanMove { x: 0.0, y: 100.0 })
+    r.step(.PanEnd)
+    assert r.a.s.build_count == builds_before
+    // Mid-canvas Board 5 live node is now rendered in view, while Board 1 far-left node was culled.
+    assert r.says("DoneTask B5C25") && !r.says("DoneTask B1C1") && !r.says("DoneTask B10C50")
+    let drawn_mid = rendered_graph_nodes(r.w)
+    assert drawn_mid > 0 && drawn_mid < 40 && !hands.CanvasUse.of(r.w).lost
+    // Live vein pulse is active on screen because Board 5's running node is now in view.
+    assert r.w.slab.v.decl.canvases.any({ c => c.drifts })
+
+    // Hover + select the mid node: lineage caches cleanly with zero topology rebuilds.
+    r.step(.Hover(.Some(mid_node.id.clone())))
+    r.step(.Select(.Some(mid_node.id.clone())))
+    assert r.a.s.build_count == builds_before
+    assert r.a.s.has_lineage_for(HUB_BOARD_ID) && r.a.s.lineage_nodes.contains(mid_node.id) && r.a.s.lineage_nodes.contains(HUB_NODE_ID)
+
+    // Scroll to the far right end -> Board 10's last card comes into view, Board 5 is culled, still zero rebuilds.
+    r.step(.BoardScroll { board: HUB_BOARD_ID, what: .End })
+    assert r.a.s.build_count == builds_before
+    assert r.says("DoneTask B10C50") && !r.says("DoneTask B5C25") && !r.says("DoneTask B1C1")
+    assert rendered_graph_nodes(r.w) < 40 && !hands.CanvasUse.of(r.w).lost
+
+    // Re-delivering an unchanged engine page is a no-op (zero redundant rebuilds).
+    r.a.s.take(.Boards, .Boards(r.a.s.boards.clone()))
+    assert r.a.s.build_count == builds_before
+}
+
+test "viewport culling respects overscan, vertical scroll bounds, long crossing edges, and drag-pan node pinning" {
+    let hub = GraphNode { id: "hub", kind: .Hub, tier: 0, title: "Hub", status: .Idle, status_label: "Idle", target: .Overview, x: 50_000.0, y: 18.0, w: NODE_W, h: NODE_H }
+    let left = GraphNode { id: "left", kind: .Board, tier: 1, title: "Left", status: .Idle, status_label: "Idle", target: .Overview, x: 100.0, y: 138.0, w: NODE_W, h: NODE_H }
+    let mid = GraphNode { id: "mid", kind: .Board, tier: 1, title: "Mid", status: .Idle, status_label: "Idle", target: .Overview, x: 20_500.0, y: 138.0, w: NODE_W, h: NODE_H }
+    let deep = GraphNode { id: "deep", kind: .Worker, tier: 5, title: "Deep", status: .Idle, status_label: "Idle", target: .Overview, x: 20_500.0, y: 900.0, w: NODE_W, h: NODE_H }
+    let near_edge = GraphNode { id: "near", kind: .Board, tier: 1, title: "Near", status: .Idle, status_label: "Idle", target: .Overview, x: 21_440.0, y: 138.0, w: NODE_W, h: NODE_H }
+    let far_edge = GraphNode { id: "far", kind: .Board, tier: 1, title: "Far", status: .Idle, status_label: "Idle", target: .Overview, x: 21_460.0, y: 138.0, w: NODE_W, h: NODE_H }
+
+    let tree = BoardTree {
+        board_id: HUB_BOARD_ID, board_name: "Test", symbol: "sailboat"
+        nodes: [hub, left, mid, deep, near_edge, far_edge]
+        edges: [
+            // Long horizontal S-curve crossing through x=[20_000, 21_200] even though both endpoints (50_108 and 208) are off-screen.
+            GraphEdge { from_id: "hub", to_id: "left", from_x: 50_108.0, from_y: 94.0, to_x: 208.0, to_y: 138.0 },
+            // Local edge completely to the left of the viewport.
+            GraphEdge { from_id: "left", to_id: "left-child", from_x: 208.0, from_y: 214.0, to_x: 208.0, to_y: 258.0 },
+            // Vertical edge connecting mid (visible) to deep (off-screen below).
+            GraphEdge { from_id: "mid", to_id: "deep", from_x: 20_608.0, from_y: 214.0, to_x: 20_608.0, to_y: 900.0 },
+        ]
+    }
+
+    // Viewport x=[20_000, 21_200], y=[0, 400] with 250pt overscan -> min_x=19_750, max_x=21_450, min_y=-250, max_y=650.
+    let vp = visible_viewport(20_000.0, 0.0, 1200.0, 400.0, 250.0)
+    let slice = cull_tree(tree, 0.0, 1.0, vp)
+    let vis_ids: Vec<str> = [tree.nodes[i].id.clone() for i in slice.nodes]
+    assert vis_ids == ["mid", "near"] // near (x=21_440 <= 21_450) in overscan; far (x=21_460 > 21_450), left, hub, and deep (y=900 > 650) culled!
+    // Long crossing edge (idx 0) and connected mid->deep edge (idx 2) are drawn; far-left edge (idx 1) is culled.
+    assert slice.edges == [0, 2]
+
+    // Scrolling vertically down to y=[700, 1100] brings `deep` into view and culls top-row nodes.
+    let vp_down = visible_viewport(20_000.0, 700.0, 1200.0, 400.0, 250.0)
+    let slice_down = cull_tree(tree, 0.0, 1.0, vp_down)
+    assert [tree.nodes[i].id.clone() for i in slice_down.nodes] == ["deep"]
+    assert slice_down.edges == [2]
+
+    // Active drag-pan keeps the drag-origin node pinned even when dragged off-screen.
+    let slice_pinned = cull_tree(tree, 0.0, 1.0, vp, .Some("left"))
+    assert [tree.nodes[i].id.clone() for i in slice_pinned.nodes] == ["left", "mid", "near"]
+}
