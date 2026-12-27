@@ -686,8 +686,81 @@ def lint():
         f"{name}: {rule}: lint doesn't find that any more, so take it out of ACCEPTED in facts.py" for name, rule in sorted(gone)]
 
 
+
+def seconds_of(text):
+    """Seconds of a time as ps gives it: [[DAYS-]HOURS:]MINUTES:SECONDS[.HUNDREDTHS]."""
+    days, _, rest = text.strip().rpartition("-")
+    total = 0.0
+    for part in rest.split(":"):
+        total = total * 60 + float(part)
+    return total + int(days or 0) * 86400
+
+
+def span(seconds):
+    """A length of time in its two largest units."""
+    seconds = int(seconds)
+    for size, unit, smaller, small in (86400, "d", 3600, "h"), (3600, "h", 60, "min"), (60, "min", 1, "s"):
+        if seconds >= size:
+            return f"{seconds // size} {unit} {seconds % size // smaller} {small}"
+    return f"{seconds} s"
+
+
+def others(me, listed=None):
+    """One line on the programs named Clawban (or clawban-...) that this check didn't start: how many, how old the oldest is, the processor time
+    they have used in all, and how many cores they keep busy now. Nothing else of them: no names or paths, as the line stands in a public log."""
+    listed = listed if listed is not None else subprocess.run(["ps", "-axo", "pid=,ppid=,etime=,time=,pcpu=,comm="], check=True, capture_output=True, text=True).stdout
+    rows = [line.split(None, 5) for line in listed.splitlines() if len(line.split(None, 5)) == 6]
+    ours, children = {int(me)}, {}
+    for pid, ppid, *_ in rows:
+        children.setdefault(int(ppid), []).append(int(pid))
+    ahead = [int(me)]
+    while ahead:
+        for child in children.get(ahead.pop(), []):
+            if child not in ours:
+                ours.add(child), ahead.append(child)
+    found = [row for row in rows if int(row[0]) not in ours and re.match(r"[Cc]lawban", os.path.basename(row[5]))]
+    if not found:
+        print("      no clawban that this check didn't start")
+        return []
+    oldest, used, now = max(seconds_of(row[2]) for row in found), sum(seconds_of(row[3]) for row in found), sum(float(row[4]) for row in found)
+    print(f"      {len(found)} clawban that this check didn't start: the oldest for {span(oldest)}, {used:.0f} s of processor time in all, {now / 100:.1f} cores now")
+    return []
+
+
+def times(logs, cores=None):
+    """Where the check's time went: for each step (NAME.time, by `timed` in check.sh) when it began and ended, its processor time, and how busy all
+    cores of the Mac were meanwhile, and how much of that was niced, as our checks are. Then the same for the whole check, from check.ticks."""
+    cores = int(cores or os.cpu_count())
+    def used(before, after):
+        # The counters are 32 bits, summed over all cores.
+        user, system, idle, nice = ((b - a) % 2**32 for a, b in zip(before, after))
+        all_of_it = user + system + idle + nice
+        return (user + system + nice) / all_of_it * cores if all_of_it else 0.0, nice / all_of_it * cores if all_of_it else 0.0
+    steps, ours = [], 0.0
+    for at in sorted(pathlib.Path(logs).glob("*.time")):
+        parts = at.read_text().split()
+        if len(parts) != 12:
+            continue
+        began, ended, user, system = int(parts[0]), int(parts[1]), float(parts[2]), float(parts[3])
+        busy, niced = used([int(n) for n in parts[4:8]], [int(n) for n in parts[8:12]])
+        steps.append((began, ended, at.stem, user + system, busy, niced))
+        ours += user + system
+    print(f"times, in minutes since the check began; the Mac has {cores} cores")
+    for began, ended, name, processor, busy, niced in sorted(steps):
+        wall = max(ended - began, 1)
+        print(f"time  {name:<14} {began // 60:3d}:{began % 60:02d} to {ended // 60:3d}:{ended % 60:02d}, {wall:5d} s, processor {processor:7.0f} s = {processor / wall:4.1f} cores; "
+              f"meanwhile the Mac {busy:4.1f} cores busy, {niced:4.1f} of them niced")
+    whole = pathlib.Path(logs, "check.ticks").read_text().split() if pathlib.Path(logs, "check.ticks").exists() else []
+    if len(whole) == 9:
+        wall = max(int(whole[8]), 1)
+        busy, niced = used([int(n) for n in whole[:4]], [int(n) for n in whole[4:8]])
+        print(f"time  {'all':<14} {wall:5d} s: the Mac {busy:.1f} cores busy on average, {niced:.1f} of them niced; our steps {ours / wall:.1f} cores ({ours:.0f} s), "
+              f"so {max(busy - ours / wall, 0):.1f} cores from elsewhere")
+    return []
+
+
 if __name__ == "__main__":
-    facts = {"busy": busy, "placed": placed, "beside": beside, "quiet": quiet, "deps": deps, "map": test_map, "lint": lint, "chosen": chosen, "concerns": concerns, "left_out": left_out, "tests": tests, "build": build}
+    facts = {"busy": busy, "placed": placed, "beside": beside, "quiet": quiet, "deps": deps, "map": test_map, "lint": lint, "chosen": chosen, "concerns": concerns, "left_out": left_out, "tests": tests, "build": build, "others": others, "times": times}
     problems = facts[sys.argv[1]](*sys.argv[2:])
     for problem in problems:
         print(problem)
