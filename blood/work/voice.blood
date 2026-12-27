@@ -40,7 +40,7 @@ priv fn heard_by(home: str, folder: str, tool: outside.VoiceTool) -> str needs {
     if tool == .WhisperCli && !(std.sys.Fs.exists("$folder/${outside.WHISPER_MODEL}") ?? false) { fail outside.Failed { fault: .NotReady, why: "whisper.cpp has no model yet. Put one into Clawban's data folder as ${outside.VOICE_FOLDER}/${outside.WHISPER_MODEL}." } }
     // Whoever holds the key again at once has the first sound taken away.
     if !(std.sys.Fs.exists("$folder/${outside.VOICE_HEARD}") ?? false) { fail outside.refused("The sound is gone. Say it again.") }
-    base.cut(base.in_a_line(ran_well(tool.run(folder))?).trim(), VOICE_HEARS)
+    base.cut(base.in_a_line(if tool == .Hex { hex_hears(folder)? } else { ran_well(tool.run(folder))? }).trim(), VOICE_HEARS)
 }
 
 priv fn is_allowed_to_run(home: str, tool: outside.VoiceTool) needs { outside.Programs, outside.Hashes, std.sys.Fs } fails { outside.Failed } {

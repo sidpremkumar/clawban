@@ -1,4 +1,4 @@
-/// Dictation in the app's window. Hex's answers are made up.
+/// Dictation in the app's window. What the shell records and what Hex writes down are made up.
 namespace mac
 
 priv const MIC: str = "Dictate with Hex"
@@ -23,18 +23,30 @@ priv fn at_box(in_session: bool, is_on: bool = true) -> Rig {
     let _ = r.commands()
     r
 }
-/// What the engine was asked about dictation since the last time, and anything else that went out.
+/// What the engine was asked about dictation since the last time and what the shell was, in that order, and anything else that went out.
 priv fn Rig.voice(mut r: Rig) -> str {
     let out: Vec<str> = []
     for (_, command) in r.commands() { out.push(if command is .App(.Dictate { what }) { "$what".replace("Dictate.", "") } else { std.json.encode(command) }) }
+    for ask in std.mem.replace(mut r.a.window.chats.asks, []) { if ask is .Voice(.Record(what)) { out.push(match what { .Begin => "Begin", .End => "End", .Drop => "Drop" }) } }
     std.text.join(out, " ")
 }
+priv fn Rig.took(mut r: Rig, what: shell.Took) { r.hear(.Took { what: what.clone() }) }
 priv fn Rig.answers_voice(mut r: Rig, how: Ended) { r.came(.Ended { n: r.a.window.count, how: how.clone() }) }
 priv fn did(notes: Vec<str> = []) -> Ended { .Did(data.Answer { made: [], notes: notes.clone() }) }
 priv fn Rig.records(mut r: Rig) needs { std.test.Asserts } {
     r.press(MIC)
-    assert r.voice() == "Start"
+    assert r.voice() == "Ready"
     r.answers_voice(did())
+    assert r.voice() == "Begin" && !r.says("Stop dictation")
+    r.took(.Began)
+    assert r.voice() == ""
+}
+/// The second press, up to where Hex writes it down.
+priv fn Rig.ends_talk(mut r: Rig) needs { std.test.Asserts } {
+    r.press("Stop dictation")
+    assert r.voice() == "End"
+    r.took(.Kept)
+    assert r.voice() == "Write"
 }
 priv fn Rig.written(r: Rig, in_session: bool) -> str { if in_session { (r.a.window.making.session[0].unsent().map({ move one => one.prompt }) ?? "") } else { r.draft() } }
 
@@ -46,7 +58,9 @@ test "two presses on the microphone write what is said into that box, and nothin
             r.records()
             assert r.says("Stop dictation") && r.says("Cancel dictation") && !r.says(MIC)
             r.press("Stop dictation")
-            assert r.voice() == "Stop" && r.says("Writing down what you said") && !r.says("Cancel dictation")
+            assert r.voice() == "End" && r.says("Writing down what you said")
+            r.took(.Kept)
+            assert r.voice() == "Write" && r.says("Writing down what you said") && !r.says("Cancel dictation")
             r.answers_voice(did([if want == "Ship it." { want.clone() } else { "Now." }]))
             std.test.assert_eq("$in_session", r.written(in_session), want)
             assert r.voice() == "" && r.says(MIC) && r.a.toasts.is_empty()
@@ -54,7 +68,7 @@ test "two presses on the microphone write what is said into that box, and nothin
         // The other button gives it up.
         r.records()
         r.press("Cancel dictation")
-        assert r.voice() == "Cancel" && r.says(MIC) && r.written(in_session) == "Ship it. Now."
+        assert r.voice() == "Drop" && r.says(MIC) && r.written(in_session) == "Ship it. Now."
     }
 }
 
@@ -71,23 +85,31 @@ priv fn Rig.goes_away(mut r: Rig, how: Away) {
     }
 }
 
-test "once the box is out of sight the recording is given up once, after a start that is under way, and also when its answer never comes" {
+test "once the box is out of sight the recording is thrown away once, and one that isn't there yet never begins" {
     for (in_session, how) in [(false, Away.Closed), (false, .OtherBoard), (false, .PanelGone), (false, .HexOff), (false, .SettingsOver), (false, .SearchOver), (false, .Asked), (true, .SettingsOver), (true, .SearchOver), (true, .Closed), (true, .HexOff), (true, .SheetGone), (true, .OtherForm)] {
         let r = at_box(in_session)
         r.records()
         r.goes_away(how)
-        std.test.assert_eq("$in_session $how", r.voice(), "Cancel")
-        for (answer, sends) in [(did(), "Cancel"), (Ended.Gone(data.Gone { may_have_acted: true }), "Cancel"), (.Refused(data.Refused { why: "Hex isn't running." }), "")] {
+        std.test.assert_eq("$in_session $how", r.voice(), "Drop")
+        // What was on its way by then counts for nothing.
+        for late in [shell.Took.Began, .Kept, .No("No.")] { r.took(late); assert r.voice() == "" && r.a.window.speaking.is_none() && r.a.toasts.is_empty() }
+        // The microphone is on its way.
+        let r = at_box(in_session)
+        r.press(MIC)
+        let _ = r.voice()
+        r.answers_voice(did())
+        assert r.voice() == "Begin"
+        r.goes_away(how)
+        std.test.assert_eq("$in_session $how, on its way", r.voice(), "Drop")
+        for answer in [did(), Ended.Gone(data.Gone { may_have_acted: true }), .Refused(data.Refused { why: "No Hex." })] {
             let r = at_box(in_session)
             r.press(MIC)
+            let n = r.a.window.count
+            let asked = r.voice()
             r.goes_away(how)
-            std.test.assert_eq("$in_session $how", r.voice(), "Start")
-            let n = r.a.window.speaking.clone().map({ move one => one.n }) ?? 0
             r.came(.Ended { n, how: answer.clone() })
-            std.test.assert_eq("$in_session $how, answered", r.voice(), sends)
+            std.test.assert_eq("$in_session $how, answered", "$asked ${r.voice()}", "Ready ")
             assert r.a.window.speaking.is_none()
-            r.hear(.Minute)
-            assert r.voice() == ""
         }
     }
 }
@@ -98,7 +120,9 @@ test "a question of the agent's ends the recording, and what was said until then
     r.records()
     r.chat(1, [], [asks.clone()])
     r.hear(.Minute)
-    assert r.voice() == "Stop" && r.says("Which rope?") && !r.says("Stop dictation")
+    assert r.voice() == "End" && r.says("Which rope?") && !r.says("Stop dictation")
+    r.took(.Kept)
+    assert r.voice() == "Write"
     r.answers_voice(did(["Paint the pier."]))
     assert r.voice() == "" && r.draft() == "Paint the pier." && r.a.window.speaking.is_none() && r.a.toasts.is_empty()
     r.chat(1, [])
@@ -108,14 +132,13 @@ test "a question of the agent's ends the recording, and what was said until then
     away.records()
     away.hear(.Captain)
     away.chat(1, [], [asks.clone()])
-    assert away.voice() == "Cancel" && away.draft() == ""
+    assert away.voice() == "Drop" && away.draft() == ""
 }
 
 test "what was said goes only into the draft it was begun in, and to no other when that one is gone" {
     let r = at_box(false)
     r.records()
-    r.press("Stop dictation")
-    let _ = r.voice()
+    r.ends_talk()
     let n = r.a.window.count
     r.hear(.Side { what: .Go(.Board(number(2))) })
     r.board(2)
@@ -128,8 +151,7 @@ test "what was said goes only into the draft it was begun in, and to no other wh
     // A sheet that is closed takes nothing, and neither does the next one.
     let s = at_box(true)
     s.records()
-    s.press("Stop dictation")
-    let _ = s.voice()
+    s.ends_talk()
     let of = s.a.window.count
     s.goes_away(.SheetGone)
     s.a.window.making.card = .Some(number(78))
@@ -142,8 +164,8 @@ test "while one box is dictated to the others can't be, a no is said, and nothin
     let r = at_box(false)
     r.press(MIC)
     let _ = r.voice()
-    r.answers_voice(.Refused(data.Refused { why: "Hex isn't running. Open Hex.app first." }))
-    assert r.says("Hex isn't running. Open Hex.app first.") && r.says(MIC) && r.voice() == ""
+    r.answers_voice(.Refused(data.Refused { why: data.NO_HEX.clone() }))
+    assert r.says(data.NO_HEX) && r.says(MIC) && r.voice() == ""
     r.records()
     r.a.window.speaks(.Chat("somebody else"), .Go)
     r.a.window.speaks(.Chat("somebody else"), .Cancel)
@@ -160,11 +182,25 @@ test "while one box is dictated to the others can't be, a no is said, and nothin
     assert other.voice() == "" && other.a.window.speaking.is_none()
 }
 
+test "without a microphone it says why, and a recording that went on for too long is written down as if it was ended" {
+    let r = at_box(false)
+    r.press(MIC)
+    let _ = r.voice()
+    r.answers_voice(did())
+    assert r.voice() == "Begin"
+    r.took(.No("Clawban can't use the microphone."))
+    assert r.says("Clawban can't use the microphone.") && r.says(MIC) && r.voice() == ""
+    r.records()
+    r.took(.Kept)
+    assert r.voice() == "Write"
+    r.answers_voice(did(["Ship it."]))
+    assert r.draft() == "Ship it."
+}
+
 test "what was said is in no log and in no order to the engine" {
     let r = at_box(false)
     r.records()
-    r.press("Stop dictation")
-    let _ = r.voice()
+    r.ends_talk()
     let n = r.a.window.count
     // Its chat is gone by then, so it is nowhere at all.
     r.a.window.chats.screen.talks[r.a.window.chats.screen.now].key = "gone"

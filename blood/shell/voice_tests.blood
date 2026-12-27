@@ -51,8 +51,24 @@ test "what is said comes and goes beside a hold, and changes nothing of it" {
     assert went == [.Idle, .Listening(""), .Listening(""), .Listening("merge"), .Transcribing {}, .Transcribing {}, .Ready("merge PR 84"), .Ready("merge PR 84")] && opened == 1
 }
 
+test "what a box records is told once, and is no hold of the key" {
+    let (left, opened) = (Shared.new_mutex<Vec<Heard>>([.Box(.Began), .Box(.Kept)]), Shared.new_mutex<u64>(0))
+    defer Shared.release_mutex<Vec<Heard>>(move left)
+    defer Shared.release_mutex<u64>(move opened)
+    let talk = PushToTalk {}
+    provide { Played(left, opened) } {
+        for want in [Took.Began, .Kept] { assert talk.next() && std.mem.replace(mut talk.took, .None) == .Some(want.clone()) && talk.is == .Idle }
+        assert !talk.next()
+    }
+    assert Shared.with_mutex(opened) { mut n => n } == 0
+}
+
 test "each number of voice.m is one thing, and any other nothing" {
     let all: Vec<Heard> = [.Held, .LetGo, .Left, .Words("a"), .All("a"), .Recorded, .NoMicrophone, .NoSpeech, .NoModel, .Asked, .Broke, .Sounds, .Quiet]
     for i in 0..all.len() { assert heard_of(i + 1, "a") == .Some(all[i].clone()) }
     assert heard_of(0, "a").is_none() && heard_of(all.len() + 1, "a").is_none()
+    assert heard_of(OF_BOX + 14, "") == .Some(.Box(.Began)) && heard_of(OF_BOX + 6, "") == .Some(.Box(.Kept)) && heard_of(OF_BOX, "").is_none()
+    for n in [5u64, 7, 10, 11] { assert heard_of(OF_BOX + n, "") is .Some(.Box(.No(why))) && why != "" && !why.contains("fn") }
+    // Nothing of a hold's own is ever told of a box.
+    for n in [1u64, 2, 3, 4, 8, 9, 12, 13, 15] { assert heard_of(OF_BOX + n, "").is_none() }
 }
