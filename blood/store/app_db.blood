@@ -101,7 +101,7 @@ priv fn AppDb.takes(mut d: AppDb, move h: blooddb.Handle) needs { std.sys.Fs } {
 
 fn AppDb.is_open(d: AppDb) -> bool { d.handle.is_some() }
 
-fn AppDb.path(d: AppDb) -> str { "${d.folder.path}/${d.name}" }
+fn AppDb.path(d: AppDb) -> str { "${d.folder.place()}/${d.name}" }
 
 /// Whether anything has its name, a link too.
 fn AppDb.is_there(d: AppDb) -> bool needs { std.sys.Fs } fails { NoDb } {
@@ -301,7 +301,7 @@ fn AppDb.say(mut d: AppDb, about: About) needs { std.sys.Fs, std.sys.Random } fa
 /// back from it, and all of its checksums are looked at. Gives its path.
 priv fn built(folder: files.Folder, name: str, all: Vec<Change>, about: About) -> str needs { std.sys.Fs, std.sys.Random } fails { NoDb } {
     let random = std.sys.Random.bytes(8) catch { std.os.Errno { code } => fail .Disk(files.Failed { doing: .Save, name: name.clone(), why: .Other { code } }) }
-    let path = "${folder.path}/.$name.${std.text.to_hex(random)}.clawban-tmp"
+    let path = "${folder.place()}/.$name.${std.text.to_hex(random)}.clawban-tmp"
     if !folder.is_same() { fail .Disk(files.Failed { doing: .Save, name: name.clone(), why: .Gone }) }
     errdefer { let _ = (try std.sys.Fs.remove(path)).is_ok() }
     try {
@@ -347,7 +347,7 @@ priv fn placed(folder: files.Folder, temp: str, name: str) needs { std.sys.Fs } 
     try {
         settled(temp)?
         if !folder.is_same() { fail std.sys.io(.NotFound, temp) }
-        std.sys.Fs.rename(temp, "${folder.path}/$name")?
-        settled(folder.path)?
+        std.sys.Fs.rename(temp, "${folder.place()}/$name")?
+        settled(folder.place())?
     } catch { e => fail disk(.Save, name, e.kind) }
 }

@@ -83,7 +83,8 @@ priv fn step(shot: Shot, is: ShotStep, news: ShotNews) -> (ShotStep, Vec<ShotDo>
                 let .Some(at) = cut(at) else { return ended("There is nothing to draw there.") }
                 return (.Painting { at }, [.Height(at.y + at.h), .MeasureIn(REPAINT)])
             }
-            if is is .Painting { at } {
+            if is is .Painting { at: asked } {
+                let at: Area = asked
                 // The part may have moved with the new height, which stays.
                 let bottom = at.y + at.h
                 if found is .Some(m) && m.part is .Some(part) && part.y < bottom && cut(part) is .Some(now) { at = Area { h: std.num.min(now.h, bottom - now.y), ..now } }

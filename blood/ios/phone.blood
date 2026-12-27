@@ -643,7 +643,7 @@ fn Phone.hears(mut p: Phone, move input: In, mut cmds: ui.Cmds<In>) {
             let written = p.draft()
             let text = written.trim().clone()
             if text == "" || p.todo.any({ one => one.1 is .Message { .. } }) { return }
-            let it = Draft { of: p.box() ?? thread, text: written.clone() }
+            let it = Draft { of: p.box() ?? thread.clone(), text: written.clone() }
             if p.is_over { text = p.about_canvas(text) }
             let command: data.Command = if p.card is .Some(_) { .Agent(.Send { thread, text, deliver: .AfterTurn }) }
                 else { .Crew(.Tell { board, seat: if p.crew.on is .Some(id) { .MissionMate(id) } else { .Captain }, card: .None, text, notes: [] }) }

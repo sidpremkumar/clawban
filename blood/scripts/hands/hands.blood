@@ -15,8 +15,16 @@ pub fn settle<A: std.Storable, Msg: std.Storable>(mut a: A, mut w: ui.Scene<Msg>
     assert false
 }
 
+/// What a screen reader finds, in its order. Blood keeps its own list to itself.
+pub fn nodes<Msg>(w: ui.Scene<Msg>) -> Vec<ui.engine.Sem> {
+    let out: Vec<ui.engine.Sem> = []
+    for id in w.slab.shown.id { if w.a11y.node(id) is .Some(sem) { out.push(sem) } }
+    assert out.len() == w.a11y_count()
+    out
+}
+
 /// All that a screen reader finds, a line each.
-pub fn says<Msg>(w: ui.Scene<Msg>) -> str { std.text.join([w.a11y.speak(n.id) for n in w.a11y.curr.nodes], "\n") }
+pub fn says<Msg>(w: ui.Scene<Msg>) -> str { std.text.join([w.a11y.speak(n.id) for n in nodes(w)], "\n") }
 
 /// Words as Blood's `speak` gives them back: each byte of a letter that isn't ASCII is a `?`.
 pub fn spoken(words: str) -> str {
@@ -28,7 +36,7 @@ pub fn spoken(words: str) -> str {
 /// The first thing that a screen reader calls `name` or something longer. Plain text isn't one: a button often has the same words over it.
 pub fn find<Msg>(w: ui.Scene<Msg>, name: str) -> ui.Id {
     let wanted = spoken(name)
-    for n in w.a11y.curr.nodes {
+    for n in nodes(w) {
         let words = w.a11y.speak(n.id)
         if words.starts_with(wanted) && !words.ends_with(", text") { return n.id }
     }

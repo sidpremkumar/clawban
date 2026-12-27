@@ -28,10 +28,10 @@ test "a screen reader finds whole paragraphs, links and buttons, not the pieces 
     let shell = ui.FakeShell {}
     let _ = w.step_with(l, mut shell, ui.OutlineText {}, { l, mut v => page(l, 400.0, mut v) })
     let found = ""
-    for n in w.a11y.curr.nodes {
+    for n in hands.nodes(w) {
         if n.role is .Label | .Button {
             let (at, len) = if n.value_len > 0 { (n.value_at, n.value_len) } else { (n.label_at, n.label_len) }
-            found.push("${n.role}: ${std.text.from_utf8_lossy(w.a11y.curr.bytes[at.to_u64()..(at + len).to_u64()])}|")
+            found.push("${n.role}: ${std.text.from_utf8_lossy(w.a11y.curr.name_bytes()[at.to_u64()..(at + len).to_u64()])}|")
         }
     }
     std.test.assert_eq(found, found, "Role.Label: Two bold words|Role.Label: and the notes here.|Role.Button: the notes|Role.Label: • one|Role.Label: let a = 1|Role.Button: Copy|")

@@ -141,7 +141,7 @@ test "of a long line that a button printed the beginning is drawn, also when it 
 test "as many of the user's buttons as fit stand beside each other, and the others under them" {
     let d = with_buttons(data.Settings {}, [own("b$n", "A button that is long $n") for n in 0..12u64])
     let tops: Vec<f32> = []
-    for one in d.w.a11y.curr.nodes.view_of() { if d.w.a11y.speak(one.id).starts_with("A button that is long") && d.w.rect_of(one.id) is .Some(at) { assert at.x + at.w <= 900.0; if !tops.contains(at.y) { tops.push(at.y) } } }
+    for one in hands.nodes(d.w) { if d.w.a11y.speak(one.id).starts_with("A button that is long") && d.w.rect_of(one.id) is .Some(at) { assert at.x + at.w <= 900.0; if !tops.contains(at.y) { tops.push(at.y) } } }
     assert tops.len() > 1
 }
 

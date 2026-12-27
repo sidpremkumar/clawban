@@ -41,7 +41,8 @@ pub fn board_asks(mut b: board.Board, t: kit.Theme) -> Vec<shell.Ask<Win, Msg>> 
 
 /// Does what an engine would for what the board leaves to one: new cards and deleted ones.
 pub fn board_outs(mut b: board.Board) {
-    for did in std.mem.replace(mut b.outs, []) {
+    let outs = std.mem.replace(mut b.outs, [])
+    for did in move outs {
         match move did {
             .Added { column, title } => {
                 let cols = b.cols.clone()

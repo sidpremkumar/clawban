@@ -299,7 +299,7 @@ fn Rig.sized(mut r: Rig, w: f32, h: f32) {
 /// The last that a screen reader calls so: what lies over the window comes after what is under it.
 priv fn Rig.last(r: Rig, name: str) -> ui.Id {
     let at = ui.Id.none()
-    for n in r.w.a11y.curr.nodes { if r.w.a11y.speak(n.id).starts_with(name) { at = n.id } }
+    for n in hands.nodes(r.w) { if r.w.a11y.speak(n.id).starts_with(name) { at = n.id } }
     at
 }
 priv fn Rig.clicks_last(mut r: Rig, name: str) {
@@ -308,7 +308,7 @@ priv fn Rig.clicks_last(mut r: Rig, name: str) {
 }
 /// The list with what the mission asks. The line that makes its column wider has the same name.
 priv fn Rig.asks_at(r: Rig) -> ui.Rect {
-    for n in r.w.a11y.curr.nodes { if r.w.a11y.speak(n.id) == "group, Mission" && hands.rect(r.w, n.id).w > 100.0 { return hands.rect(r.w, n.id) } }
+    for n in hands.nodes(r.w) { if r.w.a11y.speak(n.id) == "group, Mission" && hands.rect(r.w, n.id).w > 100.0 { return hands.rect(r.w, n.id) } }
     ui.Rect.zero()
 }
 /// Turns the wheel over what the mission asks until all of `name` shows there. Says where it was when it never does.

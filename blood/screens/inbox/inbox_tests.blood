@@ -454,7 +454,7 @@ test "Tab reaches every control, and what is typed stays while its form is out o
 
 /// Nothing reaches over an edge of the tab or of the tray, which are `wide` each.
 fn Rig.is_inside(r: Rig, wide: f32) needs { std.test.Asserts } {
-    for node in r.w.a11y.curr.nodes {
+    for node in hands.nodes(r.w) {
         let says: str = r.w.a11y.speak(node.id)
         if says != "group" && r.w.rect_of(node.id) is .Some(at) { std.test.assert_eq("$says at $wide", at.x >= 0.0 && at.x + at.w <= 2.0 * wide && (at.x >= wide || at.x + at.w <= wide), true) }
     }
@@ -501,7 +501,7 @@ test "the wheel over the field for an answer moves the inbox, in the tab and in 
     let r = rig([item(n, 3, "Which colour for $n?", .Decision, ["Teal", "Slate"]) for n in 1..20])
     r.a.s.on(.Tray, mut ui.Cmds.new<In>())
     r.settle()
-    let fields: Vec<ui.Rect> = [r.w.rect_of(n.id) ?? ui.Rect.zero() for n in r.w.a11y.curr.nodes if r.w.a11y.speak(n.id).starts_with("Reply to the minion")]
+    let fields: Vec<ui.Rect> = [r.w.rect_of(n.id) ?? ui.Rect.zero() for n in hands.nodes(r.w) if r.w.a11y.speak(n.id).starts_with("Reply to the minion")]
     // One of the tab, which is at the left, and one of the tray.
     let (.Some(tab), .Some(tray)) = (fields.find({ q => q.w > 0.0 && q.x < 700.0 }), fields.find({ q => q.w > 0.0 && q.x > 700.0 })) else { assert false; return }
     r.input(.Wheel { x: tab.x + 20.0, y: tab.y + 10.0, dy: 30.0 })

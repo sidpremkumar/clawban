@@ -104,13 +104,13 @@ test "what is forgotten is in no byte of the folder: not in the archives, not on
         folder.save("world-graph.000001.jsonl", std.bytes.of_str("$old\n$kept\n"))?
         folder.save("world-graph.000002.jsonl", std.bytes.of_str("$old\n"))?
         folder.save("world-graph.jsonl.1", std.bytes.of_str("$edge\n$near\n{\"Fact\":{\"id\":\"m-9\",\"json\":\"$SENTINEL"))?
-        for left in ["world-graph.bdb.bak", "world-graph.bdb.0a1b2c3d.tmp", ".blooddb-1.tmp"] { std.sys.write_text("${folder.path}/$left", "x $SENTINEL")? }
+        for left in ["world-graph.bdb.bak", "world-graph.bdb.0a1b2c3d.tmp", ".blooddb-1.tmp"] { std.sys.write_text("${folder.place()}/$left", "x $SENTINEL")? }
         assert files_with(dir.path(), SENTINEL)?.len() >= 8
         let done: Done = remembers(dir.path(), [forget(POND, 1)], keys.Redactor.new())
         assert done.failed.is_empty() && files_with(dir.path(), SENTINEL)?.is_empty()
         assert told(dir.path(), [asked(POND)]) == ["Stays"] && told(dir.path(), [asked(HILL)]) == ["Of the hill"]
         // It stays so when the store is built anew from its files.
-        std.sys.Fs.remove("${folder.path}/$BDB_FILE")?
+        std.sys.Fs.remove("${folder.place()}/$BDB_FILE")?
         assert told(dir.path(), [asked(POND)]) == ["Stays"] && files_with(dir.path(), SENTINEL)?.is_empty()
         // The last one goes as well.
         assert told(dir.path(), [forget(POND, 2)]).is_empty() && files_with(dir.path(), "Stays")?.is_empty()

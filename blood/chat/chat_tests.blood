@@ -95,10 +95,10 @@ fn Stage.copied(mut a: Stage) -> str {
 /// What a screen reader finds, in order: what each thing is, what it says, and whether it is open.
 fn read_out(w: ui.Scene<In>) -> str {
     let out = ""
-    for n in w.a11y.curr.nodes {
+    for n in hands.nodes(w) {
         if !(n.role is .Label | .Button) { continue }
-        let label = std.text.from_utf8_lossy(w.a11y.curr.bytes[n.label_at.to_u64()..(n.label_at + n.label_len).to_u64()])
-        let value = std.text.from_utf8_lossy(w.a11y.curr.bytes[n.value_at.to_u64()..(n.value_at + n.value_len).to_u64()])
+        let label = std.text.from_utf8_lossy(w.a11y.curr.name_bytes()[n.label_at.to_u64()..(n.label_at + n.label_len).to_u64()])
+        let value = std.text.from_utf8_lossy(w.a11y.curr.name_bytes()[n.value_at.to_u64()..(n.value_at + n.value_len).to_u64()])
         let kind = if n.role is .Button { "Button" } else { "Label" }
         out.push("$kind: $label${if label.is_empty() || value.is_empty() { "" } else { ", " }}$value\n")
     }
@@ -699,7 +699,7 @@ test "a picture is asked for near the view only, and let go when it leaves or th
     assert [1u64 for o in a.outs if o is .DropPicture { .. }].len() == 2
 }
 
-priv fn heard_of(w: ui.Scene<In>) -> str { std.text.join([w.a11y.speak(n.id) for n in w.a11y.curr.nodes], "\n") }
+priv fn heard_of(w: ui.Scene<In>) -> str { std.text.join([w.a11y.speak(n.id) for n in hands.nodes(w)], "\n") }
 
 test "a video near the view shows a still with how long it is, and its name when there is none" {
     let (a, w) = staged([talk([words("clip", .Agent, "![The tide](/tmp/tide.mp4)")])])

@@ -19,7 +19,7 @@ test "an option goes out as it was written and own words trimmed, each once, and
                 let ev: ui.Input = if click { match i { 1 => .Down { x: q.x + 9.0, y: q.y + 9.0 }, 2 => .Up { x: q.x + 9.0, y: q.y + 9.0 }, _ => .Move { x: q.x + 9.0, y: q.y + 9.0 } } } else if i == 1 { .Key { key: .Enter } } else { .Focus { id: at } }
                 w.input_with(mut a, ev, draw_asked, { a, move m, move cmds => { if a.look.answer(m, a.words.value) is .Some(text) { a.sent.push(text) }; cmds } })
             }
-            assert std.text.join(a.sent, "|") == (if disabled || busy { "" } else { want }) && w.a11y.curr.nodes.any({ n => w.a11y.speak(n.id).contains("Hemp, recommended") })
+            assert std.text.join(a.sent, "|") == (if disabled || busy { "" } else { want }) && hands.nodes(w).any({ n => w.a11y.speak(n.id).contains("Hemp, recommended") })
         }
     }
 }
@@ -50,7 +50,7 @@ test "a reason goes out with the option that is pressed, and never by itself" {
             } })
         }
         std.test.assert_eq("sent", std.text.join(a.sent, "|"), want)
-        assert w.a11y.speak(form_field(form)).contains("Why not") && !w.a11y.curr.nodes.any({ n => w.a11y.speak(n.id).starts_with("Send") })
+        assert w.a11y.speak(form_field(form)).contains("Why not") && !hands.nodes(w).any({ n => w.a11y.speak(n.id).starts_with("Send") })
     }
 }
 
@@ -74,7 +74,7 @@ test "a secret is declined by its own button alone, with or without words in the
         }
         std.test.assert_eq("sent", std.text.join(a.sent, "|"), want)
         std.test.assert_eq("still typed", a.words.value, if want == "declined" { "" } else { words })
-        assert w.a11y.curr.nodes.any({ n => w.a11y.speak(n.id).contains("Decline") }) == secret
+        assert hands.nodes(w).any({ n => w.a11y.speak(n.id).contains("Decline") }) == secret
     }
 }
 

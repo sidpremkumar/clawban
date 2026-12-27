@@ -16,7 +16,7 @@ fn choices(kind: data.RequestKind, request: std.json.Value) -> Vec<Choice> {
             for option in json.objects_in(request, "options") ?? [] {
                 let says = json.text_in(option, "decision") ?? ""
                 if says == "" || declines(says) != declining { continue }
-                out.push(Choice { label: json.filled(option, "label") ?? says, detail: json.filled(option, "warning"), says })
+                out.push(Choice { label: json.filled(option, "label") ?? says.clone(), detail: json.filled(option, "warning"), says })
             }
         }
         if out.is_empty() { out = [Choice { label: "Approve", says: "accept" }, Choice { label: "Decline", says: "decline" }] }

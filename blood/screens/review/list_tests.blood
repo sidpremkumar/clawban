@@ -244,7 +244,7 @@ test "one the pointer rests on says all there is to say" {
 test "of hundreds only those near the view are drawn, and what is read again keeps the place" {
     let many: Vec<data.PullRow> = [row(a_pull(n, "One of many")) for n in 100u64..400]
     let r = rig(many, [])
-    assert r.a.s.urls.len() == 300 && r.w.a11y.curr.nodes.count { n => r.w.a11y.speak(n.id).contains("Pull request #") } < 60
+    assert r.a.s.urls.len() == 300 && hands.nodes(r.w).count { n => r.w.a11y.speak(n.id).contains("Pull request #") } < 60
     r.to_rows()
     r.a.s.list.to(4000.0)
     r.settle()
