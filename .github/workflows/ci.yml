@@ -5,7 +5,8 @@
 # In bulk: one check of PRs runs at a time, as two at once on the build Mac run out of time, and of those that wait only the newest. When it starts, it
 # takes all open PRs of this repo that wait for a result, not drafts but its own: scripts/ci-bundle.sh merges those to one branch onto it, checks them
 # together, splits a bundle that fails, and then goes on with the next branch. So a PR whose run was replaced has its result from the run after, and a
-# head pushed later has a run of its own. A PR that changes this file is checked alone, and then main's check takes the others. A run by hand checks
+# head pushed later has a run of its own. A re-run that was replaced counts as waiting too. A PR that conflicts only with one before it is for the
+# next check, which "report" starts, so that the others have their result first. A PR that changes this file is checked alone, and then main's check takes the others. A run by hand checks
 # all of what it is run on, in a line of its own.
 #
 # Three jobs, and only the two small ones may write, to the checks alone: "bundle" says which PRs, "report" gives their results. Neither checks out or
@@ -42,6 +43,8 @@ jobs:
     permissions:
       checks: write
       pull-requests: read
+      # To see a re-run that waited and was replaced.
+      actions: read
     outputs:
       list: ${{ steps.list.outputs.list }}
       all: ${{ steps.list.outputs.all }}
@@ -67,10 +70,25 @@ jobs:
           # NUMBER HEAD DRAFT BASE, of open PRs from this repo, by number.
           open=$(gh api --paginate "$R/pulls?state=open&per_page=100" \
             --jq ".[] | select(.head.repo.full_name == \"$GITHUB_REPOSITORY\") | \"\(.number) \(.head.sha) \(.draft) \(.base.ref)\"" | sort -n)
-          # A head's newest check "build-and-test" from GitHub Actions, as STATUS CONCLUSION. Only "completed success" and "completed failure" are a result.
+          # A head's newest check "build-and-test" from GitHub Actions. Only "completed success" and "completed failure" are a result.
+          # As STATUS CONCLUSION BEGAN ENDED.
           result() {
             gh api "$R/commits/$1/check-runs?check_name=build-and-test&filter=latest&per_page=100" \
-              --jq '[.check_runs[] | select(.app.slug == "github-actions")] | max_by(.id) | if . then "\(.status) \(.conclusion)" else "" end'
+              --jq '[.check_runs[] | select(.app.slug == "github-actions")] | max_by(.id) | if . then "\(.status) \(.conclusion) \(.started_at) \(.completed_at)" else "" end'
+          }
+          # A re-run of a head's check that waited and was replaced: GitHub cancels it and gives the head its earlier result again, as a copy that
+          # began when it ended. When the head's newest run of this workflow is such a one, it says when that ended, and else nothing.
+          again() {
+            gh api "$R/actions/runs?head_sha=$1&event=pull_request&per_page=100" \
+              --jq '[.workflow_runs[] | select(.path == ".github/workflows/ci.yml")] | max_by(.id) | if . and .run_attempt > 1 and .conclusion == "cancelled" then .updated_at else "" end'
+          }
+          # Whether a head has a result that counts: passed or failed, and not one that a re-run asked for since then would replace.
+          done_with() {
+            local status conclusion began ended asked
+            read -r status conclusion began ended <<< "$(result "$1")"
+            case "$status $conclusion" in "completed success" | "completed failure") ;; *) return 1 ;; esac
+            asked="$(again "$1")"
+            [ -z "$asked" ] || { [[ "$began" > "$asked" ]] && [ "$began" != "$ended" ]; }
           }
           # Its own PR always, as when the check is run again. Alone when it changes how CI works: then main's check takes those that wait, by main's rules.
           wanted="" alone="" others=0
@@ -81,7 +99,7 @@ jobs:
           fi
           while read -r number head draft to; do
             if [ -z "$number" ] || [ "$number" = "${NUMBER:-}" ] || [ "$draft" != false ]; then continue; fi
-            case "$(result "$head")" in "completed success" | "completed failure") continue ;; esac
+            if done_with "$head"; then continue; fi
             if [ -n "$alone" ]; then others=$((others + 1)); else wanted="$wanted $number:$head:$to"; fi
           done <<< "$open"
           if [ -n "$alone" ]; then echo "Checked alone, as $alone"; [ "$others" = 0 ] || echo "again=yes" >> "$GITHUB_OUTPUT"; fi
@@ -103,6 +121,7 @@ jobs:
     timeout-minutes: 640
     outputs:
       results: ${{ steps.results.outputs.results }}
+      later: ${{ steps.results.outputs.later }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -144,7 +163,10 @@ jobs:
         timeout-minutes: 2
         env:
           FOLDER: ${{ steps.folder.outputs.folder }}
-        run: echo "results=$(jq -sc . "$FOLDER/results" 2>/dev/null || echo '[]')" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "results=$(jq -sc . "$FOLDER/results" 2>/dev/null || echo '[]')" >> "$GITHUB_OUTPUT"
+          # The PRs that conflict only with one before them: the next check takes them.
+          echo "later=$(cut -d: -f1 "$FOLDER/later" 2>/dev/null | grep -E '^[0-9]+$' | sort -u | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
 
       - name: Clean up
         if: always() && steps.folder.outputs.folder != ''
@@ -179,6 +201,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           LIST: ${{ needs.bundle.outputs.list }}
           RESULTS: ${{ needs.check.outputs.results }}
+          LATER: ${{ needs.check.outputs.later }}
           AGAIN: ${{ needs.bundle.outputs.again }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -193,6 +216,8 @@ jobs:
             if [ -n "$it" ]; then
               conclusion=$(jq -r .conclusion <<< "$it") title=$(jq -r '.title | .[0:200]' <<< "$it")
               summary="$(jq -r '.text | .[0:60000]' <<< "$it")"$'\n'"The run: $RUN"
+            elif [[ " $LATER " == *" $number "* ]]; then
+              conclusion=cancelled title="Checked next" summary="It conflicts with a PR before it in this bundle, so the others had their result first. The next check, which starts now, takes it. The run: $RUN"
             else
               conclusion=cancelled title="No result" summary="The check ended before it came to this PR. The next check of a PR to main takes it again, or run this one again. The run: $RUN"
             fi
@@ -200,7 +225,7 @@ jobs:
               -f "output[title]=$title" -f "output[summary]=$summary" --silent
             echo "#$number ($head): $conclusion, $title"
           done
-          if [ "$AGAIN" = yes ]; then
+          if [ "$AGAIN" = yes ] || [ -n "${LATER// /}" ]; then
             gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref main -f bundle=true ||
               echo "::warning::main's check of the PRs that waited didn't start: run it by hand (Actions, CI, bundle), or push to one of them"
           fi

@@ -73,7 +73,10 @@ PRs to one branch by their number onto it and runs `check.sh --base` against tha
 their own, checked after. Each head then gets the check `build-and-test`, which `main` requires, with the PRs and heads of the bundle in its text.
 
 - A bundle that fails is split in halves, down to a PR alone, so only a PR that fails without the others fails. One PR alone is checked as before.
-- A PR that conflicts with its branch fails at once; one that conflicts with an earlier PR of the bundle is checked after it, and its text says so.
+- A PR that conflicts with its branch fails at once. One that conflicts only with an earlier PR of the bundle gets no result in that run, so the
+  others have theirs as soon as they are checked: it is marked "Checked next", and `report` starts the next check (main's, with `bundle`), which takes it.
+- A re-run asked for while another check runs waits, and a newer run may take its place. GitHub then cancels it and gives the head its earlier result
+  back. The next check takes that PR all the same, until a check that ran after the re-run was asked for has a result.
 - A head pushed after a bundle began isn't in it: that push has a run of its own. A check that ends early marks the PRs it didn't come to as
   cancelled, and the next run takes them again.
 - A passed bundle says that the PRs work together. Merged without the others, a PR is checked once more on `main` before anything is published.
