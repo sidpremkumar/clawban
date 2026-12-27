@@ -103,9 +103,11 @@ int main(void) {
             }
             held &= flat(0, 2, WIDE), run(0.004);
         }
-        if (steps < 3 && held && grew) busy(@"what shows of it grows from the divider"); else
-        see(steps >= 3 && held && grew, @"what shows of it grows from the divider, which stays where it is", [NSString stringWithFormat:@"%d steps, held %d, grew %d", steps, held, grew]);
-        see(thinned && thick < 2, @"its shadow there goes from 4 pt to a hairline", @(thick).stringValue);
+        // Seen in fewer than 3 steps, it was seen too seldom to tell how it grew and how its shadow thinned.
+        if (steps < 3 && held && grew && thinned) busy(@"what shows of it grows from the divider, and its shadow thins"); else {
+            see(steps >= 3 && held && grew, @"what shows of it grows from the divider, which stays where it is", [NSString stringWithFormat:@"%d steps, held %d, grew %d", steps, held, grew]);
+            see(thinned && thick < 2, @"its shadow there goes from 4 pt to a hairline", @(thick).stringValue);
+        }
         see(rests(0) && CACurrentMediaTime() - began > 0.17, @"nothing of either is left then", said(0));
         until(10, ^bool { return slow.asked != nil; });
         see(g_pages[0].loading && slow.asked, @"base still loads after that, as its server hasn't answered", g_pages[0].title);

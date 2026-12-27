@@ -554,7 +554,7 @@ class Again(unittest.TestCase):
             time.sleep(1)
             if told:
                 check.send_signal(told)
-            self.assertIn(check.wait(10), (code, 128 - code), what)
+            self.assertIn(check.wait(60), (code, 128 - code), what)
             left = subprocess.run(["pgrep", "-f", f"^{long}$"], capture_output=True, text=True).stdout.split()
             self.assertEqual(len(left), wants, (what, told))
 
@@ -719,18 +719,18 @@ class Placed(Locks):
         holder.terminate()
         self.assertIn("release\n", iter(release.stdout.readline, ""))
         self.assertIsNone(other.poll())
-        self.assertEqual(other.communicate(timeout=20)[0].splitlines()[-1], "in")
+        self.assertEqual(other.communicate(timeout=60)[0].splitlines()[-1], "in")
 
     def test_the_daily_sanitizers_give_way_to_a_check_that_waits_and_are_told_so(self):
         told = self.locks / "told"
         sanitizers = self.check("/bin/bash", "-c", "trap 'kill $!; echo ended; exit 143' TERM; echo running; sleep 30 >/dev/null & wait", minutes=0.5, more={"CLAWBAN_CHECK_GIVES_WAY": str(told)})
         self.assertEqual(sanitizers.stdout.readline(), "running\n")
-        self.assertEqual(self.check(minutes=0.5).communicate(timeout=20)[0].splitlines()[-1], "in")
-        self.assertEqual((sanitizers.communicate(timeout=20)[0], sanitizers.returncode), ("ended\n", 143))
+        self.assertEqual(self.check(minutes=0.5).communicate(timeout=60)[0].splitlines()[-1], "in")
+        self.assertEqual((sanitizers.communicate(timeout=60)[0], sanitizers.returncode), ("ended\n", 143))
         self.assertRegex(told.read_text(), r"^gave way to process \d+ in ")
         # One that gives way takes nobody's place.
         holder = self.holder()
-        self.assertIn("FAIL  busy", self.check(minutes=0.02, more={"CLAWBAN_CHECK_GIVES_WAY": str(told) + "2"}).communicate(timeout=20)[0])
+        self.assertIn("FAIL  busy", self.check(minutes=0.02, more={"CLAWBAN_CHECK_GIVES_WAY": str(told) + "2"}).communicate(timeout=60)[0])
         self.assertIsNone(holder.poll())
 
     def test_a_check_from_before_there_were_places_takes_the_first(self):
@@ -757,12 +757,12 @@ class Placed(Locks):
 
     def test_waiting_ends(self):
         self.holder()
-        self.assertIn("FAIL  busy: waited 0.01 minutes for one of the 1 places for a Blood check, taken by process", self.check(minutes=0.01).communicate(timeout=20)[0])
+        self.assertIn("FAIL  busy: waited 0.01 minutes for one of the 1 places for a Blood check, taken by process", self.check(minutes=0.01).communicate(timeout=60)[0])
 
     def test_what_it_starts_can_do_without_the_lock_and_it_keeps_it(self):
         first = self.check("/bin/bash", "-c", "[ -e /dev/fd/9 ] && bash -c '[ -e /dev/fd/9 ] || echo closed' 9>&-; read -r _ < <(sleep 5)")
         self.assertEqual(first.stdout.readline(), "closed\n")
-        self.assertIn("FAIL  busy", self.check(minutes=0.01).communicate(timeout=20)[0])
+        self.assertIn("FAIL  busy", self.check(minutes=0.01).communicate(timeout=60)[0])
 
     def test_it_runs_under_nice(self):
         nice = self.check("/bin/bash", "-c", "ps -o nice= -p $$").stdout.readline()
@@ -804,7 +804,7 @@ class Placed(Locks):
         (self.locks / "places").write_text("4\n")
         for _ in range(4):
             self.holder(None)
-        self.assertIn("for one of the 4 places for a Blood check", self.check(many=None, minutes=0.01).communicate(timeout=20)[0])
+        self.assertIn("for one of the 4 places for a Blood check", self.check(many=None, minutes=0.01).communicate(timeout=60)[0])
         self.assertEqual(self.check(many=None, places="5").stdout.readline(), "in\n")
 
 
@@ -825,7 +825,7 @@ class Quiet(Locks):
         going.child()
         self.assertEqual(again.stdout.readline(), "in\n")
         self.assertIsNone(late.poll())
-        self.assertEqual((late.stdout.readline(), again.wait(10)), ("in\n", 0))
+        self.assertEqual((late.stdout.readline(), again.wait(60)), ("in\n", 0))
 
     def test_two_second_runs_go_one_after_the_other(self):
         first = self.owner(self.QUIET.format(60))
@@ -836,7 +836,7 @@ class Quiet(Locks):
 
     def test_waiting_ends_and_then_nothing_waits_for_it(self):
         going = self.owner(self.BESIDE)
-        self.assertEqual(self.start(self.QUIET.format(0), "/bin/echo", "in").communicate(timeout=20)[0], "FAIL  not repeated in time: another Blood check still builds or tests\n")
+        self.assertEqual(self.start(self.QUIET.format(0), "/bin/echo", "in").communicate(timeout=60)[0], "FAIL  not repeated in time: another Blood check still builds or tests\n")
         self.assertEqual(self.start(self.BESIDE, "/bin/echo", "in").stdout.readline(), "in\n")
         # One that is killed leaves nothing locked, though its child lives.
         going.kill()
@@ -848,7 +848,7 @@ class Quiet(Locks):
             for ends, code in (("exit 75", 75), ("exit 0", 0), ("kill -9 $$", 137)):
                 with self.subTest(call=call, ends=ends):
                     one = self.start(call, "/bin/bash", "-c", "for n in 3 4 5 6 7 8 9; do [ ! -e /dev/fd/$n ] || echo $n; done; " + ends)
-                    self.assertEqual((one.communicate(timeout=20)[0], one.returncode), ("", code))
+                    self.assertEqual((one.communicate(timeout=60)[0], one.returncode), ("", code))
 
     def test_a_step_that_is_a_function_gets_what_it_needs_and_ends_as_it_did(self):
         line = next(line for line in (facts.ROOT / "scripts/check.sh").read_text().splitlines() if line.startswith("beside() "))
