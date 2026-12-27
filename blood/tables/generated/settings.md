@@ -29,7 +29,11 @@
 | Remind me of waiting cards | `reminders.waitingThreads` | true |  |
 | Actions | `review.actions` | .None | Commands for a pull request. Unset, each board has its own. |
 | Review bots | `review.bots` | ["cursor"] | Logins whose comments are a bot's. |
+| PRs per chunk | `review.chunkSize` | 50 | How many pull requests to load per repository or search before loading more. |
+| Enable Reviews | `review.enabled` | true | While it is off, Clawban hides Reviews and stops fetching pull request lists from GitHub. |
+| GitHub filter | `review.filter` | "" | Extra GitHub search terms added to Reviews, such as -author:app/dependabot or label:needs-review. |
 | Merge by | `review.mergeMethod` | .Squash |  |
+| Reviews scope | `review.scope` | .AllOpen | Which open pull requests to fetch from your boards' repositories. |
 | Arguments for Antigravity | `rex.arguments.agy` | [] |  |
 | Arguments for Claude Code | `rex.arguments.claude` | [] |  |
 | Arguments for Codex | `rex.arguments.codex` | [] |  |

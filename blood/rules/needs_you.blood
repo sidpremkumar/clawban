@@ -103,35 +103,63 @@ priv fn mission_asks(mut ranked: Vec<(u32, data.ActionItem)>, board: data.Board,
     }
 }
 
+/// Pre-indexed hidden repos and PRs for one review board, so `asked_reviews` runs in O(N + B) instead of O(N^2 * B).
+priv struct ReviewBoardIndex { board_ix: u64, id: base.Id<base.of.Board>, hidden_repos: std.Set<str>, hidden_prs: std.Set<str> }
+
 /// The teammates' pull requests, each once however many lists have it: with the board of the card it is on, else with the first review
 /// board that lists it, else with none. One that the user hid on a review board is only on another that lists it, and one whose card
 /// waits already isn't counted beside it.
 priv fn asked_reviews(mut ranked: Vec<(u32, data.ActionItem)>, boards: data.Workspace, pulls: [data.SeenPull]) {
-    let asked: Vec<data.SeenPull> = [one.clone() for one in pulls if one.pull.asks_review()]
+    let asked: Vec<(str, data.SeenPull)> = [(data.pull_key(one.pull.url), one.clone()) for one in pulls if one.pull.asks_review()]
     if asked.is_empty() { return }
-    let (on_card, done): (Map<str, u64>, std.Set<str>) = (Map.new(), std.Set.new())
+    let (on_card, done, waiting_cards): (Map<str, u64>, std.Set<str>, std.Set<str>) = (Map.new(), std.Set.new(), std.Set.new())
+    for r in ranked { if r.1.what is .Card { row, .. } { let _ = waiting_cards.insert(row.id.text()) } }
     for i in 0..boards.cards.len() {
         let card: view data.Card = boards.cards[i].value
         if card.pending_archive { continue }
         if card.agent is .Some(agent) { for pull in agent.value.pull_requests { let _ = on_card.ensure(data.pull_key(pull.value.url), i) } }
     }
-    for one in asked {
-        let key: str = data.pull_key(one.pull.url)
+    let active_board_ix: Map<str, u64> = Map.new()
+    let review_boards: Vec<ReviewBoardIndex> = []
+    for b in 0..boards.boards.len() {
+        let board: view data.Board = boards.boards[b].value
+        if board.completed_at.is_some() { continue }
+        active_board_ix.insert(board.id.text(), b)
+        let .Some(review) = board.review else { continue }
+        let (hidden_repos, hidden_prs): (std.Set<str>, std.Set<str>) = (std.Set.new(), std.Set.new())
+        for r in review.value.hidden_repos { let _ = hidden_repos.insert(std.text.lower(r)) }
+        for h in review.value.hidden { let _ = hidden_prs.insert("${std.text.lower(h.value.repo)}#${h.value.number}") }
+        review_boards.push(ReviewBoardIndex { board_ix: b, id: board.id, hidden_repos, hidden_prs })
+    }
+    // Index which review boards list each pull key in a single O(N) pass.
+    let listed_on: Map<str, std.Set<str>> = Map.new()
+    for (key, one) in asked {
+        if one.board is .Some(board_id) {
+            let set = listed_on.remove(key) ?? std.Set.new()
+            let _ = set.insert(board_id.text())
+            listed_on.insert(key.clone(), set)
+        }
+    }
+    for (key, one) in asked {
         if !done.insert(key.clone()) { continue }
         let place: Option<u64> = .None
         if on_card.lookup(key) is .Some(i) {
             let card: view data.Card = boards.cards[i].value
-            if ranked.any({ r => r.1.what is .Card { row, .. } && row.id == card.id }) { continue }
-            place = boards.boards.find_index({ b => b.value.id == card.board_id && b.value.completed_at.is_none() })
+            if waiting_cards.contains(card.id.text()) { continue }
+            place = active_board_ix.lookup(card.board_id.text())
         }
-        if place.is_none() {
+        if place.is_none() && !review_boards.is_empty() {
             let is_hidden: bool = false
-            for b in 0..boards.boards.len() {
-                let board: view data.Board = boards.boards[b].value
-                let .Some(review) = board.review else { continue }
-                if board.completed_at.is_some() { continue }
-                if hides(review.value, one.pull) { is_hidden = true; continue }
-                if place.is_none() && asked.any({ other => other.board == .Some(board.id) && data.pull_key(other.pull.url) == key }) { place = .Some(b) }
+            let parts = data.pull_parts(one.pull.url)
+            let repo_low = if parts is .Some((repo, _)) { std.text.lower(repo) } else { "" }
+            let pr_low = if repo_low.is_empty() { "" } else { "$repo_low#${one.pull.number}" }
+            let boards_for_key = listed_on.get_view(key)
+            for rb in review_boards {
+                if !repo_low.is_empty() && (rb.hidden_repos.contains(repo_low) || rb.hidden_prs.contains(pr_low)) {
+                    is_hidden = true
+                    continue
+                }
+                if place.is_none() && boards_for_key is .Some(set) && set.contains(rb.id.text()) { place = .Some(rb.board_ix) }
             }
             if place.is_none() && is_hidden { continue }
         }
@@ -147,11 +175,6 @@ priv fn asked_reviews(mut ranked: Vec<(u32, data.ActionItem)>, boards: data.Work
         }
         ranked.push((6, item))
     }
-}
-
-priv fn hides(config: data.ReviewConfig, pull: data.Pull) -> bool {
-    let (repo, _) = data.pull_parts(pull.url) ?? return false
-    config.hidden_repos.any({ one => same(one, repo) }) || config.hidden.any({ one => same(one.value.repo, repo) && one.value.number == pull.number })
 }
 
 /// Without a known beginning it comes last.

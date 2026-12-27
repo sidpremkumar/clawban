@@ -168,3 +168,22 @@ test "with all of it at once the boards and the unlinked reviews add up, now and
     let later: data.NeedsYouPage = page.at(NOW.plus(base.Span.days(4)))
     assert later.total == 7 && later.on(n<base.of.Board>(GARDEN)) == 2 && later.is_sound()
 }
+
+test "hundreds of review pull requests across multiple boards stay indexed and respect hidden repos and PRs" {
+    let w: data.Workspace = world()
+    for_review(mut w, 1)
+    if w.boards[1].value.review.clone() is .Some(rev) {
+        rev.value.hidden_repos = ["acme/Noisy"]
+        rev.value.hidden = [json.keep(data.ReviewPr { number: 5, repo: "acme/pond" })]
+        w.boards[1].value.review = .Some(rev)
+    }
+    let pulls: Vec<data.SeenPull> = []
+    for i in 1..=250u64 {
+        pulls.push(in_list(.Some(HOUSE), teammates(i)))
+        pulls.push(in_list(.None, teammates(i)))
+    }
+    pulls.push(in_list(.None, data.Pull { url: "https://github.com/acme/noisy/pull/999", number: 999, title: "Noisy", state: .Open, checks: .Passing, review: .ReviewRequired, by: .Some("bot") }))
+    let page: data.NeedsYouPage = waiting_now(w, [], pulls)
+    // PR #5 is hidden on House and acme/noisy#999 is in a hidden repo, leaving 249 unique reviews on House.
+    assert page.total == 249 && page.on(n<base.of.Board>(HOUSE)) == 249 && page.unlinked_reviews == 0 && page.is_sound()
+}

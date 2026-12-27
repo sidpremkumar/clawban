@@ -170,7 +170,7 @@ struct OnItsWay { n: u64, is_long: bool, typed: str, is_over: bool = false }
 /// `.None` for what the user wouldn't miss, and for a message, which its chat brings back.
 fn typed_in(command: data.Command, hides: bool) -> Option<str> {
     let typed = match command {
-        .Agent(.Send { .. } | .Unsend { .. } | .Show { .. } | .LookAgain { .. }) | .App(.Look { .. } | .Open { .. } | .Reread { .. } | .Recheck { .. } | .FindSetting { .. } | .T3 { opens: false } | .Dictate { .. } | .Voice { .. }) | .Card(.MarkRead { .. }) | .Journal(_) | .Noticed(_) => return .None
+        .Agent(.Send { .. } | .Unsend { .. } | .Show { .. } | .LookAgain { .. }) | .App(.Look { .. } | .Open { .. } | .Reread { .. } | .MorePulls { .. } | .Recheck { .. } | .FindSetting { .. } | .T3 { opens: false } | .Dictate { .. } | .Voice { .. }) | .Card(.MarkRead { .. }) | .Journal(_) | .Noticed(_) => return .None
         .Board(.Together(parts)) => std.text.join([typed for part in parts if typed_in(.Board(part.clone()), hides) is .Some(typed) && typed != ""], ", ")
         .Board(.EditColumn { edit: .Name(name), .. }) => name.clone()
         .Board(.RenameSection { name, .. }) => name.clone()
@@ -392,25 +392,48 @@ priv fn Reader.tells(mut r: Reader, came: std.sync.Channel<Came>, is_read: bool,
     }
 }
 
-/// Reads what is on screen when it is new there or says something else, and tells of what changed. What the engine has to look for outside
-/// is read beside the rest, which doesn't wait for it. Where a link opens has a thread of its own: the user pressed it and waits.
+priv fn is_chat_read(what: data.Read) -> bool { what is .Chat { .. } }
+priv fn is_pull_list_read(what: data.Read) -> bool { what is .AllPulls | .Pulls(_) }
+priv fn is_pull_page_read(what: data.Read) -> bool { what is .Pull(_) }
+priv fn is_other_far(what: data.Read) -> bool { engine.is_far(what) && !is_chat_read(what) && !is_pull_list_read(what) && !is_pull_page_read(what) }
+
+/// Reads what is on screen when it is new there or says something else, and tells of what changed. Chats, pull-request lists,
+/// single pull-request pages, and other remote reads each have their own reader thread so slow GitHub fetches never stall the rest of Clawban.
 fn read_pages(wants: std.sync.Channel<Need>, came: std.sync.Channel<Came>) needs { data.Engine, shell.Waker, std.sys.Clock, std.tasks.Tasks } {
+    let chats = std.sync.Channel.unbounded<Need>()
+    let pull_lists = std.sync.Channel.unbounded<Need>()
+    let pull_pages = std.sync.Channel.unbounded<Need>()
     let far = std.sync.Channel.unbounded<Need>()
     let links = std.sync.Channel.unbounded<(u64, data.Read)>()
     scope {
+        let chat_task = fork { read_far(chats, came) }
+        let lists_task = fork { read_far(pull_lists, came) }
+        let pages_task = fork { read_far(pull_pages, came) }
         let beside = fork { read_far(far, came) }
         let pressed = fork { read_links(links, came) }
-        read_near(wants, far, links, came)
+        read_near(wants, chats, pull_lists, pull_pages, far, links, came)
+        chats.close()
+        pull_lists.close()
+        pull_pages.close()
         far.close()
         links.close()
+        std.tasks.Task.join_ok(move chat_task)
+        std.tasks.Task.join_ok(move lists_task)
+        std.tasks.Task.join_ok(move pages_task)
         std.tasks.Task.join_ok(move beside)
         std.tasks.Task.join_ok(move pressed)
     }
+    chats.release()
+    pull_lists.release()
+    pull_pages.release()
     far.release()
     links.release()
 }
 
-priv fn read_near(wants: std.sync.Channel<Need>, far: std.sync.Channel<Need>, links: std.sync.Channel<(u64, data.Read)>, came: std.sync.Channel<Came>) needs { data.Engine, shell.Waker, std.sys.Clock } {
+priv fn read_near(
+    wants: std.sync.Channel<Need>, chats: std.sync.Channel<Need>, pull_lists: std.sync.Channel<Need>, pull_pages: std.sync.Channel<Need>,
+    far: std.sync.Channel<Need>, links: std.sync.Channel<(u64, data.Read)>, came: std.sync.Channel<Came>,
+) needs { data.Engine, shell.Waker, std.sys.Clock } {
     let r = Reader { pages: data.Pages.new() }
     loop {
         let next = r.waits(wants)
@@ -419,14 +442,25 @@ priv fn read_near(wants: std.sync.Channel<Need>, far: std.sync.Channel<Need>, li
         while move next is .Some(need) {
             match need {
                 .News(news) => {
+                    let _ = chats.send(.News(news.clone()))
+                    let _ = pull_lists.send(.News(news.clone()))
+                    let _ = pull_pages.send(.News(news.clone()))
                     let _ = far.send(.News(news.clone()))
                     r.hears(need)
                 }
                 .Shown(reads) => {
-                    let _ = far.send(.Shown([one.clone() for one in reads if engine.is_far(one)]))
+                    let _ = chats.send(.Shown([one.clone() for one in reads if is_chat_read(one)]))
+                    let _ = pull_lists.send(.Shown([one.clone() for one in reads if is_pull_list_read(one)]))
+                    let _ = pull_pages.send(.Shown([one.clone() for one in reads if is_pull_page_read(one)]))
+                    let _ = far.send(.Shown([one.clone() for one in reads if is_other_far(one)]))
                     r.hears(.Shown([one.clone() for one in reads if !engine.is_far(one)]))
                 }
-                .Fresh(n, what) => if what is .Sources(.Opens { .. }) { let _ = links.send((n, what.clone())) } else if engine.is_far(what) { let _ = far.send(.Fresh(n, what.clone())) } else { r.hears(need) }
+                .Fresh(n, what) => if what is .Sources(.Opens { .. }) { let _ = links.send((n, what.clone())) }
+                    else if is_chat_read(what) { let _ = chats.send(.Fresh(n, what.clone())) }
+                    else if is_pull_list_read(what) { let _ = pull_lists.send(.Fresh(n, what.clone())) }
+                    else if is_pull_page_read(what) { let _ = pull_pages.send(.Fresh(n, what.clone())) }
+                    else if engine.is_far(what) { let _ = far.send(.Fresh(n, what.clone())) }
+                    else { r.hears(need) }
             }
             next = wants.try_recv().ok()
         }

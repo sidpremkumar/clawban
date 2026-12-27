@@ -136,6 +136,15 @@ pub layer FakeGitHub(state: Shared<std.sync.Mutex<Known>>): GitHub {
         let known: Known = told(state, "github.search $query")?
         FoundPulls { pulls: [p.pull.clone() for p in known.pulls], why: known.pulls_lack.clone() }
     }
+    fn search_chunk(query: str, limit: u64, after: Option<str>) -> FoundPulls fails { Failed } {
+        let label = if after is .Some(cursor) { "github.search $query after $cursor" } else { "github.search $query" }
+        let known: Known = told(state, label)?
+        let start: u64 = if after is .Some(cursor) { (try std.num.parse_u64(cursor)).ok() ?? 0 } else { 0 }
+        let end: u64 = std.num.min(start + std.num.max(limit, 1), known.pulls.len())
+        let pulls: Vec<data.Pull> = if start < known.pulls.len() { [known.pulls[i].pull.clone() for i in start..end] } else { [] }
+        let has_more: bool = end < known.pulls.len()
+        FoundPulls { pulls, why: known.pulls_lack.clone(), next_cursor: if has_more { .Some("$end") } else { .None }, has_more }
+    }
     fn repo(folder: str) -> str fails { Failed } { let _ = told(state, "github.repo $folder")?; "acme${folder}" }
     fn open(pull: str) -> data.PullPage fails { Failed } { told(state, "github.open $pull")?.pulls.find({ p => p.pull.url == pull }) ?? fail lacks("pull request") }
     fn act(pull: str, what: data.PullAct) fails { Failed } { let _ = told(state, "github.act $pull ${std.json.encode<data.PullAct>(what)}")? }

@@ -35,7 +35,7 @@ fn Window.set_queue(mut w: Window) {
     for page in mut w.pulls.page { page.on_board(if on.is_some() { .Some(w.queue.screen.viewed(page.url)) } else { .None }) }
 }
 
-fn Window.queue_reads(w: Window) -> Vec<data.Read> { if w.is_open && w.is_seen && w.on_queue() { w.queue.screen.reads() } else { [] } }
+fn Window.queue_reads(w: Window) -> Vec<data.Read> { if w.is_open && w.is_seen && w.on_queue() && w.queue.screen.enabled { w.queue.screen.reads() } else { [] } }
 
 /// The page of the one on show, once there is room for it beside the queue. Unsent words on another one keep that one there. True when
 /// something else is on show now.
@@ -79,6 +79,7 @@ fn Mac.heed_queue(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             .Do { command, .. } => a.window.act(command.clone())
             .Mention(words) => a.names_beside(words, mut cmds)
             .Anew(read) => a.window.reads_anew(read)
+            .More(read) => a.window.reads_more(read)
             .Reviews => a.window.prefs.to = .Some("reviews")
             _ => ()
         }

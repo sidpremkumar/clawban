@@ -42,7 +42,10 @@ pub layer InWorks(todo: Shared<std.sync.Mutex<Todo>>, bell: std.sync.Sink<bool>)
         let lane: str = if what is .SignIn { "sign-in $change" } else { lane_of(.App(what.clone())) }
         hand_out(todo, bell, [Job { lanes: [lane], work: .SetUp { change: change.clone(), what: what.clone(), grafana: grafana.clone(), repos: repos.clone(), uses } }])
     }
-    fn read(what: data.Read, wants: Needed) { hand_out(todo, bell, [Job { lanes: ["${if what is .Chat { .. } { CHATS } else { READS }}${std.json.encode<data.Read>(what)}"], work: .Read { what: what.clone(), wants: wants.clone() } }]) }
+    fn read(what: data.Read, wants: Needed) {
+        let prefix: str = if what is .Chat { .. } { CHATS } else if what is .AllPulls | .Pulls(_) { PULL_READS } else { READS }
+        hand_out(todo, bell, [Job { lanes: ["$prefix${std.json.encode<data.Read>(what)}"], work: .Read { what: what.clone(), wants: wants.clone() } }])
+    }
 }
 
 priv fn hand_out(todo: Shared<std.sync.Mutex<Todo>>, bell: std.sync.Sink<bool>, jobs: Vec<Job>) {
@@ -105,20 +108,21 @@ priv fn lane_of(command: data.Command) -> str {
             .Clove { folder, .. } => "clove $folder"
             .Dictate { .. } => "dictation"
             .Voice { .. } => "voice"
-            .Look { .. } | .Open { .. } | .Reread { .. } => "window"
+            .Look { .. } | .Open { .. } | .Reread { .. } | .MorePulls { .. } => "window"
         }
         .Mission(_) | .Inbox(_) | .Journal(_) | .Noticed(_) => "boards"
     }
 }
 
-/// The first that nothing before it holds up.
+/// The first that nothing before it holds up. Pull-list reads have their own cap so slow GitHub searches cannot starve other reads.
 fn Todo.begin(mut t: Todo) -> Option<Job> {
-    let is_full: bool = t.busy.filter({ lane => lane.starts_with(READS) }).len() >= MOST_READS
+    let reads_full: bool = t.busy.filter({ lane => lane.starts_with(READS) }).len() >= MOST_READS
+    let pulls_full: bool = t.busy.filter({ lane => lane.starts_with(PULL_READS) }).len() >= MOST_PULL_READS
     let held: Vec<str> = t.busy.clone()
     for i in 0..t.jobs.len() {
         let is_free: bool = !t.jobs[i].lanes.any({ lane => held.contains(lane) })
         for lane in t.jobs[i].lanes { held.push(lane.clone()) }
-        if !is_free || (is_full && t.jobs[i].lanes.any({ lane => lane.starts_with(READS) })) { continue }
+        if !is_free || (reads_full && t.jobs[i].lanes.any({ lane => lane.starts_with(READS) })) || (pulls_full && t.jobs[i].lanes.any({ lane => lane.starts_with(PULL_READS) })) { continue }
         let job: Job = t.jobs.try_remove(i)?
         for lane in job.lanes { t.busy.push(lane.clone()) }
         return .Some(job)
@@ -180,7 +184,13 @@ priv fn do_job(work: Work, homes: Homes) needs { Reach, outside.Grafana, outside
         .Letter(m) => Posts.went(m.id, sent_to(m))
         .Show(wish) => show(wish)
         .SetUp { change, what, grafana, repos, uses } => SettingUp.set_up(change, what, grafana, repos, uses)
-        .Read { what, wants } => Lates.read(what, wants, match (try read_far(what, wants, homes)) { .Ok(page) => .Ok(page), .Err(why) => .Err(refusal(why)) })
+        .Read { what, wants } => {
+            let (came, cursors): (Result<data.Page, data.Refused>, Vec<PullCursor>) = match (try read_far_with_cursors(what, wants, homes)) {
+                .Ok((page, next)) => (.Ok(page), next)
+                .Err(why) => (.Err(refusal(why)), [])
+            }
+            Lates.read(what, wants, came, cursors)
+        }
     }
 }
 

@@ -301,7 +301,13 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
             .Settings(page) => {
                 w.timings.on = page.settings.app.value.perf_timings
                 w.cards.settle(page.settings)
-                w.queue.screen.bots = page.settings.review.value.bots.clone()
+                let rev: view data.SettingsReview = page.settings.review.value
+                w.side.set_reviews_enabled(rev.enabled)
+                w.pulls.list.enabled = rev.enabled
+                w.pulls.list.scope = rev.scope
+                w.pulls.list.filter_text = rev.filter.trim().clone()
+                w.queue.screen.enabled = rev.enabled
+                w.queue.screen.bots = rev.bots.clone()
                 w.takes_settings(page, it.revision)
             }
             _ => ()
