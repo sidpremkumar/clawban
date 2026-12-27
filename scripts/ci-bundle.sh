@@ -4,17 +4,18 @@
 # another branch are another bundle, checked after: one check at a time, as two at once on the build Mac run out of time.
 #
 #   - A PR that conflicts with BASE_REF itself fails: it can't be merged anyway.
-#   - One that conflicts only with a PR before it is left out, and checked after them, with the others that were left out.
+#   - One that conflicts only with a PR before it is left out, with no result in this run, so that the others get theirs as soon as they are
+#     checked. Its NUMBER:SHA goes to $FOLDER/later, and ci.yml's job "report" starts the next check, which takes it.
 #   - When a bundle of more than one fails, it is split in halves, and each half is checked by itself, down to a PR alone. So a PR fails only
 #     when it fails alone, or in a half without the PRs that passed.
 #   - A head is taken by its sha: what is pushed after the bundle began isn't in it, and that push has a check of its own.
 #
 # It writes one line of JSON a PR to $FOLDER/results: {number, sha, conclusion, title, text}, with conclusion success or failure. A PR without a
-# line has no result: the run ended first, or its head couldn't be fetched. It exits 0 when every PR has a result, whatever it is.
+# line has no result: the run ended first, its head couldn't be fetched, or it is for the next check. It exits 0 when every PR but those has a result, whatever it is.
 # It has no token that can write, and needs none: ci.yml's job "report" writes the results, and nothing else does.
 #
 # Usage: LIST="NUMBER:SHA:ANY:BASE .." FOLDER=DIR scripts/ci-bundle.sh   (FOLDER: an empty folder, for Blood and the results; BASE: main if empty)
-#        FOLDER=DIR scripts/ci-bundle.sh --all                                     (by hand: all of check.sh, on what is checked out)
+#        FOLDER=DIR scripts/ci-bundle.sh --all | --sanitizers                      (all of check.sh, or its sanitizers alone, on what is checked out)
 # The whole of it is a function, read before it runs: it checks out other trees, this file among them.
 set -uo pipefail
 
@@ -80,7 +81,10 @@ check() {
             result "$pr" failure "Conflicts with $BASE_REF"
         fi
     done
-    for pr in ${later[@]+"${later[@]}"}; do note "${pr%%:*}" "Left out of the bundle of $(heads "${merged[@]}"): it conflicts with what they bring. It is checked after them."; done
+    for pr in ${later[@]+"${later[@]}"}; do
+        note "${pr%%:*}" "Left out of the bundle of $(heads "${merged[@]}"): it conflicts with what they bring. The next check takes it."
+        echo "$pr" >>"$FOLDER/later"
+    done
     if [ ${#merged[@]} -gt 0 ]; then
         what="$(heads "${merged[@]}")"
         [ ${#merged[@]} = 1 ] && what="alone, as $what" || what="together: $what"
@@ -110,7 +114,6 @@ check() {
             fi
         fi
     fi
-    [ ${#later[@]} = 0 ] || check "${later[@]}"
 }
 
 main() {
@@ -118,14 +121,14 @@ main() {
     trap stop INT TERM
     base_path="$PATH"
     cd "$(git rev-parse --show-toplevel)" || return 1
-    if [ "${1:-}" = --all ]; then
+    if [ "${1:-}" = --all ] || [ "${1:-}" = --sanitizers ]; then
         blood/scripts/pack/space.sh 12 "this check" || return 1
         blood_for_this || return 1
-        patient blood/scripts/check.sh --all
+        patient blood/scripts/check.sh "$1"
         return
     fi
     local pr prs gone=() all=() remote="${CI_BUNDLE_REMOTE:-origin}" failed=0
-    mkdir -p "$FOLDER/story" && : >"$FOLDER/results" || return 1
+    mkdir -p "$FOLDER/story" && : >"$FOLDER/results" && : >"$FOLDER/later" || return 1
     # NUMBER:SHA BASE, by number, each PR once.
     local wanted
     wanted="$(printf '%s\n' ${LIST:-} | awk -F: '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9a-f]{40}$/ && !seen[$1]++ { print $1 ":" $2, ($4 == "" ? "main" : $4) }' | sort -t: -k1,1n)"
@@ -141,7 +144,9 @@ main() {
         all+=(${prs[@]+"${prs[@]}"})
     done
     for pr in ${gone[@]+"${gone[@]}"}; do say "#${pr%%:*}: its head $(short "${pr#*:}") can't be fetched, so it has no result. A newer push has a check of its own."; done
-    say "" "$(names ${all[@]+"${all[@]}"}) have their result."
+    local left
+    left="$(cut -d: -f1 "$FOLDER/later" | sort -u | tr '\n' ' ')"
+    say "" "$(names ${all[@]+"${all[@]}"}) were checked.${left:+ For the next check: $(sed 's/[0-9][0-9]*/#&/g; s/ $//' <<<"$left").}"
     return $failed
 }
 main "$@"; exit $?

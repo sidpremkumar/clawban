@@ -1,0 +1,81 @@
+/// Serialization, compatibility, validation, and PR proof markdown tests for visual checkpoints.
+namespace data
+
+test "UiCheckVerdict parses case-insensitively and round-trips through lowercase JSON" {
+    for (raw, want, label, word) in [
+        ("match", UiCheckVerdict.Match, "Match", "match")
+        ("  Improved ", UiCheckVerdict.Improved, "Improved", "improved")
+        ("DRIFT", UiCheckVerdict.Drift, "Drift", "drift")
+    ] {
+        assert UiCheckVerdict.parse(raw) == .Some(want)
+        assert want.label() == label && want.word() == word
+        let encoded: str = std.json.encode<UiCheckVerdict>(want)
+        assert encoded == "\"$word\"" && std.json.decode<UiCheckVerdict>(encoded)? == want
+    }
+    for bad in ["", "pass", "fail", "unknown"] { assert UiCheckVerdict.parse(bad).is_none() }
+}
+
+test "Card visual_checkpoints omits empty list on encode and decodes legacy JSON without the field" {
+    let at: base.Moment = base.Moment { ms: 1_775_131_200_000 }
+    let card: Card = Card {
+        board_id: base.Id { uuid: std.Uuid { hi: 1, lo: 1 } }
+        column_id: base.Id { uuid: std.Uuid { hi: 1, lo: 2 } }
+        created_at: at
+        id: base.Id { uuid: std.Uuid { hi: 1, lo: 3 } }
+        sort_order: json.Order { value: 1.0 }
+        title: "Header polish"
+        updated_at: at
+    }
+    let plain_json: str = std.json.encode<Card>(card)
+    assert !plain_json.contains("visualCheckpoints")
+    let decoded_plain: Card = std.json.decode<Card>(plain_json)?
+    assert decoded_plain.visual_checkpoints.is_empty()
+
+    let cp: VisualCheckpoint = VisualCheckpoint {
+        id: "cp-1234abcd"
+        label: "Dark header bar"
+        image_path: "/tmp/proof/header-dark.png"
+        baseline_path: .Some("/tmp/wireframes/header.png")
+        verdict: .Match
+        summary: "Matches spacing and typography."
+        recorded_at: at
+        recorded_by: "card agent"
+    }
+    card.visual_checkpoints.push(json.keep(cp.clone()))
+    let with_cp: str = std.json.encode<Card>(card)
+    assert with_cp.contains("\"visualCheckpoints\"") && with_cp.contains("\"imagePath\":\"/tmp/proof/header-dark.png\"")
+    assert with_cp.contains("\"baselinePath\":\"/tmp/wireframes/header.png\"") && with_cp.contains("\"verdict\":\"match\"")
+    let decoded: Card = std.json.decode<Card>(with_cp)?
+    assert decoded.visual_checkpoints.len() == 1 && decoded.visual_checkpoints[0].value == cp
+}
+
+test "checkpoint_id and path validation handle valid and malformed inputs" {
+    let cid: str = checkpoint_id(std.Uuid { hi: 0, lo: 0x0123_4567_89ab_cdef })
+    assert cid == "cp-89abcdef"
+    assert is_valid_checkpoint_path("/tmp/shot.png") && is_valid_checkpoint_path("https://example.com/shot.png")
+    assert !is_valid_checkpoint_path("") && !is_valid_checkpoint_path("   ")
+    assert !is_valid_checkpoint_path("/tmp/shot.png\nrm -rf") && !is_valid_checkpoint_path("/tmp/a\0b.png")
+}
+
+test "pr_proof_markdown formats local paths, web URLs, baselines, counts, and escapes table cells" {
+    let at: base.Moment = base.Moment { ms: 1_775_131_200_000 }
+    assert pr_proof_markdown("Empty", []) == ""
+    let md: str = pr_proof_markdown("Card detail strip", [
+        VisualCheckpoint {
+            id: "cp-1", label: "Dark | Header", image_path: "/tmp/shots/dark.png", baseline_path: .Some("/tmp/wf/dark.png")
+            verdict: .Match, summary: "Aligned\nwith wireframe | 4px grid", recorded_at: at, recorded_by: "card agent"
+        }
+        VisualCheckpoint {
+            id: "cp-2", label: "Light mode", image_path: "https://example.com/shots/light.png", baseline_path: .None
+            verdict: .Improved, summary: "Sharper contrast", recorded_at: at, recorded_by: "card agent"
+        }
+        VisualCheckpoint {
+            id: "cp-3", label: "Mobile wrap", image_path: "/tmp/shots/mobile.png", baseline_path: .Some("https://example.com/wf/mobile(1).png")
+            verdict: .Drift, summary: "", recorded_at: at, recorded_by: "captain"
+        }
+    ])
+    assert md.starts_with("### UI Proof — Card detail strip\n\n3 checkpoints · 1 Match · 1 Improved · 1 Drift")
+    assert md.contains("| 1 | Dark \\| Header | **Match** | `/tmp/shots/dark.png` | `/tmp/wf/dark.png` | Aligned with wireframe \\| 4px grid |")
+    assert md.contains("| 2 | Light mode | **Improved** | [View](https://example.com/shots/light.png) | — | Sharper contrast |")
+    assert md.contains("| 3 | Mobile wrap | **Drift** | `/tmp/shots/mobile.png` | [Baseline](https://example.com/wf/mobile%281%29.png) | — |")
+}

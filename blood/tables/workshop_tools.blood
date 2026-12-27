@@ -77,6 +77,22 @@ pub fn usage_tools() -> Vec<Tool> {
     }]
 }
 
+/// Progressive "Show Your Work" visual UI checkpoints & wireframe self-checks on cards.
+/// Beside `tools()` so the 55-tool Blood port invariant stays untouched.
+pub fn ui_checkpoint_tools() -> Vec<Tool> {
+    [Tool {
+        name: "ui_checkpoint", family: .Cards, who: EVERYBODY
+        about: "Record a timestamped visual UI checkpoint and wireframe/mockup self-check verdict on a card, or retrieve the card's visual journey. Call with only `card` (and optional `board`) for read-only retrieval of all checkpoints and a formatted PR markdown proof table. Pass `label`, `image_path`, `verdict` (`match` | `improved` | `drift`), plus optional `baseline_path` and `summary` to append a new checkpoint."
+        args: on_card([
+            Arg { name: "baseline_path", kind: .Text, about: "Optional wireframe or mockup baseline image path or https URL compared against." }
+            Arg { name: "image_path", kind: .Text, about: "Screenshot or visual artifact path (or https URL) for this checkpoint. Required when recording." }
+            Arg { name: "label", kind: .Text, about: "Short milestone label for this checkpoint (e.g. \"Card detail dark mode\"). Required when recording." }
+            Arg { name: "summary", kind: .Text, about: "Optional brief note explaining what matches, improved, or drifted relative to the baseline." }
+            Arg { name: "verdict", kind: .OneOf(["match", "improved", "drift"]), about: "Wireframe/mockup self-check verdict: match, improved, or drift. Required when recording." }
+        ])
+    }]
+}
+
 /// Reusable Agent Personas: inspect (any agent) or create/update/delete (interactive callers) named personas with shared prompt cores, default models, lifecycle modes, and 3D avatar seeds.
 pub fn persona_tools() -> Vec<Tool> {
     [Tool {
@@ -97,11 +113,12 @@ pub fn persona_tools() -> Vec<Tool> {
     }]
 }
 
-/// All MCP tools served to agents: the unmodified 55 Blood port tools, the 6 Workshop tools, `clawban_usage`, and `clawban_personas`.
+/// All MCP tools served to agents: the unmodified 55 Blood port tools, the 6 Workshop tools, `clawban_usage`, `clawban_ui_checkpoint`, and `clawban_personas`.
 pub fn all_tools() -> Vec<Tool> {
     let out = tools()
     for t in move workshop_tools() { out.push(move t) }
     for t in move usage_tools() { out.push(move t) }
+    for t in move ui_checkpoint_tools() { out.push(move t) }
     for t in move persona_tools() { out.push(move t) }
     out
 }

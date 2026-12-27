@@ -1,0 +1,132 @@
+/// Synchronized 60-second Obsidian Forge soundtrack and tactile hardware foley.
+/// Shares `BeatGrid.new(120.0)` with all 5 visual scenes so every keycap press,
+/// glass lift, split-pane lock, playhead detent, and finale chord lands frame-exact.
+namespace bloodshot.clawban_launch
+
+priv const FILM_DURATION_MS: u64 = 60_000u64
+
+priv fn promo_clock() -> bloodshot.BeatGrid { bloodshot.BeatGrid.new(120.0) }
+
+/// Builds and masters the full 60-second stereo soundtrack to `wav_path`.
+/// Silence remains pure silence (room_tone_dbfs = -120.0); mastered once to BS.1770-4.
+priv fn build_soundtrack(wav_path: str) needs { std.sys.Fs } fails { bloodshot.Error } {
+    let dur = bloodshot.ms(FILM_DURATION_MS)
+    let sr = 48_000u32
+
+    // 1. Dark Obsidian Forge Score (120 BPM · D minor · 30 bars = 60.0 s)
+    let sc = audio.Score.new(audio.Groove.straight(120.0), audio.Key.d_minor(), dur)
+    sc.space(2.6, 20.0, 0.60, 0.92)
+    sc.mono_below(120.0)
+    sc.tail_fade(bloodshot.ms(54_800))
+
+    let sub = audio.Rack.warm_analog_sub().warm(0.82).tight(0.32).room(0.28)
+    let glass = audio.Rack.glass_fm_pluck().bright(0.56).warm(0.55).room(0.52).tight(0.45)
+    let kit = audio.Rack.braun_kit().tight(0.76).punch(0.72).room(0.18)
+
+    // Scene 1 (00:00 - 00:12 · Bars 1-6): Calm obsidian sub foundation + sparse glass harmonics
+    sc.reese_note(audio.ReeseSpec { rack: sub, at_ns: bloodshot.ms(400), dur_ns: bloodshot.ms(5400), midi: 26.0, vel: 0.62 })
+    sc.reese_note(audio.ReeseSpec { rack: sub, at_ns: bloodshot.ms(6200), dur_ns: bloodshot.ms(5400), midi: 29.0, vel: 0.58 })
+    sc.glass(audio.GlassSpec { rack: glass, at_ns: bloodshot.ms(2000), midi: 62.0, vel: 0.34, pan: -0.25, attack_ms: 90.0, decay_mul: 2.2, detune_cents: 4.0 })
+    sc.glass(audio.GlassSpec { rack: glass, at_ns: bloodshot.ms(6000), midi: 69.0, vel: 0.32, pan: 0.25, attack_ms: 80.0, decay_mul: 2.0, detune_cents: 5.0 })
+    sc.glass(audio.GlassSpec { rack: glass, at_ns: bloodshot.ms(10_000), midi: 65.0, vel: 0.30, pan: -0.15, attack_ms: 60.0, decay_mul: 1.6, detune_cents: 4.0 })
+
+    // Scene 2 (00:12 - 00:25 · Bars 7-13): Anticipation swell -> Option (⌥) press at 15.0s -> warm live pulse
+    sc.swell(audio.SwellCue { end_ns: bloodshot.ms(15_000), len_ns: bloodshot.ms(1200), midi: 50.0, gain_db: -11.0, bright: 0.42, breath: 0.45, t60_s: 2.4 })
+    sc.reese_note(audio.ReeseSpec { rack: sub, at_ns: bloodshot.ms(15_000), dur_ns: bloodshot.ms(7500), midi: 26.0, vel: 0.84, dive_oct: 0.5 })
+    // Subtle rhythmic pulse while the Vermilion voice wave is alive (15.0s - 22.5s)
+    sc.drums(kit, .Kick, 9u32, 11u32, "x.......x.......", "6.......5.......")
+    sc.glass(audio.GlassSpec { rack: glass, at_ns: bloodshot.ms(15_000), midi: 62.0, vel: 0.48, pan: 0.0, attack_ms: 18.0, decay_mul: 2.6, detune_cents: 6.0 })
+    sc.glass(audio.GlassSpec { rack: glass, at_ns: bloodshot.ms(17_000), midi: 65.0, vel: 0.42, pan: -0.35, attack_ms: 30.0, decay_mul: 2.0, detune_cents: 5.0 })
+    sc.glass(audio.GlassSpec { rack: glass, at_ns: bloodshot.ms(19_000), midi: 69.0, vel: 0.44, pan: 0.35, attack_ms: 30.0, decay_mul: 2.2, detune_cents: 5.0 })
+    sc.glass(audio.GlassSpec { rack: glass, at_ns: bloodshot.ms(21_000), midi: 74.0, vel: 0.40, pan: 0.0, attack_ms: 25.0, decay_mul: 1.8, detune_cents: 4.0 })
+
+    // Scene 3 (00:25 - 00:39 · Bars 13-20): Workshop Try it lift (27.5s) & Compare split-pane reveal (32.5s)
+    sc.swell(audio.SwellCue { end_ns: bloodshot.ms(27_500), len_ns: bloodshot.ms(900), midi: 57.0, gain_db: -10.5, bright: 0.55, breath: 0.35, t60_s: 2.0 })
+    sc.reese_note(audio.ReeseSpec { rack: sub, at_ns: bloodshot.ms(27_500), dur_ns: bloodshot.ms(4800), midi: 31.0, vel: 0.78 })
+    sc.reese_note(audio.ReeseSpec { rack: sub, at_ns: bloodshot.ms(32_500), dur_ns: bloodshot.ms(6200), midi: 29.0, vel: 0.86, dive_oct: 0.35 })
+    sc.drums(kit, .Kick, 15u32, 19u32, "x.......x.......", "7.......6.......")
+    sc.glass(audio.GlassSpec { rack: glass, at_ns: bloodshot.ms(27_500), midi: 67.0, vel: 0.46, pan: -0.2, attack_ms: 14.0, decay_mul: 2.2, detune_cents: 5.0 })
+    sc.glass(audio.GlassSpec { rack: glass, at_ns: bloodshot.ms(32_500), midi: 69.0, vel: 0.50, pan: -0.45, attack_ms: 10.0, decay_mul: 2.6, detune_cents: 6.0 })
+    sc.glass(audio.GlassSpec { rack: glass, at_ns: bloodshot.ms(32_580), midi: 74.0, vel: 0.50, pan: 0.45, attack_ms: 10.0, decay_mul: 2.6, detune_cents: 6.0 })
+
+    // Scene 4 (00:39 - 00:50 · Bars 20-25): Time Strip precision groove + tactile playhead scrubs
+    sc.reese_note(audio.ReeseSpec { rack: sub, at_ns: bloodshot.ms(39_500), dur_ns: bloodshot.ms(4800), midi: 26.0, vel: 0.76 })
+    sc.reese_note(audio.ReeseSpec { rack: sub, at_ns: bloodshot.ms(44_500), dur_ns: bloodshot.ms(5200), midi: 24.0, vel: 0.80 })
+    sc.drums(kit, .Kick, 21u32, 24u32, "x...x...x...x...", "6...4...6...4...")
+    sc.glass(audio.GlassSpec { rack: glass, at_ns: bloodshot.ms(41_500), midi: 69.0, vel: 0.40, pan: -0.30, attack_ms: 1.0, decay_mul: 1.0 })
+    sc.glass(audio.GlassSpec { rack: glass, at_ns: bloodshot.ms(44_000), midi: 74.0, vel: 0.48, pan: 0.0, attack_ms: 1.0, decay_mul: 1.4 })
+    sc.glass(audio.GlassSpec { rack: glass, at_ns: bloodshot.ms(46_500), midi: 77.0, vel: 0.42, pan: 0.30, attack_ms: 1.0, decay_mul: 1.2 })
+
+    // Scene 5 (00:50 - 00:60 · Bars 25-30): Finale swell -> Vermilion core ignition at 52.0s -> clean resolve
+    sc.swell(audio.SwellCue { end_ns: bloodshot.ms(52_000), len_ns: bloodshot.ms(1800), midi: 50.0, gain_db: -9.5, bright: 0.50, breath: 0.40, t60_s: 3.2 })
+    sc.reese_note(audio.ReeseSpec { rack: sub, at_ns: bloodshot.ms(52_000), dur_ns: bloodshot.ms(6200), midi: 26.0, vel: 0.90, dive_oct: 0.6 })
+    // Resonant D-minor ninth finale bloom
+    let finale_notes: [(f32, f32, u64); 4] = [
+        (50.0, -0.35, 52_000u64)
+        (57.0, -0.12, 52_060u64)
+        (64.0, 0.14, 52_120u64)
+        (69.0, 0.36, 52_180u64)
+    ]
+    for (midi, pan, at) in finale_notes {
+        sc.glass(audio.GlassSpec {
+            rack: glass, at_ns: bloodshot.ms(at), midi, vel: 0.52, pan
+            attack_ms: 45.0, decay_mul: 3.6, detune_cents: 7.0
+        })
+    }
+
+    let score_buf = sc.bounce_raw(audio.KitBank.empty())
+
+    // 2. Three-Bus MixGraph (Music + Tactile Hardware Foley, zero room-tone hiss)
+    let mix = bloodshot.MixGraph.new(dur, sr)
+    mix.target_lufs = -16.5
+    mix.max_dbtp = -1.6
+    mix.room_tone_dbfs = -120.0
+    mix.add_music(score_buf, 0, 0, dur, -4.5)
+
+    // Scene 1: Soft glass power-on cue
+    mix.foley.add_harmonic_tick(1.0, 520.0, 0.0, -19.0)
+
+    // Scene 2: Sculpted Option (⌥) keycap press at 15.0s + release at 22.5s
+    mix.foley.add_anticipation_riser(15.0, 0.35, -24.0)
+    mix.foley.add_cinema_impact(15.0, 0.68, -11.5)
+    mix.foley.add_harmonic_tick(15.0, 880.0, 0.0, -11.0)
+    mix.foley.add_harmonic_tick(22.5, 620.0, 0.0, -15.5)
+
+    // Scene 3: Try it lift at 27.5s + Compare split-pane stereo lock at 32.5s
+    mix.foley.add_anticipation_riser(27.5, 0.40, -23.0)
+    mix.foley.add_cinema_impact(27.5, 0.85, -13.0)
+    mix.foley.add_harmonic_tick(27.5, 740.0, 0.0, -13.0)
+    mix.foley.add_anticipation_riser(32.5, 0.32, -23.0)
+    mix.foley.add_harmonic_tick(32.5, 660.0, -0.55, -12.0)
+    mix.foley.add_harmonic_tick(32.56, 880.0, 0.55, -12.0)
+
+    // Scene 4: Time Strip tactile playhead detents panned left -> center -> right
+    mix.foley.add_harmonic_tick(41.5, 580.0, -0.42, -14.5)
+    mix.foley.add_harmonic_tick(42.75, 680.0, -0.18, -15.5)
+    mix.foley.add_cinema_impact(44.0, 0.92, -13.5)
+    mix.foley.add_harmonic_tick(44.0, 880.0, 0.0, -11.0)
+    mix.foley.add_harmonic_tick(46.5, 988.0, 0.38, -14.0)
+
+    // Scene 5: Obsidian Forge core ignition & bronze gong resonance at 52.0s
+    mix.foley.add_cinema_impact(52.0, 0.58, -10.5)
+    mix.foley.add_bronze_gong(bloodshot.ms(51_600), 0.22)
+    mix.foley.add_harmonic_tick(53.0, 1046.5, 0.0, -17.0)
+
+    let bounced = mix.bounce_report()
+    // Gentle 3.2s raised-cosine tail fade (56.2s -> 59.4s) so the ending settles cleanly into pure silence
+    let out_buf = bounced.buffer
+    let fade_start: u64 = 56_200u64 * sr.to_u64() / 1000u64
+    let fade_end: u64 = 59_400u64 * sr.to_u64() / 1000u64
+    let total_frames = out_buf.samples.len() / 2u64
+    for f in fade_start..total_frames {
+        let g = if f >= fade_end {
+            0.0f32
+        } else {
+            let u = (f - fade_start).to_f32() / (fade_end - fade_start).to_f32()
+            0.5 + 0.5 * std.f32.cos(u * std.f32.PI)
+        }
+        out_buf.samples[f * 2u64] = out_buf.samples[f * 2u64] * g
+        out_buf.samples[f * 2u64 + 1u64] = out_buf.samples[f * 2u64 + 1u64] * g
+    }
+    bloodshot.write_wav_i16(wav_path, out_buf)?
+}

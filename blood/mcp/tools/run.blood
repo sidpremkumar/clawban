@@ -45,6 +45,7 @@ priv fn done(command: data.Command, answer: data.Answer) -> str {
     let out: str = match command {
         .Board(.Create { name, .. } | .CreateForProject { name, .. }) => "the board \"$name\" was made", .Board(.DueToday { .. }) => "the board for today was asked for"
         .Card(.Add { cards, .. }) => "${cards.len()} card(s) were added", .Card(.ImportIssue { issue, .. }) => "$issue was imported"
+        .Card(.RecordCheckpoint { .. }) => "the UI checkpoint was recorded"
         .Board(_) => "the board was changed", .Card(_) => "the card was changed"
         .Agent(.Start { .. }) => "an agent is starting on the card", .Agent(.Send { .. }) => "the message was sent to the agent", .Agent(.Import { thread, .. }) => "${thread.text} was imported"
         .Crew(.Start { seat, .. }) => if seat == .Minion { "a minion is starting" } else { "a captain is starting" }, .Crew(.Seat { thread, .. }) => if thread.is_some() { "the captain was set" } else { "the captain was removed" }
@@ -107,6 +108,7 @@ priv fn do(call: Call) -> Said needs { data.Engine, std.sys.Clock } fails { data
         "list_linear_projects" => list_linear_projects(call)?
         "add_cards" => add_cards(call)?
         "update_card" => update_card(call)?
+        "ui_checkpoint" => ui_checkpoint(call)?
         "set_pr_labels" => set_pr_labels(call)?
         "import_linear_issue" => import_linear_issue(call)?
         "import_t3_thread" => import_t3_thread(call)?

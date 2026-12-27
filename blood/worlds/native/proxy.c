@@ -71,6 +71,7 @@ struct proxy_flow {
     char method[16];
     char path[256];
     uint16_t status;
+    uint64_t start_us;
     uint64_t duration_us;
     char state[16];
     char detail[96];
@@ -121,6 +122,7 @@ struct proxy_server {
     struct proxy_flow flows[P_MAX_FLOWS];
     size_t flow_head;
     size_t flow_count;
+    uint64_t started_ns;
     uint64_t next_seq;
     uint64_t total_requests;
     uint64_t total_rejected;
@@ -275,8 +277,13 @@ static void mint_traceparent(char out[64]) {
     for (int i = 0; i < 8; i++) { out[36 + i * 2] = hex[r[16 + i] >> 4]; out[37 + i * 2] = hex[r[16 + i] & 15]; }
 }
 
+static uint64_t start_us_of(const struct proxy_server *srv, uint64_t t0) {
+    uint64_t diff_us = t0 > srv->started_ns ? (t0 - srv->started_ns) / 1000 : 0;
+    return diff_us > 0 ? diff_us : 1;
+}
+
 static void record_flow(struct proxy_server *srv, const char *transport, const char *method,
-                        const char *path, uint16_t status, uint64_t duration_us,
+                        const char *path, uint16_t status, uint64_t start_us, uint64_t duration_us,
                         const char *state, const char *detail, const char *traceparent) {
     int is_module = srv->ask((const uint8_t *)path, strlen(path)) == 1;
     pthread_mutex_lock(&srv->lock);
@@ -294,6 +301,7 @@ static void record_flow(struct proxy_server *srv, const char *transport, const c
     sanitize_field(method, f->method, sizeof(f->method));
     sanitize_field(path, f->path, sizeof(f->path));
     f->status = status;
+    f->start_us = start_us;
     f->duration_us = duration_us;
     sanitize_field(state, f->state, sizeof(f->state));
     sanitize_field(detail, f->detail, sizeof(f->detail));
@@ -821,7 +829,7 @@ static void relay_websocket(struct proxy_server *srv, int cfd, int ufd, const ch
             }
             struct eval_result ev = eval_rule(srv, "ws", "WS", path);
             if (ev.action == P_ACT_DROP) {
-                record_flow(srv, "ws", "WS", path, 101, (now_ns() - t0) / 1000, "dropped", "Dropped WS frame", "");
+                record_flow(srv, "ws", "WS", path, 101, start_us_of(srv, t0), (now_ns() - t0) / 1000, "dropped", "Dropped WS frame", "");
                 continue;
             }
             const char *det = "ws send";
@@ -841,7 +849,7 @@ static void relay_websocket(struct proxy_server *srv, int cfd, int ufd, const ch
                 for (uint32_t c = 0; c < copies; c++) (void)write_all(ufd, frame_buf, flen);
                 det = "Duplicated WS frame";
             }
-            record_flow(srv, "ws", "WS", path, 101, (now_ns() - t0) / 1000, st, det, "");
+            record_flow(srv, "ws", "WS", path, 101, start_us_of(srv, t0), (now_ns() - t0) / 1000, st, det, "");
             signal_complete(srv, "ws", "WS", path);
         }
     }
@@ -1082,7 +1090,7 @@ static void *conn_worker(void *arg) {
     if (!is_ws) {
         ev = eval_rule(srv, transport, sched_method, target);
         if (ev.action == P_ACT_DROP) {
-            record_flow(srv, transport, method, target, 0, (now_ns() - t0) / 1000, "dropped", "Dropped by schedule", traceparent_val);
+            record_flow(srv, transport, method, target, 0, start_us_of(srv, t0), (now_ns() - t0) / 1000, "dropped", "Dropped by schedule", traceparent_val);
             send_simple_response(cfd, 503, "Service Unavailable", NULL, "Dropped by Workshop schedule\n");
             goto cleanup;
         } else if (ev.action == P_ACT_HOLD) {
@@ -1099,7 +1107,7 @@ static void *conn_worker(void *arg) {
     // Connect to upstream child app on 127.0.0.1:<upstream_port>.
     int ufd = connect_upstream(srv->upstream_port);
     if (ufd < 0) {
-        record_flow(srv, transport, method, target, 502, (now_ns() - t0) / 1000, "done", "Upstream unavailable", traceparent_val);
+        record_flow(srv, transport, method, target, 502, start_us_of(srv, t0), (now_ns() - t0) / 1000, "done", "Upstream unavailable", traceparent_val);
         send_simple_response(cfd, 502, "Bad Gateway", NULL, "Child world app is not accepting connections\n");
         goto cleanup;
     }
@@ -1108,14 +1116,14 @@ static void *conn_worker(void *arg) {
     pthread_mutex_unlock(&srv->lock);
 
     if (write_all(ufd, out_hdr, out_len) != 0 || (body_len > 0 && write_all(ufd, body_buf, body_len) != 0)) {
-        record_flow(srv, transport, method, target, 502, (now_ns() - t0) / 1000, "done", "Upstream write failed", traceparent_val);
+        record_flow(srv, transport, method, target, 502, start_us_of(srv, t0), (now_ns() - t0) / 1000, "done", "Upstream write failed", traceparent_val);
         goto cleanup;
     }
 
     size_t resp_hdr_end = 0;
     ssize_t resp_total = read_until_hdr_end(srv, ufd, resp_buf, P_MAX_HDR_BYTES, &resp_hdr_end);
     if (resp_total <= 0 || resp_hdr_end == 0) {
-        record_flow(srv, transport, method, target, 502, (now_ns() - t0) / 1000, "done", "Empty upstream response", traceparent_val);
+        record_flow(srv, transport, method, target, 502, start_us_of(srv, t0), (now_ns() - t0) / 1000, "done", "Empty upstream response", traceparent_val);
         send_simple_response(cfd, 502, "Bad Gateway", NULL, "Empty response from child app\n");
         goto cleanup;
     }
@@ -1143,7 +1151,7 @@ static void *conn_worker(void *arg) {
     size_t resp_extra = (size_t)resp_total > resp_hdr_end ? ((size_t)resp_total - resp_hdr_end) : 0;
 
     if (is_ws && status_code == 101) {
-        record_flow(srv, "ws", "WS", target, 101, (now_ns() - t0) / 1000, "done", "WebSocket upgraded", "");
+        record_flow(srv, "ws", "WS", target, 101, start_us_of(srv, t0), (now_ns() - t0) / 1000, "done", "WebSocket upgraded", "");
         signal_complete(srv, "ws", "WS", target);
         relay_websocket(srv, cfd, ufd, target, resp_buf + resp_hdr_end, resp_extra);
         goto cleanup;
@@ -1181,7 +1189,7 @@ static void *conn_worker(void *arg) {
     }
 
     record_flow(srv, transport, method, target, (uint16_t)(status_code <= 999 ? status_code : 0),
-                (now_ns() - t0) / 1000, flow_state, flow_detail, traceparent_val);
+                start_us_of(srv, t0), (now_ns() - t0) / 1000, flow_state, flow_detail, traceparent_val);
     signal_complete(srv, transport, resp_is_sse ? "SSE" : method, target);
     goto cleanup;
 
@@ -1347,6 +1355,7 @@ static uint64_t start_loopback_server(enum server_kind kind, uint16_t upstream_p
     }
     srv->front_port = front_port;
     srv->upstream_port = upstream_port;
+    srv->started_ns = now_ns();
     srv->kind = kind;
     srv->ask = ask;
     if (token_len > 0) memcpy(srv->token, token, token_len);
@@ -1467,7 +1476,7 @@ void worlds_proxy_set_schedule(uint64_t handle, const uint8_t *rules_buf, size_t
     pthread_mutex_unlock(&srv->lock);
 }
 
-// Snapshots captured front-door flows as tab-separated lines (`seq\ttransport\tmethod\tpath\tstatus\tduration_us\tstate\tdetail\n`)
+// Snapshots captured front-door flows as tab-separated lines (`seq\ttransport\tmethod\tpath\tstatus\tduration_us\tstate\tdetail\ttraceparent\tstart_us\n`)
 // along with cumulative total request and 403-rejection counters.
 void worlds_proxy_poll(uint64_t handle, uint8_t *buf, size_t cap, uint64_t *len_out,
                        uint64_t *requests_out, uint64_t *rejected_out) {
@@ -1488,10 +1497,11 @@ void worlds_proxy_poll(uint64_t handle, uint8_t *buf, size_t cap, uint64_t *len_
     for (size_t i = start; i < srv->flow_count; i++) {
         size_t idx = (srv->flow_head + i) % P_MAX_FLOWS;
         const struct proxy_flow *f = &srv->flows[idx];
-        char line[600];
-        int n = snprintf(line, sizeof(line), "%llu\t%s\t%s\t%s\t%u\t%llu\t%s\t%s\t%s\n",
+        char line[640];
+        int n = snprintf(line, sizeof(line), "%llu\t%s\t%s\t%s\t%u\t%llu\t%s\t%s\t%s\t%llu\n",
                          (unsigned long long)f->seq, f->transport, f->method, f->path,
-                         (unsigned)f->status, (unsigned long long)f->duration_us, f->state, f->detail, f->traceparent);
+                         (unsigned)f->status, (unsigned long long)f->duration_us, f->state, f->detail, f->traceparent,
+                         (unsigned long long)f->start_us);
         if (n <= 0 || (size_t)n >= sizeof(line) || used + (size_t)n > cap) break;
         memcpy(buf + used, line, (size_t)n);
         used += (size_t)n;
