@@ -106,9 +106,13 @@ priv fn draw_away(mut v: ui.View<In>, s: Screen, section: str, t: kit.Theme) {
 priv fn draw_section(mut v: ui.View<In>, s: Screen, one: tables.Section, t: kit.Theme) {
     let title = if one.id == "captainInstructions" { "Captain instructions (all boards)" } else { one.title.clone() }
     kit.group(mut v, "section", kit.GroupLook { title, icon: one.icon.clone(), note: s.note(one.id), lit: s.lit == .Some(one.id.clone()) }, t) { mut v =>
-        draw_before(mut v, s, one.id, t)
-        for place in 0..PLACED { for row in tables.settings() { if row.section == one.id && place_of(row.key) == place && s.has_row(row) { draw_row(mut v, s, row, t) } } }
-        draw_after(mut v, s, one.id, t)
+        if one.id == "voice" {
+            draw_voice_section(mut v, s, t)
+        } else {
+            draw_before(mut v, s, one.id, t)
+            for place in 0..PLACED { for row in tables.settings() { if row.section == one.id && place_of(row.key) == place && s.has_row(row) { draw_row(mut v, s, row, t) } } }
+            draw_after(mut v, s, one.id, t)
+        }
     }
 }
 
@@ -268,15 +272,6 @@ priv fn draw_after(mut v: ui.View<In>, s: Screen, section: str, t: kit.Theme) {
         "rex" => draw_rex(mut v, s, t)
         "mcp" => draw_mcp(mut v, s, t)
         "usage" => draw_usage(mut v, s, t)
-        "voice" => {
-            let key_sign: str = s.held().sign()
-            v.text("voice-local", "Runs 100% locally on this Mac. Hold $key_sign to speak; press Esc or hold $key_sign again to interrupt.", t.words(mut v, .Meta, .TextFaint))
-            if s.value("voice.ttsBackend") != "\"off\"" {
-                v.row("voice-buttons", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-                    kit.button(mut v, "test-voice", "Test Voice", kit.ButtonLook {}, t, .Wish(.TestVoice))
-                }
-            }
-        }
         "models" => draw_models(mut v, s, t.scaled(MENU), t)
         "dueToday" => {
             v.row("buttons", ui.Box { align: .Center, gap: 8.0 }) { mut v =>

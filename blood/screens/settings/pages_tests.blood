@@ -381,3 +381,44 @@ test "a key that is typed stays in its field while that is scrolled away, and go
         }
     }
 }
+
+test "Settings Voice guided MLX Audio install requires explicit confirm, copies closed command, supports SHA-256 allow and recheck" {
+    let r = rig(2000.0)
+    r.a.s.around.mlx_tts = .Missing("mlx_audio.tts.generate isn't on this Mac.")
+    r.go("voice")
+
+    // Before clicking Install MLX Audio..., the terminal command is not copied or expanded.
+    assert r.says().contains("Not Installed") && r.says().contains("Install MLX Audio") && !r.says().contains("Copy Install Command")
+    assert r.outs() == ""
+
+    // Step 1: open guided install confirmation panel.
+    r.press("Install MLX Audio")
+    assert r.says().contains("Guided local install") && r.says().contains("uv tool install mlx-audio") && r.says().contains("HF_HUB_OFFLINE=1")
+    assert r.outs() == ""
+
+    // Step 2: safe confirm copies the hardcoded local install command and shows auto-recheck hint.
+    r.press("Copy Install Command")
+    assert r.outs() == "copied:$MLX_INSTALL_COMMAND " && r.says().contains("auto-recheck")
+
+    // Check Again dispatches Wish.CheckMlxAudio.
+    r.press("Check Again")
+    assert r.outs() == "Wish.CheckMlxAudio "
+
+    // Cancel closes the confirmation panel cleanly.
+    r.press("Cancel")
+    assert !r.says().contains("Copy Install Command")
+
+    // Once installed on disk, Settings shows SHA-256 verification and 1-click Allow MLX Audio.
+    r.a.s.around.mlx_tts = .NeedsAllow { tool: "mlx_audio.tts.generate", path: "/Users/ada/.local/bin/mlx_audio.tts.generate", sha256: "abcdef0123456789" }
+    r.settle()
+    assert r.says().contains("Allow Copy") && r.says().contains("abcdef012345") && r.says().contains("Allow MLX Audio")
+    r.press("Allow MLX Audio")
+    assert r.outs() == "Wish.AllowMlxAudio "
+
+    // Once Ready, install/allow banners disappear and Kokoro preview dispatches.
+    r.a.s.around.mlx_tts = .Ready
+    r.settle()
+    assert r.says().contains("Ready") && !r.says().contains("Install MLX Audio") && !r.says().contains("Allow MLX Audio")
+    r.press("Preview Sky")
+    assert r.outs() == "Wish.PreviewVoice { backend: VoiceBackend.MlxAudio, voice: VoiceTtsVoice.KokoroSky } "
+}

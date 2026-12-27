@@ -23,6 +23,10 @@ struct AtVoice {
     is_over: bool = false
     /// Whether Hex.app is currently running and bound to Option (detected read-only by shell).
     hex_option: bool = false
+    /// Live MLX Audio TTS readiness for Settings -> Voice.
+    mlx_tts: screens.settings.MlxTtsStatus = .Unknown
+    /// Active built-in Apple speech voice reported read-only by `voice.m`.
+    apple_voice: screens.settings.AppleVoiceInfo = screens.settings.AppleVoiceInfo {}
 }
 /// Whether a hold is heard or written down.
 fn AtVoice.is_busy(v: AtVoice) -> bool { v.wants || v.asked.any({ one => one.1 is .Hear }) }
@@ -245,6 +249,54 @@ fn Window.hushes_voice(mut w: Window) {
     if had_speak { w.chats.asks.push(.Voice(.Hush)) }
 }
 
+const VOICE_PREVIEW_TEXT: str = "Clawban voice assistant ready."
+
+/// Pushes current MLX Audio and Apple voice readiness into open Settings and Tour screens.
+fn Window.sync_voice_around(mut w: Window) {
+    let mlx = w.hears.mlx_tts.clone()
+    let apple = w.hears.apple_voice.clone()
+    w.each_setup({ mut s =>
+        s.around.mlx_tts = mlx.clone()
+        s.around.apple_voice = apple.clone()
+    })
+}
+
+/// Checks whether local MLX Audio TTS (`mlx_audio.tts.generate`) is installed and allowed.
+fn Window.check_mlx_tts(mut w: Window) {
+    if w.hears.asked.any({ one => one.1 == .Look { speaks: true } }) { return }
+    w.hears.mlx_tts = .Checking
+    w.sync_voice_around()
+    w.voice_does(.Look { speaks: true }, .Voice { what: .Check { with: .MlxAudio, speaks: true } })
+}
+
+/// Auto-checks MLX Audio once when Settings -> Voice is opened and status is still unknown.
+fn Window.maybe_check_voice_page(mut w: Window) {
+    if w.hears.mlx_tts is .Unknown && w.prefs.open.any({ s => s.page == "voice" }) { w.check_mlx_tts() }
+}
+
+/// Explicitly allows the inspected SHA-256 copy of `mlx_audio.tts.generate` (user press only).
+fn Window.allow_mlx_tts(mut w: Window) {
+    if w.hears.mlx_tts is .NeedsAllow { tool, path, sha256 } {
+        w.voice_does(.Allow { speaks: true }, .Voice { what: .Allow { tool: tool.clone(), path: path.clone(), sha256: sha256.clone() } })
+    }
+}
+
+/// Previews a specific curated local TTS backend and voice immediately from Settings -> Voice.
+fn Window.preview_voice(mut w: Window, backend: data.VoiceBackend, voice: data.VoiceTtsVoice) {
+    match backend {
+        .Apple => w.chats.asks.push(.Voice(.Say { text: VOICE_PREVIEW_TEXT.clone() }))
+        .MlxAudio => {
+            let ready = w.hears.mlx_tts is .Ready || (w.hears.has is .Some(own) && own.tts_backend == .MlxAudio && w.hears.speaks == .Free)
+            if ready {
+                w.voice_does(.Speak, .Voice { what: .Speak { with: .MlxAudio, text: VOICE_PREVIEW_TEXT.clone(), voice } })
+            } else if !(w.hears.mlx_tts is .NeedsAllow { .. }) {
+                w.check_mlx_tts()
+            }
+        }
+        _ => ()
+    }
+}
+
 /// Only answers to what was spoken (and Settings -> Voice "Test Voice"). Typed words are answered on the screen.
 fn Window.speaks_answer(mut w: Window, text: str) {
     let own: data.SettingsVoice = if w.hears.has is .Some(v) { v } else if w.prefs.page is .Some((page, _)) { page.settings.voice_now() } else { return }
@@ -262,13 +314,24 @@ fn Window.voice_went(mut w: Window, n: u64, how: Ended) -> bool {
     match task {
         .Look { speaks } => {
             let gate: VoiceGate = if !is_done { .Shut(how.why()) } else if notes.len() == 3 { .Asks(.Allow { tool: notes[0].clone(), path: notes[1].clone(), sha256: notes[2].clone() }) } else { .Free }
-            if speaks { w.hears.speaks = gate } else { w.hears.hears = gate }
+            if speaks {
+                w.hears.speaks = gate
+                w.hears.mlx_tts = if !is_done { .Missing(how.why()) } else if notes.len() == 3 { .NeedsAllow { tool: notes[0].clone(), path: notes[1].clone(), sha256: notes[2].clone() } } else { .Ready }
+                w.sync_voice_around()
+            } else { w.hears.hears = gate }
             w.rules_voice()
         }
         .Allow { speaks } => {
             // Asked anew after a no: another copy may be there.
-            if is_done { if speaks { w.hears.speaks = .Free } else { w.hears.hears = .Free }; w.rules_voice() } else { w.looks_at(speaks) }
-            w.hears.told = .Some(if is_done { .Tells("Allowed. Hold ${w.hold_key().sign()} and speak.") } else { .Trouble(how.why()) })
+            if is_done {
+                if speaks { w.hears.speaks = .Free; w.hears.mlx_tts = .Ready } else { w.hears.hears = .Free }
+                w.rules_voice()
+            } else {
+                if speaks { w.hears.mlx_tts = .Missing(how.why()) }
+                w.looks_at(speaks)
+            }
+            if speaks { w.sync_voice_around() }
+            if !w.prefs.is_open() { w.hears.told = .Some(if is_done { .Tells("Allowed. Hold ${w.hold_key().sign()} and speak.") } else { .Trouble(how.why()) }) }
         }
         .Hear => w.hears.told = .Some(if is_done && notes.len() > 0 && notes[0].trim() != "" { .Heard(notes[0].clone()) } else if is_done { .Trouble(shell.silence(w.hold_key().sign())) } else { .Trouble(how.why()) })
         .Speak => if is_done { w.chats.asks.push(.Voice(.Play)) }

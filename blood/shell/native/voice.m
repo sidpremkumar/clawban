@@ -809,12 +809,98 @@ bool shell_voice_level(ShellLevel *out) {
     return true;
 }
 
-static void find_voices(void) {
-    NSString *mine = AVSpeechSynthesisVoice.currentLanguageCode;
-    g_quick = g_best = [AVSpeechSynthesisVoice voiceWithLanguage:mine];
-    for (AVSpeechSynthesisVoice *one in AVSpeechSynthesisVoice.speechVoices) {
-        if ([one.language isEqual:mine] && one.quality > g_best.quality && !(one.voiceTraits & AVSpeechSynthesisVoiceTraitIsNoveltyVoice)) g_best = one;
+static NSString *g_apple_info;
+static _Atomic uint64_t g_voice_active_seq;
+
+static NSString *norm_lang(NSString *lang) {
+    return [[lang ?: @"" stringByReplacingOccurrencesOfString:@"_" withString:@"-"] lowercaseString];
+}
+
+static NSString *base_lang(NSString *norm) {
+    NSRange dash = [norm rangeOfString:@"-"];
+    return dash.location == NSNotFound ? norm : [norm substringToIndex:dash.location];
+}
+
+// Scores an installed Apple TTS voice for naturalness: Premium > Enhanced > Default, exact locale > en-US > same language,
+// preferring natural en-US voices (Zoe, Ava, Evan, Samantha, Allison, Nathan, Noelle, Serena, Jamie, Tom, Susan) over robotic defaults.
+static NSInteger apple_voice_rank(AVSpeechSynthesisVoice *one, NSString *mine_norm, NSString *mine_base) {
+    if (!one) return -1;
+    if (one.voiceTraits & AVSpeechSynthesisVoiceTraitIsNoveltyVoice) return -1;
+    NSString *lang = norm_lang(one.language);
+    NSString *base = base_lang(lang);
+    NSInteger lang_score = 0;
+    if ([lang isEqualToString:mine_norm]) lang_score = 300;
+    else if ([mine_base isEqualToString:@"en"] && [lang isEqualToString:@"en-us"]) lang_score = 200;
+    else if ([base isEqualToString:mine_base]) lang_score = 100;
+    else return -1;
+
+    NSInteger quality_score = 0;
+    if (@available(macOS 13.0, *)) {
+        if (one.quality == AVSpeechSynthesisVoiceQualityPremium) quality_score = 20000;
+        else if (one.quality == AVSpeechSynthesisVoiceQualityEnhanced) quality_score = 10000;
+    } else if (one.quality == AVSpeechSynthesisVoiceQualityEnhanced) {
+        quality_score = 10000;
     }
+
+    NSString *lower_id = [one.identifier ?: @"" lowercaseString];
+    if ([lower_id containsString:@"eloquence"]) quality_score -= 500;
+
+    static NSArray<NSString *> *preferred;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        preferred = @[@"Zoe", @"Ava", @"Evan", @"Samantha", @"Allison", @"Nathan", @"Noelle", @"Serena", @"Jamie", @"Tom", @"Susan"];
+    });
+    NSInteger name_score = 0;
+    NSString *name = one.name ?: @"";
+    for (NSUInteger i = 0; i < preferred.count; i++) {
+        NSString *want = preferred[i];
+        if ([name caseInsensitiveCompare:want] == NSOrderedSame || [name.lowercaseString hasPrefix:[want.lowercaseString stringByAppendingString:@" "]]) {
+            name_score = 90 - (NSInteger)i * 5;
+            break;
+        }
+    }
+    return quality_score + lang_score + name_score;
+}
+
+static NSString *format_apple_info(AVSpeechSynthesisVoice *voice) {
+    if (!voice) return @"0|System Default (Compact)";
+    bool is_premium = false;
+    if (@available(macOS 13.0, *)) is_premium = (voice.quality == AVSpeechSynthesisVoiceQualityPremium);
+    bool is_enhanced = is_premium || voice.quality == AVSpeechSynthesisVoiceQualityEnhanced;
+    NSString *tier = is_premium ? @"Premium" : (is_enhanced ? @"Enhanced" : @"Compact");
+    NSString *name = voice.name.length ? voice.name : @"System Default";
+    NSString *label = ([name rangeOfString:tier options:NSCaseInsensitiveSearch].location != NSNotFound)
+        ? name
+        : [NSString stringWithFormat:@"%@ (%@)", name, tier];
+    return [NSString stringWithFormat:@"%d|%@", is_enhanced ? 1 : 0, label];
+}
+
+static void find_voices(void) {
+    NSString *mine = AVSpeechSynthesisVoice.currentLanguageCode ?: @"en-US";
+    NSString *mine_norm = norm_lang(mine);
+    NSString *mine_base = base_lang(mine_norm);
+    g_quick = [AVSpeechSynthesisVoice voiceWithLanguage:mine];
+    AVSpeechSynthesisVoice *best = g_quick;
+    NSInteger best_score = best ? apple_voice_rank(best, mine_norm, mine_base) : -1;
+    for (AVSpeechSynthesisVoice *one in AVSpeechSynthesisVoice.speechVoices) {
+        NSInteger score = apple_voice_rank(one, mine_norm, mine_base);
+        if (score > best_score) {
+            best = one;
+            best_score = score;
+        }
+    }
+    g_best = best ?: g_quick;
+    g_apple_info = format_apple_info(g_best);
+}
+
+uint64_t shell_voice_apple_info(uint8_t *out, size_t cap) {
+    if (!g_apple_info) find_voices();
+    NSData *data = [g_apple_info dataUsingEncoding:NSUTF8StringEncoding];
+    return shell_copy(data, out, cap);
+}
+
+uint64_t shell_voice_active_seq(void) {
+    return atomic_load_explicit(&g_voice_active_seq, memory_order_acquire);
 }
 
 static void speak(NSString *text, AVSpeechSynthesisVoice *with, float volume) {
@@ -958,10 +1044,16 @@ void shell_voice_begin(const uint8_t *folder, size_t n) {
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification *it) { (void)it, g_press++, shell_voice_hush(), leaves(); }];
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *it) {
         (void)it, refresh_hex_option();
+        if (g_speaker || g_apple_info) find_voices();
+        atomic_fetch_add_explicit(&g_voice_active_seq, 1, memory_order_release);
+        shell_wake();
         if (g_hears != HEARS_NOTHING) warm_recognizer();
     }];
     [NSNotificationCenter.defaultCenter addObserverForName:NSCurrentLocaleDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *it) {
         (void)it, g_recognizer = nil;
+        if (g_speaker || g_apple_info) find_voices();
+        atomic_fetch_add_explicit(&g_voice_active_seq, 1, memory_order_release);
+        shell_wake();
         if (g_hears != HEARS_NOTHING) warm_recognizer();
     }];
     NSNotificationCenter *ws = NSWorkspace.sharedWorkspace.notificationCenter;

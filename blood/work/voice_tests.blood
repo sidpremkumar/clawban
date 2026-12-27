@@ -82,3 +82,25 @@ test "every argument is Clawban's, the words go in by standard input, and no mod
     assert kokoro.args.contains("--voice") && kokoro.args.contains("af_sky")
     assert !outside.VoiceTool.MlxSpeaks.run("/d/voice", "Hello", .Default, .Default).args.contains("--voice")
 }
+
+test "every curated Kokoro-82M voice maps to its exact closed CLI voice id with offline env and stdin text" {
+    for (voice, want) in [
+        (data.VoiceTtsVoice.KokoroHeart, "af_heart")
+        (.KokoroSky, "af_sky")
+        (.KokoroAdam, "am_adam")
+        (.KokoroBella, "af_bella")
+        (.KokoroNova, "af_nova")
+        (.KokoroFenrir, "am_fenrir")
+        (.KokoroMichael, "am_michael")
+        (.KokoroEmma, "bf_emma")
+        (.KokoroGeorge, "bm_george")
+    ] {
+        assert outside.mlx_tts_voice(voice) == want
+        let run = outside.VoiceTool.MlxSpeaks.run("/d/voice", "Preview text --flag", .Default, voice)
+        assert run.tool == "mlx_audio.tts.generate"
+        assert run.args.contains("--voice") && run.args.contains(want)
+        assert run.input == "Preview text --flag" && !run.args.any({ a => a.contains("Preview") || a.contains("--flag") })
+        assert run.env.contains(("HF_HUB_OFFLINE", "1")) && run.env.contains(("HF_HUB_DISABLE_TELEMETRY", "1"))
+    }
+    assert outside.mlx_tts_voice(.Default) == ""
+}

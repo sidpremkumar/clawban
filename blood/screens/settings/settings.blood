@@ -27,6 +27,12 @@ const COLOUR_OF: str = "color of "
     PickRepo
     /// Speaks a short local phrase to verify the selected text-to-speech backend and voice.
     TestVoice
+    /// Previews a specific curated local TTS backend and voice immediately.
+    PreviewVoice { backend: data.VoiceBackend, voice: data.VoiceTtsVoice = .Default }
+    /// Re-checks whether local MLX Audio TTS (`mlx_audio.tts.generate`) is installed and allowed.
+    CheckMlxAudio
+    /// Allows the inspected SHA-256 copy of `mlx_audio.tts.generate` to speak offline.
+    AllowMlxAudio
 }
 
 @derive(Eq) pub enum Out {
@@ -65,6 +71,10 @@ const COLOUR_OF: str = "color of "
     pub now: base.Moment = base.Moment { ms: 0 }
     /// Whether Hex.app is running and using Option as its dictation hotkey.
     pub hex_option: bool = false
+    /// Local MLX Audio TTS readiness on this Mac.
+    pub mlx_tts: MlxTtsStatus = .Unknown
+    /// Active built-in Apple speech voice reported read-only by `voice.m`.
+    pub apple_voice: AppleVoiceInfo = AppleVoiceInfo {}
 }
 
 pub enum In {
@@ -95,6 +105,7 @@ pub enum In {
     Flip { key: str, one: str }
     Act(ActionIn)
     Persona(PersonaIn)
+    Voice(VoiceIn)
     Colour { what: kit.ColourIn }
     Wish(Wish)
     Before { act: data.BeforeAct }
@@ -161,6 +172,7 @@ pub struct Screen {
     personas_from: str = ""
     personas_changed: bool = false
     editing_persona: Option<str> = .None
+    voice_install: VoiceInstall = VoiceInstall {}
     before: data.BeforePage = data.BeforePage {}
 }
 
@@ -492,6 +504,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         .Flip { key, one } => s.flip(key, one)
         .Act(what) => s.act(move what, mut cmds)
         .Persona(what) => s.on_persona(move what, mut cmds)
+        .Voice(what) => s.on_voice(what)
         .Colour { what } => s.colour(move what)
         .Wish(wish) => s.outs.push(.Wish(wish))
         .Before { act } => s.outs.push(.Do(.Crew(.FromBefore(act))))

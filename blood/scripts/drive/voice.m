@@ -576,6 +576,11 @@ static void speaks(void) {
     see(began_once && [heard() isEqual:@"13"] && loudest > 0.5, @"the wave hears of the voice once for two lines, moves with its words, and ends with the last");
     shell_voice_level(&is);
     see(is.level == 0, @"and then nothing moves it");
+    uint8_t info_buf[256] = {0};
+    uint64_t info_len = shell_voice_apple_info(info_buf, sizeof info_buf);
+    NSString *info = [[NSString alloc] initWithBytes:info_buf length:(NSUInteger)MIN(info_len, (uint64_t)sizeof info_buf) encoding:NSUTF8StringEncoding];
+    see(info_len > 2 && ([info hasPrefix:@"1|"] || [info hasPrefix:@"0|"]), [NSString stringWithFormat:@"shell_voice_apple_info reports active voice: %@", info]);
+    see(g_best != nil && !(g_best.voiceTraits & AVSpeechSynthesisVoiceTraitIsNoveltyVoice), @"find_voices selects a non-novelty voice");
 }
 
 int main(int argc, char **argv) {

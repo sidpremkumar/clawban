@@ -198,6 +198,49 @@ test "Settings Voice shows local model and Kokoro voice pickers only for matchin
     assert !r.says().contains("Speech voice") && !r.says().contains("Speak acknowledgements") && !r.says().contains("Test Voice")
 }
 
+test "Settings Voice separates STT and TTS, lists curated local open-source voices, persists picks and dispatches per-voice previews" {
+    let r = rig(2000.0)
+    r.a.s.around.apple_voice = parse_apple_voice_info("0|Samantha (Compact)")
+    r.a.s.around.mlx_tts = .Ready
+    r.go("voice")
+
+    let says = r.says()
+    // Clear separation of STT vs TTS + curated open-source suggestions visible.
+    assert says.contains("What hears you") && says.contains("What speaks back to you")
+    assert says.contains("Suggested local open-source voices")
+    assert says.contains("Kokoro-82M (MLX Audio)") && says.contains("Apple Natural Voice (Built-in)") && says.contains("Silent (Off)")
+    for one in suggested_kokoro_voices() { assert says.contains(one.name) }
+    // Compact Apple voice shows Active badge and Enhanced download tip.
+    assert says.contains("Active: Samantha (Compact)") && says.contains("Accessibility")
+
+    // Enhanced/Premium Apple voice hides the download tip and shows the active voice name.
+    r.a.s.around.apple_voice = parse_apple_voice_info("1|Zoe (Premium)")
+    r.settle()
+    assert r.says().contains("Active: Zoe (Premium)") && !r.says().contains("System Settings")
+
+    // 1-click Preview Apple dispatches Wish.PreviewVoice for Apple.
+    r.press("Preview Apple")
+    assert r.outs() == "Wish.PreviewVoice { backend: VoiceBackend.Apple, voice: VoiceTtsVoice.Default } "
+
+    // 1-click Preview Heart (when MLX Audio is Ready) dispatches Wish.PreviewVoice for KokoroHeart.
+    r.press("Preview Heart")
+    assert r.outs() == "Wish.PreviewVoice { backend: VoiceBackend.MlxAudio, voice: VoiceTtsVoice.KokoroHeart } "
+
+    // 1-click picking a curated Kokoro voice sets both voice.ttsBackend and voice.ttsVoice.
+    r.press("Use Emma")
+    assert r.outs() == "voice.ttsBackend=\"mlx_audio\" voice.ttsVoice=\"kokoro_emma\" "
+
+    // Picking another Kokoro voice only updates voice.ttsVoice.
+    r.press("Use Fenrir")
+    assert r.outs() == "voice.ttsVoice=\"kokoro_fenrir\" "
+
+    // 1-click switching back to Apple Natural and Silent persists cleanly.
+    r.press("Use Apple Natural")
+    assert r.outs() == "voice.ttsBackend=\"apple\" "
+    r.press("Use Silent")
+    assert r.outs() == "voice.ttsBackend=\"off\" "
+}
+
 test "what is typed is saved after a pause, with another page and on closing" {
     let r = rig()
     r.go("captain")
