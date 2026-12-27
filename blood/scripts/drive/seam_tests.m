@@ -10,7 +10,7 @@ uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_
 void shell_start(void), shell_watch(uint64_t);
 
 enum { HOST = 1, WIDE = 1440, HIGH = 900, TOP = 90, GAP = 6, MOST = 3, STILL = 0, LEFT = 1, RIGHT = 2 };
-static int g_failed;
+static int g_failed, g_late;
 static void see(bool ok, NSString *what, NSString *is) { g_failed += !ok, printf("%s %s%s\n", ok ? "ok  " : "FAIL", what.UTF8String, ok ? "" : [@": " stringByAppendingString:is ?: @"nothing"].UTF8String); }
 static void run(double seconds) { CFRunLoopRunInMode(kCFRunLoopDefaultMode, seconds, false); }
 static bool until(double seconds, bool (^so)(void)) {
@@ -50,6 +50,27 @@ static bool flat(int i, int many, double wide) {
 }
 static NSString *said(int i) { return [NSString stringWithFormat:@"shows %@, %@, %@", NSStringFromRect(shows(i)), moves(i), g_pages[i].superview.subviews]; }
 
+// The test's own clock: the window's layers stand still, from before an uncovering begins, so it begins at that moment and is looked at where the
+// test says, however few frames a busy Mac gives this program. `let_go` gives them the real time again, and it ends.
+static const double STILL_AT = 1000;
+// Up to this long in real time, for what is seen to take the clock's new time, and for what is left to be gone once it goes on.
+static const double REST = 20;
+static CALayer *root(void) { return g_win.contentView.layer; }
+// Whether what is seen took that time: on a busy Mac that may come late, and after REST it says that it couldn't look.
+static bool at(double seconds) {
+    double want = STILL_AT + seconds;
+    [CATransaction begin], [CATransaction setDisableActions:YES], root().speed = 0, root().timeOffset = want, [CATransaction commit], [CATransaction flush];
+    for (double end = CACurrentMediaTime() + REST; CACurrentMediaTime() < end;) {
+        run(0.001);
+        CALayer *seen = root().presentationLayer;
+        if (seen && seen.speed == 0 && fabs(seen.timeOffset - want) < 1e-6) return true;
+    }
+    return false;
+}
+static void let_go(void) { [CATransaction begin], [CATransaction setDisableActions:YES], root().speed = 1, root().timeOffset = 0, [CATransaction commit], [CATransaction flush]; }
+// Whether the uncovering of page I began when the clock stood still: else this program can't step through it.
+static bool still(int i) { return moves(i) && fabs(moves(i).beginTime - STILL_AT) < 0.001; }
+
 // Answers "slow:" only once it is told to, as a World whose server still starts.
 @interface Slow : NSObject <WKURLSchemeHandler>
 @property id<WKURLSchemeTask> asked;
@@ -84,26 +105,33 @@ int main(void) {
         // base | fix: the World that was on the canvas stays, and base comes from beneath it, though its server hasn't answered.
         [g_pages[0] loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"slow://base/"]]];
         const uint64_t two[] = { RIGHT, STILL }, three[] = { RIGHT, STILL, LEFT };
-        double began = CACurrentMediaTime();
-        put(2, two), lay(2, WIDE);
+        at(0), put(2, two), lay(2, WIDE);
         see(moves(0).duration == 0.175, @"base uncovers in 175 ms", said(0));
         see(rests(1), @"the World that was there already doesn't move", said(1));
         see(flat(0, 2, WIDE) && flat(1, 2, WIDE), @"both pages are flat and have their place and size at once", said(0));
         double full = NSWidth(pane(0, 2, WIDE)), last = 0, thick = 4.01;
         int steps = 0;
-        bool held = true, grew = true, thinned = true;
-        while (!rests(0) && CACurrentMediaTime() - began < 3) {
+        bool held = true, grew = true, thinned = true, looked = still(0);
+        // At 18 moments of its 175 ms by the test's own clock.
+        for (int i = 0; looked && i < 18; i++) {
+            if (!(looked = at(i * 0.01))) break;
             NSRect is = shows(0);
             if (mask(0).presentationLayer && NSWidth(is) < full - 1) {
                 steps += NSWidth(is) > last, held &= fabs(NSMaxX(is) - full) < 0.5, grew &= NSWidth(is) >= last - 0.01, last = NSWidth(is);
                 double now = shade(0).bounds.size.width;
                 thinned &= now <= thick + 0.01 && now >= 0.99, thick = now;
             }
-            held &= flat(0, 2, WIDE), run(0.004);
+            held &= flat(0, 2, WIDE);
         }
-        see(steps >= 3 && held && grew, @"what shows of it grows from the divider, which stays where it is", [NSString stringWithFormat:@"%d steps, held %d, grew %d", steps, held, grew]);
-        see(thinned && thick < 2, @"its shadow there goes from 4 pt to a hairline", @(thick).stringValue);
-        see(rests(0) && CACurrentMediaTime() - began > 0.17, @"nothing of either is left then", said(0));
+        if (!looked) g_late++, printf("FAIL couldn't look: it didn't begin when the clock stood still, or what is seen didn't take the test's time in %.0f s: %s\n", REST, said(0).UTF8String);
+        else {
+            see(steps >= 3 && held && grew, @"what shows of it grows from the divider, which stays where it is", [NSString stringWithFormat:@"%d steps, held %d, grew %d", steps, held, grew]);
+            see(thinned && thick < 2, @"its shadow there goes from 4 pt to a hairline", @(thick).stringValue);
+            // At 170 of its 175 ms it is still there: it doesn't end before its time.
+            see(moves(0) && seam(0), @"it is there until its time is up", said(0));
+        }
+        let_go();
+        see(until(REST, ^bool { return rests(0); }), @"nothing of either is left then", said(0));
         until(10, ^bool { return slow.asked != nil; });
         see(g_pages[0].loading && slow.asked, @"base still loads after that, as its server hasn't answered", g_pages[0].title);
         [slow answer];
@@ -172,5 +200,5 @@ int main(void) {
         calm = NO, run(0.05), lay(3, WIDE);
         see(all_rest(3), @"none of it waits until later", said(0));
     }
-    return g_failed > 0;
+    return g_failed ? 1 : g_late ? 75 : 0;
 }
