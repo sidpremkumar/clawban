@@ -13,9 +13,9 @@ fn icon(o: Owner) -> str {
 
 /// Reads as the engine does, and notes what was asked for.
 layer Watched(asked: Shared<std.sync.Mutex<Vec<str>>>): Pictures needs { std.sys.Fs } {
-    fn read(path: str) -> Vec<u8> fails { data.Refused } {
+    fn read(path: str, most: u64) -> Vec<u8> fails { data.Refused } {
         Shared.with_mutex(asked) { mut all => all.push(path.clone()) }
-        provide { OnThisMac } { Pictures.read(path)? }
+        provide { OnThisMac } { Pictures.read(path, most)? }
     }
 }
 

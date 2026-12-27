@@ -1,0 +1,98 @@
+/// A card's photos on its page: which files the window reads small, adding them from macOS's panel, opening and removing them.
+namespace screens.card
+
+/// The most room for a photo on the page.
+priv const PHOTO: (f32, f32) = (132.0, 96.0)
+
+/// The photos' files of the card on show, while the page is there. Each is a path in `photos_folder`.
+priv fn Screen.photo_paths(s: Screen) -> Vec<str> {
+    let .Some(k) = s.known else { return [] }
+    if s.photos_folder == "" { return [] }
+    [s.photo_path(one.value.file_name) for one in k.card.photos if is_file_name(one.value.file_name)]
+}
+
+priv fn Screen.photo_path(s: Screen, name: str) -> str { "${s.photos_folder}/$name" }
+
+/// What the engine names a photo's file. Anything else leads out of the folder.
+fn is_file_name(name: str) -> bool { !name.is_empty() && !name.starts_with(".") && std.bytes.of_str(name).all({ b => std.text.is_ascii_alnum(b) || b == '-' || b == '.' }) }
+
+/// Asks the window for the pixels of those on show, and lets go of the others.
+fn Screen.order_photos(mut s: Screen) {
+    let wanted: Vec<str> = s.photo_paths()
+    for one in s.thumbs { if !wanted.contains(one.0) { s.outs.push(.DropPicture { path: one.0.clone() }) } }
+    s.thumbs.retain({ one => wanted.contains(one.0) })
+    for path in wanted {
+        if s.thumbs.any({ one => one.0 == path }) { continue }
+        s.outs.push(.Picture { path: path.clone() })
+        s.thumbs.push((path.clone(), .None))
+    }
+}
+
+pub fn Screen.thumb(s: Screen, path: str) -> Option<(ui.ImageId, f32, f32)> { s.thumbs.find({ one => one.0 == path })?.1 }
+
+/// The user picked these files in macOS's panel for that card. They go to the engine in one command: all of them, or none when one can't be
+/// a photo.
+pub fn Screen.add_photos(mut s: Screen, card: base.Id<base.of.Card>, paths: [str]) {
+    let .Some(k) = s.known else { return }
+    if k.card.id != card || paths.is_empty() { return }
+    s.save()
+    s.run(k, .Card(.Edit { card, edits: [data.CardEdit.PhotoFrom { path: path.clone() } for path in paths] }))
+}
+
+fn Screen.opens_photo(mut s: Screen, k: Known, name: str) {
+    if k.card.photos.any({ one => one.value.file_name == name }) && is_file_name(name) && s.photos_folder != "" { s.outs.push(.OpenPhoto { path: s.photo_path(name) }) }
+}
+/// The file goes once the engine saved the card without it.
+fn Screen.removes_photo(mut s: Screen, k: Known, name: str) {
+    if k.card.photos.any({ one => one.value.file_name == name }) { s.run(k, .Card(.Edit { card: k.card.id, edits: [.RemovePhoto(name.clone())] })) }
+}
+fn Screen.pictured(mut s: Screen, path: str, image: Option<ui.ImageId>, w: f32, h: f32) {
+    for one in mut s.thumbs { if one.0 == path { one.1 = if image is .Some(it) { .Some((it, w, h)) } else { .None } } }
+}
+
+/// What a screen reader and a tooltip call it.
+fn photo_name(photo: data.Photo, i: u64) -> str { if photo.name == "" { "Photo ${i + 1}" } else { photo.name.clone() } }
+
+/// The section with the photos, each with a button that removes it, and the one that adds more.
+fn draw_photos(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
+    v.row("head", ui.Box { align: .Center, gap: 6.0, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+        v.text("name", if k.card.photos.is_empty() { "Photos" } else { "Photos (${k.card.photos.len()})" }, t.strong(mut v, .Meta, .TextDim))
+        v.space()
+        if k.card.photos.len() < data.MOST_PHOTOS { kit.button(mut v, "add", "Add photo…", kit.ButtonLook { kind: .Bare, icon: "photo.badge.plus", tip: "Add photos from a file: PNG, JPEG, GIF, WebP or HEIC, up to ${data.MOST_PHOTO / 1_048_576} MB each" }, t, .AddPhotos) }
+    }
+    if k.card.photos.is_empty() {
+        v.text("none", "No photos yet. Add a screenshot, a sketch or a picture of the whiteboard.", t.words(mut v, .Meta, .TextFaint))
+        return
+    }
+    let (most_w, most_h) = (t.scaled(PHOTO.0), t.scaled(PHOTO.1))
+    let sizes: Vec<(f32, f32)> = []
+    for one in k.card.photos {
+        let (w, h): (f32, f32) = if s.thumb(s.photo_path(one.value.file_name)) is .Some((_, w, h)) { (w, h) } else { (most_w, most_h) }
+        let by = std.num.min(std.num.min(most_w / std.num.max(w, 1.0), most_h / std.num.max(h, 1.0)), 1.0)
+        sizes.push(((w * by).round(), (h * by).round()))
+    }
+    let widths: Vec<f32> = [one.0 for one in sizes]
+    kit.flow(mut v, "photos", std.num.max(s.room - 8.0, most_w), 8.0, widths[..]) { mut v, i =>
+        let photo: data.Photo = k.card.photos[i].value.clone()
+        let (w, h) = sizes[i]
+        let name = photo_name(photo, i)
+        v.stack("photo$i", ui.Box { w: kit.pt(w), h: kit.pt(h), style: v.style(ui.Style { radius: kit.RADIUS_MD, clip_children: true, bg: .Some(t.wash(0.05)), border_w: 1.0, border: .Some(t.color(.Hairline)) }) }) { mut v =>
+            kit.pressable(mut v, "Open $name", kit.RowLook { help: "Open it in Preview" }, t, .OpenPhoto { name: photo.file_name.clone() })
+            if s.thumb(s.photo_path(photo.file_name)) is .Some((image, _, _)) {
+                v.col("pixels", ui.Box { w: kit.pt(w), h: kit.pt(h) }) { mut v =>
+                    v.decorative()
+                    v.image("image", ui.Size { w, h }, image)
+                }
+            } else {
+                v.col("missing", ui.Box { w: kit.pt(w), h: kit.pt(h), align: .Center, justify: .Center }) { mut v =>
+                    v.decorative()
+                    kit.symbol(mut v, "icon", "photo", t.icon(.Body), t.color(.TextFaint))
+                }
+            }
+            v.row("over", ui.Box { w: kit.pt(w), pad: ui.Insets.all(3.0) }) { mut v =>
+                v.space()
+                kit.icon_button(mut v, "remove", "Remove $name", "xmark.circle.fill", kit.ButtonLook {}, t, .RemovePhoto { name: photo.file_name.clone() })
+            }
+        }
+    }
+}

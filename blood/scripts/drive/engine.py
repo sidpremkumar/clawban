@@ -2,7 +2,7 @@
 """The engine in a case with a line "engine": play.sh puts it beside the app as its `clawban-engine`. It has two made-up boards with a captain
 each. What the user sends is in the chat at once, and the captain answers. It saves nothing, asks nobody, and ends with its app or ten seconds
 after it. `mac/drive_tests.blood` holds it to the words that the app speaks."""
-import calendar, http.server, json, os, re, socket, socketserver, sys, threading, time
+import calendar, http.server, json, os, re, socket, socketserver, sys, threading, time, zlib
 sys.dont_write_bytecode = True
 import remembered
 
@@ -58,6 +58,20 @@ def moving(colours, side=16):
     return out + b";"
 
 
+def still(width, height, paint):
+    """A PNG of made-up pixels: `paint(x, y)` gives each one's red, green and blue."""
+    rows = b"".join(b"\0" + bytes(c for x in range(width) for c in paint(x, y)) for y in range(height))
+    def chunk(kind, data): return len(data).to_bytes(4, "big") + kind + data + zlib.crc32(kind + data).to_bytes(4, "big")
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", width.to_bytes(4, "big") + height.to_bytes(4, "big") + bytes([8, 2, 0, 0, 0])) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+
+
+# The photos of "Grease the winch" in such a case: a sunset over the water, and a sketch of where the cable runs.
+PHOTOS = [
+    ("winch-1.png", "Winch at dusk.png", lambda x, y: (min(255, 120 + y // 2), 70 + y // 4, 110 - y // 4) if y < 150 else (20, 40 + x % 40, 90 + (x + y) % 60)),
+    ("winch-2.png", "Cable route.png", lambda x, y: (40, 40, 48) if abs(y - 60 - x // 3) < 3 or abs(x - 200) < 2 else (238, 236, 228)),
+]
+
+
 # The Garden of such a case: its captain drew a page and a canvas and has little room left, and its mission asks. Who sits in a seat can change,
 # and a board can go.
 seats, gone = {n: f"captain-{n}" for _, n in BOARDS}, set()
@@ -90,6 +104,9 @@ if MISSIONS:
     if not GRAPH:
         os.makedirs(os.path.join(HOME, "icons"), exist_ok=True)
         with open(os.path.join(HOME, "icons", "lamp.gif"), "wb") as lamp: lamp.write(moving(["d03030", "3050d0"]))
+    os.makedirs(os.path.join(HOME, "photos"), exist_ok=True)
+    for name, _, paint in PHOTOS:
+        with open(os.path.join(HOME, "photos", name), "wb") as photo: photo.write(still(400, 260, paint))
 
 
 def column_id(n): return f"00000000-0000-4000-8000-0000000000C{n}"
@@ -142,7 +159,7 @@ PULL = {"checks": "passing", "number": 12, "state": "open", "review": "none", "t
 CARDS = [
     (0, "Splice the long ones", {"mission": ROPES, "priority": 2, "labels": ["ropes"]}), (0, "Label the hooks", {"mission": ROPES, "priority": 3}),
     (0, "Order white paint for the crane and for both of the small sheds behind it", {"due": ago(60 * 30), "labels": ["paint", "harbour"], "priority": 1}),
-    (0, "Oil the gate", {"due": ago(-60 * 24)}), (0, "Grease the winch", {}), (0, "Read the tide tables", {}), (0, "Fix the third ladder", {}), (0, "Hang a new bell", {}),
+    (0, "Oil the gate", {"due": ago(-60 * 24)}), (0, "Grease the winch", {"photos": True}), (0, "Read the tide tables", {}), (0, "Fix the third ladder", {}), (0, "Hang a new bell", {}),
     (0, "Paint the bench", {}), (0, "Mend the net", {}), (0, "Rake the slip", {}),
     (1, "Rotate the lamps", {"agent": "running", "agent_since": ago(12), "thread": "agent-1", "can_chat": True, "runtime": "t3", "says": "Turning the lamp at berth 4", "branch": "lamps"}),
     (1, "Moor the ferry", {"agent": "waiting", "agent_since": ago(50), "thread": "agent-2", "can_chat": True, "runtime": "t3", "needs": "answer", "waiting_since": ago(8), "says": "Which of the two bollards?"}),
@@ -309,6 +326,7 @@ def needs_page():
 def card_page(row):
     card = {"boardID": row["board"], "columnID": row["column"], "id": row["id"], "createdAt": ago(4000), "updatedAt": ago(12), "title": row["title"], "sortOrder": row["order"], "notes": NOTES, "labels": row.get("labels", []), "priority": row.get("priority", 0)}
     asks = []
+    if row.get("photos"): card["photos"] = [{"addedAt": ago(30), "fileName": name, "name": said} for name, said, _ in PHOTOS]
     if row.get("agent"):
         card["agent"] = {"startedAt": row["agent_since"], "status": row["agent"], "threadID": row["thread"], "pullRequests": [], "runtime": "t3", "threadTitle": row["title"]}
     if row.get("agent") == "waiting": asks = [{"id": "q1", "kind": "question", "text": "Which of the two bollards?", "choices": [{"label": "The left one"}, {"label": "The right one", "detail": "It was painted in May"}]}]
