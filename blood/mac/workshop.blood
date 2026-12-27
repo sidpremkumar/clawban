@@ -61,6 +61,12 @@ struct WorkshopHere {
     cached_missions: Vec<(base.Id<base.of.Board>, data.MissionsPage)> = []
     /// Latest `base.Fence`-wrapped Spatial Evidence payload ready for Captain/Minion dispatch.
     last_fenced: Option<redact.FencedDom> = .None
+    /// Pending QuickTask command for agentic Workshop/X-Ray setup: `(cmd_n, board_id, board_name)`.
+    setup_ask: Option<(u64, base.Id<base.of.Board>, str)> = .None
+    /// Active setup agent card being watched for completion: `(board_id, card_id, repo)`.
+    setup_card: Option<(base.Id<base.of.Board>, base.Id<base.of.Card>, str)> = .None
+    /// The repo and the brief of a setup whose board isn't found yet, while pages of boards that weren't seen come in.
+    setup_waits: Option<(str, str)> = .None
 }
 
 fn WorkshopHere.new(at: ui.Id) -> WorkshopHere {
@@ -245,6 +251,7 @@ priv fn origin_breadcrumb(w: Window) -> str {
             .Home => "Home"
             .Work => "Work"
             .Pulls => "Reviews"
+            .Graph => "Graph"
             _ => ""
         }
     }
@@ -298,6 +305,12 @@ priv fn Window.capture_return_context(mut w: Window, origin: WorkshopOrigin, ret
     }
 }
 
+/// The way back from Workshop leads to what is on show now.
+fn Window.notes_way_back(mut w: Window, retract: bool = false) {
+    let origin: WorkshopOrigin = if w.side.on is .Board(id) { .Board { id, name: board_name_for(w, id) } } else { .Direct }
+    w.capture_return_context(origin, retract)
+}
+
 /// Restores exact originating Board/Card/PR/Mission + sidebar & Captain visibility WITHOUT stopping any live World.
 fn Mac.workshop_back(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     let ctx = a.window.workshop.return_ctx.clone()
@@ -333,11 +346,6 @@ fn Mac.toggle_workshop(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     if a.window.side.on is .Workshop {
         a.workshop_back(mut cmds)
     } else {
-        let origin: WorkshopOrigin = match a.window.side.on {
-            .Board(id) => .Board { id, name: board_name_for(a.window, id) }
-            _ => .Direct
-        }
-        a.window.capture_return_context(origin, false)
         a.on_side(.Go(.Workshop), mut cmds)
     }
 }
@@ -631,11 +639,7 @@ fn Window.jump_context(w: Window) -> screens.workshop.JumpContext {
 fn Mac.ensure_workshop_route(mut a: Mac, retract: bool) {
     a.window.tryit.full = false
     if !(a.window.side.on is .Workshop) {
-        let origin: WorkshopOrigin = match a.window.side.on {
-            .Board(id) => .Board { id, name: board_name_for(a.window, id) }
-            _ => .Direct
-        }
-        a.window.capture_return_context(origin, retract)
+        a.window.notes_way_back(retract)
         a.window.side.on = .Workshop
     }
 }
@@ -694,7 +698,73 @@ fn Mac.execute_jump_action(mut a: Mac, action: screens.workshop.JumpAction, mut 
         .CloseSurface => a.on_workshop(.CloseStage, mut cmds)
         .StopWorld { id } => a.on_workshop(.StopWorld { id: id.clone() }, mut cmds)
         .FilterAgents => a.open_bar(mut cmds, "agent")
+        .OpenWorkshopGuide => { a.ensure_workshop_route(false); a.on_workshop(.OpenGuide, mut cmds) }
+        .SetupWorkshopWithAgent => { a.ensure_workshop_route(false); a.on_workshop(.StartAgentSetup {}, mut cmds) }
     }
+}
+
+priv fn norm_repo_path(p: str) -> str {
+    let s = p.trim().clone()
+    while s.len() > 1 && s.ends_with("/") { s = s[..s.len() - 1].clone() }
+    s
+}
+
+priv fn same_repo(a: str, b: str) -> bool {
+    let (na, nb) = (norm_repo_path(a), norm_repo_path(b))
+    !na.is_empty() && !nb.is_empty() && na == nb
+}
+
+/// Finds the project board configured for `repo` across the open board, Workshop's cache, and the Clawban bar's pages.
+priv fn Window.board_for_repo(w: Window, repo: str) -> Option<(base.Id<base.of.Board>, str)> {
+    if w.page is .Some(bp) && same_repo(board_workspace_of(bp.0.board).0, repo) {
+        return .Some((bp.0.board.id, bp.0.board.name.clone()))
+    }
+    for cb in w.workshop.cached_boards {
+        if same_repo(cb.repo, repo) { return .Some((cb.id, cb.name.clone())) }
+    }
+    for bp in w.command.bar.known.pages {
+        if same_repo(board_workspace_of(bp.board).0, repo) { return .Some((bp.board.id, bp.board.name.clone())) }
+    }
+    .None
+}
+
+/// The boards whose folder nobody here knows yet: a window that was just opened has seen none.
+fn Window.setup_reads(w: Window) -> Vec<data.Read> {
+    if w.workshop.setup_waits is .None { return [] }
+    [.Board(b.id) for b in w.boards.boards if !b.completed && w.workshop.cached_board_info(b.id) is .None]
+}
+
+/// Launches a board coding agent (via `QuickTask`) to configure `.clawban/workshop.json` and OpenTelemetry X-Ray for `repo`.
+fn Window.launch_workshop_setup(mut w: Window, repo: str, prompt: str) {
+    w.workshop.setup_waits = .None
+    let .Some((board_id, board_name)) = w.board_for_repo(repo) else {
+        w.workshop.setup_waits = .Some((repo.clone(), prompt.clone()))
+        if !w.setup_reads().is_empty() { return }
+        w.workshop.setup_waits = .None
+        w.workshop.screen.setup.phase = .NeedsBoard { why: "No project board is linked to ${screens.workshop.short_repo_name(repo)} yet. Create a project for it first, then its agent will set up Workshop & X-Ray." }
+        return
+    }
+    w.act(.Agent(.QuickTask { board: board_id, column: .None, ticket: .None, hands_off: true, how: data.Start { prompt: .Some(prompt.clone()) } }))
+    w.workshop.setup_ask = .Some((w.count, board_id, board_name.clone()))
+    w.workshop.screen.setup.phase = .AgentWorking { board_id, board_name, card_id: .None }
+}
+
+/// Handles the engine's reply to the setup agent's `QuickTask` command.
+fn Window.workshop_went(mut w: Window, n: u64, how: Ended) -> bool {
+    let .Some((asked_n, board_id, board_name)) = w.workshop.setup_ask.clone() else { return false }
+    if asked_n != n { return false }
+    w.workshop.setup_ask = .None
+    match how {
+        .Did(answer) => {
+            let made_card: Option<base.Id<base.of.Card>> = .None
+            for item in answer.made { if item is .Card(cid) { made_card = .Some(cid); break } }
+            w.workshop.screen.setup.phase = .AgentWorking { board_id, board_name, card_id: made_card }
+            if made_card is .Some(cid) { w.workshop.setup_card = .Some((board_id, cid, w.workshop.screen.setup.repo.clone())) }
+        }
+        .Refused(why) => w.workshop.screen.setup.phase = .Failed { why: in_one(refusal(why)) }
+        .Gone(gone) => w.workshop.screen.setup.phase = .Failed { why: in_one(no_answer(gone)) }
+    }
+    true
 }
 
 fn Mac.on_workshop(mut a: Mac, move what: screens.workshop.In, mut cmds: ui.Cmds<Msg>) {
@@ -706,9 +776,24 @@ fn Mac.on_workshop(mut a: Mac, move what: screens.workshop.In, mut cmds: ui.Cmds
     }
     let (asked, had_approval) = (ui.Cmds.new<screens.workshop.In>(), a.window.workshop.screen.pending_approval.is_some())
     let approves = what is .ApproveBoot
+    let dismisses_setup = what is .DismissSetup
     a.window.workshop.screen.on(move what, mut asked)
     // The user didn't let it run.
     if had_approval && !approves && a.window.workshop.screen.pending_approval.is_none() { a.window.tryit.wanted = .None }
+    if dismisses_setup { a.window.workshop.setup_ask = .None; a.window.workshop.setup_card = .None; a.window.workshop.setup_waits = .None }
+    let remaining: Vec<screens.workshop.Out> = []
+    for out in std.mem.replace(mut a.window.workshop.screen.outs, []) {
+        match out {
+            .LaunchSetupAgent { repo, prompt, .. } => a.window.launch_workshop_setup(repo, prompt)
+            .OpenSetupCard { board_id, card_id } => a.window.heads(.Some(.Board(board_id)), .Some(.Agent(card_id)))
+            .CreateProject { repo } => {
+                a.make(true, "", mut cmds)
+                for f in mut a.window.making.form { f.chose_folder(repo) }
+            }
+            other => remaining.push(other.clone())
+        }
+    }
+    a.window.workshop.screen.outs = remaining
     asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Workshop { what: move what } })) })
 }
 
@@ -865,11 +950,10 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                         }
                         .Ok(.None) => {
                             a.window.workshop.screen.missing_recipe_repo = repo.clone()
-                            a.window.workshop.screen.url_error = "No boot recipe found in $repo. Add clawban-workshop.json or .clawban/workshop.json, or paste a running URL."
                         }
                         .Err(why) => {
                             a.window.workshop.screen.missing_recipe_repo = repo.clone()
-                            a.window.workshop.screen.url_error = "No boot recipe found: $why"
+                            a.window.workshop.screen.url_error = "The boot recipe can't be read: $why"
                         }
                     }
                     changed = true
@@ -897,12 +981,11 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                         .Ok(.None) => {
                             a.window.workshop.screen.give_up_asked()
                             a.window.workshop.screen.missing_recipe_repo = repo.clone()
-                            a.window.workshop.screen.url_error = "No boot recipe found in $repo. Add clawban-workshop.json or .clawban/workshop.json, or paste a running URL."
                         }
                         .Err(why) => {
                             a.window.workshop.screen.give_up_asked()
                             a.window.workshop.screen.missing_recipe_repo = repo.clone()
-                            a.window.workshop.screen.url_error = "No boot recipe found: $why"
+                            a.window.workshop.screen.url_error = "The boot recipe can't be read: $why"
                         }
                     }
                     changed = true
@@ -969,6 +1052,9 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                 .SetAgentRead { repo, enabled } => { a.window.orders.push(.Workshop(.Auth(.SetAgentRead { repo: repo.clone(), enabled }))); changed = true }
                 .SendHttpSurface { world_id, method, path, body, duplicate } => { a.window.orders.push(.Workshop(.Http(.Send { world_id: world_id.clone(), method: method.clone(), path: path.clone(), body: body.clone(), duplicate }))); changed = true }
                 .RunGauntlet { root } => { a.window.orders.push(.Workshop(.Http(.RunGauntlet { root: root.clone() }))); changed = true }
+                .LaunchSetupAgent { repo, prompt, .. } => { a.window.launch_workshop_setup(repo, prompt); changed = true }
+                .OpenSetupCard { board_id, card_id } => { a.window.heads(.Some(.Board(board_id)), .Some(.Agent(card_id))); changed = true }
+                .CreateProject { .. } => ()
             }
         }
         if drain_both_stages(h, mut a.window.workshop, now_ms) { changed = true }
@@ -996,6 +1082,16 @@ fn Mac.workshop_came(mut a: Mac, it: Came, mut cmds: ui.Cmds<Msg>) {
     match held.page {
         .Board(page) => {
             a.window.workshop.cache_board(page)
+            if a.window.workshop.setup_waits is .Some((repo, prompt)) { a.window.launch_workshop_setup(repo.clone(), prompt.clone()) }
+            if a.window.workshop.setup_card is .Some((bid, cid, _)) && page.board.id == bid {
+                if page.cards.find({ c => c.id == cid }) is .Some(row) {
+                    if row.agent is .Some(.Completed) && (a.window.workshop.screen.setup.phase is .AgentWorking { .. }) {
+                        a.window.workshop.screen.setup.phase = .ReadyToBoot
+                    } else if row.agent is .Some(.Failed | .Cancelled | .Interrupted) && (a.window.workshop.screen.setup.phase is .AgentWorking { .. }) {
+                        a.window.workshop.screen.setup.phase = .Failed { why: "The setup agent stopped before finishing. Open the agent chat to see why." }
+                    }
+                }
+            }
             if a.window.side.on == .Board(page.board.id) && a.window.workshop.restore_panel_board is .Some((id, open)) && id == page.board.id {
                 a.window.panel.left.open = open
                 a.window.workshop.restore_panel_board = .None

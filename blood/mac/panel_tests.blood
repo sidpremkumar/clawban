@@ -600,8 +600,7 @@ test "the board's debug text is read once, copied with the end of the open chat,
 
 test "the small Clawban button never touches a box to write in, however wide the panel and the window are, with the board, the inbox or the yard" {
     let r = crewed()
-    let pill_id = ui.key("mac").child("command_pill").child("place").child("all")
-    let (beside, over, both) = (0u64, 0u64, 0u64)
+    let both = 0u64
     for with in ["board", "inbox", "yard"] {
         if with == "inbox" {
             r.hear(.Cards { what: .Tools(.Press { what: .Inbox }) })
@@ -611,19 +610,18 @@ test "the small Clawban button never touches a box to write in, however wide the
             r.a.window.panel.width = wide
             r.sized(w, h)
             if r.a.window.rests() != .Pill { continue }
-            let .Some(pill) = r.w.rect_of(pill_id) else { assert false; return }
-            assert pill.w > 0.0 && pill.x >= 0.0 && pill.x + pill.w <= w && pill.y >= 0.0 && pill.y + pill.h <= h
+            let .Some(pill) = r.w.rect_of(command_pill_id()) else { assert false; return }
+            assert pill.w > 0.0 && pill.x >= 0.0 && pill.x + pill.w <= w && pill.y >= 0.0 && pill.y + pill.h <= kit.TOP_BAR + 1.0
             let seen = 0u64
             for id in [r.a.window.chat_room().child("foot").child("chat").child("write").child("middle").child("box"), r.a.window.inbox.screen.at.child("foot")] {
                 let .Some(box) = r.w.rect_of(id) else { continue }
                 if box.w <= 0.0 { continue }
-                assert pill.x + pill.w <= box.x || pill.y + pill.h <= box.y || pill.x >= box.x + box.w
+                assert pill.y + pill.h <= box.y
                 seen += 1
-                if pill.x + pill.w <= box.x { beside += 1 } else { over += 1 }
             }
             assert seen > 0
             if seen == 2 { both += 1 }
         } }
     }
-    assert beside > 0 && over > 0 && both > 0
+    assert both > 0
 }

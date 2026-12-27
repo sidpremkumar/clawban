@@ -59,8 +59,11 @@ priv fn would_write(f: data.LearnFact) -> bool { f.kind == "route" && f.method !
 pub fn draw_learn_inspector(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     let l = s.learn
     if l.branch.is_empty() && l.discovered.is_empty() && l.snapshots.is_empty() && l.error.is_empty() {
-        v.text("learn_empty", "Learn inspects your repository's routes and sign-ins safely before booting.", t.words(mut v, .Meta, .TextDim))
-        kit.button(mut v, "start_learn", "Look through this repository", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)), icon: "sparkles" }, t, .StartLearn)
+        v.text("learn_empty", "Let an agent set up .clawban/workshop.json and X-Ray, or scan routes statically first.", t.words(mut v, .Meta, .TextDim))
+        v.row("learn_empty_acts", ui.Box { w: .Fill, gap: kit.SPACE_XS }) { mut v =>
+            kit.button(mut v, "learn_agent_setup", "Set up with agent", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)), icon: "sparkles" }, t, .StartAgentSetup {})
+            kit.button(mut v, "start_learn", "Look through this repository", kit.ButtonLook { kind: .Plain }, t, .StartLearn)
+        }
         return
     }
     let (routes, personas, proven, failed, stale, main_stale, checked): (u32, u32, u32, u32, u32, u32, u32) = (0, 0, 0, 0, 0, 0, 0)

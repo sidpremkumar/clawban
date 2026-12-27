@@ -145,23 +145,16 @@ fn Screen.on_persona(mut s: Screen, move what: PersonaIn, mut cmds: ui.Cmds<In>)
     }
 }
 
-fn Screen.persona_model_menu(s: Screen, id: str) -> Menu {
+fn Screen.persona_model_rows(s: Screen, id: str) -> Vec<screens.pick.Row> {
     let current: Option<data.T3Model> = .None
+    for row in s.personas { if row.kept.value.id == id { current = row.kept.value.model.clone() } }
+    screens.pick.models(s.models.all ?? [], current, "Use board / Settings default")
+}
+
+fn Screen.persona_model_menu(s: Screen, id: str) -> Menu {
     let title = "Persona model"
-    for row in s.personas {
-        if row.kept.value.id == id {
-            current = row.kept.value.model.clone()
-            title = "${row.kept.value.name} model"
-        }
-    }
-    let rows = screens.pick.models(s.models.all ?? [], current, "Use board / Settings default")
-    let now = ""
-    let choices: Vec<(str, str)> = []
-    for row in rows {
-        if row.chosen { now = row.id.clone() }
-        choices.push((row.id.clone(), if row.under == "" { row.words.clone() } else { "${row.words} · ${row.under}" }))
-    }
-    Menu { title, choices, now }
+    for row in s.personas { if row.kept.value.id == id { title = "${row.kept.value.name} model" } }
+    menu_of_rows(title, s.persona_model_rows(id))
 }
 
 fn Screen.pick_persona_model(mut s: Screen, id: str, picked_id: str) {

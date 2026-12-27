@@ -65,11 +65,16 @@ fn Window.show_updates(mut w: Window) {
     w.each_setup({ mut s => s.around.updates = now.clone() })
 }
 
+/// The version waiting for the user to press Restart to Update, if any.
+fn Updating.waiting(u: Updating) -> Option<str> {
+    if !u.its.is_on || u.its.is_asked { return .None }
+    if u.its.state is .Found { version } { .Some(version.clone()) } else { .None }
+}
+
 /// `.None` in a copy that can't update itself.
 fn Updating.on_show(u: Updating) -> Option<screens.settings.Updates> {
     if !u.its.is_on { return .None }
-    let waits: Option<str> = if u.its.state is .Found { version } && !u.its.is_asked { .Some(version.clone()) } else { .None }
-    .Some(screens.settings.Updates { by_itself: u.its.looks, waits, says: u.its.says() })
+    .Some(screens.settings.Updates { by_itself: u.its.looks, waits: u.waiting(), says: u.its.says() })
 }
 
 /// Its data folder. While an update puts another app in this one's place, nobody can tell for a moment which app this is: that is waited for.

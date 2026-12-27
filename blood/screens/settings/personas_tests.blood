@@ -35,7 +35,11 @@ test "Agent Personas page shows starter presets, supports create, edit, lifecycl
 
     // Pick a default model for the persona.
     r.a.s.show_models([data.Named { id: "anthropic/claude-opus-4-6", name: "Claude Opus", more: "Anthropic" }])
-    r.a.s.pick_persona_model("persona", "anthropic/claude-opus-4-6")
+    r.press("Security model")
+    assert r.w.focused() == r.a.s.combo.field_id()
+    r.input(.Commit { text: "opus" })
+    r.input(.Key { key: .Enter, mods: ui.Mods {} })
+    assert r.a.s.layers.open.is_empty()
     let model_out = r.outs()
     assert model_out.contains("claude-opus-4-6") && r.a.s.personas[at].kept.value.model == .Some(data.T3Model { provider: "anthropic", model: "claude-opus-4-6" })
 

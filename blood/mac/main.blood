@@ -14,6 +14,7 @@ pub enum Msg {
     Side { what: sidebar.In }
     Home { what: screens.home.In }
     Work { what: screens.work.In }, Memory { what: screens.memory.In }
+    Graph { what: screens.graph.In }
     TryIt { act: screens.work.TrialAct }
     Command { what: screens.command.In }
     /// What was heard, from whatever listens.
@@ -214,6 +215,8 @@ fn Mac.reopen(mut a: Mac) {
 
 fn Mac.on_side(mut a: Mac, move what: sidebar.In, mut cmds: ui.Cmds<Msg>) {
     if what is .Services { open: true } { a.window.asking.wants = true }
+    // Its row in the sidebar leaves a way back, as its key does.
+    if what is .Go(.Workshop) && !(a.window.side.on is .Workshop) { a.window.notes_way_back() }
     kit.give(move what, mut cmds, { move what => Msg.Side { what: move what } }) { move what, mut asked => a.window.side.on(move what, mut asked) }
     let makes: Option<str> = .None
     for out in a.window.side.outs {
@@ -229,6 +232,9 @@ fn Mac.on_panel(mut a: Mac, what: screens.captain.In, mut cmds: ui.Cmds<Msg>) {
     if a.window.page is .None { return }
     kit.hand_on(mut cmds, { move what => Msg.Panel { what } }) { mut asked => a.window.panel.on(what, mut asked) }
 }
+
+/// Whether Workshop shows several apps beside each other, for ⌘1, ⌘2 and ⌘3 to choose from.
+priv fn Window.has_panes(w: Window) -> bool { (w.side.on is .Workshop || w.tryit.full) && (w.workshop.screen.split || w.workshop.screen.multiverse.active) }
 
 fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
     // The menu bar is there without the window too, and what it does shows only there.
@@ -264,7 +270,11 @@ fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
             if a.window.side.on is .Board(id) { a.window.board_prefs.to = .Some(id) } else { a.show(kit.Toast { mood: .Info, title: "Open a board first.", key: "later" }, mut cmds) }
             return
         }
-        .PullRequests => return a.show_pulls(mut cmds)
+        // The menu has these keys before a screen does, and Workshop's panes have the same ones.
+        .Home => return if a.window.has_panes() { a.on_workshop(.FocusPane { index: 0 }, mut cmds) } else { a.goes(.Home, mut cmds) }
+        .Work => return if a.window.has_panes() { a.on_workshop(.FocusPane { index: 1 }, mut cmds) } else { a.goes(.Work(.All), mut cmds) }
+        .PullRequests => return if a.window.has_panes() { a.on_workshop(.FocusPane { index: 2 }, mut cmds) } else { a.goes(.Reviews(.None), mut cmds) }
+        .Graph => return a.goes(.Graph, mut cmds)
         .ToggleShippingYard => return a.window.turn_yard()
         .SyncLinear => return a.sync(mut cmds)
         .CheckForUpdates | .InstallUpdate | .SwitchUpdateTrack => return a.update_from_menu(it)
@@ -311,7 +321,7 @@ impl shell.App<Win, Msg> for Mac {
     fn menus(a: Self) -> shell.Menu<Msg> {
         // Of the board on show, so that one has to be linked.
         let linked: bool = a.window.board() is .Some(row) && row.linear
-        let state = MenuState { can_sync_linear: linked && a.window.side.can_sync, has_rex: a.window.cards.runtime == .Rex, has_yard: a.window.may_have_yard(), can_update: a.window.updating.its.is_on, ..a.menu.clone() }
+        let state = MenuState { can_sync_linear: linked && a.window.side.can_sync, has_rex: a.window.cards.runtime == .Rex, has_yard: a.window.may_have_yard(), can_update: a.window.updating.its.is_on, has_update: a.window.updating.waiting().is_some(), ..a.menu.clone() }
         a.window.set_themes(mut state)
         menu_bar(state)
     }
@@ -324,14 +334,13 @@ impl shell.App<Win, Msg> for Mac {
             a.icons_at = a.changes
             a.window.show_icons()
         }
-        a.window.command.size = size
         a.window.panel.room = size.w - a.window.side.wide()
-        a.window.drags_pill()
         if a.window.has_cards() { a.window.cards.screen.board.sized(a.window.panel.room - a.window.beside_wide()) }
         a.window.workshop.screen.strip_w = if a.window.tryit.full { size.w } else { a.window.panel.room }
         a.window.home.screen.width = a.window.panel.room
         a.window.work.screen.sized(size.w, a.window.panel.room)
         a.window.memory.screen.width = a.window.panel.room
+        a.window.graph.screen.sized(a.window.panel.room)
         a.window.bridge.width = a.window.panel.room
         a.window.show_bench()
         // Also T3 Code's, for the pages in a chat and for the canvases.
@@ -418,6 +427,7 @@ impl shell.App<Win, Msg> for Mac {
             .Home { what } => a.on_home(what, mut cmds)
             .Work { what } => a.on_work(what, mut cmds)
             .Memory { what } => a.on_memory(what, mut cmds)
+            .Graph { what } => a.on_graph(what.clone(), mut cmds)
             .TryIt { act } => a.on_tryit(act)
             .Command { what } => a.on_command(what, mut cmds)
             .Voice { what } => a.on_voice(what, mut cmds)
@@ -462,6 +472,7 @@ impl shell.App<Win, Msg> for Mac {
                 if a.window.cards.look != look { a.set_theme() }
                 if std.mem.replace(mut a.window.comes, false) { a.come() }
                 a.window.home_takes(it)
+                a.window.graph_takes(it)
                 a.window.command_takes(it)
                 a.window.memory_takes(it)
                 a.work_came(it, mut cmds)
@@ -497,6 +508,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.panel.now = at
                 a.window.inbox.screen.look(at)
                 a.window.home.screen.look(at)
+                a.window.graph.screen.look(at)
                 a.window.bridge.look(at)
                 a.window.canvases.look(at, zone)
                 a.window.drawings.look(at, zone)
@@ -555,6 +567,7 @@ impl shell.App<Win, Msg> for Mac {
         a.heed_home(msg, on, mut cmds)
         a.heed_work(msg, mut cmds)
         a.heed_memory(mut cmds)
+        a.heed_graph(msg, mut cmds)
         a.window.heed_bridge()
         // Before the missions, which it may tell to open another.
         a.window.heed_yard()
@@ -673,6 +686,7 @@ impl shell.App<Win, Msg> for Mac {
         if a.window.work.screen.measured(scene, now_ns) { moved = true }
         if a.window.memory.screen.measured(scene) { moved = true }
         if a.window.workshop.screen.measured(scene) { moved = true }
+        if a.window.graph.screen.measured(scene, now_ns) { moved = true }
         if a.window.bridge.measured(scene) { moved = true }
         if a.window.has_yard() && a.window.yard.measured(scene) { moved = true }
         if a.window.page is .Some(_) && a.window.has_cards() && a.window.cards.screen.measured(scene, now_ns) { moved = true }
@@ -691,7 +705,6 @@ impl shell.App<Win, Msg> for Mac {
         if a.window.shows_pulls() && a.window.pulls.measured(scene, now_ns) { moved = true }
         if a.window.page is .Some(_) && a.window.queue.screen.measured(scene, now_ns) { moved = true }
         for s in mut a.window.prefs.open { if s.measured(scene, now_ns) { moved = true } }
-        if a.window.places_pill(scene) { moved = true }
         // There may be room for the page now, or none any more.
         if a.fill_queue() { moved = true }
         // The view came to where older entries are to be read.

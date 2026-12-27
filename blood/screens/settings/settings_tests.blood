@@ -496,3 +496,9 @@ test "a hundred long letters from before are folded, so that a layout measures l
     r.press("Show less")
     assert !r.says().contains("LAST")
 }
+
+test "a search finds the same with signs between its words" {
+    let all = tables.sections()
+    let plain = [s.id.clone() for s in found(all, "voice")]
+    assert !plain.is_empty() && [s.id.clone() for s in found(all, "→ Voice…")] == plain
+}

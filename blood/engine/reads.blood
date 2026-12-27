@@ -338,7 +338,8 @@ priv fn Server.keeps_far(mut s: Server, what: data.Read, wants: Needed, came: Re
     if page is .Own(.Worktrees(rows)) && what is .Sources(.Worktrees { board }) { return .Own(.Worktrees(with_cards(s.owner.boards.value, board, rows))) }
     if page is .Own(.IssueAt(found)) { return .Own(.IssueAt(on_boards(s.owner.boards.value, found))) }
     let .AllPulls(list) = page.clone() else { return page }
-    s.owner.list(what, wants, list, today(), cursors)
+    // Reviews may have been turned off while GitHub answered.
+    if s.owner.settings.value.review.value.enabled { s.owner.list(what, wants, list, today(), cursors) }
     s.owner.read(what)?
 }
 

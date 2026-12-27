@@ -1,0 +1,142 @@
+/// Interactive 4-step Workshop & X-Ray walkthrough (`kit.plain_sheet` overlay, 0pt at rest on live canvases)
+/// and calm inline Quick Start guide on the empty state so users always know where to go and what to click.
+namespace screens.workshop
+
+pub const GUIDE_STEP_COUNT: u64 = 4
+priv const GUIDE_W: f32 = 600.0
+priv const GUIDE_H: f32 = 460.0
+
+struct GuideBeat {
+    eyebrow: str
+    title: str
+    summary: str
+    bullets: Vec<str>
+    tip: str
+}
+
+priv fn guide_beat(step: u64) -> GuideBeat {
+    match step {
+        0 => GuideBeat {
+            eyebrow: "STEP 01 / 04 · WHERE TO GO"
+            title: "Open Workshop from anywhere"
+            summary: "Workshop is in the sidebar under Home, Work, and Reviews — or press ⌥⌘W, open ⌘K, or click Try it on any task."
+            bullets: [
+                "Sidebar -> Workshop opens your live app workbench anytime."
+                "Open repository… picks a local folder, or paste any running http:// URL."
+                "Find a card… (⌘K) boots a task's exact branch so you test the real diff."
+            ]
+            tip: "Leaving Workshop never stops a running app — switch back to a board whenever you want."
+        }
+        1 => GuideBeat {
+            eyebrow: "STEP 02 / 04 · AGENTIC SETUP"
+            title: "Let an agent set up boot & X-Ray"
+            summary: "You don't have to write .clawban/workshop.json or wire OpenTelemetry by hand. Click Set up with agent and let a coding agent configure the repo."
+            bullets: [
+                "1. Agent inspects the repo, writes .clawban/workshop.json, and wires OTel trace export."
+                "2. You review and approve the exact boot commands once before anything runs."
+                "3. Once your app is Live, Workshop automatically runs Learn and probes its routes."
+            ]
+            tip: "Workshop injects PORT and OTEL_EXPORTER_OTLP_* env vars automatically at boot."
+        }
+        2 => GuideBeat {
+            eyebrow: "STEP 03 / 04 · OPTION X-RAY"
+            title: "Hold ⌥ to X-Ray anything in the app"
+            summary: "Hold Option (⌥) and move over any button, counter, or row in your live app. Trace Inspector opens with the full chain."
+            bullets: [
+                "UI element -> HTTP request -> Server handler (file:line) -> Normalized SQL."
+                "Click Keep Open in Trace to pin the waterfall while you inspect it."
+                "No server spans yet? Click Wire X-Ray with agent right inside the Trace tab."
+            ]
+            tip: "Example: <button#save> -> POST /api/orders -> orders.ts:42 -> INSERT INTO orders VALUES (?)"
+        }
+        _ => GuideBeat {
+            eyebrow: "STEP 04 / 04 · VERIFY & COMPARE"
+            title: "Time Machine, Checks & Compare"
+            summary: "Once your app is running, use the bottom bar and top switcher to reproduce races, freeze checks, and compare branches."
+            bullets: [
+                "Time Machine (⇧⌘E): expand the bottom bar to delay, drop, duplicate, or reorder requests."
+                "Point & Save as a check (⇧⌘P): click an element to freeze a 3x-red -> 3x-green proof or send it to your Captain."
+                "Two people (⇧⌘S) & Compare versions (⇧⌘M): test two sign-ins or compare branches side by side."
+            ]
+            tip: "Reopen this guide anytime from the ? button in the Workshop bar or from ⌘K."
+        }
+    }
+}
+
+/// Renders the calm 3-step Quick Start card on the empty state (zero plumbing words, zero extra chrome when an app is live).
+pub fn draw_quick_start(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let card = v.style(ui.Style { bg: .Some(t.color(.Column)), radius: kit.RADIUS_LG, pad: ui.Insets.all(kit.SPACE_MD), border_w: 1.0, border: .Some(t.color(.Hairline)) })
+    v.col("quick_start", ui.Box { w: .Fill, max_w: t.scaled(560.0), gap: kit.SPACE_SM, style: card }) { mut v =>
+        v.row("qs_hdr", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+            kit.symbol(mut v, "qs_ic", "sparkles", t.icon(.Meta), t.color(.Cyan))
+            v.text("qs_title", "How Workshop & X-Ray work", t.strong(mut v, .Meta, .Text))
+            v.space()
+            kit.button(mut v, "qs_walkthrough", "Walkthrough", kit.ButtonLook { kind: .Plain, icon: "questionmark.circle" }, t, .OpenGuide)
+        }
+        v.col("qs_steps", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            v.text("qs_1", "1. Pick a repository or card — or paste a running URL above.", t.words(mut v, .Micro, .TextDim))
+            v.text("qs_2", "2. Click Set up with agent to write .clawban/workshop.json and wire X-Ray, then approve boot once.", t.words(mut v, .Micro, .TextDim))
+            v.text("qs_3", "3. Hold ⌥ over anything in the live app to trace UI -> HTTP -> Server -> SQL.", t.words(mut v, .Micro, .TextDim))
+        }
+        if !s.selected_repo.is_empty() {
+            v.row("qs_act", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+                kit.button(mut v, "qs_agent_setup", "Set up ${short_repo_name(s.selected_repo)} with agent", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)), icon: "sparkles" }, t, .StartAgentSetup { repo: s.selected_repo.clone(), goal: .Full })
+            }
+        }
+    }
+}
+
+/// Renders the interactive 4-step Workshop & X-Ray walkthrough using `kit.plain_sheet`.
+pub fn draw_guide_sheet(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
+    let step = std.num.min(s.guide_step, GUIDE_STEP_COUNT - 1)
+    let beat = guide_beat(step)
+    let last = step + 1 >= GUIDE_STEP_COUNT
+    let look = kit.SheetLook { title: "Workshop & X-Ray Guide", w: t.scaled(GUIDE_W), h: t.scaled(GUIDE_H) }
+    kit.plain_sheet(mut v, key, look, t, .CloseGuide) { mut v =>
+        v.key(.Left, ui.Mods {}, .GuideBack)
+        if !last { v.key(.Right, ui.Mods {}, .GuideNext) }
+        v.col("guide_body", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_MD, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
+            v.row("g_top", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+                v.text("g_eyebrow", beat.eyebrow, t.strong(mut v, .Micro, .Cyan))
+                v.space()
+                kit.icon_button(mut v, "g_close", "Close guide", "xmark", kit.ButtonLook { tip: "Close (Esc)" }, t, .CloseGuide)
+            }
+            v.text("g_title", beat.title, t.strong(mut v, .Title, .Text))
+            v.text_box("g_summary", beat.summary, .Fill, .Hug, t.words(mut v, .Body, .TextDim))
+            let box_s = v.style(ui.Style { bg: .Some(t.color(.Canvas)), pad: ui.Insets.all(kit.SPACE_MD), radius: kit.RADIUS_MD, border_w: 1.0, border: .Some(t.color(.Hairline)) })
+            v.col("g_bullets", ui.Box { w: .Fill, gap: kit.SPACE_SM, style: box_s }) { mut v =>
+                for i in 0..beat.bullets.len() {
+                    v.text_box("gb_$i", beat.bullets[i], .Fill, .Hug, t.words(mut v, .Meta, .Text))
+                }
+            }
+            v.text_box("g_tip", beat.tip, .Fill, .Hug, t.words(mut v, .Mono, .TextDim))
+            v.row("g_quick", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+                if step == 0 {
+                    kit.button(mut v, "gq_repo", "Open repository…", kit.ButtonLook { kind: .Plain, icon: "folder" }, t, .GuidePickRepo)
+                } else if step == 1 {
+                    let repo = if !s.selected_repo.is_empty() { s.selected_repo.clone() } else if s.current_world() is .Some(w) { w.repo.clone() } else { "" }
+                    if !repo.is_empty() {
+                        kit.button(mut v, "gq_setup", "Set up ${short_repo_name(repo)} with agent", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)), icon: "sparkles" }, t, .StartAgentSetup { repo, goal: .Full })
+                    } else {
+                        kit.button(mut v, "gq_pick_setup", "Pick repository to set up…", kit.ButtonLook { kind: .Plain, icon: "folder" }, t, .GuidePickRepo)
+                    }
+                } else if step == 2 {
+                    kit.button(mut v, "gq_trace", "Open Trace Inspector", kit.ButtonLook { kind: .Plain, icon: "waveform.path.ecg" }, t, .GuideOpenTrace)
+                }
+            }
+            v.space()
+            kit.rule(mut v, "g_rule", t, .Hairline)
+            v.row("g_foot", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+                for i in 0..GUIDE_STEP_COUNT {
+                    let active = i == step
+                    kit.button(mut v, "gd_$i", "${i + 1}", kit.ButtonLook { kind: if active { .Plain } else { .Bare }, on: .Some(active), tint: if active { .Some(t.shade(.Cyan)) } else { .None } }, t, .GuideStep { index: i })
+                }
+                v.space()
+                if step > 0 {
+                    kit.button(mut v, "g_back", "Back", kit.ButtonLook { kind: .Plain }, t, .GuideBack)
+                }
+                kit.button(mut v, "g_next", if last { "Done" } else { "Next" }, kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)) }, t, if last { .CloseGuide } else { .GuideNext })
+            }
+        }
+    }
+}

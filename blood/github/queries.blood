@@ -1,11 +1,14 @@
 /// The questions to GitHub. What can hold any words goes in as a variable; only a [[PullId]] is written into one.
 namespace github
 
+/// What both of the next two read, after the title.
+priv const PULL_FIELDS: str = "state isDraft reviewDecision additions deletions headRefName headRefOid createdAt mergedAt mergeable isInMergeQueue mergeQueueEntry{position} autoMergeRequest{enabledAt} labels(first:100){nodes{name color}} commits(last:1){nodes{commit{statusCheckRollup{state}}}}"
+
 /// What is read of each pull request, however often. A whole batch costs one point of the hour's 5,000.
-const F: str = "fragment F on PullRequest{number url title body state isDraft reviewDecision additions deletions headRefName headRefOid createdAt mergedAt mergeable isInMergeQueue mergeQueueEntry{position} autoMergeRequest{enabledAt} labels(first:100){nodes{name color}} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"
+const F: str = "fragment F on PullRequest{number url title body $PULL_FIELDS}"
 
 /// Same fields without `body`, used for list and queue searches so hundreds of PRs don't pull megabytes of markdown.
-const F_LIST: str = "fragment FList on PullRequest{number url title state isDraft reviewDecision additions deletions headRefName headRefOid createdAt mergedAt mergeable isInMergeQueue mergeQueueEntry{position} autoMergeRequest{enabledAt} labels(first:100){nodes{name color}} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"
+const F_LIST: str = "fragment FList on PullRequest{number url title $PULL_FIELDS}"
 
 /// The rest a list shows.
 const S: str = "fragment S on PullRequest{...FList viewerDidAuthor updatedAt author{login} comments{totalCount} viewerLatestReview{state} viewerLatestReviewRequest{id} reviewThreads(last:50){nodes{isResolved comments(first:1){nodes{author{login}}}}}}"

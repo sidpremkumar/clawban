@@ -432,10 +432,10 @@ test "reviews can be disabled, show the active GitHub filter, and load more chun
     r.press("Load more")
     assert r.outs() == "more" && r.a.s.is_loading_more
     // Turning reviews off stops reads and offers a one-click re-enable button.
-    r.a.s.enabled = false
+    r.a.s.turn(false)
     r.w.invalidate()
     r.settle()
-    assert r.a.s.reads().is_empty() && r.says("Reviews are turned off")
+    assert r.a.s.reads().is_empty() && r.a.s.pulls().is_empty() && !r.says("1 open") && r.says("Reviews are turned off")
     r.press("Enable Reviews")
     assert r.outs() == "do 0"
 }

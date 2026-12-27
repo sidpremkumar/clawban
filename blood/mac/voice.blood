@@ -36,8 +36,8 @@ fn Window.speaks(mut w: Window, box: VoiceBox, what: kit.composer.VoicePress) {
     let .Some(one) = w.speaking.clone() else {
         if what == .Cancel || !w.has_voice_box(box) { return }
         let .Some(with) = w.voice_by() else { return }
-        // There is one microphone, and the last press has it.
-        if w.hears.is_busy() { w.stops_listening() }
+        // There is one microphone, and the last press has it. Nor does it hear an answer that is being read aloud, or one still to come.
+        w.stops_listening()
         if with == .Hex {
             w.act(.App(.Dictate { what: .Ready }))
             w.speaking = .Some(Speaking { box: box.clone(), with, step: .Asks, n: w.count })

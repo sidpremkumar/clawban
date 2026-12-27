@@ -61,7 +61,9 @@ cp "${DRIVE_BIN:-$root/build/$package}" "$app/Contents/MacOS/app"
 if grep -qE '^engine( full| pulls| reviews| closed| flow)?$' "$script"; then
     cp "$here/engine.py" "$app/Contents/MacOS/clawban-engine" && cp "$here/remembered.py" "$app/Contents/MacOS"
     # How the window was left: with the chats of its boards open.
-    [ ! -f "$here/cases/$package/left.json" ] || cp "$here/cases/$package/left.json" "$out/home/ui-state.json"
+    # With the note of a file that Clawban wrote itself: this engine makes no copies, and without one the app says that it can't save.
+    [ ! -f "$here/cases/$package/left.json" ] || { cp "$here/cases/$package/left.json" "$out/home/ui-state.json" &&
+        xattr -wx clawban.written "$(shasum -a 256 "$out/home/ui-state.json" | cut -c1-64)" "$out/home/ui-state.json"; }
     ! grep -qxE "engine (full|closed)" "$script" || cp "$here/cases/$package/missions.json" "$out/home/missions.json"
     ! grep -qx "engine closed" "$script" || touch "$out/home/t3-closed"
     ! grep -qxE "engine (pulls|reviews)" "$script" || cp "$here/cases/$package/pulls.json" "$out/home/pulls.json"
@@ -69,6 +71,7 @@ if grep -qE '^engine( full| pulls| reviews| closed| flow)?$' "$script"; then
     ! grep -qx "engine flow" "$script" || cp "$here/cases/$package/flow.json" "$out/home/flow.json"
     ! grep -qE "^trial( |$)" "$script" || sed -n 's/^trial *//p' "$script" > "$out/home/trial"
     ! grep -qx quotas "$script" || touch "$out/home/quotas"
+    ! grep -qx graph "$script" || touch "$out/home/graph"
     codesign -s - -f "$app/Contents/MacOS/clawban-engine" "$app/Contents/MacOS/remembered.py" 2>/dev/null
 fi
 plutil -create xml1 "$app/Contents/Info.plist"

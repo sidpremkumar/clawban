@@ -16,6 +16,8 @@ namespace screens.command
     Live(base.Id<base.of.Card>, str)
     /// `.None` is the list of them.
     Reviews(Option<data.BarePrKey>)
+    /// Live multi-board agent topology graph.
+    Graph
     /// Workshop view (read-only switch; never boots a world).
     Workshop
     /// What Clawban knows about a project.
@@ -27,7 +29,8 @@ namespace screens.command
 }
 
 /// `Own` is something only the window knows, such as an app of Workshop's: its number in what the window gave.
-@derive(Eq) pub enum Leads { Place(FlowPlace), Own(u64) }
+/// `ComposeCard` switches the bar into its inline new-card composer.
+@derive(Eq) pub enum Leads { Place(FlowPlace), Own(u64), ComposeCard }
 
 /// One line of what was found.
 @derive(Eq) pub struct Target {
@@ -57,18 +60,15 @@ pub struct Known {
     pub method: data.MergeMethod = .Squash
     /// The project in view.
     pub here: Option<base.Id<base.of.Board>> = .None
+    /// The board last picked for quick card creation (from Settings).
+    pub last_board: Option<base.Id<base.of.Board>> = .None
     /// What only the window finds for the words, the best first.
     pub extras: Vec<Target> = []
     pub now: base.Moment = base.Moment { ms: 0 }
 }
 
 /// The words of a text as they are compared: small letters, no accents, no signs.
-pub fn words_of(text: str) -> Vec<str> {
-    let plain: str = ""
-    for c in base.bare(text).chars() { if is_sign(c) { plain.push(" ") } else { plain.push_char(c) } }
-    [word.clone() for word in plain.split_whitespace()]
-}
-priv fn is_sign(c: std.text.Char) -> bool { !std.text.is_alphanumeric(c) }
+pub fn words_of(text: str) -> Vec<str> { base.words_of(text) }
 
 fn same(a: Vec<str>, b: Vec<str>) -> bool { a == b }
 
@@ -170,16 +170,21 @@ priv fn Target.is_for(it: Target, wish: Wish) -> bool {
     match wish { .Live => it.leads is .Place(.Live(_, _)), .Chat => it.leads is .Place(.Task(_, .Chat)), .Any => true }
 }
 
-/// Before anything is typed: what waits for the user, what the window offers, and the places that always are.
+/// Before anything is typed: what waits for the user, quick actions, what the window offers, and the places that always are.
 priv fn Known.offers(k: Known) -> Vec<Target> {
     let out: Vec<Target> = []
     for item in k.needs.items { if item.waits(k.now) && out.len() < 3 && k.leads_to(item) is .Some(place) {
         out.push(Target { title: title_of(item), about: if item.board_name == "" { "Waits for you" } else { "${item.board_name} · waits for you" }, badge: "Needs you", icon: "exclamationmark.circle", leads: .Place(place) })
     } }
+    if !k.active_boards().is_empty() { out.push(new_card_target()) }
     for one in k.extras { if !out.any({ had => had.leads == one.leads }) { out.push(one.clone()) } }
     for one in places() { if !out.any({ had => had.leads == one.leads }) { out.push(one.clone()) } }
     out.truncate(MOST)
     out
+}
+
+priv fn new_card_target() -> Target {
+    Target { title: "New card", about: "Add a card or start an agent", icon: "plus.rectangle", words: "create task add make", leads: .ComposeCard }
 }
 
 fn title_of(item: data.ActionItem) -> str {
@@ -205,6 +210,7 @@ priv fn places() -> Vec<Target> {
         Target { title: "Home", about: "What needs you and what happened", icon: "house", leads: .Place(.Home) }
         Target { title: "Work", about: "Every task and mission", icon: "list.bullet", words: "tasks missions", leads: .Place(.Work(.All)) }
         Target { title: "Reviews", about: "Pull requests", icon: "arrow.triangle.pull", words: "prs", leads: .Place(.Reviews(.None)) }
+        Target { title: "Graph", about: "Live agent topology across boards", shortcut: "⌘4", icon: "point.3.connected.trianglepath.dotted", words: "topology agents fleet tree", leads: .Place(.Graph) }
         Target { title: "Workshop", about: "Live apps and World Graph", icon: "play.rectangle", words: "world graph live", leads: .Place(.Workshop) }
         Target { title: "Settings", about: "How Clawban works and looks", icon: "gearshape", words: "preferences", leads: .Place(.Setting("")) }
         Target { title: "Replay Tour", about: "Four beats, one minute", icon: "play.circle", words: "getting started tutorial help", leads: .Place(.Tour) }
@@ -214,6 +220,7 @@ priv fn places() -> Vec<Target> {
 /// Every place there is, each once.
 priv fn Known.targets(k: Known) -> Vec<Target> {
     let out = places()
+    if !k.active_boards().is_empty() { out.push(new_card_target()) }
     for board in k.boards.boards {
         if board.completed { continue }
         out.push(Target { title: board.name.clone(), about: "Project · ${board.open} open", icon: "square.stack.3d.up", words: "project board", leads: .Place(.Project(board.id)) })
@@ -270,3 +277,41 @@ fn Known.cards(k: Known) -> Vec<data.CardRow> {
 }
 fn Known.name_of(k: Known, board: base.Id<base.of.Board>) -> str { if k.boards.boards.find({ b => b.id == board }) is .Some(row) { row.name.clone() } else { "" } }
 fn Known.has_card(k: Known, card: base.Id<base.of.Card>) -> bool { k.cards().view_of().any({ row => row.id == card }) }
+
+/// Boards that can receive a new card: active regular boards first, else any non-completed board.
+pub fn Known.active_boards(k: Known) -> Vec<data.BoardRow> {
+    let regular: Vec<data.BoardRow> = [b.clone() for b in k.boards.boards if !b.completed && !b.today && b.review.is_none()]
+    if !regular.is_empty() { return regular }
+    [b.clone() for b in k.boards.boards if !b.completed]
+}
+
+/// Best default board for a new card: explicit pick, then current board, then last quick-add board, then first non-Linear, then first active.
+pub fn Known.default_board(k: Known, picked: Option<base.Id<base.of.Board>>) -> Option<base.Id<base.of.Board>> {
+    let active = k.active_boards()
+    if picked is .Some(id) && active.any({ b => b.id == id }) { return .Some(id) }
+    if k.here is .Some(id) && active.any({ b => b.id == id }) { return .Some(id) }
+    if k.last_board is .Some(id) && active.any({ b => b.id == id }) { return .Some(id) }
+    for b in active { if !b.linear { return .Some(b.id) } }
+    if active.is_empty() { .None } else { .Some(active[0].id) }
+}
+
+/// Visible columns for a board, when its page has loaded.
+pub fn Known.columns_of(k: Known, board: base.Id<base.of.Board>) -> Vec<data.Column> {
+    let .Some(page) = k.pages.find({ p => p.board.id == board }) else { return [] }
+    [c.value.clone() for c in page.board.columns if !c.value.hidden]
+}
+
+/// Best column on `board`: explicit pick if still on that board, else its usual column, else first visible column.
+pub fn Known.default_column(k: Known, board: base.Id<base.of.Board>, picked: Option<base.Id<base.of.Column>>) -> Option<base.Id<base.of.Column>> {
+    let cols = k.columns_of(board)
+    if picked is .Some(id) && cols.any({ c => c.id == id }) { return .Some(id) }
+    if k.pages.find({ p => p.board.id == board }) is .Some(page) {
+        if page.board.usual_column() is .Some(col) { return .Some(col.id) }
+    }
+    if cols.is_empty() { .None } else { .Some(cols[0].id) }
+}
+
+pub fn Known.column_name(k: Known, board: base.Id<base.of.Board>, column: Option<base.Id<base.of.Column>>) -> str {
+    let .Some(id) = column else { return "" }
+    if k.columns_of(board).find({ c => c.id == id }) is .Some(col) { col.name.clone() } else { "" }
+}

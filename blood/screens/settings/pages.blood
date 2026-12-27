@@ -23,21 +23,9 @@ pub fn pages() -> Vec<Page> {
     out
 }
 
-priv fn words_of(text: str) -> Vec<str> {
-    let out: Vec<str> = []
-    let low = text.lower()
-    let at: u64 = 0
-    while at < low.len() {
-        let end = low.skip_bytes(at, { b => b >= 128 || std.text.is_ascii_alnum(b) })
-        if end > at { out.push(low[at..end].clone()) }
-        at = end + 1
-    }
-    out
-}
-
 /// The sections that have every word of `query`, those with it in their title first. The names of their settings count too.
 pub fn found(all: Vec<tables.Section>, query: str) -> Vec<tables.Section> {
-    let words = words_of(query)
+    let words = base.words_of(query)
     let scored: Vec<(u32, tables.Section)> = []
     if words.len() == 0 { return [] }
     let settings = tables.settings()
