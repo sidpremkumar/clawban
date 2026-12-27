@@ -840,9 +840,11 @@ priv fn GraphOwner.remember_frozen_capsule(mut g: GraphOwner, move cap: capsules
     }
 }
 
+/// The most that is kept of why a check failed. Cut only once the secrets are out of the whole of it.
+priv const DETAIL: u64 = 400
 priv fn to_run_info(r: capsules.SingleRun, redactor: keys.Redactor) -> data.CapsuleRunInfo {
     let (status, detail): (str, str) = match r.outcome { .Passed => ("PASS", "green"), .AssertionFailed { assertion, detail } => ("FAIL", "$assertion: $detail"), .Crashed { why } => ("CRASH", why.clone()) }
-    data.CapsuleRunInfo { phase: r.phase.clone(), index: r.index, status, detail: redact.strip_secrets_and_pii(detail, redactor), duration_ms: r.duration_ms }
+    data.CapsuleRunInfo { phase: r.phase.clone(), index: r.index, status, detail: base.first_chars(redact.strip_secrets_and_pii(detail, redactor), DETAIL), duration_ms: r.duration_ms }
 }
 
 /// Projects newly captured reverse-proxy flows from live worlds through `blood/redact` into the World Graph.

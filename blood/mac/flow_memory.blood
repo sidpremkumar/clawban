@@ -251,8 +251,8 @@ fn AtMemory.words(a: AtMemory) -> Option<screens.memory.Page> {
 
 /// Until something is known of Workshop, nothing is said against it.
 priv fn AtMemory.tells(mut a: AtMemory) {
-    a.screen.trouble = if a.held() is .Some(it) && it.memory is .Some(page) { page.trouble.clone() } else { "" }
-    a.screen.show(a.words(), a.workshop is .Some(it) && it.health is .Crashed { .. } | .Restarting { .. })
+    let trouble = if a.held() is .Some(it) && it.memory is .Some(page) { page.trouble.clone() } else { "" }
+    a.screen.show(a.words(), a.workshop is .Some(it) && it.health is .Crashed { .. } | .Restarting { .. }, trouble)
 }
 
 // What the user does.

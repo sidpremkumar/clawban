@@ -58,7 +58,7 @@ pub enum In {
 }
 
 /// One line of the list.
-@derive(Eq) enum Line { Offline, Heading(Section, u64), Entry(str), Fresh, Files, Nothing, NoMatch, PacksHeading(u64), Packs }
+@derive(Eq) enum Line { Offline, Trouble, Heading(Section, u64), Entry(str), Fresh, Files, Nothing, NoMatch, PacksHeading(u64), Packs }
 
 pub struct Memory {
     /// The id of its view, which `draw` gets the last part of as its key.
@@ -67,8 +67,7 @@ pub struct Memory {
     pub outs: Vec<Out> = []
     /// Why no engine is there. What is on screen stays, and nothing can be sent.
     pub apart: str = ""
-    /// The code of why Workshop couldn't open what it keeps for this project, or "".
-    pub trouble: str = ""
+    trouble: str = ""
     /// A check runs, or in words when the last one was through.
     pub checking: bool = false
     pub checked: str = ""
@@ -100,9 +99,10 @@ pub fn Memory.clear(mut s: Memory) {
     s.list = kit.Scroll.new([])
 }
 
-/// What is known now. `offline` is whether Workshop, which keeps it, is away.
-pub fn Memory.show(mut s: Memory, page: Option<Page>, offline: bool) {
-    if s.page == page && s.offline == offline { return }
+/// What is known now. `offline` is whether Workshop, which keeps it, is away, and `trouble` the code of why it couldn't open or save it, or "".
+pub fn Memory.show(mut s: Memory, page: Option<Page>, offline: bool, trouble: str = "") {
+    if s.page == page && s.offline == offline && s.trouble == trouble { return }
+    s.trouble = trouble.clone()
     s.page = page.clone()
     s.offline = offline
     // Forgotten elsewhere meanwhile: there is nothing left to ask about.
@@ -133,6 +133,7 @@ fn Memory.relist(mut s: Memory) {
 priv fn Memory.all_lines(s: Memory) -> Vec<Line> {
     let .Some(page) = s.page else { return [] }
     let (words, out): (Vec<str>, Vec<Line>) = (s.words_of_search(), if s.offline { [.Offline] } else { [] })
+    if s.trouble != "" && !s.offline { out.push(.Trouble) }
     let found = 0
     if page.entries.is_empty() { out.push(.Nothing) }
     for section in [Section.Likes, .Decided, .Works, .Tried, .Stale] {
@@ -154,7 +155,7 @@ priv fn Memory.all_lines(s: Memory) -> Vec<Line> {
 
 fn line_key(line: Line) -> str {
     match line {
-        .Offline => "offline", .Heading(section, _) => "heading-${section.title()}", .Entry(id) => "entry-$id", .Fresh => "fresh", .Files => "files"
+        .Offline => "offline", .Trouble => "trouble", .Heading(section, _) => "heading-${section.title()}", .Entry(id) => "entry-$id", .Fresh => "fresh", .Files => "files"
         .Nothing => "nothing", .NoMatch => "no-match", .PacksHeading(_) => "packs-heading", .Packs => "packs"
     }
 }
