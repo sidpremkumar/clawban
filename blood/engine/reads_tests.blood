@@ -565,18 +565,18 @@ test "reviews can be disabled, scoped, filtered, and loaded in chunks with MoreP
         let .Some(wants) = o.wants(.AllPulls, AT) else { assert false; return }
         assert wants.review_scope == .ReviewRequested && wants.review_filter == "-author:app/dependabot" && wants.chunk_size == 2
         let many: Vec<data.PullPage> = [data.PullPage { pull: pull_at(n) } for n in 10..15]
-        let (first_res, asked1) = far(.AllPulls, wants.clone(), outside.Known { pulls: many.clone() })
+        let (first_res, asked1) = far(.AllPulls, wants, outside.Known { pulls: many.clone() })
         assert asked1.contains("github.search repo:acme/garden is:pr is:open review-requested:@me -author:app/dependabot sort:created-desc")
         let .Ok(.AllPulls(chunk1)) = first_res else { assert false; return }
         assert chunk1.repos[0].pulls.len() == 2 && chunk1.has_more
         let cursors1: Vec<PullCursor> = [PullCursor { repo: "acme/garden", query: "repo:acme/garden is:pr is:open review-requested:@me -author:app/dependabot sort:created-desc", cursor: "2" }]
-        o.list(.AllPulls, wants.clone(), chunk1, AT, cursors1)
+        o.list(.AllPulls, wants, chunk1, AT, cursors1)
         assert o.wants(.AllPulls, AT).is_none()
         // Requesting another chunk appends the next slice using saved cursors without re-reading chunk 1.
         o.lists[0].wants_more = true
         let .Some(more_wants) = o.wants(.AllPulls, AT) else { assert false; return }
         assert more_wants.is_more && more_wants.cursors.len() == 1
-        let (second_res, asked2) = far(.AllPulls, more_wants.clone(), outside.Known { pulls: many })
+        let (second_res, asked2) = far(.AllPulls, more_wants, outside.Known { pulls: many })
         assert asked2 == ["github.search repo:acme/garden is:pr is:open review-requested:@me -author:app/dependabot sort:created-desc after 2"]
         let .Ok(.AllPulls(chunk2)) = second_res else { assert false; return }
         o.list(.AllPulls, more_wants, chunk2, AT, [PullCursor { repo: "acme/garden", query: "repo:acme/garden is:pr is:open review-requested:@me -author:app/dependabot sort:created-desc", cursor: "4" }])
