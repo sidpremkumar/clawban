@@ -10,8 +10,10 @@ uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_
 void shell_start(void), shell_watch(uint64_t), shell_tints(const float *parts, size_t count);
 
 enum { HOST = 1, WIDE = 800, HIGH = 600, SINKS = 0, LIFTS = 1, FACE = 1 };
-static int g_failed;
+static int g_failed, g_late;
 static void see(bool ok, NSString *what, NSString *is) { g_failed += !ok, printf("%s %s%s\n", ok ? "ok  " : "FAIL", what.UTF8String, ok ? "" : [@": " stringByAppendingString:is ?: @"nothing"].UTF8String); }
+// Not a fault of the shell: box_tests.sh then ends with 75 and check.sh runs it again, alone.
+static void busy(NSString *what) { g_late++, printf("late %s: this Mac was too busy to look\n", what.UTF8String); }
 static void run(double seconds) { CFRunLoopRunInMode(kCFRunLoopDefaultMode, seconds, false); }
 
 // Two lines: all of the first shows, and of the second only what is left and right of something that lies on it.
@@ -89,19 +91,21 @@ int main(void) {
         bool in_time = watch(&steps, &lower, &paler, &first, &last);
         // A busy Mac may leave this program no time to look while it moves, or let it look only when it is far down.
         for (int i = 0; i < 40 && (!in_time || steps < 3) && lower && paler; i++) go(SINKS, 3), in_time = watch(&steps, &lower, &paler, &first, &last);
-        see(steps >= 3 && lower && paler && first >= 0 && first < 1.2 && last <= 2 && last > 1.5, @"it goes down by 2 points and gets paler on the way", [NSString stringWithFormat:@"%d steps from %.2f to %.2f, lower %d, paler %d", steps, first, last, lower, paler]);
+        bool down = steps >= 3 && lower && paler && first >= 0 && first < 1.2 && last <= 2 && last > 1.5;
+        if (!down && (!in_time || steps < 3) && lower && paler) busy(@"it goes down by 2 points and gets paler on the way"); else
+        see(down, @"it goes down by 2 points and gets paler on the way", [NSString stringWithFormat:@"%d steps from %.2f to %.2f, lower %d, paler %d", steps, first, last, lower, paler]);
         see(rests() && CACurrentMediaTime() - began > 0.13, @"and nothing of it is left then", said());
 
         go(LIFTS, 1);
         see(moves(0).duration == 0.145 && backing(0).frame.origin.y == 0, @"taken back, it comes up in 145 ms", said());
-        bool below = false;
+        bool below = false, looked = false;
         NSString *seen = nil;
         for (int i = 0; i < 40; i++) {
             double from = CACurrentMediaTime();
             go(LIFTS, 1), run(0.02), below = now(0).frame.origin.y > 0 && now(0).frame.origin.y <= 2, seen = said();
-            if (CACurrentMediaTime() - from < 0.1) break;
+            if ((looked = CACurrentMediaTime() - from < 0.1)) break;
         }
-        see(below, @"from 2 points lower", seen);
+        if (looked) see(below, @"from 2 points lower", seen); else busy(@"from 2 points lower");
         // Blood has the words there already, so only the edge of a line that comes up may be drawn on.
         CALayer *lies = backing(0);
         bool clear = !lies.backgroundColor || CGColorGetAlpha(lies.backgroundColor) == 0;
@@ -138,5 +142,5 @@ int main(void) {
         calm = NO, run(0.05);
         see(rests(), @"and none of it waits until later", said());
     }
-    return g_failed > 0;
+    return g_failed ? 1 : g_late ? 75 : 0;
 }

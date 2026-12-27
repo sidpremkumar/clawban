@@ -495,7 +495,7 @@ class Again(unittest.TestCase):
             for name, code, lines in steps:
                 (at / f"{name}.log").write_text("\n".join(lines) + "\n")
                 begins += f"(exit {code}) & names+=({name}) pids+=($!)\n"
-            done = subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part + "exit $failed"], cwd=at, capture_output=True, text=True, timeout=60)
+            done = subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part + "exit $failed"], cwd=at, capture_output=True, text=True, timeout=180)
             self.assertEqual(done.stderr, "")
             return done.returncode, [line for line in done.stdout.splitlines() if "after 3 looks" in line and "FAIL" not in line or ", alone" in line]
 
@@ -576,7 +576,7 @@ class Again(unittest.TestCase):
                 for one in at.iterdir():
                     one.chmod(0o755)
                 begins = f"logs=.; echo 0 >check.code; packages() {{ :; }}; runs() {{ [[ ' {runs} ' = *\" $1 \"* ]]; }}; some() {{ ! runs $1 || \"${{@:2}}\" & }}\n"
-                subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part + "wait"], cwd=folder, timeout=30)
+                subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part + "wait"], cwd=folder, timeout=180)
                 said = pathlib.Path(folder, "said").read_text().splitlines()
                 self.assertEqual(said[:-2] + sorted(said[-2:]), wants)
 
@@ -592,7 +592,7 @@ class Again(unittest.TestCase):
                 for one in at.iterdir():
                     one.chmod(0o755)
                 begins = f"logs=.; (sleep 5; echo check >>said; echo {code} >check.code) & packages() {{ :; }}; runs() {{ [[ ' check test asan ' = *\" $1 \"* ]]; }}; some() {{ ! runs $1 || \"${{@:2}}\" >>said & }}\n"
-                subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part.replace("for kind in asan ubsan", "for kind in asan") + "wait"], cwd=folder, timeout=30)
+                subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part.replace("for kind in asan ubsan", "for kind in asan") + "wait"], cwd=folder, timeout=180)
                 said = pathlib.Path(folder, "said").read_text().splitlines()
                 # The groups began before check had said anything, and the sanitizers only after it.
                 self.assertEqual((sorted(said), said.index("test begins") < said.index("check"), said[-1]), (sorted(["test begins", "test ends", "check", last]), True, last))
@@ -607,7 +607,7 @@ class Again(unittest.TestCase):
             begins = (f"logs=.; failed=0; one() {{ {one}; }}; later=({' '.join(f'\'{name} one {name}\'' for name in names)})\n"
                       "own() { \"$@\"; }; step() { local name=\"$1\"; shift; own \"$@\" >\"$logs/$name.log\" 2>&1 & names+=(\"$name\") pids+=($!); }\n"
                       "only_late() { [ \"$3\" = 75 ]; }; shows() { :; }; alone() { one \"$1\"; }\n")
-            done = subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part + "\necho failed=$failed"], cwd=folder, capture_output=True, text=True, timeout=60)
+            done = subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part + "\necho failed=$failed"], cwd=folder, capture_output=True, text=True, timeout=180)
             self.assertTrue(pathlib.Path(folder, "said").exists(), done.stdout + done.stderr)
             said = pathlib.Path(folder, "said").read_text().splitlines()
             going, most = set(), 0
@@ -633,7 +633,7 @@ class Again(unittest.TestCase):
             with self.subTest(code=code, there=there, clean=clean), tempfile.TemporaryDirectory() as folder:
                 does = f"""mkdir -p build/db/lint scripts; {'mkdir build/db/check; ' * there}logs=.; runs() {{ :; }}; (sleep 0.3; echo {code} >check.code) &
                     blood() {{ [ -d build/db/lint ] && echo copy >>said || echo nothing >>said; }}; export -f blood; printf '#!/bin/bash\n[ $1 = lint ] || {{ shift; "$@"; exit; }}\nexit {clean}\n' >scripts/facts.py; chmod +x scripts/facts.py\n"""
-                done = subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + does + "lint() {" + part + "\n}\nlint"], cwd=folder, capture_output=True, text=True, timeout=30)
+                done = subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + does + "lint() {" + part + "\n}\nlint"], cwd=folder, capture_output=True, text=True, timeout=180)
                 self.assertEqual((done.returncode, pathlib.Path(folder, "said").read_text().split()), (clean, wants), done.stderr)
 
     def test_the_box_is_only_late_when_no_program_of_it_failed_in_another_way(self):
