@@ -14,6 +14,7 @@ pub enum Msg {
     Side { what: sidebar.In }
     Home { what: screens.home.In }
     Work { what: screens.work.In }, Memory { what: screens.memory.In }
+    Graph { what: screens.graph.In }
     TryIt { act: screens.work.TrialAct }
     Command { what: screens.command.In }
     /// What was heard, from whatever listens.
@@ -257,7 +258,22 @@ fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
             if a.window.side.on is .Board(id) { a.window.board_prefs.to = .Some(id) } else { a.show(kit.Toast { mood: .Info, title: "Open a board first.", key: "later" }, mut cmds) }
             return
         }
+        .Home => {
+            a.window.heads(.None)
+            a.window.side.on = .Home
+            return
+        }
+        .Work => {
+            a.window.heads(.None)
+            a.window.side.on = .Work
+            return
+        }
         .PullRequests => return a.show_pulls(mut cmds)
+        .Graph => {
+            a.window.heads(.None)
+            a.window.side.on = .Graph
+            return
+        }
         .ToggleShippingYard => return a.window.turn_yard()
         .SyncLinear => return a.sync(mut cmds)
         .CheckForUpdates | .InstallUpdate | .SwitchUpdateTrack => return a.update_from_menu(it)
@@ -323,6 +339,7 @@ impl shell.App<Win, Msg> for Mac {
         a.window.home.screen.width = a.window.panel.room
         a.window.work.screen.sized(size.w, a.window.panel.room)
         a.window.memory.screen.width = a.window.panel.room
+        a.window.graph.screen.sized(a.window.panel.room)
         a.window.bridge.width = a.window.panel.room
         a.window.show_bench()
         // Also T3 Code's, for the pages in a chat and for the canvases.
@@ -394,6 +411,7 @@ impl shell.App<Win, Msg> for Mac {
             .Home { what } => a.on_home(what, mut cmds)
             .Work { what } => a.on_work(what, mut cmds)
             .Memory { what } => a.on_memory(what, mut cmds)
+            .Graph { what } => a.on_graph(what.clone(), mut cmds)
             .TryIt { act } => a.on_tryit(act)
             .Command { what } => a.on_command(what, mut cmds)
             .Voice { what } => a.on_voice(what, mut cmds)
@@ -437,6 +455,7 @@ impl shell.App<Win, Msg> for Mac {
                 if a.window.cards.look != look { a.set_theme() }
                 if std.mem.replace(mut a.window.comes, false) { a.come() }
                 a.window.home_takes(it)
+                a.window.graph_takes(it)
                 a.window.command_takes(it)
                 a.window.memory_takes(it)
                 a.work_came(it, mut cmds)
@@ -472,6 +491,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.panel.now = at
                 a.window.inbox.screen.look(at)
                 a.window.home.screen.look(at)
+                a.window.graph.screen.look(at)
                 a.window.bridge.look(at)
                 a.window.canvases.look(at, zone)
                 a.window.drawings.look(at, zone)
@@ -527,6 +547,7 @@ impl shell.App<Win, Msg> for Mac {
         a.heed_home(msg, on, mut cmds)
         a.heed_work(msg, mut cmds)
         a.heed_memory(mut cmds)
+        a.heed_graph(msg, mut cmds)
         a.window.heed_bridge()
         // Before the missions, which it may tell to open another.
         a.window.heed_yard()
@@ -642,6 +663,7 @@ impl shell.App<Win, Msg> for Mac {
         if a.window.home.screen.measured(scene) { moved = true }
         if a.window.work.screen.measured(scene, now_ns) { moved = true }
         if a.window.memory.screen.measured(scene) { moved = true }
+        if a.window.graph.screen.measured(scene, now_ns) { moved = true }
         if a.window.bridge.measured(scene) { moved = true }
         if a.window.has_yard() && a.window.yard.measured(scene) { moved = true }
         if a.window.page is .Some(_) && !a.window.has_yard() && !a.window.on_queue() && a.window.cards.screen.measured(scene, now_ns) { moved = true }

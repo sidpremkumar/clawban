@@ -1,0 +1,102 @@
+/// Agent Topology Graph in the window: subscribes to boards, missions, and live T3 threads while visible,
+/// jumps straight to any clicked Captain / Minion / Mission Mate / Card / T3 thread, and links unlinked T3 threads via the engine.
+namespace mac
+
+/// What Graph needs of the window besides its own screen state.
+struct AtGraph {
+    screen: screens.graph.Graph
+    /// Fresh thread read order ids requested by Refresh.
+    refreshes: Vec<u64> = []
+}
+
+fn AtGraph.new(at: ui.Id) -> AtGraph {
+    AtGraph {
+        screen: screens.graph.Graph.new(
+            at.child("rest").child("middle").child("graph").child("all"),
+            ui.key("mac").child("graph_over").child("all"),
+        )
+    }
+}
+
+fn Mac.on_graph(mut a: Mac, move what: screens.graph.In, mut cmds: ui.Cmds<Msg>) {
+    kit.give(move what, mut cmds, { move what => Msg.Graph { what: move what } }) { move what, mut asked =>
+        a.window.graph.screen.on(move what, mut asked)
+    }
+}
+
+/// After each message: syncs engine connection, Reduce Motion, and clock, then executes every `Out` emitted by Graph.
+fn Mac.heed_graph(mut a: Mac, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    let now = a.window.side.now
+    if msg is .Graph { .. } { a.window.home.touched = now }
+    a.window.graph.screen.apart = if a.window.stand is .Apart { why, .. } { why.why.clone() } else { "" }
+    a.window.graph.screen.less_motion = a.window.cards.screen.board.less_motion
+    a.window.graph.screen.look(now)
+    for out in std.mem.replace(mut a.window.graph.screen.outs, []) {
+        match out {
+            .Open(target) => a.window.opens_from_graph(target)
+            .Do { n, command } => {
+                a.window.act(command.clone())
+                a.window.owes(.Graph, n)
+            }
+            .RefreshThreads => {
+                a.window.graph.refreshes.push(a.window.asks_anew(.Importable { from: .Threads { project: .None }, board: .None }))
+                a.window.graph.refreshes.push(a.window.asks_anew(.Sources(.Threads { project: .None })))
+            }
+            .AddProject => a.make(true, "", mut cmds)
+            .Say { text } => a.window.chats.asks.push(.Say { text: text.clone() })
+        }
+    }
+}
+
+/// Navigates from a clicked Graph node straight to its live chat, card detail, or T3 thread.
+priv fn Window.opens_from_graph(mut w: Window, target: screens.graph.NodeTarget) {
+    match target {
+        .Captain { board } => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)))
+        .Minion { board } => w.heads(.Some(.Board(board)), .Some(.Tab(.Minion)))
+        .MissionMate { board, mission } => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))
+        .CardChat { card, .. } => w.heads(.Some(.Card(card)), .Some(.Agent(card)))
+        .CardDetail { card, .. } => w.heads(.Some(.Card(card)))
+        .Thread { thread, linked_card, .. } => {
+            if linked_card is .Some(card) {
+                w.heads(.Some(.Card(card)), .Some(.Agent(card)))
+            } else {
+                w.show_thread(thread)
+            }
+        }
+    }
+}
+
+/// Ingests engine pages (even while hidden so Graph opens instantaneously).
+fn Window.graph_takes(mut w: Window, came: Came) {
+    match came {
+        .Page { it } => w.graph.screen.take(it.read, it.page)
+        .Unread { it } => { let _ = w.graph.screen.misses(it.read, in_one(refusal(it.why))) }
+        .Fresh { n, it } => {
+            if !w.graph.refreshes.contains(n) { return }
+            w.graph.refreshes.retain({ one => one != n })
+            match it {
+                .Ok(held) => w.graph.screen.take(held.read, held.page)
+                .Err(why) => { let _ = w.graph.screen.misses(.Importable { from: .Threads { project: .None }, board: .None }, in_one(refusal(why))) }
+            }
+        }
+        _ => ()
+    }
+}
+
+/// Returns true when Graph handles an unread thread-source error inline instead of raising a modal toast.
+fn Window.graph_misses(mut w: Window, it: data.Unread) -> bool {
+    if !(w.side.on is .Graph) { return false }
+    w.graph.screen.misses(it.read, in_one(refusal(it.why)))
+}
+
+fn draw_graph(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    v.scope("graph", { move what: screens.graph.In => Msg.Graph { what: move what } }) { mut v =>
+        screens.graph.draw(mut v, "all", w.graph.screen, t)
+    }
+}
+
+fn draw_graph_over(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    v.scope("graph_over", { move what: screens.graph.In => Msg.Graph { what: move what } }) { mut v =>
+        screens.graph.draw_over(mut v, "all", w.graph.screen, t)
+    }
+}

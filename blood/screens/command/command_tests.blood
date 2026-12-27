@@ -213,7 +213,7 @@ test "when several fit, the arrows pick one, and what was picked stays picked as
 test "before anything is typed Return opens what waits longest, and ⌘K once more closes the bar" {
     let a = seated()
     let _ = a.does(.Open {})
-    assert a.s.found.targets.len() == 7 && a.s.found.targets[0].badge == "Needs you" && a.enter().places.len() == 1
+    assert a.s.found.targets.len() == 8 && a.s.found.targets[0].badge == "Needs you" && a.enter().places.len() == 1
     let _ = a.does(.Open {})
     let _ = a.does(.Open {})
     assert !a.s.is_open() && a.s.reads().is_empty()
@@ -514,4 +514,14 @@ test "a task for a board of Linear's says that a ticket may follow" {
     assert !a.says().contains("Linear")
     for i in 0..a.s.known.boards.boards.len() { a.s.known.boards.boards[i].linear = true }
     assert a.says().contains("No agent starts. On this board it may get a Linear ticket too.")
+}
+
+test "Graph is reachable from the command bar by name and topology keywords" {
+    for words in ["graph", "go to graph", "topology", "fleet"] {
+        let a = seated()
+        let _ = a.does(.Open { text: words.clone() })
+        a.looks(words)
+        let did = a.enter()
+        assert did.places == [.Graph]
+    }
 }

@@ -1,0 +1,400 @@
+/// Unit and rendering tests for the Agent Topology Graph screen:
+/// hierarchy building, Mission Mate parentage, multi-board grouping, delegated T3 child threads,
+/// unlinked T3 thread linking, hover/select lineage, cycle safety, Dark/Light/Blood/Hemo themes,
+/// living vein pulse gating (0% idle GPU), and empty/loading/error states.
+namespace screens.graph
+
+priv const NOW: base.Moment = base.Moment { ms: 1_760_000_000_000 }
+
+priv fn id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
+priv fn tid(text: str) -> base.TextId<base.of.Thread> { base.TextId { text: text.clone() } }
+priv fn pid(text: str) -> base.TextId<base.of.Project> { base.TextId { text: text.clone() } }
+
+priv fn col_id(n: u64) -> base.Id<base.of.Column> { id(100 + n) }
+
+priv fn make_board_row(n: u64, name: str, open: u32 = 3, completed: bool = false, review: Option<data.ReviewPreset> = .None) -> data.BoardRow {
+    data.BoardRow { id: id(n), name: name.clone(), symbol: "sailboat", open, completed, review }
+}
+
+priv fn make_board_page(
+    n: u64,
+    name: str,
+    cards: Vec<data.CardRow>,
+    seats: Vec<data.SeatRow>,
+    captain_thread: Option<str> = .Some("t-cap"),
+    minion_thread: Option<str> = .None,
+    t3_project: Option<str> = .None,
+) -> data.BoardPage {
+    let board = data.Board {
+        id: id(n)
+        name: name.clone()
+        created_at: NOW
+        sort_order: json.Order { value: n.to_f64() }
+        columns: [
+            json.keep(data.Column { id: col_id(1), name: "To Do", role: .Todo }),
+            json.keep(data.Column { id: col_id(2), name: "Doing", role: .InProgress }),
+            json.keep(data.Column { id: col_id(3), name: "Done", role: .Done }),
+        ]
+        captain: if captain_thread is .Some(t) { .Some(json.keep(data.Coordinator { started_at: NOW, thread_id: tid(t), runtime: .Some(.T3) })) } else { .None }
+        minion: if minion_thread is .Some(t) { .Some(json.keep(data.Coordinator { started_at: NOW, thread_id: tid(t), runtime: .Some(.T3) })) } else { .None }
+        t3: if t3_project is .Some(p) { .Some(json.keep(data.T3Workspace { project_id: pid(p), project_title: name.clone(), workspace_root: "/tmp/$name" })) } else { .None }
+        models: .Some(json.keep(data.ByRole<data.T3Model> {
+            captain: .Some(json.keep(data.T3Model { provider: "anthropic", model: "claude-opus-5-5" }))
+            minion: .Some(json.keep(data.T3Model { provider: "anthropic", model: "claude-sonnet-5-5" }))
+            agent: .Some(json.keep(data.T3Model { provider: "openai", model: "openai/codex-5" }))
+        }))
+    }
+    data.BoardPage { board, cards: cards.clone(), seats: seats.clone() }
+}
+
+priv fn make_card(
+    n: u64,
+    board_n: u64,
+    title: str,
+    status: data.AgentStatus,
+    thread_name: str,
+    mission_n: Option<u64> = .None,
+    parent_n: Option<u64> = .None,
+    col_n: u64 = 2,
+    can_chat: bool = true,
+    pulls: Vec<data.Pull> = [],
+    needs: Option<data.Needs> = .None,
+) -> data.CardRow {
+    data.CardRow {
+        id: id(n)
+        board: id(board_n)
+        column: col_id(col_n)
+        order: json.Order { value: n.to_f64() }
+        title: title.clone()
+        agent: .Some(status)
+        thread: .Some(tid(thread_name))
+        can_chat
+        runtime: .Some(.T3)
+        mission: if mission_n is .Some(m) { .Some(id(m)) } else { .None }
+        parent: if parent_n is .Some(p) { .Some(id(p)) } else { .None }
+        pulls: pulls.clone()
+        needs
+    }
+}
+
+priv fn make_mission(n: u64, title: str, phase: data.Phase, mate_thread: Option<str> = .Some("t-mate")) -> data.MissionRow {
+    let m = data.Mission {
+        id: id(n)
+        title: title.clone()
+        goal: "Ship $title"
+        phase
+        mate: if mate_thread is .Some(t) { .Some(json.keep(data.Coordinator { started_at: NOW, thread_id: tid(t), runtime: .Some(.T3) })) } else { .None }
+    }
+    data.MissionRow { done: 1, cards: 3, mission: m }
+}
+
+priv fn sample_pull(num: u64, checks: data.PrChecks) -> data.Pull {
+    data.Pull { number: num, title: "PR #$num", url: "https://github.com/acme/harbour/pull/$num", state: .Open, checks, review: .None }
+}
+
+priv struct Shown { s: Graph, t: kit.Theme }
+priv struct Rig { a: Shown, w: ui.Scene<In> }
+
+priv fn draw_shown(a: Shown, mut v: ui.View<In>) {
+    v.stack("window", ui.Box.fill()) { mut v =>
+        draw(mut v, "graph", a.s, a.t)
+        draw_over(mut v, "over", a.s, a.t)
+    }
+}
+
+priv fn make_rig(t: kit.Theme, width: f32 = 1200.0, height: f32 = 900.0) -> Rig {
+    let at = ui.key("window")
+    let s = Graph.new(at.child("graph"), at.child("over"))
+    s.sized(width)
+    s.look(NOW)
+    let w = ui.Scene.open<In>(16384, width, height)
+    w.prefer(.Instant)
+    let r = Rig { a: Shown { s, t: t.clone() }, w }
+    r.settle()
+    r
+}
+
+priv fn Rig.settle(mut r: Rig) {
+    hands.settle(mut r.a, mut r.w, draw_shown, { mut a, w => a.s.measured(w, 0) })
+}
+
+priv fn hear(mut a: Shown, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
+    a.s.on(move m, mut cmds)
+    cmds
+}
+
+priv fn Rig.step(mut r: Rig, move m: In) {
+    let cmds = ui.Cmds.new<In>()
+    r.a.s.on(move m, mut cmds)
+    r.settle()
+}
+
+priv fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } {
+    for ev in hands.press(r.w, name) { r.w.input_with(mut r.a, ev, draw_shown, hear) }
+    r.settle()
+}
+
+priv fn Rig.says(r: Rig, words: str) -> bool { hands.says(r.w).contains(hands.spoken(words)) }
+
+/// Populates a realistic two-board fleet with Captain, Minion, Mission Mates, Workers, Subtasks,
+/// a delegated child T3 thread, a done card, and two unlinked T3 threads (one with a child thread).
+priv fn populate_fleet(mut s: Graph) {
+    let harbour_boards = data.BoardsPage {
+        boards: [
+            make_board_row(1, "Harbour", 4),
+            make_board_row(2, "Garden", 2),
+            make_board_row(3, "Archive", 0, true),
+            make_board_row(4, "Reviews", 1, false, .Some(.NeedsReview)),
+        ]
+    }
+    s.take(.Boards, .Boards(harbour_boards))
+
+    let harbour_cards: Vec<data.CardRow> = [
+        make_card(10, 1, "Build topology layout", .Running, "t-worker-1", .Some(50), .None, 2, true, [sample_pull(42, .Passing)]),
+        make_card(11, 1, "Polish vector curves", .Waiting, "t-worker-2", .Some(50), .Some(10), 2, true, [], .Some(.Answer)),
+        make_card(12, 1, "Direct chore card", .Idle, "t-worker-3", .None, .None, 2, false, [sample_pull(43, .Failing)]),
+        make_card(13, 1, "Old shipped fix", .Completed, "t-worker-done", .None, .None, 3, true),
+    ]
+    let harbour_seats: Vec<data.SeatRow> = [
+        data.SeatRow { seat: .Captain, status: .Some(.Idle) },
+        data.SeatRow { seat: .Minion, status: .Some(.Running) },
+        data.SeatRow { seat: .MissionMate(id(50)), status: .Some(.Running) },
+    ]
+    s.take(.Board(id(1)), .Board(make_board_page(1, "Harbour", harbour_cards, harbour_seats, .Some("t-cap-1"), .Some("t-min-1"), .Some("proj-harbour"))))
+    s.take(.Missions(id(1)), .Missions(data.MissionsPage { missions: [make_mission(50, "Agent Topology", .Build, .Some("t-mate-50")), make_mission(51, "Finished Mission", .Done, .Some("t-mate-51"))] }))
+
+    let garden_cards: Vec<data.CardRow> = [
+        make_card(20, 2, "Water the beds", .Idle, "t-garden-1", .None, .None, 2, true),
+    ]
+    let garden_seats: Vec<data.SeatRow> = [data.SeatRow { seat: .Captain, status: .Some(.Idle) }]
+    s.take(.Board(id(2)), .Board(make_board_page(2, "Garden", garden_cards, garden_seats, .Some("t-cap-2"), .None, .Some("proj-garden"))))
+    s.take(.Missions(id(2)), .Missions(data.MissionsPage {}))
+
+    // Unlinked T3 threads + delegated child thread of t-worker-1 + child of an unlinked thread.
+    let unlinked_main = data.Thread { id: tid("t-free-1"), runtime: .T3, status: .Running, title: "Prototype dark shaders", project: .Some(pid("proj-harbour")) }
+    let unlinked_done = data.Thread { id: tid("t-free-done"), runtime: .T3, status: .Completed, title: "Old brainstorm", settled: true }
+    let delegated = data.Thread { id: tid("t-sub-1"), parent: .Some(tid("t-worker-1")), runtime: .T3, status: .Running, title: "Audit bezier math" }
+    let unlinked_child = data.Thread { id: tid("t-free-child"), parent: .Some(tid("t-free-1")), runtime: .T3, status: .Waiting, title: "Check Metal stroke limit" }
+
+    s.take(.Importable { from: .Threads { project: .None }, board: .None }, .Own(.Importable([
+        data.Importable { what: .Thread(unlinked_main.clone()), project: "Harbour" },
+        data.Importable { what: .Thread(unlinked_done.clone()), project: "Misc" },
+    ])))
+    s.take(.Sources(.Threads { project: .None }), .Threads([unlinked_main, unlinked_done, delegated, unlinked_child]))
+}
+
+test "hierarchy builds Captain -> Minion & Mission Mates -> Workers -> Subtasks -> Delegated T3 Threads with deterministic tiers" {
+    let r = make_rig(kit.Theme.new(.Dark))
+    populate_fleet(mut r.a.s)
+    let topo = r.a.s.topology
+    // Harbour + Garden shown; Archive (completed) and Reviews (review board) omitted under ActiveOnly.
+    assert topo.total_boards == 2 && topo.trees.len() == 2
+    let harbour = topo.trees[0]
+    assert harbour.board_name == "Harbour"
+    // Captain (tier 0), Minion (1), Mission Mate 50 (1), Direct Worker 12 (1), Mission Worker 10 (2), Subtask 11 (3), Delegated T3 thread (3).
+    assert harbour.nodes.len() == 7
+    assert harbour.hidden_done == 2 // card 13 (done) + mission 51 (done)
+
+    let cap = harbour.nodes.find({ n => n.kind == .Board }) ?? { assert false; return }
+    let minion = harbour.nodes.find({ n => n.kind == .Minion }) ?? { assert false; return }
+    let mate = harbour.nodes.find({ n => n.kind == .MissionMate }) ?? { assert false; return }
+    let w1 = harbour.nodes.find({ n => n.id == "card-${id<base.of.Card>(10).text()}" }) ?? { assert false; return }
+    let sub = harbour.nodes.find({ n => n.id == "card-${id<base.of.Card>(11).text()}" }) ?? { assert false; return }
+    let direct = harbour.nodes.find({ n => n.id == "card-${id<base.of.Card>(12).text()}" }) ?? { assert false; return }
+    let child_t3 = harbour.nodes.find({ n => n.id == "thread-t-sub-1" }) ?? { assert false; return }
+
+    // Parentage and tiers.
+    assert cap.tier == 0 && minion.tier == 1 && mate.tier == 1 && direct.tier == 1
+    assert w1.parent_id == .Some(mate.id.clone()) && w1.tier == 2
+    assert sub.parent_id == .Some(w1.id.clone()) && sub.tier == 3
+    assert child_t3.parent_id == .Some(w1.id.clone()) && child_t3.tier == 3
+    // Monotonic X positions by tier, and edges connect right port to left port.
+    assert cap.x < mate.x && mate.x < w1.x && w1.x < child_t3.x
+    for e in harbour.edges {
+        let a = harbour.nodes.find({ n => n.id == e.from_id }) ?? { assert false; return }
+        let b = harbour.nodes.find({ n => n.id == e.to_id }) ?? { assert false; return }
+        assert e.from_x == a.x + a.w && e.to_x == b.x
+    }
+    // Active flow propagates from running leaf all the way up Captain -> Mate -> Worker -> Child T3, while idle direct worker branch is quiet.
+    let e_cap_mate = harbour.edges.find({ e => e.from_id == cap.id && e.to_id == mate.id }) ?? { assert false; return }
+    let e_mate_w1 = harbour.edges.find({ e => e.from_id == mate.id && e.to_id == w1.id }) ?? { assert false; return }
+    let e_w1_t3 = harbour.edges.find({ e => e.from_id == w1.id && e.to_id == child_t3.id }) ?? { assert false; return }
+    let e_cap_direct = harbour.edges.find({ e => e.from_id == cap.id && e.to_id == direct.id }) ?? { assert false; return }
+    assert e_cap_mate.is_active && e_mate_w1.is_active && e_w1_t3.is_active && e_w1_t3.is_delegated
+    assert !e_cap_direct.is_active
+    // Model pills & PR chips populated.
+    assert cap.model == "claude-opus-5-5" && minion.model == "claude-sonnet-5-5" && w1.model == "codex-5"
+    assert w1.pr is .Some(p) && p.number == 42 && p.checks == .Passing
+    assert direct.pr is .Some(p2) && p2.number == 43 && p2.checks == .Failing
+}
+
+test "multi-board project filter and Active only vs Include Done toggle update topology cleanly" {
+    let r = make_rig(kit.Theme.new(.Dark))
+    populate_fleet(mut r.a.s)
+    assert r.a.s.topology.total_boards == 2 && r.a.s.topology.hidden_done == 3 // card 13, mission 51, unlinked_done
+
+    // Switch to Include Done -> Archive board, done card, done mission, and settled unlinked thread appear.
+    r.step(.Scope { pick: kit.Pick { ix: 1, focus: .None } })
+    assert r.a.s.scope == .IncludeDone && r.a.s.topology.total_boards == 3 && r.a.s.topology.hidden_done == 0
+    assert r.a.s.topology.trees[0].nodes.any({ n => n.title == "Old shipped fix" })
+    assert r.a.s.topology.unlinked.any({ u => u.thread.id == tid("t-free-done") })
+
+    // Filter to Garden only -> 1 board, Harbour unlinked thread excluded because project mismatches.
+    r.step(.SelectProject(.Some(id(2))))
+    assert r.a.s.topology.total_boards == 1 && r.a.s.topology.trees[0].board_name == "Garden"
+    assert !r.a.s.topology.unlinked.any({ u => u.thread.id == tid("t-free-1") })
+
+    // Back to All boards + Active only.
+    r.step(.SelectProject(.None))
+    r.step(.Scope { pick: kit.Pick { ix: 0, focus: .None } })
+    assert r.a.s.topology.total_boards == 2
+}
+
+test "unlinked T3 threads exclude owned/delegated threads, preserve nesting, and link to board or card via Agent.Import" {
+    let r = make_rig(kit.Theme.new(.Dark))
+    populate_fleet(mut r.a.s)
+    // Add an unattached card on Harbour so "Attach to <card>" appears in the link menu too.
+    let p = r.a.s.pages[0].clone()
+    p.cards.push(data.CardRow { id: id(99), board: id(1), column: col_id(1), order: json.Order { value: 99.0 }, title: "Wire T3 links" })
+    r.a.s.take(.Board(id(1)), .Board(p))
+    r.settle()
+
+    // Only t-free-1 (with nested child t-free-child) is unlinked; t-sub-1 is delegated under Harbour and NOT duplicated in unlinked.
+    assert r.a.s.topology.unlinked.len() == 1
+    assert r.a.s.topology.unlinked[0].thread.id == tid("t-free-1")
+    assert r.a.s.topology.unlinked[0].children.len() == 1 && r.a.s.topology.unlinked[0].children[0].thread.id == tid("t-free-child")
+    assert r.says("Unlinked T3 Agents") && r.says("Prototype dark shaders") && r.says("Check Metal stroke limit")
+
+    // Open Link menu and pick "New card on Harbour" (first choice because project matches Harbour).
+    let choices = r.a.s.choices_for(r.a.s.topology.unlinked[0].thread)
+    assert choices.len() >= 3 && choices[0].label == "New card on Harbour" && choices[0].card.is_none()
+    assert choices.any({ c => c.card == .Some(id(99)) && c.label.contains("Wire T3 links") })
+
+    r.press("Link to Card / Board")
+    r.step(.LinkPick { what: .Pick { ix: 0 } })
+    let outs = std.mem.replace(mut r.a.s.outs, [])
+    assert outs.len() == 1
+    let .Do { n, command } = outs[0] else { assert false; return }
+    assert command == .Agent(.Import { board: id(1), thread: tid("t-free-1"), card: .None, column: .None, ticket: .None, hands_off: true })
+
+    // Engine confirms -> RefreshThreads emitted.
+    assert r.a.s.went(n, .Done)
+    assert std.mem.replace(mut r.a.s.outs, []).any({ o => o is .RefreshThreads })
+
+    // Now test linking directly to an existing card + handling engine refusal inline.
+    r.step(.OpenLinkMenu { thread: tid("t-free-child"), from: ui.Id.none() })
+    let card_ix = r.a.s.link_choices.view_of().find_index({ c => c.card == .Some(id(99)) }) ?? { assert false; return }
+    r.step(.LinkPick { what: .Pick { ix: card_ix } })
+    let outs2 = std.mem.replace(mut r.a.s.outs, [])
+    let .Do { n: n2, command: cmd2 } = outs2[0] else { assert false; return }
+    assert cmd2 == .Agent(.Import { board: id(1), thread: tid("t-free-child"), card: .Some(id(99)), column: .None, ticket: .None, hands_off: true })
+    assert r.a.s.went(n2, .Refused(data.Refused { why: "That thread is already attached." }))
+    r.settle()
+    assert r.says("That thread is already attached.")
+}
+
+test "hover lineage highlights exact ancestors and descendants, and cyclic threads terminate safely" {
+    let r = make_rig(kit.Theme.new(.Dark))
+    populate_fleet(mut r.a.s)
+    let harbour = r.a.s.topology.trees[0]
+    let cap_id = "board-${id<base.of.Board>(1).text()}"
+    let mate_id = "mate-${id<base.of.Mission>(50).text()}"
+    let w1_id = "card-${id<base.of.Card>(10).text()}"
+    let sub_id = "card-${id<base.of.Card>(11).text()}"
+    let direct_id = "card-${id<base.of.Card>(12).text()}"
+    let t3_id = "thread-t-sub-1"
+
+    let lin = lineage_of(harbour.nodes, harbour.edges, w1_id)
+    assert lin.contains(cap_id) && lin.contains(mate_id) && lin.contains(w1_id) && lin.contains(sub_id) && lin.contains(t3_id)
+    assert !lin.contains(direct_id)
+
+    // Hover sets active_node, leaving restores selected fallback.
+    r.step(.Select(.Some(mate_id.clone())))
+    assert r.a.s.active_node() == .Some(mate_id.clone())
+    r.step(.Hover(.Some(w1_id.clone())))
+    assert r.a.s.active_node() == .Some(w1_id.clone())
+    r.step(.Hover(.None))
+    assert r.a.s.active_node() == .Some(mate_id)
+
+    // Cycle safety: A -> B -> A must terminate cleanly without panic.
+    let cyclic = build_topology(TopologySource {
+        boards: data.BoardsPage { boards: [make_board_row(1, "Loop")] }
+        threads: [
+            data.Thread { id: tid("a"), parent: .Some(tid("b")), runtime: .T3, status: .Running, title: "A" },
+            data.Thread { id: tid("b"), parent: .Some(tid("a")), runtime: .T3, status: .Running, title: "B" },
+        ]
+        now: NOW
+    })
+    assert cyclic.total_boards == 1
+}
+
+test "Dark, Light, Blood, and Hemo render without dropped strokes, and living veins pulse ONLY on Blood/Hemo active branches (0% idle GPU otherwise)" {
+    let blood_src = kit.built_in_theme("blood") ?? { assert false; return }
+    let hemo_src = kit.built_in_theme("hemo") ?? { assert false; return }
+    let themes: Vec<(str, kit.Theme, bool, bool)> = [
+        ("Classic Dark", kit.Theme.new(.Dark), false, false),
+        ("Classic Light", kit.Theme.new(.Light), false, false),
+        ("Blood Dark active", kit.Theme.of(blood_src.palette(.Dark), .Mac, kit.Zoom.actual(), false, true), false, true),
+        ("Blood Dark effects off", kit.Theme.of(blood_src.palette(.Dark), .Mac, kit.Zoom.actual(), false, false), false, false),
+        ("Blood Dark Reduce Motion", kit.Theme.of(blood_src.palette(.Dark), .Mac, kit.Zoom.actual(), false, true), true, false),
+        ("Blood Light active", kit.Theme.of(blood_src.palette(.Light), .Mac, kit.Zoom.actual(), false, true), false, true),
+        ("Hemo Dark active", kit.Theme.of(hemo_src.palette(.Dark), .Mac, kit.Zoom.actual(), false, true), false, true),
+        ("Hemo Light active", kit.Theme.of(hemo_src.palette(.Light), .Mac, kit.Zoom.actual(), false, true), false, true),
+    ]
+    for (name, theme, less_motion, expect_drift) in themes {
+        let r = make_rig(theme)
+        r.a.s.less_motion = less_motion
+        populate_fleet(mut r.a.s)
+        r.settle()
+        let use = hands.CanvasUse.of(r.w)
+        std.test.assert_eq("$name lost strokes", use.lost, false)
+        assert use.strokes > 0
+        let has_drift = r.w.slab.v.decl.canvases.any({ c => c.drifts })
+        std.test.assert_eq("$name drifts", has_drift, expect_drift)
+        assert r.says("Agent Topology") && r.says("Build topology layout")
+    }
+
+    // Blood Dark with ZERO active running agents -> 0% idle GPU (no drifting canvases!).
+    let r_idle = make_rig(kit.Theme.of(blood_src.palette(.Dark), .Mac, kit.Zoom.actual(), false, true))
+    r_idle.a.s.take(.Boards, .Boards(data.BoardsPage { boards: [make_board_row(2, "Garden", 1)] }))
+    r_idle.a.s.take(.Board(id(2)), .Board(make_board_page(2, "Garden", [make_card(20, 2, "Quiet card", .Idle, "t-q")], [data.SeatRow { seat: .Captain, status: .Some(.Idle) }])))
+    r_idle.a.s.take(.Missions(id(2)), .Missions(data.MissionsPage {}))
+    r_idle.settle()
+    assert !hands.CanvasUse.of(r_idle.w).lost
+    assert !r_idle.w.slab.v.decl.canvases.any({ c => c.drifts })
+}
+
+test "clicking nodes emits exact navigation targets, and loading, empty, and error states render clearly" {
+    // 1. Loading & disconnected states.
+    let r = make_rig(kit.Theme.new(.Dark))
+    assert r.says("Opening Agent Topology")
+    r.a.s.apart = "Engine stopped"
+    r.settle()
+    assert r.says("Clawban's engine isn't connected")
+
+    // 2. Empty state when no boards exist.
+    r.a.s.apart = ""
+    r.a.s.take(.Boards, .Boards(data.BoardsPage {}))
+    r.settle()
+    assert r.says("No boards yet") && r.says("Add Project")
+
+    // 3. T3 thread read error renders inline with Retry.
+    assert r.a.s.misses(.Importable { from: .Threads { project: .None }, board: .None }, "T3 Code is closed.")
+    r.settle()
+    assert r.says("Couldn't read T3 threads") && r.says("Retry")
+
+    // 4. Node clicks emit Captain, MissionMate, CardChat, and CardDetail targets.
+    populate_fleet(mut r.a.s)
+    r.settle()
+    r.press("CAPTAIN: Harbour")
+    r.press("MISSION MATE: Agent Topology")
+    r.press("WORKER: Build topology layout")
+    r.press("WORKER: Direct chore card")
+    let targets: Vec<NodeTarget> = [t.clone() for out in std.mem.replace(mut r.a.s.outs, []) if out is .Open(t)]
+    assert targets == [
+        .Captain { board: id(1) },
+        .MissionMate { board: id(1), mission: id(50) },
+        .CardChat { board: id(1), card: id(10) },
+        .CardDetail { board: id(1), card: id(12) },
+    ]
+}

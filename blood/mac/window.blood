@@ -42,6 +42,7 @@ pub struct Window {
     bridge: screens.bridge.Bridge
     home: AtHome
     work: AtWork, memory: AtMemory
+    graph: AtGraph
     command: AtCommand
     hears: AtVoice = AtVoice {}
     tryit: TryIt = TryIt {}
@@ -146,7 +147,7 @@ fn Window.new() -> Window {
     let side = sidebar.Sidebar.new(at.child("left").child("sidebar"), ui.key("mac").child("over").child("above"))
     side.on = .Home
     side.beside = at.child("rest").child("bar").child("nav").child("beside")
-    Window { side, home: AtHome.new(at), work: AtWork.new(at), memory: AtMemory.new(at), command: AtCommand.new(), chats: Chats.new(panel.room_id()), cards: Cards.new(at), card: CardHere.new(at.child("rest").child("middle")), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), canvases: Canvases.new(panel.room_id()), yard: new_yard(panel.at), workshop: WorkshopHere.new(at), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT), orders: [.Show([.Boards, .NeedsYou, .Connections, .Settings, .Before, .Health])] }
+    Window { side, home: AtHome.new(at), work: AtWork.new(at), memory: AtMemory.new(at), graph: AtGraph.new(at), command: AtCommand.new(), chats: Chats.new(panel.room_id()), cards: Cards.new(at), card: CardHere.new(at.child("rest").child("middle")), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), canvases: Canvases.new(panel.room_id()), yard: new_yard(panel.at), workshop: WorkshopHere.new(at), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT), orders: [.Show([.Boards, .NeedsYou, .Connections, .Settings, .Before, .Health])] }
 }
 
 /// Beside Home in the sidebar stands what waits on the user now, the same number as on the Dock and in the menu bar.
@@ -328,7 +329,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
             }
             if it.read is .Debug(_) { w.debug = .None }
             // The page or the sheet that asked says it.
-            if is_making || w.card.asks.contains(it.read) || (w.on_queue() && w.queue.screen.refused(it.read, in_one(refusal(it.why)))) || w.pulls.misses(it) { return .None }
+            if is_making || w.card.asks.contains(it.read) || (w.on_queue() && w.queue.screen.refused(it.read, in_one(refusal(it.why)))) || w.pulls.misses(it) || w.graph_misses(it) { return .None }
             if it.read is .Card(id) && w.goal == .Some(.Card(id)) { w.goal = .None }
             if it.read is .Mission(id) {
                 // The user may be on the way to somewhere else by now.
@@ -403,6 +404,7 @@ fn Window.read(mut w: Window) {
     if on is .Some(board) && (w.panel.has_captain() || w.panel.left.open || w.panel.left.filter_mission.is_some()) { reads.push(.Missions(board)) }
     if w.side.on is .Home { for one in w.home.screen.reads() { if !reads.contains(one) { reads.push(one.clone()) } } }
     if w.side.on is .Work { for one in w.work.screen.reads() { if !reads.contains(one) { reads.push(one.clone()) } } }
+    if w.side.on is .Graph { for one in w.graph.screen.reads() { if !reads.contains(one) { reads.push(one.clone()) } } }
     for one in w.memory_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     // Its rows come with what waits, which is there already.
     if w.side.on is .Bridge { for one in w.bridge.reads() { if one != .Bridge && !reads.contains(one) { reads.push(one.clone()) } } }
@@ -579,12 +581,19 @@ fn Window.place(w: Window) -> str {
         .Work => "work"
         .Bridge => "bridge"
         .Pulls => "pulls"
+        .Graph => "graph"
         _ => if w.on is .Some(board) { "board ${board.text()} ${w.on_queue()} ${w.has_yard()}" } else { "" }
     }
 }
 
 fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     kit.ground(mut v, t)
+    if !(w.side.on is .Workshop) && !w.tryit.full && !w.is_asked() {
+        v.key(.Char { ch: '1' }, ui.Mods { cmd: true }, .Do { it: .Home })
+        v.key(.Char { ch: '2' }, ui.Mods { cmd: true }, .Do { it: .Work })
+        v.key(.Char { ch: '3' }, ui.Mods { cmd: true }, .Do { it: .PullRequests })
+        v.key(.Char { ch: '4' }, ui.Mods { cmd: true }, .Do { it: .Graph })
+    }
     v.row("screens", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: t.page() }) }) { mut v =>
         if !w.tryit.full { v.scope("left", { move what: sidebar.In => Msg.Side { what: move what } }) { mut v => sidebar.draw(mut v, "sidebar", w.side, t) } }
         v.col("rest", ui.Box.fill()) { mut v =>
@@ -595,7 +604,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
             if older_line(w.before) is .Some(b) { draw_banner(b, t, mut v) }
             // The panel beside a board has its own, as it stays while the board turns.
             let (fade, plain) = (w.fade.style(w.place(), v.now_ns), ui.Style {})
-            let is_board = !w.diagnosing.is_open() && !w.tryit.full && !(w.side.on is .Home | .Work | .Bridge | .Pulls | .Workshop) && !w.on_queue()
+            let is_board = !w.diagnosing.is_open() && !w.tryit.full && !(w.side.on is .Home | .Work | .Bridge | .Pulls | .Graph | .Workshop) && !w.on_queue()
             // Only a width slides. If the places did too, a drawing meanwhile would have a panel trail behind the board's edge.
             v.row("middle", ui.Box { w: .Fill, h: .Fill, snap: true, style: v.style(if is_board { plain } else { fade }) }) { mut v =>
                 if w.diagnosing.is_open() { return draw_diagnostics(w, t, mut v) }
@@ -605,6 +614,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
                 if w.side.on is .Bridge { return v.scope("bridge", { move what: screens.bridge.In => Msg.Bridge { what: move what } }) { mut v => screens.bridge.draw(mut v, "all", w.bridge, t) } }
                 if w.side.on is .Workshop { return draw_stage(w, t, mut v) }
                 if w.side.on is .Pulls { return draw_reviews(w, t, mut v) }
+                if w.side.on is .Graph { return draw_graph(w, t, mut v) }
                 if w.on_queue() { draw_pulls(w, t, mut v) } else if !w.has_yard() {
                     v.col("board", ui.Box { w: .Fill, h: .Fill, style: v.style(fade) }) { mut v =>
                         draw_banners(w, t, mut v)
@@ -626,6 +636,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     if w.page is .Some(_) { v.scope("lists", { move what: screens.board.In => Msg.Cards { what: move what } }) { mut v => screens.board.draw_over(mut v, "all", w.cards.screen, t) } }
     draw_inbox_over(w, t, mut v)
     if w.side.on is .Work { draw_work_over(w, t, mut v) }
+    if w.side.on is .Graph { draw_graph_over(w, t, mut v) }
     if w.side.on is .Workshop || w.tryit.has_sheet(w.workshop) { v.scope("workshop_over", { move what: screens.workshop.In => Msg.Workshop { what: move what } }) { mut v => screens.workshop.draw_over(mut v, "sheet", w.workshop.screen, t) } }
     draw_page_over(w, t, mut v)
     draw_canvases_over(w, t, mut v)

@@ -1,0 +1,865 @@
+/// Pure topology and layered tree layout model for the Agent Topology Graph.
+/// Builds deterministic per-board hierarchy trees (Board/Captain -> Minion & Mission Mates -> Worker Card Agents -> Linked/Child T3 Threads),
+/// computes active-branch flow and hover/select lineage sets, and collects unlinked T3 threads for the link rail.
+namespace screens.graph
+
+/// Geometry of node cards and layered tiers at 100% zoom.
+pub const NODE_W: f32 = 232.0
+pub const NODE_H: f32 = 76.0
+pub const GAP_X: f32 = 64.0
+pub const GAP_Y: f32 = 14.0
+pub const PAD_X: f32 = 20.0
+pub const PAD_Y: f32 = 18.0
+/// Hard recursion / lineage depth cap against cyclic or malformed parent references.
+pub const MAX_DEPTH: u32 = 6
+
+/// Which nodes are included in the topology.
+@derive(Copy, Eq, Show) pub enum Scope { ActiveOnly, IncludeDone }
+
+/// What role a node plays in Clawban's orchestration hierarchy.
+@derive(Copy, Eq, Show) pub enum NodeKind { Board, Minion, MissionMate, Worker, Thread }
+
+pub fn NodeKind.eyebrow(kind: NodeKind) -> str {
+    match kind {
+        .Board => "CAPTAIN"
+        .Minion => "MINION"
+        .MissionMate => "MISSION MATE"
+        .Worker => "WORKER"
+        .Thread => "T3 THREAD"
+    }
+}
+
+pub fn NodeKind.icon(kind: NodeKind) -> str {
+    match kind {
+        .Board => "crown"
+        .Minion => "cpu"
+        .MissionMate => "flag"
+        .Worker => "terminal"
+        .Thread => "bubble.left.and.bubble.right"
+    }
+}
+
+/// Live operational status of a node in the fleet topology.
+@derive(Copy, Eq, Show) pub enum NodeStatus { Running, NeedsInput, Failed, PrOpen, Idle, Done, Unseated }
+
+pub fn NodeStatus.is_active(status: NodeStatus) -> bool { status is .Running }
+pub fn NodeStatus.is_done(status: NodeStatus) -> bool { status is .Done }
+
+pub fn NodeStatus.tone(status: NodeStatus) -> kit.Tone {
+    match status {
+        .Running => .Live
+        .NeedsInput => .Amber
+        .Failed => .Red
+        .PrOpen => .Blue
+        .Idle => .TextDim
+        .Done => .Purple
+        .Unseated => .TextFaint
+    }
+}
+
+pub fn NodeStatus.text_tone(status: NodeStatus) -> kit.Tone {
+    match status {
+        .Running => .Live
+        .NeedsInput => .AmberText
+        .Failed => .RedText
+        .PrOpen => .Blue
+        .Idle => .TextDim
+        .Done => .Purple
+        .Unseated => .TextFaint
+    }
+}
+
+/// Compact pull request chip displayed on worker or thread nodes.
+@derive(Eq) pub struct PrChip {
+    pub number: u64
+    pub label: str
+    pub checks: data.PrChecks
+    pub state: data.PrState
+    pub url: str
+}
+
+/// Where clicking a node navigates in Clawban.
+@derive(Eq) pub enum NodeTarget {
+    Captain { board: base.Id<base.of.Board> }
+    Minion { board: base.Id<base.of.Board> }
+    MissionMate { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }
+    CardChat { board: base.Id<base.of.Board>, card: base.Id<base.of.Card> }
+    CardDetail { board: base.Id<base.of.Board>, card: base.Id<base.of.Card> }
+    Thread { thread: base.TextId<base.of.Thread>, linked_card: Option<base.Id<base.of.Card>>, project: str }
+}
+
+/// One positioned node in a board's layered topology tree.
+@derive(Eq) pub struct GraphNode {
+    pub id: str
+    pub parent_id: Option<str> = .None
+    pub board_id: Option<base.Id<base.of.Board>> = .None
+    pub kind: NodeKind
+    pub tier: u32 = 0
+    pub title: str
+    pub subtitle: str = ""
+    pub status: NodeStatus
+    pub status_label: str
+    pub model: str = ""
+    pub pr: Option<PrChip> = .None
+    pub target: NodeTarget
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub w: f32 = NODE_W
+    pub h: f32 = NODE_H
+}
+
+/// One directed connector edge from a parent tier to a child tier.
+@derive(Eq) pub struct GraphEdge {
+    pub from_id: str
+    pub to_id: str
+    pub from_tier: u32 = 0
+    pub to_tier: u32 = 1
+    pub from_x: f32 = 0.0
+    pub from_y: f32 = 0.0
+    pub to_x: f32 = 0.0
+    pub to_y: f32 = 0.0
+    /// True when the destination node or any descendant is actively running (drives directional highlight and Blood/Hemo veins).
+    pub is_active: bool = false
+    /// True when the destination node or any descendant is waiting for user input.
+    pub is_waiting: bool = false
+    /// True for delegated child T3 thread edges.
+    pub is_delegated: bool = false
+}
+
+/// One board's complete laid-out hierarchy tree.
+@derive(Eq) pub struct BoardTree {
+    pub board_id: base.Id<base.of.Board>
+    pub board_name: str
+    pub symbol: str
+    pub nodes: Vec<GraphNode> = []
+    pub edges: Vec<GraphEdge> = []
+    pub width: f32 = 0.0
+    pub height: f32 = 0.0
+    pub running: u64 = 0
+    pub waiting: u64 = 0
+    pub workers: u64 = 0
+    pub threads: u64 = 0
+    pub hidden_done: u64 = 0
+}
+
+/// A live T3 thread not yet attached to any board, card, or coordinator.
+@derive(Eq) pub struct UnlinkedThread {
+    pub id: str
+    pub thread: data.Thread
+    pub project: str
+    pub status: NodeStatus
+    pub status_label: str
+    pub model: str
+    pub pr: Option<PrChip> = .None
+    pub children: Vec<UnlinkedThread> = []
+}
+
+/// Full fleet topology across all visible boards plus the unlinked T3 agents rail.
+@derive(Eq) pub struct Topology {
+    pub trees: Vec<BoardTree> = []
+    pub unlinked: Vec<UnlinkedThread> = []
+    pub total_boards: u64 = 0
+    pub total_running: u64 = 0
+    pub total_waiting: u64 = 0
+    pub total_workers: u64 = 0
+    pub total_unlinked: u64 = 0
+    pub hidden_done: u64 = 0
+}
+
+/// Inputs required to build a topology snapshot.
+pub struct TopologySource {
+    pub boards: data.BoardsPage = data.BoardsPage {}
+    pub pages: Vec<data.BoardPage> = []
+    pub missions: Vec<(base.Id<base.of.Board>, data.MissionsPage)> = []
+    pub needs: data.NeedsYouPage = data.NeedsYouPage {}
+    pub importable: Vec<data.Importable> = []
+    pub threads: Vec<data.Thread> = []
+    pub project: Option<base.Id<base.of.Board>> = .None
+    pub scope: Scope = .ActiveOnly
+    pub now: base.Moment = base.Moment { ms: 0 }
+}
+
+/// A merged thread entry combining `Importable` metadata (project title, on-card link) and raw `Thread` lineage.
+priv struct KnownThread {
+    thread: data.Thread
+    project: str
+    on: Option<data.OnCard>
+}
+
+/// Builds the deterministic fleet topology across all visible boards and collects unlinked T3 threads.
+pub fn build_topology(src: TopologySource) -> Topology {
+    let out = Topology {}
+    let (need_cards, need_missions) = waiting_sets(src.needs, src.now)
+    let all_threads = merge_threads(src.importable, src.threads)
+    // Track every thread key owned by ANY board (even filtered-out boards) so they never appear as unlinked.
+    let owned_threads: Set<str> = collect_all_owned_threads(src.boards, src.pages, src.missions, all_threads)
+    // Per-board thread_key -> graph node id map for attaching delegated child T3 threads to the right parent.
+    let node_by_thread: Map<str, (base.Id<base.of.Board>, str)> = Map.new()
+
+    let visible = visible_boards(src.boards, src.project, src.scope)
+    let trees: Vec<BoardTree> = []
+    for row in visible {
+        let page = find_board_page(src.pages, row.id)
+        let mission_page = find_missions_page(src.missions, row.id)
+        let tree = build_board_tree(row, page, mission_page, src.boards.agents, need_cards, need_missions, src.scope, src.now, mut node_by_thread)
+        trees.push(tree)
+    }
+
+    // Attach linked / delegated child T3 threads into their parent's board tree.
+    let attached_keys: Set<str> = Set.new()
+    attach_child_threads(all_threads, src.scope, mut node_by_thread, mut trees, mut attached_keys)
+
+    // Lay out each board tree deterministically and compute active-branch flow + counts.
+    for tree in mut trees {
+        layout_tree(mut tree)
+        compute_flow_and_counts(mut tree)
+        out.total_running += tree.running
+        out.total_waiting += tree.waiting
+        out.total_workers += tree.workers
+        out.hidden_done += tree.hidden_done
+    }
+
+    // Collect unlinked T3 threads (respecting project filter if a single board has a matching T3 project).
+    let project_filter: Option<base.TextId<base.of.Project>> = if src.project is .Some(bid) {
+        if find_board_page(src.pages, bid) is .Some(p) && p.board.t3 is .Some(t3) { .Some(t3.value.project_id.clone()) } else { .None }
+    } else { .None }
+    let (unlinked, unlinked_hidden) = build_unlinked(all_threads, owned_threads, attached_keys, project_filter, src.scope)
+    out.total_boards = trees.len()
+    out.total_unlinked = count_unlinked(unlinked)
+    out.hidden_done += unlinked_hidden
+    out.trees = trees
+    out.unlinked = unlinked
+    out
+}
+
+/// Computes the full ancestor + self + descendant lineage set for `active` in a board tree.
+pub fn lineage_of(nodes: [GraphNode], edges: [GraphEdge], active: str) -> Set<str> {
+    let result: Set<str> = Set.new()
+    if active == "" || !nodes.any({ n => n.id == active }) { return result }
+    let _ = result.insert(active.clone())
+
+    // Walk ancestors up to the root (cycle-safe, bounded by node count).
+    let parent_of: Map<str, str> = Map.new()
+    for n in nodes { if n.parent_id is .Some(p) { parent_of.insert(n.id.clone(), p.clone()) } }
+    let cur = active.clone()
+    for _ in 0..nodes.len() {
+        let .Some(parent) = parent_of.lookup(cur) else { break }
+        if !result.insert(parent.clone()) { break }
+        cur = parent
+    }
+
+    // Walk descendants downward (cycle-safe BFS bounded by node count).
+    let frontier: Vec<str> = [active.clone()]
+    for _ in 0..nodes.len() {
+        if frontier.is_empty() { break }
+        let next: Vec<str> = []
+        for src in frontier {
+            for e in edges {
+                if e.from_id == src && result.insert(e.to_id.clone()) { next.push(e.to_id.clone()) }
+            }
+        }
+        frontier = next
+    }
+    result
+}
+
+/// Returns true when the tree has at least one actively running edge (used to decide static vs live-vein canvas).
+pub fn BoardTree.has_active_edge(tree: BoardTree) -> bool { tree.edges.any({ e => e.is_active }) }
+
+/// Formats a compact model slug (strips `provider/` prefix when present).
+pub fn short_model(raw: str) -> str {
+    let trimmed = raw.trim()
+    if trimmed == "" { return "" }
+    let parts: Vec<str> = trimmed.split("/")
+    let last = parts[parts.len() - 1].trim()
+    if last == "" { trimmed } else { last }
+}
+
+// --- Internal topology construction ---
+
+priv fn visible_boards(page: data.BoardsPage, project: Option<base.Id<base.of.Board>>, scope: Scope) -> Vec<data.BoardRow> {
+    let out: Vec<data.BoardRow> = []
+    for b in page.boards {
+        if project is .Some(wanted) {
+            if b.id == wanted { out.push(b.clone()) }
+            continue
+        }
+        if b.today || b.review.is_some() { continue }
+        if b.completed && scope == .ActiveOnly { continue }
+        out.push(b.clone())
+    }
+    out
+}
+
+priv fn find_board_page(pages: [data.BoardPage], id: base.Id<base.of.Board>) -> Option<data.BoardPage> {
+    for p in pages { if p.board.id == id { return .Some(p.clone()) } }
+    .None
+}
+
+priv fn find_missions_page(all: [(base.Id<base.of.Board>, data.MissionsPage)], id: base.Id<base.of.Board>) -> Option<data.MissionsPage> {
+    for one in all { if one.0 == id { return .Some(one.1.clone()) } }
+    .None
+}
+
+priv fn waiting_sets(needs: data.NeedsYouPage, now: base.Moment) -> (Set<base.Id<base.of.Card>>, Set<base.Id<base.of.Mission>>) {
+    let (cards, missions): (Set<base.Id<base.of.Card>>, Set<base.Id<base.of.Mission>>) = (Set.new(), Set.new())
+    for item in needs.items {
+        if !item.waits(now) { continue }
+        match item.what {
+            .Card { row, .. } => { let _ = cards.insert(row.id) }
+            .Inbox(one) => if one.card_id is .Some(cid) { let _ = cards.insert(cid) }
+            .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } => { let _ = missions.insert(mission) }
+            .Review { .. } => ()
+        }
+    }
+    (cards, missions)
+}
+
+priv fn merge_threads(importable: [data.Importable], raw: [data.Thread]) -> Vec<KnownThread> {
+    let out: Vec<KnownThread> = []
+    let seen: Map<str, u64> = Map.new()
+    for one in importable {
+        let .Thread(t) = one.what else { continue }
+        let key = data.thread_key(t.id)
+        if seen.lookup(key).is_some() { continue }
+        seen.insert(key, out.len())
+        out.push(KnownThread { thread: t.clone(), project: one.project.clone(), on: one.on.clone() })
+    }
+    for t in raw {
+        let key = data.thread_key(t.id)
+        if seen.lookup(key) is .Some(i) {
+            if out[i].thread.parent.is_none() && t.parent.is_some() { out[i].thread.parent = t.parent.clone() }
+            if out[i].thread.pulls.is_empty() && !t.pulls.is_empty() { out[i].thread.pulls = t.pulls.clone() }
+            continue
+        }
+        seen.insert(key, out.len())
+        out.push(KnownThread { thread: t.clone(), project: "", on: .None })
+    }
+    out
+}
+
+priv fn collect_all_owned_threads(
+    boards: data.BoardsPage,
+    pages: [data.BoardPage],
+    missions: [(base.Id<base.of.Board>, data.MissionsPage)],
+    threads: [KnownThread],
+) -> Set<str> {
+    let owned: Set<str> = Set.new()
+    for card in boards.agents { if card.thread is .Some(tid) { let _ = owned.insert(data.thread_key(tid)) } }
+    for p in pages {
+        if p.board.captain is .Some(c) { let _ = owned.insert(data.thread_key(c.value.thread_id)) }
+        if p.board.minion is .Some(m) { let _ = owned.insert(data.thread_key(m.value.thread_id)) }
+        for card in p.cards { if card.thread is .Some(tid) { let _ = owned.insert(data.thread_key(tid)) } }
+    }
+    for (_, mp) in missions {
+        for row in mp.missions {
+            if row.mission.mate is .Some(m) { let _ = owned.insert(data.thread_key(m.value.thread_id)) }
+        }
+    }
+    for kt in threads {
+        if kt.on.is_some() { let _ = owned.insert(data.thread_key(kt.thread.id)) }
+    }
+    owned
+}
+
+priv fn build_board_tree(
+    row: data.BoardRow,
+    page: Option<data.BoardPage>,
+    mission_page: Option<data.MissionsPage>,
+    fallback_agents: [data.CardRow],
+    need_cards: Set<base.Id<base.of.Card>>,
+    need_missions: Set<base.Id<base.of.Mission>>,
+    scope: Scope,
+    now: base.Moment,
+    mut node_by_thread: Map<str, (base.Id<base.of.Board>, str)>,
+) -> BoardTree {
+    let tree = BoardTree { board_id: row.id, board_name: row.name.clone(), symbol: row.symbol.clone() }
+    let root_id = "board-${row.id.text()}"
+
+    // 1. Root Board / Captain node.
+    let (cap_status, cap_label, cap_model, cap_sub) = captain_meta(row, page, now)
+    if page is .Some(p) && p.board.captain is .Some(c) {
+        node_by_thread.insert(data.thread_key(c.value.thread_id), (row.id, root_id.clone()))
+    }
+    tree.nodes.push(GraphNode {
+        id: root_id.clone(), parent_id: .None, board_id: .Some(row.id), kind: .Board, tier: 0
+        title: row.name.clone(), subtitle: cap_sub, status: cap_status, status_label: cap_label, model: cap_model
+        target: .Captain { board: row.id }
+    })
+
+    // 2. Minion node (child of Captain / Board).
+    if page is .Some(p) {
+        let minion_seat = p.seats.find({ s => s.seat is .Minion })
+        if p.board.minion.is_some() || minion_seat.is_some() {
+            let (m_status, m_label) = seat_status(minion_seat, p.board.minion.is_some())
+            let minion_id = "minion-${row.id.text()}"
+            if p.board.minion is .Some(m) {
+                node_by_thread.insert(data.thread_key(m.value.thread_id), (row.id, minion_id.clone()))
+            }
+            tree.nodes.push(GraphNode {
+                id: minion_id.clone(), parent_id: .Some(root_id.clone()), board_id: .Some(row.id), kind: .Minion, tier: 1
+                title: "Minion", subtitle: "Checks & background review", status: m_status, status_label: m_label
+                model: role_model(p.board, .Minion), target: .Minion { board: row.id }
+            })
+            tree.edges.push(GraphEdge { from_id: root_id.clone(), to_id: minion_id, from_tier: 0, to_tier: 1 })
+        }
+    }
+
+    // 3. Mission Mate nodes (children of Captain / Board).
+    let mission_node_ids: Map<base.Id<base.of.Mission>, str> = Map.new()
+    let cards: Vec<data.CardRow> = if page is .Some(p) { p.cards.clone() } else { [c.clone() for c in fallback_agents if c.board == row.id] }
+    let starting: Vec<base.Id<base.of.Card>> = if page is .Some(p) { p.starting.clone() } else { [] }
+    let col_roles: Map<base.Id<base.of.Column>, data.ColumnRole> = Map.new()
+    if page is .Some(p) { for col in p.board.columns { col_roles.insert(col.value.id, col.value.role) } }
+
+    if mission_page is .Some(mp) {
+        for mrow in mp.missions {
+            let mid = mrow.mission.id
+            let has_active_card = cards.any({ c => c.mission == .Some(mid) && !card_status(c, starting.contains(c.id), col_roles.lookup(c.column), need_cards.contains(c.id), now).0.is_done() })
+            if !mrow.mission.phase.is_open() && !has_active_card {
+                if scope == .ActiveOnly {
+                    tree.hidden_done += 1
+                    continue
+                }
+            }
+            let mate_seat: Option<data.SeatRow> = if page is .Some(p) { p.seats.find({ s => s.seat == .MissionMate(mid) }) } else { .None }
+            let (st, label) = mission_status(mrow, mate_seat, need_missions.contains(mid))
+            let mate_id = "mate-${mid.text()}"
+            mission_node_ids.insert(mid, mate_id.clone())
+            if mrow.mission.mate is .Some(mate) {
+                node_by_thread.insert(data.thread_key(mate.value.thread_id), (row.id, mate_id.clone()))
+            }
+            let sub = if mrow.cards > 0 { "${mrow.mission.phase_label()} · ${mrow.done}/${mrow.cards} cards" } else { mrow.mission.phase_label() }
+            let model = if page is .Some(p) { role_model(p.board, .Captain) } else { "" }
+            tree.nodes.push(GraphNode {
+                id: mate_id.clone(), parent_id: .Some(root_id.clone()), board_id: .Some(row.id), kind: .MissionMate, tier: 1
+                title: mrow.mission.title.clone(), subtitle: sub, status: st, status_label: label, model
+                target: .MissionMate { board: row.id, mission: mid }
+            })
+            tree.edges.push(GraphEdge { from_id: root_id.clone(), to_id: mate_id, from_tier: 0, to_tier: 1 })
+        }
+    }
+
+    // 4. Worker Card Agent nodes (under Mission Mate if in a mission, or parent Card if subtask, else Captain/Board).
+    let shown_cards: Vec<(data.CardRow, NodeStatus, str)> = []
+    let card_node_ids: Map<base.Id<base.of.Card>, str> = Map.new()
+    for c in cards {
+        let is_starting = starting.contains(c.id)
+        let has_agent = c.agent.is_some() || c.thread.is_some() || is_starting
+        if !has_agent { continue }
+        let (st, label) = card_status(c, is_starting, col_roles.lookup(c.column), need_cards.contains(c.id), now)
+        if scope == .ActiveOnly && st.is_done() {
+            tree.hidden_done += 1
+            continue
+        }
+        let cid = "card-${c.id.text()}"
+        card_node_ids.insert(c.id, cid)
+        shown_cards.push((c.clone(), st, label))
+    }
+
+    for (c, st, label) in shown_cards {
+        let cid = "card-${c.id.text()}"
+        let (parent_id, tier): (str, u32) = if c.parent is .Some(pid) && card_node_ids.lookup(pid) is .Some(pnode) && pid != c.id {
+            (pnode, 3)
+        } else if c.mission is .Some(mid) && mission_node_ids.lookup(mid) is .Some(mnode) {
+            (mnode, 2)
+        } else {
+            (root_id.clone(), 1)
+        }
+        if c.thread is .Some(tid) {
+            node_by_thread.insert(data.thread_key(tid), (row.id, cid.clone()))
+        }
+        let title = if c.issue is .Some(iss) { "$iss ${c.title}" } else { c.title.clone() }
+        let sub = worker_subtitle(c)
+        let model = worker_model(c, page)
+        let pr = pr_chip_of(c.pulls)
+        let target: NodeTarget = if c.can_chat { .CardChat { board: row.id, card: c.id } } else { .CardDetail { board: row.id, card: c.id } }
+        let from_tier = if tier > 0 { tier - 1 } else { 0 }
+        tree.nodes.push(GraphNode {
+            id: cid.clone(), parent_id: .Some(parent_id.clone()), board_id: .Some(row.id), kind: .Worker, tier
+            title, subtitle: sub, status: st, status_label: label.clone(), model, pr, target
+        })
+        tree.edges.push(GraphEdge { from_id: parent_id, to_id: cid, from_tier, to_tier: tier })
+    }
+
+    tree
+}
+
+/// Attaches delegated / child T3 threads to their parent node (Captain, Minion, Mission Mate, Worker Card, or another child Thread).
+priv fn attach_child_threads(
+    all_threads: [KnownThread],
+    scope: Scope,
+    mut node_by_thread: Map<str, (base.Id<base.of.Board>, str)>,
+    mut trees: Vec<BoardTree>,
+    mut attached_keys: Set<str>,
+) {
+    // Fixed-point passes up to MAX_DEPTH so chains of delegated subagents resolve deterministically.
+    for _ in 0..MAX_DEPTH {
+        let added_any = false
+        for kt in all_threads {
+            let key = data.thread_key(kt.thread.id)
+            if attached_keys.contains(key) || node_by_thread.lookup(key).is_some() { continue }
+            let .Some(parent_tid) = kt.thread.parent else { continue }
+            let .Some((board_id, parent_node_id)) = node_by_thread.lookup(data.thread_key(parent_tid)) else { continue }
+            let .Some(ti) = trees.view_of().find_index({ t => t.board_id == board_id }) else { continue }
+            let (st, label) = thread_status(kt.thread)
+            if scope == .ActiveOnly && st.is_done() {
+                trees[ti].hidden_done += 1
+                let _ = attached_keys.insert(key)
+                continue
+            }
+            let parent_tier: u32 = if trees[ti].nodes.find({ n => n.id == parent_node_id }) is .Some(pn) { pn.tier } else { 1 }
+            let tier = std.num.min(parent_tier + 1, MAX_DEPTH)
+            let nid = "thread-${kt.thread.id.text}"
+            let linked_card: Option<base.Id<base.of.Card>> = if kt.on is .Some(on) { .Some(on.card) } else { .None }
+            trees[ti].nodes.push(GraphNode {
+                id: nid.clone(), parent_id: .Some(parent_node_id.clone()), board_id: .Some(board_id), kind: .Thread, tier
+                title: data.without_mark(kt.thread.title), subtitle: if kt.project != "" { kt.project.clone() } else { "Delegated thread" }
+                status: st, status_label: label, model: thread_model(kt.thread), pr: thread_pr_chip(kt.thread.pulls)
+                target: .Thread { thread: kt.thread.id.clone(), linked_card, project: kt.project.clone() }
+            })
+            trees[ti].edges.push(GraphEdge {
+                from_id: parent_node_id, to_id: nid.clone(), from_tier: parent_tier, to_tier: tier, is_delegated: true
+            })
+            node_by_thread.insert(key.clone(), (board_id, nid))
+            let _ = attached_keys.insert(key)
+            added_any = true
+        }
+        if !added_any { break }
+    }
+}
+
+/// Collects unlinked T3 threads not owned by any board/card/coordinator, preserving parent-child nesting among unlinked threads.
+priv fn build_unlinked(
+    all_threads: [KnownThread],
+    owned: Set<str>,
+    attached: Set<str>,
+    project_filter: Option<base.TextId<base.of.Project>>,
+    scope: Scope,
+) -> (Vec<UnlinkedThread>, u64) {
+    let candidates: Vec<KnownThread> = []
+    let hidden: u64 = 0
+    for kt in all_threads {
+        if kt.thread.runtime != .T3 { continue }
+        let key = data.thread_key(kt.thread.id)
+        if owned.contains(key) || attached.contains(key) { continue }
+        if project_filter is .Some(pid) && kt.thread.project != .Some(pid.clone()) { continue }
+        let (st, _) = thread_status(kt.thread)
+        if scope == .ActiveOnly && st.is_done() {
+            hidden += 1
+            continue
+        }
+        candidates.push(kt.clone())
+    }
+    let key_set: Set<str> = Set.new()
+    for kt in candidates { let _ = key_set.insert(data.thread_key(kt.thread.id)) }
+
+    let roots: Vec<UnlinkedThread> = []
+    for kt in candidates {
+        let has_unlinked_parent = kt.thread.parent is .Some(p) && key_set.contains(data.thread_key(p)) && !data.same_thread(p, kt.thread.id)
+        if has_unlinked_parent { continue }
+        let visited: Set<str> = Set.new()
+        roots.push(make_unlinked_node(kt, candidates, mut visited, 0))
+    }
+    (roots, hidden)
+}
+
+priv fn make_unlinked_node(kt: KnownThread, all: [KnownThread], mut visited: Set<str>, depth: u32) -> UnlinkedThread {
+    let key = data.thread_key(kt.thread.id)
+    let _ = visited.insert(key.clone())
+    let (st, label) = thread_status(kt.thread)
+    let children: Vec<UnlinkedThread> = []
+    if depth < MAX_DEPTH {
+        for other in all {
+            let okey = data.thread_key(other.thread.id)
+            if visited.contains(okey) { continue }
+            if other.thread.parent is .Some(p) && data.thread_key(p) == key {
+                children.push(make_unlinked_node(other, all, mut visited, depth + 1))
+            }
+        }
+    }
+    UnlinkedThread {
+        id: "thread-${kt.thread.id.text}"
+        thread: kt.thread.clone()
+        project: kt.project.clone()
+        status: st
+        status_label: label
+        model: thread_model(kt.thread)
+        pr: thread_pr_chip(kt.thread.pulls)
+        children
+    }
+}
+
+priv fn count_unlinked(items: [UnlinkedThread]) -> u64 {
+    let n: u64 = 0
+    for it in items { n += 1 + count_unlinked(it.children) }
+    n
+}
+
+// --- Deterministic Left-to-Right Layered Tree Layout ---
+
+priv fn layout_tree(mut tree: BoardTree) {
+    if tree.nodes.is_empty() { return }
+    let n = tree.nodes.len()
+    let index_of: Map<str, u64> = Map.new()
+    for i in 0..n { index_of.insert(tree.nodes[i].id.clone(), i) }
+
+    // Build adjacency list in deterministic order.
+    let children: Vec<Vec<u64>> = [[] for _ in 0..n]
+    let has_parent: Vec<bool> = [false for _ in 0..n]
+    for e in tree.edges {
+        let (.Some(u), .Some(v)) = (index_of.lookup(e.from_id), index_of.lookup(e.to_id)) else { continue }
+        if u == v || has_parent[v] { continue }
+        children[u].push(v)
+        has_parent[v] = true
+    }
+
+    // Recompute exact depth/tier from the root so visual columns align with edges.
+    let visited: Vec<bool> = [false for _ in 0..n]
+    let heights: Vec<f32> = [NODE_H for _ in 0..n]
+    let roots: Vec<u64> = [i for i in 0..n if !has_parent[i]]
+    for r in roots { let _ = measure_subtree(r, 0, children, mut tree.nodes, mut visited, mut heights) }
+
+    let placed: Vec<bool> = [false for _ in 0..n]
+    let cursor_y: f32 = PAD_Y
+    for r in roots {
+        place_subtree(r, cursor_y, children, heights, mut tree.nodes, mut placed)
+        cursor_y += heights[r] + GAP_Y
+    }
+
+    // Compute exact bounding box and edge anchor coordinates.
+    let (max_x, max_y): (f32, f32) = (PAD_X + NODE_W, PAD_Y + NODE_H)
+    for node in tree.nodes {
+        max_x = std.num.max(max_x, node.x + node.w)
+        max_y = std.num.max(max_y, node.y + node.h)
+    }
+    tree.width = max_x + PAD_X
+    tree.height = max_y + PAD_Y
+
+    for e in mut tree.edges {
+        let (.Some(u), .Some(v)) = (index_of.lookup(e.from_id), index_of.lookup(e.to_id)) else { continue }
+        e.from_tier = tree.nodes[u].tier
+        e.to_tier = tree.nodes[v].tier
+        e.from_x = tree.nodes[u].x + tree.nodes[u].w
+        e.from_y = tree.nodes[u].y + tree.nodes[u].h * 0.5
+        e.to_x = tree.nodes[v].x
+        e.to_y = tree.nodes[v].y + tree.nodes[v].h * 0.5
+    }
+}
+
+priv fn measure_subtree(u: u64, depth: u32, children: [Vec<u64>], mut nodes: Vec<GraphNode>, mut visited: Vec<bool>, mut heights: Vec<f32>) -> f32 {
+    if visited[u] || depth > MAX_DEPTH { return NODE_H }
+    visited[u] = true
+    nodes[u].tier = depth
+    let kids = children[u]
+    if kids.is_empty() {
+        heights[u] = NODE_H
+        return NODE_H
+    }
+    let total: f32 = 0.0
+    for i in 0..kids.len() {
+        let h = measure_subtree(kids[i], depth + 1, children, mut nodes, mut visited, mut heights)
+        total += h
+        if i + 1 < kids.len() { total += GAP_Y }
+    }
+    let h = std.num.max(NODE_H, total)
+    heights[u] = h
+    h
+}
+
+priv fn place_subtree(u: u64, top_y: f32, children: [Vec<u64>], heights: [f32], mut nodes: Vec<GraphNode>, mut placed: Vec<bool>) {
+    if placed[u] { return }
+    placed[u] = true
+    nodes[u].x = PAD_X + nodes[u].tier.to_f32() * (NODE_W + GAP_X)
+    nodes[u].w = NODE_W
+    nodes[u].h = NODE_H
+    let kids = children[u]
+    if kids.is_empty() {
+        nodes[u].y = top_y
+        return
+    }
+    let sub_h = heights[u]
+    nodes[u].y = top_y + (sub_h - NODE_H) * 0.5
+    let kids_total: f32 = 0.0
+    for i in 0..kids.len() {
+        kids_total += heights[kids[i]]
+        if i + 1 < kids.len() { kids_total += GAP_Y }
+    }
+    let y = top_y + std.num.max((sub_h - kids_total) * 0.5, 0.0)
+    for k in kids {
+        place_subtree(k, y, children, heights, mut nodes, mut placed)
+        y += heights[k] + GAP_Y
+    }
+}
+
+/// Propagates active/waiting flags upward along edges so living veins pulse along the full running lineage.
+priv fn compute_flow_and_counts(mut tree: BoardTree) {
+    let active_nodes: Set<str> = Set.new()
+    let waiting_nodes: Set<str> = Set.new()
+    for node in tree.nodes {
+        if node.status.is_active() {
+            tree.running += 1
+            let _ = active_nodes.insert(node.id.clone())
+        }
+        if node.status == .NeedsInput {
+            tree.waiting += 1
+            let _ = waiting_nodes.insert(node.id.clone())
+        }
+        if node.kind == .Worker { tree.workers += 1 }
+        if node.kind == .Thread { tree.threads += 1 }
+    }
+
+    // Propagate bottom-up through edges (bounded by node count).
+    for _ in 0..tree.nodes.len() {
+        let changed = false
+        for e in tree.edges {
+            if active_nodes.contains(e.to_id) && active_nodes.insert(e.from_id.clone()) { changed = true }
+            if waiting_nodes.contains(e.to_id) && waiting_nodes.insert(e.from_id.clone()) { changed = true }
+        }
+        if !changed { break }
+    }
+
+    for e in mut tree.edges {
+        e.is_active = active_nodes.contains(e.to_id)
+        e.is_waiting = waiting_nodes.contains(e.to_id)
+    }
+}
+
+// --- Status & metadata helpers ---
+
+priv fn captain_meta(row: data.BoardRow, page: Option<data.BoardPage>, now: base.Moment) -> (NodeStatus, str, str, str) {
+    let sub = if row.open > 0 { "${kit.counted(row.open.to_u64(), "open card")}" } else { "Board captain" }
+    let .Some(p) = page else {
+        let waits = row.waiting(now)
+        if waits > 0 { return (.NeedsInput, "$waits waiting", "", sub) }
+        if row.at_work > 0 { return (.Running, "${row.at_work} running", "", sub) }
+        return (.Idle, "Board", "", sub)
+    }
+    let seat = p.seats.find({ s => s.seat is .Captain })
+    let (st, label) = seat_status(seat, p.board.captain.is_some())
+    let model = role_model(p.board, .Captain)
+    let waits = row.waiting(now)
+    let sub_text = if waits > 0 { "$waits waiting · ${kit.counted(row.open.to_u64(), "open")}" } else if p.board.captain.is_some() { "Captain seated · ${kit.counted(row.open.to_u64(), "open")}" } else { "No captain seated" }
+    (st, label, model, sub_text)
+}
+
+priv fn seat_status(seat: Option<data.SeatRow>, is_seated: bool) -> (NodeStatus, str) {
+    let .Some(s) = seat else { return if is_seated { (.Idle, "Idle") } else { (.Unseated, "No captain") } }
+    if s.starting { return (.Running, "Starting") }
+    if s.needs_user { return (.NeedsInput, "Needs input") }
+    match s.status {
+        .Some(st) if st.is_active() => (.Running, "Running")
+        .Some(.Waiting) => (.NeedsInput, "Needs input")
+        .Some(st) if st.ended_badly() => (.Failed, "Failed")
+        .Some(.Completed | .Idle) => (.Idle, "Idle")
+        _ => if is_seated { (.Idle, "Idle") } else { (.Unseated, "Unseated") }
+    }
+}
+
+priv fn mission_status(mrow: data.MissionRow, seat: Option<data.SeatRow>, has_need: bool) -> (NodeStatus, str) {
+    if !mrow.mission.phase.is_open() { return (.Done, mrow.mission.phase.label()) }
+    if has_need || !mrow.mission.questions.is_empty() || mrow.mission.phase == .Approve { return (.NeedsInput, "Needs you") }
+    if seat is .Some(s) {
+        if s.starting { return (.Running, "Starting") }
+        if s.needs_user { return (.NeedsInput, "Needs input") }
+        if s.status is .Some(st) && st.is_active() { return (.Running, "Running") }
+        if s.status is .Some(st) && st.ended_badly() { return (.Failed, "Failed") }
+    }
+    (.Idle, mrow.mission.phase_label())
+}
+
+priv fn card_status(row: data.CardRow, is_starting: bool, col_role: Option<data.ColumnRole>, has_need: bool, now: base.Moment) -> (NodeStatus, str) {
+    if is_starting { return (.Running, "Starting") }
+    if row.agent is .Some(st) && st.is_active() { return (.Running, "Running") }
+    if has_need || row.asks(now) == .Some(.Answer) { return (.NeedsInput, "Needs input") }
+    if row.asks(now) == .Some(.Failed) || row.stuck.is_some() || (row.agent is .Some(st) && st.ended_badly()) { return (.Failed, "Failed") }
+    if row.background { return (.Running, row.says.clone() ?? "Background") }
+    if row.is_merged() || row.settled || col_role == .Some(.Done) || col_role == .Some(.Canceled) {
+        return (.Done, if row.is_merged() { "PR merged" } else { "Done" })
+    }
+    if pr_chip_of(row.pulls) is .Some(pr) && pr.state == .Open {
+        let check_word = match pr.checks { .Passing => "passing", .Failing => "failing", .Pending => "pending", _ => "open" }
+        return (.PrOpen, "PR #${pr.number} · $check_word")
+    }
+    if row.to_review { return (.PrOpen, "To review") }
+    if row.asks(now) is .Some(.Review | .Look) { return (.NeedsInput, "Your turn") }
+    (.Idle, "Idle")
+}
+
+priv fn thread_status(t: data.Thread) -> (NodeStatus, str) {
+    if t.status.is_active() { return (.Running, "Running") }
+    if t.status == .Waiting { return (.NeedsInput, "Needs input") }
+    if t.status.ended_badly() { return (.Failed, "Failed") }
+    if t.pulls.any({ p => p.state == .Some(.Open) }) { return (.PrOpen, "PR open") }
+    if t.settled || t.status == .Completed { return (.Done, if t.settled { "Settled" } else { "Done" }) }
+    (.Idle, "Idle")
+}
+
+priv fn role_model(board: data.Board, seat: data.Seat) -> str {
+    if board.models is .Some(models) {
+        let pick: Option<json.Kept<data.T3Model>> = match seat {
+            .Captain => models.value.captain.clone()
+            .Minion => models.value.minion.clone()
+            .MissionMate(_) => models.value.captain.clone()
+        }
+        if pick is .Some(m) { return short_model(m.value.model) }
+    }
+    if board.rex is .Some(rex) {
+        let rm_opt = rex.value.models.clone()
+        if rm_opt is .Some(rm) {
+            let pick: Option<json.Kept<data.RexChoice>> = match seat {
+                .Captain => rm.value.captain.clone()
+                .Minion => rm.value.minion.clone()
+                .MissionMate(_) => rm.value.captain.clone()
+            }
+            if pick is .Some(c) {
+                let text = if c.value.model is .Some(m) { short_model(m) } else { c.value.cli.title() }
+                return text
+            }
+        }
+    }
+    ""
+}
+
+priv fn worker_model(row: data.CardRow, page: Option<data.BoardPage>) -> str {
+    if page is .Some(p) {
+        if p.board.models is .Some(m) && m.value.agent is .Some(a) { return short_model(a.value.model) }
+        if p.board.rex is .Some(rex) && rex.value.for_agents() is .Some(a) {
+            return if a.model is .Some(name) { short_model(name) } else { a.cli.title() }
+        }
+    }
+    match row.runtime { .Some(.T3) => "T3", .Some(.Rex) => "Rex", .None => "" }
+}
+
+priv fn thread_model(t: data.Thread) -> str {
+    if t.pane is .Some(pane) {
+        if pane.model is .Some(m) { return short_model(m) }
+        return pane.cli.title()
+    }
+    if t.runtime == .T3 { "T3" } else { "Rex" }
+}
+
+priv fn worker_subtitle(row: data.CardRow) -> str {
+    if row.background && row.says is .Some(s) && s != "" { return s.clone() }
+    if row.branch is .Some(br) && br != "" { return br.clone() }
+    if row.says is .Some(s) && s != "" { return s.clone() }
+    ""
+}
+
+priv fn pr_chip_of(pulls: [data.Pull]) -> Option<PrChip> {
+    let best: Option<data.Pull> = .None
+    for p in pulls {
+        if p.state == .Open || !(best is .Some(prev) && prev.state == .Open) { best = .Some(p.clone()) }
+    }
+    let .Some(p) = best else { return .None }
+    .Some(PrChip { number: p.number, label: "#${p.number}", checks: p.checks, state: p.state, url: p.url.clone() })
+}
+
+priv fn thread_pr_chip(pulls: [data.PullRequest]) -> Option<PrChip> {
+    let best: Option<data.PullRequest> = .None
+    for p in pulls {
+        if p.state == .Some(.Open) || !(best is .Some(prev) && prev.state == .Some(.Open)) { best = .Some(p.clone()) }
+    }
+    let .Some(p) = best else { return .None }
+    .Some(PrChip { number: p.number, label: "#${p.number}", checks: .None, state: p.state ?? .Open, url: p.url.clone() })
+}

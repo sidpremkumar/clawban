@@ -1,0 +1,148 @@
+/// Router and Mac window integration tests for the 4th top-level destination `Graph` (⌘4):
+/// sidebar & shortcut navigation, ⌘K jump, engine page subscriptions, clicking nodes into live chat/cards/T3,
+/// and linking unlinked T3 threads directly from Graph.
+namespace mac
+
+priv fn graph_rig() -> Rig {
+    let r = home_rig()
+    r.size = ui.Size { w: 1280.0, h: 1200.0 }
+    r.w = ui.Scene.open<Msg>(16384, 1280.0, 1200.0)
+    r.w.prefer(.Instant)
+    r.came(.Joined)
+    r.hear(.Now { at: samples.FLOW_NOW, zone: base.Span.minutes(0) })
+    let f = samples.flow()
+    r.brings(.Boards, .Boards(f.boards.clone()))
+    r.brings(.NeedsYou, .Own(.NeedsYou(f.needs.clone())))
+    let _ = r.commands()
+    r
+}
+
+test "Home, Work, Reviews, and Graph switch cleanly via sidebar, menu commands (⌘1-⌘4), and ⌘K" {
+    let r = graph_rig()
+    assert r.a.window.side.on is .Home
+
+    // Sidebar press opens Graph and subscribes to board/mission/thread reads.
+    r.press("Graph, ")
+    assert r.a.window.side.on is .Graph && r.a.window.place() == "graph"
+    assert r.a.window.reads.contains(.Board(samples.pier()))
+    assert r.a.window.reads.contains(.Missions(samples.pier()))
+    assert r.a.window.reads.contains(.Importable { from: .Threads { project: .None }, board: .None })
+    assert r.a.window.reads.contains(.Sources(.Threads { project: .None }))
+    assert r.says("Agent Topology")
+
+    // Leaving Graph drops its board/thread reads.
+    r.hear(.Do { it: .Home })
+    assert r.a.window.side.on is .Home
+    assert !r.a.window.reads.contains(.Importable { from: .Threads { project: .None }, board: .None })
+
+    // Menu/shortcut commands ⌘2, ⌘3, ⌘4, ⌘1 route to Work, Reviews, Graph, Home.
+    r.hear(.Do { it: .Work })
+    assert r.a.window.side.on is .Work
+    r.hear(.Do { it: .PullRequests })
+    assert r.a.window.side.on is .Pulls
+    r.hear(.Do { it: .Graph })
+    assert r.a.window.side.on is .Graph
+    r.hear(.Do { it: .Home })
+    assert r.a.window.side.on is .Home
+
+    // Keyboard shortcut ⌘4 switches directly to Graph from Home.
+    r.w.input_with(mut r.a, .Key { key: .Char { ch: '4' }, mods: ui.Mods { cmd: true } }, shown, heard)
+    r.hear(.Front { is: true })
+    assert r.a.window.side.on is .Graph
+
+    // ⌘K jumping to "graph" reaches Graph from another screen.
+    r.hear(.Do { it: .Home })
+    r.hear(.Command { what: .Open { text: "graph" } })
+    r.hear(.Command { what: .Words { what: .Submit } })
+    assert r.a.window.side.on is .Graph && !r.a.window.command.bar.is_open()
+}
+
+test "clicking Captain, Minion, Mission Mate, Worker, and Unlinked T3 nodes navigates straight to their live chat, card, or T3 thread" {
+    let r = graph_rig()
+    r.hear(.Do { it: .Graph })
+
+    let board_id = samples.beds_board()
+    let mission_id = samples.id<base.of.Mission>(90)
+    let card_chat_id = samples.id<base.of.Card>(91)
+    let card_plain_id = samples.id<base.of.Card>(92)
+
+    let page = data.BoardPage {
+        board: data.Board {
+            id: board_id, name: "Garden", created_at: samples.FLOW_NOW, sort_order: json.Order { value: 1.0 }
+            columns: [json.keep(data.Column { id: samples.id(80), name: "Doing", role: .InProgress })]
+            captain: .Some(json.keep(data.Coordinator { started_at: samples.FLOW_NOW, thread_id: base.TextId { text: "t-cap" }, runtime: .Some(.T3) }))
+            minion: .Some(json.keep(data.Coordinator { started_at: samples.FLOW_NOW, thread_id: base.TextId { text: "t-min" }, runtime: .Some(.T3) }))
+        }
+        seats: [
+            data.SeatRow { seat: .Captain, status: .Some(.Idle) },
+            data.SeatRow { seat: .Minion, status: .Some(.Running) },
+            data.SeatRow { seat: .MissionMate(mission_id), status: .Some(.Running) },
+        ]
+        cards: [
+            data.CardRow { id: card_chat_id, board: board_id, column: samples.id(80), order: json.Order { value: 1.0 }, title: "Irrigate beds", agent: .Some(.Running), thread: .Some(base.TextId { text: "t-w1" }), can_chat: true, runtime: .Some(.T3), mission: .Some(mission_id) },
+            data.CardRow { id: card_plain_id, board: board_id, column: samples.id(80), order: json.Order { value: 2.0 }, title: "Trim hedges", agent: .Some(.Idle), thread: .Some(base.TextId { text: "t-w2" }), can_chat: false, runtime: .Some(.T3) },
+        ]
+    }
+    let mpage = data.MissionsPage {
+        missions: [data.MissionRow { done: 0, cards: 1, mission: data.Mission { id: mission_id, title: "Auto-water", goal: "Automate watering", phase: .Build, mate: .Some(json.keep(data.Coordinator { started_at: samples.FLOW_NOW, thread_id: base.TextId { text: "t-mate" }, runtime: .Some(.T3) })) } }]
+    }
+    r.brings(.Board(board_id), .Board(page.clone()))
+    r.brings(.Missions(board_id), .Missions(mpage))
+
+    // 1. Click Captain -> opens board with Captain Chat tab.
+    r.press("CAPTAIN: Garden")
+    assert r.a.window.side.on == .Board(board_id) && r.a.window.panel.left.open && r.a.window.panel.left.tab is .Chat
+
+    // 2. Back to Graph, click Minion -> opens board with Minion tab.
+    r.hear(.Do { it: .Graph })
+    r.press("MINION: Minion")
+    assert r.a.window.side.on == .Board(board_id) && r.a.window.panel.left.open && r.a.window.panel.left.tab is .Minion
+
+    // 3. Back to Graph, click Mission Mate -> opens board with mission goal targeted.
+    r.hear(.Do { it: .Graph })
+    r.press("MISSION MATE: Auto-water")
+    assert r.a.window.side.on == .Board(board_id) && r.a.window.missions.goal == .Some((board_id, mission_id))
+
+    // 4. Back to Graph, click Worker (can_chat: true) -> heads to card's agent chat.
+    r.hear(.Do { it: .Graph })
+    r.press("WORKER: Irrigate beds")
+    assert r.a.window.goal == .Some(.Card(card_chat_id)) && r.a.window.part == .Some(.Agent(card_chat_id))
+
+    // 5. Back to Graph, click Worker (can_chat: false) -> heads to card detail.
+    r.hear(.Do { it: .Graph })
+    r.press("WORKER: Trim hedges")
+    assert r.a.window.goal == .Some(.Card(card_plain_id)) && r.a.window.part.is_none()
+
+    // 6. Back to Graph, click unlinked T3 thread -> sends Agent.Show to open in T3 Code.
+    r.hear(.Do { it: .Graph })
+    let free = data.Thread { id: base.TextId { text: "t-live-free" }, runtime: .T3, status: .Running, title: "Scratchpad session" }
+    r.brings(.Importable { from: .Threads { project: .None }, board: .None }, .Own(.Importable([data.Importable { what: .Thread(free.clone()), project: "Garden" }])))
+    let _ = r.commands()
+    r.press("Scratchpad session")
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Agent(.Show { thread: free.id })
+}
+
+test "linking an unlinked T3 thread from Graph dispatches Agent.Import and handles thread read errors inline" {
+    let r = graph_rig()
+    r.hear(.Do { it: .Graph })
+
+    // Thread unread error stays inline in Graph (no modal toast).
+    r.came(.Unread { it: data.Unread { read: .Importable { from: .Threads { project: .None }, board: .None }, why: data.Refused { why: "T3 Code is closed." } } })
+    assert r.says("T3 Code is closed.") && r.a.toasts.is_empty()
+
+    // Thread arrives -> link to first open board (Harbour) via Agent.Import.
+    let free = data.Thread { id: base.TextId { text: "t-unlinked-7" }, runtime: .T3, status: .Running, title: "Debug build pipeline" }
+    r.brings(.Importable { from: .Threads { project: .None }, board: .None }, .Own(.Importable([data.Importable { what: .Thread(free.clone()), project: "Harbour" }])))
+    let _ = r.commands()
+
+    r.press("Link to Card / Board")
+    r.hear(.Graph { what: .LinkPick { what: .Pick { ix: 0 } } })
+    let sent = r.commands()
+    assert sent.len() == 1
+    assert sent[0].1 == .Agent(.Import { board: samples.pier(), thread: free.id, card: .None, column: .None, ticket: .None, hands_off: true })
+
+    // Engine acknowledges -> Graph requests fresh T3 thread lists.
+    r.came(.Ended { n: sent[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+    assert r.a.window.graph.refreshes.len() == 2
+}

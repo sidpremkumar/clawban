@@ -46,6 +46,8 @@ pub struct Traits {
     pub weather: Weather = .None
     /// A card shows for a moment that its agent finished, its pull request was merged or it is done.
     pub moments: bool = false
+    /// Connector lines in the Agent Topology Graph draw as living veins with a pulse along active branches.
+    pub veins: bool = false
 }
 
 /// `effects` is the user's switch: without them a theme keeps its colours and its type.
@@ -56,7 +58,7 @@ fn Flair.traits(f: Flair, look: Look, effects: bool) -> Traits {
         .Hemo => Traits { title: FACE_ROUND, title_scale: 1.0 }
     }
     if !effects { return type_only }
-    let some = Traits { halftone: true, works: .Drop, creature: .Drop, moments: true, rim: .Inked, ..type_only }
+    let some = Traits { halftone: true, works: .Drop, creature: .Drop, moments: true, veins: true, rim: .Inked, ..type_only }
     if f is .Hemo { return Traits { halftone: false, creature: .Sweet, rim: .Round, weather: .Sparkles, ground: 7, ..some } }
     if look is .Dark { Traits { bloom: true, ground: 11, weather: .Rain, ..some } } else { some }
 }

@@ -99,6 +99,7 @@ priv fn Window.here(w: Window) -> Option<base.Id<base.of.Board>> {
             .None => w.work.screen.project
         }
         .Workshop => if w.workshop.return_ctx.before is .Board(id) { .Some(id) } else { .None }
+        .Graph => w.graph.screen.project
         _ => .None
     }
 }
@@ -191,6 +192,7 @@ fn Mac.goes(mut a: Mac, place: screens.command.FlowPlace, mut cmds: ui.Cmds<Msg>
         }
         .Reviews(.None) => a.show_pulls(mut cmds)
         .Reviews(.Some(key)) => { a.window.heads(.None); a.open_pull(key.url(), mut cmds) }
+        .Graph => { a.window.heads(.None); a.window.side.on = .Graph }
         .Memory(board) => a.window.shows_memory(board)
         .Setting(id) => a.window.prefs.to = .Some(id.clone())
         .Tour => a.window.tour.to = true

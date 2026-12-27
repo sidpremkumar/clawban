@@ -1,0 +1,501 @@
+/// State and interaction controller for the Agent Topology Graph screen.
+/// Takes engine pages via `take`, computes deterministic topology via `build_topology`, manages filters,
+/// hover/selection lineage, pan/scroll, and the "Link to Card / Board" flow for unlinked T3 threads.
+namespace screens.graph
+
+/// Maximum boards subscribed at once when viewing All boards (matches Work and Command bar).
+priv const MOST_BOARDS: u64 = 24
+/// Initial row height guess for the outer vertical scroll list; layout measures the real height.
+priv const GUESS_ROW: f32 = 220.0
+/// Maximum existing cards listed in a thread's Link menu so the popover stays compact.
+priv const MOST_LINK_CARDS: u64 = 12
+
+/// Which popover menu is currently open in `layers`.
+@derive(Eq) enum OpenMenu {
+    None
+    ProjectFilter
+    LinkThread { thread: base.TextId<base.of.Thread> }
+}
+
+/// One destination option inside the "Link to Card / Board" menu for an unlinked T3 thread.
+@derive(Eq) pub struct LinkChoice {
+    pub label: str
+    pub board: base.Id<base.of.Board>
+    pub card: Option<base.Id<base.of.Card>> = .None
+    pub starts_group: bool = false
+}
+
+/// What the Graph screen asks the Mac window to perform.
+@derive(Eq) pub enum Out {
+    /// Navigate to a clicked node's live chat, card detail, or T3 thread.
+    Open(NodeTarget)
+    /// Dispatch a command to the engine (e.g., `Agent.Import` to link an unlinked T3 thread).
+    Do { n: u64, command: data.Command }
+    /// Ask the engine for a fresh look at T3 threads.
+    RefreshThreads
+    /// Open the New Board / Add Project flow from the empty state.
+    AddProject
+    /// Announce feedback for accessibility / VoiceOver.
+    Say { text: str }
+}
+
+/// Inputs handled by `Graph.on`.
+pub enum In {
+    Scroll { what: kit.ScrollIn }
+    BoardScroll { board: base.Id<base.of.Board>, what: kit.ScrollIn }
+    PanStart { board: base.Id<base.of.Board>, x: f32 }
+    PanMove { x: f32 }
+    PanEnd
+    Scope { pick: kit.Pick }
+    Layer { what: kit.LayerIn }
+    FilterProject { what: kit.MenuIn }
+    SelectProject(Option<base.Id<base.of.Board>>)
+    Hover(Option<str>)
+    Select(Option<str>)
+    Open(str)
+    OpenThread(base.TextId<base.of.Thread>)
+    OpenLinkMenu { thread: base.TextId<base.of.Thread>, from: ui.Id }
+    LinkPick { what: kit.MenuIn }
+    RefreshThreads
+    AddProject
+}
+
+/// Active click-and-drag horizontal pan state on one board canvas.
+@derive(Copy, Eq) struct PanState {
+    board: base.Id<base.of.Board>
+    start_x: f32
+    start_offset: f32
+}
+
+/// Cached per-board horizontal scroll state.
+struct BoardPan {
+    board: base.Id<base.of.Board>
+    scroll: kit.Scroll
+}
+
+/// Outer vertical scroll list rows: one per visible board tree, plus optional unlinked T3 rail.
+@derive(Copy, Eq) enum SectionRow {
+    Board(base.Id<base.of.Board>)
+    Unlinked
+}
+
+pub struct Graph {
+    /// Root view id (`draw` gets its last segment as `key`), and overlay id (`draw_over`).
+    pub at: ui.Id
+    pub over: ui.Id
+    pub width: f32 = 1000.0
+    pub outs: Vec<Out> = []
+    /// Reason the engine is disconnected, or `""` when connected.
+    pub apart: str = ""
+    /// True when macOS Reduce Motion is enabled (keeps Blood/Hemo veins static).
+    pub less_motion: bool = false
+    /// Selected board filter, or `.None` for All boards.
+    pub project: Option<base.Id<base.of.Board>> = .None
+    /// Active only vs Include Done.
+    pub scope: Scope = .ActiveOnly
+    /// Board icons populated by the Mac window.
+    pub icons: Vec<(base.Id<base.of.Board>, kit.BoardIcon)> = []
+    /// Hovered node id (takes precedence for lineage highlight).
+    pub hovered: Option<str> = .None
+    /// Focused / selected node id (fallback for lineage highlight).
+    pub selected: Option<str> = .None
+    /// Computed topology snapshot for the current engine pages and filters.
+    pub topology: Topology = Topology {}
+    /// Inline error message if T3 thread listing failed (e.g., T3 Code is closed).
+    pub threads_error: str = ""
+    /// True once `.Boards` has arrived at least once.
+    pub has_boards: bool = false
+    /// True once `.Importable` or `.Threads` has arrived or failed.
+    pub has_threads: bool = false
+
+    boards: data.BoardsPage = data.BoardsPage {}
+    pages: Vec<data.BoardPage> = []
+    missions: Vec<(base.Id<base.of.Board>, data.MissionsPage)> = []
+    needs: data.NeedsYouPage = data.NeedsYouPage {}
+    importable: Vec<data.Importable> = []
+    threads: Vec<data.Thread> = []
+    now: base.Moment = base.Moment { ms: 0 }
+
+    rows: Vec<SectionRow> = []
+    list: kit.Scroll
+    board_pans: Vec<BoardPan> = []
+    panning: Option<PanState> = .None
+    layers: kit.Layers = kit.Layers.new()
+    open_menu: OpenMenu = .None
+    link_choices: Vec<LinkChoice> = []
+    sent: screens.sent.Sent = screens.sent.Sent.new()
+    link_keys: Vec<(u64, str)> = []
+}
+
+pub fn Graph.new(at: ui.Id, over: ui.Id) -> Graph {
+    Graph { at, over, list: kit.Scroll.new([]) }
+}
+
+/// Active node id driving lineage highlight: hovered takes precedence over selected.
+pub fn Graph.active_node(s: Graph) -> Option<str> {
+    if s.hovered.is_some() { s.hovered.clone() } else { s.selected.clone() }
+}
+
+/// Open boards eligible for the Graph view.
+pub fn Graph.live_boards(s: Graph) -> Vec<base.Id<base.of.Board>> {
+    [b.id for b in s.boards.boards if !b.today && b.review.is_none() && (!b.completed || s.scope == .IncludeDone)]
+}
+
+/// Boards whose pages Graph subscribes to right now.
+priv fn Graph.listed_boards(s: Graph) -> Vec<base.Id<base.of.Board>> {
+    if s.project is .Some(id) { return [id] }
+    let all = s.live_boards()
+    all.truncate(MOST_BOARDS)
+    all
+}
+
+/// Engine pages Graph requires while visible.
+pub fn Graph.reads(s: Graph) -> Vec<data.Read> {
+    let out: Vec<data.Read> = [
+        .NeedsYou,
+        .Importable { from: .Threads { project: .None }, board: .None },
+        .Sources(.Threads { project: .None }),
+    ]
+    for board in s.listed_boards() {
+        out.append_move([data.Read.Board(board), .Missions(board)])
+    }
+    out
+}
+
+/// Ingests an engine page and refreshes the topology snapshot.
+pub fn Graph.take(mut s: Graph, read: data.Read, page: data.Page) {
+    match page {
+        .Boards(boards) => {
+            s.boards = boards.clone()
+            s.has_boards = true
+            if s.project is .Some(id) && !boards.boards.view_of().any({ b => b.id == id }) { s.project = .None }
+        }
+        .Own(.NeedsYou(needs)) => s.needs = needs.clone()
+        .Board(it) => {
+            s.pages.retain({ p => p.board.id != it.board.id })
+            s.pages.push(it.clone())
+            s.sent.news()
+        }
+        .Missions(it) => {
+            let .Missions(board) = read else { return }
+            s.missions.retain({ one => one.0 != board })
+            s.missions.push((board, it.clone()))
+        }
+        .Own(.Importable(rows)) => {
+            if !(read is .Importable { from: .Threads { .. }, .. }) { return }
+            s.importable = rows.clone()
+            s.has_threads = true
+            s.threads_error = ""
+            s.sent.news()
+        }
+        .Threads(all) => {
+            if !(read is .Sources(.Threads { .. })) { return }
+            s.threads = all.clone()
+            s.has_threads = true
+            s.threads_error = ""
+        }
+        _ => return
+    }
+    s.rebuild()
+}
+
+/// Handles an unread page error; returns true when Graph owns the error so the window suppresses a toast.
+pub fn Graph.misses(mut s: Graph, read: data.Read, why: str) -> bool {
+    if read is .Importable { from: .Threads { .. }, .. } | .Sources(.Threads { .. }) {
+        s.has_threads = true
+        s.threads_error = why.clone()
+        s.rebuild()
+        return true
+    }
+    false
+}
+
+/// Handles completion of a command dispatched from Graph (such as linking an unlinked T3 thread).
+pub fn Graph.went(mut s: Graph, n: u64, how: data.How) -> bool {
+    let trouble = s.sent.went(n, how)
+    let key: str = ""
+    if s.link_keys.view_of().find_index({ one => one.0 == n }) is .Some(i) {
+        if s.link_keys.try_remove(i) is .Some(pair) { key = pair.1 }
+    }
+    if how is .Done {
+        if key != "" { s.sent.news(key) }
+        s.outs.push(.RefreshThreads)
+        s.outs.push(.Say { text: "Linked T3 thread to board." })
+        return true
+    }
+    trouble.is_some()
+}
+
+/// Updates the current clock moment (minute-aligned rebuilds keep held/waiting states fresh).
+pub fn Graph.look(mut s: Graph, now: base.Moment) {
+    let was = s.now
+    s.now = now
+    if was.ms / 60_000 != now.ms / 60_000 { s.rebuild() }
+}
+
+pub fn Graph.sized(mut s: Graph, width: f32) { s.width = width }
+
+pub fn Graph.board_name(s: Graph, id: base.Id<base.of.Board>) -> str {
+    if s.boards.boards.find({ b => b.id == id }) is .Some(row) { row.name.clone() } else { "" }
+}
+
+/// Project filter choices shown in the top-bar dropdown.
+pub fn Graph.project_filters(s: Graph) -> Vec<(Option<base.Id<base.of.Board>>, str)> {
+    let out: Vec<(Option<base.Id<base.of.Board>>, str)> = [(.None, "All boards")]
+    for id in s.live_boards() { out.push((.Some(id), s.board_name(id))) }
+    out
+}
+
+/// Builds the list of board & card link targets for an unlinked T3 thread.
+pub fn Graph.choices_for(s: Graph, thread: data.Thread) -> Vec<LinkChoice> {
+    let out: Vec<LinkChoice> = []
+    let boards = s.live_boards()
+    // Put any board whose T3 workspace matches the thread's project first.
+    let ordered: Vec<base.Id<base.of.Board>> = []
+    for id in boards {
+        let matches = thread.project is .Some(pid) && s.pages.any({ p => p.board.id == id && p.board.t3 is .Some(t3) && t3.value.project_id == pid })
+        if matches { ordered.push(id) }
+    }
+    for id in boards { if !ordered.contains(id) { ordered.push(id) } }
+
+    for id in ordered {
+        let name = s.board_name(id)
+        if name != "" { out.push(LinkChoice { label: "New card on $name", board: id, card: .None }) }
+    }
+
+    // Also offer existing open cards that have no active agent yet.
+    let added_cards: u64 = 0
+    for id in ordered {
+        if added_cards >= MOST_LINK_CARDS { break }
+        let .Some(page) = s.pages.find({ p => p.board.id == id }) else { continue }
+        let bname = page.board.name.clone()
+        for card in page.cards {
+            if added_cards >= MOST_LINK_CARDS { break }
+            if card.agent.is_some() || card.settled || card.is_merged() { continue }
+            let prefix = if card.issue is .Some(iss) { "$iss " } else { "" }
+            out.push(LinkChoice {
+                label: "Attach to $prefix${card.title} ($bname)"
+                board: id
+                card: .Some(card.id)
+                starts_group: added_cards == 0 && !out.is_empty()
+            })
+            added_cards += 1
+        }
+    }
+    out
+}
+
+/// Returns the horizontal scroll state for `board` (or a fresh one if not yet initialized).
+fn Graph.pan_of(s: Graph, board: base.Id<base.of.Board>) -> kit.Scroll {
+    if s.board_pans.find({ one => one.board == board }) is .Some(bp) { bp.scroll } else { kit.Scroll.new([], .Across) }
+}
+
+/// Ensures `board_pans` has an entry for every visible tree and keeps `rows` synced with `list`.
+priv fn Graph.rebuild(mut s: Graph) {
+    s.topology = build_topology(TopologySource {
+        boards: s.boards.clone()
+        pages: s.pages.clone()
+        missions: s.missions.clone()
+        needs: s.needs.clone()
+        importable: s.importable.clone()
+        threads: s.threads.clone()
+        project: s.project
+        scope: s.scope
+        now: s.now
+    })
+
+    // Keep hover/selection only if the node still exists in the rebuilt topology.
+    if s.hovered is .Some(hid) && !s.has_node(hid) { s.hovered = .None }
+    if s.selected is .Some(sid) && !s.has_node(sid) { s.selected = .None }
+
+    // Sync outer vertical scroll rows.
+    let rows: Vec<SectionRow> = [.Board(t.board_id) for t in s.topology.trees]
+    if !s.topology.unlinked.is_empty() || s.threads_error != "" { rows.push(.Unlinked) }
+    s.rows = rows
+    let sizes: Vec<f32> = [
+        match r {
+            .Board(id) => if s.topology.trees.find({ t => t.board_id == id }) is .Some(t) { t.height + 64.0 } else { GUESS_ROW }
+            .Unlinked => GUESS_ROW
+        }
+        for r in s.rows
+    ]
+    let anchor = s.list.first()
+    s.list.refill(sizes, anchor)
+
+    // Sync per-board horizontal scroll containers.
+    let kept: Vec<BoardPan> = []
+    for tree in s.topology.trees {
+        let scroll = s.pan_of(tree.board_id)
+        scroll.refill([tree.width], 0)
+        kept.push(BoardPan { board: tree.board_id, scroll })
+    }
+    s.board_pans = kept
+}
+
+priv fn Graph.has_node(s: Graph, id: str) -> bool {
+    for tree in s.topology.trees { if tree.nodes.any({ n => n.id == id }) { return true } }
+    false
+}
+
+priv fn Graph.find_node(s: Graph, id: str) -> Option<GraphNode> {
+    for tree in s.topology.trees {
+        if tree.nodes.find({ n => n.id == id }) is .Some(n) { return .Some(n.clone()) }
+    }
+    .None
+}
+
+priv fn Graph.find_unlinked(s: Graph, thread: base.TextId<base.of.Thread>) -> Option<data.Thread> {
+    find_unlinked_in(s.topology.unlinked, thread)
+}
+
+priv fn find_unlinked_in(items: [UnlinkedThread], thread: base.TextId<base.of.Thread>) -> Option<data.Thread> {
+    for it in items {
+        if data.same_thread(it.thread.id, thread) { return .Some(it.thread.clone()) }
+        if find_unlinked_in(it.children, thread) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+
+/// View ids used by `measured`.
+fn Graph.list_id(s: Graph) -> ui.Id { s.at.child("sections") }
+fn Graph.board_scroll_id(s: Graph, board: base.Id<base.of.Board>) -> ui.Id {
+    s.list_id().child("rows").child("strip").child("board-${board.text()}").child("card").child("wrap").child("viewport")
+}
+
+/// Called after every layout pass so scroll views and popovers capture measured geometry.
+pub fn Graph.measured<Msg>(mut s: Graph, scene: ui.Scene<Msg>, now_ns: u64 = 0) -> bool {
+    let again = s.layers.measured(scene, now_ns)
+    let list_id = s.list_id()
+    if s.list.measured(scene, list_id) { again = true }
+    let strip = list_id.child("rows").child("strip")
+    for bp in mut s.board_pans {
+        let pan_id = strip.child("board-${bp.board.text()}").child("card").child("wrap").child("viewport")
+        if bp.scroll.measured(scene, pan_id) { again = true }
+    }
+    again
+}
+
+/// Handles every user interaction on the Graph screen.
+pub fn Graph.on(mut s: Graph, move input: In, mut cmds: ui.Cmds<In>) {
+    match move input {
+        .Scroll { what } => s.list.on(what, mut cmds, { w => In.Scroll { what: w } })
+        .BoardScroll { board, what } => {
+            if what is .Past { dx, dy, t_ns, precise } {
+                if s.list.ours(dx, dy) is .Some(by) { s.list.on(.Wheel { by, t_ns, precise }, mut cmds, { w => In.Scroll { what: w } }) }
+                return
+            }
+            if s.board_pans.view_of().find_index({ one => one.board == board }) is .Some(i) {
+                let bid = board
+                s.board_pans[i].scroll.on(what, mut cmds, { w => In.BoardScroll { board: bid, what: w } })
+            }
+        }
+        .PanStart { board, x } => {
+            if s.board_pans.find({ one => one.board == board }) is .Some(bp) {
+                s.panning = .Some(PanState { board, start_x: x, start_offset: bp.scroll.offset() })
+            }
+        }
+        .PanMove { x } => {
+            if s.panning is .Some(pan) {
+                if s.board_pans.view_of().find_index({ one => one.board == pan.board }) is .Some(i) {
+                    let next = std.num.max(pan.start_offset + (pan.start_x - x), 0.0)
+                    s.board_pans[i].scroll.to(next)
+                }
+            }
+        }
+        .PanEnd => s.panning = .None
+        .Scope { pick } => {
+            let next: Scope = if pick.ix == 0 { .ActiveOnly } else { .IncludeDone }
+            if next != s.scope {
+                s.scope = next
+                s.rebuild()
+            }
+            if pick.focus is .Some(id) { cmds.focus(id) }
+        }
+        .Layer { what } => {
+            let is_open = what is .Open { .. }
+            s.layers.on(what, mut cmds)
+            s.open_menu = if is_open && !s.layers.open.is_empty() { .ProjectFilter } else if s.layers.open.is_empty() { .None } else { s.open_menu.clone() }
+        }
+        .FilterProject { what } => match what {
+            .Layer { what: layer_in } => {
+                s.layers.on(layer_in, mut cmds)
+                if s.layers.open.is_empty() { s.open_menu = .None }
+            }
+            .Pick { ix } => {
+                let filters = s.project_filters()
+                if ix < filters.len() {
+                    s.project = filters[ix].0
+                    s.rebuild()
+                }
+                s.layers.on(.Close, mut cmds)
+                s.open_menu = .None
+            }
+        }
+        .SelectProject(proj) => {
+            if s.project != proj {
+                s.project = proj
+                s.rebuild()
+            }
+        }
+        .Hover(id) => if s.hovered != id { s.hovered = id }
+        .Select(id) => if s.selected != id { s.selected = id }
+        .Open(id) => {
+            s.selected = .Some(id.clone())
+            if s.find_node(id) is .Some(node) { s.outs.push(.Open(node.target)) }
+        }
+        .OpenThread(thread) => s.outs.push(.Open(.Thread { thread, linked_card: .None, project: "" }))
+        .OpenLinkMenu { thread, from } => {
+            let found = s.find_unlinked(thread)
+            let choices = if found is .Some(t) { s.choices_for(t) } else { s.choices_for(data.Thread { id: thread.clone(), runtime: .T3, status: .Idle, title: "" }) }
+            s.link_choices = choices
+            s.open_menu = .LinkThread { thread }
+            s.layers.on(.Open { from }, mut cmds)
+        }
+        .LinkPick { what } => match what {
+            .Layer { what: layer_in } => {
+                s.layers.on(layer_in, mut cmds)
+                if s.layers.open.is_empty() { s.open_menu = .None }
+            }
+            .Pick { ix } => {
+                let chosen_thread: Option<base.TextId<base.of.Thread>> = if s.open_menu is .LinkThread { thread } { .Some(thread.clone()) } else { .None }
+                s.layers.on(.Close, mut cmds)
+                s.open_menu = .None
+                if chosen_thread is .Some(thread) && ix < s.link_choices.len() {
+                    let choice = s.link_choices[ix].clone()
+                    s.link_thread(thread, choice)
+                }
+            }
+        }
+        .RefreshThreads => s.outs.push(.RefreshThreads)
+        .AddProject => s.outs.push(.AddProject)
+    }
+}
+
+/// Sends `AgentCommand.Import` for an unlinked T3 thread to attach it to a board or card.
+priv fn Graph.link_thread(mut s: Graph, thread: base.TextId<base.of.Thread>, choice: LinkChoice) {
+    if s.apart != "" { return }
+    let key = "link-${thread.text}"
+    let .Some(n) = s.sent.asks(key) else { return }
+    s.link_keys.push((n, key))
+    s.outs.push(.Do {
+        n
+        command: .Agent(.Import {
+            board: choice.board
+            thread: thread.clone()
+            card: choice.card
+            column: .None
+            ticket: .None
+            hands_off: true
+        })
+    })
+}
+
+/// Whether a link command for `thread` is currently in flight.
+fn Graph.is_linking(s: Graph, thread: base.TextId<base.of.Thread>) -> bool {
+    s.sent.is_busy("link-${thread.text}")
+}
+
+/// Error message from a failed link attempt on `thread`, if any.
+fn Graph.link_error(s: Graph, thread: base.TextId<base.of.Thread>) -> str {
+    if s.sent.trouble_of("link-${thread.text}") is .Some(it) { it.line() } else { "" }
+}

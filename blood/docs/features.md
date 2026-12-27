@@ -379,6 +379,7 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asks that every line says "merged", 
 | Settings → Skill Packs: the user's own `SKILL.md` packs and those in a repository's `.claude/skills`, once the user trusts that repository, go into the prompt of every agent that starts | 8 | Flow Overhaul | merged | 330 / 230 |
 | Settings → Provider quotas: what is left of Claude, Codex, Gemini and Cursor and when it comes back, read every three minutes in the engine from T3 Code or, when that knows nothing, an installed `codexbar` or `ai-usage-cli`. A badge beside the Clawban bar below 15 percent, ⌘K and the voice answer "how much quota do I have left?", and agents ask the read-only `clawban_usage`. No key or token is kept, shown or passed on | 8 | Flow Overhaul | in PR #849 | – |
 | A quieter look in every theme: surfaces a step apart, lines between things at 4 to 7 percent, a press that shows on every control, and layers that fade in, or are there at once where a key opens them | 8 | Flow Overhaul | merged | 90 / 80 |
+| Agent Topology Graph (`Home | Work | Reviews | Graph`, `⌘4`): top-level multi-board hierarchy view (Captain -> Minion & Mission Mates -> Worker Card Agents -> linked/delegated T3 Agent Threads) with pure native Blood vector edges, hover/select lineage highlight, board and active/done filters, pan/scroll, and an Unlinked T3 Agents rail to link live T3 threads directly onto a board or card | 8 | Flow Overhaul | being built | – |
 
 ## Known limits
 
