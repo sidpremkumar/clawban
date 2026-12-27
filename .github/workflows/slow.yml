@@ -1,6 +1,8 @@
-# After a release on main: the slow steps (blood/scripts/check.sh --slow, SLOW in blood/scripts/facts.py), which neither a PR's check nor the release
-# check runs, but where a PR changes their own scripts (OWN there). It runs on main as it is when it starts, so of several pushes in a row the
-# newest counts, and only when something in blood/ changed since the last run that ended with a result.
+# After a release on main: first main's own check that keeps Blood's database for the next checks (blood/scripts/check.sh --keep: check, the build
+# and all tests, from a copy of what was kept before, and kept only when all of it passes), then the slow steps (check.sh --slow, SLOW in
+# blood/scripts/facts.py), which neither a PR's check nor the release check runs, but where a PR changes their own scripts (OWN there). It runs on
+# main as it is when it starts, so of several pushes in a row the newest counts, and only when something in blood/ changed since the last run that
+# ended with a result.
 #
 # It holds up nothing. It begins only when no other run of this repo runs or waits, and a check of a PR or a release that comes while it runs takes
 # its place: blood/scripts/facts.py placed ends it then, and this run is cancelled, not failed. The release that came starts the next one, and the
@@ -76,7 +78,7 @@ jobs:
     if: needs.whether.outputs.run == 'yes'
     runs-on: [self-hosted, clawban-build-mac]
     # More than its steps may take together, so that the last one still removes Blood's folder.
-    timeout-minutes: 125
+    timeout-minutes: 155
     # To see the runs that wait. Nothing here can write.
     permissions:
       actions: read
@@ -104,12 +106,12 @@ jobs:
         timeout-minutes: 2
         run: echo "folder=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXX")" >> "$GITHUB_OUTPUT"
 
-      # Room on the disk (12 GB), Blood, and the slow steps. `exec`, as a job that is cancelled tells only the first program of its step.
+      # Room on the disk (12 GB), Blood, main's database kept, and the slow steps. `exec`, as a job that is cancelled tells only the first program of its step.
       # It gives way to any other run: one that waits for the runner is seen here, by the watch beside it, and a check that waits for a place on the Mac
       # by facts.py placed. Either writes the file and ends it with TERM.
       - name: Slow steps
         id: slow
-        timeout-minutes: 90
+        timeout-minutes: 120
         env:
           GH_TOKEN: ${{ github.token }}
           FOLDER: ${{ steps.folder.outputs.folder }}
@@ -126,7 +128,7 @@ jobs:
               done
             done
           ) </dev/null >/dev/null 2>&1 &
-          exec scripts/ci-bundle.sh --slow
+          exec scripts/ci-bundle.sh --keep --slow
 
       - name: Gave way
         id: gave-way

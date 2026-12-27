@@ -682,8 +682,10 @@ at_once do
      jobs["check"]["permissions"] == { "actions" => "read", "contents" => "read" } && jobs["gave-way"]["permissions"] == { "actions" => "write" }, jobs.transform_values { |job| job["permissions"] })
   small = jobs.values_at("whether", "gave-way").flat_map { |job| job["steps"] }
   ok("  its two small jobs check out nothing and begin in the run's temporary folder", small.none? { |one| one["uses"] } && small.all? { |one| one["run"].start_with?("cd \"$RUNNER_TEMP\"\n") }, small)
-  ok("  the #{id} steps alone, as the first program of their step, and the watch beside them neither reads nor writes the step's output",
-     jobs["check"]["steps"].map { |one| one["run"].to_s.lines.grep(/scripts\/|<\/dev\/null/).map(&:strip) }.reject(&:empty?)[2] == [") </dev/null >/dev/null 2>&1 &", "exec scripts/ci-bundle.sh --#{id}"], jobs["check"]["steps"])
+  # After a release, main's database is kept first, for the checks that wait for it, and the slow steps come after it.
+  runs = file == "slow.yml" ? "--keep --slow" : "--#{id}"
+  ok("  #{file == "slow.yml" ? "main's database kept and then the slow steps" : "the #{id} steps alone"}, as the first program of their step, and the watch beside them neither reads nor writes the step's output",
+     jobs["check"]["steps"].map { |one| one["run"].to_s.lines.grep(/scripts\/|<\/dev\/null/).map(&:strip) }.reject(&:empty?)[2] == [") </dev/null >/dev/null 2>&1 &", "exec scripts/ci-bundle.sh #{runs}"], jobs["check"]["steps"])
   jobs.each do |name, job|
     steps = job["steps"].select { |one| one["run"] }
     sum = steps.sum { |one| one["timeout-minutes"].to_i }
