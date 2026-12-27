@@ -628,6 +628,22 @@ at_once do
   end
   ok("  a run that gave way is cancelled, and the next counts only one that passed or failed", jobs["gave-way"]["if"] == "always() && needs.check.outputs.gave-way == 'yes'" &&
      ALL["sanitizers.yml"][0].include?('select(.conclusion == "success" or .conclusion == "failure")'))
+  red = jobs["check"]["steps"].find { |one| one["name"] == "What came since the last green run" }
+  ok("  a real failure names what landed since the last green run, and one that gave way names nothing",
+     red && red["if"] == "always() && steps.sanitizers.outcome == 'failure' && steps.gave-way.outputs.gave-way != 'yes'" && jobs["check"]["steps"].index(red) > jobs["check"]["steps"].index { |one| one["id"] == "gave-way" }, red)
+  [[true, "since the last green run, of 1111111111", "2222222222 Change one; 3333333333 Change two"], [false, "at least, as the last green run can't be told", "4444444444"]].each do |found, says, names|
+    Dir.mktmpdir("red") do |at|
+      stand_in("#{at}/bin/gh", "gh", <<~SH)
+        for ((i = 1; i <= $#; i++)); do [ "${!i}" != --jq ] || { i=$((i + 1)); jq="${!i}"; }; done
+        case "$*" in *workflows/sanitizers.yml/runs*) printf '%s' '#{JSON.dump(workflow_runs: found ? [{ head_sha: "1" * 40 }] : [])}' ;;
+          *compare/#{"1" * 40}...#{"4" * 40}*) printf '%s' '#{JSON.dump(commits: [{ sha: "2" * 40, commit: { message: "Change one\n\nmore" } }, { sha: "3" * 40, commit: { message: "Change two" } }])}' ;; *) exit 8 ;; esac | jq -r "$jq"
+      SH
+      env = { "PATH" => "#{at}/bin:/usr/bin:/bin:#{File.dirname(`which jq`.strip)}", "CALLS" => "#{at}/calls", "RUNNER_TEMP" => at, "GITHUB_REPOSITORY" => "o/r", "GITHUB_SHA" => "4" * 40, "GITHUB_STEP_SUMMARY" => "#{at}/summary" }
+      said, _done = Open3.capture2e(env, "/bin/bash", "-e", "-c", red["run"], unsetenv_others: true)
+      ok("    #{found ? "with" : "without"} a green run: it says so as an error and in the summary", said.include?("::error title=The sanitizers on main are red::Landed #{says}: #{names}") &&
+         File.read("#{at}/summary").include?("### The sanitizers on main are red"), said)
+    end
+  end
 end
 
 # Copies of the older app that come late still get the build that their last signed file names, by its address.
