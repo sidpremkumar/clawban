@@ -134,6 +134,11 @@ priv fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } {
     r.settle()
 }
 
+priv fn Rig.input(mut r: Rig, ev: ui.Input) {
+    r.w.input_with(mut r.a, ev, draw_shown, hear)
+    r.settle()
+}
+
 priv fn Rig.says(r: Rig, words: str) -> bool { hands.says(r.w).contains(hands.spoken(words)) }
 
 /// Populates a realistic two-board fleet with Captain, Minion, Mission Mates, Workers, Subtasks,
@@ -528,4 +533,137 @@ test "wide multi-board fleet spreads horizontally, scrolls left-to-right cleanly
     layout_tree(mut multi)
     assert multi.nodes[0].y == PAD_Y && multi.nodes[1].y == PAD_Y
     assert multi.nodes[1].x == multi.nodes[0].x + NODE_W + SIBLING_GAP_X
+}
+
+/// Builds a wide and tall fleet inside a compact viewport so both horizontal and vertical scroll axes can move.
+priv fn make_pannable_rig() -> Rig {
+    let r = make_rig(kit.Theme.new(.Dark), 760.0, 420.0)
+    let rows: Vec<data.BoardRow> = [make_board_row(i, "Board $i", 2) for i in 1..=5]
+    r.a.s.take(.Boards, .Boards(data.BoardsPage { boards: rows }))
+    for i in 1..=5 {
+        let cards: Vec<data.CardRow> = [
+            make_card(200 * i + 1, i, "Worker ${i}A", .Running, "t-pan-${i}-a", .Some(500 + i)),
+            make_card(200 * i + 2, i, "Subtask ${i}B", .Idle, "t-pan-${i}-b", .Some(500 + i), .Some(200 * i + 1)),
+        ]
+        let seats: Vec<data.SeatRow> = [
+            data.SeatRow { seat: .Captain, status: .Some(.Idle) },
+            data.SeatRow { seat: .MissionMate(id(500 + i)), status: .Some(.Running) },
+        ]
+        r.a.s.take(.Board(id(i)), .Board(make_board_page(i, "Board $i", cards, seats, .Some("t-pan-cap-$i"))))
+        r.a.s.take(.Missions(id(i)), .Missions(data.MissionsPage { missions: [make_mission(500 + i, "Mission $i", .Build, .Some("t-pan-mate-$i"))] }))
+    }
+    let free = data.Thread { id: tid("t-pan-free"), runtime: .T3, status: .Idle, title: "Unlinked pan thread" }
+    r.a.s.take(.Importable { from: .Threads { project: .None }, board: .None }, .Own(.Importable([data.Importable { what: .Thread(free.clone()), project: "Board 1" }])))
+    r.a.s.take(.Sources(.Threads { project: .None }), .Threads([free]))
+    r.settle()
+    r
+}
+
+test "default click-and-drag pans X and Y 1:1 from empty canvas or node cards without opening nodes, while sub-threshold clicks open nodes" {
+    let r = make_pannable_rig()
+    let max_x = r.a.s.pan_of(HUB_BOARD_ID).most()
+    let max_y = r.a.s.list.most()
+    assert max_x > 200.0 && max_y > 120.0
+
+    // 1. Sub-threshold jitter (< 4pt Euclidean) over a node card does NOT pan and still fires Out.Open on release.
+    let cap_id = hands.find(r.w, "CAPTAIN: Board 1")
+    let cap_rect = hands.rect(r.w, cap_id)
+    assert cap_rect.w > 0.0
+    let (cx, cy) = (cap_rect.x + cap_rect.w * 0.5, cap_rect.y + cap_rect.h * 0.5)
+    r.input(.Move { x: cx, y: cy })
+    r.input(.Down { x: cx, y: cy })
+    assert r.a.s.panning is .Some(p0) && !p0.has_dragged
+    // Distance = sqrt(2^2 + 2^2) = 2.83pt < 4.0pt.
+    r.input(.Move { x: cx + 2.0, y: cy + 2.0 })
+    assert r.a.s.panning is .Some(p1) && !p1.has_dragged
+    assert r.a.s.pan_of(HUB_BOARD_ID).offset() == 0.0 && r.a.s.list.offset() == 0.0
+    r.input(.Up { x: cx + 2.0, y: cy + 2.0 })
+    assert r.a.s.panning.is_none()
+    let click_outs = std.mem.replace(mut r.a.s.outs, [])
+    assert click_outs == [.Open(.Captain { board: id(1) })]
+
+    // 2. Dragging past 4pt starting directly on a node card pans both X and Y 1:1 and suppresses Out.Open on release.
+    let (dx1, dy1): (f32, f32) = (-90.0, -55.0)
+    r.input(.Move { x: cx, y: cy })
+    r.input(.Down { x: cx, y: cy })
+    r.input(.Move { x: cx + dx1, y: cy + dy1 })
+    assert r.a.s.panning is .Some(p2) && p2.has_dragged
+    assert std.f32.abs(r.a.s.pan_of(HUB_BOARD_ID).offset() - 90.0) < 0.5
+    assert std.f32.abs(r.a.s.list.offset() - 55.0) < 0.5
+    // Even if the pointer moves back near the starting point before mouse-up, has_dragged stays latched so no click fires.
+    r.input(.Move { x: cx - 1.0, y: cy - 1.0 })
+    assert r.a.s.panning is .Some(p3) && p3.has_dragged
+    r.input(.Move { x: cx + dx1, y: cy + dy1 })
+    r.input(.Up { x: cx + dx1, y: cy + dy1 })
+    assert r.a.s.panning.is_none()
+    assert std.mem.replace(mut r.a.s.outs, []).is_empty()
+    assert std.f32.abs(r.a.s.pan_of(HUB_BOARD_ID).offset() - 90.0) < 0.5
+    assert std.f32.abs(r.a.s.list.offset() - 55.0) < 0.5
+
+    // 3. Dragging starting on empty canvas background pans 2D from the current offsets and resets panning on release.
+    let list_rect = hands.rect(r.w, r.a.s.list_id())
+    let vp_rect = hands.rect(r.w, r.a.s.board_scroll_id(HUB_BOARD_ID))
+    assert vp_rect.w > 0.0 && vp_rect.h > 0.0
+    // Pick a visible point in the empty top-left canvas area to the left of the centered hub node.
+    let (bx, by) = (vp_rect.x + 60.0, std.num.max(vp_rect.y, list_rect.y) + 12.0)
+    r.input(.Move { x: bx, y: by })
+    r.input(.Down { x: bx, y: by })
+    assert r.a.s.panning is .Some(p4) && p4.node.is_none()
+    r.input(.Move { x: bx - 40.0, y: by - 35.0 })
+    assert std.f32.abs(r.a.s.pan_of(HUB_BOARD_ID).offset() - 130.0) < 0.5
+    assert std.f32.abs(r.a.s.list.offset() - 90.0) < 0.5
+    r.input(.Up { x: bx - 40.0, y: by - 35.0 })
+    assert r.a.s.panning.is_none()
+    assert std.mem.replace(mut r.a.s.outs, []).is_empty()
+
+    // 4. Cancel mid-press on a visible node clears panning without emitting Out.Open.
+    let mate_rect = hands.rect(r.w, hands.find(r.w, "MISSION MATE: Mission 2"))
+    let (nx, ny) = (mate_rect.x + mate_rect.w * 0.5, mate_rect.y + mate_rect.h * 0.5)
+    r.input(.Move { x: nx, y: ny })
+    r.input(.Down { x: nx, y: ny })
+    assert r.a.s.panning is .Some(p5) && p5.node.is_some()
+    r.input(.Cancel)
+    assert r.a.s.panning.is_none()
+    assert std.mem.replace(mut r.a.s.outs, []).is_empty()
+}
+
+test "pan clamps cleanly to [0, max_scroll] on both axes, resets panning on PanEnd, and preserves wheel scrolling and node action buttons" {
+    let r = make_pannable_rig()
+    let max_x = r.a.s.pan_of(HUB_BOARD_ID).most()
+    let max_y = r.a.s.list.most()
+    assert max_x > 200.0 && max_y > 120.0
+
+    // Drag far past bottom-right -> clamps cleanly to (max_x, max_y).
+    r.step(.PanStart { board: HUB_BOARD_ID, x: 500.0, y: 300.0, node: .None })
+    r.step(.PanMove { x: 500.0 - max_x - 5000.0, y: 300.0 - max_y - 5000.0 })
+    assert std.f32.abs(r.a.s.pan_of(HUB_BOARD_ID).offset() - max_x) < 0.5
+    assert std.f32.abs(r.a.s.list.offset() - max_y) < 0.5
+    r.step(.PanEnd)
+    assert r.a.s.panning.is_none()
+
+    // Drag far past top-left -> clamps cleanly to (0.0, 0.0).
+    r.step(.PanStart { board: HUB_BOARD_ID, x: 100.0, y: 100.0, node: .None })
+    r.step(.PanMove { x: 100.0 + max_x + 5000.0, y: 100.0 + max_y + 5000.0 })
+    assert r.a.s.pan_of(HUB_BOARD_ID).offset() == 0.0
+    assert r.a.s.list.offset() == 0.0
+    r.step(.PanEnd)
+    assert r.a.s.panning.is_none()
+
+    // Trackpad/mouse-wheel scrolling on both horizontal and vertical axes continues working over the canvas.
+    let vp_rect = hands.rect(r.w, r.a.s.board_scroll_id(HUB_BOARD_ID))
+    let (wx, wy) = (vp_rect.x + vp_rect.w * 0.5, vp_rect.y + vp_rect.h * 0.5)
+    r.input(.Wheel { x: wx, y: wy, dx: 75.0, dy: 0.0, precise: true })
+    assert r.a.s.pan_of(HUB_BOARD_ID).offset() > 0.0
+    r.input(.Wheel { x: wx, y: wy, dx: 0.0, dy: 60.0, precise: true })
+    assert r.a.s.list.offset() > 0.0
+
+    // Interactive small buttons on node cards (collapse chevron and "+") remain clickable without panning.
+    r.step(.PanStart { board: HUB_BOARD_ID, x: 0.0, y: 0.0, node: .None })
+    r.step(.PanMove { x: 5000.0, y: 5000.0 })
+    r.step(.PanEnd)
+    let before_nodes = r.a.s.topology.trees[0].nodes.len()
+    r.press("Collapse Board 1")
+    assert r.a.s.topology.trees[0].nodes.len() < before_nodes && r.a.s.panning.is_none()
+    r.press("New task on Board 1")
+    assert std.mem.replace(mut r.a.s.outs, []) == [.AddCard { board: id(1) }] && r.a.s.panning.is_none()
 }
