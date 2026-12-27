@@ -210,6 +210,30 @@ test "when several fit, the arrows pick one, and what was picked stays picked as
     assert did.places.len() == 1 && leads == .Place(did.places[0].clone())
 }
 
+priv fn heard(mut a: Seat, move what: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
+    a.s.on(move what, mut cmds)
+    move cmds
+}
+
+test "with the keyboard in the bar's field the arrows go through what it found" {
+    let a = seated()
+    let _ = a.does(.Open { text: "the" })
+    a.looks("the")
+    let scene = ui.Scene.open<In>(4096, 1280.0, 800.0)
+    scene.prefer(.Instant)
+    hands.settle(mut a, mut scene, { a, mut v => ui.App.draw(a, mut v) }) { mut _a, _w => false }
+    scene.input_with(mut a, .Focus { id: a.s.field_id() }, { a, mut v => ui.App.draw(a, mut v) }, heard)
+    assert scene.focused() == a.s.field_id()
+    let picks: Vec<str> = []
+    for key in [ui.KeyIn.Down, .Down, .Up] {
+        scene.input_with(mut a, .Key { key, mods: ui.Mods {} }, { a, mut v => ui.App.draw(a, mut v) }, heard)
+        hands.settle(mut a, mut scene, { a, mut v => ui.App.draw(a, mut v) }) { mut _a, _w => false }
+        picks.push(if a.s.picked is .Some(i) { "$i" } else { "-" })
+    }
+    // The first line stands for what Return takes before any is picked.
+    std.test.assert_eq("picks", std.text.join(picks, " "), "1 2 1")
+}
+
 test "before anything is typed Return opens what waits longest, and ⌘K once more closes the bar" {
     let a = seated()
     let _ = a.does(.Open {})
