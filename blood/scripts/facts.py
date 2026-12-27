@@ -255,10 +255,15 @@ def beside(*command, locks=LOCKS):
 
 
 def quiet(seconds, *command, locks=LOCKS):
-    end = time.monotonic() + float(seconds)
+    """Runs COMMAND once no other check builds or tests, for SECONDS at most. Then it fails, or with --anyway before COMMAND it runs all the same."""
+    end, anyway = time.monotonic() + float(seconds), command[:1] == ("--anyway",)
+    command = command[1:] if anyway else command
     for name in "turn.lock", "busy.lock":
         while lock(locks / name, fcntl.LOCK_EX | fcntl.LOCK_NB) is None:
             if time.monotonic() > end:
+                if anyway:
+                    print(f"the Mac wasn't free within {float(seconds):.0f} s: it runs all the same", flush=True)
+                    sys.exit(ran(command))
                 return ["FAIL  not repeated in time: another Blood check still builds or tests"]
             time.sleep(0.5)
     sys.exit(ran(command))
@@ -686,8 +691,128 @@ def lint():
         f"{name}: {rule}: lint doesn't find that any more, so take it out of ACCEPTED in facts.py" for name, rule in sorted(gone)]
 
 
+
+def ticks():
+    """All cores' time since the Mac started, in ticks: user, system, idle and niced, as macOS counts it (HOST_CPU_LOAD_INFO). check.sh reads them
+    as each step begins and ends: what the Mac did meanwhile, and how much of it was niced, as our checks are."""
+    import ctypes
+    system = ctypes.CDLL("/usr/lib/libSystem.dylib")
+    info, count = (ctypes.c_uint * 4)(), ctypes.c_uint(4)
+    if system.host_statistics(system.mach_host_self(), 3, info, ctypes.byref(count)) != 0:
+        info = [0, 0, 0, 0]
+    print(" ".join(str(one) for one in info))
+    return []
+
+
+# A fixed small piece of work for one core: the same each time, so that what it takes says how fast this check's programs get on now.
+WORK = "import time; a, b = time.perf_counter(), time.process_time(); sum(i * i for i in range(1_500_000)); print(time.perf_counter() - a, time.process_time() - b)"
+
+
+def pace(folder, cores=None):
+    """One line on how fast this check gets on, in numbers only: WORK on one core and on all at once (wall time, and the processor time of one), one
+    small write with fsync in FOLDER, this process's nice value and whether it is in the background (getpriority with PRIO_DARWIN_PROCESS: there
+    macOS gives it only the slow cores and throttles its disk), and the memory pressure and swap. What the Mac runs besides is in `others`."""
+    cores = int(cores or os.cpu_count())
+    def run(n):
+        started = [subprocess.Popen([sys.executable, "-c", WORK], stdout=subprocess.PIPE, text=True) for _ in range(n)]
+        return sorted(tuple(map(float, one.communicate()[0].split())) for one in started)
+    (alone, cpu), = run(1)
+    walls = [wall for wall, _ in run(cores)]
+    writes, file = [], pathlib.Path(folder) / "pace.write"
+    for _ in range(5):
+        a = time.perf_counter()
+        with open(file, "wb") as out:
+            out.write(b"\0" * 4096), out.flush(), os.fsync(out.fileno())
+        writes.append((time.perf_counter() - a) * 1000)
+    file.unlink()
+    sysctl = lambda name: subprocess.run(["sysctl", "-n", name], capture_output=True, text=True).stdout.strip()
+    swap = re.search(r"used = ([\d.]+)M", sysctl("vm.swapusage"))
+    background = os.getpriority(4, 0)  # PRIO_DARWIN_PROCESS: 1 in the background
+    print(f"      pace: one core {alone:.2f} s ({cpu:.2f} s of processor), all {cores} at once {sorted(walls)[len(walls) // 2]:.2f} s at the median and "
+          f"{max(walls):.2f} s the slowest; a write with fsync {sorted(writes)[2]:.1f} ms ({max(writes):.1f} at most); nice {os.getpriority(os.PRIO_PROCESS, 0)}, "
+          f"{'in the background' if background else 'not in the background'}; memory pressure {sysctl('kern.memorystatus_vm_pressure_level') or '?'}, "
+          f"swap {float(swap[1]) / 1024 if swap else 0:.1f} GB")
+    return []
+
+
+def seconds_of(text):
+    """Seconds of a time as ps gives it: [[DAYS-]HOURS:]MINUTES:SECONDS[.HUNDREDTHS]."""
+    days, _, rest = text.strip().rpartition("-")
+    total = 0.0
+    for part in rest.split(":"):
+        total = total * 60 + float(part)
+    return total + int(days or 0) * 86400
+
+
+def span(seconds):
+    """A length of time in its two largest units."""
+    seconds = int(seconds)
+    for size, unit, smaller, small in (86400, "d", 3600, "h"), (3600, "h", 60, "min"), (60, "min", 1, "s"):
+        if seconds >= size:
+            return f"{seconds // size} {unit} {seconds % size // smaller} {small}"
+    return f"{seconds} s"
+
+
+def others(me, listed=None, cores=None):
+    """One line on the programs named Clawban (or clawban-...) that this check didn't start: how many, how old the oldest is, the processor time
+    they have used in all, and how many cores they keep busy now. Then how many cores all that this check didn't start keeps busy, as one number.
+    Nothing else of them: no names or paths, as the line stands in a public log. "Now" is what ps says: about the last minute."""
+    cores = int(cores or os.cpu_count())
+    listed = listed if listed is not None else subprocess.run(["ps", "-axo", "pid=,ppid=,etime=,time=,pcpu=,comm="], check=True, capture_output=True, text=True).stdout
+    rows = [line.split(None, 5) for line in listed.splitlines() if len(line.split(None, 5)) == 6]
+    ours, children = {int(me)}, {}
+    for pid, ppid, *_ in rows:
+        children.setdefault(int(ppid), []).append(int(pid))
+    ahead = [int(me)]
+    while ahead:
+        for child in children.get(ahead.pop(), []):
+            if child not in ours:
+                ours.add(child), ahead.append(child)
+    found = [row for row in rows if int(row[0]) not in ours and re.match(r"[Cc]lawban", os.path.basename(row[5]))]
+    elsewhere = sum(float(row[4]) for row in rows if int(row[0]) not in ours) / 100
+    all_else = f"; all that this check didn't start: {elsewhere:.1f} of {cores} cores ({elsewhere / cores:.0%})"
+    if not found:
+        print(f"      no clawban that this check didn't start{all_else}")
+        return []
+    oldest, used, now = max(seconds_of(row[2]) for row in found), sum(seconds_of(row[3]) for row in found), sum(float(row[4]) for row in found)
+    print(f"      {len(found)} clawban that this check didn't start: the oldest for {span(oldest)}, {used:.0f} s of processor time in all, {now / 100:.1f} cores now{all_else}")
+    return []
+
+
+def times(logs, cores=None):
+    """Where the check's time went: for each step (NAME.time, by `timed` in check.sh) when it began and ended, its processor time, and how busy all
+    cores of the Mac were meanwhile, and how much of that was niced, as our checks are. Then the same for the whole check, from check.ticks."""
+    cores = int(cores or os.cpu_count())
+    def used(before, after):
+        # The counters are 32 bits, summed over all cores.
+        user, system, idle, nice = ((b - a) % 2**32 for a, b in zip(before, after))
+        all_of_it = user + system + idle + nice
+        return (user + system + nice) / all_of_it * cores if all_of_it else 0.0, nice / all_of_it * cores if all_of_it else 0.0
+    steps, ours = [], 0.0
+    for at in sorted(pathlib.Path(logs).glob("*.time")):
+        parts = at.read_text().split()
+        if len(parts) != 12:
+            continue
+        began, ended, user, system = int(parts[0]), int(parts[1]), float(parts[2]), float(parts[3])
+        busy, niced = used([int(n) for n in parts[4:8]], [int(n) for n in parts[8:12]])
+        steps.append((began, ended, at.stem, user + system, busy, niced))
+        ours += user + system
+    print(f"times, in minutes since the check began; the Mac has {cores} cores")
+    for began, ended, name, processor, busy, niced in sorted(steps):
+        wall = max(ended - began, 1)
+        print(f"time  {name:<14} {began // 60:3d}:{began % 60:02d} to {ended // 60:3d}:{ended % 60:02d}, {wall:5d} s, processor {processor:7.0f} s = {processor / wall:4.1f} cores; "
+              f"meanwhile the Mac {busy:4.1f} cores busy, {niced:4.1f} of them niced")
+    whole = pathlib.Path(logs, "check.ticks").read_text().split() if pathlib.Path(logs, "check.ticks").exists() else []
+    if len(whole) == 9:
+        wall = max(int(whole[8]), 1)
+        busy, niced = used([int(n) for n in whole[:4]], [int(n) for n in whole[4:8]])
+        print(f"time  {'all':<14} {wall:5d} s: the Mac {busy:.1f} cores busy on average, {niced:.1f} of them niced; our steps {ours / wall:.1f} cores ({ours:.0f} s), "
+              f"so {max(busy - ours / wall, 0):.1f} cores from elsewhere")
+    return []
+
+
 if __name__ == "__main__":
-    facts = {"busy": busy, "placed": placed, "beside": beside, "quiet": quiet, "deps": deps, "map": test_map, "lint": lint, "chosen": chosen, "concerns": concerns, "left_out": left_out, "tests": tests, "build": build}
+    facts = {"busy": busy, "placed": placed, "beside": beside, "quiet": quiet, "deps": deps, "map": test_map, "lint": lint, "chosen": chosen, "concerns": concerns, "left_out": left_out, "tests": tests, "build": build, "ticks": ticks, "others": others, "times": times, "pace": pace}
     problems = facts[sys.argv[1]](*sys.argv[2:])
     for problem in problems:
         print(problem)

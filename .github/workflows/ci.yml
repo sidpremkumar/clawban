@@ -18,6 +18,8 @@
 # PRs from forks get no CI: this repo is public, and their code would run on Sid's Mac. They never take a place in the line either.
 # Blood isn't installed on that Mac: each run fetches its own (blood/pack/toolchain.sh) and removes it.
 name: CI
+# A check of the PRs that wait has a name of its own, which "report" looks for: a run by hand of all of a branch has GitHub's usual one.
+run-name: ${{ inputs.bundle && 'Check of the PRs that wait' || '' }}
 
 on:
   pull_request:
@@ -245,7 +247,23 @@ jobs:
               -f "output[title]=$title" -f "output[summary]=$summary" --silent
             echo "#$number ($head): $conclusion, $title"
           done
+          # When a run of this workflow already waits that takes the PRs, a PR's own or one on main, it takes these too: one started here would only
+          # take its place in the line, as GitHub keeps only the newest that waits, and a PR's own run may be one that has to check it alone. When
+          # that can't be told, it starts one.
+          waits() {
+            local status many all=0
+            for status in queued waiting pending requested; do
+              many=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?status=$status&per_page=100" \
+                --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID and ((.event == \"pull_request\" and .head_repository.full_name == \"$GITHUB_REPOSITORY\") or (.event == \"workflow_dispatch\" and .display_title == \"Check of the PRs that wait\")))] | length") || return 1
+              all=$((all + many))
+            done
+            [ "$all" != 0 ]
+          }
           if [ "$AGAIN" = yes ] || [ -n "${LATER// /}" ]; then
-            gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref main -f bundle=true ||
-              echo "::warning::main's check of the PRs that waited didn't start: run it by hand (Actions, CI, bundle), or push to one of them"
+            if waits; then
+              echo "A check of PRs already waits, and it takes those that are left: none is started here"
+            else
+              gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref main -f bundle=true ||
+                echo "::warning::main's check of the PRs that waited didn't start: run it by hand (Actions, CI, bundle), or push to one of them"
+            fi
           fi

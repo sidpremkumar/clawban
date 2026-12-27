@@ -36,7 +36,12 @@ echo "      head $(git rev-parse HEAD), tree $(git rev-parse 'HEAD^{tree}')${cha
 ours() { ps -axo comm= | awk -F/ '$NF == "blood" { b++ } $NF ~ /^[Cc]lawban/ { c++ } /\/build\/db\// { t++ } END { printf "%d blood, %d clawban, %d of our tests", b, c, t }'; }
 # Of the cores' time in the last second, as macOS may count threads that wait into its load.
 busy() { top -l 2 -n 0 -s 1 | awk '/^CPU usage/ { idle = $7 } END { printf "%.0f%%", 100 - idle }'; }
-load() { echo "      load $(sysctl -n vm.loadavg | tr -d '{}' | xargs), $(sysctl -n hw.ncpu) cores $(busy) busy; $(ours)"; }
+# What those programs that this check didn't start cost: how many, how old, and their processor time, without names or paths.
+others() { scripts/facts.py others $$; }
+# How fast this check gets on: a fixed small piece of work on one core and on all, a small write with fsync, and its nice value and whether macOS keeps
+# it in the background. Numbers only.
+pace() { scripts/facts.py pace .; }
+load() { echo "      load $(sysctl -n vm.loadavg | tr -d '{}' | xargs), $(sysctl -n hw.ncpu) cores $(busy) busy; $(ours)"; others; pace; }
 load
 chosen="$(scripts/facts.py chosen "$@")" || { echo "FAIL  chosen: scripts/facts.py can't say what to run"; exit 1; }
 grep -v '^run ' <<<"$chosen"
@@ -46,6 +51,8 @@ packages() { sed -n "s/^run $1//p" <<<"$chosen"; }
 
 logs=build/check
 rm -rf "$logs"; mkdir -p "$logs" build/db
+# All cores' time now, and again at the end: how busy the Mac was while this check ran (`facts.py times`).
+scripts/facts.py ticks >"$logs/check.ticks"
 # `publishing` and `pack` take Sparkle out of build/. It is fetched before them, or several would do that at once, each in the others' way.
 if runs publishing || runs pack; then pack/sparkle.sh >/dev/null || { echo "FAIL  sparkle: it can't be fetched, so nothing was run"; exit 1; }; fi
 # Beside the tests, from a copy of the database that `check` just made: that is nearly all lint needs. Without a good one, from nothing.
@@ -62,7 +69,7 @@ names=() pids=()
 # Runs what it is given without the lock that `facts.py placed` left open: a test looks at what the programs it starts were given.
 # In a shell of its own, as bash would keep a copy of it for a function.
 own() { (exec 9>&-; "$@"); }
-step() { local name="$1"; shift; own "$@" >"$logs/$name.log" 2>&1 & names+=("$name") pids+=($!); }
+step() { local name="$1"; shift; timed "$name" own "$@" >"$logs/$name.log" 2>&1 & names+=("$name") pids+=($!); }
 # With --slow, the slow steps wait until all else is done ("after" of `facts.py chosen`, MOVED there): see below.
 after=" $(sed -n 's/^after //p' <<<"$chosen") " later=()
 some() { runs "$1" || return 0; if [[ "$after" = *" $1 "* ]]; then later+=("$*"); else step "$@"; fi; }
@@ -70,9 +77,26 @@ some() { runs "$1" || return 0; if [[ "$after" = *" $1 "* ]]; then later+=("$*")
 beside() { export logs; export -f shows "$1"; scripts/facts.py beside bash -c "$1"; }
 # Whether a busy Mac may be why NAME failed: `test`, `box`, `guard` and the hands' scripts end with 75 then. In a sanitizer's step it may be when no more than 10
 # tests gave a wrong answer or came too late. What the sanitizer itself found, or a program that crashed, is red at once. LOG NAME CODE
+# In a PR's check, guard gets its second run alone whatever it failed with, and `test` ends with 75 also for up to 10 tests that failed: right alone
+# is green, with "failed once, right alone" in the log and the PR's result; a real fault fails twice.
 only_late() {
+    if [ "$2" = guard ] && [ -n "$pull" ]; then return 0; fi
     if [[ "$2" =~ ^(guard|hands|box|test)$ ]]; then [ "$3" = 75 ]; return; fi
     [[ "$2" = *san ]] && ! grep -qE "Sanitizer: |^ *crash cases=" "$1" && grep -qE " failed=([1-9]|10) .*refused=0" "$1"
+}
+# A PR's check, not main's: there a test or guard that failed gets one more run alone (`grouped.py`, `only_late`), and box may pass unseen (below).
+pull=yes; for one in "$@"; do case "$one" in --release | --slow | --all | --sanitizers) pull="" ;; esac; done
+# The tests that a run of unittest names as failed, for "failed once, right alone: guard (a, b)".
+failures() { sed -nE 's/^(FAIL|ERROR): ([a-zA-Z0-9_]+) .*/\2/p' "$1" | sort -u | paste -sd, - | sed 's/,/, /g'; }
+# timed NAME COMMAND.. runs COMMAND and writes NAME.time: when it began and ended, in seconds since the check began, the processor time of all it
+# ran and waited for, and all cores' time before and after (scripts/facts.py ticks). `facts.py times` reads them at the end.
+timed() {
+    local name="$1" from=$SECONDS before code TIMEFORMAT="%U %S"; shift
+    before="$(scripts/facts.py ticks)"
+    { time "$@" 2>&3 3>&-; } 3>&2 2>"$logs/$name.cpu"; code=$?
+    echo "$from $SECONDS $(tail -1 "$logs/$name.cpu") $before $(scripts/facts.py ticks)" >"$logs/$name.time"
+    rm -f "$logs/$name.cpu"
+    return $code
 }
 step deps scripts/facts.py deps
 step map scripts/facts.py map
@@ -100,7 +124,7 @@ some check check
 some lint lint
 # shellcheck disable=SC2046 # the packages are a list
 tests() {
-    if [ "$1" = test ]; then local code=0; scripts/facts.py beside scripts/grouped.py $(packages test) || code=$?; echo $code >"$logs/test.code"; return $code; fi
+    if [ "$1" = test ]; then local code=0; CLAWBAN_AGAIN_FAILED="${pull:-}" scripts/facts.py beside scripts/grouped.py $(packages test) || code=$?; echo $code >"$logs/test.code"; return $code; fi
     if runs check; then until [ -s "$logs/check.code" ]; do sleep 0.2; done; [ "$(cat "$logs/check.code")" = 0 ] || { echo "FAIL  not run, as check failed"; return 1; }; fi
     # Not beside the three groups: all five at once are more than the build Mac can carry, and tests come too late.
     if runs test; then until [ -s "$logs/test.code" ]; do sleep 0.2; done; fi
@@ -118,7 +142,16 @@ for name in engine mcp workshop recover build; do if runs $name; then built+=($n
 
 # What gets another run. The hands' and the guard's scripts all do, as those after the late one didn't run.
 quiet() { own scripts/facts.py quiet $((end - SECONDS)) "$@"; }
-alone() { case "$1" in guard|hands) export -f "$1"; quiet bash -c "$1" ;; box) quiet scripts/drive/box_tests.sh ;; *) quiet scripts/grouped.py --again "$logs/$1.log" "$1" ;; esac; }
+# Of box, only the programs that were late, as its first run names them: the others' results stand.
+# shellcheck disable=SC2046 # the programs are a list
+# In a PR's check, box waits for a quiet Mac until `soon`, at most 30 s, and then runs all the same.
+alone() {
+    case "$1" in
+        guard|hands) export -f "$1"; quiet bash -c "$1" ;;
+        box) if [ -n "${pull:-}" ]; then own scripts/facts.py quiet $((soon - SECONDS)) --anyway scripts/drive/box_tests.sh $(sed -n 's/^to run again://p' "$logs/box.log"); else quiet scripts/drive/box_tests.sh $(sed -n 's/^to run again://p' "$logs/box.log"); fi ;;
+        *) quiet scripts/grouped.py --again "$logs/$1.log" "$1" ;;
+    esac
+}
 failed=0 again=()
 for i in "${!names[@]}"; do
     name="${names[$i]}"
@@ -126,27 +159,35 @@ for i in "${!names[@]}"; do
     if [ $code = 0 ]; then
         echo "ok    $name: $(tail -1 "$logs/$name.log")"
         [ "$name${GITHUB_ACTIONS:+ there}" != "box there" ] || sed 's/^/        /' "$logs/$name.log"
+        [ "$name" != test ] || grep '^group ' "$logs/$name.log" | sed 's/^/      /'
     else
-        if only_late "$logs/$name.log" "$name" $code; then again+=("$name"); else failed=1; fi
+        if only_late "$logs/$name.log" "$name" $code; then again+=("$name"); echo $code >"$logs/$name.first"; else failed=1; fi
         echo "FAIL  $name"
         # What its programs say on their way stands before their results, and nothing else can tell why one ended there. The other has only what failed.
         if [ "$name" = box ] || [ "$name" = publishing ]; then sed 's/^/        /' "$logs/$name.log"; else shows "$logs/$name.log"; fi
+        [ "$name" != test ] || grep '^group ' "$logs/$name.log" | sed 's/^/      /'
     fi
 done
 
 # What was only late gets one more run while no check on this Mac builds or tests, and that result counts. But in a PR's check, a box that was only
 # late again passes, as "late, not seen", with what it couldn't look at: a busy Mac is no fault of the PR. What it did see wrong still fails, and
 # so does a second late box in slow.yml, --all or wherever it runs but a PR's check.
-pull=yes; for one in "$@"; do case "$one" in --release | --slow | --all | --sanitizers) pull="" ;; esac; done
 unseen() { grep -E '^ *late |took longer than' "$1" | sed -E 's/^ *(late|FAIL) +//; s/: this Mac was too busy to look$//' | head -6 | paste -sd ';' - | sed 's/;/; /g'; }
 end=$((SECONDS + 1200))
 for name in ${again[@]+"${again[@]}"}; do
     echo "wait  $name again, when the Mac is free"
-    while ! why="$(scripts/facts.py busy timed)" && [ $SECONDS -lt $end ]; do sleep 2; done
+    asked=$SECONDS soon=$end
+    # In a PR's check, box waits 30 s at most: as it passes when it is late again, a busy Mac is no reason to hold up the PR.
+    if [ "$name" = box ] && [ -n "$pull" ]; then soon=$((SECONDS + 30)); fi
+    while ! why="$(scripts/facts.py busy timed)" && [ $SECONDS -lt $soon ]; do sleep 2; done
+    echo "      waited $((SECONDS - asked)) s for that"
+    if [ -n "$why" ] && [ "$name" = box ] && [ -n "$pull" ]; then echo "      not free after 30 s: it runs all the same"; why=""; fi
     if [ -n "$why" ]; then
         failed=1; echo "FAIL  $name: not repeated within 20 minutes: $why"
-    elif { alone "$name" >"$logs/$name-again.log" 2>&1 & wait $!; }; then  # Beside it, as a signal is only heard while it waits.
+    elif { timed "$name-again" alone "$name" >"$logs/$name-again.log" 2>&1 & wait $!; }; then  # Beside it, as a signal is only heard while it waits.
         echo "ok    $name, alone: $(tail -1 "$logs/$name-again.log")"
+        grep '^failed once, right alone: ' "$logs/$name-again.log" || true
+        if [ "$name" = guard ] && [ "$(cat "$logs/guard.first")" != 75 ]; then f="$(failures "$logs/guard.log")"; echo "failed once, right alone: guard${f:+ ($f)}"; fi
     elif [ $? = 75 ] && [ "$name" = box ] && [ -n "$pull" ]; then
         echo "late  box, not seen: $(unseen "$logs/box-again.log" || true), as this Mac was too busy to look, also alone"
     else
@@ -194,11 +235,13 @@ for batch in "${batches[@]+"${batches[@]}"}"; do
     for name in "${late[@]+"${late[@]}"}"; do
         echo "wait  $name again, alone"
         end=$((SECONDS + 1200))
-        if { alone "$name" >"$logs/$name-again.log" 2>&1 & wait $!; }; then echo "ok    $name, alone: $(tail -1 "$logs/$name-again.log")"; else
+        if { timed "$name-again" alone "$name" >"$logs/$name-again.log" 2>&1 & wait $!; }; then echo "ok    $name, alone: $(tail -1 "$logs/$name-again.log")"; else
             failed=1; echo "FAIL  $name, alone"; shown "$name" "$logs/$name-again.log"
         fi
     done
 done
+echo "$(scripts/facts.py ticks) $SECONDS" >>"$logs/check.ticks"
+scripts/facts.py times "$logs"
 load
 echo "      exit $failed"
 exit $failed

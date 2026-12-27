@@ -52,6 +52,10 @@ static bool flat(int i, int many, double wide) {
 }
 static NSString *said(int i) { return [NSString stringWithFormat:@"shows %@, %@, %@", NSStringFromRect(shows(i)), moves(i), g_pages[i].superview.subviews]; }
 
+#include "still.h"
+// Whether the uncovering of page I began when the clock stood still: else this program can't step through it.
+static bool still(int i) { return moves(i) && fabs(moves(i).beginTime - STILL_AT) < 0.001; }
+
 // Answers "slow:" only once it is told to, as a World whose server still starts.
 @interface Slow : NSObject <WKURLSchemeHandler>
 @property id<WKURLSchemeTask> asked;
@@ -86,42 +90,45 @@ int main(void) {
         // base | fix: the World that was on the canvas stays, and base comes from beneath it, though its server hasn't answered.
         [g_pages[0] loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"slow://base/"]]];
         const uint64_t two[] = { RIGHT, STILL }, three[] = { RIGHT, STILL, LEFT };
-        double began = CACurrentMediaTime();
-        put(2, two), lay(2, WIDE);
+        at(0), put(2, two), lay(2, WIDE);
         see(moves(0).duration == 0.175, @"base uncovers in 175 ms", said(0));
         see(rests(1), @"the World that was there already doesn't move", said(1));
         see(flat(0, 2, WIDE) && flat(1, 2, WIDE), @"both pages are flat and have their place and size at once", said(0));
         double full = NSWidth(pane(0, 2, WIDE)), last = 0, thick = 4.01;
         int steps = 0;
-        bool held = true, grew = true, thinned = true;
-        while (!rests(0) && CACurrentMediaTime() - began < 3) {
+        bool held = true, grew = true, thinned = true, looked = still(0);
+        // At 18 moments of its 175 ms by the test's own clock.
+        for (int i = 0; looked && i < 18; i++) {
+            if (!(looked = at(i * 0.01))) break;
             NSRect is = shows(0);
             if (mask(0).presentationLayer && NSWidth(is) < full - 1) {
                 steps += NSWidth(is) > last, held &= fabs(NSMaxX(is) - full) < 0.5, grew &= NSWidth(is) >= last - 0.01, last = NSWidth(is);
                 double now = shade(0).bounds.size.width;
                 thinned &= now <= thick + 0.01 && now >= 0.99, thick = now;
             }
-            held &= flat(0, 2, WIDE), run(0.004);
+            held &= flat(0, 2, WIDE);
         }
-        // Seen in fewer than 3 steps, it was seen too seldom to tell how it grew and how its shadow thinned.
-        if (steps < 3 && held && grew && thinned) busy(@"what shows of it grows from the divider, and its shadow thins"); else {
+        if (!looked) busy([@"what shows of it grows from the divider, and its shadow thins, as it didn't begin when the clock stood still or what is seen didn't take the test's time: " stringByAppendingString:said(0)]);
+        else {
             see(steps >= 3 && held && grew, @"what shows of it grows from the divider, which stays where it is", [NSString stringWithFormat:@"%d steps, held %d, grew %d", steps, held, grew]);
             see(thinned && thick < 2, @"its shadow there goes from 4 pt to a hairline", @(thick).stringValue);
+            // At 170 of its 175 ms it is still there: it doesn't end before its time.
+            see(moves(0) && seam(0), @"it is there until its time is up", said(0));
         }
-        see(rests(0) && CACurrentMediaTime() - began > 0.17, @"nothing of either is left then", said(0));
+        let_go();
+        see(until(REST, ^bool { return rests(0); }), @"nothing of either is left then", said(0));
         until(10, ^bool { return slow.asked != nil; });
         see(g_pages[0].loading && slow.asked, @"base still loads after that, as its server hasn't answered", g_pages[0].title);
         [slow answer];
         see(until(10, ^bool { return [g_pages[0].title isEqual:@"base"]; }) && rests(0), @"and comes up in its place without another uncovering", said(0));
 
         // Three Worlds: both seams open in the same frame, away from the one in the middle.
-        // They are on the way for 175 ms. On a Mac so busy that a look comes after that, by the clock and whatever it saw, they open once more.
-        bool both = false, away = false, own = false, quiet = false, follows = false, looked = false;
+        // They are looked at 30 ms into their 175, by the test's own clock.
+        bool both = false, away = false, own = false, quiet = false, follows = false;
         NSString *ways = nil, *shadow = nil, *after = nil;
-        for (int i = 0; i < 40; i++) {
-            close_all(3), lay(0, WIDE);
-            double from = CACurrentMediaTime();
-            put(3, three), lay(3, WIDE), run(0.03);
+        close_all(3), lay(0, WIDE);
+        at(0), put(3, three), lay(3, WIDE);
+        if ((looked = still(0) && at(0.03))) {
             double left = NSWidth(shows(0)), right = NSWidth(shows(2));
             both = moves(0) && moves(2) && rests(1) && moves(0).beginTime == moves(2).beginTime;
             away = fabs(left - right) < 1 && fabs(NSMaxX(shows(0)) - NSWidth(g_pages[0].bounds)) < 0.5 && fabs(NSMinX(shows(2))) < 0.5;
@@ -131,16 +138,16 @@ int main(void) {
             lay(3, WIDE - 90);
             follows = moves(0) && flat(0, 3, WIDE - 90) && fabs(mask(0).bounds.size.width - NSWidth(g_pages[0].bounds)) < 0.01 && fabs(NSMaxX(seam(0).frame) - NSWidth(g_pages[0].frame)) < 0.01;
             after = said(0);
-            if ((looked = CACurrentMediaTime() - from < 0.17)) break;
         }
-        if (!looked) busy(@"with three Worlds both seams open together"); else {
+        if (!looked) busy([@"with three Worlds both seams open together, as they didn't begin when the clock stood still or what is seen didn't take the test's time: " stringByAppendingString:said(0)]); else {
             see(both, @"with three Worlds both seams open together", ways);
             see(away, @"each away from the World between them", ways);
             see(own, @"and each shadow lies at its own divider", shadow);
             see(quiet, @"which takes no clicks and says nothing", @"it does");
             see(follows, @"another size of the window on the way is followed at once", after);
         }
-        see(until(2, ^bool { return all_rest(3); }), @"three Worlds rest too", said(2));
+        let_go();
+        see(until(REST, ^bool { return all_rest(3); }), @"three Worlds rest too", said(2));
 
         // Shift Command M again and again: each time it starts anew, and nothing of the last one stays.
         int ran = 0;
@@ -151,17 +158,14 @@ int main(void) {
             run(0.02);
         }
         see(ran == 40, @"20 times closed and opened on the way starts anew each time, with one shadow", @(ran).stringValue);
-        see(until(2, ^bool { return all_rest(3); }) && flat(0, 3, WIDE), @"and rests at the end", said(0));
+        see(until(REST, ^bool { return all_rest(3); }) && flat(0, 3, WIDE), @"and rests at the end", said(0));
 
-        bool uncovers = false;
-        looked = false;
-        for (int i = 0; i < 40; i++) {
-            double from = CACurrentMediaTime();
-            put(3, three), run(0.02), uncovers = moves(0) && moves(2);
-            if ((looked = CACurrentMediaTime() - from < 0.17)) break;
-            until(2, ^bool { return all_rest(3); });
-        }
+        // Looked at 20 ms into its 175, by the test's own clock.
+        at(0), put(3, three);
+        looked = at(0.02);
+        bool uncovers = moves(0) && moves(2);
         if (looked) see(uncovers, @"a pane that is there already uncovers without another frame", said(0)); else busy(@"a pane that is there already uncovers");
+        let_go();
         lay(0, WIDE);
         see(all_rest(3) && g_pages[0].superview.hidden, @"it ends when Workshop goes", said(0));
         lay(3, WIDE);

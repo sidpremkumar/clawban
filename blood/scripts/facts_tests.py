@@ -493,12 +493,12 @@ class Again(unittest.TestCase):
             at = pathlib.Path(folder)
             (at / "scripts").mkdir()
             stub = at / "scripts/facts.py"
-            stub.write_text(f'#!/bin/bash\n[ "$1" != quiet ] || {{ [ "$2" -gt 1000 ] && shift 2 && exec "$@"; }}\nn=$(($(cat turns 2>/dev/null || echo 0) + 1)); echo $n >turns; [ $n -ge {free} ] || {{ echo "a measurement is running"; exit 1; }}\n')
+            stub.write_text(f'#!/bin/bash\n[ "$1" != ticks ] || {{ echo 0 0 0 0; exit; }}\n[ "$1" != quiet ] || if [ "$3" = --anyway ]; then [ "$2" -le 30 ] && shift 3 && exec "$@"; else [ "$2" -gt 1000 ] && shift 2 && exec "$@"; fi\nn=$(($(cat turns 2>/dev/null || echo 0) + 1)); echo $n >turns; [ $n -ge {free} ] || {{ echo "a measurement is running"; exit 1; }}\n')
             box = at / "scripts/drive/box_tests.sh"
             box.parent.mkdir()
-            box.write_text(f"#!/bin/bash\necho box, after $(cat turns) looks\n[ {alone} != 75 ] || printf 'recess:\\nlate it goes down by 2 points: this Mac was too busy to look\\nbox:\\nFAIL a picture took longer than 2 s\\n'\nexit {alone}\n")
+            box.write_text(f"#!/bin/bash\necho \"box${{*:+ $*}}, after $(cat turns) looks\"\n[ {alone} != 75 ] || printf 'recess:\\nlate it goes down by 2 points: this Mac was too busy to look\\nbox:\\nFAIL a picture took longer than 2 s\\n'\nexit {alone}\n")
             again = at / "scripts/grouped.py"
-            again.write_text(f'#!/bin/bash\necho "$*, after $(cat turns) looks"; exit {alone}\n')
+            again.write_text(f'#!/bin/bash\n[ {alone} != 0 ] || sed -n "s/^once  /failed once, right alone: /p" "$2"; echo "$*, after $(cat turns) looks"; exit {alone}\n')
             for one in stub, box, again:
                 one.chmod(0o755)
             begins = f"set -- {args}\nlogs=. names=() pids=()\nshows() {{ cat \"$1\"; }}\nsleep() {{ :; }}\nown() {{ (\"$@\"); }}\nhands() {{ echo hands, after $(cat turns) looks; return {alone}; }}\nguard() {{ echo guard, after $(cat turns) looks; return {alone}; }}\ntests() {{ echo tests $1, after $(cat turns) looks; return {alone}; }}\n"
@@ -507,14 +507,17 @@ class Again(unittest.TestCase):
                 begins += f"(exit {code}) & names+=({name}) pids+=($!)\n"
             done = subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part + "exit $failed"], cwd=at, capture_output=True, text=True, timeout=180)
             self.assertEqual(done.stderr, "")
-            return done.returncode, [line for line in done.stdout.splitlines() if "after 3 looks" in line and "FAIL" not in line or ", alone" in line or line.startswith("late  box, not seen")]
+            self.turns = int((at / "turns").read_text()) if (at / "turns").exists() else 0
+            return done.returncode, [line for line in done.stdout.splitlines() if "after 3 looks" in line and "FAIL" not in line or ", alone" in line or line.startswith(("late  box, not seen", "failed once"))]
 
     def test_what_was_only_late_runs_again_once_the_mac_is_free_and_that_counts(self):
         late = ("asan", 1, [self.ANOTHER, "listed=0 failed=10 skipped=0 refused=0"])
         for step, says in ((late, "ok    asan, alone: --again ./asan.log asan, after 3 looks"), (("test", 75, ["late  a.b"]), "ok    test, alone: --again ./test.log test, after 3 looks"),
                            (("hands", 75, ["FAIL  that took longer than 5 s"]), "ok    hands, alone: hands, after 3 looks"),
                            (("guard", 75, ["subprocess.TimeoutExpired: that timed out after 10 seconds"]), "ok    guard, alone: guard, after 3 looks"),
-                           (("box", 75, ["FAIL a picture took longer than 2 s"]), "ok    box, alone: box, after 3 looks")):
+                           (("box", 75, ["FAIL a picture took longer than 2 s"]), "ok    box, alone: box, after 3 looks"),
+                           # Of box, only the programs that were late.
+                           (("box", 75, ["recess:", "late it goes down by 2 points: this Mac was too busy to look", "to run again: recess seam"]), "ok    box, alone: box recess seam, after 3 looks")):
             with self.subTest(step=step[0]):
                 self.assertEqual(self.results(step), (0, [says]))
                 code, said = self.results(step, alone=1)
@@ -534,11 +537,34 @@ class Again(unittest.TestCase):
             code, said = self.results(step, alone=alone)
             self.assertEqual((code, said[0]), (1, f"FAIL  {step[0]}, alone"))
 
+    def test_in_a_prs_check_box_waits_30_s_at_most_for_a_free_mac_and_then_runs_all_the_same_and_elsewhere_as_long_as_before(self):
+        box = ("box", 75, ["recess:", "late it goes down by 2 points: this Mac was too busy to look", "to run again: recess"])
+        started = time.monotonic()
+        self.assertEqual(self.results(box, free=10**9), (0, ["ok    box, alone: box recess, after " + str(self.turns) + " looks"]))
+        self.assertLess(time.monotonic() - started, 90)
+        # Elsewhere box waits as long as anything: here the stand-in's Mac is free after 3 looks.
+        self.assertEqual(self.results(box, args="--all"), (0, ["ok    box, alone: box recess, after 3 looks"]))
+
+    def test_in_a_prs_check_a_test_or_guard_that_failed_in_any_way_runs_again_alone_and_right_alone_it_is_green_and_named(self):
+        guard = ("guard", 1, ["FAIL: test_one (__main__.A.test_one)", "AssertionError: 1 != 2", "ERROR: test_two (__main__.A.test_two)", "FAIL: test_one (__main__.A.test_one)"])
+        test = ("test", 75, ["FAIL  a.c: Failed", "once  a.c"])
+        self.assertEqual(self.results(guard), (0, ["ok    guard, alone: guard, after 3 looks", "failed once, right alone: guard (test_one, test_two)"]))
+        self.assertEqual(self.results(test), (0, ["ok    test, alone: --again ./test.log test, after 3 looks", "failed once, right alone: a.c"]))
+        # Late, it passes as before, without that line.
+        self.assertEqual(self.results(("guard", 75, ["subprocess.TimeoutExpired: that timed out after 10 seconds"])), (0, ["ok    guard, alone: guard, after 3 looks"]))
+        # A real fault fails twice: red.
+        for step in guard, test:
+            with self.subTest(step=step[0]):
+                code, said = self.results(step, alone=1)
+                self.assertEqual((code, said[0], any(line.startswith("failed once") for line in said)), (1, f"FAIL  {step[0]}, alone", False))
+
     def test_what_failed_in_another_way_too_is_red_at_once(self):
         for step in (("asan", 1, [self.TIMED, "listed=0 failed=11 skipped=0 refused=0"]), ("ubsan", 1, ["  crash cases=1: signal 11: ", self.TIMED, "listed=0 failed=1 skipped=0 refused=0"]), ("asan", 1, [self.TIMED, "listed=0 failed=1 skipped=0 refused=1"]), ("test", 1, [self.TIMED]),
-                     ("hands", 1, ["FAIL  that took longer than 5 s", "FAIL  the box"]), ("box", 1, ["FAIL a picture took longer than 2 s", "FAIL a letter"]), ("guard", 1, ["subprocess.TimeoutExpired: that timed out after 10 seconds", "AssertionError: 1 != 2"]), ("map", 75, [])):
+                     ("hands", 1, ["FAIL  that took longer than 5 s", "FAIL  the box"]), ("box", 1, ["FAIL a picture took longer than 2 s", "FAIL a letter"]), ("map", 75, [])):
             with self.subTest(step=step):
                 self.assertEqual(self.results(step), (1, []))
+        # Elsewhere than in a PR's check, a guard that failed otherwise than late.
+        self.assertEqual(self.results(("guard", 1, ["subprocess.TimeoutExpired: that timed out after 10 seconds", "AssertionError: 1 != 2"]), args="--all"), (1, []))
         # What a sanitizer finds says nothing about how busy the Mac is.
         for found in "AddressSanitizer: heap-buffer-overflow", "UndefinedBehaviorSanitizer: undefined-behavior":
             self.assertEqual(self.results(("asan", 1, [f"SUMMARY: {found}", self.TIMED, "listed=0 failed=1 skipped=0 refused=0"])), (1, []))
@@ -585,8 +611,67 @@ class Again(unittest.TestCase):
     def test_the_check_says_how_busy_the_mac_is_when_it_begins_and_ends(self):
         script = (facts.ROOT / "scripts/check.sh").read_text().splitlines()
         self.assertEqual((script.count("load"), script.index("load") < script.index("logs=build/check"), script[-3]), (2, True, "load"))
-        said = subprocess.run(["/bin/bash", "-c", "\n".join(line for line in script if line.startswith(("load() ", "ours() ", "busy() "))) + "\nload"], capture_output=True, text=True).stdout
-        self.assertRegex(said, r"^      load \d+[.,]\d+ \d+[.,]\d+ \d+[.,]\d+, \d+ cores \d+% busy; \d+ blood, \d+ clawban, \d+ of our tests\n$")
+        said = subprocess.run(["/bin/bash", "-c", "\n".join(line for line in script if line.startswith(("load() ", "ours() ", "busy() ", "others() ", "pace() "))) + "\nload"], capture_output=True, text=True, cwd=facts.ROOT).stdout
+        self.assertRegex(said, r"^      load \d+[.,]\d+ \d+[.,]\d+ \d+[.,]\d+, \d+ cores \d+% busy; \d+ blood, \d+ clawban, \d+ of our tests\n"
+                               r"      (no clawban that this check didn't start|\d+ clawban that this check didn't start: the oldest for [^,]+, \d+ s of processor time in all, \d+\.\d cores now)"
+                               r"; all that this check didn't start: \d+\.\d of \d+ cores \(\d+%\)\n"
+                               r"      pace: one core \d+\.\d\d s \(\d+\.\d\d s of processor\), all \d+ at once \d+\.\d\d s at the median and \d+\.\d\d s the slowest; "
+                               r"a write with fsync \d+\.\d ms \(\d+\.\d at most\); nice -?\d+, (not )?in the background; memory pressure \d+, swap \d+\.\d GB\n$")
+        self.assertNotIn("/", said)
+
+    def test_the_pace_line_says_whether_the_check_is_niced_or_in_the_background_and_leaves_nothing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            # Whatever this check runs with itself: a guard that is niced, or in the background, still passes.
+            mine = os.getpriority(os.PRIO_PROCESS, 0)
+            for before, wants in (([], f"; nice {mine}, "), (["nice", "-n", "7"], f"; nice {min(mine + 7, 20)}, "), (["taskpolicy", "-b"], ", in the background;")):
+                with self.subTest(before=before):
+                    said = subprocess.run([*before, sys.executable, str(facts.ROOT / "scripts/facts.py"), "pace", folder, "4"], check=True, capture_output=True, text=True).stdout
+                    self.assertIn(wants, said)
+                    self.assertIn("all 4 at once", said)
+            self.assertEqual(os.listdir(folder), [])
+
+    def test_of_the_clawban_programs_that_the_check_didnt_start_it_says_how_many_how_old_and_what_they_cost_and_nothing_else(self):
+        listed = "\n".join([
+            "  100     1 02-03:00:00  10:00.60   1.5 /Applications/Made Up.app/Contents/MacOS/Clawban",
+            "  101     1    05:00     0:30.00  20.0 /somewhere/else/clawban-mcp",
+            "  200     1    01:00     0:01.00  99.0 /usr/bin/another",
+            "  300     1    00:10     0:02.00  50.0 /bin/bash",
+            "  301   300    00:09     0:03.00  50.0 /a/check/build/clawban-mcp-server",
+            "  302   301    00:08     0:04.00  50.0 /a/check/build/Clawban"])
+        # Not ours: 1.5 + 20 + 99 of a hundred.
+        for me, wants in (("300", "      2 clawban that this check didn't start: the oldest for 2 d 3 h, 631 s of processor time in all, 0.2 cores now; all that this check didn't start: 1.2 of 4 cores (30%)\n"),
+                          ("1", "      no clawban that this check didn't start; all that this check didn't start: 0.0 of 4 cores (0%)\n")):
+            with self.subTest(me=me), contextlib.redirect_stdout(io.StringIO()) as said:
+                self.assertEqual(facts.others(me, listed, 4), [])
+            self.assertEqual(said.getvalue(), wants)
+            self.assertNotIn("/", said.getvalue())
+        self.assertEqual([facts.seconds_of(one) for one in ("0:30.00", "10:00.50", "01:02:03", "2-00:00:01")], [30, 600.5, 3723, 172801])
+
+    def test_the_times_say_per_step_how_long_it_took_its_processor_time_and_how_busy_the_mac_was_and_niced(self):
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()) as said:
+            at = pathlib.Path(folder)
+            # Over 10 s, 4 cores: 1000 ticks each, 4000 in all. During `test`, 3000 were busy, 2000 of them niced.
+            (at / "test.time").write_text("60 70 20.5 4.5 100 100 100 100 600 600 1100 2100\n")
+            (at / "box.time").write_text(f"65 75 1 1 {2**32 - 50} 0 0 0 950 0 3000 0\n")
+            (at / "broken.time").write_text("60 70\n")
+            (at / "check.ticks").write_text("0 0 0 0\n3000 1000 4000 0 100\n")
+            self.assertEqual(facts.times(folder, 4), [])
+        self.assertEqual(said.getvalue().splitlines(), [
+            "times, in minutes since the check began; the Mac has 4 cores",
+            "time  test             1:00 to   1:10,    10 s, processor      25 s =  2.5 cores; meanwhile the Mac  3.0 cores busy,  2.0 of them niced",
+            "time  box              1:05 to   1:15,    10 s, processor       2 s =  0.2 cores; meanwhile the Mac  1.0 cores busy,  0.0 of them niced",
+            "time  all              100 s: the Mac 2.0 cores busy on average, 0.0 of them niced; our steps 0.3 cores (27 s), so 1.7 cores from elsewhere"])
+
+    def test_a_timed_step_keeps_its_output_and_its_code_and_notes_when_it_ran_and_its_processor_time(self):
+        script = (facts.ROOT / "scripts/check.sh").read_text()
+        timed = script[script.index("timed() {"):script.index("\n}\n", script.index("timed() {")) + 3]
+        with tempfile.TemporaryDirectory() as folder:
+            done = subprocess.run(["/bin/bash", "-c", f"logs={folder}\n{timed}\ntimed spin bash -c 'echo said; echo oops >&2; exit 3' >{folder}/spin.log 2>&1; echo $?"],
+                                  capture_output=True, text=True, cwd=facts.ROOT, timeout=60)
+            self.assertEqual((done.stdout, done.stderr, pathlib.Path(folder, "spin.log").read_text()), ("3\n", "", "said\noops\n"))
+            noted = pathlib.Path(folder, "spin.time").read_text().split()
+            self.assertEqual((len(noted), sorted(os.listdir(folder))), (12, ["spin.log", "spin.time"]))
+            self.assertTrue(all(re.fullmatch(r"\d+(\.\d+)?", one) for one in noted), noted)
 
     def test_the_sanitizers_start_when_the_other_tests_are_done_however_those_ended(self):
         script = (facts.ROOT / "scripts/check.sh").read_text()
@@ -623,14 +708,14 @@ class Again(unittest.TestCase):
 
     def test_on_main_the_slow_steps_come_two_at_a_time_and_the_box_alone(self):
         script = (facts.ROOT / "scripts/check.sh").read_text()
-        part = script[script.index("batches=() pair="):script.index('\nload\necho "      exit')]
+        part = script[script.index("batches=() pair="):script.index('\necho "$(scripts/facts.py ticks) $SECONDS"')]
         with tempfile.TemporaryDirectory() as folder:
             # Each notes when it begins and ends; hands is only late the first time, and mcp fails.
             one = 'echo "$1 begins" >>said; sleep 0.3; echo "$1 ends" >>said; case $1 in hands) [ -e again ] || { touch again; exit 75; } ;; mcp) exit 1 ;; esac'
             names = ["hands", "publishing", "bar", "drain", "frame", "drop", "box", "engine", "mcp", "workshop", "pack", "recover"]
             begins = (f"logs=.; failed=0; one() {{ {one}; }}; later=({' '.join(f'\'{name} one {name}\'' for name in names)})\n"
                       "own() { \"$@\"; }; step() { local name=\"$1\"; shift; own \"$@\" >\"$logs/$name.log\" 2>&1 & names+=(\"$name\") pids+=($!); }\n"
-                      "only_late() { [ \"$3\" = 75 ]; }; shows() { :; }; alone() { one \"$1\"; }\n")
+                      "only_late() { [ \"$3\" = 75 ]; }; shows() { :; }; alone() { one \"$1\"; }; timed() { shift; \"$@\"; }\n")
             done = subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part + "\necho failed=$failed"], cwd=folder, capture_output=True, text=True, timeout=180)
             self.assertTrue(pathlib.Path(folder, "said").exists(), done.stdout + done.stderr)
             said = pathlib.Path(folder, "said").read_text().splitlines()
@@ -663,17 +748,22 @@ class Again(unittest.TestCase):
     def test_the_box_is_only_late_when_no_program_of_it_failed_in_another_way(self):
         script = (facts.ROOT / "scripts/drive/box_tests.sh").read_text()
         ends = script[script.index("failed=0"):].replace('"$(scripts/facts.py left_out box)"', "")
-        names = re.search(r"for one in (.*); do", ends)[1].split()
-        for codes, wants in ({}, 0), ({"picture": 75}, 75), ({"picture": 75, "box": 75}, 75), ({"picture": 75, "copy": 1}, 1), ({"picture": 1, "box": 75}, 1), ({"box": 139}, 1):
-            with self.subTest(codes=codes), tempfile.TemporaryDirectory() as folder:
+        names = re.search(r'(?m)^all="(.*)"$', script)[1].split()
+        cases = [({}, 0, names, []), ({"picture": 75}, 75, names, ["picture"]), ({"picture": 75, "box": 75}, 75, names, ["picture", "box"]), ({"picture": 75, "copy": 1}, 1, names, ["picture"]),
+                 ({"picture": 1, "box": 75}, 1, names, ["box"]), ({"box": 139}, 1, names, []),
+                 # Named, only those run, in the usual order, and only those are named again.
+                 ({"seam": 75, "picture": 75}, 75, ["seam", "recess"], ["seam"])]
+        for codes, wants, wanted, late in cases:
+            with self.subTest(codes=codes, wanted=wanted), tempfile.TemporaryDirectory() as folder:
                 programs = pathlib.Path(folder, "build/drive")
                 programs.mkdir(parents=True)
                 for name in names:
                     (programs / f"{name}_tests").write_text(f"#!/bin/bash\nexit {codes.get(name, 0)}\n")
                     (programs / f"{name}_tests").chmod(0o755)
-                done = subprocess.run(["/bin/bash", "-c", "set -euo pipefail\nplace=it\n" + ends], cwd=folder, env={**os.environ, "HOME": folder}, capture_output=True, text=True)
-                self.assertEqual((done.returncode, done.stdout.split()), (wants, [f"{name}:" for name in names]), done.stderr)
-
+                begins = f"set -euo pipefail\nplace=it all='{' '.join(names)}' wanted='{' '.join(wanted)}'\n"
+                done = subprocess.run(["/bin/bash", "-c", begins + ends], cwd=folder, env={**os.environ, "HOME": folder}, capture_output=True, text=True)
+                ran = [f"{name}:" for name in names if name in wanted]
+                self.assertEqual((done.returncode, done.stdout.splitlines()), (wants, ran + ([f"to run again: {' '.join(late)}"] if late else [])), done.stderr)
 
 class Locks(unittest.TestCase):
     """Real processes and locks, in a folder of their own."""

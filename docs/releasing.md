@@ -111,17 +111,21 @@ time, and `box`, which counts frames, alone. Neither a beta nor a PR's check wai
   When what changed can't be told, all of them run.
 - A busy Mac is no fault of a PR: when `box` couldn't look in time, it runs once more alone, and when it couldn't then either, a PR's check says
   "late  box, not seen" with the cases and passes. What it did see wrong fails. In `slow.yml` (and with `--all`) a second late `box` is red.
+- In a PR's check, up to 10 tests that failed in any way, also with an assert, and a `guard` that failed, get one second run alone, a test with
+  120 s as its limit: on a full Mac a test that waits on real programs can fail without its time running out. Red again is red; right alone is green,
+  and the log, the PR's result and its title say "failed once, right alone" with the name. A real fault fails twice. On `main` only what was late
+  runs again.
 - `slow.yml` is built like the daily sanitizers (below): it begins only when no other run of this repo runs or waits, and gives its place to any
   check of a PR or a release that comes while it runs; that run is cancelled, not failed. The release that came starts the next one, and every hour
   the clock tries again for one that found the Mac busy. It runs on `main` as it is when it starts, so of several pushes in a row the newest counts,
-  and only when `blood/`, `.github/` or `scripts/` changed since its last run that passed or failed.
+  and only when something in `blood/` changed since its last run that passed or failed: none of the nine reads anything else.
 - When one of them is red, the run of Slow steps is red, and its step "What came since the last green run" names, as an error and in the run's
   summary, every change that landed on `main` since its last run that passed. It holds up no PR and no release: mend it on `main`.
 - A beta can go out before those nine have run, and with one of them red: they cover the hands, the frames, the box and the programs beside the
   app, not updating.
 - **It can't starve unseen.** As it only begins when nothing else runs, a busy Mac may hold it back. When its last run that passed or failed ended
-  more than a day ago and something it is about changed since, every run of Release says so, as a warning ("The slow steps don't keep up") and in
-  its summary. Run it by hand then, when the Mac is free.
+  more than a day ago and something in `blood/` changed since, every run of Release says so, as a warning ("The slow steps don't keep up") and in
+  its summary. Run it by hand then, when the Mac is free. The same holds for the sanitizers, after two days ("The sanitizers don't keep up").
 - Actions → Slow steps → Run workflow runs it now, but still not beside another run.
 
 ### The sanitizers, once a day

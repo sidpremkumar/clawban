@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -48,7 +49,7 @@ class Grouped(unittest.TestCase):
                 return mock.Mock(returncode=said.get("code", code), stdout=said.get("instead", json.dumps(said)))
             have = {"a": ("a",), "b": ("b",), "c": ("c",)}
             with mock.patch.multiple(facts, ROOT=root, files=lambda: sorted(texts), packages=lambda: have, not_on_27=lambda: [("test", one) for one in left], is_27=lambda: True), \
-                    mock.patch.object(subprocess, "run", blood), contextlib.redirect_stdout(io.StringIO()) as said:
+                    mock.patch.object(subprocess, "run", blood), contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(io.StringIO()) as self.times:
                 bad = grouped.main(*names)
         self.code = bad
         return bool(bad), said.getvalue().splitlines()
@@ -58,6 +59,8 @@ class Grouped(unittest.TestCase):
             said["choices"][0]["cached"] = number == "1"
         self.assertEqual(self.run_with(change=cached), (False, ["4 tests in 2 groups, each in exactly one: 3 ran and 1 were reused, failed=0 refused=0"]))
         self.assertEqual(sorted(self.asked), [["a/a_tests.blood", "a/in/b_tests.blood"], ["b/b_tests.blood"]])
+        # And how long each group took, to standard error.
+        self.assertRegex(self.times.getvalue(), r"^group test-1: 2 test files, of the large packages none; 0 s\ngroup test-2: 1 test files, of the large packages none; 0 s\n$")
         self.assertEqual(self.run_with("b"), (False, ["1 tests in 1 groups, each in exactly one: 1 ran and 0 were reused, failed=0 refused=0"]))
         self.assertEqual(self.run_with("c"), (False, ["these packages have no tests of their own"]))
         self.assertEqual(self.run_with(left=["a.one"])[1], ["left  a.one: not run on macOS 27", "3 tests in 2 groups, each in exactly one: 3 ran and 0 were reused, failed=0 refused=0"])
@@ -104,7 +107,46 @@ class Grouped(unittest.TestCase):
                 said = self.run_with(change=change, code=code, texts=many)[1]
                 self.assertEqual((self.code, [line[6:] for line in said if line.startswith("late  ")]), (wants, list(stops) if wants == 75 else []))
 
-    def test_each_that_was_late_runs_by_itself_with_its_usual_limit_and_has_to_pass(self):
+    def test_in_a_prs_check_up_to_ten_that_failed_in_any_way_get_a_second_run_and_nothing_else_does(self):
+        many = {"a/a_tests.blood": "namespace a\n" + "".join(f'test "{n}" {{}}\n' for n in range(12)), "b/b_tests.blood": 'namespace b\ntest "two" {}\n'}
+        for stops, more, wants, late, once in (
+            ({"a.1": "Failed"}, {}, 75, [], ["a.1"]), ({"a.1": "Timeout", "a.2": "Failed", "b.two": "Crashed"}, {}, 75, ["a.1"], ["a.2", "b.two"]),
+            ({f"a.{n}": "Failed" for n in range(10)}, {}, 75, [], [f"a.{n}" for n in range(10)]), ({f"a.{n}": "Failed" for n in range(11)}, {}, 1, [], []),
+            ({"a.1": "Failed"}, {"refusals": [{"name": "request", "why": "a type"}]}, 1, [], []), ({}, {}, 0, [], []),
+        ):
+            def change(number, said):
+                for one in said["choices"]:
+                    one["observation"]["stop"] = stops.get(one["name"], "Complete")
+                said.update(more if number == "1" else {})
+                said["code"] = int(any(one["name"] in stops for one in said["choices"]) or bool(said["refusals"]))
+                said["ok"] = not said["code"]
+            with self.subTest(stops=stops, more=more), mock.patch.dict(os.environ, {"CLAWBAN_AGAIN_FAILED": "yes"}):
+                said = self.run_with(change=change, texts=many)[1]
+                self.assertEqual((self.code, [line[6:] for line in said if line.startswith("late  ")], [line[6:] for line in said if line.startswith("once  ")]), (wants, late, once))
+            # Elsewhere one that failed with an assert is red at once.
+            with self.subTest(stops=stops, more=more, where="main"), mock.patch.dict(os.environ, {"CLAWBAN_AGAIN_FAILED": ""}):
+                self.run_with(change=change, texts=many)
+                self.assertEqual(self.code, int(bool(stops or more)))
+
+    def test_one_that_failed_once_and_is_right_alone_is_named_and_one_that_fails_again_is_red(self):
+        for stop, wants, says in (("Complete", 0, ["ok    a.two", "ok    a.one", "failed once, right alone: a.one"]), ("Failed", 1, ["ok    a.two", "FAIL  a.one: Failed", "FAIL  a.one"])):
+            with self.subTest(stop=stop), tempfile.TemporaryDirectory() as folder:
+                root = pathlib.Path(folder)
+                (root / "a_tests.blood").write_text('namespace a\ntest "one" {}\ntest "two" {}\n')
+                (root / "log").write_text("FAIL  a.one: Failed\nFAIL  a.two: Timeout\nlate  a.two\nonce  a.one\n")
+                asked = []
+                def blood(command, **how):
+                    asked.append(command[-2:])
+                    one = stop if command[-1] == "a.one" else "Complete"
+                    return mock.Mock(returncode=int(one != "Complete"), stdout=json.dumps({"refusals": [], "ok": one == "Complete", "choices": [result(command[-1], one)]}))
+                with mock.patch.multiple(facts, ROOT=root, files=lambda: ["a_tests.blood"], packages=lambda: {"a": ("",)}, owner=lambda f, have: "a"), mock.patch.object(subprocess, "run", blood), \
+                        contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(grouped.again(root / "log"), wants)
+                # Both with the longer limit, the late one first as the log names it.
+                self.assertEqual(asked, [["--timeout=120", "a.two"], ["--timeout=120", "a.one"]])
+                self.assertEqual([line for line in out.getvalue().splitlines() if not line.startswith(("  ", "2 that"))], says)
+
+    def test_each_that_was_late_runs_by_itself_with_a_longer_limit_and_one_that_failed_with_its_usual_one_and_has_to_pass(self):
         seen = "a.many (depth 0, Direct) native\n  pass cases=8\n" + "".join(f"a.{name} (depth 0, Direct) native\n  fail cases=1: a wrong answer\n" for name in ("one", "two"))
         for kind, stop, ran, code, wants in (("test", "Complete", "a.one", 0, 0), ("test", "Timeout", "a.one", 1, 1), ("test", "Failed", "a.one", 1, 1), ("test", "Complete", "a.other", 0, 1),
                                              ("asan", "Complete", "a.one", 0, 0), ("asan", "Failed", "a.one", 1, 1), ("ubsan", "Complete", "a.one", 0, 1)):
@@ -121,7 +163,7 @@ class Grouped(unittest.TestCase):
                 with mock.patch.multiple(facts, ROOT=root, files=lambda: ["a_tests.blood"], packages=lambda: {"a": ("",)}, owner=lambda f, have: "a"), mock.patch.object(subprocess, "run", blood), \
                         contextlib.redirect_stdout(io.StringIO()) as out:
                     self.assertEqual(grouped.again(root / "log", kind), wants)
-                self.assertEqual(asked, [["blood", "--db", f"build/db/{'test-1' if kind == 'test' else kind}", "--json", "test", *([] if kind == "test" else [f"--{kind}"]), name] for name in ("a.one", "a.two")])
+                self.assertEqual(asked, [["blood", "--db", f"build/db/{'test-1' if kind == 'test' else kind}", "--json", "test", *(["--timeout=120"] if kind == "test" else [f"--{kind}"]), name] for name in ("a.one", "a.two")])
                 self.assertIn("a.one; a.two", out.getvalue().splitlines()[-1])
 
     def test_a_group_that_never_came_to_its_tests_is_red_and_says_why(self):

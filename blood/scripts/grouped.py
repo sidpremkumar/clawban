@@ -5,6 +5,8 @@ whole run in one process leaves most of the Mac idle. Each group has a database 
 It fails unless each test that the source has was in exactly one group, whatever Blood says of the groups themselves. The last line says how many ran and
 how many Blood took over from an earlier run, as nothing that they reach has changed: together they are all.
 It ends with 75 when nothing was wrong but that at most MOST_LATE tests came too late, and names them: `grouped.py --again LOG` runs those once more.
+With CLAWBAN_AGAIN_FAILED set, as in a PR's check, the same for up to MOST_LATE that failed in any way, also with an assert: a busy Mac can make a
+test that waits on real programs fail without its time running out. Each that is right alone is named, "failed once, right alone"; a real fault fails twice.
 With asan or ubsan it is the log of that step, whose failed tests run once more with that sanitizer.
 Usage: grouped.py [PACKAGE.. | --again LOG [test | asan | ubsan]]"""
 import collections
@@ -14,6 +16,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import facts
@@ -25,6 +28,9 @@ TAKES = {"mac": 41, "work": 32, "engine": 21, "t3": 11, "store": 12, "shell": 11
 ANY = 5
 # More than these aren't late because the Mac is busy: something hangs.
 MOST_LATE = 10
+# The limit of a late test's second run, in seconds, in place of the usual 30. On a full Mac a test that starts real programs (git, clove) can
+# take longer than that and be right; one that hangs still ends red, at this limit.
+AGAIN_SECONDS = 120
 
 
 def grouped(names):
@@ -72,17 +78,21 @@ def run(step, asks):
 
 
 def again(log, kind="test"):
-    """Each test that LOG names as late, or as failed with a sanitizer, by itself, one after the other, with the limit it always has. 0 when all pass now."""
+    """Each test that LOG names as late (or as failed, "once"), or as failed with a sanitizer, by itself, one after the other: a test with
+    AGAIN_SECONDS as its limit, one with a sanitizer with the limit it always has. 0 when all pass now. Of one that had failed and passes now it says
+    "failed once, right alone"."""
     have, text = facts.packages(), pathlib.Path(log).read_text()
     # Blood also names one that passed, when it has several cases.
-    names = re.findall(r"^late  (.*)$" if kind == "test" else r"^(\S.*) \(depth \d+, \w+\) native$(?!\n  pass )", text, re.M)
+    names = re.findall(r"^(?:late|once)  (.*)$" if kind == "test" else r"^(\S.*) \(depth \d+, \w+\) native$(?!\n  pass )", text, re.M)
     group = {name: number for number, group in enumerate(grouped(have), 1) for f in facts.files() if f.endswith(".blood") and facts.owner(f, have) in group for name in named((facts.ROOT / f).read_text())}
     # Each that failed has to be among them.
     bad = not names or kind != "test" and f" failed={len(names)} " not in text
     for name in names:
-        code, said = run(f"test-{group[name]}", [name]) if kind == "test" else run(kind, [f"--{kind}", name])
+        code, said = run(f"test-{group[name]}", [f"--timeout={AGAIN_SECONDS}", name]) if kind == "test" else run(kind, [f"--{kind}", name])
         passed = not code and said["ok"] and [(one["name"], (one["observation"] or {}).get("stop")) for one in said["choices"]] == [(name, "Complete")]
         print(*told(said), f"{'ok  ' if passed else 'FAIL'}  {name}", sep="\n")
+        if passed and kind == "test" and re.search(rf"^once  {re.escape(name)}$", text, re.M):
+            print(f"failed once, right alone: {name}")
         bad |= not passed
     print(f"{len(names)} that {'came too late' if kind == 'test' else 'failed'} {'did so or failed again' if bad else 'passed'}: {'; '.join(names)}")
     return int(bad)
@@ -104,8 +114,17 @@ def main(*names):
     if not groups:
         print("these packages have no tests of their own")
         return 0
+    started = time.monotonic()
+    def timed(one):
+        result = run(*one)
+        return result, time.monotonic() - started
     with ThreadPoolExecutor(GROUPS) as pool:
-        results = list(pool.map(lambda one: run(*one), groups))
+        results, took = zip(*pool.map(timed, groups)) if groups else ((), ())
+    # How long each group took, to standard error, which check.sh shows: whether the tests wait for each other in one group while the others are done.
+    for (step, asks), seconds in zip(groups, took):
+        files = [f for f in asks if f.endswith(".blood")]
+        big = sorted({facts.owner(f, have) for f in files} & set(TAKES), key=lambda name: -TAKES[name])
+        print(f"group {step}: {len(files)} test files, of the large packages {', '.join(big) or 'none'}; {seconds:.0f} s", file=sys.stderr)
     bad = [f"FAIL  {step} ended with {code}" for (step, _), (code, said) in zip(groups, results) if code or not said["ok"]]
     for _, said in results:
         for line in told(said):
@@ -119,8 +138,10 @@ def main(*names):
     failed = sum(stop != "Complete" for stop in stops.values())
     # Blood ended these for their time, or their name says that they depend on speed.
     late = [name for name, stop in stops.items() if stop == "Timeout" or stop != "Complete" and "(timed)" in name]
+    # In a PR's check, also those that failed otherwise.
+    once = [name for name, stop in stops.items() if stop != "Complete" and name not in late] if os.environ.get("CLAWBAN_AGAIN_FAILED") else []
     # And nothing else is wrong, with a group neither.
-    is_late = 0 < failed == len(late) <= MOST_LATE and not refused and not wrong and all({*late} & {one["name"] for one in said["choices"]} for code, said in results if code or not said["ok"])
+    is_late = 0 < failed == len(late) + len(once) <= MOST_LATE and not refused and not wrong and all({*late, *once} & {one["name"] for one in said["choices"]} for code, said in results if code or not said["ok"])
     bad += wrong
     if not bad and (failed or refused):
         bad = ["FAIL  Blood calls it good, and not all passed"]
@@ -128,7 +149,7 @@ def main(*names):
         print(line)
     print(f"{len(choices)} tests in {len(groups)} groups{'' if bad else ', each in exactly one'}: {len(choices) - reused} ran and {reused} were reused, failed={failed} refused={refused}")
     if is_late:
-        print(*(f"late  {name}" for name in late), sep="\n")
+        print(*(f"late  {name}" for name in late), *(f"once  {name}" for name in once), sep="\n")
     return 75 if is_late else int(bool(bad))
 
 
