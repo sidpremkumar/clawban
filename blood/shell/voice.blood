@@ -29,8 +29,8 @@ namespace shell
 /// Who hears. `Program` gets the sound as a file. With `Itself` the app is only told of the key: nobody may hear yet.
 @derive(Copy, Eq) pub enum VoiceHears { Nobody, Apple, Program, Itself }
 
-/// The key that is held to speak. `Option` is either of the two.
-@derive(Copy, Eq) pub enum VoiceKey { Option, RightOption, Fn }
+/// The key that is held to speak. `Option` is either Option key, and `Control` is either Control key.
+@derive(Copy, Eq) pub enum VoiceKey { Option, RightOption, RightCommand, Control, ControlOption, Fn }
 
 /// What the window wants of the voice, through `Ask.Voice`.
 @derive(Eq) pub enum VoiceAsk {
@@ -158,7 +158,11 @@ fn do_voice(ask: VoiceAsk) needs { Native } {
     match ask {
         .Rules { hears, speaks, key } => {
             if hears != .Nobody || speaks { Native.wave_warm() }
-            Native.voice_rules(match hears { .Nobody => 0, .Apple => 1, .Program => 2, .Itself => 3 }, if speaks { 1 } else { 0 }, match key { .Option => 0, .RightOption => 1, .Fn => 2 })
+            Native.voice_rules(
+                match hears { .Nobody => 0, .Apple => 1, .Program => 2, .Itself => 3 }
+                if speaks { 1 } else { 0 }
+                match key { .Option => 0, .RightOption => 1, .Fn => 2, .RightCommand => 3, .Control => 4, .ControlOption => 5 }
+            )
         }
         .Say { text, quick } => Native.voice_say(std.bytes.of_str(text), if quick { 1 } else { 0 })
         .Record(what) => Native.voice_record(match what { .Begin => 1, .End => 2, .Drop => 3, .Hear => 4 })

@@ -311,8 +311,12 @@ test "the groups for voice and skills are written once something in them was cha
 test "the key to speak is either Option at first, and a file from before it was a setting reads so" {
     assert SettingsVoice {}.hold_key == .Option
     assert std.json.decode<Settings>("{\"voice\":{\"sttBackend\":\"hex\"}}")?.voice_now() == SettingsVoice { stt_backend: .Hex }
-    for (key, text, sign) in [(VoiceHoldKey.Option, "option", "⌥"), (.RightOption, "rightOption", "Right ⌥"), (.Fn, "fn", "fn")] {
+    for (key, text, sign, is_opt) in [
+        (VoiceHoldKey.Option, "option", "⌥", true), (.RightOption, "rightOption", "Right ⌥", true)
+        (.RightCommand, "rightCommand", "Right ⌘", false), (.Control, "control", "⌃", false)
+        (.ControlOption, "controlOption", "⌃⌥", false), (.Fn, "fn", "fn", false)
+    ] {
         let s = Settings { voice: .Some(json.keep(SettingsVoice { hold_key: key })) }
-        assert std.json.encode(s).contains("\"holdKey\":\"$text\"") && std.json.decode<Settings>(std.json.encode(s))? == s && key.sign() == sign
+        assert std.json.encode(s).contains("\"holdKey\":\"$text\"") && std.json.decode<Settings>(std.json.encode(s))? == s && key.sign() == sign && key.is_option() == is_opt
     }
 }

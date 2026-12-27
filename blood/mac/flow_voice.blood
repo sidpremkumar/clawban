@@ -21,6 +21,8 @@ struct AtVoice {
     told: Option<screens.command.Voice> = .None
     /// This hold came to nothing, so what else is heard of it doesn't count.
     is_over: bool = false
+    /// Whether Hex.app is currently running and bound to Option (detected read-only by shell).
+    hex_option: bool = false
 }
 /// Whether a hold is heard or written down.
 fn AtVoice.is_busy(v: AtVoice) -> bool { v.wants || v.asked.any({ one => one.1 is .Hear }) }
@@ -196,18 +198,34 @@ fn Mac.tells_voice(mut a: Mac, mut cmds: ui.Cmds<Msg>) { if std.mem.replace(mut 
 
 /// The key that the user holds to speak, and what it is called on every screen. Before the settings are there it is the first choice.
 fn Window.hold_key(w: Window) -> data.VoiceHoldKey { if w.hears.has is .Some(own) { own.hold_key } else { data.SettingsVoice {}.hold_key } }
+/// True when Hex.app is running on Option and Clawban's push-to-talk key also uses lone Option.
+fn Window.has_hex_conflict(w: Window) -> bool { w.hears.hex_option && w.hold_key().is_option() }
 fn Window.names_key(mut w: Window) {
     let sign = w.hold_key().sign()
+    let hex_option = w.hears.hex_option
+    let conflict = w.has_hex_conflict()
     w.command.bar.key = sign.clone()
+    w.command.bar.hex_conflict = conflict
     w.home.screen.key = sign.clone()
-    for one in mut w.tour.open { one.key = sign.clone() }
+    for one in mut w.tour.open {
+        one.key = sign.clone()
+        one.hex_conflict = conflict
+    }
+    w.each_setup({ mut s => s.around.hex_option = hex_option })
 }
 
 /// The microphone is only for macOS, or for a program that may have what it hears. To ask the user the key is enough.
 priv fn Window.rules_voice(mut w: Window) {
     let .Some(own) = w.hears.has else { return }
     let hears: shell.VoiceHears = match own.stt_backend { .Off => .Nobody, .Apple => .Apple, .WhisperCpp | .MlxAudio | .Hex => if w.hears.hears == .Free { .Program } else { .Itself } }
-    let key: shell.VoiceKey = match own.hold_key { .Option => .Option, .RightOption => .RightOption, .Fn => .Fn }
+    let key: shell.VoiceKey = match own.hold_key {
+        .Option => .Option
+        .RightOption => .RightOption
+        .RightCommand => .RightCommand
+        .Control => .Control
+        .ControlOption => .ControlOption
+        .Fn => .Fn
+    }
     w.chats.asks.push(.Voice(.Rules { hears, speaks: own.tts_backend != .Off, key }))
 }
 

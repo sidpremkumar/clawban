@@ -18,11 +18,16 @@ enum { HEARS_NOTHING, HEARS_APPLE, HEARS_PROGRAM, HEARS_ITSELF };
 // As `Take` there. What is told of a recording for a box to write in has OF_BOX added to its number, and BEGAN is only of those.
 enum { TAKE_BEGIN = 1, TAKE_END, TAKE_DROP, TAKE_HEAR };
 enum { BEGAN = QUIET + 1, OF_BOX = 32 };
-// As `VoiceKey` there. The first is either Option key.
-enum { KEY_OPTION, KEY_RIGHT_OPTION, KEY_FN };
-enum { LEFT_OPTION = 58, RIGHT_OPTION = 61, FN_KEY = 63, ESCAPE = 53, RATE = 16000 };
-// Which of the two Option keys are down, as macOS says beside the flag they share (NX_DEVICELALTKEYMASK and NX_DEVICERALTKEYMASK).
-enum { LEFT_IS_DOWN = 0x20, RIGHT_IS_DOWN = 0x40 };
+// As `VoiceKey` there. The first is either Option key, and KEY_CONTROL is either Control key.
+enum { KEY_OPTION, KEY_RIGHT_OPTION, KEY_FN, KEY_RIGHT_COMMAND, KEY_CONTROL, KEY_CONTROL_OPTION };
+enum { RIGHT_COMMAND = 54, LEFT_COMMAND = 55, LEFT_OPTION = 58, LEFT_CONTROL = 59, RIGHT_OPTION = 61, RIGHT_CONTROL = 62, FN_KEY = 63, ESCAPE = 53, RATE = 16000 };
+// Device-dependent side bits in NSEvent.modifierFlags (IOKit/hidsystem/IOLLEvent.h):
+// NX_DEVICELCTLKEYMASK, NX_DEVICERCTLKEYMASK, NX_DEVICELCMDKEYMASK, NX_DEVICERCMDKEYMASK, NX_DEVICELALTKEYMASK, NX_DEVICERALTKEYMASK.
+enum {
+    LEFT_CTL_DOWN = 0x0001, RIGHT_CTL_DOWN = 0x2000,
+    LEFT_CMD_DOWN = 0x0008, RIGHT_CMD_DOWN = 0x0010,
+    LEFT_IS_DOWN = 0x0020, RIGHT_IS_DOWN = 0x0040,
+};
 // A tap on the key is macOS's own. After this long it is meant for Clawban.
 static const double HOLD = 0.2;
 // Nobody dictates for longer into one line, and a key that macOS never says was let go doesn't keep the microphone on.
@@ -316,13 +321,22 @@ static bool may_hear(uint64_t hears, SFSpeechRecognizer **by) {
     return true;
 }
 
-static NSEventModifierFlags key_flag(void) { return g_key == KEY_FN ? NSEventModifierFlagFunction : NSEventModifierFlagOption; }
+static NSEventModifierFlags key_flag(void) {
+    switch (g_key) {
+        case KEY_FN: return NSEventModifierFlagFunction;
+        case KEY_RIGHT_COMMAND: return NSEventModifierFlagCommand;
+        case KEY_CONTROL: return NSEventModifierFlagControl;
+        case KEY_CONTROL_OPTION: return NSEventModifierFlagControl | NSEventModifierFlagOption;
+        default: return NSEventModifierFlagOption;
+    }
+}
 
 // macOS keeps the events of an open menu to itself, and those of another app. So it is asked, too, while the microphone is on.
 static void look_at_key(uint64_t hold) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 10), dispatch_get_main_queue(), ^{
         if (hold != g_hold || !g_open) return;
-        if (NSEvent.modifierFlags & key_flag()) return look_at_key(hold);
+        NSEventModifierFlags need = key_flag();
+        if ((NSEvent.modifierFlags & need) == need) return look_at_key(hold);
         g_down = false;
         shell_voice_close(), tell(LET_GO, nil);
     });
@@ -423,19 +437,44 @@ static void leaves(void) {
 }
 
 static bool is_talk_key(unsigned short code) {
-    if (g_key == KEY_FN) return code == FN_KEY;
-    return code == RIGHT_OPTION || (code == LEFT_OPTION && g_key == KEY_OPTION);
+    switch (g_key) {
+        case KEY_FN: return code == FN_KEY;
+        case KEY_RIGHT_COMMAND: return code == RIGHT_COMMAND;
+        case KEY_CONTROL: return code == LEFT_CONTROL || code == RIGHT_CONTROL;
+        case KEY_CONTROL_OPTION: return code == LEFT_CONTROL || code == RIGHT_CONTROL || code == LEFT_OPTION || code == RIGHT_OPTION;
+        case KEY_RIGHT_OPTION: return code == RIGHT_OPTION;
+        default: return code == LEFT_OPTION || code == RIGHT_OPTION;
+    }
 }
 
-// Whether the key of this event went down, and no key beside it is. fn with Option is something else, and Option with fn isn't.
+// True when either no device side bit is reported, or only the side for this key is down (never both sides at once).
+static bool only_side(NSEventModifierFlags is, NSEventModifierFlags left, NSEventModifierFlags right, bool is_left) {
+    NSEventModifierFlags sides = is & (left | right);
+    return !sides || sides == (is_left ? left : right);
+}
+
+// Whether the key (or chord) of this event went down, and no other standard modifier beside it is down.
 static bool goes_down(NSEvent *e) {
-    NSEventModifierFlags is = e.modifierFlags, others = NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagShift;
-    if (!is_talk_key(e.keyCode) || !(is & key_flag())) return false;
-    if (g_key == KEY_FN) return !(is & (others | NSEventModifierFlagOption));
-    NSEventModifierFlags sides = is & (LEFT_IS_DOWN | RIGHT_IS_DOWN);
+    NSEventModifierFlags is = e.modifierFlags, need = key_flag();
+    unsigned short code = e.keyCode;
+    if (!is_talk_key(code) || (is & need) != need) return false;
+    NSEventModifierFlags all = NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagShift;
+    if (is & (all & ~need)) return false;
+    if (g_key == KEY_FN) return true;
+    if (g_key == KEY_CONTROL_OPTION) {
+        NSEventModifierFlags ctl = is & (LEFT_CTL_DOWN | RIGHT_CTL_DOWN), alt = is & (LEFT_IS_DOWN | RIGHT_IS_DOWN);
+        if (ctl == (LEFT_CTL_DOWN | RIGHT_CTL_DOWN) || alt == (LEFT_IS_DOWN | RIGHT_IS_DOWN)) return false;
+        if (code == LEFT_CONTROL || code == RIGHT_CONTROL) return only_side(is, LEFT_CTL_DOWN, RIGHT_CTL_DOWN, code == LEFT_CONTROL);
+        return only_side(is, LEFT_IS_DOWN, RIGHT_IS_DOWN, code == LEFT_OPTION);
+    }
+    NSEventModifierFlags left = LEFT_IS_DOWN, right = RIGHT_IS_DOWN;
+    bool is_left = code == LEFT_OPTION;
+    if (g_key == KEY_RIGHT_COMMAND) left = LEFT_CMD_DOWN, right = RIGHT_CMD_DOWN, is_left = false;
+    else if (g_key == KEY_CONTROL) left = LEFT_CTL_DOWN, right = RIGHT_CTL_DOWN, is_left = code == LEFT_CONTROL;
+    NSEventModifierFlags sides = is & (left | right);
     // What makes up its keys may say only the flag. Then the key that is held can only have come up.
-    if (!sides && g_down && e.keyCode == g_held) return false;
-    return !(is & others) && (!sides || sides == (e.keyCode == LEFT_OPTION ? LEFT_IS_DOWN : RIGHT_IS_DOWN));
+    if (!sides && g_down && code == g_held) return false;
+    return !sides || sides == (is_left ? left : right);
 }
 
 // Each event of the app, before anything else has it. True for one that was for the voice alone: Esc while it hears.
@@ -453,16 +492,16 @@ bool shell_voice_event(NSEvent *e) {
     if (e.type != NSEventTypeFlagsChanged) return false;
     unsigned short code = e.keyCode;
     uint64_t now = ++g_press;
-    // The other Option key while one is held begins nothing: it is another key.
+    // Another modifier while held begins nothing: it cancels. A chord ends cleanly when either of its keys comes up.
     // A box that is spoken to has the microphone, also until all of it is written down.
-    if (goes_down(e) && g_hears != HEARS_NOTHING && !(g_box && (g_open || g_writes)) && !(g_down && code != g_held)) {
+    if (!g_down && goes_down(e) && g_hears != HEARS_NOTHING && !(g_box && (g_open || g_writes))) {
         shell_voice_hush();
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(HOLD * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             if (now != g_press || !NSApp.isActive) return;
             g_down = true, g_held = code;
             tell(HELD, nil);
         });
-    } else if (g_down && code == g_held) {
+    } else if (g_down && (g_key == KEY_CONTROL_OPTION ? (is_talk_key(code) && (e.modifierFlags & key_flag()) != key_flag()) : code == g_held)) {
         g_down = false;
         shell_voice_close(), tell(LET_GO, nil);
     } else leaves();
@@ -609,6 +648,73 @@ void shell_voice_rules(uint64_t hears, uint64_t speaks, uint64_t key) {
     speak(@"a", g_quick, 0);
 }
 
+// MARK: Hex hotkey conflict detection (read-only, zero TCC permissions)
+
+static bool g_hex_option;
+
+static bool is_hex_bundle(NSString *bid) {
+    return [bid isEqualToString:@"anomaly.hex"] || [bid isEqualToString:@"com.kitlangton.Hex"];
+}
+
+static bool hex_is_running(void) {
+    for (NSString *bid in @[@"anomaly.hex", @"com.kitlangton.Hex"]) {
+        if ([NSRunningApplication runningApplicationsWithBundleIdentifier:bid].count > 0) return true;
+    }
+    return false;
+}
+
+// Whether one Hex hotkey entry `{"keys": [...]}` is a lone Option hold.
+static bool hex_entry_is_option(id entry) {
+    if (![entry isKindOfClass:NSDictionary.class]) return false;
+    id keys = ((NSDictionary *)entry)[@"keys"];
+    if (![keys isKindOfClass:NSArray.class] || ((NSArray *)keys).count != 1) return false;
+    id first = ((NSArray *)keys)[0];
+    if (![first isKindOfClass:NSDictionary.class]) return false;
+    id mod = ((NSDictionary *)first)[@"modifier"];
+    return [mod isKindOfClass:NSString.class] && [((NSString *)mod).lowercaseString isEqualToString:@"option"];
+}
+
+// Parses Hex's settings.json (read-only) to check whether any dictation hotkey uses lone Option.
+// Defaults to true when the file is missing, unreadable, or lacks a dictation_hotkey entry (Hex defaults to Option).
+static bool hex_settings_uses_option(NSData *data) {
+    if (!data.length) return true;
+    id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![parsed isKindOfClass:NSDictionary.class]) return true;
+    NSDictionary *dict = (NSDictionary *)parsed;
+    id primary = dict[@"dictation_hotkey"];
+    if (![primary isKindOfClass:NSDictionary.class]) return true;
+    if (hex_entry_is_option(primary)) return true;
+    if (hex_entry_is_option(dict[@"second_dictation_hotkey"])) return true;
+    id extras = dict[@"extra_dictation_hotkeys"];
+    if ([extras isKindOfClass:NSArray.class]) {
+        for (id one in (NSArray *)extras) if (hex_entry_is_option(one)) return true;
+    }
+    return false;
+}
+
+static NSData *read_hex_settings(void) {
+    enum { MAX_HEX_SETTINGS = 65536 };
+    NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/Hex/settings.json"];
+    int fd = open(path.fileSystemRepresentation, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return nil;
+    struct stat st;
+    NSData *out = nil;
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size <= MAX_HEX_SETTINGS) {
+        NSMutableData *buf = [NSMutableData dataWithLength:(NSUInteger)st.st_size];
+        ssize_t got = read(fd, buf.mutableBytes, buf.length);
+        if (got == st.st_size) out = buf;
+    }
+    close(fd);
+    return out;
+}
+
+static void refresh_hex_option(void) {
+    bool now = hex_is_running() && hex_settings_uses_option(read_hex_settings());
+    if (now != g_hex_option) g_hex_option = now, shell_wake();
+}
+
+uint64_t shell_voice_hex_option(void) { return g_hex_option ? 1 : 0; }
+
 // `folder` is the data folder's `voice`, which may be another Clawban's: until `shell_voice_rules`, which needs an engine, nothing there is touched, and nothing is heard or said.
 void shell_voice_begin(const uint8_t *folder, size_t n) {
     if (g_on) return;
@@ -616,5 +722,14 @@ void shell_voice_begin(const uint8_t *folder, size_t n) {
     g_heard = [NSMutableArray new], g_lines = [NSMutableArray new], g_told = [ShellSpeaker new];
     g_audio = dispatch_queue_create("clawban.voice", DISPATCH_QUEUE_SERIAL);
     g_on = true;
+    refresh_hex_option();
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification *it) { (void)it, shell_voice_hush(), leaves(); }];
+    [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *it) { (void)it, refresh_hex_option(); }];
+    NSNotificationCenter *ws = NSWorkspace.sharedWorkspace.notificationCenter;
+    for (NSNotificationName name in @[NSWorkspaceDidLaunchApplicationNotification, NSWorkspaceDidTerminateApplicationNotification]) {
+        [ws addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *it) {
+            NSRunningApplication *app = it.userInfo[NSWorkspaceApplicationKey];
+            if (is_hex_bundle(app.bundleIdentifier)) refresh_hex_option();
+        }];
+    }
 }

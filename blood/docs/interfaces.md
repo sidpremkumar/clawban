@@ -957,10 +957,10 @@ A setting changes with `AppCommand.Set { key, value }`,
 and the engine refuses a key without a row or a value that doesn't decode. Only the user changes one (`engine/settings.blood`). It is
 saved before the memory changes, by itself: never with the boards, whose rules don't see it, nor kept back when they refuse something.
 
-`voice.holdKey` is the key that is held to speak: `option` (either one, at first), `rightOption` or `fn`. Only the window needs it: `Window.rules_voice`
+`voice.holdKey` is the key that is held to speak: `option` (either one, at first), `rightOption`, `rightCommand`, `control`, `controlOption` or `fn`. Only the window needs it: `Window.rules_voice`
 sends it to `native/voice.m` with who hears and speaks, in `VoiceAsk.Rules`, whenever `Settings` brings other voice settings, and `Window.names_key`
 gives the bar, Home and Getting Started what it is called (`VoiceHoldKey.sign`). A hold counts from 200 ms on, and a key, a click or another
-modifier in that time makes it none.
+modifier in that time makes it none. When Hex.app is running on Option, `shell_voice_hex_option` reports it read-only (zero TCC permissions) so Settings → Voice, the command bar and Getting Started offer a 1-click switch.
 
 Sparkle's two settings (look for updates, install them by itself) stay in the preferences and belong to `update`.
 

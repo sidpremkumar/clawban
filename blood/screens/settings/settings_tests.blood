@@ -450,7 +450,14 @@ test "voice is picked from a list, and shows as it is at first while the file ha
     assert r.says().contains("Apple") && r.says().contains("Speak acknowledgements") && r.outs() == ""
     // The key to hold is the first of them, and what is said of it goes with it.
     assert r.says().contains("Push to talk") && r.says().contains(hands.spoken("Option (⌥)")) && r.says().contains(hands.spoken("Hold either Option key (⌥) and speak")) && !r.says().contains("Press fn key to")
-    for (words, value, says) in [("Right Option (Right ⌥)", "rightOption", "Hold Right ⌥ and speak"), ("fn", "fn", "Hold fn and speak"), ("Option (⌥)", "option", "Hold either Option key (⌥) and speak")] {
+    for (words, value, says) in [
+        ("Right Option (Right ⌥)", "rightOption", "Hold Right ⌥ and speak")
+        ("Right Command (Right ⌘)", "rightCommand", "Hold Right ⌘ and speak")
+        ("Control (⌃)", "control", "Hold either Control key (⌃) and speak")
+        ("Control + Option (⌃⌥)", "controlOption", "Hold Control + Option (⌃⌥) and speak")
+        ("fn", "fn", "Hold fn and speak")
+        ("Option (⌥)", "option", "Hold either Option key (⌥) and speak")
+    ] {
         r.press("Push to talk")
         r.press(words)
         assert r.outs() == "voice.holdKey=\"$value\" " && r.says().contains(hands.spoken(says)) && r.says().contains("Press fn key to") == (value == "fn")
@@ -463,6 +470,38 @@ test "voice is picked from a list, and shows as it is at first while the file ha
     assert !r.says().contains("Hex, ")
     r.press("Off")
     assert r.outs() == "voice.ttsBackend=\"off\" " && !r.says().contains("Speak acknowledgements")
+}
+
+test "Settings Voice warns when Hex is running on Option and offers 1-click non-colliding switches" {
+    let r = rig(1200.0)
+    r.go("voice")
+    // No Hex conflict when Hex is not running.
+    assert !r.a.s.has_hex_conflict() && !r.says().contains("Use Right")
+
+    // When Hex is running on Option and Clawban is on Option, show the inline notice and 1-click switches.
+    r.a.s.around.hex_option = true
+    r.settle()
+    assert r.a.s.has_hex_conflict() && r.says().contains("Hex is running") && r.says().contains(hands.spoken("Use Right ⌘")) && r.says().contains(hands.spoken("Use ⌃"))
+
+    // 1-click switch to Right Command emits voice.holdKey="rightCommand" and clears the conflict immediately.
+    r.press("Use Right ⌘")
+    assert r.outs() == "voice.holdKey=\"rightCommand\" " && !r.a.s.has_hex_conflict() && !r.says().contains("Hex is running")
+
+    // Right Option also collides when Hex is on Option; 1-click switch to Control clears it too.
+    r.press("Push to talk")
+    r.press("Right Option (Right ⌥)")
+    let _ = r.outs()
+    assert r.a.s.has_hex_conflict() && r.says().contains("Hex is running")
+    r.press("Use ⌃")
+    assert r.outs() == "voice.holdKey=\"control\" " && !r.a.s.has_hex_conflict() && !r.says().contains("Hex is running")
+
+    // Control + Option and fn do not collide.
+    for words in ["Control + Option (⌃⌥)", "fn"] {
+        r.press("Push to talk")
+        r.press(words)
+        let _ = r.outs()
+        assert !r.a.s.has_hex_conflict() && !r.says().contains("Hex is running")
+    }
 }
 
 test "a repository's packs can be picked once the user trusts it, and what is gone can be taken out" {
