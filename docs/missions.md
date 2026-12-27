@@ -497,6 +497,12 @@ a mission from an existing Linear project or milestone. Proof capture is built i
 Proof section only, with no screenshots or app runs of Clawban's own. `blood/scripts/samples/missions.blood` has
 made-up missions, for the tests of the screens.
 
+A mission's one home is its workbench in the Shipping Yard; Work's page of a mission opens it. `data/now.blood` alone says
+what goes on in each state, who is at it and which main button there is, if any; `data/now_tests.blood` lists the states.
+The user can mark a mission as done from any phase: the sheet lists what is still open, nothing is deleted, and Reopen puts
+it back into the phase it was in (`doneFrom`). "Mission settings" has its options, and a board's settings have how new
+missions begin. A node of the canvas's diagram names its card with `card`, and its status then follows the board.
+
 ## Suggested first version
 
 1. Mission model per board: goal, phase, decisions (tagged), cards, autonomy.

@@ -69,6 +69,8 @@ pub fn Theme.named(t: Theme, name: str) -> str { if t.traits.capitals { std.text
 /// The colour of what waits for the user: the one ink where the theme prints with one, else amber.
 pub fn Theme.asking(t: Theme, other: Tone = .Amber) -> Srgb { t.shade(t.asking_tone(other)) }
 pub fn Theme.asking_tone(t: Theme, other: Tone = .Amber) -> Tone { if t.traits.rim is .Inked { .Accent } else { other } }
+/// The colour of one state among several, of which only those in amber wait for the user.
+pub fn Theme.state_tone(t: Theme, tone: Tone) -> Tone { if tone == .Amber || tone == .AmberText { t.asking_tone(tone) } else { tone } }
 
 /// The edge of what has the keyboard.
 pub fn Theme.focused(t: Theme) -> Tone { if t.traits.bloom { .Accent } else { .FocusRing } }

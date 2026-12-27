@@ -5,6 +5,7 @@ namespace workshop
 
 const MAX_JSON_DEPTH: u32 = 6
 const MAX_JSON_PATHS: u64 = 32
+pub const MAX_JSON_VALUE: u64 = 80
 const MAX_HTTP_EXCHANGES: u64 = 64
 
 @derive(Eq, Show) pub struct JsonPathEntry { pub path: str, pub value: str }
@@ -20,19 +21,19 @@ pub struct HttpExchange {
     pub response_body: str = "", pub traceparent: str = "", pub duplicate_copy: bool = false, pub paths: Vec<JsonPathEntry> = []
 }
 
-priv fn walk_json(v: std.json.Value, prefix: str, depth: u32, mut out: Vec<JsonPathEntry>) {
+priv fn walk_json(v: std.json.Value, prefix: str, depth: u32, most: u64, mut out: Vec<JsonPathEntry>) {
     if depth >= MAX_JSON_DEPTH || out.len() >= MAX_JSON_PATHS { return }
     match v {
         .Null => out.push(JsonPathEntry { path: prefix.clone(), value: "null" })
         .Bool { value } => out.push(JsonPathEntry { path: prefix.clone(), value: if value { "true" } else { "false" } })
         .Number { value } => out.push(JsonPathEntry { path: prefix.clone(), value: base.first_chars(value.text, 64) })
-        .Str { value } => out.push(JsonPathEntry { path: prefix.clone(), value: base.first_chars(value, 80) })
+        .Str { value } => out.push(JsonPathEntry { path: prefix.clone(), value: base.first_chars(value, most) })
         .List { items } => {
             out.push(JsonPathEntry { path: "$prefix.length", value: "${items.len()}" })
             let cap = std.num.min(items.len(), 6u64)
             for i in 0..cap {
                 if out.len() >= MAX_JSON_PATHS { break }
-                walk_json(items[i], "$prefix[$i]", depth + 1, mut out)
+                walk_json(items[i], "$prefix[$i]", depth + 1, most, mut out)
             }
         }
         .Object { keys, values } => {
@@ -40,19 +41,20 @@ priv fn walk_json(v: std.json.Value, prefix: str, depth: u32, mut out: Vec<JsonP
             for i in 0..n {
                 if out.len() >= MAX_JSON_PATHS { break }
                 let k = base.first_chars(keys[i], 48)
-                walk_json(values[i], "$prefix.$k", depth + 1, mut out)
+                walk_json(values[i], "$prefix.$k", depth + 1, most, mut out)
             }
         }
     }
 }
 
-/// Flattens a JSON payload into depth- and count-bounded `$.path` entries for HTTP X-Ray and pinning.
-pub fn flatten_json_paths(raw: str) -> Vec<JsonPathEntry> {
+/// Flattens a JSON payload into depth- and count-bounded `$.path` entries for HTTP X-Ray and pinning. A text is cut after `most`
+/// characters: whoever takes secrets out of it asks for more, and cuts after that.
+pub fn flatten_json_paths(raw: str, most: u64 = MAX_JSON_VALUE) -> Vec<JsonPathEntry> {
     let trimmed = raw.trim()
     if trimmed.is_empty() { return [] }
     let .Ok(val) = (try std.json.decode<std.json.Value>(trimmed)) else { return [] }
     let out: Vec<JsonPathEntry> = []
-    walk_json(val, "$", 0, mut out)
+    walk_json(val, "$", 0, most, mut out)
     out
 }
 

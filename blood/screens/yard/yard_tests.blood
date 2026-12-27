@@ -56,6 +56,7 @@ fn Rig.asked(mut r: Rig) -> str {
         out.push(match one {
             .Show(chat) => "show ${chat_name(chat)}", .Inbox => "inbox", .Close => "close"
             .MentionMission(at) => "mention mission ${at.uuid.lo & 0xffff}", .MentionCard(at) => "mention card ${at.uuid.lo & 0xffff}"
+            .Reopen(at) => "reopen ${at.uuid.lo & 0xffff}"
         })
     }
     r.a.s.outs = []
@@ -87,6 +88,18 @@ test "questions come first, then plans, what is paused, the cards, and the Inbox
     same(told(steps(id(1), all, rows, base.Moment { ms: NOW })), "Answer 2 questions: Offline / Approve the plan: Sharing / Continue S2: Search / Continue Wave 3: Places / Agent finished, your turn: Fix the ferry / Decide 2 inbox items: Open the Inbox")
     assert steps(id(1), [all[0].clone(), all[3].clone()], [], base.Moment { ms: NOW }).is_empty()
     same(told(steps(id(1), [], [asked(mission(5, "Pond", .Build, 1)), inbox(1)], base.Moment { ms: NOW })), "Answer 1 question: Pond / Decide 1 inbox item: Open the Inbox")
+}
+
+test "a plan that the minion still reviews asks for nothing yet" {
+    let of = mission(21, "Sharing", .Approve)
+    let looked = data.MissionRow { next: [.ApproveAnyway, .SendBack], ..of.clone() }
+    assert steps(id(1), [looked.clone()], [], base.Moment { ms: NOW }).is_empty()
+    assert under_way([looked.clone(), mission(22, "Offline", .Planning, 2)], [], base.Moment { ms: NOW }) == [1, 0]
+    // Once the review is in it does, with changes asked for too.
+    for (next, verdict) in [(data.Press.Approve, data.Verdict.Pass), (.ApproveAnyway, .NeedsWork)] {
+        let row = data.MissionRow { next: [next.clone()], verdict: .Some(verdict), ..of.clone() }
+        same(told(steps(id(1), [row], [], base.Moment { ms: NOW })), "Approve the plan: Sharing")
+    }
 }
 
 test "a card is a step once its coordinator has had it long enough, and says what its agent said" {
@@ -230,6 +243,16 @@ test "a finished mission's row says its goal while the pointer rests on it, and 
     // Its chat is gone, so a press asks for nothing.
     r.press("Old")
     assert r.asked() == ""
+}
+
+test "a mission that was marked as done is taken back from its row, and one that can't be has no button" {
+    let (done, stopped) = (mission(21, "Old", .Done), mission(22, "Older", .Cancelled))
+    done.next = [.Reopen]
+    let r = rig([done, stopped])
+    r.press("Recently done")
+    assert r.has("Reopen Old") && !r.has("Reopen Older")
+    r.press("Reopen Old")
+    std.test.assert_eq("asked", r.asked(), "reopen 21")
 }
 
 test "the wheel over a chat that can be named moves the list" {

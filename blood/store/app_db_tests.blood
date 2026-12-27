@@ -1,0 +1,304 @@
+/// The file itself, and the former files on their way into it: what goes in comes out, what is cut off is as if it never was, and nothing half made
+/// is ever in its place.
+namespace store
+
+const AT: str = "/home/data"
+
+/// The made-up disk gives every file that is to be for a moment one name, and BloodDB's repair makes two at once.
+layer Seeds(n: Shared<std.sync.Mutex<u64>>): std.sys.Fs needs { std.sys.Fs } {
+    fn temp_seed(path: str) -> (i32, u64) { (1, Shared.with_mutex(n) { mut n => n += 1; n }) }
+    ..
+}
+
+priv fn db_at(path: str) -> AppDb needs { std.sys.Fs } fails { files.Failed } { AppDb.closed(files.Folder.open(path)?, APP_DB) }
+priv fn is_text(d: AppDb, key: str, text: str) -> bool needs { std.sys.Fs } fails { NoDb } { d.get(key)? == Option.Some(std.bytes.of_str(text)) }
+/// Makes the file with `first`, and commits `next` to it.
+priv fn made(path: str, first: [Change], next: [Change], schema: u32 = DB_SCHEMA) needs { std.sys.Fs, std.sys.Random } fails { NoDb, files.Failed } {
+    let d = db_at(path)?
+    defer d.close()
+    d.replace(first.to_vec(), About { schema })?
+    d.commit(next)?
+}
+priv fn adds(path: str, next: [Change]) needs { std.sys.Fs, std.sys.Random } fails { NoDb, files.Failed } {
+    let d = db_at(path)?
+    defer d.close()
+    d.open()?
+    d.commit(next)?
+}
+/// Opens it, and says whether the only commit to it is there, or all of it isn't. It goes on from there.
+priv fn has_second(path: str) -> bool needs { std.sys.Fs, std.sys.Random } fails { NoDb, files.Failed } {
+    let d = db_at(path)?
+    defer d.close()
+    d.open()?
+    let is_there = is_text(d, "seen", "two")? && is_text(d, "settings", "both")?
+    let is_as_before = is_text(d, "seen", "one")? && d.get("settings")? is .None
+    d.commit([put_text("settings", "later")])?
+    d.open()?
+    if !is_there && !is_as_before || !is_text(d, "settings", "later")? { fail .Broken { name: APP_DB, code: "a half" } }
+    is_there
+}
+priv fn opens_db(path: str) needs { std.sys.Fs, std.sys.Random } fails { NoDb } {
+    let d = AppDb.closed(files.Folder.open(path) catch { e => fail .Disk(e) }, APP_DB)
+    defer d.close()
+    d.open()?
+}
+priv fn bytes_at(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.text.from_utf8_lossy(std.sys.Fs.read(path)?) }
+
+test "every value comes back after the file is opened anew: empty, hard, long, and what is no text" {
+    provide { std.sys.MemFs, std.sys.Random.Live } {
+        let d = db_at(AT)?
+        defer d.close()
+        // Letters of two and four bytes that lie across the cut between two parts.
+        let long = "a${"é🌿".repeat(900_000)}"
+        d.replace([put_text("settings", "{\"n\":1e400}"), put_text("cards/none", ""), put_text("canvases/a.html", "\u{0}\u{1b}\"\\\r\n\t")], About { schema: DB_SCHEMA })?
+        d.commit([put_text("canvases/long.html", long), Change { key: "canvases/odd.html", value: .Some([255, 0, 128]) }])?
+        for _ in 0..2u64 {
+            assert is_text(d, "settings", "{\"n\":1e400}")? && is_text(d, "cards/none", "")? && is_text(d, "canvases/a.html", "\u{0}\u{1b}\"\\\r\n\t")?
+            assert is_text(d, "canvases/long.html", long)? && d.get("canvases/odd.html")? == Option.Some([255, 0, 128]) && d.get("seen")? is .None
+            assert d.keys("canvases/")? == ["canvases/a.html", "canvases/long.html", "canvases/odd.html"]
+            d.open()?
+        }
+        // A shorter one leaves nothing of the longer one, and one that is taken away nothing at all.
+        d.commit([put_text("canvases/long.html", "short"), Change { key: "canvases/odd.html" }])?
+        d.open()?
+        assert is_text(d, "canvases/long.html", "short")? && d.keys("")? == ["about", "canvases/a.html", "canvases/long.html", "cards/none", "settings"]
+        assert left_in(AT)? == [APP_DB]
+    }
+}
+
+test "a commit that a crash cut off is dropped wherever it was cut, and what was confirmed before it is there" {
+    provide { std.sys.MemFs, std.sys.Random.Live } {
+        let n: Shared<std.sync.Mutex<u64>> = Shared.new_mutex<u64>(0)
+        defer Shared.release_mutex<u64>(move n)
+        provide { Seeds(n) } {
+        let path = "$AT/$APP_DB"
+        made(AT, [put_text("seen", "one")], [])?
+        let before = std.sys.Fs.read(path)?
+        adds(AT, [put_text("seen", "two"), put_text("settings", "both")])?
+        let after = std.sys.Fs.read(path)?
+        assert after.len() > before.len()
+        // The head of the file says how far it goes, and is written last: the rest of a commit that was cut off lies behind what it says.
+        let (at, step, cuts) = (before.len(), std.num.max((after.len() - before.len()) / 23, 1), 0u64)
+        while at <= after.len() {
+            let cut = before.clone()
+            for b in after[before.len()..at] { cut.push(b) }
+            std.sys.Fs.write(path, cut)?
+            assert !has_second(AT)? && left_in(AT)? == [APP_DB]
+            cuts += 1
+            at += step
+        }
+        std.sys.Fs.write(path, after)?
+        assert cuts > 20 && has_second(AT)?
+    }
+    }
+}
+
+test "a file with a wrong byte in what was confirmed is refused, and stays as it is" {
+    provide { std.sys.MemFs, std.sys.Random.Live } {
+        made(AT, [put_text("settings", "a word to find")], [put_text("seen", "later")])?
+        let bytes = std.sys.Fs.read("$AT/$APP_DB")?
+        let at = std.text.from_utf8_lossy(bytes).find("a word to find") ?? { assert false; return }
+        // `from_utf8_lossy` may have made other bytes longer.
+        while std.text.from_utf8_lossy(bytes[at..at + 6].to_vec()) != "a word" { at -= 1 }
+        bytes[at] = 'b'
+        std.sys.Fs.write("$AT/$APP_DB", bytes)?
+        let d = db_at(AT)?
+        let came = try d.open()
+        d.close()
+        assert came is .Err(.Broken { .. }) && std.sys.Fs.read("$AT/$APP_DB")? == bytes
+    }
+}
+
+test "a newer Clawban's file is refused, and a second one can't open it" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("db")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        made(dir.path(), [], [])?
+        let first = db_at(dir.path())?
+        defer first.close()
+        first.open()?
+        assert (try opens_db(dir.path())) is .Err(.Held { .. })
+        first.shut()
+        opens_db(dir.path())?
+        made(dir.path(), [], [], DB_SCHEMA + 1)?
+        assert (try opens_db(dir.path())) is .Err(.Newer { .. })
+    }
+}
+
+test "what was taken away is still in the file after a commit, and isn't once it is written anew" {
+    provide { std.sys.MemFs, std.sys.Random.Live } {
+        let d = db_at(AT)?
+        defer d.close()
+        d.replace([put_text("journal/a", "a secret plan"), put_text("journal/b", "stays")], About { schema: DB_SCHEMA })?
+        d.commit([Change { key: "journal/a" }])?
+        assert bytes_at("$AT/$APP_DB")?.contains("a secret plan")
+        d.copy_to(APP_BACKUP, "journal/")?
+        assert !bytes_at("$AT/$APP_BACKUP")?.contains("stays")
+        d.rebuild([])?
+        assert !bytes_at("$AT/$APP_DB")?.contains("a secret plan") && is_text(d, "journal/b", "stays")? && d.get("journal/a")? is .None
+        // What is saved next goes in the new file.
+        d.commit([put_text("journal/c", "more")])?
+        d.open()?
+        assert is_text(d, "journal/c", "more")?
+    }
+}
+
+/// Only `left` changes to the disk come to pass, and none after them: the process ended there.
+layer Ends(left: Shared<std.sync.Mutex<u64>>): std.sys.Fs needs { std.sys.Fs } {
+    fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } { if !(how is .Read || how is .ReadNonBlock || how is .ReadNonBlockNoFollow) { goes_on(left)? }; std.sys.Fs.open_mode_os(path, how, mode)? }
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } { goes_on(left)?; std.sys.Fs.write_all(fd, bytes)? }
+    fn write_at(fd: std.os.Fd, at: u64, bytes: [u8]) -> u64 fails { std.sys.IoError } {
+        // The last one is only half there.
+        if Shared.with_mutex(left, { mut l => l == 1 }) && bytes.len() > 1 { let _ = std.sys.Fs.write_at(fd, at, bytes[..bytes.len() / 2])? }
+        goes_on(left)?
+        std.sys.Fs.write_at(fd, at, bytes)?
+    }
+    fn truncate(fd: std.os.Fd, len: u64) fails { std.sys.IoError } { goes_on(left)?; std.sys.Fs.truncate(fd, len)? }
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } { goes_on(left)?; std.sys.Fs.sync(fd, how)? }
+    fn link_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } { goes_on(left)?; std.sys.Fs.link_os(from, to)? }
+    fn rename(from: str, to: str) fails { std.sys.IoError } { goes_on(left)?; std.sys.Fs.rename(from, to)? }
+    fn remove(path: str) fails { std.sys.IoError } { goes_on(left)?; std.sys.Fs.remove(path)? }
+    fn remove_tree(path: str) fails { std.sys.IoError } { goes_on(left)?; std.sys.Fs.remove_tree(path)? }
+    ..
+}
+priv fn goes_on(left: Shared<std.sync.Mutex<u64>>) fails { std.sys.IoError } {
+    let is_over = Shared.with_mutex(left) { mut l => { if l > 0 { l -= 1 }; l == 0 } }
+    if is_over { fail std.sys.io_of(std.os.EIO, "") }
+}
+
+/// No file can be taken away, as when the process ends right after the new one has its name.
+layer Stays: std.sys.Fs needs { std.sys.Fs } {
+    fn remove(path: str) fails { std.sys.IoError } { fail std.sys.io_of(std.os.EIO, path) }
+    ..
+}
+
+const PAGE: str = "<p>Bärlauch 🌿</p>"
+const GARDEN: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_00B1 } }
+priv fn noted(seq: u64, text: str) -> data.JournalEntry {
+    let (redactor, j) = (keys.Redactor.new(), Journal { last: seq - 1 })
+    j.add(now(), GARDEN, .Decision, .None, .Some(.User), redact.clean_text(text, redactor), redactor)
+}
+
+/// Each kind of file that is taken over, and some that stay.
+priv fn row_line(seq: u64, text: str) -> str { "${std.json.encode<data.JournalEntry>(noted(seq, text))}\n" }
+priv fn formers() -> Vec<(str, str)> {
+    [
+        ("workspace.json", FILE.replace("\"linearSync\":", "\"lastSeq\":3,\"linearSync\":").replace("\"minor\":7,", "\"minor\":7,\"missions\":{},").replace("\"schema\":3", "\"schema\":3,\"sections\":[]")), ("workspace.backup.json", "{\"was\":1}"), ("settings.json", "{\"schema\":1,\"later\":{\"a\":[1]}}"), ("outbox.json", "{\"version\":2,\"pending\":{},\"batches\":[]}")
+        ("session-restarts.json", "{\"version\":1,\"threads\":{}}"), ("canvases/Plan-1.html", PAGE), ("canvases/b.html", ""), ("journal/seen.json", "{\"through_seq\":2,\"ranges\":[]}")
+        ("journal/${GARDEN.text()}.jsonl.1", row_line(1, "Dig")), ("journal/${GARDEN.text()}.jsonl", "${row_line(2, "Fill")}${row_line(3, "Plant")}"), ("tokens/registry.json", "[]"), ("ui-state.json", "{}"), ("something.new", "?")
+    ]
+}
+priv fn lay(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for (name, text) in formers() { std.sys.Fs.make_dir_all(std.path.parent("$path/$name") ?? "")?; std.sys.write_text("$path/$name", text)? }
+}
+
+/// As the engine starts: opens, copies, and saves when that has to be.
+priv fn starts(place: Place) needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotHeld, NoCopy, NotSaved } {
+    let held = Held.take(place, .Engine)?
+    defer held.release()
+    let found = held.open()
+    let _ = held.keep_older(now(), { _ => false })?
+    if found is .Boards(boards) { if held.needs_save() { held.save(boards)? } }
+    held.clear_leftovers(.None)
+}
+
+priv fn is_started(place: Place) -> bool needs { std.sys.Fs, std.sys.Random, files.Notes } {
+    try { starts(place)?; true } catch {
+        NotHeld.Busy { .. } | NotHeld.Boards(_) | NotHeld.Away { .. } | NotHeld.Lock { .. } | NoCopy { .. } => false
+        NotSaved.NotOpened | NotSaved.TurnedUp | NotSaved.Moved | NotSaved.NoJson | NotSaved.NotKept | NotSaved.Changed | NotSaved.Disk(_) | NotSaved.Db(_) => false
+    }
+}
+
+/// Whether all that the former files had is read, wherever it lies now.
+priv fn has_all(place: Place) -> bool needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotHeld, NotSaved } {
+    let held = Held.take(place, .Engine)?
+    defer held.release()
+    let .Boards(boards) = held.open() else { return false }
+    let all = formers()
+    for (key, n) in [(SETTINGS, 2u64), (RUST_OUTBOX, 3), (RESTARTS, 4), (canvas_key("Plan-1.html"), 5), (canvas_key("b.html"), 6)] {
+        // This made-up disk tells capitals apart. A Mac's doesn't.
+        if n == 5 && !held.db.is_open() { continue }
+        if held.doc(key)? != Option.Some(std.bytes.of_str(all[n].1)) { return false }
+    }
+    let (journal, _, unread) = held.journal([GARDEN], .Some(3))
+    std.json.encode<json.Kept<data.Workspace>>(boards) == all[0].1
+        && unread.is_empty() && [row.text.clone() for row in journal.of(GARDEN)] == ["Dig", "Fill", "Plant"] && journal.seen().through_seq == 2
+}
+const STAY: [str; 7] = ["clawban.bdb", "something.new", "store.lock", "tokens", "tokens/registry.json", "ui-state.json", "older-clawban-20260301T212000Z"]
+priv fn is_clear(place: Place) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names = left_in(place.path())?
+    STAY[..].to_vec().all({ name => names.contains(name) }) && names.all({ name => STAY[..].to_vec().contains(name) || name.starts_with(COPIES) })
+}
+
+test "all that lay in files is in one file after the first start, byte for byte, and those files are gone" {
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes } {
+        lay(AT)?
+        let place = Place.new(AT)?
+        assert has_all(place)? && !std.sys.Fs.exists("$AT/$APP_DB")?
+        starts(place)?
+        assert has_all(place)? && is_clear(place)?
+        // Whoever goes back to an older Clawban has it all in the copy, Catch Up too. Tokens lie nowhere twice.
+        for (name, text) in formers() {
+            let copy = "$AT/${STAY[STAY.len() - 1]}/$name"
+            if name.starts_with("tokens/") || name == "something.new" { assert !std.sys.Fs.exists(copy)? } else { std.test.assert_eq(name, std.sys.Fs.read_text(copy)?, text) }
+        }
+        let first = std.sys.Fs.read("$AT/$APP_DB")?
+        // Another start has nothing to do.
+        starts(place)?
+        assert has_all(place)? && is_clear(place)? && std.sys.Fs.read("$AT/$APP_DB")? == first
+    }
+}
+
+test "wherever the process ends while files are taken over, all is there, and the next start brings it to its end" {
+    let (after, ended, named) = (1u64, 0u64, 0u64)
+    while true {
+        let is_whole = provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes } {
+        let n: Shared<std.sync.Mutex<u64>> = Shared.new_mutex<u64>(0)
+        defer Shared.release_mutex<u64>(move n)
+        provide { Seeds(n) } {
+            lay(AT)?
+            let place = Place.new(AT)?
+            let left: Shared<std.sync.Mutex<u64>> = Shared.new_mutex<u64>(after)
+            defer Shared.release_mutex<u64>(move left)
+            let _ = provide { Ends(left) } { is_started(place) }
+            let is_whole = Shared.with_mutex(left) { mut l => l > 0 }
+            // Until the new file has its name every former one is as it was.
+            if std.sys.Fs.exists("$AT/$APP_DB")? { named += 1 } else { for (name, text) in formers() { assert std.sys.Fs.read_text("$AT/$name")? == text } }
+            assert has_all(place)?
+            starts(place)?
+            assert has_all(place)? && is_clear(place)?
+            is_whole
+        } }
+        if is_whole { break }
+        ended += 1
+        after += 1
+    }
+    assert ended > 40 && named > 10 && named < ended
+}
+
+test "a former file that changed after it was taken over is somebody's, and stays" {
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes } {
+        lay(AT)?
+        let place = Place.new(AT)?
+        provide { Stays } { starts(place)? }
+        assert std.sys.Fs.exists("$AT/$APP_DB")? && std.sys.Fs.exists("$AT/settings.json")? && std.sys.Fs.exists("$AT/workspace.json")?
+        std.sys.write_text("$AT/settings.json", "{\"mine\":1}")?
+        starts(place)?
+        assert std.sys.Fs.read_text("$AT/settings.json")? == "{\"mine\":1}" && has_all(place)?
+    }
+}
+
+test "a new user's folder has the one file, the lock and nothing else" {
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes } {
+        let held = Held.take(Place.new(AT)?, .Engine)?
+        defer held.release()
+        assert held.open() is .New
+        held.save(json.keep(data.Workspace {}))?
+        held.keep([put_text(SETTINGS, "{}"), put_text(SEEN, "{}"), put_text(RESTARTS, "{}"), put_text(canvas_key("A.html"), PAGE)])?
+        held.add_rows([noted(1, "Dig")])?
+        held.clear_leftovers(.None)
+        let names = left_in(AT)?
+        names.sort()
+        assert names == ["clawban.bdb", "store.lock"]
+    }
+}

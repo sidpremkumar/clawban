@@ -3,9 +3,11 @@
 namespace workshop.main
 
 /// One proof run. `op` is the operation of a Mission that asked for it, `.None` for the one of the Workshop window.
-@derive(Eq) pub struct CapsuleJob {
+pub struct CapsuleJob {
     pub op: Option<data.WorkshopOpRecord>, pub capsule: capsules.Capsule, pub repo: str, pub base_ref: str, pub head_ref: str
     pub approved_steps: Vec<data.BootStep>
+    /// What no word of the run may show.
+    pub redactor: keys.Redactor
 }
 @derive(Eq) pub struct CapsuleDone { pub op: Option<data.WorkshopOpRecord>, pub base_sha: str, pub head_sha: str, pub result: capsules.CapsuleResult }
 
@@ -16,9 +18,9 @@ priv layer HaltOnceShut(jobs: std.sync.Channel<CapsuleJob>): capsules.Halt { fn 
 fn run_capsules(jobs: std.sync.Channel<CapsuleJob>, done: std.sync.Channel<CapsuleDone>)
     needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Process, engine.Codes, outside.Hashes, outside.Worlds, worlds.ProxyService } {
     provide { HaltOnceShut(jobs) } {
-        provide { LiveWorldRuntime } {
-            loop {
-                let job: CapsuleJob = jobs.recv() catch { std.sync.ChannelClosed { .. } => return }
+        loop {
+            let job: CapsuleJob = jobs.recv() catch { std.sync.ChannelClosed { .. } => return }
+            provide { LiveWorldRuntime(job.redactor) } {
                 if capsules.Halt.is_asked() { return }
                 let base_sha = capsules.resolve_commit_sha(job.repo, job.base_ref).ok() ?? ""
                 let head_sha = capsules.resolve_commit_sha(job.repo, job.head_ref).ok() ?? ""

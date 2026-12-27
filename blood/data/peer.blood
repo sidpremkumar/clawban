@@ -15,7 +15,7 @@ pub fn Call.may_come_from(call: Call, from: Option<Program>) -> bool {
         .Read(.Who { .. }) | .Denied(_) => program == .Server
         .Read(what) => if program == .Server { what.has_tool() } else { !(what is .Pushes { .. } || what is .Looking || what is .Cards { .. }) }
         .Quit | .Granted { .. } => program == .App
-        .Workshop(what) => what.may_come_from(program), .Memory(what) => program == .App && !(what is .Answer { .. })
+        .Workshop(what) => what.may_come_from(program), .Memory(what) => program == .App && !(what is .Answer { .. } | .Failed { .. })
         .Act(ask) => match program {
             .App => ask.by == .User && !(ask.command is .Noticed(_)) && !(ask.command is .Card(.MoveIssue { .. })) && !(ask.command is .Card(.PushIssue(_))) && !(ask.command is .Crew(.Settle { .. } | .Reviewing { .. }))
             .Server => ask.by != .User && ask.by != .Clawban && ask.command.has_tool()
@@ -30,7 +30,7 @@ fn Read.has_tool(what: Read) -> bool {
     match what {
         .Boards | .Board(_) | .Card(_) | .Cards { .. } | .Inbox(_) | .Missions(_) | .Bridge | .Pulls(_) | .Pull(_) | .Canvas { .. } | .Canvases { .. } => true
         // The engine refuses a chat that no board has.
-        .Chat { .. } | .Search(_) | .Settings | .Query { .. } | .Health | .Connections | .Looking => true
+        .Chat { .. } | .Search(_) | .Settings | .Query { .. } | .Health | .Connections | .Looking | .Usage => true
         .Sources(.Projects | .Repos | .Branches { .. } | .Models(_) | .Model { .. } | .Labels { .. } | .Reviewers { .. } | .Panes | .DueIssues { .. }) => true
         .Sources(.LinearTeams | .LinearProjects { .. } | .LinearStates { .. } | .LinearMilestones { .. } | .GrafanaSources) => true
         .WorkshopScoped(q) => q.by != .User && q.by != .Clawban, _ => false

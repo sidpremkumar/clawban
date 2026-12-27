@@ -10,6 +10,10 @@ layer OursAll: files.Notes {
     fn is_here(_path: str) -> bool { true }
 }
 
+priv fn kept_in(held: store.Held) -> str needs { std.sys.Fs, std.sys.Random, files.Notes } fails { store.NoPrefs } {
+    std.json.encode(held.prefs<Left>("ui-state", base.Moment { ms: 0 })?.file)
+}
+
 /// Opens the window on a file, does what `use` does, quits and gives the file then.
 priv fn after(text: Option<str>, do_it: |mut Mac|) -> str needs { std.sys.Fs, std.sys.Random, files.Notes } fails { std.sys.IoError, store.BadPlace, store.NotHeld, store.NoPrefs, std.Malformed } {
     let held = store.Held.take(store.Place.new("/home/data")?, .App)?
@@ -22,7 +26,7 @@ priv fn after(text: Option<str>, do_it: |mut Mac|) -> str needs { std.sys.Fs, st
     let cmds = ui.Cmds.new<Msg>()
     shell.App.update(mut a, Msg.Quit, mut cmds)
     let _ = a.window.save(held, prefs)
-    if std.sys.Fs.exists("/home/data/ui-state.json")? { std.sys.Fs.read_text("/home/data/ui-state.json")? } else { "" }
+    if std.sys.Fs.exists("/home/data/ui-state.json")? { std.sys.Fs.read_text("/home/data/ui-state.json")? } else { kept_in(held)? }
 }
 
 test "the window comes back as the other app left it, and what this one doesn't know stays in the file" {
@@ -40,7 +44,7 @@ test "the window comes back as the other app left it, and what this one doesn't 
             shell.App.update(mut a, Msg.Do { it: .TextBigger }, mut cmds)
             shell.App.update(mut a, Msg.Side { what: .Give(.Unsuggest { project: "nets" }) }, mut cmds)
         }?
-        for part in ["\"open\": false", "\"zoom\": 1.4", "\"completedBoards\": true", "\"nets\"", "\"ferry\"", "\"width\": 512", "\"crewOpen\": true", "\"tideTable\"", "\"minor\": 3", "120.5", "\"card\": 440"] { assert changed.contains(part) }
+        for part in ["\"open\":false", "\"zoom\":1.4", "\"completedBoards\":true", "\"nets\"", "\"ferry\"", "\"width\":512", "\"crewOpen\":true", "\"tideTable\"", "\"minor\":3", "120.5", "\"card\":440"] { assert changed.contains(part) }
     }
 }
 
@@ -50,12 +54,12 @@ test "what couldn't be saved is saved at the quit, and nothing tries before" {
         defer held.release()
         let prefs = held.prefs<Left>("ui-state", base.Moment { ms: 0 })?
         let (a, cmds) = (Mac { theme: kit.Theme.new(.Dark) }, ui.Cmds.new<Msg>())
-        std.sys.Fs.make_dir_all("/home/data/ui-state.json")?
+        std.sys.Fs.make_dir_all("/home/data/clawban-ui.bdb")?
         for msg in [Msg.Do { it: .TextBigger }, .Rested { n: 1 }] { shell.App.update(mut a, msg, mut cmds) }
         assert a.window.save(held, prefs) != "" && a.window.save(held, prefs) == ""
-        std.sys.Fs.remove_tree("/home/data/ui-state.json")?
+        std.sys.Fs.remove_tree("/home/data/clawban-ui.bdb")?
         shell.App.update(mut a, Msg.Quit, mut cmds)
-        assert a.window.save(held, prefs) == "" && std.sys.Fs.read_text("/home/data/ui-state.json")?.contains("\"zoom\": 1.1")
+        assert a.window.save(held, prefs) == "" && kept_in(held)?.contains("\"zoom\":1.1")
     }
 }
 

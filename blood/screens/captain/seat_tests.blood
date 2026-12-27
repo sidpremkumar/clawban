@@ -138,7 +138,7 @@ test "what never arrived is listed and sent again, once until the page shows it"
     r.news()
     // The item has ten minutes.
     r.click(r.own(["crew", "stuck", "press"]))
-    assert r.says().contains("2 messages never reached the minion") && r.says().contains("Given up after 5 tries: No answer.") && !r.says().contains("Which paint?")
+    assert r.says().contains("2 messages never reached the minion") && r.says().contains("Given up 0s ago after 5 tries: No answer.") && !r.says().contains("Which paint?")
     r.a.s.now = base.Moment { ms: 1_200_000 }
     r.settle()
     assert r.says().contains("Which paint?") && r.says().contains("Sent 20m ago, not looked at yet")
@@ -157,6 +157,37 @@ test "what never arrived is listed and sent again, once until the page shows it"
     r.p.stuck = []
     r.news()
     assert r.rect(r.own(["crew", "stuck"])).w == 0.0 && r.a.s.asked.len() == 0
+}
+
+test "what never arrived is cleared one by one or all at once, and says how old it is" {
+    let r = rig(two())
+    let all: Vec<data.Stuck> = [.Letter { id: id.clone(), seat: .Captain, parts: 1, tries: 5, why: "No answer.", since: base.Moment { ms: 0 } } for id in ["l1", "l2", "l3"]]
+    let inside = r.a.s.over.child("under").child("place").child("raised").child("panel").child("in")
+    let line: fn(ui.Id, u64) -> ui.Id = { inside, i => inside.child("line").index(i).child("clear").child("press") }
+    let clear = inside.child("head").child("clear").child("press")
+    r.p.stuck = all.clone()
+    r.a.s.now = base.Moment { ms: 259_200_000 }
+    r.news()
+    r.click(r.own(["crew", "stuck", "press"]))
+    assert r.says().contains("Given up 72h ago after 5 tries: No answer.")
+    // Both ends of a line and of the head stay inside.
+    let room = r.rect(inside)
+    for at in [clear, line(inside, 0)] { assert r.rect(at).w > 0.0 && r.rect(at).x >= room.x && r.rect(at).x + r.rect(at).w <= room.x + room.w }
+    r.click(line(inside, 1))
+    // The others are still there to press, but not before the page shows what became of this one.
+    assert r.says().contains("Still on the way") && r.w.focused() == r.under("again")
+    r.click(line(inside, 0))
+    assert r.outs() == "do 1 clear l2" && !r.a.s.went(1, .Done)
+    r.p.stuck = [all[0].clone(), all[2].clone()]
+    r.news()
+    r.click(clear)
+    assert r.outs() == "do 2 clear l1 l3" && !r.says().contains("Still on the way") && r.w.focused() == r.own(["crew", "stuck", "press"])
+    // One that is refused can be cleared again.
+    assert r.a.s.went(2, no("No."))
+    r.settle()
+    r.click(r.own(["crew", "stuck", "press"]))
+    r.click(clear)
+    assert r.outs() == "No.; do 3 clear l1 l3"
 }
 
 test "the captain's menu, the chats to switch to, and the app they are in" {

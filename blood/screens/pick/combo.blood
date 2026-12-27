@@ -1,0 +1,258 @@
+/// A searchable combobox popover over a list of `Row`s: typing filters by name, group or id; arrows move across
+/// pickable rows; Return or a click picks; Escape or a click outside closes.
+namespace screens.pick
+
+priv const ITEM_H: f32 = 26.0
+priv const HEAD_H: f32 = 22.0
+priv const HEAD_GAP_H: f32 = 30.0
+priv const LIST_MAX_H: f32 = 280.0
+priv const EMPTY_H: f32 = 44.0
+
+pub enum ComboIn {
+    Find { what: FindIn }
+    Close
+}
+
+@derive(Eq) pub enum ComboDid {
+    Nothing
+    Pick { id: str }
+    Close
+}
+
+priv enum Entry {
+    Head { name: str }
+    Item { row: Row }
+}
+
+pub struct Combo {
+    pub finder: Finder
+    all: Vec<Row> = []
+    entries: Vec<Entry> = []
+    /// Whether the list had more than one group before filtering.
+    has_heads: bool = false
+}
+
+/// `over` is the id of the popover that `draw_combo` draws (`v.scope(key, ...)` -> `kit.popover(..., "pop", ...)`).
+pub fn Combo.new(over: ui.Id) -> Combo {
+    let f = Finder.new(kit.panel_id(over.child("pop")).child("combo"))
+    f.clears = true
+    Combo { finder: f }
+}
+
+pub fn Combo.field_id(c: Combo) -> ui.Id { c.finder.field_id() }
+priv fn Combo.list_id(c: Combo) -> ui.Id { c.finder.at.child("list_box").child("found").child("list") }
+priv fn key_of(id: str) -> str { "r:$id" }
+
+/// Opens the combobox with `rows`, clearing any earlier query, highlighting the chosen row and focusing the search field.
+pub fn Combo.open<Msg>(mut c: Combo, rows: Vec<Row>, mut cmds: ui.Cmds<Msg>) {
+    c.open_quiet(rows)
+    c.finder.to_field(mut cmds)
+}
+
+/// Same as `open` when the caller focuses `field_id()` separately.
+pub fn Combo.open_quiet(mut c: Combo, rows: Vec<Row>) {
+    c.all = rows.clone()
+    c.has_heads = count_heads(rows) > 1
+    c.finder.field = ui.TextField {}
+    c.finder.rows.on = ""
+    c.sift(true)
+    // Highlight the currently chosen row and scroll it into view.
+    let chosen_ix: Option<u64> = .None
+    for i in 0..c.entries.len() {
+        if c.entries[i] is .Item { row } && row.chosen && row.can_pick {
+            chosen_ix = .Some(i)
+            let _ = c.finder.rows.pick(key_of(row.id))
+            break
+        }
+    }
+    if chosen_ix is .Some(ix) { c.finder.rows.list.go_to(ix) }
+    else if c.first_pickable() is .Some((ix, key)) {
+        let _ = c.finder.rows.pick(key)
+        c.finder.rows.list.go_to(ix)
+    }
+}
+
+/// Updates the offered rows while the combobox is open, keeping the user's query.
+pub fn Combo.refresh(mut c: Combo, rows: Vec<Row>) {
+    c.all = rows.clone()
+    c.has_heads = count_heads(rows) > 1
+    c.sift(false)
+}
+
+priv fn count_heads(rows: Vec<Row>) -> u64 {
+    let heads: Vec<str> = []
+    for r in rows { if r.under != "" && !heads.contains(r.under) { heads.push(r.under.clone()) } }
+    heads.len()
+}
+
+priv fn matches_query(row: Row, tokens: Vec<str>) -> bool {
+    if tokens.is_empty() { return true }
+    let words = std.text.lower(row.words)
+    let under = std.text.lower(row.under)
+    let id = std.text.lower(row.id)
+    for tok in tokens {
+        if !words.contains(tok) && !under.contains(tok) && !id.contains(tok) { return false }
+    }
+    true
+}
+
+priv fn query_tokens(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in std.text.lower(text.trim()).split(" ") {
+        let tok = part.trim()
+        if tok != "" { out.push(tok.clone()) }
+    }
+    out
+}
+
+priv fn Combo.sift(mut c: Combo, reset_scroll: bool) {
+    let tokens = query_tokens(c.finder.field.value)
+    let filtered: Vec<Row> = [row.clone() for row in c.all if matches_query(row, tokens)]
+    let show_heads = c.has_heads || count_heads(filtered) > 1
+    let entries: Vec<Entry> = []
+    let keys: Vec<Option<str>> = []
+    let under = ""
+    for row in filtered {
+        if show_heads && row.under != "" && row.under != under {
+            entries.push(.Head { name: row.under.clone() })
+            keys.push(.None)
+        }
+        under = row.under.clone()
+        entries.push(.Item { row: row.clone() })
+        keys.push(if row.can_pick { .Some(key_of(row.id)) } else { .None })
+    }
+    c.entries = move entries
+    c.finder.rows.lay(keys, ITEM_H)
+    if c.finder.rows.on == "" {
+        if c.first_pickable() is .Some((_, key)) { let _ = c.finder.rows.pick(key) }
+    }
+    if reset_scroll {
+        c.finder.rows.list.to(0.0)
+        if c.finder.rows.line(c.finder.rows.on) is .Some(ix) { c.finder.rows.list.reveal(ix) }
+    }
+}
+
+priv fn Combo.first_pickable(c: Combo) -> Option<(u64, str)> {
+    for i in 0..c.entries.len() {
+        if c.entries[i] is .Item { row } && row.can_pick { return .Some((i, key_of(row.id))) }
+    }
+    .None
+}
+
+priv fn Combo.id_for_key(c: Combo, key: str) -> Option<str> {
+    for entry in c.entries {
+        if entry is .Item { row } && row.can_pick && key_of(row.id) == key { return .Some(row.id.clone()) }
+    }
+    .None
+}
+
+/// Handles an event from `draw_combo`.
+pub fn Combo.on<Msg>(mut c: Combo, move input: ComboIn, mut cmds: ui.Cmds<Msg>, wrap: |move ComboIn| -> Msg from {}) -> ComboDid {
+    match move input {
+        .Close => .Close
+        .Find { what: .Line { key, takes: true } } => {
+            if c.id_for_key(key) is .Some(id) { .Pick { id } } else { .Nothing }
+        }
+        .Find { what } => match c.finder.on(what, mut cmds, { move f => wrap(.Find { what: move f }) }) {
+            .Typed => {
+                c.sift(true)
+                .Nothing
+            }
+            .Take => {
+                if c.id_for_key(c.finder.rows.on) is .Some(id) { .Pick { id } }
+                else if c.first_pickable() is .Some((_, key)) && c.id_for_key(key) is .Some(id) { .Pick { id } }
+                else { .Nothing }
+            }
+            _ => .Nothing
+        }
+    }
+}
+
+/// After a layout. True when it has to be laid out again.
+pub fn Combo.measured<Msg>(mut c: Combo, w: ui.Scene<Msg>) -> bool { c.finder.rows.list.measured(w, c.list_id()) }
+
+/// What rows are currently offered in the combobox (for tests).
+pub fn Combo.shown_labels(c: Combo) -> Vec<str> {
+    let out: Vec<str> = []
+    for entry in c.entries {
+        if entry is .Item { row } { out.push(row.words.clone()) }
+    }
+    out
+}
+
+priv fn entry_height(entry: Entry, i: u64, t: kit.Theme) -> f32 {
+    match entry {
+        .Head { .. } => t.scaled(if i > 0 { HEAD_GAP_H } else { HEAD_H })
+        .Item { .. } => std.num.max(t.scaled(ITEM_H), t.touch())
+    }
+}
+
+/// Draws the combobox inside a `kit.popover` anchored to `layer`.
+pub fn draw_combo<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, label: str, layer: kit.Layer, c: Combo, wide: f32, t: kit.Theme,
+    send: |move ComboIn| -> Msg from {},
+    hint: str = "Search models…", empty: str = "No models match.",
+) {
+    let below = v.vp().h - (layer.at.y + layer.at.h)
+    let above = layer.at.y
+    let room = if layer.at.h > 0.0 { std.num.max(below, above) - 14.0 } else { v.vp().h - 16.0 }
+    let chrome = t.control() + 1.0 + kit.SPACE_SM * 4.0 + 4.0
+    let max_h = std.num.max(std.num.min(t.scaled(LIST_MAX_H), room - chrome), t.scaled(72.0))
+    let natural_h: f32 = if c.entries.is_empty() { t.scaled(EMPTY_H) } else {
+        let sum: f32 = 4.0
+        for i in 0..c.entries.len() { sum += entry_height(c.entries[i], i, t) }
+        sum
+    }
+    let list_h = std.num.min(natural_h, max_h)
+    v.scope(key, { move what: ComboIn => send(move what) }) { mut v =>
+        kit.popover(mut v, "pop", label, layer, wide, t, ComboIn.Close) { mut v =>
+            v.col("combo", ui.Box { w: .Fill, pad: ui.Insets.all(kit.SPACE_SM), gap: kit.SPACE_SM }) { mut v =>
+                keys(mut v, { move what => ComboIn.Find { what: move what } })
+                ask(mut v, "Search models", hint, c.finder, t, { move what => ComboIn.Find { what: move what } }) { mut _v => }
+                kit.rule(mut v, "line", t)
+                v.col("list_box", ui.Box { w: .Fill, h: kit.pt(list_h) }) { mut v =>
+                    if c.entries.is_empty() {
+                        v.row("none", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                            v.text("words", empty, t.words(mut v, .Meta, .TextFaint))
+                        }
+                    } else {
+                        results(mut v, label, c.finder.rows, .Here, t, { move what => ComboIn.Find { what: move what } }) { mut v, i =>
+                            draw_combo_entry(mut v, c.entries[i], i, c.finder.rows, t, { move what => ComboIn.Find { what: move what } })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_combo_entry<Msg: std.Clone>(
+    mut v: ui.View<Msg>, entry: Entry, i: u64, rows: Rows, t: kit.Theme, send: |move FindIn| -> Msg from {},
+) {
+    let h = entry_height(entry, i, t)
+    match entry {
+        .Head { name } => {
+            v.col("h:$i:$name", ui.Box { w: .Fill, h: kit.pt(h), justify: .End, pad: ui.Insets { left: kit.SPACE_MD, right: kit.SPACE_MD, top: if i > 0 { 6.0 } else { 2.0 }, bottom: 3.0 } }) { mut v =>
+                if i > 0 { v.col("rule", ui.Box { pad: ui.Insets { bottom: 5.0 } }) { mut v => kit.rule(mut v, "line", t) } }
+                kit.one_line(mut v, "name", name, t.strong(mut v, .Micro, .TextFaint))
+            }
+        }
+        .Item { row } => {
+            let key = key_of(row.id)
+            let highlighted = row.can_pick && rows.on == key
+            v.stack(key, ui.Box { w: .Fill, h: kit.pt(h), pad: ui.Insets { bottom: 2.0 } }) { mut v =>
+                if row.can_pick {
+                    kit.pressable(mut v, row.words, kit.RowLook { chosen: highlighted }, t, send(.Line { key: key.clone(), takes: true }))
+                }
+                kit.row_face(mut v, kit.SPACE_SM, kit.SPACE_SM) { mut v =>
+                    let mark = t.icon(.Meta)
+                    v.row("mark", ui.Box { w: kit.pt(mark), h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                        if row.chosen { kit.symbol(mut v, "icon", "checkmark", mark, t.color(.Text)) }
+                    }
+                    let style = if highlighted || row.chosen { t.strong(mut v, .Body, .Text) } else { t.words(mut v, .Body, .Text) }
+                    kit.row_name(mut v, row.words, if row.can_pick { 1.0 } else { t.unusable() }, style)
+                }
+            }
+        }
+    }
+}

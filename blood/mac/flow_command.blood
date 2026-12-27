@@ -55,7 +55,8 @@ fn Mac.on_command(mut a: Mac, what: screens.command.In, mut cmds: ui.Cmds<Msg>) 
 fn Mac.heed_command(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     a.heeds_voice(mut cmds)
     a.window.command.bar.apart = if a.window.stand is .Apart { why, .. } { why.why.clone() } else { "" }
-    a.window.tells_bar(a.window.command.bar.text())
+    // A closed one may still have words that weren't sent. It looks things up once it opens, not with each message of the window.
+    if a.window.command.bar.is_open() { a.window.tells_bar(a.window.command.bar.text()) }
     for out in std.mem.replace(mut a.window.command.bar.outs, []) {
         match out {
             .Go { place, is_heard } => a.goes(place, mut cmds, is_heard)
@@ -83,6 +84,14 @@ fn Window.tells_bar(mut w: Window, words: str) {
     let pulls: Vec<data.Pull> = w.pulls.list.pulls()
     if !w.pulls.page.is_empty() && w.pulls.page[0].read_page() is .Some(page) && !pulls.any({ one => one.url == page.pull.url }) { pulls.push(page.pull.clone()) }
     w.command.bar.look(w.here(), extras, pulls, w.side.now)
+}
+
+/// After each message: which quota is low now, and what the open Settings show of them. A window that began again since is no longer low.
+fn Window.show_usage(mut w: Window) {
+    let (usage, now) = (w.command.bar.known.usage.clone(), w.side.now)
+    let low: str = usage.warning(now) ?? ""
+    if w.command.bar.low != low { w.command.bar.low = low }
+    for s in mut w.prefs.open { s.show_usage(usage, now) }
 }
 
 /// The project that the user looks at.

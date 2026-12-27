@@ -2,14 +2,14 @@
 namespace mac
 
 /// Board 1 with a captain, a minion, an agent and missions, in its yard.
-priv fn in_yard() -> Rig {
+fn in_yard() -> Rig {
     let r = rig()
     r.page(boards(3))
     r.shows(board_page(1, true))
     r.turns()
     r
 }
-priv fn Rig.turns(mut r: Rig) { r.hear(.Do { it: .ToggleShippingYard }) }
+fn Rig.turns(mut r: Rig) { r.hear(.Do { it: .ToggleShippingYard }) }
 priv fn Rig.is_yard(r: Rig, n: u64) -> bool { r.a.window.side.on == .Board(number(n)) && r.a.window.has_yard() && r.says("Show board") }
 /// Whether the board's cards are drawn.
 priv fn Rig.has_board(r: Rig) -> bool { r.w.rect_of(ui.key("mac").child("screens").child("rest").child("middle").child("board")).is_some() }
@@ -60,6 +60,53 @@ test "a mission that is over leaves the board's chat" {
     page.missions[0].mission.phase = .Cancelled
     r.missions(1, page)
     assert r.a.window.has_yard() && !r.says("Mission chat") && left_of(r, 1).mission is .None
+}
+
+test "from the workbench a mission leads back to the board and to the next one, and one that is done comes back" {
+    let r = in_yard()
+    let page = samples.missions()
+    r.missions(1, page)
+    r.yards(.Mission(page.missions[0].mission.id))
+    r.press("Mission Light the pier, switch")
+    r.press("Sort the ropes")
+    assert left_of(r, 1).mission == .Some(page.missions[1].mission.id) && r.a.window.has_yard()
+    let _ = r.commands()
+    // It leaves the workbench once it is done, and the engine is asked once to take it back.
+    page.missions[1].mission.phase = .Done
+    page.missions[1].next = [.Reopen]
+    r.missions(1, page)
+    assert r.a.window.has_yard() && left_of(r, 1).mission is .None
+    r.hear(.Yard { what: .Reopen { mission: page.missions[1].mission.id } })
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Mission(.Reopen { mission: page.missions[1].mission.id })
+    r.yards(.Mission(page.missions[0].mission.id))
+    r.hear(.Missions { what: .Wish(.Board) })
+    assert !r.a.window.has_yard() && r.has_board()
+}
+
+test "a filter by mission leads from the yard to the board, and ends in the yard without leaving it" {
+    let r = in_yard()
+    let page = samples.missions()
+    let (pier, ropes) = (page.missions[0].mission.id, page.missions[1].mission.id)
+    r.missions(1, page)
+    // The second time the board shows it already.
+    for _ in 0..2 {
+        r.yards(.Mission(pier))
+        r.press("Show on board")
+        assert !r.a.window.has_yard() && r.a.window.panel.left.filter_mission == .Some(pier)
+        r.turns()
+        r.press("Showing on board")
+        assert !r.a.window.has_yard() && r.a.window.panel.left.filter_mission == .Some(pier)
+        r.turns()
+        r.yards(.Mission(ropes))
+        assert r.a.window.has_yard() && left_of(r, 1).mission == .Some(ropes) && r.a.window.panel.left.filter_mission is .None
+    }
+    // Nor does the end of the mission.
+    r.press("Show on board")
+    r.turns()
+    page.missions[1].mission.phase = .Done
+    r.missions(1, page)
+    assert r.a.window.has_yard() && r.a.window.panel.left.filter_mission is .None
 }
 
 test "with the command key a row is named in the message, and nothing is where no chat shows" {
@@ -233,6 +280,10 @@ test "the board's toolbar opens the yard and closes it, and counts what waits th
     assert r.a.window.reads.contains(.Missions(number(1)))
     let page = samples.missions()
     page.missions = [samples.plan()]
+    // Its review still runs.
+    r.missions(1, page.clone())
+    assert r.says("Shipping Yard") && !r.says("Shipping Yard · 1")
+    page.missions[0].next = [.Approve]
     r.missions(1, page)
     r.press("Shipping Yard · 1")
     assert r.is_yard(1)

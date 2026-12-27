@@ -94,7 +94,7 @@ fn AtMemory.take(mut a: AtMemory, read: data.Read, page: data.Page) {
             if it.board != board { return }
             let i = a.of(board)
             // While Workshop starts again, what it said last stays.
-            if it.is_loading && a.reads_of[i].memory.is_some() { return }
+            if it.is_loading && it.trouble == "" && a.reads_of[i].memory.is_some() { return }
             a.reads_of[i].memory = .Some(it.clone())
             let own = "${board.text()}/"
             a.asked.retain({ one => !(one.is_done && one.key.starts_with(own)) })
@@ -250,7 +250,10 @@ fn AtMemory.words(a: AtMemory) -> Option<screens.memory.Page> {
 }
 
 /// Until something is known of Workshop, nothing is said against it.
-priv fn AtMemory.tells(mut a: AtMemory) { a.screen.show(a.words(), a.workshop is .Some(it) && it.health is .Crashed { .. } | .Restarting { .. }) }
+priv fn AtMemory.tells(mut a: AtMemory) {
+    a.screen.trouble = if a.held() is .Some(it) && it.memory is .Some(page) { page.trouble.clone() } else { "" }
+    a.screen.show(a.words(), a.workshop is .Some(it) && it.health is .Crashed { .. } | .Restarting { .. })
+}
 
 // What the user does.
 

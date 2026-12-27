@@ -278,6 +278,8 @@ priv fn edit_board(mut board: data.Board, edit: data.BoardEdit) fails { data.Ref
         }
         .NotifyCaptain(on) => { board.notify_captain = unless_off(on) }
         .AutoSettleOnDone(on) => { board.auto_settle_on_done = unless_off(on) }
+        // Those that are there already stay as they are.
+        .MissionDefaults(new) => put(mut board.mission_defaults, if new == (data.MissionDefaults {}) { .None } else { .Some(new) })
         // Only a Linear board remembers it.
         .CreateTicketForSessions(on) => { if board.linear.is_some() { board.create_ticket_for_sessions = unless_off(on) } }
         .PrLabels(labels) => {

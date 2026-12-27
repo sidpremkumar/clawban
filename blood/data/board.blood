@@ -1,4 +1,4 @@
-/// A board and what hangs on it, as `workspace.json` has it. In every record the fields stand in the order of their names
+/// A board and what hangs on it, as `clawban.bdb` has it. In every record the fields stand in the order of their names
 /// in the file, which is the order the older app writes. An `Option<bool>` says in its comment what `.None` stands for.
 namespace data
 
@@ -274,6 +274,9 @@ pub const COMMAND_PLACES: [(str, str); 8] = [("url", "PR_URL"), ("number", "PR_N
 
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum ReviewPreset { NeedsReview, Mine }
 
+/// How a new mission of a board starts out when whoever proposes it doesn't say.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub struct MissionDefaults { pub autonomy: Autonomy = .PauseEachStage, pub sync_to_linear: bool = false }
+
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Board {
     /// `.None` is true.
     @std.Json(omit_empty: true) pub auto_settle_on_done: Option<bool> = .None
@@ -298,6 +301,8 @@ pub const COMMAND_PLACES: [(str, str); 8] = [("url", "PR_URL"), ("number", "PR_N
     @std.Json(omit_empty: true) pub minion: Option<json.Kept<Coordinator>> = .None
     @std.Json(omit_empty: true) pub minion_handoff_digest: Option<json.Kept<HandoffDigest>> = .None
     @std.Json(omit_empty: true) pub models: Option<json.Kept<ByRole<T3Model>>> = .None
+    /// `.None` is what `MissionDefaults` says by itself.
+    @std.Json(omit_empty: true) pub mission_defaults: Option<json.Kept<MissionDefaults>> = .None
     pub name: str
     /// `.None` is true.
     @std.Json(omit_empty: true) pub notify_captain: Option<bool> = .None

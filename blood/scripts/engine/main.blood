@@ -1,8 +1,8 @@
 /// The app's side of trials with the engine beside it. `kill` is an app that asks for one card after the other and kills the engine
 /// meanwhile. `say` asks an engine that runs already one thing, a `data.Call` as JSON, and prints what it replies.
 /// `hold` is an app that stays until its input ends, and kills the engine and starts another at each line of it.
-/// `begins` says whether 99 is still open. It is there as `clawban`, the app, or as the MCP server, and `clawban-engine` is the program of
-/// `trial` in the same folder, or where `ENGINE` says. All work on the folder in `CLAWBAN_HOME`, which can't be the installed app's.
+/// `begins` says whether 99 is still open, and whether a program that it starts gets `MallocLargeCache` along.
+/// It is there as `clawban`, the app, or as the MCP server, and `clawban-engine` is the program of `trial` in the same folder, or where `ENGINE` says. All work on the folder in `CLAWBAN_HOME`, which can't be the installed app's.
 namespace engine.rounds
 
 const USAGE: str = "kill ROUNDS | say CALL | hold | begins"
@@ -28,6 +28,9 @@ priv fn run() -> u8 needs { Needs } {
         } else if what == "say" && args.len() == 2 { say(place, args[1])? } else if what == "hold" { hold(place)? } else if what == "begins" {
             let read: Option<str> = try std.sys.Fs.read_text("/dev/fd/99")
             if read.is_some() { fail Stop { why: "99 is still open" } }
+            // As the app and the engine start most programs: with their own environment.
+            let all = try { std.sys.Process.run(std.sys.command("/usr/bin/env"))?.stdout } catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => fail Stop { why: "nothing can be started" } }
+            if !all.contains("CLAWBAN_HOME=") || all.contains("MallocLargeCache") { fail Stop { why: "a program that it starts gets another environment than it should" } }
             std.sys.Stdio.write_out("99 was closed\n") catch { _ => fail Stop { why: "nobody listens" } }
         } else { fail Stop { why: USAGE } }
         0
@@ -117,8 +120,8 @@ priv fn kill(place: store.Place, rounds: u64) needs { Needs } fails { Stop } {
         if told.is_some() && again != told { fail Stop { why: "card $n got two answers" } }
         if told.is_some() { confirmed += 1 }
     }
-    let text = std.sys.Fs.read_text("${place.path()}/workspace.json") catch { _ => fail Stop { why: "no boards" } }
-    let boards = std.json.decode<json.Kept<data.Workspace>>(text) catch { _ => fail Stop { why: "the boards can't be read" } }
+    // Nobody has it any more: the last engine was killed.
+    let boards = saved(place)?
     // Not those of the board that a new user finds.
     let titles = boards.value.cards.filter({ c => c.value.board_id == board }).map { c => c.value.title.clone() }
     for n in 0..rounds {
@@ -127,6 +130,15 @@ priv fn kill(place: store.Place, rounds: u64) needs { Needs } fails { Stop } {
     }
     if titles.len() != rounds { fail Stop { why: "${titles.len()} cards instead of $rounds" } }
     std.sys.Stdio.write_out("$rounds kills while a card was added, $confirmed of them after its answer: each card is there once\n") catch { _ => fail Stop { why: "nobody listens" } }
+}
+
+priv fn saved(place: store.Place) -> json.Kept<data.Workspace> needs { std.sys.Fs, std.sys.Random } fails { Stop } {
+    provide { files.NoNotes } {
+        let held = store.Held.take(place, .Engine) catch { _ => fail Stop { why: "somebody still has the folder" } }
+        defer held.release()
+        let .Boards(boards) = held.open() else { fail Stop { why: "the boards can't be read" } }
+        boards.clone()
+    }
 }
 
 /// Says "up" for each engine that is there.

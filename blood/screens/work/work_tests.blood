@@ -278,12 +278,24 @@ test "a mission opens at its plan, where it is approved with the revision on scr
     assert a.s.to() is .Some(to) && to.line() == "To: Water the beds by themselves · rev 1"
     holds(words, ["To: Water the beds by themselves", "Plan, rev 1", "Wave 1 of 2", "Lay the hoses", "Set the timer", "after S1", "AD-1", "The beds are watered at six in the morning"])
     let mission: base.Id<base.of.Mission> = samples.id(0xE3)
-    assert a.does(.Do { act: .Approve }) == [data.Command.Mission(.Approve { mission, plan_revision: .Some(1), skip_review: false })]
+    assert a.does(.Do { act: .Approve, seen: .Some(1) }) == [data.Command.Mission(.Approve { mission, plan_revision: .Some(1), skip_review: false })]
     // It is on its way: a second press sends nothing.
-    assert a.does(.Do { act: .Approve }).is_empty()
+    assert a.does(.Do { act: .Approve, seen: .Some(1) }).is_empty()
     let b = seated()
     b.s.opens(beds())
-    assert b.does(.Do { act: .KeepPlanning }) == [data.Command.Mission(.SendBack { mission, plan_revision: .Some(1), note: .None })]
+    assert b.does(.Do { act: .KeepPlanning, seen: .Some(1) }) == [data.Command.Mission(.SendBack { mission, plan_revision: .Some(1), note: .None })]
+}
+
+test "a press approves the plan that was on screen, also when another one came just before it" {
+    let a = seated()
+    a.s.opens(beds())
+    let Some(row) = a.s.open_mission() else { assert false; return }
+    let seen = seen_by(row, .Approve)
+    let next = samples.flow().missions.clone()
+    for i in 0..next.missions.len() { next.missions[i].mission.plan_revision = .Some(2) }
+    a.s.take(.Missions(samples.beds_board()), .Missions(next), 2)
+    assert a.s.open_mission() is .Some(now) && now.mission.plan_revision == .Some(2) && seen == .Some(1)
+    assert a.does(.Do { act: .Approve, seen }) == [data.Command.Mission(.Approve { mission: samples.id(0xE3), plan_revision: .Some(1), skip_review: false })]
 }
 
 test "the plan of a running mission has its decisions, a change to take and the next stages to start" {
@@ -294,13 +306,43 @@ test "the plan of a running mission has its decisions, a change to take and the 
     a.s.relist()
     let words = a.says()
     holds(words, ["Splice twice", "Waits for you", "Approve change", "Wave 2 of 2, side by side", "Open S1 Count the ropes"])
-    assert a.does(.Do { act: .TakeChange }) == [data.Command.Mission(.ResolveAmendment { mission, seq: 2, approved: true })]
+    assert a.does(.Do { act: .TakeChange, seen: .Some(2) }) == [data.Command.Mission(.ResolveAmendment { mission, seq: 2, approved: true })]
     let b = harbour()
     b.s.opens(.Mission { board: samples.id(9), mission })
     assert b.does(.Do { act: .Continue }) == [data.Command.Mission(.Continue { mission, stage: .Some("Wave 2 (S2, S3)") })]
     b.s.opens(.Mission { board: samples.id(9), mission: samples.id(1) })
     let plan = b.says()
     assert plan.contains("Decisions") && plan.contains("Which pier first?") && plan.contains("The north pier")
+}
+
+test "a mission's page in Work says what happens now as its board does, with one main button, and marks it as done" {
+    let a = harbour()
+    let (board, mission): (base.Id<base.of.Board>, base.Id<base.of.Mission>) = (samples.id(9), samples.id(2))
+    a.s.opens(.Mission { board, mission })
+    a.s.tab = .Plan
+    a.s.relist()
+    holds(a.says(), ["The plan is to change", "Approve the change, or reject it", "Still open: 1 change to the plan waits for you", "3 of 3 stages aren't merged", "Mark as done"])
+    assert a.does(.Do { act: .MarkDone }) == [data.Command.Mission(.MarkDone { mission })]
+    let page = samples.missions()
+    page.missions[1].mission.phase = .Done
+    page.missions[1].next = [.Reopen]
+    let b = harbour()
+    b.s.take(.Missions(board), .Missions(page.clone()), 2)
+    b.s.opens(.Mission { board, mission })
+    b.s.tab = .Plan
+    b.s.relist()
+    holds(b.says(), ["Reopen", "Nothing more happens here."])
+    assert b.does(.Do { act: .Reopen }) == [data.Command.Mission(.Reopen { mission })]
+    // What is answered elsewhere has a button that leads there.
+    page.missions[1].mission.phase = .Build
+    page.missions[1].mission.questions = [json.keep(data.Question { id: samples.id(70), question: "Hemp or steel?" })]
+    let c = harbour()
+    c.s.take(.Missions(board), .Missions(page), 2)
+    c.s.opens(.Mission { board, mission })
+    c.s.tab = .Plan
+    c.s.relist()
+    holds(c.says(), ["One decision is yours", "Answer it"])
+    for step in [data.NextStep.Plan, .Approve, .KeepPlanning, .Continue, .Rerun, .MarkDone, .TakeChange { seq: 1 }] { assert act_for(step).is_some() }
 }
 
 test "a check that nobody ran says so, and only one that was looked at failed" {

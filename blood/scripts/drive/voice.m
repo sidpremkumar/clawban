@@ -48,10 +48,22 @@ static void make_up(void) {
     put(object_getClass(NSEvent.class), @selector(modifierFlags), ^NSEventModifierFlags(id me) { (void)me; return holds; });
 }
 
-static void fn(bool down) {
-    holds = down ? NSEventModifierFlagFunction : 0;
-    shell_voice_event([NSEvent keyEventWithType:NSEventTypeFlagsChanged location:NSZeroPoint modifierFlags:holds timestamp:0 windowNumber:0 context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:FN_KEY]);
+// Another flag that is down meanwhile, such as Command's, and whether the two Option keys say which of them it is, as a real keyboard does.
+static NSEventModifierFlags beside;
+static bool has_sides = true;
+// A key such as fn or Option goes down or up. The flags stay for those that are still down, as macOS has them.
+static void moves(unsigned short code, bool down) {
+    static bool left, right, function;
+    *(code == LEFT_OPTION ? &left : code == RIGHT_OPTION ? &right : &function) = down;
+    holds = beside | (left || right ? NSEventModifierFlagOption : 0) | (function ? NSEventModifierFlagFunction : 0);
+    if (has_sides) holds |= (left ? LEFT_IS_DOWN : 0) | (right ? RIGHT_IS_DOWN : 0);
+    shell_voice_event([NSEvent keyEventWithType:NSEventTypeFlagsChanged location:NSZeroPoint modifierFlags:holds timestamp:0 windowNumber:0 context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:code]);
 }
+static unsigned short by = LEFT_OPTION;
+static void key(bool down) { moves(by, down); }
+enum { BACKSPACE = 51, LEFT_ARROW = 123 };
+static bool types(unsigned short code) { return shell_voice_event([NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:holds timestamp:0 windowNumber:0 context:nil characters:@"x" charactersIgnoringModifiers:@"x" isARepeat:NO keyCode:code]); }
+static void clicks(NSEventType type) { shell_voice_event([NSEvent mouseEventWithType:type location:NSZeroPoint modifierFlags:holds timestamp:0 windowNumber:0 context:nil eventNumber:0 clickCount:1 pressure:1]); }
 static bool escape(void) { return shell_voice_event([NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil characters:@"\e" charactersIgnoringModifiers:@"\e" isARepeat:NO keyCode:ESCAPE]); }
 // All that was heard since the last time, as its numbers. A hold opens the microphone, as shell/voice.blood does.
 static NSString *heard(void) {
@@ -65,7 +77,25 @@ static NSString *heard(void) {
     run(0.02);
     return [all componentsJoinedByString:@" "];
 }
-static NSString *held(void) { fn(true), run(HOLD + 0.03); return heard(); }
+static NSString *held(void) { key(true), run(HOLD + 0.03); return heard(); }
+// A whole hold of this key, from the microphone on to the microphone off. The recognizer is given up, so that the next one begins from nothing.
+static bool holds_with(unsigned short code) {
+    by = code;
+    int before = starts;
+    bool on = [held() isEqual:@"1"] && runs && starts == before + 1;
+    key(false), run(0.02);
+    bool off = [heard() isEqual:@"2"] && !runs && !g_down;
+    shell_voice_drop(), run(0.02);
+    return on && off;
+}
+// The key does nothing at all.
+static bool ignores(unsigned short code) {
+    by = code;
+    int before = starts;
+    bool quiet = held().length == 0 && starts == before;
+    key(false), run(0.02);
+    return quiet && heard().length == 0;
+}
 static void speaks_into_it(void) {
     AVAudioPCMBuffer *piece = [[AVAudioPCMBuffer alloc] initWithPCMFormat:[[Microphone new] outputFormatForBus:0] frameCapacity:48000];
     piece.frameLength = 48000;
@@ -73,37 +103,91 @@ static void speaks_into_it(void) {
 }
 static NSArray *files(void) { return [NSFileManager.defaultManager contentsOfDirectoryAtPath:g_folder error:nil]; }
 
-static void hears(void) {
+// Which key it is, and that the key with anything else is no hold.
+static void knows_the_key(void) {
     may_record = 3, may_write_down = 3, has_model = true;
-    fn(true), run(HOLD / 2), fn(false), run(HOLD);
-    see(heard().length == 0 && !starts, @"a tap on fn is macOS's own");
+    see(holds_with(LEFT_OPTION) && holds_with(RIGHT_OPTION), @"at first either Option key turns the microphone on, and off once it is up");
+    see(ignores(FN_KEY), @"and fn does nothing");
+
+    int before = starts;
+    for (int i = 0; i < 2; i++) for (int k = 0; k < 4; k++) {
+        by = i ? RIGHT_OPTION : LEFT_OPTION, key(true), run(HOLD / 4);
+        if (k == 0) types(BACKSPACE); else if (k == 1) types(LEFT_ARROW); else clicks(k == 2 ? NSEventTypeLeftMouseDown : NSEventTypeRightMouseDown);
+        run(HOLD * 1.5), key(false), run(0.02);
+    }
+    see(heard().length == 0 && starts == before && !g_down, @"Option with Delete, an arrow or a click never turned the microphone on, however long it stayed down");
+    by = LEFT_OPTION;
+    bool began = [held() isEqual:@"1"] && runs;
+    see(began && !types(BACKSPACE) && !g_open && [heard() isEqual:@"3"] && !runs, @"a key during a hold gives it up, and goes on to where the user types");
+    key(false), run(HOLD * 1.5);
+    see(heard().length == 0, @"and nothing begins or ends after that");
+
+    before = starts;
+    for (int i = 0; i < 3; i++) {
+        beside = (NSEventModifierFlags[]){ NSEventModifierFlagCommand, NSEventModifierFlagControl, NSEventModifierFlagShift }[i];
+        key(true), run(HOLD * 1.5), key(false);
+    }
+    beside = 0;
+    see(heard().length == 0 && starts == before, @"nor does Option with Command, Control or Shift");
+
+    // The flag that both share stays up while one of them does.
+    held(), moves(RIGHT_OPTION, true), run(HOLD * 1.5);
+    see([heard() isEqual:@"3"] && !runs, @"the other Option key gives a hold up, and begins none");
+    key(false), run(HOLD * 1.5), moves(RIGHT_OPTION, false), run(HOLD * 1.5);
+    see(heard().length == 0 && !runs, @"and neither of them coming up begins one");
+    has_sides = false;
+    see(holds_with(LEFT_OPTION) && holds_with(RIGHT_OPTION), @"keys that don't say which side they are on work as well");
+    held(), moves(LEFT_OPTION, true), run(0.02), heard(), moves(LEFT_OPTION, false), key(false), run(0.02);
+    see(!runs && !g_down, @"and leave no microphone on when both are down");
+    has_sides = true, heard();
+
+    shell_voice_rules(HEARS_APPLE, 1, KEY_RIGHT_OPTION);
+    see(holds_with(RIGHT_OPTION) && ignores(LEFT_OPTION) && ignores(FN_KEY), @"with Right Option picked, only that one does it");
+    shell_voice_rules(HEARS_APPLE, 1, KEY_FN);
+    see(holds_with(FN_KEY) && ignores(LEFT_OPTION) && ignores(RIGHT_OPTION), @"with fn picked, only fn does it");
+    beside = NSEventModifierFlagOption;
+    see(ignores(FN_KEY), @"and not together with Option");
+    beside = 0;
+
+    // Another key is picked while this one is on its way down, and while it is held.
+    before = starts, by = FN_KEY, key(true), run(HOLD / 2), shell_voice_rules(HEARS_APPLE, 1, KEY_OPTION), run(HOLD * 1.5), key(false);
+    see(heard().length == 0 && starts == before, @"a press of the old key begins nothing once another one is picked");
+    by = LEFT_OPTION, held(), shell_voice_rules(HEARS_APPLE, 1, KEY_FN), run(0.02);
+    see([heard() isEqual:@"3"] && !runs, @"and a hold of it is given up");
+    key(false), run(0.02), shell_voice_rules(HEARS_APPLE, 1, KEY_OPTION), heard();
+}
+
+static void hears(void) {
+    may_record = 3, may_write_down = 3, has_model = true, by = LEFT_OPTION, starts = requests = 0;
+    key(true), run(HOLD / 2), key(false), run(HOLD);
+    see(heard().length == 0 && !starts, @"a tap on the key is nothing");
     see([held() isEqual:@"1"] && runs && requests == 1 && only_here, @"a hold turns the microphone on, and requiresOnDeviceRecognition is YES");
-    speaks_into_it(), fn(false), run(0.02);
+    speaks_into_it(), key(false), run(0.02);
     see([heard() isEqual:@"2"] && !runs, @"the microphone is off once the key is up");
     answers(nil, [NSError errorWithDomain:@"kAFAssistantErrorDomain" code:1110 userInfo:nil]), run(0.02);
     see([heard() isEqual:@"5"] && files().count == 0, @"the words end it, and no sound was written to disk");
     held();
     see(escape() && !g_open && [heard() isEqual:@"3"] && !runs, @"Esc ends it, and the microphone is off");
-    fn(false), run(0.02), heard();
+    key(false), run(0.02), heard();
     held(), holds = 0, run(0.15);
     see([heard() isEqual:@"2"] && !runs, @"a key whose end macOS never told of doesn't keep the microphone on");
     shell_voice_drop(), g_down = false;
     int before = starts, asked = requests;
     has_model = false;
     see([held() isEqual:@"1 9"], @"without the model on this Mac: said so");
-    fn(false), heard(), has_model = true, may_write_down = 1;
+    key(false), heard(), has_model = true, may_write_down = 1;
     see([held() isEqual:@"1 8"], @"speech recognition denied: said so");
-    fn(false), heard(), may_write_down = 3, may_record = 2;
+    key(false), heard(), may_write_down = 3, may_record = 2;
     see([held() isEqual:@"1 7"], @"microphone denied: said so");
-    fn(false), heard(), may_record = 3;
+    key(false), heard(), may_record = 3;
     see(starts == before && requests == asked, @"and none of these three turned the microphone on or asked for recognition");
-    shell_voice_rules(HEARS_PROGRAM, 1), held(), speaks_into_it(), fn(false), run(0.1);
+    shell_voice_rules(HEARS_PROGRAM, 1, KEY_OPTION), held(), speaks_into_it(), key(false), run(0.1);
     struct stat is;
     NSData *sound = [NSData dataWithContentsOfFile:in_folder(@"heard.wav")];
     see([heard() isEqual:@"2 6"] && stat(in_folder(@"heard.wav").fileSystemRepresentation, &is) == 0 && (is.st_mode & 0777) == 0600 && sound.length > 30000 && sound.length < 32100 && requests == asked, @"only the user's own program gets a file, which nobody else can read");
-    shell_voice_rules(HEARS_NOTHING, 1);
+    shell_voice_rules(HEARS_NOTHING, 1, KEY_OPTION);
     see(held().length == 0, @"with voice off the key does nothing");
-    fn(false);
+    key(false);
 }
 
 static void speaks(void) {
@@ -125,7 +209,7 @@ static void speaks(void) {
     bool spoke = g_speaker.isSpeaking;
     see(!escape() && (run(0.1), spoke && !g_speaker.isSpeaking), @"Esc ends an answer that is being read, and still closes the bar");
     shell_voice_say((const uint8_t *)answer, strlen(answer), 0), run(0.8), spoke = g_speaker.isSpeaking;
-    fn(true), run(0.1), fn(false);
+    key(true), run(0.1), key(false);
     see(spoke && !g_speaker.isSpeaking, @"so does the key");
     heard(), shell_voice_say((const uint8_t *)"Got it.", 7, 1), shell_voice_say((const uint8_t *)"Six.", 4, 0);
     ShellLevel is;
@@ -151,9 +235,10 @@ int main(int argc, char **argv) {
         put(AVSpeechUtterance.class, @selector(setVolume:), ^(id me, float is) { (void)is, sets(me, @selector(setVolume:), 0); });
         make_up();
         shell_voice_begin((const uint8_t *)argv[1], strlen(argv[1]));
-        shell_voice_rules(HEARS_APPLE, 1), run(1.5);
+        shell_voice_rules(HEARS_APPLE, 1, KEY_OPTION), run(1.5);
         see(!g_speaker.isSpeaking, @"the voice is ready");
         if (NSWorkspace.sharedWorkspace.voiceOverEnabled) printf("      VoiceOver is on, so Clawban says nothing: not measured\n"); else speaks();
+        knows_the_key();
         hears();
     }
     return failed;

@@ -15,7 +15,7 @@ priv fn Rig.jumps(mut r: Rig, words: str) {
 }
 
 /// Home, with the work of `samples.flow()`, as the engine gives them to the bar.
-priv fn at_home() -> Rig needs { std.test.Asserts } {
+fn at_home() -> Rig needs { std.test.Asserts } {
     let r = working()
     r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
     r.press("Home, ")
@@ -165,7 +165,25 @@ test "what was to be done is there again after a new start, and nothing of a que
     r.hear(.Command { what: .Close })
     r.hear(.Do { it: .Clawban })
     r.asks_bar("what is running?")
-    assert r.a.work().command == ""
+    // The message that the question took the field from is still kept, and the question isn't.
+    assert r.a.work().command == "tell moor the ferry: take the left one"
+    let fresh = at_home()
+    fresh.asks_bar("what is running?")
+    assert fresh.a.work().command == ""
+}
+
+test "a closed bar that still has words looks nothing up, and does once it is opened again" {
+    let (r, words) = (at_home(), "tell moor the ferry: take the left one")
+    r.hear(.Do { it: .Clawban })
+    r.types_bar(words)
+    r.hear(.Command { what: .Close })
+    assert r.a.window.command.bar.text() == words
+    let never = base.Moment { ms: 1 }
+    r.a.window.command.bar.known.now = never
+    r.hear(.Minute)
+    assert r.a.window.command.bar.known.now == never
+    r.hear(.Do { it: .Clawban })
+    assert r.a.window.command.bar.text() == words && r.a.window.command.bar.known.now != never
 }
 
 test "a press on the resting bar gives it the keyboard: Return opens, and Escape goes back to what was there" {

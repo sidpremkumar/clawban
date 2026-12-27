@@ -179,6 +179,15 @@ fn finished_anyway(m: data.Mission) -> str {
     "[Clawban] The user pressed Finish anyway on mission \"${base.noted(m.title)}\": it is done, though not every check passed. ${result_lines(m)}$left Its tab closes. Confirm to the user in the chat that it is closed and what was left open. Don't add cards or run the checks again unless they ask."
 }
 
+/// Said while the mission is still in the phase it leaves.
+fn marked_done(m: data.Mission) -> str {
+    "[Clawban] The user marked mission \"${base.noted(m.title)}\" as done (it was in ${m.phase_label()}). Stop work on it: start no more agents for it, add no cards and ask nothing more. Its cards, questions and plan stay as they are, and Clawban stopped no agent. Confirm in one line that it is closed, and name what was still running, if anything."
+}
+
+fn reopened(m: data.Mission) -> str {
+    "[Clawban] The user took back that mission \"${base.noted(m.title)}\" is done. It is in ${m.phase_label()} again, with all it had. Read it with `clawban_board_status`, then go on where it stood and say in one line what comes next."
+}
+
 fn asked_again(m: data.Mission, by: data.RunBy) -> str {
     "[Clawban] The user pressed Run checks again on mission \"${base.noted(m.title)}\" (after fixes). Clawban has asked the ${who_runs(by)} ${if by == .Mate { "(you) " } else { "" }}to run both checks again from the start; earlier results are cleared. Tell the user they are running."
 }

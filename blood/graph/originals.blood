@@ -90,6 +90,7 @@ pub fn append_original(folder: files.Folder, entry: OriginalEntry) needs { std.s
 }
 
 /// Reads and decodes all plain JSON original entries across rotated archives and `world-graph.jsonl` in chronological order.
+/// A line that can't be read is left out, as a crash or a full disk may leave half a one: one bad line never costs the others.
 pub fn load_originals(folder: files.Folder) -> (Vec<OriginalEntry>, u64) needs { std.sys.Fs } fails { GraphError } {
     let entries: Vec<OriginalEntry> = []
     let total_bytes: u64 = 0
@@ -99,7 +100,7 @@ pub fn load_originals(folder: files.Folder) -> (Vec<OriginalEntry>, u64) needs {
         for line in std.text.from_utf8_lossy(bytes).split("\n") {
             let trimmed = line.trim()
             if trimmed.is_empty() { continue }
-            entries.push(std.json.decode<OriginalEntry>(trimmed) catch { _ => fail err("ERR_ORIGINALS_CORRUPT", "malformed JSONL entry") })
+            if (try std.json.decode<OriginalEntry>(trimmed)) is .Ok(entry) { entries.push(entry) }
         }
     }
     (entries, total_bytes)

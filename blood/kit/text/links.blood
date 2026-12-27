@@ -54,6 +54,20 @@ pub fn pull_request(url: str) -> Option<PullAt> {
     .Some(PullAt { repository: "${path[0]}/${path[1]}", number: path[3].clone() })
 }
 
+priv fn PullAt.key(p: PullAt) -> str { std.text.ascii_lower_str("${p.repository}#${p.number}") }
+
+/// A title stands in the middle of a sentence, so it is this long at most.
+priv const TITLE: u64 = 36
+/// A title on one line, cut between two words unless that would leave little of it.
+priv fn short_title(title: str) -> str {
+    let whole = std.text.join([word.clone() for word in title.split_whitespace()], " ")
+    let end = base.end_of_letters(whole, TITLE)
+    if end == whole.len() { return whole }
+    let blank: Option<u64> = try whole[..end].rfind(" ")
+    if !whole.matches_at(end, " ") && blank is .Some(at) && at >= base.end_of_letters(whole, TITLE / 2) { end = at }
+    "${whole[..end].trim_view()}…"
+}
+
 /// `KEY-123` for a Linear issue's address and `repo#123` for a pull request's.
 pub fn short_label(url: str) -> Option<str> {
     if linear_issue(url) is .Some(issue) { return .Some(std.text.ascii_upper_str(issue.id)) }
@@ -157,7 +171,7 @@ pub fn split_footer(text: str, board: str) -> (str, Option<AppLink>) {
 /// A pull request on a card. `url` is empty when only the repository and the number are known; `repository` is
 /// `owner/repo`, when the card says so itself.
 @derive(Eq, Show)
-pub struct CardPull { pub number: u64, pub url: str = "", pub repository: str = "" }
+pub struct CardPull { pub number: u64, pub url: str = "", pub repository: str = "", pub title: str = "" }
 
 /// What the index needs of a card. `link` is the card's own, for an issue whose address isn't Linear's.
 @derive(Eq, Show)
@@ -174,6 +188,8 @@ pub struct LinkIndex {
     numbers: Map<str, str> = Map.new()
     /// `repo` and `owner/repo`, in small letters, to `owner/repo`. Under "" is the board's repository, if it has just one.
     repositories: Map<str, str> = Map.new()
+    /// The titles of the pull requests on cards, by `owner/repo#n` in small letters.
+    titles: Map<str, str> = Map.new()
     /// Code such as `app/gate.txt:7` links to that place, by an address that begins with `PLACE`. Whoever sets it knows where the files are.
     pub places: bool = false
 }
@@ -225,6 +241,7 @@ pub fn LinkIndex.new(cards: [LinkedCard], move workspaces: Map<str, str>) -> Lin
             let number = "${pr.number}"
             let url = if pr.url.is_empty() && !repository.is_empty() { pull_url(repository, number) } else { pr.url.clone() }
             if !url.is_empty() { note(mut index.numbers, number, url) }
+            if !pr.title.trim().is_empty() && pull_request(url) is .Some(at) { let _ = index.titles.insert(at.key(), short_title(pr.title)) }
             if repository.is_empty() { continue }
             let lower = std.text.ascii_lower_str(repository)
             note(mut index.repositories, file_name(lower).to_owned(), repository)
@@ -253,6 +270,9 @@ pub fn LinkIndex.pull(x: LinkIndex, number: str) -> Option<str> {
     let .Some(repository) = known(x.repositories, "") else { return .None }
     .Some(pull_url(repository, number))
 }
+
+/// The title of the pull request at `url`, once a card with it says one.
+fn LinkIndex.title(x: LinkIndex, url: str) -> Option<str> { x.titles.get_cloned(pull_request(url)?.key()) }
 
 /// `repo#n` in a repository the board uses. `owner/repo#n` says it all, so it needs no card.
 pub fn LinkIndex.pull_in(x: LinkIndex, repository: str, number: str) -> Option<str> {

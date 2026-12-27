@@ -5,6 +5,7 @@ namespace mac
 const MODELS: data.Read = .Sources(.Models(.T3))
 priv const MODEL: str = "model"
 priv const THINKING: str = "thinking"
+priv fn model_over_id() -> ui.Id { ui.key("mac").child("model-over").child("combo") }
 
 /// What a line of a menu picks for the chat `key`: the row with this id of `screens.pick`.
 @derive(Eq) pub struct Choice { key: str, thinks: bool, id: str }
@@ -27,11 +28,57 @@ pub struct Models {
     /// Where the two buttons are.
     priv model_at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
     priv thinking_at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    layers: kit.Layers = kit.Layers.new()
+    combo: screens.pick.Combo = screens.pick.Combo.new(model_over_id())
+    open_for: str = ""
+    wants_focus: bool = false
 }
 
-fn Models.measured<Msg>(mut m: Models, w: ui.Scene<Msg>, foot: ui.Id) {
+fn Models.measured<Msg>(mut m: Models, w: ui.Scene<Msg>, foot: ui.Id, now_ns: u64) -> bool {
     m.model_at = w.rect_of(chat.setting_id(foot, MODEL)) ?? m.model_at
     m.thinking_at = w.rect_of(chat.setting_id(foot, THINKING)) ?? m.thinking_at
+    let l = m.layers.measured(w, now_ns)
+    let c = m.open_for != "" && m.combo.measured(w)
+    l || c
+}
+
+fn Models.open_model(mut m: Models, key: str, from: ui.Id) {
+    let .Some(at) = m.at(key) else { return }
+    let u = m.chats[at]
+    if u.pane.is_some() { return }
+    let rows = m.rows(u.now(), false)
+    if !rows.any({ r => !r.chosen }) { return }
+    m.open_for = key.clone()
+    m.layers.open = [kit.Layer { from, at: m.model_at }]
+    m.combo.open_quiet(rows)
+    m.wants_focus = true
+}
+
+fn Models.close_model(mut m: Models, mut cmds: ui.Cmds<Msg>) {
+    m.open_for = ""
+    m.wants_focus = false
+    m.layers.on(.Close, mut cmds)
+}
+
+fn Models.shut(mut m: Models) {
+    m.open_for = ""
+    m.wants_focus = false
+    m.layers.open = []
+}
+
+priv fn Models.refresh_open(mut m: Models) {
+    if m.open_for == "" { return }
+    let .Some(at) = m.at(m.open_for) else { return m.shut() }
+    let u = m.chats[at]
+    if u.pane.is_some() { return m.shut() }
+    m.combo.refresh(m.rows(u.now(), false))
+}
+
+fn draw_model_over(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    if w.chats.models.open_for == "" || w.chats.models.layers.open.is_empty() { return }
+    v.scope("model-over", { move what: screens.pick.ComboIn => Msg.ModelCombo { what: move what } }) { mut v =>
+        screens.pick.draw_combo(mut v, "combo", "Model", w.chats.models.layers.open[0], w.chats.models.combo, t.scaled(280.0), t, { move what => move what })
+    }
 }
 
 priv fn Models.at(m: Models, key: str) -> Option<u64> { m.chats.view_of().find_index({ one => one.key == key }) }
@@ -53,6 +100,7 @@ fn Models.has(mut m: Models, page: data.ChatPage) {
     m.chats[at].set = move set
     m.chats[at].pane = move pane
     m.chats[at].settle()
+    m.refresh_open()
 }
 
 priv fn ModelOf.settle(mut u: ModelOf) { if u.picked is .Some(p) && p.is_done && p.before != u.set { u.picked = .None } }
@@ -117,6 +165,7 @@ fn Chats.lists(mut c: Chats, all: Result<Vec<data.Named>, str>) {
         .Ok(models) => { c.models.all = models.clone(); c.models.is_read = true; c.models.trouble = "" }
         .Err(why) => c.models.trouble = why.clone()
     }
+    c.models.refresh_open()
     c.dress_all()
 }
 

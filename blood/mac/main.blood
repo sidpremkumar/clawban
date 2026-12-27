@@ -77,6 +77,7 @@ pub enum Msg {
     Chat { it: chat.In }
     /// A line of a menu under the chat's box.
     Model { it: Choice }
+    ModelCombo { what: screens.pick.ComboIn }
     Panel { what: screens.captain.In }
     /// The button that shows the captain's panel or hides it.
     Captain
@@ -201,6 +202,8 @@ fn Mac.reopen(mut a: Mac) {
         a.window.making.dress(a.theme)
         for s in mut a.window.board_prefs.open { s.dress(a.theme) }
         a.window.pulls.dress(a.theme)
+        a.window.cards.screen.window_opens()
+        a.window.work.screen.columns.window_opens()
     }
     a.open = true
 }
@@ -355,7 +358,7 @@ impl shell.App<Win, Msg> for Mac {
 
     fn page_html(a: Self, _win: Win, slot: u32) -> str { if slot < INBOX_PAGES { a.window.bridge.pages.web_html(slot) } else if slot < CANVAS_SLOT { a.window.inbox.screen.pages.web_html(slot) } else if slot >= DRAWN_SLOT { a.window.chats.pages.cards.web_html(slot) } else { a.window.canvases.web_html(slot) } }
 
-    fn typed(_a: Self, _win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg> { .Some(if slot >= CARD_SLOT && slot < CARD_SLOT + 2 { .Card { what: .Page { what: .Typed { at: (slot - CARD_SLOT).to_u64(), heard: move heard } } } } else if slot == SLOT { .Inbox { what: .Crew { what: .Typed { heard: move heard } } } } else if slot == OWN_SLOT { .BoardPrefs { what: .Typed { heard: move heard } } } else if slot == SESSION_SLOT { .Making { what: .Session { what: .Typed { heard: move heard } } } } else if slot == BOARD_SLOT { .Making { what: .Board { what: .Typed { heard: move heard } } } } else if slot >= PULL_SLOT && slot < PULL_SLOT + 4 { .Pulls { what: .Page { what: screens.review.typed_in((slot - PULL_SLOT).to_u64(), move heard) } } } else if prefs_box(slot) is .Some(at) { .Prefs { what: .Typed { at, heard: move heard } } } else { .Chat { it: .Typed { slot, heard: move heard } } }) }
+    fn typed(_a: Self, _win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg> { .Some(if slot >= CARD_SLOT && slot < CARD_SLOT + 3 { .Card { what: .Page { what: .Typed { at: (slot - CARD_SLOT).to_u64(), heard: move heard } } } } else if slot == TITLE_SLOT { .Cards { what: .Board(.Title { heard: move heard }) } } else if slot == TITLE_SLOT + 1 { .Work { what: .Board { what: .Board(.Title { heard: move heard }) } } } else if slot == SLOT { .Inbox { what: .Crew { what: .Typed { heard: move heard } } } } else if slot == OWN_SLOT { .BoardPrefs { what: .Typed { heard: move heard } } } else if slot == SESSION_SLOT { .Making { what: .Session { what: .Typed { heard: move heard } } } } else if slot == BOARD_SLOT { .Making { what: .Board { what: .Typed { heard: move heard } } } } else if slot >= PULL_SLOT && slot < PULL_SLOT + 4 { .Pulls { what: .Page { what: screens.review.typed_in((slot - PULL_SLOT).to_u64(), move heard) } } } else if prefs_box(slot) is .Some(at) { .Prefs { what: .Typed { at, heard: move heard } } } else { .Chat { it: .Typed { slot, heard: move heard } } }) }
 
     fn update(mut a: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         a.changes += 1
@@ -382,8 +385,23 @@ impl shell.App<Win, Msg> for Mac {
                 if a.window.chats.is_left_by(it) { if a.window.pull_talk().is_some() || a.window.side.on is .Pulls { a.leaves_beside(mut cmds) } else { a.on_panel(.Close, mut cmds) } }
                 kit.hand_on(mut cmds, { move it => Msg.Chat { it: move it } }) { mut asked => a.window.chats.screen.update(it.clone(), mut asked) }
                 a.window.heed_chat(a.window.chats.screen.take())
+                if a.window.chats.models.wants_focus {
+                    a.window.chats.models.wants_focus = false
+                    cmds.focus(a.window.chats.models.combo.field_id())
+                }
             }
             .Model { it } => a.window.choose(it)
+            .ModelCombo { what } => {
+                let key = a.window.chats.models.open_for.clone()
+                match a.window.chats.models.combo.on(what.clone(), mut cmds, { move what => Msg.ModelCombo { what: move what } }) {
+                    .Pick { id } => {
+                        a.window.chats.models.close_model(mut cmds)
+                        if key != "" { a.window.choose(Choice { key, thinks: false, id }) }
+                    }
+                    .Close => a.window.chats.models.close_model(mut cmds)
+                    .Nothing => ()
+                }
+            }
             .Files { paths } => {
                 let was = a.window.chats.in_box()
                 a.window.took_files(paths)
@@ -498,6 +516,8 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.leads_end()
                 a.window.inbox.screen.leave()
                 a.window.leaves_card()
+                a.window.cards.screen.window_closes()
+                a.window.work.screen.columns.window_closes()
                 a.window.making.leave()
                 for s in mut a.window.board_prefs.open { s.leave() }
                 a.window.pulls.leave()
@@ -640,9 +660,11 @@ impl shell.App<Win, Msg> for Mac {
         if a.window.panel.measured(scene, now_ns) { moved = true }
         let _ = a.window.card.slide.shown(a.window.card_fold(), now_ns)
         // Those that can have a secret in a field hear of a window without them, too.
+        a.window.covers_home(scene)
         if a.window.home.screen.measured(scene) { moved = true }
         if a.window.work.screen.measured(scene, now_ns) { moved = true }
         if a.window.memory.screen.measured(scene) { moved = true }
+        if a.window.workshop.screen.measured(scene) { moved = true }
         if a.window.bridge.measured(scene) { moved = true }
         if a.window.has_yard() && a.window.yard.measured(scene) { moved = true }
         if a.window.page is .Some(_) && a.window.has_cards() && a.window.cards.screen.measured(scene, now_ns) { moved = true }
@@ -651,7 +673,7 @@ impl shell.App<Win, Msg> for Mac {
         if a.window.has_missions() && a.window.missions.screen.measured(scene, now_ns) { moved = true }
         if a.window.crane.measured(a.window.missions.screen.ends(scene), now_ns) { moved = true }
         if a.window.chats.screen.laid_out(scene) { moved = true }
-        a.window.chats.models.measured(scene, a.window.chat_room().child("foot"))
+        if a.window.chats.models.measured(scene, a.window.chat_room().child("foot"), now_ns) { moved = true }
         if a.window.inbox.screen.measured(scene, now_ns) { moved = true }
         if a.window.canvases.measured(scene, now_ns) { moved = true }
         for one in mut a.window.tour.open { if !a.window.prefs.is_open() && one.measured(scene, now_ns) { moved = true } }
@@ -668,12 +690,12 @@ impl shell.App<Win, Msg> for Mac {
         let had = a.window.orders.len()
         a.window.heed_chat(a.window.chats.screen.take())
         a.window.read()
-        if a.window.orders.len() > had || !a.window.workshop.screen.outs.is_empty() { a.window.asked += 1 }
+        if a.window.orders.len() > had || !a.window.workshop.screen.outs.is_empty() || a.window.home.screen.recess.is_some() { a.window.asked += 1 }
         moved
     }
 
     /// The engine gets what a frame asked for only after the loop's wait, so there is none then. The loop takes each moment only once.
-    fn due(a: Self) -> Option<u64> { if a.window.orders.is_empty() && a.window.workshop.screen.outs.is_empty() { a.window.next_due() } else { .Some(a.window.asked) } }
+    fn due(a: Self) -> Option<u64> { if a.window.orders.is_empty() && a.window.workshop.screen.outs.is_empty() && a.window.home.screen.recess.is_none() { a.window.next_due() } else { .Some(a.window.asked) } }
 }
 
 extern service Live {
@@ -727,6 +749,7 @@ priv fn turn(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, hand: |mut Mac, mu
     let (host, changed) = (l.host(.Main), false)
     let goes_on = l.turn_keeping({ mut a =>
         if a.sync_workshop(host) { changed = true }
+        a.sync_home(host)
         hand(mut a, mut s)
     })
     if goes_on && changed { l.send(.WorkshopTick) }
@@ -742,12 +765,13 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
     let says = trouble.clone()
     let (posted, first) = (Posted {}, FirstAsk.of(shell.bundle_id(), is_played()))
     let is_up = false
-    let ear = VoiceEar.new()
+    let (ear, key) = (VoiceEar.new(), "")
     let (stand, well): (Stand, Well) = (.Starting, Well {})
     while turn(mut l, mut s, { mut a, mut saving =>
         stand = a.window.stand.clone()
         for one in a.passes_on(mut saving, link, times) { told.push(one.clone()) }
         is_up = a.open && a.window.is_seen && a.window.was_shown
+        key = a.window.hold_key().sign()
         a.window.making.mint()
         a.window.pulls.mint()
         a.window.timings.hand_on(a.window.on_show(), ui.WindowHost.now_ns(), times)
@@ -785,6 +809,7 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
             told.push(.Clicked { at: move to })
         }
         if shell.next_link() is .Some(url) { told.push(.Link { url }) }
+        ear.talk.key = key.clone()
         if ear.next() is .Some(heard) { told.push(move heard) }
         let now = base.Moment.at(std.sys.Clock.wall())
         if now.ms / 60_000 != minute {
@@ -903,16 +928,12 @@ priv fn began(word: str, move kept: recover.Keep) -> (Mac, Saving) needs { recov
     (a, Saving { kept })
 }
 
-/// "guard" and "stopped" are for the app itself, see `recover/guard.blood`.
+/// "stopped" is for the app's guard, see `recover/guard.blood`.
 pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost, shell.Native, shell.Links, shell.Notices, shell.Stages, shell.Room, shell.Waker, shell.Watch, shell.Composers, update.Sparkle, recover.Native, engine.Codes, std.tasks.PoolTasks, Live, outside.CommonCrypto, store.Attributes } { provide { outside.AppleHashes } { provide { store.FileNotes } {
         // Before anything is opened. Else somebody could speak to the engine in our name.
         if !engine.begins_clean() { return 1 }
         let word = std.sys.Env.arg(0) ?? ""
-        if word == "guard" {
-            recover.guard(std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "")
-            return 0
-        }
         if word == "stopped" {
             shell.Native.start()
             if recover.Native.ask() == 0 { return 0 }

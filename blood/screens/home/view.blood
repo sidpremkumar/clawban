@@ -108,7 +108,7 @@ priv fn draw_cleared(mut v: ui.View<In>, s: Home, t: kit.Theme) {
         kit.forge_mark(mut v, "mark", t.scaled(76.0), going > 0, t)
         v.col("words", ui.Box { gap: 5.0 }) { mut v =>
             v.text("title", "Nothing needs you", v.style(ui.Style { font: t.headline(), color: .Some(t.color(.Text)) }))
-            v.text("why", if going == 0 { "Hit ⌘K or hold fn, and start something." } else { "Your agents are on it. Go get a coffee, or hit ⌘K." }, t.words(mut v, .Body, .TextDim))
+            v.text("why", if going == 0 { "Hit ⌘K or hold ${s.key}, and start something." } else { "Your agents are on it. Go get a coffee, or hit ⌘K." }, t.words(mut v, .Body, .TextDim))
             v.row("foot", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
                 kit.telemetry(mut v, "facts", ["0 waiting", "$going at work", s.where_it_is()], t)
                 kit.button(mut v, "tour", "Replay Tour", kit.ButtonLook { kind: .Bare }, t, .Tour)
@@ -195,7 +195,7 @@ priv fn draw_need(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.The
     let (key, title, behind, ask) = (key_of(item), title_of(item), s.behind(item), s.asked(item))
     let failed = item.what is .Card { row, .. } && row.needs == .Some(.Failed)
     draw_card(mut v, title, t) { mut v =>
-        draw_about(mut v, s, title, item.board_id, "${if item.board_id.is_some() { item.board_name.clone() } else { "Reviews" }} · ${sort_words(item)}", item.waiting_since, if failed { .Red } else if item.blocking { .Amber } else { .Blue }, t)
+        draw_about(mut v, s, title, item.board_id, "${if item.board_id.is_some() { item.board_name.clone() } else { "Reviews" }} · ${sort_words(item)}", item.waiting_since, if failed { .Red } else if item.blocking { t.asking_tone() } else { .Blue }, t)
         if behind != "" { kit.long_text(mut v, "behind", behind, kit.LongLook { open: s.is_turned(key) }, t, .Turn { key: key.clone() }) }
         if ask is .Some(it) && it.kind != .Link { draw_form(mut v, s, key, it, if it.kind == .Secret { "The secret" } else { "Your answer" }, t) }
         // The form says itself what went wrong with it.

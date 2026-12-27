@@ -24,6 +24,8 @@ pub enum Wish {
     Leave
     SendAgain
     SendInbox
+    /// `In.Clear` asks for it, with the messages.
+    Clear
 }
 
 /// What one of the panel's buttons opens under it.
@@ -48,7 +50,7 @@ struct Asked {
 
 /// The page shows what came of it, or somebody else did the same.
 fn Asked.shows(a: Asked, k: Known) -> bool {
-    match a.wish { .SendAgain | .SendInbox => k.stuck != a.stuck, _ => k.holder(a.seat) != a.was || k.is_new_coming(a.seat) }
+    match a.wish { .SendAgain | .SendInbox | .Clear => k.stuck != a.stuck, _ => k.holder(a.seat) != a.was || k.is_new_coming(a.seat) }
 }
 
 fn Known.holder(k: Known, seat: data.Seat) -> Option<base.TextId<base.of.Thread>> {
@@ -67,7 +69,7 @@ fn Known.is_new_coming(k: Known, seat: data.Seat) -> bool { k.seats.view_of().an
 
 /// Somebody new is on the way to the seat, asked for here or by somebody else, or who sits there is being let go.
 fn Panel.is_changing(s: Panel, k: Known, seat: data.Seat) -> bool {
-    k.is_new_coming(seat) || s.asked.view_of().any({ one => one.board == k.id && one.seat == seat && !(one.wish is .SendAgain | .SendInbox) })
+    k.is_new_coming(seat) || s.asked.view_of().any({ one => one.board == k.id && one.seat == seat && !(one.wish is .SendAgain | .SendInbox | .Clear) })
 }
 
 fn Panel.is_sending(s: Panel, wish: Wish) -> bool { s.known is .Some(k) && s.asked.view_of().any({ one => one.board == k.id && one.wish == wish }) }
@@ -98,7 +100,7 @@ fn Panel.run(mut s: Panel, k: Known, wish: Wish, seat: data.Seat, turn: u64) {
     if turn != s.turn { return }
     let board = k.id
     match wish {
-        .Take => {}
+        .Take | .Clear => {}
         .SendAgain => if !s.is_sending(wish) { s.asks(k, wish, .Captain, .SendAgain { board }) }
         .SendInbox => if !s.is_sending(wish) { s.asks(k, wish, .Captain, .SendInbox { board }) }
         _ if s.is_changing(k, seat) => {}
@@ -167,8 +169,8 @@ fn is_nearly_full(f: data.Filled) -> bool { level(f) is .Full }
 
 // What got stuck.
 
-/// One line of the list: what never arrived, and why.
-struct StuckLine { is_letter: bool, title: str, detail: str }
+/// One line of the list: what never arrived, and why. `letter` is the id of a message, and an inbox item has none.
+struct StuckLine { letter: Option<str>, title: str, detail: str }
 
 fn Panel.stuck_lines(s: Panel) -> Vec<StuckLine> {
     let out: Vec<StuckLine> = []
@@ -176,14 +178,14 @@ fn Panel.stuck_lines(s: Panel) -> Vec<StuckLine> {
     for one in k.stuck {
         if !one.shows(s.now) { continue }
         match one {
-            .Letter { seat, parts, tries, why, .. } => out.push(StuckLine {
-                is_letter: true, title: "${if parts == 1 { "A message" } else { "$parts messages" }} never reached the ${seat.name()}"
-                detail: "Given up after ${if tries == 1 { "one try" } else { "$tries tries" }}${if why == "" { "" } else { ": $why" }}"
+            .Letter { id, seat, parts, tries, why, since } => out.push(StuckLine {
+                letter: .Some(id.clone()), title: "${if parts == 1 { "A message" } else { "$parts messages" }} never reached the ${seat.name()}"
+                detail: "Given up ${s.now.since(since).ago()} after ${if tries == 1 { "one try" } else { "$tries tries" }}${if why == "" { "" } else { ": $why" }}"
             })
             .Item { summary, was_sent, since, .. } => {
                 let about = if summary == "" { "An inbox item" } else { "“${base.first_chars(summary, SUMMARY)}”" }
                 let ago = s.now.since(since).ago()
-                out.push(StuckLine { is_letter: false, title: "$about waits for the captain", detail: if was_sent { "Sent $ago, not looked at yet" } else { "Filed $ago, not sent yet" } })
+                out.push(StuckLine { letter: .None, title: "$about waits for the captain", detail: if was_sent { "Sent $ago, not looked at yet" } else { "Filed $ago, not sent yet" } })
             }
         }
     }

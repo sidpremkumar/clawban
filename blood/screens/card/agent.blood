@@ -50,7 +50,7 @@ fn Screen.look(s: Screen, k: Known, ask: data.Request) -> kit.FormLook {
     let secret = ask.kind == .Secret
     let (choices, parts) = screens.sent.choices_of(ask)
     kit.FormLook {
-        choices, parts, rest: s.draft.rest.clone(), own: ask.kind is .Question | .Secret
+        choices, parts, rest: s.draft.rest.clone(), own: ask.kind is .Question | .Secret, note: ask.kind == .Approval && ask.choices.len() > 1
         many: ask.many && ask.kind == .Question, secret, busy: s.is_at(k, .Answers), room: std.num.max(s.room - 2.0 * CALLOUT, 0.0), picked: s.draft.marks.clone()
         hint: if secret { "Only the agent that asked gets it" } else if ask.choices.is_empty() { "Your answer…" } else { "Or reply in your own words…" }
         trouble: if s.trouble is .Some(it) && it.about == .Answers { std.text.join([part.clone() for part in [it.words(), it.quoted.clone()] if part != ""], " ") } else { "" }
@@ -113,11 +113,11 @@ fn draw_agent(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
     }
     if asks_here(agent) {
         if main != .Answer { kit.fold(mut v, "request", "Pending request: ${agent.waiting_request ?? ""}", s.ask_open, t, .FoldAsk) { _ => () } }
-        if main == .Answer || s.ask_open { callout(mut v, "asks", .Amber, t) { mut v => draw_request(mut v, s, k, agent, t) } }
+        if main == .Answer || s.ask_open { callout(mut v, "asks", t.asking_tone(), t) { mut v => draw_request(mut v, s, k, agent, t) } }
     }
     if rex && agent.needs_input() {
-        callout(mut v, "waits", .Amber, t) { mut v =>
-            note(mut v, "says", agent.waiting_request.clone() ?? "Waiting for your input in Rex", .AmberText, t)
+        callout(mut v, "waits", t.asking_tone(), t) { mut v =>
+            note(mut v, "says", agent.waiting_request.clone() ?? "Waiting for your input in Rex", t.asking_tone(.AmberText), t)
             kit.button(mut v, "answer", "Answer in Rex", kit.ButtonLook { kind: filled(main == .AnswerInRex), disabled: !can_open(agent) }, t, .Act { act: .App })
         }
     }
@@ -143,7 +143,7 @@ fn draw_agent(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
         }
     }
     if agent.gave_back() {
-        if k.row.asks(s.now) is .Some(.Look | .Review) { note(mut v, "turn", "Finished without a PR — your turn.", .AmberText, t) }
+        if k.row.asks(s.now) is .Some(.Look | .Review) { note(mut v, "turn", "Finished without a PR — your turn.", t.asking_tone(.AmberText), t) }
         else if k.row.is_held(s.now) { v.stack("turn", ui.Box {}) { mut v =>
             note(mut v, "words", "Finished without a PR — the captain has it and will bring it to you if it needs you.", .TextDim, t)
             kit.tip(mut v, WITH_CAPTAIN)

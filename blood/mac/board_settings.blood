@@ -58,7 +58,7 @@ fn Mac.open_board_prefs(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     let .Some((page, revision)) = page else { a.window.board_prefs.late = late || !asked; return }
     a.window.board_prefs.to = .None
     let .Some(known) = a.window.making.settings.clone() else { return a.show(kit.Toast { mood: .Info, title: "Your settings are still opening.", key: "later" }, mut cmds) }
-    let s = screens.board_settings.Screen.new(board_prefs_id().child("own").child("sheet"), OWN_SLOT, page, revision, known.settings, a.theme)
+    let s = screens.board_settings.Screen.new(board_prefs_id().child("own").child("sheet"), OWN_SLOT, page, revision, known.settings, a.theme, board_prefs_id().child("own").child("over"))
     a.window.board_prefs.page = .Some((page, revision))
     a.window.board_prefs.turn += 1
     a.window.board_prefs.open.push(s)

@@ -26,13 +26,21 @@ priv fn moment_of(old: Card, was_done: bool, new: Card, is_done: bool) -> Option
 fn Board.notice(mut b: Board, old: [Column]) {
     if !b.moments { b.shows = []; b.parting = []; return }
     if old.len() == 0 { return }
-    for col in 0..b.cols.len() {
-        for ix in 0..b.cols[col].cards.len() {
-            let .Some(was) = find_card(old, b.cols[col].cards[ix].id) else { continue }
-            let what = moment_of(old[was.col].cards[was.ix], old[was.col].done, b.cols[col].cards[ix], b.cols[col].done)
-            if what is .Some(what) { b.mark(b.cols[col].cards[ix].id.clone(), what) }
+    for (card, what) in b.noticed(old) { b.mark(card.clone(), what) }
+}
+
+/// Nearly every card stands behind the same one as before, so only the others are searched for: with thousands of cards that would take
+/// as long as the rest of an update.
+priv fn Board.noticed(b: Board, old: [Column]) -> Vec<(str, Moment)> {
+    let (out, next): (Vec<(str, Moment)>, Slot) = ([], Slot { col: 0, ix: 0 })
+    for c in b.cols {
+        for card in c.cards {
+            if !(next.col < old.len() && next.ix < old[next.col].cards.len() && old[next.col].cards[next.ix].id == card.id) { next = find_card(old, card.id) ?? continue }
+            if moment_of(old[next.col].cards[next.ix], old[next.col].done, card, c.done) is .Some(what) { out.push((card.id.clone(), what)) }
+            next = if next.ix + 1 < old[next.col].cards.len() { Slot { ix: next.ix + 1, ..next } } else { Slot { col: next.col + 1, ix: 0 } }
         }
     }
+    out
 }
 
 /// These cards are done, in a column that is out of sight. One that was on show stays where it is until its stamp was seen: call this right
@@ -104,8 +112,10 @@ fn Board.pass(mut b: Board, now_ns: u64) -> bool {
     true
 }
 
+/// When they go. Not while one still waits to begin: `pass` keeps the others until then, so the time would be over, and stand before that of
+/// a list that scrolls under a card in hand.
 fn Board.moments_due(b: Board) -> Option<u64> {
     let last: u64 = 0
-    for s in b.shows { if s.since is .Some(at) { last = std.num.max(last, at) } }
+    for s in b.shows { last = std.num.max(last, s.since?) }
     if last == 0 { .None } else { .Some(last + MOMENT_NS) }
 }

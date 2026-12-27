@@ -32,7 +32,8 @@ pub struct Failed {
     pub why: Why
 }
 
-fn failed(doing: Doing, name: str, kind: std.sys.IoKind) -> Failed {
+/// What macOS said, as a `Failed`. Also for whoever writes a file without a `Folder`, as `store.AppDb` does.
+pub fn failed(doing: Doing, name: str, kind: std.sys.IoKind) -> Failed {
     let why: Why = match kind {
         .NotFound => .Gone
         .Denied => .NotAllowed

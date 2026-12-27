@@ -1,8 +1,9 @@
 /// The one writer of `logs/hangs.log` and `logs/perf.log`: a thread beside the window's. Nothing from the boards comes into either, each line
 /// goes through the `Redactor`, and a stack is places in the code. Nothing of it leaves this Mac.
 ///
-/// While someone sees a window it wakes twice a second and reads two numbers; else every five seconds. The window's thread notes the time at
-/// each pass of its loop. Only a hang costs more: its stack is read once at 2 seconds and once at 30.
+/// While someone sees a window it wakes every two seconds and reads two numbers; else every five. The window's thread notes the time at
+/// each pass of its loop, so a look knows when what it does now would be a hang, and the next one comes right then. Only a hang costs more: it
+/// is looked at twice a second until it is over, and its stack is read once at 2 seconds and once at 30.
 namespace mac
 
 priv const HANGS: str = "hangs.log"
@@ -10,7 +11,10 @@ priv const TIMINGS: str = "perf.log"
 /// Then a log becomes `<name>.1` in place of the last one, so the two of them take 4 MB at most.
 priv const MOST_IN_A_LOG: u64 = 1_000_000
 
+/// How often a hang is looked at until it is over.
 priv const LOOKS_MS: u64 = 500
+/// At the soonest.
+priv const SOON_MS: u64 = 10
 priv const LOOKS_RARELY_MS: u64 = 5_000
 /// It woke later than this: the Mac slept or somebody held the whole app. What the window's thread did meanwhile says nothing then.
 priv const LATE_MS: u64 = 1_000
@@ -50,6 +54,11 @@ fn Watching.look(mut w: Watching, silent: u64, is_late: bool) -> Option<Finding>
     .Some(.Stuck { ms: silent })
 }
 
+/// When to look again after one that found `silent`, in milliseconds.
+fn Watching.wait(w: Watching, silent: u64, is_seen: bool) -> u64 {
+    if w.reports > 0 { LOOKS_MS } else if !is_seen { LOOKS_RARELY_MS } else { std.num.max(HANG_MS.saturating_sub(silent), SOON_MS) }
+}
+
 /// For the thread that keeps them: how long something took and how long ago that was, or that the log of hangs is to be read.
 @derive(Copy) enum ForLogs { Timed(Timing, u64), Hangs }
 
@@ -59,10 +68,10 @@ priv fn seconds(ms: u64) -> str { "${ms / 1_000}.${ms / 100 % 10} s" }
 /// closes `times` itself, so that nothing piles up in there.
 fn keep_logs(logs: Option<files.Folder>, build: str, times: std.sync.Channel<ForLogs>, came: std.sync.Channel<Came>) needs { Watched, shell.Waker, std.sys.Clock, std.sys.Fs, files.Notes } {
     let .Some(folder) = logs else { times.close(); return }
-    let (secrets, w) = (keys.Redactor.new(), Watching {})
+    let (secrets, w, silent) = (keys.Redactor.new(), Watching {}, 0u64)
     loop {
         let is_seen = Watched.seen()
-        let wait = if is_seen { LOOKS_MS } else { LOOKS_RARELY_MS }
+        let wait = w.wait(silent, is_seen)
         let before = std.sys.Clock.now()
         match times.recv_timeout(wait * 1_000_000) {
             .Ok(.Timed(one, ago)) => {
@@ -73,9 +82,10 @@ fn keep_logs(logs: Option<files.Folder>, build: str, times: std.sync.Channel<For
             .Err(_) => ()
         }
         if times.is_closed() { return }
-        if !is_seen && w.reports == 0 { continue }
+        if !is_seen && w.reports == 0 { silent = 0; continue }
         let took = (std.sys.Clock.now() - before) / 1_000_000
-        let .Some(found) = w.look(Watched.silent_ms(), took > wait + LATE_MS) else { continue }
+        silent = Watched.silent_ms()
+        let .Some(found) = w.look(silent, took > wait + LATE_MS) else { continue }
         let (says, stack): (str, Vec<str>) = match found {
             .Stuck { ms } => ("Main thread blocked for ${seconds(ms)}", Watched.stack())
             .Over { ms } => ("Main thread answered again after a ${seconds(ms)} hang", [])

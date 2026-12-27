@@ -2,6 +2,9 @@
 /// Intentionally NOT a `Clean` type: fenced DOM text can NEVER be written to disk originals or BloodDB.
 namespace redact
 
+/// A page may be very long, so no more than this is read after what is kept.
+const REACH: u64 = 65_536
+
 @derive(Eq)
 pub struct FencedDom {
     pub instruction: str
@@ -10,10 +13,11 @@ pub struct FencedDom {
 }
 
 /// Scrubs secrets, cookies, tokens, and PII from an untrusted DOM extract and encloses it
-/// in a per-message `base.Fence` tag so prompt injection inside a Foreign/Preview page cannot escape.
+/// in a per-message `base.Fence` tag so prompt injection inside a Foreign/Preview page cannot escape. It is cut last, so half a secret
+/// never stays.
 pub fn fence_dom(raw_dom_text: str, random: std.Uuid, redactor: keys.Redactor, max_bytes: u64 = 4096) -> FencedDom {
-    let bounded = base.first_chars(raw_dom_text, max_bytes)
-    let scrubbed = strip_secrets_and_pii(bounded, redactor)
+    let near = base.first_chars(raw_dom_text, max_bytes + REACH)
+    let scrubbed = base.first_chars(strip_secrets_and_pii(near, redactor), max_bytes)
     let fence = base.Fence.new(random)
     FencedDom {
         instruction: fence.instruction()
