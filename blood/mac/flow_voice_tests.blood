@@ -15,23 +15,24 @@ test "what a script says is heard once, and what the shell hears comes the same 
         let ear = VoiceEar { played: path.clone() }
         assert ear.reads().is_none()
         std.sys.write_text(path, " open work\n")?
-        assert ear.reads() is .Some(.Voice { what: .Heard(text) }) && text == "open work"
+        assert ear.reads() is .Some(.Voice { what: .Heard(text), .. }) && text == "open work"
         assert ear.reads().is_none()
         std.sys.write_text(path, "=missing")?
-        assert ear.reads() is .Some(.Voice { what: .Trouble(why) }) && why == shell.NO_MODEL
+        assert ear.reads() is .Some(.Voice { what: .Trouble(why), .. }) && why == shell.NO_MODEL
     }
-    let all: Shared<std.sync.Mutex<Vec<shell.Heard>>> = Shared.new_mutex<Vec<shell.Heard>>([.Held, .Words("open"), .LetGo, .All("open work"), .Held, .Left])
+    let all: Shared<std.sync.Mutex<Vec<shell.Heard>>> = Shared.new_mutex<Vec<shell.Heard>>([.Held, .Words("open"), .LetGo, .All("open work"), .Held, .Left, .Began, .Words("ship"), .LetGo, .All("ship it")])
     defer Shared.release_mutex<Vec<shell.Heard>>(move all)
-    let (ear, came): (VoiceEar, Vec<screens.command.Voice>) = (VoiceEar {}, [])
-    provide { Says(all) } { while ear.hears() is .Some(.Voice { what }) { came.push(what.clone()) } }
-    assert came == [.Listening, .Hearing("open"), .Transcribing, .Heard("open work"), .Listening, .Off]
+    let (ear, came, boxes): (VoiceEar, Vec<screens.command.Voice>, Vec<bool>) = (VoiceEar {}, [], [])
+    provide { Says(all) } { while ear.hears() is .Some(.Voice { what, for_box }) { came.push(what.clone()); boxes.push(for_box) } }
+    assert came == [.Listening, .Hearing("open"), .Transcribing, .Heard("open work"), .Listening, .Off, .Listening, .Hearing("ship"), .Transcribing, .Heard("ship it")]
+    assert boxes == [false, false, false, false, false, false, true, true, true, true]
 }
 
 test "the wave is there for a hold and for what is read aloud, and gone with the last of it" {
     let heard: Shared<std.sync.Mutex<Vec<shell.Heard>>> = Shared.new_mutex<Vec<shell.Heard>>([.Sounds, .Held, .Quiet, .Left, .Sounds, .Quiet])
     defer Shared.release_mutex<Vec<shell.Heard>>(move heard)
     let (ear, came): (VoiceEar, Vec<screens.command.Voice>) = (VoiceEar {}, [])
-    provide { Says(heard) } { while ear.hears() is .Some(.Voice { what }) { came.push(what.clone()) } }
+    provide { Says(heard) } { while ear.hears() is .Some(.Voice { what, .. }) { came.push(what.clone()) } }
     assert came == [.Speaks(true), .Listening, .Speaks(false), .Off, .Speaks(true), .Speaks(false)]
     let r = home_rig()
     r.came(.Joined)

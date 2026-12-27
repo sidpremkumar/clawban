@@ -190,6 +190,108 @@ static void hears(void) {
     key(false);
 }
 
+@interface FakeWords : NSObject
+@property NSString *formattedString;
+@end
+@implementation FakeWords
+@end
+@interface FakeResult : NSObject
+@property FakeWords *bestTranscription;
+@property BOOL isFinal;
+@end
+@implementation FakeResult
+@end
+static id fake_result(NSString *text, BOOL is_final) {
+    FakeWords *words = [FakeWords new];
+    words.formattedString = text;
+    FakeResult *one = [FakeResult new];
+    one.bestTranscription = words, one.isFinal = is_final;
+    return one;
+}
+
+static void speaks_tone(void) {
+    AVAudioPCMBuffer *piece = [[AVAudioPCMBuffer alloc] initWithPCMFormat:[[Microphone new] outputFormatForBus:0] frameCapacity:48000];
+    piece.frameLength = 48000;
+    float *samples = piece.floatChannelData[0];
+    for (AVAudioFrameCount i = 0; i < piece.frameLength; i++) samples[i] = 0.25f * sinf(2.f * (float)M_PI * 440.f * i / 48000.f);
+    if (gives) gives(piece, nil);
+}
+
+static NSString *heard_with(NSMutableArray<NSString *> *texts) {
+    NSMutableArray *all = [NSMutableArray new];
+    uint64_t length, kind;
+    while ((kind = shell_voice_next(&length, 1))) {
+        [all addObject:@(kind).stringValue];
+        NSMutableData *buf = [NSMutableData dataWithLength:(NSUInteger)length];
+        shell_voice_take(buf.mutableBytes, (size_t)length);
+        if (texts) [texts addObject:[[NSString alloc] initWithData:buf encoding:NSUTF8StringEncoding] ?: @""];
+        if (kind == HELD) shell_voice_open();
+    }
+    run(0.02);
+    return [all componentsJoinedByString:@" "];
+}
+
+static void button_dictation(void) {
+    may_record = 3, may_write_down = 3, has_model = true, holds = 0, by = LEFT_OPTION;
+    shell_voice_rules(HEARS_APPLE, 1, KEY_OPTION), heard();
+    int before = starts, asked = requests;
+    shell_voice_start(), run(0.15);
+    see([heard() isEqual:@"14"] && runs && g_open && g_button && !g_down && starts == before + 1 && requests == asked + 1 && only_here,
+        @"button start opens Apple recognition without a held key and does not stop without modifier flags");
+    speaks_tone();
+    ShellLevel lvl;
+    see(shell_voice_level(&lvl) && lvl.level > 0.1f, @"button dictation feeds live audio level metering");
+    clicks(NSEventTypeLeftMouseDown), run(0.02);
+    see(runs && g_open && g_button && heard().length == 0, @"clicking the UI while button-dictating does not cancel it");
+    key(true), run(HOLD + 0.03), key(false), run(0.02);
+    see(runs && g_open && g_button && !g_down && heard().length == 0, @"holding the talk key while button-dictating is ignored");
+    shell_voice_stop(), run(0.02);
+    see([heard() isEqual:@"2"] && !runs && !g_open && g_writes, @"button stop turns the microphone off and emits LET_GO");
+    answers(fake_result(@"ship it", YES), nil), run(0.02);
+    NSMutableArray<NSString *> *texts = [NSMutableArray new];
+    see([heard_with(texts) isEqual:@"5"] && [texts.firstObject isEqual:@"ship it"] && !g_button && !g_writes,
+        @"Apple final words arrive and button state resets cleanly");
+
+    // Cancel and Esc discard without writing.
+    shell_voice_start(), run(0.02), heard();
+    shell_voice_cancel(), run(0.02);
+    see([heard() isEqual:@"3"] && !runs && !g_open && !g_button && !g_writes, @"button cancel discards recording cleanly");
+    shell_voice_start(), run(0.02), heard();
+    see(escape() && (run(0.02), [heard() isEqual:@"3"] && !runs && !g_open && !g_button), @"Esc cancels active button dictation");
+    shell_voice_start(), run(0.02), heard(), shell_voice_stop(), run(0.02), heard();
+    see(escape() && (run(0.02), [heard() isEqual:@"3"] && !g_writes && !g_button), @"Esc cancels button dictation while finalizing");
+
+    // Program backend (whisper.cpp / MLX Audio): writes heard.wav on stop, nothing on cancel/Esc.
+    unlink(in_folder(@"heard.wav").fileSystemRepresentation);
+    shell_voice_rules(HEARS_PROGRAM, 1, KEY_OPTION), heard();
+    asked = requests;
+    shell_voice_start(), run(0.02), heard(), speaks_tone(), shell_voice_stop(), run(0.1);
+    struct stat is;
+    NSData *sound = [NSData dataWithContentsOfFile:in_folder(@"heard.wav")];
+    see([heard() isEqual:@"2 6"] && stat(in_folder(@"heard.wav").fileSystemRepresentation, &is) == 0 && (is.st_mode & 0777) == 0600 && sound.length > 30000 && requests == asked && !g_button && !g_writes,
+        @"button dictation with a local program writes 0600 heard.wav and never calls Apple speech recognition");
+    unlink(in_folder(@"heard.wav").fileSystemRepresentation);
+    shell_voice_start(), run(0.02), heard(), speaks_tone(), shell_voice_cancel(), run(0.05);
+    see([heard() isEqual:@"3"] && stat(in_folder(@"heard.wav").fileSystemRepresentation, &is) != 0, @"cancelling program button dictation writes no file");
+
+    // Missing model and voice-off paths.
+    shell_voice_rules(HEARS_APPLE, 1, KEY_OPTION), heard();
+    has_model = false;
+    shell_voice_start(), run(0.02);
+    see([heard() isEqual:@"14 9"] && !runs && !g_button, @"button start without an on-device model reports NO_MODEL");
+    has_model = true;
+    shell_voice_rules(HEARS_NOTHING, 1, KEY_OPTION), heard();
+    shell_voice_start(), run(0.02);
+    see([heard() isEqual:@"14 3"] && !runs && !g_button, @"button start with voice off reports LEFT and does not open the mic");
+
+    // Mutual exclusion: button start cleanly takes over from an active key hold.
+    shell_voice_rules(HEARS_APPLE, 1, KEY_OPTION), heard();
+    see([held() isEqual:@"1"] && g_down && g_open && !g_button, @"key hold is active before button takeover");
+    shell_voice_start(), run(0.02);
+    see([heard() isEqual:@"14"] && !g_down && g_open && g_button && runs, @"button start cleanly takes over from a key hold");
+    key(false), shell_voice_cancel(), run(0.02), heard();
+}
+
 static void speaks(void) {
     // `g_word_at` is when macOS comes to the first word, which is later than when it says that it began.
     double all[20], most = 0, began = 0;
@@ -240,6 +342,7 @@ int main(int argc, char **argv) {
         if (NSWorkspace.sharedWorkspace.voiceOverEnabled) printf("      VoiceOver is on, so Clawban says nothing: not measured\n"); else speaks();
         knows_the_key();
         hears();
+        button_dictation();
     }
     return failed;
 }
