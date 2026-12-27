@@ -113,9 +113,13 @@ check() {
             blood_for_this || return 1
             say "-- blood/scripts/check.sh --base $(short "$base"), $what"
             if patient blood/scripts/check.sh --base "$base" > >(tee "$FOLDER/check.log"); then
+                # What passed only at its second run, or wasn't seen: that stands in the result too, so that it is seen.
+                local once unseen
+                once="$(grep -c '^failed once, right alone: ' "$FOLDER/check.log" || true)"
                 for pr in "${merged[@]}"; do
                     note "${pr%%:*}" "Checked $what, on $BASE_REF at $(short "$base"): passed."
-                    result "$pr" success "$([ ${#merged[@]} = 1 ] && echo "Passed" || echo "Passed in a bundle of ${#merged[@]}")"
+                    while IFS= read -r unseen; do note "${pr%%:*}" "$unseen"; done < <(grep -E '^(failed once, right alone|late  box, not seen): ' "$FOLDER/check.log" | sed 's/^late  /late /')
+                    result "$pr" success "$([ ${#merged[@]} = 1 ] && echo "Passed" || echo "Passed in a bundle of ${#merged[@]}")$([ "${once:-0}" = 0 ] || echo ", but $once failed once and $([ "$once" = 1 ] && echo was || echo were) right alone")"
                 done
             else
                 local why half=$(((${#merged[@]} + 1) / 2))

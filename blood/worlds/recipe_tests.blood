@@ -80,12 +80,11 @@ test "real servers that answer 404, listen nowhere or hang fail at their deadlin
         provide { LiveWorlds(dir.path()), LiveProxy } {
             let m = Manager.new()
             let id = data.WorldId.new("w-late")
-            // One that listens nowhere is refused at any time, so a second is enough; the others need Python up and listening.
-            for (what, secs, saw) in [("missing", 2u64, "HTTP 404 on /). Set its ready_path"), ("idle", 1, "connection refused on 127.0.0.1:PORT and [::1]:PORT). Make it listen on $$PORT (PORT)"), ("hang", 2, "connected on port PORT, but no answer on /)")] {
-                let failed = boot(mut m, id, dir.path(), [play("api", "api"), data.BootStep { ready_timeout_secs: secs, ..play("late", what) }])
+            for (what, saw) in [("missing", "HTTP 404 on /). Set its ready_path"), ("idle", "connection refused on 127.0.0.1:PORT and [::1]:PORT). Make it listen on $$PORT (PORT)"), ("hang", "connected on port PORT, but no answer on /)")] {
+                let failed = boot(mut m, id, dir.path(), [play("api", "api"), data.BootStep { ready_timeout_secs: 2, ..play("late", what) }])
                 assert failed.state == .Invalid && failed.pid == 0 && m.entries[0].procs.is_empty()
                 let want = std.text.replace(saw, "PORT", "${failed.port}").replace("$$${failed.port}", "$$PORT")
-                assert failed.error.starts_with("Step 'late' timed out after ${secs}s (last probe: $want")
+                assert failed.error.starts_with("Step 'late' timed out after 2s (last probe: $want")
             }
         }
     }

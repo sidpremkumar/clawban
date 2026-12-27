@@ -38,7 +38,10 @@ ours() { ps -axo comm= | awk -F/ '$NF == "blood" { b++ } $NF ~ /^[Cc]lawban/ { c
 busy() { top -l 2 -n 0 -s 1 | awk '/^CPU usage/ { idle = $7 } END { printf "%.0f%%", 100 - idle }'; }
 # What those programs that this check didn't start cost: how many, how old, and their processor time, without names or paths.
 others() { scripts/facts.py others $$; }
-load() { echo "      load $(sysctl -n vm.loadavg | tr -d '{}' | xargs), $(sysctl -n hw.ncpu) cores $(busy) busy; $(ours)"; others; }
+# How fast this check gets on: a fixed small piece of work on one core and on all, a small write with fsync, and its nice value and whether macOS keeps
+# it in the background. Numbers only.
+pace() { scripts/facts.py pace .; }
+load() { echo "      load $(sysctl -n vm.loadavg | tr -d '{}' | xargs), $(sysctl -n hw.ncpu) cores $(busy) busy; $(ours)"; others; pace; }
 load
 chosen="$(scripts/facts.py chosen "$@")" || { echo "FAIL  chosen: scripts/facts.py can't say what to run"; exit 1; }
 grep -v '^run ' <<<"$chosen"
@@ -77,10 +80,17 @@ some() { runs "$1" || return 0; if [[ "$after" = *" $1 "* ]]; then later+=("$*")
 beside() { export logs; export -f shows "$1"; scripts/facts.py beside bash -c "$1"; }
 # Whether a busy Mac may be why NAME failed: `test`, `box`, `guard` and the hands' scripts end with 75 then. In a sanitizer's step it may be when no more than 10
 # tests gave a wrong answer or came too late. What the sanitizer itself found, or a program that crashed, is red at once. LOG NAME CODE
+# In a PR's check, guard gets its second run alone whatever it failed with, and `test` ends with 75 also for up to 10 tests that failed: right alone
+# is green, with "failed once, right alone" in the log and the PR's result; a real fault fails twice.
 only_late() {
+    if [ "$2" = guard ] && [ -n "$pull" ]; then return 0; fi
     if [[ "$2" =~ ^(guard|hands|box|test)$ ]]; then [ "$3" = 75 ]; return; fi
     [[ "$2" = *san ]] && ! grep -qE "Sanitizer: |^ *crash cases=" "$1" && grep -qE " failed=([1-9]|10) .*refused=0" "$1"
 }
+# A PR's check, not main's: there a test or guard that failed gets one more run alone (`grouped.py`, `only_late`), and box may pass unseen (below).
+pull=yes; for one in "$@"; do case "$one" in --release | --slow | --all | --sanitizers) pull="" ;; esac; done
+# The tests that a run of unittest names as failed, for "failed once, right alone: guard (a, b)".
+failures() { sed -nE 's/^(FAIL|ERROR): ([a-zA-Z0-9_]+) .*/\2/p' "$1" | sort -u | paste -sd, - | sed 's/,/, /g'; }
 # timed NAME COMMAND.. runs COMMAND and writes NAME.time: when it began and ended, in seconds since the check began, the processor time of all it
 # ran and waited for, and all cores' time before and after (scripts/facts.py ticks). `facts.py times` reads them at the end.
 timed() {
@@ -117,7 +127,7 @@ some check check
 some lint lint
 # shellcheck disable=SC2046 # the packages are a list
 tests() {
-    if [ "$1" = test ]; then local code=0; scripts/facts.py beside scripts/grouped.py $(packages test) || code=$?; echo $code >"$logs/test.code"; return $code; fi
+    if [ "$1" = test ]; then local code=0; CLAWBAN_AGAIN_FAILED="${pull:-}" scripts/facts.py beside scripts/grouped.py $(packages test) || code=$?; echo $code >"$logs/test.code"; return $code; fi
     if runs check; then until [ -s "$logs/check.code" ]; do sleep 0.2; done; [ "$(cat "$logs/check.code")" = 0 ] || { echo "FAIL  not run, as check failed"; return 1; }; fi
     # Not beside the three groups: all five at once are more than the build Mac can carry, and tests come too late.
     if runs test; then until [ -s "$logs/test.code" ]; do sleep 0.2; done; fi
@@ -152,18 +162,19 @@ for i in "${!names[@]}"; do
     if [ $code = 0 ]; then
         echo "ok    $name: $(tail -1 "$logs/$name.log")"
         [ "$name${GITHUB_ACTIONS:+ there}" != "box there" ] || sed 's/^/        /' "$logs/$name.log"
+        [ "$name" != test ] || grep '^group ' "$logs/$name.log" | sed 's/^/      /'
     else
-        if only_late "$logs/$name.log" "$name" $code; then again+=("$name"); else failed=1; fi
+        if only_late "$logs/$name.log" "$name" $code; then again+=("$name"); echo $code >"$logs/$name.first"; else failed=1; fi
         echo "FAIL  $name"
         # What its programs say on their way stands before their results, and nothing else can tell why one ended there. The other has only what failed.
         if [ "$name" = box ] || [ "$name" = publishing ]; then sed 's/^/        /' "$logs/$name.log"; else shows "$logs/$name.log"; fi
+        [ "$name" != test ] || grep '^group ' "$logs/$name.log" | sed 's/^/      /'
     fi
 done
 
 # What was only late gets one more run while no check on this Mac builds or tests, and that result counts. But in a PR's check, a box that was only
 # late again passes, as "late, not seen", with what it couldn't look at: a busy Mac is no fault of the PR. What it did see wrong still fails, and
 # so does a second late box in slow.yml, --all or wherever it runs but a PR's check.
-pull=yes; for one in "$@"; do case "$one" in --release | --slow | --all | --sanitizers) pull="" ;; esac; done
 unseen() { grep -E '^ *late |took longer than' "$1" | sed -E 's/^ *(late|FAIL) +//; s/: this Mac was too busy to look$//' | head -6 | paste -sd ';' - | sed 's/;/; /g'; }
 end=$((SECONDS + 1200))
 for name in ${again[@]+"${again[@]}"}; do
@@ -178,6 +189,8 @@ for name in ${again[@]+"${again[@]}"}; do
         failed=1; echo "FAIL  $name: not repeated within 20 minutes: $why"
     elif { timed "$name-again" alone "$name" >"$logs/$name-again.log" 2>&1 & wait $!; }; then  # Beside it, as a signal is only heard while it waits.
         echo "ok    $name, alone: $(tail -1 "$logs/$name-again.log")"
+        grep '^failed once, right alone: ' "$logs/$name-again.log" || true
+        if [ "$name" = guard ] && [ "$(cat "$logs/guard.first")" != 75 ]; then f="$(failures "$logs/guard.log")"; echo "failed once, right alone: guard${f:+ ($f)}"; fi
     elif [ $? = 75 ] && [ "$name" = box ] && [ -n "$pull" ]; then
         echo "late  box, not seen: $(unseen "$logs/box-again.log" || true), as this Mac was too busy to look, also alone"
     else

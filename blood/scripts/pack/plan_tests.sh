@@ -179,6 +179,7 @@ cp scripts/ci-bundle.sh "$B/seed/scripts/" && cp blood/scripts/pack/clear.sh "$B
 stub() { printf '#!/bin/bash\n%s\n' "$2" >"$B/seed/$1" && chmod +x "$B/seed/$1"; }
 stub blood/scripts/check.sh 'echo "check $* $(git rev-parse HEAD) $(cat blood/prs/* 2>/dev/null | tr "\n" " ")with $(command -v blood)" >>"$CALLS"
 grep -qs slow blood/prs/* && { trap "echo told >>\"\$CALLS\"; exit 143" TERM; sleep 30 & wait; }
+grep -qs once blood/prs/* && printf "ok    test, alone: 1 that came too late passed: a.b\nfailed once, right alone: a.b\nlate  box, not seen: it goes down, as this Mac was too busy to look, also alone\n"
 if grep -qs bad blood/prs/*; then printf "FAIL  test\n        FAIL  a.late: Timeout\nok    test, alone: it passed\nFAIL  box\n        FAIL it goes down: 0 steps\n      exit 1\n"; exit 1; fi'
 # The stand-in for facts, with its name quoted: the test that the release needs no such language looks for the name.
 stub blood/scripts/facts."py" '[ "$1 $2" = "concerns --base" ] || exit 9; [ -n "$(git diff --name-only "$3" HEAD -- blood)" ] && echo yes || echo no'
@@ -236,6 +237,10 @@ is "  the next check: again a half, and so the oldest has a result" "$code $(che
 is "  its text says how it got there" "$(jq -r 'select(.number == 3) | .text' "$B/results" | sed 's/ (.*//' | grep . | tr '\n' '|')" "- Checked together: #3|- Checked alone, as #3|"
 bundle "$four"
 is "  and the one after it passes" "$code $(got '"\(.number)=\(.conclusion) \(.title)"')" "0 4=success Passed"
+once="$(pr 8 once)"
+bundle "$once"
+is "one that passed as a test failed once and was right alone: its title says so" "$code $(got '"\(.number) \(.conclusion) \(.title)"')" "0 8 success Passed, but 1 failed once and was right alone"
+is "  and its text names it, and what box didn't see" "$(got .text | cut -d: -f2-)" " passed. - failed once, right alone: a.b - late box, not seen: it goes down, as this Mac was too busy to look, also alone"
 bundle "$bad"
 is "one alone fails, as it would today" "$code $(checks) $(got '"\(.conclusion) \(.title)"')" "0 1 failure Failed"
 old="$one"; bgit seed checkout -q pr1 && echo bad >"$B/seed/blood/prs/1" && bgit seed commit -qam "Pushed late" && bgit seed push -q origin pr1

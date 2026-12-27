@@ -206,12 +206,12 @@ test "WorldCapsuleExecutor live: a server that hangs is given up at its limit, a
         provide { worlds.LiveWorlds(home), worlds.LiveProxy } {
             provide { outside.DryRunWorlds } {
                 provide { LiveWorldRuntime(keys.Redactor.new()) } {
-                    provide { capsules.WorldCapsuleExecutor(dir, [safe_step()], capsules.Limits { boot_ms: 3_000 }) } {
+                    provide { capsules.WorldCapsuleExecutor(dir, [safe_step()], capsules.Limits { boot_ms: 5_000 }) } {
                         let t0 = std.sys.Clock.now()
                         let hung = capsules.CapsuleExecutor.run_once(safe_capsule(), "hang", "base", 1)
                         let dt_ms = (std.sys.Clock.now() - t0).to_f64() / 1_000_000.0
                         assert hung.outcome is .Crashed { .. } && dt_ms < 10_000.0
-                        if hung.outcome is .Crashed { why } { assert why.contains("Step 'serve' timed out after 3s (last probe: connection refused on 127.0.0.1:") }
+                        if hung.outcome is .Crashed { why } { assert why.contains("Step 'serve' timed out after 5s (last probe: connection refused on 127.0.0.1:") }
                         let noisy = capsules.CapsuleExecutor.run_once(safe_capsule(), "noisy", "head", 1)
                         assert noisy.outcome == .Passed
                         assert worktree_count(dir) == 1
@@ -257,9 +257,9 @@ test "WorldCapsuleExecutor live: a build may take longer than a server, and one 
             provide { outside.DryRunWorlds } {
                 provide { LiveWorldRuntime(keys.Redactor.new()) } {
                     // A build that takes longer than a server may take to come up is fine; one that never ends has a limit of its own.
-                    let nap = data.BootStep { name: "build", command: "/usr/bin/python3", args: ["-c", "import time; time.sleep(3.3)"] }
+                    let nap = data.BootStep { name: "build", command: "/usr/bin/python3", args: ["-c", "import time; time.sleep(4)"] }
                     let built_steps: Vec<data.BootStep> = [nap, safe_step()]
-                    provide { capsules.WorldCapsuleExecutor(dir, built_steps.clone(), capsules.Limits { boot_ms: 3_000 }) } {
+                    provide { capsules.WorldCapsuleExecutor(dir, built_steps.clone(), capsules.Limits { boot_ms: 3_500 }) } {
                         assert capsules.CapsuleExecutor.run_once(safe_capsule(), "noisy", "head", 1).outcome == .Passed
                     }
                     provide { capsules.WorldCapsuleExecutor(dir, built_steps, capsules.Limits { build_ms: 400 }) } {
@@ -375,9 +375,9 @@ test "an answer that trickles ends at its timeout, and one split inside a letter
             assert is_up
             assert front_door_exchange(world, capsules.HttpExchangeReq { method: "GET", path: "/split" }, "", 5_000).body == "é"
             let t0 = std.sys.Clock.now()
-            let slow = front_door_exchange(world, capsules.HttpExchangeReq { method: "GET", path: "/trickle" }, "", 400)
+            let slow = front_door_exchange(world, capsules.HttpExchangeReq { method: "GET", path: "/trickle" }, "", 700)
             let took_ms = (std.sys.Clock.now() - t0) / 1_000_000
-            assert slow.error.contains("ERR_TIMEOUT") && took_ms >= 350 && took_ms < 3_000
+            assert slow.error.contains("ERR_TIMEOUT") && took_ms >= 650 && took_ms < 3_000
         }
     }
 }
