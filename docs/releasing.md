@@ -101,8 +101,10 @@ their own, checked after. Each head then gets the check `build-and-test`, which 
 
 A PR's check runs the facts, `blood check`, lint, the tests of the packages that the change reaches, and the build. The slow steps that ran beside the
 tests (`hands`, `bar`, `drain`, `frame`, `drop`, `box`, `publishing`, `pack`, `recover`, `engine`, `mcp`, `workshop`: `MOVED` in `blood/scripts/facts.py`) it
-leaves to `main`. Nor does the release check run them: `.github/workflows/slow.yml` does, after a release run that passed (`check.sh --slow`): after
-the programs they start are built, two at a time, and `box`, which counts frames, alone. So neither a beta nor a PR's check waits for them.
+leaves to `main`. There the release check runs `publishing`, `pack` and `recover` (`FOR_A_RELEASE`), as they guard updating and coming back after a
+crash, and a copy that can't update can't be mended by the next beta: they hold up a beta, and cost little beside the build. The other nine
+(`SLOW`) `.github/workflows/slow.yml` runs, after a release run that passed (`check.sh --slow`): after the programs they start are built, two at a
+time, and `box`, which counts frames, alone. Neither a beta nor a PR's check waits for them.
 
 - A PR still runs one when it changes that step's own scripts (`OWN` there), such as `scripts/bar_test.sh` for `bar`, `scripts/drive` for `box`,
   `.github/workflows` or the top `scripts/` for `publishing`, and the list of tools (`mcp/tools`) for `mcp`. That a change reaches a step is not enough.
@@ -113,8 +115,11 @@ the programs they start are built, two at a time, and `box`, which counts frames
   and only when `blood/`, `.github/` or `scripts/` changed since its last run that passed or failed.
 - When one of them is red, the run of Slow steps is red, and its step "What came since the last green run" names, as an error and in the run's
   summary, every change that landed on `main` since its last run that passed. It holds up no PR and no release: mend it on `main`.
-- A beta can go out before its slow steps have run, and with one of them red. What they cover is the scripts around the app (packing, publishing,
-  the guard after a crash, the hands, the programs beside it), and `publish.sh` checks the packed app itself before anything is uploaded.
+- A beta can go out before those nine have run, and with one of them red: they cover the hands, the frames, the box and the programs beside the
+  app, not updating.
+- **It can't starve unseen.** As it only begins when nothing else runs, a busy Mac may hold it back. When its last run that passed or failed ended
+  more than a day ago and something it is about changed since, every run of Release says so, as a warning ("The slow steps don't keep up") and in
+  its summary. Run it by hand then, when the Mac is free.
 - Actions → Slow steps → Run workflow runs it now, but still not beside another run.
 
 ### The sanitizers, once a day
@@ -168,9 +173,11 @@ The run summary shows both plans and the links.
 ### What the release job checks
 
 - `blood/scripts/check.sh --release` uses a Blood that the run fetches into a folder of its own and removes again. It runs the facts, `blood check`,
-  lint and the build. **It doesn't run the tests of the app**, which every PR's check runs, nor the sanitizers, which `main` runs once a day, nor the
-  slow steps, among them the tests of these scripts and the checks of the packed app and of the guard that opens it again after a crash, which
-  `slow.yml` runs after it (above).
+  lint, the build, the tests of these scripts, and the checks of the packed app and of the guard that opens it again after a crash. **It doesn't run
+  the tests of the app**, which every PR's check runs, nor the sanitizers, which `main` runs once a day, nor the other slow steps, which `slow.yml`
+  runs after it (above).
+- Of several pushes to `main` in a row only the newest is checked: a newer push cancels the check of an older one, and the plan compares with the
+  last published build, so nothing is lost. A release that has begun is never cancelled.
 - **Room**: before the check, and again before the beta, `blood/scripts/pack/space.sh` looks at how much of the disk is free. With less than a release
   needs, the run ends there and says so. It asks for 8 GB: measured from nothing on a developer's Mac, the check took 2.8 GB at once, and the release 3.3
   without the zip and the copy that `publish.sh` unpacks.

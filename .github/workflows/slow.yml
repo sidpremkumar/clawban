@@ -1,11 +1,11 @@
-# After a release on main: the slow steps (blood/scripts/check.sh --slow), which neither a PR's check nor the release check runs, but where a PR
-# changes their own scripts (MOVED and OWN in blood/scripts/facts.py). It runs on main as it is when it starts, so of several pushes in a row the
+# After a release on main: the slow steps (blood/scripts/check.sh --slow, SLOW in blood/scripts/facts.py), which neither a PR's check nor the release
+# check runs, but where a PR changes their own scripts (OWN there). It runs on main as it is when it starts, so of several pushes in a row the
 # newest counts, and only when something changed since the last run that ended with a result.
 #
 # It holds up nothing. It begins only when no other run of this repo runs or waits, and a check of a PR or a release that comes while it runs takes
 # its place: blood/scripts/facts.py placed ends it then, and this run is cancelled, not failed. The release that came starts the next one, and the
 # clock tries again for one that found the Mac busy. A failure is a red run here that names what landed since the last green run, and holds up no PR
-# and no release: it is for whoever looks after main to mend.
+# and no release: it is for whoever looks after main to mend. When it has had no result for a day, Release's summary says so.
 #
 # Three jobs, as in sanitizers.yml: "whether" asks GitHub if it is to run, "check" runs it with a token that can only read, and "gave-way", which
 # checks out nothing, cancels the run when it gave way.

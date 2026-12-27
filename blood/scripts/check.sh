@@ -3,9 +3,10 @@
 # steps those that the change against the base (origin/main) needs. It names what it left out, and what it can't tell, it runs.
 # Usage: check.sh [--all | --release | --slow | --sanitizers | --base REF]
 # The sanitizers, `asan` and `ubsan`, run only with --all, and alone with --sanitizers: the daily run on main. The slow steps beside the tests a pull request
-# leaves to main, unless it changes their own scripts (MOVED and OWN in facts.py), and there they run alone with --slow, after the release (slow.yml):
-# after the programs they start are built, two at a time, and `box` alone.
-# --release is what the release job runs: check, lint and the build, as neither the tests, the sanitizers, the iPhone's scripts nor the slow steps are its.
+# leaves to main, unless it changes their own scripts (MOVED and OWN in facts.py). There the release check runs three of them, and the others run alone
+# with --slow, after the release (slow.yml): after the programs they start are built, two at a time, and `box` alone.
+# --release is what the release job runs: check, lint, the build, and what guards updating and coming back after a crash, publishing, pack and recover
+# (FOR_A_RELEASE in facts.py). Neither the tests, the sanitizers, the iPhone's scripts nor the other slow steps are its.
 # The slow steps run side by side, each with a database of its own, which stays for the next time.
 # It opens no window and takes no focus; scripts/drive/play.sh is for that.
 set -uo pipefail

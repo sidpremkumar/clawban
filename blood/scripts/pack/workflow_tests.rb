@@ -673,6 +673,33 @@ at_once do
 end
 end
 
+# slow.yml may starve on a busy Mac: Release's summary says so when it has had no result for a day while what it is about changed.
+at_once do
+  keeps = FLOW["jobs"]["check"]["steps"].find { |one| one["name"] == "Whether the slow steps keep up" }
+  ok("release.yml: whether the slow steps keep up is looked at after the plan, whatever came before, and holds up nothing",
+     keeps && keeps["if"] == "always()" && keeps["continue-on-error"] == true && FLOW["jobs"]["check"]["steps"].index(keeps) > FLOW["jobs"]["check"]["steps"].index { |one| one["id"] == "plan" }, keeps)
+  at = ->(hours) { (Time.now.utc - hours * 3600).strftime("%Y-%m-%dT%H:%M:%SZ") }
+  { "a day and more ago, with changes since" => [[{ head_sha: "1" * 40, conclusion: "success", updated_at: at[30] }], 3, "The slow steps on main last ended 30 hours ago, on 1111111111, and 3 files"],
+    "an hour ago" => [[{ head_sha: "1" * 40, conclusion: "failure", updated_at: at[1] }], 3, nil],
+    "a day ago, but nothing changed since that they are about" => [[{ head_sha: "1" * 40, conclusion: "success", updated_at: at[30] }], 0, nil],
+    "only a cancelled one, never with a result" => [[{ head_sha: "1" * 40, conclusion: "cancelled", updated_at: at[1] }], 3, "The slow steps on main have never ended with a result"],
+    "GitHub doesn't answer" => [nil, 3, nil] }.each do |what, (runs, changed, says)|
+    Dir.mktmpdir("keeps") do |dir|
+      stand_in("#{dir}/bin/gh", "gh", <<~SH)
+        for ((i = 1; i <= $#; i++)); do [ "${!i}" != --jq ] || { i=$((i + 1)); jq="${!i}"; }; done
+        #{runs ? "" : 'case "$*" in *workflows/slow.yml/runs*) exit 1 ;; esac'}
+        case "$*" in *workflows/slow.yml/runs*) printf '%s' '#{JSON.dump(workflow_runs: runs || [])}' ;;
+          *compare/#{"1" * 40}...#{"4" * 40}*) printf '%s' '#{JSON.dump(files: Array.new(changed) { |i| { filename: "blood/a#{i}.blood" } } + [{ filename: "docs/a.md" }])}' ;; *) exit 8 ;; esac | jq -r "$jq"
+      SH
+      env = { "PATH" => "#{dir}/bin:/usr/bin:/bin:#{File.dirname(`which jq`.strip)}", "CALLS" => "#{dir}/calls", "RUNNER_TEMP" => dir, "GITHUB_REPOSITORY" => "o/r", "GITHUB_SHA" => "4" * 40, "GITHUB_STEP_SUMMARY" => "#{dir}/summary" }
+      said, done = Open3.capture2e(env, "/bin/bash", "-e", "-c", keeps["run"], unsetenv_others: true)
+      summary = File.exist?("#{dir}/summary") ? File.read(dir + "/summary") : ""
+      ok("  its last result #{what}: #{says ? "a warning, and the summary says so" : "nothing is said"}", done.success? &&
+         (says ? said.include?("::warning title=The slow steps don't keep up::#{says}") && summary.include?("### The slow steps don't keep up") : !said.include?("::warning") && summary.empty?), said, summary)
+    end
+  end
+end
+
 # Copies of the older app that come late still get the build that their last signed file names, by its address.
 at_once do
   ours = Dir[*%w[.github/workflows/* scripts/**/* blood/pack/* blood/scripts/**/*].map { |one| "#{ROOT}/#{one}" }].select { |one| File.file?(one) } - [File.expand_path(__FILE__)]
