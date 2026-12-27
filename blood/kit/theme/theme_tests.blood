@@ -160,6 +160,24 @@ test "what can't be used is told from the rest at a glance in both looks, and ca
     }
 }
 
+test "the word on a filled button that can't be pressed can be read in every dark theme" {
+    for s in built_in_themes() {
+        if !s.supports(.Dark) { continue }
+        let t = Theme.of(s.palette(.Dark))
+        for kind in [Kind.Primary, .PrimaryDanger] {
+            let (p, by) = (ButtonLook { kind, disabled: true }.paint(kind, t), t.unusable().to_f64())
+            let ground = t.shade(.Card).luminance()
+            let fill = p.fill.a.to_f64() * by
+            let under = brightness(p.fill) * fill + ground * (1.0 - fill)
+            let ink = p.ink.a.to_f64() * by
+            let seen = contrast_of(brightness(p.ink) * ink + under * (1.0 - ink), under)
+            if seen < 1.8 { std.test.assert_eq("${s.name}: $seen", "too faint", "") }
+        }
+        // One that can be pressed is as before.
+        assert ButtonLook { kind: .Primary }.paint(.Primary, t).ink == t.paint(.Primary, .None, false).ink
+    }
+}
+
 test "a colour without opacity, and one nobody sees, are drawn as they are" {
     for t in [Theme.new(.Dark), Theme.new(.Light)] {
         for s in shades() {

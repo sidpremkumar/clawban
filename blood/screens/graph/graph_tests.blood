@@ -235,6 +235,13 @@ test "hierarchy builds unified All Projects hub -> Captains -> Minion & Mission 
     assert direct.pr is .Some(p2) && p2.number == 43 && p2.checks == .Failing
 }
 
+test "a draft and one in the merge queue look and read like everywhere else" {
+    let pull = data.Pull { checks: .Passing, number: 7, review: .None, state: .Open, title: "Rope", url: "https://github.com/acme/harbour/pull/7" }
+    for (one, step, words) in [(pull.clone(), kit.PullStep.Open, "PR #7 · passing"), (data.Pull { draft: true, ..pull.clone() }, .Draft, "PR #7 · draft"), (data.Pull { queued: true, ..pull.clone() }, .Queued, "PR #7 · in merge queue")] {
+        assert pr_chip_of([one.clone()]) is .Some(chip) && chip.step == step && chip.words() == words
+    }
+}
+
 test "collapsing and expanding subtrees and boards hides descendants with +N badge, compacts layout, and preserves active incoming veins" {
     let r = make_rig(kit.Theme.new(.Dark))
     populate_fleet(mut r.a.s)

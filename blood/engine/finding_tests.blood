@@ -12,13 +12,29 @@ layer Claude(runs: Shared<std.sync.Mutex<Vec<outside.Run>>>, says: outside.Ran):
     fn stop(program: u64) {}
 }
 
+/// Knows one secret that looks like any other word.
+layer Knows(secret: str): Passes {
+    fn issue(board: base.Id<base.of.Board>, seat: outside.PaneRole) -> (base.TextId<base.of.Agent>, str) fails { data.Refused } { fail data.Refused { why: "Not here." } }
+    fn activate(agent: base.TextId<base.of.Agent>, block: base.TextId<base.of.RexBlock>) fails { data.Refused } {}
+    fn revoke(agent: base.TextId<base.of.Agent>) {}
+    fn end_on(board: base.Id<base.of.Board>) {}
+    fn clean(text: str) -> str { knowing(secret).clean(text) }
+    fn redactor() -> keys.Redactor { knowing(secret) }
+}
+priv fn knowing(secret: str) -> keys.Redactor {
+    let out: keys.Redactor = keys.Redactor.new()
+    out.register(secret)
+    out
+}
+const KEPT: str = "harbour-lantern-42"
+
 test "Claude Code hears the words and what the settings are called, and only sections that are there come back" {
     let runs: Shared<std.sync.Mutex<Vec<outside.Run>>> = Shared.new_mutex<Vec<outside.Run>>([])
     defer Shared.release_mutex<Vec<outside.Run>>(move runs)
     let mac: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
     defer Shared.release_mutex<outside.System>(move mac)
     let cases: Vec<(str, i32, str)> = [("rex links\n", 0, "rex links"), ("links, links made-up", 0, "links"), ("-", 0, ""), ("updates", 1, "Claude Code gave no answer. No.")]
-    provide { files.Fake, Titles } {
+    provide { files.Fake, Titles, Knows(KEPT) } {
         for (output, status, want) in cases {
             provide { Claude(runs, outside.Ran { status, output: output.clone(), errors: " No.\n" }) } {
                 let said: str = match (try find_setting(FOLDER, " make it dark\n")) { .Ok(answer) => std.text.join(answer.notes, " "), .Err(why) => "${why.why} ${why.quoted}" }
@@ -30,6 +46,8 @@ test "Claude Code hears the words and what the settings are called, and only sec
         }
         provide { Claude(runs, outside.Ran { status: 0, output: "", errors: "" }) } {
             for words in [" ", std.text.join(["x" for _ in 0..LONGEST_WORDS + 1], "")] { assert (try find_setting(FOLDER, words)).is_err() }
+            // One that Clawban keeps is known, whatever it looks like.
+            assert if (try find_setting(FOLDER, "where does $KEPT go")) is .Err(why) { why.why.contains("Nothing was sent") } else { false }
         }
         provide { outside.FakeSystem(mac) } { provide { outside.DryRun(.Dry) } { assert if (try find_setting(FOLDER, "dark")) is .Err(why) { why.fault == .DryRun } else { false } } }
     }

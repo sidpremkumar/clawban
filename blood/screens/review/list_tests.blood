@@ -436,6 +436,9 @@ test "reviews can be disabled, show the active GitHub filter, and load more chun
     r.w.invalidate()
     r.settle()
     assert r.a.s.reads().is_empty() && r.a.s.pulls().is_empty() && !r.says("1 open") && r.says("Reviews are turned off")
+    // An answer that was still on its way comes too late.
+    r.a.s.take(.AllPulls, .AllPulls(data.PullsPage { repos: [data.RepoPulls { repo: "acme/garden", pulls: [row(a_pull(1, "First"))] }] }))
+    assert r.a.s.pulls().is_empty()
     r.press("Enable Reviews")
     assert r.outs() == "do 0"
 }

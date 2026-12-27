@@ -26,6 +26,15 @@ priv const HIDDEN_PT: f32 = 0.0
 priv fn ButtonLook.usable(b: ButtonLook) -> bool { !b.disabled && !b.busy }
 priv fn ButtonLook.opacity(b: ButtonLook, t: Theme) -> f32 { if b.busy { 0.75 } else if b.disabled { t.unusable() } else { 1.0 } }
 
+/// What it is painted with. On dark so little shows of one that can't be pressed that dark words on a bright accent are gone: those get the ink
+/// of all other text.
+fn ButtonLook.paint(b: ButtonLook, kind: Kind, t: Theme) -> Paint {
+    let p = t.paint(kind, b.tint, b.on is .Some(true))
+    if !b.disabled || b.busy || !(t.look is .Dark) || !(kind is .Primary | .PrimaryDanger) { return p }
+    let ink = t.written(t.shade(.Text))
+    Paint { ink, hover_ink: ink, keys: ink, ..p }
+}
+
 /// Declares the part that is pressed. Blood itself keeps the pointer and Tab from one that is described as disabled.
 priv fn pressed<Msg>(mut v: ui.View<Msg>, label: str, w: ui.Sizing, h: ui.Sizing, style: ui.Style, b: ButtonLook, move msg: Msg) {
     let id = v.scope_id().child("press")
@@ -42,7 +51,7 @@ priv fn rim<Msg>(mut v: ui.View<Msg>, b: ButtonLook, t: Theme) {
 }
 
 pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, b: ButtonLook, t: Theme, move msg: Msg) {
-    let p = t.paint(b.kind, b.tint, b.on is .Some(true))
+    let p = b.paint(b.kind, t)
     let side: f32 = if b.kind is .Primary | .PrimaryDanger { 10.0 } else { 9.0 }
     let font = t.font_in(.Meta, ui.FACE_SEMIBOLD)
     let size = t.icon(.Meta)
@@ -82,7 +91,7 @@ pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, b: ButtonLook, t: 
 
 /// An icon alone. The name is what a screen reader says, and its tooltip.
 pub fn icon_button<Msg>(mut v: ui.View<Msg>, key: str, name: str, icon: str, b: ButtonLook, t: Theme, move msg: Msg) {
-    let p = t.paint(if b.kind is .Plain { .Bare } else { b.kind }, b.tint, b.on is .Some(true))
+    let p = b.paint(if b.kind is .Plain { .Bare } else { b.kind }, t)
     let side = t.icon_button()
     let size = t.icon(.Meta)
     let opacity = b.opacity(t)
