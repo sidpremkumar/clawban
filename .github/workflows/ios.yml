@@ -84,7 +84,7 @@ jobs:
       - name: Archive, not signed and not sent
         timeout-minutes: 30
         env:
-          BLOOD_PACKAGES: ${{ steps.blood.outputs.folder }}/blood/home/.cache/blood/pkgs
+          BLOOD_PACKAGES: ${{ steps.blood.outputs.folder }}/blood/home/.cache/blood/v1/pkgs
         run: blood/ios/app/build.sh archive 0.0.1 1
 
       - name: Clean up
@@ -168,7 +168,7 @@ jobs:
         env:
           # Don't hold a self-hosted build runner hostage for 15-20 min polling App Store Connect after upload + tag.
           NO_WAIT: "1"
-          BLOOD_PACKAGES: ${{ steps.blood.outputs.folder }}/blood/home/.cache/blood/pkgs
+          BLOOD_PACKAGES: ${{ steps.blood.outputs.folder }}/blood/home/.cache/blood/v1/pkgs
         run: |
           set -o pipefail
           mkdir -p build/ios

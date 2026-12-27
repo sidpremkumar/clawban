@@ -49,7 +49,7 @@ test "a month is turned to by its buttons, and a day is picked with the pointer"
         for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] { does(mut a, mut w, ev) }
         assert date(a.c.at) == to
     }
-    let says = std.text.join([w.a11y.speak(n.id) for n in w.a11y.curr.nodes], "\n")
+    let says = std.text.join([w.a11y.speak(n.id) for n in hands.nodes(w)], "\n")
     assert a.picked == [ymd(2024, 1, 3)] && says.contains("Wed, Jan 3, 2024") && says.contains("Due date, January 2024")
 }
 

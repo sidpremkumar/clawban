@@ -24,7 +24,7 @@ test "the button shows the rest and hides it again, and a short text has none" {
             assert w.rect_of(more).is_some() == folds
             if !folds { continue }
             assert w.a11y.speak(more).starts_with(if open { "Show less" } else { "Show more" })
-            assert w.a11y.curr.nodes.any({ n => w.a11y.speak(n.id).contains("Three") }) == open
+            assert hands.nodes(w).any({ n => w.a11y.speak(n.id).contains("Three") }) == open
             for ev in [ui.Input.Focus { id: more }, .Key { key: .Enter }] { w.input_with(mut a, ev, draw_folded, { a, move _m, move cmds => { a.look.open = !a.look.open; cmds } }) }
         }
     }

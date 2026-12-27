@@ -58,13 +58,13 @@ priv fn SweepRig.looks(mut r: SweepRig, rows: Vec<data.WorktreeRow>) {
 
 priv fn SweepRig.says(r: SweepRig) -> str {
     let out = ""
-    for n in r.w.a11y.curr.nodes { out.push(r.w.a11y.speak(n.id)); out.push("\n") }
+    for n in hands.nodes(r.w) { out.push(r.w.a11y.speak(n.id)); out.push("\n") }
     out
 }
 
 priv fn SweepRig.press(mut r: SweepRig, name: str) {
     let at = ui.Id.none()
-    for n in r.w.a11y.curr.nodes { if at.is_none() && r.w.a11y.speak(n.id).starts_with(name) && !r.w.a11y.speak(n.id).ends_with(", text") { at = n.id } }
+    for n in hands.nodes(r.w) { if at.is_none() && r.w.a11y.speak(n.id).starts_with(name) && !r.w.a11y.speak(n.id).ends_with(", text") { at = n.id } }
     let .Some(q) = r.w.rect_of(at) else { assert name == ""; return }
     let (x, y) = (q.x + q.w / 2.0, q.y + q.h / 2.0)
     r.input(.Move { x, y })
@@ -237,7 +237,7 @@ test "a long path of a file that goes stands on as many lines as it needs, and n
     let r = sweep_rig([row.clone()])
     let boxes: Vec<ui.Rect> = []
     for name in row.ignored {
-        for n in r.w.a11y.curr.nodes { if r.w.a11y.speak(n.id).starts_with(name) && r.w.rect_of(n.id) is .Some(at) { boxes.push(at) } }
+        for n in hands.nodes(r.w) { if r.w.a11y.speak(n.id).starts_with(name) && r.w.rect_of(n.id) is .Some(at) { boxes.push(at) } }
     }
     assert boxes.len() == 2
     // The words are cut nowhere: the box is as high as all of its lines.

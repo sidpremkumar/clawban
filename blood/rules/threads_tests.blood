@@ -23,7 +23,7 @@ test "a thread's card goes where its state says, without Clawban's mark" {
         thread.settled = true
         let w: data.Workspace = world()
         let came: data.Outcome = with_issues(mut w, taking("mcp:abc-1", .None, GARDEN), saw([thread.clone()]), data.Settings {})?
-        let card: view data.Card = w.cards[0].value
+        let card: data.Card = w.cards[0].value.clone()
         assert card.title == wanted && card.column_id == col(GARDEN, at) && came.answer.made == [.Card(card.id)] && came.next.is_empty()
     }
     // Without In Review it is In Progress; without either To Do; else the first on show.
@@ -50,7 +50,7 @@ test "a thread's card has its link, its agent and its project" {
         own.project_id = a_place(id).project_id
         w.boards[0].value.t3 = .Some(json.keep(own.clone()))
         let _ = with_issues(mut w, taking("mcp:abc-1", .None, GARDEN), saw([thread.clone()]), data.Settings {})?
-        let card: view data.Card = w.cards[0].value
+        let card: data.Card = w.cards[0].value.clone()
         assert card.notes == "Imported from T3: https://example.com/threads/abc-1" && card.hands_off == .Some(true) && card.title_follows_thread == .Some(true) && !card.dirty
         let .Some(place) = card.t3.clone() else { assert false; return }
         assert place.value.base_branch == branch && place.value.project_title == "Now p-1" && place.value.workspace_root == "/now/p-1"
@@ -173,7 +173,7 @@ test "a quick task is a card named after its first line, and its agent starts" {
         let settings: data.Settings = data.Settings {}
         settings.rex.value.enabled = in_rex
         let came: data.Outcome = with_issues(mut w, task, saw([]), settings)?
-        let card: view data.Card = w.cards[0].value
+        let card: data.Card = w.cards[0].value.clone()
         assert came.next == [.Agent(.Start { card: card.id, how: data.Start {} })] && came.answer.made == [.Card(card.id)]
         assert card.title == "/review it" && card.notes == "/review it" && card.column_id == col(GARDEN, 1) && card.hands_off == .Some(true) && card.allow_slash_passthrough == .Some(true)
         assert card.title_follows_thread.is_none() == in_rex && w.boards[0].value.last_task_project_id == .Some(base.TextId<base.of.Project> { text: project.clone() })
@@ -199,7 +199,7 @@ test "a quick task's card has the place and the labels it was given, and the boa
             let before: data.Board = w.boards[0].value.clone()
             let place: data.CardEdit = if in_rex { .Rex(.Some(rex.clone())) } else { .T3(.Some(a_place("p-2"))) }
             let came: data.Outcome = with_issues(mut w, a_task([place, .PrLabels(.Some(["bug, Bug", "ui"]))], .None, .None), saw([]), settings)?
-            let card: view data.Card = w.cards[0].value
+            let card: data.Card = w.cards[0].value.clone()
             assert came.next == [.Agent(.Start { card: card.id, how: data.Start {} })] && card.notes == "Weed" && card.pr_label_override == .Some(["bug", "ui"])
             assert card.runs_in(w.boards[0].value) == (if in_rex { data.Runtime.Rex } else { .T3 }) && card.title_follows_thread.is_none() == in_rex
             assert (if card.t3 is .Some(at) { !in_rex && at.value == a_place("p-2") } else { in_rex }) && (if card.rex is .Some(at) { in_rex && at.value == rex } else { !in_rex })

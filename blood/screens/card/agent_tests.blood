@@ -249,7 +249,7 @@ test "an agent that finished without a pull request says whose turn it is" {
 priv fn pull(n: u64, state: data.PrState, checks: data.PrChecks = .Passing) -> data.Pull {
     data.Pull { number: n, state, checks, review: .None, title: "Change $n", url: "https://github.com/acme/${if n % 2 == 0 { "garden" } else { "trips" }}/pull/$n" }
 }
-fn Rig.pulls_built(r: Rig) -> u64 { r.w.a11y.curr.nodes.count({ n => r.w.a11y.speak(n.id).starts_with("#") }) }
+fn Rig.pulls_built(r: Rig) -> u64 { hands.nodes(r.w).count({ n => r.w.a11y.speak(n.id).starts_with("#") }) }
 fn Rig.pulls_tall(r: Rig) -> f32 { if r.w.rect_of(r.a.s.part("pulls").child("place")) is .Some(it) { it.h } else { 0.0 } }
 
 test "the pull requests are listed by urgency, opened and copied" {

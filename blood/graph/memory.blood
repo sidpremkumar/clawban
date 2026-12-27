@@ -93,7 +93,7 @@ priv fn fact_of(one: data.MemoryEntry, redactor: keys.Redactor) -> Option<redact
 
 /// All that the board's store has. A line that can't be read is none, since the journal has it.
 priv fn stored(folder: files.Folder) -> Vec<data.MemoryEntry> needs { std.sys.Fs, std.sys.Random } fails { GraphError } {
-    if !file_exists("${folder.path}/$BDB_FILE") && originals_segments(folder)?.is_empty() { return [] }
+    if !file_exists("${folder.place()}/$BDB_FILE") && originals_segments(folder)?.is_empty() { return [] }
     let store = BloodDbStore.open(folder, true)?
     defer BloodDbStore.close(move store)
     let .Some(h) = store.handle else { fail err("ERR_CLOSED") }
@@ -138,8 +138,8 @@ priv fn is_of(entry: OriginalEntry, ids: Vec<str>) -> bool {
 /// For the start, before any store is opened: takes away what killed ones left, in the graph's folder and in each board's. What can't go
 /// now goes at the next start.
 pub fn sweep(root: files.Folder) needs { std.sys.Fs } {
-    let paths: Vec<str> = [root.path.clone()]
-    if (try std.sys.Fs.list("${root.path}/$MEMORY_SUBDIR")) is .Ok(boards) { for one in boards { paths.push("${root.path}/$MEMORY_SUBDIR/${one.name}") } }
+    let paths: Vec<str> = [root.place().to_owned()]
+    if (try std.sys.Fs.list("${root.place()}/$MEMORY_SUBDIR")) is .Ok(boards) { for one in boards { paths.push("${root.place()}/$MEMORY_SUBDIR/${one.name}") } }
     for path in paths {
         let _: bool = try { let at: files.Folder = files.Folder.open(path)?; at.clear_store_leftovers()?; at.clear_leftovers()?; true } catch { files.Failed { .. } => false }
     }

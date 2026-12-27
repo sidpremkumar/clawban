@@ -138,12 +138,12 @@ test "of a very long diff only what is near the view is drawn, and what is read 
     let long = with_files()
     long.files[0].patch = .Some("@@ -0,0 +1,30000 @@\n${"+one more line\n".repeat(30_000)}")
     let d = on_files(long)
-    assert d.a.s.files.spots.len() > 30_000 && d.w.a11y.curr.nodes.len() < 400
+    assert d.a.s.files.spots.len() > 30_000 && d.w.a11y_count() < 400
     d.a.s.files.list.to(200_000.0)
     d.settle()
     let top = d.a.s.files.list.first()
     let was = d.a.s.files.spots[top]
-    assert was is .Line { file: 0, .. } && d.w.a11y.curr.nodes.len() < 400
+    assert was is .Line { file: 0, .. } && d.w.a11y_count() < 400
     long.comments.push(on_line("t9", "src/ui/water.rs", .Some(1), "Late"))
     d.a.s.take(.Pull(long))
     d.settle()

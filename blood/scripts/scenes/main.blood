@@ -129,7 +129,7 @@ priv fn Scenes.show(mut s: Scenes, scene: Option<Scene>) {
     }
     s.sheet = if scene is .Some(.BoardSettings) { [made_up_sheet(s.theme)] } else if scene is .Some(.NewBoard) { [made_up_form(s.theme)] } else { [] }
     s.sweep = if scene is .Some(.Worktrees) { [made_up_sweep()] } else { [] }
-    if s.chat.len() > 0 { for out in s.chat[0].close() { if move out is .Box { slot, order } { s.asks.push(.Box { win: .Main, slot, order: move order }) } } }
+    if s.chat.len() > 0 { let outs = s.chat[0].close(); for out in move outs { if move out is .Box { slot, order } { s.asks.push(.Box { win: .Main, slot, order: move order }) } } }
     for (id, _) in std.mem.replace(mut s.pictures, []) { s.asks.push(.DropPicture { win: .Main, id }) }
     s.chat = []
     s.answer = .None
@@ -318,7 +318,7 @@ impl shell.App<Win, Msg> for Scenes {
                 s.canvases.read()
                 mine.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Canvases { what: move what } })) })
             }
-            .Page { slot, it } => { let _ = s.canvases.s.page.heard(slot, it.clone()) || s.bridge.s.pages.heard(slot, it.clone()) }
+            .Page { slot, it } => { let _ = s.canvases.s.page.heard(slot, it) || s.bridge.s.pages.heard(slot, it) }
             .Quit => cmds.quit()
         }
         s.put_panel()

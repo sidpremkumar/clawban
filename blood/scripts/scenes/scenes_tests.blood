@@ -223,7 +223,7 @@ test "the scene of Home answers what is pressed, and its menu has each of its st
     for i in 0..HOME_STATES.len() {
         shell.App.update(mut a.s, Msg.HomeIs { state: HOME_STATES[i].0 }, mut cmds)
         assert settle(mut a, mut scene, mut sh)
-        assert std.text.join([scene.a11y.speak(n.id) for n in scene.a11y.curr.nodes], "\n").contains(words[i])
+        assert std.text.join([scene.a11y.speak(n.id) for n in hands.nodes(scene)], "\n").contains(words[i])
     }
     assert shell.App.menus(a.s).lines().contains("Three Hours Away")
 }
@@ -272,7 +272,7 @@ test "the scene of the Bridge has each kind of item, and one that is dismissed g
     let a = Seat { s: Scenes.new(.Some(.Bridge), few_columns(), true) }
     let scene = still(8192)
     assert settle(mut a, mut scene, mut sh)
-    let says = std.text.join([scene.a11y.speak(n.id) for n in scene.a11y.curr.nodes], "\n")
+    let says = std.text.join([scene.a11y.speak(n.id) for n in hands.nodes(scene)], "\n")
     for words in ["4 blocking", "2 review", "How long is the pier open?", "Harbour lights", "Pick the paint", "Save crossings to a wish list", "Close the chart on Escape"] { std.test.assert_eq(words, says.contains(words), true) }
     let done = a.s.bridge.rows.len()
     shell.App.update(mut a.s, Msg.Bridge { what: .Dismiss { key: "", card: id(34) } }, mut ui.Cmds.new<Msg>())
@@ -290,7 +290,7 @@ test "each scene is drawn, and says what it shows" {
         // The worktrees ask for what they show.
         let _ = shell.App.asks(mut a.s)
         let settled = settle(mut a, mut scene, mut sh)
-        let says = std.text.join([scene.a11y.speak(n.id) for n in scene.a11y.curr.nodes], "\n")
+        let says = std.text.join([scene.a11y.speak(n.id) for n in hands.nodes(scene)], "\n")
         if !settled || !says.contains(words[i]) { missing.push(SCENES[i].1.clone()) }
     }
     std.test.assert_eq("missing", std.text.join(missing, " "), "")
