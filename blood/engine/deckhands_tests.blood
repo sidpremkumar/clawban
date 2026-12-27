@@ -1,0 +1,93 @@
+/// Deckhands with the engine itself and the real rules, and nothing real outside: one start for each arrival, also after a restart.
+namespace engine
+
+const DOING_COLUMN: base.Id<base.of.Column> = base.Id<base.of.Column> { uuid: std.Uuid { hi: 3, lo: 1 } }
+const REVIEW_COLUMN: base.Id<base.of.Column> = base.Id<base.of.Column> { uuid: std.Uuid { hi: 3, lo: 2 } }
+const MATE: base.Id<base.of.Deckhand> = base.Id<base.of.Deckhand> { uuid: std.Uuid { hi: 5, lo: 1 } }
+
+/// The board in T3 with Doing and In Review, both cards in Doing, the first with a pull request, and a deckhand on In Review since `AT`.
+fn yard(name: str, on: bool = true) -> Owner needs { Rules, Saves } fails { files.Failed, std.json.Bad, data.Refused } {
+    let o: Owner = opened(name)?
+    in_t3(mut o)
+    if o.boards.value.boards[0].value.columns.is_empty() {
+        o.boards.value.boards[0].value.columns = [json.keep(data.Column { id: DOING_COLUMN, name: "Doing", role: .InProgress }), json.keep(data.Column { id: REVIEW_COLUMN, name: "In Review", role: .Review })]
+        o.boards.value.boards[0].value.deckhands = [json.keep(data.Deckhand { column: REVIEW_COLUMN, id: MATE, name: "Second Mate", needs_pull: .Some(true), on, since: AT, instructions: "Review it." })]
+        let pull: data.PullRequest = data.PullRequest { number: 7, state: .Some(.Open), url: "https://github.com/acme/garden/pull/7" }
+        o.boards.value.cards[0].value.agent = .Some(json.keep(data.Agent { pull_requests: [json.keep(pull)], started_at: AT, status: .Completed, thread_id: text_id("card") }))
+    }
+    o
+}
+fn to_review(change: str, card: base.Id<base.of.Card>) -> data.Ask { data.Ask { change: change.clone(), by: .User, command: .Card(.Move { card, column: REVIEW_COLUMN, before: .None }) } }
+fn to_doing(change: str) -> data.Ask { data.Ask { change: change.clone(), by: .User, command: .Card(.Move { card: FIRST, column: DOING_COLUMN, before: .None }) } }
+fn minutes_on(minutes: i64) -> base.Moment { AT.plus(base.Span.minutes(minutes)) }
+fn runs_of(o: Owner) -> Vec<data.DeckhandRun> { [r.value.clone() for r in o.boards.value.cards[0].value.deckhand_runs] }
+fn deckhand_errands(after: Vec<Errand>) -> u64 { after.count({ e => e.command is .Crew(.Deckhand { .. }) }) }
+
+/// Does them with a T3 that starts the thread `mate`: how many starts were asked, and the runs after it.
+fn sails(move o: Owner, after: Vec<Errand>, move known: outside.Known) -> (u64, Vec<data.DeckhandRun>) needs { Rules, Saves } fails { data.Gone } {
+    known.started = [data.Agent { runtime: .Some(.T3), started_at: minutes_on(2), status: .Running, thread_id: text_id("mate"), link: .Some("t3://mate") }]
+    let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
+    defer Shared.release_mutex<outside.Known>(move state)
+    let owner: Shared<std.sync.Mutex<Owner>> = Shared.new_mutex<Owner>(move o)
+    defer Shared.release_mutex<Owner>(move owner)
+    provide { files.NoNotes, Its(owner), ItsChairs(owner, .Nothing), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Shows(state), Offline, NoPocket, Ends(state), Notes(state) } {
+        let _ = carry_out(after)?
+        let asked: Vec<str> = Shared.with_mutex(state) { mut k => k.asked.clone() }
+        Shared.with_mutex(owner) { mut now => (asked.count({ line => line.starts_with("agents.start") }), runs_of(now)) }
+    }
+}
+
+test "a card that comes to the deckhand's column with a pull request gets it once, and its run has the thread" {
+    provide { Real } {
+        let o: Owner = yard("one")?
+        let Done { answers, after } = o.act_all([to_review("a", FIRST)], minutes_on(1))
+        assert answers[0].is_ok() && deckhand_errands(after) == 1 && !after.filter({ e => e.command is .Crew(.Deckhand { .. }) })[0].by_user
+        // It is in the file before anything is done outside.
+        let saved: Vec<data.DeckhandRun> = [r.value.clone() for r in opened("two")?.boards.value.cards[0].value.deckhand_runs]
+        assert saved.len() == 1 && saved[0].state == .Starting && saved[0].arrived == minutes_on(1)
+        // Whatever else happens to the card meanwhile, nothing more is owed.
+        assert deckhand_errands(o.act_all([data.Ask { change: "b", by: .User, command: .Card(.Edit { card: FIRST, edits: [.Notes("Look at the roses.")] }) }], minutes_on(1)).after) == 0
+        let (starts, runs): (u64, Vec<data.DeckhandRun>) = sails(move o, after, outside.Known {})?
+        assert starts == 1 && runs.len() == 1 && runs[0].state == .Started && runs[0].thread is .Some(t) && t.value.thread_id == text_id("mate") && t.value.link == .Some("t3://mate")
+        // The second card has no pull request, so it gets none; the card's own agent is as it was.
+        let next: Owner = yard("three")?
+        assert deckhand_errands(next.act_all([to_review("c", base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 2 } })], minutes_on(3)).after) == 0
+        assert next.boards.value.cards[0].value.agent is .Some(a) && a.value.thread_id == text_id("card")
+        // Out and back is another arrival.
+        assert deckhand_errands(next.act_all([to_doing("d")], minutes_on(4)).after) == 0
+        assert deckhand_errands(next.act_all([to_review("e", FIRST)], minutes_on(5)).after) == 1 && runs_of(next).len() == 2
+    }
+}
+
+test "after an engine that ended while a deckhand was coming aboard, the next starts nothing by itself and the run says so" {
+    provide { Real } {
+        let o: Owner = yard("one")?
+        assert deckhand_errands(o.act_all([to_review("a", FIRST)], minutes_on(1)).after) == 1
+        // That engine ends here. The next one finds the run starting, calls it left, and owes nothing.
+        let next: Owner = yard("two")?
+        let left: Vec<Errand> = next.say_left(minutes_on(2))
+        assert deckhand_errands(left) == 0 && runs_of(next).len() == 1 && runs_of(next)[0].state == .Left && runs_of(next)[0].why == .Some(data.DECKHAND_LEFT.clone())
+        assert deckhand_errands(next.act_all([data.Ask { change: "b", by: .User, command: .Card(.Edit { card: FIRST, edits: [.Notes("Again?")] }) }], minutes_on(3)).after) == 0
+        // And one more after it.
+        let last: Owner = yard("three")?
+        assert deckhand_errands(last.say_left(minutes_on(4))) == 0 && runs_of(last)[0].state == .Left
+        // A start that the errand of the engine before still brings is not done: the run isn't starting any more.
+        let old: Vec<Errand> = [Errand { command: .Crew(.Deckhand { card: FIRST, deckhand: MATE, arrived: minutes_on(1) }), by_user: false }]
+        let (starts, runs): (u64, Vec<data.DeckhandRun>) = sails(move last, old, outside.Known {})?
+        assert starts == 0 && runs[0].state == .Left
+    }
+}
+
+test "a deckhand that is switched off does nothing, and one that can't start says why on the card" {
+    provide { Real } {
+        let off: Owner = yard("one", false)?
+        assert deckhand_errands(off.act_all([to_review("a", FIRST)], minutes_on(1)).after) == 0 && runs_of(off).is_empty()
+    }
+    provide { Real } {
+        let o: Owner = yard("one")?
+        let after: Vec<Errand> = o.act_all([to_review("a", FIRST)], minutes_on(1)).after
+        let dark: outside.Failed = outside.Failed { fault: .NotReady, why: "T3 Code isn't running." }
+        let (_, runs): (u64, Vec<data.DeckhandRun>) = sails(move o, after, outside.Known { fails: [("agents.start", dark)] })?
+        assert runs.len() == 1 && runs[0].state == .Failed && runs[0].why == .Some("T3 Code isn't running.")
+    }
+}

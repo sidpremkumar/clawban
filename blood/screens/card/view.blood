@@ -28,7 +28,14 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
 
 priv fn draw_part(mut v: ui.View<In>, s: Screen, k: Known, i: u64, t: kit.Theme) {
     v.col("all", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-        match i { 0 => draw_head(mut v, s, k, t), 1 => draw_agent(mut v, s, k, t), 2 => draw_facts(mut v, s, k, t), 3 => draw_proof(mut v, s, k, t), 4 => draw_pulls(mut v, s.pulls, s.now, t), 5 => draw_notes(mut v, s, k, t), _ => draw_photos(mut v, s, k, t) }
+        match i {
+            0 => draw_head(mut v, s, k, t)
+            1 => {
+                draw_agent(mut v, s, k, t)
+                draw_runs(mut v, s, k, t)
+            }
+            2 => draw_facts(mut v, s, k, t), 3 => draw_proof(mut v, s, k, t), 4 => draw_pulls(mut v, s.pulls, s.now, t), 5 => draw_notes(mut v, s, k, t), _ => draw_photos(mut v, s, k, t)
+        }
     }
 }
 

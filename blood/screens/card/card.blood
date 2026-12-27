@@ -60,6 +60,8 @@ pub enum Out {
 
 pub enum In {
     Close, OpenIssue, ShowParent, EditTitle, Fold, ClearDue
+    /// The thread of the deckhand's run at that place among the card's.
+    OpenRun { ix: u64 }
     /// What was done in a native box, and that Tab came to it: `at` is 0 for the notes, 1 for an agent's extra instructions and 2 for the title.
     Typed { at: u64 = 0, heard: kit.composer.Heard }
     Focus { at: u64 }
@@ -489,6 +491,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             s.outs.push(.Close)
         }
         .OpenIssue => if data.issue_of(k.card) is .Some(link) && k.ticket_url() is .Some(url) { s.outs.push(.OpenIssue { name: link.value.identifier.clone(), url }) }
+        .OpenRun { ix } => if k.card.deckhand_runs.get_cloned(ix) is .Some(run) && run_link(run.value) is .Some(url) { s.outs.push(.Page { url }) }
         .ShowParent => if k.parent is .Some(row) { s.outs.push(.Show(row.id)) }
         .EditTitle => {
             let now = s.shown_title(k)

@@ -1,0 +1,44 @@
+/// Draws the group of the board's deckhands: each with its face, its name, whether it is on, the column it watches, what a card needs and
+/// what it is told.
+namespace screens.board_settings
+
+priv const HANDS_NOTE: str = "Deckhands come aboard by themselves: when a card reaches their column with what they need, each starts its own agent once, with your instructions and the card, where this board's agents work. They never move the card."
+priv const NO_PLACE: str = "Link a project or repo under Agents first. Deckhands start where this board's agents work."
+
+fn draw_hands(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let d = s.draft
+    kit.group(mut v, "deckhands", kit.GroupLook { title: "Deckhands", icon: "person.2", note: HANDS_NOTE }, t) { mut v =>
+        if !d.agents.on && d.was.t3.is_none() && d.was.rex.is_none() { draw_note(mut v, "place", NO_PLACE, t, .AmberText) }
+        for at in 0..d.hands.len() {
+            if at > 0 { kit.rule(mut v, "line-${d.hands[at].key}", t) }
+            draw_hand(mut v, s, at, t)
+        }
+        if d.hands.is_empty() { draw_note(mut v, "none", "None yet. A deckhand can review each card that comes to In Review with a PR, for instance.", t) }
+        v.row("buttons", ui.Box {}) { mut v =>
+            kit.button(mut v, "add", "Sign On a Deckhand", kit.ButtonLook { icon: "plus", disabled: d.hands.len() >= data.DECKHANDS_MOST || d.hand_columns().is_empty() }, t, .Hands { what: .Add })
+        }
+    }
+}
+
+priv fn draw_hand(mut v: ui.View<In>, s: Screen, at: u64, t: kit.Theme) {
+    let h = s.draft.hands[at]
+    let (hand, called) = (h.key, h.called())
+    let column: str = if h.column is .Some(id) && s.draft.hand_columns().find({ c => c.0 == id }) is .Some(c) { c.1.clone() } else { "Choose…" }
+    v.col("hand-$hand", ui.Box { gap: 6.0 }) { mut v =>
+        v.row("top", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            kit.deckhand_avatar(mut v, "face", called, h.seed, t.scaled(40.0), t)
+            v.col("name", ui.Box { w: .Fill }) { mut v => kit.field(mut v, "field", "Name of $called", h.name, kit.FieldLook { hint: "Name", invalid: h.name.value.trim() == "" }, t, { move what => In.Hands { what: .Name { hand, what: move what } } }) }
+            kit.icon_button(mut v, "look", "New look for $called", "dice", kit.ButtonLook {}, t, .Hands { what: .Look { hand } })
+            kit.toggle(mut v, "on", "On", kit.ToggleLook { on: h.on }, t, .Hands { what: .On { hand } })
+            kit.icon_button(mut v, "remove", "Let $called go", "minus", kit.ButtonLook { kind: .Danger }, t, .Hands { what: .Remove { hand } })
+        }
+        v.row("when", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            v.text("is", "When a card comes to", t.words(mut v, .Body, .TextDim))
+            kit.menu_button(mut v, "column", "Column that $called watches", column, kit.pt(t.scaled(CHOICE)), s.layers, t, { what => In.Menu { menu: .HandColumn { hand }, what } })
+        }
+        kit.segmented(mut v, "needs", "What a card needs for $called", NEEDS, h.needs, t, { pick => In.Hands { what: .Needs { hand, pick } } })
+        kit.field(mut v, "label", "Label a card needs for $called", h.label, kit.FieldLook { hint: "And this label (optional)" }, t, { move what => In.Hands { what: .Label { hand, what: move what } } })
+        kit.field(mut v, "words", "Instructions for $called", h.words, kit.FieldLook { hint: "What it does: review the PR and comment on GitHub, for instance" }, t, { move what => In.Hands { what: .Words { hand, what: move what } } })
+        if !h.on { draw_note(mut v, "off", "Switched off: no card gets it, and cards that come meanwhile don't get it later.", t) }
+    }
+}

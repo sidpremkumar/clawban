@@ -199,7 +199,8 @@ priv fn needs_a_hand(command: data.Command) -> Option<str> {
         .Crew(what) => match what {
             .Tell { .. } | .SendAgain { .. } | .SendInbox { .. } | .AskForCanvas { .. } | .Post { .. } => .Some("Only your own press sends that to an agent.")
             .Start { .. } | .Replace { .. } | .Review { .. } => .Some("Only your own press starts an agent.")
-            .Seat { .. } | .Reviewing { .. } | .Settle { .. } | .DropGivenUp { .. } | .FromBefore(_) | .NotifyUser { .. } => .Some(A_HAND)
+            .Seat { .. } | .Reviewing { .. } | .Settle { .. } | .DropGivenUp { .. } | .FromBefore(_) | .NotifyUser { .. } | .Deckhanded { .. } => .Some(A_HAND)
+            .Deckhand { .. } => .Some("Only your own press starts an agent.")
         }
         .Mission(what) => match what {
             .Approve { .. } | .SendBack { .. } | .ResolveAmendment { .. } | .Continue { .. } | .FinishAnyway { .. } => .Some("Only your own press approves a plan.")
@@ -299,6 +300,7 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
         } else { false }
         if is_spoilt { continue }
         o.leave_out(mut next.value)
+        o.claim_deckhands(mut next, mut after, at)
         o.note_starts(mut next, after, asks, answers, at)
         if next == o.boards {
             // What a rule left out it says also when that was all.
@@ -639,7 +641,7 @@ pub fn is_outside(command: data.Command) -> bool {
     match command {
         .Agent(what) => !(what is .ResetLoop { .. })
         .App(_) | .Journal(_) => true
-        .Crew(what) => what is .Start { .. } || what is .Replace { .. } || what is .Review { .. } || what is .Settle { .. } || what is .Tell { .. } || what is .NotifyUser { .. }
+        .Crew(what) => what is .Start { .. } || what is .Replace { .. } || what is .Review { .. } || what is .Settle { .. } || what is .Tell { .. } || what is .NotifyUser { .. } || what is .Deckhand { .. }
         .Pull(what) => what is .Act { .. }
         // By name, so that a new one doesn't pass for a change of the boards unseen.
         .Card(what) => match what {
