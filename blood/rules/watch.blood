@@ -46,6 +46,7 @@ priv fn watcher(boards: data.Workspace, id: base.Id<base.of.Board>, named: Optio
     let of_board: base.Id<base.of.Board> = id
     match by {
         .CardAgent { .. } => fail no("Only a board's coordinators watch pull requests. A card's agent sees its own.")
+        .Harbour => fail no("The Harbour Master doesn't watch pull requests: the board's captain does.")
         .Captain { board } => { of_board = board; seats = [.Captain] }
         .Minion { board } => { of_board = board; seats = [.Minion] }
         .MissionMate { board, mission } => { of_board = board; seats = [.MissionMate(mission)] }

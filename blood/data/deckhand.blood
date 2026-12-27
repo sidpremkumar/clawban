@@ -1,0 +1,191 @@
+/// Deckhands: helpers the user signs on for one board. Each watches one column, and when a card comes there and has what the
+/// deckhand needs, it comes aboard once: a thread of its own in T3 Code or Rex with the user's instructions and the card.
+///
+/// A deckhand is never the card's own agent, so it moves no card, and a card's agent goes on as it was.
+///
+/// Once for each arrival, also after a restart: the card keeps when it came to its column (`Card.arrived`), and in the same save
+/// that a deckhand is due the card gets its `DeckhandRun`, still `Starting`. Only after that save does the engine start the thread,
+/// and nothing starts a run again that the card has. An engine that ended in between leaves a run `Starting`, which the next one
+/// calls `Left`: it may be running, so the user looks.
+namespace data
+
+/// How many a board may have, and how many runs a card keeps.
+pub const DECKHANDS_MOST: u64 = 12
+pub const RUNS_KEPT: u64 = 20
+/// How long a deckhand's name, its label and its instructions may be, in letters.
+pub const DECKHAND_NAME_MOST: u64 = 40
+pub const DECKHAND_LABEL_MOST: u64 = 60
+pub const DECKHAND_WORDS_MOST: u64 = 8000
+
+/// They start agents by themselves, so there is an end to it: how often one comes aboard the same card within a day, as when a card goes
+/// round and round, and how many come aboard on one board within an hour, as when a sync brings many cards at once.
+pub const DECKHAND_LAPS: u64 = 3
+pub const DECKHAND_RUSH: u64 = 10
+pub const DECKHAND_LAPPED: str = "It came aboard this card ${DECKHAND_LAPS} times within a day already, so Clawban held it back."
+pub const DECKHAND_RUSHED: str = "${DECKHAND_RUSH} deckhands came aboard on this board within an hour, so Clawban held this one back. Take the card out of the column and back to have it come."
+
+/// What a run that the engine before didn't finish starting says.
+pub const DECKHAND_LEFT: str = "Clawban ended while this deckhand was coming aboard. It may be running all the same, so look before you start another."
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Deckhand {
+    /// The column it watches.
+    @std.Json(rename: "columnID") pub column: base.Id<base.of.Column>
+    pub id: base.Id<base.of.Deckhand>
+    /// What its agent is told, before the card.
+    pub instructions: str = ""
+    /// A label the card has to have, in any case. `.None` for any.
+    @std.Json(omit_empty: true) pub label: Option<str> = .None
+    /// Its model in T3 Code; `.None` takes that of the board's agents.
+    @std.Json(omit_empty: true) pub model: Option<json.Kept<T3Model>> = .None
+    pub name: str
+    /// `.Some(true)`: the card needs a pull request that isn't closed; `.Some(false)`: it needs none; `.None`: either.
+    @std.Json(omit_empty: true) pub needs_pull: Option<bool> = .None
+    /// Switched off, it does nothing, and no card that comes meanwhile is owed a run.
+    pub on: bool = true
+    /// Its command line and model in Rex; `.None` takes that of the board's agents.
+    @std.Json(omit_empty: true) pub rex: Option<json.Kept<RexChoice>> = .None
+    /// Another look of its avatar for the same name.
+    pub seed: u32 = 0
+    /// Since when it watches as it does now: only a card that came after this is owed a run. The rules set it.
+    pub since: base.Moment
+}
+
+/// What Board Settings sends: `id` is `.None` for a new one. The rules say `since`.
+@derive(std.Json, Eq) pub struct DeckhandDraft {
+    pub id: Option<base.Id<base.of.Deckhand>> = .None
+    pub name: str
+    pub column: base.Id<base.of.Column>
+    pub instructions: str = ""
+    pub label: Option<str> = .None
+    pub needs_pull: Option<bool> = .None
+    pub on: bool = true
+    pub seed: u32 = 0
+    pub model: Option<T3Model> = .None
+    pub rex: Option<RexChoice> = .None
+}
+
+pub fn Deckhand.draft(d: Deckhand) -> DeckhandDraft {
+    DeckhandDraft {
+        id: .Some(d.id), name: d.name.clone(), column: d.column, instructions: d.instructions.clone(), label: d.label.clone(), needs_pull: d.needs_pull, on: d.on, seed: d.seed
+        model: if d.model is .Some(m) { .Some(m.value.clone()) } else { .None }, rex: if d.rex is .Some(r) { .Some(r.value.clone()) } else { .None }
+    }
+}
+
+/// The column a card is in, and since when.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub struct Arrival { pub at: base.Moment, @std.Json(rename: "columnID") pub column: base.Id<base.of.Column> }
+
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum RunState {
+    /// Claimed in the file; the engine is starting its thread.
+    Starting
+    /// Its thread is there.
+    Started
+    /// It didn't start, and `why` says why.
+    Failed
+    /// An engine ended while it was starting.
+    Left
+}
+
+/// A deckhand that came aboard a card, for one arrival of the card at its column.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct DeckhandRun {
+    /// The arrival it is for: `Arrival.at`.
+    pub arrived: base.Moment
+    @std.Json(rename: "columnID") pub column: base.Id<base.of.Column>
+    @std.Json(rename: "deckhandID") pub deckhand: base.Id<base.of.Deckhand>
+    /// Its name and look as they were then, for a deckhand that was renamed or let go since.
+    pub name: str
+    pub seed: u32 = 0
+    pub started_at: base.Moment
+    pub state: RunState
+    @std.Json(omit_empty: true) pub thread: Option<json.Kept<Coordinator>> = .None
+    @std.Json(omit_empty: true) pub why: Option<str> = .None
+}
+
+/// A deckhand that is owed a run now, and that the card has as `Starting` already.
+@derive(Copy, Eq) pub struct Boarding { pub card: base.Id<base.of.Card>, pub deckhand: base.Id<base.of.Deckhand>, pub arrived: base.Moment }
+
+/// Whether the card has what the deckhand needs, besides its column.
+pub fn Deckhand.takes(d: Deckhand, card: Card) -> bool {
+    if d.needs_pull is .Some(needs) && has_pull(card) != needs { return false }
+    let .Some(label) = d.label else { return true }
+    let wanted: str = std.text.ascii_lower_str(label.trim())
+    wanted.is_empty() || card.labels.any({ one => std.text.ascii_lower_str(one.trim()) == wanted })
+}
+
+/// A pull request of its agent's that isn't closed.
+pub fn has_pull(card: Card) -> bool {
+    let .Some(agent) = card.agent else { return false }
+    agent.value.pull_requests.any({ p => p.value.state != .Some(.Closed) })
+}
+
+/// When the card came to the column it is in, as well as can be said for one whose arrival nobody noted: its last move there, else when
+/// it was made. Both lie before any deckhand that is signed on now.
+priv fn guessed(card: Card, board: Board) -> base.Moment {
+    let .Some(moved) = card.last_move else { return card.created_at }
+    let name: Option<str> = if board.columns.find({ c => c.value.id == card.column_id }) is .Some(c) { .Some(c.value.name.clone()) } else { .None }
+    if name == .Some(moved.value.to.clone()) { moved.value.at } else { card.created_at }
+}
+
+/// Notes where each card of a board with deckhands came, and claims a run for each deckhand that is owed one now: the card is in its
+/// column, it came there after the deckhand was switched on as it is, it has what the deckhand needs, and no run of that deckhand is
+/// there for that arrival. A card the user handles themselves, or that is being deleted, gets none, and a board that is completed neither.
+/// One over `DECKHAND_LAPS` or `DECKHAND_RUSH` is noted as `Failed` with why, and isn't started. Gives the claimed ones, for the engine to
+/// start once this is saved.
+pub fn Workspace.board_deckhands(mut boards: Workspace, at: base.Moment) -> Vec<Boarding> {
+    let out: Vec<Boarding> = []
+    for b in 0..boards.boards.len() {
+        // This is asked after every change, and most boards have none.
+        if boards.boards[b].value.deckhands.is_empty() || boards.boards[b].value.completed_at.is_some() { continue }
+        let board: Board = boards.boards[b].value.clone()
+        let hands: Vec<Deckhand> = [d.value.clone() for d in board.deckhands]
+        let hour: u64 = 0
+        for card in boards.cards { if card.value.board_id == board.id { hour += card.value.deckhand_runs.count({ r => r.value.came_since(at.minus(base.Span.hours(1))) }) } }
+        for i in 0..boards.cards.len() {
+            if boards.cards[i].value.board_id != board.id { continue }
+            let card: Card = boards.cards[i].value.clone()
+            let arrival: Arrival = match card.arrived {
+                .Some(was) if was.value.column == card.column_id => was.value
+                .Some(_) => Arrival { at, column: card.column_id }
+                .None => Arrival { at: guessed(card, board), column: card.column_id }
+            }
+            let is_noted: bool = if card.arrived is .Some(was) { was.value == arrival } else { false }
+            if !is_noted { boards.cards[i].value.arrived = .Some(json.keep(arrival)) }
+            if card.pending_archive || (card.hands_off ?? false) { continue }
+            for d in hands {
+                if !d.on || d.column != arrival.column || arrival.at.ms <= d.since.ms || !d.takes(card) || card.run_of(d.id, arrival.at).is_some() { continue }
+                let laps: u64 = card.deckhand_runs.count({ r => r.value.deckhand == d.id && r.value.came_since(at.minus(base.Span.days(1))) })
+                let held: Option<str> = if laps >= DECKHAND_LAPS { .Some(DECKHAND_LAPPED.clone()) } else if hour >= DECKHAND_RUSH { .Some(DECKHAND_RUSHED.clone()) } else { .None }
+                if held.is_none() {
+                    hour += 1
+                    out.push(Boarding { card: card.id, deckhand: d.id, arrived: arrival.at })
+                }
+                boards.cards[i].value.deckhand_runs.push(json.keep(DeckhandRun { arrived: arrival.at, column: arrival.column, deckhand: d.id, name: d.name.clone(), seed: d.seed, started_at: at, state: if held.is_some() { .Failed } else { .Starting }, why: held }))
+            }
+            let runs: u64 = boards.cards[i].value.deckhand_runs.len()
+            if runs > RUNS_KEPT { boards.cards[i].value.deckhand_runs = boards.cards[i].value.deckhand_runs[runs - RUNS_KEPT..].to_vec() }
+        }
+    }
+    out
+}
+
+/// Whether an agent was started for it, or may have been, after that moment.
+priv fn DeckhandRun.came_since(run: DeckhandRun, then: base.Moment) -> bool { run.state != .Failed && run.started_at.ms > then.ms }
+
+/// Says of each run that is still starting that the engine before ended meanwhile. Only an engine that hasn't started any itself calls
+/// this. Whether anything changed.
+pub fn Workspace.deckhands_left(mut boards: Workspace) -> bool {
+    let changed: bool = false
+    for card in mut boards.cards {
+        for run in mut card.value.deckhand_runs {
+            if run.value.state != .Starting { continue }
+            run.value.state = .Left
+            run.value.why = .Some(DECKHAND_LEFT.clone())
+            changed = true
+        }
+    }
+    changed
+}
+
+/// The run of that deckhand for that arrival, by its place among the card's.
+pub fn Card.run_of(card: Card, deckhand: base.Id<base.of.Deckhand>, arrived: base.Moment) -> Option<u64> {
+    card.deckhand_runs.find_index({ r => r.value.deckhand == deckhand && r.value.arrived == arrived })
+}

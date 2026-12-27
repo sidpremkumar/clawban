@@ -1,0 +1,86 @@
+/// A card's photos: read from the file the user picked, saved in `photos` in the same save as the boards, and taken away once no card has them.
+namespace engine
+
+bundle Photographs = { std.sys.Host, files.NoNotes, rules.Rules, NoMissions, Syncs, Plain, OnThisMac, Ahead }
+
+priv fn photo_from(change: str, path: str) -> data.Ask { data.Ask { change: change.clone(), by: .User, command: .Card(.Edit { card: FIRST, edits: [.PhotoFrom { path: path.clone() }] }) } }
+priv fn photo_out(change: str, name: str) -> data.Ask { data.Ask { change: change.clone(), by: .User, command: .Card(.Edit { card: FIRST, edits: [.RemovePhoto(name.clone())] }) } }
+/// The names in `photos`.
+priv fn photo_files(home: str) -> Vec<str> needs { std.sys.Fs } { (std.sys.Fs.list("$home/photos") ?? []).map({ e => e.name.clone() }) }
+priv fn photos_of(o: Owner) -> Vec<data.Photo> { [one.value.clone() for one in o.boards.value.cards[0].value.photos] }
+
+test "a photo is saved beside the boards in their save, opens again with them, and its file goes with it" {
+    provide { Photographs } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (home, file): (str, str) = (dir.join("home")?, dir.join("shed plan.png")?)
+        std.sys.Fs.write(file, PNG[..].to_vec())?
+        let o: Owner = Owner.new("one", home, std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: AT, zone_minutes: 0 })?
+        let _ = o.act(photo_from("a", file), AT)?
+        let photos: Vec<data.Photo> = photos_of(o)
+        assert photos.len() == 1 && photos[0].name == "shed plan.png" && photos[0].added_at == AT
+        let name: str = photos[0].file_name.clone()
+        assert name.starts_with("${FIRST.text()}-") && name.ends_with(".png") && photo_files(home) == [name.clone()]
+        assert std.sys.Fs.read("$home/photos/$name")? == PNG[..].to_vec()
+        // The board's file has only its name, beside what this build doesn't know of the card.
+        let saved: str = std.sys.Fs.read_text("$home/$FILE")?
+        assert saved.contains("\"fileName\":\"$name\"") && saved.contains("\"fromTheFuture\":{\"kept\":true}")
+        // The same change again reads nothing anew, and a second photo comes after the first.
+        let _ = o.act(photo_from("a", file), AT)?
+        let _ = o.act(photo_from("b", file), AT)?
+        assert photos_of(o).len() == 2 && photos_of(o)[0].file_name == name && photo_files(home).len() == 2
+        // A board saved with photos opens again with them.
+        let again: Owner = Owner.new("two", home, std.json.decode<json.Kept<data.Workspace>>(saved)?, data.Settings {}, data.Seen { at: AT, zone_minutes: 0 })?
+        assert photos_of(again) == [photos[0].clone()]
+        let _ = o.act(photo_out("c", name), AT)?
+        assert photos_of(o).len() == 1 && photos_of(o)[0].file_name != name && photo_files(home) == [photos_of(o)[0].file_name.clone()]
+        // The file names it only in the list of what goes, until the next save.
+        let read: json.Kept<data.Workspace> = std.json.decode<json.Kept<data.Workspace>>(std.sys.Fs.read_text("$home/$FILE")?)?
+        assert !read.value.cards[0].value.photos.any({ one => one.value.file_name == name })
+        // A card that goes takes its photos with it.
+        let _ = o.act(data.Ask { change: "d", by: .User, command: .Card(.Delete { card: FIRST }) }, AT)?
+        assert o.boards.value.cards.len() == 1
+        assert photo_files(home).is_empty()
+    }
+}
+
+test "a photo that can't be used refuses the whole command, and nothing is written" {
+    provide { Photographs } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home: str = dir.join("home")?
+        let o: Owner = Owner.new("one", home, std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: AT, zone_minutes: 0 })?
+        let _ = o.act(asking("x", "Mow"), AT)?
+        let (saved, boards): (str, json.Kept<data.Workspace>) = (std.sys.Fs.read_text("$home/$FILE")?, o.boards.clone())
+        let big: Vec<u8> = Vec.zeroed_u8(data.MOST_PHOTO + 1)
+        for i in 0..PNG.len() { big[i] = PNG[i] }
+        for (name, bytes) in [("text", std.bytes.of_str("<svg/>")), ("empty", []), ("big", big), ("good", PNG[..].to_vec())] { std.sys.Fs.write(dir.join(name)?, bytes)? }
+        // Larger than an icon may be, and still a photo.
+        let large: Vec<u8> = Vec.zeroed_u8(data.MOST_PICTURE * 2)
+        for i in 0..PNG.len() { large[i] = PNG[i] }
+        assert photo_kind(large)? == "png"
+        for (name, says) in [
+            ("missing", "There is no such picture."), ("empty", "The photo is empty, so it wasn't added.")
+            ("big", "The photo is over 20 MB, so it wasn't added. Make it smaller first."), ("text", "That is no PNG, JPEG, GIF, WebP or HEIC photo, so it wasn't added.")
+        ] {
+            let said: str = why(try o.act(photo_from(name, dir.join(name)?), AT))
+            assert said == says
+        }
+        // With a good one beside a bad one, neither is added.
+        let both: data.Ask = data.Ask { change: "both", by: .User, command: .Card(.Edit { card: FIRST, edits: [.PhotoFrom { path: dir.join("good")? }, .PhotoFrom { path: dir.join("text")? }] }) }
+        assert why(try o.act(both, AT)) == "That is no PNG, JPEG, GIF, WebP or HEIC photo, so it wasn't added."
+        // Only the engine names a photo's file.
+        let named: data.Ask = data.Ask { change: "n", by: .User, command: .Card(.Edit { card: FIRST, edits: [.AddPhoto(data.Photo { added_at: AT, file_name: "a.png" })] }) }
+        assert why(try o.act(named, AT)) == "A photo comes from a file on this Mac: name its path."
+        assert o.boards == boards && std.sys.Fs.read_text("$home/$FILE")? == saved && photo_files(home).is_empty()
+    }
+}
+
+test "a photo is known by its first bytes, and an iPhone's HEIC is one too" {
+    let heic: Vec<u8> = [0, 0, 0, 24]
+    for b in std.bytes.of_str("ftypheic") { heic.push(b) }
+    for (bytes, kind) in [(PNG[..].to_vec(), "png"), ([255, 216, 255, 224], "jpg"), (std.bytes.of_str("GIF89a"), "gif"), (heic, "heic")] {
+        let found: str = photo_kind(bytes)?
+        assert found == kind
+    }
+}

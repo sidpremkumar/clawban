@@ -1,0 +1,172 @@
+/// When a deckhand is owed a run: once for each arrival, only with what it needs, and never while it is switched off.
+namespace data
+
+priv fn at(ms: i64) -> base.Moment { base.Moment { ms } }
+priv fn uuid<K>(n: u64) -> base.Id<K> { base.Id<K> { uuid: std.Uuid { hi: 9, lo: n } } }
+priv const BOARD: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 9, lo: 1 } }
+priv const DOING: base.Id<base.of.Column> = base.Id<base.of.Column> { uuid: std.Uuid { hi: 9, lo: 2 } }
+priv const REVIEW: base.Id<base.of.Column> = base.Id<base.of.Column> { uuid: std.Uuid { hi: 9, lo: 3 } }
+priv const CARD: base.Id<base.of.Card> = base.Id<base.of.Card> { uuid: std.Uuid { hi: 9, lo: 4 } }
+priv const LOOKER: base.Id<base.of.Deckhand> = base.Id<base.of.Deckhand> { uuid: std.Uuid { hi: 9, lo: 5 } }
+
+priv fn reviewer(since: i64) -> Deckhand { Deckhand { column: REVIEW, id: LOOKER, name: "Second Mate", needs_pull: .Some(true), since: at(since), instructions: "Review the pull request." } }
+
+priv fn pulled(card: Card, state: PrState) -> Card {
+    let pull: PullRequest = PullRequest { number: 7, state: .Some(state), url: "https://github.com/acme/garden/pull/7" }
+    Card { agent: .Some(json.keep(Agent { pull_requests: [json.keep(pull)], started_at: at(0), status: .Completed, thread_id: base.TextId<base.of.Thread> { text: "t-1" } })), ..card.clone() }
+}
+
+/// A board with Doing and In Review, one card in Doing made at 100, and the deckhands.
+priv fn yard(hands: Vec<Deckhand>) -> Workspace {
+    let columns: Vec<json.Kept<Column>> = [json.keep(Column { id: DOING, name: "Doing", role: .InProgress }), json.keep(Column { id: REVIEW, name: "In Review", role: .Review })]
+    let board: Board = Board { columns, created_at: at(0), id: BOARD, name: "Garden", sort_order: json.Order {}, deckhands: [json.keep(h.clone()) for h in hands] }
+    let card: Card = Card { board_id: BOARD, column_id: DOING, created_at: at(100), id: CARD, sort_order: json.Order {}, title: "Plant the beds", updated_at: at(100) }
+    Workspace { boards: [json.keep(board)], cards: [json.keep(card)] }
+}
+priv fn moved(mut boards: Workspace, to: base.Id<base.of.Column>) { boards.cards[0].value.column_id = to }
+priv fn runs(boards: Workspace) -> Vec<DeckhandRun> { [r.value.clone() for r in boards.cards[0].value.deckhand_runs] }
+
+test "a deckhand comes aboard once for each arrival at its column, also when its pull request comes later" {
+    let boards: Workspace = yard([reviewer(50)])
+    assert boards.board_deckhands(at(200)).is_empty() && boards.cards[0].value.arrived is .Some(a) && a.value == Arrival { at: at(100), column: DOING }
+    moved(mut boards, REVIEW)
+    // In Review without a pull request: nothing yet, but the arrival is noted.
+    assert boards.board_deckhands(at(300)).is_empty() && boards.cards[0].value.arrived is .Some(a) && a.value.at == at(300)
+    boards.cards[0].value = pulled(boards.cards[0].value, .Open)
+    let first: Vec<Boarding> = boards.board_deckhands(at(400))
+    assert first == [Boarding { card: CARD, deckhand: LOOKER, arrived: at(300) }]
+    assert runs(boards).len() == 1 && runs(boards)[0].state == .Starting && runs(boards)[0].name == "Second Mate" && runs(boards)[0].started_at == at(400)
+    // However often it is asked, and whatever became of the run.
+    assert boards.board_deckhands(at(500)).is_empty()
+    boards.cards[0].value.deckhand_runs[0].value.state = .Failed
+    assert boards.board_deckhands(at(600)).is_empty() && runs(boards).len() == 1
+    // Out and back in is another arrival.
+    moved(mut boards, DOING)
+    assert boards.board_deckhands(at(700)).is_empty()
+    moved(mut boards, REVIEW)
+    assert boards.board_deckhands(at(800)) == [Boarding { card: CARD, deckhand: LOOKER, arrived: at(800) }] && runs(boards).len() == 2
+}
+
+test "a deckhand takes only a card with what it needs" {
+    let cases: Vec<(Option<bool>, Option<str>, Option<PrState>, Vec<str>, bool)> = [
+        (.Some(true), .None, .None, [], false), (.Some(true), .None, .Some(.Open), [], true), (.Some(true), .None, .Some(.Merged), [], true), (.Some(true), .None, .Some(.Closed), [], false)
+        (.Some(false), .None, .None, [], true), (.Some(false), .None, .Some(.Open), [], false), (.None, .None, .None, [], true), (.None, .None, .Some(.Open), [], true)
+        (.None, .Some(" Needs-Review "), .None, ["needs-review"], true), (.None, .Some("needs-review"), .None, ["bug"], false), (.Some(true), .Some("bug"), .Some(.Open), ["Bug"], true)
+        (.None, .Some("  "), .None, [], true)
+    ]
+    for (needs_pull, label, state, labels, takes) in cases {
+        let boards: Workspace = yard([Deckhand { needs_pull, label: label.clone(), ..reviewer(50) }])
+        moved(mut boards, REVIEW)
+        if state is .Some(s) { boards.cards[0].value = pulled(boards.cards[0].value, s) }
+        boards.cards[0].value.labels = labels.clone()
+        std.test.assert_eq("${label ?? "-"} ${labels.len()}", boards.board_deckhands(at(300)).len(), if takes { 1 } else { 0 })
+    }
+}
+
+test "a deckhand that is switched off, or a card that was there before it, a hands-off one or one being deleted, gets nothing" {
+    let off: Workspace = yard([Deckhand { on: false, ..reviewer(50) }])
+    moved(mut off, REVIEW)
+    off.cards[0].value = pulled(off.cards[0].value, .Open)
+    assert off.board_deckhands(at(300)).is_empty() && runs(off).is_empty() && off.cards[0].value.arrived.is_some()
+    // Switched on later: the card came before that.
+    off.boards[0].value.deckhands[0].value.on = true
+    off.boards[0].value.deckhands[0].value.since = at(400)
+    assert off.board_deckhands(at(500)).is_empty()
+    // A card nobody noted is taken to have come when it moved there last, else when it was made.
+    let before: Workspace = yard([reviewer(1000)])
+    moved(mut before, REVIEW)
+    before.cards[0].value = pulled(before.cards[0].value, .Open)
+    before.cards[0].value.last_move = .Some(json.keep(CardMove { at: at(900), by: "you", from: "Doing", to: "In Review" }))
+    assert before.board_deckhands(at(1100)).is_empty() && before.cards[0].value.arrived is .Some(a) && a.value.at == at(900)
+    for (hands_off, deleted) in [(true, false), (false, true)] {
+        let boards: Workspace = yard([reviewer(50)])
+        moved(mut boards, REVIEW)
+        boards.cards[0].value = pulled(boards.cards[0].value, .Open)
+        boards.cards[0].value.hands_off = .Some(hands_off)
+        boards.cards[0].value.pending_archive = deleted
+        assert boards.board_deckhands(at(300)).is_empty() && runs(boards).is_empty()
+    }
+    // A board without deckhands notes nothing.
+    let plain: Workspace = yard([])
+    assert plain.board_deckhands(at(300)).is_empty() && plain.cards[0].value.arrived.is_none()
+}
+
+test "two deckhands on one column each come once, and a card keeps its last runs" {
+    let other: Deckhand = Deckhand { id: uuid<base.of.Deckhand>(6), name: "Bilge Pump", needs_pull: .None, ..reviewer(50) }
+    let boards: Workspace = yard([reviewer(50), other])
+    moved(mut boards, REVIEW)
+    boards.cards[0].value = pulled(boards.cards[0].value, .Open)
+    assert boards.board_deckhands(at(300)).len() == 2 && boards.board_deckhands(at(301)).is_empty()
+    let day: i64 = base.Span.days(1).ms
+    for n in 1..=RUNS_KEPT {
+        moved(mut boards, DOING)
+        let _ = boards.board_deckhands(at(n.to_i64() * day))
+        moved(mut boards, REVIEW)
+        assert boards.board_deckhands(at(n.to_i64() * day + 500)).len() == 2
+    }
+    assert runs(boards).len() == RUNS_KEPT && runs(boards)[RUNS_KEPT - 1].arrived == at(RUNS_KEPT.to_i64() * day + 500)
+}
+
+test "after an engine that ended, a deckhand's run that was starting is left, and nothing is owed again" {
+    let boards: Workspace = yard([reviewer(50)])
+    moved(mut boards, REVIEW)
+    boards.cards[0].value = pulled(boards.cards[0].value, .Open)
+    assert boards.board_deckhands(at(300)).len() == 1
+    assert boards.deckhands_left() && !boards.deckhands_left()
+    assert runs(boards)[0].state == .Left && runs(boards)[0].why == .Some(DECKHAND_LEFT.clone())
+    assert boards.board_deckhands(at(400)).is_empty() && runs(boards).len() == 1
+}
+
+test "a board and a card from before deckhands read and are written as they were" {
+    let text: str = r#"{"columns":[],"createdAt":"2026-01-01T00:00:00.000Z","id":"00000000-0000-0009-0000-000000000001","name":"Garden","sortOrder":0}"#
+    let board: json.Kept<Board> = std.json.decode<json.Kept<Board>>(text)?
+    let once: str = std.json.encode<json.Kept<Board>>(board)
+    assert board.value.deckhands.is_empty() && !once.contains("deckhand") && std.json.encode<json.Kept<Board>>(std.json.decode<json.Kept<Board>>(once)?) == once
+    let card: Card = yard([]).cards[0].value.clone()
+    let written: str = std.json.encode<Card>(card)
+    assert !written.contains("arrived") && !written.contains("deckhand")
+    // And with them, back as they were.
+    let boards: Workspace = yard([reviewer(50)])
+    moved(mut boards, REVIEW)
+    boards.cards[0].value = pulled(boards.cards[0].value, .Open)
+    let _ = boards.board_deckhands(at(300))
+    let again: Workspace = std.json.decode<Workspace>(std.json.encode<Workspace>(boards))?
+    assert again == boards
+}
+
+/// The card goes out of the column and back in: how many deckhands that brings.
+priv fn round(mut boards: Workspace, then: i64) -> u64 {
+    moved(mut boards, DOING)
+    let _ = boards.board_deckhands(at(then))
+    moved(mut boards, REVIEW)
+    boards.board_deckhands(at(then + 1)).len()
+}
+
+test "a card that goes round and round gets a deckhand three times a day, and the one held back says why" {
+    let boards: Workspace = yard([Deckhand { needs_pull: .None, ..reviewer(50) }])
+    let hour: i64 = base.Span.hours(1).ms
+    for n in 0..DECKHAND_LAPS { assert round(mut boards, 1000 + n.to_i64() * hour) == 1 }
+    assert round(mut boards, 5 * hour) == 0 && round(mut boards, 6 * hour) == 0
+    let last: DeckhandRun = runs(boards)[4].clone()
+    assert last.state == .Failed && last.why == .Some(DECKHAND_LAPPED.clone()) && DECKHAND_LAPPED.contains("3 times")
+    // Asking again starts nothing for that arrival, and a day after the first one there is room again.
+    assert boards.board_deckhands(at(7 * hour)).is_empty() && round(mut boards, 25 * hour) == 1
+}
+
+test "a board that many cards come to at once gets ten deckhands within the hour, and a completed one none" {
+    let boards: Workspace = yard([Deckhand { needs_pull: .None, ..reviewer(50) }])
+    let card: Card = boards.cards[0].value.clone()
+    boards.cards = [json.keep(Card { id: uuid<base.of.Card>(100 + n), column_id: REVIEW, ..card.clone() }) for n in 0..DECKHAND_RUSH + 2]
+    let done: Workspace = boards.clone()
+    done.boards[0].value.completed_at = .Some(at(200))
+    assert done.board_deckhands(at(300)).is_empty() && done.cards[0].value.deckhand_runs.is_empty()
+    assert boards.board_deckhands(at(300)).len() == DECKHAND_RUSH
+    let held: Vec<DeckhandRun> = []
+    for c in boards.cards { for r in c.value.deckhand_runs { if r.value.state == .Failed { held.push(r.value.clone()) } } }
+    assert held.len() == 2 && held[0].why == .Some(DECKHAND_RUSHED.clone())
+    // The next hour has room, for a card that comes then.
+    boards.cards.push(json.keep(Card { id: uuid<base.of.Card>(200), column_id: REVIEW, created_at: at(400), ..card.clone() }))
+    assert boards.board_deckhands(at(500)).is_empty()
+    boards.cards.push(json.keep(Card { id: uuid<base.of.Card>(201), column_id: REVIEW, created_at: at(400), ..card }))
+    assert boards.board_deckhands(at(301 + base.Span.hours(1).ms)).len() == 1
+}

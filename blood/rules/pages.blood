@@ -52,7 +52,7 @@ priv fn boards_page(boards: data.Workspace, seen: data.Seen) -> data.BoardsPage 
     for board in move completed { sorted.push(board) }
     let sections: Vec<json.Kept<data.Section>> = boards.sections.clone()
     sections.sort_by { a, b => a.value.sort_order.value.cmp(b.value.sort_order.value) }
-    let page: data.BoardsPage = data.BoardsPage { sections: [section.value.clone() for section in sections] }
+    let page: data.BoardsPage = data.BoardsPage { sections: [section.value.clone() for section in sections], harbour: if boards.harbour is .Some(one) { .Some(one.value.clone()) } else { .None }, harbour_home: harbour_home(boards) }
     let (cards, known): (Map<str, Vec<u64>>, Map<str, data.Pull>) = (cards_by_board(boards), known_pulls(seen))
     let crew: Vec<(str, data.Coordinator)> = coordinators(boards)
     for board in sorted {

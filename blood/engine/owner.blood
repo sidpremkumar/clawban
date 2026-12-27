@@ -199,7 +199,8 @@ priv fn needs_a_hand(command: data.Command) -> Option<str> {
         .Crew(what) => match what {
             .Tell { .. } | .SendAgain { .. } | .SendInbox { .. } | .AskForCanvas { .. } | .Post { .. } => .Some("Only your own press sends that to an agent.")
             .Start { .. } | .Replace { .. } | .Review { .. } => .Some("Only your own press starts an agent.")
-            .Seat { .. } | .Reviewing { .. } | .Settle { .. } | .DropGivenUp { .. } | .FromBefore(_) | .NotifyUser { .. } => .Some(A_HAND)
+            .Seat { .. } | .Reviewing { .. } | .Settle { .. } | .DropGivenUp { .. } | .FromBefore(_) | .NotifyUser { .. } | .Deckhanded { .. } => .Some(A_HAND)
+            .Deckhand { .. } => .Some("Only your own press starts an agent.")
         }
         .Mission(what) => match what {
             .Approve { .. } | .SendBack { .. } | .ResolveAmendment { .. } | .Continue { .. } | .FinishAnyway { .. } => .Some("Only your own press approves a plan.")
@@ -299,6 +300,7 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
         } else { false }
         if is_spoilt { continue }
         o.leave_out(mut next.value)
+        o.claim_deckhands(mut next, mut after, at)
         o.note_starts(mut next, after, asks, answers, at)
         if next == o.boards {
             // What a rule left out it says also when that was all.
@@ -425,7 +427,10 @@ priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Sett
     while i < todo.len() {
         if i > MOST_FOLLOW { fail data.Refused { why: "That change brings about others without an end." } }
         // The rules allowed it, else it wouldn't follow.
-        let command: data.Command = if i > 0 && wanted(todo[i]) is .Some((board, path)) { moves.picture(board, path)? } else { todo[i].clone() }
+        let command: data.Command = if i > 0 && wanted(todo[i]) is .Some((board, path)) { moves.picture(board, path)? }
+            else if i > 0 && photo_wanted(todo[i]) is .Some((card, path)) { moves.photo(card, path, at)? } else { todo[i].clone() }
+        // Its file is the engine's to save.
+        if i == 0 && command is .Card(.Edit { edits, .. }) && edits.any({ edit => edit is .AddPhoto(_) }) { fail data.Refused { why: "A photo comes from a file on this Mac: name its path." } }
         // It would be remembered with the change, and nobody but the app knows it anyway.
         if command is .App(.Look { .. } | .Reread { .. } | .MorePulls { .. } | .Navigate { .. }) { fail data.Refused { why: "Only the app says what the user looks at." } }
         if i == 0 && command is .App(what) {
@@ -588,7 +593,7 @@ priv fn seat_as(by: data.Caller) -> Option<(base.Id<base.of.Board>, data.Seat)> 
         .Captain { board } => .Some((board, .Captain))
         .Minion { board } => .Some((board, .Minion))
         .MissionMate { board, mission } => .Some((board, .MissionMate(mission)))
-        .User | .Agent | .CardAgent { .. } | .Clawban => .None
+        .User | .Agent | .CardAgent { .. } | .Harbour | .Clawban => .None
     }
 }
 
@@ -636,7 +641,7 @@ pub fn is_outside(command: data.Command) -> bool {
     match command {
         .Agent(what) => !(what is .ResetLoop { .. })
         .App(_) | .Journal(_) => true
-        .Crew(what) => what is .Start { .. } || what is .Replace { .. } || what is .Review { .. } || what is .Settle { .. } || what is .Tell { .. } || what is .NotifyUser { .. }
+        .Crew(what) => what is .Start { .. } || what is .Replace { .. } || what is .Review { .. } || what is .Settle { .. } || what is .Tell { .. } || what is .NotifyUser { .. } || what is .Deckhand { .. }
         .Pull(what) => what is .Act { .. }
         // By name, so that a new one doesn't pass for a change of the boards unseen.
         .Card(what) => match what {

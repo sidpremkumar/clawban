@@ -229,7 +229,9 @@ static NSData *elsewhere(NSData *in, NSString *url) {
     const uint8_t *all = in.bytes;
     for (size_t i = 0, n; i + 8 <= in.length; i += n) {
         const char *kind = (const char *)all + i + 4;
-        n = ntohl(*(const uint32_t *)(all + i));
+        // A box can begin at any byte.
+        uint32_t size;
+        memcpy(&size, all + i, 4), n = ntohl(size);
         if (n < 8 || i + n > in.length) { [out appendBytes:all + i length:in.length - i]; break; }
         NSData *inner = [in subdataWithRange:NSMakeRange(i + 8, n - 8)];
         if (!memcmp(kind, "url ", 4) || !memcmp(kind, "alis", 4)) inner = address("\0\0\0\0", 4, url), kind = "url ";

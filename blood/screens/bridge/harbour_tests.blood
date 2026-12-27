@@ -1,0 +1,83 @@
+/// The Harbour Master beside the Bridge: its button, its start at the user's press, and the room it takes.
+namespace screens.bridge
+
+priv fn the_harbour() -> data.Harbour { data.Harbour { board: id(1), chat: data.Coordinator { started_at: base.Moment { ms: NOW }, thread_id: base.TextId { text: "t-harbour" } } } }
+
+/// A Bridge in a wide window, drawn where the window draws it, with or without a Harbour Master and a board for one.
+priv fn harboured(harbour: Option<data.Harbour>, home: Option<base.Id<base.of.Board>>, room: f32 = 1200.0) -> Rig {
+    let r = rig(one_of_each(), room)
+    r.a.s.beside = ui.key("window")
+    r.does({ mut s, mut _ =>
+        s.harbour_is(harbour, home)
+        s.sized(room)
+    })
+    r
+}
+priv fn Rig.press(mut r: Rig, what: In) { r.does({ mut s, mut cmds => s.on(what.clone(), mut cmds) }) }
+/// What it sent to start one: the board, and the command's number.
+priv fn Rig.starts(mut r: Rig) -> Vec<(base.Id<base.of.Board>, u64)> {
+    let out: Vec<(base.Id<base.of.Board>, u64)> = []
+    for one in std.mem.replace(mut r.a.s.outs, []) { if one is .Do { n, command: .Crew(.Review { board, with: .Harbour, text }), .. } && text.words() == "" { out.push((board, n)) } }
+    out
+}
+
+test "the Harbour Master's button opens its pane beside the list, and the first press starts one in the board the engine named" {
+    let r = harboured(.None, .Some(id(2)))
+    assert r.says().contains("Harbour Master") && !r.a.s.is_talking() && r.a.s.width == 1200.0
+    r.press(.Harbour)
+    assert r.a.s.is_talking() && r.a.s.harbour_wide() == HARBOUR_WIDE && r.a.s.width == 1200.0 - HARBOUR_WIDE
+    let first = r.starts()
+    assert first.len() == 1 && first[0].0 == id(2)
+    assert r.says().contains("Starting the Harbour Master")
+    // Not twice while that start is on its way.
+    r.press(.StartHarbour)
+    assert r.starts().is_empty()
+    // A refusal stands in the pane, with the button to try again.
+    assert r.a.s.went(first[0].1, .Refused(data.Refused { why: "T3 Code isn't running." }))
+    r.settle()
+    assert r.says().contains("T3 Code isn't running.") && r.says().contains("Start the Harbour Master")
+    r.press(.StartHarbour)
+    assert r.starts().len() == 1
+    // Once it is there, the window's chat is in its room.
+    r.does({ mut s, mut _ => s.harbour_is(.Some(the_harbour()), .Some(id(2))) })
+    assert r.a.s.harbour_talk() == .Some(base.TextId { text: "t-harbour" }) && r.says().contains("The window's chat") && !r.says().contains("Starting")
+    assert r.w.rect_of(r.a.s.room_id()) is .Some(room) && room.w > 0.0
+    // Hiding it gives the list its room back, and starts nothing.
+    r.press(.Harbour)
+    assert !r.a.s.is_talking() && r.a.s.harbour_talk().is_none() && r.a.s.width == 1200.0 && r.starts().is_empty()
+}
+
+test "one that is there is only shown, and without a board in T3 Code none can be started" {
+    let r = harboured(.Some(the_harbour()), .None)
+    r.press(.Harbour)
+    assert r.starts().is_empty() && r.a.s.harbour_talk() == .Some(base.TextId { text: "t-harbour" })
+    let none = harboured(.None, .None)
+    none.press(.Harbour)
+    assert none.starts().is_empty() && none.says().contains("Link one to a board in Board Settings first.")
+    none.press(.StartHarbour)
+    assert none.starts().is_empty()
+}
+
+test "a narrow window has no room for it beside the list" {
+    let r = harboured(.Some(the_harbour()), .Some(id(2)), 900.0)
+    r.press(.Harbour)
+    assert !r.a.s.is_talking() && r.a.s.harbour_talk().is_none() && r.a.s.width == 900.0
+}
+
+test "one whose thread T3 Code no longer has says so and can be started anew, and is itself again when the thread comes back" {
+    let r = harboured(.Some(the_harbour()), .Some(id(2)))
+    r.press(.Harbour)
+    r.does({ mut s, mut _ => s.harbour_hears(base.TextId { text: "t-other" }, true) })
+    assert r.says().contains("The window's chat")
+    r.does({ mut s, mut _ => s.harbour_hears(base.TextId { text: "t-harbour" }, true) })
+    assert r.says().contains("chat is gone") && r.says().contains("Start a New One") && !r.says().contains("The window's chat") && r.starts().is_empty()
+    r.does({ mut s, mut _ => s.harbour_hears(base.TextId { text: "t-harbour" }, false) })
+    assert r.says().contains("The window's chat")
+    r.does({ mut s, mut _ => s.harbour_hears(base.TextId { text: "t-harbour" }, true) })
+    r.press(.StartHarbour)
+    assert r.starts().len() == 1 && r.says().contains("Starting the Harbour Master")
+    let next = the_harbour()
+    next.chat.thread_id = base.TextId { text: "t-new" }
+    r.does({ mut s, mut _ => s.harbour_is(.Some(next.clone()), .Some(id(2))) })
+    assert r.a.s.harbour_talk() == .Some(base.TextId { text: "t-new" }) && r.says().contains("The window's chat")
+}

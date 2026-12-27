@@ -1,0 +1,117 @@
+/// A deckhand's face, made on this Mac from its name: one of the soft blocks under Clawban's claw, come alive, with two eyes, small feet
+/// and a colour, a shape, a mouth and a cap of its own. The same name and seed always give the same face, another seed another one.
+/// Nothing is fetched and nothing is kept: it is drawn anew from the name.
+namespace kit
+
+/// What a face is made of, each a number below the count of its kind: `AVATAR_COLOURS`, three kinds of corners, of eyes and of mouths, and
+/// four of caps (none, a sailor's cap, a knitted cap with a bobble, a scarf).
+@derive(Copy, Eq) pub struct Avatar { pub colour: u64, pub corners: u64, pub eyes: u64, pub mouth: u64, pub cap: u64 }
+
+/// The blocks' colours, as the icon has them and a few more, none of them the crew's four.
+pub const AVATAR_COLOURS: [Srgb; 8] = [
+    Srgb { r: 0.957, g: 0.494, b: 0.420 }, Srgb { r: 0.235, g: 0.722, b: 0.690 }, Srgb { r: 0.925, g: 0.475, b: 0.690 }, Srgb { r: 0.961, g: 0.643, b: 0.271 }
+    Srgb { r: 0.494, g: 0.816, b: 0.580 }, Srgb { r: 0.420, g: 0.690, b: 0.937 }, Srgb { r: 0.698, g: 0.561, b: 0.910 }, Srgb { r: 0.843, g: 0.733, b: 0.541 }
+]
+/// How many faces there are.
+pub const AVATAR_LOOKS: u64 = 8 * 3 * 3 * 3 * 4
+
+/// The ink of eyes and mouth, and of a cap's band: the deep violet of the icon's shadow.
+priv const AVATAR_INK: Srgb = Srgb { r: 0.169, g: 0.129, b: 0.251 }
+priv const AVATAR_WHITE: Srgb = Srgb { r: 0.988, g: 0.980, b: 0.996 }
+
+/// The face for a name, in any case and with spaces round it, and a seed.
+pub fn avatar_of(name: str, seed: u32) -> Avatar {
+    let n: u64 = 14_695_981_039_346_656_037
+    for b in std.bytes.of_str(std.text.ascii_lower_str(name.trim())) { n = std.u64.wrapping_mul(n ^ b.to_u64(), 1_099_511_628_211) }
+    n = std.u64.wrapping_mul(n ^ seed.to_u64(), 1_099_511_628_211)
+    // The low bits of such a hash change least, so they are mixed in from above.
+    n = std.u64.wrapping_mul(n ^ (n >> 29), 0xbf58_476d_1ce4_e5b9)
+    n = n ^ (n >> 32)
+    Avatar { colour: n % 8, corners: (n / 8) % 3, eyes: (n / 24) % 3, mouth: (n / 72) % 3, cap: (n / 216) % 4 }
+}
+
+pub fn Avatar.tint(a: Avatar) -> Srgb { AVATAR_COLOURS[a.colour] }
+
+/// What VoiceOver could say of it, as plain words. It is decorative where its name stands beside it.
+pub fn Avatar.words(a: Avatar) -> str {
+    let colour: str = ["coral", "teal", "pink", "orange", "mint", "sky blue", "lilac", "sand"][a.colour].clone()
+    let cap: str = ["", " in a sailor's cap", " in a knitted cap", " in a scarf"][a.cap].clone()
+    "A $colour block$cap"
+}
+
+/// Draws it in a square `side` points wide.
+pub fn deckhand_avatar<Msg>(mut v: ui.View<Msg>, key: str, name: str, seed: u32, side: f32, t: Theme) {
+    let a: Avatar = avatar_of(name, seed)
+    let tint: Srgb = a.tint()
+    let (wide, high): (f32, f32) = (side * 0.74, side * 0.62)
+    let (left, top): (f32, f32) = ((side - wide) / 2.0, side * 0.20)
+    let radius: f32 = high * [0.22f32, 0.34, 0.46][a.corners]
+    let edge: Srgb = tint.blended(AVATAR_INK, 0.35)
+    v.stack(key, ui.Box { w: pt(side), h: pt(side) }) { mut v =>
+        v.decorative()
+        // The block itself, a box of its own so that its corners are smooth.
+        v.col("block", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left, right: left, top, bottom: side - top - high } }) { mut v =>
+            v.row("body", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.laid(tint)), border_w: std.num.max(side / 40.0, 0.75), border: .Some(t.laid(edge)), radius }) }) { mut _v => }
+        }
+        v.canvas_static("face", ui.Size { w: side, h: side }) { mut c =>
+            let (ink, white, foot) = (t.laid(AVATAR_INK), t.laid(AVATAR_WHITE), t.laid(edge))
+            let middle: f32 = side / 2.0
+            // Two small feet under it.
+            let feet = ui.canvas.StrokeStyle { width: side * 0.09, ink: foot, caps: ui.CAP_ROUND }
+            for x in [middle - wide * 0.24, middle + wide * 0.24] { c.line(at(x - side * 0.04, top + high + side * 0.05), at(x + side * 0.04, top + high + side * 0.05), feet) }
+            // Eyes: round, wide, or half shut.
+            let (eye_y, apart): (f32, f32) = (top + high * 0.42, wide * 0.20)
+            for x in [middle - apart, middle + apart] {
+                match a.eyes {
+                    0 => spot(mut c, at(x, eye_y), side * 0.055, ink)
+                    1 => {
+                        spot(mut c, at(x, eye_y), side * 0.085, white)
+                        spot(mut c, at(x + side * 0.012, eye_y + side * 0.01), side * 0.045, ink)
+                    }
+                    _ => c.line(at(x - side * 0.05, eye_y), at(x + side * 0.05, eye_y), ui.canvas.StrokeStyle { width: side * 0.035, ink, caps: ui.CAP_ROUND })
+                }
+            }
+            // A smile, a small o, or a level line.
+            let mouth_y: f32 = top + high * 0.70
+            let line = ui.canvas.StrokeStyle { width: side * 0.03, ink, caps: ui.CAP_ROUND }
+            match a.mouth {
+                0 => c.arc(at(middle, mouth_y - side * 0.05), side * 0.07, 0.5236, 2.618, line)
+                1 => c.arc(at(middle, mouth_y), side * 0.03, 0.0, 6.2831855, line)
+                _ => c.line(at(middle - side * 0.05, mouth_y), at(middle + side * 0.05, mouth_y), line)
+            }
+            draw_cap(mut c, a, side, top, wide, tint, t)
+        }
+    }
+}
+
+/// What it wears on top, over the block's upper edge.
+priv fn draw_cap(mut c: ui.canvas.Ctx, a: Avatar, side: f32, top: f32, wide: f32, tint: Srgb, t: Theme) {
+    let middle: f32 = side / 2.0
+    let (ink, white) = (t.laid(AVATAR_INK), t.laid(AVATAR_WHITE))
+    match a.cap {
+        // A white sailor's cap with a dark band.
+        1 => {
+            c.line(at(middle - wide * 0.30, top + side * 0.005), at(middle + wide * 0.30, top + side * 0.005), ui.canvas.StrokeStyle { width: side * 0.10, ink: white, caps: ui.CAP_ROUND })
+            c.line(at(middle - wide * 0.30, top + side * 0.04), at(middle + wide * 0.30, top + side * 0.04), ui.canvas.StrokeStyle { width: side * 0.035, ink })
+        }
+        // A knitted cap in a darker shade, with a bobble.
+        2 => {
+            let knit: ui.Color = t.laid(tint.blended(AVATAR_INK, 0.55))
+            c.arc(at(middle, top + side * 0.06), wide * 0.22, 3.1415927, 6.2831855, ui.canvas.StrokeStyle { width: wide * 0.22, ink: knit })
+            spot(mut c, at(middle, top - side * 0.10), side * 0.05, white)
+        }
+        // A scarf round its middle, ends hanging to one side.
+        3 => {
+            let scarf: ui.Color = t.laid(AVATAR_COLOURS[(a.colour + 4) % 8])
+            let y: f32 = top + side * 0.50
+            c.line(at(middle - wide * 0.47, y), at(middle + wide * 0.47, y), ui.canvas.StrokeStyle { width: side * 0.07, ink: scarf })
+            c.line(at(middle + wide * 0.28, y), at(middle + wide * 0.34, y + side * 0.13), ui.canvas.StrokeStyle { width: side * 0.06, ink: scarf, caps: ui.CAP_ROUND })
+        }
+        _ => {}
+    }
+}
+
+/// A filled round point: a ring as thick as it is wide.
+priv fn spot(mut c: ui.canvas.Ctx, middle: ui.canvas.Pt, radius: f32, ink: ui.Color) {
+    c.arc(middle, radius / 2.0, 0.0, 6.2831855, ui.canvas.StrokeStyle { width: radius, ink })
+}

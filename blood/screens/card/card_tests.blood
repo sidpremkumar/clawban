@@ -131,11 +131,13 @@ fn Rig.outs(mut r: Rig) -> str {
             .Page { url } => out.push("page $url")
             .Pull { url } => out.push("pull $url")
             .Copy { text } => out.push("copy $text")
-            .Picture { .. } | .DropPicture { .. } => ()
             .Show(card) => out.push(if card == id(3) { "show 3" } else { "show" })
             .Say { text } => out.push("say $text")
             .Close => out.push("close")
             .Box { .. } => ()
+            .Picture { path } => out.push("picture $path")
+            .DropPicture { path } => out.push("drop picture $path")
+            .OpenPhoto { path } => out.push("open photo $path")
             .Ask(what) => r.reads.push(what.clone())
         }
     }

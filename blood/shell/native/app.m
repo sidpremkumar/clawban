@@ -109,6 +109,7 @@ void shell_rest(double from) {
 void shell_typing_gone(uint64_t host) { if (shell_window(host).isKeyWindow) shell_rest(up_for()); }
 void shell_rest_ends(void) { if (g_led.gone) g_led.typed = 0; }
 void shell_typing_back(uint64_t host) { if (shell_window(host).isKeyWindow) shell_rest_ends(); }
+void shell_typing_brought(uint64_t host) { if (shell_slot_typed(shell_window(host))) shell_typing_back(host); }
 uint64_t shell_typing(uint64_t host) { return shell_slot_typed(shell_window(host)); }
 
 static void look_whether_led(void) {

@@ -1,0 +1,50 @@
+/// A card's photos in the window: macOS's panel for them, their pixels from the shell, and Preview for one that is pressed.
+namespace mac
+
+priv fn Rig.photo_asks(mut r: Rig, mut reads: Map<str, u64>) -> Vec<str> {
+    let out: Vec<str> = []
+    for ask in shell.App.asks(mut r.a) {
+        match ask {
+            .Picture { id, path, .. } => { let _ = reads.insert(path.clone(), id); out.push("read $path") }
+            .DropPicture { id, .. } => out.push("drop $id")
+            .PickFiles { .. } => out.push("pick")
+            .OpenMedia { path } => out.push("open $path")
+            _ => ()
+        }
+    }
+    out
+}
+
+priv fn Rig.on_photos(mut r: Rig, move what: screens.card.In) { r.hear(.Card { what: .Page { what: move what } }) }
+
+test "a card's photos are read small from the data folder, open in macOS, and more come from the panel to that card alone" {
+    let r = on_board()
+    r.a.window.card.screen.photos_folder = "/made-up/data/photos"
+    r.opens_card(21)
+    let page = page_of(21, "Paint the pier")
+    page.card.photos = [json.keep(data.Photo { added_at: base.Moment { ms: 0 }, file_name: "pier-1.png", name: "Pier.png" })]
+    r.card(page)
+    let ids: Map<str, u64> = Map.new()
+    assert r.photo_asks(mut ids) == ["read /made-up/data/photos/pier-1.png"]
+    let id = ids.get_cloned_str("/made-up/data/photos/pier-1.png") ?? 0
+    r.shell_says(.Picture { win: .Main, id, image: ui.ImageId { raw: 3 }, w: 80, h: 60, ms: 0 })
+    assert r.a.window.card.screen.thumb("/made-up/data/photos/pier-1.png") == .Some((ui.ImageId { raw: 3 }, 80.0, 60.0))
+    r.on_photos(.OpenPhoto { name: "pier-1.png" })
+    assert r.photo_asks(mut ids) == ["open /made-up/data/photos/pier-1.png"]
+    let _ = r.commands()
+    r.on_photos(.AddPhotos)
+    assert r.photo_asks(mut ids) == ["pick"]
+    r.hear(.Files { paths: ["/made-up/new.png"] })
+    assert [one.1.clone() for one in r.commands()] == [data.Command.Card(.Edit { card: number(21), edits: [.PhotoFrom { path: "/made-up/new.png" }] })]
+    // Files picked for a chat afterwards never reach the card.
+    r.a.window.chats.picks_for = "some chat"
+    r.hear(.Files { paths: ["/made-up/other.png"] })
+    assert r.commands().is_empty()
+    // The page goes, and every picture that was read for it is let go of.
+    r.press("Close panel")
+    let left: Vec<str> = r.photo_asks(mut ids)
+    let last = ids.get_cloned_str("/made-up/data/photos/pier-1.png") ?? 0
+    assert left.contains("drop $id") && left.contains("drop $last") && left[left.len() - 1].starts_with("drop ")
+    r.hear(.Minute)
+    assert r.photo_asks(mut ids).is_empty()
+}

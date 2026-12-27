@@ -147,7 +147,7 @@ fn Window.new() -> Window {
     let side = sidebar.Sidebar.new(at.child("left").child("sidebar"), ui.key("mac").child("over").child("above"))
     side.on = .Home
     side.beside = at.child("rest").child("bar").child("nav").child("beside")
-    Window { side, home: AtHome.new(at), work: AtWork.new(at), memory: AtMemory.new(at), graph: AtGraph.new(at), command: AtCommand.new(), chats: Chats.new(panel.room_id()), cards: Cards.new(at), card: CardHere.new(at.child("rest").child("middle")), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), canvases: Canvases.new(), yard: new_yard(panel.at), workshop: WorkshopHere.new(at), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT), orders: [.Show([.Boards, .NeedsYou, .Connections, .Settings, .Before, .Health])] }
+    Window { side, home: AtHome.new(at), work: AtWork.new(at), memory: AtMemory.new(at), graph: AtGraph.new(at), command: AtCommand.new(), chats: Chats.new(panel.room_id()), cards: Cards.new(at), card: CardHere.new(at.child("rest").child("middle")), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), canvases: Canvases.new(), yard: new_yard(panel.at), workshop: WorkshopHere.new(at), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT).drawn_in(at.child("rest").child("middle")), orders: [.Show([.Boards, .NeedsYou, .Connections, .Settings, .Before, .Health])] }
 }
 
 /// Beside Home in the sidebar stands what waits on the user now, the same number as on the Dock and in the menu bar.
@@ -262,6 +262,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 w.show_boards()
                 w.queue.screen.has_boards(page.boards)
                 w.pulls.beside.has_boards(page.boards)
+                w.bridge.harbour_is(page.harbour.clone(), page.harbour_home)
             }
             .Connections(known) => {
                 w.asking.sees(w.services, known)
@@ -378,6 +379,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
 
 priv fn Window.chat_came(mut w: Window, read: data.Read, page: data.ChatPage) {
     w.chats.page(read, page)
+    w.bridge.harbour_hears(page.thread.id, page.thread.status is .Missing)
     w.panel.filled.retain { one => one.0 != page.thread.id }
     if page.filled is .Some(how) { w.panel.filled.push((page.thread.id.clone(), how)) }
 }
@@ -624,7 +626,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
                 if w.tryit.full { return draw_stage(w, t, mut v) }
                 if w.side.on is .Home { return draw_home(w, t, mut v) }
                 if w.side.on is .Work { return draw_work(w, t, mut v) }
-                if w.side.on is .Bridge { return v.scope("bridge", { move what: screens.bridge.In => Msg.Bridge { what: move what } }) { mut v => screens.bridge.draw(mut v, "all", w.bridge, t) } }
+                if w.side.on is .Bridge { return draw_bridge(w, t, mut v) }
                 if w.side.on is .Workshop { return draw_stage(w, t, mut v) }
                 if w.side.on is .Pulls { return draw_reviews(w, t, mut v) }
                 if w.side.on is .Graph { return draw_graph(w, t, mut v) }

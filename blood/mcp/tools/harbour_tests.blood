@@ -1,0 +1,44 @@
+namespace mcp.tools
+
+/// Garden and House, each with a captain.
+priv fn harboured() -> World {
+    let w: World = crewed()
+    w.boards[1].captain = a_seat("t-house")
+    w
+}
+priv fn harbour_says(w: World, tool: str, args: str, later: Vec<(data.Read, data.Page)> = []) -> Did {
+    let call: Call = a_call(tool, args, .Harbour, true)
+    call.thread = .Some(a_thread("t-harbour"))
+    let world: World = w.clone()
+    world.more = [a_chat("t-captain", .Idle)]
+    with_engine(world, call, data.Pretend {}, later)
+}
+
+test "the Harbour Master asks a captain and gets the answer back" {
+    let did: Did = harbour_says(harboured(), "ask_board_mate", r#"{"board":"garden","question":"Hi?"}"#, [a_chat("t-captain", .Idle, ["Two cards wait on review."])])
+    assert did.commands() == asked(.Captain)
+    assert did.words() == "\"Garden\"'s captain answered." && did.at("reply") == "Two cards wait on review." && did.at("asked") == "captain"
+}
+
+test "the Harbour Master hands work to the captains of two boards, and each is told at once" {
+    let w: World = harboured()
+    for (name, number, thread) in [("garden", GARDEN, "t-captain"), ("house", HOUSE, "t-house")] {
+        let did: Did = harbour_says(w, "tell_captain", "{\"board\":\"$name\",\"message\":\"Plan the spring work.\"}")
+        assert did.commands() == [.Crew(.Tell { board: n<base.of.Board>(number), seat: .Captain, card: .None, text: "Plan the spring work.", notes: [] })]
+        assert did.words().starts_with("Handed to the captain of ") && did.at("thread_id") == thread && did.waited_ms == 0
+    }
+}
+
+test "a board without a captain is the user's to man: nothing is sent, and nobody is started" {
+    let w: World = crewed()
+    for (tool, args) in [("tell_captain", r#"{"board":"house","message":"Go"}"#), ("ask_board_mate", r#"{"board":"house","question":"Hi?"}"#)] {
+        let did: Did = harbour_says(w, tool, args)
+        assert did.is_no("\"House\" has no captain, so nothing was sent. Tell the user they can start one in that board's captain panel")
+    }
+}
+
+test "only the Harbour Master hands a captain work" {
+    let args: str = r#"{"board":"garden","message":"Go"}"#
+    for by in roles(GARDEN) { assert does(crewed(), "tell_captain", args, by).is_no("clawban_tell_captain is for the Harbour Master.") }
+    assert does(crewed(), "tell_captain", args).is_no("clawban_tell_captain is for the Harbour Master.")
+}

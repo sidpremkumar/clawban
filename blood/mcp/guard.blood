@@ -19,7 +19,7 @@ pub fn may_use(known: data.Known, has_pane_token: bool, asked: Request, tools: V
     let name: str = if asked.tool.starts_with("clawban_") { asked.tool[8..].clone() } else { "" }
     let tool: Option<tables.Tool> = tools.find({ t => t.name == name })
     let who: tables.Who = if tool is .Some(row) { row.who } else { tables.Who {} }
-    if by != .Agent && who.interactive_only { fail Denied { reason: "interactive_only", why: "`${asked.tool}` is restricted to interactive callers." } }
+    if by != .Agent && who.interactive_only && !(by == .Harbour && who.harbour) { fail Denied { reason: "interactive_only", why: "`${asked.tool}` is restricted to interactive callers." } }
     let (role, may): (str, bool) = role_of(by, who)
     if is_confined && !may { fail Denied { reason: "role_allowlist", why: "Tool \"${asked.tool}\" is not allowed for role \"$role\"." } }
     if tool.is_none() { fail Denied { why: "Unknown tool \"${asked.tool}\". Call tools/list to see the clawban_* tools." } }
@@ -37,6 +37,7 @@ priv fn role_of(by: data.Caller, who: tables.Who) -> (str, bool) {
     match by {
         .Agent => ("interactive", true)
         .Captain { .. } => ("mate", who.captain), .MissionMate { .. } => ("mate", who.mate), .Minion { .. } => ("minion", who.minion), .CardAgent { .. } => ("card", who.card)
+        .Harbour => ("harbour", who.harbour)
         // Refused above.
         .User | .Clawban => ("", false)
     }

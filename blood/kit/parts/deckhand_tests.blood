@@ -1,0 +1,46 @@
+/// A deckhand's face comes from its name and seed alone, and draws within what a canvas takes.
+namespace kit
+
+test "the same name gives the same face in any case, and names and seeds give many" {
+    assert avatar_of("Second Mate", 0) == avatar_of("  second mate ", 0) && avatar_of("Second Mate", 3) == avatar_of("Second Mate", 3)
+    let names: Vec<str> = ["Second Mate", "Bilge Pump", "Quartermaster", "Cabin Boy", "Gull", "Barnacle", "Rigger", "Cook", "Swab", "Purser", "Helm", "Anchor"]
+    let faces: Vec<Avatar> = []
+    for name in names { for seed in 0..4u32 { if !faces.contains(avatar_of(name, seed)) { faces.push(avatar_of(name, seed)) } } }
+    assert faces.len() >= 40
+    // Every colour, corner, eye, mouth and cap turns up, and none past its count.
+    for (kinds, of) in [(8u64, 0u64), (3, 1), (3, 2), (3, 3), (4, 4)] {
+        let seen: Vec<u64> = []
+        for f in faces {
+            let n: u64 = [f.colour, f.corners, f.eyes, f.mouth, f.cap][of]
+            assert n < kinds
+            if !seen.contains(n) { seen.push(n) }
+        }
+        std.test.assert_eq("kind $of", seen.len(), kinds)
+    }
+    // Another seed is another face for a name, within a few tries.
+    let other: bool = false
+    for seed in 1..6u32 { if avatar_of("Second Mate", seed) != avatar_of("Second Mate", 0) { other = true } }
+    assert other && AVATAR_LOOKS == 864 && avatar_of("Gull", 0).words().starts_with("A ")
+}
+
+@derive(Copy) priv struct Faces { mode: Look, side: f32 }
+priv fn draw_faces(f: Faces, mut v: ui.View<u64>) {
+    let t = Theme.new(f.mode)
+    v.row("faces", ui.Box.fill()) { mut v =>
+        for seed in 0..8u32 { deckhand_avatar(mut v, "face-$seed", "Second Mate", seed, f.side, t) }
+    }
+}
+
+test "a face is drawn whole at every size, in both looks, and says nothing to VoiceOver by itself" {
+    for mode in [Look.Dark, .Light] {
+        for side in [16.0f32, 24.0, 40.0, 96.0] {
+            let w = ui.Scene.open<u64>(4096, 900.0, 200.0)
+            w.prefer(.Instant)
+            let _ = w.step_with(Faces { mode, side }, mut ui.FakeShell {}, ui.OutlineText {}, draw_faces)
+            assert !hands.CanvasUse.of(w).lost
+            let box: ui.Rect = w.rect_of(ui.key("faces").child("face-0")) ?? ui.Rect.zero()
+            assert box.w == side && box.h == side
+            assert !hands.nodes(w).any({ n => w.a11y.speak(n.id).contains("block") })
+        }
+    }
+}

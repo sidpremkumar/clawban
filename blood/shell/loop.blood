@@ -42,6 +42,8 @@ priv struct Pane<Win, Msg> {
     /// Whether they went elsewhere since the last frame, with a click, Escape or a pick, or pressed a key that may bring them on.
     left: bool = false
     moved: bool = false
+    /// Whether the field went with a Return or Tab of theirs, until the app's orders of that turn are done: one of them may bring a box.
+    led_on: bool = false
     /// How macOS was told to draw what it draws itself.
     look: Option<kit.Look> = .None
     /// The app no longer lists it. It isn't drawn any more, and `close_gone` closes it.
@@ -437,6 +439,7 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
             .Box { order: .Forget { path }, .. } => forget(path)
             .Box { win, slot, order } => {
                 if l.host_of(win) is .Some(host) { compose(host, slot, order) }
+                if order is .Focus { for p in mut l.panes { if p.win == win && !p.gone { p.brought() } } }
             }
             .Picture { win, id, path, most_w, most_h, moves } => {
                 if l.host_of(win) is .Some(host) { Native.picture_ask(host, id, std.bytes.of_str(path), most_w.to_u64(), most_h.to_u64(), if moves { 1 } else { 0 }) }
@@ -465,6 +468,7 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
             }
         }
     }
+    for p in mut l.panes { p.led_on = false }
 }
 
 /// Tells the app of the pictures that are ready, which Blood has by then.
@@ -536,15 +540,25 @@ priv fn Pane.notice_typing<Win, Msg>(mut p: Pane<Win, Msg>) needs { Native } {
     let from = std.mem.replace(mut p.at, at)
     let stays = p.typing && (at == from || from.is_none())
     p.lost = was && !stays && !p.left && (at.is_none() || !p.moved && !kit.is_there(p.scene, from))
-    p.left = false
-    p.moved = false
     if p.lost {
+        p.led_on = p.moved
         p.missing = from
         Native.typing_gone(host)
     } else if p.typing && at == p.missing && !at.is_none() {
         p.missing = ui.Id.none()
         Native.typing_back(host)
     }
+    p.left = false
+    p.moved = false
+}
+
+/// The app gave a box the keyboard, such as the one in a dialog that the user's Return opened. A native box gets it only after the frame in
+/// which the field before it went, so the keys were told to rest by then, but what they type now is meant for the box. When the field went by
+/// itself, the keys go on resting, whatever box the app brings.
+priv fn Pane.brought<Win, Msg>(mut p: Pane<Win, Msg>) needs { Native } {
+    if !p.led_on { return }
+    p.missing = ui.Id.none()
+    Native.typing_brought(p.shell.host_handle())
 }
 
 fn Pane.did<Win, Msg>(mut p: Pane<Win, Msg>, key: ui.KeyIn) {

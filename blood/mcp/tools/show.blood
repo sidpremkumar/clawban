@@ -66,6 +66,8 @@ const PARENT: str = "This card is a parent: the work happens on its subtasks and
     @std.Json(omit_empty: true) pr_labels: Option<Vec<str>> = .None
     @std.Json(omit_empty: true) due_date: Option<str> = .None
     @std.Json(omit_empty: true) notes: str = ""
+    /// What the user called the photos on the card, which only they add and remove, in Clawban.
+    @std.Json(omit_empty: true) photos: Vec<str> = []
     @std.Json(omit_empty: true) hands_off: Option<bool> = .None
     @std.Json(omit_empty: true) hands_off_note: Option<str> = .None
     @std.Json(omit_empty: true) auto_move: Option<bool> = .None
@@ -253,6 +255,7 @@ fn Call.card_info(call: Call, card: data.Card, board: data.Board, among: Vec<dat
         info.agent = .Some(call.agent_info(agent.value))
     }
     if card.t3 is .Some(own) { info.t3_project = .Some(own.value.project_title.clone()) }
+    info.photos = [if one.value.name == "" { one.value.file_name.clone() } else { one.value.name.clone() } for one in card.photos]
     info.parent = parent_info(card, board, among)
     info.subtasks = subtasks_info(card, board, among)
     info
