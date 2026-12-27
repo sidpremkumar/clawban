@@ -375,15 +375,15 @@ test "the captain's avatar is as the captain is, folded up where there is none, 
         assert r.avatar() == .Some((40.0, mood)) && r.says().contains("Captain: ")
     }
     assert !r.says().contains("vatar") && !r.w.wants_frame_now()
-    // The same in a theme with a look of its own.
+    // The same in a theme with a look of its own, which prints with one ink.
     for id in ["hemo", "blood"] {
         if kit.built_in_theme(id) is .Some(s) { r.a.t = kit.Theme.of(s.palette(.Dark)) }
         r.settle()
-        assert r.avatar() == .Some((40.0, 4.0))
+        assert r.avatar() == .Some((40.0, 9.0))
     }
     r.p = page()
     r.news()
-    assert r.avatar() == .Some((96.0, 4.0))
+    assert r.avatar() == .Some((96.0, 9.0))
 }
 
 test "without effects, or with more contrast, the panel is as it was before the avatar" {

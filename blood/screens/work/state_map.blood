@@ -8,7 +8,7 @@ namespace screens.work
 pub const STATES: [State; 4] = [.NeedsYou, .InProgress, .Planned, .Done]
 
 pub fn State.label(state: State) -> str { match state { .NeedsYou => "Needs you", .InProgress => "In progress", .Planned => "Planned", .Done => "Done" } }
-fn State.tone(state: State) -> kit.Tone { match state { .NeedsYou => .Amber, .InProgress => .Blue, .Planned => .TextFaint, .Done => .Green } }
+fn State.tone(state: State, t: kit.Theme) -> kit.Tone { match state { .NeedsYou => t.asking_tone(), .InProgress => .Blue, .Planned => .TextFaint, .Done => .Green } }
 
 /// Where something is. `pill` says what the state alone doesn't, such as that its agent stopped midway.
 @derive(Eq) pub struct Stands { pub state: State, pub pill: str = "" }

@@ -376,7 +376,7 @@ uint64_t shell_avatar_frames(void) { return g_frames; }
     NSTimer *_wakes;
     NSSize _size;
     Mood _mood;
-    bool _stopped, _drawn, _stale;
+    bool _stopped, _drawn, _stale, _inked;
 @public
     Pose _was, _is;
     double _since;
@@ -412,12 +412,14 @@ uint64_t shell_avatar_frames(void) { return g_frames; }
 - (void)drawWithRadius:(CGFloat)number {
     warm();
     Mood mood = (Mood)((int)number % MOODS);
+    // From MOODS on the theme prints with one ink, and it waits in that too, not in amber.
+    bool inked = (int)number >= MOODS;
     NSSize size = self.bounds.size;
-    if (_drawn && mood == _mood && NSEqualSizes(size, _size)) return;
+    if (_drawn && mood == _mood && inked == _inked && NSEqualSizes(size, _size)) return;
     if (!_drawn || mood != _mood) _was = _is, _since = CACurrentMediaTime();
     // The first picture of all has nothing to go over from.
     if (!_drawn) _since -= PUMPS;
-    _drawn = _stale = true, _mood = mood, _size = size;
+    _drawn = _stale = true, _mood = mood, _inked = inked, _size = size;
     [self go];
 }
 
@@ -482,6 +484,7 @@ uint64_t shell_avatar_frames(void) { return g_frames; }
     if (!frame) return;
     bool dark = [[self.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua];
     Look look = look_of(_is, _tone, dark, (float)side, (float)self.reach, (float)scale);
+    if (_inked) look.glow = simd_make_float4(tint(_tone).xyz, look.glow.w);
     id<MTLCommandBuffer> work = [g_queue commandBuffer];
     encode(work, frame.texture, &look);
     if (first) [work commit], [work waitUntilScheduled], [frame present];
