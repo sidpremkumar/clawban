@@ -200,7 +200,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         // How it went is said as for any other command.
         if w.canvases.sending == .Some(n) { w.canvases.sends(.None) }
         // The screen says it where the user pressed.
-        if w.screen_went(n, how) || w.home_went(n, how) || w.work_went(n, how) || w.memory_went(n, how) || w.command_went(n, how) || w.mission_went(n, how) || w.making_went(n, how) || w.finds_went(n, how) || w.prefs_went(n, how) || w.pulls_went(n, how) || w.board_prefs_went(n, how) { return .None }
+        if w.screen_went(n, how) || w.voice_went(n, how) || w.memory_went(n, how) || w.mission_went(n, how) || w.making_went(n, how) || w.finds_went(n, how) || w.prefs_went(n, how) || w.pulls_went(n, how) || w.board_prefs_went(n, how) { return .None }
     }
     if what is .Ended { n, how } {
         if w.gate.press == .Some(n) { w.gate.press = .None }
@@ -573,7 +573,14 @@ fn Window.menus(mut w: Window, mut out: Vec<shell.Ask<Win, Msg>>) {
 /// Where the user went, for `Fade`: a screen, or a board and what of it.
 fn Window.place(w: Window) -> str {
     if w.diagnosing.is_open() { return "diagnostics" }
-    match w.side.on { .Bridge => "bridge", .Pulls => "pulls", _ => if w.on is .Some(board) { "board ${board.text()} ${w.on_queue()} ${w.has_yard()}" } else { "" } }
+    if w.tryit.full { return "" }
+    match w.side.on {
+        .Home => "home"
+        .Work => "work"
+        .Bridge => "bridge"
+        .Pulls => "pulls"
+        _ => if w.on is .Some(board) { "board ${board.text()} ${w.on_queue()} ${w.has_yard()}" } else { "" }
+    }
 }
 
 fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
@@ -588,7 +595,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
             if older_line(w.before) is .Some(b) { draw_banner(b, t, mut v) }
             // The panel beside a board has its own, as it stays while the board turns.
             let (fade, plain) = (w.fade.style(w.place(), v.now_ns), ui.Style {})
-            let is_board = !w.diagnosing.is_open() && !(w.side.on is .Bridge | .Pulls) && !w.on_queue()
+            let is_board = !w.diagnosing.is_open() && !w.tryit.full && !(w.side.on is .Home | .Work | .Bridge | .Pulls | .Workshop) && !w.on_queue()
             // Only a width slides. If the places did too, a drawing meanwhile would have a panel trail behind the board's edge.
             v.row("middle", ui.Box { w: .Fill, h: .Fill, snap: true, style: v.style(if is_board { plain } else { fade }) }) { mut v =>
                 if w.diagnosing.is_open() { return draw_diagnostics(w, t, mut v) }
