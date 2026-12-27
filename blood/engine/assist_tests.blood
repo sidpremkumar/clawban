@@ -1,0 +1,73 @@
+namespace engine
+
+/// Fixed workspace for testing `assist_bar` without a full engine loop.
+layer FixedBoards(w: data.Workspace): data.Boards {
+    fn now() -> Option<Shared<data.Workspace>> fails { data.Gone } { .Some(Shared.new(w.clone())) }
+}
+
+priv fn assist_workspace() -> (data.Workspace, base.Id<base.of.Board>, base.Id<base.of.Column>, base.Id<base.of.Card>) {
+    let b_id: base.Id<base.of.Board> = base.Id.parse<base.of.Board>("00000000-0000-4000-8000-000000000011") ?? HOME
+    let col_todo: base.Id<base.of.Column> = base.Id.parse<base.of.Column>("00000000-0000-4000-8000-000000000021") ?? base.Id<base.of.Column> { uuid: HOME.uuid }
+    let col_done: base.Id<base.of.Column> = base.Id.parse<base.of.Column>("00000000-0000-4000-8000-000000000022") ?? base.Id<base.of.Column> { uuid: HOME.uuid }
+    let card_id: base.Id<base.of.Card> = base.Id.parse<base.of.Card>("00000000-0000-4000-8000-000000000031") ?? FIRST
+    let board = data.Board {
+        id: b_id, name: "Harbour", sort_order: json.Order {}, created_at: AT
+        columns: [
+            json.keep(data.Column { id: col_todo, name: "To Do", role: .Todo })
+            json.keep(data.Column { id: col_done, name: "Done", role: .Done })
+        ]
+    }
+    let card = data.Card {
+        id: card_id, board_id: b_id, column_id: col_todo, sort_order: json.Order {}, title: "Fix auth AKIAIOSFODNN7EXAMPLE", created_at: AT, updated_at: AT
+    }
+    (data.Workspace { boards: [json.keep(board)], cards: [json.keep(card)] }, b_id, col_todo, card_id)
+}
+
+test "assist_bar sends scrubbed workspace context to Haiku and validates returned ids" {
+    let (w, b_id, col_todo, card_id) = assist_workspace()
+    let fake_board: base.Id<base.of.Board> = base.Id.parse<base.of.Board>("00000000-0000-4000-8000-000000000099") ?? HOME
+    let fake_col: base.Id<base.of.Column> = base.Id.parse<base.of.Column>("00000000-0000-4000-8000-000000000098") ?? col_todo
+    let runs: Shared<std.sync.Mutex<Vec<outside.Run>>> = Shared.new_mutex<Vec<outside.Run>>([])
+    defer Shared.release_mutex<Vec<outside.Run>>(move runs)
+    let mac: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move mac)
+    provide { files.Fake, Titles, FixedBoards(w) } {
+        // Valid fenced add_card reply keeps real board & column ids.
+        let fenced = "```json\n{\"kind\":\"add_card\",\"title\":\"Fix sidebar flicker\",\"notes\":\"Check resize\",\"board_id\":\"${b_id.text()}\",\"column_id\":\"${col_todo.text()}\"}\n```"
+        provide { Claude(runs, outside.Ran { status: 0, output: fenced, errors: "" }) } {
+            let ans = assist_bar(FOLDER, "file a bug about sidebar flicker", .Some(b_id))?
+            let reply = std.json.decode<data.BarReply>(ans.notes[0])?
+            assert reply == data.BarReply { kind: "add_card", title: "Fix sidebar flicker", notes: "Check resize", board_id: .Some(b_id), column_id: .Some(col_todo) }
+        }
+        // Hallucinated board and column ids are stripped while title stays valid.
+        let bad_ids = "{\"kind\":\"add_card\",\"title\":\"Audit logs\",\"board_id\":\"${fake_board.text()}\",\"column_id\":\"${fake_col.text()}\"}"
+        provide { Claude(runs, outside.Ran { status: 0, output: bad_ids, errors: "" }) } {
+            let ans = assist_bar(FOLDER, "track audit logs", .None)?
+            let reply = std.json.decode<data.BarReply>(ans.notes[0])?
+            assert reply == data.BarReply { kind: "add_card", title: "Audit logs", board_id: .None, column_id: .None }
+        }
+        // Tell referencing a real card resolves its board_id automatically.
+        let tell = "{\"kind\":\"tell\",\"card_id\":\"${card_id.text()}\",\"message\":\"Check the deploy\"}"
+        provide { Claude(runs, outside.Ran { status: 0, output: tell, errors: "" }) } {
+            let ans = assist_bar(FOLDER, "let the auth card know to check deploy", .None)?
+            let reply = std.json.decode<data.BarReply>(ans.notes[0])?
+            assert reply == data.BarReply { kind: "tell", board_id: .Some(b_id), card_id: .Some(card_id), message: "Check the deploy" }
+        }
+        // Secrets in the user query are refused before Claude is ever spawned.
+        provide { Claude(runs, outside.Ran { status: 0, output: "{}", errors: "" }) } {
+            assert (try assist_bar(FOLDER, "save sk-${"Ab1".repeat(14)}", .None)).is_err()
+            assert (try assist_bar(FOLDER, "   ", .None)).is_err()
+        }
+        // Dry run refuses to spawn Claude.
+        provide { outside.FakeSystem(mac) } {
+            provide { outside.DryRun(.Dry) } {
+                assert if (try assist_bar(FOLDER, "how many open cards?", .None)) is .Err(why) { why.fault == .DryRun } else { false }
+            }
+        }
+    }
+    let all: Vec<outside.Run> = Shared.with_mutex(runs) { mut all => all.clone() }
+    assert all.len() == 3
+    // Card title secret was redacted before sending to Haiku, and tools are disabled.
+    assert !all[0].input.contains("AKIAIOSFODNN7EXAMPLE") && all[0].input.contains("[REDACTED]") && all[0].input.contains("[current]")
+    assert std.text.join(all[0].args[2..].to_vec(), " ").contains("--model haiku --tools  --disallowedTools mcp__* --strict-mcp-config")
+}

@@ -55,6 +55,11 @@ fn Mac.heed_command(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
                 a.window.act(command.clone(), false, origin)
                 a.window.owes(.Command, n)
             }
+            .StartAgent { board, column, prompt } => a.make_session_for(board, column, prompt, mut cmds)
+            .Assist { n, words, here } => {
+                a.window.act(.App(.AssistBar { words: words.clone(), here }), false, .UiGesture)
+                a.window.owes(.Assist, n)
+            }
             .Say { text } => {
                 a.window.chats.asks.push(.Say { text: text.clone() })
                 if a.window.command.bar.is_heard() { a.window.speaks_answer(text) }
@@ -71,7 +76,10 @@ fn Window.tells_bar(mut w: Window, words: str) {
     if !w.command.bar.is_open() && words == "" { return }
     let (extras, actions) = w.found_here(words)
     w.command.actions = actions
-    if w.prefs.page is .Some((page, _)) { w.command.bar.known.method = page.settings.review.value.merge_method }
+    if w.prefs.page is .Some((page, _)) {
+        w.command.bar.known.method = page.settings.review.value.merge_method
+        w.command.bar.known.last_board = page.settings.app.value.quick_add_board
+    }
     let pulls: Vec<data.Pull> = w.pulls.list.pulls()
     if !w.pulls.page.is_empty() && w.pulls.page[0].read_page() is .Some(page) && !pulls.any({ one => one.url == page.pull.url }) { pulls.push(page.pull.clone()) }
     w.command.bar.look(w.here(), extras, pulls, w.side.now)
@@ -270,6 +278,18 @@ priv fn Mac.opens_path(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
 
 /// What the engine's threads brought. The bar keeps its pages also while it is closed: ⌘K shows them at once.
 fn Window.command_takes(mut w: Window, came: Came) { if came is .Page { it } { w.command.bar.take(it.read, it.page) } }
+
+/// What the assistant answered, for the bar.
+fn Window.assist_went(mut w: Window, own: u64, how: Ended) {
+    let came: Result<data.BarReply, str> = match how {
+        .Did(answer) => if answer.notes.is_empty() { .Ok(data.BarReply {}) } else {
+            match (try std.json.decode<data.BarReply>(answer.notes[0])) { .Ok(reply) => .Ok(reply), .Err(_) => .Err("The assistant's answer can't be read. Ask again.") }
+        }
+        .Refused(why) => .Err(why.why.clone())
+        .Gone(gone) => .Err(in_one(no_answer(gone)))
+    }
+    let _ = w.command.bar.assisted(own, came)
+}
 
 /// What the bar looks like while it is closed. Beside a box to write in it is small, so that there are never two such boxes, and over
 /// an app that fills the window it isn't there: ⌘K opens it from there too.
