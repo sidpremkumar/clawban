@@ -186,12 +186,10 @@ test "the three places are at the top, each with its own count, and a project is
     assert r.has(r.a.s.row_id("pulls").child("face").child("badge")) && !r.has(r.a.s.row_id("work").child("face").child("badge"))
     // Turning Reviews off removes the Reviews row; turning it back on restores it.
     r.a.s.set_reviews_enabled(false)
-    r.w.invalidate()
-    let _ = r.w.step_with(r.a, mut ui.FakeShell {}, ui.OutlineText {}, draw)
+    r.news()
     assert !r.says().contains("Reviews,")
     r.a.s.set_reviews_enabled(true)
-    r.w.invalidate()
-    let _ = r.w.step_with(r.a, mut ui.FakeShell {}, ui.OutlineText {}, draw)
+    r.news()
     assert r.says().contains("Reviews, 3 reviews waiting, 1 in no project, button")
 }
 

@@ -228,7 +228,7 @@ test "files past the line budget auto-fold and parse lazily when unfolded" {
     let d = on_files(page)
     // File 0 stays open; file 1 exceeds AUTO_FOLD_LINES so it starts folded and unparsed.
     assert d.a.s.files.parsed == [true, false] && d.a.s.files.shut == ["second.rs"]
-    // Clicking file 1 unfolds it and parses its patch on demand.
-    d.press("Diff of second.rs")
+    // Clicking file 1 in the file tree unfolds it and parses its patch on demand.
+    d.press("second.rs, changed")
     assert d.a.s.files.parsed == [true, true] && d.a.s.files.shut.is_empty() && d.a.s.files.lines[1].len() == 3
 }

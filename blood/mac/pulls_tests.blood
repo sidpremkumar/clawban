@@ -538,7 +538,7 @@ test "a press with Command on another board names it in the chat, and not the bo
 }
 
 test "disabling reviews hides the sidebar entry and stops reading AllPulls, and Load more sends MorePulls" {
-    let r = open()
+    let r = on_list()
     r.reads_as(.AllPulls, .AllPulls(data.PullsPage { repos: [data.RepoPulls { repo: "acme/garden", is_cut: true, pulls: [data.PullRow { pull: a_pull(7) }] }], has_more: true }))
     assert r.a.window.reads.contains(.AllPulls) && r.a.window.side.reviews_enabled
     r.hear(.Pulls { what: .List { what: .LoadMore } })

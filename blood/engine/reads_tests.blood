@@ -557,7 +557,7 @@ test "an agent has only the chats of coordinators and of agents on cards that ar
 test "reviews can be disabled, scoped, filtered, and loaded in chunks with MorePulls" {
     provide { Lists } {
         let o: Owner = opened("one")?
-        with_pull(mut o.boards.value)
+        o.boards.value.boards[0].value.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/garden", repo_title: "garden" }))
         // Scope and extra filter propagate into `Needed` and into the GitHub query.
         let _ = o.act(data.Ask { change: "s1", by: .User, command: .App(.Set { key: "review.scope", value: "\"reviewRequested\"" }) }, AT)?
         let _ = o.act(data.Ask { change: "s2", by: .User, command: .App(.Set { key: "review.filter", value: "\"-author:app/dependabot\"" }) }, AT)?
