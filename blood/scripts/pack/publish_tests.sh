@@ -102,12 +102,19 @@ at() { git -C "$W/repo" "$@" >/dev/null 2>&1; }
 # second on a busy Mac, and a copy is a new file to it: with a link that is once for all cases. No case writes into one, as the end looks.
 copy() { cp -Rc "$1" "$2" && (cd "$1" && find . -type f -perm -u+x -not -path '*/hooks/*') | while IFS= read -r one; do ln -f "$1/$one" "$2/$one" || exit 1; done; }
 programs() { (cd "$1" && find . -type f -perm -u+x -not -path '*/hooks/*' -exec shasum {} + | sort); }
-n=0
-# case_of WHAT COMMAND..: in a copy of the world $B, four at a time. What they say comes in this order.
+n=0 running=()
+# case_of WHAT COMMAND..: in a copy of the world $B, four at a time: the next begins as soon as one of them ends, not when all four have. What they
+# say comes in this order.
 case_of() {
-    n=$((n + 1)); local mine="$T/$n"
+    n=$((n + 1)); local mine="$T/$n" one left
     (copy "$B" "$mine" && mkdir "$mine/tmp" && W="$mine" && says "$@" >"$T/said$n"; [ -s "$T/said$n" ] || no "$1: said nothing" >"$T/said$n"; rm -rf "$mine") &
-    [ $((n % 4)) != 0 ] || wait
+    running+=($!)
+    while [ ${#running[@]} -ge 4 ]; do
+        left=()
+        for one in "${running[@]}"; do ! kill -0 "$one" 2>/dev/null || left+=("$one"); done
+        running=(${left[@]+"${left[@]}"})
+        [ ${#running[@]} -lt 4 ] || sleep 0.1
+    done
 }
 
 signed_by() { local f="$2" l s; l="$(sed -n 's/^length: //p' "$f")" s="$(sed -n 's/^edSignature: //p' "$f")"; head -c "$l" "$f" >"$W/first" && "$root/blood/pack/ed25519.sh" verify "$1" "$s" "$W/first"; }

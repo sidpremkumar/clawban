@@ -258,6 +258,14 @@ class Chosen(unittest.TestCase):
             with self.subTest(how=how):
                 self.assertEqual(said(how, files=["base/ids.blood"]), "guard")
 
+    def test_the_parts_side_by_side_have_each_test_once_and_end_as_one_run_would(self):
+        tests = [f"t{n}" for n in range(23)]
+        shared = [share(tests, f"{n}/{PARTS}") for n in range(PARTS)]
+        self.assertEqual((sorted(sum(shared, [])), max(map(len, shared)) - min(map(len, shared))), (sorted(tests), 1))
+        # Anything wrong is wrong; only late is late; told to stop, it stops.
+        for codes, wants in (([0] * PARTS, 0), ([0, 75, 0], 75), ([75, 1, 75], 1), ([0, 1], 1), ([143, 75], 143), ([75, 75], 75)):
+            self.assertEqual(worst(codes), wants, codes)
+
     def test_what_tree_leaves_out_reads_only_scripts_and_is_named_by_what_is_there(self):
         every = lambda suite: [one for part in suite for one in (every(part) if isinstance(part, unittest.TestSuite) else [part])]
         with mock.patch.dict(os.environ):
@@ -796,11 +804,14 @@ class Again(unittest.TestCase):
             (at / "test.time").write_text("60 70 20.5 4.5 100 100 100 100 600 600 1100 2100\n")
             (at / "box.time").write_text(f"65 75 1 1 {2**32 - 50} 0 0 0 950 0 3000 0\n")
             (at / "broken.time").write_text("60 70\n")
+            # A part of a step: listed, and its processor time is counted with its step's.
+            (at / "test.part.time").write_text("61 69 15 5 100 100 100 100 600 600 1100 2100\n")
             (at / "check.ticks").write_text("0 0 0 0\n3000 1000 4000 0 100\n")
             self.assertEqual(facts.times(folder, 4), [])
         self.assertEqual(said.getvalue().splitlines(), [
             "times, in minutes since the check began; the Mac has 4 cores",
             "time  test             1:00 to   1:10,    10 s, processor      25 s =  2.5 cores; meanwhile the Mac  3.0 cores busy,  2.0 of them niced",
+            "time  test.part        1:01 to   1:09,     8 s, processor      20 s =  2.5 cores; meanwhile the Mac  3.0 cores busy,  2.0 of them niced",
             "time  box              1:05 to   1:15,    10 s, processor       2 s =  0.2 cores; meanwhile the Mac  1.0 cores busy,  0.0 of them niced",
             "time  all              100 s: the Mac 2.0 cores busy on average, 0.0 of them niced; our steps 0.3 cores (27 s), so 1.7 cores from elsewhere"])
 
@@ -815,6 +826,20 @@ class Again(unittest.TestCase):
                 git = 'git() { case "$*" in "rev-parse HEAD") echo HEAD ;; "rev-parse HEAD^{tree}") echo TREE ;; esac; }\n'
                 done = subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + git + part, "check.sh", *args], cwd=folder, capture_output=True, text=True, timeout=60)
                 self.assertEqual(pathlib.Path(folder, "said").read_text().splitlines(), wants, done.stdout + done.stderr)
+
+    def test_guards_scripts_run_side_by_side_say_what_they_said_in_order_and_end_as_the_worst_of_them(self):
+        script = (facts.ROOT / "scripts/check.sh").read_text()
+        guards = script[script.index("guards() {"):script.index("\n}\n", script.index("guards() {")) + 3]
+        names = ("grouped_tests.py", "facts_tests.py", "workshop/facts_tests.py")
+        # Each notes that it began; the first goes on only once the others have, so one after the other it ends with 9, and it is the last to end.
+        # A run of tree tells them, as it told facts_tests.py before.
+        first = 'for ((i = 0; i < 100; i++)); do [ "$(ls began.* 2>/dev/null | wc -l)" -lt 3 ] || break; sleep 0.05; done; [ $i -lt 100 ] || exit 9; sleep 0.2; '
+        for codes, wants in (((0, 0, 0), 0), ((0, 75, 0), 75), ((75, 1, 0), 1), ((1, 75, 75), 1), ((75, 0, 75), 75), ((0, 0, 143), 143)):
+            with self.subTest(codes=codes), tempfile.TemporaryDirectory() as folder:
+                for n, (name, one) in enumerate(zip(names, codes)):
+                    program(pathlib.Path(folder, "scripts", name), f"#!/bin/bash\ntouch began.{n}; {first if n == 0 else ''}echo \"{name} ${{CLAWBAN_GUARD:-}}\"; exit {one}\n")
+                done = subprocess.run(["/bin/bash", "-c", f"set -uo pipefail\n{guards}CLAWBAN_GUARD=tree guards; echo $?"], cwd=folder, capture_output=True, text=True, timeout=60)
+                self.assertEqual(done.stdout.splitlines(), [*(f"{name} tree" for name in names), str(wants)], done.stderr)
 
     def test_a_timed_step_keeps_its_output_and_its_code_and_notes_when_it_ran_and_its_processor_time(self):
         script = (facts.ROOT / "scripts/check.sh").read_text()
@@ -1967,8 +1992,10 @@ class Quiet(Locks):
         line = next(line for line in (facts.ROOT / "scripts/check.sh").read_text().splitlines() if line.startswith("beside() "))
         with tempfile.TemporaryDirectory() as folder:
             program(pathlib.Path(folder, "scripts/facts.py"), '#!/bin/bash\n[ "$1" = beside ] && shift && exec "$@"\n')
-            done = subprocess.run(["/bin/bash", "-c", f'logs=there; shows() {{ echo "$1 $logs"; }}; hands() {{ shows it; return 75; }}\n{line}\nbeside hands'], cwd=folder, capture_output=True, text=True)
-        self.assertEqual((done.returncode, done.stdout, done.stderr), (75, "it there\n", ""))
+            # Also `timed`, for its parts' times: publishing has them.
+            done = subprocess.run(["/bin/bash", "-c", f'logs=there; shows() {{ echo "$1 $logs"; }}; timed() {{ echo "timed $1"; }}; hands() {{ shows it; timed part; return 75; }}\n{line}\nbeside hands'],
+                                  cwd=folder, capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (75, "it there\ntimed part\n", ""))
 
     def test_every_step_that_keeps_the_mac_busy_stands_behind_it(self):
         script = (facts.ROOT / "scripts/check.sh").read_text()
@@ -2164,5 +2191,51 @@ class Cones(unittest.TestCase):
                 self.assertEqual(said, "      left out: 3 tests, as each\n      group test-1: 2 test files\n      all that is reached runs: why\n")
 
 
+# How many processes the tests run in, side by side, when this file is run with no arguments: most of their time they wait for the programs that
+# they start, so one after the other they took 100 s with half a core.
+PARTS = 6
+
+
+def worst(codes):
+    """What several runs of these tests end with together, as if they were one: 1 when anything was wrong, 75 when nothing was wrong but a time limit."""
+    return next((one for one in codes if one not in (0, 75)), 75 if 75 in codes else 0)
+
+
+def parts(many=PARTS):
+    """Every test of this file, with CLAWBAN_GUARD as load_tests reads it, in MANY processes side by side, each every MANY-th one, and what they
+    said, part after part, as unittest says it. Its code is worst() of theirs."""
+    runs = [subprocess.Popen([sys.executable, __file__], env={**os.environ, "CLAWBAN_FACTS_PART": f"{n}/{many}"}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            for n in range(many)]
+    codes, told = [], set()
+    for one in runs:
+        said, _ = one.communicate()
+        # What load_tests says of all of them, each part says: once is enough.
+        for line in said.splitlines(keepends=True):
+            if line.startswith("tree: "):
+                if line in told:
+                    continue
+                told.add(line)
+            sys.stderr.write(line)
+        codes.append(one.returncode)
+    return worst(codes)
+
+
+def share(tests, which):
+    """Of TESTS, in the same order in each part, the part N/MANY of parts(): every MANY-th one, from the N-th."""
+    n, many = map(int, which.split("/"))
+    return tests[n::many]
+
+
+def part(which):
+    """The part N/MANY of parts(), run."""
+    every = lambda suite: [one for kid in suite for one in (every(kid) if isinstance(kid, unittest.TestSuite) else [kid])]
+    tests = every(unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__]))
+    return code(unittest.TextTestRunner().run(unittest.TestSuite(share(tests, which))))
+
+
 if __name__ == "__main__":
+    if os.environ.get("CLAWBAN_FACTS_PART"):
+        sys.exit(part(os.environ["CLAWBAN_FACTS_PART"]))
+    if len(sys.argv) == 1 and PARTS > 1:
+        sys.exit(parts())
     sys.exit(code(unittest.main(exit=False).result))

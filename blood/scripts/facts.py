@@ -1267,7 +1267,8 @@ def others(me, listed=None, cores=None):
 
 def times(logs, cores=None):
     """Where the check's time went: for each step (NAME.time, by `timed` in check.sh) when it began and ended, its processor time, and how busy all
-    cores of the Mac were meanwhile, and how much of that was niced, as our checks are. Then the same for the whole check, from check.ticks."""
+    cores of the Mac were meanwhile, and how much of that was niced, as our checks are. Then the same for the whole check, from check.ticks. A part of
+    a step, STEP.PART, as publishing's scripts, is listed too, but its processor time is its step's already."""
     cores = int(cores or os.cpu_count())
     def used(before, after):
         # The counters are 32 bits, summed over all cores.
@@ -1282,7 +1283,7 @@ def times(logs, cores=None):
         began, ended, user, system = int(parts[0]), int(parts[1]), float(parts[2]), float(parts[3])
         busy, niced = used([int(n) for n in parts[4:8]], [int(n) for n in parts[8:12]])
         steps.append((began, ended, at.stem, user + system, busy, niced))
-        ours += user + system
+        ours += 0 if "." in at.stem else user + system
     print(f"times, in minutes since the check began; the Mac has {cores} cores")
     for began, ended, name, processor, busy, niced in sorted(steps):
         wall = max(ended - began, 1)

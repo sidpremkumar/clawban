@@ -120,7 +120,7 @@ step() { local name="$1"; shift; timed "$name" own "$@" >"$logs/$name.log" 2>&1 
 after=" $(sed -n 's/^after //p' <<<"$chosen") " later=()
 some() { runs "$1" || return 0; if [[ "$after" = *" $1 "* ]]; then later+=("$*"); else step "$@"; fi; }
 # `facts.py beside` stands before every step that keeps the Mac busy: it lets another check's second run go first. This is for a step that is a function here.
-beside() { export logs; export -f shows "$1"; scripts/facts.py beside bash -c "$1"; }
+beside() { export logs; export -f shows timed "$1"; scripts/facts.py beside bash -c "$1"; }
 # Whether a busy Mac may be why NAME failed: `test`, `box`, `guard` and the hands' scripts end with 75 then. In a sanitizer's step it may be when no more than 10
 # tests gave a wrong answer or came too late. What the sanitizer itself found, or a program that crashed, is red at once. LOG NAME CODE
 # In a PR's check, guard gets its second run alone whatever it failed with, and `test` ends with 75 also for up to 10 tests that failed: right alone
@@ -148,16 +148,30 @@ timed() {
 always() { if grep -q "^left $1: " <<<"$chosen"; then return 0; fi; step "$@"; }
 always deps scripts/facts.py deps
 always map scripts/facts.py map
-guard() { scripts/grouped_tests.py && scripts/facts_tests.py && scripts/workshop/facts_tests.py; }
+# Guard's scripts side by side, as most of their time they wait for the programs that they start; facts_tests.py runs its own tests in parts too.
+# What each said comes in this order, and it ends as the worst of them: anything wrong, else 75 when only a time limit was, as one after the other.
+guards() {
+    local one n code worst=0 pids=() out
+    out="$(mktemp -d)" || return 1
+    for one in scripts/grouped_tests.py scripts/facts_tests.py scripts/workshop/facts_tests.py; do "$one" >"$out/${#pids[@]}" 2>&1 & pids+=($!); done
+    for n in "${!pids[@]}"; do
+        wait "${pids[$n]}"; code=$?; cat "$out/$n"
+        if [ "$code" != 0 ] && { [ "$worst" = 0 ] || [ "$worst" = 75 ]; }; then worst=$code; fi
+    done
+    rm -rf "$out"
+    return "$worst"
+}
+guard() { guards; }
 always guard guard
 # Guard without the tests that read only scripts (APART in facts.py), in a PR's check that changes none of those.
-tree() { scripts/grouped_tests.py && CLAWBAN_GUARD=tree scripts/facts_tests.py && scripts/workshop/facts_tests.py; }
+tree() { CLAWBAN_GUARD=tree guards; }
 some tree tree
 hands() { scripts/measure/usage_tests.sh && scripts/measure/beside_tests.sh && scripts/drive/play_tests.sh && scripts/update/gate_tests.sh; }
 some hands beside hands
 publishing() {
     local one code=0 all=()
-    for one in workflow_tests.rb signing_tests.rb plan_tests.sh tools_tests.sh publish_tests.sh; do "scripts/pack/$one" >"$logs/$one.log" 2>&1 & all+=("$! $one"); done
+    # Each with its own times, as publishing.NAME in the table at the end.
+    for one in workflow_tests.rb signing_tests.rb plan_tests.sh tools_tests.sh publish_tests.sh; do timed "publishing.${one%.*}" "scripts/pack/$one" >"$logs/$one.log" 2>&1 & all+=("$! $one"); done
     for one in "${all[@]}"; do
         if wait "${one% *}"; then tail -1 "$logs/${one#* }.log"; else code=1; echo "FAIL  ${one#* }"; shows "$logs/${one#* }.log"; fi
     done
@@ -200,7 +214,8 @@ quiet() { own scripts/facts.py quiet $((end - SECONDS)) "$@"; }
 # In a PR's check, box waits for a quiet Mac until `soon`, at most 30 s, and then runs all the same.
 alone() {
     case "$1" in
-        guard|tree|hands) export -f "$1"; quiet bash -c "$1" ;;
+        guard|tree) export -f "$1" guards; quiet bash -c "$1" ;;
+        hands) export -f "$1"; quiet bash -c "$1" ;;
         box) if [ -n "${pull:-}" ]; then own scripts/facts.py quiet $((soon - SECONDS)) --anyway scripts/drive/box_tests.sh $(sed -n 's/^to run again://p' "$logs/box.log"); else quiet scripts/drive/box_tests.sh $(sed -n 's/^to run again://p' "$logs/box.log"); fi ;;
         *) quiet scripts/grouped.py --again "$logs/$1.log" "$1" ;;
     esac
