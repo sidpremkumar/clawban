@@ -62,7 +62,7 @@ pub fn flatten_json_paths(raw: str, most: u64 = MAX_JSON_VALUE) -> Vec<JsonPathE
 pub struct HttpSurface {
     pub url: str = "", pub tier: TrustTier = .Foreign, pub policy: TrustPolicy = TrustPolicy {}
     pub front_door_port: u16 = 0, pub auth_token: str = "", pub is_open: bool = false
-    pub webviews_spawned: u32 = 0, pub pin_mode: bool = false, pub option_held: bool = false
+    pub webviews_spawned: u32 = 0, pub pin_mode: bool = false, pub inspect_mode: bool = false, pub option_held: bool = false
     pub ring: RequestRing = RequestRing {}, pub spans: Vec<XraySpan> = []
     pub engine: TimelineEngine = TimelineEngine {}, pub exchanges: Vec<HttpExchange> = []
     pub active_paths: Vec<JsonPathEntry> = [], pub inspected_path: str = "", pub pinned_path: str = ""
@@ -150,6 +150,7 @@ impl Surface for HttpSurface {
     fn send_input(mut s: Self, input: SurfaceInput) {
         match input {
             .OptionKey { down } => s.option_held = down
+            .SetInspectMode { on } => { s.inspect_mode = on; s.events.push(.InspectModeChanged { on }) }
             .SetPinMode { on } => { s.pin_mode = on; s.events.push(.PinModeChanged { on }) }
             .PinSelector { selector } => {
                 let clean = if selector.starts_with("json:") { selector.clone() } else { "json:$selector" }

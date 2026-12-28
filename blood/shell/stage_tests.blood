@@ -37,6 +37,8 @@ test "a stage rejects non-http URLs and closes cleanly without a window" {
         Stages.set_chaos(STAGE_HOST, 1, std.bytes.of_str("{\"clockOffsetMs\":0,\"timezone\":\"\",\"network\":\"normal\",\"role\":\"\"}"))
         Stages.set_pin_mode(STAGE_HOST, 1, 1)
         Stages.set_pin_mode(STAGE_HOST, 1, 0)
+        Stages.set_inspect_mode(STAGE_HOST, 1, 1)
+        Stages.set_inspect_mode(STAGE_HOST, 1, 0)
         Stages.set_zoom(STAGE_HOST, 1, 0.5)
         assert Stages.get_zoom(STAGE_HOST, 1) == 1.0
         // Without a stage there is nobody to hand Esc back.
@@ -49,7 +51,7 @@ test "a stage rejects non-http URLs and closes cleanly without a window" {
     }
 }
 
-test "per-World cookie store isolation, Owned -> Foreign downgrade, and Option-only FlagsChanged filter" {
+test "per-World cookie store isolation, Owned -> Foreign downgrade, and bare-Shift FlagsChanged filter" {
     provide { Stages, StageInspect } {
         let tok_a = std.bytes.of_str("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
         let tok_b = std.bytes.of_str("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
@@ -57,9 +59,11 @@ test "per-World cookie store isolation, Owned -> Foreign downgrade, and Option-o
         // Before mounting any stage, no FlagsChanged monitor is installed and Shift/Cmd/Ctrl/Option are no-ops.
         Stages.close_all()
         assert StageInspect.has_flags_monitor() == 0
-        assert StageInspect.flags_changed(MOD_SHIFT) == 0
+        assert StageInspect.flags_changed(MOD_OPTION) == 0
         assert StageInspect.flags_changed(MOD_CMD) == 0
         assert StageInspect.flags_changed(MOD_CTRL) == 0
+        assert StageInspect.flags_changed(MOD_SHIFT) == 0
+        assert StageInspect.flags_changed(0) == 0
 
         // World A (slot 1) and World B (slot 2) get distinct nonPersistentDataStores.
         assert Stages.open_owned(STAGE_HOST, 1, std.bytes.of_str("http://localhost:42101/"), tok_a) != 0
@@ -69,12 +73,16 @@ test "per-World cookie store isolation, Owned -> Foreign downgrade, and Option-o
         assert store_a != 0 && store_b != 0 && store_a != store_b
         assert StageInspect.has_flags_monitor() == 1
 
-        // FlagsChanged ignores Shift, Ctrl, and Cmd presses; only Option transitions fire.
-        assert StageInspect.flags_changed(MOD_SHIFT) == 0
+        // FlagsChanged ignores Option (reserved for Voice/Hex), Ctrl, Cmd, and combo shortcuts; only bare Shift fires.
+        assert StageInspect.flags_changed(MOD_OPTION) == 0
         assert StageInspect.flags_changed(MOD_CTRL) == 0
         assert StageInspect.flags_changed(MOD_CMD) == 0
-        assert StageInspect.flags_changed(MOD_OPTION) == 1
-        assert StageInspect.flags_changed(MOD_OPTION | MOD_SHIFT) == 0
+        assert StageInspect.flags_changed(MOD_SHIFT | MOD_CMD) == 0
+        assert StageInspect.flags_changed(MOD_SHIFT | MOD_OPTION) == 0
+        assert StageInspect.flags_changed(MOD_SHIFT) == 1
+        // Adding Cmd while Shift is held (e.g. ⇧⌘E / ⇧⌘X) releases Shift X-Ray immediately.
+        assert StageInspect.flags_changed(MOD_SHIFT | MOD_CMD) == 1
+        assert StageInspect.flags_changed(MOD_SHIFT) == 1
         assert StageInspect.flags_changed(0) == 1
         assert StageInspect.flags_changed(0) == 0
 
