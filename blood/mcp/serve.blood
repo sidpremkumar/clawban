@@ -31,7 +31,7 @@ pub shareable service Notes { fn denied(what: data.Denial); }
 @derive(std.Json, Eq) pub struct Address { pub pid: u32, pub port: u16, pub token: str }
 
 bundle Sockets = { std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, Same, outside.Hashes }
-bundle Working = { data.Engine, Runs, Notes, std.sys.Random }
+bundle Working = { data.Engine, Runs, Notes, std.sys.Random, std.Log }
 
 enum Asks {
     /// This answer, for whoever's token is good.
@@ -39,7 +39,7 @@ enum Asks {
     Call(Request)
 }
 /// `shown` is the hash of a token that isn't the server's own.
-struct Job { id: u64, asks: Asks, shown: Option<str> }
+struct Job { id: u64, asks: Asks, shown: Option<str>, trace: Option<std.log.SpanContext> = .None }
 
 priv enum Told {
     /// The engine is there.
@@ -151,7 +151,14 @@ priv fn answer_to(job: Job) -> str needs { Working } {
     }
     match job.asks {
         .Said(text) => if is_agent(known) { text.clone() } else { no_entry(known) }
-        .Call(asked) => ran(asked, known, job.shown.is_some())
+        .Call(asked) => {
+            // Its own thread does the work, so the span is told whose trace it belongs to.
+            let route = "/call/${asked.tool}"
+            let span: std.log.Span = std.Log.span_at(.Info, "mcp", job.trace, "mcp.call ${asked.tool}", [.Str("http.request.method", "POST"), .Str("http.route", route), .Str("code.file.path", "blood/mcp/serve.blood"), .Str("code.function.name", "mcp.ran")])
+            let text = ran(asked, known, job.shown.is_some())
+            span.end()
+            text
+        }
     }
 }
 priv fn no_entry(known: data.Known) -> str { if known == .NotYet { error(.Unavailable, NOT_YET) } else { error(.Unauthorized, NOBODY) } }
@@ -316,7 +323,7 @@ fn Server.came(mut s: Server, mut hub: engine.Hub, id: u64) needs { Sockets } {
     if shown == .Own && asks is .Said(text) { return s.say(mut hub, id, text) }
     s.open.insert(id, .Waiting { tool: if asks is .Call(asked) { asked.tool.clone() } else { "" } })
     hub.keep(id, engine.FOREVER)
-    s.line.push(Job { id, asks, shown: if shown is .Other(hash) { .Some(hash.clone()) } else { .None } })
+    s.line.push(Job { id, asks, shown: if shown is .Other(hash) { .Some(hash.clone()) } else { .None }, trace: found.traceparent })
 }
 
 /// The answer to whoever gets none, whatever the rest says.

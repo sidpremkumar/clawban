@@ -53,6 +53,7 @@ pub fn build_setup_prompt(repo: str, goal: SetupGoal) -> str {
             "1. Create or update `.clawban/workshop.json` with exact `steps` to run the app locally:"
             "   - Inspect package.json / lockfile / workspace manifests / Makefile / docker-compose / backend entrypoints."
             "   - Use `kind: \"command\"` for install/build steps and `kind: \"server\"` for servers with `ready_path`, `depends_on`, and `primary: true` on the main UI server."
+            "   - A native app with windows of its own (a Mac app, Electron, a desktop GUI) is `kind: \"app\"`: Workshop runs it, stops it with the World, and lists the spans it sends. It has no page, so it is never `primary`. Build it in a `command` step before it, and give it a data folder inside the worktree so it never touches the user's own copy."
             "   - Bind every server to `$$PORT` (and reference sibling ports via `$${STEP_<NAME>_PORT}`) — never hardcode fixed ports."
             "   - If a step needs local env vars from a tracked/local dotenv file in the repo, use `env_file` (relative path, <= 64 KiB, no symlinks). Never put real secrets into `.clawban/workshop.json`."
         ], "\n"))

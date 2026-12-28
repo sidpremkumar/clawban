@@ -1,0 +1,20 @@
+{
+  "steps": [
+    {
+      "name": "pack",
+      "kind": "command",
+      "command": "/bin/bash",
+      "args": ["pack/pack.sh", "build/workshop/Clawban.app"],
+      "cwd": "blood",
+      "env": [{ "key": "PACK_ID", "value": "dev.clawban.blood.workshop" }]
+    },
+    {
+      "name": "clawban",
+      "kind": "app",
+      "command": "/bin/sh",
+      "args": ["-c", "mkdir -p build/workshop/home && CLAWBAN_HOME=\"$PWD/build/workshop/home\" exec build/workshop/Clawban.app/Contents/MacOS/clawban"],
+      "cwd": "blood",
+      "depends_on": ["pack"]
+    }
+  ]
+}

@@ -229,7 +229,7 @@ test "a request that is still listed a minute after its answer is asked again, a
 }
 
 test "whoever reads a chat over the socket finds no request that was answered a moment ago, and the engine wakes when its minute is over" {
-    provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } { provide { std.sys.Clock.Test } {
+    provide { std.Log.Null, std.sys.Host, Titles, Stranger, Quiet, NoBearers } { provide { std.sys.Clock.Test } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?
@@ -264,7 +264,7 @@ test "an agent that begins to wait and what it asks may come together" {
 }
 
 test "over the socket only the app gets what agents ask, and the MCP server doesn't" {
-    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac, Ahead, Stranger, Quiet, NoBearers } {
+    provide { std.Log.Null, std.sys.Host, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac, Ahead, Stranger, Quiet, NoBearers } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?

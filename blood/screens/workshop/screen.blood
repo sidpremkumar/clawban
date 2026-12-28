@@ -146,6 +146,11 @@ pub fn Screen.url_field_id(s: Screen) -> ui.Id {
 pub fn Screen.stage_visible(s: Screen) -> bool { s.multiverse.active || (s.web.status is .Loading | .Ready) }
 pub fn Screen.shows_setup_stage(s: Screen) -> bool { s.setup.is_active() && (s.web.status is .Empty) && !s.multiverse.active && !(s.surface is .Http) }
 pub fn Screen.stage_b_visible(s: Screen) -> bool { s.split && (s.web_b.status is .Loading | .Ready) }
+/// The current World when it is a live app in a window of its own, with no page to show.
+pub fn Screen.current_app(s: Screen) -> Option<data.WorldSummary> {
+    let .Some(w) = s.current_world() else { return .None }
+    if (w.state is .Live) && w.url.is_empty() && !w.app.is_empty() { .Some(w) } else { .None }
+}
 pub fn Screen.has_target(s: Screen) -> bool { (s.surface is .Http) || s.stage_visible() || !s.web.url.is_empty() }
 pub fn Screen.supports_chaos(s: Screen) -> bool { s.stage_visible() && (s.surface is .Web) && !s.http_mode }
 pub fn Screen.effective_canvas_w(s: Screen) -> f64 { if s.canvas_w > 0.0 { s.canvas_w } else { 1200.0 } }

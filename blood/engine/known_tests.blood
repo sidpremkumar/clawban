@@ -86,7 +86,7 @@ test "who calls is known by its token, else by a pane or a thread that is on a b
 test "only the MCP server hears who somebody is, and gets a refusal written down" {
     let denied: Shared<std.sync.Mutex<Vec<data.Denial>>> = Shared.new_mutex<Vec<data.Denial>>([])
     defer Shared.release_mutex<Vec<data.Denial>>(move denied)
-    provide { std.sys.Host, Titles, Stranger, Quiet, Holds(.Nobody, denied) } {
+    provide { std.Log.Null, std.sys.Host, Titles, Stranger, Quiet, Holds(.Nobody, denied) } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?
@@ -109,7 +109,7 @@ test "only the MCP server hears who somebody is, and gets a refusal written down
 test "a secret that somebody else in the process learned stays out of the log" {
     let denied: Shared<std.sync.Mutex<Vec<data.Denial>>> = Shared.new_mutex<Vec<data.Denial>>([])
     defer Shared.release_mutex<Vec<data.Denial>>(move denied)
-    provide { std.sys.Host, Titles, From(.Some(.App)), Quiet, Holds(.Nobody, denied) } {
+    provide { std.Log.Null, std.sys.Host, Titles, From(.Some(.App)), Quiet, Holds(.Nobody, denied) } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?

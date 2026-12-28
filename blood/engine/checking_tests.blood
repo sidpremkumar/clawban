@@ -385,7 +385,7 @@ test "only the user gets as far as the workers, a sign-in is given up while it w
         defer Shared.release_mutex<keys.Redactor>(move words)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
         defer std.sys.Net.close_quiet(move listener)
-        provide { KnownBearers(tokens, words, log), InTokens(tokens, words), KeyRings(ring, signing_in) } { provide { Browser(ring, signing_in) } {
+        provide { std.Log.Null, KnownBearers(tokens, words, log), InTokens(tokens, words), KeyRings(ring, signing_in) } { provide { Browser(ring, signing_in) } {
             let b: Bench = bench(dir.path(), listener)?
             let desk: Desk = Desk.open(mut b.hub)?
             defer desk.release()

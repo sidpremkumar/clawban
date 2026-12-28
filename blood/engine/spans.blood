@@ -1,0 +1,43 @@
+/// What the engine traces, as OTel spans through `std.Log`. Its program sends them to a collector only when one is named (`engine.main`), so
+/// otherwise they cost a look at whether anybody listens. A span says what was asked, never what it carries.
+namespace engine
+
+/// Where the spans of `Server` are written, as OTel's `code.file.path` has it.
+pub const SERVE_FILE: str = "blood/engine/serve.blood"
+/// The target of the engine's spans.
+pub const SPANS: str = "engine"
+
+/// The kind of what `json` encodes, as `Card.Edit`: the names of its first two variants, and nothing of what they carry.
+pub fn span_kind(json: str) -> str {
+    let (raw, names, at): ([u8], Vec<str>, u64) = (std.bytes.of_str(json), [], 0)
+    while names.len() < 2 && at < raw.len() {
+        if raw[at] == '{' { at += 1; continue }
+        if raw[at] != '"' { break }
+        let end = std.bytes.find_byte(raw, at + 1, raw.len(), '"')
+        if end >= raw.len() { break }
+        // What a variant holds is under "0", "1" and so on, which say nothing of its kind.
+        let name = std.text.from_utf8_lossy(raw[at + 1..end])
+        if !name.is_empty() && !std.bytes.of_str(name).all({ b => std.text.is_ascii_digit(b) }) { names.push(name) }
+        at = end + 1
+        // A name alone is a variant without fields; one with `:` after it holds the next level.
+        if at >= raw.len() || raw[at] != ':' { break }
+        at += 1
+    }
+    std.text.join(names, ".")
+}
+
+/// The span of one batch of commands. When nobody listens it is an empty one, and the commands aren't even encoded.
+pub fn acts_span(asks: Vec<data.Ask>) -> std.log.Span needs { std.Log } {
+    if !std.Log.enabled(.Info, SPANS) { return std.Log.span_at(.Info, SPANS, .None, "engine.act", []) }
+    let kinds: Vec<str> = []
+    for ask in asks { let kind = span_kind(std.json.encode<data.Command>(ask.command)); if !kinds.contains(kind) { kinds.push(kind) } }
+    let named = std.text.join(kinds, ", ")
+    std.Log.span_at(.Info, SPANS, .None, "engine.act $named", [.Str("clawban.commands", named), .Uint("clawban.asks", asks.len()), .Str("code.file.path", SERVE_FILE), .Str("code.function.name", "engine.Server.act")])
+}
+
+/// The span of a page that is read.
+pub fn read_span(what: data.Read) -> std.log.Span needs { std.Log } {
+    if !std.Log.enabled(.Info, SPANS) { return std.Log.span_at(.Info, SPANS, .None, "engine.read", []) }
+    let kind = span_kind(std.json.encode<data.Read>(what))
+    std.Log.span_at(.Info, SPANS, .None, "engine.read $kind", [.Str("clawban.read", kind), .Str("code.file.path", SERVE_FILE), .Str("code.function.name", "engine.Server.came")])
+}
