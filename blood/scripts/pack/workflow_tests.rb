@@ -86,7 +86,14 @@ class World
   def initialize(files: ["blood/mac/main.blood"], message: "Change", newest: "Built from `BASE`", labelled: false, event: "push", ref: "refs/heads/main", fails: "", letters: nil, room: [NEEDS], flow: FLOW, from: "", moved: {}, force: "", sent: nil, green: :base, base: "main", bundle: "", others: [], own: nil, changes: [], waits: [])
     @moved, @force, @sent, @base, @bundle, @others, @own, @changes, @green, @waits = moved, force, sent, base, bundle, others, own, changes, green, waits
     # In /tmp, for the workflow takes no long path. The folder of a dry run has 13 letters more than this one of all runs.
-    Dir.mktmpdir("flow", "/private/tmp") { |at| @temp = letters ? "#{at}/#{"x" * (letters - 14 - at.size)}" : "#{at}/temp"; run(File.realpath(at), files, message, newest, labelled, event, ref, fails, room, flow, from) }
+    # What stays in HOME, as the checks' Bloods in what is kept, has folders that can't be written, as toolchain.sh's stand-in makes them: they are
+    # made writable again before the folder goes.
+    Dir.mktmpdir("flow", "/private/tmp") do |at|
+      @temp = letters ? "#{at}/#{"x" * (letters - 14 - at.size)}" : "#{at}/temp"
+      run(File.realpath(at), files, message, newest, labelled, event, ref, fails, room, flow, from)
+    ensure
+      system("chmod", "-R", "u+w", at)
+    end
   end
 
   def git(*args)
