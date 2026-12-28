@@ -267,13 +267,21 @@ priv fn draw_tree_canvas(
     let pulse_veins = use_veins && !s.less_motion && tree.has_active_edge()
 
     v.stack("canvas", ui.Box { w: kit.pt(canvas_w), h: kit.pt(canvas_h) }) { mut v =>
-        // Background drag-to-pan surface beneath nodes (2D X/Y pan; Blood ui has no grab cursor API).
+        // Background drag-to-pan surface beneath nodes (2D X/Y pan with open/closed hand cursor).
+        let is_canvas_hovered = s.canvas_hovered
         v.spacer("pan", .Fill, .Fill)
         v.on_input { move e => match e.kind {
             .Down { button: .Left, .. } => .Send(.PanStart { board: bid, x: e.rect.x + e.x, y: e.rect.y + e.y, node: .None })
-            .Move => if is_panning { .Send(.PanMove { x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass }
+            .Move => if is_panning {
+                .Send(.PanMove { x: e.rect.x + e.x, y: e.rect.y + e.y })
+            } else if !is_canvas_hovered {
+                .Send(.CanvasHover(true))
+            } else {
+                .Pass
+            }
             .Up { button: .Left } => if is_panning { .Send(.PanEnd) } else { .Pass }
             .Cancel => if is_panning { .Send(.PanCancel) } else { .Pass }
+            .Leave => if is_canvas_hovered { .Send(.CanvasHover(false)) } else { .Pass }
             _ => .Pass
         } }
 

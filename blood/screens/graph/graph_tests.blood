@@ -831,3 +831,56 @@ test "embedded mode omits the unlinked T3 rail and board filter dropdown, and ex
     assert g.thread_title(tid("t-sub")) == "Inspect relay"
     assert g.thread_title(tid("t-missing")) == "T3 thread"
 }
+
+test "canvas cursor shows Grab on empty canvas hover, Grabbing while panning, and Default on nodes, popovers, or away — with zero rebuilds" {
+    let r = make_pannable_rig()
+    let builds_before = r.a.s.build_count
+    assert r.a.s.cursor() == .Default
+
+    let list_rect = hands.rect(r.w, r.a.s.list_id())
+    let vp_rect = hands.rect(r.w, r.a.s.board_scroll_id(HUB_BOARD_ID))
+    let (bx, by) = (vp_rect.x + 60.0, std.num.max(vp_rect.y, list_rect.y) + 12.0)
+
+    // 1. Hovering empty canvas background switches cursor to Grab without rebuilding topology.
+    r.input(.Move { x: bx, y: by })
+    assert r.a.s.cursor() == .Grab && r.a.s.build_count == builds_before
+
+    // 2. Left mouse down on empty canvas switches immediately to Grabbing, stays Grabbing while dragging, and returns to Grab on release over canvas.
+    r.input(.Down { x: bx, y: by })
+    assert r.a.s.cursor() == .Grabbing
+    r.input(.Move { x: bx - 24.0, y: by - 12.0 })
+    assert r.a.s.cursor() == .Grabbing
+    r.input(.Up { x: bx - 24.0, y: by - 12.0 })
+    assert r.a.s.cursor() == .Grab
+
+    // 3. Moving onto a node card restores Default cursor; sub-threshold press stays Default; dragging past 4pt switches to Grabbing; release restores Default.
+    let cap_rect = hands.rect(r.w, hands.find(r.w, "CAPTAIN: Board 1"))
+    let (cx, cy) = (cap_rect.x + cap_rect.w * 0.5, cap_rect.y + cap_rect.h * 0.5)
+    r.input(.Move { x: cx, y: cy })
+    assert r.a.s.cursor() == .Default
+    r.input(.Down { x: cx, y: cy })
+    assert r.a.s.cursor() == .Default
+    r.input(.Move { x: cx + 2.0, y: cy + 2.0 })
+    assert r.a.s.cursor() == .Default
+    r.input(.Move { x: cx - 20.0, y: cy - 10.0 })
+    assert r.a.s.cursor() == .Grabbing
+    r.input(.Up { x: cx - 20.0, y: cy - 10.0 })
+    assert r.a.s.cursor() == .Default
+
+    // 4. Moving back onto empty canvas restores Grab; leaving the window returns to Default.
+    r.input(.Move { x: bx, y: by })
+    assert r.a.s.cursor() == .Grab
+    r.input(.Move { x: -1.0, y: -1.0 })
+    assert r.a.s.cursor() == .Default
+
+    // 5. Opening a popover menu or hiding Graph forces Default cursor, and none of these hover/pan events ever trigger build_topology.
+    r.input(.Move { x: bx, y: by })
+    assert r.a.s.cursor() == .Grab
+    r.step(.Layer { what: .Open { from: r.a.s.at.child("top").child("project") } })
+    assert r.a.s.cursor() == .Default
+    r.step(.Layer { what: .Close })
+    assert r.a.s.cursor() == .Grab
+    r.a.s.look(NOW, false)
+    assert r.a.s.cursor() == .Default
+    assert r.a.s.build_count == builds_before
+}
