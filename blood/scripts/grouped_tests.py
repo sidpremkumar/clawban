@@ -121,13 +121,57 @@ class Grouped(unittest.TestCase):
 
     def test_mains_fill_leaves_the_cones_of_all_tests_only_when_all_passed(self):
         self.run_with(by="keep", cones={})
-        self.assertEqual(self.ran, {"all": True, "head": "4" * 40, "cones": {name: f"cone of {name}" for name in ("a.one", 'a.a "b" $c.', "a.in.too", "b.two")}})
-        for what, how in (("one failed", dict(change=lambda number, said: number == "2" and said["choices"][0]["observation"].update(stop="Failed"))),
-                          ("not all packages", dict(names=("b",))), ("a cone that can't be listed", dict(cones=None)), ("not main's fill", dict(by=""))):
+        self.assertEqual(self.ran, {"all": True, "head": "4" * 40, "tree": "4" * 40, "cones": {name: f"cone of {name}" for name in ("a.one", 'a.a "b" $c.', "a.in.too", "b.two")}})
+        self.assertIn("cones: 4 tests listed", self.run_with(by="keep", cones={})[1])
+        # Without them it says why, in a line that check.sh shows.
+        for what, how, why in (("one failed", dict(change=lambda number, said: number == "2" and said["choices"][0]["observation"].update(stop="Failed")), "not all passed"),
+                               ("not all packages", dict(names=("b",)), "not all packages ran"), ("a cone that can't be listed", dict(cones=None), "a cone can't be listed"),
+                               ("not main's fill", dict(by=""), None)):
             with self.subTest(what):
                 names = how.pop("names", ())
-                self.run_with(*names, **{"by": "keep", "cones": {}, **how})
+                said = self.run_with(*names, **{"by": "keep", "cones": {}, **how})[1]
                 self.assertIsNone(self.ran)
+                self.assertEqual([line for line in said if line.startswith("cones: ")], [f"cones: none, as {why}"] if why else [])
+
+    def test_a_prs_check_by_cone_that_passed_leaves_mains_cones_with_those_it_listed_over_them(self):
+        kept = {"a.one": "cone of a.one", "b.two": "an older cone", "gone.one": "of a test that main had"}
+        self.run_with(by="cone", kept=kept)
+        self.assertEqual(self.ran, {"all": True, "head": "4" * 40, "tree": "4" * 40, "cones": {**kept, **{name: f"cone of {name}" for name in ("a.one", 'a.a "b" $c.', "a.in.too", "b.two")}}})
+        # Red, run whole as it was in doubt, or not by cone: nothing is left to offer main.
+        for what, how in (("one failed", dict(kept=kept, change=lambda number, said: said["choices"][0]["observation"].update(stop="Failed"))),
+                          ("in doubt", dict(kept=kept, whole="blood/mac/native/link.m changed")), ("nothing kept", dict()), ("not by cone", dict(by="", kept=kept))):
+            with self.subTest(what):
+                self.run_with(**{"by": "cone", **how})
+                self.assertIsNone(self.ran)
+
+    def test_cones_alone_lists_all_tests_and_runs_none(self):
+        texts = self.TEXTS
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            for f, text in texts.items():
+                (root / f).parent.mkdir(parents=True, exist_ok=True)
+                (root / f).write_text(text)
+            asked = []
+
+            def blood(command, **how):
+                if command[:2] == ["git", "rev-parse"]:
+                    return mock.Mock(stdout="5" * 40 + "\n", returncode=0)
+                asked.append(command)
+                if "--list" in command and "--json" in command:
+                    asks = command[command.index("--list") + 1:]
+                    return mock.Mock(returncode=0 if listing else 2, stdout=json.dumps({"refusals": [], "choices": [{"name": name, "cone": f"cone of {name}"} for ask in asks for name in self.BLOOD_NAMES.get(ask, [ask])]}))
+                return mock.Mock(stdout="".join(f"{name} (depth 0, Direct) native\n" for name in self.BLOOD_NAMES[command[-1]]))
+            for listing in (True, False):
+                with self.subTest(listing=listing), mock.patch.multiple(facts, ROOT=root, files=lambda: sorted(texts), packages=lambda: {"a": ("a",), "b": ("b",), "c": ("c",)}, not_on_27=lambda: [], is_27=lambda: True), \
+                        mock.patch.object(subprocess, "run", blood), contextlib.redirect_stdout(io.StringIO()) as said:
+                    (root / "build/db/cones.ran.json").unlink(missing_ok=True)
+                    self.assertEqual(grouped.only_cones(), 0 if listing else 1)
+                    self.assertEqual(said.getvalue(), "cones: 4 tests listed\n" if listing else "cones: none, as a cone can't be listed\n")
+                    ran = json.loads((root / "build/db/cones.ran.json").read_text()) if listing else None
+                    self.assertEqual(ran, {"all": True, "head": "5" * 40, "tree": "5" * 40, "cones": {name: f"cone of {name}" for name in ("a.one", 'a.a "b" $c.', "a.in.too", "b.two")}} if listing else None)
+                    self.assertFalse((root / "build/db/cones.ran.json").exists() and not listing)
+                    # Nothing ran: every call to Blood only listed.
+                    self.assertTrue(all("--list" in command for command in asked))
 
     def test_one_that_is_in_no_group_or_in_two_is_red(self):
         for what, change, says in (

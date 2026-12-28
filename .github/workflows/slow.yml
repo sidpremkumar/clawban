@@ -5,7 +5,10 @@
 # the newest counts.
 #
 # Keeping gets its turn: it runs whenever what is kept is behind main's blood/ or began from nothing over 20 hours ago, also while other runs run
-# or wait, and then waits for its place on the Mac as a PR's check does, and gives it to no one. The slow steps run only when something in blood/
+# or wait, and then waits for its place on the Mac as a PR's check does. Once it has it, it gives it at once to any check that waits, also from
+# nothing, and this run is cancelled, not failed: no PR waits for a fill. Before it fills, it takes the green check of a PR of exactly main's tree,
+# which that check offered (blood/scripts/facts.py offer and adopt): then nothing is filled, and that takes a moment. When what is kept is of
+# this head and has no cones, they are listed alone (check.sh --cones), and that gives way too. The slow steps run only when something in blood/
 # changed since the last run that ended with a result, and hold up nothing: they begin only when no other run of this repo runs or waits, and a
 # check of a PR or a release that comes while they run takes their place: blood/scripts/facts.py placed ends them then, and this run is
 # cancelled, not failed. So is a run that only kept. The release that came starts the next one, and the
@@ -49,6 +52,7 @@ jobs:
     outputs:
       run: ${{ steps.whether.outputs.run }}
       keep: ${{ steps.whether.outputs.keep }}
+      cones: ${{ steps.whether.outputs.cones }}
     steps:
       - name: Whether it runs
         id: whether
@@ -79,10 +83,13 @@ jobs:
           elif ! [[ "$fresh" =~ ^[0-9]+$ ]] || [ $(($(date +%s) - fresh)) -gt $((20 * 3600)) ]; then why="what is kept began from nothing over 20 hours ago"
           elif [ "$head" != "$GITHUB_SHA" ] && [ "$(gh api "$R/compare/$head...$GITHUB_SHA" --jq '[.files[].filename | select(startswith("blood/"))] | length' || echo 1)" != 0 ]; then
             if [ "$others" != 0 ] && [ "$EVENT" != workflow_dispatch ] && [ $(($(date +%s) - made)) -lt $((2 * 3600)) ]; then
-              echo "Not kept now: what is kept is of ${head:0:7}, from $((($(date +%s) - made) / 60)) minutes ago, and $others other runs run or wait"
+              echo "Not filled now: what is kept is of ${head:0:7}, from $((($(date +%s) - made) / 60)) minutes ago, and $others other runs run or wait; a green check of a PR of this tree is taken if one offered it"
+              echo "keep=adopt" >> "$GITHUB_OUTPUT"
             else why="blood/ changed since ${head:0:7}, of which it is"; fi
           fi
           if [ -n "$why" ]; then echo "keep=yes" >> "$GITHUB_OUTPUT"; echo "Main's database is kept: $why"; fi
+          # What is kept of this head and has no cones: they are listed alone. One that is kept now is looked at again after that.
+          if [ "$head" = "$GITHUB_SHA" ] && [ ! -e "$kept/cones.json" ]; then echo "cones=yes" >> "$GITHUB_OUTPUT"; echo "The cones of what is kept are listed: it has none"; fi
           if [ "$others" != 0 ]; then echo "The slow steps not now: $others other runs run or wait"; exit 0; fi
           if [ -n "${last:-}" ] && [ "$EVENT" != workflow_dispatch ]; then
             if [ "$last" = "$GITHUB_SHA" ]; then echo "The slow steps not now: ${GITHUB_SHA:0:7} has its result"; exit 0; fi
@@ -94,10 +101,10 @@ jobs:
 
   check:
     needs: whether
-    if: needs.whether.outputs.run == 'yes' || needs.whether.outputs.keep == 'yes'
+    if: needs.whether.outputs.run == 'yes' || needs.whether.outputs.keep != '' || needs.whether.outputs.cones == 'yes'
     runs-on: [self-hosted, clawban-build-mac]
     # More than its steps may take together, so that the last one still removes Blood's folder.
-    timeout-minutes: 225
+    timeout-minutes: 285
     # To see the runs that wait. Nothing here can write.
     permissions:
       actions: read
@@ -125,20 +132,48 @@ jobs:
         timeout-minutes: 2
         run: echo "folder=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXX")" >> "$GITHUB_OUTPUT"
 
-      # Room on the disk (12 GB), Blood, and main's database kept, after a place on the Mac as a PR's check gets one. It gives way to no one.
-      # `exec`, as a job that is cancelled tells only the first program of its step.
+      # Blood, and the green check of a PR of exactly this tree taken as main's database if one offered it; else room on the disk (12 GB) and main's
+      # database kept, after a place on the Mac as a PR's check gets one. That place is anybody's who waits: facts.py placed writes the file and
+      # ends it with TERM. With keep=adopt, only the taking. `exec`, as a job that is cancelled tells only the first program of its step.
       - name: Keep main's database
         id: keep
-        if: needs.whether.outputs.keep == 'yes'
+        if: needs.whether.outputs.keep != ''
         timeout-minutes: 60
         env:
           FOLDER: ${{ steps.folder.outputs.folder }}
           CLAWBAN_CHECK_PLACES: "1"
-        run: exec scripts/ci-bundle.sh --keep
+          CLAWBAN_CHECK_GIVES_WAY: ${{ steps.folder.outputs.folder }}/keep-gave-way
+          HOW: ${{ needs.whether.outputs.keep == 'yes' && '--keep' || '--adopt' }}
+        run: exec scripts/ci-bundle.sh "$HOW"
+
+      # Of what is kept now, of this head and without cones: they are listed from a copy of it, and nothing runs. It gives way as keeping does.
+      - name: The cones of what is kept
+        id: cones
+        if: "!cancelled() && (needs.whether.outputs.keep != '' || needs.whether.outputs.cones == 'yes') && steps.folder.outputs.folder != ''"
+        timeout-minutes: 60
+        env:
+          FOLDER: ${{ steps.folder.outputs.folder }}
+          CLAWBAN_CHECK_PLACES: "1"
+          CLAWBAN_CHECK_GIVES_WAY: ${{ steps.folder.outputs.folder }}/cones-gave-way
+        run: |
+          kept="$HOME/Library/Caches/clawban-blood-kept/now"
+          if [ -s "$FOLDER/keep-gave-way" ]; then echo "Keeping gave way: the cones wait for the next run"; exit 0; fi
+          if [ "$(cat "$kept/whole" 2>/dev/null)" != "$GITHUB_SHA" ] || [ -e "$kept/cones.json" ]; then echo "Nothing to list: what is kept isn't of ${GITHUB_SHA:0:7}, or has its cones"; exit 0; fi
+          blood/scripts/pack/clear.sh blood/build || true
+          exec scripts/ci-bundle.sh --cones
+
+      # Whether keeping or the cones gave their place: then the slow steps aren't for now either.
+      - name: Whether it gave way
+        id: gave
+        if: always() && steps.folder.outputs.folder != ''
+        timeout-minutes: 2
+        env:
+          FOLDER: ${{ steps.folder.outputs.folder }}
+        run: if [ -s "$FOLDER/keep-gave-way" ] || [ -s "$FOLDER/cones-gave-way" ]; then echo "gave=yes" >> "$GITHUB_OUTPUT"; fi
 
       # The slow steps begin from nothing, whatever came of keeping.
       - name: Clear what keeping built
-        if: "!cancelled() && needs.whether.outputs.keep == 'yes' && needs.whether.outputs.run == 'yes' && steps.folder.outputs.folder != ''"
+        if: "!cancelled() && needs.whether.outputs.keep != '' && needs.whether.outputs.run == 'yes' && steps.folder.outputs.folder != ''"
         timeout-minutes: 5
         run: blood/scripts/pack/clear.sh blood/build || true
 
@@ -146,7 +181,7 @@ jobs:
       # check that waits for a place on the Mac by facts.py placed. Either writes the file and ends it with TERM.
       - name: Slow steps
         id: slow
-        if: "!cancelled() && needs.whether.outputs.run == 'yes' && steps.folder.outputs.folder != ''"
+        if: "!cancelled() && needs.whether.outputs.run == 'yes' && steps.folder.outputs.folder != '' && steps.gave.outputs.gave != 'yes'"
         timeout-minutes: 120
         env:
           GH_TOKEN: ${{ github.token }}
@@ -175,19 +210,19 @@ jobs:
           FOLDER: ${{ steps.folder.outputs.folder }}
           RUN: ${{ needs.whether.outputs.run }}
           KEPT: ${{ steps.keep.outcome }}
+          CONES: ${{ steps.cones.outcome }}
         run: |
-          # Keeping that failed stays red, also when the slow steps after it gave way.
-          if [ -s "$FOLDER/gave-way" ] && [ "$KEPT" != failure ]; then
-            echo "It gave its place to another check: a later run tries again."
-            echo "gave-way=yes" >> "$GITHUB_OUTPUT"
-          elif [ "$RUN" != yes ] && [ "$KEPT" = success ]; then
-            echo "It only kept main's database: a later run has the slow steps."
-            echo "gave-way=yes" >> "$GITHUB_OUTPUT"
-          fi
+          # Keeping that gave its place didn't fail. Keeping or listing that failed stays red, also when the slow steps after it gave way.
+          if [ -s "$FOLDER/keep-gave-way" ]; then gave="keeping gave its place to another check"
+          elif [ "$KEPT" = failure ] || { [ "$CONES" = failure ] && [ ! -s "$FOLDER/cones-gave-way" ]; }; then gave=""
+          elif [ -s "$FOLDER/cones-gave-way" ] || [ -s "$FOLDER/gave-way" ]; then gave="it gave its place to another check"
+          elif [ "$RUN" != yes ]; then gave="it only kept main's database or its cones: a later run has the slow steps"
+          else gave=""; fi
+          if [ -n "$gave" ]; then echo "So it is cancelled: $gave, and a later run tries again."; echo "gave-way=yes" >> "$GITHUB_OUTPUT"; fi
 
       # As in sanitizers.yml: a real failure names what landed on main since the last run that passed.
       - name: What came since the last green run
-        if: always() && (steps.keep.outcome == 'failure' || steps.slow.outcome == 'failure') && steps.gave-way.outputs.gave-way != 'yes'
+        if: always() && (steps.keep.outcome == 'failure' || steps.cones.outcome == 'failure' || steps.slow.outcome == 'failure') && steps.gave-way.outputs.gave-way != 'yes'
         timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}

@@ -32,6 +32,8 @@ KEPT_DBS = ("check", "build", "test-1", "test-2", "test-3")
 CONES = "cones.json"
 # What it may come to, and what has to be free beside it then, in GB.
 KEPT_GB, KEPT_FREE_GB = 16, 12
+# What green PR checks offer main beside what is kept (offer, adopt): the newest this many, and none older than a day.
+OFFERS = 2
 # The steps of --keep, that fill it.
 KEEPS = ("check", "lint", "build", "test")
 # Once in so many hours --keep begins from nothing, also where something is kept. Red then, what is kept is thrown away.
@@ -839,6 +841,11 @@ def whole_why(base, have=None, outside=None):
     return ""
 
 
+def coned(cones):
+    """What take, keep, offer and adopt say of the cones that came with a database."""
+    return f"the cones of {len(cones)} tests" if isinstance(cones, dict) and cones else "no cones"
+
+
 def take(at=KEPT, into=None, key=None, fresh_hours=None):
     """Copies main's kept database into build/db, each part that isn't there yet, by `cp -c`. With nothing kept, one of another Blood or macOS, or one
     that isn't whole, the check begins from nothing, as before; with FRESH_HOURS (--keep) also when the line of what is kept began from nothing longer
@@ -871,12 +878,13 @@ def take(at=KEPT, into=None, key=None, fresh_hours=None):
         head, hours = (whose / "whole").read_text().strip(), (time.time() - (whose / "whole").stat().st_mtime) / 3600
         # Its cones, for grouped.py, with the head they are of.
         (into / CONES).unlink(missing_ok=True)
+        cones = {}
         try:
             cones = json.loads((whose / CONES).read_text())["cones"]
             (into / CONES).write_text(json.dumps({"head": head, "cones": cones}))
         except (OSError, ValueError, KeyError, TypeError):
             pass
-        print(f"from main's database of {head[:9]}, kept {hours:.0f} h ago: {' '.join(taken) or 'nothing that is not here'}")
+        print(f"from main's database of {head[:9]}, kept {hours:.0f} h ago: {' '.join(taken) or 'nothing that is not here'}; {coned(cones)}")
     finally:
         os.close(held)
     return []
@@ -905,12 +913,8 @@ def keep(head, at=KEPT, of=None, key=None, most_gb=KEPT_GB, free_gb=KEPT_FREE_GB
         (new / "whole").write_text(head + "\n")
         (new / "fresh").write_text(f"{began(of, 'began') or int(time.time())}\n")
         # The cones of all tests, which grouped.py wrote when all passed.
-        try:
-            cones = json.loads((of / "cones.ran.json").read_text())
-            if cones.get("all") is True and cones.get("head") == head and isinstance(cones.get("cones"), dict):
-                (new / CONES).write_text(json.dumps({"cones": cones["cones"]}))
-        except (OSError, ValueError, AttributeError):
-            pass
+        if cones := ran_cones(of, head=head):
+            (new / CONES).write_text(json.dumps({"cones": cones}))
         held = lock(at / "lock", fcntl.LOCK_EX)
         try:
             done = at / f"kept.{head[:12]}.{os.getpid()}"
@@ -927,7 +931,7 @@ def keep(head, at=KEPT, of=None, key=None, most_gb=KEPT_GB, free_gb=KEPT_FREE_GB
     except BaseException:
         shutil.rmtree(new, ignore_errors=True)
         raise
-    print(f"kept: {' '.join(have)} of {head[:9]}, {gb:.1f} GB")
+    print(f"kept: {' '.join(have)} of {head[:9]}, {gb:.1f} GB; {coned(cones)}")
     return []
 
 
@@ -943,16 +947,153 @@ def drop(at=KEPT):
         gone = [one.name for one in at.iterdir() if one.name.startswith(("kept.", "new."))]
         for name in gone:
             shutil.rmtree(at / name, ignore_errors=True)
+        # What PRs' checks offered began from it too.
+        shutil.rmtree(at / "offered", ignore_errors=True)
     finally:
         os.close(held)
     print(f"thrown away: what was kept{'' if gone else ', which was nothing'}")
     return []
 
 
+def ran_cones(of, **match):
+    """The cones that grouped.py left in OF (build/db) of all tests, when they are of what MATCH says (head=, tree=); {} otherwise."""
+    try:
+        ran = json.loads((of / "cones.ran.json").read_text())
+        if ran.get("all") is True and all(ran.get(name) == value for name, value in match.items()) and isinstance(ran.get("cones"), dict):
+            return ran["cones"]
+    except (OSError, ValueError, AttributeError):
+        pass
+    return {}
+
+
+def offer(tree, at=KEPT, of=None, key=None, most_gb=KEPT_GB, free_gb=KEPT_FREE_GB, now=None):
+    """For a PR's check that passed as a whole on TREE, the tree of all of the repo: build/db's parts of KEPT_DBS, by `cp -c`, beside what is kept, for
+    main to take in place of a fill of its own when it comes to have exactly that tree (adopt). With them the cones of all tests that grouped.py left,
+    when it listed them. It writes nothing of what is kept itself: a PR's check that isn't merged as it was checked reaches no other check.
+    The newest OFFERS stay, none older than a day. Too big, or too little room, nothing is offered. It never fails a check."""
+    at, of, key, now = pathlib.Path(at), pathlib.Path(of or ROOT / "build/db"), key or kept_key(), now or time.time()
+    have = [name for name in KEPT_DBS if (of / name).is_dir()]
+    if not re.fullmatch(r"[0-9a-f]{40}", tree) or not have:
+        return [f"nothing offered of {tree!r}: build/db has none of {', '.join(KEPT_DBS)}"]
+    gb = sum(int(subprocess.run(["du", "-sk", of / name], stdout=subprocess.PIPE, text=True).stdout.split()[0]) for name in have) / 1048576
+    (at / "offered").mkdir(parents=True, exist_ok=True)
+    free = shutil.disk_usage(at).free / 2**30
+    if gb > most_gb or free < gb + free_gb:
+        print(f"not offered: it is {gb:.1f} GB, and {most_gb} GB at most may be, with {free_gb} GB free beside it; {free:.0f} GB are free")
+        return []
+    held = lock(at / "offered.lock", fcntl.LOCK_EX)
+    try:
+        new = pathlib.Path(tempfile.mkdtemp(prefix="new.", dir=at / "offered"))
+        try:
+            (new / "db").mkdir()
+            for name in have:
+                subprocess.run(["cp", "-cRp", of / name, new / "db" / name], check=True)
+            (new / "key").write_text(key)
+            (new / "tree").write_text(tree + "\n")
+            (new / "fresh").write_text(f"{began(of, 'began') or int(now)}\n")
+            if cones := ran_cones(of, tree=tree):
+                (new / CONES).write_text(json.dumps({"cones": cones}))
+            new.rename(at / "offered" / f"{tree[:12]}.{os.getpid()}.{int(now)}")
+        except BaseException:
+            shutil.rmtree(new, ignore_errors=True)
+            raise
+        # The newest stay; what is older than a day, or was left half (new.*, which counts as offered at 0), goes.
+        ones = sorted((one for one in (at / "offered").iterdir() if one.is_dir()), key=offered_at, reverse=True)
+        for n, one in enumerate(ones):
+            if n >= OFFERS or now - offered_at(one) > 86400:
+                shutil.rmtree(one, ignore_errors=True)
+    finally:
+        os.close(held)
+    print(f"offered: {' '.join(have)} for main of tree {tree[:9]}, {gb:.1f} GB; {coned(cones)}")
+    return []
+
+
+def offered_at(one):
+    """When an offer was made, from its name, TREE12.PID.SECONDS; 0 for one that was left half."""
+    try:
+        return int(one.name.rsplit(".", 1)[1]) if not one.name.startswith("new.") else 0
+    except (IndexError, ValueError):
+        return 0
+
+
+def adopt(head, tree, at=KEPT, key=None, now=None, fresh_hours=FRESH_HOURS):
+    """For main at HEAD, whose tree is TREE: the newest green PR check of exactly that tree, of this Blood and macOS, becomes what is kept, in one
+    step and under the lock that a check's copy holds, as if main's fill had kept it, unless its line began from nothing more than FRESH_HOURS ago:
+    then the fill from nothing runs. It says what it took, beginning with "kept:", or why nothing."""
+    at, key, now = pathlib.Path(at), key or kept_key(), now or time.time()
+    if not re.fullmatch(r"[0-9a-f]{40}", head) or not re.fullmatch(r"[0-9a-f]{40}", tree):
+        return [f"nothing to take for {head!r}, {tree!r}"]
+    held = lock(at / "offered.lock", fcntl.LOCK_EX)
+    try:
+        def fits(one):
+            try:
+                return (one / "tree").read_text().strip() == tree and (one / "key").read_text() == key and now - offered_at(one) <= 86400
+            except OSError:
+                return False
+        ones = sorted((one for one in (at / "offered").glob(f"{tree[:12]}.*") if fits(one)), key=offered_at, reverse=True)
+        if not ones:
+            print(f"nothing taken: no green check of a PR offered tree {tree[:9]}")
+            return []
+        # Its line began from nothing as long ago as the copy it began from: when main's fill from nothing is due, that runs instead.
+        if now - began(ones[0]) > fresh_hours * 3600:
+            print(f"nothing taken: its line began from nothing {span(now - began(ones[0]))} ago, and a fill from nothing is due (once in {fresh_hours} hours)")
+            return []
+        one, ago = ones[0], now - offered_at(ones[0])
+        (one / "whole").write_text(head + "\n")
+        kept_lock = lock(at / "lock", fcntl.LOCK_EX)
+        try:
+            done = at / f"kept.{head[:12]}.{one.name}"
+            one.rename(done)
+            (at / "now.new").unlink(missing_ok=True)
+            os.symlink(done.name, at / "now.new")
+            os.replace(at / "now.new", at / "now")
+            for other in at.iterdir():
+                if other.name.startswith("kept.") and other != done:
+                    shutil.rmtree(other, ignore_errors=True)
+        finally:
+            os.close(kept_lock)
+    finally:
+        os.close(held)
+    try:
+        cones = json.loads((done / CONES).read_text())["cones"]
+    except (OSError, ValueError, KeyError, TypeError):
+        cones = {}
+    print(f"kept: the green check of a PR of tree {tree[:9]}, offered {span(ago)} ago, for {head[:9]}; {coned(cones)}")
+    return []
+
+
+def store_cones(head, at=KEPT, of=None):
+    """The cones of all tests that grouped.py --cones listed in OF (build/db), beside what is kept, when that is of HEAD and has none yet: in one step,
+    under the lock that a check's copy holds."""
+    at, of = pathlib.Path(at), pathlib.Path(of or ROOT / "build/db")
+    cones = ran_cones(of, head=head)
+    if not cones:
+        return [f"no cones of {head[:9]} to keep: grouped.py --cones left none"]
+    held = lock(at / "lock", fcntl.LOCK_EX)
+    try:
+        whose = at / os.readlink(at / "now")
+        if (whose / "whole").read_text().strip() != head:
+            print(f"cones not kept: what is kept is no longer of {head[:9]}")
+            return []
+        (whose / "cones.new").write_text(json.dumps({"cones": cones}))
+        os.replace(whose / "cones.new", whose / CONES)
+    finally:
+        os.close(held)
+    print(f"kept: {coned(cones)} of {head[:9]}, beside its database")
+    return []
+
+
 def kept(how, *args):
-    """facts.py kept take [--keep] | kept keep HEAD | kept drop. What goes wrong on the way to what is kept has a check begin from nothing."""
+    """facts.py kept take [--keep] | kept keep HEAD | kept drop | kept offer TREE | kept adopt HEAD TREE | kept cones HEAD. What goes wrong on the way
+    to what is kept has a check begin from nothing; what goes wrong offering or taking an offer, or keeping cones, says so and does nothing."""
     if how == "drop":
         return drop()
+    if how in ("offer", "adopt", "cones"):
+        try:
+            return {"offer": offer, "adopt": adopt, "cones": store_cones}[how](*args)
+        except (OSError, ValueError, subprocess.CalledProcessError) as e:
+            print(f"nothing done: {e}")
+            return []
     if how == "take":
         try:
             return take(fresh_hours=FRESH_HOURS if args == ("--keep",) else None)

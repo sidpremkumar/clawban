@@ -1,7 +1,7 @@
 #!/bin/bash
 # What a change under blood/ has to pass: always the facts, and of `blood check`, lint, the tests and the slow
 # steps those that the change against the base (origin/main) needs. It names what it left out, and what it can't tell, it runs.
-# Usage: check.sh [--all | --release | --slow | --sanitizers | --keep | --base REF]
+# Usage: check.sh [--all | --release | --slow | --sanitizers | --keep | --cones | --base REF]
 # The sanitizers, `asan` and `ubsan`, run only with --all, and alone with --sanitizers: the daily run on main. The slow steps beside the tests a pull request
 # leaves to main, unless it changes their own scripts (MOVED and OWN in facts.py). There the release check runs three of them, and the others run alone
 # with --slow, after the release (slow.yml): after the programs they start are built, two at a time, and `box` alone.
@@ -15,6 +15,8 @@
 # check proved from a copy counts for the release check too (proofs.py), which runs the rest from nothing; publish.sh builds the beta from nothing.
 # Beside what is kept lie the cones of all tests of that green run. A PR's check from a copy runs only the tests whose cone isn't one of those, and
 # counts the others as left out ("the same code as main's green run"), unless facts.py whole_why says why all that it reaches run (grouped.py).
+# A PR's check that passes offers its database and cones beside what is kept (`offer`), and main takes them in place of a fill when it comes to have
+# exactly that tree (`adopt`, slow.yml); nothing of it reaches another PR. --cones lists the cones of what is kept when it has none, and runs nothing.
 # It opens no window and takes no focus; scripts/drive/play.sh is for that.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -26,7 +28,7 @@ have="$(blood --version 2>/dev/null)"
 case "$have" in "$WANTED"*) ;; *) echo "FAIL  version: wanted ${WANTED% }, found ${have:-no blood}"; exit 1 ;; esac
 # As many Blood checks at a time as this Mac has places for, each under `nice`, so that whoever works beside them keeps most of the machine.
 if [ "${1:-}" != --placed ]; then
-    case "$#${1:-}" in 0|1--all|1--release|1--slow|1--sanitizers|1--keep|2--base) ;; *) echo "usage: check.sh [--all | --release | --slow | --sanitizers | --keep | --base REF]"; exit 2 ;; esac
+    case "$#${1:-}" in 0|1--all|1--release|1--slow|1--sanitizers|1--keep|1--cones|2--base) ;; *) echo "usage: check.sh [--all | --release | --slow | --sanitizers | --keep | --cones | --base REF]"; exit 2 ;; esac
     # A release that has only small steps left, or none, needs no place, so it neither waits for a PR's check nor holds one up. Under `nice` as well.
     if [ "${CLAWBAN_PROOFS:-}" = 1 ] && [ "${1:-}" = --release ] && scripts/proofs.py light "$@"; then
         echo "      no place needed: what a green check proved isn't run again, and little is left"
@@ -55,6 +57,18 @@ others() { scripts/facts.py others $$; }
 pace() { scripts/facts.py pace .; }
 load() { echo "      load $(sysctl -n vm.loadavg | tr -d '{}' | xargs), $(sysctl -n hw.ncpu) cores $(busy) busy; $(ours)"; others; pace; }
 load
+# --cones: only the cones of all tests, listed from a copy of what is kept and left beside it, when it is of this head and has none. Nothing runs.
+if [ "${1:-}" = --cones ]; then
+    mkdir -p build/db
+    took="$(scripts/facts.py kept take)"; echo "      database: $took"
+    code=0
+    if [[ "$took" != "from main's database of "* ]]; then echo "FAIL  cones: nothing is kept to list them for"; code=1
+    elif said="$(scripts/facts.py beside scripts/grouped.py --cones)"; then echo "ok    $said"; said="$(scripts/facts.py kept cones "$(git rev-parse HEAD)")" || code=1; echo "      $said"
+    else code=1; echo "FAIL  $said"; fi
+    load
+    echo "      exit $code"
+    exit $code
+fi
 chosen="$(scripts/facts.py chosen "$@")" || { echo "FAIL  chosen: scripts/facts.py can't say what to run"; exit 1; }
 # What green checks proved, for exactly what is here. Without `proofs`, or when anything about them is in doubt, all that was chosen runs.
 proofs=""
@@ -195,13 +209,13 @@ for i in "${!names[@]}"; do
         right+=("$name")
         echo "ok    $name: $(tail -1 "$logs/$name.log")"
         [ "$name${GITHUB_ACTIONS:+ there}" != "box there" ] || sed 's/^/        /' "$logs/$name.log"
-        [ "$name" != test ] || grep '^group ' "$logs/$name.log" | sed 's/^/      /'
+        [ "$name" != test ] || grep -E '^(group |left out: |all that is reached runs: |cones: )' "$logs/$name.log" | sed 's/^/      /'
     else
         if only_late "$logs/$name.log" "$name" $code; then again+=("$name"); echo $code >"$logs/$name.first"; else failed=1; wrong+=("$name"); fi
         echo "FAIL  $name"
         # What its programs say on their way stands before their results, and nothing else can tell why one ended there. The other has only what failed.
         if [ "$name" = box ] || [ "$name" = publishing ]; then sed 's/^/        /' "$logs/$name.log"; else shows "$logs/$name.log"; fi
-        [ "$name" != test ] || grep '^group ' "$logs/$name.log" | sed 's/^/      /'
+        [ "$name" != test ] || grep -E '^(group |left out: |all that is reached runs: |cones: )' "$logs/$name.log" | sed 's/^/      /'
     fi
 done
 
@@ -283,6 +297,8 @@ if [ "${1:-}" = --keep ]; then
     elif [ -n "$(git status --porcelain .)" ]; then echo "      not kept: what is checked out isn't committed"
     else said="$(scripts/facts.py kept keep "$(git rev-parse HEAD)")" || failed=1; echo "      $said"; fi
 fi
+# A PR's check that passed as a whole, of what is committed: its database and cones, for main to take when main comes to have exactly this tree.
+if [ "${1:-}" = --base ] && [ $failed = 0 ] && [ -z "$(git status --porcelain)" ]; then echo "      $(scripts/facts.py kept offer "$(git rev-parse 'HEAD^{tree}')" 2>&1)"; fi
 echo "$(scripts/facts.py ticks) $SECONDS" >>"$logs/check.ticks"
 scripts/facts.py times "$logs"
 # Only a check that was green as a whole proves anything. `build` may have built other programs than the app: then it proves nothing.
