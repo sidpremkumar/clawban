@@ -1,0 +1,43 @@
+/// What the threads used: that it outlives a restart and whoever leaves a board, and that nothing is saved of it but numbers and ids.
+namespace engine
+
+priv const TODAY: i64 = 20_833
+priv fn used_by(thread: str, input: u64) -> data.ThreadSpent {
+    data.ThreadSpent { thread: base.TextId<base.of.Thread> { text: thread.clone() }, days: [data.SpentDay { day: TODAY, spent: data.Spent { input, turns: 1 } }] }
+}
+priv fn a_reading(threads: Vec<data.ThreadSpent>) -> data.SpentReading { data.SpentReading { threads: threads.clone(), mark: "m", today: TODAY, read_at: .Some(AT) } }
+priv fn rows(o: Owner) -> Vec<(str, u64)> needs { Rules } fails { data.Refused } {
+    let .Own(.Spent(page)) = o.read(.Spent)? else { return [] }
+    [(row.name.clone(), row.spans[2].input) for row in page.boards]
+}
+
+test "what was used is on the page of its board, and still is after the captain was replaced and Clawban began again" {
+    provide { Real } {
+        let o: Owner = with_missions()?
+        let (from, name) = (o.last(), o.boards.value.boards[0].value.name.clone())
+        let want: Vec<(str, u64)> = [(name.clone(), 65), (data.NO_BOARD.clone(), 700)]
+        assert rows(o)?.is_empty()
+        assert o.grant(.Spent(a_reading([used_by("captain", 5), used_by("mate", 60), used_by("nobody", 700)])), AT) is .Done
+        assert rows(o)? == want && o.news("one", from).events.any({ e => e is .Changed(.Usage) })
+        let next: json.Kept<data.Workspace> = o.boards.clone()
+        next.value.boards[0].value.captain = .None
+        assert o.commit(next, AT).is_none() && rows(o)? == want
+        let saved: str = std.text.from_utf8_lossy(Keeper.doc(FOLDER, store.SPENT)? ?? [])
+        assert saved.contains("captain") && !saved.contains(name) && !saved.contains("Grow")
+        let again: Owner = opened("two")?
+        again.reads_spent()
+        assert again.spent == o.spent && rows(again)? == want
+        // A quiet engine only reads it.
+        again.is_quiet = true
+        assert again.grant(.Spent(a_reading([used_by("captain", 9)])), AT) is .Not(_) && again.spent == o.spent
+    }
+}
+
+test "a file of it that can't be read is begun anew" {
+    provide { Real } {
+        let o: Owner = opened("one")?
+        Keeper.keep(FOLDER, [store.put_text(store.SPENT, "{\"threads\":")])?
+        o.reads_spent()
+        assert o.spent == data.SpentBook {}
+    }
+}

@@ -203,6 +203,113 @@ final class PhoneTests: XCTestCase {
         from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: far)), withVelocity: .default, thenHoldForDuration: 0.2)
     }
 
+    /// One of the menu's, once it stands still.
+    func pick(_ name: String) {
+        let one = app.menuItems[name]
+        XCTAssertTrue(one.waitForExistence(timeout: 5), name)
+        still(one)
+        one.tap()
+        XCTAssertTrue(one.waitForNonExistence(timeout: 5) || name == "Select All", name)
+    }
+
+    /// What the box has once it is emptied and what was copied is pasted there.
+    func pasted(in name: String) -> String {
+        let box = app.textViews[name]
+        if !box.stringValue.isEmpty {
+            box.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+            box.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: box.stringValue.count))
+        }
+        box.tap()
+        if app.buttons["Continue"].waitForExistence(timeout: 1) { app.buttons["Continue"].tap() }
+        if !app.menuItems["Paste"].waitForExistence(timeout: 1) { box.press(forDuration: 1) }
+        pick("Paste")
+        return box.stringValue
+    }
+
+    /// A finger that rests on a message selects the word under it. The menu is Apple's, and a handle moves an end.
+    func testAFingerThatRestsOnAMessageSelectsAndCopiesIt() {
+        open()
+        place("Board").tap()
+        card("Canvas links open in the wrong board").tap()
+        let box = "Message the agent on CLW-208"
+        let said = "PR is up. The lookup now prefers the board the canvas was opened from. Added a test for the double link."
+        let text = app.staticTexts[said]
+        XCTAssertTrue(text.waitForExistence(timeout: 5))
+        still(text)
+        let corner = text.coordinate(withNormalizedOffset: .zero)
+        let word = corner.withOffset(CGVector(dx: 110, dy: 10))
+        word.press(forDuration: 0.8)
+        XCTAssertTrue(app.menuItems["Copy"].waitForExistence(timeout: 5))
+        still(app.menuItems["Copy"])
+        keep("selected")
+        pick("Copy")
+        XCTAssertEqual(pasted(in: box), "lookup")
+        still(text)
+
+        word.press(forDuration: 0.8)
+        pick("Select All")
+        XCTAssertTrue(app.menuItems["Copy"].waitForExistence(timeout: 5))
+        still(app.menuItems["Copy"])
+        keep("selected all")
+        let start = corner.withOffset(CGVector(dx: 0, dy: -4))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 90, dy: 4)), withVelocity: .slow, thenHoldForDuration: 0.2)
+        XCTAssertTrue(app.menuItems["Copy"].waitForExistence(timeout: 5), "it is back once the handle is let go")
+        still(app.menuItems["Copy"])
+        keep("handle moved")
+        pick("Copy")
+        let less = pasted(in: box)
+        XCTAssertTrue(said.hasSuffix(less) && less.count < said.count && less.count > 20, less)
+
+        // One that moves scrolls, also from the text itself, and the list may glide on.
+        open()
+        let high = app.windows.firstMatch.frame.height, other = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Two PRs are ready'")).firstMatch
+        for _ in 0..<40 where !other.exists || other.frame.minY < high * 0.64 { chatGoes(by: 50) }
+        still(other)
+        let was = other.frame.minY, from = other.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.2))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 40)))
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertTrue(!other.exists || other.frame.minY > was + 20, "the list goes with the finger")
+        XCTAssertFalse(app.menuItems["Copy"].exists)
+    }
+
+    /// One much longer than the screen, which the chat shows cut short.
+    func testAVeryLongMessageIsCopiedWhole() {
+        open()
+        place("Board").tap()
+        card("Canvas links open in the wrong board").tap()
+        let box = "Message the agent on CLW-208"
+        XCTAssertTrue(app.textViews[box].waitForExistence(timeout: 5))
+        let long = (1...150).map { "Line \($0) of a long note about the review step." }.joined(separator: "\n")
+        UIPasteboard.general.string = long
+        XCTAssertEqual(pasted(in: box), long)
+        keep("long pasted")
+        send()
+        func hold(_ line: Int) {
+            let lines = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Line \(line) of a long note"))
+            XCTAssertTrue(lines.firstMatch.waitForExistence(timeout: 5))
+            Thread.sleep(forTimeInterval: 2) // Until its agent answered.
+            lines.element(boundBy: lines.count - 1).coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 0.8)
+        }
+        hold(12)
+        XCTAssertTrue(app.menuItems["Copy Message"].waitForExistence(timeout: 5))
+        keep("long held")
+        pick("Copy Message")
+        XCTAssertEqual(pasted(in: box), long)
+        // And as it was selected, once all of it shows: more than the screen has room for.
+        send()
+        let all = app.buttons.matching(identifier: "Show all")
+        XCTAssertTrue(all.firstMatch.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 2)
+        all.element(boundBy: all.count - 1).tap()
+        hold(150)
+        pick("Select All")
+        XCTAssertTrue(app.menuItems["Copy"].waitForExistence(timeout: 5))
+        still(app.menuItems["Copy"])
+        keep("long selected")
+        pick("Copy")
+        XCTAssertEqual(pasted(in: box), long)
+    }
+
     func testTheMessageBoardIsWrittenToAndASheetIsPulledDown() {
         open()
         app.buttons["Message board"].tap()

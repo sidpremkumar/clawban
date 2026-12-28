@@ -1,0 +1,41 @@
+/// What the turns of the threads used, as T3 Code counted it. Only numbers, times and thread ids leave the database.
+namespace t3
+
+/// A thread changes with each of its turns. What a subagent did counts for whoever sent it, a fork for itself. Also threads that were deleted.
+const CHANGED: str = "SELECT thread_id, CASE WHEN json_extract(line, '$.relationshipToParent') = 'subagent' THEN json_extract(line, '$.parentThreadId') END,
+  CASE WHEN json_extract(line, '$.relationshipToParent') = 'subagent' THEN json_extract(line, '$.rootThreadId') END
+FROM (SELECT thread_id, CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.lineage') END AS line FROM orchestration_v2_projection_threads WHERE updated_at >= ?1)"
+
+/// By thread and day in the zone that is `?2` seconds ahead. T3's `inputTokens` has what came from the cache in it, and `outputTokens` the
+/// thinking. A turn without `inputTokens` is one of which it knows nothing, and `localCommand` one that no model worked in. `otherUsage`, for
+/// subagents, is left out: T3 repeats there what the whole session used so far, so its sum says many times what was used.
+const TURNS: str = "WITH turns AS MATERIALIZED (SELECT thread_id, completed_at, CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.turnTokenUsage') END AS used
+  FROM orchestration_v2_projection_provider_turns WHERE thread_id IN (SELECT value FROM json_each(?1)) AND completed_at >= ?3)
+SELECT thread_id, (strftime('%s', completed_at) + CAST(?2 AS INTEGER)) / 86400 AS day, count(*), sum(input IS NULL), coalesce(sum(input), 0), coalesce(sum(cached), 0), coalesce(sum(output), 0)
+FROM (SELECT thread_id, completed_at, json_extract(used, '$.inputTokens') AS input, json_extract(used, '$.cachedInputTokens') AS cached, json_extract(used, '$.outputTokens') AS output, json_extract(used, '$.localCommand') AS local FROM turns)
+WHERE local IS NOT 1 GROUP BY thread_id, day ORDER BY thread_id, day"
+
+/// So far back a look begins before the last one ended: T3 may write a time a little after it.
+const OVERLAP: base.Span = base.Span.minutes(10)
+
+/// The threads that changed since `mark`, each with all its days. Without a mark, or with one of another zone, whose days begin at another
+/// hour, it is every thread of the last `data.SPENT_DAYS`.
+pub fn Db.spent(mut db: Db, mark: str, now: base.Moment, zone_minutes: i64) -> data.SpentReading needs { Sqlite } fails { outside.Failed } {
+    db.begin()
+    let (zone, first): (str, base.Moment) = ("$zone_minutes ", base.Moment { ms: now.ms - base.Span.hours(24 * data.SPENT_DAYS).ms })
+    let since: str = if mark.starts_with(zone) { mark[zone.len()..].clone() } else { first.text() }
+    let threads: Vec<data.ThreadSpent> = []
+    for row in db.rows(CHANGED, [since])? {
+        let above: Vec<base.TextId<base.of.Thread>> = [base.TextId<base.of.Thread> { text: id.clone() } for id in [row.text(1), row.text(2)] if id is .Some(id)]
+        threads.push(data.ThreadSpent { thread: base.TextId<base.of.Thread> { text: row.text(0) ?? "" }, above })
+    }
+    let at: Map<str, u64> = Map.new()
+    for i in 0..threads.len() { at.insert(threads[i].thread.text.clone(), i) }
+    for row in db.rows(TURNS, [std.json.encode<Vec<str>>([one.thread.text.clone() for one in threads]), "${zone_minutes * 60}", first.text()])? {
+        let .Some(i) = at.lookup(row.text(0) ?? "") else { continue }
+        threads[i].days.push(data.SpentDay { day: row.number(1) ?? 0, spent: data.Spent { turns: row.count(2), unknown: row.count(3), input: row.count(4), cached: row.count(5), output: row.count(6) } })
+    }
+    data.SpentReading { threads, mark: "$zone${(base.Moment { ms: now.ms - OVERLAP.ms }).text()}", today: now.day_in(base.Span.minutes(zone_minutes)), read_at: .Some(now) }
+}
+
+priv fn Row.count(row: Row, at: u64) -> u64 { std.num.max(row.number(at) ?? 0, 0).to_u64() }

@@ -107,6 +107,10 @@ pub struct Owner {
     diary: Diary = Diary {}
     /// What is left of the providers' quotas. In memory only.
     usage: data.UsageSnapshot = data.UsageSnapshot {}
+    /// What the threads used, as it is saved: `spent.blood`.
+    spent: data.SpentBook = data.SpentBook {}
+    /// The app's window is in sight, whatever it shows. In memory only.
+    is_seen: bool = false
     /// In-memory Workshop supervision and world state (never saved to `clawban.bdb`).
     pub workshop: WorkshopState = WorkshopState {}
     priv events: Vec<data.Event> = []
@@ -371,7 +375,10 @@ priv fn Owner.put(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.M
     for id in done_with(o.boards.value, next.value) { o.settled.push(id.clone()) }
     let is_shown: bool = waiting(o.boards.value) != waiting(next.value) || o.boards.value.before.is_some() && o.boards.value.before != next.value.before
         || last_sync(o.boards.value) != last_sync(next.value)
-    if !is_same_to_see(mut o.boards.value, mut next.value) { o.revision += 1 }
+    if !is_same_to_see(mut o.boards.value, mut next.value) {
+        o.revision += 1
+        o.keeps_places(next.value)
+    }
     o.boards = next
     let is_forgotten: bool = o.forget_gone()
     if o.trouble.take().is_some() || before != now || is_forgotten || is_shown { topics.push(.Health) }
@@ -683,6 +690,13 @@ fn Owner.look(mut o: Owner, at: Option<data.Place>, chat: Option<base.TextId<bas
     o.tell([.Looking])
 }
 
+/// Whether the app's window is in sight. Once it is, whoever reads what was used looks whether it is time.
+fn Owner.sees(mut o: Owner, seen: bool) {
+    if o.is_seen == seen { return }
+    o.is_seen = seen
+    if seen { o.tell([.Looking]) }
+}
+
 /// The chat threads currently open and visible in the app. In memory only; wakes the live chat watcher when the set changes.
 pub fn Owner.watch_chats(mut o: Owner, threads: Vec<base.TextId<base.of.Thread>>) {
     let next: Vec<base.TextId<base.of.Thread>> = []
@@ -751,6 +765,7 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
         .SearchThreads(_) => return o.found_threads(what)?
         .Settings => return .Settings(o.settings_page())
         .Usage => return .Own(.Usage(o.usage.clone()))
+        .Spent => return .Own(.Spent(o.spent.page(o.boards.value)))
         .Hooks { board, card } => {
             let .Some(input) = hook_input_for(o.boards.value, o.settings.value, board, card) else { fail not_there(.Gone) }
             return .Own(.Hooks(resolve_hooks_memory(input, "")))

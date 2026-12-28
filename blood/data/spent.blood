@@ -1,0 +1,196 @@
+/// How much of the AI usage went to each board and each mission. T3 Code says it for each turn of a thread; here it is added up. Kept are only
+/// numbers, thread ids, days, and the ids of the board and the mission that a thread was on last: no text of anybody's has a place in here.
+namespace data
+
+/// So many days are kept.
+pub const SPENT_DAYS: i64 = 90
+/// What is told, with how many days it has. Today is the first of them.
+pub const SPANS: [(str, i64); 3] = [("Today", 1), ("7 days", 7), ("30 days", 30)]
+/// Where the threads go that belong to no board, and those of a board that belong to none of its missions.
+pub const NO_BOARD: str = "Other"
+pub const NO_MISSION: str = "Without a mission"
+pub const SPENT_NOT_READ: str = "Nothing has been read from T3 Code yet. Clawban looks while its window is open."
+/// What the numbers leave out.
+pub const SPENT_LEAVES_OUT: str = "Cost: not known, T3 Code only gives it for all threads together. Subagents inside a turn and agents in Rex aren't counted."
+
+/// Tokens as T3 Code has them. `cached` is a part of `input`. `unknown` are the turns of which it says nothing.
+@derive(std.Json, Copy, Eq) pub struct Spent { pub input: u64 = 0, pub cached: u64 = 0, pub output: u64 = 0, pub turns: u64 = 0, pub unknown: u64 = 0 }
+
+/// `day` counts from 1970, in the zone of the Mac.
+@derive(std.Json, Copy, Eq) pub struct SpentDay { pub day: i64, pub spent: Spent }
+
+/// One thread as it was read, with all of its days. `above`: the thread that started it, and the first of them all.
+@derive(std.Json, Eq) pub struct ThreadSpent { pub thread: base.TextId<base.of.Thread>, pub above: Vec<base.TextId<base.of.Thread>> = [], pub days: Vec<SpentDay> = [] }
+
+/// What a look brought: the threads that changed since `mark`, which the next look gets. With a `trouble` it brought nothing.
+@derive(std.Json, Eq) pub struct SpentReading {
+    pub threads: Vec<ThreadSpent> = []
+    pub mark: str = ""
+    pub today: i64 = 0
+    pub read_at: Option<base.Moment> = .None
+    pub trouble: Option<str> = .None
+}
+
+@derive(std.Json, Copy, Eq) pub struct SpentPlace { pub board: Option<base.Id<base.of.Board>> = .None, pub mission: Option<base.Id<base.of.Mission>> = .None }
+
+/// `place` is where the boards had it last, as of `placed`.
+@derive(std.Json, Eq) pub struct SpentThread { pub above: Vec<str> = [], pub days: Vec<SpentDay> = [], pub place: SpentPlace = SpentPlace {}, pub placed: i64 = 0 }
+
+/// All that is kept, by `thread_key`.
+@derive(std.Json, Eq) pub struct SpentBook {
+    pub threads: Map<str, SpentThread> = Map.new()
+    pub today: i64 = 0
+    pub read_at: Option<base.Moment> = .None
+    pub trouble: Option<str> = .None
+}
+
+/// `spans` are those of `SPANS`.
+@derive(std.Json, Eq) pub struct SpentMission { pub mission: Option<base.Id<base.of.Mission>> = .None, pub title: str, pub spans: Vec<Spent> }
+@derive(std.Json, Eq) pub struct SpentBoard { pub board: Option<base.Id<base.of.Board>> = .None, pub name: str, pub spans: Vec<Spent>, pub missions: Vec<SpentMission> = [] }
+
+/// The boards with the most of the longest span first, and those of no board last.
+@derive(std.Json, Eq) pub struct SpentPage { pub boards: Vec<SpentBoard> = [], pub read_at: Option<base.Moment> = .None, pub trouble: Option<str> = .None }
+
+pub fn Spent.plus(a: Spent, b: Spent) -> Spent {
+    Spent { input: a.input + b.input, cached: a.cached + b.cached, output: a.output + b.output, turns: a.turns + b.turns, unknown: a.unknown + b.unknown }
+}
+/// `.None` when nothing is known of any of its turns.
+pub fn Spent.tokens(s: Spent) -> Option<u64> { if s.turns > 0 && s.unknown >= s.turns { .None } else { .Some(s.input + s.output) } }
+
+/// "950", "12k", "3.4M".
+pub fn short_tokens(n: u64) -> str {
+    if n >= 1_000_000_000 { "${n / 1_000_000_000}.${n % 1_000_000_000 / 100_000_000}B" } else if n >= 1_000_000 { "${n / 1_000_000}.${n % 1_000_000 / 100_000}M" } else if n >= 1000 { "${(n + 500) / 1000}k" } else { "$n" }
+}
+/// "3.4M" or "not known".
+pub fn Spent.short(s: Spent) -> str { if s.tokens() is .Some(n) { short_tokens(n) } else { "not known" } }
+/// "3.1M in (2.9M from cache), 300k out, 12 turns, 2 of them not known".
+pub fn Spent.parts(s: Spent) -> str {
+    let turns: str = if s.turns == 1 { "1 turn" } else { "${s.turns} turns" }
+    if s.tokens().is_none() { return turns }
+    let cached: str = if s.cached > 0 { " (${short_tokens(s.cached)} from cache)" } else { "" }
+    "${short_tokens(s.input)} in$cached, ${short_tokens(s.output)} out, $turns${if s.unknown > 0 { ", ${s.unknown} of them not known" } else { "" }}"
+}
+
+/// The first who claims a thread has it. An agent in Rex has no numbers in T3 Code.
+priv fn claim(mut out: Map<str, SpentPlace>, thread: base.TextId<base.of.Thread>, place: SpentPlace) {
+    if thread.text.trim().is_empty() || thread.text.starts_with("rex:") { return }
+    let key: str = thread_key(thread)
+    if !out.contains_str(key) { out.insert(key, place) }
+}
+
+/// Where each thread is that the boards know, once each: with who works now before who did. The Harbour Master is on no board.
+pub fn Workspace.spent_places(w: Workspace) -> Map<str, SpentPlace> {
+    let out: Map<str, SpentPlace> = Map.new()
+    for card in w.cards { if card.value.agent is .Some(agent) { claim(mut out, agent.value.thread_id, SpentPlace { board: .Some(card.value.board_id), mission: card.value.mission_id }) } }
+    for board in w.boards {
+        let id: base.Id<base.of.Board> = board.value.id
+        for one in [board.value.captain.clone(), board.value.minion.clone()] { if one is .Some(who) { claim(mut out, who.value.thread_id, SpentPlace { board: .Some(id) }) } }
+        let .Some(missions) = w.missions.get_view(id.text()) else { continue }
+        for mission in missions {
+            let place = SpentPlace { board: .Some(id), mission: .Some(mission.value.id) }
+            if mission.value.mate is .Some(mate) { claim(mut out, mate.value.thread_id, place) }
+            if mission.value.handoff_digest is .Some(digest) { claim(mut out, digest.value.session_id, place) }
+        }
+    }
+    for card in w.cards {
+        let place = SpentPlace { board: .Some(card.value.board_id), mission: card.value.mission_id }
+        for past in card.value.past_thread_ids { claim(mut out, past, place) }
+        for run in card.value.deckhand_runs { if run.value.thread is .Some(who) { claim(mut out, who.value.thread_id, place) } }
+    }
+    for board in w.boards {
+        let place = SpentPlace { board: .Some(board.value.id) }
+        for one in [board.value.handoff_digest.clone(), board.value.minion_handoff_digest.clone()] { if one is .Some(digest) { claim(mut out, digest.value.session_id, place) } }
+        for who in board.value.pull_chats.values_view() { claim(mut out, who.value.thread_id, place) }
+        if board.value.review is .Some(review) {
+            for buddy in review.value.buddies { claim(mut out, buddy.value.thread.value.thread_id, place) }
+            for who in review.value.threads.values_view() { claim(mut out, who.value.thread_id, place) }
+        }
+    }
+    out
+}
+
+/// A thread that came again has all its days anew, and one that didn't keeps its own. Nothing is older than `SPENT_DAYS`.
+pub fn SpentBook.takes(mut b: SpentBook, reading: SpentReading, places: Map<str, SpentPlace>) {
+    b.trouble = reading.trouble.clone()
+    if reading.trouble.is_some() { return }
+    b.today = reading.today
+    b.read_at = reading.read_at
+    for one in reading.threads {
+        let key: str = thread_key(one.thread)
+        let was: SpentThread = b.threads.lookup(key) ?? SpentThread {}
+        b.threads.insert(key, SpentThread { above: [thread_key(id) for id in one.above], days: one.days.clone(), ..was })
+    }
+    let oldest: i64 = b.today - SPENT_DAYS
+    for key in b.threads.keys() {
+        let one: SpentThread = b.threads.lookup(key) ?? continue
+        one.days.retain { d => d.day > oldest }
+        let here: Option<SpentPlace> = places.lookup(key)
+        if here is .Some(place) {
+            one.place = place
+            one.placed = b.today
+        }
+        // One that left before it was ever read is still to come.
+        if one.days.is_empty() && (here.is_some() || one.place.board.is_none() || one.placed <= oldest) { let _ = b.threads.remove(key) } else { b.threads.insert(key.clone(), one) }
+    }
+}
+
+/// Keeps where the threads were that `new` no longer knows, such as those of a captain who was replaced or of a card that was deleted.
+/// Whether there were any.
+pub fn SpentBook.leaves(mut b: SpentBook, old: Map<str, SpentPlace>, new: Map<str, SpentPlace>, today: i64) -> bool {
+    let any: bool = false
+    for (key, place) in old.entries() {
+        if new.contains_str(key) { continue }
+        let was: SpentThread = b.threads.lookup(key) ?? SpentThread {}
+        b.threads.insert(key.clone(), SpentThread { place, placed: today, ..was })
+        any = true
+    }
+    any
+}
+
+/// Whose thread it is: where it is itself, else where it was, else the same of whoever started it.
+priv fn SpentBook.place_of(b: SpentBook, key: str, places: Map<str, SpentPlace>) -> SpentPlace {
+    let line: Vec<str> = [key.clone()]
+    if b.threads.lookup(key) is .Some(own) { for id in own.above { line.push(id.clone()) } }
+    for id in line {
+        if places.lookup(id) is .Some(place) { return place }
+        if b.threads.lookup(id) is .Some(one) && one.place.board.is_some() { return one.place }
+    }
+    SpentPlace {}
+}
+
+priv fn no_spans() -> Vec<Spent> { [Spent {} for _ in SPANS] }
+priv fn most_first(a: Vec<Spent>) -> u64 { let last: Spent = a[a.len() - 1]; std.u64.MAX - (last.input + last.output) }
+
+/// A board that is gone counts as none, and so does a mission. What has nothing within the longest span isn't there.
+pub fn SpentBook.page(b: SpentBook, w: Workspace) -> SpentPage {
+    let places: Map<str, SpentPlace> = w.spent_places()
+    let (boards, other): (Vec<SpentBoard>, SpentBoard) = ([], SpentBoard { name: NO_BOARD, spans: no_spans() })
+    for board in w.boards {
+        let missions: Vec<SpentMission> = []
+        if w.missions.get_view(board.value.id.text()) is .Some(all) { for m in all { missions.push(SpentMission { mission: .Some(m.value.id), title: m.value.title.clone(), spans: no_spans() }) } }
+        missions.push(SpentMission { title: NO_MISSION, spans: no_spans() })
+        boards.push(SpentBoard { board: .Some(board.value.id), name: board.value.name.clone(), spans: no_spans(), missions })
+    }
+    for (key, one) in b.threads.entries() {
+        if one.days.is_empty() { continue }
+        let place: SpentPlace = b.place_of(key, places)
+        let at: Option<u64> = if place.board is .Some(id) { boards.find_index({ row => row.board == .Some(id) }) } else { .None }
+        for i in 0..SPANS.len() {
+            let sum: Spent = Spent {}
+            for d in one.days { if d.day > b.today - SPANS[i].1 { sum = sum.plus(d.spent) } }
+            let .Some(row) = at else { other.spans[i] = other.spans[i].plus(sum); continue }
+            boards[row].spans[i] = boards[row].spans[i].plus(sum)
+            let on: u64 = boards[row].missions.find_index({ m => m.mission == place.mission }) ?? (boards[row].missions.len() - 1)
+            boards[row].missions[on].spans[i] = boards[row].missions[on].spans[i].plus(sum)
+        }
+    }
+    let last: u64 = SPANS.len() - 1
+    boards.retain { row => row.spans[last].turns > 0 }
+    boards.sort_by_key { row => most_first(row.spans) }
+    for row in mut boards {
+        row.missions.retain { m => m.spans[last].turns > 0 }
+        row.missions.sort_by_key { m => most_first(m.spans) }
+    }
+    if other.spans[last].turns > 0 { boards.push(other) }
+    SpentPage { boards, read_at: b.read_at, trouble: b.trouble.clone() }
+}

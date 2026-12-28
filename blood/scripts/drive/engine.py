@@ -473,7 +473,24 @@ def usage():
     return {"looked_at": ago(1), "quotas": [{"provider": who, "window_label": window, "used_pct": used, "remaining_pct": 100 - used, "resets_at": ago(-left), "source": "T3Code", "fetched_at": ago(1)} for who, window, used, left in QUOTAS]}
 
 
+def used(*millions):
+    return [{"input": int(m * 960_000), "cached": int(m * 900_000), "output": int(m * 40_000), "turns": int(m * 3) + 1} for m in millions]
+
+
+# What each board and mission used today, in 7 and in 30 days, in millions of tokens.
+def spent():
+    one = lambda id, name, spans, *missions: {"board": id, "name": name, "spans": used(*spans), "missions": [{"mission": m, "title": title, "spans": used(*s)} for m, title, s in missions]}
+    if not os.path.exists(os.path.join(HOME, "quotas")): return {"trouble": "T3 Code has kept nothing on this Mac that says what was used."}
+    id = lambda n: f"00000000-0000-4000-8000-0000000005{n:02}"
+    return {"read_at": ago(1), "boards": [
+        one(id(1), "Garden", (31, 240, 610), (id(11), "Water the beds by themselves", (22, 151, 380)), (id(12), "A pond for the frogs", (0, 48, 120)), (None, "Without a mission", (9, 41, 110))),
+        one(id(2), "Kitchen", (12, 96, 350), (id(21), "One list for all recipes", (12, 70, 300)), (None, "Without a mission", (0, 26, 50))),
+        one(id(3), "Boat", (0, 18, 44), (None, "Without a mission", (0, 18, 44))),
+        one(None, "Other", (3, 22, 75))]}
+
+
 def page(read, more=()):
+    if read == "Spent": return of("Own", of("Spent", spent()))
     if read == "Usage": return of("Own", of("Usage", usage()))
     if read == "Workshop": return of("Own", of("Workshop", workshop()))
     if isinstance(read, dict) and "Hooks" in read: return of("Own", of("Hooks", {}))

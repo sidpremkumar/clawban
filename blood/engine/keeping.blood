@@ -32,6 +32,8 @@ pub enum Wish {
     Failed(str), HeldBack
     /// What a round through the sources of the providers' quotas found.
     Usage(data.UsageSnapshot)
+    /// What the threads used, and whether the window is in sight, without which nobody looks for that.
+    Spent(data.SpentReading), IsSeen
     /// For live chat sync: which chat threads the app currently has open.
     WatchedChats
     /// For `InDrawer`.
@@ -182,6 +184,8 @@ fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rul
         }
         .HeldBack => { o.held_back(at); .Done }
         .Usage(found) => { o.heard_usage(found); .Done }
+        .Spent(found) => { o.heard_spent(found); .Done }
+        .IsSeen => if o.is_seen { .Done } else { .Not(outside.failed(.NotReady, "The window isn't in sight.")) }
         .WatchedChats => .Chats(o.watched_chats.clone())
         .Canvas { board, canvas } => o.canvas(board, canvas)
         .ChatEnded { board, chat } => { o.chat_ended(board, chat, at); .Done }

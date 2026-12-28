@@ -1,0 +1,129 @@
+namespace data
+
+priv const SPENT_AT: base.Moment = base.Moment { ms: 1_800_000_000_000 }
+priv const DAY: i64 = 20_000
+priv const GARDEN: u64 = 1
+priv const HOUSE: u64 = 2
+priv const DUG: u64 = 7
+
+priv fn id_of<K>(n: u64) -> base.Id<K> { base.Id<K> { uuid: std.Uuid { hi: 9, lo: n } } }
+priv fn thread_of(id: str) -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: id.clone() } }
+priv fn seat(id: str) -> Option<json.Kept<Coordinator>> { .Some(json.keep(Coordinator { started_at: SPENT_AT, thread_id: thread_of(id) })) }
+priv fn board_of(n: u64, name: str, captain: str) -> json.Kept<Board> {
+    json.keep(Board { columns: [], created_at: SPENT_AT, id: id_of<base.of.Board>(n), name: name.clone(), sort_order: json.Order { value: n.to_f64() }, captain: seat(captain) })
+}
+priv fn card_of(n: u64, board: u64, thread: str, mission: Option<u64> = .None) -> json.Kept<Card> {
+    let agent = Agent { started_at: SPENT_AT, status: .Running, thread_id: thread_of(thread) }
+    let on: Option<base.Id<base.of.Mission>> = if mission is .Some(m) { .Some(id_of<base.of.Mission>(m)) } else { .None }
+    json.keep(Card { agent: .Some(json.keep(agent)), board_id: id_of<base.of.Board>(board), column_id: id_of<base.of.Column>(1), created_at: SPENT_AT, id: id_of<base.of.Card>(n), mission_id: on, sort_order: json.Order { value: n.to_f64() }, title: "Card $n", updated_at: SPENT_AT })
+}
+
+/// Garden has a captain, a mission with a mate and a card, and a card of its own; House has a captain.
+priv fn two_boards() -> Workspace {
+    let w = Workspace { boards: [board_of(GARDEN, "Garden", "captain"), board_of(HOUSE, "House", "steward")], cards: [card_of(1, GARDEN, "digger", .Some(DUG)), card_of(2, GARDEN, "painter")] }
+    w.missions.insert(id_of<base.of.Board>(GARDEN).text(), [json.keep(Mission { goal: "Dig", id: id_of<base.of.Mission>(DUG), title: "Pond", mate: seat("mate") })])
+    w
+}
+
+priv fn used(input: u64, turns: u64 = 1) -> Spent { Spent { input, turns } }
+priv fn on_day(thread: str, input: u64, ago: i64 = 0, above: Vec<str> = []) -> ThreadSpent {
+    ThreadSpent { thread: thread_of(thread), above: [thread_of(a) for a in above], days: [SpentDay { day: DAY - ago, spent: used(input) }] }
+}
+priv fn read_on(threads: Vec<ThreadSpent>, today: i64 = DAY) -> SpentReading { SpentReading { threads: threads.clone(), mark: "m", today, read_at: .Some(SPENT_AT) } }
+priv fn book_of(w: Workspace, threads: Vec<ThreadSpent>) -> SpentBook {
+    let b = SpentBook {}
+    b.takes(read_on(threads), w.spent_places())
+    b
+}
+/// "Garden 30 (Pond 10, Without a mission 20); Other 5", of one span.
+priv fn told(b: SpentBook, w: Workspace, span: u64 = 2) -> str {
+    std.text.join(["${row.name} ${row.spans[span].input}${if row.missions.is_empty() { "" } else { " (${std.text.join(["${m.title} ${m.spans[span].input}" for m in row.missions], ", ")})" }}" for row in b.page(w).boards], "; ")
+}
+
+test "each thread counts once: under its card's mission, the captain on the board, and what no board knows as Other" {
+    let w = two_boards()
+    let b = book_of(w, [on_day("captain", 1), on_day("digger", 20), on_day("mate", 300), on_day("painter", 4000), on_day("steward", 50_000), on_day("stranger", 600_000)])
+    assert told(b, w) == "House 50000 (Without a mission 50000); Garden 4321 (Without a mission 4001, Pond 320); Other 600000"
+}
+
+test "a span has its own days, and a day goes after 90" {
+    let w = two_boards()
+    let days: Vec<SpentDay> = [SpentDay { day: DAY - ago, spent: used(input) } for (ago, input) in [(0i64, 1u64), (1, 10), (6, 100), (7, 1000), (29, 10_000), (30, 100_000), (89, 1_000_000), (90, 10_000_000)]]
+    let b = book_of(w, [ThreadSpent { thread: thread_of("captain"), days }])
+    let spans: Vec<u64> = [s.input for s in b.page(w).boards[0].spans]
+    assert spans == [1, 111, 11_111]
+    assert b.threads.lookup("captain") is .Some(kept) && kept.days.len() == 7
+    // Nothing came of it again, and its last days still go.
+    b.takes(read_on([], DAY + 89), w.spent_places())
+    assert b.threads.lookup("captain") is .Some(kept) && kept.days.len() == 1
+    b.takes(read_on([], DAY + 90), w.spent_places())
+    assert b.threads.lookup("captain").is_none() && b.page(w).boards.is_empty()
+}
+
+test "a thread that is read again has its days anew, and one that isn't keeps its own" {
+    let w = two_boards()
+    let b = book_of(w, [on_day("captain", 5), on_day("painter", 7)])
+    b.takes(read_on([on_day("captain", 6)]), w.spent_places())
+    assert told(b, w) == "Garden 13 (Without a mission 13)"
+    let before = b.clone()
+    b.takes(SpentReading { trouble: .Some("No.") }, w.spent_places())
+    assert b.threads == before.threads && b.today == DAY && b.page(w).trouble == .Some("No.") && told(b, w) == told(before, w)
+}
+
+test "a thread that moved to another board counts there with all it used, and nowhere twice" {
+    let w = two_boards()
+    let b = book_of(w, [on_day("painter", 7), on_day("captain", 1)])
+    let old = w.clone()
+    w.cards[1].value.board_id = id_of<base.of.Board>(HOUSE)
+    assert !b.leaves(old.spent_places(), w.spent_places(), DAY)
+    assert told(b, w) == "House 7 (Without a mission 7); Garden 1 (Without a mission 1)"
+    // The card before it had the thread too, and who works now goes before who did.
+    w.cards[0].value.past_thread_ids = [thread_of("painter")]
+    assert told(b, w) == "House 7 (Without a mission 7); Garden 1 (Without a mission 1)"
+}
+
+test "a captain who was replaced and an agent whose card was deleted stay where they were, also when that was never read" {
+    let w = two_boards()
+    let b = book_of(w, [on_day("captain", 1), on_day("digger", 20)])
+    let old = w.clone()
+    w.cards = []
+    w.boards[0].value.captain = seat("next")
+    assert b.leaves(old.spent_places(), w.spent_places(), DAY)
+    assert !b.leaves(w.spent_places(), w.spent_places(), DAY)
+    assert told(b, w) == "Garden 21 (Pond 20, Without a mission 1)"
+    b.takes(read_on([on_day("painter", 300)]), w.spent_places())
+    assert told(b, w) == "Garden 321 (Without a mission 301, Pond 20)"
+    // Once it is saved and read, nothing is lost.
+    let again = std.json.decode<SpentBook>(std.json.encode<SpentBook>(b))?
+    assert again == b && told(again, w) == told(b, w)
+    // Its mission went, then its board.
+    w.missions = Map.new()
+    assert told(b, w) == "Garden 321 (Without a mission 321)"
+    w.boards = [w.boards[1].clone()]
+    assert told(b, w) == "Other 321"
+}
+
+test "a thread that an agent started counts for that agent's card, unless it has a card itself" {
+    let w = two_boards()
+    let b = book_of(w, [on_day("helper", 5, 0, ["digger"]), on_day("deeper", 60, 0, ["helper", "digger"]), on_day("steward", 700, 0, ["digger"]), on_day("lost", 8000, 0, ["nobody"])])
+    assert told(b, w) == "House 700 (Without a mission 700); Garden 65 (Pond 65); Other 8000"
+}
+
+test "T3 Code's names of one thread are one, and an agent in Rex has no numbers here" {
+    let w = two_boards()
+    w.cards[1].value.agent = .Some(json.keep(Agent { started_at: SPENT_AT, status: .Running, thread_id: thread_of("rex:painter") }))
+    w.boards[0].value.captain = seat("mcp:CAPTAIN")
+    assert w.spent_places().contains_str("captain") && !w.spent_places().keys().any({ key => key.contains("painter") })
+    assert told(book_of(w, [on_day("captain", 3)]), w) == "Garden 3 (Without a mission 3)"
+}
+
+test "turns that nobody knows are told as not known, and never as nothing" {
+    let none = Spent { turns: 2, unknown: 2 }
+    assert none.tokens().is_none() && none.short() == "not known" && none.parts() == "2 turns"
+    let some = Spent { input: 3_100_000, cached: 2_900_000, output: 300_000, turns: 12, unknown: 2 }
+    assert some.short() == "3.4M" && some.parts() == "3.1M in (2.9M from cache), 300k out, 12 turns, 2 of them not known"
+    assert (Spent {}).short() == "0" && short_tokens(950) == "950" && short_tokens(2_060_000_000) == "2.0B"
+    let w = two_boards()
+    let b = book_of(w, [ThreadSpent { thread: thread_of("captain"), days: [SpentDay { day: DAY, spent: none }] }])
+    assert b.page(w).boards[0].spans[0].tokens().is_none()
+}

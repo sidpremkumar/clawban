@@ -27,6 +27,12 @@ enum Do {
     Menu { at: Spot, x: f32, y: f32 }
     Release { at: Spot, names: bool }
     Copy
+    /// A finger rests there: the word under it, which stays selected wherever the finger goes.
+    Rest { at: Spot }
+    /// A finger was there for a moment, and where in the window that is.
+    Tap { at: Spot, x: f32, y: f32, grain: kit.text.Grain }
+    /// The menu for what a finger selected.
+    Offer { x: f32, y: f32 }
 }
 
 struct Selection {
@@ -37,6 +43,11 @@ struct Selection {
     held_to: Place = Place { seq: 0, part: 0, bit: 0, at: 0 }
     grain: kit.text.Grain = .Letter
     dragging: bool = false
+    /// A finger is down on a text. It selects nothing until it rests, as it may be about to scroll.
+    pressed: bool = false
+    tapped: kit.text.Grain = .Letter
+    /// A finger drags, and what it selected never shrinks to nothing: the handles would go from under it.
+    by_finger: bool = false
     /// The row and the text the pointer went down on, which has the pointer until it goes up.
     grip: Option<(u64, u32, u32)> = .None
     /// Where the pointer was last, in the window.
@@ -116,6 +127,17 @@ priv fn Near.grown(n: Near, x: f32, y: f32, grain: kit.text.Grain, zoom: f32, st
     (n.place(i, r.from), n.place(i, r.to))
 }
 
+/// The word for a finger that rests at a point. On a space, or past a line's end, it is the one before.
+priv fn Near.word(n: Near, x: f32, y: f32, zoom: f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) -> (Place, Place) {
+    let took = n.grown(x, y, .Word, zoom, stops)
+    let i = took.0.bit.to_u64()
+    if i >= n.bits.len() { return took }
+    let text: view str = n.bits[i].laid.text
+    let r = kit.text.Reach { from: took.0.at, to: took.1.at }
+    while r.from > 0 && text[r.from..r.to].trim_view().is_empty() { r = kit.text.word_at(text, std.text.prev_grapheme(text, r.from)) }
+    (n.place(i, r.from), n.place(i, r.to))
+}
+
 /// The address of the link at a point, and what it says.
 fn Near.link_at(n: Near, x: f32, y: f32) -> Option<(str, str)> {
     for b in n.bits {
@@ -132,7 +154,11 @@ fn Talk.settle(mut c: Talk, t: kit.Theme, index: kit.text.LinkIndex, mut sizes: 
     let named: str = ""
     for one in std.mem.replace(mut c.sel.dos, []) {
         let spot = match one {
-            .Press { at, .. } | .Drag { at } | .Menu { at, .. } | .Release { at, .. } => at
+            .Press { at, .. } | .Drag { at } | .Menu { at, .. } | .Release { at, .. } | .Rest { at } | .Tap { at, .. } => at
+            .Offer { x, y } => {
+                c.sel.offer(x, y, mut outs)
+                continue
+            }
             .Copy => {
                 if !c.sel.is_empty() { outs.push(.Copy { text: c.selected(index) }) }
                 continue
@@ -158,7 +184,19 @@ fn Talk.settle(mut c: Talk, t: kit.Theme, index: kit.text.LinkIndex, mut sizes: 
             }
             .Drag { .. } => {
                 let took = n.grown(spot.x, spot.y, c.sel.grain, zoom, stops)
-                c.sel.reach_to(took)
+                if !(c.sel.by_finger && c.sel.held_from == c.sel.held_to && took.0 == c.sel.held_from) { c.sel.reach_to(took) }
+            }
+            .Rest { .. } => c.sel.take(n.word(spot.x, spot.y, zoom, stops), .Word)
+            .Tap { x, y, grain, .. } => {
+                let here = n.grown(spot.x, spot.y, .Letter, zoom, stops).0
+                let link = n.link_at(spot.x, spot.y)
+                if grain != .Letter {
+                    c.sel.take(if grain is .Word { n.word(spot.x, spot.y, zoom, stops) } else { n.grown(spot.x, spot.y, grain, zoom, stops) }, grain)
+                    c.sel.offer(x, y, mut outs)
+                } else if link is .Some((url, _)) {
+                    c.sel.clear()
+                    if leaving(url) is .Some(out) { outs.push(move out) }
+                } else if !here.before(c.sel.from) && here.before(c.sel.to) { c.sel.offer(x, y, mut outs) } else { c.sel.clear() }
             }
             .Menu { x, y, .. } => {
                 let here = n.grown(spot.x, spot.y, .Letter, zoom, stops).0
@@ -187,7 +225,7 @@ fn Talk.settle(mut c: Talk, t: kit.Theme, index: kit.text.LinkIndex, mut sizes: 
                     outs.push(.Say { text: if letters <= 200 { "$text, selected" } else { "$letters characters selected" }, urgent: false })
                 }
             }
-            .Copy => {}
+            .Copy | .Offer { .. } => {}
         }
         c.sel.stale = true
     }
@@ -204,6 +242,17 @@ fn Talk.settle(mut c: Talk, t: kit.Theme, index: kit.text.LinkIndex, mut sizes: 
             n.bits[i].bands = if r.from >= r.to { [] } else { n.bits[i].laid.bands(r, zoom, stops) }
         }
     }
+}
+
+/// Asks for the menu of what a finger selected.
+priv fn Selection.offer(s: Selection, x: f32, y: f32, mut outs: Vec<Out>) { if !s.is_empty() { outs.push(.Menu { x, y, selected: true, link: .None, seq: s.from.seq }) } }
+
+priv fn Selection.take(mut s: Selection, took: (Place, Place), grain: kit.text.Grain) {
+    s.grain = grain
+    s.held_from = took.0
+    s.held_to = took.1
+    s.from = took.0
+    s.to = took.1
 }
 
 priv fn Selection.reach_to(mut s: Selection, took: (Place, Place)) {

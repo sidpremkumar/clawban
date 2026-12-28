@@ -48,6 +48,18 @@ test "Clawban's own loops wake when the user looks at another place or chat, and
     }
 }
 
+test "the window can be in sight with nothing to look at in it, and its coming wakes the loops once" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        for (seen, news) in [(false, 0u64), (true, 1), (true, 0), (false, 0), (true, 1)] {
+            let before: u64 = o.last()
+            o.sees(seen)
+            assert o.is_seen == seen && o.last() - before == news
+        }
+        assert o.read(.Looking)? == .Looking { at: .None, board: .None, chat: .None, since: .None }
+    }
+}
+
 test "only the app says what the user looks at, only the MCP server reads it over the socket, and it ends with the app" {
     provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
         let at: Place = place()?

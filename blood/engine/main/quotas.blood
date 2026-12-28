@@ -1,11 +1,23 @@
 namespace engine.main
 
 /// The sources of the providers' quotas for real. `folder` is T3 Code's. Nobody waits for the redactor while a source is asked.
-layer Quotas(redactor: Shared<std.sync.Mutex<keys.Redactor>>, folder: str): engine.Meters
-    needs { outside.Secrets, outside.Programs, outside.Sockets, outside.Others, std.sys.Clock } {
+layer Quotas(redactor: Shared<std.sync.Mutex<keys.Redactor>>, threads: Shared<std.sync.Mutex<t3.Known>>, folder: str): engine.Meters
+    needs { outside.Secrets, outside.Programs, outside.Sockets, outside.Others, std.sys.Clock, t3.Sqlite, engine.Zone } {
     fn look() -> data.UsageSnapshot {
         let said: Result<Vec<data.UsageReading>, outside.Failed> = try t3.usage(folder)
         usage.round(said, today(), { text => cleaned(redactor, text) })
     }
+    fn used(mark: str) -> data.SpentReading {
+        t3.spent(threads, folder, mark, today(), engine.Zone.minutes()) catch { why => data.SpentReading { trouble: .Some(no_numbers(why.fault)) } }
+    }
 }
 priv fn cleaned(redactor: Shared<std.sync.Mutex<keys.Redactor>>, text: str) -> str { Shared.with_mutex(redactor) { mut r => r.clean(text) } }
+
+/// In words of its own: those of the reading may have a path in them.
+fn no_numbers(why: outside.Fault) -> str {
+    match why {
+        .NotReady => "T3 Code has kept nothing on this Mac that says what was used."
+        .TimedOut => "T3 Code's database took too long to answer. Clawban looks again in a few minutes."
+        _ => "Clawban couldn't read what was used from T3 Code's database."
+    }
+}

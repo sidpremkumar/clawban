@@ -1,0 +1,28 @@
+/// What the threads used, by day. It is saved apart from the boards: numbers, thread ids, days, and the ids of the board and the mission that
+/// a thread was on last. So a thread still counts where it was once its captain was replaced or its card was deleted.
+namespace engine
+
+/// One that can't be read is begun anew: T3 Code still has the numbers.
+fn Owner.reads_spent(mut o: Owner) needs { Keeper } {
+    let bytes: Option<Vec<u8>> = Keeper.doc(o.home, store.SPENT) catch { data.Refused { .. } => .None }
+    if bytes is .Some(there) { o.spent = std.json.decode<data.SpentBook>(std.text.from_utf8_lossy(there)) ?? data.SpentBook {} }
+}
+
+fn Owner.heard_spent(mut o: Owner, found: data.SpentReading) needs { Saves } {
+    let threads: Map<str, data.SpentThread> = o.spent.threads.clone()
+    o.spent.takes(found, o.boards.value.spent_places())
+    if o.spent.threads != threads { o.saves_spent() }
+    o.tell([.Usage])
+}
+
+/// Before `next` takes the place of the boards.
+fn Owner.keeps_places(mut o: Owner, next: data.Workspace) needs { Saves } {
+    let today: i64 = o.seen.at.day_in(base.Span.minutes(o.seen.zone_minutes))
+    if o.spent.leaves(o.boards.value.spent_places(), next.spent_places(), today) { o.saves_spent() }
+}
+
+/// Nobody's work waits for it: when it can't be saved it is still in memory, and is saved with the next reading that brings something.
+priv fn Owner.saves_spent(o: Owner) needs { Saves } {
+    if o.is_quiet { return }
+    let _ = (try Keeper.keep(o.home, [store.put_text(store.SPENT, std.json.encode<data.SpentBook>(o.spent))])).is_ok()
+}

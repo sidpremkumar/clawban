@@ -65,6 +65,12 @@ CREATE TABLE orchestration_v2_projection_subagents (
     updated_at TEXT NOT NULL,
     payload_json TEXT NOT NULL
 );
+CREATE TABLE orchestration_v2_projection_provider_turns (
+    provider_turn_id TEXT PRIMARY KEY,
+    thread_id TEXT NOT NULL,
+    completed_at TEXT,
+    payload_json TEXT NOT NULL
+);
 
 -- Rows
 

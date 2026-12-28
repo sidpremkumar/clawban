@@ -29,7 +29,7 @@ test "every agent may ask what is left of the quotas, and the tool has no word o
     let tool = usage_tools()[0].clone()
     assert tool.name == "usage" && tool.family == .Usage
     assert tool.who.captain && tool.who.mate && tool.who.minion && tool.who.card && !tool.who.interactive_only
-    assert [arg.name.clone() for arg in tool.args] == ["provider"] && !tool.args[0].needed
+    assert [arg.name.clone() for arg in tool.args] == ["board", "provider"] && !tool.args.any({ arg => arg.needed })
 }
 
 test "ui_checkpoint tool exposes expected schema and allows every role without breaking the 55-tool table" {
