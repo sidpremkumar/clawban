@@ -47,6 +47,8 @@ priv struct Pane<Win, Msg> {
     led_on: bool = false
     /// How macOS was told to draw what it draws itself.
     look: Option<kit.Look> = .None
+    /// Pointer cursor override last sent to AppKit for this window.
+    cursor: Cursor = .Default
     /// The app no longer lists it. It isn't drawn any more, and `close_gone` closes it.
     gone: bool = false
     /// The size the app last got `prepare` for, while nothing in it changed since.
@@ -228,6 +230,7 @@ fn Loop.close_gone<A, Win, Msg>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost,
             Native.page_keep(old.shell.host_handle(), [])
             Native.pictures_drop(old.shell.host_handle())
             Native.left_tray(old.shell.host_handle())
+            if old.cursor != .Default { Native.cursor(old.shell.host_handle(), 0) }
             old.keep_keys(false)
             old.scene.close()
             old.shell.close()
@@ -571,8 +574,25 @@ fn Pane.did<Win, Msg>(mut p: Pane<Win, Msg>, key: ui.KeyIn) {
 
 /// Whether the app is to end. What it still does then, such as stopping its engine, may take a while, and no key is kept for that.
 fn Loop.ends<A, Win, Msg>(mut l: Loop<A, Win, Msg>) -> bool needs { Native } {
-    if l.quit { for p in mut l.panes { p.keep_keys(false) } }
+    if l.quit {
+        for p in mut l.panes {
+            p.keep_keys(false)
+            if p.cursor != .Default {
+                p.cursor = .Default
+                Native.cursor(p.shell.host_handle(), 0)
+            }
+        }
+    }
     l.quit || l.panes.len() == 0
+}
+
+/// Applies the app's pointer cursor override for `p`, skipping FFI when unchanged.
+priv fn Pane.sync_cursor<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, app: A) needs { Native } {
+    let want: Cursor = if p.seen { App.cursor(app, p.win) } else { .Default }
+    if p.cursor == want { return }
+    p.cursor = want
+    let raw: u64 = match want { .Default => 0, .Grab => 1, .Grabbing => 2 }
+    Native.cursor(p.shell.host_handle(), raw)
 }
 
 /// Lays out what changed, puts the native views where the new frame has their slots, and then shows both at once.
@@ -685,6 +705,7 @@ pub fn Loop.beat<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.
         let rests = p.rest_away(Native.away(host) == 1, now, { back => Native.pictures_give(host, if back { 1 } else { 0 }) })
         if rests is .Some(at) && at < (due ?? std.u64.MAX) { due = .Some(at) }
         if p.seen || p.wanted && !p.shown || was_bare && !p.is_bare { p.frame(mut l.seat) }
+        p.sync_cursor(l.seat.app)
         // The window that missed least decides how soon to try again.
         if p.seen && p.misses > 0 && (misses == 0 || p.misses < misses) { misses = p.misses }
         moving = moving || p.seen && p.scene.wants_frame_now()
@@ -766,7 +787,10 @@ pub fn live_frame<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.
         l.route(i, ev)
         let changed = l.seat.changed
         l.refresh()
-        if l.panes[i].seen && !l.panes[i].gone { l.panes[i].frame(mut l.seat) }
+        if l.panes[i].seen && !l.panes[i].gone {
+            l.panes[i].frame(mut l.seat)
+            l.panes[i].sync_cursor(l.seat.app)
+        }
         // What only `turn` does, such as closing a window or loading a page that the new size brought into view, shouldn't wait for the
         // next event.
         if changed || l.seat.changed { Native.wake() }

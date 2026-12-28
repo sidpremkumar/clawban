@@ -15,6 +15,8 @@ uint64_t blood_ui_gpu_fence(uint64_t host, uint64_t token);
 // The window behind Blood's handle, and the handle behind a window; nil and 0 for none (app.m).
 NSWindow *shell_window(uint64_t host);
 uint64_t shell_host(NSWindow *window);
+// Pointer cursor override for `host`: 0 default, 1 open hand (grab), 2 closed hand (grabbing) (app.m).
+void shell_cursor(uint64_t host, uint64_t kind);
 
 // Whether someone can see one of the windows (app.m).
 bool shell_any_seen(void);

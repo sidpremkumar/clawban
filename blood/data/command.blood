@@ -70,7 +70,7 @@ pub fn Command.takes_long(command: Command) -> bool {
         }
         // The user signs in, in the browser, or gives it up. A key is tried first, and put away outside the boards.
         .App(what) => match what {
-            .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .AddRepo { .. } | .FindSetting { .. } | .AssistBar { .. } | .FetchIcon { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } | .Voice { .. } => true
+            .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .AddRepo { .. } | .FindSetting { .. } | .AssistBar { .. } | .SummarizePull { .. } | .FetchIcon { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } | .Voice { .. } => true
             .Set { .. } | .Persona(_) | .SaveAgain | .Look { .. } | .Open { .. } | .Navigate { .. } | .Reread { .. } | .MorePulls { .. } => false
         }
         // A project in Linear, an icon from the web, or worktrees.
@@ -649,6 +649,9 @@ pub const NO_HEX: str = "Blood Hex wasn't found. Get Hex 4 from anoma.ly/hex/blo
     /// Asks the user's Claude Code (Haiku, no tools) to answer a freeform question or draft an action for the Clawban bar, using only the
     /// workspace snapshot the engine already holds. `notes` has one JSON [[BarReply]]. Only the app sends it, never a voice proposal.
     AssistBar { words: str, @std.Json(omit_empty: true) here: Option<base.Id<base.of.Board>> = .None }
+    /// Asks the user's Claude Code (Haiku, no tools) to summarize a pull request from its GitHub description, file list and diff
+    /// excerpts. `notes` has `[summary, head_sha]`. Nothing is saved or logged. Only the app sends it, when the user presses the button.
+    SummarizePull { url: str }
     /// Fetches the picture at an address in the web, to look at before it is a board's icon. `notes` has the path of a copy, which stays for a
     /// week. Only the app sends it, when the user presses the button.
     FetchIcon { url: str }

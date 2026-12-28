@@ -642,6 +642,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
             v.row("middle", ui.Box { w: .Fill, h: .Fill, snap: true, style: v.style(if is_board { plain } else { fade }) }) { mut v =>
                 if w.diagnosing.is_open() { return draw_diagnostics(w, t, mut v) }
                 if w.tryit.full { return draw_stage(w, t, mut v) }
+                if w.is_apart_page() { return draw_apart_page(w, t, mut v) }
                 if w.side.on is .Home { return draw_home(w, t, mut v) }
                 if w.side.on is .Work { return draw_work(w, t, mut v) }
                 if w.side.on is .Bridge { return draw_bridge(w, t, mut v) }
@@ -695,8 +696,23 @@ priv fn draw_bar(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     }
 }
 
-/// What is on screen stays, as it last was.
+/// Before the first page arrives, an engine disconnect swaps the whole page instead of putting the reason and Try Again in a banner over a placeholder.
+priv fn Window.is_apart_page(w: Window) -> bool {
+    w.revision == 0 && (w.stand is .Apart { .. }) && !w.diagnosing.is_open() && !w.tryit.full
+}
+
+/// Full-page engine disconnect state when nothing has loaded yet.
+priv fn draw_apart_page(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    let .Apart { why, gave_up } = w.stand else { return }
+    let detail = if why.quoted != "" { why.quoted.clone() } else { "Your boards aren't open yet." }
+    kit.empty_state(mut v, "apart", .Failed, "exclamationmark.triangle", why.why, detail, t) { mut v =>
+        if gave_up { kit.button(mut v, "again", "Try Again", kit.ButtonLook { kind: .Primary }, t, .Again) }
+    }
+}
+
+/// What is on screen stays, as it last was. Before anything loads, `draw_apart_page` replaces the page instead.
 priv fn draw_line(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    if w.is_apart_page() { return }
     let .Apart { why, gave_up } = w.stand else { return }
     let style = v.style(ui.Style { bg: .Some(t.color(.Card)), pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_MD) })
     v.row("apart", ui.Box { w: .Fill, gap: kit.SPACE_MD, align: .Center, style }) { mut v =>

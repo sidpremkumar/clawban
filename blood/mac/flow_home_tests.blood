@@ -383,9 +383,20 @@ test "clicking Still Going on Home opens that board's graph in the right panel a
     r.press("Back to graph")
     assert r.a.window.side.on is .Home && r.a.window.shows_home_graph() && r.a.window.home_talk().is_none() && r.a.window.chats.thread.is_none()
 
+    // Home's embedded graph also reports Grab / Grabbing cursors and resets to Default when opening inline chat.
+    r.hear(.Front { is: true })
+    assert shell.App.cursor(r.a, .Main) == .Default
+    r.hear(.HomeGraph { what: .CanvasHover(true) })
+    assert shell.App.cursor(r.a, .Main) == .Grab
+    r.hear(.HomeGraph { what: .PanStart { board: board_id, x: 40.0, y: 40.0, node: .None } })
+    assert shell.App.cursor(r.a, .Main) == .Grabbing
+    r.hear(.HomeGraph { what: .PanEnd })
+    assert shell.App.cursor(r.a, .Main) == .Grab
+
     // Clicking Captain, Minion, and Mission Mate opens each of their live chats inline on Home too.
     r.hear(.HomeGraph { what: .Open("board-${board_id.text()}") })
     assert r.a.window.side.on is .Home && r.a.window.chats.thread == .Some(base.TextId { text: "t-h-cap" })
+    assert shell.App.cursor(r.a, .Main) == .Default
     // Pressing Escape inside the chat composer pops back to the graph.
     r.hear(.Chat { it: .Typed { slot: 1, heard: .Escape } })
     assert r.a.window.side.on is .Home && r.a.window.shows_home_graph()
@@ -461,4 +472,40 @@ test "approving multiple PRs in Home clears each from the inbox on completion wi
     r.came(.Ended { n: sent[1].0, how: .Refused(data.Refused { why: "Branch moved." }) })
     std.test.assert_eq("after failed approve", (r.a.window.home.screen.need_keys().len(), r.a.window.side.waiting, r.a.window.side.reviews), (1u64, 1u64, 1u64))
     assert r.says("Branch moved.")
+}
+
+test "Home PR review shows PR description, runs on-demand Haiku summary, and opens virtualized inline diff" {
+    let r = homely()
+    r.hear(.Home { what: .CatchUp { open: false } })
+    let pr_url = "https://github.com/acme/garden/pull/38"
+    r.press("Ask before deleting a trip")
+    assert r.a.window.side.on is .Home && r.a.window.home.screen.picked == "$pr_url@1"
+    let page = data.PullPage {
+        base: "main", changed: 2, merge: .Clean
+        checks: [data.PullCheck { end: .Passed, name: "blood-check", required: true }]
+        text: "Adds a confirmation step before deleting a trip.\n\n- Keeps undo safe\n- Prevents accidental loss"
+        files: [
+            data.PullFile { path: "src/trip.blood", change: .Modified, added: 4, removed: 1, patch: .Some("@@ -12,2 +12,5 @@\n fn delete_trip() {\n-    drop()\n+    if confirm() { drop() }\n }") }
+            data.PullFile { path: "src/trip_tests.blood", change: .Added, added: 3, removed: 0, patch: .Some("@@ -0,0 +1,2 @@\n+test_confirm()") }
+        ]
+        pull: data.Pull {
+            number: 38, url: pr_url.clone(), title: "Ask before deleting a trip", state: .Open
+            checks: .Passing, review: .ReviewRequired, branch: .Some("feat/confirm-delete"), head: .Some("deadbeef"), by: .Some("alex"), added: .Some(7), removed: .Some(1)
+        }
+    }
+    r.brings(.Pull(pr_url.clone()), .Pull(page))
+    assert r.says("DESCRIPTION") && r.says("Adds a confirmation step before deleting a trip.")
+    assert r.says("Summarize") && r.says("View Diff (2)")
+
+    // Click Summarize -> sends AppCommand.SummarizePull to engine; engine reply renders summary inline.
+    r.press("Summarize")
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .App(.SummarizePull { url: pr_url.clone() })
+    r.came(.Ended { n: sent[0].0, how: .Did(data.Answer { made: [], notes: ["**Adds delete confirmation guard.**\n- Wraps `drop()` behind `confirm()`.", "deadbeef"] }) })
+    assert r.says("SUMMARY") && r.says("Adds delete confirmation guard.") && r.says("Re-summarize")
+
+    // Click View Diff (2) -> switches right pane to virtualized inline diff without leaving Home.
+    r.press("View Diff (2)")
+    assert r.a.window.side.on is .Home && r.a.window.home.screen.shows_pr_diff()
+    assert r.says("src/trip.blood") && r.says("if confirm() { drop() }")
 }

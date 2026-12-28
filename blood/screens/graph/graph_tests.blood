@@ -433,8 +433,53 @@ test "Dark, Light, Blood, and Hemo render without dropped strokes, and living ve
     r_idle.a.s.take(.Board(id(2)), .Board(make_board_page(2, "Garden", [make_card(20, 2, "Quiet card", .Idle, "t-q")], [data.SeatRow { seat: .Captain, status: .Some(.Idle) }])))
     r_idle.a.s.take(.Missions(id(2)), .Missions(data.MissionsPage {}))
     r_idle.settle()
-    assert !hands.CanvasUse.of(r_idle.w).lost
+    let idle_use = hands.CanvasUse.of(r_idle.w)
+    assert !idle_use.lost && idle_use.tris > 0
     assert !r_idle.w.slab.v.decl.canvases.any({ c => c.drifts })
+}
+
+test "Blood veins draw tapered organic ribbons with continuous end-to-end blood surges and stay within canvas budgets under heavy active load" {
+    let blood_src = kit.built_in_theme("blood") ?? { assert false; return }
+    let blood_dark = kit.Theme.of(blood_src.palette(.Dark), .Mac, kit.Zoom.actual(), false, true)
+
+    // 1. Classic Dark uses stroke-only connectors (0 triangles), while Blood Dark renders Gouraud-shaded tapered vein ribbons (>0 triangles).
+    let r_classic = make_rig(kit.Theme.new(.Dark))
+    populate_fleet(mut r_classic.a.s)
+    r_classic.settle()
+    assert hands.CanvasUse.of(r_classic.w).tris == 0
+
+    let r_blood = make_rig(blood_dark.clone())
+    populate_fleet(mut r_blood.a.s)
+    r_blood.settle()
+    let use_blood = hands.CanvasUse.of(r_blood.w)
+    assert !use_blood.lost && use_blood.tris > 0 && use_blood.tris < ui.canvas.CTX_TRIS && use_blood.strokes > 0
+
+    // 2. Organic vein curve is deterministic, stays vertically between parent & child cards, and curves organically even when dx == 0.
+    let straight = GraphEdge { from_id: "cap-1", to_id: "worker-1", from_x: 300.0, from_y: 94.0, to_x: 300.0, to_y: 138.0, is_active: true }
+    let (p0, ctrl, p1, h0) = vein_curve(straight, 0.0, 1.0)
+    let (p0b, ctrlb, p1b, h1) = vein_curve(straight, 0.0, 1.0)
+    assert p0 == p0b && ctrl == ctrlb && p1 == p1b && h0 == h1
+    assert std.f32.abs(ctrl.x - 300.0) >= 9.0 && ctrl.y > 94.0 && ctrl.y < 138.0
+
+    let wide = GraphEdge { from_id: "hub-all", to_id: "board-9", from_x: 900.0, from_y: 94.0, to_x: 200.0, to_y: 138.0, is_active: true }
+    let (_, wctrl, _, _) = vein_curve(wide, 0.0, 1.0)
+    assert wctrl.x < 900.0 && wctrl.x > 200.0 && wctrl.y > 94.0 && wctrl.y < 138.0
+
+    // 3. Stress-test chunking with 45+ simultaneously active visible veins (> STATIC_VEIN_CHUNK and > PULSE_CHUNK): zero lost strokes or tris.
+    let r_heavy = make_rig(blood_dark, 4800.0, 900.0)
+    let boards: Vec<data.BoardRow> = [make_board_row(b, "Active $b", 5) for b in 1..=3]
+    r_heavy.a.s.take(.Boards, .Boards(data.BoardsPage { boards }))
+    for b in 1..=3 {
+        let cards: Vec<data.CardRow> = [make_card(b * 100 + c, b, "Runner ${b}-${c}", .Running, "t-run-${b}-${c}") for c in 1..=15]
+        let seats: Vec<data.SeatRow> = [data.SeatRow { seat: .Captain, status: .Some(.Running) }]
+        r_heavy.a.s.take(.Board(id(b)), .Board(make_board_page(b, "Active $b", cards, seats, .Some("t-cap-run-$b"))))
+        r_heavy.a.s.take(.Missions(id(b)), .Missions(data.MissionsPage {}))
+    }
+    r_heavy.settle()
+    let heavy_use = hands.CanvasUse.of(r_heavy.w)
+    assert !heavy_use.lost && heavy_use.tris > 0 && heavy_use.tris < ui.canvas.CTX_TRIS
+    assert heavy_use.strokes > 0 && heavy_use.strokes <= ui.canvas.CTX_STROKES
+    assert r_heavy.w.slab.v.decl.canvases.any({ c => c.drifts })
 }
 
 test "clicking nodes emits exact navigation targets, and loading, empty, and error states render clearly" {
@@ -830,4 +875,57 @@ test "embedded mode omits the unlinked T3 rail and board filter dropdown, and ex
     assert g.mission_row(id(1), id(20)) is .Some(mr) && mr.mission.title == "Lighthouse"
     assert g.thread_title(tid("t-sub")) == "Inspect relay"
     assert g.thread_title(tid("t-missing")) == "T3 thread"
+}
+
+test "canvas cursor shows Grab on empty canvas hover, Grabbing while panning, and Default on nodes, popovers, or away — with zero rebuilds" {
+    let r = make_pannable_rig()
+    let builds_before = r.a.s.build_count
+    assert r.a.s.cursor() == .Default
+
+    let list_rect = hands.rect(r.w, r.a.s.list_id())
+    let vp_rect = hands.rect(r.w, r.a.s.board_scroll_id(HUB_BOARD_ID))
+    let (bx, by) = (vp_rect.x + 60.0, std.num.max(vp_rect.y, list_rect.y) + 12.0)
+
+    // 1. Hovering empty canvas background switches cursor to Grab without rebuilding topology.
+    r.input(.Move { x: bx, y: by })
+    assert r.a.s.cursor() == .Grab && r.a.s.build_count == builds_before
+
+    // 2. Left mouse down on empty canvas switches immediately to Grabbing, stays Grabbing while dragging, and returns to Grab on release over canvas.
+    r.input(.Down { x: bx, y: by })
+    assert r.a.s.cursor() == .Grabbing
+    r.input(.Move { x: bx - 24.0, y: by - 12.0 })
+    assert r.a.s.cursor() == .Grabbing
+    r.input(.Up { x: bx - 24.0, y: by - 12.0 })
+    assert r.a.s.cursor() == .Grab
+
+    // 3. Moving onto a node card restores Default cursor; sub-threshold press stays Default; dragging past 4pt switches to Grabbing; release restores Default.
+    let cap_rect = hands.rect(r.w, hands.find(r.w, "CAPTAIN: Board 1"))
+    let (cx, cy) = (cap_rect.x + cap_rect.w * 0.5, cap_rect.y + cap_rect.h * 0.5)
+    r.input(.Move { x: cx, y: cy })
+    assert r.a.s.cursor() == .Default
+    r.input(.Down { x: cx, y: cy })
+    assert r.a.s.cursor() == .Default
+    r.input(.Move { x: cx + 2.0, y: cy + 2.0 })
+    assert r.a.s.cursor() == .Default
+    r.input(.Move { x: cx - 20.0, y: cy - 10.0 })
+    assert r.a.s.cursor() == .Grabbing
+    r.input(.Up { x: cx - 20.0, y: cy - 10.0 })
+    assert r.a.s.cursor() == .Default
+
+    // 4. Moving back onto empty canvas restores Grab; leaving the window returns to Default.
+    r.input(.Move { x: bx, y: by })
+    assert r.a.s.cursor() == .Grab
+    r.input(.Move { x: -1.0, y: -1.0 })
+    assert r.a.s.cursor() == .Default
+
+    // 5. Opening a popover menu or hiding Graph forces Default cursor, and none of these hover/pan events ever trigger build_topology.
+    r.input(.Move { x: bx, y: by })
+    assert r.a.s.cursor() == .Grab
+    r.step(.Layer { what: .Open { from: r.a.s.at.child("top").child("project") } })
+    assert r.a.s.cursor() == .Default
+    r.step(.Layer { what: .Close })
+    assert r.a.s.cursor() == .Grab
+    r.a.s.look(NOW, false)
+    assert r.a.s.cursor() == .Default
+    assert r.a.s.build_count == builds_before
 }

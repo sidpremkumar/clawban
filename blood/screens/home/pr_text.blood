@@ -1,0 +1,204 @@
+/// Cleans, previews, lays out, and draws PR descriptions and AI summaries inside Home's inline inspector desk.
+namespace screens.home
+
+priv const DESC_PREVIEW_CHARS: u64 = 280
+priv const DESC_PREVIEW_LINES: u64 = 4
+priv const DESC_MIN_WIDE: f32 = 160.0
+
+/// Cached `kit.text.Laid` document so Markdown parsing and text measurement run once per `(key, text, width, zoom)`.
+struct LaidDoc {
+    key: str
+    text: str
+    wide: f32
+    zoom: f32
+    laid: kit.text.Laid
+}
+
+/// Cached on-demand AI summary for one pull request, held in memory only (never saved or logged).
+pub struct PullSummary {
+    pub pull_key: str
+    pub head: str
+    pub text: str
+}
+
+/// Where an HTML tag starting with `<` at `i` ends: at its `>`, or where it can no longer be a tag.
+priv fn tag_end(text: str, i: u64) -> u64 {
+    i + 1 + text[i + 1..].skip_bytes(0, { b => b != '>' && b != '<' && b != '\n' })
+}
+
+/// Strips HTML comments (`<!-- ... -->`) outside code spans, in linear time.
+priv fn strip_html_comments(text: str) -> str {
+    if !text.contains("<!--") { return text.clone() }
+    let out: str = ""
+    let i: u64 = 0
+    while i < text.len() {
+        let next = i + text[i..].skip_bytes(0, { b => b != '<' && b != '`' })
+        out.push(text[i..next])
+        i = next
+        if i >= text.len() { break }
+        if text.byte(i) == '`' {
+            let marks = text[i..].skip_bytes(0, { b => b == '`' })
+            let other: Option<u64> = try text[i + marks..].find("`".repeat(marks))
+            let end = if other is .Some(at) { i + marks + at + marks } else { i + marks }
+            out.push(text[i..end])
+            i = end
+            continue
+        }
+        if text[i..].starts_with("<!--") {
+            let close: Option<u64> = try text[i + 4..].find("-->")
+            if close is .Some(at) { i = i + 4 + at + 3 } else { break }
+            continue
+        }
+        out.push("<")
+        i += 1
+    }
+    out
+}
+
+/// Cleans GitHub-flavored HTML layout tags and checklist markers into crisp Markdown for `kit.text`.
+pub fn clean_pr_markdown(raw: str) -> str {
+    let text = strip_html_comments(raw)
+    let out: str = ""
+    if text.contains("<") {
+        let i: u64 = 0
+        while i < text.len() {
+            let next = i + text[i..].skip_bytes(0, { b => b != '<' && b != '`' })
+            out.push(text[i..next])
+            i = next
+            if i >= text.len() { break }
+            if text.byte(i) == '`' {
+                let marks = text[i..].skip_bytes(0, { b => b == '`' })
+                let other: Option<u64> = try text[i + marks..].find("`".repeat(marks))
+                let end = if other is .Some(at) { i + marks + at + marks } else { i + marks }
+                out.push(text[i..end])
+                i = end
+                continue
+            }
+            let end = tag_end(text, i)
+            let inside: str = if end < text.len() && text.byte(end) == '>' { std.text.ascii_lower_str(text[i + 1..end].clone()) } else { "" }
+            let closes = inside.starts_with("/")
+            let name: str = inside.replace("/", " ").trim().split(" ")[0].clone()
+            let instead: Option<str> = match name {
+                "br" => .Some("\n")
+                "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "summary" => .Some(if closes { "**\n" } else { "\n**" })
+                "details" | "p" | "div" | "span" | "picture" | "source" | "center" | "kbd" | "sub" | "sup" | "table" | "thead" | "tbody" | "tr" | "td" | "th" => .Some("")
+                _ => .None
+            }
+            if instead is .Some(words) { out.push(words); i = end + 1 } else { out.push("<"); i += 1 }
+        }
+    } else {
+        out = text
+    }
+    for (mark, glyph) in [("- [ ] ", "- ☐ "), ("- [x] ", "- ☑ "), ("- [X] ", "- ☑ "), ("* [ ] ", "* ☐ "), ("* [x] ", "* ☑ "), ("* [X] ", "* ☑ ")] {
+        out = out.replace(mark, glyph)
+    }
+    out.trim().clone()
+}
+
+/// Returns a short preview for long PR descriptions, or `.None` when the description already fits without folding.
+pub fn preview_pr_description(clean_md: str) -> Option<str> {
+    let trimmed = clean_md.trim().clone()
+    if trimmed.is_empty() { return .None }
+    let lines: Vec<str> = trimmed.split("\n")
+    let non_empty: Vec<str> = []
+    for line in lines {
+        if non_empty.is_empty() && line.trim().is_empty() { continue }
+        non_empty.push(line.clone())
+    }
+    let truncated_lines = non_empty.len() > DESC_PREVIEW_LINES
+    let kept: Vec<str> = if truncated_lines { non_empty[..DESC_PREVIEW_LINES].to_vec() } else { non_empty }
+    let head = std.text.join(kept, "\n").trim().clone()
+    let cut = base.first_chars(head, DESC_PREVIEW_CHARS)
+    let truncated_chars = cut.len() < head.len()
+    if !truncated_lines && !truncated_chars { return .None }
+    if truncated_chars && head.byte(cut.len()) != ' ' {
+        if (try cut.rfind(" ")).ok() is .Some(sp) && sp > 0 { cut = cut[..sp].clone() }
+    }
+    .Some("${cut.trim_end()}…")
+}
+
+/// Key used in `s.turned` to track whether a PR's full description is expanded.
+pub fn desc_turn_key(url: str) -> str { "pr-desc-${data.pull_key(url)}" }
+
+/// Key used in `s.sent` / `s.summaries` for an on-demand PR summary.
+pub fn summary_sent_key(url: str) -> str { "summary-${data.pull_key(url)}" }
+
+/// Cached summary for `url`, if one has been generated in this session.
+pub fn Home.summary_of(s: Home, url: str) -> Option<PullSummary> {
+    let want = data.pull_key(url)
+    s.summaries.find({ one => one.pull_key == want })
+}
+
+/// Whether `url` currently has an in-flight Haiku summary request.
+pub fn Home.is_summarizing(s: Home, url: str) -> bool {
+    s.sent.is_busy(summary_sent_key(url))
+}
+
+/// Lays out expanded PR descriptions and AI summaries once per `(key, text, width, zoom)`.
+/// Called by `mac` before drawing; tests that don't call `prepare` still render cleanly via inline fallback.
+pub fn Home.prepare(mut s: Home, t: kit.Theme, measure: |str, ui.Font| -> f32) {
+    let zoom = t.zoom.factor()
+    let wide = std.num.max(s.desk_form_room(), DESC_MIN_WIDE)
+    let want: Vec<(str, str)> = []
+    if s.selected_item() is .Some(item) && s.pull_page_for(item) is .Some(pp) {
+        let pk = data.pull_key(pp.pull.url)
+        let cleaned = clean_pr_markdown(pp.text)
+        if !cleaned.is_empty() && (s.is_turned(desc_turn_key(pp.pull.url)) || preview_pr_description(cleaned).is_none()) {
+            want.push(("desc-$pk", cleaned))
+        }
+        if s.summary_of(pp.pull.url) is .Some(sum) && !sum.text.trim().is_empty() {
+            want.push(("sum-$pk", clean_pr_markdown(sum.text)))
+        }
+    }
+    let next: Vec<LaidDoc> = []
+    for (key, text) in want {
+        if s.laid_docs.view_of().find_index({ d => d.key == key && d.text == text && d.wide == wide && d.zoom == zoom }) is .Some(i) {
+            if s.laid_docs.try_remove(i) is .Some(existing) { next.push(move existing) }
+            continue
+        }
+        let laid = kit.text.lay_message(kit.text.parse_blocks(text), wide, zoom, kit.text.LinkIndex {}, { words, font => s.sizes.of(words, font, measure) })
+        next.push(LaidDoc { key: key.clone(), text: text.clone(), wide, zoom, laid: move laid })
+    }
+    s.laid_docs = move next
+}
+
+priv fn link_at(links: [str], link: u32) -> str {
+    if link > 0 && link.to_u64() <= links.len() { links[link.to_u64() - 1].clone() } else { "" }
+}
+
+priv fn hears_doc_click(l: kit.text.Laid, e: ui.InputEvent) -> ui.Reply<In> {
+    if e.kind is .Down { button: .Left, .. } {
+        let link = l.link_under(e.x, e.y)
+        if link > 0 {
+            let url = link_at(l.links, link)
+            if base.is_web(url) { return .Send(.Show(.Page { url })) }
+        }
+    }
+    .Pass
+}
+
+/// Draws a rendered Markdown document using the cached `LaidDoc` when prepared, or lays it out on the fly.
+fn draw_markdown_doc(mut v: ui.View<In>, s: Home, key: str, cache_key: str, text: str, wide: f32, t: kit.Theme) {
+    let zoom = t.zoom.factor()
+    let room = std.num.max(wide, DESC_MIN_WIDE)
+    let laid: kit.text.Laid = if s.laid_docs.find({ d => d.key == cache_key && d.text == text && d.wide == room && d.zoom == zoom }) is .Some(found) {
+        found.laid.clone()
+    } else {
+        kit.text.lay_message(kit.text.parse_blocks(text), room, zoom, kit.text.LinkIndex {}, { words, font => v.measure_text(words, font) })
+    }
+    let links: Vec<str> = laid.links.clone()
+    v.col(key, ui.Box { w: .Fill }) { mut v =>
+        laid.draw(
+            kit.text.Paint { bands: [], top: 0.0, bottom: laid.h + 1.0 },
+            t, room, mut v,
+            { act => match act {
+                .Open { link } => {
+                    let url = link_at(links, link)
+                    if base.is_web(url) { In.Show(.Page { url }) } else { In.FocusQueue }
+                }
+                .CopyCode { .. } => In.FocusQueue
+            } },
+            { move e => hears_doc_click(laid, e) },
+        )
+    }
+}
