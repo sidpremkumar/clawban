@@ -91,6 +91,7 @@ pub fn draw_body(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
         v.key(.Escape, ui.Mods {}, .Escape)
         v.key(.Char { ch: 'l' }, ui.Mods { cmd: true }, .OpenTransient { what: .Address })
         v.key(.Char { ch: 'p' }, ui.Mods { cmd: true, shift: true }, .TogglePinMode)
+        v.key(.Char { ch: 'x' }, ui.Mods { cmd: true, shift: true }, .ToggleInspectMode)
         v.key(.Char { ch: 's' }, ui.Mods { cmd: true, shift: true }, .ToggleSplit)
         v.key(.Char { ch: 'm' }, ui.Mods { cmd: true, shift: true }, .ToggleMultiverse)
         v.key(.Char { ch: 'e' }, ui.Mods { cmd: true, shift: true }, .ToggleTimeStrip)
@@ -462,6 +463,7 @@ priv fn draw_overflow_menu(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme
         if s.stage_visible() { kit.button(mut v, "ov_reload", "Reload", kit.ButtonLook { kind: .Bare, icon: "arrow.clockwise" }, t, .Reload) }
         kit.button(mut v, "ov_addr", "Open Address", kit.ButtonLook { kind: .Bare, shortcut: "⌘L", icon: "link" }, t, .OpenTransient { what: .Address })
         if s.has_target() {
+            kit.button(mut v, "ov_inspect", if s.inspect_mode { "Stop inspecting" } else { "Inspect traces" }, kit.ButtonLook { kind: .Bare, shortcut: "⇧⌘X", icon: "scope" }, t, .ToggleInspectMode)
             kit.button(mut v, "ov_pin", if s.pin_mode { "Stop pointing" } else { "Point at something" }, kit.ButtonLook { kind: .Bare, shortcut: "⇧⌘P", icon: "pin" }, t, .TogglePinMode)
         }
         kit.rule(mut v, "ov_r1", t, .Hairline)

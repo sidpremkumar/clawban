@@ -120,6 +120,7 @@ layer WkStage(host: u64, slot: u32, token: str): workshop.LiveSurface needs { sh
             .SetSchedule { json } => shell.Stages.set_schedule(host, slot, std.bytes.of_str(json))
             .SetChaos { json } => shell.Stages.set_chaos(host, slot, std.bytes.of_str(json))
             .SetPinMode { on } => shell.Stages.set_pin_mode(host, slot, if on { 1 } else { 0 })
+            .SetInspectMode { on } => shell.Stages.set_inspect_mode(host, slot, if on { 1 } else { 0 })
             .SetPageZoom { zoom } => shell.Stages.set_zoom(host, slot, zoom)
             other => shell.Stages.send_input(host, slot, std.bytes.of_str(other.to_json()))
         }
@@ -162,10 +163,12 @@ pub fn format_captain_pin_dispatch(pin: data.PinnedPinInfo, fenced: redact.Fence
 /// A rule the stage itself refused leaves the schedule too, so the screen never shows a rule that isn't running.
 fn WorkshopHere.apply_stage_event(mut ws: WorkshopHere, host: u64, slot: u32, move ev: workshop.SurfaceEvent, now_ms: u64) -> bool needs { shell.Stages } {
     let refused = if ev is .TrustRefused(why) && why.method.is_empty() { why.rule_id } else { 0 }
+    let locked = ev is .XrayLocked(_)
     let pane: Option<u64> = .None
     for i in 0..ws.screen.multiverse.worlds.len() { if ws.screen.multiverse.worlds[i].slot == slot { pane = .Some(i); break } }
     let pane_was_owned = pane is .Some(i) && (ws.screen.multiverse.worlds[i].web.tier is .Owned)
     if ws.screen.on_multiverse_event(slot, ev.clone(), now_ms) {
+        if locked { ws.screen.lock_active_xray() }
         let .Some(i) = pane else { return true }
         if refused > 0 { ws.screen.multiverse.worlds[i].web.schedule.rules = [r.clone() for r in ws.screen.multiverse.worlds[i].web.schedule.rules if r.id != refused] }
         if pane_was_owned && !(ws.screen.multiverse.worlds[i].web.tier is .Owned) {
@@ -190,6 +193,10 @@ fn WorkshopHere.apply_stage_event(mut ws: WorkshopHere, host: u64, slot: u32, mo
     if slot != WORKSHOP_SLOT_B { return false }
     let was_owned = ws.screen.web_b.tier is .Owned
     ws.screen.web_b.apply(move ev)
+    if locked {
+        if ws.screen.web_b.xray is .Some(m) { ws.screen.web.xray = .Some(m.clone()) }
+        ws.screen.lock_active_xray()
+    }
     if refused > 0 { ws.screen.web_b.schedule.rules.retain({ rule => rule.id != refused }) }
     if was_owned && !(ws.screen.web_b.tier is .Owned) {
         ws.screen.web_b.schedule.clear()
@@ -207,6 +214,18 @@ priv fn drain_both_stages(host: u64, mut ws: WorkshopHere, now_ms: u64) -> bool 
         let .Some(parsed) = parse_stage_event(move ev) else { continue }
         match parsed {
             .PinModeChanged { on } => { ws.screen.pin_mode = on; ws.screen.web.pin_mode = on; any = true }
+            .InspectModeChanged { on } => {
+                ws.screen.apply_web_event(.InspectModeChanged { on })
+                let flag: u64 = if on { 1 } else { 0 }
+                if slot != WORKSHOP_SLOT { shell.Stages.set_inspect_mode(host, WORKSHOP_SLOT, flag) }
+                if ws.screen.stage_b_visible() && slot != WORKSHOP_SLOT_B { shell.Stages.set_inspect_mode(host, WORKSHOP_SLOT_B, flag) }
+                if ws.screen.multiverse.active {
+                    for mw in ws.screen.multiverse.worlds {
+                        if mw.slot != slot { shell.Stages.set_inspect_mode(host, mw.slot, flag) }
+                    }
+                }
+                any = true
+            }
             .Pinned(hit) => {
                 let rand = (try std.Uuid.v4()).ok() ?? fallback_uuid()
                 let mv_web: Option<workshop.Web> = if ws.screen.multiverse.active { ws.screen.multiverse.worlds.find({ mw => mw.slot == slot }).map({ move mw => mw.web }) } else { .None }
@@ -715,6 +734,7 @@ fn Mac.execute_jump_action(mut a: Mac, action: screens.workshop.JumpAction, mut 
         .CompareWithBase => { a.ensure_workshop_route(false); a.on_workshop(.ToggleMultiverse, mut cmds) }
         .ToggleTimeStrip => a.on_workshop(.ToggleTimeStrip, mut cmds)
         .TogglePinMode => a.on_workshop(.TogglePinMode, mut cmds)
+        .ToggleInspectMode => a.on_workshop(.ToggleInspectMode, mut cmds)
         .ToggleHttpMode => a.on_workshop(.ToggleHttpMode, mut cmds)
         .OpenInspector { tab } => { a.ensure_workshop_route(false); a.on_workshop(.SetInspector { tab }, mut cmds) }
         .CloseSurface => a.on_workshop(.CloseStage, mut cmds)
@@ -962,6 +982,19 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                     shell.Stages.set_pin_mode(h, WORKSHOP_SLOT, if on { 1 } else { 0 })
                     if a.window.workshop.screen.stage_b_visible() {
                         shell.Stages.set_pin_mode(h, WORKSHOP_SLOT_B, if on { 1 } else { 0 })
+                    }
+                    changed = true
+                }
+                .SetInspectMode { on } => {
+                    let flag: u64 = if on { 1 } else { 0 }
+                    shell.Stages.set_inspect_mode(h, WORKSHOP_SLOT, flag)
+                    if a.window.workshop.screen.stage_b_visible() {
+                        shell.Stages.set_inspect_mode(h, WORKSHOP_SLOT_B, flag)
+                    }
+                    if a.window.workshop.screen.multiverse.active {
+                        for mw in a.window.workshop.screen.multiverse.worlds {
+                            shell.Stages.set_inspect_mode(h, mw.slot, flag)
+                        }
                     }
                     changed = true
                 }

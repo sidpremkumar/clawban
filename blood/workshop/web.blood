@@ -1,4 +1,4 @@
-/// The `Web` surface controller: coordinates a `Surface`, URL trust tier, bounded request ring, and Option X-Ray state.
+/// The `Web` surface controller: coordinates a `Surface`, URL trust tier, bounded request ring, and Shift / Inspect X-Ray state.
 namespace workshop
 
 @derive(Eq, Show)
@@ -31,6 +31,7 @@ pub struct Web {
     pub xray: Option<XrayMatch> = .None
     pub xray_suppressed: bool = false
     pub option_held: bool = false
+    pub inspect_mode: bool = false
     pub pin_mode: bool = false
     priv flow_seq: u64 = 0
     priv last_hit: Option<XrayHit> = .None
@@ -158,7 +159,7 @@ pub fn Web.apply(mut w: Web, move ev: SurfaceEvent) {
         .TrustRefused(refusal) => {
             w.last_refusal = .Some(refusal)
         }
-        .Hovered(hit) => {
+        .Hovered(hit) | .XrayLocked(hit) => {
             w.xray_suppressed = false
             let req = w.ring.find_for_chain(hit.chain)
             let matched = correlate_spans(req, w.spans)
@@ -170,6 +171,7 @@ pub fn Web.apply(mut w: Web, move ev: SurfaceEvent) {
             w.last_hit = .None
             w.xray_suppressed = suppressed
         }
+        .InspectModeChanged { on } => w.inspect_mode = on
         .PinModeChanged { on } => w.pin_mode = on
         .Pinned(_) | .MasterAction(_) | .SemanticReplay(_) | .DomSnapshot(_) => ()
         .Closed { why } => {
@@ -245,6 +247,7 @@ priv fn Web.reset(mut w: Web) {
     w.last_hit = .None
     w.xray_suppressed = false
     w.option_held = false
+    w.inspect_mode = false
 }
 
 /// Effectful live-driver equivalents over `LiveSurface` (same 5-call contract as `Surface`).

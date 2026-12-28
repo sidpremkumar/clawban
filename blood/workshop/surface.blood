@@ -9,6 +9,7 @@ pub enum SurfaceInput {
     Blur
     TypeText { selector: str, text: str }
     OptionKey { down: bool }
+    SetInspectMode { on: bool }
     SetPinMode { on: bool }
     PinSelector { selector: str }
     SetSchedule { json: str }
@@ -50,6 +51,7 @@ pub fn SurfaceInput.to_json(input: SurfaceInput) -> str {
         .Blur => WireInput { kind: "blur" }
         .TypeText { selector, text } => WireInput { kind: "type", selector: opt_str(selector), text: .Some(text.clone()) }
         .OptionKey { down } => WireInput { kind: "option", down: .Some(down) }
+        .SetInspectMode { on } => WireInput { kind: "inspectMode", on: .Some(on) }
         .SetPinMode { on } => WireInput { kind: "pinMode", on: .Some(on) }
         .PinSelector { selector } => WireInput { kind: "pin", selector: .Some(selector.clone()) }
         .SetSchedule { json } => return json.clone()
@@ -92,7 +94,9 @@ pub enum SurfaceEvent {
     Flow(FlowUnit)
     TrustRefused(TrustRefusal)
     Hovered(XrayHit)
+    XrayLocked(XrayHit)
     XrayCleared { suppressed: bool }
+    InspectModeChanged { on: bool }
     Pinned(PinHit)
     PinModeChanged { on: bool }
     MasterAction(SemanticAction)
@@ -153,6 +157,7 @@ priv struct WireXray {
     w: i64 = 0
     h: i64 = 0
     suppressed: bool = false
+    on: bool = false
 }
 
 /// Parses a `STAGE_NET` JSON payload emitted by `stage.m`'s `pageWorld` hook.
@@ -212,11 +217,15 @@ pub fn parse_net_payload(raw: str) -> Option<SurfaceEvent> {
 /// Parses a `STAGE_XRAY` JSON payload emitted by `stage.m`'s isolated `workshop` world.
 pub fn parse_xray_payload(raw: str) -> Option<SurfaceEvent> {
     let .Ok(msg) = (try std.json.decode<WireXray>(raw)) else { return .None }
-    if msg.kind == "hover" && !msg.selector.is_empty() {
-        return .Some(.Hovered(XrayHit {
+    if (msg.kind == "hover" || msg.kind == "lock") && !msg.selector.is_empty() {
+        let hit = XrayHit {
             selector: msg.selector, chain: msg.chain, tag: msg.tag, text: msg.text
             x: msg.x, y: msg.y, w: msg.w, h: msg.h
-        }))
+        }
+        return .Some(if msg.kind == "lock" { .XrayLocked(hit) } else { .Hovered(hit) })
+    }
+    if msg.kind == "inspectMode" {
+        return .Some(.InspectModeChanged { on: msg.on })
     }
     if msg.kind == "clear" {
         return .Some(.XrayCleared { suppressed: msg.suppressed })

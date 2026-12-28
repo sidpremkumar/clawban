@@ -63,7 +63,7 @@ pub fn build_setup_prompt(repo: str, goal: SetupGoal) -> str {
     }
     if goal is .Full | .XrayOnly {
         parts.push(std.text.join([
-            "2. Wire OpenTelemetry trace export so Workshop Option X-Ray (`⌥` hover) correlates UI elements -> HTTP requests -> server handlers -> SQL queries -> `file:line`:"
+            "2. Wire OpenTelemetry trace export so Workshop X-Ray (`⇧` hover or Inspect) correlates UI elements -> HTTP requests -> server handlers -> SQL queries -> `file:line`:"
             "   - Workshop automatically injects `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS`, and `OTEL_TRACES_EXPORTER=otlp` into every booted step, and propagates W3C `traceparent` headers through its front-door proxy."
             "   - Ensure the backend honors those standard OTel env vars (sending OTLP/HTTP JSON or protobuf to `$$OTEL_EXPORTER_OTLP_ENDPOINT/v1/traces` with `$$OTEL_EXPORTER_OTLP_HEADERS`) and extracts incoming `traceparent` headers."
             "   - Keep OTel opt-in via env vars (no-op when `OTEL_EXPORTER_OTLP_ENDPOINT` is unset) and include HTTP route, DB/SQL query (`db.statement` or `db.query.text`), and source location attributes where supported."
@@ -239,7 +239,7 @@ priv fn phase_chrome(s: Screen, name: str, counts: LearnCounts) -> PhaseChrome {
         .Done => PhaseChrome {
             title: "$name is ready"
             badge: "Ready"
-            headline: "Workshop and X-Ray are configured for $name. Hold ⌥ over anything in the live app to inspect its trace."
+            headline: "Workshop and X-Ray are configured for $name. Hold ⇧ or click Inspect over anything in the live app to trace it."
             icon: "checkmark.seal.fill"
             accent_tone: .Green
             text_tone: .Green
@@ -357,8 +357,8 @@ priv fn build_pipeline_steps(s: Screen, name: str, counts: LearnCounts) -> [Pipe
     }
 
     let (d4, m4): (str, str) = match st4 {
-        .Complete => ("Hold ⌥ over any element in the live app to inspect traces", "Ready")
-        _ => ("Live stage with Option X-Ray and Time Machine", "")
+        .Complete => ("Hold ⇧ or click Inspect over any element in the live app to trace it", "Ready")
+        _ => ("Live stage with X-Ray and Time Machine", "")
     }
 
     [
@@ -570,7 +570,7 @@ pub fn draw_setup_banner(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
         .Booting => (t.shade(.Cyan), .Cyan, "play.circle", "Booting $name — Learn and Probe will run automatically once it is Live.")
         .Learning => (t.shade(.Cyan), .Cyan, "sparkles", "Scanning routes and sign-ins in $name…")
         .Probing => (t.shade(.Cyan), .Cyan, "waveform.path.ecg", "Probing live routes in $name…")
-        .Done => (t.shade(.Green), .Green, "checkmark.seal.fill", "Workshop & X-Ray ready for $name. Hold ⌥ over anything in the app to inspect its trace.")
+        .Done => (t.shade(.Green), .Green, "checkmark.seal.fill", "Workshop & X-Ray ready for $name. Hold ⇧ or click Inspect over anything in the app to trace it.")
         .NeedsBoard { why } => (t.shade(.Amber), .AmberText, "folder.badge.plus", why.clone())
         .Failed { why } => (t.shade(.Red), .RedText, "exclamationmark.triangle", "Setup couldn't finish: $why")
         .Idle => return
