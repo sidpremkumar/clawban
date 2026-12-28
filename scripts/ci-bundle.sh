@@ -90,10 +90,12 @@ replaced() {
     return 0
 }
 # watch_heads PID MARK PR..: while the check PID runs, it asks every CI_BUNDLE_EVERY seconds (30) whether all these were replaced; then it leaves MARK and
-# ends the check, as each new head has a check of its own. One call to the remote for all of them.
+# ends the check, as each new head has a check of its own. One call to the remote for all of them. Ended, it ends its sleep too: a sleep left behind
+# would hold the step's output open for up to 30 s after the check.
 watch_heads() {
-    local check="$1" mark="$2"; shift 2
-    while sleep "${CI_BUNDLE_EVERY:-30}"; do
+    local check="$1" mark="$2" nap=""; shift 2
+    trap '[ -z "$nap" ] || kill "$nap" 2>/dev/null; exit 0' TERM
+    while sleep "${CI_BUNDLE_EVERY:-30}" & nap=$!; wait "$nap"; do
         [ "$(replaced "$@" | grep -c .)" = "$#" ] || continue
         : >"$mark"; kill -TERM "$check" 2>/dev/null; return 0
     done
@@ -150,7 +152,7 @@ patient() {
     "$@" & child=$!
     if [ -n "${watched:-}" ]; then
         # shellcheck disable=SC2086 # MARK and the PRs are words
-        watch_heads "$child" $watched & watcher=$!
+        watch_heads "$child" $watched </dev/null >/dev/null 2>&1 & watcher=$!
     fi
     wait "$child"; code=$?
     [ -z "$watcher" ] || kill "$watcher" 2>/dev/null
