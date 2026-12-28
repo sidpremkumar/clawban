@@ -9,7 +9,7 @@ but where a later date or pull request stands beside a line. Everything in the l
 
 As of 27 December 2026, at [0642d6dc2](https://github.com/sidpremkumar/clawban/commit/0642d6dc21) of `main`. Each line says who or what it waits for.
 
-1. **The user:** what to do about the whole app's memory, which [missed](#figures).
+1. **The whole app's memory,** which [missed](#figures): waits for work on it.
 2. **A trial by hand on a Mac:** the ten lines of [features.md](features.md) that ask for one, such as a real Clove, the way into T3 Code and Rex, and the top bar with a real mouse.
 3. **Sid:** live data on the iPhone, signing, and the app's tests back in the release job.
 4. **A real iPhone, and Xcode 27.1:** the app was never tried on one, nor looked at under the clock there.
@@ -18,7 +18,6 @@ As of 27 December 2026, at [0642d6dc2](https://github.com/sidpremkumar/clawban/c
 7. **Blood itself:** a field for a secret that macOS and VoiceOver know as one.
 8. **A recording or a new macOS:** a canvas drawn by a Codex agent, and web playlists named `.mov`.
 9. **Somebody to take it:** Hex's entry to copy, the mark of a pull request's state in a chat, an Inbox item's question said once on the iPhone, and Clawban opened again while it ends.
-10. **macOS 27:** two tests that were never proven there, copying out of a canvas and one picture case.
 
 ## What was covered
 
@@ -89,7 +88,7 @@ stand side by side. The whole older app was measured in RSS only, so a footprint
 - **Against the older app: not measured.** Three scenes of a small build with two of its screens were taken on 22 December 2026, on a busy Mac, three or four runs
   each, without the count of window pictures that the rule asks for. They are in [the plan](../PLAN.md#the-margins) as "partly measured"; their memory is footprint. No conclusion is drawn from them.
 - **Memory and CPU of the whole app on a real Mac: CPU met, memory missed.** The captain took the reading on 27 December 2026, after 3.5 hours with a beta. It is
-  the captain's own, and no test or pull request holds it. What to do about the miss waits for the user.
+  the captain's own, and no test or pull request holds it. The miss waits for work on it.
 
   | | This app | The older app |
   | --- | --- | --- |
@@ -273,7 +272,8 @@ here by its subject.
 
 | Word | Lines |
 | --- | --- |
-| Became a card, and still waits | Copying a chat message on the iPhone, for live data. Two tests that were never proven on macOS 27, for that macOS: copying out of a canvas, and one picture case |
+| Became a card, and still waits | Copying a chat message on the iPhone, for live data |
+| Became a card, and is proven | Two tests on macOS 27, copying out of a canvas and one picture case: the step `box` passed there with `copying` and `most` in the check of [#905](https://github.com/sidpremkumar/clawban/pull/905) on 27 December 2026 ([log](https://github.com/sidpremkumar/clawban/actions/runs/52193168451/job/161400790578)) |
 | Became a card, and came with [#882](https://github.com/sidpremkumar/clawban/pull/882) | Say why when you decline an agent's approval: `mac/chats_tests.blood` "why the user declines goes to the agent with the choice". Pull request titles on links in a chat: `kit/text/inline_tests.blood` "a pull request that is named by its number has its title behind it, cut to fit in a sentence". A buddy's emoji that is made of several parts was cut in two: a65e519fd. Less memory for chats, and for the engine with very many cards: [#862](https://github.com/sidpremkumar/clawban/pull/862) |
 | Mended in the last pull request | Long questions were cut off in the sidebar. Numbered answers could land at the wrong question. Disabled controls were faint in the light theme. Typed words were lost after a late answer was refused; that didn't need a card. A question whose T3 Code session has closed could still look open after its answer: it is hidden, and shows again after 60 seconds if T3 Code still lists it. A request for a secret couldn't be declined. The line in `ci.yml` that cleared away old databases is gone. More under [The last rounds](#the-last-rounds) |
 | Dropped | Tidying up Clove's clones. Saying why an update is refused on a full disk. A second opening after a forced end. A quicker look at a coordinator in Rex. The settings of a model in one step. All remaining ideas for checks and test speed. Saying why an app was refused by its own engine. A file that git ignores and that appears after the last look goes with a removed worktree. Two more tests for canvas pages. Two time limits in tests that a busy build machine can go over. How much room `ci.yml` asks for |

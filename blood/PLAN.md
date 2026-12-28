@@ -461,7 +461,7 @@ As of 27 December 2026. A tick has its proof beside it, and a line without one s
       [sign-off](docs/sign-off.md#figures), with one known miss: the engine's memory with 5,000 cards. It was shown to the user on
       25 December. Some were never measured, and are named there*
 - [ ] After the switch: the before-and-after on the user's Mac, and the user has decided about a miss. *Taken on 27 December 2026: CPU met, memory missed
-      ([sign-off](docs/sign-off.md#figures)). Waits for the user's word on the memory*
+      ([sign-off](docs/sign-off.md#figures)). The memory waits for work on it*
 - [ ] A QA round finds nothing serious, `carry-over.md` has no open row, and every line of `features.md` says "merged". *`carry-over.md` is closed. The last round, on
       26 December 2026, found nothing serious. 22 lines of `features.md` are left, and each says what it waits for*
 - [x] `blood/docs/sign-off.md` says all this, with what was not proven
