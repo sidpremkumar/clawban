@@ -1,4 +1,4 @@
-/// Agentic Workshop & X-Ray setup: builds a coding-agent brief for `.clawban/workshop.json` + OpenTelemetry
+/// Agentic Workshop & X-Ray setup: builds a coding-agent brief for `process-compose.yaml` + OpenTelemetry
 /// wiring, tracks setup progress, drives automatic Learn -> Probe -> Merge once an approved World goes Live,
 /// transforms the empty Workshop stage into a live 5-step progression view while setting up, and falls back to
 /// a compact top status row when a live app stage is already open underneath (0pt at rest).
@@ -50,12 +50,15 @@ pub fn build_setup_prompt(repo: str, goal: SetupGoal) -> str {
     parts.push("Configure this repository for Clawban Workshop so the user can approve and boot it with one click, without editing config by hand.")
     if goal is .Full | .RecipeOnly {
         parts.push(std.text.join([
-            "1. Create or update `.clawban/workshop.json` with exact `steps` to run the app locally:"
+            "1. Create or update `process-compose.yaml` at the top of the repository, so that Workshop and `process-compose up` both run the app locally:"
             "   - Inspect package.json / lockfile / workspace manifests / Makefile / docker-compose / backend entrypoints."
-            "   - Use `kind: \"command\"` for install/build steps and `kind: \"server\"` for servers with `ready_path`, `depends_on`, and `primary: true` on the main UI server."
-            "   - A native app with windows of its own (a Mac app, Electron, a desktop GUI) is `kind: \"app\"`: Workshop runs it, stops it with the World, and lists the spans it sends. It has no page, so it is never `primary`. Build it in a `command` step before it, and give it a data folder inside the worktree so it never touches the user's own copy."
-            "   - Bind every server to `$$PORT` (and reference sibling ports via `$${STEP_<NAME>_PORT}`) — never hardcode fixed ports."
-            "   - If a step needs local env vars from a tracked/local dotenv file in the repo, use `env_file` (relative path, <= 64 KiB, no symlinks). Never put real secrets into `.clawban/workshop.json`."
+            "   - Name the main UI server `web`: that is the page Workshop opens. Give every server a `readiness_probe` with `http_get`. A process without one is an install/build step that runs to its end."
+            "   - Order them with `depends_on`: `condition: process_completed_successfully` for a step that ends, `condition: process_healthy` for a server."
+            "   - Workshop picks the ports. The process `api-server` gets its own as `$${STEP_API_SERVER_PORT}`. Write `port: \"$${STEP_API_SERVER_PORT:-<default>}\"` in its `http_get` and `PORT=$${STEP_API_SERVER_PORT:-<default>}` in its `environment`, and use the same variable wherever another process needs that port. Never write a fixed port."
+            "   - process-compose fills in `$$NAME` before the shell runs, so write `$$$$NAME` for the shell's own variables. Workshop refuses any other variable, and any key it doesn't follow."
+            "   - `period_seconds` times `failure_threshold` is how long a server has to answer: make it long enough for a cold start."
+            "   - If a process needs local env vars from a tracked/local dotenv file in the repo, use `env_file` (relative to its `working_dir`, <= 64 KiB, no symlinks). Never put real secrets into `process-compose.yaml`."
+            "   - Only a native app with windows of its own (a Mac app, Electron, a desktop GUI) needs `.clawban/workshop.json` instead, with a step of `kind: \"app\"`: Workshop runs it, stops it with the World, and lists the spans it sends. It has no page, so it is never `primary`. Build it in a `kind: \"command\"` step before it, and give it a data folder inside the worktree so it never touches the user's own copy."
         ], "\n"))
     }
     if goal is .Full | .XrayOnly {
@@ -66,7 +69,7 @@ pub fn build_setup_prompt(repo: str, goal: SetupGoal) -> str {
             "   - Keep OTel opt-in via env vars (no-op when `OTEL_EXPORTER_OTLP_ENDPOINT` is unset) and include HTTP route, DB/SQL query (`db.statement` or `db.query.text`), and source location attributes where supported."
         ], "\n"))
     }
-    parts.push("3. Validate that `.clawban/workshop.json` is valid JSON, run any relevant checks/typechecks, and summarize what you configured so the user can review and approve the boot commands in Workshop.")
+    parts.push("3. Validate the recipe (with `process-compose up` where it is installed, or that the JSON is valid), run any relevant checks/typechecks, and summarize what you configured so the user can review and approve the boot commands in Workshop.")
     std.text.join(parts, "\n\n")
 }
 
@@ -181,7 +184,7 @@ priv fn phase_chrome(s: Screen, name: str, counts: LearnCounts) -> PhaseChrome {
         .Launching => PhaseChrome {
             title: "Setting up $name"
             badge: "Launching"
-            headline: "Finding the linked project board and launching a coding agent to configure .clawban/workshop.json and X-Ray."
+            headline: "Finding the linked project board and launching a coding agent to configure process-compose.yaml and X-Ray."
             icon: "sparkles"
             accent_tone: .Purple
             text_tone: .Purple

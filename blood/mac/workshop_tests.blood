@@ -924,7 +924,7 @@ test "agentic Workshop setup launches a QuickTask coding agent on the repo's boa
     let (cmd_n, cmd) = sent[0].clone()
     let .Agent(.QuickTask { board, hands_off, how, .. }) = cmd else { assert false; return }
     assert board == b_id && !hands_off
-    assert (how.prompt ?? "").contains(".clawban/workshop.json") && (how.prompt ?? "").contains("OTEL_EXPORTER_OTLP_ENDPOINT")
+    assert (how.prompt ?? "").contains("process-compose.yaml") && (how.prompt ?? "").contains("OTEL_EXPORTER_OTLP_ENDPOINT")
 
     // Engine creates the card -> Workshop subscribes to its board and shows "Open agent".
     r.came(.Ended { n: cmd_n, how: .Did(data.Answer { made: [.Card(made_card)], notes: [] }) })
