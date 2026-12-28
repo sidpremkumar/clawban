@@ -301,11 +301,8 @@ test "the last words of a program that ends at once are told before its end, eac
 
 test "Clawban's own recipe gives its app a short data folder of its own and a HOME inside the worktree, both of which a development build's engine needs" {
     provide { std.sys.Host } {
-        let text = ""
-        for p in ["../.clawban/workshop.json", "../../.clawban/workshop.json"] { if text == "" { let got: Option<str> = try std.sys.Fs.read_text(p); text = got ?? "" } }
-        assert text != ""
-        let recipe = std.json.decode<TrackedRecipe>(text)?
-        assert data.recipe_problem(recipe.steps.clone()) is .None
+        let recipe = std.json.decode<TrackedRecipe>(std.sys.Fs.read_text("../.clawban/workshop.json")?)?
+        assert data.recipe_problem(recipe.steps) is .None
         let script = ""
         for s in recipe.steps { if s.kind == .Some(.App) && s.depends_on == ["pack"] { script = s.args[s.args.len() - 1].clone() } }
         // The data folder holds the engine's socket, and a worktree's path is too long for one, so it has a short folder of its own.
