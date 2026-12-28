@@ -839,6 +839,11 @@ def whole_why(base, have=None, outside=None):
     return ""
 
 
+def coned(cones):
+    """What take and keep say of the cones that came with a database."""
+    return f"the cones of {len(cones)} tests" if isinstance(cones, dict) and cones else "no cones"
+
+
 def take(at=KEPT, into=None, key=None, fresh_hours=None):
     """Copies main's kept database into build/db, each part that isn't there yet, by `cp -c`. With nothing kept, one of another Blood or macOS, or one
     that isn't whole, the check begins from nothing, as before; with FRESH_HOURS (--keep) also when the line of what is kept began from nothing longer
@@ -871,12 +876,13 @@ def take(at=KEPT, into=None, key=None, fresh_hours=None):
         head, hours = (whose / "whole").read_text().strip(), (time.time() - (whose / "whole").stat().st_mtime) / 3600
         # Its cones, for grouped.py, with the head they are of.
         (into / CONES).unlink(missing_ok=True)
+        cones = {}
         try:
             cones = json.loads((whose / CONES).read_text())["cones"]
             (into / CONES).write_text(json.dumps({"head": head, "cones": cones}))
         except (OSError, ValueError, KeyError, TypeError):
             pass
-        print(f"from main's database of {head[:9]}, kept {hours:.0f} h ago: {' '.join(taken) or 'nothing that is not here'}")
+        print(f"from main's database of {head[:9]}, kept {hours:.0f} h ago: {' '.join(taken) or 'nothing that is not here'}; {coned(cones)}")
     finally:
         os.close(held)
     return []
@@ -905,10 +911,12 @@ def keep(head, at=KEPT, of=None, key=None, most_gb=KEPT_GB, free_gb=KEPT_FREE_GB
         (new / "whole").write_text(head + "\n")
         (new / "fresh").write_text(f"{began(of, 'began') or int(time.time())}\n")
         # The cones of all tests, which grouped.py wrote when all passed.
+        cones = {}
         try:
-            cones = json.loads((of / "cones.ran.json").read_text())
-            if cones.get("all") is True and cones.get("head") == head and isinstance(cones.get("cones"), dict):
-                (new / CONES).write_text(json.dumps({"cones": cones["cones"]}))
+            ran = json.loads((of / "cones.ran.json").read_text())
+            if ran.get("all") is True and ran.get("head") == head and isinstance(ran.get("cones"), dict):
+                cones = ran["cones"]
+                (new / CONES).write_text(json.dumps({"cones": cones}))
         except (OSError, ValueError, AttributeError):
             pass
         held = lock(at / "lock", fcntl.LOCK_EX)
@@ -927,7 +935,7 @@ def keep(head, at=KEPT, of=None, key=None, most_gb=KEPT_GB, free_gb=KEPT_FREE_GB
     except BaseException:
         shutil.rmtree(new, ignore_errors=True)
         raise
-    print(f"kept: {' '.join(have)} of {head[:9]}, {gb:.1f} GB")
+    print(f"kept: {' '.join(have)} of {head[:9]}, {gb:.1f} GB; {coned(cones)}")
     return []
 
 
