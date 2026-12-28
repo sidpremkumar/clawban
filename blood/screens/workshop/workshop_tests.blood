@@ -313,18 +313,22 @@ test "unapproved repo approval sheet, contextual boot progress + Cancel, crash r
     r.on(.ApproveBoot)
     assert r.a.s.pending_approval.is_none() && r.a.s.outs.len() == 1 && r.a.s.outs[0] is .ApproveAndBoot { .. }
 
-    // Contextual single row ONLY during active boot (collapses to 0pt when Live).
+    // Active boot replaces the stage with the in-stage boot view (never a top banner) and collapses to 0pt when Live.
+    let boot_panel_id = ui.key("root").child("workshop").child("body").child("boot_panel")
+    let boot_stage_id = ui.key("root").child("workshop").child("body").child("stage_row").child("canvas_pane").child("boot_stage")
     r.a.s.apply_page(data.WorkshopPage {
         health: .Running { pid: 1200, restarts: 0 }, approved_repos: ["/work/demo"]
         worlds: [data.WorldSummary { id: id.clone(), repo: "/work/demo", worktree: "/tmp/w1", state: .Prepared, port: 41_234, step: "build", progress: 1, total_steps: 2, logs: [data.WorldLogLine { seq: 1, stream: "stdout", text: "compiling..." }] }]
     })
     r.step()
-    assert r.says("Prepared") && r.says("build (1/2)") && r.says("compiling...") && r.says("Cancel")
+    assert r.w.rect_of(boot_stage_id).is_some() && r.w.rect_of(boot_panel_id).is_none()
+    assert !r.says("What are we opening?")
+    assert r.says("Booting demo") && r.says("Prepared") && r.says("build (1/2)") && r.says("compiling...") && r.says("Cancel")
     r.a.s.outs.clear()
     r.on(.CancelBoot { id: id.clone() })
     assert r.a.s.outs == [.CancelWorld { id: id.clone() }]
 
-    // A server that hasn't answered yet is waited for by name, and a recipe of only commands ends as Passed.
+    // A server that hasn't answered yet is waited for by name in-stage (no top banner), and a recipe of only commands ends as Passed.
     for (state, said) in [(data.WorldState.Ready, "Waiting for api"), (data.WorldState.Passed, "Passed")] {
         r.a.s.apply_page(data.WorkshopPage {
             health: .Running { pid: 1200, restarts: 0 }
@@ -332,6 +336,8 @@ test "unapproved repo approval sheet, contextual boot progress + Cancel, crash r
         })
         r.step()
         assert r.says(said) && !r.says("Ready") && r.says("Cancel") == (state is .Ready) && r.says("Start again") == (state is .Passed)
+        assert r.w.rect_of(boot_stage_id).is_some() == (state is .Ready)
+        assert r.w.rect_of(boot_panel_id).is_none() == (state is .Ready)
     }
 
     // Crash recovery row renders and dismisses cleanly.
@@ -1056,7 +1062,8 @@ test "active agentic setup on an empty stage transforms the page into the live 5
     assert r.says("Ready to boot") && r.says("Check & Boot") && r.says("Review exact boot commands")
     assert r.w.rect_of(banner_id).is_none() && moving_surface_count(r) == 0
 
-    // 5. Booting: shows live boot step & progress and active indicator.
+    // 5. Booting: shows live boot step & progress and active indicator, suppressing both setup_banner and boot_panel.
+    let boot_panel_id = ui.key("root").child("workshop").child("body").child("boot_panel")
     let wid = data.WorldId.new("w-web-app")
     r.a.s.active_world = .Some(wid.clone())
     r.a.s.worlds = [data.WorldSummary {
@@ -1066,7 +1073,7 @@ test "active agentic setup on an empty stage transforms the page into the live 5
     r.a.s.setup.phase = .Booting
     r.step()
     assert r.says("Booting web-app") && r.says("Running web") && r.says("1/2") && r.says("Cancel boot")
-    assert r.w.rect_of(banner_id).is_none() && moving_surface_count(r) > 0
+    assert r.w.rect_of(banner_id).is_none() && r.w.rect_of(boot_panel_id).is_none() && moving_surface_count(r) > 0
 
     // 6. Learning: shows live discovered route & sign-in counts from s.learn.discovered.
     r.a.s.learn = data.LearnState {
@@ -1159,4 +1166,96 @@ test "an app in a window of its own ends agentic setup once it is up, stands on 
     r.a.s.setup.phase = .Idle
     r.step()
     assert r.says("ferry is open in its own window") && r.says("pid 4242") && r.says("Inspector")
+}
+
+test "booting a Workshop world transforms the screen into the in-stage booting view with no banner, works from empty or live stage, and clears once Live" {
+    let r = rig(1280.0, 900.0)
+    let boot_panel_id = ui.key("root").child("workshop").child("body").child("boot_panel")
+    let boot_stage_id = ui.key("root").child("workshop").child("body").child("stage_row").child("canvas_pane").child("boot_stage")
+    let wid = data.WorldId.new("w-boot-1")
+    let steps: Vec<data.BootStep> = [
+        data.BootStep { name: "install", command: "bun", args: ["install"], kind: .Some(.Command) }
+        data.BootStep { name: "web", command: "bun", args: ["run", "dev"], ready_path: "/", kind: .Some(.Server) }
+    ]
+
+    // 1. Immediately after ApproveBoot (before the first WorkshopPage arrives), the screen switches to the booting view.
+    r.a.s.prompt_approval(wid, "/work/shop", "/work/shop", "/work", steps, "feat/checkout")
+    r.step()
+    assert !r.a.s.shows_boot_stage() && r.w.rect_of(boot_stage_id).is_none() && r.w.rect_of(boot_panel_id).is_none()
+    r.on(.ApproveBoot)
+    assert r.a.s.shows_boot_stage()
+    assert r.w.rect_of(boot_stage_id).is_some() && r.w.rect_of(boot_panel_id).is_none()
+    assert !r.says("What are we opening?")
+    assert r.says("Booting shop") && r.says("Branch feat/checkout") && r.says("Starting") && r.says("Cancel")
+    assert moving_surface_count(r) > 0
+
+    // 2. While Prepared: shows active step, progress, and recent streaming logs in-stage with zero banner.
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Running { pid: 100, restarts: 0 }, approved_repos: ["/work/shop"]
+        worlds: [data.WorldSummary {
+            id: wid.clone(), repo: "/work/shop", worktree: "/work/shop", branch: "feat/checkout", state: .Prepared
+            step: "install", progress: 1, total_steps: 2
+            logs: [
+                data.WorldLogLine { seq: 1, stream: "stdout", text: "resolving packages" }
+                data.WorldLogLine { seq: 2, stream: "stdout", text: "installed 42 packages" }
+            ]
+        }]
+    })
+    r.step()
+    assert r.a.s.shows_boot_stage()
+    assert r.w.rect_of(boot_stage_id).is_some() && r.w.rect_of(boot_panel_id).is_none()
+    assert r.says("Prepared") && r.says("Running install (1/2)") && r.says("resolving packages") && r.says("installed 42 packages")
+
+    // 3. While Ready (server polling): shows Waiting for web, loopback port, and Cancel in-stage with zero banner.
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Running { pid: 100, restarts: 0 }, approved_repos: ["/work/shop"]
+        worlds: [data.WorldSummary {
+            id: wid.clone(), repo: "/work/shop", worktree: "/work/shop", branch: "feat/checkout", state: .Ready
+            step: "web", port: 43_210, progress: 2, total_steps: 2
+            logs: [data.WorldLogLine { seq: 3, stream: "stdout", text: "vite listening on 43210" }]
+        }]
+    })
+    r.step()
+    assert r.a.s.shows_boot_stage() && r.w.rect_of(boot_stage_id).is_some() && r.w.rect_of(boot_panel_id).is_none()
+    assert r.says("Waiting for web") && r.says("127.0.0.1:43210") && r.says("vite listening on 43210")
+
+    // 4. FocusUrl (⌘L) opens the Address sheet while on the booting stage; submitting a manual URL lets the user open it.
+    r.on(.FocusUrl)
+    assert r.a.s.transient is .Address
+    r.a.s.url_field.set("http://127.0.0.1:3000")
+    r.on(.Open)
+    assert !r.a.s.shows_boot_stage() && r.w.rect_of(boot_stage_id).is_none() && r.w.rect_of(boot_panel_id).is_none()
+
+    // 5. Taking over a new card while a previous live stage is open replaces the stale webview with the booting screen (hiding the stale surface).
+    r.a.s.web.url = "http://127.0.0.1:3000"; r.a.s.web.status = .Ready
+    let card_wid = data.WorldId.new("w-card-boot")
+    r.a.s.take_over(card_wid, "/work/shop", "/work/trees/fix", "feat/fix", "Fix checkout")
+    r.step()
+    assert r.a.s.shows_boot_stage() && r.w.rect_of(boot_stage_id).is_some() && r.w.rect_of(boot_panel_id).is_none()
+    assert !r.w.surfaces().any({ surf => surf.slot_id == 42 })
+    assert r.says("Booting shop") && r.says("Branch feat/fix")
+
+    // 6. Once the booted world becomes Live, the booting screen clears and the live webview stage returns at full height.
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Running { pid: 100, restarts: 0 }, approved_repos: ["/work/shop"]
+        worlds: [data.WorldSummary {
+            id: card_wid.clone(), repo: "/work/shop", worktree: "/work/trees/fix", branch: "feat/fix", state: .Live
+            url: "http://127.0.0.1:44000", front_door_port: 44_000, auth_token: "tok-fix"
+        }]
+    })
+    r.a.s.web.url = "http://127.0.0.1:44000"; r.a.s.web.tier = .Owned; r.a.s.web.status = .Ready
+    r.step()
+    assert !r.a.s.shows_boot_stage() && r.w.rect_of(boot_stage_id).is_none() && r.w.rect_of(boot_panel_id).is_none()
+    assert moving_surface_count(r) == 0
+    assert r.w.surfaces().len == 1 && r.w.surfaces()[0].slot_id == 42 && r.w.surfaces()[0].rect.h >= 828.0
+
+    // 7. Cancelling a just-requested boot before the first WorkshopPage arrives returns cleanly to the previous stage.
+    let cancel_wid = data.WorldId.new("w-cancel-1")
+    r.a.s.take_over(cancel_wid, "/work/shop", "/work/trees/abort", "feat/abort", "Abort")
+    r.step()
+    assert r.a.s.shows_boot_stage()
+    r.a.s.outs.clear()
+    r.on(.CancelBoot { id: cancel_wid.clone() })
+    assert r.a.s.outs == [.CancelWorld { id: cancel_wid }]
+    assert !r.a.s.shows_boot_stage() && r.w.rect_of(boot_stage_id).is_none()
 }

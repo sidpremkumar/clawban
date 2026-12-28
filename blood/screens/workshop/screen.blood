@@ -82,6 +82,21 @@ pub enum Out {
 /// A World someone asked for that no page lists yet, and what to go back to when it's turned down.
 priv struct Asked { id: data.WorldId, repo: str, worktree: str, branch: str, before: Option<data.WorldId>, before_url: str }
 
+/// Snapshot of the active booting World (or just-requested boot) rendered by `draw_boot_stage`.
+struct BootingInfo {
+    id: data.WorldId
+    repo: str
+    worktree: str
+    branch: str
+    status: str
+    step: str
+    progress: u32
+    total_steps: u32
+    port: u16
+    waiting_ready: bool
+    logs: Vec<data.WorldLogLine>
+}
+
 pub struct Screen {
     /// `over` is where `draw_over` draws.
     pub at: ui.Id, pub over: ui.Id, pub slot: u32, pub slot_b: u32, pub slot_c: u32, pub slot_tab: u32
@@ -117,6 +132,8 @@ pub struct Screen {
     /// Another place says which World is on the stage: no page of the engine opens one.
     pub is_held: bool = false
     pub auto_opened_url: str = "", pub now_ms: u64 = 0, priv next_multiverse_run: u64 = 0, priv asked: Option<Asked> = .None
+    /// World whose in-stage boot view was explicitly bypassed by opening a manual URL via Address (⌘L).
+    priv boot_hidden_world: Option<data.WorldId> = .None
     /// The (repository, worktree) that each `w-local-N` was given to, N from 1. An id is never given to another place.
     priv local_ids: Vec<(str, str)> = []
     /// The Capsule the runtime holds. `capsule` is the one on the card, which a focused proof keeps to itself.
@@ -145,6 +162,67 @@ pub fn Screen.url_field_id(s: Screen) -> ui.Id {
 }
 pub fn Screen.stage_visible(s: Screen) -> bool { s.multiverse.active || (s.web.status is .Loading | .Ready) }
 pub fn Screen.shows_setup_stage(s: Screen) -> bool { s.setup.is_active() && (s.web.status is .Empty) && !s.multiverse.active && !(s.surface is .Http) }
+/// True when the active (or just-requested) World is booting up and waiting to reach Live.
+pub fn Screen.is_booting_world(s: Screen) -> bool { s.booting_info().is_some() }
+/// True when the main Workshop canvas should show the dedicated in-stage booting view instead of empty state or a stale page.
+pub fn Screen.shows_boot_stage(s: Screen) -> bool {
+    let .Some(info) = s.booting_info() else { return false }
+    if s.shows_setup_stage() || s.multiverse.active { return false }
+    if s.boot_hidden_world is .Some(hid) && hid == info.id { return false }
+    true
+}
+/// Resolves live boot details for the currently booting World (or the just-requested World before the first `WorkshopPage` arrives).
+fn Screen.booting_info(s: Screen) -> Option<BootingInfo> {
+    if s.current_world() is .Some(w) {
+        if w.state is .Prepared | .Ready {
+            return .Some(BootingInfo {
+                id: w.id.clone()
+                repo: w.repo.clone()
+                worktree: w.worktree.clone()
+                branch: if !w.branch.is_empty() { w.branch.clone() } else { s.selected_branch.clone() }
+                status: w.status()
+                step: w.step.clone()
+                progress: w.progress
+                total_steps: w.total_steps
+                port: w.port
+                waiting_ready: w.state is .Ready
+                logs: w.logs.clone()
+            })
+        }
+        if (w.state is .Cold) && s.asked.is_some() && s.pending_approval.is_none() && s.url_error.is_empty() && s.missing_recipe_repo.is_empty() {
+            return .Some(BootingInfo {
+                id: w.id.clone()
+                repo: w.repo.clone()
+                worktree: w.worktree.clone()
+                branch: if !w.branch.is_empty() { w.branch.clone() } else { s.selected_branch.clone() }
+                status: "Starting"
+                step: w.step.clone()
+                progress: w.progress
+                total_steps: w.total_steps
+                port: w.port
+                waiting_ready: false
+                logs: w.logs.clone()
+            })
+        }
+        return .None
+    }
+    if s.asked is .Some(a) && s.pending_approval.is_none() && s.url_error.is_empty() && s.missing_recipe_repo.is_empty() {
+        return .Some(BootingInfo {
+            id: a.id.clone()
+            repo: a.repo.clone()
+            worktree: a.worktree.clone()
+            branch: if !a.branch.is_empty() { a.branch.clone() } else { s.selected_branch.clone() }
+            status: "Starting"
+            step: ""
+            progress: 0
+            total_steps: 0
+            port: 0
+            waiting_ready: false
+            logs: []
+        })
+    }
+    .None
+}
 pub fn Screen.stage_b_visible(s: Screen) -> bool { s.split && (s.web_b.status is .Loading | .Ready) }
 /// The current World when it is a live app in a window of its own, with no page to show.
 pub fn Screen.current_app(s: Screen) -> Option<data.WorldSummary> {
@@ -273,6 +351,7 @@ priv fn Screen.learn_world(s: Screen) -> data.WorldId {
 pub fn Screen.ask_for(mut s: Screen, id: data.WorldId, repo: str, worktree: str, branch: str) {
     let (before, before_url) = if s.asked is .Some(a) { (a.before.clone(), a.before_url.clone()) } else { (s.active_world.clone(), s.auto_opened_url.clone()) }
     s.asked = .Some(Asked { id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), branch: branch.clone(), before, before_url })
+    s.boot_hidden_world = .None
     s.active_world = .Some(id.clone()); s.selected_repo = repo.clone(); s.selected_branch = branch.clone()
 }
 
@@ -455,6 +534,7 @@ pub fn Screen.unopens(mut s: Screen) {
 
 pub fn Screen.switch_to_world(mut s: Screen, id: data.WorldId) {
     s.bar_menu = .None
+    s.boot_hidden_world = .None
     for w in s.worlds {
         if w.id == id {
             if w.state is .Live { s.reuse_live_world(w.clone()) }
@@ -547,6 +627,7 @@ priv fn Screen.submit_url(mut s: Screen, mut cmds: ui.Cmds<In>) {
         s.url_error = "Enter a full http:// or https:// URL."; cmds.focus(s.url_field_id()); return
     }
     s.url_error = ""; s.url_field.set(clean); s.remember_target(clean); s.transient = .None; s.bar_menu = .None
+    if s.booting_info() is .Some(info) { s.boot_hidden_world = .Some(info.id) }
     if s.surface is .Http { s.set_surface(.Web) }
     s.web.tier = workshop.classify_url(clean, s.web.policy)
     s.push_open(clean)
@@ -639,7 +720,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         .Reload => { s.bar_menu = .None; if !s.web.url.is_empty() { let url = s.web.url.clone(); s.push_open(url) } }
         .ReloadB => if !s.web_b.url.is_empty() { s.outs.push(.OpenB { url: s.web_b.url.clone() }) }
         .CloseStage => {
-            s.url_error = ""; s.set_layout(.Single); s.set_surface(.Web); s.bar_menu = .None; s.selected_flow = .None; s.drag_flow = .None; s.scrub = .None; s.auto_opened_url = ""
+            s.url_error = ""; s.boot_hidden_world = .None; s.set_layout(.Single); s.set_surface(.Web); s.bar_menu = .None; s.selected_flow = .None; s.drag_flow = .None; s.scrub = .None; s.auto_opened_url = ""
             s.web.tier = .Foreign; s.web_b.tier = .Foreign; if s.multiverse.active { s.close_multiverse(false) }; s.outs.push(.CloseStage)
         }
         .ToggleSplit => {
@@ -652,7 +733,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
                 if workshop.normalize_url(target) is .Some(clean) { s.url_field_b.set(clean); s.outs.push(.OpenB { url: clean.clone() }) }
             }
         }
-        .FocusUrl => { if s.has_target() || s.shows_setup_stage() { s.transient = .Address; s.bar_menu = .None }; cmds.focus(s.url_field_id()) }
+        .FocusUrl => { if s.has_target() || s.shows_setup_stage() || s.shows_boot_stage() { s.transient = .Address; s.bar_menu = .None }; cmds.focus(s.url_field_id()) }
         .PickRepo => { s.bar_menu = .None; s.outs.push(.PickRepo) }
         .SetSurface { surface } => { s.bar_menu = .None; s.set_surface(surface) }
         .SetLayout { layout } => {
@@ -732,14 +813,20 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             let root = if s.pending_worktree_root.is_empty() { approval.cwd.clone() } else { s.pending_worktree_root.clone() }
             if !s.approved_repos.contains(approval.repo) { s.approved_repos.push(approval.repo.clone()) }
             s.last_boot_steps = approval.commands.clone()
+            s.boot_hidden_world = .None
             if s.setup.auto_learn && s.setup.repo == approval.repo { s.setup.phase = .Booting }
             s.outs.push(.ApproveAndBoot { id, repo: approval.repo, worktree: approval.cwd, worktree_root: root, steps: approval.commands, branch })
         }
         .DismissApproval => { s.give_up_asked(); if s.transient is .Approval { s.transient = .None } }
-        .CancelBoot { id } => s.outs.push(.CancelWorld { id })
+        .CancelBoot { id } => {
+            if s.asked is .Some(a) && a.id == id { s.give_up_asked() }
+            s.boot_hidden_world = .None
+            s.outs.push(.CancelWorld { id })
+        }
         .StopWorld { id } => { s.bar_menu = .None; s.outs.push(.StopWorld { id }) }
         .RebootWorld => if s.current_world() is .Some(w) {
             s.auto_opened_url = ""
+            s.boot_hidden_world = .None
             // The folder may have another branch by now, and the steps of the last boot may be another repository's.
             s.outs.push(.TakeOverWorld { id: w.id, repo: w.repo, worktree: w.worktree, branch: w.branch })
         }
@@ -941,7 +1028,10 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             let target = if !repo.is_empty() { repo } else { s.setup.repo.clone() }
             s.outs.push(.CreateProject { repo: target })
         }
-        .DismissSetup => s.setup = SetupState {}
+        .DismissSetup => {
+            if s.booting_info() is .Some(info) { s.boot_hidden_world = .Some(info.id) }
+            s.setup = SetupState {}
+        }
         .OpenGuide => { s.bar_menu = .None; s.guide_open = true }
         .CloseGuide => s.guide_open = false
         .GuideStep { index } => if index < GUIDE_STEP_COUNT { s.guide_step = index }

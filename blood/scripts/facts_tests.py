@@ -997,6 +997,83 @@ class Kept(unittest.TestCase):
                 self.assertTrue(self.said(facts.take, into=into).endswith("; no cones"))
                 self.assertFalse((into / facts.CONES).exists())
 
+    def test_a_green_prs_check_offers_its_database_and_cones_and_main_of_that_tree_takes_the_newest_in_place_of_a_fill(self):
+        tree, other = "a" * 40, "b" * 40
+        cones = {"a.one": "c1", "b.two": "c2"}
+        pr = self.at / "pr/build/db"
+        self.made(pr, "of a PR")
+        (pr / "cones.ran.json").write_text(json.dumps({"all": True, "head": "9" * 40, "tree": tree, "cones": cones}))
+        now = time.time()
+        self.assertRegex(self.said(facts.offer, tree, of=pr, now=now - 60), r"^offered: check build test-1 test-2 test-3 for main of tree aaaaaaaaa, 0\.0 GB; the cones of 2 tests$")
+        # What is kept is untouched until main takes it.
+        self.assertFalse((self.kept / "now").exists())
+        self.assertEqual(self.said(facts.adopt, self.HEAD, other, now=now), "nothing taken: no green check of a PR offered tree bbbbbbbbb")
+        self.assertEqual(self.said(facts.adopt, self.HEAD, tree, key=self.KEY.replace("9.9.9", "9.9.10"), now=now), "nothing taken: no green check of a PR offered tree aaaaaaaaa")
+        self.assertRegex(self.said(facts.adopt, self.HEAD, tree, now=now), r"^kept: the green check of a PR of tree aaaaaaaaa, offered .* ago, for 111111111; the cones of 2 tests$")
+        said, into = self.taken()
+        self.assertEqual(said, "from main's database of 111111111, kept 0 h ago: check build test-1 test-2 test-3; the cones of 2 tests")
+        self.assertEqual({one.name: (one / "k2/verdicts").read_text() for one in into.iterdir() if one.is_dir()}, {name: f"{name} of a PR" for name in facts.KEPT_DBS})
+        self.assertEqual(json.loads((into / facts.CONES).read_text()), {"head": self.HEAD, "cones": cones})
+        # Taken, it is gone from the offers: a second adopt takes nothing, and the one before stays kept.
+        self.assertEqual(self.said(facts.adopt, self.LATER, tree, now=now), "nothing taken: no green check of a PR offered tree aaaaaaaaa")
+        # Cones of another tree don't come along; nor do those of a check that didn't run all.
+        for n, ran in enumerate(({"all": True, "tree": other, "cones": cones}, {"all": False, "tree": tree, "cones": cones}), 1):
+            (pr / "cones.ran.json").write_text(json.dumps(ran))
+            self.assertTrue(self.said(facts.offer, tree, of=pr, now=now + n).endswith("; no cones"))
+            self.assertTrue(self.said(facts.adopt, self.LATER, tree, now=now + n).endswith("for 222222222; no cones"))
+
+    def test_the_newest_offers_stay_none_older_than_a_day_and_main_takes_the_newest(self):
+        pr, tree = self.at / "pr/build/db", "c" * 40
+        now = time.time()
+        for n in range(facts.OFFERS + 2):
+            self.made(pr, f"offer {n}")
+            self.said(facts.offer, tree, of=pr, now=now + n)
+        self.assertEqual(len([one for one in (self.kept / "offered").iterdir() if one.is_dir()]), facts.OFFERS)
+        self.said(facts.adopt, self.HEAD, tree, now=now + 10)
+        _, into = self.taken()
+        self.assertEqual((into / "check/k2/verdicts").read_text(), f"check offer {facts.OFFERS + 1}")
+        # One older than a day is neither taken nor kept.
+        self.said(facts.offer, "f" * 40, of=pr, now=now - 2 * 86400)
+        self.assertEqual(self.said(facts.adopt, self.LATER, "f" * 40, now=now), "nothing taken: no green check of a PR offered tree fffffffff")
+        # An offer whose line began from nothing too long ago isn't taken: main's fill from nothing is due.
+        (pr / "began").write_text(f"{int(now) - 21 * 3600}\n")
+        self.said(facts.offer, "9" * 40, of=pr, now=now)
+        self.assertRegex(self.said(facts.adopt, self.LATER, "9" * 40, now=now), r"^nothing taken: its line began from nothing .* ago, and a fill from nothing is due \(once in 20 hours\)$")
+        (pr / "began").write_text(f"{int(now) - 19 * 3600}\n")
+        self.said(facts.offer, "9" * 40, of=pr, now=now + 1)
+        self.assertTrue(self.said(facts.adopt, self.LATER, "9" * 40, now=now + 1).startswith("kept: "))
+        self.assertEqual(int((self.kept / os.readlink(self.kept / "now") / "fresh").read_text()), int(now) - 19 * 3600)
+        # The next offer leaves the newest, not the one of two days ago.
+        self.said(facts.offer, "d" * 40, of=pr, now=now + 5)
+        self.assertEqual(sorted(one.name[:12] for one in (self.kept / "offered").iterdir() if one.is_dir()), ["c" * 12, "d" * 12])
+        # Nothing to offer, or too little room: nothing is offered, and no check fails for it.
+        self.assertTrue(facts.offer("e" * 40, at=self.kept, of=self.at / "none", key=self.KEY, now=now)[0].startswith("nothing offered"))
+        self.assertTrue(self.said(facts.offer, "e" * 40, of=pr, free_gb=10**6, now=now).startswith("not offered: "))
+        # Thrown away, what is kept takes the offers with it.
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(facts.drop(at=self.kept), [])
+        self.assertFalse((self.kept / "offered").exists())
+
+    def test_cones_listed_apart_are_kept_beside_what_is_kept_only_while_it_is_of_their_head(self):
+        cones = {"a.one": "c1"}
+        self.made(self.main, "of main")
+        self.said(facts.keep, self.HEAD, of=self.main)
+        lister = self.at / "lister/build/db"
+        lister.mkdir(parents=True)
+        self.assertEqual(facts.store_cones(self.HEAD, at=self.kept, of=lister), [f"no cones of 111111111 to keep: grouped.py --cones left none"])
+        (lister / "cones.ran.json").write_text(json.dumps({"all": True, "head": self.HEAD, "cones": cones}))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(facts.store_cones(self.HEAD, at=self.kept, of=lister), [])
+        self.assertEqual(out.getvalue(), "kept: the cones of 1 tests of 111111111, beside its database\n")
+        self.assertTrue(self.taken()[0].endswith("; the cones of 1 tests"))
+        # Main kept a later database meanwhile: they aren't put beside it.
+        self.made(self.main, "later")
+        self.said(facts.keep, self.LATER, of=self.main)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(facts.store_cones(self.HEAD, at=self.kept, of=lister), [])
+        self.assertEqual(out.getvalue(), "cones not kept: what is kept is no longer of 111111111\n")
+        self.assertTrue(self.taken()[0].endswith("; no cones"))
+
     def test_one_of_another_blood_or_macos_or_one_that_isnt_whole_is_not_taken(self):
         self.made(self.main, "of main")
         self.said(facts.keep, self.HEAD, of=self.main)
@@ -1049,25 +1126,57 @@ class Kept(unittest.TestCase):
         script = (facts.ROOT / "scripts/check.sh").read_text()
         part = script[script.index("# Only what passed whole"):script.index('echo "$(scripts/facts.py ticks) $SECONDS"')]
         self.assertIn('case "${1:-}" in --all | --release | --sanitizers | --slow) ;; *) took="$(scripts/facts.py kept take "$@")"; echo "      database: $took" ;; esac', script)
-        for args, failed, dirty, took, wants in (("--keep", 0, False, "from main's database", "      kept it"), ("--keep", 1, False, "from main's database", "      not kept: the check failed"),
-                                                 ("--keep", 0, True, "", "      not kept: what is checked out isn't committed"), ("--release", 0, False, "", ""),
+        # dirty: what isn't committed, in blood/ or a tracked file beside it.
+        for args, failed, dirty, took, wants in (("--keep", 0, "", "from main's database", "      kept it"), ("--keep", 1, "", "from main's database", "      not kept: the check failed"),
+                                                 ("--keep", 0, "blood/new", "", "      not kept: what is checked out isn't committed"),
+                                                 ("--keep", 0, "tracked", "", "      not kept: what is checked out isn't committed"), ("--release", 0, "", "", ""),
                                                  # Red from nothing: what is kept goes, and green from nothing it is kept as ever.
-                                                 ("--keep", 1, False, "from nothing: once in 20 hours", "      not kept: the check from nothing failed; thrown away"),
-                                                 ("--keep", 0, False, "from nothing: once in 20 hours", "      kept it")):
+                                                 ("--keep", 1, "", "from nothing: once in 20 hours", "      not kept: the check from nothing failed; thrown away"),
+                                                 ("--keep", 0, "", "from nothing: once in 20 hours", "      kept it")):
             with self.subTest(args=args, failed=failed, dirty=dirty, took=took), tempfile.TemporaryDirectory() as folder:
-                subprocess.run(["git", "init", "-q"], cwd=folder, check=True)
-                subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-q", "--allow-empty", "-m", "a"], cwd=folder, check=True)
-                stub = pathlib.Path(folder, "scripts/facts.py")
-                stub.parent.mkdir()
+                git = lambda *more: subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", *more], cwd=folder, check=True)
+                stub = pathlib.Path(folder, "blood/scripts/facts.py")
+                stub.parent.mkdir(parents=True)
                 stub.write_text('#!/bin/bash\n[ "$1 $2" != "kept drop" ] || { echo "thrown away"; exit; }\n[ "$1 $2" = "kept keep" ] && [ ${#3} = 40 ] && echo "kept it"\n')
                 stub.chmod(0o755)
+                pathlib.Path(folder, "tracked").write_text("a")
+                git("init", "-q")
+                git("add", "-A")
+                git("commit", "-q", "-m", "a")
                 if dirty:
-                    pathlib.Path(folder, "new").write_text("")
-                else:
-                    pathlib.Path(folder, ".gitignore").write_text("*\n")
-                done = subprocess.run(["/bin/bash", "-c", f"set -- {args}; failed={failed} took={shlex.quote(took)}\n{part}echo end $failed"], cwd=folder, capture_output=True, text=True)
+                    pathlib.Path(folder, dirty).write_text("b")
+                done = subprocess.run(["/bin/bash", "-c", f"set -- {args}; failed={failed} took={shlex.quote(took)}\n{part}echo end $failed"], cwd=pathlib.Path(folder, "blood"), capture_output=True, text=True)
                 self.assertEqual((done.stdout, done.stderr), (f"{wants}\n" * bool(wants) + f"end {failed}\n", ""))
 
+
+    def test_check_sh_offers_only_for_a_prs_check_that_passed_of_what_is_committed_and_cones_runs_nothing_else(self):
+        script = (facts.ROOT / "scripts/check.sh").read_text()
+        part = script[script.index("# A PR's check that passed as a whole"):script.index('echo "$(scripts/facts.py ticks) $SECONDS"')]
+        # dirty: what isn't committed, in blood/ or beside it; untracked beside it is what the build Mac's checkouts keep, and counts for nothing.
+        for args, failed, dirty, wants in (("--base origin/main", 0, "", "      offered it"), ("--base origin/main", 1, "", ""), ("--base origin/main", 0, "blood/new", ""),
+                                           ("--base origin/main", 0, "beside/new", "      offered it"), ("--base origin/main", 0, "tracked", ""),
+                                           ("--keep", 0, "", ""), ("", 0, "", "")):
+            with self.subTest(args=args, failed=failed, dirty=dirty), tempfile.TemporaryDirectory() as folder:
+                git = lambda *more: subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", *more], cwd=folder, check=True)
+                stub = pathlib.Path(folder, "blood/scripts/facts.py")
+                stub.parent.mkdir(parents=True)
+                stub.write_text('#!/bin/bash\n[ "$1 $2" = "kept offer" ] && [ ${#3} = 40 ] && [ "$3" = "$(git rev-parse \'HEAD^{tree}\')" ] && echo "offered it"\n')
+                stub.chmod(0o755)
+                pathlib.Path(folder, "tracked").write_text("a")
+                git("init", "-q")
+                git("add", "-A")
+                git("commit", "-q", "-m", "a")
+                if dirty:
+                    (pathlib.Path(folder) / dirty).parent.mkdir(exist_ok=True)
+                    (pathlib.Path(folder) / dirty).write_text("b")
+                done = subprocess.run(["/bin/bash", "-c", f"set -- {args}; failed={failed}\n{part}echo end $failed"], cwd=pathlib.Path(folder, "blood"), capture_output=True, text=True)
+                self.assertEqual((done.stdout, done.stderr), (f"{wants}\n" * bool(wants) + f"end {failed}\n", ""))
+        # --cones lists and keeps the cones of what is kept, and stops before anything is chosen to run; the test step shows what grouped.py said of them.
+        cones = script[script.index('if [ "${1:-}" = --cones ]; then'):script.index('chosen="$(scripts/facts.py chosen "$@")"')]
+        self.assertIn('scripts/facts.py beside scripts/grouped.py --cones', cones)
+        self.assertIn('scripts/facts.py kept cones "$(git rev-parse HEAD)"', cones)
+        self.assertIn("exit $code\nfi", cones)
+        self.assertEqual(script.count("grep -E '^(group |left out: |all that is reached runs: |cones: )' \"$logs/$name.log\""), 2)
 
     def test_once_a_day_keep_begins_from_nothing_and_a_line_that_did_is_kept_as_one_that_began_then(self):
         self.made(self.main, "of main")
@@ -1135,8 +1244,8 @@ class Kept(unittest.TestCase):
                                 'printf "Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/disk1 9 9 %s 9%% /\\n" "$free"\n')
         (bin / "df").chmod(0o755)
         run = lambda gb: subprocess.run([facts.ROOT / "scripts/pack/space.sh", str(gb), "this check"], env={**os.environ, "HOME": str(home), "PATH": f"{bin}:{os.environ['PATH']}"}, capture_output=True, text=True)
-        for name in "now", "kept.1", "lock", "box":
-            (kept / name).mkdir(parents=True) if name != "lock" else (kept / name).write_text("")
+        for name in "now", "kept.1", "lock", "box", "offered", "offered.lock":
+            (kept / name).mkdir(parents=True, exist_ok=True) if not name.endswith("lock") else (kept / name).write_text("")
         # One that can't be written, as Blood leaves some of its packages.
         (kept / "toolchain/pkgs-1/one").mkdir(parents=True)
         (kept / "toolchain/pkgs-1/one/a").write_text("")
@@ -1144,12 +1253,12 @@ class Kept(unittest.TestCase):
             one.chmod(0o555)
         self.addCleanup(lambda: subprocess.run(["chmod", "-R", "u+w", self.at]))
         done = run(1)
-        self.assertEqual((done.returncode, done.stdout, sorted(one.name for one in kept.iterdir())), (0, "1 GB are free, and this check needs 1 GB\n", ["box", "kept.1", "lock", "now", "toolchain"]))
+        self.assertEqual((done.returncode, done.stdout, sorted(one.name for one in kept.iterdir())), (0, "1 GB are free, and this check needs 1 GB\n", ["box", "kept.1", "lock", "now", "offered", "offered.lock", "toolchain"]))
         done = run(12)
         self.assertEqual((done.returncode, done.stdout, sorted(one.name for one in kept.iterdir())),
-                         (0, "gave up what main's check kept for PRs, as only 1 GB were free\n20 GB are free, and this check needs 12 GB\n", ["lock"]))
+                         (0, "gave up what main's check kept for PRs, as only 1 GB were free\n20 GB are free, and this check needs 12 GB\n", ["lock", "offered.lock"]))
         done = run(30)
-        self.assertEqual((done.returncode, done.stdout.split(",")[0], [one.name for one in kept.iterdir()]), (1, "::error::Only 20 GB are free on this Mac", ["lock"]))
+        self.assertEqual((done.returncode, done.stdout.split(",")[0], sorted(one.name for one in kept.iterdir())), (1, "::error::Only 20 GB are free on this Mac", ["lock", "offered.lock"]))
 
 
 class Toolchain(unittest.TestCase):
@@ -1873,9 +1982,10 @@ class Cones(unittest.TestCase):
                                 ("blood/a/native/x.m", "a/native/x.m changed, which isn't Blood code: a test may build it, link it or read it"),
                                 ("blood/scripts/s.py", "scripts/s.py changed, which isn't Blood code: a test may build it, link it or read it"),
                                 ("project.yml", "project.yml changed, outside blood/: a test may read it"),
-                                ("blood/a/new.h", "a/new.h changed, which isn't Blood code: a test may build it, link it or read it"), ("new.txt", "new.txt changed, outside blood/: a test may read it")):
+                                ("blood/a/new.h", "a/new.h changed, which isn't Blood code: a test may build it, link it or read it"), ("new.txt", ""), ("scripts/new.sh", "scripts/new.sh changed, outside blood/: a test may read it")):
                     with self.subTest(f):
                         before = (top / f).read_text() if (top / f).exists() else None
+                        (top / f).parent.mkdir(exist_ok=True)
                         (top / f).write_text((before or "") + ("// more\n" if f.endswith(".blood") and "workspace" not in f else " " if "workspace" in f else "more\n"))
                         self.assertEqual(facts.whole_why("base", have), says)
                         (top / f).write_text(before) if before is not None else (top / f).unlink()
