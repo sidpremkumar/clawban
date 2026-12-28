@@ -4,8 +4,10 @@ namespace mcp
 bundle Asking = { std.sys.Net, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, outside.Hashes }
 bundle Host = { std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Env, std.os.Libc, std.tasks.Tasks, Same, outside.CommonCrypto }
 
-/// A made-up engine and its tools. `name` is "" while there is none. A call to `inbox` stays under way while `is_held`.
+/// A made-up engine and its tools. `name` is "" while there is none. A call to one of `HELD` stays under way while `is_held`.
 struct Stage { name: str = "one", denied: Vec<str> = [], ran: Vec<str> = [], under_way: u64 = 0, is_held: bool = false, hashes: Vec<str> = [] }
+
+priv const HELD: [str; 2] = ["clawban_inbox", "clawban_ask_board_mate"]
 
 layer Played(stage: Shared<std.sync.Mutex<Stage>>): data.Engine needs { std.sys.Clock } {
     fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } { fail data.Refused { why: "Nothing is done here." } }
@@ -28,7 +30,7 @@ layer Played(stage: Shared<std.sync.Mutex<Stage>>): data.Engine needs { std.sys.
 }
 layer Tried(stage: Shared<std.sync.Mutex<Stage>>): Runs needs { std.sys.Clock } {
     fn run(asked: Request, caller: Caller, fence: base.Fence) -> Ran {
-        if asked.tool == "clawban_inbox" {
+        if HELD.any({ name => name == asked.tool }) {
             Shared.with_mutex(stage) { mut s => s.under_way += 1 }
             while is_held(stage) { pause() }
         }
@@ -114,7 +116,8 @@ priv fn asks(what: str, folder: files.Folder, stage: Shared<std.sync.Mutex<Stage
                 }
                 all
             }
-            "waits" | "late" => while_calls_wait(a, stage, what == "late")
+            "waits" => while_calls_wait(a, stage)
+            "late" => while_calls_go_on(a, stage)
             "burst" => {
                 let all: Vec<str> = together(a, [numbered(i) for i in 0..32u64])
                 [("call $i", all[i].clone(), "clawban_get_board {\\\"n\\\":$i} ") for i in 0..32u64]
@@ -294,8 +297,8 @@ priv fn while_the_few_are_busy(a: Address, stage: Shared<std.sync.Mutex<Stage>>)
     }
 }
 
-/// The one worker hangs and three calls wait for it when the engine ends. If `is_late`, it hangs for longer than the server waits.
-priv fn while_calls_wait(a: Address, stage: Shared<std.sync.Mutex<Stage>>, is_late: bool) -> Vec<(str, str, str)> needs { Asking } {
+/// The one worker hangs and three calls wait for it when the engine ends.
+priv fn while_calls_wait(a: Address, stage: Shared<std.sync.Mutex<Stage>>) -> Vec<(str, str, str)> needs { Asking } {
     let slow: Option<std.os.Fd> = begun(a, call("clawban_inbox", ""))
     await_under_way(stage, 1)
     let waiting: Vec<std.os.Fd> = []
@@ -304,19 +307,36 @@ priv fn while_calls_wait(a: Address, stage: Shared<std.sync.Mutex<Stage>>, is_la
     Shared.with_mutex(stage) { mut s => s.name = "" }
     let after: str = "there"
     for _ in 0..2_000u64 { if !after.is_empty() { pause(); after = get(a, "/tools", a.token) } }
-    // Six times as long as it waits then.
-    if is_late { for _ in 0..60u64 { pause() } }
     Shared.with_mutex(stage) { mut s => s.is_held = false }
     let all: Vec<(str, str, str)> = []
     for fd in move waiting {
-        // The late one says nothing more: its program ends, and that hangs up. This test is a program that goes on.
-        if !is_late { all.push(("one that waits", all_of(fd), "Nothing was done.")) }
+        all.push(("one that waits", all_of(fd), "Nothing was done."))
         std.sys.Net.close_quiet(move fd)
     }
     if move slow is .Some(fd) {
-        if !is_late { all.push(("the slow one", all_of(fd), "clawban_inbox {} ")) }
+        all.push(("the slow one", all_of(fd), "clawban_inbox {} "))
         std.sys.Net.close_quiet(move fd)
     }
+    all
+}
+
+/// Both workers hang for longer than the server waits once the engine has ended, and one more call waits for them. Each caller is told while they still hang.
+priv fn while_calls_go_on(a: Address, stage: Shared<std.sync.Mutex<Stage>>) -> Vec<(str, str, str)> needs { Asking } {
+    let calls: [(str, str); 3] = [("clawban_inbox", "It may have happened all the same, so look before you try again.\"}],\"isError\":true"), ("clawban_ask_board_mate", "don't ask it again."), ("clawban_get_board", "Nothing was done.")]
+    let waiting: Vec<(str, str, std.os.Fd)> = []
+    for i in 0..calls.len {
+        let (tool, want) = calls[i].clone()
+        if move begun(a, call(tool, "")) is .Some(fd) { waiting.push((tool, want, move fd)) }
+        await_under_way(stage, std.num.min<u64>(i + 1, 2))
+    }
+    for _ in 0..2u64 { let _ = get(a, "/tools", a.token) }
+    Shared.with_mutex(stage) { mut s => s.name = "" }
+    let all: Vec<(str, str, str)> = []
+    for (tool, want, fd) in move waiting {
+        all.push((tool, all_of(fd), want))
+        std.sys.Net.close_quiet(move fd)
+    }
+    Shared.with_mutex(stage) { mut s => s.is_held = false }
     all
 }
 
@@ -423,12 +443,17 @@ test "two callers that share one worker, each with its next call as soon as it h
     }
 }
 
-test "when the engine ends, calls that wait are told that nothing was done, and none of them runs, also not when the server's time is up" {
+test "when the engine ends, calls that wait are told that nothing was done, and none of them runs" {
     provide { files.NoNotes, std.sys.Host, std.os.Libc, std.tasks.PoolTasks, Same, outside.CommonCrypto } {
-        for (what, grace_ms, many) in [("waits", 20_000u64, 5u64), ("late", 50, 1)] {
-            let (count, _, ran): (u64, Vec<str>, Vec<str>) = checked(what, Limits { workers: 1, grace_ms }, true)?
-            assert count == many && ran == ["clawban_inbox"]
-        }
+        let (count, _, ran): (u64, Vec<str>, Vec<str>) = checked("waits", Limits { workers: 1 }, true)?
+        assert count == 5 && ran == ["clawban_inbox"]
+    }
+}
+
+test "whoever still waits when the server's time is up is told what became of the call, and that a question isn't to be asked again" {
+    provide { files.NoNotes, std.sys.Host, std.os.Libc, std.tasks.PoolTasks, Same, outside.CommonCrypto } {
+        let (count, _, ran): (u64, Vec<str>, Vec<str>) = checked("late", Limits { workers: 2, grace_ms: 50 }, true)?
+        assert count == 4 && ran.len() == 2 && !ran.contains("clawban_get_board")
     }
 }
 

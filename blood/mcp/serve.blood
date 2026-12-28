@@ -10,7 +10,7 @@ const SHIPPED_PORT: u16 = 47_821
     pub connections: u64 = 64
     /// How many calls go on at once. More wait their turn.
     pub workers: u64 = 32
-    /// How long those that go on have after the engine's end.
+    /// How long those that go on have after the engine's end. A question to a captain may wait longer for its answer: see [[left_over]].
     pub grace_ms: u64 = 20_000
 }
 /// So many of the workers get every call that they can take. The others only get one while these are all at work: each keeps the memory that its
@@ -52,7 +52,8 @@ priv enum Told {
 @derive(Eq) priv enum State {
     /// Its head, once that is there, and how many bytes were looked at for it.
     Reading { head: Option<Head>, looked_at: u64 }
-    Waiting
+    /// For a call of this tool, or "" when it asked for something else.
+    Waiting { tool: str }
     /// It has its answer, and closes.
     Told
 }
@@ -205,6 +206,17 @@ priv fn Server.run(mut s: Server, mut hub: engine.Hub, folder: files.Folder, job
         }
         s.hand_out(jobs, more)
     }
+    s.tell_the_rest(mut hub)
+}
+
+/// The time is up, and the program ends next. It waits for nobody here: what is said is on its way at once.
+priv fn Server.tell_the_rest(mut s: Server, mut hub: engine.Hub) needs { Sockets } {
+    for id in s.open.keys() {
+        let .Some(.Waiting { tool }) = s.open.get_cloned(id) else { continue }
+        // No worker has it yet, or it only asks for something.
+        let is_undone: bool = tool.is_empty() || !s.out.contains(id)
+        s.say(mut hub, id, if is_undone { error(.Unavailable, unanswered(data.Gone { may_have_acted: false })) } else { answer(.Fine, left_over(tool)) })
+    }
 }
 
 /// Gives the calls that wait to workers, the oldest first, as far as there are any free.
@@ -302,7 +314,7 @@ fn Server.came(mut s: Server, mut hub: engine.Hub, id: u64) needs { Sockets } {
         asked => .Said(error(.NotFound, "Unknown endpoint $asked"))
     }
     if shown == .Own && asks is .Said(text) { return s.say(mut hub, id, text) }
-    s.open.insert(id, .Waiting)
+    s.open.insert(id, .Waiting { tool: if asks is .Call(asked) { asked.tool.clone() } else { "" } })
     hub.keep(id, engine.FOREVER)
     s.line.push(Job { id, asks, shown: if shown is .Other(hash) { .Some(hash.clone()) } else { .None } })
 }
