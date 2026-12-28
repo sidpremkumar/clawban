@@ -63,18 +63,22 @@ failing() {
         sed -E 's/^ +//; s/ +/ /g' | head -8 | paste -sd ';' - | sed 's/;/; /g'
 }
 
-# Blood for what is checked out now, in a folder of FOLDER named after what the tree wants of it. It is fetched again only when the tree wants
-# another one, and a later step of the same job with the same FOLDER (keeping, then the slow steps) takes the one that is there.
+# Blood for what is checked out now, in a folder named after what the tree wants of it, which stays for every later run (CLAWBAN_BLOODS): Blood
+# keeps the verdicts of tests by where it is, so that from a new folder each time no test was ever reused, not even from main's kept database. One
+# run at a time makes it (lockf), and one that was begun and not finished is made again; a job that has it takes it as it is. One that no run took
+# for 7 days goes.
 blood_for_this() {
-    local want at
+    local want at bloods old
     want="$(git ls-tree HEAD blood/pack/toolchain.sh blood/package.lock blood/workspace.blood | git hash-object --stdin)"
     [ "$want" != "${have_blood:-}" ] || return 0
-    at="$FOLDER/blood-${want:0:16}"
-    if [ ! -e "$at.done" ]; then
-        # One that was begun and not finished is taken away first: toolchain.sh makes its folder itself.
-        [ ! -e "$at" ] || { chmod -R u+w "$at" 2>/dev/null; rm -rf "$at"; }
-        blood/pack/toolchain.sh "$at" && : >"$at.done" || return 1
-    fi
+    bloods="${CLAWBAN_BLOODS:-$HOME/Library/Caches/clawban-bloods}" && mkdir -p "$bloods" || return 1
+    at="$bloods/blood-${want:0:16}"
+    lockf -k "$at.lock" /bin/bash -c '[ -e "$1.done" ] || { [ ! -e "$1" ] || { chmod -R u+w "$1" 2>/dev/null; rm -rf "$1"; }; blood/pack/toolchain.sh "$1" && : >"$1.done"; }' _ "$at" || return 1
+    touch "$at.done"
+    for old in $(find "$bloods" -mindepth 1 -maxdepth 1 -name 'blood-*.done' -mtime +7); do
+        old="${old%.done}"
+        lockf -k -t 0 "$old.lock" /bin/bash -c 'rm -f "$1.done"; chmod -R u+w "$1" 2>/dev/null; rm -rf "$1"' _ "$old" 2>/dev/null || true
+    done
     PATH="$at/bin:$base_path" have_blood="$want"
 }
 

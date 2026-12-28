@@ -175,6 +175,8 @@ is "  when all of the iPhone's changes opt out, there is none" "$(iphone)" none
 # The bundle of ci.yml: scripts/ci-bundle.sh, in a checkout of a made-up repo whose origin is a bare one. What it calls is a stand-in that notes the
 # tree it was called on. The check fails when the tree has a PR's file that says "bad", and says so as check.sh would.
 B="$T/bundle" && mkdir -p "$B/seed/scripts" "$B/seed/blood/scripts/pack" "$B/seed/blood/pack" || exit 1
+# Blood stays from one run to the next: here in the folder that each case makes anew.
+export CLAWBAN_BLOODS="$B/folder/bloods"
 cp scripts/ci-bundle.sh "$B/seed/scripts/" && cp blood/scripts/pack/clear.sh "$B/seed/blood/scripts/pack/" || exit 1
 stub() { printf '#!/bin/bash\n%s\n' "$2" >"$B/seed/$1" && chmod +x "$B/seed/$1"; }
 stub blood/scripts/check.sh 'echo "check $* $(git rev-parse HEAD) $(cat blood/prs/* 2>/dev/null | tr "\n" " ")with $(command -v blood)" >>"$CALLS"
@@ -293,6 +295,17 @@ for how in "--keep offered" "--adopt offered" "--adopt none"; do
     is "$how: it takes what was offered, and nothing is checked" "$code $(cut -d' ' -f1-3 "$B/calls" | tr '\n' '|') $(grep -c 'kept: \|nothing taken' "$B/log")" "0 space 12 this|toolchain |adopt 40 40| 1"
 done
 # A fetch that was begun and not finished is taken away, and Blood is fetched again.
-rm -f "$B/folder"/blood-*.done && : >"$B/calls" && (cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder" scripts/ci-bundle.sh --slow >>"$B/log" 2>&1); code=$?
+rm -f "$B/folder"/bloods/blood-*.done && : >"$B/calls" && (cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder" scripts/ci-bundle.sh --slow >>"$B/log" 2>&1); code=$?
 is "  and one that wasn't finished is fetched again" "$code $(cut -d' ' -f1-3 "$B/calls" | tr '\n' '|')" "0 space 12 this|toolchain |check --slow $at|"
+# Two runs, each with a FOLDER of its own, and two at once: Blood is fetched once and stays where it was, for Blood keeps its verdicts by where it is.
+shared="$T/bloods" && rm -rf "$shared" && : >"$B/calls"
+for one in 1 2; do rm -rf "$B/folder$one" && mkdir "$B/folder$one" || exit 1; done
+for one in 1 2; do (cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder$one" CLAWBAN_BLOODS="$shared" scripts/ci-bundle.sh --slow >>"$B/log" 2>&1) & done; wait
+(cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder1" CLAWBAN_BLOODS="$shared" scripts/ci-bundle.sh --slow >>"$B/log" 2>&1)
+is "three runs, two at once, each with its own FOLDER: one Blood, fetched once, and each check with it" "$(grep -c '^toolchain' "$B/calls") $(grep -c '^check --slow' "$B/calls") $(ls "$shared" | grep -c '^blood-[0-9a-f]*$')" "1 3 1"
+# One that no run took for 7 days goes; the one taken stays.
+mkdir "$shared/blood-0000000000000000" && : >"$shared/blood-0000000000000000.done" && touch -t 202001010000 "$shared/blood-0000000000000000.done" || exit 1
+(cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder1" CLAWBAN_BLOODS="$shared" scripts/ci-bundle.sh --slow >>"$B/log" 2>&1)
+is "  one that no run took for 7 days goes" "$(ls "$shared" | grep -v '\.lock$' | grep -c '^blood-0000')" "0"
+is "  and the one taken stays" "$(ls "$shared" | grep -c '^blood-[0-9a-f]*\.done$')" "1"
 exit $failed
