@@ -120,8 +120,21 @@ test "what sinks or comes up goes to the native side right after its frame, once
             // The loop wakes for it without another event.
             assert shell.App.due(r.a) == .Some(r.a.window.asked)
             r.a.sync_home(.Some(0))
-            assert r.a.window.home.screen.recess.is_none() && shell.App.due(r.a) != .Some(r.a.window.asked)
+            assert r.a.window.home.screen.recess.is_none() && r.a.window.home.screen.clear_fx.is_none() && shell.App.due(r.a) != .Some(r.a.window.asked)
         }
+    }
+}
+
+test "clearing the last Needs-You item on Home queues clear_fx and sync_home drains it" {
+    provide { shell.Stages } {
+        let r = homely()
+        assert r.a.window.home.screen.is_split() && r.a.window.home.screen.clear_fx.is_none()
+        r.came(.Page { it: data.Held { read: .NeedsYou, revision: 9, page: .Own(.NeedsYou(data.NeedsYouPage {})) } })
+        r.a.window.orders = []
+        let .Some(fx) = r.a.window.home.screen.clear_fx else { assert false; return }
+        assert fx.kind == .Cleared && !fx.parts.is_empty() && r.a.window.home.screen.clear_seq == 1 && shell.App.due(r.a) == .Some(r.a.window.asked)
+        r.a.sync_home(.Some(0))
+        assert r.a.window.home.screen.clear_fx.is_none() && shell.App.due(r.a) != .Some(r.a.window.asked)
     }
 }
 

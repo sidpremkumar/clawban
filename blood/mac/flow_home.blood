@@ -117,13 +117,25 @@ fn Window.covers_home<Msg>(mut w: Window, scene: ui.Scene<Msg>) {
 
 /// What moves on Home goes to the native side, once.
 fn Mac.sync_home(mut a: Mac, host: Option<u64>) needs { shell.Stages } {
-    let .Some(it) = a.window.home.screen.recess.take() else { return }
+    let recess = a.window.home.screen.recess.take()
+    let clear = a.window.home.screen.clear_fx.take()
     let .Some(h) = host else { return }
-    let rows: Vec<shell.RecessAt> = []
-    for row in it.rows {
-        for part in row.shows { rows.push(shell.RecessAt { x: row.at.x, y: row.at.y, w: row.at.w, h: row.at.h, part_x: part.x, part_y: part.y, part_w: part.w, part_h: part.h, radius: if row.is_card { kit.RADIUS_LG } else { kit.RADIUS_MD } }) }
+    if recess is .Some(it) {
+        let rows: Vec<shell.RecessAt> = []
+        for row in it.rows {
+            for part in row.shows { rows.push(shell.RecessAt { x: row.at.x, y: row.at.y, w: row.at.w, h: row.at.h, part_x: part.x, part_y: part.y, part_w: part.w, part_h: part.h, radius: if row.is_card { kit.RADIUS_LG } else { kit.RADIUS_MD } }) }
+        }
+        shell.Stages.recess(h, if it.lifts { 1 } else { 0 }, rows, nth(.CardHover))
     }
-    shell.Stages.recess(h, if it.lifts { 1 } else { 0 }, rows, nth(.CardHover))
+    if clear is .Some(fx) {
+        let kind: u32 = match fx.kind { .Stop => 0, .Cleared => 1, .CaughtUp => 2 }
+        let parts: Vec<shell.ClearPart> = []
+        for p in fx.parts {
+            let role: u32 = match p.role { .Queue => 0, .Divider => 1, .Desk => 2, .Card => 3, .Sweep => 4 }
+            parts.push(shell.ClearPart { x: p.at.x, y: p.at.y, w: p.at.w, h: p.at.h, radius: p.radius, role })
+        }
+        shell.Stages.home_clear(h, kind, parts, fx.focus_x, fx.focus_y, nth(.Card), nth(.Column), nth(.HairlineStrong), nth(.Accent), nth(.Spark))
+    }
 }
 
 fn Mac.on_home(mut a: Mac, what: screens.home.In, mut cmds: ui.Cmds<Msg>) {

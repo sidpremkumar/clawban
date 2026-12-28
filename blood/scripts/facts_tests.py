@@ -903,7 +903,7 @@ class BoxKept(unittest.TestCase):
         program(self.at / "bin/clang", f'#!/bin/bash\ncase "$1" in --version) echo clang {world} ;; -###) echo "target 9" >&2 ;; *) while [ "$1" != -o ]; do shift; done\n'
                 "echo \"${2#build/drive/}\" >>\"$CALLS\"; printf '#!/bin/bash\\necho ran\\n' >\"$2\"; chmod +x \"$2\" ;; esac\n")
         done = subprocess.run(["bash", "scripts/drive/box_tests.sh"], cwd=self.repo, env=env, capture_output=True, text=True, timeout=60)
-        self.assertEqual((done.returncode, done.stdout.count("ran\n")), (0, 16), done.stderr)
+        self.assertEqual((done.returncode, done.stdout.count("ran\n")), (0, len(facts.BOX)), done.stderr)
         return sorted(line.removesuffix("_tests") for line in (self.at / "calls").read_text().split())
 
     def test_a_program_is_built_once_for_its_files_and_clang_and_place_every_time(self):
@@ -924,7 +924,7 @@ class BoxKept(unittest.TestCase):
         for one in self.kept.iterdir():
             os.utime(one, (old, old))
         self.assertEqual(self.run_it(world="10"), sorted(facts.BOX))
-        self.assertEqual(len(list(self.kept.iterdir())), 15)
+        self.assertEqual(len(list(self.kept.iterdir())), len(facts.BOX) - 1)
 
 
 class Kept(unittest.TestCase):

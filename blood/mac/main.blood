@@ -725,12 +725,12 @@ impl shell.App<Win, Msg> for Mac {
         let had = a.window.orders.len()
         a.window.heed_chat(a.window.chats.screen.take())
         a.window.read()
-        if a.window.orders.len() > had || !a.window.workshop.screen.outs.is_empty() || a.window.home.screen.recess.is_some() { a.window.asked += 1 }
+        if a.window.orders.len() > had || !a.window.workshop.screen.outs.is_empty() || a.window.home.screen.recess.is_some() || a.window.home.screen.clear_fx.is_some() { a.window.asked += 1 }
         moved
     }
 
     /// The engine gets what a frame asked for only after the loop's wait, so there is none then. The loop takes each moment only once.
-    fn due(a: Self) -> Option<u64> { if a.window.orders.is_empty() && a.window.workshop.screen.outs.is_empty() && a.window.home.screen.recess.is_none() { a.window.next_due() } else { .Some(a.window.asked) } }
+    fn due(a: Self) -> Option<u64> { if a.window.orders.is_empty() && a.window.workshop.screen.outs.is_empty() && a.window.home.screen.recess.is_none() && a.window.home.screen.clear_fx.is_none() { a.window.next_due() } else { .Some(a.window.asked) } }
 }
 
 extern service Live {

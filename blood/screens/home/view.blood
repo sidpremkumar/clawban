@@ -16,6 +16,13 @@ fn Home.whole(s: Home) -> f32 {
 }
 fn Home.inside(s: Home) -> f32 { std.num.max(s.whole() - 2.0 * (INSIDE + 1.0), 1.0) }
 
+/// Maps spring progress `p` into a staggered sub-window `[start, end]`, eased cleanly with cubic ease-out.
+priv fn stage(p: f32, start: f32, end: f32) -> f32 {
+    let x = std.num.clamp((p - start) / std.num.max(end - start, 0.001), 0.0, 1.0)
+    let inv = 1.0 - x
+    1.0 - inv * inv * inv
+}
+
 /// `key` is the last part of `s.at`.
 pub fn draw(mut v: ui.View<In>, key: str, s: Home, t: kit.Theme) {
     v.col(key, ui.Box { h: .Fill, style: v.style(ui.Style { bg: t.page() }) }) { mut v =>
@@ -23,6 +30,12 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Home, t: kit.Theme) {
         if !s.has_needs && s.apart != "" { return kit.empty_state(mut v, "apart", .Empty, "wifi.slash", "Clawban's engine isn't connected", "Home fills in as soon as it is back. Nothing is lost meanwhile.", t) { _ => } }
         if !s.has_needs || !s.has_boards { return v.row("coming", ui.Box { justify: .Center, pad: ui.Insets.all(AROUND) }) { mut v => v.col("whole", ui.Box { max_w: WHOLE }) { mut v => kit.skeleton(mut v, "rows", "Opening Home", 3, t.scaled(64.0), WHOLE, t) } } }
         if !s.has_projects() && s.waiting() == 0 && s.going().is_empty() { return draw_first(mut v, s, t) }
+
+        // Smooth spring from 0 -> 1 when Home transitions from active Needs-You items to "Nothing needs you".
+        // First draw starts at target (so cold-opening an already-empty Home is immediately settled).
+        let is_cleared = s.need_keys().is_empty()
+        let calm = v.spring("home-calm", if is_cleared { 1.0 } else { 0.0 }, kit.CLEARED)
+        let zero = v.spring("home-zero", if s.says() == "Zero fires." { 1.0 } else { 0.0 }, kit.CLEARED)
 
         // Keyboard triage navigation (only when not typing in a text field!).
         if !s.is_typing && !s.need_keys().is_empty() {
@@ -33,12 +46,12 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Home, t: kit.Theme) {
         }
         if s.is_split() { v.key(.Escape, ui.Mods {}, .FocusQueue) }
 
-        draw_top(mut v, s, t)
+        draw_top(mut v, s, zero, t)
         if s.is_split() {
             kit.rule(mut v, "top-rule", t)
             v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.col("queue", ui.Box { w: kit.pt(s.side()), h: .Fill }) { mut v =>
-                    kit.scroll(mut v, "list", "What needs you and what happened", s.list, kit.ScrollLook {}, t, { what => In.List { what } }) { mut v, i => draw_line(mut v, s, i, t) }
+                    kit.scroll(mut v, "list", "What needs you and what happened", s.list, kit.ScrollLook {}, t, { what => In.List { what } }) { mut v, i => draw_line(mut v, s, i, calm, t) }
                     if t.touch() == 0.0 {
                         kit.rule(mut v, "keys-rule", t)
                         v.row("keys", ui.Box { pad: ui.Insets.xy(12.0, 6.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
@@ -56,7 +69,7 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Home, t: kit.Theme) {
                 }
             }
         } else {
-            kit.scroll(mut v, "list", "What needs you and what happened", s.list, kit.ScrollLook {}, t, { what => In.List { what } }) { mut v, i => draw_line(mut v, s, i, t) }
+            kit.scroll(mut v, "list", "What needs you and what happened", s.list, kit.ScrollLook {}, t, { what => In.List { what } }) { mut v, i => draw_line(mut v, s, i, calm, t) }
         }
     }
 }
@@ -93,14 +106,23 @@ fn Home.since_words(s: Home) -> str {
     if last is .Some(at) { let gone = s.now.since(at); if gone.ms < 60_000 { "Since a moment ago" } else { "Since ${gone.ago()}" } } else if s.journal.last_seq > 0 { "Since you started" } else { "Nothing has happened yet" }
 }
 
-priv fn draw_top(mut v: ui.View<In>, s: Home, t: kit.Theme) {
+priv fn draw_top(mut v: ui.View<In>, s: Home, zero: f32, t: kit.Theme) {
     let split = s.is_split()
     let has_catchup = !(s.groups.is_empty() && s.settled.is_empty())
     let pad = if split { ui.Insets { left: 18.0, right: 18.0, top: 14.0, bottom: 12.0 } } else { ui.Insets { left: AROUND, right: AROUND, top: 20.0, bottom: 12.0 } }
+    let headline_text = s.says()
+    let animate_zero = headline_text == "Zero fires." && zero < 0.999
+    let p_zero = if animate_zero { stage(zero, 0.0, 0.85) } else { 1.0 }
+    let dy_zero = (1.0 - p_zero) * 9.0
     v.row("top", ui.Box { justify: if split { .Start } else { .Center }, pad }) { mut v =>
         v.row("whole", ui.Box { w: .Fill, max_w: if split { 100_000.0 } else { WHOLE }, align: .Center, gap: kit.SPACE_LG }) { mut v =>
-            v.col("words", ui.Box { gap: 2.0 }) { mut v =>
-                v.text("headline", s.says(), t.words(mut v, .Title, .Text))
+            v.col("words", ui.Box { gap: 2.0, style: v.style(ui.Style { clip_children: dy_zero > 0.05 }) }) { mut v =>
+                if animate_zero {
+                    v.text("headline", headline_text, v.style(ui.Style { font: t.font(.Title), color: .Some(t.color(.Text)), opacity: std.num.max(0.01, p_zero) }))
+                    if dy_zero > 0.05 { let _ = v.slide_text(0.0, dy_zero, 5.0) }
+                } else {
+                    v.text("headline", headline_text, t.words(mut v, .Title, .Text))
+                }
                 v.text("since", if s.apart == "" { s.since_words() } else { "Not connected. This is from the last look, and answers wait." }, t.words(mut v, .Meta, if s.apart == "" { .TextFaint } else { .AmberText }))
             }
             v.row("top-actions", ui.Box { w: .Hug, align: .Center, gap: SIDE }) { mut v =>
@@ -117,7 +139,7 @@ priv fn draw_top(mut v: ui.View<In>, s: Home, t: kit.Theme) {
     }
 }
 
-priv fn draw_line(mut v: ui.View<In>, s: Home, i: u64, t: kit.Theme) {
+priv fn draw_line(mut v: ui.View<In>, s: Home, i: u64, calm: f32, t: kit.Theme) {
     let line = s.lines[i].clone()
     let split = s.is_split()
     let side = if split { QUEUE_SIDE } else { AROUND }
@@ -129,10 +151,10 @@ priv fn draw_line(mut v: ui.View<In>, s: Home, i: u64, t: kit.Theme) {
             _ => 8.0
         }
     }
-    kit.held(mut v, line_key(line), s.list, i, ui.Insets { left: side, right: side, bottom: below }) { mut v => draw_one(mut v, s, line, i == 0, t) }
+    kit.held(mut v, line_key(line), s.list, i, ui.Insets { left: side, right: side, bottom: below }) { mut v => draw_one(mut v, s, line, i == 0, calm, t) }
 }
 
-priv fn draw_one(mut v: ui.View<In>, s: Home, line: Line, is_first: bool, t: kit.Theme) {
+priv fn draw_one(mut v: ui.View<In>, s: Home, line: Line, is_first: bool, calm: f32, t: kit.Theme) {
     v.row("middle", ui.Box { justify: if s.is_split() { .Start } else { .Center } }) { mut v =>
         match line {
             .Heading { title, count } => draw_heading(mut v, s, title, count, is_first, t)
@@ -140,7 +162,7 @@ priv fn draw_one(mut v: ui.View<In>, s: Home, line: Line, is_first: bool, t: kit
             .Settled(key) => if s.settled_of(key) is .Some(it) { draw_settled(mut v, s, it, t) }
             .Happened(key) => if s.groups.find({ one => one.key == key }) is .Some(group) { draw_group(mut v, s, group, t) }
             .Going(board) => if s.going_by_board().find({ one => one.0 == board }) is .Some((_, n)) { draw_going(mut v, s, board, n, t) }
-            .Cleared => draw_cleared(mut v, s, t)
+            .Cleared => draw_cleared(mut v, s, calm, t)
             .Folded => draw_more(mut v, s, "Show what happened", kit.ButtonLook { icon: "clock.arrow.circlepath", tip: s.says() }, 12.0, t, .CatchUp { open: true })
             .Rest(n) => draw_more(mut v, s, "Show $n more", kit.ButtonLook { kind: .Bare }, 0.0, t, .All)
         }
@@ -158,15 +180,32 @@ priv fn draw_more(mut v: ui.View<In>, s: Home, label: str, look: kit.ButtonLook,
     v.col("whole", ui.Box { max_w: if s.is_split() { 100_000.0 } else { WHOLE }, pad: ui.Insets { top: above } }) { mut v => kit.button(mut v, "more", label, look, t, does.clone()) }
 }
 
-/// Nothing waits. The mark glows only while agents are at work.
-priv fn draw_cleared(mut v: ui.View<In>, s: Home, t: kit.Theme) {
+/// Nothing waits. The Forge Mark ignites optically in Metal on arrival and breathes only while agents are at work.
+priv fn draw_cleared(mut v: ui.View<In>, s: Home, calm: f32, t: kit.Theme) {
     let going = s.going().len()
+    let settled = calm >= 0.999 && calm <= 1.001
+    let p_mark = if settled { 1.0 } else { stage(calm, 0.0, 0.65) }
+    let mark_scale = if settled { 1.0 } else { 0.86 + 0.14 * calm }
+    let p_title = if settled { 1.0 } else { stage(calm, 0.12, 0.76) }
+    let p_sub = if settled { 1.0 } else { stage(calm, 0.24, 0.88) }
+    let p_foot = if settled { 1.0 } else { stage(calm, 0.36, 1.0) }
+    let dy_title = (1.0 - p_title) * 12.0
+    let dy_sub = (1.0 - p_sub) * 10.0
+
     v.row("whole", ui.Box { max_w: WHOLE, align: .Center, gap: 20.0, pad: ui.Insets.xy(INSIDE, 20.0) }) { mut v =>
-        kit.forge_mark(mut v, "mark", t.scaled(76.0), going > 0, t)
+        v.stack("mark-wrap", ui.Box { w: .Hug, h: .Hug, style: v.style(ui.Style { opacity: std.num.max(0.01, p_mark), scale: mark_scale }) }) { mut v =>
+            kit.forge_mark(mut v, "mark", t.scaled(76.0), going > 0, t, s.clear_seq)
+        }
         v.col("words", ui.Box { gap: 5.0 }) { mut v =>
-            v.text("title", "Nothing needs you", v.style(ui.Style { font: t.headline(), color: .Some(t.color(.Text)) }))
-            v.text("why", if going == 0 { "Hit ⌘K or hold ${s.key}, and start something." } else { "Your agents are on it. Go get a coffee, or hit ⌘K." }, t.words(mut v, .Body, .TextDim))
-            v.row("foot", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+            v.row("title-clip", ui.Box { w: .Fill, style: v.style(ui.Style { clip_children: dy_title > 0.05 }) }) { mut v =>
+                v.text("title", "Nothing needs you", v.style(ui.Style { font: t.headline(), color: .Some(t.color(.Text)), opacity: std.num.max(0.01, p_title) }))
+                if dy_title > 0.05 { let _ = v.slide_text(0.0, dy_title, 6.0) }
+            }
+            v.row("why-clip", ui.Box { w: .Fill, style: v.style(ui.Style { clip_children: dy_sub > 0.05 }) }) { mut v =>
+                v.text("why", if going == 0 { "Hit ⌘K or hold ${s.key}, and start something." } else { "Your agents are on it. Go get a coffee, or hit ⌘K." }, v.style(ui.Style { font: t.font(.Body), color: .Some(t.color(.TextDim)), opacity: std.num.max(0.01, p_sub) }))
+                if dy_sub > 0.05 { let _ = v.slide_text(0.0, dy_sub, 5.0) }
+            }
+            v.row("foot", ui.Box { w: .Fill, align: .Center, gap: 10.0, style: v.style(ui.Style { opacity: std.num.max(0.01, p_foot), scale: 0.96 + 0.04 * p_foot, anchor_x: 0.0, anchor_y: 0.5 }) }) { mut v =>
                 kit.telemetry(mut v, "facts", ["0 waiting", "$going at work", s.where_it_is()], t)
                 kit.button(mut v, "tour", "Replay Tour", kit.ButtonLook { kind: .Bare }, t, .Tour)
             }

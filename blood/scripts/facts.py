@@ -87,17 +87,17 @@ def native(*names):
 
 
 # The programs of box_tests.sh, as its `all` has them.
-BOX = ("avatar", "crew", "medallion", "picture", "place", "slot", "lift", "playhead", "recess", "seam", "opening", "secret", "box", "wave", "ahead", "copy")
+BOX = ("avatar", "crew", "forge", "medallion", "picture", "place", "slot", "lift", "playhead", "recess", "seam", "opening", "secret", "box", "wave", "ahead", "copy")
 OWN = {
     "hands": ("scripts/measure", "scripts/update", "scripts/drive/play.sh", "scripts/drive/play_tests.sh"),
     # Of the four that build parts of shell by themselves and box, also those parts: what each one compiles, with what that includes.
     "bar": ("scripts/bar_test.sh", *native("menu.m", "links.m")),
-    "drain": ("scripts/drain_test.sh", *native("app.m", "avatar.m", "composer.m", "crew.m", "flair.m", "medallion.m", "menu.m", "moving.m", "slots.m", "tray.m", "voice.m", "voice_wave.m")),
+    "drain": ("scripts/drain_test.sh", *native("app.m", "avatar.m", "composer.m", "crew.m", "flair.m", "forge.m", "medallion.m", "menu.m", "moving.m", "slots.m", "tray.m", "voice.m", "voice_wave.m")),
     "frame": ("scripts/frame_test.sh", *native("frame.m")),
     "drop": ("scripts/drop_test.sh", *native("composer.m")),
     # And what box_tests.sh builds its programs from, and what it leaves out on macOS 27.
     "box": ("scripts/drive/box_tests.sh", "scripts/drive/still.h", *(f"scripts/drive/{one}_tests.m" for one in BOX), "scripts/not-on-27.txt",
-            *native("ahead.h", "app.m", "avatar.m", "composer.m", "crew.m", "flair.m", "medallion.m", "menu.m", "moving.m", "opening.m", "page.m", "pick.m", "picture.m",
+            *native("ahead.h", "app.m", "avatar.m", "composer.m", "crew.m", "flair.m", "forge.m", "medallion.m", "menu.m", "moving.m", "opening.m", "page.m", "pick.m", "picture.m",
                     "playhead.m", "recess.m", "slots.m", "tray.m", "voice.m", "voice_wave.m", "web.m")),
     "publishing": ("scripts/pack", "../.github/workflows", "../scripts"),
     "pack": ("scripts/pack/check.sh",),
