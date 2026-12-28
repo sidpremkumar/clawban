@@ -193,6 +193,18 @@ class Grouped(unittest.TestCase):
                 self.assertIsNone(self.ran)
                 self.assertEqual([line for line in said if line.startswith("cones: ")], [f"cones: none, as {why}"])
 
+    def test_a_prs_check_by_cone_of_packages_without_tests_offers_mains_cones_or_all_listed(self):
+        kept = {"a.one": "cone of a.one", "b.two": "an older cone"}
+        self.assertEqual(self.run_with("c", by="cone", kept=kept), (False, ["these packages have no tests of their own", "cones: main's, of 2 tests"]))
+        self.assertEqual((self.asked, self.lists, self.ran["cones"]), ([], [], kept))
+        everything = {name: f"cone of {name}" for name in ("a.one", 'a.a "b" $c.', "a.in.too", "b.two")}
+        self.assertEqual(self.run_with("c", by="cone", cones={}), (False, ["these packages have no tests of their own", "cones: 4 tests listed"]))
+        self.assertEqual((self.asked, self.ran["cones"]), ([], everything))
+        self.assertEqual(self.run_with("c", by="cone", cones=None)[1], ["these packages have no tests of their own", "cones: none, as a cone can't be listed"])
+        self.assertIsNone(self.ran)
+        # Not by cone: as before.
+        self.assertEqual((self.run_with("c", kept=kept), self.ran), ((False, ["these packages have no tests of their own"]), None))
+
     def test_a_few_late_tests_dont_cost_the_cones_of_mains_fill_or_of_a_prs_check_by_cone(self):
         # check.sh runs those again, and keeps or offers nothing unless they pass then.
         def late(number, said):

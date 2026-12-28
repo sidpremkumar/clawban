@@ -184,7 +184,7 @@ jobs:
         timeout-minutes: 5
         run: blood/scripts/pack/clear.sh blood/build || true
 
-      # Room, Blood and the slow steps. They give way to any other run: one that waits for the runner is seen here, by the watch beside it, and a
+      # Room, Blood and the slow steps. They give way to any other run: one that runs or waits is seen here, by ci-gives-way.sh --any beside it, at once and every 20 s, and a
       # check that waits for a place on the Mac by facts.py placed. Either writes the file and ends it with TERM.
       - name: Slow steps
         id: slow
@@ -196,16 +196,7 @@ jobs:
           CLAWBAN_CHECK_PLACES: "1"
           CLAWBAN_CHECK_GIVES_WAY: ${{ steps.folder.outputs.folder }}/gave-way
         run: |
-          it=$$
-          (
-            cd "$RUNNER_TEMP" || exit
-            while sleep 30 && kill -0 "$it" 2>/dev/null; do
-              for status in queued in_progress; do
-                many=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?status=$status&per_page=100" --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID)] | length") || continue
-                if [ "$many" != 0 ]; then echo "another run, $status" >"$CLAWBAN_CHECK_GIVES_WAY"; kill -TERM "$it"; exit; fi
-              done
-            done
-          ) </dev/null >/dev/null 2>&1 &
+          scripts/ci-gives-way.sh --any $$ "$CLAWBAN_CHECK_GIVES_WAY" </dev/null >/dev/null 2>&1 &
           exec scripts/ci-bundle.sh --slow
 
       # A run that only kept, and did so, has no result either: the slow steps are still to come.

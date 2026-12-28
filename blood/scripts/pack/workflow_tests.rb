@@ -713,8 +713,11 @@ at_once do
   ok("  its two small jobs check out nothing and begin in the run's temporary folder", small.none? { |one| one["uses"] } && small.all? { |one| one["run"].start_with?("cd \"$RUNNER_TEMP\"\n") }, small)
   # After a release, main's database is kept first, in a step of its own that gives way to no one, and the slow steps come after it.
   steps = jobs["check"]["steps"]
-  ok("  the #{id} steps, as the first program of their step, and the watch beside them neither reads nor writes the step's output",
-     steps.find { |one| one["id"] == id }["run"].to_s.lines.grep(/scripts\/|<\/dev\/null/).map(&:strip) == [") </dev/null >/dev/null 2>&1 &", "exec scripts/ci-bundle.sh --#{id}"], steps)
+  # The watch is ci-gives-way.sh --any, with a token: it gives way to any other run, also one that only runs, and looks at once.
+  mine = steps.find { |one| one["id"] == id }
+  ok("  the #{id} steps, as the first program of their step, and the watch beside them, which gives way to any run, neither reads nor writes the step's output",
+     mine["run"].to_s.lines.map(&:strip).reject(&:empty?) == ['scripts/ci-gives-way.sh --any $$ "$CLAWBAN_CHECK_GIVES_WAY" </dev/null >/dev/null 2>&1 &', "exec scripts/ci-bundle.sh --#{id}"] &&
+     mine["env"]["GH_TOKEN"] == "${{ github.token }}", steps)
   if file == "slow.yml"
     keep, cones, gave = %w[keep cones gave].map { |name| steps.find { |one| one["id"] == name } }
     at = ->(one) { steps.index(one) }
