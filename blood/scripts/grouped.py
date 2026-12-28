@@ -12,7 +12,8 @@ By cone: with CLAWBAN_TESTS_BY=cone (a PR's check that began from main's kept da
 cone isn't the one that main's green run of its head had, or that it hadn't: the others reach the same code as there. Each left out is counted, and
 facts.whole_why may say why all run instead. With CLAWBAN_TESTS_BY=keep (main's fill) it lists them after all passed, and leaves the cones in
 build/db for facts.py to keep, or says why it has none. A PR's check by cone that passed leaves main's cones with those it listed over them, which
-facts.py offers main with its database. CLAWBAN_TESTS_BASE is what the PR is compared with. --cones only lists, all tests, and leaves their cones.
+facts.py offers main with its database; one by cone of which all tests run, of all packages, lists the cones of all, each group's after its run, and
+leaves them so too. CLAWBAN_TESTS_BASE is what the PR is compared with. --cones only lists, all tests, and leaves their cones.
 Usage: grouped.py [PACKAGE.. | --cones | --again LOG [test | asan | ubsan]]"""
 import collections
 import json
@@ -229,12 +230,17 @@ def main(*names):
             picks = {step: chosen for step, _, chosen, of in picked if chosen and len(chosen) < of}
             print(f"left out: {len(left)} tests, as each reaches the same code as main's green run of {head[:9]} (their cones are the same)")
     started = time.monotonic()
+    # A PR's check of which all tests run, of all packages, lists their cones too, each group's right after its run, while the others still run:
+    # green, it offers main its database with them (facts.offer), so that the next PRs run only what they change, without waiting for a --cones.
+    whole = by == "cone" and cones is None and not names
     def timed(one):
         step, asks = one
         result = run(step, [*asks, *only(picks[step])] if step in picks else asks)
-        return result, time.monotonic() - started
+        ended = time.monotonic() - started
+        mine = cones_of(step, asks) if whole else None
+        return result, ended, mine, time.monotonic() - started - ended
     with ThreadPoolExecutor(GROUPS) as pool:
-        results, took = zip(*pool.map(timed, groups)) if groups else ((), ())
+        results, took, coned, listing = zip(*pool.map(timed, groups)) if groups else ((), (), (), ())
     # How long each group took, to standard error, which check.sh shows: whether the tests wait for each other in one group while the others are done.
     for (step, asks), seconds in zip(groups, took):
         files = [f for f in asks if f.endswith(".blood")]
@@ -273,6 +279,14 @@ def main(*names):
     # it didn't list reaches nothing that the PR changed, and has main's cone still.
     elif by == "cone" and cones is not None and not bad and not failed and not refused:
         leave({**kept, **{name: cone for one in cones for name, cone in one.items()}})
+    # Of one that is only late, too: check.sh runs those again, and offers nothing unless they pass then.
+    elif whole:
+        right = is_late or not bad and not failed and not refused
+        found = None if not right or None in coned else coned
+        if found is not None:
+            leave({name: cone for one in found for name, cone in one.items()})
+        why = "not all passed" if not right else "a cone can't be listed" if found is None else ""
+        print(f"cones: {'none, as ' + why if why else str(sum(map(len, found))) + ' tests listed, at most ' + format(max(listing), '.0f') + ' s after a group'}")
     gone = f", {len(left)} were left out, as the same code as main's green run of {head[:9]}" if left else ""
     print(f"{len(choices) + len(left)} tests in {len(groups)} groups{'' if bad else ', each in exactly one'}: {len(choices) - reused} ran and {reused} were reused{gone}, failed={failed} refused={refused}")
     if is_late:

@@ -130,7 +130,9 @@ class Grouped(unittest.TestCase):
                 bad, said = self.run_with(by="cone", **{"cones": {}, **how})
                 self.assertFalse(bad, said)
                 self.assertEqual(sorted(self.asked), everything)
-                self.assertEqual(said, [f"all that is reached runs: {says}", "4 tests in 2 groups, each in exactly one: 4 ran and 0 were reused, failed=0 refused=0"])
+                # As all ran, of all packages, it lists their cones too, after each group's run, unless they can't be listed.
+                cones = "cones: none, as a cone can't be listed" if how.get("cones", {}) is None else "cones: 4 tests listed, at most 0 s after a group"
+                self.assertEqual(said, [f"all that is reached runs: {says}", cones, "4 tests in 2 groups, each in exactly one: 4 ran and 0 were reused, failed=0 refused=0"])
         # Not in a check that doesn't ask for it: main's own, a release's or one that began from nothing.
         self.run_with(kept=same, cones={})
         self.assertEqual((sorted(self.asked), self.lists), (everything, []))
@@ -153,12 +155,38 @@ class Grouped(unittest.TestCase):
         kept = {"a.one": "cone of a.one", "b.two": "an older cone", "gone.one": "of a test that main had"}
         self.run_with(by="cone", kept=kept)
         self.assertEqual(self.ran, {"all": True, "head": "4" * 40, "tree": "4" * 40, "cones": {**kept, **{name: f"cone of {name}" for name in ("a.one", 'a.a "b" $c.', "a.in.too", "b.two")}}})
-        # Red, run whole as it was in doubt, or not by cone: nothing is left to offer main.
-        for what, how in (("one failed", dict(kept=kept, change=lambda number, said: said["choices"][0]["observation"].update(stop="Failed"))),
-                          ("in doubt", dict(kept=kept, whole="blood/mac/native/link.m changed")), ("nothing kept", dict()), ("not by cone", dict(by="", kept=kept))):
+        # Red, or not by cone: nothing is left to offer main.
+        for what, how in (("one failed", dict(kept=kept, change=lambda number, said: said["choices"][0]["observation"].update(stop="Failed"))), ("not by cone", dict(by="", kept=kept))):
             with self.subTest(what):
                 self.run_with(**{"by": "cone", **how})
                 self.assertIsNone(self.ran)
+
+    def test_a_prs_check_by_cone_of_which_all_ran_lists_the_cones_of_all_and_leaves_them(self):
+        kept = {"a.one": "cone of a.one", "b.two": "an older cone", "gone.one": "of a test that main had"}
+        everything = {name: f"cone of {name}" for name in ("a.one", 'a.a "b" $c.', "a.in.too", "b.two")}
+        # Run whole as it was in doubt, or as nothing was kept: the cones of all that ran, and nothing of main's, each group's listed after its run.
+        for what, how in (("in doubt", dict(kept=kept, whole="blood/mac/native/link.m changed")), ("nothing kept", dict())):
+            with self.subTest(what):
+                said = self.run_with(by="cone", cones={}, **how)[1]
+                self.assertEqual(self.ran, {"all": True, "head": "4" * 40, "tree": "4" * 40, "cones": everything})
+                self.assertIn("cones: 4 tests listed, at most 0 s after a group", said)
+                self.assertEqual(sorted(self.lists), [["a/a_tests.blood", "a/in/b_tests.blood"], ["b/b_tests.blood"]])
+        # A few that were only late: check.sh runs them again, and offers them only when they pass then.
+        def late(number, said):
+            if number == "2":
+                said["choices"][0]["observation"].update(stop="Timeout")
+                said.update(ok=False, code=1)
+        said = self.run_with(by="cone", cones={}, change=late)[1]
+        self.assertEqual((self.code, self.ran["cones"]), (75, everything))
+        # Red, of some packages only, or with a cone that can't be listed: none, and it says why.
+        for what, how, why in (("one failed", dict(change=lambda number, said: said["choices"][0]["observation"].update(stop="Failed")), "not all passed"),
+                               ("a cone that can't be listed", dict(cones=None), "a cone can't be listed"), ("not all packages", dict(names=("b",)), None)):
+            with self.subTest(what):
+                names = how.pop("names", ())
+                said = self.run_with(*names, **{"by": "cone", "cones": {}, **how})[1]
+                self.assertIsNone(self.ran)
+                self.assertEqual([line for line in said if line.startswith("cones: ")], [f"cones: none, as {why}"] if why else [])
+        self.assertEqual(self.lists, [])
 
     def test_cones_alone_lists_all_tests_and_runs_none(self):
         texts = self.TEXTS
