@@ -1968,7 +1968,7 @@ class Cones(unittest.TestCase):
             git = lambda *args: subprocess.run(["git", *args], cwd=top, check=True, capture_output=True, text=True)
             git("init", "-q", "-b", "main")
             files = {"blood/workspace.blood": 'Workspace { toolchain: "0.0.24" members: ["a"] }\n', "blood/a/package.blood": 'Package { name: "a" }\n', "blood/a/a.blood": "namespace a\n",
-                     "blood/a/a_tests.blood": "namespace a\n", "blood/a/native/x.m": "int x;\n", "blood/package.lock": "Lock {}\n", "blood/scripts/s.py": "", "project.yml": "", "docs/d.md": "", "README.md": ""}
+                     "blood/a/a_tests.blood": "namespace a\n", "blood/a/native/x.m": "int x;\n", "blood/package.lock": "Lock {}\n", "blood/scripts/s.py": "", "project.yml": "", "docs/d.md": "", "README.md": "", "blood/docs/notes.md": "", "blood/tables/generated/t.md": ""}
             for f, text in files.items():
                 (top / f).parent.mkdir(parents=True, exist_ok=True)
                 (top / f).write_text(text)
@@ -1982,7 +1982,10 @@ class Cones(unittest.TestCase):
                                 ("blood/a/native/x.m", "a/native/x.m changed, which isn't Blood code: a test may build it, link it or read it"),
                                 ("blood/scripts/s.py", "scripts/s.py changed, which isn't Blood code: a test may build it, link it or read it"),
                                 ("project.yml", "project.yml changed, outside blood/: a test may read it"),
-                                ("blood/a/new.h", "a/new.h changed, which isn't Blood code: a test may build it, link it or read it"), ("new.txt", ""), ("scripts/new.sh", "scripts/new.sh changed, outside blood/: a test may read it")):
+                                ("blood/a/new.h", "a/new.h changed, which isn't Blood code: a test may build it, link it or read it"), ("new.txt", ""), ("scripts/new.sh", "scripts/new.sh changed, outside blood/: a test may read it"),
+                                # blood/docs is text; another .md in blood/ may be read by a test, as tables.make's test reads tables/generated.
+                                ("blood/docs/notes.md", ""), ("blood/docs/new.png", ""),
+                                ("blood/tables/generated/t.md", "tables/generated/t.md changed, which isn't Blood code: a test may build it, link it or read it")):
                     with self.subTest(f):
                         before = (top / f).read_text() if (top / f).exists() else None
                         (top / f).parent.mkdir(exist_ok=True)
@@ -1990,6 +1993,19 @@ class Cones(unittest.TestCase):
                         self.assertEqual(facts.whole_why("base", have), says)
                         (top / f).write_text(before) if before is not None else (top / f).unlink()
                 self.assertEqual(facts.whole_why("no-such-base", have), "what changed can't be told")
+
+    def test_no_blood_code_names_a_file_of_docs_so_that_a_change_there_runs_no_test(self):
+        docs = facts.ROOT / "docs"
+        named = {str(f.relative_to(facts.ROOT)) for f in docs.rglob("*") if f.is_file()}
+        self.assertIn("docs/interfaces.md", named)
+        found = []
+        for f in facts.ROOT.rglob("*.blood"):
+            if facts.lies_in(str(f.relative_to(facts.ROOT)), "docs") or "build" in f.relative_to(facts.ROOT).parts[:1]:
+                continue
+            for number, line in enumerate(f.read_text().splitlines(), 1):
+                code = line.split("//", 1)[0]
+                found += [f"{f.relative_to(facts.ROOT)}:{number}: {one}" for one in named if one in code or one.removeprefix("docs/") in code and "docs" in code]
+        self.assertEqual(found, [], "a test may read it: then whole_why has to count docs/ again")
 
     def test_check_sh_goes_by_cones_only_in_a_check_that_began_from_mains_database_and_main_keeps_them(self):
         text = (facts.ROOT / "scripts/check.sh").read_text()

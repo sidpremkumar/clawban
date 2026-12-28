@@ -830,7 +830,8 @@ def whole_why(base, have=None, outside=None):
             return "what changed outside blood/ can't be told"
     for f in files:
         name = pathlib.PurePath(f).name
-        if f.startswith("../"):
+        # docs/ is text: no test reads it (Cones in facts_tests.py looks that no Blood code names a file of it), as tables/generated's .md are read.
+        if f.startswith("../") or lies_in(f, "docs"):
             continue
         if name in ("package.blood", "workspace.blood", "package.lock"):
             return f"{f} changed"
