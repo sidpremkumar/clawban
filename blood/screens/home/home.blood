@@ -40,6 +40,16 @@ priv const CAUGHT: str = "caught-up"
     pub title: str = ""
 }
 
+/// A notification or external request asking Home to focus a specific item in its Needs-You power inbox.
+@derive(Eq) pub struct FocusTarget {
+    pub at: Option<data.Place> = .None
+    pub board: Option<base.Id<base.of.Board>> = .None
+    pub item: str = ""
+    pub title: str = ""
+    pub who: str = ""
+    pub body: str = ""
+}
+
 pub enum Out {
     /// For the engine. `went` hears how it went, by the same number. `secret`: there is one in it, so the window hides it.
     Do { n: u64, command: data.Command, secret: bool = false }
@@ -115,6 +125,8 @@ pub struct Home {
     pub caught_at: Option<base.Moment> = .None
     /// The key of the currently selected Needs-You item shown in the right-pane inspector desk.
     pub picked: str = ""
+    /// Pending focus target from a clicked notification when `NeedsYouPage` has not delivered the item yet.
+    pub pending_focus: Option<FocusTarget> = .None
     needs: data.NeedsYouPage = data.NeedsYouPage {}
     boards: data.BoardsPage = data.BoardsPage {}
     journal: data.JournalPage = data.JournalPage {}
@@ -181,6 +193,154 @@ fn Home.desk_room(s: Home) -> f32 { std.num.max(s.width - s.side() - 1.0, 1.0) }
 
 pub fn Home.need_keys(s: Home) -> Vec<str> { [key_of(item) for item in s.needs.items if item.waits(s.now)] }
 pub fn Home.selected_item(s: Home) -> Option<data.ActionItem> { s.item(s.picked) }
+pub fn Home.needs_loaded(s: Home) -> bool { s.has_needs }
+
+/// Whether `target` has any identifying place, board, or inbox item to match against Needs-You.
+priv fn FocusTarget.has_aim(t: FocusTarget) -> bool { t.at.is_some() || t.board.is_some() || !t.item.is_empty() }
+
+/// Extracts meaningful trailing segments from `who` (e.g. `"Board 2 › 🤖 Agent · HRB-7"` or `"Board 2 › 🎯 Mission: Sort the ropes"`).
+priv fn who_hints(who: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let parts = who.split("›")
+    if parts.is_empty() { return out }
+    let tail = parts[parts.len() - 1].trim().clone()
+    if tail.is_empty() { return out }
+    let by_dot = tail.split("·")
+    if by_dot.len() > 1 {
+        let after = by_dot[by_dot.len() - 1].trim().clone()
+        if !after.is_empty() { out.push(after) }
+    }
+    let by_colon = tail.split(": ")
+    if by_colon.len() > 1 {
+        let after = by_colon[by_colon.len() - 1].trim().clone()
+        if !after.is_empty() { out.push(after) }
+    }
+    out
+}
+
+priv fn text_matches(haystack: str, needle: str) -> bool {
+    let a = std.text.lower(haystack.trim())
+    let b = std.text.lower(needle.trim())
+    if a.is_empty() || b.is_empty() { return false }
+    a == b || a.contains(b) || (b.len() >= 4 && b.contains(a))
+}
+
+/// Whether `item`'s title, summary, or issue identifier matches the notification's body, title, or who line.
+priv fn matches_target_text(item: data.ActionItem, target: FocusTarget) -> bool {
+    let candidates: Vec<str> = [title_of(item)]
+    match item.what {
+        .Inbox(one) => {
+            let clean = data.without_tag(one.summary)
+            if !clean.is_empty() && !candidates.contains(clean) { candidates.push(clean) }
+        }
+        .Card { row, .. } => {
+            if row.issue is .Some(issue) && !issue.trim().is_empty() { candidates.push(issue.trim().clone()) }
+        }
+        _ => ()
+    }
+    let hints: Vec<str> = []
+    if !target.body.trim().is_empty() { hints.push(target.body.clone()) }
+    if !target.title.trim().is_empty() { hints.push(target.title.clone()) }
+    for h in who_hints(target.who) { hints.push(h.clone()) }
+    for c in candidates {
+        for h in hints { if text_matches(h, c) { return true } }
+    }
+    false
+}
+
+/// Finds the best waiting Needs-You item key for `target`, preferring exact item/card/mission matches,
+/// then title/body/who matches on the board, then the highest-priority waiting row for that board.
+priv fn Home.match_focus(s: Home, target: FocusTarget) -> Option<str> {
+    if !target.has_aim() { return .None }
+    let waiting: Vec<data.ActionItem> = [item.clone() for item in s.needs.items if item.waits(s.now)]
+    if waiting.is_empty() { return .None }
+    if !target.item.is_empty() {
+        if waiting.find({ one => one.what is .Inbox(it) && it.id.text == target.item }) is .Some(found) { return .Some(key_of(found)) }
+    }
+    match target.at {
+        .Some(.Card(cid)) => {
+            if waiting.find({ one => one.what is .Card { row, .. } && row.id == cid }) is .Some(found) { return .Some(key_of(found)) }
+            if waiting.find({ one => s.card_id_of(one) == .Some(cid) }) is .Some(found) { return .Some(key_of(found)) }
+            return .None
+        }
+        .Some(.Mission(mid)) => {
+            if waiting.find({ one => match one.what { .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } => mission == mid, _ => false } }) is .Some(found) { return .Some(key_of(found)) }
+            if waiting.find({ one => one.what is .Card { row, .. } && row.mission == .Some(mid) }) is .Some(found) { return .Some(key_of(found)) }
+            return .None
+        }
+        .Some(.Inbox(bid)) => {
+            let on_board: Vec<data.ActionItem> = [one.clone() for one in waiting if one.board_id == .Some(bid)]
+            let inboxes: Vec<data.ActionItem> = [one.clone() for one in on_board if one.what is .Inbox(_)]
+            if inboxes.find({ one => matches_target_text(one, target) }) is .Some(found) { return .Some(key_of(found)) }
+            if !inboxes.is_empty() { return .Some(key_of(inboxes[0])) }
+            if on_board.find({ one => matches_target_text(one, target) }) is .Some(found) { return .Some(key_of(found)) }
+            if !on_board.is_empty() { return .Some(key_of(on_board[0])) }
+            return .None
+        }
+        .Some(.Thread(tid)) => {
+            if waiting.find({ one => one.what is .Card { row, .. } && row.thread is .Some(t) && data.same_thread(t, tid) }) is .Some(found) { return .Some(key_of(found)) }
+            let .Some(bid) = target.board else { return .None }
+            let on_board: Vec<data.ActionItem> = [one.clone() for one in waiting if one.board_id == .Some(bid)]
+            if on_board.find({ one => matches_target_text(one, target) }) is .Some(found) { return .Some(key_of(found)) }
+            if !on_board.is_empty() { return .Some(key_of(on_board[0])) }
+            return .None
+        }
+        .Some(.Board(bid)) => {
+            let on_board: Vec<data.ActionItem> = [one.clone() for one in waiting if one.board_id == .Some(bid)]
+            if on_board.find({ one => matches_target_text(one, target) }) is .Some(found) { return .Some(key_of(found)) }
+            if !on_board.is_empty() { return .Some(key_of(on_board[0])) }
+            return .None
+        }
+        .Some(.Canvas(_)) | .None => {
+            let .Some(bid) = target.board else { return .None }
+            let on_board: Vec<data.ActionItem> = [one.clone() for one in waiting if one.board_id == .Some(bid)]
+            if on_board.find({ one => matches_target_text(one, target) }) is .Some(found) { return .Some(key_of(found)) }
+            if !on_board.is_empty() { return .Some(key_of(on_board[0])) }
+            return .None
+        }
+    }
+}
+
+/// Focuses the matching Needs-You row right away if already loaded; otherwise holds `target` as `pending_focus`
+/// so it auto-selects when the next `NeedsYouPage` arrives. Returns true if matched immediately.
+pub fn Home.focus_target(mut s: Home, target: FocusTarget) -> bool {
+    if !target.has_aim() {
+        s.pending_focus = .None
+        return false
+    }
+    if s.has_needs && s.match_focus(target) is .Some(key) {
+        s.pending_focus = .None
+        s.is_typing = false
+        s.pick_key(key)
+        if s.lines.view_of().find_index({ line => line == .Need(key.clone()) }) is .Some(i) { s.list.go_to(i) }
+        return true
+    }
+    s.pending_focus = .Some(target.clone())
+    false
+}
+
+/// Whether `target` currently matches any waiting row in `NeedsYouPage`.
+pub fn Home.has_match(s: Home, target: FocusTarget) -> bool { s.match_focus(target).is_some() }
+
+/// Whether Home is currently focused on (or waiting to focus on) `place`, used to avoid duplicate agent `Leads` toasts.
+pub fn Home.is_focused_on(s: Home, place: data.Place) -> bool {
+    if s.pending_focus is .Some(target) {
+        if target.at == .Some(place.clone()) { return true }
+        if place is .Board(bid) && target.board == .Some(bid) { return true }
+    }
+    let .Some(item) = s.selected_item() else { return false }
+    match place {
+        .Board(bid) | .Inbox(bid) => item.board_id == .Some(bid)
+        .Card(cid) => s.card_id_of(item) == .Some(cid)
+        .Mission(mid) => match item.what {
+            .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } => mission == mid
+            .Card { row, .. } => row.mission == .Some(mid)
+            _ => false
+        }
+        .Thread(tid) => item.what is .Card { row, .. } && row.thread is .Some(t) && data.same_thread(t, tid)
+        .Canvas(_) => false
+    }
+}
 
 fn Home.item(s: Home, key: str) -> Option<data.ActionItem> { s.needs.items.find({ one => key_of(one) == key && one.waits(s.now) }) }
 fn Home.settled_of(s: Home, key: str) -> Option<Settled> { s.settled.find({ one => one.key == key }) }
@@ -344,8 +504,9 @@ priv fn Home.with_missions(s: Home) -> Vec<base.Id<base.of.Board>> {
 }
 
 pub fn Home.take(mut s: Home, page: data.Page) {
+    let got_needs = false
     match page {
-        .Own(.NeedsYou(needs)) => { s.needs = needs.clone(); s.has_needs = true; s.sent.news() }
+        .Own(.NeedsYou(needs)) => { s.needs = needs.clone(); s.has_needs = true; got_needs = true; s.sent.news() }
         .Boards(boards) => { s.boards = boards.clone(); s.has_boards = true }
         .Inbox(rows) => s.inbox = rows.clone()
         .Own(.Journal(journal)) => {
@@ -378,6 +539,7 @@ pub fn Home.take(mut s: Home, page: data.Page) {
         _ => return
     }
     s.relist()
+    if got_needs && s.pending_focus.is_some() { s.pending_focus = .None }
 }
 
 /// The mark goes once the engine has taken it and the journal here says so too.
@@ -506,9 +668,15 @@ fn Home.relist(mut s: Home) {
     s.groups = groups_of([row.clone() for row in s.unseen() if !(row.entry.evidence is .Some(.Inbox(item)) && own.contains("settled-${item.text}"))])
     let lines: Vec<Line> = []
     let needs = s.need_keys()
-    // Maintain a live selection: never leave a dead selection when the picked item disappears.
+    // Apply a pending notification focus as soon as a matching Needs-You row appears.
+    let focused_key = ""
     let old_picked = s.picked.clone()
-    if needs.is_empty() {
+    if s.pending_focus is .Some(target) && s.match_focus(target) is .Some(key) {
+        s.pending_focus = .None
+        s.picked = key.clone()
+        if s.picked != old_picked { s.pane = kit.Scroll.new([GUESS]) }
+        focused_key = key
+    } else if needs.is_empty() {
         s.picked = ""
     } else if s.picked == "" || !needs.contains(s.picked) {
         s.picked = next_surviving(s.prev_needs, needs, old_picked)
@@ -541,6 +709,7 @@ fn Home.relist(mut s: Home) {
         s.list.kept = .None
         s.lines = lines
     }
+    if focused_key != "" && s.lines.view_of().find_index({ line => line == .Need(focused_key.clone()) }) is .Some(i) { s.list.go_to(i) }
     // Prune cached CardPages and PullPages that no waiting item references anymore.
     let active_cards: Vec<base.Id<base.of.Card>> = []
     let active_pulls: Vec<str> = []
@@ -648,12 +817,16 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
         .List { what } => s.list.on(what, mut cmds, { what => In.List { what } })
         .Pane { what } => s.pane.on(what, mut cmds, { what => In.Pane { what } })
         .Select { key } => {
+            s.pending_focus = .None
             if s.item(key).is_some() {
                 s.pick_key(key)
                 s.is_typing = false
             }
         }
-        .Step { down } => s.step(down, mut cmds)
+        .Step { down } => {
+            s.pending_focus = .None
+            s.step(down, mut cmds)
+        }
         .FocusDesk => s.focus_desk(mut cmds)
         .FocusQueue => {
             s.is_typing = false
@@ -668,14 +841,14 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
                 s.outs.push(.TryInWorkshop(target))
             }
         }
-        .ApprovePull { key, url } => s.approve_pull(key, url)
-        .MergePull { key, url } => s.merge_pull(key, url)
+        .ApprovePull { key, url } => { s.pending_focus = .None; s.approve_pull(key, url) }
+        .MergePull { key, url } => { s.pending_focus = .None; s.merge_pull(key, url) }
         .ToggleCheck { key, ix } => {
             if s.is_checked(key, ix) { s.checked.retain({ one => !(one.0 == key && one.1 == ix) }) }
             else { s.checked.push((key.clone(), ix)) }
         }
-        .Do { key, act } => s.does(key, act)
-        .Form { key, ask, what } => s.heard(key, ask, move what)
+        .Do { key, act } => { s.pending_focus = .None; s.does(key, act) }
+        .Form { key, ask, what } => { s.pending_focus = .None; s.heard(key, ask, move what) }
         .Turn { key } => {
             if s.is_turned(key) { s.turned.retain({ one => one != key }) } else {
                 s.turned.push(key.clone())

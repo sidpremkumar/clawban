@@ -7,30 +7,136 @@ priv fn on_board_two() -> Rig {
     r.board(2)
     r
 }
-/// A card on board 2 whose agent stands like this, and a click on a notification about it.
-priv fn Rig.is_asked(mut r: Rig, needs: Option<data.Needs>, can_chat: bool) {
-    r.clicks(Opens { at: .Some(.Card(number(31))), board: .Some(number(2)), title: "Agent has a question", who: "Board 2 › 🤖 Agent · HRB-7" })
-    let page = page_of(31, "Paint the pier")
-    page.card.board_id = number(2)
-    page.row.board = number(2)
-    page.row.needs = needs
-    page.row.can_chat = can_chat
-    r.card(page)
+priv fn on_flow_board() -> Rig {
+    let r = home_rig()
+    r.size = ui.Size { w: 1280.0, h: 1200.0 }
+    r.w = ui.Scene.open<Msg>(8192, 1280.0, 1200.0)
+    r.w.prefer(.Instant)
+    r.came(.Joined)
+    r.hear(.Now { at: samples.FLOW_NOW, zone: base.Span.minutes(0) })
+    let f = samples.flow()
+    r.brings(.Boards, .Boards(f.boards.clone()))
+    r.brings(.NeedsYou, .Own(.NeedsYou(f.needs.clone())))
+    r.brings(.Inbox(.None), .Inbox(f.inbox.clone()))
+    r.brings(.Missions(samples.beds_board()), .Missions(f.missions.clone()))
+    r.brings(.Journal, .Own(.Journal(f.journal.clone())))
+    // Start on a board so every notification click proves it routes back to Home (⌘1).
+    r.hear(.Side { what: .Go(.Board(samples.pier())) })
+    assert r.a.window.side.on == .Board(samples.pier())
+    let _ = r.commands()
+    r
 }
 
-test "a click about an agent that waits for the user opens its chat, and about any other card the card" {
-    for (needs, can_chat, to_chat) in [(Option<data.Needs>.Some(.Answer), true, true), (.Some(.Look), true, true), (.Some(.Review), true, true), (.Some(.Answer), false, false), (.Some(.Failed), true, false), (.None, true, false)] {
-        let r = on_board_two()
-        r.is_asked(needs, can_chat)
-        assert r.a.window.side.on == .Board(number(2)) && r.a.window.goal.is_none()
-        assert (r.a.window.panel.left.agent_card == .Some(number(31))) == to_chat
-        assert r.a.window.card.on.is_some() != to_chat
+test "clicking card, mission, inbox, and board notifications routes to Home focused on the matching item" {
+    let ferry_id: base.Id<base.of.Card> = samples.id(0x72)
+    let beds_mission: base.Id<base.of.Mission> = samples.id(0xE3)
+    let pier = samples.pier()
+    let garden = samples.beds_board()
+
+    // Card notification -> Home focused on card-ferry@1.
+    let r = on_flow_board()
+    r.clicks(Opens { at: .Some(.Card(ferry_id)), board: .Some(pier), title: "Agent has a question", who: "Harbour › 🤖 Agent · Moor the ferry" })
+    assert r.a.window.side.on is .Home && r.a.window.goal.is_none()
+    assert r.a.window.home.screen.picked == "card-ferry@1" && r.a.window.home.screen.pending_focus.is_none()
+    assert r.says("Moor the ferry") && r.says("Agent has a question")
+
+    // Mission notification -> Home focused on mission-beds@1.
+    r.hear(.Side { what: .Go(.Board(pier)) })
+    r.clicks(Opens { at: .Some(.Mission(beds_mission)), board: .Some(garden), title: "Plan ready for review", who: "Garden › 🎯 Mission: Raise the beds" })
+    assert r.a.window.side.on is .Home && r.a.window.home.screen.picked == "mission-beds@1"
+    assert r.says("Approve plan") && r.says("Plan ready for review")
+
+    // Inbox notification -> Home focused on inbox-paint@1 (matched via item id or body).
+    r.hear(.Side { what: .Go(.Board(garden)) })
+    r.clicks(opens_of("Decision needed", "Harbour › 📥 Inbox\nWhich paint for the crane?", .Some(.Inbox(pier)), .Some(pier), "paint"))
+    assert r.a.window.side.on is .Home && r.a.window.home.screen.picked == "inbox-paint@1"
+    assert r.says("White, There today, recommended")
+
+    // Board notification -> Home focused on highest-priority waiting item for that board (or title match).
+    r.hear(.Side { what: .Go(.Board(garden)) })
+    r.clicks(Opens { at: .Some(.Board(pier)), board: .Some(pier), title: "Captain has news", who: "Harbour › ⛵ Captain" })
+    assert r.a.window.side.on is .Home && r.a.window.home.screen.picked == "inbox-paint@1"
+    r.clicks(Opens { at: .Some(.Board(pier)), board: .Some(pier), title: "Moor the ferry", who: "Harbour › 🤖 Agent" })
+    assert r.a.window.side.on is .Home && r.a.window.home.screen.picked == "card-ferry@1"
+}
+
+test "clicking a notification before NeedsYouPage arrives holds pending focus and auto-selects when it loads" {
+    let ferry_id: base.Id<base.of.Card> = samples.id(0x72)
+    let pier = samples.pier()
+    let f = samples.flow()
+
+    let r = home_rig()
+    r.hear(.Now { at: samples.FLOW_NOW, zone: base.Span.minutes(0) })
+    r.brings(.Boards, .Boards(f.boards.clone()))
+    r.hear(.Side { what: .Go(.Board(pier)) })
+    assert r.a.window.side.on == .Board(pier)
+
+    // Click before NeedsYouPage has arrived.
+    r.clicks(Opens { at: .Some(.Card(ferry_id)), board: .Some(pier), title: "Agent has a question", who: "Harbour › 🤖 Agent · Moor the ferry" })
+    assert r.a.window.side.on is .Home && r.a.window.home.screen.pending_focus.is_some()
+    // Landing banner does not claim "Not in Needs You" while NeedsYouPage is still loading.
+    assert r.a.window.landing() is .Some(b) && !b.says.contains("Not in Needs You")
+
+    // Once NeedsYouPage arrives, Home auto-focuses card-ferry@1 and clears pending_focus.
+    r.brings(.NeedsYou, .Own(.NeedsYou(f.needs.clone())))
+    assert r.a.window.side.on is .Home && r.a.window.home.screen.picked == "card-ferry@1" && r.a.window.home.screen.pending_focus.is_none()
+    assert r.a.window.landing() is .Some(b) && !b.says.contains("Not in Needs You")
+}
+
+test "after a click a bar on Home says what it was and who asked, until dismissed or leaving Home, with a subtle fallback when absent" {
+    let ferry_id: base.Id<base.of.Card> = samples.id(0x72)
+    let pier = samples.pier()
+    for closes in [true, false] {
+        let r = on_flow_board()
+        r.clicks(Opens { at: .Some(.Card(ferry_id)), board: .Some(pier), title: "Agent has a question", who: "Harbour › 🤖 Agent · HRB-7" })
+        assert r.a.window.side.on is .Home && r.says("Agent has a question") && r.says("HRB-7")
+        assert r.a.window.landing() is .Some(b) && b.button == ""
+        r.hear(.Minute)
+        assert r.a.window.landing().is_some()
+        if closes { r.press("Dismiss") } else { r.hear(.Side { what: .Go(.Board(pier)) }) }
+        r.hear(.Side { what: .Go(.Home) })
+        assert r.a.window.landing().is_none()
     }
+    // Test notification lands cleanly on Home with no banner.
+    let r = on_flow_board()
+    r.clicks(Opens { title: "Clawban test notification" })
+    assert r.a.window.side.on is .Home && r.a.window.landing().is_none()
+
+    // Already-resolved / absent item stays calmly on Home with a subtle fallback link to open directly if wanted.
+    let gone_card: base.Id<base.of.Card> = samples.id(0x99)
+    r.clicks(Opens { at: .Some(.Card(gone_card)), board: .Some(pier), title: "Agent finished", who: "Harbour › 🤖 Agent · Old task" })
+    assert r.a.window.side.on is .Home && r.a.window.landing() is .Some(b) && b.says.contains("Not in Needs You") && b.button == "Open card"
+    r.press("Open card")
+    assert r.a.window.goal == .Some(.Card(gone_card)) && r.a.window.landing().is_none()
+
+    // A board that no longer exists stays calmly on Home without a broken Open button or error toast.
+    r.clicks(Opens { at: .Some(.Board(number(9))), board: .Some(number(9)), title: "Captain has news" })
+    assert r.a.window.side.on is .Home && r.a.window.landing() is .Some(b) && b.says.contains("Not in Needs You") && b.button == "" && !r.says("That is gone.")
 }
 
-test "the board points at the card whose agent's chat a click opens, and its page stays closed" {
+test "explicit in-app deep links and Home Open full page still navigate directly to the board or card" {
+    let ferry_id: base.Id<base.of.Card> = samples.id(0x72)
+    let pier = samples.pier()
+    let r = on_flow_board()
+    // Notification lands on Home focused on card-ferry@1.
+    r.clicks(Opens { at: .Some(.Card(ferry_id)), board: .Some(pier), title: "Agent has a question" })
+    assert r.a.window.side.on is .Home && r.a.window.home.screen.picked == "card-ferry@1"
+
+    // Home's "Open full page" escape hatch navigates straight to the card/chat.
+    r.press("Open full page")
+    assert r.a.window.goal == .Some(.Card(ferry_id)) && r.a.window.part == .Some(.Agent(ferry_id))
+
+    // Explicit clawban:// deep links still jump directly to the board or card.
+    r.hear(.Side { what: .Go(.Home) })
+    r.hear(.Link { url: "clawban://board/${pier.text()}" })
+    assert r.a.window.side.on == .Board(pier)
+    r.hear(.Link { url: "clawban://card/${ferry_id.text()}" })
+    assert r.a.window.goal == .Some(.Card(ferry_id))
+}
+
+test "a direct card jump points at the card whose agent's chat opens, and its page stays closed" {
     let r = on_board()
-    r.clicks(Opens { at: .Some(.Card(number(21))), board: .Some(number(1)), title: "Agent has a question" })
+    r.a.window.go_direct(Opens { at: .Some(.Card(number(21))), board: .Some(number(1)) })
     let page = page_of(21, "Paint the pier")
     page.row.needs = .Some(.Answer)
     page.row.can_chat = true
@@ -40,29 +146,9 @@ test "the board points at the card whose agent's chat a click opens, and its pag
     assert r.a.window.cards.screen.board.selected == number<base.of.Card>(21).text()
 }
 
-test "after a click a bar says what it was and who asked, until it is closed or the board is left" {
-    for closes in [true, false] {
-        let r = on_board_two()
-        r.is_asked(.Some(.Answer), true)
-        assert r.says("Agent has a question") && r.says("HRB-7")
-        assert r.a.window.landing() is .Some(b) && !b.says.contains("Board 2")
-        r.hear(.Minute)
-        assert r.a.window.landing().is_some()
-        if closes { r.press("Dismiss") } else { r.hear(.Side { what: .Go(.Board(number(1))) }) }
-        r.hear(.Side { what: .Go(.Board(number(2))) })
-        assert r.a.window.landing().is_none()
-    }
-    // One that leads nowhere, or to a board that is gone, says nothing.
-    let r = on_board_two()
-    r.clicks(Opens { title: "Clawban test notification" })
-    assert r.a.window.landing().is_none()
-    r.clicks(Opens { at: .Some(.Board(number(9))), board: .Some(number(9)), title: "Captain has news" })
-    assert r.a.window.landing().is_none() && r.a.window.landed.is_none() && r.says("That is gone.")
-}
-
-test "a notification carries its title and who asks, and one from an older app still leads" {
-    let to = opens_of("Decision needed", "Garden › 📥 Inbox\nWhich gate?", .Some(.Inbox(number(2))), .Some(number(2)))
-    assert to.who == "Garden › 📥 Inbox" && to.title == "Decision needed" && opened_by(std.json.encode<Opens>(to)) == to
+test "a notification carries its title, who asks, body, and optional inbox item, and one from an older app still leads" {
+    let to = opens_of("Decision needed", "Garden › 📥 Inbox\nWhich gate?", .Some(.Inbox(number(2))), .Some(number(2)), "ib-7")
+    assert to.who == "Garden › 📥 Inbox" && to.body == "Which gate?" && to.item == "ib-7" && to.title == "Decision needed" && opened_by(std.json.encode<Opens>(to)) == to
     assert opens_of("Clawban", "Only words", .None, .None).who == ""
     assert opened_by("{\"at\":null,\"board\":\"${number<base.of.Board>(2).text()}\"}").board == .Some(number(2))
 }
@@ -74,23 +160,8 @@ test "a click only shows: it starts, answers and changes nothing" {
         let r = on_board_two()
         let _ = r.commands()
         r.clicks(Opens { at: .Some(at.clone()), board: .Some(number(2)), title: "Agent has a question" })
-        if at is .Card(_) { r.is_asked(.Some(.Answer), true) }
         for (_, command) in r.commands() { assert command is .App(.Look { .. }) }
     }
-}
-
-test "a click about a mission opens it on its board" {
-    let them = samples.missions()
-    let id = them.missions[1].mission.id
-    let r = on_board_two()
-    r.hear(.Side { what: .Go(.Board(number(1))) })
-    r.clicks(Opens { at: .Some(.Mission(id)), board: .Some(number(2)), title: "Mission has a question", who: "Board 2 › 🎯 Mission: Sort the ropes" })
-    r.board(2)
-    r.missions(2, them)
-    assert r.a.window.side.on == .Board(number(2)) && r.a.window.missions.screen.on == .Some(id) && r.a.window.panel.left.open && r.says("Mission has a question")
-    // What was only proposed is on the board's own tab.
-    r.clicks(Opens { at: .Some(.Mission(samples.missions().missions[2].mission.id)), board: .Some(number(2)), title: "A mission is proposed" })
-    assert r.a.window.missions.screen.on is .None && r.a.window.has_missions()
 }
 
 test "a click takes the others that lead to the same place out of Notification Center, and no more" {
@@ -106,26 +177,26 @@ test "a click takes the others that lead to the same place out of Notification C
     assert p.seen(.Some(card)) == ["b", "a"]
 }
 
-test "whoever clicks on a notification while an agent leads to the same card is there, on the way or in the chat, and hears no more of it" {
-    // What the click finds: its card's agent waits, or doesn't. The page of the card comes before the window is looked at, or after.
-    for (needs, is_late) in [(Option<data.Needs>.Some(.Answer), false), (.Some(.Answer), true), (.None, false), (.None, true)] {
-        for led_to in [31u64, 32] {
-            let r = on_board_two()
+test "whoever clicks on a notification while an agent leads to the same card stays on Home focused on it and hears no more of it" {
+    let ferry_id: base.Id<base.of.Card> = samples.id(0x72)
+    let other_card: base.Id<base.of.Card> = samples.id(0x79)
+    for is_late in [false, true] {
+        for led_to in [ferry_id, other_card] {
+            let r = home_rig()
+            r.hear(.Now { at: samples.FLOW_NOW, zone: base.Span.minutes(0) })
+            let f = samples.flow()
+            r.brings(.Boards, .Boards(f.boards.clone()))
+            r.hear(.Side { what: .Go(.Board(samples.pier())) })
+            if !is_late { r.brings(.NeedsYou, .Own(.NeedsYou(f.needs.clone()))) }
             r.hear(.Chat { it: .Seen { seen: false } })
             r.hear(.Front { is: false })
-            r.hear(.Leads { at: .Card(number(led_to)) })
-            r.clicks(Opens { at: .Some(.Card(number(31))), board: .Some(number(2)), title: "Agent has a question" })
-            if is_late {
-                r.hear(.Chat { it: .Seen { seen: true } })
-                r.hear(.Led)
-                r.is_asked(needs, true)
-            } else {
-                r.is_asked(needs, true)
-                r.hear(.Chat { it: .Seen { seen: true } })
-                r.hear(.Led)
-            }
-            assert (r.a.window.panel.left.agent_card == .Some(number(31))) == needs.is_some() && r.a.window.card.on.is_none() == needs.is_some()
-            assert r.a.window.led.next.is_none() && r.a.toasts.is_empty() == (led_to == 31) && r.a.window.landing().is_some()
+            r.hear(.Leads { at: .Card(led_to) })
+            r.clicks(Opens { at: .Some(.Card(ferry_id)), board: .Some(samples.pier()), title: "Agent has a question" })
+            r.hear(.Chat { it: .Seen { seen: true } })
+            r.hear(.Led)
+            if is_late { r.brings(.NeedsYou, .Own(.NeedsYou(f.needs.clone()))) }
+            assert r.a.window.side.on is .Home && r.a.window.home.screen.picked == "card-ferry@1"
+            assert r.a.window.led.next.is_none() && r.a.toasts.is_empty() == (led_to == ferry_id) && r.a.window.landing().is_some()
         }
     }
 }

@@ -277,19 +277,21 @@ test "the app takes the wishes that it can carry out, and says no to the others"
     assert !is_ours(.Show { what: "https://example.com", app: .None })
 }
 
-test "a click on a notification opens the window at its board, also before the first page, and says so when that is gone" {
+test "a click on a notification opens the window at Home focused on the item, while explicit clawban:// links still open the board directly" {
     let r = rig()
     r.hear(.Closed)
     r.hear(.Clicked { at: opened_by(std.json.encode<Opens>(Opens { at: .Some(.Mission(number(9))), board: .Some(number(2)) })) })
     r.page(boards(3))
+    assert r.a.open && r.a.window.side.on is .Home && r.a.window.home.screen.pending_focus.is_some()
     r.hear(.Clicked { at: opened_by("https://example.com") })
-    assert r.a.open && r.a.window.side.on == .Board(number(2)) && !r.says("That is gone.")
-    // The part that a link before it waits to open stays closed, and one about the inbox opens that.
+    assert r.a.open && r.a.window.side.on is .Home && !r.says("That is gone.")
+    // Clicking a notification cancels an in-flight deep link and lands on Home.
     r.hear(.Link { url: "clawban://card/${number<base.of.Card>(31).text()}/chat" })
     r.hear(.Clicked { at: Opens { at: .Some(.Board(number(3))) } })
-    assert r.a.window.side.on == .Board(number(3)) && r.a.window.panel.left.agent_card.is_none()
-    r.hear(.Clicked { at: Opens { at: .Some(.Inbox(number(2))) } })
+    assert r.a.window.side.on is .Home && r.a.window.goal.is_none() && r.a.window.panel.left.agent_card.is_none()
+    // Explicit clawban:// deep links still navigate straight to the board or inbox.
+    r.hear(.Link { url: "clawban://board/${number<base.of.Board>(2).text()}/inbox" })
     assert r.a.window.side.on == .Board(number(2)) && r.a.window.panel.place == .Inbox
-    r.hear(.Clicked { at: Opens { at: .Some(.Inbox(number(4))) } })
+    r.hear(.Link { url: "clawban://board/${number<base.of.Board>(4).text()}/inbox" })
     assert r.a.window.side.on == .Board(number(2)) && r.says("That is gone.")
 }

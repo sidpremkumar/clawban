@@ -193,7 +193,7 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/tests.rs` `a_drag_in_a_column_of_two_thousand_cards_keeps_its_frames_short` | not covered: card 3c times both apps. The drag is played in `scripts/drive/cases/board/many.txt` |
 | `mac/src/screens/board/tests.rs` `a_card_that_is_jumped_to_has_a_ring` | `screens/board/screen_tests.blood` "a card out of sight is shown: the filter ends, the mission's too, and Done opens" |
 | `mac/src/screens/board/tests.rs` `a_card_the_bar_shows_has_a_ring` | `scripts/scenes/both_tests.blood` "the line over the board names the card that failed first, and a press shows it" |
-| `mac/src/screens/board/tests.rs` `a_card_a_notification_is_about_has_a_ring` | `mac/landing_tests.blood` "the board points at the card whose agent's chat a click opens, and its page stays closed" |
+| `mac/src/screens/board/tests.rs` `a_card_a_notification_is_about_has_a_ring` | `mac/landing_tests.blood` "a direct card jump points at the card whose agent's chat opens, and its page stays closed" |
 | `mac/src/screens/board/tests.rs` `another_board_starts_without_the_search` | `screens/board/screen_tests.blood` "another board starts without the filter and with its lists closed, and no list stays once another app is in front" |
 | `mac/src/screens/board/tests.rs` `no_kind_of_column_is_amber_or_red_by_itself` | `screens/theme/theme_tests.blood` "no kind of column is amber or red by itself" |
 | `mac/src/screens/board/tool_tests.rs` `the_boards_tools_are_in_the_windows_toolbar_while_the_board_is_on_show` | `board/bars_tests.blood` "the tools fit the smallest window, in their order, and a menu opens under its button" |
