@@ -275,6 +275,22 @@ test "a link counts for the bridge that it leads to" {
     }
 }
 
+test "a line that is too long ends the bridge, which says why, and a client that is gone ends it without a word" {
+    let ping: str = "{\"id\":1,\"method\":\"ping\"}\n"
+    for (more, is_fine) in [("", true), ("x".repeat(MOST_LINE + 1), false)] {
+        provide { files.NoNotes, std.sys.Host, outside.CommonCrypto, Opened } { provide { outside.AppleHashes, std.sys.Stdio.Capture } {
+            std.sys.Stdio.Capture.feed_text("$ping$more")
+            let finder: Finder = Finder { folder: "/nowhere", name: "mcp.json", token_file: .None }
+            let bridge: Bridge = Bridge { app: App { finder, patience: Patience {} }, context: context(env_in("")) }
+            assert bridge.serve() == is_fine
+            // What came before it is answered.
+            std.test.assert_eq("answers", std.sys.Stdio.CaptureControl.stdout_text() ?? "", "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n")
+            std.test.assert_eq("why", std.text.from_utf8_lossy(std.sys.Stdio.CaptureControl.stderr_bytes()), if is_fine { "" } else { "$TOO_LONG\n" })
+            assert TOO_LONG.contains("longer than 16 MiB")
+        } }
+    }
+}
+
 test "the app is opened behind the user's window, and with nothing of the agent's environment" {
     let command: std.sys.Command = open_with(["-g", "/Applications/Made up.app"])
     assert command.program == "/usr/bin/open" && command.args == ["-g", "/Applications/Made up.app"] && command.env == .Some([])
