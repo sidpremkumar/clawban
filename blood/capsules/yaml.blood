@@ -1,0 +1,289 @@
+/// The part of YAML that people write a `process-compose.yaml` in: block and flow maps and lists, plain and quoted text, `|` and `>`.
+/// Anchors, tags, merges and plain text over several lines are refused with their line, never guessed at.
+namespace capsules
+
+/// Every scalar is text: whoever reads one says what it should be. A key without a value is empty text.
+pub enum Yaml { Text(str), List(Vec<Yaml>), Map(Vec<YamlField>) }
+pub struct YamlField { pub key: str, pub value: Yaml }
+pub struct YamlError { pub line: u64, pub why: str }
+
+const MAX_DEPTH: u64 = 24
+
+pub fn Yaml.field(y: Yaml, key: str) -> Option<Yaml> {
+    let .Map(fields) = y else { return .None }
+    for f in fields { if f.key == key { return .Some(f.value.clone()) } }
+    .None
+}
+
+priv struct YamlReader { lines: Vec<str>, at: u64 = 0 }
+
+pub fn parse_yaml(text: str) -> Yaml fails { YamlError } {
+    let r = YamlReader { lines: [without_cr(l) for l in text.split("\n")] }
+    if next_line(mut r)? is .Some(first) && r.lines[r.at] == "---" { let _ = first; r.at += 1 }
+    let .Some(top) = next_line(mut r)? else { return .Map([]) }
+    let whole = block(mut r, top, 0)?
+    if next_line(mut r)?.is_some() { fail bad(r, "is indented less than the lines before it, or begins a second document") }
+    whole
+}
+
+priv fn without_cr(line: str) -> str { if line.ends_with("\r") { line[..line.len() - 1].clone() } else { line.clone() } }
+priv fn bad(r: YamlReader, why: str) -> YamlError { YamlError { line: r.at + 1, why: why.clone() } }
+
+priv fn indent_of(line: str) -> u64 {
+    let n: u64 = 0
+    while n < line.len() && line.byte(n) == ' ' { n += 1 }
+    n
+}
+
+/// Goes to the next line that says something, and returns its indent.
+priv fn next_line(mut r: YamlReader) -> Option<u64> fails { YamlError } {
+    while r.at < r.lines.len() {
+        let line = r.lines[r.at].clone()
+        let trim = line.trim()
+        if trim.is_empty() || trim.starts_with("#") { r.at += 1; continue }
+        let n = indent_of(line)
+        if line.byte(n) == '\t' { fail bad(r, "is indented with a tab") }
+        return .Some(n)
+    }
+    .None
+}
+
+priv fn is_item(text: str) -> bool { text == "-" || text.starts_with("- ") }
+
+/// The map or list whose lines all have the indent `indent`.
+priv fn block(mut r: YamlReader, indent: u64, depth: u64) -> Yaml fails { YamlError } {
+    if depth > MAX_DEPTH { fail bad(r, "is nested too deep") }
+    if is_item(r.lines[r.at][indent..]) { return block_list(mut r, indent, depth)? }
+    let fields: Vec<YamlField> = []
+    while next_line(mut r)? is .Some(n) && n >= indent {
+        if n > indent { fail bad(r, "is indented more than the lines before it") }
+        let text = r.lines[r.at][indent..].clone()
+        let .Some((key, rest)) = key_of(r, text)? else { fail bad(r, "isn't `key: value`") }
+        if fields.any({ f => f.key == key }) { fail bad(r, "has the key '$key' a second time") }
+        let value = value_of(mut r, rest, indent, false, depth)?
+        fields.push(YamlField { key, value })
+    }
+    .Map(fields)
+}
+
+priv fn block_list(mut r: YamlReader, indent: u64, depth: u64) -> Yaml fails { YamlError } {
+    let items: Vec<Yaml> = []
+    while next_line(mut r)? is .Some(n) && n >= indent {
+        let text = r.lines[r.at][indent..].clone()
+        if n == indent && !is_item(text) { break }
+        if n > indent { fail bad(r, "is indented more than the lines before it") }
+        let inside = 1 + indent_of(text[1..])
+        let rest = text[inside..].clone()
+        let is_block = is_item(rest) || (!rest.starts_with("{") && !rest.starts_with("[") && key_of(r, rest)?.is_some())
+        if !is_block { items.push(value_of(mut r, rest, indent, true, depth)?); continue }
+        // `- key: value` begins a block of its own where its text stands.
+        let blank = ""
+        for _ in 0..indent + inside { blank.push(" ") }
+        r.lines[r.at] = "$blank$rest"
+        items.push(block(mut r, indent + inside, depth + 1)?)
+    }
+    .List(items)
+}
+
+/// `key: rest` taken apart, or `.None` when `text` has no key.
+priv fn key_of(r: YamlReader, text: str) -> Option<(str, str)> fails { YamlError } {
+    if text.starts_with("\"") || text.starts_with("'") {
+        let (key, after) = quoted(r, text, 0)?
+        let rest = text[after..].trim().clone()
+        if !rest.starts_with(":") { return .None }
+        return .Some((key, rest[1..].trim().clone()))
+    }
+    for i in 0..text.len() {
+        if text.byte(i) == '#' && i > 0 && text.byte(i - 1) == ' ' { return .None }
+        if text.byte(i) != ':' || (i + 1 < text.len() && text.byte(i + 1) != ' ') { continue }
+        let key = text[..i].trim().clone()
+        refuse_special(r, key)?
+        return .Some((key, text[i + 1..].trim().clone()))
+    }
+    .None
+}
+
+priv fn refuse_special(r: YamlReader, text: str) fails { YamlError } {
+    if text == "<<" { fail bad(r, "merges another map in, which Workshop doesn't read") }
+    for (sign, what) in [("&", "an anchor"), ("*", "an alias"), ("!", "a tag"), ("?", "a complex key"), ("%", "a directive"), ("@", "a reserved sign"), ("`", "a reserved sign")] {
+        if text.starts_with(sign) { fail bad(r, "has $what ($sign), which Workshop doesn't read") }
+    }
+}
+
+/// The value after `key:` or `-`, whose line has the indent `parent`. Leaves the reader after it.
+priv fn value_of(mut r: YamlReader, rest: str, parent: u64, in_list: bool, depth: u64) -> Yaml fails { YamlError } {
+    if rest.is_empty() || rest.starts_with("#") {
+        r.at += 1
+        let .Some(n) = next_line(mut r)? else { return .Text("") }
+        // A list may stand right under its key.
+        if n > parent || (n == parent && !in_list && is_item(r.lines[r.at][n..])) { return block(mut r, n, depth + 1)? }
+        return .Text("")
+    }
+    if rest.starts_with("|") || rest.starts_with(">") { return block_text(mut r, rest, parent)? }
+    if rest.starts_with("{") || rest.starts_with("[") {
+        let text = rest.clone()
+        // A flow value may go on over the next lines.
+        while !is_closed(r, text)? {
+            r.at += 1
+            if r.at >= r.lines.len() { fail bad(r, "ends inside a { or [") }
+            text.push("\n"); text.push(r.lines[r.at])
+        }
+        let at: u64 = 0
+        let value = flow(r, text, mut at, depth + 1)?
+        ends_here(r, text[at..])?
+        r.at += 1
+        return value
+    }
+    let value = if rest.starts_with("\"") || rest.starts_with("'") {
+        let (said, after) = quoted(r, rest, 0)?
+        ends_here(r, rest[after..])?
+        said
+    } else {
+        refuse_special(r, rest)?
+        let end = (try rest.find(" #")).ok() ?? rest.len()
+        rest[..end].trim().clone()
+    }
+    r.at += 1
+    .Text(value)
+}
+
+priv fn ends_here(r: YamlReader, after: str) fails { YamlError } {
+    let left = after.trim()
+    if !left.is_empty() && !left.starts_with("#") { fail bad(r, "has something after the end of its value") }
+}
+
+/// The quoted text that begins at `start`, and the place after its last quote.
+priv fn quoted(r: YamlReader, text: str, start: u64) -> (str, u64) fails { YamlError } {
+    let quote = text.byte(start)
+    let (out, at) = (std.bytes.Bytes.new(), start + 1)
+    while at < text.len() {
+        let b = text.byte(at)
+        let next: u8 = if at + 1 < text.len() { text.byte(at + 1) } else { 0 }
+        if b == quote {
+            if quote == '\'' && next == '\'' { out.push_byte(b); at += 2; continue }
+            return (std.text.from_utf8_lossy(out), at + 1)
+        }
+        if b == '\n' { fail bad(r, "has quoted text over several lines") }
+        if b != '\\' || quote == '\'' { out.push_byte(b); at += 1; continue }
+        if next == 'n' { out.push_byte('\n') }
+        else if next == 't' { out.push_byte('\t') }
+        else if next == '"' || next == '\\' || next == '/' { out.push_byte(next) }
+        else { fail bad(r, "has an escape other than \\n, \\t, \\\", \\/ and \\\\") }
+        at += 2
+    }
+    fail bad(r, "has a quote that isn't closed")
+}
+
+/// Whether every `{` and `[` of `text` outside quotes is closed.
+priv fn is_closed(r: YamlReader, text: str) -> bool fails { YamlError } {
+    let (at, open): (u64, u64) = (0, 0)
+    while at < text.len() {
+        let b = text.byte(at)
+        if (b == '"' || b == '\'') && starts_word(text, at) { at = quoted(r, text, at)?.1; continue }
+        if b == '#' && at > 0 && (text.byte(at - 1) == ' ' || text.byte(at - 1) == '\n') { at = line_end(text, at); continue }
+        if b == '{' || b == '[' { open += 1 }
+        if b == '}' || b == ']' { if open <= 1 { return true }; open -= 1 }
+        at += 1
+    }
+    false
+}
+
+/// Whether a quote at `at` opens a text, and doesn't stand inside a plain word such as `it's`.
+priv fn starts_word(text: str, at: u64) -> bool {
+    let i = at
+    while i > 0 {
+        i -= 1
+        let b = text.byte(i)
+        if b == ' ' || b == '\n' { continue }
+        return b == '{' || b == '[' || b == ',' || b == ':'
+    }
+    true
+}
+
+priv fn line_end(text: str, from: u64) -> u64 { (try text.find_from("\n", from)).ok() ?? text.len() }
+
+priv fn skip_space(text: str, mut at: u64) {
+    while at < text.len() {
+        let b = text.byte(at)
+        if b == '#' && at > 0 && (text.byte(at - 1) == ' ' || text.byte(at - 1) == '\n') { at = line_end(text, at) }
+        else if b == ' ' || b == '\n' || b == '\t' { at += 1 }
+        else { return }
+    }
+}
+
+priv fn flow(r: YamlReader, text: str, mut at: u64, depth: u64) -> Yaml fails { YamlError } {
+    if depth > MAX_DEPTH { fail bad(r, "is nested too deep") }
+    skip_space(text, mut at)
+    if at >= text.len() { fail bad(r, "ends inside a { or [") }
+    let opens = text.byte(at)
+    if opens != '{' && opens != '[' { return .Text(flow_word(r, text, mut at)?) }
+    let closes: u8 = if opens == '{' { '}' } else { ']' }
+    at += 1
+    let (fields, items): (Vec<YamlField>, Vec<Yaml>) = ([], [])
+    while true {
+        skip_space(text, mut at)
+        if at < text.len() && text.byte(at) == closes { at += 1; break }
+        if opens == '[' { items.push(flow(r, text, mut at, depth + 1)?) } else {
+            let key = flow_word(r, text, mut at)?
+            skip_space(text, mut at)
+            if at >= text.len() || text.byte(at) != ':' { fail bad(r, "has '$key' without a value inside { }") }
+            at += 1
+            if fields.any({ f => f.key == key }) { fail bad(r, "has the key '$key' a second time") }
+            let value = flow(r, text, mut at, depth + 1)?
+            fields.push(YamlField { key, value })
+        }
+        skip_space(text, mut at)
+        if at < text.len() && text.byte(at) == ',' { at += 1; continue }
+        if at >= text.len() || text.byte(at) != closes { fail bad(r, "has a value inside { } or [ ] that needs quotes") }
+    }
+    if opens == '{' { .Map(fields) } else { .List(items) }
+}
+
+priv fn flow_word(r: YamlReader, text: str, mut at: u64) -> str fails { YamlError } {
+    if at < text.len() && (text.byte(at) == '"' || text.byte(at) == '\'') {
+        let (said, after) = quoted(r, text, at)?
+        at = after
+        return said
+    }
+    let start = at
+    while at < text.len() {
+        let b = text.byte(at)
+        if b == ',' || b == '{' || b == '}' || b == '[' || b == ']' || b == '\n' { break }
+        if b == ':' && (at + 1 >= text.len() || text.byte(at + 1) == ' ' || text.byte(at + 1) == '\n') { break }
+        if b == '#' && at > start && text.byte(at - 1) == ' ' { break }
+        at += 1
+    }
+    let word = text[start..at].trim().clone()
+    refuse_special(r, word)?
+    word
+}
+
+/// The text under `|` or `>`, with one line end after it, or none with `|-` and `>-`.
+priv fn block_text(mut r: YamlReader, head: str, parent: u64) -> Yaml fails { YamlError } {
+    let mark = head.split(" #")[0].trim().clone()
+    if mark != "|" && mark != "|-" && mark != ">" && mark != ">-" { fail bad(r, "begins a text with '$mark', where only |, |-, > and >- are read") }
+    r.at += 1
+    let (body, indent): (Vec<str>, u64) = ([], 0)
+    while r.at < r.lines.len() {
+        let line = r.lines[r.at].clone()
+        if line.trim().is_empty() { body.push(""); r.at += 1; continue }
+        let n = indent_of(line)
+        if n <= parent { break }
+        if indent == 0 { indent = n }
+        if n < indent { fail bad(r, "is indented less than the text it belongs to") }
+        if mark.starts_with(">") && n > indent { fail bad(r, "is indented more than the rest of its > text") }
+        body.push(line[indent..].clone())
+        r.at += 1
+    }
+    while !body.is_empty() && body[body.len() - 1].is_empty() { body.truncate(body.len() - 1) }
+    let out = ""
+    if mark.starts_with("|") { out = std.text.join(body, "\n") } else {
+        for i in 0..body.len() {
+            if body[i].is_empty() { out.push("\n"); continue }
+            if i > 0 && !body[i - 1].is_empty() { out.push(" ") }
+            out.push(body[i])
+        }
+    }
+    if !mark.ends_with("-") && !out.is_empty() { out.push("\n") }
+    .Text(out)
+}

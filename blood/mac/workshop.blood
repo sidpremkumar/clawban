@@ -551,7 +551,7 @@ fn Window.open_mission_proof(mut w: Window, req: MissionProofRef) {
     w.side.on = .Workshop
 }
 
-/// Safely loads boot steps from `clawban-workshop.json` or `.clawban/workshop.json` (NEVER falls back to `python3 server.py`).
+/// Safely loads boot steps from `process-compose.yaml`, `clawban-workshop.json` or `.clawban/workshop.json` (NEVER falls back to `python3 server.py`).
 priv fn load_repo_steps(repo: str, worktree: str = "") -> Result<Option<Vec<data.BootStep>>, str> needs { std.sys.Fs } {
     if !worktree.is_empty() && worktree != repo {
         match capsules.load_repo_boot_recipe(worktree) {
@@ -756,7 +756,7 @@ fn Window.setup_reads(w: Window) -> Vec<data.Read> {
     [.Board(b.id) for b in w.boards.boards if !b.completed && w.workshop.cached_board_info(b.id) is .None]
 }
 
-/// Launches a board coding agent (via `QuickTask`) to configure `.clawban/workshop.json` and OpenTelemetry X-Ray for `repo`.
+/// Launches a board coding agent (via `QuickTask`) to configure `process-compose.yaml` and OpenTelemetry X-Ray for `repo`.
 fn Window.launch_workshop_setup(mut w: Window, repo: str, prompt: str) {
     w.workshop.setup_waits = .None
     let .Some((board_id, board_name)) = w.board_for_repo(repo) else {

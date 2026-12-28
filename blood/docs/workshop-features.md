@@ -8,7 +8,46 @@ Tracks Workshop stages S1–S12 on `feat/workshop` independently of `blood/docs/
 
 ## Boot recipe
 
-`clawban-workshop.json` (or `.clawban/workshop.json`) in a repository says how to start it. A web page and the API behind it:
+`process-compose.yaml` (or `.yml`) at the top of a repository says how to start it, the same for Workshop as for
+[`process-compose up`](https://f1bonacc1.github.io/process-compose/). A web page and the API behind it:
+
+```yaml
+version: "0.5"
+environment:
+  - STEP_API_SERVER_PORT=${STEP_API_SERVER_PORT:-3001}
+processes:
+  install:
+    command: pnpm install
+  api-server:
+    command: pnpm api
+    environment: ["PORT=${STEP_API_SERVER_PORT:-3001}"]
+    depends_on: { install: { condition: process_completed_successfully } }
+    readiness_probe:
+      http_get: { host: 127.0.0.1, path: /health, port: "${STEP_API_SERVER_PORT:-3001}" }
+  web:
+    command: API_URL=http://127.0.0.1:$$STEP_API_SERVER_PORT pnpm web
+    environment: ["PORT=${STEP_WEB_PORT:-3000}"]
+    depends_on: { api-server: { condition: process_healthy } }
+    readiness_probe:
+      http_get: { host: 127.0.0.1, path: /, port: "${STEP_WEB_PORT:-3000}" }
+      period_seconds: 2
+      failure_threshold: 60
+```
+
+- The process `web` is the page that opens. A file without one starts something else, such as a database: Workshop then looks for the JSON recipe below.
+- A process with an `http_get` probe is a server, any other one a command that has to exit 0. A command that no other process waits for is refused, as
+  nothing says whether it ends.
+- Workshop gives every server a port of its own, so `http_get.port` has to be `${STEP_<NAME>_PORT:-<default>}`. The default is for `process-compose up`.
+- `${NAME}` is refused for any other name, and `$$NAME` is the shell's, as process-compose has it. A server has `initial_delay_seconds` plus
+  `period_seconds` (10) times `failure_threshold` (3) to answer.
+- What Workshop doesn't follow is refused by name: `replicas`, `restart: always`, `process_started`, `exec` probes, anchors and so on.
+- Two things differ. Workshop never reads `.env` by itself, so write `is_dotenv_disabled: true` in a process that mustn't either. And the file's own
+  `environment` wins over a process's `env_file` in Workshop, where process-compose has it the other way round.
+
+### The JSON recipe
+
+`clawban-workshop.json` (or `.clawban/workshop.json`) is read when there is no `process-compose.yaml` with a process `web`. A native app needs it, as
+process-compose has no `kind: "app"`. The same two servers:
 
 ```json
 {

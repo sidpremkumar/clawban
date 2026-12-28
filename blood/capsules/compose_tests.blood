@@ -1,0 +1,157 @@
+/// `process-compose.yaml` as a boot recipe: how it is read, what it becomes and what is refused.
+namespace capsules
+
+/// What a reader of `y` would write down, to compare whole files at once.
+priv fn shown(y: Yaml) -> str {
+    match y {
+        .Text(t) => "'$t'"
+        .List(items) => "[${std.text.join([shown(i) for i in items], ", ")}]"
+        .Map(fields) => "{${std.text.join(["${f.key}: ${shown(f.value)}" for f in fields], ", ")}}"
+    }
+}
+priv fn read(text: str) -> str { match (try parse_yaml(text)) { .Ok(y) => shown(y), .Err(e) => "line ${e.line} ${e.why}" } }
+
+test "parse_yaml reads maps, lists, quotes, comments, flow values and block text" {
+    for (text, want) in [
+        ("", "{}")
+        ("---\n# top\na: 1 # one\nb:\n  c: x#y\n  d:\n", "{a: '1', b: {c: 'x#y', d: ''}}")
+        ("a:\n- 1\n- 2\nb: 3\r\n", "{a: ['1', '2'], b: '3'}")
+        ("a:\n  - k: v\n    n: w\n  - - x\n    - y\n  -\n    z: 1\n", "{a: [{k: 'v', n: 'w'}, ['x', 'y'], {z: '1'}]}")
+        ("a: 'it''s # in' # out\nb: \"q\\\"\\n\"\n\"c d\": it's\n", "{a: 'it's # in', b: 'q\"\n', c d: 'it's'}")
+        ("a: { b: [1, \"2,3\"], c: { d: e } } # x\nf: []\n", "{a: {b: ['1', '2,3'], c: {d: 'e'}}, f: []}")
+        ("a: {\n  b: 1, # one }\n  c: http://x/y,\n}\nd: 2\n", "{a: {b: '1', c: 'http://x/y'}, d: '2'}")
+        ("a: |\n  one # kept\n    two\n\n  three\n\nb: >-\n  x\n  y\n\n  z\n", "{a: 'one # kept\n  two\n\nthree\n', b: 'x y\nz'}")
+        ("a:\n  - |-\n    x: 1\n  - A=b: c\n", "{a: ['x: 1', {A=b: 'c'}]}")
+    ] { assert read(text) == want }
+}
+
+test "parse_yaml refuses what it doesn't read, with the line, and never runs on" {
+    for (text, line, why) in [
+        ("a: 1\nb: &x 2\n", 2u64, "an anchor"), ("a: *x\n", 1u64, "an alias"), ("a: !!str 1\n", 1u64, "a tag"), ("a:\n  <<: 1\n", 2u64, "merges another map")
+        ("a: 1\n\tb: 2\n", 2u64, "with a tab"), ("a: 1\na: 2\n", 2u64, "a second time"), ("a: one\n  two\n", 2u64, "indented more"), ("a:\n    b: 1\n  c: 2\n", 3u64, "indented more")
+        ("a: {b: 1\n", 3u64, "ends inside"), ("a: 'x\n", 1u64, "isn't closed"), ("a: 'x' y\n", 1u64, "after the end"), ("a: {b}\n", 1u64, "without a value"), ("a: [1] 2\n", 1u64, "after the end")
+        ("words\n", 1u64, "isn't `key: value`"), ("a: |2\n   x\n", 1u64, "where only"), ("  a: 1\nb: 2\n", 2u64, "indented less"), ("a: \"\\x41\"\n", 1u64, "an escape"), ("a: 1\n---\nb: 2\n", 2u64, "isn't `key: value`")
+    ] {
+        let said = read(text)
+        assert said.starts_with("line $line ") && said.contains(why)
+    }
+    let deep = "a: "
+    for _ in 0..200 { deep.push("[") }
+    assert read(deep).contains("ends inside")
+    for _ in 0..200 { deep.push("]") }
+    assert read(deep).contains("nested too deep")
+}
+
+const WEB_AND_API: str = r#"version: "0.5"
+is_strict: true
+environment:
+  - STEP_API_SERVER_PORT=${STEP_API_SERVER_PORT:-18001}
+  - STEP_WEB_PORT=${STEP_WEB_PORT:-13000}
+  - MODE=dev
+processes:
+  prep:
+    command: echo PREP $$FROM_FILE
+    env_file: a.env
+    is_dotenv_disabled: true
+  api-server:
+    command: python3 srv.py api
+    working_dir: apps/api
+    env_file: ../../a.env
+    environment:
+      - PORT=${STEP_API_SERVER_PORT:-18001}
+      - MODE=api
+    depends_on:
+      prep: { condition: process_completed_successfully }
+    readiness_probe:
+      http_get: { host: 127.0.0.1, path: /health, port: "${STEP_API_SERVER_PORT:-18001}" }
+      initial_delay_seconds: 5
+      period_seconds: 2
+      failure_threshold: 90
+  web:
+    command: python3 srv.py web --api http://127.0.0.1:${STEP_API_SERVER_PORT:-18001}
+    environment:
+      - PORT=${STEP_WEB_PORT:-13000}
+    depends_on:
+      api-server:
+        condition: process_healthy
+    readiness_probe:
+      http_get:
+        host: 127.0.0.1
+        port: ${STEP_WEB_PORT:-13000}
+"#
+
+test "a process-compose.yaml becomes boot steps: a probe makes a server, web is the page, and every server has a port of its own" {
+    let .Ok(.Some(steps)) = compose_steps(WEB_AND_API) else { assert false; return }
+    let mode = data.EnvVar { key: "MODE", value: "dev" }
+    assert steps == [
+        data.BootStep { name: "prep", command: "/bin/bash", args: ["-c", "echo PREP $$FROM_FILE"], env_file: "a.env", env: [mode.clone()], kind: .Some(.Command) }
+        data.BootStep {
+            name: "api-server", command: "/bin/bash", args: ["-c", "python3 srv.py api"], cwd: "apps/api", env_file: "a.env", env: [data.EnvVar { key: "MODE", value: "api" }]
+            ready_path: "/health", ready_timeout_secs: 185, depends_on: ["prep"], kind: .Some(.Server)
+        }
+        data.BootStep {
+            name: "web", command: "/bin/bash", args: ["-c", "python3 srv.py web --api http://127.0.0.1:$${STEP_API_SERVER_PORT}"], env: [mode]
+            ready_path: "/", ready_timeout_secs: 30, depends_on: ["api-server"], primary: true, kind: .Some(.Server)
+        }
+    ]
+    assert validate_boot_steps(steps, "/tmp/clawban-workshop/wt") is .Ok(ordered) && ordered.len() == 3
+    assert data.page_step(steps) == .Some(2) && data.fill_ports(steps[2].args[1], [("STEP_API_SERVER_PORT", 24511)]) == .Ok("python3 srv.py web --api http://127.0.0.1:24511")
+}
+
+test "a process-compose.yaml that Workshop would run differently is refused, with what to write" {
+    for (from, to, why) in [
+        ("port: $${STEP_WEB_PORT:-13000}", "port: 13000", "Write \"$${STEP_WEB_PORT:-<default port>}\"")
+        ("port: $${STEP_WEB_PORT:-13000}", "port: $${STEP_API_SERVER_PORT:-1}", "a port of its own")
+        ("host: 127.0.0.1\n", "host: example.com\n", "only asks on 127.0.0.1")
+        ("$$$$FROM_FILE", "$$HOME", "uses $$HOME, which Workshop doesn't fill in. Write $$$$HOME")
+        ("MODE=dev", "MODE=$${SECRET:-x}", "uses $$SECRET")
+        ("web --api http://127.0.0.1:$${STEP_API_SERVER_PORT:-18001}", "$${STEP_WEB_PORT:=1}", "in a way Workshop doesn't read")
+        ("condition: process_healthy", "condition: process_started", "condition: process_healthy")
+        ("condition: process_completed_successfully", "condition: process_completed", "Process 'prep' has no readiness_probe")
+        ("prep: {", "gone: {", "Process 'prep' has no readiness_probe")
+        ("    env_file: a.env\n", "    env_file: a.env\n    replicas: 2\n", "Process 'prep' has 'replicas'")
+        ("    env_file: a.env\n", "    env_file: a.env\n    availability: { restart: always }\n", "never starts a process again")
+        ("period_seconds: 2", "period_seconds: soon", "isn't a number")
+        ("period_seconds: 2", "period_seconds: 99999999999999999999", "isn't a number")
+        ("working_dir: apps/api", "working_dir: $${STEP_WEB_PORT}", "a variable in 'working_dir'")
+        ("- MODE=dev", "- MODE", "isn't NAME=value")
+        ("is_strict: true", "vars: { A: 1 }", "The file has 'vars'")
+        ("is_strict: true", "is_strict: &a true", "line 2 has an anchor")
+    ] {
+        let text = WEB_AND_API.replace(from, to)
+        assert text != WEB_AND_API && compose_steps(text) is .Err(said) && said.contains(why)
+    }
+    assert compose_steps("processes:\n  web:\n    command: x\n") is .Err(said) && said.contains("needs a readiness_probe with http_get")
+    // An env_file outside the worktree gets no further than the JSON recipe's.
+    let .Ok(.Some(out)) = compose_steps(WEB_AND_API.replace("../../a.env", "../../../a.env")) else { assert false; return }
+    assert validate_boot_steps(out, "/tmp/clawban-workshop/wt") is .Err(said) && said.contains("inside the worktree")
+}
+
+test "load_repo_boot_recipe takes process-compose.yaml first, and the JSON recipe when that has no process web" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("compose-recipe")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let repo = dir.join("repo")?
+        std.sys.Fs.make_dir_all(std.path.join(repo, ".clawban"))?
+        let (yaml, json) = (std.path.join(repo, "process-compose.yaml"), std.path.join(repo, ".clawban/workshop.json"))
+        assert load_repo_boot_recipe(repo) is .Ok(.None)
+        std.sys.write_text(json, r#"{"steps":[{"name":"old","command":"/bin/echo","ready_path":"/"}]}"#)?
+        assert load_repo_boot_recipe(repo) is .Ok(.Some(steps)) && steps.len() == 1 && steps[0].name == "old"
+        // One for a database, such as devbox writes, isn't a recipe, whether or not all of it can be read.
+        for other in ["processes:\n  postgres:\n    command: postgres -D $$PGDATA\n", "x: &a 1\nprocesses:\n  postgres: {}\n"] {
+            std.sys.write_text(yaml, other)?
+            assert load_repo_boot_recipe(repo) is .Ok(.Some(steps)) && steps[0].name == "old"
+        }
+        std.sys.write_text(yaml, WEB_AND_API)?
+        assert load_repo_boot_recipe(repo) is .Ok(.Some(steps)) && steps.len() == 3
+        // A broken one is said so, and an old JSON recipe doesn't start in its place.
+        std.sys.write_text(yaml, WEB_AND_API.replace("is_strict: true", "a: *b"))?
+        assert load_repo_boot_recipe(repo) is .Err(why) && why.starts_with("process-compose.yaml: line 2 ")
+        let short = dir.join("short")?
+        std.sys.Fs.make_dir_all(short)?
+        std.sys.write_text(std.path.join(short, "process-compose.yml"), WEB_AND_API)?
+        assert load_repo_boot_recipe(short) is .Ok(.Some(steps)) && steps.len() == 3
+        std.sys.Fs.symlink(std.path.join(short, "process-compose.yml"), std.path.join(short, "process-compose.yaml"))?
+        assert load_repo_boot_recipe(short) is .Err(why) && why.contains("invalid 'process-compose.yaml'")
+    }
+}

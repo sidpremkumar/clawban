@@ -112,15 +112,26 @@ pub fn resolve_commit_sha(repo: str, git_ref: str, timeout_ms: u64 = DEFAULT_GIT
     }
 }
 
-/// Reads optional `clawban-workshop.json` or `.clawban/workshop.json` boot steps safely (rejects symlinks & escapes).
+/// The text of the recipe file `rel` of `root`, or `.None` when there is no such file (rejects symlinks & escapes).
+priv fn recipe_text(root: str, rel: str) -> Result<Option<str>, str> needs { std.sys.Fs } {
+    let p = std.path.join(root, rel)
+    if !outside.is_below(p, root) { return .Ok(.None) }
+    let .Ok(st) = (try std.sys.Fs.lstat(p)) else { return .Ok(.None) }
+    if !(st.kind is .File) || st.len > MAX_RECIPE_BYTES { return .Err("unapproved or missing boot recipe: invalid '$rel'") }
+    let text: Option<str> = try std.sys.Fs.read_text(p)
+    if text.is_none() { return .Err("cannot read '$rel'") }
+    .Ok(text)
+}
+
+/// The boot steps of the repo at `root`: from its `process-compose.yaml` when that has a process `web`, or else from
+/// `clawban-workshop.json` or `.clawban/workshop.json`.
 pub fn load_repo_boot_recipe(root: str) -> Result<Option<Vec<data.BootStep>>, str> needs { std.sys.Fs } {
+    for rel in COMPOSE_FILES {
+        let text = match recipe_text(root, rel) { .Ok(.Some(t)) => t, .Ok(.None) => continue, .Err(why) => return .Err(why) }
+        match compose_steps(text) { .Ok(.Some(steps)) => return .Ok(.Some(steps)), .Ok(.None) => (), .Err(why) => return .Err("$rel: $why") }
+    }
     for rel in ["clawban-workshop.json", ".clawban/workshop.json"] {
-        let p = std.path.join(root, rel)
-        if !outside.is_below(p, root) { continue }
-        let .Ok(st) = (try std.sys.Fs.lstat(p)) else { continue }
-        if !(st.kind is .File) || st.len > MAX_RECIPE_BYTES { return .Err("unapproved or missing boot recipe: invalid '$rel'") }
-        let text_opt: Option<str> = try std.sys.Fs.read_text(p)
-        let .Some(text) = text_opt else { return .Err("cannot read '$rel'") }
+        let text = match recipe_text(root, rel) { .Ok(.Some(t)) => t, .Ok(.None) => continue, .Err(why) => return .Err(why) }
         let .Ok(rec) = (try std.json.decode<RepoBootRecipe>(text)) else { return .Err("invalid JSON in '$rel'") }
         if !rec.steps.is_empty() { return .Ok(.Some(rec.steps)) }
         if !rec.boot_steps.is_empty() { return .Ok(.Some(rec.boot_steps)) }
