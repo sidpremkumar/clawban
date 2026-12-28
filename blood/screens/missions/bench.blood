@@ -51,6 +51,7 @@ fn mate_words(row: data.MissionRow, mate: Mate) -> (str, Option<kit.Tone>) {
     if mate.sends { return ("Mate · sending", .Some(.Accent)) }
     if mate.works { return ("Mate · updating", .Some(.Accent)) }
     if row.mission.questions.len() > 0 { return ("Mate · D${row.mission.next_decision_number()}", .None) }
+    if row.in_review() { return ("Minion · reviewing", .Some(.Accent)) }
     if row.may_approve() { return ("Mate · approve", .None) }
     if row.mission.is_blocked() { return ("Mate · plan blocked", .None) }
     ("Mate · ready", if mate.waits { .None } else { .Some(.TextFaint) })
@@ -115,28 +116,119 @@ fn draw_queue(mut v: ui.View<In>, s: Screen, m: data.Mission, t: kit.Theme) {
     }
 }
 
-/// What happens now, who is at it and, where no card below has it, the button for the next step.
+/// Where the mission is in its pipeline, who is working on the current step, and (where no card below has it) the button for the next step.
 fn draw_now(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme) {
     let (now, id) = (s.now(row), row.mission.id)
-    let (icon, tone): (str, kit.Tone) = match now.who { .You => ("person.fill", t.asking_tone(.AmberText)), .Nobody => ("moon.zzz", .TextFaint), _ => ("hammer", .Accent) }
-    v.col("now", ui.Box { gap: 3.0 }) { mut v =>
+    let has_minion = s.board is .Some(page) && page.board.minion.is_some()
+    let steps = pipeline_steps(row, has_minion)
+    let cur = active_step(row)
+    let border: ui.Color = if now.is_busy { t.laid(t.shade(.Accent), 0.36) } else if row.mission.is_blocked() && cur == .Some(.Approve) { t.laid(t.shade(.Red), 0.36) } else if now.who is .You { t.laid(t.asking(), 0.38) } else { t.color(.HairlineStrong) }
+    let card = ui.Style { bg: .Some(t.color(.Column)), border: .Some(border), border_w: 1.0, radius: kit.RADIUS_LG }
+    let inner = std.num.max(s.inside(), 0.0)
+    v.col("now", ui.Box { gap: 8.0, pad: ui.Insets.xy(10.0, 9.0), style: v.style(card) }) { mut v =>
         v.describe(0, "Now: ${now.title}")
-        v.row("heading", ui.Box { align: .Center, gap: 7.0 }) { mut v =>
-            if now.is_busy { kit.spinner(mut v, "busy", .Accent, t.icon(.Meta)) } else { kit.symbol(mut v, "who", icon, t.icon(.Meta), t.color(tone)) }
-            v.text_box("title", now.title, .Fill, .Hug, t.strong(mut v, .Body, .Text))
-        }
-        small(mut v, "about", now.about, .TextDim, t)
-        let look = kit.ButtonLook { kind: .Primary, room: s.inside() }
-        match now.next {
-            .Some(.Look { pull }) => v.row("acts", ui.Box { pad: ui.Insets { top: 4.0 } }) { mut v => kit.button(mut v, "look", "Look at the pull request", look, t, .Wish(.Web(pull.clone()))) }
-            .Some(.MarkDone) => v.row("acts", ui.Box { pad: ui.Insets { top: 4.0 } }) { mut v =>
-                let from = v.scope_id().child("done").child("press")
-                kit.button(mut v, "done", "Mark as done", kit.ButtonLook { disabled: !s.may(id, .MarkDone), ..look }, t, .Ask { mission: id, act: .MarkDone, from })
+        draw_pipeline_track(mut v, row, now, steps, cur, inner, t)
+        kit.rule(mut v, "line", t)
+        v.col("status", ui.Box { gap: 4.0 }) { mut v =>
+            let (step_label, status_word, status_tone) = step_banner(row, now, steps, cur, t)
+            sum_with(mut v, "step", inner, step_label, status_word, status_tone, status_word != "", t)
+            let (icon, tone): (str, kit.Tone) = match now.who { .You => ("person.fill", t.asking_tone(.AmberText)), .Nobody => ("moon.zzz", .TextFaint), _ => ("hammer", .Accent) }
+            v.row("heading", ui.Box { align: .Center, gap: 7.0 }) { mut v =>
+                if now.is_busy { kit.spinner(mut v, "busy", .Accent, t.icon(.Meta)) } else { kit.symbol(mut v, "who", icon, t.icon(.Meta), t.color(tone)) }
+                v.text_box("title", now.title, .Fill, .Hug, t.strong(mut v, .Body, .Text))
             }
-            // The chat itself is under it unless the user folded it away.
-            .Some(.Talk) => if s.hides_chat() { v.row("acts", ui.Box { pad: ui.Insets { top: 4.0 } }) { mut v => kit.button(mut v, "talk", "Open the chat", look, t, .Chat { open: true }) } }
-            _ => ()
+            small(mut v, "about", now.about, .TextDim, t)
+            let look = kit.ButtonLook { kind: .Primary, room: inner }
+            match now.next {
+                .Some(.Look { pull }) => v.row("acts", ui.Box { pad: ui.Insets { top: 4.0 } }) { mut v => kit.button(mut v, "look", "Look at the pull request", look, t, .Wish(.Web(pull.clone()))) }
+                .Some(.MarkDone) => v.row("acts", ui.Box { pad: ui.Insets { top: 4.0 } }) { mut v =>
+                    let from = v.scope_id().child("done").child("press")
+                    kit.button(mut v, "done", "Mark as done", kit.ButtonLook { disabled: !s.may(id, .MarkDone), ..look }, t, .Ask { mission: id, act: .MarkDone, from })
+                }
+                // The chat itself is under it unless the user folded it away.
+                .Some(.Talk) => if s.hides_chat() { v.row("acts", ui.Box { pad: ui.Insets { top: 4.0 } }) { mut v => kit.button(mut v, "talk", "Open the chat", look, t, .Chat { open: true }) } }
+                _ => ()
+            }
         }
+    }
+}
+
+priv fn step_banner(row: data.MissionRow, now: data.MissionNow, steps: Vec<PipelineStep>, cur: Option<PipelineStep>, t: kit.Theme) -> (str, str, kit.Tone) {
+    let head = if cur is .Some(step) && steps.view_of().find_index({ one => one == step }) is .Some(ix) {
+        "STEP ${ix + 1} OF ${steps.len()} · ${std.text.upper(step.label())}"
+    } else { std.text.upper(row_phase_label(row)) }
+    if now.is_busy {
+        let who = match now.who { .Minion => "Minion working", .Mate => "Mate working", .Agents => "Agents working", _ => "In progress" }
+        return (head, who, .Accent)
+    }
+    if row.mission.is_blocked() && cur == .Some(.Approve) { return (head, "Blocked", .Red) }
+    if now.who is .You { return (head, "Your turn", t.asking_tone()) }
+    (head, "", .TextFaint)
+}
+
+/// A connected row of pipeline steps: done steps checked, active step lit (and spinning when busy), upcoming steps muted.
+priv fn draw_pipeline_track(mut v: ui.View<In>, row: data.MissionRow, now: data.MissionNow, steps: Vec<PipelineStep>, cur: Option<PipelineStep>, room: f32, t: kit.Theme) {
+    let has_minion = steps.contains(.Review)
+    let arrow_pt = t.icon(.Micro) * 0.72
+    let arrow_w = arrow_pt * 1.2 + 4.0
+    let widths: Vec<f32> = []
+    for i in 0..steps.len() {
+        let state = step_state(row, steps, i)
+        let font = if state == .Active { t.font_in(.Micro, ui.FACE_SEMIBOLD) } else { t.font(.Micro) }
+        let lead: f32 = match state { .Done | .Active => t.icon(.Micro) * 1.2 + 4.0, .Upcoming => 0.0 }
+        let pill = v.measure_text(steps[i].label(), font) + lead + 15.0
+        widths.push(pill + (if i + 1 < steps.len() { arrow_w } else { 0.0 }))
+    }
+    v.col("pipeline", ui.Box { w: .Fill }) { mut v =>
+        v.describe(0, "Pipeline: ${steps_of(row, has_minion)}")
+        kit.flow(mut v, "steps", room, 4.0, widths) { mut v, i =>
+            let step = steps[i]
+            let state = step_state(row, steps, i)
+            let last = i + 1 == steps.len()
+            v.row("step-${step.label()}", ui.Box { w: .Hug, align: .Center, gap: 4.0 }) { mut v =>
+                draw_step_pill(mut v, row, now, step, state, cur, t)
+                if !last {
+                    let conn_tone: kit.Tone = if state == .Done { .Green } else { .TextFaint }
+                    kit.symbol(mut v, "next", "chevron.right", arrow_pt, t.written(t.shade(conn_tone), if state == .Done { 0.7 } else { 0.45 }))
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_step_pill(mut v: ui.View<In>, row: data.MissionRow, now: data.MissionNow, step: PipelineStep, state: StepState, cur: Option<PipelineStep>, t: kit.Theme) {
+    let is_review_warn = state == .Done && step == .Review && row.verdict is .Some(verdict) && verdict != .Pass
+    let tone: kit.Tone = match state {
+        .Done => if is_review_warn && row.verdict is .Some(verdict) { verdict_tone(verdict) } else { .Green }
+        .Active => if now.is_busy { .Accent } else if row.mission.is_blocked() && cur == .Some(.Approve) { .Red } else if now.who is .You { t.asking_tone() } else { .TextDim }
+        .Upcoming => .TextFaint
+    }
+    let look = match state {
+        .Done => ui.Style { bg: .Some(t.laid(t.shade(tone), 0.10)), border_w: 0.5, border: .Some(t.laid(t.shade(tone), 0.28)), radius: kit.RADIUS_SM, pad: ui.Insets.xy(6.0, 2.5) }
+        .Active => ui.Style { bg: .Some(t.laid(t.shade(tone), 0.18)), border_w: 1.0, border: .Some(t.laid(t.shade(tone), 0.65)), radius: kit.RADIUS_SM, pad: ui.Insets.xy(6.0, 2.5) }
+        .Upcoming => ui.Style { bg: .Some(t.wash(0.02)), border_w: 0.5, border: .Some(t.color(.Hairline)), radius: kit.RADIUS_SM, pad: ui.Insets.xy(6.0, 2.5) }
+    }
+    let ink = match state {
+        .Done => v.style(ui.Style { font: t.font(.Micro), color: .Some(if is_review_warn { t.written(t.shade(tone)) } else { t.color(.TextDim) }) })
+        .Active => v.style(ui.Style { font: t.font_in(.Micro, ui.FACE_SEMIBOLD), color: .Some(t.written(t.shade(tone))) })
+        .Upcoming => t.words(mut v, .Micro, .TextFaint)
+    }
+    v.row("pill", ui.Box { w: .Hug, align: .Center, gap: 3.5, style: v.style(look) }) { mut v =>
+        match state {
+            .Done => {
+                let icon = if is_review_warn && row.verdict == .Some(.Blocked) { "xmark.octagon.fill" } else if is_review_warn { "exclamationmark.triangle.fill" } else { "checkmark.circle.fill" }
+                kit.symbol(mut v, "icon", icon, t.icon(.Micro), t.written(t.shade(tone)))
+            }
+            .Active => if now.is_busy {
+                kit.spinner(mut v, "busy", tone, t.icon(.Micro))
+            } else if row.mission.is_blocked() && cur == .Some(.Approve) {
+                kit.symbol(mut v, "icon", "xmark.octagon.fill", t.icon(.Micro), t.written(t.shade(.Red)))
+            } else {
+                kit.dot(mut v, "dot", 5.5, t.written(t.shade(tone)))
+            }
+            .Upcoming => ()
+        }
+        v.text("label", step.label(), ink)
     }
 }
 

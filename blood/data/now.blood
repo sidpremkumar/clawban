@@ -110,8 +110,8 @@ priv fn MissionRow.approving(row: MissionRow, page: BoardPage, who: str, lead: L
         about: "${if row.verdict == .Some(.Pass) { "The review passed it. " } else { "" }}Approving makes its cards. Merging stays your call."
     } }
     if row.in_review() {
-        if m.review_requested_at.is_none() { return MissionNow { title: "The plan goes to the minion for review", about: "You can approve it once the review is in.", who: .Minion, is_busy: true } }
-        return MissionNow { title: "The minion reviews the plan", about: "You can approve it once the review is in, or without waiting with Approve anyway.", who: .Minion, is_busy: true }
+        if m.review_requested_at.is_none() { return MissionNow { title: "The plan goes to the minion for review", about: "Approve unlocks automatically once the 5-lens review is in.", who: .Minion, is_busy: true } }
+        return MissionNow { title: "The minion reviews the plan", about: "Approve unlocks automatically once the 5-lens review is in.", who: .Minion, is_busy: true }
     }
     MissionNow { title: "This plan can't be approved yet", about: "It has no stages. Send it back to be finished.", who: .You, next: .Some(.KeepPlanning) }
 }

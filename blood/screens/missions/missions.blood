@@ -562,11 +562,13 @@ priv fn Screen.peek(mut s: Screen, what: Peek, from: ui.Id, mut cmds: ui.Cmds<In
 /// What a line of a mission's own menu does.
 @derive(Copy, Eq) enum Does { Settings, Ask(Act) }
 fn Screen.menu(s: Screen, id: base.Id<base.of.Mission>) -> Vec<(kit.MenuItem, Does)> {
-    [
-        (kit.MenuItem { label: "Mission settings…" }, Does.Settings)
-        (kit.MenuItem { label: "Mark as done…", disabled: !s.may(id, .MarkDone) }, .Ask(.MarkDone))
-        (kit.MenuItem { label: "Cancel mission…", kind: .Danger, group: true, disabled: !s.may(id, .Cancel) }, .Ask(.Cancel))
-    ]
+    let out: Vec<(kit.MenuItem, Does)> = [(kit.MenuItem { label: "Mission settings…" }, Does.Settings)]
+    if s.row(id) is .Some(r) && offers(s.rows[r], .ApproveAnyway) {
+        out.push((kit.MenuItem { label: "Approve anyway…", disabled: !s.may(id, .ApproveAnyway) }, .Ask(.ApproveAnyway)))
+    }
+    out.push((kit.MenuItem { label: "Mark as done…", disabled: !s.may(id, .MarkDone) }, .Ask(.MarkDone)))
+    out.push((kit.MenuItem { label: "Cancel mission…", kind: .Danger, group: true, disabled: !s.may(id, .Cancel) }, .Ask(.Cancel)))
+    out
 }
 
 /// Where the list under a mission's title leads: to the board's other missions, to its own chat, and back into one that is done.
@@ -575,7 +577,7 @@ fn Screen.places(s: Screen) -> Vec<(kit.MenuItem, Goes)> {
     let out: Vec<(kit.MenuItem, Goes)> = []
     for row in s.rows { if is_started(row.mission) {
         let now = s.board is .Some(page) && row.now(page, page.lead_of(row.mission)).who is .You
-        out.push((kit.MenuItem { label: "${base.cut(row.mission.title, 48, true)} · ${row.mission.phase_label()}${if now { " · needs you" } else { "" }}", on: .Some(s.on == .Some(row.mission.id)) }, .Mission(row.mission.id)))
+        out.push((kit.MenuItem { label: "${base.cut(row.mission.title, 48, true)} · ${row_phase_label(row)}${if now { " · needs you" } else { "" }}", on: .Some(s.on == .Some(row.mission.id)) }, .Mission(row.mission.id)))
     } }
     let proposed = s.rows.filter({ row => row.mission.phase == .Proposed }).len()
     out.push((kit.MenuItem { label: if proposed == 0 { "Board chat" } else { "Board chat · $proposed proposed" }, group: true }, .Chat))
