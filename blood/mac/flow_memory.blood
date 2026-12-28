@@ -141,17 +141,20 @@ fn AtMemory.source(a: AtMemory, entry: data.MemoryEntry) -> (str, bool) {
     let .Some(from) = entry.evidence.clone() else { return ("Added by hand", false) }
     let row = a.row_of(entry.id)
     let title = if row is .Some(it) { it.title.clone() } else { "" }
-    if row.is_some() && title == "" { return (match from { .Inbox(_) => "A question that is gone", .Agent { .. } | .Merge { .. } => "A task that is gone", _ => "A mission that is gone" }, false) }
+    if row.is_some() && title == "" { return (match from { .Inbox(_) => "A question that is gone", .Agent { .. } | .Merge { .. } | .Pull { .. } => "A task that is gone", .Outbox { .. } => "A board that is gone", _ => "A mission that is gone" }, false) }
     // Nobody can name it, but it can still be opened.
-    if row.is_none() { return (match from { .Inbox(_) => "A question in the Inbox", .Merge { number, .. } => "Pull request #$number", .Agent { .. } => "An agent's run", _ => "A mission" }, true) }
+    if row.is_none() { return (match from { .Inbox(_) => "A question in the Inbox", .Merge { number, .. } | .Pull { number, .. } => "Pull request #$number", .Agent { .. } => "An agent's run", .Capsule { stage, .. } => "Capsule proof for $stage", .Outbox { .. } => "Coordinator outbox", _ => "A mission" }, true) }
     let by_captain = row is .Some(it) && it.entry.by == .Some(.Captain)
     (tied(match from {
         .Inbox(_) => if by_captain { "The captain's answer to" } else { "Your answer to" }
         .Question { .. } => if by_captain { "The captain's decision in" } else { "Your decision in" }
         .Default { .. } => "A default you changed in"
         .Stage { tag, .. } => "$tag of"
+        .Capsule { stage, .. } => "Capsule $stage of"
+        .MissionPhase { .. } => "Phase of"
         .Agent { .. } => "An agent's run of"
-        .Merge { number, .. } => "#$number, from"
+        .Merge { number, .. } | .Pull { number, .. } => "#$number, from"
+        .Outbox { .. } => "Outbox on"
     }, title), true)
 }
 
@@ -162,8 +165,10 @@ priv fn Mac.opens_source(mut a: Mac, id: str, mut cmds: ui.Cmds<Msg>) {
     let .Some(from) = one.evidence.clone() else { return }
     match from {
         .Inbox(_) => a.window.heads(.Some(.Board(board)), .Some(.Tab(.Inbox)))
-        .Question { mission, .. } | .Default { mission, .. } | .Stage { mission, .. } => a.goes(.Work(.Mission { board, mission }), mut cmds)
-        .Agent { card, .. } | .Merge { card, .. } => a.goes(.Task(card, .Task), mut cmds)
+        .Capsule { mission, stage, capsule_id, .. } => a.window.open_mission_proof(MissionProofRef { mission_id: mission, title: one.text.clone(), stage: stage.clone(), ac_id: "", capsule_id: capsule_id.clone(), board_hint: .Some(board) })
+        .Question { mission, .. } | .Default { mission, .. } | .Stage { mission, .. } | .MissionPhase { mission, .. } => a.goes(.Work(.Mission { board, mission }), mut cmds)
+        .Agent { card, .. } | .Merge { card, .. } | .Pull { card, .. } => a.goes(.Task(card, .Task), mut cmds)
+        .Outbox { .. } => a.window.heads(.Some(.Board(board)))
     }
 }
 
@@ -172,7 +177,7 @@ priv fn Mac.opens_source(mut a: Mac, id: str, mut cmds: ui.Cmds<Msg>) {
 /// The task that was at work when it was proven.
 priv fn AtMemory.card_of(a: AtMemory, from: data.EvidenceRef) -> Option<base.Id<base.of.Card>> {
     match from {
-        .Merge { card, .. } | .Agent { card, .. } => .Some(card)
+        .Merge { card, .. } | .Agent { card, .. } | .Pull { card, .. } => .Some(card)
         .Stage { mission, tag } => a.mission_of(mission)?.stages.find({ one => one.tag == tag })?.stage.card_id
         _ => .None
     }

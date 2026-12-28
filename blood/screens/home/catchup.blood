@@ -1,9 +1,32 @@
 /// What went on since the user last said that they are caught up, from the journal alone: no model writes a word of it.
 namespace screens.home
 
+/// Time window shown inside Catch-Up Mode. Switching windows is non-destructive and never moves `SeenCursor`.
+@derive(Copy, Eq) pub enum CatchUpWindow { SinceLeft, Last4h, Today, Yesterday }
+pub const WINDOWS: [CatchUpWindow; 4] = [.SinceLeft, .Last4h, .Today, .Yesterday]
+
+pub fn CatchUpWindow.label(w: CatchUpWindow) -> str {
+    match w { .SinceLeft => "Since I left", .Last4h => "Last 4h", .Today => "Today", .Yesterday => "Since yesterday" }
+}
+
+/// Start timestamp (ms) for an explicit time window (`Last4h`, `Today`, `Yesterday`), or the away anchor for `SinceLeft`.
+pub fn CatchUpWindow.start_ms(w: CatchUpWindow, now: base.Moment, zone: base.Span, since: Option<base.Moment>) -> i64 {
+    let day_ms: i64 = 86_400_000
+    let today_start: i64 = now.day_in(zone) * day_ms - zone.ms
+    match w {
+        .SinceLeft => if since is .Some(at) { at.ms } else { 0 }
+        .Last4h => now.ms - 4 * 3_600_000
+        .Today => today_start
+        .Yesterday => today_start - day_ms
+    }
+}
+
+/// Semantic Catch-Up sections: what needs fixing/unblocking, what shipped, and what is still moving.
+@derive(Copy, Eq) pub enum Bucket { Blocked, Shipped, Moving }
+
 /// What pressed most in a group, in the order the headline names them.
-@derive(Copy, Eq) pub enum Sort { Merged, Proven, Failed, Decided, Learned }
-priv const SORTS: [Sort; 5] = [.Merged, .Proven, .Failed, .Decided, .Learned]
+@derive(Copy, Eq) pub enum Sort { Merged, Proven, Failed, Decided, Moved, Learned }
+priv const SORTS: [Sort; 6] = [.Merged, .Proven, .Failed, .Decided, .Moved, .Learned]
 
 /// All the journal says of one card, mission or decision, the newest row first. Ten failed runs of an agent are one group.
 pub struct Happened { pub key: str, pub sort: Sort, pub rows: Vec<data.JournalRow> }
@@ -12,17 +35,30 @@ fn sort_of(e: data.JournalEntry) -> Sort {
     match e.evidence {
         .Some(.Merge { .. }) => .Merged
         .Some(.Stage { .. }) => .Proven
+        .Some(.Capsule { verdict, .. }) => if verdict == .Passed { .Proven } else { .Failed }
         .Some(.Agent { .. }) => if e.kind == .FailedAttempt { .Failed } else { .Proven }
+        .Some(.Outbox { .. }) => .Failed
+        .Some(.MissionPhase { phase, .. }) => match phase { .Done => .Proven, .Approve => .Decided, _ => .Moved }
+        .Some(.Pull { .. }) => .Moved
         .Some(.Inbox(_)) | .Some(.Question { .. }) | .Some(.Default { .. }) => .Decided
         .None => .Learned
     }
 }
 
-/// What a row is about: a card's runs and its merge are together, and so are the stages of a mission.
+pub fn bucket_of(sort: Sort) -> Bucket {
+    match sort {
+        .Failed => .Blocked
+        .Moved => .Moving
+        .Merged | .Proven | .Decided | .Learned => .Shipped
+    }
+}
+
+/// What a row is about: a card's runs, PRs and merge are together, and so are a mission's stages and phases.
 priv fn subject_of(e: data.JournalEntry) -> str {
     match e.evidence {
-        .Some(.Merge { card, .. }) | .Some(.Agent { card, .. }) => "card-${card.text()}"
-        .Some(.Stage { mission, .. }) => "mission-${mission.text()}"
+        .Some(.Merge { card, .. }) | .Some(.Agent { card, .. }) | .Some(.Pull { card, .. }) => "card-${card.text()}"
+        .Some(.Stage { mission, .. }) | .Some(.MissionPhase { mission, .. }) => "mission-${mission.text()}"
+        .Some(.Capsule { mission, stage, .. }) => "capsule-${mission.text()}-$stage"
         _ => "row-${e.seq}"
     }
 }
@@ -49,7 +85,7 @@ pub fn headline(groups: Vec<Happened>) -> str {
     for sort in SORTS {
         let n = groups.count({ one => one.sort == sort })
         if n == 0 { continue }
-        parts.push(match sort { .Merged => "$n merged", .Proven => "$n proven", .Failed => "${kit.counted(n, "agent")} failed", .Decided => "$n decided", .Learned => "$n noted" })
+        parts.push(match sort { .Merged => "$n merged", .Proven => "$n proven", .Failed => "${kit.counted(n, "agent")} failed", .Decided => "$n decided", .Moved => "$n moving", .Learned => "$n noted" })
     }
     std.text.join(parts, ", ")
 }

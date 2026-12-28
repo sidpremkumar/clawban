@@ -19,8 +19,12 @@ namespace mac
 
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub struct BridgeLeft { pub group_by_board: bool = false }
 
-/// When the user last said that they are caught up. Whether something was seen, the engine's journal says.
-@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub struct HomeLeft { @std.Json(omit_empty: true) pub caught_at: Option<base.Moment> = .None }
+/// When the user last said that they are caught up, plus last active / away timestamps for Catch-Up Mode.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub struct HomeLeft {
+    @std.Json(omit_empty: true) pub caught_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub last_active_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub away_since: Option<base.Moment> = .None
+}
 
 /// By the board's id.
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct BoardsLeft {

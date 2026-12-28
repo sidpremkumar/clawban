@@ -35,7 +35,7 @@ test "the app opens on Home, with what happened while the user was away" {
     assert r.a.window.side.on is .Home
     let r = homely()
     assert r.a.window.side.on is .Home && r.a.window.home.screen.is_open
-    for words in ["Which paint for the crane?", "Water the beds by themselves", "Clawban Decided For You", "What Happened", "Still Going"] { assert r.says(words) }
+    for words in ["Which paint for the crane?", "Water the beds by themselves", "Clawban Decided For You", "Blocked / Failed", "Shipped", "Moving"] { assert r.says(words) }
 }
 
 test "neither a look, a scroll nor half an hour elsewhere moves the mark of what was seen" {
@@ -98,9 +98,9 @@ test "what was caught up goes to the engine once its time is over, without waiti
 test "Undo in the toast brings back what happened, and nothing went to the engine" {
     let r = homely()
     r.press("Caught up")
-    assert !r.says("What Happened")
+    assert !r.says("Shipped")
     r.press("Undo")
-    assert r.says("What Happened") && !r.says("You're caught up")
+    assert r.says("Shipped") && r.says("Blocked / Failed") && !r.says("You're caught up")
     // The time of the first press is over, and it was taken back.
     r.waits_out()
     assert r.marks().is_empty() && r.a.window.left.value.home.value.caught_at.is_none()
@@ -128,6 +128,7 @@ test "what sinks or comes up goes to the native side right after its frame, once
 test "clearing the last Needs-You item on Home queues clear_fx and sync_home drains it" {
     provide { shell.Stages } {
         let r = homely()
+        r.hear(.Home { what: .CatchUp { open: false } })
         assert r.a.window.home.screen.is_split() && r.a.window.home.screen.clear_fx.is_none()
         r.came(.Page { it: data.Held { read: .NeedsYou, revision: 9, page: .Own(.NeedsYou(data.NeedsYouPage {})) } })
         r.a.window.orders = []
@@ -138,25 +139,42 @@ test "clearing the last Needs-You item on Home queues clear_fx and sync_home dra
     }
 }
 
-test "Home opens what happened by itself only as the user comes back after half an hour, and never under their hands" {
+test "Home opens Catch-Up under the Hybrid away rule (30m Mac away or 2h Clawban idle) and never spams on short restarts or switches" {
     let r = homely()
     r.goes(.Work)
     r.clock(5)
     r.goes(.Home)
     assert !r.a.window.home.screen.is_open
-    // An hour goes by in front of it, with news. Nobody left and came.
+    // An hour goes by with Clawban open and no Mac sleep/lock: stays calm (below 2h app threshold).
     r.clock(65)
     r.gets_flow(samples.flow())
-    assert !r.a.window.home.screen.is_open
     r.hear(.Front { is: true })
+    assert !r.a.window.home.screen.is_open
+    // Mac sleeps/locks for 35 minutes -> Catch-Up opens automatically on wake.
+    r.clock(100)
+    r.hear(.MacAway { ms: 35 * 60_000 })
     assert r.a.window.home.screen.is_open
-    // Somebody who works elsewhere in the app isn't away.
+    // Switch away and back after working in another app for 2h+ -> Hybrid 2h Clawban threshold opens Catch-Up.
     r.goes(.Work)
     r.clock(110)
-    r.goes(.Pulls)
-    r.clock(130)
     r.goes(.Home)
     assert !r.a.window.home.screen.is_open
+    r.clock(240)
+    r.hear(.Front { is: true })
+    assert r.a.window.home.screen.is_open
+
+    // Cold restart with persisted last_active_at 5 minutes ago does NOT false-trigger Catch-Up.
+    let restart = home_rig()
+    restart.size = ui.Size { w: 1280.0, h: 2400.0 }
+    restart.w = ui.Scene.open<Msg>(8192, 1280.0, 2400.0)
+    restart.w.prefer(.Instant)
+    let left = Left {}
+    left.home.value.last_active_at = .Some(base.Moment { ms: samples.FLOW_NOW.ms - 5 * 60_000 })
+    restart.a.window.restore(json.keep(left))
+    restart.came(.Joined)
+    restart.clock(0)
+    restart.gets_flow(samples.flow())
+    assert !restart.a.window.home.screen.is_open
 }
 
 test "Home's count is that of the projects and of the reviews in none, with a plan that has no card yet and two projects of one repo" {
@@ -240,6 +258,7 @@ test "Home and Work have fade places and fade on switch, while Workshop and full
 
 test "Home split-pane triage stays on Home on click, steps with j/k, and auto-advances" {
     let r = homely()
+    r.hear(.Home { what: .CatchUp { open: false } })
     assert r.a.window.home.screen.is_split() && r.a.window.home.screen.picked == "mission-beds@1"
     // Clicking a row in the queue shows its inline options in the right pane without leaving Home.
     r.press("Which paint for the crane?")
@@ -257,6 +276,7 @@ test "Home split-pane triage stays on Home on click, steps with j/k, and auto-ad
 
 test "Boot & Try in Workshop from Home launches Workshop Take Over for that card and branch" {
     let r = homely()
+    r.hear(.Home { what: .CatchUp { open: false } })
     let ferry_id: base.Id<base.of.Card> = samples.id(0x72)
     // Cache board repo (loaded automatically when selecting a card on Home).
     r.brings(.Board(samples.pier()), .Board(samples.on_repo(samples.pier())))
@@ -393,4 +413,12 @@ test "clicking Still Going on Home opens that board's graph in the right panel a
     r.press("Harbour, 1 agent working. Open graph in right panel")
     r.press("Open board")
     assert r.a.window.side.on == .Board(board_id)
+}
+
+test "voice catch me up from Work switches to Home Catch-Up with the requested time window" {
+    let r = homely()
+    r.goes(.Work)
+    assert r.a.window.side.on is .Work
+    r.hear(.Command { what: .Voice(.Heard("catch me up since yesterday")) })
+    assert r.a.window.side.on is .Home && r.a.window.home.screen.is_open && r.a.window.home.screen.window == .Yesterday
 }
