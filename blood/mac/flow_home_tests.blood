@@ -383,9 +383,20 @@ test "clicking Still Going on Home opens that board's graph in the right panel a
     r.press("Back to graph")
     assert r.a.window.side.on is .Home && r.a.window.shows_home_graph() && r.a.window.home_talk().is_none() && r.a.window.chats.thread.is_none()
 
+    // Home's embedded graph also reports Grab / Grabbing cursors and resets to Default when opening inline chat.
+    r.hear(.Front { is: true })
+    assert shell.App.cursor(r.a, .Main) == .Default
+    r.hear(.HomeGraph { what: .CanvasHover(true) })
+    assert shell.App.cursor(r.a, .Main) == .Grab
+    r.hear(.HomeGraph { what: .PanStart { board: board_id, x: 40.0, y: 40.0, node: .None } })
+    assert shell.App.cursor(r.a, .Main) == .Grabbing
+    r.hear(.HomeGraph { what: .PanEnd })
+    assert shell.App.cursor(r.a, .Main) == .Grab
+
     // Clicking Captain, Minion, and Mission Mate opens each of their live chats inline on Home too.
     r.hear(.HomeGraph { what: .Open("board-${board_id.text()}") })
     assert r.a.window.side.on is .Home && r.a.window.chats.thread == .Some(base.TextId { text: "t-h-cap" })
+    assert shell.App.cursor(r.a, .Main) == .Default
     // Pressing Escape inside the chat composer pops back to the graph.
     r.hear(.Chat { it: .Typed { slot: 1, heard: .Escape } })
     assert r.a.window.side.on is .Home && r.a.window.shows_home_graph()

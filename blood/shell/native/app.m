@@ -7,7 +7,7 @@
 
 enum { MAX_WINDOWS = 16 };
 // `lights` is where the buttons begin, or zero for where macOS has them, which is `own` once they were moved.
-static struct { uint64_t host; __weak NSWindow *window; NSPoint lights, own; bool secret; } g_windows[MAX_WINDOWS];
+static struct { uint64_t host; __weak NSWindow *window; NSPoint lights, own; bool secret; uint64_t cursor; } g_windows[MAX_WINDOWS];
 
 NSWindow *shell_window(uint64_t host) {
     for (int i = 0; i < MAX_WINDOWS; i++) if (host && g_windows[i].host == host) return g_windows[i].window;
@@ -297,6 +297,98 @@ void shell_dress(uint64_t host, uint64_t dark) {
     shell_window(host).appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
 }
 
+// MARK: Pointer cursor overrides (open / closed hand for pannable canvases)
+
+enum { CURSOR_DEFAULT = 0, CURSOR_GRAB = 1, CURSOR_GRABBING = 2 };
+
+static NSCursor *cursor_for(uint64_t kind) {
+    switch (kind) {
+        case CURSOR_GRAB:     return NSCursor.openHandCursor;
+        case CURSOR_GRABBING: return NSCursor.closedHandCursor;
+        default:              return nil;
+    }
+}
+
+static uint64_t window_cursor(NSWindow *window) {
+    for (int i = 0; i < MAX_WINDOWS; i++) if (window && g_windows[i].window == window) return g_windows[i].cursor;
+    return CURSOR_DEFAULT;
+}
+
+static NSView *metal_view_of(NSWindow *window) {
+    if (!window.contentView) return nil;
+    NSMutableArray<NSView *> *views = [NSMutableArray arrayWithObject:window.contentView];
+    for (NSUInteger i = 0; i < views.count; i++) {
+        if ([NSStringFromClass(views[i].class) isEqual:@"UiMetalView"]) return views[i];
+        [views addObjectsFromArray:views[i].subviews];
+    }
+    return nil;
+}
+
+// Installs a cursor override hook once on Blood's UiMetalView class. When a window has CURSOR_DEFAULT,
+// both methods fall straight through to Blood's original implementations (including I-beam rects).
+static void hook_cursor(NSView *view) {
+    static Class hooked_cls;
+    if (!view) return;
+    Class cls = object_getClass(view);
+    while (cls && [NSStringFromClass(cls) hasPrefix:@"NSKVONotifying_"]) cls = class_getSuperclass(cls);
+    if (!cls || cls == hooked_cls) return;
+    hooked_cls = cls;
+    void (*orig_reset)(NSView *, SEL) = (void (*)(NSView *, SEL))class_getMethodImplementation(cls, @selector(resetCursorRects));
+    class_replaceMethod(cls, @selector(resetCursorRects), imp_implementationWithBlock(^(NSView *it) {
+        NSCursor *cur = cursor_for(window_cursor(it.window));
+        if (cur) {
+            if (!NSIsEmptyRect(it.bounds)) [it addCursorRect:it.bounds cursor:cur];
+            return;
+        }
+        orig_reset(it, @selector(resetCursorRects));
+    }), "v@:");
+    void (*orig_update)(NSView *, SEL, NSEvent *) = (void (*)(NSView *, SEL, NSEvent *))class_getMethodImplementation(cls, @selector(cursorUpdate:));
+    class_replaceMethod(cls, @selector(cursorUpdate:), imp_implementationWithBlock(^(NSView *it, NSEvent *event) {
+        NSCursor *cur = cursor_for(window_cursor(it.window));
+        if (cur) {
+            [cur set];
+            return;
+        }
+        orig_update(it, @selector(cursorUpdate:), event);
+    }), "v@:@");
+}
+
+void shell_cursor(uint64_t host, uint64_t kind) {
+    if (kind > CURSOR_GRABBING) kind = CURSOR_DEFAULT;
+    NSWindow *window = nil;
+    for (int i = 0; i < MAX_WINDOWS; i++) {
+        if (host && g_windows[i].host == host && g_windows[i].window) {
+            if (g_windows[i].cursor == kind) return;
+            g_windows[i].cursor = kind;
+            window = g_windows[i].window;
+            break;
+        }
+    }
+    if (!window) return;
+    NSView *mv = metal_view_of(window);
+    if (!mv) return;
+    hook_cursor(mv);
+    bool over_metal = false;
+    bool dragging = false;
+    if (NSApp.isActive) {
+        NSPoint at = [window convertPointFromScreen:NSEvent.mouseLocation];
+        NSView *content = window.contentView;
+        NSView *hit = content.superview ? [content hitTest:[content.superview convertPoint:at fromView:nil]] : nil;
+        over_metal = (hit == mv);
+        dragging = ([NSEvent pressedMouseButtons] & 1u) != 0u;
+    }
+    if (kind == CURSOR_DEFAULT) {
+        if (over_metal) [NSCursor.arrowCursor set];
+        [window invalidateCursorRectsForView:mv];
+        return;
+    }
+    [window invalidateCursorRectsForView:mv];
+    if (over_metal || (kind == CURSOR_GRABBING && dragging)) {
+        NSCursor *cur = cursor_for(kind);
+        if (cur) [cur set];
+    }
+}
+
 @interface ShellWatcher : NSObject
 @end
 @implementation ShellWatcher
@@ -415,6 +507,7 @@ void shell_watch(uint64_t host) {
     g_windows[free].window = window;
     g_windows[free].lights = NSZeroPoint;
     g_windows[free].secret = false;
+    g_windows[free].cursor = CURSOR_DEFAULT;
     two_pictures(window);
     // Once for all windows, as some open again and again.
     static id seen;

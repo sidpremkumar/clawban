@@ -303,6 +303,37 @@ int main(void) {
         bool drop_ok = before == 0 && after == 0 && zone && ![zone isKindOfClass:ShellMoving.class] && !bad.superview;
         failed += !drop_ok;
         printf("%s a chat's drop zone never collides with moving slots%s\n", drop_ok ? "ok  " : "FAIL", drop_ok ? "" : [NSString stringWithFormat:@": before=%d after=%d zone=%@ bad=%@", before, after, zone, bad.superview].UTF8String);
+
+        // shell_cursor hooks UiMetalView's resetCursorRects and cursorUpdate: for open hand (1) and closed hand (2), and falls through on default (0).
+        Class metal_cls = NSClassFromString(@"UiMetalView");
+        NSView *mv = [[metal_cls alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+        [g_win.contentView addSubview:mv];
+        __block NSCursor *added = nil;
+        __block int adds = 0;
+        void (*orig_add)(NSView *, SEL, NSRect, NSCursor *) = (void (*)(NSView *, SEL, NSRect, NSCursor *))class_getMethodImplementation(metal_cls, @selector(addCursorRect:cursor:));
+        class_replaceMethod(metal_cls, @selector(addCursorRect:cursor:), imp_implementationWithBlock(^(NSView *it, NSRect r, NSCursor *c) {
+            added = c, adds++;
+            orig_add(it, @selector(addCursorRect:cursor:), r, c);
+        }), "v@:{CGRect={CGPoint=dd}{CGSize=dd}}@");
+
+        shell_cursor(8, 1);
+        added = nil, adds = 0;
+        [mv resetCursorRects];
+        bool grab_ok = adds == 1 && added == NSCursor.openHandCursor;
+
+        shell_cursor(8, 2);
+        added = nil, adds = 0;
+        [mv resetCursorRects];
+        bool grabbing_ok = adds == 1 && added == NSCursor.closedHandCursor;
+
+        shell_cursor(8, 0);
+        added = nil, adds = 0;
+        [mv resetCursorRects];
+        bool default_ok = adds == 0 && added == nil;
+
+        bool cursor_ok = grab_ok && grabbing_ok && default_ok;
+        failed += !cursor_ok;
+        printf("%s shell_cursor overrides UiMetalView cursor rects for grab/grabbing and restores default%s\n", cursor_ok ? "ok  " : "FAIL", cursor_ok ? "" : [NSString stringWithFormat:@": grab=%d grabbing=%d default=%d", grab_ok, grabbing_ok, default_ok].UTF8String);
     }
     return failed > 0;
 }

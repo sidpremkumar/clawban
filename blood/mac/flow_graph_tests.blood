@@ -196,3 +196,33 @@ test "clicking New task from a Graph board section opens the New Session modal s
     assert r.a.window.side.on is .Graph
     assert r.a.window.making.is_open() && !r.a.window.making.shows_form()
 }
+
+test "Mac exposes Grab and Grabbing cursors on the Graph canvas and resets to Default over overlays or away" {
+    let r = graph_rig()
+    r.hear(.Front { is: true })
+    r.hear(.Do { it: .Graph })
+    assert shell.App.cursor(r.a, .Main) == .Default
+
+    // Hovering the canvas reports Grab; pressing to pan reports Grabbing; releasing returns to Grab.
+    r.hear(.Graph { what: .CanvasHover(true) })
+    assert shell.App.cursor(r.a, .Main) == .Grab
+    r.hear(.Graph { what: .PanStart { board: screens.graph.HUB_BOARD_ID, x: 40.0, y: 40.0, node: .None } })
+    assert shell.App.cursor(r.a, .Main) == .Grabbing
+    r.hear(.Graph { what: .PanEnd })
+    assert shell.App.cursor(r.a, .Main) == .Grab
+
+    // Opening the command bar or losing front focus resets cursor to Default.
+    r.hear(.Do { it: .Clawban })
+    assert shell.App.cursor(r.a, .Main) == .Default
+    r.hear(.Do { it: .Clawban })
+    assert shell.App.cursor(r.a, .Main) == .Grab
+    r.hear(.Front { is: false })
+    assert shell.App.cursor(r.a, .Main) == .Default
+    r.hear(.Front { is: true })
+    assert shell.App.cursor(r.a, .Main) == .Grab
+
+    // Navigating away from Graph clears hover and restores Default cursor.
+    r.hear(.Do { it: .Home })
+    assert shell.App.cursor(r.a, .Main) == .Default
+    assert shell.App.cursor(r.a, .Quick) == .Default
+}
