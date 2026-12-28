@@ -1,0 +1,60 @@
+namespace engine
+
+test "summarize_pull scrubs secrets and signed image URLs, fences untrusted PR text, and returns summary with head sha" {
+    let url = "https://github.com/acme/garden/pull/42"
+    let page = data.PullPage {
+        base: "main", changed: 2
+        pull: data.Pull {
+            url: url.clone(), number: 42, title: "Fix token refresh $KEPT", state: .Open
+            by: .Some("ada"), branch: .Some("fix/refresh"), head: .Some("abc123def456")
+            added: .Some(24), removed: .Some(7), checks: .Passing, review: .ReviewRequired
+        }
+        text: "Refreshes expired tokens.\n\n![shot](https://private-user-images.githubusercontent.com/1/2.png?jwt=secret-jwt-token)\nAlso check AKIAIOSFODNN7EXAMPLE."
+        files: [
+            data.PullFile { path: "src/auth.blood", change: .Modified, added: 20, removed: 5, patch: .Some("@@ -1,3 +1,5 @@\n-old()\n+refresh_token()") }
+            data.PullFile { path: "src/auth_tests.blood", change: .Added, added: 4, removed: 2, patch: .Some("@@ -0,0 +1,2 @@\n+test_refresh()") }
+        ]
+    }
+    let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { pulls: [page] })
+    defer Shared.release_mutex<outside.Known>(move state)
+    let runs: Shared<std.sync.Mutex<Vec<outside.Run>>> = Shared.new_mutex<Vec<outside.Run>>([])
+    defer Shared.release_mutex<Vec<outside.Run>>(move runs)
+    let mac: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move mac)
+    provide { std.sys.Host } { provide { files.Fake, Titles, Knows(KEPT), outside.FakeGitHub(state) } {
+        let model_reply = "**Fixes token refresh race.**\n- Refreshes expired tokens in `src/auth.blood`.\n- Adds unit coverage in `src/auth_tests.blood`."
+        provide { Claude(runs, outside.Ran { status: 0, output: model_reply.clone(), errors: "" }) } {
+            let ans = summarize_pull(FOLDER, url)?
+            assert ans.notes.len() == 2
+            assert ans.notes[0] == model_reply && ans.notes[1] == "abc123def456"
+            // Invalid URLs are refused without invoking GitHub or Claude.
+            assert (try summarize_pull(FOLDER, "https://example.com/not-a-pr")).is_err()
+            assert (try summarize_pull(FOLDER, "   ")).is_err()
+        }
+        // Empty Claude output is refused cleanly.
+        provide { Claude(runs, outside.Ran { status: 0, output: "   \n", errors: "" }) } {
+            assert (try summarize_pull(FOLDER, url)).is_err()
+        }
+        // Dry run refuses to spawn Claude.
+        provide { outside.FakeSystem(mac) } {
+            provide { outside.DryRun(.Dry) } {
+                assert if (try summarize_pull(FOLDER, url)) is .Err(why) { why.fault == .DryRun } else { false }
+            }
+        }
+    } }
+    let all: Vec<outside.Run> = Shared.with_mutex(runs) { mut all => all.clone() }
+    assert all.len() == 2
+    let sent = all[0].input.clone()
+    assert sent.contains("acme/garden #42") && sent.contains("src/auth.blood") && sent.contains("+refresh_token()")
+    assert sent.contains("[image]") && !sent.contains("secret-jwt-token") && !sent.contains("private-user-images")
+    assert !sent.contains(KEPT) && !sent.contains("AKIAIOSFODNN7EXAMPLE") && sent.contains("[REDACTED]")
+    assert std.text.join(all[0].args[2..].to_vec(), " ").contains("--model haiku --tools  --disallowedTools mcp__* --strict-mcp-config")
+}
+
+test "strip_signed_urls keeps normal links and redacts signed GitHub attachment URLs" {
+    let text = "See https://docs.example.com/guide and ![](https://private-user-images.githubusercontent.com/9/a.png?jwt=abc) plus https://github.com/user-attachments/assets/1234-5678 and https://s3.example.com/x?X-Amz-Signature=deadbeef."
+    let cleaned = strip_signed_urls(text)
+    assert cleaned.contains("https://docs.example.com/guide")
+    assert !cleaned.contains("jwt=abc") && !cleaned.contains("user-attachments/assets") && !cleaned.contains("X-Amz-Signature")
+    assert cleaned.contains("![]([image])")
+}

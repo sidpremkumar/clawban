@@ -104,9 +104,18 @@ pub enum In {
     Show(Place)
     /// 1-click Boot & Try in Workshop for the item with this key.
     TryInWorkshop { key: str }
-    /// Inline PR Approve / Merge right from the Home inspector desk.
+    /// Inline PR Approve / Merge / Summarize right from the Home inspector desk.
     ApprovePull { key: str, url: str }
     MergePull { key: str, url: str }
+    SummarizePull { url: str }
+    /// Switch between Overview and virtualized Diff inside the right-pane PR inspector.
+    PickDeskTab { tab: DeskTab }
+    /// Virtualized inline diff controls (scroll, filter, fold/unfold, file jump).
+    DiffList { what: kit.ScrollIn }
+    DiffFilter { what: kit.FieldIn }
+    DiffToggleFile { file: u64 }
+    DiffFoldAll { collapse: bool }
+    DiffJumpFile { file: u64 }
     /// Toggle a manual verification check in the "What to test" checklist.
     ToggleCheck { key: str, ix: u64 }
     Do { key: str, act: screens.sent.Act }
@@ -167,6 +176,16 @@ pub struct Home {
     /// Loaded CardPages, PullPages, board-repo flags/paths, and active Workshop worlds for the inline desk.
     cards: Vec<data.CardPage> = []
     pulls: Vec<data.PullPage> = []
+    /// On-demand Haiku PR summaries cached in memory only (keyed by pull_key + head sha, never persisted).
+    summaries: Vec<PullSummary> = []
+    /// In-flight SummarizePull requests `(cmd_n, pull_key, head_sha)`.
+    summarizing: Vec<(u64, str, str)> = []
+    /// Cached Markdown layouts for expanded PR descriptions and AI summaries.
+    laid_docs: Vec<LaidDoc> = []
+    sizes: kit.text.Sizes = kit.text.Sizes {}
+    /// Active tab in the right-pane PR inspector (`Overview` or virtualized `Diff`).
+    pub desk_tab: DeskTab = .Overview
+    diff: PullDiff
     board_repos: Vec<(base.Id<base.of.Board>, bool)> = []
     board_repo_paths: Vec<(base.Id<base.of.Board>, str)> = []
     worlds: Vec<data.WorldSummary> = []
@@ -219,13 +238,17 @@ pub struct Home {
     sent: screens.sent.Sent = screens.sent.Sent.new()
 }
 
-pub fn Home.new(at: ui.Id) -> Home { Home { at, list: kit.Scroll.new([]), pane: kit.Scroll.new([GUESS]) } }
+pub fn Home.new(at: ui.Id) -> Home { Home { at, list: kit.Scroll.new([]), pane: kit.Scroll.new([GUESS]), diff: PullDiff.new() } }
 
 /// Tells an item from all others, as long as it waits.
 pub fn key_of(item: data.ActionItem) -> str { "${item.id.subject}@${item.id.generation}" }
 
 pub fn Home.is_wide(s: Home) -> bool { s.width >= TWO_PANES }
 pub fn Home.shows_going(s: Home) -> bool { !s.is_open && s.picked_going.is_some() }
+pub fn Home.shows_pr_diff(s: Home) -> bool {
+    s.is_split() && !s.shows_going() && s.desk_tab is .Diff
+        && s.selected_item() is .Some(item) && s.pull_page_for(item).is_some()
+}
 pub fn Home.is_split(s: Home) -> bool { s.is_wide() && !s.is_open && (!s.need_keys().is_empty() || s.picked_going.is_some()) }
 /// Width of the left triage queue in 2-pane desktop mode.
 fn Home.side(s: Home) -> f32 { std.num.clamp(s.width * 0.36, 300.0, 420.0) }
@@ -597,6 +620,9 @@ pub fn Home.take(mut s: Home, page: data.Page) {
             let want = data.pull_key(pull.pull.url)
             s.pulls.retain({ one => data.pull_key(one.pull.url) != want })
             s.pulls.push(pull.clone())
+            if s.desk_tab is .Diff && s.selected_item() is .Some(item) && s.pull_page_for(item) is .Some(pp) && data.pull_key(pp.pull.url) == want {
+                s.diff.sync(pp)
+            }
             return
         }
         .Board(bp) => {
@@ -800,6 +826,7 @@ priv fn Home.advance_after(mut s: Home, key: str) {
 priv fn Home.pick_key(mut s: Home, key: str) {
     if key == s.picked { return }
     s.picked = key.clone()
+    s.desk_tab = .Overview
     s.pane = kit.Scroll.new([GUESS])
     if s.lines.view_of().find_index({ line => line == .Need(key.clone()) }) is .Some(i) { s.list.go_to(i) }
 }
@@ -908,6 +935,12 @@ pub fn Home.relist(mut s: Home) {
     }
     s.cards.retain({ cp => active_cards.contains(cp.card.id) })
     s.pulls.retain({ pp => active_pulls.contains(data.pull_key(pp.pull.url)) })
+    s.summaries.retain({ one => active_pulls.contains(one.pull_key) })
+    if s.selected_item() is .Some(item) {
+        if s.pull_page_for(item).is_none() { s.desk_tab = .Overview }
+    } else {
+        s.desk_tab = .Overview
+    }
 }
 
 // Where things are.
@@ -921,6 +954,7 @@ fn line_key(line: Line) -> str {
 }
 fn Home.list_id(s: Home) -> ui.Id { if s.is_split() { s.at.child("body").child("queue").child("own").child("list") } else { s.at.child("own").child("list") } }
 fn Home.pane_id(s: Home) -> ui.Id { s.at.child("body").child("desk").child("own").child("pane") }
+fn Home.diff_list_id(s: Home) -> ui.Id { s.at.child("body").child("desk").child("own").child("diff-pane").child("body").child("diff-list") }
 fn Home.line_id(s: Home, key: str) -> ui.Id { s.list_id().child("rows").child("strip").child(key) }
 /// The box that holds all of a line.
 fn Home.whole_id(s: Home, key: str) -> ui.Id { s.line_id(key).child("middle").child("whole") }
@@ -965,10 +999,21 @@ priv fn Home.asks(mut s: Home, key: str, command: data.Command, ask: str = "", s
 }
 
 /// How a command of this screen ended. True when the screen says what there is to say: then the window needn't.
-pub fn Home.went(mut s: Home, n: u64, how: data.How) -> bool {
+pub fn Home.went(mut s: Home, n: u64, how: data.How, notes: Vec<str> = []) -> bool {
     let change = s.changing.find({ one => one.0 == n })
     s.changing.retain({ one => one.0 != n })
+    let sum_req = s.summarizing.find({ one => one.0 == n })
+    s.summarizing.retain({ one => one.0 != n })
     let .Some(it) = s.sent.went(n, how) else {
+        if sum_req is .Some((_, pk, req_head)) {
+            s.sent.news("summary-$pk")
+            if !notes.is_empty() && !notes[0].trim().is_empty() {
+                let got_head = if notes.len() > 1 && !notes[1].trim().is_empty() { notes[1].clone() } else { req_head }
+                s.summaries.retain({ one => one.pull_key != pk })
+                s.summaries.push(PullSummary { pull_key: pk, head: got_head, text: notes[0].trim().clone() })
+            }
+            return false
+        }
         if s.marking == .Some(n) && s.mark is .Some((_, at)) {
             s.marking = .None
             s.caught_at = .Some(at)
@@ -980,6 +1025,10 @@ pub fn Home.went(mut s: Home, n: u64, how: data.How) -> bool {
         }
         if change is .Some((_, words)) { s.outs.push(.Changed { follows: words.clone() }) }
         return false
+    }
+    if sum_req.is_some() {
+        s.outs.push(.Say { text: it.why })
+        return true
     }
     if it.key == CAUGHT {
         // Nothing was marked, so all of it is new again. The window says why.
@@ -1074,6 +1123,41 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
         }
         .ApprovePull { key, url } => { s.pending_focus = .None; s.approve_pull(key, url) }
         .MergePull { key, url } => { s.pending_focus = .None; s.merge_pull(key, url) }
+        .SummarizePull { url } => { s.pending_focus = .None; s.summarize_pull(url) }
+        .PickDeskTab { tab } => {
+            s.desk_tab = tab
+            if tab is .Diff && s.selected_item() is .Some(item) && s.pull_page_for(item) is .Some(pp) {
+                s.diff.sync(pp)
+            }
+        }
+        .DiffList { what } => s.diff.list.on(what, mut cmds, { what => In.DiffList { what } })
+        .DiffFilter { what } => {
+            if what is .Change { change } {
+                s.diff.filter.apply_change(change)
+                if s.selected_item() is .Some(item) && s.pull_page_for(item) is .Some(pp) {
+                    s.diff.sync(pp)
+                    s.diff.rebuild_spots(pp, true)
+                }
+            }
+        }
+        .DiffToggleFile { file } => {
+            if s.selected_item() is .Some(item) && s.pull_page_for(item) is .Some(pp) {
+                s.diff.sync(pp)
+                s.diff.toggle_file(pp, file)
+            }
+        }
+        .DiffFoldAll { collapse } => {
+            if s.selected_item() is .Some(item) && s.pull_page_for(item) is .Some(pp) {
+                s.diff.sync(pp)
+                s.diff.fold_all(pp, collapse)
+            }
+        }
+        .DiffJumpFile { file } => {
+            if s.selected_item() is .Some(item) && s.pull_page_for(item) is .Some(pp) {
+                s.diff.sync(pp)
+                s.diff.jump_to_file(pp, file)
+            }
+        }
         .ToggleCheck { key, ix } => {
             if s.is_checked(key, ix) { s.checked.retain({ one => !(one.0 == key && one.1 == ix) }) }
             else { s.checked.push((key.clone(), ix)) }
@@ -1206,6 +1290,16 @@ priv fn Home.merge_pull(mut s: Home, key: str, url: str) {
     if s.asks(key, cmd).is_some() { s.advance_after(key) }
 }
 
+priv fn Home.summarize_pull(mut s: Home, url: str) {
+    if !base.is_web(url) || data.pull_parts(url).is_none() { return }
+    let pk = data.pull_key(url)
+    let sum_key = summary_sent_key(url)
+    if s.sent.is_busy(sum_key) { return }
+    let head = if s.pull_of(url) is .Some(pp) { pp.pull.head.clone() ?? "" } else { "" }
+    let .Some(n) = s.asks(sum_key, .App(.SummarizePull { url: url.clone() })) else { return }
+    s.summarizing.push((n, pk, head))
+}
+
 priv fn Home.heard(mut s: Home, key: str, ask: str, move what: kit.FormIn) {
     if s.settled_of(key) is .Some(it) {
         if what is .Words { what: .Escape, .. } { s.turned.retain({ one => one != key }); return }
@@ -1282,7 +1376,13 @@ pub fn Home.measured<Msg>(mut s: Home, w: ui.Scene<Msg>) -> bool {
     for i in 0..s.lines.len() { if kept.is_none() && kit.has_focus_in(w, s.line_id(line_key(s.lines[i]))) { kept = .Some(i) } }
     s.list.kept = kept
     let again = s.list.measured(w, s.list_id())
-    if split && !s.shows_going() && s.pane.measured(w, s.pane_id()) { again = true }
+    if split && !s.shows_going() {
+        if s.shows_pr_diff() {
+            if s.diff.list.measured(w, s.diff_list_id()) { again = true }
+        } else if s.pane.measured(w, s.pane_id()) {
+            again = true
+        }
+    }
     if again { return true }
     s.moves(w)
     false
