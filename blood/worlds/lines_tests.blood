@@ -1,0 +1,72 @@
+/// What a real program writes in pieces comes as whole lines, and secrets are taken out of whole lines.
+namespace worlds
+
+/// Writes each argument as it is, `out:` to stdout and `err:` to stderr, and rests after each, so that it is read by itself.
+const PIECES: str = r#"
+import sys, time
+for a in sys.argv[1:]:
+    to = sys.stderr.buffer if a.startswith("err:") else sys.stdout.buffer
+    to.write(eval("b'" + a[4:] + "'") if "*" not in a else a[4].encode() * int(a[6:])); to.flush(); time.sleep(.15)
+"#
+
+/// All that a program which writes `pieces` is heard to say, until its end.
+priv fn heard(pieces: Vec<str>) -> Vec<(str, str)> needs { std.sys.Clock, Native, std.sys.Fs } fails { outside.Failed } {
+    let args: Vec<str> = ["-c", PIECES.clone()]
+    for p in pieces { args.push(p.clone()) }
+    let all: Vec<(str, str)> = []
+    provide { LiveWorlds("") } {
+        let proc = outside.Worlds.spawn(outside.WorldSpawn { world_id: data.WorldId.new("w-pieces"), repo: "/tmp", worktree_root: "/tmp", program: "/usr/bin/python3", args, cwd: "/tmp", approved: true })?
+        let deadline = std.sys.Clock.now() + 30_000_000_000
+        while std.sys.Clock.now() < deadline {
+            let .Ok(.Polled(p)) = (try outside.Worlds.step(.Poll { handle: proc.handle, wait_ms: 20 })) else { break }
+            for l in p.lines { all.push(l.clone()) }
+            if p.exited.is_some() { break }
+        }
+        let _ = (try outside.Worlds.step(.Stop { handle: proc.handle, grace_ms: 0 })).is_ok()
+    }
+    all
+}
+
+test "lines written in pieces come whole, each stream for itself, also when a letter is split" {
+    provide { std.sys.Host, Native } {
+        let got = heard(["out:one an", "err:a warn", "out:d two\\nthree \\xc3", "err:ing\\n", "out:\\xa9 four\\n"])?
+        let want: Vec<(str, str)> = [("stdout", "one and two"), ("stderr", "a warning"), ("stdout", "three é four")]
+        assert got == want
+    }
+}
+
+test "the last line comes at the end of the program without a newline, from both streams" {
+    provide { std.sys.Host, Native } {
+        let got = heard(["out:first\\nlast ", "err:no new", "out:words", "err:line"])?
+        assert got.len() == 3 && got[0] == ("stdout", "first") && got.contains(("stdout", "last words")) && got.contains(("stderr", "no newline"))
+    }
+}
+
+test "a line of up to 64 KiB comes whole, and a longer one is left out up to its end" {
+    provide { std.sys.Host, Native } {
+        let got = heard(["out:x*60000", "out: end\\n", "out:y*70000", "out:y*70000", "out:tail\\nafter\\n"])?
+        assert got.len() == 3 && got[0].1.len() == 60_004 && got[0].1.ends_with("x end")
+        assert got[1].1 == "[a line of over 64 KiB was left out]" && got[2].1 == "after"
+    }
+}
+
+test "a secret that is written in two pieces is taken out of a World's logs, and a long line is cut" {
+    let os = Shared.new_mutex<FakeOtelState>(FakeOtelState {})
+    defer Shared.release_mutex<FakeOtelState>(move os)
+    provide { std.sys.Host, Native, ProxyNative, FakeOtel(os) } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "clawban-workshop")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        provide { LiveWorlds(dir.path()), LiveProxy } {
+            let m = Manager.new()
+            let known = keys.Redactor.new()
+            known.register("plain-made-up-words")
+            m.hide(known)
+            let pieces: Vec<str> = ["-c", PIECES.clone(), "out:it is plain-made", "out:-up-words here\\n", "out:z*60000", "out:\\n"]
+            let done = boot(mut m, data.WorldId.new("w-secret"), dir.path(), [data.BootStep { name: "say", command: "/usr/bin/python3", args: pieces, kind: .Some(.Command) }])
+            assert done.state == .Passed
+            assert done.logs.any({ l => l.text.starts_with("it is ") && l.text.ends_with(" here") })
+            assert !done.logs.any({ l => l.text.contains("plain-made") || l.text.contains("up-words") })
+            assert done.logs.any({ l => l.text.starts_with("zzz") && l.text.ends_with("…") && l.text.len() < 8_200 })
+        }
+    }
+}

@@ -19,8 +19,17 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { W_NOTHING = 0, W_OUTPUT = 1, W_ERRORS = 2, W_EXITED = 3, W_CLOSED = 4, W_GONE = 5 };
+enum { W_NOTHING = 0, W_OUTPUT = 1, W_ERRORS = 2, W_EXITED = 3, W_CLOSED = 4, W_GONE = 5, W_UNFINISHED = 6 };
 enum { W_RESERVED_MCP_PORT = 47821 };
+// The longest line that is kept whole, and the most that is read at a time.
+enum { W_LINE_MOST = 65536, W_READ_MOST = 8192 };
+
+// What a stream wrote since its last newline. A line that grows too long is left out up to its end (`skips`).
+struct world_line {
+    size_t len;
+    int skips;
+    uint8_t held[W_LINE_MOST];
+};
 
 struct world_proc {
     uint64_t id;
@@ -35,6 +44,8 @@ struct world_proc {
     int told_exit;
     int32_t status;
     int err_next;
+    struct world_line out_line;
+    struct world_line err_line;
 };
 
 static pthread_mutex_t w_list_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -301,10 +312,52 @@ static ssize_t w_read_some(int *fd, uint8_t *buf, size_t cap) {
     return n > 0 ? n : 0;
 }
 
-// Polls one chunk of stdout/stderr or process exit.
+// Reads on in one stream and puts its finished lines into `buf`, which has room for `W_LINE_MOST`. Returns their length, or 0;
+// `*has_read` says whether anything was read. With `is_last` nothing more is waited for once the stream is read empty, so what is
+// left without a newline is put out too.
+static size_t w_take_lines(int *fd, struct world_line *line, int is_last, uint8_t *buf, int *has_read) {
+    static const char left_out[] = "[a line of over 64 KiB was left out]\n";
+    size_t room = W_LINE_MOST - line->len;
+    uint8_t *fresh = line->held + line->len;
+    size_t n = (size_t)w_read_some(fd, fresh, room < W_READ_MOST ? room : W_READ_MOST);
+    if (n == 0) {
+        size_t rest = is_last || *fd < 0 ? line->len : 0;
+        if (rest > 0) {
+            memcpy(buf, line->held, rest);
+            line->len = 0;
+        }
+        return rest;
+    }
+    *has_read = 1;
+    if (line->skips) {
+        uint8_t *end = memchr(fresh, '\n', n);
+        if (!end) return 0;
+        n -= (size_t)(end + 1 - fresh);
+        memmove(fresh, end + 1, n);
+        line->skips = 0;
+    }
+    line->len += n;
+    size_t done = line->len;
+    while (done > 0 && line->held[done - 1] != '\n') done--;
+    if (done > 0) {
+        memcpy(buf, line->held, done);
+        line->len -= done;
+        memmove(line->held, line->held + done, line->len);
+        return done;
+    }
+    if (line->len < W_LINE_MOST) return 0;
+    // None of it is put out: a cut could go through a secret, and half of one isn't known as one.
+    line->len = 0;
+    line->skips = 1;
+    memcpy(buf, left_out, sizeof left_out - 1);
+    return sizeof left_out - 1;
+}
+
+// Polls the finished lines of stdout/stderr or process exit. `W_UNFINISHED`: something was read, but no line has ended yet.
 int32_t worlds_poll(uint64_t id, uint64_t wait_ms, uint8_t *buf, size_t cap, uint64_t *len_out, int32_t *status_out) {
     *len_out = 0;
     *status_out = 0;
+    if (cap < W_LINE_MOST) return W_GONE;
     struct world_proc *p = w_use(id);
     if (!p) return W_GONE;
     pthread_mutex_lock(&p->lock);
@@ -317,11 +370,12 @@ int32_t worlds_poll(uint64_t id, uint64_t wait_ms, uint8_t *buf, size_t cap, uin
         int first = p->err_next;
         for (int i = 0; i < 2 && !found; i++) {
             int is_err = first ^ i;
-            ssize_t n = w_read_some(is_err ? &p->err_fd : &p->out_fd, buf, cap);
-            if (n > 0) {
+            int has_read = 0;
+            size_t n = w_take_lines(is_err ? &p->err_fd : &p->out_fd, is_err ? &p->err_line : &p->out_line, p->exited && !p->told_exit, buf, &has_read);
+            if (n > 0 || has_read) {
                 *len_out = (uint64_t)n;
                 p->err_next = !is_err;
-                found = is_err ? W_ERRORS : W_OUTPUT;
+                found = n == 0 ? W_UNFINISHED : is_err ? W_ERRORS : W_OUTPUT;
             }
         }
         if (found) break;
