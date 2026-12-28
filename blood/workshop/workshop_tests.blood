@@ -119,10 +119,17 @@ test "stage.m wire JSON payloads decode cleanly and ignore malformed input" {
     let hover_ev = parse_xray_payload("{\"kind\":\"hover\",\"selector\":\"span#order-count\",\"chain\":[\"span#order-count\"],\"tag\":\"span\",\"text\":\"1\",\"x\":10,\"y\":20,\"w\":40,\"h\":18,\"suppressed\":false}")
     assert hover_ev is .Some(.Hovered(h)) && h.selector == "span#order-count" && h.w == 40
 
+    let lock_ev = parse_xray_payload("{\"kind\":\"lock\",\"selector\":\"button#buy\",\"chain\":[\"button#buy\"],\"tag\":\"button\",\"text\":\"Buy\",\"x\":10,\"y\":20,\"w\":80,\"h\":32,\"suppressed\":false}")
+    assert lock_ev is .Some(.XrayLocked(h)) && h.selector == "button#buy" && h.w == 80
+
+    let mode_ev = parse_xray_payload("{\"kind\":\"inspectMode\",\"on\":true}")
+    assert mode_ev == .Some(.InspectModeChanged { on: true })
+
     let clear_ev = parse_xray_payload("{\"kind\":\"clear\",\"suppressed\":true}")
     assert clear_ev == .Some(.XrayCleared { suppressed: true })
 
     assert parse_net_payload("{not json") is .None
     assert parse_xray_payload("{}") is .None
     assert SurfaceInput.ClickSelector { selector: "button#order-btn" }.to_json().contains("\"kind\":\"click\"")
+    assert SurfaceInput.SetInspectMode { on: true }.to_json() == "{\"kind\":\"inspectMode\",\"on\":true}"
 }

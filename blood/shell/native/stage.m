@@ -3,7 +3,7 @@
 // Each stage owns an independent WKWebsiteDataStore.nonPersistentDataStore (100% cookie/localStorage isolation per persona),
 // injects a DocumentStart network + browser chaos shim in `pageWorld` (fetch, XHR, WebSocket, EventSource, PerformanceResourceTiming
 // Uncovered markers, deterministic event-order HoldUntil/Delay/Drop/Duplicate with D5 Foreign refusal, virtual Date/TZ/network),
-// and an isolated `workshop` WKContentWorld for Option X-Ray (suppressed while an editable element has focus).
+// and an isolated `workshop` WKContentWorld for Shift / Inspect X-Ray (suppressed while an editable element has focus).
 #import "shell.h"
 #import <WebKit/WebKit.h>
 #import <objc/message.h>
@@ -34,7 +34,7 @@ static NSString *canonical_json_object(NSString *raw) {
 // 2. Enforces D5 Foreign write Duplicate hard refusal (0 duplicates sent).
 // 3. Emits FlowUnit deltas + PerformanceResourceTiming `Uncovered` markers (e.g. /api/pixel.gif).
 // 4. Applies browser chaos handles (virtual Date clock offset, timezone override, offline/3G throttle, role).
-// 5. Preserves S1 DOM mutation attribution for Option X-Ray.
+// 5. Preserves S1 DOM mutation attribution for Shift / Inspect X-Ray.
 static NSString *const STAGE_NET_JS = @""
 "(() => {\n"
 "  if (window.__workshopNetInstalled) return;\n"
@@ -42,7 +42,7 @@ static NSString *const STAGE_NET_JS = @""
 "  const XRAY_BOX_ID = '__workshop_xray_box';\n"
 "  const selFor = (el) => {\n"
 "    if (!(el instanceof Element)) return '';\n"
-"    if (el.id === XRAY_BOX_ID) return '';\n"
+"    if (el.id === XRAY_BOX_ID || el.id === '__workshop_xray_badge') return '';\n"
 "    const tag = el.tagName.toLowerCase();\n"
 "    if (el.id) return tag + '#' + el.id;\n"
 "    const tid = el.getAttribute('data-testid');\n"
@@ -64,7 +64,7 @@ static NSString *const STAGE_NET_JS = @""
 "  const collectTarget = (node, out) => {\n"
 "    let el = node instanceof Element ? node : node && node.parentElement;\n"
 "    for (let depth = 0; el && depth < 4; depth++, el = el.parentElement) {\n"
-"      if (el.id === XRAY_BOX_ID) return;\n"
+"      if (el.id === XRAY_BOX_ID || el.id === '__workshop_xray_badge') return;\n"
 "      const s = selFor(el);\n"
 "      if (s && (depth === 0 || el.id || el.hasAttribute('data-testid'))) out.add(s);\n"
 "      if (el === document.body) break;\n"
@@ -457,15 +457,17 @@ static NSString *const STAGE_NET_JS = @""
 "})();\n";
 
 // Runs in the isolated `workshop` WKContentWorld so page scripts cannot tamper with it.
-// Suppresses Option X-Ray whenever an editable DOM element has focus (input, textarea, select, [contenteditable]).
+// Suppresses Shift X-Ray whenever an editable DOM element has focus (input, textarea, select, [contenteditable]).
+// Supports both bare Shift hold (never collides with Option/Voice/Hex or ⌘ shortcuts) and toggleable Inspect mode (⇧⌘X).
 static NSString *const STAGE_XRAY_JS = @""
 "(() => {\n"
 "  if (window.__workshopWorldInstalled) return;\n"
 "  window.__workshopWorldInstalled = true;\n"
-"  const BOX_ID = '__workshop_xray_box';\n"
+"  const BOX_ID = '__workshop_xray_box', BADGE_ID = '__workshop_xray_badge';\n"
 "  const post = (obj) => {\n"
 "    try { window.webkit.messageHandlers.ours.postMessage(JSON.stringify(obj)); } catch (_) {}\n"
 "  };\n"
+"  const isOwn = (el) => !(el instanceof Element) || el.id === BOX_ID || el.id === BADGE_ID || String(el.id || '').startsWith('__workshop_');\n"
 "  const isEditable = (el) => {\n"
 "    if (!(el instanceof Element)) return false;\n"
 "    const tag = el.tagName;\n"
@@ -474,7 +476,7 @@ static NSString *const STAGE_XRAY_JS = @""
 "    return Boolean(el.closest && el.closest('[contenteditable]:not([contenteditable=\"false\"])'));\n"
 "  };\n"
 "  const selFor = (el) => {\n"
-"    if (!(el instanceof Element) || el.id === BOX_ID) return '';\n"
+"    if (isOwn(el)) return '';\n"
 "    const tag = el.tagName.toLowerCase();\n"
 "    if (el.id) return tag + '#' + el.id;\n"
 "    const tid = el.getAttribute('data-testid');\n"
@@ -493,7 +495,7 @@ static NSString *const STAGE_XRAY_JS = @""
 "    }\n"
 "    return out;\n"
 "  };\n"
-"  let box = null;\n"
+"  let box = null, badge = null;\n"
 "  const ensureBox = () => {\n"
 "    if (box && box.isConnected) return box;\n"
 "    if (!document.documentElement) return null;\n"
@@ -503,6 +505,16 @@ static NSString *const STAGE_XRAY_JS = @""
 "    document.documentElement.appendChild(box);\n"
 "    return box;\n"
 "  };\n"
+"  const ensureBadge = () => {\n"
+"    if (badge && badge.isConnected) return badge;\n"
+"    if (!document.documentElement) return null;\n"
+"    badge = document.createElement('div');\n"
+"    badge.id = BADGE_ID;\n"
+"    badge.textContent = 'INSPECT TRACE · ⇧⌘X · Hover to trace, click to pin';\n"
+"    badge.style.cssText = 'position:fixed;top:8px;right:10px;pointer-events:none;z-index:2147483646;padding:4px 10px;border-radius:999px;background:#0e4f68;color:#ecfeff;font:600 11px/1.2 -apple-system,sans-serif;border:1px solid #22d3ee;display:none;';\n"
+"    document.documentElement.appendChild(badge);\n"
+"    return badge;\n"
+"  };\n"
 "  let lastSent = '';\n"
 "  const sendOnce = (obj) => {\n"
 "    const key = JSON.stringify(obj);\n"
@@ -511,16 +523,17 @@ static NSString *const STAGE_XRAY_JS = @""
 "    post(obj);\n"
 "  };\n"
 "  const hideBox = () => { if (box) box.style.display = 'none'; };\n"
+"  const renderBadge = (on) => { const b = on ? ensureBadge() : badge; if (b) b.style.display = on ? 'block' : 'none'; };\n"
 "  const clearXray = (suppressed) => {\n"
 "    hideBox();\n"
 "    sendOnce({ kind: 'clear', suppressed: !!suppressed });\n"
 "  };\n"
-"  let optionDown = false, hasMouse = false, mouseX = 0, mouseY = 0;\n"
-"  const inspectPoint = (x, y) => {\n"
-"    if (isEditable(document.activeElement)) { clearXray(true); return; }\n"
+"  let shiftDown = false, inspectMode = false, hasMouse = false, mouseX = 0, mouseY = 0;\n"
+"  const inspectPoint = (x, y, lock) => {\n"
+"    if (!inspectMode && isEditable(document.activeElement)) { clearXray(true); return; }\n"
 "    hideBox();\n"
 "    const el = document.elementFromPoint(x, y);\n"
-"    if (!(el instanceof Element) || el.id === BOX_ID) { clearXray(false); return; }\n"
+"    if (isOwn(el)) { if (!inspectMode) clearXray(false); return; }\n"
 "    const r = el.getBoundingClientRect();\n"
 "    const b = ensureBox();\n"
 "    if (b && r.width > 0 && r.height > 0) {\n"
@@ -529,42 +542,90 @@ static NSString *const STAGE_XRAY_JS = @""
 "      b.style.display = 'block';\n"
 "    }\n"
 "    const text = (el.innerText || el.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 80);\n"
-"    sendOnce({ kind: 'hover', selector: selFor(el), chain: chainFor(el), tag: el.tagName.toLowerCase(), text, x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), suppressed: false });\n"
+"    const payload = { kind: lock ? 'lock' : 'hover', selector: selFor(el), chain: chainFor(el), tag: el.tagName.toLowerCase(), text, x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), suppressed: false };\n"
+"    if (lock) { lastSent = ''; post(payload); }\n"
+"    else sendOnce(payload);\n"
+"  };\n"
+"  const setInspect = (on, notify) => {\n"
+"    inspectMode = !!on;\n"
+"    renderBadge(inspectMode);\n"
+"    if (inspectMode) {\n"
+"      if (hasMouse) inspectPoint(mouseX, mouseY, false);\n"
+"    } else {\n"
+"      if (!shiftDown) clearXray(false);\n"
+"    }\n"
+"    if (notify) post({ kind: 'inspectMode', on: inspectMode });\n"
 "  };\n"
 "  addEventListener('mousemove', (e) => {\n"
 "    mouseX = e.clientX; mouseY = e.clientY; hasMouse = true;\n"
-"    if (optionDown || e.altKey) inspectPoint(mouseX, mouseY);\n"
+"    const bareShift = e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey;\n"
+"    if (inspectMode || shiftDown || bareShift) inspectPoint(mouseX, mouseY, false);\n"
 "    else clearXray(false);\n"
 "  }, true);\n"
-"  addEventListener('mouseleave', () => { hasMouse = false; clearXray(false); }, true);\n"
+"  addEventListener('mouseleave', () => {\n"
+"    hasMouse = false;\n"
+"    if (inspectMode) hideBox();\n"
+"    else clearXray(false);\n"
+"  }, true);\n"
 "  addEventListener('keydown', (e) => {\n"
-"    if (e.key === 'Alt') {\n"
-"      optionDown = true;\n"
-"      if (isEditable(document.activeElement)) clearXray(true);\n"
-"      else if (hasMouse) inspectPoint(mouseX, mouseY);\n"
+"    if (e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && String(e.key || '').toLowerCase() === 'x') {\n"
+"      e.preventDefault(); e.stopPropagation();\n"
+"      setInspect(!inspectMode, true);\n"
+"      return;\n"
+"    }\n"
+"    if (inspectMode && (e.key === 'Escape' || e.code === 'Escape')) {\n"
+"      e.preventDefault(); e.stopPropagation();\n"
+"      setInspect(false, true);\n"
+"      return;\n"
+"    }\n"
+"    if (e.key === 'Shift' && !e.metaKey && !e.ctrlKey && !e.altKey) {\n"
+"      shiftDown = true;\n"
+"      if (!inspectMode && isEditable(document.activeElement)) clearXray(true);\n"
+"      else if (hasMouse) inspectPoint(mouseX, mouseY, false);\n"
+"    } else if (shiftDown && (e.metaKey || e.ctrlKey || e.altKey)) {\n"
+"      shiftDown = false;\n"
+"      if (!inspectMode) clearXray(false);\n"
 "    }\n"
 "  }, true);\n"
 "  addEventListener('keyup', (e) => {\n"
-"    if (e.key === 'Alt') { optionDown = false; clearXray(false); }\n"
+"    if (e.key === 'Shift') {\n"
+"      shiftDown = false;\n"
+"      if (!inspectMode) clearXray(false);\n"
+"    }\n"
 "  }, true);\n"
 "  addEventListener('focusin', () => {\n"
-"    if (isEditable(document.activeElement)) clearXray(true);\n"
+"    if (!inspectMode && isEditable(document.activeElement)) clearXray(true);\n"
 "  }, true);\n"
 "  addEventListener('focusout', () => {\n"
-"    if (optionDown && hasMouse && !isEditable(document.activeElement)) inspectPoint(mouseX, mouseY);\n"
+"    if ((inspectMode || shiftDown) && hasMouse && (inspectMode || !isEditable(document.activeElement))) inspectPoint(mouseX, mouseY, false);\n"
 "  }, true);\n"
+"  const swallowInspect = (e) => {\n"
+"    if (!inspectMode) return;\n"
+"    const el = e.target instanceof Element ? e.target : null;\n"
+"    if (isOwn(el)) return;\n"
+"    e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();\n"
+"    if (e.type === 'click') {\n"
+"      inspectPoint(e.clientX, e.clientY, true);\n"
+"      inspectMode = false;\n"
+"      renderBadge(false);\n"
+"      hideBox();\n"
+"      post({ kind: 'inspectMode', on: false });\n"
+"    }\n"
+"  };\n"
+"  for (const ev of ['mousedown', 'mouseup', 'click', 'auxclick']) addEventListener(ev, swallowInspect, true);\n"
+"  window.__workshopSetInspectMode = (on) => setInspect(on, false);\n"
 "  window.__workshopSetOption = (down) => {\n"
-"    optionDown = !!down;\n"
-"    if (optionDown) {\n"
-"      if (isEditable(document.activeElement)) clearXray(true);\n"
-"      else if (hasMouse) inspectPoint(mouseX, mouseY);\n"
-"    } else {\n"
+"    shiftDown = !!down;\n"
+"    if (shiftDown) {\n"
+"      if (!inspectMode && isEditable(document.activeElement)) clearXray(true);\n"
+"      else if (hasMouse) inspectPoint(mouseX, mouseY, false);\n"
+"    } else if (!inspectMode) {\n"
 "      clearXray(false);\n"
 "    }\n"
 "  };\n"
 "  window.__workshopInspectAt = (x, y) => {\n"
 "    mouseX = x; mouseY = y; hasMouse = true;\n"
-"    inspectPoint(x, y);\n"
+"    inspectPoint(x, y, false);\n"
 "  };\n"
 "  let replaying = false;\n"
 "  const normTxt = (s) => String(s || '').trim().replace(/\\s+/g, ' ').toLowerCase();\n"
@@ -602,7 +663,7 @@ static NSString *const STAGE_XRAY_JS = @""
 "    post({ kind: 'domSummary', viewportWidth: Math.round(window.innerWidth || 0), orderCount: oc, renderedNote: txt('rendered-note'), committedNote: txt('committed-note'), raceStatus: txt('race-status'), mobileCollapsed: mobCollapsed(), visibleAnchors: vis.slice(0, 16) });\n"
 "  };\n"
 "  addEventListener('click', (e) => {\n"
-"    if (!e.isTrusted || replaying) return;\n"
+"    if (!e.isTrusted || replaying || inspectMode) return;\n"
 "    const raw = e.target instanceof Element ? e.target : null;\n"
 "    const el = raw && raw.closest ? (raw.closest('[data-testid],button,a,[role]') || raw) : raw;\n"
 "    if (!el || el.id === BOX_ID || String(el.id || '').startsWith('__workshop_')) return;\n"
@@ -612,6 +673,7 @@ static NSString *const STAGE_XRAY_JS = @""
 "  window.__workshopSendInput = (spec) => {\n"
 "    if (!spec || typeof spec !== 'object') return;\n"
 "    if (spec.kind === 'option') { window.__workshopSetOption(!!spec.down); return; }\n"
+"    if (spec.kind === 'inspectMode') { window.__workshopSetInspectMode(!!spec.on); return; }\n"
 "    if (spec.kind === 'domSnapshot') { emitDomSnap(); return; }\n"
 "    if (spec.kind === 'semanticClick' || spec.kind === 'semanticType') {\n"
 "      const hit = resolveSemantic(spec);\n"
@@ -701,6 +763,7 @@ static const int64_t ESCAPE_WAIT_MS = 600;
 @property bool loadPending; // a page was asked for and its load hasn't started, so the one on screen is on its way out
 @property bool closed;
 @property bool pinMode;
+@property bool inspectMode;
 @property bool catchesEscape; // the stage fills the window: an Esc that the page has no use for goes back
 @property NSHashTable<NSEvent *> *escapes; // those that WebKit still has
 @property uint64_t escapesSent, escapesAnswered;
@@ -714,7 +777,7 @@ static NSMutableDictionary<NSString *, NSString *> *g_stage_owned_origin;
 static NSMutableDictionary<NSString *, NSNumber *> *g_stage_zoom;
 static NSMutableArray<NSArray *> *g_stage_events;
 static id g_flags_monitor;
-static bool g_option_down;
+static bool g_shift_down;
 
 static NSString *stage_key(uint64_t host, uint32_t slot) { return [NSString stringWithFormat:@"%llu/%u", host, slot]; }
 
@@ -782,7 +845,7 @@ static void stage_install_scripts(WKUserContentController *ucc, NSString *schedJ
 
 - (void)webView:(WKWebView *)w decidePolicyForNavigationAction:(WKNavigationAction *)action decisionHandler:(void (^)(WKNavigationActionPolicy))handler {
     (void)w;
-    if (self.pinMode && action.navigationType == WKNavigationTypeLinkActivated) {
+    if ((self.pinMode || self.inspectMode) && action.navigationType == WKNavigationTypeLinkActivated) {
         handler(WKNavigationActionPolicyCancel);
         return;
     }
@@ -890,6 +953,7 @@ static void stage_install_scripts(WKUserContentController *ucc, NSString *schedJ
         } else if ([body containsString:@"\"kind\":\"semanticResult\""] || [body containsString:@"\"kind\":\"masterClick\""] || [body containsString:@"\"kind\":\"domSummary\""]) {
             [self emit:STAGE_SEMANTIC text:body];
         } else {
+            if ([body containsString:@"\"kind\":\"inspectMode\""]) self.inspectMode = [body containsString:@"\"on\":true"];
             [self emit:STAGE_XRAY text:body];
         }
     }
@@ -900,6 +964,7 @@ static void stage_install_scripts(WKUserContentController *ucc, NSString *schedJ
     (void)n;
     // Every navigation counts, the page's own too: Blood sets the trust tier from the URL it hears here.
     if (self.closed || self.loadPending) return;
+    if (self.inspectMode) shell_page_run(self, workshop_world(), @"() => { if (window.__workshopSetInspectMode) window.__workshopSetInspectMode(true); }", @[], nil);
     [self emit:STAGE_LOADED text:self.URL.absoluteString ?: @""];
 }
 
@@ -925,7 +990,7 @@ static void stage_install_scripts(WKUserContentController *ucc, NSString *schedJ
 }
 @end
 
-static void stage_broadcast_option(bool down) {
+static void stage_broadcast_xray_key(bool down) {
     NSString *js = down ? @"() => { if (window.__workshopSetOption) window.__workshopSetOption(true); }"
                         : @"() => { if (window.__workshopSetOption) window.__workshopSetOption(false); }";
     for (ShellStage *stage in g_stages.allValues) {
@@ -934,18 +999,24 @@ static void stage_broadcast_option(bool down) {
     }
 }
 
+// Bare Shift only (no Cmd/Ctrl/Option) so X-Ray never collides with Voice/Hex on Option or ⇧⌘ shortcuts.
+static bool stage_is_bare_shift(NSEventModifierFlags flags) {
+    NSEventModifierFlags stdMods = flags & (NSEventModifierFlagShift | NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagCommand);
+    return stdMods == NSEventModifierFlagShift;
+}
+
 static bool stage_handle_flags_changed(NSEventModifierFlags flags) {
-    bool down = (flags & NSEventModifierFlagOption) != 0;
-    if (down == g_option_down) return false;
-    g_option_down = down;
+    bool down = stage_is_bare_shift(flags);
+    if (down == g_shift_down) return false;
+    g_shift_down = down;
     if (!g_stages.count) return false;
-    stage_broadcast_option(down);
+    stage_broadcast_xray_key(down);
     return true;
 }
 
 static void stage_sync_flags_monitor(void) {
     if (g_stages.count > 0 && !g_flags_monitor) {
-        g_option_down = (NSEvent.modifierFlags & NSEventModifierFlagOption) != 0;
+        g_shift_down = stage_is_bare_shift(NSEvent.modifierFlags);
         g_flags_monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskFlagsChanged handler:^NSEvent *(NSEvent *e) {
             stage_handle_flags_changed(e.modifierFlags);
             return e;
@@ -953,7 +1024,7 @@ static void stage_sync_flags_monitor(void) {
     } else if (g_stages.count == 0 && g_flags_monitor) {
         [NSEvent removeMonitor:g_flags_monitor];
         g_flags_monitor = nil;
-        g_option_down = false;
+        g_shift_down = false;
     }
 }
 
@@ -1172,6 +1243,15 @@ void shell_stage_set_pin_mode(uint64_t host, uint32_t slot, uint64_t on) {
     stage.pinMode = (on != 0);
     NSString *js = stage.pinMode ? @"() => { if (window.__workshopSetPinMode) window.__workshopSetPinMode(true); }"
                                  : @"() => { if (window.__workshopSetPinMode) window.__workshopSetPinMode(false); }";
+    shell_page_run(stage, workshop_world(), js, @[], nil);
+}
+
+void shell_stage_set_inspect_mode(uint64_t host, uint32_t slot, uint64_t on) {
+    ShellStage *stage = g_stages[stage_key(host, slot)];
+    if (!stage) return;
+    stage.inspectMode = (on != 0);
+    NSString *js = stage.inspectMode ? @"() => { if (window.__workshopSetInspectMode) window.__workshopSetInspectMode(true); }"
+                                     : @"() => { if (window.__workshopSetInspectMode) window.__workshopSetInspectMode(false); }";
     shell_page_run(stage, workshop_world(), js, @[], nil);
 }
 

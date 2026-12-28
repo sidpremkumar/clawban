@@ -12,7 +12,7 @@ pub enum JumpAction {
     ViewMissionProof { board_id: base.Id<base.of.Board>, mission_id: base.Id<base.of.Mission>, title: str, stage: str, ac_id: str, capsule_id: str }
     SwitchWorld { id: data.WorldId }, SplitPersona { persona: str }, InspectRoute { method: str, route: str }
     OpenUrl { url: str }, OpenRepo { path: str }, PickRepo, OpenAddress, DelayResponse { ms: u64 }
-    CompareWithBase, ToggleTimeStrip, TogglePinMode, ToggleHttpMode
+    CompareWithBase, ToggleTimeStrip, TogglePinMode, ToggleInspectMode, ToggleHttpMode
     OpenInspector { tab: Inspector }, CloseSurface, StopWorld { id: data.WorldId }, FilterAgents
     OpenWorkshopGuide, SetupWorkshopWithAgent
 }
@@ -258,7 +258,7 @@ priv fn contextual_workshop_actions(ctx: JumpContext) -> Vec<JumpResult> {
         JumpResult { category: "Action", title: "Find Agent", subtitle: "List agents across boards", badge: "Agents", score: 72, action: .FilterAgents }
         JumpResult { category: "Action", title: "Open repository…", subtitle: "Pick a repository folder for Workshop", score: 70, action: .PickRepo }
         JumpResult { category: "Action", title: "Open Address…", subtitle: "Edit target URL", shortcut: "⌘L", score: 69, action: .OpenAddress }
-        JumpResult { category: "Guide", title: "Workshop & X-Ray guide", subtitle: "Interactive tutorial for Workshop setup, Option X-Ray, and checks", badge: "Tutorial", score: 68, action: .OpenWorkshopGuide }
+        JumpResult { category: "Guide", title: "Workshop & X-Ray guide", subtitle: "Interactive tutorial for Workshop setup, X-Ray traces, and checks", badge: "Tutorial", score: 68, action: .OpenWorkshopGuide }
         JumpResult { category: "Action", title: "Set up Workshop & X-Ray with agent", subtitle: "Agentic setup: configure .clawban/workshop.json and OpenTelemetry X-Ray", badge: "Agent", score: 68, action: .SetupWorkshopWithAgent }
     ]
     if ctx.on_workshop && ctx.can_back {
@@ -271,6 +271,7 @@ priv fn contextual_workshop_actions(ctx: JumpContext) -> Vec<JumpResult> {
         out.push(JumpResult { category: "Action", title: "Compare versions", subtitle: "Two or three versions of the app, side by side", shortcut: "⇧⌘M", badge: "Compare", score: 73, action: .CompareWithBase })
     }
     if ctx.is_web_surface && ctx.has_target {
+        out.push(JumpResult { category: "Action", title: "Inspect traces", subtitle: "Hover any element to trace, click to pin (or hold ⇧)", shortcut: "⇧⌘X", badge: "Trace", score: 71, action: .ToggleInspectMode })
         out.push(JumpResult { category: "Action", title: "Point at something", subtitle: "Picks one thing in the app for a check", shortcut: "⇧⌘P", badge: "Pin", score: 71, action: .TogglePinMode })
     }
     if ctx.has_target {
