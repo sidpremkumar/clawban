@@ -81,6 +81,17 @@ pub fn Toolbar.new(at: ui.Id) -> Toolbar { Toolbar { at } }
 /// The button for pull requests, whose list opens under it.
 pub fn Toolbar.pulls_id(b: Toolbar) -> ui.Id { b.at.child("pulls") }
 
+/// The filter field, for the keyboard.
+pub fn Toolbar.filter_id(b: Toolbar) -> ui.Id { b.at.child("filter").child("field").child("text") }
+
+/// Selects what is in the filter and moves the keyboard to it, when the board shows one.
+pub fn Toolbar.focus_filter<Msg>(mut b: Toolbar, mut cmds: ui.Cmds<Msg>) {
+    let .Some(tools) = b.tools else { return }
+    if !b.has_filter(tools) { return }
+    b.filter.select_all()
+    cmds.focus(b.filter_id())
+}
+
 /// Another board starts without a filter.
 pub fn Toolbar.clear(mut b: Toolbar) { b.filter = ui.TextField {} }
 

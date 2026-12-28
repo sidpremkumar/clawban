@@ -362,3 +362,49 @@ test "the labels for a right click in the board's list are read, and what came g
     r.came(.Fresh { n, it: .Ok(data.Held { read: labels.clone(), revision: 1, page: .Named([data.Named { id: "docs", name: "docs" }]) }) })
     assert r.a.window.cards.labels.is_empty() && r.a.toasts.is_empty()
 }
+
+test "Command+F focuses and selects the board's filter, closes open lists, and stays off away from cards or under a sheet" {
+    let r = on_board()
+    let filter = r.a.window.cards.screen.bar.filter_id()
+    let focus_filter: fn(mut Rig) = { mut r =>
+        let cmds = ui.Cmds.new<Msg>()
+        shell.App.update(mut r.a, .Do { it: .Filter }, mut cmds)
+        let to = hands.focuses(mut cmds)
+        r.hear(.Minute)
+        for id in to { r.w.input_with(mut r.a, .Focus { id }, shown, heard) }
+    }
+    assert flags(shell.App.menus(r.a), "Filter Cards") == .Some("e")
+    focus_filter(mut r)
+    assert r.w.focused() == filter
+    r.w.input_with(mut r.a, .Commit { text: "pier" }, shown, heard)
+    r.hear(.Minute)
+    assert r.lane_of(21) == "To Do" && r.lane_of(9) == ""
+    // Open a board list, then hit ⌘F again: the list closes and the existing filter text is selected to replace.
+    r.hear(.Cards { what: .Next(.Press { what: .Cards { of: .Open } }) })
+    assert r.a.window.cards.screen.list.is_open()
+    focus_filter(mut r)
+    assert !r.a.window.cards.screen.list.is_open() && r.w.focused() == filter
+    r.w.input_with(mut r.a, .Commit { text: "lamps" }, shown, heard)
+    r.hear(.Minute)
+    assert r.lane_of(9) == "To Do" && r.lane_of(21) == ""
+    // Escape clears the filter and hands the keyboard back to the board.
+    r.presses_key(.Escape)
+    assert r.lane_of(21) == "To Do" && r.lane_of(9) == "To Do" && r.w.focused() != filter
+    // Under Settings or the Clawban bar, Filter Cards is disabled and leaves the sheet open.
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+    r.hear(.Do { it: .Settings })
+    assert flags(shell.App.menus(r.a), "Filter Cards") == .Some("")
+    focus_filter(mut r)
+    assert r.a.window.prefs.is_open() && r.w.focused() != filter
+    r.hear(.Prefs { what: .Close })
+    r.hear(.Do { it: .Clawban })
+    assert flags(shell.App.menus(r.a), "Filter Cards") == .Some("")
+    focus_filter(mut r)
+    assert r.a.window.command.bar.is_open() && r.w.focused() != filter
+    r.hear(.Command { what: .Close })
+    // Away from cards (Inbox or Home), Filter Cards is disabled too.
+    r.hear(.Cards { what: .Tools(.Press { what: .Inbox }) })
+    assert flags(shell.App.menus(r.a), "Filter Cards") == .Some("")
+    r.hear(.Do { it: .Home })
+    assert flags(shell.App.menus(r.a), "Filter Cards") == .Some("")
+}

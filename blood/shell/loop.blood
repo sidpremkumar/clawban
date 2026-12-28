@@ -154,11 +154,20 @@ priv fn Loop.send_to<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + 
 
 /// What the user picked from a menu, with its shortcut too, is a step of their own, like a click.
 fn Loop.hear_pick<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, move msg: Msg) needs { ui.WindowHost, Native } {
+    let was: Vec<ui.Id> = [p.scene.focused() for p in l.panes]
     for p in mut l.panes {
         p.left = true
         p.select.clear(p.shell.host_handle())
     }
     l.send(msg)
+    for i in 0..l.panes.len() {
+        if i >= was.len() { break }
+        let now = l.panes[i].scene.focused()
+        if !now.is_none() && (now != was[i] || l.panes[i].scene.field_route(now).is_some()) {
+            let host = l.panes[i].shell.host_handle()
+            if host != 0 && Native.typing(host) == 1 { Native.select_focus(host) }
+        }
+    }
 }
 
 /// Hands the app a message, as if a view had sent it.
