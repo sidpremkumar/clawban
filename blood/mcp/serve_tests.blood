@@ -132,7 +132,7 @@ priv fn asks(what: str, folder: files.Folder, stage: Shared<std.sync.Mutex<Stage
 
 /// Runs the server until its engine is gone, and says what somebody else heard from it meanwhile.
 priv fn heard(what: str, limits: Limits, stage: Shared<std.sync.Mutex<Stage>>) -> Vec<(str, str, str)> needs { Host, files.Notes } fails { std.sys.IoError, files.Failed, data.Refused } {
-    provide { outside.AppleHashes, Played(stage), Tried(stage), Noted(stage) } {
+    provide { std.Log.Null, outside.AppleHashes, Played(stage), Tried(stage), Noted(stage) } {
         let hashes: Vec<str> = [std.text.to_hex(outside.Hashes.sha256(std.bytes.of_str(token))) for token in ["pane-token", "soon", "as-user", "as-clawban"]]
         Shared.with_mutex(stage) { mut s => s.hashes = hashes.clone() }
         let dir = std.r#test.TempDir.new_in("/tmp", "mcp")?

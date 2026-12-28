@@ -23,6 +23,10 @@ Package {
         Dep { name: "web", source: .Path { path: "../../web" }, caps: [.Clock, .Net], allow_ffi: true }
         Dep { name: "work", source: .Path { path: "../../work" }, caps: [.Clock, .Env, .Fs, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "rex", source: .Path { path: "../../rex" }, caps: [.Clock, .Fs, .Random], allow_ffi: true }
+        // Spans go to an OTLP collector only when `OTEL_EXPORTER_OTLP_ENDPOINT` names one, as Workshop does for a World.
+        Dep { name: "log", source: .Blood, caps: [.Clock, .Env, .Fs, .Stdio] }
+        Dep { name: "log.otlp", source: .Blood, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
     ffi: Ffi { symbols: ["engine_*", "CC_SHA256"] }
 }

@@ -61,7 +61,7 @@ test "the window can be in sight with nothing to look at in it, and its coming w
 }
 
 test "only the app says what the user looks at, only the MCP server reads it over the socket, and it ends with the app" {
-    provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
+    provide { std.Log.Null, std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?
@@ -101,7 +101,7 @@ test "only the app says what the user looks at, only the MCP server reads it ove
 }
 
 test "an agent has the app show a place, and hears it when Clawban isn't open or nothing really happens" {
-    provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
+    provide { std.Log.Null, std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?
@@ -134,7 +134,7 @@ test "an agent has the app show a place, and hears it when Clawban isn't open or
 }
 
 test "clawban_navigate jumps the active window cleanly, allows voice proposals, respects dry-run, and writes nothing to disk" {
-    provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
+    provide { std.Log.Null, std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?
@@ -181,7 +181,7 @@ test "voice model and TTS voice settings only accept values from the closed allo
 }
 
 test "over the socket a proposal is refused before the engine asks anybody outside, also a key, which never comes to the owner" {
-    provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
+    provide { std.Log.Null, std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?
@@ -223,7 +223,7 @@ priv fn knows_app(mut b: Bench, listener: std.os.Fd, agent: std.os.Fd, desk: Des
 }
 
 test "an app that hung up after a call is there until it is away for long" {
-    provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
+    provide { std.Log.Null, std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?
@@ -281,7 +281,7 @@ priv fn hears_wish(mut b: Bench, listener: std.os.Fd, desk: Desk, back: std.sync
 }
 
 test "what is wished of an app that has just come or is about to waits until it listens, and reaches it once, but not much later" {
-    provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
+    provide { std.Log.Null, std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
         for (before, is_late, want) in [(true, false, "1, told nothing"), (false, false, "1, told nothing"), (false, true, "0, told false")] {
             let at: Place = place()?
             defer Place.close(move at)

@@ -76,7 +76,7 @@ fn Bench.ask(mut b: Bench, listener: std.os.Fd, fd: std.os.Fd, move call: data.C
 fn is_refused(reply: data.Reply, start: str) -> bool { if reply is .Refused(why) { why.why.starts_with(start) } else { false } }
 
 test "an answer is on the disk, and whoever waits hears what changed" {
-    provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
+    provide { std.Log.Null, std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?
@@ -101,7 +101,7 @@ test "an answer is on the disk, and whoever waits hears what changed" {
 }
 
 test "nobody but the app speaks for the user, whatever it says it is" {
-    provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
+    provide { std.Log.Null, std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?
@@ -127,7 +127,7 @@ test "nobody but the app speaks for the user, whatever it says it is" {
 }
 
 test "the rules hear who asks just as the MCP server says it, and nobody else gets that far" {
-    provide { std.sys.Host, TitleRules, Syncs, Missions(.Hears), Plain, files.NoNotes, OnThisMac, Ahead, Stranger, Quiet, NoBearers } {
+    provide { std.Log.Null, std.sys.Host, TitleRules, Syncs, Missions(.Hears), Plain, files.NoNotes, OnThisMac, Ahead, Stranger, Quiet, NoBearers } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?
@@ -151,7 +151,7 @@ test "the rules hear who asks just as the MCP server says it, and nobody else ge
 }
 
 test "who speaks before the engine did is hung up on without a word" {
-    provide { std.sys.Host, Titles, From(.Some(.App)), Quiet, NoBearers } {
+    provide { std.Log.Null, std.sys.Host, Titles, From(.Some(.App)), Quiet, NoBearers } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?
@@ -164,7 +164,7 @@ test "who speaks before the engine did is hung up on without a word" {
 }
 
 test "garbage, half a line and another version stop nobody else" {
-    provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
+    provide { std.Log.Null, std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?
@@ -194,7 +194,7 @@ fn Bench.end(mut b: Bench, fd: std.os.Fd) -> u64 needs { Serves } fails { std.sy
 }
 
 test "one that takes no answers is hung up on, and one that says nothing between two calls is not" {
-    provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } { provide { std.sys.Clock.Test } {
+    provide { std.Log.Null, std.sys.Host, Titles, Stranger, Quiet, NoBearers } { provide { std.sys.Clock.Test } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?
@@ -227,7 +227,7 @@ test "one that takes no answers is hung up on, and one that says nothing between
 const LIMIT_NS: u64 = 5 * SECOND_NS
 
 test "with 5,000 cards a page and a saved change are soon there (timed)" {
-    provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
+    provide { std.Log.Null, std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?
@@ -266,7 +266,7 @@ layer Keeps(state: Shared<std.sync.Mutex<Vec<str>>>): Outside {
 test "a message goes out right after the change it comes from, and the engine wakes for the next try" {
     let state: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
     defer Shared.release_mutex<Vec<str>>(move state)
-    provide { std.sys.Host, Titles, Stranger, Keeps(state), NoBearers } { provide { std.sys.Clock.Test } {
+    provide { std.Log.Null, std.sys.Host, Titles, Stranger, Keeps(state), NoBearers } { provide { std.sys.Clock.Test } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?
@@ -296,7 +296,7 @@ layer SetsUpHeard(state: Shared<std.sync.Mutex<Vec<str>>>): Outside {
 test "in a dry run the app's own look asks no service, and the button in Settings still does" {
     let state: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
     defer Shared.release_mutex<Vec<str>>(move state)
-    provide { std.sys.Host, Titles, Stranger, SetsUpHeard(state), NoBearers } { provide { std.sys.Clock.Test } {
+    provide { std.Log.Null, std.sys.Host, Titles, Stranger, SetsUpHeard(state), NoBearers } { provide { std.sys.Clock.Test } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?
@@ -327,7 +327,7 @@ layer Full: std.sys.Unix {
 fn full() -> std.sys.IoError { std.sys.IoError { kind: .Other { code: 24 }, path: "" } }
 
 test "while there is no room for a connection the engine rests, and lets it in afterwards" {
-    provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
+    provide { std.Log.Null, std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?
@@ -344,4 +344,31 @@ test "while there is no room for a connection the engine rests, and lets it in a
             assert b.ask(at.listener, fd, .Hello { build: "7" })? is .Hello { .. }
         }
     }
+}
+
+test "what the app asks and reads is a span of its kind, with where it is done and nothing it carries" {
+    let buf: log.Ring.Buffer = log.Ring.Buffer.new(64)
+    defer buf.close()
+    provide { std.Log.Null, std.sys.Host, Titles, Stranger, Quiet, NoBearers } { provide { log.Ring(buf) } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
+        let app: std.os.Fd = b.joined(at.listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move app)
+        assert b.ask(at.listener, app, .Hello { build: "7" })? is .Hello { .. }
+        assert b.ask(at.listener, app, .Act(asking("a", "Words of the user")))? is .Did(_)
+        assert b.ask(at.listener, app, .Read(.Boards))? is .Page(_)
+    } }
+    let ended: Vec<log.OwnedRecord> = buf.snapshot().filter({ r => r.kind is .SpanEnd })
+    let names: Vec<str> = [r.msg.clone() for r in ended]
+    assert names.contains("engine.act Card.Edit") && names.contains("engine.read Boards")
+    // What a span says of itself stands at its beginning.
+    let act: log.OwnedRecord = buf.snapshot().find({ r => (r.kind is .SpanBegin) && r.msg == "engine.act Card.Edit" }) ?? { assert false; return }
+    assert field_of(act, "code.file.path") == SERVE_FILE && field_of(act, "code.function.name") == "engine.Server.act" && field_of(act, "clawban.commands") == "Card.Edit"
+    assert !buf.snapshot().any({ r => r.msg.contains("Words") || r.fields.any({ f => f.value is .Str(v) && v.contains("Words") }) })
+}
+
+priv fn field_of(r: log.OwnedRecord, key: str) -> str {
+    for f in r.fields { if f.key == key && f.value is .Str(v) { return v.clone() } }
+    ""
 }

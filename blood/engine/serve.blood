@@ -67,7 +67,7 @@ pub struct Server {
     priv wishes: u64 = 0, priv granted: Vec<(u64, Result<bool, outside.Failed>)> = []
 }
 
-pub bundle Serves = { Rules, Saves, files.Notes, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, Who, Outside, Bearers, Zone }
+pub bundle Serves = { Rules, Saves, files.Notes, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, Who, Outside, Bearers, Zone, std.Log }
 
 pub fn Server.new(move owner: Owner, build: str) -> Server needs { std.sys.Clock } {
     Server { owner, build: build.clone(), guests: Map.new(), alone_ms: uptime_ms(), has_quit: false }
@@ -259,10 +259,12 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
             if what is .Chat { thread, .. } && guest.peer.program != .Some(.App) && !is_heard(s.owner.boards.value, thread) { return say(mut hub, id, .Refused(data.Refused { why: NO_CHAT }), false) }
             if what is .WorkshopScoped(q) { return s.workshop_asked(mut hub, id, q) }
             if s.reads(mut hub, id, what) { return }
+            let span: std.log.Span = read_span(what)
             let page: data.Reply = try {
                 let known: data.Page = with_html(s.owner.home, s.owner.read(what)?)?
                 .Page(if guest.peer.program == .Some(.App) { s.owner.with_requests(known) } else { known })
             } catch { why => .Refused(why) }
+            span.end()
             say(mut hub, id, page, false)
         }
         .News { engine, after, wait_ms } => {
@@ -321,7 +323,9 @@ priv fn Server.act(mut s: Server, mut hub: Hub, came: Vec<(u64, data.Ask)>) need
     for (_, ask) in acts { asks.push(ask.clone()) }
     // Saved before now: this is asked again, and what was done outside is over, or ended with the engine before this one.
     let is_old: Vec<bool> = [ask.command.takes_long() && s.owner.boards.value.changes.any({ c => c.value.id == ask.change }) for ask in asks]
+    let span: std.log.Span = acts_span(asks)
     let Done { answers, after } = s.owner.act_all(asks, at)
+    span.end()
     for i in 0..acts.len() {
         let ask: data.Ask = asks[i].clone()
         if answers[i] is .Ok(saved) && !ask.change.is_empty() && s.goes_on(after, ask.change) {

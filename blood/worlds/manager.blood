@@ -58,6 +58,7 @@ pub fn reconcile_after_crash(previous: Vec<data.WorldSummary>, reason: str) -> V
             next.state = .Invalid
             next.pid = 0
             next.url = ""
+            next.app = ""
             next.front_door_port = 0
             next.auth_token = ""
             next.proxy_flows = []
@@ -74,7 +75,7 @@ pub fn reconcile_after_crash(previous: Vec<data.WorldSummary>, reason: str) -> V
 }
 
 /// One process of a World that is still up.
-priv struct StepProcess { name: str, handle: u64, pid: u32, port: u16 }
+priv struct StepProcess { name: str, handle: u64, pid: u32, port: u16, is_app: bool = false }
 
 priv struct WorldEntry {
     summary: data.WorldSummary
@@ -215,6 +216,7 @@ priv fn Manager.fail_entry(mut m: Manager, idx: u64, err: str) needs { outside.W
     if m.entries[idx].otel_handle is .Some(oh) { OtelService.stop(oh); m.entries[idx].otel_handle = .None }
     m.entries[idx].stop_posthog()
     let _ = m.entries[idx].stop_procs(100)
+    m.entries[idx].summary.app = ""
     m.entries[idx].summary.state = .Invalid; m.entries[idx].summary.url = ""; m.entries[idx].summary.front_door_port = 0
     m.entries[idx].summary.auth_token = ""; m.entries[idx].summary.otel_port = 0; m.entries[idx].summary.otel_spans = []
     m.entries[idx].summary.error = err.clone()
@@ -234,9 +236,10 @@ priv fn Manager.spawn_current_step(mut m: Manager, idx: u64) needs { outside.Wor
     m.entries[idx].summary.step = step.name.clone(); m.entries[idx].summary.progress = (m.entries[idx].step_index + 1).to_u32(); m.entries[idx].summary.port = port
     match (try outside.Worlds.spawn(m.entries[idx].ports.spawn_of(step, place, env, posthog_env_vars(m.entries[idx].summary.posthog_port)))) {
         .Ok(proc) => {
-            m.entries[idx].procs.push(StepProcess { name: step.name.clone(), handle: proc.handle, pid: proc.pid, port })
+            let is_app = data.is_app_step(m.entries[idx].ordered_steps, m.entries[idx].step_index)
+            m.entries[idx].procs.push(StepProcess { name: step.name.clone(), handle: proc.handle, pid: proc.pid, port, is_app })
             m.entries[idx].summary.pid = proc.pid; m.entries[idx].summary.error = ""
-            m.entries[idx].summary.state = if data.is_server_step(m.entries[idx].ordered_steps, m.entries[idx].step_index) { .Ready } else { .Prepared }
+            m.entries[idx].summary.state = if is_app || data.is_server_step(m.entries[idx].ordered_steps, m.entries[idx].step_index) { .Ready } else { .Prepared }
             let (prog, tot) = (m.entries[idx].summary.progress, m.entries[idx].summary.total_steps)
             push_world_log(mut m.log_seq, mut m.entries[idx].summary, "system", "Starting step $prog/$tot: ${step.name}")
         }
@@ -257,6 +260,13 @@ priv fn Manager.advance(mut m: Manager, idx: u64) needs { outside.Worlds, ProxyS
         m.entries[idx].stop_posthog()
         m.entries[idx].summary.state = .Passed; m.entries[idx].summary.pid = 0; m.entries[idx].summary.port = 0; m.entries[idx].summary.otel_port = 0
         push_world_log(mut m.log_seq, mut m.entries[idx].summary, "system", "Passed: every step exited 0 (${elapsed_ms} ms)")
+        return
+    }
+    m.entries[idx].summary.app = m.entries[idx].procs.find({ p => p.is_app }).map({ move p => p.name }) ?? ""
+    // An app has no page: it is up in its own window, and the World is live without a front door.
+    if data.page_step(m.entries[idx].ordered_steps).is_none() && m.entries[idx].procs.find({ p => p.is_app }) is .Some(app) {
+        m.entries[idx].summary.step = app.name.clone(); m.entries[idx].summary.pid = app.pid; m.entries[idx].summary.port = app.port; m.entries[idx].summary.state = .Live
+        push_world_log(mut m.log_seq, mut m.entries[idx].summary, "system", "Ready: app '${app.name}' is up in its own window as pid ${app.pid} (${elapsed_ms} ms)")
         return
     }
     // The page's server; the last one that is up when the page's step ended by itself.
@@ -296,6 +306,12 @@ priv fn Manager.poll_procs(mut m: Manager, idx: u64, wait_ms: u64) -> bool needs
     }
     let .Some((at, code)) = ended else { return changed }
     let (name, handle) = (m.entries[idx].procs[at].name.clone(), m.entries[idx].procs[at].handle)
+    // Whoever quits an app that is up is done with the World.
+    if code == 0 && m.entries[idx].procs[at].is_app && (m.entries[idx].summary.state is .Live) {
+        let id = m.entries[idx].summary.id.clone()
+        let _ = m.teardown(id, 500, "Stopped", "App '$name' quit, so the World stopped")
+        return true
+    }
     let is_current = (m.entries[idx].summary.state is .Prepared | .Ready) && at + 1 == m.entries[idx].procs.len()
     if is_current && code == 0 && ends_well(m.entries[idx].ordered_steps[m.entries[idx].step_index]) {
         let _ = (try outside.Worlds.step(.Stop { handle, grace_ms: 100 })).is_ok()
@@ -320,6 +336,14 @@ priv fn Manager.probe_current(mut m: Manager, idx: u64) -> bool needs { outside.
     let at = m.entries[idx].procs.len() - 1
     let (name, pid, port) = (m.entries[idx].procs[at].name.clone(), m.entries[idx].procs[at].pid, m.entries[idx].procs[at].port)
     let step = m.entries[idx].ordered_steps[m.entries[idx].step_index].clone()
+    // An app that asks for no probe has started once it stayed up for a moment: an exit before that is read with its output.
+    if step.kind == .Some(.App) && step.ready_path.is_empty() {
+        if std.sys.Clock.now() < m.entries[idx].step_started_ns + data.APP_SETTLE_MS * 1_000_000 { return false }
+        push_world_log(mut m.log_seq, mut m.entries[idx].summary, "system", "App '$name' is up as pid $pid")
+        m.advance(idx)
+        m.sync_pgids()
+        return true
+    }
     let before = m.entries[idx].last_probe.clone()
     // A server that took the connection gets longer to answer: a page may take a while to render.
     let is_slow = before is .Some(b) && b.pid_alive && b.status == 0 && !b.refused
@@ -504,6 +528,8 @@ pub fn Manager.tick(mut m: Manager, wait_ms: u64 = 20) -> bool needs { outside.W
         let limit_ns = m.idle_timeout_ms * 1_000_000
         let idle_ids: Vec<data.WorldId> = []
         for e in m.entries {
+            // A native app in a window of its own has no web requests, so it would look idle while someone uses it: it stops when it is quit.
+            if !e.summary.app.is_empty() { continue }
             if (e.summary.state is .Live) && e.last_active_ns > 0 && now >= e.last_active_ns + limit_ns {
                 idle_ids.push(e.summary.id.clone())
             }
@@ -545,7 +571,7 @@ priv fn Manager.teardown(mut m: Manager, id: data.WorldId, grace_ms: u64, step_l
     m.entries[idx].stop_posthog()
     m.entries[idx].otel_token = ""; m.entries[idx].otel_ring.clear()
     let orphans = m.entries[idx].stop_procs(grace_ms)
-    m.entries[idx].summary.url = ""
+    m.entries[idx].summary.url = ""; m.entries[idx].summary.app = ""
     m.entries[idx].summary.front_door_port = 0; m.entries[idx].summary.auth_token = ""; m.entries[idx].summary.otel_port = 0; m.entries[idx].summary.otel_spans = []
     m.entries[idx].summary.state = .Suspended; m.entries[idx].summary.step = step_label.clone(); m.entries[idx].summary.error = ""
     push_world_log(mut m.log_seq, mut m.entries[idx].summary, "system", "$msg_prefix ($orphans orphan PIDs, 0 front-door sockets).")

@@ -102,7 +102,7 @@ test "an engine whose app is gone ends half a minute later by itself, with a new
             let b: Begun = begun("7") catch { why => { std.test.fail_msg(why.why); return } }
             let is_kept: bool = std.sys.Fs.exists("$copy/image.png") ?? false
             let begins: u64 = Shared.with_mutex(night) { mut n => n.now }
-            let is_good: bool = provide { engine.InStore(b.place, b.held) } { (try b.server.serve(mut b.hub, b.listener, b.desk)).is_ok() }
+            let is_good: bool = provide { std.Log.Null, engine.InStore(b.place, b.held) } { (try b.server.serve(mut b.hub, b.listener, b.desk)).is_ok() }
             let took: u64 = (Shared.with_mutex(night) { mut n => n.now } - begins) / MS
             b.release()
             let boards = kept_at(home)?.value

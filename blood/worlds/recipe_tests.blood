@@ -156,6 +156,52 @@ test "a server has 60 seconds by default, and any server that ends takes the Wor
     } }
 }
 
+test "an app is live in its own window once it stayed up, without a front door, and quitting it stops the World" {
+    let ws = Shared.new_mutex<outside.WorldsState>(outside.WorldsState {})
+    defer Shared.release_mutex<outside.WorldsState>(move ws)
+    let ps = Shared.new_mutex<FakeProxyState>(FakeProxyState {})
+    defer Shared.release_mutex<FakeProxyState>(move ps)
+    let os = Shared.new_mutex<FakeOtelState>(FakeOtelState {})
+    defer Shared.release_mutex<FakeOtelState>(move os)
+    provide { std.sys.Host } { provide { std.sys.Clock.Test, Native, outside.FakeWorlds(ws), FakeProxy(ps), FakeOtel(os) } {
+        let m = Manager.new()
+        let id = data.WorldId.new("w-app")
+        let steps: Vec<data.BootStep> = [
+            data.BootStep { name: "pack", command: "pack", kind: .Some(.Command) }
+            data.BootStep { name: "clawban", command: "Clawban.app/Contents/MacOS/clawban", kind: .Some(.App), depends_on: ["pack"] }
+        ]
+        assert data.page_step(steps).is_none() && data.is_app_step(steps, 1) && !data.is_server_step(steps, 1) && data.recipe_problem(steps).is_none()
+        assert data.recipe_problem([data.BootStep { primary: true, ..steps[1].clone() }]) == .Some("Boot step 'clawban' is marked primary, but it is an app. Only a server has a page to open.")
+        m.approve_repo("/r", steps)
+        Shared.with_mutex(ws) { mut s => s.polls.insert(1, [outside.WorldPoll { exited: .Some(0) }]) }
+
+        let _ = m.request_boot(id, "/r", "/w", "/w", steps)
+        assert m.tick(0) && m.summaries()[0].status() == "Waiting for clawban"
+        // Not yet: an app that ends at once never counts as started.
+        assert !m.tick(0) && m.summaries()[0].state == .Ready
+        std.sys.Clock.Test.advance(std.time.Duration { ns: (data.APP_SETTLE_MS * 1_000_000).to_i64() })
+        assert m.tick(0)
+        let live = m.summaries()[0].clone()
+        assert live.state == .Live && live.app == "clawban" && live.url.is_empty() && live.front_door_port == 0 && live.pid > 0 && live.otel_port > 0
+        assert live.logs.any({ l => l.text.starts_with("Ready: app 'clawban' is up in its own window as pid ") })
+        Shared.with_mutex(ws) { mut s =>
+            // Workshop's OTLP receiver reaches the app as for a server.
+            assert s.spawned[1].env.any({ e => e.0 == "OTEL_EXPORTER_OTLP_ENDPOINT" && e.1 == "http://127.0.0.1:${live.otel_port}" })
+            s.polls.insert(2, [outside.WorldPoll { exited: .Some(0) }])
+        }
+        // The user quit it.
+        assert m.tick(0)
+        let after = m.summaries()[0].clone()
+        assert after.state == .Suspended && after.app.is_empty() && after.error.is_empty() && after.logs.any({ l => l.text.starts_with("App 'clawban' quit, so the World stopped") })
+        assert Shared.with_mutex(ps) { mut s => s.started.is_empty() }
+
+        // One that ends before it settled failed.
+        let _ = m.request_boot(id, "/r", "/w", "/w", steps)
+        Shared.with_mutex(ws) { mut s => s.polls.insert(3, [outside.WorldPoll { exited: .Some(0) }]); s.polls.insert(4, [outside.WorldPoll { exited: .Some(0) }]) }
+        assert m.tick(0) && m.tick(0) && m.summaries()[0].state == .Invalid && m.summaries()[0].error == "Step 'clawban' exited with status 0."
+    } }
+}
+
 /// Stands in for bun in the home folder: it serves what its env file and its steps gave it.
 const FAKE_BUN: str = r#"#!/usr/bin/python3
 import http.server, os, sys
@@ -249,4 +295,30 @@ test "the last words of a program that ends at once are told before its end, eac
             assert early == 0
         }
     }
+}
+
+@derive(std.Json) priv struct TrackedRecipe { steps: Vec<data.BootStep> = [] }
+
+test "Clawban's own recipe gives its app a short data folder of its own and a HOME inside the worktree, both of which a development build's engine needs" {
+    provide { std.sys.Host } {
+        let recipe = std.json.decode<TrackedRecipe>(std.sys.Fs.read_text("../.clawban/workshop.json")?)?
+        assert data.recipe_problem(recipe.steps) is .None
+        let script = ""
+        for s in recipe.steps { if s.kind == .Some(.App) && s.depends_on == ["pack"] { script = s.args[s.args.len() - 1].clone() } }
+        // The data folder holds the engine's socket, and a worktree's path is too long for one, so it has a short folder of its own.
+        assert script.starts_with("data=/tmp/clawban-workshop-$$(printf %s \"$$PWD\" | cksum | cut -d' ' -f1) && mkdir -p \"$$data\" build/workshop/user ")
+        assert script.contains("CLAWBAN_HOME=\"$$data\" ") && script.contains(" HOME=\"$$PWD/build/workshop/user\" ")
+    }
+}
+
+test "an app beside a server has a port of its own, which its ready_path is probed on, and not the page's" {
+    provide { std.sys.Host, Native } { provide { LiveWorlds("/tmp") } {
+        let steps: Vec<data.BootStep> = [
+            data.BootStep { name: "web", command: "/bin/true", ready_path: "/", kind: .Some(.Server) }
+            data.BootStep { name: "desk", command: "/bin/true", ready_path: "/up", kind: .Some(.App) }
+        ]
+        let ports = allocate_ports(steps)?
+        assert ports.named.len() == 2 && ports.page > 0
+        assert ports.port_of(steps[0]) == ports.page && ports.port_of(steps[1]) != ports.page
+    } }
 }

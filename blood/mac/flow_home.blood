@@ -6,15 +6,46 @@ namespace mac
 const CAUGHT_UP: str = "caught-up"
 const UNDO: str = "undo-caught-up"
 
+/// Header actions on Home's right-hand Still Going panel (board topology graph or inline agent chat).
+@derive(Copy, Eq) pub enum HomeChatIn { Back, Close, OpenBoard, OpenFull }
+
+/// Live agent chat opened inline inside Home's right panel from a clicked graph node.
+@derive(Eq) struct HomeChat {
+    board: base.Id<base.of.Board>
+    thread: base.TextId<base.of.Thread>
+    title: str
+    who: str
+    place: str
+    folder: Option<str> = .None
+    runtime: data.Runtime = .T3
+    card: Option<base.Id<base.of.Card>> = .None
+    mission: Option<base.Id<base.of.Mission>> = .None
+    tab: Option<screens.captain.Tab> = .None
+}
+
 /// What Home needs of the window besides its own state.
 struct AtHome {
     screen: screens.home.Home
+    /// Embedded single-board Agent Topology Graph shown in Home's right panel when a "Still Going" board is picked.
+    graph: screens.graph.Graph
+    /// Fresh thread read order ids requested by Refresh inside Home's embedded graph.
+    refreshes: Vec<u64> = []
+    /// Live agent chat opened inline inside Home's right panel from a clicked graph node.
+    chat: Option<HomeChat> = .None
     /// When the user last did something in the window, so that Home knows how long they were away.
     touched: base.Moment = base.Moment { ms: 0 }
     toast: Option<u64> = .None
 }
 
-fn AtHome.new(at: ui.Id) -> AtHome { AtHome { screen: screens.home.Home.new(at.child("rest").child("middle").child("home").child("all")) } }
+fn AtHome.new(at: ui.Id) -> AtHome {
+    let screen = screens.home.Home.new(at.child("rest").child("middle").child("home").child("all"))
+    let graph = screens.graph.Graph.new(
+        screen.desk_id().child("going").child("graph").child("all"),
+        ui.key("mac").child("home_graph_over").child("all"),
+    )
+    graph.embedded = true
+    AtHome { screen, graph }
+}
 
 /// The user looks again at a window that may have waited long.
 priv fn is_back(msg: Msg) -> bool { msg is .Front { is: true } | .Reopened | .Chat { it: .Seen { seen: true } } }
@@ -23,10 +54,23 @@ priv fn is_back(msg: Msg) -> bool { msg is .Front { is: true } | .Reopened | .Ch
 priv fn is_by_hand(msg: Msg) -> bool {
     match msg {
         .Home { what } => !(what is .Sure { .. })
-        .Do { .. } | .Side { .. } | .Bridge { .. } | .Cards { .. } | .Card { .. } | .Panel { .. } | .Missions { .. } | .Inbox { .. } | .Pulls { .. } | .Queue { .. } | .Prefs { .. } | .Workshop { .. } | .Graph { .. } | .Command { .. } | .Voice { .. } | .Took { .. } | .Clicked { .. } | .Chat { it: .Typed { .. } } | .Front { .. } | .Closed => true
+        .HomeGraph { .. } | .HomeChat { .. } | .Do { .. } | .Side { .. } | .Bridge { .. } | .Cards { .. } | .Card { .. } | .Panel { .. } | .Missions { .. } | .Inbox { .. } | .Pulls { .. } | .Queue { .. } | .Prefs { .. } | .Workshop { .. } | .Graph { .. } | .Command { .. } | .Voice { .. } | .Took { .. } | .Clicked { .. } | .Chat { it: .Typed { .. } } | .Front { .. } | .Closed => true
         _ => false
     }
 }
+
+/// True while Home is showing an embedded board graph in its right panel (not an inline chat).
+fn Window.shows_home_graph(w: Window) -> bool {
+    w.side.on is .Home && w.home.screen.is_split() && w.home.screen.shows_going() && w.home.chat.is_none()
+}
+
+/// The live agent chat open inline in Home's right panel, if any.
+fn Window.home_talk(w: Window) -> Option<HomeChat> {
+    if w.side.on is .Home && w.home.screen.is_split() && w.home.screen.shows_going() { w.home.chat.clone() } else { .None }
+}
+
+/// View id where Home's inline chat mounts `talk` and `foot`.
+fn Window.home_chat_room(w: Window) -> ui.Id { w.home.screen.desk_id().child("going").child("chat").child("room") }
 
 /// After each message, with where the window was before it. Home opens what happened only as the user comes to it, and never closes it
 /// because the window came to the front.
@@ -47,6 +91,12 @@ fn Mac.heed_home(mut a: Mac, msg: Msg, was: sidebar.On, mut cmds: ui.Cmds<Msg>) 
                 a.window.owes(.Home, n)
             }
             .Show(place) => a.window.leaves_home(place)
+            .InspectGoing { board } => {
+                a.window.home.chat = .None
+                a.window.home.graph.selected = .None
+                a.window.home.graph.hovered = .None
+                a.window.home.graph.on(.SelectProject(.Some(board)), mut ui.Cmds.new<screens.graph.In>())
+            }
             .TryInWorkshop(target) => a.try_from_home(target, mut cmds)
             .Caught => {
                 let toast = kit.Toast { mood: .Success, title: "You're caught up", detail: "What comes next shows here as new.", actions: [kit.ToastAction { name: UNDO, label: "Undo" }], key: CAUGHT_UP, stays: true }
@@ -62,6 +112,117 @@ fn Mac.heed_home(mut a: Mac, msg: Msg, was: sidebar.On, mut cmds: ui.Cmds<Msg>) 
             .AddProject => a.make(true, "", mut cmds)
             .Tour => a.window.tour.to = true
             .Say { text } => a.window.chats.asks.push(.Say { text: text.clone() })
+        }
+    }
+    if a.window.home.screen.picked_going is .Some(bid) {
+        if a.window.home.graph.project != .Some(bid) {
+            a.window.home.chat = .None
+            a.window.home.graph.on(.SelectProject(.Some(bid)), mut ui.Cmds.new<screens.graph.In>())
+        }
+        if a.window.home.chat is .Some(hc) && hc.board != bid { a.window.home.chat = .None }
+    } else {
+        a.window.home.chat = .None
+        if a.window.home.graph.project.is_some() {
+            a.window.home.graph.on(.SelectProject(.None), mut ui.Cmds.new<screens.graph.In>())
+        }
+    }
+    a.window.home.graph.apart = a.window.home.screen.apart.clone()
+    a.window.home.graph.less_motion = a.window.cards.screen.board.less_motion
+    a.window.home.graph.look(now, a.window.shows_home_graph())
+    for out in std.mem.replace(mut a.window.home.graph.outs, []) {
+        match out {
+            .Open(target) => a.window.opens_from_home_graph(target)
+            .Do { n, command } => {
+                a.window.act(command.clone())
+                a.window.owes(.HomeGraph, n)
+            }
+            .RefreshThreads => {
+                a.window.home.refreshes.push(a.window.asks_anew(.Importable { from: .Threads { project: .None }, board: .None }))
+                a.window.home.refreshes.push(a.window.asks_anew(.Sources(.Threads { project: .None })))
+            }
+            .AddProject => a.make(true, "", mut cmds)
+            .AddCard { board } => if !a.window.is_asked() { a.make_session_for(board, .None, "", mut cmds) }
+            .Say { text } => a.window.chats.asks.push(.Say { text: text.clone() })
+        }
+    }
+}
+
+/// Opens a clicked node from Home's embedded right-panel graph as an inline live chat on Home,
+/// falling back to the board/card only when the node has no live chat thread yet.
+priv fn Window.opens_from_home_graph(mut w: Window, target: screens.graph.NodeTarget) {
+    match target {
+        .Overview => ()
+        .Captain { board } => {
+            if w.home.graph.board_page(board) is .Some(bp) && bp.board.captain is .Some(cap) {
+                let runs_in = runtime_of(bp.board.captain)
+                w.home.chat = .Some(HomeChat {
+                    board, thread: cap.value.thread_id.clone(), title: "Captain", who: "The captain"
+                    place: "captain ${board.text()}", folder: folder_of(bp.board, runs_in, false), runtime: runs_in
+                    tab: .Some(.Chat)
+                })
+            } else {
+                w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)))
+            }
+        }
+        .Minion { board } => {
+            if w.home.graph.board_page(board) is .Some(bp) && bp.board.minion is .Some(min) {
+                let runs_in = runtime_of(bp.board.minion)
+                w.home.chat = .Some(HomeChat {
+                    board, thread: min.value.thread_id.clone(), title: "Minion", who: "The minion"
+                    place: "minion ${board.text()}", folder: folder_of(bp.board, runs_in, false), runtime: runs_in
+                    tab: .Some(.Minion)
+                })
+            } else {
+                w.heads(.Some(.Board(board)), .Some(.Tab(.Minion)))
+            }
+        }
+        .MissionMate { board, mission } => {
+            if w.home.graph.mission_row(board, mission) is .Some(row) && row.mission.mate is .Some(mate) {
+                let runs_in = runtime_of(row.mission.mate)
+                let folder: Option<str> = if w.home.graph.board_page(board) is .Some(bp) { folder_of(bp.board, runs_in, false) } else { .None }
+                w.home.chat = .Some(HomeChat {
+                    board, thread: mate.value.thread_id.clone(), title: row.mission.title.clone(), who: "The mission's mate"
+                    place: "mission ${mission.text()}", folder, runtime: runs_in
+                    mission: .Some(mission), tab: .Some(.Chat)
+                })
+            } else {
+                w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))
+            }
+        }
+        .CardChat { board, card } => {
+            let found: Option<data.CardRow> = if w.home.graph.board_page(board) is .Some(bp) {
+                bp.cards.find({ c => c.id == card })
+            } else { .None }
+            let row = if found.is_some() { found } else { w.boards.agents.find({ c => c.id == card }) }
+            if row is .Some(c) && c.thread is .Some(thread) {
+                let runs_in = c.runtime ?? .T3
+                let folder: Option<str> = if w.home.graph.board_page(board) is .Some(bp) { folder_of(bp.board, runs_in, true) } else { .None }
+                if c.finished_at.is_some() { w.sees(card) }
+                w.home.chat = .Some(HomeChat {
+                    board, thread: thread.clone(), title: c.title.clone(), who: "The agent"
+                    place: "card ${card.text()}", folder, runtime: runs_in, card: .Some(card)
+                })
+            } else {
+                w.heads(.Some(.Card(card)), .Some(.Agent(card)))
+            }
+        }
+        .CardDetail { card, .. } => w.heads(.Some(.Card(card)))
+        .Thread { thread, linked_card, .. } => {
+            let board_opt: Option<base.Id<base.of.Board>> = if w.home.screen.picked_going.is_some() {
+                w.home.screen.picked_going
+            } else if linked_card is .Some(cid) && w.boards.agents.find({ c => c.id == cid }) is .Some(c) {
+                .Some(c.board)
+            } else { .None }
+            if board_opt is .Some(board) {
+                let folder: Option<str> = if w.home.graph.board_page(board) is .Some(bp) { folder_of(bp.board, .T3, true) } else { .None }
+                let title = w.home.graph.thread_title(thread)
+                let place = if linked_card is .Some(cid) { "card ${cid.text()}" } else { "" }
+                w.home.chat = .Some(HomeChat {
+                    board, thread: thread.clone(), title, who: "T3 thread", place, folder, runtime: .T3, card: linked_card
+                })
+            } else {
+                w.show_thread(thread)
+            }
         }
     }
 }
@@ -153,15 +314,124 @@ fn Mac.on_home(mut a: Mac, what: screens.home.In, mut cmds: ui.Cmds<Msg>) {
     kit.hand_on(mut cmds, { move what => Msg.Home { what: move what } }) { mut asked => a.window.home.screen.on(what.clone(), mut asked) }
 }
 
+fn Mac.on_home_graph(mut a: Mac, move what: screens.graph.In, mut cmds: ui.Cmds<Msg>) {
+    kit.give(move what, mut cmds, { move what => Msg.HomeGraph { what: move what } }) { move what, mut asked =>
+        a.window.home.graph.on(move what, mut asked)
+    }
+}
+
+fn Mac.on_home_chat(mut a: Mac, what: HomeChatIn, mut cmds: ui.Cmds<Msg>) {
+    match what {
+        .Back => a.window.home.chat = .None
+        .Close => {
+            a.window.home.chat = .None
+            a.on_home(.CloseGoing, mut cmds)
+        }
+        .OpenBoard => if a.window.home.screen.picked_going is .Some(board) {
+            a.window.heads(.Some(.Board(board)))
+        }
+        .OpenFull => if a.window.home.chat is .Some(hc) {
+            if hc.card is .Some(card) {
+                a.window.heads(.Some(.Card(card)), .Some(.Agent(card)))
+            } else if hc.mission is .Some(mission) {
+                a.window.heads(.Some(.Board(hc.board)), .Some(.Tab(.Chat)), .Some((hc.board, mission)))
+            } else if hc.tab is .Some(tab) {
+                a.window.heads(.Some(.Board(hc.board)), .Some(.Tab(tab)))
+            } else {
+                a.window.show_thread(hc.thread)
+            }
+        }
+    }
+}
+
+/// Returns true when Home's embedded graph handles an unread thread-source error inline instead of raising a modal toast.
+fn Window.home_graph_misses(mut w: Window, it: data.Unread) -> bool {
+    if !w.shows_home_graph() { return false }
+    w.home.graph.misses(it.read, in_one(refusal(it.why)))
+}
+
 /// What the engine's threads brought, of which Home takes its pages, also while it is hidden: then it is there at once.
 fn Window.home_takes(mut w: Window, came: Came) {
-    let it = match came { .Page { it } => it, .Fresh { it: .Ok(it), .. } => it, _ => return }
-    if it.page is .Missions(page) { if it.read is .Missions(board) { w.home.screen.take_missions(board, page) }; return }
-    // An inbox of one board isn't all of them.
-    if it.page is .Inbox(_) && it.read != .Inbox(.None) { return }
-    w.home.screen.take(it.page)
+    match came {
+        .Page { it } => {
+            w.home.graph.take(it.read, it.page)
+            if it.page is .Missions(page) { if it.read is .Missions(board) { w.home.screen.take_missions(board, page) }; return }
+            // An inbox of one board isn't all of them.
+            if it.page is .Inbox(_) && it.read != .Inbox(.None) { return }
+            w.home.screen.take(it.page)
+        }
+        .Unread { it } => { let _ = w.home.graph.misses(it.read, in_one(refusal(it.why))) }
+        .Fresh { n, it } => {
+            if w.home.refreshes.contains(n) {
+                w.home.refreshes.retain({ one => one != n })
+                match it {
+                    .Ok(held) => w.home.graph.take(held.read, held.page)
+                    .Err(why) => { let _ = w.home.graph.misses(.Importable { from: .Threads { project: .None }, board: .None }, in_one(refusal(why))) }
+                }
+            }
+            if it is .Ok(held) {
+                if held.page is .Missions(page) { if held.read is .Missions(board) { w.home.screen.take_missions(board, page) }; return }
+                if held.page is .Inbox(_) && held.read != .Inbox(.None) { return }
+                w.home.screen.take(held.page)
+            }
+        }
+        _ => ()
+    }
 }
 
 fn draw_home(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
-    v.scope("home", { move what: screens.home.In => Msg.Home { what: move what } }) { mut v => screens.home.draw(mut v, "all", w.home.screen, t) }
+    v.col("home", ui.Box.fill()) { mut v =>
+        screens.home.draw_with(mut v, "all", w.home.screen, t, { move what => Msg.Home { what: move what } }) { mut v =>
+            draw_home_going(w, t, mut v)
+        }
+    }
+}
+
+priv fn draw_home_going(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    let .Some(board) = w.home.screen.picked_going else { return }
+    let board_name = w.home.graph.board_name(board)
+    let title = if board_name != "" { board_name.clone() } else { "Board" }
+    v.col("going", ui.Box.fill()) { mut v =>
+        if w.home.chat is .Some(hc) {
+            v.col("chat", ui.Box.fill()) { mut v =>
+                v.describe(0, "${hc.title} chat")
+                v.key(.Escape, ui.Mods {}, .HomeChat { what: .Back })
+                v.row("bar", ui.Box { w: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 9.0) }) { mut v =>
+                    kit.button(mut v, "back", "Back to graph", kit.ButtonLook { kind: .Bare, icon: "chevron.left", tip: "Back to $title topology" }, t, .HomeChat { what: .Back })
+                    v.col("lead", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                        kit.one_line(mut v, "title", hc.title, t.strong(mut v, .Body, .Text))
+                        kit.one_line(mut v, "sub", "$title · ${hc.who}", t.words(mut v, .Meta, .TextFaint))
+                    }
+                    let open_label = if hc.card.is_some() || hc.mission.is_some() || hc.tab.is_some() { "Open on board" } else { "Open in T3" }
+                    kit.button(mut v, "open-full", open_label.clone(), kit.ButtonLook { kind: .Bare, icon: "arrow.up.forward.square", tip: open_label }, t, .HomeChat { what: .OpenFull })
+                    kit.icon_button(mut v, "close", "Close right panel", "xmark", kit.ButtonLook { tip: "Close panel" }, t, .HomeChat { what: .Close })
+                }
+                kit.rule(mut v, "rule", t)
+                v.col("room", ui.Box.fill()) { mut v => draw_room(mut v, w, t) }
+            }
+            return
+        }
+        v.key(.Escape, ui.Mods {}, .HomeChat { what: .Close })
+        v.row("bar", ui.Box { w: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 9.0) }) { mut v =>
+            if w.home.screen.icons.view_of().find_index({ one => one.0 == board }) is .Some(i) {
+                kit.board_icon(mut v, "icon", w.home.screen.icons[i].1, t.scaled(15.0), t.color(.TextDim))
+            }
+            v.col("lead", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                kit.one_line(mut v, "title", title, t.strong(mut v, .Body, .Text))
+                kit.one_line(mut v, "sub", "Agent Topology · click a node to open its chat", t.words(mut v, .Meta, .TextFaint))
+            }
+            kit.button(mut v, "open-board", "Open board", kit.ButtonLook { kind: .Bare, icon: "arrow.up.forward.square", tip: "Open $title board" }, t, .HomeChat { what: .OpenBoard })
+            kit.icon_button(mut v, "close", "Close graph", "xmark", kit.ButtonLook { tip: "Close graph" }, t, .HomeChat { what: .Close })
+        }
+        kit.rule(mut v, "rule", t)
+        v.scope("graph", { move what: screens.graph.In => Msg.HomeGraph { what: move what } }) { mut v =>
+            screens.graph.draw(mut v, "all", w.home.graph, t)
+        }
+    }
+}
+
+fn draw_home_graph_over(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    v.scope("home_graph_over", { move what: screens.graph.In => Msg.HomeGraph { what: move what } }) { mut v =>
+        screens.graph.draw_over(mut v, "all", w.home.graph, t)
+    }
 }

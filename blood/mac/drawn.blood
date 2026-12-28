@@ -84,7 +84,7 @@ fn Window.lay_drawn(mut w: Window, look: kit.Palette, t: kit.Theme) {
 }
 
 /// Whether the chat is in sight. A workbench folds it away and leaves it as it is.
-fn Window.shows_drawn(w: Window) -> bool { w.chats.thread.is_some() && (w.pull_talk().is_some() || !w.missions.screen.hides_chat()) }
+fn Window.shows_drawn(w: Window) -> bool { w.chats.thread.is_some() && (w.home_talk().is_some() || w.harbour_talk().is_some() || w.pull_talk().is_some() || !w.missions.screen.hides_chat()) }
 
 /// The user pressed something on the frame of what `item` drew.
 fn Window.press_drawn(mut w: Window, item: str, what: kit.WebPress) {
@@ -97,7 +97,7 @@ fn Window.press_drawn(mut w: Window, item: str, what: kit.WebPress) {
 /// Does what the pages gave out, and tells them of the board that the chat is on.
 fn Window.heed_drawn(mut w: Window) {
     if w.chats.pages.all.is_empty() { return }
-    let board: Option<data.BoardPage> = if w.page is .Some((page, _)) && w.pull_talk().is_none() { .Some(page.clone()) } else { .None }
+    let board: Option<data.BoardPage> = if w.home_talk() is .Some(hc) { w.home.graph.board_page(hc.board) } else if w.page is .Some((page, _)) && w.pull_talk().is_none() { .Some(page.clone()) } else { .None }
     w.chats.pages.cards.on_board(board, w.side.now, w.cards.zone)
     for out in std.mem.replace(mut w.chats.pages.cards.outs, []) {
         match out {

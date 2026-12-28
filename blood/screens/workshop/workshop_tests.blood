@@ -1150,6 +1150,24 @@ test "running X-Ray setup over an already-Ready live stage keeps the live app vi
     assert r.w.surfaces().len == 1 && r.w.surfaces()[0].slot_id == 42
 }
 
+test "an app in a window of its own ends agentic setup once it is up, stands on the stage with its pid, and keeps the Inspector" {
+    let r = rig(1280.0, 900.0)
+    r.on(.StartAgentSetup { repo: "/work/ferry", goal: .Full })
+    let id = data.WorldId.new("w-local-app")
+    let steps: Vec<data.BootStep> = [data.BootStep { name: "ferry", command: "/bin/sh", args: ["-c", "exec ferry"], kind: .Some(.App) }]
+    r.a.s.prompt_approval(id, "/work/ferry", "/work/ferry", "/work", steps, "main")
+    r.on(.ApproveBoot)
+    assert r.a.s.setup.phase is .Booting
+    r.a.s.outs.clear()
+    let app = data.WorldSummary { id: id.clone(), repo: "/work/ferry", worktree: "/work/ferry", branch: "main", state: .Live, app: "ferry", pid: 4242 }
+    r.a.s.apply_page(data.WorkshopPage { health: .Running { pid: 10, restarts: 0 }, approved_repos: ["/work/ferry"], worlds: [app] })
+    assert r.a.s.setup.phase is .Done && !r.a.s.setup.auto_learn
+    assert !r.a.s.outs.any({ o => o is .StartLearn { .. } | .ProbeLearn { .. } })
+    r.a.s.setup.phase = .Idle
+    r.step()
+    assert r.says("ferry is open in its own window") && r.says("pid 4242") && r.says("Inspector")
+}
+
 test "World switcher tracks all active live and booting worlds past 4 items, supports Stop all, and reuse_world clears stale stage on booting switch" {
     let r = rig(1280.0, 900.0)
     let worlds: Vec<data.WorldSummary> = [

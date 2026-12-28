@@ -25,6 +25,11 @@ Tracks Workshop stages S1–S12 on `feat/workshop` independently of `blood/docs/
   server when it has a `ready_path` or is the last one, and that last one is also done when it has no `ready_path` and exits 0.
 - Steps run one after another. The World is `Live` once every step is done, and any server that ends takes it down. A recipe of only commands ends
   as `Passed`; a Capsule refuses such a recipe, as it checks HTTP answers.
+- An `app` is a program with windows of its own, such as a Mac app. It is started once it stayed up for two seconds, or once its
+  `ready_path` answers on its `PORT` when it has one, and it stays up like a server. It has no page: a World of only commands and apps is
+  `Live` without a front door, and its stage says that the app is open in its own window and lists the spans it sends Workshop's OTLP
+  receiver. Stopping the World quits it, and quitting it stops the World; an app that ends with another status, or before it started, fails
+  it. A Capsule refuses a recipe with an app. Clawban's own recipe, `.clawban/workshop.json` at the top of the repository, is one.
 - `primary`: the server whose page opens. Without one, it is the last server.
 - Every server gets a port of its own as `PORT`. `args` and `env` values may use `$PORT` and `${STEP_<NAME>_PORT}`; the latter are in every step's
   environment too.

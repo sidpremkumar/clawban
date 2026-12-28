@@ -1,0 +1,20 @@
+{
+  "steps": [
+    {
+      "name": "pack",
+      "kind": "command",
+      "command": "/bin/bash",
+      "args": ["pack/pack.sh", "build/workshop/Clawban.app"],
+      "cwd": "blood",
+      "env": [{ "key": "PACK_ID", "value": "dev.clawban.blood.workshop" }]
+    },
+    {
+      "name": "clawban",
+      "kind": "app",
+      "command": "/bin/sh",
+      "args": ["-c", "data=/tmp/clawban-workshop-$(printf %s \"$PWD\" | cksum | cut -d' ' -f1) && mkdir -p \"$data\" build/workshop/user && CLAWBAN_HOME=\"$data\" HOME=\"$PWD/build/workshop/user\" exec build/workshop/Clawban.app/Contents/MacOS/clawban"],
+      "cwd": "blood",
+      "depends_on": ["pack"]
+    }
+  ]
+}

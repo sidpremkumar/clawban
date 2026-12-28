@@ -22,6 +22,8 @@ priv fn bad(why: str) -> Malformed { Malformed { status: .Bad, why: why.clone() 
 @derive(Eq, Show) pub struct Head {
     pub method: str, pub path: str, pub query: str = "", pub host: str = "", pub has_origin: bool = false, pub authorization: str = ""
     pub body_length: u64 = 0, pub length: u64
+    /// The W3C trace context of whoever called, as a Workshop World sends it: its tool call becomes a span of that trace.
+    pub traceparent: Option<std.log.SpanContext> = .None
 }
 
 /// Reads the head of a request from what has arrived so far; `.None` when it isn't all there yet. The first `looked_at` bytes were there
@@ -52,6 +54,8 @@ pub fn Head.read(bytes: [u8], looked_at: u64) -> Option<Head> fails { Malformed 
             "content-length" => head.body_length = body_length(value)?
             "host" => { head.host = std.text.lower(value) }
             "authorization" => { head.authorization = value }
+            // One that can't be read is no trace, and no reason to refuse the call.
+            "traceparent" => { head.traceparent = std.log.SpanContext.parse_traceparent(std.bytes.of_str(value)) }
             _ => continue
         }
         // Two programs could each go by another one of them.
