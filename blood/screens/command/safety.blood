@@ -7,6 +7,8 @@ pub struct CardDraftOpts {
     pub notes: str = ""
     pub prefer_agent: bool = false
     pub is_raw_title: bool = false
+    /// True when staging a no-match card offer ("Make this a card?" / "Create card").
+    pub is_offer: bool = false
 }
 
 /// Editable card-creation details attached to a card draft so the bar can show clickable board/column pickers and a Start Agent handoff.
@@ -377,8 +379,9 @@ pub fn Known.card_draft(
     } else {
         "Adds the card “$title”$in_col. No agent starts.$ticket"
     }
+    let button: str = if opts.is_offer { "Create card" } else { "Add Card" }
     .Draft(Draft {
-        to: project, effect, button: "Add Card"
+        to: project, effect, button
         command: .Card(.Add { board: id, cards: [data.CardDraft { title: title.clone(), column, local_only: false, edits }] })
         card: .Some(CardDraftSpec { board: id, column, title, notes, prefer_agent })
     })
