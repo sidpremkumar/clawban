@@ -266,3 +266,21 @@ print("OTEL_CAP_SENT")
         }
     }
 }
+
+test "spans as Blood's own OTLP exporter sends them, gzipped protobuf, keep their SQL, file and function" {
+    let ctx = std.log.SpanContext { trace_id: std.log.TraceId.from_u64s(0x0123_4567_89ab_cdef, 0x0fed_cba9_8765_4321) ?? { assert false; return }, span_id: std.log.SpanId.from_u64(0x1122_3344_5566_7788) ?? { assert false; return }, flags: 1 }
+    let fields: Vec<log.OwnedField> = [
+        log.OwnedField.str("code.file.path", "blood/engine/serve.blood"), log.OwnedField.str("code.function.name", "engine.Server.act")
+        log.OwnedField.str("db.query.text", "SELECT title FROM projection_threads WHERE thread_id = 'made-up-thread'"), log.OwnedField.uint("code.line.number", 330)
+    ]
+    let span = log.OwnedRecord { kind: .SpanEnd, level: .Info, target: "engine", ts_ns: 1_700_000_000_000_000_000, ctx: .Some(ctx), parent_id: .None, msg: "engine.act Card.Edit", fields, duration_ns: 2_500_000, status: .Ok }
+    let body: Vec<u8> = log.otlp.encode_traces("clawban-engine", [span])
+    let zipped: Vec<u8> = std.compress.gzip.compress(body[..])
+    zipped.push(3)
+    let ring = OtelRing.new()
+    let got = ingest_otlp(zipped[..], keys.Redactor.new(), mut ring) ?? { assert false; return }
+    assert got.len() == 1 && got[0].name == "engine.act Card.Edit" && got[0].trace_id == "0123456789abcdef0fedcba987654321" && got[0].span_id == "1122334455667788"
+    assert got[0].file_line == "blood/engine/serve.blood:330" && got[0].symbol == "engine.Server.act" && got[0].table == "projection_threads"
+    assert got[0].normalized_sql.starts_with("SELECT title FROM projection_threads WHERE thread_id = ") && !got[0].normalized_sql.contains("made-up-thread")
+    assert got[0].duration_ms > 2.4 && got[0].duration_ms < 2.6
+}

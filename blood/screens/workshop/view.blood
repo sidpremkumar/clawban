@@ -63,7 +63,7 @@ pub fn draw_world_bar_inner(mut v: ui.View<In>, key: str, s: Screen, show_title:
         v.space()
         let (live_n, boot_n) = s.active_world_counts()
         let active_n = live_n + boot_n
-        if s.has_target() || !s.selected_branch.is_empty() || !s.card_title.is_empty() || active_n > 0 {
+        if s.has_target() || s.current_app().is_some() || !s.selected_branch.is_empty() || !s.card_title.is_empty() || active_n > 0 {
             let count_tag = if active_n > 1 { " ($active_n)" } else { "" }
             let lbl = "${world_target_label(s)}$count_tag ▾"
             let url_tip = if !s.web.url.is_empty() { "$lbl — ${s.web.url} (⌘L for address)" } else if !s.card_title.is_empty() { "${s.card_title} · $lbl (⌘L for address)" } else { "$lbl — switch app, person or view (⌘L)" }
@@ -75,7 +75,7 @@ pub fn draw_world_bar_inner(mut v: ui.View<In>, key: str, s: Screen, show_title:
             kit.button(mut v, "tier", "● ${s.web.tier.plain()}", kit.ButtonLook { kind: .Bare, tint: .Some(tier_tint(s.web.tier, t)), on: .Some(s.bar_menu is .Permissions), tip: tier_tip }, t, .ToggleBarMenu { menu: .Permissions })
         }
         kit.button(mut v, "jump", "Clawban", kit.ButtonLook { kind: .Bare, shortcut: "⌘K", tip: "Go anywhere, ask, or say what to do (⌘K)" }, t, .OpenTransient { what: .Jump })
-        if s.has_target() || !(s.inspector is .None) {
+        if s.has_target() || s.current_app().is_some() || !(s.inspector is .None) {
             let open = !(s.inspector is .None)
             let next_tab = if open { Inspector.None } else { s.last_inspector }
             kit.button(mut v, "inspector_toggle", "Inspector", kit.ButtonLook { kind: .Plain, on: .Some(open), tint: if open { .Some(t.shade(.Cyan)) } else { .None }, icon: "sidebar.right", tip: "Toggle Inspector drawer" }, t, .ToggleInspector { tab: next_tab })
@@ -157,7 +157,7 @@ priv fn draw_stage_body(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
         return
     }
     match s.web.status {
-        .Empty => if s.shows_setup_stage() { draw_setup_stage(mut v, s, t) } else { draw_empty_state(mut v, s, t) }
+        .Empty => if s.current_app() is .Some(w) { draw_app_stage(mut v, w, t) } else if s.shows_setup_stage() { draw_setup_stage(mut v, s, t) } else { draw_empty_state(mut v, s, t) }
         .Failed { why } => {
             kit.empty_state(mut v, "failed", .Failed, "exclamationmark.triangle", "Stage could not load", why, t) { mut v =>
                 kit.button(mut v, "retry", "Try Again", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)) }, t, .Reload)
@@ -170,6 +170,44 @@ priv fn draw_stage_body(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
                 v.col("stage_wrap", ui.Box.fill()) { mut v =>
                     v.surface("stage", s.slot, .Fill, .Fill)
                 }
+            }
+        }
+    }
+}
+
+/// The most spans the stage of an app lists, the newest first.
+const APP_SPANS: u64 = 12
+
+/// A World whose app has windows of its own: what runs, and what it traced, since there is no page to point at.
+priv fn draw_app_stage(mut v: ui.View<In>, w: data.WorldSummary, t: kit.Theme) {
+    v.col("app_stage", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_MD, pad: ui.Insets.all(24.0) }) { mut v =>
+        v.describe(0, "An app that is open in its own window, and the spans it sent")
+        v.row("app_head", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+            kit.symbol(mut v, "app_icon", "macwindow", t.scaled(22.0), t.color(.TextDim))
+            v.col("app_titles", ui.Box { w: .Fill, gap: kit.SPACE_XS }) { mut v =>
+                v.text("app_title", "${w.app} is open in its own window", t.strong(mut v, .Title, .Text))
+                v.text("app_sub", "pid ${w.pid}. Stopping this World quits it, and quitting it stops the World.", t.words(mut v, .Meta, .TextDim))
+            }
+            kit.button(mut v, "app_stop", "Stop this app", kit.ButtonLook { kind: .Danger, icon: "stop.fill" }, t, .StopWorld { id: w.id.clone() })
+        }
+        kit.rule(mut v, "app_rule", t, .Hairline)
+        v.text("app_xray", "X-Ray · ${w.otel_received} batches · ${w.otel_spans.len()} recent spans", t.words(mut v, .Micro, .TextFaint))
+        if w.otel_spans.is_empty() {
+            let why = if w.otel_received == 0 { "No spans yet. They come when the app sends OTLP to OTEL_EXPORTER_OTLP_ENDPOINT, which Workshop sets for it." } else { "The app sent spans that Workshop couldn't read." }
+            v.text_box("app_xray_none", why, .Fill, .Hug, t.words(mut v, .Meta, .TextDim))
+        }
+        let n = w.otel_spans.len()
+        for k in 0..std.num.min(n, APP_SPANS) {
+            let sp = w.otel_spans[n - 1 - k].clone()
+            v.col("app_sp_$k", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                v.row("app_sp_${k}_hdr", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_XS }) { mut v =>
+                    let label = if !sp.table.is_empty() { "SQL · ${sp.table}" } else if !sp.route.is_empty() { "${sp.name} · ${sp.route}" } else { sp.name.clone() }
+                    v.text("app_sp_${k}_name", label, t.strong(mut v, .Meta, if sp.normalized_sql.is_empty() { .Text } else { .Green }))
+                    v.space()
+                    v.text("app_sp_${k}_ms", format_ms_tenths(sp.duration_ms), t.words(mut v, .Mono, .TextDim))
+                }
+                if !sp.normalized_sql.is_empty() { v.text("app_sp_${k}_sql", sp.normalized_sql, t.words(mut v, .Mono, .Green)) }
+                if !sp.file_line.is_empty() { v.text("app_sp_${k}_fl", if sp.symbol.is_empty() { sp.file_line.clone() } else { "${sp.file_line} · ${sp.symbol}" }, t.words(mut v, .Mono, .TextDim)) }
             }
         }
     }

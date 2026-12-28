@@ -59,3 +59,13 @@ test "an answer says how long it is" {
     assert text.starts_with("HTTP/1.1 403 Forbidden\r\n") && text.contains("Content-Length: ${body.len()}\r\n") && text.ends_with("\r\n\r\n$body")
     assert error(.Unavailable, "").starts_with("HTTP/1.1 503 Service Unavailable\r\n") && answer(.Fine, "{}").starts_with("HTTP/1.1 200 OK\r\n")
 }
+
+test "a caller's traceparent is read, and one that can't be is no trace and no refusal" {
+    let parent: str = "00-0123456789abcdef0fedcba987654321-1122334455667788-01"
+    let traced: Head = head_of("POST /call HTTP/1.1\r\nHost: 127.0.0.1:80\r\ntraceparent: $parent\r\nContent-Length: 2\r\n\r\n{}")? ?? fail Malformed { status: .Bad, why: "no head" }
+    let .Some(ctx) = traced.traceparent else { assert false; return }
+    assert ctx.trace_id.to_hex() == "0123456789abcdef0fedcba987654321" && ctx.span_id.to_hex() == "1122334455667788" && ctx.is_sampled()
+    let broken: Head = head_of("POST /call HTTP/1.1\r\nHost: 127.0.0.1:80\r\nTraceparent: 00-zz-1-01\r\nContent-Length: 2\r\n\r\n{}")? ?? fail Malformed { status: .Bad, why: "no head" }
+    assert broken.traceparent.is_none() && broken.path == "/call"
+    assert (try head_of("POST /call HTTP/1.1\r\nHost: 127.0.0.1:80\r\ntraceparent: $parent\r\ntraceparent: $parent\r\n\r\n")) is .Err(_)
+}

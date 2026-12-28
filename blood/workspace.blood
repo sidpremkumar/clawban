@@ -91,5 +91,11 @@ Workspace {
         "workshop",
         "workshop/main",
     ]
+    // What the engine's OTLP exporter (`log.otlp` over `http`) passes on to the packages it is made of.
+    grants: [
+        Grant { via: ["log.otlp", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
     toolchain: "0.0.24"
 }

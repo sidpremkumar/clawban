@@ -42,9 +42,13 @@ pub fn WorldState.label(state: WorldState) -> str {
 @derive(std.Json, Eq, Show)
 pub struct EnvVar { pub key: str, pub value: str }
 
-/// What a boot step does: a server stays up and answers HTTP, a command runs to its end and passes on exit 0.
+/// What a boot step does: a server stays up and answers HTTP, a command runs to its end and passes on exit 0, and an app is a
+/// program with windows of its own, such as a Mac app, that stays up beside Workshop instead of in its stage.
 @derive(std.Json, Copy, Eq, Show) @std.Json(rename_all: "lowercase")
-pub enum StepKind { Server, Command }
+pub enum StepKind { Server, Command, App }
+
+/// How long an app step has to stay up before it counts as started, when it has no `ready_path`.
+pub const APP_SETTLE_MS: u64 = 2_000
 
 /// How long a server may take to answer `ready_path` when its step sets no `ready_timeout_secs`.
 pub const DEFAULT_READY_SECS: u64 = 60
@@ -73,6 +77,9 @@ pub struct BootStep {
     /// A `.env` file for this step, as a path inside the worktree. `env` wins over it.
     @std.Json(omit_empty: true) pub env_file: str = ""
 }
+
+/// Whether step `at` of `steps` is an app: a program with windows of its own, which has no page.
+pub fn is_app_step(steps: Vec<BootStep>, at: u64) -> bool { at < steps.len() && steps[at].kind == .Some(.App) }
 
 /// Whether step `at` of `steps`, which are in boot order, is a server.
 pub fn is_server_step(steps: Vec<BootStep>, at: u64) -> bool {
@@ -132,7 +139,7 @@ pub fn recipe_problem(steps: Vec<BootStep>) -> Option<str> {
         let name = steps[i].name.clone()
         let is_server = is_server_step(steps, i)
         if steps[i].primary {
-            if !is_server { return .Some("Boot step '$name' is marked primary, but it is a command. Only a server has a page to open.") }
+            if !is_server { return .Some("Boot step '$name' is marked primary, but it is ${if is_app_step(steps, i) { "an app" } else { "a command" }}. Only a server has a page to open.") }
             if !primary.is_empty() { return .Some("Boot steps '$primary' and '$name' are both marked primary. Mark one.") }
             primary = name.clone()
         }
@@ -223,6 +230,8 @@ pub struct WorldSummary {
     pub otel_port: u16 = 0, pub otel_rejected: u64 = 0, pub otel_received: u64 = 0, pub otel_decoded: u64 = 0, pub otel_dropped: u64 = 0, pub otel_spans: Vec<TraceSpan> = []
     /// The World's own PostHog: its port, how many events the app sent it, and the names of the last ones.
     pub posthog_port: u16 = 0, pub posthog_received: u64 = 0, pub posthog_events: Vec<str> = []
+    /// The app step that is up in a window of its own, "" when the World has none. A World of only an app is `Live` without a `url`.
+    @std.Json(omit_empty: true) pub app: str = ""
     @std.Json(omit_empty: true) pub board_id: Option<base.Id<base.of.Board>> = .None
 }
 

@@ -147,7 +147,7 @@ fn drive_live_chats(path: str, state: Shared<std.sync.Mutex<FakeWatchState>>, si
 }
 
 test "WatchChats wakes keep_live_chats, delivers Topic.Chat promptly on streaming growth, and rests with zero queries when no chat is open" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Titles, From(.Some(.App)), Quiet, NoBearers } {
+    provide { std.Log.Null, std.sys.Host, std.tasks.PoolTasks, Titles, From(.Some(.App)), Quiet, NoBearers } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?

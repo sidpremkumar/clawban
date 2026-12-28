@@ -144,15 +144,17 @@ test "cancelling mid-boot stops active process group with 0 orphans and detects 
 test "crash/restart reconciliation marks previously Prepared, Ready, and Live worlds Invalid while preserving Cold and Suspended" {
     let before: Vec<data.WorldSummary> = [
         data.WorldSummary { id: data.WorldId.new("w-1"), repo: "/r", worktree: "/w", state: .Live, url: "http://127.0.0.1:41100", pid: 500 }
+        data.WorldSummary { id: data.WorldId.new("w-5"), repo: "/r", worktree: "/w", state: .Live, app: "clawban", pid: 502 }
         data.WorldSummary { id: data.WorldId.new("w-2"), repo: "/r", worktree: "/w", state: .Prepared, pid: 501 }
         data.WorldSummary { id: data.WorldId.new("w-3"), repo: "/r", worktree: "/w", state: .Suspended }
         data.WorldSummary { id: data.WorldId.new("w-4"), repo: "/r", worktree: "/w", state: .Cold }
     ]
     let after = reconcile_after_crash(before, "clawban-workshop crashed")
     assert after[0].state == .Invalid && after[0].pid == 0 && after[0].url.is_empty() && after[0].error == "clawban-workshop crashed"
-    assert after[1].state == .Invalid && after[1].pid == 0
-    assert after[2].state == .Suspended
-    assert after[3].state == .Cold
+    assert after[1].state == .Invalid && after[1].app.is_empty() && after[1].pid == 0
+    assert after[2].state == .Invalid && after[2].pid == 0
+    assert after[3].state == .Suspended
+    assert after[4].state == .Cold
 }
 
 test "LiveWorlds enforces FD_CLOEXEC / close-above-2 and tears down child process groups with 0 orphans" {
@@ -517,6 +519,41 @@ test "Live worlds auto-close after DEFAULT_IDLE_TIMEOUT_MS unless touched or rec
             let _ = m.request_boot(id_dup, "/work/demo", "/work/trees/kept", "/work/trees", steps, "feat/kept")
             assert !m.summaries().any({ w => w.id == id_kept })
             assert m.summaries().any({ w => w.id == id_dup && w.is_booting() })
+        }
+    }
+}
+
+test "an app World stays past the idle timeout, as nobody's web requests show it is used, while a web World beside it is stopped" {
+    let ws = Shared.new_mutex<outside.WorldsState>(outside.WorldsState {})
+    defer Shared.release_mutex<outside.WorldsState>(move ws)
+    let ps = Shared.new_mutex<FakeProxyState>(FakeProxyState {})
+    defer Shared.release_mutex<FakeProxyState>(move ps)
+    let os = Shared.new_mutex<FakeOtelState>(FakeOtelState {})
+    defer Shared.release_mutex<FakeOtelState>(move os)
+    let clk = Shared.new_mutex<ClockBox>(ClockBox {})
+    defer Shared.release_mutex<ClockBox>(move clk)
+    provide { std.sys.Host, Native, outside.FakeWorlds(ws), FakeProxy(ps), FakeOtel(os) } {
+        provide { SteppedClock(clk) } {
+            let m = Manager.new()
+            let web: Vec<data.BootStep> = [data.BootStep { name: "serve", command: "/usr/bin/python3", args: ["server.py"], ready_path: "/health" }]
+            let app: Vec<data.BootStep> = [data.BootStep { name: "desk", command: "/bin/sh", args: ["-c", "exec desk"], kind: .Some(.App) }]
+            m.approve_repo("/work/web", web)
+            m.approve_repo("/work/app", app)
+            Shared.with_mutex(ws) { mut s => s.probes.push(outside.ProbeResult { ready: true, status: 200, pid_alive: true, detail: "HTTP 200" }) }
+            let (id_web, id_app) = (data.WorldId.new("w-web"), data.WorldId.new("w-app"))
+            let _ = m.request_boot(id_web, "/work/web", "/work/trees/web", "/work/trees", web, "feat/web")
+            let _ = m.request_boot(id_app, "/work/app", "/work/trees/app", "/work/trees", app, "feat/app")
+            let _ = m.tick(0)
+            // An app counts as up once it stayed up for APP_SETTLE_MS.
+            Shared.with_mutex(clk) { mut b => b.now_ns += (data.APP_SETTLE_MS + 1) * 1_000_000 }
+            let _ = m.tick(0)
+            assert m.summaries().all({ w => w.state == .Live })
+            assert m.summaries().find({ w => w.id == id_app }) is .Some(a) && a.app == "desk" && a.url.is_empty()
+
+            Shared.with_mutex(clk) { mut b => b.now_ns += 31 * 60 * 1_000_000_000 }
+            assert m.tick(0)
+            assert m.summaries().find({ w => w.id == id_web }) is .Some(w) && w.state == .Suspended && w.step == "Stopped (idle)"
+            assert m.summaries().find({ w => w.id == id_app }) is .Some(a) && a.state == .Live && a.app == "desk"
         }
     }
 }
