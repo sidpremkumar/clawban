@@ -168,7 +168,7 @@ fn Window.act(mut w: Window, move command: data.Command, hides: bool = false, or
 
 /// After each message: the engine hears what the user looks at once that is another place, so that nobody is told of what they see.
 fn Window.look(mut w: Window, is_open: bool) {
-    let at: Option<data.Place> = if !w.is_front || !is_open || w.has_setup() || w.board_prefs.is_open() { .None } else if w.side.on is .Board(id) { .Some(if w.beside() == .Some(.Inbox) { .Inbox(id) } else { .Board(id) }) } else { .None }
+    let at: Option<data.Place> = if !w.is_front || !is_open || w.has_setup() || w.board_prefs.is_open() { .None } else if w.side.on is .Board(id) { .Some(if w.beside() == .Some(.Inbox) { .Inbox(id) } else { .Board(id) }) } else if w.home_talk() is .Some(hc) { .Some(.Board(hc.board)) } else { .None }
     let look = data.AppCommand.Look { chat: if at is .Some(_) { w.chats.thread.clone() } else { .None }, at, seen: is_open && w.is_seen }
     if !(w.stand is .There) || w.looked == .Some(look.clone()) { return }
     w.looked = .Some(look.clone())
@@ -342,7 +342,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
             }
             if it.read is .Debug(_) { w.debug = .None }
             // The page or the sheet that asked says it.
-            if is_making || w.card.asks.contains(it.read) || (w.on_queue() && w.queue.screen.refused(it.read, in_one(refusal(it.why)))) || w.pulls.misses(it) || w.graph_misses(it) { return .None }
+            if is_making || w.card.asks.contains(it.read) || (w.on_queue() && w.queue.screen.refused(it.read, in_one(refusal(it.why)))) || w.pulls.misses(it) || w.graph_misses(it) || w.home_graph_misses(it) { return .None }
             if it.read is .Card(id) && w.goal == .Some(.Card(id)) { w.goal = .None }
             if it.read is .Mission(id) {
                 // The user may be on the way to somewhere else by now.
@@ -416,7 +416,12 @@ fn Window.read(mut w: Window) {
     w.heed_drawn()
     if on is .Some(board) { reads.append_move([data.Read.Board(board), .Inbox(.Some(board))]) }
     if on is .Some(board) && (w.panel.has_captain() || w.panel.left.open || w.panel.left.filter_mission.is_some()) { reads.push(.Missions(board)) }
-    if w.side.on is .Home { for one in w.home.screen.reads() { if !reads.contains(one) { reads.push(one.clone()) } } }
+    if w.side.on is .Home {
+        for one in w.home.screen.reads() { if !reads.contains(one) { reads.push(one.clone()) } }
+        if w.home.screen.shows_going() {
+            for one in w.home.graph.reads() { if !reads.contains(one) { reads.push(one.clone()) } }
+        }
+    }
     if w.side.on is .Work { for one in w.work.screen.reads() { if (w.is_open && w.is_seen || !(one is .Chat { .. })) && !reads.contains(one) { reads.push(one.clone()) } } }
     if w.side.on is .Graph { for one in w.graph.screen.reads() { if !reads.contains(one) { reads.push(one.clone()) } } }
     for one in w.memory_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
@@ -655,6 +660,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     draw_inbox_over(w, t, mut v)
     if w.side.on is .Work { draw_work_over(w, t, mut v) }
     if w.side.on is .Graph { draw_graph_over(w, t, mut v) }
+    if w.side.on is .Home && w.shows_home_graph() { draw_home_graph_over(w, t, mut v) }
     if w.side.on is .Workshop || w.tryit.has_sheet(w.workshop) { v.scope("workshop_over", { move what: screens.workshop.In => Msg.Workshop { what: move what } }) { mut v => screens.workshop.draw_over(mut v, "sheet", w.workshop.screen, t) } }
     draw_page_over(w, t, mut v)
     draw_canvases_over(w, t, mut v)

@@ -54,6 +54,8 @@ pub enum Out {
     /// For the engine. `went` hears how it went, by the same number. `secret`: there is one in it, so the window hides it.
     Do { n: u64, command: data.Command, secret: bool = false }
     Show(Place)
+    /// Open this board's Agent Topology Graph in Home's right panel instead of leaving Home.
+    InspectGoing { board: base.Id<base.of.Board> }
     /// Boot and try this card/PR branch live in Workshop without leaving via manual setup.
     TryInWorkshop(TryTarget)
     /// The user said that they are caught up, which "Undo" takes back until `Sure`.
@@ -79,6 +81,10 @@ pub enum In {
     Pane { what: kit.ScrollIn }
     /// Pick an item in the triage queue without leaving Home.
     Select { key: str }
+    /// Open a "Still Going" board's topology graph in Home's right panel (or fall back to the board on narrow widths).
+    SelectGoing { board: base.Id<base.of.Board> }
+    /// Dismiss the right-panel graph/chat and return to the Needs-You desk (or calm single-column Home).
+    CloseGoing
     /// Keyboard navigation (`j`/`k` or `↓`/`↑`) through the Needs-You triage queue.
     Step { down: bool }
     /// Move keyboard focus from the queue into the selected item's inline action form.
@@ -125,6 +131,8 @@ pub struct Home {
     pub caught_at: Option<base.Moment> = .None
     /// The key of the currently selected Needs-You item shown in the right-pane inspector desk.
     pub picked: str = ""
+    /// Board currently inspected in Home's right panel from "Still Going" (shows its graph / inline agent chat).
+    pub picked_going: Option<base.Id<base.of.Board>> = .None
     /// Pending focus target from a clicked notification when `NeedsYouPage` has not delivered the item yet.
     pub pending_focus: Option<FocusTarget> = .None
     needs: data.NeedsYouPage = data.NeedsYouPage {}
@@ -193,11 +201,14 @@ pub fn Home.new(at: ui.Id) -> Home { Home { at, list: kit.Scroll.new([]), pane: 
 pub fn key_of(item: data.ActionItem) -> str { "${item.id.subject}@${item.id.generation}" }
 
 pub fn Home.is_wide(s: Home) -> bool { s.width >= TWO_PANES }
-pub fn Home.is_split(s: Home) -> bool { s.is_wide() && !s.need_keys().is_empty() }
+pub fn Home.shows_going(s: Home) -> bool { s.picked_going.is_some() }
+pub fn Home.is_split(s: Home) -> bool { s.is_wide() && (!s.need_keys().is_empty() || s.picked_going.is_some()) }
 /// Width of the left triage queue in 2-pane desktop mode.
 fn Home.side(s: Home) -> f32 { std.num.clamp(s.width * 0.36, 300.0, 420.0) }
-/// Width available to the right inspector desk.
-fn Home.desk_room(s: Home) -> f32 { std.num.max(s.width - s.side() - 1.0, 1.0) }
+/// Width available to the right inspector desk / embedded graph & chat panel.
+pub fn Home.desk_room(s: Home) -> f32 { std.num.max(s.width - s.side() - 1.0, 1.0) }
+/// View id of the right-hand panel container in 2-pane desktop mode.
+pub fn Home.desk_id(s: Home) -> ui.Id { s.at.child("body").child("desk") }
 
 pub fn Home.need_keys(s: Home) -> Vec<str> { [key_of(item) for item in s.needs.items if item.waits(s.now)] }
 pub fn Home.selected_item(s: Home) -> Option<data.ActionItem> { s.item(s.picked) }
@@ -318,6 +329,7 @@ pub fn Home.focus_target(mut s: Home, target: FocusTarget) -> bool {
     }
     if s.has_needs && s.match_focus(target) is .Some(key) {
         s.pending_focus = .None
+        s.picked_going = .None
         s.is_typing = false
         s.pick_key(key)
         if s.lines.view_of().find_index({ line => line == .Need(key.clone()) }) is .Some(i) { s.list.go_to(i) }
@@ -677,10 +689,14 @@ fn Home.relist(mut s: Home) {
     let lines: Vec<Line> = []
     let needs = s.need_keys()
     // Apply a pending notification focus as soon as a matching Needs-You row appears.
+    if s.has_boards && s.picked_going is .Some(bid) && !s.boards.boards.view_of().any({ b => b.id == bid }) {
+        s.picked_going = .None
+    }
     let focused_key = ""
     let old_picked = s.picked.clone()
     if s.pending_focus is .Some(target) && s.match_focus(target) is .Some(key) {
         s.pending_focus = .None
+        s.picked_going = .None
         s.picked = key.clone()
         if s.picked != old_picked { s.pane = kit.Scroll.new([GUESS]) }
         focused_key = key
@@ -692,7 +708,7 @@ fn Home.relist(mut s: Home) {
     }
     let cleared_needs = s.has_needs && !s.prev_needs.is_empty() && needs.is_empty()
     s.prev_needs = needs.clone()
-    if cleared_needs {
+    if cleared_needs && !s.shows_going() {
         s.clear_seq += 1
         s.waits_clear = .Some(.Cleared(s.departing_needs()))
     }
@@ -744,8 +760,8 @@ fn line_key(line: Line) -> str {
         .Cleared => "cleared", .Folded => "folded", .Rest(_) => "rest", .Going(board) => "going-${board.text()}"
     }
 }
-fn Home.list_id(s: Home) -> ui.Id { if s.is_split() { s.at.child("body").child("queue").child("list") } else { s.at.child("list") } }
-fn Home.pane_id(s: Home) -> ui.Id { s.at.child("body").child("desk").child("pane") }
+fn Home.list_id(s: Home) -> ui.Id { if s.is_split() { s.at.child("body").child("queue").child("own").child("list") } else { s.at.child("own").child("list") } }
+fn Home.pane_id(s: Home) -> ui.Id { s.at.child("body").child("desk").child("own").child("pane") }
 fn Home.line_id(s: Home, key: str) -> ui.Id { s.list_id().child("rows").child("strip").child(key) }
 /// The box that holds all of a line.
 fn Home.whole_id(s: Home, key: str) -> ui.Id { s.line_id(key).child("middle").child("whole") }
@@ -821,7 +837,7 @@ pub fn Home.went(mut s: Home, n: u64, how: data.How) -> bool {
         return false
     }
     // If an optimistic auto-advance moved away from an item whose command failed, bring it back so the user sees why.
-    if s.item(it.key).is_some() { s.pick_key(it.key) }
+    if s.item(it.key).is_some() { s.picked_going = .None; s.pick_key(it.key) }
     s.outs.push(.Say { text: it.why })
     true
 }
@@ -833,12 +849,28 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
         .Select { key } => {
             s.pending_focus = .None
             if s.item(key).is_some() {
+                s.picked_going = .None
                 s.pick_key(key)
                 s.is_typing = false
             }
         }
+        .SelectGoing { board } => {
+            s.pending_focus = .None
+            if s.is_wide() {
+                s.picked_going = .Some(board)
+                s.is_typing = false
+                s.outs.push(.InspectGoing { board })
+            } else {
+                s.outs.push(.Show(.Agents(board)))
+            }
+        }
+        .CloseGoing => {
+            s.picked_going = .None
+            s.is_typing = false
+        }
         .Step { down } => {
             s.pending_focus = .None
+            s.picked_going = .None
             s.step(down, mut cmds)
         }
         .FocusDesk => s.focus_desk(mut cmds)
@@ -1059,7 +1091,7 @@ pub fn Home.measured<Msg>(mut s: Home, w: ui.Scene<Msg>) -> bool {
     for i in 0..s.lines.len() { if kept.is_none() && kit.has_focus_in(w, s.line_id(line_key(s.lines[i]))) { kept = .Some(i) } }
     s.list.kept = kept
     let again = s.list.measured(w, s.list_id())
-    if split && s.pane.measured(w, s.pane_id()) { again = true }
+    if split && !s.shows_going() && s.pane.measured(w, s.pane_id()) { again = true }
     if again { return true }
     s.moves(w)
     false
