@@ -23,10 +23,19 @@ const NEVER: base.Moment = base.Moment { ms: 9_000_000_000_000_000 }
 /// How many entries of a chat are read for lost tools.
 const LATEST: u32 = 30
 const FOR_EVER_MS: u64 = 9_000_000_000_000
+/// Maximum live card agents on a board before auto-pull waits for a free slot.
+const AUTO_PULL_CAP: u64 = 4
+/// Minimum time between two auto-pull wakes for the same board.
+const AUTO_PULL_COOLDOWN: base.Span = base.Span.minutes(3)
+/// Maximum waiting To Do cards listed inline in an auto-pull wake message.
+const AUTO_PULL_LISTED: u64 = 5
 
 /// What was tried with a thread.
 @derive(Copy, Eq) enum Try { Title, Restart, Tell, Go }
 @derive(Copy, Eq) enum Went { Done, Later, Never, NotNow }
+
+/// Last auto-pull wake sent for a board, to deduplicate unchanged state and enforce cooldown.
+struct AutoPull { fingerprint: str = "", at: base.Moment }
 
 /// What is known of a coordinator's thread. The first four: T3 has news of it that wasn't looked at for that yet.
 struct Desk {
@@ -36,6 +45,8 @@ struct Desk {
     missed: u32 = 0
     /// Whether it was at work at the last look. `.None` when that didn't see it.
     at_work: Option<bool> = .None
+    /// Whether it was live (active, waiting, needing input, or background work) at the last look of this round.
+    is_live: Option<bool> = .None
     /// How it was when it was last seen, whenever that was.
     status: Option<data.AgentStatus> = .None, needs_user: bool = false
     /// Clawban did something with it, or its chat says something else than what is known.
@@ -75,6 +86,7 @@ pub struct Upkeep {
     priv measured_at: Option<base.Moment> = .None
     priv found: Vec<Found> = []
     priv said: u64 = 0
+    priv auto_pulls: Map<str, AutoPull> = Map.new()
 }
 
 pub fn Upkeep.new(build: str) -> Upkeep { Upkeep { build: build.clone() } }
@@ -144,8 +156,10 @@ pub fn Upkeep.round(mut u: Upkeep, boards: data.Workspace, now: base.Moment) -> 
     if is_time {
         u.looked_at = .Some(now)
         u.look(all, shown, now)
-        u.instruct([one.clone() for one in all if u.shown == .Some(one.board)], now)?
-        u.recover(all, now)
+        let woken: Vec<str> = []
+        u.instruct([one.clone() for one in all if u.shown == .Some(one.board)], now, mut woken)?
+        u.recover(all, now, mut woken)
+        u.auto_pull(boards, woken, now)?
         for (board, mission, mate) in mates { u.let_go(board, mission, mate, now)? }
     }
     let is_called: bool = std.mem.replace(mut u.is_called, false)
@@ -199,7 +213,7 @@ fn Upkeep.hear_news(mut u: Upkeep, all: Vec<Worker>, now: base.Moment) needs { o
 
 /// Looks at the threads of the board that is shown, those that still have to hear something, and captains whose title may be new.
 fn Upkeep.look(mut u: Upkeep, all: Vec<Worker>, shown: Option<base.Id<base.of.Board>>, now: base.Moment) needs { outside.Agents, Keeps } {
-    u.desks.for_each_mut { _, mut desk => desk.at_work = .None }
+    u.desks.for_each_mut { _, mut desk => desk.at_work = .None; desk.is_live = .None }
     // Rex is asked by itself, so that neither app hides how those in the other one are.
     let in_rex: Vec<Worker> = [one.clone() for one in all if !one.in_t3() && shown == .Some(one.board)]
     if !in_rex.is_empty() { u.take_in(in_rex, outside.Agents.look([one.who.thread_id.clone() for one in in_rex]) ?? []) }
@@ -248,11 +262,13 @@ fn Upkeep.take_in(mut u: Upkeep, asked: Vec<Worker>, sights: Vec<outside.Sight>)
                 .Seen(agent) => {
                     desk.missed = 0
                     if in_t3 { desk.at_work = .Some(agent.status.is_active()) }
+                    desk.is_live = .Some(agent.is_live())
                     desk.status = .Some(agent.status)
                     desk.needs_user = agent.needs_input()
                 }
                 .Gone => {
                     desk.missed += 1
+                    desk.is_live = .None
                     if desk.missed > 1 { desk.status = .Some(.Missing); desk.needs_user = false }
                 }
                 .Unread(_) => {}
@@ -281,7 +297,7 @@ fn Upkeep.mark(mut u: Upkeep, one: Worker, title: str, now: base.Moment) needs {
 }
 
 /// Sends the coordinators of a board their instructions when they know older ones, those that were seen just now and are done.
-fn Upkeep.instruct(mut u: Upkeep, of_board: Vec<Worker>, now: base.Moment) needs { Tends } fails { data.Gone } {
+fn Upkeep.instruct(mut u: Upkeep, of_board: Vec<Worker>, now: base.Moment, mut woken: Vec<str>) needs { Tends } fails { data.Gone } {
     for one in of_board {
         let key: str = one.key()
         if u.desk(key).at_work != .Some(false) { continue }
@@ -291,6 +307,7 @@ fn Upkeep.instruct(mut u: Upkeep, of_board: Vec<Worker>, now: base.Moment) needs
         if prompt.trim().is_empty() { continue }
         let how: Went = try { Keeps.tell(one.sitter(), all_anew(one.seat, prompt))?; .Done } catch { outside.Failed { fault, .. } => went(fault) }
         if !u.ended(key, .Tell, how, now, RETRY) { continue }
+        woken.push(key.clone())
         // Whatever becomes of the note, it isn't told twice.
         let _ = u.ended(key, .Tell, .Never, now, RETRY)
         let _ = u.say(.Instructed { board: one.board, seat: one.seat, thread: one.who.thread_id.clone(), version: data.INSTRUCTIONS })?
@@ -319,7 +336,7 @@ fn Upkeep.restart(mut u: Upkeep, one: Worker, then: data.Restarted, now: base.Mo
 }
 
 /// Restarts sessions that lost Clawban's tools, and gets them going again.
-fn Upkeep.recover(mut u: Upkeep, all: Vec<Worker>, now: base.Moment) needs { outside.Agents, outside.Restarts, Keeps } {
+fn Upkeep.recover(mut u: Upkeep, all: Vec<Worker>, now: base.Moment, mut woken: Vec<str>) needs { outside.Agents, outside.Restarts, Keeps } {
     for one in all {
         let key: str = one.key()
         if !one.in_t3() || !u.desk(key).new_words || u.desk(key).is_held(.Restart, now) { continue }
@@ -331,8 +348,111 @@ fn Upkeep.recover(mut u: Upkeep, all: Vec<Worker>, now: base.Moment) needs { out
         if is_lost && !u.restart(one, recovered(known, now), now) { continue }
         let _ = u.desks.modify(key, { mut desk => desk.new_words = false })
         // Without it, the thread's next message still starts a session that has them.
-        if is_lost { let _ = (try Keeps.tell(one.sitter(), RESTARTED)).is_err() }
+        if is_lost {
+            woken.push(key.clone())
+            let _ = (try Keeps.tell(one.sitter(), RESTARTED)).is_err()
+        }
     }
+}
+
+/// Whether `column` is a To Do column (by role `.Todo` or named "To Do" / "Todo").
+priv fn is_todo_column(column: data.Column) -> bool {
+    if column.role == .Todo { return true }
+    let lower: str = std.text.lower(column.name.trim())
+    lower == "to do" || lower == "todo"
+}
+
+/// Whether `card` carries the `brainstorm` label (case-insensitive).
+priv fn has_brainstorm_label(card: data.Card) -> bool {
+    card.labels.any({ label => std.text.lower(label.trim()) == "brainstorm" })
+}
+
+/// Cards whose agent is currently starting on `board`, or empty when the board page isn't available.
+priv fn starting_on(board: base.Id<base.of.Board>) -> Vec<base.Id<base.of.Card>> needs { data.Engine } fails { data.Gone } {
+    let page: data.Page = try { data.Engine.read(.Board(board))? } catch { data.Refused { .. } => return [], _ => ? }
+    if page is .Board(shown) { shown.starting.clone() } else { [] }
+}
+
+/// Formats the structured wake message for waiting eligible To Do cards.
+priv fn auto_pull_message(cards: Vec<data.Card>) -> str {
+    let shown: Vec<str> = []
+    let limit: u64 = std.num.min<u64>(cards.len(), AUTO_PULL_LISTED)
+    for i in 0..limit {
+        let card: view data.Card = cards[i]
+        let title: str = base.noted(card.title, 60)
+        let prefix: str = if data.issue_of(card) is .Some(link) { "${link.value.identifier} " } else { "" }
+        shown.push("$prefix$title (${card.id.text()})")
+    }
+    let summary: str = std.text.join(shown, ", ")
+    if cards.len() > limit { summary.push(", +${cards.len() - limit} more") }
+    "[Clawban] Auto-pull To Do: ${cards.len()} card(s) waiting in To Do ($summary). Pick up what fits without conflicting."
+}
+
+/// Wakes the coordinator (minion, else captain) of any open board with `auto_pull_todo` enabled when eligible To Do cards wait and a slot is free.
+fn Upkeep.auto_pull(mut u: Upkeep, boards: data.Workspace, woken: Vec<str>, now: base.Moment) needs { data.Engine, outside.Agents } fails { data.Gone } {
+    let enabled: Vec<str> = [b.value.id.text() for b in boards.boards if b.value.completed_at.is_none() && b.value.auto_pull_todo == .Some(true)]
+    u.auto_pulls.retain { key, _ => enabled.contains(key) }
+    for kept in boards.boards {
+        let board: view data.Board = kept.value
+        if board.completed_at.is_some() || board.auto_pull_todo != .Some(true) { continue }
+        let target: Option<Worker> = if board.minion is .Some(who) {
+            .Some(Worker { board: board.id, name: board.name.clone(), seat: .Minion, who: who.value.clone() })
+        } else if board.captain is .Some(who) {
+            .Some(Worker { board: board.id, name: board.name.clone(), seat: .Captain, who: who.value.clone() })
+        } else { .None }
+        let .Some(worker) = target else { continue }
+        if boards.holds_seat(worker.who.thread_id) || woken.contains(worker.key()) { continue }
+        if boards.outbox.any({ l => l.value.board == board.id && l.value.seat == worker.seat && l.value.given_up.is_none() }) { continue }
+        let starting: Vec<base.Id<base.of.Card>> = starting_on(board.id)?
+        let todo_cols: Vec<base.Id<base.of.Column>> = [c.value.id for c in board.columns if !c.value.hidden && is_todo_column(c.value)]
+        let eligible: Vec<data.Card> = []
+        let active_count: u64 = 0
+        for kept_card in boards.cards {
+            let card: view data.Card = kept_card.value
+            if card.board_id != board.id || card.pending_archive { continue }
+            let is_starting: bool = starting.contains(card.id)
+            if is_starting { active_count += 1 }
+            else if card.agent is .Some(agent) && !(agent.value.settled ?? false) && agent.value.is_live() { active_count += 1 }
+            if !todo_cols.contains(card.column_id) { continue }
+            if (card.hands_off ?? false) || card.agent.is_some() || is_starting || has_brainstorm_label(card) { continue }
+            eligible.push(card.to_owned())
+        }
+        let board_key: str = board.id.text()
+        if eligible.is_empty() {
+            let _ = u.auto_pulls.modify(board_key, { mut state => state.fingerprint = "" })
+            continue
+        }
+        if active_count >= AUTO_PULL_CAP { continue }
+        let ids: Vec<str> = [card.id.text() for card in eligible]
+        ids.sort()
+        let fingerprint: str = "${std.text.join(ids, ",")}|$active_count"
+        if u.auto_pulls.lookup(board_key) is .Some(prev) {
+            if prev.fingerprint == fingerprint { continue }
+            if prev.at.ms <= now.ms && now.since(prev.at).ms < AUTO_PULL_COOLDOWN.ms { continue }
+        }
+        if u.desk(worker.key()).is_live.is_none() {
+            let sights: Vec<outside.Sight> = try { outside.Agents.look([worker.who.thread_id.clone()])? } catch { outside.Failed { .. } => { continue } }
+            u.take_in([worker.clone()], sights)
+        }
+        if u.desk(worker.key()).is_live != .Some(false) { continue }
+        eligible.sort_by { a, b =>
+            let order: std.Ordering = a.sort_order.value.cmp(b.sort_order.value)
+            if order != .Equal { order } else { a.id.text().cmp(b.id.text()) }
+        }
+        let text: str = auto_pull_message(eligible)
+        if u.tell_board(board.id, worker.seat, text)? {
+            u.auto_pulls.insert(board_key, AutoPull { fingerprint, at: now })
+        }
+    }
+}
+
+/// Sends a message to a board's coordinator through the engine's outbox.
+priv fn Upkeep.tell_board(mut u: Upkeep, board: base.Id<base.of.Board>, seat: data.Seat, text: str) -> bool needs { data.Engine } fails { data.Gone } {
+    u.said += 1
+    try {
+        let _ = data.Engine.act(data.Ask { change: "crew-${u.said}", by: .Clawban, command: .Crew(.Tell { board, seat, card: .None, text: text.clone(), notes: [] }) })?
+        true
+    } catch { data.Refused { .. } => false, _ => ? }
 }
 
 /// Lets a mate go once its mission has been over for a while. The captain hears of the mission from then on.

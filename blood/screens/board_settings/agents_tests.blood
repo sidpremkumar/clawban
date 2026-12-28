@@ -73,6 +73,29 @@ test "only what the user changed of its agents is sent, and turning them off is 
     assert off.edits() == [.T3(.None)]
 }
 
+test "auto-pull To Do defaults off, toggles cleanly on save, and follows external board updates" {
+    let r = rig_with(in_t3(), data.Settings {})
+    assert !r.a.s.draft.agents.auto_pull && r.says().contains("Auto-pull cards from To Do")
+    assert r.says().contains("Automatically wakes this board's coordinator to pick up waiting To Do cards when a slot is free.")
+    assert r.saves().is_empty()
+    r.press("Auto-pull cards from To Do")
+    assert r.a.s.draft.agents.auto_pull && r.edits() == [.AutoPullTodo(true)]
+
+    // A board that already has it enabled loads checked, and toggling it off emits false.
+    let enabled = in_t3()
+    enabled.board.auto_pull_todo = .Some(true)
+    let on = rig_with(move enabled, data.Settings {})
+    assert on.a.s.draft.agents.auto_pull && on.saves().is_empty()
+    on.press("Auto-pull cards from To Do")
+    assert !on.a.s.draft.agents.auto_pull && on.edits() == [.AutoPullTodo(false)]
+
+    // External updates flow into the draft when untouched.
+    let synced = rig_with(in_t3(), data.Settings {})
+    synced.page.board.auto_pull_todo = .Some(true)
+    synced.news()
+    assert synced.a.s.draft.agents.auto_pull && synced.saves().is_empty()
+}
+
 /// A board in T3 Code whose project's folder is so.
 priv fn rig_in(look: data.RepoPage) -> Rig {
     let r = rig_with(in_t3(), data.Settings {})

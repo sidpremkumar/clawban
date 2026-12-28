@@ -16,7 +16,7 @@ test "boards are listed in the user's order, with the one that is open" {
 test "a board says how it is set up, and nothing of what isn't set" {
     let w: World = world()
     let plain: Did = does(w, "get_board", "{\"board\":\"Garden\"}")
-    for key in ["linear", "t3_project", "rex_workspace", "models", "mate", "minion", "completed", "pr_labels", "canvases", "pr_label_error", "icon", "mate_instructions"] { assert plain.at(key) == "" }
+    for key in ["linear", "t3_project", "rex_workspace", "models", "mate", "minion", "completed", "pr_labels", "canvases", "pr_label_error", "icon", "mate_instructions", "auto_pull_todo"] { assert plain.at(key) == "" }
     assert plain.at("inbox") == "[]" && plain.at("name") == "Garden"
 
     let board: data.Board = w.boards[0].clone()
@@ -28,6 +28,7 @@ test "a board says how it is set up, and nothing of what isn't set" {
     board.captain = .Some(json.keep(who.clone()))
     board.minion = .Some(json.keep(data.Coordinator { link: .None, ..who }))
     board.notify_captain = .Some(false)
+    board.auto_pull_todo = .Some(true)
     board.captain_instructions = .Some("Water first.")
     board.completed_at = .Some(NOW)
     board.pr_labels = ["bug"]
@@ -41,9 +42,11 @@ test "a board says how it is set up, and nothing of what isn't set" {
         ("t3_project", r#"{"id":"g","title":"garden","path":"/code/garden","base_branch":"main","auto_move_cards":true,"move_to_review_on_finish":true}"#)
         ("rex_workspace", r#"{"repo_path":"/code/garden","repo_title":"garden","base_branch":"main","auto_move_cards":true,"use_clove":true,"session_name":"beds"}"#)
         ("models", r#"{"mate":"claude/m-1"}"#), ("mate", r#"{"thread_id":"t-1","t3_link":"https://example.com/t","notifications":false}"#), ("minion", r#"{"thread_id":"t-1"}"#)
-        ("mate_instructions", "Water first."), ("completed", "true"), ("pr_labels", r#"["bug"]"#), ("pr_label_error", "No label.")
+        ("mate_instructions", "Water first."), ("auto_pull_todo", "true"), ("completed", "true"), ("pr_labels", r#"["bug"]"#), ("pr_label_error", "No label.")
         ("canvases", r#"[{"id":"c9","title":"Plan","link":"https://studio.vitalize.build/c/c9"}]"#), ("icon", r#"{"emoji":"🌱"}"#)
     ] { std.test.assert_eq(way.clone(), did.at(way), says.clone()) }
+    let listed: Did = does(w, "list_boards", "{}")
+    assert listed.at("boards.0.auto_pull_todo") == "true" && listed.at("boards.1.auto_pull_todo") == ""
 }
 
 test "a board in full has its columns, their cards and what is open in the inbox" {
