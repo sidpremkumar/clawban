@@ -71,7 +71,8 @@ SDK or processor (the same that the proofs below hang on), or when it isn't whol
 begins from nothing. Where a job finds less room than it needs, `space.sh` first gives up what is kept.
 
 Keeping gets its turn: `slow.yml` keeps whenever what is kept is behind main's `blood/`, also while PRs' checks run or wait, and then waits for its
-place on the Mac as a PR's check does, and gives it to no one; only the slow steps after it give way. Once in 20 hours (`FRESH_HOURS`) `--keep`
+place on the Mac as a PR's check does, and gives it to no one; only the slow steps after it give way. But what was kept less than 2 hours ago
+lets runs that run or wait go first, so that PRs wait for one fill of a batch of merges, not one after each; the hourly clock tries again. Once in 20 hours (`FRESH_HOURS`) `--keep`
 begins from nothing, so main has check, lint, the build and all tests from nothing about once a day. That is not promised: it needs the Mac
 to run `slow.yml` (its clock asks every hour), and while main's head is red it waits for the next push. Red then, what was kept is thrown away, and
 the checks begin from nothing until a run from nothing is green again. When what is kept began from nothing 24 hours ago or more, or nothing is

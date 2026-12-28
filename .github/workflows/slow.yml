@@ -63,22 +63,26 @@ jobs:
           # The last run of this workflow that ended with a result: its head, and whether it passed.
           read -r last conclusion < <(gh api "$R/actions/workflows/slow.yml/runs?branch=main&status=completed&per_page=100" \
             --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")] | first // empty | "\(.head_sha) \(.conclusion)"') || true
-          # Whether main's database is to be kept: what is kept on this Mac (KEPT and FRESH_HOURS in blood/scripts/facts.py). Not again for a
-          # head whose run was red, but when it is run by hand: the next push tries again.
-          kept="$HOME/Library/Caches/clawban-blood-kept/now" why=""
-          head="$(cat "$kept/whole" 2>/dev/null || true)" fresh="$(cat "$kept/fresh" 2>/dev/null || echo 0)"
-          if [ "${last:-}" = "$GITHUB_SHA" ] && [ "${conclusion:-}" = failure ] && [ "$EVENT" != workflow_dispatch ]; then echo "Nothing is kept: ${GITHUB_SHA:0:7} was red"
-          elif [ -z "$head" ]; then why="nothing is kept"
-          elif ! [[ "$fresh" =~ ^[0-9]+$ ]] || [ $(($(date +%s) - fresh)) -gt $((20 * 3600)) ]; then why="what is kept began from nothing over 20 hours ago"
-          elif [ "$head" != "$GITHUB_SHA" ] && [ "$(gh api "$R/compare/$head...$GITHUB_SHA" --jq '[.files[].filename | select(startswith("blood/"))] | length' || echo 1)" != 0 ]; then
-            why="blood/ changed since ${head:0:7}, of which it is"
-          fi
-          if [ -n "$why" ]; then echo "keep=yes" >> "$GITHUB_OUTPUT"; echo "Main's database is kept: $why"; fi
           others=0
           for status in queued in_progress waiting pending requested; do
             many=$(gh api "$R/actions/runs?status=$status&per_page=100" --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID)] | length")
             others=$((others + many))
           done
+          # Whether main's database is to be kept: what is kept on this Mac (KEPT and FRESH_HOURS in blood/scripts/facts.py). Not again for a
+          # head whose run was red, but when it is run by hand: the next push tries again. What was kept less than 2 hours ago lets other runs go
+          # first, so that PRs that wait wait for one fill of a batch of merges, not one after each; the clock comes back each hour.
+          kept="$HOME/Library/Caches/clawban-blood-kept/now" why=""
+          head="$(cat "$kept/whole" 2>/dev/null || true)" fresh="$(cat "$kept/fresh" 2>/dev/null || echo 0)"
+          made="$(stat -f %m "$kept/whole" 2>/dev/null || echo 0)"
+          if [ "${last:-}" = "$GITHUB_SHA" ] && [ "${conclusion:-}" = failure ] && [ "$EVENT" != workflow_dispatch ]; then echo "Nothing is kept: ${GITHUB_SHA:0:7} was red"
+          elif [ -z "$head" ]; then why="nothing is kept"
+          elif ! [[ "$fresh" =~ ^[0-9]+$ ]] || [ $(($(date +%s) - fresh)) -gt $((20 * 3600)) ]; then why="what is kept began from nothing over 20 hours ago"
+          elif [ "$head" != "$GITHUB_SHA" ] && [ "$(gh api "$R/compare/$head...$GITHUB_SHA" --jq '[.files[].filename | select(startswith("blood/"))] | length' || echo 1)" != 0 ]; then
+            if [ "$others" != 0 ] && [ "$EVENT" != workflow_dispatch ] && [ $(($(date +%s) - made)) -lt $((2 * 3600)) ]; then
+              echo "Not kept now: what is kept is of ${head:0:7}, from $((($(date +%s) - made) / 60)) minutes ago, and $others other runs run or wait"
+            else why="blood/ changed since ${head:0:7}, of which it is"; fi
+          fi
+          if [ -n "$why" ]; then echo "keep=yes" >> "$GITHUB_OUTPUT"; echo "Main's database is kept: $why"; fi
           if [ "$others" != 0 ]; then echo "The slow steps not now: $others other runs run or wait"; exit 0; fi
           if [ -n "${last:-}" ] && [ "$EVENT" != workflow_dispatch ]; then
             if [ "$last" = "$GITHUB_SHA" ]; then echo "The slow steps not now: ${GITHUB_SHA:0:7} has its result"; exit 0; fi

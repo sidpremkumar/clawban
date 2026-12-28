@@ -743,16 +743,21 @@ at_once do
   { "nothing kept, while others run" => [nil, nil, 2, [old, "success"], 3, %w[keep]],
     "kept of this head, idle, the slow steps due" => [sha, now, 0, [old, "success"], 3, %w[run]],
     "kept of this head, began from nothing 21 hours ago" => [sha, now - 21 * 3600, 2, [sha, "success"], 3, %w[keep]],
-    "kept of an older head, with blood/ changed since" => [old, now, 2, [sha, "success"], 3, %w[keep]],
+    "kept of an older head 3 hours ago, with blood/ changed since, while others run" => [old, now, 2, [sha, "success"], 3, %w[keep], nil, 3],
+    "kept of an older head an hour ago, with blood/ changed since, while others run" => [old, now, 2, [sha, "success"], 3, %w[], nil, 1],
+    "kept of an older head an hour ago, with blood/ changed since, and nothing else runs" => [old, now, 0, [sha, "success"], 3, %w[keep], nil, 1],
+    "kept of an older head an hour ago that began from nothing 21 hours ago, while others run" => [old, now - 21 * 3600, 2, [sha, "success"], 3, %w[keep], nil, 1],
+    "kept of an older head an hour ago, while others run, and slow.yml is run by hand" => [old, now, 2, [sha, "success"], 3, %w[keep], "workflow_dispatch", 1],
     "kept of an older head, nothing in blood/ changed since" => [old, now, 0, [sha, "success"], 0, %w[]],
     "this head was red" => [nil, nil, 0, [sha, "failure"], 3, %w[]],
-    "this head was red, and slow.yml is run by hand" => [nil, nil, 0, [sha, "failure"], 3, %w[keep run], "workflow_dispatch"] }.each do |what, (head, fresh, others, (last, conclusion), changed, wants, event)|
+    "this head was red, and slow.yml is run by hand" => [nil, nil, 0, [sha, "failure"], 3, %w[keep run], "workflow_dispatch"] }.each do |what, (head, fresh, others, (last, conclusion), changed, wants, event, made)|
     Dir.mktmpdir("whether") do |dir|
       if head
         FileUtils.mkdir_p("#{dir}/home/Library/Caches/clawban-blood-kept/kept.1")
         File.symlink("kept.1", "#{dir}/home/Library/Caches/clawban-blood-kept/now")
         File.write("#{dir}/home/Library/Caches/clawban-blood-kept/kept.1/whole", "#{head}\n")
         File.write("#{dir}/home/Library/Caches/clawban-blood-kept/kept.1/fresh", "#{fresh}\n")
+        File.utime(Time.now - (made || 3) * 3600, Time.now - (made || 3) * 3600, "#{dir}/home/Library/Caches/clawban-blood-kept/kept.1/whole")
       end
       stand_in("#{dir}/bin/gh", "gh", <<~SH)
         for ((i = 1; i <= $#; i++)); do [ "${!i}" != --jq ] || { i=$((i + 1)); jq="${!i}"; }; done
