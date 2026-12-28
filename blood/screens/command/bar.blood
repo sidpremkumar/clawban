@@ -150,6 +150,8 @@ pub struct Bar {
     aside: str = ""
     /// Explicit inline card-creation mode: the whole field is the card title.
     card_mode: bool = false
+    /// Unmatched spoken input staged as a ready-to-confirm inline card offer.
+    card_offer: bool = false
     /// Board explicitly picked by the user inside the card draft.
     card_board: Option<base.Id<base.of.Board>> = .None
     /// Column explicitly picked by the user inside the card draft.
@@ -162,16 +164,19 @@ pub struct Bar {
 }
 
 priv const SENDS: str = "bar"
+pub const CARD_OFFER_QUESTION: str = "Would you like me to make that a card?"
 
 pub fn Bar.new(at: ui.Id) -> Bar { Bar { at } }
 pub fn Bar.is_open(s: Bar) -> bool { s.open }
 /// Whether what stands in it was spoken, so that the answer is, too.
 pub fn Bar.is_heard(s: Bar) -> bool { s.was_heard }
+/// Whether unmatched words are staged as a ready-to-confirm card offer.
+pub fn Bar.is_card_offer(s: Bar) -> bool { s.card_offer }
 /// What stands in the field.
 pub fn Bar.text(s: Bar) -> str { s.words.value.clone() }
 
 pub fn Bar.mode(s: Bar) -> Mode {
-    if s.card_mode { return .Do }
+    if s.card_mode || s.card_offer { return .Do }
     if s.assist_draft().is_some() { return .Do }
     let text = s.words.value.trim()
     if s.found.ties > 0 && s.found.targets[0].is_called(text) { return .Go }
@@ -190,7 +195,7 @@ fn Bar.assist_draft(s: Bar) -> Option<Draft> {
 /// What Return and the button are about: the draft the user is asked about, else the one that the words make.
 pub fn Bar.reading(s: Bar) -> Reading {
     if s.held is .Some(draft) { return .Draft(draft.clone()) }
-    if s.card_mode { return s.known.card_draft(s.words.value, s.card_board, s.card_column, CardDraftOpts { is_raw_title: true }) }
+    if s.card_mode || s.card_offer { return s.known.card_draft(s.words.value, s.card_board, s.card_column, CardDraftOpts { is_raw_title: true, is_offer: s.card_offer }) }
     if s.assist_draft() is .Some(draft) { return .Draft(draft) }
     s.known.drafts_with(s.words.value, s.card_board, s.card_column)
 }
@@ -231,7 +236,11 @@ pub fn Bar.take(mut s: Bar, read: data.Read, page: data.Page) {
         .Own(.Usage(usage)) => s.known.usage = usage.clone()
         .Own(.Memory(memory)) => { s.known.memory.retain({ one => one.board != memory.board }); s.known.memory.push(memory.clone()); mem_updated = true }
         .Own(.Workshop(ws)) => { s.known.workshop = ws.clone(); mem_updated = true }
-        .Board(it) => { s.known.pages.retain({ one => one.board.id != it.board.id }); s.known.pages.push(it.clone()) }
+        .Board(it) => {
+            s.known.pages.retain({ one => one.board.id != it.board.id })
+            s.known.pages.push(it.clone())
+            if s.card_offer && s.held_as.is_none() { s.refresh_held_card() }
+        }
         .Missions(it) => {
             let .Missions(board) = read else { return }
             s.known.missions.retain({ one => one.0 != board })
@@ -286,6 +295,7 @@ pub fn Bar.on(mut s: Bar, move what: In, mut cmds: ui.Cmds<In>) {
         // active speech or pending spoken answer.
         .Words { what: .Escape } => {
             if s.picking.is_some() { s.picking = .None }
+            else if s.card_offer { s.closes() }
             else if s.held.is_some() && s.held_as.is_none() {
                 if s.speaks || s.waits_answer { s.waits_answer = false; s.outs.push(.Hush) }
                 s.drops()
@@ -296,7 +306,13 @@ pub fn Bar.on(mut s: Bar, move what: In, mut cmds: ui.Cmds<In>) {
         .Words { what: .Leave } => ()
         .Move { down } => s.moves(down)
         .Pick { i } => s.picks(i, false, mut cmds)
-        .Confirm => if s.app is .Some(it) { s.goes(it.leads.clone(), mut cmds) } else { s.confirms(.UiGesture) }
+        .Confirm => {
+            if s.app is .Some(it) { s.goes(it.leads.clone(), mut cmds) }
+            else {
+                if s.has_typed_card_offer() { s.card_offer = true }
+                s.confirms(.UiGesture)
+            }
+        }
         .Change => { s.drops(); s.assist = .Idle; cmds.focus(s.field_id()) }
         .Voice(voice) => s.hears(voice, mut cmds)
         .Landed => ()
@@ -336,6 +352,7 @@ pub fn Bar.on(mut s: Bar, move what: In, mut cmds: ui.Cmds<In>) {
 
 priv fn Bar.enters_card_mode(mut s: Bar, title: str, mut cmds: ui.Cmds<In>) {
     s.card_mode = true
+    s.card_offer = false
     s.was_heard = false
     s.picking = .None
     s.assist = .Idle
@@ -344,13 +361,18 @@ priv fn Bar.enters_card_mode(mut s: Bar, title: str, mut cmds: ui.Cmds<In>) {
     cmds.focus(s.field_id())
 }
 
+/// True when Go mode has typed words with zero matches and no active assistant reply, so the bar shows an inline card offer.
+priv fn Bar.has_typed_card_offer(s: Bar) -> bool {
+    s.mode() == .Go && s.app.is_none() && s.found.targets.is_empty() && s.words.value.trim() != "" && s.assist is .Idle && !s.known.active_boards().is_empty()
+}
+
 /// Keeps a held card draft aligned with a board/column the user just clicked in the picker.
 priv fn Bar.refresh_held_card(mut s: Bar) {
     let .Some(was) = s.held.clone() else { return }
     let .Some(spec) = was.card else { return }
     let board = s.card_board ?? spec.board
     let col = s.card_column
-    if s.known.card_draft(spec.title, .Some(board), col, CardDraftOpts { notes: spec.notes, prefer_agent: spec.prefer_agent, is_raw_title: true }) is .Draft(next) {
+    if s.known.card_draft(spec.title, .Some(board), col, CardDraftOpts { notes: spec.notes, prefer_agent: spec.prefer_agent, is_raw_title: true, is_offer: s.card_offer }) is .Draft(next) {
         s.held = .Some(next)
     }
 }
@@ -368,11 +390,17 @@ priv fn Bar.ask_assist(mut s: Bar) {
     let words = s.words.value.trim().clone()
     if words == "" || s.apart != "" { return }
     if base.without_secrets(words, []) != words {
+        s.card_offer = false
+        s.drops()
         s.assist = .Failed { words, why: NO_SECRETS }
         if s.was_heard { s.outs.push(.Say { text: NO_SECRETS, aloud: true }) }
         return
     }
     if s.assist is .Asking { words: already, .. } { if already == words { return } }
+    s.card_offer = false
+    s.card_mode = false
+    s.picking = .None
+    s.drops()
     s.assist_seq += 1
     let n = s.assist_seq
     s.assist = .Asking { n, words: words.clone() }
@@ -418,6 +446,7 @@ priv fn Bar.opens(mut s: Bar, text: str, heard: bool) {
     // A message that wasn't sent is still there.
     let is_typed = s.mode() == .Do && !s.was_heard && s.words.value.trim() != ""
     s.open = true
+    s.card_offer = false
     if text != "" {
         if is_typed && s.words.value != text { s.aside = s.words.value.clone() }
         s.words.set(text)
@@ -431,6 +460,7 @@ priv fn Bar.closes(mut s: Bar) {
     if s.speaks || s.waits_answer { s.outs.push(.Hush) }
     s.open = false
     s.card_mode = false
+    s.card_offer = false
     s.picking = .None
     s.assist = .Idle
     if s.voice is .Trouble(_) | .Tells(_) | .Asks(_) { s.voice = .Off }
@@ -495,8 +525,9 @@ priv fn Bar.enters(mut s: Bar, mut cmds: ui.Cmds<In>) {
                 }
             }
         }
-        // The first Return holds the draft, and the second one confirms what was read. Heard words want the button.
-        .Do => if s.held.is_none() { s.holds() } else if !s.was_heard { s.confirms(.KeyboardShortcut) }
+        // The first Return holds the draft, and the second one confirms what was read. Heard words want the button,
+        // except an explicit card offer where the draft is already staged for one-keystroke confirmation.
+        .Do => if s.card_offer { s.confirms(.KeyboardShortcut) } else if s.held.is_none() { s.holds() } else if !s.was_heard { s.confirms(.KeyboardShortcut) }
     }
 }
 priv fn Bar.holds(mut s: Bar) { if s.mode() == .Do && s.reading() is .Draft(draft) { s.held = .Some(draft.clone()) } }
@@ -577,6 +608,7 @@ pub fn Bar.went(mut s: Bar, n: u64, how: data.How) -> bool {
         if s.words.value == flight.words {
             s.words.set("")
             s.card_mode = false
+            s.card_offer = false
             s.assist = .Idle
             s.picking = .None
             s.drops()
@@ -631,9 +663,7 @@ priv fn Bar.hears(mut s: Bar, voice: Voice, mut cmds: ui.Cmds<In>) {
                 let cue = if target.leads is .ComposeCard { "Say or type a title for the new card in the bar." } else { "Found ${target.title} — click it in the bar to run it." }
                 s.outs.push(.Say { text: cue, aloud: true })
             } else {
-                let typed = s.words.value.trim()
-                let hint = if s.apart == "" { " Click Ask Assistant or New card in the bar." } else { "" }
-                s.outs.push(.Say { text: "Nothing matched “${base.cut(typed, 60)}”.$hint", aloud: true })
+                s.offers_card()
             }
         }
         .Ask => {
@@ -660,6 +690,21 @@ priv fn Bar.hears(mut s: Bar, voice: Voice, mut cmds: ui.Cmds<In>) {
 }
 /// The 85 ms that the line takes, and a frame.
 priv const LANDS_MS: i64 = 100
+
+/// Stages unmatched spoken input as a ready-to-confirm inline card offer without echoing the user's words or auto-creating anything.
+priv fn Bar.offers_card(mut s: Bar) {
+    match s.known.card_draft(s.words.value, s.card_board, s.card_column, CardDraftOpts { is_raw_title: true, is_offer: true }) {
+        .Draft(draft) => {
+            s.card_offer = true
+            s.held = .Some(draft)
+            s.outs.push(.Say { text: CARD_OFFER_QUESTION, aloud: true })
+        }
+        .Cannot(why) => {
+            let text = if why == NO_SECRETS { NO_SECRETS } else { "Create a board first to make a card." }
+            s.outs.push(.Say { text, aloud: true })
+        }
+    }
+}
 
 /// The user goes away from the window, or closes it.
 pub fn Bar.leave(mut s: Bar) { s.voice = .Off; s.speaks = false; s.waits_answer = false; s.lands = false; s.partial = "" }
