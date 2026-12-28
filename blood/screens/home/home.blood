@@ -1185,7 +1185,7 @@ fn can_approve_pull(page: data.PullPage) -> Result<(), str> {
     if !(page.pull.state is .Open) { return .Err("Pull request is not open.") }
     if page.pull.draft { return .Err("Draft pull requests can't be approved.") }
     if page.pull.mine { return .Err("You can't approve your own pull request.") }
-    if page.pull.review is .Approved { return .Err("Already approved.") }
+    if page.pull.review is .Approved && !page.pull.review_requested { return .Err("Already approved.") }
     if (page.pull.head ?? "") == "" { return .Err("GitHub didn't report its head commit.") }
     .Ok(())
 }

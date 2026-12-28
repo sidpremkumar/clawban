@@ -52,9 +52,8 @@ pub linear struct Link {
     priv quick: std.sync.Channel<Order>
     /// Keys, T3 Code's token too: whoever corrects one at once has the second arrive last. Trying one with its service takes a while.
     priv keys: std.sync.Channel<Order>
-    /// What the user does on GitHub: one after another, so that a merge comes after the comment before it. Their own commands, which can
-    /// take minutes, are among the long ones. None waits for another long
-    /// command, and the time for one begins when it goes out.
+    /// What the user does on GitHub: actions on the same pull request run strictly in order (so a merge comes after the comment before it),
+    /// while different pull requests run concurrently. Their own commands, which can take minutes, are among the long ones.
     priv pulls: std.sync.Channel<Order>
     /// All else that is answered only when something outside is done. They hold up nobody.
     priv long: std.sync.Channel<Order>
@@ -270,7 +269,7 @@ fn run_link(
         all.push(fork { pass_on(orders, came) })
         all.push(fork { pass_on(said, came) })
         all.push(fork { pass_on(keys, came) })
-        all.push(fork { pass_on(pulls, came) })
+        all.push(fork { pass_pulls(pulls, came) })
         all.push(fork { copy_two(copies, going, came) })
         all.push(fork { pass_workshop(workshop) })
         for _ in 0..LONG { all.push(fork { pass_on_both(quick, long, came) }) }
@@ -541,33 +540,118 @@ priv fn read_far(far: std.sync.Channel<Need>, came: std.sync.Channel<Came>) need
     }
 }
 
+/// How many different pull requests can have GitHub actions in flight at once; actions on the same PR stay strictly FIFO.
+priv const PULL_WORKERS: u64 = 4
+
+priv struct PullQueue { jobs: Vec<(str, Order)> = [], busy: Vec<str> = [], closed: bool = false }
+
+priv fn PullQueue.begin(mut q: PullQueue) -> Option<(str, Order)> {
+    let held: Vec<str> = q.busy.clone()
+    for i in 0..q.jobs.len() {
+        let lane: str = q.jobs[i].0.clone()
+        let is_free: bool = !held.contains(lane)
+        held.push(lane.clone())
+        if !is_free { continue }
+        let job: (str, Order) = q.jobs.try_remove(i)?
+        q.busy.push(lane)
+        return .Some(job)
+    }
+    .None
+}
+
+priv fn pull_lane(order: Order) -> str {
+    if order is .Ask { ask, .. } && ask.command is .Pull(.Act { pull, .. }) { data.pull_key(pull) } else { "" }
+}
+
+priv fn pass_pulls(from: std.sync.Channel<Order>, came: std.sync.Channel<Came>) needs { Copies, data.Engine, ForApp, shell.Waker, std.tasks.Tasks } {
+    let queue: Shared<std.sync.Mutex<PullQueue>> = Shared.new_mutex<PullQueue>(PullQueue {})
+    let wake: std.sync.Channel<bool> = std.sync.Channel.unbounded<bool>()
+    let bell: std.sync.Sink<bool> = wake.sink()
+    scope {
+        let feeder = fork {
+            loop {
+                let Ok(order) = (try from.recv()) else { break }
+                let lane: str = pull_lane(order)
+                Shared.with_mutex(queue) { mut q => q.jobs.push((lane.clone(), order.clone())) }
+                let _ = bell.send(true)
+            }
+            Shared.with_mutex(queue) { mut q => q.closed = true }
+            for _ in 0..PULL_WORKERS { let _ = bell.send(true) }
+        }
+        pull_workers(queue, wake, bell, came, PULL_WORKERS)
+        std.tasks.Task.join_ok(move feeder)
+    }
+    bell.release()
+    std.sync.Channel.release(move wake)
+    Shared.release_mutex<PullQueue>(move queue)
+}
+
+priv fn pull_workers(queue: Shared<std.sync.Mutex<PullQueue>>, wake: std.sync.Channel<bool>, bell: std.sync.Sink<bool>, came: std.sync.Channel<Came>, count: u64) needs { Copies, data.Engine, ForApp, shell.Waker, std.tasks.Tasks } {
+    if count == 1 { return pull_worker(queue, wake, bell, came) }
+    scope {
+        let one = fork { pull_worker(queue, wake, bell, came) }
+        pull_workers(queue, wake, bell, came, count - 1)
+        std.tasks.Task.join_ok(move one)
+    }
+}
+
+priv fn pull_worker(queue: Shared<std.sync.Mutex<PullQueue>>, wake: std.sync.Channel<bool>, bell: std.sync.Sink<bool>, came: std.sync.Channel<Came>) needs { Copies, data.Engine, ForApp, shell.Waker } {
+    loop {
+        let (job, is_done): (Option<(str, Order)>, bool) = Shared.with_mutex(queue) { mut q =>
+            let next = q.begin()
+            let done = next.is_none() && q.closed && q.jobs.is_empty()
+            (next, done)
+        }
+        if is_done { return }
+        let .Some((lane, order)) = job else {
+            if (try wake.recv()).is_err() { return }
+            continue
+        }
+        run_order(move order, came)
+        let wake_all: bool = Shared.with_mutex(queue) { mut q =>
+            q.busy.retain { one => one != lane }
+            q.closed && q.jobs.is_empty()
+        }
+        if wake_all {
+            for _ in 0..PULL_WORKERS { let _ = bell.send(true) }
+        } else {
+            let _ = bell.send(true)
+        }
+    }
+}
+
+priv fn run_order(move order: Order, came: std.sync.Channel<Came>) needs { Copies, data.Engine, ForApp, shell.Waker } {
+    let (n, ask, hides) = match move order {
+        .Ask { n, ask, hides } => (n, ask, hides)
+        .Answer { number, granted, why } => {
+            ForApp.answer(number, granted, why)
+            return
+        }
+        .Memory { n, call } => {
+            let how: Ended = try {
+                ForApp.memory(call)?
+                .Did(data.Answer { made: [], notes: [] })
+            } catch { data.Refused { why, quoted, may_have_happened, kind } => .Refused(data.Refused { why, quoted, may_have_happened, kind }), data.Gone { may_have_acted } => .Gone(data.Gone { may_have_acted }) }
+            tell(came, .Ended { n, how })
+            return
+        }
+    }
+    let copies: Vec<str> = []
+    let how: Ended = try {
+        let (sent, names) = with_copies(ask)?
+        copies = names
+        .Did(data.Engine.act(sent)?)
+    } catch {
+        data.Refused { why, quoted, may_have_happened, kind } => .Refused(data.Refused { why, quoted: if hides { "" } else { quoted }, may_have_happened, kind })
+        data.Gone { may_have_acted } => .Gone(data.Gone { may_have_acted })
+    }
+    if how is .Refused(data.Refused { may_have_happened: false, .. }) | .Gone(data.Gone { may_have_acted: false }) { Copies.drop(copies) }
+    tell(came, .Ended { n, how })
+}
+
 fn pass_on(from: std.sync.Channel<Order>, came: std.sync.Channel<Came>) needs { Copies, data.Engine, ForApp, shell.Waker } {
     loop {
-        let (n, ask, hides) = match from.recv() catch { std.sync.ChannelClosed { .. } => return } {
-            .Ask { n, ask, hides } => (n, ask, hides)
-            .Answer { number, granted, why } => {
-                ForApp.answer(number, granted, why)
-                continue
-            }
-            .Memory { n, call } => {
-                let how: Ended = try {
-                    ForApp.memory(call)?
-                    .Did(data.Answer { made: [], notes: [] })
-                } catch { data.Refused { why, quoted, may_have_happened, kind } => .Refused(data.Refused { why, quoted, may_have_happened, kind }), data.Gone { may_have_acted } => .Gone(data.Gone { may_have_acted }) }
-                tell(came, .Ended { n, how })
-                continue
-            }
-        }
-        let copies: Vec<str> = []
-        let how: Ended = try {
-            let (sent, names) = with_copies(ask)?
-            copies = names
-            .Did(data.Engine.act(sent)?)
-        } catch {
-            data.Refused { why, quoted, may_have_happened, kind } => .Refused(data.Refused { why, quoted: if hides { "" } else { quoted }, may_have_happened, kind })
-            data.Gone { may_have_acted } => .Gone(data.Gone { may_have_acted })
-        }
-        if how is .Refused(data.Refused { may_have_happened: false, .. }) | .Gone(data.Gone { may_have_acted: false }) { Copies.drop(copies) }
-        tell(came, .Ended { n, how })
+        let order = from.recv() catch { std.sync.ChannelClosed { .. } => return }
+        run_order(move order, came)
     }
 }

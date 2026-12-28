@@ -486,7 +486,12 @@ test "what the user does on GitHub goes in order, and waits for none of the othe
             for n in 0..LONG + 1 { l.act(n, .App(.SignIn)) }
             let acts: Vec<data.PullAct> = [.Comment { text: data.PublicDraft.new("Nice") }, .Merge { head: "abc", method: .Squash, as_admin: false }, .Reviewers { add: ["ada"], remove: [] }]
             for i in 0..acts.len() { l.act(10 + i, .Pull(.Act { pull: "p", act: acts[i].clone() })) }
-            for i in 0..acts.len() { ok.push(next(l) is .Some(.Ended { n, how: .Did(_) }) && n == 10 + i) }
+            // An approval on a different PR runs concurrently instead of blocking behind the slow comment on "p".
+            l.act(20, .Pull(.Act { pull: "other", act: .Review { head: "def", verdict: .Approve, text: data.PublicDraft.new(""), comments: [] } }))
+            let got: Vec<u64> = []
+            for _ in 0..acts.len() + 1 { if next(l) is .Some(.Ended { n, how: .Did(_) }) { got.push(n) } }
+            let same_pr: Vec<u64> = [n for n in got if n != 20]
+            ok.push(same_pr == [10, 11, 12] && got.contains(20) && got[0] == 20)
             set(state) { mut f => f.may_go_on = true }
             for _ in 0..LONG + 1 { ok.push(next(l) is .Some(.Ended { n, how: .Did(_) }) && n <= LONG) }
             ok

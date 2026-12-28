@@ -163,6 +163,7 @@ fn Window.act(mut w: Window, move command: data.Command, hides: bool = false, or
     w.count += 1
     if hides { w.led.has_secret = false }
     if naming(w.count, command) is .Some(one) { w.namings.push(one) }
+    w.judges(command)
     w.orders.push(.Act { n: w.count, command: move command, hides, origin })
 }
 
@@ -203,6 +204,8 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         w.chats.model_ended(n, how is .Did(_))
         // How it went is said as for any other command.
         if w.canvases.sending == .Some(n) { w.canvases.sends(.None) }
+        // A completed PR review or merge drops from NeedsYou everywhere immediately, whichever screen sent it.
+        w.reviewed(n, how)
         // The screen says it where the user pressed.
         if w.screen_went(n, how) || w.voice_went(n, how) || w.memory_went(n, how) || w.mission_went(n, how) || w.making_went(n, how) || w.finds_went(n, how) || w.prefs_went(n, how) || w.pulls_went(n, how) || w.board_prefs_went(n, how) || w.workshop_went(n, how) { return .None }
     }
