@@ -5,6 +5,8 @@ namespace mac
 /// The toast after "Caught up", and its button.
 const CAUGHT_UP: str = "caught-up"
 const UNDO: str = "undo-caught-up"
+/// Max decoded pixels for a PR image shown in Home's inspector desk (crisp 2x Retina up to ~600×360pt).
+priv const HOME_PR_PHOTO: (u32, u32) = (1200, 720)
 
 /// Header actions on Home's right-hand Still Going panel (board topology graph or inline agent chat).
 @derive(Copy, Eq) pub enum HomeChatIn { Back, Close, OpenBoard, OpenFull }
@@ -43,6 +45,8 @@ struct AtHome {
     /// Set by voice/⌘K `FlowPlace.CatchUp` so `heed_home` doesn't close Catch-Up on tab arrival in the same turn.
     explicit_open: bool = false
     toast: Option<u64> = .None
+    /// Cached PR images on Home currently requested from the shell, by shell picture id.
+    pictures: Vec<(u64, str)> = []
 }
 
 fn AtHome.new(at: ui.Id) -> AtHome {
@@ -130,6 +134,7 @@ fn Mac.heed_home(mut a: Mac, msg: Msg, was: sidebar.On, mut cmds: ui.Cmds<Msg>) 
         a.window.rests += 1
     }
     a.window.home.screen.apart = if a.window.stand is .Apart { why, .. } { why.why.clone() } else { "" }
+    a.window.home.screen.set_photos_active(a.open && a.window.side.on is .Home)
     for out in std.mem.replace(mut a.window.home.screen.outs, []) {
         match out {
             .Do { n, command, secret } => {
@@ -157,6 +162,16 @@ fn Mac.heed_home(mut a: Mac, msg: Msg, was: sidebar.On, mut cmds: ui.Cmds<Msg>) 
             .Changed { follows } => a.show(kit.Toast { mood: .Success, title: if follows == "" { "Changed" } else { "Changed, as follow-up work" }, detail: if follows == "" { "The agents have your words." } else { follows.clone() }, key: "changed" }, mut cmds)
             .AddProject => a.make(true, "", mut cmds)
             .Tour => a.window.tour.to = true
+            .Picture { path } => {
+                a.window.chats.last_picture += 1
+                a.window.home.pictures.push((a.window.chats.last_picture, path.clone()))
+                a.window.chats.asks.push(.Picture { win: .Main, id: a.window.chats.last_picture, path: path.clone(), most_w: HOME_PR_PHOTO.0, most_h: HOME_PR_PHOTO.1 })
+            }
+            .DropPicture { path } => {
+                for one in a.window.home.pictures { if one.1 == path { a.window.chats.asks.push(.DropPicture { win: .Main, id: one.0 }) } }
+                a.window.home.pictures.retain({ one => one.1 != path })
+            }
+            .OpenPhoto { path } => a.window.chats.asks.push(.OpenMedia { path: path.clone() })
             .Say { text } => a.window.chats.asks.push(.Say { text: text.clone() })
         }
     }
@@ -355,6 +370,12 @@ fn Mac.sync_home(mut a: Mac, host: Option<u64>) needs { shell.Stages } {
         }
         shell.Stages.home_clear(h, kind, parts, fx.focus_x, fx.focus_y, nth(.Card), nth(.Column), nth(.HairlineStrong), nth(.Accent), nth(.Spark))
     }
+}
+
+/// Routes a decoded PR image reply from the shell back into Home's screen.
+fn AtHome.pictured(h: AtHome, id: u64, image: Option<ui.ImageId>, w: u32, h_px: u32) -> Option<Msg> {
+    let one = h.pictures.find({ one => one.0 == id })?
+    .Some(.Home { what: .Picture { path: one.1.clone(), image, w: w.to_f32(), h: h_px.to_f32() } })
 }
 
 fn Mac.on_home(mut a: Mac, what: screens.home.In, mut cmds: ui.Cmds<Msg>) {

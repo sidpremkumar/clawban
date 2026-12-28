@@ -167,3 +167,66 @@ test "inline virtualized PR diff viewer supports lazy parsing, auto-folding huge
     let _ = a.does(.Select { key: "inbox-paint@1" })
     assert a.s.desk_tab == .Overview && !a.s.shows_pr_diff()
 }
+
+test "Home PR inspector pulls PR images, decodes visible ones, opens them in Preview, collapses past four, and drops textures on switch" {
+    let a = pr_triage()
+    let pr_url = "https://github.com/acme/garden/pull/38"
+    let pr_key = "$pr_url@1"
+    let _ = a.does(.Select { key: pr_key.clone() })
+    assert a.s.reads().contains(.Pull(pr_url.clone())) && a.s.reads().contains(.PullPhotos(pr_url.clone()))
+
+    // Deliver 5 cached PR photos (description + comments) plus one non-absolute path that must be ignored.
+    let photos: Vec<data.PullPhoto> = [
+        data.PullPhoto { path: "/tmp/pr-photo-1.png", name: "Before modal", pull_url: pr_url.clone(), pull_number: 38, from_comment: false }
+        data.PullPhoto { path: "/tmp/pr-photo-2.png", name: "After modal", pull_url: pr_url.clone(), pull_number: 38, from_comment: false }
+        data.PullPhoto { path: "/tmp/pr-photo-3.png", name: "Evidence shot", pull_url: pr_url.clone(), pull_number: 38, from_comment: true }
+        data.PullPhoto { path: "/tmp/pr-photo-4.png", name: "", pull_url: pr_url.clone(), pull_number: 38, from_comment: true }
+        data.PullPhoto { path: "/tmp/pr-photo-5.png", name: "Extra shot", pull_url: pr_url.clone(), pull_number: 38, from_comment: false }
+        data.PullPhoto { path: "relative/bad.png", name: "Bad", pull_url: pr_url.clone(), pull_number: 38, from_comment: false }
+    ]
+    a.s.take(.Pull(sample_pull_page(pr_url, "Adds confirmation dialog.")))
+    a.s.take(.Own(.PullPhotos(data.PullPhotosPage { url: pr_url.clone(), number: 38, photos })))
+    let asked: Vec<str> = [path.clone() for out in std.mem.replace(mut a.s.outs, []) if out is .Picture { path }]
+    // Only the first 4 visible images are requested while collapsed; the 5th waits for expansion.
+    assert asked == ["/tmp/pr-photo-1.png", "/tmp/pr-photo-2.png", "/tmp/pr-photo-3.png", "/tmp/pr-photo-4.png"]
+    assert a.s.pull_photos_for(pr_url).len() == 5
+
+    // Feed decoded pixels for the first image and verify UI copy and toggle button.
+    let _ = a.does(.Picture { path: "/tmp/pr-photo-1.png", image: .Some(ui.ImageId { raw: 7 }), w: 800.0, h: 500.0 })
+    assert a.s.thumb("/tmp/pr-photo-1.png") == .Some((ui.ImageId { raw: 7 }, 800.0, 500.0))
+    let words = a.says()
+    assert words.contains("IMAGES (5)") && words.contains("Show all 5")
+    assert words.contains("Open Before modal (PR #38)") && words.contains("Open Evidence shot (PR #38 comment)")
+    assert !words.contains("Open Extra shot (PR #38)")
+
+    // Clicking a shown photo emits Out.OpenPhoto; an unshown or arbitrary path is ignored.
+    assert a.does(.OpenPullPhoto { path: "/tmp/pr-photo-5.png" }).is_empty()
+    assert a.does(.OpenPullPhoto { path: "/etc/passwd" }).is_empty()
+    let opened = a.does(.OpenPullPhoto { path: "/tmp/pr-photo-1.png" })
+    assert opened.len() == 1 && opened[0] is .OpenPhoto { path } && path == "/tmp/pr-photo-1.png"
+
+    // Expanding "Show all 5" requests decoding for the 5th image and switches the button to "Show fewer".
+    let expanded_outs = a.does(.Turn { key: photos_turn_key(pr_url) })
+    assert expanded_outs.len() == 1 && expanded_outs[0] is .Picture { path } && path == "/tmp/pr-photo-5.png"
+    let expanded_words = a.says()
+    assert expanded_words.contains("Show fewer") && expanded_words.contains("Open Extra shot (PR #38)")
+
+    // Collapsing back drops the 5th texture while keeping the first 4.
+    let collapsed_outs = a.does(.Turn { key: photos_turn_key(pr_url) })
+    assert collapsed_outs.len() == 1 && collapsed_outs[0] is .DropPicture { path } && path == "/tmp/pr-photo-5.png"
+
+    // Switching to another item drops all remaining PR image textures.
+    let switched_outs = a.does(.Select { key: "inbox-paint@1" })
+    let dropped: Vec<str> = [path.clone() for out in switched_outs if out is .DropPicture { path }]
+    assert dropped.len() == 4 && dropped.contains("/tmp/pr-photo-1.png") && a.s.thumb("/tmp/pr-photo-1.png").is_none()
+
+    // Selecting the PR again re-requests them; pausing Home (`set_photos_active(false)`) drops them cleanly.
+    let back_outs = a.does(.Select { key: pr_key.clone() })
+    assert [path.clone() for out in back_outs if out is .Picture { path }].len() == 4
+    a.s.set_photos_active(false)
+    let paused_drops: Vec<str> = [path.clone() for out in std.mem.replace(mut a.s.outs, []) if out is .DropPicture { path }]
+    assert paused_drops.len() == 4
+    a.s.set_photos_active(true)
+    let resumed: Vec<str> = [path.clone() for out in std.mem.replace(mut a.s.outs, []) if out is .Picture { path }]
+    assert resumed.len() == 4
+}

@@ -355,7 +355,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
             }
             if was_drawn || w.chats.misses(it.read, in_one(refusal(it.why))) { return .None }
             // Whatever shows one says it in its place, and nobody waits any more for one that comes late.
-            if it.read is .Canvas { .. } | .Query { .. } { return .None }
+            if it.read is .Canvas { .. } | .Query { .. } | .PullPhotos(_) { return .None }
             return .Some(refusal(it.why))
         }
         .Fresh { n, it } => {
