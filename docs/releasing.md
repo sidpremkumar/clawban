@@ -90,7 +90,9 @@ goes with them in what is kept, offered and adopted), so that no package lands i
 the group that takes least.
 
 A PR never waits for main's fill: `slow.yml`'s keeping, its cones and the slow steps after them give way at once to a PR's check that wants the
-place, also when they hold it already, and also the fill from nothing. So that what is kept still keeps up on a busy evening, most merges need no fill:
+place, also when they hold it already, and also the fill from nothing. As a PR's check with both runners taken never gets so far as to ask for the
+place, keeping and the cones also look on GitHub, at once and every 20 s, for another run that waits for a runner, and end when one does
+(`scripts/ci-gives-way.sh`); a run that only runs, as Release, doesn't count. So that what is kept still keeps up on a busy evening, most merges need no fill:
 a PR's check that passes as a whole, of what is committed, offers its database and the cones of all tests beside what is kept (`offer`, at most 2,
 none older than a day), and when main comes to have exactly that tree, as when the PR is merged right after its check, `slow.yml` takes it in one step
 in place of a fill (`adopt`) and runs nothing. Its cones are main's with those that the PR's check listed over them; a test that the PR left out
@@ -122,9 +124,14 @@ PRs to one branch by their number onto it and runs `check.sh --base` against tha
 their own, checked after. Each head then gets the check `build-and-test`, which `main` requires, with the PRs and heads of the bundle in its text.
 
 - A bundle that fails tells each of its PRs, in the text of its check, which steps failed and what in them (a step that passed when run again alone
-  isn't named). Then only its **first half** is checked again, by the same rule; the second half is marked "Checked next" and goes to the next
-  check. So a run of four takes two rounds when the first half passes and three at most (four, two, one), and the oldest PR has a result at its end.
-  Only a PR that fails alone fails. One PR alone is checked as before.
+  isn't named). Then **the PRs whose own files choose a step that failed are taken out** (`facts.py chosen --base BASE --of HEAD`: the same choice
+  as `check.sh`, from READS, OWN and the rest, of what that PR changed alone), when that leaves others. These are checked again without them, and
+  `check.sh` runs of that only what those taken out reach (`CLAWBAN_CHECK_REACH`): all else passed in the bundle, and what they don't reach is the
+  same without them. Such a check offers main nothing, as it didn't pass as a whole. Then those taken out are checked, by the same rule, in this run.
+  So one PR that breaks `publishing` costs the others a second round of `publishing` and what else it reaches, not two more rounds of all tests.
+- When that can't be told, or every PR of the bundle chose a step that failed (a test, say), only its **first half** is checked again, by the same
+  rule; the second half is marked "Checked next" and goes to the next check. So a run of four takes two rounds when the first half passes and three
+  at most (four, two, one), and the oldest PR has a result at its end. Only a PR that fails alone fails. One PR alone is checked as before.
 - A PR that conflicts with its branch fails at once. One that conflicts only with an earlier PR of the bundle gets no result in that run, so the
   others have theirs as soon as they are checked: it is marked "Checked next", and `report` starts the next check (main's, with `bundle`), which takes it.
 - **A PR labelled `ci-first`** is checked alone and before all others; of several, the oldest. The next check takes those that waited. The label
@@ -134,8 +141,10 @@ their own, checked after. Each head then gets the check `build-and-test`, which 
   change of `ci.yml` is first in the check that starts after the merge. A run of a PR's own push has its PR's `ci.yml` and scripts.
 - A re-run asked for while another check runs waits, and a newer run may take its place. GitHub then cancels it and gives the head its earlier result
   back. The next check takes that PR all the same, until a check that ran after the re-run was asked for has a result.
-- A head pushed after a bundle began isn't in it: that push has a run of its own. A check that ends early marks the PRs it didn't come to as
-  cancelled, and the next run takes them again.
+- A head pushed after a bundle began isn't in it: that push has a run of its own. So before each round `ci-bundle.sh` asks the remote which of its
+  PRs have another head now (`git ls-remote` of `refs/pull/NUMBER/head`, which needs no token): those have no result in this run ("No result").
+  While a round runs it asks every 30 s, and when all of the round's PRs were replaced, it ends that round at once and goes on with the next. A
+  check that ends early marks the PRs it didn't come to as cancelled, and the next run takes them again.
 - A passed bundle says that the PRs work together. Merged without the others, a PR is checked once more on `main` before anything is published.
 - A PR that changes `ci.yml` is checked alone, by its own rules, and afterwards starts main's check of those that waited (Actions → CI → Run
   workflow with `bundle` does the same by hand).

@@ -14,6 +14,14 @@ namespace data
     /// A card, and which run of its agent.
     Agent { card: base.Id<base.of.Card>, attempt: base.Moment }
     Merge { card: base.Id<base.of.Card>, number: u64 }
+    /// A Workshop Capsule 3x/3x proof verdict on a mission stage or acceptance criterion.
+    Capsule { mission: base.Id<base.of.Mission>, stage: str, capsule_id: str, verdict: CapsuleVerdictKind }
+    /// A mission phase milestone (plan ready, build started, checks, done).
+    MissionPhase { mission: base.Id<base.of.Mission>, phase: Phase }
+    /// A pull request opened on a card.
+    Pull { card: base.Id<base.of.Card>, number: u64 }
+    /// A coordinator outbox message that gave up after retries.
+    Outbox { seat: str }
 }
 
 @derive(std.Json, Eq) pub struct JournalEntry {
@@ -23,6 +31,9 @@ namespace data
     @std.Json(omit_empty: true) pub evidence: Option<EvidenceRef> = .None
     @std.Json(omit_empty: true) pub by: Option<InboxVoice> = .None
     pub text: str = ""
+    /// True for activity-timeline rows (PR opened, phase transitions, outbox failures) that show in Catch-Up
+    /// without syncing into Workshop's long-term Board Memory.
+    pub ephemeral: bool = false
     /// The user had it forgotten: only the number is left.
     pub forgotten: bool = false
 }

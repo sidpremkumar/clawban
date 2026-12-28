@@ -224,6 +224,50 @@ uint64_t shell_system(void) { return g_system; }
 
 uint64_t shell_front(void) { return NSApp.isActive; }
 
+// MARK: Mac-wide away detection (sleep, screen lock, display sleep, HID idle)
+
+static uint64_t g_display_asked;
+static uint64_t g_away_start_ms;
+static uint64_t g_mac_away_ms;
+static uint64_t g_hid_peak_ms;
+
+static uint64_t wall_now_ms(void) {
+    return (uint64_t)([NSDate.date timeIntervalSince1970] * 1000.0);
+}
+
+static void note_away_start(void) {
+    if (!g_away_start_ms) g_away_start_ms = wall_now_ms();
+}
+
+static void note_away_end(void) {
+    if (!g_away_start_ms) return;
+    uint64_t now = wall_now_ms();
+    if (now > g_away_start_ms) {
+        uint64_t gap = now - g_away_start_ms;
+        if (gap > g_mac_away_ms) g_mac_away_ms = gap;
+    }
+    g_away_start_ms = 0;
+    shell_wake();
+}
+
+// Returns any completed Mac-wide away duration (sleep, lock, display sleep, or HID idle peak upon return)
+// in milliseconds and clears it once reported. Event-driven with zero polling timer at rest.
+uint64_t shell_mac_away_ms(void) {
+    double hid_sec = CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType);
+    if (hid_sec >= 0.0 && hid_sec < 86400.0 * 30.0) {
+        uint64_t hid_ms = (uint64_t)(hid_sec * 1000.0);
+        if (hid_ms >= g_hid_peak_ms) {
+            g_hid_peak_ms = hid_ms;
+        } else if (g_hid_peak_ms > 0) {
+            if (g_hid_peak_ms > g_mac_away_ms) g_mac_away_ms = g_hid_peak_ms;
+            g_hid_peak_ms = 0;
+        }
+    }
+    uint64_t out = g_mac_away_ms;
+    g_mac_away_ms = 0;
+    return out;
+}
+
 // MARK: Keys that are a secret
 
 // While a field for a secret has the keyboard, macOS gives the keys to no other program. That holds for the whole Mac, also with
@@ -278,6 +322,13 @@ void shell_start(void) {
     }
     for (NSNotificationName name in @[NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification]) {
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; keep_keys(), look_whether_led(); }];
+    }
+    NSNotificationCenter *ws = NSWorkspace.sharedWorkspace.notificationCenter;
+    for (NSNotificationName name in @[NSWorkspaceWillSleepNotification, NSWorkspaceSessionDidResignActiveNotification, NSWorkspaceScreensDidSleepNotification]) {
+        [ws addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; note_away_start(); }];
+    }
+    for (NSNotificationName name in @[NSWorkspaceDidWakeNotification, NSWorkspaceSessionDidBecomeActiveNotification, NSWorkspaceScreensDidWakeNotification]) {
+        [ws addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; g_display_asked = 0, note_away_end(); }];
     }
     read_system();
     shell_drain();
@@ -336,12 +387,20 @@ uint64_t shell_quit_waits(uint64_t comes) {
 
 // Whether the display is off. A Mac that sleeps wakes for a moment now and then with it off, and the window in front counts as seen then.
 // The answer costs some 30 microseconds, so it is kept for a second, on a clock that goes on in the Mac's sleep.
-static uint64_t g_display_asked;
 static bool display_sleeps(void) {
     static bool is;
     uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
     if (!g_display_asked || now - g_display_asked > NSEC_PER_SEC) g_display_asked = now, is = CGDisplayIsAsleep(CGMainDisplayID());
     return is;
+}
+
+// Blood opens a window with three pictures of its full size for the display to swap between. Two lose no frame, and the third is 20 MB at 1440 x 900 points.
+static void two_pictures(NSWindow *window) {
+    NSMutableArray<NSView *> *views = [NSMutableArray arrayWithObject:window.contentView];
+    for (NSUInteger i = 0; i < views.count; i++) {
+        [views addObjectsFromArray:views[i].subviews];
+        if ([views[i].layer isKindOfClass:CAMetalLayer.class]) ((CAMetalLayer *)views[i].layer).maximumDrawableCount = 2;
+    }
 }
 
 void shell_watch(uint64_t host) {
@@ -354,6 +413,7 @@ void shell_watch(uint64_t host) {
     g_windows[free].window = window;
     g_windows[free].lights = NSZeroPoint;
     g_windows[free].secret = false;
+    two_pictures(window);
     // Once for all windows, as some open again and again.
     static id seen;
     if (seen) return;
@@ -361,8 +421,6 @@ void shell_watch(uint64_t host) {
     // When a window behind others is hidden or minimised, nothing changes in what can be seen of it.
     for (NSNotificationName name in @[NSWindowDidChangeOcclusionStateNotification, NSApplicationDidHideNotification, NSApplicationDidUnhideNotification, NSWindowDidMiniaturizeNotification, NSWindowDidDeminiaturizeNotification])
         seen = [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; shell_wake(); }];
-    for (NSNotificationName name in @[NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification])
-        [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; g_display_asked = 0, shell_wake(); }];
 }
 
 // Where the user left the main window: its content, on the screens as they are to macOS, and whether it was in full screen. It is written down at each
@@ -517,7 +575,7 @@ uint64_t shell_away(uint64_t host) {
     return window && (!window.isVisible || window.isMiniaturized);
 }
 
-// A window keeps two pictures of its full size for each of Blood's views, up to three while it draws, also while nobody can see it. They only go once others have
+// A window keeps two pictures of its full size for each of Blood's views, also while nobody can see it. They only go once others have
 // taken their places, so as many small clear ones do. The window's own background is behind them.
 // Where nothing takes the pictures, macOS may be asked for a small one for a second. So another thread asks and draws, and this one waits a moment at
 // most, for all of them together. What isn't given back by then stays until the next time.

@@ -1,4 +1,4 @@
-// Where the user left the window is where it opens the next time, whichever way the app ended, including native full screen. Each start is
+// Where the user left the window is where it opens the next time, whichever way the app ended, including native full screen. Its window has two pictures. Each start is
 // this program itself, started again, with an id of its own, and its window is never shown. scripts/drive/box_tests.sh builds and runs it.
 #import "../../shell/native/shell.h"
 
@@ -140,6 +140,18 @@ int main(int argc, char **argv) {
         fits("on two, it goes to the one with more of it", NSMakeRect(900, 0, 600, 400), two, NSMakeRect(1000, 0, 600, 400));
         fits("too large for the screen that is left, it fills that", NSMakeRect(1000, -200, 2000, 1300), @[two[0]], NSMakeRect(0, 0, 1000, 700));
         fits("without a screen it stays as it is", NSMakeRect(5, 6, 700, 500), @[], NSMakeRect(5, 6, 700, 500));
+
+        // As Blood opens a window: its view draws with Metal and has three pictures.
+        g_win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 640, 400) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];
+        g_win.releasedWhenClosed = NO;
+        CAMetalLayer *outer = [CAMetalLayer layer], *inner = [CAMetalLayer layer];
+        NSView *view = [NSView new];
+        g_win.contentView.layer = outer, view.layer = inner;
+        [g_win.contentView addSubview:view];
+        is("Blood's window has three pictures", @(outer.maximumDrawableCount).stringValue, @"3");
+        shell_watch(8);
+        is("  and two once the shell has it", @(outer.maximumDrawableCount).stringValue, @"2");
+        is("  also in a view inside", @(inner.maximumDrawableCount).stringValue, @"2");
     }
     return g_failed;
 }

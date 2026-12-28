@@ -204,7 +204,7 @@ pub fn Bar.answer(s: Bar) -> Answer { s.known.answer(s.words.value) }
 /// The pages it needs now. Closed it needs none: ⌘K shows what is there, and the rest a moment later.
 pub fn Bar.reads(s: Bar) -> Vec<data.Read> {
     if !s.open { return [] }
-    let out: Vec<data.Read> = [.NeedsYou]
+    let out: Vec<data.Read> = [.NeedsYou, .Journal]
     for board in s.known.boards.boards {
         if board.completed || board.today || out.len() > 2 * MOST_BOARDS { continue }
         out.append_move([data.Read.Board(board.id), .Missions(board.id)])
@@ -233,6 +233,7 @@ pub fn Bar.take(mut s: Bar, read: data.Read, page: data.Page) {
     match page {
         .Boards(boards) => s.known.boards = boards.clone()
         .Own(.NeedsYou(needs)) => s.known.needs = needs.clone()
+        .Own(.Journal(journal)) => s.known.journal = journal.clone()
         .Own(.Usage(usage)) => s.known.usage = usage.clone()
         .Own(.Memory(memory)) => { s.known.memory.retain({ one => one.board != memory.board }); s.known.memory.push(memory.clone()); mem_updated = true }
         .Own(.Workshop(ws)) => { s.known.workshop = ws.clone(); mem_updated = true }
@@ -672,6 +673,12 @@ priv fn Bar.hears(mut s: Bar, voice: Voice, mut cmds: ui.Cmds<In>) {
                 s.waits_answer = true
                 let cue = if it.project != "" { "Checking ${it.project}…" } else { "Checking Clawban…" }
                 s.outs.push(.Say { text: cue, aloud: true, quick: true })
+            } else if it.open_place is .Some(place) {
+                let target = place.clone()
+                let spoke = it.aloud()
+                s.closes()
+                s.outs.push(.Go { place: target, is_heard: true })
+                s.outs.push(.Say { text: spoke, aloud: true })
             } else {
                 s.outs.push(.Say { text: it.aloud(), aloud: true })
             }

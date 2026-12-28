@@ -115,6 +115,8 @@ test "no field of a row takes a secret, whatever it was made from" {
             .Inbox(base.TextId<base.of.InboxItem> { text: secret.clone() })
             .Default { mission, id: secret.clone() }
             .Stage { mission, tag: "S1 $secret" }
+            .Capsule { mission, stage: "S1", capsule_id: secret.clone(), verdict: .Failed }
+            .Outbox { seat: secret.clone() }
             .Agent { card, attempt: now() }
         ]
         for evidence in places {

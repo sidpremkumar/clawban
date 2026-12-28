@@ -180,6 +180,7 @@ export CLAWBAN_BLOODS="$B/folder/bloods"
 cp scripts/ci-bundle.sh "$B/seed/scripts/" && cp blood/scripts/pack/clear.sh "$B/seed/blood/scripts/pack/" || exit 1
 stub() { printf '#!/bin/bash\n%s\n' "$2" >"$B/seed/$1" && chmod +x "$B/seed/$1"; }
 stub blood/scripts/check.sh 'echo "check $* $(git rev-parse HEAD) $(cat blood/prs/* 2>/dev/null | tr "\n" " ")with $(command -v blood)" >>"$CALLS"
+echo "reach ${CLAWBAN_CHECK_REACH:-}" >>"$CALLS.reach"
 # Whether the Blood it runs with is held while it runs: space.sh gives up only one that it gets alone.
 for one in "${CLAWBAN_BLOODS:-/none}"/blood-*.using; do [ -e "$one" ] || continue; if lockf -k -t 0 "$one" true 2>/dev/null; then echo free; else echo held; fi; done >>"$CALLS.using"
 # What --keep leaves in blood/build, --slow names: it has to begin from nothing.
@@ -187,8 +188,11 @@ for one in "${CLAWBAN_BLOODS:-/none}"/blood-*.using; do [ -e "$one" ] || continu
 grep -qs slow blood/prs/* && { trap "echo told >>\"\$CALLS\"; exit 143" TERM; sleep 30 & wait; }
 grep -qs once blood/prs/* && printf "ok    test, alone: 1 that came too late passed: a.b\nfailed once, right alone: a.b\nlate  box, not seen: it goes down, as this Mac was too busy to look, also alone\n"
 if grep -qs bad blood/prs/*; then printf "FAIL  test\n        FAIL  a.late: Timeout\nok    test, alone: it passed\nFAIL  box\n        FAIL it goes down: 0 steps\n      exit 1\n"; exit 1; fi'
-# The stand-in for facts, with its name quoted: the test that the release needs no such language looks for the name.
-stub blood/scripts/facts."py" '[ "$1 $2" != "kept adopt" ] || { echo "adopt ${#3} ${#4}" >>"$CALLS"; [ -e "$CALLS.offered" ] && echo "kept: the green check of a PR" || echo "nothing taken"; exit; }
+# The stand-in for facts, with its name quoted: the test that the release needs no such language looks for the name. What a PR's own files choose:
+# the tests, and box for one that says "bad". Blind, it can't tell.
+stub blood/scripts/facts."py" '[ "$1 $2 $4" != "chosen --base --of" ] || { [ ! -e "$CALLS.blind" ] || exit 9; echo "run test"; git diff --name-only "$3...$5" | grep -q . || exit 9
+  for f in $(git diff --name-only "$3...$5"); do git show "$5:$f" | grep -q bad && echo "run box"; done; exit 0; }
+[ "$1 $2" != "kept adopt" ] || { echo "adopt ${#3} ${#4}" >>"$CALLS"; [ -e "$CALLS.offered" ] && echo "kept: the green check of a PR" || echo "nothing taken"; exit; }
 [ "$1 $2" = "concerns --base" ] || exit 9; [ -n "$(git diff --name-only "$3" HEAD -- blood)" ] && echo yes || echo no'
 stub blood/scripts/pack/space.sh 'echo "space $*" >>"$CALLS"; [ ! -e "$CALLS.full" ]'
 stub blood/pack/toolchain.sh 'echo "toolchain $(grep -o "new$" blood/pack/toolchain.sh)" >>"$CALLS"; mkdir "$1" && mkdir "$1/bin" && printf "#!/bin/bash\n" >"$1/bin/blood" && chmod +x "$1/bin/blood"'
@@ -204,8 +208,8 @@ pr() {
 # bundle LIST: runs the script on these in a fresh checkout. The results are in $B/results, the calls in $B/calls.
 bundle() {
     rm -rf "$B/work" "$B/folder" "$B/calls"* && command git clone -q "$B/remote.git" "$B/work" && mkdir "$B/folder" && : >"$B/calls" || exit 1
-    (cd "$B/work" && env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder" LIST="$1" BASE_REF=main ${BUNDLE_FULL:+CALLS_FULL=1} \
-        bash -c '[ -z "${CALLS_FULL:-}" ] || : >"$CALLS.full"; scripts/ci-bundle.sh' >"$B/log" 2>&1)
+    (cd "$B/work" && env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder" LIST="$1" BASE_REF=main ${BUNDLE_FULL:+CALLS_FULL=1} ${BUNDLE_BLIND:+CALLS_BLIND=1} \
+        bash -c '[ -z "${CALLS_FULL:-}" ] || : >"$CALLS.full"; [ -z "${CALLS_BLIND:-}" ] || : >"$CALLS.blind"; scripts/ci-bundle.sh' >"$B/log" 2>&1)
     code=$?; cp "$B/folder/results" "$B/results" 2>/dev/null || : >"$B/results"
 }
 got() { jq -r "$1" "$B/results" | tr '\n' ' ' | sed 's/ *$//'; }
@@ -235,11 +239,22 @@ bundle "$seven"
 is "  the next check takes it alone" "$code $(checks) $(got '"\(.number) \(.conclusion) \(.title)"')" "0 1 7 success Passed"
 bad="$(pr 3 bad)"
 bundle "$one $two $bad $four"
-is "one of four fails: only its first half is checked again, and the other is for the next check" "$code $(checks) $(got '"\(.number)=\(.conclusion)"')" "0 2 3=later 4=later 1=success 2=success"
+is "one of four fails in a step that only its own files choose: it is taken out, the others are checked once more, then it alone" "$code $(checks) $(got '"\(.number)=\(.conclusion)"')" "0 3 1=success 2=success 4=success 3=failure"
+is "  the others, without it, run only what it reaches; it alone all that it needs" "$(cut -d' ' -f2- "$B/calls.reach" | tr '\n' '|')" "|${bad#*:}||"
+is "  the others' texts say why they were checked again" "$(jq -r 'select(.number == 4) | .text' "$B/results" | sed -n 2p)" "- Its own files choose none of box: so it is checked once more without #3 (${bad:2:7})."
+is "  and that of it only what #3 reaches ran" "$(jq -r 'select(.number == 4) | .text' "$B/results" | sed -n 3p | sed 's/.*passed\. //')" "Of it only what #3 reaches ran: all else had passed with them."
+is "  its own, why it was taken out" "$(jq -r 'select(.number == 3) | .text' "$B/results" | sed -n 2p | cut -d: -f1)" "- Its own files choose box, which failed"
+is "  and nothing is for the next check" "$(grep -c . "$B/folder/later")" "0"
+bad2="$(pr 5 bad)"
+bundle "$one $bad $bad2"
+is "two of three fail so: the other is checked once more, then the two by the same rule, which halves them" "$code $(checks) $(got '"\(.number)=\(.conclusion)"')" "0 4 1=success 5=later 3=failure"
+is "  only the second round runs less" "$(cut -d' ' -f2- "$B/calls.reach" | tr '\n' '|')" "|${bad#*:} ${bad2#*:}|||"
+BUNDLE_BLIND=1 bundle "$one $two $bad $four"
+is "one of four fails, and what its own files choose can't be told: only its first half is checked again, and the other is for the next check" "$code $(checks) $(got '"\(.number)=\(.conclusion)"')" "0 2 3=later 4=later 1=success 2=success"
 is "  each text names what failed, but not what passed alone" "$(jq -r 'select(.number == 3) | .text' "$B/results" | head -1 | sed 's/.*failed with: //')" "FAIL box; FAIL it goes down: 0 steps."
 is "  and says what comes next" "$(jq -r 'select(.number == 4) | .text' "$B/results" | sed -n 2p | cut -d, -f1)" "- So its first half"
 is "  which the report starts" "$(tr '\n' ' ' <"$B/folder/later")" "$bad $four "
-bundle "$bad $four"
+BUNDLE_BLIND=1 bundle "$bad $four"
 is "  the next check: again a half, and so the oldest has a result" "$code $(checks) $(got '"\(.number)=\(.conclusion)"')" "0 2 4=later 3=failure"
 is "  its text says how it got there" "$(jq -r 'select(.number == 3) | .text' "$B/results" | sed 's/ (.*//' | grep . | tr '\n' '|')" "- Checked together: #3|- Checked alone, as #3|"
 bundle "$four"
@@ -260,7 +275,7 @@ bundle "$docs"
 is "nothing in blood/ changed: passed, with nothing fetched or checked" "$code $(got .title) $(grep -c . "$B/calls")" "0 Nothing to check 0"
 bgit seed checkout -q -B pr10 origin/main && echo "# new" >>"$B/seed/blood/pack/toolchain.sh" && mkdir -p "$B/seed/blood/prs" && echo bad >"$B/seed/blood/prs/10"
 bgit seed add -A && bgit seed commit -qm "PR 10" && bgit seed push -q -f origin pr10 && ten="10:$(bgit seed rev-parse HEAD)"
-bundle "$two $ten"
+BUNDLE_BLIND=1 bundle "$two $ten"
 is "a PR that wants another Blood: each tree is checked with the Blood it wants, the bundle and then its first half" "$(grep '^toolchain' "$B/calls" | tr '\n' '|')" "toolchain new|toolchain |"
 is "  and each check with the Blood that was fetched last" "$(awk '/^toolchain/ { n++ } /^check/ { print n }' "$B/calls" | tr '\n' ' ')" "1 2 "
 bgit seed checkout -q -B next origin/main && echo next >"$B/seed/blood/next" && bgit seed add -A && bgit seed commit -qm Next && bgit seed push -q origin next
@@ -273,6 +288,26 @@ rm -rf "$B/work" "$B/folder" "$B/calls"* && command git clone -q "$B/remote.git"
 (cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder" LIST="$slow" scripts/ci-bundle.sh >"$B/log" 2>&1) & stopped=$!
 for ((i = 0; i < 100; i++)); do grep -q '^check' "$B/calls" && break; sleep 0.1; done; sleep 0.5; kill -TERM $stopped; wait $stopped; code=$?
 is "told to stop, as a cancelled job is: it tells check.sh, and stops without a result" "$code $(grep -c told "$B/calls") $(grep -c . "$B/folder/results")" "143 1 0"
+# The remote says which head each PR has now, as GitHub's refs/pull/NUMBER/head do. One that has another has no result: its new head has a check of its own.
+late="$(bgit seed rev-parse pr1)"
+bgit remote.git update-ref refs/pull/1/head "$late" && bgit remote.git update-ref refs/pull/2/head "${two#*:}" || exit 1
+bundle "$old $two"
+is "a PR whose head was replaced before its round has no result, and the others are checked without it" "$code $(checks) $(got .number) $(grep -c '^check .* good with' "$B/calls")" "0 1 2 1"
+is "  and the log says why" "$(grep -c '^#1 (.*) has a newer head, which has a check of its own' "$B/log")" "1"
+bgit remote.git update-ref refs/pull/2/head "$late" || exit 1
+bundle "$old $two"
+is "  all of them replaced: nothing is checked, and none has a result" "$code $(checks) $(grep -c . "$B/results")" "0 0 0"
+# While a round runs: when all of its heads were replaced, it ends at once, and the run goes on.
+bgit remote.git update-ref refs/pull/12/head "${slow#*:}" || exit 1
+rm -rf "$B/work" "$B/folder" "$B/calls"* && command git clone -q "$B/remote.git" "$B/work" && mkdir "$B/folder" && : >"$B/calls" || exit 1
+(cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder" LIST="$slow" CI_BUNDLE_EVERY=0.2 scripts/ci-bundle.sh >"$B/log" 2>&1) & running=$!
+for ((i = 0; i < 100; i++)); do grep -q '^check' "$B/calls" && break; sleep 0.1; done
+sleep 0.5; is "  a round whose heads are still theirs runs on" "$(kill -0 $running 2>/dev/null && echo runs)" "runs"
+bgit remote.git update-ref refs/pull/12/head "$late" || exit 1
+started=$SECONDS; wait $running; code=$?
+is "  one whose heads were all replaced while it ran ends at once: check.sh is told, and none has a result" "$code $(grep -c told "$B/calls") $(grep -c . "$B/folder/results") $((SECONDS - started < 10))" "0 1 0 1"
+is "  and the log says why" "$(grep -c 'have newer heads, each with a check of its own: this check ended' "$B/log")" "1"
+for one in 1 2 12; do bgit remote.git update-ref -d "refs/pull/$one/head" || exit 1; done
 BUNDLE_FULL=1 bundle "$two"
 is "no room: no result, and the run fails" "$([ $code != 0 ] && echo failed) $(got .number)$(grep -c '^check' "$B/calls")" "failed 0"
 for how in --all --slow --sanitizers; do
@@ -299,6 +334,36 @@ done
 # A fetch that was begun and not finished is taken away, and Blood is fetched again.
 rm -f "$B/folder"/bloods/blood-*.done && : >"$B/calls" && (cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder" scripts/ci-bundle.sh --slow >>"$B/log" 2>&1); code=$?
 is "  and one that wasn't finished is fetched again" "$code $(cut -d' ' -f1-3 "$B/calls" | tr '\n' '|')" "0 space 12 this|toolchain |check --slow $at|"
+# ci-gives-way.sh: main's keeping ends when another run waits for a runner, which a PR's check does while both runners are taken, before it can
+# ask for the place. A stand-in for gh runs the real filters on made-up runs and jobs.
+W="$T/gives" && mkdir -p "$W/bin" || exit 1
+cat >"$W/bin/gh" <<'GH'
+#!/bin/bash
+[ -e "$W/down" ] && exit 1
+path="$2" filter="$4"
+case "$path" in */jobs*) id="${path#*runs/}"; id="${id%%/*}"; jq -r "$filter" "$W/jobs-$id.json" 2>/dev/null || echo '{"jobs":[]}' | jq -r "$filter" ;; *) jq -r "$filter" "$W/runs.json" ;; esac
+GH
+chmod +x "$W/bin/gh"
+gives() {  # gives RUNS JOBS-OF-20: what the watch did to a program that runs 3 s, and why
+    rm -f "$W"/jobs-*.json "$W/why" "$W/down"; echo "{\"workflow_runs\":$1}" >"$W/runs.json"; [ -z "${2:-}" ] || echo "{\"jobs\":$2}" >"$W/jobs-20.json"
+    sleep 3 & local it=$!
+    env PATH="$W/bin:$PATH" W="$W" GITHUB_REPOSITORY=a/b GITHUB_RUN_ID=10 EVERY=1 scripts/ci-gives-way.sh $it "$W/why"
+    if wait $it; then echo "ran to its end $(cat "$W/why" 2>/dev/null)"; else echo "ended: $(cat "$W/why")"; fi
+}
+mine='{"id":10,"name":"Slow steps","status":"in_progress"}' release='{"id":20,"name":"Release","status":"in_progress"}' done='{"id":30,"name":"CI","status":"completed"}'
+waiting='{"id":40,"name":"CI","status":"queued"}' later='{"id":50,"name":"CI","status":"queued"}' self='{"id":10,"name":"Slow steps","status":"queued"}'
+is "nothing else runs: keeping runs to its end" "$(gives "[$mine,$done]")" "ran to its end "
+is "a check that waits for a runner: keeping ends at once" "$(gives "[$mine,$waiting]")" "ended: another run waits for a runner: 40 CI queued"
+is "Release only runs: keeping goes on beside it" "$(gives "[$mine,$release]" '[{"name":"check","status":"in_progress"}]')" "ran to its end "
+is "a run in progress whose job waits for a runner: keeping ends" "$(gives "[$mine,$release]" '[{"name":"check","status":"completed"},{"name":"release","status":"queued"}]')" "ended: another run waits for a runner: 20 Release a job queued"
+is "its own run waiting counts for nothing" "$(gives "[$self]")" "ran to its end "
+: >"$W/down"
+is "GitHub can't be asked: keeping goes on, and asks again" "$(rm -f "$W/why"; sleep 3 & it=$!; env PATH="$W/bin:$PATH" W="$W" GITHUB_REPOSITORY=a/b GITHUB_RUN_ID=10 EVERY=1 scripts/ci-gives-way.sh $it "$W/why"; wait $it && echo "ran to its end")" "ran to its end"
+# A run that comes to wait later is seen within EVERY seconds.
+echo "{\"workflow_runs\":[$mine]}" >"$W/runs.json"; rm -f "$W/down" "$W/why"
+sleep 6 & it=$!; (sleep 2; echo "{\"workflow_runs\":[$mine,$later]}" >"$W/runs.json") &
+started=$SECONDS; env PATH="$W/bin:$PATH" W="$W" GITHUB_REPOSITORY=a/b GITHUB_RUN_ID=10 EVERY=1 scripts/ci-gives-way.sh $it "$W/why"; wait $it; code=$?
+is "  one that comes to wait later ends it within a few seconds" "$code $([ $((SECONDS - started)) -le 4 ] && echo soon)" "143 soon"
 # A PR that changes workspace.blood, as one that adds a package, wants the same Blood: its folder is named after toolchain.sh and package.lock.
 is "a Blood's folder is named after toolchain.sh and package.lock alone" "$(grep -c 'git ls-tree HEAD blood/pack/toolchain.sh blood/package.lock | git hash-object --stdin' scripts/ci-bundle.sh)" "1"
 # Two runs, each with a FOLDER of its own, and two at once: Blood is fetched once and stays where it was, for Blood keeps its verdicts by where it is.

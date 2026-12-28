@@ -15,6 +15,8 @@ pub struct Answer {
     pub is_loading: bool = false
     /// What is said aloud, when that is more than the first fact.
     pub says: str = ""
+    /// Optional place to open automatically when asked by voice (e.g. "catch me up" -> Home Catch-Up).
+    pub open_place: Option<FlowPlace> = .None
 }
 
 fn spoken_label(text: str) -> str { text.replace(" · ", ", ") }
@@ -42,7 +44,7 @@ fn is_question(text: str) -> bool {
     let words = words_of(text)
     if text.trim().ends_with("?") { return true }
     if words.len() > 1 && is_among(ASKS, words[0]) { return true }
-    asks_status(words) || asks_blockers(words) || asks_what_waits(words) || asks_what_runs(words)
+    asks_catchup(words) || asks_status(words) || asks_blockers(words) || asks_what_waits(words) || asks_what_runs(words)
 }
 
 /// A board explicitly named in `words`, without falling back to the board currently in view.
@@ -69,6 +71,7 @@ pub fn Known.answer(k: Known, text: str) -> Answer {
     let named = k.named_board(words)
     let out = Answer { project: if scope is .Some(board) { k.name_of(board) } else { "" } }
     if asks_what_is_left(words) { return k.what_is_left(words) }
+    if asks_catchup(words) { return k.catchup_answer(catchup_range_of(words), named) }
     if asks_what_waits(words) { return k.what_waits(named) }
     if asks_what_runs(words) { return k.what_runs(named) }
     if asks_blockers(words) { return k.what_blocks(named) }
@@ -177,6 +180,113 @@ priv fn asks_blockers(words: Vec<str>) -> bool {
         "what failed", "whats failed", "what s failed", "failing checks", "checks failing",
     ].any({ one => all.contains(" $one ") })
 }
+priv fn asks_catchup(words: Vec<str>) -> bool {
+    if words.is_empty() { return false }
+    if words.any({ w => is_among(["why", "remember", "remembers"], w) }) { return false }
+    let all = " ${std.text.join(words, " ")} "
+    [
+        "catch me up", "catch up", "what happened while", "what happened since",
+        "what shipped", "whats shipped", "what s shipped", "what changed",
+        "since i left", "since yesterday", "daily recap", "what did i miss",
+        "whats new", "what s new", "what is new",
+    ].any({ one => all.contains(" $one ") })
+}
+
+priv fn catchup_range_of(words: Vec<str>) -> CatchUpRange {
+    let all = " ${std.text.join(words, " ")} "
+    if all.contains(" yesterday ") { return .Yesterday }
+    if all.contains(" today ") || all.contains(" daily ") { return .Today }
+    if all.contains(" 4h ") || all.contains(" 4 hours ") || all.contains(" four hours ") || all.contains(" last 4 ") { return .Last4h }
+    .SinceLeft
+}
+
+priv fn catchup_window_start(range: CatchUpRange, now: base.Moment, zone: base.Span, since: Option<base.Moment>) -> i64 {
+    let day_ms: i64 = 86_400_000
+    let today_start: i64 = now.day_in(zone) * day_ms - zone.ms
+    match range {
+        .SinceLeft => if since is .Some(at) { at.ms } else { 0 }
+        .Last4h => now.ms - 4 * 3_600_000
+        .Today => today_start
+        .Yesterday => today_start - day_ms
+    }
+}
+
+priv fn catchup_prefix(range: CatchUpRange, k: Known) -> str {
+    match range {
+        .Last4h => "In the last 4 hours"
+        .Today => "Today"
+        .Yesterday => "Since yesterday"
+        .SinceLeft => {
+            if k.away_since is .Some(at) {
+                let gone = k.now.since(at)
+                if gone.ms >= 60_000 { "While you were away (${gone.compact()})" } else { "Since you left" }
+            } else { "While you were away" }
+        }
+    }
+}
+
+/// Deterministic, zero-LLM Catch-Up summary from `JournalPage`, `NeedsYouPage`, and active non-hands-off cards.
+fn Known.catchup_answer(k: Known, range: CatchUpRange, named: Option<base.Id<base.of.Board>>) -> Answer {
+    let place: FlowPlace = .CatchUp { range, board: named }
+    let out = Answer { project: if named is .Some(b) { k.name_of(b) } else { "" }, open_place: .Some(place.clone()) }
+    let since = if k.caught_at.is_some() { k.caught_at } else { k.away_since }
+    let start = catchup_window_start(range, k.now, k.zone, since)
+    let rows: Vec<data.JournalRow> = match range {
+        .SinceLeft => [r.clone() for r in k.journal.rows if !r.is_seen && !r.entry.forgotten && (named.is_none() || named == .Some(r.entry.board))]
+        .Last4h | .Today | .Yesterday => [r.clone() for r in k.journal.rows if !r.entry.forgotten && r.entry.at.ms >= start && (named.is_none() || named == .Some(r.entry.board))]
+    }
+    let (merged, proved, failed, decided): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    let (first_ship, first_fail): (str, str) = ("", "")
+    for r in rows {
+        match r.entry.evidence {
+            .Some(.Merge { .. }) => { merged += 1; if first_ship == "" { first_ship = r.entry.text.clone() } }
+            .Some(.Stage { .. }) => { proved += 1; if first_ship == "" { first_ship = r.entry.text.clone() } }
+            .Some(.Capsule { verdict, .. }) => if verdict == .Passed { proved += 1; if first_ship == "" { first_ship = r.entry.text.clone() } } else { failed += 1; if first_fail == "" { first_fail = r.entry.text.clone() } }
+            .Some(.Agent { .. }) => if r.entry.kind == .FailedAttempt { failed += 1; if first_fail == "" { first_fail = r.entry.text.clone() } } else { proved += 1 }
+            .Some(.Outbox { .. }) => { failed += 1; if first_fail == "" { first_fail = r.entry.text.clone() } }
+            .Some(.MissionPhase { phase: .Done, .. }) => { proved += 1; if first_ship == "" { first_ship = r.entry.text.clone() } }
+            .Some(.Inbox(_)) | .Some(.Question { .. }) | .Some(.Default { .. }) => decided += 1
+            _ => ()
+        }
+        if out.facts.len() < MOST_FACTS {
+            let leads: FlowPlace = match r.entry.evidence {
+                .Some(.Merge { card, .. }) | .Some(.Agent { card, .. }) | .Some(.Pull { card, .. }) => if k.has_card(card) { .Task(card, .Task) } else { place.clone() }
+                .Some(.Question { mission, .. }) | .Some(.Default { mission, .. }) | .Some(.Stage { mission, .. }) | .Some(.Capsule { mission, .. }) | .Some(.MissionPhase { mission, .. }) => .Work(.Mission { board: r.entry.board, mission })
+                _ => place.clone()
+            }
+            out.facts.push(Fact { text: base.one_line(r.entry.text), source: r.board_name.clone(), leads })
+        }
+    }
+    let waiting: Vec<data.ActionItem> = [item.clone() for item in k.needs.items if item.waits(k.now) && (named.is_none() || item.board_id == named)]
+    let running: Vec<data.CardRow> = [row.clone() for row in k.cards() if !row.hands_off && row.agent is .Some(st) && st.is_active() && (named.is_none() || named == .Some(row.board))]
+    for item in waiting {
+        if out.facts.len() >= MOST_FACTS { break }
+        if k.leads_to(item) is .Some(to) {
+            out.facts.push(Fact { text: "${title_of(item)} needs you", source: if item.board_name == "" { "Reviews" } else { item.board_name.clone() }, leads: to })
+        }
+    }
+    let parts: Vec<str> = []
+    if merged > 0 { parts.push("$merged merged") }
+    if proved > 0 { parts.push("$proved proved") }
+    if decided > 0 { parts.push("$decided decided") }
+    if failed > 0 { parts.push("${kit.counted(failed, "failure")}") }
+    if !waiting.is_empty() { parts.push("${kit.counted(waiting.len(), "item")} ${if waiting.len() == 1 { "needs" } else { "need" }} you") }
+    if !running.is_empty() { parts.push("${kit.counted(running.len(), "agent")} running") }
+    let scope_in = if out.project == "" { "" } else { " on ${out.project}" }
+    let prefix = catchup_prefix(range, k)
+    if parts.is_empty() {
+        out.says = "$prefix$scope_in: all quiet — nothing shipped, failed, or waiting."
+    } else {
+        let lead = "$prefix$scope_in: ${std.text.join(parts, ", ")}."
+        let tail = if !waiting.is_empty() { " Next up: ${item_spoken(waiting[0])}." } else if first_fail != "" { " First failure: ${base.first_chars(first_fail, 80)}." } else if first_ship != "" { " Top highlight: ${base.first_chars(first_ship, 80)}." } else { "" }
+        out.says = "$lead$tail"
+    }
+    if out.facts.is_empty() {
+        out.facts.push(Fact { text: out.says.clone(), source: "Catch-Up", leads: place })
+    }
+    out
+}
+
 priv fn asks_status(words: Vec<str>) -> bool {
     if words.is_empty() { return false }
     if words.any({ w => is_among(["why", "did", "remember", "remembers", "decide", "decided"], w) }) { return false }
@@ -184,11 +294,11 @@ priv fn asks_status(words: Vec<str>) -> bool {
     if words.len() <= 4 && is_among(["status", "summarize", "summary"], words[0]) { return true }
     let all = " ${std.text.join(words, " ")} "
     [
-        "going on", "happening", "catch me up", "give me a summary", "give me an update",
+        "going on", "happening", "give me a summary", "give me an update",
         "how are things", "how s it going", "hows it going", "how is it going",
         "where do things stand", "where are we", "what s the status", "whats the status",
         "what is the status", "what s up", "whats up", "what is up",
-        "what s new", "whats new", "what is new", "status update", "status report",
+        "status update", "status report",
         "daily status", "workspace status", "summarize everything", "summarize my", "summarize the",
     ].any({ one => all.contains(" $one ") })
 }
@@ -401,9 +511,9 @@ priv fn Known.remembered(k: Known, board: base.Id<base.of.Board>, entry: data.Me
     let leads: FlowPlace = .Memory(board)
     if entry.evidence is .Some(from) {
         match from {
-            .Agent { card, .. } | .Merge { card, .. } => if k.has_card(card) { leads = .Task(card, .Task) }
-            .Question { mission, .. } | .Default { mission, .. } | .Stage { mission, .. } => if k.has_mission(mission) { leads = .Work(.Mission { board, mission }) }
-            .Inbox(_) => ()
+            .Agent { card, .. } | .Merge { card, .. } | .Pull { card, .. } => if k.has_card(card) { leads = .Task(card, .Task) }
+            .Question { mission, .. } | .Default { mission, .. } | .Stage { mission, .. } | .Capsule { mission, .. } | .MissionPhase { mission, .. } => if k.has_mission(mission) { leads = .Work(.Mission { board, mission }) }
+            .Inbox(_) | .Outbox { .. } => ()
         }
     }
     let kind = match entry.kind { .Decision => "decision", .Preference => "preference", .VerifiedRoute => "proof", .FailedAttempt => "failed attempt" }
