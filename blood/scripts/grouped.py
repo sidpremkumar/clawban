@@ -11,8 +11,9 @@ With asan or ubsan it is the log of that step, whose failed tests run once more 
 By cone: with CLAWBAN_TESTS_BY=cone (a PR's check that began from main's kept database) it lists each group's tests first and runs only those whose
 cone isn't the one that main's green run of its head had, or that it hadn't: the others reach the same code as there. Each left out is counted, and
 facts.whole_why may say why all run instead. With CLAWBAN_TESTS_BY=keep (main's fill) it lists them after all passed, and leaves the cones in
-build/db for facts.py to keep. CLAWBAN_TESTS_BASE is what the PR is compared with.
-Usage: grouped.py [PACKAGE.. | --again LOG [test | asan | ubsan]]"""
+build/db for facts.py to keep, or says why it has none. A PR's check by cone that passed leaves main's cones with those it listed over them, which
+facts.py offers main with its database. CLAWBAN_TESTS_BASE is what the PR is compared with. --cones only lists, all tests, and leaves their cones.
+Usage: grouped.py [PACKAGE.. | --cones | --again LOG [test | asan | ubsan]]"""
 import collections
 import json
 import os
@@ -163,19 +164,50 @@ def again(log, kind="test"):
     return int(bad)
 
 
+def leave(cones):
+    """The cones of all tests, for facts.py: build/db/cones.ran.json, with the head and the tree of the repo that they are of."""
+    git = lambda *args: subprocess.run(["git", *args], cwd=facts.ROOT, capture_output=True, text=True).stdout.strip()
+    (facts.ROOT / "build/db").mkdir(parents=True, exist_ok=True)
+    (facts.ROOT / "build/db/cones.ran.json").write_text(json.dumps({"all": True, "head": git("rev-parse", "HEAD"), "tree": git("rev-parse", "HEAD^{tree}"), "cones": cones}))
+
+
+def steps(files, have, out):
+    """Each group's step and what it asks Blood for, of these test files, or why that can't be told."""
+    groups, place = [], units(have)
+    for number, group in enumerate(grouped(have), 1):
+        asks = facts.without(["blood", "--db", f"build/db/test-{number}", "test"], [f for f in files if place[f] in group], out)
+        if isinstance(asks, str):
+            return asks
+        if asks:
+            groups.append((f"test-{number}", asks))
+    return groups
+
+
+def only_cones():
+    """grouped.py --cones: the cones of all tests, listed and left for facts.py, and nothing run: for what is kept when it has none."""
+    have, out = facts.packages(), {name for step, name in facts.not_on_27() if step == "test" and facts.is_27()}
+    groups = steps([f for f in facts.files() if f.endswith("_tests.blood") and facts.owner(f, have)], have, out)
+    if isinstance(groups, str):
+        print(groups)
+        return 1
+    found = listed(groups)
+    if found is None:
+        print("cones: none, as a cone can't be listed")
+        return 1
+    leave({name: cone for one in found for name, cone in one.items()})
+    print(f"cones: {sum(map(len, found))} tests listed")
+    return 0
+
+
 def main(*names):
     have, out = facts.packages(), {name for step, name in facts.not_on_27() if step == "test" and facts.is_27()}
     # Every file, for a test may be in one that no group is given.
     there = {f: named((facts.ROOT / f).read_text()) for f in facts.files() if f.endswith(".blood") and facts.owner(f, have) and (not names or facts.owner(f, have) in names)}
     files = [f for f in there if f.endswith("_tests.blood")]
-    groups, place, picks = [], units(have), {}
-    for number, group in enumerate(grouped(have), 1):
-        asks = facts.without(["blood", "--db", f"build/db/test-{number}", "test"], [f for f in files if place[f] in group], out)
-        if isinstance(asks, str):
-            print(asks)
-            return 1
-        if asks:
-            groups.append((f"test-{number}", asks))
+    groups, picks = steps(files, have, out), {}
+    if isinstance(groups, str):
+        print(groups)
+        return 1
     if not groups:
         print("these packages have no tests of their own")
         return 0
@@ -230,13 +262,17 @@ def main(*names):
         bad = ["FAIL  Blood calls it good, and not all passed"]
     for line in bad:
         print(line)
-    # main's fill: what is kept has the cones of all tests, of this head.
-    if by == "keep" and not bad and not failed and not refused and not names:
-        found = listed(groups)
+    # main's fill: what is kept has the cones of all tests, of this head. It says why when it has none.
+    if by == "keep":
+        found = listed(groups) if not bad and not failed and not refused and not names else None
         if found is not None:
-            head_now = subprocess.run(["git", "rev-parse", "HEAD"], cwd=facts.ROOT, capture_output=True, text=True).stdout.strip()
-            (facts.ROOT / "build/db").mkdir(parents=True, exist_ok=True)
-            (facts.ROOT / "build/db/cones.ran.json").write_text(json.dumps({"all": True, "head": head_now, "cones": {name: cone for one in found for name, cone in one.items()}}))
+            leave({name: cone for one in found for name, cone in one.items()})
+        why = "not all passed" if bad or failed or refused else "not all packages ran" if names else "a cone can't be listed" if found is None else ""
+        print(f"cones: {'none, as ' + why if why else str(sum(map(len, found))) + ' tests listed'}")
+    # A PR's check that passed: main's cones, with those of what it listed over them, for main to take when it is merged as it was checked. What
+    # it didn't list reaches nothing that the PR changed, and has main's cone still.
+    elif by == "cone" and cones is not None and not bad and not failed and not refused:
+        leave({**kept, **{name: cone for one in cones for name, cone in one.items()}})
     gone = f", {len(left)} were left out, as the same code as main's green run of {head[:9]}" if left else ""
     print(f"{len(choices) + len(left)} tests in {len(groups)} groups{'' if bad else ', each in exactly one'}: {len(choices) - reused} ran and {reused} were reused{gone}, failed={failed} refused={refused}")
     if is_late:
@@ -245,4 +281,4 @@ def main(*names):
 
 
 if __name__ == "__main__":
-    sys.exit(again(*sys.argv[2:]) if sys.argv[1:2] == ["--again"] else main(*sys.argv[1:]))
+    sys.exit(again(*sys.argv[2:]) if sys.argv[1:2] == ["--again"] else only_cones() if sys.argv[1:] == ["--cones"] else main(*sys.argv[1:]))

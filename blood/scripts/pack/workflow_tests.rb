@@ -656,22 +656,27 @@ EXEC.each { |file, many| at_once { ok("#{file}: check.sh is the first program of
 at_once do
   envs = ALL.to_h { |file, (_, flow)| [file, flow["jobs"].values.flat_map { |job| job["steps"] }.select { |step| step["run"].to_s.match?(%r{(blood/scripts/check|scripts/ci-bundle)\.sh}) }.map { |step| step["env"].to_h.slice(*%w[CLAWBAN_CHECK_PLACES CLAWBAN_CHECK_FIRST CLAWBAN_CHECK_GIVES_WAY CLAWBAN_PROOFS]) }] }
   gives = [{ "CLAWBAN_CHECK_PLACES" => "1", "CLAWBAN_CHECK_GIVES_WAY" => "${{ steps.folder.outputs.folder }}/gave-way" }]
-  ok("each check takes the one place, a release goes first, both of these leave and go by proofs, and the sanitizers and the slow steps give way", envs["ci.yml"] == [{ "CLAWBAN_CHECK_PLACES" => "1", "CLAWBAN_PROOFS" => "1" }] &&
-     envs["release.yml"] == [{ "CLAWBAN_CHECK_PLACES" => "1", "CLAWBAN_CHECK_FIRST" => "1", "CLAWBAN_PROOFS" => "1" }] && envs["ios.yml"] == [] && envs["sanitizers.yml"] == gives && envs["slow.yml"] == [{ "CLAWBAN_CHECK_PLACES" => "1" }, *gives], envs)
+  way = ->(name) { { "CLAWBAN_CHECK_PLACES" => "1", "CLAWBAN_CHECK_GIVES_WAY" => "${{ steps.folder.outputs.folder }}/#{name}" } }
+  ok("each check takes the one place, a release goes first, both of these leave and go by proofs, and the sanitizers, main's fill, its cones and the slow steps give way",
+     envs["ci.yml"] == [{ "CLAWBAN_CHECK_PLACES" => "1", "CLAWBAN_PROOFS" => "1" }] && envs["release.yml"] == [{ "CLAWBAN_CHECK_PLACES" => "1", "CLAWBAN_CHECK_FIRST" => "1", "CLAWBAN_PROOFS" => "1" }] &&
+     envs["ios.yml"] == [] && envs["sanitizers.yml"] == gives && envs["slow.yml"] == [way["keep-gave-way"], way["cones-gave-way"], *gives], envs)
 end
-# slow.yml's Gave way: a run that gave way, or only kept and did so, has no result; keeping that failed has one, also when the slow steps gave way.
+# slow.yml's Gave way: a run that gave way, or only kept or listed and did so, has no result; keeping or listing that failed has one, also when the
+# slow steps gave way. Keeping or listing that gave its place didn't fail. RUN KEPT CONES, and which gave way: the slow steps, keeping, the cones.
 at_once do
   step = ALL["slow.yml"][1]["jobs"]["check"]["steps"].find { |one| one["id"] == "gave-way" }
-  cases = { %w[yes success yes] => "yes", %w[yes failure yes] => "", %w[yes skipped yes] => "yes", %w[no success no] => "yes", %w[no failure no] => "", %w[yes failure no] => "" }
-  got = cases.keys.to_h do |run, kept, gave|
+  cases = { %w[yes success skipped slow] => "yes", %w[yes failure skipped slow] => "", %w[yes skipped skipped slow] => "yes", %w[no success success] => "yes", %w[no failure skipped] => "",
+            %w[yes failure skipped] => "", %w[yes failure skipped keep] => "yes", %w[no failure skipped keep] => "yes", %w[no success failure cones] => "yes", %w[no success failure] => "",
+            %w[no skipped success] => "yes", %w[yes success failure slow] => "" }
+  got = cases.keys.to_h do |run, kept, cones, gave|
     Dir.mktmpdir("gave") do |at|
-      File.write("#{at}/gave-way", "another run, queued\n") if gave == "yes"
+      File.write({ "slow" => "#{at}/gave-way", "keep" => "#{at}/keep-gave-way", "cones" => "#{at}/cones-gave-way" }[gave], "gave way to process 1\n") if gave
       File.write("#{at}/out", "")
-      _, done = Open3.capture2e({ "FOLDER" => at, "RUN" => run, "KEPT" => kept, "GITHUB_OUTPUT" => "#{at}/out", "PATH" => "/usr/bin:/bin" }, "/bin/bash", "-e", "-c", step["run"], unsetenv_others: true)
-      [[run, kept, gave], done.success? ? File.read("#{at}/out")[/gave-way=(\w+)/, 1].to_s : "fails"]
+      _, done = Open3.capture2e({ "FOLDER" => at, "RUN" => run, "KEPT" => kept, "CONES" => cones, "GITHUB_OUTPUT" => "#{at}/out", "PATH" => "/usr/bin:/bin" }, "/bin/bash", "-e", "-c", step["run"], unsetenv_others: true)
+      [[run, kept, cones, gave].compact, done.success? ? File.read("#{at}/out")[/gave-way=(\w+)/, 1].to_s : "fails"]
     end
   end
-  ok("slow.yml: keeping that failed stays red, also when the slow steps after it gave way", got == cases, got)
+  ok("slow.yml: keeping or listing that failed stays red, also when the slow steps after it gave way, and one that gave its place is cancelled", got == cases, got)
 end
 # What builds, signs and publishes goes by no proof: whether it runs hangs on the plan alone, and no step of it reads or names one.
 at_once do
@@ -704,11 +709,14 @@ at_once do
   ok("  the #{id} steps, as the first program of their step, and the watch beside them neither reads nor writes the step's output",
      steps.find { |one| one["id"] == id }["run"].to_s.lines.grep(/scripts\/|<\/dev\/null/).map(&:strip) == [") </dev/null >/dev/null 2>&1 &", "exec scripts/ci-bundle.sh --#{id}"], steps)
   if file == "slow.yml"
-    keep = steps.find { |one| one["id"] == "keep" }
-    ok("  main's database is kept first, by itself, in a step that gives way to no one, and the slow steps begin from nothing after it, whatever came of it",
-       keep && keep["run"] == "exec scripts/ci-bundle.sh --keep" && keep["if"] == "needs.whether.outputs.keep == 'yes'" && !keep["env"].key?("CLAWBAN_CHECK_GIVES_WAY") &&
-       steps.index(keep) < steps.index { |one| one["name"] == "Clear what keeping built" } && steps.index { |one| one["name"] == "Clear what keeping built" } < steps.index { |one| one["id"] == "slow" } &&
-       steps.find { |one| one["id"] == "slow" }["if"].start_with?("!cancelled() && needs.whether.outputs.run == 'yes'") && jobs["check"]["if"] == "needs.whether.outputs.run == 'yes' || needs.whether.outputs.keep == 'yes'", steps)
+    keep, cones, gave = %w[keep cones gave].map { |name| steps.find { |one| one["id"] == name } }
+    at = ->(one) { steps.index(one) }
+    ok("  main's database is kept first, or a PR's check of this tree taken, in a step that gives way to any check, then the cones alone, and the slow steps begin from nothing after them, only when neither gave way",
+       keep && keep["run"] == 'exec scripts/ci-bundle.sh "$HOW"' && keep["if"] == "needs.whether.outputs.keep != ''" && keep["env"]["HOW"] == "${{ needs.whether.outputs.keep == 'yes' && '--keep' || '--adopt' }}" &&
+       cones && cones["run"].lines.last.strip == "exec scripts/ci-bundle.sh --cones" && cones["run"].include?('[ -s "$FOLDER/keep-gave-way" ]') && gave && gave["if"].start_with?("always()") &&
+       at[keep] < at[cones] && at[cones] < at[gave] && at[gave] < at[steps.find { |one| one["name"] == "Clear what keeping built" }] && at[gave] < at[steps.find { |one| one["id"] == "slow" }] &&
+       steps.find { |one| one["id"] == "slow" }["if"] == "!cancelled() && needs.whether.outputs.run == 'yes' && steps.folder.outputs.folder != '' && steps.gave.outputs.gave != 'yes'" &&
+       jobs["check"]["if"] == "needs.whether.outputs.run == 'yes' || needs.whether.outputs.keep != '' || needs.whether.outputs.cones == 'yes'", steps)
   end
   jobs.each do |name, job|
     steps = job["steps"].select { |one| one["run"] }
@@ -719,7 +727,7 @@ at_once do
      ALL[file][0].include?('select(.conclusion == "success" or .conclusion == "failure")'))
   red = jobs["check"]["steps"].find { |one| one["name"] == "What came since the last green run" }
   ok("  a real failure names what landed since the last green run, and one that gave way names nothing",
-     red && red["if"] == "always() && #{file == "slow.yml" ? "(steps.keep.outcome == 'failure' || steps.slow.outcome == 'failure')" : "steps.#{id}.outcome == 'failure'"} && steps.gave-way.outputs.gave-way != 'yes'" && jobs["check"]["steps"].index(red) > jobs["check"]["steps"].index { |one| one["id"] == "gave-way" }, red)
+     red && red["if"] == "always() && #{file == "slow.yml" ? "(steps.keep.outcome == 'failure' || steps.cones.outcome == 'failure' || steps.slow.outcome == 'failure')" : "steps.#{id}.outcome == 'failure'"} && steps.gave-way.outputs.gave-way != 'yes'" && jobs["check"]["steps"].index(red) > jobs["check"]["steps"].index { |one| one["id"] == "gave-way" }, red)
   [[true, "since the last green run, of 1111111111", "2222222222 Change one; 3333333333 Change two"], [false, "at least, as the last green run can't be told", "4444444444"]].each do |found, says, names|
     Dir.mktmpdir("red") do |at|
       stand_in("#{at}/bin/gh", "gh", <<~SH)
@@ -745,15 +753,17 @@ at_once do
   now = Time.now.to_i
   { "nothing kept, while others run" => [nil, nil, 2, [old, "success"], 3, %w[keep]],
     "kept of this head, idle, the slow steps due" => [sha, now, 0, [old, "success"], 3, %w[run]],
+    "kept of this head without cones, idle, the slow steps due" => [sha, now, 0, [old, "success"], 3, %w[cones run], nil, 3, false],
+    "kept of this head without cones, while others run" => [sha, now, 2, [sha, "success"], 3, %w[cones], nil, 3, false],
     "kept of this head, began from nothing 21 hours ago" => [sha, now - 21 * 3600, 2, [sha, "success"], 3, %w[keep]],
     "kept of an older head 3 hours ago, with blood/ changed since, while others run" => [old, now, 2, [sha, "success"], 3, %w[keep], nil, 3],
-    "kept of an older head an hour ago, with blood/ changed since, while others run" => [old, now, 2, [sha, "success"], 3, %w[], nil, 1],
+    "kept of an older head an hour ago, with blood/ changed since, while others run" => [old, now, 2, [sha, "success"], 3, %w[adopt], nil, 1],
     "kept of an older head an hour ago, with blood/ changed since, and nothing else runs" => [old, now, 0, [sha, "success"], 3, %w[keep], nil, 1],
     "kept of an older head an hour ago that began from nothing 21 hours ago, while others run" => [old, now - 21 * 3600, 2, [sha, "success"], 3, %w[keep], nil, 1],
     "kept of an older head an hour ago, while others run, and slow.yml is run by hand" => [old, now, 2, [sha, "success"], 3, %w[keep], "workflow_dispatch", 1],
     "kept of an older head, nothing in blood/ changed since" => [old, now, 0, [sha, "success"], 0, %w[]],
     "this head was red" => [nil, nil, 0, [sha, "failure"], 3, %w[]],
-    "this head was red, and slow.yml is run by hand" => [nil, nil, 0, [sha, "failure"], 3, %w[keep run], "workflow_dispatch"] }.each do |what, (head, fresh, others, (last, conclusion), changed, wants, event, made)|
+    "this head was red, and slow.yml is run by hand" => [nil, nil, 0, [sha, "failure"], 3, %w[keep run], "workflow_dispatch"] }.each do |what, (head, fresh, others, (last, conclusion), changed, wants, event, made, coned)|
     Dir.mktmpdir("whether") do |dir|
       if head
         FileUtils.mkdir_p("#{dir}/home/Library/Caches/clawban-blood-kept/kept.1")
@@ -761,6 +771,7 @@ at_once do
         File.write("#{dir}/home/Library/Caches/clawban-blood-kept/kept.1/whole", "#{head}\n")
         File.write("#{dir}/home/Library/Caches/clawban-blood-kept/kept.1/fresh", "#{fresh}\n")
         File.utime(Time.now - (made || 3) * 3600, Time.now - (made || 3) * 3600, "#{dir}/home/Library/Caches/clawban-blood-kept/kept.1/whole")
+        File.write("#{dir}/home/Library/Caches/clawban-blood-kept/kept.1/cones.json", "{}") unless coned == false
       end
       stand_in("#{dir}/bin/gh", "gh", <<~SH)
         for ((i = 1; i <= $#; i++)); do [ "${!i}" != --jq ] || { i=$((i + 1)); jq="${!i}"; }; done
@@ -771,7 +782,7 @@ at_once do
       env = { "PATH" => "#{dir}/bin:/usr/bin:/bin:#{File.dirname(`which jq`.strip)}", "CALLS" => "#{dir}/calls", "RUNNER_TEMP" => dir, "HOME" => "#{dir}/home", "GITHUB_REPOSITORY" => "o/r",
               "GITHUB_SHA" => sha, "GITHUB_RUN_ID" => "99", "GITHUB_OUTPUT" => "#{dir}/out", "EVENT" => event || "workflow_run" }
       said, done = Open3.capture2e(env, "/bin/bash", "-e", "-c", whether, unsetenv_others: true)
-      got = File.exist?("#{dir}/out") ? File.read("#{dir}/out").lines.map { |one| one[/^(\w+)=yes$/, 1] }.compact.sort : []
+      got = File.exist?("#{dir}/out") ? File.read("#{dir}/out").lines.map { |one| (said_ = one.match(/^(\w+)=(yes|adopt)$/)) && (said_[2] == "yes" ? said_[1] : said_[2]) }.compact.sort : []
       ok("  #{what}: #{wants.empty? ? "neither" : wants.join(" and ")}", done.success? && got == wants, got, said)
     end
   end
