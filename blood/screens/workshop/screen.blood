@@ -43,7 +43,7 @@ pub enum In {
     ClearSchedule, DismissRefusal, CycleClock, CycleTimezone, CycleNetwork, CycleRole
     RequestBoot, ApproveBoot, DismissApproval, CancelBoot { id: data.WorldId }, StopWorld { id: data.WorldId }, StopAllWorlds, RebootWorld, DismissCrashBanner
     RebuildGraph, StartLearn, BootDraft { name: str }, ProbeLearn, ProbeWrite { key: str }, MergeLearn, QuerySnapshot { snapshot: str }, CheckLearnStaleness, ExportLearnRecipe, ToggleLearnEvidence { key: str }
-    TogglePinMode, OpenCapsuleComposer, CloseCapsuleComposer, SelectAssertion { kind: AssertionOption }, CycleCapsulePersona, CapsuleExpectedField { what: kit.FieldIn }
+    TogglePinMode, ToggleInspectMode, OpenCapsuleComposer, CloseCapsuleComposer, SelectAssertion { kind: AssertionOption }, CycleCapsulePersona, CapsuleExpectedField { what: kit.FieldIn }
     FreezeCapsule, RunCapsule { base_ref: str = "", head_ref: str = "", tamper_check: str = "" }, DispatchPinToCaptain
     DiscoverMcp { home: str }, OpenMcpApproval { name: str }, DismissMcpApproval
     OpenMcpToolApproval { server: str, tool: str, op: str = "trace.by_id" }, DismissMcpToolApproval
@@ -58,7 +58,7 @@ pub enum In {
 @derive(Eq)
 pub enum Out {
     Open { url: str }, OpenOwned { url: str, token: str }, OpenB { url: str }, CloseStage, CloseStageB
-    SyncSchedule, SetWorldRules { id: data.WorldId, schedule_json: str }, SyncChaos, SetPinMode { on: bool }, PickRepo, LoadRepoRecipe { repo: str }
+    SyncSchedule, SetWorldRules { id: data.WorldId, schedule_json: str }, SyncChaos, SetPinMode { on: bool }, SetInspectMode { on: bool }, PickRepo, LoadRepoRecipe { repo: str }
     TakeOverWorld { id: data.WorldId, repo: str, worktree: str, branch: str }
     BootWorld { id: data.WorldId, repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep>, approved: bool, branch: str = "" }
     ApproveAndBoot { id: data.WorldId, repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep>, branch: str = "" }
@@ -124,7 +124,7 @@ pub struct Screen {
     pub health: data.WorkshopHealth = .Starting, pub worlds: Vec<data.WorldSummary> = []
     pub approved_repos: Vec<str> = [], pub agent_read_repos: Vec<str> = [], pub ops: Vec<data.WorkshopOpRecord> = []
     pub graph: data.GraphStatus = data.GraphStatus {}, pub learn: data.LearnState = data.LearnState {}, pub expanded_learn_key: str = ""
-    pub pin_mode: bool = false, pub pins: Vec<data.PinnedPinInfo> = [], pub capsule: data.CapsuleState = data.CapsuleState {}
+    pub pin_mode: bool = false, pub inspect_mode: bool = false, pub pins: Vec<data.PinnedPinInfo> = [], pub capsule: data.CapsuleState = data.CapsuleState {}
     pub mcp: data.McpState = data.McpState {}, pub pending_mcp_server: Option<str> = .None, pub pending_mcp_tool: Option<(str, str, str)> = .None
     pub last_captain_dispatch: str = "", pub active_world: Option<data.WorldId> = .None, pub pending_approval: Option<data.WorldApproval> = .None
     pub pending_worktree_root: str = "", pub last_boot_steps: Vec<data.BootStep> = [], pub dismissed_restart: u32 = 0
@@ -337,16 +337,37 @@ pub fn Screen.active_xray(s: Screen) -> Option<workshop.XrayMatch> {
     .None
 }
 
-/// Applies a live `SurfaceEvent` to `s.web`, auto-revealing docked `Inspector.Trace` while holding `⌥` and dismissing on release unless pinned.
+/// Applies a live `SurfaceEvent` to `s.web`, auto-revealing docked `Inspector.Trace` while holding `⇧` or inspecting,
+/// pinning on click-lock in Inspect mode, and dismissing on release unless pinned or inspecting.
 pub fn Screen.apply_web_event(mut s: Screen, move ev: workshop.SurfaceEvent) {
-    let (is_hover, is_clear) = (ev is .Hovered(_), ev is .XrayCleared { .. })
+    let (is_hover, is_lock, is_clear) = (ev is .Hovered(_), ev is .XrayLocked(_), ev is .XrayCleared { .. })
+    let inspect_change: Option<bool> = match ev { .InspectModeChanged { on } => .Some(on), _ => .None }
     if is_clear && s.trace_pinned && s.web.xray is .Some(m) { s.pinned_xray = .Some(m.clone()) }
     s.web.apply(move ev)
-    if is_hover {
+    if inspect_change is .Some(on) {
+        s.inspect_mode = on
+        if on {
+            s.show_xray_hint = false
+            if s.pin_mode { s.pin_mode = false; s.web.pin_mode = false; s.outs.push(.SetPinMode { on: false }) }
+            if s.inspector is .None { s.open_inspector(.Trace) }
+        }
+        return
+    }
+    if is_lock {
+        s.lock_active_xray()
+    } else if is_hover {
         s.show_xray_hint = false
-        if s.inspector is .None { s.inspector = .Trace; s.last_inspector = .Trace; s.trace_auto_opened = true }
+        if s.inspector is .None { s.inspector = .Trace; s.last_inspector = .Trace; s.trace_auto_opened = !s.inspect_mode }
         if s.trace_pinned && s.web.xray is .Some(m) { s.pinned_xray = .Some(m.clone()) }
-    } else if is_clear && s.trace_auto_opened && !s.trace_pinned && (s.inspector is .Trace) { s.inspector = .None; s.trace_auto_opened = false }
+    } else if is_clear && s.trace_auto_opened && !s.trace_pinned && !s.inspect_mode && (s.inspector is .Trace) { s.inspector = .None; s.trace_auto_opened = false }
+}
+
+/// Pins the current active X-Ray match in `Inspector.Trace` and exits Inspect mode.
+pub fn Screen.lock_active_xray(mut s: Screen) {
+    s.show_xray_hint = false
+    s.inspector = .Trace; s.last_inspector = .Trace; s.trace_auto_opened = false; s.trace_pinned = true
+    if s.active_xray() is .Some(m) { s.pinned_xray = .Some(m) }
+    if s.inspect_mode { s.inspect_mode = false; s.web.inspect_mode = false; s.outs.push(.SetInspectMode { on: false }) }
 }
 
 /// Populates the Pin -> Capsule composer from the actual active World, learned personas, route, and latest pin/trace.
@@ -476,7 +497,10 @@ priv fn Screen.open_inspector(mut s: Screen, tab: Inspector) {
     s.inspector = tab
     if !(tab is .None) { s.last_inspector = tab }
     s.trace_auto_opened = false
-    if tab is .None { s.trace_pinned = false; s.pinned_xray = .None }
+    if tab is .None {
+        s.trace_pinned = false; s.pinned_xray = .None
+        if s.inspect_mode { s.inspect_mode = false; s.web.inspect_mode = false; s.outs.push(.SetInspectMode { on: false }) }
+    }
     s.bar_menu = .None
 }
 
@@ -628,7 +652,7 @@ pub fn Screen.mounts(mut s: Screen, w: data.WorldSummary) {
 
 /// Nothing lies open that Esc would close first.
 pub fn Screen.at_rest(s: Screen) -> bool {
-    !s.guide_open && s.drag_flow.is_none() && s.bar_menu is .None && s.transient is .None && s.pending_approval.is_none() && !s.strip_expanded && !s.capsule_composer_open && s.inspector is .None
+    !s.guide_open && !s.inspect_mode && s.drag_flow.is_none() && s.bar_menu is .None && s.transient is .None && s.pending_approval.is_none() && !s.strip_expanded && !s.capsule_composer_open && s.inspector is .None
 }
 
 /// Takes back what was just opened: it isn't what was asked for.
@@ -799,6 +823,7 @@ priv fn Screen.dismiss_innermost(mut s: Screen) {
     if s.guide_open { s.guide_open = false; return }
     if !(s.transient is .None) { s.transient = .None; return }
     if s.strip_expanded { s.strip_expanded = false; return }
+    if s.inspect_mode { s.inspect_mode = false; s.web.inspect_mode = false; s.outs.push(.SetInspectMode { on: false }); return }
     if s.capsule_composer_open { s.capsule_composer_open = false; return }
     if !(s.inspector is .None) { s.inspector = .None; s.trace_pinned = false; s.trace_auto_opened = false; s.pinned_xray = .None; return }
     if s.show_xray_hint { s.show_xray_hint = false }
@@ -830,6 +855,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             if s.shows_outcome_stage() && s.current_world() is .Some(w) { s.outcome_hidden_world = .Some(w.id) }
             if s.web.status is .Failed { .. } { s.web.status = .Empty; s.web.url = "" }
             s.url_error = ""; s.missing_recipe_repo = ""; s.boot_hidden_world = .None; s.set_layout(.Single); s.set_surface(.Web); s.bar_menu = .None; s.selected_flow = .None; s.drag_flow = .None; s.scrub = .None; s.auto_opened_url = ""
+            s.inspect_mode = false; s.web.inspect_mode = false
             s.web.tier = .Foreign; s.web_b.tier = .Foreign; if s.multiverse.active { s.close_multiverse(false) }; s.outs.push(.CloseStage)
         }
         .ToggleSplit => {
@@ -971,7 +997,27 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         .CheckLearnStaleness => s.outs.push(.CheckLearnStaleness)
         .ExportLearnRecipe => s.outs.push(.ExportLearnRecipe)
         .ToggleLearnEvidence { key } => s.expanded_learn_key = if s.expanded_learn_key == key { "" } else { key }
-        .TogglePinMode => { s.bar_menu = .None; s.pin_mode = !s.pin_mode; s.web.pin_mode = s.pin_mode; if s.pin_mode { s.open_inspector(.Pin) }; s.outs.push(.SetPinMode { on: s.pin_mode }) }
+        .ToggleInspectMode => {
+            s.bar_menu = .None
+            s.inspect_mode = !s.inspect_mode
+            s.web.inspect_mode = s.inspect_mode
+            if s.inspect_mode {
+                s.show_xray_hint = false
+                if s.pin_mode { s.pin_mode = false; s.web.pin_mode = false; s.outs.push(.SetPinMode { on: false }) }
+                s.open_inspector(.Trace)
+            }
+            s.outs.push(.SetInspectMode { on: s.inspect_mode })
+        }
+        .TogglePinMode => {
+            s.bar_menu = .None
+            s.pin_mode = !s.pin_mode
+            s.web.pin_mode = s.pin_mode
+            if s.pin_mode {
+                if s.inspect_mode { s.inspect_mode = false; s.web.inspect_mode = false; s.outs.push(.SetInspectMode { on: false }) }
+                s.open_inspector(.Pin)
+            }
+            s.outs.push(.SetPinMode { on: s.pin_mode })
+        }
         .OpenCapsuleComposer => { s.prepare_capsule_draft(); s.capsule_composer_open = true }
         .CloseCapsuleComposer => s.capsule_composer_open = false
         .SelectAssertion { kind } => {

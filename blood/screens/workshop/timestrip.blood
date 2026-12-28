@@ -87,7 +87,7 @@ pub fn draw_time_strip(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     }
 }
 
-/// Exact 28pt collapsed ambient activity strip: `N requests`, prominent `N active rule · Reset`, inline `⌥` Look, and expand control.
+/// Exact 28pt collapsed ambient activity strip: `N requests`, prominent `N active rule · Reset`, inline `⇧` Look, Inspect toggle, and expand control.
 priv fn draw_collapsed_activity_strip(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     let n = std.num.max(s.web.ring.len(), s.web.flows.len())
     let req_lbl = if n == 1 { "1 request" } else { "$n requests" }
@@ -97,7 +97,7 @@ priv fn draw_collapsed_activity_strip(mut v: ui.View<In>, s: Screen, t: kit.Them
         v.row("activity_row", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: kit.SPACE_SM, pad: ui.Insets.xy(kit.SPACE_LG, 0.0) }) { mut v =>
             v.describe(0, "Activity Strip")
             if xm is .Some(m) {
-                v.text("xray_sel", "⌥ ${m.hit.selector}", t.strong(mut v, .Mono, .Cyan))
+                v.text("xray_sel", "⇧ ${m.hit.selector}", t.strong(mut v, .Mono, .Cyan))
                 v.text("xray_arr", "->", t.words(mut v, .Mono, .TextFaint))
                 if m.request is .Some(req) {
                     v.text("xray_req", req.summary(), t.words(mut v, .Mono, .Text))
@@ -105,7 +105,7 @@ priv fn draw_collapsed_activity_strip(mut v: ui.View<In>, s: Screen, t: kit.Them
                     v.text("xray_none", "No request linked to this element yet", t.words(mut v, .Micro, .TextDim))
                 }
             } else if s.web.xray_suppressed {
-                v.text("xray_paused", "Option X-Ray paused while typing in an editable input", t.words(mut v, .Micro, .TextDim))
+                v.text("xray_paused", "Shift X-Ray paused while typing in an editable input", t.words(mut v, .Micro, .TextDim))
             } else {
                 kit.button(mut v, "strip_expand_lbl", req_lbl.clone(), kit.ButtonLook { kind: .Bare, tip: "$req_lbl — expand Time Machine (⇧⌘E)" }, t, .ToggleTimeStrip)
                 if s.web.ring.latest() is .Some(last) {
@@ -122,7 +122,10 @@ priv fn draw_collapsed_activity_strip(mut v: ui.View<In>, s: Screen, t: kit.Them
             if uncov > 0 { v.text("uncov_lbl", "$uncov uncovered", t.words(mut v, .Micro, .AmberText)) }
             v.space()
             if s.show_xray_hint && xm is .None {
-                v.text("xray_hint", "Hold ⌥ to inspect anything", t.words(mut v, .Micro, .TextDim))
+                v.text("xray_hint", "Hold ⇧ or click Inspect", t.words(mut v, .Micro, .TextDim))
+            }
+            if s.stage_visible() {
+                kit.button(mut v, "strip_inspect", if s.inspect_mode { "Inspecting" } else { "Inspect" }, kit.ButtonLook { kind: if s.inspect_mode { .Plain } else { .Bare }, on: .Some(s.inspect_mode), tint: if s.inspect_mode { .Some(t.shade(.Cyan)) } else { .None }, icon: "scope", tip: if s.inspect_mode { "Stop inspecting elements (⇧⌘X or Esc)" } else { "Inspect elements to trace (⇧⌘X) — or hold ⇧ while hovering" } }, t, .ToggleInspectMode)
             }
             if xm is .Some(m) && (!m.spans.is_empty() || !matching_l2_traces(m.request, s.mcp.l2_traces).is_empty()) {
                 kit.button(mut v, "open_trace", "Trace", kit.ButtonLook { kind: .Bare, tint: .Some(t.shade(.Cyan)) }, t, .SetInspector { tab: .Trace })
@@ -342,8 +345,11 @@ pub fn draw_trace_inspector(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     let card = v.style(ui.Style { bg: .Some(t.color(.Canvas)), pad: ui.Insets.all(kit.SPACE_MD), radius: kit.RADIUS_MD, border_w: 1.0, border: .Some(t.color(.Hairline)) })
     let xm = s.active_xray()
     v.col("trace_inspector", ui.Box { w: .Fill, gap: kit.SPACE_SM }) { mut v =>
-        // Top actions: Keep Open pin button + 1-click Pin -> Capsule.
+        // Top actions: Inspect toggle + Keep Open pin button + 1-click Pin -> Capsule.
         v.row("tr_actions", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_XS }) { mut v =>
+            if s.stage_visible() {
+                kit.button(mut v, "tr_inspect", if s.inspect_mode { "Inspecting" } else { "Inspect" }, kit.ButtonLook { kind: .Plain, on: .Some(s.inspect_mode), tint: if s.inspect_mode { .Some(t.shade(.Cyan)) } else { .None }, icon: "scope", tip: if s.inspect_mode { "Stop inspecting elements (⇧⌘X or Esc)" } else { "Hover to trace, click to pin (⇧⌘X) — or hold ⇧" } }, t, .ToggleInspectMode)
+            }
             kit.button(mut v, "tr_keep", if s.trace_pinned { "Pinned" } else { "Keep Open" }, kit.ButtonLook { kind: .Plain, on: .Some(s.trace_pinned), tint: if s.trace_pinned { .Some(t.shade(.Cyan)) } else { .None }, icon: "pin" }, t, .ToggleTracePin)
             v.space()
             if xm.is_some() {
@@ -402,7 +408,7 @@ pub fn draw_trace_inspector(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
                 if !repo.is_empty() {
                     v.col("tr_wire_otel", ui.Box { w: .Fill, gap: 6.0, style: card }) { mut v =>
                         v.text("tr_wo_hdr", "Server & SQL X-Ray not wired yet", t.strong(mut v, .Meta, .Text))
-                        v.text_box("tr_wo_desc", "Let a coding agent wire OpenTelemetry so Option X-Ray shows backend handlers, file:line, and SQL.", .Fill, .Hug, t.words(mut v, .Micro, .TextDim))
+                        v.text_box("tr_wo_desc", "Let a coding agent wire OpenTelemetry so X-Ray shows backend handlers, file:line, and SQL.", .Fill, .Hug, t.words(mut v, .Micro, .TextDim))
                         kit.button(mut v, "tr_wo_btn", "Wire X-Ray with agent", kit.ButtonLook { kind: .Plain, icon: "sparkles" }, t, .StartAgentSetup { repo, goal: .XrayOnly })
                     }
                 }
@@ -419,9 +425,9 @@ pub fn draw_trace_inspector(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
                 }
             }
         } else if s.web.xray_suppressed {
-            v.text("tr_sup", "Option X-Ray paused while typing in an editable input.", t.words(mut v, .Meta, .AmberText))
+            v.text("tr_sup", "Shift X-Ray paused while typing in an editable input.", t.words(mut v, .Meta, .AmberText))
         } else {
-            v.text("tr_hint", "Hold Option over any element in the app to trace its HTTP request, server spans, and SQL.", t.words(mut v, .Meta, .TextDim))
+            v.text("tr_hint", "Hold Shift (⇧) or click Inspect (⇧⌘X) over any element in the app to trace its HTTP request, server spans, and SQL.", t.words(mut v, .Meta, .TextDim))
             draw_recent_requests_picker(mut v, s, t)
         }
     }

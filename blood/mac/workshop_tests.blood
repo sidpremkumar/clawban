@@ -292,7 +292,7 @@ test "Take Over preserves board-level repo fallback, retracts sidebar + Captain,
         r.came(.Page { it: data.Held { read: .Card(c_id), revision: 3, page: .Card(data.CardPage { card: card_rec.clone(), row: row.clone() }) } })
         assert r.a.window.workshop.screen.outs.any({ o => o is .TakeOverWorld { repo: "/repo/harbour", worktree: "/repo/harbour", branch: "feat/fix-refetch", .. } })
 
-        // Mark World Live -> shows transient hint "Hold ⌥ to inspect anything" once live!
+        // Mark World Live -> shows transient hint "Hold ⇧ or click Inspect" once live!
         let wid = data.WorldId.new("w-card-live")
         let tok = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
         r.came(.Page { it: data.Held { read: .Workshop, revision: 4, page: .Own(.Workshop(data.WorkshopPage {
@@ -304,7 +304,7 @@ test "Take Over preserves board-level repo fallback, retracts sidebar + Captain,
         })) } })
         assert r.a.sync_workshop(.Some(host))
         r.hear(.WorkshopTick)
-        assert r.says("Hold") && r.says("to inspect anything")
+        assert r.says("Hold") && r.says("click Inspect")
 
         // Back (via World Bar breadcrumb or ⌥⌘W) restores exact Board, Card, sidebar, and Captain WITHOUT emitting StopWorld!
         r.a.window.orders.clear()
