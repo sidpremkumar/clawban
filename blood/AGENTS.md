@@ -258,7 +258,7 @@ of the app's own process should.
   "What the release check leaves out as proven" in `docs/releasing.md`. A step that begins to read something else has to have it in `READS` there.
 - `scripts/grouped.py` runs the tests in three groups side by side, each with a database of its own, `build/db/test-1` to `-3`. It is red unless every test in the
   source ran in exactly one of them, and says how many ran and how many Blood took over from an earlier run. Three were the fastest: all tests, alone and from nothing on a
-  developer's Mac, took 16.1 minutes in one group, 15.9 in two, 8.9 in three and 11.0 in four. `CLAWBAN_TEST_GROUPS=N` measures another number. With `--all`, `--asan` and `--ubsan` begin after them. A test stands in a file that ends with `_tests.blood`.
+  developer's Mac, took 16.1 minutes in one group, 15.9 in two, 8.9 in three and 11.0 in four. `CLAWBAN_TEST_GROUPS=N` measures another number. The groups are split by the times that main's fill from nothing measured, and kept as the databases were made (`groups.json` and `test-times.json` beside them; "What happens on a push to main" in `docs/releasing.md`). With `--all`, `--asan` and `--ubsan` begin after them. A test stands in a file that ends with `_tests.blood`.
 - `scripts/not-on-27.txt` names the tests that aren't run on macOS 27, which the build Mac has. Whoever mends one takes its line out.
 - Tests don't run Objective-C: play a case for that.
 

@@ -952,6 +952,31 @@ class Kept(unittest.TestCase):
         into = self.at / f"check{len(list(self.at.glob('check*')))}"
         return self.said(facts.take, into=into, key=key), into
 
+    def test_the_groups_go_with_the_databases_and_the_times_also_to_a_check_from_nothing(self):
+        plan, times = '{"a": 1}', '{"a": 9.5}'
+        self.made(self.main, "of main")
+        for name, text in zip(facts.BESIDE_DBS, (plan, times)):
+            (self.main / name).write_text(text)
+        self.said(facts.keep, self.HEAD, of=self.main)
+        whose = self.kept / os.readlink(self.kept / "now")
+        self.assertEqual([(whose / name).read_text() for name in facts.BESIDE_DBS], [plan, times])
+        # A copy has both, in place of what an earlier check left there.
+        into = self.at / "check0"
+        into.mkdir()
+        (into / facts.BESIDE_DBS[0]).write_text('{"a": 3}')
+        self.said(facts.take, into=into)
+        self.assertEqual([(into / name).read_text() for name in facts.BESIDE_DBS], [plan, times])
+        # A check from nothing, as main's fill once in FRESH_HOURS, has the times to split its groups by, and no groups: its databases are new.
+        (whose / "fresh").write_text("0\n")
+        self.assertTrue(self.said(facts.take, into=into, fresh_hours=20).startswith("from nothing: once in 20 hours"))
+        self.assertEqual([(into / name).exists() for name in facts.BESIDE_DBS], [False, True])
+        # What a PR offers, and main adopts, has them as well.
+        tree = "a" * 40
+        self.said(facts.offer, tree, of=self.main)
+        self.said(facts.adopt, self.LATER, tree)
+        whose = self.kept / os.readlink(self.kept / "now")
+        self.assertEqual([(whose / name).read_text() for name in facts.BESIDE_DBS], [plan, times])
+
     def test_with_nothing_kept_a_check_begins_from_nothing(self):
         said, into = self.taken()
         self.assertEqual((said, list(into.iterdir())), ("from nothing: nothing is kept", [into / "began"]))

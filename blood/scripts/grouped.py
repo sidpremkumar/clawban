@@ -39,23 +39,70 @@ COHORT = 512
 PARTS = {"mac": 2}
 # More than these aren't late because the Mac is busy: something hangs.
 MOST_LATE = 10
+# --slowest of main's fill: more than there are tests, so that Blood names how long each took.
+SLOWEST = 100000
 # The limit of a late test's second run, in seconds, in place of the usual 30. On a full Mac a test that starts real programs (git, clove) can
 # take longer than that and be right; one that hangs still ends red, at this limit.
 AGAIN_SECONDS = 120
 
 
-def grouped(names):
+# Beside the databases in build/db, as main's fill leaves them and what is kept carries them (facts.BESIDE_DBS): which group each package or part
+# was in when they were made, and how long each took, in seconds, as that fill measured with Blood's --slowest.
+PLAN, TIMES = facts.BESIDE_DBS
+
+
+def plan():
+    """What build/db has of PLAN and TIMES: {} each that isn't there or can't be read."""
+    def read(name):
+        try:
+            said = json.loads((facts.ROOT / "build/db" / name).read_text())
+            return said if isinstance(said, dict) else {}
+        except (OSError, ValueError):
+            return {}
+    return read(PLAN), read(TIMES)
+
+
+def grouped(names, placed=None, times=None):
     """The packages in GROUPS lists, and the parts of one in PARTS ("mac#1"), no two of one package in the same list. It is given all there are
-    each time, so that a package or a part is always in the same one, where its database is."""
+    each time, so that a package or a part is always in the same one, where its database is. Each that PLACED has (PLAN) stays where the databases
+    have it; the others go, the slowest first, to the group that takes least, by TIMES where it was measured and by TAKES where not. Without
+    PLACED, as main's fill from nothing begins, all are so split anew by TIMES: their databases are made then anyway."""
+    if placed is None and times is None:
+        placed, times = plan()
+    placed, times = placed or {}, times or {}
     groups = [[] for _ in range(GROUPS)]
     package = lambda unit: unit.split("#")[0]
-    takes = lambda unit: TAKES.get(package(unit), ANY) / PARTS.get(package(unit), 1)
+    takes = lambda unit: times[unit] if isinstance(times.get(unit), (int, float)) and times[unit] >= 0 else TAKES.get(package(unit), ANY) / PARTS.get(package(unit), 1)
     units = [f"{name}#{part}" if name in PARTS else name for name in names for part in range(1, PARTS.get(name, 1) + 1)]
-    for unit in sorted(units, key=lambda unit: (-takes(unit), unit)):
+    fixed = bool(placed) and all(type(n) is int and 1 <= n <= GROUPS for n in placed.values())
+    rest = []
+    for unit in units:
+        if fixed and unit in placed:
+            groups[placed[unit] - 1].append(unit)
+        else:
+            rest.append(unit)
+    for unit in sorted(rest, key=lambda unit: (-takes(unit), unit)):
         free = [group for group in groups if package(unit) not in map(package, group)] or groups
         min(free, key=lambda group: sum(map(takes, group))).append(unit)
+    if fixed:
+        return groups
     # By the package that each began with: mac's first part, work, engine, where they were before mac had parts, and most others with them.
     return sorted(groups, key=lambda group: -TAKES.get(package(group[0]), ANY) if group else 0)
+
+
+def measured(groups, results, took, place, there):
+    """Each unit's seconds in a run of all tests: its group's, shared out by what Blood's --slowest says its tests took. A unit without
+    tests that ran isn't there."""
+    unit_of = {name: place[f] for f in there for name in there[f]}
+    times = {}
+    for (step, _), (_, said), seconds in zip(groups, results, took):
+        spent = collections.Counter()
+        for one in said.get("slowest") or []:
+            if one.get("name") in unit_of and isinstance(one.get("elapsed_ms"), (int, float)):
+                spent[unit_of[one["name"]]] += one["elapsed_ms"]
+        for unit, ms in spent.items():
+            times[unit] = round(seconds * ms / sum(spent.values()), 1)
+    return times
 
 
 def units(have):
@@ -105,7 +152,7 @@ def run(step, asks):
     done = subprocess.run(["blood", "--db", f"build/db/{step}", "--json", "test", *asks], cwd=facts.ROOT, stdout=subprocess.PIPE, text=True)
     try:
         said = json.loads(done.stdout.strip().splitlines()[-1])
-        return done.returncode, {key: said[key] for key in ("refusals", "choices", "ok")}
+        return done.returncode, {**{key: said[key] for key in ("refusals", "choices", "ok")}, "slowest": said.get("slowest") or []}
     except (IndexError, ValueError, KeyError, TypeError):
         return done.returncode or 1, {"refusals": [{"name": step, "why": f"exit {done.returncode}, and no result: {done.stdout[-2000:]}"}], "choices": [], "ok": False}
 
@@ -241,7 +288,8 @@ def main(*names):
         listing_asks = None if isinstance(everyone, str) else dict(everyone)
     def timed(one):
         step, asks = one
-        result = run(step, [*asks, *only(picks[step])] if step in picks else asks)
+        # main's fill asks how long each test took, for TIMES: as many as there are.
+        result = run(step, [*asks, *only(picks[step])] if step in picks else [*asks, *(["--slowest", str(SLOWEST)] if by == "keep" else [])])
         ended = time.monotonic() - started
         mine = cones_of(step, listing_asks[step]) if listing_asks and step in listing_asks else {}
         return result, ended, mine, time.monotonic() - started - ended
@@ -281,6 +329,14 @@ def main(*names):
     # Of one that is only late, too: check.sh runs those again, and keeps or offers nothing unless they pass then.
     right = is_late or not bad and not failed and not refused
     if by == "keep":
+        # Which group each was in, for the checks that begin from this database; and, from a run of all from nothing, how long each took.
+        if right and not names:
+            here = facts.ROOT / "build/db"
+            here.mkdir(parents=True, exist_ok=True)
+            (here / PLAN).write_text(json.dumps({unit: n for n, group in enumerate(grouped(have), 1) for unit in group}, sort_keys=True))
+            if choices and not reused and (times := measured(groups, results, took, units(have), there)):
+                (here / TIMES).write_text(json.dumps(times, sort_keys=True))
+                print(f"times: {len(times)} packages and parts measured; the groups took {', '.join(f'{seconds:.0f} s' for seconds in took)}", file=sys.stderr)
         found = listed(groups) if right and not names else None
         if found is not None:
             leave({name: cone for one in found for name, cone in one.items()})

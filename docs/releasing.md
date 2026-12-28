@@ -82,7 +82,12 @@ anything outside it but docs (`whole_why` in `facts.py`). Main's fill runs all t
 the log says whether the cones came with it, and that of the tests what was left out or why all run. The tests that run are asked for with the
 files of main's run and `-k NAME --exact` (Blood refuses over 500 named tests, and with main's files its check goes on from main's). The tests
 run in three groups side by side, each with a database of its own. Blood makes one test program of at most 512 tests, one after the other, and each takes about as long
-as all that its tests reach: so `mac`, which has more, is in two parts, by its test files, in two groups (`PARTS` in `grouped.py`).
+as all that its tests reach: so `mac`, which has more, is in two parts, by its test files, in two groups (`PARTS` in `grouped.py`). Which package goes
+to which group is split by measured times, so that the three end together as tests come: main's fill asks Blood how long each test took
+(`--slowest`) and shares each group's time out among its packages (`test-times.json`). Only a fill from nothing, once in 20 hours, splits them anew by
+those times, as it makes the databases anew anyway. Every other check keeps the groups that the databases were made with (`groups.json`, which
+goes with them in what is kept, offered and adopted), so that no package lands in a database that has none of its verdicts. A new package goes to
+the group that takes least.
 
 A PR never waits for main's fill: `slow.yml`'s keeping, its cones and the slow steps after them give way at once to a PR's check that wants the
 place, also when they hold it already, and also the fill from nothing. So that what is kept still keeps up on a busy evening, most merges need no fill:
