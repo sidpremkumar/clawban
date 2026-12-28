@@ -127,8 +127,10 @@ their own, checked after. Each head then gets the check `build-and-test`, which 
   change of `ci.yml` is first in the check that starts after the merge. A run of a PR's own push has its PR's `ci.yml` and scripts.
 - A re-run asked for while another check runs waits, and a newer run may take its place. GitHub then cancels it and gives the head its earlier result
   back. The next check takes that PR all the same, until a check that ran after the re-run was asked for has a result.
-- A head pushed after a bundle began isn't in it: that push has a run of its own. A check that ends early marks the PRs it didn't come to as
-  cancelled, and the next run takes them again.
+- A head pushed after a bundle began isn't in it: that push has a run of its own. So before each round `ci-bundle.sh` asks the remote which of its
+  PRs have another head now (`git ls-remote` of `refs/pull/NUMBER/head`, which needs no token): those have no result in this run ("No result").
+  While a round runs it asks every 30 s, and when all of the round's PRs were replaced, it ends that round at once and goes on with the next. A
+  check that ends early marks the PRs it didn't come to as cancelled, and the next run takes them again.
 - A passed bundle says that the PRs work together. Merged without the others, a PR is checked once more on `main` before anything is published.
 - A PR that changes `ci.yml` is checked alone, by its own rules, and afterwards starts main's check of those that waited (Actions → CI → Run
   workflow with `bundle` does the same by hand).

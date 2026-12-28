@@ -13,7 +13,9 @@
 #   - Otherwise only its first half is checked once more, by the same rule: the
 #     second half goes to $FOLDER/later, for the next check. So a run takes no more rounds than halving the bundle takes, three for ci.yml's four, and the
 #     oldest PR has a result at the end of it. A PR fails only when it fails alone.
-#   - A head is taken by its sha: what is pushed after the bundle began isn't in it, and that push has a check of its own.
+#   - A head is taken by its sha: what is pushed after the bundle began isn't in it, and that push has a check of its own. So before each round it
+#     asks the remote which of its PRs have another head now (refs/pull/NUMBER/head): those have no result in this run. While a round runs it asks
+#     every 30 s, and when all of its PRs were replaced, the round ends at once.
 #
 # It writes one line of JSON a PR to $FOLDER/results: {number, sha, conclusion, title, text}, with conclusion success or failure, or later for one
 # that the next check takes. A PR without a line has no result: the run ended first, or its head couldn't be fetched. It exits 0 when every PR but
@@ -78,6 +80,25 @@ chooses() {
     case "$2" in deps | map | guard) ! grep -q "^left $2: " <<<"$1" ;; *) grep -Eq "^run $2( |$)" <<<"$1" ;; esac
 }
 
+# replaced PR..: those of these whose PR has another head now, as the remote's refs/pull/NUMBER/head say, a line each. Without a token, and when that
+# can't be told, none: then it is checked.
+replaced() {
+    local now pr refs=()
+    for pr in "$@"; do refs+=("refs/pull/${pr%%:*}/head"); done
+    now="$(git ls-remote "$remote" "${refs[@]}" 2>/dev/null)" || return 0
+    for pr in "$@"; do awk -v n="refs/pull/${pr%%:*}/head" -v s="${pr#*:}" '$2 == n && $1 != s { f = 1 } END { exit !f }' <<<"$now" && echo "$pr"; done
+    return 0
+}
+# watch_heads PID MARK PR..: while the check PID runs, it asks every CI_BUNDLE_EVERY seconds (30) whether all these were replaced; then it leaves MARK and
+# ends the check, as each new head has a check of its own. One call to the remote for all of them.
+watch_heads() {
+    local check="$1" mark="$2"; shift 2
+    while sleep "${CI_BUNDLE_EVERY:-30}"; do
+        [ "$(replaced "$@" | grep -c .)" = "$#" ] || continue
+        : >"$mark"; kill -TERM "$check" 2>/dev/null; return 0
+    done
+}
+
 # Blood for what is checked out now, in a folder of FOLDER named after what the tree wants of it. It is fetched again only when the tree wants
 # another one, and a later step of the same job with the same FOLDER (keeping, then the slow steps) takes the one that is there.
 blood_for_this() {
@@ -94,17 +115,32 @@ blood_for_this() {
 }
 
 # Runs one command to its end. Told to stop, it tells the command, waits for it, and stops: only the first program of a step hears it.
+# With watched (MARK PR..), watch_heads looks beside it whether all those PRs were replaced.
 patient() {
+    local code
+    watcher=""
     "$@" & child=$!
-    wait "$child"; local code=$?
-    child=""
+    if [ -n "${watched:-}" ]; then
+        # shellcheck disable=SC2086 # MARK and the PRs are words
+        watch_heads "$child" $watched & watcher=$!
+    fi
+    wait "$child"; code=$?
+    [ -z "$watcher" ] || kill "$watcher" 2>/dev/null
+    child="" watcher=""
     return $code
 }
-stop() { [ -z "${child:-}" ] || { kill -TERM "$child" 2>/dev/null; wait "$child"; }; exit 143; }
+stop() { [ -z "${watcher:-}" ] || kill "$watcher" 2>/dev/null; [ -z "${child:-}" ] || { kill -TERM "$child" 2>/dev/null; wait "$child"; }; exit 143; }
 
 # check NAMES..: merges these onto the base, checks the whole, and gives each a result. It says whether it could; when it couldn't, the run ends.
 check() {
-    local tip="$base" merged=() later=() pr tree what
+    local tip="$base" merged=() later=() pr tree what gone_now kept=()
+    # One that was replaced since it was listed has no result here: its new head has a check of its own.
+    gone_now="$(replaced "$@")"
+    for pr in "$@"; do
+        if grep -qx "$pr" <<<"$gone_now"; then say "#${pr%%:*} ($(short "${pr#*:}")) has a newer head, which has a check of its own: it has no result here."; else kept+=("$pr"); fi
+    done
+    [ ${#kept[@]} -gt 0 ] || return 0
+    set -- "${kept[@]}"
     say "" "== $(names "$@") on $BASE_REF at $(short "$base")"
     for pr in "$@"; do
         if tree="$(git merge-tree --write-tree "$tip" "${pr#*:}" 2>/dev/null)"; then
@@ -134,7 +170,15 @@ check() {
             blood/scripts/pack/space.sh 12 "this check" || return 1
             blood_for_this || return 1
             say "-- blood/scripts/check.sh --base $(short "$base"), $what${reach:+, of it only what $reach_of}"
-            if patient env CLAWBAN_CHECK_REACH="$reach" blood/scripts/check.sh --base "$base" > >(tee "$FOLDER/check.log"); then
+            rounds=$((${rounds:-0} + 1))
+            local mark="$FOLDER/replaced.$rounds" ended=0
+            watched="$mark ${merged[*]}" patient env CLAWBAN_CHECK_REACH="$reach" blood/scripts/check.sh --base "$base" > >(tee "$FOLDER/check.log") || ended=$?
+            # All of them were replaced while it ran: it ended, and none has a result.
+            if [ -e "$mark" ]; then
+                say "All of $(heads "${merged[@]}") have newer heads, each with a check of its own: this check ended, and none has a result here."
+                return 0
+            fi
+            if [ $ended = 0 ]; then
                 # What passed only at its second run, or wasn't seen: that stands in the result too, so that it is seen.
                 local once unseen
                 once="$(grep -c '^failed once, right alone: ' "$FOLDER/check.log" || true)"

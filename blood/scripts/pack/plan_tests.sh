@@ -284,6 +284,26 @@ rm -rf "$B/work" "$B/folder" "$B/calls"* && command git clone -q "$B/remote.git"
 (cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder" LIST="$slow" scripts/ci-bundle.sh >"$B/log" 2>&1) & stopped=$!
 for ((i = 0; i < 100; i++)); do grep -q '^check' "$B/calls" && break; sleep 0.1; done; sleep 0.5; kill -TERM $stopped; wait $stopped; code=$?
 is "told to stop, as a cancelled job is: it tells check.sh, and stops without a result" "$code $(grep -c told "$B/calls") $(grep -c . "$B/folder/results")" "143 1 0"
+# The remote says which head each PR has now, as GitHub's refs/pull/NUMBER/head do. One that has another has no result: its new head has a check of its own.
+late="$(bgit seed rev-parse pr1)"
+bgit remote.git update-ref refs/pull/1/head "$late" && bgit remote.git update-ref refs/pull/2/head "${two#*:}" || exit 1
+bundle "$old $two"
+is "a PR whose head was replaced before its round has no result, and the others are checked without it" "$code $(checks) $(got .number) $(grep -c '^check .* good with' "$B/calls")" "0 1 2 1"
+is "  and the log says why" "$(grep -c '^#1 (.*) has a newer head, which has a check of its own' "$B/log")" "1"
+bgit remote.git update-ref refs/pull/2/head "$late" || exit 1
+bundle "$old $two"
+is "  all of them replaced: nothing is checked, and none has a result" "$code $(checks) $(grep -c . "$B/results")" "0 0 0"
+# While a round runs: when all of its heads were replaced, it ends at once, and the run goes on.
+bgit remote.git update-ref refs/pull/12/head "${slow#*:}" || exit 1
+rm -rf "$B/work" "$B/folder" "$B/calls"* && command git clone -q "$B/remote.git" "$B/work" && mkdir "$B/folder" && : >"$B/calls" || exit 1
+(cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder" LIST="$slow" CI_BUNDLE_EVERY=0.2 scripts/ci-bundle.sh >"$B/log" 2>&1) & running=$!
+for ((i = 0; i < 100; i++)); do grep -q '^check' "$B/calls" && break; sleep 0.1; done
+sleep 0.5; is "  a round whose heads are still theirs runs on" "$(kill -0 $running 2>/dev/null && echo runs)" "runs"
+bgit remote.git update-ref refs/pull/12/head "$late" || exit 1
+started=$SECONDS; wait $running; code=$?
+is "  one whose heads were all replaced while it ran ends at once: check.sh is told, and none has a result" "$code $(grep -c told "$B/calls") $(grep -c . "$B/folder/results") $((SECONDS - started < 10))" "0 1 0 1"
+is "  and the log says why" "$(grep -c 'have newer heads, each with a check of its own: this check ended' "$B/log")" "1"
+for one in 1 2 12; do bgit remote.git update-ref -d "refs/pull/$one/head" || exit 1; done
 BUNDLE_FULL=1 bundle "$two"
 is "no room: no result, and the run fails" "$([ $code != 0 ] && echo failed) $(got .number)$(grep -c '^check' "$B/calls")" "failed 0"
 for how in --all --slow --sanitizers; do
