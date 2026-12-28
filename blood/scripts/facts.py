@@ -36,6 +36,8 @@ CONES = "cones.json"
 KEPT_GB, KEPT_FREE_GB = 16, 12
 # What green PR checks offer main beside what is kept (offer, adopt): the newest this many, and none older than a day.
 OFFERS = 2
+# How far back on main an offer may be taken from (adopt --behind): so many commits, first parents only.
+BEHIND = 100
 # The steps of --keep, that fill it.
 KEEPS = ("check", "lint", "build", "test")
 # Once in so many hours --keep begins from nothing, also where something is kept. Red then, what is kept is thrown away.
@@ -1085,38 +1087,62 @@ def offered_at(one):
         return 0
 
 
-def adopt(head, tree, at=KEPT, key=None, now=None, fresh_hours=FRESH_HOURS):
+def main_line(head, most=None):
+    """main's own commits from HEAD back, first parents only and at most MOST (BEHIND), newest first, each with its tree."""
+    said = subprocess.run(["git", "log", "--first-parent", f"-n{most or BEHIND}", "--format=%H %T", head], cwd=ROOT, check=True, capture_output=True, text=True).stdout.split()
+    return list(zip(said[::2], said[1::2]))
+
+
+def adopt(head, tree, at=KEPT, key=None, now=None, fresh_hours=FRESH_HOURS, line=None):
     """For main at HEAD, whose tree is TREE: the newest green PR check of exactly that tree, of this Blood and macOS, becomes what is kept, in one
     step and under the lock that a check's copy holds, as if main's fill had kept it, unless its line began from nothing more than FRESH_HOURS ago:
-    then the fill from nothing runs. It says what it took, beginning with "kept:", or why nothing."""
-    at, key, now = pathlib.Path(at), key or kept_key(), now or time.time()
-    if not re.fullmatch(r"[0-9a-f]{40}", head) or not re.fullmatch(r"[0-9a-f]{40}", tree):
+    then the fill from nothing runs. With LINE, main's commits from HEAD back (main_line), it may also be of the tree of a commit behind HEAD, the
+    nearest one: then it is kept as of that commit, as main's fill there would have kept it, so that slow.yml and the checks still see what
+    changed since. Never of one behind what is kept. It says what it took, beginning with "kept:", or why nothing."""
+    at, key, now, line = pathlib.Path(at), key or kept_key(), now or time.time(), line or [(head, tree)]
+    if not re.fullmatch(r"[0-9a-f]{40}", head) or not re.fullmatch(r"[0-9a-f]{40}", tree) or line[0] != (head, tree):
         return [f"nothing to take for {head!r}, {tree!r}"]
+    try:
+        kept_head = (at / "now" / "whole").read_text().strip()
+    except OSError:
+        kept_head = ""
+    # Newer than what is kept; of HEAD itself, as before, also when that is kept.
+    at_kept = next((n for n, (commit, _) in enumerate(line) if commit == kept_head), None)
+    asked, line = len(line) > 1, line[:max(len(line) if at_kept is None else at_kept, 1)]
+    behind = {}
+    for n, (_, one) in enumerate(line):
+        behind.setdefault(one, n)
     held = lock(at / "offered.lock", fcntl.LOCK_EX)
     try:
-        def fits(one):
+        def of(one):
             try:
-                return (one / "tree").read_text().strip() == tree and (one / "key").read_text() == key and now - offered_at(one) <= 86400
+                if (one / "key").read_text() == key and now - offered_at(one) <= 86400:
+                    return (one / "tree").read_text().strip()
             except OSError:
-                return False
-        ones = sorted((one for one in (at / "offered").glob(f"{tree[:12]}.*") if fits(one)), key=offered_at, reverse=True)
+                pass
+            return None
+        ones = sorted(((behind[t], -offered_at(one), one) for one in (at / "offered").glob("*") if one.is_dir() and (t := of(one)) in behind), key=lambda x: x[:2])
         if not ones:
-            print(f"nothing taken: no green check of a PR offered tree {tree[:9]}")
+            more = f", nor that of a commit behind it on main{' newer than what is kept' if at_kept else ''}" if asked else ""
+            print(f"nothing taken: no green check of a PR offered tree {tree[:9]}{more}")
             return []
+        n, _, one = ones[0]
+        commit = line[n][0]
         # Its line began from nothing as long ago as the copy it began from: when main's fill from nothing is due, that runs instead.
-        if now - began(ones[0]) > fresh_hours * 3600:
-            print(f"nothing taken: its line began from nothing {span(now - began(ones[0]))} ago, and a fill from nothing is due (once in {fresh_hours} hours)")
+        if now - began(one) > fresh_hours * 3600:
+            print(f"nothing taken: its line began from nothing {span(now - began(one))} ago, and a fill from nothing is due (once in {fresh_hours} hours)")
             return []
-        one, ago = ones[0], now - offered_at(ones[0])
-        (one / "whole").write_text(head + "\n")
-        done = made_now(at, one, f"kept.{head[:12]}.{one.name}")
+        ago = now - offered_at(one)
+        (one / "whole").write_text(commit + "\n")
+        done = made_now(at, one, f"kept.{commit[:12]}.{one.name}")
     finally:
         os.close(held)
     try:
         cones = json.loads((done / CONES).read_text())["cones"]
     except (OSError, ValueError, KeyError, TypeError):
         cones = {}
-    print(f"kept: the green check of a PR of tree {tree[:9]}, offered {span(ago)} ago, for {head[:9]}; {coned(cones)}")
+    where = f", {n} commit{'s' if n > 1 else ''} behind {head[:9]} on main" if n else ""
+    print(f"kept: the green check of a PR of tree {line[n][1][:9]}, offered {span(ago)} ago, for {commit[:9]}{where}; {coned(cones)}")
     return []
 
 
@@ -1142,7 +1168,7 @@ def store_cones(head, at=KEPT, of=None):
 
 
 def kept(how, *args):
-    """facts.py kept take [--keep] | kept keep HEAD | kept drop | kept offer TREE [--untested] | kept adopt HEAD TREE | kept cones HEAD. What goes wrong on the way
+    """facts.py kept take [--keep] | kept keep HEAD | kept drop | kept offer TREE [--untested] | kept adopt HEAD TREE [--behind] | kept cones HEAD. What goes wrong on the way
     to what is kept has a check begin from nothing; what goes wrong offering or taking an offer, or keeping cones, says so and does nothing."""
     if how == "drop":
         return drop()
@@ -1150,6 +1176,8 @@ def kept(how, *args):
         try:
             if how == "offer":
                 return offer(*(one for one in args if one != "--untested"), untested="--untested" in args)
+            if how == "adopt" and args[2:] == ("--behind",):
+                return adopt(*args[:2], line=main_line(args[0]))
             return {"adopt": adopt, "cones": store_cones}[how](*args)
         except (OSError, ValueError, subprocess.CalledProcessError) as e:
             print(f"nothing done: {e}")

@@ -16,7 +16,8 @@
 # Beside what is kept lie the cones of all tests of that green run. A PR's check from a copy runs only the tests whose cone isn't one of those, and
 # counts the others as left out ("the same code as main's green run"), unless facts.py whole_why says why all that it reaches run (grouped.py).
 # A PR's check that passes offers its database and cones beside what is kept (`offer`), and main takes them in place of a fill when it comes to have
-# exactly that tree (`adopt`, slow.yml); nothing of it reaches another PR. --cones lists the cones of what is kept when it has none, and runs nothing.
+# exactly that tree (`adopt`, slow.yml), and --release at its start also one of a tree that main has behind it; nothing of it reaches another PR.
+# --cones lists the cones of what is kept when it has none, and runs nothing.
 # It opens no window and takes no focus; scripts/drive/play.sh is for that.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -29,6 +30,10 @@ case "$have" in "$WANTED"*) ;; *) echo "FAIL  version: wanted ${WANTED% }, found
 # As many Blood checks at a time as this Mac has places for, each under `nice`, so that whoever works beside them keeps most of the machine.
 if [ "${1:-}" != --placed ]; then
     case "$#${1:-}" in 0|1--all|1--release|1--slow|1--sanitizers|1--keep|1--cones|2--base) ;; *) echo "usage: check.sh [--all | --release | --slow | --sanitizers | --keep | --cones | --base REF]"; exit 2 ;; esac
+    # main's release check, first, at once and without a place: the green check of a PR of main's tree becomes main's database for the next checks, or
+    # that of the tree of a commit behind it on main, newer than what is kept, as of that commit (facts.py adopt). So no merge meanwhile throws an
+    # offer away, as the next push cancels this check and its tree is no longer main's. It renames a folder under a lock, and fails nothing.
+    if [ "${1:-}" = --release ]; then echo "      $(scripts/facts.py kept adopt "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')" --behind 2>&1)"; fi
     # A release that has only small steps left, or none, needs no place, so it neither waits for a PR's check nor holds one up. Under `nice` as well.
     if [ "${CLAWBAN_PROOFS:-}" = 1 ] && [ "${1:-}" = --release ] && scripts/proofs.py light "$@"; then
         echo "      no place needed: what a green check proved isn't run again, and little is left"
