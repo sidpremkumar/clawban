@@ -91,6 +91,11 @@ test "VoiceOver copies a message as a whole, as it was written, and nothing else
         let node = h.reads(SAID)
         assert h.phone.message_of(h.surface.window, node).is_some()
         h.phone.copy_message(h.surface.window, node)
+        // Not at what stands under a message, nor in the card of an agent that asks.
+        for other in ["waiting 5m", "PULL REQUESTS", "Agent finished, your turn"] {
+            let ids = [id for id in h.surface.window.slab.v.decl.id if h.surface.window.a11y.speak(id).starts_with(other)]
+            assert ids.len() > 0 && ids.all({ id => h.phone.message_of(h.surface.window, id).is_none() })
+        }
         assert h.phone.copies.len() == 1 && h.phone.copies[0].starts_with(SAID) && h.phone.says == ["Copied"]
         for id in h.surface.window.slab.v.decl.id { if !kit.has_in(h.surface.window, ios.captain_id(h.phone.at).child("talk").child("chat"), id) { assert h.phone.message_of(h.surface.window, id).is_none() } }
         h.phone.on(.Sheet { which: .Some(.Boards) }, mut ui.Cmds.new<ios.In>())

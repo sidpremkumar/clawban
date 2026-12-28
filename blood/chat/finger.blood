@@ -90,12 +90,16 @@ pub fn Screen.select_all(mut s: Screen) {
 /// The message in which the selection begins, for `In.CopyMessage`.
 pub fn Screen.selected_message(s: Screen) -> Option<u64> { if s.talks[s.now].sel.is_empty() { .None } else { .Some(s.talks[s.now].sel.from.seq) } }
 
-/// The message that has something `h` high at that height in the window, for whoever can't point at it. Lines of work are none.
+/// The message whose own words stand there, `h` high at that height in the window, for whoever can't point at them. Lines of work are none, nor
+/// is what the app says over a message or shows under it.
 pub fn Screen.message_at(s: Screen, top: f32, h: f32) -> Option<u64> {
-    let y = std.num.max(top, s.view.y) + 0.5
-    if y >= std.num.min(top + h, s.view.y + s.view.h) { return .None }
-    let at = s.spot(s.view.x, y)?
-    if s.talks[s.now].item(at.seq).body is .Words { .. } | .Question { .. } | .Notice { .. } { .Some(at.seq) } else { .None }
+    let (low, high) = (std.num.max(top, s.view.y), std.num.min(top + h, s.view.y + s.view.h))
+    if low >= high { return .None }
+    let at = s.spot(s.view.x, (low + high) / 2.0)?
+    let c = s.talks[s.now]
+    let near = c.near_of(c.rows[c.row_of(at.seq, at.part)])?
+    if !c.near[near].bits.any({ b => at.y >= b.y && at.y < b.y + b.laid.h }) { return .None }
+    if c.item(at.seq).body is .Words { .. } | .Question { .. } | .Notice { .. } { .Some(at.seq) } else { .None }
 }
 
 /// Where the list is in the window: a part of a message may be outside it.
