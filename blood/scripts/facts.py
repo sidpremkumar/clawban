@@ -30,7 +30,9 @@ KEPT_DBS = ("check", "build", "test-1", "test-2", "test-3")
 # What it may come to, and what has to be free beside it then, in GB.
 KEPT_GB, KEPT_FREE_GB = 16, 12
 # The steps of --keep, that fill it.
-KEEPS = ("check", "build", "test")
+KEEPS = ("check", "lint", "build", "test")
+# Once in so many hours --keep begins from nothing, also where something is kept. Red then, what is kept is thrown away.
+FRESH_HOURS = 20
 # What one whole check takes, by the runs that places() goes by, and what is left for everything else on the Mac, in GB.
 CORES_EACH, MEMORY_EACH, MEMORY_FOR_OTHERS = 10, 18, 12
 # What each kind of work can't have beside it. "window" is also for release builds and simulators.
@@ -645,7 +647,7 @@ def chosen(*args):
         run = {step: names for step, names in run.items() if step in SLOW}
         print("after", *(step for step in SLOW if step in run))
     elif "--keep" in args:
-        left |= {step: "--keep fills main's database: check, the build and the tests" for step in run if step not in KEEPS}
+        left |= {step: "--keep fills main's database: check, lint, the build and the tests" for step in run if step not in KEEPS}
         run = {step: names for step, names in run.items() if step in KEEPS}
     elif "--release" in args:
         left |= {step: "the release job doesn't run it: a PR's check has the tests, the daily run the sanitizers" if step != "phone" else "a PR that changes the iPhone's scripts checks them" for step in NOT_FOR_A_RELEASE if run.pop(step, None) is not None}
@@ -775,21 +777,36 @@ def kept_key():
     return "kept 2\n" + "\n".join([*world(), os.uname().machine]) + "\n"
 
 
-def take(at=KEPT, into=None, key=None):
+def began(whose, name="fresh"):
+    """When the line of kept databases that WHOSE (what is kept, or build/db with "began") is of last began from nothing, in seconds since 1970;
+    0 when that can't be told."""
+    try:
+        return int((whose / name).read_text())
+    except (OSError, ValueError):
+        return 0
+
+
+def take(at=KEPT, into=None, key=None, fresh_hours=None):
     """Copies main's kept database into build/db, each part that isn't there yet, by `cp -c`. With nothing kept, one of another Blood or macOS, or one
-    that isn't whole, the check begins from nothing, as before. It never fails a check, and it writes nothing where it is kept."""
+    that isn't whole, the check begins from nothing, as before; with FRESH_HOURS (--keep) also when the line of what is kept began from nothing longer
+    ago than that. It never fails a check, and it writes nothing where it is kept. build/db/began says, for keep(), when its line began from nothing."""
     at, into, key = pathlib.Path(at), pathlib.Path(into or ROOT / "build/db"), key or kept_key()
+    into.mkdir(parents=True, exist_ok=True)
+    (into / "began").write_text(f"{int(time.time())}\n")
     if not (at / "now").is_symlink():
         print("from nothing: nothing is kept")
         return []
     held = lock(at / "lock", fcntl.LOCK_SH)
     try:
         whose = at / os.readlink(at / "now")
+        hours = (time.time() - began(whose)) / 3600
         why = ("what is kept isn't whole" if not (whose / "whole").is_file() else
-               "what is kept is of another Blood or macOS" if not (whose / "key").is_file() or (whose / "key").read_text() != key else "")
+               "what is kept is of another Blood or macOS" if not (whose / "key").is_file() or (whose / "key").read_text() != key else
+               f"once in {fresh_hours} hours main's check begins from nothing, and what is kept began so {span(hours * 3600)} ago" if fresh_hours and hours > fresh_hours else "")
         if why:
             print(f"from nothing: {why}")
             return []
+        (into / "began").write_text(f"{began(whose)}\n")
         into.mkdir(parents=True, exist_ok=True)
         taken = [name for name in KEPT_DBS if (whose / "db" / name).is_dir() and not (into / name).exists()]
         for name in taken:
@@ -826,6 +843,7 @@ def keep(head, at=KEPT, of=None, key=None, most_gb=KEPT_GB, free_gb=KEPT_FREE_GB
             subprocess.run(["cp", "-cRp", of / name, new / "db" / name], check=True)
         (new / "key").write_text(key)
         (new / "whole").write_text(head + "\n")
+        (new / "fresh").write_text(f"{began(of, 'began') or int(time.time())}\n")
         held = lock(at / "lock", fcntl.LOCK_EX)
         try:
             done = at / f"kept.{head[:12]}.{os.getpid()}"
@@ -846,11 +864,31 @@ def keep(head, at=KEPT, of=None, key=None, most_gb=KEPT_GB, free_gb=KEPT_FREE_GB
     return []
 
 
+def drop(at=KEPT):
+    """What is kept goes, under the lock that a check's copy holds: for a run from nothing that was red. The lock stays."""
+    at = pathlib.Path(at)
+    if not at.is_dir():
+        print("nothing was kept")
+        return []
+    held = lock(at / "lock", fcntl.LOCK_EX)
+    try:
+        (at / "now").unlink(missing_ok=True)
+        gone = [one.name for one in at.iterdir() if one.name.startswith(("kept.", "new."))]
+        for name in gone:
+            shutil.rmtree(at / name, ignore_errors=True)
+    finally:
+        os.close(held)
+    print(f"thrown away: what was kept{'' if gone else ', which was nothing'}")
+    return []
+
+
 def kept(how, *args):
-    """facts.py kept take | kept keep HEAD. What goes wrong on the way to what is kept has a check begin from nothing."""
+    """facts.py kept take [--keep] | kept keep HEAD | kept drop. What goes wrong on the way to what is kept has a check begin from nothing."""
+    if how == "drop":
+        return drop()
     if how == "take":
         try:
-            return take()
+            return take(fresh_hours=FRESH_HOURS if args == ("--keep",) else None)
         except OSError as e:
             print(f"from nothing: what is kept can't be read: {e.strerror}")
             return []

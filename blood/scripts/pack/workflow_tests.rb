@@ -654,7 +654,7 @@ at_once do
   envs = ALL.to_h { |file, (_, flow)| [file, flow["jobs"].values.flat_map { |job| job["steps"] }.select { |step| step["run"].to_s.match?(%r{(blood/scripts/check|scripts/ci-bundle)\.sh}) }.map { |step| step["env"].to_h.slice(*%w[CLAWBAN_CHECK_PLACES CLAWBAN_CHECK_FIRST CLAWBAN_CHECK_GIVES_WAY CLAWBAN_PROOFS]) }] }
   gives = [{ "CLAWBAN_CHECK_PLACES" => "1", "CLAWBAN_CHECK_GIVES_WAY" => "${{ steps.folder.outputs.folder }}/gave-way" }]
   ok("each check takes the one place, a release goes first, both of these leave and go by proofs, and the sanitizers and the slow steps give way", envs["ci.yml"] == [{ "CLAWBAN_CHECK_PLACES" => "1", "CLAWBAN_PROOFS" => "1" }] &&
-     envs["release.yml"] == [{ "CLAWBAN_CHECK_PLACES" => "1", "CLAWBAN_CHECK_FIRST" => "1", "CLAWBAN_PROOFS" => "1" }] && envs["ios.yml"] == [] && envs["sanitizers.yml"] == gives && envs["slow.yml"] == gives, envs)
+     envs["release.yml"] == [{ "CLAWBAN_CHECK_PLACES" => "1", "CLAWBAN_CHECK_FIRST" => "1", "CLAWBAN_PROOFS" => "1" }] && envs["ios.yml"] == [] && envs["sanitizers.yml"] == gives && envs["slow.yml"] == [{ "CLAWBAN_CHECK_PLACES" => "1" }, *gives], envs)
 end
 # What builds, signs and publishes goes by no proof: whether it runs hangs on the plan alone, and no step of it reads or names one.
 at_once do
@@ -682,10 +682,17 @@ at_once do
      jobs["check"]["permissions"] == { "actions" => "read", "contents" => "read" } && jobs["gave-way"]["permissions"] == { "actions" => "write" }, jobs.transform_values { |job| job["permissions"] })
   small = jobs.values_at("whether", "gave-way").flat_map { |job| job["steps"] }
   ok("  its two small jobs check out nothing and begin in the run's temporary folder", small.none? { |one| one["uses"] } && small.all? { |one| one["run"].start_with?("cd \"$RUNNER_TEMP\"\n") }, small)
-  # After a release, main's database is kept first, for the checks that wait for it, and the slow steps come after it.
-  runs = file == "slow.yml" ? "--keep --slow" : "--#{id}"
-  ok("  #{file == "slow.yml" ? "main's database kept and then the slow steps" : "the #{id} steps alone"}, as the first program of their step, and the watch beside them neither reads nor writes the step's output",
-     jobs["check"]["steps"].map { |one| one["run"].to_s.lines.grep(/scripts\/|<\/dev\/null/).map(&:strip) }.reject(&:empty?)[2] == [") </dev/null >/dev/null 2>&1 &", "exec scripts/ci-bundle.sh #{runs}"], jobs["check"]["steps"])
+  # After a release, main's database is kept first, in a step of its own that gives way to no one, and the slow steps come after it.
+  steps = jobs["check"]["steps"]
+  ok("  the #{id} steps, as the first program of their step, and the watch beside them neither reads nor writes the step's output",
+     steps.find { |one| one["id"] == id }["run"].to_s.lines.grep(/scripts\/|<\/dev\/null/).map(&:strip) == [") </dev/null >/dev/null 2>&1 &", "exec scripts/ci-bundle.sh --#{id}"], steps)
+  if file == "slow.yml"
+    keep = steps.find { |one| one["id"] == "keep" }
+    ok("  main's database is kept first, by itself, in a step that gives way to no one, and the slow steps begin from nothing after it, whatever came of it",
+       keep && keep["run"] == "exec scripts/ci-bundle.sh --keep" && keep["if"] == "needs.whether.outputs.keep == 'yes'" && !keep["env"].key?("CLAWBAN_CHECK_GIVES_WAY") &&
+       steps.index(keep) < steps.index { |one| one["name"] == "Clear what keeping built" } && steps.index { |one| one["name"] == "Clear what keeping built" } < steps.index { |one| one["id"] == "slow" } &&
+       steps.find { |one| one["id"] == "slow" }["if"].start_with?("!cancelled() && needs.whether.outputs.run == 'yes'") && jobs["check"]["if"] == "needs.whether.outputs.run == 'yes' || needs.whether.outputs.keep == 'yes'", steps)
+  end
   jobs.each do |name, job|
     steps = job["steps"].select { |one| one["run"] }
     sum = steps.sum { |one| one["timeout-minutes"].to_i }
@@ -695,7 +702,7 @@ at_once do
      ALL[file][0].include?('select(.conclusion == "success" or .conclusion == "failure")'))
   red = jobs["check"]["steps"].find { |one| one["name"] == "What came since the last green run" }
   ok("  a real failure names what landed since the last green run, and one that gave way names nothing",
-     red && red["if"] == "always() && steps.#{id}.outcome == 'failure' && steps.gave-way.outputs.gave-way != 'yes'" && jobs["check"]["steps"].index(red) > jobs["check"]["steps"].index { |one| one["id"] == "gave-way" }, red)
+     red && red["if"] == "always() && #{file == "slow.yml" ? "(steps.keep.outcome == 'failure' || steps.slow.outcome == 'failure')" : "steps.#{id}.outcome == 'failure'"} && steps.gave-way.outputs.gave-way != 'yes'" && jobs["check"]["steps"].index(red) > jobs["check"]["steps"].index { |one| one["id"] == "gave-way" }, red)
   [[true, "since the last green run, of 1111111111", "2222222222 Change one; 3333333333 Change two"], [false, "at least, as the last green run can't be told", "4444444444"]].each do |found, says, names|
     Dir.mktmpdir("red") do |at|
       stand_in("#{at}/bin/gh", "gh", <<~SH)
@@ -710,6 +717,41 @@ at_once do
     end
   end
 end
+end
+
+# slow.yml keeps main's database whenever what is kept on this Mac is behind main's blood/ or began from nothing too long ago, also while others run.
+at_once do
+  whether = SLOW["jobs"]["whether"]["steps"][0]["run"]
+  hours = File.read("#{ROOT}/blood/scripts/facts.py")[/^FRESH_HOURS = (\d+)$/, 1]
+  ok("slow.yml: what is kept is old after FRESH_HOURS of facts.py", hours && whether.include?("$((#{hours} * 3600))"), hours)
+  sha, old = "4" * 40, "1" * 40
+  now = Time.now.to_i
+  { "nothing kept, while others run" => [nil, nil, 2, [old, "success"], 3, %w[keep]],
+    "kept of this head, idle, the slow steps due" => [sha, now, 0, [old, "success"], 3, %w[run]],
+    "kept of this head, began from nothing 21 hours ago" => [sha, now - 21 * 3600, 2, [sha, "success"], 3, %w[keep]],
+    "kept of an older head, with blood/ changed since" => [old, now, 2, [sha, "success"], 3, %w[keep]],
+    "kept of an older head, nothing in blood/ changed since" => [old, now, 0, [sha, "success"], 0, %w[]],
+    "this head was red" => [nil, nil, 0, [sha, "failure"], 3, %w[]] }.each do |what, (head, fresh, others, (last, conclusion), changed, wants)|
+    Dir.mktmpdir("whether") do |dir|
+      if head
+        FileUtils.mkdir_p("#{dir}/home/Library/Caches/clawban-blood-kept/kept.1")
+        File.symlink("kept.1", "#{dir}/home/Library/Caches/clawban-blood-kept/now")
+        File.write("#{dir}/home/Library/Caches/clawban-blood-kept/kept.1/whole", "#{head}\n")
+        File.write("#{dir}/home/Library/Caches/clawban-blood-kept/kept.1/fresh", "#{fresh}\n")
+      end
+      stand_in("#{dir}/bin/gh", "gh", <<~SH)
+        for ((i = 1; i <= $#; i++)); do [ "${!i}" != --jq ] || { i=$((i + 1)); jq="${!i}"; }; done
+        case "$*" in *workflows/slow.yml/runs*) printf '%s' '#{JSON.dump(workflow_runs: [{ id: 1, head_sha: last, conclusion: conclusion }])}' ;;
+          *actions/runs?status=queued*) printf '%s' '#{JSON.dump(workflow_runs: Array.new(others) { |i| { id: 10 + i } })}' ;; *actions/runs?status=*) printf '%s' '{"workflow_runs": []}' ;;
+          *compare/*) printf '%s' '#{JSON.dump(files: Array.new(changed) { |i| { filename: "blood/a#{i}.blood" } } + [{ filename: "docs/a.md" }])}' ;; *) exit 8 ;; esac | jq -r "$jq"
+      SH
+      env = { "PATH" => "#{dir}/bin:/usr/bin:/bin:#{File.dirname(`which jq`.strip)}", "CALLS" => "#{dir}/calls", "RUNNER_TEMP" => dir, "HOME" => "#{dir}/home", "GITHUB_REPOSITORY" => "o/r",
+              "GITHUB_SHA" => sha, "GITHUB_RUN_ID" => "99", "GITHUB_OUTPUT" => "#{dir}/out", "EVENT" => "workflow_run" }
+      said, done = Open3.capture2e(env, "/bin/bash", "-e", "-c", whether, unsetenv_others: true)
+      got = File.exist?("#{dir}/out") ? File.read("#{dir}/out").lines.map { |one| one[/^(\w+)=yes$/, 1] }.compact.sort : []
+      ok("  #{what}: #{wants.empty? ? "neither" : wants.join(" and ")}", done.success? && got == wants, got, said)
+    end
+  end
 end
 
 # slow.yml may starve on a busy Mac: Release's summary says so when it has had no result for a day while what it is about changed.

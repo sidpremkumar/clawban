@@ -10,9 +10,9 @@
 # With CLAWBAN_PROOFS=1, a green check leaves behind which steps were right on which tree, and --release leaves out what is proven so (proofs.py).
 # The slow steps run side by side, each with a database of its own, which stays for the next time.
 # A PR's check and --keep begin from a copy of main's kept database where there is one (`take` in facts.py), and write nothing there. --keep is
-# main's own run after a release (slow.yml): check, the build and all tests, and when they pass, what they leave is kept for the next checks. The
-# release check, whose build goes to every copy, the daily run and the slow steps begin from nothing: a test that was reused where it shouldn't have
-# been runs there within a day.
+# main's own run after a release (slow.yml): check, lint, the build and all tests, and when they pass, what they leave is kept for the next checks.
+# Once in 20 hours (FRESH_HOURS) --keep begins from nothing; red then, what is kept is thrown away, so that no check goes on from it. What a PR's
+# check proved from a copy counts for the release check too (proofs.py), which runs the rest from nothing; publish.sh builds the beta from nothing.
 # It opens no window and takes no focus; scripts/drive/play.sh is for that.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -67,7 +67,8 @@ packages() { sed -n "s/^run $1//p" <<<"$chosen"; }
 
 logs=build/check
 rm -rf "$logs"; mkdir -p "$logs" build/db
-case "${1:-}" in --all | --release | --sanitizers | --slow) ;; *) echo "      database: $(scripts/facts.py kept take)" ;; esac
+took=""
+case "${1:-}" in --all | --release | --sanitizers | --slow) ;; *) took="$(scripts/facts.py kept take "$@")"; echo "      database: $took" ;; esac
 # All cores' time now, and again at the end: how busy the Mac was while this check ran (`facts.py times`).
 scripts/facts.py ticks >"$logs/check.ticks"
 # `publishing` and `pack` take Sparkle out of build/. It is fetched before them, or several would do that at once, each in the others' way.
@@ -266,9 +267,10 @@ for batch in "${batches[@]+"${batches[@]}"}"; do
         fi
     done
 done
-# Only what passed whole, and is committed.
+# Only what passed whole, and is committed. Red from nothing, what is kept may be what made the checks green: it goes.
 if [ "${1:-}" = --keep ]; then
-    if [ $failed != 0 ]; then echo "      not kept: the check failed"
+    if [ $failed != 0 ] && [[ "$took" = "from nothing: "* ]]; then echo "      not kept: the check from nothing failed; $(scripts/facts.py kept drop)"
+    elif [ $failed != 0 ]; then echo "      not kept: the check failed"
     elif [ -n "$(git status --porcelain .)" ]; then echo "      not kept: what is checked out isn't committed"
     else said="$(scripts/facts.py kept keep "$(git rev-parse HEAD)")" || failed=1; echo "      $said"; fi
 fi
