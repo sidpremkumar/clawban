@@ -62,16 +62,22 @@ neither `blood/` nor what its tests read beside it. Blood comes from
 `blood/pack/toolchain.sh`, into a folder that the run removes at its end, with all that was built. Before that it looks whether the disk has room.
 The archive it fetched, checked against its sum each time, and the packages, which Blood checks against `package.lock` itself, stay in
 `~/Library/Caches/clawban-blood-kept/toolchain` for the next run: that takes about 2 s in place of about 20.
-A check of PRs begins from a copy (`cp -c`) of main's own Blood database, which only main fills: after a release,
-`slow.yml` first runs `check.sh --keep` (check, the build and all tests) from a copy of it, and when all of that passes, what it leaves takes the
-place of what was kept, in `~/Library/Caches/clawban-blood-kept`, one at a time and in one step (`take` and `keep` in `blood/scripts/facts.py`). A
-check writes nothing there, so what a PR leaves reaches no other PR. Blood reuses a test only when nothing it reaches changed, and never one that
-reads files, starts programs or asks the system (`HostEffectful`), nor where it can't prove the native code it links; those always run. Of another
-Blood, macOS build, clang, SDK or processor (the same that the proofs below hang on), or when it isn't whole, too big (16 GB) or there is too little
-room beside it, a check begins from nothing. Where a job finds less room than it needs, `space.sh` first gives up what is kept. `--slow`, which runs
-after `--keep` in the same job, begins from nothing too. The release check begins from nothing for the steps it runs, but leaves out
-what a green PR's check proved for the same tree (below), and that check may have begun from a copy of what is kept. The beta itself is built by
-`publish.sh`, from nothing. The daily sanitizers run every test from nothing: a test that was reused where it shouldn't have been still runs within a day.
+A check of PRs begins from a copy (`cp -c`) of main's own Blood database, which only main fills: `slow.yml` first runs `check.sh --keep` (check,
+lint, the build and all tests) from a copy of it, and when all of that passes, what it leaves takes the place of what was kept, in
+`~/Library/Caches/clawban-blood-kept`, one at a time and in one step (`take` and `keep` in `blood/scripts/facts.py`). A check writes nothing there,
+so what a PR leaves reaches no other PR. Blood reuses a test only when nothing it reaches changed, and never one that reads files, starts programs
+or asks the system (`HostEffectful`), nor where it can't prove the native code it links; those always run. Of another Blood, macOS build, clang,
+SDK or processor (the same that the proofs below hang on), or when it isn't whole, too big (16 GB) or there is too little room beside it, a check
+begins from nothing. Where a job finds less room than it needs, `space.sh` first gives up what is kept.
+
+Keeping gets its turn: `slow.yml` keeps whenever what is kept is behind main's `blood/`, also while PRs' checks run or wait, and then waits for its
+place on the Mac as a PR's check does, and gives it to no one; only the slow steps after it give way. Once in 20 hours (`FRESH_HOURS`) `--keep`
+begins from nothing, so main has check, lint, the build and all tests from nothing about once a day. That is not promised: it needs the Mac
+to run `slow.yml` (its clock asks every hour), and while main's head is red it waits for the next push. Red then, what was kept is thrown away, and
+the checks begin from nothing until a run from nothing is green again. When what is kept began from nothing 24 hours ago or more, or nothing is
+kept, every run of Release says so, as a warning ("The check from nothing doesn't keep up") and in its summary. What a PR's check proved from a copy counts for the release check as well,
+which leaves it out (below) and runs the rest from nothing; the beta itself `publish.sh` builds from nothing. The daily sanitizers run every test
+from nothing too.
 (Until 25 Dec 2026 PR checks kept their own databases of check, lint and the build; that was given up, as Blood 0.0.20 then could hang.)
 The job has a token that can only read.
 Tests that aren't run on macOS 27 are in `blood/scripts/not-on-27.txt`, and every run names them.

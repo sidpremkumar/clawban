@@ -186,7 +186,7 @@ if grep -qs bad blood/prs/*; then printf "FAIL  test\n        FAIL  a.late: Time
 # The stand-in for facts, with its name quoted: the test that the release needs no such language looks for the name.
 stub blood/scripts/facts."py" '[ "$1 $2" = "concerns --base" ] || exit 9; [ -n "$(git diff --name-only "$3" HEAD -- blood)" ] && echo yes || echo no'
 stub blood/scripts/pack/space.sh 'echo "space $*" >>"$CALLS"; [ ! -e "$CALLS.full" ]'
-stub blood/pack/toolchain.sh 'echo "toolchain $(grep -o "new$" blood/pack/toolchain.sh)" >>"$CALLS"; mkdir -p "$1/bin" && printf "#!/bin/bash\n" >"$1/bin/blood" && chmod +x "$1/bin/blood"'
+stub blood/pack/toolchain.sh 'echo "toolchain $(grep -o "new$" blood/pack/toolchain.sh)" >>"$CALLS"; mkdir "$1" && mkdir "$1/bin" && printf "#!/bin/bash\n" >"$1/bin/blood" && chmod +x "$1/bin/blood"'
 printf '/build/\n' >"$B/seed/blood/.gitignore"; echo shared >"$B/seed/blood/shared"
 bgit() { command git -C "$B/$1" -c user.name=Mara -c user.email=mara@example.invalid -c commit.gpgsign=false "${@:2}"; }
 command git init -q --bare -b main "$B/remote.git" && bgit remote.git config uploadpack.allowAnySHA1InWant true || exit 1
@@ -276,7 +276,15 @@ for how in --all --slow --sanitizers; do
     is "$how: room, Blood, and check.sh $how on what is checked out" "$code $(cut -d' ' -f1-3 "$B/calls" | tr '\n' '|')" "0 space 12 this|toolchain |check $how $(bgit work rev-parse HEAD)|"
 done
 rm -rf "$B/work" "$B/folder" "$B/calls"* && command git clone -q "$B/remote.git" "$B/work" && mkdir "$B/folder" && : >"$B/calls" || exit 1
-(cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder" scripts/ci-bundle.sh --keep --slow >"$B/log" 2>&1); code=$?
+# As slow.yml runs them: two steps of one job, with one FOLDER, and its step between them that clears what keeping built. The second takes the
+# Blood that the first fetched, and begins from nothing.
+code=0; for how in --keep --slow; do
+    [ "$how" = --keep ] || (cd "$B/work" && GITHUB_WORKSPACE="$B/work" exec blood/scripts/pack/clear.sh blood/build >/dev/null) || code=$?
+    (cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder" scripts/ci-bundle.sh $how >>"$B/log" 2>&1) || code=$?
+done
 at="$(bgit work rev-parse HEAD)"
-is "--keep --slow: one Blood for both, and --slow begins without what --keep left" "$code $(cut -d' ' -f1-3 "$B/calls" | tr '\n' '|')" "0 space 12 this|toolchain |check --keep $at|check --slow $at|"
+is "--keep, then --slow with the same FOLDER: one Blood for both" "$code $(cut -d' ' -f1-3 "$B/calls" | tr '\n' '|')" "0 space 12 this|toolchain |check --keep $at|space 12 this|check --slow $at|"
+# A fetch that was begun and not finished is taken away, and Blood is fetched again.
+rm -f "$B/folder"/blood-*.done && : >"$B/calls" && (cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder" scripts/ci-bundle.sh --slow >>"$B/log" 2>&1); code=$?
+is "  and one that wasn't finished is fetched again" "$code $(cut -d' ' -f1-3 "$B/calls" | tr '\n' '|')" "0 space 12 this|toolchain |check --slow $at|"
 exit $failed

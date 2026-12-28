@@ -1,11 +1,14 @@
-# After a release on main: first main's own check that keeps Blood's database for the next checks (blood/scripts/check.sh --keep: check, the build
-# and all tests, from a copy of what was kept before, and kept only when all of it passes), then the slow steps (check.sh --slow, SLOW in
-# blood/scripts/facts.py), which neither a PR's check nor the release check runs, but where a PR changes their own scripts (OWN there). It runs on
-# main as it is when it starts, so of several pushes in a row the newest counts, and only when something in blood/ changed since the last run that
-# ended with a result.
+# After a release on main: first main's own check that keeps Blood's database for the next checks (blood/scripts/check.sh --keep: check, lint,
+# the build and all tests, from a copy of what was kept before, from nothing once in 20 hours, and kept only when all of it passes; red from
+# nothing, what was kept is thrown away), then the slow steps (check.sh --slow, SLOW in blood/scripts/facts.py), which neither a PR's check nor the
+# release check runs, but where a PR changes their own scripts (OWN there). It runs on main as it is when it starts, so of several pushes in a row
+# the newest counts.
 #
-# It holds up nothing. It begins only when no other run of this repo runs or waits, and a check of a PR or a release that comes while it runs takes
-# its place: blood/scripts/facts.py placed ends it then, and this run is cancelled, not failed. The release that came starts the next one, and the
+# Keeping gets its turn: it runs whenever what is kept is behind main's blood/ or began from nothing over 20 hours ago, also while other runs run
+# or wait, and then waits for its place on the Mac as a PR's check does, and gives it to no one. The slow steps run only when something in blood/
+# changed since the last run that ended with a result, and hold up nothing: they begin only when no other run of this repo runs or waits, and a
+# check of a PR or a release that comes while they run takes their place: blood/scripts/facts.py placed ends them then, and this run is
+# cancelled, not failed. So is a run that only kept. The release that came starts the next one, and the
 # clock tries again for one that found the Mac busy. A failure is a red run here that names what landed since the last green run, and holds up no PR
 # and no release: it is for whoever looks after main to mend. When it has had no result for a day, Release's summary says so.
 #
@@ -45,6 +48,7 @@ jobs:
       actions: read
     outputs:
       run: ${{ steps.whether.outputs.run }}
+      keep: ${{ steps.whether.outputs.keep }}
     steps:
       - name: Whether it runs
         id: whether
@@ -56,29 +60,40 @@ jobs:
           cd "$RUNNER_TEMP"
           set -euo pipefail
           R="repos/$GITHUB_REPOSITORY"
+          # The last run of this workflow that ended with a result: its head, and whether it passed.
+          read -r last conclusion < <(gh api "$R/actions/workflows/slow.yml/runs?branch=main&status=completed&per_page=100" \
+            --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")] | first // empty | "\(.head_sha) \(.conclusion)"') || true
+          # Whether main's database is to be kept: what is kept on this Mac (KEPT and FRESH_HOURS in blood/scripts/facts.py). Not again for a
+          # head whose run was red, but when it is run by hand: the next push tries again.
+          kept="$HOME/Library/Caches/clawban-blood-kept/now" why=""
+          head="$(cat "$kept/whole" 2>/dev/null || true)" fresh="$(cat "$kept/fresh" 2>/dev/null || echo 0)"
+          if [ "${last:-}" = "$GITHUB_SHA" ] && [ "${conclusion:-}" = failure ] && [ "$EVENT" != workflow_dispatch ]; then echo "Nothing is kept: ${GITHUB_SHA:0:7} was red"
+          elif [ -z "$head" ]; then why="nothing is kept"
+          elif ! [[ "$fresh" =~ ^[0-9]+$ ]] || [ $(($(date +%s) - fresh)) -gt $((20 * 3600)) ]; then why="what is kept began from nothing over 20 hours ago"
+          elif [ "$head" != "$GITHUB_SHA" ] && [ "$(gh api "$R/compare/$head...$GITHUB_SHA" --jq '[.files[].filename | select(startswith("blood/"))] | length' || echo 1)" != 0 ]; then
+            why="blood/ changed since ${head:0:7}, of which it is"
+          fi
+          if [ -n "$why" ]; then echo "keep=yes" >> "$GITHUB_OUTPUT"; echo "Main's database is kept: $why"; fi
           others=0
           for status in queued in_progress waiting pending requested; do
             many=$(gh api "$R/actions/runs?status=$status&per_page=100" --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID)] | length")
             others=$((others + many))
           done
-          if [ "$others" != 0 ]; then echo "Not now: $others other runs run or wait"; exit 0; fi
-          # The head of the last run of this workflow that ended with a result.
-          last=$(gh api "$R/actions/workflows/slow.yml/runs?branch=main&status=completed&per_page=100" \
-            --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")] | first // empty | .head_sha')
-          if [ -n "$last" ] && [ "$EVENT" != workflow_dispatch ]; then
-            if [ "$last" = "$GITHUB_SHA" ]; then echo "Not now: ${GITHUB_SHA:0:7} has its result"; exit 0; fi
+          if [ "$others" != 0 ]; then echo "The slow steps not now: $others other runs run or wait"; exit 0; fi
+          if [ -n "${last:-}" ] && [ "$EVENT" != workflow_dispatch ]; then
+            if [ "$last" = "$GITHUB_SHA" ]; then echo "The slow steps not now: ${GITHUB_SHA:0:7} has its result"; exit 0; fi
             changed=$(gh api "$R/compare/$last...$GITHUB_SHA" --jq '[.files[].filename | select(startswith("blood/"))] | length')
-            if [ "$changed" = 0 ]; then echo "Not now: nothing it is about changed since ${last:0:7}"; exit 0; fi
+            if [ "$changed" = 0 ]; then echo "The slow steps not now: nothing they are about changed since ${last:0:7}"; exit 0; fi
           fi
           echo "run=yes" >> "$GITHUB_OUTPUT"
-          echo "It runs, on ${GITHUB_SHA:0:7}"
+          echo "The slow steps run, on ${GITHUB_SHA:0:7}"
 
   check:
     needs: whether
-    if: needs.whether.outputs.run == 'yes'
+    if: needs.whether.outputs.run == 'yes' || needs.whether.outputs.keep == 'yes'
     runs-on: [self-hosted, clawban-build-mac]
     # More than its steps may take together, so that the last one still removes Blood's folder.
-    timeout-minutes: 155
+    timeout-minutes: 225
     # To see the runs that wait. Nothing here can write.
     permissions:
       actions: read
@@ -106,11 +121,28 @@ jobs:
         timeout-minutes: 2
         run: echo "folder=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXX")" >> "$GITHUB_OUTPUT"
 
-      # Room on the disk (12 GB), Blood, main's database kept, and the slow steps. `exec`, as a job that is cancelled tells only the first program of its step.
-      # It gives way to any other run: one that waits for the runner is seen here, by the watch beside it, and a check that waits for a place on the Mac
-      # by facts.py placed. Either writes the file and ends it with TERM.
+      # Room on the disk (12 GB), Blood, and main's database kept, after a place on the Mac as a PR's check gets one. It gives way to no one.
+      # `exec`, as a job that is cancelled tells only the first program of its step.
+      - name: Keep main's database
+        id: keep
+        if: needs.whether.outputs.keep == 'yes'
+        timeout-minutes: 60
+        env:
+          FOLDER: ${{ steps.folder.outputs.folder }}
+          CLAWBAN_CHECK_PLACES: "1"
+        run: exec scripts/ci-bundle.sh --keep
+
+      # The slow steps begin from nothing, whatever came of keeping.
+      - name: Clear what keeping built
+        if: "!cancelled() && needs.whether.outputs.keep == 'yes' && needs.whether.outputs.run == 'yes' && steps.folder.outputs.folder != ''"
+        timeout-minutes: 5
+        run: blood/scripts/pack/clear.sh blood/build || true
+
+      # Room, Blood and the slow steps. They give way to any other run: one that waits for the runner is seen here, by the watch beside it, and a
+      # check that waits for a place on the Mac by facts.py placed. Either writes the file and ends it with TERM.
       - name: Slow steps
         id: slow
+        if: "!cancelled() && needs.whether.outputs.run == 'yes' && steps.folder.outputs.folder != ''"
         timeout-minutes: 120
         env:
           GH_TOKEN: ${{ github.token }}
@@ -128,23 +160,30 @@ jobs:
               done
             done
           ) </dev/null >/dev/null 2>&1 &
-          exec scripts/ci-bundle.sh --keep --slow
+          exec scripts/ci-bundle.sh --slow
 
+      # A run that only kept, and did so, has no result either: the slow steps are still to come.
       - name: Gave way
         id: gave-way
-        if: failure() && steps.folder.outputs.folder != ''
+        if: (failure() || needs.whether.outputs.run != 'yes') && steps.folder.outputs.folder != ''
         timeout-minutes: 2
         env:
           FOLDER: ${{ steps.folder.outputs.folder }}
+          RUN: ${{ needs.whether.outputs.run }}
+          KEPT: ${{ steps.keep.outcome }}
         run: |
-          if [ -s "$FOLDER/gave-way" ]; then
+          # Keeping that failed stays red, also when the slow steps after it gave way.
+          if [ -s "$FOLDER/gave-way" ] && [ "$KEPT" != failure ]; then
             echo "It gave its place to another check: a later run tries again."
+            echo "gave-way=yes" >> "$GITHUB_OUTPUT"
+          elif [ "$RUN" != yes ] && [ "$KEPT" = success ]; then
+            echo "It only kept main's database: a later run has the slow steps."
             echo "gave-way=yes" >> "$GITHUB_OUTPUT"
           fi
 
       # As in sanitizers.yml: a real failure names what landed on main since the last run that passed.
       - name: What came since the last green run
-        if: always() && steps.slow.outcome == 'failure' && steps.gave-way.outputs.gave-way != 'yes'
+        if: always() && (steps.keep.outcome == 'failure' || steps.slow.outcome == 'failure') && steps.gave-way.outputs.gave-way != 'yes'
         timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}

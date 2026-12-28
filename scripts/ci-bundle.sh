@@ -62,14 +62,19 @@ failing() {
         sed -E 's/^ +//; s/ +/ /g' | head -8 | paste -sd ';' - | sed 's/;/; /g'
 }
 
-# Blood for what is checked out now, in a folder of its own in FOLDER, fetched again only when the tree wants another one.
+# Blood for what is checked out now, in a folder of FOLDER named after what the tree wants of it. It is fetched again only when the tree wants
+# another one, and a later step of the same job with the same FOLDER (keeping, then the slow steps) takes the one that is there.
 blood_for_this() {
-    local want
+    local want at
     want="$(git ls-tree HEAD blood/pack/toolchain.sh blood/package.lock blood/workspace.blood | git hash-object --stdin)"
     [ "$want" != "${have_blood:-}" ] || return 0
-    fetched=$((${fetched:-0} + 1))
-    blood/pack/toolchain.sh "$FOLDER/blood-$fetched" || return 1
-    PATH="$FOLDER/blood-$fetched/bin:$base_path" have_blood="$want"
+    at="$FOLDER/blood-${want:0:16}"
+    if [ ! -e "$at.done" ]; then
+        # One that was begun and not finished is taken away first: toolchain.sh makes its folder itself.
+        [ ! -e "$at" ] || { chmod -R u+w "$at" 2>/dev/null; rm -rf "$at"; }
+        blood/pack/toolchain.sh "$at" && : >"$at.done" || return 1
+    fi
+    PATH="$at/bin:$base_path" have_blood="$want"
 }
 
 # Runs one command to its end. Told to stop, it tells the command, waits for it, and stops: only the first program of a step hears it.
@@ -149,14 +154,8 @@ main() {
     if [ "${1:-}" = --all ] || [ "${1:-}" = --slow ] || [ "${1:-}" = --sanitizers ] || [ "${1:-}" = --keep ]; then
         blood/scripts/pack/space.sh 12 "this check" || return 1
         blood_for_this || return 1
-        # --keep --slow: main's database is kept first, as the checks wait for that, then the slow steps, whatever came of it. Each from nothing:
-        # --slow takes nothing of what was kept.
-        local one code=0
-        for one in "$@"; do
-            [ "$one" = "$1" ] || blood/scripts/pack/clear.sh blood/build >/dev/null || true
-            patient blood/scripts/check.sh "$one" || code=$?
-        done
-        return $code
+        patient blood/scripts/check.sh "$1"
+        return
     fi
     local pr prs gone=() all=() remote="${CI_BUNDLE_REMOTE:-origin}" failed=0
     mkdir -p "$FOLDER/story" && : >"$FOLDER/results" && : >"$FOLDER/later" || return 1

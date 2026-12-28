@@ -161,6 +161,14 @@ jobs:
             { echo "### The $name don't keep up"; echo; echo "$says. See Actions, $file: run it by hand when the Mac is free."; } >> "$GITHUB_STEP_SUMMARY"
           done <<< "slow.yml 24 slow steps
           sanitizers.yml 48 sanitizers"
+          # Main's check from nothing: check.sh --keep in slow.yml begins from nothing once in 20 hours, and the line of what it keeps says when.
+          fresh="$(cat "$HOME/Library/Caches/clawban-blood-kept/now/fresh" 2>/dev/null || true)" says=""
+          if ! [[ "$fresh" =~ ^[0-9]+$ ]]; then says="Nothing of main's check from nothing is kept on this Mac: its last run was red, or none has been green yet"
+          elif [ $(( ($(date +%s) - fresh) / 3600 )) -ge 24 ]; then says="Main's check from nothing last began $(( ($(date +%s) - fresh) / 3600 )) hours ago"; fi
+          if [ -n "$says" ]; then
+            echo "::warning title=The check from nothing doesn't keep up::$says. See Actions, slow.yml: run it by hand when the Mac is free."
+            { echo "### The check from nothing doesn't keep up"; echo; echo "$says. See Actions, slow.yml: run it by hand when the Mac is free."; } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Clean up
         if: always() && steps.blood.outputs.folder != ''
