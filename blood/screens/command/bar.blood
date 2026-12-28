@@ -603,10 +603,11 @@ pub fn Bar.went(mut s: Bar, n: u64, how: data.How) -> bool {
     let .Some(flight) = s.flights.try_remove(i) else { return false }
     let is_on_show = s.held_as == .Some(n)
     if is_on_show { s.held_as = .None }
+    let same_words = s.words.value == flight.words
     // Whatever the bar looks like by now, words that were sent aren't there to be sent again.
     if how is .Done {
         if s.aside == flight.words { s.aside = "" }
-        if s.words.value == flight.words {
+        if same_words {
             s.words.set("")
             s.card_mode = false
             s.card_offer = false
@@ -628,8 +629,14 @@ pub fn Bar.went(mut s: Bar, n: u64, how: data.How) -> bool {
             s.outs.push(.Say { text: if is_on_show { it.why.clone() } else { s.failed.clone() }, aloud: s.was_heard && !was_proposal_refusal })
         }
         .None => {
-            s.done = "Done: $what"
-            s.outs.push(.Say { text: s.done.clone(), aloud: s.was_heard })
+            let done = "Done: $what"
+            let aloud = s.was_heard
+            if flight.draft.card.is_some() && same_words {
+                s.closes()
+            } else {
+                s.done = done.clone()
+            }
+            s.outs.push(.Say { text: done, aloud })
         }
     }
     true
