@@ -531,19 +531,31 @@ def build(*args):
     return bad
 
 
-def changed(base):
+def changed(base, head=None):
     """What differs from where this branch left `base`, also what isn't committed. None when that can't be told, or when it is
-    another Blood, which can change everything."""
+    another Blood, which can change everything. With HEAD, a commit: what it changed since it left `base`, and nothing else."""
     git = lambda *args: subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True).stdout
     toolchain = lambda text: re.search(r'toolchain:\s*"[^"]*"', text)[0]
     try:
-        start = git("merge-base", "HEAD", base).strip()
-        if toolchain(git("show", f"{start}:./workspace.blood")) != toolchain((ROOT / "workspace.blood").read_text()):
+        start = git("merge-base", head or "HEAD", base).strip()
+        now = git("show", f"{head}:./workspace.blood") if head else (ROOT / "workspace.blood").read_text()
+        if toolchain(git("show", f"{start}:./workspace.blood")) != toolchain(now):
             return None
-        beside = [f"../{f}" for f in git("diff", "--name-only", "--no-renames", start, "--", *(f":/{one}" for one in BESIDE)).splitlines()]
-        return sorted({*beside, *git("diff", "--name-only", "--no-renames", "--relative", start).splitlines(), *git("ls-files", "-o", "--exclude-standard").splitlines()})
+        upto = [start, head] if head else [start]
+        beside = [f"../{f}" for f in git("diff", "--name-only", "--no-renames", *upto, "--", *(f":/{one}" for one in BESIDE)).splitlines()]
+        return sorted({*beside, *git("diff", "--name-only", "--no-renames", "--relative", *upto).splitlines(), *([] if head else git("ls-files", "-o", "--exclude-standard").splitlines())})
     except (subprocess.CalledProcessError, OSError, TypeError):
         return None
+
+
+def reached(base, heads):
+    """What the PRs at HEADS changed since they left `base`, all together, for a check that runs only what they reach. None when that can't be told."""
+    files = set()
+    for head in heads:
+        if (mine := changed(base, head)) is None:
+            return None
+        files |= set(mine)
+    return sorted(files)
 
 
 def owner(file, have):
@@ -653,7 +665,17 @@ def chosen(*args):
     base = base_of(args)
     have, files = packages(), None
     if not {"--all", "--release", "--sanitizers", "--slow", "--keep"} & set(args):
-        files = changed(base)
+        # --of SHA: what a PR's own files choose, for ci-bundle.sh. CLAWBAN_CHECK_REACH: only what those PRs reach, when they were taken out of a
+        # bundle in which all else passed (ci-bundle.sh): what they don't reach is what it was there.
+        reach = os.environ.get("CLAWBAN_CHECK_REACH", "").split() if "--base" in args else []
+        if "--of" in args:
+            files = changed(base, args[args.index("--of") + 1])
+        elif reach:
+            files = reached(base, reach)
+            if files is not None:
+                print(f"note only what {', '.join(one[:7] for one in reach)} reach runs: they were taken out of a bundle in which all else passed")
+        else:
+            files = changed(base)
         if files is None:
             print(f"note everything runs: what changed against {base} can't be told")
         elif new := strangers(files, have):

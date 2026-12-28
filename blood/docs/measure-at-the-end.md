@@ -72,6 +72,8 @@ The code for 1 and 2, and the script that took the figures below, are commit `5a
 | 1 | Two pictures a window for the display to swap between, not Blood's three | the peak in a drag falls, and scrolling loses no frame by it |
 | 2 | A hidden window gives up its pictures and shows one clear pixel | the hidden board or chat holds less, and pictures of the return show nothing empty or blurred |
 
+1 is in, since 27 December 2026 (`two_pictures` in `shell/native/app.m`): 20 MB less in view and at the peak, and no more missed refreshes than with three.
+
 ### To measure
 | | What | Why |
 | --- | --- | --- |

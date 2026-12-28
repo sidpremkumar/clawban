@@ -6,10 +6,16 @@
 #   - A PR that conflicts with BASE_REF itself fails: it can't be merged anyway.
 #   - One that conflicts only with a PR before it is left out, without a result in this run, so that the others get theirs as soon as they are
 #     checked. Its NUMBER:SHA goes to $FOLDER/later, and ci.yml's job "report" starts the next check, which takes it.
-#   - When a bundle of more than one fails, each of its PRs is told what failed, and only its first half is checked once more, by the same rule: the
+#   - When a bundle of more than one fails, each of its PRs is told what failed. Those whose own files choose a step that failed (`facts.py chosen
+#     --of`) are taken out, when that leaves others: these are checked once more without them, with CLAWBAN_CHECK_REACH, so that check.sh runs only
+#     what those taken out reach, as all else passed with them; then those taken out, by the same rule. A PR whose own files choose no step that
+#     failed thus has its result after a small second round.
+#   - Otherwise only its first half is checked once more, by the same rule: the
 #     second half goes to $FOLDER/later, for the next check. So a run takes no more rounds than halving the bundle takes, three for ci.yml's four, and the
 #     oldest PR has a result at the end of it. A PR fails only when it fails alone.
-#   - A head is taken by its sha: what is pushed after the bundle began isn't in it, and that push has a check of its own.
+#   - A head is taken by its sha: what is pushed after the bundle began isn't in it, and that push has a check of its own. So before each round it
+#     asks the remote which of its PRs have another head now (refs/pull/NUMBER/head): those have no result in this run. While a round runs it asks
+#     every 30 s, and when all of its PRs were replaced, the round ends at once.
 #
 # It writes one line of JSON a PR to $FOLDER/results: {number, sha, conclusion, title, text}, with conclusion success or failure, or later for one
 # that the next check takes. A PR without a line has no result: the run ended first, or its head couldn't be fetched. It exits 0 when every PR but
@@ -63,6 +69,36 @@ failing() {
         sed -E 's/^ +//; s/ +/ /g' | head -8 | paste -sd ';' - | sed 's/;/; /g'
 }
 
+# The steps that failed in the last check, a name a line: as failing(), but only their names.
+failed_steps() {
+    awk 'NR == FNR { if (/^ok    [^ ]+, alone/) { sub(/,$/, "", $2); again[$2] = 1 } next }
+        /^FAIL  / { name = $2; sub(/[:,]$/, "", name); if (!(name in again) && !(name in seen)) { seen[name] = 1; print name } }' "$FOLDER/check.log" "$FOLDER/check.log" 2>/dev/null
+}
+# chooses CHOSEN STEP: whether what `facts.py chosen` said, CHOSEN, has STEP run. deps, map and guard run unless they are left. When all runs, all.
+chooses() {
+    grep -q '^note everything runs' <<<"$1" && return 0
+    case "$2" in deps | map | guard) ! grep -q "^left $2: " <<<"$1" ;; *) grep -Eq "^run $2( |$)" <<<"$1" ;; esac
+}
+
+# replaced PR..: those of these whose PR has another head now, as the remote's refs/pull/NUMBER/head say, a line each. Without a token, and when that
+# can't be told, none: then it is checked.
+replaced() {
+    local now pr refs=()
+    for pr in "$@"; do refs+=("refs/pull/${pr%%:*}/head"); done
+    now="$(git ls-remote "$remote" "${refs[@]}" 2>/dev/null)" || return 0
+    for pr in "$@"; do awk -v n="refs/pull/${pr%%:*}/head" -v s="${pr#*:}" '$2 == n && $1 != s { f = 1 } END { exit !f }' <<<"$now" && echo "$pr"; done
+    return 0
+}
+# watch_heads PID MARK PR..: while the check PID runs, it asks every CI_BUNDLE_EVERY seconds (30) whether all these were replaced; then it leaves MARK and
+# ends the check, as each new head has a check of its own. One call to the remote for all of them.
+watch_heads() {
+    local check="$1" mark="$2"; shift 2
+    while sleep "${CI_BUNDLE_EVERY:-30}"; do
+        [ "$(replaced "$@" | grep -c .)" = "$#" ] || continue
+        : >"$mark"; kill -TERM "$check" 2>/dev/null; return 0
+    done
+}
+
 # Blood for what is checked out now, in a folder named after what the tree wants of it, which stays for later runs, in what is kept
 # (CLAWBAN_BLOODS, clawban-blood-kept/bloods): Blood keeps the verdicts of tests by where it is, so that from a new folder each time no test was
 # ever reused, not even from main's kept database. While a run takes one, it holds BLOOD.using shared, to its end or until it takes another:
@@ -107,17 +143,32 @@ while True:
 }
 
 # Runs one command to its end. Told to stop, it tells the command, waits for it, and stops: only the first program of a step hears it.
+# With watched (MARK PR..), watch_heads looks beside it whether all those PRs were replaced.
 patient() {
+    local code
+    watcher=""
     "$@" & child=$!
-    wait "$child"; local code=$?
-    child=""
+    if [ -n "${watched:-}" ]; then
+        # shellcheck disable=SC2086 # MARK and the PRs are words
+        watch_heads "$child" $watched & watcher=$!
+    fi
+    wait "$child"; code=$?
+    [ -z "$watcher" ] || kill "$watcher" 2>/dev/null
+    child="" watcher=""
     return $code
 }
-stop() { [ -z "${child:-}" ] || { kill -TERM "$child" 2>/dev/null; wait "$child"; }; exit 143; }
+stop() { [ -z "${watcher:-}" ] || kill "$watcher" 2>/dev/null; [ -z "${child:-}" ] || { kill -TERM "$child" 2>/dev/null; wait "$child"; }; exit 143; }
 
 # check NAMES..: merges these onto the base, checks the whole, and gives each a result. It says whether it could; when it couldn't, the run ends.
 check() {
-    local tip="$base" merged=() later=() pr tree what
+    local tip="$base" merged=() later=() pr tree what gone_now kept=()
+    # One that was replaced since it was listed has no result here: its new head has a check of its own.
+    gone_now="$(replaced "$@")"
+    for pr in "$@"; do
+        if grep -qx "$pr" <<<"$gone_now"; then say "#${pr%%:*} ($(short "${pr#*:}")) has a newer head, which has a check of its own: it has no result here."; else kept+=("$pr"); fi
+    done
+    [ ${#kept[@]} -gt 0 ] || return 0
+    set -- "${kept[@]}"
     say "" "== $(names "$@") on $BASE_REF at $(short "$base")"
     for pr in "$@"; do
         if tree="$(git merge-tree --write-tree "$tip" "${pr#*:}" 2>/dev/null)"; then
@@ -146,13 +197,21 @@ check() {
         else
             blood/scripts/pack/space.sh 12 "this check" || return 1
             blood_for_this || return 1
-            say "-- blood/scripts/check.sh --base $(short "$base"), $what"
-            if patient blood/scripts/check.sh --base "$base" > >(tee "$FOLDER/check.log"); then
+            say "-- blood/scripts/check.sh --base $(short "$base"), $what${reach:+, of it only what $reach_of}"
+            rounds=$((${rounds:-0} + 1))
+            local mark="$FOLDER/replaced.$rounds" ended=0
+            watched="$mark ${merged[*]}" patient env CLAWBAN_CHECK_REACH="$reach" blood/scripts/check.sh --base "$base" > >(tee "$FOLDER/check.log") || ended=$?
+            # All of them were replaced while it ran: it ended, and none has a result.
+            if [ -e "$mark" ]; then
+                say "All of $(heads "${merged[@]}") have newer heads, each with a check of its own: this check ended, and none has a result here."
+                return 0
+            fi
+            if [ $ended = 0 ]; then
                 # What passed only at its second run, or wasn't seen: that stands in the result too, so that it is seen.
                 local once unseen
                 once="$(grep -c '^failed once, right alone: ' "$FOLDER/check.log" || true)"
                 for pr in "${merged[@]}"; do
-                    note "${pr%%:*}" "Checked $what, on $BASE_REF at $(short "$base"): passed."
+                    note "${pr%%:*}" "Checked $what, on $BASE_REF at $(short "$base"): passed.${reach:+ Of it only what $reach_of ran: all else had passed with them.}"
                     while IFS= read -r unseen; do note "${pr%%:*}" "$unseen"; done < <(grep -E '^(failed once, right alone|late  box, not seen): ' "$FOLDER/check.log" | sed 's/^late  /late /')
                     result "$pr" success "$([ ${#merged[@]} = 1 ] && echo "Passed" || echo "Passed in a bundle of ${#merged[@]}")$([ "${once:-0}" = 0 ] || echo ", but $once failed once and $([ "$once" = 1 ] && echo was || echo were) right alone")"
                 done
@@ -165,6 +224,32 @@ check() {
                     return 0
                 fi
                 for pr in "${merged[@]}"; do note "${pr%%:*}" "Checked $what, on $BASE_REF at $(short "$base"): failed${why:-.}"; done
+                # Those whose own files choose a step that failed are taken out. The others are checked once more without them, and of that only what
+                # they reach: all else passed with them, and what they don't reach is the same without them. Then those taken out, by the same rule, in
+                # this run: so each has a result at its end, and none is taken out of one bundle after another.
+                local steps own one hit suspects=() others=()
+                steps="$(failed_steps | tr '\n' ' ')"
+                if [ -n "${steps// /}" ]; then
+                    for pr in "${merged[@]}"; do
+                        own="$(blood/scripts/facts.py chosen --base "$base" --of "${pr#*:}" 2>/dev/null)" || own="note everything runs"
+                        hit=""
+                        for one in $steps; do if chooses "$own" "$one"; then hit=1; fi; done
+                        if [ -n "$hit" ]; then suspects+=("$pr"); else others+=("$pr"); fi
+                    done
+                fi
+                if [ ${#suspects[@]} -gt 0 ] && [ ${#others[@]} -gt 0 ]; then
+                    steps="${steps% }"
+                    for pr in "${suspects[@]}"; do note "${pr%%:*}" "Its own files choose ${steps// /, }, which failed: so it is taken out, and checked after $(heads "${others[@]}")."; done
+                    for pr in "${others[@]}"; do note "${pr%%:*}" "Its own files choose none of ${steps// /, }: so it is checked once more without $(heads "${suspects[@]}")."; done
+                    for pr in "${suspects[@]}"; do reach+="${reach:+ }${pr#*:}"; done
+                    taken+=("${suspects[@]}"); reach_of="$(names "${taken[@]}") $([ ${#taken[@]} = 1 ] && echo reaches || echo reach)"
+                    check "${others[@]}" || return 1
+                    reach="" reach_of="" taken=()
+                    check "${suspects[@]}" || return 1
+                    return 0
+                fi
+                # Otherwise its first half, and all of what it reaches.
+                reach="" reach_of="" taken=()
                 for pr in "${merged[@]:half}"; do
                     note "${pr%%:*}" "So its first half, $(heads "${merged[@]:0:half}"), is checked next, and the next check takes this one."
                     result "$pr" later "Checked next"; echo "$pr" >>"$FOLDER/later"
@@ -205,6 +290,7 @@ main() {
         for pr in $(awk -v to="$BASE_REF" '$2 == to { print $1 }' <<<"$wanted"); do
             if git cat-file -e "${pr#*:}^{commit}" 2>/dev/null || git fetch -q --no-tags "$remote" "${pr#*:}" 2>/dev/null; then prs+=("$pr"); else gone+=("$pr"); fi
         done
+        reach="" reach_of="" taken=()
         [ ${#prs[@]} = 0 ] || check "${prs[@]}" || { echo "::error::The check couldn't go on, so the PRs it hadn't come to have no result yet"; return 1; }
         all+=(${prs[@]+"${prs[@]}"})
     done

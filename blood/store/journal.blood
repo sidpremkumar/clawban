@@ -67,17 +67,27 @@ pub fn Journal.newest(j: Journal, most: u64) -> Vec<data.JournalEntry> {
 }
 
 /// A new row at the end. Nobody makes one with words that weren't cleaned, and ids that look like something else are left out.
-pub fn Journal.add(mut j: Journal, at: base.Moment, board: base.Id<base.of.Board>, kind: data.MemoryKind, evidence: Option<data.EvidenceRef>, by: Option<data.InboxVoice>, text: redact.CleanText, redactor: keys.Redactor) -> data.JournalEntry {
+pub fn Journal.add(mut j: Journal, at: base.Moment, board: base.Id<base.of.Board>, kind: data.MemoryKind, evidence: Option<data.EvidenceRef>, by: Option<data.InboxVoice>, text: redact.CleanText, redactor: keys.Redactor, ephemeral: bool = false) -> data.JournalEntry {
     j.last += 1
-    let row = data.JournalEntry { seq: j.last, at, board, kind, evidence: if evidence is .Some(from) && is_only_ids(from, redactor) { evidence.clone() } else { .None }, by, text: text.as_str() }
+    let row = data.JournalEntry { seq: j.last, at, board, kind, evidence: if evidence is .Some(from) && is_only_ids(from, redactor) { evidence.clone() } else { .None }, by, text: text.as_str(), ephemeral }
     j.rows.push(row.clone())
     row
 }
 
-priv fn is_only_ids(evidence: data.EvidenceRef, redactor: keys.Redactor) -> bool {
-    let id: str = match evidence { .Inbox(item) => item.text.clone(), .Default { id, .. } => id.clone(), .Stage { tag, .. } => tag.clone(), .Question { .. } | .Agent { .. } | .Merge { .. } => return true }
+priv fn is_safe_id(id: str, redactor: keys.Redactor) -> bool {
     !id.is_empty() && id.len() <= MOST_ID && !std.bytes.of_str(id).any({ b => !(std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '.' || b == ':') })
         && redact.strip_secrets_and_pii(id, redactor) == id
+}
+
+priv fn is_only_ids(evidence: data.EvidenceRef, redactor: keys.Redactor) -> bool {
+    match evidence {
+        .Inbox(item) => is_safe_id(item.text, redactor)
+        .Default { id, .. } => is_safe_id(id, redactor)
+        .Stage { tag, .. } => is_safe_id(tag, redactor)
+        .Capsule { stage, capsule_id, .. } => is_safe_id(stage, redactor) && (capsule_id.is_empty() || is_safe_id(capsule_id, redactor))
+        .Outbox { seat } => is_safe_id(seat, redactor)
+        .Question { .. } | .Agent { .. } | .Merge { .. } | .MissionPhase { .. } | .Pull { .. } => true
+    }
 }
 
 /// Takes the rows after `last` away: their change wasn't saved. Their numbers aren't given out again, as a file may still have them.
