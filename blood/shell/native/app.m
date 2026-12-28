@@ -227,45 +227,47 @@ uint64_t shell_front(void) { return NSApp.isActive; }
 // MARK: Mac-wide away detection (sleep, screen lock, display sleep, HID idle)
 
 static uint64_t g_display_asked;
-static uint64_t g_away_start_ms;
-static uint64_t g_mac_away_ms;
-static uint64_t g_hid_peak_ms;
 
-static uint64_t wall_now_ms(void) {
-    return (uint64_t)([NSDate.date timeIntervalSince1970] * 1000.0);
-}
+// What is shorter is no being away, and the app hears nothing of it. Home's own rule begins at 30 minutes.
+enum { AWAY_LEAST_MS = 60 * 1000 };
+// All in milliseconds: `since` is when the Mac went to sleep, 0 while it is awake, `was` the longest sleep that nobody was told of yet, and
+// `idle` how long no key or mouse had moved at the last look. `told` is set while that same stretch without input was told of as a sleep.
+static struct { uint64_t since, was, idle; bool told; } g_away;
 
-static void note_away_start(void) {
-    if (!g_away_start_ms) g_away_start_ms = wall_now_ms();
-}
+// The Mac slept, or was locked, for so long.
+void shell_away_was(uint64_t ms) { g_away.was = MAX(g_away.was, ms); }
 
-static void note_away_end(void) {
-    if (!g_away_start_ms) return;
-    uint64_t now = wall_now_ms();
-    if (now > g_away_start_ms) {
-        uint64_t gap = now - g_away_start_ms;
-        if (gap > g_mac_away_ms) g_mac_away_ms = gap;
+// The loop looks around, `idle` after the last input: how long the user was away, once for each time and only from a minute on, else 0.
+uint64_t shell_away_look(uint64_t idle) {
+    uint64_t slept = g_away.was, still = 0;
+    // There was input since the last look, so the stretch before it is over.
+    if (idle < g_away.idle) {
+        if (!g_away.told) still = g_away.idle;
+        g_away.told = false;
     }
-    g_away_start_ms = 0;
-    shell_wake();
+    g_away.idle = idle, g_away.was = 0;
+    // The first key after a sleep ends a stretch that has the sleep in it.
+    if (slept >= AWAY_LEAST_MS && idle >= AWAY_LEAST_MS) g_away.told = true;
+    uint64_t away = MAX(slept, still);
+    return away < AWAY_LEAST_MS ? 0 : away;
 }
 
-// Returns any completed Mac-wide away duration (sleep, lock, display sleep, or HID idle peak upon return)
-// in milliseconds and clears it once reported. Event-driven with zero polling timer at rest.
 uint64_t shell_mac_away_ms(void) {
-    double hid_sec = CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType);
-    if (hid_sec >= 0.0 && hid_sec < 86400.0 * 30.0) {
-        uint64_t hid_ms = (uint64_t)(hid_sec * 1000.0);
-        if (hid_ms >= g_hid_peak_ms) {
-            g_hid_peak_ms = hid_ms;
-        } else if (g_hid_peak_ms > 0) {
-            if (g_hid_peak_ms > g_mac_away_ms) g_mac_away_ms = g_hid_peak_ms;
-            g_hid_peak_ms = 0;
-        }
-    }
-    uint64_t out = g_mac_away_ms;
-    g_mac_away_ms = 0;
-    return out;
+    double idle = CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType);
+    // When macOS has no such time, nothing changed since the last look.
+    bool is_known = idle >= 0 && idle < 86400.0 * 30;
+    return shell_away_look(is_known ? (uint64_t)(idle * 1000) : g_away.idle);
+}
+
+// The Mac, its display or the user's session goes to sleep or comes back. The loop looks around each time, also when nothing was measured:
+// macOS may say that the Mac woke while the display is still off, and only the notification after it finds the window seen again.
+static void sleeps_or_wakes(bool sleeps) {
+    uint64_t now = (uint64_t)(NSDate.date.timeIntervalSince1970 * 1000);
+    if (!sleeps && g_away.since && now > g_away.since) shell_away_was(now - g_away.since);
+    if (!sleeps) g_away.since = 0;
+    else if (!g_away.since) g_away.since = now;
+    g_display_asked = 0;
+    shell_wake();
 }
 
 // MARK: Keys that are a secret
@@ -325,10 +327,10 @@ void shell_start(void) {
     }
     NSNotificationCenter *ws = NSWorkspace.sharedWorkspace.notificationCenter;
     for (NSNotificationName name in @[NSWorkspaceWillSleepNotification, NSWorkspaceSessionDidResignActiveNotification, NSWorkspaceScreensDidSleepNotification]) {
-        [ws addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; note_away_start(); }];
+        [ws addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; sleeps_or_wakes(true); }];
     }
     for (NSNotificationName name in @[NSWorkspaceDidWakeNotification, NSWorkspaceSessionDidBecomeActiveNotification, NSWorkspaceScreensDidWakeNotification]) {
-        [ws addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; g_display_asked = 0, note_away_end(); }];
+        [ws addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; sleeps_or_wakes(false); }];
     }
     read_system();
     shell_drain();
