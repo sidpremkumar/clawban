@@ -134,17 +134,22 @@ jobs:
 
       # Blood, and the green check of a PR of exactly this tree taken as main's database if one offered it; else room on the disk (12 GB) and main's
       # database kept, after a place on the Mac as a PR's check gets one. That place is anybody's who waits: facts.py placed writes the file and
-      # ends it with TERM. With keep=adopt, only the taking. `exec`, as a job that is cancelled tells only the first program of its step.
+      # ends it with TERM, and so does ci-gives-way.sh beside it, at once and every 20 s, when another run waits for a runner, as a PR's check
+      # with both runners taken never comes to ask for the place. With keep=adopt, only the taking. `exec`, as a job that is cancelled tells only
+      # the first program of its step.
       - name: Keep main's database
         id: keep
         if: needs.whether.outputs.keep != ''
         timeout-minutes: 60
         env:
+          GH_TOKEN: ${{ github.token }}
           FOLDER: ${{ steps.folder.outputs.folder }}
           CLAWBAN_CHECK_PLACES: "1"
           CLAWBAN_CHECK_GIVES_WAY: ${{ steps.folder.outputs.folder }}/keep-gave-way
           HOW: ${{ needs.whether.outputs.keep == 'yes' && '--keep' || '--adopt' }}
-        run: exec scripts/ci-bundle.sh "$HOW"
+        run: |
+          scripts/ci-gives-way.sh $$ "$CLAWBAN_CHECK_GIVES_WAY" </dev/null >/dev/null 2>&1 &
+          exec scripts/ci-bundle.sh "$HOW"
 
       # Of what is kept now, of this head and without cones: they are listed from a copy of it, and nothing runs. It gives way as keeping does.
       - name: The cones of what is kept
@@ -152,6 +157,7 @@ jobs:
         if: "!cancelled() && (needs.whether.outputs.keep != '' || needs.whether.outputs.cones == 'yes') && steps.folder.outputs.folder != ''"
         timeout-minutes: 60
         env:
+          GH_TOKEN: ${{ github.token }}
           FOLDER: ${{ steps.folder.outputs.folder }}
           CLAWBAN_CHECK_PLACES: "1"
           CLAWBAN_CHECK_GIVES_WAY: ${{ steps.folder.outputs.folder }}/cones-gave-way
@@ -160,6 +166,7 @@ jobs:
           if [ -s "$FOLDER/keep-gave-way" ]; then echo "Keeping gave way: the cones wait for the next run"; exit 0; fi
           if [ "$(cat "$kept/whole" 2>/dev/null)" != "$GITHUB_SHA" ] || [ -e "$kept/cones.json" ]; then echo "Nothing to list: what is kept isn't of ${GITHUB_SHA:0:7}, or has its cones"; exit 0; fi
           blood/scripts/pack/clear.sh blood/build || true
+          scripts/ci-gives-way.sh $$ "$CLAWBAN_CHECK_GIVES_WAY" </dev/null >/dev/null 2>&1 &
           exec scripts/ci-bundle.sh --cones
 
       # Whether keeping or the cones gave their place: then the slow steps aren't for now either.
