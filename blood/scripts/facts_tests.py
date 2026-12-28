@@ -211,7 +211,9 @@ class Chosen(unittest.TestCase):
             (["scripts/drive/box_tests.m"], {"box"}),
             (["scripts/drive/play_tests.sh"], {"hands"}),
             # Box: what its programs are built from, and nothing else of scripts/drive.
-            (["shell/native/menu.m"], {"box"}),
+            (["shell/native/menu.m"], {"bar", "drain", "box"}),
+            (["shell/native/frame.m"], {"frame"}),
+            (["shell/native/stage.m"], set()),
             (["scripts/drive/still.h"], {"box"}),
             (["scripts/drive/box_tests.sh"], {"box"}),
             (["scripts/drive/drive.m", "scripts/drive/eyes.swift"], set()),
@@ -275,28 +277,37 @@ class Chosen(unittest.TestCase):
                         self.assertNotIn("ROOT.parent", text, one.name)
                         self.assertNotRegex(text, r"facts\.(files|packages|not_on_27)\(\)", one.name)
 
-    def test_box_runs_for_every_file_its_programs_are_built_from(self):
+    def test_the_steps_that_build_parts_of_shell_run_for_exactly_the_native_files_they_build_from(self):
+        def follow(files):
+            seen, todo = set(), sorted(files)
+            while todo:
+                at = todo.pop()
+                if at in seen:
+                    continue
+                seen.add(at)
+                self.assertTrue((facts.ROOT / at).is_file(), at)
+                for name in re.findall(r'#(?:include|import) "([^"]+)"', (facts.ROOT / at).read_text()):
+                    todo.append(os.path.normpath(os.path.join(os.path.dirname(at), name)))
+            return seen
+        braces = lambda text: re.sub(r"(\S*)\{([^}]*)\}(\S*)", lambda m: " ".join(f"{m[1]}{one}{m[3]}" for one in m[2].split(",")), text)
+        built = {}
+        for step in "bar", "drain", "frame", "drop":
+            script = (facts.ROOT / f"scripts/{step}_test.sh").read_text()
+            command, rest = script.split("\nclang ", 1)[1].split("<<'END'", 1)
+            # What the program by itself, written into the script, includes, from shell/native (-I).
+            own = [f"shell/native/{name}" for name in re.findall(r'#(?:include|import) "([^"/]+)"', rest.split("\nEND\n")[0])]
+            built[step] = follow({*re.findall(r"shell/native/\w+\.[mh]", braces(command.replace("\\\n", " "))), *own})
         script = (facts.ROOT / "scripts/drive/box_tests.sh").read_text()
         self.assertEqual(re.search(r'(?m)^all="(.*)"$', script)[1].split(), list(facts.BOX))
-        made = script.split("\nmade() {")[1].split("\n}\n")[0]
-        cases = re.findall(r"(?m)^ +([a-z |]+)\) (build .*?) ;;$", made)
+        cases = re.findall(r"(?m)^ +([a-z |]+)\) (build .*?) ;;$", script.split("\nmade() {")[1].split("\n}\n")[0])
         self.assertEqual(sorted(one for names, _ in cases for one in names.split(" | ")), sorted(facts.BOX))
-        files = set()
-        for names, line in cases:
-            for one in names.split(" | "):
-                line = re.sub(r"\$native/\{([^}]*)\}\.m", lambda m: " ".join(f"shell/native/{x}.m" for x in m[1].split(",")), line.replace("$1", one))
-                files |= set(re.findall(r"[\w/.$]+\.[mh]\b", line.replace("$native", "shell/native").replace('"', "")))
-        seen, todo = set(), sorted(files)
-        while todo:
-            at = todo.pop()
-            if at in seen:
-                continue
-            seen.add(at)
-            self.assertTrue((facts.ROOT / at).is_file(), at)
-            for name in re.findall(r'#(?:include|import) "([^"]+)"', (facts.ROOT / at).read_text()):
-                todo.append(str(pathlib.PurePath(at).parent.joinpath(name)).replace("scripts/drive/../../", ""))
-        self.assertGreater(len(seen), 30)
-        self.assertEqual(sorted(at for at in seen if not any(facts.lies_in(at, one) for one in facts.OWN["box"])), [])
+        files = {f for names, line in cases for one in names.split(" | ") for f in re.findall(r"[\w/.]+\.[mh]\b", braces(line.replace("$1", one)).replace("$native", "shell/native").replace('"', ""))}
+        built["box"] = follow(files)
+        self.assertGreater(len(built["box"]), 30)
+        for step, files in built.items():
+            with self.subTest(step=step):
+                self.assertEqual(sorted(f for f in files if not any(facts.lies_in(f, one) for one in facts.OWN[step])), [])
+                self.assertEqual(sorted(f for f in facts.OWN[step] if f.startswith("shell/") and f not in files), [])
 
     def test_a_release_runs_all_but_the_tests_the_sanitizers_the_iphones_scripts_and_the_slow_steps_which_have_a_run_of_their_own(self):
         self.assertEqual(set(facts.SLOW) | set(facts.FOR_A_RELEASE), set(facts.MOVED))
@@ -1049,8 +1060,14 @@ class Kept(unittest.TestCase):
         run = lambda gb: subprocess.run([facts.ROOT / "scripts/pack/space.sh", str(gb), "this check"], env={**os.environ, "HOME": str(home), "PATH": f"{bin}:{os.environ['PATH']}"}, capture_output=True, text=True)
         for name in "now", "kept.1", "lock", "box":
             (kept / name).mkdir(parents=True) if name != "lock" else (kept / name).write_text("")
+        # One that can't be written, as Blood leaves some of its packages.
+        (kept / "toolchain/pkgs-1/one").mkdir(parents=True)
+        (kept / "toolchain/pkgs-1/one/a").write_text("")
+        for one in kept / "toolchain/pkgs-1/one/a", kept / "toolchain/pkgs-1/one", kept / "toolchain/pkgs-1":
+            one.chmod(0o555)
+        self.addCleanup(lambda: subprocess.run(["chmod", "-R", "u+w", self.at]))
         done = run(1)
-        self.assertEqual((done.returncode, done.stdout, sorted(one.name for one in kept.iterdir())), (0, "1 GB are free, and this check needs 1 GB\n", ["box", "kept.1", "lock", "now"]))
+        self.assertEqual((done.returncode, done.stdout, sorted(one.name for one in kept.iterdir())), (0, "1 GB are free, and this check needs 1 GB\n", ["box", "kept.1", "lock", "now", "toolchain"]))
         done = run(12)
         self.assertEqual((done.returncode, done.stdout, sorted(one.name for one in kept.iterdir())),
                          (0, "gave up what main's check kept for PRs, as only 1 GB were free\n20 GB are free, and this check needs 12 GB\n", ["lock"]))

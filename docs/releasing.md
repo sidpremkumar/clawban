@@ -118,8 +118,8 @@ crash, and a copy that can't update can't be mended by the next beta: they hold 
 time, and `box`, which counts frames, alone. Neither a beta nor a PR's check waits for them.
 
 - A PR still runs one when it changes that step's own scripts (`OWN` there), such as `scripts/bar_test.sh` for `bar`, `.github/workflows` or the
-  top `scripts/` for `publishing`, and the list of tools (`mcp/tools`) for `mcp`. For `box` that is all its programs are built from: `shell/native`,
-  `box_tests.sh`, its `*_tests.m` and `still.h`. That a change reaches a step is not enough. When what changed can't be told, all of them run.
+  top `scripts/` for `publishing`, and the list of tools (`mcp/tools`) for `mcp`. For `box`, `bar`, `drain`, `frame` and `drop` that is also the files of
+  `shell/native` that each one compiles, with what those include; for `box` also its `*_tests.m` and `still.h`. A test follows the includes. That a change reaches a step is not enough. When what changed can't be told, all of them run.
 - `box` takes a program that was built before from the same files, flags and clang (`~/Library/Caches/clawban-blood-kept/box`), as a hard link:
   only what changed is built again.
 - Of `guard`, the tests that make up repos of their own and read only scripts (`APART` in `facts.py`, and what they read is `GUARD_READS`) take
