@@ -1,0 +1,149 @@
+namespace chat
+
+/// The chat on a phone: a finger works it.
+priv fn touched(move items: Vec<Item>) -> (Stage, ui.Scene<In>) {
+    let (a, w) = staged([talk(move items)])
+    a.s.by_finger = true
+    (move a, move w)
+}
+
+priv fn tap(mut a: Stage, mut w: ui.Scene<In>, at: (f32, f32)) { play(mut a, mut w, [.Down { x: at.0, y: at.1 }, .Up { x: at.0, y: at.1 }]) }
+
+/// Rests there until the menu is asked for, or goes on to `to` first.
+priv fn hold(mut a: Stage, mut w: ui.Scene<In>, at: (f32, f32), to: Option<(f32, f32)> = .None) {
+    play(mut a, mut w, [.Down { x: at.0, y: at.1 }])
+    assert a.s.is_pressed()
+    play(mut a, mut w, [.Cancel])
+    assert !a.s.is_pressed() && a.s.rests_at(at.0, at.1)
+    a.frame(mut w)
+    if to is .Some(there) { a.s.goes_to(there.0, there.1, 0.016); a.frame(mut w) }
+    assert a.menus() == 0
+    a.s.lifts(true)
+    a.frame(mut w)
+}
+
+priv fn Stage.menus(a: Stage) -> u64 { [1u64 for o in a.outs if o is .Menu { .. }].len() }
+
+/// What Copy gives. It forgets what was asked for before.
+priv fn Stage.gives(mut a: Stage, mut w: ui.Scene<In>) -> str {
+    a.outs.clear()
+    heard(mut a, mut w, .CopySelected)
+    a.copied()
+}
+
+priv fn pier() -> Vec<Item> { [words("a", .You, "Look at the pier first."), words("b", .Agent, "The **lamps** are lit, see [the log](https://example.com/log).\n\nBoats leave at noon."), words("c", .Agent, "Nobody waits.")] }
+
+test "a finger that rests on a word selects it, goes on by words, and gets the menu once it lifts" {
+    let (a, w) = touched(pier())
+    let lamps = a.find("lamps")
+    hold(mut a, mut w, lamps)
+    assert a.menus() == 1
+    same(a.gives(mut w), "lamps")
+    // From there to the middle of another word, and backwards.
+    let noon = a.find("noon")
+    hold(mut a, mut w, lamps, .Some((noon.0 + 10.0, noon.1)))
+    same(a.gives(mut w), "lamps are lit, see the log.\nBoats leave at noon")
+    let look = a.find("Look")
+    hold(mut a, mut w, lamps, .Some((look.0 + 3.0, look.1)))
+    same(a.gives(mut w), "Look at the pier first.\n\nThe lamps")
+    // Beside the end of a line it is the line's last word, and on a space the word before.
+    let end = a.past("noon.")
+    hold(mut a, mut w, (end.0 + 60.0, end.1))
+    assert a.gives(mut w) == "." || a.outs.is_empty()
+    let space = a.past("Boats")
+    hold(mut a, mut w, (space.0 + 3.0, space.1))
+    same(a.gives(mut w), "Boats")
+}
+
+test "each handle moves its own end, past the other one too, and never leaves nothing selected" {
+    let (a, w) = touched(pier())
+    hold(mut a, mut w, a.find("leave"))
+    let (first, last) = (a.find("lamps"), a.past("at"))
+    for (start, to, wanted) in [(false, a.past("noon"), "leave at noon"), (true, first, "lamps are lit, see the log.\nBoats leave at noon"), (false, a.past("lamps"), "lamps"), (false, a.find("The"), "The "), (true, a.past("The "), "The ")] {
+        a.outs.clear()
+        assert a.s.grabs(start, to.0, to.1)
+        a.s.goes_to(to.0 + 1.0, to.1, 0.016)
+        a.frame(mut w)
+        assert a.menus() == 0
+        a.s.lifts(true)
+        a.frame(mut w)
+        assert a.menus() == 1
+        same(a.gives(mut w), wanted)
+    }
+    assert last.0 > 0.0
+}
+
+test "the handles stand at the ends of what is selected, and one that is out of sight says so" {
+    let (a, w) = touched([words("n$i", .Agent, "Boat number $i leaves.") for i in 0..60])
+    heard(mut a, mut w, .Scroll { what: .Home })
+    assert a.s.chosen() is .None
+    let (from, to) = (a.find("number 3 "), a.past("number 3"))
+    hold(mut a, mut w, (from.0 + 3.0, from.1))
+    let .Some(c) = a.s.chosen() else { assert false; return }
+    assert (c.from.x - from.0).abs() < 1.0 && (c.from.y + c.from.h / 2.0 - from.1).abs() < 1.0 && c.to.x < to.0 && c.to.h > 0.0
+    assert c.seen.x == c.from.x && c.seen.w == c.to.x - c.from.x && c.seen.h == c.from.h
+    // All of the message has its last word's end too.
+    a.s.select_all()
+    a.frame(mut w)
+    let .Some(all) = a.s.chosen() else { assert false; return }
+    assert all.from.x < c.from.x && (all.to.x - a.past("number 3 leaves.").0).abs() < 1.0
+    // The list goes by under it. It stays selected.
+    play(mut a, mut w, [.Wheel { x: 200.0, y: 400.0, dy: 900.0 }])
+    let .Some(gone) = a.s.chosen() else { assert false; return }
+    assert gone.from.h == 0.0 && gone.to.h == 0.0 && gone.seen.h == 0.0
+    same(a.gives(mut w), "Boat number 3 leaves.")
+}
+
+test "a finger that goes on to scroll changes nothing of what is selected, and a tap beside it ends that" {
+    let (a, w) = touched(pier())
+    let (lamps, nobody) = (a.find("lamps"), a.find("Nobody"))
+    hold(mut a, mut w, lamps)
+    play(mut a, mut w, [.Down { x: nobody.0, y: nobody.1 }, .Cancel])
+    same(a.gives(mut w), "lamps")
+    // On it the menu comes back.
+    tap(mut a, mut w, (lamps.0 + 8.0, lamps.1))
+    assert a.menus() == 1
+    same(a.gives(mut w), "lamps")
+    tap(mut a, mut w, nobody)
+    assert a.menus() == 0
+    same(a.gives(mut w), "")
+    // A link still opens.
+    let log = a.find("the log")
+    tap(mut a, mut w, (log.0 + 8.0, log.1))
+    assert a.outs.any({ o => o is .Open { url } && url == "https://example.com/log" })
+}
+
+test "two taps select a word and three its paragraph, with the menu" {
+    let (a, w) = touched(pier())
+    let at = a.find("leave")
+    tap(mut a, mut w, at)
+    tap(mut a, mut w, at)
+    assert a.menus() == 1
+    same(a.gives(mut w), "leave")
+    heard(mut a, mut w, .Hand { it: .Down { x: at.0 + 3.0, y: at.1, clicks: 3, extend: false, seq: 0, part: 0, bit: 0 } })
+    heard(mut a, mut w, .Hand { it: .Up { names: false } })
+    same(a.gives(mut w), "Boats leave at noon.")
+}
+
+test "a finger past the edge takes the list along as long as it is there, and a very long answer is copied whole" {
+    let lines = [("Line $i of the long answer. ".repeat(6)).trim().clone() for i in 0..300]
+    let whole = std.text.join(lines, "\n\n")
+    let (a, w) = touched([words("a", .Agent, whole), words("b", .Agent, "The end.")])
+    heard(mut a, mut w, .Scroll { what: .Home })
+    let at = a.find("Line 2 ")
+    play(mut a, mut w, [.Down { x: at.0 + 3.0, y: at.1 }, .Cancel])
+    assert a.s.rests_at(at.0 + 3.0, at.1)
+    for _ in 0..30 { a.s.goes_to(300.0, a.s.view.y + a.s.view.h + 200.0, 0.016); a.frame(mut w) }
+    let far = a.s.place().0
+    assert far > 500.0
+    a.s.lifts(true)
+    a.s.goes_to(300.0, 5000.0, 0.016)
+    a.frame(mut w)
+    assert a.s.place().0 == far && a.gives(mut w).starts_with("Line 2 of")
+    a.s.select_all()
+    a.frame(mut w)
+    same(a.gives(mut w), std.text.join(lines, "\n"))
+    let seq = a.s.selected_message() ?? 0
+    heard(mut a, mut w, .CopyMessage { seq })
+    same(a.copied(), whole)
+}

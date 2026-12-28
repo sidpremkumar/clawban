@@ -21,6 +21,7 @@ fn talk_of(at: ui.Id) -> chat.Screen {
     talk.foot = .Some(asks_id(at).child("rows").child("strip").child("form"))
     // The phone's own bar has the board's name.
     talk.has_bar = false
+    talk.by_finger = true
     talk
 }
 
@@ -128,10 +129,14 @@ fn Phone.heed_talk(mut p: Phone) {
             .Picture { path } => p.talk.update(.Picture { path, image: .None, w: 0.0, h: 0.0 }, mut ui.Cmds.new<chat.In>())
             .Copy { text } => p.copies.push(text)
             .Say { text, .. } => p.says.push(text)
+            .Menu { .. } => p.menus = true
             _ => {}
         }
     }
 }
+
+/// Whether a finger can reach the chat's messages: nothing is over them.
+pub fn Phone.shows_talk(p: Phone, w: ui.Scene<In>) -> bool { (p.card.is_some() || p.place == .Captain) && p.wall.is_none() && !p.is_over && !p.is_covered(w) }
 
 /// A web page, or a place in Clawban.
 fn Phone.follow(mut p: Phone, url: str) {

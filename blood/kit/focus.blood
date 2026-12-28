@@ -3,7 +3,12 @@ namespace kit
 
 /// Whether it is on something inside that view, and not on the view itself. A view that isn't on screen has nothing in it.
 pub fn has_focus_in<Msg>(w: ui.Scene<Msg>, view_id: ui.Id) -> bool {
+    has_in(w, view_id, w.focused())
+}
+
+/// Whether `id` is somewhere inside `view_id`.
+pub fn has_in<Msg>(w: ui.Scene<Msg>, view_id: ui.Id, id: ui.Id) -> bool {
     let decl: view ui.engine.Decl = w.slab.v.decl
-    let (.Some(all), .Some(at)) = (decl.find(view_id), decl.find(w.focused())) else { return false }
+    let (.Some(all), .Some(at)) = (decl.find(view_id), decl.find(id)) else { return false }
     at.to_u64() > all.to_u64() && at.to_u64() < decl.end[all.to_u64()].to_u64()
 }

@@ -131,6 +131,8 @@ pub struct Screen {
     pub readable: f32 = 860.0
     /// Nothing is left of it in the window, so its bar makes room for the window's three buttons.
     pub leftmost: bool = true
+    /// Fingers work it, not a pointer: see `finger.blood`.
+    pub by_finger: bool = false
     /// The panel around it has a bar already.
     pub has_bar: bool = true
     /// Where `draw` puts it.
@@ -361,7 +363,7 @@ fn Screen.spot(s: Screen, x: f32, y: f32) -> Option<Spot> {
     .Some(Spot { seq: c.rows[low].seq, part: c.rows[low].part, x: x - left, y: inside - c.scroll.top(low) })
 }
 
-priv fn Screen.drag(mut s: Screen) {
+fn Screen.drag(mut s: Screen) {
     let (x, y) = (s.talks[s.now].sel.x, s.talks[s.now].sel.y)
     let .Some(at) = s.spot(x, y) else { return }
     let dos = s.talks[s.now].sel.dos.len()
@@ -370,7 +372,7 @@ priv fn Screen.drag(mut s: Screen) {
 }
 
 /// How far the pointer is past an edge of the view while it drags: below zero above it.
-priv fn Screen.beyond(s: Screen) -> f32 {
+fn Screen.beyond(s: Screen) -> f32 {
     let y = s.talks[s.now].sel.y
     if y < s.view.y { y - s.view.y } else { std.num.max(y - s.view.y - s.view.h, 0.0) }
 }
@@ -523,6 +525,13 @@ priv fn Screen.hand(mut s: Screen, hand: Hand, mut cmds: ui.Cmds<In>) {
             s.resting = .None
             let .Some(at) = s.spot(x, y) else { return }
             let grain: kit.text.Grain = if clicks <= 1 { .Letter } else if clicks == 2 { .Word } else { .Paragraph }
+            if s.by_finger {
+                s.talks[now].sel.pressed = true
+                s.talks[now].sel.tapped = grain
+                s.talks[now].sel.x = x
+                s.talks[now].sel.y = y
+                return
+            }
             s.talks[now].sel.dos.push(.Press { at, grain, extend })
             s.talks[now].sel.dragging = true
             s.talks[now].sel.grip = .Some((seq, part, bit))
@@ -546,6 +555,7 @@ priv fn Screen.hand(mut s: Screen, hand: Hand, mut cmds: ui.Cmds<In>) {
             if s.about.contains(pull_key(url)) { cmds.after(std.time.millis(500), .Rested { count: s.rests }) }
         }
         .Up { names } => {
+            if s.talks[now].sel.pressed { return s.tap() }
             if !s.talks[now].sel.dragging { return }
             s.talks[now].sel.dragging = false
             s.talks[now].sel.grip = .None
@@ -554,6 +564,7 @@ priv fn Screen.hand(mut s: Screen, hand: Hand, mut cmds: ui.Cmds<In>) {
             s.talks[now].sel.dos.push(.Release { at, names })
         }
         .Lost => {
+            s.talks[now].sel.pressed = false
             s.talks[now].sel.dragging = false
             s.talks[now].sel.grip = .None
         }

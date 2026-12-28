@@ -9,9 +9,13 @@
 // Events as Blood's `ui` package numbers them; places are in sixteenths of a point.
 enum { Tick = 1, Resize = 2, Move = 3, Down = 4, Up = 5, Scroll = 6 };
 // ios/host.blood: what an event answers, the steps of a card in hand, and what phone_field writes.
-enum { WantsFrame = 1, Holds = 2, Types = 4, Secret = 8, Link = 16, Other = 32, Tells = 64, Shares = 128, NewScreen = 256 };
+enum { WantsFrame = 1, Holds = 2, Types = 4, Secret = 8, Link = 16, Other = 32, Tells = 64, Shares = 128, NewScreen = 256, Menu = 512 };
 enum { Marked = 0, Words = 1, WordsThatWereMarked = 2, Return = 3, Delete = 4, Closed = 5 };
 enum { Began = 0, There = 1, LetGo = 2, TakenAway = 3 };
+enum { CopySelected = 0, SelectAll = 1, CopyMessage = 2 };
+typedef struct { float x, y, h; } End;
+typedef struct { End from, to; float x, y, w, h; } Chosen;
+_Static_assert(sizeof(Chosen) == 10 * sizeof(float), "CHOSEN_FLOATS in ios/host.blood");
 typedef struct { float x, y, w, h, shown, size, high; } Field;
 _Static_assert(sizeof(Field) == 7 * sizeof(float), "FIELD_FLOATS in ios/host.blood");
 typedef struct { float slot, version, zoom, clear, scrolls, shows, x, y, w, h, clipX, clipY, clipW, clipH; } Page;
@@ -33,7 +37,7 @@ BOOL asked(NSString *option) {
 #endif
 }
 
-@interface PhoneView () <UITextViewDelegate, UITextFieldDelegate, UIGestureRecognizerDelegate>
+@interface PhoneView () <UITextViewDelegate, UITextFieldDelegate, UIGestureRecognizerDelegate, UIEditMenuInteractionDelegate>
 @property(nonatomic, readonly) UiMetal *metal;
 - (BOOL)ran:(void (^)(uint64_t handle))call;
 - (void)describe:(const UiA11yNode *)nodes count:(uint64_t)count text:(const uint8_t *)text length:(uint64_t)length;
@@ -42,6 +46,8 @@ BOOL asked(NSString *option) {
 - (NSArray<NSString *> *)movesOf:(uint64_t)node;
 - (NSString *)wordsFor:(BOOL)hint;
 - (BOOL)move:(uint64_t)node to:(NSString *)column at:(NSUInteger)place;
+- (BOOL)copies:(uint64_t)node;
+- (BOOL)copy:(uint64_t)node;
 @end
 
 /// Something Blood drew, as VoiceOver sees it.
@@ -53,8 +59,11 @@ BOOL asked(NSString *option) {
 @implementation Drawn
 - (PhoneView *)view { return (PhoneView *)self.accessibilityContainer; }
 - (BOOL)accessibilityActivate { return self.does && [self.view act:self.does on:self.node]; }
-/// A card goes to another column without a finger that drags it.
+/// A card goes to another column without a finger that drags it, and a message is copied without one that rests on it.
 - (NSArray<UIAccessibilityCustomAction *> *)accessibilityCustomActions {
+    if (!self.does && [self.view copies:self.node])
+        return @[[[UIAccessibilityCustomAction alloc] initWithName:@"Copy Message"
+                                                     actionHandler:^BOOL(UIAccessibilityCustomAction *action) { (void)action; return [self.view copy:self.node]; }]];
     if (self.does != UI_A11Y_ACT_PRESS) return nil;
     NSMutableArray *all = [NSMutableArray array];
     for (NSString *column in [self.view movesOf:self.node]) {
@@ -80,6 +89,60 @@ BOOL asked(NSString *option) {
 - (UIEditingInteractionConfiguration)editingInteractionConfiguration { return UIEditingInteractionConfigurationNone; }
 // Blood has the caret and what is marked, so there is nothing to copy or to look up here.
 - (BOOL)canPerformAction:(SEL)action withSender:(id)sender { return action == @selector(paste:) && [super canPerformAction:action withSender:sender]; }
+@end
+
+/// The handle at one end of the selected text. It is larger than it looks, up to the middle of its line, where that of the other end may begin.
+@interface Grip : UIView
+@property(nonatomic) BOOL start;
+/// The end of the text it stands at, and what a finger does to it: a step of a card in hand, and where the end goes.
+@property(nonatomic) End end;
+@property(nonatomic, copy) void (^moved)(uint32_t step, CGPoint at);
+/// Where the finger is, while there is one.
+@property(nonatomic) UITouch *finger;
+@end
+@implementation Grip {
+    CGSize _off;
+}
+static const CGFloat knob = 11, reach = 22;
+- (void)setEnd:(End)end {
+    if (!memcmp(&end, &_end, sizeof end)) return;
+    _end = end;
+    // It isn't taken away: a finger may have it while its end is out of sight.
+    self.alpha = end.h > 0;
+    if (!(end.h > 0)) return;
+    CGFloat half = end.h / 2;
+    self.frame = CGRectMake(end.x - reach, _start ? end.y - reach : end.y + half, reach * 2, reach + half);
+    [self setNeedsDisplay];
+}
+- (void)drawRect:(CGRect)rect {
+    (void)rect;
+    [self.tintColor setFill];
+    CGFloat high = self.bounds.size.height, half = _end.h / 2;
+    [[UIBezierPath bezierPathWithRect:CGRectMake(reach - 1, _start ? high - half : 0, 2, half)] fill];
+    [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(reach - knob / 2, _start ? high - half - knob + 1 : half - 1, knob, knob)] fill];
+}
+- (CGPoint)place {
+    CGPoint at = [_finger locationInView:self.superview];
+    return CGPointMake(at.x + _off.width, at.y + _off.height);
+}
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    (void)event;
+    if (_finger) return;
+    _finger = touches.anyObject;
+    CGPoint at = [_finger locationInView:self.superview];
+    _off = CGSizeMake(_end.x - at.x, _end.y + _end.h / 2 - at.y);
+    self.moved(Began, self.place);
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { (void)touches, (void)event; } // Every frame looks where it is.
+- (void)done:(NSSet<UITouch *> *)touches step:(uint32_t)step {
+    if (!_finger || ![touches containsObject:_finger]) return;
+    CGPoint at = self.place;
+    _finger = nil;
+    if (step == LetGo) self.moved(There, at);
+    self.moved(step, at);
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { (void)event; [self done:touches step:LetGo]; }
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { (void)event; [self done:touches step:TakenAway]; }
 @end
 
 /// The text box. What it is for can change under what is typed in it, so it is asked for when it is read.
@@ -191,6 +254,11 @@ static BOOL called(void (^call)(void)) {
     CGFloat _was, _speed;
     CFTimeInterval _wentAt;
 
+    /// What is selected in the chat: its handles, the one at the start first, its menu, and what the menu mustn't cover.
+    NSArray<Grip *> *_grips;
+    UIEditMenuInteraction *_menu;
+    CGRect _seen;
+
     UITextView *_text;
     uint32_t _refills;
     Keys *_keys;
@@ -244,6 +312,21 @@ static BOOL called(void (^call)(void)) {
     _text.textContainer.lineFragmentPadding = 0;
     [self addSubview:_text];
 
+    __weak PhoneView *view = self;
+    NSMutableArray *grips = [NSMutableArray array];
+    for (int i = 0; i < 2; i++) {
+        Grip *grip = [Grip new];
+        grip.start = i == 0;
+        grip.alpha = 0;
+        grip.backgroundColor = UIColor.clearColor;
+        grip.moved = ^(uint32_t step, CGPoint at) { [view grip:step start:i == 0 at:at]; };
+        [self insertSubview:grip belowSubview:_text];
+        [grips addObject:grip];
+    }
+    _grips = grips;
+    _menu = [[UIEditMenuInteraction alloc] initWithDelegate:self];
+    [self addInteraction:_menu];
+
     _keys = [Keys new];
     _keys.delegate = self;
     _keys.isAccessibilityElement = NO;
@@ -255,7 +338,6 @@ static BOOL called(void (^call)(void)) {
     _keys.smartDashesType = UITextSmartDashesTypeNo;
     _keys.smartInsertDeleteType = UITextSmartInsertDeleteTypeNo;
     _keys.inlinePredictionType = UITextInlinePredictionTypeNo;
-    __weak PhoneView *view = self;
     _keys.onDelete = ^{ [view key:Delete text:@""]; };
     [_keys addTarget:self action:@selector(keysChanged) forControlEvents:UIControlEventEditingChanged];
     [self addSubview:_keys];
@@ -352,6 +434,7 @@ static BOOL called(void (^call)(void)) {
     if (![self ran:^(uint64_t h) { wants = turn(h); }]) return;
     if (![self ran:^(uint64_t h) { refills = phone_field(h, (float *)&field, sizeof field / sizeof(float)); }]) return;
     _holds = (wants & Holds) != 0;
+    if (![self placeGrips:(wants & Menu) != 0]) return;
     [UIView performWithoutAnimation:^{ [self place:field refills:refills]; }];
     // The keyboard waits for the finger: it may only scroll.
     if (!_finger || _keys.isFirstResponder) [self type:(wants & Types) != 0 secret:(wants & Secret) != 0 other:(wants & Other) != 0];
@@ -360,7 +443,7 @@ static BOOL called(void (^call)(void)) {
     if (wants & Tells) [self tellPages];
     if (wants & Shares) [self share];
     if (wants & NewScreen && UIAccessibilityIsVoiceOverRunning()) UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, nil);
-    _link.paused = _failed || !(_again || _holds || _speed || moves || (wants & WantsFrame) || (_finger && asked(@"-layouts")));
+    _link.paused = _failed || !(_again || _holds || _speed || moves || (wants & WantsFrame) || (_finger && asked(@"-layouts")) || self.gripped);
     [self wind];
 }
 
@@ -435,6 +518,7 @@ static BOOL called(void (^call)(void)) {
 - (void)sleep {
     // A card in hand goes back: no finger is on it when the app returns.
     if (_holds) [self hold:TakenAway];
+    if (self.gripped) { BOOL start = self.gripped.start; self.gripped.finger = nil; [self grip:TakenAway start:start at:CGPointZero]; }
     // And a press is none. Blood hears nothing any more once it sleeps.
     if (_finger) [self letGo];
     // Marked words are finished now: iOS wouldn't have them any more when the app returns.
@@ -474,6 +558,7 @@ static BOOL called(void (^call)(void)) {
     if (_finger && asked(@"-layouts")) [self setNeedsLayout];
     if (_speed) [self glide];
     if (_holds) [self hold:There];
+    else if (self.gripped) [self grip:There start:self.gripped.start at:self.gripped.place];
     else [self send:_again ? Resize : Tick at:CGPointMake(_size.width, _size.height)];
 }
 
@@ -527,7 +612,7 @@ static BOOL called(void (^call)(void)) {
     return (one == _pan && other == _rest) || (one == _rest && other == _pan);
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)one shouldReceiveTouch:(UITouch *)touch {
-    if ([touch.view isDescendantOfView:_text]) return NO;
+    if ([touch.view isDescendantOfView:_text] || [touch.view isKindOfClass:Grip.class]) return NO;
     for (PageView *page in _pages.allValues) {
         if (![touch.view isDescendantOfView:page]) continue;
         // One that doesn't scroll itself moves with the list it stands in, wherever the finger is. The view hears of no touch in it.
@@ -584,6 +669,53 @@ static BOOL called(void (^call)(void)) {
     if (fabs(_speed) < 20) _speed = 0;
     [self scroll:by];
 }
+
+// MARK: Selected text
+
+- (Grip *)gripped { for (Grip *one in _grips) if (one.finger) return one; return nil; }
+- (void)grip:(uint32_t)step start:(BOOL)start at:(CGPoint)at {
+    if (step == Began) { [_menu dismissMenu]; _speed = 0; }
+    [self turn:^uint32_t(uint64_t h) { return phone_grip(h, step, start, (float)at.x, (float)at.y, now()); }];
+}
+
+/// Puts the handles where Blood has the ends of the selection now, and opens the menu. False once Blood failed.
+- (BOOL)placeGrips:(BOOL)opens {
+    __block Chosen all = { 0 };
+    if (![self ran:^(uint64_t h) { phone_chosen(h, (float *)&all, sizeof all / sizeof(float)); }]) return NO;
+    // When a finger drags one end past the other, the two handles change places under it, and Blood still moves the same end.
+    [UIView performWithoutAnimation:^{ self->_grips[0].end = all.from; self->_grips[1].end = all.to; }];
+    CGRect seen = CGRectMake(all.x, all.y, all.w, all.h);
+    BOOL moved = !CGRectEqualToRect(seen, _seen);
+    _seen = seen;
+    if (opens) {
+        // The menu that was picked in goes first.
+        __weak PhoneView *view = self;
+        dispatch_async(dispatch_get_main_queue(), ^{ [view openMenu]; });
+    } else if (moved) {
+        if (CGRectIsEmpty(seen)) [_menu dismissMenu]; else [_menu updateVisibleMenuPositionAnimated:NO];
+    }
+    return YES;
+}
+- (void)openMenu {
+    if (_failed || _asleep || CGRectIsEmpty(_seen)) return;
+    [_menu presentEditMenuWithConfiguration:[UIEditMenuConfiguration configurationWithIdentifier:nil sourcePoint:CGPointMake(CGRectGetMidX(_seen), CGRectGetMinY(_seen))]];
+}
+- (CGRect)editMenuInteraction:(UIEditMenuInteraction *)menu targetRectForConfiguration:(UIEditMenuConfiguration *)configuration {
+    (void)menu, (void)configuration;
+    return CGRectInset(_seen, 0, -knob);
+}
+/// Only our own: what iOS suggests is for the box, if that has the keyboard.
+- (UIMenu *)editMenuInteraction:(UIEditMenuInteraction *)menu menuForConfiguration:(UIEditMenuConfiguration *)configuration suggestedActions:(NSArray<UIMenuElement *> *)suggested {
+    (void)menu, (void)configuration, (void)suggested;
+    __weak PhoneView *view = self;
+    NSMutableArray *all = [NSMutableArray array];
+    [@[@"Copy", @"Select All", @"Copy Message"] enumerateObjectsUsingBlock:^(NSString *name, NSUInteger what, BOOL *stop) {
+        (void)stop;
+        [all addObject:[UIAction actionWithTitle:name image:nil identifier:nil handler:^(UIAction *action) { (void)action; [view choose:(uint32_t)what]; }]];
+    }];
+    return [UIMenu menuWithChildren:all];
+}
+- (void)choose:(uint32_t)what { [self turn:^uint32_t(uint64_t h) { return phone_choose(h, what, now()); }]; }
 
 // MARK: The text box
 
@@ -868,6 +1000,16 @@ static BOOL holds(uint8_t role) { return role <= UI_A11Y_ROLE_LIST_ITEM || role 
 - (BOOL)move:(uint64_t)node to:(NSString *)column at:(NSUInteger)place {
     NSData *name = [column dataUsingEncoding:NSUTF8StringEncoding];
     [self turn:^uint32_t(uint64_t h) { return phone_move(h, (int32_t)node, (int32_t)(node >> 32), (uint32_t)place, name.bytes, name.length, now()); }];
+    return !_failed;
+}
+
+- (BOOL)copies:(uint64_t)node {
+    __block BOOL can = NO;
+    [self ran:^(uint64_t h) { can = phone_copies(h, (int32_t)node, (int32_t)(node >> 32)); }];
+    return can;
+}
+- (BOOL)copy:(uint64_t)node {
+    [self turn:^uint32_t(uint64_t h) { return phone_copy(h, (int32_t)node, (int32_t)(node >> 32), now()); }];
     return !_failed;
 }
 

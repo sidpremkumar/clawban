@@ -328,6 +328,7 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asked that every line says "merged",
 | Each answer given on the iPhone looks first whether it is still asked, says so if not, and goes once: in the tray, the Inbox, a card and a mission (A) | 9 | 6b | merged | – |
 | A card's chat on the iPhone has Markdown, links and older entries as the captain's has (A) | 9 | 6b | merged | – |
 | A sheet on the iPhone goes away when it is pulled down (B) | 9 | 6b | merged | – |
+| A finger that rests on a chat message on the iPhone selects its text, with handles at both ends and Apple's menu to copy it, all of it or the whole message as it was written; VoiceOver copies a message too (A) | 9 | Open | merged | 330 / 260 |
 | A chat that can't be read on the iPhone says why and has Try Again (A) | 9 | 6b | merged | 15 / 25 |
 | The line over the iPhone's text box says what the Mac's does: how a run ended, in red when it failed, and how many messages wait (B) | 9 | 6b | merged | – |
 | Without an answer from Clawban the iPhone says so, keeps what it had read, and asks again by itself; a board that is gone makes way for the first there is | 9 | 6b | merged | 70 / 75 |

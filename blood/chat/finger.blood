@@ -1,0 +1,146 @@
+/// Selecting with a finger, as in Apple's own apps: it rests on a word to select that, goes on from there or drags a handle at either end,
+/// and gets a menu once it lifts. Whoever draws the handles and the menu asks `chosen` where they go; `Out.Menu` is the word for the menu.
+namespace chat
+
+/// One end of what is selected, in the window: the middle of the handle's line, its top and its height. That is 0 while it is out of sight.
+@derive(Copy, Eq, Show)
+pub struct End { pub x: f32 = 0.0, pub y: f32 = 0.0, pub h: f32 = 0.0 }
+
+/// What is selected, and what of that is in sight.
+@derive(Copy)
+pub struct Chosen { pub from: End = End {}, pub to: End = End {}, pub seen: ui.Rect }
+
+/// Whether a finger is down on a message's words. On a button or a link's own control it isn't.
+pub fn Screen.is_pressed(s: Screen) -> bool { s.talks[s.now].sel.pressed }
+
+/// The finger rests there: takes the word, and the finger has the selection until `lifts`. A press it was before is none.
+pub fn Screen.rests_at(mut s: Screen, x: f32, y: f32) -> bool {
+    let .Some(at) = s.spot(x, y) else { return false }
+    let now = s.now
+    s.talks[now].sel.pressed = false
+    s.talks[now].sel.dos.push(.Rest { at })
+    s.takes_hold(x, y)
+    true
+}
+
+/// A finger takes the handle at one end. The other end stays.
+pub fn Screen.grabs(mut s: Screen, start: bool, x: f32, y: f32) -> bool {
+    let now = s.now
+    if s.talks[now].sel.is_empty() { return false }
+    let stays = if start { s.talks[now].sel.to } else { s.talks[now].sel.from }
+    s.talks[now].sel.held_from = stays
+    s.talks[now].sel.held_to = stays
+    s.talks[now].sel.grain = .Letter
+    s.takes_hold(x, y)
+    true
+}
+
+priv fn Screen.takes_hold(mut s: Screen, x: f32, y: f32) {
+    let now = s.now
+    s.talks[now].sel.dragging = true
+    s.talks[now].sel.by_finger = true
+    s.talks[now].sel.grip = .None
+    s.talks[now].sel.x = x
+    s.talks[now].sel.y = y
+}
+
+/// The finger is there now, `seconds` after the last time. Past an edge the list goes by, also while the finger is still.
+pub fn Screen.goes_to(mut s: Screen, x: f32, y: f32, seconds: f32) {
+    let now = s.now
+    if !s.talks[now].sel.dragging { return }
+    let moved = s.talks[now].sel.x != x || s.talks[now].sel.y != y
+    s.talks[now].sel.x = x
+    s.talks[now].sel.y = y
+    let far = s.beyond()
+    // As fast as `In.Creep`, which counts in steps of 16 ms.
+    if far != 0.0 { s.talks[now].scroll.to(s.talks[now].scroll.offset() + std.num.clamp(far / 3.0, -40.0, 40.0) * seconds / 0.016) }
+    if moved || far != 0.0 { s.drag() }
+}
+
+/// The finger is off, or with `menu` false the phone took it away.
+pub fn Screen.lifts(mut s: Screen, menu: bool) {
+    let now = s.now
+    if !s.talks[now].sel.dragging { return }
+    s.talks[now].sel.dragging = false
+    s.talks[now].sel.by_finger = false
+    if menu { s.talks[now].sel.dos.push(.Offer { x: s.talks[now].sel.x, y: s.talks[now].sel.y }) }
+}
+
+/// A short press on the words: a link opens, on what is selected the menu comes back, and elsewhere nothing is selected any more.
+fn Screen.tap(mut s: Screen) {
+    let now = s.now
+    s.talks[now].sel.pressed = false
+    let (x, y, grain) = (s.talks[now].sel.x, s.talks[now].sel.y, s.talks[now].sel.tapped)
+    let .Some(at) = s.spot(x, y) else { return }
+    s.talks[now].sel.dos.push(.Tap { at, x, y, grain })
+}
+
+/// The finger pressed something else.
+pub fn Screen.unselect(mut s: Screen) { if !s.talks[s.now].sel.is_empty() { s.talks[s.now].sel.clear() } }
+
+/// All of the message in which the selection begins, and the menu for that.
+pub fn Screen.select_all(mut s: Screen) {
+    let now = s.now
+    if s.talks[now].sel.is_empty() { return }
+    let seq = s.talks[now].sel.from.seq
+    s.talks[now].sel.whole(seq)
+    s.talks[now].sel.dos.push(.Offer { x: s.talks[now].sel.x, y: s.talks[now].sel.y })
+}
+
+/// The message in which the selection begins, for `In.CopyMessage`.
+pub fn Screen.selected_message(s: Screen) -> Option<u64> { if s.talks[s.now].sel.is_empty() { .None } else { .Some(s.talks[s.now].sel.from.seq) } }
+
+/// The message whose own words stand there, `h` high at that height in the window, for whoever can't point at them. Lines of work are none, nor
+/// is what the app says over a message or shows under it.
+pub fn Screen.message_at(s: Screen, top: f32, h: f32) -> Option<u64> {
+    let (low, high) = (std.num.max(top, s.view.y), std.num.min(top + h, s.view.y + s.view.h))
+    if low >= high { return .None }
+    let at = s.spot(s.view.x, (low + high) / 2.0)?
+    let c = s.talks[s.now]
+    let near = c.near_of(c.rows[c.row_of(at.seq, at.part)])?
+    if !c.near[near].bits.any({ b => at.y >= b.y && at.y < b.y + b.laid.h }) { return .None }
+    if c.item(at.seq).body is .Words { .. } | .Question { .. } | .Notice { .. } { .Some(at.seq) } else { .None }
+}
+
+/// Where the list is in the window: a part of a message may be outside it.
+pub fn Screen.chosen(s: Screen) -> Option<Chosen> {
+    let c = s.talks[s.now]
+    if c.sel.is_empty() || c.rows.len() == 0 { return .None }
+    let left = s.view.x + ((s.view.w - c.laid_for.w) / 2.0).round()
+    let (first, last) = (c.row_of(c.sel.from.seq, c.sel.from.part), c.row_of(c.sel.to.seq, c.sel.to.part))
+    // The end of a whole message is past its last row.
+    if last >= c.rows.len() || c.rows[last].seq != c.sel.to.seq { last = std.num.max(last, 1) - 1 }
+    let out = Chosen { seen: ui.Rect.zero() }
+    let (low, high) = (s.view.y, s.view.y + s.view.h)
+    let some = false
+    for i in first..last + 1 {
+        let .Some(k) = c.near_of(c.rows[i]) else { continue }
+        let n = c.near[k]
+        let top = s.view.y + c.scroll.top(i) - c.scroll.offset()
+        let begun = false
+        let end = End {}
+        for b in n.bits {
+            for band in b.bands {
+                let shift = b.laid.shift(band.pane)
+                let (x, y) = (left + b.x + band.at.x - shift, top + b.y + band.at.y)
+                let one = End { x, y, h: band.at.h }
+                if i == first && !begun { out.from = one.shown(low, high) }
+                begun = true
+                end = End { x: x + band.at.w, ..one }
+                let (up, down) = (std.num.max(y, low), std.num.min(y + band.at.h, high))
+                if up >= down { continue }
+                out.seen = if some { joined(out.seen, ui.Rect.new(x, up, band.at.w, down - up)) } else { ui.Rect.new(x, up, band.at.w, down - up) }
+                some = true
+            }
+        }
+        if i == last { out.to = end.shown(low, high) }
+    }
+    .Some(out)
+}
+
+priv fn End.shown(e: End, low: f32, high: f32) -> End { if e.y + e.h / 2.0 < low || e.y + e.h / 2.0 >= high { End {} } else { e } }
+
+priv fn joined(a: ui.Rect, b: ui.Rect) -> ui.Rect {
+    let (x, y) = (std.num.min(a.x, b.x), std.num.min(a.y, b.y))
+    ui.Rect.new(x, y, std.num.max(a.x + a.w, b.x + b.w) - x, std.num.max(a.y + a.h, b.y + b.h) - y)
+}

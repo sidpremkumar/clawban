@@ -15,7 +15,7 @@ pub struct Host { phone: ios.Phone, made: ios.made_up.MadeUp, surface: ui.ios.Su
 
 /// What `phone_event`, `phone_hold` and `phone_keyed` answer: the next frame is wanted, a card is in hand, one of Blood's own fields has
 /// the focus, that one is for a secret, a web page is to be opened, the focus went to another field than the last time or to none, one of the
-/// web pages in the app is to be told something, the canvas is to be shared, and there is another screen.
+/// web pages in the app is to be told something, the canvas is to be shared, there is another screen, and the menu for the selected text is to open.
 pub const WANTS_FRAME: u32 = 1
 pub const HOLDS: u32 = 2
 pub const TYPES: u32 = 4
@@ -25,6 +25,7 @@ pub const OTHER: u32 = 32
 pub const TELLS: u32 = 64
 pub const SHARES: u32 = 128
 pub const SCREEN: u32 = 256
+pub const MENU: u32 = 512
 
 pub fn Host.new() -> Host { Host { phone: ios.Phone.new(ui.key(ios.ROOT)), made: ios.made_up.MadeUp.new(), surface: ui.ios.Surface.new<ios.In>(4096, .Dark) } }
 
@@ -54,12 +55,13 @@ fn Host.turn(mut h: Host, handle: u64, t_ns: u64) -> u32 needs { ui.WindowHost, 
     let types = h.phone.types(h.surface.window)
     h.due = h.phone.next_look()
     let shares = std.mem.replace(mut h.phone.shares, false)
+    let menus = std.mem.replace(mut h.phone.menus, false)
     let screen = h.phone.screen_name()
     let is_other = screen != h.screen
     h.screen = screen
-    h.surface.requests(0, false) & WANTS_FRAME | (if h.phone.held.is_some() { HOLDS } else { 0 }) | (if h.phone.links.len() > 0 { LINK } else { 0 })
+    h.surface.requests(0, false) & WANTS_FRAME | (if h.phone.held.is_some() || h.phone.selects { HOLDS } else { 0 }) | (if h.phone.links.len() > 0 { LINK } else { 0 })
         | (if types.on { TYPES } else { 0 }) | (if types.secret { SECRET } else { 0 }) | (if types.other { OTHER } else { 0 })
-        | (if h.phone.tells.len() > 0 { TELLS } else { 0 }) | (if shares { SHARES } else { 0 }) | (if is_other { SCREEN } else { 0 })
+        | (if h.phone.tells.len() > 0 { TELLS } else { 0 }) | (if shares { SHARES } else { 0 }) | (if is_other { SCREEN } else { 0 }) | (if menus { MENU } else { 0 })
 }
 
 /// Says that a list for VoiceOver is the one of `spoken`. `PhoneView` leaves Blood's own aside.
@@ -93,7 +95,7 @@ fn spoken(w: ui.Scene<ios.In>) -> Spoken {
     all
 }
 
-priv fn Host.lay_text(mut h: Host, handle: u64) needs { ui.WindowHost } {
+fn Host.lay_text(mut h: Host, handle: u64) needs { ui.WindowHost } {
     let size = h.surface.window.vp()
     h.phone.prepare(size, { text, f => ui.WindowHost.measure_text(handle, std.bytes.of_str(text), f.effective_pt(), f.face.to_u64(), []) }, { text, f, at =>
         let out: Vec<f32> = []
@@ -132,13 +134,21 @@ pub fn Host.event(mut h: Host, handle: u64, ev: ui.engine.HostEvent, reduced: bo
         return h.turn(handle, ev.t_ns)
     }
     h.surface.window.prefer(if reduced { .Instant } else { .Full })
-    let size = h.surface.window.vp()
     if ev.kind == ui.engine.EV_MOVE {
         // Where a swipe began, for the list under it. No finger hovers, so nothing there lights up.
         h.surface.window.eph.pointer_x = ev.a.to_f32() / 16.0
         h.surface.window.eph.pointer_y = ev.b.to_f32() / 16.0
         return h.turn(handle, ev.t_ns)
     }
+    // A tap beside what is selected ends that. On a text the chat says what it does.
+    if ev.kind == ui.engine.EV_UP && !h.phone.talk.is_pressed() { h.phone.talk.unselect() }
+    h.route(ev)
+    h.turn(handle, ev.t_ns)
+}
+
+/// An event that is Blood's own to understand.
+priv fn Host.route(mut h: Host, ev: ui.engine.HostEvent) needs { ui.WindowHost } {
+    let size = h.surface.window.vp()
     if ev.kind == ui.engine.EV_DOWN { h.was_in = .Some(h.surface.window.focused()) }
     if ev.kind == ui.engine.EV_RESIZE && size.w == ev.a.to_f32() / 16.0 && size.h == ev.b.to_f32() / 16.0 { h.surface.window.invalidate() }
     else { ui.ios.route_with(mut h.surface.window, mut h.phone, ev, ios.draw, hear) }
@@ -149,7 +159,6 @@ pub fn Host.event(mut h: Host, handle: u64, ev: ui.engine.HostEvent, reduced: bo
         h.surface.window.input_with(mut h.phone, .Focus { id }, ios.draw, hear)
     }
     if ev.kind == ui.engine.EV_BLUR || ev.kind == ui.engine.EV_UP { h.was_in = .None }
-    h.turn(handle, ev.t_ns)
 }
 
 fn hear(mut p: ios.Phone, move what: ios.In, move cmds: ui.Cmds<ios.In>) -> ui.Cmds<ios.In> {
@@ -177,9 +186,60 @@ priv fn listeners(w: ui.Scene<ios.In>, x: f32, y: f32) -> Vec<u64> {
 /// A finger that rests: 0 it began to, 1 it is there now, 2 it let go, 3 the phone took it away.
 pub fn Host.hold(mut h: Host, handle: u64, step: u32, x: f32, y: f32, t_ns: u64) -> u32 needs { ui.WindowHost, std.sys.Clock } {
     match step {
-        0 => { let _ = h.phone.pick_up(h.surface.window, x, y) }
-        1 => h.phone.carry(h.surface.window, x, y, std.num.min((t_ns - std.num.min(h.last_ns, t_ns)).to_f32() / 1.0e9, 0.1))
-        _ => h.phone.put_down(step == 2)
+        0 => if !h.phone.pick_up(h.surface.window, x, y) { h.select(x, y, t_ns) }
+        1 => if h.phone.selects { h.phone.talk.goes_to(x, y, h.since(t_ns)) } else { h.phone.carry(h.surface.window, x, y, h.since(t_ns)) }
+        _ => if std.mem.replace(mut h.phone.selects, false) { h.phone.talk.lifts(step == 2) } else { h.phone.put_down(step == 2) }
+    }
+    h.surface.window.invalidate()
+    h.turn(handle, t_ns)
+}
+
+/// Seconds since the last turn, and no more than a slow frame has.
+priv fn Host.since(h: Host, t_ns: u64) -> f32 { std.num.min((t_ns - std.num.min(h.last_ns, t_ns)).to_f32() / 1.0e9, 0.1) }
+
+/// The finger rests on a message's words, if it is on any: then its press is over, and it selects.
+priv fn Host.select(mut h: Host, x: f32, y: f32, t_ns: u64) needs { ui.WindowHost } {
+    if !h.phone.shows_talk(h.surface.window) { return }
+    let ev = ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0, a: (x * 16.0).round().to_i32(), b: (y * 16.0).round().to_i32(), t_ns }
+    // One that only stopped the list hasn't pressed anything. What is under it says whether that is text.
+    let is_new = h.was_in.is_none()
+    if is_new { h.route(ev) }
+    let on_text = h.phone.talk.is_pressed()
+    if on_text || is_new { h.route(ui.engine.HostEvent { kind: ui.engine.EV_BLUR, a: 0, b: 0, ..ev }) }
+    if on_text { h.phone.selects = h.phone.talk.rests_at(x, y) }
+}
+
+/// A finger on a handle of what is selected, the one at its start or at its end: with the steps of `hold`.
+pub fn Host.grip(mut h: Host, handle: u64, step: u32, start: bool, x: f32, y: f32, t_ns: u64) -> u32 needs { ui.WindowHost, std.sys.Clock } {
+    match step {
+        0 => { let _ = h.phone.talk.grabs(start, x, y) }
+        1 => h.phone.talk.goes_to(x, y, h.since(t_ns))
+        _ => h.phone.talk.lifts(step == 2)
+    }
+    h.surface.window.invalidate()
+    h.turn(handle, t_ns)
+}
+
+/// How many numbers `phone_chosen` writes: for the start and the end of what is selected where its line is and how high, which is 0 out of
+/// sight, and then what of the selection shows.
+pub const CHOSEN_FLOATS: u64 = 10
+
+/// Answers whether anything is selected in the chat on screen.
+pub fn Host.chosen(h: Host, mut out: [f32]) -> bool {
+    if out.len() < CHOSEN_FLOATS || !h.phone.shows_talk(h.surface.window) { return false }
+    let .Some(c) = h.phone.talk.chosen() else { return false }
+    let numbers: [f32; 10] = [c.from.x, c.from.y, c.from.h, c.to.x, c.to.y, c.to.h, c.seen.x, c.seen.y, c.seen.w, c.seen.h]
+    for i in 0..10u64 { out[i] = numbers[i] }
+    true
+}
+
+/// What was picked in the menu: 0 copies what is selected, 1 selects all of the message, 2 copies that as it was written.
+pub fn Host.choose(mut h: Host, handle: u64, what: u32, t_ns: u64) -> u32 needs { ui.WindowHost, std.sys.Clock } {
+    let cmds = ui.Cmds.new<ios.In>()
+    match what {
+        0 => h.phone.on(.Talk { it: .CopySelected }, mut cmds)
+        1 => h.phone.talk.select_all()
+        _ => if h.phone.talk.selected_message() is .Some(seq) { h.phone.on(.Talk { it: .CopyMessage { seq } }, mut cmds) }
     }
     h.surface.window.invalidate()
     h.turn(handle, t_ns)
@@ -352,6 +412,18 @@ pub fn move_to(handle: u64, a: i32, b: i32, at: u32, name: [u8], t_ns: u64) -> u
     provide { ui.WindowHost, std.sys.Clock.Live } { h.turn(handle, t_ns) }
 }
 
+/// Whether the words under this node of VoiceOver's are a message, which it can copy.
+@export("phone_copies")
+pub fn copies(handle: u64, a: i32, b: i32) -> bool { on(handle, false) { mut h => h.phone.message_of(h.surface.window, node_id(a, b)).is_some() } }
+
+@export("phone_copy")
+pub fn copy(handle: u64, a: i32, b: i32, t_ns: u64) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    h.phone.copy_message(h.surface.window, node_id(a, b))
+    provide { ui.WindowHost, std.sys.Clock.Live } { h.turn(handle, t_ns) }
+}
+
 @export("phone_close")
 pub fn close(handle: u64) -> bool { std.hot.try_box_drop<Host>(handle) }
 
@@ -393,6 +465,23 @@ pub fn hold(handle: u64, step: u32, x: f32, y: f32, t_ns: u64) -> u32 {
     let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
     defer { std.hot.box_put<Host>(handle, move h) }
     provide { ui.WindowHost, std.sys.Clock.Live } { h.hold(handle, step, x, y, t_ns) }
+}
+
+@export("phone_grip")
+pub fn grip(handle: u64, step: u32, start: bool, x: f32, y: f32, t_ns: u64) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    provide { ui.WindowHost, std.sys.Clock.Live } { h.grip(handle, step, start, x, y, t_ns) }
+}
+
+@export("phone_chosen")
+pub fn chosen(handle: u64, mut out: [f32]) -> bool { on(handle, false) { mut h => h.chosen(mut out) } }
+
+@export("phone_choose")
+pub fn choose(handle: u64, what: u32, t_ns: u64) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    provide { ui.WindowHost, std.sys.Clock.Live } { h.choose(handle, what, t_ns) }
 }
 
 /// Answers another number when the text view has to take over `phone_words`.
