@@ -3,14 +3,12 @@
 namespace screens.missions
 
 fn draw_plan(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme) {
-    let m: view data.Mission = row.mission
-    let id = m.id
     let waits = offers(row, .ApproveAnyway)
-    let revision = m.plan_revision ?? 1
+    if current(row).is_none() && waits { return draw_reviewing(mut v, s, row, t) }
+    let m: view data.Mission = row.mission
     boxed(mut v, "approve", "Approve the plan of ${m.title}", .None, t) { mut v =>
         let (rev, asks) = (if m.plan_revision is .Some(n) { "rev $n" } else { "" }, "Approve the plan?")
-        let (is, tone): (str, kit.Tone) = if row.verdict is .Some(verdict) { (verdict.label(), verdict_tone(verdict)) } else if m.review_requested_at is .Some(_) { ("Review running…", .Amber) }
-            else if waits { ("Awaiting review", .Amber) } else { ("Not reviewed", .TextFaint) }
+        let (is, tone): (str, kit.Tone) = if row.verdict is .Some(verdict) { (verdict.label(), verdict_tone(verdict)) } else { ("Not reviewed", .TextFaint) }
         let widths = [v.measure_text(asks, t.font(.Title)) + v.measure_text(rev, t.font(.Mono)) + 6.0, kit.badge_width(mut v, is, t)]
         kit.flow(mut v, "heading", s.inside(), 6.0, widths) { mut v, i => match i {
             0 => v.row("asks", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
@@ -19,25 +17,8 @@ fn draw_plan(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme) 
             }
             _ => if tone is .TextFaint { label(mut v, "is", is, t) } else { tag(mut v, "is", is, tone, t) }
         } }
-        if m.plan is .Some(plan) && plan != "" {
-            let whole = s.own_at(id) is .Some(i) && s.own[i].whole
-            lines(mut v, "plan", plan, if whole { 0 } else { 3 }, .Body, t)
-            let (bench, more) = (if s.is_at_bench { Option<str>.None } else { s.canvas_of(m) }, if whole { "Less" } else { "Show all" })
-            let widths: Vec<f32> = if bench is .Some(_) { [kit.button_width(mut v, "Open Workbench", t)] } else { [] }
-            widths.push(kit.button_width(mut v, more, t))
-            kit.flow(mut v, "more", s.inside(), 10.0, widths, { mut v, i =>
-                if i == 0 && bench is .Some(title) { kit.button(mut v, "canvas", "Open Workbench", kit.ButtonLook { kind: .Bare, tip: "Open \"$title\" in Mission Workbench" }, t, .Wish(.Workbench(id))) }
-                else { kit.button(mut v, "whole", more, kit.ButtonLook { kind: .Bare }, t, .Whole { mission: id }) }
-            }, .Whole)
-        }
-        if current(row) is .Some(review) { draw_review(mut v, s, row, review, s.inside(), t) } else if waits { boxed(mut v, "pending", "Review", .Some(.Amber), t) { mut v =>
-            v.row("heading", ui.Box { gap: 6.0 }) { mut v =>
-                let runs = m.review_requested_at is .Some(_)
-                kit.symbol(mut v, "icon", if runs { "hourglass" } else { "clock" }, t.icon(.Meta), t.color(.AmberText))
-                v.text_box("words", if runs { "Waiting for the minion's 5-lens review (rev $revision)…" } else { "Minion review pending for rev $revision" }, .Fill, .Hug, t.strong(mut v, .Meta, .AmberText))
-            }
-            small(mut v, "about", "Primary Approve unlocks automatically once Product, Arch, Design, DevEx, and Security report. Use Approve anyway below if you want to skip waiting.", .TextDim, t)
-        } }
+        draw_plan_summary(mut v, s, m, t)
+        if current(row) is .Some(review) { draw_review(mut v, s, row, review, s.inside(), t) }
         draw_stages(mut v, s, row, s.inside(), t)
         draw_scoping(mut v, m, s.inside(), t)
         draw_chain(mut v, row, s.inside(), t)
@@ -47,12 +28,100 @@ fn draw_plan(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme) 
         }
         let assumed = m.agent_defaults.len()
         if assumed > 0 { small(mut v, "assumed", "$assumed ${if assumed == 1 { "thing is" } else { "things are" }} still assumed, not decided. Approving accepts them.", .AmberText, t) }
-        draw_acts(mut v, s, row, waits, t)
+        draw_acts(mut v, s, row, t)
     }
 }
 
+/// While the minion runs its 5-lens review, show live progress instead of an approval form.
+/// On the workbench, the plan details stay in the center blueprint so the rail stays focused on the active step.
+priv fn draw_reviewing(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme) {
+    let m: view data.Mission = row.mission
+    let revision = m.plan_revision ?? 1
+    let runs = m.review_requested_at is .Some(_)
+    boxed(mut v, "approve", "Reviewing the plan of ${m.title}", .None, t) { mut v =>
+        let (rev, heading) = (if m.plan_revision is .Some(n) { "rev $n" } else { "" }, "Reviewing plan")
+        let is = if runs { "In progress" } else { "Queued" }
+        let widths = [v.measure_text(heading, t.font(.Title)) + v.measure_text(rev, t.font(.Mono)) + 6.0, kit.badge_width(mut v, is, t, .Pill, true)]
+        kit.flow(mut v, "heading", s.inside(), 6.0, widths, { mut v, i => match i {
+            0 => v.row("asks", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                v.text("words", heading, t.words(mut v, .Title, .Text))
+                if rev != "" { v.text("rev", rev, t.words(mut v, .Mono, .TextFaint)) }
+            }
+            _ => kit.badge(mut v, "is", is, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Accent)), busy: .Some(.Accent) }, t)
+        } }, .Apart)
+        boxed(mut v, "pending", "5-lens review in progress", .Some(.Accent), t) { mut v =>
+            v.row("heading", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                kit.spinner(mut v, "busy", .Accent, t.icon(.Meta))
+                v.text_box("words", if runs { "Minion is vetting rev $revision across 5 lenses" } else { "Sending rev $revision to the minion for review…" }, .Fill, .Hug, t.strong(mut v, .Meta, .Text))
+            }
+            draw_pending_lenses(mut v, std.num.max(s.inside() - 18.0, 0.0), t)
+            small(mut v, "about", "Approve unlocks automatically once Product, Arch, Design, DevEx, and Security report. Nothing starts until you approve.", .TextDim, t)
+        }
+        if !s.is_at_bench {
+            draw_plan_summary(mut v, s, m, t)
+            draw_stages(mut v, s, row, s.inside(), t)
+            draw_scoping(mut v, m, s.inside(), t)
+            draw_chain(mut v, row, s.inside(), t)
+            v.col("closing", ui.Box { gap: 4.0 }) { mut v =>
+                label(mut v, "label", "THEN CLOSING CHECKS", t)
+                small(mut v, "words", "Performance sweep · Bug sweep", .TextDim, t)
+            }
+        }
+        let assumed = m.agent_defaults.len()
+        if assumed > 0 { small(mut v, "assumed", "$assumed ${if assumed == 1 { "thing is" } else { "things are" }} still assumed, not decided.", .AmberText, t) }
+        draw_reviewing_acts(mut v, s, row, t)
+    }
+}
+
+priv fn draw_pending_lenses(mut v: ui.View<In>, room: f32, t: kit.Theme) {
+    let widths: Vec<f32> = []
+    for lens in data.LENSES {
+        widths.push(v.measure_text(lens.label(), t.font(.Micro)) + t.icon(.Micro) * 1.2 + 18.0)
+    }
+    kit.flow(mut v, "lenses", room, 4.0, widths) { mut v, i =>
+        let lens = data.LENSES[i]
+        let (_, icon) = lens_words(lens)
+        let look = ui.Style { bg: .Some(t.laid(t.shade(.Accent), 0.10)), border_w: 1.0, border: .Some(t.laid(t.shade(.Accent), 0.26)), radius: kit.RADIUS_MD, pad: ui.Insets.xy(6.0, 3.0) }
+        v.row(lens.label(), ui.Box { w: .Hug, align: .Center, gap: 4.0, style: v.style(look) }) { mut v =>
+            kit.symbol(mut v, "icon", icon, t.icon(.Micro), t.written(t.shade(.Accent)))
+            v.text("words", lens.label(), t.words(mut v, .Micro, .TextDim))
+        }
+    }
+}
+
+priv fn draw_plan_summary(mut v: ui.View<In>, s: Screen, m: data.Mission, t: kit.Theme) {
+    let .Some(plan) = m.plan else { return }
+    if plan == "" { return }
+    let id = m.id
+    let whole = s.own_at(id) is .Some(i) && s.own[i].whole
+    lines(mut v, "plan", plan, if whole { 0 } else { 3 }, .Body, t)
+    let (bench, more) = (if s.is_at_bench { Option<str>.None } else { s.canvas_of(m) }, if whole { "Less" } else { "Show all" })
+    let widths: Vec<f32> = if bench is .Some(_) { [kit.button_width(mut v, "Open Workbench", t)] } else { [] }
+    widths.push(kit.button_width(mut v, more, t))
+    kit.flow(mut v, "more", s.inside(), 10.0, widths, { mut v, i =>
+        if i == 0 && bench is .Some(title) { kit.button(mut v, "canvas", "Open Workbench", kit.ButtonLook { kind: .Bare, tip: "Open \"$title\" in Mission Workbench" }, t, .Wish(.Workbench(id))) }
+        else { kit.button(mut v, "whole", more, kit.ButtonLook { kind: .Bare }, t, .Whole { mission: id }) }
+    }, .Whole)
+}
+
+/// Quiet pull-back control while the minion is still vetting the plan. Override lives in Mission actions.
+priv fn draw_reviewing_acts(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme) {
+    let m: view data.Mission = row.mission
+    let id = m.id
+    let revision = m.plan_revision ?? 1
+    if s.reading is .Some(_) && !s.has_read(m) { boxed(mut v, "newer", "A newer plan", .Some(.Amber), t) { mut v =>
+        small(mut v, "words", "The plan changed while you were reading. This is rev $revision now.", .AmberText, t)
+        v.row("line", ui.Box {}) { mut v => kit.button(mut v, "read", "Read rev $revision", kit.ButtonLook { kind: .Primary }, t, .Newest) }
+    } }
+    if s.own_at(id) is .Some(i) { kit.field(mut v, "note", "What's missing", s.own[i].note, kit.FieldLook { hint: "What's missing? (for Keep planning)" }, t, { move what => In.Note { mission: id, what: move what } }) }
+    v.row("acts", ui.Box {}) { mut v =>
+        act_button(mut v, "keep", "Keep planning", kit.ButtonLook { kind: .Plain }, s, id, .SendBack, t)
+    }
+    small(mut v, "foot", "Need to skip waiting? Approve anyway is in Mission actions.", .TextFaint, t)
+}
+
 /// The note and the buttons. While a newer plan than the one that stood here has come in, they wait until the user has it.
-priv fn draw_acts(mut v: ui.View<In>, s: Screen, row: data.MissionRow, waits: bool, t: kit.Theme) {
+priv fn draw_acts(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme) {
     let m: view data.Mission = row.mission
     let id = m.id
     let revision = m.plan_revision ?? 1
@@ -66,19 +135,12 @@ priv fn draw_acts(mut v: ui.View<In>, s: Screen, row: data.MissionRow, waits: bo
     if s.own_at(id) is .Some(i) { kit.field(mut v, "note", "What's missing", s.own[i].note, kit.FieldLook { hint: "What's missing? (for $back)" }, t, { move what => In.Note { mission: id, what: move what } }) }
     let title = "Approve and make ${kit.counted(row.stages.len(), "card")}"
     draw_pair(mut v, "acts", s.inside(), (title.clone(), back.clone()), t) { mut v, i =>
-        let tip = if blocked { "The review blocked this plan, so it can't be approved." } else if waits { "Waiting for the minion's 5-lens review on rev $revision." } else { "" }
+        let tip = if blocked { "The review blocked this plan, so it can't be approved." } else { "" }
         if i == 0 { act_button(mut v, "approve", title, kit.ButtonLook { kind: s.kind(row, .Approve), tip }, s, id, .Approve, t) }
         else { act_button(mut v, "keep", back, kit.ButtonLook { kind: s.kind(row, .KeepPlanning) }, s, id, .SendBack, t) }
     }
-    if waits { kit.flow(mut v, "skip", s.inside(), 8.0, [kit.button_width(mut v, "Approve anyway", t), t.scaled(120.0)]) { mut v, i =>
-        if i == 1 { small(mut v, "words", "Skip waiting for rev $revision review", .TextFaint, t); return }
-        let from = v.scope_id().child("anyway").child("press")
-        let busy = s.own_at(id) is .Some(i) && s.own[i].waits == .Some(.ApproveAnyway)
-        kit.button(mut v, "anyway", "Approve anyway", kit.ButtonLook { busy, disabled: !busy && !s.may(id, .ApproveAnyway) }, t, .Ask { mission: id, act: .ApproveAnyway, from })
-    } }
     let linear = s.board is .Some(page) && page.board.linear is .Some(_)
     small(mut v, "foot", if blocked { "${data.PLAN_BLOCKED}. ${data.SEND_BACK} to fix it." }
-        else if waits { "Waiting for the minion's 5-lens review to unlock Approve, or use Approve anyway to proceed now." }
         else if linear { "The cards sync to Linear as issues. Merging stays your call." } else { "Merging stays your call." }, .TextDim, t)
 }
 

@@ -210,7 +210,7 @@ test "on the workbench nothing is answered or approved without the user's own pr
     r.key('1', false)
     r.key('1', true)
     r.presses_key(.Enter)
-    assert r.says("Approve the plan?") && r.commands().is_empty()
+    assert r.says("Reviewing plan") && r.commands().is_empty()
 }
 
 test "half an answer to a mission is kept for the next start, and is in no file besides, in no log and in nothing that goes out" {
@@ -324,7 +324,7 @@ priv fn Rig.wheels_to(mut r: Rig, name: str) -> str {
     last
 }
 
-test "the user gets to Approve anyway at the workbench and presses it, also in the smallest window" {
+test "the user gets to Approve anyway at the workbench via Mission actions and presses it, also in the smallest window" {
     for (w, h) in [(1280.0f32, 800.0f32), (900.0, 560.0)] {
         let r = at_ropes()
         r.sized(w, h)
@@ -333,8 +333,9 @@ test "the user gets to Approve anyway at the workbench and presses it, also in t
         // That its tab is the open one goes to the engine with the next event.
         r.hear(.Front { is: true })
         let _ = r.commands()
-        let found = r.wheels_to("Approve anyway")
-        std.test.assert_eq("$w by $h, in view: $found", found, "")
+        std.test.assert_eq("$w by $h, no standalone Approve anyway button", r.last("Approve anyway").is_none(), true)
+        r.clicks_last("Mission actions")
+        std.test.assert_eq("$w by $h, menu offers Approve anyway", r.says("Approve anyway"), true)
         r.clicks_last("Approve anyway")
         let (asks, out) = (r.says("before the 5-lens review finishes?"), r.commands().len())
         std.test.assert_eq("$w by $h, it asks first: $asks, $out", (asks, out), (true, 0u64))

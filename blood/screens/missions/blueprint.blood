@@ -44,7 +44,7 @@ fn Screen.pills(s: Screen, row: data.MissionRow) -> Vec<Pill> {
         let verdict = row.verdict ?? review.verdict
         out.push(Pill { key: "verdict", words: "${if lenses_of(review).len() == data.LENSES.len() { "5-lens" } else { "Review" }} · ${verdict.label()}", tip: "The plan's review: ${verdict.label()}. ${review.summary}", tone: .Some(verdict_tone(verdict)) })
         if review.disagreements.len() > 0 { out.push(Pill { key: "apart", words: kit.counted(review.disagreements.len(), "disagreement"), tip: std.text.join(review.disagreements, "\n"), tone: .Some(.Amber) }) }
-    } else if offers(row, .ApproveAnyway) { out.push(Pill { key: "verdict", words: "Awaiting 5-lens review", tip: "Waiting for the minion to complete the 5-lens plan review for rev ${m.plan_revision ?? 1}", tone: .Some(.Amber) }) }
+    } else if offers(row, .ApproveAnyway) { out.push(Pill { key: "verdict", words: if m.review_requested_at.is_some() { "5-lens review running" } else { "Awaiting 5-lens review" }, tip: "The minion is running the 5-lens plan review for rev ${m.plan_revision ?? 1}", tone: .Some(.Accent) }) }
     if criteria(row) is .Some((met, old, all)) {
         let (more, about) = if old > 0 { (" · $old stale", "; $old stale after new commits") } else { ("", "") }
         out.push(Pill { key: "criteria", words: "AC $met/$all$more", tip: "$met of $all acceptance criteria passing$about", tone: if old > 0 { .Some(.Amber) } else if met == all { .Some(.Green) } else { .None } })
@@ -88,7 +88,11 @@ priv fn draw_place(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.T
             if others > 0 { v.text("others", "+$others", t.words(mut v, .Mono, .TextFaint)) }
             kit.symbol(mut v, "arrows", "chevron.up.chevron.down", t.icon(.Micro), t.color(.TextDim))
         }
-        kit.badge(mut v, "phase", m.phase_label(), kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(if now.who is .You { t.asking_tone() } else { .Green })), tip: now.title.clone() }, t)
+        let (phase_word, pill_tone, pill_busy): (str, kit.Tone, Option<kit.Tone>) = if row.in_review() { ("Review", .Accent, .Some(.Accent)) }
+            else if now.who is .You { (m.phase_label(), t.asking_tone(), .None) }
+            else if now.is_busy { (m.phase_label(), .Accent, .Some(.Accent)) }
+            else { (m.phase_label(), .Green, .None) }
+        kit.badge(mut v, "phase", phase_word, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(pill_tone)), busy: pill_busy, tip: now.title.clone() }, t)
     }
 }
 
@@ -155,7 +159,7 @@ priv fn draw_page(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Th
         if m.decisions.len() > 0 { label(mut v, "label", "LOCKED DECISIONS", t) }
         draw_known(mut v, m, t)
     } }
-    if rail != .Approve {
+    if rail != .Approve || row.in_review() {
         if m.plan is .Some(plan) && plan != "" { v.text_box("plan", plan, .Fill, .Hug, t.words(mut v, .Body, .TextDim)) }
         if current(row) is .Some(review) { draw_review(mut v, s, row, review, room, t) }
         if rail != .Build {

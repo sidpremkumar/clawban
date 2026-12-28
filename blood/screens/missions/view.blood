@@ -188,14 +188,14 @@ priv fn draw_tab(mut v: ui.View<In>, s: Screen, at: Option<u64>, t: kit.Theme) {
     }
 }
 
-@derive(Copy) priv enum HeadPart { Name, Steps, Mate, Needs, With, Next, Canvas, Filter, Menu }
+@derive(Copy) priv enum HeadPart { Name, Mate, Needs, With, Next, Canvas, Tools, Filter, Menu }
 
 /// A mission in one line, or in more where there is little room: its phase, its cards that are done, whether it waits on the user,
 /// and who has it.
 priv fn draw_header(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme) {
     let m: view data.Mission = row.mission
     let id = m.id
-    let (phase, n) = (m.phase_label(), m.questions.len())
+    let (phase, n) = (row_phase_label(row), m.questions.len())
     let needs = if n == 1 { "needs you" } else { "$n need you" }
     let coming = s.board is .Some(page) && page.seats.any({ seat => seat.seat == .MissionMate(id) && seat.starting })
     let with = if coming { "handing off…" } else { "with board captain" }
@@ -204,28 +204,27 @@ priv fn draw_header(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.
     // A long name takes a second line before the buttons go under it.
     let name = std.num.min(v.measure_text(m.title, t.font_in(.Body, ui.FACE_SEMIBOLD)), t.scaled(150.0)) + kit.badge_width(mut v, phase, t) + t.icon(.Micro) * 1.2 + 22.0
     if row.cards > 0 { name += v.measure_text("${row.done}/${row.cards}", t.font(.Mono)) + 5.0 }
-    // The workbench has its name over the plan.
+    // The workbench has its name over the plan, and its visual pipeline right below this bar.
     let parts: Vec<(HeadPart, f32)> = if s.is_at_bench { [] } else { [(.Name, name)] }
     let (mate, does) = mate_words(row, s.bench.mate)
-    let steps = steps_of(m)
+    let mate_busy = row.in_review() || s.bench.mate.works || s.bench.mate.sends
     if s.is_at_bench {
-        parts.push((.Steps, v.measure_text(steps, t.font(.Micro)) + 4.0))
-        parts.push((.Mate, kit.badge_width(mut v, mate, t)))
+        parts.push((.Mate, kit.badge_width(mut v, mate, t, .Pill, mate_busy)))
     } else if n > 0 { parts.push((.Needs, kit.badge_width(mut v, needs, t) + 12.0)) }
     if !m.has_mate() && !s.is_folded() && s.board is .Some(_) { parts.push((.With, kit.badge_width(mut v, with, t))) }
     if s.is_folded() && s.next_words(row) is .Some(words) { parts.push((.Next, kit.button_width(mut v, words, t))) }
     if !s.is_at_bench && (bench.is_some() || s.offers_canvas(m)) { parts.push((.Canvas, if bench is .Some(_) && !small { kit.button_width(mut v, "Workbench", t, true) } else { t.icon_button() })) }
-    parts.push((.Filter, t.icon_button()))
-    parts.push((.Menu, t.icon_button()))
+    if s.is_at_bench {
+        parts.push((.Tools, t.icon_button() * 2.0 + 4.0))
+    } else {
+        parts.push((.Filter, t.icon_button()))
+        parts.push((.Menu, t.icon_button()))
+    }
     let widths: Vec<f32> = [part.1 for part in parts]
     v.col("header", ui.Box { pad: ui.Insets.xy(SIDE - 6.0, 6.0) }) { mut v =>
         v.describe(0, "Mission: ${m.title}")
-        kit.flow(mut v, "parts", s.wide - 2.0 * (SIDE - 6.0), 7.0, widths) { mut v, i => match parts[i].0 {
-            .Steps => {
-                v.text("steps", steps, t.words(mut v, .Micro, .TextDim))
-                kit.tip(mut v, "Phase: $phase")
-            }
-            .Mate => kit.badge(mut v, "mate", mate, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(does ?? t.asking_tone())), tip: "What you lock goes to the mission's mate" }, t)
+        kit.flow(mut v, "parts", s.wide - 2.0 * (SIDE - 6.0), 7.0, widths, { mut v, i => match parts[i].0 {
+            .Mate => kit.badge(mut v, "mate", mate, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(does ?? t.asking_tone())), busy: if mate_busy { .Some(.Accent) } else { .None }, tip: if row.in_review() { "The minion is running the 5-lens plan review" } else { "What you lock goes to the mission's mate" } }, t)
             .Name => { pressed(mut v, "fold", "$phase: ${m.title}", if s.folded { "Show the mission" } else { "Fold the mission away" }, if s.folded { 0u8 } else { ui.EXPANDED }, .Fill, ui.Style {}, t, .Fold) { mut v =>
                 kit.symbol(mut v, "arrow", if s.folded { "chevron.right" } else { "chevron.down" }, t.icon(.Micro), t.color(.TextFaint))
                 if s.is_tight(t) { v.col("words", ui.Box { gap: 2.0 }) { mut v =>
@@ -254,18 +253,27 @@ priv fn draw_header(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.
                 let tip = if s.runs(m) is .None { "This board has no captain yet." } else { "Ask the mate to draw this mission's plan on a canvas" }
                 kit.icon_button(mut v, "canvas", "Make plan canvas", "plus", kit.ButtonLook { busy, disabled: !busy && !s.may(id, .Canvas), tip }, t, .Act { mission: id, act: .Canvas })
             }
-            .Filter => {
-                let alone = s.filter == .Some(id)
-                let tip = if alone && s.is_at_bench { "The board shows only this mission's cards. Click to go there." } else if alone { "The board shows only this mission's cards. Click to show them all." } else { "Show only this mission's cards on the board" }
-                kit.icon_button(mut v, "filter", if alone { "Showing on board" } else { "Show on board" }, "line.3.horizontal.decrease", kit.ButtonLook { on: .Some(alone), tip }, t, .Wish(.Filter(if alone && !s.is_at_bench { .None } else { .Some(id) })))
+            .Tools => v.row("tools", ui.Box { w: .Hug, align: .Center, gap: 4.0 }) { mut v =>
+                draw_header_filter(mut v, s, id, t)
+                draw_header_menu(mut v, row, id, t)
             }
-            .Menu => {
-                let from = v.scope_id().child("menu").child("press")
-                kit.icon_button(mut v, "menu", "Mission actions", "ellipsis", kit.ButtonLook { tip: "Settings, mark as done, cancel" }, t, .Menu { mission: id, from })
-            }
-        } }
+            .Filter => draw_header_filter(mut v, s, id, t)
+            .Menu => draw_header_menu(mut v, row, id, t)
+        } }, if s.is_at_bench { .Apart } else { .Middle })
     }
     if s.own_at(id) is .Some(i) && s.own[i].refused != "" { v.col("said", ui.Box { pad: ui.Insets { left: SIDE, right: SIDE, bottom: 6.0 } }) { mut v => draw_refused(mut v, s, id, t) } }
+}
+
+priv fn draw_header_filter(mut v: ui.View<In>, s: Screen, id: base.Id<base.of.Mission>, t: kit.Theme) {
+    let alone = s.filter == .Some(id)
+    let tip = if alone && s.is_at_bench { "The board shows only this mission's cards. Click to go there." } else if alone { "The board shows only this mission's cards. Click to show them all." } else { "Show only this mission's cards on the board" }
+    kit.icon_button(mut v, "filter", if alone { "Showing on board" } else { "Show on board" }, "line.3.horizontal.decrease", kit.ButtonLook { on: .Some(alone), tip }, t, .Wish(.Filter(if alone && !s.is_at_bench { .None } else { .Some(id) })))
+}
+
+priv fn draw_header_menu(mut v: ui.View<In>, row: data.MissionRow, id: base.Id<base.of.Mission>, t: kit.Theme) {
+    let from = v.scope_id().child("menu").child("press")
+    let tip = if offers(row, .ApproveAnyway) { "Settings, approve anyway, mark as done, cancel" } else { "Settings, mark as done, cancel" }
+    kit.icon_button(mut v, "menu", "Mission actions", "ellipsis", kit.ButtonLook { tip }, t, .Menu { mission: id, from })
 }
 
 /// What the button of a folded mission says.

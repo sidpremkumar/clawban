@@ -108,11 +108,53 @@ fn short_scope(scope: str) -> str {
     if n <= 34 { scope.clone() } else { "${scope[0..starts[16]]}…${scope[starts[n - 15]..]}" }
 }
 
-/// "✓ Plan › Approve › Build › Checks".
-fn steps_of(m: data.Mission) -> str {
-    let all: [data.Phase; 4] = [.Planning, .Approve, .Build, .Checks]
-    let now = all.find_index({ phase => phase.label() == m.phase_label() }) ?? 0
-    std.text.join(["${if i < now { "✓ " } else if i == now { "● " } else { "" }}${all[i].label()}" for i in 0..4], " › ")
+/// The phase as the user sees it for a live mission row: a plan waiting on the minion's review is in Review, not Approve.
+fn row_phase_label(row: data.MissionRow) -> str {
+    if row.in_review() { "Review" } else { row.mission.phase_label() }
+}
+
+/// One step in the visual mission pipeline.
+@derive(Copy, Eq, Show) enum PipelineStep { Plan, Review, Approve, Build, Checks }
+@derive(Copy, Eq, Show) enum StepState { Done, Active, Upcoming }
+
+fn PipelineStep.label(step: PipelineStep) -> str {
+    match step { .Plan => "Plan", .Review => "Review", .Approve => "Approve", .Build => "Build", .Checks => "Checks" }
+}
+
+/// The steps of a mission's pipeline: includes Review when the board has a minion or the plan is/was reviewed.
+fn pipeline_steps(row: data.MissionRow, has_minion: bool) -> Vec<PipelineStep> {
+    if has_minion || row.in_review() || row.mission.review.is_some() {
+        [.Plan, .Review, .Approve, .Build, .Checks]
+    } else {
+        [.Plan, .Approve, .Build, .Checks]
+    }
+}
+
+/// Which step of the pipeline the mission is currently in. `.None` once Done, Cancelled, or still Proposed.
+fn active_step(row: data.MissionRow) -> Option<PipelineStep> {
+    let m: view data.Mission = row.mission
+    if (m.phase == .Build || m.phase == .Approve) && !m.questions.is_empty() { return .Some(.Plan) }
+    match m.phase {
+        .Planning => .Some(.Plan)
+        .Approve => if row.in_review() { .Some(.Review) } else { .Some(.Approve) }
+        .Build => .Some(.Build)
+        .Checks => .Some(.Checks)
+        _ => .None
+    }
+}
+
+/// Whether a step in `steps` is done, active, or upcoming.
+fn step_state(row: data.MissionRow, steps: Vec<PipelineStep>, ix: u64) -> StepState {
+    if row.mission.phase == .Done { return .Done }
+    let .Some(cur) = active_step(row) else { return .Upcoming }
+    let .Some(at) = steps.view_of().find_index({ s => s == cur }) else { return .Upcoming }
+    if ix < at { .Done } else if ix == at { .Active } else { .Upcoming }
+}
+
+/// "✓ Plan › ● Review › Approve › Build › Checks".
+fn steps_of(row: data.MissionRow, has_minion: bool = false) -> str {
+    let steps = pipeline_steps(row, has_minion)
+    std.text.join(["${match step_state(row, steps, i) { .Done => "✓ ", .Active => "● ", .Upcoming => "" }}${steps[i].label()}" for i in 0..steps.len()], " › ")
 }
 
 /// How many criteria are met, met on an older commit, and asked for.
