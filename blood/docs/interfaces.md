@@ -262,6 +262,9 @@ no limit any more.
   they name that no card has, as `Page.Own(.Sessions)`. `Page.Search` has cards without an agent in `plain`. No tool reads either `Sessions` or `plain`.
 - `Read.Usage` is what is left of the AI providers' quotas, as the engine heard last, and nobody outside is asked for it. It comes as `Page.Own(.Usage)`, and `Topic.Usage`
   says when it changed. A `data.ProviderQuota` can only be made by `UsageReading.quota`, which takes keys and long words out of the two labels that come from outside.
+- `Read.Spent` is what each board and mission used, as `Page.Own(.Spent)`, added up from `data.SpentBook` for whoever asks. The task that reads the quotas also reads the turns
+  in T3 Code's database (`t3.spent`): at most every five minutes, only while the app says that its window is in sight (`Look.seen`), and after the first time only the
+  threads that changed. A thread that leaves the boards keeps its last place in the book (`Owner.keeps_places`).
 - `Read.Pushes { board }` are the cards of which something is on its way to Linear, and `Topic.Pushes(board)` says that they changed. A
   pass of the sync is over once there is none. A card is there from the save that asks for the push until its `IssuePushed` was
   answered, whatever that says, and also when it was refused or couldn't be saved. Only what runs in the engine's process may
@@ -331,6 +334,7 @@ of its own, `world-graph.bdb`, through `graph`: neither program ever opens the o
 | `journal/<board>/<number>` | a row of Catch Up, `data.JournalEntry` | `journal/<board>.jsonl` and `.jsonl.1` |
 | `canvases/<file>` | a canvas's page; the name in small letters, as macOS ignores case | `canvases/<id>.html` |
 | `restarts/threads` | `data.SessionRestarts`, for `outside.Restarts` | `session-restarts.json` |
+| `spent/threads` | `data.SpentBook`: what each thread in T3 Code used, by day, for 90 days. Numbers, thread ids, days, and the ids of the board and mission it was on last | |
 | `rust-outbox` | what the older app hadn't sent, until the engine has taken it | `outbox.json` |
 | `about` | the schema, and the hashes of the files that were taken over | |
 

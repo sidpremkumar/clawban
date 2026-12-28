@@ -22,15 +22,18 @@ test "a page of the quotas is what was heard last, and a round that finds nothin
 }
 
 /// `changes`: the news that come, and when. After `ends` the engine is gone.
-struct Rounds { now: u64 = 0, changes: Vec<(u64, data.Topic)>, asked: Vec<u64> = [], ends: u64 }
+struct Rounds { now: u64 = 0, changes: Vec<(u64, data.Topic)>, asked: Vec<u64> = [], ends: u64, seen_from: u64 = 0, marks: Vec<(u64, str)> = [], trouble: Option<str> = .None }
 
 layer Played(state: Shared<std.sync.Mutex<Rounds>>): Meters, Posts, data.Engine, std.sys.Clock {
     fn look() -> data.UsageSnapshot { Shared.with_mutex(state) { mut s => s.asked.push(s.now / MS_NS) }; data.UsageSnapshot {} }
+    fn used(mark: str) -> data.SpentReading { Shared.with_mutex(state) { mut s => s.marks.push((s.now / MS_NS, mark.clone())) }; data.SpentReading { mark: "after $mark", trouble: Shared.with_mutex(state) { mut s => s.trouble.clone() } } }
     fn went(id: str, how: Sent) {}
     fn failed(why: str) {}
     fn held_back() {}
     fn begin(command: data.Command) -> Vec<Errand> fails { data.Refused, outside.Failed } { [] }
     fn usage(found: data.UsageSnapshot) -> bool { Shared.with_mutex(state) { mut s => s.now / MS_NS < s.ends } }
+    fn is_seen() -> bool { Shared.with_mutex(state) { mut s => s.now / MS_NS >= s.seen_from } }
+    fn spent(found: data.SpentReading) -> bool { true }
     fn watched_chats() -> Vec<base.TextId<base.of.Thread>> fails { data.Gone } { [] }
     fn chat_changed(_thread: base.TextId<base.of.Thread>) {}
     fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } { fail data.Gone { may_have_acted: false } }
@@ -56,4 +59,24 @@ test "the sources are asked every three minutes, whatever else changes meanwhile
     defer Shared.release_mutex<Rounds>(move state)
     provide { Played(state) } { keep_usage() }
     assert Shared.with_mutex(state) { mut s => s.asked.clone() } == [0, 180_000, 360_000]
+}
+
+test "what was used is read once the window is in sight, then every five minutes at most, and from where the last reading ended" {
+    let changes: Vec<(u64, data.Topic)> = [(100_000, .Boards), (200_000, .Looking), (210_000, .Looking), (490_000, .Looking), (505_000, .Looking)]
+    let state: Shared<std.sync.Mutex<Rounds>> = Shared.new_mutex<Rounds>(Rounds { changes, ends: 1_000_000, seen_from: 200_000 })
+    defer Shared.release_mutex<Rounds>(move state)
+    provide { Played(state) } { keep_usage() }
+    let (asked, marks) = Shared.with_mutex(state) { mut s => (s.asked.clone(), s.marks.clone()) }
+    // No round comes for it: those of the quotas stay as they are.
+    assert asked == [i * USAGE_EVERY_MS for i in 0..7u64]
+    assert marks == [(200_000, ""), (505_000, "after "), (900_000, "after after ")]
+}
+
+test "a window that is never in sight has nothing read, and a reading that failed begins at the same place again" {
+    for (seen_from, trouble, want) in [(9_000_000u64, Option<str>.None, Vec<(u64, str)>.new()), (0, .Some("No."), [(0u64, ""), (360_000, "")])] {
+        let state: Shared<std.sync.Mutex<Rounds>> = Shared.new_mutex<Rounds>(Rounds { changes: [(20_000, .Looking)], ends: 500_000, seen_from, trouble: trouble.clone() })
+        defer Shared.release_mutex<Rounds>(move state)
+        provide { Played(state) } { keep_usage() }
+        assert Shared.with_mutex(state) { mut s => s.marks.clone() } == want
+    }
 }

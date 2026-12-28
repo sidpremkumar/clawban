@@ -1,4 +1,5 @@
-/// The section with what is left of the providers' quotas: a line for each window, or what to do when no source is there.
+/// The section with what is left of the providers' quotas: a line for each window, or what to do when no source is there. Under them what each
+/// board used, with its missions once it is pressed.
 namespace screens.settings
 
 /// Comes after each message of the window. The page shows minutes, so nothing changes within one.
@@ -15,6 +16,87 @@ fn draw_usage(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     for i in 0..usage.quotas.len() { draw_quota(mut v, "quota-$i", usage.quotas[i], now, t) }
     // With numbers there, a source that isn't used is no trouble.
     if usage.quotas.is_empty() { for i in 0..usage.troubles.len() { v.text("trouble-$i", usage.troubles[i].why, t.words(mut v, .Meta, .TextFaint)) } }
+    draw_spent(mut v, s, t)
+}
+
+pub fn Screen.show_spent(mut s: Screen, page: data.SpentPage) { s.spent = .Some(page.clone()) }
+
+/// So many boards show at once, and the rest once they are asked for.
+const BOARDS_SHOWN: u64 = 6
+priv const MORE_BOARDS: str = "spent-more"
+const BAR: f32 = 96.0
+
+/// Those that used something in the span that shows, the most first and "Other" last.
+fn Screen.spent_rows(s: Screen) -> Vec<data.SpentBoard> {
+    let .Some(page) = s.spent else { return [] }
+    let rows: Vec<data.SpentBoard> = page.boards.filter({ row => row.spans[s.span].turns > 0 })
+    rows.sort_by_key { row => (row.board.is_none(), std.u64.MAX - (row.spans[s.span].tokens() ?? 0)) }
+    rows
+}
+
+priv fn draw_spent(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    kit.rule(mut v, "above-spent", t)
+    kit.labelled(mut v, "spent", "Tokens used by board", t) { mut v =>
+        kit.segmented(mut v, "span", "Time", [name.clone() for (name, _) in data.SPANS], s.span, t) { pick => In.Span { pick } }
+    }
+    let page: data.SpentPage = s.spent ?? data.SpentPage {}
+    if page.trouble is .Some(why) { v.text("why", why, t.words(mut v, .Meta, .TextFaint)) }
+    let .Some(at) = page.read_at else {
+        if page.trouble.is_none() { v.text("unread", data.SPENT_NOT_READ, t.words(mut v, .Body, .TextDim)) }
+        return
+    }
+    let rows: Vec<data.SpentBoard> = s.spent_rows()
+    if rows.is_empty() { v.text("nothing", if s.span == 0 { "Nothing was used today." } else { "Nothing was used in the last ${data.SPANS[s.span].0}." }, t.words(mut v, .Body, .TextDim)) }
+    let most: u64 = rows.fold(1u64, { most, row => std.num.max<u64>(most, row.spans[s.span].tokens() ?? 0) })
+    let shown: u64 = if s.is_open(MORE_BOARDS) { rows.len() } else { std.num.min(rows.len(), BOARDS_SHOWN) }
+    v.col("boards", ui.Box { gap: 2.0 }) { mut v => for i in 0..shown { draw_board(mut v, s, rows[i], most, t) } }
+    if rows.len() > BOARDS_SHOWN { kit.fold(mut v, "more", if s.is_open(MORE_BOARDS) { "Show fewer" } else { "Show ${rows.len() - BOARDS_SHOWN} more" }, s.is_open(MORE_BOARDS), t, .Fold { key: MORE_BOARDS.clone() }) { _ => } }
+    let age: base.Span = s.around.now.since(at)
+    v.text("left-out", "${data.SPENT_LEAVES_OUT}${if age.ms > data.STALE_AFTER.ms { " Read ${age.ago()}." } else { "" }}", t.words(mut v, .Meta, .TextFaint))
+}
+
+/// A press opens the missions under it. "Other" has none.
+priv fn draw_board(mut v: ui.View<In>, s: Screen, row: data.SpentBoard, most: u64, t: kit.Theme) {
+    let spent: data.Spent = row.spans[s.span]
+    let id: str = if row.board is .Some(board) { board.text() } else { "other" }
+    let key: str = "spent-$id"
+    let is_open: bool = s.is_open(key)
+    v.col(key, ui.Box { gap: 2.0 }) { mut v =>
+        v.stack("row", ui.Box { min_h: std.num.max(t.control(), t.touch()) }) { mut v =>
+            kit.pressable(mut v, "${row.name}, ${spent.short()}", kit.RowLook {}, t, .Fold { key: key.clone() })
+            v.describe(if is_open { ui.EXPANDED } else { 0u8 }, "")
+            kit.row_face(mut v, kit.SPACE_XS, kit.SPACE_MD) { mut v =>
+                kit.symbol(mut v, "arrow", if is_open { "chevron.down" } else { "chevron.right" }, t.icon(.Micro), t.color(.TextDim))
+                kit.row_name(mut v, row.name, 1.0, t.words(mut v, .Body, .Text))
+                draw_share(mut v, spent, most, .Accent, t)
+            }
+        }
+        if !is_open { return }
+        v.col("under", ui.Box { gap: 6.0, pad: ui.Insets { left: t.scaled(24.0), right: kit.SPACE_XS, bottom: 6.0 } }) { mut v =>
+            v.text("parts", spent.parts(), t.words(mut v, .Meta, .TextFaint))
+            for i in 0..row.missions.len() {
+                let (one, used) = (row.missions[i].clone(), row.missions[i].spans[s.span])
+                if used.turns == 0 { continue }
+                v.row("mission-$i", ui.Box { align: .Center, gap: kit.SPACE_MD }) { mut v =>
+                    kit.one_line(mut v, "name", one.title, t.words(mut v, .Meta, .TextDim))
+                    draw_share(mut v, used, most, .TextDim, t)
+                }
+            }
+        }
+    }
+}
+
+/// A bar as long as its part of the most that a board used, and the number.
+priv fn draw_share(mut v: ui.View<In>, spent: data.Spent, most: u64, tone: kit.Tone, t: kit.Theme) {
+    let (long, high) = (t.scaled(BAR), t.scaled(5.0))
+    let track = v.style(ui.Style { bg: .Some(t.wash(0.08)), radius: high / 2.0 })
+    v.row("track", ui.Box { w: kit.pt(long), h: kit.pt(high), style: track }) { mut v =>
+        if spent.tokens() is .Some(n) && n > 0 {
+            let part: f32 = std.num.max(high, (n.to_f64() / most.to_f64() * long.to_f64()).to_f32())
+            v.rect("fill", ui.Box { w: kit.pt(part), h: kit.pt(high), style: v.style(ui.Style { bg: .Some(t.color(tone)), radius: high / 2.0 }) })
+        }
+    }
+    v.row("used", ui.Box { w: kit.pt(t.scaled(64.0)), justify: .End }) { mut v => v.text("words", spent.short(), t.words(mut v, .Meta, if spent.tokens().is_none() { .TextFaint } else { .Text })) }
 }
 
 priv fn draw_quota(mut v: ui.View<In>, key: str, q: data.ProviderQuota, now: base.Moment, t: kit.Theme) {

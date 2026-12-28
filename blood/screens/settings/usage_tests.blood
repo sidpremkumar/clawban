@@ -25,3 +25,75 @@ test "without a source Settings say what to connect, and why each gave nothing" 
     let says = r.says()
     assert says.contains(hands.spoken(data.NO_USAGE)) && says.contains("T3 Code isn't running.")
 }
+
+priv fn spans(today: u64, week: u64, month: u64) -> Vec<data.Spent> { [data.Spent { input: n, cached: n / 2, output: n / 10, turns: if n == 0 { 0 } else { 3 } } for n in [today, week, month]] }
+priv fn board_id(n: u64) -> Option<base.Id<base.of.Board>> { .Some(base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo: n } }) }
+/// Garden used the most in a week, House today, Attic nothing but long ago; of Shed nobody knows.
+priv fn made_up() -> data.SpentPage {
+    let pond = data.SpentMission { mission: .Some(base.Id<base.of.Mission> { uuid: std.Uuid { hi: 0, lo: 9 } }), title: "Dig the pond", spans: spans(0, 3_000_000, 3_000_000) }
+    let rest = data.SpentMission { title: data.NO_MISSION, spans: spans(10_000, 1_000_000, 1_000_000) }
+    let unknown = data.Spent { turns: 2, unknown: 2 }
+    data.SpentPage { read_at: .Some(AT), boards: [
+        data.SpentBoard { board: board_id(1), name: "Garden", spans: spans(10_000, 4_000_000, 4_000_000), missions: [pond, rest] }
+        data.SpentBoard { board: board_id(2), name: "House", spans: spans(500_000, 600_000, 700_000), missions: [data.SpentMission { title: data.NO_MISSION, spans: spans(500_000, 600_000, 700_000) }] }
+        data.SpentBoard { board: board_id(3), name: "Attic", spans: spans(0, 0, 40_000) }
+        data.SpentBoard { board: board_id(4), name: "Shed", spans: [unknown, unknown, unknown] }
+        data.SpentBoard { name: data.NO_BOARD, spans: spans(20_000, 9_000_000, 9_000_000) }
+    ] }
+}
+priv fn at_spent(page: data.SpentPage, wide: f32 = 760.0, look: kit.Look = .Dark) -> Rig {
+    let r = rig(1600.0, wide, look)
+    r.a.s.show_usage(shot([]), AT)
+    r.a.s.show_spent(page)
+    r.go("integrations")
+    r
+}
+priv fn names(r: Rig) -> str { std.text.join([row.name.clone() for row in r.a.s.spent_rows()], " ") }
+
+test "each board has what it used in the span that shows, the most first, Other last, and its missions once it is pressed" {
+    for (wide, look) in [(760.0f32, kit.Look.Dark), (760.0, .Light), (560.0, .Dark), (560.0, .Light)] {
+        let r = at_spent(made_up(), wide, look)
+        assert r.a.s.reads() == [data.Read.Spent]
+        for words in ["Tokens used by board", "Garden, 4.4M", "House, 660k", "Shed, not known", "Other, 9.9M", hands.spoken(data.SPENT_LEAVES_OUT)] { if !r.says().contains(words) { std.test.fail_msg("$words isn't there") } }
+        assert names(r) == "Garden House Shed Other" && !r.says().contains("Dig the pond")
+        r.press("Garden, 4.4M")
+        assert r.says().contains("Dig the pond") && r.says().contains("3.3M") && r.says().contains("4.0M in (2.0M from cache), 400k out, 3 turns")
+        r.press("Today")
+        assert names(r) == "House Garden Shed Other" && !r.says().contains("Dig the pond") && r.says().contains("House, 550k")
+        r.press("30 days")
+        assert names(r) == "Garden House Attic Shed Other"
+        r.press("Garden, 4.4M")
+        assert !r.says().contains("Dig the pond") && r.outs() == ""
+    }
+}
+
+test "in the dark, in the light and in a narrow window each name, bar and number has its place in the row" {
+    for (wide, look) in [(760.0f32, kit.Look.Dark), (760.0, .Light), (560.0, .Dark), (560.0, .Light)] {
+        let page = made_up()
+        page.boards[0].name = "Garden with a name that is much too long for any window and goes on and on"
+        let r = at_spent(page, wide, look)
+        for row in page.boards {
+            if row.name == "Attic" { continue }
+            let key: str = "spent-${if row.board is .Some(id) { id.text() } else { "other" }}"
+            let face = r.a.s.section_id("usage").child("boards").child(key).child("row").child("face")
+            let (.Some(all), .Some(name), .Some(track), .Some(used)) = (r.w.rect_of(face), r.w.rect_of(face.child("name")), r.w.rect_of(face.child("track")), r.w.rect_of(face.child("used"))) else { std.test.fail_msg("${row.name} isn't laid out at $wide"); return }
+            assert name.w > 40.0 && name.x + name.w <= track.x && track.x + track.w <= used.x && used.x + used.w <= all.x + all.w && all.x + all.w <= wide
+        }
+    }
+}
+
+test "before a reading, after one that failed and when nothing was used Settings say so, and many boards fold" {
+    let r = at_spent(data.SpentPage {})
+    assert r.says().contains(hands.spoken(data.SPENT_NOT_READ))
+    r.a.s.show_spent(data.SpentPage { trouble: .Some("T3 Code's database took too long to answer.") })
+    r.settle()
+    assert r.says().contains("took too long") && !r.says().contains(hands.spoken(data.SPENT_NOT_READ))
+    r.a.s.show_spent(data.SpentPage { read_at: .Some(base.Moment { ms: AT.ms - 7_200_000 }) })
+    r.settle()
+    assert r.says().contains("Nothing was used in the last 7 days.") && r.says().contains("Read 2h ago.")
+    r.a.s.show_spent(data.SpentPage { read_at: .Some(AT), boards: [data.SpentBoard { board: board_id(n), name: "Bed $n", spans: spans(n, n * 10, n * 100) } for n in 1..10u64] })
+    r.settle()
+    assert r.says().contains("Bed 9") && !r.says().contains("Bed 3,") && !r.says().contains("Read ")
+    r.press("Show 3 more")
+    assert r.says().contains("Bed 1,") && r.says().contains("Show fewer")
+}

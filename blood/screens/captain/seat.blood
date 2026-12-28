@@ -143,7 +143,7 @@ priv fn level(f: data.Filled) -> Level {
 /// "86%", or "~74%" where nobody counted.
 fn percent(f: data.Filled) -> str { "${if f.exact { "" } else { "~" }}${std.num.min((f.tokens.saturating_mul(100).saturating_add(f.limit / 2)) / std.num.max(f.limit, 1), 999)}%" }
 
-priv fn short(tokens: u64) -> str { if tokens >= 1_000_000 { "${tokens / 1_000_000}.${tokens % 1_000_000 / 100_000}M" } else if tokens >= 1000 { "${(tokens + 500) / 1000}k" } else { "$tokens" } }
+priv fn short(tokens: u64) -> str { data.short_tokens(tokens) }
 
 /// "~148k of 200k tokens, a guess from the text".
 fn ratio(f: data.Filled) -> str { if f.exact { "${short(f.tokens)} of ${short(f.limit)} tokens" } else { "~${short(f.tokens)} of ${short(f.limit)} tokens, a guess from the text" } }

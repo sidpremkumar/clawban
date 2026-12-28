@@ -193,6 +193,7 @@ priv fn Server.minds_app(mut s: Server) needs { std.sys.Clock } {
     s.had_app = false
     s.listens = false
     s.owner.look(.None, .None, today())
+    s.owner.sees(false)
     s.owner.watch_chats([])
 }
 
@@ -243,9 +244,10 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
             }
             if ask.command is .App(.Open { at }) { return say(mut hub, id, s.opens(at), false) }
             if ask.command is .App(.Navigate { target }) { return say(mut hub, id, s.navigates(target), false) }
-            let .App(.Look { at, chat }) = ask.command else { return acts.push((id, ask)) }
+            let .App(.Look { at, chat, seen }) = ask.command else { return acts.push((id, ask)) }
             // Only the app gets here with it, and nothing of it is saved.
             s.owner.look(at, chat, today())
+            s.owner.sees(seen)
             say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), false)
         }
         .Read(.Who { token, block, thread }) => say(mut hub, id, .Page(.Who(known(s.owner.boards.value, token, block, thread))), false)
