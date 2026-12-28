@@ -60,8 +60,9 @@ Everything runs on the self-hosted runner `clawban-build-mac` on Sid's Mac. Noth
 Before the merge, `.github/workflows/ci.yml` runs as much of `blood/scripts/check.sh` on the PR as its change needs, and nothing when it changes
 neither `blood/` nor what its tests read beside it. Blood comes from
 `blood/pack/toolchain.sh`. For the checks (`scripts/ci-bundle.sh`, in `ci.yml` and `slow.yml`) it goes into a folder that stays,
-`~/Library/Caches/clawban-bloods/blood-HASH`, one for each `toolchain.sh`, `package.lock` and `workspace.blood`, made by one run at a time: Blood
-keeps the verdicts of tests by where it is, and from a new folder each run no test was ever reused. One that no run took for 7 days goes. The
+`~/Library/Caches/clawban-blood-kept/bloods/blood-HASH`, one for each `toolchain.sh` and `package.lock`, made by one run at a
+time: Blood keeps the verdicts of tests by where it is, and from a new folder each run no test was ever reused. A run holds the one it takes shared
+(`blood-HASH.using`) to its end; one that no run took for 7 days goes, and where room is short `space.sh` gives up those that no run holds. The
 release and iPhone jobs fetch theirs into a folder that the run removes at its end, with all that was built. Before that it looks whether the disk has room.
 The archive it fetched, checked against its sum each time, and the packages, which Blood checks against `package.lock` itself, stay in
 `~/Library/Caches/clawban-blood-kept/toolchain` for the next run: that takes about 2 s in place of about 20.

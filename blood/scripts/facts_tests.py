@@ -1025,6 +1025,9 @@ class Kept(unittest.TestCase):
     def test_the_newest_offers_stay_none_older_than_a_day_and_main_takes_the_newest(self):
         pr, tree = self.at / "pr/build/db", "c" * 40
         now = time.time()
+        # The Bloods of the checks lie beside what is kept: keeping, taking an offer and throwing away leave them (space.sh may give them up).
+        (self.kept / "bloods/blood-1/bin").mkdir(parents=True)
+        (self.kept / "bloods/blood-1.done").write_text("")
         for n in range(facts.OFFERS + 2):
             self.made(pr, f"offer {n}")
             self.said(facts.offer, tree, of=pr, now=now + n)
@@ -1053,6 +1056,7 @@ class Kept(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(facts.drop(at=self.kept), [])
         self.assertFalse((self.kept / "offered").exists())
+        self.assertEqual(sorted(one.name for one in (self.kept / "bloods").iterdir()), ["blood-1", "blood-1.done"])
 
     def test_cones_listed_apart_are_kept_beside_what_is_kept_only_while_it_is_of_their_head(self):
         cones = {"a.one": "c1"}
@@ -1249,13 +1253,27 @@ class Kept(unittest.TestCase):
         for one in kept / "toolchain/pkgs-1/one/a", kept / "toolchain/pkgs-1/one", kept / "toolchain/pkgs-1":
             one.chmod(0o555)
         self.addCleanup(lambda: subprocess.run(["chmod", "-R", "u+w", self.at]))
+        # Two Bloods of the checks: one that a check runs with, which holds it shared as ci-bundle.sh does, and one that no run holds.
+        for name in "blood-1", "blood-2":
+            (kept / "bloods" / name / "bin").mkdir(parents=True)
+            (kept / "bloods" / f"{name}.done").write_text("")
+            (kept / "bloods" / f"{name}.using").write_text("")
+        holds = subprocess.Popen([sys.executable, "-c", "import fcntl, os, sys; held = os.open(sys.argv[1], os.O_RDWR); fcntl.flock(held, fcntl.LOCK_SH); print('held', flush=True); sys.stdin.read()",
+                                  kept / "bloods/blood-1.using"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(holds.wait)
+        self.addCleanup(holds.stdin.close)
+        self.assertEqual(holds.stdout.readline(), "held\n")
+        bloods = lambda: sorted(one.name for one in (kept / "bloods").iterdir())
         done = run(1)
-        self.assertEqual((done.returncode, done.stdout, sorted(one.name for one in kept.iterdir())), (0, "1 GB are free, and this check needs 1 GB\n", ["box", "kept.1", "lock", "now", "offered", "offered.lock", "toolchain"]))
+        self.assertEqual((done.returncode, done.stdout, sorted(one.name for one in kept.iterdir())), (0, "1 GB are free, and this check needs 1 GB\n", ["bloods", "box", "kept.1", "lock", "now", "offered", "offered.lock", "toolchain"]))
+        self.assertEqual(len(bloods()), 6)
         done = run(12)
         self.assertEqual((done.returncode, done.stdout, sorted(one.name for one in kept.iterdir())),
-                         (0, "gave up what main's check kept for PRs, as only 1 GB were free\n20 GB are free, and this check needs 12 GB\n", ["lock", "offered.lock"]))
+                         (0, "gave up what main's check kept for PRs, as only 1 GB were free\n20 GB are free, and this check needs 12 GB\n", ["bloods", "lock", "offered.lock"]))
+        # The one a check runs with stays; the other goes, but for its lock.
+        self.assertEqual(bloods(), ["blood-1", "blood-1.done", "blood-1.using", "blood-2.using"])
         done = run(30)
-        self.assertEqual((done.returncode, done.stdout.split(",")[0], sorted(one.name for one in kept.iterdir())), (1, "::error::Only 20 GB are free on this Mac", ["lock", "offered.lock"]))
+        self.assertEqual((done.returncode, done.stdout.split(",")[0], sorted(one.name for one in kept.iterdir())), (1, "::error::Only 20 GB are free on this Mac", ["bloods", "lock", "offered.lock"]))
 
 
 class Toolchain(unittest.TestCase):
