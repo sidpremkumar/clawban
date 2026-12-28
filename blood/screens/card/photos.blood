@@ -7,11 +7,46 @@ priv const PHOTO: (f32, f32) = (132.0, 96.0)
 /// How long a removed photo can be had back. Nothing has gone from the card until then.
 pub const PHOTO_UNDO_MS: i64 = 8_000
 
-/// The photos' files of the card on show, while the page is there. Each is a path in `photos_folder`.
+/// The photos' files of the card on show, while the page is there: local card photos in `photos_folder` and
+/// cached photos pulled from attached pull requests.
 priv fn Screen.photo_paths(s: Screen) -> Vec<str> {
     let .Some(k) = s.known else { return [] }
-    if s.photos_folder == "" { return [] }
-    [s.photo_path(one.value.file_name) for one in k.card.photos if is_file_name(one.value.file_name)]
+    let out: Vec<str> = []
+    if s.photos_folder != "" {
+        for one in k.card.photos {
+            if is_file_name(one.value.file_name) {
+                let path = s.photo_path(one.value.file_name)
+                if !out.contains(path) { out.push(path) }
+            }
+        }
+    }
+    for one in s.pull_photos_shown() {
+        if !out.contains(one.path) { out.push(one.path.clone()) }
+    }
+    out
+}
+
+/// Photos pulled from an attached pull request by the engine, shown read-only beside local photos.
+pub fn Screen.take_pull_photos(mut s: Screen, page: data.PullPhotosPage) {
+    if s.known.is_none() || !s.pulls.all.any({ p => data.pull_key(p.url) == data.pull_key(page.url) }) { return }
+    let key: str = data.pull_key(page.url)
+    if s.pull_photos.find({ one => data.pull_key(one.url) == key }) == .Some(page.clone()) { return }
+    s.pull_photos.retain({ one => data.pull_key(one.url) != key })
+    s.pull_photos.push(page.clone())
+    s.order_photos()
+}
+
+/// The PR photos to show on this card, ordered to match its pull requests list and deduplicated by path.
+fn Screen.pull_photos_shown(s: Screen) -> Vec<data.PullPhoto> {
+    let out: Vec<data.PullPhoto> = []
+    for p in s.pulls.all {
+        let key: str = data.pull_key(p.url)
+        let .Some(page) = s.pull_photos.find({ one => data.pull_key(one.url) == key }) else { continue }
+        for photo in page.photos {
+            if photo.path.starts_with("/") && !out.any({ seen => seen.path == photo.path }) { out.push(photo.clone()) }
+        }
+    }
+    out
 }
 
 priv fn Screen.photo_path(s: Screen, name: str) -> str { "${s.photos_folder}/$name" }
@@ -47,6 +82,9 @@ pub fn Screen.add_photos(mut s: Screen, card: base.Id<base.of.Card>, paths: [str
 fn Screen.opens_photo(mut s: Screen, k: Known, name: str) {
     if k.card.photos.any({ one => one.value.file_name == name }) && is_file_name(name) && s.photos_folder != "" { s.outs.push(.OpenPhoto { path: s.photo_path(name) }) }
 }
+fn Screen.opens_pull_photo(mut s: Screen, path: str) {
+    if s.pull_photos_shown().any({ one => one.path == path }) { s.outs.push(.OpenPhoto { path: path.clone() }) }
+}
 /// It goes from the page at once, and the engine hears of it when the time for "Undo" is over or the page goes. The app that ends before
 /// that keeps the photo. Another one meanwhile gives all of them the whole time again.
 fn Screen.removes_photo(mut s: Screen, k: Known, name: str, mut cmds: ui.Cmds<In>) {
@@ -70,12 +108,15 @@ fn Screen.pictured(mut s: Screen, path: str, image: Option<ui.ImageId>, w: f32, 
 
 /// What a screen reader and a tooltip call it.
 fn photo_name(photo: data.Photo, i: u64) -> str { if photo.name == "" { "Photo ${i + 1}" } else { photo.name.clone() } }
+fn pull_photo_name(photo: data.PullPhoto, i: u64) -> str { if photo.name == "" { "PR #${photo.pull_number} photo ${i + 1}" } else { photo.name.clone() } }
 
-/// The section with the photos, each with a button that removes it, and the one that adds more.
+/// The section with the photos: local ones with a remove button, PR ones read-only with their PR badge, and the button that adds more.
 fn draw_photos(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
     let photos: Vec<data.Photo> = s.photos_left(k)
+    let pr_photos: Vec<data.PullPhoto> = s.pull_photos_shown()
+    let total: u64 = photos.len() + pr_photos.len()
     v.row("head", ui.Box { align: .Center, gap: 6.0, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
-        v.text("name", if photos.is_empty() { "Photos" } else { "Photos (${photos.len()})" }, t.strong(mut v, .Meta, .TextDim))
+        v.text("name", if total == 0 { "Photos" } else { "Photos ($total)" }, t.strong(mut v, .Meta, .TextDim))
         v.space()
         if photos.len() < data.MOST_PHOTOS { kit.button(mut v, "add", "Add photo…", kit.ButtonLook { kind: .Bare, icon: "photo.badge.plus", tip: "Add photos from a file: PNG, JPEG, GIF, WebP or HEIC, up to ${data.MOST_PHOTO / 1_048_576} MB each" }, t, .AddPhotos) }
     }
@@ -85,7 +126,7 @@ fn draw_photos(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
             kit.button(mut v, "undo", "Undo", kit.ButtonLook { kind: .Bare, tip: "Put back what you just removed" }, t, .PhotosBack)
         }
     }
-    if photos.is_empty() {
+    if total == 0 {
         if !s.removed.is_empty() { return }
         v.text("none", "No photos yet. Add a screenshot, a sketch or a picture of the whiteboard.", t.words(mut v, .Meta, .TextFaint))
         return
@@ -97,28 +138,54 @@ fn draw_photos(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
         let by = std.num.min(std.num.min(most_w / std.num.max(w, 1.0), most_h / std.num.max(h, 1.0)), 1.0)
         sizes.push(((w * by).round(), (h * by).round()))
     }
+    for one in pr_photos {
+        let (w, h): (f32, f32) = if s.thumb(one.path) is .Some((_, w, h)) { (w, h) } else { (most_w, most_h) }
+        let by = std.num.min(std.num.min(most_w / std.num.max(w, 1.0), most_h / std.num.max(h, 1.0)), 1.0)
+        sizes.push(((w * by).round(), (h * by).round()))
+    }
     let widths: Vec<f32> = [one.0 for one in sizes]
     kit.flow(mut v, "photos", std.num.max(s.room - 8.0, most_w), 8.0, widths[..]) { mut v, i =>
-        let photo: data.Photo = photos[i].clone()
         let (w, h) = sizes[i]
-        let name = photo_name(photo, i)
-        v.stack("photo$i", ui.Box { w: kit.pt(w), h: kit.pt(h), style: v.style(ui.Style { radius: kit.RADIUS_MD, clip_children: true, bg: .Some(t.wash(0.05)), border_w: 1.0, border: .Some(t.color(.Hairline)) }) }) { mut v =>
-            kit.pressable(mut v, "Open $name", kit.RowLook { help: "Open it in Preview" }, t, .OpenPhoto { name: photo.file_name.clone() })
-            if s.thumb(s.photo_path(photo.file_name)) is .Some((image, _, _)) {
-                v.col("pixels", ui.Box { w: kit.pt(w), h: kit.pt(h) }) { mut v =>
-                    v.decorative()
-                    v.image("image", ui.Size { w, h }, image)
-                }
-            } else {
-                v.col("missing", ui.Box { w: kit.pt(w), h: kit.pt(h), align: .Center, justify: .Center }) { mut v =>
-                    v.decorative()
-                    kit.symbol(mut v, "icon", "photo", t.icon(.Body), t.color(.TextFaint))
+        if i < photos.len() {
+            let photo: data.Photo = photos[i].clone()
+            let name = photo_name(photo, i)
+            v.stack("photo$i", ui.Box { w: kit.pt(w), h: kit.pt(h), style: v.style(ui.Style { radius: kit.RADIUS_MD, clip_children: true, bg: .Some(t.wash(0.05)), border_w: 1.0, border: .Some(t.color(.Hairline)) }) }) { mut v =>
+                kit.pressable(mut v, "Open $name", kit.RowLook { help: "Open it in Preview" }, t, .OpenPhoto { name: photo.file_name.clone() })
+                draw_thumb(mut v, s.thumb(s.photo_path(photo.file_name)), w, h, t)
+                v.row("over", ui.Box { w: kit.pt(w), pad: ui.Insets.all(3.0) }) { mut v =>
+                    v.space()
+                    kit.icon_button(mut v, "remove", "Remove $name", "xmark.circle.fill", kit.ButtonLook {}, t, .RemovePhoto { name: photo.file_name.clone() })
                 }
             }
-            v.row("over", ui.Box { w: kit.pt(w), pad: ui.Insets.all(3.0) }) { mut v =>
-                v.space()
-                kit.icon_button(mut v, "remove", "Remove $name", "xmark.circle.fill", kit.ButtonLook {}, t, .RemovePhoto { name: photo.file_name.clone() })
+        } else {
+            let j: u64 = i - photos.len()
+            let pr: data.PullPhoto = pr_photos[j].clone()
+            let name = pull_photo_name(pr, j)
+            let from_where = if pr.from_comment { "PR #${pr.pull_number} comment" } else { "PR #${pr.pull_number}" }
+            v.stack("photo$i", ui.Box { w: kit.pt(w), h: kit.pt(h), style: v.style(ui.Style { radius: kit.RADIUS_MD, clip_children: true, bg: .Some(t.wash(0.05)), border_w: 1.0, border: .Some(t.color(.Hairline)) }) }) { mut v =>
+                kit.pressable(mut v, "Open $name ($from_where)", kit.RowLook { help: "From $from_where · Open in Preview" }, t, .OpenPullPhoto { path: pr.path.clone() })
+                draw_thumb(mut v, s.thumb(pr.path), w, h, t)
+                v.col("source", ui.Box { w: kit.pt(w), h: kit.pt(h), justify: .End, pad: ui.Insets.all(4.0) }) { mut v =>
+                    v.decorative()
+                    v.row("tag", ui.Box { pad: ui.Insets.xy(5.0, 1.0), style: v.style(ui.Style { bg: .Some(t.laid(t.shade(.Card), 0.85)), border_w: 1.0, border: .Some(t.color(.Hairline)), radius: kit.RADIUS_SM }) }) { mut v =>
+                        v.text("pr", "#${pr.pull_number}", t.words(mut v, .Micro, .Text))
+                    }
+                }
             }
+        }
+    }
+}
+
+priv fn draw_thumb(mut v: ui.View<In>, thumb: Option<(ui.ImageId, f32, f32)>, w: f32, h: f32, t: kit.Theme) {
+    if thumb is .Some((image, _, _)) {
+        v.col("pixels", ui.Box { w: kit.pt(w), h: kit.pt(h) }) { mut v =>
+            v.decorative()
+            v.image("image", ui.Size { w, h }, image)
+        }
+    } else {
+        v.col("missing", ui.Box { w: kit.pt(w), h: kit.pt(h), align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            kit.symbol(mut v, "icon", "photo", t.icon(.Body), t.color(.TextFaint))
         }
     }
 }

@@ -1,0 +1,352 @@
+/// Pulls photos from an attached pull request's description and comments, filters out emojis and badges,
+/// downloads and validates them via the guarded web client, and caches them in `renders/` for the card's page.
+namespace engine
+
+/// How long a pull request's photos stay cached in memory before re-reading from GitHub.
+const PULL_PHOTOS_FOR: base.Span = base.Span { ms: 300_000 }
+/// Most pull requests kept in the in-memory PR photo cache.
+const MOST_PULL_PHOTOS_CACHED: u64 = 50
+/// Most photos pulled from a single pull request.
+const MOST_PR_PHOTOS: u64 = 20
+/// Prefix of cached PR photos in `renders/`, so `clear_renders` sweeps old ones automatically.
+const PR_PHOTO_PREFIX: str = "pr-photo-"
+const PR_PHOTO_TIMEOUT_MS: u64 = 15_000
+/// Explicit HTML `width`/`height` at or below this (in px) is treated as an icon, emoji, or badge.
+const TINY_IMG_PX: u64 = 28
+const MAX_PHOTO_URL_LEN: u64 = 8_192
+
+struct CachedPullPhotos {
+    key: str
+    at: base.Moment
+    page: data.PullPhotosPage
+    is_old: bool = false
+}
+
+struct FoundImage {
+    url: str
+    alt: str
+    from_comment: bool
+}
+
+/// Keeps a pull request's fetched photos in memory, evicting the oldest once the cache is full.
+fn Owner.keep_pull_photos(mut o: Owner, url: str, page: data.PullPhotosPage, at: base.Moment) {
+    let key: str = data.pull_key(url)
+    o.pull_photos.retain({ one => one.key != key })
+    o.pull_photos.push(CachedPullPhotos { key, at, page: page.clone() })
+    while o.pull_photos.len() > MOST_PULL_PHOTOS_CACHED { let _ = o.pull_photos.try_remove(0) }
+}
+
+/// Fetches a pull request from GitHub, extracts photo URLs from its description and comments (ignoring
+/// emojis and badges), downloads and validates each image, and saves it into `renders/`.
+fn read_pull_photos(home: str, url: str) -> data.PullPhotosPage needs { outside.GitHub, outside.Web, Keeper, std.sys.Fs, std.sys.Random } fails { outside.Failed } {
+    let page: data.PullPage = outside.GitHub.open(url)?
+    let found: Vec<FoundImage> = extract_pull_images(page)
+    let out = data.PullPhotosPage { url: page.pull.url.clone(), number: page.pull.number }
+    if found.is_empty() { return out }
+    let folder: files.Folder = Keeper.folder(home, .Renders) catch {
+        data.Refused { why, .. } => fail outside.refused(why)
+    }
+    for img in found {
+        if out.photos.len() >= MOST_PR_PHOTOS { break }
+        let .Ok(got) = (try outside.Web.ask(outside.Request { url: img.url.clone(), guarded: .Some("image/"), timeout_ms: PR_PHOTO_TIMEOUT_MS, max_bytes: data.MOST_PHOTO, redirects: 3 })) else { continue }
+        if got.status < 200 || got.status > 299 { continue }
+        let .Ok(kind) = (try photo_kind(got.body)) else { continue }
+        let file_name: str = "$PR_PHOTO_PREFIX${content_hash(got.body)}.$kind"
+        let .Ok(path) = (try folder.path_of(file_name)) else { continue }
+        if out.photos.any({ one => one.path == path }) { continue }
+        if (try folder.save(file_name, got.body)).is_err() { continue }
+        let name: str = base.cut(photo_display_name(img.alt, img.url), 200)
+        out.photos.push(data.PullPhoto { path, name, pull_url: page.pull.url.clone(), pull_number: page.pull.number, from_comment: img.from_comment })
+    }
+    out
+}
+
+/// Extracts candidate photo URLs from a PR's description and comments, deduplicated by URL.
+fn extract_pull_images(page: data.PullPage) -> Vec<FoundImage> {
+    let out: Vec<FoundImage> = []
+    let seen: Set<str> = Set.new()
+    scan_images(page.text, false, mut out, mut seen)
+    for c in page.comments { scan_images(c.text, true, mut out, mut seen) }
+    out
+}
+
+/// Where a substring next appears, only advancing forward so adversarial input stays O(n).
+priv struct Forward { word: str, asked: bool = false, next: Option<u64> = .None }
+
+priv fn Forward.from(mut f: Forward, text: str, at: u64) -> Option<u64> {
+    if f.asked && (f.next ?? at) >= at { return f.next }
+    f.asked = true
+    let found: Option<u64> = try text[at..].find(f.word)
+    f.next = if found is .Some(more) { .Some(at + more) } else { .None }
+    f.next
+}
+
+priv fn find_in(text: str, what: str) -> Option<u64> {
+    let found: Option<u64> = try text.find(what)
+    found
+}
+
+/// Strips `<!-- ... -->` comments so commented-out template images are ignored.
+priv fn strip_html_comments(text: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    while find_in(text[from..], "<!--") is .Some(at) {
+        let .Some(len) = find_in(text[from + at..], "-->") else { break }
+        out.push(text[from..from + at])
+        from += at + len + 3
+    }
+    out.push(text[from..])
+    out
+}
+
+priv fn fence_mark(line: view str) -> Option<str> {
+    let bytes = std.bytes.of_str(line.to_owned())
+    if bytes.is_empty() || (bytes[0] != '`' && bytes[0] != '~') { return .None }
+    let at: u64 = 0
+    while at < bytes.len() && bytes[at] == bytes[0] { at += 1 }
+    if at >= 3 { .Some(line[..at].clone()) } else { .None }
+}
+
+priv fn scan_images(raw: str, from_comment: bool, mut out: Vec<FoundImage>, mut seen: Set<str>) {
+    if !raw.contains("![") && !raw.contains("<") { return }
+    let text = strip_html_comments(raw)
+    let bytes = std.bytes.of_str(text)
+    let (bracket, paren, tags, nl, tick) = (Forward { word: "]" }, Forward { word: ")" }, Forward { word: ">" }, Forward { word: "\n" }, Forward { word: "`" })
+    let useless_bracket: Option<u64> = .None
+    let fence: Option<str> = .None
+    let at_line: bool = true
+    let at: u64 = 0
+    while at < bytes.len() {
+        if at_line {
+            let line_end: u64 = nl.from(text, at) ?? bytes.len()
+            let s: u64 = at
+            while s < line_end && std.text.is_ascii_space(bytes[s]) { s += 1 }
+            if s < line_end && (bytes[s] == '`' || bytes[s] == '~') {
+                if fence_mark(text[s..line_end].trim_view()) is .Some(mark) {
+                    if fence is .Some(open) {
+                        if text[s..line_end].starts_with(open) { fence = .None }
+                    } else {
+                        fence = .Some(mark)
+                    }
+                    at = if line_end < bytes.len() { line_end + 1 } else { bytes.len() }
+                    continue
+                }
+            }
+            if fence.is_some() {
+                at = if line_end < bytes.len() { line_end + 1 } else { bytes.len() }
+                continue
+            }
+            at_line = false
+        }
+        if bytes[at] == '\n' {
+            at_line = true
+            at += 1
+            continue
+        }
+        if bytes[at] == '\\' {
+            at = std.num.min(at + 2, bytes.len())
+            continue
+        }
+        // Skip inline code spans so example markdown/HTML in backticks is ignored.
+        if bytes[at] == '`' {
+            let end_open: u64 = at
+            while end_open < bytes.len() && bytes[end_open] == '`' { end_open += 1 }
+            let run: u64 = end_open - at
+            if run == 1 {
+                if tick.from(text, end_open) is .Some(close) { at = close + 1; continue }
+            }
+            at = end_open
+            continue
+        }
+        // Markdown image: ![alt](url ...)
+        if bytes[at] == '!' && at + 1 < bytes.len() && bytes[at + 1] == '[' {
+            if bracket.from(text, at + 2) is .Some(close) && useless_bracket != .Some(close) {
+                if md_dest(text, bytes, close, mut paren) is .Some((url, end)) {
+                    let alt = text[at + 2..close].clone()
+                    record_image(url, alt, from_comment, mut out, mut seen)
+                    at = end
+                    continue
+                }
+                useless_bracket = .Some(close)
+            }
+        }
+        // HTML <img ...>
+        if html_img_end(text, bytes, at, mut tags) is .Some(end) {
+            let tag = text[at..end].clone()
+            if !is_ignored_img_tag(tag) {
+                if html_attr(tag, "src") is .Some(src) {
+                    let alt = html_attr(tag, "alt") ?? (html_attr(tag, "title") ?? "")
+                    record_image(decode_html_entities(src), decode_html_entities(alt), from_comment, mut out, mut seen)
+                }
+            }
+            at = end
+            continue
+        }
+        at += 1
+    }
+}
+
+priv fn record_image(raw_url: str, alt: str, from_comment: bool, mut out: Vec<FoundImage>, mut seen: Set<str>) {
+    let url = raw_url.trim()
+    if !is_photo_url(url) { return }
+    if !seen.insert(url.clone()) { return }
+    out.push(FoundImage { url, alt: alt.trim(), from_comment })
+}
+
+/// Parses `(url)` or `(<url> "title")` starting at `close` (`]`), returning `(url, index_after_close_paren)`.
+priv fn md_dest(text: str, bytes: Vec<u8>, close: u64, mut paren: Forward) -> Option<(str, u64)> {
+    if !text[close..].starts_with("](") { return .None }
+    let from: u64 = close + 2
+    while from < bytes.len() && std.text.is_ascii_space(bytes[from]) { from += 1 }
+    if from >= bytes.len() { return .None }
+    let angled: bool = bytes[from] == '<'
+    if angled { from += 1 }
+    let _ = paren.from(text, from)?
+    let to: u64 = from
+    let depth: u64 = 0
+    while to < bytes.len() {
+        let b: u8 = bytes[to]
+        if angled {
+            if b == '>' { break }
+            if b == '\n' || b == '\r' { return .None }
+            to += 1
+        } else {
+            if std.text.is_ascii_space(b) { break }
+            if b == '(' { depth += 1 }
+            else if b == ')' { if depth == 0 { break } else { depth -= 1 } }
+            to += 1
+        }
+    }
+    if to <= from { return .None }
+    let url = text[from..to].clone()
+    let end: u64 = paren.from(text, to)? + 1
+    .Some((url, end))
+}
+
+priv fn html_img_end(text: str, bytes: Vec<u8>, at: u64, mut tags: Forward) -> Option<u64> {
+    if bytes.len() - at < 6 || bytes[at] != '<' || !std.text.is_ascii_space(bytes[at + 4]) || !text.is_char_boundary(at + 4) || !std.text.eq_ignore_ascii_case(text[at..at + 4], "<img") { return .None }
+    .Some(tags.from(text, at)? + 1)
+}
+
+priv fn html_attr(tag: str, name: str) -> Option<str> {
+    let bytes = std.bytes.of_str(tag)
+    let at: u64 = 4
+    while at < bytes.len() {
+        while at < bytes.len() && (std.text.is_ascii_space(bytes[at]) || bytes[at] == '/') { at += 1 }
+        let start: u64 = at
+        while at < bytes.len() && bytes[at] != '=' && bytes[at] != '>' && !std.text.is_ascii_space(bytes[at]) { at += 1 }
+        let is_it: bool = std.text.eq_ignore_ascii_case(tag[start..at], name)
+        while at < bytes.len() && std.text.is_ascii_space(bytes[at]) { at += 1 }
+        if at >= bytes.len() || bytes[at] == '>' { return .None }
+        if bytes[at] != '=' { continue }
+        at += 1
+        while at < bytes.len() && std.text.is_ascii_space(bytes[at]) { at += 1 }
+        if at >= bytes.len() { return .None }
+        let quote: u8 = bytes[at]
+        let is_quoted: bool = quote == '"' || quote == '\''
+        if is_quoted { at += 1 }
+        let from: u64 = at
+        while at < bytes.len() && (if is_quoted { bytes[at] != quote } else { bytes[at] != '>' && !std.text.is_ascii_space(bytes[at]) }) { at += 1 }
+        if is_it { return .Some(tag[from..at].clone()) }
+        if is_quoted { at += 1 }
+    }
+    .None
+}
+
+priv fn decode_html_entities(s: str) -> str {
+    // "&amp;" last, so "&amp;lt;" becomes "&lt;".
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+}
+
+/// Ignores `<img class="emoji">` and tiny explicit icons (`width`/`height` <= 28px).
+priv fn is_ignored_img_tag(tag: str) -> bool {
+    if html_attr(tag, "class") is .Some(cls) {
+        if std.text.ascii_lower_str(cls).contains("emoji") { return true }
+    }
+    for attr in ["width", "height"] {
+        if html_attr(tag, attr) is .Some(val) {
+            if parse_px(val) is .Some(px) && px > 0 && px <= TINY_IMG_PX { return true }
+        }
+    }
+    false
+}
+
+priv fn parse_px(raw: str) -> Option<u64> {
+    let s = std.text.ascii_lower_str(raw.trim())
+    let s = s.strip_suffix("px") ?? s
+    if s.is_empty() || s.len() > 6 { return .None }
+    let out: u64 = 0
+    for b in std.bytes.of_str(s) {
+        if !std.text.is_ascii_digit(b) { return .None }
+        out = out * 10 + (b - '0').to_u64()
+    }
+    .Some(out)
+}
+
+/// Whether `raw` is an https image URL that is not an emoji, badge, avatar, video, or SVG.
+fn is_photo_url(raw: str) -> bool {
+    if raw.is_empty() || raw.len() > MAX_PHOTO_URL_LEN { return false }
+    let url = std.url.parse(raw) catch { std.Malformed { .. } => return false }
+    if url.scheme != "https" || url.host.is_empty() || !url.userinfo.is_empty() || url.port.is_some() { return false }
+    let host = std.text.ascii_lower_str(url.host)
+    let path = std.text.ascii_lower_str(url.path)
+    // Known badge, emoji, and avatar hosts.
+    for blocked in [
+        "img.shields.io", "shields.io", "badgen.net", "flat.badgen.net", "badge.fury.io"
+        "codecov.io", "coveralls.io", "travis-ci.org", "travis-ci.com", "circleci.com", "app.circleci.com"
+        "sonarcloud.io", "api.codacy.com", "david-dm.org", "snyk.io", "goreportcard.com", "komarev.com"
+        "avatars.githubusercontent.com", "twemoji.maxcdn.com", "deploy.workers.cloudflare.com"
+    ] {
+        if host == blocked { return false }
+    }
+    if (host == "github.githubassets.com" || host == "assets-cdn.github.com") && (path.contains("/emoji/") || path.contains("/icons/")) { return false }
+    if host == "cdn.jsdelivr.net" && path.contains("twemoji") { return false }
+    if host == "vercel.com" && (path == "/button" || path.starts_with("/api/www/avatar")) { return false }
+    if host == "github.com" {
+        if path.contains("/workflows/") || path.contains("/badge.svg") { return false }
+        // `https://github.com/<user>.png` is a GitHub avatar shorthand, not a PR photo.
+        let parts: Vec<str> = [p.clone() for p in path.split("/") if !p.is_empty()]
+        if parts.len() == 1 && (parts[0].ends_with(".png") || parts[0].ends_with(".jpg") || parts[0].ends_with(".jpeg")) { return false }
+    }
+    if path.contains("/badges/") || path.contains("/badge.") { return false }
+    // Skip non-raster formats (SVGs are mostly badges), favicons, videos, and documents.
+    for ext in [".svg", ".ico", ".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".pdf", ".mp3", ".wav"] {
+        if path.ends_with(ext) { return false }
+    }
+    true
+}
+
+/// Deterministic 128-bit hex hash of image bytes for deduplicating cached files in `renders/`.
+priv fn content_hash(bytes: Vec<u8>) -> str {
+    let h1: u64 = 14_695_981_039_346_656_037
+    let h2: u64 = 1_099_511_628_211
+    for b in bytes {
+        h1 = std.u64.wrapping_mul(h1 ^ b.to_u64(), 1_099_511_628_211)
+        h2 = std.u64.wrapping_mul(std.u64.wrapping_add(h2, b.to_u64() + 1), 6_364_136_223_846_793_005)
+    }
+    h1 = std.u64.wrapping_mul(h1 ^ bytes.len(), 1_099_511_628_211)
+    h2 = std.u64.wrapping_mul(h2 ^ bytes.len(), 6_364_136_223_846_793_005)
+    let raw: Vec<u8> = []
+    for v in [h1, h2] {
+        for shift in [56u64, 48, 40, 32, 24, 16, 8, 0] { raw.push(((v >> shift) & 255).to_u8()) }
+    }
+    std.text.to_hex(raw)
+}
+
+/// A clean label for a PR photo: alt text if given, otherwise a readable filename from the URL path.
+priv fn photo_display_name(alt: str, raw_url: str) -> str {
+    let clean_alt = base.in_a_line(alt)
+    if !clean_alt.is_empty() { return clean_alt }
+    let url = std.url.parse(raw_url) catch { std.Malformed { .. } => return "" }
+    let parts: Vec<str> = [p.clone() for p in url.path.split("/") if !p.is_empty()]
+    let .Some(last) = parts.get_cloned(parts.len().saturating_sub(1)) else { return "" }
+    // Skip bare opaque hashes or UUIDs (like GitHub user-attachments or camo URLs).
+    if is_opaque_id(last) { return "" }
+    base.in_a_line(last)
+}
+
+priv fn is_opaque_id(name: str) -> bool {
+    let bare = if find_in(name, ".") is .Some(dot) { name[..dot].clone() } else { name.clone() }
+    if bare.len() >= 32 && std.bytes.of_str(bare).all({ b => std.text.is_ascii_hexdigit(b) || b == '-' }) { return true }
+    false
+}

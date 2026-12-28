@@ -48,3 +48,30 @@ test "a card's photos are read small from the data folder, open in macOS, and mo
     r.hear(.Minute)
     assert r.photo_asks(mut ids).is_empty()
 }
+
+test "an open card reads photos from its attached pull requests, decodes and opens them in Preview, and drops them on close" {
+    let url = "https://github.com/acme/harbour/pull/14"
+    let cached = "/made-up/data/renders/pr-photo-a1b2.png"
+    let r = on_board()
+    r.a.window.card.screen.photos_folder = "/made-up/data/photos"
+    r.opens_card(21)
+    let page = page_of(21, "Paint the pier")
+    page.row.pulls = [data.Pull { checks: .Passing, number: 14, review: .None, state: .Open, title: "Pier paint", url: url.clone() }]
+    r.card(page)
+    assert r.a.window.reads.contains(.PullPhotos(url.clone()))
+    let ids: Map<str, u64> = Map.new()
+    let _ = r.photo_asks(mut ids)
+    r.gives(.PullPhotos(url.clone()), .Own(.PullPhotos(data.PullPhotosPage {
+        url: url.clone(), number: 14
+        photos: [data.PullPhoto { path: cached.clone(), name: "Pier after", pull_url: url.clone(), pull_number: 14 }]
+    })))
+    assert r.photo_asks(mut ids) == ["read $cached"]
+    let id = ids.get_cloned_str(cached) ?? 0
+    r.shell_says(.Picture { win: .Main, id, image: ui.ImageId { raw: 9 }, w: 200, h: 120, ms: 0 })
+    assert r.a.window.card.screen.thumb(cached) == .Some((ui.ImageId { raw: 9 }, 200.0, 120.0))
+    assert r.says("Photos (1)") && r.says("Open Pier after (PR #14)")
+    r.on_photos(.OpenPullPhoto { path: cached.clone() })
+    assert r.photo_asks(mut ids) == ["open $cached"]
+    r.press("Close panel")
+    assert r.photo_asks(mut ids).contains("drop $id") && !r.a.window.reads.contains(.PullPhotos(url))
+}

@@ -188,6 +188,22 @@ test "four pages are read at once, and what the user does never waits for them" 
     assert t.begin() is .Some(job) && job.lanes == ["${CHATS}0"] && t.begin().is_some() && t.begin().is_none()
 }
 
+priv layer NoKeeper: Keeper {
+    fn save(home: str, boards: json.Kept<data.Workspace>) -> Option<str> fails { data.Refused } { fail data.Refused { why: "No folder." } }
+    fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused } { fail data.Refused { why: "No folder." } }
+    fn folder(home: str, which: Which) -> files.Folder fails { data.Refused } { fail data.Refused { why: "No folder." } }
+    fn put(home: str, which: Which, name: str, bytes: [u8]) fails { data.Refused } { fail data.Refused { why: "No folder." } }
+    fn doc(home: str, key: str) -> Option<Vec<u8>> fails { data.Refused } { .None }
+    fn keep(home: str, changes: Vec<store.Change>) fails { data.Refused } {}
+    fn journal(home: str, boards: Vec<base.Id<base.of.Board>>, last: Option<u64>) -> Diaries { Diaries {} }
+    fn add_rows(home: str, rows: Vec<data.JournalEntry>) fails { data.Refused } {}
+    fn set_rows(home: str, journal: store.Journal, board: base.Id<base.of.Board>) fails { data.Refused } {}
+    fn words(home: str) -> str fails { data.Refused } { "" }
+    fn read(folder: files.Folder, name: str, most: u64) -> Option<Vec<u8>> fails { files.Failed } { .None }
+    fn append(folder: files.Folder, name: str, entry: str, most: u64) fails { files.Failed } {}
+    fn is_away(folder: files.Folder, name: str) -> bool fails { files.Failed } { false }
+}
+
 /// What came of it, and what was asked for it.
 fn far(what: data.Read, wants: Needed, move known: outside.Known, pages: Vec<(str, Vec<u8>)> = [], links: Vec<str> = []) -> (Result<data.Page, outside.Failed>, Vec<str>) {
     let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
@@ -201,7 +217,7 @@ fn far(what: data.Read, wants: Needed, move known: outside.Known, pages: Vec<(st
     defer Shared.release_mutex<outside.System>(move system)
     let follower: Shared<std.sync.Mutex<themes.Follower>> = Shared.new_mutex<themes.Follower>(themes.Follower.new(themes.theme_places("/me")))
     defer Shared.release_mutex<themes.Follower>(move follower)
-    provide { outside.FakeSystem(system) } { provide { InT3(follower), outside.FakeAgents(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), outside.FakeGrafana(state), Passed(state) } {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, outside.FakeSystem(system), NoKeeper } { provide { InT3(follower), outside.FakeAgents(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), outside.FakeGrafana(state), Passed(state) } {
         let came: Result<data.Page, outside.Failed> = try read_far(what, wants, Homes { home: "/me", claude: .Some("~/.other") })
         (came, Shared.with_mutex(state) { mut k => k.asked.clone() })
     } }

@@ -90,6 +90,8 @@ pub enum In {
     AddPhotos
     /// By the photo's `file_name`.
     OpenPhoto { name: str }
+    /// A photo pulled from an attached pull request, by its local cached path.
+    OpenPullPhoto { path: str }
     RemovePhoto { name: str }
     /// "Undo" for all that were removed and are still on the card, and the end of its time, of the removal with that number.
     PhotosBack
@@ -167,6 +169,8 @@ pub struct Screen {
     pub photos_folder: str = ""
     /// The photos on show, each with its pixels and size once the window has them.
     thumbs: Vec<(str, Option<(ui.ImageId, f32, f32)>)> = []
+    /// Photos pulled from attached pull requests, keyed by PR URL.
+    pull_photos: Vec<data.PullPhotosPage> = []
     /// The photos that the user removed while "Undo" can bring them back, by `file_name`, and how many times one was removed. Then those that
     /// the engine was told of, with the number of the command.
     removed: Vec<str> = []
@@ -237,6 +241,7 @@ pub fn Screen.show(mut s: Screen, page: data.CardPage, board: data.BoardPage, re
     s.removed.retain({ name => k.card.photos.any({ one => one.value.file_name == name }) })
     s.going.retain({ it => k.card.photos.any({ one => one.value.file_name == it.1 }) })
     s.pulls.take(page.row.pulls)
+    s.pull_photos.retain({ one => s.pulls.all.any({ p => data.pull_key(p.url) == data.pull_key(one.url) }) })
     let is_theirs = same && was is .Some(old) && old.thread() == k.thread()
     let (ask, kind): (str, data.RequestKind) = if !k.requests.is_empty() { (k.requests[0].id.clone(), k.requests[0].kind) } else if is_theirs && s.kind == .Question && k.waits() { (s.ask.clone(), .Question) } else { ("", .Question) }
     // Words for a secret are never an answer to anything else, whatever the request is called.
@@ -327,6 +332,7 @@ pub fn Screen.close(mut s: Screen, gone: bool) {
     s.order()
     s.known = .None
     s.removed = []
+    s.pull_photos = []
     s.title_was = .None
     s.order_photos()
     s.notes_open = false
@@ -528,6 +534,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         .NoteLink { url } => if base.is_web(url) { s.outs.push(.Page { url: url.clone() }) }
         .AddPhotos => s.outs.push(.Wish { card: k.card.id, wish: .Photos })
         .OpenPhoto { name } => s.opens_photo(k, name)
+        .OpenPullPhoto { path } => s.opens_pull_photo(path)
         .RemovePhoto { name } => s.removes_photo(k, name, mut cmds)
         .PhotosBack => s.removed = []
         .PhotosGo { n } => if n == s.removals { s.lets_photos_go(k) }

@@ -1,0 +1,114 @@
+/// Photos pulled from attached pull requests: markdown & HTML extraction, badge/emoji filtering, guarded download,
+/// deduplication, in-memory cache with invalidation, and `clear_renders` cleanup.
+namespace engine
+
+priv const PR_URL: str = "https://github.com/acme/garden/pull/42"
+
+priv fn pr_page(body: str, comments: Vec<str> = []) -> data.PullPage {
+    data.PullPage {
+        pull: data.Pull { checks: .Passing, number: 42, review: .None, state: .Open, title: "Add photos", url: PR_URL.clone() }
+        text: body.clone()
+        comments: [data.PullComment { by: "ann", text: text.clone() } for text in comments]
+    }
+}
+
+test "extract_pull_images pulls photos from PR description and comments while ignoring code, emojis, and badges" {
+    let body = r#"
+<!-- ![commented](https://example.com/commented.png) -->
+```md
+![in-fence](https://example.com/fence.png)
+<img src="https://example.com/fence-tag.png">
+```
+Inline `![in-code](https://example.com/inline.png)` stays ignored.
+
+[![CI](https://img.shields.io/badge/build-passing-green)](https://ci.example.com)
+![Coverage](https://codecov.io/gh/acme/garden/branch/main/graph/badge.svg)
+![Actions](https://github.com/acme/garden/actions/workflows/ci.yml/badge.svg)
+![Avatar](https://avatars.githubusercontent.com/u/1?v=4)
+![User](https://github.com/octocat.png?size=40)
+![Emoji](https://github.githubassets.com/images/icons/emoji/unicode/1f680.png)
+![Vector](https://example.com/logo.svg)
+![Clip](https://example.com/demo.mp4)
+<img class="emoji" src="https://example.com/smile.png" width="20">
+<img src="https://example.com/tiny-icon.png" width="16" height="16">
+
+![Before](https://private-user-images.githubusercontent.com/1/before.png?jwt=abc)
+<img width="800" alt="After &amp; verified" src="https://private-user-images.githubusercontent.com/1/after.png?jwt=def&amp;sig=1">
+"#
+    let comment1 = "Evidence:\n\n[![Card view](https://github.com/acme/garden/blob/clawban-assets/pr-42/card-1234.png?raw=true)](https://example.com/full)\n![Dup](https://private-user-images.githubusercontent.com/1/before.png?jwt=abc)"
+    let comment2 = "Inline screenshot: <img src='https://cdn.example.com/shots/modal.webp'>"
+    let found = extract_pull_images(pr_page(body, [comment1, comment2]))
+    assert found.len() == 4
+    assert found[0].url == "https://private-user-images.githubusercontent.com/1/before.png?jwt=abc" && found[0].alt == "Before" && !found[0].from_comment
+    assert found[1].url == "https://private-user-images.githubusercontent.com/1/after.png?jwt=def&sig=1" && found[1].alt == "After & verified" && !found[1].from_comment
+    assert found[2].url == "https://github.com/acme/garden/blob/clawban-assets/pr-42/card-1234.png?raw=true" && found[2].alt == "Card view" && found[2].from_comment
+    assert found[3].url == "https://cdn.example.com/shots/modal.webp" && found[3].alt == "" && found[3].from_comment
+}
+
+test "read_pull_photos downloads valid images, skips non-images and errors, deduplicates identical bytes, and saves into renders" {
+    provide { std.sys.Host, Plain } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "pr-photos")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home: str = dir.path().clone()
+        let jpg: Vec<u8> = [255, 216, 255, 224, 0, 16, 74, 70, 73, 70]
+        let page = pr_page(
+            "![Broken](https://example.com/missing.png)\n![SvgBadge](https://camo.githubusercontent.com/abcdef0123456789abcdef0123456789)\n![First](https://private-user-images.githubusercontent.com/1/a.png?jwt=1)",
+            ["![Same bytes new jwt](https://private-user-images.githubusercontent.com/1/a.png?jwt=2)\n![](https://example.com/shots/board.jpg)"]
+        )
+        let web: Vec<outside.Response> = [
+            picture(404, std.bytes.of_str("nope")),
+            picture(200, std.bytes.of_str("<svg xmlns=\"http://www.w3.org/2000/svg\"/>")),
+            picture(200, PNG[..].to_vec()),
+            picture(200, PNG[..].to_vec()),
+            picture(200, jpg)
+        ]
+        let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System { web })
+        defer Shared.release_mutex<outside.System>(move system)
+        let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { pulls: [page] })
+        defer Shared.release_mutex<outside.Known>(move known)
+        let got: data.PullPhotosPage = provide { outside.FakeSystem(system), outside.FakeGitHub(known) } {
+            read_pull_photos(home, PR_URL)?
+        }
+        assert got.url == PR_URL && got.number == 42 && got.photos.len() == 2
+        assert got.photos[0].name == "First" && !got.photos[0].from_comment && got.photos[0].path.ends_with(".png")
+        assert got.photos[1].name == "board.jpg" && got.photos[1].from_comment && got.photos[1].path.ends_with(".jpg")
+        assert std.sys.Fs.read(got.photos[0].path)? == PNG[..].to_vec()
+        assert std.sys.Fs.read(got.photos[1].path)? == jpg
+    }
+}
+
+test "Owner caches pull photos for 5 minutes and invalidates when Topic.Pull fires" {
+    provide { Lists } {
+        let o: Owner = opened("one")?
+        let what: data.Read = .PullPhotos(PR_URL.clone())
+        assert is_far(what) && o.wants(what, AT) == .Some(Needed { from: [o.home.clone()] })
+        let page = data.PullPhotosPage { url: PR_URL.clone(), number: 42, photos: [data.PullPhoto { path: "/tmp/p.png", name: "Shot", pull_url: PR_URL.clone(), pull_number: 42 }] }
+        o.keep_pull_photos(PR_URL, page, AT)
+        // Fresh within TTL: served from memory without another fetch.
+        assert o.wants(what, AT.plus(base.Span.minutes(4))).is_none()
+        assert o.read(what)? == .Own(.PullPhotos(page.clone()))
+        // Expired after TTL: wants a fresh fetch.
+        assert o.wants(what, AT.plus(base.Span.minutes(6))).is_some()
+        // Topic.Pull invalidates immediately even within TTL.
+        o.tell([.Pull(PR_URL.clone())])
+        assert o.wants(what, AT.plus(base.Span.minutes(1))).is_some()
+        // Non-web URL never triggers a fetch and reads empty.
+        assert o.wants(.PullPhotos("not-a-url"), AT).is_none()
+        assert o.read(.PullPhotos("not-a-url"))? == .Own(.PullPhotos(data.PullPhotosPage { url: "not-a-url", number: 0 }))
+    }
+}
+
+test "clear_renders sweeps cached PR photos older than a week" {
+    provide { std.sys.Host, Plain } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine-pr-clean")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (home, now): (str, base.Moment) = (dir.path().clone(), base.Moment.at(std.sys.Clock.wall()))
+        std.sys.Fs.make_dir_all("$home/renders")?
+        for name in ["pr-photo-a.png", "pr-photo-b.jpg", "pr-photo-c.webp", "other.png"] { std.sys.write_text("$home/renders/$name", "x")? }
+        clear_renders(home, base.Moment { ms: now.ms + 6 * 86_400_000 }, .None)
+        assert std.sys.Fs.list("$home/renders")?.len() == 4
+        clear_renders(home, base.Moment { ms: now.ms + 8 * 86_400_000 }, .None)
+        let left: Vec<str> = (std.sys.Fs.list("$home/renders") ?? []).map({ e => e.name.clone() })
+        assert left == ["other.png"]
+    }
+}

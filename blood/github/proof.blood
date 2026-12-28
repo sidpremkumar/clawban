@@ -113,15 +113,43 @@ fn with_signed(markdown: str, html: str) -> str {
     out
 }
 
-/// From where to where the addresses of the pictures are, both `![…](…)` and `<img src="…">`.
+/// From where to where the addresses of the pictures are, both `![…](…)` and `<img src="…">`. Fenced code blocks are skipped.
 priv fn pictures(text: str) -> Vec<(u64, u64)> {
     let out: Vec<(u64, u64)> = []
     let bytes = std.bytes.of_str(text)
-    let (bracket, paren, tags) = (Ahead { word: "]" }, Ahead { word: ")" }, Ahead { word: ">" })
+    let (bracket, paren, tags, nl) = (Ahead { word: "]" }, Ahead { word: ")" }, Ahead { word: ">" }, Ahead { word: "\n" })
     // The last bracket that no address follows. All that opened before it have the same end.
     let useless: Option<u64> = .None
+    let fence: Option<str> = .None
+    let at_line: bool = true
     let at: u64 = 0
     while at < bytes.len() {
+        if at_line {
+            let line_end: u64 = nl.from(text, at) ?? bytes.len()
+            let s: u64 = at
+            while s < line_end && std.text.is_ascii_space(bytes[s]) { s += 1 }
+            if s < line_end && (bytes[s] == '`' || bytes[s] == '~') {
+                if fence_of(text[s..line_end].trim()) is .Some(mark) {
+                    if fence is .Some(open) {
+                        if text[s..line_end].starts_with(open) { fence = .None }
+                    } else {
+                        fence = .Some(mark)
+                    }
+                    at = if line_end < bytes.len() { line_end + 1 } else { bytes.len() }
+                    continue
+                }
+            }
+            if fence.is_some() {
+                at = if line_end < bytes.len() { line_end + 1 } else { bytes.len() }
+                continue
+            }
+            at_line = false
+        }
+        if bytes[at] == '\n' {
+            at_line = true
+            at += 1
+            continue
+        }
         if bytes[at] == '!' && at + 1 < bytes.len() && bytes[at + 1] == '[' { if bracket.from(text, at) is .Some(close) { if useless != .Some(close) {
             if address_after(text, bytes, close, mut paren) is .Some((from, to)) {
                 out.push((from, to))
