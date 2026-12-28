@@ -70,8 +70,10 @@ begins from nothing. Where a job finds less room than it needs, `space.sh` first
 
 Keeping gets its turn: `slow.yml` keeps whenever what is kept is behind main's `blood/`, also while PRs' checks run or wait, and then waits for its
 place on the Mac as a PR's check does, and gives it to no one; only the slow steps after it give way. Once in 20 hours (`FRESH_HOURS`) `--keep`
-begins from nothing: so main has check, lint, the build and all tests from nothing at least once a day. Red then, what was kept is thrown away, and
-the checks begin from nothing until a run from nothing is green again. What a PR's check proved from a copy counts for the release check as well,
+begins from nothing, so main has check, lint, the build and all tests from nothing about once a day. That is not promised: it needs the Mac
+to run `slow.yml` (its clock asks every hour), and while main's head is red it waits for the next push. Red then, what was kept is thrown away, and
+the checks begin from nothing until a run from nothing is green again. When what is kept began from nothing 24 hours ago or more, or nothing is
+kept, every run of Release says so, as a warning ("The check from nothing doesn't keep up") and in its summary. What a PR's check proved from a copy counts for the release check as well,
 which leaves it out (below) and runs the rest from nothing; the beta itself `publish.sh` builds from nothing. The daily sanitizers run every test
 from nothing too.
 (Until 25 Dec 2026 PR checks kept their own databases of check, lint and the build; that was given up, as Blood 0.0.20 then could hang.)

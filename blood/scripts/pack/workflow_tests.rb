@@ -776,7 +776,11 @@ at_once do
           case "$*" in *workflows/#{file}/runs*) printf '%s' '#{JSON.dump(workflow_runs: runs || [])}' ;; *workflows/#{other}/runs*) printf '%s' '#{JSON.dump(workflow_runs: fresh)}' ;;
             *compare/#{"1" * 40}...#{"4" * 40}*) printf '%s' '#{JSON.dump(files: Array.new(changed) { |i| { filename: "blood/a#{i}.blood" } } + [{ filename: "docs/a.md" }, { filename: ".github/workflows/a.yml" }, { filename: "scripts/a.sh" }])}' ;; *) exit 8 ;; esac | jq -r "$jq"
         SH
-        env = { "PATH" => "#{dir}/bin:/usr/bin:/bin:#{File.dirname(`which jq`.strip)}", "CALLS" => "#{dir}/calls", "RUNNER_TEMP" => dir, "GITHUB_REPOSITORY" => "o/r", "GITHUB_SHA" => "4" * 40, "GITHUB_STEP_SUMMARY" => "#{dir}/summary" }
+        # Main's check from nothing is an hour old.
+        FileUtils.mkdir_p("#{dir}/home/Library/Caches/clawban-blood-kept/kept.1")
+        File.symlink("kept.1", "#{dir}/home/Library/Caches/clawban-blood-kept/now")
+        File.write("#{dir}/home/Library/Caches/clawban-blood-kept/kept.1/fresh", "#{Time.now.to_i - 3600}\n")
+        env = { "PATH" => "#{dir}/bin:/usr/bin:/bin:#{File.dirname(`which jq`.strip)}", "CALLS" => "#{dir}/calls", "RUNNER_TEMP" => dir, "HOME" => "#{dir}/home", "GITHUB_REPOSITORY" => "o/r", "GITHUB_SHA" => "4" * 40, "GITHUB_STEP_SUMMARY" => "#{dir}/summary" }
         said, done = Open3.capture2e(env, "/bin/bash", "-e", "-c", keeps["run"], unsetenv_others: true)
         summary = File.exist?("#{dir}/summary") ? File.read(dir + "/summary") : ""
         ok("  #{file}, its last result #{what}: #{says ? "a warning, and the summary says so" : "nothing is said"}", done.success? &&
@@ -784,6 +788,40 @@ at_once do
       end
     end
   end
+end
+
+# Release's summary names main's check from nothing when it is over a day old, or nothing of it is kept.
+at_once do
+  keeps = FLOW["jobs"]["check"]["steps"].find { |one| one["name"] == "Whether the slow steps keep up" }
+  fresh = [{ head_sha: "1" * 40, conclusion: "success", updated_at: (Time.now.utc - 3600).strftime("%Y-%m-%dT%H:%M:%SZ") }]
+  { "an hour old" => [1, nil], "25 hours old" => [25, "Main's check from nothing last began 25 hours ago"],
+    "never green, or thrown away" => [nil, "Nothing of main's check from nothing is kept on this Mac: its last run was red, or none has been green yet"] }.each do |what, (hours, says)|
+    Dir.mktmpdir("fresh") do |dir|
+      if hours
+        FileUtils.mkdir_p("#{dir}/home/Library/Caches/clawban-blood-kept/kept.1")
+        File.symlink("kept.1", "#{dir}/home/Library/Caches/clawban-blood-kept/now")
+        File.write("#{dir}/home/Library/Caches/clawban-blood-kept/kept.1/fresh", "#{Time.now.to_i - hours * 3600 - 60}\n")
+      end
+      stand_in("#{dir}/bin/gh", "gh", <<~SH)
+        for ((i = 1; i <= $#; i++)); do [ "${!i}" != --jq ] || { i=$((i + 1)); jq="${!i}"; }; done
+        case "$*" in *workflows/*/runs*) printf '%s' '#{JSON.dump(workflow_runs: fresh)}' ;; *) exit 8 ;; esac | jq -r "$jq"
+      SH
+      env = { "PATH" => "#{dir}/bin:/usr/bin:/bin:#{File.dirname(`which jq`.strip)}", "CALLS" => "#{dir}/calls", "RUNNER_TEMP" => dir, "HOME" => "#{dir}/home", "GITHUB_REPOSITORY" => "o/r", "GITHUB_SHA" => "4" * 40, "GITHUB_STEP_SUMMARY" => "#{dir}/summary" }
+      said, done = Open3.capture2e(env, "/bin/bash", "-e", "-c", keeps["run"], unsetenv_others: true)
+      ok("release.yml: main's check from nothing #{what}: #{says ? "a warning" : "nothing is said"}", done.success? &&
+         (says ? said.include?("::warning title=The check from nothing doesn't keep up::#{says}") && said.scan("::warning").size == 1 : !said.include?("::warning")), said)
+    end
+  end
+end
+
+# The beta is built from nothing: nothing that the job that publishes runs, and no script of the build, takes from the kept database, and the
+# release's check doesn't either.
+at_once do
+  release = FLOW["jobs"]["release"]
+  scripts = Dir[*%w[blood/pack/* scripts/ci-*-plan.sh blood/scripts/pack/signed.sh].map { |one| "#{ROOT}/#{one}" }].select { |one| File.file?(one) && File.binread(one).match?(/clawban-blood-kept|kept take|kept\(/n) && !one.end_with?("/toolchain.sh") }
+  check = File.read("#{ROOT}/blood/scripts/check.sh")
+  ok("the job that publishes and the scripts that build the beta know nothing of the kept database, and check.sh --release takes none",
+     !release.to_s.match?(/kept/i) && scripts.empty? && check.match?(/^case "\$\{1:-\}" in --all \| --release \| --sanitizers \| --slow\) ;; \*\) took="\$\(scripts\/facts\.py kept take/), scripts)
 end
 
 # Copies of the older app that come late still get the build that their last signed file names, by its address.
