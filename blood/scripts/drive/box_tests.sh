@@ -28,13 +28,28 @@ made() {
         place) build -Wl,-sectcreate,__TEXT,__info_plist,build/drive/place.plist scripts/drive/place_tests.m $native/app.m $native/voice.m -o build/drive/place_tests ;;
     esac
 }
+# A program built before from the same files, flags and clang, by any check, is taken from KEPT as it is: a hard link, so that macOS, which looks
+# through each new program at its first start, doesn't again. Its key has all of shell/native, still.h, its own tests, how it is built and all that
+# clang says of itself (version, SDK, target). place has this run's id in it, so it is always built. Used ones stay for 7 days.
+kept="${CLAWBAN_BOX_KEPT:-$HOME/Library/Caches/clawban-blood-kept/box}"
+world="$(clang --version 2>&1; clang -### -x c -c /dev/null 2>&1)" || world=""
+key() { { echo "box 1 $1"; echo "$world"; declare -f build made; echo "$frameworks"; cat "scripts/drive/$1_tests.m" scripts/drive/still.h; for f in $native/*; do echo "$f"; cat "$f"; done; } | shasum -a 256 | cut -c1-64; }
+got() {
+    local key at
+    if [ "$1" = place ] || [ -z "$world" ] || ! mkdir -p "$kept" 2>/dev/null; then made "$1"; return; fi
+    key="$(key "$1")" at="$kept/$1-$key"
+    if [ -f "$at" ] && ln -f "$at" "build/drive/$1_tests" 2>/dev/null; then touch "$at"; echo "$1: as built before" >&2; return 0; fi
+    made "$1" || return
+    cp -c "build/drive/$1_tests" "$at.$$" 2>/dev/null && mv -f "$at.$$" "$at" || rm -f "$at.$$"
+}
+[ ! -d "$kept" ] || find "$kept" -type f -mtime +7 -delete 2>/dev/null || true
 # With an id of this run's, for its settings are its own, also beside another check's. They go at its end.
 place="dev.clawban.blood.place-tests.$$"
 echo "<plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>$place</string></dict></plist>" >build/drive/place.plist
 # The four with WebKit and all of the shell one after the other, as before; each of the others beside them.
 pids=() webkit=()
-for one in $wanted; do case "$one" in lift | playhead | recess | seam) webkit+=("$one") ;; *) made "$one" & pids+=($!) ;; esac; done
-for one in ${webkit[@]+"${webkit[@]}"}; do made "$one"; done
+for one in $wanted; do case "$one" in lift | playhead | recess | seam) webkit+=("$one") ;; *) got "$one" & pids+=($!) ;; esac; done
+for one in ${webkit[@]+"${webkit[@]}"}; do got "$one"; done
 for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid"; done
 failed=0 late=0; export LEFT_OUT; LEFT_OUT="$(scripts/facts.py left_out box)"
 slow=""

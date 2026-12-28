@@ -8,6 +8,8 @@ free() { df -Pk "$(dirname "$0")" | awk 'NR == 2 { print $4 }'; }
 free="$(free)"
 [[ "$free" =~ ^[0-9]+$ ]] || { echo "::error::How much room is free on this Mac can't be read. This run ends here, and nothing was uploaded."; exit 1; }
 if [ "$free" -lt $((needs * 1048576)) ] && [ -n "$(find "$kept" -mindepth 1 -maxdepth 1 ! -name lock 2>/dev/null)" ]; then
+    # Some folders of what Blood fetched can't be written, and rm can't empty those.
+    find "$kept" -mindepth 1 -maxdepth 1 ! -name lock -exec chmod -R u+w {} + 2>/dev/null
     find "$kept" -mindepth 1 -maxdepth 1 ! -name lock -exec rm -rf {} +
     echo "gave up what main's check kept for PRs, as only $((free / 1048576)) GB were free"
     free="$(free)"
