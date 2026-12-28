@@ -479,14 +479,19 @@ sys.exit(0 if mf and not has_bogus and "commit-s6-v1" in snaps else 1)'
             }
             if until_so learn_merged; then
                 ok "AC-6 guarded Merge Proven promoted only Proven facts to main (excluded /api/does-not-exist) and pinned commit-s6-v1"
-                # Export optional Clean .clawban/workshop.json BEFORE mutating server.py so facts are Proven.
+                # Export Clean proven routes into Clawban's data folder (never creating <repo>/.clawban/) BEFORE mutating server.py so facts are Proven.
                 say_app '{"Workshop":{"0":{"ExportLearnRecipe":{}}}}' >/dev/null
-                exported_ok() { [ -s "$WORK_DIR/.clawban/workshop.json" ]; }
+                exported_path() {
+                    say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["learn"].get("exported_recipe",""))'
+                }
+                exported_ok() { local p; p="$(exported_path)"; [ -n "$p" ] && [ -s "$p" ]; }
                 if until_so exported_ok; then
-                    exp_bad="$(python3 -c 'import pathlib,sys; t=pathlib.Path(sys.argv[1]).read_text(); print("ok" if "/api/health" in t and "/api/does-not-exist" not in t and "alice" in t else "bad")' "$WORK_DIR/.clawban/workshop.json")"
-                    is "AC-6 exported Clean .clawban/workshop.json (Proven routes only, 0 Failed)" "$exp_bad" "ok"
+                    exp_path="$(exported_path)"
+                    exp_bad="$(python3 -c 'import pathlib,sys; t=pathlib.Path(sys.argv[1]).read_text(); print("ok" if "/api/health" in t and "/api/does-not-exist" not in t and "alice" in t else "bad")' "$exp_path")"
+                    is "AC-6 exported Clean route facts (Proven routes only, 0 Failed)" "$exp_bad" "ok"
+                    if [ -e "$WORK_DIR/.clawban" ]; then no "AC-6 export dirtied target repo with .clawban/"; else ok "AC-6 export kept target repo free of .clawban/"; fi
                 else
-                    no "AC-6 did not export .clawban/workshop.json"
+                    no "AC-6 did not export Clean route facts"
                 fi
 
                 # File-drift staleness: mutate server.py -> Proven flips to Stale!

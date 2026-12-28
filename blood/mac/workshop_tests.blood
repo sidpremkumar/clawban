@@ -391,12 +391,12 @@ test "No blind python3 server.py fallback: missing recipe surfaces plain-English
         assert r.a.sync_workshop(.Some(host))
         r.hear(.WorkshopTick)
         assert r.a.window.workshop.screen.missing_recipe_repo == empty_repo
-        // One notice says it, with what to do, and no second one in red below.
-        assert r.says("Clawban doesn't know how to start") && r.a.window.workshop.screen.url_error == ""
+        // One notice says it, with what to do (pointing at process-compose.yaml), and no second one in red below.
+        assert r.says("Clawban doesn't know how to start") && r.says("process-compose.yaml") && !r.says(".clawban/workshop.json") && r.a.window.workshop.screen.url_error == ""
         assert !r.a.window.orders.any({ o => o is .Workshop(.BootWorld { .. }) })
         assert r.a.window.workshop.screen.pending_approval.is_none()
 
-        // Now add `.clawban/workshop.json` -> loads recipe cleanly without python3 fallback!
+        // Legacy `.clawban/workshop.json` still loads cleanly as fallback without python3 fallback!
         let dot_clawban = std.path.join(empty_repo, ".clawban")
         std.sys.Fs.make_dir_all(dot_clawban)?
         std.sys.write_text(std.path.join(dot_clawban, "workshop.json"), "{\"steps\":[{\"name\":\"app\",\"command\":\"/bin/echo\",\"args\":[\"ready\"],\"cwd\":\"\",\"ready_path\":\"/\"}]}")?
@@ -404,6 +404,12 @@ test "No blind python3 server.py fallback: missing recipe surfaces plain-English
         assert r.a.sync_workshop(.Some(host))
         assert r.a.window.workshop.screen.missing_recipe_repo.is_empty()
         assert r.a.window.workshop.screen.pending_approval is .Some(ap) && ap.commands.len() == 1 && ap.commands[0].command == "/bin/echo"
+
+        // Primary `process-compose.yaml` (including native desktop `app` with `availability.exit_on_end: true`) takes precedence.
+        std.sys.write_text(std.path.join(empty_repo, "process-compose.yaml"), "processes:\n  app:\n    command: /bin/echo native\n    availability:\n      exit_on_end: true\n")?
+        r.a.window.workshop.screen.outs.push(.LoadRepoRecipe { repo: empty_repo.clone() })
+        assert r.a.sync_workshop(.Some(host))
+        assert r.a.window.workshop.screen.pending_approval is .Some(ap2) && ap2.commands.len() == 1 && ap2.commands[0].kind == .Some(.App)
         shell.Stages.close_all()
     }
 }

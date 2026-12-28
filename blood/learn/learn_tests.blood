@@ -6,7 +6,7 @@
 /// 4. Guarded merge (`--if-head --if-source`): rejects stale heads, promotes ONLY `Proven` facts to `main`,
 ///    never promotes `/api/does-not-exist`, pins ~4.5 KiB commit snapshot, and answers historical time-travel queries after `main` edits.
 /// 5. File-drift staleness: mutating `server.py` flips affected `Proven` facts to `Stale`.
-/// 6. Optional `.clawban/workshop.json` Clean export: 0 PII/secret bytes, 0 `Failed` routes.
+/// 6. Clean route export into Clawban's data folder (0 PII/secret bytes, 0 `Failed` routes, never creating `<repo>/.clawban/`).
 namespace learn
 
 priv fn file_exists(path: str) -> bool needs { std.sys.Fs } {
@@ -314,8 +314,10 @@ test "end-to-end live probe on workshop-demo rejects /api/does-not-exist, guarde
             let main_health_stale = graph.Graph.get_fact(fact_clean_id(scrambler, repo, "route:GET:/api/health"), main_b)? ?? ""
             assert main_health_stale.contains("\"event\":\"learn.stale\"")
 
-            // 6. Optional `.clawban/workshop.json` Clean export: 0 PII/secret bytes, 0 Failed routes!
-            let exported_path = export_recipe(repo, "commit-$sha-elena@clinic.example-super-secret-learn-token-999", merged, redactor)?
+            // 6. Clean route export into Clawban's data folder: 0 PII/secret bytes, 0 Failed routes, never creates `<repo>/.clawban/`!
+            let exported_path = export_recipe(repo, "commit-$sha-elena@clinic.example-super-secret-learn-token-999", merged, redactor, [], folder.place().to_owned())?
+            assert outside.is_below(exported_path, folder.place())
+            assert (try std.sys.Fs.exists(std.path.join(repo, ".clawban"))) == .Ok(false)
             let exported_bytes = std.sys.Fs.read(exported_path)?
             let exported_text = std.text.from_utf8_lossy(exported_bytes)
             assert exported_text.contains("\"/api/health\"") && exported_text.contains("\"alice\"")
@@ -401,23 +403,33 @@ test "Repo Learn and FsOthers block symlink escape in discovery, .git/HEAD refs,
         assert sha == "unknown"
         assert !facts.any({ f => f.route == "/leaked-secret" || f.source_file == "server.py" })
 
-        // 3. Symlinked .clawban directory OR symlinked .clawban/workshop.json must fail export with 0 writes to host files.
+        // 3. Symlinked .clawban directory, symlinked .clawban/workshop.json, empty export_root, OR symlinked export dir must fail closed with 0 writes to host files.
         let redactor = keys.Redactor.new()
+        let data_root = dir.join("clawban-data")?
+        std.sys.Fs.make_dir_all(data_root)?
         let proven: Vec<data.LearnFact> = [data.LearnFact { key: "route:GET:/ok", kind: "route", method: "GET", route: "/ok", status: .Proven { when: "now", evidence: "ok" }, http_status: 200 }]
-        std.sys.Fs.symlink(outside_dir, std.path.join(repo, ".clawban"))?
+        // Without a data folder and without an existing .clawban/workshop.json, refuse rather than dirtying the repo.
         assert (try export_recipe(repo, "abc12345", proven, redactor)) is .Err(LearnError { code: "ERR_EXPORT", .. })
+        assert (try std.sys.Fs.exists(std.path.join(repo, ".clawban"))) == .Ok(false)
+
+        std.sys.Fs.symlink(outside_dir, std.path.join(repo, ".clawban"))?
+        assert (try export_recipe(repo, "abc12345", proven, redactor, [], data_root)) is .Err(LearnError { code: "ERR_EXPORT", .. })
         assert (try std.sys.Fs.exists(std.path.join(outside_dir, "workshop.json"))) == .Ok(false)
 
         std.sys.Fs.remove(std.path.join(repo, ".clawban"))?
         std.sys.Fs.make_dir_all(std.path.join(repo, ".clawban"))?
         std.sys.Fs.symlink(zshrc, std.path.join(repo, ".clawban/workshop.json"))?
-        assert (try export_recipe(repo, "abc12345", proven, redactor)) is .Err(LearnError { code: "ERR_EXPORT", .. })
+        assert (try export_recipe(repo, "abc12345", proven, redactor, [], data_root)) is .Err(LearnError { code: "ERR_EXPORT", .. })
         assert std.sys.Fs.read_text(zshrc)? == "ORIGINAL-ZSHRC-SENTINEL\n"
+
+        std.sys.Fs.remove(std.path.join(repo, ".clawban/workshop.json"))?
+        std.sys.Fs.symlink(outside_dir, std.path.join(data_root, "exports"))?
+        assert (try export_recipe(repo, "abc12345", proven, redactor, [], data_root)) is .Err(LearnError { code: "ERR_EXPORT", .. })
     }
 }
 
 test "export_recipe keeps the boot steps that .clawban/workshop.json already has, and leaves a file it can't read as it is" {
-    provide { std.sys.Host, FsOthers } {
+    provide { std.sys.Host, outside.CommonCrypto, outside.AppleHashes, FsOthers } {
         let dir = std.r#test.TempDir.with_prefix("learn-kept-steps")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let repo = dir.join("repo")?

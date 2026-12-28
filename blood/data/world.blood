@@ -143,7 +143,7 @@ pub fn recipe_problem(steps: Vec<BootStep>) -> Option<str> {
             if !primary.is_empty() { return .Some("Boot steps '$primary' and '$name' are both marked primary. Mark one.") }
             primary = name.clone()
         }
-        if !is_server { continue }
+        if !is_server && !is_app_step(steps, i) { continue }
         let key = step_port_var(name)
         if ports.any({ p => p.0 == key }) { return .Some("Two server steps share the port variable $key. Rename '$name'.") }
         ports.push((key, 0))

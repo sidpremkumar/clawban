@@ -1,6 +1,6 @@
 /// Pass 2/3 Clawban live route & persona probing through the S4 front door,
 /// guarded `--if-head --if-source` promotion of `Proven` facts onto `main` + commit snapshots,
-/// file-hash staleness tracking, and Clean `.clawban/workshop.json` portable recipe export.
+/// file-hash staleness tracking, and Clean portable route export (into Clawban's data folder, or in-place for legacy `.clawban/workshop.json`).
 namespace learn
 
 @derive(Eq, Show)
@@ -225,10 +225,11 @@ priv fn with_boot_steps(fresh: str, before: [u8]) -> str fails { LearnError } {
     whole
 }
 
-/// Exports ONLY `Clean` / `Proven` facts to `<repo>/.clawban/workshop.json` (0 PII/secret bytes, 0 `Failed` routes).
-/// Boot steps that the file already has stay in it. One without any gets `steps`, which the user approved and which booted.
-pub fn export_recipe(repo: str, commit_sha: str, facts: Vec<data.LearnFact>, redactor: keys.Redactor, steps: Vec<data.BootStep> = []) -> str
-    needs { outside.Others } fails { LearnError } {
+/// Exports ONLY `Clean` / `Proven` facts (0 PII/secret bytes, 0 `Failed` routes).
+/// If `<repo>/.clawban/workshop.json` already exists as a regular file, updates it in place while keeping its existing boot steps.
+/// Otherwise writes to `<export_root>/exports/<repo-hash>.json` inside Clawban's own data folder so target repositories are never dirtied with `.clawban/`.
+pub fn export_recipe(repo: str, commit_sha: str, facts: Vec<data.LearnFact>, redactor: keys.Redactor, steps: Vec<data.BootStep> = [], export_root: str = "") -> str
+    needs { outside.Others, outside.Hashes } fails { LearnError } {
     let (routes, personas): (Vec<ExportedRoute>, Vec<str>) = ([], [])
     for f in facts {
         if !(f.status is .Proven { .. }) { continue }
@@ -240,13 +241,23 @@ pub fn export_recipe(repo: str, commit_sha: str, facts: Vec<data.LearnFact>, red
         }
     }
     let fresh = std.json.encode<PortableRecipe>(PortableRecipe { commit_sha: redact.strip_secrets_and_pii(commit_sha, redactor), personas, routes, steps: steps.clone() })
-    let dir = std.path.join(repo, ".clawban")
-    let target = std.path.join(dir, "workshop.json")
-    if !outside.is_below(dir, repo) || !outside.is_below(target, dir) { fail err("ERR_EXPORT", "export path escapes repository root") }
-    outside.Others.make_folder(dir, repo) catch { e => fail err("ERR_EXPORT", e.why) }
-    let prev_part = outside.Others.part(target, repo, 0, 1_048_576) catch { e => fail err("ERR_EXPORT", e.why) }
-    let prev: Option<Vec<u8>> = prev_part.map({ move p => p.bytes })
-    let whole = if prev is .Some(before) { with_boot_steps(fresh, before.view_of())? } else { fresh }
-    outside.Others.save_unlinked(target, prev, std.bytes.of_str(whole)) catch { e => fail err("ERR_EXPORT", e.why) }
-    target
+    let repo_dir = std.path.join(repo, ".clawban")
+    let repo_target = std.path.join(repo_dir, "workshop.json")
+    if !outside.is_below(repo_dir, repo) || !outside.is_below(repo_target, repo_dir) { fail err("ERR_EXPORT", "export path escapes repository root") }
+    let prev_part = outside.Others.part(repo_target, repo, 0, 1_048_576) catch { e => fail err("ERR_EXPORT", e.why) }
+    if prev_part is .Some(part) {
+        let whole = with_boot_steps(fresh, part.bytes.view_of())?
+        outside.Others.save_unlinked(repo_target, .Some(part.bytes), std.bytes.of_str(whole)) catch { e => fail err("ERR_EXPORT", e.why) }
+        return repo_target
+    }
+    if export_root.is_empty() {
+        fail err("ERR_EXPORT", "no Clawban data folder configured; refusing to create .clawban/ in repository")
+    }
+    let out_dir = std.path.join(export_root, "exports")
+    let out_target = std.path.join(out_dir, "${hash_bytes(std.bytes.of_str(repo))}.json")
+    if !outside.is_below(out_dir, export_root) || !outside.is_below(out_target, out_dir) { fail err("ERR_EXPORT", "export path escapes Clawban data folder") }
+    outside.Others.make_folder(out_dir, export_root) catch { e => fail err("ERR_EXPORT", e.why) }
+    let prev_out = outside.Others.part(out_target, export_root, 0, 1_048_576) catch { e => fail err("ERR_EXPORT", e.why) }
+    outside.Others.save_unlinked(out_target, prev_out.map({ move p => p.bytes }), std.bytes.of_str(fresh)) catch { e => fail err("ERR_EXPORT", e.why) }
+    out_target
 }

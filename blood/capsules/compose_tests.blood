@@ -155,3 +155,74 @@ test "load_repo_boot_recipe takes process-compose.yaml first, and the JSON recip
         assert load_repo_boot_recipe(short) is .Err(why) && why.contains("invalid 'process-compose.yaml'")
     }
 }
+
+const NATIVE_APP: str = r#"version: "0.5"
+is_strict: true
+processes:
+  pack:
+    command: /bin/bash pack/pack.sh build/workshop/App.app
+    working_dir: blood
+    environment:
+      - PACK_ID=dev.example.workshop
+  app:
+    command: exec build/workshop/App.app/Contents/MacOS/app --data "$$PWD/build/workshop"
+    working_dir: blood
+    depends_on:
+      pack: { condition: process_completed_successfully }
+    availability:
+      restart: "no"
+      exit_on_end: true
+"#
+
+test "a native desktop app in process-compose.yaml uses process 'app' with availability.exit_on_end: true" {
+    let .Ok(.Some(steps)) = compose_steps(NATIVE_APP) else { assert false; return }
+    assert steps == [
+        data.BootStep {
+            name: "pack", command: "/bin/bash", args: ["-c", "/bin/bash pack/pack.sh build/workshop/App.app"], cwd: "blood"
+            env: [data.EnvVar { key: "PACK_ID", value: "dev.example.workshop" }], kind: .Some(.Command)
+        }
+        data.BootStep {
+            name: "app", command: "/bin/bash", args: ["-c", "exec build/workshop/App.app/Contents/MacOS/app --data \"$$PWD/build/workshop\""]
+            cwd: "blood", depends_on: ["pack"], primary: false, kind: .Some(.App)
+        }
+    ]
+    assert validate_boot_steps(steps, "/tmp/clawban-workshop/wt") is .Ok(ordered) && ordered.len() == 2
+    assert data.page_step(steps).is_none() && data.is_app_step(steps, 1)
+
+    // An `app` process may also carry an http_get readiness_probe (e.g. Electron/desktop local health port).
+    let probed_app = r#"version: "0.5"
+processes:
+  app:
+    command: ./desktop --port ${STEP_APP_PORT:-19000}
+    environment:
+      - PORT=${STEP_APP_PORT:-19000}
+    availability: { exit_on_end: true }
+    readiness_probe:
+      http_get: { host: 127.0.0.1, path: /up, port: "${STEP_APP_PORT:-19000}" }
+"#
+    let .Ok(.Some(psteps)) = compose_steps(probed_app) else { assert false; return }
+    assert psteps.len() == 1 && psteps[0].kind == .Some(.App) && !psteps[0].primary && psteps[0].ready_path == "/up" && psteps[0].env.is_empty()
+    assert validate_boot_steps(psteps, "/tmp/clawban-workshop/wt") is .Ok(_)
+
+    // A generic `app` process WITHOUT `exit_on_end: true` (e.g. rails server in a non-Workshop file) is ignored so legacy fallback keeps working.
+    assert compose_steps("processes:\n  app:\n    command: rails server\n") == .Ok(.None)
+
+    // Invalid exit_on_end usages are refused with clear explanations.
+    assert compose_steps(WEB_AND_API.replace("    env_file: a.env\n", "    env_file: a.env\n    availability: { exit_on_end: true }\n")) is .Err(why) && why.contains("only follows on a native app process named 'app'")
+    assert compose_steps(NATIVE_APP.replace("exit_on_end: true", "exit_on_end: maybe")) is .Err(why) && why.contains("isn't true or false")
+    let dep_on_app = "$NATIVE_APP  after:\n    command: echo hi\n    depends_on:\n      app: { condition: process_completed_successfully }\n    readiness_probe:\n      http_get: { host: 127.0.0.1, path: /, port: \"$${STEP_AFTER_PORT:-19001}\" }\n"
+    assert compose_steps(dep_on_app) is .Err(why) && why.contains("can't depend on native app 'app'")
+
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("compose-native-app")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let repo = dir.join("repo")?
+        std.sys.Fs.make_dir_all(std.path.join(repo, ".clawban"))?
+        std.sys.write_text(std.path.join(repo, ".clawban/workshop.json"), r#"{"steps":[{"name":"legacy","command":"/bin/echo","kind":"app"}]}"#)?
+        std.sys.write_text(std.path.join(repo, "process-compose.yaml"), NATIVE_APP)?
+        assert load_repo_boot_recipe(repo) is .Ok(.Some(loaded)) && loaded.len() == 2 && loaded[1].name == "app" && loaded[1].kind == .Some(.App)
+        // Broken YAML that declares an `app:` with `exit_on_end` surfaces its parse error instead of silently falling back.
+        std.sys.write_text(std.path.join(repo, "process-compose.yaml"), NATIVE_APP.replace("is_strict: true", "a: *b"))?
+        assert load_repo_boot_recipe(repo) is .Err(why) && why.starts_with("process-compose.yaml: line 2 ")
+    }
+}
