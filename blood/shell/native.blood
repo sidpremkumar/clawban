@@ -28,6 +28,20 @@ pub struct SlotAt {
     light: f32
 }
 
+/// A highlight band for scene-wide text selection: points from the window's top left.
+@repr(C, nopad)
+@derive(Copy)
+pub struct SelectBand {
+    x: f32
+    y: f32
+    w: f32
+    h: f32
+    clip_x: f32
+    clip_y: f32
+    clip_w: f32
+    clip_h: f32
+}
+
 /// For threads beside the main one, which has all the rest of this. The loop's wait ends, now or as soon as it begins, and `Loop.turn`
 /// comes back: put what the main thread shall find there first.
 pub shareable extern service Waker { fn wake() = "shell_wake"; }
@@ -151,4 +165,10 @@ pub extern service Native {
     fn voice_apple_info(mut out: [u8]) -> u64 = "shell_voice_apple_info";
     /// Has the wave ready for the first hold.
     fn wave_warm() = "shell_wave_warm";
+    /// CoreText hit-testing and band layout for scene-wide text selection (`native/select.m`).
+    fn text_hit(text: [u8], size_pt: f32, face: u32, align: u32, width: f32, height: f32, x: f32, y: f32, mut out_on: [u64]) -> u64 = "shell_text_hit";
+    fn text_bands(text: [u8], size_pt: f32, face: u32, align: u32, width: f32, height: f32, from: u64, to: u64, mut out: [SelectBand]) -> u64 = "shell_text_bands";
+    fn select_draw(host: u64, bands: [SelectBand], tone: u32, dark: u64, over: u64) = "shell_select_draw";
+    fn select_clear(host: u64) = "shell_select_clear";
+    fn select_focus(host: u64) = "shell_select_focus";
 }

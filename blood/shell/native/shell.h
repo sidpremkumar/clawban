@@ -85,6 +85,14 @@ bool shell_slot_takes(NSView *view, NSPoint at);
 typedef struct { uint32_t slot, shown : 1, over : 1, under : 1; float x, y, w, h, clip_x, clip_y, clip_w, clip_h, radius, cut_x, cut_y, cut_w, cut_h, light; } SlotAt;
 void shell_slots_place(uint64_t host, const SlotAt *at, size_t count);
 
+// A highlight band for scene-wide text selection (`SelectBand` in shell/native.blood): points from the window's top left.
+typedef struct { float x, y, w, h, clip_x, clip_y, clip_w, clip_h; } SelectBand;
+uint64_t shell_text_hit(const uint8_t *text, size_t len, float size_pt, uint32_t face, uint32_t align, float width, float height, float x, float y, uint64_t *out_on, size_t out_on_cap);
+uint64_t shell_text_bands(const uint8_t *text, size_t len, float size_pt, uint32_t face, uint32_t align, float width, float height, uint64_t from, uint64_t to, SelectBand *out, size_t cap);
+void shell_select_draw(uint64_t host, const SelectBand *bands, size_t count, uint32_t tone, uint64_t dark, uint64_t over);
+void shell_select_clear(uint64_t host);
+void shell_select_focus(uint64_t host);
+
 // Has every page outline and take what the user points at with ⌘ held: a script for our own world (pick.m).
 extern NSString *const SHELL_PICK;
 

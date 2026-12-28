@@ -63,6 +63,8 @@ priv struct Pane<Win, Msg> {
     is_bare: bool = false
     /// The web pages as `native/page.m` has them.
     pages: Vec<kit.WebPage> = []
+    /// Window-wide text selection over Blood `Kind.Text` nodes (`select.blood`).
+    select: SceneSelect = SceneSelect {}
 }
 
 pub struct Loop<A, Win, Msg> {
@@ -134,6 +136,7 @@ fn Loop.hear_box<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.
         return
     }
     let key: Option<ui.KeyIn> = match heard { .Escape => .Some(.Escape), .Return | .Submit | .Steer => .Some(.Enter), .Tab => .Some(.Tab), _ => .None }
+    for p in mut l.panes { if p.win == win && !p.gone { p.select.reset() } }
     if App.typed(l.seat.app, win, slot, move heard) is .Some(msg) { l.send_to(win, msg) }
     if key is .Some(which) { for p in mut l.panes { if p.win == win { p.did(which) } } }
 }
@@ -148,8 +151,11 @@ priv fn Loop.send_to<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + 
 }
 
 /// What the user picked from a menu, with its shortcut too, is a step of their own, like a click.
-fn Loop.hear_pick<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, move msg: Msg) {
-    for p in mut l.panes { p.left = true }
+fn Loop.hear_pick<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, move msg: Msg) needs { ui.WindowHost, Native } {
+    for p in mut l.panes {
+        p.left = true
+        p.select.clear(p.shell.host_handle())
+    }
     l.send(msg)
 }
 
@@ -227,6 +233,7 @@ fn Loop.close_gone<A, Win, Msg>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost,
         if l.panes.try_remove(at) is .Some(old) {
             Native.page_keep(old.shell.host_handle(), [])
             Native.pictures_drop(old.shell.host_handle())
+            Native.select_clear(old.shell.host_handle())
             Native.left_tray(old.shell.host_handle())
             old.keep_keys(false)
             old.scene.close()
@@ -591,6 +598,9 @@ fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mut s
     }
     // A layout may bring a page into view, or take one out, and the app hears nothing else for it.
     if App.pages(seat.app, p.win) != p.pages { seat.changed = true }
+    let dark = App.theme(seat.app).look is .Dark
+    let select_nodes: Vec<TextNode> = if !p.select.is_empty() { extract_nodes(p.scene) } else { [] }
+    p.select.sync(select_nodes, p.shell.host_handle(), dark)
     let moving = p.scene.wants_frame_now()
     if !(kind is .Idle) || p.misses > 0 || p.stale || p.ticking != moving {
         p.stale = false
@@ -785,11 +795,122 @@ fn Loop.route<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Sto
     if l.panes[i].gone || l.seat.changed && !App.windows(l.seat.app).view_of().any({ s => s.win == win }) { return }
     if quits { return l.hear(.CloseAsked { win }) }
     if !l.panes[i].lays_out(mut l.seat, ev) || is_held_press(l.panes[i].scene, ev) { return }
+    let host = l.panes[i].shell.host_handle()
+    let dark = App.theme(l.seat.app).look is .Dark
+    // Scene-wide text selection intercepts drags, copy, and right-click on active highlights before Blood sees them.
+    if ev.kind == ui.engine.EV_MOVE {
+        let (x, y) = (ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
+        if l.panes[i].select.is_dragging() {
+            let nodes = extract_nodes(l.panes[i].scene)
+            l.panes[i].select.on_move(nodes, x, y, host, dark)
+            return
+        }
+        if l.panes[i].select.is_pending() {
+            let nodes = extract_nodes(l.panes[i].scene)
+            if l.panes[i].select.promote_pending(nodes, x, y, host, dark) {
+                l.panes[i].scene.eph.press = ui.Id.none()
+                l.panes[i].scene.eph.grip = .None
+                if l.panes[i].scene.field_route(l.panes[i].scene.focused()).is_some() { l.panes[i].scene.eph.focus = ui.Id.none() }
+                l.panes[i].scene.invalidate()
+                if host != 0 && Native.typing(host) == 1 { Native.select_focus(host) }
+                return
+            }
+        }
+    }
+    if ev.kind == ui.engine.EV_UP && ui.engine.button_from_mods(ev.mods) is .Left {
+        if l.panes[i].select.is_dragging() {
+            l.panes[i].select.on_up()
+            if !l.panes[i].select.is_empty() {
+                if l.panes[i].scene.field_route(l.panes[i].scene.focused()).is_some() {
+                    l.panes[i].scene.eph.focus = ui.Id.none()
+                    l.panes[i].scene.invalidate()
+                }
+                let text = l.panes[i].select.copied_text()
+                let n = text.char_count()
+                let _ = l.panes[i].shell.a11y_announce(if n <= 200 { "$text, selected" } else { "$n characters selected" }, true)
+            }
+            return
+        }
+        l.panes[i].select.cancel_pending()
+    }
+    if ev.kind == ui.engine.EV_BLUR { l.panes[i].select.cancel_drag() }
+    if ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_PREEDIT || ev.kind == ui.engine.EV_COMMIT {
+        l.panes[i].select.clear(host)
+    }
+    if ev.kind == ui.engine.EV_KEY && !l.panes[i].select.is_empty() && (ev.mods & ui.engine.MOD_REPEAT) == 0 {
+        let key = ui.engine.mac_key(ev.a)
+        let mods = ui.engine.mac_mods(ev.mods)
+        let plain_cmd = mods.cmd && !mods.shift && !mods.opt && !mods.ctrl
+        let no_field = l.panes[i].scene.field_route(l.panes[i].scene.focused()).is_none() && (host == 0 || Native.typing(host) == 0)
+        if plain_cmd && no_field && (key == .Char { ch: 'c' } || key == .Char { ch: 'C' }) {
+            let _ = l.panes[i].shell.clipboard_write(l.panes[i].select.copied_text())
+            let _ = l.panes[i].shell.a11y_announce("Copied", true)
+            return
+        }
+        if plain_cmd && no_field && (key == .Char { ch: 'a' } || key == .Char { ch: 'A' }) {
+            let nodes = extract_nodes(l.panes[i].scene)
+            l.panes[i].select.select_all(nodes, host, dark)
+            return
+        }
+        if key is .Escape && !mods.cmd && !mods.shift && !mods.opt && !mods.ctrl {
+            l.panes[i].select.clear(host)
+            return
+        }
+    }
+    if ev.kind == ui.engine.EV_DOWN {
+        let (x, y) = (ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
+        let btn = ui.engine.button_from_mods(ev.mods)
+        let mods = ui.engine.mac_mods(ev.mods)
+        if btn is .Left && mods.shift && !l.panes[i].select.is_empty() && !is_field_at(l.panes[i].scene, x, y) {
+            let nodes = extract_nodes(l.panes[i].scene)
+            if l.panes[i].select.try_extend(nodes, x, y, host, dark) { return }
+        }
+        if btn is .Right && !l.panes[i].select.is_empty() && l.panes[i].select.contains_point(x, y) {
+            if host != 0 && Native.popup(host, x, y, std.bytes.of_str("0\te\t⌘C\tCopy\n")) == 0 {
+                let _ = l.panes[i].shell.clipboard_write(l.panes[i].select.copied_text())
+                let _ = l.panes[i].shell.a11y_announce("Copied", true)
+            }
+            return
+        }
+    }
     let is_free = is_free(l.panes[i].scene)
+    let was_changed = l.seat.changed
+    l.seat.changed = false
     let goes_on = l.panes[i].take(mut l.seat, ev)
+    let took_event = l.seat.changed
+    l.seat.changed = was_changed || took_event
     if ev.kind == ui.engine.EV_DOWN {
         l.panes[i].left = true
         l.panes[i].deaf = false
+        let (x, y) = (ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
+        let btn = ui.engine.button_from_mods(ev.mods)
+        if goes_on && btn is .Left {
+            let taken = l.panes[i].scene.eph.input_grip.is_some() || l.panes[i].scene.eph.drag.is_some() || is_field_at(l.panes[i].scene, x, y) || l.panes[i].scene.field_route(l.panes[i].scene.eph.press).is_some()
+            if taken {
+                l.panes[i].select.clear(host)
+            } else {
+                let on_button = !l.panes[i].scene.eph.press.is_none()
+                let nodes = extract_nodes(l.panes[i].scene)
+                let selected_now = l.panes[i].select.on_down(nodes, x, y, ev.t_ns, on_button, host, dark)
+                if selected_now {
+                    if l.panes[i].scene.field_route(l.panes[i].scene.focused()).is_some() {
+                        l.panes[i].scene.eph.focus = ui.Id.none()
+                        l.panes[i].scene.invalidate()
+                    }
+                    if host != 0 && Native.typing(host) == 1 { Native.select_focus(host) }
+                }
+            }
+        } else if goes_on && btn is .Right {
+            if !took_event && l.panes[i].scene.eph.input_grip.is_none() && !is_field_at(l.panes[i].scene, x, y) {
+                let nodes = extract_nodes(l.panes[i].scene)
+                if l.panes[i].select.try_right_click(nodes, x, y, host, dark) {
+                    if host != 0 && Native.popup(host, x, y, std.bytes.of_str("0\te\t⌘C\tCopy\n")) == 0 {
+                        let _ = l.panes[i].shell.clipboard_write(l.panes[i].select.copied_text())
+                        let _ = l.panes[i].shell.a11y_announce("Copied", true)
+                    }
+                }
+            }
+        }
     }
     if ev.kind == ui.engine.EV_KEY { l.panes[i].did(ui.engine.mac_key(ev.a)) }
     if !goes_on { l.quit = true }
