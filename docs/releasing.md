@@ -82,7 +82,12 @@ anything outside it but docs (`whole_why` in `facts.py`). Main's fill runs all t
 the log says whether the cones came with it, and that of the tests what was left out or why all run. The tests that run are asked for with the
 files of main's run and `-k NAME --exact` (Blood refuses over 500 named tests, and with main's files its check goes on from main's). The tests
 run in three groups side by side, each with a database of its own. Blood makes one test program of at most 512 tests, one after the other, and each takes about as long
-as all that its tests reach: so `mac`, which has more, is in two parts, by its test files, in two groups (`PARTS` in `grouped.py`).
+as all that its tests reach: so `mac`, which has more, is in two parts, by its test files, in two groups (`PARTS` in `grouped.py`). Which package goes
+to which group is split by measured times, so that the three end together as tests come: main's fill asks Blood how long each test took
+(`--slowest`) and shares each group's time out among its packages (`test-times.json`). Only a fill from nothing, once in 20 hours, splits them anew by
+those times, as it makes the databases anew anyway. Every other check keeps the groups that the databases were made with (`groups.json`, which
+goes with them in what is kept, offered and adopted), so that no package lands in a database that has none of its verdicts. A new package goes to
+the group that takes least.
 
 A PR never waits for main's fill: `slow.yml`'s keeping, its cones and the slow steps after them give way at once to a PR's check that wants the
 place, also when they hold it already, and also the fill from nothing. As a PR's check with both runners taken never gets so far as to ask for the
@@ -100,7 +105,7 @@ kept database a few merges behind main: a test whose code changed since has anot
 reaches nothing it changed. A PR's check of which all that is reached ran (as main's database had no cones, or something changed that isn't Blood
 code) lists cones itself, each group's right after its run while the others still run, and offers them: of what ran over main's cones, or, when main
 has none, of all tests, also those of a group that didn't run. So an adopted database has cones even on an evening when the cones step never gets
-its turn. A few late tests cost neither these nor those of main's fill: check.sh runs them again and keeps or offers nothing unless they pass. Where what is kept is of main's head and has no cones, `check.sh --cones` only lists them, and runs no test. Each says
+its turn. A PR's check that runs no test, or whose packages have none, offers main's cones, which hold for it. A few late tests cost neither these nor those of main's fill: check.sh runs them again and keeps or offers nothing unless they pass. Where what is kept is of main's head and has no cones, `check.sh --cones` only lists them, and runs no test. Each says
 whether cones came along ("the cones of N tests" or "no cones"), and the test step of a check shows why none were listed ("cones: none, as ...").
 Keeping gets its turn: `slow.yml` keeps whenever what is kept is behind main's `blood/` and no PR's check of that tree offered one, also while PRs'
 checks run or wait, and then waits for its place on the Mac as a PR's check does. But what was kept less than 2 hours ago lets runs that run or wait

@@ -27,7 +27,9 @@ class Grouped(unittest.TestCase):
     # What Blood itself reports for `TEXTS`, with escaped quotes unescaped (not reused from `grouped.named`).
     BLOOD_NAMES = {"a/a_tests.blood": ["a.one", 'a.a "b" $c.'], "a/in/b_tests.blood": ["a.in.too"], "b/b_tests.blood": ["b.two"], "a/a.blood": [], "c/c.blood": [], "docs/x_tests.blood": ["x.never"]}
 
-    def run_with(self, *names, change=lambda number, said: None, code=0, texts=None, left=(), by="", kept=None, cones="", whole="", head="4" * 40):
+    elapsed = {}
+
+    def run_with(self, *names, change=lambda number, said: None, code=0, texts=None, left=(), by="", kept=None, cones="", whole="", head="4" * 40, plan=None):
         """What main says, with a Blood that runs what it is asked for, and `change` for what it says of a group."""
         custom = texts is not None
         texts, self.asked = texts or self.TEXTS, []
@@ -43,7 +45,10 @@ class Grouped(unittest.TestCase):
             if kept is not None:
                 (root / "build/db").mkdir(parents=True)
                 (root / "build/db/cones.json").write_text(kept if isinstance(kept, str) else json.dumps({"head": "1" * 40, "cones": kept}))
-            self.root, self.lists = root, []
+            self.root, self.lists, self.slowest, self.where = root, [], [], {}
+            for name, text in (plan or {}).items():
+                (root / "build/db").mkdir(parents=True, exist_ok=True)
+                (root / "build/db" / name).write_text(json.dumps(text))
 
             def blood(command, **how):
                 if command[:2] == ["git", "rev-parse"]:
@@ -59,7 +64,12 @@ class Grouped(unittest.TestCase):
                 if "--list" in command:
                     return mock.Mock(stdout="".join(f"{name} (depth 0, Direct) native\n" for name in blood_names(command[-1])))
                 number, asks = command[2][-1], command[command.index("test") + 1:]
+                # As Blood: --slowest N names how long each test took, at most N of them.
+                slowest = int(asks[asks.index("--slowest") + 1]) if "--slowest" in asks else 0
+                asks = [ask for at, ask in enumerate(asks) if ask != "--slowest" and asks[at - 1:at] != ["--slowest"]]
                 self.asked.append(asks)
+                self.slowest.append(slowest)
+                self.where[number] = asks
                 # As Blood: -k NAME --exact picks among what the others ask for, and over 500 named tests it refuses.
                 picked = {asks[at + 1] for at, ask in enumerate(asks) if ask == "-k"}
                 self.assertEqual("--exact" in asks, bool(picked))
@@ -68,6 +78,8 @@ class Grouped(unittest.TestCase):
                     return mock.Mock(returncode=2, stdout=json.dumps({"refusals": [{"name": "selection", "why": "over 500 tests; pass --all-reaching"}], "choices": [], "ok": False}))
                 names = [name for ask in asks for name in (blood_names(ask) if ask in texts else [ask])]
                 said = {"refusals": [], "ok": code == 0, "choices": [result(name) for name in names if not picked or name in picked]}
+                if slowest:
+                    said["slowest"] = [{"name": one["name"], "elapsed_ms": self.elapsed.get(one["name"], 100)} for one in said["choices"]][:slowest]
                 change(number, said)
                 return mock.Mock(returncode=said.get("code", code), stdout=said.get("instead", json.dumps(said)))
             have = {"a": ("a",), "b": ("b",), "c": ("c",)}
@@ -76,6 +88,7 @@ class Grouped(unittest.TestCase):
                     mock.patch.object(subprocess, "run", blood), contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(io.StringIO()) as self.times:
                 bad = grouped.main(*names)
                 self.ran = json.loads((root / "build/db/cones.ran.json").read_text()) if (root / "build/db/cones.ran.json").exists() else None
+                self.left = {name: json.loads((root / "build/db" / name).read_text()) for name in grouped.facts.BESIDE_DBS if (root / "build/db" / name).exists()}
         self.code = bad
         return bool(bad), said.getvalue().splitlines()
 
@@ -192,6 +205,18 @@ class Grouped(unittest.TestCase):
                 said = self.run_with(*names, **{"by": "cone", "cones": {}, **how})[1]
                 self.assertIsNone(self.ran)
                 self.assertEqual([line for line in said if line.startswith("cones: ")], [f"cones: none, as {why}"])
+
+    def test_a_prs_check_by_cone_of_packages_without_tests_offers_mains_cones_or_all_listed(self):
+        kept = {"a.one": "cone of a.one", "b.two": "an older cone"}
+        self.assertEqual(self.run_with("c", by="cone", kept=kept), (False, ["these packages have no tests of their own", "cones: main's, of 2 tests"]))
+        self.assertEqual((self.asked, self.lists, self.ran["cones"]), ([], [], kept))
+        everything = {name: f"cone of {name}" for name in ("a.one", 'a.a "b" $c.', "a.in.too", "b.two")}
+        self.assertEqual(self.run_with("c", by="cone", cones={}), (False, ["these packages have no tests of their own", "cones: 4 tests listed"]))
+        self.assertEqual((self.asked, self.ran["cones"]), ([], everything))
+        self.assertEqual(self.run_with("c", by="cone", cones=None)[1], ["these packages have no tests of their own", "cones: none, as a cone can't be listed"])
+        self.assertIsNone(self.ran)
+        # Not by cone: as before.
+        self.assertEqual((self.run_with("c", kept=kept), self.ran), ((False, ["these packages have no tests of their own"]), None))
 
     def test_a_few_late_tests_dont_cost_the_cones_of_mains_fill_or_of_a_prs_check_by_cone(self):
         # check.sh runs those again, and keeps or offers nothing unless they pass then.
@@ -347,23 +372,62 @@ class Grouped(unittest.TestCase):
                 self.assertIn(says, "\n".join(said))
                 self.assertNotIn("refused=0", said[-1])
 
+    def test_groups_go_by_measured_times_and_a_package_stays_where_its_database_has_it(self):
+        have = {"a": ("a",), "b": ("b",), "c": ("c",), "d": ("d",), "e": ("e",)}
+        # By TIMES, the slowest first, each to the group that takes least: not by TAKES, which knows none of these.
+        times = {"a": 90, "b": 50, "c": 45, "d": 40, "e": 10}
+        self.assertEqual(sorted(map(sorted, grouped.grouped(have, placed={}, times=times))), [["a"], ["b", "e"], ["c", "d"]])
+        # Those that PLAN has stay in their group, as their databases are there, whatever the times say now; a new one goes where least is.
+        placed = {"a": 1, "b": 1, "c": 2, "d": 3}
+        self.assertEqual(grouped.grouped(have, placed=placed, times=times), [["a", "b"], ["c"], ["d", "e"]])
+        # One that doesn't fit this many groups is no plan.
+        self.assertEqual(sorted(map(sorted, grouped.grouped(have, placed={"a": 4}, times=times))), [["a"], ["b", "e"], ["c", "d"]])
+        # Without either, as before: by TAKES.
+        self.assertEqual(grouped.grouped(have, placed={}, times={}), grouped.grouped(have, placed={}, times={"x": 1}))
+
+    def test_mains_fill_leaves_which_group_each_was_in_and_from_nothing_how_long_each_took(self):
+        # b's test took 300 ms of its group's time; a's three 100 each, of the other: each gets its group's seconds by those shares.
+        type(self).elapsed = {"b.two": 300}
+        try:
+            self.run_with(by="keep", cones={})
+        finally:
+            type(self).elapsed = {}
+        self.assertEqual(set(self.slowest), {grouped.SLOWEST})
+        plan, times = self.left[grouped.PLAN], self.left[grouped.TIMES]
+        self.assertEqual(sorted(plan), ["a", "b", "c"])
+        self.assertEqual(self.where[str(plan["a"])][:2], ["a/a_tests.blood", "a/in/b_tests.blood"])
+        self.assertEqual(sorted(times), ["a", "b"])
+        self.assertTrue(all(isinstance(seconds, float) and seconds >= 0 for seconds in times.values()), times)
+        # A check that begins from it keeps its groups, whatever the times say: here a in the third.
+        self.run_with(by="cone", plan={grouped.PLAN: {"a": 3, "b": 1, "c": 2}, grouped.TIMES: {"a": 1, "b": 99}})
+        self.assertEqual(sorted(self.where), ["1", "3"])
+        self.assertEqual(self.where["3"], ["a/a_tests.blood", "a/in/b_tests.blood"])
+        self.assertEqual((self.slowest, self.left), ([0, 0], {grouped.PLAN: {"a": 3, "b": 1, "c": 2}, grouped.TIMES: {"a": 1, "b": 99}}))
+        # A fill from a copy, of which some were reused, keeps the groups but measures nothing; a red one leaves neither.
+        def reused(number, said):
+            said["choices"][0]["cached"] = True
+        self.run_with(by="keep", cones={}, change=reused, plan={grouped.PLAN: {"a": 2, "b": 3, "c": 1}, grouped.TIMES: {"a": 5}})
+        self.assertEqual(self.left, {grouped.PLAN: {"a": 2, "b": 3, "c": 1}, grouped.TIMES: {"a": 5}})
+        self.run_with(by="keep", cones={}, change=lambda number, said: said["choices"][0]["observation"].update(stop="Failed"))
+        self.assertEqual(self.left, {})
+
     def test_named_unescapes_quotes_and_backslashes(self):
         src = 'namespace work\ntest "say \\"hi\\" now" {}\ntest "a \\\\ b" {}\ntest "keep \\\\\\"both\\\\\\"" {}\n'
         self.assertEqual(grouped.named(src), ['work.say "hi" now', 'work.a \\ b', 'work.keep \\"both\\"'])
 
     def test_a_package_is_always_in_the_same_group_and_the_slow_ones_are_apart(self):
         have = facts.packages()
-        groups = grouped.grouped(have)
+        groups = grouped.grouped(have, placed={}, times={})
         units = sorted(name if name not in grouped.PARTS else f"{name}#{part}" for name in have for part in range(1, grouped.PARTS.get(name, 1) + 1))
         self.assertEqual(sorted(unit for group in groups for unit in group), units)
-        self.assertEqual(groups, grouped.grouped(dict(sorted(have.items(), reverse=True))))
+        self.assertEqual(groups, grouped.grouped(dict(sorted(have.items(), reverse=True)), placed={}, times={}))
         self.assertEqual(len({number for number, group in enumerate(groups) for unit in group if unit in ("mac#1", "work", "engine")}), 3)
         self.assertEqual(sorted(set(grouped.TAKES) - set(have)), [])
         self.assertEqual(sorted(set(grouped.PARTS) - set(have)), [])
 
     def test_the_parts_of_a_package_are_in_groups_of_their_own_and_none_has_more_tests_than_blood_puts_in_one_program(self):
         have = facts.packages()
-        groups, place = grouped.grouped(have), grouped.units(have)
+        groups, place = grouped.grouped(have, placed={}, times={}), grouped.units(have)
         for name, parts in grouped.PARTS.items():
             numbers = [number for number, group in enumerate(groups) for unit in group if unit.startswith(f"{name}#")]
             self.assertEqual((len(numbers), len(set(numbers))), (parts, parts))
@@ -377,7 +441,7 @@ class Grouped(unittest.TestCase):
         self.assertTrue(set(grouped.PARTS) <= {unit.split("#")[0] for unit in tests if "#" in unit})
         # Made up: three parts of a, apart, of eight files, in order.
         with mock.patch.multiple(grouped, PARTS={"a": 3}, GROUPS=3), mock.patch.multiple(facts, files=lambda: [f"a/{n}_tests.blood" for n in range(8)] + ["a/a.blood", "b/b_tests.blood"]):
-            self.assertEqual(sorted(map(sorted, grouped.grouped({"a": ("a",), "b": ("b",)}))), [["a#1"], ["a#2"], ["a#3", "b"]])
+            self.assertEqual(sorted(map(sorted, grouped.grouped({"a": ("a",), "b": ("b",)}, placed={}, times={}))), [["a#1"], ["a#2"], ["a#3", "b"]])
             self.assertEqual(grouped.units({"a": ("a",), "b": ("b",)}), {**{f"a/{n}_tests.blood": f"a#{1 + n * 3 // 8}" for n in range(8)}, "a/a.blood": "a#1", "b/b_tests.blood": "b"})
 
 
