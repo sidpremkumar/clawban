@@ -396,7 +396,7 @@ test "only the user gets as far as the workers, a sign-in is given up while it w
             let _ = b.ask(listener, app, .Hello { build: "7" })?
             let _ = b.ask(listener, other, .Hello { build: "7" })?
             for by in agents() {
-                for what in [key(data.LINEAR_KEY), .SignIn, .EndSignIn, .Recheck {}, .Recheck { by_itself: .Some(true) }, .T3 { opens: true }, .T3 { opens: false }, .ConnectT3, .ConfirmGrafana { address: GRAFANA }, .Tools { cli: .Claude, on: true }, .Tools { cli: .Claude, on: true, of: .Hex }, .Dictate { what: .Ready }, .Dictate { what: .Write }, .AddRepo { folder: "/w/atlas" }, .FindSetting { words: "dark" }, .AssistBar { words: "make a card" }, .FetchIcon { url: "https://example.com/a.png" }] {
+                for what in [key(data.LINEAR_KEY), .SignIn, .EndSignIn, .Recheck {}, .Recheck { by_itself: .Some(true) }, .T3 { opens: true }, .T3 { opens: false }, .ConnectT3, .ConfirmGrafana { address: GRAFANA }, .Tools { cli: .Claude, on: true }, .Tools { cli: .Claude, on: true, of: .Hex }, .Dictate { what: .Ready }, .Dictate { what: .Write }, .AddRepo { folder: "/w/atlas" }, .FindSetting { words: "dark" }, .AssistBar { words: "make a card" }, .SummarizePull { url: "https://github.com/acme/garden/pull/7" }, .FetchIcon { url: "https://example.com/a.png" }] {
                     b.server.sets_up(mut b.hub, 1, data.Ask { change: "a", by, command: .App(what.clone()) }, what)
                     assert said_by(b.told(listener, desk, app)?) == ONLY_THE_USER
                 }

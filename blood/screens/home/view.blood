@@ -72,6 +72,10 @@ pub fn draw_with<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, s: Home, t: kit.
                 v.col("desk", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v =>
                     if s.shows_going() {
                         going_pane(mut v)
+                    } else if s.shows_pr_diff() && s.selected_item() is .Some(item) && s.pull_page_for(item) is .Some(pp) {
+                        v.scope("own", { move it => wrap(it) }) { mut v =>
+                            draw_pr_diff_pane(mut v, s, item, pp, t)
+                        }
                     } else {
                         v.scope("own", { move it => wrap(it) }) { mut v =>
                             kit.scroll(mut v, "pane", "Selected item", s.pane, kit.ScrollLook {}, t, { what => In.Pane { what } }) { mut v, _ =>
@@ -394,6 +398,7 @@ fn Home.behind(s: Home, item: data.ActionItem) -> str {
         .Card { row, .. } => if row.needs == .Some(.Failed) { row.failure.clone() ?? "" } else if s.asked(item) is .Some(ask) { ask.text.clone() } else { "" }
         .Approve { mission, .. } => if s.mission_of(mission) is .Some(row) { row.mission.plan ?? row.mission.goal.clone() } else { "" }
         .SendBack { .. } => data.BLOCKED_HELP
+        .Review { url, .. } => if !s.is_split() && s.pull_of(url) is .Some(pp) { clean_pr_markdown(pp.text) } else { "" }
         _ => ""
     }
     words.trim().clone()
@@ -421,6 +426,10 @@ priv fn Home.buttons(s: Home, item: data.ActionItem) -> Vec<(str, In)> {
         let lbl = if s.world_for(target).is_some() { "Open in Workshop" } else { "Boot & Try in Workshop" }
         acts.push((lbl, .TryInWorkshop { key: key.clone() }))
     }
+    if item.what is .Review { url, .. } {
+        let sum_lbl = if s.is_summarizing(url) { "Summarizing…" } else if s.summary_of(url).is_some() { "Re-summarize" } else { "Summarize" }
+        acts.push((sum_lbl, .SummarizePull { url: url.clone() }))
+    }
     acts.push(("Open", open))
     acts
 }
@@ -430,6 +439,14 @@ priv fn draw_need(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.The
     let failed = item.what is .Card { row, .. } && row.needs == .Some(.Failed)
     draw_card(mut v, s, title, t) { mut v =>
         draw_about(mut v, s, title, item.board_id, "${if item.board_id.is_some() { item.board_name.clone() } else { "Reviews" }} · ${sort_words(item)}", item.waiting_since, if failed { .Red } else if item.blocking { t.asking_tone() } else { .Blue }, t)
+        if item.what is .Review { url, .. } {
+            if s.sent.trouble_of(summary_sent_key(url)) is .Some(err) {
+                v.text("sum-trouble", err.line(), t.words(mut v, .Meta, .RedText))
+            }
+            if s.summary_of(url) is .Some(sum) {
+                v.text("pr-summary", sum.text, t.words(mut v, .Body, .Text))
+            }
+        }
         if behind != "" { kit.long_text(mut v, "behind", behind, kit.LongLook { open: s.is_turned(key) }, t, .Turn { key: key.clone() }) }
         if ask is .Some(it) && it.kind != .Link { draw_form(mut v, s, key, it, if it.kind == .Secret { "The secret" } else { "Your answer" }, t) }
         // The form says itself what went wrong with it.
@@ -452,7 +469,9 @@ priv fn draw_buttons(mut v: ui.View<In>, s: Home, key: str, all: Vec<(str, In)>,
     kit.flow(mut v, "buttons", room, SIDE, widths, { mut v, i =>
         let (name, does) = all[i].clone()
         let sends = does is .Do { .. }
-        kit.button(mut v, "button-$i", name, kit.ButtonLook { kind: if i == 0 && leads { .Primary } else { .Plain }, busy: i == 0 && sends && s.sent.is_busy(key), disabled: (sends || does is .TryInWorkshop { .. }) && (s.apart != "" || (sends && s.sent.is_busy(key))), room }, t, does)
+        let is_sum_busy = does is .SummarizePull { url } && s.is_summarizing(url)
+        let disabled = is_sum_busy || ((sends || does is .TryInWorkshop { .. } || does is .SummarizePull { .. }) && (s.apart != "" || (sends && s.sent.is_busy(key))))
+        kit.button(mut v, "button-$i", name, kit.ButtonLook { kind: if i == 0 && leads { .Primary } else { .Plain }, busy: is_sum_busy || (i == 0 && sends && s.sent.is_busy(key)), disabled, room }, t, does)
     }, .Whole)
 }
 

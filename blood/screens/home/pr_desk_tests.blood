@@ -1,0 +1,169 @@
+namespace screens.home
+
+priv struct PrSeat { s: Home, cmds: ui.Cmds<In> }
+
+priv fn pr_triage() -> PrSeat {
+    let f = samples.flow()
+    let a = PrSeat { s: Home.new(ui.key("window").child("home")), cmds: ui.Cmds.new<In>() }
+    a.s.look(samples.FLOW_NOW)
+    for page in [data.Page.Boards(f.boards.clone()), .Own(.NeedsYou(f.needs.clone())), .Inbox(f.inbox.clone()), .Own(.Journal(f.journal.clone()))] { a.s.take(page) }
+    a.s.take_missions(samples.beds_board(), f.missions)
+    a.s.enter(base.Span { ms: 60_000 })
+    a
+}
+
+priv fn PrSeat.does(mut a: PrSeat, move what: In) -> Vec<Out> {
+    a.s.on(move what, mut a.cmds)
+    std.mem.replace(mut a.s.outs, [])
+}
+
+impl ui.App<In> for PrSeat {
+    fn draw(a: Self, mut v: ui.View<In>) { v.stack("window", ui.Box.fill()) { mut v => draw(mut v, "home", a.s, kit.Theme.new(.Dark)) } }
+    fn on(mut a: Self, msg: In, mut cmds: ui.Cmds<In>) { a.s.on(msg.clone(), mut cmds) }
+}
+
+priv fn PrSeat.says(mut a: PrSeat) -> str {
+    let (scene, sh) = (ui.Scene.open<In>(8192, 1000.0, 3000.0), ui.Window.headless(.Dark))
+    for _ in 0..4 {
+        scene.invalidate()
+        let _ = scene.step_outline(a, mut sh, ui.OutlineText {})
+        if !a.s.measured(scene) { break }
+    }
+    std.text.join([scene.a11y.speak(n.id) for n in hands.nodes(scene)], "\n")
+}
+
+priv fn sample_pull_page(url: str, text: str, head: str = "abc1234", files: Vec<data.PullFile> = []) -> data.PullPage {
+    data.PullPage {
+        base: "main", changed: files.len().to_u32(), merge: .Clean
+        checks: [data.PullCheck { end: .Passed, name: "blood-check", required: true }]
+        text: text.clone()
+        files: files.clone()
+        pull: data.Pull {
+            number: 38, url: url.clone(), title: "Ask before deleting a trip", state: .Open
+            checks: .Passing, review: .ReviewRequired, branch: .Some("feat/confirm-delete"), head: .Some(head.clone())
+            by: .Some("alex"), added: .Some(42), removed: .Some(5)
+        }
+    }
+}
+
+test "PR description shows collapsed preview by default and expands into full Markdown" {
+    let a = pr_triage()
+    let pr_url = "https://github.com/acme/garden/pull/38"
+    let pr_key = "$pr_url@1"
+    let _ = a.does(.Select { key: pr_key.clone() })
+
+    // Empty description says so plainly.
+    a.s.take(.Pull(sample_pull_page(pr_url, "   ")))
+    assert a.says().contains("No description provided.")
+
+    // Long description with HTML comment + checklist starts collapsed, then expands cleanly.
+    let long_desc = "<!-- template note -->\n## Summary\nAdds a confirmation modal before deleting a trip so accidental clicks never drop saved itineraries.\n\n- [x] Confirmation dialog wired\n- [ ] Double-check keyboard focus trap on Escape\n- Handles narrow viewports and screen readers cleanly\n- Verifies zero regression on existing delete flows"
+    a.s.take(.Pull(sample_pull_page(pr_url, long_desc)))
+    let collapsed = a.says()
+    assert collapsed.contains("DESCRIPTION") && collapsed.contains("Show full description")
+    assert !collapsed.contains("template note")
+    assert collapsed.contains("confirmation modal")
+
+    // Expanding shows full rendered Markdown with checklist glyphs and switches toggle to "Show less".
+    let _ = a.does(.Turn { key: desc_turn_key(pr_url) })
+    a.s.prepare(kit.Theme.new(.Dark), { text, font => text.len().to_f32() * font.effective_pt() * 0.5 })
+    assert a.s.laid_docs.len() == 1
+    let expanded = a.says()
+    assert expanded.contains("Show less") && expanded.contains("Double-check keyboard focus trap") && expanded.contains("Verifies zero regression")
+}
+
+test "on-demand PR Summarize dispatches Haiku command, caches per head, flags stale commits, and shows inline errors" {
+    let a = pr_triage()
+    let pr_url = "https://github.com/acme/garden/pull/38"
+    let pr_key = "$pr_url@1"
+    let _ = a.does(.Select { key: pr_key.clone() })
+    a.s.take(.Pull(sample_pull_page(pr_url, "Adds confirmation dialog.", "sha-v1")))
+    assert a.says().contains("Summarize")
+
+    // Pressing Summarize sends AppCommand.SummarizePull without marking the PR item itself busy.
+    let outs = a.does(.SummarizePull { url: pr_url.clone() })
+    assert outs.len() == 1
+    let cmd_n: u64 = match outs[0] {
+        .Do { n, command: .App(.SummarizePull { url }), .. } => { assert url == pr_url; n }
+        _ => { assert false; 0 }
+    }
+    assert a.s.is_summarizing(pr_url)
+    assert !a.s.sent.is_busy(pr_key)
+    let busy_words = a.says()
+    assert busy_words.contains("Summarizing…") || busy_words.contains("busy")
+    // Duplicate click while in flight is ignored.
+    assert a.does(.SummarizePull { url: pr_url.clone() }).is_empty()
+
+    // Engine returns [summary, head_sha] -> summary renders inline and button becomes Re-summarize.
+    let _ = a.s.went(cmd_n, .Done, ["**Adds trip delete confirmation.**\n- Prevents accidental deletions.", "sha-v1"])
+    assert !a.s.is_summarizing(pr_url)
+    let words = a.says()
+    assert words.contains("SUMMARY") && words.contains("Adds trip delete confirmation.") && words.contains("Re-summarize")
+    assert !words.contains("New commits since summary")
+
+    // Newer commit head flags the cached summary as outdated.
+    a.s.take(.Pull(sample_pull_page(pr_url, "Adds confirmation dialog.", "sha-v2")))
+    assert a.says().contains("New commits since summary")
+
+    // Failure surfaces inline without wiping the screen and re-enables Summarize.
+    let retry_outs = a.does(.SummarizePull { url: pr_url.clone() })
+    let retry_n: u64 = match retry_outs[0] { .Do { n, .. } => n, _ => { assert false; 0 } }
+    assert a.s.went(retry_n, .Refused(data.Refused { why: "Claude Code isn't installed." }), [])
+    assert !a.s.is_summarizing(pr_url) && a.says().contains("Claude Code isn't installed.")
+}
+
+test "parse_diff_patch parses unified hunks accurately and precomputes long-line truncation" {
+    let long_tail = "x".repeat(DIFF_LINE_MOST + 120)
+    let patch = "@@ -10,3 +10,4 @@\n context\n-old line\n+new line\n+$long_tail\n\\ No newline at end of file\n"
+    let parsed = parse_diff_patch(patch)
+    assert parsed.len() == 6
+    assert parsed[0].kind == .Part
+    assert parsed[1].kind == .Same { old: 10, new: 10 } && parsed[1].text == "context"
+    assert parsed[2].kind == .Removed { old: 11 } && parsed[2].text == "old line"
+    assert parsed[3].kind == .Added { new: 11 } && parsed[3].text == "new line"
+    assert parsed[4].kind == .Added { new: 12 } && !parsed[4].shown.is_empty() && parsed[4].display().contains("+120 chars")
+    assert parsed[5].kind == .Note
+}
+
+test "inline virtualized PR diff viewer supports lazy parsing, auto-folding huge PRs, filtering, and tab switching" {
+    let a = pr_triage()
+    let pr_url = "https://github.com/acme/garden/pull/38"
+    let pr_key = "$pr_url@1"
+    let _ = a.does(.Select { key: pr_key.clone() })
+
+    // Build a huge first file (> DIFF_AUTO_FOLD_LINES) + a second file to prove lazy parsing & auto-fold.
+    let big_lines: Vec<str> = ["@@ -1,1 +1,1600 @@"]
+    for i in 0..1_600 { big_lines.push("+let line_$i = $i") }
+    let files: Vec<data.PullFile> = [
+        data.PullFile { path: "src/huge.blood", change: .Modified, added: 1600, removed: 0, patch: .Some(std.text.join(big_lines, "\n")) }
+        data.PullFile { path: "src/dialog.blood", change: .Added, added: 3, removed: 0, patch: .Some("@@ -0,0 +1,3 @@\n+fn confirm_delete() {\n+    ask()\n+}") }
+        data.PullFile { path: "assets/icon.png", change: .Modified, added: 0, removed: 0, patch: .None }
+    ]
+    a.s.take(.Pull(sample_pull_page(pr_url, "Adds confirmation modal.", "sha-diff", files)))
+    assert a.says().contains("View Diff (3)")
+
+    // Switch to virtualized Diff tab: first file is parsed, second file auto-folded & NOT parsed yet!
+    let _ = a.does(.PickDeskTab { tab: .Diff })
+    assert a.s.shows_pr_diff()
+    assert a.s.diff.parsed[0] && !a.s.diff.parsed[1]
+    assert a.s.diff.shut.contains("src/dialog.blood")
+    assert a.says().contains("src/huge.blood") && a.says().contains("3 files")
+
+    // Unfolding the second file lazily parses it and includes its diff lines.
+    let _ = a.does(.DiffToggleFile { file: 1 })
+    assert a.s.diff.parsed[1] && a.s.diff.lines[1].len() == 4
+
+    // Filtering by "dialog" narrows spots strictly to src/dialog.blood and shows its lines.
+    let _ = a.does(.DiffFilter { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "dialog" } } })
+    assert a.s.diff.spots.len() == 5
+    let filtered_words = a.says()
+    assert filtered_words.contains("1 of 3 files") && filtered_words.contains("src/dialog.blood") && filtered_words.contains("fn confirm_delete()")
+
+    // Collapse all folds every file down to just file header rows.
+    let _ = a.does(.DiffFoldAll { collapse: true })
+    assert a.s.diff.spots.len() == 1
+
+    // Selecting another item in the triage queue resets right pane back to Overview.
+    let _ = a.does(.Select { key: "inbox-paint@1" })
+    assert a.s.desk_tab == .Overview && !a.s.shows_pr_diff()
+}
