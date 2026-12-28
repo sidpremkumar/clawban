@@ -344,6 +344,15 @@ static bool display_sleeps(void) {
     return is;
 }
 
+// Blood opens a window with three pictures of its full size for the display to swap between. Two lose no frame, and the third is 20 MB at 1440 x 900 points.
+static void two_pictures(NSWindow *window) {
+    NSMutableArray<NSView *> *views = [NSMutableArray arrayWithObject:window.contentView];
+    for (NSUInteger i = 0; i < views.count; i++) {
+        [views addObjectsFromArray:views[i].subviews];
+        if ([views[i].layer isKindOfClass:CAMetalLayer.class]) ((CAMetalLayer *)views[i].layer).maximumDrawableCount = 2;
+    }
+}
+
 void shell_watch(uint64_t host) {
     NSWindow *window = (__bridge NSWindow *)blood_mac_nswindow(host);
     if (!window || shell_window(host)) return;
@@ -354,6 +363,7 @@ void shell_watch(uint64_t host) {
     g_windows[free].window = window;
     g_windows[free].lights = NSZeroPoint;
     g_windows[free].secret = false;
+    two_pictures(window);
     // Once for all windows, as some open again and again.
     static id seen;
     if (seen) return;
@@ -517,7 +527,7 @@ uint64_t shell_away(uint64_t host) {
     return window && (!window.isVisible || window.isMiniaturized);
 }
 
-// A window keeps two pictures of its full size for each of Blood's views, up to three while it draws, also while nobody can see it. They only go once others have
+// A window keeps two pictures of its full size for each of Blood's views, also while nobody can see it. They only go once others have
 // taken their places, so as many small clear ones do. The window's own background is behind them.
 // Where nothing takes the pictures, macOS may be asked for a small one for a second. So another thread asks and draws, and this one waits a moment at
 // most, for all of them together. What isn't given back by then stays until the next time.
