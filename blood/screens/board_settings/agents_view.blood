@@ -62,6 +62,8 @@ fn draw_agents(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
             kit.rule(mut v, "line", t)
             draw_switch(mut v, "settles", if is_rex { "Settle Rex panes when cards move to Done" } else { "Settle T3 threads when cards move to Done" }, a.settles
                 if is_rex { "Once its agent stops. A worktree with changes and a window with more tabs stay until you say so. Never the captain's pane." } else { "Once its agent stops. Moving a card back out of Done leaves its thread settled. Never the captain's thread." }, t, .Settles)
+            draw_switch(mut v, "auto-pull", "Auto-pull cards from To Do", a.auto_pull
+                "Automatically wakes this board's coordinator to pick up waiting To Do cards when a slot is free.", t, .AutoPull)
         }
         if is_rex && a.on { draw_rex_models(mut v, s, t) } else if a.shows_models(s.has_threads) { draw_t3_models(mut v, s, t) }
         if s.shows_labels() { draw_label_group(mut v, s, t) }

@@ -42,7 +42,7 @@ pub enum FreshIn { Kind { pick: kit.Pick }, Day { what: kit.FieldIn }, Overdue, 
 
 /// `Switch` is the answer to whether the board really goes over to the other runtime. `Again` asks for the lists that failed.
 pub enum AgentsIn {
-    On, Runtime { pick: kit.Pick }, Switch { yes: bool }, Again, Worktrees, Base { what: kit.FieldIn }, Moves, ToReview, Settles, Clove, InT3, Steps, Cleans
+    On, Runtime { pick: kit.Pick }, Switch { yes: bool }, Again, Worktrees, Base { what: kit.FieldIn }, Moves, ToReview, Settles, AutoPull, Clove, InT3, Steps, Cleans
     Model { role: Role, what: kit.FieldIn }, Starts
 }
 
@@ -538,6 +538,7 @@ priv fn Screen.on_agents(mut s: Screen, move what: AgentsIn, mut cmds: ui.Cmds<I
         .Moves => s.draft.agents.moves = !s.draft.agents.moves
         .ToReview => s.draft.agents.to_review = !s.draft.agents.to_review
         .Settles => s.draft.agents.settles = !s.draft.agents.settles
+        .AutoPull => s.draft.agents.auto_pull = !s.draft.agents.auto_pull
         .Clove => s.draft.agents.clove = !s.draft.agents.clove
         .InT3 => s.draft.agents.turn_clove()
         .Steps => s.draft.agents.steps = !s.draft.agents.steps

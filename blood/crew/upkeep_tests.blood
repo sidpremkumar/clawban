@@ -17,6 +17,10 @@ struct House {
     events: u64 = 0, wakes: u64 = 0, reads: u64 = 0
     /// Whom Clawban did something with. No board is another one for it.
     calls: Vec<str> = []
+    /// Coordinator wake messages sent through the engine outbox (`Crew.Tell`).
+    pulls: Vec<(i64, data.Seat, str)> = []
+    /// Cards currently starting an agent.
+    starting: Vec<base.Id<base.of.Card>> = []
 }
 
 layer FakeKeeps(house: Shared<std.sync.Mutex<House>>): Keeps needs { std.sys.Clock } {
@@ -63,11 +67,18 @@ layer FakeEngine(house: Shared<std.sync.Mutex<House>>, known: Shared<std.sync.Mu
                 }
             }
             if ask.command is .Noticed(.Crew { seat: .MissionMate(_), now: one, was: .None, .. }) && one.settled == .Some(true) { h.did.push("$now left ${one.thread_id.text}") }
+            if ask.command is .Crew(.Tell { seat, text, .. }) { h.pulls.push((now, seat, text.clone())) }
             h.events += 1
         }
         data.Answer { made: [], notes: [] }
     }
     fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } {
+        if what is .Board(id) {
+            let found: Option<(data.Board, Vec<base.Id<base.of.Card>>)> = Shared.with_mutex(house) { mut h =>
+                if h.boards.board(id) is .Some(board) { .Some((board, h.starting.clone())) } else { .None }
+            }
+            if found is .Some((board, starting)) { return .Board(data.BoardPage { board, starting }) }
+        }
         fail data.Refused { why: "It looks at them where all do." }
     }
     fn now() -> Option<Shared<data.Workspace>> fails { data.Gone } {
@@ -463,4 +474,118 @@ test "at rest an hour costs a cheap question a minute, and nothing at all withou
     assert shown.count("agents.look") == 60 && shown.count("agents.filled") == 1 && shown.count("agents.news") == 240 && shown.house.reads == 1
     let empty: Evening = provide { std.sys.Clock.Test } { live(House { boards: world(false) }, outside.Known {}, current()) }
     assert empty.house.wakes == 0 && empty.asked.is_empty()
+}
+
+/// Board 1 with To Do (col 1) and Doing (col 2), ready for auto-pull tests.
+priv fn pull_board(enabled: bool, with_minion: bool) -> data.Workspace {
+    let w: data.Workspace = at_rest()
+    w.boards[0].value.columns = [
+        json.keep(data.Column { id: id_of<base.of.Column>(1), name: "To Do", role: .Todo })
+        json.keep(data.Column { id: id_of<base.of.Column>(2), name: "Doing", role: .InProgress })
+    ]
+    w.boards[0].value.auto_pull_todo = if enabled { .Some(true) } else { .None }
+    if !with_minion { w.boards[0].value.minion = .None }
+    w
+}
+
+priv fn card_at(n: u64, col: u64, title: str, order: f64) -> data.Card {
+    data.Card {
+        board_id: id_of<base.of.Board>(1), column_id: id_of<base.of.Column>(col), created_at: NOW
+        id: id_of<base.of.Card>(n), notes: "", sort_order: json.Order { value: order }, title: title.clone(), updated_at: NOW
+    }
+}
+
+test "auto-pull To Do stays silent when disabled, and wakes minion or captain fallback once when enabled" {
+    // Disabled (default): waiting To Do cards trigger zero wakes.
+    let off: data.Workspace = pull_board(false, true)
+    off.cards = [json.keep(card_at(1, 1, "Fix auth", 1.0))]
+    let e_off: Evening = provide { std.sys.Clock.Test } { live(House { boards: off, ends_s: 600 }, outside.Known { agents: both() }, current()) }
+    assert e_off.house.pulls.is_empty()
+
+    // Enabled with minion and captain: wakes minion once across 10 minutes (deduplicated).
+    let on: data.Workspace = pull_board(true, true)
+    on.cards = [json.keep(card_at(1, 1, "Fix auth", 1.0))]
+    let e_on: Evening = provide { std.sys.Clock.Test } { live(House { boards: on, ends_s: 600 }, outside.Known { agents: both() }, current()) }
+    assert e_on.house.pulls.len() == 1 && e_on.house.pulls[0].0 == 0 && e_on.house.pulls[0].1 == .Minion
+    assert e_on.house.pulls[0].2.contains("[Clawban] Auto-pull To Do: 1 card(s) waiting in To Do") && e_on.house.pulls[0].2.contains("Fix auth")
+
+    // No minion seated: falls back to captain, and works even when the board isn't shown.
+    let cap_only: data.Workspace = pull_board(true, false)
+    cap_only.cards = [json.keep(card_at(2, 1, "Add cache", 1.0))]
+    let e_cap: Evening = provide { std.sys.Clock.Test } { live(House { boards: cap_only, shown: false, ends_s: 300 }, outside.Known { agents: [thread("cap", .Idle)] }, current()) }
+    assert e_cap.house.pulls.len() == 1 && e_cap.house.pulls[0].1 == .Captain && e_cap.house.pulls[0].2.contains("Add cache")
+
+    // Completed board triggers zero wakes even when auto_pull_todo is true.
+    let done: data.Workspace = pull_board(true, true)
+    done.boards[0].value.completed_at = .Some(NOW)
+    done.cards = [json.keep(card_at(3, 1, "Leftover", 1.0))]
+    let e_done: Evening = provide { std.sys.Clock.Test } { live(House { boards: done, ends_s: 300 }, outside.Known { agents: both() }, current()) }
+    assert e_done.house.pulls.is_empty()
+}
+
+test "auto-pull To Do skips hands_off, brainstorm, archived, agent-attached, starting, and non-To-Do cards" {
+    let w: data.Workspace = pull_board(true, true)
+    // Also verify column matching by name ("Todo") even when role is Backlog.
+    w.boards[0].value.columns[0].value = data.Column { id: id_of<base.of.Column>(1), name: "Todo", role: .Backlog }
+    let hands: data.Card = card_at(1, 1, "Mine", 1.0)
+    hands.hands_off = .Some(true)
+    let idea: data.Card = card_at(2, 1, "Wild idea", 2.0)
+    idea.labels = ["Brainstorm"]
+    let archived: data.Card = card_at(3, 1, "Old", 3.0)
+    archived.pending_archive = true
+    let attached: data.Card = card_at(4, 1, "Already running", 4.0)
+    attached.agent = .Some(json.keep(an_agent(.Idle)))
+    let starting: data.Card = card_at(5, 1, "Booting", 5.0)
+    let doing: data.Card = card_at(6, 2, "In progress", 6.0)
+    let eligible: data.Card = card_at(7, 1, "Ready task", 7.0)
+    w.cards = [json.keep(c.clone()) for c in [hands, idea, archived, attached, starting, doing, eligible]]
+
+    let e: Evening = provide { std.sys.Clock.Test } {
+        live(House { boards: w, ends_s: 300, starting: [id_of<base.of.Card>(5)] }, outside.Known { agents: both() }, current())
+    }
+    assert e.house.pulls.len() == 1
+    let msg: str = e.house.pulls[0].2.clone()
+    assert msg.contains("1 card(s) waiting in To Do") && msg.contains("Ready task")
+    for skipped in ["Mine", "Wild idea", "Old", "Already running", "Booting", "In progress"] { assert !msg.contains(skipped) }
+}
+
+test "auto-pull To Do respects coordinator busy/waiting state, active cap, and cooldown" {
+    // Busy or waiting coordinator receives no wake until idle.
+    let w: data.Workspace = pull_board(true, true)
+    w.cards = [json.keep(card_at(1, 1, "Task A", 1.0))]
+    let busy_min: data.Agent = thread("min", .Running)
+    let asks_min: data.Agent = data.Agent { pending_request_count: 1, ..thread("min", .Waiting) }
+    let e_busy: Evening = provide { std.sys.Clock.Test } {
+        live(
+            House { boards: w.clone(), ends_s: 300, later: [(90, .Threads([thread("cap", .Idle), asks_min])), (150, .Threads(both()))] }
+            outside.Known { agents: [thread("cap", .Idle), busy_min] }, current()
+        )
+    }
+    assert e_busy.house.pulls.len() == 1 && e_busy.house.pulls[0].0 == 180 && e_busy.house.pulls[0].1 == .Minion
+
+    // Active agent cap (4 live card agents): silent while 4 are active, wakes once one finishes.
+    let capped: data.Workspace = pull_board(true, true)
+    capped.cards = [json.keep(card_at(1, 1, "Waiting task", 1.0))]
+    for i in 2u64..6 {
+        let running: data.Card = card_at(i, 2, "Active $i", i.to_f64())
+        running.agent = .Some(json.keep(data.Agent { started_at: NOW, status: .Running, thread_id: base.TextId<base.of.Thread> { text: "a-$i" } }))
+        capped.cards.push(json.keep(running))
+    }
+    let freed: data.Workspace = capped.clone()
+    if freed.cards[4].value.agent.clone() is .Some(a) { a.value.status = .Completed; freed.cards[4].value.agent = .Some(a) }
+    let e_cap: Evening = provide { std.sys.Clock.Test } {
+        live(House { boards: capped, ends_s: 200, later: [(90, .Boards(freed))] }, outside.Known { agents: both() }, current())
+    }
+    assert e_cap.house.pulls.len() == 1 && e_cap.house.pulls[0].0 == 120
+
+    // Cooldown & new-card wake: card A wakes at t=0; card B added at t=60 waits for 3-min cooldown and wakes at t=180; then stays quiet.
+    let first: data.Workspace = pull_board(true, true)
+    first.cards = [json.keep(card_at(1, 1, "Task A", 1.0))]
+    let with_b: data.Workspace = first.clone()
+    with_b.cards.push(json.keep(card_at(2, 1, "Task B", 2.0)))
+    let e_cool: Evening = provide { std.sys.Clock.Test } {
+        live(House { boards: first, ends_s: 500, later: [(50, .Boards(with_b))] }, outside.Known { agents: both() }, current())
+    }
+    assert e_cool.house.pulls.len() == 2 && e_cool.house.pulls[0].0 == 0 && e_cool.house.pulls[1].0 == 180
+    assert e_cool.house.pulls[1].2.contains("2 card(s)") && e_cool.house.pulls[1].2.contains("Task A") && e_cool.house.pulls[1].2.contains("Task B")
 }
