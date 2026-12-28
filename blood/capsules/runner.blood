@@ -123,8 +123,8 @@ priv fn recipe_text(root: str, rel: str) -> Result<Option<str>, str> needs { std
     .Ok(text)
 }
 
-/// The boot steps of the repo at `root`: from its `process-compose.yaml` when that has a process `web`, or else from
-/// `clawban-workshop.json` or `.clawban/workshop.json`.
+/// The boot steps of the repo at `root`: from its `process-compose.yaml` when that has a process `web` or a native `app`
+/// (`availability.exit_on_end: true`), or else from legacy `clawban-workshop.json` or `.clawban/workshop.json`.
 pub fn load_repo_boot_recipe(root: str) -> Result<Option<Vec<data.BootStep>>, str> needs { std.sys.Fs } {
     for rel in COMPOSE_FILES {
         let text = match recipe_text(root, rel) { .Ok(.Some(t)) => t, .Ok(.None) => continue, .Err(why) => return .Err(why) }

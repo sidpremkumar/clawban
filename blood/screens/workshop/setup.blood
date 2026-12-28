@@ -58,7 +58,7 @@ pub fn build_setup_prompt(repo: str, goal: SetupGoal) -> str {
             "   - process-compose fills in `$$NAME` before the shell runs, so write `$$$$NAME` for the shell's own variables. Workshop refuses any other variable, and any key it doesn't follow."
             "   - `period_seconds` times `failure_threshold` is how long a server has to answer: make it long enough for a cold start."
             "   - If a process needs local env vars from a tracked/local dotenv file in the repo, use `env_file` (relative to its `working_dir`, <= 64 KiB, no symlinks). Never put real secrets into `process-compose.yaml`."
-            "   - Only a native app with windows of its own (a Mac app, Electron, a desktop GUI) needs `.clawban/workshop.json` instead, with a step of `kind: \"app\"`: Workshop runs it, stops it with the World, and lists the spans it sends. It has no page, so it is never `primary`. Build it in a `kind: \"command\"` step before it, and give it a data folder inside the worktree so it never touches the user's own copy."
+            "   - For a native app with windows of its own (a Mac app, Electron, a desktop GUI), name the process `app` with `availability: { exit_on_end: true }` and no `readiness_probe` (or an `http_get` probe if it serves one): Workshop runs it, stops it with the World, and lists the spans it sends. Build it in a step before it via `depends_on` with `condition: process_completed_successfully`, and give it a data folder inside the worktree so it never touches the user's own copy."
         ], "\n"))
     }
     if goal is .Full | .XrayOnly {
@@ -69,7 +69,7 @@ pub fn build_setup_prompt(repo: str, goal: SetupGoal) -> str {
             "   - Keep OTel opt-in via env vars (no-op when `OTEL_EXPORTER_OTLP_ENDPOINT` is unset) and include HTTP route, DB/SQL query (`db.statement` or `db.query.text`), and source location attributes where supported."
         ], "\n"))
     }
-    parts.push("3. Validate the recipe (with `process-compose up` where it is installed, or that the JSON is valid), run any relevant checks/typechecks, and summarize what you configured so the user can review and approve the boot commands in Workshop.")
+    parts.push("3. Validate `process-compose.yaml` (with `process-compose up` where it is installed), run any relevant checks/typechecks, and summarize what you configured so the user can review and approve the boot commands in Workshop.")
     std.text.join(parts, "\n\n")
 }
 

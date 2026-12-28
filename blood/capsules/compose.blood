@@ -1,12 +1,14 @@
 /// `process-compose.yaml` as a boot recipe, so that one file starts a repository in Workshop and with `process-compose up`.
 ///
-/// The process named `web` is the page Workshop opens. A process with an `http_get` readiness probe is a server, any other one runs to
-/// its end. Workshop picks every server's port, so a probe asks on `${STEP_<NAME>_PORT:-<default>}`, never on a fixed one.
+/// The process named `web` is the page Workshop opens. A native desktop app is named `app` with `availability: { exit_on_end: true }`.
+/// A process with an `http_get` readiness probe is a server (or an app with a health probe), any other one runs to its end.
+/// Workshop picks every server's port, so a probe asks on `${STEP_<NAME>_PORT:-<default>}`, never on a fixed one.
 /// What Workshop would do differently is refused by name, so that both ways of starting stay the same.
 namespace capsules
 
 pub const COMPOSE_FILES: [str; 2] = ["process-compose.yaml", "process-compose.yml"]
 const PAGE_PROCESS: str = "web"
+const APP_PROCESS: str = "app"
 /// What process-compose takes when a probe doesn't say.
 const PROBE_PERIOD_SECS: u64 = 10
 const PROBE_FAILURES: u64 = 3
@@ -16,15 +18,33 @@ const MAX_PROBE_NUMBER: u64 = 86_400
 priv struct ComposeError { why: str }
 priv fn no(why: str) -> ComposeError { ComposeError { why: why.clone() } }
 
-/// The steps of the `process-compose.yaml` in `text`. `.None` when it has no process `web`: then it starts something else, such as a database.
+/// Whether `process` sets `availability.exit_on_end: true`.
+priv fn has_exit_on_end(process: Yaml) -> bool {
+    process.field("availability") is .Some(a) && a.field("exit_on_end") is .Some(.Text(v)) && v == "true"
+}
+
+/// Whether `process` sets `availability.exit_on_end` to anything other than empty/`false` (including a typo to complain about).
+priv fn claims_exit_on_end(process: Yaml) -> bool {
+    process.field("availability") is .Some(a) && a.field("exit_on_end") is .Some(v) && !(v is .Text(t) && (t.is_empty() || t == "false"))
+}
+
+/// Whether process `p` is a native desktop app (`app` with `availability.exit_on_end: true`).
+priv fn is_app(p: YamlField) -> bool { p.key == APP_PROCESS && has_exit_on_end(p.value) }
+
+/// The steps of the `process-compose.yaml` in `text`. `.None` when it has neither a process `web` nor a native `app`
+/// (`availability.exit_on_end: true`): then it starts something else, such as a database.
 pub fn compose_steps(text: str) -> Result<Option<Vec<data.BootStep>>, str> {
     let root = match (try parse_yaml(text)) {
         .Ok(whole) => whole
         // A file that can't be read is only ours to complain about when it seems to have our process.
-        .Err(e) => return if text.lines().any({ l => l.trim().starts_with("$PAGE_PROCESS:") }) { .Err("line ${e.line} ${e.why}") } else { .Ok(.None) }
+        .Err(e) => {
+            let has_web = text.lines().any({ l => l.trim().starts_with("$PAGE_PROCESS:") })
+            let has_app = text.lines().any({ l => l.trim().starts_with("$APP_PROCESS:") }) && text.contains("exit_on_end")
+            return if has_web || has_app { .Err("line ${e.line} ${e.why}") } else { .Ok(.None) }
+        }
     }
     let .Some(.Map(processes)) = root.field("processes") else { return .Ok(.None) }
-    if !processes.any({ p => p.key == PAGE_PROCESS }) { return .Ok(.None) }
+    if !processes.any({ p => p.key == PAGE_PROCESS || (p.key == APP_PROCESS && claims_exit_on_end(p.value)) }) { return .Ok(.None) }
     match (try steps_of(root, processes)) { .Ok(steps) => .Ok(.Some(steps)), .Err(e) => .Err(e.why) }
 }
 
@@ -47,30 +67,36 @@ priv fn step_of(p: YamlField, processes: Vec<YamlField>, shared: Vec<data.EnvVar
     let command = with_ports(text_of(p.value, "command", who)?.trim(), who)?
     if command.is_empty() { fail no("$who has no command.") }
     let has_probe = is_server(p.value)
-    if !has_probe && name == PAGE_PROCESS { fail no("$who is the page Workshop opens, so it needs a readiness_probe with http_get.") }
-    if !has_probe && !processes.any({ o => waits_for(o.value, name) }) {
-        fail no("$who has no readiness_probe, and no process waits for it with process_completed_successfully, so Workshop can't tell when it is ready.")
-    }
+    let app = is_app(p)
     if p.value.field("availability") is .Some(availability) {
-        only_keys(availability, "$who, availability,", ["restart"])?
+        only_keys(availability, "$who, availability,", ["restart", "exit_on_end"])?
         let restart = text_of(availability, "restart", who)?
         if !["", "no", "exit_on_failure"].any({ r => r == restart }) { fail no("$who has restart: $restart, but Workshop never starts a process again.") }
+        let exit_on_end = text_of(availability, "exit_on_end", who)?
+        if !["", "false", "true"].any({ v => v == exit_on_end }) { fail no("$who has exit_on_end: $exit_on_end, which isn't true or false.") }
+        if exit_on_end == "true" && !app { fail no("$who has exit_on_end: true, which Workshop only follows on a native app process named '$APP_PROCESS'.") }
+    }
+    if !has_probe && name == PAGE_PROCESS { fail no("$who is the page Workshop opens, so it needs a readiness_probe with http_get.") }
+    if !has_probe && !app && !processes.any({ o => waits_for(o.value, name) }) {
+        fail no("$who has no readiness_probe, and no process waits for it with process_completed_successfully, so Workshop can't tell when it is ready.")
     }
     let cwd = plain(p.value, "working_dir", who)?
     let env_file = plain(p.value, "env_file", who)?
     // process-compose reads it from the process's own folder, a step from the worktree.
     if !env_file.is_empty() && !env_file.starts_with("/") { env_file = std.path.normalize(std.path.join(cwd, env_file)) }
-    let step = data.BootStep { name: name.clone(), command: "/bin/bash", args: ["-c", command], cwd, env_file, primary: name == PAGE_PROCESS, kind: .Some(if has_probe { .Server } else { .Command }) }
+    let kind: data.StepKind = if app { .App } else if has_probe { .Server } else { .Command }
+    let step = data.BootStep { name: name.clone(), command: "/bin/bash", args: ["-c", command], cwd, env_file, primary: name == PAGE_PROCESS, kind: .Some(kind) }
     let own = env_of(p.value, who)?
     let port_var = data.step_port_var(name)
     for e in shared { if !own.any({ o => o.key == e.key }) { step.env.push(e.clone()) } }
-    // Workshop sets a server's own PORT itself.
+    // Workshop sets a server's (or probed app's) own PORT itself.
     for e in own { if !(has_probe && e.key == "PORT" && e.value == "$${$port_var}") { step.env.push(e.clone()) } }
     if p.value.field("depends_on") is .Some(on) {
         let .Map(entries) = on else { fail no("$who needs a condition for each process in depends_on.") }
         for entry in entries {
             let .Some(other) = processes.find({ o => o.key == entry.key }) else { fail no("$who depends on '${entry.key}', which isn't in the file.") }
             only_keys(entry.value, "$who, depends_on '${entry.key}',", ["condition"])?
+            if is_app(other) && !is_server(other.value) { fail no("$who can't depend on native app '${entry.key}', which has no readiness_probe.") }
             let wanted = if is_server(other.value) { "process_healthy" } else { "process_completed_successfully" }
             if text_of(entry.value, "condition", who)? != wanted { fail no("$who has to wait for '${entry.key}' with condition: $wanted.") }
             step.depends_on.push(entry.key.clone())

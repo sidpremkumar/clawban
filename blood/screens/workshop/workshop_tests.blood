@@ -1007,15 +1007,15 @@ test "a question about many commands is one sheet over the window, scrolls, and 
 test "agentic setup builds recipe and OTel prompt, arms auto-Learn/Probe/Merge once approved World goes Live, and offers X-Ray wiring in Trace" {
     let full = build_setup_prompt("/work/ferry", .Full)
     assert full.starts_with("Set up Workshop and X-Ray for ferry")
-    assert full.contains("port: \"$${STEP_API_SERVER_PORT:-<default>}\"") && full.contains("`$$$$NAME`") && full.contains(".clawban/workshop.json")
-    assert full.contains("process-compose.yaml") && full.contains("OTEL_EXPORTER_OTLP_ENDPOINT") && full.contains("traceparent")
+    assert full.contains("port: \"$${STEP_API_SERVER_PORT:-<default>}\"") && full.contains("`$$$$NAME`") && full.contains("availability: { exit_on_end: true }")
+    assert full.contains("process-compose.yaml") && !full.contains(".clawban/workshop.json") && full.contains("OTEL_EXPORTER_OTLP_ENDPOINT") && full.contains("traceparent")
     let xray_only = build_setup_prompt("/work/ferry", .XrayOnly)
     assert xray_only.starts_with("Wire OpenTelemetry X-Ray for ferry") && !xray_only.contains("1. Create or update") && xray_only.contains("OTEL_EXPORTER_OTLP_ENDPOINT")
 
     let r = rig(1280.0, 900.0)
     r.a.s.missing_recipe_repo = "/work/ferry"
     r.step()
-    assert r.says("Set up with agent")
+    assert r.says("Set up with agent") && r.says("process-compose.yaml") && !r.says(".clawban/workshop.json")
 
     r.a.s.outs.clear()
     r.on(.StartAgentSetup { repo: "/work/ferry", goal: .Full })
@@ -1417,7 +1417,7 @@ test "critical Workshop states swap out the stage instead of using top banners o
     r.step()
     assert r.a.s.shows_missing_recipe_stage()
     assert r.w.rect_of(missing_stage_id).is_some() && r.w.rect_of(missing_banner_id).is_none() && r.w.rect_of(err_banner_id).is_none()
-    assert r.says("Can't read ferry's boot recipe") && r.says("The boot recipe can't be read: invalid json") && r.says("Set up with agent")
+    assert r.says("Can't read ferry's boot recipe") && r.says("process-compose.yaml") && !r.says(".clawban/workshop.json") && r.says("The boot recipe can't be read: invalid json") && r.says("Set up with agent")
     r.on(.DismissRecipeNotice)
     assert r.a.s.missing_recipe_repo.is_empty() && r.a.s.url_error.is_empty() && r.w.rect_of(missing_stage_id).is_none()
 

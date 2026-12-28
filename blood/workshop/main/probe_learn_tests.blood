@@ -137,8 +137,12 @@ test "Learn proposes steps only without a recipe, Probe asks only the routes of 
             assert (learned(owner, "route:GET:/orders/$$id") is .NotTried) && (learned(owner, "route:GET:/api/orders") is .NotTried)
 
             assert owner.apply_order(.ExportLearnRecipe, mut mgr) && owner.learn_state.error == ""
-            assert capsules.load_repo_boot_recipe(repo) == .Ok(.Some([web]))
-            assert owner.apply_order(.StartLearn { repo, extra_routes: [] }, mut mgr) && owner.learn_state.drafted_steps.is_empty()
+            // Export writes Clean proven routes + booted steps into Clawban's data folder and never dirties the target repo with `.clawban/`.
+            assert (try std.sys.Fs.exists(std.path.join(repo, ".clawban"))) == .Ok(false)
+            assert outside.is_below(owner.learn_state.exported_recipe, dir.path())
+            let exported = std.sys.Fs.read_text(owner.learn_state.exported_recipe)?
+            assert exported.contains("\"/orders\"") && !exported.contains("/api/orders") && exported.contains("\"apps/web\"")
+            assert capsules.load_repo_boot_recipe(repo) == .Ok(.None)
         }
     }
 }

@@ -34,7 +34,9 @@ processes:
       failure_threshold: 60
 ```
 
-- The process `web` is the page that opens. A file without one starts something else, such as a database: Workshop then looks for the JSON recipe below.
+- The process `web` is the page that opens. A native desktop app with windows of its own is named `app` with `availability: { exit_on_end: true }`
+  (with no `readiness_probe`, or an `http_get` probe if it serves one): stopping the World quits it, and quitting it stops the World. A file with
+  neither `web` nor a native `app` starts something else, such as a database: Workshop then looks for the legacy JSON recipe below.
 - A process with an `http_get` probe is a server, any other one a command that has to exit 0. A command that no other process waits for is refused, as
   nothing says whether it ends.
 - Workshop gives every server a port of its own, so `http_get.port` has to be `${STEP_<NAME>_PORT:-<default>}`. The default is for `process-compose up`.
@@ -44,10 +46,10 @@ processes:
 - Two things differ. Workshop never reads `.env` by itself, so write `is_dotenv_disabled: true` in a process that mustn't either. And the file's own
   `environment` wins over a process's `env_file` in Workshop, where process-compose has it the other way round.
 
-### The JSON recipe
+### The legacy JSON recipe
 
-`clawban-workshop.json` (or `.clawban/workshop.json`) is read when there is no `process-compose.yaml` with a process `web`. A native app needs it, as
-process-compose has no `kind: "app"`. The same two servers:
+`clawban-workshop.json` (or `.clawban/workshop.json`) is read as a backward-compatible fallback when there is no `process-compose.yaml` with a
+process `web` or a native `app`. The same two servers:
 
 ```json
 {
@@ -82,7 +84,9 @@ process-compose has no `kind: "app"`. The same two servers:
 
 Learn drafts these steps for a repository without a recipe: an install when there is no `node_modules`, and a server for each app of the
 workspace that has a `dev` or `start` script. It takes the apps from `workspaces` in `package.json` or from `pnpm-workspace.yaml`, and the program
-from the lockfile. A drafted step runs only after "Review & Boot" and the approval. Once one is `Live`, Export writes the approved steps into the recipe.
+from the lockfile. A drafted step runs only after "Review & Boot" and the approval. Export saves Clean proven routes into Clawban's own data
+folder (never creating `.clawban/` in a repository that doesn't already have one), or updates an existing `.clawban/workshop.json` in place while
+preserving its boot steps.
 
 ## A World's address, PostHog and what the graph keeps
 
