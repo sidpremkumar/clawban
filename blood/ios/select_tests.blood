@@ -1,0 +1,99 @@
+namespace ios.host
+
+/// The phone at its start, with the captain's chat laid out. The host of a test measures every text as 0 wide, so that chat is laid out
+/// before the first frame, and stays so.
+fn at_chat(place: ios.Place = .Captain) -> Host needs { ui.WindowHost, std.sys.Clock } {
+    let h = Host.new()
+    h.phone.place = place
+    h.made.begin(base.Moment.at(std.sys.Clock.wall()))
+    h.last_ns = 1
+    for _ in 0..12 {
+        let _ = h.made.turn(mut h.phone)
+        h.phone.prepare(ui.Size { w: 402.0, h: 3400.0 }, { text, f => text.char_count().to_f32() * f.effective_pt() * 0.5 }, { text, f, at => [text[..b].char_count().to_f32() * f.effective_pt() * 0.5 for b in at] })
+    }
+    let _ = h.event(0, ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0, a: 402 * 16, b: 3400 * 16, t_ns: 1 }, true)
+    for n in 0..8u64 { let _ = h.turn(0, 2 + n) }
+    h
+}
+
+/// The node that VoiceOver reads there, and what it says begins so.
+priv fn Host.reads(h: Host, text: str) -> ui.Id {
+    let w: view ui.Scene<ios.In> = h.surface.window
+    let all = spoken(w)
+    for n in all.nodes {
+        let from = n.value_at.to_u64()
+        if !std.text.from_utf8_lossy(all.text[from..from + n.value_len.to_u64()]).starts_with(text) { continue }
+        for id in w.slab.v.decl.id { if w.a11y.node(id) is .Some(sem) && sem.to_abi(0, 0).id == n.id { return id } }
+    }
+    ui.Id.none()
+}
+
+priv fn Host.put(mut h: Host, kind: u32, x: f32, y: f32) -> u32 needs { ui.WindowHost, std.sys.Clock } { h.event(0, ui.engine.HostEvent { kind, mods: 0, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: 20 }, true) }
+
+/// What the clipboard would get.
+priv fn Host.copied(mut h: Host) -> str needs { ui.WindowHost } {
+    h.phone.on(.Talk { it: .CopySelected }, mut ui.Cmds.new<ios.In>())
+    h.lay_text(0)
+    let all = std.mem.take(mut h.phone.copies)
+    if all.is_empty() { "" } else { all[0].clone() }
+}
+
+priv const SAID: str = "Two PRs are ready for you. Both have green checks; say \"approve both\" and I'll merge them."
+
+test "a finger that rests on a message selects in it, whether it pressed or only stopped the list, and the menu opens once it lifts" {
+    provide { ui.WindowHost, std.sys.Clock.Test } {
+        for pressed in [true, false] {
+            let h = at_chat()
+            let at = h.surface.window.rect_of(h.reads(SAID)) ?? ui.Rect.zero()
+            assert at.h > 0.0
+            let (x, y) = (at.x + 20.0, at.y + 8.0)
+            if pressed { let _ = h.put(ui.engine.EV_DOWN, x, y) }
+            let out: Vec<f32> = [0.0 for _ in 0..CHOSEN_FLOATS]
+            assert !h.chosen(mut out)
+            assert h.hold(0, 0, x, y, 21) & (HOLDS | MENU) == HOLDS
+            if pressed { assert h.put(ui.engine.EV_BLUR, 0.0, 0.0) & HOLDS != 0 }
+            assert h.chosen(mut out) && out[2] > 0.0 && out[5] > 0.0 && out[3] > out[0] && out[9] > 0.0
+            assert h.hold(0, 1, x, y, 22) & (HOLDS | MENU) == HOLDS
+            assert h.hold(0, 2, x, y, 23) & (HOLDS | MENU) == MENU && h.turn(0, 24) & MENU == 0
+            assert SAID.contains(h.copied()) && h.copied() != ""
+            // All of the message, a handle, and a tap on the bar, which ends it.
+            assert h.choose(0, 1, 25) & MENU != 0
+            assert h.copied().starts_with(SAID)
+            assert h.grip(0, 0, false, x, y, 26) & MENU == 0 && h.grip(0, 2, false, x, y, 27) & MENU != 0
+            let (a, b) = h.middle("Captain")
+            for kind in [ui.engine.EV_DOWN, ui.engine.EV_UP] { let _ = h.event(0, ui.engine.HostEvent { kind, mods: 0, a, b, t_ns: 30 }, true) }
+            assert !h.chosen(mut out) && h.copied() == ""
+        }
+    }
+}
+
+test "a finger that rests on a button or a card selects nothing, and the card is picked up as before" {
+    provide { ui.WindowHost, std.sys.Clock.Test } {
+        let h = at_chat()
+        let (a, b) = h.middle("Open Chat")
+        let (x, y) = (a.to_f32() / 16.0, b.to_f32() / 16.0)
+        assert x > 0.0
+        for pressed in [true, false] {
+            if pressed { let _ = h.put(ui.engine.EV_DOWN, x, y) }
+            assert h.hold(0, 0, x, y, 21) & (HOLDS | MENU) == 0 && !h.phone.selects
+            let _ = h.put(ui.engine.EV_BLUR, 0.0, 0.0)
+        }
+        let board = at_chat(.Board)
+        let (a, b) = board.middle("CLW-212")
+        assert a > 0 && board.hold(0, 0, a.to_f32() / 16.0, b.to_f32() / 16.0, 21) & HOLDS != 0 && board.phone.held.is_some() && !board.phone.selects
+        assert board.hold(0, 3, 0.0, 0.0, 22) & HOLDS == 0
+    }
+}
+
+test "VoiceOver copies a message as a whole, as it was written, and nothing else" {
+    provide { ui.WindowHost, std.sys.Clock.Test } {
+        let h = at_chat()
+        let node = h.reads(SAID)
+        assert h.phone.message_of(h.surface.window, node).is_some()
+        h.phone.copy_message(h.surface.window, node)
+        assert h.phone.copies.len() == 1 && h.phone.copies[0].starts_with(SAID) && h.phone.says == ["Copied"]
+        for id in h.surface.window.slab.v.decl.id { if !kit.has_in(h.surface.window, ios.captain_id(h.phone.at).child("talk").child("chat"), id) { assert h.phone.message_of(h.surface.window, id).is_none() } }
+        h.phone.on(.Sheet { which: .Some(.Boards) }, mut ui.Cmds.new<ios.In>())
+        assert h.phone.message_of(h.surface.window, node).is_none()
+    }
+}

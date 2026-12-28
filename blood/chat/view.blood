@@ -125,7 +125,7 @@ priv fn hear(n: Near, bit: u64, s: Screen, e: ui.InputEvent) -> ui.Reply<In> {
             if button is .Left { .Send(.Hand { it: .Down { x, y, clicks, extend: e.mods.shift, seq: n.row.seq, part: n.row.part, bit: bit.to_u32() } }) }
             else { .Send(.Hand { it: .Right { x, y } }) }
         }
-        .Move | .Up { .. } | .Cancel => if s.talks[s.now].sel.dragging { held(e) } else if e.kind is .Move { passes(n, bit, s, e) } else { .Pass }
+        .Move | .Up { .. } | .Cancel => if s.talks[s.now].sel.dragging || s.talks[s.now].sel.pressed { held(e) } else if e.kind is .Move { passes(n, bit, s, e) } else { .Pass }
         // What isn't for the code under it is the list's (`kit.scroll`).
         .Wheel { dx, dy, .. } => if dx.abs() > dy.abs() { .Send(.Hand { it: .Slide { x, y, by: dx } }) } else { .Pass }
         .Focus => .Send(.Hand { it: .Focus { seq: n.row.seq, part: n.row.part, bit: bit.to_u32() } })

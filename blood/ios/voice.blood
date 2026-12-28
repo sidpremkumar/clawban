@@ -40,6 +40,19 @@ pub fn Phone.move_to(mut p: Phone, w: ui.Scene<In>, node: ui.Id, name: str, at: 
     p.says.push("Moved to $name")
 }
 
+/// The message whose words that node reads out, for the user to copy it whole: VoiceOver has no use for a finger that rests.
+pub fn Phone.message_of(p: Phone, w: ui.Scene<In>, node: ui.Id) -> Option<u64> {
+    if !p.shows_talk(w) || !kit.has_in(w, captain_id(p.at).child("talk").child("chat"), node) { return .None }
+    let r = w.rect_of(node)?
+    p.talk.message_at(r.y, r.h)
+}
+
+pub fn Phone.copy_message(mut p: Phone, w: ui.Scene<In>, node: ui.Id) {
+    let .Some(seq) = p.message_of(w, node) else { return }
+    p.on(.Talk { it: .CopyMessage { seq } }, mut ui.Cmds.new<In>())
+    p.says.push("Copied")
+}
+
 /// One step back: out of a sheet, the canvas, the message board or a card.
 pub fn Phone.back(mut p: Phone, w: ui.Scene<In>, mut cmds: ui.Cmds<In>) {
     if p.sheet.is_some() { p.on(.Sheet { which: .None }, mut cmds) }
