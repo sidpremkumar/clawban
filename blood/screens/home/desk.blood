@@ -386,7 +386,7 @@ priv fn draw_pr_desk(mut v: ui.View<In>, s: Home, key: str, url: str, fallback_t
                 let approve_res = can_approve_pull(pp)
                 let merge_res = can_merge_pull(pp)
                 let merge_leads = merge_res is .Ok(()) && pp.pull.checks is .Passing && pp.pull.review is .Approved
-                if !pp.pull.mine && !(pp.pull.review is .Approved) {
+                if !pp.pull.mine && (!(pp.pull.review is .Approved) || pp.pull.review_requested) {
                     let (disabled, tip): (bool, str) = match approve_res { .Ok(()) => (s.apart != "" || busy, "Approve this pull request on GitHub"), .Err(why) => (true, why) }
                     kit.button(mut v, "pr-approve", "Approve PR", kit.ButtonLook { kind: if !merge_leads && !disabled { .Primary } else { .Plain }, icon: "checkmark", disabled, busy, tip }, t, .ApprovePull { key: key.clone(), url: url.clone() })
                 }

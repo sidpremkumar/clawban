@@ -203,7 +203,6 @@ fn Window.pulls_went(mut w: Window, n: u64, how: Ended) -> bool {
     }
     if take_own(mut w.pulls.talked, n) is .Some(own) { return w.pulls.beside.went(own, how.plain()) }
     if take_own(mut w.pulls.listed, n) is .Some(own) { return w.pulls.list.went(own, how.plain()) }
-    w.reviewed(n, how)
     let .Some(own) = take_own(mut w.pulls.asked, n) else { return w.pulls.parked_went(n, how) }
     let is_told = false
     for page in mut w.pulls.page { is_told = page.went(own, how.plain(), if how is .Did(answer) { answer.notes.clone() } else { [] }) }
@@ -379,7 +378,6 @@ fn Mac.heed_pulls(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             .Card(id) => a.window.heads(.Some(.Card(id)))
             .Do { n, command } => {
                 a.window.act(command.clone())
-                a.window.judges(command)
                 // Nobody on the page waits for one without a number.
                 if i < of_list { a.window.pulls.listed.push((a.window.count, n)) } else if n != 0 { a.window.pulls.asked.push((a.window.count, n)) }
             }

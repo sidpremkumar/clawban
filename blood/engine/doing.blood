@@ -57,6 +57,9 @@ pub fn carry_out(errands: Vec<Errand>) -> Vec<(u64, outside.Failed)> needs { Rea
         if errand.command is .Agent(.Answer { text, each, .. }) && (text.is_some() || !each.is_empty()) && came is .Err(why) { came = .Err(outside.Failed { fault: why.fault, why: why.why.clone(), quoted: "" }) }
         let no_t3: bool = if came is .Err(why) { settles && why.fault == .NotReady } else { false }
         is_apart = is_apart || no_t3
+        if came.is_ok() && errands[i].command is .Pull(.Act { pull, act }) && act is .Review { .. } | .Merge { .. } {
+            Chairs.pull_acted(pull, act)
+        }
         if looked_at(errands[i].command) is .Some(topic) && (came.is_ok() || (came is .Err(why) && may_have_happened(why))) { Chairs.acted(topic) }
         if !errands[i].change.is_empty() {
             let dry: str = in_a_dry_run(errands[i])

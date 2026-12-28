@@ -434,6 +434,46 @@ test "voice catch me up from Work switches to Home Catch-Up with the requested t
     assert r.a.window.side.on is .Home && r.a.window.home.screen.is_open && r.a.window.home.screen.window == .Yesterday
 }
 
+test "approving multiple PRs in Home clears each from the inbox on completion without sticking on Sending, and supports re-requested PRs" {
+    let r = homely()
+    r.hear(.Home { what: .CatchUp { open: false } })
+    let url1 = "https://github.com/acme/garden/pull/101"
+    let url2 = "https://github.com/acme/garden/pull/102"
+    let item1 = data.ActionItem { id: data.ActionId { subject: "pull:101", generation: "1" }, verb: .Review, subject_id: url1.clone(), blocking: false, what: .Review { url: url1.clone(), title: "Fix latch 101" } }
+    let item2 = data.ActionItem { id: data.ActionId { subject: "pull:102", generation: "1" }, verb: .Review, subject_id: url2.clone(), blocking: false, what: .Review { url: url2.clone(), title: "Fix latch 102" } }
+    r.brings(.NeedsYou, .Own(.NeedsYou(data.NeedsYouPage.of([item1, item2], samples.FLOW_NOW))))
+    assert r.a.window.side.waiting == 2 && r.a.window.side.reviews == 2
+
+    // PR 101 needs review; PR 102 is already APPROVED by another reviewer but explicitly re-requested for the user.
+    let page1 = data.PullPage {
+        base: "main", merge: .Clean
+        pull: data.Pull { number: 101, url: url1.clone(), title: "Fix latch 101", state: .Open, checks: .Passing, review: .ReviewRequired, review_requested: true, head: .Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), by: .Some("ada") }
+    }
+    let page2 = data.PullPage {
+        base: "main", merge: .Clean
+        pull: data.Pull { number: 102, url: url2.clone(), title: "Fix latch 102", state: .Open, checks: .Passing, review: .Approved, review_requested: true, head: .Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"), by: .Some("bob") }
+    }
+    r.brings(.Pull(url1.clone()), .Pull(page1))
+    r.hear(.Home { what: .ApprovePull { key: "pull:101@1", url: url1.clone() } })
+    // Auto-advanced to PR 102; load its page and approve it too (even though aggregate review is Approved, review_requested is true).
+    r.brings(.Pull(url2.clone()), .Pull(page2))
+    assert r.says("Approve PR")
+    r.hear(.Home { what: .ApprovePull { key: "pull:102@1", url: url2.clone() } })
+
+    let sent: Vec<(u64, data.Command)> = [one.clone() for one in r.commands() if one.1 is .Pull(.Act { .. })]
+    assert sent.len() == 2
+
+    // PR 101 succeeds: immediately leaves Home's queue, sidebar counts drop to 1, and PR 101 does not hang in Sending.
+    r.came(.Ended { n: sent[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+    std.test.assert_eq("after first approve", (r.a.window.home.screen.need_keys().len(), r.a.window.side.waiting, r.a.window.side.reviews), (1u64, 1u64, 1u64))
+    assert !r.says("Fix latch 101") && r.says("Fix latch 102")
+
+    // PR 102 fails: stays in Home's queue and shows the refusal so the user knows it did not go through.
+    r.came(.Ended { n: sent[1].0, how: .Refused(data.Refused { why: "Branch moved." }) })
+    std.test.assert_eq("after failed approve", (r.a.window.home.screen.need_keys().len(), r.a.window.side.waiting, r.a.window.side.reviews), (1u64, 1u64, 1u64))
+    assert r.says("Branch moved.")
+}
+
 test "Home PR review shows PR description, runs on-demand Haiku summary, and opens virtualized inline diff" {
     let r = homely()
     r.hear(.Home { what: .CatchUp { open: false } })

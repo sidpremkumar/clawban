@@ -280,7 +280,7 @@ fn draw_pr_diff_pane(mut v: ui.View<In>, s: Home, item: data.ActionItem, page: d
                 let approve_res = can_approve_pull(page)
                 let merge_res = can_merge_pull(page)
                 let merge_leads = merge_res is .Ok(()) && page.pull.checks is .Passing && page.pull.review is .Approved
-                if !page.pull.mine && !(page.pull.review is .Approved) {
+                if !page.pull.mine && (!(page.pull.review is .Approved) || page.pull.review_requested) {
                     let (disabled, tip): (bool, str) = match approve_res { .Ok(()) => (s.apart != "" || busy, "Approve this pull request on GitHub"), .Err(why) => (true, why) }
                     kit.button(mut v, "approve", "Approve PR", kit.ButtonLook { kind: if !merge_leads && !disabled { .Primary } else { .Plain }, icon: "checkmark", disabled, busy, tip }, t, .ApprovePull { key: key.clone(), url: url.clone() })
                 }

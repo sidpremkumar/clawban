@@ -47,7 +47,9 @@ fn Homes.whole(h: Homes, folder: str) -> str { if folder == "~" || folder.starts
 fn Homes.claude_now(h: Homes) -> str needs { outside.Others } { skills.claude_folder("${h.home}/.t3", h.claude, h.home) }
 /// `later` asked when it had begun. What they get is read after that, for they may have changed something in between.
 /// Who searches in the threads waits for one reading, whatever their words are, which `words` has.
-struct Reading { what: data.Read, guests: Vec<u64>, later: Vec<u64> = [], words: Vec<(u64, str)> = [] }
+struct Reading { what: data.Read, guests: Vec<u64>, later: Vec<u64> = [], words: Vec<(u64, str)> = [], started_at: base.Moment = base.Moment { ms: 0 } }
+/// A review or merge that succeeded on GitHub, kept briefly so in-flight reads started earlier cannot overwrite it.
+struct ActedPull { key: str, act: data.PullAct, at: base.Moment }
 /// A review board's are all in `rest`. `cursors` holds any paused searches so `MorePulls` loads only the next chunk.
 struct Listed { what: data.Read, wants: Needed, at: base.Moment, page: data.PullsPage, is_old: bool = false, cursors: Vec<PullCursor> = [], wants_more: bool = false, chunks: u64 = 1 }
 /// The threads of these `apps`.
@@ -194,8 +196,9 @@ fn Owner.found_threads(o: Owner, what: data.Read) -> data.Page needs { Rules } f
 }
 
 /// Keeps a list, with what couldn't be read again as it was before. When `wants.is_more` is true, appends the newly fetched chunk
-/// onto the existing cached list.
-fn Owner.list(mut o: Owner, what: data.Read, wants: Needed, move page: data.PullsPage, at: base.Moment, cursors: Vec<PullCursor> = []) {
+/// onto the existing cached list. `started_at`, when given, guards against overwriting a review/merge that succeeded after the fetch began.
+fn Owner.list(mut o: Owner, what: data.Read, wants: Needed, move page: data.PullsPage, at: base.Moment, cursors: Vec<PullCursor> = [], started_at: Option<base.Moment> = .None) {
+    let stale_patched: bool = o.patch_stale(mut page, started_at ?? at, at)
     if o.lists.find_index({ l => l.what == what }) is .Some(i) {
         let old: Listed = o.lists.try_remove(i) ?? return
         if wants.is_more {
@@ -214,7 +217,7 @@ fn Owner.list(mut o: Owner, what: data.Read, wants: Needed, move page: data.Pull
             merged.trouble = page.trouble.clone()
             merged.paused_until = page.paused_until
             merged.has_more = !cursors.is_empty()
-            o.lists.push(Listed { what: what.clone(), wants: wants.base(), at, page: merged, cursors: cursors.clone(), chunks: old.chunks + (if page.trouble.is_none() { 1 } else { 0 }) })
+            o.lists.push(Listed { what: what.clone(), wants: wants.base(), at, page: merged, is_old: old.is_old || stale_patched, cursors: cursors.clone(), chunks: old.chunks + (if page.trouble.is_none() { 1 } else { 0 }) })
             o.revision += 1
             return
         }
@@ -227,8 +230,117 @@ fn Owner.list(mut o: Owner, what: data.Read, wants: Needed, move page: data.Pull
         }
     }
     page.has_more = !cursors.is_empty()
-    o.lists.push(Listed { what: what.clone(), wants: wants.base(), at, page, cursors: cursors.clone(), chunks: wants.chunks })
+    o.lists.push(Listed { what: what.clone(), wants: wants.base(), at, page, is_old: stale_patched, cursors: cursors.clone(), chunks: wants.chunks })
     o.revision += 1
+}
+
+priv fn apply_pull_act(mut p: data.Pull, act: data.PullAct) -> bool {
+    let was: data.Pull = p.clone()
+    match act {
+        .Review { verdict, .. } => {
+            p.reviewed = true
+            p.review_requested = false
+            if verdict is .RequestChanges { p.review = .ChangesRequested }
+        }
+        .Merge { .. } => {
+            p.state = .Merged
+            p.reviewed = true
+            p.review_requested = false
+        }
+        _ => return false
+    }
+    p != was
+}
+
+/// Applies any review/merge that succeeded after `started_at` onto `pull`. True when a stale read was patched.
+priv fn Owner.patch_stale_pull(mut o: Owner, mut pull: data.Pull, started_at: base.Moment, now: base.Moment) -> bool {
+    o.acted_pulls.retain { one => now.ms >= one.at.ms && now.since(one.at).ms < ALL_FOR.ms }
+    let key: str = data.pull_key(pull.url)
+    let patched: bool = false
+    for one in o.acted_pulls {
+        if one.key == key && one.at.ms > started_at.ms {
+            let _ = apply_pull_act(mut pull, one.act)
+            patched = true
+        }
+    }
+    patched
+}
+
+/// Applies any review/merge that succeeded after `started_at` onto a pull-list page. True when any row was patched.
+priv fn Owner.patch_stale(mut o: Owner, mut page: data.PullsPage, started_at: base.Moment, now: base.Moment) -> bool {
+    o.acted_pulls.retain { one => now.ms >= one.at.ms && now.since(one.at).ms < ALL_FOR.ms }
+    if o.acted_pulls.is_empty() { return false }
+    let patched: bool = false
+    for one in o.acted_pulls {
+        if one.at.ms <= started_at.ms { continue }
+        for repo in mut page.repos {
+            for row in mut repo.pulls {
+                if data.pull_key(row.pull.url) == one.key { let _ = apply_pull_act(mut row.pull, one.act); patched = true }
+            }
+        }
+        for row in mut page.rest {
+            if data.pull_key(row.pull.url) == one.key { let _ = apply_pull_act(mut row.pull, one.act); patched = true }
+        }
+    }
+    patched
+}
+
+/// A review or merge succeeded on GitHub: updates cached lists and `NeedsYou` at once so the PR drops from the inbox
+/// instead of waiting for a full list refresh or coming back on the next `NeedsYou` read.
+fn Owner.pull_acted(mut o: Owner, pull: str, act: data.PullAct, at: base.Moment) needs { Rules } {
+    if !(act is .Review { .. } | .Merge { .. }) { return }
+    let key: str = data.pull_key(pull)
+    o.acted_pulls.retain { one => one.key != key && at.ms >= one.at.ms && at.since(one.at).ms < ALL_FOR.ms }
+    o.acted_pulls.push(ActedPull { key: key.clone(), act: act.clone(), at })
+    let topics: Vec<data.Topic> = []
+    for list in mut o.lists {
+        let (touched, changed): (bool, bool) = (false, false)
+        for repo in mut list.page.repos {
+            for row in mut repo.pulls {
+                if data.pull_key(row.pull.url) != key { continue }
+                touched = true
+                if apply_pull_act(mut row.pull, act) { changed = true }
+            }
+        }
+        for row in mut list.page.rest {
+            if data.pull_key(row.pull.url) != key { continue }
+            touched = true
+            if apply_pull_act(mut row.pull, act) { changed = true }
+        }
+        if touched { list.is_old = true }
+        if changed { topics.push(if list.what is .Pulls(board) { .Pulls(board) } else { .AllPulls }) }
+    }
+    for p in mut o.seen.pulls {
+        if data.pull_key(p.url) == key { let _ = apply_pull_act(mut p, act) }
+    }
+    if !topics.is_empty() {
+        o.revision += 1
+        o.tell(topics)
+        o.tell_waits()
+    }
+}
+
+/// Updates cached lists with a full `Pull` read from `PullPage` (which includes `reviewed` and `review_requested`).
+fn Owner.relist_full(mut o: Owner, pull: data.Pull) -> Vec<data.Topic> {
+    let (out, key): (Vec<data.Topic>, str) = ([], data.pull_key(pull.url))
+    for list in mut o.lists {
+        let is_new: bool = false
+        for repo in mut list.page.repos { is_new = renewed_full(mut repo.pulls, key, pull) || is_new }
+        is_new = renewed_full(mut list.page.rest, key, pull) || is_new
+        if is_new {
+            out.push(if list.what is .Pulls(board) { .Pulls(board) } else { .AllPulls })
+            o.revision += 1
+        }
+    }
+    out
+}
+
+priv fn renewed_full(mut rows: Vec<data.PullRow>, key: str, pull: data.Pull) -> bool {
+    let i: u64 = rows.find_index({ row => data.pull_key(row.pull.url) == key }) ?? return false
+    let was: data.Pull = rows[i].pull.clone()
+    let now: data.Pull = data.Pull { url: was.url.clone(), ..pull.clone() }
+    rows[i].pull = now.clone()
+    now != was
 }
 
 /// Puts what a loop saw of a pull request into the lists that have it. Which of them read differently now?
@@ -248,7 +360,7 @@ priv fn renewed(mut rows: Vec<data.PullRow>, key: str, pull: data.Pull) -> bool 
     let i: u64 = rows.find_index({ row => data.pull_key(row.pull.url) == key }) ?? return false
     let was: data.Pull = rows[i].pull.clone()
     // A loop doesn't read these.
-    let now: data.Pull = data.Pull { by: was.by.clone(), comments: was.comments, mine: was.mine, reviewed: was.reviewed, threads: was.threads.clone(), updated_at: was.updated_at, url: was.url.clone(), ..pull.clone() }
+    let now: data.Pull = data.Pull { by: was.by.clone(), comments: was.comments, mine: was.mine, reviewed: was.reviewed, review_requested: was.review_requested, threads: was.threads.clone(), updated_at: was.updated_at, url: was.url.clone(), ..pull.clone() }
     rows[i].pull = now.clone()
     now != was
 }
@@ -290,18 +402,19 @@ fn Owner.looks_anew(mut o: Owner, board: base.Id<base.of.Board>, at: base.Moment
 
 /// Lets the connection `id` wait for a page from outside. False when the engine has it.
 fn Server.reads(mut s: Server, mut hub: Hub, id: u64, what: data.Read) -> bool needs { Serves } {
-    let wants: Needed = s.owner.wants(what, today()) ?? return false
+    let now: base.Moment = today()
+    let wants: Needed = s.owner.wants(what, now) ?? return false
     s.waits_for(mut hub, id, s.guests.lookup(id) ?? return true)
     if what is .SearchThreads(words) {
         // The words change with every key, and the threads are the same for all of them.
         if s.reading.find_index({ r => r.what is .SearchThreads(_) }) is .Some(i) { s.reading[i].words.push((id, words.clone())) } else {
-            s.reading.push(Reading { what: ALL_THREADS, guests: [], words: [(id, words.clone())] })
+            s.reading.push(Reading { what: ALL_THREADS, guests: [], words: [(id, words.clone())], started_at: now })
             Outside.read(ALL_THREADS, wants)
         }
         return true
     }
     if s.reading.find_index({ r => r.what == what }) is .Some(i) { s.reading[i].later.push(id) } else {
-        s.reading.push(Reading { what: what.clone(), guests: [id] })
+        s.reading.push(Reading { what: what.clone(), guests: [id], started_at: now })
         Outside.read(what, wants)
     }
     true
@@ -310,8 +423,8 @@ fn Server.reads(mut s: Server, mut hub: Hub, id: u64, what: data.Read) -> bool n
 /// Answers those who asked before it began, and has it read anew for the others.
 fn Server.has_read(mut s: Server, mut hub: Hub, what: data.Read, wants: Needed, came: Result<data.Page, data.Refused>, cursors: Vec<PullCursor> = []) needs { Serves } {
     let i: u64 = s.reading.find_index({ r => r.what == what }) ?? return
-    let Reading { guests, later, words, .. } = s.reading.try_remove(i) ?? return
-    let reply: data.Reply = match (try s.keeps_far(what, wants, came, cursors)) { .Ok(page) => .Page(page), .Err(why) => .Refused(why) }
+    let Reading { guests, later, words, started_at, .. } = s.reading.try_remove(i) ?? return
+    let reply: data.Reply = match (try s.keeps_far(what, wants, came, cursors, started_at)) { .Ok(page) => .Page(page), .Err(why) => .Refused(why) }
     s.answer(mut hub, guests, reply)
     if reply is .Refused(_) { s.answer(mut hub, [one.0 for one in words], reply) } else {
         for (id, some) in words { s.answer(mut hub, [id], match (try s.owner.read(.SearchThreads(some.clone()))) { .Ok(page) => .Page(page), .Err(why) => .Refused(why) }) }
@@ -322,7 +435,7 @@ fn Server.has_read(mut s: Server, mut hub: Hub, what: data.Read, wants: Needed, 
 }
 
 /// Keeps it if it is a list, and gives the page for whoever asked.
-priv fn Server.keeps_far(mut s: Server, what: data.Read, wants: Needed, came: Result<data.Page, data.Refused>, cursors: Vec<PullCursor>) -> data.Page needs { Serves } fails { data.Refused } {
+priv fn Server.keeps_far(mut s: Server, what: data.Read, wants: Needed, came: Result<data.Page, data.Refused>, cursors: Vec<PullCursor>, started_at: base.Moment) -> data.Page needs { Serves } fails { data.Refused } {
     let page: data.Page = came.clone()?
     if page is .Own(.FoundThreads(found)) {
         s.owner.searched = .Some(Searched { apps: wants.apps.clone(), at: today(), found: found.clone() })
@@ -337,9 +450,19 @@ priv fn Server.keeps_far(mut s: Server, what: data.Read, wants: Needed, came: Re
     }
     if page is .Own(.Worktrees(rows)) && what is .Sources(.Worktrees { board }) { return .Own(.Worktrees(with_cards(s.owner.boards.value, board, rows))) }
     if page is .Own(.IssueAt(found)) { return .Own(.IssueAt(on_boards(s.owner.boards.value, found))) }
+    if page is .Pull(pull_page) {
+        let fresh: data.PullPage = pull_page.clone()
+        let _ = s.owner.patch_stale_pull(mut fresh.pull, started_at, today())
+        let topics: Vec<data.Topic> = s.owner.relist_full(fresh.pull)
+        if !topics.is_empty() {
+            s.owner.tell(topics)
+            s.owner.tell_waits()
+        }
+        return .Pull(fresh)
+    }
     let .AllPulls(list) = page.clone() else { return page }
     // Reviews may have been turned off while GitHub answered.
-    if s.owner.settings.value.review.value.enabled { s.owner.list(what, wants, list, today(), cursors) }
+    if s.owner.settings.value.review.value.enabled { s.owner.list(what, wants, list, today(), cursors, .Some(started_at)) }
     s.owner.read(what)?
 }
 

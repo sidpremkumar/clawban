@@ -75,11 +75,11 @@ fn Window.pull_board(w: Window) -> Option<base.Id<base.of.Board>> {
     .None
 }
 
-/// Remembers a review that was just sent off. Whatever its verdict, GitHub then counts the user's review as given.
-fn Window.judges(mut w: Window, command: data.Command) { if command is .Pull(.Act { pull, act: .Review { .. } }) { w.pulls.judged.push((w.count, data.pull_key(pull))) } }
+/// Remembers a review or merge that was just sent off. Whatever its verdict, GitHub then counts the user's review as given.
+fn Window.judges(mut w: Window, command: data.Command) { if command is .Pull(.Act { pull, act: .Review { .. } | .Merge { .. } }) { w.pulls.judged.push((w.count, data.pull_key(pull))) } }
 
-/// How that ended. Once GitHub has it, nothing waits on the user there, and the numbers go down before the engine has read it again. After a
-/// refusal it still waits.
+/// How that ended. Once GitHub has it, nothing waits on the user there, and Home, Bridge, Reviews and the sidebar update
+/// before the engine's page arrives. After a refusal it still waits.
 fn Window.reviewed(mut w: Window, n: u64, how: Ended) {
     let .Some(i) = w.pulls.judged.view_of().find_index({ one => one.0 == n }) else { return }
     let (_, key) = w.pulls.judged[i].clone()
@@ -88,5 +88,7 @@ fn Window.reviewed(mut w: Window, n: u64, how: Ended) {
     let left: Vec<data.ActionItem> = [item.clone() for item in w.needs.items if !(item.what is .Review { url, .. } && data.pull_key(url) == key)]
     w.needs = data.NeedsYouPage.of(left, w.side.now)
     w.has_needs = true
+    w.home.screen.take(.Own(.NeedsYou(w.needs.clone())))
+    w.bridge.take(.Bridge(w.needs.rows()), mut ui.Cmds.new<screens.bridge.In>())
     w.count_waiting()
 }
