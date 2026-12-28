@@ -85,9 +85,10 @@ place, also when they hold it already, and also the fill from nothing. So that w
 a PR's check that passes as a whole, of what is committed, offers its database and the cones of all tests beside what is kept (`offer`, at most 2,
 none older than a day), and when main comes to have exactly that tree, as when the PR is merged right after its check, `slow.yml` takes it in one step
 in place of a fill (`adopt`) and runs nothing. Its cones are main's with those that the PR's check listed over them; a test that the PR left out
-reaches nothing it changed. A PR's check of which all tests ran, of all packages (as main's database had no cones, or something changed that isn't
-Blood code), lists the cones of all of them itself, each group's right after its run while the others still run, and offers them: so an adopted
-database has cones even on an evening when the cones step never gets its turn. Where what is kept is of main's head and has no cones, `check.sh --cones` only lists them, and runs no test. Each says
+reaches nothing it changed. A PR's check of which all that is reached ran (as main's database had no cones, or something changed that isn't Blood
+code) lists cones itself, each group's right after its run while the others still run, and offers them: of what ran over main's cones, or, when main
+has none, of all tests, also those of a group that didn't run. So an adopted database has cones even on an evening when the cones step never gets
+its turn. A few late tests cost neither these nor those of main's fill: check.sh runs them again and keeps or offers nothing unless they pass. Where what is kept is of main's head and has no cones, `check.sh --cones` only lists them, and runs no test. Each says
 whether cones came along ("the cones of N tests" or "no cones"), and the test step of a check shows why none were listed ("cones: none, as ...").
 Keeping gets its turn: `slow.yml` keeps whenever what is kept is behind main's `blood/` and no PR's check of that tree offered one, also while PRs'
 checks run or wait, and then waits for its place on the Mac as a PR's check does. But what was kept less than 2 hours ago lets runs that run or wait

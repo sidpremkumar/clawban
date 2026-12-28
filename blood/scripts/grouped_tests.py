@@ -178,15 +178,31 @@ class Grouped(unittest.TestCase):
                 said.update(ok=False, code=1)
         said = self.run_with(by="cone", cones={}, change=late)[1]
         self.assertEqual((self.code, self.ran["cones"]), (75, everything))
-        # Red, of some packages only, or with a cone that can't be listed: none, and it says why.
+        # Of some packages only, as most PRs that run all that they reach: without main's cones, those of all tests, also of a group that doesn't run;
+        # with them, those of what ran over main's, which hold for what the PR doesn't reach.
+        said = self.run_with("b", by="cone", cones={})[1]
+        self.assertEqual((self.asked, sorted(self.lists), self.ran["cones"]), ([["b/b_tests.blood"]], [["a/a_tests.blood", "a/in/b_tests.blood"], ["b/b_tests.blood"]], everything))
+        self.run_with("b", by="cone", cones={}, kept=kept, whole="blood/b/native/x.m changed")
+        self.assertEqual((self.lists, self.ran["cones"]), ([["b/b_tests.blood"]], {**kept, "b.two": "cone of b.two"}))
+        # Red, or with a cone that can't be listed: none, and it says why.
         for what, how, why in (("one failed", dict(change=lambda number, said: said["choices"][0]["observation"].update(stop="Failed")), "not all passed"),
-                               ("a cone that can't be listed", dict(cones=None), "a cone can't be listed"), ("not all packages", dict(names=("b",)), None)):
+                               ("a cone that can't be listed", dict(cones=None), "a cone can't be listed"), ("of some packages, one that can't be listed", dict(cones=None, names=("b",)), "a cone can't be listed")):
             with self.subTest(what):
                 names = how.pop("names", ())
                 said = self.run_with(*names, **{"by": "cone", "cones": {}, **how})[1]
                 self.assertIsNone(self.ran)
-                self.assertEqual([line for line in said if line.startswith("cones: ")], [f"cones: none, as {why}"] if why else [])
-        self.assertEqual(self.lists, [])
+                self.assertEqual([line for line in said if line.startswith("cones: ")], [f"cones: none, as {why}"])
+
+    def test_a_few_late_tests_dont_cost_the_cones_of_mains_fill_or_of_a_prs_check_by_cone(self):
+        # check.sh runs those again, and keeps or offers nothing unless they pass then.
+        def late(number, said):
+            if number == "2":
+                said["choices"][0]["observation"].update(stop="Timeout")
+                said.update(ok=False, code=1)
+        self.run_with(by="keep", cones={}, change=late)
+        self.assertEqual((self.code, len(self.ran["cones"])), (75, 4))
+        self.run_with(by="cone", kept={"a.one": "cone of a.one", "b.two": "an older cone"}, change=late)
+        self.assertEqual((self.code, self.ran["cones"]["b.two"]), (75, "cone of b.two"))
 
     def test_cones_alone_lists_all_tests_and_runs_none(self):
         texts = self.TEXTS
