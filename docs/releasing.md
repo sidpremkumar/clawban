@@ -59,7 +59,11 @@ Everything runs on the self-hosted runner `clawban-build-mac` on Sid's Mac. Noth
 
 Before the merge, `.github/workflows/ci.yml` runs as much of `blood/scripts/check.sh` on the PR as its change needs, and nothing when it changes
 neither `blood/` nor what its tests read beside it. Blood comes from
-`blood/pack/toolchain.sh`, into a folder that the run removes at its end, with all that was built. Before that it looks whether the disk has room.
+`blood/pack/toolchain.sh`. For the checks (`scripts/ci-bundle.sh`, in `ci.yml` and `slow.yml`) it goes into a folder that stays,
+`~/Library/Caches/clawban-blood-kept/bloods/blood-HASH`, one for each `toolchain.sh` and `package.lock`, made by one run at a
+time: Blood keeps the verdicts of tests by where it is, and from a new folder each run no test was ever reused. A run holds the one it takes shared
+(`blood-HASH.using`) to its end; one that no run took for 7 days goes, and where room is short `space.sh` gives up those that no run holds. The
+release and iPhone jobs fetch theirs into a folder that the run removes at its end, with all that was built. Before that it looks whether the disk has room.
 The archive it fetched, checked against its sum each time, and the packages, which Blood checks against `package.lock` itself, stay in
 `~/Library/Caches/clawban-blood-kept/toolchain` for the next run: that takes about 2 s in place of about 20.
 A check of PRs begins from a copy (`cp -c`) of main's own Blood database, which only main fills: `slow.yml` first runs `check.sh --keep` (check,
@@ -80,10 +84,17 @@ files of main's run and `-k NAME --exact` (Blood refuses over 500 named tests, a
 run in three groups side by side, each with a database of its own. Blood makes one test program of at most 512 tests, one after the other, and each takes about as long
 as all that its tests reach: so `mac`, which has more, is in two parts, by its test files, in two groups (`PARTS` in `grouped.py`).
 
-Keeping gets its turn: `slow.yml` keeps whenever what is kept is behind main's `blood/`, also while PRs' checks run or wait, and then waits for its
-place on the Mac as a PR's check does, and gives it to no one; only the slow steps after it give way. But what was kept less than 2 hours ago
-lets runs that run or wait go first, so that PRs wait for one fill of a batch of merges, not one after each; the hourly clock tries again. Once in 20 hours (`FRESH_HOURS`) `--keep`
-begins from nothing, so main has check, lint, the build and all tests from nothing about once a day. That is not promised: it needs the Mac
+A PR never waits for main's fill: `slow.yml`'s keeping, its cones and the slow steps after them give way at once to a PR's check that wants the
+place, also when they hold it already, and also the fill from nothing. So that what is kept still keeps up on a busy evening, most merges need no fill:
+a PR's check that passes as a whole, of what is committed, offers its database and the cones of all tests beside what is kept (`offer`, at most 2,
+none older than a day), and when main comes to have exactly that tree, as when the PR is merged right after its check, `slow.yml` takes it in one step
+in place of a fill (`adopt`) and runs nothing. Its cones are main's with those that the PR's check listed over them; a test that the PR left out
+reaches nothing it changed. Where what is kept is of main's head and has no cones, `check.sh --cones` only lists them, and runs no test. Each says
+whether cones came along ("the cones of N tests" or "no cones"), and the test step of a check shows why none were listed ("cones: none, as ...").
+Keeping gets its turn: `slow.yml` keeps whenever what is kept is behind main's `blood/` and no PR's check of that tree offered one, also while PRs'
+checks run or wait, and then waits for its place on the Mac as a PR's check does. But what was kept less than 2 hours ago lets runs that run or wait
+go first, and only takes an offer then, so that PRs wait for one fill of a batch of merges, not one after each; the hourly clock tries again. Once in 20 hours (`FRESH_HOURS`) `--keep`
+takes no offer and begins from nothing, so main has check, lint, the build and all tests from nothing about once a day. That is not promised: it needs the Mac
 to run `slow.yml` (its clock asks every hour), and while main's head is red it waits for the next push. Red then, what was kept is thrown away, and
 the checks begin from nothing until a run from nothing is green again. When what is kept began from nothing 24 hours ago or more, or nothing is
 kept, every run of Release says so, as a warning ("The check from nothing doesn't keep up") and in its summary. What a PR's check proved from a copy counts for the release check as well,

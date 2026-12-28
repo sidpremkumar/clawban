@@ -98,7 +98,7 @@ test "in a quiet engine no command of anybody changes a file, sends a message or
 test "a quiet engine tells everybody that it is, takes nothing for later, and still shows the boards" {
     let count: Shared<std.sync.Mutex<u64>> = Shared.new_mutex<u64>(0)
     defer Shared.release_mutex<u64>(move count)
-    provide { std.sys.Host, Titles, Stranger, Counts(count), NoBearers } {
+    provide { std.Log.Null, std.sys.Host, Titles, Stranger, Counts(count), NoBearers } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?

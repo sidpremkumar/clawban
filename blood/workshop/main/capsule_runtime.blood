@@ -172,6 +172,7 @@ const MOST_WHY: u64 = 320
 /// What a program wrote is told without what `redactor` knows.
 pub layer LiveWorldRuntime(redactor: keys.Redactor): capsules.CapsuleWorldRuntime needs { capsules.Halt, outside.Worlds, worlds.ProxyService, std.sys.Net, std.sys.Clock, std.sys.Process, engine.Codes } {
     fn boot(repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep>, schedule_json: str, limits: capsules.Limits) -> Result<capsules.BootedWorld, str> {
+        if steps.any({ s => s.kind == .Some(.App) }) { return .Err("this boot recipe opens an app with windows of its own: a Capsule checks HTTP answers without windows, so it needs a recipe of servers and commands") }
         if data.page_step(steps).is_none() { return .Err("this boot recipe has only command steps: a Capsule checks HTTP answers, so it needs a server step") }
         let ports = worlds.allocate_ports(steps) catch { e => return .Err("port allocation failed: ${e.why}") }
         // Without the stand-in, what a Capsule does would count in the real PostHog.

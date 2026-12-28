@@ -12,11 +12,12 @@ pub struct BootPorts {
     pub page: u16 = 0
 }
 
-/// Allocates one port for each server, all different. A recipe of only commands gets one as well, for `PORT`.
+/// Allocates one port for each server and app, all different. A recipe of only commands gets one as well, for `PORT`.
 pub fn allocate_ports(steps: Vec<data.BootStep>) -> BootPorts needs { outside.Worlds } fails { outside.Failed } {
     let (ports, page) = (BootPorts {}, data.page_step(steps))
     for i in 0..steps.len() {
-        if !data.is_server_step(steps, i) { continue }
+        // An app with a `ready_path` is probed on its `PORT`, so it has one of its own, as a server has.
+        if !data.is_server_step(steps, i) && !data.is_app_step(steps, i) { continue }
         let port = free_port(ports.named)?
         ports.named.push((data.step_port_var(steps[i].name), port))
         if page == .Some(i) { ports.page = port }

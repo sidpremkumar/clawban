@@ -1,0 +1,10 @@
+namespace engine
+
+test "a span is named by the kind of what was asked, and nothing it carries" {
+    assert span_kind("{\"Card\":{\"Move\":{\"card\":\"secret words\"}}}") == "Card.Move"
+    assert span_kind("{\"Card\":{\"0\":{\"Edit\":{\"card\":\"secret words\"}}}}") == "Card.Edit"
+    assert span_kind("{\"Quit\":{}}") == "Quit" && span_kind("\"Quit\"") == "Quit" && span_kind("{\"Board\":\"List\"}") == "Board.List"
+    assert span_kind("") == "" && span_kind("{\"half") == "" && span_kind("[1]") == ""
+    let read: str = span_kind(std.json.encode<data.Read>(.Boards))
+    assert read == "Boards"
+}

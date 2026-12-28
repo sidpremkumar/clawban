@@ -4,7 +4,29 @@
 namespace engine.main
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, outside.CommonCrypto, store.Attributes, engine.Codes, engine.Limits, t3.Sqlite, work.Sys, web.Sys, std.tasks.PoolTasks } { begin() }
+    provide { std.sys.Host, std.os.Libc, outside.CommonCrypto, store.Attributes, engine.Codes, engine.Limits, t3.Sqlite, work.Sys, web.Sys, std.tasks.PoolTasks } { traced() }
+}
+
+/// The engine's `OTEL_*` lines, for the programs it starts.
+fn trace_env() -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    for key in engine.TRACES { if std.sys.Env.var(key) is .Some(value) { out.push("$key=$value") } }
+    out
+}
+
+/// With an OTLP collector in `OTEL_EXPORTER_OTLP_ENDPOINT`, as Workshop gives each program of a World, the engine's spans go there, with the
+/// headers of `OTEL_EXPORTER_OTLP_HEADERS`. Without one, or with `OTEL_TRACES_EXPORTER=none`, nothing is kept of them.
+priv fn traced() -> u8 needs { Mac, std.sys.Dns, std.sys.TlsRoots } {
+    let config: log.otlp.Config = log.otlp.Config.from_env("clawban-engine")
+    let wanted = !(std.sys.Env.var("OTEL_EXPORTER_OTLP_ENDPOINT") ?? "").trim().is_empty() && (std.sys.Env.var("OTEL_TRACES_EXPORTER") ?? "otlp") != "none"
+    if !wanted || (try config.validate()).is_err() { return provide { std.Log.Null } { begin() } }
+    let queue: log.otlp.Queue = log.otlp.Queue.new(config.max_queue)
+    // The exporter's own client is outside it: a client inside would trace its own sends.
+    let code: u8 = provide { std.Log.Null, http.DnsLookup, http.ClientFetch(log.otlp.client_fetch_config(config.endpoint)) } {
+        log.otlp.with_worker<u8>(queue, config, || -> u8 { provide { log.otlp.Exporter(queue, config.min_level) } { begin() } })
+    }
+    queue.close()
+    code
 }
 
 bundle Mac = {
@@ -12,7 +34,7 @@ bundle Mac = {
     outside.CommonCrypto, store.Attributes, engine.Codes, engine.Limits, t3.Sqlite, work.Sys, web.Sys
 }
 
-priv fn begin() -> u8 needs { Mac } {
+priv fn begin() -> u8 needs { std.Log, Mac } {
     std.sys.Process.ignore_sigpipe()
     if is_led_astray() { return 1 }
     provide { outside.AppleHashes, engine.MacZone, engine.OnThisMac } { provide { rules.Rules, missions.Rules, linear.Sync, store.FileNotes } {
@@ -112,7 +134,7 @@ layer NotYet: outside.Accounts {
 priv fn not_yet() -> outside.Failed { outside.Failed { fault: .NotReady, why: "Clawban's engine can't do that yet." } }
 
 /// The Mac itself. Each layer sees those around it.
-priv fn serve(mut b: Begun, o: Own) needs { Mac, engine.Rules, engine.Pictures, engine.Zone, outside.Hashes, files.Notes } {
+priv fn serve(mut b: Begun, o: Own) needs { std.Log, Mac, engine.Rules, engine.Pictures, engine.Zone, outside.Hashes, files.Notes } {
     provide { NotYet, NoWorlds, web.Native.Live, work.OtherFiles, engine.InApp(b.desk.door, b.desk.bell), keys.Stored(o.folder, o.redactor) } {
     provide { web.Names.Live, web.AppleSockets, work.ThisMac(o.mac, o.followed) } { provide { web.Apple } {
         b.server.owner.is_dry_run = !o.is_real
@@ -129,7 +151,7 @@ fn Acts.wall(a: Acts) -> Option<outside.Wall> { if a.is_quiet { .Some(.Quiet) } 
 bundle System = { outside.Web, outside.Sockets, outside.Programs, outside.Others, outside.Secrets, outside.Desktop, outside.Accounts, outside.Worlds }
 
 /// All that reaches anything outside does it through `System`, so nothing gets past a dry run.
-priv fn serve_over(mut b: Begun, o: Own) needs { Mac, System, engine.Rules, engine.Pictures, engine.Zone, outside.Hashes, files.Notes } {
+priv fn serve_over(mut b: Begun, o: Own) needs { std.Log, Mac, System, engine.Rules, engine.Pictures, engine.Zone, outside.Hashes, files.Notes } {
     let grafana: str = b.server.owner.settings.value.grafana.value.url.clone()
     let first: Opened = open_up()
     let homes: engine.Homes = engine.Homes { home: o.home.clone(), claude: o.claude.clone() }

@@ -12,12 +12,31 @@ pub fn main() -> u8 {
         // Before anything else is opened.
         if !engine.begins_clean() { return said("it was started with a connection to the engine") }
         std.sys.Process.ignore_sigpipe()
-        provide { outside.AppleHashes, store.Attributes } { provide { store.FileNotes } { try { run()?; 0 } catch { Stop { why } => said(why) } } }
+        provide { outside.AppleHashes, store.Attributes } { traced() }
     }
+}
+
+/// With an OTLP collector in `OTEL_EXPORTER_OTLP_ENDPOINT`, which the engine hands on, each tool call is a span there: of the caller's trace when its
+/// request has a `traceparent`. Without one, nothing is kept of them.
+priv fn traced() -> u8 needs { Needs, outside.Hashes, store.Attributes, std.sys.Dns, std.sys.TlsRoots } {
+    let config: log.otlp.Config = log.otlp.Config.from_env("clawban-mcp-server")
+    let wanted = !(std.sys.Env.var("OTEL_EXPORTER_OTLP_ENDPOINT") ?? "").trim().is_empty() && (std.sys.Env.var("OTEL_TRACES_EXPORTER") ?? "otlp") != "none"
+    if !wanted || (try config.validate()).is_err() { return provide { std.Log.Null } { serve_all() } }
+    let queue: log.otlp.Queue = log.otlp.Queue.new(config.max_queue)
+    // The exporter's own client is outside it: a client inside would trace its own sends.
+    let code: u8 = provide { std.Log.Null, http.DnsLookup, http.ClientFetch(log.otlp.client_fetch_config(config.endpoint)) } {
+        log.otlp.with_worker<u8>(queue, config, || -> u8 { provide { log.otlp.Exporter(queue, config.min_level) } { serve_all() } })
+    }
+    queue.close()
+    code
+}
+
+priv fn serve_all() -> u8 needs { Needs, outside.Hashes, store.Attributes, std.Log } {
+    provide { store.FileNotes } { try { run()?; 0 } catch { Stop { why } => said(why) } }
 }
 priv fn said(why: str) -> u8 needs { std.sys.Stdio } { std.sys.Stdio.eprintln("clawban-mcp-server: $why"); 1 }
 
-priv fn run() needs { Needs, files.Notes } fails { Stop } {
+priv fn run() needs { Needs, files.Notes, std.Log } fails { Stop } {
     let (told, home): (str, str) = (std.sys.Env.var("CLAWBAN_HOME") ?? "", std.sys.Env.var("HOME") ?? "")
     if told.is_empty() || home.is_empty() { fail Stop { why: "The engine has to say which folder is its own, and which the user's." } }
     let place: store.Place = store.Place.for_program(engine.own_program() ?? "", .Some(told), home) catch { e => fail Stop { why: e.text() } }

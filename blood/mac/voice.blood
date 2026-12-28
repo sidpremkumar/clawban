@@ -26,7 +26,7 @@ priv fn Window.has_voice_box(w: Window, box: VoiceBox) -> bool { w.has_voice_pla
 priv fn Window.has_voice_place(w: Window, box: VoiceBox) -> bool {
     if !w.is_open { return false }
     match box {
-        .Chat(key) => w.sees_box(thread_of(key).text) && w.chats.screen.talks[w.chats.screen.now].key == key && w.shows_drawn() && (w.pull_talk().is_some() || w.panel.is_on() && w.panel.inside() is .Talk(_))
+        .Chat(key) => w.sees_box(thread_of(key).text) && w.chats.screen.talks[w.chats.screen.now].key == key && w.shows_drawn() && (w.home_talk().is_some() || w.pull_talk().is_some() || w.panel.is_on() && w.panel.inside() is .Talk(_))
         .Session(card) => w.sees_box(NEW_SESSION) && w.making.session.any({ s => s.card == card })
     }
 }

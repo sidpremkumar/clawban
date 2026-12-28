@@ -175,16 +175,21 @@ is "  when all of the iPhone's changes opt out, there is none" "$(iphone)" none
 # The bundle of ci.yml: scripts/ci-bundle.sh, in a checkout of a made-up repo whose origin is a bare one. What it calls is a stand-in that notes the
 # tree it was called on. The check fails when the tree has a PR's file that says "bad", and says so as check.sh would.
 B="$T/bundle" && mkdir -p "$B/seed/scripts" "$B/seed/blood/scripts/pack" "$B/seed/blood/pack" || exit 1
+# Blood stays from one run to the next: here in the folder that each case makes anew.
+export CLAWBAN_BLOODS="$B/folder/bloods"
 cp scripts/ci-bundle.sh "$B/seed/scripts/" && cp blood/scripts/pack/clear.sh "$B/seed/blood/scripts/pack/" || exit 1
 stub() { printf '#!/bin/bash\n%s\n' "$2" >"$B/seed/$1" && chmod +x "$B/seed/$1"; }
 stub blood/scripts/check.sh 'echo "check $* $(git rev-parse HEAD) $(cat blood/prs/* 2>/dev/null | tr "\n" " ")with $(command -v blood)" >>"$CALLS"
+# Whether the Blood it runs with is held while it runs: space.sh gives up only one that it gets alone.
+for one in "${CLAWBAN_BLOODS:-/none}"/blood-*.using; do [ -e "$one" ] || continue; if lockf -k -t 0 "$one" true 2>/dev/null; then echo free; else echo held; fi; done >>"$CALLS.using"
 # What --keep leaves in blood/build, --slow names: it has to begin from nothing.
 [ "$1" != --keep ] || mkdir -p blood/build/db/check; [ "$1" != --slow ] || ls blood/build/db >>"$CALLS" 2>/dev/null
 grep -qs slow blood/prs/* && { trap "echo told >>\"\$CALLS\"; exit 143" TERM; sleep 30 & wait; }
 grep -qs once blood/prs/* && printf "ok    test, alone: 1 that came too late passed: a.b\nfailed once, right alone: a.b\nlate  box, not seen: it goes down, as this Mac was too busy to look, also alone\n"
 if grep -qs bad blood/prs/*; then printf "FAIL  test\n        FAIL  a.late: Timeout\nok    test, alone: it passed\nFAIL  box\n        FAIL it goes down: 0 steps\n      exit 1\n"; exit 1; fi'
 # The stand-in for facts, with its name quoted: the test that the release needs no such language looks for the name.
-stub blood/scripts/facts."py" '[ "$1 $2" = "concerns --base" ] || exit 9; [ -n "$(git diff --name-only "$3" HEAD -- blood)" ] && echo yes || echo no'
+stub blood/scripts/facts."py" '[ "$1 $2" != "kept adopt" ] || { echo "adopt ${#3} ${#4}" >>"$CALLS"; [ -e "$CALLS.offered" ] && echo "kept: the green check of a PR" || echo "nothing taken"; exit; }
+[ "$1 $2" = "concerns --base" ] || exit 9; [ -n "$(git diff --name-only "$3" HEAD -- blood)" ] && echo yes || echo no'
 stub blood/scripts/pack/space.sh 'echo "space $*" >>"$CALLS"; [ ! -e "$CALLS.full" ]'
 stub blood/pack/toolchain.sh 'echo "toolchain $(grep -o "new$" blood/pack/toolchain.sh)" >>"$CALLS"; mkdir "$1" && mkdir "$1/bin" && printf "#!/bin/bash\n" >"$1/bin/blood" && chmod +x "$1/bin/blood"'
 printf '/build/\n' >"$B/seed/blood/.gitignore"; echo shared >"$B/seed/blood/shared"
@@ -283,8 +288,38 @@ code=0; for how in --keep --slow; do
     (cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder" scripts/ci-bundle.sh $how >>"$B/log" 2>&1) || code=$?
 done
 at="$(bgit work rev-parse HEAD)"
-is "--keep, then --slow with the same FOLDER: one Blood for both" "$code $(cut -d' ' -f1-3 "$B/calls" | tr '\n' '|')" "0 space 12 this|toolchain |check --keep $at|space 12 this|check --slow $at|"
+is "--keep, then --slow with the same FOLDER: one Blood for both" "$code $(cut -d' ' -f1-3 "$B/calls" | tr '\n' '|')" "0 space 12 this|toolchain |adopt 40 40|check --keep $at|space 12 this|check --slow $at|"
+# A green PR check of exactly this tree, offered: --keep takes it and fills nothing; --adopt only ever takes, and is green without one.
+for how in "--keep offered" "--adopt offered" "--adopt none"; do
+    rm -rf "$B/work" "$B/folder" "$B/calls"* && command git clone -q "$B/remote.git" "$B/work" && mkdir "$B/folder" && : >"$B/calls" || exit 1
+    [ "${how#* }" = none ] || : >"$B/calls.offered"
+    (cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder" scripts/ci-bundle.sh ${how% *} >"$B/log" 2>&1); code=$?
+    is "$how: it takes what was offered, and nothing is checked" "$code $(cut -d' ' -f1-3 "$B/calls" | tr '\n' '|') $(grep -c 'kept: \|nothing taken' "$B/log")" "0 space 12 this|toolchain |adopt 40 40| 1"
+done
 # A fetch that was begun and not finished is taken away, and Blood is fetched again.
-rm -f "$B/folder"/blood-*.done && : >"$B/calls" && (cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder" scripts/ci-bundle.sh --slow >>"$B/log" 2>&1); code=$?
+rm -f "$B/folder"/bloods/blood-*.done && : >"$B/calls" && (cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder" scripts/ci-bundle.sh --slow >>"$B/log" 2>&1); code=$?
 is "  and one that wasn't finished is fetched again" "$code $(cut -d' ' -f1-3 "$B/calls" | tr '\n' '|')" "0 space 12 this|toolchain |check --slow $at|"
+# A PR that changes workspace.blood, as one that adds a package, wants the same Blood: its folder is named after toolchain.sh and package.lock.
+is "a Blood's folder is named after toolchain.sh and package.lock alone" "$(grep -c 'git ls-tree HEAD blood/pack/toolchain.sh blood/package.lock | git hash-object --stdin' scripts/ci-bundle.sh)" "1"
+# Two runs, each with a FOLDER of its own, and two at once: Blood is fetched once and stays where it was, for Blood keeps its verdicts by where it is.
+shared="$T/bloods" && rm -rf "$shared" && : >"$B/calls" && : >"$B/calls.using"
+for one in 1 2; do rm -rf "$B/folder$one" && mkdir "$B/folder$one" || exit 1; done
+for one in 1 2; do (cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder$one" CLAWBAN_BLOODS="$shared" scripts/ci-bundle.sh --slow >>"$B/log" 2>&1) & done; wait
+(cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder1" CLAWBAN_BLOODS="$shared" scripts/ci-bundle.sh --slow >>"$B/log" 2>&1)
+is "three runs, two at once, each with its own FOLDER: one Blood, fetched once, and each check with it" "$(grep -c '^toolchain' "$B/calls") $(grep -c '^check --slow' "$B/calls") $(ls "$shared" | grep -c '^blood-[0-9a-f]*$')" "1 3 1"
+is "  a check holds the Blood it runs with, and nobody can take it away meanwhile" "$(sort -u "$B/calls.using" | tr '\n' ' ')" "held "
+sleep 1.5
+is "  and after the run it is free again" "$(for one in "$shared"/blood-*.using; do lockf -k -t 0 "$one" echo free; done)" "free"
+# One that no run took for 7 days goes; the one taken stays.
+mkdir "$shared/blood-0000000000000000" && : >"$shared/blood-0000000000000000.done" && touch -t 202001010000 "$shared/blood-0000000000000000.done" || exit 1
+(cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder1" CLAWBAN_BLOODS="$shared" scripts/ci-bundle.sh --slow >>"$B/log" 2>&1)
+is "  one that no run took for 7 days goes" "$(ls "$shared" | grep -cE '^blood-0+(\.done)?$')" "0"
+is "  and the one taken stays" "$(ls "$shared" | grep -c '^blood-[0-9a-f]*\.done$')" "1"
+# Old, but one that a run holds at this moment stays.
+mkdir "$shared/blood-1111111111111111" && : >"$shared/blood-1111111111111111.done" && : >"$shared/blood-1111111111111111.using" && touch -t 202001010000 "$shared/blood-1111111111111111.done" || exit 1
+lockf -k "$shared/blood-1111111111111111.using" /bin/bash -c 'echo held; sleep 8' >"$T/holds" & holder=$!
+for ((i = 0; i < 50; i++)); do grep -qs held "$T/holds" && break; sleep 0.1; done
+(cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder1" CLAWBAN_BLOODS="$shared" scripts/ci-bundle.sh --slow >>"$B/log" 2>&1)
+is "  an old one that a run holds stays" "$(ls "$shared" | grep -cE '^blood-1+(\.done)?$')" "2"
+kill $holder 2>/dev/null; wait $holder 2>/dev/null
 exit $failed

@@ -17,8 +17,9 @@
 # It has no token that can write, and needs none: ci.yml's job "report" writes the results, and nothing else does.
 #
 # Usage: LIST="NUMBER:SHA:ANY:BASE .." FOLDER=DIR scripts/ci-bundle.sh   (FOLDER: an empty folder, for Blood and the results; BASE: main if empty)
-#        FOLDER=DIR scripts/ci-bundle.sh --all | --slow | --sanitizers | --keep [--slow]   (all of check.sh, its slow steps, its sanitizers alone, or
-#        main's run that keeps its database, and the slow steps after it, on what is checked out)
+#        FOLDER=DIR scripts/ci-bundle.sh --all | --slow | --sanitizers | --keep | --adopt | --cones   (all of check.sh, its slow steps, its sanitizers
+#        alone, main's run that keeps its database, which first takes a green PR check of exactly this tree, only that taking, or the cones of what
+#        is kept alone, on what is checked out)
 # The whole of it is a function, read before it runs: it checks out other trees, this file among them.
 set -uo pipefail
 
@@ -62,19 +63,47 @@ failing() {
         sed -E 's/^ +//; s/ +/ /g' | head -8 | paste -sd ';' - | sed 's/;/; /g'
 }
 
-# Blood for what is checked out now, in a folder of FOLDER named after what the tree wants of it. It is fetched again only when the tree wants
-# another one, and a later step of the same job with the same FOLDER (keeping, then the slow steps) takes the one that is there.
+# Blood for what is checked out now, in a folder named after what the tree wants of it, which stays for later runs, in what is kept
+# (CLAWBAN_BLOODS, clawban-blood-kept/bloods): Blood keeps the verdicts of tests by where it is, so that from a new folder each time no test was
+# ever reused, not even from main's kept database. While a run takes one, it holds BLOOD.using shared, to its end or until it takes another:
+# space.sh and this only take one away that they get BLOOD.using of alone. One run at a time makes it (BLOOD.making), and one that was begun and
+# not finished is made again. One that no run took for 7 days goes.
 blood_for_this() {
-    local want at
-    want="$(git ls-tree HEAD blood/pack/toolchain.sh blood/package.lock blood/workspace.blood | git hash-object --stdin)"
+    local want at bloods old
+    # Not workspace.blood: a PR that adds a package wants the same Blood, and its version is in toolchain.sh too.
+    want="$(git ls-tree HEAD blood/pack/toolchain.sh blood/package.lock | git hash-object --stdin)"
     [ "$want" != "${have_blood:-}" ] || return 0
-    at="$FOLDER/blood-${want:0:16}"
-    if [ ! -e "$at.done" ]; then
-        # One that was begun and not finished is taken away first: toolchain.sh makes its folder itself.
-        [ ! -e "$at" ] || { chmod -R u+w "$at" 2>/dev/null; rm -rf "$at"; }
-        blood/pack/toolchain.sh "$at" && : >"$at.done" || return 1
-    fi
+    bloods="${CLAWBAN_BLOODS:-$HOME/Library/Caches/clawban-blood-kept/bloods}" && mkdir -p "$bloods" || return 1
+    at="$bloods/blood-${want:0:16}"
+    uses "$at.using" || return 1
+    lockf -k "$at.making" /bin/bash -c '[ -e "$1.done" ] || { [ ! -e "$1" ] || { chmod -R u+w "$1" 2>/dev/null; rm -rf "$1"; }; blood/pack/toolchain.sh "$1" && : >"$1.done"; }' _ "$at" || return 1
+    touch "$at.done"
+    for old in $(find "$bloods" -mindepth 1 -maxdepth 1 -name 'blood-*.done' -mtime +7); do
+        old="${old%.done}"
+        lockf -k -t 0 "$old.using" /bin/bash -c 'rm -f "$1.done"; chmod -R u+w "$1" 2>/dev/null; rm -rf "$1"' _ "$old" 2>/dev/null || true
+    done
     PATH="$at/bin:$base_path" have_blood="$want"
+}
+
+# uses FILE: holds FILE shared for as long as this script runs, in place of the one it held before. It has it when it returns.
+uses() {
+    [ -z "${using:-}" ] || kill "$using" 2>/dev/null
+    : >>"$1" || return 1
+    python3 -c '
+import fcntl, os, sys, time
+held = os.open(sys.argv[1], os.O_RDWR)
+fcntl.flock(held, fcntl.LOCK_SH)
+print("held", flush=True)
+while True:
+    try:
+        os.kill(int(sys.argv[2]), 0)
+    except OSError:
+        break
+    time.sleep(1)' "$1" $$ </dev/null 2>/dev/null >"$FOLDER/using.$$" &
+    using=$!
+    local i
+    for ((i = 0; i < 600; i++)); do grep -qs held "$FOLDER/using.$$" && return 0; kill -0 $using 2>/dev/null || return 1; sleep 0.1; done
+    return 1
 }
 
 # Runs one command to its end. Told to stop, it tells the command, waits for it, and stops: only the first program of a step hears it.
@@ -151,9 +180,15 @@ main() {
     trap stop INT TERM
     base_path="$PATH"
     cd "$(git rev-parse --show-toplevel)" || return 1
-    if [ "${1:-}" = --all ] || [ "${1:-}" = --slow ] || [ "${1:-}" = --sanitizers ] || [ "${1:-}" = --keep ]; then
+    if [ "${1:-}" = --all ] || [ "${1:-}" = --slow ] || [ "${1:-}" = --sanitizers ] || [ "${1:-}" = --keep ] || [ "${1:-}" = --adopt ] || [ "${1:-}" = --cones ]; then
         blood/scripts/pack/space.sh 12 "this check" || return 1
         blood_for_this || return 1
+        # --keep and --adopt first take the green check of a PR of exactly this tree, if one offered it: then nothing is filled. --adopt only that.
+        if [ "$1" = --keep ] || [ "$1" = --adopt ]; then
+            local said
+            said="$(blood/scripts/facts.py kept adopt "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')" 2>&1)"; say "      $said"
+            if [[ "$said" = "kept: "* ]] || [ "$1" = --adopt ]; then return 0; fi
+        fi
         patient blood/scripts/check.sh "$1"
         return
     fi
