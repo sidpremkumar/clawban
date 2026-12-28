@@ -890,6 +890,49 @@ def take(at=KEPT, into=None, key=None, fresh_hours=None):
     return []
 
 
+def room(of, have, at, most_gb, free_gb):
+    """How big HAVE of OF are, in GB, and why they may not be put beside what is kept at AT, or "": over MOST_GB, or less than FREE_GB free beside."""
+    gb = sum(int(subprocess.run(["du", "-sk", of / name], stdout=subprocess.PIPE, text=True).stdout.split()[0]) for name in have) / 1048576
+    free = shutil.disk_usage(at).free / 2**30
+    if gb > most_gb or free < gb + free_gb:
+        return gb, f"it is {gb:.1f} GB, and {most_gb} GB at most may be kept, with {free_gb} GB free beside it; {free:.0f} GB are free"
+    return gb, ""
+
+
+def staged(of, have, into, key):
+    """A copy of HAVE of OF, by `cp -c`, in a new folder new.* in INTO, with the key it is of and when its line began from nothing. Whoever made
+    it renames it when it is whole; a run that was killed leaves it, and made_now takes it away a day later."""
+    new = pathlib.Path(tempfile.mkdtemp(prefix="new.", dir=into))
+    try:
+        (new / "db").mkdir()
+        for name in have:
+            subprocess.run(["cp", "-cRp", of / name, new / "db" / name], check=True)
+        (new / "key").write_text(key)
+        (new / "fresh").write_text(f"{began(of, 'began') or int(time.time())}\n")
+    except BaseException:
+        shutil.rmtree(new, ignore_errors=True)
+        raise
+    return new
+
+
+def made_now(at, one, name):
+    """ONE becomes what is kept at AT, as NAME, in one step under the lock that a check's copy holds; the one before goes, and what a run that was
+    killed left over a day ago. It returns where it now is."""
+    held = lock(at / "lock", fcntl.LOCK_EX)
+    try:
+        done = at / name
+        one.rename(done)
+        (at / "now.new").unlink(missing_ok=True)
+        os.symlink(done.name, at / "now.new")
+        os.replace(at / "now.new", at / "now")
+        for other in at.iterdir():
+            if other.name.startswith("kept.") and other != done or other.name.startswith("new.") and time.time() - other.stat().st_mtime > 86400:
+                shutil.rmtree(other, ignore_errors=True)
+    finally:
+        os.close(held)
+    return done
+
+
 def keep(head, at=KEPT, of=None, key=None, most_gb=KEPT_GB, free_gb=KEPT_FREE_GB):
     """For check.sh --keep, when all of it passed on main at HEAD: build/db's parts of KEPT_DBS, by `cp -c`, in the place of what was kept. That is
     replaced at once, under the lock that a check's copy holds while it copies; a run that was killed meanwhile leaves no half of it there. Bigger
@@ -898,36 +941,18 @@ def keep(head, at=KEPT, of=None, key=None, most_gb=KEPT_GB, free_gb=KEPT_FREE_GB
     have = [name for name in KEPT_DBS if (of / name).is_dir()]
     if not re.fullmatch(r"[0-9a-f]{40}", head) or not have:
         return [f"nothing to keep of {head!r}: build/db has none of {', '.join(KEPT_DBS)}"]
-    gb = sum(int(subprocess.run(["du", "-sk", of / name], stdout=subprocess.PIPE, text=True).stdout.split()[0]) for name in have) / 1048576
     at.mkdir(parents=True, exist_ok=True)
-    free = shutil.disk_usage(at).free / 2**30
-    if gb > most_gb or free < gb + free_gb:
-        print(f"not kept: it is {gb:.1f} GB, and {most_gb} GB at most may be kept, with {free_gb} GB free beside it; {free:.0f} GB are free")
+    gb, short = room(of, have, at, most_gb, free_gb)
+    if short:
+        print(f"not kept: {short}")
         return []
-    new = pathlib.Path(tempfile.mkdtemp(prefix="new.", dir=at))
+    new = staged(of, have, at, key)
     try:
-        (new / "db").mkdir()
-        for name in have:
-            subprocess.run(["cp", "-cRp", of / name, new / "db" / name], check=True)
-        (new / "key").write_text(key)
         (new / "whole").write_text(head + "\n")
-        (new / "fresh").write_text(f"{began(of, 'began') or int(time.time())}\n")
         # The cones of all tests, which grouped.py wrote when all passed.
         if cones := ran_cones(of, head=head):
             (new / CONES).write_text(json.dumps({"cones": cones}))
-        held = lock(at / "lock", fcntl.LOCK_EX)
-        try:
-            done = at / f"kept.{head[:12]}.{os.getpid()}"
-            new.rename(done)
-            (at / "now.new").unlink(missing_ok=True)
-            os.symlink(done.name, at / "now.new")
-            os.replace(at / "now.new", at / "now")
-            # The one before, and what a run that was killed left over a day ago.
-            for one in at.iterdir():
-                if one.name.startswith("kept.") and one != done or one.name.startswith("new.") and time.time() - one.stat().st_mtime > 86400:
-                    shutil.rmtree(one, ignore_errors=True)
-        finally:
-            os.close(held)
+        made_now(at, new, f"kept.{head[:12]}.{os.getpid()}")
     except BaseException:
         shutil.rmtree(new, ignore_errors=True)
         raise
@@ -975,22 +1000,16 @@ def offer(tree, at=KEPT, of=None, key=None, most_gb=KEPT_GB, free_gb=KEPT_FREE_G
     have = [name for name in KEPT_DBS if (of / name).is_dir()]
     if not re.fullmatch(r"[0-9a-f]{40}", tree) or not have:
         return [f"nothing offered of {tree!r}: build/db has none of {', '.join(KEPT_DBS)}"]
-    gb = sum(int(subprocess.run(["du", "-sk", of / name], stdout=subprocess.PIPE, text=True).stdout.split()[0]) for name in have) / 1048576
     (at / "offered").mkdir(parents=True, exist_ok=True)
-    free = shutil.disk_usage(at).free / 2**30
-    if gb > most_gb or free < gb + free_gb:
-        print(f"not offered: it is {gb:.1f} GB, and {most_gb} GB at most may be, with {free_gb} GB free beside it; {free:.0f} GB are free")
+    gb, short = room(of, have, at, most_gb, free_gb)
+    if short:
+        print(f"not offered: {short}")
         return []
     held = lock(at / "offered.lock", fcntl.LOCK_EX)
     try:
-        new = pathlib.Path(tempfile.mkdtemp(prefix="new.", dir=at / "offered"))
+        new = staged(of, have, at / "offered", key)
         try:
-            (new / "db").mkdir()
-            for name in have:
-                subprocess.run(["cp", "-cRp", of / name, new / "db" / name], check=True)
-            (new / "key").write_text(key)
             (new / "tree").write_text(tree + "\n")
-            (new / "fresh").write_text(f"{began(of, 'began') or int(now)}\n")
             if cones := ran_cones(of, tree=tree):
                 (new / CONES).write_text(json.dumps({"cones": cones}))
             new.rename(at / "offered" / f"{tree[:12]}.{os.getpid()}.{int(now)}")
@@ -1040,18 +1059,7 @@ def adopt(head, tree, at=KEPT, key=None, now=None, fresh_hours=FRESH_HOURS):
             return []
         one, ago = ones[0], now - offered_at(ones[0])
         (one / "whole").write_text(head + "\n")
-        kept_lock = lock(at / "lock", fcntl.LOCK_EX)
-        try:
-            done = at / f"kept.{head[:12]}.{one.name}"
-            one.rename(done)
-            (at / "now.new").unlink(missing_ok=True)
-            os.symlink(done.name, at / "now.new")
-            os.replace(at / "now.new", at / "now")
-            for other in at.iterdir():
-                if other.name.startswith("kept.") and other != done:
-                    shutil.rmtree(other, ignore_errors=True)
-        finally:
-            os.close(kept_lock)
+        done = made_now(at, one, f"kept.{head[:12]}.{one.name}")
     finally:
         os.close(held)
     try:
