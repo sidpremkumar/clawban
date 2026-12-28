@@ -448,6 +448,7 @@ priv fn draw_need(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.The
             }
         }
         if behind != "" { kit.long_text(mut v, "behind", behind, kit.LongLook { open: s.is_turned(key) }, t, .Turn { key: key.clone() }) }
+        if s.pull_url_for(item) is .Some(url) { draw_pr_photos(mut v, s, url, s.inside(), t) }
         if ask is .Some(it) && it.kind != .Link { draw_form(mut v, s, key, it, if it.kind == .Secret { "The secret" } else { "Your answer" }, t) }
         // The form says itself what went wrong with it.
         if (ask.is_none() || (ask is .Some(it) && it.kind == .Link)) && s.sent.trouble_of(key) is .Some(it) { v.text("trouble", it.line(), t.words(mut v, .Meta, .RedText)) }

@@ -1,0 +1,185 @@
+/// Pulls and renders cached PR images (from PR description and comments) inside Home's PR inspector desk.
+namespace screens.home
+
+/// Images shown before collapsing behind "Show all N" so CI checks and Approve/Merge stay above the fold.
+priv const PR_PHOTOS_PREVIEW: u64 = 4
+/// Max point dimensions for a single hero PR image vs multi-image flowing gallery tiles.
+priv const PR_PHOTO_SINGLE: (f32, f32) = (480.0, 260.0)
+priv const PR_PHOTO_GRID: (f32, f32) = (320.0, 180.0)
+priv const PR_PHOTO_PLACEHOLDER_SINGLE: (f32, f32) = (220.0, 124.0)
+priv const PR_PHOTO_PLACEHOLDER_GRID: (f32, f32) = (180.0, 110.0)
+
+/// Key used in `s.turned` to track whether all images of a PR are expanded past `PR_PHOTOS_PREVIEW`.
+pub fn photos_turn_key(url: str) -> str { "pr-photos-${data.pull_key(url)}" }
+
+/// Primary web PR URL associated with an action item, if any.
+fn Home.pull_url_for(s: Home, item: data.ActionItem) -> Option<str> {
+    match item.what {
+        .Review { url, .. } => if base.is_web(url) { .Some(url.clone()) } else { .None }
+        _ => if s.pull_for(item) is .Some(p) && base.is_web(p.url) { .Some(p.url.clone()) } else { .None }
+    }
+}
+
+/// Cached local PR photos for `url`, deduplicated by local absolute path.
+pub fn Home.pull_photos_for(s: Home, url: str) -> Vec<data.PullPhoto> {
+    let key: str = data.pull_key(url)
+    let .Some(page) = s.pull_photos.find({ one => data.pull_key(one.url) == key }) else { return [] }
+    let out: Vec<data.PullPhoto> = []
+    for photo in page.photos {
+        if photo.path.starts_with("/") && !out.any({ seen => seen.path == photo.path }) { out.push(photo.clone()) }
+    }
+    out
+}
+
+/// Photos currently visible for `url` (all when expanded or <= `PR_PHOTOS_PREVIEW`, otherwise the first `PR_PHOTOS_PREVIEW`).
+priv fn Home.shown_pull_photos(s: Home, url: str) -> Vec<data.PullPhoto> {
+    let all = s.pull_photos_for(url)
+    if all.len() <= PR_PHOTOS_PREVIEW || s.is_turned(photos_turn_key(url)) { return all }
+    all[..PR_PHOTOS_PREVIEW].to_vec()
+}
+
+/// Stores a `PullPhotosPage` delivered by the engine and syncs decoded thumbnail requests.
+fn Home.take_pull_photos(mut s: Home, page: data.PullPhotosPage) {
+    let key: str = data.pull_key(page.url)
+    if s.pull_photos.find({ one => data.pull_key(one.url) == key }) == .Some(page.clone()) { return }
+    s.pull_photos.retain({ one => data.pull_key(one.url) != key })
+    s.pull_photos.push(page.clone())
+    s.order_photos()
+}
+
+/// Enables or pauses GPU thumbnail decoding when Home enters or leaves the visible window.
+pub fn Home.set_photos_active(mut s: Home, active: bool) {
+    if s.photos_active == active { return }
+    s.photos_active = active
+    s.order_photos()
+}
+
+/// Local paths of PR images that should currently stay decoded in GPU memory.
+priv fn Home.shown_photo_paths(s: Home) -> Vec<str> {
+    if !s.photos_active || s.shows_going() { return [] }
+    let .Some(item) = s.selected_item() else { return [] }
+    let .Some(url) = s.pull_url_for(item) else { return [] }
+    let out: Vec<str> = []
+    for one in s.shown_pull_photos(url) {
+        if !out.contains(one.path) { out.push(one.path.clone()) }
+    }
+    out
+}
+
+/// Asks the window to decode newly visible PR photos and drops textures no longer shown.
+fn Home.order_photos(mut s: Home) {
+    let wanted: Vec<str> = s.shown_photo_paths()
+    for one in s.thumbs {
+        if !wanted.contains(one.0) { s.outs.push(.DropPicture { path: one.0.clone() }) }
+    }
+    s.thumbs.retain({ one => wanted.contains(one.0) })
+    for path in wanted {
+        if s.thumbs.any({ one => one.0 == path }) { continue }
+        s.outs.push(.Picture { path: path.clone() })
+        s.thumbs.push((path.clone(), .None))
+    }
+}
+
+/// Decoded image handle and pixel size for `path`, if loaded.
+pub fn Home.thumb(s: Home, path: str) -> Option<(ui.ImageId, f32, f32)> {
+    s.thumbs.find({ one => one.0 == path })?.1
+}
+
+/// Records decoded pixels returned by the shell for a requested PR image.
+fn Home.pictured(mut s: Home, path: str, image: Option<ui.ImageId>, w: f32, h: f32) {
+    for one in mut s.thumbs {
+        if one.0 == path { one.1 = if image is .Some(it) { .Some((it, w, h)) } else { .None } }
+    }
+}
+
+/// Opens a currently shown PR photo in macOS Preview.
+fn Home.opens_pull_photo(mut s: Home, path: str) {
+    if s.shown_photo_paths().contains(path) { s.outs.push(.OpenPhoto { path: path.clone() }) }
+}
+
+priv fn pr_photo_name(photo: data.PullPhoto, i: u64) -> str {
+    if photo.name == "" { "PR #${photo.pull_number} image ${i + 1}" } else { photo.name.clone() }
+}
+
+priv fn fit_photo_size(thumb: Option<(ui.ImageId, f32, f32)>, most_w: f32, most_h: f32, placeholder: (f32, f32)) -> (f32, f32) {
+    if thumb is .Some((_, w, h)) {
+        let by = std.num.min(std.num.min(most_w / std.num.max(w, 1.0), most_h / std.num.max(h, 1.0)), 1.0)
+        return (std.num.max((w * by).round(), 24.0), std.num.max((h * by).round(), 24.0))
+    }
+    (std.num.min(most_w, placeholder.0), std.num.min(most_h, placeholder.1))
+}
+
+/// Draws cached PR images for `url` inside Home's PR inspector desk or narrow card.
+fn draw_pr_photos(mut v: ui.View<In>, s: Home, url: str, room: f32, t: kit.Theme) {
+    let all = s.pull_photos_for(url)
+    if all.is_empty() { return }
+    let turn_key = photos_turn_key(url)
+    let expanded = all.len() <= PR_PHOTOS_PREVIEW || s.is_turned(turn_key)
+    let shown = s.shown_pull_photos(url)
+    let safe_room = std.num.max(room, t.scaled(140.0))
+    let single = shown.len() == 1
+    let most_w = if single {
+        std.num.min(safe_room, t.scaled(PR_PHOTO_SINGLE.0))
+    } else {
+        std.num.min(std.num.max(((safe_room - 8.0) / 2.0).floor(), t.scaled(132.0)), t.scaled(PR_PHOTO_GRID.0))
+    }
+    let most_h = t.scaled(if single { PR_PHOTO_SINGLE.1 } else { PR_PHOTO_GRID.1 })
+    let placeholder = if single {
+        (t.scaled(PR_PHOTO_PLACEHOLDER_SINGLE.0), t.scaled(PR_PHOTO_PLACEHOLDER_SINGLE.1))
+    } else {
+        (t.scaled(PR_PHOTO_PLACEHOLDER_GRID.0), t.scaled(PR_PHOTO_PLACEHOLDER_GRID.1))
+    }
+    let sizes: Vec<(f32, f32)> = [fit_photo_size(s.thumb(one.path), most_w, most_h, placeholder) for one in shown]
+    let widths: Vec<f32> = [one.0 for one in sizes]
+
+    v.col("pr-images", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets { top: 2.0, bottom: 2.0 } }) { mut v =>
+        v.row("img-head", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+            v.text("lbl", "IMAGES (${all.len()})", t.words(mut v, .Micro, .TextFaint))
+            v.space()
+            if all.len() > PR_PHOTOS_PREVIEW {
+                kit.button(
+                    mut v, "toggle-images",
+                    if expanded { "Show fewer" } else { "Show all ${all.len()}" },
+                    kit.ButtonLook { kind: .Bare }, t, .Turn { key: turn_key.clone() },
+                )
+            }
+        }
+        kit.flow(mut v, "photos", safe_room, 8.0, widths[..], { mut v, i =>
+            let (w, h) = sizes[i]
+            let photo: data.PullPhoto = shown[i].clone()
+            let name = pr_photo_name(photo, i)
+            let from_where = if photo.from_comment { "PR #${photo.pull_number} comment" } else { "PR #${photo.pull_number}" }
+            let frame_style = ui.Style {
+                radius: kit.RADIUS_MD, clip_children: true, bg: .Some(t.wash(0.05))
+                border_w: 1.0, border: .Some(t.color(.Hairline))
+            }
+            v.col("tile-$i", ui.Box { w: kit.pt(w), gap: 3.0 }) { mut v =>
+                v.stack("frame", ui.Box { w: kit.pt(w), h: kit.pt(h), style: v.style(frame_style) }) { mut v =>
+                    kit.pressable(mut v, "Open $name ($from_where)", kit.RowLook { help: "From $from_where · Open in Preview" }, t, .OpenPullPhoto { path: photo.path.clone() })
+                    draw_pr_thumb(mut v, s.thumb(photo.path), w, h, t)
+                }
+                if photo.name != "" || photo.from_comment {
+                    let caption = if photo.name != "" && photo.from_comment { "${photo.name} · comment" } else if photo.name != "" { photo.name.clone() } else { "From comment" }
+                    v.row("cap", ui.Box { w: kit.pt(w), pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
+                        v.decorative()
+                        kit.one_line(mut v, "words", caption, t.words(mut v, .Micro, .TextDim))
+                    }
+                }
+            }
+        }, .Top)
+    }
+}
+
+priv fn draw_pr_thumb(mut v: ui.View<In>, thumb: Option<(ui.ImageId, f32, f32)>, w: f32, h: f32, t: kit.Theme) {
+    if thumb is .Some((image, _, _)) {
+        v.col("pixels", ui.Box { w: kit.pt(w), h: kit.pt(h) }) { mut v =>
+            v.decorative()
+            v.image("image", ui.Size { w, h }, image)
+        }
+    } else {
+        v.col("missing", ui.Box { w: kit.pt(w), h: kit.pt(h), align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            kit.symbol(mut v, "icon", "photo", t.icon(.Body), t.color(.TextFaint))
+        }
+    }
+}

@@ -509,3 +509,59 @@ test "Home PR review shows PR description, runs on-demand Haiku summary, and ope
     assert r.a.window.side.on is .Home && r.a.window.home.screen.shows_pr_diff()
     assert r.says("src/trip.blood") && r.says("if confirm() { drop() }")
 }
+
+priv fn Rig.home_photo_asks(mut r: Rig, mut ids: Map<str, u64>) -> Vec<str> {
+    let out: Vec<str> = []
+    for ask in shell.App.asks(mut r.a) {
+        match ask {
+            .Picture { id, path, .. } => { let _ = ids.insert(path.clone(), id); out.push("read $path") }
+            .DropPicture { id, .. } => out.push("drop $id")
+            .OpenMedia { path } => out.push("open $path")
+            _ => ()
+        }
+    }
+    out
+}
+
+test "Home PR view fetches PR images, decodes and displays them, opens them in Preview, and drops textures when leaving or closing" {
+    let r = homely()
+    r.hear(.Home { what: .CatchUp { open: false } })
+    let pr_url = "https://github.com/acme/garden/pull/38"
+    let shot = "/made-up/data/renders/pr-photo-home1.png"
+    r.press("Ask before deleting a trip")
+    assert r.a.window.reads.contains(.Pull(pr_url.clone())) && r.a.window.reads.contains(.PullPhotos(pr_url.clone()))
+    let ids: Map<str, u64> = Map.new()
+    let _ = r.home_photo_asks(mut ids)
+
+    // A transient PullPhotos read failure stays quiet (no intrusive toast).
+    r.came(.Unread { it: data.Unread { read: .PullPhotos(pr_url.clone()), why: data.Refused { why: "GitHub is busy." } } })
+    assert !r.says("GitHub is busy.")
+
+    // Deliver cached PR image -> mac asks the shell to decode it; shell returns pixels -> Home renders it.
+    r.brings(.PullPhotos(pr_url.clone()), .Own(.PullPhotos(data.PullPhotosPage {
+        url: pr_url.clone(), number: 38
+        photos: [data.PullPhoto { path: shot.clone(), name: "Delete modal", pull_url: pr_url.clone(), pull_number: 38, from_comment: false }]
+    })))
+    assert r.home_photo_asks(mut ids) == ["read $shot"]
+    let first_id = ids.get_cloned_str(shot) ?? 0
+    assert first_id > 0
+    r.shell_says(.Picture { win: .Main, id: first_id, image: ui.ImageId { raw: 19 }, w: 960, h: 600, ms: 0 })
+    assert r.a.window.home.screen.thumb(shot) == .Some((ui.ImageId { raw: 19 }, 960.0, 600.0))
+    assert r.says("IMAGES (1)") && r.says("Open Delete modal (PR #38)")
+
+    // Clicking the image asks macOS to open it in Preview.
+    r.press("Open Delete modal (PR #38)")
+    assert r.home_photo_asks(mut ids) == ["open $shot"]
+
+    // Switching away from Home drops the GPU texture; coming back re-requests it.
+    r.goes(.Work)
+    assert r.home_photo_asks(mut ids) == ["drop $first_id"]
+    r.goes(.Home)
+    assert r.home_photo_asks(mut ids) == ["read $shot"]
+    let second_id = ids.get_cloned_str(shot) ?? 0
+    assert second_id > first_id
+
+    // Closing the main window drops the texture too.
+    r.hear(.Closed)
+    assert r.home_photo_asks(mut ids).contains("drop $second_id")
+}

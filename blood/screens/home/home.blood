@@ -74,6 +74,12 @@ pub enum Out {
     Changed { follows: str }
     AddProject
     Tour
+    /// Ask the window to decode a cached PR image file at preview size (`In.Picture` brings back the pixels).
+    Picture { path: str }
+    /// Let go of a decoded PR image that is no longer shown.
+    DropPicture { path: str }
+    /// Open a cached PR image in macOS Preview.
+    OpenPhoto { path: str }
     /// For a screen reader: it stands on the screen already.
     Say { text: str }
 }
@@ -108,6 +114,10 @@ pub enum In {
     ApprovePull { key: str, url: str }
     MergePull { key: str, url: str }
     SummarizePull { url: str }
+    /// Decoded PR image pixels from the shell (`image == .None` when it couldn't decode).
+    Picture { path: str, image: Option<ui.ImageId>, w: f32, h: f32 }
+    /// Open a cached PR image in macOS Preview.
+    OpenPullPhoto { path: str }
     /// Switch between Overview and virtualized Diff inside the right-pane PR inspector.
     PickDeskTab { tab: DeskTab }
     /// Virtualized inline diff controls (scroll, filter, fold/unfold, file jump).
@@ -173,9 +183,12 @@ pub struct Home {
     has_boards: bool = false
     inbox: Vec<data.InboxRow> = []
     missions: Vec<(base.Id<base.of.Board>, Vec<data.MissionRow>)> = []
-    /// Loaded CardPages, PullPages, board-repo flags/paths, and active Workshop worlds for the inline desk.
+    /// Loaded CardPages, PullPages, PR photos, board-repo flags/paths, and active Workshop worlds for the inline desk.
     cards: Vec<data.CardPage> = []
     pulls: Vec<data.PullPage> = []
+    pull_photos: Vec<data.PullPhotosPage> = []
+    thumbs: Vec<(str, Option<(ui.ImageId, f32, f32)>)> = []
+    photos_active: bool = true
     /// On-demand Haiku PR summaries cached in memory only (keyed by pull_key + head sha, never persisted).
     summaries: Vec<PullSummary> = []
     /// In-flight SummarizePull requests `(cmd_n, pull_key, head_sha)`.
@@ -380,6 +393,7 @@ pub fn Home.focus_target(mut s: Home, target: FocusTarget) -> bool {
         s.is_typing = false
         s.pick_key(key)
         if s.lines.view_of().find_index({ line => line == .Need(key.clone()) }) is .Some(i) { s.list.go_to(i) }
+        s.order_photos()
         return true
     }
     s.pending_focus = .Some(target.clone())
@@ -574,10 +588,9 @@ pub fn Home.reads(s: Home) -> Vec<data.Read> {
             let board: Option<base.Id<base.of.Board>> = if item.board_id.is_some() { item.board_id } else if s.boards.agents.find({ c => c.id == cid }) is .Some(c) { .Some(c.board) } else { .None }
             if board is .Some(bid) && !out.contains(.Board(bid)) { out.push(.Board(bid)) }
         }
-        match item.what {
-            .Review { url, .. } => if !out.contains(.Pull(url.clone())) { out.push(.Pull(url.clone())) }
-            .Card { .. } => if s.pull_for(item) is .Some(p) && !out.contains(.Pull(p.url.clone())) { out.push(.Pull(p.url.clone())) }
-            _ => ()
+        if s.pull_url_for(item) is .Some(url) {
+            if !out.contains(.Pull(url.clone())) { out.push(.Pull(url.clone())) }
+            if !out.contains(.PullPhotos(url.clone())) { out.push(.PullPhotos(url.clone())) }
         }
     }
     out
@@ -614,6 +627,7 @@ pub fn Home.take(mut s: Home, page: data.Page) {
         .Card(card) => {
             s.cards.retain({ one => one.card.id != card.card.id })
             s.cards.push(card.clone())
+            s.order_photos()
             return
         }
         .Pull(pull) => {
@@ -623,6 +637,10 @@ pub fn Home.take(mut s: Home, page: data.Page) {
             if s.desk_tab is .Diff && s.selected_item() is .Some(item) && s.pull_page_for(item) is .Some(pp) && data.pull_key(pp.pull.url) == want {
                 s.diff.sync(pp)
             }
+            return
+        }
+        .Own(.PullPhotos(photos)) => {
+            s.take_pull_photos(photos)
             return
         }
         .Board(bp) => {
@@ -829,6 +847,7 @@ priv fn Home.pick_key(mut s: Home, key: str) {
     s.desk_tab = .Overview
     s.pane = kit.Scroll.new([GUESS])
     if s.lines.view_of().find_index({ line => line == .Need(key.clone()) }) is .Some(i) { s.list.go_to(i) }
+    s.order_photos()
 }
 
 pub fn Home.relist(mut s: Home) {
@@ -924,7 +943,7 @@ pub fn Home.relist(mut s: Home) {
         s.lines = lines
     }
     if focused_key != "" && s.lines.view_of().find_index({ line => line == .Need(focused_key.clone()) }) is .Some(i) { s.list.go_to(i) }
-    // Prune cached CardPages and PullPages that no waiting item references anymore.
+    // Prune cached CardPages, PullPages, and PR photos that no waiting item references anymore.
     let active_cards: Vec<base.Id<base.of.Card>> = []
     let active_pulls: Vec<str> = []
     for item in s.needs.items {
@@ -932,15 +951,21 @@ pub fn Home.relist(mut s: Home) {
         if s.card_id_of(item) is .Some(cid) && !active_cards.contains(cid) { active_cards.push(cid) }
         if item.what is .Review { url, .. } { active_pulls.push(data.pull_key(url)) }
         if item.what is .Card { row, .. } { for p in row.pulls { active_pulls.push(data.pull_key(p.url)) } }
+        if s.pull_for(item) is .Some(p) {
+            let pk = data.pull_key(p.url)
+            if !active_pulls.contains(pk) { active_pulls.push(pk) }
+        }
     }
     s.cards.retain({ cp => active_cards.contains(cp.card.id) })
     s.pulls.retain({ pp => active_pulls.contains(data.pull_key(pp.pull.url)) })
+    s.pull_photos.retain({ pp => active_pulls.contains(data.pull_key(pp.url)) })
     s.summaries.retain({ one => active_pulls.contains(one.pull_key) })
     if s.selected_item() is .Some(item) {
         if s.pull_page_for(item).is_none() { s.desk_tab = .Overview }
     } else {
         s.desk_tab = .Overview
     }
+    s.order_photos()
 }
 
 // Where things are.
@@ -1060,6 +1085,7 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
                 s.picked_going = .None
                 s.pick_key(key)
                 s.is_typing = false
+                s.order_photos()
             }
         }
         .InspectNeed { key } => {
@@ -1101,11 +1127,13 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
         .CloseGoing => {
             s.picked_going = .None
             s.is_typing = false
+            s.order_photos()
         }
         .Step { down } => {
             s.pending_focus = .None
             s.picked_going = .None
             s.step(down, mut cmds)
+            s.order_photos()
         }
         .FocusDesk => s.focus_desk(mut cmds)
         .FocusQueue => {
@@ -1124,6 +1152,8 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
         .ApprovePull { key, url } => { s.pending_focus = .None; s.approve_pull(key, url) }
         .MergePull { key, url } => { s.pending_focus = .None; s.merge_pull(key, url) }
         .SummarizePull { url } => { s.pending_focus = .None; s.summarize_pull(url) }
+        .Picture { path, image, w, h } => s.pictured(path, image, w, h)
+        .OpenPullPhoto { path } => s.opens_pull_photo(path)
         .PickDeskTab { tab } => {
             s.desk_tab = tab
             if tab is .Diff && s.selected_item() is .Some(item) && s.pull_page_for(item) is .Some(pp) {
@@ -1169,6 +1199,7 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
                 s.turned.push(key.clone())
                 if s.settled_of(key) is .Some(it) { if it.choices.is_empty() { cmds.focus(kit.form_field(s.whole_id(key).child("change").child("ask-change"))) } }
             }
+            if key.starts_with("pr-photos-") { s.order_photos() }
         }
         .CatchUp { open } => {
             s.is_open = open
