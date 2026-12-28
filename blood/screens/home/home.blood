@@ -54,6 +54,8 @@ pub enum Out {
     /// For the engine. `went` hears how it went, by the same number. `secret`: there is one in it, so the window hides it.
     Do { n: u64, command: data.Command, secret: bool = false }
     Show(Place)
+    /// Open this board's Agent Topology Graph in Home's right panel instead of leaving Home.
+    InspectGoing { board: base.Id<base.of.Board> }
     /// Boot and try this card/PR branch live in Workshop without leaving via manual setup.
     TryInWorkshop(TryTarget)
     /// The user said that they are caught up, which "Undo" takes back until `Sure`.
@@ -79,6 +81,10 @@ pub enum In {
     Pane { what: kit.ScrollIn }
     /// Pick an item in the triage queue without leaving Home.
     Select { key: str }
+    /// Open a "Still Going" board's topology graph in Home's right panel (or fall back to the board on narrow widths).
+    SelectGoing { board: base.Id<base.of.Board> }
+    /// Dismiss the right-panel graph/chat and return to the Needs-You desk (or calm single-column Home).
+    CloseGoing
     /// Keyboard navigation (`j`/`k` or `↓`/`↑`) through the Needs-You triage queue.
     Step { down: bool }
     /// Move keyboard focus from the queue into the selected item's inline action form.
@@ -125,6 +131,8 @@ pub struct Home {
     pub caught_at: Option<base.Moment> = .None
     /// The key of the currently selected Needs-You item shown in the right-pane inspector desk.
     pub picked: str = ""
+    /// Board currently inspected in Home's right panel from "Still Going" (shows its graph / inline agent chat).
+    pub picked_going: Option<base.Id<base.of.Board>> = .None
     /// Pending focus target from a clicked notification when `NeedsYouPage` has not delivered the item yet.
     pub pending_focus: Option<FocusTarget> = .None
     needs: data.NeedsYouPage = data.NeedsYouPage {}
@@ -135,10 +143,12 @@ pub struct Home {
     has_journal: bool = false
     inbox: Vec<data.InboxRow> = []
     missions: Vec<(base.Id<base.of.Board>, Vec<data.MissionRow>)> = []
-    /// Loaded CardPages, PullPages, and board-repo flags for the selected item's inline desk.
+    /// Loaded CardPages, PullPages, board-repo flags/paths, and active Workshop worlds for the inline desk.
     cards: Vec<data.CardPage> = []
     pulls: Vec<data.PullPage> = []
     board_repos: Vec<(base.Id<base.of.Board>, bool)> = []
+    board_repo_paths: Vec<(base.Id<base.of.Board>, str)> = []
+    worlds: Vec<data.WorldSummary> = []
     merge_method: data.MergeMethod = .Squash
     now: base.Moment = base.Moment { ms: 0 }
     /// Shows all that happened, not only that something did.
@@ -193,11 +203,14 @@ pub fn Home.new(at: ui.Id) -> Home { Home { at, list: kit.Scroll.new([]), pane: 
 pub fn key_of(item: data.ActionItem) -> str { "${item.id.subject}@${item.id.generation}" }
 
 pub fn Home.is_wide(s: Home) -> bool { s.width >= TWO_PANES }
-pub fn Home.is_split(s: Home) -> bool { s.is_wide() && !s.need_keys().is_empty() }
+pub fn Home.shows_going(s: Home) -> bool { s.picked_going.is_some() }
+pub fn Home.is_split(s: Home) -> bool { s.is_wide() && (!s.need_keys().is_empty() || s.picked_going.is_some()) }
 /// Width of the left triage queue in 2-pane desktop mode.
 fn Home.side(s: Home) -> f32 { std.num.clamp(s.width * 0.36, 300.0, 420.0) }
-/// Width available to the right inspector desk.
-fn Home.desk_room(s: Home) -> f32 { std.num.max(s.width - s.side() - 1.0, 1.0) }
+/// Width available to the right inspector desk / embedded graph & chat panel.
+pub fn Home.desk_room(s: Home) -> f32 { std.num.max(s.width - s.side() - 1.0, 1.0) }
+/// View id of the right-hand panel container in 2-pane desktop mode.
+pub fn Home.desk_id(s: Home) -> ui.Id { s.at.child("body").child("desk") }
 
 pub fn Home.need_keys(s: Home) -> Vec<str> { [key_of(item) for item in s.needs.items if item.waits(s.now)] }
 pub fn Home.selected_item(s: Home) -> Option<data.ActionItem> { s.item(s.picked) }
@@ -318,6 +331,7 @@ pub fn Home.focus_target(mut s: Home, target: FocusTarget) -> bool {
     }
     if s.has_needs && s.match_focus(target) is .Some(key) {
         s.pending_focus = .None
+        s.picked_going = .None
         s.is_typing = false
         s.pick_key(key)
         if s.lines.view_of().find_index({ line => line == .Need(key.clone()) }) is .Some(i) { s.list.go_to(i) }
@@ -367,9 +381,13 @@ fn Home.has_projects(s: Home) -> bool { s.boards.boards.view_of().any({ b => !b.
 /// How much needs the user now: what the sidebar says too.
 pub fn Home.waiting(s: Home) -> u32 { s.needs.at(s.now).total }
 
-priv fn board_has_repo(b: data.Board) -> bool {
-    (b.rex is .Some(x) && !x.value.repo_path.is_empty()) || (b.t3 is .Some(x) && !x.value.workspace_root.is_empty())
+priv fn board_repo_path(b: data.Board) -> str {
+    if b.rex is .Some(x) && !x.value.repo_path.is_empty() { return x.value.repo_path.clone() }
+    if b.t3 is .Some(x) && !x.value.workspace_root.is_empty() { return x.value.workspace_root.clone() }
+    ""
 }
+
+priv fn board_has_repo(b: data.Board) -> bool { !board_repo_path(b).is_empty() }
 
 priv fn card_page_has_repo(page: Option<data.CardPage>) -> bool {
     let .Some(p) = page else { return false }
@@ -475,10 +493,35 @@ pub fn Home.try_target(s: Home, item: data.ActionItem) -> Option<TryTarget> {
     }
 }
 
+/// Active (live or booting) Workshop world already running for `target`, if any.
+pub fn Home.world_for(s: Home, target: TryTarget) -> Option<data.WorldSummary> {
+    if target.card is .Some(cid) {
+        let want_id = data.world_id_of_card(cid)
+        if s.worlds.find({ w => w.id == want_id && w.is_active() }) is .Some(w) { return .Some(w) }
+    }
+    let (repo, worktree): (str, str) = ("", "")
+    if target.card is .Some(cid) && s.card_of(cid) is .Some(cp) {
+        if cp.card.rex is .Some(x) && !x.value.repo_path.is_empty() { repo = x.value.repo_path.clone() }
+        else if cp.card.t3 is .Some(x) && !x.value.workspace_root.is_empty() { repo = x.value.workspace_root.clone() }
+        if cp.card.agent is .Some(a) && a.value.worktree_path is .Some(p) && !p.trim().is_empty() { worktree = p.trim().clone() }
+    }
+    if repo.is_empty() && target.board is .Some(bid) {
+        if s.board_repo_paths.find({ p => p.0 == bid }) is .Some(pair) { repo = pair.1.clone() }
+    }
+    if worktree.is_empty() { worktree = repo.clone() }
+    if !repo.is_empty() || !worktree.is_empty() {
+        if data.find_active_world(s.worlds, repo, worktree, target.branch) is .Some(w) { return .Some(w) }
+    }
+    if !target.branch.is_empty() && repo.is_empty() && worktree.is_empty() {
+        if s.worlds.find({ w => w.is_active() && w.branch == target.branch }) is .Some(w) { return .Some(w) }
+    }
+    .None
+}
+
 /// The pages it needs now. A board's missions are read only when something on Home is about one,
 /// and the selected item's card / pull / board repo are read lazily for the inline inspector desk.
 pub fn Home.reads(s: Home) -> Vec<data.Read> {
-    let out: Vec<data.Read> = [.NeedsYou, .Journal, .Inbox(.None)]
+    let out: Vec<data.Read> = [.NeedsYou, .Journal, .Inbox(.None), .Workshop]
     for board in s.with_missions() { out.push(.Missions(board)) }
     if s.selected_item() is .Some(item) {
         if s.card_id_of(item) is .Some(cid) {
@@ -535,9 +578,16 @@ pub fn Home.take(mut s: Home, page: data.Page) {
             return
         }
         .Board(bp) => {
-            let has = board_has_repo(bp.board)
+            let rp = board_repo_path(bp.board)
+            let has = !rp.is_empty()
             s.board_repos.retain({ one => one.0 != bp.board.id })
             s.board_repos.push((bp.board.id, has))
+            s.board_repo_paths.retain({ one => one.0 != bp.board.id })
+            if has { s.board_repo_paths.push((bp.board.id, rp)) }
+            return
+        }
+        .Own(.Workshop(ws)) => {
+            s.worlds = ws.worlds.clone()
             return
         }
         .Settings(settings) => {
@@ -677,10 +727,14 @@ fn Home.relist(mut s: Home) {
     let lines: Vec<Line> = []
     let needs = s.need_keys()
     // Apply a pending notification focus as soon as a matching Needs-You row appears.
+    if s.has_boards && s.picked_going is .Some(bid) && !s.boards.boards.view_of().any({ b => b.id == bid }) {
+        s.picked_going = .None
+    }
     let focused_key = ""
     let old_picked = s.picked.clone()
     if s.pending_focus is .Some(target) && s.match_focus(target) is .Some(key) {
         s.pending_focus = .None
+        s.picked_going = .None
         s.picked = key.clone()
         if s.picked != old_picked { s.pane = kit.Scroll.new([GUESS]) }
         focused_key = key
@@ -692,7 +746,7 @@ fn Home.relist(mut s: Home) {
     }
     let cleared_needs = s.has_needs && !s.prev_needs.is_empty() && needs.is_empty()
     s.prev_needs = needs.clone()
-    if cleared_needs {
+    if cleared_needs && !s.shows_going() {
         s.clear_seq += 1
         s.waits_clear = .Some(.Cleared(s.departing_needs()))
     }
@@ -744,8 +798,8 @@ fn line_key(line: Line) -> str {
         .Cleared => "cleared", .Folded => "folded", .Rest(_) => "rest", .Going(board) => "going-${board.text()}"
     }
 }
-fn Home.list_id(s: Home) -> ui.Id { if s.is_split() { s.at.child("body").child("queue").child("list") } else { s.at.child("list") } }
-fn Home.pane_id(s: Home) -> ui.Id { s.at.child("body").child("desk").child("pane") }
+fn Home.list_id(s: Home) -> ui.Id { if s.is_split() { s.at.child("body").child("queue").child("own").child("list") } else { s.at.child("own").child("list") } }
+fn Home.pane_id(s: Home) -> ui.Id { s.at.child("body").child("desk").child("own").child("pane") }
 fn Home.line_id(s: Home, key: str) -> ui.Id { s.list_id().child("rows").child("strip").child(key) }
 /// The box that holds all of a line.
 fn Home.whole_id(s: Home, key: str) -> ui.Id { s.line_id(key).child("middle").child("whole") }
@@ -821,7 +875,7 @@ pub fn Home.went(mut s: Home, n: u64, how: data.How) -> bool {
         return false
     }
     // If an optimistic auto-advance moved away from an item whose command failed, bring it back so the user sees why.
-    if s.item(it.key).is_some() { s.pick_key(it.key) }
+    if s.item(it.key).is_some() { s.picked_going = .None; s.pick_key(it.key) }
     s.outs.push(.Say { text: it.why })
     true
 }
@@ -833,12 +887,28 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
         .Select { key } => {
             s.pending_focus = .None
             if s.item(key).is_some() {
+                s.picked_going = .None
                 s.pick_key(key)
                 s.is_typing = false
             }
         }
+        .SelectGoing { board } => {
+            s.pending_focus = .None
+            if s.is_wide() {
+                s.picked_going = .Some(board)
+                s.is_typing = false
+                s.outs.push(.InspectGoing { board })
+            } else {
+                s.outs.push(.Show(.Agents(board)))
+            }
+        }
+        .CloseGoing => {
+            s.picked_going = .None
+            s.is_typing = false
+        }
         .Step { down } => {
             s.pending_focus = .None
+            s.picked_going = .None
             s.step(down, mut cmds)
         }
         .FocusDesk => s.focus_desk(mut cmds)
@@ -1059,7 +1129,7 @@ pub fn Home.measured<Msg>(mut s: Home, w: ui.Scene<Msg>) -> bool {
     for i in 0..s.lines.len() { if kept.is_none() && kit.has_focus_in(w, s.line_id(line_key(s.lines[i]))) { kept = .Some(i) } }
     s.list.kept = kept
     let again = s.list.measured(w, s.list_id())
-    if split && s.pane.measured(w, s.pane_id()) { again = true }
+    if split && !s.shows_going() && s.pane.measured(w, s.pane_id()) { again = true }
     if again { return true }
     s.moves(w)
     false

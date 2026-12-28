@@ -65,7 +65,7 @@ ABOUT = {
 # What a change can be about beside blood/: what the tests of `publishing` read.
 BESIDE = (".github/workflows", "scripts")
 # What tests read outside their own package: a change in there runs those packages' tests.
-READS = {"scripts/drive": {"mac"}, "pack/info.sh": {"store"}, "scripts/workshop/fixtures": {"capsules", "learn", "workshop.main", "worlds"}}
+READS = {"scripts/drive": {"mac"}, "pack/info.sh": {"store"}, "scripts/workshop/fixtures": {"capsules", "learn", "workshop.main", "worlds"}, "../.clawban/workshop.json": {"worlds"}}
 # No test reads any of these, but for what READS has. A file that belongs to no package and isn't in here runs all tests.
 UNREAD = ("scripts", "pack", "docs", "..", "AGENTS.md", "PLAN.md")
 # What isn't run on macOS 27 and later: STEP NAME, a line each.

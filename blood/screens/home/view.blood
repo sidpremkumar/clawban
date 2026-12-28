@@ -25,11 +25,18 @@ priv fn stage(p: f32, start: f32, end: f32) -> f32 {
 
 /// `key` is the last part of `s.at`.
 pub fn draw(mut v: ui.View<In>, key: str, s: Home, t: kit.Theme) {
+    draw_with(mut v, key, s, t, { move it => it }, { mut _v => })
+}
+
+/// Draws Home, delegating the right panel to `going_pane` when a "Still Going" board is being inspected.
+pub fn draw_with<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, s: Home, t: kit.Theme, wrap: |move In| -> Msg from {}, going_pane: |mut ui.View<Msg>| -> ()) {
     v.col(key, ui.Box { h: .Fill, style: v.style(ui.Style { bg: t.page() }) }) { mut v =>
         v.describe(0, "Home")
         if !s.has_needs && s.apart != "" { return kit.empty_state(mut v, "apart", .Empty, "wifi.slash", "Clawban's engine isn't connected", "Home fills in as soon as it is back. Nothing is lost meanwhile.", t) { _ => } }
         if !s.has_needs || !s.has_boards { return v.row("coming", ui.Box { justify: .Center, pad: ui.Insets.all(AROUND) }) { mut v => v.col("whole", ui.Box { max_w: WHOLE }) { mut v => kit.skeleton(mut v, "rows", "Opening Home", 3, t.scaled(64.0), WHOLE, t) } } }
-        if !s.has_projects() && s.waiting() == 0 && s.going().is_empty() { return draw_first(mut v, s, t) }
+        if !s.has_projects() && s.waiting() == 0 && s.going().is_empty() {
+            return v.scope("own", { move it => wrap(it) }) { mut v => draw_first(mut v, s, t) }
+        }
 
         // Smooth spring from 0 -> 1 when Home transitions from active Needs-You items to "Nothing needs you".
         // First draw starts at target (so cold-opening an already-empty Home is immediately settled).
@@ -37,39 +44,49 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Home, t: kit.Theme) {
         let calm = v.spring("home-calm", if is_cleared { 1.0 } else { 0.0 }, kit.CLEARED)
         let zero = v.spring("home-zero", if s.says() == "Zero fires." { 1.0 } else { 0.0 }, kit.CLEARED)
 
-        // Keyboard triage navigation (only when not typing in a text field!).
-        if !s.is_typing && !s.need_keys().is_empty() {
-            v.key(.Down, ui.Mods {}, .Step { down: true })
-            v.key(.Up, ui.Mods {}, .Step { down: false })
-            v.key(.Char { ch: 'j' }, ui.Mods {}, .Step { down: true })
-            v.key(.Char { ch: 'k' }, ui.Mods {}, .Step { down: false })
+        // Keyboard triage navigation (only when not typing in a text field and not inspecting the right-panel graph/chat).
+        if !s.is_typing && !s.shows_going() && !s.need_keys().is_empty() {
+            v.key(.Down, ui.Mods {}, wrap(.Step { down: true }))
+            v.key(.Up, ui.Mods {}, wrap(.Step { down: false }))
+            v.key(.Char { ch: 'j' }, ui.Mods {}, wrap(.Step { down: true }))
+            v.key(.Char { ch: 'k' }, ui.Mods {}, wrap(.Step { down: false }))
         }
-        if s.is_split() { v.key(.Escape, ui.Mods {}, .FocusQueue) }
+        if s.is_split() && !s.shows_going() { v.key(.Escape, ui.Mods {}, wrap(.FocusQueue)) }
 
-        draw_top(mut v, s, zero, t)
+        v.scope("top-own", { move it => wrap(it) }) { mut v => draw_top(mut v, s, zero, t) }
         if s.is_split() {
             kit.rule(mut v, "top-rule", t)
             v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.col("queue", ui.Box { w: kit.pt(s.side()), h: .Fill }) { mut v =>
-                    kit.scroll(mut v, "list", "What needs you and what happened", s.list, kit.ScrollLook {}, t, { what => In.List { what } }) { mut v, i => draw_line(mut v, s, i, calm, t) }
-                    if t.touch() == 0.0 {
-                        kit.rule(mut v, "keys-rule", t)
-                        v.row("keys", ui.Box { pad: ui.Insets.xy(12.0, 6.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-                            v.text("words", "j/k or ↑↓ triage · ⏎ reply · esc queue", t.words(mut v, .Micro, .TextFaint))
+                    v.scope("own", { move it => wrap(it) }) { mut v =>
+                        kit.scroll(mut v, "list", "What needs you and what happened", s.list, kit.ScrollLook {}, t, { what => In.List { what } }) { mut v, i => draw_line(mut v, s, i, calm, t) }
+                        if t.touch() == 0.0 && !s.need_keys().is_empty() {
+                            kit.rule(mut v, "keys-rule", t)
+                            v.row("keys", ui.Box { pad: ui.Insets.xy(12.0, 6.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                                v.text("words", "j/k or ↑↓ triage · ⏎ reply · esc queue", t.words(mut v, .Micro, .TextFaint))
+                            }
                         }
                     }
                 }
                 v.rect("divider", ui.Box { w: kit.pt(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.HairlineStrong)) }) })
                 v.col("desk", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v =>
-                    kit.scroll(mut v, "pane", "Selected item", s.pane, kit.ScrollLook {}, t, { what => In.Pane { what } }) { mut v, _ =>
-                        v.row(s.picked, ui.Box { w: .Fill, justify: .Center, pad: ui.Insets.xy(DESK_AROUND, 20.0) }) { mut v =>
-                            if s.selected_item() is .Some(item) { draw_desk(mut v, s, item, t) }
+                    if s.shows_going() {
+                        going_pane(mut v)
+                    } else {
+                        v.scope("own", { move it => wrap(it) }) { mut v =>
+                            kit.scroll(mut v, "pane", "Selected item", s.pane, kit.ScrollLook {}, t, { what => In.Pane { what } }) { mut v, _ =>
+                                v.row(s.picked, ui.Box { w: .Fill, justify: .Center, pad: ui.Insets.xy(DESK_AROUND, 20.0) }) { mut v =>
+                                    if s.selected_item() is .Some(item) { draw_desk(mut v, s, item, t) }
+                                }
+                            }
                         }
                     }
                 }
             }
         } else {
-            kit.scroll(mut v, "list", "What needs you and what happened", s.list, kit.ScrollLook {}, t, { what => In.List { what } }) { mut v, i => draw_line(mut v, s, i, calm, t) }
+            v.scope("own", { move it => wrap(it) }) { mut v =>
+                kit.scroll(mut v, "list", "What needs you and what happened", s.list, kit.ScrollLook {}, t, { what => In.List { what } }) { mut v, i => draw_line(mut v, s, i, calm, t) }
+            }
         }
     }
 }
@@ -192,9 +209,29 @@ priv fn draw_cleared(mut v: ui.View<In>, s: Home, calm: f32, t: kit.Theme) {
     let dy_title = (1.0 - p_title) * 12.0
     let dy_sub = (1.0 - p_sub) * 10.0
 
+    let compact = s.is_split()
+    let mark_side = t.scaled(if compact { 48.0 } else { 76.0 })
+    if compact {
+        v.col("whole", ui.Box { w: .Fill, align: .Start, gap: 10.0, pad: ui.Insets.xy(INSIDE, 14.0) }) { mut v =>
+            v.row("top", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
+                v.stack("mark-wrap", ui.Box { w: .Hug, h: .Hug, style: v.style(ui.Style { opacity: std.num.max(0.01, p_mark), scale: mark_scale }) }) { mut v =>
+                    kit.forge_mark(mut v, "mark", mark_side, going > 0, t, s.clear_seq)
+                }
+                v.col("words", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                    v.text("title", "Nothing needs you", t.strong(mut v, .Title, .Text))
+                    v.text("why", if going == 0 { "Hit ⌘K or hold ${s.key}, and start something." } else { "Your agents are on it. Pick a board below to inspect its graph." }, t.words(mut v, .Meta, .TextDim))
+                }
+            }
+            v.row("foot", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                kit.telemetry(mut v, "facts", ["0 waiting", "$going at work", s.where_it_is()], t)
+                kit.button(mut v, "tour", "Replay Tour", kit.ButtonLook { kind: .Bare }, t, .Tour)
+            }
+        }
+        return
+    }
     v.row("whole", ui.Box { max_w: WHOLE, align: .Center, gap: 20.0, pad: ui.Insets.xy(INSIDE, 20.0) }) { mut v =>
         v.stack("mark-wrap", ui.Box { w: .Hug, h: .Hug, style: v.style(ui.Style { opacity: std.num.max(0.01, p_mark), scale: mark_scale }) }) { mut v =>
-            kit.forge_mark(mut v, "mark", t.scaled(76.0), going > 0, t, s.clear_seq)
+            kit.forge_mark(mut v, "mark", mark_side, going > 0, t, s.clear_seq)
         }
         v.col("words", ui.Box { gap: 5.0 }) { mut v =>
             v.row("title-clip", ui.Box { w: .Fill, style: v.style(ui.Style { clip_children: dy_title > 0.05 }) }) { mut v =>
@@ -242,7 +279,7 @@ priv fn draw_about(mut v: ui.View<In>, s: Home, title: str, board: Option<base.I
 
 priv fn draw_queue_row(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
     let (key, title) = (key_of(item), title_of(item))
-    let chosen = key == s.picked
+    let chosen = key == s.picked && !s.shows_going()
     let failed = item.what is .Card { row, .. } && row.needs == .Some(.Failed)
     let busy = s.sent.is_busy(key)
     let board_label = if item.board_id.is_some() { item.board_name.clone() } else { "Reviews" }
@@ -290,8 +327,12 @@ priv fn draw_queue_row(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: ki
                         if s.pull_for(item) is .Some(p) {
                             let (_, ctone, _) = checks_badge_info(p.checks)
                             kit.badge(mut v, "pr", "#${p.number}", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(ctone)) }, t)
-                        } else if s.try_target(item).is_some() {
-                            kit.badge(mut v, "try", "Try", kit.BadgeLook { as_: .Pill }, t)
+                        } else if s.try_target(item) is .Some(target) {
+                            match s.world_for(target) {
+                                .Some(w) if w.state is .Live => kit.badge(mut v, "try", "Live", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Green)) }, t)
+                                .Some(_) => kit.badge(mut v, "try", "Starting", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Cyan)) }, t)
+                                .None => kit.badge(mut v, "try", "Try", kit.BadgeLook { as_: .Pill }, t)
+                            }
                         }
                     }
                 }
@@ -325,13 +366,19 @@ priv fn Home.buttons(s: Home, item: data.ActionItem) -> Vec<(str, In)> {
     let acts: Vec<(str, In)> = [(screens.sent.act_words(act, item.what), .Do { key: key.clone(), act }) for act in screens.sent.acts_of(item.what)]
     if item.what is .Card { row, .. } {
         let out: Vec<(str, In)> = []
-        if s.try_target(item).is_some() { out.push(("Boot & Try in Workshop", .TryInWorkshop { key: key.clone() })) }
+        if s.try_target(item) is .Some(target) {
+            let lbl = if s.world_for(target).is_some() { "Open in Workshop" } else { "Boot & Try in Workshop" }
+            out.push((lbl, .TryInWorkshop { key: key.clone() }))
+        }
         if row.needs == .Some(.Answer) && s.asked(item) is .Some(ask) && ask.url is .Some(url) { out.push(("Open Page", .Show(.Page { url: url.clone() }))) }
         out.push(("Open", open))
         out.append_move(move acts)
         return out
     }
-    if s.try_target(item).is_some() { acts.push(("Boot & Try in Workshop", .TryInWorkshop { key: key.clone() })) }
+    if s.try_target(item) is .Some(target) {
+        let lbl = if s.world_for(target).is_some() { "Open in Workshop" } else { "Boot & Try in Workshop" }
+        acts.push((lbl, .TryInWorkshop { key: key.clone() }))
+    }
     acts.push(("Open", open))
     acts
 }
@@ -400,9 +447,9 @@ priv fn icon_of(sort: Sort) -> (str, kit.Tone) {
 
 /// A line that is pressed as a whole. What is seen lies over it.
 @inline
-priv fn draw_pressed(mut v: ui.View<In>, label: str, open: Option<bool>, t: kit.Theme, move does: In, body: |mut ui.View<In>| -> ()) {
+priv fn draw_pressed(mut v: ui.View<In>, label: str, open: Option<bool>, chosen: bool, t: kit.Theme, move does: In, body: |mut ui.View<In>| -> ()) {
     v.stack("line", ui.Box { h: kit.pt(t.scaled(20.0) + 12.0) }) { mut v =>
-        kit.pressable(mut v, label, kit.RowLook {}, t, move does)
+        kit.pressable(mut v, label, kit.RowLook { chosen }, t, move does)
         if open == .Some(true) { v.describe(ui.EXPANDED, "") }
         kit.row_face(mut v, 10.0, 10.0) { mut v => body(mut v) }
     }
@@ -425,7 +472,7 @@ priv fn draw_group(mut v: ui.View<In>, s: Home, group: Happened, t: kit.Theme) {
     let (icon, tone) = icon_of(group.sort)
     let does: In = if more > 0 { .Turn { key: key.clone() } } else { .Show(s.leads_to(face)) }
     v.col("whole", ui.Box { max_w: if s.is_split() { 100_000.0 } else { WHOLE } }) { mut v =>
-        draw_pressed(mut v, "${face.entry.text}, ${face.board_name}${if more > 0 { ", $more more" } else { "" }}", .Some(turned), t, does) { mut v =>
+        draw_pressed(mut v, "${face.entry.text}, ${face.board_name}${if more > 0 { ", $more more" } else { "" }}", .Some(turned), false, t, does) { mut v =>
             kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.color(tone))
             kit.one_line(mut v, "words", face.entry.text, t.words(mut v, .Body, .Text))
             if more > 0 { kit.badge(mut v, "more", if turned { "Hide $more" } else { "+$more more" }, kit.BadgeLook { as_: .Pill }, t) }
@@ -446,14 +493,16 @@ priv fn draw_group(mut v: ui.View<In>, s: Home, group: Happened, t: kit.Theme) {
     }
 }
 
-/// A board with agents at work, as one line: its own list has them, with what each does.
+/// A board with agents at work, as one line: clicking opens its topology graph in Home's right panel (or its board on narrow widths).
 priv fn draw_going(mut v: ui.View<In>, s: Home, board: base.Id<base.of.Board>, n: u64, t: kit.Theme) {
     let (name, working) = (s.name_of(board), "${kit.counted(n, "agent")} working")
+    let chosen = s.picked_going == .Some(board)
+    let label = if s.is_wide() { "$name, $working. Open graph in right panel" } else { "$name, $working. Show them on the board" }
     v.col("whole", ui.Box { max_w: if s.is_split() { 100_000.0 } else { WHOLE } }) { mut v =>
-        draw_pressed(mut v, "$name, $working. Show them on the board", .None, t, .Show(.Agents(board))) { mut v =>
+        draw_pressed(mut v, label, .None, chosen, t, .SelectGoing { board }) { mut v =>
             v.stack("mark", ui.Box { w: kit.pt(t.icon(.Meta)), h: kit.pt(t.icon(.Meta)) }) { mut v => kit.spinner(mut v, "spinner", .TextDim, t.icon(.Meta)) }
             if s.icons.view_of().find_index({ one => one.0 == board }) is .Some(i) { kit.board_icon(mut v, "icon", s.icons[i].1, t.scaled(14.0), t.color(.TextDim)) }
-            kit.one_line(mut v, "words", name, t.words(mut v, .Body, .Text))
+            kit.one_line(mut v, "words", name, if chosen { t.strong(mut v, .Body, .Text) } else { t.words(mut v, .Body, .Text) })
             v.text("working", working, t.words(mut v, .Meta, .TextDim))
             kit.symbol(mut v, "arrow", "chevron.right", t.icon(.Micro), t.color(.TextFaint))
         }

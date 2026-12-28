@@ -17,7 +17,14 @@ fn draw_top(mut v: ui.View<In>, s: Sidebar, r: Row, t: kit.Theme) {
         .Work => { let n = s.running(); (0, n, if n > 0 { "${kit.counted(n, "agent")} at work" } else { "Your projects and what their agents do" }) }
         .Pulls => (s.unlinked, if s.reviews > s.unlinked { s.reviews } else { 0 }, if s.reviews > 0 { "${kit.counted(s.reviews, "review")} waiting, ${s.unlinked} in no project" } else { "Pull requests to review" })
         .Graph => { let n = s.running(); (0, n, if n > 0 { "Agent topology, ${kit.counted(n, "agent")} running (⌘4)" } else { "Live agent topology across all boards (⌘4)" }) }
-        .Workshop => (0, 0, "Run your app live, inspect with X-Ray, and verify fixes (⌥⌘W)")
+        .Workshop => {
+            let total = s.workshop_live + s.workshop_booting
+            let tip = if total == 0 { "Run your app live, inspect with X-Ray, and verify fixes (⌥⌘W)" }
+                else if s.workshop_booting > 0 && s.workshop_live > 0 { "${kit.counted(s.workshop_live, "app")} running, ${s.workshop_booting} starting (⌥⌘W)" }
+                else if s.workshop_booting > 0 { "${kit.counted(s.workshop_booting, "app")} starting (⌥⌘W)" }
+                else { "${kit.counted(s.workshop_live, "app")} running (⌥⌘W)" }
+            (0, total, tip)
+        }
         _ => (s.waiting, 0, if s.waiting > 0 { "${s.waiting} waiting for you" } else { "What needs you, and what happened" })
     }
     let chosen = s.on == on

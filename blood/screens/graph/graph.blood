@@ -110,6 +110,8 @@ pub struct Graph {
     pub apart: str = ""
     /// True when macOS Reduce Motion is enabled (keeps Blood/Hemo veins static).
     pub less_motion: bool = false
+    /// True when embedded inside Home's right panel (compact single-board chrome, no unlinked T3 rail).
+    pub embedded: bool = false
     /// Selected board filter, or `.None` for All boards.
     pub project: Option<base.Id<base.of.Board>> = .None
     /// Active only vs Include Done.
@@ -296,6 +298,31 @@ pub fn Graph.board_page(s: Graph, board: base.Id<base.of.Board>) -> Option<data.
     if s.pages.find({ p => p.board.id == board }) is .Some(page) { .Some(page.clone()) } else { .None }
 }
 
+/// Returns the cached `MissionRow` for `(board, mission)`, if Graph has already received it.
+pub fn Graph.mission_row(s: Graph, board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission>) -> Option<data.MissionRow> {
+    let (_, page) = s.missions.find({ one => one.0 == board })?
+    if page.missions.find({ row => row.mission.id == mission }) is .Some(row) { .Some(row.clone()) } else { .None }
+}
+
+/// Returns a display title for `thread` from the current topology or known T3 threads.
+pub fn Graph.thread_title(s: Graph, thread: base.TextId<base.of.Thread>) -> str {
+    let want = data.thread_key(thread)
+    for tree in s.topology.trees {
+        for node in tree.nodes {
+            if node.target is .Thread { thread: tid, .. } && data.thread_key(tid) == want && !node.title.trim().is_empty() {
+                return node.title.clone()
+            }
+        }
+    }
+    if s.threads.find({ t => data.thread_key(t.id) == want }) is .Some(t) && !data.without_mark(t.title).trim().is_empty() {
+        return data.without_mark(t.title).trim().clone()
+    }
+    if s.importable.find({ r => r.what is .Thread(t) && data.thread_key(t.id) == want }) is .Some(r) && r.what is .Thread(t) && !data.without_mark(t.title).trim().is_empty() {
+        return data.without_mark(t.title).trim().clone()
+    }
+    "T3 thread"
+}
+
 /// Project filter choices shown in the top-bar dropdown.
 pub fn Graph.project_filters(s: Graph) -> Vec<(Option<base.Id<base.of.Board>>, str)> {
     let out: Vec<(Option<base.Id<base.of.Board>>, str)> = [(.None, "All boards")]
@@ -424,7 +451,7 @@ priv fn Graph.rebuild(mut s: Graph) {
         rows.push(.Board(t.board_id))
         sizes.push(t.height + 64.0)
     }
-    if !s.unlinked_flat.is_empty() || s.threads_error != "" {
+    if !s.embedded && (!s.unlinked_flat.is_empty() || s.threads_error != "") {
         rows.push(.UnlinkedHead)
         sizes.push(if s.threads_error != "" { 96.0 } else { 44.0 })
         for i in 0..s.unlinked_flat.len() {

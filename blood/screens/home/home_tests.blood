@@ -269,7 +269,7 @@ test "it leads to what a line is about, and to no address that isn't a web page"
 }
 
 test "it reads the missions of the boards that have one here, and no others" {
-    assert away().s.reads() == [.NeedsYou, .Journal, .Inbox(.None), .Missions(samples.beds_board())]
+    assert away().s.reads() == [.NeedsYou, .Journal, .Inbox(.None), .Workshop, .Missions(samples.beds_board())]
 }
 
 // What moves as "Caught up" is pressed and taken back.
@@ -403,7 +403,7 @@ test "an assumption that the user changed is their own, and no news either" {
     assert !a.s.settled.any({ one => one.of is .Default { .. } })
 }
 
-test "what is still going is a line for each board, and it leads to the board's own list of its agents" {
+test "what is still going is a line for each board, opens its graph in the right panel on wide widths, and falls back to the board when narrow" {
     let f = samples.flow()
     let second = f.boards.agents[1].clone()
     second.id = base.Id<base.of.Card> { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0099 } }
@@ -411,10 +411,41 @@ test "what is still going is a line for each board, and it leads to the board's 
     f.boards.agents.push(second)
     let a = after(SOON, f)
     let says = a.says()
-    assert says.contains("Harbour, 2 agents working. Show them on the board") && !says.contains("Trim the hedge") && !says.contains("Rotate the lamps")
+    assert says.contains("Harbour, 2 agents working. Open graph in right panel") && !says.contains("Trim the hedge") && !says.contains("Rotate the lamps")
     assert a.s.lines.count({ line => line is .Going(_) }) == 1
-    let outs = a.does(.Show(.Agents(samples.pier())))
-    assert outs.len() == 1 && outs[0] is .Show(.Agents(board)) && board == samples.pier()
+
+    // On desktop widths, clicking Still Going selects that board for the right-panel graph instead of leaving Home.
+    let outs = a.does(.SelectGoing { board: samples.pier() })
+    assert outs.len() == 1 && outs[0] is .InspectGoing { board } && board == samples.pier()
+    assert a.s.picked_going == .Some(samples.pier()) && a.s.shows_going() && a.s.is_split()
+
+    // Selecting a Needs-You row switches the right panel back to that item's inspector desk.
+    let _ = a.does(.Select { key: "inbox-paint@1" })
+    assert a.s.picked_going.is_none() && a.s.picked == "inbox-paint@1"
+
+    // Even when Needs-You is empty ("Nothing needs you"), picking a Still Going board opens the split right panel, and CloseGoing dismisses it.
+    let clear = after(SOON, samples.Flow { needs: data.NeedsYouPage {}, ..f.clone() })
+    assert !clear.s.is_split()
+    let outs_clear = clear.does(.SelectGoing { board: samples.pier() })
+    assert outs_clear.len() == 1 && outs_clear[0] is .InspectGoing { board } && board == samples.pier()
+    assert clear.s.is_split() && clear.s.shows_going()
+    assert clear.says().contains("Nothing needs you")
+    let _ = clear.does(.CloseGoing)
+    assert !clear.s.shows_going() && !clear.s.is_split()
+
+    // Removing the inspected board clears picked_going automatically.
+    let _ = clear.does(.SelectGoing { board: samples.pier() })
+    assert clear.s.picked_going == .Some(samples.pier())
+    clear.s.take(.Boards(data.BoardsPage {}))
+    assert clear.s.picked_going.is_none()
+
+    // On narrow widths without a right panel, clicking Still Going falls back to opening that board's agents.
+    let narrow = after(SOON, f)
+    narrow.s.width = 640.0
+    assert narrow.says().contains("Harbour, 2 agents working. Show them on the board")
+    let narrow_outs = narrow.does(.SelectGoing { board: samples.pier() })
+    assert narrow_outs.len() == 1 && narrow_outs[0] is .Show(.Agents(board)) && board == samples.pier()
+    assert narrow.s.picked_going.is_none()
 }
 
 // Split-pane power inbox: inline selection, auto-advance, keyboard triage, PR actions, What to test, and Workshop boot.

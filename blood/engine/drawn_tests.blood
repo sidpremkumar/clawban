@@ -39,7 +39,7 @@ priv fn reply_in(line: str) -> Option<data.Reply> {
 test "whoever asks for a picture is answered once it is there, and nobody else waits for it" {
     let state: Shared<std.sync.Mutex<Vec<Errand>>> = Shared.new_mutex<Vec<Errand>>([])
     defer Shared.release_mutex<Vec<Errand>>(move state)
-    provide { std.sys.Host, Titles, Stranger, Collects(state), NoBearers } {
+    provide { std.Log.Null, std.sys.Host, Titles, Stranger, Collects(state), NoBearers } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?
@@ -104,7 +104,7 @@ test "the canvas is looked up when it is its turn, and what is gone by then is s
         defer Shared.release_mutex<outside.System>(move system)
         let known = Shared.new_mutex<outside.Known>(outside.Known {})
         defer Shared.release_mutex<outside.Known>(move known)
-        provide { std.sys.Host, Titles, From(.Some(.App)), Collects(state), NoBearers, std.tasks.PoolTasks, outside.FakeSystem(system), outside.FakeGitHub(known), Passed(known) } {
+        provide { std.Log.Null, std.sys.Host, Titles, From(.Some(.App)), Collects(state), NoBearers, std.tasks.PoolTasks, outside.FakeSystem(system), outside.FakeGitHub(known), Passed(known) } {
             let at: Place = place()?
             defer Place.close(move at)
             let b: Bench = bench(at.dir.path(), at.listener)?
@@ -143,7 +143,7 @@ test "whoever asked for a picture hears what came of the errand" {
 test "a canvas is read with its page, or it says why there is none" {
     let state: Shared<std.sync.Mutex<Vec<Errand>>> = Shared.new_mutex<Vec<Errand>>([])
     defer Shared.release_mutex<Vec<Errand>>(move state)
-    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac, Ahead, From(.Some(.App)), Collects(state), NoBearers } {
+    provide { std.Log.Null, std.sys.Host, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac, Ahead, From(.Some(.App)), Collects(state), NoBearers } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?

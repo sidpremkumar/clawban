@@ -10,6 +10,10 @@ Package {
         Dep { name: "mcp.tools", source: .Path { path: "../tools" }, caps: [.Clock] }
         Dep { name: "outside", source: .Path { path: "../../outside" }, caps: [], allow_ffi: true }
         Dep { name: "store", source: .Path { path: "../../store" }, caps: [.Fs, .Random], allow_ffi: true }
+        // Spans go to an OTLP collector only when the engine hands on `OTEL_EXPORTER_OTLP_ENDPOINT`.
+        Dep { name: "log", source: .Blood, caps: [.Clock, .Env, .Fs, .Stdio] }
+        Dep { name: "log.otlp", source: .Blood, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
     ffi: Ffi { symbols: ["engine_*", "timingsafe_bcmp", "CC_SHA256"] }
 }

@@ -86,12 +86,18 @@ fn Window.show_panel(mut w: Window) {
         at = .Some((.None, .T3))
         place = ""
     }
+    if w.home_talk() is .Some(hc) {
+        who = (.Some(hc.thread.clone()), hc.title.clone(), hc.who.clone())
+        at = .Some((hc.folder.clone(), hc.runtime))
+        place = hc.place.clone()
+        if w.home.graph.board_page(hc.board) is .Some(bp) { w.chats.link_to(bp.cards, w.panel.now) }
+    }
     w.chats.link_places(w.pull_talk().is_some() || w.harbour_talk().is_some())
     w.chats.go(who.0, who.1, who.2, place)
     w.panel.is_answered_here = w.chats.screen.talks[w.chats.screen.now].is_answered_here()
     w.chats.works(at)
     w.chats.slash_on()
-    w.chats.names_on(if w.pull_talk().is_some() { w.pulls.beside.board_id() } else { w.on })
+    w.chats.names_on(if w.home_talk() is .Some(hc) { .Some(hc.board) } else if w.pull_talk().is_some() { w.pulls.beside.board_id() } else { w.on })
 }
 
 /// Before words go into a message: the panel shows a chat.
@@ -100,9 +106,9 @@ fn Window.needs_chat(mut w: Window) {
     w.show_panel()
 }
 
-/// What the chat is drawn in: the captain's panel, or beside a pull request.
-fn Window.chat_room(w: Window) -> ui.Id { if w.harbour_talk().is_some() { w.bridge.room_id() } else if w.pull_talk().is_some() { w.pulls.beside.room_id() } else { w.panel.room_id() } }
-fn Window.chat_width(w: Window) -> f32 { if w.harbour_talk().is_some() { w.bridge.harbour_wide() - 1.0 } else if w.pull_talk().is_some() { w.pulls.beside.wide() - kit.EDGE_WIDE } else { w.panel.room_width() } }
+/// What the chat is drawn in: Home's right panel, the Bridge, beside a pull request, or the captain's panel.
+fn Window.chat_room(w: Window) -> ui.Id { if w.home_talk().is_some() { w.home_chat_room() } else if w.harbour_talk().is_some() { w.bridge.room_id() } else if w.pull_talk().is_some() { w.pulls.beside.room_id() } else { w.panel.room_id() } }
+fn Window.chat_width(w: Window) -> f32 { if w.home_talk().is_some() { w.home.screen.desk_room() } else if w.harbour_talk().is_some() { w.bridge.harbour_wide() - 1.0 } else if w.pull_talk().is_some() { w.pulls.beside.wide() - kit.EDGE_WIDE } else { w.panel.room_width() } }
 
 /// What the user is told once command `n` did what it was for: somebody new is there. Empty for any other.
 fn Window.started(w: Window, n: u64) -> str {
@@ -113,7 +119,7 @@ fn Window.started(w: Window, n: u64) -> str {
 }
 
 /// Whose command it is. `Sheet` is one over a card, and `Session` is New Session. The pull requests keep their own lists.
-@derive(Copy, Eq) enum Asker { Panel, Bridge, Inbox, Card, Sheet, Session, Home, Work, Graph, Command, Assist }
+@derive(Copy, Eq) enum Asker { Panel, Bridge, Inbox, Card, Sheet, Session, Home, HomeGraph, Work, Graph, Command, Assist }
 
 /// Notes who waits for the command that went out last.
 fn Window.owes(mut w: Window, who: Asker, own: u64) { w.asked_by.push((w.count, (who, own))) }
@@ -133,6 +139,7 @@ fn Window.screen_went(mut w: Window, n: u64, how: Ended) -> bool {
         .Sheet => is_told = w.card.sheets.went(own, how.plain())
         .Session => for s in mut w.making.session { is_told = s.went(own, how.plain()) && !(how is .Did(_)) }
         .Home => is_told = w.home.screen.went(own, how.plain())
+        .HomeGraph => is_told = w.home.graph.went(own, how.plain())
         .Work => is_told = w.work.screen.went(own, how.plain())
         .Graph => is_told = w.graph.screen.went(own, how.plain())
         .Command => is_told = w.command.bar.went(own, how.plain())

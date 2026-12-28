@@ -279,6 +279,118 @@ test "Boot & Try in Workshop from Home launches Workshop Take Over for that card
     assert r.a.window.side.on is .Workshop && r.a.window.workshop.taking_over == .Some(ferry_id)
     assert r.a.window.workshop.screen.card_title == "Moor the ferry" && r.a.window.workshop.screen.selected_branch == "feat/moor-ferry"
     // When CardPage arrives for Take Over, Workshop emits Out.TakeOverWorld for the exact repo and branch.
-    r.brings(.Card(ferry_id), .Card(cpage))
+    r.brings(.Card(ferry_id), .Card(cpage.clone()))
     assert r.a.window.workshop.screen.outs.any({ out => out is .TakeOverWorld { repo, branch, .. } && repo == samples.REPO && branch == "feat/moor-ferry" })
+
+    // Engine reports this World is booting (Prepared, empty commit while starting); go back to Home!
+    let booting = data.WorldSummary {
+        id: world_of(ferry_id), repo: samples.REPO, worktree: samples.REPO, branch: "feat/moor-ferry"
+        state: .Prepared, step: "build", progress: 1, total_steps: 2
+    }
+    r.brings(.Workshop, .Own(.Workshop(data.WorkshopPage { health: .Running { pid: 700, restarts: 0 }, worlds: [booting] })))
+    assert r.a.window.side.workshop_booting == 1 && r.a.window.side.workshop_live == 0
+
+    // Return to Home: Read.Workshop stays subscribed, Home shows "Starting in Workshop" + "Open in Workshop",
+    // and clicking it brings the user straight back to that booting World WITHOUT starting a new one!
+    r.hear(.Workshop { what: .BackToOrigin })
+    assert r.a.window.side.on is .Home && r.a.window.reads.contains(.Workshop)
+    assert r.says("Starting in Workshop") && r.says("Open in Workshop")
+
+    r.a.window.workshop.screen.outs.clear()
+    r.press("Open in Workshop")
+    assert r.a.window.side.on is .Workshop
+    assert r.a.window.workshop.screen.active_world == .Some(world_of(ferry_id))
+    r.brings(.Card(ferry_id), .Card(cpage))
+    assert !r.a.window.workshop.screen.outs.any({ out => out is .TakeOverWorld { .. } | .BootWorld { .. } })
+    assert r.a.window.workshop.reused.is_none()
+}
+
+test "clicking Still Going on Home opens that board's graph in the right panel and opens clicked agents' chats inline" {
+    let r = homely()
+    let board_id = samples.pier()
+    let mission_id = samples.id<base.of.Mission>(0x95)
+    let worker_id = samples.id<base.of.Card>(0x96)
+
+    // Clicking Still Going keeps the user on Home and opens Harbour's topology graph in the right panel.
+    r.press("Harbour, 1 agent working. Open graph in right panel")
+    assert r.a.window.side.on is .Home
+    assert r.a.window.home.screen.picked_going == .Some(board_id)
+    assert r.a.window.shows_home_graph() && r.a.window.home.graph.project == .Some(board_id)
+    assert r.a.window.reads.contains(.Board(board_id)) && r.a.window.reads.contains(.Missions(board_id))
+    assert r.says("Open board") && r.says("Agent Topology")
+
+    // Deliver board + mission pages with a seated Captain, Minion, Mission Mate, and running Worker.
+    let bpage = data.BoardPage {
+        board: data.Board {
+            id: board_id, name: "Harbour", created_at: samples.FLOW_NOW, sort_order: json.Order { value: 1.0 }
+            columns: [json.keep(data.Column { id: samples.id(0x90), name: "Doing", role: .InProgress })]
+            captain: .Some(json.keep(data.Coordinator { started_at: samples.FLOW_NOW, thread_id: base.TextId { text: "t-h-cap" }, runtime: .Some(.T3) }))
+            minion: .Some(json.keep(data.Coordinator { started_at: samples.FLOW_NOW, thread_id: base.TextId { text: "t-h-min" }, runtime: .Some(.T3) }))
+        }
+        seats: [
+            data.SeatRow { seat: .Captain, status: .Some(.Idle) },
+            data.SeatRow { seat: .Minion, status: .Some(.Running) },
+            data.SeatRow { seat: .MissionMate(mission_id), status: .Some(.Running) },
+        ]
+        cards: [
+            data.CardRow { id: worker_id, board: board_id, column: samples.id(0x90), order: json.Order { value: 1.0 }, title: "Rotate the lamps", agent: .Some(.Running), thread: .Some(base.TextId { text: "t-h-worker" }), can_chat: true, runtime: .Some(.T3), mission: .Some(mission_id) },
+        ]
+    }
+    let mpage = data.MissionsPage {
+        missions: [data.MissionRow { done: 0, cards: 1, mission: data.Mission { id: mission_id, title: "Lighthouse sweep", goal: "Keep the light turning", phase: .Build, mate: .Some(json.keep(data.Coordinator { started_at: samples.FLOW_NOW, thread_id: base.TextId { text: "t-h-mate" }, runtime: .Some(.T3) })) } }]
+    }
+    r.brings(.Board(board_id), .Board(bpage))
+    r.brings(.Missions(board_id), .Missions(mpage))
+    assert r.says("WORKER: Rotate the lamps")
+
+    // Clicking the Worker node opens its live chat inline in Home's right panel instead of navigating away.
+    r.hear(.HomeGraph { what: .Open("card-${worker_id.text()}") })
+    assert r.a.window.side.on is .Home && !r.a.window.shows_home_graph()
+    assert r.a.window.home_talk() is .Some(hc) && hc.thread.text == "t-h-worker" && hc.title == "Rotate the lamps"
+    assert r.a.window.chats.thread == .Some(base.TextId { text: "t-h-worker" })
+    assert r.a.window.reads.contains(.Chat { thread: base.TextId { text: "t-h-worker" }, most: chat.PAGE, before: .None })
+    assert r.says("Back to graph") && r.says("Open on board")
+
+    // Incoming chat messages render right inside Home's right panel.
+    let w_chat = data.ChatPage {
+        thread: data.Thread { id: base.TextId { text: "t-h-worker" }, runtime: .T3, status: .Running, title: "Rotate the lamps" }
+        items: [data.ChatItem { id: "m1", by: .Agent, text: "Polishing the Fresnel lens now.", body: .Words }]
+    }
+    r.brings(.Chat { thread: base.TextId { text: "t-h-worker" }, most: chat.PAGE, before: .None }, .Chat(w_chat))
+    assert r.says("Polishing the Fresnel lens now.")
+
+    // Clicking Back ("Back to graph") returns to Harbour's graph in the right panel and stays on Home.
+    r.press("Back to graph")
+    assert r.a.window.side.on is .Home && r.a.window.shows_home_graph() && r.a.window.home_talk().is_none() && r.a.window.chats.thread.is_none()
+
+    // Clicking Captain, Minion, and Mission Mate opens each of their live chats inline on Home too.
+    r.hear(.HomeGraph { what: .Open("board-${board_id.text()}") })
+    assert r.a.window.side.on is .Home && r.a.window.chats.thread == .Some(base.TextId { text: "t-h-cap" })
+    // Pressing Escape inside the chat composer pops back to the graph.
+    r.hear(.Chat { it: .Typed { slot: 1, heard: .Escape } })
+    assert r.a.window.side.on is .Home && r.a.window.shows_home_graph()
+
+    r.hear(.HomeGraph { what: .Open("minion-${board_id.text()}") })
+    assert r.a.window.side.on is .Home && r.a.window.chats.thread == .Some(base.TextId { text: "t-h-min" })
+    r.press("Back to graph")
+    r.hear(.HomeGraph { what: .Open("mate-${mission_id.text()}") })
+    assert r.a.window.side.on is .Home && r.a.window.chats.thread == .Some(base.TextId { text: "t-h-mate" })
+
+    // Selecting a Needs-You item switches the right panel back to its inspector desk and closes the inline chat.
+    r.press("Which paint for the crane?")
+    assert r.a.window.side.on is .Home && r.a.window.home.screen.picked_going.is_none() && r.a.window.home_talk().is_none()
+    assert r.says("White, There today, recommended")
+
+    // With zero Needs-You items ("Nothing needs you"), clicking Still Going still opens the right-panel graph, and Close dismisses it.
+    r.brings(.NeedsYou, .Own(.NeedsYou(data.NeedsYouPage {})))
+    assert !r.a.window.home.screen.is_split() && r.says("Nothing needs you")
+    r.press("Harbour, 1 agent working. Open graph in right panel")
+    assert r.a.window.side.on is .Home && r.a.window.home.screen.is_split() && r.a.window.shows_home_graph()
+    r.press("Close graph")
+    assert r.a.window.side.on is .Home && !r.a.window.home.screen.is_split() && !r.a.window.shows_home_graph()
+
+    // "Open board" from the graph header still offers a 1-click escape hatch to that board.
+    r.press("Harbour, 1 agent working. Open graph in right panel")
+    r.press("Open board")
+    assert r.a.window.side.on == .Board(board_id)
 }

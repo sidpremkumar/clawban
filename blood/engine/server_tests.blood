@@ -45,3 +45,10 @@ test "beside the engine only the server's own program counts, and the bridge is 
         assert own.app == code_at("/bin/cat") && own.server == code_at("/bin/ls") && own.server != code_at("/bin/sleep") && own.server.is_some()
     }
 }
+
+test "the server gets where the engine's spans go, and nothing else of its environment" {
+    let place = provide { std.sys.Host } { store.Place.new("/made/up")? }
+    let given: Vec<str> = ["OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318", "OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer made-up", "OTEL_TRACES_EXPORTER=otlp", "GITHUB_TOKEN=x", "OTEL_EXPORTER_OTLP_ENDPOINTS=y"]
+    assert server_env(place, "/Users/a", given) == ["CLAWBAN_HOME=/made/up", "HOME=/Users/a", "MallocLargeCache=0", given[0].clone(), given[1].clone(), given[2].clone()]
+    assert server_env(place, "/Users/a") == ["CLAWBAN_HOME=/made/up", "HOME=/Users/a", "MallocLargeCache=0"]
+}

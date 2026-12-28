@@ -151,7 +151,7 @@ fn kept(path: str, what: str, who: crew.Sitter) -> str needs { crew.Keeps, Chair
 
 /// The same, with what was asked outside and the letters that are left. `status` is what the thread is doing.
 fn keeps(what: str, who: crew.Sitter, fails: Vec<(str, outside.Fault)>, status: data.AgentStatus = .Idle) -> (str, Vec<str>, u64)
-    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.tasks.Tasks } fails { std.sys.IoError, data.Refused, std.json.Bad } {
+    needs { std.Log, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.tasks.Tasks } fails { std.sys.IoError, data.Refused, std.json.Bad } {
     let known: outside.Known = outside.Known { agents: [data.Agent { started_at: AT, status, thread_id: who.thread.clone() }] }
     for (line, fault) in fails { known.fails.push((line.clone(), outside.Failed { fault, why: "It didn't work." })) }
     let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
@@ -187,7 +187,7 @@ fn keeps(what: str, who: crew.Sitter, fails: Vec<(str, outside.Fault)>, status: 
 }
 
 test "crew reaches a thread through the engine: words wait for the end of its turn, and nobody but who sits there gets any" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.Log.Null, std.sys.Host, std.tasks.PoolTasks } {
         let (captain, act): (crew.Sitter, str) = (sits_as("captain"), "agents.act captain")
         assert keeps("tell", captain, [])? == ("done", ["$act {\"Send\":{\"text\":\"All of it.\",\"deliver\":\"AfterTurn\"}}"], 1)
         assert keeps("restart", captain, [])? == ("done", ["$act \"Restart\""], 1) && keeps("rename", captain, [])? == ("done", ["$act {\"Rename\":{\"0\":\"Garden\"}}"], 1)
@@ -200,7 +200,7 @@ test "crew reaches a thread through the engine: words wait for the end of its tu
 }
 
 test "a mate is let go of at rest only, with its token, and stays with it when that fails" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.Log.Null, std.sys.Host, std.tasks.PoolTasks } {
         let mate: crew.Sitter = sits_as("mate", .MissionMate(MISSION))
         let (look, go): (str, str) = ("agents.look [\"mate\"]", "agents.act mate {\"Settle\":{\"0\":true}}")
         assert keeps("go", mate, [])? == ("done", [look.clone(), go.clone(), "passes.revoke cb_1"], 0)
