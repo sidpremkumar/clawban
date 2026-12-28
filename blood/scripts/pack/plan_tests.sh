@@ -307,7 +307,13 @@ bgit remote.git update-ref refs/pull/12/head "$late" || exit 1
 started=$SECONDS; wait $running; code=$?
 is "  one whose heads were all replaced while it ran ends at once: check.sh is told, and none has a result" "$code $(grep -c told "$B/calls") $(grep -c . "$B/folder/results") $((SECONDS - started < 10))" "0 1 0 1"
 is "  and the log says why" "$(grep -c 'have newer heads, each with a check of its own: this check ended' "$B/log")" "1"
-for one in 1 2 12; do bgit remote.git update-ref -d "refs/pull/$one/head" || exit 1; done
+# Its output ends with its check, as a job's step waits for that: the watch beside a round ends its sleep too (30 s here), and holds no output.
+quick="$(pr 13 quick)" && bgit remote.git update-ref refs/pull/13/head "${quick#*:}" || exit 1
+rm -rf "$B/work" "$B/folder" "$B/calls"* && command git clone -q "$B/remote.git" "$B/work" && mkdir "$B/folder" && : >"$B/calls" || exit 1
+started=$SECONDS
+(cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder" LIST="$quick" scripts/ci-bundle.sh 2>&1) | cat >"$B/log"
+is "  a round's watch ends with it: what reads the output has its end with the check's" "$((SECONDS - started < 10)) $(grep -c . "$B/folder/results")" "1 1"
+for one in 1 2 12 13; do bgit remote.git update-ref -d "refs/pull/$one/head" || exit 1; done
 BUNDLE_FULL=1 bundle "$two"
 is "no room: no result, and the run fails" "$([ $code != 0 ] && echo failed) $(got .number)$(grep -c '^check' "$B/calls")" "failed 0"
 for how in --all --slow --sanitizers; do
