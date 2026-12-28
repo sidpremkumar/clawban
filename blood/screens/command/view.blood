@@ -18,11 +18,14 @@ pub fn draw_over(mut v: ui.View<In>, key: str, s: Bar, t: kit.Theme) {
         v.key(.Up, ui.Mods {}, .Move { down: false })
         let mode = s.mode()
         v.row("ask", ui.Box { align: .Center, gap: kit.SPACE_SM, pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_MD) }) { mut v =>
-            let icon = if s.card_mode { "plus.rectangle" } else { mode.icon() }
-            let hint = if s.card_mode { "Card title, or paste a PR URL…" } else { HINT }
+            let is_card = s.card_mode || s.card_offer
+            let icon = if is_card { "plus.rectangle" } else { mode.icon() }
+            let hint = if is_card { "Card title, or paste a PR URL…" } else { HINT }
             kit.symbol(mut v, "icon", icon, t.icon(.Body), t.color(.TextDim))
             kit.field(mut v, "field", "Clawban", s.words, kit.FieldLook { hint, all_keys: true, lands: s.lands }, t, { move what => In.Words { what: move what } }, [(.Down, .Move { down: true }), (.Up, .Move { down: false })])
-            if s.card_mode {
+            if s.card_offer {
+                kit.badge(mut v, "mode", "Make a card?", kit.BadgeLook { tint: .Some(t.shade(.Amber)) }, t)
+            } else if s.card_mode {
                 kit.badge(mut v, "mode", "New card", kit.BadgeLook { tint: .Some(t.shade(.Amber)) }, t)
             } else if s.words.value.trim() != "" {
                 kit.badge(mut v, "mode", mode.word(), kit.BadgeLook { tint: .Some(t.shade(if mode == .Do { .Amber } else { .Cyan })) }, t)
@@ -61,9 +64,11 @@ priv fn Bar.keys(s: Bar) -> str {
     if s.app.is_some() { return "Heard, so only the button opens it · Esc closes" }
     if s.mode() == .Go && s.wants_press(s.picked ?? 0) { return "Heard, so only a click opens it · ↑↓ picks · Esc closes" }
     if s.words.value.trim() == "" {
+        if s.card_offer { return "Type a card title · Esc cancels" }
         if s.card_mode { return "Type a card title · Esc leaves" }
         return "${if s.lines() == 0 { "" } else { "↵ opens · ↑↓ picks · " }}${s.talk()} · Esc closes"
     }
+    if s.card_offer { return "↵ creates card · Esc cancels" }
     if s.mode() != .Do && s.lines() == 0 {
         if !s.was_heard && s.assist is .Idle { return "↵ asks assistant · Esc closes" }
         return "Esc closes"
@@ -107,7 +112,15 @@ priv fn draw_found(mut v: ui.View<In>, s: Bar, t: kit.Theme) {
     if s.app is .Some(it) { return draw_app(mut v, it, t) }
     let typed = s.words.value.trim()
     if s.found.targets.is_empty() {
-        note(mut v, "none", "magnifyingglass", "Nothing is called “$typed”.", .TextDim, t)
+        if typed != "" && s.assist is .Idle {
+            match s.known.card_draft(typed, s.card_board, s.card_column, CardDraftOpts { is_raw_title: true, is_offer: true }) {
+                .Draft(draft) => return draw_card_offer(mut v, s, draft, t)
+                .Cannot(why) => {
+                    if why == NO_SECRETS { return note(mut v, "none", "hand.raised", why, .AmberText, t) }
+                    note(mut v, "none", "magnifyingglass", "No matches. $why", .TextDim, t)
+                }
+            }
+        }
         draw_assist_fallback(mut v, s, typed, t)
         return
     }
@@ -202,6 +215,7 @@ priv fn draw_reading(mut v: ui.View<In>, s: Bar, t: kit.Theme) {
             return note(mut v, "cannot", "hand.raised", why, .AmberText, t)
         }
     }
+    if s.card_offer { return draw_card_offer(mut v, s, draft, t) }
     let held = s.held.is_some()
     let edge = t.color(if held { .FocusRing } else { .CardBorder })
     v.col("draft", ui.Box { gap: kit.SPACE_MD, pad: ui.Insets.all(kit.SPACE_LG), style: v.style(ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(edge), radius: kit.RADIUS_LG }) }) { mut v =>
@@ -228,6 +242,29 @@ priv fn draw_reading(mut v: ui.View<In>, s: Bar, t: kit.Theme) {
                 }
             }
             if held && !s.card_mode { kit.button(mut v, "change", "Change", kit.ButtonLook { disabled: goes }, t, .Change) }
+        }
+    }
+}
+
+/// Ready-to-confirm inline card creation offer shown when input has no direct navigation or action match.
+priv fn draw_card_offer(mut v: ui.View<In>, s: Bar, draft: Draft, t: kit.Theme) {
+    let edge = t.color(if s.card_offer { .FocusRing } else { .CardBorder })
+    let (busy, goes) = (s.sent.is_busy(SENDS), s.held_as.is_some())
+    v.col("draft", ui.Box { gap: kit.SPACE_MD, pad: ui.Insets.all(kit.SPACE_LG), style: v.style(ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(edge), radius: kit.RADIUS_LG }) }) { mut v =>
+        v.describe(0, "Draft")
+        v.text("offer", "Make this a card?", t.strong(mut v, .Body, .Text))
+        v.text("to", "To: ${draft.to}", t.words(mut v, .Meta, .TextDim))
+        if draft.card is .Some(spec) {
+            draw_card_pickers(mut v, s, spec.board, spec.column, t)
+        }
+        v.text("effect", draft.effect, t.words(mut v, .Meta, .TextDim))
+        if s.refused != "" { v.text("refused", s.refused, t.words(mut v, .Meta, .AmberText)) }
+        if s.sent.trouble_of(SENDS) is .Some(it) { v.text("why", it.line(), t.words(mut v, .Meta, .AmberText)) }
+        if s.apart != "" { v.text("apart", "Not connected. Nothing can be sent now.", t.words(mut v, .Meta, .AmberText)) }
+        v.row("buttons", ui.Box { align: .Center, gap: kit.SPACE_SM }) { mut v =>
+            kit.button(mut v, "confirm", draft.button, kit.ButtonLook { kind: .Primary, busy: goes, disabled: busy || s.apart != "", shortcut: if s.card_offer { "↵" } else { "" } }, t, .Confirm)
+            kit.button(mut v, "ask-assist", "Ask Assistant", kit.ButtonLook { icon: "sparkles", disabled: goes || s.apart != "", shortcut: if !s.card_offer && !s.was_heard { "↵" } else { "" }, tip: "Uses Claude Haiku on your active boards and cards" }, t, .AskAssist)
+            kit.button(mut v, "cancel", "Cancel", kit.ButtonLook { kind: .Bare, disabled: goes }, t, .Close)
         }
     }
 }

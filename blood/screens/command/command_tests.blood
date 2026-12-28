@@ -668,7 +668,7 @@ test "natural card phrasing drafts an inline card with clickable board/column pi
 test "Haiku assistant fallback triggers on typed Return when nothing matched, never on voice or secrets, and turns replies into confirmable drafts" {
     let a = seated()
     let _ = a.does(.Open { text: "file a bug about sidebar flicker" })
-    assert a.s.mode() == .Go && a.says().contains("Ask Assistant") && a.says().contains("New card:")
+    assert a.s.mode() == .Go && a.says().contains("Ask Assistant") && a.says().contains("Make this a card?") && a.says().contains("Create card")
     let asked = a.enter()
     assert asked.sent.is_empty() && asked.assists.len() == 1 && asked.assists[0].1 == "file a bug about sidebar flicker"
     assert a.says().contains("Thinking with Claude Haiku")
@@ -737,7 +737,8 @@ test "spoken navigation confirms what opened with live details, and multiple or 
     assert ties.places.is_empty() && ties.aloud == [("Found 5 matches — pick one in the bar.", false)]
 
     let none = a.does(.Voice(.Heard("zebra")))
-    assert none.places.is_empty() && none.aloud.len() == 1 && none.aloud[0].0.contains("Nothing matched") && !none.aloud[0].1
+    assert none.places.is_empty() && none.sent.is_empty() && none.aloud == [(CARD_OFFER_QUESTION, false)]
+    assert !none.aloud[0].0.contains("Nothing matched") && !none.aloud[0].0.contains("zebra")
 }
 
 test "conversational status prompts speak concise concrete answers with real counts and names" {
@@ -799,4 +800,73 @@ test "spoken action proposals announce the prepared draft once and Haiku replies
     let q2 = d.does(.AskAssist)
     assert d.s.assisted(q2.assists[0].0, .Ok(data.BarReply { kind: "unknown" }))
     assert d.s.outs.len() == 1 && d.s.outs[0] is .Say { text, aloud: true, quick: false } && text.contains("4 items need you") && text != UNKNOWN
+}
+
+test "unmatched spoken input asks to make a card without echoing it, stages an editable inline draft, and requires explicit confirmation" {
+    let col_todo: base.Id<base.of.Column> = samples.id<base.of.Column>(0xC1)
+    let col_doing: base.Id<base.of.Column> = samples.id<base.of.Column>(0xC2)
+    let a = seated()
+    a.s.take(.Board(samples.beds_board()), .Board(data.BoardPage {
+        board: data.Board {
+            id: samples.beds_board(), name: "Garden", sort_order: json.Order {}, created_at: NOW
+            columns: [json.keep(data.Column { id: col_todo, name: "To Do", role: .Todo }), json.keep(data.Column { id: col_doing, name: "Doing", role: .InProgress })]
+        }
+    }))
+    let phrase = "refactor the sync retry loop"
+    let offered = a.does(.Voice(.Heard(phrase.clone())))
+    assert offered.places.is_empty() && offered.sent.is_empty() && offered.assists.is_empty()
+    assert offered.aloud == [("Would you like me to make that a card?", false)]
+    assert !offered.aloud[0].0.contains("Nothing matched") && !offered.aloud[0].0.contains("refactor")
+    assert a.s.is_open() && a.s.is_card_offer() && a.s.mode() == .Do && a.s.text() == phrase
+    let screen = a.says()
+    assert screen.contains("Make this a card?") && screen.contains("To: Harbour") && screen.contains("Create card") && screen.contains("Ask Assistant") && screen.contains("Cancel")
+    assert !screen.contains("Nothing matched") && !screen.contains("Nothing is called")
+
+    // Voice alone ("yes" / "confirm") never creates a card.
+    for reply in ["yes", "confirm"] {
+        assert a.does(.Voice(.Heard(reply.clone()))).sent.is_empty()
+    }
+
+    // Re-trigger the offer, switch board and column inline, and confirm via button click.
+    let _ = a.does(.Voice(.Heard(phrase.clone())))
+    let _ = a.does(.PickBoard(samples.beds_board()))
+    let _ = a.does(.PickColumn(.Some(col_doing)))
+    assert a.says().contains("To: Garden") && a.says().contains("Doing")
+    let confirmed = a.does(.Confirm)
+    assert confirmed.sent.len() == 1 && confirmed.sent[0].2 == .UiGesture && confirmed.sent[0].1 == .Card(.Add {
+        board: samples.beds_board()
+        cards: [data.CardDraft { title: phrase.clone(), column: .Some(col_doing), local_only: false, edits: [] }]
+    })
+
+    // Confirming a staged card offer via Return sends it with KeyboardShortcut origin.
+    let b = seated()
+    assert b.does(.Voice(.Heard("audit webhook retries"))).sent.is_empty()
+    let keyed = b.enter()
+    assert keyed.sent.len() == 1 && keyed.sent[0].2 == .KeyboardShortcut && keyed.sent[0].1 == .Card(.Add {
+        board: samples.pier()
+        cards: [data.CardDraft { title: "audit webhook retries", column: .None, local_only: false, edits: [] }]
+    })
+
+    // Clicking Ask Assistant from the staged card offer exits card offer mode and queries the assistant.
+    let c = seated()
+    assert c.does(.Voice(.Heard("check why the winch squeaks"))).aloud == [(CARD_OFFER_QUESTION, false)]
+    let asked = c.does(.AskAssist)
+    assert !c.s.is_card_offer() && c.s.mode() == .Go && asked.sent.is_empty() && asked.assists.len() == 1 && asked.assists[0].1 == "check why the winch squeaks"
+
+    // Esc dismisses the offer without sending anything.
+    let d = seated()
+    let _ = d.does(.Voice(.Heard("paint the shed blue")))
+    let _ = d.does(.Words { what: .Escape })
+    assert !d.s.is_open() && !d.s.is_card_offer()
+
+    // Typed no-match also shows the inline card offer and lets clicking Create card submit on the selected board.
+    let e = seated()
+    let _ = e.does(.Open { text: "replace dock cleat" })
+    assert e.s.mode() == .Go && e.says().contains("Make this a card?") && e.says().contains("Create card") && e.says().contains("Ask Assistant")
+    let _ = e.does(.PickBoard(samples.beds_board()))
+    let typed_add = e.does(.Confirm)
+    assert typed_add.sent.len() == 1 && typed_add.sent[0].2 == .UiGesture && typed_add.sent[0].1 == .Card(.Add {
+        board: samples.beds_board()
+        cards: [data.CardDraft { title: "replace dock cleat", column: .None, local_only: false, edits: [] }]
+    })
 }

@@ -488,3 +488,41 @@ test "the page's look at MLX Audio always ends, also when other voice settings c
     r.came(.Ended { n: again[0].0, how: .Refused(data.Refused { why: "It isn't on this Mac." }) })
     assert r.a.window.prefs.open[0].around.mlx_tts is .Missing(_) && r.a.window.hears.speaks == .Free
 }
+
+test "unmatched voice input asks to make a card without echoing it, stages the card offer, and confirms or hands off to Ask Assistant" {
+    let r = at_home()
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings { voice: .Some(json.keep(data.SettingsVoice {})) } }))
+    let col_todo: base.Id<base.of.Column> = number<base.of.Column>(31)
+    r.brings(.Board(samples.beds_board()), .Board(data.BoardPage {
+        board: data.Board {
+            id: samples.beds_board(), name: "Garden", sort_order: json.Order {}, created_at: base.Moment { ms: 0 }
+            columns: [json.keep(data.Column { id: col_todo, name: "To Do", role: .Todo })]
+        }
+    }))
+    let _ = r.voices()
+    let _ = r.commands()
+
+    // Unmatched spoken phrase speaks the short card offer question with no echo or "Nothing matched", and sends no card command.
+    r.hear(.Voice { what: .Heard("check the bilge pump tomorrow") })
+    let spoke = r.voices()
+    assert spoke == [.Say { text: "Would you like me to make that a card?" }]
+    assert r.commands().is_empty()
+    assert r.a.window.command.bar.is_open() && r.a.window.command.bar.is_card_offer()
+    assert r.says("Make this a card?") && r.says("Create card") && r.says("Ask Assistant") && !r.says("Nothing matched")
+
+    // Pick Garden and confirm via Create card button -> sends Card.Add with UiGesture origin.
+    r.hear(.Command { what: .PickBoard(samples.beds_board()) })
+    r.press("Create card")
+    let added = [one.clone() for one in std.mem.replace(mut r.a.window.orders, []) if one is .Act { command: .Card(.Add { .. }), origin: .UiGesture, .. }]
+    assert added.len() == 1 && added[0] is .Act { command: .Card(.Add { board, cards }), .. } && board == samples.beds_board() && cards.len() == 1 && cards[0].title == "check the bilge pump tomorrow" && cards[0].column == .Some(col_todo)
+
+    // On a fresh unmatched utterance, clicking Ask Assistant still dispatches AssistBar.
+    r.hear(.Command { what: .Close })
+    let _ = r.voices()
+    r.hear(.Voice { what: .Heard("winch motor rattling loudly") })
+    assert r.voices() == [.Say { text: "Would you like me to make that a card?" }] && r.a.window.command.bar.is_card_offer()
+    r.press("Ask Assistant")
+    assert r.voices() == [.Say { text: "Checking Clawban…", quick: true }] && !r.a.window.command.bar.is_card_offer()
+    let assists = [one.clone() for one in std.mem.replace(mut r.a.window.orders, []) if one is .Act { command: .App(.AssistBar { words, .. }), .. } && words == "winch motor rattling loudly"]
+    assert assists.len() == 1
+}
