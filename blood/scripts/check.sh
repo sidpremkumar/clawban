@@ -13,6 +13,8 @@
 # main's own run after a release (slow.yml): check, lint, the build and all tests, and when they pass, what they leave is kept for the next checks.
 # Once in 20 hours (FRESH_HOURS) --keep begins from nothing; red then, what is kept is thrown away, so that no check goes on from it. What a PR's
 # check proved from a copy counts for the release check too (proofs.py), which runs the rest from nothing; publish.sh builds the beta from nothing.
+# Beside what is kept lie the cones of all tests of that green run. A PR's check from a copy runs only the tests whose cone isn't one of those, and
+# counts the others as left out ("the same code as main's green run"), unless facts.py whole_why says why all that it reaches run (grouped.py).
 # It opens no window and takes no focus; scripts/drive/play.sh is for that.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -69,6 +71,10 @@ logs=build/check
 rm -rf "$logs"; mkdir -p "$logs" build/db
 took=""
 case "${1:-}" in --all | --release | --sanitizers | --slow) ;; *) took="$(scripts/facts.py kept take "$@")"; echo "      database: $took" ;; esac
+# A PR's check that began from main's database runs the tests whose cone isn't main's (grouped.py), and main's fill keeps the cones of all.
+by="" base="origin/main"
+[ "${1:-}" != --base ] || base="$2"
+if [ "${1:-}" = --keep ]; then by=keep; elif [[ "$took" = "from main's database "* ]]; then by=cone; fi
 # All cores' time now, and again at the end: how busy the Mac was while this check ran (`facts.py times`).
 scripts/facts.py ticks >"$logs/check.ticks"
 # `publishing` and `pack` take Sparkle out of build/. It is fetched before them, or several would do that at once, each in the others' way.
@@ -150,7 +156,7 @@ some check check
 some lint lint
 # shellcheck disable=SC2046 # the packages are a list
 tests() {
-    if [ "$1" = test ]; then local code=0; CLAWBAN_AGAIN_FAILED="${pull:-}" scripts/facts.py beside scripts/grouped.py $(packages test) || code=$?; echo $code >"$logs/test.code"; return $code; fi
+    if [ "$1" = test ]; then local code=0; CLAWBAN_AGAIN_FAILED="${pull:-}" CLAWBAN_TESTS_BY="${by:-}" CLAWBAN_TESTS_BASE="${base:-origin/main}" scripts/facts.py beside scripts/grouped.py $(packages test) || code=$?; echo $code >"$logs/test.code"; return $code; fi
     if runs check; then until [ -s "$logs/check.code" ]; do sleep 0.2; done; [ "$(cat "$logs/check.code")" = 0 ] || { echo "FAIL  not run, as check failed"; return 1; }; fi
     # Not beside the three groups: all five at once are more than the build Mac can carry, and tests come too late.
     if runs test; then until [ -s "$logs/test.code" ]; do sleep 0.2; done; fi

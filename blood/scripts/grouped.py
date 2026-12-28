@@ -8,6 +8,10 @@ It ends with 75 when nothing was wrong but that at most MOST_LATE tests came too
 With CLAWBAN_AGAIN_FAILED set, as in a PR's check, the same for up to MOST_LATE that failed in any way, also with an assert: a busy Mac can make a
 test that waits on real programs fail without its time running out. Each that is right alone is named, "failed once, right alone"; a real fault fails twice.
 With asan or ubsan it is the log of that step, whose failed tests run once more with that sanitizer.
+By cone: with CLAWBAN_TESTS_BY=cone (a PR's check that began from main's kept database) it lists each group's tests first and runs only those whose
+cone isn't the one that main's green run of its head had, or that it hadn't: the others reach the same code as there. Each left out is counted, and
+facts.whole_why may say why all run instead. With CLAWBAN_TESTS_BY=keep (main's fill) it lists them after all passed, and leaves the cones in
+build/db for facts.py to keep. CLAWBAN_TESTS_BASE is what the PR is compared with.
 Usage: grouped.py [PACKAGE.. | --again LOG [test | asan | ubsan]]"""
 import collections
 import json
@@ -77,6 +81,39 @@ def run(step, asks):
         return done.returncode or 1, {"refusals": [{"name": step, "why": f"exit {done.returncode}, and no result: {done.stdout[-2000:]}"}], "choices": [], "ok": False}
 
 
+def cones_of(step, asks):
+    """Each test's cone, as `blood test --list --json` names it, or None when they can't be told."""
+    done = subprocess.run(["blood", "--db", f"build/db/{step}", "--json", "test", "--list", *asks], cwd=facts.ROOT, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    try:
+        said = json.loads(done.stdout.strip().splitlines()[-1])
+        cones = {one["name"]: one["cone"] for one in said["choices"]}
+    except (IndexError, ValueError, KeyError, TypeError):
+        return None
+    if done.returncode or said["refusals"] or not all(isinstance(cone, str) and cone for cone in cones.values()):
+        return None
+    return cones
+
+
+def listed(groups):
+    """The cones of each group's tests, side by side, or None when those of one can't be told."""
+    with ThreadPoolExecutor(GROUPS) as pool:
+        found = list(pool.map(lambda one: cones_of(*one), groups))
+    return None if None in found else found
+
+
+def kept_cones():
+    """main's cones and their head, which facts.take left in build/db, or why there are none."""
+    try:
+        kept = json.loads((facts.ROOT / "build/db" / facts.CONES).read_text())
+        if isinstance(kept["cones"], dict) and isinstance(kept["head"], str):
+            return kept["cones"], kept["head"], ""
+    except OSError:
+        return {}, "", "main's database has no cones"
+    except (ValueError, KeyError, TypeError):
+        pass
+    return {}, "", "main's cones can't be read"
+
+
 def again(log, kind="test"):
     """Each test that LOG names as late (or as failed, "once"), or as failed with a sanitizer, by itself, one after the other: a test with
     AGAIN_SECONDS as its limit, one with a sanitizer with the limit it always has. 0 when all pass now. Of one that had failed and passes now it says
@@ -114,6 +151,20 @@ def main(*names):
     if not groups:
         print("these packages have no tests of their own")
         return 0
+    by, left, head, cones = os.environ.get("CLAWBAN_TESTS_BY", ""), [], "", None
+    if by == "cone":
+        kept, head, why = kept_cones()
+        why = why or facts.whole_why(os.environ.get("CLAWBAN_TESTS_BASE") or "origin/main", have)
+        if not why:
+            cones = listed(groups)
+            why = "" if cones is not None else "a cone can't be listed"
+        if why:
+            print(f"all that is reached runs: {why}")
+        else:
+            # Those whose cone is main's reach exactly the code that its green run had, and are left out. When in doubt, it runs.
+            left = sorted(name for one in cones for name, cone in one.items() if kept.get(name) == cone)
+            groups = [(step, picked) for (step, _), one in zip(groups, cones) if (picked := [name for name, cone in one.items() if kept.get(name) != cone])]
+            print(f"left out: {len(left)} tests, as each reaches the same code as main's green run of {head[:9]} (their cones are the same)")
     started = time.monotonic()
     def timed(one):
         result = run(*one)
@@ -132,7 +183,7 @@ def main(*names):
     choices = [one for _, said in results for one in said["choices"]]
     refused = sum(len(said["refusals"]) for _, said in results) + sum(bool(one["refusal"]) for one in choices)
     # A group that didn't come to its tests has said why.
-    wrong = [] if refused else compared([name for f in there for name in there[f] if name not in out], [one["name"] for one in choices])
+    wrong = [] if refused else compared([name for f in there for name in there[f] if name not in out], [one["name"] for one in choices] + left)
     reused = sum(one["cached"] for one in choices)
     stops = {one["name"]: (one["observation"] or {}).get("stop") for one in choices if not one["refusal"]}
     failed = sum(stop != "Complete" for stop in stops.values())
@@ -147,7 +198,15 @@ def main(*names):
         bad = ["FAIL  Blood calls it good, and not all passed"]
     for line in bad:
         print(line)
-    print(f"{len(choices)} tests in {len(groups)} groups{'' if bad else ', each in exactly one'}: {len(choices) - reused} ran and {reused} were reused, failed={failed} refused={refused}")
+    # main's fill: what is kept has the cones of all tests, of this head.
+    if by == "keep" and not bad and not failed and not refused and not names:
+        found = listed(groups)
+        if found is not None:
+            head_now = subprocess.run(["git", "rev-parse", "HEAD"], cwd=facts.ROOT, capture_output=True, text=True).stdout.strip()
+            (facts.ROOT / "build/db").mkdir(parents=True, exist_ok=True)
+            (facts.ROOT / "build/db/cones.ran.json").write_text(json.dumps({"all": True, "head": head_now, "cones": {name: cone for one in found for name, cone in one.items()}}))
+    gone = f", {len(left)} were left out, as the same code as main's green run of {head[:9]}" if left else ""
+    print(f"{len(choices) + len(left)} tests in {len(groups)} groups{'' if bad else ', each in exactly one'}: {len(choices) - reused} ran and {reused} were reused{gone}, failed={failed} refused={refused}")
     if is_late:
         print(*(f"late  {name}" for name in late), *(f"once  {name}" for name in once), sep="\n")
     return 75 if is_late else int(bool(bad))

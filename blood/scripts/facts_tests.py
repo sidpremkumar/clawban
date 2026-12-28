@@ -9,6 +9,7 @@ import os
 import pathlib
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -248,7 +249,8 @@ class Chosen(unittest.TestCase):
             lines = out.getvalue().splitlines()
             return "tree" if "run tree" in lines and any(line.startswith("left guard: ") for line in lines) else "guard" if not any(line.split()[1] in ("tree", "guard:") for line in lines) else lines
         for files, wants in ((["base/ids.blood"], "tree"), (["shell/native/menu.m", "docs/a.md"], "tree"), (["../docs/releasing.md"], "tree"), ([], "tree"),
-                             (["base/ids.blood", "scripts/check.sh"], "guard"), (["scripts/drive/box_tests.m"], "guard"), (["../.github/workflows/ci.yml"], "guard"),
+                             (["base/ids.blood", "scripts/check.sh"], "guard"), (["scripts/drive/box_tests.m"], "guard"), (["../.github/workflows/ci.yml"], "tree"),
+                             (["../.github/workflows/ci.yml", "../scripts/ci-bundle.sh"], "guard"),
                              (["../scripts/ci-bundle.sh"], "guard"), (["workspace.blood"], "guard"), (None, "guard")):
             with self.subTest(files=files):
                 self.assertEqual(said(files=files), wants)
@@ -970,6 +972,28 @@ class Kept(unittest.TestCase):
         (self.at / "check9/test-2").mkdir(parents=True)
         self.assertEqual(self.said(facts.take, into=self.at / "check9"), "from main's database of 111111111, kept 0 h ago: check build test-1 test-3")
         self.assertEqual(list((self.at / "check9/test-2").iterdir()), [])
+
+    def test_the_cones_of_a_green_fill_of_all_tests_are_kept_beside_it_and_a_check_takes_them_with_its_head(self):
+        cones = {"a.one": "c1", "b.two": "c2"}
+        ran = lambda **more: (self.main / "cones.ran.json").write_text(json.dumps({"all": True, "head": self.HEAD, "cones": cones, **more}))
+        self.made(self.main, "of main")
+        ran()
+        self.said(facts.keep, self.HEAD, of=self.main)
+        _, into = self.taken()
+        self.assertEqual(json.loads((into / facts.CONES).read_text()), {"head": self.HEAD, "cones": cones})
+        # Not of all tests, of another head, or unreadable: none are kept, and a check that takes the next has none, also none left from before.
+        for n, (what, write) in enumerate((("not all", lambda head: ran(all=False, head=head)), ("another head", lambda head: ran(head=self.LATER)),
+                                           ("unreadable", lambda head: (self.main / "cones.ran.json").write_text("{")), ("none", lambda head: (self.main / "cones.ran.json").unlink(missing_ok=True))), 3):
+            with self.subTest(what):
+                head = str(n) * 40
+                write(head)
+                self.said(facts.keep, head, of=self.main)
+                self.assertFalse((self.kept / os.readlink(self.kept / "now") / facts.CONES).exists())
+                (into / facts.CONES).write_text("{}")
+                for name in facts.KEPT_DBS:
+                    shutil.rmtree(into / name)
+                self.said(facts.take, into=into)
+                self.assertFalse((into / facts.CONES).exists())
 
     def test_one_of_another_blood_or_macos_or_one_that_isnt_whole_is_not_taken(self):
         self.made(self.main, "of main")
@@ -1822,6 +1846,49 @@ class Lint(unittest.TestCase):
         for said in ["{}", '{"findings": [], "errors": 1}']:
             with mock.patch("sys.stdin", io.StringIO(said)):
                 self.assertEqual(facts.lint(), ["blood lint gave no findings; see check"])
+
+
+class Cones(unittest.TestCase):
+    """When a PR's check runs all the tests that it reaches, and not only those whose cone isn't main's: in a made-up repository."""
+
+    def test_only_blood_code_and_docs_let_a_check_go_by_cones_and_anything_else_runs_all(self):
+        with tempfile.TemporaryDirectory() as folder:
+            top = pathlib.Path(folder)
+            git = lambda *args: subprocess.run(["git", *args], cwd=top, check=True, capture_output=True, text=True)
+            git("init", "-q", "-b", "main")
+            files = {"blood/workspace.blood": 'Workspace { toolchain: "0.0.24" members: ["a"] }\n', "blood/a/package.blood": 'Package { name: "a" }\n', "blood/a/a.blood": "namespace a\n",
+                     "blood/a/a_tests.blood": "namespace a\n", "blood/a/native/x.m": "int x;\n", "blood/package.lock": "Lock {}\n", "blood/scripts/s.py": "", "project.yml": "", "docs/d.md": "", "README.md": ""}
+            for f, text in files.items():
+                (top / f).parent.mkdir(parents=True, exist_ok=True)
+                (top / f).write_text(text)
+            git("add", "-A")
+            git("-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-qm", "base")
+            git("branch", "base")
+            have = {"a": ("a", True, [], [])}
+            with mock.patch.object(facts, "ROOT", top / "blood"):
+                for f, says in (("blood/a/a.blood", ""), ("blood/a/a_tests.blood", ""), ("docs/d.md", ""), ("README.md", ""),
+                                ("blood/a/package.blood", "a/package.blood changed"), ("blood/workspace.blood", "workspace.blood changed"), ("blood/package.lock", "package.lock changed"),
+                                ("blood/a/native/x.m", "a/native/x.m changed, which isn't Blood code: a test may build it, link it or read it"),
+                                ("blood/scripts/s.py", "scripts/s.py changed, which isn't Blood code: a test may build it, link it or read it"),
+                                ("project.yml", "project.yml changed, outside blood/: a test may read it"),
+                                ("blood/a/new.h", "a/new.h changed, which isn't Blood code: a test may build it, link it or read it"), ("new.txt", "new.txt changed, outside blood/: a test may read it")):
+                    with self.subTest(f):
+                        before = (top / f).read_text() if (top / f).exists() else None
+                        (top / f).write_text((before or "") + ("// more\n" if f.endswith(".blood") and "workspace" not in f else " " if "workspace" in f else "more\n"))
+                        self.assertEqual(facts.whole_why("base", have), says)
+                        (top / f).write_text(before) if before is not None else (top / f).unlink()
+                self.assertEqual(facts.whole_why("no-such-base", have), "what changed can't be told")
+
+    def test_check_sh_goes_by_cones_only_in_a_check_that_began_from_mains_database_and_main_keeps_them(self):
+        text = (facts.ROOT / "scripts/check.sh").read_text()
+        by = "\n".join(line for line in text.splitlines() if line.startswith(("by=", "[ \"${1:-}\" != --base ]", "if [ \"${1:-}\" = --keep ]; then by=")))
+        for args, took, wants in (("--base main", "from main's database of 111111111, kept 1 h ago: check", "cone main"), ("", "from main's database of 1", "cone origin/main"),
+                                  ("--base main", "from nothing: nothing is kept", " main"), ("--keep", "from main's database of 1", "keep origin/main"), ("--keep", "from nothing: x", "keep origin/main"),
+                                  ("--release", "", " origin/main"), ("--all", "", " origin/main")):
+            with self.subTest(args=args, took=took):
+                said = subprocess.run(["bash", "-uc", f'set -- {args}; took={shlex.quote(took)}\n{by}\necho "$by $base"'], capture_output=True, text=True, check=True).stdout.strip()
+                self.assertEqual(said, wants.strip() if wants.startswith(" ") else wants)
+        self.assertIn('CLAWBAN_TESTS_BY="${by:-}" CLAWBAN_TESTS_BASE="${base:-origin/main}"', text)
 
 
 if __name__ == "__main__":
