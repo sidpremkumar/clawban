@@ -989,3 +989,41 @@ test "the sidebar's row for Workshop leaves the same way back as its key" {
     r.hear(.Workshop { what: .BackToOrigin })
     assert r.a.window.side.on == .Board(number<base.of.Board>(1))
 }
+
+test "Take Over attaches to an already-booting World instead of starting a new one, keeps Read.Workshop alive off-screen, and touches viewed live Worlds" {
+    let host: u64 = 134
+    provide { shell.Stages, ui.WindowHost, std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        let r = rig()
+        r.page(boards(1))
+        r.hear(.Side { what: .Go(.Workshop) })
+        let booting = data.WorldSummary {
+            id: data.WorldId.new("w-booting-1"), repo: "/work/demo", worktree: "/work/trees/fix", branch: "feat/fix"
+            state: .Ready, step: "web", progress: 2, total_steps: 2
+        }
+        let other_live = live_world("w-other", "/work/other", "main", 45801)
+        r.worlds(2, [other_live.clone(), booting.clone()])
+        assert r.a.window.side.workshop_live == 1 && r.a.window.side.workshop_booting == 1
+
+        // Leaving Workshop to a Board while Worlds are active keeps Read.Workshop subscribed so state stays fresh.
+        r.hear(.Side { what: .Go(.Board(number<base.of.Board>(1))) })
+        assert r.a.window.reads.contains(.Workshop)
+
+        // Taking Over the booting branch attaches to `w-booting-1` without emitting TakeOverWorld or BootWorld!
+        r.hear(.Side { what: .Go(.Workshop) })
+        r.a.window.workshop.screen.outs.clear()
+        let toast = r.a.window.launch_resolved_take_over(TakeOverTarget {
+            id: data.WorldId.new("w-card-99999999"), repo: "/work/demo", worktree: "/work/trees/fix", branch: "feat/fix", title: "Fix", compare_base: false
+        })
+        assert toast.is_none()
+        assert r.a.window.workshop.screen.active_world == .Some(booting.id)
+        assert !r.a.window.workshop.screen.outs.any({ o => o is .TakeOverWorld { .. } | .BootWorld { .. } })
+
+        // Viewing a Live World emits TouchWorlds to keep it from being auto-closed while open on screen.
+        let live_id = other_live.id.clone()
+        r.a.window.orders.clear()
+        r.a.window.workshop.screen.switch_to_world(live_id)
+        let _ = r.a.sync_workshop(.Some(host))
+        assert r.a.window.orders.any({ o => o is .Workshop(.TouchWorlds { ids }) && ids == [live_id.clone()] })
+        shell.Stages.close_all()
+    }
+}

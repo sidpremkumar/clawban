@@ -464,3 +464,96 @@ print(f"ALIVE:{alive}"); sys.exit(1)
         }
     }
 }
+
+@derive(Copy) priv struct ClockBox { now_ns: u64 = 1_000_000_000 }
+priv layer SteppedClock(box: Shared<std.sync.Mutex<ClockBox>>): std.sys.Clock needs { std.sys.Clock } {
+    fn now() -> u64 { Shared.with_mutex(box) { mut b => b.now_ns } }
+    fn wall() -> std.time.Timestamp { std.sys.Clock.wall() }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) {}
+}
+
+test "Live worlds auto-close after DEFAULT_IDLE_TIMEOUT_MS unless touched or receiving traffic, and duplicate checkout boots tear down prior active world" {
+    let ws = Shared.new_mutex<outside.WorldsState>(outside.WorldsState {})
+    defer Shared.release_mutex<outside.WorldsState>(move ws)
+    let ps = Shared.new_mutex<FakeProxyState>(FakeProxyState {})
+    defer Shared.release_mutex<FakeProxyState>(move ps)
+    let os = Shared.new_mutex<FakeOtelState>(FakeOtelState {})
+    defer Shared.release_mutex<FakeOtelState>(move os)
+    let clk = Shared.new_mutex<ClockBox>(ClockBox {})
+    defer Shared.release_mutex<ClockBox>(move clk)
+    provide { std.sys.Host, Native, outside.FakeWorlds(ws), FakeProxy(ps), FakeOtel(os) } {
+        provide { SteppedClock(clk) } {
+            let m = Manager.new()
+            let steps: Vec<data.BootStep> = [data.BootStep { name: "serve", command: "/usr/bin/python3", args: ["server.py"], ready_path: "/health" }]
+            m.approve_repo("/work/demo", steps)
+
+            // Boot two Live worlds on distinct worktrees: w-idle will sit untouched, w-kept will be touched via TouchWorlds.
+            let id_idle = data.WorldId.new("w-idle")
+            let id_kept = data.WorldId.new("w-kept")
+            Shared.with_mutex(ws) { mut s =>
+                s.probes.push(outside.ProbeResult { ready: true, status: 200, pid_alive: true, detail: "HTTP 200" })
+                s.probes.push(outside.ProbeResult { ready: true, status: 200, pid_alive: true, detail: "HTTP 200" })
+            }
+            let _ = m.request_boot(id_idle, "/work/demo", "/work/trees/idle", "/work/trees", steps, "feat/idle")
+            let _ = m.request_boot(id_kept, "/work/demo", "/work/trees/kept", "/work/trees", steps, "feat/kept")
+            assert m.tick(0)
+            assert m.summaries().all({ w => w.state == .Live })
+
+            // Advance 20 min and touch w-kept -> neither stops yet.
+            Shared.with_mutex(clk) { mut b => b.now_ns += 20 * 60 * 1_000_000_000 }
+            assert !m.apply_order(.TouchWorlds { ids: [id_kept.clone()] })
+            assert !m.tick(0)
+            assert m.summaries().all({ w => w.state == .Live })
+
+            // Advance another 11 min (31 min total for w-idle, 11 min for w-kept) -> w-idle auto-stops, w-kept stays Live!
+            Shared.with_mutex(clk) { mut b => b.now_ns += 11 * 60 * 1_000_000_000 }
+            assert m.tick(0)
+            let idle_after = m.summaries().find({ w => w.id == id_idle })
+            let kept_after = m.summaries().find({ w => w.id == id_kept })
+            assert idle_after is .Some(w) && w.state == .Suspended && w.step == "Stopped (idle)" && w.pid == 0 && w.url.is_empty()
+            assert kept_after is .Some(w) && w.state == .Live
+
+            // Booting a different WorldId on the exact same checkout + branch replaces the prior active World cleanly (0 duplicate servers).
+            let id_dup = data.WorldId.new("w-home-kept")
+            let _ = m.request_boot(id_dup, "/work/demo", "/work/trees/kept", "/work/trees", steps, "feat/kept")
+            assert !m.summaries().any({ w => w.id == id_kept })
+            assert m.summaries().any({ w => w.id == id_dup && w.is_booting() })
+        }
+    }
+}
+
+test "an app World stays past the idle timeout, as nobody's web requests show it is used, while a web World beside it is stopped" {
+    let ws = Shared.new_mutex<outside.WorldsState>(outside.WorldsState {})
+    defer Shared.release_mutex<outside.WorldsState>(move ws)
+    let ps = Shared.new_mutex<FakeProxyState>(FakeProxyState {})
+    defer Shared.release_mutex<FakeProxyState>(move ps)
+    let os = Shared.new_mutex<FakeOtelState>(FakeOtelState {})
+    defer Shared.release_mutex<FakeOtelState>(move os)
+    let clk = Shared.new_mutex<ClockBox>(ClockBox {})
+    defer Shared.release_mutex<ClockBox>(move clk)
+    provide { std.sys.Host, Native, outside.FakeWorlds(ws), FakeProxy(ps), FakeOtel(os) } {
+        provide { SteppedClock(clk) } {
+            let m = Manager.new()
+            let web: Vec<data.BootStep> = [data.BootStep { name: "serve", command: "/usr/bin/python3", args: ["server.py"], ready_path: "/health" }]
+            let app: Vec<data.BootStep> = [data.BootStep { name: "desk", command: "/bin/sh", args: ["-c", "exec desk"], kind: .Some(.App) }]
+            m.approve_repo("/work/web", web)
+            m.approve_repo("/work/app", app)
+            Shared.with_mutex(ws) { mut s => s.probes.push(outside.ProbeResult { ready: true, status: 200, pid_alive: true, detail: "HTTP 200" }) }
+            let (id_web, id_app) = (data.WorldId.new("w-web"), data.WorldId.new("w-app"))
+            let _ = m.request_boot(id_web, "/work/web", "/work/trees/web", "/work/trees", web, "feat/web")
+            let _ = m.request_boot(id_app, "/work/app", "/work/trees/app", "/work/trees", app, "feat/app")
+            let _ = m.tick(0)
+            // An app counts as up once it stayed up for APP_SETTLE_MS.
+            Shared.with_mutex(clk) { mut b => b.now_ns += (data.APP_SETTLE_MS + 1) * 1_000_000 }
+            let _ = m.tick(0)
+            assert m.summaries().all({ w => w.state == .Live })
+            assert m.summaries().find({ w => w.id == id_app }) is .Some(a) && a.app == "desk" && a.url.is_empty()
+
+            Shared.with_mutex(clk) { mut b => b.now_ns += 31 * 60 * 1_000_000_000 }
+            assert m.tick(0)
+            assert m.summaries().find({ w => w.id == id_web }) is .Some(w) && w.state == .Suspended && w.step == "Stopped (idle)"
+            assert m.summaries().find({ w => w.id == id_app }) is .Some(a) && a.state == .Live && a.app == "desk"
+        }
+    }
+}

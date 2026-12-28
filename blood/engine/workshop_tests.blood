@@ -117,6 +117,17 @@ test "WorkshopState enforces FIFO capacity bounds on ops, evidence, capsules, an
     let _ = ws.on_call(.Heartbeat { pid: 9001, worlds: [], mcp: data.McpState { l2_traces: traces } })
     assert ws.mcp.l2_traces.len() == MAX_MCP_L2_TRACES
     assert ws.mcp.l2_traces[0].trace_id == "t-10" && ws.mcp.l2_traces[ws.mcp.l2_traces.len() - 1].trace_id == "t-${MAX_MCP_L2_TRACES + 9}"
+
+    // TouchWorlds coalesces in pending_orders and is allowed for Program.App only.
+    let w1 = data.WorldId.new("w-1")
+    let w2 = data.WorldId.new("w-2")
+    let touch_call = data.WorkshopCall.TouchWorlds { ids: [w1.clone()] }
+    assert touch_call.may_come_from(.App) && !touch_call.may_come_from(.Workshop) && !touch_call.may_come_from(.Server)
+    let (_, ch1) = ws.on_call(.TouchWorlds { ids: [w1.clone()] })
+    let (_, ch2) = ws.on_call(.TouchWorlds { ids: [w1.clone(), w2.clone()] })
+    assert !ch1 && !ch2
+    let (polled, _) = ws.on_call(.PollOrders)
+    assert polled is .Orders(orders) && orders == [.TouchWorlds { ids: [w1, w2] }]
 }
 
 test "caller.c caches verified CDHash per live (pid, start_time, audit_token) and socket_timeout unblocks stalled recv" {

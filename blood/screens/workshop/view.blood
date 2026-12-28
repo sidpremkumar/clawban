@@ -61,8 +61,11 @@ pub fn draw_world_bar_inner(mut v: ui.View<In>, key: str, s: Screen, show_title:
             v.text("ws_title", "Workshop", t.strong(mut v, .Meta, .TextDim))
         }
         v.space()
-        if s.has_target() || s.current_app().is_some() || !s.selected_branch.is_empty() || !s.card_title.is_empty() {
-            let lbl = "${world_target_label(s)} ▾"
+        let (live_n, boot_n) = s.active_world_counts()
+        let active_n = live_n + boot_n
+        if s.has_target() || s.current_app().is_some() || !s.selected_branch.is_empty() || !s.card_title.is_empty() || active_n > 0 {
+            let count_tag = if active_n > 1 { " ($active_n)" } else { "" }
+            let lbl = "${world_target_label(s)}$count_tag ▾"
             let url_tip = if !s.web.url.is_empty() { "$lbl — ${s.web.url} (⌘L for address)" } else if !s.card_title.is_empty() { "${s.card_title} · $lbl (⌘L for address)" } else { "$lbl — switch app, person or view (⌘L)" }
             kit.button(mut v, "switcher", lbl, kit.ButtonLook { kind: .Plain, on: .Some(s.bar_menu is .Switcher), tip: url_tip }, t, .ToggleBarMenu { menu: .Switcher })
         }
@@ -416,15 +419,36 @@ priv fn draw_switcher_menu(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme
             kit.button(mut v, "sw_compare", "Compare versions", kit.ButtonLook { kind: .Plain, on: .Some(s.layout is .CompareWorlds), tip: "Two or three versions of the app, side by side" }, t, .SetLayout { layout: .CompareWorlds })
         }
         kit.rule(mut v, "sw_rule", t, .Hairline)
-        if !s.worlds.is_empty() {
-            v.text("sw_worlds", "Running apps", t.words(mut v, .Micro, .TextFaint))
-            for i in 0..std.num.min(s.worlds.len(), 4u64) {
-                let w = s.worlds[i].clone()
+        let active_worlds: Vec<data.WorldSummary> = [w.clone() for w in s.worlds if w.is_active()]
+        let inactive_worlds: Vec<data.WorldSummary> = [w.clone() for w in s.worlds if !w.is_active()]
+        if !active_worlds.is_empty() || !inactive_worlds.is_empty() {
+            let hdr = if active_worlds.is_empty() { "Recent apps" } else { "Active apps (${active_worlds.len()})" }
+            v.text("sw_worlds", hdr, t.words(mut v, .Micro, .TextFaint))
+            for i in 0..active_worlds.len() {
+                let w = active_worlds[i].clone()
                 let lbl = "${if w.branch.is_empty() { short_repo_name(w.repo) } else { w.branch }} · ${w.status()}"
-                kit.button(mut v, "sw_w_$i", lbl, kit.ButtonLook { kind: .Bare, on: .Some(s.active_world == .Some(w.id.clone())) }, t, .SwitchWorld { id: w.id.clone() })
+                let stop_in: In = if w.state is .Live { .StopWorld { id: w.id.clone() } } else { .CancelBoot { id: w.id.clone() } }
+                let stop_tip = if w.state is .Live { "Stop ${if w.branch.is_empty() { short_repo_name(w.repo) } else { w.branch }}" } else { "Cancel boot" }
+                v.row("sw_aw_$i", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_XS }) { mut v =>
+                    v.col("sw_aw_btn_$i", ui.Box { w: .Fill }) { mut v =>
+                        kit.button(mut v, "sw_w_$i", lbl, kit.ButtonLook { kind: .Bare, on: .Some(s.active_world == .Some(w.id.clone())) }, t, .SwitchWorld { id: w.id.clone() })
+                    }
+                    kit.icon_button(mut v, "sw_w_stop_$i", stop_tip.clone(), if w.state is .Live { "stop.fill" } else { "xmark.circle" }, kit.ButtonLook { tip: stop_tip }, t, stop_in)
+                }
+            }
+            let shown_inactive = std.num.min(inactive_worlds.len(), if active_worlds.is_empty() { 4u64 } else { 2u64 })
+            for i in 0..shown_inactive {
+                let w = inactive_worlds[inactive_worlds.len() - 1 - i].clone()
+                let lbl = "${if w.branch.is_empty() { short_repo_name(w.repo) } else { w.branch }} · ${w.status()}"
+                kit.button(mut v, "sw_iw_$i", lbl, kit.ButtonLook { kind: .Bare, on: .Some(s.active_world == .Some(w.id.clone())) }, t, .SwitchWorld { id: w.id.clone() })
             }
             if s.current_world() is .Some(cw) && (cw.state is .Live) {
                 kit.button(mut v, "sw_stop", "Stop this app", kit.ButtonLook { kind: .Danger, icon: "stop.fill" }, t, .StopWorld { id: cw.id.clone() })
+            } else if s.current_world() is .Some(cw) && cw.is_booting() {
+                kit.button(mut v, "sw_cancel", "Cancel boot", kit.ButtonLook { kind: .Danger, icon: "stop.circle" }, t, .CancelBoot { id: cw.id.clone() })
+            }
+            if active_worlds.len() >= 2 {
+                kit.button(mut v, "sw_stop_all", "Stop all apps (${active_worlds.len()})", kit.ButtonLook { kind: .Danger, icon: "stop.circle.fill" }, t, .StopAllWorlds)
             }
             kit.rule(mut v, "sw_wrule", t, .Hairline)
         }

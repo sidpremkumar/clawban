@@ -41,7 +41,7 @@ pub enum In {
     SelectFlow { id: u64 }, FlowDragStart { id: u64, x: f32 }, FlowDragMove { x: f32 }, FlowDragEnd, FlowDragCancel, Scrub { what: ScrubIn }
     HoldPast { match_id: u64, release_id: u64 }, DelaySelected { ms: u64 }, DropSelected, DuplicateSelected
     ClearSchedule, DismissRefusal, CycleClock, CycleTimezone, CycleNetwork, CycleRole
-    RequestBoot, ApproveBoot, DismissApproval, CancelBoot { id: data.WorldId }, StopWorld { id: data.WorldId }, RebootWorld, DismissCrashBanner
+    RequestBoot, ApproveBoot, DismissApproval, CancelBoot { id: data.WorldId }, StopWorld { id: data.WorldId }, StopAllWorlds, RebootWorld, DismissCrashBanner
     RebuildGraph, StartLearn, BootDraft { name: str }, ProbeLearn, ProbeWrite { key: str }, MergeLearn, QuerySnapshot { snapshot: str }, CheckLearnStaleness, ExportLearnRecipe, ToggleLearnEvidence { key: str }
     TogglePinMode, OpenCapsuleComposer, CloseCapsuleComposer, SelectAssertion { kind: AssertionOption }, CycleCapsulePersona, CapsuleExpectedField { what: kit.FieldIn }
     FreezeCapsule, RunCapsule { base_ref: str = "", head_ref: str = "", tamper_check: str = "" }, DispatchPinToCaptain
@@ -370,6 +370,7 @@ pub fn Screen.boot_target(mut s: Screen, repo: str, worktree: str) -> data.World
     if s.current_world() is .Some(w) && w.repo == repo && w.worktree == worktree { return w.id }
     let own: Vec<data.WorldSummary> = [w.clone() for w in s.worlds if w.repo == repo && w.worktree == worktree]
     if own.find({ w => w.state is .Live }) is .Some(w) { return w.id }
+    if own.find({ w => w.is_booting() }) is .Some(w) { return w.id }
     if !own.is_empty() { return own[own.len() - 1].id.clone() }
     let place = (repo.clone(), worktree.clone())
     if s.local_ids.find_index({ p => p == place }) is .Some(i) { return data.WorldId.new("w-local-${i + 1}") }
@@ -377,6 +378,23 @@ pub fn Screen.boot_target(mut s: Screen, repo: str, worktree: str) -> data.World
     while s.worlds.any({ w => w.id.text() == "w-local-${s.local_ids.len() + 1}" }) { s.local_ids.push(("", "")) }
     s.local_ids.push(place)
     data.WorldId.new("w-local-${s.local_ids.len()}")
+}
+
+/// Counts `(live, booting)` active worlds currently tracked by Workshop.
+pub fn Screen.active_world_counts(s: Screen) -> (u64, u64) {
+    let (live, booting): (u64, u64) = (0, 0)
+    for w in s.worlds {
+        if w.state is .Live { live += 1 }
+        else if w.is_booting() { booting += 1 }
+    }
+    (live, booting)
+}
+
+/// Whether a boot for `(repo, worktree, branch)` was just requested and has not yet appeared in `s.worlds`.
+pub fn Screen.in_flight_match(s: Screen, repo: str, worktree: str, branch: str) -> Option<data.WorldId> {
+    let .Some(a) = s.asked else { return .None }
+    let probe = data.WorldSummary { id: a.id.clone(), repo: a.repo.clone(), worktree: a.worktree.clone(), branch: a.branch.clone(), state: .Prepared }
+    if probe.matches_checkout(repo, worktree, branch) { .Some(a.id.clone()) } else { .None }
 }
 
 /// The front-door token of the live World at exactly this loopback port, or "" when no World owns `url`.
@@ -446,9 +464,9 @@ pub fn Screen.apply_page(mut s: Screen, page: data.WorkshopPage) {
         }
     }
     s.web.policy.owned_hosts = live_owned.clone(); s.web_b.policy.owned_hosts = live_owned
-    // A live World of the same worktree and branch is the one asked for, whatever its id.
+    // A live or booting World of the same worktree and branch is the one asked for, whatever its id.
     if s.asked is .Some(q) && s.pending_approval.is_none() && !q.branch.is_empty() && !s.worlds.any({ w => w.id == q.id }) {
-        if s.worlds.find({ w => (w.state is .Live) && w.repo == q.repo && w.worktree == q.worktree && w.branch == q.branch }) is .Some(same) { s.active_world = .Some(same.id) }
+        if data.find_active_world(s.worlds, q.repo, q.worktree, q.branch) is .Some(same) { s.active_world = .Some(same.id) }
     }
     if s.current_world() is .Some(w) {
         // The World asked for showed up. One left over from an older run of the same card has another branch.
@@ -514,6 +532,31 @@ pub fn Screen.reuse_live_world(mut s: Screen, w: data.WorldSummary, title: str =
     }
 }
 
+/// Attaches to an existing Live or booting World without triggering a duplicate boot.
+/// Clears any previous World's stage when switching to a booting/pending World so the wrong app is never shown while it starts.
+pub fn Screen.reuse_world(mut s: Screen, w: data.WorldSummary, title: str = "") {
+    if w.state is .Live { s.reuse_live_world(w, title); return }
+    s.url_error = ""; s.missing_recipe_repo = ""; s.asked = .None; s.bar_menu = .None; s.boot_hidden_world = .None
+    s.active_world = .Some(w.id.clone()); s.selected_repo = w.repo.clone()
+    if !w.branch.is_empty() { s.selected_branch = w.branch.clone() }
+    if !title.is_empty() { s.card_title = title.clone() }
+    if w.pending_approval is .Some(a) && !a.approved {
+        s.pending_approval = .Some(a.clone())
+        s.transient = .Approval
+    } else if s.pending_approval.is_some() {
+        s.pending_approval = .None
+        if (s.transient is .Approval) && s.pending_mcp_server.is_none() && s.pending_mcp_tool.is_none() { s.transient = .None }
+    }
+    if s.stage_visible() || !s.auto_opened_url.is_empty() {
+        s.auto_opened_url = ""
+        s.web.url = ""; s.web.status = .Empty; s.web.tier = .Foreign
+        s.web_b.url = ""; s.web_b.status = .Empty; s.web_b.tier = .Foreign
+        if s.multiverse.active { s.close_multiverse(false) }
+        s.set_layout(.Single)
+        s.outs.push(.CloseStage)
+    }
+}
+
 /// Puts just this World on the first stage, in place of all that waits to be opened.
 pub fn Screen.mounts(mut s: Screen, w: data.WorldSummary) {
     s.outs.retain({ out => !(out is .Open { .. } | .OpenOwned { .. } | .OpenB { .. } | .CloseStage) })
@@ -537,8 +580,7 @@ pub fn Screen.switch_to_world(mut s: Screen, id: data.WorldId) {
     s.boot_hidden_world = .None
     for w in s.worlds {
         if w.id == id {
-            if w.state is .Live { s.reuse_live_world(w.clone()) }
-            else { s.asked = .None; s.active_world = .Some(w.id.clone()); s.selected_repo = w.repo.clone(); s.selected_branch = w.branch.clone() }
+            s.reuse_world(w.clone())
             return
         }
     }
@@ -819,11 +861,19 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         }
         .DismissApproval => { s.give_up_asked(); if s.transient is .Approval { s.transient = .None } }
         .CancelBoot { id } => {
+            s.bar_menu = .None
             if s.asked is .Some(a) && a.id == id { s.give_up_asked() }
             s.boot_hidden_world = .None
             s.outs.push(.CancelWorld { id })
         }
         .StopWorld { id } => { s.bar_menu = .None; s.outs.push(.StopWorld { id }) }
+        .StopAllWorlds => {
+            s.bar_menu = .None
+            for w in s.worlds {
+                if w.state is .Live { s.outs.push(.StopWorld { id: w.id.clone() }) }
+                else if w.is_booting() { s.outs.push(.CancelWorld { id: w.id.clone() }) }
+            }
+        }
         .RebootWorld => if s.current_world() is .Some(w) {
             s.auto_opened_url = ""
             s.boot_hidden_world = .None

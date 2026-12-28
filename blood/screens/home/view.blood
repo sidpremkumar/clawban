@@ -290,8 +290,12 @@ priv fn draw_queue_row(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: ki
                         if s.pull_for(item) is .Some(p) {
                             let (_, ctone, _) = checks_badge_info(p.checks)
                             kit.badge(mut v, "pr", "#${p.number}", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(ctone)) }, t)
-                        } else if s.try_target(item).is_some() {
-                            kit.badge(mut v, "try", "Try", kit.BadgeLook { as_: .Pill }, t)
+                        } else if s.try_target(item) is .Some(target) {
+                            match s.world_for(target) {
+                                .Some(w) if w.state is .Live => kit.badge(mut v, "try", "Live", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Green)) }, t)
+                                .Some(_) => kit.badge(mut v, "try", "Starting", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Cyan)) }, t)
+                                .None => kit.badge(mut v, "try", "Try", kit.BadgeLook { as_: .Pill }, t)
+                            }
                         }
                     }
                 }
@@ -325,13 +329,19 @@ priv fn Home.buttons(s: Home, item: data.ActionItem) -> Vec<(str, In)> {
     let acts: Vec<(str, In)> = [(screens.sent.act_words(act, item.what), .Do { key: key.clone(), act }) for act in screens.sent.acts_of(item.what)]
     if item.what is .Card { row, .. } {
         let out: Vec<(str, In)> = []
-        if s.try_target(item).is_some() { out.push(("Boot & Try in Workshop", .TryInWorkshop { key: key.clone() })) }
+        if s.try_target(item) is .Some(target) {
+            let lbl = if s.world_for(target).is_some() { "Open in Workshop" } else { "Boot & Try in Workshop" }
+            out.push((lbl, .TryInWorkshop { key: key.clone() }))
+        }
         if row.needs == .Some(.Answer) && s.asked(item) is .Some(ask) && ask.url is .Some(url) { out.push(("Open Page", .Show(.Page { url: url.clone() }))) }
         out.push(("Open", open))
         out.append_move(move acts)
         return out
     }
-    if s.try_target(item).is_some() { acts.push(("Boot & Try in Workshop", .TryInWorkshop { key: key.clone() })) }
+    if s.try_target(item) is .Some(target) {
+        let lbl = if s.world_for(target).is_some() { "Open in Workshop" } else { "Boot & Try in Workshop" }
+        acts.push((lbl, .TryInWorkshop { key: key.clone() }))
+    }
     acts.push(("Open", open))
     acts
 }

@@ -9,6 +9,8 @@ const WORKSHOP_SLOT_B: u32 = 2_000_001
 const WORKSHOP_SLOT_C: u32 = 2_000_002
 /// The Time Strip's tab, a view of its own. Not next to those, as drawings take the numbers after them (drawings.blood).
 const WORKSHOP_TAB_SLOT: u32 = 1_900_000
+/// How often an actively viewed World is touched so idle auto-close keeps it alive while open on screen.
+const TOUCH_WORLD_MS: u64 = 60_000
 
 @derive(Eq)
 enum WorkshopOrigin {
@@ -67,7 +69,12 @@ struct WorkshopHere {
     setup_card: Option<(base.Id<base.of.Board>, base.Id<base.of.Card>, str)> = .None
     /// The repo and the brief of a setup whose board isn't found yet, while pages of boards that weren't seen come in.
     setup_waits: Option<(str, str)> = .None
+    /// Last time actively viewed Worlds were touched for idle keep-alive, and which IDs were sent.
+    last_touch_ms: u64 = 0
+    last_touched_ids: Vec<data.WorldId> = []
 }
+
+fn WorkshopHere.has_active_worlds(ws: WorkshopHere) -> bool { ws.screen.worlds.any({ w => w.is_active() }) }
 
 fn WorkshopHere.new(at: ui.Id) -> WorkshopHere {
     WorkshopHere { screen: screens.workshop.Screen.new(at.child("rest").child("middle").child("workshop").child("all"), WORKSHOP_SLOT, WORKSHOP_SLOT_B, WORKSHOP_SLOT_C, WORKSHOP_TAB_SLOT) }
@@ -314,9 +321,13 @@ fn Window.notes_way_back(mut w: Window, retract: bool = false) {
 /// Restores exact originating Board/Card/PR/Mission + sidebar & Captain visibility WITHOUT stopping any live World.
 fn Mac.workshop_back(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     let ctx = a.window.workshop.return_ctx.clone()
-    let target: sidebar.On = match ctx.origin {
-        .Board { id, .. } | .Card { board_id: id, .. } | .PullRequest { board_id: id, .. } | .MissionCheck { board_id: id, .. } => .Board(id)
-        .Direct => if ctx.before is .Nothing { .Bridge } else { ctx.before }
+    let target: sidebar.On = if ctx.before is .Home | .Work | .Bridge | .Pulls | .Graph {
+        ctx.before
+    } else {
+        match ctx.origin {
+            .Board { id, .. } | .Card { board_id: id, .. } | .PullRequest { board_id: id, .. } | .MissionCheck { board_id: id, .. } => .Board(id)
+            .Direct => if ctx.before is .Nothing { .Bridge } else { ctx.before }
+        }
     }
     if ctx.retracted { a.window.side.hidden = !ctx.restore_sidebar }
     a.window.workshop.taking_over = .None
@@ -377,8 +388,15 @@ fn Window.start_take_over(mut w: Window, card: base.Id<base.of.Card>, compare_ba
     w.workshop.pending_base_branch = w.workshop.return_ctx.board_base_branch.clone()
     w.workshop.screen.url_error = ""
     w.workshop.screen.missing_recipe_repo = ""
-    w.workshop.screen.card_title = card_title
+    w.workshop.screen.card_title = card_title.clone()
     if !card_branch.is_empty() { w.workshop.screen.selected_branch = card_branch }
+    // If this card's World is already booting up, attach to it immediately so there is no empty-state flash while CardPage arrives.
+    if !compare_base {
+        let cid_w = world_of(card)
+        if w.workshop.screen.worlds.find({ x => x.id == cid_w && x.is_booting() }) is .Some(existing) {
+            w.workshop.screen.reuse_world(existing, card_title)
+        }
+    }
     // The page of a card that is open came before this, and isn't told again by itself.
     if w.reads.contains(.Card(card)) { let _ = w.asks_anew(.Card(card)) }
     w.side.on = .Workshop
@@ -403,15 +421,9 @@ priv fn wrong_checkout(at: str, branch: str) -> Option<str> needs { std.sys.Fs }
     .Some("Cannot boot '$branch': $found. Start the card's worktree first.")
 }
 
-/// The live World of a card's branch. A card with a worktree of its own only has the one in it.
-priv fn WorkshopHere.find_live_world(ws: WorkshopHere, repo: str, worktree: str, branch: str) -> Option<data.WorldSummary> {
-    for w in ws.screen.worlds {
-        if !(w.state is .Live) { continue }
-        let same_place = if !worktree.is_empty() && worktree != repo { w.worktree == worktree } else { !repo.is_empty() && w.repo == repo }
-        let same_branch = !branch.is_empty() && w.branch == branch
-        if same_place && same_branch { return .Some(w.clone()) }
-    }
-    .None
+/// The live or booting World of a card's checkout/branch. A card with a worktree of its own only has the one in it.
+fn WorkshopHere.find_active_world(ws: WorkshopHere, repo: str, worktree: str, branch: str) -> Option<data.WorldSummary> {
+    data.find_active_world(ws.screen.worlds, repo, worktree, branch)
 }
 
 /// Takes over a card whose branch is known. Returns what to tell the user when Compare can't open yet.
@@ -423,19 +435,29 @@ fn Window.launch_resolved_take_over(mut w: Window, t: TakeOverTarget) -> Option<
         w.workshop.return_ctx.origin = .Card { board_id, board_name: bn, card_id, title: t.title.clone(), branch: t.branch.clone() }
     }
     // Whoever starts one version wants just that, and not a World that ran before.
-    if w.tryit.wanted.is_none() && w.workshop.find_live_world(t.repo, t.worktree, t.branch) is .Some(existing) {
-        w.workshop.screen.reuse_live_world(existing, t.title)
-        w.workshop.reused = .Some((existing.clone(), t.clone()))
-        if t.compare_base {
-            let base_br = w.workshop.pending_base_branch.clone()
-            let base_w: Option<data.WorldSummary> = w.workshop.screen.worlds.find({ lw => (lw.state is .Live) && lw.id != existing.id && lw.repo == existing.repo && !base_br.is_empty() && lw.branch == base_br })
-            if base_w is .Some(bw) && !bw.url.is_empty() && !existing.url.is_empty() {
-                let cmds = ui.Cmds.new<screens.workshop.In>()
-                w.workshop.screen.on(.OpenMultiverse { worlds: [(bw.id.text(), bw.branch.clone(), bw.url.clone(), bw.auth_token.clone()), (existing.id.text(), existing.branch.clone(), existing.url.clone(), existing.auth_token.clone())] }, mut cmds)
-            } else {
-                missing = "Compare needs ${if base_br.is_empty() { "the base branch" } else { "'$base_br'" }} of $name live too. Boot it from Open repository, then compare again."
+    if w.tryit.wanted.is_none() && w.workshop.find_active_world(t.repo, t.worktree, t.branch) is .Some(existing) {
+        if existing.state is .Live {
+            w.workshop.screen.reuse_live_world(existing, t.title)
+            w.workshop.reused = .Some((existing.clone(), t.clone()))
+            w.orders.push(.Workshop(.TouchWorlds { ids: [existing.id.clone()] }))
+            if t.compare_base {
+                let base_br = w.workshop.pending_base_branch.clone()
+                let base_w: Option<data.WorldSummary> = w.workshop.screen.worlds.find({ lw => (lw.state is .Live) && lw.id != existing.id && lw.repo == existing.repo && !base_br.is_empty() && lw.branch == base_br })
+                if base_w is .Some(bw) && !bw.url.is_empty() && !existing.url.is_empty() {
+                    let cmds = ui.Cmds.new<screens.workshop.In>()
+                    w.workshop.screen.on(.OpenMultiverse { worlds: [(bw.id.text(), bw.branch.clone(), bw.url.clone(), bw.auth_token.clone()), (existing.id.text(), existing.branch.clone(), existing.url.clone(), existing.auth_token.clone())] }, mut cmds)
+                } else {
+                    missing = "Compare needs ${if base_br.is_empty() { "the base branch" } else { "'$base_br'" }} of $name live too. Boot it from Open repository, then compare again."
+                }
             }
+        } else {
+            // Already booting (or awaiting boot approval): attach to it instead of killing it or booting a duplicate!
+            w.workshop.screen.reuse_world(existing, t.title)
+            if t.compare_base { missing = "Compare needs '${t.branch}' of $name live first. It is starting now — compare again once it is live." }
         }
+    } else if w.tryit.wanted.is_none() && w.workshop.screen.in_flight_match(t.repo, t.worktree, t.branch).is_some() {
+        if !t.title.is_empty() { w.workshop.screen.card_title = t.title.clone() }
+        if t.compare_base { missing = "Compare needs '${t.branch}' of $name live first. It is starting now — compare again once it is live." }
     } else {
         w.workshop.screen.take_over(t.id, t.repo, t.worktree, t.branch, t.title)
         if t.compare_base { missing = "Compare needs '${t.branch}' of $name live first. Boot it here, then compare again." }
@@ -447,7 +469,7 @@ fn Window.launch_resolved_take_over(mut w: Window, t: TakeOverTarget) -> Option<
 }
 
 /// The World of a card is always this one.
-fn world_of(card: base.Id<base.of.Card>) -> data.WorldId { data.WorldId.new("w-card-${base.first_chars(card.text(), 8)}") }
+fn world_of(card: base.Id<base.of.Card>) -> data.WorldId { data.world_id_of_card(card) }
 
 /// Resolves a card's `(repo, worktree, branch)` using captured board-level repo fallback + STRICT explicit branch/PR ref.
 /// Never falls back to `main` or `base_branch`: surfaces a clear plain-English error & toast if the card has no branch/PR yet.
@@ -849,6 +871,18 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
     if a.sync_tryit(host, now_ms) { changed = true }
     let active = a.open && (a.window.side.on is .Workshop || a.window.tryit.on)
     if active {
+        // Keep actively viewed live Worlds from timing out while open on screen.
+        let viewed: Vec<data.WorldId> = []
+        if a.window.workshop.screen.multiverse.active {
+            for mw in a.window.workshop.screen.multiverse.worlds { viewed.push(data.WorldId.new(mw.id)) }
+        } else if a.window.workshop.screen.current_world() is .Some(cw) && (cw.state is .Live) {
+            viewed.push(cw.id.clone())
+        }
+        if !viewed.is_empty() && (viewed != a.window.workshop.last_touched_ids || a.window.workshop.last_touch_ms == 0 || now_ms >= a.window.workshop.last_touch_ms + TOUCH_WORLD_MS) {
+            a.window.workshop.last_touched_ids = viewed.clone()
+            a.window.workshop.last_touch_ms = now_ms
+            a.window.orders.push(.Workshop(.TouchWorlds { ids: viewed }))
+        }
         if a.window.panel.room > 0.0 {
             let insp = if !(a.window.workshop.screen.inspector is .None) && a.window.panel.room >= 960.0 { screens.workshop.INSPECTOR_W + 1.0 } else { 0.0 }
             let live_cw = std.num.max(320.0, a.window.panel.room + (if a.window.tryit.full { a.window.side.wide() } else { 0.0 }) - insp).to_f64()
@@ -1101,6 +1135,9 @@ fn Mac.workshop_came(mut a: Mac, it: Came, mut cmds: ui.Cmds<Msg>) {
         .Card(page) => if a.window.finish_take_over(page) is .Some(toast) { a.show(toast, mut cmds) }
         .Own(.Workshop(page)) => {
             a.window.workshop.screen.apply_page(page)
+            let (live_n, boot_n) = a.window.workshop.screen.active_world_counts()
+            a.window.side.workshop_live = live_n
+            a.window.side.workshop_booting = boot_n
             if !a.window.workshop.screen.outs.is_empty() { a.window.asked += 1 }
         }
         _ => ()

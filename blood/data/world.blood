@@ -8,6 +8,9 @@ pub struct WorldId { pub id: base.TextId<base.of.World> }
 pub fn WorldId.new(text: str) -> WorldId { WorldId { id: base.TextId<base.of.World> { text: text.clone() } } }
 pub fn WorldId.text(w: WorldId) -> str { w.id.text.clone() }
 
+/// Deterministic WorldId for a card so every screen (Home, Board, Work, Reviews, Workshop) refers to the same World.
+pub fn world_id_of_card(card: base.Id<base.of.Card>) -> WorldId { WorldId.new("w-card-${base.first_chars(card.text(), 8)}") }
+
 /// Lifecycle state of a Workshop world managed by `clawban-workshop`.
 @derive(std.Json, Copy, Eq, Show)
 pub enum WorldState {
@@ -234,7 +237,49 @@ pub struct WorldSummary {
 
 /// What to tell the user about the World: the state, or the step it waits for.
 pub fn WorldSummary.status(w: WorldSummary) -> str {
-    if (w.state is .Ready) && !w.step.is_empty() { "Waiting for ${w.step}" } else { w.state.label() }
+    if (w.state is .Ready) && !w.step.is_empty() { "Waiting for ${w.step}" }
+    else if (w.state is .Cold) && w.pending_approval is .Some(a) && !a.approved { "Waiting for approval" }
+    else { w.state.label() }
+}
+
+/// Whether this World is currently booting up or waiting for boot approval.
+pub fn WorldSummary.is_booting(w: WorldSummary) -> bool {
+    (w.state is .Prepared | .Ready) || ((w.state is .Cold) && w.pending_approval is .Some(a) && !a.approved)
+}
+
+/// Whether this World is either running live or currently booting up.
+pub fn WorldSummary.is_active(w: WorldSummary) -> bool {
+    (w.state is .Live) || w.is_booting()
+}
+
+priv fn norm_world_path(p: str) -> str {
+    let s = p.trim().clone()
+    while s.len() > 1 && s.ends_with("/") { s = s[..s.len() - 1].clone() }
+    s
+}
+
+/// Whether this World matches the requested `(repo, worktree, branch)`.
+/// A card with a separate worktree only matches that exact worktree (never the repo's own checkout).
+pub fn WorldSummary.matches_checkout(w: WorldSummary, repo: str, worktree: str, branch: str) -> bool {
+    let (rp, wt) = (norm_world_path(repo), norm_world_path(worktree))
+    let (w_rp, w_wt) = (norm_world_path(w.repo), norm_world_path(w.worktree))
+    let same_place = if !wt.is_empty() && wt != rp { w_wt == wt } else { !rp.is_empty() && w_rp == rp }
+    let same_branch = if !branch.is_empty() { w.branch == branch } else {
+        let want_wt = if !wt.is_empty() { wt } else { rp }
+        !want_wt.is_empty() && w_wt == want_wt
+    }
+    same_place && same_branch
+}
+
+/// Finds an existing Live or booting World matching `(repo, worktree, branch)`, preferring Live over booting.
+pub fn find_active_world(worlds: Vec<WorldSummary>, repo: str, worktree: str, branch: str) -> Option<WorldSummary> {
+    let booting: Option<WorldSummary> = .None
+    for w in worlds {
+        if !w.is_active() || !w.matches_checkout(repo, worktree, branch) { continue }
+        if w.state is .Live { return .Some(w.clone()) }
+        if booting.is_none() { booting = .Some(w.clone()) }
+    }
+    booting
 }
 
 /// Supervision health of the 4th program `clawban-workshop`.
@@ -452,6 +497,7 @@ pub enum WorkshopOrder {
     SetSchedule { id: WorldId, schedule_json: str }
     Cancel { id: WorldId }
     Stop { id: WorldId }
+    TouchWorlds { ids: Vec<WorldId> }
     RecordGraphSample { id: str, target_id: str = "", route: str = "", method: str = "GET", status: u16 = 200, timing_ms: f64 = 1.0, sql: str = "", raw_body: str = "", snapshot: str = "" }
     RebuildGraph
     StartLearn { repo: str, extra_routes: Vec<str> = [] }
@@ -498,6 +544,8 @@ pub enum WorkshopCall {
     CancelWorld { id: WorldId }
     /// Sent ONLY by `Program.App` to stop a live world cleanly.
     StopWorld { id: WorldId }
+    /// Sent ONLY by `Program.App` to keep actively viewed worlds from being auto-closed while open on screen.
+    TouchWorlds { ids: Vec<WorldId> }
     /// Sent ONLY by `Program.App` to record a synthetic/raw event through `blood/redact` into `clawban-workshop`'s World Graph.
     RecordGraphSample { id: str, target_id: str = "", route: str = "", method: str = "GET", status: u16 = 200, timing_ms: f64 = 1.0, sql: str = "", raw_body: str = "", snapshot: str = "" }
     /// Sent ONLY by `Program.App` to rebuild `.bdb` strictly from sorted plain JSON originals (`world-graph.jsonl`).
@@ -547,7 +595,7 @@ pub fn Call.may_come_from_workshop(call: Call) -> bool {
 pub fn WorkshopCall.may_come_from(call: WorkshopCall, program: Program) -> bool {
     match program {
         .Workshop => call is .Heartbeat { .. } | .PollOrders | .Status
-        .App => call is .BootWorld { .. } | .ApproveRepo { .. } | .Auth(_) | .SetSchedule { .. } | .CancelWorld { .. } | .StopWorld { .. } | .RecordGraphSample { .. } | .RebuildGraph | .StartLearn { .. } | .ProbeLearn { .. } | .MergeLearn { .. } | .QuerySnapshot { .. } | .CheckLearnStaleness | .ExportLearnRecipe | .FreezeCapsule { .. } | .RunCapsule { .. } | .DiscoverMcp { .. } | .ApproveMcpServer { .. } | .ApproveMcpTool { .. } | .ProbeMcpBinding { .. } | .QueryMcpL2 { .. } | .CheckMcpDrift { .. } | .StartMultiverse { .. } | .RecordMultiverseObs { .. } | .StopMultiverse { .. } | .Http(_) | .Status
+        .App => call is .BootWorld { .. } | .ApproveRepo { .. } | .Auth(_) | .SetSchedule { .. } | .CancelWorld { .. } | .StopWorld { .. } | .TouchWorlds { .. } | .RecordGraphSample { .. } | .RebuildGraph | .StartLearn { .. } | .ProbeLearn { .. } | .MergeLearn { .. } | .QuerySnapshot { .. } | .CheckLearnStaleness | .ExportLearnRecipe | .FreezeCapsule { .. } | .RunCapsule { .. } | .DiscoverMcp { .. } | .ApproveMcpServer { .. } | .ApproveMcpTool { .. } | .ProbeMcpBinding { .. } | .QueryMcpL2 { .. } | .CheckMcpDrift { .. } | .StartMultiverse { .. } | .RecordMultiverseObs { .. } | .StopMultiverse { .. } | .Http(_) | .Status
         .Server => false
     }
 }

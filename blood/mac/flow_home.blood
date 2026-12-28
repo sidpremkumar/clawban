@@ -79,6 +79,15 @@ priv fn Window.leaves_home(mut w: Window, place: screens.home.Place) {
     }
 }
 
+priv fn home_branch_slug(branch: str) -> str {
+    let out: Vec<u8> = []
+    for b in std.bytes.of_str(branch) {
+        if out.len() >= 12 { break }
+        if std.text.is_ascii_alnum(b) { out.push(b) } else { out.push('-') }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
 /// 1-click "Boot & Try in Workshop" from the Home inspector desk: dispatches Workshop's Take Over / boot flow for that card or branch.
 priv fn Mac.try_from_home(mut a: Mac, target: screens.home.TryTarget, mut cmds: ui.Cmds<Msg>) {
     let card: Option<base.Id<base.of.Card>> = if target.card.is_some() { target.card } else if !target.pull_url.is_empty() { a.window.card_with(data.pull_key(target.pull_url)) } else { .None }
@@ -91,10 +100,12 @@ priv fn Mac.try_from_home(mut a: Mac, target: screens.home.TryTarget, mut cmds: 
     if target.board is .Some(bid) && a.window.workshop.cached_board_info(bid) is .Some(cb) && !cb.repo.is_empty() {
         a.ensure_workshop_route(true)
         if !target.branch.is_empty() {
-            let wid = data.WorldId.new("w-home-${base.first_chars(bid.text(), 8)}")
+            let wid = data.WorldId.new("w-home-${base.first_chars(bid.text(), 8)}-${home_branch_slug(target.branch)}")
             if a.window.launch_resolved_take_over(TakeOverTarget { id: wid, repo: cb.repo.clone(), worktree: cb.repo.clone(), branch: target.branch.clone(), title: target.title.clone(), compare_base: false }) is .Some(toast) {
                 a.show(toast, mut cmds)
             }
+        } else if a.window.workshop.find_active_world(cb.repo, cb.repo, "") is .Some(existing) {
+            a.window.workshop.screen.reuse_world(existing, target.title)
         } else {
             a.on_workshop(.OpenTarget { target: cb.repo.clone() }, mut cmds)
         }
