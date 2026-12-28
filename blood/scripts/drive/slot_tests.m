@@ -326,14 +326,19 @@ int main(void) {
         [mv resetCursorRects];
         bool grabbing_ok = adds == 1 && added == NSCursor.closedHandCursor;
 
+        shell_cursor(8, 3);
+        added = nil, adds = 0;
+        [mv resetCursorRects];
+        bool ibeam_ok = adds == 1 && added == NSCursor.IBeamCursor;
+
         shell_cursor(8, 0);
         added = nil, adds = 0;
         [mv resetCursorRects];
         bool default_ok = adds == 0 && added == nil;
 
-        bool cursor_ok = grab_ok && grabbing_ok && default_ok;
+        bool cursor_ok = grab_ok && grabbing_ok && ibeam_ok && default_ok;
         failed += !cursor_ok;
-        printf("%s shell_cursor overrides UiMetalView cursor rects for grab/grabbing and restores default%s\n", cursor_ok ? "ok  " : "FAIL", cursor_ok ? "" : [NSString stringWithFormat:@": grab=%d grabbing=%d default=%d", grab_ok, grabbing_ok, default_ok].UTF8String);
+        printf("%s shell_cursor overrides UiMetalView cursor rects for grab/grabbing/ibeam and restores default%s\n", cursor_ok ? "ok  " : "FAIL", cursor_ok ? "" : [NSString stringWithFormat:@": grab=%d grabbing=%d ibeam=%d default=%d", grab_ok, grabbing_ok, ibeam_ok, default_ok].UTF8String);
     }
     return failed > 0;
 }

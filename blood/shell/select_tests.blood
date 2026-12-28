@@ -1,0 +1,280 @@
+/// Tests for window-wide scene text selection (`select.blood` + `native/select.m`).
+namespace shell
+
+@derive(Copy, Eq)
+priv enum SelWin { Main }
+
+@derive(Copy, Eq)
+priv enum SelMsg {
+    Pick { ix: u64 }
+    CustomDown
+    FieldChange
+    ModalClick
+    ScrollLeft { what: kit.ScrollIn }
+    ScrollRight { what: kit.ScrollIn }
+    KeyHeard { ch: u32 }
+}
+
+priv struct SelApp {
+    theme: kit.Theme
+    page: u64 = 0
+    show_modal: bool = false
+    picks: Vec<u64> = []
+    custom_downs: u64 = 0
+    keys: Vec<u32> = []
+    left_list: kit.Scroll
+    right_list: kit.Scroll
+    field: ui.TextField = ui.TextField {}
+}
+
+impl App<SelWin, SelMsg> for SelApp {
+    fn theme(a: Self) -> view kit.Theme { a.theme }
+    fn menus(_a: Self) -> Menu<SelMsg> { Menu.new<SelMsg>() }
+    fn windows(_a: Self) -> Vec<Spec<SelWin>> { [Spec { win: .Main, title: "", w: 720.0, h: 480.0 }] }
+    fn draw(a: Self, _win: SelWin, mut v: ui.View<SelMsg>) {
+        v.stack("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.row("split", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.col("left", ui.Box { w: kit.pt(200.0), h: .Fill }) { mut v =>
+                    kit.scroll(mut v, "q", "Queue", a.left_list, kit.ScrollLook {}, a.theme, { what => SelMsg.ScrollLeft { what } }) { mut v, _ =>
+                        v.col("q-item", ui.Box { pad: ui.Insets.all(10.0) }) { mut v =>
+                            v.text("q-label", "Left queue item text", a.theme.words(mut v, .Body, .Text))
+                        }
+                    }
+                }
+                v.col("right", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    kit.scroll(mut v, "desk", "Desk", a.right_list, kit.ScrollLook {}, a.theme, { what => SelMsg.ScrollRight { what } }) { mut v, _ =>
+                        if a.page == 0 {
+                            v.col("decision", ui.Box { w: .Fill, gap: 12.0, pad: ui.Insets.all(14.0) }) { mut v =>
+                                v.text("title", "Should we migrate sessions to Postgres?", a.theme.strong(mut v, .Title, .Text))
+                                v.text("brief", "The current Redis store drops in-flight sessions during rolling deploys. Advisory locks → safe ✓ 🔥", a.theme.words(mut v, .Body, .Text))
+                                v.row("meta-row", ui.Box { gap: 8.0 }) { mut v =>
+                                    v.text("repo", "acme/api", a.theme.words(mut v, .Mono, .TextDim))
+                                    v.text("pr", "#412", a.theme.words(mut v, .Mono, .TextFaint))
+                                }
+                                let choices: Vec<kit.Choice> = [
+                                    kit.Choice { text: "Postgres locks", title: "Move to Postgres advisory locks", detail: "Reuses existing primary database with zero new infra." }
+                                    kit.Choice { text: "Redis WAL", title: "Add a Redis write-ahead log", detail: "Keeps sub-millisecond reads." }
+                                ]
+                                kit.form(mut v, "ask", "Your answer", a.field, kit.FormLook { choices, room: 460.0 }, a.theme, { move what => match what {
+                                    .Pick { ix } => SelMsg.Pick { ix }
+                                    _ => SelMsg.FieldChange
+                                } })
+                                v.col("custom", ui.Box { pad: ui.Insets.all(6.0) }) { mut v =>
+                                    v.text("chat-like", "Custom input widget owns drags", a.theme.words(mut v, .Body, .Text))
+                                }
+                                v.on_input { move e => if e.kind is .Down { button: .Left, .. } { .Send(.CustomDown) } else { .Pass } }
+                            }
+                        } else {
+                            v.col("other", ui.Box { w: .Fill, pad: ui.Insets.all(14.0) }) { mut v =>
+                                v.text("different", "A completely different screen", a.theme.words(mut v, .Body, .Text))
+                            }
+                        }
+                    }
+                }
+            }
+            if a.show_modal {
+                kit.plain_sheet(mut v, "modal", kit.SheetLook { title: "Dialog", w: 320.0, h: 140.0, now: true }, a.theme, .ModalClick) { mut v =>
+                    v.col("sheet", ui.Box { pad: ui.Insets.all(16.0) }) { mut v =>
+                        v.text("modal-words", "Text inside modal dialog", a.theme.words(mut v, .Body, .Text))
+                    }
+                }
+            }
+        }
+    }
+    fn update(mut a: Self, msg: SelMsg, mut _cmds: ui.Cmds<SelMsg>) {
+        match msg {
+            .Pick { ix } => a.picks.push(ix)
+            .CustomDown => a.custom_downs += 1
+            .KeyHeard { ch } => a.keys.push(ch)
+            _ => ()
+        }
+    }
+    fn hear(_a: Self, event: Event<SelWin>) -> Option<SelMsg> {
+        if event is .Key { key: .Char { ch }, down: true, .. } { .Some(.KeyHeard { ch }) } else { .None }
+    }
+    fn asks(mut _a: Self) -> Vec<Ask<SelWin, SelMsg>> { [] }
+    fn laid_out(mut a: Self, _win: SelWin, scene: ui.Scene<SelMsg>, _now_ns: u64) -> bool {
+        let moved = a.left_list.measured(scene, ui.key("root").child("split").child("left").child("q"))
+        if a.right_list.measured(scene, ui.key("root").child("split").child("right").child("desk")) { moved = true }
+        moved
+    }
+    fn due(_a: Self) -> Option<u64> { .None }
+    fn prepare(mut _a: Self, _win: SelWin, _size: ui.Size, _measure: |str, ui.Font| -> f32, _stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {}
+    fn typed(_a: Self, _win: SelWin, _slot: u32, move _heard: kit.composer.Heard) -> Option<SelMsg> { .None }
+}
+
+priv const CMD: u32 = 1
+priv const SHIFT: u32 = 2
+
+priv fn pt_ev(kind: u32, x: f32, y: f32, mods: u32 = 0, t_ns: u64 = 1_000_000_000) -> ui.engine.HostEvent {
+    ui.engine.HostEvent { kind, mods, a: (x * 16.0).round().to_i32(), b: (y * 16.0).round().to_i32(), t_ns }
+}
+
+priv fn key_ev(code: i32, mods: u32 = 0, t_ns: u64 = 1_000_000_000) -> ui.engine.HostEvent {
+    ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods, a: code, b: 0, t_ns }
+}
+
+priv fn sel_loop() -> Loop<SelApp, SelWin, SelMsg> needs { ui.WindowHost, Native } {
+    let l = Loop.unseen<SelApp, SelWin, SelMsg>(SelApp { theme: kit.Theme.new(.Dark), left_list: kit.Scroll.new([40.0]), right_list: kit.Scroll.new([300.0]) }, .Main, ui.Size { w: 720.0, h: 480.0 })
+    l.panes[0].seen = true
+    Pane.frame(mut l.panes[0], mut l.seat)
+    l
+}
+
+priv fn rect_of_text(l: Loop<SelApp, SelWin, SelMsg>, needle: str) -> ui.Rect {
+    for n in extract_nodes(l.panes[0].scene) {
+        if n.text.contains(needle) { return n.at }
+    }
+    ui.Rect.zero()
+}
+
+priv fn drag_across(mut l: Loop<SelApp, SelWin, SelMsg>, x0: f32, y0: f32, x1: f32, y1: f32, t_ns: u64 = 1_000_000_000) needs { ui.WindowHost, Native } {
+    l.route(0, pt_ev(ui.engine.EV_MOVE, x0, y0, 0, t_ns))
+    l.route(0, pt_ev(ui.engine.EV_DOWN, x0, y0, 0, t_ns))
+    l.route(0, pt_ev(ui.engine.EV_MOVE, x1, y1, 0, t_ns + 10_000_000))
+    l.route(0, pt_ev(ui.engine.EV_UP, x1, y1, 0, t_ns + 20_000_000))
+}
+
+test "dragging across plain text selects it, Cmd+C consumes copy, and Escape clears it" {
+    provide { ui.WindowHost, Native } {
+        let l = sel_loop()
+        let r = rect_of_text(l, "Should we migrate sessions to Postgres?")
+        assert r.w > 20.0 && r.h > 8.0
+        // Hovering over selectable plain text activates I-beam cursor state; hovering an option button does not.
+        l.route(0, pt_ev(ui.engine.EV_MOVE, r.x + 10.0, r.y + r.h * 0.5))
+        assert l.panes[0].select.over_text
+        let opt_r = rect_of_text(l, "Move to Postgres advisory locks")
+        l.route(0, pt_ev(ui.engine.EV_MOVE, opt_r.x + 10.0, opt_r.y + opt_r.h * 0.5))
+        assert !l.panes[0].select.over_text
+        drag_across(mut l, r.x + 1.0, r.y + r.h * 0.5, r.x + r.w - 1.0, r.y + r.h * 0.5)
+        assert !l.panes[0].select.is_empty()
+        assert l.panes[0].select.copied_text().contains("migrate sessions")
+        assert l.panes[0].select.band_count() >= 1
+
+        // Cmd+C is consumed by scene selection rather than falling through to App.hear.
+        l.route(0, key_ev(99, CMD))
+        assert l.seat.app.keys.is_empty()
+
+        // Escape clears selection.
+        l.route(0, key_ev(27, 0))
+        assert l.panes[0].select.is_empty()
+    }
+}
+
+test "dragging across multiple paragraphs and same-row items joins them cleanly and stays inside one pane" {
+    provide { ui.WindowHost, Native } {
+        let l = sel_loop()
+        let title_r = rect_of_text(l, "Should we migrate")
+        let brief_r = rect_of_text(l, "Advisory locks")
+        assert title_r.w > 0.0 && brief_r.w > 0.0
+        drag_across(mut l, title_r.x + 1.0, title_r.y + 4.0, brief_r.x + brief_r.w, brief_r.y + brief_r.h - 2.0)
+        let got = l.panes[0].select.copied_text()
+        assert got.contains("Should we migrate") && got.contains("Advisory locks → safe ✓ 🔥")
+        // Never bleeds into the left queue pane despite overlapping Y coordinates.
+        assert !got.contains("Left queue item text")
+        assert l.panes[0].select.band_count() >= 2
+
+        // Same-row nodes (repo + PR number) join with a space.
+        let repo_r = rect_of_text(l, "acme/api")
+        let pr_r = rect_of_text(l, "#412")
+        assert repo_r.w > 0.0 && pr_r.w > 0.0
+        drag_across(mut l, repo_r.x + 1.0, repo_r.y + repo_r.h * 0.5, pr_r.x + pr_r.w + 2.0, pr_r.y + pr_r.h * 0.5, 5_000_000_000)
+        assert l.panes[0].select.copied_text() == "acme/api #412"
+    }
+}
+
+test "double-click selects a word, triple-click selects the paragraph, and Shift+click extends" {
+    provide { ui.WindowHost, Native } {
+        let l = sel_loop()
+        let r = rect_of_text(l, "Should we migrate sessions to Postgres?")
+        let (x, y) = (r.x + 8.0, r.y + r.h * 0.5)
+
+        // First click + second click within 450ms -> selects "Should".
+        l.route(0, pt_ev(ui.engine.EV_DOWN, x, y, 0, 1_000_000_000))
+        l.route(0, pt_ev(ui.engine.EV_UP, x, y, 0, 1_020_000_000))
+        l.route(0, pt_ev(ui.engine.EV_DOWN, x, y, 0, 1_150_000_000))
+        l.route(0, pt_ev(ui.engine.EV_UP, x, y, 0, 1_170_000_000))
+        assert l.panes[0].select.copied_text() == "Should"
+
+        // Shift+click near the end of the line extends to the end of the title.
+        l.route(0, pt_ev(ui.engine.EV_DOWN, r.x + r.w - 2.0, y, SHIFT, 2_000_000_000))
+        l.route(0, pt_ev(ui.engine.EV_UP, r.x + r.w - 2.0, y, SHIFT, 2_020_000_000))
+        assert l.panes[0].select.copied_text().starts_with("Should we migrate")
+
+        // Triple-click selects the entire title paragraph.
+        l.route(0, pt_ev(ui.engine.EV_DOWN, x, y, 0, 4_000_000_000))
+        l.route(0, pt_ev(ui.engine.EV_UP, x, y, 0, 4_020_000_000))
+        l.route(0, pt_ev(ui.engine.EV_DOWN, x, y, 0, 4_120_000_000))
+        l.route(0, pt_ev(ui.engine.EV_UP, x, y, 0, 4_140_000_000))
+        l.route(0, pt_ev(ui.engine.EV_DOWN, x, y, 0, 4_240_000_000))
+        l.route(0, pt_ev(ui.engine.EV_UP, x, y, 0, 4_260_000_000))
+        assert l.panes[0].select.copied_text() == "Should we migrate sessions to Postgres?"
+    }
+}
+
+test "on a decision option button, a short click picks it while a drag highlights its text without clicking" {
+    provide { ui.WindowHost, Native } {
+        let l = sel_loop()
+        let opt_r = rect_of_text(l, "Move to Postgres advisory locks")
+        assert opt_r.w > 20.0
+
+        // Short click triggers the option button normally.
+        let cx = opt_r.x + 12.0
+        let cy = opt_r.y + opt_r.h * 0.5
+        l.route(0, pt_ev(ui.engine.EV_MOVE, cx, cy, 0, 1_000_000_000))
+        l.route(0, pt_ev(ui.engine.EV_DOWN, cx, cy, 0, 1_000_000_000))
+        l.route(0, pt_ev(ui.engine.EV_UP, cx, cy, 0, 1_010_000_000))
+        assert l.seat.app.picks == [0] && l.panes[0].select.is_empty()
+
+        // Dragging >= 5pt across the option text selects it and cancels the button press.
+        drag_across(mut l, opt_r.x + 2.0, cy, opt_r.x + opt_r.w - 2.0, cy, 3_000_000_000)
+        assert l.seat.app.picks == [0]
+        assert l.panes[0].select.copied_text().contains("Postgres advisory")
+    }
+}
+
+test "custom on_input handlers, text fields, and modal backdrops keep priority, and screen changes auto-clear" {
+    provide { ui.WindowHost, Native } {
+        let l = sel_loop()
+
+        // 1. Custom on_input handler that captures Down (like Chat/Inbox) is never hijacked.
+        let custom_r = rect_of_text(l, "Custom input widget owns drags")
+        assert custom_r.w > 0.0
+        drag_across(mut l, custom_r.x + 2.0, custom_r.y + custom_r.h * 0.5, custom_r.x + custom_r.w - 2.0, custom_r.y + custom_r.h * 0.5)
+        assert l.seat.app.custom_downs == 1 && l.panes[0].select.is_empty()
+
+        // 2. Selecting plain text while a TextField was focused blurs the TextField so Cmd+C copies the selection.
+        let field_id = kit.form_field(ui.key("root").child("split").child("right").child("desk").child("rows").child("strip").child("decision").child("ask"))
+        l.panes[0].scene.input(mut l.seat, .Focus { id: field_id })
+        Pane.frame(mut l.panes[0], mut l.seat)
+        assert l.panes[0].scene.field_route(l.panes[0].scene.focused()).is_some()
+        let title_r = rect_of_text(l, "Should we migrate")
+        drag_across(mut l, title_r.x + 2.0, title_r.y + 4.0, title_r.x + title_r.w * 0.4, title_r.y + 4.0, 4_000_000_000)
+        assert !l.panes[0].select.is_empty() && l.panes[0].scene.field_route(l.panes[0].scene.focused()).is_none()
+
+        // 3. Cmd+A once selects the whole active node, Cmd+A twice expands to the whole desk scope.
+        l.route(0, key_ev(97, CMD))
+        assert l.panes[0].select.copied_text() == "Should we migrate sessions to Postgres?"
+        l.route(0, key_ev(97, CMD))
+        assert l.panes[0].select.copied_text().contains("Reuses existing primary database")
+        assert !l.panes[0].select.copied_text().contains("Left queue item text")
+
+        // 4. Navigating to another page auto-clears the old selection on the next frame.
+        l.seat.app.page = 1
+        l.panes[0].scene.invalidate()
+        Pane.frame(mut l.panes[0], mut l.seat)
+        assert l.panes[0].select.is_empty()
+
+        // 5. Modal backdrop blocks selecting text behind it, while text inside the modal is selectable.
+        l.seat.app.page = 0
+        l.seat.app.show_modal = true
+        l.panes[0].scene.invalidate()
+        Pane.frame(mut l.panes[0], mut l.seat)
+        let modal_nodes = extract_nodes(l.panes[0].scene)
+        assert !modal_nodes.any({ n => n.text.contains("Should we migrate") })
+        assert modal_nodes.any({ n => n.text == "Text inside modal dialog" })
+        let mr = rect_of_text(l, "Text inside modal dialog")
+        drag_across(mut l, mr.x + 1.0, mr.y + mr.h * 0.5, mr.x + mr.w - 1.0, mr.y + mr.h * 0.5, 6_000_000_000)
+        assert l.panes[0].select.copied_text().contains("modal dialog") && l.panes[0].select.overlay
+    }
+}

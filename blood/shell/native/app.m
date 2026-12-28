@@ -297,14 +297,15 @@ void shell_dress(uint64_t host, uint64_t dark) {
     shell_window(host).appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
 }
 
-// MARK: Pointer cursor overrides (open / closed hand for pannable canvases)
+// MARK: Pointer cursor overrides (open / closed hand for pannable canvases, I-beam for selectable text)
 
-enum { CURSOR_DEFAULT = 0, CURSOR_GRAB = 1, CURSOR_GRABBING = 2 };
+enum { CURSOR_DEFAULT = 0, CURSOR_GRAB = 1, CURSOR_GRABBING = 2, CURSOR_IBEAM = 3 };
 
 static NSCursor *cursor_for(uint64_t kind) {
     switch (kind) {
         case CURSOR_GRAB:     return NSCursor.openHandCursor;
         case CURSOR_GRABBING: return NSCursor.closedHandCursor;
+        case CURSOR_IBEAM:    return NSCursor.IBeamCursor;
         default:              return nil;
     }
 }
@@ -354,7 +355,7 @@ static void hook_cursor(NSView *view) {
 }
 
 void shell_cursor(uint64_t host, uint64_t kind) {
-    if (kind > CURSOR_GRABBING) kind = CURSOR_DEFAULT;
+    if (kind > CURSOR_IBEAM) kind = CURSOR_DEFAULT;
     NSWindow *window = nil;
     for (int i = 0; i < MAX_WINDOWS; i++) {
         if (host && g_windows[i].host == host && g_windows[i].window) {
@@ -383,7 +384,7 @@ void shell_cursor(uint64_t host, uint64_t kind) {
         return;
     }
     [window invalidateCursorRectsForView:mv];
-    if (over_metal || (kind == CURSOR_GRABBING && dragging)) {
+    if (over_metal || ((kind == CURSOR_GRABBING || kind == CURSOR_IBEAM) && dragging)) {
         NSCursor *cur = cursor_for(kind);
         if (cur) [cur set];
     }

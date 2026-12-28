@@ -1,0 +1,609 @@
+/// Scene-wide text selection over any Blood `Kind.Text` node in a window.
+///
+/// Screens draw prose, titles, briefs, options and checklists with `v.text` / `v.text_box`, which Blood 0.0.24
+/// renders without built-in selection. Rather than making every screen lay out and wire `kit.text.Selection`
+/// by hand, the shell loop reads the laid-out scene (`Decl` + `Shown` + `Projected.hits`), hit-tests and
+/// computes line highlight bands via CoreText (`native/select.m`), and draws them in a non-blocking overlay
+/// that tracks scrolling, resizing, zoom and theme changes on every frame.
+///
+/// Interactive controls keep full priority: editable `TextField`s, `draggable` nodes, and `on_input` handlers
+/// that capture the pointer (chat, inbox, graph, splitters, scrollbars, diff lines) are never intercepted.
+/// Clickable buttons that contain `Kind.Text` (such as `kit.form` decision options) keep normal clicks and
+/// only promote to text selection when dragged past `DRAG_THRESHOLD`.
+namespace shell
+
+/// Pointer travel in points before a drag starting on a clickable button's text promotes to text selection.
+priv const DRAG_THRESHOLD: f32 = 5.0
+/// Maximum time between clicks in nanoseconds for double-click (word) and triple-click (paragraph) selection.
+priv const MULTI_CLICK_NS: u64 = 450_000_000
+/// Maximum pointer travel in points between consecutive clicks of a multi-click.
+priv const MULTI_CLICK_DIST: f32 = 4.0
+/// Maximum bands computed per text node in one pass.
+priv const MAX_NODE_BANDS: u64 = 256
+
+@derive(Copy, Eq)
+priv enum SelectMode { Idle, Pending, Dragging }
+
+priv struct TextNode {
+    id: ui.Id
+    node: u32
+    /// Enclosing `Scroll`, `List`, or overlay root node index so dragging in one pane never bleeds into another.
+    scope: u32
+    text: str
+    at: ui.Rect
+    clip: ui.Rect
+    size_pt: f32
+    face: u32
+    align: u32
+    overlay: bool
+}
+
+priv struct SelectedSeg {
+    id: ui.Id
+    text: str
+    from: u64
+    to: u64
+}
+
+pub struct SceneSelect {
+    mode: SelectMode = .Idle
+    grain: kit.text.Grain = .Letter
+    scope: u32 = 0
+    overlay: bool = false
+    anchor_id: ui.Id = ui.Id.none()
+    anchor_from: u64 = 0
+    anchor_to: u64 = 0
+    down_x: f32 = 0.0
+    down_y: f32 = 0.0
+    last_down_ns: u64 = 0
+    last_down_x: f32 = 0.0
+    last_down_y: f32 = 0.0
+    clicks: u32 = 0
+    segs: Vec<SelectedSeg> = []
+    copied: str = ""
+    /// Cached screen-space bands for hit-testing right-clicks.
+    bands: Vec<SelectBand> = []
+    /// Whether the pointer is currently hovering over selectable plain text (shows I-beam cursor).
+    over_text: bool = false
+    /// Whether the native overlay currently has bands drawn.
+    drawn: bool = false
+}
+
+pub fn SceneSelect.is_empty(s: SceneSelect) -> bool { s.segs.is_empty() || s.copied.is_empty() }
+pub fn SceneSelect.is_dragging(s: SceneSelect) -> bool { s.mode is .Dragging }
+pub fn SceneSelect.is_pending(s: SceneSelect) -> bool { s.mode is .Pending }
+pub fn SceneSelect.copied_text(s: SceneSelect) -> str { s.copied.clone() }
+pub fn SceneSelect.band_count(s: SceneSelect) -> u64 { s.bands.len() }
+
+/// Clears selection state in memory; the next `sync` removes any drawn native overlay.
+pub fn SceneSelect.reset(mut s: SceneSelect) {
+    s.mode = .Idle
+    s.anchor_id = ui.Id.none()
+    s.anchor_from = 0
+    s.anchor_to = 0
+    s.clicks = 0
+    s.last_down_ns = 0
+    s.segs.clear()
+    s.copied = ""
+    s.bands.clear()
+}
+
+/// Clears the selection range and removes the native highlight overlay, preserving multi-click tracking.
+pub fn SceneSelect.clear_range(mut s: SceneSelect, host: u64) needs { Native } {
+    s.mode = .Idle
+    s.anchor_id = ui.Id.none()
+    s.anchor_from = 0
+    s.anchor_to = 0
+    s.segs.clear()
+    s.copied = ""
+    s.bands.clear()
+    if s.drawn {
+        s.drawn = false
+        if host != 0 { Native.select_clear(host) }
+    }
+}
+
+/// Clears selection and resets multi-click state.
+pub fn SceneSelect.clear(mut s: SceneSelect, host: u64) needs { Native } {
+    s.clear_range(host)
+    s.clicks = 0
+    s.last_down_ns = 0
+}
+
+pub fn SceneSelect.cancel_pending(mut s: SceneSelect) {
+    if s.mode is .Pending { s.mode = .Idle }
+}
+
+pub fn SceneSelect.cancel_drag(mut s: SceneSelect) {
+    if s.mode is .Dragging | .Pending { s.mode = .Idle }
+}
+
+priv fn align_code(a: ui.TextAlign) -> u32 {
+    match a { .Left => 0, .Center => 1, .Right => 2 }
+}
+
+priv fn point_in(r: ui.Rect, x: f32, y: f32, slack: f32 = 0.0) -> bool {
+    r.w > 0.0 && r.h > 0.0 && x >= r.x - slack && x <= r.x + r.w + slack && y >= r.y - slack && y <= r.y + r.h + slack
+}
+
+/// True when `(x, y)` lies inside an editable Blood `TextField` hit target.
+pub fn is_field_at<Msg>(scene: ui.Scene<Msg>, x: f32, y: f32) -> bool {
+    for h in scene.slab.out.hits {
+        if point_in(h.at, x, y) && scene.field_route(h.id).is_some() { return true }
+    }
+    false
+}
+
+/// Zero-allocation hover check: true when `(x, y)` is over selectable plain text (not over a button, field, or draggable).
+fn has_plain_text_at<Msg>(scene: ui.Scene<Msg>, x: f32, y: f32) -> bool {
+    if !scene.eph.hover.is_none() || is_field_at(scene, x, y) { return false }
+    let decl: view ui.engine.Decl = scene.slab.v.decl
+    let shown: view ui.engine.Shown = scene.slab.shown
+    let n = std.num.min(decl.id.len(), std.num.min(shown.presented.len(), shown.exiting_from.to_u64()))
+    if n == 0 { return false }
+    let backdrop_node: u64 = 0
+    for h in scene.slab.out.hits {
+        let hi = h.node.to_u64()
+        if h.blocks && hi > backdrop_node { backdrop_node = hi }
+        if point_in(h.at, x, y) && hi < n {
+            if decl.kind[hi] is .Button || decl.msg[hi].is_some() || scene.field_route(h.id).is_some() { return false }
+        }
+    }
+    let mark_ix: u64 = 0
+    let skip_until: u64 = 0
+    let overlay_until: u64 = 0
+    for i in 0..n {
+        while mark_ix < decl.marks.len() && decl.marks[mark_ix].node.to_u64() < i { mark_ix += 1 }
+        let draggable = false
+        while mark_ix < decl.marks.len() && decl.marks[mark_ix].node.to_u64() == i {
+            if decl.marks[mark_ix].draggable { draggable = true }
+            mark_ix += 1
+        }
+        let end_i = decl.end[i].to_u64()
+        if draggable || scene.field_route(decl.id[i]).is_some() {
+            if end_i > skip_until { skip_until = end_i }
+        }
+        if i < skip_until { continue }
+        if shown.style[i].overlay && end_i > overlay_until { overlay_until = end_i }
+        let in_overlay = shown.style[i].overlay || i < overlay_until
+        if !(decl.kind[i] is .Text) || decl.text_len[i] == 0 { continue }
+        if backdrop_node > 0 && i < backdrop_node && !in_overlay { continue }
+        let alpha = shown.alpha[i]
+        if !std.f32.is_finite(alpha) || alpha <= 0.01 { continue }
+        let vis = ui.engine.clip_to(shown.clip[i], shown.presented[i])
+        if point_in(vis, x, y) { return true }
+    }
+    false
+}
+
+/// Extracts all visible, selectable `Kind.Text` nodes from the laid-out scene in pre-order (reading order).
+fn extract_nodes<Msg>(scene: ui.Scene<Msg>) -> Vec<TextNode> {
+    let decl: view ui.engine.Decl = scene.slab.v.decl
+    let shown: view ui.engine.Shown = scene.slab.shown
+    let n = std.num.min(decl.id.len(), std.num.min(shown.presented.len(), shown.exiting_from.to_u64()))
+    let out: Vec<TextNode> = []
+    if n == 0 { return out }
+
+    // Find the last modal backdrop in hits: non-overlay nodes before it are covered by the modal.
+    let backdrop_node: u64 = 0
+    for h in scene.slab.out.hits {
+        if h.blocks && h.node.to_u64() > backdrop_node { backdrop_node = h.node.to_u64() }
+    }
+
+    let mark_ix: u64 = 0
+    let skip_until: u64 = 0
+    let scope_ends: Vec<u64> = []
+    let scope_ids: Vec<u32> = []
+    let scope_over: Vec<bool> = []
+
+    for i in 0..n {
+        while scope_ends.len() > 0 && scope_ends[scope_ends.len() - 1] <= i {
+            let next_len = scope_ends.len() - 1
+            scope_ends.truncate(next_len)
+            scope_ids.truncate(next_len)
+            scope_over.truncate(next_len)
+        }
+        while mark_ix < decl.marks.len() && decl.marks[mark_ix].node.to_u64() < i { mark_ix += 1 }
+        let draggable = false
+        while mark_ix < decl.marks.len() && decl.marks[mark_ix].node.to_u64() == i {
+            if decl.marks[mark_ix].draggable { draggable = true }
+            mark_ix += 1
+        }
+        let end_i = decl.end[i].to_u64()
+        if draggable || scene.field_route(decl.id[i]).is_some() {
+            if end_i > skip_until { skip_until = end_i }
+        }
+        if i < skip_until { continue }
+
+        let overlay = shown.style[i].overlay
+        let cur_over = if scope_over.len() > 0 { scope_over[scope_over.len() - 1] } else { false }
+        let in_overlay = overlay || cur_over
+        let starts_scope = (decl.kind[i] is .Scroll | .List { .. }) || (overlay && !cur_over)
+        if starts_scope {
+            scope_ends.push(end_i)
+            scope_ids.push(i.to_u32())
+            scope_over.push(in_overlay)
+        }
+
+        if !(decl.kind[i] is .Text) { continue }
+        let len = decl.text_len[i].to_u64()
+        if len == 0 { continue }
+        if backdrop_node > 0 && i < backdrop_node && !in_overlay { continue }
+        let alpha = shown.alpha[i]
+        if !std.f32.is_finite(alpha) || alpha <= 0.01 { continue }
+        let at = shown.presented[i]
+        let clip = shown.clip[i]
+        let vis = ui.engine.clip_to(clip, at)
+        if vis.w <= 0.5 || vis.h <= 0.5 { continue }
+
+        let start = decl.text_at[i].to_u64()
+        if start + len > decl.bytes.len() { continue }
+        let text = std.text.from_utf8_lossy(decl.bytes[start..start + len])
+        let f = decl.font[i]
+        let align = align_code(shown.style[i].text_align ?? f.align)
+        let scope: u32 = if scope_ids.len() > 0 { scope_ids[scope_ids.len() - 1] } else { 0 }
+        out.push(TextNode {
+            id: decl.id[i], node: i.to_u32(), scope, text, at, clip
+            size_pt: f.effective_pt(), face: f.face.to_u32(), align, overlay: in_overlay
+        })
+    }
+    out
+}
+
+/// Returns `(near, on)` UTF-8 byte offsets in `node` for window point `(x, y)`.
+priv fn hit_node(node: TextNode, x: f32, y: f32) -> (u64, u64) needs { Native } {
+    let on: [u64; 1] = [0]
+    let near = Native.text_hit(
+        std.bytes.of_str(node.text), node.size_pt, node.face, node.align,
+        node.at.w, node.at.h, x - node.at.x, y - node.at.y, mut on
+    )
+    let len = node.text.len()
+    let clamped_near = node.text.floor_char_boundary(std.num.min(near, len))
+    let clamped_on = node.text.floor_char_boundary(std.num.min(on[0], len))
+    (clamped_near, clamped_on)
+}
+
+/// Finds the topmost selectable text node directly under `(x, y)` (trying exact rect first, then a small slack).
+priv fn hit_direct(nodes: [TextNode], x: f32, y: f32) -> Option<u64> {
+    for slack in [0.0f32, 2.5f32] {
+        let k = nodes.len()
+        while k > 0 {
+            k -= 1
+            let vis = ui.engine.clip_to(nodes[k].clip, nodes[k].at)
+            if point_in(vis, x, y, slack) { return .Some(k) }
+        }
+    }
+    .None
+}
+
+/// Finds the target `(node_index, near, on)` inside `(scope, overlay)` for a drag point `(x, y)`.
+priv fn hit_in_scope(nodes: [TextNode], scope: u32, overlay: bool, x: f32, y: f32) -> Option<(u64, u64, u64)> needs { Native } {
+    // 1. Direct hit inside a node of the same scope/overlay (topmost wins).
+    let k = nodes.len()
+    while k > 0 {
+        k -= 1
+        let n = nodes[k]
+        if n.scope != scope || n.overlay != overlay { continue }
+        let vis = ui.engine.clip_to(n.clip, n.at)
+        if point_in(vis, x, y, 0.0) {
+            let (near, on) = hit_node(n, x, y)
+            return .Some((k, near, on))
+        }
+    }
+
+    // 2. Nearest node in the same scope/overlay (vertical distance first, then horizontal).
+    let first_ix: Option<u64> = .None
+    let last_ix: Option<u64> = .None
+    let best_ix: Option<u64> = .None
+    let best_dy: f32 = 1.0e30
+    let best_dx: f32 = 1.0e30
+
+    for i in 0..nodes.len() {
+        let n = nodes[i]
+        if n.scope != scope || n.overlay != overlay { continue }
+        if first_ix.is_none() { first_ix = .Some(i) }
+        last_ix = .Some(i)
+        let dy: f32 = if y < n.at.y { n.at.y - y } else if y > n.at.y + n.at.h { y - (n.at.y + n.at.h) } else { 0.0 }
+        let dx: f32 = if x < n.at.x { n.at.x - x } else if x > n.at.x + n.at.w { x - (n.at.x + n.at.w) } else { 0.0 }
+        if dy < best_dy - 0.5 || ((dy - best_dy).abs() <= 0.5 && dx < best_dx) {
+            best_dy = dy
+            best_dx = dx
+            best_ix = .Some(i)
+        }
+    }
+
+    let .Some(ix) = best_ix else { return .None }
+    let n = nodes[ix]
+    if best_dy > 0.0 {
+        if first_ix == .Some(ix) && y < n.at.y { return .Some((ix, 0, 0)) }
+        if last_ix == .Some(ix) && y > n.at.y + n.at.h { return .Some((ix, n.text.len(), n.text.len())) }
+        if y < n.at.y { return .Some((ix, 0, 0)) }
+        return .Some((ix, n.text.len(), n.text.len()))
+    }
+    if x < n.at.x { return .Some((ix, 0, 0)) }
+    if x > n.at.x + n.at.w { return .Some((ix, n.text.len(), n.text.len())) }
+    let (near, on) = hit_node(n, x, y)
+    .Some((ix, near, on))
+}
+
+priv fn expand_grain(text: view str, near: u64, on: u64, grain: kit.text.Grain) -> (u64, u64) {
+    match grain {
+        .Letter => (near, near)
+        .Word => {
+            let r = kit.text.word_at(text, on)
+            (r.from, r.to)
+        }
+        .Paragraph => {
+            let r = kit.text.paragraph_at(text, on)
+            (r.from, r.to)
+        }
+    }
+}
+
+priv fn separator_between(a: TextNode, b: TextNode) -> str {
+    let same_line = b.at.y < a.at.y + a.at.h * 0.65 && b.at.y + b.at.h > a.at.y + a.at.h * 0.35 && b.at.x >= a.at.x + a.at.w - 2.0
+    if same_line {
+        let gap = b.at.x - (a.at.x + a.at.w)
+        return if gap <= 1.5 { "" } else { " " }
+    }
+    let vgap = b.at.y - (a.at.y + a.at.h)
+    if vgap > std.num.max(a.size_pt, 10.0) * 0.8 { "\n\n" } else { "\n" }
+}
+
+priv fn bands_for_node(node: TextNode, from: u64, to: u64, mut out: Vec<SelectBand>) needs { Native } {
+    if from >= to || from >= node.text.len() { return }
+    let end = std.num.min(to, node.text.len())
+    let zero = SelectBand { x: 0.0, y: 0.0, w: 0.0, h: 0.0, clip_x: 0.0, clip_y: 0.0, clip_w: 0.0, clip_h: 0.0 }
+    let local: Vec<SelectBand> = Vec.filled(MAX_NODE_BANDS, zero)
+    let got = Native.text_bands(
+        std.bytes.of_str(node.text), node.size_pt, node.face, node.align,
+        node.at.w, node.at.h, from, end, mut local
+    )
+    let count = std.num.min(got, local.len())
+    for j in 0..count {
+        let b = local[j]
+        out.push(SelectBand {
+            x: node.at.x + b.x, y: node.at.y + b.y, w: b.w, h: b.h
+            clip_x: node.clip.x, clip_y: node.clip.y, clip_w: node.clip.w, clip_h: node.clip.h
+        })
+    }
+}
+
+priv fn accent_tone() -> u32 { std.arena.Ordinal.index(kit.Tone.Accent).to_u32() }
+
+priv fn SceneSelect.paint(mut s: SceneSelect, host: u64, look: kit.Look) needs { Native } {
+    if host == 0 { return }
+    if s.bands.is_empty() {
+        if s.drawn {
+            s.drawn = false
+            Native.select_clear(host)
+        }
+        return
+    }
+    Native.select_draw(host, s.bands, accent_tone(), if look is .Dark { 1 } else { 0 }, if s.overlay { 1 } else { 0 })
+    s.drawn = true
+}
+
+/// Computes `segs`, `copied`, and `bands` spanning from anchor to `(focus_ix, focus_from..focus_to)`.
+priv fn SceneSelect.apply_range(mut s: SceneSelect, nodes: [TextNode], focus_ix: u64, focus_from: u64, focus_to: u64, host: u64, look: kit.Look) needs { Native } {
+    let anchor_ix: Option<u64> = .None
+    for i in 0..nodes.len() {
+        if nodes[i].id == s.anchor_id && nodes[i].scope == s.scope && nodes[i].overlay == s.overlay {
+            anchor_ix = .Some(i)
+            break
+        }
+    }
+    let .Some(ai) = anchor_ix else { return }
+    if focus_ix >= nodes.len() { return }
+
+    s.segs.clear()
+    s.copied = ""
+    s.bands.clear()
+
+    if ai == focus_ix {
+        let n = nodes[ai]
+        let from = n.text.floor_char_boundary(std.num.min(std.num.min(s.anchor_from, focus_from), n.text.len()))
+        let to = n.text.floor_char_boundary(std.num.min(std.num.max(s.anchor_to, focus_to), n.text.len()))
+        if from < to {
+            s.segs.push(SelectedSeg { id: n.id, text: n.text.clone(), from, to })
+            s.copied = n.text[from..to].clone()
+            bands_for_node(n, from, to, mut s.bands)
+        }
+        s.paint(host, look)
+        return
+    }
+
+    let forward = ai < focus_ix
+    let (lo, hi) = if forward { (ai, focus_ix) } else { (focus_ix, ai) }
+    let prev_node: Option<u64> = .None
+
+    for k in lo..hi + 1 {
+        let n = nodes[k]
+        if n.scope != s.scope || n.overlay != s.overlay { continue }
+        let raw_from: u64 = if k == lo { if forward { s.anchor_from } else { focus_from } } else { 0 }
+        let raw_to: u64 = if k == hi { if forward { focus_to } else { s.anchor_to } } else { n.text.len() }
+        let from = n.text.floor_char_boundary(std.num.min(raw_from, n.text.len()))
+        let to = n.text.floor_char_boundary(std.num.min(raw_to, n.text.len()))
+        if from >= to { continue }
+        if prev_node is .Some(pi) { s.copied.push(separator_between(nodes[pi], n)) }
+        s.copied.push(n.text[from..to])
+        s.segs.push(SelectedSeg { id: n.id, text: n.text.clone(), from, to })
+        bands_for_node(n, from, to, mut s.bands)
+        prev_node = .Some(k)
+    }
+    s.paint(host, look)
+}
+
+/// Handles a left mouse-down after Blood has routed it (and neither `input_grip`, `drag`, nor a `TextField` took it).
+/// Returns true when a non-empty selection was created immediately (double-click / triple-click).
+fn SceneSelect.on_down(mut s: SceneSelect, nodes: [TextNode], x: f32, y: f32, t_ns: u64, on_button: bool, host: u64, look: kit.Look) -> bool needs { Native } {
+    let .Some(ix) = hit_direct(nodes, x, y) else {
+        s.clear(host)
+        return false
+    }
+    let n = nodes[ix]
+    let (near, on) = hit_node(n, x, y)
+
+    if on_button {
+        // Button containing text (e.g. a decision option): keep clicks intact, only select if dragged past threshold.
+        s.clear(host)
+        s.mode = .Pending
+        s.grain = .Letter
+        s.scope = n.scope
+        s.overlay = n.overlay
+        s.anchor_id = n.id
+        s.anchor_from = near
+        s.anchor_to = near
+        s.down_x = x
+        s.down_y = y
+        return false
+    }
+
+    // Plain text: track double-click (word) and triple-click (paragraph).
+    let same_spot = (x - s.last_down_x).abs() <= MULTI_CLICK_DIST && (y - s.last_down_y).abs() <= MULTI_CLICK_DIST
+    let soon = t_ns > 0 && s.last_down_ns > 0 && t_ns >= s.last_down_ns && (t_ns - s.last_down_ns) <= MULTI_CLICK_NS
+    let clicks: u32 = if same_spot && soon { (s.clicks % 3) + 1 } else { 1 }
+    s.clicks = clicks
+    s.last_down_ns = t_ns
+    s.last_down_x = x
+    s.last_down_y = y
+
+    let grain: kit.text.Grain = if clicks <= 1 { .Letter } else if clicks == 2 { .Word } else { .Paragraph }
+    let (a_from, a_to) = expand_grain(n.text, near, on, grain)
+
+    s.clear_range(host)
+    s.mode = .Dragging
+    s.grain = grain
+    s.scope = n.scope
+    s.overlay = n.overlay
+    s.anchor_id = n.id
+    s.anchor_from = a_from
+    s.anchor_to = a_to
+    s.down_x = x
+    s.down_y = y
+
+    if a_from < a_to {
+        s.apply_range(nodes, ix, a_from, a_to, host, look)
+        return !s.is_empty()
+    }
+    false
+}
+
+/// Shift+click to extend an existing selection within the same scope. Returns true if handled.
+fn SceneSelect.try_extend(mut s: SceneSelect, nodes: [TextNode], x: f32, y: f32, host: u64, look: kit.Look) -> bool needs { Native } {
+    if s.anchor_id.is_none() { return false }
+    let .Some((ix, near, on)) = hit_in_scope(nodes, s.scope, s.overlay, x, y) else { return false }
+    let (f_from, f_to) = expand_grain(nodes[ix].text, near, on, s.grain)
+    s.mode = .Dragging
+    s.apply_range(nodes, ix, f_from, f_to, host, look)
+    true
+}
+
+/// Checks whether a pending drag on a button's text has moved past `DRAG_THRESHOLD`. If so, promotes to active dragging.
+fn SceneSelect.promote_pending(mut s: SceneSelect, nodes: [TextNode], x: f32, y: f32, host: u64, look: kit.Look) -> bool needs { Native } {
+    if !(s.mode is .Pending) { return false }
+    let dx = x - s.down_x
+    let dy = y - s.down_y
+    if dx * dx + dy * dy < DRAG_THRESHOLD * DRAG_THRESHOLD { return false }
+    s.mode = .Dragging
+    s.on_move(nodes, x, y, host, look)
+    true
+}
+
+/// Updates selection while dragging.
+fn SceneSelect.on_move(mut s: SceneSelect, nodes: [TextNode], x: f32, y: f32, host: u64, look: kit.Look) needs { Native } {
+    if !(s.mode is .Dragging) { return }
+    let .Some((ix, near, on)) = hit_in_scope(nodes, s.scope, s.overlay, x, y) else { return }
+    let (f_from, f_to) = expand_grain(nodes[ix].text, near, on, s.grain)
+    s.apply_range(nodes, ix, f_from, f_to, host, look)
+}
+
+/// Ends an active drag.
+pub fn SceneSelect.on_up(mut s: SceneSelect) {
+    if s.mode is .Dragging | .Pending { s.mode = .Idle }
+}
+
+/// True when `(x, y)` lies inside any currently highlighted selection band.
+pub fn SceneSelect.contains_point(s: SceneSelect, x: f32, y: f32) -> bool {
+    for b in s.bands {
+        let r = ui.Rect.new(b.x, b.y, b.w, b.h)
+        let vis = if b.clip_w > 0.0 && b.clip_h > 0.0 { ui.engine.clip_to(ui.Rect.new(b.clip_x, b.clip_y, b.clip_w, b.clip_h), r) } else { r }
+        if point_in(vis, x, y, 2.0) { return true }
+    }
+    false
+}
+
+/// Right-click on plain text when nothing else in the app handled it: selects the whole text block so "Copy" copies it.
+fn SceneSelect.try_right_click(mut s: SceneSelect, nodes: [TextNode], x: f32, y: f32, host: u64, look: kit.Look) -> bool needs { Native } {
+    let .Some(ix) = hit_direct(nodes, x, y) else { return false }
+    let n = nodes[ix]
+    s.clear_range(host)
+    s.mode = .Idle
+    s.grain = .Paragraph
+    s.scope = n.scope
+    s.overlay = n.overlay
+    s.anchor_id = n.id
+    s.anchor_from = 0
+    s.anchor_to = n.text.len()
+    s.apply_range(nodes, ix, 0, n.text.len(), host, look)
+    !s.is_empty()
+}
+
+/// ⌘A while a scene selection is active: selects all text in the active node, or in the entire active scope if already all of the node.
+fn SceneSelect.select_all(mut s: SceneSelect, nodes: [TextNode], host: u64, look: kit.Look) needs { Native } {
+    if s.is_empty() { return }
+    let first_scope: Option<u64> = .None
+    let last_scope: Option<u64> = .None
+    let anchor_ix: Option<u64> = .None
+    for i in 0..nodes.len() {
+        let n = nodes[i]
+        if n.scope != s.scope || n.overlay != s.overlay { continue }
+        if first_scope.is_none() { first_scope = .Some(i) }
+        last_scope = .Some(i)
+        if n.id == s.anchor_id { anchor_ix = .Some(i) }
+    }
+    // First ⌘A selects the whole active text node; second ⌘A expands to the whole scope.
+    if anchor_ix is .Some(ai) {
+        let whole_node = s.segs.len() == 1 && s.segs[0].id == nodes[ai].id && s.segs[0].from == 0 && s.segs[0].to == nodes[ai].text.len()
+        if !whole_node {
+            s.anchor_from = 0
+            s.anchor_to = nodes[ai].text.len()
+            s.apply_range(nodes, ai, 0, nodes[ai].text.len(), host, look)
+            return
+        }
+    }
+    if first_scope is .Some(lo) && last_scope is .Some(hi) {
+        s.anchor_id = nodes[lo].id
+        s.anchor_from = 0
+        s.anchor_to = 0
+        s.apply_range(nodes, hi, 0, nodes[hi].text.len(), host, look)
+    }
+}
+
+/// Re-projects active selection bands against the latest laid-out scene (keeps highlights locked to scroll,
+/// resize, zoom and theme changes, and auto-clears when selected nodes leave the screen).
+fn SceneSelect.sync(mut s: SceneSelect, nodes: [TextNode], host: u64, look: kit.Look) needs { Native } {
+    if s.is_empty() {
+        if s.drawn {
+            s.drawn = false
+            if host != 0 { Native.select_clear(host) }
+        }
+        return
+    }
+    s.bands.clear()
+    let matched: u64 = 0
+    for seg in s.segs {
+        for n in nodes {
+            if n.id == seg.id && n.text == seg.text {
+                bands_for_node(n, seg.from, seg.to, mut s.bands)
+                matched += 1
+                break
+            }
+        }
+    }
+    if matched == 0 && !(s.mode is .Dragging) {
+        s.clear(host)
+        return
+    }
+    s.paint(host, look)
+}

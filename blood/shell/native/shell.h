@@ -15,7 +15,7 @@ uint64_t blood_ui_gpu_fence(uint64_t host, uint64_t token);
 // The window behind Blood's handle, and the handle behind a window; nil and 0 for none (app.m).
 NSWindow *shell_window(uint64_t host);
 uint64_t shell_host(NSWindow *window);
-// Pointer cursor override for `host`: 0 default, 1 open hand (grab), 2 closed hand (grabbing) (app.m).
+// Pointer cursor override for `host`: 0 default, 1 open hand (grab), 2 closed hand (grabbing), 3 I-beam (app.m).
 void shell_cursor(uint64_t host, uint64_t kind);
 
 // Whether someone can see one of the windows (app.m).
@@ -86,6 +86,14 @@ bool shell_slot_takes(NSView *view, NSPoint at);
 // Where a slot is in the frame about to be shown, as `SlotAt` in shell/native.blood says it. An empty clip is no clip.
 typedef struct { uint32_t slot, shown : 1, over : 1, under : 1; float x, y, w, h, clip_x, clip_y, clip_w, clip_h, radius, cut_x, cut_y, cut_w, cut_h, light; } SlotAt;
 void shell_slots_place(uint64_t host, const SlotAt *at, size_t count);
+
+// A highlight band for scene-wide text selection (`SelectBand` in shell/native.blood): points from the window's top left.
+typedef struct { float x, y, w, h, clip_x, clip_y, clip_w, clip_h; } SelectBand;
+uint64_t shell_text_hit(const uint8_t *text, size_t len, float size_pt, uint32_t face, uint32_t align, float width, float height, float x, float y, uint64_t *out_on, size_t out_on_cap);
+uint64_t shell_text_bands(const uint8_t *text, size_t len, float size_pt, uint32_t face, uint32_t align, float width, float height, uint64_t from, uint64_t to, SelectBand *out, size_t cap);
+void shell_select_draw(uint64_t host, const SelectBand *bands, size_t count, uint32_t tone, uint64_t dark, uint64_t over);
+void shell_select_clear(uint64_t host);
+void shell_select_focus(uint64_t host);
 
 // Has every page outline and take what the user points at with ⌘ held: a script for our own world (pick.m).
 extern NSString *const SHELL_PICK;
