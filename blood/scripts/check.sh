@@ -298,7 +298,8 @@ if [ "${1:-}" = --keep ]; then
     else said="$(scripts/facts.py kept keep "$(git rev-parse HEAD)")" || failed=1; echo "      $said"; fi
 fi
 # A PR's check that passed as a whole, of what is committed: its database and cones, for main to take when main comes to have exactly this tree.
-if [ "${1:-}" = --base ] && [ $failed = 0 ] && [ -z "$(git status --porcelain)" ]; then echo "      $(scripts/facts.py kept offer "$(git rev-parse 'HEAD^{tree}')" 2>&1)"; fi
+# As --keep, what isn't committed under blood/ counts, and of the rest only tracked files: the build Mac's checkouts keep what is untracked elsewhere.
+if [ "${1:-}" = --base ] && [ $failed = 0 ] && [ -z "$(git status --porcelain .)" ] && [ -z "$(git status --porcelain --untracked-files=no)" ]; then echo "      $(scripts/facts.py kept offer "$(git rev-parse 'HEAD^{tree}')" 2>&1)"; fi
 echo "$(scripts/facts.py ticks) $SECONDS" >>"$logs/check.ticks"
 scripts/facts.py times "$logs"
 # Only a check that was green as a whole proves anything. `build` may have built other programs than the app: then it proves nothing.
