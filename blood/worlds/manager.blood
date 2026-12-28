@@ -4,6 +4,8 @@
 namespace worlds
 
 const MAX_LOG_LINES: u64 = 120
+/// The most characters of a line that a World's logs show.
+const MAX_LOG_LINE: u64 = 8_192
 
 /// Canonical fingerprint of a repository's exact boot commands + args + cwd + dependencies.
 /// Changing any command invalidates prior approval and forces re-approval.
@@ -264,7 +266,8 @@ priv fn Manager.poll_procs(mut m: Manager, idx: u64, wait_ms: u64) -> bool needs
         let (handle, name) = (m.entries[idx].procs[at].handle, m.entries[idx].procs[at].name.clone())
         let .Ok(.Polled(polled)) = (try outside.Worlds.step(.Poll { handle, wait_ms: if at == 0 { wait_ms } else { 0 } })) else { continue }
         for (stream, line) in polled.lines {
-            let clean = redact.strip_secrets_and_pii(line, m.redactor)
+            // Cut last, so half a secret never stays.
+            let clean = base.cut(redact.strip_secrets_and_pii(line, m.redactor), MAX_LOG_LINE)
             push_world_log(mut m.log_seq, mut m.entries[idx].summary, stream, if many { "[$name] $clean" } else { clean })
             changed = true
         }
