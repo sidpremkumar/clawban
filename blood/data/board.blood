@@ -278,6 +278,8 @@ pub const COMMAND_PLACES: [(str, str); 8] = [("url", "PR_URL"), ("number", "PR_N
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub struct MissionDefaults { pub autonomy: Autonomy = .PauseEachStage, pub sync_to_linear: bool = false }
 
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Board {
+    /// `.None` is false.
+    @std.Json(omit_empty: true) pub auto_pull_todo: Option<bool> = .None
     /// `.None` is true.
     @std.Json(omit_empty: true) pub auto_settle_on_done: Option<bool> = .None
     @std.Json(omit_empty: true, rename: "canvases") pub linked_canvases: Vec<json.Kept<LinkedCanvas>> = []

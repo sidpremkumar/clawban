@@ -127,7 +127,7 @@ test "every setting of a board can be edited" {
     let edits: Vec<data.BoardEdit> = [
         .Name(" New name "), .Symbol("bolt"), .Icon(.Some(data.BoardIcon { emoji: .Some("🦞") })), .Models(.Some(models.clone()))
         .Rex(.Some(data.RexWorkspace { repo_path: "/work/garden", repo_title: "Garden", models: .Some(json.keep(rex)) })), .NotifyCaptain(false)
-        .CaptainInstructions(.Some(" Check CI. ")), .AutoSettleOnDone(false), .CreateTicketForSessions(false), .PrLabels(["bug", "Bug "])
+        .CaptainInstructions(.Some(" Check CI. ")), .AutoSettleOnDone(false), .AutoPullTodo(true), .CreateTicketForSessions(false), .PrLabels(["bug", "Bug "])
         .MissionDefaults(data.MissionDefaults { autonomy: .RunToEnd })
     ]
     for number in [GARDEN, ENG] {
@@ -135,15 +135,21 @@ test "every setting of a board can be edited" {
         assert board_does(mut w, .Edit { board: b(number), edits: edits.clone() }) == ""
         let board: view data.Board = w.boards[number - 1].value
         assert board.name == "New name" && board.symbol == "bolt" && board.icon.is_some() && board.captain_instructions == .Some("Check CI.")
-        assert board.notify_captain == .Some(false) && board.auto_settle_on_done == .Some(false) && board.pr_labels == ["bug"]
+        assert board.notify_captain == .Some(false) && board.auto_settle_on_done == .Some(false) && board.auto_pull_todo == .Some(true) && board.pr_labels == ["bug"]
         assert board.models == .Some(json.keep(models.clone())) && board.pr_label_error.is_none()
         let .Some(place) = board.rex.clone() else { assert false; return }
         assert place.value.models.is_some() && board.mission_defaults == .Some(json.keep(data.MissionDefaults { autonomy: .RunToEnd }))
         // Only a Linear board remembers whether sessions get tickets.
         assert board.create_ticket_for_sessions == (if number == ENG { .Some(false) } else { .None })
     }
-    assert board_does(mut w, .Edit { board: b(GARDEN), edits: [.CaptainInstructions(.Some(" \n")), .NotifyCaptain(true), .Icon(.None), .MissionDefaults(data.MissionDefaults {})] }) == ""
-    assert w.boards[0].value.mission_defaults.is_none() && w.boards[0].value.captain_instructions.is_none() && w.boards[0].value.notify_captain.is_none() && w.boards[0].value.icon.is_none()
+    assert board_does(mut w, .Edit { board: b(GARDEN), edits: [.CaptainInstructions(.Some(" \n")), .NotifyCaptain(true), .AutoPullTodo(false), .Icon(.None), .MissionDefaults(data.MissionDefaults {})] }) == ""
+    assert w.boards[0].value.mission_defaults.is_none() && w.boards[0].value.captain_instructions.is_none() && w.boards[0].value.notify_captain.is_none() && w.boards[0].value.auto_pull_todo.is_none() && w.boards[0].value.icon.is_none()
+    // JSON round-trip: default omitted (false), enabled serialized as autoPullTodo: true.
+    let encoded_off: str = std.json.encode<data.Board>(w.boards[0].value)
+    assert !encoded_off.contains("autoPullTodo") && std.json.decode<data.Board>(encoded_off)?.auto_pull_todo.is_none()
+    assert board_does(mut w, .Edit { board: b(GARDEN), edits: [.AutoPullTodo(true)] }) == ""
+    let encoded_on: str = std.json.encode<data.Board>(w.boards[0].value)
+    assert encoded_on.contains("\"autoPullTodo\":true") && std.json.decode<data.Board>(encoded_on)?.auto_pull_todo == .Some(true)
 }
 
 test "the yes to a repository's own commands doesn't go along to another repository" {

@@ -81,7 +81,7 @@ fn Rig.says(r: Rig) -> str { hands.says(r.w) }
 fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } {
     // What is further down or up is brought to the middle first, as with the wheel.
     let q = hands.rect(r.w, hands.find(r.w, name))
-    if r.a.s.layers.open.is_empty() && q.w > 0.0 && (q.y < 100.0 || q.y + q.h > 560.0) {
+    if r.a.s.layers.open.is_empty() && !r.a.s.has_menu() && q.w > 0.0 && (q.y < 100.0 || q.y + q.h > 560.0) {
         r.a.s.list.to(r.a.s.list.offset() + q.y - 300.0)
         r.settle()
     }

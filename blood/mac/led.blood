@@ -56,9 +56,11 @@ priv fn Window.went_on(w: Window) -> bool {
     w.led.went || !(was.on is .Nothing) && now != was
 }
 
-/// A card is also where the chat of its agent is, which is what `Window.go` opens while the agent waits, and the way there until its page is read.
+/// A card is also where the chat of its agent is, which is what `Window.go_direct` opens while the agent waits, the way there until its
+/// page is read, or Home's Power Inbox when focused on that item after a notification click.
 priv fn Window.is_at(w: Window, at: Shown) -> bool {
     let .Place(place) = at else { return false }
+    if w.side.on is .Home && w.home.screen.is_focused_on(place) { return true }
     match place {
         .Board(id) => w.side.on == .Board(id)
         .Card(id) => w.card.on == .Some(id) || w.goal == .Some(.Card(id)) || w.panel.is_on() && w.panel.left.agent_card == .Some(id)
@@ -83,7 +85,7 @@ fn Mac.led(mut a: Mac, was_laid: bool, mut cmds: ui.Cmds<Msg>) {
     if went || writes || covers || a.window.led.has_secret || a.window.sheets > 0 { a.waits_for_press(at, mut cmds) } else { a.shows_led(at, mut cmds) }
 }
 priv fn Mac.shows_led(mut a: Mac, at: Shown, mut cmds: ui.Cmds<Msg>) {
-    match at { .Place(place) => a.window.go(Opens { at: .Some(place.clone()) }), .Page(target) => a.navigate(target, mut cmds) }
+    match at { .Place(place) => a.window.go_direct(Opens { at: .Some(place.clone()) }), .Page(target) => a.navigate(target, mut cmds) }
 }
 
 priv fn Mac.waits_for_press(mut a: Mac, at: Shown, mut cmds: ui.Cmds<Msg>) {

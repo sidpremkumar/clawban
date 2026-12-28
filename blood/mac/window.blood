@@ -619,6 +619,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
             if quiet_line(w.quiet) is .Some(b) { draw_banner(b, t, mut v) }
             if w.trouble_line() is .Some(b) { draw_banner(b, t, mut v) }
             if older_line(w.before) is .Some(b) { draw_banner(b, t, mut v) }
+            if !w.diagnosing.is_open() && !w.tryit.full && w.landing() is .Some(b) { draw_banner(b, t, mut v) }
             // The panel beside a board has its own, as it stays while the board turns.
             let (fade, plain) = (w.fade.style(w.place(), v.now_ns), ui.Style {})
             let is_board = !w.diagnosing.is_open() && !w.tryit.full && !(w.side.on is .Home | .Work | .Bridge | .Pulls | .Graph | .Workshop) && !w.on_queue()

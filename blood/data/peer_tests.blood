@@ -113,7 +113,7 @@ test "the MCP server reads only what is named for it, and the app all of the res
 test "an agent gets only what a tool does" {
     let open: Vec<Command> = [
         new_board(.Rex(.Some(rex(false, false)))), due_today(.Name("Garden")),
-        board_edit(.PrLabels(["a"])), board_edit(.Still { t3: .None, models: .None }), .Board(.Delete { board: board() }),
+        board_edit(.PrLabels(["a"])), board_edit(.AutoPullTodo(true)), board_edit(.Still { t3: .None, models: .None }), .Board(.Delete { board: board() }),
         new_card(.Notes("n")), .Card(.Move { card: card(), column: column(), before: .None }),
         .Card(.Together([.Edit { card: card(), edits: [.Notes("n")] }, .Move { card: card(), column: column(), before: .None }])),
         .Board(.CreateForProject { project: NewProject { name: "Beds" }, name: "Garden", columns: [], edits: [.Name("n")] }),

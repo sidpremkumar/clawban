@@ -192,7 +192,7 @@ priv fn Rig.opens_a_pull(mut r: Rig) {
 
 test "whoever goes elsewhere themselves while a place waits isn't taken away from there, and gets there with a press" {
     let ways: [(str, Msg, sidebar.On); 18] = [
-        ("a notification", .Clicked { at: Opens { at: .Some(.Board(number(3))) } }, .Board(number(3)))
+        ("a notification", .Clicked { at: Opens { at: .Some(.Board(number(3))) } }, .Home)
         ("a link", .Link { url: "clawban://board/${number<base.of.Board>(3).text()}" }, .Board(number(3)))
         ("the sidebar", .Side { what: .Go(.Board(number(3))) }, .Board(number(3)))
         ("the menu bar", .Do { it: .PullRequests }, .Pulls)
@@ -207,9 +207,9 @@ test "whoever goes elsewhere themselves while a place waits isn't taken away fro
         ("a canvas", .Minute, .Board(number(1)))
         ("a pull request", .Minute, .Pulls)
         ("the way back from one", .Pulls { what: .Close }, .Pulls)
-        ("the board they are at", .Clicked { at: Opens { at: .Some(.Board(number(1))) } }, .Board(number(1)))
+        ("the board they are at", .Clicked { at: Opens { at: .Some(.Board(number(1))) } }, .Home)
         // It is where the agent wanted to lead them, so there is nothing more to say.
-        ("the same place", .Clicked { at: Opens { at: .Some(.Board(number(2))) } }, .Board(number(2)))
+        ("the same place", .Clicked { at: Opens { at: .Some(.Board(number(2))) } }, .Home)
         ("nothing", .Minute, .Board(number(2)))
     ]
     for (way, msg, there) in ways {

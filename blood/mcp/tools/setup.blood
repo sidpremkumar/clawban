@@ -220,6 +220,7 @@ priv fn update_board(call: Call) -> Said needs { data.Engine } fails { data.Refu
     if call.args.get_view("mate_instructions").is_some() { edits.push(.CaptainInstructions(call.text("mate_instructions")?)); changed.push("mate_instructions") }
     if call.flag("notify_mate")? is .Some(on) { edits.push(.NotifyCaptain(on)); changed.push("notify_mate") }
     if call.flag("auto_settle_on_done")? is .Some(on) { edits.push(.AutoSettleOnDone(on)); changed.push("auto_settle_on_done") }
+    if call.flag("auto_pull_todo")? is .Some(on) { edits.push(.AutoPullTodo(on)); changed.push("auto_pull_todo") }
     if changed.is_empty() { fail refused("No fields to update.") }
     // Both go whole, so not over what the user set since it was read.
     if edits.any({ edit => edit is .T3(_) | .Models(_) }) {

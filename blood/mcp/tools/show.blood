@@ -10,6 +10,7 @@ const PARENT: str = "This card is a parent: the work happens on its subtasks and
 
 @derive(std.Json) struct BoardInfo {
     id: str, name: str, kind: str, link: str, card_counts: Map<str, u64>
+    @std.Json(omit_empty: true) auto_pull_todo: Option<bool> = .None
     @std.Json(omit_empty: true) linear: Option<LinearInfo> = .None
     @std.Json(omit_empty: true) t3_project: Option<ProjectInfo> = .None
     @std.Json(omit_empty: true) rex_workspace: Option<RepoInfo> = .None
@@ -172,7 +173,7 @@ fn board_info(page: data.BoardPage) -> BoardInfo {
     let board: view data.Board = page.board
     let info: BoardInfo = BoardInfo {
         id: board.id.text(), name: board.name.clone(), kind: if board.linear.is_some() { "linear" } else { "personal" }, link: board_link(board.id)
-        card_counts: Map.new(), mate_instructions: board.captain_instructions.clone(), completed: yes(board.completed_at.is_some())
+        card_counts: Map.new(), auto_pull_todo: yes(board.auto_pull_todo ?? false), mate_instructions: board.captain_instructions.clone(), completed: yes(board.completed_at.is_some())
         pr_labels: board.pr_labels.clone(), pr_label_error: board.pr_label_error.clone()
     }
     for column in board.columns {
