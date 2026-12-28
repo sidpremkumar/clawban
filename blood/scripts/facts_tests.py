@@ -1126,23 +1126,26 @@ class Kept(unittest.TestCase):
         script = (facts.ROOT / "scripts/check.sh").read_text()
         part = script[script.index("# Only what passed whole"):script.index('echo "$(scripts/facts.py ticks) $SECONDS"')]
         self.assertIn('case "${1:-}" in --all | --release | --sanitizers | --slow) ;; *) took="$(scripts/facts.py kept take "$@")"; echo "      database: $took" ;; esac', script)
-        for args, failed, dirty, took, wants in (("--keep", 0, False, "from main's database", "      kept it"), ("--keep", 1, False, "from main's database", "      not kept: the check failed"),
-                                                 ("--keep", 0, True, "", "      not kept: what is checked out isn't committed"), ("--release", 0, False, "", ""),
+        # dirty: what isn't committed, in blood/ or a tracked file beside it.
+        for args, failed, dirty, took, wants in (("--keep", 0, "", "from main's database", "      kept it"), ("--keep", 1, "", "from main's database", "      not kept: the check failed"),
+                                                 ("--keep", 0, "blood/new", "", "      not kept: what is checked out isn't committed"),
+                                                 ("--keep", 0, "tracked", "", "      not kept: what is checked out isn't committed"), ("--release", 0, "", "", ""),
                                                  # Red from nothing: what is kept goes, and green from nothing it is kept as ever.
-                                                 ("--keep", 1, False, "from nothing: once in 20 hours", "      not kept: the check from nothing failed; thrown away"),
-                                                 ("--keep", 0, False, "from nothing: once in 20 hours", "      kept it")):
+                                                 ("--keep", 1, "", "from nothing: once in 20 hours", "      not kept: the check from nothing failed; thrown away"),
+                                                 ("--keep", 0, "", "from nothing: once in 20 hours", "      kept it")):
             with self.subTest(args=args, failed=failed, dirty=dirty, took=took), tempfile.TemporaryDirectory() as folder:
-                subprocess.run(["git", "init", "-q"], cwd=folder, check=True)
-                subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-q", "--allow-empty", "-m", "a"], cwd=folder, check=True)
-                stub = pathlib.Path(folder, "scripts/facts.py")
-                stub.parent.mkdir()
+                git = lambda *more: subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", *more], cwd=folder, check=True)
+                stub = pathlib.Path(folder, "blood/scripts/facts.py")
+                stub.parent.mkdir(parents=True)
                 stub.write_text('#!/bin/bash\n[ "$1 $2" != "kept drop" ] || { echo "thrown away"; exit; }\n[ "$1 $2" = "kept keep" ] && [ ${#3} = 40 ] && echo "kept it"\n')
                 stub.chmod(0o755)
+                pathlib.Path(folder, "tracked").write_text("a")
+                git("init", "-q")
+                git("add", "-A")
+                git("commit", "-q", "-m", "a")
                 if dirty:
-                    pathlib.Path(folder, "new").write_text("")
-                else:
-                    pathlib.Path(folder, ".gitignore").write_text("*\n")
-                done = subprocess.run(["/bin/bash", "-c", f"set -- {args}; failed={failed} took={shlex.quote(took)}\n{part}echo end $failed"], cwd=folder, capture_output=True, text=True)
+                    pathlib.Path(folder, dirty).write_text("b")
+                done = subprocess.run(["/bin/bash", "-c", f"set -- {args}; failed={failed} took={shlex.quote(took)}\n{part}echo end $failed"], cwd=pathlib.Path(folder, "blood"), capture_output=True, text=True)
                 self.assertEqual((done.stdout, done.stderr), (f"{wants}\n" * bool(wants) + f"end {failed}\n", ""))
 
 
@@ -1979,9 +1982,10 @@ class Cones(unittest.TestCase):
                                 ("blood/a/native/x.m", "a/native/x.m changed, which isn't Blood code: a test may build it, link it or read it"),
                                 ("blood/scripts/s.py", "scripts/s.py changed, which isn't Blood code: a test may build it, link it or read it"),
                                 ("project.yml", "project.yml changed, outside blood/: a test may read it"),
-                                ("blood/a/new.h", "a/new.h changed, which isn't Blood code: a test may build it, link it or read it"), ("new.txt", "new.txt changed, outside blood/: a test may read it")):
+                                ("blood/a/new.h", "a/new.h changed, which isn't Blood code: a test may build it, link it or read it"), ("new.txt", ""), ("scripts/new.sh", "scripts/new.sh changed, outside blood/: a test may read it")):
                     with self.subTest(f):
                         before = (top / f).read_text() if (top / f).exists() else None
+                        (top / f).parent.mkdir(exist_ok=True)
                         (top / f).write_text((before or "") + ("// more\n" if f.endswith(".blood") and "workspace" not in f else " " if "workspace" in f else "more\n"))
                         self.assertEqual(facts.whole_why("base", have), says)
                         (top / f).write_text(before) if before is not None else (top / f).unlink()

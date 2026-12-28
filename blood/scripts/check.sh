@@ -294,7 +294,7 @@ done
 if [ "${1:-}" = --keep ]; then
     if [ $failed != 0 ] && [[ "$took" = "from nothing: "* ]]; then echo "      not kept: the check from nothing failed; $(scripts/facts.py kept drop)"
     elif [ $failed != 0 ]; then echo "      not kept: the check failed"
-    elif [ -n "$(git status --porcelain .)" ]; then echo "      not kept: what is checked out isn't committed"
+    elif [ -n "$(git status --porcelain .)" ] || [ -n "$(git status --porcelain --untracked-files=no)" ]; then echo "      not kept: what is checked out isn't committed"
     else said="$(scripts/facts.py kept keep "$(git rev-parse HEAD)")" || failed=1; echo "      $said"; fi
 fi
 # A PR's check that passed as a whole, of what is committed: its database and cones, for main to take when main comes to have exactly this tree.
