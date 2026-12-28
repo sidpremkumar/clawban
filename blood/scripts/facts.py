@@ -1018,7 +1018,16 @@ def ran_cones(of, **match):
     return {}
 
 
-def offer(tree, at=KEPT, of=None, key=None, most_gb=KEPT_GB, free_gb=KEPT_FREE_GB, now=None):
+def taken_cones(of):
+    """main's cones, which `take` left in OF (build/db) beside the copy of its database; {} when there are none."""
+    try:
+        cones = json.loads((pathlib.Path(of) / CONES).read_text())["cones"]
+        return cones if isinstance(cones, dict) else {}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def offer(tree, at=KEPT, of=None, key=None, most_gb=KEPT_GB, free_gb=KEPT_FREE_GB, now=None, untested=False):
     """For a PR's check that passed as a whole on TREE, the tree of all of the repo: build/db's parts of KEPT_DBS, by `cp -c`, beside what is kept, for
     main to take in place of a fill of its own when it comes to have exactly that tree (adopt). With them the cones of all tests that grouped.py left,
     when it listed them. It writes nothing of what is kept itself: a PR's check that isn't merged as it was checked reaches no other check.
@@ -1037,7 +1046,8 @@ def offer(tree, at=KEPT, of=None, key=None, most_gb=KEPT_GB, free_gb=KEPT_FREE_G
         new = staged(of, have, at / "offered", key)
         try:
             (new / "tree").write_text(tree + "\n")
-            if cones := ran_cones(of, tree=tree):
+            # One that ran no test (UNTESTED: nothing changed that a test is about) offers main's cones, which hold.
+            if cones := ran_cones(of, tree=tree) or (taken_cones(of) if untested else {}):
                 (new / CONES).write_text(json.dumps({"cones": cones}))
             new.rename(at / "offered" / f"{tree[:12]}.{os.getpid()}.{int(now)}")
         except BaseException:
@@ -1119,13 +1129,15 @@ def store_cones(head, at=KEPT, of=None):
 
 
 def kept(how, *args):
-    """facts.py kept take [--keep] | kept keep HEAD | kept drop | kept offer TREE | kept adopt HEAD TREE | kept cones HEAD. What goes wrong on the way
+    """facts.py kept take [--keep] | kept keep HEAD | kept drop | kept offer TREE [--untested] | kept adopt HEAD TREE | kept cones HEAD. What goes wrong on the way
     to what is kept has a check begin from nothing; what goes wrong offering or taking an offer, or keeping cones, says so and does nothing."""
     if how == "drop":
         return drop()
     if how in ("offer", "adopt", "cones"):
         try:
-            return {"offer": offer, "adopt": adopt, "cones": store_cones}[how](*args)
+            if how == "offer":
+                return offer(*(one for one in args if one != "--untested"), untested="--untested" in args)
+            return {"adopt": adopt, "cones": store_cones}[how](*args)
         except (OSError, ValueError, subprocess.CalledProcessError) as e:
             print(f"nothing done: {e}")
             return []

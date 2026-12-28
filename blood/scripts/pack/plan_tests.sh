@@ -344,10 +344,10 @@ path="$2" filter="$4"
 case "$path" in */jobs*) id="${path#*runs/}"; id="${id%%/*}"; jq -r "$filter" "$W/jobs-$id.json" 2>/dev/null || echo '{"jobs":[]}' | jq -r "$filter" ;; *) jq -r "$filter" "$W/runs.json" ;; esac
 GH
 chmod +x "$W/bin/gh"
-gives() {  # gives RUNS JOBS-OF-20: what the watch did to a program that runs 3 s, and why
+gives() {  # gives RUNS JOBS-OF-20 [--any]: what the watch did to a program that runs 3 s, and why
     rm -f "$W"/jobs-*.json "$W/why" "$W/down"; echo "{\"workflow_runs\":$1}" >"$W/runs.json"; [ -z "${2:-}" ] || echo "{\"jobs\":$2}" >"$W/jobs-20.json"
     sleep 3 & local it=$!
-    env PATH="$W/bin:$PATH" W="$W" GITHUB_REPOSITORY=a/b GITHUB_RUN_ID=10 EVERY=1 scripts/ci-gives-way.sh $it "$W/why"
+    env PATH="$W/bin:$PATH" W="$W" GITHUB_REPOSITORY=a/b GITHUB_RUN_ID=10 EVERY=1 scripts/ci-gives-way.sh ${3:-} $it "$W/why"
     if wait $it; then echo "ran to its end $(cat "$W/why" 2>/dev/null)"; else echo "ended: $(cat "$W/why")"; fi
 }
 mine='{"id":10,"name":"Slow steps","status":"in_progress"}' release='{"id":20,"name":"Release","status":"in_progress"}' done='{"id":30,"name":"CI","status":"completed"}'
@@ -357,6 +357,10 @@ is "a check that waits for a runner: keeping ends at once" "$(gives "[$mine,$wai
 is "Release only runs: keeping goes on beside it" "$(gives "[$mine,$release]" '[{"name":"check","status":"in_progress"}]')" "ran to its end "
 is "a run in progress whose job waits for a runner: keeping ends" "$(gives "[$mine,$release]" '[{"name":"check","status":"completed"},{"name":"release","status":"queued"}]')" "ended: another run waits for a runner: 20 Release a job queued"
 is "its own run waiting counts for nothing" "$(gives "[$self]")" "ran to its end "
+# --any, for the slow steps and the sanitizers: any other run that is only running is enough, and its own still isn't.
+is "--any: Release that only runs ends it at once" "$(gives "[$mine,$release]" '[{"name":"check","status":"in_progress"}]' --any)" "ended: another run runs or waits: 20 Release in progress"
+is "  as does one that waits" "$(gives "[$mine,$waiting]" "" --any)" "ended: another run runs or waits: 40 CI queued"
+is "  but its own run, and one that is done, count for nothing" "$(gives "[$self,$done]" "" --any)" "ran to its end "
 : >"$W/down"
 is "GitHub can't be asked: keeping goes on, and asks again" "$(rm -f "$W/why"; sleep 3 & it=$!; env PATH="$W/bin:$PATH" W="$W" GITHUB_REPOSITORY=a/b GITHUB_RUN_ID=10 EVERY=1 scripts/ci-gives-way.sh $it "$W/why"; wait $it && echo "ran to its end")" "ran to its end"
 # A run that comes to wait later is seen within EVERY seconds.

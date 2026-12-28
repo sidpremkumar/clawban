@@ -1045,6 +1045,14 @@ class Kept(unittest.TestCase):
             (pr / "cones.ran.json").write_text(json.dumps(ran))
             self.assertTrue(self.said(facts.offer, tree, of=pr, now=now + n).endswith("; no cones"))
             self.assertTrue(self.said(facts.adopt, self.LATER, tree, now=now + n).endswith("for 222222222; no cones"))
+        # One that ran no test offers main's cones, which `take` left beside its copy, and only then; without those, none.
+        (pr / "cones.ran.json").unlink()
+        (pr / facts.CONES).write_text(json.dumps({"head": self.HEAD, "cones": cones}))
+        self.assertTrue(self.said(facts.offer, tree, of=pr, now=now + 3).endswith("; no cones"))
+        self.assertTrue(self.said(facts.offer, tree, of=pr, now=now + 4, untested=True).endswith("; the cones of 2 tests"))
+        self.assertTrue(self.said(facts.adopt, self.LATER, tree, now=now + 4).endswith("for 222222222; the cones of 2 tests"))
+        (pr / facts.CONES).unlink()
+        self.assertTrue(self.said(facts.offer, tree, of=pr, now=now + 5, untested=True).endswith("; no cones"))
 
     def test_the_newest_offers_stay_none_older_than_a_day_and_main_takes_the_newest(self):
         pr, tree = self.at / "pr/build/db", "c" * 40
@@ -1184,12 +1192,13 @@ class Kept(unittest.TestCase):
         # reach: a check of only what PRs taken out of its bundle reach (ci-bundle.sh) didn't pass as a whole.
         for args, failed, dirty, wants, reach in (("--base origin/main", 0, "", "      offered it", ""), ("--base origin/main", 1, "", "", ""), ("--base origin/main", 0, "blood/new", "", ""),
                                                   ("--base origin/main", 0, "beside/new", "      offered it", ""), ("--base origin/main", 0, "tracked", "", ""),
-                                                  ("--keep", 0, "", "", ""), ("", 0, "", "", ""), ("--base origin/main", 0, "", "", "abc")):
+                                                  ("--keep", 0, "", "", ""), ("", 0, "", "", ""), ("--base origin/main", 0, "", "", "abc"),
+                                                  ("--base origin/main untested", 0, "", "      offered it --untested", "")):
             with self.subTest(args=args, failed=failed, dirty=dirty, reach=reach), tempfile.TemporaryDirectory() as folder:
                 git = lambda *more: subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", *more], cwd=folder, check=True)
                 stub = pathlib.Path(folder, "blood/scripts/facts.py")
                 stub.parent.mkdir(parents=True)
-                stub.write_text('#!/bin/bash\n[ "$1 $2" = "kept offer" ] && [ ${#3} = 40 ] && [ "$3" = "$(git rev-parse \'HEAD^{tree}\')" ] && echo "offered it"\n')
+                stub.write_text('#!/bin/bash\n[ "$1 $2" = "kept offer" ] && [ ${#3} = 40 ] && [ "$3" = "$(git rev-parse \'HEAD^{tree}\')" ] && echo "offered it${4:+ $4}"\n')
                 stub.chmod(0o755)
                 pathlib.Path(folder, "tracked").write_text("a")
                 git("init", "-q")
@@ -1198,7 +1207,9 @@ class Kept(unittest.TestCase):
                 if dirty:
                     (pathlib.Path(folder) / dirty).parent.mkdir(exist_ok=True)
                     (pathlib.Path(folder) / dirty).write_text("b")
-                done = subprocess.run(["/bin/bash", "-c", f"set -- {args}; failed={failed} CLAWBAN_CHECK_REACH={reach}\n{part}echo end $failed"], cwd=pathlib.Path(folder, "blood"), capture_output=True, text=True)
+                # "untested": a check whose test step didn't run, which offers main's cones (--untested).
+                tested, args = ("false", args.removesuffix(" untested")) if args.endswith(" untested") else ("true", args)
+                done = subprocess.run(["/bin/bash", "-c", f"set -- {args}; failed={failed} CLAWBAN_CHECK_REACH={reach}; runs() {{ {tested}; }}\n{part}echo end $failed"], cwd=pathlib.Path(folder, "blood"), capture_output=True, text=True)
                 self.assertEqual((done.stdout, done.stderr), (f"{wants}\n" * bool(wants) + f"end {failed}\n", ""))
         # --cones lists and keeps the cones of what is kept, and stops before anything is chosen to run; the test step shows what grouped.py said of them.
         cones = script[script.index('if [ "${1:-}" = --cones ]; then'):script.index('chosen="$(scripts/facts.py chosen "$@")"')]

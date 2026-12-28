@@ -211,6 +211,16 @@ def main(*names):
         return 1
     if not groups:
         print("these packages have no tests of their own")
+        # A PR's check by cone offers main its database with cones all the same: main's, which hold, as it reaches no test; without those, all listed.
+        if os.environ.get("CLAWBAN_TESTS_BY", "") == "cone":
+            kept, said = kept_cones()[0], "main's, of {} tests"
+            if not kept:
+                everyone = steps([f for f in facts.files() if f.endswith("_tests.blood") and facts.owner(f, have)], have, out)
+                found = None if isinstance(everyone, str) else listed(everyone)
+                kept, said = {name: cone for one in found or [] for name, cone in one.items()}, "{} tests listed"
+            if kept:
+                leave(kept)
+            print(f"cones: {said.format(len(kept))}" if kept else "cones: none, as a cone can't be listed")
         return 0
     by, left, head, cones = os.environ.get("CLAWBAN_TESTS_BY", ""), [], "", None
     if by == "cone":
