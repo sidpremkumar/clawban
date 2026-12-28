@@ -812,3 +812,22 @@ test "viewport culling respects overscan, vertical scroll bounds, long crossing 
     let slice_pinned = cull_tree(tree, 0.0, 1.0, vp, .Some("left"))
     assert [tree.nodes[i].id.clone() for i in slice_pinned.nodes] == ["left", "mid", "near"]
 }
+
+test "embedded mode omits the unlinked T3 rail and board filter dropdown, and exposes mission_row and thread_title" {
+    let g = Graph.new(ui.key("win").child("graph"), ui.key("win").child("over"))
+    g.embedded = true
+    g.project = .Some(id(1))
+    g.look(NOW)
+    g.take(.Boards, .Boards(data.BoardsPage { boards: [make_board_row(1, "Harbour")] }))
+    let bp = make_board_page(1, "Harbour", [make_card(10, 1, "Rotate the lamps", .Running, "t-w1", .Some(20))], [data.SeatRow { seat: .Captain, status: .Some(.Running) }])
+    g.take(.Board(id(1)), .Board(bp))
+    g.take(.Missions(id(1)), .Missions(data.MissionsPage { missions: [make_mission(20, "Lighthouse", .Build, .Some("t-mate"))] }))
+    let child = data.Thread { id: tid("t-sub"), runtime: .T3, status: .Running, title: "Inspect relay", parent: .Some(tid("t-w1")) }
+    let unlinked = data.Thread { id: tid("t-other"), runtime: .T3, status: .Running, title: "Unrelated thread" }
+    g.take(.Sources(.Threads { project: .None }), .Threads([child, unlinked]))
+
+    assert g.rows.len() == 1 && g.rows[0] == .Board(id(1))
+    assert g.mission_row(id(1), id(20)) is .Some(mr) && mr.mission.title == "Lighthouse"
+    assert g.thread_title(tid("t-sub")) == "Inspect relay"
+    assert g.thread_title(tid("t-missing")) == "T3 thread"
+}
