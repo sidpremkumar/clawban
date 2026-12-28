@@ -135,10 +135,12 @@ pub struct Home {
     has_journal: bool = false
     inbox: Vec<data.InboxRow> = []
     missions: Vec<(base.Id<base.of.Board>, Vec<data.MissionRow>)> = []
-    /// Loaded CardPages, PullPages, and board-repo flags for the selected item's inline desk.
+    /// Loaded CardPages, PullPages, board-repo flags/paths, and active Workshop worlds for the inline desk.
     cards: Vec<data.CardPage> = []
     pulls: Vec<data.PullPage> = []
     board_repos: Vec<(base.Id<base.of.Board>, bool)> = []
+    board_repo_paths: Vec<(base.Id<base.of.Board>, str)> = []
+    worlds: Vec<data.WorldSummary> = []
     merge_method: data.MergeMethod = .Squash
     now: base.Moment = base.Moment { ms: 0 }
     /// Shows all that happened, not only that something did.
@@ -367,9 +369,13 @@ fn Home.has_projects(s: Home) -> bool { s.boards.boards.view_of().any({ b => !b.
 /// How much needs the user now: what the sidebar says too.
 pub fn Home.waiting(s: Home) -> u32 { s.needs.at(s.now).total }
 
-priv fn board_has_repo(b: data.Board) -> bool {
-    (b.rex is .Some(x) && !x.value.repo_path.is_empty()) || (b.t3 is .Some(x) && !x.value.workspace_root.is_empty())
+priv fn board_repo_path(b: data.Board) -> str {
+    if b.rex is .Some(x) && !x.value.repo_path.is_empty() { return x.value.repo_path.clone() }
+    if b.t3 is .Some(x) && !x.value.workspace_root.is_empty() { return x.value.workspace_root.clone() }
+    ""
 }
+
+priv fn board_has_repo(b: data.Board) -> bool { !board_repo_path(b).is_empty() }
 
 priv fn card_page_has_repo(page: Option<data.CardPage>) -> bool {
     let .Some(p) = page else { return false }
@@ -475,10 +481,35 @@ pub fn Home.try_target(s: Home, item: data.ActionItem) -> Option<TryTarget> {
     }
 }
 
+/// Active (live or booting) Workshop world already running for `target`, if any.
+pub fn Home.world_for(s: Home, target: TryTarget) -> Option<data.WorldSummary> {
+    if target.card is .Some(cid) {
+        let want_id = data.world_id_of_card(cid)
+        if s.worlds.find({ w => w.id == want_id && w.is_active() }) is .Some(w) { return .Some(w) }
+    }
+    let (repo, worktree): (str, str) = ("", "")
+    if target.card is .Some(cid) && s.card_of(cid) is .Some(cp) {
+        if cp.card.rex is .Some(x) && !x.value.repo_path.is_empty() { repo = x.value.repo_path.clone() }
+        else if cp.card.t3 is .Some(x) && !x.value.workspace_root.is_empty() { repo = x.value.workspace_root.clone() }
+        if cp.card.agent is .Some(a) && a.value.worktree_path is .Some(p) && !p.trim().is_empty() { worktree = p.trim().clone() }
+    }
+    if repo.is_empty() && target.board is .Some(bid) {
+        if s.board_repo_paths.find({ p => p.0 == bid }) is .Some(pair) { repo = pair.1.clone() }
+    }
+    if worktree.is_empty() { worktree = repo.clone() }
+    if !repo.is_empty() || !worktree.is_empty() {
+        if data.find_active_world(s.worlds, repo, worktree, target.branch) is .Some(w) { return .Some(w) }
+    }
+    if !target.branch.is_empty() && repo.is_empty() && worktree.is_empty() {
+        if s.worlds.find({ w => w.is_active() && w.branch == target.branch }) is .Some(w) { return .Some(w) }
+    }
+    .None
+}
+
 /// The pages it needs now. A board's missions are read only when something on Home is about one,
 /// and the selected item's card / pull / board repo are read lazily for the inline inspector desk.
 pub fn Home.reads(s: Home) -> Vec<data.Read> {
-    let out: Vec<data.Read> = [.NeedsYou, .Journal, .Inbox(.None)]
+    let out: Vec<data.Read> = [.NeedsYou, .Journal, .Inbox(.None), .Workshop]
     for board in s.with_missions() { out.push(.Missions(board)) }
     if s.selected_item() is .Some(item) {
         if s.card_id_of(item) is .Some(cid) {
@@ -535,9 +566,16 @@ pub fn Home.take(mut s: Home, page: data.Page) {
             return
         }
         .Board(bp) => {
-            let has = board_has_repo(bp.board)
+            let rp = board_repo_path(bp.board)
+            let has = !rp.is_empty()
             s.board_repos.retain({ one => one.0 != bp.board.id })
             s.board_repos.push((bp.board.id, has))
+            s.board_repo_paths.retain({ one => one.0 != bp.board.id })
+            if has { s.board_repo_paths.push((bp.board.id, rp)) }
+            return
+        }
+        .Own(.Workshop(ws)) => {
+            s.worlds = ws.worlds.clone()
             return
         }
         .Settings(settings) => {

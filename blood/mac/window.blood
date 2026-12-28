@@ -427,7 +427,7 @@ fn Window.read(mut w: Window) {
         if w.here() is .Some(here) && !reads.contains(.Memory(here)) { reads.push(.Memory(here)) }
         if !reads.contains(.Workshop) { reads.push(.Workshop) }
     }
-    if (w.side.on is .Workshop || w.command.bar.is_open() || w.tried().is_some()) && !reads.contains(.Workshop) { reads.push(.Workshop) }
+    if (w.side.on is .Workshop || w.side.on is .Home || w.command.bar.is_open() || w.tried().is_some() || w.workshop.has_active_worlds() || w.workshop.taking_over.is_some()) && !reads.contains(.Workshop) { reads.push(.Workshop) }
     if w.workshop.setup_card is .Some((bid, _, _)) && !reads.contains(.Board(bid)) { reads.push(.Board(bid)) }
     for one in w.setup_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     if w.picking is .Some(threads) { reads.push(threads.clone()) }

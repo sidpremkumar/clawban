@@ -219,6 +219,13 @@ pub fn WorkshopState.on_call(mut w: WorkshopState, call: data.WorkshopCall) -> (
             w.pending_orders.push(.Stop { id: id.clone() })
             (.Ok, true)
         }
+        .TouchWorlds { ids } => {
+            if !ids.is_empty() {
+                w.pending_orders.retain({ o => !(o is .TouchWorlds { .. }) })
+                w.pending_orders.push(.TouchWorlds { ids: ids.clone() })
+            }
+            (.Ok, false)
+        }
         .RecordGraphSample { id, target_id, route, method, status, timing_ms, sql, raw_body, snapshot } => {
             w.pending_orders.push(.RecordGraphSample {
                 id: id.clone(), target_id: target_id.clone(), route: route.clone(), method: method.clone()
