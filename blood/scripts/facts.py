@@ -27,6 +27,8 @@ LOCKS = pathlib.Path.home() / "Library/Caches/clawban-blood-trials"
 # a PR's results reach no other PR. Of the steps that fill a database and read it again: lint begins from a copy of check's, the sanitizers from nothing.
 KEPT = pathlib.Path.home() / "Library/Caches/clawban-blood-kept"
 KEPT_DBS = ("check", "build", "test-1", "test-2", "test-3")
+# Beside them: which group of tests each package was in when they were made, and how long each took (grouped.py PLAN and TIMES).
+BESIDE_DBS = ("groups.json", "test-times.json")
 # Beside the kept databases, of a green fill that ran all tests: each test's cone, as `blood test --list --json` names it (grouped.py). A PR's check
 # that begins from the copy runs only the tests whose cone isn't the same, unless `whole_why` says why all that it reaches run.
 CONES = "cones.json"
@@ -887,6 +889,12 @@ def take(at=KEPT, into=None, key=None, fresh_hours=None):
     try:
         whose = at / os.readlink(at / "now")
         hours = (time.time() - began(whose)) / 3600
+        # How long each package took, also for a check that begins from nothing: main's fill then splits its groups by it. The groups themselves
+        # come only with the databases that were made with them.
+        for name in BESIDE_DBS:
+            (into / name).unlink(missing_ok=True)
+        if (whose / BESIDE_DBS[1]).is_file():
+            shutil.copyfile(whose / BESIDE_DBS[1], into / BESIDE_DBS[1])
         why = ("what is kept isn't whole" if not (whose / "whole").is_file() else
                "what is kept is of another Blood or macOS" if not (whose / "key").is_file() or (whose / "key").read_text() != key else
                f"once in {fresh_hours} hours main's check begins from nothing, and what is kept began so {span(hours * 3600)} ago" if fresh_hours and hours > fresh_hours else "")
@@ -902,6 +910,8 @@ def take(at=KEPT, into=None, key=None, fresh_hours=None):
                     shutil.rmtree(into / one, ignore_errors=True)
                 print("from nothing: what is kept couldn't be copied")
                 return []
+        if (whose / BESIDE_DBS[0]).is_file():
+            shutil.copyfile(whose / BESIDE_DBS[0], into / BESIDE_DBS[0])
         head, hours = (whose / "whole").read_text().strip(), (time.time() - (whose / "whole").stat().st_mtime) / 3600
         # Its cones, for grouped.py, with the head they are of.
         (into / CONES).unlink(missing_ok=True)
@@ -934,6 +944,9 @@ def staged(of, have, into, key):
         (new / "db").mkdir()
         for name in have:
             subprocess.run(["cp", "-cRp", of / name, new / "db" / name], check=True)
+        for name in BESIDE_DBS:
+            if (of / name).is_file():
+                shutil.copyfile(of / name, new / name)
         (new / "key").write_text(key)
         (new / "fresh").write_text(f"{began(of, 'began') or int(time.time())}\n")
     except BaseException:
