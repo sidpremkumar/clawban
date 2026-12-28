@@ -42,6 +42,7 @@ priv const MENUS: str = "0|e||Clawban
 1|e|⌘K|Clawban…
 1|e|⇧⌘K|Find Agent…
 1|||-
+1||⌘F|Filter Cards
 1||⌘R|Sync with Linear
 1|e|⇧⌘,|Board Settings…
 0|e||Help
@@ -59,7 +60,7 @@ test "the menus have every command with its shortcut, and no shortcut twice" {
         assert !seen.contains(parts[2])
         seen.push(parts[2].clone())
     }
-    assert seen.len() == 24
+    assert seen.len() == 25
 }
 
 /// The flags of the item with this title, `.None` when there is none.
@@ -88,6 +89,7 @@ test "items are off when they can't do anything, and some come and go" {
         (MenuState { zoom: small }, "Make Text Smaller", .Some("")),
         (MenuState { zoom: small }, "Make Text Bigger", .Some("e")),
         (MenuState { has_yard: true }, "Shipping Yard", .Some("e")),
+        (MenuState { can_filter: true }, "Filter Cards", .Some("e")),
         (MenuState { can_sync_linear: true }, "Sync with Linear", .Some("e")),
         (MenuState { has_rex: true }, "New Agent Session or Board…", .Some("e")),
         (MenuState { has_rex: true }, "New T3 Session or Board…", .None),
@@ -106,7 +108,7 @@ test "every command of the menu bar brings the window when it is closed or can't
     let all: Vec<Command> = [
         .CheckForUpdates, .InstallUpdate, .SwitchUpdateTrack, .Settings, .NewBoard, .NewTask, .ImportSession, .NewCard, .ImportLinearIssue,
         .TextBigger, .TextSmaller, .TextActual, .Theme { at: .None }, .Theme { at: .Some(0) }, .Look { mode: .System }, .Look { mode: .Dark }, .Look { mode: .Light },
-        .ToggleSidebar, .Back, .Forward, .ToggleBridge, .Home, .Work, .PullRequests, .Graph, .ToggleShippingYard, .ToggleWorkshop, .TogglePinMode, .Clawban, .FindAgent, .SyncLinear, .BoardSettings, .GettingStarted, .Diagnostics,
+        .ToggleSidebar, .Back, .Forward, .ToggleBridge, .Home, .Work, .PullRequests, .Graph, .ToggleShippingYard, .ToggleWorkshop, .TogglePinMode, .Clawban, .FindAgent, .Filter, .SyncLinear, .BoardSettings, .GettingStarted, .Diagnostics,
     ]
     // One that is new in the menus has to be here too.
     let rows: Vec<Vec<str>> = [row.split("\t") for row in menu_bar(MenuState { can_update: true, has_update: true }).lines().split("\n")]

@@ -250,7 +250,7 @@ fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
     // It says itself what has to close, as it also closes.
     if it is .Clawban { return a.open_bar(mut cmds) }
     // How things look can be seen beside it.
-    if !(it is .TextBigger | .TextSmaller | .TextActual | .Theme { .. } | .Look { .. }) { a.leaves_bar(mut cmds) }
+    if !(it is .TextBigger | .TextSmaller | .TextActual | .Theme { .. } | .Look { .. } | .Filter) { a.leaves_bar(mut cmds) }
     if !it.keeps_prefs() {
         a.leave_prefs(mut cmds)
         // What is opened now would be under a sheet with changes in it.
@@ -284,6 +284,7 @@ fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
         .PullRequests => return if a.window.has_panes() { a.on_workshop(.FocusPane { index: 2 }, mut cmds) } else { a.goes(.Reviews(.None), mut cmds) }
         .Graph => return a.goes(.Graph, mut cmds)
         .ToggleShippingYard => return a.window.turn_yard()
+        .Filter => return a.focus_filter(mut cmds)
         .SyncLinear => return a.sync(mut cmds)
         .CheckForUpdates | .InstallUpdate | .SwitchUpdateTrack => return a.update_from_menu(it)
         .NewTask => return a.make(false, "", mut cmds)
@@ -329,7 +330,7 @@ impl shell.App<Win, Msg> for Mac {
     fn menus(a: Self) -> shell.Menu<Msg> {
         // Of the board on show, so that one has to be linked.
         let linked: bool = a.window.board() is .Some(row) && row.linear
-        let state = MenuState { can_sync_linear: linked && a.window.side.can_sync, has_rex: a.window.cards.runtime == .Rex, has_yard: a.window.may_have_yard(), can_update: a.window.updating.its.is_on, has_update: a.window.updating.waiting().is_some(), ..a.menu.clone() }
+        let state = MenuState { can_filter: a.window.can_filter(), can_sync_linear: linked && a.window.side.can_sync, has_rex: a.window.cards.runtime == .Rex, has_yard: a.window.may_have_yard(), can_update: a.window.updating.its.is_on, has_update: a.window.updating.waiting().is_some(), ..a.menu.clone() }
         a.window.set_themes(mut state)
         menu_bar(state)
     }

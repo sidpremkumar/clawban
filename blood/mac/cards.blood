@@ -81,6 +81,15 @@ fn Mac.new_card(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     if a.window.page is .None { a.show(kit.Toast { mood: .Info, title: "Open a board first.", key: "later" }, mut cmds) } else { a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.new_card(mut asked) } }
 }
 
+/// Whether the board's cards are on show with a filter field in the toolbar.
+fn Window.can_filter(w: Window) -> bool { w.page.is_some() && w.has_cards() && !w.diagnosing.is_open() && !w.tryit.full && !w.is_own() && !w.is_asked() }
+
+/// From the menu bar (⌘F). Moves the keyboard to the board's filter field.
+fn Mac.focus_filter(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    if !a.window.can_filter() { return }
+    a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.focus_filter(mut asked) }
+}
+
 /// From the menu bar. The board's screen shows that it goes on and starts no second one, but it may not have its page yet.
 fn Mac.sync(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     if a.window.page is .Some(_) { a.on_cards(.Option(.Sync), mut cmds) } else if a.window.board() is .Some(row) { a.window.act(.Board(.Sync { board: row.id })) }

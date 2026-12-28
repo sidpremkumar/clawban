@@ -300,6 +300,13 @@ pub fn Screen.take_keys(mut s: Screen, mut cmds: ui.Cmds<In>) {
     kit.hand_on(mut cmds, { move what => In.Board(move what) }) { mut asked => s.board.take_keys(mut asked) }
 }
 
+/// Closes what lies over the board and moves the keyboard to the toolbar's filter.
+pub fn Screen.focus_filter(mut s: Screen, mut cmds: ui.Cmds<In>) {
+    if s.page.is_none() { return }
+    s.put_down(mut cmds)
+    s.bar.focus_filter(mut cmds)
+}
+
 priv fn Screen.finds(mut s: Screen, id: str, mut cmds: ui.Cmds<In>) -> bool {
     let found = false
     kit.hand_on(mut cmds, { move what => In.Board(move what) }) { mut asked => found = s.board.show_card(id, mut asked) }
