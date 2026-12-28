@@ -11,8 +11,9 @@
 # The slow steps run side by side, each with a database of its own, which stays for the next time.
 # A PR's check and --keep begin from a copy of main's kept database where there is one (`take` in facts.py), and write nothing there. --keep is
 # main's own run after a release (slow.yml): check, the build and all tests, and when they pass, what they leave is kept for the next checks. The
-# release check, whose build goes to every copy, the daily run and the slow steps begin from nothing: a test that was reused where it shouldn't have
-# been runs there within a day.
+# release check, the daily run and the slow steps begin from nothing, but the release check leaves out what a green PR's check proved for the same
+# tree, and that check may have begun from a copy (proofs.py). The beta itself publish.sh builds, from nothing. A test that was reused where it
+# shouldn't have been runs within a day in the daily run.
 # It opens no window and takes no focus; scripts/drive/play.sh is for that.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
