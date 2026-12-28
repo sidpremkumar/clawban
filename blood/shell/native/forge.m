@@ -10,6 +10,7 @@ typedef struct {
     simd_float4 accent;
     simd_float4 ink;
     simd_float2 tilt;
+    float disc_scale;
     float peak_scale;
     float ring_reveal;
     float ring_rot;
@@ -34,6 +35,7 @@ struct ForgeLook {
     float4 accent;
     float4 ink;
     float2 tilt;
+    float disc_scale;
     float peak_scale;
     float ring_reveal;
     float ring_rot;
@@ -116,12 +118,14 @@ static float spark_rays(float2 p, float progress) {
 }
 
 static float4 forge_sample(constant ForgeLook &l, float2 pt) {
-    float aa = max(l.pixel * 1.15, 0.006);
+    float inv_scale = 1.0 / max(l.disc_scale, 0.25);
+    float aa = max(l.pixel * 1.15, 0.006) * inv_scale;
 
-    // Subtle perspective projection of the glass plate during arrival (settles flat to identity at rest).
+    // Subtle perspective projection and GPU-side entrance pop-in of the glass plate during arrival (settles flat at rest).
     float2 tilt = l.tilt;
     float2 p = pt / (1.0 + dot(pt, tilt) * 0.36);
     p += tilt * dot(p, tilt) * 0.42;
+    p *= inv_scale;
 
     float r = length(p);
     float3 c = float3(0.0);
@@ -308,6 +312,7 @@ static ForgeLook forge_pose(double ceremony_t, double live_t, bool live, uint32_
     if (ceremony_t >= 0.0 && ceremony_t < CEREMONY) {
         double t = ceremony_t;
         double settle = 1.0 - simd_smoothstep(0.88, CEREMONY, t);
+        f.disc_scale = (float)(1.0 - 0.14 * exp(-7.0 * t) * cos(7.5 * t) * settle);
         f.tilt = (simd_float2){
             (float)(-0.18 * exp(-4.8 * t) * cos(6.2 * t) * settle),
             (float)(0.24 * exp(-4.5 * t) * cos(5.4 * t) * settle),
@@ -337,6 +342,7 @@ static ForgeLook forge_pose(double ceremony_t, double live_t, bool live, uint32_
         f.glint_angle = (float)(M_PI_2 - 2.0 * M_PI * (1.0 - pow(1.0 - gp, 2.2)));
         f.glint_amp = (float)sin(M_PI * gp);
     } else {
+        f.disc_scale = 1.0f;
         f.peak_scale = 1.0f;
         f.ring_reveal = 1.0f;
         if (live) {

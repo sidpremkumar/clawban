@@ -773,3 +773,42 @@ test "Hybrid away trigger opens Catch-Up at 30m Mac idle or 2h Clawban idle, not
     // 2h Clawban untouched while active elsewhere -> opens Catch-Up!
     assert a.s.enter_hybrid(base.Span.minutes(0), APP_IDLE) && a.s.is_open
 }
+
+test "Forge Mark surface stays fixed-size with exact clear_seq across home-calm spring frames" {
+    let a = triage()
+    let (scene, sh) = (ui.Scene.open<In>(8192, 1000.0, 900.0), ui.Window.headless(.Dark))
+    scene.prefer(.Full)
+    let t0: u64 = 1_000_000_000
+    scene.rebase_clock(t0)
+    // First frame with active Needs-You items (home-calm spring starts at 0.0).
+    for _ in 0..4 {
+        scene.invalidate()
+        let _ = scene.step_outline(a, mut sh, ui.OutlineText {})
+        if !a.s.measured(scene) { break }
+    }
+    // Clear all Needs-You items -> home-calm animates 0 -> 1 and clear_seq becomes 1.
+    a.s.take(.Own(.NeedsYou(data.NeedsYouPage {})))
+    scene.invalidate()
+    assert a.s.clear_seq == 1
+    let forge_slot = kit.moving_slot(.ForgeLive, .Live)
+    let forge_idle_slot = kit.moving_slot(.Forge, .Spark)
+    let checked: u64 = 0
+    for step in [0u64, 16, 48, 120, 260, 500, 900] {
+        let now = t0 + step * 1_000_000
+        scene.input(mut a, .Tick { now_ns: now })
+        for _ in 0..4 {
+            let _ = scene.step_outline(a, mut sh, ui.OutlineText {})
+            if !a.s.measured(scene) { break }
+            scene.invalidate()
+        }
+        let found: Option<ui.engine.SurfacePlacement> = .None
+        for surf in scene.surfaces() {
+            if surf.slot_id == forge_slot || surf.slot_id == forge_idle_slot { found = .Some(surf) }
+        }
+        let .Some(mark) = found else { assert false; return }
+        // Must never scale the Metal surface bounds or corrupt clear_seq encoded in radii.tl.
+        assert mark.visible && mark.rect.w == 76.0 && mark.rect.h == 76.0 && mark.radii.tl == 1.0
+        checked += 1
+    }
+    assert checked == 7
+}

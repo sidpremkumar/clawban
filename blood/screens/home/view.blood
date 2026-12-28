@@ -244,8 +244,6 @@ priv fn draw_more(mut v: ui.View<In>, s: Home, label: str, look: kit.ButtonLook,
 priv fn draw_cleared(mut v: ui.View<In>, s: Home, calm: f32, t: kit.Theme) {
     let going = s.going().len()
     let settled = calm >= 0.999 && calm <= 1.001
-    let p_mark = if settled { 1.0 } else { stage(calm, 0.0, 0.65) }
-    let mark_scale = if settled { 1.0 } else { 0.86 + 0.14 * calm }
     let p_title = if settled { 1.0 } else { stage(calm, 0.12, 0.76) }
     let p_sub = if settled { 1.0 } else { stage(calm, 0.24, 0.88) }
     let p_foot = if settled { 1.0 } else { stage(calm, 0.36, 1.0) }
@@ -257,7 +255,7 @@ priv fn draw_cleared(mut v: ui.View<In>, s: Home, calm: f32, t: kit.Theme) {
     if compact {
         v.col("whole", ui.Box { w: .Fill, align: .Start, gap: 10.0, pad: ui.Insets.xy(INSIDE, 14.0) }) { mut v =>
             v.row("top", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
-                v.stack("mark-wrap", ui.Box { w: .Hug, h: .Hug, style: v.style(ui.Style { opacity: std.num.max(0.01, p_mark), scale: mark_scale }) }) { mut v =>
+                v.stack("mark-wrap", ui.Box { w: .Hug, h: .Hug }) { mut v =>
                     kit.forge_mark(mut v, "mark", mark_side, going > 0, t, s.clear_seq)
                 }
                 v.col("words", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
@@ -273,7 +271,9 @@ priv fn draw_cleared(mut v: ui.View<In>, s: Home, calm: f32, t: kit.Theme) {
         return
     }
     v.row("whole", ui.Box { max_w: WHOLE, align: .Center, gap: 20.0, pad: ui.Insets.xy(INSIDE, 20.0) }) { mut v =>
-        v.stack("mark-wrap", ui.Box { w: .Hug, h: .Hug, style: v.style(ui.Style { opacity: std.num.max(0.01, p_mark), scale: mark_scale }) }) { mut v =>
+        // Keep the native Metal slot unscaled so its CAMetalLayer never reallocates mid-spring and clear_seq isn't scaled.
+        // Entrance pop-in scaling runs inside Metal (`shell/native/forge.m`).
+        v.stack("mark-wrap", ui.Box { w: .Hug, h: .Hug }) { mut v =>
             kit.forge_mark(mut v, "mark", mark_side, going > 0, t, s.clear_seq)
         }
         v.col("words", ui.Box { gap: 5.0 }) { mut v =>
