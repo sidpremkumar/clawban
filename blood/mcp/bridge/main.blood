@@ -3,6 +3,7 @@ namespace mcp.bridge
 
 /// More than a call may have.
 const MOST_LINE: u64 = 16_777_216
+const TOO_LONG: str = "clawban-mcp: it ends, because a message was longer than ${MOST_LINE / 1_048_576} MiB. That is more than a call may have. Nothing of it was done."
 
 layer Opened: Opens needs { std.sys.Process } {
     fn open(args: [str]) -> bool {
@@ -29,14 +30,13 @@ priv fn run() -> u8 needs { World, std.sys.Env, std.sys.Process, std.sys.Stdio }
     }
     let finder: Finder = Finder.new(env, std.sys.Process.self_path() ?? "") catch { Trouble { why, .. } => { std.sys.Stdio.eprintln("clawban-mcp: $why"); return 1 } }
     let bridge: Bridge = Bridge { app: App { finder, patience: Patience {} }, context: context(env) }
-    bridge.serve()
-    0
+    if bridge.serve() { 0 } else { 1 }
 }
 priv fn told(name: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? "" }
 priv fn is_written(text: str) -> bool needs { std.sys.Stdio } { (try std.sys.Stdio.write_out(std.bytes.of_str(text))).is_ok() }
 
-/// Until the client is gone.
-fn Bridge.serve(mut b: Bridge) needs { World, std.sys.Stdio } {
+/// Until the client is gone. False when it ends before that, over a line that is too long, and then it has said so.
+fn Bridge.serve(mut b: Bridge) -> bool needs { World, std.sys.Stdio } {
     let (input, searched): (std.bytes.Bytes, u64) = (std.bytes.Bytes.new(), 0)
     loop {
         let end: u64 = std.bytes.find_byte(input.view_of(), searched, input.len(), '\n')
@@ -44,10 +44,11 @@ fn Bridge.serve(mut b: Bridge) needs { World, std.sys.Stdio } {
             let line: str = std.text.from_utf8_lossy(input.view_of()[..end])
             input.consume(end + 1)
             searched = 0
-            for answer in b.answers(line) { if !is_written("$answer\n") { return } }
+            for answer in b.answers(line) { if !is_written("$answer\n") { return true } }
             continue
         }
         searched = input.len()
-        if input.len() > MOST_LINE || (std.sys.Stdio.read_in_max(mut input, 65_536) ?? 0) == 0 { return }
+        if input.len() > MOST_LINE { std.sys.Stdio.eprintln(TOO_LONG); return false }
+        if (std.sys.Stdio.read_in_max(mut input, 65_536) ?? 0) == 0 { return true }
     }
 }
