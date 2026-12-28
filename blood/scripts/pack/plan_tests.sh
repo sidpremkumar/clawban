@@ -317,7 +317,7 @@ is "  one that no run took for 7 days goes" "$(ls "$shared" | grep -cE '^blood-0
 is "  and the one taken stays" "$(ls "$shared" | grep -c '^blood-[0-9a-f]*\.done$')" "1"
 # Old, but one that a run holds at this moment stays.
 mkdir "$shared/blood-1111111111111111" && : >"$shared/blood-1111111111111111.done" && : >"$shared/blood-1111111111111111.using" && touch -t 202001010000 "$shared/blood-1111111111111111.done" || exit 1
-python3 -c 'import fcntl, os, sys, time; held = os.open(sys.argv[1], os.O_RDWR); fcntl.flock(held, fcntl.LOCK_SH); print("held", flush=True); time.sleep(8)' "$shared/blood-1111111111111111.using" >"$T/holds" & holder=$!
+lockf -k "$shared/blood-1111111111111111.using" /bin/bash -c 'echo held; sleep 8' >"$T/holds" & holder=$!
 for ((i = 0; i < 50; i++)); do grep -qs held "$T/holds" && break; sleep 0.1; done
 (cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder1" CLAWBAN_BLOODS="$shared" scripts/ci-bundle.sh --slow >>"$B/log" 2>&1)
 is "  an old one that a run holds stays" "$(ls "$shared" | grep -cE '^blood-1+(\.done)?$')" "2"
