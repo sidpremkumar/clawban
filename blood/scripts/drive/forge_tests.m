@@ -52,9 +52,12 @@ static void looks(void) {
     enum { SIDE = 160 };
     // Tone.Spark = 34, Tone.Live = 35.
     ForgeLook rest_dark = forge_pose(CEREMONY, 0, false, 34, true, 120, FORGE_REACH, 2);
+    ForgeLook start_dark = forge_pose(0.01, 0, false, 34, true, 120, FORGE_REACH, 2);
     ForgeLook mid_dark  = forge_pose(0.32, 0, false, 34, true, 120, FORGE_REACH, 2);
     ForgeLook rest_live = forge_pose(CEREMONY, 1.2, true, 35, true, 120, FORGE_REACH, 2);
     ForgeLook rest_light = forge_pose(CEREMONY, 0, false, 34, false, 120, FORGE_REACH, 2);
+
+    see(start_dark.disc_scale < 0.95f && fabsf(rest_dark.disc_scale - 1.0f) < 0.001f, @"ceremony scales the glass disc inside Metal and settles at 1.0");
 
     NSData *a = drawn(rest_dark, SIDE);
     NSData *b = drawn(mid_dark, SIDE);
@@ -128,10 +131,15 @@ static void moves(void) {
         see([one isKindOfClass:ShellForge.class] && shell_avatar_moves() == 0 && shell_avatar_frames() == 1, @"cold open (seq 0) draws one picture and moves nothing");
         see(!one.accessibilityElement, @"VoiceOver skips the decorative Forge Mark");
 
-        // 2. Advancing to seq = 1 starts the 60fps ceremony and stops cleanly after CEREMONY seconds.
+        // 2. Advancing to seq = 1 starts the 60fps ceremony immediately (not capped at 30fps) and stops cleanly after CEREMONY seconds.
         at.radius = 1;
         shell_slots_lay(window.contentView, &at, 1);
-        see(shell_avatar_moves() == 1 && one->_ceremonyAt < CEREMONY, @"advancing ceremony seq starts the optical transition");
+        CADisplayLink *initial_link = [one valueForKey:@"_link"];
+        see(shell_avatar_moves() == 1 && one->_ceremonyAt < CEREMONY && initial_link.preferredFrameRateRange.preferred == CEREMONY_RATE, @"advancing ceremony seq starts the optical transition at 60fps");
+        // Repeated fixed-size layout passes during the ceremony do zero redundant synchronous draws and keep the same display link.
+        uint64_t before_relayout = shell_avatar_frames();
+        for (int i = 0; i < 10; i++) shell_slots_lay(window.contentView, &at, 1);
+        see(shell_avatar_frames() == before_relayout && [one valueForKey:@"_link"] == initial_link, @"steady-size relayouts during ceremony do not stall or recreate CADisplayLink");
         ForgeFrames *link = [ForgeFrames new];
         double now = CACurrentMediaTime(), took = 0;
         while (!link.paused && took < 3.0) {

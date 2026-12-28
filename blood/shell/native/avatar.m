@@ -249,18 +249,30 @@ static id<MTLRenderPipelineState> made(id<MTLDevice> device, NSString *text, NSS
     if (!by) NSLog(@"clawban: the %@ can't be drawn: %@", name, why.localizedDescription);
     return by;
 }
-// The captain first, for the crew comes after it, and the medallions last.
+// Compile all four Metal actor pipelines concurrently so the Home Forge Mark never waits behind unused shaders.
 static void make(void) {
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     id<MTLCommandQueue> queue = [device newCommandQueue];
-    id<MTLRenderPipelineState> avatar = made(device, SHADER, @"avatar");
-    dispatch_async(dispatch_get_main_queue(), ^{ g_queue = queue, g_drawn_by = avatar, [NSNotificationCenter.defaultCenter postNotificationName:MADE object:nil]; });
-    id<MTLRenderPipelineState> crew = made(device, SHELL_CREW, @"crew");
-    dispatch_async(dispatch_get_main_queue(), ^{ g_crew_by = crew, [NSNotificationCenter.defaultCenter postNotificationName:MADE object:nil]; });
-    id<MTLRenderPipelineState> medallion = made(device, SHELL_MEDALLION, @"medallion");
-    dispatch_async(dispatch_get_main_queue(), ^{ g_medallion_by = medallion, [NSNotificationCenter.defaultCenter postNotificationName:MADE object:nil]; });
-    id<MTLRenderPipelineState> forge = made(device, SHELL_FORGE, @"forge");
-    dispatch_async(dispatch_get_main_queue(), ^{ g_forge_by = forge, [NSNotificationCenter.defaultCenter postNotificationName:MADE object:nil]; });
+    dispatch_async(dispatch_get_main_queue(), ^{ g_queue = queue; });
+    dispatch_queue_t pool = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+    dispatch_group_t group = dispatch_group_create();
+    dispatch_group_async(group, pool, ^{ @autoreleasepool {
+        id<MTLRenderPipelineState> forge = made(device, SHELL_FORGE, @"forge");
+        dispatch_async(dispatch_get_main_queue(), ^{ g_queue = queue, g_forge_by = forge, [NSNotificationCenter.defaultCenter postNotificationName:MADE object:nil]; });
+    } });
+    dispatch_group_async(group, pool, ^{ @autoreleasepool {
+        id<MTLRenderPipelineState> avatar = made(device, SHADER, @"avatar");
+        dispatch_async(dispatch_get_main_queue(), ^{ g_queue = queue, g_drawn_by = avatar, [NSNotificationCenter.defaultCenter postNotificationName:MADE object:nil]; });
+    } });
+    dispatch_group_async(group, pool, ^{ @autoreleasepool {
+        id<MTLRenderPipelineState> crew = made(device, SHELL_CREW, @"crew");
+        dispatch_async(dispatch_get_main_queue(), ^{ g_queue = queue, g_crew_by = crew, [NSNotificationCenter.defaultCenter postNotificationName:MADE object:nil]; });
+    } });
+    dispatch_group_async(group, pool, ^{ @autoreleasepool {
+        id<MTLRenderPipelineState> medallion = made(device, SHELL_MEDALLION, @"medallion");
+        dispatch_async(dispatch_get_main_queue(), ^{ g_queue = queue, g_medallion_by = medallion, [NSNotificationCenter.defaultCenter postNotificationName:MADE object:nil]; });
+    } });
+    dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
 }
 // Off the main thread: macOS takes a moment to make a program for the GPU of the text above. The user waits for it, before an empty place.
 void shell_actors_warm(void) {
@@ -450,7 +462,7 @@ uint64_t shell_avatar_frames(void) { return g_frames; }
     if (isinf([self restsAt:now rate:&rate])) return;
     _link = [self displayLinkWithTarget:self selector:@selector(tick:)];
     [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-    [self pace:30];
+    [self pace:rate];
     g_moving++;
 }
 - (void)rest {
