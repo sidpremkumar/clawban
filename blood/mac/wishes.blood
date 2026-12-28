@@ -3,7 +3,14 @@
 namespace mac
 
 /// What a click on a notification brings back: a place in Clawban, and the words that say there why. Nothing else.
-@derive(std.Json, Eq) pub struct Opens { pub at: Option<data.Place> = .None, pub board: Option<base.Id<base.of.Board>> = .None, pub title: str = "", pub who: str = "" }
+@derive(std.Json, Eq) pub struct Opens {
+    pub at: Option<data.Place> = .None
+    pub board: Option<base.Id<base.of.Board>> = .None
+    pub title: str = ""
+    pub who: str = ""
+    @std.Json(omit_empty: true) pub item: str = ""
+    @std.Json(omit_empty: true) pub body: str = ""
+}
 
 /// Whether the window's thread does it by itself. To open something is for [[Window.opens]], to draw a canvas for [[Window.drawings_take]], and the other wishes are still refused.
 fn is_ours(wish: data.Wish) -> bool { wish is .Notify { .. } | .Clear { .. } | .Badge(_) | .ComeForward(_) | .Navigate(_) }
@@ -15,8 +22,10 @@ fn gets_out(wish: data.Wish, is_held: bool) -> bool { !(is_held && wish is .Noti
 /// Only on the main thread.
 fn carry_out(wish: data.Wish) needs { shell.Notices } {
     match wish {
-        .Notify { id, title, text, at, board, sound } =>
-            shell.post_notice([id.clone(), title.clone(), text.clone(), if board is .Some(on) { on.text() } else { "" }, std.json.encode<Opens>(opens_of(title, text, at, board))], sound)
+        .Notify { id, title, text, at, board, sound } => {
+            let item = if id.starts_with("inbox-") { id["inbox-".len()..].clone() } else { "" }
+            shell.post_notice([id.clone(), title.clone(), text.clone(), if board is .Some(on) { on.text() } else { "" }, std.json.encode<Opens>(opens_of(title, text, at, board, item))], sound)
+        }
         .Clear { ids } => shell.take_back(ids)
         .Badge(count) => shell.Notices.badge(count.to_u64())
         // The Mac's own alert sound for each of them.
