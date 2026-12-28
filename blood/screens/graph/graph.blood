@@ -19,6 +19,15 @@ const PAN_THRESHOLD: f32 = 4.0
     LinkThread { thread: base.TextId<base.of.Thread> }
 }
 
+/// Pointer cursor requested by the Graph canvas.
+@derive(Copy, Eq, Show) pub enum CanvasCursor {
+    Default
+    /// Open hand cursor while hovering over a pannable canvas surface.
+    Grab
+    /// Closed hand cursor while actively dragging/panning the canvas.
+    Grabbing
+}
+
 /// One destination option inside the "Link to Card / Board" menu for an unlinked T3 thread.
 @derive(Eq) pub struct LinkChoice {
     pub label: str
@@ -51,6 +60,7 @@ pub enum In {
     PanMove { x: f32, y: f32 }
     PanEnd
     PanCancel
+    CanvasHover(bool)
     Scope { pick: kit.Pick }
     Layer { what: kit.LayerIn }
     FilterProject { what: kit.MenuIn }
@@ -155,6 +165,7 @@ pub struct Graph {
     list: kit.Scroll
     board_pans: Vec<BoardPan> = []
     panning: Option<PanState> = .None
+    canvas_hovered: bool = false
     layers: kit.Layers = kit.Layers.new()
     open_menu: OpenMenu = .None
     link_choices: Vec<LinkChoice> = []
@@ -169,6 +180,15 @@ pub fn Graph.new(at: ui.Id, over: ui.Id) -> Graph {
 /// Active node id driving lineage highlight: hovered takes precedence over selected.
 pub fn Graph.active_node(s: Graph) -> Option<str> {
     if s.hovered.is_some() { s.hovered.clone() } else { s.selected.clone() }
+}
+
+/// Pointer cursor requested by the Graph canvas:
+/// `Grabbing` (closed hand) while actively panning, `Grab` (open hand) while hovering empty canvas, `Default` everywhere else.
+pub fn Graph.cursor(s: Graph) -> CanvasCursor {
+    if !s.is_shown || !s.has_boards || s.rows.is_empty() || !s.layers.open.is_empty() { return .Default }
+    if s.panning is .Some(pan) && (pan.node.is_none() || pan.has_dragged) { return .Grabbing }
+    if s.canvas_hovered && s.hovered.is_none() { return .Grab }
+    .Default
 }
 
 /// Open boards eligible for the Graph view.
@@ -283,7 +303,10 @@ pub fn Graph.look(mut s: Graph, now: base.Moment, is_shown: bool = true) {
     if s.now.ms / 60_000 != now.ms / 60_000 { s.is_stale = true }
     s.now = now
     s.is_shown = is_shown
-    if !is_shown { s.panning = .None }
+    if !is_shown {
+        s.panning = .None
+        s.canvas_hovered = false
+    }
     if s.is_shown && s.is_stale { s.rebuild() }
 }
 
@@ -460,6 +483,7 @@ priv fn Graph.rebuild(mut s: Graph) {
         }
     }
     s.rows = rows
+    if s.rows.is_empty() { s.canvas_hovered = false }
     let anchor = s.list.first()
     s.list.refill(sizes, anchor)
 
@@ -554,6 +578,7 @@ pub fn Graph.on(mut s: Graph, move input: In, mut cmds: ui.Cmds<In>) {
         }
         .PanStart { board, x, y, node } => {
             if !std.f32.is_finite(x) || !std.f32.is_finite(y) { return }
+            if node.is_none() { s.canvas_hovered = true }
             let start_scroll_x = if s.board_pans.find({ one => one.board == board }) is .Some(bp) { bp.scroll.offset() } else { 0.0 }
             s.panning = .Some(PanState {
                 board
@@ -587,7 +612,11 @@ pub fn Graph.on(mut s: Graph, move input: In, mut cmds: ui.Cmds<In>) {
                 s.open_node(id)
             }
         }
-        .PanCancel => s.panning = .None
+        .PanCancel => {
+            s.panning = .None
+            s.canvas_hovered = false
+        }
+        .CanvasHover(on) => if s.canvas_hovered != on { s.canvas_hovered = on }
         .Scope { pick } => {
             let next: Scope = if pick.ix == 0 { .ActiveOnly } else { .IncludeDone }
             if next != s.scope {
@@ -622,9 +651,12 @@ pub fn Graph.on(mut s: Graph, move input: In, mut cmds: ui.Cmds<In>) {
                 s.rebuild()
             }
         }
-        .Hover(id) => if s.hovered != id {
-            s.hovered = id
-            s.sync_lineage(false)
+        .Hover(id) => {
+            if id.is_some() { s.canvas_hovered = false }
+            if s.hovered != id {
+                s.hovered = id
+                s.sync_lineage(false)
+            }
         }
         .Select(id) => if s.selected != id {
             s.selected = id

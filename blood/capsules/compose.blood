@@ -1,0 +1,166 @@
+/// `process-compose.yaml` as a boot recipe, so that one file starts a repository in Workshop and with `process-compose up`.
+///
+/// The process named `web` is the page Workshop opens. A process with an `http_get` readiness probe is a server, any other one runs to
+/// its end. Workshop picks every server's port, so a probe asks on `${STEP_<NAME>_PORT:-<default>}`, never on a fixed one.
+/// What Workshop would do differently is refused by name, so that both ways of starting stay the same.
+namespace capsules
+
+pub const COMPOSE_FILES: [str; 2] = ["process-compose.yaml", "process-compose.yml"]
+const PAGE_PROCESS: str = "web"
+/// What process-compose takes when a probe doesn't say.
+const PROBE_PERIOD_SECS: u64 = 10
+const PROBE_FAILURES: u64 = 3
+/// More than a day for one probe is a slip, and sums of it can't run over.
+const MAX_PROBE_NUMBER: u64 = 86_400
+
+priv struct ComposeError { why: str }
+priv fn no(why: str) -> ComposeError { ComposeError { why: why.clone() } }
+
+/// The steps of the `process-compose.yaml` in `text`. `.None` when it has no process `web`: then it starts something else, such as a database.
+pub fn compose_steps(text: str) -> Result<Option<Vec<data.BootStep>>, str> {
+    let root = match (try parse_yaml(text)) {
+        .Ok(whole) => whole
+        // A file that can't be read is only ours to complain about when it seems to have our process.
+        .Err(e) => return if text.lines().any({ l => l.trim().starts_with("$PAGE_PROCESS:") }) { .Err("line ${e.line} ${e.why}") } else { .Ok(.None) }
+    }
+    let .Some(.Map(processes)) = root.field("processes") else { return .Ok(.None) }
+    if !processes.any({ p => p.key == PAGE_PROCESS }) { return .Ok(.None) }
+    match (try steps_of(root, processes)) { .Ok(steps) => .Ok(.Some(steps)), .Err(e) => .Err(e.why) }
+}
+
+priv fn steps_of(root: Yaml, processes: Vec<YamlField>) -> Vec<data.BootStep> fails { ComposeError } {
+    only_keys(root, "The file", ["version", "name", "is_strict", "environment", "processes", "log_level", "log_location", "log_length", "log_configuration"])?
+    let shared = env_of(root, "The file")?
+    let steps: Vec<data.BootStep> = []
+    for p in processes { steps.push(step_of(p, processes, shared)?) }
+    steps
+}
+
+priv fn is_server(process: Yaml) -> bool { process.field("readiness_probe").is_some() }
+
+priv fn step_of(p: YamlField, processes: Vec<YamlField>, shared: Vec<data.EnvVar>) -> data.BootStep fails { ComposeError } {
+    let (name, who) = (p.key.clone(), "Process '${p.key}'")
+    only_keys(p.value, who, [
+        "command", "description", "working_dir", "environment", "env_file", "is_dotenv_disabled", "depends_on", "readiness_probe", "availability", "shutdown"
+        "namespace", "log_location", "log_configuration"
+    ])?
+    let command = with_ports(text_of(p.value, "command", who)?.trim(), who)?
+    if command.is_empty() { fail no("$who has no command.") }
+    let has_probe = is_server(p.value)
+    if !has_probe && name == PAGE_PROCESS { fail no("$who is the page Workshop opens, so it needs a readiness_probe with http_get.") }
+    if !has_probe && !processes.any({ o => waits_for(o.value, name) }) {
+        fail no("$who has no readiness_probe, and no process waits for it with process_completed_successfully, so Workshop can't tell when it is ready.")
+    }
+    if p.value.field("availability") is .Some(availability) {
+        only_keys(availability, "$who, availability,", ["restart"])?
+        let restart = text_of(availability, "restart", who)?
+        if !["", "no", "exit_on_failure"].any({ r => r == restart }) { fail no("$who has restart: $restart, but Workshop never starts a process again.") }
+    }
+    let cwd = plain(p.value, "working_dir", who)?
+    let env_file = plain(p.value, "env_file", who)?
+    // process-compose reads it from the process's own folder, a step from the worktree.
+    if !env_file.is_empty() && !env_file.starts_with("/") { env_file = std.path.normalize(std.path.join(cwd, env_file)) }
+    let step = data.BootStep { name: name.clone(), command: "/bin/bash", args: ["-c", command], cwd, env_file, primary: name == PAGE_PROCESS, kind: .Some(if has_probe { .Server } else { .Command }) }
+    let own = env_of(p.value, who)?
+    let port_var = data.step_port_var(name)
+    for e in shared { if !own.any({ o => o.key == e.key }) { step.env.push(e.clone()) } }
+    // Workshop sets a server's own PORT itself.
+    for e in own { if !(has_probe && e.key == "PORT" && e.value == "$${$port_var}") { step.env.push(e.clone()) } }
+    if p.value.field("depends_on") is .Some(on) {
+        let .Map(entries) = on else { fail no("$who needs a condition for each process in depends_on.") }
+        for entry in entries {
+            let .Some(other) = processes.find({ o => o.key == entry.key }) else { fail no("$who depends on '${entry.key}', which isn't in the file.") }
+            only_keys(entry.value, "$who, depends_on '${entry.key}',", ["condition"])?
+            let wanted = if is_server(other.value) { "process_healthy" } else { "process_completed_successfully" }
+            if text_of(entry.value, "condition", who)? != wanted { fail no("$who has to wait for '${entry.key}' with condition: $wanted.") }
+            step.depends_on.push(entry.key.clone())
+        }
+    }
+    if p.value.field("readiness_probe") is .Some(probe) { read_probe(probe, who, port_var, mut step)? }
+    step
+}
+
+priv fn waits_for(process: Yaml, name: str) -> bool {
+    process.field("depends_on") is .Some(on) && on.field(name) is .Some(entry) && entry.field("condition") is .Some(.Text(said)) && said == "process_completed_successfully"
+}
+
+priv fn read_probe(probe: Yaml, who: str, port_var: str, mut step: data.BootStep) fails { ComposeError } {
+    only_keys(probe, "$who, readiness_probe,", ["http_get", "initial_delay_seconds", "period_seconds", "timeout_seconds", "success_threshold", "failure_threshold"])?
+    let .Some(get) = probe.field("http_get") else { fail no("$who needs http_get in its readiness_probe.") }
+    let at = "$who, http_get,"
+    only_keys(get, at, ["host", "scheme", "path", "port"])?
+    let host = text_of(get, "host", at)?
+    if !["", "127.0.0.1", "localhost"].any({ h => h == host }) { fail no("$at has the host $host, but Workshop only asks on 127.0.0.1.") }
+    let scheme = text_of(get, "scheme", at)?
+    if !["", "http"].any({ s => s == scheme }) { fail no("$at has the scheme $scheme, but Workshop only asks over http.") }
+    let port = text_of(get, "port", at)?
+    if with_ports(port, at)? != "$${$port_var}" {
+        fail no("$at has the port '$port', but Workshop gives every server a port of its own. Write \"$${$port_var:-<default port>}\".")
+    }
+    step.ready_path = plain(get, "path", at)?
+    if step.ready_path.is_empty() { step.ready_path = "/" }
+    step.ready_timeout_secs = number(probe, "initial_delay_seconds", 0, who)? + number(probe, "period_seconds", PROBE_PERIOD_SECS, who)? * number(probe, "failure_threshold", PROBE_FAILURES, who)?
+}
+
+priv fn only_keys(map: Yaml, who: str, known: Vec<str>) fails { ComposeError } {
+    let .Map(fields) = map else { fail no("$who isn't a map.") }
+    for f in fields { if !known.contains(f.key) { fail no("$who has '${f.key}', which Workshop doesn't follow.") } }
+}
+
+priv fn text_of(map: Yaml, key: str, who: str) -> str fails { ComposeError } {
+    match map.field(key) { .None => "", .Some(.Text(text)) => text, .Some(_) => fail no("$who has a '$key' that isn't text.") }
+}
+
+/// Text that Workshop takes as it stands.
+priv fn plain(map: Yaml, key: str, who: str) -> str fails { ComposeError } {
+    let text = text_of(map, key, who)?
+    if text.contains("$$") { fail no("$who has a variable in '$key', which Workshop doesn't fill in.") }
+    text
+}
+
+priv fn number(map: Yaml, key: str, otherwise: u64, who: str) -> u64 fails { ComposeError } {
+    let text = text_of(map, key, who)?
+    if text.is_empty() { return otherwise }
+    let read: Option<u64> = try std.num.parse_u64(text)
+    match read { .Some(n) if n <= MAX_PROBE_NUMBER => n, _ => fail no("$who has $key: $text, which isn't a number of at most $MAX_PROBE_NUMBER.") }
+}
+
+/// The `NAME=value` list under `environment`. One that only hands on a server's port is left out, as every step has those.
+priv fn env_of(map: Yaml, who: str) -> Vec<data.EnvVar> fails { ComposeError } {
+    let .Some(found) = map.field("environment") else { return [] }
+    let .List(items) = found else { fail no("$who needs its environment as a list of NAME=value.") }
+    let out: Vec<data.EnvVar> = []
+    for item in items {
+        let .Text(line) = item else { fail no("$who has something in its environment that isn't NAME=value.") }
+        let .Ok(eq) = (try line.find("=")) else { fail no("$who has '$line' in its environment, which isn't NAME=value.") }
+        let (key, value) = (line[..eq].clone(), with_ports(line[eq + 1..], who)?)
+        if value != "$${$key}" { out.push(data.EnvVar { key, value }) }
+    }
+    out
+}
+
+/// `text` as a step has it. process-compose fills in `$NAME` from its own environment before anything runs, and `$$` is a dollar for the shell.
+/// Workshop only knows the ports, so any other name is refused, also as it would show a variable of the user's in the approval.
+priv fn with_ports(text: str, who: str) -> str fails { ComposeError } {
+    let (raw, out, at): (Vec<u8>, std.bytes.Bytes, u64) = (std.bytes.of_str(text), std.bytes.Bytes.new(), 0)
+    while at < raw.len() {
+        if raw[at] != '$' { out.push_byte(raw[at]); at += 1; continue }
+        if at + 1 < raw.len() && raw[at + 1] == '$' { out.push_byte('$'); at += 2; continue }
+        let braced = at + 1 < raw.len() && raw[at + 1] == '{'
+        let start = if braced { at + 2 } else { at + 1 }
+        let end = start
+        while end < raw.len() && (std.text.is_ascii_alnum(raw[end]) || raw[end] == '_') { end += 1 }
+        let name = std.text.from_utf8_lossy(raw.view_of()[start..end])
+        if !name.starts_with("STEP_") || !name.ends_with("_PORT") { fail no("$who uses $$$name, which Workshop doesn't fill in. Write $$$$$name to leave it to the shell.") }
+        if braced {
+            // `:-3000` is what process-compose takes without Workshop.
+            let close = std.bytes.find_byte(raw, end, raw.len(), '}')
+            let otherwise = std.text.from_utf8_lossy(raw.view_of()[end..close])
+            if close >= raw.len() || !(otherwise.is_empty() || otherwise.starts_with(":-")) { fail no("$who uses $${$name in a way Workshop doesn't read. Write $${$name:-<default port>}.") }
+            end = close + 1
+        }
+        out.push_str("$${$name}")
+        at = end
+    }
+    std.text.from_utf8_lossy(out)
+}

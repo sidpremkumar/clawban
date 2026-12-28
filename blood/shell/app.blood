@@ -72,6 +72,16 @@ pub struct System {
     pub bars: kit.Bars = .WhenScrolling
 }
 
+/// Pointer cursor override for a window. `Default` leaves Blood and AppKit in charge.
+@derive(Copy, Eq, Show)
+pub enum Cursor {
+    Default
+    /// Open hand cursor for a pannable surface.
+    Grab
+    /// Closed hand cursor while actively dragging/panning a surface.
+    Grabbing
+}
+
 /// The only two apps that Clawban opens by itself. Their bundle ids are in native/web.m.
 @derive(Copy, Eq) pub enum AgentApp { T3, Rex }
 
@@ -161,4 +171,6 @@ pub trait App<Win, Msg> {
     fn pages(_a: Self, _win: Win) -> Vec<kit.WebPage> { [] }
     /// The HTML of a page, asked for once for each `WebPage.version`.
     fn page_html(_a: Self, _win: Win, _slot: u32) -> str { "" }
+    /// Pointer cursor override for `win`. Defaults to `Cursor.Default` (let Blood and AppKit choose).
+    fn cursor(_a: Self, _win: Win) -> Cursor { .Default }
 }

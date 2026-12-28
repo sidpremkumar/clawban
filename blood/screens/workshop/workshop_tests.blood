@@ -1007,7 +1007,8 @@ test "a question about many commands is one sheet over the window, scrolls, and 
 test "agentic setup builds recipe and OTel prompt, arms auto-Learn/Probe/Merge once approved World goes Live, and offers X-Ray wiring in Trace" {
     let full = build_setup_prompt("/work/ferry", .Full)
     assert full.starts_with("Set up Workshop and X-Ray for ferry")
-    assert full.contains(".clawban/workshop.json") && full.contains("$$PORT") && full.contains("OTEL_EXPORTER_OTLP_ENDPOINT") && full.contains("traceparent")
+    assert full.contains("port: \"$${STEP_API_SERVER_PORT:-<default>}\"") && full.contains("`$$$$NAME`") && full.contains(".clawban/workshop.json")
+    assert full.contains("process-compose.yaml") && full.contains("OTEL_EXPORTER_OTLP_ENDPOINT") && full.contains("traceparent")
     let xray_only = build_setup_prompt("/work/ferry", .XrayOnly)
     assert xray_only.starts_with("Wire OpenTelemetry X-Ray for ferry") && !xray_only.contains("1. Create or update") && xray_only.contains("OTEL_EXPORTER_OTLP_ENDPOINT")
 

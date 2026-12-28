@@ -65,6 +65,15 @@ fn draw_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
                 if item.waiting_since is .Some(since) { v.text("waited", "waiting ${s.now.since(since).compact()}", t.words(mut v, .Mono, .TextFaint)) }
                 if busy { kit.badge(mut v, "busy", "Sending", kit.BadgeLook { as_: .Pill, busy: .Some(.TextDim) }, t) }
                 v.space()
+                if s.pull_page_for(item) is .Some(pp) && !pp.files.is_empty() {
+                    kit.segmented(
+                        mut v, "desk-tabs", "Inspector view",
+                        ["Overview", "Diff (${pp.files.len()})"],
+                        0, t,
+                        { pick => In.PickDeskTab { tab: if pick.ix == 0 { .Overview } else { .Diff } } },
+                        220.0,
+                    )
+                }
                 kit.button(mut v, "open-full", "Open full page", kit.ButtonLook { kind: .Bare, icon: "arrow.up.forward.square", tip: full_page_label(item) }, t, .Show(place_of(item)))
             }
             v.text("title", title, v.style(ui.Style { font: t.headline(), color: .Some(t.color(.Text)) }))
@@ -268,6 +277,10 @@ priv fn draw_pr_desk(mut v: ui.View<In>, s: Home, key: str, url: str, fallback_t
         .None => ("Pull Request", "")
     }
     let busy = s.sent.is_busy(key)
+    let sum_key = summary_sent_key(url)
+    let summarizing = s.is_summarizing(url)
+    let summary = s.summary_of(url)
+    let sum_trouble = s.sent.trouble_of(sum_key)
 
     desk_well(mut v, "pr-well", "Pull request", t) { mut v =>
         v.row("pr-head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
@@ -278,6 +291,13 @@ priv fn draw_pr_desk(mut v: ui.View<In>, s: Home, key: str, url: str, fallback_t
                 if p.added is .Some(a) && p.removed is .Some(r) { v.text("diff", "+$a −$r", t.words(mut v, .Mono, .TextFaint)) }
             }
             if page is .Some(pp) && pp.changed > 0 { v.text("files", kit.counted(pp.changed.to_u64(), "file"), t.words(mut v, .Meta, .TextFaint)) }
+            v.space()
+            let sum_label = if summarizing { "Summarizing…" } else if summary.is_some() { "Re-summarize" } else { "Summarize" }
+            kit.button(
+                mut v, "pr-summarize", sum_label,
+                kit.ButtonLook { kind: .Plain, icon: "sparkles", busy: summarizing, disabled: s.apart != "" || summarizing, tip: "Summarize this pull request with Claude Haiku" },
+                t, .SummarizePull { url: url.clone() },
+            )
         }
         if pull is .Some(p) {
             let ptitle = if p.title != "" { p.title.clone() } else { fallback_title.clone() }
@@ -299,6 +319,47 @@ priv fn draw_pr_desk(mut v: ui.View<In>, s: Home, key: str, url: str, fallback_t
         } else {
             v.text("loading-pr", "Loading pull request status and checks…", t.words(mut v, .Meta, .TextFaint))
         }
+        // On-demand Claude Haiku summary card (cached in memory for this PR).
+        if sum_trouble is .Some(err) {
+            v.text("sum-trouble", err.line(), t.words(mut v, .Meta, .RedText))
+        }
+        if summary is .Some(sum) {
+            let stale = page is .Some(pp) && pp.pull.head is .Some(cur) && !cur.is_empty() && !sum.head.is_empty() && cur != sum.head
+            let sum_look = ui.Style { bg: .Some(t.color(.Column)), border_w: 1.0, border: .Some(t.color(.SelectionBorder)), radius: kit.RADIUS_MD }
+            v.col("pr-summary", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.all(10.0), style: v.style(sum_look) }) { mut v =>
+                v.row("head", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                    kit.symbol(mut v, "ic", "sparkles", t.icon(.Micro), t.color(.Accent))
+                    v.text("lbl", "SUMMARY", t.strong(mut v, .Micro, .TextDim))
+                    if stale { kit.badge(mut v, "stale", "New commits since summary", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Amber)) }, t) }
+                }
+                draw_markdown_doc(mut v, s, "body", "sum-${data.pull_key(url)}", clean_pr_markdown(sum.text), std.num.max(s.desk_form_room() - 22.0, DESC_MIN_WIDE), t)
+            }
+        }
+        // PR description: collapsed preview by default so CI & Approve/Merge stay above the fold; expands into full rendered Markdown.
+        if page is .Some(pp) {
+            let cleaned = clean_pr_markdown(pp.text)
+            if cleaned.is_empty() {
+                v.text("pr-desc-empty", "No description provided.", t.words(mut v, .Meta, .TextFaint))
+            } else {
+                let preview = preview_pr_description(cleaned)
+                let turn_key = desc_turn_key(url)
+                let expanded = s.is_turned(turn_key) || preview.is_none()
+                v.col("pr-desc", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets { top: 2.0, bottom: 2.0 } }) { mut v =>
+                    v.row("desc-head", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                        v.text("lbl", "DESCRIPTION", t.words(mut v, .Micro, .TextFaint))
+                        v.space()
+                        if preview.is_some() {
+                            kit.button(mut v, "toggle-desc", if expanded { "Show less" } else { "Show full description" }, kit.ButtonLook { kind: .Bare }, t, .Turn { key: turn_key.clone() })
+                        }
+                    }
+                    if expanded {
+                        draw_markdown_doc(mut v, s, "desc-md", "desc-${data.pull_key(url)}", cleaned, s.desk_form_room(), t)
+                    } else if preview is .Some(short) {
+                        v.text("desc-preview", short, t.words(mut v, .Body, .TextDim))
+                    }
+                }
+            }
+        }
         // Individual CI check rows when PullPage is loaded.
         if page is .Some(pp) && !pp.checks.is_empty() {
             v.col("ci-list", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets { top: 2.0, bottom: 2.0 } }) { mut v =>
@@ -319,7 +380,7 @@ priv fn draw_pr_desk(mut v: ui.View<In>, s: Home, key: str, url: str, fallback_t
                 if pp.checks.len() > 6 { v.text("more-ci", "+${pp.checks.len() - 6} more checks", t.words(mut v, .Micro, .TextFaint)) }
             }
         }
-        // Inline PR action buttons: Approve, Merge, Open Review.
+        // Inline PR action buttons: Approve, Merge, View Diff, Open Review.
         v.row("pr-actions", ui.Box { w: .Fill, align: .Center, gap: SIDE }) { mut v =>
             if page is .Some(pp) {
                 let approve_res = can_approve_pull(pp)
@@ -331,6 +392,9 @@ priv fn draw_pr_desk(mut v: ui.View<In>, s: Home, key: str, url: str, fallback_t
                 }
                 let (m_disabled, m_tip): (bool, str) = match merge_res { .Ok(()) => (s.apart != "" || busy, "Merge this pull request now"), .Err(why) => (true, why) }
                 kit.button(mut v, "pr-merge", "Merge PR", kit.ButtonLook { kind: if merge_leads && !m_disabled { .Primary } else { .Plain }, icon: "arrow.triangle.merge", disabled: m_disabled, busy, tip: m_tip }, t, .MergePull { key: key.clone(), url: url.clone() })
+                if !pp.files.is_empty() {
+                    kit.button(mut v, "pr-diff", "View Diff (${pp.files.len()})", kit.ButtonLook { kind: .Plain, icon: "doc.plaintext", tip: "Inspect the virtualized diff right inside Home" }, t, .PickDeskTab { tab: .Diff })
+                }
             }
             kit.button(mut v, "pr-open", "Open Review", kit.ButtonLook { kind: .Plain, icon: "doc.text.magnifyingglass", tip: "Open the full diff and review screen" }, t, .Show(.Pull { url: url.clone() }))
         }
