@@ -295,4 +295,34 @@ done
 # A fetch that was begun and not finished is taken away, and Blood is fetched again.
 rm -f "$B/folder"/blood-*.done && : >"$B/calls" && (cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder" scripts/ci-bundle.sh --slow >>"$B/log" 2>&1); code=$?
 is "  and one that wasn't finished is fetched again" "$code $(cut -d' ' -f1-3 "$B/calls" | tr '\n' '|')" "0 space 12 this|toolchain |check --slow $at|"
+# ci-gives-way.sh: main's keeping ends when another run waits for a runner, which a PR's check does while both runners are taken, before it can
+# ask for the place. A stand-in for gh runs the real filters on made-up runs and jobs.
+W="$T/gives" && mkdir -p "$W/bin" || exit 1
+cat >"$W/bin/gh" <<'GH'
+#!/bin/bash
+[ -e "$W/down" ] && exit 1
+path="$2" filter="$4"
+case "$path" in */jobs*) id="${path#*runs/}"; id="${id%%/*}"; jq -r "$filter" "$W/jobs-$id.json" 2>/dev/null || echo '{"jobs":[]}' | jq -r "$filter" ;; *) jq -r "$filter" "$W/runs.json" ;; esac
+GH
+chmod +x "$W/bin/gh"
+gives() {  # gives RUNS JOBS-OF-20: what the watch did to a program that runs 3 s, and why
+    rm -f "$W"/jobs-*.json "$W/why" "$W/down"; echo "{\"workflow_runs\":$1}" >"$W/runs.json"; [ -z "${2:-}" ] || echo "{\"jobs\":$2}" >"$W/jobs-20.json"
+    sleep 3 & local it=$!
+    env PATH="$W/bin:$PATH" W="$W" GITHUB_REPOSITORY=a/b GITHUB_RUN_ID=10 EVERY=1 scripts/ci-gives-way.sh $it "$W/why"
+    if wait $it; then echo "ran to its end $(cat "$W/why" 2>/dev/null)"; else echo "ended: $(cat "$W/why")"; fi
+}
+mine='{"id":10,"name":"Slow steps","status":"in_progress"}' release='{"id":20,"name":"Release","status":"in_progress"}' done='{"id":30,"name":"CI","status":"completed"}'
+waiting='{"id":40,"name":"CI","status":"queued"}' later='{"id":50,"name":"CI","status":"queued"}' self='{"id":10,"name":"Slow steps","status":"queued"}'
+is "nothing else runs: keeping runs to its end" "$(gives "[$mine,$done]")" "ran to its end "
+is "a check that waits for a runner: keeping ends at once" "$(gives "[$mine,$waiting]")" "ended: another run waits for a runner: 40 CI queued"
+is "Release only runs: keeping goes on beside it" "$(gives "[$mine,$release]" '[{"name":"check","status":"in_progress"}]')" "ran to its end "
+is "a run in progress whose job waits for a runner: keeping ends" "$(gives "[$mine,$release]" '[{"name":"check","status":"completed"},{"name":"release","status":"queued"}]')" "ended: another run waits for a runner: 20 Release a job queued"
+is "its own run waiting counts for nothing" "$(gives "[$self]")" "ran to its end "
+: >"$W/down"
+is "GitHub can't be asked: keeping goes on, and asks again" "$(rm -f "$W/why"; sleep 3 & it=$!; env PATH="$W/bin:$PATH" W="$W" GITHUB_REPOSITORY=a/b GITHUB_RUN_ID=10 EVERY=1 scripts/ci-gives-way.sh $it "$W/why"; wait $it && echo "ran to its end")" "ran to its end"
+# A run that comes to wait later is seen within EVERY seconds.
+echo "{\"workflow_runs\":[$mine]}" >"$W/runs.json"; rm -f "$W/down" "$W/why"
+sleep 6 & it=$!; (sleep 2; echo "{\"workflow_runs\":[$mine,$later]}" >"$W/runs.json") &
+started=$SECONDS; env PATH="$W/bin:$PATH" W="$W" GITHUB_REPOSITORY=a/b GITHUB_RUN_ID=10 EVERY=1 scripts/ci-gives-way.sh $it "$W/why"; wait $it; code=$?
+is "  one that comes to wait later ends it within a few seconds" "$code $([ $((SECONDS - started)) -le 4 ] && echo soon)" "143 soon"
 exit $failed

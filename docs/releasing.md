@@ -81,7 +81,9 @@ run in three groups side by side, each with a database of its own. Blood makes o
 as all that its tests reach: so `mac`, which has more, is in two parts, by its test files, in two groups (`PARTS` in `grouped.py`).
 
 A PR never waits for main's fill: `slow.yml`'s keeping, its cones and the slow steps after them give way at once to a PR's check that wants the
-place, also when they hold it already, and also the fill from nothing. So that what is kept still keeps up on a busy evening, most merges need no fill:
+place, also when they hold it already, and also the fill from nothing. As a PR's check with both runners taken never gets so far as to ask for the
+place, keeping and the cones also look on GitHub, at once and every 20 s, for another run that waits for a runner, and end when one does
+(`scripts/ci-gives-way.sh`); a run that only runs, as Release, doesn't count. So that what is kept still keeps up on a busy evening, most merges need no fill:
 a PR's check that passes as a whole, of what is committed, offers its database and the cones of all tests beside what is kept (`offer`, at most 2,
 none older than a day), and when main comes to have exactly that tree, as when the PR is merged right after its check, `slow.yml` takes it in one step
 in place of a fill (`adopt`) and runs nothing. Its cones are main's with those that the PR's check listed over them; a test that the PR left out

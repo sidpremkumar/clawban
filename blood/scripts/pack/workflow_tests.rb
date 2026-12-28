@@ -711,8 +711,11 @@ at_once do
   if file == "slow.yml"
     keep, cones, gave = %w[keep cones gave].map { |name| steps.find { |one| one["id"] == name } }
     at = ->(one) { steps.index(one) }
+    watch = ->(one) { one["run"].lines.map(&:strip) & ['scripts/ci-gives-way.sh $$ "$CLAWBAN_CHECK_GIVES_WAY" </dev/null >/dev/null 2>&1 &'] }
+    ok("  keeping and the cones watch for a run that waits for a runner, with a token, beside their first program, and end when one does",
+       keep && cones && [keep, cones].all? { |one| watch[one].size == 1 && one["env"]["GH_TOKEN"] == "${{ github.token }}" && one["run"].lines.index { |line| line.include?("ci-gives-way.sh") } == one["run"].lines.index { |line| line.include?("exec scripts/ci-bundle.sh") } - 1 }, [keep, cones])
     ok("  main's database is kept first, or a PR's check of this tree taken, in a step that gives way to any check, then the cones alone, and the slow steps begin from nothing after them, only when neither gave way",
-       keep && keep["run"] == 'exec scripts/ci-bundle.sh "$HOW"' && keep["if"] == "needs.whether.outputs.keep != ''" && keep["env"]["HOW"] == "${{ needs.whether.outputs.keep == 'yes' && '--keep' || '--adopt' }}" &&
+       keep && keep["run"].lines.last.strip == 'exec scripts/ci-bundle.sh "$HOW"' && keep["if"] == "needs.whether.outputs.keep != ''" && keep["env"]["HOW"] == "${{ needs.whether.outputs.keep == 'yes' && '--keep' || '--adopt' }}" &&
        cones && cones["run"].lines.last.strip == "exec scripts/ci-bundle.sh --cones" && cones["run"].include?('[ -s "$FOLDER/keep-gave-way" ]') && gave && gave["if"].start_with?("always()") &&
        at[keep] < at[cones] && at[cones] < at[gave] && at[gave] < at[steps.find { |one| one["name"] == "Clear what keeping built" }] && at[gave] < at[steps.find { |one| one["id"] == "slow" }] &&
        steps.find { |one| one["id"] == "slow" }["if"] == "!cancelled() && needs.whether.outputs.run == 'yes' && steps.folder.outputs.folder != '' && steps.gave.outputs.gave != 'yes'" &&
