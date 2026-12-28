@@ -69,6 +69,12 @@ so what a PR leaves reaches no other PR. Blood reuses a test only when nothing i
 or asks the system (`HostEffectful`), nor where it can't prove the native code it links; those always run. Of another Blood, macOS build, clang,
 SDK or processor (the same that the proofs below hang on), or when it isn't whole, too big (16 GB) or there is too little room beside it, a check
 begins from nothing. Where a job finds less room than it needs, `space.sh` first gives up what is kept.
+A PR's check from that copy also leaves out the tests that reach exactly the code that main's green run had: beside what is kept lie the cones
+of all its tests (what each reaches, as `blood test --list --json` names it). Only those whose cone isn't one of them run, new ones too, and the log
+and the PR's result count the others ("left out, as the same code as main's green run of ..."). So that also those that read files or start
+programs, which Blood never reuses, aren't run again for nothing. When in doubt, all that the PR reaches runs: nothing kept, a cone that can't be read
+or listed, or a change of a native file, a `package.blood`, `workspace.blood` or `package.lock`, anything under `blood/` that isn't Blood code, or
+anything outside it but docs (`whole_why` in `facts.py`). Main's fill runs all tests, and once a day from nothing.
 
 Keeping gets its turn: `slow.yml` keeps whenever what is kept is behind main's `blood/`, also while PRs' checks run or wait, and then waits for its
 place on the Mac as a PR's check does, and gives it to no one; only the slow steps after it give way. But what was kept less than 2 hours ago

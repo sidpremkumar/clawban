@@ -27,6 +27,9 @@ LOCKS = pathlib.Path.home() / "Library/Caches/clawban-blood-trials"
 # a PR's results reach no other PR. Of the steps that fill a database and read it again: lint begins from a copy of check's, the sanitizers from nothing.
 KEPT = pathlib.Path.home() / "Library/Caches/clawban-blood-kept"
 KEPT_DBS = ("check", "build", "test-1", "test-2", "test-3")
+# Beside the kept databases, of a green fill that ran all tests: each test's cone, as `blood test --list --json` names it (grouped.py). A PR's check
+# that begins from the copy runs only the tests whose cone isn't the same, unless `whole_why` says why all that it reaches run.
+CONES = "cones.json"
 # What it may come to, and what has to be free beside it then, in GB.
 KEPT_GB, KEPT_FREE_GB = 16, 12
 # The steps of --keep, that fill it.
@@ -107,8 +110,9 @@ OWN = {
 # Of guard, the classes of facts_tests.py that make up repos of their own and read only these (each was tried in a repo that has nothing else of
 # blood/). A PR's check that changes none of them runs the others, as `tree`: those read the tree, the packages and this Mac, and take seconds.
 # The release check and main's runs have all of guard. REAL are the tests of these classes that read the real tree or Mac all the same.
-GUARD_READS = ("scripts", "pack/toolchain.sh", "../scripts", "../.github", "workspace.blood")
-APART = ("Again", "Placed", "Quiet", "Proofs", "BoxKept", "Kept", "Toolchain")
+# Not ../.github: of guard only Phone reads a workflow, and it is in tree; publishing has the tests of the workflows.
+GUARD_READS = ("scripts", "pack/toolchain.sh", "../scripts", "workspace.blood")
+APART = ("Again", "Placed", "Quiet", "Proofs", "BoxKept", "Kept", "Toolchain", "Cones")
 REAL = ("Proofs.test_the_real_steps_that_a_release_runs_are_all_known_and_what_they_read_is_there", "Proofs.test_on_this_mac_all_four_can_be_told")
 # The steps that run scripts/STEP/check.sh as `pack` does, and the programs that each of them starts, as PACKAGE:FILE.
 # The last one reads what is saved, for the scripts: scripts/store/state.py.
@@ -807,6 +811,34 @@ def began(whose, name="fresh"):
         return 0
 
 
+def whole_why(base, have=None, outside=None):
+    """Why a PR's check runs every test that it reaches, and not only those whose cone isn't main's: "" when none. A cone is the code that a test
+    reaches, not what it reads, links or is built with, so anything else that changed runs them all. When in doubt, all run."""
+    have = have or packages()
+    files = changed(base)
+    if files is None:
+        return "what changed can't be told"
+    if outside is None:
+        try:
+            start = subprocess.run(["git", "merge-base", "HEAD", base], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
+            outside = subprocess.run(["git", "diff", "--name-only", "--no-renames", start, "--", ":/", ":!/blood"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.splitlines()
+            outside += subprocess.run(["git", "ls-files", "-o", "--exclude-standard", "--full-name", "--", ":/", ":!/blood"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.splitlines()
+        except (subprocess.CalledProcessError, OSError):
+            return "what changed outside blood/ can't be told"
+    for f in files:
+        name = pathlib.PurePath(f).name
+        if f.startswith("../"):
+            continue
+        if name in ("package.blood", "workspace.blood", "package.lock"):
+            return f"{f} changed"
+        if not f.endswith(".blood"):
+            return f"{f} changed, which isn't Blood code: a test may build it, link it or read it"
+    for f in outside:
+        if not (lies_in(f, "docs") or f.endswith(".md")):
+            return f"{f} changed, outside blood/: a test may read it"
+    return ""
+
+
 def take(at=KEPT, into=None, key=None, fresh_hours=None):
     """Copies main's kept database into build/db, each part that isn't there yet, by `cp -c`. With nothing kept, one of another Blood or macOS, or one
     that isn't whole, the check begins from nothing, as before; with FRESH_HOURS (--keep) also when the line of what is kept began from nothing longer
@@ -837,6 +869,13 @@ def take(at=KEPT, into=None, key=None, fresh_hours=None):
                 print("from nothing: what is kept couldn't be copied")
                 return []
         head, hours = (whose / "whole").read_text().strip(), (time.time() - (whose / "whole").stat().st_mtime) / 3600
+        # Its cones, for grouped.py, with the head they are of.
+        (into / CONES).unlink(missing_ok=True)
+        try:
+            cones = json.loads((whose / CONES).read_text())["cones"]
+            (into / CONES).write_text(json.dumps({"head": head, "cones": cones}))
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
         print(f"from main's database of {head[:9]}, kept {hours:.0f} h ago: {' '.join(taken) or 'nothing that is not here'}")
     finally:
         os.close(held)
@@ -865,6 +904,13 @@ def keep(head, at=KEPT, of=None, key=None, most_gb=KEPT_GB, free_gb=KEPT_FREE_GB
         (new / "key").write_text(key)
         (new / "whole").write_text(head + "\n")
         (new / "fresh").write_text(f"{began(of, 'began') or int(time.time())}\n")
+        # The cones of all tests, which grouped.py wrote when all passed.
+        try:
+            cones = json.loads((of / "cones.ran.json").read_text())
+            if cones.get("all") is True and cones.get("head") == head and isinstance(cones.get("cones"), dict):
+                (new / CONES).write_text(json.dumps({"cones": cones["cones"]}))
+        except (OSError, ValueError, AttributeError):
+            pass
         held = lock(at / "lock", fcntl.LOCK_EX)
         try:
             done = at / f"kept.{head[:12]}.{os.getpid()}"

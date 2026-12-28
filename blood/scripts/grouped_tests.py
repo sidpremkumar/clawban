@@ -26,7 +26,7 @@ class Grouped(unittest.TestCase):
     # What Blood itself reports for `TEXTS`, with escaped quotes unescaped (not reused from `grouped.named`).
     BLOOD_NAMES = {"a/a_tests.blood": ["a.one", 'a.a "b" $c.'], "a/in/b_tests.blood": ["a.in.too"], "b/b_tests.blood": ["b.two"], "a/a.blood": [], "c/c.blood": [], "docs/x_tests.blood": ["x.never"]}
 
-    def run_with(self, *names, change=lambda number, said: None, code=0, texts=None, left=()):
+    def run_with(self, *names, change=lambda number, said: None, code=0, texts=None, left=(), by="", kept=None, cones="", whole="", head="4" * 40):
         """What main says, with a Blood that runs what it is asked for, and `change` for what it says of a group."""
         custom = texts is not None
         texts, self.asked = texts or self.TEXTS, []
@@ -39,7 +39,22 @@ class Grouped(unittest.TestCase):
             def blood_names(f):
                 return grouped.named(texts[f]) if custom else self.BLOOD_NAMES[f]
 
+            if kept is not None:
+                (root / "build/db").mkdir(parents=True)
+                (root / "build/db/cones.json").write_text(kept if isinstance(kept, str) else json.dumps({"head": "1" * 40, "cones": kept}))
+            self.root, self.lists = root, []
+
             def blood(command, **how):
+                if command[:2] == ["git", "rev-parse"]:
+                    return mock.Mock(stdout=head + "\n", returncode=0)
+                if "--list" in command and "--json" in command:
+                    asks = command[command.index("--list") + 1:]
+                    self.lists.append(asks)
+                    names = [name for ask in asks for name in (blood_names(ask) if ask in texts else [ask])]
+                    if cones is None:
+                        return mock.Mock(returncode=2, stdout="")
+                    listed = cones or {}
+                    return mock.Mock(returncode=0, stdout=json.dumps({"refusals": [], "choices": [{"name": name, "cone": listed.get(name, f"cone of {name}")} for name in names]}))
                 if "--list" in command:
                     return mock.Mock(stdout="".join(f"{name} (depth 0, Direct) native\n" for name in blood_names(command[-1])))
                 number, asks = command[2][-1], command[command.index("test") + 1:]
@@ -49,8 +64,10 @@ class Grouped(unittest.TestCase):
                 return mock.Mock(returncode=said.get("code", code), stdout=said.get("instead", json.dumps(said)))
             have = {"a": ("a",), "b": ("b",), "c": ("c",)}
             with mock.patch.multiple(facts, ROOT=root, files=lambda: sorted(texts), packages=lambda: have, not_on_27=lambda: [("test", one) for one in left], is_27=lambda: True), \
+                    mock.patch.object(facts, "whole_why", lambda base, have: whole), mock.patch.dict(os.environ, {"CLAWBAN_TESTS_BY": by, "CLAWBAN_TESTS_BASE": "base"}), \
                     mock.patch.object(subprocess, "run", blood), contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(io.StringIO()) as self.times:
                 bad = grouped.main(*names)
+                self.ran = json.loads((root / "build/db/cones.ran.json").read_text()) if (root / "build/db/cones.ran.json").exists() else None
         self.code = bad
         return bool(bad), said.getvalue().splitlines()
 
@@ -64,6 +81,53 @@ class Grouped(unittest.TestCase):
         self.assertEqual(self.run_with("b"), (False, ["1 tests in 1 groups, each in exactly one: 1 ran and 0 were reused, failed=0 refused=0"]))
         self.assertEqual(self.run_with("c"), (False, ["these packages have no tests of their own"]))
         self.assertEqual(self.run_with(left=["a.one"])[1], ["left  a.one: not run on macOS 27", "3 tests in 2 groups, each in exactly one: 3 ran and 0 were reused, failed=0 refused=0"])
+
+    def test_by_cone_only_the_tests_whose_cone_isnt_mains_run_and_those_left_out_are_counted(self):
+        same = {"a.one": "cone of a.one", "a.in.too": "cone of a.in.too", "b.two": "an older cone"}
+        bad, said = self.run_with(by="cone", kept=same)
+        self.assertFalse(bad, said)
+        # a.in.too and a.one reach main's code: only b.two, whose cone changed, and the new one, which main hadn't, run.
+        self.assertEqual(sorted(self.asked), [['a.a "b" $c.'], ["b.two"]])
+        self.assertEqual(said, ["left out: 2 tests, as each reaches the same code as main's green run of 111111111 (their cones are the same)",
+                                "4 tests in 2 groups, each in exactly one: 2 ran and 0 were reused, 2 were left out, as the same code as main's green run of 111111111, failed=0 refused=0"])
+        # The listing asks for the same as the run would.
+        self.assertEqual(sorted(self.lists), [["a/a_tests.blood", "a/in/b_tests.blood"], ["b/b_tests.blood"]])
+        # All the same: nothing runs, and all count.
+        bad, said = self.run_with(by="cone", kept={name: f"cone of {name}" for name in ("a.one", 'a.a "b" $c.', "a.in.too", "b.two")})
+        self.assertEqual((bad, self.asked, said[-1]), (False, [], "4 tests in 0 groups, each in exactly one: 0 ran and 0 were reused, 4 were left out, as the same code as main's green run of 111111111, failed=0 refused=0"))
+        # One that is left out and is also run, or that nobody knows of, is still red.
+        bad, said = self.run_with(by="cone", kept=same, change=lambda number, said: number == "2" and said["choices"].append(result("a.one")))
+        self.assertTrue(bad)
+        self.assertIn("FAIL  in more than one group: a.one", said)
+
+    def test_by_cone_all_that_is_reached_runs_when_in_doubt(self):
+        everything = [["a/a_tests.blood", "a/in/b_tests.blood"], ["b/b_tests.blood"]]
+        same = {"a.one": "cone of a.one", "b.two": "cone of b.two"}
+        for what, how, says in (
+            ("nothing kept", dict(), "main's database has no cones"),
+            ("cones that can't be read", dict(kept="{not json"), "main's cones can't be read"),
+            ("something else changed", dict(kept=same, whole="blood/mac/native/link.m changed, which isn't Blood code: a test may build it, link it or read it"),
+             "blood/mac/native/link.m changed, which isn't Blood code: a test may build it, link it or read it"),
+            ("a cone that can't be listed", dict(kept=same, cones=None), "a cone can't be listed"),
+        ):
+            with self.subTest(what):
+                bad, said = self.run_with(by="cone", **{"cones": {}, **how})
+                self.assertFalse(bad, said)
+                self.assertEqual(sorted(self.asked), everything)
+                self.assertEqual(said, [f"all that is reached runs: {says}", "4 tests in 2 groups, each in exactly one: 4 ran and 0 were reused, failed=0 refused=0"])
+        # Not in a check that doesn't ask for it: main's own, a release's or one that began from nothing.
+        self.run_with(kept=same, cones={})
+        self.assertEqual((sorted(self.asked), self.lists), (everything, []))
+
+    def test_mains_fill_leaves_the_cones_of_all_tests_only_when_all_passed(self):
+        self.run_with(by="keep", cones={})
+        self.assertEqual(self.ran, {"all": True, "head": "4" * 40, "cones": {name: f"cone of {name}" for name in ("a.one", 'a.a "b" $c.', "a.in.too", "b.two")}})
+        for what, how in (("one failed", dict(change=lambda number, said: number == "2" and said["choices"][0]["observation"].update(stop="Failed"))),
+                          ("not all packages", dict(names=("b",))), ("a cone that can't be listed", dict(cones=None)), ("not main's fill", dict(by=""))):
+            with self.subTest(what):
+                names = how.pop("names", ())
+                self.run_with(*names, **{"by": "keep", "cones": {}, **how})
+                self.assertIsNone(self.ran)
 
     def test_one_that_is_in_no_group_or_in_two_is_red(self):
         for what, change, says in (
@@ -190,6 +254,46 @@ class Grouped(unittest.TestCase):
         self.assertEqual(groups, grouped.grouped(dict(sorted(have.items(), reverse=True))))
         self.assertEqual(len({number for number, group in enumerate(groups) for name in group if name in ("mac", "work", "engine")}), 3)
         self.assertEqual(sorted(set(grouped.TAKES) - set(have)), [])
+
+
+class RealCones(unittest.TestCase):
+    """With the real Blood, in a made-up workspace: b's test reaches a only through c. A line of a that breaks it changes its cone, so a PR's check
+    runs it, and a test that reaches nothing changed is left out."""
+    FILES = {"workspace.blood": 'Workspace {\n    members: ["a", "b", "c"]\n    toolchain: "0.0.24"\n}\n', "a/package.blood": 'Package { name: "a", caps: [] }\n',
+             "a/a.blood": "namespace a\n\npub fn value() -> u64 { 1u64 }\n", "c/package.blood": 'Package { name: "c", caps: [], deps: [Dep { name: "a", source: .Path { path: "../a" } }] }\n',
+             "c/c.blood": "namespace c\n\npub fn twice() -> u64 { a.value() * 2u64 }\n", "b/package.blood": 'Package { name: "b", caps: [], deps: [Dep { name: "c", source: .Path { path: "../c" } }] }\n',
+             "b/b.blood": "namespace b\n\npub fn more() -> u64 { c.twice() + 1u64 }\n",
+             "b/b_tests.blood": 'namespace b\n\ntest "more is three" { assert more() == 3u64 }\ntest "alone" { assert 1u64 + 1u64 == 2u64 }\n'}
+
+    def checked(self, root, by):
+        with mock.patch.multiple(facts, ROOT=root, files=lambda: sorted(self.FILES), not_on_27=lambda: [], is_27=lambda: True), mock.patch.object(facts, "whole_why", lambda base, have: ""), \
+                mock.patch.dict(os.environ, {"CLAWBAN_TESTS_BY": by, "CLAWBAN_TESTS_BASE": "base"}), contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(io.StringIO()):
+            code = grouped.main()
+        return code, said.getvalue().splitlines()
+
+    def test_a_broken_line_reached_only_through_another_package_is_selected_and_fails(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            for f, text in self.FILES.items():
+                (root / f).parent.mkdir(parents=True, exist_ok=True)
+                (root / f).write_text(text)
+            # main's fill: all pass, and their cones are left for keeping.
+            code, said = self.checked(root, "keep")
+            self.assertEqual((code, said[-1]), (0, "2 tests in 1 groups, each in exactly one: 2 ran and 0 were reused, failed=0 refused=0"), said)
+            cones = json.loads((root / "build/db/cones.ran.json").read_text())["cones"]
+            self.assertEqual(sorted(cones), ["b.alone", "b.more is three"])
+            (root / "build/db" / facts.CONES).write_text(json.dumps({"head": "1" * 40, "cones": cones}))
+            # A PR that changes nothing of it runs nothing.
+            code, said = self.checked(root, "cone")
+            self.assertEqual((code, said[-1]), (0, "2 tests in 0 groups, each in exactly one: 0 ran and 0 were reused, 2 were left out, as the same code as main's green run of 111111111, failed=0 refused=0"), said)
+            # One that breaks a, which b's test reaches only through c: it runs, and is red. The other is left out.
+            (root / "a/a.blood").write_text("namespace a\n\npub fn value() -> u64 { 2u64 }\n")
+            code, said = self.checked(root, "cone")
+            self.assertEqual(code, 1, said)
+            self.assertIn("left out: 1 tests, as each reaches the same code as main's green run of 111111111 (their cones are the same)", said)
+            self.assertIn("FAIL  b.more is three: Failed", said)
+            self.assertIn("  5 != 3", said)
+            self.assertEqual(said[-1], "2 tests in 1 groups: 1 ran and 0 were reused, 1 were left out, as the same code as main's green run of 111111111, failed=1 refused=0")
 
 
 if __name__ == "__main__":
