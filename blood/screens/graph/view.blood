@@ -1,17 +1,24 @@
 /// Native Blood vector rendering for the Agent Topology Graph screen.
 /// Standard themes render crisp Obsidian Forge node cards, smooth bezier connectors, and subtle directional/lineage highlights (0% idle GPU).
-/// Blood and Hemo themes (when `t.traits.veins` is enabled) render tapered crimson/vermilion living veins with a GPU-driven flowing pulse
-/// exclusively along actively running branches — quiet on idle/done branches and 0% idle GPU when nothing is running or Reduce Motion is on.
+/// Blood and Hemo themes (when `t.traits.veins` is enabled) render organic tapered living veins (3D-shaded vessels with root flares,
+/// wet sheen, and fine branching capillaries) with GPU-driven arterial blood surges and cardiac wall throb exclusively along actively
+/// running branches — resting dark vessels on idle/done branches and 0% idle GPU when nothing is running or Reduce Motion is on.
 namespace screens.graph
 
 priv const AROUND: f32 = 20.0
 priv const CARD_PAD: f32 = 10.0
-/// Max edges drawn per static canvas chunk (up to 4 strokes/edge -> 192 <= 256 Blood canvas stroke limit).
+/// Max standard edges drawn per static canvas chunk (2 strokes/edge -> 96 <= 256 Blood canvas stroke limit).
 priv const STATIC_CHUNK: u64 = 48
-/// Max active edges drawn per live vein-pulse canvas chunk (2 strokes/edge -> 192 <= 256).
-priv const PULSE_CHUNK: u64 = 96
-/// Duration of one pulse travelling down an active living vein segment (2.1s).
-priv const VEIN_PERIOD_NS: u64 = 2_100_000_000
+/// Max living veins drawn per static canvas chunk (16 tris/vein -> 112 < 128 CTX_TRIS; <= 5 strokes/vein -> 35 <= 256 CTX_STROKES).
+priv const STATIC_VEIN_CHUNK: u64 = 7
+/// Max active edges drawn per live vein-pulse canvas chunk (6 strokes/edge -> 240 <= 256 CTX_STROKES).
+priv const PULSE_CHUNK: u64 = 40
+/// Number of ribbon segments along each tapered vein body (8 quads = 16 Gouraud-shaded triangles).
+priv const VEIN_STEPS: u64 = 8
+/// Full circle sweep in radians for vascular junction heart pulses.
+priv const TAU_F32: f32 = 6.2831853
+/// Base cardiac wall-throb period (~54 BPM).
+priv const VEIN_HEARTBEAT_NS: u64 = 1_120_000_000
 
 /// Draws the Agent Topology Graph screen. `key` is the last segment of `s.at`.
 pub fn draw(mut v: ui.View<In>, key: str, s: Graph, t: kit.Theme) {
@@ -296,7 +303,7 @@ priv fn draw_tree_canvas(
     }
 }
 
-/// Draws smooth bezier connectors (standard themes) or tapered living vessels (Blood / Hemo themes) for culled visible edges.
+/// Draws smooth bezier connectors (standard themes) or organic tapered living vessels (Blood / Hemo themes) for culled visible edges.
 priv fn draw_static_edges(
     mut v: ui.View<In>,
     edges: [GraphEdge],
@@ -310,10 +317,11 @@ priv fn draw_static_edges(
     t: kit.Theme,
 ) {
     if vis_edges.is_empty() { return }
-    let chunks = (vis_edges.len() + STATIC_CHUNK - 1) / STATIC_CHUNK
+    let chunk_size = if use_veins { STATIC_VEIN_CHUNK } else { STATIC_CHUNK }
+    let chunks = (vis_edges.len() + chunk_size - 1) / chunk_size
     for chunk in 0..chunks {
-        let from = chunk * STATIC_CHUNK
-        let to = std.num.min(from + STATIC_CHUNK, vis_edges.len())
+        let from = chunk * chunk_size
+        let to = std.num.min(from + chunk_size, vis_edges.len())
         v.canvas_static("edges-$chunk", size) { mut c =>
             for i in from..to {
                 let e = edges[vis_edges[i]]
@@ -352,40 +360,180 @@ priv fn paint_standard_edge(mut c: ui.canvas.Ctx, e: GraphEdge, pad_left: f32, z
     c.quad_bezier(mid, c1, p1, st)
 }
 
-/// Blood & Hemo themes: tapered crimson/vermilion vessels (thickest from Captain, tapering cleanly toward Workers & T3 Threads).
+/// Blood & Hemo themes: anatomical tapered vessels with 3D-shaded dark walls, root flares, wet sheen, and branching capillary venules.
+/// Resting dark venous tones keep high contrast against the bright oxygenated arterial pulses that surge along active branches.
 priv fn paint_vein_static(mut c: ui.canvas.Ctx, e: GraphEdge, pad_left: f32, z: f32, on_path: bool, is_highlighted: bool, t: kit.Theme) {
-    let (p0, c0, mid, c1, p1) = s_curve(e, pad_left, z)
+    let (p0, ctrl, p1, h) = vein_curve(e, pad_left, z)
     let (w_near, w_far) = vein_caliber(e.from_tier, z)
-    let vessel = t.shade(.Accent).blended(t.shade(.Live), if e.is_active { 0.35 } else { 0.0 })
-    let caps: u32 = if e.is_delegated { ui.CAP_ROUND | ui.CAP_DASH } else { ui.CAP_ROUND }
-    let (dash_period, dash_duty): (f32, f32) = if e.is_delegated { (10.0 * z, 0.62) } else { (0.0, 1.0) }
+    let avg_w = (w_near + w_far) * 0.5
+    let arc_len = ui.canvas.quad_len(p0, ctrl, p1)
+    let is_dark = t.look is .Dark
+    let accent = t.shade(.Accent)
+    let dark_wall_srgb = accent.blended(kit.black(1.0), if is_dark { 0.78 } else { 0.60 })
+    let lit_wall_srgb = accent.blended(kit.black(1.0), if is_dark { 0.60 } else { 0.40 })
+    let lumen_srgb = accent.blended(kit.black(1.0), if is_dark { 0.46 } else { 0.24 })
+    let sheen_srgb = accent.blended(kit.white(1.0), if is_dark { 0.44 } else { 0.52 })
 
-    if e.is_active || is_highlighted {
-        // Subtle translucent vascular sheath behind the tapered core vessel.
-        let sheath_alpha = if !on_path { 0.06 } else if is_highlighted { 0.24 } else { 0.16 }
-        let sheath_ink = t.laid(vessel, sheath_alpha)
-        c.quad_bezier(p0, c0, mid, ui.canvas.StrokeStyle { width: w_near + 2.4 * z, ink: sheath_ink, caps: ui.CAP_ROUND })
-        c.quad_bezier(mid, c1, p1, ui.canvas.StrokeStyle { width: w_far + 1.8 * z, ink: sheath_ink, caps: ui.CAP_ROUND })
-    }
-
-    let core_alpha = if !on_path {
-        if e.is_active { 0.24 } else { 0.11 }
+    let wall_alpha: f64 = if !on_path {
+        if e.is_active { 0.34 } else { 0.20 }
     } else if is_highlighted {
-        0.94
+        0.96
     } else if e.is_active {
-        0.78
+        0.92
     } else if e.is_waiting {
-        0.52
+        0.82
     } else {
-        // Quiet, calm vessel on idle / done branches.
-        0.26
+        0.64
     }
-    let core_ink = t.laid(vessel, core_alpha)
-    c.quad_bezier(p0, c0, mid, ui.canvas.StrokeStyle { width: w_near, ink: core_ink, caps, dash_period, dash_duty })
-    c.quad_bezier(mid, c1, p1, ui.canvas.StrokeStyle { width: w_far, ink: core_ink, caps, dash_period, dash_duty })
+    // 1. Tapered fleshy outer vessel wall with anatomical root flare and smooth 3D cylindrical Gouraud shading (16 tris).
+    paint_vein_ribbon(mut c, p0, ctrl, p1, w_near, w_far, hash_unit(h, 48) * TAU_F32, dark_wall_srgb, lit_wall_srgb, wall_alpha, t)
+
+    // 2. Fine branching capillary venules radiating organically off the main vessel (2-3 feathered strokes).
+    if arc_len >= 30.0 * z {
+        let cap_alpha = if !on_path { 0.14 } else if e.is_active || is_highlighted { 0.62 } else { 0.36 }
+        let venule_ink = t.laid(lit_wall_srgb, cap_alpha)
+        paint_vein_capillaries(mut c, e.from_tier, p0, ctrl, p1, arc_len, h, z, venule_ink)
+    }
+
+    // 3. Deep dark venous lumen nested inside the outer wall so active arterial surges read with dramatic contrast.
+    let lumen_alpha: f64 = if !on_path {
+        if e.is_active { 0.26 } else { 0.14 }
+    } else if is_highlighted {
+        0.92
+    } else if e.is_active {
+        0.84
+    } else if e.is_waiting {
+        0.68
+    } else {
+        0.44
+    }
+    let caps: u32 = if e.is_delegated { ui.CAP_ROUND | ui.CAP_DASH } else { ui.CAP_ROUND }
+    let (dash_period, dash_duty): (f32, f32) = if e.is_delegated { (11.0 * z, 0.68) } else { (0.0, 1.0) }
+    let lumen_ink = t.laid(lumen_srgb, lumen_alpha)
+    c.quad_bezier(p0, ctrl, p1, ui.canvas.StrokeStyle { width: avg_w * 0.62, ink: lumen_ink, caps, dash_period, dash_duty })
+
+    // 4. Wet tubular membrane specular highlight shifted subtly toward the upper-left light source.
+    let sheen_alpha: f64 = if !on_path { 0.06 } else if is_highlighted || e.is_active { 0.26 } else { 0.14 }
+    let shift = std.num.clamp(avg_w * 0.18, 0.6 * z, 1.5 * z)
+    let (sp0, sctrl, sp1) = (
+        ui.canvas.Pt.new(p0.x - shift, p0.y - shift * 0.6),
+        ui.canvas.Pt.new(ctrl.x - shift, ctrl.y - shift * 0.6),
+        ui.canvas.Pt.new(p1.x - shift, p1.y - shift * 0.6),
+    )
+    let sheen_w = std.num.max(0.75 * z, avg_w * 0.11)
+    c.quad_bezier(sp0, sctrl, sp1, ui.canvas.StrokeStyle { width: sheen_w, ink: t.laid(sheen_srgb, sheen_alpha), caps: ui.CAP_ROUND })
 }
 
-/// GPU-driven living vein pulse overlay: ONLY emitted for visible Blood/Hemo active running edges when Reduce Motion is off.
+/// Emits an 8-segment (16-triangle) Gouraud-shaded tapered vessel ribbon with anatomical root flares and organic wall undulation.
+priv fn paint_vein_ribbon(
+    mut c: ui.canvas.Ctx,
+    p0: ui.canvas.Pt,
+    ctrl: ui.canvas.Pt,
+    p1: ui.canvas.Pt,
+    w_near: f32,
+    w_far: f32,
+    phase: f32,
+    dark_wall_srgb: kit.Srgb,
+    lit_wall_srgb: kit.Srgb,
+    wall_alpha: f64,
+    t: kit.Theme,
+) {
+    let prev_l = p0
+    let prev_r = p0
+    let prev_lc = ui.Color.clear()
+    let prev_rc = ui.Color.clear()
+    for k in 0..=VEIN_STEPS {
+        let t_param = k.to_f32() / VEIN_STEPS.to_f32()
+        let p = quad_at(p0, ctrl, p1, t_param)
+        let (_, _, nx, ny) = quad_frame(p0, ctrl, p1, t_param)
+        let base_r = (w_near + (w_far - w_near) * t_param) * 0.5
+        let u = 1.0 - t_param
+        let u2 = u * u
+        let u4 = u2 * u2
+        let t2 = t_param * t_param
+        let t4 = t2 * t2
+        let flare_top = base_r * 0.85 * u4
+        let flare_bot = base_r * 0.42 * t4
+        let undulate = 1.0 + 0.10 * std.f32.sin(t_param * 10.0 + phase)
+        let r = (base_r + flare_top + flare_bot) * undulate
+        let cur_l = ui.canvas.Pt.new(p.x + nx * r, p.y + ny * r)
+        let cur_r = ui.canvas.Pt.new(p.x - nx * r, p.y - ny * r)
+        // Smooth directional shading from upper-left light so curved arteries never flip shading abruptly.
+        let lit_t = std.f64.clamp(0.5 + 0.5 * (nx * (-0.7071) + ny * (-0.7071)).to_f64(), 0.0, 1.0)
+        let cur_lc = t.laid(dark_wall_srgb.blended(lit_wall_srgb, lit_t), wall_alpha)
+        let cur_rc = t.laid(dark_wall_srgb.blended(lit_wall_srgb, 1.0 - lit_t), wall_alpha)
+        if k > 0 {
+            let ab1: u32 = if k > 1 { ui.engine.TRI_SHARP_AB } else { 0u32 }
+            let bc2: u32 = if k < VEIN_STEPS { ui.engine.TRI_SHARP_BC } else { 0u32 }
+            c.tri(prev_l, prev_r, cur_r, prev_lc, prev_rc, cur_rc, ab1 | ui.engine.TRI_SHARP_CA)
+            c.tri(prev_l, cur_r, cur_l, prev_lc, cur_rc, cur_lc, ui.engine.TRI_SHARP_AB | bc2)
+        }
+        prev_l = cur_l
+        prev_r = cur_r
+        prev_lc = cur_lc
+        prev_rc = cur_rc
+    }
+}
+
+/// Draws 2-3 fine feathered capillary venules branching off the main vessel shaft and tapering smoothly into wispy tips.
+priv fn paint_vein_capillaries(
+    mut c: ui.canvas.Ctx,
+    from_tier: u32,
+    p0: ui.canvas.Pt,
+    ctrl: ui.canvas.Pt,
+    p1: ui.canvas.Pt,
+    arc_len: f32,
+    h: u64,
+    z: f32,
+    ink: ui.Color,
+) {
+    let y_lo = std.num.min(p0.y, p1.y) + 3.0 * z
+    let y_hi = std.num.max(p0.y, p1.y) - 3.0 * z
+    if y_hi <= y_lo { return }
+    let r1 = hash_unit(h, 16)
+    let r2 = hash_unit(h, 32)
+    let r3 = hash_unit(h, 48)
+    let first_side: f32 = if (h & 1u64) == 0u64 { 1.0 } else { -1.0 }
+    let tier_scale: f32 = if from_tier <= 1 { 1.2 } else { 0.85 }
+    let base_w: f32 = if from_tier <= 1 { 1.35 * z } else { 1.0 * z }
+
+    for bi in 0..2 {
+        let side = if bi == 0 { first_side } else { -first_side }
+        let tb = if bi == 0 { 0.28 + 0.14 * r1 } else { 0.56 + 0.14 * r2 }
+        let root = quad_at(p0, ctrl, p1, tb)
+        let (tx, ty, nx, ny) = quad_frame(p0, ctrl, p1, tb)
+        let (dx, dy) = norm2(tx * 0.72 + nx * (side * 0.69), ty * 0.72 + ny * (side * 0.69))
+        let cap_len = (12.0 + 13.0 * (if bi == 0 { r2 } else { r3 })) * z * tier_scale
+        let tip = ui.canvas.Pt.new(root.x + dx * cap_len, std.num.clamp(root.y + dy * cap_len, y_lo, y_hi))
+        let c_cap = ui.canvas.Pt.new(
+            root.x + dx * (cap_len * 0.52) + nx * (side * cap_len * 0.22),
+            std.num.clamp(root.y + dy * (cap_len * 0.52) + ny * (side * cap_len * 0.22), y_lo, y_hi),
+        )
+        // Drawn tip -> root so `tail_feather_px` fades the outer tip smoothly to a razor-thin wisp at s0.
+        c.quad_bezier(tip, c_cap, root, ui.canvas.StrokeStyle {
+            width: base_w, ink, tail_feather_px: cap_len * 1.8, caps: ui.CAP_ROUND,
+        })
+
+        // Major arterial trunks (tier 0-1) sprout one extra fine capillary sub-fork off the first venule.
+        if bi == 0 && from_tier <= 1 && arc_len >= 50.0 * z {
+            let sub_root = quad_at(tip, c_cap, root, 0.55)
+            let (sdx, sdy) = norm2(dx * 0.65 - nx * (side * 0.76), dy * 0.65 - ny * (side * 0.76))
+            let sub_len = cap_len * 0.55
+            let sub_tip = ui.canvas.Pt.new(sub_root.x + sdx * sub_len, std.num.clamp(sub_root.y + sdy * sub_len, y_lo, y_hi))
+            let sub_ctrl = ui.canvas.Pt.new(
+                sub_root.x + sdx * (sub_len * 0.5) - sdy * (side * sub_len * 0.20),
+                std.num.clamp(sub_root.y + sdy * (sub_len * 0.5) + sdx * (side * sub_len * 0.20), y_lo, y_hi),
+            )
+            c.quad_bezier(sub_tip, sub_ctrl, sub_root, ui.canvas.StrokeStyle {
+                width: 0.8 * z, ink, tail_feather_px: sub_len * 1.8, caps: ui.CAP_ROUND,
+            })
+        }
+    }
+}
+
+/// GPU-driven living vein pumping overlay: ONLY emitted for visible Blood/Hemo active running edges when Reduce Motion is off.
+/// Each active vein gets a rhythmic cardiac wall throb, a continuous parent-to-child swelling arterial blood bolus
+/// (3 head-locked layers: dilation glow + vivid oxygenated surge + hot wet specular crest), and pulsing vascular junctions.
 priv fn draw_vein_pulses(
     mut v: ui.View<In>,
     edges: [GraphEdge],
@@ -400,7 +548,14 @@ priv fn draw_vein_pulses(
     let active: Vec<u64> = [ei for ei in vis_edges if edges[ei].is_active]
     if active.is_empty() { return }
     let chunks = (active.len() + PULSE_CHUNK - 1) / PULSE_CHUNK
-    let pulse_base = t.shade(.Live).blended(t.shade(.Accent), 0.30)
+    let is_dark = t.look is .Dark
+    let accent = t.shade(.Accent)
+    let live = t.shade(.Live)
+    let arterial_glow = accent.blended(live, 0.40)
+    let arterial_mid = accent.blended(live, 0.50)
+    let arterial_bright = live.blended(accent, 0.35)
+    let arterial_hot = live.blended(kit.white(1.0), if is_dark { 0.56 } else { 0.42 })
+
     for chunk in 0..chunks {
         let from = chunk * PULSE_CHUNK
         let to = std.num.min(from + PULSE_CHUNK, active.len())
@@ -408,26 +563,132 @@ priv fn draw_vein_pulses(
             for i in from..to {
                 let e = edges[active[i]]
                 let on_path = !has_lineage || (lineage.contains(e.from_id) && lineage.contains(e.to_id))
-                let (p0, c0, mid, c1, p1) = s_curve(e, pad_left, z)
+                let (p0, ctrl, p1, h) = vein_curve(e, pad_left, z)
                 let (w_near, w_far) = vein_caliber(e.from_tier, z)
-                let ink = t.laid(pulse_base, if on_path { 0.95 } else { 0.30 })
-                let drift = ui.canvas.Drift.Slide { period_ns: VEIN_PERIOD_NS }
-                c.quad_bezier(p0, c0, mid, ui.canvas.StrokeStyle { width: w_near + 0.5 * z, ink, s0: 0.0, s1: 0.36, tail_feather_px: 16.0 * z, caps: ui.CAP_ROUND, drift })
-                c.quad_bezier(mid, c1, p1, ui.canvas.StrokeStyle { width: w_far + 0.4 * z, ink, s0: 0.0, s1: 0.36, tail_feather_px: 14.0 * z, caps: ui.CAP_ROUND, drift })
+                let avg_w = (w_near + w_far) * 0.5
+                let arc_len = ui.canvas.quad_len(p0, ctrl, p1)
+                let win = std.num.clamp(56.0 * z / std.num.max(arc_len, 1.0), 0.18, 0.48)
+                let bolus_pt = std.num.max(arc_len * win, 8.0 * z)
+                let jitter = 0.90 + 0.20 * hash_unit(h, 48)
+                let transit_s = std.num.clamp(arc_len / (160.0 * z), 0.95, 1.85) * jitter
+                let period_ns = (transit_s * 1_000_000_000.0).to_u64()
+                let beat_ns = VEIN_HEARTBEAT_NS + e.from_tier.to_u64() * 45_000_000u64
+                let slide = ui.canvas.Drift.Slide { period_ns }
+                let throb = ui.canvas.Drift.Breathe { period_ns: beat_ns, low: 0.14 }
+                let j_throb = ui.canvas.Drift.Breathe { period_ns: beat_ns, low: 0.20 }
+
+                // 1. Rhythmic cardiac vessel-wall pressure glow.
+                c.quad_bezier(p0, ctrl, p1, ui.canvas.StrokeStyle {
+                    width: avg_w + 5.2 * z,
+                    ink: t.laid(arterial_glow, if on_path { 0.30 } else { 0.09 }),
+                    caps: ui.CAP_ROUND,
+                    drift: throb,
+                })
+
+                // 2. Peristaltic bolus swell (wider than static vessel so the vein visibly dilates as blood surges past).
+                c.quad_bezier(p0, ctrl, p1, ui.canvas.StrokeStyle {
+                    width: avg_w + 3.8 * z,
+                    ink: t.laid(arterial_mid, if on_path { 0.48 } else { 0.14 }),
+                    s0: 0.0, s1: win,
+                    tail_feather_px: bolus_pt * 1.65,
+                    caps: ui.CAP_ROUND,
+                    drift: slide,
+                })
+
+                // 3. Vivid oxygenated arterial blood surge travelling continuously from parent to child.
+                c.quad_bezier(p0, ctrl, p1, ui.canvas.StrokeStyle {
+                    width: avg_w * 0.90,
+                    ink: t.laid(arterial_bright, if on_path { 0.98 } else { 0.32 }),
+                    s0: 0.0, s1: win,
+                    tail_feather_px: bolus_pt * 1.45,
+                    caps: ui.CAP_ROUND,
+                    drift: slide,
+                })
+
+                // 4. Hot wet specular liquid crest head-locked to the leading tip of the surge.
+                c.quad_bezier(p0, ctrl, p1, ui.canvas.StrokeStyle {
+                    width: std.num.max(1.1 * z, avg_w * 0.36),
+                    ink: t.laid(arterial_hot, if on_path { 0.92 } else { 0.24 }),
+                    s0: 0.0, s1: win,
+                    tail_feather_px: bolus_pt * 1.95,
+                    caps: ui.CAP_ROUND,
+                    drift: slide,
+                })
+
+                // 5-6. Pulsing arterial junction hearts seated inside the parent exit root and child insertion collar.
+                let (t0x, t0y, _, _) = quad_frame(p0, ctrl, p1, 0.0)
+                let (t1x, t1y, _, _) = quad_frame(p0, ctrl, p1, 1.0)
+                let exit_pt = ui.canvas.Pt.new(p0.x + t0x * (1.8 * z), p0.y + t0y * (1.8 * z))
+                let entry_pt = ui.canvas.Pt.new(p1.x - t1x * (1.8 * z), p1.y - t1y * (1.8 * z))
+                c.arc(exit_pt, w_near * 0.25, 0.0, TAU_F32, ui.canvas.StrokeStyle {
+                    width: w_near * 0.50,
+                    ink: t.laid(arterial_bright, if on_path { 0.68 } else { 0.18 }),
+                    drift: j_throb,
+                })
+                c.arc(entry_pt, w_far * 0.24, 0.0, TAU_F32, ui.canvas.StrokeStyle {
+                    width: w_far * 0.48,
+                    ink: t.laid(arterial_bright, if on_path { 0.58 } else { 0.15 }),
+                    drift: j_throb,
+                })
             }
         }
         v.decorative()
     }
 }
 
-/// Proximal and distal stroke widths for tapered living veins by parent tier.
+/// Proximal and distal outer calibers for tapered anatomical living veins by parent tier.
 priv fn vein_caliber(from_tier: u32, z: f32) -> (f32, f32) {
     match from_tier {
-        0 => (3.6 * z, 2.8 * z)
-        1 => (2.8 * z, 2.1 * z)
-        2 => (2.1 * z, 1.5 * z)
-        _ => (1.5 * z, 1.15 * z)
+        0 => (7.6 * z, 5.2 * z)
+        1 => (6.0 * z, 4.0 * z)
+        2 => (4.6 * z, 3.0 * z)
+        _ => (3.5 * z, 2.3 * z)
     }
+}
+
+/// Deterministic FNV-1a edge hash so organic curvature, capillaries, and flow cadence stay rock-steady across frames.
+priv fn vein_hash(from_id: str, to_id: str) -> u64 {
+    let h: u64 = 14_695_981_039_346_656_037
+    for b in std.bytes.of_str(from_id) { h = std.u64.wrapping_mul(h ^ b.to_u64(), 1_099_511_628_211) }
+    h = std.u64.wrapping_mul(h ^ 0x7Cu64, 1_099_511_628_211)
+    for b in std.bytes.of_str(to_id) { h = std.u64.wrapping_mul(h ^ b.to_u64(), 1_099_511_628_211) }
+    h
+}
+
+priv fn hash_unit(h: u64, shift: u64) -> f32 { ((h >> shift) & 0xFFFFu64).to_f32() / 65535.0 }
+
+/// Single continuous organic quadratic Bézier from parent bottom-center to child top-center so blood surges flow unbroken end-to-end.
+priv fn vein_curve(e: GraphEdge, pad_left: f32, z: f32) -> (ui.canvas.Pt, ui.canvas.Pt, ui.canvas.Pt, u64) {
+    let (x0, y0) = (pad_left + e.from_x * z, e.from_y * z)
+    let (x1, y1) = (pad_left + e.to_x * z, e.to_y * z)
+    let (dx, dy) = (x1 - x0, y1 - y0)
+    let h = vein_hash(e.from_id, e.to_id)
+    let (r0, r1, r2) = (hash_unit(h, 0), hash_unit(h, 16), hash_unit(h, 32))
+    let spread = std.num.clamp(std.f32.abs(dx) / (NODE_W * z), 0.0, 1.0)
+    let side: f32 = if r0 < 0.5 { -1.0 } else { 1.0 }
+    let bow_x = (x0 + x1) * 0.5 + side * (9.0 + 7.0 * r1) * z
+    let bow_y = y0 + dy * (0.45 + 0.14 * r2)
+    let sweep_x = x0 + dx * (0.20 + 0.14 * r1)
+    let sweep_y = y0 + dy * (0.72 + 0.16 * r2)
+    let ctrl = ui.canvas.Pt.new(bow_x + (sweep_x - bow_x) * spread, bow_y + (sweep_y - bow_y) * spread)
+    (ui.canvas.Pt.new(x0, y0), ctrl, ui.canvas.Pt.new(x1, y1), h)
+}
+
+priv fn quad_at(p0: ui.canvas.Pt, ctrl: ui.canvas.Pt, p1: ui.canvas.Pt, t: f32) -> ui.canvas.Pt {
+    let u = 1.0 - t
+    ui.canvas.Pt.new(u * u * p0.x + 2.0 * u * t * ctrl.x + t * t * p1.x, u * u * p0.y + 2.0 * u * t * ctrl.y + t * t * p1.y)
+}
+
+priv fn norm2(x: f32, y: f32) -> (f32, f32) {
+    let m = std.f32.sqrt(x * x + y * y)
+    if m > 1.0e-4 { (x / m, y / m) } else { (0.0, 1.0) }
+}
+
+/// Unit tangent `(tx, ty)` and unit left normal `(nx, ny)` along quadratic Bézier `p0 -> ctrl -> p1` at `t`.
+priv fn quad_frame(p0: ui.canvas.Pt, ctrl: ui.canvas.Pt, p1: ui.canvas.Pt, t: f32) -> (f32, f32, f32, f32) {
+    let u = 1.0 - t
+    let (tx, ty) = norm2(2.0 * u * (ctrl.x - p0.x) + 2.0 * t * (p1.x - ctrl.x), 2.0 * u * (ctrl.y - p0.y) + 2.0 * t * (p1.y - ctrl.y))
+    (tx, ty, -ty, tx)
 }
 
 /// Smooth C1-continuous top-to-bottom S-curve geometry from parent bottom-center to child top-center.

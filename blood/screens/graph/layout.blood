@@ -195,13 +195,13 @@ pub fn node_in_viewport(node: GraphNode, pad_left: f32, z: f32, vp: ViewportRect
     x1 >= vp.min_x && x0 <= vp.max_x && y1 >= vp.min_y && y0 <= vp.max_y
 }
 
-/// Returns true when `edge`'s S-curve bounding box (convex hull of all control points + stroke pad) intersects `vp`.
+/// Returns true when `edge`'s curve bounding box (convex hull of all control points + stroke/capillary pad) intersects `vp`.
 pub fn edge_in_viewport(edge: GraphEdge, pad_left: f32, z: f32, vp: ViewportRect) -> bool {
     let x0 = pad_left + edge.from_x * z
     let y0 = edge.from_y * z
     let x1 = pad_left + edge.to_x * z
     let y1 = edge.to_y * z
-    let pad = 6.0 * z
+    let pad = 20.0 * z
     let min_x = std.num.min(x0, x1) - pad
     let max_x = std.num.max(x0, x1) + pad
     let min_y = std.num.min(y0, y1) - pad
