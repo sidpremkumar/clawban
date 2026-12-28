@@ -78,11 +78,19 @@ pub fn unanswered(gone: data.Gone) -> str {
 @derive(std.Json) priv struct Text { r#type: str, text: str }
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Content { content: Vec<Text>, is_error: bool }
 
+/// What whoever still waits hears when the server ends over a call of `tool` that is under way.
+pub fn left_over(tool: str) -> str {
+    if tool == "clawban_ask_board_mate" { plain(NO_ANSWER_YET, false) } else { plain(unanswered(data.Gone { may_have_acted: true }), true) }
+}
+/// The question goes out before its answer is waited for.
+const NO_ANSWER_YET: str = "Clawban is starting anew and can't wait for the answer any longer. The question is most likely delivered, so don't ask it again. The answer won't be sent to you: it will be in the chat of the captain or mate you asked, in Clawban. Tell the user that, and carry on without it."
+
 /// The body of an answer to a call. When anything in it is marked, a line above says what that means.
 pub fn content(said: str, is_error: bool, fence: base.Fence) -> str {
     let text: str = if base.Fence.found_in(said).contains(fence) { "${fence.instruction()}\n$said" } else { said.clone() }
-    std.json.encode<Content>(Content { content: [Text { r#type: "text", text }], is_error })
+    plain(text, is_error)
 }
+priv fn plain(text: str, is_error: bool) -> str { std.json.encode<Content>(Content { content: [Text { r#type: "text", text: text.clone() }], is_error }) }
 
 /// The body of an answer to `GET /tools`.
 pub fn definitions(tools: Vec<tables.Tool>) -> str { "{\"tools\":[${std.text.join(tools.map { t => t.definition() }, ",")}]}" }
