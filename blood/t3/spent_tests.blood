@@ -1,0 +1,71 @@
+namespace t3
+
+/// A turn of a thread, which ended then. `used` is its `turnTokenUsage`.
+priv fn turn(id: str, thread: str, at: str, used: str) -> str {
+    "INSERT INTO orchestration_v2_projection_provider_turns (provider_turn_id, thread_id, completed_at, payload_json) VALUES ('$id', '$thread', ${if at == "" { "NULL" } else { "'$at'" }}, '{\"secret\":\"hunter2\",\"turnTokenUsage\":$used}');"
+}
+priv fn in_and_out(input: u64, output: u64, more: str = "") -> str { "{\"usageStatus\":\"complete\",\"inputTokens\":$input,\"cachedInputTokens\":${input / 2},\"outputTokens\":$output$more}" }
+priv fn one_thread(id: str, updated: str, payload: str = "{}", deleted: str = "NULL") -> str {
+    "INSERT INTO orchestration_v2_projection_threads (thread_id, updated_at, deleted_at, payload_json) VALUES ('$id', '$updated', $deleted, '$payload');"
+}
+priv fn started_by(kind: str) -> str { "{\"title\":\"hunter2\",\"lineage\":{\"relationshipToParent\":\"$kind\",\"parentThreadId\":\"a\",\"rootThreadId\":\"r\"}}" }
+
+/// "a/20794: 2 turns, 1 not known, 30+3; b.." and who is above.
+priv fn told_of(r: data.SpentReading) -> str {
+    let out: Vec<str> = []
+    for one in r.threads {
+        let days = ["${d.day}: ${d.spent.turns}/${d.spent.unknown} ${d.spent.input}(${d.spent.cached})+${d.spent.output}" for d in one.days]
+        out.push("${one.thread.text}${if one.above.is_empty() { "" } else { "<${std.text.join([a.text.clone() for a in one.above], "<")}" }} ${std.text.join(days, ", ")}".trim().clone())
+    }
+    out.sort()
+    std.text.join(out, "; ")
+}
+
+test "turns are added up by thread and day, with what isn't known counted and nothing else read" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let last = "2026-12-07T17:00:00.000Z"
+        let sql: Vec<str> = [
+            one_thread("a", last), one_thread("gone", last, "{}", "'$last'"), one_thread("old", "2026-08-01T00:00:00.000Z"), one_thread("sub", last, started_by("subagent")), one_thread("fork", last, started_by("fork")), one_thread("odd", last, "no json")
+            turn("1", "a", "2026-12-07T10:00:00.000Z", in_and_out(100, 10)), turn("2", "a", "2026-12-07T23:30:00.000Z", in_and_out(20, 2))
+            // Before the oldest day, at work, and a command that no model worked in.
+            turn("3", "a", "2026-08-01T10:00:00.000Z", in_and_out(7, 7)), turn("4", "a", "", in_and_out(7, 7)), turn("5", "a", last, in_and_out(0, 0, ",\"localCommand\":true"))
+            turn("6", "gone", last, "{\"usageStatus\":\"unavailable\"}"), turn("7", "gone", last, in_and_out(4, 1)), turn("8", "odd", last, "null")
+            // What T3 repeats of the whole session doesn't count.
+            turn("9", "sub", last, in_and_out(6, 1, ",\"hasSubagents\":true,\"otherUsage\":{\"inputTokens\":2000000000,\"outputTokens\":5}")), turn("x", "fork", last, in_and_out(8, 1))
+        ]
+        let path = made(home.path(), "${sample(false)?}${std.text.join(sql, "")}")?
+        let db = Db.at(path)
+        let at = base.Moment.parse("2026-12-07T23:45:00Z") ?? base.Moment { ms: 0 }
+        let got = db.spent("", at, 0)?
+        let day = at.day_in(base.Span.minutes(0))
+        assert got.today == day && got.read_at == .Some(at) && got.trouble.is_none()
+        assert told_of(got) == "a $day: 2/0 120(60)+12; fork $day: 1/0 8(4)+1; gone $day: 2/1 4(2)+1; odd $day: 1/1 0(0)+0; sub<a<r $day: 1/0 6(3)+1"
+        assert !std.json.encode<data.SpentReading>(got).contains("hunter2")
+        // An hour to the east the second turn is of the next day.
+        assert told_of(db.spent("", at, 60)?).contains("a $day: 1/0 100(50)+10, ${day + 1}: 1/0 20(10)+2")
+        db.close()
+    }
+}
+
+test "after the first reading only the threads that changed come again, each with all its days, and all after a journey" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let sql: Vec<str> = [one_thread("a", "2026-12-06T10:00:00.000Z"), one_thread("b", "2026-12-06T10:00:00.000Z"), turn("1", "a", "2026-12-06T10:00:00.000Z", in_and_out(100, 10)), turn("2", "b", "2026-12-06T10:00:00.000Z", in_and_out(4, 0))]
+        let path = made(home.path(), "${sample(false)?}${std.text.join(sql, "")}")?
+        let db = Db.at(path)
+        let at = base.Moment.parse("2026-12-07T12:00:00Z") ?? base.Moment { ms: 0 }
+        let (first, day) = (db.spent("", at, 0)?, at.day_in(base.Span.minutes(0)))
+        assert first.threads.len() == 2
+        let later = at.plus(base.Span.minutes(6))
+        let quiet = db.spent(first.mark, later, 0)?
+        assert quiet.threads.is_empty() && quiet.today == day
+        // T3 wrote it down a little late, before the last reading.
+        write_once(path, "${turn("3", "a", "2026-12-07T11:58:00.000Z", in_and_out(6, 1))}UPDATE orchestration_v2_projection_threads SET updated_at = '2026-12-07T11:58:00.000Z' WHERE thread_id = 'a';")?
+        assert told_of(db.spent(quiet.mark, later, 0)?) == "a ${day - 1}: 1/0 100(50)+10, $day: 1/0 6(3)+1"
+        assert db.spent(quiet.mark, later, 60)?.threads.len() == 2
+        db.close()
+    }
+}

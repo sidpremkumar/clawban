@@ -2,25 +2,47 @@
 namespace engine
 
 /// The sources, one after the other. Never fails: what went wrong is in the snapshot.
-pub shareable service Meters { fn look() -> data.UsageSnapshot; }
+pub shareable service Meters {
+    fn look() -> data.UsageSnapshot;
+    /// What the threads in T3 Code used since `mark`, which is that of the last reading or "".
+    fn used(mark: str) -> data.SpentReading;
+}
 
 const MS_NS: u64 = 1_000_000
 const USAGE_EVERY_MS: u64 = 180_000
+/// What was used is read no more often than this, and only while the app's window is in sight. It has no timer: a round of the quotas looks
+/// whether it is time, and so does the window that comes into sight.
+const SPENT_EVERY_MS: u64 = 300_000
+
+/// The last reading of what was used.
+priv struct LastSpent { mark: str = "", at: Option<u64> = .None }
 
 /// Until the engine is gone.
 pub fn keep_usage() needs { Meters, Posts, data.Engine, std.sys.Clock } { let _ = (try rounds()).is_err() }
 
 priv fn rounds() needs { Meters, Posts, data.Engine, std.sys.Clock } fails { data.Gone } {
     let last: data.News = data.Engine.news("", 0, 0)?
+    let spent: LastSpent = LastSpent {}
     loop {
         if !Posts.usage(Meters.look()) { return }
+        spent.reads()
         let next: u64 = std.sys.Clock.now() / MS_NS + USAGE_EVERY_MS
         loop {
             let now: u64 = std.sys.Clock.now() / MS_NS
             if now >= next { break }
             last = data.Engine.news(last.engine, last.last, next - now)?
+            if last.missed || last.events.any({ e => e is .Changed(.Looking) }) { spent.reads() }
         }
     }
+}
+
+priv fn LastSpent.reads(mut s: LastSpent) needs { Meters, Posts, std.sys.Clock } {
+    let now: u64 = std.sys.Clock.now() / MS_NS
+    if s.at is .Some(at) && now < at + SPENT_EVERY_MS || !Posts.is_seen() { return }
+    s.at = .Some(now)
+    let found: data.SpentReading = Meters.used(s.mark)
+    // One that the engine didn't get comes again with the next.
+    if Posts.spent(found) && found.trouble.is_none() { s.mark = found.mark.clone() }
 }
 
 fn Owner.heard_usage(mut o: Owner, found: data.UsageSnapshot) {

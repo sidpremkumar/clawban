@@ -1,4 +1,4 @@
-/// `clawban_usage`: what is left of the providers' quotas, from the page that the engine has in memory. It asks nobody outside and changes nothing.
+/// `clawban_usage`: what is left of the providers' quotas, and with a board what that used, from the pages that the engine has in memory. It asks nobody outside and changes nothing.
 namespace mcp.tools
 
 @derive(std.Json) struct UsageInfo {
@@ -10,6 +10,19 @@ namespace mcp.tools
     warnings: Vec<str>
     /// Why a source gave nothing.
     @std.Json(omit_empty: true) sources_without_answer: Option<Vec<SourceTrouble>>
+    /// Only when a board was asked for.
+    @std.Json(omit_empty: true) used: Option<UsedInfo>
+}
+/// `cost` is always "not known": T3 Code gives none for a thread.
+@derive(std.Json) struct UsedInfo {
+    board: str, board_id: str, cost: str, @std.Json(omit_empty: true) read_at: Option<str>, @std.Json(omit_empty: true) trouble: Option<str>
+    spans: Vec<SpanInfo>, missions: Vec<MissionUsedInfo>
+}
+@derive(std.Json) struct MissionUsedInfo { title: str, @std.Json(omit_empty: true) mission_id: Option<str>, spans: Vec<SpanInfo> }
+/// Without the tokens when T3 Code says nothing of any turn. `unknown_turns` are those it says nothing of.
+@derive(std.Json) struct SpanInfo {
+    days: i64, turns: u64, unknown_turns: u64
+    @std.Json(omit_empty: true) total_tokens: Option<u64>, @std.Json(omit_empty: true) input_tokens: Option<u64>, @std.Json(omit_empty: true) cached_input_tokens: Option<u64>, @std.Json(omit_empty: true) output_tokens: Option<u64>
 }
 /// Each field stands here by name, so nothing that a source said gets out by itself. `source` is the adapter.
 @derive(std.Json) struct QuotaInfo {
@@ -30,7 +43,15 @@ fn usage(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Go
     // How an account and a window are called, the source said.
     let words: str = if !shown.quotas.is_empty() { call.fence.block(lines) } else if all.quotas.is_empty() { lines } else { "No source says what is left of ${only ?? ""}." }
     if !warnings.is_empty() { words.push("\nLow: ${std.text.join(warnings, "; ")}.") }
+    let used: Option<UsedInfo> = .None
+    if call.words("board")? is .Some(named) {
+        let board: data.Board = call.board(named)?.board
+        let (lines, info) = used_by(board)?
+        words.push("\n${call.fence.block(lines)}\n${data.SPENT_LEAVES_OUT}")
+        used = .Some(info)
+    }
     said(words, UsageInfo {
+        used
         looked_at: if all.looked_at is .Some(at) { .Some(iso(at)) } else { .None }, low_below_pct: data.LOW_QUOTA, warnings
         quotas: [QuotaInfo {
             provider: q.provider.clone(), account: if q.account_label == "" { .None } else { .Some(q.account_label.clone()) }, window: q.window_label.clone()
@@ -40,4 +61,32 @@ fn usage(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Go
         } for q in shown.quotas]
         sources_without_answer: if all.troubles.is_empty() { .None } else { .Some([SourceTrouble { source: one.source.title(), why: one.why.clone() } for one in all.troubles]) }
     })?
+}
+
+/// What the board and its missions used, in words and as numbers. One that isn't on the page used nothing.
+priv fn used_by(board: data.Board) -> (str, UsedInfo) needs { data.Engine } fails { data.Refused, data.Gone } {
+    let .Own(.Spent(page)) = data.Engine.read(.Spent)? else { fail unexpected() }
+    let row: data.SpentBoard = page.boards.find({ one => one.board == .Some(board.id) }) ?? data.SpentBoard { name: board.name.clone(), spans: [data.Spent {} for _ in data.SPANS] }
+    let info = UsedInfo {
+        board: board.name.clone(), board_id: board.id.text(), cost: "not known", read_at: if page.read_at is .Some(at) { .Some(iso(at)) } else { .None }, trouble: page.trouble.clone(), spans: spans_of(row.spans)
+        missions: [MissionUsedInfo { title: one.title.clone(), mission_id: if one.mission is .Some(id) { .Some(id.text()) } else { .None }, spans: spans_of(one.spans) } for one in row.missions]
+    }
+    if page.read_at.is_none() { return (page.trouble ?? data.SPENT_NOT_READ, info) }
+    let lines: Vec<str> = ["Tokens used by \"${board.name}\":"]
+    for i in 0..data.SPANS.len() { lines.push("${data.SPANS[i].0}: ${row.spans[i].short()} (${row.spans[i].parts()})") }
+    for one in row.missions { lines.push("- ${one.title}: ${std.text.join(["${data.SPANS[i].0} ${one.spans[i].short()}" for i in 0..data.SPANS.len()], ", ")}") }
+    if page.trouble is .Some(why) { lines.push(why.clone()) }
+    (std.text.join(lines, "\n"), info)
+}
+
+priv fn spans_of(spans: Vec<data.Spent>) -> Vec<SpanInfo> {
+    let out: Vec<SpanInfo> = []
+    for i in 0..data.SPANS.len() {
+        let (one, is_known) = (spans[i], spans[i].tokens().is_some())
+        out.push(SpanInfo {
+            days: data.SPANS[i].1, turns: one.turns, unknown_turns: one.unknown, total_tokens: one.tokens()
+            input_tokens: if is_known { .Some(one.input) } else { .None }, cached_input_tokens: if is_known { .Some(one.cached) } else { .None }, output_tokens: if is_known { .Some(one.output) } else { .None }
+        })
+    }
+    out
 }

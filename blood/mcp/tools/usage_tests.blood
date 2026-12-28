@@ -53,3 +53,30 @@ test "no key, cookie or address of an account comes out of the tool, wherever a 
     assert all.contains("Claude") && all.contains("Gemini") && all.contains("Codex")
     assert !all.contains(key) && !["Ab1Ab1", "someone", "Bearer", "Authorization"].any({ part => all.contains(part) })
 }
+
+/// Garden used something, and House isn't on the page.
+priv fn world_that_spent(page: data.SpentPage) -> World {
+    let w = usage_world(snapshot_of([]))
+    w.more.push((.Spent, .Own(.Spent(page.clone()))))
+    w
+}
+priv fn garden_spent() -> data.SpentPage {
+    let spans: Vec<data.Spent> = [data.Spent { turns: 1, unknown: 1 }, data.Spent { input: 2_000_000, cached: 1_500_000, output: 100_000, turns: 4, unknown: 1 }, data.Spent { input: 5_000_000, output: 100_000, turns: 9 }]
+    let pond = data.SpentMission { mission: .Some(n<base.of.Mission>(77)), title: "Pond", spans: spans.clone() }
+    data.SpentPage { read_at: .Some(usage_now()), boards: [data.SpentBoard { board: .Some(n<base.of.Board>(GARDEN)), name: "Garden", spans, missions: [pond] }, data.SpentBoard { name: data.NO_BOARD, spans: [data.Spent { input: 987_654, turns: 1 } for _ in data.SPANS] }] }
+}
+
+test "asked for a board the tool says what that and its missions used, with what isn't known as such, and nothing of another" {
+    let w = world_that_spent(garden_spent())
+    let .Some(said) = does(w, "usage", "{\"board\":\"Garden\"}").said else { assert false; return }
+    let json = std.json.encode<std.json.Value>(said.data ?? .Null)
+    for part in ["Today: not known (1 turn)", "7 days: 2.1M (2.0M in (1.5M from cache), 100k out, 4 turns, 1 of them not known)", "- Pond: Today not known, 7 days 2.1M, 30 days 5.1M", "Cost: not known"] { if !said.words.contains(part) { std.test.fail_msg("$part isn't in ${said.words}") } }
+    assert ["\"cost\":\"not known\"", "\"total_tokens\":2100000", "\"unknown_turns\":1", "\"title\":\"Pond\"", "{\"days\":1,\"turns\":1,\"unknown_turns\":1}"].all({ part => json.contains(part) })
+    assert !json.contains("987654") && !said.words.contains(data.NO_BOARD)
+    let .Some(house) = does(w, "usage", "{\"board\":\"House\"}").said else { assert false; return }
+    assert house.words.contains("30 days: 0 (0 in, 0 out, 0 turns)") && !house.words.contains("Pond")
+    // Without a board it says nothing of any.
+    let .Some(plain) = does(w, "usage", "{}").said else { assert false; return }
+    assert !plain.words.contains("Tokens used") && !std.json.encode<std.json.Value>(plain.data ?? .Null).contains("\"used\"")
+    assert does(world_that_spent(data.SpentPage {}), "usage", "{\"board\":\"Garden\"}").said is .Some(before) && before.words.contains(data.SPENT_NOT_READ)
+}

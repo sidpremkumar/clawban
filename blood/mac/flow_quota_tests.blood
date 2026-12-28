@@ -26,3 +26,29 @@ test "the bar answers from what the window has, and asks the engine nothing for 
     r.hear(.Voice { what: .Heard("how much quota do I have left?") })
     assert r.a.window.command.bar.is_open() && r.says("Codex, 5-hour: 8% left") && r.commands().is_empty()
 }
+
+test "what the boards used is asked for only while its page of Settings is open, which shows it as it comes" {
+    let r = at_home()
+    assert !r.a.window.reads.contains(.Spent)
+    r.hear(.Side { what: .Give(.AppSettings) })
+    assert !r.a.window.reads.contains(.Spent)
+    r.press("Integrations")
+    assert r.a.window.reads.contains(.Spent)
+    let now = r.a.window.side.now
+    let spans = [data.Spent { input: n, turns: 1 } for n in [1_000u64, 2_000_000, 3_000_000]]
+    r.brings(.Spent, .Own(.Spent(data.SpentPage { read_at: .Some(now), boards: [data.SpentBoard { board: .Some(number(1)), name: "Board 1", spans }] })))
+    assert r.a.window.prefs.open[0].spent is .Some(page) && page.boards.len() == 1
+    r.press("Close Settings")
+    assert !r.a.window.reads.contains(.Spent)
+}
+
+test "the engine hears when the window is out of sight, also with Settings open" {
+    let r = at_home()
+    r.came(.Joined)
+    r.hear(.Side { what: .Give(.AppSettings) })
+    assert r.a.window.looked is .Some(.Look { at: .None, seen: true, .. })
+    r.hear(.Chat { it: .Seen { seen: false } })
+    assert r.a.window.looked is .Some(.Look { at: .None, seen: false, .. })
+    r.hear(.Chat { it: .Seen { seen: true } })
+    assert r.a.window.looked is .Some(.Look { at: .None, seen: true, .. })
+}
