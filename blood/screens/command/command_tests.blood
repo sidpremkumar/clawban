@@ -771,9 +771,10 @@ test "spoken action proposals announce the prepared draft once and Haiku replies
     assert a.s.went(card.sent[0].0, refused("Only your own press adds a card. Nothing was done."))
     assert a.s.outs.len() == 1 && a.s.outs[0] is .Say { aloud: false, .. }
     a.s.outs.clear()
-    // Confirming via button and completing speaks the completion aloud.
+    // Confirming via button and completing closes the bar and still speaks the completion aloud.
     let confirmed = a.does(.Confirm)
     assert a.s.went(confirmed.sent[0].0, .Done)
+    assert !a.s.is_open()
     assert a.s.outs.len() == 1 && a.s.outs[0] is .Say { text, aloud: true, quick: false } && text.contains("Done: Add Card")
     a.s.outs.clear()
 
@@ -869,6 +870,54 @@ test "unmatched spoken input asks to make a card without echoing it, stages an e
         board: samples.beds_board()
         cards: [data.CardDraft { title: "replace dock cleat", column: .None, local_only: false, edits: [] }]
     })
+}
+
+test "creating a card from the bar closes it once done across typed and voice flows, unless refused or already edited" {
+    // Typed ⌘K card phrasing, explicit New card mode, and typed no-match offer all close once the engine confirms Done.
+    for (mode, text) in [("typed", "make a new card Fix login timeout on Garden"), ("compose", "Audit retry loop"), ("offer", "replace dock cleat")] {
+        let a = seated()
+        if mode == "compose" {
+            let _ = a.does(.Open {})
+            let _ = a.does(.ComposeCard { title: text.clone() })
+        } else {
+            let _ = a.does(.Open { text: text.clone() })
+        }
+        let sent = a.does(.Confirm).sent
+        std.test.assert_eq(mode, sent.len(), 1)
+        assert a.s.is_open()
+        assert a.s.went(sent[0].0, .Done)
+        std.test.assert_eq("$mode closed", a.s.is_open(), false)
+        assert a.s.outs.len() == 1 && a.s.outs[0] is .Say { aloud: false, .. }
+        a.s.outs.clear()
+        // Reopening starts clean with an empty field and no stale Done banner.
+        let _ = a.does(.Open {})
+        assert a.s.is_open() && a.s.text() == "" && !a.says().contains("Done:")
+    }
+
+    // Voice-initiated card offer closes once done, hushes active speech first, and still speaks the completion aloud.
+    let v = seated()
+    assert v.does(.Voice(.Heard("audit webhook retries"))).sent.is_empty()
+    let _ = v.does(.Voice(.Speaks(true)))
+    let voiced = v.enter().sent
+    assert voiced.len() == 1 && v.s.is_open()
+    assert v.s.went(voiced[0].0, .Done)
+    assert !v.s.is_open() && v.s.outs.len() == 2 && v.s.outs[0] is .Hush && v.s.outs[1] is .Say { text, aloud: true, quick: false } && text.contains("Done: Create card")
+
+    // A refused card creation keeps the bar open so the user sees why and can retry.
+    let bad = seated()
+    let _ = bad.does(.Open { text: "make a new card Fix login timeout on Garden" })
+    let failed = bad.does(.Confirm).sent
+    assert bad.s.went(failed[0].0, refused("That board is gone."))
+    assert bad.s.is_open() && bad.says().contains("That board is gone.")
+
+    // If the user already typed something else while the card add was in flight, Done keeps the bar open with their new input.
+    let edited = seated()
+    let _ = edited.does(.Open { text: "make a new card Fix login timeout on Garden" })
+    let inflight = edited.does(.Confirm).sent
+    edited.s.words.set("")
+    let _ = edited.does(.Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "open reviews" } } })
+    assert edited.s.went(inflight[0].0, .Done)
+    assert edited.s.is_open() && edited.s.text() == "open reviews"
 }
 
 test "voice catch me up speaks the away journal digest and switches to Catch-Up Mode with the requested window and board" {

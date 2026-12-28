@@ -510,14 +510,17 @@ test "unmatched voice input asks to make a card without echoing it, stages the c
     assert r.a.window.command.bar.is_open() && r.a.window.command.bar.is_card_offer()
     assert r.says("Make this a card?") && r.says("Create card") && r.says("Ask Assistant") && !r.says("Nothing matched")
 
-    // Pick Garden and confirm via Create card button -> sends Card.Add with UiGesture origin.
+    // Pick Garden and confirm via Create card button -> sends Card.Add with UiGesture origin, then closes the bar and speaks confirmation once Done.
     r.hear(.Command { what: .PickBoard(samples.beds_board()) })
     r.press("Create card")
     let added = [one.clone() for one in std.mem.replace(mut r.a.window.orders, []) if one is .Act { command: .Card(.Add { .. }), origin: .UiGesture, .. }]
     assert added.len() == 1 && added[0] is .Act { command: .Card(.Add { board, cards }), .. } && board == samples.beds_board() && cards.len() == 1 && cards[0].title == "check the bilge pump tomorrow" && cards[0].column == .Some(col_todo)
+    let add_n: u64 = if added[0] is .Act { n, .. } { n } else { 0 }
+    r.came(.Ended { n: add_n, how: did([]) })
+    assert !r.a.window.command.bar.is_open()
+    assert r.voices() == [.Say { text: "Done: Create card, Garden" }]
 
     // On a fresh unmatched utterance, clicking Ask Assistant still dispatches AssistBar.
-    r.hear(.Command { what: .Close })
     let _ = r.voices()
     r.hear(.Voice { what: .Heard("winch motor rattling loudly") })
     assert r.voices() == [.Say { text: "Would you like me to make that a card?" }] && r.a.window.command.bar.is_card_offer()
