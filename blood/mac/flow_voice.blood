@@ -5,8 +5,17 @@ namespace mac
 /// Whether the user's own program may run. `Asks` until they allowed that very copy, and `Told` once they saw the question.
 @derive(Eq) priv enum VoiceGate { Free, Looks, Asks(data.VoiceWork), Told(data.VoiceWork), Shut(str) }
 priv fn VoiceGate.asks(gate: VoiceGate) -> Option<data.VoiceWork> { match gate { .Asks(copy) | .Told(copy) => .Some(copy.clone()), _ => .None } }
-/// What the engine was asked to do for the voice.
-@derive(Copy, Eq) priv enum VoiceTask { Look { speaks: bool }, Allow { speaks: bool }, Hear, Speak }
+/// The same for the page in Settings, of the program that speaks.
+priv fn VoiceGate.status(gate: VoiceGate) -> screens.settings.MlxTtsStatus {
+    match gate {
+        .Free => .Ready
+        .Looks => .Checking
+        .Asks(copy) | .Told(copy) => if copy is .Allow { tool, path, sha256 } { .NeedsAllow { tool: tool.clone(), path: path.clone(), sha256: sha256.clone() } } else { .Unknown }
+        .Shut(why) => .Missing(why.clone())
+    }
+}
+/// What the engine was asked to do for the voice. The last two are of the Voice page in Settings, which looks at MLX Audio whoever speaks.
+@derive(Copy, Eq) priv enum VoiceTask { Look { speaks: bool }, Allow { speaks: bool }, Hear, Speak, LookForPage, AllowOnPage }
 
 /// What voice needs of the window besides the bar's own state.
 struct AtVoice {
@@ -27,6 +36,9 @@ struct AtVoice {
     mlx_tts: screens.settings.MlxTtsStatus = .Unknown
     /// Active built-in Apple speech voice reported read-only by `voice.m`.
     apple_voice: screens.settings.AppleVoiceInfo = screens.settings.AppleVoiceInfo {}
+    /// Whether Settings show the Voice page, and whether macOS is to be asked once which voice it has.
+    has_page: bool = false
+    reads_apple: bool = false
 }
 /// Whether a hold is heard or written down.
 fn AtVoice.is_busy(v: AtVoice) -> bool { v.wants || v.asked.any({ one => one.1 is .Hear }) }
@@ -186,7 +198,8 @@ fn Mac.heeds_voice(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     if a.window.prefs.page is .Some((page, _)) && a.window.hears.has != .Some(page.settings.voice_now()) {
         let own: data.SettingsVoice = page.settings.voice_now()
         a.window.hears.has = .Some(own)
-        a.window.hears.asked.clear()
+        // What the page in Settings waits for has nothing to do with who hears and speaks.
+        a.window.hears.asked.retain({ one => one.1 is .LookForPage | .AllowOnPage })
         a.window.hears.hears = .Free
         a.window.hears.speaks = .Free
         if outside.voice_tool(own.stt_backend, false).is_some() { a.window.looks_at(false) }
@@ -263,21 +276,33 @@ fn Window.sync_voice_around(mut w: Window) {
 
 /// Checks whether local MLX Audio TTS (`mlx_audio.tts.generate`) is installed and allowed.
 fn Window.check_mlx_tts(mut w: Window) {
-    if w.hears.asked.any({ one => one.1 == .Look { speaks: true } }) { return }
+    if w.hears.asked.any({ one => one.1 == .LookForPage }) { return }
     w.hears.mlx_tts = .Checking
     w.sync_voice_around()
-    w.voice_does(.Look { speaks: true }, .Voice { what: .Check { with: .MlxAudio, speaks: true } })
+    w.voice_does(.LookForPage, .Voice { what: .Check { with: .MlxAudio, speaks: true } })
 }
+priv fn Window.speaks_with_mlx(w: Window) -> bool { w.hears.has is .Some(own) && own.tts_backend == .MlxAudio }
 
-/// Auto-checks MLX Audio once when Settings -> Voice is opened and status is still unknown.
-fn Window.maybe_check_voice_page(mut w: Window) {
-    if w.hears.mlx_tts is .Unknown && w.prefs.open.any({ s => s.page == "voice" }) { w.check_mlx_tts() }
+/// After each message, so whatever way led to the Voice page: a press, the search, a link, or the bar.
+fn Window.follows_voice_page(mut w: Window) {
+    let is = w.prefs.open.any({ s => s.page == "voice" })
+    if is && !w.hears.has_page {
+        w.hears.reads_apple = true
+        if w.hears.mlx_tts is .Unknown { w.check_mlx_tts() }
+    }
+    w.hears.has_page = is
+}
+/// The user may come from Terminal or from macOS's own settings, where they got a voice.
+fn Window.voice_page_front(mut w: Window) {
+    if !w.hears.has_page { return }
+    w.hears.reads_apple = true
+    if !(w.hears.mlx_tts is .Ready) { w.check_mlx_tts() }
 }
 
 /// Explicitly allows the inspected SHA-256 copy of `mlx_audio.tts.generate` (user press only).
 fn Window.allow_mlx_tts(mut w: Window) {
     if w.hears.mlx_tts is .NeedsAllow { tool, path, sha256 } {
-        w.voice_does(.Allow { speaks: true }, .Voice { what: .Allow { tool: tool.clone(), path: path.clone(), sha256: sha256.clone() } })
+        w.voice_does(.AllowOnPage, .Voice { what: .Allow { tool: tool.clone(), path: path.clone(), sha256: sha256.clone() } })
     }
 }
 
@@ -286,7 +311,7 @@ fn Window.preview_voice(mut w: Window, backend: data.VoiceBackend, voice: data.V
     match backend {
         .Apple => w.chats.asks.push(.Voice(.Say { text: VOICE_PREVIEW_TEXT.clone() }))
         .MlxAudio => {
-            let ready = w.hears.mlx_tts is .Ready || (w.hears.has is .Some(own) && own.tts_backend == .MlxAudio && w.hears.speaks == .Free)
+            let ready = w.hears.mlx_tts is .Ready || (w.speaks_with_mlx() && w.hears.speaks == .Free)
             if ready {
                 w.voice_does(.Speak, .Voice { what: .Speak { with: .MlxAudio, text: VOICE_PREVIEW_TEXT.clone(), voice } })
             } else if !(w.hears.mlx_tts is .NeedsAllow { .. }) {
@@ -311,23 +336,36 @@ fn Window.voice_went(mut w: Window, n: u64, how: Ended) -> bool {
     w.hears.asked.retain({ one => one.0 != n })
     let notes: Vec<str> = if how is .Did(answer) { answer.notes.clone() } else { [] }
     let is_done = how is .Did(_)
+    // What a look brings.
+    let gate: VoiceGate = if !is_done { .Shut(how.why()) } else if notes.len() == 3 { .Asks(.Allow { tool: notes[0].clone(), path: notes[1].clone(), sha256: notes[2].clone() }) } else { .Free }
     match task {
         .Look { speaks } => {
-            let gate: VoiceGate = if !is_done { .Shut(how.why()) } else if notes.len() == 3 { .Asks(.Allow { tool: notes[0].clone(), path: notes[1].clone(), sha256: notes[2].clone() }) } else { .Free }
             if speaks {
+                // Only MLX Audio is a program that speaks.
+                w.hears.mlx_tts = gate.status()
                 w.hears.speaks = gate
-                w.hears.mlx_tts = if !is_done { .Missing(how.why()) } else if notes.len() == 3 { .NeedsAllow { tool: notes[0].clone(), path: notes[1].clone(), sha256: notes[2].clone() } } else { .Ready }
                 w.sync_voice_around()
             } else { w.hears.hears = gate }
             w.rules_voice()
         }
+        .LookForPage => {
+            w.hears.mlx_tts = gate.status()
+            // Whoever speaks with macOS's own voice, or not at all, is asked nothing about it at the next hold. Nobody is asked twice about one copy.
+            if w.speaks_with_mlx() && !(w.hears.speaks is .Told(copy) && gate == .Asks(copy.clone())) { w.hears.speaks = gate }
+            w.sync_voice_around()
+        }
+        // After a no another copy may be there.
+        .AllowOnPage => if is_done {
+            w.hears.mlx_tts = .Ready
+            if w.speaks_with_mlx() { w.hears.speaks = .Free }
+            w.sync_voice_around()
+        } else { w.check_mlx_tts() }
         .Allow { speaks } => {
             // Asked anew after a no: another copy may be there.
             if is_done {
                 if speaks { w.hears.speaks = .Free; w.hears.mlx_tts = .Ready } else { w.hears.hears = .Free }
                 w.rules_voice()
             } else {
-                if speaks { w.hears.mlx_tts = .Missing(how.why()) }
                 w.looks_at(speaks)
             }
             if speaks { w.sync_voice_around() }

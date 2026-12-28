@@ -334,7 +334,9 @@ test "typed NavigateTarget jumps cleanly to all six destinations without booting
     // Home
     r.is_shown(.Home)
     assert r.a.window.side.on is .Home
-    assert r.commands().is_empty()
+    // The Voice page looked whether MLX Audio is there, which changes nothing.
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .App(.Voice { what: .Check { with: .MlxAudio, speaks: true } })
 }
 
 test "voice phrases jump to Reviews, open Settings -> Voice, and open Workshop read-only" {
