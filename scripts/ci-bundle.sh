@@ -6,7 +6,11 @@
 #   - A PR that conflicts with BASE_REF itself fails: it can't be merged anyway.
 #   - One that conflicts only with a PR before it is left out, without a result in this run, so that the others get theirs as soon as they are
 #     checked. Its NUMBER:SHA goes to $FOLDER/later, and ci.yml's job "report" starts the next check, which takes it.
-#   - When a bundle of more than one fails, each of its PRs is told what failed, and only its first half is checked once more, by the same rule: the
+#   - When a bundle of more than one fails, each of its PRs is told what failed. Those whose own files choose a step that failed (`facts.py chosen
+#     --of`) are taken out, when that leaves others: these are checked once more without them, with CLAWBAN_CHECK_REACH, so that check.sh runs only
+#     what those taken out reach, as all else passed with them; then those taken out, by the same rule. A PR whose own files choose no step that
+#     failed thus has its result after a small second round.
+#   - Otherwise only its first half is checked once more, by the same rule: the
 #     second half goes to $FOLDER/later, for the next check. So a run takes no more rounds than halving the bundle takes, three for ci.yml's four, and the
 #     oldest PR has a result at the end of it. A PR fails only when it fails alone.
 #   - A head is taken by its sha: what is pushed after the bundle began isn't in it, and that push has a check of its own.
@@ -61,6 +65,17 @@ failing() {
         /^FAIL  / { name = $2; sub(/[:,]$/, "", name); red = !(name in again); if (red) print; next }
         /^[^ ]/ { red = 0 } red && /^ +FAIL[: ]/' "$FOLDER/check.log" "$FOLDER/check.log" 2>/dev/null |
         sed -E 's/^ +//; s/ +/ /g' | head -8 | paste -sd ';' - | sed 's/;/; /g'
+}
+
+# The steps that failed in the last check, a name a line: as failing(), but only their names.
+failed_steps() {
+    awk 'NR == FNR { if (/^ok    [^ ]+, alone/) { sub(/,$/, "", $2); again[$2] = 1 } next }
+        /^FAIL  / { name = $2; sub(/[:,]$/, "", name); if (!(name in again) && !(name in seen)) { seen[name] = 1; print name } }' "$FOLDER/check.log" "$FOLDER/check.log" 2>/dev/null
+}
+# chooses CHOSEN STEP: whether what `facts.py chosen` said, CHOSEN, has STEP run. deps, map and guard run unless they are left. When all runs, all.
+chooses() {
+    grep -q '^note everything runs' <<<"$1" && return 0
+    case "$2" in deps | map | guard) ! grep -q "^left $2: " <<<"$1" ;; *) grep -Eq "^run $2( |$)" <<<"$1" ;; esac
 }
 
 # Blood for what is checked out now, in a folder of FOLDER named after what the tree wants of it. It is fetched again only when the tree wants
@@ -118,13 +133,13 @@ check() {
         else
             blood/scripts/pack/space.sh 12 "this check" || return 1
             blood_for_this || return 1
-            say "-- blood/scripts/check.sh --base $(short "$base"), $what"
-            if patient blood/scripts/check.sh --base "$base" > >(tee "$FOLDER/check.log"); then
+            say "-- blood/scripts/check.sh --base $(short "$base"), $what${reach:+, of it only what $reach_of}"
+            if patient env CLAWBAN_CHECK_REACH="$reach" blood/scripts/check.sh --base "$base" > >(tee "$FOLDER/check.log"); then
                 # What passed only at its second run, or wasn't seen: that stands in the result too, so that it is seen.
                 local once unseen
                 once="$(grep -c '^failed once, right alone: ' "$FOLDER/check.log" || true)"
                 for pr in "${merged[@]}"; do
-                    note "${pr%%:*}" "Checked $what, on $BASE_REF at $(short "$base"): passed."
+                    note "${pr%%:*}" "Checked $what, on $BASE_REF at $(short "$base"): passed.${reach:+ Of it only what $reach_of ran: all else had passed with them.}"
                     while IFS= read -r unseen; do note "${pr%%:*}" "$unseen"; done < <(grep -E '^(failed once, right alone|late  box, not seen): ' "$FOLDER/check.log" | sed 's/^late  /late /')
                     result "$pr" success "$([ ${#merged[@]} = 1 ] && echo "Passed" || echo "Passed in a bundle of ${#merged[@]}")$([ "${once:-0}" = 0 ] || echo ", but $once failed once and $([ "$once" = 1 ] && echo was || echo were) right alone")"
                 done
@@ -137,6 +152,32 @@ check() {
                     return 0
                 fi
                 for pr in "${merged[@]}"; do note "${pr%%:*}" "Checked $what, on $BASE_REF at $(short "$base"): failed${why:-.}"; done
+                # Those whose own files choose a step that failed are taken out. The others are checked once more without them, and of that only what
+                # they reach: all else passed with them, and what they don't reach is the same without them. Then those taken out, by the same rule, in
+                # this run: so each has a result at its end, and none is taken out of one bundle after another.
+                local steps own one hit suspects=() others=()
+                steps="$(failed_steps | tr '\n' ' ')"
+                if [ -n "${steps// /}" ]; then
+                    for pr in "${merged[@]}"; do
+                        own="$(blood/scripts/facts.py chosen --base "$base" --of "${pr#*:}" 2>/dev/null)" || own="note everything runs"
+                        hit=""
+                        for one in $steps; do if chooses "$own" "$one"; then hit=1; fi; done
+                        if [ -n "$hit" ]; then suspects+=("$pr"); else others+=("$pr"); fi
+                    done
+                fi
+                if [ ${#suspects[@]} -gt 0 ] && [ ${#others[@]} -gt 0 ]; then
+                    steps="${steps% }"
+                    for pr in "${suspects[@]}"; do note "${pr%%:*}" "Its own files choose ${steps// /, }, which failed: so it is taken out, and checked after $(heads "${others[@]}")."; done
+                    for pr in "${others[@]}"; do note "${pr%%:*}" "Its own files choose none of ${steps// /, }: so it is checked once more without $(heads "${suspects[@]}")."; done
+                    for pr in "${suspects[@]}"; do reach+="${reach:+ }${pr#*:}"; done
+                    taken+=("${suspects[@]}"); reach_of="$(names "${taken[@]}") $([ ${#taken[@]} = 1 ] && echo reaches || echo reach)"
+                    check "${others[@]}" || return 1
+                    reach="" reach_of="" taken=()
+                    check "${suspects[@]}" || return 1
+                    return 0
+                fi
+                # Otherwise its first half, and all of what it reaches.
+                reach="" reach_of="" taken=()
                 for pr in "${merged[@]:half}"; do
                     note "${pr%%:*}" "So its first half, $(heads "${merged[@]:0:half}"), is checked next, and the next check takes this one."
                     result "$pr" later "Checked next"; echo "$pr" >>"$FOLDER/later"
@@ -177,6 +218,7 @@ main() {
         for pr in $(awk -v to="$BASE_REF" '$2 == to { print $1 }' <<<"$wanted"); do
             if git cat-file -e "${pr#*:}^{commit}" 2>/dev/null || git fetch -q --no-tags "$remote" "${pr#*:}" 2>/dev/null; then prs+=("$pr"); else gone+=("$pr"); fi
         done
+        reach="" reach_of="" taken=()
         [ ${#prs[@]} = 0 ] || check "${prs[@]}" || { echo "::error::The check couldn't go on, so the PRs it hadn't come to have no result yet"; return 1; }
         all+=(${prs[@]+"${prs[@]}"})
     done

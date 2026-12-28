@@ -395,6 +395,29 @@ class Chosen(unittest.TestCase):
                 self.assertIsNone(facts.changed("nowhere"))
                 version("2")
                 self.assertIsNone(facts.changed("main"))
+                # Of a PR's head: what it committed since it left main, and nothing of the checkout, neither its Blood.
+                self.assertEqual(facts.changed("main", "ours"), ["gone", "here", "moved"])
+                self.assertEqual(facts.reached("main", ["ours", "main"]), ["gone", "here", "moved"])
+                self.assertIsNone(facts.reached("main", ["ours", "nowhere"]))
+
+    def test_a_pr_alone_and_a_check_of_only_what_prs_taken_out_reach(self):
+        mine = ["a/x.blood"]
+        def changed(_base, head=None):
+            return mine if head == "abc" else self.fail(f"asked what changed of {head}")
+        def chosen(*args, env=None, files=mine):
+            with mock.patch.dict(os.environ, env or {}), contextlib.redirect_stdout(io.StringIO()) as out:
+                with mock.patch.multiple(facts, packages=lambda: self.HAVE, changed=changed, reached=lambda _base, heads: files if heads == ["abc", "def"] else self.fail(heads), not_on_27=list):
+                    self.assertEqual(facts.chosen(*args), [])
+            return out.getvalue().splitlines()
+        with mock.patch.dict(os.environ, {"CLAWBAN_CHECK_REACH": ""}):
+            with mock.patch.multiple(facts, packages=lambda: self.HAVE, changed=lambda _base, head=None: mine, not_on_27=list), contextlib.redirect_stdout(io.StringIO()) as out:
+                facts.chosen("--base", "main")
+        plain = out.getvalue().splitlines()
+        self.assertEqual(chosen("--base", "main", "--of", "abc"), plain)
+        reach = chosen("--base", "main", env={"CLAWBAN_CHECK_REACH": "abc def"})
+        self.assertEqual(reach[0], "note only what abc, def reach runs: they were taken out of a bundle in which all else passed")
+        self.assertEqual(reach[1:], plain)
+        self.assertIn("note everything runs: what changed against main can't be told", chosen("--base", "main", env={"CLAWBAN_CHECK_REACH": "abc def"}, files=None))
 
     def test_the_real_packages_are_all_read(self):
         have = facts.packages()
@@ -1153,10 +1176,11 @@ class Kept(unittest.TestCase):
         script = (facts.ROOT / "scripts/check.sh").read_text()
         part = script[script.index("# A PR's check that passed as a whole"):script.index('echo "$(scripts/facts.py ticks) $SECONDS"')]
         # dirty: what isn't committed, in blood/ or beside it; untracked beside it is what the build Mac's checkouts keep, and counts for nothing.
-        for args, failed, dirty, wants in (("--base origin/main", 0, "", "      offered it"), ("--base origin/main", 1, "", ""), ("--base origin/main", 0, "blood/new", ""),
-                                           ("--base origin/main", 0, "beside/new", "      offered it"), ("--base origin/main", 0, "tracked", ""),
-                                           ("--keep", 0, "", ""), ("", 0, "", "")):
-            with self.subTest(args=args, failed=failed, dirty=dirty), tempfile.TemporaryDirectory() as folder:
+        # reach: a check of only what PRs taken out of its bundle reach (ci-bundle.sh) didn't pass as a whole.
+        for args, failed, dirty, wants, reach in (("--base origin/main", 0, "", "      offered it", ""), ("--base origin/main", 1, "", "", ""), ("--base origin/main", 0, "blood/new", "", ""),
+                                                  ("--base origin/main", 0, "beside/new", "      offered it", ""), ("--base origin/main", 0, "tracked", "", ""),
+                                                  ("--keep", 0, "", "", ""), ("", 0, "", "", ""), ("--base origin/main", 0, "", "", "abc")):
+            with self.subTest(args=args, failed=failed, dirty=dirty, reach=reach), tempfile.TemporaryDirectory() as folder:
                 git = lambda *more: subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", *more], cwd=folder, check=True)
                 stub = pathlib.Path(folder, "blood/scripts/facts.py")
                 stub.parent.mkdir(parents=True)
@@ -1169,7 +1193,7 @@ class Kept(unittest.TestCase):
                 if dirty:
                     (pathlib.Path(folder) / dirty).parent.mkdir(exist_ok=True)
                     (pathlib.Path(folder) / dirty).write_text("b")
-                done = subprocess.run(["/bin/bash", "-c", f"set -- {args}; failed={failed}\n{part}echo end $failed"], cwd=pathlib.Path(folder, "blood"), capture_output=True, text=True)
+                done = subprocess.run(["/bin/bash", "-c", f"set -- {args}; failed={failed} CLAWBAN_CHECK_REACH={reach}\n{part}echo end $failed"], cwd=pathlib.Path(folder, "blood"), capture_output=True, text=True)
                 self.assertEqual((done.stdout, done.stderr), (f"{wants}\n" * bool(wants) + f"end {failed}\n", ""))
         # --cones lists and keeps the cones of what is kept, and stops before anything is chosen to run; the test step shows what grouped.py said of them.
         cones = script[script.index('if [ "${1:-}" = --cones ]; then'):script.index('chosen="$(scripts/facts.py chosen "$@")"')]

@@ -110,9 +110,14 @@ PRs to one branch by their number onto it and runs `check.sh --base` against tha
 their own, checked after. Each head then gets the check `build-and-test`, which `main` requires, with the PRs and heads of the bundle in its text.
 
 - A bundle that fails tells each of its PRs, in the text of its check, which steps failed and what in them (a step that passed when run again alone
-  isn't named). Then only its **first half** is checked again, by the same rule; the second half is marked "Checked next" and goes to the next
-  check. So a run of four takes two rounds when the first half passes and three at most (four, two, one), and the oldest PR has a result at its end.
-  Only a PR that fails alone fails. One PR alone is checked as before.
+  isn't named). Then **the PRs whose own files choose a step that failed are taken out** (`facts.py chosen --base BASE --of HEAD`: the same choice
+  as `check.sh`, from READS, OWN and the rest, of what that PR changed alone), when that leaves others. These are checked again without them, and
+  `check.sh` runs of that only what those taken out reach (`CLAWBAN_CHECK_REACH`): all else passed in the bundle, and what they don't reach is the
+  same without them. Such a check offers main nothing, as it didn't pass as a whole. Then those taken out are checked, by the same rule, in this run.
+  So one PR that breaks `publishing` costs the others a second round of `publishing` and what else it reaches, not two more rounds of all tests.
+- When that can't be told, or every PR of the bundle chose a step that failed (a test, say), only its **first half** is checked again, by the same
+  rule; the second half is marked "Checked next" and goes to the next check. So a run of four takes two rounds when the first half passes and three
+  at most (four, two, one), and the oldest PR has a result at its end. Only a PR that fails alone fails. One PR alone is checked as before.
 - A PR that conflicts with its branch fails at once. One that conflicts only with an earlier PR of the bundle gets no result in that run, so the
   others have theirs as soon as they are checked: it is marked "Checked next", and `report` starts the next check (main's, with `bundle`), which takes it.
 - **A PR labelled `ci-first`** is checked alone and before all others; of several, the oldest. The next check takes those that waited. The label

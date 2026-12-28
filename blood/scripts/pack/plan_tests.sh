@@ -178,13 +178,17 @@ B="$T/bundle" && mkdir -p "$B/seed/scripts" "$B/seed/blood/scripts/pack" "$B/see
 cp scripts/ci-bundle.sh "$B/seed/scripts/" && cp blood/scripts/pack/clear.sh "$B/seed/blood/scripts/pack/" || exit 1
 stub() { printf '#!/bin/bash\n%s\n' "$2" >"$B/seed/$1" && chmod +x "$B/seed/$1"; }
 stub blood/scripts/check.sh 'echo "check $* $(git rev-parse HEAD) $(cat blood/prs/* 2>/dev/null | tr "\n" " ")with $(command -v blood)" >>"$CALLS"
+echo "reach ${CLAWBAN_CHECK_REACH:-}" >>"$CALLS.reach"
 # What --keep leaves in blood/build, --slow names: it has to begin from nothing.
 [ "$1" != --keep ] || mkdir -p blood/build/db/check; [ "$1" != --slow ] || ls blood/build/db >>"$CALLS" 2>/dev/null
 grep -qs slow blood/prs/* && { trap "echo told >>\"\$CALLS\"; exit 143" TERM; sleep 30 & wait; }
 grep -qs once blood/prs/* && printf "ok    test, alone: 1 that came too late passed: a.b\nfailed once, right alone: a.b\nlate  box, not seen: it goes down, as this Mac was too busy to look, also alone\n"
 if grep -qs bad blood/prs/*; then printf "FAIL  test\n        FAIL  a.late: Timeout\nok    test, alone: it passed\nFAIL  box\n        FAIL it goes down: 0 steps\n      exit 1\n"; exit 1; fi'
-# The stand-in for facts, with its name quoted: the test that the release needs no such language looks for the name.
-stub blood/scripts/facts."py" '[ "$1 $2" != "kept adopt" ] || { echo "adopt ${#3} ${#4}" >>"$CALLS"; [ -e "$CALLS.offered" ] && echo "kept: the green check of a PR" || echo "nothing taken"; exit; }
+# The stand-in for facts, with its name quoted: the test that the release needs no such language looks for the name. What a PR's own files choose:
+# the tests, and box for one that says "bad". Blind, it can't tell.
+stub blood/scripts/facts."py" '[ "$1 $2 $4" != "chosen --base --of" ] || { [ ! -e "$CALLS.blind" ] || exit 9; echo "run test"; git diff --name-only "$3...$5" | grep -q . || exit 9
+  for f in $(git diff --name-only "$3...$5"); do git show "$5:$f" | grep -q bad && echo "run box"; done; exit 0; }
+[ "$1 $2" != "kept adopt" ] || { echo "adopt ${#3} ${#4}" >>"$CALLS"; [ -e "$CALLS.offered" ] && echo "kept: the green check of a PR" || echo "nothing taken"; exit; }
 [ "$1 $2" = "concerns --base" ] || exit 9; [ -n "$(git diff --name-only "$3" HEAD -- blood)" ] && echo yes || echo no'
 stub blood/scripts/pack/space.sh 'echo "space $*" >>"$CALLS"; [ ! -e "$CALLS.full" ]'
 stub blood/pack/toolchain.sh 'echo "toolchain $(grep -o "new$" blood/pack/toolchain.sh)" >>"$CALLS"; mkdir "$1" && mkdir "$1/bin" && printf "#!/bin/bash\n" >"$1/bin/blood" && chmod +x "$1/bin/blood"'
@@ -200,8 +204,8 @@ pr() {
 # bundle LIST: runs the script on these in a fresh checkout. The results are in $B/results, the calls in $B/calls.
 bundle() {
     rm -rf "$B/work" "$B/folder" "$B/calls"* && command git clone -q "$B/remote.git" "$B/work" && mkdir "$B/folder" && : >"$B/calls" || exit 1
-    (cd "$B/work" && env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder" LIST="$1" BASE_REF=main ${BUNDLE_FULL:+CALLS_FULL=1} \
-        bash -c '[ -z "${CALLS_FULL:-}" ] || : >"$CALLS.full"; scripts/ci-bundle.sh' >"$B/log" 2>&1)
+    (cd "$B/work" && env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder" LIST="$1" BASE_REF=main ${BUNDLE_FULL:+CALLS_FULL=1} ${BUNDLE_BLIND:+CALLS_BLIND=1} \
+        bash -c '[ -z "${CALLS_FULL:-}" ] || : >"$CALLS.full"; [ -z "${CALLS_BLIND:-}" ] || : >"$CALLS.blind"; scripts/ci-bundle.sh' >"$B/log" 2>&1)
     code=$?; cp "$B/folder/results" "$B/results" 2>/dev/null || : >"$B/results"
 }
 got() { jq -r "$1" "$B/results" | tr '\n' ' ' | sed 's/ *$//'; }
@@ -231,11 +235,22 @@ bundle "$seven"
 is "  the next check takes it alone" "$code $(checks) $(got '"\(.number) \(.conclusion) \(.title)"')" "0 1 7 success Passed"
 bad="$(pr 3 bad)"
 bundle "$one $two $bad $four"
-is "one of four fails: only its first half is checked again, and the other is for the next check" "$code $(checks) $(got '"\(.number)=\(.conclusion)"')" "0 2 3=later 4=later 1=success 2=success"
+is "one of four fails in a step that only its own files choose: it is taken out, the others are checked once more, then it alone" "$code $(checks) $(got '"\(.number)=\(.conclusion)"')" "0 3 1=success 2=success 4=success 3=failure"
+is "  the others, without it, run only what it reaches; it alone all that it needs" "$(cut -d' ' -f2- "$B/calls.reach" | tr '\n' '|')" "|${bad#*:}||"
+is "  the others' texts say why they were checked again" "$(jq -r 'select(.number == 4) | .text' "$B/results" | sed -n 2p)" "- Its own files choose none of box: so it is checked once more without #3 (${bad:2:7})."
+is "  and that of it only what #3 reaches ran" "$(jq -r 'select(.number == 4) | .text' "$B/results" | sed -n 3p | sed 's/.*passed\. //')" "Of it only what #3 reaches ran: all else had passed with them."
+is "  its own, why it was taken out" "$(jq -r 'select(.number == 3) | .text' "$B/results" | sed -n 2p | cut -d: -f1)" "- Its own files choose box, which failed"
+is "  and nothing is for the next check" "$(grep -c . "$B/folder/later")" "0"
+bad2="$(pr 5 bad)"
+bundle "$one $bad $bad2"
+is "two of three fail so: the other is checked once more, then the two by the same rule, which halves them" "$code $(checks) $(got '"\(.number)=\(.conclusion)"')" "0 4 1=success 5=later 3=failure"
+is "  only the second round runs less" "$(cut -d' ' -f2- "$B/calls.reach" | tr '\n' '|')" "|${bad#*:} ${bad2#*:}|||"
+BUNDLE_BLIND=1 bundle "$one $two $bad $four"
+is "one of four fails, and what its own files choose can't be told: only its first half is checked again, and the other is for the next check" "$code $(checks) $(got '"\(.number)=\(.conclusion)"')" "0 2 3=later 4=later 1=success 2=success"
 is "  each text names what failed, but not what passed alone" "$(jq -r 'select(.number == 3) | .text' "$B/results" | head -1 | sed 's/.*failed with: //')" "FAIL box; FAIL it goes down: 0 steps."
 is "  and says what comes next" "$(jq -r 'select(.number == 4) | .text' "$B/results" | sed -n 2p | cut -d, -f1)" "- So its first half"
 is "  which the report starts" "$(tr '\n' ' ' <"$B/folder/later")" "$bad $four "
-bundle "$bad $four"
+BUNDLE_BLIND=1 bundle "$bad $four"
 is "  the next check: again a half, and so the oldest has a result" "$code $(checks) $(got '"\(.number)=\(.conclusion)"')" "0 2 4=later 3=failure"
 is "  its text says how it got there" "$(jq -r 'select(.number == 3) | .text' "$B/results" | sed 's/ (.*//' | grep . | tr '\n' '|')" "- Checked together: #3|- Checked alone, as #3|"
 bundle "$four"
@@ -256,7 +271,7 @@ bundle "$docs"
 is "nothing in blood/ changed: passed, with nothing fetched or checked" "$code $(got .title) $(grep -c . "$B/calls")" "0 Nothing to check 0"
 bgit seed checkout -q -B pr10 origin/main && echo "# new" >>"$B/seed/blood/pack/toolchain.sh" && mkdir -p "$B/seed/blood/prs" && echo bad >"$B/seed/blood/prs/10"
 bgit seed add -A && bgit seed commit -qm "PR 10" && bgit seed push -q -f origin pr10 && ten="10:$(bgit seed rev-parse HEAD)"
-bundle "$two $ten"
+BUNDLE_BLIND=1 bundle "$two $ten"
 is "a PR that wants another Blood: each tree is checked with the Blood it wants, the bundle and then its first half" "$(grep '^toolchain' "$B/calls" | tr '\n' '|')" "toolchain new|toolchain |"
 is "  and each check with the Blood that was fetched last" "$(awk '/^toolchain/ { n++ } /^check/ { print n }' "$B/calls" | tr '\n' ' ')" "1 2 "
 bgit seed checkout -q -B next origin/main && echo next >"$B/seed/blood/next" && bgit seed add -A && bgit seed commit -qm Next && bgit seed push -q origin next
