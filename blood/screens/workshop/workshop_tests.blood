@@ -1142,3 +1142,43 @@ test "running X-Ray setup over an already-Ready live stage keeps the live app vi
     assert !r.a.s.setup.is_active() && r.w.rect_of(banner_id).is_none()
     assert r.w.surfaces().len == 1 && r.w.surfaces()[0].slot_id == 42
 }
+
+test "World switcher tracks all active live and booting worlds past 4 items, supports Stop all, and reuse_world clears stale stage on booting switch" {
+    let r = rig(1280.0, 900.0)
+    let worlds: Vec<data.WorldSummary> = [
+        data.WorldSummary { id: data.WorldId.new("w-old-1"), repo: "/work/a", worktree: "/work/a", branch: "old-1", state: .Suspended }
+        data.WorldSummary { id: data.WorldId.new("w-old-2"), repo: "/work/a", worktree: "/work/a", branch: "old-2", state: .Invalid, error: "exited" }
+        data.WorldSummary { id: data.WorldId.new("w-old-3"), repo: "/work/a", worktree: "/work/a", branch: "old-3", state: .Suspended }
+        data.WorldSummary { id: data.WorldId.new("w-old-4"), repo: "/work/a", worktree: "/work/a", branch: "old-4", state: .Suspended }
+        data.WorldSummary { id: data.WorldId.new("w-live-1"), repo: "/work/a", worktree: "/work/t1", branch: "feat/one", state: .Live, url: "http://127.0.0.1:41001", front_door_port: 41001, auth_token: "t1" }
+        data.WorldSummary { id: data.WorldId.new("w-live-2"), repo: "/work/a", worktree: "/work/t2", branch: "feat/two", state: .Live, url: "http://127.0.0.1:41002", front_door_port: 41002, auth_token: "t2" }
+        data.WorldSummary { id: data.WorldId.new("w-live-3"), repo: "/work/a", worktree: "/work/t3", branch: "feat/three", state: .Live, url: "http://127.0.0.1:41003", front_door_port: 41003, auth_token: "t3" }
+        data.WorldSummary { id: data.WorldId.new("w-boot-1"), repo: "/work/a", worktree: "/work/t4", branch: "feat/four", state: .Prepared, step: "build" }
+        data.WorldSummary { id: data.WorldId.new("w-boot-2"), repo: "/work/a", worktree: "/work/t5", branch: "feat/five", state: .Ready, step: "web" }
+    ]
+    r.a.s.apply_page(data.WorkshopPage { health: .Running { pid: 900, restarts: 0 }, worlds: worlds.clone() })
+    r.a.s.active_world = .Some(data.WorldId.new("w-live-1"))
+    r.a.s.web.url = "http://127.0.0.1:41001"
+    r.a.s.web.status = .Ready
+    r.a.s.auto_opened_url = "http://127.0.0.1:41001"
+    r.on(.ToggleBarMenu { menu: .Switcher })
+
+    // All 5 active worlds appear even though 4 inactive worlds precede them, plus Stop all apps (5)!
+    assert r.says("Active apps (5)") && r.says("Stop all apps (5)")
+    for br in ["feat/one", "feat/two", "feat/three", "feat/four", "feat/five"] { assert r.says(br) }
+
+    // Switching to a booting world clears the stale live stage and emits CloseStage (no BootWorld / TakeOverWorld).
+    r.a.s.outs.clear()
+    r.on(.SwitchWorld { id: data.WorldId.new("w-boot-2") })
+    assert r.a.s.active_world == .Some(data.WorldId.new("w-boot-2"))
+    assert r.a.s.web.status is .Empty && r.a.s.auto_opened_url.is_empty()
+    assert r.a.s.outs.contains(.CloseStage)
+    assert !r.a.s.outs.any({ o => o is .BootWorld { .. } | .TakeOverWorld { .. } })
+
+    // StopAllWorlds emits StopWorld for each Live world and CancelWorld for each booting world.
+    r.a.s.outs.clear()
+    r.on(.StopAllWorlds)
+    let stopped = r.a.s.outs.count({ o => o is .StopWorld { .. } })
+    let cancelled = r.a.s.outs.count({ o => o is .CancelWorld { .. } })
+    assert stopped == 3 && cancelled == 2
+}

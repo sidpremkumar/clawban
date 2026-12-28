@@ -279,6 +279,28 @@ test "Boot & Try in Workshop from Home launches Workshop Take Over for that card
     assert r.a.window.side.on is .Workshop && r.a.window.workshop.taking_over == .Some(ferry_id)
     assert r.a.window.workshop.screen.card_title == "Moor the ferry" && r.a.window.workshop.screen.selected_branch == "feat/moor-ferry"
     // When CardPage arrives for Take Over, Workshop emits Out.TakeOverWorld for the exact repo and branch.
-    r.brings(.Card(ferry_id), .Card(cpage))
+    r.brings(.Card(ferry_id), .Card(cpage.clone()))
     assert r.a.window.workshop.screen.outs.any({ out => out is .TakeOverWorld { repo, branch, .. } && repo == samples.REPO && branch == "feat/moor-ferry" })
+
+    // Engine reports this World is booting (Prepared, empty commit while starting); go back to Home!
+    let booting = data.WorldSummary {
+        id: world_of(ferry_id), repo: samples.REPO, worktree: samples.REPO, branch: "feat/moor-ferry"
+        state: .Prepared, step: "build", progress: 1, total_steps: 2
+    }
+    r.brings(.Workshop, .Own(.Workshop(data.WorkshopPage { health: .Running { pid: 700, restarts: 0 }, worlds: [booting] })))
+    assert r.a.window.side.workshop_booting == 1 && r.a.window.side.workshop_live == 0
+
+    // Return to Home: Read.Workshop stays subscribed, Home shows "Starting in Workshop" + "Open in Workshop",
+    // and clicking it brings the user straight back to that booting World WITHOUT starting a new one!
+    r.hear(.Workshop { what: .BackToOrigin })
+    assert r.a.window.side.on is .Home && r.a.window.reads.contains(.Workshop)
+    assert r.says("Starting in Workshop") && r.says("Open in Workshop")
+
+    r.a.window.workshop.screen.outs.clear()
+    r.press("Open in Workshop")
+    assert r.a.window.side.on is .Workshop
+    assert r.a.window.workshop.screen.active_world == .Some(world_of(ferry_id))
+    r.brings(.Card(ferry_id), .Card(cpage))
+    assert !r.a.window.workshop.screen.outs.any({ out => out is .TakeOverWorld { .. } | .BootWorld { .. } })
+    assert r.a.window.workshop.reused.is_none()
 }

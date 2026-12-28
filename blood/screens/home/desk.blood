@@ -152,15 +152,40 @@ fn draw_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
 
 /// Prominent 1-click Workshop launch card inside the right pane.
 priv fn draw_workshop_card(mut v: ui.View<In>, s: Home, key: str, target: TryTarget, leads: bool, t: kit.Theme) {
+    let running = s.world_for(target)
     let look = ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(t.color(.SelectionBorder)), radius: kit.RADIUS_LG }
     v.row("workshop-card", ui.Box { w: .Fill, align: .Center, gap: 12.0, pad: ui.Insets.all(DESK_INSIDE), style: v.style(look) }) { mut v =>
-        kit.symbol(mut v, "icon", "play.rectangle.fill", t.icon(.Title), t.color(.Accent))
+        if running is .Some(w) && w.is_booting() {
+            kit.spinner(mut v, "icon", .Cyan, t.icon(.Title))
+        } else if running is .Some(_) {
+            kit.symbol(mut v, "icon", "play.rectangle.fill", t.icon(.Title), t.color(.Green))
+        } else {
+            kit.symbol(mut v, "icon", "play.rectangle.fill", t.icon(.Title), t.color(.Accent))
+        }
+        let (title, detail, btn_label, btn_icon, btn_tip): (str, str, str, str, str) = match running {
+            .Some(w) if w.state is .Live => (
+                "Live in Workshop",
+                if w.branch != "" { "Branch ${w.branch} is already running in Workshop." } else { "This app is already running in Workshop." },
+                "Open in Workshop", "arrow.up.forward.app", "Switch to this running app in Workshop"
+            )
+            .Some(w) => (
+                "Starting in Workshop",
+                if w.pending_approval is .Some(a) && !a.approved { "Waiting for your boot command approval in Workshop." }
+                else if !w.step.is_empty() && !(w.state is .Ready) { "${w.status()} (${w.step})…" }
+                else { "${w.status()}…" },
+                "Open in Workshop", "arrow.up.forward.app", "View this booting app in Workshop"
+            )
+            .None => (
+                "Test this live in Workshop",
+                if target.branch != "" { "Boots branch ${target.branch} with zero manual setup." } else { "Boots this work's branch in Workshop so you can try it now." },
+                "Boot & Try in Workshop", "play.fill", "Open and boot this exact branch in Workshop"
+            )
+        }
         v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-            v.text("title", "Test this live in Workshop", t.strong(mut v, .Body, .Text))
-            let detail = if target.branch != "" { "Boots branch ${target.branch} with zero manual setup." } else { "Boots this work's branch in Workshop so you can try it now." }
+            v.text("title", title, t.strong(mut v, .Body, .Text))
             v.text("detail", detail, t.words(mut v, .Meta, .TextDim))
         }
-        kit.button(mut v, "boot-workshop", "Boot & Try in Workshop", kit.ButtonLook { kind: if leads { .Primary } else { .Plain }, icon: "play.fill", disabled: s.apart != "", tip: "Open and boot this exact branch in Workshop" }, t, .TryInWorkshop { key: key.clone() })
+        kit.button(mut v, "boot-workshop", btn_label, kit.ButtonLook { kind: if leads { .Primary } else { .Plain }, icon: btn_icon, disabled: s.apart != "", tip: btn_tip }, t, .TryInWorkshop { key: key.clone() })
     }
 }
 
