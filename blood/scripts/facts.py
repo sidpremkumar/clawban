@@ -824,7 +824,8 @@ def whole_why(base, have=None, outside=None):
         try:
             start = subprocess.run(["git", "merge-base", "HEAD", base], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
             outside = subprocess.run(["git", "diff", "--name-only", "--no-renames", start, "--", ":/", ":!/blood"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.splitlines()
-            outside += subprocess.run(["git", "ls-files", "-o", "--exclude-standard", "--full-name", "--", ":/", ":!/blood"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.splitlines()
+            # Of what is untracked, only scripts/ and .github count, as for the proofs: the build Mac's checkouts keep what older apps left elsewhere.
+            outside += subprocess.run(["git", "ls-files", "-o", "--exclude-standard", "--full-name", "--", ":/scripts", ":/.github"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.splitlines()
         except (subprocess.CalledProcessError, OSError):
             return "what changed outside blood/ can't be told"
     for f in files:
