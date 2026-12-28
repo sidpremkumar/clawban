@@ -268,10 +268,11 @@ main() {
     if [ "${1:-}" = --all ] || [ "${1:-}" = --slow ] || [ "${1:-}" = --sanitizers ] || [ "${1:-}" = --keep ] || [ "${1:-}" = --adopt ] || [ "${1:-}" = --cones ]; then
         blood/scripts/pack/space.sh 12 "this check" || return 1
         blood_for_this || return 1
-        # --keep and --adopt first take the green check of a PR of exactly this tree, if one offered it: then nothing is filled. --adopt only that.
+        # --keep and --adopt first take the green check of a PR of exactly this tree, if one offered it: then nothing is filled. --adopt only that,
+        # and also one of the tree of a commit behind this one on main, newer than what is kept (facts.py adopt).
         if [ "$1" = --keep ] || [ "$1" = --adopt ]; then
             local said
-            said="$(blood/scripts/facts.py kept adopt "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')" 2>&1)"; say "      $said"
+            said="$(blood/scripts/facts.py kept adopt "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')" $([ "$1" = --keep ] || echo --behind) 2>&1)"; say "      $said"
             if [[ "$said" = "kept: "* ]] || [ "$1" = --adopt ]; then return 0; fi
         fi
         patient blood/scripts/check.sh "$1"

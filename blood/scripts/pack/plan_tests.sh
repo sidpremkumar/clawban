@@ -192,7 +192,7 @@ if grep -qs bad blood/prs/*; then printf "FAIL  test\n        FAIL  a.late: Time
 # the tests, and box for one that says "bad". Blind, it can't tell.
 stub blood/scripts/facts."py" '[ "$1 $2 $4" != "chosen --base --of" ] || { [ ! -e "$CALLS.blind" ] || exit 9; echo "run test"; git diff --name-only "$3...$5" | grep -q . || exit 9
   for f in $(git diff --name-only "$3...$5"); do git show "$5:$f" | grep -q bad && echo "run box"; done; exit 0; }
-[ "$1 $2" != "kept adopt" ] || { echo "adopt ${#3} ${#4}" >>"$CALLS"; [ -e "$CALLS.offered" ] && echo "kept: the green check of a PR" || echo "nothing taken"; exit; }
+[ "$1 $2" != "kept adopt" ] || { echo "adopt ${#3} ${#4}${5:+ $5}" >>"$CALLS"; [ -e "$CALLS.offered" ] && echo "kept: the green check of a PR" || echo "nothing taken"; exit; }
 [ "$1 $2" = "concerns --base" ] || exit 9; [ -n "$(git diff --name-only "$3" HEAD -- blood)" ] && echo yes || echo no'
 stub blood/scripts/pack/space.sh 'echo "space $*" >>"$CALLS"; [ ! -e "$CALLS.full" ]'
 stub blood/pack/toolchain.sh 'echo "toolchain $(grep -o "new$" blood/pack/toolchain.sh)" >>"$CALLS"; mkdir "$1" && mkdir "$1/bin" && printf "#!/bin/bash\n" >"$1/bin/blood" && chmod +x "$1/bin/blood"'
@@ -324,12 +324,14 @@ code=0; for how in --keep --slow; do
 done
 at="$(bgit work rev-parse HEAD)"
 is "--keep, then --slow with the same FOLDER: one Blood for both" "$code $(cut -d' ' -f1-3 "$B/calls" | tr '\n' '|')" "0 space 12 this|toolchain |adopt 40 40|check --keep $at|space 12 this|check --slow $at|"
-# A green PR check of exactly this tree, offered: --keep takes it and fills nothing; --adopt only ever takes, and is green without one.
+# A green PR check of exactly this tree, offered: --keep takes it and fills nothing; --adopt only ever takes, also one of a commit behind (--behind),
+# and is green without one.
 for how in "--keep offered" "--adopt offered" "--adopt none"; do
+    behind="" && [ "${how% *}" = --keep ] || behind=" --behind"
     rm -rf "$B/work" "$B/folder" "$B/calls"* && command git clone -q "$B/remote.git" "$B/work" && mkdir "$B/folder" && : >"$B/calls" || exit 1
     [ "${how#* }" = none ] || : >"$B/calls.offered"
     (cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder" scripts/ci-bundle.sh ${how% *} >"$B/log" 2>&1); code=$?
-    is "$how: it takes what was offered, and nothing is checked" "$code $(cut -d' ' -f1-3 "$B/calls" | tr '\n' '|') $(grep -c 'kept: \|nothing taken' "$B/log")" "0 space 12 this|toolchain |adopt 40 40| 1"
+    is "$how: it takes what was offered, and nothing is checked" "$code $(cut -d' ' -f1-3 "$B/calls" | tr '\n' '|') $(grep -c 'kept: \|nothing taken' "$B/log") $(grep '^adopt' "$B/calls")" "0 space 12 this|toolchain |adopt 40 40| 1 adopt 40 40$behind"
 done
 # A fetch that was begun and not finished is taken away, and Blood is fetched again.
 rm -f "$B/folder"/bloods/blood-*.done && : >"$B/calls" && (cd "$B/work" && exec env GITHUB_WORKSPACE="$B/work" CALLS="$B/calls" FOLDER="$B/folder" scripts/ci-bundle.sh --slow >>"$B/log" 2>&1); code=$?

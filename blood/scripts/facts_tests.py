@@ -804,6 +804,18 @@ class Again(unittest.TestCase):
             "time  box              1:05 to   1:15,    10 s, processor       2 s =  0.2 cores; meanwhile the Mac  1.0 cores busy,  0.0 of them niced",
             "time  all              100 s: the Mac 2.0 cores busy on average, 0.0 of them niced; our steps 0.3 cores (27 s), so 1.7 cores from elsewhere"])
 
+    def test_mains_release_check_takes_an_offer_at_once_before_its_place_and_fails_nothing_for_it(self):
+        script = (facts.ROOT / "scripts/check.sh").read_text()
+        part = script[script.index('if [ "${1:-}" != --placed ]; then'):script.index("\nfi\nshift\n") + 4]
+        for args, fails, wants in ((["--release"], "", ["kept adopt HEAD TREE --behind", "placed --release"]), (["--release"], "kept", ["kept adopt HEAD TREE --behind", "placed --release"]),
+                                   (["--base", "origin/main"], "", ["placed --base origin/main"]), (["--keep"], "", ["placed --keep"])):
+            with self.subTest(args=args, fails=fails), tempfile.TemporaryDirectory() as folder:
+                (pathlib.Path(folder) / "scripts").mkdir()
+                program(pathlib.Path(folder, "scripts/facts.py"), f'#!/bin/bash\n[ "$1" != placed ] || set -- placed "${{@:4}}"\necho "$*" >>said\n[ "$1" != "{fails or 'none'}" ] || {{ echo nothing done >&2; exit 1; }}\n')
+                git = 'git() { case "$*" in "rev-parse HEAD") echo HEAD ;; "rev-parse HEAD^{tree}") echo TREE ;; esac; }\n'
+                done = subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + git + part, "check.sh", *args], cwd=folder, capture_output=True, text=True, timeout=60)
+                self.assertEqual(pathlib.Path(folder, "said").read_text().splitlines(), wants, done.stdout + done.stderr)
+
     def test_a_timed_step_keeps_its_output_and_its_code_and_notes_when_it_ran_and_its_processor_time(self):
         script = (facts.ROOT / "scripts/check.sh").read_text()
         timed = script[script.index("timed() {"):script.index("\n}\n", script.index("timed() {")) + 3]
@@ -1045,6 +1057,65 @@ class Kept(unittest.TestCase):
             (pr / "cones.ran.json").write_text(json.dumps(ran))
             self.assertTrue(self.said(facts.offer, tree, of=pr, now=now + n).endswith("; no cones"))
             self.assertTrue(self.said(facts.adopt, self.LATER, tree, now=now + n).endswith("for 222222222; no cones"))
+
+    def test_main_takes_an_offer_of_the_tree_of_a_commit_behind_it_as_of_that_commit_and_never_one_behind_what_is_kept(self):
+        pr, now = self.at / "pr/build/db", time.time()
+        # main's commits, newest first, each with its tree: a merge on top of the one that a PR's check offered, and one more.
+        line = [("3" * 40, "c" * 40), (self.LATER, "b" * 40), (self.HEAD, "a" * 40), ("0" * 40, "9" * 40)]
+        def offered(tree, cones, at):
+            self.made(pr, f"of tree {tree[0]}")
+            (pr / "cones.ran.json").write_text(json.dumps({"all": True, "tree": tree, "cones": cones}))
+            self.said(facts.offer, tree, of=pr, now=at)
+        offered("a" * 40, {"a.one": "c1"}, now - 60)
+        # Of exactly main's tree only, as slow.yml's fill asks, it takes nothing.
+        self.assertEqual(self.said(facts.adopt, *line[0], now=now), "nothing taken: no green check of a PR offered tree ccccccccc")
+        # Behind main, it is kept as of that commit: the checks compare with it, and slow.yml sees what changed since.
+        self.assertRegex(self.said(facts.adopt, *line[0], line=line, now=now), r"^kept: the green check of a PR of tree aaaaaaaaa, offered .* ago, for 111111111, 2 commits behind 333333333 on main; the cones of 1 tests$")
+        said, into = self.taken()
+        self.assertEqual((said, json.loads((into / facts.CONES).read_text())["head"]), ("from main's database of 111111111, kept 0 h ago: check build test-1 test-2 test-3; the cones of 1 tests", self.HEAD))
+        # Of two, the one nearest to main's head; of the same tree, the newest.
+        offered("9" * 40, {"z.one": "c9"}, now - 50)
+        offered("b" * 40, {"b.one": "c2"}, now - 40)
+        offered("b" * 40, {"b.one": "c3"}, now - 30)
+        self.assertRegex(self.said(facts.adopt, *line[0], line=line, now=now), r"for 222222222, 1 commit behind 333333333 on main; the cones of 1 tests$")
+        _, into = self.taken()
+        self.assertEqual(json.loads((into / facts.CONES).read_text()), {"head": self.LATER, "cones": {"b.one": "c3"}})
+        # Never one of what is kept, nor behind it: the older of 222222222 and that of 000000000 stay offered, and nothing is taken.
+        offered("9" * 40, {"z.one": "c9"}, now - 25)
+        self.assertEqual(self.said(facts.adopt, *line[0], line=line, now=now), "nothing taken: no green check of a PR offered tree ccccccccc, nor that of a commit behind it on main newer than what is kept")
+        self.assertEqual(sorted(one.name[0] for one in (self.kept / "offered").iterdir()), ["9", "b"])
+        # Of main's head itself it is taken, also when that is what is kept, as before.
+        offered("c" * 40, {"c.one": "c4"}, now - 20)
+        self.assertRegex(self.said(facts.adopt, *line[0], line=line, now=now), r"for 333333333; the cones of 1 tests$")
+        offered("c" * 40, {"c.one": "c5"}, now - 10)
+        self.assertRegex(self.said(facts.adopt, *line[0], line=line, now=now), r"for 333333333; the cones of 1 tests$")
+        _, into = self.taken()
+        self.assertEqual(json.loads((into / facts.CONES).read_text())["cones"], {"c.one": "c5"})
+        # A line that isn't of HEAD and TREE is refused.
+        self.assertTrue(facts.adopt(*line[0], at=self.kept, key=self.KEY, line=line[1:])[0].startswith("nothing to take for"))
+        # The command: --behind asks git for main's commits; without it, exactly this tree.
+        got = []
+        with mock.patch.object(facts, "main_line", lambda head: [(head, "c" * 40), ("x", "y")]), mock.patch.object(facts, "adopt", lambda *args, **how: got.append((args, how)) or []):
+            facts.kept("adopt", "3" * 40, "c" * 40, "--behind")
+            facts.kept("adopt", "3" * 40, "c" * 40)
+        self.assertEqual(got, [(("3" * 40, "c" * 40), {"line": [("3" * 40, "c" * 40), ("x", "y")]}), (("3" * 40, "c" * 40), {})])
+
+    def test_mains_line_is_its_first_parents_newest_first_with_their_trees(self):
+        repo = self.at / "repo"
+        git = lambda *args: subprocess.run(["git", "-C", repo, "-c", "user.name=Mara", "-c", "user.email=mara@example.invalid", "-c", "commit.gpgsign=false", *args], check=True, capture_output=True, text=True).stdout.strip()
+        repo.mkdir()
+        git("init", "-q", "-b", "main")
+        git("commit", "-q", "--allow-empty", "-m", "one")
+        git("checkout", "-q", "-b", "pr")
+        (repo / "a").write_text("a")
+        git("add", "a")
+        git("commit", "-q", "-m", "of a PR")
+        git("checkout", "-q", "main")
+        git("merge", "-q", "--no-ff", "-m", "merge", "pr")
+        with mock.patch.object(facts, "ROOT", repo):
+            line = facts.main_line("HEAD")
+            self.assertEqual(len(facts.main_line("HEAD", most=1)), 1)
+        self.assertEqual(line, [(git("rev-parse", one), git("rev-parse", f"{one}^{{tree}}")) for one in ("HEAD", "HEAD^1")])
 
     def test_the_newest_offers_stay_none_older_than_a_day_and_main_takes_the_newest(self):
         pr, tree = self.at / "pr/build/db", "c" * 40

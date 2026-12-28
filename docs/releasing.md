@@ -89,8 +89,14 @@ place, also when they hold it already, and also the fill from nothing. As a PR's
 place, keeping and the cones also look on GitHub, at once and every 20 s, for another run that waits for a runner, and end when one does
 (`scripts/ci-gives-way.sh`); a run that only runs, as Release, doesn't count. So that what is kept still keeps up on a busy evening, most merges need no fill:
 a PR's check that passes as a whole, of what is committed, offers its database and the cones of all tests beside what is kept (`offer`, at most 2,
-none older than a day), and when main comes to have exactly that tree, as when the PR is merged right after its check, `slow.yml` takes it in one step
-in place of a fill (`adopt`) and runs nothing. Its cones are main's with those that the PR's check listed over them; a test that the PR left out
+none older than a day), and when main comes to have exactly that tree, as when the PR is merged right after its check, it is taken in one step
+in place of a fill (`adopt`) and nothing runs for it. Release's check takes it first, at the start of `check.sh --release` and before it waits for its
+place, on every push to main; `slow.yml` only when it comes to keep. So the next merge, which cancels that release and changes the tree, loses nothing:
+its release check takes an offer of the tree of a commit behind main's head too (`adopt --behind`, up to 100 commits back on main's first parents),
+the nearest one, and never one of what is kept or behind it. That one is kept as of its commit, not of main's head, just as main's fill at that commit would
+have kept it: it is main's own tree there, so its database and its cones are those of main's green run there. A check compares with it as with any
+kept database a few merges behind main: a test whose code changed since has another cone and runs, and Blood's database only reuses what is the same. And
+`slow.yml` still sees that `blood/` changed since what is kept, and fills when its turn comes. Its cones are main's with those that the PR's check listed over them; a test that the PR left out
 reaches nothing it changed. A PR's check of which all that is reached ran (as main's database had no cones, or something changed that isn't Blood
 code) lists cones itself, each group's right after its run while the others still run, and offers them: of what ran over main's cones, or, when main
 has none, of all tests, also those of a group that didn't run. So an adopted database has cones even on an evening when the cones step never gets
