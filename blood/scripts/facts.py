@@ -67,7 +67,9 @@ BESIDE = (".github/workflows", "scripts")
 # What tests read outside their own package: a change in there runs those packages' tests.
 READS = {"scripts/drive": {"mac"}, "pack/info.sh": {"store"}, "scripts/workshop/fixtures": {"capsules", "learn", "workshop.main", "worlds"}, "../.clawban/workshop.json": {"worlds"}}
 # No test reads any of these, but for what READS has. A file that belongs to no package and isn't in here runs all tests.
-UNREAD = ("scripts", "pack", "docs", "..", "AGENTS.md", "PLAN.md")
+# Of them, what is text: no test reads it, and no code is built from it, so that a change there leaves the tests to their cones (whole_why).
+TEXT = ("docs", "AGENTS.md", "PLAN.md")
+UNREAD = ("scripts", "pack", "..", *TEXT)
 # What isn't run on macOS 27 and later: STEP NAME, a line each.
 NOT_ON_27 = "scripts/not-on-27.txt"
 # What `check.sh --release` leaves out: the tests of the app, which a PR's check runs, the sanitizers, which main runs once a day, and the iPhone's scripts.
@@ -852,7 +854,9 @@ def whole_why(base, have=None, outside=None):
             return "what changed outside blood/ can't be told"
     for f in files:
         name = pathlib.PurePath(f).name
-        if f.startswith("../"):
+        # TEXT is text: no test reads it (READS has none of it, and Chosen in facts_tests.py looks that what a test reads is in READS), as
+        # tables/generated's .md are read.
+        if f.startswith("../") or any(lies_in(f, one) for one in TEXT):
             continue
         if name in ("package.blood", "workspace.blood", "package.lock"):
             return f"{f} changed"

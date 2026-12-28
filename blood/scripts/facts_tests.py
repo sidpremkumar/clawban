@@ -50,7 +50,7 @@ def tearDownModule():
 def unread_in(text, root):
     """The files and folders in `text` that lie where facts.UNREAD says no test reads. Of a path that is put together it is the folder, and only what is there counts."""
     found = {at if "$" not in at else at.split("$")[0].rpartition("/")[0] + "/" for at in re.findall(r'"([^"\n]*)"', text)}
-    return {at for at in found if at.strip("./") and at not in facts.UNREAD[:5] and any(facts.lies_in(at, one) for one in facts.UNREAD) and (root / at).exists()}
+    return {at for at in found if at.strip("./") and not (at in facts.UNREAD and (root / at).is_dir()) and any(facts.lies_in(at, one) for one in facts.UNREAD) and (root / at).exists()}
 
 
 class Beside(unittest.TestCase):
@@ -435,6 +435,8 @@ class Chosen(unittest.TestCase):
         self.assertEqual(unknown, set(), "facts.READS doesn't have them")
         self.assertEqual({name for name, _ in found}, set().union(*facts.READS.values()))
         self.assertEqual([one for one in facts.READS if not any(facts.lies_in(at, one) for _, at in found)], [])
+        # No test reads TEXT: then a change there runs no test (whole_why), and the Blood code that names it is found above.
+        self.assertEqual([one for one in facts.READS if any(facts.lies_in(one, text) for text in facts.TEXT)], [])
 
     def test_a_path_is_seen_wherever_it_stands(self):
         with tempfile.TemporaryDirectory() as at:
@@ -592,7 +594,6 @@ class Map(unittest.TestCase):
                 found = self.problems(says, more=more)
                 self.assertEqual(len(found), 1 if wants else 0, found)
                 self.assertIn(wants or "", "".join(found))
-
 
 class Shows(unittest.TestCase):
     def test_a_step_that_failed_shows_first_what_failed_further_up_and_then_its_end(self):
@@ -2010,7 +2011,7 @@ class Cones(unittest.TestCase):
             git = lambda *args: subprocess.run(["git", *args], cwd=top, check=True, capture_output=True, text=True)
             git("init", "-q", "-b", "main")
             files = {"blood/workspace.blood": 'Workspace { toolchain: "0.0.24" members: ["a"] }\n', "blood/a/package.blood": 'Package { name: "a" }\n', "blood/a/a.blood": "namespace a\n",
-                     "blood/a/a_tests.blood": "namespace a\n", "blood/a/native/x.m": "int x;\n", "blood/package.lock": "Lock {}\n", "blood/scripts/s.py": "", "project.yml": "", "docs/d.md": "", "README.md": ""}
+                     "blood/a/a_tests.blood": "namespace a\n", "blood/a/native/x.m": "int x;\n", "blood/package.lock": "Lock {}\n", "blood/scripts/s.py": "", "project.yml": "", "docs/d.md": "", "README.md": "", "blood/docs/notes.md": "", "blood/AGENTS.md": "", "blood/PLAN.md": "", "blood/tables/generated/t.md": ""}
             for f, text in files.items():
                 (top / f).parent.mkdir(parents=True, exist_ok=True)
                 (top / f).write_text(text)
@@ -2024,7 +2025,10 @@ class Cones(unittest.TestCase):
                                 ("blood/a/native/x.m", "a/native/x.m changed, which isn't Blood code: a test may build it, link it or read it"),
                                 ("blood/scripts/s.py", "scripts/s.py changed, which isn't Blood code: a test may build it, link it or read it"),
                                 ("project.yml", "project.yml changed, outside blood/: a test may read it"),
-                                ("blood/a/new.h", "a/new.h changed, which isn't Blood code: a test may build it, link it or read it"), ("new.txt", ""), ("scripts/new.sh", "scripts/new.sh changed, outside blood/: a test may read it")):
+                                ("blood/a/new.h", "a/new.h changed, which isn't Blood code: a test may build it, link it or read it"), ("new.txt", ""), ("scripts/new.sh", "scripts/new.sh changed, outside blood/: a test may read it"),
+                                # blood/docs, AGENTS.md and PLAN.md are text (TEXT); another .md in blood/ may be read by a test, as tables.make's test reads tables/generated.
+                                ("blood/docs/notes.md", ""), ("blood/docs/new.png", ""), ("blood/AGENTS.md", ""), ("blood/PLAN.md", ""),
+                                ("blood/tables/generated/t.md", "tables/generated/t.md changed, which isn't Blood code: a test may build it, link it or read it")):
                     with self.subTest(f):
                         before = (top / f).read_text() if (top / f).exists() else None
                         (top / f).parent.mkdir(exist_ok=True)
