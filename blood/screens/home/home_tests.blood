@@ -14,6 +14,8 @@ priv fn after(idle: base.Span, f: samples.Flow) -> Seat {
     a
 }
 priv fn away() -> Seat { after(IDLE, samples.flow()) }
+/// Home in Triage Mode (split-pane power inbox on desktop width).
+priv fn triage() -> Seat { after(SOON, samples.flow()) }
 
 priv fn Seat.gets(mut a: Seat, f: samples.Flow) {
     a.s.look(NOW)
@@ -49,7 +51,7 @@ priv fn Seat.says(mut a: Seat) -> str {
 priv fn titles(s: Home) -> Vec<str> { [title.clone() for line in s.lines if line is .Heading { title, .. }] }
 
 test "after half an hour away it opens with all that happened, and after a short look elsewhere it doesn't" {
-    assert titles(away().s) == ["Needs You", "Clawban Decided For You", "What Happened", "Still Going"]
+    assert titles(away().s) == ["Needs You", "Clawban Decided For You", "Blocked / Failed", "Shipped", "Moving"]
     // Pages that come while somebody works in it open nothing, though they bring news.
     let a = after(SOON, samples.flow())
     assert titles(a.s) == ["Needs You", "Still Going"]
@@ -57,12 +59,12 @@ test "after half an hour away it opens with all that happened, and after a short
     a.s.look(base.Moment { ms: NOW.ms + 2 * IDLE.ms })
     assert !a.s.is_open && a.s.lines.contains(.Folded)
     let _ = a.does(.CatchUp { open: true })
-    assert titles(a.s).len() == 4
+    assert titles(a.s) == ["Needs You", "Clawban Decided For You", "Blocked / Failed", "Shipped", "Moving"]
 }
 
 test "the headline counts what happened, and runs of one agent that failed are one line with the rest behind it" {
     let a = away()
-    assert a.s.says() == "1 merged, 1 proven, 1 agent failed, 2 decided for you" && a.s.since_words() == "Since 3h ago"
+    assert a.s.says() == "1 merged, 1 proven, 1 agent failed, 2 decided for you" && a.s.since_words() == "Away 30m · Since 3h ago"
     let words = a.says()
     assert words.contains("Paint the crane's arm: the agent failed, Harbour, 2 more") && !words.contains("the agent failed, text")
     let .Some(group) = a.s.groups.find({ one => one.sort == .Failed }) else { assert false; return }
@@ -100,7 +102,7 @@ test "taking it back shows all of it again and tells the engine nothing, also wh
     let a = away()
     let _ = a.does(.CaughtUp)
     a.s.undo()
-    assert a.s.unseen().len() == 6 && titles(a.s).contains("What Happened") && a.s.since_words() == "Since 3h ago"
+    assert a.s.unseen().len() == 6 && titles(a.s).contains("Shipped") && titles(a.s).contains("Blocked / Failed") && a.s.since_words() == "Away 30m · Since 3h ago"
     assert a.does(.Sure { n: 1 }).is_empty()
     let _ = a.does(.CaughtUp)
     assert a.does(.Sure { n: 1 }).is_empty() && sent(a.does(.Sure { n: 2 })).len() == 1
@@ -228,7 +230,7 @@ test "an assumption is changed in the user's own words, and one of a mission wit
 test "what was decided for the user opens it too, though the journal has nothing new" {
     let f = samples.flow()
     f.journal = data.JournalPage {}
-    assert titles(after(IDLE, f).s) == ["Needs You", "Clawban Decided For You", "Still Going"] && titles(after(SOON, f).s) == ["Needs You", "Still Going"]
+    assert titles(after(IDLE, f).s) == ["Needs You", "Clawban Decided For You", "Moving"] && titles(after(SOON, f).s) == ["Needs You", "Still Going"]
 }
 
 test "what the user decided themselves is no news" {
@@ -420,7 +422,7 @@ test "what is still going is a line for each board, and it leads to the board's 
 // Split-pane power inbox: inline selection, auto-advance, keyboard triage, PR actions, What to test, and Workshop boot.
 
 test "selecting an item renders inline actions in the right pane without leaving Home" {
-    let a = away()
+    let a = triage()
     assert a.s.is_split() && a.s.picked == "mission-beds@1"
     let initial = a.says()
     assert initial.contains("Approve plan") && initial.contains("Open full page")
@@ -462,7 +464,7 @@ test "resolving or dismissing an item auto-advances selection to the next open i
 }
 
 test "keyboard j/k and arrow keys step through inbox items cleanly and do not steal keys while typing" {
-    let a = away()
+    let a = triage()
     let (scene, sh) = (ui.Scene.open<In>(8192, 1000.0, 900.0), ui.Window.headless(.Dark))
     for _ in 0..3 { scene.invalidate(); let _ = scene.step_outline(a, mut sh, ui.OutlineText {}); let _ = a.s.measured(scene) }
     assert a.s.picked == "mission-beds@1"
@@ -491,7 +493,7 @@ test "keyboard j/k and arrow keys step through inbox items cleanly and do not st
 }
 
 test "PR and card items show What to test checklist, CI status, inline PR actions, and Boot & Try in Workshop" {
-    let a = away()
+    let a = triage()
     let ferry_id: base.Id<base.of.Card> = samples.id(0x72)
     let _ = a.does(.Select { key: "card-ferry@1" })
     // Selecting a card lazily requests CardPage + BoardPage so Workshop repo and proof notes load.
@@ -635,7 +637,7 @@ priv fn Seat.clears(mut a: Seat, wide: f32, high: f32) -> Option<ClearFx> {
 }
 
 test "clearing the last Needs-You item from split-pane emits departing pane dissolution, focal point, and ceremony seq" {
-    let a = away()
+    let a = triage()
     assert a.s.is_split() && a.s.clear_seq == 0 && a.clears(1000.0, 900.0).is_none()
     // All Needs-You items resolve -> Home transitions to "Nothing needs you".
     a.s.take(.Own(.NeedsYou(data.NeedsYouPage {})))
@@ -675,4 +677,68 @@ test "Caught up emits a horizon sweep, replays the Forge ceremony when clear, an
     a.s.undo()
     let .Some(stop) = a.clears(1000.0, 1200.0) else { assert false; return }
     assert stop.kind == .Stop && f.needs.items.len() > 0
+}
+
+test "Catch-Up Mode filters windows non-destructively, omits hands-off cards, surfaces failing CI, and jumps to Capsule proofs" {
+    let f = samples.flow()
+    // Add a hands-off running card (must be omitted from Moving) and a managed card with failing CI (must appear in Blocked / Failed).
+    let ho_card = f.boards.agents[0].clone()
+    ho_card.id = samples.id(0x78)
+    ho_card.hands_off = true
+    ho_card.agent = .Some(.Running)
+    f.boards.agents.push(ho_card)
+    let red_card = f.boards.agents[0].clone()
+    red_card.id = samples.id(0x79)
+    red_card.title = "Fix flaky CI"
+    red_card.hands_off = false
+    red_card.pulls = [data.Pull { number: 99, url: "https://github.com/acme/harbour/pull/99", title: "Fix flaky CI", state: .Open, checks: .Failing, review: .None }]
+    f.boards.agents.push(red_card)
+    // Add a Capsule proof verdict row (recent) and an older already-seen merge from 6h ago.
+    let mission_id: base.Id<base.of.Mission> = samples.id(0xE3)
+    try f.journal.rows.insert(0, data.JournalRow {
+        entry: data.JournalEntry { seq: 49, at: base.Moment { ms: NOW.ms - 10 * 60_000 }, board: samples.beds_board(), kind: .VerifiedRoute, evidence: .Some(.Capsule { mission: mission_id, stage: "S2", capsule_id: "cap-02", verdict: .Passed }), text: "Water pipes: Capsule proved (3x red → 3x green)" }
+        board_name: "Garden", title: "Water pipes", is_seen: false
+    })
+    f.journal.rows.push(data.JournalRow {
+        entry: data.JournalEntry { seq: 10, at: base.Moment { ms: NOW.ms - 6 * 3_600_000 }, board: samples.pier(), kind: .VerifiedRoute, evidence: .Some(.Merge { card: samples.id(0x7A), number: 12 }), text: "Old mooring: merged as #12" }
+        board_name: "Harbour", title: "Old mooring", is_seen: true
+    })
+    f.journal.last_seq = 49
+
+    let a = after(IDLE, f)
+    assert a.s.is_open && !a.s.is_split()
+    let words = a.says()
+    assert words.contains("Blocked / Failed") && words.contains("Shipped") && words.contains("Moving")
+    assert words.contains("#99 Fix flaky CI: checks failing") && words.contains("Capsule proved")
+    // Hands-off running card is omitted from Home.going().
+    assert !a.s.going().any({ c => c.hands_off })
+    // 1-click jump from Capsule proof row resolves to Place.Proof.
+    assert a.s.leads_to(f.journal.rows[0]) == .Proof { board: samples.beds_board(), mission: mission_id, title: "Water pipes", stage: "S2", capsule_id: "cap-02" }
+
+    // Switching to InspectNeed jumps straight into Triage with that item picked.
+    let _ = a.does(.InspectNeed { key: "inbox-paint@1" })
+    assert !a.s.is_open && a.s.is_split() && a.s.picked == "inbox-paint@1"
+
+    // Time window selector is non-destructive and lets you revisit seen rows after Caught up.
+    let _ = a.does(.CatchUp { open: true })
+    let _ = a.does(.CaughtUp)
+    assert !a.s.is_open && a.s.unseen().is_empty()
+    let _ = a.does(.CatchUp { open: true })
+    let _ = a.does(.PickWindow(.Yesterday))
+    assert a.s.groups.any({ g => g.rows.any({ r => r.entry.seq == 10 }) }) && a.s.groups.any({ g => g.rows.any({ r => r.entry.seq == 49 }) })
+    let _ = a.does(.PickWindow(.Last4h))
+    assert !a.s.groups.any({ g => g.rows.any({ r => r.entry.seq == 10 }) }) && a.s.groups.any({ g => g.rows.any({ r => r.entry.seq == 49 }) })
+}
+
+test "Hybrid away trigger opens Catch-Up at 30m Mac idle or 2h Clawban idle, not at 1h Clawban-only" {
+    let a = triage()
+    assert !a.s.is_open
+    // 1h Clawban-only with no Mac sleep/lock -> does NOT spam Catch-Up.
+    assert !a.s.enter_hybrid(base.Span.minutes(0), base.Span.minutes(60)) && !a.s.is_open
+    // 30m Mac sleep/lock/HID idle -> opens Catch-Up!
+    assert a.s.enter_hybrid(IDLE, base.Span.minutes(5)) && a.s.is_open
+    let _ = a.does(.CatchUp { open: false })
+    assert !a.s.is_open
+    // 2h Clawban untouched while active elsewhere -> opens Catch-Up!
+    assert a.s.enter_hybrid(base.Span.minutes(0), APP_IDLE) && a.s.is_open
 }

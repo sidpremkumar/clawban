@@ -102,6 +102,8 @@ pub enum Msg {
     Again
     Now { at: base.Moment, zone: base.Span = base.Span { ms: 0 } }
     Front { is: bool }
+    /// Completed Mac-wide away gap (sleep, screen lock, display sleep, or HID idle) in milliseconds.
+    MacAway { ms: u64 }
     Minute
     /// The last look at T3 Code's theme is a while ago.
     Theme
@@ -513,6 +515,9 @@ impl shell.App<Win, Msg> for Mac {
                 if !is { a.window.missions.screen.left_front() }
                 a.window.cards.front(is)
             }
+            .MacAway { ms } => {
+                if ms > a.window.home.mac_away_ms { a.window.home.mac_away_ms = ms }
+            }
             .Now { at, zone } => {
                 a.window.side.now = at
                 a.window.cards.zone = zone
@@ -641,6 +646,7 @@ impl shell.App<Win, Msg> for Mac {
             .Reopened => .Some(.Reopened)
             .Stepped { back } => .Some(.Do { it: if back { .Back } else { .Forward } })
             .Front { is } => .Some(.Front { is })
+            .MacAway { ms } => .Some(.MacAway { ms })
             .System { is } => .Some(.System { is })
             .Page { slot, it, .. } | .PageApart { slot, it } => .Some(.Page { slot, it: it.clone() })
             .Shot { slot, why } => .Some(.Shot { slot, why: why.clone() })

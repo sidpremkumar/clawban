@@ -124,7 +124,7 @@ priv fn Owner.mends(mut o: Owner) needs { Saves } {
 /// after that never counts. The user's own work doesn't wait for a journal that can't be written.
 fn Owner.writes_rows(mut o: Owner, mut next: data.Workspace, at: base.Moment) -> Vec<data.JournalEntry> needs { Saves } {
     let rows: Vec<data.JournalEntry> = []
-    for one in learned(o.boards.value, next, o.redactor) { rows.push(o.diary.journal.add(at, one.board, one.kind, one.evidence, one.by, redact.clean_text(one.text, o.redactor), o.redactor)) }
+    for one in learned(o.boards.value, next, o.redactor) { rows.push(o.diary.journal.add(at, one.board, one.kind, one.evidence, one.by, redact.clean_text(one.text, o.redactor), o.redactor, one.ephemeral)) }
     if rows.is_empty() { return rows }
     let whole: Vec<data.JournalEntry> = rows.filter({ row => !o.diary.torn.contains(row.board) })
     if !whole.is_empty() && (try Keeper.add_rows(o.home, whole)).is_err() { for row in whole { if !o.diary.torn.contains(row.board) { o.diary.torn.push(row.board) } } }
@@ -160,7 +160,7 @@ fn Owner.follows(mut o: Owner, rows: Vec<data.JournalEntry>) {
 }
 
 /// A row to be.
-priv struct Learned { board: base.Id<base.of.Board>, kind: data.MemoryKind, evidence: Option<data.EvidenceRef>, by: Option<data.InboxVoice> = .None, text: str }
+priv struct Learned { board: base.Id<base.of.Board>, kind: data.MemoryKind, evidence: Option<data.EvidenceRef>, by: Option<data.InboxVoice> = .None, text: str, ephemeral: bool = false }
 
 /// What changed for good between the two. Only what was there before counts, so a board that comes in with its past says nothing.
 priv fn learned(old: data.Workspace, new: data.Workspace, redactor: keys.Redactor) -> Vec<Learned> {
@@ -193,7 +193,24 @@ priv fn learned(old: data.Workspace, new: data.Workspace, redactor: keys.Redacto
             learned_of_card(old.cards[at].value, new.cards[i].value, redactor, mut out)
         }
     }
+    if old.outbox != new.outbox {
+        for letter in new.outbox {
+            if letter.value.given_up.is_none() { continue }
+            let was_given_up: bool = old.outbox.any({ was => was.value.id == letter.value.id && was.value.given_up.is_some() })
+            if was_given_up { continue }
+            let (tag, label) = seat_info(letter.value.seat)
+            out.push(Learned { board: letter.value.board, kind: .FailedAttempt, evidence: .Some(.Outbox { seat: tag }), text: "$label: message failed after retries", ephemeral: true })
+        }
+    }
     out
+}
+
+priv fn seat_info(seat: data.Seat) -> (str, str) {
+    match seat {
+        .Captain => ("captain", "Captain")
+        .Minion => ("minion", "Minion")
+        .MissionMate(mission) => ("mate:${mission.text()}", "Mission mate")
+    }
 }
 
 /// As `rules` writes it for the user, for an agent, and for one that passed on the user's word.
@@ -202,6 +219,12 @@ priv fn is_dismissal(words: str) -> bool { words == "Dismissed" || words.starts_
 /// Cleaned before it is cut, or half a secret would get through.
 priv fn in_short(text: str, redactor: keys.Redactor) -> str { base.cut(redact.clean_text(text, redactor).as_str(), QUESTION, true) }
 priv fn answer_to(question: str, answer: str, redactor: keys.Redactor) -> str { "${in_short(question, redactor)} → $answer" }
+
+priv fn capsule_text(label: str, v: data.CapsuleVerdict, redactor: keys.Redactor) -> str {
+    let head = in_short(label, redactor)
+    if v.verdict == .Passed { "$head: Capsule proved (${v.base_red}x red → ${v.head_green}x green)" }
+    else { "$head: Capsule ${v.verdict.label()}${if v.flaky { " (flaky)" } else { "" }}" }
+}
 
 priv fn learned_of_mission(board: base.Id<base.of.Board>, old: data.Mission, new: data.Mission, redactor: keys.Redactor, mut out: Vec<Learned>) {
     let mission: base.Id<base.of.Mission> = new.id
@@ -217,23 +240,56 @@ priv fn learned_of_mission(board: base.Id<base.of.Board>, old: data.Mission, new
         let after: str = if new.default_records.find_index({ next => next.value.reason == data.revised_from(id) }) is .Some(i) { new.default_records[i].value.text.clone() } else { "not any more" }
         out.push(Learned { board, kind: .Preference, evidence: .Some(.Default { mission, id }), by: .Some(.User), text: answer_to(one.value.text, after, redactor) })
     }
+    let capsule_seen: Vec<(str, data.CapsuleVerdictKind)> = []
     for i in 0..new.stages.len() {
         let stage: view data.Stage = new.stages[i].value
         let was: u64 = old.stages.find_index({ s => s.value.id == stage.id }) ?? continue
-        if stage.proved_at.is_some() && old.stages[was].value.proved_at.is_none() { out.push(Learned { board, kind: .VerifiedRoute, evidence: .Some(.Stage { mission, tag: "S${i + 1}" }), text: "${in_short(stage.title, redactor)}: proven" }) }
+        let tag: str = "S${i + 1}"
+        if stage.proved_at.is_some() && old.stages[was].value.proved_at.is_none() { out.push(Learned { board, kind: .VerifiedRoute, evidence: .Some(.Stage { mission, tag: tag.clone() }), text: "${in_short(stage.title, redactor)}: proven" }) }
+        if stage.capsule_verdict is .Some(v) && old.stages[was].value.capsule_verdict != .Some(v.clone()) {
+            let cid: str = stage.capsule_id.clone() ?? ""
+            capsule_seen.push((cid.clone(), v.verdict))
+            out.push(Learned { board, kind: if v.verdict == .Passed { .VerifiedRoute } else { .FailedAttempt }, evidence: .Some(.Capsule { mission, stage: tag, capsule_id: cid, verdict: v.verdict }), text: capsule_text(stage.title, v, redactor) })
+        }
+    }
+    for ac in new.acceptance {
+        let .Some(v) = ac.value.capsule_verdict.clone() else { continue }
+        let was_same: bool = old.acceptance.any({ s => s.value.id == ac.value.id && s.value.capsule_verdict == .Some(v.clone()) })
+        if was_same { continue }
+        let cid: str = ac.value.capsule_id.clone() ?? ""
+        if capsule_seen.any({ pair => pair.0 == cid && pair.1 == v.verdict }) { continue }
+        let tag: str = if ac.value.stage_tag.is_empty() { ac.value.id.clone() } else { ac.value.stage_tag.clone() }
+        out.push(Learned { board, kind: if v.verdict == .Passed { .VerifiedRoute } else { .FailedAttempt }, evidence: .Some(.Capsule { mission, stage: tag, capsule_id: cid, verdict: v.verdict }), text: capsule_text(ac.value.text, v, redactor) })
+    }
+    if new.phase != old.phase {
+        let title = in_short(new.title, redactor)
+        match new.phase {
+            .Approve => out.push(Learned { board, kind: .Decision, evidence: .Some(.MissionPhase { mission, phase: .Approve }), text: "$title: plan ready for approval", ephemeral: true })
+            .Checks => out.push(Learned { board, kind: .VerifiedRoute, evidence: .Some(.MissionPhase { mission, phase: .Checks }), text: "$title: closing checks started", ephemeral: true })
+            .Done => out.push(Learned { board, kind: .VerifiedRoute, evidence: .Some(.MissionPhase { mission, phase: .Done }), text: "$title: mission completed", ephemeral: true })
+            _ => ()
+        }
     }
 }
 
-/// Never what the agent or its program said: only that it failed.
+/// Never what the agent or its program said: only that it failed, merged, opened a PR or finished.
+/// Hands-off cards belong solely to the user and never enter the journal or Board Memory.
 priv fn learned_of_card(old: data.Card, new: data.Card, redactor: keys.Redactor, mut out: Vec<Learned>) {
+    if new.hands_off ?? false { return }
     let .Some(agent) = new.agent else { return }
-    let (before, failed): (Vec<json.Kept<data.PullRequest>>, Option<base.Moment>) = if old.agent is .Some(was) { (was.value.pull_requests.clone(), was.value.failed_at) } else { ([], .None) }
+    let had_agent: bool = old.agent.is_some()
+    let (before, failed, was_status): (Vec<json.Kept<data.PullRequest>>, Option<base.Moment>, Option<data.AgentStatus>) = if old.agent is .Some(was) { (was.value.pull_requests.clone(), was.value.failed_at, .Some(was.value.status)) } else { ([], .None, .None) }
     for pull in agent.value.pull_requests {
-        if pull.value.state != .Some(.Merged) || before.any({ was => was.value.url == pull.value.url && was.value.state == .Some(.Merged) }) { continue }
-        out.push(Learned { board: new.board_id, kind: .VerifiedRoute, evidence: .Some(.Merge { card: new.id, number: pull.value.number }), text: "${in_short(new.title, redactor)}: merged as #${pull.value.number}" })
+        if pull.value.state == .Some(.Merged) && !before.any({ was => was.value.url == pull.value.url && was.value.state == .Some(.Merged) }) {
+            out.push(Learned { board: new.board_id, kind: .VerifiedRoute, evidence: .Some(.Merge { card: new.id, number: pull.value.number }), text: "${in_short(new.title, redactor)}: merged as #${pull.value.number}" })
+        } else if had_agent && pull.value.state == .Some(.Open) && !before.any({ was => was.value.url == pull.value.url }) {
+            out.push(Learned { board: new.board_id, kind: .VerifiedRoute, evidence: .Some(.Pull { card: new.id, number: pull.value.number }), text: "${in_short(new.title, redactor)}: opened #${pull.value.number}", ephemeral: true })
+        }
     }
     if agent.value.failed_at.is_some() && agent.value.failed_at != failed {
         out.push(Learned { board: new.board_id, kind: .FailedAttempt, evidence: .Some(.Agent { card: new.id, attempt: agent.value.started_at }), text: "${in_short(new.title, redactor)}: the agent failed" })
+    } else if had_agent && agent.value.status == .Completed && was_status != .Some(.Completed) && agent.value.pull_requests.is_empty() {
+        out.push(Learned { board: new.board_id, kind: .VerifiedRoute, evidence: .Some(.Agent { card: new.id, attempt: agent.value.started_at }), text: "${in_short(new.title, redactor)}: completed", ephemeral: true })
     }
 }
 
@@ -268,8 +324,9 @@ priv fn title_of(boards: data.Workspace, b: u64, entry: data.JournalEntry) -> st
     let .Some(from) = entry.evidence else { return "" }
     match from {
         .Inbox(id) => { for item in boards.boards[b].value.inbox { if item.value.id == id { return item.value.summary.clone() } } }
-        .Question { mission, .. } | .Default { mission, .. } | .Stage { mission, .. } => { for m in boards.missions.lookup(entry.board.text()) ?? [] { if m.value.id == mission { return m.value.title.clone() } } }
-        .Agent { card, .. } | .Merge { card, .. } => { for c in boards.cards { if c.value.id == card { return c.value.title.clone() } } }
+        .Question { mission, .. } | .Default { mission, .. } | .Stage { mission, .. } | .Capsule { mission, .. } | .MissionPhase { mission, .. } => { for m in boards.missions.lookup(entry.board.text()) ?? [] { if m.value.id == mission { return m.value.title.clone() } } }
+        .Agent { card, .. } | .Merge { card, .. } | .Pull { card, .. } => { for c in boards.cards { if c.value.id == card { return c.value.title.clone() } } }
+        .Outbox { .. } => return boards.boards[b].value.name.clone()
     }
     ""
 }
@@ -282,12 +339,13 @@ fn Owner.memory_page(o: Owner, board: base.Id<base.of.Board>) -> data.MemoryPage
 }
 
 /// What a board's memory should be: of all that comes from the same thing only the newest, and of a great many the newest.
+/// Ephemeral Catch-Up timeline rows (PR opened, phase milestones, outbox retries) never pollute durable Board Memory.
 priv fn memories(rows: Vec<data.JournalEntry>) -> Vec<data.MemoryEntry> {
     let (out, told, i): (Vec<data.MemoryEntry>, Set<str>, u64) = ([], Set.new(), rows.len())
     while i > 0 && out.len() < MOST_MEMORIES {
         i -= 1
         let row: data.JournalEntry = rows[i].clone()
-        if row.forgotten || row.evidence is .Some(from) && !told.insert(std.json.encode<data.EvidenceRef>(from)) { continue }
+        if row.forgotten || row.ephemeral || row.evidence is .Some(from) && !told.insert(std.json.encode<data.EvidenceRef>(from)) { continue }
         out.push(data.MemoryEntry { id: row.memory_id(), kind: row.kind, at: row.at, text: row.text.clone(), evidence: row.evidence.clone() })
     }
     out.reverse()

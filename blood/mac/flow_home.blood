@@ -11,13 +11,21 @@ struct AtHome {
     screen: screens.home.Home
     /// When the user last did something in the window, so that Home knows how long they were away.
     touched: base.Moment = base.Moment { ms: 0 }
+    /// When `last_active_at` was last written into `ui-state` (debounced to 60s).
+    last_saved_touch: base.Moment = base.Moment { ms: 0 }
+    /// Highest completed Mac-wide away gap (sleep/lock/display-sleep/HID idle) awaiting Home check.
+    mac_away_ms: u64 = 0
+    /// Whether the cold-start away check has already run after persisted `last_active_at` + first Journal arrival.
+    cold_checked: bool = false
+    /// Set by voice/⌘K `FlowPlace.CatchUp` so `heed_home` doesn't close Catch-Up on tab arrival in the same turn.
+    explicit_open: bool = false
     toast: Option<u64> = .None
 }
 
 fn AtHome.new(at: ui.Id) -> AtHome { AtHome { screen: screens.home.Home.new(at.child("rest").child("middle").child("home").child("all")) } }
 
 /// The user looks again at a window that may have waited long.
-priv fn is_back(msg: Msg) -> bool { msg is .Front { is: true } | .Reopened | .Chat { it: .Seen { seen: true } } }
+priv fn is_back(msg: Msg) -> bool { msg is .Front { is: true } | .Reopened | .Chat { it: .Seen { seen: true } } | .MacAway { .. } }
 
 /// Somebody's hands. What the engine, the clock or a layout brings is none, or nobody would ever be away.
 priv fn is_by_hand(msg: Msg) -> bool {
@@ -28,17 +36,55 @@ priv fn is_by_hand(msg: Msg) -> bool {
     }
 }
 
-/// After each message, with where the window was before it. Home opens what happened only as the user comes to it, and never closes it
-/// because the window came to the front.
+/// After each message, with where the window was before it. Home opens Catch-Up automatically only under the Hybrid rule
+/// (Mac sleep/lock/HID idle >= 30m, OR Clawban untouched >= 2h) and never closes it because the window came to the front.
 fn Mac.heed_home(mut a: Mac, msg: Msg, was: sidebar.On, mut cmds: ui.Cmds<Msg>) {
     let now = a.window.side.now
-    let idle = now.since(a.window.home.touched)
+    a.window.home.screen.zone = a.window.cards.zone
+    let app_idle = if a.window.home.touched.ms > 0 { now.since(a.window.home.touched) } else { base.Span { ms: 0 } }
+    let mac_idle = base.Span { ms: a.window.home.mac_away_ms.to_i64() }
     let comes = !(was is .Home)
-    if a.window.side.on is .Home && (comes || is_back(msg) && idle.ms >= screens.home.IDLE.ms) {
-        a.window.home.screen.look(now)
-        a.window.home.screen.enter(idle)
+    let cold_ready = a.window.home.screen.has_persisted_active && !a.window.home.cold_checked && a.window.home.screen.has_journal && now.ms > 0
+    if a.window.side.on is .Home {
+        if std.mem.replace(mut a.window.home.explicit_open, false) {
+            a.window.home.screen.look(now)
+            a.window.home.mac_away_ms = 0
+        } else if cold_ready {
+            a.window.home.cold_checked = true
+            a.window.home.screen.look(now)
+            let _ = a.window.home.screen.enter_hybrid(mac_idle, app_idle)
+            a.window.home.mac_away_ms = 0
+        } else if comes {
+            a.window.home.screen.look(now)
+            if !a.window.home.screen.enter_hybrid(mac_idle, app_idle) {
+                a.window.home.screen.is_open = false
+                a.window.home.screen.shows_all = false
+                a.window.home.screen.relist()
+            }
+            a.window.home.mac_away_ms = 0
+        } else if is_back(msg) {
+            a.window.home.screen.look(now)
+            let _ = a.window.home.screen.enter_hybrid(mac_idle, app_idle)
+            a.window.home.mac_away_ms = 0
+        }
+        if a.window.home.screen.away_since != a.window.left.value.home.value.away_since {
+            a.window.left.value.home.value.away_since = a.window.home.screen.away_since
+            a.window.rests += 1
+        }
     }
-    if is_by_hand(msg) { a.window.home.touched = now }
+    let flush_touch = msg is .Front { is: false } | .Closed | .Quit
+    if is_by_hand(msg) && now.ms > 0 {
+        a.window.home.touched = now
+        if flush_touch || now.since(a.window.home.last_saved_touch).ms >= 60_000 {
+            a.window.home.last_saved_touch = now
+            a.window.left.value.home.value.last_active_at = .Some(now)
+            a.window.rests += 1
+        }
+    } else if flush_touch && a.window.home.touched.ms > 0 && a.window.left.value.home.value.last_active_at != .Some(a.window.home.touched) {
+        a.window.home.last_saved_touch = a.window.home.touched
+        a.window.left.value.home.value.last_active_at = .Some(a.window.home.touched)
+        a.window.rests += 1
+    }
     a.window.home.screen.apart = if a.window.stand is .Apart { why, .. } { why.why.clone() } else { "" }
     for out in std.mem.replace(mut a.window.home.screen.outs, []) {
         match out {
@@ -76,6 +122,7 @@ priv fn Window.leaves_home(mut w: Window, place: screens.home.Place) {
         .App { card } => w.show_app(card)
         .Page { url } | .Pull { url } => w.open_web(url)
         .Agents(board) => w.heads(.Some(.Board(board)), .Some(.Working))
+        .Proof { board, mission, title, stage, capsule_id } => w.open_mission_proof(MissionProofRef { mission_id: mission, title: title.clone(), stage: stage.clone(), ac_id: "", capsule_id: capsule_id.clone(), board_hint: .Some(board) })
     }
 }
 

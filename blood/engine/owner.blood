@@ -382,8 +382,8 @@ priv fn Owner.put(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.M
     o.boards = next
     let is_forgotten: bool = o.forget_gone()
     if o.trouble.take().is_some() || before != now || is_forgotten || is_shown { topics.push(.Health) }
-    o.tell(topics)
     o.follows(rows)
+    o.tell(topics)
     remove_noted(mut o.boards, o.home)
     .None
 }
@@ -395,16 +395,18 @@ fn Owner.names_theirs(mut o: Owner, saved: Result<Option<str>, data.Refused>, at
     o.tell([.Health])
 }
 
-/// Whether nothing differs but the messages that wait and the changes that were answered, neither of which the sidebar or the Bridge
-/// has. All else counts, also what is new in `data.Workspace`.
+/// Whether nothing differs but the messages that wait, the changes that were answered, and the journal cursor, none of which
+/// the sidebar or the Bridge has. All else counts, also what is new in `data.Workspace`.
 priv fn is_same_to_see(mut old: data.Workspace, mut new: data.Workspace) -> bool {
-    let (letters, changes) = (std.mem.replace(mut old.outbox, []), std.mem.replace(mut old.changes, []))
-    let (new_letters, new_changes) = (std.mem.replace(mut new.outbox, []), std.mem.replace(mut new.changes, []))
+    let (letters, changes, last_seq) = (std.mem.replace(mut old.outbox, []), std.mem.replace(mut old.changes, []), std.mem.replace(mut old.last_seq, .None))
+    let (new_letters, new_changes, new_last_seq) = (std.mem.replace(mut new.outbox, []), std.mem.replace(mut new.changes, []), std.mem.replace(mut new.last_seq, .None))
     let is_same: bool = old == new
     old.outbox = letters
     old.changes = changes
+    old.last_seq = last_seq
     new.outbox = new_letters
     new.changes = new_changes
+    new.last_seq = new_last_seq
     is_same
 }
 

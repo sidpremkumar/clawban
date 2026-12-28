@@ -2,8 +2,10 @@
 /// engine's pages come in through `take`; which ones it wants, `reads` says.
 namespace screens.home
 
-/// Away for so long, and Home opens with all that happened. It never opens it later, under somebody's hands.
+/// Mac-wide sleep/lock/HID idle threshold (30m) that auto-opens Catch-Up Mode on return.
 pub const IDLE: base.Span = base.Span { ms: 1_800_000 }
+/// Clawban-only untouched threshold (2h) while active in other apps, paired with `IDLE` for the Hybrid trigger.
+pub const APP_IDLE: base.Span = base.Span { ms: 7_200_000 }
 /// How long "Caught up" can be taken back. The engine hears of it only then, as it never takes a mark back.
 pub const UNDO_MS: i64 = 8_000
 /// Desktop width at which Home shows the 2-pane split power inbox (queue on left, inspector desk on right).
@@ -29,6 +31,8 @@ priv const CAUGHT: str = "caught-up"
     Pull { url: str }
     /// The board's own list of the agents that work on it.
     Agents(base.Id<base.of.Board>)
+    /// A Workshop Capsule proof recorded on a mission stage/AC.
+    Proof { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission>, title: str, stage: str, capsule_id: str }
 }
 
 /// Target for 1-click "Boot & Try in Workshop" directly from a Home inbox item.
@@ -79,6 +83,12 @@ pub enum In {
     Pane { what: kit.ScrollIn }
     /// Pick an item in the triage queue without leaving Home.
     Select { key: str }
+    /// Jump from Catch-Up's Needs You list directly into Triage with `key` open in the inspector desk.
+    InspectNeed { key: str }
+    /// Switch the Catch-Up time window (`Since I left`, `Last 4h`, `Today`, `Since yesterday`). Non-destructive.
+    PickWindow(CatchUpWindow)
+    /// Filter Catch-Up to one board, or `.None` for all boards.
+    PickBoard(Option<base.Id<base.of.Board>>)
     /// Keyboard navigation (`j`/`k` or `↓`/`↑`) through the Needs-You triage queue.
     Step { down: bool }
     /// Move keyboard focus from the queue into the selected item's inline action form.
@@ -108,7 +118,7 @@ pub enum In {
     Tour
 }
 
-@derive(Eq) enum Line { Heading { title: str, count: u64 }, Need(str), Cleared, Settled(str), Folded, Happened(str), Rest(u64), Going(base.Id<base.of.Board>) }
+@derive(Eq) enum Line { Heading { title: str, count: u64 }, Need(str), Cleared, Settled(str), Folded, Happened(str), FailingPull { card: base.Id<base.of.Card>, number: u64 }, Rest(u64), Going(base.Id<base.of.Board>), EmptyWindow }
 
 pub struct Home {
     /// The id of its view, which `draw` gets the last part of as its key.
@@ -123,16 +133,27 @@ pub struct Home {
     pub key: str = "⌥"
     /// When the user last was caught up. The window keeps it: the journal doesn't say when a row was seen.
     pub caught_at: Option<base.Moment> = .None
+    /// Frozen anchor of the last qualifying away gap, persisted in `ui-state` for "Since I left".
+    pub away_since: Option<base.Moment> = .None
+    /// Duration of the last qualifying away gap (e.g. "Away 2h"), shown in Catch-Up's header.
+    pub away_gap: Option<base.Span> = .None
+    /// True when `last_active_at` was restored from `ui-state` so cold restart checks real away gap instead of unconditionally opening.
+    pub has_persisted_active: bool = false
+    /// Active time window in Catch-Up Mode.
+    pub window: CatchUpWindow = .SinceLeft
+    /// Optional board filter inside Catch-Up Mode (`.None` = all boards).
+    pub filter_board: Option<base.Id<base.of.Board>> = .None
+    /// Local timezone offset for `Today` / `Since yesterday` boundaries.
+    pub zone: base.Span = base.Span { ms: 0 }
     /// The key of the currently selected Needs-You item shown in the right-pane inspector desk.
     pub picked: str = ""
     /// Pending focus target from a clicked notification when `NeedsYouPage` has not delivered the item yet.
     pub pending_focus: Option<FocusTarget> = .None
     needs: data.NeedsYouPage = data.NeedsYouPage {}
     boards: data.BoardsPage = data.BoardsPage {}
-    journal: data.JournalPage = data.JournalPage {}
+    pub journal: data.JournalPage = data.JournalPage {}
     has_needs: bool = false
     has_boards: bool = false
-    has_journal: bool = false
     inbox: Vec<data.InboxRow> = []
     missions: Vec<(base.Id<base.of.Board>, Vec<data.MissionRow>)> = []
     /// Loaded CardPages, PullPages, and board-repo flags for the selected item's inline desk.
@@ -142,8 +163,9 @@ pub struct Home {
     merge_method: data.MergeMethod = .Squash
     now: base.Moment = base.Moment { ms: 0 }
     /// Shows all that happened, not only that something did.
-    is_open: bool = false
-    shows_all: bool = false
+    pub is_open: bool = false
+    pub shows_all: bool = false
+    pub has_journal: bool = false
     /// "Caught up" was pressed when the journal was that long, and when. `is_sure`: it was sent to the engine.
     mark: Option<(u64, base.Moment)> = .None
     is_sure: bool = false
@@ -193,7 +215,7 @@ pub fn Home.new(at: ui.Id) -> Home { Home { at, list: kit.Scroll.new([]), pane: 
 pub fn key_of(item: data.ActionItem) -> str { "${item.id.subject}@${item.id.generation}" }
 
 pub fn Home.is_wide(s: Home) -> bool { s.width >= TWO_PANES }
-pub fn Home.is_split(s: Home) -> bool { s.is_wide() && !s.need_keys().is_empty() }
+pub fn Home.is_split(s: Home) -> bool { s.is_wide() && !s.is_open && !s.need_keys().is_empty() }
 /// Width of the left triage queue in 2-pane desktop mode.
 fn Home.side(s: Home) -> f32 { std.num.clamp(s.width * 0.36, 300.0, 420.0) }
 /// Width available to the right inspector desk.
@@ -520,8 +542,8 @@ pub fn Home.take(mut s: Home, page: data.Page) {
         .Own(.Journal(journal)) => {
             s.journal = journal.clone()
             s.ends_mark()
-            // The first look at it is an entry too.
-            if !std.mem.replace(mut s.has_journal, true) { s.enter(IDLE) }
+            // The first look at it is an entry too, unless `mac` restored a persisted `last_active_at` and runs Hybrid away detection.
+            if !std.mem.replace(mut s.has_journal, true) && !s.has_persisted_active { s.enter(IDLE) }
         }
         .Card(card) => {
             s.cards.retain({ one => one.card.id != card.card.id })
@@ -565,6 +587,37 @@ pub fn Home.take_missions(mut s: Home, board: base.Id<base.of.Board>, page: data
 /// The user comes to Home after `idle` without a press. Only this opens Catch-Up by itself.
 pub fn Home.enter(mut s: Home, idle: base.Span) {
     s.is_open = idle.ms >= IDLE.ms && (s.unseen().len() > 0 || s.all_settled().len() > 0)
+    if s.is_open {
+        s.window = .SinceLeft
+        s.away_gap = .Some(idle)
+        if s.now.ms > idle.ms { s.away_since = .Some(s.now.minus(idle)) }
+    }
+    s.shows_all = false
+    s.relist()
+}
+
+/// Evaluates the Hybrid away trigger: Mac sleep/lock/HID idle >= 30m (`IDLE`), OR Clawban untouched >= 2h (`APP_IDLE`).
+pub fn Home.enter_hybrid(mut s: Home, mac_idle: base.Span, app_idle: base.Span) -> bool {
+    let qualifying = mac_idle.ms >= IDLE.ms || app_idle.ms >= APP_IDLE.ms
+    let has_news = !s.unseen().is_empty() || !s.all_settled().is_empty()
+    if qualifying && has_news {
+        let gap = base.Span { ms: std.num.max(mac_idle.ms, app_idle.ms) }
+        s.is_open = true
+        s.window = .SinceLeft
+        s.shows_all = false
+        s.away_gap = .Some(gap)
+        if s.now.ms > gap.ms { s.away_since = .Some(s.now.minus(gap)) }
+        s.relist()
+        return true
+    }
+    false
+}
+
+/// Opens Catch-Up Mode directly (e.g. from voice "catch me up" or header toggle) with an optional time window & board scope.
+pub fn Home.open_catchup(mut s: Home, window: CatchUpWindow = .SinceLeft, board: Option<base.Id<base.of.Board>> = .None) {
+    s.is_open = true
+    s.window = window
+    s.filter_board = board
     s.shows_all = false
     s.relist()
 }
@@ -595,6 +648,19 @@ fn Home.unseen(s: Home) -> Vec<data.JournalRow> {
     [row.clone() for row in s.journal.rows if !row.is_seen && !row.entry.forgotten && row.entry.seq > through]
 }
 
+/// Rows visible for the selected Catch-Up time window and board filter.
+/// `SinceLeft` shows unseen rows only; explicit windows (`Last4h`, `Today`, `Yesterday`) include seen rows so you can revisit the day.
+fn Home.window_rows(s: Home) -> Vec<data.JournalRow> {
+    let base_rows: Vec<data.JournalRow> = match s.window {
+        .SinceLeft => s.unseen()
+        .Last4h | .Today | .Yesterday => {
+            let start = s.window.start_ms(s.now, s.zone, s.since())
+            [row.clone() for row in s.journal.rows if !row.entry.forgotten && row.entry.at.ms >= start]
+        }
+    }
+    if s.filter_board is .Some(bid) { [row.clone() for row in base_rows if row.entry.board == bid] } else { base_rows }
+}
+
 /// When the user last was caught up, or else what they saw last is from. `.None`: never.
 fn Home.since(s: Home) -> Option<base.Moment> {
     if s.mark is .Some((_, at)) { return .Some(at) }
@@ -612,17 +678,37 @@ fn Home.name_of(s: Home, board: base.Id<base.of.Board>) -> str { if s.boards.boa
 
 /// What was settled without the user since then, the newest first.
 priv fn Home.all_settled(s: Home) -> Vec<Settled> {
-    let since: i64 = if s.since() is .Some(at) { at.ms } else { 0 }
+    let since: i64 = s.window.start_ms(s.now, s.zone, s.since())
     let out: Vec<Settled> = []
-    for row in s.inbox { if is_settled(row.item) && (row.item.resolved_at ?? row.item.created_at).ms > since { out.push(settled_item(row, s.name_of(row.board), s.is_merged(row.item.card_id))) } }
+    for row in s.inbox {
+        if s.filter_board is .Some(bid) && row.board != bid { continue }
+        if is_settled(row.item) && (row.item.resolved_at ?? row.item.created_at).ms > since { out.push(settled_item(row, s.name_of(row.board), s.is_merged(row.item.card_id))) }
+    }
     for (board, rows) in s.missions {
+        if s.filter_board is .Some(bid) && board != bid { continue }
         for row in rows { for one in row.mission.default_records { if one.value.status == .Active && one.value.set_at.ms > since && !one.value.reason.starts_with(data.revised_from("")) { out.push(assumed(row, one.value, board, s.name_of(board))) } } }
     }
     out.sort_by({ a, b => b.at.ms.cmp(a.at.ms) })
     out
 }
 
-fn Home.going(s: Home) -> Vec<data.CardRow> { [card.clone() for card in s.boards.agents if card.group(s.now) is .Some(group) && (group == .Running || group == .Background)] }
+/// Active running/background agents on managed cards (hands-off cards are omitted from Catch-Up).
+fn Home.going(s: Home) -> Vec<data.CardRow> {
+    [card.clone() for card in s.boards.agents if !card.hands_off && (s.filter_board.is_none() || s.filter_board == .Some(card.board)) && card.group(s.now) is .Some(group) && (group == .Running || group == .Background)]
+}
+
+/// Open PRs with failing CI on non-hands-off cards, surfaced in Catch-Up's Blocked / Failed section.
+fn Home.failing_pulls(s: Home) -> Vec<(data.CardRow, data.Pull)> {
+    let out: Vec<(data.CardRow, data.Pull)> = []
+    for card in s.boards.agents {
+        if card.hands_off { continue }
+        if s.filter_board is .Some(bid) && card.board != bid { continue }
+        for p in card.pulls {
+            if p.state == .Open && p.checks == .Failing { out.push((card.clone(), p.clone())) }
+        }
+    }
+    out
+}
 
 /// The boards that have agents at work, in the order of their first, and how many each has. Home names a board once: its own list
 /// has the agents.
@@ -668,20 +754,26 @@ priv fn Home.pick_key(mut s: Home, key: str) {
     if s.lines.view_of().find_index({ line => line == .Need(key.clone()) }) is .Some(i) { s.list.go_to(i) }
 }
 
-fn Home.relist(mut s: Home) {
+pub fn Home.relist(mut s: Home) {
     s.settled = s.all_settled()
     // What stands above with its reason isn't said twice, and what the user decided is no news to them.
     let own: Vec<str> = [one.key.clone() for one in s.settled]
     for row in s.inbox { if row.item.resolved_by == .Some(.User) { own.push("settled-${row.item.id.text}") } }
-    s.groups = groups_of([row.clone() for row in s.unseen() if !(row.entry.evidence is .Some(.Inbox(item)) && own.contains("settled-${item.text}"))])
+    s.groups = groups_of([row.clone() for row in s.window_rows() if !(row.entry.evidence is .Some(.Inbox(item)) && own.contains("settled-${item.text}"))])
     let lines: Vec<Line> = []
     let needs = s.need_keys()
+    let shown_needs: Vec<str> = if s.is_open && s.filter_board is .Some(bid) {
+        [key.clone() for key in needs if s.item(key) is .Some(it) && it.board_id == .Some(bid)]
+    } else {
+        needs.clone()
+    }
     // Apply a pending notification focus as soon as a matching Needs-You row appears.
     let focused_key = ""
     let old_picked = s.picked.clone()
     if s.pending_focus is .Some(target) && s.match_focus(target) is .Some(key) {
         s.pending_focus = .None
         s.picked = key.clone()
+        s.is_open = false
         if s.picked != old_picked { s.pane = kit.Scroll.new([GUESS]) }
         focused_key = key
     } else if needs.is_empty() {
@@ -698,21 +790,49 @@ fn Home.relist(mut s: Home) {
     }
     s.checked.retain({ pair => needs.contains(pair.0) })
     s.was_split = s.is_split()
-    if needs.is_empty() { if s.has_needs { lines.push(.Cleared) } } else {
-        lines.push(.Heading { title: "Needs You", count: needs.len() })
-        for key in needs { lines.push(.Need(key.clone())) }
-    }
     if s.is_open {
-        if !s.settled.is_empty() { lines.push(.Heading { title: "Clawban Decided For You", count: s.settled.len() }) }
-        for one in s.settled { lines.push(.Settled(one.key.clone())) }
-        if !s.groups.is_empty() { lines.push(.Heading { title: "What Happened", count: s.groups.len() }) }
-        let most = if s.shows_all { s.groups.len() } else { FEW }
-        for i in 0..std.num.min(most, s.groups.len()) { lines.push(.Happened(s.groups[i].key.clone())) }
-        if s.groups.len() > most { lines.push(.Rest(s.groups.len() - most)) }
-    } else if !s.settled.is_empty() || !s.groups.is_empty() { lines.push(.Folded) }
-    let going = s.going()
-    if !going.is_empty() { lines.push(.Heading { title: "Still Going", count: going.len() }) }
-    for (board, _) in s.going_by_board() { lines.push(.Going(board)) }
+        // Catch-Up Mode: full-width semantic digest grouped into Needs You, Blocked / Failed, Shipped, and Moving.
+        if !shown_needs.is_empty() {
+            lines.push(.Heading { title: "Needs You", count: shown_needs.len() })
+            for key in shown_needs { lines.push(.Need(key.clone())) }
+        }
+        if !s.settled.is_empty() {
+            lines.push(.Heading { title: "Clawban Decided For You", count: s.settled.len() })
+            for one in s.settled { lines.push(.Settled(one.key.clone())) }
+        }
+        let blocked: Vec<Happened> = [g.clone() for g in s.groups if bucket_of(g.sort) == .Blocked]
+        let shipped: Vec<Happened> = [g.clone() for g in s.groups if bucket_of(g.sort) == .Shipped]
+        let moving: Vec<Happened> = [g.clone() for g in s.groups if bucket_of(g.sort) == .Moving]
+        let failing = s.failing_pulls()
+        if !blocked.is_empty() || !failing.is_empty() {
+            lines.push(.Heading { title: "Blocked / Failed", count: blocked.len() + failing.len() })
+            for g in blocked { lines.push(.Happened(g.key.clone())) }
+            for pair in failing { lines.push(.FailingPull { card: pair.0.id, number: pair.1.number }) }
+        }
+        if !shipped.is_empty() {
+            lines.push(.Heading { title: "Shipped", count: shipped.len() })
+            let most = if s.shows_all { shipped.len() } else { FEW }
+            for i in 0..std.num.min(most, shipped.len()) { lines.push(.Happened(shipped[i].key.clone())) }
+            if shipped.len() > most { lines.push(.Rest(shipped.len() - most)) }
+        }
+        let going = s.going()
+        if !moving.is_empty() || !going.is_empty() {
+            lines.push(.Heading { title: "Moving", count: moving.len() + going.len() })
+            for g in moving { lines.push(.Happened(g.key.clone())) }
+            for (board, _) in s.going_by_board() { lines.push(.Going(board)) }
+        }
+        if lines.is_empty() { lines.push(.EmptyWindow) }
+    } else {
+        // Triage Mode: fast 2-pane power inbox (or calm hero when clear) with compact Still Going footer.
+        if needs.is_empty() { if s.has_needs { lines.push(.Cleared) } } else {
+            lines.push(.Heading { title: "Needs You", count: needs.len() })
+            for key in needs { lines.push(.Need(key.clone())) }
+        }
+        if !s.settled.is_empty() || !s.groups.is_empty() { lines.push(.Folded) }
+        let going = s.going()
+        if !going.is_empty() { lines.push(.Heading { title: "Still Going", count: going.len() }) }
+        for (board, _) in s.going_by_board() { lines.push(.Going(board)) }
+    }
     if lines != s.lines {
         // The row at the top keeps its place, and those that stay their heights.
         let sizes: Vec<f32> = [if s.lines.view_of().find_index({ was => was == line }) is .Some(i) { s.list.size(i) } else { GUESS } for line in lines]
@@ -741,7 +861,8 @@ fn Home.relist(mut s: Home) {
 fn line_key(line: Line) -> str {
     match line {
         .Heading { title, .. } => "heading-$title", .Need(key) => key.clone(), .Settled(key) => key.clone(), .Happened(key) => "happened-$key"
-        .Cleared => "cleared", .Folded => "folded", .Rest(_) => "rest", .Going(board) => "going-${board.text()}"
+        .FailingPull { card, number } => "failing-${card.text()}-$number"
+        .Cleared => "cleared", .Folded => "folded", .Rest(_) => "rest", .Going(board) => "going-${board.text()}", .EmptyWindow => "empty-window"
     }
 }
 fn Home.list_id(s: Home) -> ui.Id { if s.is_split() { s.at.child("body").child("queue").child("list") } else { s.at.child("list") } }
@@ -837,6 +958,29 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
                 s.is_typing = false
             }
         }
+        .InspectNeed { key } => {
+            s.pending_focus = .None
+            if s.item(key).is_some() {
+                s.is_open = false
+                s.pick_key(key)
+                s.is_typing = false
+                s.relist()
+            }
+        }
+        .PickWindow(w) => {
+            if s.window != w {
+                s.window = w
+                s.shows_all = false
+                s.relist()
+            }
+        }
+        .PickBoard(board) => {
+            if s.filter_board != board {
+                s.filter_board = board
+                s.shows_all = false
+                s.relist()
+            }
+        }
         .Step { down } => {
             s.pending_focus = .None
             s.step(down, mut cmds)
@@ -869,13 +1013,19 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
                 if s.settled_of(key) is .Some(it) { if it.choices.is_empty() { cmds.focus(kit.form_field(s.whole_id(key).child("change").child("ask-change"))) } }
             }
         }
-        .CatchUp { open } => { s.is_open = open; s.relist() }
+        .CatchUp { open } => {
+            s.is_open = open
+            if !open { s.filter_board = .None }
+            s.relist()
+        }
         .All => { s.shows_all = true; s.relist() }
         .CaughtUp => {
             if s.apart != "" || s.mark.is_some() { return }
             s.mark = .Some((s.journal.last_seq, s.now))
             s.is_sure = false
             s.is_open = false
+            s.window = .SinceLeft
+            s.filter_board = .None
             s.presses += 1
             let n = s.presses
             cmds.after(std.time.millis(UNDO_MS), In.Sure { n })

@@ -322,3 +322,49 @@ priv fn renamed(o: Owner, name: str) -> json.Kept<data.Workspace> {
     next.value.boards[0].value.name = name.clone()
     next
 }
+
+test "hands-off cards never enter the journal or Board Memory, and Capsule/phase/PR/outbox events record cleanly" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac } {
+        let o: Owner = busy()?
+        // Mark the first card hands-off and trigger both a merge and a failure: zero rows may be written.
+        let ho: json.Kept<data.Workspace> = o.boards.clone()
+        ho.value.cards[0].value.hands_off = .Some(true)
+        let ho_agent: data.Agent = agent_in(ho.value)?
+        ho_agent.pull_requests[0].value.state = .Some(.Merged)
+        ho_agent.status = .Failed
+        ho_agent.failed_at = .Some(AT)
+        ho.value.cards[0].value.agent = .Some(json.keep(ho_agent))
+        assert o.commit(ho, AT).is_none()
+        assert words_of(o).is_empty()
+
+        // Attach a running agent on card 1 first (no PR yet), then have it open PR #19 on the next commit.
+        let prep: json.Kept<data.Workspace> = o.boards.clone()
+        prep.value.cards[1].value.agent = .Some(json.keep(data.Agent { started_at: AT, status: .Running, thread_id: text_id("t2") }))
+        assert o.commit(prep, AT).is_none()
+        assert words_of(o).is_empty()
+
+        // Now record a Capsule proof, mission Done phase, newly opened PR on a managed card, and an outbox give-up.
+        let next: json.Kept<data.Workspace> = o.boards.clone()
+        let m: data.Mission = mission_in(next.value)?
+        m.stages[0].value.capsule_id = .Some("cap-race-04")
+        m.stages[0].value.capsule_verdict = .Some(data.CapsuleVerdict { verdict: .Passed, base_sha: "aaa", head_sha: "bbb", check_digest: "ccc", base_red: 3, head_green: 3 })
+        m.phase = .Done
+        next.value.missions.insert(HOME.text(), [json.keep(m)])
+        next.value.cards[1].value.agent = .Some(json.keep(data.Agent {
+            pull_requests: [json.keep(data.PullRequest { number: 19, url: "https://github.com/org/repo/pull/19", state: .Some(.Open) })]
+            started_at: AT, status: .Running, thread_id: text_id("t2")
+        }))
+        next.value.outbox.push(json.keep(data.Letter { at: AT, board: HOME, id: "let-1", lines: [], seat: .Captain, since: AT, given_up: .Some("timed out") }))
+        assert o.commit(next, AT).is_none()
+
+        let rows: Vec<data.JournalEntry> = o.diary.journal.of(HOME)
+        assert rows.len() == 4
+        assert rows[0].evidence == .Some(.Capsule { mission: MISSION, stage: "S1", capsule_id: "cap-race-04", verdict: .Passed }) && !rows[0].ephemeral
+        assert rows[1].evidence == .Some(.MissionPhase { mission: MISSION, phase: .Done }) && rows[1].ephemeral
+        assert rows[2].evidence == .Some(.Pull { card: SECOND, number: 19 }) && rows[2].ephemeral
+        assert rows[3].evidence == .Some(.Outbox { seat: "captain" }) && rows[3].ephemeral
+        // Durable Board Memory gets ONLY the Capsule verdict — never the 3 ephemeral Catch-Up rows.
+        let mems: Vec<data.MemoryEntry> = memories(rows)
+        assert mems.len() == 1 && mems[0].text.contains("Capsule proved")
+    }
+}
