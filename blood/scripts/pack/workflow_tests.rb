@@ -656,6 +656,20 @@ at_once do
   ok("each check takes the one place, a release goes first, both of these leave and go by proofs, and the sanitizers and the slow steps give way", envs["ci.yml"] == [{ "CLAWBAN_CHECK_PLACES" => "1", "CLAWBAN_PROOFS" => "1" }] &&
      envs["release.yml"] == [{ "CLAWBAN_CHECK_PLACES" => "1", "CLAWBAN_CHECK_FIRST" => "1", "CLAWBAN_PROOFS" => "1" }] && envs["ios.yml"] == [] && envs["sanitizers.yml"] == gives && envs["slow.yml"] == [{ "CLAWBAN_CHECK_PLACES" => "1" }, *gives], envs)
 end
+# slow.yml's Gave way: a run that gave way, or only kept and did so, has no result; keeping that failed has one, also when the slow steps gave way.
+at_once do
+  step = ALL["slow.yml"][1]["jobs"]["check"]["steps"].find { |one| one["id"] == "gave-way" }
+  cases = { %w[yes success yes] => "yes", %w[yes failure yes] => "", %w[yes skipped yes] => "yes", %w[no success no] => "yes", %w[no failure no] => "", %w[yes failure no] => "" }
+  got = cases.keys.to_h do |run, kept, gave|
+    Dir.mktmpdir("gave") do |at|
+      File.write("#{at}/gave-way", "another run, queued\n") if gave == "yes"
+      File.write("#{at}/out", "")
+      _, done = Open3.capture2e({ "FOLDER" => at, "RUN" => run, "KEPT" => kept, "GITHUB_OUTPUT" => "#{at}/out", "PATH" => "/usr/bin:/bin" }, "/bin/bash", "-e", "-c", step["run"], unsetenv_others: true)
+      [[run, kept, gave], done.success? ? File.read("#{at}/out")[/gave-way=(\w+)/, 1].to_s : "fails"]
+    end
+  end
+  ok("slow.yml: keeping that failed stays red, also when the slow steps after it gave way", got == cases, got)
+end
 # What builds, signs and publishes goes by no proof: whether it runs hangs on the plan alone, and no step of it reads or names one.
 at_once do
   release = FLOW["jobs"]["release"]
@@ -731,7 +745,8 @@ at_once do
     "kept of this head, began from nothing 21 hours ago" => [sha, now - 21 * 3600, 2, [sha, "success"], 3, %w[keep]],
     "kept of an older head, with blood/ changed since" => [old, now, 2, [sha, "success"], 3, %w[keep]],
     "kept of an older head, nothing in blood/ changed since" => [old, now, 0, [sha, "success"], 0, %w[]],
-    "this head was red" => [nil, nil, 0, [sha, "failure"], 3, %w[]] }.each do |what, (head, fresh, others, (last, conclusion), changed, wants)|
+    "this head was red" => [nil, nil, 0, [sha, "failure"], 3, %w[]],
+    "this head was red, and slow.yml is run by hand" => [nil, nil, 0, [sha, "failure"], 3, %w[keep run], "workflow_dispatch"] }.each do |what, (head, fresh, others, (last, conclusion), changed, wants, event)|
     Dir.mktmpdir("whether") do |dir|
       if head
         FileUtils.mkdir_p("#{dir}/home/Library/Caches/clawban-blood-kept/kept.1")
@@ -746,7 +761,7 @@ at_once do
           *compare/*) printf '%s' '#{JSON.dump(files: Array.new(changed) { |i| { filename: "blood/a#{i}.blood" } } + [{ filename: "docs/a.md" }])}' ;; *) exit 8 ;; esac | jq -r "$jq"
       SH
       env = { "PATH" => "#{dir}/bin:/usr/bin:/bin:#{File.dirname(`which jq`.strip)}", "CALLS" => "#{dir}/calls", "RUNNER_TEMP" => dir, "HOME" => "#{dir}/home", "GITHUB_REPOSITORY" => "o/r",
-              "GITHUB_SHA" => sha, "GITHUB_RUN_ID" => "99", "GITHUB_OUTPUT" => "#{dir}/out", "EVENT" => "workflow_run" }
+              "GITHUB_SHA" => sha, "GITHUB_RUN_ID" => "99", "GITHUB_OUTPUT" => "#{dir}/out", "EVENT" => event || "workflow_run" }
       said, done = Open3.capture2e(env, "/bin/bash", "-e", "-c", whether, unsetenv_others: true)
       got = File.exist?("#{dir}/out") ? File.read("#{dir}/out").lines.map { |one| one[/^(\w+)=yes$/, 1] }.compact.sort : []
       ok("  #{what}: #{wants.empty? ? "neither" : wants.join(" and ")}", done.success? && got == wants, got, said)

@@ -64,10 +64,10 @@ jobs:
           read -r last conclusion < <(gh api "$R/actions/workflows/slow.yml/runs?branch=main&status=completed&per_page=100" \
             --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")] | first // empty | "\(.head_sha) \(.conclusion)"') || true
           # Whether main's database is to be kept: what is kept on this Mac (KEPT and FRESH_HOURS in blood/scripts/facts.py). Not again for a
-          # head whose run was red: the next push tries again.
+          # head whose run was red, but when it is run by hand: the next push tries again.
           kept="$HOME/Library/Caches/clawban-blood-kept/now" why=""
           head="$(cat "$kept/whole" 2>/dev/null || true)" fresh="$(cat "$kept/fresh" 2>/dev/null || echo 0)"
-          if [ "${last:-}" = "$GITHUB_SHA" ] && [ "${conclusion:-}" = failure ]; then echo "Nothing is kept: ${GITHUB_SHA:0:7} was red"
+          if [ "${last:-}" = "$GITHUB_SHA" ] && [ "${conclusion:-}" = failure ] && [ "$EVENT" != workflow_dispatch ]; then echo "Nothing is kept: ${GITHUB_SHA:0:7} was red"
           elif [ -z "$head" ]; then why="nothing is kept"
           elif ! [[ "$fresh" =~ ^[0-9]+$ ]] || [ $(($(date +%s) - fresh)) -gt $((20 * 3600)) ]; then why="what is kept began from nothing over 20 hours ago"
           elif [ "$head" != "$GITHUB_SHA" ] && [ "$(gh api "$R/compare/$head...$GITHUB_SHA" --jq '[.files[].filename | select(startswith("blood/"))] | length' || echo 1)" != 0 ]; then
@@ -172,7 +172,8 @@ jobs:
           RUN: ${{ needs.whether.outputs.run }}
           KEPT: ${{ steps.keep.outcome }}
         run: |
-          if [ -s "$FOLDER/gave-way" ]; then
+          # Keeping that failed stays red, also when the slow steps after it gave way.
+          if [ -s "$FOLDER/gave-way" ] && [ "$KEPT" != failure ]; then
             echo "It gave its place to another check: a later run tries again."
             echo "gave-way=yes" >> "$GITHUB_OUTPUT"
           elif [ "$RUN" != yes ] && [ "$KEPT" = success ]; then
