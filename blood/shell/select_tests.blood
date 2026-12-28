@@ -140,6 +140,12 @@ test "dragging across plain text selects it, Cmd+C consumes copy, and Escape cle
         let l = sel_loop()
         let r = rect_of_text(l, "Should we migrate sessions to Postgres?")
         assert r.w > 20.0 && r.h > 8.0
+        // Hovering over selectable plain text activates I-beam cursor state; hovering an option button does not.
+        l.route(0, pt_ev(ui.engine.EV_MOVE, r.x + 10.0, r.y + r.h * 0.5))
+        assert l.panes[0].select.over_text
+        let opt_r = rect_of_text(l, "Move to Postgres advisory locks")
+        l.route(0, pt_ev(ui.engine.EV_MOVE, opt_r.x + 10.0, opt_r.y + opt_r.h * 0.5))
+        assert !l.panes[0].select.over_text
         drag_across(mut l, r.x + 1.0, r.y + r.h * 0.5, r.x + r.w - 1.0, r.y + r.h * 0.5)
         assert !l.panes[0].select.is_empty()
         assert l.panes[0].select.copied_text().contains("migrate sessions")

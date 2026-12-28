@@ -593,12 +593,13 @@ fn Loop.ends<A, Win, Msg>(mut l: Loop<A, Win, Msg>) -> bool needs { Native } {
     l.quit || l.panes.len() == 0
 }
 
-/// Applies the app's pointer cursor override for `p`, skipping FFI when unchanged.
+/// Applies the app's pointer cursor override for `p`, falling back to I-beam over selectable text. Skips FFI when unchanged.
 priv fn Pane.sync_cursor<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, app: A) needs { Native } {
-    let want: Cursor = if p.seen { App.cursor(app, p.win) } else { .Default }
+    let app_want: Cursor = if p.seen { App.cursor(app, p.win) } else { .Default }
+    let want: Cursor = if app_want != .Default { app_want } else if p.seen && (p.select.is_dragging() || p.select.over_text) { .IBeam } else { .Default }
     if p.cursor == want { return }
     p.cursor = want
-    let raw: u64 = match want { .Default => 0, .Grab => 1, .Grabbing => 2 }
+    let raw: u64 = match want { .Default => 0, .Grab => 1, .Grabbing => 2, .IBeam => 3 }
     Native.cursor(p.shell.host_handle(), raw)
 }
 
@@ -618,9 +619,9 @@ fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mut s
     }
     // A layout may bring a page into view, or take one out, and the app hears nothing else for it.
     if App.pages(seat.app, p.win) != p.pages { seat.changed = true }
-    let dark = App.theme(seat.app).look is .Dark
+    let look = App.theme(seat.app).look
     let select_nodes: Vec<TextNode> = if !p.select.is_empty() { extract_nodes(p.scene) } else { [] }
-    p.select.sync(select_nodes, p.shell.host_handle(), dark)
+    p.select.sync(select_nodes, p.shell.host_handle(), look)
     let moving = p.scene.wants_frame_now()
     if !(kind is .Idle) || p.misses > 0 || p.stale || p.ticking != moving {
         p.stale = false
@@ -820,18 +821,18 @@ fn Loop.route<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Sto
     if quits { return l.hear(.CloseAsked { win }) }
     if !l.panes[i].lays_out(mut l.seat, ev) || is_held_press(l.panes[i].scene, ev) { return }
     let host = l.panes[i].shell.host_handle()
-    let dark = App.theme(l.seat.app).look is .Dark
+    let look = App.theme(l.seat.app).look
     // Scene-wide text selection intercepts drags, copy, and right-click on active highlights before Blood sees them.
     if ev.kind == ui.engine.EV_MOVE {
         let (x, y) = (ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
         if l.panes[i].select.is_dragging() {
             let nodes = extract_nodes(l.panes[i].scene)
-            l.panes[i].select.on_move(nodes, x, y, host, dark)
+            l.panes[i].select.on_move(nodes, x, y, host, look)
             return
         }
         if l.panes[i].select.is_pending() {
             let nodes = extract_nodes(l.panes[i].scene)
-            if l.panes[i].select.promote_pending(nodes, x, y, host, dark) {
+            if l.panes[i].select.promote_pending(nodes, x, y, host, look) {
                 l.panes[i].scene.eph.press = ui.Id.none()
                 l.panes[i].scene.eph.grip = .None
                 if l.panes[i].scene.field_route(l.panes[i].scene.focused()).is_some() { l.panes[i].scene.eph.focus = ui.Id.none() }
@@ -857,7 +858,10 @@ fn Loop.route<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Sto
         }
         l.panes[i].select.cancel_pending()
     }
-    if ev.kind == ui.engine.EV_BLUR { l.panes[i].select.cancel_drag() }
+    if ev.kind == ui.engine.EV_BLUR {
+        l.panes[i].select.cancel_drag()
+        l.panes[i].select.over_text = false
+    }
     if ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_PREEDIT || ev.kind == ui.engine.EV_COMMIT {
         l.panes[i].select.clear(host)
     }
@@ -873,7 +877,7 @@ fn Loop.route<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Sto
         }
         if plain_cmd && no_field && (key == .Char { ch: 'a' } || key == .Char { ch: 'A' }) {
             let nodes = extract_nodes(l.panes[i].scene)
-            l.panes[i].select.select_all(nodes, host, dark)
+            l.panes[i].select.select_all(nodes, host, look)
             return
         }
         if key is .Escape && !mods.cmd && !mods.shift && !mods.opt && !mods.ctrl {
@@ -887,7 +891,7 @@ fn Loop.route<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Sto
         let mods = ui.engine.mac_mods(ev.mods)
         if btn is .Left && mods.shift && !l.panes[i].select.is_empty() && !is_field_at(l.panes[i].scene, x, y) {
             let nodes = extract_nodes(l.panes[i].scene)
-            if l.panes[i].select.try_extend(nodes, x, y, host, dark) { return }
+            if l.panes[i].select.try_extend(nodes, x, y, host, look) { return }
         }
         if btn is .Right && !l.panes[i].select.is_empty() && l.panes[i].select.contains_point(x, y) {
             if host != 0 && Native.popup(host, x, y, std.bytes.of_str("0\te\t⌘C\tCopy\n")) == 0 {
@@ -915,7 +919,7 @@ fn Loop.route<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Sto
             } else {
                 let on_button = !l.panes[i].scene.eph.press.is_none()
                 let nodes = extract_nodes(l.panes[i].scene)
-                let selected_now = l.panes[i].select.on_down(nodes, x, y, ev.t_ns, on_button, host, dark)
+                let selected_now = l.panes[i].select.on_down(nodes, x, y, ev.t_ns, on_button, host, look)
                 if selected_now {
                     if l.panes[i].scene.field_route(l.panes[i].scene.focused()).is_some() {
                         l.panes[i].scene.eph.focus = ui.Id.none()
@@ -927,7 +931,7 @@ fn Loop.route<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Sto
         } else if goes_on && btn is .Right {
             if !took_event && l.panes[i].scene.eph.input_grip.is_none() && !is_field_at(l.panes[i].scene, x, y) {
                 let nodes = extract_nodes(l.panes[i].scene)
-                if l.panes[i].select.try_right_click(nodes, x, y, host, dark) {
+                if l.panes[i].select.try_right_click(nodes, x, y, host, look) {
                     if host != 0 && Native.popup(host, x, y, std.bytes.of_str("0\te\t⌘C\tCopy\n")) == 0 {
                         let _ = l.panes[i].shell.clipboard_write(l.panes[i].select.copied_text())
                         let _ = l.panes[i].shell.a11y_announce("Copied", true)
@@ -935,6 +939,10 @@ fn Loop.route<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Sto
                 }
             }
         }
+    }
+    if ev.kind == ui.engine.EV_MOVE {
+        let (x, y) = (ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
+        l.panes[i].select.over_text = has_plain_text_at(l.panes[i].scene, x, y)
     }
     if ev.kind == ui.engine.EV_KEY { l.panes[i].did(ui.engine.mac_key(ev.a)) }
     if !goes_on { l.quit = true }

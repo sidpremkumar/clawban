@@ -61,7 +61,11 @@ pub struct SceneSelect {
     clicks: u32 = 0
     segs: Vec<SelectedSeg> = []
     copied: str = ""
+    /// Cached screen-space bands for hit-testing right-clicks.
     bands: Vec<SelectBand> = []
+    /// Whether the pointer is currently hovering over selectable plain text (shows I-beam cursor).
+    over_text: bool = false
+    /// Whether the native overlay currently has bands drawn.
     drawn: bool = false
 }
 
@@ -126,6 +130,48 @@ priv fn point_in(r: ui.Rect, x: f32, y: f32, slack: f32 = 0.0) -> bool {
 pub fn is_field_at<Msg>(scene: ui.Scene<Msg>, x: f32, y: f32) -> bool {
     for h in scene.slab.out.hits {
         if point_in(h.at, x, y) && scene.field_route(h.id).is_some() { return true }
+    }
+    false
+}
+
+/// Zero-allocation hover check: true when `(x, y)` is over selectable plain text (not over a button, field, or draggable).
+fn has_plain_text_at<Msg>(scene: ui.Scene<Msg>, x: f32, y: f32) -> bool {
+    if !scene.eph.hover.is_none() || is_field_at(scene, x, y) { return false }
+    let decl: view ui.engine.Decl = scene.slab.v.decl
+    let shown: view ui.engine.Shown = scene.slab.shown
+    let n = std.num.min(decl.id.len(), std.num.min(shown.presented.len(), shown.exiting_from.to_u64()))
+    if n == 0 { return false }
+    let backdrop_node: u64 = 0
+    for h in scene.slab.out.hits {
+        let hi = h.node.to_u64()
+        if h.blocks && hi > backdrop_node { backdrop_node = hi }
+        if point_in(h.at, x, y) && hi < n {
+            if decl.kind[hi] is .Button || decl.msg[hi].is_some() || scene.field_route(h.id).is_some() { return false }
+        }
+    }
+    let mark_ix: u64 = 0
+    let skip_until: u64 = 0
+    let overlay_until: u64 = 0
+    for i in 0..n {
+        while mark_ix < decl.marks.len() && decl.marks[mark_ix].node.to_u64() < i { mark_ix += 1 }
+        let draggable = false
+        while mark_ix < decl.marks.len() && decl.marks[mark_ix].node.to_u64() == i {
+            if decl.marks[mark_ix].draggable { draggable = true }
+            mark_ix += 1
+        }
+        let end_i = decl.end[i].to_u64()
+        if draggable || scene.field_route(decl.id[i]).is_some() {
+            if end_i > skip_until { skip_until = end_i }
+        }
+        if i < skip_until { continue }
+        if shown.style[i].overlay && end_i > overlay_until { overlay_until = end_i }
+        let in_overlay = shown.style[i].overlay || i < overlay_until
+        if !(decl.kind[i] is .Text) || decl.text_len[i] == 0 { continue }
+        if backdrop_node > 0 && i < backdrop_node && !in_overlay { continue }
+        let alpha = shown.alpha[i]
+        if !std.f32.is_finite(alpha) || alpha <= 0.01 { continue }
+        let vis = ui.engine.clip_to(shown.clip[i], shown.presented[i])
+        if point_in(vis, x, y) { return true }
     }
     false
 }
@@ -325,7 +371,7 @@ priv fn bands_for_node(node: TextNode, from: u64, to: u64, mut out: Vec<SelectBa
 
 priv fn accent_tone() -> u32 { std.arena.Ordinal.index(kit.Tone.Accent).to_u32() }
 
-priv fn SceneSelect.paint(mut s: SceneSelect, host: u64, dark: bool) needs { Native } {
+priv fn SceneSelect.paint(mut s: SceneSelect, host: u64, look: kit.Look) needs { Native } {
     if host == 0 { return }
     if s.bands.is_empty() {
         if s.drawn {
@@ -334,12 +380,12 @@ priv fn SceneSelect.paint(mut s: SceneSelect, host: u64, dark: bool) needs { Nat
         }
         return
     }
-    Native.select_draw(host, s.bands, accent_tone(), if dark { 1 } else { 0 }, if s.overlay { 1 } else { 0 })
+    Native.select_draw(host, s.bands, accent_tone(), if look is .Dark { 1 } else { 0 }, if s.overlay { 1 } else { 0 })
     s.drawn = true
 }
 
 /// Computes `segs`, `copied`, and `bands` spanning from anchor to `(focus_ix, focus_from..focus_to)`.
-priv fn SceneSelect.apply_range(mut s: SceneSelect, nodes: [TextNode], focus_ix: u64, focus_from: u64, focus_to: u64, host: u64, dark: bool) needs { Native } {
+priv fn SceneSelect.apply_range(mut s: SceneSelect, nodes: [TextNode], focus_ix: u64, focus_from: u64, focus_to: u64, host: u64, look: kit.Look) needs { Native } {
     let anchor_ix: Option<u64> = .None
     for i in 0..nodes.len() {
         if nodes[i].id == s.anchor_id && nodes[i].scope == s.scope && nodes[i].overlay == s.overlay {
@@ -363,7 +409,7 @@ priv fn SceneSelect.apply_range(mut s: SceneSelect, nodes: [TextNode], focus_ix:
             s.copied = n.text[from..to].clone()
             bands_for_node(n, from, to, mut s.bands)
         }
-        s.paint(host, dark)
+        s.paint(host, look)
         return
     }
 
@@ -385,12 +431,12 @@ priv fn SceneSelect.apply_range(mut s: SceneSelect, nodes: [TextNode], focus_ix:
         bands_for_node(n, from, to, mut s.bands)
         prev_node = .Some(k)
     }
-    s.paint(host, dark)
+    s.paint(host, look)
 }
 
 /// Handles a left mouse-down after Blood has routed it (and neither `input_grip`, `drag`, nor a `TextField` took it).
 /// Returns true when a non-empty selection was created immediately (double-click / triple-click).
-fn SceneSelect.on_down(mut s: SceneSelect, nodes: [TextNode], x: f32, y: f32, t_ns: u64, on_button: bool, host: u64, dark: bool) -> bool needs { Native } {
+fn SceneSelect.on_down(mut s: SceneSelect, nodes: [TextNode], x: f32, y: f32, t_ns: u64, on_button: bool, host: u64, look: kit.Look) -> bool needs { Native } {
     let .Some(ix) = hit_direct(nodes, x, y) else {
         s.clear(host)
         return false
@@ -437,39 +483,39 @@ fn SceneSelect.on_down(mut s: SceneSelect, nodes: [TextNode], x: f32, y: f32, t_
     s.down_y = y
 
     if a_from < a_to {
-        s.apply_range(nodes, ix, a_from, a_to, host, dark)
+        s.apply_range(nodes, ix, a_from, a_to, host, look)
         return !s.is_empty()
     }
     false
 }
 
 /// Shift+click to extend an existing selection within the same scope. Returns true if handled.
-fn SceneSelect.try_extend(mut s: SceneSelect, nodes: [TextNode], x: f32, y: f32, host: u64, dark: bool) -> bool needs { Native } {
+fn SceneSelect.try_extend(mut s: SceneSelect, nodes: [TextNode], x: f32, y: f32, host: u64, look: kit.Look) -> bool needs { Native } {
     if s.anchor_id.is_none() { return false }
     let .Some((ix, near, on)) = hit_in_scope(nodes, s.scope, s.overlay, x, y) else { return false }
     let (f_from, f_to) = expand_grain(nodes[ix].text, near, on, s.grain)
     s.mode = .Dragging
-    s.apply_range(nodes, ix, f_from, f_to, host, dark)
+    s.apply_range(nodes, ix, f_from, f_to, host, look)
     true
 }
 
 /// Checks whether a pending drag on a button's text has moved past `DRAG_THRESHOLD`. If so, promotes to active dragging.
-fn SceneSelect.promote_pending(mut s: SceneSelect, nodes: [TextNode], x: f32, y: f32, host: u64, dark: bool) -> bool needs { Native } {
+fn SceneSelect.promote_pending(mut s: SceneSelect, nodes: [TextNode], x: f32, y: f32, host: u64, look: kit.Look) -> bool needs { Native } {
     if !(s.mode is .Pending) { return false }
     let dx = x - s.down_x
     let dy = y - s.down_y
     if dx * dx + dy * dy < DRAG_THRESHOLD * DRAG_THRESHOLD { return false }
     s.mode = .Dragging
-    s.on_move(nodes, x, y, host, dark)
+    s.on_move(nodes, x, y, host, look)
     true
 }
 
 /// Updates selection while dragging.
-fn SceneSelect.on_move(mut s: SceneSelect, nodes: [TextNode], x: f32, y: f32, host: u64, dark: bool) needs { Native } {
+fn SceneSelect.on_move(mut s: SceneSelect, nodes: [TextNode], x: f32, y: f32, host: u64, look: kit.Look) needs { Native } {
     if !(s.mode is .Dragging) { return }
     let .Some((ix, near, on)) = hit_in_scope(nodes, s.scope, s.overlay, x, y) else { return }
     let (f_from, f_to) = expand_grain(nodes[ix].text, near, on, s.grain)
-    s.apply_range(nodes, ix, f_from, f_to, host, dark)
+    s.apply_range(nodes, ix, f_from, f_to, host, look)
 }
 
 /// Ends an active drag.
@@ -488,7 +534,7 @@ pub fn SceneSelect.contains_point(s: SceneSelect, x: f32, y: f32) -> bool {
 }
 
 /// Right-click on plain text when nothing else in the app handled it: selects the whole text block so "Copy" copies it.
-fn SceneSelect.try_right_click(mut s: SceneSelect, nodes: [TextNode], x: f32, y: f32, host: u64, dark: bool) -> bool needs { Native } {
+fn SceneSelect.try_right_click(mut s: SceneSelect, nodes: [TextNode], x: f32, y: f32, host: u64, look: kit.Look) -> bool needs { Native } {
     let .Some(ix) = hit_direct(nodes, x, y) else { return false }
     let n = nodes[ix]
     s.clear_range(host)
@@ -499,12 +545,12 @@ fn SceneSelect.try_right_click(mut s: SceneSelect, nodes: [TextNode], x: f32, y:
     s.anchor_id = n.id
     s.anchor_from = 0
     s.anchor_to = n.text.len()
-    s.apply_range(nodes, ix, 0, n.text.len(), host, dark)
+    s.apply_range(nodes, ix, 0, n.text.len(), host, look)
     !s.is_empty()
 }
 
 /// ⌘A while a scene selection is active: selects all text in the active node, or in the entire active scope if already all of the node.
-fn SceneSelect.select_all(mut s: SceneSelect, nodes: [TextNode], host: u64, dark: bool) needs { Native } {
+fn SceneSelect.select_all(mut s: SceneSelect, nodes: [TextNode], host: u64, look: kit.Look) needs { Native } {
     if s.is_empty() { return }
     let first_scope: Option<u64> = .None
     let last_scope: Option<u64> = .None
@@ -522,7 +568,7 @@ fn SceneSelect.select_all(mut s: SceneSelect, nodes: [TextNode], host: u64, dark
         if !whole_node {
             s.anchor_from = 0
             s.anchor_to = nodes[ai].text.len()
-            s.apply_range(nodes, ai, 0, nodes[ai].text.len(), host, dark)
+            s.apply_range(nodes, ai, 0, nodes[ai].text.len(), host, look)
             return
         }
     }
@@ -530,13 +576,13 @@ fn SceneSelect.select_all(mut s: SceneSelect, nodes: [TextNode], host: u64, dark
         s.anchor_id = nodes[lo].id
         s.anchor_from = 0
         s.anchor_to = 0
-        s.apply_range(nodes, hi, 0, nodes[hi].text.len(), host, dark)
+        s.apply_range(nodes, hi, 0, nodes[hi].text.len(), host, look)
     }
 }
 
 /// Re-projects active selection bands against the latest laid-out scene (keeps highlights locked to scroll,
 /// resize, zoom and theme changes, and auto-clears when selected nodes leave the screen).
-fn SceneSelect.sync(mut s: SceneSelect, nodes: [TextNode], host: u64, dark: bool) needs { Native } {
+fn SceneSelect.sync(mut s: SceneSelect, nodes: [TextNode], host: u64, look: kit.Look) needs { Native } {
     if s.is_empty() {
         if s.drawn {
             s.drawn = false
@@ -559,5 +605,5 @@ fn SceneSelect.sync(mut s: SceneSelect, nodes: [TextNode], host: u64, dark: bool
         s.clear(host)
         return
     }
-    s.paint(host, dark)
+    s.paint(host, look)
 }
