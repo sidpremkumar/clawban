@@ -2,7 +2,10 @@
 # Does what .github/workflows/release.yml, ci.yml and ios.yml say, here, in a made-up repo: which jobs and steps run, in which order, and what is left
 # when one fails. At the end, what holds for every workflow there is. The texts of the workflows and of the plan scripts are the real ones. All that they call is a stand-in that only notes that it was called,
 # gh among them, so nothing is built, signed or uploaded. Usage: workflow_tests.rb
-require "yaml"; require "json"; require "tmpdir"; require "fileutils"; require "open3"; require "digest"
+require "yaml"; require "json"; require "tmpdir"; require "fileutils"; require "open3"; require "digest/sha2"
+# Loaded here, before the tests run side by side: Ruby 2.6 loads Digest::SHA256 at its first use, and two threads at once break it
+# ("Digest::Base cannot be directly inherited").
+Digest::SHA256
 ROOT = File.expand_path("../../..", __dir__)
 TEXT, IOS_TEXT = %w[release ios].map { |one| File.read("#{ROOT}/.github/workflows/#{one}.yml") }
 FLOW = YAML.load(TEXT)

@@ -2,18 +2,33 @@
 
 The app in `blood/` took the place of the one in Rust with release 0.1.4734, for everybody, on 25 December 2026
 ([#813](https://github.com/sidpremkumar/clawban/pull/813)). This page closes [step 12 of the plan](../PLAN.md#12-qa). It is read at
-[617d59128](https://github.com/sidpremkumar/clawban/commit/617d59128e52bc174308618057650d81fad909b1) of `main`. Everything here was tried on made-up data.
+[617d59128](https://github.com/sidpremkumar/clawban/commit/617d59128e52bc174308618057650d81fad909b1) of `main`,
+but where a later date or pull request stands beside a line. Everything in the lab was tried on made-up data.
+
+## What is still to do
+
+As of 27 December 2026, at [0642d6dc2](https://github.com/sidpremkumar/clawban/commit/0642d6dc21) of `main`. Each line says who or what it waits for.
+
+1. **The whole app's memory,** which [missed](#figures): waits for work on it.
+2. **A trial by hand on a Mac:** the ten lines of [features.md](features.md) that ask for one, such as a real Clove, the way into T3 Code and Rex, and the top bar with a real mouse.
+3. **Sid:** live data on the iPhone, signing, and the app's tests back in the release job.
+4. **A real iPhone, and Xcode 27.1:** the app was never tried on one, nor looked at under the clock there.
+5. **The build Mac:** the whole trial of `scripts/update/check.sh`. Automatic installs stay off until it has passed there.
+6. **Tests that nobody has written:** 39 rows of the [test map](test-map/README.md), of which one is shown in part.
+7. **Blood itself:** a field for a secret that macOS and VoiceOver know as one.
+8. **A recording or a new macOS:** a canvas drawn by a Codex agent, and web playlists named `.mov`.
+9. **Somebody to take it:** Hex's entry to copy, the mark of a pull request's state in a chat, an Inbox item's question said once on the iPhone, and Clawban opened again while it ends.
 
 ## What was covered
 
 | What | Shown by | What is missing |
 | --- | --- | --- |
 | The tests | 3,382 pass, plain and with the address and the undefined behaviour sanitizer ([#826](https://github.com/sidpremkumar/clawban/pull/826)). The check of [#828](https://github.com/sidpremkumar/clawban/pull/828), the last change, is green | One run of `shell` with the address sanitizer had a failure whose cause wasn't seen. Ten runs in a row afterwards had none (#828) |
-| What the older app's tests checked | The [test map](test-map/README.md) has 3,665 rows: 3,304 name a Blood test, 321 a reason why there is none. The 385 that still said "later" were gone through on 25 December 2026, by reading, not by running the tests again; those that only compare a picture were taken by group | **40 are open.** One is a thing that the older app did and this one doesn't: a field for a note with a declined approval, which is a card now. One is shown in part: a request for a secret can be declined, but no test names the button that opens the page where one gets the secret. 38 are not shown: no Blood test was found for them. [They are named below](#the-38-rows-that-are-not-shown). For seven of those the row names the code that does it. The older app's pictures count as a reason, as no test here compares one |
+| What the older app's tests checked | The [test map](test-map/README.md) has 3,654 rows, as `scripts/facts.py map` counts them on 27 December 2026: 3,291 name a Blood test, 324 a reason why there is none. The 385 that still said "later" were gone through on 25 December 2026, by reading, not by running the tests again; those that only compare a picture were taken by group | **39 wait for a test.** A fortieth, a reason that goes with a declined approval, was missing here and came with [#882](https://github.com/sidpremkumar/clawban/pull/882). One is shown in part: a request for a secret can be declined, but no test names the button that opens the page where one gets the secret. 38 are not shown: no Blood test was found for them. [They are named below](#the-38-rows-that-are-not-shown). For seven of those the row names the code that does it. The older app's pictures count as a reason, as no test here compares one |
 | Fixes to the older app | [carry-over.md](carry-over.md): 21 commits, none open | For three it names the code, as no test does |
-| Features | [features.md](features.md) | 22 lines are open |
-| Pictures | `scripts/scenes` draws the board, the sidebar, the chat, the captain's panel, missions, the Bridge, canvases, worktrees and both kinds of settings, and its tests go through them. Window cases are in `scripts/drive/cases`, some of their pictures in `docs/proof` | There is no list of the differences from the older app's 313 pictures |
-| The 55 tools | `tables/tools_tests.blood`: names, arguments and who may use each are as recorded from the older server. `scripts/mcp/tools.py` calls every one through the real programs | The answers of three tools were compared with the older server's, 186 calls with the same text ([#375](https://github.com/sidpremkumar/clawban/pull/375)). The other 52 weren't |
+| Features | [features.md](features.md) | 22 lines are not done, and each says what it waits for |
+| Pictures | `scripts/scenes` draws the board, the sidebar, the chat, the captain's panel, missions, the Bridge, canvases, worktrees and both kinds of settings, and its tests go through them. Window cases are in `scripts/drive/cases`, some of their pictures in `docs/proof` | Given up: a list of the differences from the older app's 313 pictures was never made. That app went with [#814](https://github.com/sidpremkumar/clawban/pull/814), and the look here has changed since ([#854](https://github.com/sidpremkumar/clawban/pull/854)) |
+| The 55 tools | `tables/tools_tests.blood`: names, arguments and who may use each are as recorded from the older server. `scripts/mcp/tools.py` calls every one through the real programs | The answers of three tools were compared with the older server's, 186 calls with the same text ([#375](https://github.com/sidpremkumar/clawban/pull/375)). The other 52 never were, and that is given up: the older server went with #814 |
 | Boards from Rust to Blood | `scripts/store/check.sh` reads and writes boards as the older app's store wrote them. An engine was killed before each of 39 changes of a first start, and the older store read every board each time ([#749](https://github.com/sidpremkumar/clawban/pull/749)) | |
 | And back | After a day's made-up work the older app's store read the boards and saved them, with all 3,455 values (#749, [#755](https://github.com/sidpremkumar/clawban/pull/755)). That ran until `rust/` went | Four things are lost once the older app saves: who resolved an Inbox item, whether it resolved by itself, who answered a mission's decision, and who continued a stage. The captain accepted that, as the older app is gone. Only the older store's code ran, not its window |
 | Updates | The whole trial of `scripts/update/check.sh`, once, on 24 December 2026. All its steps passed. Its own verdict was STOP, for two lines it didn't know, which the captain read and judged | It hasn't run on the build Mac |
@@ -58,10 +73,10 @@ The whole check, with everything and both sanitizers, ran on its final head,
 **The last round, 26 December 2026.** Two sweeps, by reading, of `main` at
 [9b950a1be](https://github.com/sidpremkumar/clawban/commit/9b950a1be), with the 243 commits since the round before. Nothing was built or measured for it.
 
-- Performance: nothing serious. Eight small points are on cards: three costs of the Blood and Hemo effects, moving board icons that redraw the whole window, a
+- Performance: nothing serious. Eight small points went onto cards, and [#862](https://github.com/sidpremkumar/clawban/pull/862) mended or measured them: three costs of the Blood and Hemo effects, moving board icons that redraw the whole window, a
   log thread that wakes twice a second, the memory of chats and of canvases, and the engine's with 5,000 cards.
-- Bugs: nothing serious. Four small points are on a card: how long the MCP server waits for calls when the engine ends, a line over 16 MiB to the bridge, a
-  message that may name a backup which a later one replaces, and a line of [features.md](features.md) that was out of date.
+- Bugs: nothing serious. Four small points went onto a card: how long the MCP server waits for calls when the engine ends ([#911](https://github.com/sidpremkumar/clawban/pull/911)), a line over 16 MiB
+  to the bridge ([#910](https://github.com/sidpremkumar/clawban/pull/910)), a message that may name a backup which a later one replaces, and a line of [features.md](features.md) that was out of date.
 
 What came into `main` after that commit isn't covered by this round.
 
@@ -72,7 +87,14 @@ stand side by side. The whole older app was measured in RSS only, so a footprint
 
 - **Against the older app: not measured.** Three scenes of a small build with two of its screens were taken on 22 December 2026, on a busy Mac, three or four runs
   each, without the count of window pictures that the rule asks for. They are in [the plan](../PLAN.md#the-margins) as "partly measured"; their memory is footprint. No conclusion is drawn from them.
-- **Memory and CPU of the whole app on a real Mac, before and after on real boards: open.** The captain takes that reading. It isn't a miss, and it isn't met.
+- **Memory and CPU of the whole app on a real Mac: CPU met, memory missed.** The captain took the reading on 27 December 2026, after 3.5 hours with a beta. It is
+  the captain's own, and no test or pull request holds it. The miss waits for work on it.
+
+  | | This app | The older app |
+  | --- | --- | --- |
+  | CPU on average, % of one core | 4.3 | 5.0 |
+  | Memory, RSS of all parts, MB | about 330 | about 195, taken after 30 minutes and on another day |
+
 - **The early proof's cases `quick`, `extra` and `idle`:** dropped, not measured.
 
 ### What was measured in the lab
@@ -108,7 +130,10 @@ rule allows, our own work included. The rule is 150% of a core on average and 20
 
 The peak is over its limit in all three. In the third the memory didn't come down in the 22 seconds that were looked at. By reading,
 each change holds a second copy of all boards and the whole file twice as text for a moment, so that a failed save leaves nothing half done. How the peak splits up
-wasn't measured, and why one round didn't come down isn't known. It became a card. With 300 cards every row here is within its limit.
+wasn't measured, and why one round didn't come down isn't known. With 300 cards every row here is within its limit.
+
+It stays a known miss. [#862](https://github.com/sidpremkumar/clawban/pull/862), in `main` with [#882](https://github.com/sidpremkumar/clawban/pull/882), has the engine give memory back
+sooner: its own five rounds had a peak of 104 to 116, against 193 to 225 before. The rounds above weren't taken again after it, so the miss isn't called mended.
 
 **The helpers**
 
@@ -183,7 +208,7 @@ Three longer runs, one each, apart from those above:
 
 ## Never proven
 
-- Anything in the lines of [features.md](features.md) that are still open. For daily use these matter most: a real Clove, the way into T3 Code and Rex by a
+- Anything in the lines of [features.md](features.md) that aren't done. For daily use these matter most: a real Clove, the way into T3 Code and Rex by a
   press, the top bar with a real mouse, a covered window that gets news, and a real iPhone.
 - VoiceOver by ear, a real input method, a second display, and a display that isn't 2x, for the whole app.
 - A click on a real notification, a `clawban://` link from outside, a pick from the menu bar, and one from the tray.
@@ -240,14 +265,16 @@ older app's file, and the code here where it was read.
 | [webview](test-map/webview.md) | `holding_command_outlines_what_a_click_would_pick` | In a canvas, holding ⌘ outlines what a click would pick |
 | [webview](test-map/webview.md) | `a_short_page_has_no_blank_space_under_it` | The picture of a short canvas has nothing empty under it |
 
-## The open lines of the build's lists
+## The lines that were left on the build's lists
 
-While the app was built, what could wait went onto two lists that aren't in the repo. The captain gave each line that was still open one word. A card is named
+While the app was built, what could wait went onto two lists that aren't in the repo. The captain gave each line that was left one word. A card is named
 here by its subject.
 
 | Word | Lines |
 | --- | --- |
-| Became a card | Say why when you decline an agent's approval. Pull request titles on links in a chat. Copying a chat message on the iPhone, which waits for live data. Two tests that were never proven on macOS 27: copying out of a canvas, and one picture case. A buddy's emoji that is made of several parts is cut in two. Less memory for chats: let go of old ones, and don't let macOS keep their pictures. Less memory for the engine with very many cards |
+| Became a card, and still waits | Copying a chat message on the iPhone, for live data |
+| Became a card, and is proven | Two tests on macOS 27, copying out of a canvas and one picture case: the step `box` passed there with `copying` and `most` in the check of [#905](https://github.com/sidpremkumar/clawban/pull/905) on 27 December 2026 ([log](https://github.com/sidpremkumar/clawban/actions/runs/52193168451/job/161400790578)) |
+| Became a card, and came with [#882](https://github.com/sidpremkumar/clawban/pull/882) | Say why when you decline an agent's approval: `mac/chats_tests.blood` "why the user declines goes to the agent with the choice". Pull request titles on links in a chat: `kit/text/inline_tests.blood` "a pull request that is named by its number has its title behind it, cut to fit in a sentence". A buddy's emoji that is made of several parts was cut in two: a65e519fd. Less memory for chats, and for the engine with very many cards: [#862](https://github.com/sidpremkumar/clawban/pull/862) |
 | Mended in the last pull request | Long questions were cut off in the sidebar. Numbered answers could land at the wrong question. Disabled controls were faint in the light theme. Typed words were lost after a late answer was refused; that didn't need a card. A question whose T3 Code session has closed could still look open after its answer: it is hidden, and shows again after 60 seconds if T3 Code still lists it. A request for a secret couldn't be declined. The line in `ci.yml` that cleared away old databases is gone. More under [The last rounds](#the-last-rounds) |
 | Dropped | Tidying up Clove's clones. Saying why an update is refused on a full disk. A second opening after a forced end. A quicker look at a coordinator in Rex. The settings of a model in one step. All remaining ideas for checks and test speed. Saying why an app was refused by its own engine. A file that git ignores and that appears after the last look goes with a removed worktree. Two more tests for canvas pages. Two time limits in tests that a busy build machine can go over. How much room `ci.yml` asks for |
 | Waits for Sid | Live data on the iPhone, and signing. The app's tests back in the release job |
