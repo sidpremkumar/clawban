@@ -12,7 +12,7 @@ Everything that waits for the end is listed here and nowhere else. What isn't me
   then the same for the whole app 0.1.514. The rule is in [PLAN.md](../PLAN.md#the-margins), beside the ten runs that are "partly measured".
 - **2c, pictures in a chat** (`Ask.Picture`): a window shows a picture of 760 x 460 at 2x and drops it, 30 times, then shows ten and drops
   them; and the same with a file that isn't there. The difference is what pictures cost. Without a window the app gives the memory back.
-  Open: the same in a window. Wait 10 seconds before the last reading, as the graphics driver keeps some for a while.
+  Never measured: the same in a window. Wait 10 seconds before the last reading, as the graphics driver keeps some for a while.
 - **2c, selecting text in a chat:** CPU of a frame while selecting and while scrolling, and memory, with 2,000 messages and with 10.
   No script for it yet.
 - **2b, the wait for the frame before** (#405): the loop waits up to 10 ms before every frame, also one without native views. Look at frame

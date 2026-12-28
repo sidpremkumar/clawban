@@ -347,7 +347,8 @@ These points differ from the text the user approved, and count in its place:
 
 ### The margins
 
-Card 1b measures both baselines and fills these from its five runs a scene. "Rust" is the middle run; "noise" follows the rule above.
+Card 1b was to measure both baselines and fill these from its five runs a scene. An empty cell was never
+measured ([sign-off](docs/sign-off.md#figures)). "Rust" is the middle run; "noise" follows the rule above.
 
 **For the checkpoint: the small two-screen build**, from the 0.1.514 sources plus the native spinner layer in our own code.
 
@@ -442,25 +443,27 @@ Out of scope: merging into `main`, releasing and uploading. `rust/` is gone; whe
 
 ## Done when
 
-As of 25 December 2026. A tick has its proof beside it, and an open one says what is missing. [Sign-off](docs/sign-off.md) has the whole of it.
+As of 27 December 2026. A tick has its proof beside it, and a line without one says what it waits for. What was given up has no box.
+[Sign-off](docs/sign-off.md) has the whole of it, and what is still to do.
 
 - [ ] Every behaviour the Rust tests check is covered by a passing Blood test or has a written reason; Blood's tests pass plain and with
-      its sanitizers. *The tests pass: 3,382, plain and with each sanitizer ([#826](https://github.com/sidpremkumar/clawban/pull/826)). Open: 40 of the
-      3,665 rows of the [test map](docs/test-map/README.md), one of them a thing that
-      the older app did and this one doesn't, and one shown in part*
-- [ ] The 313 pictures are redone, and the differences from Rust are listed and accepted by the captain. *Open: there is no such list*
+      its sanitizers. *The tests pass: 3,382, plain and with each sanitizer ([#826](https://github.com/sidpremkumar/clawban/pull/826)). 39 rows
+      of the [test map](docs/test-map/README.md) wait for a test that nobody has written, one of them shown in part*
+- **Given up:** the 313 pictures are redone, and the differences from Rust are listed and accepted by the captain. *The list was never made. The Rust app went
+      with [#814](https://github.com/sidpremkumar/clawban/pull/814), and the look here has changed since ([#854](https://github.com/sidpremkumar/clawban/pull/854))*
 - [x] The size budget is met, or each step that went over has the captain's word. *Within the limit that the captain set, which every check counted until the
       user ended it. The rows are what was counted at the end. The aim of about 95,000 lines wasn't reached*
-- [ ] The 55 tools answer as Rust's do. *Names, arguments and who may use each are Rust's, by test. Open: the answers of three tools were compared with Rust's
-      by running both, those of the other 52 weren't*
-- [ ] Data goes from Rust to Blood and back with nothing lost. *Boards, cards and their settings do. Four small facts don't come back, which the
-      captain accepted, as the Rust app is gone*
-- [ ] The whole app's own figures are written down beside their limits, and the user has seen the misses. *They are in
-      [sign-off](docs/sign-off.md#figures), with one miss: the engine's memory with 5,000 cards. Open: shown to the user on
-      25 December, no answer yet. Some were never measured*
-- [ ] After the switch: the before-and-after on the user's Mac, and the user has decided about a miss. *Open: not taken yet*
+- **Given up in part:** the 55 tools answer as Rust's do. *Names, arguments and who may use each are Rust's, by test. The answers of three tools were compared with
+      Rust's by running both ([#375](https://github.com/sidpremkumar/clawban/pull/375)). Those of the other 52 never were, and Rust's server went with #814*
+- **Given up in part:** data goes from Rust to Blood and back with nothing lost. *Boards, cards and their settings do. Four small facts don't come back, which the
+      captain accepted, as the Rust app is gone ([sign-off](docs/sign-off.md#what-was-covered))*
+- [x] The whole app's own figures are written down beside their limits, and the user has seen the misses. *They are in
+      [sign-off](docs/sign-off.md#figures), with one known miss: the engine's memory with 5,000 cards. It was shown to the user on
+      25 December. Some were never measured, and are named there*
+- [ ] After the switch: the before-and-after on the user's Mac, and the user has decided about a miss. *Taken on 27 December 2026: CPU met, memory missed
+      ([sign-off](docs/sign-off.md#figures)). Waits for the user's word on the memory*
 - [ ] A QA round finds nothing serious, `carry-over.md` has no open row, and every line of `features.md` says "merged". *`carry-over.md` is closed. The last round, on
-      26 December 2026, found nothing serious. Open: 22 lines of `features.md`*
+      26 December 2026, found nothing serious. 22 lines of `features.md` are left, and each says what it waits for*
 - [x] `blood/docs/sign-off.md` says all this, with what was not proven
 
 **Verify:** `blood/scripts/check.sh`, the measuring round of step 11, and the lab update run. The captain reruns them.

@@ -12,7 +12,7 @@ gives for it. Addresses of the user's own servers are only described.
 | Linear, with a key | `POST` GraphQL | `https://api.linear.app/graphql` | plain | 30 s | all of it |
 | Linear, signed in | `POST` JSON-RPC | `https://mcp.linear.app/mcp` | plain; the answer is JSON or an event stream, **read whole** | 60 s | all but taking the `data:` lines out |
 | Linear's sign-in | `POST` | `https://mcp.linear.app/register`, `/token` | plain | 30 s | all of it |
-| Linear's sign-in | the browser comes back | `http://127.0.0.1:<port>/callback` | **we listen**, up to 5 minutes | 16 KB, 16 callers | nothing. **Open: the `linear` card's**, with `std.net`: only on 127.0.0.1, one answer, a time limit |
+| Linear's sign-in | the browser comes back | `http://127.0.0.1:<port>/callback` | **we listen**, up to 5 minutes | 16 KB, 16 callers | nothing. Ours is `linear/loopback.blood`, with `std.net`: only on 127.0.0.1, one answer, a time limit |
 | Grafana | `GET` | `<the user's address>/api/org`, `/api/datasources` | plain | 30 s | all but plain `http://` to a full name, see below |
 | Grafana | `POST` JSON | `<the user's address>/api/ds/query` | plain | 30 s | the same |
 | A board's icon | `GET` | any `https://` address | **guarded** | 15 s, 5 MB, no redirect, only pictures | **not usable**: URLSession looks the name up itself |
@@ -54,8 +54,8 @@ round `outside`:
 - **that it is guarded**, with the kind of content it takes: for board icons;
 - **how many redirects it may follow**, none unless it says so: for the updater, if it uses `web`.
 
-## Decided, and still open
+## Decided
 
 - **Grafana behind `http://`** is decided in `PLAN.md`: as in the Rust app for this Mac and the local network, with a warning in
   Settings for a full name. `Request.user_typed` carries it. A full name also needs `NSAllowsArbitraryLoads` in the bundle.
-- **Open: the updater** has its own card in step 10. Whether it uses `web`, or Sparkle for all of it, is decided there.
+- **The updater** uses Sparkle for all of it, and not `web`: `update/native/sparkle.m`.
