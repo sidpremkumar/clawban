@@ -161,3 +161,12 @@ test "measured, both screens have the 2,000 of each" {
         assert s.sidebar.page.boards.len() == 1 && s.sidebar.page.boards[0].open == 2
     }
 }
+
+test "a full board and a chat fit into the room a window starts out with, so its lists are never written anew" {
+    let sh = ui.Window.headless(.Dark)
+    let a = Seat { s: Scenes.new(.Some(.Both), [column("Column $n", 60) for n in 0..8], true) }
+    let scene = still(shell.ROOM)
+    assert settle(mut a, mut scene, mut sh)
+    // With as much again to spare, for what the real window has beside these two.
+    assert scene.slab.v.decl.id.len() * 2 <= shell.ROOM && scene.slab.shown.ghost_cap == shell.ROOM
+}

@@ -14,8 +14,9 @@ priv const KEPT_NS: u64 = 10_000_000_000
 priv const AGAIN_MS: [u64; 6] = [4, 8, 16, 60, 250, 1_000]
 /// How often one frame may be drawn again because rows turned out higher or lower than guessed.
 priv const PASSES: u64 = 4
-/// How many views a window starts out with room for. It grows by itself.
-priv const ROOM: u64 = 256
+/// How many views a window starts out with room for: a full board and a chat. It grows by itself, but then its lists are written into new and
+/// larger ones, and the memory of all that writing stays. Room that nobody has written to costs none.
+pub const ROOM: u64 = 8_192
 
 priv struct Pane<Win, Msg> {
     win: Win

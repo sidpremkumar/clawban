@@ -15,8 +15,9 @@ pub fn keep_server(place: store.Place, home: str) needs { Codes, std.sys.Process
     if own_folder() is .Some(folder) { keep(std.path.join(folder, SERVER), server_env(place, home), std.u64.MAX) }
 }
 
-/// All of the server's environment. By `HOME` the installed app's server knows that the folder is its own to use.
-fn server_env(place: store.Place, home: str) -> Vec<str> { ["CLAWBAN_HOME=${place.path()}", "HOME=$home"] }
+/// All of the environment of the server and of the Workshop. By `HOME` the installed app's server knows that the folder is its own to use.
+/// With the last one macOS keeps no large pieces of memory that they gave back. Both drop it first thing (`begins_clean`), so nothing they start gets it.
+fn server_env(place: store.Place, home: str) -> Vec<str> { ["CLAWBAN_HOME=${place.path()}", "HOME=$home", "MallocLargeCache=0"] }
 
 /// Starts it `times` times, one after the other. What keeps it from starting is said once, and not again at each try.
 fn keep(program: str, env: Vec<str>, times: u64) needs { std.sys.Process, std.sys.Clock, std.sys.Stdio } {
