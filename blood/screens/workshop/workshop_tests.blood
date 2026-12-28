@@ -328,7 +328,8 @@ test "unapproved repo approval sheet, contextual boot progress + Cancel, crash r
     r.on(.CancelBoot { id: id.clone() })
     assert r.a.s.outs == [.CancelWorld { id: id.clone() }]
 
-    // A server that hasn't answered yet is waited for by name in-stage (no top banner), and a recipe of only commands ends as Passed.
+    // A server that hasn't answered yet is waited for by name in-stage (no top banner), and a recipe of only commands ends as Passed in-stage (no top banner).
+    let outcome_stage_id = ui.key("root").child("workshop").child("body").child("stage_row").child("canvas_pane").child("outcome_stage")
     for (state, said) in [(data.WorldState.Ready, "Waiting for api"), (data.WorldState.Passed, "Passed")] {
         r.a.s.apply_page(data.WorkshopPage {
             health: .Running { pid: 1200, restarts: 0 }
@@ -337,18 +338,22 @@ test "unapproved repo approval sheet, contextual boot progress + Cancel, crash r
         r.step()
         assert r.says(said) && !r.says("Ready") && r.says("Cancel") == (state is .Ready) && r.says("Start again") == (state is .Passed)
         assert r.w.rect_of(boot_stage_id).is_some() == (state is .Ready)
-        assert r.w.rect_of(boot_panel_id).is_none() == (state is .Ready)
+        assert r.w.rect_of(outcome_stage_id).is_some() == (state is .Passed)
+        assert r.w.rect_of(boot_panel_id).is_none()
     }
 
-    // Crash recovery row renders and dismisses cleanly.
+    // Crash recovery renders in-stage (never a top banner over an empty/dead stage) and dismisses cleanly.
+    let crash_stage_id = ui.key("root").child("workshop").child("body").child("stage_row").child("canvas_pane").child("crash_stage")
+    let crash_banner_id = ui.key("root").child("workshop").child("body").child("crash_banner")
     r.a.s.apply_page(data.WorkshopPage {
         health: .Running { pid: 1201, restarts: 1 }
         worlds: [data.WorldSummary { id: id.clone(), repo: "/work/demo", worktree: "/tmp/w1", state: .Invalid }]
     })
     r.step()
+    assert r.w.rect_of(crash_stage_id).is_some() && r.w.rect_of(crash_banner_id).is_none()
     assert r.says("The program that runs your apps is back") && r.says("Start the app again")
     r.on(.DismissCrashBanner)
-    assert !r.says("The program that runs your apps is back")
+    assert !r.says("The program that runs your apps is back") && r.w.rect_of(crash_stage_id).is_none()
 
     // Exact 127.0.0.1:port isolation (4123 never matches 41230).
     let tok = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -1299,4 +1304,91 @@ test "booting a Workshop world transforms the screen into the in-stage booting v
     r.on(.CancelBoot { id: cancel_wid.clone() })
     assert r.a.s.outs == [.CancelWorld { id: cancel_wid }]
     assert !r.a.s.shows_boot_stage() && r.w.rect_of(boot_stage_id).is_none()
+}
+
+test "critical Workshop states swap out the stage instead of using top banners over a broken or empty page" {
+    let r = rig(1280.0, 900.0)
+    let body = ui.key("root").child("workshop").child("body")
+    let pane = body.child("stage_row").child("canvas_pane")
+    let boot_panel_id = body.child("boot_panel")
+    let crash_banner_id = body.child("crash_banner")
+    let missing_banner_id = body.child("missing_recipe")
+    let err_banner_id = body.child("error")
+    let setup_banner_id = body.child("setup_banner")
+    let outcome_stage_id = pane.child("outcome_stage")
+    let crash_stage_id = pane.child("crash_stage")
+    let missing_stage_id = pane.child("missing_recipe_stage")
+    let err_stage_id = pane.child("error_stage")
+    let setup_stage_id = pane.child("setup_stage")
+
+    // 1. Failed World boot replaces even a stale "Stage could not load" webview error — never a top banner over a contradicting error.
+    let wid = data.WorldId.new("w-web-app")
+    r.a.s.web.url = "http://127.0.0.1:45123"
+    r.a.s.web.status = .Failed { why: "Could not connect to the server." }
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Running { pid: 100, restarts: 0 }
+        worlds: [data.WorldSummary {
+            id: wid.clone(), repo: "/work/web-app", worktree: "/work/web-app", branch: "feat/cluster", state: .Invalid
+            step: "cluster", error: "Step 'cluster' exited with status 1."
+            logs: [data.WorldLogLine { seq: 1, stream: "stderr", text: "error: port 5432 already in use" }]
+        }]
+    })
+    r.step()
+    assert r.a.s.shows_outcome_stage()
+    assert r.w.rect_of(outcome_stage_id).is_some() && r.w.rect_of(boot_panel_id).is_none()
+    assert r.says("Couldn't start web-app") && r.says("Step 'cluster' exited with status 1.") && r.says("error: port 5432 already in use") && r.says("Start again")
+    assert !r.says("Stage could not load") && !r.says("Could not connect to the server.")
+
+    // Close dismisses the outcome stage cleanly back to empty state; Reboot clears the hidden marker.
+    r.on(.CloseStage)
+    assert !r.a.s.shows_outcome_stage() && r.w.rect_of(outcome_stage_id).is_none()
+    assert r.says("What are we opening?")
+    r.a.s.outs.clear()
+    r.on(.RebootWorld)
+    assert r.a.s.outs.any({ o => o is .TakeOverWorld { .. } }) && r.a.s.shows_outcome_stage()
+
+    // 2. Missing or unreadable boot recipe swaps out the stage (with inline parse error and zero duplicate top banners).
+    r.on(.CloseStage)
+    r.a.s.missing_recipe_repo = "/work/ferry"
+    r.a.s.url_error = "The boot recipe can't be read: invalid json"
+    r.step()
+    assert r.a.s.shows_missing_recipe_stage()
+    assert r.w.rect_of(missing_stage_id).is_some() && r.w.rect_of(missing_banner_id).is_none() && r.w.rect_of(err_banner_id).is_none()
+    assert r.says("Can't read ferry's boot recipe") && r.says("The boot recipe can't be read: invalid json") && r.says("Set up with agent")
+    r.on(.DismissRecipeNotice)
+    assert r.a.s.missing_recipe_repo.is_empty() && r.a.s.url_error.is_empty() && r.w.rect_of(missing_stage_id).is_none()
+
+    // 3. Invalid URL typed on Empty State renders inline under the input, never as a top banner.
+    r.a.s.url_field.set("not-a-url")
+    r.on(.Open)
+    assert r.says("Enter a full http:// or https:// URL.") && r.w.rect_of(err_banner_id).is_none() && r.w.rect_of(err_stage_id).is_none()
+
+    // 4. Critical Take Over refusal with no live stage swaps out the stage cleanly and can be dismissed.
+    r.a.s.url_error = "Cannot Take Over \"Checkout\": this card has no branch or PR head ref yet."
+    r.step()
+    assert r.a.s.shows_error_stage()
+    assert r.w.rect_of(err_stage_id).is_some() && r.w.rect_of(err_banner_id).is_none()
+    assert r.says("Cannot Take Over")
+    r.on(.ClearError)
+    assert r.a.s.url_error.is_empty() && r.w.rect_of(err_stage_id).is_none()
+
+    // 5. Agentic setup started over a Failed stage swaps out "Stage could not load" instead of showing a top setup banner.
+    r.a.s.web.status = .Failed { why: "Could not connect to the server." }
+    r.on(.StartAgentSetup { repo: "/work/ferry", goal: .Full })
+    assert r.a.s.shows_setup_stage()
+    assert r.w.rect_of(setup_stage_id).is_some() && r.w.rect_of(setup_banner_id).is_none()
+    assert !r.says("Stage could not load")
+    r.on(.DismissSetup)
+
+    // 6. Worker crash swaps out an Owned or empty stage (no top banner), while keeping an independent live Foreign page intact.
+    r.a.s.web.status = .Ready; r.a.s.web.tier = .Owned; r.a.s.web.url = "http://127.0.0.1:45123"
+    r.a.s.health = .Crashed { restarts: 2, reason: "terminated" }
+    r.step()
+    assert r.a.s.shows_crash_stage()
+    assert r.w.rect_of(crash_stage_id).is_some() && r.w.rect_of(crash_banner_id).is_none()
+
+    r.a.s.web.tier = .Foreign; r.a.s.web.url = "https://example.com"
+    r.step()
+    assert !r.a.s.shows_crash_stage()
+    assert r.w.rect_of(crash_stage_id).is_none() && r.w.rect_of(crash_banner_id).is_some()
 }
