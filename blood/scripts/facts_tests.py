@@ -1149,17 +1149,24 @@ class Kept(unittest.TestCase):
     def test_check_sh_offers_only_for_a_prs_check_that_passed_of_what_is_committed_and_cones_runs_nothing_else(self):
         script = (facts.ROOT / "scripts/check.sh").read_text()
         part = script[script.index("# A PR's check that passed as a whole"):script.index('echo "$(scripts/facts.py ticks) $SECONDS"')]
-        for args, failed, dirty, wants in (("--base origin/main", 0, False, "      offered it"), ("--base origin/main", 1, False, ""), ("--base origin/main", 0, True, ""),
-                                           ("--keep", 0, False, ""), ("", 0, False, "")):
+        # dirty: what isn't committed, in blood/ or beside it; untracked beside it is what the build Mac's checkouts keep, and counts for nothing.
+        for args, failed, dirty, wants in (("--base origin/main", 0, "", "      offered it"), ("--base origin/main", 1, "", ""), ("--base origin/main", 0, "blood/new", ""),
+                                           ("--base origin/main", 0, "beside/new", "      offered it"), ("--base origin/main", 0, "tracked", ""),
+                                           ("--keep", 0, "", ""), ("", 0, "", "")):
             with self.subTest(args=args, failed=failed, dirty=dirty), tempfile.TemporaryDirectory() as folder:
-                subprocess.run(["git", "init", "-q"], cwd=folder, check=True)
-                subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-q", "--allow-empty", "-m", "a"], cwd=folder, check=True)
-                stub = pathlib.Path(folder, "scripts/facts.py")
-                stub.parent.mkdir()
+                git = lambda *more: subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", *more], cwd=folder, check=True)
+                stub = pathlib.Path(folder, "blood/scripts/facts.py")
+                stub.parent.mkdir(parents=True)
                 stub.write_text('#!/bin/bash\n[ "$1 $2" = "kept offer" ] && [ ${#3} = 40 ] && [ "$3" = "$(git rev-parse \'HEAD^{tree}\')" ] && echo "offered it"\n')
                 stub.chmod(0o755)
-                pathlib.Path(folder, "new" if dirty else ".gitignore").write_text("" if dirty else "*\n")
-                done = subprocess.run(["/bin/bash", "-c", f"set -- {args}; failed={failed}\n{part}echo end $failed"], cwd=folder, capture_output=True, text=True)
+                pathlib.Path(folder, "tracked").write_text("a")
+                git("init", "-q")
+                git("add", "-A")
+                git("commit", "-q", "-m", "a")
+                if dirty:
+                    (pathlib.Path(folder) / dirty).parent.mkdir(exist_ok=True)
+                    (pathlib.Path(folder) / dirty).write_text("b")
+                done = subprocess.run(["/bin/bash", "-c", f"set -- {args}; failed={failed}\n{part}echo end $failed"], cwd=pathlib.Path(folder, "blood"), capture_output=True, text=True)
                 self.assertEqual((done.stdout, done.stderr), (f"{wants}\n" * bool(wants) + f"end {failed}\n", ""))
         # --cones lists and keeps the cones of what is kept, and stops before anything is chosen to run; the test step shows what grouped.py said of them.
         cones = script[script.index('if [ "${1:-}" = --cones ]; then'):script.index('chosen="$(scripts/facts.py chosen "$@")"')]
@@ -1234,8 +1241,8 @@ class Kept(unittest.TestCase):
                                 'printf "Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/disk1 9 9 %s 9%% /\\n" "$free"\n')
         (bin / "df").chmod(0o755)
         run = lambda gb: subprocess.run([facts.ROOT / "scripts/pack/space.sh", str(gb), "this check"], env={**os.environ, "HOME": str(home), "PATH": f"{bin}:{os.environ['PATH']}"}, capture_output=True, text=True)
-        for name in "now", "kept.1", "lock", "box":
-            (kept / name).mkdir(parents=True) if name != "lock" else (kept / name).write_text("")
+        for name in "now", "kept.1", "lock", "box", "offered", "offered.lock":
+            (kept / name).mkdir(parents=True, exist_ok=True) if not name.endswith("lock") else (kept / name).write_text("")
         # One that can't be written, as Blood leaves some of its packages.
         (kept / "toolchain/pkgs-1/one").mkdir(parents=True)
         (kept / "toolchain/pkgs-1/one/a").write_text("")
@@ -1243,12 +1250,12 @@ class Kept(unittest.TestCase):
             one.chmod(0o555)
         self.addCleanup(lambda: subprocess.run(["chmod", "-R", "u+w", self.at]))
         done = run(1)
-        self.assertEqual((done.returncode, done.stdout, sorted(one.name for one in kept.iterdir())), (0, "1 GB are free, and this check needs 1 GB\n", ["box", "kept.1", "lock", "now", "toolchain"]))
+        self.assertEqual((done.returncode, done.stdout, sorted(one.name for one in kept.iterdir())), (0, "1 GB are free, and this check needs 1 GB\n", ["box", "kept.1", "lock", "now", "offered", "offered.lock", "toolchain"]))
         done = run(12)
         self.assertEqual((done.returncode, done.stdout, sorted(one.name for one in kept.iterdir())),
-                         (0, "gave up what main's check kept for PRs, as only 1 GB were free\n20 GB are free, and this check needs 12 GB\n", ["lock"]))
+                         (0, "gave up what main's check kept for PRs, as only 1 GB were free\n20 GB are free, and this check needs 12 GB\n", ["lock", "offered.lock"]))
         done = run(30)
-        self.assertEqual((done.returncode, done.stdout.split(",")[0], [one.name for one in kept.iterdir()]), (1, "::error::Only 20 GB are free on this Mac", ["lock"]))
+        self.assertEqual((done.returncode, done.stdout.split(",")[0], sorted(one.name for one in kept.iterdir())), (1, "::error::Only 20 GB are free on this Mac", ["lock", "offered.lock"]))
 
 
 class Toolchain(unittest.TestCase):

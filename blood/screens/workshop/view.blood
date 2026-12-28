@@ -100,11 +100,11 @@ pub fn draw_body(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
         // Contextual single-row banners ONLY when needed (0pt on healthy live worlds).
         draw_crash_banner(mut v, s, t)
         draw_boot_progress(mut v, s, t)
-        if !s.shows_setup_stage() { draw_setup_banner(mut v, s, t) }
+        if !s.shows_setup_stage() && !(s.shows_boot_stage() && (s.setup.phase is .Booting)) { draw_setup_banner(mut v, s, t) }
         draw_multiverse_bar(mut v, s, t)
         if !s.missing_recipe_repo.is_empty() { draw_missing_recipe_notice(mut v, s.missing_recipe_repo, t) }
         if !s.url_error.is_empty() { draw_error(mut v, s.url_error, t) }
-        // Full-bleed live stage (or calm Empty State) + optional single 384pt docked Inspector drawer.
+        // Full-bleed live stage (or calm Empty State / Booting / Setup stage) + optional single 384pt docked Inspector drawer.
         let inspector_open = !(s.inspector is .None)
         let narrow = v.vp().w > 0.0 && v.vp().w < NARROW_BREAKPOINT
         v.row("stage_row", ui.Box.fill()) { mut v =>
@@ -112,7 +112,8 @@ pub fn draw_body(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
                 draw_inspector_drawer(mut v, s, true, t)
             } else {
                 v.col("canvas_pane", ui.Box.fill()) { mut v =>
-                    if s.surface is .Http { draw_http_panel(mut v, s, t) }
+                    if s.shows_boot_stage() { draw_boot_stage(mut v, s, t) }
+                    else if s.surface is .Http { draw_http_panel(mut v, s, t) }
                     else { draw_stage_body(mut v, s, t) }
                 }
                 if inspector_open {
@@ -122,7 +123,7 @@ pub fn draw_body(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
             }
         }
         // 28pt collapsed bottom activity strip (expands on click or ⇧⌘E).
-        if s.stage_visible() || (s.surface is .Http) {
+        if (!s.shows_boot_stage() && s.stage_visible()) || (s.surface is .Http) {
             draw_time_strip(mut v, s, t)
         }
     }
