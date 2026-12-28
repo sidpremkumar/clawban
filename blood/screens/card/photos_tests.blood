@@ -129,3 +129,43 @@ test "what was removed goes from the card too when the page goes or more photos 
         assert !r.outs().contains("RemovePhoto")
     }
 }
+
+test "photos pulled from attached pull requests show read-only beside local photos, open in Preview, and drop on close" {
+    let url = "https://github.com/acme/trips/pull/18"
+    let pr_path = "/made-up/data/renders/pr-photo-abc.png"
+    let comment_path = "/made-up/data/renders/pr-photo-def.jpg"
+    let r = rig({ mut m =>
+        m.page.row.pulls = [data.Pull { checks: .Passing, number: 18, review: .None, state: .Open, title: "Show map", url: url.clone() }]
+    })
+    r.a.s.photos_folder = FOLDER
+    r.news()
+    let _ = r.outs()
+    // PR photos show up even when the card has no local photos.
+    r.a.s.take_pull_photos(data.PullPhotosPage {
+        url: url.clone(), number: 18
+        photos: [
+            data.PullPhoto { path: pr_path.clone(), name: "Before", pull_url: url.clone(), pull_number: 18, from_comment: false },
+            data.PullPhoto { path: comment_path.clone(), name: "", pull_url: url.clone(), pull_number: 18, from_comment: true }
+        ]
+    })
+    // Unrelated PR photos are ignored.
+    r.a.s.take_pull_photos(data.PullPhotosPage {
+        url: "https://github.com/acme/trips/pull/99", number: 99
+        photos: [data.PullPhoto { path: "/made-up/data/renders/other.png", name: "Other", pull_url: "https://github.com/acme/trips/pull/99", pull_number: 99 }]
+    })
+    assert r.outs() == "picture $pr_path; picture $comment_path"
+    r.settle()
+    let says = r.says()
+    assert says.contains("Photos (2)") && says.contains("Open Before (PR #18)") && says.contains("Open PR #18 photo 2 (PR #18 comment)") && !says.contains("Remove Before") && !says.contains("Other")
+    r.tell(.Picture { path: pr_path.clone(), image: .Some(ui.ImageId { raw: 11 }), w: 320.0, h: 200.0 })
+    assert r.a.s.thumb(pr_path) == .Some((ui.ImageId { raw: 11 }, 320.0, 200.0))
+    // Clicking a PR photo opens its cached file in Preview.
+    r.press("Open Before (PR #18)")
+    assert r.outs() == "open photo $pr_path"
+    // Arbitrary paths that aren't on the card are never opened.
+    r.tell(.OpenPullPhoto { path: "/etc/passwd" })
+    assert r.outs() == ""
+    // Closing the card drops all PR photo thumbnails.
+    r.tell(.Close)
+    assert r.outs() == "drop picture $pr_path; drop picture $comment_path; close"
+}

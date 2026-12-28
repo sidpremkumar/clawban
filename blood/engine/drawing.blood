@@ -142,5 +142,9 @@ const ICON_END: str = ".img"
 pub fn clear_renders(home: str, at: base.Moment, since: Option<base.Moment>) needs { Keeper, std.sys.Fs } {
     let before: std.time.Timestamp = std.time.Timestamp { ns: at.minus(base.Span.days(7)).ms * 1_000_000 }
     let from: Option<std.time.Timestamp> = since.map({ move t => std.time.Timestamp { ns: t.ms * 1_000_000 } })
-    if (try Keeper.folder(home, .Renders)) is .Ok(folder) { for (start, end) in [("canvas-", ".png"), (ICON_COPY, ICON_END)] { let _ = (try folder.remove_older(end, before, start, from)).is_ok() } }
+    if (try Keeper.folder(home, .Renders)) is .Ok(folder) {
+        for (start, end) in [("canvas-", ".png"), (ICON_COPY, ICON_END), (PR_PHOTO_PREFIX, ".png"), (PR_PHOTO_PREFIX, ".jpg"), (PR_PHOTO_PREFIX, ".gif"), (PR_PHOTO_PREFIX, ".webp"), (PR_PHOTO_PREFIX, ".heic")] {
+            let _ = (try folder.remove_older(end, before, start, from)).is_ok()
+        }
+    }
 }

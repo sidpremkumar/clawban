@@ -24,6 +24,8 @@ namespace data
     /// The pull requests of a board's cards, or those of a review board.
     Pulls(base.Id<base.of.Board>)
     Pull(str)
+    /// The photos pulled from a pull request's description and comments, stored locally in `renders` for a card's page. Only for the app.
+    PullPhotos(str)
     /// The open pull requests of every board's repository, and those of cards. GitHub is asked at most every two minutes.
     AllPulls
     /// A canvas's page, with what its queries found over the last `minutes`. With 0 none is run.
@@ -132,6 +134,7 @@ namespace data
     Names(NamesPage)
     Usage(UsageSnapshot), Spent(SpentPage)
     Opens(Opening)
+    PullPhotos(PullPhotosPage)
     Repo(RepoPage)
     Sessions(SessionsPage)
     Theme(ThemePage)
@@ -144,6 +147,22 @@ namespace data
     pub t3: Option<T3Theme> = .None
     /// It was looked for, and there is no sign of T3 Code.
     pub is_missing: bool = false
+}
+
+/// One photo pulled from an attached pull request's description or comments, stored locally in `renders`.
+@derive(std.Json, Eq) pub struct PullPhoto {
+    pub path: str
+    pub name: str = ""
+    pub pull_url: str
+    pub pull_number: u64
+    pub from_comment: bool = false
+}
+
+/// The photos pulled from one pull request for a card's page.
+@derive(std.Json, Eq) pub struct PullPhotosPage {
+    pub url: str
+    pub number: u64
+    pub photos: Vec<PullPhoto> = []
 }
 
 /// How the `t3.json` of a repository has T3 Code make worktrees: in its own way, with Clove, or with a command of the user's, which

@@ -71,13 +71,23 @@ pub layer InT3(follower: Shared<std.sync.Mutex<themes.Follower>>): Looks needs {
 }
 
 /// Whether it may be read outside, which takes long.
-pub fn is_far(what: data.Read) -> bool { what is .Pull(_) || what is .SearchIssues(_) || what is .SearchThreads(_) || what is .IssueAt(_) || what is .Sources(_) || what is .AllPulls || what is .Pulls(_) || what is .Query { .. } || what is .Drawn { .. } || what is .Theme { .. } || what is .Importable { .. } || what is .Chat { .. } || what is .Hooks { .. } }
+pub fn is_far(what: data.Read) -> bool { what is .Pull(_) || what is .PullPhotos(_) || what is .SearchIssues(_) || what is .SearchThreads(_) || what is .IssueAt(_) || what is .Sources(_) || what is .AllPulls || what is .Pulls(_) || what is .Query { .. } || what is .Drawn { .. } || what is .Theme { .. } || what is .Importable { .. } || what is .Chat { .. } || what is .Hooks { .. } }
 
 /// What is to be read outside for it. `.None` when the engine has it: a list that was read lately, or a page of the boards.
 fn Owner.wants(o: Owner, what: data.Read, at: base.Moment) -> Option<Needed> {
     let out: Needed = Needed {}
     match what {
         .Pull(_) | .SearchIssues(_) | .IssueAt(_) | .Query { .. } | .Drawn { .. } | .Chat { .. } => return .Some(out)
+        .PullPhotos(url) => {
+            if !data.is_web(url) { return .None }
+            let key: str = data.pull_key(url)
+            if o.pull_photos.find({ one => one.key == key }) is .Some(cached) {
+                let age: i64 = at.since(cached.at).ms
+                if !cached.is_old && age >= 0 && age < PULL_PHOTOS_FOR.ms { return .None }
+            }
+            out.from = [o.home.clone()]
+            return .Some(out)
+        }
         .SearchThreads(words) => {
             if words.trim().is_empty() { return .None }
             out.apps = if o.settings.value.rex.value.enabled { [.T3, .Rex] } else { [.T3] }
@@ -374,6 +384,7 @@ fn Server.reread(mut s: Server) {
             one.cursors = []
         }
     }
+    for one in mut s.owner.pull_photos { one.is_old = true }
 }
 
 /// `AppCommand.MorePulls`. Marks a cached pull list to fetch its next chunk from saved cursors on the next read.
@@ -450,6 +461,10 @@ priv fn Server.keeps_far(mut s: Server, what: data.Read, wants: Needed, came: Re
     }
     if page is .Own(.Worktrees(rows)) && what is .Sources(.Worktrees { board }) { return .Own(.Worktrees(with_cards(s.owner.boards.value, board, rows))) }
     if page is .Own(.IssueAt(found)) { return .Own(.IssueAt(on_boards(s.owner.boards.value, found))) }
+    if page is .Own(.PullPhotos(photos)) && what is .PullPhotos(url) {
+        s.owner.keep_pull_photos(url, photos, today())
+        return .Own(.PullPhotos(photos.clone()))
+    }
     if page is .Pull(pull_page) {
         let fresh: data.PullPage = pull_page.clone()
         let _ = s.owner.patch_stale_pull(mut fresh.pull, started_at, today())
@@ -467,17 +482,18 @@ priv fn Server.keeps_far(mut s: Server, what: data.Read, wants: Needed, came: Re
 }
 
 /// On a worker's thread. A review board's list comes as a `PullsPage`, too.
-fn read_far(what: data.Read, wants: Needed, homes: Homes) -> data.Page needs { outside.Agents, outside.Repos, outside.Linear, outside.GitHub, outside.Grafana, outside.Others, Passes, Looks } fails { outside.Failed } {
+fn read_far(what: data.Read, wants: Needed, homes: Homes) -> data.Page needs { outside.Agents, outside.Repos, outside.Linear, outside.GitHub, outside.Grafana, outside.Others, outside.Web, Keeper, std.sys.Fs, std.sys.Random, Passes, Looks } fails { outside.Failed } {
     read_far_with_cursors(what, wants, homes)?.0
 }
 
-fn read_far_with_cursors(what: data.Read, wants: Needed, homes: Homes) -> (data.Page, Vec<PullCursor>) needs { outside.Agents, outside.Repos, outside.Linear, outside.GitHub, outside.Grafana, outside.Others, Passes, Looks } fails { outside.Failed } {
+fn read_far_with_cursors(what: data.Read, wants: Needed, homes: Homes) -> (data.Page, Vec<PullCursor>) needs { outside.Agents, outside.Repos, outside.Linear, outside.GitHub, outside.Grafana, outside.Others, outside.Web, Keeper, std.sys.Fs, std.sys.Random, Passes, Looks } fails { outside.Failed } {
     if what is .AllPulls | .Pulls(_) {
         let (list, cursors) = all_pulls(what is .AllPulls, wants, homes)
         return (.AllPulls(list), cursors)
     }
     let page: data.Page = match what {
         .Pull(url) => .Pull(outside.GitHub.open(url)?)
+        .PullPhotos(url) => .Own(.PullPhotos(read_pull_photos(wants.from.get_cloned(0) ?? "", url)?))
         .SearchIssues(words) => .Issues(outside.Linear.issues(.Words(words.clone()))?)
         .SearchThreads(_) => .Own(.FoundThreads(all_threads(wants.apps)?))
         .Importable { from, .. } => read_importable(from, wants)?

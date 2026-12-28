@@ -61,6 +61,8 @@ pub struct Owner {
     looked: Option<(base.Id<base.of.Board>, base.Moment)> = .None
     /// The lists of pull requests that were read last. In memory only.
     lists: Vec<Listed> = []
+    /// The photos pulled from pull requests that were read last. In memory only.
+    pull_photos: Vec<CachedPullPhotos> = []
     /// Recent pull-request reviews and merges that succeeded on GitHub, so cached lists update at once
     /// and older in-flight GitHub reads cannot revert them. In memory only.
     acted_pulls: Vec<ActedPull> = []
@@ -674,7 +676,13 @@ pub fn is_outside(command: data.Command) -> bool {
 
 /// Puts events where `news` finds them.
 pub fn Owner.tell(mut o: Owner, topics: Vec<data.Topic>) {
-    for topic in topics { o.say(.Changed(topic.clone())) }
+    for topic in topics {
+        if topic is .Pull(url) {
+            let key: str = data.pull_key(url)
+            for one in mut o.pull_photos { if one.key == key { one.is_old = true } }
+        }
+        o.say(.Changed(topic.clone()))
+    }
 }
 
 fn Owner.say(mut o: Owner, event: data.Event) {
@@ -767,6 +775,10 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
         .Looking => return o.looking.clone()
         .Importable { from, board } => if o.why_not(from, board) is .Some(why) { fail data.Refused { why } }
         .AllPulls | .Pulls(_) => if o.listed(what) is .Some(page) { return page }
+        .PullPhotos(url) => {
+            if o.pull_photos.find({ one => one.key == data.pull_key(url) }) is .Some(cached) { return .Own(.PullPhotos(cached.page.clone())) }
+            return .Own(.PullPhotos(data.PullPhotosPage { url: url.clone(), number: 0 }))
+        }
         .SearchThreads(_) => return o.found_threads(what)?
         .Settings => return .Settings(o.settings_page())
         .Usage => return .Own(.Usage(o.usage.clone()))

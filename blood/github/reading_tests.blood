@@ -140,6 +140,9 @@ test "a private repository's pictures get the addresses that open without signin
     // When the two don't have the same pictures, nobody knows which is which.
     let two = "![a](https://x/a.png) ![b](https://x/b.png \"title\")"
     assert with_signed(two, html) == two && with_signed("a < b, ![open, <img>, é", "") == "a < b, ![open, <img>, é"
+    // Images inside fenced code blocks don't throw off the count for real images below.
+    let fenced = "```md\n![example](https://example.com/fake.png)\n```\n\n![real](https://github.com/user-attachments/assets/abc)"
+    assert with_signed(fenced, html) == "```md\n![example](https://example.com/fake.png)\n```\n\n![real](https://signed.test/2.png?jwt=a&b=c)"
 }
 
 /// Each is a million bytes and more: a search that began anew at each opening would take minutes or hours.
@@ -341,7 +344,7 @@ const DETAIL: str = r#"{"data":{"repository":{"pullRequest":{"number":9,"title":
 const FILES_OF_IT: str = r#"[{"filename":"a/b.swift","status":"modified","additions":3,"deletions":1,"patch":"@@ -1 +1 @@\n-a\n+b"},{"filename":"img.png","status":"added"},{"filename":"new/name.txt","previous_filename":"old.txt","status":"renamed"}]"#
 
 test "of a long conversation the newest is read, and a page says what it lacks" {
-    for part in [" comments(last:100){", "\nreviews(last:100){", "\nreviewThreads(last:100){", "contexts(first:100){totalCount ", "reviewRequests(first:100){totalCount ", "latestReviews(first:100){totalCount ", "comments(first:50){totalCount "] { std.test.assert_eq(part, PAGE.contains(part), true) }
+    for part in [" comments(last:100){", "\nreviews(last:100){", "\nreviewThreads(last:100){", "contexts(first:100){totalCount ", "reviewRequests(first:100){totalCount ", "latestReviews(first:100){totalCount ", "comments(first:50){totalCount nodes{body bodyHTML "] { std.test.assert_eq(part, PAGE.contains(part), true) }
     let long = DETAIL.replace("\"comments\":{\"totalCount\":1,", "\"comments\":{\"totalCount\":140,").replace("\"contexts\":{", "\"contexts\":{\"totalCount\":150,").replace("\"diffSide\":\"LEFT\",\"comments\":{", "\"diffSide\":\"LEFT\",\"comments\":{\"totalCount\":60,").replace("\"latestReviews\":{", "\"latestReviews\":{\"totalCount\":120,")
     // What GitHub refuses it says in words of others.
     let no = ",\"errors\":[{\"type\":\"FORBIDDEN\",\"path\":[\"repository\",\"pullRequest\",\"commits\",\"nodes\",0,\"commit\",\"statusCheckRollup\"],\"message\":\"No\\n\\u202e access. ${"x ".repeat(200)}\"}]}"
