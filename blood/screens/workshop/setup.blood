@@ -73,6 +73,12 @@ pub fn build_setup_prompt(repo: str, goal: SetupGoal) -> str {
 /// Drives automatic Learn -> Probe -> Merge once an approved World reaches Live after agentic setup.
 pub fn Screen.advance_auto_learn(mut s: Screen, live: data.WorldSummary) {
     if !s.setup.auto_learn || s.setup.repo.is_empty() || s.setup.repo != live.repo { return }
+    // Learn and Probe go through a front door, and an app in a window of its own has none: that it is up is all there is to set up.
+    if (live.state is .Live) && live.front_door_port == 0 && !live.app.is_empty() && s.approved_repos.contains(live.repo) {
+        s.setup.auto_learn = false
+        s.setup.phase = .Done
+        return
+    }
     if !(live.state is .Live) || live.front_door_port == 0 || !s.approved_repos.contains(live.repo) { return }
     if !s.learn.error.is_empty() && s.learn.repo == live.repo {
         s.setup.auto_learn = false

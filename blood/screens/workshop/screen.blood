@@ -407,6 +407,9 @@ pub fn Screen.apply_page(mut s: Screen, page: data.WorkshopPage) {
                     s.web.xray = .Some(workshop.XrayMatch { hit: workshop.XrayHit { selector: sel.clone(), chain: [sel], tag: "json", text: val }, request: req, spans: workshop.correlate_spans(req, s.web.spans) })
                 }
             }
+        } else if (w.state is .Live) && !w.app.is_empty() {
+            // An app in a window of its own has no page: its spans stand on the app's stage, and setup ends here.
+            s.advance_auto_learn(w)
         } else if w.state is .Suspended | .Invalid {
             s.auto_opened_url = ""; s.web.set_spans([])
             if !s.web.url.is_empty() { s.web.tier = workshop.classify_url(s.web.url, s.web.policy) }

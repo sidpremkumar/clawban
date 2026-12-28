@@ -144,15 +144,17 @@ test "cancelling mid-boot stops active process group with 0 orphans and detects 
 test "crash/restart reconciliation marks previously Prepared, Ready, and Live worlds Invalid while preserving Cold and Suspended" {
     let before: Vec<data.WorldSummary> = [
         data.WorldSummary { id: data.WorldId.new("w-1"), repo: "/r", worktree: "/w", state: .Live, url: "http://127.0.0.1:41100", pid: 500 }
+        data.WorldSummary { id: data.WorldId.new("w-5"), repo: "/r", worktree: "/w", state: .Live, app: "clawban", pid: 502 }
         data.WorldSummary { id: data.WorldId.new("w-2"), repo: "/r", worktree: "/w", state: .Prepared, pid: 501 }
         data.WorldSummary { id: data.WorldId.new("w-3"), repo: "/r", worktree: "/w", state: .Suspended }
         data.WorldSummary { id: data.WorldId.new("w-4"), repo: "/r", worktree: "/w", state: .Cold }
     ]
     let after = reconcile_after_crash(before, "clawban-workshop crashed")
     assert after[0].state == .Invalid && after[0].pid == 0 && after[0].url.is_empty() && after[0].error == "clawban-workshop crashed"
-    assert after[1].state == .Invalid && after[1].pid == 0
-    assert after[2].state == .Suspended
-    assert after[3].state == .Cold
+    assert after[1].state == .Invalid && after[1].app.is_empty() && after[1].pid == 0
+    assert after[2].state == .Invalid && after[2].pid == 0
+    assert after[3].state == .Suspended
+    assert after[4].state == .Cold
 }
 
 test "LiveWorlds enforces FD_CLOEXEC / close-above-2 and tears down child process groups with 0 orphans" {

@@ -32,14 +32,14 @@ test "WorkshopState reconciles crash/restart, preserves approved repos across re
     assert polled is .Orders(orders) && orders.len() == 3
 
     // Worker reports world Live.
-    let live_world = data.WorldSummary { id: id.clone(), repo: "/work/demo", worktree: "/tmp/clawban-workshop/worlds/w-1", state: .Live, url: "http://127.0.0.1:41100", pid: 777 }
+    let live_world = data.WorldSummary { id: id.clone(), repo: "/work/demo", worktree: "/tmp/clawban-workshop/worlds/w-1", state: .Live, url: "http://127.0.0.1:41100", pid: 777, app: "clawban" }
     let (_, hb_changed) = ws.on_call(.Heartbeat { pid: 1001, worlds: [live_world] })
     assert hb_changed && ws.health == .Running { pid: 1001, restarts: 0 } && ws.worlds[0].state == .Live
 
     // Worker crashes (SIGKILL): world becomes Invalid, restarts increments to 1, health is Restarting.
     assert ws.on_worker_died("killed by signal 9")
     assert ws.restarts == 1 && ws.health is .Restarting { restarts: 1, .. }
-    assert ws.worlds[0].state == .Invalid && ws.worlds[0].pid == 0 && ws.worlds[0].url.is_empty()
+    assert ws.worlds[0].state == .Invalid && ws.worlds[0].pid == 0 && ws.worlds[0].url.is_empty() && ws.worlds[0].app.is_empty()
 
     // New worker (PID 1002) connects via Heartbeat: health becomes Running { pid: 1002, restarts: 1 } and replays ApproveRepo!
     let _ = ws.on_call(.Heartbeat { pid: 1002, worlds: [] })

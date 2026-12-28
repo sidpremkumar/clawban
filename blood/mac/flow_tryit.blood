@@ -65,6 +65,7 @@ fn judge_trial(it: Tried, world: Option<data.WorldSummary>, checkout: files.Chec
         .Passed => return .Unavailable { why: "Every step of this app ended without an error, and none of them serves a page to open." }
         .Live => ()
     }
+    if w.url == "" && w.app != "" { return .Unavailable { why: "${w.app} is open in a window of its own, so there is no page of it to show here." } }
     if w.commit == "" { return .Unavailable { why: "Nobody knows which commit this app was started from." } }
     let at = if it.is_pull { it.head.clone() } else { checkout.commit.clone() }
     if at == "" { return .Unavailable { why: "The folder of this work can't be read, so nobody knows if this app is up to date." } }

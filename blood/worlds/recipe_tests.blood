@@ -299,7 +299,7 @@ test "the last words of a program that ends at once are told before its end, eac
 
 @derive(std.Json) priv struct TrackedRecipe { steps: Vec<data.BootStep> = [] }
 
-test "Clawban's own recipe gives its app a data folder and a HOME of their own inside the worktree, which a development build's engine needs" {
+test "Clawban's own recipe gives its app a short data folder of its own and a HOME inside the worktree, both of which a development build's engine needs" {
     provide { std.sys.Host } {
         let text = ""
         for p in ["../.clawban/workshop.json", "../../.clawban/workshop.json"] { if text == "" { let got: Option<str> = try std.sys.Fs.read_text(p); text = got ?? "" } }
@@ -308,7 +308,20 @@ test "Clawban's own recipe gives its app a data folder and a HOME of their own i
         assert data.recipe_problem(recipe.steps.clone()) is .None
         let script = ""
         for s in recipe.steps { if s.kind == .Some(.App) && s.depends_on == ["pack"] { script = s.args[s.args.len() - 1].clone() } }
-        assert script.contains("mkdir -p build/workshop/home build/workshop/user ")
-        assert script.contains("CLAWBAN_HOME=\"$$PWD/build/workshop/home\" ") && script.contains(" HOME=\"$$PWD/build/workshop/user\" ")
+        // The data folder holds the engine's socket, and a worktree's path is too long for one, so it has a short folder of its own.
+        assert script.starts_with("data=/tmp/clawban-workshop-$$(printf %s \"$$PWD\" | cksum | cut -d' ' -f1) && mkdir -p \"$$data\" build/workshop/user ")
+        assert script.contains("CLAWBAN_HOME=\"$$data\" ") && script.contains(" HOME=\"$$PWD/build/workshop/user\" ")
     }
+}
+
+test "an app beside a server has a port of its own, which its ready_path is probed on, and not the page's" {
+    provide { std.sys.Host, Native } { provide { LiveWorlds("/tmp") } {
+        let steps: Vec<data.BootStep> = [
+            data.BootStep { name: "web", command: "/bin/true", ready_path: "/", kind: .Some(.Server) }
+            data.BootStep { name: "desk", command: "/bin/true", ready_path: "/up", kind: .Some(.App) }
+        ]
+        let ports = allocate_ports(steps)?
+        assert ports.named.len() == 2 && ports.page > 0
+        assert ports.port_of(steps[0]) == ports.page && ports.port_of(steps[1]) != ports.page
+    } }
 }
