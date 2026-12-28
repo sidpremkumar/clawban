@@ -71,6 +71,11 @@ void shell_playhead(uint64_t host, uint32_t slot, const uint8_t *text, size_t le
 typedef struct { float x, y, w, h, part_x, part_y, part_w, part_h, radius; } RecessAt;
 // The backings of these lines sink into the page, or with `lifts` come up out of it. What still moves ends first. `face` is a tone for shell_tint (recess.m).
 void shell_recess(uint64_t host, uint64_t lifts, const RecessAt *rows, size_t count, uint32_t face);
+// Departing pane/card/region piece for Home's transition into "Nothing needs you" or "Caught up" sweep (`ClearPart` in shell/stage.blood).
+// role: 0 = left queue, 1 = vertical divider, 2 = right inspector desk, 3 = narrow card, 4 = caught-up sweep region.
+typedef struct { float x, y, w, h, radius; uint32_t role; } ClearPart;
+// Plays Home's clearing dissolution or caught-up horizon sweep over `host` (recess.m). kind: 0 = cancel, 1 = cleared Needs-You, 2 = caught-up sweep.
+void shell_home_clear(uint64_t host, uint32_t kind, const ClearPart *parts, size_t count, float focus_x, float focus_y, uint32_t card, uint32_t column, uint32_t border, uint32_t accent, uint32_t spark);
 // Whether a dialog or the like lies over what fills a slot.
 bool shell_slot_covered(NSView *view);
 // Whether a view in a slot can get what is dragged to `at` in its window: not once it is hidden or gone, nor under what is drawn over it.
@@ -117,8 +122,8 @@ _Static_assert(DROP_SLOTS < MOVING_SLOTS, "drop zones collide with moving slots"
 - (void)takesText:(bool)is;
 @end
 // The numbers of kit.Motion (kit/moving.blood) after those that moving.m draws: first the voice's wave (voice_wave.m), and from FLAIR_MOTIONS on
-// those of a theme's own (flair.m), and after those the captain's avatar (avatar.m), its crew (crew.m) and a persona's medallion (medallion.m).
-enum { WAVE_LISTENS = 6, WAVE_THINKS, WAVE_SPEAKS, WAVE_SETTLES, WAVE_LANDS, FLAIR_MOTIONS, AVATAR = 22, CREW, MEDALLION, MEDALLION_WORKS, MOVING_TONES = 256 };
+// those of a theme's own (flair.m), and after those the captain's avatar (avatar.m), its crew (crew.m), a persona's medallion (medallion.m) and the Forge mark (forge.m).
+enum { WAVE_LISTENS = 6, WAVE_THINKS, WAVE_SPEAKS, WAVE_SETTLES, WAVE_LANDS, FLAIR_MOTIONS, AVATAR = 22, CREW, MEDALLION, MEDALLION_WORKS, FORGE, FORGE_LIVE, MOVING_TONES = 256 };
 // Whether one lies under everything Blood draws, on the window's ground.
 bool shell_flair_under(uint32_t motion);
 @interface ShellFlair : NSObject
@@ -168,14 +173,19 @@ bool shell_flair_under(uint32_t motion);
 // A persona's medallion (medallion.m).
 @interface ShellMedallion : ShellActor
 @end
+// The Obsidian Forge emblem (forge.m).
+@interface ShellForge : ShellActor
+@end
 // Makes the shaders, once. `SHELL_SOLIDS` stands before each: the shapes they are built from.
 void shell_actors_warm(void);
-extern NSString *const SHELL_SOLIDS, *const SHELL_CREW, *const SHELL_MEDALLION;
-// Begins a clear picture that the crew's shader draws, or the medallion's, once that is ready.
+extern NSString *const SHELL_SOLIDS, *const SHELL_CREW, *const SHELL_MEDALLION, *const SHELL_FORGE;
+// Begins a clear picture that the crew's, medallion's, or Forge mark's shader draws, once that is ready.
 bool shell_crew_ready(void);
 id<MTLRenderCommandEncoder> shell_crew_begun(id<MTLCommandBuffer> work, id<MTLTexture> onto);
 bool shell_medallion_ready(void);
 id<MTLRenderCommandEncoder> shell_medallion_begun(id<MTLCommandBuffer> work, id<MTLTexture> onto);
+bool shell_forge_ready(void);
+id<MTLRenderCommandEncoder> shell_forge_begun(id<MTLCommandBuffer> work, id<MTLTexture> onto);
 // Linear red, green, blue and alpha of a kit.Tone, clear for one that isn't there (moving.m).
 void shell_tint(uint32_t tone, CGFloat part[4]);
 // The same as a colour for a layer, with this much of its alpha.

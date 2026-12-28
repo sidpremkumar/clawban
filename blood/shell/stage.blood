@@ -39,6 +39,18 @@ pub struct RecessAt {
     pub radius: f32
 }
 
+/// One departing pane, divider, card, or sweep area for Home's clear-to-calm and caught-up transitions (`shell_home_clear`).
+@repr(C, nopad)
+@derive(Copy)
+pub struct ClearPart {
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+    pub radius: f32
+    pub role: u32
+}
+
 pub extern service Stages {
     fn open(host: u64, slot: u32, url: [u8]) -> u64 = "shell_stage_open";
     fn open_owned(host: u64, slot: u32, url: [u8], token: [u8]) -> u64 = "shell_stage_open_owned";
@@ -58,6 +70,8 @@ pub extern service Stages {
     fn playhead(host: u64, slot: u32, text: [u8], up: u64, face: u32, edge: u32, words: u32) = "shell_playhead";
     /// The backings of these lines sink into the page, or with 1 come up out of it. What still moves ends first, also when there are none.
     fn recess(host: u64, lifts: u64, rows: [RecessAt], face: u32) = "shell_recess";
+    /// Plays Home's clearing dissolution (kind=1) or caught-up horizon sweep (kind=2), or cancels it (kind=0).
+    fn home_clear(host: u64, kind: u32, parts: [ClearPart], focus_x: f32, focus_y: f32, card: u32, column: u32, border: u32, accent: u32, spark: u32) = "shell_home_clear";
     fn set_zoom(host: u64, slot: u32, zoom: f64) = "shell_stage_set_zoom";
     fn get_zoom(host: u64, slot: u32) -> f64 = "shell_stage_get_zoom";
     fn option(host: u64, slot: u32, down: u64) = "shell_stage_option";

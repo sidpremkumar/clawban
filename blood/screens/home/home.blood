@@ -167,15 +167,23 @@ pub struct Home {
     is_typing: bool = false
     /// What is to move now. The window takes it after a layout.
     pub recess: Option<Recess> = .None
+    /// One-shot clearing dissolution / horizon sweep for `shell_home_clear`. The window takes it after a layout.
+    pub clear_fx: Option<ClearFx> = .None
+    /// Monotonic ceremony counter incremented when Home clears all Needs-You items or marks Caught Up while clear.
+    pub clear_seq: u64 = 0
     /// What lies over Home beside its own lines, such as the toast, and whether a dialog does. The window sets both before `measured`.
     pub over: ui.Rect = ui.Rect.zero()
     pub is_covered: bool = false
     /// The lines on screen since the last layout, and the part of the window that shows them.
     places: Vec<Stands> = []
+    depart_split: Vec<ClearPiece> = []
+    depart_cards: Vec<ClearPiece> = []
     view: Option<ui.Rect> = .None
     /// What the next layout sets in motion, and whether something may still be on its way.
     waits: Option<Waits> = .None
+    waits_clear: Option<WaitsClear> = .None
     is_moving: bool = false
+    is_clearing: bool = false
     sent: screens.sent.Sent = screens.sent.Sent.new()
 }
 
@@ -682,7 +690,12 @@ fn Home.relist(mut s: Home) {
         s.picked = next_surviving(s.prev_needs, needs, old_picked)
         if s.picked != old_picked { s.pane = kit.Scroll.new([GUESS]) }
     }
+    let cleared_needs = s.has_needs && !s.prev_needs.is_empty() && needs.is_empty()
     s.prev_needs = needs.clone()
+    if cleared_needs {
+        s.clear_seq += 1
+        s.waits_clear = .Some(.Cleared(s.departing_needs()))
+    }
     s.checked.retain({ pair => needs.contains(pair.0) })
     s.was_split = s.is_split()
     if needs.is_empty() { if s.has_needs { lines.push(.Cleared) } } else {
@@ -736,6 +749,7 @@ fn Home.pane_id(s: Home) -> ui.Id { s.at.child("body").child("desk").child("pane
 fn Home.line_id(s: Home, key: str) -> ui.Id { s.list_id().child("rows").child("strip").child(key) }
 /// The box that holds all of a line.
 fn Home.whole_id(s: Home, key: str) -> ui.Id { s.line_id(key).child("middle").child("whole") }
+fn Home.cleared_mark_id(s: Home) -> ui.Id { s.whole_id("cleared").child("mark-wrap").child("mark") }
 fn Home.row_press_id(s: Home, key: str) -> ui.Id { s.whole_id(key).child("row").child("press") }
 fn Home.desk_whole_id(s: Home, key: str) -> ui.Id { s.pane_id().child("rows").child("strip").child(key).child("desk-whole") }
 
@@ -867,6 +881,8 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
             cmds.after(std.time.millis(UNDO_MS), In.Sure { n })
             s.outs.push(.Caught)
             s.waits = .Some(.Sinks(s.seen_ones()))
+            if s.need_keys().is_empty() { s.clear_seq += 1 }
+            s.waits_clear = .Some(.CaughtUp(s.view))
             s.relist()
         }
         .Sure { n } => {
@@ -918,6 +934,7 @@ pub fn Home.undo(mut s: Home) {
     s.mark = .None
     s.is_open = true
     s.waits = .Some(.Lifts)
+    s.stops_clear()
     s.relist()
 }
 

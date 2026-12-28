@@ -27,6 +27,9 @@ static void go(uint64_t lifts, size_t many) { shell_recess(HOST, lifts, ROWS, ma
 static NSArray<NSView *> *views(void) {
     return [g_win.contentView.subviews filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSView *v, id no) { (void)no; return [v isKindOfClass:NSClassFromString(@"ShellRecess")]; }]];
 }
+static NSArray<NSView *> *clear_views(void) {
+    return [g_win.contentView.subviews filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSView *v, id no) { (void)no; return [v isKindOfClass:NSClassFromString(@"ShellClear")]; }]];
+}
 static NSView *view(void) { return views().firstObject; }
 static CALayer *part(NSUInteger i) { NSArray *all = view().layer.sublayers; return i < all.count ? all[i] : nil; }
 static CALayer *backing(NSUInteger i) { return part(i).sublayers.firstObject; }
@@ -145,6 +148,36 @@ int main(void) {
         see(still && rests(), @"nor with Reduce Motion", said());
         calm = NO, run(0.05);
         see(rests(), @"and none of it waits until later", said());
+
+        // Home's clear-to-calm dissolution and caught-up horizon sweep (`shell_home_clear`).
+        static const ClearPart SPLIT_PARTS[] = {
+            { 0, 56, 320, 544, 0, 0 },
+            { 320, 56, 1, 544, 0, 1 },
+            { 321, 56, 479, 544, 0, 2 },
+        };
+        shell_home_clear(HOST, 1, SPLIT_PARTS, 3, 210, 140, 1, 1, 1, 1, 1), [CATransaction flush];
+        NSView *cv = clear_views().firstObject;
+        see(clear_views().count == 1 && cv.layer.sublayers.count == 5, @"split-pane clear adds 2 focal pulse layers + queue, divider, and desk ghosts", [NSString stringWithFormat:@"%lu views, %lu layers", clear_views().count, cv.layer.sublayers.count]);
+        see(![g_win.contentView hitTest:NSMakePoint(200, 200)] || ![[g_win.contentView hitTest:NSMakePoint(200, 200)] isDescendantOf:cv], @"clear overlay passes clicks through", @"it didn't");
+        see(!cv.accessibilityElement, @"clear overlay is invisible to VoiceOver", @"it wasn't");
+        // Cancel immediately with kind = 0.
+        shell_home_clear(HOST, 0, NULL, 0, 0, 0, 1, 1, 1, 1, 1), [CATransaction flush];
+        see(clear_views().count == 0, @"cancel removes clear overlay immediately", @"still present");
+
+        // Caught-up horizon sweep mode (kind = 2).
+        static const ClearPart SWEEP_PART[] = { { 0, 56, 800, 544, 0, 4 } };
+        shell_home_clear(HOST, 2, SWEEP_PART, 1, 210, 140, 1, 1, 1, 1, 1), [CATransaction flush];
+        see(clear_views().count == 1 && clear_views().firstObject.layer.sublayers.count == 3, @"caught-up sweep adds focal pulse + clipped sweep ribbon", @"unexpected layer count");
+        shell_home_clear(HOST, 0, NULL, 0, 0, 0, 1, 1, 1, 1, 1), [CATransaction flush];
+
+        // Live resize and Reduce Motion suppress clear overlay.
+        sized = YES;
+        shell_home_clear(HOST, 1, SPLIT_PARTS, 3, 210, 140, 1, 1, 1, 1, 1), [CATransaction flush];
+        see(clear_views().count == 0, @"live resize skips clear overlay", @"present");
+        sized = NO, calm = YES;
+        shell_home_clear(HOST, 1, SPLIT_PARTS, 3, 210, 140, 1, 1, 1, 1, 1), [CATransaction flush];
+        see(clear_views().count == 0, @"Reduce Motion skips clear overlay", @"present");
+        calm = NO;
     }
     return g_failed ? 1 : g_late ? 75 : 0;
 }

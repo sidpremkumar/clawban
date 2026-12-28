@@ -622,3 +622,57 @@ test "focus_target holds pending_focus until NeedsYouPage arrives, and clears on
     c.s.take(.Own(.NeedsYou(f.needs.clone())))
     assert c.s.pending_focus.is_none() && c.s.picked == "mission-beds@1"
 }
+
+priv fn Seat.clears(mut a: Seat, wide: f32, high: f32) -> Option<ClearFx> {
+    a.s.width = wide
+    let (scene, sh) = (ui.Scene.open<In>(8192, wide, high), ui.Window.headless(.Dark))
+    for _ in 0..4 {
+        scene.invalidate()
+        let _ = scene.step_outline(a, mut sh, ui.OutlineText {})
+        if !a.s.measured(scene) { break }
+    }
+    a.s.clear_fx.take()
+}
+
+test "clearing the last Needs-You item from split-pane emits departing pane dissolution, focal point, and ceremony seq" {
+    let a = away()
+    assert a.s.is_split() && a.s.clear_seq == 0 && a.clears(1000.0, 900.0).is_none()
+    // All Needs-You items resolve -> Home transitions to "Nothing needs you".
+    a.s.take(.Own(.NeedsYou(data.NeedsYouPage {})))
+    assert a.s.clear_seq == 1 && !a.s.is_split()
+    let .Some(fx) = a.clears(1000.0, 900.0) else { assert false; return }
+    assert fx.kind == .Cleared && fx.focus_x > 0.0 && fx.focus_y > 0.0
+    assert fx.parts.any({ p => p.role == .Queue }) && fx.parts.any({ p => p.role == .Divider }) && fx.parts.any({ p => p.role == .Desk })
+    // Settled subsequent frame emits nothing new.
+    assert a.clears(1000.0, 900.0).is_none()
+}
+
+test "cold-opening directly into an already-empty Home plays no clear ceremony, and narrow mode captures departing cards" {
+    let empty = samples.Flow { boards: data.BoardsPage { boards: samples.flow().boards.boards }, needs: data.NeedsYouPage {}, journal: data.JournalPage {}, inbox: [], missions: data.MissionsPage {} }
+    let cold = after(IDLE, empty)
+    assert cold.s.clear_seq == 0 && cold.clears(1000.0, 900.0).is_none()
+
+    // Narrow single-column mode captures departing card rects.
+    let narrow = away()
+    narrow.s.width = 640.0
+    assert !narrow.s.is_split() && narrow.clears(640.0, 1200.0).is_none()
+    narrow.s.take(.Own(.NeedsYou(data.NeedsYouPage {})))
+    assert narrow.s.clear_seq == 1
+    let .Some(fx) = narrow.clears(640.0, 1200.0) else { assert false; return }
+    assert fx.kind == .Cleared && !fx.parts.is_empty() && fx.parts.view_of().all({ p => p.role == .Card })
+}
+
+test "Caught up emits a horizon sweep, replays the Forge ceremony when clear, and Undo cancels it" {
+    let f = samples.flow()
+    let a = away()
+    a.s.take(.Own(.NeedsYou(data.NeedsYouPage {})))
+    let _ = a.clears(1000.0, 1200.0)
+    let before_seq = a.s.clear_seq
+    let _ = a.does(.CaughtUp)
+    assert a.s.clear_seq == before_seq + 1
+    let .Some(fx) = a.clears(1000.0, 1200.0) else { assert false; return }
+    assert fx.kind == .CaughtUp && fx.parts.any({ p => p.role == .Sweep }) && fx.focus_x > 0.0
+    a.s.undo()
+    let .Some(stop) = a.clears(1000.0, 1200.0) else { assert false; return }
+    assert stop.kind == .Stop && f.needs.items.len() > 0
+}

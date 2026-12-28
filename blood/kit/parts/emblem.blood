@@ -15,7 +15,15 @@ pub fn emblem<Msg>(mut v: ui.View<Msg>, key: str, side: f32, ink: ui.Color) {
 }
 
 /// Two rings round a peak, for a page with nothing on it. The middle is vermilion only while something is `live`.
-pub fn forge_mark<Msg>(mut v: ui.View<Msg>, key: str, side: f32, live: bool, t: Theme) {
+/// On Mac with Effects enabled, rendered optically in Metal (`shell/native/forge.m`); when `pulse > 0` advances,
+/// plays the optical ring-sweep, chromatic shockwave and spark-burst ceremony once before resting.
+pub fn forge_mark<Msg>(mut v: ui.View<Msg>, key: str, side: f32, live: bool, t: Theme, pulse: u64 = 0) {
+    if t.traits.avatar {
+        let seq: f32 = (pulse % 4096).to_f32()
+        moving(mut v, key, if live { .ForgeLive } else { .Forge }, if live { .Live } else { .Spark }, .Fixed { pt: side }, .Fixed { pt: side }, seq)
+        v.decorative()
+        return
+    }
     let by = side / RINGS
     let (ink, soft, middle) = (t.color(.TextDim), t.wash(0.18), at(60.0 * by, 60.0 * by))
     let turn = 6.2831855f32

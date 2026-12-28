@@ -50,12 +50,21 @@ pub enum Motion {
     /// A persona's medallion, which the crew's engine draws: a cut stone in a frame. It stands still, and in the second its agent works.
     /// `radius` is its seed.
     Medallion, MedallionWorks
+    /// The Obsidian Forge emblem for cleared and empty states, drawn optically in Metal (`shell/native/forge.m`).
+    /// `radius` is a monotonic ceremony sequence (0 = settled at rest; >0 plays the optical ignition & shockwave once).
+    /// `ForgeLive` adds a calm breathing vermilion core and periodic orbital sheen while agents are at work.
+    Forge, ForgeLive
 }
 
 /// How what someone opened comes up: it settles in this many seconds, without going past its place.
 pub const COMING: motion.Spring = motion.Spring { duration: 0.2, bounce: 0.0 }
 /// The same for a tooltip.
 pub const HINTING: motion.Spring = motion.Spring { duration: 0.15, bounce: 0.0 }
+/// Home transitioning into the "Nothing needs you" calm hero: gentle overshoot on arrival, crisp exit.
+pub const CLEARED: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.56, bounce: 0.12 }
+    exit: motion.Spring { duration: 0.22, bounce: 0.0 }
+}
 /// How strongly a control still shows while it is pressed.
 pub const PRESSED: f32 = 0.85
 
