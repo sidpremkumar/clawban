@@ -9,7 +9,9 @@ but where a later date or pull request stands beside a line. Everything in the l
 
 As of 27 December 2026, at [0642d6dc2](https://github.com/sidpremkumar/clawban/commit/0642d6dc21) of `main`. Each line says who or what it waits for.
 
-1. **The whole app's memory,** which [missed](#figures): waits for work on it.
+1. **The whole app's memory,** which [missed](#figures): partly done. In the lab a window's lists take about 11 MB less with a board and a chat open, and the
+   MCP server 13 less after many calls. The older app's level isn't reached: most of what is left are the window's pictures and what macOS's graphics driver
+   counts against the app while frames come.
 2. **A trial by hand on a Mac:** the ten lines of [features.md](features.md) that ask for one, such as a real Clove, the way into T3 Code and Rex, and the top bar with a real mouse.
 3. **Sid:** live data on the iPhone, signing, and the app's tests back in the release job.
 4. **A real iPhone, and Xcode 27.1:** the app was never tried on one, nor looked at under the clock there.

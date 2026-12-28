@@ -978,8 +978,10 @@ class Kept(unittest.TestCase):
         ran = lambda **more: (self.main / "cones.ran.json").write_text(json.dumps({"all": True, "head": self.HEAD, "cones": cones, **more}))
         self.made(self.main, "of main")
         ran()
-        self.said(facts.keep, self.HEAD, of=self.main)
-        _, into = self.taken()
+        # Both say so: a check that runs all can say why.
+        self.assertRegex(self.said(facts.keep, self.HEAD, of=self.main), r"^kept: .* GB; the cones of 2 tests$")
+        said, into = self.taken()
+        self.assertTrue(said.endswith("kept 0 h ago: check build test-1 test-2 test-3; the cones of 2 tests"), said)
         self.assertEqual(json.loads((into / facts.CONES).read_text()), {"head": self.HEAD, "cones": cones})
         # Not of all tests, of another head, or unreadable: none are kept, and a check that takes the next has none, also none left from before.
         for n, (what, write) in enumerate((("not all", lambda head: ran(all=False, head=head)), ("another head", lambda head: ran(head=self.LATER)),
@@ -987,12 +989,12 @@ class Kept(unittest.TestCase):
             with self.subTest(what):
                 head = str(n) * 40
                 write(head)
-                self.said(facts.keep, head, of=self.main)
+                self.assertTrue(self.said(facts.keep, head, of=self.main).endswith("; no cones"))
                 self.assertFalse((self.kept / os.readlink(self.kept / "now") / facts.CONES).exists())
                 (into / facts.CONES).write_text("{}")
                 for name in facts.KEPT_DBS:
                     shutil.rmtree(into / name)
-                self.said(facts.take, into=into)
+                self.assertTrue(self.said(facts.take, into=into).endswith("; no cones"))
                 self.assertFalse((into / facts.CONES).exists())
 
     def test_a_green_prs_check_offers_its_database_and_cones_and_main_of_that_tree_takes_the_newest_in_place_of_a_fill(self):
@@ -1988,6 +1990,14 @@ class Cones(unittest.TestCase):
                 said = subprocess.run(["bash", "-uc", f'set -- {args}; took={shlex.quote(took)}\n{by}\necho "$by $base"'], capture_output=True, text=True, check=True).stdout.strip()
                 self.assertEqual(said, wants.strip() if wants.startswith(" ") else wants)
         self.assertIn('CLAWBAN_TESTS_BY="${by:-}" CLAWBAN_TESTS_BASE="${base:-origin/main}"', text)
+        # What grouped.py says of the cones stands in the log beside the groups, also when the tests passed.
+        shown = [line.strip() for line in text.splitlines() if "grep -E '^(group " in line]
+        self.assertEqual(len(shown), 2)
+        with tempfile.TemporaryDirectory() as folder:
+            (pathlib.Path(folder) / "test.log").write_text("left out: 3 tests, as each\nFAIL  a.one\ngroup test-1: 2 test files\nall that is reached runs: why\n4 tests\n")
+            for line in shown:
+                said = subprocess.run(["bash", "-c", f"logs={shlex.quote(folder)} name=test\n{line}"], capture_output=True, text=True, check=True).stdout
+                self.assertEqual(said, "      left out: 3 tests, as each\n      group test-1: 2 test files\n      all that is reached runs: why\n")
 
 
 if __name__ == "__main__":

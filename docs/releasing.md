@@ -74,7 +74,11 @@ of all its tests (what each reaches, as `blood test --list --json` names it). On
 and the PR's result count the others ("left out, as the same code as main's green run of ..."). So that also those that read files or start
 programs, which Blood never reuses, aren't run again for nothing. When in doubt, all that the PR reaches runs: nothing kept, a cone that can't be read
 or listed, or a change of a native file, a `package.blood`, `workspace.blood` or `package.lock`, anything under `blood/` that isn't Blood code, or
-anything outside it but docs (`whole_why` in `facts.py`). Main's fill runs all tests, and once a day from nothing.
+anything outside it but docs (`whole_why` in `facts.py`). Main's fill runs all tests, and once a day from nothing. The line of the database in
+the log says whether the cones came with it, and that of the tests what was left out or why all run. The tests that run are asked for with the
+files of main's run and `-k NAME --exact` (Blood refuses over 500 named tests, and with main's files its check goes on from main's). The tests
+run in three groups side by side, each with a database of its own. Blood makes one test program of at most 512 tests, one after the other, and each takes about as long
+as all that its tests reach: so `mac`, which has more, is in two parts, by its test files, in two groups (`PARTS` in `grouped.py`).
 
 A PR never waits for main's fill: `slow.yml`'s keeping, its cones and the slow steps after them give way at once to a PR's check that wants the
 place, also when they hold it already, and also the fill from nothing. So that what is kept still keeps up on a busy evening, most merges need no fill:

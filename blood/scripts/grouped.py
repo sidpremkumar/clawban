@@ -31,6 +31,11 @@ GROUPS = int(os.environ.get("CLAWBAN_TEST_GROUPS") or 3)
 # Seconds that the slowest packages took by themselves, and what any other takes. It only decides who goes with whom: when it is off, a run takes longer.
 TAKES = {"mac": 41, "work": 32, "engine": 21, "t3": 11, "store": 12, "shell": 11, "board": 11, "webtest": 10, "ios": 9, "update": 8, "engine.main": 7, "rex": 7}
 ANY = 5
+# Blood makes one program of at most COHORT tests and makes one after the other, each for all that its tests reach: making one of mac's takes
+# about as long as running all of its tests. A package with more tests is in PARTS parts, by its test files, each in a group of its own, so that its
+# programs are made side by side. grouped_tests.py fails when a package has more than COHORT tests in one part.
+COHORT = 512
+PARTS = {"mac": 2}
 # More than these aren't late because the Mac is busy: something hangs.
 MOST_LATE = 10
 # The limit of a late test's second run, in seconds, in place of the usual 30. On a full Mac a test that starts real programs (git, clove) can
@@ -39,12 +44,34 @@ AGAIN_SECONDS = 120
 
 
 def grouped(names):
-    """The packages in GROUPS lists. It is given all there are each time, so that a package is always in the same one, where its database is."""
+    """The packages in GROUPS lists, and the parts of one in PARTS ("mac#1"), no two of one package in the same list. It is given all there are
+    each time, so that a package or a part is always in the same one, where its database is."""
     groups = [[] for _ in range(GROUPS)]
-    takes = lambda name: TAKES.get(name, ANY)
-    for name in sorted(names, key=lambda name: (-takes(name), name)):
-        min(groups, key=lambda group: sum(map(takes, group))).append(name)
-    return groups
+    package = lambda unit: unit.split("#")[0]
+    takes = lambda unit: TAKES.get(package(unit), ANY) / PARTS.get(package(unit), 1)
+    units = [f"{name}#{part}" if name in PARTS else name for name in names for part in range(1, PARTS.get(name, 1) + 1)]
+    for unit in sorted(units, key=lambda unit: (-takes(unit), unit)):
+        free = [group for group in groups if package(unit) not in map(package, group)] or groups
+        min(free, key=lambda group: sum(map(takes, group))).append(unit)
+    # By the package that each began with: mac's first part, work, engine, where they were before mac had parts, and most others with them.
+    return sorted(groups, key=lambda group: -TAKES.get(package(group[0]), ANY) if group else 0)
+
+
+def units(have):
+    """Each .blood file's place in grouped(): its package, or in one of PARTS the part that it is in, by where its file stands among the
+    package's test files. Others of that package are in the first part."""
+    tests = collections.defaultdict(list)
+    for f in sorted(facts.files()):
+        if f.endswith("_tests.blood") and facts.owner(f, have) in PARTS:
+            tests[facts.owner(f, have)].append(f)
+    placed = {f: f"{name}#{1 + at * PARTS[name] // len(files)}" for name, files in tests.items() for at, f in enumerate(files)}
+    return {f: placed.get(f) or (f"{name}#1" if name in PARTS else name) for f in facts.files() if f.endswith(".blood") and (name := facts.owner(f, have))}
+
+
+def only(names):
+    """Blood's words for these tests alone, behind a group's files: Blood refuses over 500 named tests, and with the files it asks for, its check
+    goes on from that of main's run of them, which named tests would begin anew."""
+    return [*(word for name in names for word in ("-k", name)), "--exact"]
 
 
 def named(text):
@@ -122,7 +149,8 @@ def again(log, kind="test"):
     have, text = facts.packages(), pathlib.Path(log).read_text()
     # Blood also names one that passed, when it has several cases.
     names = re.findall(r"^(?:late|once)  (.*)$" if kind == "test" else r"^(\S.*) \(depth \d+, \w+\) native$(?!\n  pass )", text, re.M)
-    group = {name: number for number, group in enumerate(grouped(have), 1) for f in facts.files() if f.endswith(".blood") and facts.owner(f, have) in group for name in named((facts.ROOT / f).read_text())}
+    place = units(have)
+    group = {name: number for number, group in enumerate(grouped(have), 1) for f in place if place[f] in group for name in named((facts.ROOT / f).read_text())}
     # Each that failed has to be among them.
     bad = not names or kind != "test" and f" failed={len(names)} " not in text
     for name in names:
@@ -143,17 +171,25 @@ def leave(cones):
     (facts.ROOT / "build/db/cones.ran.json").write_text(json.dumps({"all": True, "head": git("rev-parse", "HEAD"), "tree": git("rev-parse", "HEAD^{tree}"), "cones": cones}))
 
 
+def steps(files, have, out):
+    """Each group's step and what it asks Blood for, of these test files, or why that can't be told."""
+    groups, place = [], units(have)
+    for number, group in enumerate(grouped(have), 1):
+        asks = facts.without(["blood", "--db", f"build/db/test-{number}", "test"], [f for f in files if place[f] in group], out)
+        if isinstance(asks, str):
+            return asks
+        if asks:
+            groups.append((f"test-{number}", asks))
+    return groups
+
+
 def only_cones():
     """grouped.py --cones: the cones of all tests, listed and left for facts.py, and nothing run: for what is kept when it has none."""
     have, out = facts.packages(), {name for step, name in facts.not_on_27() if step == "test" and facts.is_27()}
-    files = [f for f in facts.files() if f.endswith("_tests.blood") and facts.owner(f, have)]
-    groups = []
-    for number, group in enumerate(grouped(have), 1):
-        asks = facts.without(["blood", "--db", f"build/db/test-{number}", "test"], [f for f in files if facts.owner(f, have) in group], out)
-        if isinstance(asks, str):
-            print(asks)
-            return 1
-        groups += [(f"test-{number}", asks)] if asks else []
+    groups = steps([f for f in facts.files() if f.endswith("_tests.blood") and facts.owner(f, have)], have, out)
+    if isinstance(groups, str):
+        print(groups)
+        return 1
     found = listed(groups)
     if found is None:
         print("cones: none, as a cone can't be listed")
@@ -168,14 +204,10 @@ def main(*names):
     # Every file, for a test may be in one that no group is given.
     there = {f: named((facts.ROOT / f).read_text()) for f in facts.files() if f.endswith(".blood") and facts.owner(f, have) and (not names or facts.owner(f, have) in names)}
     files = [f for f in there if f.endswith("_tests.blood")]
-    groups = []
-    for number, group in enumerate(grouped(have), 1):
-        asks = facts.without(["blood", "--db", f"build/db/test-{number}", "test"], [f for f in files if facts.owner(f, have) in group], out)
-        if isinstance(asks, str):
-            print(asks)
-            return 1
-        if asks:
-            groups.append((f"test-{number}", asks))
+    groups, picks = steps(files, have, out), {}
+    if isinstance(groups, str):
+        print(groups)
+        return 1
     if not groups:
         print("these packages have no tests of their own")
         return 0
@@ -191,11 +223,15 @@ def main(*names):
         else:
             # Those whose cone is main's reach exactly the code that its green run had, and are left out. When in doubt, it runs.
             left = sorted(name for one in cones for name, cone in one.items() if kept.get(name) == cone)
-            groups = [(step, picked) for (step, _), one in zip(groups, cones) if (picked := [name for name, cone in one.items() if kept.get(name) != cone])]
+            picked = [(step, asks, [name for name, cone in one.items() if kept.get(name) != cone], len(one)) for (step, asks), one in zip(groups, cones)]
+            groups = [(step, asks) for step, asks, chosen, _ in picked if chosen]
+            # Of a group of which all run, nothing more is said: Blood is asked as by main's run.
+            picks = {step: chosen for step, _, chosen, of in picked if chosen and len(chosen) < of}
             print(f"left out: {len(left)} tests, as each reaches the same code as main's green run of {head[:9]} (their cones are the same)")
     started = time.monotonic()
     def timed(one):
-        result = run(*one)
+        step, asks = one
+        result = run(step, [*asks, *only(picks[step])] if step in picks else asks)
         return result, time.monotonic() - started
     with ThreadPoolExecutor(GROUPS) as pool:
         results, took = zip(*pool.map(timed, groups)) if groups else ((), ())
