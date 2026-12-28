@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """The rules of grouped.py, with a made-up Blood: every test that the source has is run once, or the check is red."""
+import collections
 import contextlib
 import io
 import json
@@ -59,7 +60,14 @@ class Grouped(unittest.TestCase):
                     return mock.Mock(stdout="".join(f"{name} (depth 0, Direct) native\n" for name in blood_names(command[-1])))
                 number, asks = command[2][-1], command[command.index("test") + 1:]
                 self.asked.append(asks)
-                said = {"refusals": [], "ok": code == 0, "choices": [result(name) for ask in asks for name in (blood_names(ask) if ask in texts else [ask])]}
+                # As Blood: -k NAME --exact picks among what the others ask for, and over 500 named tests it refuses.
+                picked = {asks[at + 1] for at, ask in enumerate(asks) if ask == "-k"}
+                self.assertEqual("--exact" in asks, bool(picked))
+                asks = [ask for at, ask in enumerate(asks) if ask not in ("-k", "--exact") and asks[at - 1:at] != ["-k"]]
+                if sum(ask not in texts for ask in asks) > 500:
+                    return mock.Mock(returncode=2, stdout=json.dumps({"refusals": [{"name": "selection", "why": "over 500 tests; pass --all-reaching"}], "choices": [], "ok": False}))
+                names = [name for ask in asks for name in (blood_names(ask) if ask in texts else [ask])]
+                said = {"refusals": [], "ok": code == 0, "choices": [result(name) for name in names if not picked or name in picked]}
                 change(number, said)
                 return mock.Mock(returncode=said.get("code", code), stdout=said.get("instead", json.dumps(said)))
             have = {"a": ("a",), "b": ("b",), "c": ("c",)}
@@ -86,8 +94,9 @@ class Grouped(unittest.TestCase):
         same = {"a.one": "cone of a.one", "a.in.too": "cone of a.in.too", "b.two": "an older cone"}
         bad, said = self.run_with(by="cone", kept=same)
         self.assertFalse(bad, said)
-        # a.in.too and a.one reach main's code: only b.two, whose cone changed, and the new one, which main hadn't, run.
-        self.assertEqual(sorted(self.asked), [['a.a "b" $c.'], ["b.two"]])
+        # a.in.too and a.one reach main's code: only b.two, whose cone changed, and the new one, which main hadn't, run. By name behind the files
+        # that main's run asked for, and a group that runs all of them is asked for as there.
+        self.assertEqual(sorted(self.asked), [["a/a_tests.blood", "a/in/b_tests.blood", "-k", 'a.a "b" $c.', "--exact"], ["b/b_tests.blood"]])
         self.assertEqual(said, ["left out: 2 tests, as each reaches the same code as main's green run of 111111111 (their cones are the same)",
                                 "4 tests in 2 groups, each in exactly one: 2 ran and 0 were reused, 2 were left out, as the same code as main's green run of 111111111, failed=0 refused=0"])
         # The listing asks for the same as the run would.
@@ -99,6 +108,13 @@ class Grouped(unittest.TestCase):
         bad, said = self.run_with(by="cone", kept=same, change=lambda number, said: number == "2" and said["choices"].append(result("a.one")))
         self.assertTrue(bad)
         self.assertIn("FAIL  in more than one group: a.one", said)
+
+    def test_by_cone_over_500_tests_of_one_group_run_by_name_too(self):
+        texts = {"a/a_tests.blood": "namespace a\n" + "".join(f'test "{n}" {{}}\n' for n in range(600)), "b/b_tests.blood": 'namespace b\ntest "two" {}\n'}
+        bad, said = self.run_with(by="cone", texts=texts, kept={"a.0": "cone of a.0", "b.two": "cone of b.two"})
+        self.assertFalse(bad, said)
+        self.assertEqual(said[-1], "601 tests in 1 groups, each in exactly one: 599 ran and 0 were reused, 2 were left out, as the same code as main's green run of 111111111, failed=0 refused=0")
+        self.assertEqual([ask for ask in self.asked[0] if ask.endswith(".blood")], ["a/a_tests.blood"])
 
     def test_by_cone_all_that_is_reached_runs_when_in_doubt(self):
         everything = [["a/a_tests.blood", "a/in/b_tests.blood"], ["b/b_tests.blood"]]
@@ -250,10 +266,31 @@ class Grouped(unittest.TestCase):
     def test_a_package_is_always_in_the_same_group_and_the_slow_ones_are_apart(self):
         have = facts.packages()
         groups = grouped.grouped(have)
-        self.assertEqual(sorted(name for group in groups for name in group), sorted(have))
+        units = sorted(name if name not in grouped.PARTS else f"{name}#{part}" for name in have for part in range(1, grouped.PARTS.get(name, 1) + 1))
+        self.assertEqual(sorted(unit for group in groups for unit in group), units)
         self.assertEqual(groups, grouped.grouped(dict(sorted(have.items(), reverse=True))))
-        self.assertEqual(len({number for number, group in enumerate(groups) for name in group if name in ("mac", "work", "engine")}), 3)
+        self.assertEqual(len({number for number, group in enumerate(groups) for unit in group if unit in ("mac#1", "work", "engine")}), 3)
         self.assertEqual(sorted(set(grouped.TAKES) - set(have)), [])
+        self.assertEqual(sorted(set(grouped.PARTS) - set(have)), [])
+
+    def test_the_parts_of_a_package_are_in_groups_of_their_own_and_none_has_more_tests_than_blood_puts_in_one_program(self):
+        have = facts.packages()
+        groups, place = grouped.grouped(have), grouped.units(have)
+        for name, parts in grouped.PARTS.items():
+            numbers = [number for number, group in enumerate(groups) for unit in group if unit.startswith(f"{name}#")]
+            self.assertEqual((len(numbers), len(set(numbers))), (parts, parts))
+            self.assertEqual(sorted(set(unit for f, unit in place.items() if f.endswith("_tests.blood") and facts.owner(f, have) == name)), [f"{name}#{part}" for part in range(1, parts + 1)])
+        # Each file is in one place, and the tests of a place fit in one program of Blood's: else that package needs more parts.
+        tests = collections.Counter()
+        for f, unit in place.items():
+            self.assertEqual(unit.split("#")[0], facts.owner(f, have))
+            tests[unit] += len(grouped.named((facts.ROOT / f).read_text()))
+        self.assertEqual({unit: n for unit, n in tests.items() if n > grouped.COHORT}, {})
+        self.assertTrue(set(grouped.PARTS) <= {unit.split("#")[0] for unit in tests if "#" in unit})
+        # Made up: three parts of a, apart, of eight files, in order.
+        with mock.patch.multiple(grouped, PARTS={"a": 3}, GROUPS=3), mock.patch.multiple(facts, files=lambda: [f"a/{n}_tests.blood" for n in range(8)] + ["a/a.blood", "b/b_tests.blood"]):
+            self.assertEqual(sorted(map(sorted, grouped.grouped({"a": ("a",), "b": ("b",)}))), [["a#1"], ["a#2"], ["a#3", "b"]])
+            self.assertEqual(grouped.units({"a": ("a",), "b": ("b",)}), {**{f"a/{n}_tests.blood": f"a#{1 + n * 3 // 8}" for n in range(8)}, "a/a.blood": "a#1", "b/b_tests.blood": "b"})
 
 
 class RealCones(unittest.TestCase):

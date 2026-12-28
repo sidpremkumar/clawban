@@ -195,13 +195,13 @@ for i in "${!names[@]}"; do
         right+=("$name")
         echo "ok    $name: $(tail -1 "$logs/$name.log")"
         [ "$name${GITHUB_ACTIONS:+ there}" != "box there" ] || sed 's/^/        /' "$logs/$name.log"
-        [ "$name" != test ] || grep '^group ' "$logs/$name.log" | sed 's/^/      /'
+        [ "$name" != test ] || grep -E '^(group |left out: |all that is reached runs: )' "$logs/$name.log" | sed 's/^/      /'
     else
         if only_late "$logs/$name.log" "$name" $code; then again+=("$name"); echo $code >"$logs/$name.first"; else failed=1; wrong+=("$name"); fi
         echo "FAIL  $name"
         # What its programs say on their way stands before their results, and nothing else can tell why one ended there. The other has only what failed.
         if [ "$name" = box ] || [ "$name" = publishing ]; then sed 's/^/        /' "$logs/$name.log"; else shows "$logs/$name.log"; fi
-        [ "$name" != test ] || grep '^group ' "$logs/$name.log" | sed 's/^/      /'
+        [ "$name" != test ] || grep -E '^(group |left out: |all that is reached runs: )' "$logs/$name.log" | sed 's/^/      /'
     fi
 done
 
