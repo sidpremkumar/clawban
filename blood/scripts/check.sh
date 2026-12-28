@@ -299,7 +299,8 @@ if [ "${1:-}" = --keep ]; then
 fi
 # A PR's check that passed as a whole, of what is committed: its database and cones, for main to take when main comes to have exactly this tree.
 # As --keep, what isn't committed under blood/ counts, and of the rest only tracked files: the build Mac's checkouts keep what is untracked elsewhere.
-if [ "${1:-}" = --base ] && [ $failed = 0 ] && [ -z "$(git status --porcelain .)" ] && [ -z "$(git status --porcelain --untracked-files=no)" ]; then echo "      $(scripts/facts.py kept offer "$(git rev-parse 'HEAD^{tree}')" 2>&1)"; fi
+# One that ran only what PRs taken out of its bundle reach (CLAWBAN_CHECK_REACH) didn't pass as a whole on this tree, and offers nothing.
+if [ "${1:-}" = --base ] && [ -z "${CLAWBAN_CHECK_REACH:-}" ] && [ $failed = 0 ] && [ -z "$(git status --porcelain .)" ] && [ -z "$(git status --porcelain --untracked-files=no)" ]; then echo "      $(scripts/facts.py kept offer "$(git rev-parse 'HEAD^{tree}')" 2>&1)"; fi
 echo "$(scripts/facts.py ticks) $SECONDS" >>"$logs/check.ticks"
 scripts/facts.py times "$logs"
 # Only a check that was green as a whole proves anything. `build` may have built other programs than the app: then it proves nothing.
