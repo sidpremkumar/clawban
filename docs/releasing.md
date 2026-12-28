@@ -60,6 +60,8 @@ Everything runs on the self-hosted runner `clawban-build-mac` on Sid's Mac. Noth
 Before the merge, `.github/workflows/ci.yml` runs as much of `blood/scripts/check.sh` on the PR as its change needs, and nothing when it changes
 neither `blood/` nor what its tests read beside it. Blood comes from
 `blood/pack/toolchain.sh`, into a folder that the run removes at its end, with all that was built. Before that it looks whether the disk has room.
+The archive it fetched, checked against its sum each time, and the packages, which Blood checks against `package.lock` itself, stay in
+`~/Library/Caches/clawban-blood-kept/toolchain` for the next run: that takes about 2 s in place of about 20.
 A check of PRs begins from a copy (`cp -c`) of main's own Blood database, which only main fills: `slow.yml` first runs `check.sh --keep` (check,
 lint, the build and all tests) from a copy of it, and when all of that passes, what it leaves takes the place of what was kept, in
 `~/Library/Caches/clawban-blood-kept`, one at a time and in one step (`take` and `keep` in `blood/scripts/facts.py`). A check writes nothing there,
@@ -122,9 +124,14 @@ crash, and a copy that can't update can't be mended by the next beta: they hold 
 (`SLOW`) `.github/workflows/slow.yml` runs, after a release run that passed (`check.sh --slow`): after the programs they start are built, two at a
 time, and `box`, which counts frames, alone. Neither a beta nor a PR's check waits for them.
 
-- A PR still runs one when it changes that step's own scripts (`OWN` there), such as `scripts/bar_test.sh` for `bar`, `scripts/drive` for `box`,
-  `.github/workflows` or the top `scripts/` for `publishing`, and the list of tools (`mcp/tools`) for `mcp`. That a change reaches a step is not enough.
-  When what changed can't be told, all of them run.
+- A PR still runs one when it changes that step's own scripts (`OWN` there), such as `scripts/bar_test.sh` for `bar`, `.github/workflows` or the
+  top `scripts/` for `publishing`, and the list of tools (`mcp/tools`) for `mcp`. For `box`, `bar`, `drain`, `frame` and `drop` that is also the files of
+  `shell/native` that each one compiles, with what those include; for `box` also its `*_tests.m` and `still.h`. A test follows the includes. That a change reaches a step is not enough. When what changed can't be told, all of them run.
+- `box` takes a program that was built before from the same files, flags and clang (`~/Library/Caches/clawban-blood-kept/box`), as a hard link:
+  only what changed is built again.
+- Of `guard`, the tests that make up repos of their own and read only scripts (`APART` in `facts.py`, and what they read is `GUARD_READS`) take
+  most of its time. A PR that changes none of `blood/scripts`, `blood/pack/toolchain.sh`, `workspace.blood`, `.github` or the top `scripts/` runs
+  the others alone, as the step `tree`, in seconds: those read the tree, the packages and the Mac. `main`'s runs have all of guard.
 - A busy Mac is no fault of a PR: when `box` couldn't look in time, it runs once more alone, and when it couldn't then either, a PR's check says
   "late  box, not seen" with the cases and passes. What it did see wrong fails. In `slow.yml` (and with `--all`) a second late `box` is red.
 - In a PR's check, up to 10 tests that failed in any way, also with an assert, and a `guard` that failed, get one second run alone, a test with

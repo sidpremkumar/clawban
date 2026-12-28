@@ -30,21 +30,20 @@ pub const MLX_INSTALL_COMMAND: str = "uv tool install mlx-audio && mlx_audio.tts
     pub name: str
     pub tag: str
     pub about: str
-    pub id: str
 }
 
 /// Curated local open-source voices for Kokoro-82M (MLX Audio). Closed enum only.
 pub fn suggested_kokoro_voices() -> Vec<SuggestedVoice> {
     [
-        SuggestedVoice { voice: .KokoroHeart, name: "Heart", tag: "US Female", about: "Warm, expressive (recommended)", id: "af_heart" }
-        SuggestedVoice { voice: .KokoroSky, name: "Sky", tag: "US Female", about: "Crisp, clear", id: "af_sky" }
-        SuggestedVoice { voice: .KokoroAdam, name: "Adam", tag: "US Male", about: "Calm, grounded", id: "am_adam" }
-        SuggestedVoice { voice: .KokoroBella, name: "Bella", tag: "US Female", about: "Bright, expressive", id: "af_bella" }
-        SuggestedVoice { voice: .KokoroNova, name: "Nova", tag: "US Female", about: "Balanced, conversational", id: "af_nova" }
-        SuggestedVoice { voice: .KokoroFenrir, name: "Fenrir", tag: "US Male", about: "Deep, warm", id: "am_fenrir" }
-        SuggestedVoice { voice: .KokoroMichael, name: "Michael", tag: "US Male", about: "Clear, natural", id: "am_michael" }
-        SuggestedVoice { voice: .KokoroEmma, name: "Emma", tag: "UK Female", about: "Warm British", id: "bf_emma" }
-        SuggestedVoice { voice: .KokoroGeorge, name: "George", tag: "UK Male", about: "Composed British", id: "bm_george" }
+        SuggestedVoice { voice: .KokoroHeart, name: "Heart", tag: "US Female", about: "Warm, expressive (recommended)" }
+        SuggestedVoice { voice: .KokoroSky, name: "Sky", tag: "US Female", about: "Crisp, clear" }
+        SuggestedVoice { voice: .KokoroAdam, name: "Adam", tag: "US Male", about: "Calm, grounded" }
+        SuggestedVoice { voice: .KokoroBella, name: "Bella", tag: "US Female", about: "Bright, expressive" }
+        SuggestedVoice { voice: .KokoroNova, name: "Nova", tag: "US Female", about: "Balanced, conversational" }
+        SuggestedVoice { voice: .KokoroFenrir, name: "Fenrir", tag: "US Male", about: "Deep, warm" }
+        SuggestedVoice { voice: .KokoroMichael, name: "Michael", tag: "US Male", about: "Clear, natural" }
+        SuggestedVoice { voice: .KokoroEmma, name: "Emma", tag: "UK Female", about: "Warm British" }
+        SuggestedVoice { voice: .KokoroGeorge, name: "George", tag: "UK Male", about: "Composed British" }
     ]
 }
 
@@ -207,7 +206,7 @@ priv fn draw_kokoro_card(mut v: ui.View<In>, s: Screen, tts_backend: data.VoiceB
         v.col("voices", ui.Box { gap: 4.0 }) { mut v =>
             for one in suggested_kokoro_voices() {
                 let picked = is_mlx && (active_voice == one.voice || (active_voice == .Default && one.voice == .KokoroHeart))
-                v.row("voice-${one.id}", ui.Box {
+                v.row("voice-${one.voice.id()}", ui.Box {
                     align: .Center, gap: 6.0
                     pad: ui.Insets.xy(8.0, 5.0)
                     style: v.style(ui.Style {
@@ -225,14 +224,14 @@ priv fn draw_kokoro_card(mut v: ui.View<In>, s: Screen, tts_backend: data.VoiceB
                         }
                     }
                     kit.button(
-                        mut v, "preview-${one.id}", "Preview ${one.name}"
+                        mut v, "preview-${one.voice.id()}", "Preview ${one.name}"
                         kit.ButtonLook { icon: "play.fill", disabled: !is_ready, tip: if is_ready { "Preview ${one.name} locally" } else { "Install and allow MLX Audio to preview" } }
                         t, .Wish(.PreviewVoice { backend: .MlxAudio, voice: one.voice })
                     )
                     if picked {
                         kit.badge(mut v, "selected", "Selected", kit.BadgeLook { as_: .Chip, icon: "checkmark", tint: .Some(t.shade(.Green)) }, t)
                     } else {
-                        kit.button(mut v, "use-${one.id}", "Use ${one.name}", kit.ButtonLook {}, t, .Voice(.PickTts { backend: .MlxAudio, voice: one.voice }))
+                        kit.button(mut v, "use-${one.voice.id()}", "Use ${one.name}", kit.ButtonLook {}, t, .Voice(.PickTts { backend: .MlxAudio, voice: one.voice }))
                     }
                 }
             }
@@ -255,9 +254,7 @@ priv fn draw_mlx_install_guide(mut v: ui.View<In>, s: Screen, highlight: bool, i
     }) { mut v =>
         v.text("title", "Guided local install (MLX Audio + Kokoro-82M)", t.strong(mut v, .Meta, .Text))
         v.text("safety", "Review and run this command in Terminal. Clawban never installs packages silently and runs mlx_audio.tts.generate offline (HF_HUB_OFFLINE=1) only after you allow its copy.", t.words(mut v, .Meta, .TextDim))
-        v.col("cmd-box", ui.Box { pad: ui.Insets.xy(8.0, 6.0), style: v.style(ui.Style { bg: .Some(t.color(.Canvas)), border_w: 0.5, border: .Some(t.color(.Hairline)), radius: kit.RADIUS_SM }) }) { mut v =>
-            v.text("cmd", MLX_INSTALL_COMMAND, t.words(mut v, .Mono, .Text))
-        }
+        draw_code(mut v, "cmd", MLX_INSTALL_COMMAND, t)
         v.row("actions", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
             kit.button(mut v, "copy-install", "Copy Install Command", kit.ButtonLook { kind: .Primary, icon: "doc.on.doc" }, t, .Voice(.CopyInstall))
             kit.button(mut v, "check-mlx", "Check Again", kit.ButtonLook { busy: is_checking }, t, .Wish(.CheckMlxAudio))

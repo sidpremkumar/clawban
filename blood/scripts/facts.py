@@ -78,13 +78,24 @@ MOVED = ("hands", "bar", "drain", "frame", "drop", "box", "publishing", "pack", 
 FOR_A_RELEASE = ("publishing", "pack", "recover")
 SLOW = tuple(step for step in MOVED if step not in FOR_A_RELEASE)
 NOT_FOR_A_PULL = (*SANITIZERS, *MOVED)
+# Files of shell/native, with the header that all of them include.
+def native(*names):
+    return tuple(f"shell/native/{one}" for one in (*names, "shell.h"))
+
+
+# The programs of box_tests.sh, as its `all` has them.
+BOX = ("avatar", "crew", "medallion", "picture", "place", "slot", "lift", "playhead", "recess", "seam", "opening", "secret", "box", "wave", "ahead", "copy")
 OWN = {
     "hands": ("scripts/measure", "scripts/update", "scripts/drive/play.sh", "scripts/drive/play_tests.sh"),
-    "bar": ("scripts/bar_test.sh",),
-    "drain": ("scripts/drain_test.sh",),
-    "frame": ("scripts/frame_test.sh",),
-    "drop": ("scripts/drop_test.sh",),
-    "box": ("scripts/drive", "scripts/not-on-27.txt"),
+    # Of the four that build parts of shell by themselves and box, also those parts: what each one compiles, with what that includes.
+    "bar": ("scripts/bar_test.sh", *native("menu.m", "links.m")),
+    "drain": ("scripts/drain_test.sh", *native("app.m", "avatar.m", "composer.m", "crew.m", "flair.m", "medallion.m", "menu.m", "moving.m", "slots.m", "tray.m", "voice.m", "voice_wave.m")),
+    "frame": ("scripts/frame_test.sh", *native("frame.m")),
+    "drop": ("scripts/drop_test.sh", *native("composer.m")),
+    # And what box_tests.sh builds its programs from, and what it leaves out on macOS 27.
+    "box": ("scripts/drive/box_tests.sh", "scripts/drive/still.h", *(f"scripts/drive/{one}_tests.m" for one in BOX), "scripts/not-on-27.txt",
+            *native("ahead.h", "app.m", "avatar.m", "composer.m", "crew.m", "flair.m", "medallion.m", "menu.m", "moving.m", "opening.m", "page.m", "pick.m", "picture.m",
+                    "playhead.m", "recess.m", "slots.m", "tray.m", "voice.m", "voice_wave.m", "web.m")),
     "publishing": ("scripts/pack", "../.github/workflows", "../scripts"),
     "pack": ("scripts/pack/check.sh",),
     "recover": ("scripts/recover",),
@@ -93,6 +104,12 @@ OWN = {
     "mcp": ("scripts/mcp", "mcp/tools"),
     "workshop": ("scripts/workshop",),
 }
+# Of guard, the classes of facts_tests.py that make up repos of their own and read only these (each was tried in a repo that has nothing else of
+# blood/). A PR's check that changes none of them runs the others, as `tree`: those read the tree, the packages and this Mac, and take seconds.
+# The release check and main's runs have all of guard. REAL are the tests of these classes that read the real tree or Mac all the same.
+GUARD_READS = ("scripts", "pack/toolchain.sh", "../scripts", "../.github", "workspace.blood")
+APART = ("Again", "Placed", "Quiet", "Proofs", "BoxKept", "Kept", "Toolchain")
+REAL = ("Proofs.test_the_real_steps_that_a_release_runs_are_all_known_and_what_they_read_is_there", "Proofs.test_on_this_mac_all_four_can_be_told")
 # The steps that run scripts/STEP/check.sh as `pack` does, and the programs that each of them starts, as PACKAGE:FILE.
 # The last one reads what is saved, for the scripts: scripts/store/state.py.
 ENGINE = ("engine.rounds:engine-rounds", "engine.trial:engine-trial", "store.rounds:rounds")
@@ -657,8 +674,12 @@ def chosen(*args):
         # What can't be told runs: then all of them.
         mine = lambda step: files is None or any(lies_in(f, about) for f in files for about in OWN[step])
         where = lambda step: "main's release check runs it" if step in FOR_A_RELEASE else "main's run of the slow steps has it"
-        left |= {step: f"{where(step)}, and nothing changed in {' or '.join(OWN[step])}" for step in MOVED if step in run and not mine(step)}
+        said = lambda step: " or ".join(OWN[step] if len(OWN[step]) < 5 else (OWN[step][0], f"the {len(OWN[step]) - 1} other files it is built from (OWN)"))
+        left |= {step: f"{where(step)}, and nothing changed in {said(step)}" for step in MOVED if step in run and not mine(step)}
         run = {step: names for step, names in run.items() if step not in left}
+        if files is not None and not any(lies_in(f, one) for f in files for one in GUARD_READS):
+            left["guard"] = f"a PR's check runs those of its tests that read the tree (tree), and nothing changed in {' or '.join(GUARD_READS)}, which the others read"
+            run["tree"] = []
     for step, names in run.items():
         print("run", step, *names)
     for step, why in left.items():

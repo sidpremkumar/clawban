@@ -413,8 +413,13 @@ test "Settings Voice preview, MLX Audio check/allow, and refocus auto-recheck wi
     r.hear(.Prefs { what: .Wish(.PreviewVoice { backend: .Apple, voice: .Default }) })
     assert r.voices() == [.Say { text: VOICE_PREVIEW_TEXT.clone() }]
 
-    // Returning to Clawban from Terminal (VoiceHost activated) updates Apple voice info and auto-rechecks MLX Audio.
-    r.hear(.VoiceHost { apple: screens.settings.AppleVoiceInfo { name: "Zoe (Premium)", enhanced: true }, activated: true })
+    // The page asks macOS once for its voice, and again when the user comes back from Terminal. That looks at MLX Audio again, too.
+    assert std.mem.replace(mut r.a.window.hears.reads_apple, false)
+    r.hear(.AppleVoice { is: screens.settings.AppleVoiceInfo {} })
+    assert !r.a.window.hears.reads_apple && r.voice_work().is_empty()
+    r.hear(.Front { is: true })
+    assert std.mem.replace(mut r.a.window.hears.reads_apple, false)
+    r.hear(.AppleVoice { is: screens.settings.AppleVoiceInfo { name: "Zoe (Premium)", enhanced: true } })
     assert r.a.window.prefs.open[0].around.apple_voice == screens.settings.AppleVoiceInfo { name: "Zoe (Premium)", enhanced: true }
     let rechecks = r.voice_work()
     assert rechecks.len() == 1 && rechecks[0].1 == .Check { with: .MlxAudio, speaks: true }
@@ -437,4 +442,49 @@ test "Settings Voice preview, MLX Audio check/allow, and refocus auto-recheck wi
     assert speaks.len() == 1 && speaks[0].1 == .Speak { with: .MlxAudio, text: VOICE_PREVIEW_TEXT.clone(), voice: .KokoroNova }
     r.came(.Ended { n: speaks[0].0, how: did([]) })
     assert r.voices() == [.Play]
+}
+
+test "the Voice page looks at MLX Audio whatever way led there, and only whoever speaks with it is asked about it at a hold" {
+    let copy: Vec<str> = ["mlx_audio.tts.generate", "/Users/ada/.local/bin/mlx_audio.tts.generate", "deadbeef01234567"]
+    for (speaks, jumps, has_question) in [(data.VoiceBackend.Apple, true, false), (.Off, false, false), (.MlxAudio, true, true)] {
+        let r = with_voice(data.SettingsVoice { tts_backend: speaks })
+        // Its own look, as MLX Audio is to speak.
+        for (n, _) in r.voice_work() { r.came(.Ended { n, how: did(copy) }) }
+        r.a.window.hears.mlx_tts = .Unknown
+        if jumps {
+            r.a.window.prefs.to = .Some("voice")
+            r.hear(.Minute)
+        } else {
+            r.hear(.Do { it: .Settings })
+            r.hear(.Prefs { what: .Jump { section: "voice" } })
+        }
+        let looks = r.voice_work()
+        assert looks.len() == 1 && looks[0].1 == .Check { with: .MlxAudio, speaks: true } && r.a.window.hears.mlx_tts == .Checking
+        r.came(.Ended { n: looks[0].0, how: did(copy) })
+        assert r.a.window.prefs.open[0].around.mlx_tts is .NeedsAllow { .. }
+        assert (r.a.window.hears.speaks is .Asks(_)) == has_question
+        // At most once about the same copy, also when the page looks again.
+        assert r.a.window.program_says(true).is_some() == has_question && r.a.window.program_says(true).is_none()
+        r.hear(.Front { is: true })
+        for (n, _) in r.voice_work() { r.came(.Ended { n, how: did(copy) }) }
+        assert r.a.window.program_says(true).is_none() && r.a.window.hears.mlx_tts is .NeedsAllow { .. }
+    }
+}
+
+test "the page's look at MLX Audio always ends, also when other voice settings come meanwhile or the program changed before Allow" {
+    let r = with_voice(data.SettingsVoice {})
+    r.a.window.prefs.to = .Some("voice")
+    r.hear(.Minute)
+    let looks = r.voice_work()
+    assert looks.len() == 1 && r.a.window.hears.mlx_tts == .Checking
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings { voice: .Some(json.keep(data.SettingsVoice { tts_backend: .Off })) } }))
+    r.came(.Ended { n: looks[0].0, how: did(["mlx_audio.tts.generate", "/Users/ada/mlx", "deadbeef"]) })
+    assert r.a.window.prefs.open[0].around.mlx_tts is .NeedsAllow { .. } && r.a.window.hears.speaks == .Free
+    r.hear(.Prefs { what: .Wish(.AllowMlxAudio) })
+    let allows = r.voice_work()
+    r.came(.Ended { n: allows[0].0, how: .Refused(data.Refused { why: "Another copy is there." }) })
+    let again = r.voice_work()
+    assert again.len() == 1 && again[0].1 == .Check { with: .MlxAudio, speaks: true }
+    r.came(.Ended { n: again[0].0, how: .Refused(data.Refused { why: "It isn't on this Mac." }) })
+    assert r.a.window.prefs.open[0].around.mlx_tts is .Missing(_) && r.a.window.hears.speaks == .Free
 }

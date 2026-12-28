@@ -95,12 +95,12 @@ test "every curated Kokoro-82M voice maps to its exact closed CLI voice id with 
         (.KokoroEmma, "bf_emma")
         (.KokoroGeorge, "bm_george")
     ] {
-        assert outside.mlx_tts_voice(voice) == want
+        assert voice.id() == want
         let run = outside.VoiceTool.MlxSpeaks.run("/d/voice", "Preview text --flag", .Default, voice)
         assert run.tool == "mlx_audio.tts.generate"
         assert run.args.contains("--voice") && run.args.contains(want)
         assert run.input == "Preview text --flag" && !run.args.any({ a => a.contains("Preview") || a.contains("--flag") })
         assert run.env.contains(("HF_HUB_OFFLINE", "1")) && run.env.contains(("HF_HUB_DISABLE_TELEMETRY", "1"))
     }
-    assert outside.mlx_tts_voice(.Default) == ""
+    assert data.VoiceTtsVoice.Default.id() == ""
 }

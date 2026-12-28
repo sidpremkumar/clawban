@@ -810,7 +810,6 @@ bool shell_voice_level(ShellLevel *out) {
 }
 
 static NSString *g_apple_info;
-static _Atomic uint64_t g_voice_active_seq;
 
 static NSString *norm_lang(NSString *lang) {
     return [[lang ?: @"" stringByReplacingOccurrencesOfString:@"_" withString:@"-"] lowercaseString];
@@ -897,10 +896,6 @@ uint64_t shell_voice_apple_info(uint8_t *out, size_t cap) {
     if (!g_apple_info) find_voices();
     NSData *data = [g_apple_info dataUsingEncoding:NSUTF8StringEncoding];
     return shell_copy(data, out, cap);
-}
-
-uint64_t shell_voice_active_seq(void) {
-    return atomic_load_explicit(&g_voice_active_seq, memory_order_acquire);
 }
 
 static void speak(NSString *text, AVSpeechSynthesisVoice *with, float volume) {
@@ -1045,15 +1040,11 @@ void shell_voice_begin(const uint8_t *folder, size_t n) {
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *it) {
         (void)it, refresh_hex_option();
         if (g_speaker || g_apple_info) find_voices();
-        atomic_fetch_add_explicit(&g_voice_active_seq, 1, memory_order_release);
-        shell_wake();
         if (g_hears != HEARS_NOTHING) warm_recognizer();
     }];
     [NSNotificationCenter.defaultCenter addObserverForName:NSCurrentLocaleDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *it) {
         (void)it, g_recognizer = nil;
         if (g_speaker || g_apple_info) find_voices();
-        atomic_fetch_add_explicit(&g_voice_active_seq, 1, memory_order_release);
-        shell_wake();
         if (g_hears != HEARS_NOTHING) warm_recognizer();
     }];
     NSNotificationCenter *ws = NSWorkspace.sharedWorkspace.notificationCenter;
