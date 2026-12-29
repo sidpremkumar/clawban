@@ -1,8 +1,10 @@
-// The Obsidian Forge emblem for cleared and empty states (`kit.forge_mark` in kit/parts/emblem.blood).
+// The Clawban optical Claw emblem for cleared and empty states (`kit.forge_mark` in kit/parts/emblem.blood).
 // Rendered optically in Metal: an obsidian/porcelain glass disc with directional softbox sheen, outer dashed orbital ring,
-// inner precision ring, engraved Forge peak, and luminous center core. When a new ceremony sequence arrives (clearing the last
-// Needs-You item or pressing Caught Up), it plays a 1.35s optical ring-sweep, Hex-inspired spectral caustic shockwave,
-// diagonal softbox light sweep, and 6-ray spark burst before settling cleanly to rest (0 CPU when idle; gentle vermilion breath while live).
+// inner precision ring, precision-machined crane claw (hoist cable, sculpted visor housing, articulated pincer prongs),
+// and a cradled kanban core tile. When a new ceremony sequence arrives (clearing the last Needs-You item or pressing Caught Up),
+// the claw drops on its hoist with prongs wide open, clamps cleanly around the kanban core, flashes its visor, and triggers
+// a 1.35s optical ring-sweep, Hex-inspired spectral caustic shockwave, cradle + radial spark burst, and diagonal softbox sheen
+// before settling cleanly to rest (0 CPU when idle; calm vermilion breath and gentle hover while agents work).
 #import "shell.h"
 #include <simd/simd.h>
 
@@ -11,7 +13,10 @@ typedef struct {
     simd_float4 ink;
     simd_float2 tilt;
     float disc_scale;
-    float peak_scale;
+    float claw_y;
+    float claw_spread;
+    float visor_bloom;
+    float block_scale;
     float ring_reveal;
     float ring_rot;
     float inner_rot;
@@ -36,7 +41,10 @@ struct ForgeLook {
     float4 ink;
     float2 tilt;
     float disc_scale;
-    float peak_scale;
+    float claw_y;
+    float claw_spread;
+    float visor_bloom;
+    float block_scale;
     float ring_reveal;
     float ring_rot;
     float inner_rot;
@@ -64,10 +72,21 @@ vertex Out forge_vertex(uint v [[vertex_id]], constant ForgeLook &l [[buffer(0)]
     return r;
 }
 
-static float seg_dist(float2 p, float2 a, float2 b) {
+static float rbox(float2 p, float2 b, float r) {
+    float2 q = abs(p) - b + r;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+// Capsule segment from `a` to `b` whose radius tapers linearly from `ra` to `rb`.
+static float taper_seg(float2 p, float2 a, float2 b, float ra, float rb) {
     float2 pa = p - a, ba = b - a;
     float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
-    return length(pa - ba * h);
+    return length(pa - ba * h) - mix(ra, rb, h);
+}
+
+static float smin_f(float a, float b, float k) {
+    float h = max(k - abs(a - b), 0.0) / k;
+    return min(a, b) - h * h * k * 0.25;
 }
 
 static float bell_f(float x) { return exp(-x * x); }
@@ -88,7 +107,7 @@ static float3 spectral_ring(float r, float wave_r, float width, float amp, float
     return (0.55 * warm + 0.85 * mid + 0.50 * cool) * amp;
 }
 
-// 6 tapered radial spark rays bursting outward from the Forge core during the clear ceremony.
+// 6 tapered radial spark rays bursting outward during the clear ceremony.
 static float spark_rays(float2 p, float progress) {
     if (progress <= 0.001 || progress >= 0.999) return 0.0;
     float r = length(p);
@@ -98,7 +117,7 @@ static float spark_rays(float2 p, float progress) {
     float sector = TAU / 6.0;
     float idx = round((a - PI * 0.5) / sector);
     float ray_a = PI * 0.5 + idx * sector;
-    // Alternate rays lead slightly by 0.05 for organic energy.
+    // Alternate rays lead slightly for organic energy.
     float odd = abs(fmod(abs(idx), 2.0) - 1.0) < 0.5 ? 1.0 : 0.0;
     float u = clamp((progress - odd * 0.06) / (1.0 - odd * 0.06), 0.0, 1.0);
     if (u <= 0.001 || u >= 0.999) return 0.0;
@@ -115,6 +134,66 @@ static float spark_rays(float2 p, float progress) {
     float line = axial * smoothstep(thick, 0.0, perp) * taper;
     float fade = (1.0 - pow(u, 3.0)) * smoothstep(0.0, 0.12, u);
     return line * fade;
+}
+
+// 3 iconic Clawban crane-sparks popping upward from the cradled kanban block at the moment of clamp ignition.
+static float cradle_sparks(float2 p, float progress) {
+    if (progress <= 0.001 || progress >= 0.999) return 0.0;
+    float u = clamp(progress * 1.45, 0.0, 1.0);
+    if (u <= 0.001 || u >= 0.999) return 0.0;
+    float ease = 1.0 - pow(1.0 - u, 2.5);
+    float fade = sin(PI * u) * (1.0 - 0.30 * u);
+    float2 origin = float2(0.0, -0.105);
+    float out_v = 0.0;
+    for (int i = -1; i <= 1; i++) {
+        float ang = PI * 0.5 + float(i) * 0.56;
+        float2 dir = float2(cos(ang), sin(ang));
+        float r0 = 0.024 + 0.048 * ease;
+        float r1 = r0 + (i == 0 ? 0.080 : 0.066) * sin(PI * u);
+        float d = taper_seg(p, origin + dir * r0, origin + dir * r1, 0.011, 0.006);
+        out_v = max(out_v, smoothstep(0.010, 0.0, d));
+    }
+    return out_v * fade;
+}
+
+// Signed distance of one symmetric articulated claw prong (mirrored across X) in claw-local space.
+static float prong_sdf(float2 cp, float spread) {
+    float2 sh = float2(0.112, 0.172);
+    float2 mp = float2(abs(cp.x), cp.y);
+    float2 rp = turned(mp - sh, -spread);
+    float2 elbow = float2(0.285, -0.175);
+    float2 tip   = float2(0.088, -0.445);
+    float upper = taper_seg(rp, float2(0.0, 0.0), elbow, 0.050, 0.054);
+    float lower = taper_seg(rp, elbow, tip, 0.054, 0.026);
+    return smin_f(upper, lower, 0.052);
+}
+
+// Precision brushed-metal 2.5D bevel shading with top-left softbox catchlight and diagonal ceremony sheen.
+static float3 shade_metal(float2 p, float d, float2 grad, constant ForgeLook &l, float tint_lift, float glow_bounce) {
+    float2 n2 = length(grad) > 1e-4 ? normalize(grad) : float2(0.0, 1.0);
+    // Curved bevel profile across the stroke thickness.
+    float bevel = smoothstep(-0.048, -0.002, d);
+    float lit = dot(n2, normalize(float2(-0.55, 0.84)));
+    float top_grad = smoothstep(-0.38, 0.44, p.y);
+    float3 dark_base = l.ink.rgb * mix(0.76, 1.18, top_grad) * tint_lift;
+    float3 light_base = l.ink.rgb * mix(0.58, 0.90, top_grad) * tint_lift;
+    float3 base = mix(light_base, dark_base, l.dark);
+    // Crisp top-left machined edge specular + subtle dark chamfer on underside.
+    float spec = max(lit, 0.0) * bevel;
+    float shade = max(-lit, 0.0) * bevel;
+    float3 hi_col = mix(float3(0.96, 0.97, 1.0), mix(l.ink.rgb, float3(1.0), 0.76), l.dark);
+    base = base * (1.0 - shade * mix(0.24, 0.36, l.dark)) + hi_col * spec * mix(0.14, 0.38, l.dark);
+    // Subtle warm/vermilion bounce light from the cradled kanban core onto nearby metal edges.
+    if (glow_bounce > 0.001) {
+        base += l.accent.rgb * glow_bounce * mix(0.24, 0.46, l.dark);
+    }
+    // Diagonal optical softbox sweep across the machined claw during ceremony.
+    if (l.sheen_amp > 0.001) {
+        float strip = p.x + 0.57 * p.y - l.sheen_pos;
+        float sheen = exp(-strip * strip * 18.0) * l.sheen_amp;
+        base += mix(l.accent.rgb, float3(1.0), mix(0.45, 0.72, l.dark)) * sheen * 0.85;
+    }
+    return base;
 }
 
 static float4 forge_sample(constant ForgeLook &l, float2 pt) {
@@ -196,7 +275,7 @@ static float4 forge_sample(constant ForgeLook &l, float2 pt) {
     }
 
     // 3. Inner precision ring with traveling orbital catchlight.
-    float inner_r = 0.54;
+    float inner_r = 0.56;
     float inner_d = abs(r - inner_r) - 0.014;
     if (inner_d < 0.05) {
         float inner_cov = smoothstep(aa, -aa, inner_d);
@@ -210,38 +289,141 @@ static float4 forge_sample(constant ForgeLook &l, float2 pt) {
         a = ring_a + a * (1.0 - ring_a);
     }
 
-    // 4. Engraved Forge Peak (triangle emblem) with damped elastic scale & optical sheen.
-    float2 tp = p / max(l.peak_scale, 0.05);
-    float2 v0 = float2(0.0, 0.43);
-    float2 v1 = float2(0.39, -0.27);
-    float2 v2 = float2(-0.39, -0.27);
-    float tri_d = min(seg_dist(tp, v0, v1), min(seg_dist(tp, v1, v2), seg_dist(tp, v2, v0))) - 0.022;
-    float tri_cov = smoothstep(aa, -aa, tri_d);
-    if (tri_cov > 0.001) {
-        float top_light = smoothstep(-0.3, 0.45, tp.y);
-        float strip = tp.x + 0.57 * tp.y - l.sheen_pos;
-        float sheen = exp(-strip * strip * 18.0) * l.sheen_amp;
-        float3 peak_col = l.ink.rgb * mix(0.84, 1.12, top_light) + mix(l.accent.rgb, float3(1.0), 0.65) * sheen * 0.85;
-        float peak_a = tri_cov * 0.96;
-        c = peak_col * peak_a + c * (1.0 - peak_a);
-        a = peak_a + a * (1.0 - peak_a);
+    // 4. Precision-machined Clawban Crane Claw assembly inside the inner ring.
+    float2 block_pos = float2(0.0, -0.245);
+    float core_dist = length(p - block_pos);
+    float bounce_field = exp(-core_dist * core_dist * 9.5) * clamp(l.core_bloom + l.live * 0.48, 0.0, 1.35);
+
+    // 4a. Vertical hoist cable & top anchor collar on the inner ring.
+    float2 cp = p - float2(0.0, l.claw_y);
+    float cable_top = 0.558;
+    float cable_bot = 0.245 + l.claw_y;
+    float cable_d = taper_seg(p, float2(0.0, cable_top), float2(0.0, cable_bot), 0.027, 0.027);
+    float collar_d = rbox(p - float2(0.0, 0.548), float2(0.064, 0.023), 0.012);
+    float hoist_d = min(cable_d, collar_d);
+    float hoist_cov = smoothstep(aa, -aa, hoist_d);
+    if (hoist_cov > 0.001) {
+        float cyl = clamp(-p.x / 0.027, -1.0, 1.0);
+        float3 hcol = l.ink.rgb * mix(mix(0.56, 0.86, 0.5 + 0.5 * cyl), mix(0.70, 1.10, 0.5 + 0.5 * cyl), l.dark);
+        if (l.sheen_amp > 0.001) {
+            float strip = p.x + 0.57 * p.y - l.sheen_pos;
+            hcol += mix(l.accent.rgb, float3(1.0), 0.65) * exp(-strip * strip * 18.0) * l.sheen_amp * 0.7;
+        }
+        float ha = hoist_cov * 0.92;
+        c = hcol * ha + c * (1.0 - ha);
+        a = ha + a * (1.0 - ha);
     }
 
-    // 5. Center Forge Core + radial Gaussian ember/spark bloom.
-    float core_r = 0.056 * (0.9 + 0.1 * l.peak_scale);
-    float core_cov = smoothstep(aa, -aa, r - core_r);
-    float3 core_col = mix(l.ink.rgb, l.accent.rgb, clamp(l.live + l.core_bloom * 0.85, 0.0, 1.0));
+    // 4b. Center actuator knuckle + articulated symmetric pincer prongs.
+    float knuckle_d = rbox(cp - float2(0.0, 0.088), float2(0.044, 0.072), 0.036);
+    float pr_d = prong_sdf(cp, l.claw_spread);
+    float arms_d = smin_f(pr_d, knuckle_d, 0.020);
+    float arms_cov = smoothstep(aa, -aa, arms_d);
+    if (arms_cov > 0.001) {
+        float eps = 0.006;
+        float gx = smin_f(prong_sdf(cp + float2(eps, 0.0), l.claw_spread), rbox(cp + float2(eps, 0.0) - float2(0.0, 0.088), float2(0.044, 0.072), 0.036), 0.020) - arms_d;
+        float gy = smin_f(prong_sdf(cp + float2(0.0, eps), l.claw_spread), rbox(cp + float2(0.0, eps) - float2(0.0, 0.088), float2(0.044, 0.072), 0.036), 0.020) - arms_d;
+        float3 arm_col = shade_metal(p, arms_d, float2(gx, gy), l, 0.96, bounce_field);
+
+        // Subtle recessed mechanical pivot rivet at each elbow joint.
+        float2 sh = float2(0.112, 0.172);
+        float2 rp = turned(float2(abs(cp.x), cp.y) - sh, -l.claw_spread);
+        float rivet = length(rp - float2(0.285, -0.175));
+        float pin_ring = smoothstep(0.022 + aa, 0.017 - aa, rivet) - smoothstep(0.011 + aa, 0.006 - aa, rivet);
+        arm_col *= (1.0 - pin_ring * mix(0.24, 0.36, l.dark));
+
+        // Subtle drop-crease shadow directly beneath the housing crown for layered 2.5D depth.
+        float hd_sh = rbox(cp - float2(0.0, 0.215), float2(0.188, 0.098), 0.076);
+        float under_head = smoothstep(0.045, -0.01, hd_sh);
+        arm_col *= (1.0 - under_head * mix(0.22, 0.44, l.dark));
+
+        float aa_arm = arms_cov * 0.97;
+        c = arm_col * aa_arm + c * (1.0 - aa_arm);
+        a = aa_arm + a * (1.0 - aa_arm);
+    }
+
+    // 4c. Sculpted Claw Housing (rounded pill head) + recessed luminous horizontal visor slit.
+    float2 hp = cp - float2(0.0, 0.228);
+    float head_d = rbox(hp, float2(0.180, 0.094), 0.074);
+    float head_cov = smoothstep(aa, -aa, head_d);
+    if (head_cov > 0.001) {
+        float eps = 0.006;
+        float2 hgrad = float2(
+            rbox(hp + float2(eps, 0.0), float2(0.180, 0.094), 0.074) - head_d,
+            rbox(hp + float2(0.0, eps), float2(0.180, 0.094), 0.074) - head_d
+        );
+        float3 head_col = shade_metal(p, head_d, hgrad, l, 1.05, bounce_field * 0.45);
+
+        // Recessed dark visor bezel & luminous horizontal visor bar.
+        float bezel_d = rbox(hp, float2(0.104, 0.029), 0.024);
+        float bezel_cov = smoothstep(aa, -aa, bezel_d);
+        float3 bezel_col = mix(float3(0.12, 0.125, 0.15), float3(0.022, 0.024, 0.032), l.dark);
+        head_col = mix(head_col, bezel_col, bezel_cov * 0.94);
+
+        float visor_d = rbox(hp, float2(0.088, 0.016), 0.015);
+        float visor_cov = smoothstep(aa, -aa, visor_d);
+        float visor_spill = exp(-max(visor_d, 0.0) * 26.0) * clamp(l.visor_bloom, 0.0, 1.5);
+        float3 idle_visor = mix(float3(0.92, 0.93, 0.96), mix(l.ink.rgb, float3(1.0), 0.65), l.dark);
+        float3 visor_tint = mix(idle_visor, l.accent.rgb, clamp(l.live + max(l.visor_bloom - 0.28, 0.0) * 0.85, 0.0, 1.0));
+        float3 visor_hot = mix(visor_tint, float3(1.0, 0.98, 0.95), clamp(l.visor_bloom * 0.52, 0.18, 0.78));
+        head_col += visor_tint * visor_spill * mix(0.18, 0.45, l.dark);
+        head_col = mix(head_col, visor_hot * (0.88 + 0.55 * l.visor_bloom), visor_cov);
+
+        float ha_head = head_cov * 0.98;
+        c = head_col * ha_head + c * (1.0 - ha_head);
+        a = ha_head + a * (1.0 - ha_head);
+    }
+
+    // 5. Cradled Kanban Core Tile (beveled rounded-square jewel nestled between the claw pincers) + Gaussian bloom.
+    float2 bp = (p - block_pos) / max(l.block_scale, 0.05);
+    float block_d = rbox(bp, float2(0.108, 0.108), 0.042);
+    float block_cov = smoothstep(aa, -aa, block_d);
+
+    // Soft radial ember/spark halo around the cradled kanban block during live breath or ceremony ignition.
     if (l.core_bloom > 0.001) {
-        float halo = exp(-r * r * 14.0) * l.core_bloom * mix(0.34, 0.58, l.dark);
-        float3 halo_col = mix(l.accent.rgb, float3(1.0, 0.96, 0.90), 0.32 * exp(-r * r * 30.0));
+        float halo = exp(-core_dist * core_dist * 14.5) * l.core_bloom * mix(0.32, 0.60, l.dark);
+        float3 halo_col = mix(l.accent.rgb, float3(1.0, 0.96, 0.90), 0.34 * exp(-core_dist * core_dist * 32.0));
         c += halo_col * halo;
         a = max(a, clamp(halo * 0.85, 0.0, 1.0));
     }
-    if (core_cov > 0.001) {
-        float spec = exp(-dot(p - float2(-0.016, 0.018), p - float2(-0.016, 0.018)) * 900.0);
-        float3 dot_col = core_col + float3(1.0) * spec * 0.45;
-        c = dot_col * core_cov + c * (1.0 - core_cov);
-        a = core_cov + a * (1.0 - core_cov);
+
+    if (block_cov > 0.001) {
+        float lit_amt = clamp(l.live + l.core_bloom * 0.88, 0.0, 1.0);
+        float inner_d = rbox(bp, float2(0.084, 0.084), 0.028);
+        float rim_band = smoothstep(aa, -aa, block_d) - smoothstep(aa, -aa, inner_d);
+        // Sculpted glass/gemstone gradient across the rounded kanban tile.
+        float tile_grad = smoothstep(-0.10, 0.10, bp.y - 0.35 * bp.x);
+        float3 rest_fill = mix(
+            mix(l.ink.rgb * 0.66, l.ink.rgb * 0.88, tile_grad),
+            mix(float3(0.095, 0.100, 0.125), float3(0.175, 0.180, 0.215), tile_grad),
+            l.dark
+        );
+        float3 live_fill = mix(l.accent.rgb * 0.68, mix(l.accent.rgb, float3(1.0, 0.95, 0.88), 0.36), tile_grad);
+        float3 tile_fill = mix(rest_fill, live_fill, lit_amt * 0.92);
+        // Top-left optical softbox gloss on the convex tile face.
+        float gloss = exp(-dot(bp - float2(-0.032, 0.036), bp - float2(-0.032, 0.036)) * 185.0);
+        tile_fill += float3(1.0) * gloss * mix(0.34, 0.48, l.dark);
+        // Crisp metallic bevel rim around the tile.
+        float3 tile_rim = mix(mix(l.ink.rgb * 0.72, l.ink.rgb * 1.18, l.dark), mix(l.accent.rgb, float3(1.0), 0.58), lit_amt * 0.88);
+        float3 tile_col = mix(tile_fill, tile_rim, clamp(rim_band, 0.0, 1.0));
+        if (l.sheen_amp > 0.001) {
+            float strip = p.x + 0.57 * p.y - l.sheen_pos;
+            tile_col += mix(l.accent.rgb, float3(1.0), 0.72) * exp(-strip * strip * 18.0) * l.sheen_amp * 0.85;
+        }
+        float ba = block_cov * 0.98;
+        c = tile_col * ba + c * (1.0 - ba);
+        a = ba + a * (1.0 - ba);
+    }
+
+    // 5b. 3 iconic Clawban crane-sparks popping above the gripped kanban block on clamp ignition.
+    if (l.spark_p > 0.001 && l.spark_p < 0.75) {
+        float cs = cradle_sparks(p, l.spark_p);
+        if (cs > 0.001) {
+            float3 cs_col = mix(mix(l.accent.rgb, float3(0.76, 0.46, 0.08), 0.30), mix(l.accent.rgb, float3(1.0, 0.96, 0.86), 0.55), l.dark);
+            float cs_a = clamp(cs * 0.95, 0.0, 1.0);
+            c = cs_col * cs_a + c * (1.0 - cs_a * mix(0.85, 0.30, l.dark));
+            a = clamp(a + cs_a * (1.0 - a), 0.0, 1.0);
+        }
     }
 
     // 6. Expanding Hex-inspired spectral caustic shockwave ring (blooms into the reach margin!).
@@ -252,7 +434,7 @@ static float4 forge_sample(constant ForgeLook &l, float2 pt) {
         a = clamp(a + wave_a * (1.0 - a), 0.0, 1.0);
     }
 
-    // 7. 6 tapered radial spark rays (homage to Rune's done_spark).
+    // 7. 6 tapered radial spark rays bursting outward during the clear ceremony.
     if (l.spark_p > 0.001 && l.spark_p < 0.999) {
         float sp = spark_rays(p, l.spark_p);
         if (sp > 0.001) {
@@ -311,44 +493,70 @@ static ForgeLook forge_pose(double ceremony_t, double live_t, bool live, uint32_
 
     if (ceremony_t >= 0.0 && ceremony_t < CEREMONY) {
         double t = ceremony_t;
-        double settle = 1.0 - simd_smoothstep(0.88, CEREMONY, t);
+        double settle = 1.0 - simd_smoothstep(0.92, CEREMONY, t);
         f.disc_scale = (float)(1.0 - 0.14 * exp(-7.0 * t) * cos(7.5 * t) * settle);
         f.tilt = (simd_float2){
             (float)(-0.18 * exp(-4.8 * t) * cos(6.2 * t) * settle),
             (float)(0.24 * exp(-4.5 * t) * cos(5.4 * t) * settle),
         };
-        f.peak_scale = (float)(1.0 - 0.16 * exp(-6.5 * t) * cos(11.5 * t) * settle);
-        f.ring_reveal = (float)simd_smoothstep(0.0, 0.44, t);
+
+        // Phase 1 (0 -> 0.18s): claw drops in on its hoist with prongs wide open.
+        // Phase 2 (0.16 -> 0.34s): pincers snap inward to clamp the kanban core, igniting visor + shockwave + sparks.
+        // Phase 3 (0.34 -> 1.35s): claw eases back smoothly to its poised resting embrace.
+        double drop_u = simd_clamp(t / 0.24, 0.0, 1.0);
+        double drop_ease = 1.0 - pow(1.0 - drop_u, 3.0);
+        double dip = sin(M_PI * simd_clamp((t - 0.14) / 0.44, 0.0, 1.0));
+        f.claw_y = (float)((0.15 * (1.0 - drop_ease) - 0.038 * dip * exp(-2.8 * fmax(t - 0.14, 0.0))) * settle);
+
+        double open_out = 0.34 * (1.0 - simd_smoothstep(0.02, 0.20, t));
+        double clamp_in = -0.115 * sin(M_PI * simd_clamp((t - 0.14) / 0.36, 0.0, 1.0)) * exp(-2.0 * fmax(t - 0.18, 0.0));
+        double rest_ring = 0.028 * exp(-5.2 * fmax(t - 0.34, 0.0)) * sin(9.5 * fmax(t - 0.34, 0.0)) * simd_smoothstep(0.32, 0.40, t);
+        f.claw_spread = (float)((open_out + clamp_in + rest_ring) * settle);
+
+        double hit_t = fmax(t - 0.14, 0.0);
+        double block_pop = simd_smoothstep(0.12, 0.18, t) * exp(-6.0 * hit_t) * cos(13.0 * hit_t) * settle;
+        f.block_scale = (float)(1.0 + 0.16 * block_pop);
+
+        double visor_flash = sin(M_PI * simd_clamp((t - 0.12) / 0.64, 0.0, 1.0)) * exp(-1.8 * hit_t);
+        f.visor_bloom = (float)((live ? 0.55 : 0.22) + 1.18 * visor_flash);
+
+        f.ring_reveal = (float)simd_smoothstep(0.0, 0.46, t);
         double rr = 1.0 - simd_clamp(t / 0.68, 0.0, 1.0);
         f.ring_rot = (float)(-0.72 * rr * rr * rr);
         double ir = 1.0 - simd_clamp(t / 0.62, 0.0, 1.0);
         f.inner_rot = (float)(0.52 * ir * ir * ir);
 
-        double wp = simd_clamp((t - 0.05) / 0.90, 0.0, 1.0);
+        double wp = simd_clamp((t - 0.14) / 0.88, 0.0, 1.0);
         double we = 1.0 - pow(1.0 - wp, 3.0);
-        f.wave_r = (float)(0.20 + 1.14 * we);
+        f.wave_r = (float)(0.18 + 1.16 * we);
         f.wave_amp = (float)(sin(M_PI * pow(wp, 0.62)) * (1.0 - wp));
 
-        f.spark_p = (float)simd_clamp((t - 0.10) / 0.68, 0.0, 1.0);
+        f.spark_p = (float)simd_clamp((t - 0.16) / 0.68, 0.0, 1.0);
 
-        double sp = simd_clamp((t - 0.18) / 0.76, 0.0, 1.0);
+        double sp = simd_clamp((t - 0.24) / 0.76, 0.0, 1.0);
         f.sheen_pos = (float)(-1.25 + 2.50 * simd_smoothstep(0.0, 1.0, sp));
         f.sheen_amp = (float)sin(M_PI * sp);
 
-        double cp = simd_clamp(t / 0.78, 0.0, 1.0);
-        f.core_bloom = (float)((live ? 0.42 : 0.08) + 1.25 * sin(M_PI * cp) * exp(-1.6 * t));
+        double cp = simd_clamp((t - 0.10) / 0.78, 0.0, 1.0);
+        f.core_bloom = (float)((live ? 0.42 : 0.06) + 1.25 * sin(M_PI * cp) * exp(-1.5 * fmax(t - 0.10, 0.0)));
 
-        double gp = simd_clamp((t - 0.08) / 1.05, 0.0, 1.0);
+        double gp = simd_clamp((t - 0.12) / 1.05, 0.0, 1.0);
         f.glint_angle = (float)(M_PI_2 - 2.0 * M_PI * (1.0 - pow(1.0 - gp, 2.2)));
         f.glint_amp = (float)sin(M_PI * gp);
     } else {
         f.disc_scale = 1.0f;
-        f.peak_scale = 1.0f;
+        f.claw_y = 0.0f;
+        f.claw_spread = 0.0f;
+        f.block_scale = 1.0f;
+        f.visor_bloom = live ? 0.52f : 0.22f;
         f.ring_reveal = 1.0f;
         if (live) {
             double p = simd_clamp(live_t / LIVE_MOVES, 0.0, 1.0);
             double breath = 0.5 - 0.5 * cos(2.0 * M_PI * p);
-            f.core_bloom = (float)(0.34 + 0.34 * breath);
+            f.claw_y = (float)(-0.022 * breath);
+            f.claw_spread = (float)(-0.055 * breath);
+            f.visor_bloom = (float)(0.52 + 0.52 * breath);
+            f.core_bloom = (float)(0.34 + 0.38 * breath);
             f.glint_angle = (float)(M_PI_2 - 2.0 * M_PI * p);
             f.glint_amp = (float)(0.58 * sin(M_PI * p));
             f.sheen_pos = (float)(-1.2 + 2.4 * p);
