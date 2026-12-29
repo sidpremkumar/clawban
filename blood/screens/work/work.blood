@@ -22,13 +22,13 @@ priv const GUESS: f32 = 44.0
 /// Where the window goes.
 @derive(Eq) pub enum Place { Card(base.Id<base.of.Card>), Chat(base.Id<base.of.Card>), Mission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }, Captain(base.Id<base.of.Board>), Page { url: str } }
 
-pub enum Out { Do { n: u64, command: data.Command }, Show(Place), Say { text: str }, Try(TrialAct) }
+pub enum Out { Do { n: u64, command: data.Command }, Show(Place), Say { text: str }, Try(TrialAct), Back, Close, ToggleDetails(base.Id<base.of.Card>) }
 
 pub enum In {
     List { what: kit.ScrollIn }, Talk { what: kit.ScrollIn }, Detail { what: kit.ScrollIn }
     Layer { what: kit.LayerIn }, Filter { what: kit.MenuIn }
     Mode { pick: kit.Pick }, Tab { pick: kit.Pick }, Half { pick: kit.Pick }
-    Open(Subject), Back, Show(Place)
+    Open(Subject), Back, Close, ToggleDetails, Show(Place)
     Turn { key: str }
     HandsOff
     Words { what: kit.FieldIn }, Say, Stray { ask: str, how: Stray }
@@ -55,6 +55,16 @@ pub struct Work {
     pub open: Option<Subject> = .None
     /// The running app of the open task, as the window has it.
     pub trial: Trial = Trial {}
+    /// Width at which Chat and Details stand side by side.
+    pub split_at: f32 = SPLIT
+    /// Accessible label and tooltip for the Back button on an open task page.
+    pub back_label: str = "Back to Work"
+    /// Optional label override for the open-in-full button on an open task page.
+    pub open_label: str = ""
+    /// When `.Some(open)`, shows a "Card details" toggle button in the task header and lets Card details take Escape first.
+    pub details_on: Option<bool> = .None
+    /// When true, shows a Close panel (`×`) button at the right end of the task header (used in Home's right panel).
+    pub can_close: bool = false
     /// The columns of `shown_board`, with the same screen as on the board itself, so that a drag there and here is the same.
     pub columns: screens.board.Screen
     window: f32 = 1280.0
@@ -110,6 +120,24 @@ fn Work.listed(s: Work) -> Vec<base.Id<base.of.Board>> {
 pub fn Work.shown_board(s: Work) -> Option<base.Id<base.of.Board>> { if s.project.is_some() { s.project } else { let all = s.live(); if all.is_empty() { .None } else { .Some(all[0]) } } }
 /// Where in `reads_of` the page of the board is that Columns shows.
 fn Work.shown_at(s: Work) -> Option<u64> { s.read_at(s.shown_board()?) }
+
+/// The pages needed for the currently open task or mission alone (without subscribing to every board).
+pub fn Work.page_reads(s: Work) -> Vec<data.Read> {
+    let out: Vec<data.Read> = [.NeedsYou, .Journal, .Inbox(.None)]
+    if s.open is .Some(.Card(id)) {
+        out.push(.Card(id))
+        let board_opt: Option<base.Id<base.of.Board>> = if s.row_of(id) is .Some(row) { .Some(row.board) } else { s.project }
+        if board_opt is .Some(board) {
+            out.append_move([data.Read.Board(board), .Missions(board), .Hooks { board, card: .Some(id) }])
+        }
+    }
+    if s.open is .Some(.Mission { board, .. }) {
+        out.append_move([data.Read.Board(board), .Missions(board)])
+    }
+    if s.thread() is .Some(thread) { out.push(.Chat { thread, most: MOST_TALK, before: .None }) }
+    if s.open.is_some() && s.tab != .Plan { for url in s.pull_urls() { out.push(.Pull(url.clone())) } }
+    out
+}
 
 /// The pages it needs now.
 pub fn Work.reads(s: Work) -> Vec<data.Read> {
@@ -195,7 +223,7 @@ pub fn Work.look(mut s: Work, now: base.Moment) {
 
 /// The width of the window, and the room Work has in it.
 pub fn Work.sized(mut s: Work, window: f32, room: f32) { s.window = window; s.width = room }
-fn Work.is_split(s: Work) -> bool { s.window >= SPLIT }
+fn Work.is_split(s: Work) -> bool { s.window >= s.split_at }
 /// The words of the draft of another task aren't among them: each keeps its own.
 pub fn Work.unsent(s: Work) -> str { s.sent.written() }
 pub fn Work.bring_back(mut s: Work, unsent: str) { s.sent.read_back(unsent) }
@@ -298,7 +326,7 @@ fn In.relists(input: In) -> bool {
         .Form { what, .. } => !(what is .Words { .. })
         // `opens` does it, and a tab has parts of its own only.
         .Open(_) | .Tab { .. } => false
-        .Filter { .. } | .Layer { .. } | .List { .. } | .Talk { .. } | .Detail { .. } | .Half { .. } | .Show(_) | .Words { .. } | .Say | .Try { .. } | .Board { .. } => false
+        .Filter { .. } | .Layer { .. } | .List { .. } | .Talk { .. } | .Detail { .. } | .Half { .. } | .Close | .ToggleDetails | .Show(_) | .Words { .. } | .Say | .Try { .. } | .Board { .. } => false
     }
 }
 
@@ -330,7 +358,9 @@ pub fn Work.on(mut s: Work, move input: In, mut cmds: ui.Cmds<In>) {
         }
         .Half { pick } => { if pick.focus is .Some(id) { cmds.focus(id) }; s.is_talk = pick.ix == 0 }
         .Open(subject) => s.opens(subject)
-        .Back => s.open = .None
+        .Back => { s.open = .None; s.outs.push(.Back) }
+        .Close => { s.open = .None; s.outs.push(.Close) }
+        .ToggleDetails => if s.open is .Some(.Card(id)) { s.outs.push(.ToggleDetails(id)) }
         .Show(place) => if !(place is .Page { url }) || (place is .Page { url } && base.is_web(url)) { s.outs.push(.Show(place.clone())) }
         .Turn { key } => if s.turned.contains(key) { s.turned.retain({ one => one != key }) } else { s.turned.push(key.clone()) }
         .HandsOff => if s.open_card() is .Some(row) {

@@ -27,7 +27,7 @@ priv const MOORS: str = "Moor the ferry"
 test "a name and Return go there at once, and Back and Forward go between the places" {
     let r = at_home()
     r.jumps(MOORS)
-    assert !r.a.window.command.bar.is_open() && r.a.window.side.on is .Work && r.a.window.work.screen.open == .Some(.Card(samples.id(0x72)))
+    assert !r.a.window.command.bar.is_open() && r.a.window.side.on == .Board(samples.pier()) && r.a.window.work.board_task == .Some(.Card(samples.id(0x72)))
     r.jumps("Reviews")
     assert r.a.window.side.on is .Pulls
     r.jumps("Garden")
@@ -35,23 +35,23 @@ test "a name and Return go there at once, and Back and Forward go between the pl
     r.hear(.Do { it: .Back })
     assert r.a.window.side.on is .Pulls
     r.hear(.Do { it: .Back })
-    assert r.a.window.side.on is .Work && r.a.window.work.screen.open == .Some(.Card(samples.id(0x72)))
+    assert r.a.window.side.on == .Board(samples.pier()) && r.a.window.work.board_task == .Some(.Card(samples.id(0x72)))
     r.hear(.Do { it: .Back })
     assert r.a.window.side.on is .Home
     r.hear(.Do { it: .Forward })
-    assert r.a.window.work.screen.open == .Some(.Card(samples.id(0x72)))
+    assert r.a.window.side.on == .Board(samples.pier()) && r.a.window.work.board_task == .Some(.Card(samples.id(0x72)))
     assert r.commands().is_empty()
 }
 
-test "Back goes from what Clawban knows of a project to the list, and from there to where the user was" {
+test "Back goes from what Clawban knows of a project to where the user was" {
     let r = at_home()
-    r.jumps("Work")
-    assert r.a.window.side.on is .Work && r.a.window.work.screen.open.is_none()
+    r.jumps("Reviews")
+    assert r.a.window.side.on is .Pulls
     r.a.goes_for_test(.Memory(samples.pier()))
     r.hear(.Minute)
-    assert r.a.window.work.screen.shows_known() && r.a.window.work.screen.project == .Some(samples.pier())
+    assert r.a.window.on_memory() && r.a.window.side.on == .Memory(samples.pier())
     r.hear(.Do { it: .Back })
-    assert r.a.window.side.on is .Work && !r.a.window.work.screen.shows_known()
+    assert r.a.window.side.on is .Pulls && !r.a.window.on_memory()
     r.hear(.Do { it: .Back })
     assert r.a.window.side.on is .Home
 }
@@ -59,7 +59,7 @@ priv fn Mac.goes_for_test(mut a: Mac, place: screens.command.FlowPlace) { let cm
 
 test "the bar opens from every place of the window, and the same key closes it" {
     let r = at_home()
-    for on in [sidebar.On.Home, .Work, .Bridge, .Pulls, .Workshop, .Board(samples.pier())] {
+    for on in [sidebar.On.Home, .Memory(samples.pier()), .Bridge, .Pulls, .Workshop, .Board(samples.pier())] {
         r.a.window.side.on = on
         r.hear(.Minute)
         r.hear(.Do { it: .Clawban })
@@ -74,7 +74,7 @@ test "from inside Workshop a task is one Return away, with the sidebar as it was
     r.hear(.Do { it: .ToggleWorkshop })
     assert r.a.window.side.on is .Workshop
     r.jumps(MOORS)
-    assert r.a.window.side.on is .Work && !r.a.window.side.hidden && r.a.window.work.screen.open == .Some(.Card(samples.id(0x72)))
+    assert r.a.window.side.on == .Board(samples.pier()) && !r.a.window.side.hidden && r.a.window.work.board_task == .Some(.Card(samples.id(0x72)))
     r.hear(.Do { it: .Back })
     assert r.a.window.side.on is .Workshop
 }
@@ -130,11 +130,11 @@ test "a merge that was heard goes out as a proposal, the engine's no is shown, a
 test "nothing is heard while the window is closed or something else is asked" {
     let r = at_home()
     r.hear(.Closed)
-    r.hear(.Voice { what: .Heard("open work") })
+    r.hear(.Voice { what: .Heard("open reviews") })
     assert r.a.window.side.on is .Home && !r.a.window.command.bar.is_open()
     r.hear(.Reopened)
     r.hear(.Do { it: .NewBoard })
-    r.hear(.Voice { what: .Heard("open work") })
+    r.hear(.Voice { what: .Heard("open reviews") })
     assert !r.a.window.command.bar.is_open() && r.a.window.side.on is .Home
 }
 
@@ -325,11 +325,11 @@ test "typed NavigateTarget jumps cleanly to all six destinations without booting
 
     // Memory (board)
     r.is_shown(.Memory { board: .Some(samples.pier()) })
-    assert r.a.window.side.on is .Work && r.a.window.work.screen.shows_known() && r.a.window.work.screen.project == .Some(samples.pier())
+    assert r.a.window.side.on == .Memory(samples.pier()) && r.a.window.on_memory()
 
-    // Work (card)
+    // Work (card) opens the card's Work-like view on its board.
     r.is_shown(.Work { board: .Some(samples.pier()), card: .Some(samples.id(0x72)) })
-    assert r.a.window.side.on is .Work && r.a.window.work.screen.open == .Some(.Card(samples.id(0x72)))
+    assert r.a.window.side.on == .Board(samples.pier()) && r.a.window.work.board_task == .Some(.Card(samples.id(0x72)))
 
     // Home
     r.is_shown(.Home)

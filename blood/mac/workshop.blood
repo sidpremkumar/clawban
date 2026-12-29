@@ -24,6 +24,7 @@ enum WorkshopOrigin {
 struct ReturnContext {
     origin: WorkshopOrigin = .Direct, before: sidebar.On = .Nothing
     restore_sidebar: bool = true, restore_captain: bool = false, retracted: bool = false
+    board_task: Option<screens.work.Subject> = .None
     board_repo: str = "", board_base_branch: str = ""
     card_id: Option<base.Id<base.of.Card>> = .None, mission_id: Option<base.Id<base.of.Mission>> = .None
     stage: str = "", ac_id: str = ""
@@ -273,9 +274,9 @@ priv fn origin_breadcrumb(w: Window) -> str {
         }
         .Direct => match w.workshop.before {
             .Board(id) => board_name_for(w, id)
+            .Memory(id) => board_name_for(w, id)
             .Bridge => "The Bridge"
             .Home => "Home"
-            .Work => "Work"
             .Pulls => "Reviews"
             _ => ""
         }
@@ -322,8 +323,9 @@ priv fn Window.capture_return_context(mut w: Window, origin: WorkshopOrigin, ret
         .MissionCheck { mission_id, stage, ac_id, .. } => (.Some(mission_id), stage.clone(), ac_id.clone())
         _ => (.None, "", "")
     }
+    let board_task = if !was_in_ws { w.work.board_task } else { w.workshop.return_ctx.board_task }
     w.workshop.before = before
-    w.workshop.return_ctx = ReturnContext { origin: origin.clone(), before, restore_sidebar, restore_captain, retracted, board_repo, board_base_branch: board_base, card_id, mission_id, stage, ac_id }
+    w.workshop.return_ctx = ReturnContext { origin: origin.clone(), before, restore_sidebar, restore_captain, retracted, board_task, board_repo, board_base_branch: board_base, card_id, mission_id, stage, ac_id }
     if retract {
         w.side.hidden = true
         w.panel.left.open = false
@@ -339,7 +341,7 @@ fn Window.notes_way_back(mut w: Window, retract: bool = false) {
 /// Restores exact originating Board/Card/PR/Mission + sidebar & Captain visibility WITHOUT stopping any live World.
 fn Mac.workshop_back(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     let ctx = a.window.workshop.return_ctx.clone()
-    let target: sidebar.On = if ctx.before is .Home | .Work | .Bridge | .Pulls {
+    let target: sidebar.On = if ctx.before is .Home | .Memory(_) | .Bridge | .Pulls {
         ctx.before
     } else {
         match ctx.origin {
@@ -354,6 +356,7 @@ fn Mac.workshop_back(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     a.window.side.on = target
     if target is .Board(bid) {
         a.window.panel_comes(.Some(bid))
+        if ctx.board_task is .Some(subj) { a.window.open_board_task(subj) }
         if ctx.retracted {
             a.window.panel.left.open = ctx.restore_captain
             a.window.workshop.restore_panel_board = .Some((bid, ctx.restore_captain))

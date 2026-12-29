@@ -86,10 +86,10 @@ test "a card's page, the yard and the canvas beside it don't lie over each other
     for by_button in [true, false] {
         r.a.window.panel.outs.push(.ShowCard(number(9)))
         r.hear(.Minute)
-        assert r.says("Card panel") && !r.a.window.has_yard() && r.canvas_at() is .None && !r.has_list() && r.web() == "" && !r.a.window.reads.contains(canvas_read("reef"))
-        if by_button { r.press("Close panel") } else if ropes is .Some(id) { r.hear(.Missions { what: .Wish(.Workbench(id)) }) }
+        assert r.a.window.shows_board_task() && !r.a.window.has_yard() && r.canvas_at() is .None && !r.has_list() && r.web() == "" && !r.a.window.reads.contains(canvas_read("reef"))
+        if by_button { r.press("Back to board") } else if ropes is .Some(id) { r.hear(.Missions { what: .Wish(.Workbench(id)) }) }
         r.has_page("reef")
-        assert !r.says("Card panel") && r.a.window.card.on.is_none() && r.a.window.has_yard() && r.canvas_at().is_some() && r.web() == "reef ${CANVAS_SLOT + 1}" && !r.a.window.reads.contains(canvas_read("quay"))
+        assert !r.a.window.shows_board_task() && r.a.window.card.on.is_none() && r.a.window.has_yard() && r.canvas_at().is_some() && r.web() == "reef ${CANVAS_SLOT + 1}" && !r.a.window.reads.contains(canvas_read("quay"))
     }
 }
 

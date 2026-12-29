@@ -2,16 +2,14 @@
 /// is the panel's to say, so going back to the board finds it as it was.
 namespace mac
 
-/// Where the user was: a board and its yard are two places, and so are Work and what is open in it.
-@derive(Eq) struct Stood { on: sidebar.On, yard: bool = false, within: Option<Within> = .None }
-/// What of Work was open. `Known` is what Clawban knows about a project.
-@derive(Copy, Eq) enum Within { Open(screens.work.Subject), Known(Option<base.Id<base.of.Board>>) }
+/// Where the user was: a board, its yard, and an open task on it are distinct places.
+@derive(Eq) struct Stood { on: sidebar.On, yard: bool = false, task: Option<screens.work.Subject> = .None }
 
 /// `panel` is the captain's panel's own id.
 fn new_yard(panel: ui.Id) -> screens.yard.Yard { screens.yard.Yard.new(panel.child("yard").child("list").child("all")) }
 
-/// Whether the yard has the window, and not the board. While a card's page is open, the board has it.
-fn Window.has_yard(w: Window) -> bool { w.side.on is .Board(_) && w.page.is_some() && w.panel.in_yard() && !w.panel.covered }
+/// Whether the yard has the window, and not the board. While a card's page or task view is open, the yard makes way.
+fn Window.has_yard(w: Window) -> bool { w.side.on is .Board(_) && w.page.is_some() && w.panel.in_yard() && !w.panel.covered && !w.shows_board_task() }
 
 /// Whether there is one to open: a captain has to be on the board.
 fn Window.may_have_yard(w: Window) -> bool { w.side.on is .Board(_) && w.page.is_some() && w.panel.has_captain() }
@@ -33,30 +31,25 @@ fn Window.yard_moves(mut w: Window, to: Option<base.Id<base.of.Board>>) -> bool 
 
 /// The place the user is at now, or `.None` until the page of a board that would open in the yard says whether it has a captain.
 fn Window.stands(w: Window) -> Option<Stood> {
-    if w.side.on is .Work { return .Some(Stood { on: .Work, within: w.within() }) }
     let .Board(id) = w.side.on else { return if w.side.on is .Nothing { .None } else { .Some(Stood { on: w.side.on }) } }
+    if w.work.board_task is .Some(task) { return .Some(Stood { on: w.side.on, yard: false, task: .Some(task) }) }
     let would = if w.on == .Some(id) { w.panel.left.shipping_yard } else { w.to_yard ?? w.panel.in_yard() }
     if would && (w.on != .Some(id) || w.page.is_none()) { return .None }
     .Some(Stood { on: w.side.on, yard: would && w.panel.has_captain() })
 }
 
-priv fn Window.within(w: Window) -> Option<Within> {
-    if w.work.screen.open is .Some(it) { return .Some(.Open(it)) }
-    if w.work.screen.mode == .Known { .Some(.Known(w.work.screen.project)) } else { .None }
-}
-
 /// Back or Forward to it.
 fn Window.returns(mut w: Window, to: Stood) {
     w.side.on = to.on
-    if to.on is .Work { w.work_returns(to.within) }
     w.panel.covered = false
-    if to.on == (if w.on is .Some(id) { sidebar.On.Board(id) } else { .Nothing }) { if w.panel.in_yard() != to.yard { w.panel.toggle_yard() } } else { w.to_yard = .Some(to.yard) }
-}
-
-priv fn Window.work_returns(mut w: Window, to: Option<Within>) {
-    if to is .Some(.Open(it)) { if w.work.screen.open != .Some(it) { w.work.screen.opens(it) }; return }
-    w.work.screen.open = .None
-    if to is .Some(.Known(project)) { w.work.screen.project = project; w.work.screen.mode = .Known } else if w.work.screen.mode == .Known { w.work.screen.mode = .List }
+    if to.on is .Board(id) {
+        w.panel_comes(.Some(id))
+        if to.task is .Some(task) { w.open_board_task(task) } else { w.close_board_task() }
+        if w.panel.in_yard() != to.yard { w.panel.toggle_yard() }
+    } else {
+        w.to_yard = .Some(to.yard)
+        if to.on is .Memory(id) { w.memory.shows(.Some(id)) }
+    }
 }
 
 /// After each message, once the pages of the board are there. `show_bench` comes after it.
@@ -85,10 +78,12 @@ fn Window.shows_board(mut w: Window) {
     w.panel.show_place(.Cards)
 }
 
-/// The button for it. From under a card's page the yard comes out as it was.
+/// The button for it. From under a card's page or task view the yard comes out as it was.
 fn Window.turn_yard(mut w: Window) {
     if !w.panel.has_captain() { return }
-    if std.mem.replace(mut w.panel.covered, false) && w.panel.in_yard() { return }
+    let was_task = w.shows_board_task()
+    if was_task { w.close_board_task() }
+    if (was_task || std.mem.replace(mut w.panel.covered, false)) && w.panel.in_yard() { return }
     w.panel.toggle_yard()
 }
 

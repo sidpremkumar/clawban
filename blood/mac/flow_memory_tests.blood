@@ -28,13 +28,12 @@ fn Rig.settles_memory(mut r: Rig, mut known: Vec<data.Read>) -> bool needs { dat
 }
 
 /// The Harbour's memory is open, and the Garden has the same repository.
-priv fn knowing() -> Rig needs { std.test.Asserts } {
+priv fn knowing() -> Rig {
     let (r, f) = (working(), samples.flow())
     for board in [samples.pier(), samples.beds_board()] { r.brings(.Board(board), .Board(samples.on_repo(board))) }
     for page in f.memory { r.brings(.Memory(page.board), .Own(.Memory(page.clone()))) }
-    r.press("Project")
-    r.press("Harbour")
-    r.press("What Clawban Knows")
+    r.a.window.shows_memory(samples.pier())
+    r.hear(.Front { is: true })
     r
 }
 
@@ -127,8 +126,8 @@ test "a memory leads to what it comes from, and the packs lead to Settings" {
     let r = knowing()
     r.press("Your answer to “Which bell rings at dawn?”")
     assert r.a.window.side.on == .Board(samples.pier())
-    // The crane's run, the default of the beds, and Workshop.
-    let places: [(screens.memory.In, sidebar.On); 3] = [(.Open { id: "m-46" }, .Work), (.Open { id: "m-32" }, .Work), (.Workshop, .Workshop)]
+    // The crane's run (Harbour card), the default of the beds (Garden mission), and Workshop.
+    let places: [(screens.memory.In, sidebar.On); 3] = [(.Open { id: "m-46" }, .Board(samples.pier())), (.Open { id: "m-32" }, .Board(samples.pier())), (.Workshop, .Workshop)]
     for (what, side) in places {
         let a = knowing()
         a.hear(.Memory { what: what.clone() })

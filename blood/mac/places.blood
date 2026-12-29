@@ -183,8 +183,13 @@ fn Window.arrive(mut w: Window) -> Option<kit.Toast> {
         if w.has(id) {
             w.side.on = .Board(id)
             w.panel_comes(.Some(id))
-            match std.mem.replace(mut w.part, .None) { .Some(.Tab(tab)) => w.panel.open(tab), .Some(.Agent(card)) => w.panel.open_agent(card), .Some(.Working) => w.cards.screen.wants_working = true, .Some(.Turn) | .None => {} }
-            if std.mem.replace(mut w.card.next, .None) is .Some(card) { w.open_card(card) }
+            match std.mem.replace(mut w.part, .None) {
+                .Some(.Tab(tab)) => { w.close_board_task(); w.panel.open(tab) }
+                .Some(.Agent(card)) => { w.close_board_task(); w.panel.open_agent(card) }
+                .Some(.Working) => { w.close_board_task(); w.cards.screen.wants_working = true }
+                .Some(.Turn) | .None => {}
+            }
+            if std.mem.replace(mut w.card.next, .None) is .Some(card) { w.open_board_task(.Card(card)) }
         } else {
             w.heads(.None)
             says = .Some(gone_place())

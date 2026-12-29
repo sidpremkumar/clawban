@@ -129,9 +129,20 @@ priv fn Mac.heed_pages(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
+/// The board page for the open card details drawer: the active board's page, or the Still Going board's page on Home.
+priv fn Window.card_board_page(w: Window, card: base.Id<base.of.Card>) -> Option<(data.BoardPage, u64)> {
+    if w.page is .Some(bp) { return .Some(bp.clone()) }
+    if w.shows_home_task() && w.home.screen.picked_going is .Some(bid) && w.home.graph.board_page(bid) is .Some(bp) {
+        if bp.cards.any({ c => c.id == card }) || w.card.page_of(card) is .Some((cp, _)) && cp.card.board_id == bid {
+            return .Some((bp, w.revision))
+        }
+    }
+    .None
+}
+
 /// The question before a card is deleted, from its page's menu and from the board's.
 fn Mac.asks_delete(mut a: Mac, card: base.Id<base.of.Card>, mut cmds: ui.Cmds<Msg>) {
-    let .Some((page, _)) = a.window.page else { return }
+    let .Some((page, _)) = a.window.card_board_page(card) else { return }
     let .Some(row) = page.cards.find({ c => c.id == card }) else { return }
     let archives = page.board.linear.is_some() && row.linear_sync != .OnlyHere
     a.window.card.deleting = .Some(Doomed { card, title: row.title.clone(), issue: if archives { row.issue.clone() } else { .None }, works: row.agent is .Some(status) && status.is_active() })
@@ -140,7 +151,12 @@ fn Mac.asks_delete(mut a: Mac, card: base.Id<base.of.Card>, mut cmds: ui.Cmds<Ms
 
 priv fn Mac.deletes(mut a: Mac, yes: bool, mut cmds: ui.Cmds<Msg>) {
     let .Some(it) = std.mem.replace(mut a.window.card.deleting, .None) else { return }
-    if yes { a.window.act(.Card(.Delete { card: it.card })) }
+    if yes {
+        a.window.act(.Card(.Delete { card: it.card }))
+        if a.window.work.board_task == .Some(.Card(it.card)) { a.window.close_board_task() }
+        if a.window.home.task == .Some(.Card(it.card)) { a.window.close_home_task() }
+        if a.window.card.on == .Some(it.card) { a.window.close_card(true) }
+    }
     if a.window.card.on.is_some() { a.ask_page(mut cmds) { mut s, mut asked => s.to_menu(mut asked) } } else { a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.take_keys(mut asked) } }
 }
 
@@ -171,10 +187,23 @@ fn Window.heed_page(mut w: Window, out: screens.card.Out) {
         // Its address, like that of a page an agent named, comes from outside: nothing but a web address opens.
         .OpenIssue { url, .. } | .Page { url } | .Pull { url } => w.open_web(url)
         .Show(card) => {
-            w.open_card(card)
-            w.cards.find = .Some(card)
+            if w.shows_home_task() && w.home.screen.picked_going is .Some(bid) {
+                w.open_home_task(bid, .Card(card))
+                w.open_card(card)
+            } else if w.shows_board_task() {
+                w.open_board_task(.Card(card))
+                w.open_card(card)
+            } else {
+                w.open_card(card)
+                w.cards.find = .Some(card)
+            }
         }
-        .Chat(card) => w.panel.open_agent(card)
+        .Chat(card) => if w.shows_home_task() {
+            w.close_card()
+        } else {
+            w.close_board_task()
+            w.panel.open_agent(card)
+        }
         .App { card, .. } => w.show_app(card)
         .TakeOver { card, .. } => w.start_take_over(card, false)
         .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })
@@ -207,7 +236,7 @@ fn Window.wants_sheet(mut w: Window, which: screens.card.SheetFor, card: base.Id
 }
 
 priv fn Mac.open_sheet(mut a: Mac, which: screens.card.SheetFor, card: base.Id<base.of.Card>, mut cmds: ui.Cmds<Msg>) {
-    let (.Some((page, _)), .Some((board, _))) = (a.window.card.page_of(card), a.window.page.clone()) else { return }
+    let (.Some((page, _)), .Some((board, _))) = (a.window.card.page_of(card), a.window.card_board_page(card)) else { return }
     if page.card.board_id != board.board.id { return }
     a.ask_sheets(mut cmds) { mut s, mut asked => s.open(which, page, board, mut asked) }
 }
@@ -274,7 +303,11 @@ fn Mac.card_came(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
         }
     } else if came is .Unread { it } {
         if a.window.card.sheet is .Some((_, card)) && read == .Card(card) { a.window.card.sheet = .None }
-        if a.window.card.on is .Some(card) && read == .Card(card) && it.why.kind == .Gone { a.window.close_card(true) }
+        if a.window.card.on is .Some(card) && read == .Card(card) && it.why.kind == .Gone {
+            a.window.close_card(true)
+            if a.window.work.board_task == .Some(.Card(card)) { a.window.close_board_task() }
+            if a.window.home.task == .Some(.Card(card)) { a.window.close_home_task() }
+        }
     }
     if !a.window.card.asks.contains(read) { return }
     a.window.card.asks.retain { one => one != read }
@@ -292,8 +325,9 @@ fn Mac.card_came(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
 fn Mac.show_page(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     // Somebody opened the panel, or another board is on show.
     if a.window.card.on.is_some() && !a.window.panel.covered { a.window.close_card() }
+    if a.window.card.on.is_some() && a.window.side.on is .Home && !a.window.shows_home_task() { a.window.close_card() }
     if a.window.card.sheet is .Some((which, card)) {
-        if a.window.cards.screen.on_show().is_none() { a.window.card.sheet = .None }
+        if a.window.cards.screen.on_show().is_none() && !a.window.shows_home_task() { a.window.card.sheet = .None }
         else if a.window.card.page_of(card).is_some() {
             a.window.card.sheet = .None
             // Not over a sheet that opened while its card was read.
@@ -303,13 +337,17 @@ fn Mac.show_page(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     a.window.card.screen.now = a.window.side.now
     a.window.card.screen.zone = a.window.cards.zone
     a.window.card.sheets.now = a.window.side.now
-    if a.window.card.page is .Some((page, revision)) && a.window.page is .Some((board, of_board)) {
+    if a.window.card.page is .Some((page, revision)) && a.window.card_board_page(page.card.id) is .Some((board, of_board)) {
         let is_new = a.window.card.seen != .Some((revision, of_board))
         // It moved to another board, and there it can be found.
         if page.card.board_id != board.board.id { if a.window.goal.is_none() { a.window.close_card() } } else if a.open {
             if is_new || a.window.card.themed != a.window.cards.themed {
                 a.window.card.themed = a.window.cards.themed
-                a.window.card.screen.colors = [(base.Id.parse<base.of.Column>(c.id) ?? page.card.column_id, c.color) for c in a.window.cards.screen.board.cols]
+                a.window.card.screen.colors = if a.window.page.is_some() {
+                    [(base.Id.parse<base.of.Column>(c.id) ?? page.card.column_id, c.color) for c in a.window.cards.screen.board.cols]
+                } else {
+                    [(c.value.id, screens.theme.role_colour(c.value.role, a.window.cards.look, a.theme)) for c in board.board.columns]
+                }
             }
             if is_new {
                 a.window.card.seen = .Some((revision, of_board))

@@ -20,9 +20,10 @@ priv fn with_card(requests: Vec<data.Request> = []) -> Rig {
     let _ = r.commands()
     r
 }
-/// As by a click on it.
+/// Opens a card's Work-like view and its Card details drawer beside it.
 fn Rig.opens_card(mut r: Rig, n: u64) {
-    r.a.window.cards.screen.outs.push(.Go(.Card(number(n))))
+    r.a.window.open_board_task(.Card(number(n)))
+    r.a.window.open_card(number(n))
     r.hear(.Minute)
 }
 priv fn Rig.does_page(mut r: Rig, move what: screens.card.In) { r.hear(.Card { what: .Page { what: move what } }) }
@@ -39,35 +40,39 @@ priv fn Rig.answers_page(mut r: Rig, text: str) {
     r.does_page(.Form { ask: "k", what: if text == "" { .Send } else { .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } } } })
 }
 
-test "a click opens a card in the panel's place, another takes it over, and a click beside the columns brings the panel back" {
+test "a click opens a card in the full-pane Work-like view, Card details toggles the inspector drawer, and Back returns to the board" {
     let r = on_board()
     r.hear(.Captain)
     let thread = r.a.window.chats.thread.clone()
     assert r.says("Captain panel") && thread.is_some()
     r.press("group, Paint the pier, To Do, 2 of 2")
-    assert r.says("Card panel") && r.says("Opening the card") && !r.says("Captain panel")
+    assert r.a.window.shows_board_task() && r.says("Back to board") && r.says("Card details") && !r.says("Captain panel")
+    assert r.a.window.chats.thread is .None && r.a.window.panel.left.open
+    // Card details is one click away from the Work-like view.
+    r.press("Card details")
+    assert r.says("Card panel") && r.says("Opening the card")
     r.card(page_of(21, "Paint the pier"))
-    // Its chat isn't read or seen under the page, and the board has what the page leaves.
-    assert r.says("Card: Paint the pier") && r.a.window.chats.thread is .None && r.a.window.panel.left.open
-    r.press("group, Rotate the lamps, To Do, 1 of 2, Agent working")
-    r.card(page_of(9, "Rotate the lamps"))
-    assert r.says("Card: Rotate the lamps") && !r.says("Card: Paint the pier") && r.reads_card() == [data.Read.Card(number(9))]
-    let .Some(all) = r.w.rect_of(r.a.window.cards.screen.board.at) else { assert false; return }
-    r.click_at(all.x + 40.0, all.y + all.h - 3.0)
-    assert !r.says("Card panel") && r.says("Captain panel") && r.a.window.chats.thread == thread && r.reads_card().is_empty()
-    // From an agent's chat in the panel, its card opens over that.
+    assert r.says("Card: Paint the pier") && r.reads_card() == [data.Read.Card(number(21))]
+    // Closing Card details keeps the Work-like view open; Back returns to the board and Captain panel.
+    r.press("Close panel")
+    assert !r.says("Card panel") && r.a.window.shows_board_task()
+    r.press("Back to board")
+    assert !r.a.window.shows_board_task() && r.says("Captain panel") && r.a.window.chats.thread == thread && r.reads_card().is_empty()
+    // From an agent's chat in the panel, ShowCard opens the card's Work-like view.
     r.a.window.panel.outs.push(.ShowCard(number(21)))
     r.hear(.Minute)
-    assert r.says("Card panel") && r.reads_card() == [data.Read.Card(number(21))]
-    r.press("Close panel")
-    // The button for the panel shows it from under the page, and never hides it then.
+    assert r.a.window.shows_board_task() && r.reads_card() == [data.Read.Card(number(21))]
+    r.press("Back to board")
+    // Clicking Captain closes the card view and brings the Captain panel back.
     r.press("group, Paint the pier, To Do, 2 of 2")
+    r.press("Card details")
     r.hear(.Captain)
-    assert !r.says("Card panel") && r.says("Captain panel")
-    // Its own button closes the page too, also before the card is there.
+    assert !r.says("Card panel") && !r.a.window.shows_board_task() && r.says("Captain panel")
+    // Close panel closes Card details even before its page arrives.
     r.press("group, Paint the pier, To Do, 2 of 2")
+    r.press("Card details")
     r.press("Close panel")
-    assert !r.says("Card panel") && r.says("Captain panel")
+    assert !r.says("Card panel") && r.a.window.shows_board_task()
 }
 
 test "a card's page takes the columns' colors of the look that is on, also when it changes under the page" {
@@ -157,14 +162,17 @@ test "a secret half typed on a card's page is gone with the page, the window and
 test "a link opens its card, also one that is open, and a card that is gone or on another board closes" {
     let r = with_card()
     r.does_page(.Close)
+    r.press("Back to board")
     let url = "clawban://card/${number<base.of.Card>(21).text()}"
     r.hear(.Link { url: url.clone() })
     r.card(page_of(21, "Paint the pier"))
     r.shows(harbour())
-    assert r.says("Card: Paint the pier")
+    assert r.a.window.work.board_task == .Some(.Card(number(21))) && r.says("Paint the pier")
     // The engine doesn't read it again for that.
     r.hear(.Link { url: url.clone() })
-    assert r.a.window.goal is .None && r.says("Card: Paint the pier")
+    assert r.a.window.goal is .None && r.a.window.work.board_task == .Some(.Card(number(21)))
+    r.press("Card details")
+    assert r.says("Card: Paint the pier")
     let away = page_of(21, "Paint the pier")
     away.card.board_id = number(2)
     r.card(away)

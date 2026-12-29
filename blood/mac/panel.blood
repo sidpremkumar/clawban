@@ -19,6 +19,7 @@ fn Window.panel_comes(mut w: Window, on: Option<base.Id<base.of.Board>>) {
     if on is .Some(board) { w.lets_go_of(board) }
     let yard = w.yard_moves(on)
     w.on = on
+    w.close_board_task()
     if w.card.on.is_some() { w.close_card() }
     w.page = .None
     w.missions.page = .None
@@ -47,7 +48,7 @@ fn Window.show_panel(mut w: Window) {
     w.panel.lost = w.chats.lost.clone()
     if w.page is .Some((page, revision)) {
         w.panel.show(page, revision)
-        if w.panel.talk() is .Some(thread) {
+        if !w.shows_board_task() && w.panel.talk() is .Some(thread) {
             who = (.Some(thread.clone()), "Captain", "The captain")
             let (runs_in, is_card) = (runtime_of(page.board.captain), false)
             place = "captain ${page.board.id.text()}"
@@ -183,7 +184,7 @@ fn Window.heed_panel(mut w: Window) {
             // The user sees now what it finished with.
             .Opened(card) => if w.rows_of(card).any({ one => one.finished_at.is_some() }) { w.sees(card) }
             .ShowCard(card) => {
-                w.open_card(card)
+                w.open_board_task(.Card(card))
                 w.cards.find = .Some(card)
             }
             .Mission(id) => {
@@ -229,7 +230,7 @@ fn Window.forget_boards(mut w: Window, now: [data.BoardRow]) {
 /// What has the board's place, beside the captain's panel. `.None` while the chat or the Shipping Yard has all the room.
 fn Window.beside(w: Window) -> Option<screens.captain.Place> { if w.page.is_none() { .Some(.Cards) } else if w.has_yard() { .None } else { w.panel.beside() } }
 /// Whether the board's cards are on show.
-fn Window.has_cards(w: Window) -> bool { w.beside() == .Some(.Cards) && !w.on_queue() }
+fn Window.has_cards(w: Window) -> bool { w.beside() == .Some(.Cards) && !w.on_queue() && !w.shows_board_task() }
 
 fn place_id() -> ui.Id { ui.key("mac").child("screens").child("rest").child("middle").child("place") }
 

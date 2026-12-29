@@ -1,4 +1,5 @@
-/// Work in the window, on `samples.flow()`: its pages are read while it shows, what is done there goes to the engine, and drafts live on.
+/// The Work-like task and mission view in the window (opened on a board or from Home's graph):
+/// its pages are read only while open, what is done there goes to the engine, and drafts live on.
 namespace mac
 
 priv fn Rig.gets_work(mut r: Rig, f: samples.Flow) {
@@ -8,7 +9,9 @@ priv fn Rig.gets_work(mut r: Rig, f: samples.Flow) {
     r.brings(.Missions(samples.beds_board()), .Missions(f.missions.clone()))
     r.brings(.Journal, .Own(.Journal(f.journal.clone())))
 }
-fn working() -> Rig needs { std.test.Asserts } {
+
+/// Home with `samples.flow()` loaded (used by command, memory, and try-it tests).
+fn working() -> Rig {
     let r = home_rig()
     r.size = ui.Size { w: 1280.0, h: 1600.0 }
     r.w = ui.Scene.open<Msg>(8192, 1280.0, 1600.0)
@@ -16,23 +19,47 @@ fn working() -> Rig needs { std.test.Asserts } {
     r.came(.Joined)
     r.hear(.Now { at: samples.FLOW_NOW, zone: base.Span.minutes(0) })
     r.gets_work(samples.flow())
-    r.press("Work, ")
     let _ = r.commands()
     r
 }
 priv fn Rig.orders_of(mut r: Rig) -> Vec<data.Command> { [one.1.clone() for one in r.commands()] }
 
-test "Work shows every project's work, and its pages are read only while it is there" {
+test "clicking a card on a board opens the full-pane Work-like view, Card details toggles beside it, and Back returns to the board" {
     let r = working()
-    for words in ["Needs you", "Moor the ferry", "Water the beds by themselves", "In progress", "Rotate the lamps", "All projects"] { assert r.says(words) }
-    assert r.a.window.reads.contains(.Board(samples.pier())) && r.a.window.reads.contains(.Missions(samples.pier()))
-    r.press("Home, ")
-    assert !r.a.window.reads.contains(.Missions(samples.pier()))
+    let page = samples.board()
+    page.board.id = samples.pier()
+    page.board.columns = [json.keep(data.Column { id: samples.id(8), name: "On the quay", role: .Todo }), json.keep(data.Column { id: samples.id(7), name: "At sea", role: .InProgress })]
+    r.press("Harbour, ")
+    r.brings(.Board(samples.pier()), .Board(page.clone()))
+    let card_id = samples.id<base.of.Card>(30)
+    assert r.says("Count the ropes") && !r.a.window.shows_board_task()
+
+    // Clicking the card on the board opens the full-pane Work-like view (with Chat + Result/Plan/Changes + Card details button).
+    r.a.window.cards.screen.outs.push(.Go(.Card(card_id)))
+    r.hear(.Minute)
+    assert r.a.window.side.on == .Board(samples.pier()) && r.a.window.shows_board_task()
+    assert r.a.window.reads.contains(.Card(card_id)) && r.says("Back to board") && r.says("Card details") && r.says("Result") && r.says("Plan") && r.says("Changes")
+
+    // Clicking Card details opens the Card inspector drawer beside the Work-like view.
+    let cpage = data.CardPage {
+        card: data.Card { id: card_id, board_id: samples.pier(), column_id: samples.id(8), created_at: samples.FLOW_NOW, updated_at: samples.FLOW_NOW, title: "Count the ropes", sort_order: json.Order {} }
+        row: page.cards[0].clone()
+    }
+    r.brings(.Card(card_id), .Card(cpage))
+    r.press("Card details")
+    assert r.a.window.card.on == .Some(card_id) && r.says("Card: Count the ropes") && r.a.window.shows_board_task()
+
+    // Closing Card details keeps the Work-like view open; pressing Back returns to the board columns.
+    r.press("Close panel")
+    assert r.a.window.card.on.is_none() && r.a.window.shows_board_task()
+    r.press("Back to board")
+    assert !r.a.window.shows_board_task() && r.a.window.has_cards() && r.says("On the quay") && !r.a.window.reads.contains(.Card(card_id))
 }
 
-test "a mission is approved on its page in Work, and Escape goes back to the list" {
+test "a mission is approved on its Work-like page over its board, and Escape goes back to the board" {
     let r = working()
-    r.press("Water the beds by themselves")
+    r.a.window.open_subject_on_board(samples.beds_board(), .Mission { board: samples.beds_board(), mission: samples.id(0xE3) })
+    r.hear(.Minute)
     assert r.says("To: Water the beds by themselves · rev 1") && r.says("Plan, rev 1")
     r.press("Approve plan")
     let sent = r.commands()
@@ -40,10 +67,10 @@ test "a mission is approved on its page in Work, and Escape goes back to the lis
     r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "The plan changed.", quoted: "" }) })
     assert r.says("The plan changed.")
     r.presses_key(.Escape)
-    assert r.a.window.work.screen.open.is_none() && r.says("Moor the ferry") && r.a.window.side.on is .Work
+    assert !r.a.window.shows_board_task() && r.a.window.side.on == .Board(samples.beds_board())
 }
 
-test "a mission in Work opens on its workbench, its home" {
+test "a mission in the Work-like view opens on its workbench, its home" {
     let r = in_yard()
     r.turns()
     let page = samples.missions()
@@ -65,84 +92,32 @@ test "a mission in Work opens on its workbench, its home" {
 
 test "what is typed about a mission is there again after a look elsewhere and after a new start of the app" {
     let r = working()
-    r.press("Water the beds by themselves")
+    let subj: screens.work.Subject = .Mission { board: samples.beds_board(), mission: samples.id(0xE3) }
+    r.a.window.open_subject_on_board(samples.beds_board(), subj)
+    r.hear(.Minute)
     r.hear(.Work { what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Only the roses" } } } })
     r.press("Home, ")
-    r.press("Work, ")
-    assert r.a.window.work.screen.open.is_none()
-    r.press("Water the beds by themselves")
+    r.a.window.open_subject_on_board(samples.beds_board(), subj)
+    r.hear(.Minute)
     assert r.says("Only the roses")
     let kept = r.a.window.work.screen.unsent()
     let again = working()
     again.a.window.work.screen.bring_back(kept)
-    again.press("Water the beds by themselves")
+    again.a.window.open_subject_on_board(samples.beds_board(), subj)
+    again.hear(.Minute)
     assert again.says("Only the roses")
     again.press("Send")
     let sent = again.orders_of()
     assert sent.len() == 1 && sent[0] is .Crew(.Tell { text, .. }) && text == "Only the roses"
 }
 
-test "Columns shows the first project's own columns, and a card moved there is the board's own move" {
-    let r = working()
-    let page = samples.board()
-    page.board.id = samples.pier()
-    page.board.columns = [json.keep(data.Column { id: samples.id(8), name: "On the quay", role: .Todo }), json.keep(data.Column { id: samples.id(7), name: "At sea", role: .InProgress })]
-    r.brings(.Board(samples.pier()), .Board(page))
-    r.press("Columns")
-    assert r.says("On the quay") && r.says("At sea") && r.says("Count the ropes")
-    // The number of the board's Inbox is there too, as in the sidebar.
-    let waits = r.a.window.work.screen.needs.on(samples.pier()).to_u64()
-    assert waits > 0 && r.a.window.work.screen.columns.inbox == waits
-    r.hear(.Work { what: .Board { what: .Board(.Picked { id: samples.id<base.of.Card>(30).text(), what: .MoveTo { column: samples.id<base.of.Column>(7).text() } }) } })
-    let sent = r.orders_of()
-    assert sent.len() == 1 && sent[0] is .Card(.Move { card, column, .. }) && card == samples.id(30) && column == samples.id(7)
-    r.press("List")
-    assert r.says("Water the beds by themselves") && r.says("Count the ropes")
-}
-
-test "a name that is typed in Work's columns is kept when the app quits" {
-    let r = working()
-    let page = samples.board()
-    page.board.id = samples.pier()
-    page.board.columns = [json.keep(data.Column { id: samples.id(8), name: "On the quay", role: .Todo }), json.keep(data.Column { id: samples.id(7), name: "At sea", role: .InProgress })]
-    r.brings(.Board(samples.pier()), .Board(page))
-    r.press("Columns")
-    r.hear(.Work { what: .Board { what: .Board(.Rename { on: .Header { col: 1 } }) } })
-    r.hear(.Work { what: .Board { what: .Board(.Field { what: types("Far ") }) } })
-    assert r.orders_of().is_empty()
-    r.hear(.Quit)
-    let sent = r.orders_of()
-    assert sent.len() == 1 && sent[0] is .Board(.EditColumn { board, column, edit: .Name(name) }) && board == samples.pier() && column == samples.id(7) && name == "Far At sea"
-}
-
-test "a project's work leads to what Clawban knows of it" {
-    let r = working()
-    assert !r.says("What Clawban Knows")
-    r.press("Project")
-    r.press("Harbour")
-    assert r.a.window.work.screen.project == .Some(samples.pier())
-    r.press("What Clawban Knows")
-    assert r.a.window.work.screen.shows_known() && r.a.window.side.on is .Work
-    r.press("List")
-    assert !r.a.window.work.screen.shows_known() && r.says("Moor the ferry") && !r.says("Water the beds by themselves")
-}
-
 test "a narrow window shows the chat or the details of a task, and a wide one both" {
     let r = working()
-    r.press("Water the beds by themselves")
+    r.a.window.open_subject_on_board(samples.beds_board(), .Mission { board: samples.beds_board(), mission: samples.id(0xE3) })
+    r.hear(.Minute)
     assert r.says("To: Water the beds by themselves") && r.says("Plan, rev 1")
     r.sized(960.0, 900.0)
     assert r.says("To: Water the beds by themselves") && !r.says("Plan, rev 1")
     r.press("Details")
     assert !r.says("To: Water the beds by themselves") && r.says("Plan, rev 1")
-}
-
-test "the Inbox over Work's columns opens the board's Inbox" {
-    let r = working()
-    let page = samples.board()
-    page.board.id = samples.pier()
-    r.brings(.Board(samples.pier()), .Board(page))
-    r.press("Columns")
-    r.a.window.heed_column(.Go(.Inbox))
-    assert r.a.window.goal == .Some(.Board(samples.pier())) && r.a.window.part == .Some(.Tab(.Inbox))
 }

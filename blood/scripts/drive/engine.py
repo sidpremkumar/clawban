@@ -518,6 +518,9 @@ def page(read, more=()):
     if "Card" in read:
         row = next((c for c in cards if c["id"] == read["Card"]), None)
         return row and of("Card", card_page(row))
+    if isinstance(read, dict) and "Search" in read:
+        q = (read["Search"] or "").lower()
+        return of("Search", {"boards": [], "cards": [c for c in cards if c.get("agent") and (not q or q in c["title"].lower())], "plain": []})
     if "Canvases" in read: return of("Canvases", {"canvases": [{"canvas": c} for c in (CANVASES if read["Canvases"]["board"] == board_id(1) else CANVASES[2:])] if MISSIONS else []})
     if "Canvas" in read:
         one = next((c for c in CANVASES if c["id"] == read["Canvas"]["canvas"]), None)

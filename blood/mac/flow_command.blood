@@ -106,11 +106,8 @@ fn Window.show_usage(mut w: Window) {
 fn Window.here(w: Window) -> Option<base.Id<base.of.Board>> {
     match w.side.on {
         .Board(id) => .Some(id)
-        .Work => match w.work.screen.open {
-            .Some(.Mission { board, .. }) => .Some(board)
-            .Some(.Card(id)) => w.board_of(id)
-            .None => w.work.screen.project
-        }
+        .Memory(id) => .Some(id)
+        .Home => if w.home.screen.shows_going() { w.home.screen.picked_going } else { .None }
         .Workshop => if w.workshop.return_ctx.before is .Board(id) { .Some(id) } else { .None }
         _ => .None
     }
@@ -118,6 +115,7 @@ fn Window.here(w: Window) -> Option<base.Id<base.of.Board>> {
 
 /// The project of a task, as far as a page is here that has it.
 priv fn Window.board_of(w: Window, card: base.Id<base.of.Card>) -> Option<base.Id<base.of.Board>> {
+    if w.boards.agents.find({ row => row.id == card }) is .Some(row) { return .Some(row.board) }
     for one in w.jump_context().cards { if one.card_id == card { return .Some(one.board_id) } }
     for page in w.command.bar.known.pages { if page.cards.any({ row => row.id == card }) { return .Some(page.board.id) } }
     .None
@@ -148,6 +146,7 @@ priv fn place_of(it: screens.workshop.JumpAction, n: u64) -> (screens.command.Le
     match it {
         .GoBoard { id } => (.Place(.Project(id)), false)
         .GoWorkshop => (.Place(.Workshop), false)
+        .OpenMission { board_id, mission_id } => (.Place(.Mission { board: board_id, mission: mission_id }), false)
         .OpenAgent { card_id, .. } => (.Place(.Task(card_id, .Chat)), true)
         .TakeOverCard { card_id, compare_base: false, .. } => (.Place(.Live(card_id, "")), true)
         _ => (.Own(n), false)
@@ -209,10 +208,13 @@ fn Mac.goes(mut a: Mac, place: screens.command.FlowPlace, mut cmds: ui.Cmds<Msg>
             a.window.home.explicit_open = true
             a.window.home.screen.open_catchup(win, board)
         }
-        .Work(.All) => { a.window.side.on = .Work; a.window.land_on(.Work) }
-        .Work(.Mission { board, mission }) => a.window.shows_work(.Some(.Mission { board, mission }))
+        .Mission { board, mission } => a.window.open_subject_on_board(board, .Mission { board, mission })
         .Project(id) => a.on_side(.Go(.Board(id)), mut cmds)
-        .Task(id, .Task) => a.window.shows_work(.Some(.Card(id)))
+        .Task(id, .Task) => if a.window.board_of(id) is .Some(board) && a.window.has(board) {
+            a.window.open_subject_on_board(board, .Card(id))
+        } else {
+            a.window.heads(.Some(.Card(id)))
+        }
         .Task(id, .Chat) => a.window.heads(.Some(.Card(id)), .Some(.Agent(id)))
         .Live(id, path) => {
             a.window.heads(.None)
@@ -237,8 +239,8 @@ fn Mac.navigate(mut a: Mac, target: data.NavigateTarget, mut cmds: ui.Cmds<Msg>)
         .Home => a.goes(.Home, mut cmds)
         .Work { board, card } => {
             if card is .Some(id) { a.goes(.Task(id, .Task), mut cmds) }
-            else if board is .Some(id) { a.goes(.Work(.All), mut cmds); a.window.work.screen.project = .Some(id) }
-            else { a.goes(.Work(.All), mut cmds) }
+            else if board is .Some(id) { a.goes(.Project(id), mut cmds) }
+            else { a.goes(.Home, mut cmds) }
         }
         .Reviews { pr } => a.goes(.Reviews(pr.clone()), mut cmds)
         .Workshop { repo, world } => {
@@ -256,19 +258,10 @@ fn Mac.navigate(mut a: Mac, target: data.NavigateTarget, mut cmds: ui.Cmds<Msg>)
         }
         .Memory { board } => {
             let pick: Option<base.Id<base.of.Board>> = if board.is_some() { board } else if a.window.here() is .Some(id) { .Some(id) } else if a.window.boards.boards.find({ b => !b.completed && b.review.is_none() }) is .Some(first) { .Some(first.id) } else { .None }
-            if pick is .Some(id) { a.goes(.Memory(id), mut cmds) } else { a.goes(.Work(.All), mut cmds) }
+            if pick is .Some(id) { a.goes(.Memory(id), mut cmds) } else { a.goes(.Home, mut cmds) }
         }
         .Settings { section } => a.goes(.Setting(section.clone() ?? ""), mut cmds)
     }
-}
-
-/// Work, with this of it open or the list of all.
-priv fn Window.shows_work(mut w: Window, what: Option<screens.work.Subject>) {
-    w.heads(.None)
-    w.side.on = .Work
-    if what is .Some(it) { return w.work.screen.opens(it) }
-    w.work.screen.open = .None
-    w.work.screen.mode = .List
 }
 
 /// Whoever came to an app from no board goes back to where they were, and not to the board of the task.
@@ -313,9 +306,9 @@ fn Window.rests(w: Window) -> screens.command.Rests {
     if w.side.on is .Workshop || w.tryit.full { return .Away }
     if w.diagnosing.is_open() { return .Bar }
     let writes = match w.side.on {
-        .Work => w.work.screen.open.is_some()
+        .Home => w.shows_home_task() || w.home_talk().is_some()
         .Pulls => !w.pulls.page.is_empty()
-        .Board(_) => w.page.is_some() && (w.panel.is_on() || w.beside() == .Some(.Inbox) || w.card.on.is_some() || w.on_queue() && !w.pulls.page.is_empty())
+        .Board(_) => w.shows_board_task() || w.page.is_some() && (w.panel.is_on() || w.beside() == .Some(.Inbox) || w.card.on.is_some() || w.on_queue() && !w.pulls.page.is_empty())
         _ => false
     }
     if writes { .Pill } else { .Bar }
