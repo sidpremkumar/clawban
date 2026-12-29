@@ -62,14 +62,18 @@ fn Mac.heed_work(mut a: Mac, msg: Msg, mut cmds: ui.Cmds<Msg>) {
             .Try(act) => a.on_tryit(act)
         }
     }
-    for out in std.mem.replace(mut a.window.work.screen.pages.outs, []) { if out is .Follow { url } { a.window.press_link(url) } }
+    a.window.work.screen.pages.on_board(a.window.work.screen.open_board(), a.window.side.now, a.window.cards.zone)
+    let work_outs = std.mem.replace(mut a.window.work.screen.pages.outs, [])
+    a.window.work.screen.pages.outs = a.window.heed_page_outs(work_outs)
     a.window.heed_columns()
 }
 
 /// The app quits: a name that is typed in a column is kept.
 fn Mac.puts_down_columns(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     a.ask_columns(mut cmds) { mut s, mut asked => s.put_down(mut asked) }
-    for out in std.mem.replace(mut a.window.work.screen.pages.outs, []) { if out is .Follow { url } { a.window.press_link(url) } }
+    a.window.work.screen.pages.on_board(a.window.work.screen.open_board(), a.window.side.now, a.window.cards.zone)
+    let work_outs = std.mem.replace(mut a.window.work.screen.pages.outs, [])
+    a.window.work.screen.pages.outs = a.window.heed_page_outs(work_outs)
     a.window.heed_columns()
 }
 

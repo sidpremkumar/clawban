@@ -67,7 +67,11 @@ fn Phone.heed_pages(mut p: Phone) {
             .Follow { url } => p.follow(url)
             .Tell { slot, name, json } => p.tells.push("$slot\n$name\n$json")
             // The page draws that it found nothing, and why.
-            .Ask { query, minutes } => p.drawn.answered(query, minutes, .Err(data.Refused { why: "The iPhone can't ask Grafana yet." }))
+            .Ask { query, minutes } => {
+                let err = data.Refused { why: "The iPhone can't ask Grafana yet." }
+                p.drawn.answered(query, minutes, .Err(err.clone()))
+                p.bridge.pages.answered(query, minutes, .Err(err))
+            }
             .Again => {
                 p.has_canvas = .None
                 if p.canvas_read() is .Some(read) { p.pages.again(read) }

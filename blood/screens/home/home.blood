@@ -186,8 +186,7 @@ pub struct Home {
     inbox: Vec<data.InboxRow> = []
     missions: Vec<(base.Id<base.of.Board>, Vec<data.MissionRow>)> = []
     /// Loaded mission canvases and failed canvas reads for Home's inline plan approval view.
-    canvases: Vec<data.CanvasPage> = []
-    failed_canvases: Vec<(base.TextId<base.of.Canvas>, str)> = []
+    plan_pages: screens.page.PlanPages = screens.page.PlanPages {}
     /// Embedded plan approval canvas cards (published mission canvas or synthesized stage graph).
     pub pages: screens.page.Cards
     /// Loaded CardPages, PullPages, PR photos, chat transcript photos, board-repo flags/paths, and active Workshop worlds for the inline desk.
@@ -622,7 +621,7 @@ pub fn Home.reads(s: Home) -> Vec<data.Read> {
             let chat_read = data.Read.Chat { thread: thread.clone(), most: 100, before: .None }
             if !out.contains(chat_read) { out.push(chat_read) }
         }
-        if plan_mission_id(item) is .Some(mid) && s.mission_of(mid) is .Some(mrow) {
+        if item.what.plan_mission_id() is .Some(mid) && s.mission_of(mid) is .Some(mrow) {
             if s.wanted_plan_canvas(mrow) is .Some(cid) {
                 if item.board_id is .Some(bid) && !out.contains(.Board(bid)) { out.push(.Board(bid)) }
                 let cread = data.Read.Canvas { canvas: cid, minutes: 0 }
@@ -632,7 +631,7 @@ pub fn Home.reads(s: Home) -> Vec<data.Read> {
     }
     if !s.is_split() && !s.is_open {
         for key in s.need_keys() {
-            if s.item(key) is .Some(item) && plan_mission_id(item) is .Some(mid) && s.mission_of(mid) is .Some(mrow) {
+            if s.item(key) is .Some(item) && item.what.plan_mission_id() is .Some(mid) && s.mission_of(mid) is .Some(mrow) {
                 if s.wanted_plan_canvas(mrow) is .Some(cid) {
                     if item.board_id is .Some(bid) && !out.contains(.Board(bid)) { out.push(.Board(bid)) }
                     let cread = data.Read.Canvas { canvas: cid, minutes: 0 }
@@ -1033,12 +1032,11 @@ pub fn Home.relist(mut s: Home) {
             if !active_pulls.contains(pk) { active_pulls.push(pk) }
         }
         if s.thread_for(item) is .Some(tid) && !active_threads.any({ seen => data.same_thread(seen, tid) }) { active_threads.push(tid) }
-        if plan_mission_id(item) is .Some(mid) && s.mission_of(mid) is .Some(mrow) && mrow.mission.canvas_id is .Some(cid) && !active_canvases.contains(cid) {
+        if item.what.plan_mission_id() is .Some(mid) && s.mission_of(mid) is .Some(mrow) && mrow.mission.canvas_id is .Some(cid) && !active_canvases.contains(cid) {
             active_canvases.push(cid.clone())
         }
     }
-    s.canvases.retain({ cp => active_canvases.contains(cp.canvas.id) })
-    s.failed_canvases.retain({ pair => active_canvases.contains(pair.0) })
+    s.plan_pages.retain(active_canvases)
     s.cards.retain({ cp => active_cards.contains(cp.card.id) })
     s.pulls.retain({ pp => active_pulls.contains(data.pull_key(pp.pull.url)) })
     s.pull_photos.retain({ pp => active_pulls.contains(data.pull_key(pp.url)) })
@@ -1284,7 +1282,7 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
         .PlanPage(card_in) => {
             if card_in.what is .Open {
                 let found = s.needs.items.find({ item =>
-                    is_plan_approval(item) && plan_mission_id(item) is .Some(mid)
+                    item.what.plan_mission_id() is .Some(mid)
                         && s.mission_of(mid) is .Some(mrow) && s.plan_canvas_key(mrow) == .Some(card_in.key.clone())
                 })
                 let target: Option<data.ActionItem> = if found.is_some() { found } else { s.selected_item() }
@@ -1292,11 +1290,7 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
                     s.outs.push(.Show(place_of(item)))
                 }
             } else {
-                if card_in.what is .Again && card_in.key.starts_with("canvas:") {
-                    let cid = base.TextId<base.of.Canvas> { text: card_in.key[7..].clone() }
-                    s.failed_canvases.retain({ pair => pair.0 != cid })
-                }
-                s.pages.on(card_in)
+                s.plan_pages.on(mut s.pages, card_in)
             }
         }
         .Do { key, act } => { s.pending_focus = .None; s.does(key, act) }

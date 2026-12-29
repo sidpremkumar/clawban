@@ -369,11 +369,12 @@ test "a mission plan approval in Bridge shows the shared synthesized plan graph 
     let cid = base.TextId<base.of.Canvas> { text: "beds-bridge" }
     f.missions.missions[0].mission.canvas_id = .Some(cid.clone())
     r.takes(.Missions(f.missions.clone()))
-    assert r.a.s.reads().contains(.Canvas { canvas: cid.clone(), minutes: 0 })
+    assert r.a.s.reads().contains(.Canvas { canvas: cid.clone(), minutes: 0 }) && r.a.s.reads().contains(.Board(board))
     r.takes(.Canvas(data.CanvasPage { canvas: data.Canvas { id: cid.clone(), title: "Bridge blueprint", updated_at: base.Moment { ms: NOW }, version: 1 }, html: "<p>Bridge Canvas</p>" }))
     let pub = r.a.s.pages.web()
     assert pub.len() == 1 && r.a.s.pages.web_html(pub[0].slot).contains("<p>Bridge Canvas</p>")
-    r.a.s.canvas_failed(cid, "missing")
+    assert r.a.s.canvas_failed(cid, "missing")
+    assert !r.a.s.canvas_failed(cid, "missing")
     let fb = r.a.s.pages.web()
     assert fb.len() == 1 && r.a.s.pages.web_html(fb[0].slot).contains("clawban.diagram")
 }

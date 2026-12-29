@@ -447,7 +447,7 @@ priv fn draw_need(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.The
                 v.text("pr-summary", sum.text, t.words(mut v, .Body, .Text))
             }
         }
-        if is_plan_approval(item) && plan_mission_id(item) is .Some(mid) && s.mission_of(mid) is .Some(mrow) {
+        if item.what.plan_mission_id() is .Some(mid) && s.mission_of(mid) is .Some(mrow) {
             let waves = data.plan_wave_count(mrow)
             let is_blocked = item.what is .SendBack { .. } || mrow.verdict == .Some(.Blocked) || mrow.mission.is_blocked()
             if !mrow.stages.is_empty() {

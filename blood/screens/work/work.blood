@@ -71,8 +71,7 @@ pub struct Work {
     inbox: Vec<data.InboxRow> = []
     reads_of: Vec<Read> = []
     missions: Vec<Missions> = []
-    canvases: Vec<data.CanvasPage> = []
-    failed_canvases: Vec<(base.TextId<base.of.Canvas>, str)> = []
+    plan_pages: screens.page.PlanPages = screens.page.PlanPages {}
     card: Option<data.CardPage> = .None
     hooks: Option<data.EffectiveHooks> = .None
     chat: Option<data.ChatPage> = .None
@@ -125,11 +124,9 @@ pub fn Work.reads(s: Work) -> Vec<data.Read> {
         if s.row_of(id) is .Some(row) { out.push(.Hooks { board: row.board, card: .Some(id) }) }
     }
     if s.open is .Some(.Mission { board, .. }) && !out.contains(.Missions(board)) { out.append_move([data.Read.Board(board), .Missions(board)]) }
-    if s.open is .Some(.Mission { .. }) && s.tab == .Plan && s.open_mission() is .Some(row) && row.mission.canvas_id is .Some(cid) {
-        if !s.failed_canvases.any({ pair => pair.0 == cid }) || row.stages.is_empty() {
-            let read = data.Read.Canvas { canvas: cid.clone(), minutes: 0 }
-            if !out.contains(read) { out.push(read) }
-        }
+    if s.open is .Some(.Mission { .. }) && s.tab == .Plan && s.open_mission() is .Some(row) && s.plan_pages.wanted_canvas(row) is .Some(cid) {
+        let read = data.Read.Canvas { canvas: cid, minutes: 0 }
+        if !out.contains(read) { out.push(read) }
     }
     if s.thread() is .Some(thread) { out.push(.Chat { thread, most: MOST_TALK, before: .None }) }
     if s.open.is_some() && s.tab != .Plan { for url in s.pull_urls() { out.push(.Pull(url.clone())) } }
@@ -185,11 +182,7 @@ pub fn Work.take(mut s: Work, read: data.Read, page: data.Page, revision: u64) {
             s.pulls.push(it.clone())
         }
         .Canvas(cp) => {
-            let cid = cp.canvas.id.clone()
-            s.failed_canvases.retain({ pair => pair.0 != cid })
-            s.canvases.retain({ one => one.canvas.id != cid })
-            s.canvases.push(cp.clone())
-            s.pages.came("canvas:${cid.text}", .Page(screens.page.Source.of(cp)))
+            s.plan_pages.take(mut s.pages, cp)
             s.sync_plan_pages()
             return
         }
@@ -201,8 +194,7 @@ pub fn Work.take(mut s: Work, read: data.Read, page: data.Page, revision: u64) {
 /// A pull request or mission canvas couldn't be read.
 pub fn Work.misses(mut s: Work, read: data.Read, why: str) {
     if read is .Canvas { canvas, .. } {
-        s.failed_canvases.retain({ pair => pair.0 != canvas })
-        s.failed_canvases.push((canvas.clone(), why.clone()))
+        let _ = s.plan_pages.canvas_failed(canvas, why)
         s.repart()
         return
     }
@@ -243,6 +235,11 @@ fn Work.mission_of(s: Work, id: base.Id<base.of.Mission>) -> Option<data.Mission
     .None
 }
 fn Work.open_mission(s: Work) -> Option<data.MissionRow> { if s.open is .Some(.Mission { mission, .. }) { s.mission_of(mission) } else { .None } }
+/// The `BoardPage` of the open mission's board, if loaded, for live `clawban.board` canvas updates.
+pub fn Work.open_board(s: Work) -> Option<data.BoardPage> {
+    let .Some(.Mission { board, .. }) = s.open else { return .None }
+    if s.read_at(board) is .Some(i) { .Some(s.reads_of[i].page.clone()) } else { .None }
+}
 fn Work.open_card(s: Work) -> Option<data.CardRow> { if s.open is .Some(.Card(id)) { s.row_of(id) } else { .None } }
 
 fn Work.role_of(s: Work, row: data.CardRow) -> Option<data.ColumnRole> {
@@ -375,11 +372,7 @@ pub fn Work.on(mut s: Work, move input: In, mut cmds: ui.Cmds<In>) {
             if card_in.what is .Open {
                 if s.open is .Some(.Mission { board, mission }) { s.outs.push(.Show(.Mission { board, mission })) }
             } else {
-                if card_in.what is .Again && card_in.key.starts_with("canvas:") {
-                    let cid = base.TextId<base.of.Canvas> { text: card_in.key[7..].clone() }
-                    s.failed_canvases.retain({ pair => pair.0 != cid })
-                }
-                s.pages.on(card_in)
+                s.plan_pages.on(mut s.pages, card_in)
             }
         }
     }
@@ -495,44 +488,9 @@ priv fn Work.repart(mut s: Work) {
     s.sync_plan_pages()
 }
 
-fn Work.plan_canvas_key(s: Work, row: data.MissionRow) -> Option<str> {
-    if row.mission.canvas_id is .Some(cid) {
-        let failed = s.failed_canvases.any({ pair => pair.0 == cid })
-        if !failed || row.stages.is_empty() { return .Some("canvas:${cid.text}") }
-    }
-    if row.stages.is_empty() { return .None }
-    .Some(data.plan_graph_key(row))
-}
-
-priv fn Work.plan_canvas_title(s: Work, row: data.MissionRow) -> str {
-    if row.mission.canvas_id is .Some(cid) && !s.failed_canvases.any({ pair => pair.0 == cid }) {
-        if s.canvases.find({ cp => cp.canvas.id == cid }) is .Some(cp) && !cp.canvas.title.trim().is_empty() {
-            return cp.canvas.title.clone()
-        }
-        return "Mission canvas"
-    }
-    data.plan_graph_title(row)
-}
+fn Work.plan_canvas_key(s: Work, row: data.MissionRow) -> Option<str> { s.plan_pages.key(row) }
 
 priv fn Work.sync_plan_pages(mut s: Work) {
-    let wanted: Vec<screens.page.Wanted> = []
-    let sources: Vec<(str, screens.page.Got)> = []
-    if s.open is .Some(.Mission { .. }) && s.tab == .Plan && s.open_mission() is .Some(row) && s.plan_canvas_key(row) is .Some(pkey) {
-        wanted.push(screens.page.Wanted { key: pkey.clone(), kind: .Canvas, title: s.plan_canvas_title(row) })
-        if pkey.starts_with("canvas:") {
-            if row.mission.canvas_id is .Some(cid) {
-                if s.canvases.find({ cp => cp.canvas.id == cid }) is .Some(cp) {
-                    sources.push((pkey.clone(), .Page(screens.page.Source.of(cp))))
-                } else if s.failed_canvases.find({ pair => pair.0 == cid }) is .Some((_, why)) {
-                    sources.push((pkey.clone(), .Failed { why: why.clone() }))
-                }
-            }
-        } else {
-            sources.push((pkey.clone(), .Page(screens.page.Source.of_plan(row))))
-        }
-    }
-    s.pages.shows(wanted)
-    for (pkey, got) in sources {
-        if s.pages.missing().contains(pkey) { s.pages.came(pkey, got) }
-    }
+    let rows: Vec<data.MissionRow> = if s.open is .Some(.Mission { .. }) && s.tab == .Plan && s.open_mission() is .Some(row) { [row] } else { [] }
+    s.plan_pages.sync(mut s.pages, rows)
 }

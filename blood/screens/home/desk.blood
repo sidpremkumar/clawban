@@ -49,7 +49,7 @@ fn draw_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
     let busy = s.sent.is_busy(key)
 
     let is_plan = is_plan_approval(item)
-    let plan_row: Option<data.MissionRow> = if plan_mission_id(item) is .Some(mid) { s.mission_of(mid) } else { .None }
+    let plan_row: Option<data.MissionRow> = if item.what.plan_mission_id() is .Some(mid) { s.mission_of(mid) } else { .None }
     let desk_max = if is_plan && plan_row.is_some() { PLAN_DESK_MAX } else { DESK_MAX }
 
     v.col("desk-whole", ui.Box { w: .Fill, max_w: desk_max, gap: 14.0 }) { mut v =>

@@ -94,7 +94,7 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) 
             if question.context is .Some(why) && why.trim() != "" { kit.long_text(mut v, "context", why, kit.LongLook { open: s.sent.draft(key, question.id.text()) is .Some(it) && it.more, role: .Meta }, t, .More { key: key.clone(), ask: question.id.text() }) }
         }
         if row.what is .SendBack { .. } { v.text_box("blocked", data.BLOCKED_HELP, .Fill, .Hug, t.words(mut v, .Body, .TextDim)) }
-        if is_plan_approval(row) && plan_mission_id(row) is .Some(mid) && s.mission_of(mid) is .Some(mrow) {
+        if row.what.plan_mission_id() is .Some(mid) && s.mission_of(mid) is .Some(mrow) {
             if s.plan_canvas_key(mrow) is .Some(pkey) {
                 v.scope("plan-canvas", { move what: screens.page.CardIn => In.Drawn(move what) }) { mut v =>
                     screens.page.draw_card(mut v, "page", s.pages, pkey, t)

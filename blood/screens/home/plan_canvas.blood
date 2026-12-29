@@ -9,103 +9,56 @@ const PLAN_SUMMARY_CHARS: u64 = 240
 const PLAN_SUMMARY_LINES: u64 = 3
 
 /// Whether `item` is a mission plan approval (or blocked plan send-back) that gets the canvas + summary view.
-pub fn is_plan_approval(item: data.ActionItem) -> bool {
-    match item.what {
-        .Approve { amendment: .None, .. } | .SendBack { .. } => true
-        _ => false
-    }
-}
-
-/// Mission id when `item` is a plan approval (or blocked plan).
-pub fn plan_mission_id(item: data.ActionItem) -> Option<base.Id<base.of.Mission>> {
-    match item.what {
-        .Approve { mission, amendment: .None, .. } | .SendBack { mission, .. } => .Some(mission)
-        _ => .None
-    }
-}
+pub fn is_plan_approval(item: data.ActionItem) -> bool { item.what.plan_mission_id().is_some() }
 
 /// Key used in `s.pages` for a mission's visual plan canvas (published canvas or synthesized stage graph).
-pub fn Home.plan_canvas_key(s: Home, row: data.MissionRow) -> Option<str> {
-    if row.mission.canvas_id is .Some(cid) {
-        let failed = s.failed_canvases.any({ pair => pair.0 == cid })
-        if !failed || row.stages.is_empty() { return .Some("canvas:${cid.text}") }
-    }
-    if row.stages.is_empty() { return .None }
-    .Some(data.plan_graph_key(row))
-}
+pub fn Home.plan_canvas_key(s: Home, row: data.MissionRow) -> Option<str> { s.plan_pages.key(row) }
 
 /// Published canvas id that Home should read from the engine for `row`, if any.
-pub fn Home.wanted_plan_canvas(s: Home, row: data.MissionRow) -> Option<base.TextId<base.of.Canvas>> {
-    let .Some(cid) = row.mission.canvas_id else { return .None }
-    if s.failed_canvases.any({ pair => pair.0 == cid }) && !row.stages.is_empty() { return .None }
-    .Some(cid.clone())
-}
+pub fn Home.wanted_plan_canvas(s: Home, row: data.MissionRow) -> Option<base.TextId<base.of.Canvas>> { s.plan_pages.wanted_canvas(row) }
 
-/// Title shown in the header of the Home plan canvas card.
-priv fn Home.plan_canvas_title(s: Home, row: data.MissionRow) -> str {
-    if row.mission.canvas_id is .Some(cid) && !s.failed_canvases.any({ pair => pair.0 == cid }) {
-        if s.canvases.find({ cp => cp.canvas.id == cid }) is .Some(cp) && !cp.canvas.title.trim().is_empty() {
-            return cp.canvas.title.clone()
-        }
-        return "Mission canvas"
+/// Board id of the currently visible plan approval on Home, if any, for live `clawban.board` canvas updates.
+pub fn Home.selected_plan_board(s: Home) -> Option<base.Id<base.of.Board>> {
+    if s.is_open || s.shows_going() { return .None }
+    if s.is_split() {
+        if s.selected_item() is .Some(item) && item.what.plan_mission_id().is_some() { return item.board_id }
+        return .None
     }
-    data.plan_graph_title(row)
+    for key in s.need_keys() {
+        if s.item(key) is .Some(item) && item.what.plan_mission_id().is_some() && item.board_id.is_some() { return item.board_id }
+    }
+    .None
 }
 
 /// Synchronizes `s.pages` (`screens.page.Cards`) with the currently visible plan approval canvas(es).
 pub fn Home.sync_plan_pages(mut s: Home) {
-    let wanted: Vec<screens.page.Wanted> = []
-    let sources: Vec<(str, screens.page.Got)> = []
+    let rows: Vec<data.MissionRow> = []
     if !s.is_open && !s.shows_going() {
         let items: Vec<data.ActionItem> = []
         if s.is_split() {
-            if s.selected_item() is .Some(item) && is_plan_approval(item) { items.push(item) }
+            if s.selected_item() is .Some(item) && item.what.plan_mission_id().is_some() { items.push(item) }
         } else {
             for key in s.need_keys() {
-                if s.item(key) is .Some(item) && is_plan_approval(item) { items.push(item) }
+                if s.item(key) is .Some(item) && item.what.plan_mission_id().is_some() { items.push(item) }
             }
         }
         for item in items {
-            let .Some(mid) = plan_mission_id(item) else { continue }
-            let .Some(mrow) = s.mission_of(mid) else { continue }
-            let .Some(pkey) = s.plan_canvas_key(mrow) else { continue }
-            if wanted.any({ w => w.key == pkey }) { continue }
-            wanted.push(screens.page.Wanted { key: pkey.clone(), kind: .Canvas, title: s.plan_canvas_title(mrow) })
-            if pkey.starts_with("canvas:") {
-                if mrow.mission.canvas_id is .Some(cid) {
-                    if s.canvases.find({ cp => cp.canvas.id == cid }) is .Some(cp) {
-                        sources.push((pkey.clone(), .Page(screens.page.Source.of(cp))))
-                    } else if s.failed_canvases.find({ pair => pair.0 == cid }) is .Some((_, why)) {
-                        sources.push((pkey.clone(), .Failed { why: why.clone() }))
-                    }
-                }
-            } else {
-                sources.push((pkey.clone(), .Page(screens.page.Source.of_plan(mrow))))
-            }
+            let .Some(mid) = item.what.plan_mission_id() else { continue }
+            if s.mission_of(mid) is .Some(mrow) { rows.push(mrow) }
         }
     }
-    s.pages.shows(wanted)
-    for (pkey, got) in sources {
-        if s.pages.missing().contains(pkey) { s.pages.came(pkey, got) }
-    }
+    s.plan_pages.sync(mut s.pages, rows)
 }
 
 /// Records a loaded `CanvasPage` and refreshes any waiting plan canvas frame on Home.
 pub fn Home.take_canvas(mut s: Home, page: data.CanvasPage) {
-    let cid = page.canvas.id.clone()
-    s.failed_canvases.retain({ pair => pair.0 != cid })
-    s.canvases.retain({ cp => cp.canvas.id != cid })
-    s.canvases.push(page.clone())
-    let pkey = "canvas:${cid.text}"
-    s.pages.came(pkey, .Page(screens.page.Source.of(page)))
+    s.plan_pages.take(mut s.pages, page)
     s.sync_plan_pages()
 }
 
 /// Records a failed canvas read so Home falls back to the synthesized stage graph (or shows the error when empty).
 pub fn Home.canvas_failed(mut s: Home, canvas: base.TextId<base.of.Canvas>, why: str) {
-    s.failed_canvases.retain({ pair => pair.0 != canvas })
-    s.failed_canvases.push((canvas.clone(), why.clone()))
-    s.sync_plan_pages()
+    if s.plan_pages.canvas_failed(canvas, why) { s.sync_plan_pages() }
 }
 
 priv fn plan_verdict_badge(row: data.MissionRow, t: kit.Theme) -> Option<(str, kit.Tone, Option<kit.Tone>)> {

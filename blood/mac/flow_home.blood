@@ -185,17 +185,10 @@ fn Mac.heed_home(mut a: Mac, msg: Msg, was: sidebar.On, mut cmds: ui.Cmds<Msg>) 
             .Say { text } => a.window.chats.asks.push(.Say { text: text.clone() })
         }
     }
-    for out in std.mem.replace(mut a.window.home.screen.pages.outs, []) {
-        match out {
-            .Follow { url } => a.window.press_link(url)
-            .Quote { .. } => ()
-            .Tell { slot, name, json: said } => a.window.chats.asks.push(.Tell { win: .Main, slot, name: name.clone(), json: said.clone() })
-            .Ask { .. } if !a.window.is_seen => a.window.home.screen.pages.outs.push(out.clone())
-            .Ask { query, minutes } => a.window.pulls.fresh.push(.Query { query: query.clone(), minutes })
-            .Again => ()
-            .Settings => a.window.prefs.to = .Some(section_for(.Grafana))
-        }
-    }
+    let home_board: Option<data.BoardPage> = if a.window.home.screen.selected_plan_board() is .Some(bid) { a.window.home.graph.board_page(bid) } else { .None }
+    a.window.home.screen.pages.on_board(home_board, a.window.side.now, a.window.cards.zone)
+    let home_outs = std.mem.replace(mut a.window.home.screen.pages.outs, [])
+    a.window.home.screen.pages.outs = a.window.heed_page_outs(home_outs)
     if a.window.home.screen.picked_going is .Some(bid) {
         if a.window.home.graph.project != .Some(bid) {
             a.window.home.chat = .None
@@ -447,10 +440,6 @@ fn Window.home_takes(mut w: Window, came: Came) {
     match came {
         .Page { it } => {
             w.home.graph.take(it.read, it.page)
-            if it.read is .Query { query, minutes } && it.page is .Query(found) {
-                w.home.screen.pages.answered(query, minutes, .Ok(found.clone()))
-                return
-            }
             if it.page is .Missions(page) { if it.read is .Missions(board) { w.home.screen.take_missions(board, page) }; return }
             // An inbox of one board isn't all of them.
             if it.page is .Inbox(_) && it.read != .Inbox(.None) { return }
@@ -460,8 +449,6 @@ fn Window.home_takes(mut w: Window, came: Came) {
         .Unread { it } => {
             if it.read is .Canvas { canvas, .. } {
                 w.home.screen.canvas_failed(canvas, "${it.why.why} ${it.why.quoted}".trim().clone())
-            } else if it.read is .Query { query, minutes } {
-                w.home.screen.pages.answered(query, minutes, .Err(it.why.clone()))
             }
             let _ = w.home.graph.misses(it.read, in_one(refusal(it.why)))
         }
@@ -474,10 +461,6 @@ fn Window.home_takes(mut w: Window, came: Came) {
                 }
             }
             if it is .Ok(held) {
-                if held.read is .Query { query, minutes } && held.page is .Query(found) {
-                    w.home.screen.pages.answered(query, minutes, .Ok(found.clone()))
-                    return
-                }
                 if held.page is .Missions(page) { if held.read is .Missions(board) { w.home.screen.take_missions(board, page) }; return }
                 if held.page is .Inbox(_) && held.read != .Inbox(.None) { return }
                 if held.page is .Chat(_) && !(held.read is .Chat { before: .None, .. }) { return }

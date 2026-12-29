@@ -82,9 +82,9 @@ pub struct Bridge {
     cards: Vec<data.CardPage> = []
     /// Those that ask something, for a decision's number and what a stage waits for.
     missions: Vec<data.MissionRow> = []
-    /// Cached published canvases for mission plan approvals shown in Bridge.
-    canvases: Vec<data.CanvasPage> = []
-    failed_canvases: Vec<(base.TextId<base.of.Canvas>, str)> = []
+    /// Cached boards for live `clawban.board` updates on published mission canvases in Bridge.
+    boards: Vec<data.BoardPage> = []
+    plan_pages: screens.page.PlanPages = screens.page.PlanPages {}
     now: base.Moment = base.Moment { ms: 0 }
     listed: base.Moment = base.Moment { ms: 0 }
     pane: kit.Scroll
@@ -140,39 +140,21 @@ priv fn drawn_for(rows: [data.BridgeRow], key: str) -> Option<str> {
 }
 priv fn is_drawn(row: data.BridgeRow) -> bool { row.what is .Inbox(item) && item.html is .Some(html) && !html.trim_view().is_empty() }
 
-/// Whether `row` is a mission plan approval or blocked plan send-back that renders a visual plan canvas.
-fn is_plan_approval(row: data.BridgeRow) -> bool {
-    match row.what {
-        .Approve { amendment: .None, .. } | .SendBack { .. } => true
-        _ => false
-    }
-}
+fn Bridge.plan_canvas_key(s: Bridge, row: data.MissionRow) -> Option<str> { s.plan_pages.key(row) }
 
-/// Mission id for a plan approval / blocked plan row.
-fn plan_mission_id(row: data.BridgeRow) -> Option<base.Id<base.of.Mission>> {
-    match row.what {
-        .Approve { mission, amendment: .None, .. } | .SendBack { mission, .. } => .Some(mission)
-        _ => .None
+/// The `BoardPage` for the currently open plan approval's board, if loaded, for live `clawban.board` canvas updates.
+pub fn Bridge.open_board(s: Bridge) -> Option<data.BoardPage> {
+    if s.item(s.picked) is .Some(row) && row.what.plan_mission_id().is_some() {
+        return s.boards.find({ b => b.board.id == row.board })
     }
-}
-
-fn Bridge.plan_canvas_key(s: Bridge, row: data.MissionRow) -> Option<str> {
-    if row.mission.canvas_id is .Some(cid) {
-        let failed = s.failed_canvases.any({ pair => pair.0 == cid })
-        if !failed || row.stages.is_empty() { return .Some("canvas:${cid.text}") }
-    }
-    if row.stages.is_empty() { return .None }
-    .Some(data.plan_graph_key(row))
-}
-
-priv fn Bridge.plan_canvas_title(s: Bridge, row: data.MissionRow) -> str {
-    if row.mission.canvas_id is .Some(cid) && !s.failed_canvases.any({ pair => pair.0 == cid }) {
-        if s.canvases.find({ cp => cp.canvas.id == cid }) is .Some(cp) && !cp.canvas.title.trim().is_empty() {
-            return cp.canvas.title.clone()
+    for i in 0..s.lines.len() {
+        let .Item { at } = s.lines[i] else { continue }
+        let row = s.rows[at]
+        if s.is_open(i, key_of(row)) && row.what.plan_mission_id().is_some() {
+            if s.boards.find({ b => b.board.id == row.board }) is .Some(bp) { return .Some(bp) }
         }
-        return "Mission canvas"
     }
-    data.plan_graph_title(row)
+    .None
 }
 
 /// Puts the pages of the items in the window that are open.
@@ -186,33 +168,21 @@ priv fn Bridge.show_pages(mut s: Bridge) {
         if !s.is_open(i, key) { continue }
         if is_drawn(row) {
             wanted.push(screens.page.Wanted { key: key.clone(), kind: .Item, title: title_of(row) })
-        } else if is_plan_approval(row) && plan_mission_id(row) is .Some(mid) && s.mission_of(mid) is .Some(mrow) {
-            let .Some(pkey) = s.plan_canvas_key(mrow) else { continue }
-            if wanted.any({ w => w.key == pkey }) { continue }
-            wanted.push(screens.page.Wanted { key: pkey.clone(), kind: .Canvas, title: s.plan_canvas_title(mrow) })
-            if pkey.starts_with("canvas:") {
-                if mrow.mission.canvas_id is .Some(cid) {
-                    if s.canvases.find({ cp => cp.canvas.id == cid }) is .Some(cp) {
-                        sources.push((pkey.clone(), .Page(screens.page.Source.of(cp))))
-                    } else if s.failed_canvases.find({ pair => pair.0 == cid }) is .Some((_, why)) {
-                        sources.push((pkey.clone(), .Failed { why: why.clone() }))
-                    }
-                }
-            } else {
-                sources.push((pkey.clone(), .Page(screens.page.Source.of_plan(mrow))))
-            }
+        } else if row.what.plan_mission_id() is .Some(mid) && s.mission_of(mid) is .Some(mrow) {
+            s.plan_pages.collect(mrow, mut wanted, mut sources)
         }
     }
     s.pages.shows(wanted)
     for key in s.pages.missing() { if drawn_for(s.rows, key) is .Some(html) { s.pages.came(key, .Page(screens.page.Source.of_item(html))) } }
-    for (pkey, got) in sources { if s.pages.missing().contains(pkey) { s.pages.came(pkey, got) } }
+    screens.page.deliver(mut s.pages, sources)
 }
 
 /// Records a failed canvas read so Bridge falls back to the synthesized plan graph when stages exist.
-pub fn Bridge.canvas_failed(mut s: Bridge, canvas: base.TextId<base.of.Canvas>, why: str) {
-    s.failed_canvases.retain({ pair => pair.0 != canvas })
-    s.failed_canvases.push((canvas.clone(), why.clone()))
+/// Returns `true` if this failure is new or changed.
+pub fn Bridge.canvas_failed(mut s: Bridge, canvas: base.TextId<base.of.Canvas>, why: str) -> bool {
+    if !s.plan_pages.canvas_failed(canvas, why) { return false }
     s.show_pages()
+    true
 }
 
 /// The pages it needs now. The window reads them, and gives it each new one with `take`.
@@ -221,14 +191,13 @@ pub fn Bridge.reads(s: Bridge) -> Vec<data.Read> {
     for i in 0..s.lines.len() {
         let .Item { at } = s.lines[i] else { continue }
         let row = s.rows[at].clone()
-        if (row.what is .Question { .. } | .Continue { .. } || is_plan_approval(row)) && !out.contains(.Missions(row.board)) { out.push(.Missions(row.board)) }
+        if (row.what is .Question { .. } | .Continue { .. } || row.what.plan_mission_id().is_some()) && !out.contains(.Missions(row.board)) { out.push(.Missions(row.board)) }
         if s.is_open(i, key_of(row)) {
             if row.what is .Card { row: card, .. } { out.push(.Card(card.id)) }
-            if is_plan_approval(row) && plan_mission_id(row) is .Some(mid) && s.mission_of(mid) is .Some(mrow) && mrow.mission.canvas_id is .Some(cid) {
-                if !s.failed_canvases.any({ pair => pair.0 == cid }) || mrow.stages.is_empty() {
-                    let read = data.Read.Canvas { canvas: cid.clone(), minutes: 0 }
-                    if !out.contains(read) { out.push(read) }
-                }
+            if row.what.plan_mission_id() is .Some(mid) && s.mission_of(mid) is .Some(mrow) && s.plan_pages.wanted_canvas(mrow) is .Some(cid) {
+                if !out.contains(.Board(row.board)) { out.push(.Board(row.board)) }
+                let read = data.Read.Canvas { canvas: cid, minutes: 0 }
+                if !out.contains(read) { out.push(read) }
             }
         }
     }
@@ -248,6 +217,10 @@ pub fn Bridge.take(mut s: Bridge, page: data.Page, mut cmds: ui.Cmds<In>) {
             s.relist()
             if s.has_keys && was != s.picked && s.picked != "" { s.to_list(mut cmds) }
         }
+        .Board(bp) => {
+            s.boards.retain({ one => one.board.id != bp.board.id })
+            s.boards.push(bp.clone())
+        }
         .Card(card) => {
             s.cards.retain({ one => one.card.id != card.card.id })
             s.cards.push(card.clone())
@@ -260,11 +233,7 @@ pub fn Bridge.take(mut s: Bridge, page: data.Page, mut cmds: ui.Cmds<In>) {
             s.show_pages()
         }
         .Canvas(cp) => {
-            let cid = cp.canvas.id.clone()
-            s.failed_canvases.retain({ pair => pair.0 != cid })
-            s.canvases.retain({ one => one.canvas.id != cid })
-            s.canvases.push(cp.clone())
-            s.pages.came("canvas:${cid.text}", .Page(screens.page.Source.of(cp)))
+            s.plan_pages.take(mut s.pages, cp)
             s.show_pages()
         }
         _ => {}
@@ -429,17 +398,13 @@ pub fn Bridge.on(mut s: Bridge, move input: In, mut cmds: ui.Cmds<In>) {
         .Drawn(what) => {
             if what.what is .Open {
                 let found = s.rows.find({ row =>
-                    is_plan_approval(row) && plan_mission_id(row) is .Some(mid)
+                    row.what.plan_mission_id() is .Some(mid)
                         && s.mission_of(mid) is .Some(mrow) && s.plan_canvas_key(mrow) == .Some(what.key.clone())
                 })
                 let target: Option<data.BridgeRow> = if found.is_some() { found } else { s.item(s.picked) }
                 if target is .Some(row) { s.outs.push(.Show(place_of(row))) }
             } else {
-                if what.what is .Again && what.key.starts_with("canvas:") {
-                    let cid = base.TextId<base.of.Canvas> { text: what.key[7..].clone() }
-                    s.failed_canvases.retain({ pair => pair.0 != cid })
-                }
-                s.pages.on(what)
+                s.plan_pages.on(mut s.pages, what)
             }
         }
         .Harbour => s.harbour_pressed()
