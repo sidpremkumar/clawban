@@ -652,3 +652,28 @@ test "Home plan approval mounts the plan graph canvas WebView in Main, upgrades 
     r.press("Which paint for the crane?")
     assert r.a.window.home.screen.picked == "inbox-paint@1" && shell.App.pages(r.a, Win.Main).is_empty()
 }
+
+test "clicking Open on Home's synthesized plan graph opens Workbench with the same synthesized graph" {
+    let r = homely()
+    r.hear(.Home { what: .CatchUp { open: false } })
+    let f = samples.flow()
+    let mrow = f.missions.missions[0]
+    let pkey = data.plan_graph_key(mrow)
+    r.hear(.Home { what: .PlanPage(screens.page.CardIn { key: pkey, what: .Open }) })
+    // Arrives at the board with missions & board page -> Workbench opens automatically with the synthesized graph.
+    let board = samples.beds_board()
+    let bp = data.BoardPage {
+        board: data.Board {
+            id: board, name: "Garden", created_at: samples.FLOW_NOW, sort_order: json.Order { value: 1.0 }
+            columns: [json.keep(data.Column { id: samples.id(0xC1), name: "Todo", role: .Todo })]
+            captain: .Some(json.keep(data.Coordinator { started_at: samples.FLOW_NOW, thread_id: base.TextId { text: "t-garden-cap" }, runtime: .Some(.T3) }))
+        }
+        cards: []
+    }
+    r.brings(.Board(board), .Board(bp))
+    r.brings(.Missions(board), .Missions(f.missions.clone()))
+    assert r.a.window.has_yard() && r.a.window.missions.screen.is_at_bench
+    assert r.says("Blueprint: Water the beds by themselves") && !r.says("No visual blueprint canvas yet")
+    let bench_html = shell.App.page_html(r.a, Win.Main, CANVAS_SLOT + 1)
+    assert bench_html.contains("clawban.diagram") && bench_html.contains("Lay the hoses") && bench_html.contains("Set the timer")
+}

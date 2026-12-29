@@ -1,0 +1,46 @@
+/// Tests for the shared `clawban.diagram` builder, `<script>` JSON escaping, and `StageSize.label()`.
+namespace data
+
+priv fn sid(n: u64) -> base.Id<base.of.Stage> { base.Id<base.of.Stage> { uuid: std.Uuid { hi: 0, lo: n } } }
+priv fn mid(n: u64) -> base.Id<base.of.Mission> { base.Id<base.of.Mission> { uuid: std.Uuid { hi: 0, lo: n } } }
+
+test "StageSize.label formats all sizes" {
+    for (size, want) in [(StageSize.Xs, "XS"), (.S, "S"), (.M, "M"), (.L, "L"), (.Xl, "XL")] {
+        std.test.assert_eq("size", size.label(), want.clone())
+    }
+}
+
+test "diagram_script_json escapes script breakers and line separators" {
+    let diagram = Diagram {
+        nodes: [DiagramNode { id: "s1", label: "</script><b>Ship</b>", detail: .Some("Reads <!-- it\u{2028}and\u{2029}now") }]
+    }
+    let html = diagram_figure_html(diagram, "plan-graph")
+    assert html.split("</script>").len() == 2
+    assert !html.contains("<!--") && !html.contains("\u{2028}") && !html.contains("\u{2029}") && !html.contains("<b>")
+    assert html.contains("\\u003c/script>") && html.contains("\\u2028") && html.contains("\\u2029")
+    assert html.contains("clawban.diagram('#plan-graph',s)")
+}
+
+test "plan_graph_html builds explicit dep edges, wave groups, and fallback list" {
+    let s1 = StageRow { tag: "S1", wave: 1, unblocked: true, stands: .Merged, stage: Stage { id: sid(1), title: "Lay cable", brief: "Run power to pier", size: .Some(.M), deps: .Some([]) } }
+    let s2 = StageRow { tag: "S2", wave: 2, unblocked: true, stands: .Working, stage: Stage { id: sid(2), title: "Mount lamps", brief: "Install fixtures", size: .Some(.L), deps: .Some([sid(1)]) } }
+    let s3 = StageRow { tag: "S3", wave: 2, unblocked: false, stands: .NotStarted, stage: Stage { id: sid(3), title: "Wire desk", brief: "Show status", size: .Some(.Xs), deps: .Some([sid(1)]) } }
+    let row = MissionRow { done: 1, mission: Mission { id: mid(1), title: "Light the pier", goal: "Light it", plan_revision: .Some(2) }, stages: [s1, s2, s3] }
+
+    assert plan_wave_count(row) == 2
+    assert plan_graph_title(row) == "Plan graph · 3 stages · 2 waves"
+
+    let d = plan_diagram(row)
+    assert d.nodes.len() == 3 && d.edges.len() == 2
+    assert d.nodes[0].sub == .Some("S1 · M") && d.nodes[0].status == .Some("done") && d.nodes[0].group == .Some("Wave 1")
+    assert d.nodes[1].sub == .Some("S2 · L") && d.nodes[1].status == .Some("running") && d.nodes[1].group == .Some("Wave 2")
+    assert d.nodes[2].sub == .Some("S3 · XS") && d.nodes[2].status == .Some("todo") && d.nodes[2].group == .Some("Wave 2")
+    assert d.edges[0].from == "S1" && d.edges[0].to == "S2"
+    assert d.edges[1].from == "S1" && d.edges[1].to == "S3"
+
+    let html = plan_graph_html(row)
+    assert html.contains("<ul class=\"nk-flow-fallback\">")
+    assert html.contains("<li>Lay cable → Mount lamps</li>")
+    assert html.contains("<li>Lay cable → Wire desk</li>")
+    assert html.contains("clawban.diagram('#plan-graph',s)")
+}

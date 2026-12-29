@@ -28,6 +28,16 @@ pub fn Source.of_item(html: str) -> Source { Source { html: html.clone(), kind: 
 /// What an agent drew in a chat.
 pub fn Source.of_drawn(html: str, title: str) -> Source { Source { html: html.clone(), kind: .Drawn, name: if title == "" { "the page above" } else { "the page \"$title\"" } } }
 
+/// Synthesized interactive stage-dependency graph for a mission that has no published canvas yet.
+pub fn Source.of_plan(row: data.MissionRow, height: Option<f64> = .Some(300.0)) -> Source {
+    Source {
+        html: data.plan_graph_html(row, height)
+        kind: .Canvas
+        name: "the plan graph for \"${row.mission.title}\""
+        version: row.mission.plan_revision ?? 1
+    }
+}
+
 @derive(Eq) pub enum Got {
     Page(Source)
     /// It couldn't be read.

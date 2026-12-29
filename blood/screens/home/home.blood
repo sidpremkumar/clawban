@@ -1283,7 +1283,12 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
         }
         .PlanPage(card_in) => {
             if card_in.what is .Open {
-                if s.selected_item() is .Some(item) && is_plan_approval(item) {
+                let found = s.needs.items.find({ item =>
+                    is_plan_approval(item) && plan_mission_id(item) is .Some(mid)
+                        && s.mission_of(mid) is .Some(mrow) && s.plan_canvas_key(mrow) == .Some(card_in.key.clone())
+                })
+                let target: Option<data.ActionItem> = if found.is_some() { found } else { s.selected_item() }
+                if target is .Some(item) && is_plan_approval(item) {
                     s.outs.push(.Show(place_of(item)))
                 }
             } else {

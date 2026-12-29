@@ -448,7 +448,7 @@ priv fn draw_need(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.The
             }
         }
         if is_plan_approval(item) && plan_mission_id(item) is .Some(mid) && s.mission_of(mid) is .Some(mrow) {
-            let waves = plan_wave_count(mrow)
+            let waves = data.plan_wave_count(mrow)
             let is_blocked = item.what is .SendBack { .. } || mrow.verdict == .Some(.Blocked) || mrow.mission.is_blocked()
             if !mrow.stages.is_empty() {
                 let st_label = if waves > 1 { "${kit.counted(mrow.stages.len(), "stage")} · ${kit.counted(waves, "wave")}" } else { kit.counted(mrow.stages.len(), "stage") }
@@ -462,12 +462,8 @@ priv fn draw_need(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.The
             if is_blocked { v.text("blocked", data.BLOCKED_HELP, t.words(mut v, .Body, .RedText)) }
             let summary_text = (mrow.mission.plan ?? mrow.mission.goal.clone()).trim().clone()
             if summary_text != "" {
-                let short = preview_plan_summary(summary_text)
-                let open = s.is_turned("plan-summary-$key") || short.is_none()
-                v.text("summary", if open { summary_text } else { short ?? summary_text }, t.words(mut v, .Body, .Text))
-                if short.is_some() {
-                    kit.button(mut v, "toggle-summary", if open { "Show less" } else { "Show full summary" }, kit.ButtonLook { kind: .Bare }, t, .Turn { key: "plan-summary-$key" })
-                }
+                let summary_key = "plan-summary-$key"
+                kit.long_text(mut v, "summary", summary_text, kit.LongLook { open: s.is_turned(summary_key), tone: .Text, chars: PLAN_SUMMARY_CHARS, lines: PLAN_SUMMARY_LINES, more: "Show full summary" }, t, .Turn { key: summary_key.clone() })
             }
             if s.plan_canvas_key(mrow) is .Some(pkey) {
                 v.scope("plan-canvas", { move what: screens.page.CardIn => In.PlanPage(move what) }) { mut v =>

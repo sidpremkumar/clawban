@@ -37,6 +37,7 @@ pub enum In {
     Do { act: Act, seen: Option<u32> = .None }
     Try { act: TrialAct }
     Board { what: screens.board.In }
+    PlanPage(screens.page.CardIn)
 }
 
 struct Read { board: base.Id<base.of.Board>, page: data.BoardPage, revision: u64 }
@@ -57,6 +58,8 @@ pub struct Work {
     pub trial: Trial = Trial {}
     /// The columns of `shown_board`, with the same screen as on the board itself, so that a drag there and here is the same.
     pub columns: screens.board.Screen
+    /// Plan canvas / synthesized plan-graph WebViews shown on the open mission's Plan tab.
+    pub pages: screens.page.Cards
     window: f32 = 1280.0
     tab: Tab = .Result
     /// In a narrow window, whether the talk shows and not what stands beside it.
@@ -68,6 +71,8 @@ pub struct Work {
     inbox: Vec<data.InboxRow> = []
     reads_of: Vec<Read> = []
     missions: Vec<Missions> = []
+    canvases: Vec<data.CanvasPage> = []
+    failed_canvases: Vec<(base.TextId<base.of.Canvas>, str)> = []
     card: Option<data.CardPage> = .None
     hooks: Option<data.EffectiveHooks> = .None
     chat: Option<data.ChatPage> = .None
@@ -90,9 +95,9 @@ pub struct Work {
     sent: screens.sent.Sent = screens.sent.Sent.new()
 }
 
-pub fn Work.new(at: ui.Id, over: ui.Id, site: screens.board.Site) -> Work {
+pub fn Work.new(at: ui.Id, over: ui.Id, site: screens.board.Site, page_slot: u32 = 1_250_000) -> Work {
     let columns = screens.board.Screen.new(at.child("columns").child("all"), at.child("bar").child("all"), over, site)
-    Work { at, columns, list: kit.Scroll.new([]), talk: kit.Scroll.new([]), detail: kit.Scroll.new([]) }
+    Work { at, columns, pages: screens.page.Cards.new(page_slot), list: kit.Scroll.new([]), talk: kit.Scroll.new([]), detail: kit.Scroll.new([]) }
 }
 
 // What it reads.
@@ -120,6 +125,12 @@ pub fn Work.reads(s: Work) -> Vec<data.Read> {
         if s.row_of(id) is .Some(row) { out.push(.Hooks { board: row.board, card: .Some(id) }) }
     }
     if s.open is .Some(.Mission { board, .. }) && !out.contains(.Missions(board)) { out.append_move([data.Read.Board(board), .Missions(board)]) }
+    if s.open is .Some(.Mission { .. }) && s.tab == .Plan && s.open_mission() is .Some(row) && row.mission.canvas_id is .Some(cid) {
+        if !s.failed_canvases.any({ pair => pair.0 == cid }) || row.stages.is_empty() {
+            let read = data.Read.Canvas { canvas: cid.clone(), minutes: 0 }
+            if !out.contains(read) { out.push(read) }
+        }
+    }
     if s.thread() is .Some(thread) { out.push(.Chat { thread, most: MOST_TALK, before: .None }) }
     if s.open.is_some() && s.tab != .Plan { for url in s.pull_urls() { out.push(.Pull(url.clone())) } }
     out
@@ -173,13 +184,28 @@ pub fn Work.take(mut s: Work, read: data.Read, page: data.Page, revision: u64) {
             s.unread.retain({ one => one.0 != it.pull.url })
             s.pulls.push(it.clone())
         }
+        .Canvas(cp) => {
+            let cid = cp.canvas.id.clone()
+            s.failed_canvases.retain({ pair => pair.0 != cid })
+            s.canvases.retain({ one => one.canvas.id != cid })
+            s.canvases.push(cp.clone())
+            s.pages.came("canvas:${cid.text}", .Page(screens.page.Source.of(cp)))
+            s.sync_plan_pages()
+            return
+        }
         _ => return
     }
     s.relist()
 }
 
-/// A pull request couldn't be read.
+/// A pull request or mission canvas couldn't be read.
 pub fn Work.misses(mut s: Work, read: data.Read, why: str) {
+    if read is .Canvas { canvas, .. } {
+        s.failed_canvases.retain({ pair => pair.0 != canvas })
+        s.failed_canvases.push((canvas.clone(), why.clone()))
+        s.repart()
+        return
+    }
     let .Pull(url) = read else { return }
     s.unread.retain({ one => one.0 != url })
     s.unread.push((url.clone(), why.clone()))
@@ -285,6 +311,7 @@ pub fn Work.land(mut s: Work) {
     s.project = .None
     s.layers = kit.Layers.new()
     s.list.to(0.0)
+    s.sync_plan_pages()
     s.relist()
 }
 
@@ -298,7 +325,7 @@ fn In.relists(input: In) -> bool {
         .Form { what, .. } => !(what is .Words { .. })
         // `opens` does it, and a tab has parts of its own only.
         .Open(_) | .Tab { .. } => false
-        .Filter { .. } | .Layer { .. } | .List { .. } | .Talk { .. } | .Detail { .. } | .Half { .. } | .Show(_) | .Words { .. } | .Say | .Try { .. } | .Board { .. } => false
+        .Filter { .. } | .Layer { .. } | .List { .. } | .Talk { .. } | .Detail { .. } | .Half { .. } | .Show(_) | .Words { .. } | .Say | .Try { .. } | .Board { .. } | .PlanPage(_) => false
     }
 }
 
@@ -330,7 +357,7 @@ pub fn Work.on(mut s: Work, move input: In, mut cmds: ui.Cmds<In>) {
         }
         .Half { pick } => { if pick.focus is .Some(id) { cmds.focus(id) }; s.is_talk = pick.ix == 0 }
         .Open(subject) => s.opens(subject)
-        .Back => s.open = .None
+        .Back => { s.open = .None; s.sync_plan_pages() }
         .Show(place) => if !(place is .Page { url }) || (place is .Page { url } && base.is_web(url)) { s.outs.push(.Show(place.clone())) }
         .Turn { key } => if s.turned.contains(key) { s.turned.retain({ one => one != key }) } else { s.turned.push(key.clone()) }
         .HandsOff => if s.open_card() is .Some(row) {
@@ -344,6 +371,17 @@ pub fn Work.on(mut s: Work, move input: In, mut cmds: ui.Cmds<In>) {
         .Do { act, seen } => s.does(act, seen)
         .Try { act } => s.outs.push(.Try(act))
         .Board { what } => kit.hand_on(mut cmds, { move what => In.Board { what: move what } }) { mut asked => s.columns.on(what.clone(), mut asked) }
+        .PlanPage(card_in) => {
+            if card_in.what is .Open {
+                if s.open is .Some(.Mission { board, mission }) { s.outs.push(.Show(.Mission { board, mission })) }
+            } else {
+                if card_in.what is .Again && card_in.key.starts_with("canvas:") {
+                    let cid = base.TextId<base.of.Canvas> { text: card_in.key[7..].clone() }
+                    s.failed_canvases.retain({ pair => pair.0 != cid })
+                }
+                s.pages.on(card_in)
+            }
+        }
     }
     if relists { s.relist() }
 }
@@ -447,11 +485,54 @@ fn Work.relist(mut s: Work) {
 
 /// The parts of the open page's tab.
 priv fn Work.repart(mut s: Work) {
-    if s.open.is_none() { return }
+    if s.open.is_none() { s.sync_plan_pages(); return }
     let parts = s.all_parts()
     if parts != s.parts {
         let sizes: Vec<f32> = [if s.parts.view_of().find_index({ was => was == part }) is .Some(i) { s.detail.size(i) } else { 2.0 * GUESS } for part in parts]
         s.detail.refill(sizes, std.num.min(s.detail.first(), parts.len().saturating_sub(1)))
         s.parts = parts
+    }
+    s.sync_plan_pages()
+}
+
+fn Work.plan_canvas_key(s: Work, row: data.MissionRow) -> Option<str> {
+    if row.mission.canvas_id is .Some(cid) {
+        let failed = s.failed_canvases.any({ pair => pair.0 == cid })
+        if !failed || row.stages.is_empty() { return .Some("canvas:${cid.text}") }
+    }
+    if row.stages.is_empty() { return .None }
+    .Some(data.plan_graph_key(row))
+}
+
+priv fn Work.plan_canvas_title(s: Work, row: data.MissionRow) -> str {
+    if row.mission.canvas_id is .Some(cid) && !s.failed_canvases.any({ pair => pair.0 == cid }) {
+        if s.canvases.find({ cp => cp.canvas.id == cid }) is .Some(cp) && !cp.canvas.title.trim().is_empty() {
+            return cp.canvas.title.clone()
+        }
+        return "Mission canvas"
+    }
+    data.plan_graph_title(row)
+}
+
+priv fn Work.sync_plan_pages(mut s: Work) {
+    let wanted: Vec<screens.page.Wanted> = []
+    let sources: Vec<(str, screens.page.Got)> = []
+    if s.open is .Some(.Mission { .. }) && s.tab == .Plan && s.open_mission() is .Some(row) && s.plan_canvas_key(row) is .Some(pkey) {
+        wanted.push(screens.page.Wanted { key: pkey.clone(), kind: .Canvas, title: s.plan_canvas_title(row) })
+        if pkey.starts_with("canvas:") {
+            if row.mission.canvas_id is .Some(cid) {
+                if s.canvases.find({ cp => cp.canvas.id == cid }) is .Some(cp) {
+                    sources.push((pkey.clone(), .Page(screens.page.Source.of(cp))))
+                } else if s.failed_canvases.find({ pair => pair.0 == cid }) is .Some((_, why)) {
+                    sources.push((pkey.clone(), .Failed { why: why.clone() }))
+                }
+            }
+        } else {
+            sources.push((pkey.clone(), .Page(screens.page.Source.of_plan(row))))
+        }
+    }
+    s.pages.shows(wanted)
+    for (pkey, got) in sources {
+        if s.pages.missing().contains(pkey) { s.pages.came(pkey, got) }
     }
 }

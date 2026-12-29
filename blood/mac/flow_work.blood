@@ -2,6 +2,9 @@
 /// the board's own screen, so what they give out is done here as the board's is.
 namespace mac
 
+/// First WebView slot reserved for Work's embedded mission plan canvas cards (between HOME_PAGES and DRAWN_SLOT).
+const WORK_PAGES: u32 = 1_250_000
+
 /// What Work needs of the window besides its own state.
 struct AtWork {
     screen: screens.work.Work
@@ -15,7 +18,7 @@ struct AtWork {
 /// `at` is the scope of all screens.
 fn AtWork.new(at: ui.Id) -> AtWork {
     let site = screens.board.Site { now: screens.board.Now { at: base.Moment { ms: 0 } }, theme: kit.Theme.new(.Dark) }
-    let screen = screens.work.Work.new(at.child("rest").child("middle").child("work").child("all"), ui.key("mac").child("work_over").child("all").child("columns").child("all"), site)
+    let screen = screens.work.Work.new(at.child("rest").child("middle").child("work").child("all"), ui.key("mac").child("work_over").child("all").child("columns").child("all"), site, WORK_PAGES)
     screen.columns.board.slot = TITLE_SLOT + 1
     AtWork { screen: move screen }
 }
@@ -59,12 +62,14 @@ fn Mac.heed_work(mut a: Mac, msg: Msg, mut cmds: ui.Cmds<Msg>) {
             .Try(act) => a.on_tryit(act)
         }
     }
+    for out in std.mem.replace(mut a.window.work.screen.pages.outs, []) { if out is .Follow { url } { a.window.press_link(url) } }
     a.window.heed_columns()
 }
 
 /// The app quits: a name that is typed in a column is kept.
 fn Mac.puts_down_columns(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     a.ask_columns(mut cmds) { mut s, mut asked => s.put_down(mut asked) }
+    for out in std.mem.replace(mut a.window.work.screen.pages.outs, []) { if out is .Follow { url } { a.window.press_link(url) } }
     a.window.heed_columns()
 }
 

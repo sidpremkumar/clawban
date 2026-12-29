@@ -864,3 +864,26 @@ test "plan approval on Home shows the visual canvas graph and concise summary in
     let fallback_pages = a.s.pages.web()
     assert fallback_pages.len() == 1 && a.s.pages.web_html(fallback_pages[0].slot).contains("clawban.diagram")
 }
+
+test "what_to_test scopes mission acceptance criteria to cards and Continue waves, not Questions or Amendments" {
+    let f = samples.flow()
+    let mid = samples.id<base.of.Mission>(0xE3)
+    f.missions.missions[0].mission.acceptance = [
+        json.keep(data.Acceptance { id: "AC-1", stage_tag: "S1", text: "Hoses reach every bed", proof_signal: "Check corners" })
+        json.keep(data.Acceptance { id: "AC-2", stage_tag: "S2", text: "Timer fires at 06:00", proof_signal: "Watch relay" })
+    ]
+    let a = after(SOON, f)
+    let base_item = f.needs.items[0].clone()
+    let q_item = data.ActionItem { what: .Question { mission: mid, title: "Water the beds", question: data.Question { id: samples.id(0x88), question: "Which valve?" }, waiting: 1 }, ..base_item.clone() }
+    let amend_item = data.ActionItem { what: .Approve { mission: mid, title: "Water the beds", revision: 1, amendment: .Some(1) }, ..base_item.clone() }
+    let plan_item = data.ActionItem { what: .Approve { mission: mid, title: "Water the beds", revision: 1, amendment: .None }, ..base_item.clone() }
+    let sendback_item = data.ActionItem { what: .SendBack { mission: mid, title: "Water the beds", revision: 1 }, ..base_item.clone() }
+    let cont_item = data.ActionItem { what: .Continue { mission: mid, title: "Water the beds", wave: 2, stages: ["S2"] }, ..base_item.clone() }
+
+    assert a.s.what_to_test(q_item).is_empty()
+    assert a.s.what_to_test(amend_item).is_empty()
+    assert a.s.what_to_test(plan_item).is_empty()
+    assert a.s.what_to_test(sendback_item).is_empty()
+    let cont_checks = a.s.what_to_test(cont_item)
+    assert cont_checks.len() == 1 && cont_checks[0].text.contains("AC-2") && !cont_checks[0].text.contains("AC-1")
+}

@@ -21,11 +21,16 @@ priv const YARD_LINE: f32 = 1.0
 /// The column's width in `room`, which it shares with the canvas.
 fn column_in(room: f32, wanted: f32) -> f32 { std.num.max(std.num.min(wanted, std.num.min(room * 0.48, COLUMN_MOST)), COLUMN_LEAST) }
 
+/// The mission currently selected in the yard's workbench, if any.
+priv fn Window.mission_on_bench(w: Window) -> Option<data.MissionRow> {
+    let .Some(them) = w.missions.page else { return .None }
+    them.missions.find({ row => w.panel.left.mission == .Some(row.mission.id) })
+}
+
 /// Of the mission whose chat the yard shows, while the board still has it.
 priv fn Window.canvas_of_mission(w: Window) -> Option<base.TextId<base.of.Canvas>> {
     let .Some((page, _)) = w.page else { return .None }
-    let .Some(them) = w.missions.page else { return .None }
-    let .Some(row) = them.missions.find({ row => w.panel.left.mission == .Some(row.mission.id) }) else { return .None }
+    let .Some(row) = w.mission_on_bench() else { return .None }
     let .Some(canvas) = row.mission.canvas_id else { return .None }
     if page.board.canvases.any({ c => c.value.id == canvas }) { .Some(canvas.clone()) } else { .None }
 }
@@ -52,8 +57,19 @@ fn Window.show_bench(mut w: Window) {
     w.panel.yard = screens.yard.WIDTH
     let drawn = w.panel.at.child("yard").child("canvas").child("drawn")
     let canvas: Option<(screens.canvases.Place, ui.Id)> = .None
-    if is_on { if w.canvas_of_mission() is .Some(id) { canvas = .Some((.Mission(id), drawn)) } } else if w.has_board_canvas() { canvas = .Some((.Yard, drawn)) }
+    let plan_row: Option<data.MissionRow> = .None
+    if is_on {
+        if w.canvas_of_mission() is .Some(id) {
+            canvas = .Some((.Mission(id), drawn))
+        } else if w.mission_on_bench() is .Some(row) && !row.stages.is_empty() {
+            canvas = .Some((.Plan { key: data.plan_graph_key(row), title: data.plan_graph_title(row) }, drawn))
+            plan_row = .Some(row)
+        }
+    } else if w.has_board_canvas() {
+        canvas = .Some((.Yard, drawn))
+    }
     let has_any = is_on || canvas.is_some()
+    w.canvases.plan = plan_row
     w.canvas_beside(canvas)
     if !has_any {
         let _ = w.bench.edge.on(.Cancel, mut w.bench.column, { wide => wide })

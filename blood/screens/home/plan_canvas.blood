@@ -1,35 +1,12 @@
 /// Plan approval canvas + concise summary for Home: shows the mission's published canvas (or a
-/// live interactive stage-dependency graph synthesized via `clawban.diagram` when no canvas was
-/// published yet) alongside a crisp summary instead of dumping every stage brief and AC inline.
+/// live interactive stage-dependency graph synthesized via `data.plan_graph_html` when no canvas
+/// was published yet) alongside a crisp summary instead of dumping every stage brief and AC inline.
 namespace screens.home
 
 /// Max width of the right-pane inspector when displaying a visual plan canvas with graphs.
 const PLAN_DESK_MAX: f32 = 860.0
-priv const PLAN_SUMMARY_CHARS: u64 = 240
-priv const PLAN_SUMMARY_LINES: u64 = 3
-priv const NODE_DETAIL_CHARS: u64 = 400
-
-@derive(std.Json) priv struct PlanDiagramNode {
-    id: str
-    label: str
-    sub: str = ""
-    detail: str = ""
-    status: str = "todo"
-    group: str = ""
-    card: str = ""
-}
-
-@derive(std.Json) priv struct PlanDiagramEdge {
-    from: str
-    to: str
-}
-
-@derive(std.Json) priv struct PlanDiagram {
-    direction: str = "LR"
-    height: u32 = 300
-    nodes: Vec<PlanDiagramNode> = []
-    edges: Vec<PlanDiagramEdge> = []
-}
+const PLAN_SUMMARY_CHARS: u64 = 240
+const PLAN_SUMMARY_LINES: u64 = 3
 
 /// Whether `item` is a mission plan approval (or blocked plan send-back) that gets the canvas + summary view.
 pub fn is_plan_approval(item: data.ActionItem) -> bool {
@@ -54,7 +31,7 @@ pub fn Home.plan_canvas_key(s: Home, row: data.MissionRow) -> Option<str> {
         if !failed || row.stages.is_empty() { return .Some("canvas:${cid.text}") }
     }
     if row.stages.is_empty() { return .None }
-    .Some("plan-graph:${row.mission.id.text()}:${row.mission.plan_revision ?? 0}:${row.stages.len()}")
+    .Some(data.plan_graph_key(row))
 }
 
 /// Published canvas id that Home should read from the engine for `row`, if any.
@@ -72,106 +49,7 @@ priv fn Home.plan_canvas_title(s: Home, row: data.MissionRow) -> str {
         }
         return "Mission canvas"
     }
-    let waves = plan_wave_count(row)
-    if waves > 1 {
-        "Plan graph · ${kit.counted(row.stages.len(), "stage")} · ${kit.counted(waves, "wave")}"
-    } else {
-        "Plan graph · ${kit.counted(row.stages.len(), "stage")}"
-    }
-}
-
-/// Number of distinct waves across `row.stages`.
-pub fn plan_wave_count(row: data.MissionRow) -> u64 {
-    let max_wave: u64 = 0
-    for st in row.stages { max_wave = std.num.max(max_wave, st.wave.to_u64()) }
-    max_wave
-}
-
-priv fn stage_size_label(size: Option<data.StageSize>) -> str {
-    match size {
-        .Some(.Xs) => "XS"
-        .Some(.S) => "S"
-        .Some(.M) => "M"
-        .Some(.L) => "L"
-        .Some(.Xl) => "XL"
-        .None => ""
-    }
-}
-
-priv fn stage_stand_status(stands: data.Stand) -> str {
-    match stands {
-        .Merged => "done"
-        .PrOpen => "review"
-        .Working => "running"
-        .NotStarted => "todo"
-    }
-}
-
-/// Escapes JSON for safe inline embedding inside a `<script>` tag.
-priv fn script_safe_json(raw: str) -> str {
-    raw.replace("</", "<\\/").replace("<!--", "<\\!--")
-}
-
-/// Builds a self-contained HTML page rendering `row.stages` as an interactive `clawban.diagram` DAG.
-pub fn build_plan_graph_html(row: data.MissionRow) -> str {
-    let waves = plan_wave_count(row)
-    let has_parallel = row.stages.any({ st => row.stages.count({ other => other.wave == st.wave }) > 1 })
-    let show_groups = waves > 1 || has_parallel
-    let has_explicit_deps = row.stages.any({ st => st.stage.deps.is_some() })
-
-    let nodes: Vec<PlanDiagramNode> = []
-    let edges: Vec<PlanDiagramEdge> = []
-    for i in 0..row.stages.len() {
-        let st = row.stages[i]
-        let sz = stage_size_label(st.stage.size)
-        let sub = if sz != "" { "${st.tag} · $sz" } else { st.tag.clone() }
-        let brief = st.stage.brief.trim().clone()
-        let detail = if brief != "" { base.first_chars(brief, NODE_DETAIL_CHARS) } else { "" }
-        let group = if show_groups { "Wave ${st.wave}" } else { "" }
-        let card = if st.stage.card_id is .Some(cid) { cid.text() } else { "" }
-        nodes.push(PlanDiagramNode {
-            id: st.tag.clone()
-            label: st.stage.title.clone()
-            sub
-            detail
-            status: stage_stand_status(st.stands)
-            group
-            card
-        })
-        if has_explicit_deps {
-            for dep_id in st.stage.deps.clone() ?? [] {
-                if row.stages.find({ other => other.stage.id == dep_id }) is .Some(dep) {
-                    edges.push(PlanDiagramEdge { from: dep.tag.clone(), to: st.tag.clone() })
-                }
-            }
-        } else if i > 0 {
-            edges.push(PlanDiagramEdge { from: row.stages[i - 1].tag.clone(), to: st.tag.clone() })
-        }
-    }
-
-    let spec = script_safe_json(std.json.encode(PlanDiagram { direction: "LR", height: 300, nodes, edges }))
-    "<style>body{padding:10px 12px 12px;max-width:none}.cbf-wrap{margin:0}</style><div id=\"plan-graph\"></div><script>clawban.diagram(\"#plan-graph\",$spec);</script>"
-}
-
-/// Short preview of a plan summary so long prose stays compact until expanded.
-pub fn preview_plan_summary(text: str) -> Option<str> {
-    let trimmed = text.trim().clone()
-    if trimmed.is_empty() { return .None }
-    let lines: Vec<str> = trimmed.split("\n")
-    let kept: Vec<str> = []
-    for line in lines {
-        if kept.is_empty() && line.trim().is_empty() { continue }
-        kept.push(line.clone())
-    }
-    let cut_lines = kept.len() > PLAN_SUMMARY_LINES
-    let head = std.text.join(if cut_lines { kept[..PLAN_SUMMARY_LINES].to_vec() } else { kept }, "\n").trim().clone()
-    let cut = base.first_chars(head, PLAN_SUMMARY_CHARS)
-    let cut_chars = cut.len() < head.len()
-    if !cut_lines && !cut_chars { return .None }
-    if cut_chars && head.byte(cut.len()) != ' ' {
-        if (try cut.rfind(" ")).ok() is .Some(sp) && sp > 0 { cut = cut[..sp].clone() }
-    }
-    .Some("${cut.trim_end()}…")
+    data.plan_graph_title(row)
 }
 
 /// Synchronizes `s.pages` (`screens.page.Cards`) with the currently visible plan approval canvas(es).
@@ -202,7 +80,7 @@ pub fn Home.sync_plan_pages(mut s: Home) {
                     }
                 }
             } else {
-                sources.push((pkey.clone(), .Page(screens.page.Source { html: build_plan_graph_html(mrow), kind: .Canvas, name: mrow.mission.title.clone(), version: mrow.mission.plan_revision ?? 1 })))
+                sources.push((pkey.clone(), .Page(screens.page.Source.of_plan(mrow))))
             }
         }
     }
@@ -233,17 +111,14 @@ pub fn Home.canvas_failed(mut s: Home, canvas: base.TextId<base.of.Canvas>, why:
 priv fn plan_verdict_badge(row: data.MissionRow, t: kit.Theme) -> Option<(str, kit.Tone, Option<kit.Tone>)> {
     if row.in_review() { return .Some(("Reviewing", .Accent, .Some(.Accent))) }
     let .Some(verdict) = row.verdict else { return .None }
-    match verdict {
-        .Pass => .Some(("PASS", .Green, .None))
-        .NeedsWork => .Some(("NEEDS WORK", .Amber, .None))
-        .Blocked => .Some(("BLOCKED", .Red, .None))
-    }
+    let tone: kit.Tone = match verdict { .Pass => .Green, .NeedsWork => .Amber, .Blocked => .Red }
+    .Some((verdict.label(), tone, .None))
 }
 
 /// Renders the visual plan approval desk: concise summary + interactive canvas/graph + collapsed details.
 fn draw_plan_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, key: str, row: data.MissionRow, t: kit.Theme) {
     let m: view data.Mission = row.mission
-    let waves = plan_wave_count(row)
+    let waves = data.plan_wave_count(row)
     let is_blocked = item.what is .SendBack { .. } || row.verdict == .Some(.Blocked) || m.is_blocked()
     let summary_text = (m.plan ?? m.goal.clone()).trim().clone()
     let summary_key = "plan-summary-$key"
@@ -280,14 +155,7 @@ fn draw_plan_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, key: str, 
             v.text("blocked", reason, t.words(mut v, .Body, .RedText))
         }
         if summary_text != "" {
-            let short = preview_plan_summary(summary_text)
-            let open = s.is_turned(summary_key) || short.is_none()
-            v.text("summary", if open { summary_text } else { short ?? summary_text }, t.words(mut v, .Body, .Text))
-            if short.is_some() {
-                v.row("summary-more", ui.Box { w: .Fill }) { mut v =>
-                    kit.button(mut v, "toggle-summary", if open { "Show less" } else { "Show full summary" }, kit.ButtonLook { kind: .Bare }, t, .Turn { key: summary_key.clone() })
-                }
-            }
+            kit.long_text(mut v, "summary", summary_text, kit.LongLook { open: s.is_turned(summary_key), tone: .Text, chars: PLAN_SUMMARY_CHARS, lines: PLAN_SUMMARY_LINES, more: "Show full summary" }, t, .Turn { key: summary_key.clone() })
         }
     }
 
@@ -315,12 +183,11 @@ fn draw_plan_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, key: str, 
                     v.col("stages", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
                         for i in 0..row.stages.len() {
                             let st = row.stages[i]
-                            let sz = stage_size_label(st.stage.size)
                             v.row("stage-$i", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
                                 if waves > 1 { kit.badge(mut v, "w", "W${st.wave}", kit.BadgeLook { as_: .Mono }, t) }
                                 kit.badge(mut v, "tag", st.tag, kit.BadgeLook { as_: .Mono }, t)
                                 kit.one_line(mut v, "title", st.stage.title, t.words(mut v, .Meta, .Text))
-                                if sz != "" { kit.badge(mut v, "sz", sz, kit.BadgeLook { as_: .Mono }, t) }
+                                if st.stage.size is .Some(sz) { kit.badge(mut v, "sz", sz.label(), kit.BadgeLook { as_: .Mono }, t) }
                             }
                         }
                     }

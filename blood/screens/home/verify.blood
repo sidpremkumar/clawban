@@ -123,30 +123,26 @@ priv fn Home.stage_for_card(s: Home, card_id: base.Id<base.of.Card>) -> Option<(
 
 /// Builds the "What to test" checklist for an action item from mission criteria, card proof/checkpoints, and PR proof.
 pub fn Home.what_to_test(s: Home, item: data.ActionItem) -> Vec<TestItem> {
-    // Plan approval uses the visual canvas + summary; don't dump every acceptance criterion inline.
-    if is_plan_approval(item) { return [] }
     let out: Vec<TestItem> = []
     let card_id = s.card_id_of(item)
-    // 1. Mission acceptance criteria and stage proof.
-    let mission_id: Option<base.Id<base.of.Mission>> = match item.what {
-        .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } => .Some(mission)
-        .Card { row, .. } => row.mission
-        _ => .None
-    }
-    let stage_tag = ""
+    // 1. Mission acceptance criteria and stage proof (only for cards and wave-scoped Continue items).
     if card_id is .Some(cid) && s.stage_for_card(cid) is .Some((mrow, st)) {
-        stage_tag = st.tag.clone()
         if st.stage.proof is .Some(proof) && !proof.trim().is_empty() {
             for one in parse_proof_section(proof) { push_unique(mut out, one) }
             if out.is_empty() { push_unique(mut out, TestItem { text: base.first_chars(proof.trim(), 180), state: if st.stale_proof { .Failed } else { .Done }, note: if st.stale_proof { "Proof is stale for latest commit" } else { "Stage proof" } }) }
         }
         for ac in mrow.mission.acceptance {
-            if ac.value.status == .Superseded || ac.value.stage_tag != stage_tag { continue }
+            if ac.value.status == .Superseded || ac.value.stage_tag != st.tag { continue }
             push_unique(mut out, TestItem { text: "${ac.value.id}: ${ac.value.text}", state: criterion_state(ac.value), note: ac.value.evidence.clone() ?? ac.value.proof_signal.clone() })
         }
-    } else if mission_id is .Some(mid) && s.mission_of(mid) is .Some(mrow) {
+    } else if item.what is .Card { row, .. } && row.mission is .Some(mid) && s.mission_of(mid) is .Some(mrow) {
         for ac in mrow.mission.acceptance {
             if ac.value.status == .Superseded { continue }
+            push_unique(mut out, TestItem { text: "${ac.value.id}: ${ac.value.text}", state: criterion_state(ac.value), note: ac.value.evidence.clone() ?? ac.value.proof_signal.clone() })
+        }
+    } else if item.what is .Continue { mission, stages, .. } && s.mission_of(mission) is .Some(mrow) {
+        for ac in mrow.mission.acceptance {
+            if ac.value.status == .Superseded || !stages.contains(ac.value.stage_tag) { continue }
             push_unique(mut out, TestItem { text: "${ac.value.id}: ${ac.value.text}", state: criterion_state(ac.value), note: ac.value.evidence.clone() ?? ac.value.proof_signal.clone() })
         }
     }
