@@ -565,3 +565,39 @@ test "Home PR view fetches PR images, decodes and displays them, opens them in P
     r.hear(.Closed)
     assert r.home_photo_asks(mut ids).contains("drop $second_id")
 }
+
+test "Home inspector subscribes to a card agent's chat transcript, decodes chat images at Retina resolution, opens them in Preview, and drops textures on switch" {
+    let r = homely()
+    r.hear(.Home { what: .CatchUp { open: false } })
+    r.press("Moor the ferry")
+    let thread_id = base.TextId<base.of.Thread> { text: "flow-114" }
+    let chat_read = data.Read.Chat { thread: thread_id.clone(), most: 100, before: .None }
+    assert r.a.window.reads.contains(chat_read)
+
+    // Background chat read failures stay quiet on Home.
+    r.came(.Unread { it: data.Unread { read: chat_read.clone(), why: data.Refused { why: "Thread unavailable." } } })
+    assert !r.says("Thread unavailable.")
+
+    let _ = shell.App.asks(mut r.a)
+    let shot = "/made-up/chat/ferry-proof.png"
+    r.brings(chat_read.clone(), .Chat(data.ChatPage {
+        thread: data.Thread { id: thread_id, runtime: .T3, status: .Waiting, title: "Moor the ferry" }
+        items: [data.ChatItem { id: "c1", by: .Agent, text: "Proof:\n![Ferry UI]($shot)" }]
+    }))
+
+    let asks = shell.App.asks(mut r.a)
+    let pics: Vec<(u64, str, u32, u32)> = [(id, path.clone(), most_w, most_h) for ask in asks if ask is .Picture { id, path, most_w, most_h, .. }]
+    assert pics.len() == 1 && pics[0].1 == shot && pics[0].2 == HOME_PR_PHOTO.0 && pics[0].3 == HOME_PR_PHOTO.1 && HOME_PR_PHOTO == (1280, 800)
+
+    r.shell_says(.Picture { win: .Main, id: pics[0].0, image: ui.ImageId { raw: 52 }, w: 1280, h: 800, ms: 0 })
+    assert r.a.window.home.screen.thumb(shot) == .Some((ui.ImageId { raw: 52 }, 1280.0, 800.0))
+    assert r.says("IMAGES (1)") && r.says("Open Ferry UI (From chat)")
+
+    // Clicking opens in Preview.
+    r.press("Open Ferry UI (From chat)")
+    assert shell.App.asks(mut r.a).any({ ask => ask is .OpenMedia { path } && path == shot })
+
+    // Switching to another item drops the chat photo texture.
+    r.press("Which paint for the crane?")
+    assert shell.App.asks(mut r.a).any({ ask => ask is .DropPicture { id, .. } && id == pics[0].0 })
+}

@@ -31,6 +31,7 @@ priv const VIDEOS: str = " mp4 m4v mov webm mkv avi "
 priv const MORE_VIDEOS: str = " mpg mpeg mpe m2v qt 3gp 3gpp 3g2 mts m2ts flv wmv ogv vob dv "
 priv const SOUNDS_AND_DOCUMENTS: str = " mp3 wav m4a ogg flac aac pdf "
 priv const IMAGES: str = " png jpg jpeg jpe gif webp heic heif avif tiff tif bmp svg ico icns jp2 jxl psd tga dng "
+priv const IGNORED_LOCAL_IMAGES: str = " ico icns "
 
 /// No path is longer, in bytes.
 priv const LONGEST: u64 = 8192
@@ -64,6 +65,75 @@ priv fn local_path(dest: str) -> Option<str> {
 pub fn media_kind(path: str) -> Option<MediaKind> {
     if path.len() > LONGEST || path.contains("\0") || (!path.starts_with("/") && !path.starts_with("~/")) { return .None }
     if is_one_of(path, IMAGES) { .Some(.Image) } else if is_one_of(path, VIDEOS) || is_one_of(path, MORE_VIDEOS) { .Some(.Video) } else { .None }
+}
+
+/// Normalizes redundant slashes and `.` segments in a local absolute or `~/` path, rejecting `..` traversal.
+priv fn normalize_local_path(path: str) -> Option<str> {
+    if path.len() > LONGEST || path.contains("\0") { return .None }
+    let is_home = path.starts_with("~/")
+    if !is_home && !path.starts_with("/") { return .None }
+    let prefix: str = if is_home { "~/" } else { "/" }
+    let rest: str = if is_home { path[2..].clone() } else { path[1..].clone() }
+    let parts: Vec<str> = []
+    for seg in std.text.split_views(rest, "/") {
+        if seg.is_empty() || seg == "." { continue }
+        if seg == ".." { return .None }
+        parts.push(seg.to_owned())
+    }
+    if parts.is_empty() { return .None }
+    .Some("$prefix${std.text.join(parts, "/")}")
+}
+
+/// Filters out local icon, favicon, emoji, and badge files that aren't real screenshots or diagrams.
+priv fn is_ignored_local_image(path: str) -> bool {
+    if is_one_of(path, IGNORED_LOCAL_IMAGES) { return true }
+    let low = std.text.ascii_lower_str(path)
+    if low.contains("/emoji/") || low.contains("/emojis/") || low.contains("/badges/") || low.contains("/badge.") { return true }
+    let name = std.text.ascii_lower_str(file_name(path).to_owned())
+    name == "badge.svg" || name == "favicon.png" || name == "favicon.ico"
+}
+
+/// Validates and normalizes a local image path (absolute, `~/`, or `file://`) for gallery display,
+/// rejecting remote URLs, relative paths, `..` traversal, non-images, and emoji/badge icons.
+pub fn local_image_path(raw: str) -> Option<str> {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() || trimmed.len() > LONGEST { return .None }
+    let path = local_path(trimmed)?
+    let clean = normalize_local_path(path)?
+    if !(media_kind(clean) is .Some(.Image)) || is_ignored_local_image(clean) { return .None }
+    .Some(clean)
+}
+
+priv fn push_local_image(m: Media, mut out: Vec<Media>) {
+    if m.remote || !(m.kind is .Image) { return }
+    let .Some(clean) = local_image_path(m.at) else { return }
+    if out.any({ seen => seen.at == clean }) { return }
+    out.push(Media { kind: .Image, alt: m.alt.trim(), at: clean, remote: false })
+}
+
+priv fn collect_local_images(parts: Vec<Part>, mut out: Vec<Media>) {
+    for part in parts { if part is .Shown(m) { push_local_image(m, mut out) } }
+}
+
+/// Extracts deduplicated valid local image references from Markdown (paragraphs, lists, quotes, tables, headings),
+/// skipping fenced code blocks, inline code, escaped marks, remote URLs, videos, traversal paths, and badges/emojis.
+pub fn local_images_in_markdown(text: str) -> Vec<Media> {
+    if !text.contains("](") && !text.contains("<") { return [] }
+    let out: Vec<Media> = []
+    for block in move parse_blocks(text) {
+        match move block {
+            .Picture { media } => push_local_image(media, mut out)
+            .Heading { text: h, .. } => collect_local_images(split_media(h), mut out)
+            .List { items } => for item in items { collect_local_images(split_media(item.text), mut out) }
+            .Quote { text: q } => collect_local_images(split_media(q), mut out)
+            .Rows { table } => {
+                for h in table.header { collect_local_images(split_media(h), mut out) }
+                for row in table.rows { for cell in row { collect_local_images(split_media(cell), mut out) } }
+            }
+            .Paragraph { .. } | .Code { .. } | .Rule => ()
+        }
+    }
+    out
 }
 
 /// The picture or video a link's destination names, if it names one. A video's file needn't exist: the player says when it

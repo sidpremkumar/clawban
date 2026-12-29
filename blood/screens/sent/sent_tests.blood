@@ -112,3 +112,45 @@ test "each of several questions has its own words, which come back whole and as 
     let _ = other.went(1, .Done)
     assert other.unsent().is_empty()
 }
+
+test "chat_photos_of collects deduplicated local attachments and Markdown images, skips tool calls and unsafe paths, and caps at 20 newest" {
+    let thread = data.Thread { id: base.TextId { text: "t-1" }, runtime: .T3, status: .Idle, title: "Demo" }
+    let page = data.ChatPage {
+        thread: thread.clone()
+        items: [
+            data.ChatItem {
+                id: "1", by: .User, text: "Check ![Attach dup](/tmp/a.png) and ![Bad](/tmp/../etc/x.png) and ![Web](https://example.com/x.png)"
+                pictures: [
+                    data.ChatPicture { name: "Attached A", path: "/tmp//./a.png" },
+                    data.ChatPicture { name: "Badge", path: "/tmp/badges/build.png" },
+                    data.ChatPicture { name: "Clip", path: "/tmp/demo.mp4" },
+                ]
+            },
+            data.ChatItem {
+                id: "2", by: .Agent, body: .Call { tool: .Command, input: "![Tool](/tmp/tool.png)", output: "", drawn: .None }
+                text: "Ran check ![ToolText](/tmp/tool2.png)"
+            },
+            data.ChatItem {
+                id: "3", by: .Agent, body: .Thought, text: "Thinking about ![Thought](/tmp/thought.png)"
+            },
+            data.ChatItem {
+                id: "4", by: .Agent, text: "Done:\n![Proof](file:///tmp/proof%20shot.png)\n<img src=\"~/shots/after.webp\" alt=\"After UI\">"
+            },
+        ]
+    }
+    let got = chat_photos_of(page)
+    assert got == [
+        data.ChatPicture { name: "Attached A", path: "/tmp/a.png" },
+        data.ChatPicture { name: "Proof", path: "/tmp/proof shot.png" },
+        data.ChatPicture { name: "After UI", path: "~/shots/after.webp" },
+    ]
+
+    // More than MOST_CHAT_PHOTOS keeps the newest MOST_CHAT_PHOTOS in transcript order.
+    let many: Vec<data.ChatItem> = [
+        data.ChatItem { id: "m-$i", by: .Agent, text: "![Shot $i](/tmp/shot-$i.png)" }
+        for i in 0..(MOST_CHAT_PHOTOS + 5)
+    ]
+    let capped = chat_photos_of(data.ChatPage { thread, items: many })
+    assert capped.len() == MOST_CHAT_PHOTOS
+    assert capped[0].path == "/tmp/shot-5.png" && capped[MOST_CHAT_PHOTOS - 1].path == "/tmp/shot-${MOST_CHAT_PHOTOS + 4}.png"
+}

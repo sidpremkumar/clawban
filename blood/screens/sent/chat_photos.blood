@@ -1,0 +1,31 @@
+/// Pure extraction of local image attachments and Markdown image references from an agent's chat transcript.
+namespace screens.sent
+
+/// Maximum chat-transcript photos surfaced per card or inspector gallery so decoding and memory stay bounded.
+pub const MOST_CHAT_PHOTOS: u64 = 20
+
+/// Collects deduplicated local image paths (with optional caption/alt text) from `page.items`
+/// (both `item.pictures` and Markdown image links). Keeps up to `MOST_CHAT_PHOTOS` (the newest
+/// ones in transcript order when more exist), skipping remote URLs, path traversal, non-images,
+/// and emoji/badge icons.
+pub fn chat_photos_of(page: data.ChatPage) -> Vec<data.ChatPicture> {
+    let all: Vec<data.ChatPicture> = []
+    for item in page.items {
+        if !(item.body is .Words) { continue }
+        for pic in item.pictures {
+            let .Some(clean) = kit.text.local_image_path(pic.path) else { continue }
+            if all.any({ seen => seen.path == clean }) { continue }
+            let name = base.cut(base.in_a_line(pic.name), 200)
+            all.push(data.ChatPicture { name, path: clean })
+        }
+        if !item.text.is_empty() {
+            for media in kit.text.local_images_in_markdown(item.text) {
+                if all.any({ seen => seen.path == media.at }) { continue }
+                let name = base.cut(base.in_a_line(media.alt), 200)
+                all.push(data.ChatPicture { name, path: media.at.clone() })
+            }
+        }
+    }
+    if all.len() <= MOST_CHAT_PHOTOS { return all }
+    all[all.len() - MOST_CHAT_PHOTOS..].to_vec()
+}

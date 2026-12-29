@@ -6,8 +6,8 @@ namespace mac
 const CARD_SLOT: u32 = 700_000
 /// Whom macOS's panel for files is open for: a card's photos.
 const CARD_PHOTOS: str = "card photos"
-/// The most pixels of a picture on the page: three to a point where it is drawn, and no more, as a card can have forty of them.
-priv const THUMB: (u32, u32) = (396, 288)
+/// Max decoded pixels for a card photo preview: crisp 2x Retina up to ~640×400pt, bounded by per-card image caps.
+const THUMB: (u32, u32) = (1280, 800)
 /// Most attached pull requests whose photos are fetched for a single open card.
 priv const CARD_PULL_PHOTOS: u64 = 5
 
@@ -49,6 +49,8 @@ struct CardHere {
     pictures: Vec<(u64, str)> = []
     /// Photos pulled from attached pull requests for the open card.
     pull_photos: Vec<data.PullPhotosPage> = []
+    /// Latest agent chat transcript loaded for the open card, used to surface chat images in Photos.
+    chat_page: Option<data.ChatPage> = .None
     /// The card whose photos the panel for files is open for.
     photos_for: Option<base.Id<base.of.Card>> = .None
 }
@@ -72,6 +74,7 @@ fn Window.open_card(mut w: Window, card: base.Id<base.of.Card>) {
     w.card.on = .Some(card)
     w.card.page = w.card.known.find({ it => it.0.card.id == card })
     w.card.pull_photos = []
+    w.card.chat_page = .None
     w.card.seen = .None
     w.panel.covered = true
 }
@@ -83,6 +86,7 @@ fn Window.close_card(mut w: Window, gone: bool = false) {
     w.card.on = .None
     w.card.page = .None
     w.card.pull_photos = []
+    w.card.chat_page = .None
     w.card.seen = .None
     w.panel.covered = false
 }
@@ -257,6 +261,12 @@ fn Mac.card_came(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
             a.window.card.pull_photos.push(photos.clone())
             a.window.card.screen.take_pull_photos(photos)
         }
+        if it.page is .Chat(chat_page) && it.read is .Chat { before: .None, .. } {
+            if a.window.card.on is .Some(card) && a.window.card.page_of(card) is .Some((page, _)) && page.card.agent is .Some(agent) && data.same_thread(agent.value.thread_id, chat_page.thread.id) {
+                a.window.card.chat_page = .Some(chat_page.clone())
+                a.window.card.screen.take_chat_page(chat_page)
+            }
+        }
         if it.page is .Card(one) {
             a.window.card.known.retain { had => had.0.card.id != one.card.id }
             a.window.card.known.push((one.clone(), it.revision))
@@ -310,6 +320,7 @@ fn Mac.show_page(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             a.ask_page(mut cmds) { mut s, mut asked => s.show(page, board, news, theme, mut asked) }
             if is_new {
                 for one in a.window.card.pull_photos { a.window.card.screen.take_pull_photos(one) }
+                if a.window.card.chat_page is .Some(cp) { a.window.card.screen.take_chat_page(cp) }
             }
         }
     }
@@ -335,6 +346,10 @@ fn Window.card_reads(w: Window) -> Vec<data.Read> {
         out.push(.Card(card))
         if w.card.page_of(card) is .Some((page, _)) {
             out.push(.Hooks { board: page.card.board_id, card: .Some(card) })
+            if page.card.agent is .Some(agent) {
+                let chat_read = data.Read.Chat { thread: agent.value.thread_id.clone(), most: chat.PAGE, before: .None }
+                if !out.contains(chat_read) { out.push(chat_read) }
+            }
             let pulls = screens.pick.listed(page.row.pulls)
             let limit = std.num.min(pulls.len(), CARD_PULL_PHOTOS)
             for i in 0..limit {

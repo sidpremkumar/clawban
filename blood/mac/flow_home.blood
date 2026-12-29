@@ -5,8 +5,8 @@ namespace mac
 /// The toast after "Caught up", and its button.
 const CAUGHT_UP: str = "caught-up"
 const UNDO: str = "undo-caught-up"
-/// Max decoded pixels for a PR image shown in Home's inspector desk (crisp 2x Retina up to ~600×360pt).
-priv const HOME_PR_PHOTO: (u32, u32) = (1200, 720)
+/// Max decoded pixels for an image shown in Home's inspector desk (crisp 2x Retina up to ~640×400pt).
+const HOME_PR_PHOTO: (u32, u32) = (1280, 800)
 
 /// Header actions on Home's right-hand Still Going panel (board topology graph or inline agent chat).
 @derive(Copy, Eq) pub enum HomeChatIn { Back, Close, OpenBoard, OpenFull }
@@ -426,6 +426,7 @@ fn Window.home_takes(mut w: Window, came: Came) {
             if it.page is .Missions(page) { if it.read is .Missions(board) { w.home.screen.take_missions(board, page) }; return }
             // An inbox of one board isn't all of them.
             if it.page is .Inbox(_) && it.read != .Inbox(.None) { return }
+            if it.page is .Chat(_) && !(it.read is .Chat { before: .None, .. }) { return }
             w.home.screen.take(it.page)
         }
         .Unread { it } => { let _ = w.home.graph.misses(it.read, in_one(refusal(it.why))) }
@@ -440,6 +441,7 @@ fn Window.home_takes(mut w: Window, came: Came) {
             if it is .Ok(held) {
                 if held.page is .Missions(page) { if held.read is .Missions(board) { w.home.screen.take_missions(board, page) }; return }
                 if held.page is .Inbox(_) && held.read != .Inbox(.None) { return }
+                if held.page is .Chat(_) && !(held.read is .Chat { before: .None, .. }) { return }
                 w.home.screen.take(held.page)
             }
         }

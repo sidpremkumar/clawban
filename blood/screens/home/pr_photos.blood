@@ -1,16 +1,38 @@
-/// Pulls and renders cached PR images (from PR description and comments) inside Home's PR inspector desk.
+/// Pulls and renders cached PR images (from PR description and comments) and read-only chat-transcript images
+/// inside Home's inspector desk and narrow cards.
 namespace screens.home
 
 /// Images shown before collapsing behind "Show all N" so CI checks and Approve/Merge stay above the fold.
 priv const PR_PHOTOS_PREVIEW: u64 = 4
-/// Max point dimensions for a single hero PR image vs multi-image flowing gallery tiles.
-priv const PR_PHOTO_SINGLE: (f32, f32) = (480.0, 260.0)
-priv const PR_PHOTO_GRID: (f32, f32) = (320.0, 180.0)
-priv const PR_PHOTO_PLACEHOLDER_SINGLE: (f32, f32) = (220.0, 124.0)
-priv const PR_PHOTO_PLACEHOLDER_GRID: (f32, f32) = (180.0, 110.0)
+/// Max point dimensions for a single hero image vs multi-image flowing gallery tiles.
+pub const PR_PHOTO_SINGLE: (f32, f32) = (640.0, 400.0)
+pub const PR_PHOTO_GRID: (f32, f32) = (380.0, 250.0)
+priv const PR_PHOTO_PLACEHOLDER_SINGLE: (f32, f32) = (360.0, 225.0)
+priv const PR_PHOTO_PLACEHOLDER_GRID: (f32, f32) = (240.0, 156.0)
+/// Max distinct threads whose extracted chat photos stay cached on Home between relists.
+priv const MOST_CHAT_THREADS_CACHED: u64 = 32
+
+@derive(Copy, Eq) enum PhotoSource {
+    Pull { number: u64, from_comment: bool }
+    Chat
+}
+
+@derive(Eq) struct GalleryPhoto {
+    path: str
+    name: str
+    source: PhotoSource
+}
+
+priv fn canonical_photo_path(path: str) -> str { kit.text.local_image_path(path) ?? path.clone() }
 
 /// Key used in `s.turned` to track whether all images of a PR are expanded past `PR_PHOTOS_PREVIEW`.
 pub fn photos_turn_key(url: str) -> str { "pr-photos-${data.pull_key(url)}" }
+
+/// Key used in `s.turned` for an action item's images gallery (uses `photos_turn_key(url)` when tied to a PR).
+pub fn Home.item_photos_turn_key(s: Home, item: data.ActionItem) -> str {
+    if s.pull_url_for(item) is .Some(url) { return photos_turn_key(url) }
+    "pr-photos-item-${key_of(item)}"
+}
 
 /// Primary web PR URL associated with an action item, if any.
 fn Home.pull_url_for(s: Home, item: data.ActionItem) -> Option<str> {
@@ -20,21 +42,58 @@ fn Home.pull_url_for(s: Home, item: data.ActionItem) -> Option<str> {
     }
 }
 
-/// Cached local PR photos for `url`, deduplicated by local absolute path.
+/// Cached local PR photos for `url`, deduplicated by canonical local absolute path.
 pub fn Home.pull_photos_for(s: Home, url: str) -> Vec<data.PullPhoto> {
     let key: str = data.pull_key(url)
     let .Some(page) = s.pull_photos.find({ one => data.pull_key(one.url) == key }) else { return [] }
     let out: Vec<data.PullPhoto> = []
+    let seen: Vec<str> = []
     for photo in page.photos {
-        if photo.path.starts_with("/") && !out.any({ seen => seen.path == photo.path }) { out.push(photo.clone()) }
+        if !photo.path.starts_with("/") { continue }
+        let canon = canonical_photo_path(photo.path)
+        if !seen.contains(canon) {
+            seen.push(canon)
+            out.push(photo.clone())
+        }
     }
     out
 }
 
-/// Photos currently visible for `url` (all when expanded or <= `PR_PHOTOS_PREVIEW`, otherwise the first `PR_PHOTOS_PREVIEW`).
-priv fn Home.shown_pull_photos(s: Home, url: str) -> Vec<data.PullPhoto> {
-    let all = s.pull_photos_for(url)
-    if all.len() <= PR_PHOTOS_PREVIEW || s.is_turned(photos_turn_key(url)) { return all }
+/// Validated chat-transcript photos loaded for `thread`, skipping any paths the shell couldn't decode.
+pub fn Home.chat_photos_for(s: Home, thread: base.TextId<base.of.Thread>) -> Vec<data.ChatPicture> {
+    let .Some(pair) = s.chat_photos.find({ one => data.same_thread(one.0, thread) }) else { return [] }
+    [pic.clone() for pic in pair.1 if !s.failed_chat_photos.contains(pic.path)]
+}
+
+/// Combined PR photos and chat-transcript photos for `item`, deduplicated by canonical path.
+fn Home.item_photos(s: Home, item: data.ActionItem) -> Vec<GalleryPhoto> {
+    let out: Vec<GalleryPhoto> = []
+    let seen: Vec<str> = []
+    if s.pull_url_for(item) is .Some(url) {
+        for photo in s.pull_photos_for(url) {
+            let canon = canonical_photo_path(photo.path)
+            if !seen.contains(canon) {
+                seen.push(canon)
+                out.push(GalleryPhoto { path: photo.path.clone(), name: photo.name.clone(), source: .Pull { number: photo.pull_number, from_comment: photo.from_comment } })
+            }
+        }
+    }
+    if s.thread_for(item) is .Some(thread) {
+        for pic in s.chat_photos_for(thread) {
+            let canon = canonical_photo_path(pic.path)
+            if !seen.contains(canon) {
+                seen.push(canon)
+                out.push(GalleryPhoto { path: pic.path.clone(), name: pic.name.clone(), source: .Chat })
+            }
+        }
+    }
+    out
+}
+
+/// Photos currently visible for `item` (all when expanded or <= `PR_PHOTOS_PREVIEW`, otherwise the first `PR_PHOTOS_PREVIEW`).
+priv fn Home.shown_item_photos(s: Home, item: data.ActionItem) -> Vec<GalleryPhoto> {
+    let all = s.item_photos(item)
+    if all.len() <= PR_PHOTOS_PREVIEW || s.is_turned(s.item_photos_turn_key(item)) { return all }
     all[..PR_PHOTOS_PREVIEW].to_vec()
 }
 
@@ -47,6 +106,17 @@ fn Home.take_pull_photos(mut s: Home, page: data.PullPhotosPage) {
     s.order_photos()
 }
 
+/// Extracts local image attachments and Markdown image links from a thread's `ChatPage` and syncs thumbnails.
+pub fn Home.take_chat_photos(mut s: Home, page: data.ChatPage) {
+    let extracted = screens.sent.chat_photos_of(page)
+    if s.chat_photos.find({ one => data.same_thread(one.0, page.thread.id) }) is .Some(had) && had.1 == extracted { return }
+    s.chat_photos.retain({ one => !data.same_thread(one.0, page.thread.id) })
+    s.chat_photos.push((page.thread.id.clone(), extracted))
+    while s.chat_photos.len() > MOST_CHAT_THREADS_CACHED { let _ = s.chat_photos.try_remove(0) }
+    s.failed_chat_photos.retain({ path => s.chat_photos.any({ pair => pair.1.any({ pic => pic.path == path }) }) })
+    s.order_photos()
+}
+
 /// Enables or pauses GPU thumbnail decoding when Home enters or leaves the visible window.
 pub fn Home.set_photos_active(mut s: Home, active: bool) {
     if s.photos_active == active { return }
@@ -54,19 +124,18 @@ pub fn Home.set_photos_active(mut s: Home, active: bool) {
     s.order_photos()
 }
 
-/// Local paths of PR images that should currently stay decoded in GPU memory.
+/// Local paths of PR and chat-transcript images that should currently stay decoded in GPU memory.
 priv fn Home.shown_photo_paths(s: Home) -> Vec<str> {
     if !s.photos_active || s.shows_going() { return [] }
     let .Some(item) = s.selected_item() else { return [] }
-    let .Some(url) = s.pull_url_for(item) else { return [] }
     let out: Vec<str> = []
-    for one in s.shown_pull_photos(url) {
+    for one in s.shown_item_photos(item) {
         if !out.contains(one.path) { out.push(one.path.clone()) }
     }
     out
 }
 
-/// Asks the window to decode newly visible PR photos and drops textures no longer shown.
+/// Asks the window to decode newly visible images and drops textures no longer shown.
 fn Home.order_photos(mut s: Home) {
     let wanted: Vec<str> = s.shown_photo_paths()
     for one in s.thumbs {
@@ -85,23 +154,46 @@ pub fn Home.thumb(s: Home, path: str) -> Option<(ui.ImageId, f32, f32)> {
     s.thumbs.find({ one => one.0 == path })?.1
 }
 
-/// Records decoded pixels returned by the shell for a requested PR image.
+/// Records decoded pixels returned by the shell for a requested image; missing/invalid chat images are hidden.
 fn Home.pictured(mut s: Home, path: str, image: Option<ui.ImageId>, w: f32, h: f32) {
+    if image is .None && s.chat_photos.any({ pair => pair.1.any({ pic => pic.path == path }) }) {
+        if !s.failed_chat_photos.contains(path) { s.failed_chat_photos.push(path.clone()) }
+        s.order_photos()
+        return
+    }
     for one in mut s.thumbs {
         if one.0 == path { one.1 = if image is .Some(it) { .Some((it, w, h)) } else { .None } }
     }
 }
 
-/// Opens a currently shown PR photo in macOS Preview.
+/// Opens a currently shown PR or chat-transcript photo in macOS Preview.
 fn Home.opens_pull_photo(mut s: Home, path: str) {
     if s.shown_photo_paths().contains(path) { s.outs.push(.OpenPhoto { path: path.clone() }) }
 }
 
-priv fn pr_photo_name(photo: data.PullPhoto, i: u64) -> str {
-    if photo.name == "" { "PR #${photo.pull_number} image ${i + 1}" } else { photo.name.clone() }
+priv fn gallery_photo_name(photo: GalleryPhoto, i: u64) -> str {
+    if photo.name != "" { return photo.name.clone() }
+    match photo.source {
+        .Pull { number, .. } => "PR #$number image ${i + 1}"
+        .Chat => "Chat image ${i + 1}"
+    }
 }
 
-priv fn fit_photo_size(thumb: Option<(ui.ImageId, f32, f32)>, most_w: f32, most_h: f32, placeholder: (f32, f32)) -> (f32, f32) {
+/// Responsive media bounds `(flow_room, max_w, max_h)` for Home's inspector gallery.
+pub fn home_photo_bounds(room: f32, single: bool, t: kit.Theme) -> (f32, f32, f32) {
+    let safe_room = std.num.max(room, t.scaled(180.0))
+    if single {
+        return (safe_room, std.num.min(safe_room, t.scaled(PR_PHOTO_SINGLE.0)), t.scaled(PR_PHOTO_SINGLE.1))
+    }
+    let grid_w = if safe_room >= t.scaled(360.0) {
+        std.num.min(((safe_room - 8.0) / 2.0).floor(), t.scaled(PR_PHOTO_GRID.0))
+    } else {
+        std.num.min(safe_room, t.scaled(PR_PHOTO_GRID.0))
+    }
+    (safe_room, grid_w, t.scaled(PR_PHOTO_GRID.1))
+}
+
+pub fn fit_photo_size(thumb: Option<(ui.ImageId, f32, f32)>, most_w: f32, most_h: f32, placeholder: (f32, f32)) -> (f32, f32) {
     if thumb is .Some((_, w, h)) {
         let by = std.num.min(std.num.min(most_w / std.num.max(w, 1.0), most_h / std.num.max(h, 1.0)), 1.0)
         return (std.num.max((w * by).round(), 24.0), std.num.max((h * by).round(), 24.0))
@@ -109,21 +201,15 @@ priv fn fit_photo_size(thumb: Option<(ui.ImageId, f32, f32)>, most_w: f32, most_
     (std.num.min(most_w, placeholder.0), std.num.min(most_h, placeholder.1))
 }
 
-/// Draws cached PR images for `url` inside Home's PR inspector desk or narrow card.
-fn draw_pr_photos(mut v: ui.View<In>, s: Home, url: str, room: f32, t: kit.Theme) {
-    let all = s.pull_photos_for(url)
+/// Draws cached PR images and read-only chat-transcript images for `item` inside Home's inspector desk or narrow card.
+fn draw_item_photos(mut v: ui.View<In>, s: Home, item: data.ActionItem, room: f32, t: kit.Theme) {
+    let all = s.item_photos(item)
     if all.is_empty() { return }
-    let turn_key = photos_turn_key(url)
+    let turn_key = s.item_photos_turn_key(item)
     let expanded = all.len() <= PR_PHOTOS_PREVIEW || s.is_turned(turn_key)
-    let shown = s.shown_pull_photos(url)
-    let safe_room = std.num.max(room, t.scaled(140.0))
+    let shown = s.shown_item_photos(item)
     let single = shown.len() == 1
-    let most_w = if single {
-        std.num.min(safe_room, t.scaled(PR_PHOTO_SINGLE.0))
-    } else {
-        std.num.min(std.num.max(((safe_room - 8.0) / 2.0).floor(), t.scaled(132.0)), t.scaled(PR_PHOTO_GRID.0))
-    }
-    let most_h = t.scaled(if single { PR_PHOTO_SINGLE.1 } else { PR_PHOTO_GRID.1 })
+    let (safe_room, most_w, most_h) = home_photo_bounds(room, single, t)
     let placeholder = if single {
         (t.scaled(PR_PHOTO_PLACEHOLDER_SINGLE.0), t.scaled(PR_PHOTO_PLACEHOLDER_SINGLE.1))
     } else {
@@ -146,20 +232,33 @@ fn draw_pr_photos(mut v: ui.View<In>, s: Home, url: str, room: f32, t: kit.Theme
         }
         kit.flow(mut v, "photos", safe_room, 8.0, widths[..], { mut v, i =>
             let (w, h) = sizes[i]
-            let photo: data.PullPhoto = shown[i].clone()
-            let name = pr_photo_name(photo, i)
-            let from_where = if photo.from_comment { "PR #${photo.pull_number} comment" } else { "PR #${photo.pull_number}" }
+            let photo: GalleryPhoto = shown[i].clone()
+            let name = gallery_photo_name(photo, i)
+            let (from_where, help_from, caption): (str, str, str) = match photo.source {
+                .Pull { number, from_comment } => {
+                    let place = if from_comment { "PR #$number comment" } else { "PR #$number" }
+                    (
+                        place.clone(),
+                        "From $place",
+                        if photo.name != "" && from_comment { "${photo.name} · comment" } else if photo.name != "" { photo.name.clone() } else if from_comment { "From comment" } else { "" },
+                    )
+                }
+                .Chat => (
+                    "From chat",
+                    "From chat",
+                    if photo.name != "" { "${photo.name} · From chat" } else { "From chat" },
+                )
+            }
             let frame_style = ui.Style {
                 radius: kit.RADIUS_MD, clip_children: true, bg: .Some(t.wash(0.05))
                 border_w: 1.0, border: .Some(t.color(.Hairline))
             }
             v.col("tile-$i", ui.Box { w: kit.pt(w), gap: 3.0 }) { mut v =>
                 v.stack("frame", ui.Box { w: kit.pt(w), h: kit.pt(h), style: v.style(frame_style) }) { mut v =>
-                    kit.pressable(mut v, "Open $name ($from_where)", kit.RowLook { help: "From $from_where · Open in Preview" }, t, .OpenPullPhoto { path: photo.path.clone() })
+                    kit.pressable(mut v, "Open $name ($from_where)", kit.RowLook { help: "$help_from · Open in Preview" }, t, .OpenPullPhoto { path: photo.path.clone() })
                     draw_pr_thumb(mut v, s.thumb(photo.path), w, h, t)
                 }
-                if photo.name != "" || photo.from_comment {
-                    let caption = if photo.name != "" && photo.from_comment { "${photo.name} · comment" } else if photo.name != "" { photo.name.clone() } else { "From comment" }
+                if caption != "" {
                     v.row("cap", ui.Box { w: kit.pt(w), pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
                         v.decorative()
                         kit.one_line(mut v, "words", caption, t.words(mut v, .Micro, .TextDim))

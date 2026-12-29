@@ -356,6 +356,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
             if was_drawn || w.chats.misses(it.read, in_one(refusal(it.why))) { return .None }
             // Whatever shows one says it in its place, and nobody waits any more for one that comes late.
             if it.read is .Canvas { .. } | .Query { .. } | .PullPhotos(_) { return .None }
+            if it.read is .Chat { thread, before: .None, .. } && w.chats.thread != .Some(thread.clone()) { return .None }
             return .Some(refusal(it.why))
         }
         .Fresh { n, it } => {
@@ -420,7 +421,7 @@ fn Window.read(mut w: Window) {
     if on is .Some(board) { reads.append_move([data.Read.Board(board), .Inbox(.Some(board))]) }
     if on is .Some(board) && (w.panel.has_captain() || w.panel.left.open || w.panel.left.filter_mission.is_some()) { reads.push(.Missions(board)) }
     if w.side.on is .Home {
-        for one in w.home.screen.reads() { if !reads.contains(one) { reads.push(one.clone()) } }
+        for one in w.home.screen.reads() { if (w.is_open && w.is_seen || !(one is .Chat { .. })) && !reads.contains(one) { reads.push(one.clone()) } }
         if w.home.screen.shows_going() {
             for one in w.home.graph.reads() { if !reads.contains(one) { reads.push(one.clone()) } }
         }
@@ -444,7 +445,7 @@ fn Window.read(mut w: Window) {
     if w.goal is .Some(.Mission(id)) { reads.push(.Mission(id)) }
     if w.workshop.taking_over is .Some(id) && !reads.contains(.Card(id)) { reads.push(.Card(id)) }
     if w.is_open && w.is_seen { reads.append_move(w.chats.reads()) }
-    for one in w.card_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
+    for one in w.card_reads() { if (w.is_open && w.is_seen || !(one is .Chat { .. })) && !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.inbox_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.board_prefs.reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.canvas_reads() { if !reads.contains(one) { reads.push(one.clone()) } }

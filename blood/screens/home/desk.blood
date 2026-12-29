@@ -138,11 +138,15 @@ fn draw_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
             }
         }
 
-        // 4. PR summary + CI status + inline Approve / Merge / Open Review actions.
+        // 4. PR summary + CI status + inline Approve / Merge / Open Review actions, or standalone chat-transcript media gallery.
         if item.what is .Review { url, title: pr_title } {
-            draw_pr_desk(mut v, s, key, url, pr_title, t)
+            draw_pr_desk(mut v, s, item, key, url, pr_title, t)
         } else if s.pull_for(item) is .Some(pull) {
-            draw_pr_desk(mut v, s, key, pull.url.clone(), if pull.title != "" { pull.title.clone() } else { "Pull request #${pull.number}" }, t)
+            draw_pr_desk(mut v, s, item, key, pull.url.clone(), if pull.title != "" { pull.title.clone() } else { "Pull request #${pull.number}" }, t)
+        } else if !s.item_photos(item).is_empty() {
+            desk_well(mut v, "media-well", "Images", t) { mut v =>
+                draw_item_photos(mut v, s, item, s.desk_form_room(), t)
+            }
         }
 
         // 5. "What to test" checklist whenever Proof / Verify / PR proof / Mission criteria exist.
@@ -269,7 +273,7 @@ priv fn review_badge_info(review: data.PrReview) -> Option<(str, kit.Tone, str)>
 }
 
 /// Inline PR summary, CI checks, and Approve / Merge / Open Review actions.
-priv fn draw_pr_desk(mut v: ui.View<In>, s: Home, key: str, url: str, fallback_title: str, t: kit.Theme) {
+priv fn draw_pr_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, key: str, url: str, fallback_title: str, t: kit.Theme) {
     let page = s.pull_of(url)
     let pull: Option<data.Pull> = if page is .Some(pp) { .Some(pp.pull.clone()) } else if s.selected_item() is .Some(it) { s.pull_for(it) } else { .None }
     let (repo_label, pr_num): (str, str) = match data.pull_parts(url) {
@@ -360,8 +364,8 @@ priv fn draw_pr_desk(mut v: ui.View<In>, s: Home, key: str, url: str, fallback_t
                 }
             }
         }
-        // Images pulled from the PR description and comments (click to open in Preview).
-        draw_pr_photos(mut v, s, url, s.desk_form_room(), t)
+        // Images pulled from the PR description, comments, and linked agent chat transcript (click to open in Preview).
+        draw_item_photos(mut v, s, item, s.desk_form_room(), t)
         // Individual CI check rows when PullPage is loaded.
         if page is .Some(pp) && !pp.checks.is_empty() {
             v.col("ci-list", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets { top: 2.0, bottom: 2.0 } }) { mut v =>
