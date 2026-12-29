@@ -34,6 +34,8 @@ pub enum Wish {
     Usage(data.UsageSnapshot)
     /// What the threads used, and whether the window is in sight, without which nobody looks for that.
     Spent(data.SpentReading), IsSeen
+    /// Authoritative review-requested PR snapshot across GitHub, and whether Reviews are enabled.
+    RequestedReviews { pulls: Vec<data.Pull>, started_at: base.Moment }, ReviewsEnabled
     /// For live chat sync: which chat threads the app currently has open.
     WatchedChats
     /// For `InDrawer`.
@@ -187,6 +189,8 @@ fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rul
         .Usage(found) => { o.heard_usage(found); .Done }
         .Spent(found) => { o.heard_spent(found); .Done }
         .IsSeen => if o.is_seen { .Done } else { .Not(outside.failed(.NotReady, "The window isn't in sight.")) }
+        .RequestedReviews { pulls, started_at } => { o.heard_requested_reviews(pulls, started_at, at); .Done }
+        .ReviewsEnabled => if o.settings.value.review.value.enabled { .Done } else { .Not(outside.failed(.NotReady, "Reviews are turned off.")) }
         .WatchedChats => .Chats(o.watched_chats.clone())
         .Canvas { board, canvas } => o.canvas(board, canvas)
         .ChatEnded { board, chat } => { o.chat_ended(board, chat, at); .Done }

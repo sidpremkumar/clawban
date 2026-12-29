@@ -5,7 +5,7 @@ priv fn waiting_now(w: data.Workspace, paused: [data.BridgeRow], pulls: [data.Se
     provide { Rules } { data.BoardRules.needs_you(w, now().seen, paused, pulls) }
 }
 priv fn teammates(number: u64) -> data.Pull {
-    data.Pull { checks: .Passing, number, review: .ReviewRequired, state: .Open, title: "Pull $number", url: "https://github.com/acme/pond/pull/$number", by: .Some("sam"), created_at: .Some(NOW) }
+    data.Pull { checks: .Passing, number, review: .ReviewRequired, review_requested: true, state: .Open, title: "Pull $number", url: "https://github.com/acme/pond/pull/$number", by: .Some("sam"), created_at: .Some(NOW) }
 }
 priv fn in_list(board: Option<u64>, pull: data.Pull) -> data.SeenPull { data.SeenPull { board: board.map({ move b => n<base.of.Board>(b) }), pull: pull.clone() } }
 /// What each is about, with its verb and board.
@@ -110,11 +110,12 @@ priv fn with_pull(mut w: data.Workspace, card: u64, number: u64) -> bool {
     false
 }
 
-test "the user's own, drafts, and those reviewed, decided on or hidden ask nothing" {
+test "the user's own, drafts, unrequested PRs, and those reviewed or hidden ask nothing" {
     let mine: data.Pull = data.Pull { mine: true, ..teammates(1) }
     let others: Vec<data.Pull> = [
-        mine, data.Pull { draft: true, ..teammates(2) }, data.Pull { reviewed: true, ..teammates(3) }, data.Pull { review: .Approved, ..teammates(4) }
-        data.Pull { review: .ChangesRequested, ..teammates(5) }, data.Pull { state: .Merged, ..teammates(6) }
+        mine, data.Pull { draft: true, ..teammates(2) }, data.Pull { reviewed: true, review_requested: false, ..teammates(3) }, data.Pull { review: .Approved, review_requested: false, ..teammates(4) }
+        data.Pull { review: .ChangesRequested, review_requested: false, ..teammates(5) }, data.Pull { state: .Merged, ..teammates(6) }
+        data.Pull { review: .ReviewRequired, review_requested: false, ..teammates(7) }, data.Pull { review: .None, review_requested: false, ..teammates(8) }
     ]
     let pulls: Vec<data.SeenPull> = [in_list(.None, one) for one in others]
     assert waiting_now(world(), [], pulls).total == 0
@@ -182,7 +183,7 @@ test "hundreds of review pull requests across multiple boards stay indexed and r
         pulls.push(in_list(.Some(HOUSE), teammates(i)))
         pulls.push(in_list(.None, teammates(i)))
     }
-    pulls.push(in_list(.None, data.Pull { url: "https://github.com/acme/noisy/pull/999", number: 999, title: "Noisy", state: .Open, checks: .Passing, review: .ReviewRequired, by: .Some("bot") }))
+    pulls.push(in_list(.None, data.Pull { url: "https://github.com/acme/noisy/pull/999", number: 999, title: "Noisy", state: .Open, checks: .Passing, review: .ReviewRequired, review_requested: true, by: .Some("bot") }))
     let page: data.NeedsYouPage = waiting_now(w, [], pulls)
     // PR #5 is hidden on House and acme/noisy#999 is in a hidden repo, leaving 249 unique reviews on House.
     assert page.total == 249 && page.on(n<base.of.Board>(HOUSE)) == 249 && page.unlinked_reviews == 0 && page.is_sound()

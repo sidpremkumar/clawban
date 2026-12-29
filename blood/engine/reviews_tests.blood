@@ -1,0 +1,230 @@
+/// Authoritative background review-request sync: immediate population on launch, direct + team requests across
+/// all GitHub repos, exclusion of unrequested open PRs, pagination stability, and resilience to stale or partial reads.
+namespace engine
+
+priv fn req_pull(number: u64, repo: str = "acme/other", review_requested: bool = false, review: data.PrReview = .ReviewRequired) -> data.Pull {
+    data.Pull {
+        checks: .Passing, number, review, review_requested, state: .Open
+        title: "PR $number", url: "https://github.com/$repo/pull/$number", by: .Some("ada"), created_at: .Some(AT)
+    }
+}
+
+test "requested_reviews populates NeedsYou before AllPulls is opened, includes team requests across all repos, and ignores unrequested PRs" {
+    provide { Lists } {
+        let o: Owner = opened("one")?
+        // Before any poll, NeedsYou has no reviews.
+        assert o.needs_you().total == 0
+
+        // Background poller delivers two PRs from `review-requested:@me`:
+        // - #101 is a direct request in a repo with no Clawban board (`review_requested: true`)
+        // - #102 is a team request where GraphQL `viewerLatestReviewRequest` was null (`review_requested: false`)
+        let direct: data.Pull = req_pull(101, "org/other-repo", true, .ReviewRequired)
+        let team_req: data.Pull = req_pull(102, "acme/garden", false, .ReviewRequired)
+        let before: u64 = o.last()
+        o.heard_requested_reviews([direct.clone(), team_req.clone()], AT, AT)
+        let events = o.news("one", before).events
+        assert events.contains(.Changed(.AllPulls)) && events.contains(.Changed(.Boards))
+        assert o.needs_you().total == 2 && o.needs_you().unlinked_reviews == 2
+
+        // Opening AllPulls with tons of unrequested open PRs in board repos NEVER inflates NeedsYou,
+        // and merges the non-board requested PR (#101) + marks the team-requested PR (#102) in AllPulls.
+        let unrequested1: data.Pull = req_pull(201, "acme/garden", false, .ReviewRequired)
+        let unrequested2: data.Pull = req_pull(202, "acme/garden", false, .None)
+        let wants: Needed = o.wants(.AllPulls, AT) ?? Needed {}
+        o.list(.AllPulls, wants, data.PullsPage { repos: [data.RepoPulls { repo: "acme/garden", pulls: [pull_row(team_req), pull_row(unrequested1), pull_row(unrequested2)] }] }, AT)
+        o.tell_waits()
+        assert o.needs_you().total == 2 && o.needs_you().unlinked_reviews == 2
+        let .AllPulls(listed) = o.read(.AllPulls)? else { assert false; return }
+        assert listed.repos[0].pulls[0].pull.review_requested && !listed.repos[0].pulls[1].pull.review_requested && !listed.repos[0].pulls[2].pull.review_requested
+        assert listed.rest.len() == 1 && listed.rest[0].pull.number == 101 && listed.rest[0].pull.by == .Some("ada")
+
+        // Loading another chunk into AllPulls still leaves NeedsYou completely unchanged at 2.
+        let more: data.Pull = req_pull(203, "acme/garden", false, .ReviewRequired)
+        o.list(.AllPulls, Needed { is_more: true, ..wants }, data.PullsPage { repos: [data.RepoPulls { repo: "acme/garden", pulls: [pull_row(more)] }] }, AT)
+        o.tell_waits()
+        assert o.needs_you().total == 2
+
+        // When a later background poll shows PR #102 was reviewed outside Clawban (gone from `review-requested:@me`),
+        // NeedsYou drops to 1 and the older cached AllPulls row clears `review_requested` even without reopening Reviews.
+        let later: base.Moment = AT.plus(base.Span { ms: 120_000 })
+        o.heard_requested_reviews([direct.clone()], later, later)
+        assert o.needs_you().total == 1 && o.needs_you().items[0].subject_id == direct.url
+        let .AllPulls(synced) = o.read(.AllPulls)? else { assert false; return }
+        assert !synced.repos[0].pulls[0].pull.review_requested
+    }
+}
+
+test "approving from Home with empty lists drops the PR immediately, resists stale review polls, and preserves team requests on PullPage open" {
+    provide { Lists } {
+        let o: Owner = opened("one")?
+        let pr1: data.Pull = req_pull(11, "org/repo", true)
+        let pr2: data.Pull = req_pull(12, "org/repo", false)
+        o.heard_requested_reviews([pr1.clone(), pr2.clone()], AT, AT)
+        assert o.lists.is_empty() && o.needs_you().total == 2
+
+        // Approving PR #11 with `o.lists` empty still removes it from `requested_reviews` and emits events.
+        let before: u64 = o.last()
+        let acted_at: base.Moment = AT.plus(base.Span { ms: 5_000 })
+        o.pull_acted(pr1.url, .Review { head: "abc", verdict: .Approve, text: data.PublicDraft.new(""), comments: [] }, acted_at)
+        assert o.news("one", before).events.contains(.Changed(.AllPulls)) && o.news("one", before).events.contains(.Changed(.Boards))
+        assert o.needs_you().total == 1 && o.needs_you().items[0].subject_id == pr2.url
+
+        // A stale background poll started BEFORE `acted_at` cannot resurrect PR #11.
+        o.heard_requested_reviews([pr1.clone(), pr2.clone()], AT.plus(base.Span { ms: 1_000 }), AT.plus(base.Span { ms: 6_000 }))
+        assert o.needs_you().total == 1 && o.needs_you().items[0].subject_id == pr2.url
+
+        // Opening PullPage for team-requested PR #12 (where GraphQL viewerLatestReviewRequest is null, so `review_requested: false`
+        // and `reviewed: false`) keeps it in `requested_reviews` until reviewed or closed.
+        let _ = o.relist_full(data.Pull { title: "PR 12 updated", ..pr2.clone() })
+        o.tell_waits()
+        assert o.needs_you().total == 1 && o.needs_you().items[0].subject_id == pr2.url
+
+        // Once PullPage shows the user reviewed PR #12 elsewhere, it drops immediately.
+        let topics: Vec<data.Topic> = o.relist_full(data.Pull { reviewed: true, review_requested: false, ..pr2.clone() })
+        o.tell_waits()
+        assert topics.contains(.AllPulls) && o.needs_you().total == 0
+
+        // Turning reviews off clears requested_reviews and ignores late snapshots.
+        o.heard_requested_reviews([pr2.clone()], AT.plus(base.Span { ms: 10_000 }), AT.plus(base.Span { ms: 10_000 }))
+        assert o.needs_you().total == 1
+        let _ = o.act(data.Ask { change: "off", by: .User, command: .App(.Set { key: "review.enabled", value: "false" }) }, AT.plus(base.Span { ms: 11_000 }))?
+        assert o.needs_you().total == 0 && o.requested_reviews.is_empty() && !o.has_requested_reviews
+        o.heard_requested_reviews([pr2.clone()], AT.plus(base.Span { ms: 12_000 }), AT.plus(base.Span { ms: 12_000 }))
+        assert o.needs_you().total == 0 && !o.has_requested_reviews
+    }
+}
+
+test "swapping one board-linked review PR for another notifies NeedsYou even when board count stays 1" {
+    provide { Lists } {
+        let o: Owner = opened("one")?
+        let next: json.Kept<data.Workspace> = o.boards.clone()
+        next.value.boards[0].value.review = .Some(json.keep(data.ReviewConfig { queries: ["is:pr is:open review-requested:@me"] }))
+        assert o.commit(next, AT).is_none()
+        let pr1: data.Pull = req_pull(31, "acme/garden", true)
+        let pr2: data.Pull = req_pull(32, "acme/garden", true)
+        o.list(.Pulls(HOME), Needed {}, data.PullsPage { rest: [pull_row(pr1), pull_row(pr2)] }, AT)
+        o.heard_requested_reviews([pr1.clone()], AT, AT)
+        assert o.needs_you().on(HOME) == 1 && o.needs_you().items[0].subject_id == pr1.url
+
+        let before: u64 = o.last()
+        let later: base.Moment = AT.plus(base.Span { ms: 120_000 })
+        o.heard_requested_reviews([pr2.clone()], later, later)
+        assert o.needs_you().on(HOME) == 1 && o.needs_you().items[0].subject_id == pr2.url
+        assert o.news("one", before).events.contains(.Changed(.Boards))
+    }
+}
+
+struct ReviewRounds {
+    now: u64 = 0
+    ends: u64
+    enabled: bool = true
+    seen_from: u64 = 0
+    changes: Vec<(u64, data.Topic)> = []
+    /// Per-call search responses; repeats the last one once exhausted.
+    answers: Vec<Result<outside.FoundPulls, outside.Failed>> = []
+    asked: Vec<(u64, str)> = []
+    delivered: Vec<(u64, u64)> = []
+}
+
+layer ReviewGitHub(state: Shared<std.sync.Mutex<ReviewRounds>>): outside.GitHub {
+    fn search(query: str) -> outside.FoundPulls fails { outside.Failed } {
+        let res: Result<outside.FoundPulls, outside.Failed> = Shared.with_mutex(state) { mut s =>
+            s.asked.push((s.now / MS_NS, query.clone()))
+            if s.answers.is_empty() { .Ok(outside.FoundPulls {}) }
+            else if s.answers.len() == 1 { s.answers[0].clone() }
+            else { s.answers.try_remove(0) ?? .Ok(outside.FoundPulls {}) }
+        }
+        res?
+    }
+    fn search_chunk(_q: str, _l: u64, _a: Option<str>) -> outside.FoundPulls fails { outside.Failed } { outside.FoundPulls {} }
+    fn look(_pulls: Vec<str>) -> Vec<data.Pull> fails { outside.Failed } { [] }
+    fn find(_folder: str, _branches: Vec<str>) -> Vec<data.Pull> fails { outside.Failed } { [] }
+    fn repo(_folder: str) -> str fails { outside.Failed } { "" }
+    fn open(_pull: str) -> data.PullPage fails { outside.Failed } { fail outside.failed(.NotFound, "none") }
+    fn act(_pull: str, _what: data.PullAct) fails { outside.Failed } {}
+    fn run(_pull: str, _command: str) -> str fails { outside.Failed } { "" }
+    fn picture(_pull: str, _picture: outside.Picture, _in_text: bool) -> str fails { outside.Failed } { "" }
+    fn names(_what: data.Source) -> Vec<data.Named> fails { outside.Failed } { [] }
+}
+
+layer ReviewPlayed(state: Shared<std.sync.Mutex<ReviewRounds>>): Posts, data.Engine, std.sys.Clock {
+    fn went(_id: str, _how: Sent) {}
+    fn failed(_why: str) {}
+    fn held_back() {}
+    fn begin(_command: data.Command) -> Vec<Errand> fails { data.Refused, outside.Failed } { [] }
+    fn usage(_found: data.UsageSnapshot) -> bool { true }
+    fn is_seen() -> bool { Shared.with_mutex(state) { mut s => s.now / MS_NS >= s.seen_from } }
+    fn reviews_enabled() -> bool { Shared.with_mutex(state) { mut s => s.enabled } }
+    fn requested_reviews(pulls: Vec<data.Pull>, _started_at: base.Moment) -> bool {
+        Shared.with_mutex(state) { mut s =>
+            s.delivered.push((s.now / MS_NS, pulls.len()))
+            s.now / MS_NS < s.ends
+        }
+    }
+    fn spent(_found: data.SpentReading) -> bool { true }
+    fn watched_chats() -> Vec<base.TextId<base.of.Thread>> fails { data.Gone } { [] }
+    fn chat_changed(_thread: base.TextId<base.of.Thread>) {}
+
+    fn act(_ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } { fail data.Gone { may_have_acted: false } }
+    fn read(_what: data.Read) -> data.Page fails { data.Refused, data.Gone } { fail data.Gone { may_have_acted: false } }
+    fn news(_engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {
+        Shared.with_mutex(state) { mut s =>
+            if s.now / MS_NS >= s.ends { fail data.Gone { may_have_acted: false } }
+            let until: u64 = s.now / MS_NS + wait_ms
+            if s.changes.is_empty() || s.changes[0].0 > until {
+                s.now = until * MS_NS
+                if s.now / MS_NS >= s.ends { fail data.Gone { may_have_acted: false } }
+                return data.News { engine: "one", last: after, events: [] }
+            }
+            let (at, topic) = s.changes[0].clone()
+            let _ = s.changes.try_remove(0)
+            s.now = std.num.max(s.now, at * MS_NS)
+            if topic == .Settings { s.enabled = true }
+            data.News { engine: "one", last: after + 1, events: [.Changed(topic)] }
+        }
+    }
+    fn now() -> u64 { Shared.with_mutex(state) { mut s => s.now } }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: Shared.with_mutex(state) { mut s => s.now.to_i64() } } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) {}
+}
+
+test "keep_reviews polls immediately at startup, refreshes every 2m when seen, skips partial failures, and wakes on LookAtReviews" {
+    let ok2: outside.FoundPulls = outside.FoundPulls { pulls: [req_pull(1), req_pull(2)] }
+    let partial: outside.FoundPulls = outside.FoundPulls { pulls: [req_pull(1)], why: .Some(outside.failed(.TimedOut, "partial")) }
+    let ok1: outside.FoundPulls = outside.FoundPulls { pulls: [req_pull(1)] }
+    let state: Shared<std.sync.Mutex<ReviewRounds>> = Shared.new_mutex<ReviewRounds>(ReviewRounds {
+        ends: 300_000, seen_from: 0, changes: [(150_000, .LookAtReviews)]
+        answers: [.Ok(ok2), .Ok(partial), .Ok(ok1.clone()), .Ok(ok1)]
+    })
+    defer Shared.release_mutex<ReviewRounds>(move state)
+    provide { ReviewGitHub(state), ReviewPlayed(state) } { keep_reviews() }
+    let (asked, delivered) = Shared.with_mutex(state) { mut s => (s.asked.clone(), s.delivered.clone()) }
+    // Startup poll at 0ms, scheduled poll at 120s (partial -> NOT delivered), forced refresh on LookAtReviews at 150s, next scheduled poll at 270s.
+    assert [one.0 for one in asked] == [0u64, 120_000, 150_000, 270_000]
+    assert asked.all({ one => one.1 == REQUESTED_REVIEWS_QUERY })
+    assert delivered == [(0u64, 2u64), (150_000, 1), (270_000, 1)]
+}
+
+test "keep_reviews backs off when gh is signed out and stays silent while reviews are disabled" {
+    let not_ready: outside.Failed = outside.failed(.NotReady, data.GH_SIGNED_OUT)
+    let state: Shared<std.sync.Mutex<ReviewRounds>> = Shared.new_mutex<ReviewRounds>(ReviewRounds {
+        ends: 700_000, seen_from: 0, answers: [.Err(not_ready), .Ok(outside.FoundPulls { pulls: [req_pull(9)] })]
+    })
+    defer Shared.release_mutex<ReviewRounds>(move state)
+    provide { ReviewGitHub(state), ReviewPlayed(state) } { keep_reviews() }
+    let (asked, delivered) = Shared.with_mutex(state) { mut s => (s.asked.clone(), s.delivered.clone()) }
+    // Backed off 600s after NotReady rather than polling at 120s/240s/360s/480s.
+    assert [one.0 for one in asked] == [0u64, 600_000]
+    assert delivered == [(600_000u64, 1u64)]
+
+    // While Reviews are disabled, zero GitHub calls run until Settings enables them.
+    let off: Shared<std.sync.Mutex<ReviewRounds>> = Shared.new_mutex<ReviewRounds>(ReviewRounds {
+        ends: 200_000, enabled: false, changes: [(50_000, .Settings)], answers: [.Ok(outside.FoundPulls { pulls: [req_pull(5)] })]
+    })
+    defer Shared.release_mutex<ReviewRounds>(move off)
+    provide { ReviewGitHub(off), ReviewPlayed(off) } { keep_reviews() }
+    let (off_asked, off_delivered) = Shared.with_mutex(off) { mut s => (s.asked.clone(), s.delivered.clone()) }
+    assert [one.0 for one in off_asked] == [50_000u64, 170_000]
+    assert off_delivered == [(50_000u64, 1u64), (170_000, 1)]
+}

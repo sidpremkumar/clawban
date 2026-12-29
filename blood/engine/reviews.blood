@@ -1,0 +1,144 @@
+/// Background sync of open pull requests requesting the user's review (direct or via a team) across GitHub.
+/// Keeps `Owner.requested_reviews` fresh from startup onward so the Reviews badge and Needs You never start at 0
+/// until the Reviews tab is opened, never drift with pagination, and never go stale after leaving Reviews.
+namespace engine
+
+/// All open non-draft pull requests across GitHub where the user's review (direct or via a team) is requested.
+const REQUESTED_REVIEWS_QUERY: str = "is:pr is:open -is:draft review-requested:@me sort:updated-desc"
+/// How often to refresh requested reviews while the window is in sight.
+const REVIEWS_EVERY_MS: u64 = 120_000
+/// Backoff when `gh` is missing/signed out or rate-limited without a reset timestamp.
+const REVIEWS_RETRY_MS: u64 = 600_000
+/// Sleep when Reviews are disabled in settings; wakes immediately on `Topic.Settings`.
+const REVIEWS_IDLE_MS: u64 = 3_600_000
+
+/// Until the engine is gone.
+pub fn keep_reviews() needs { outside.GitHub, Posts, data.Engine, std.sys.Clock } { let _ = (try review_rounds()).is_err() }
+
+priv fn review_rounds() needs { outside.GitHub, Posts, data.Engine, std.sys.Clock } fails { data.Gone } {
+    let last: data.News = data.Engine.news("", 0, 0)?
+    let has_polled: bool = false
+    let last_poll_ms: Option<u64> = .None
+    let held_until_ms: Option<u64> = .None
+    let force: bool = false
+    loop {
+        let now_ms: u64 = std.sys.Clock.now() / MS_NS
+        if Posts.reviews_enabled() {
+            let is_held: bool = if held_until_ms is .Some(until) { now_ms < until } else { false }
+            let is_due: bool = force || !has_polled || (Posts.is_seen() && (if last_poll_ms is .Some(at) { now_ms >= at + REVIEWS_EVERY_MS } else { true }))
+            if is_due && (!is_held || force) {
+                force = false
+                let started_at: base.Moment = base.Moment.at(std.sys.Clock.wall())
+                match (try outside.GitHub.search(REQUESTED_REVIEWS_QUERY)) {
+                    .Ok(found) => {
+                        let done_ms: u64 = std.sys.Clock.now() / MS_NS
+                        has_polled = true
+                        last_poll_ms = .Some(done_ms)
+                        if found.why is .Some(why) {
+                            // Never replace a complete snapshot with a partial/truncated search result.
+                            held_until_ms = review_backoff(why, done_ms)
+                        } else {
+                            held_until_ms = .None
+                            if !Posts.requested_reviews(found.pulls, started_at) { return }
+                        }
+                    }
+                    .Err(why) => {
+                        let done_ms: u64 = std.sys.Clock.now() / MS_NS
+                        has_polled = true
+                        last_poll_ms = .Some(done_ms)
+                        held_until_ms = review_backoff(why, done_ms)
+                    }
+                }
+            }
+        } else {
+            has_polled = false
+            last_poll_ms = .None
+            held_until_ms = .None
+            force = false
+        }
+        let after_ms: u64 = std.sys.Clock.now() / MS_NS
+        let wait_ms: u64 = if !Posts.reviews_enabled() {
+            REVIEWS_IDLE_MS
+        } else {
+            let next_due: u64 = if last_poll_ms is .Some(at) { at + REVIEWS_EVERY_MS } else { after_ms + REVIEWS_EVERY_MS }
+            let target: u64 = if held_until_ms is .Some(until) && until > next_due { until } else { next_due }
+            if target > after_ms { target - after_ms } else { REVIEWS_EVERY_MS }
+        }
+        last = data.Engine.news(last.engine, last.last, wait_ms)?
+        if last.missed || last.events.any({ e => e == .Changed(.LookAtReviews) }) {
+            force = true
+            held_until_ms = .None
+        } else if last.events.any({ e => e == .Changed(.Settings) }) && Posts.reviews_enabled() && !has_polled {
+            force = true
+            held_until_ms = .None
+        }
+    }
+}
+
+priv fn review_backoff(why: outside.Failed, now_ms: u64) -> Option<u64> needs { std.sys.Clock } {
+    match why.fault {
+        .Busy { until: .Some(at) } => {
+            let wall: base.Moment = base.Moment.at(std.sys.Clock.wall())
+            let diff: i64 = at.since(wall).ms
+            let wait: u64 = if diff <= REVIEWS_EVERY_MS.to_i64() { REVIEWS_EVERY_MS } else if diff > REVIEWS_IDLE_MS.to_i64() { REVIEWS_IDLE_MS } else { diff.to_u64() }
+            .Some(now_ms + wait)
+        }
+        .Busy { until: .None } | .NotReady => .Some(now_ms + REVIEWS_RETRY_MS)
+        _ => .None
+    }
+}
+
+/// Applies a complete `review-requested:@me` snapshot from GitHub, guarding against stale in-flight reads
+/// that started before a local review/merge action and syncing `review_requested` onto older cached pull lists.
+fn Owner.heard_requested_reviews(mut o: Owner, pulls: Vec<data.Pull>, started_at: base.Moment, at: base.Moment) needs { Rules } {
+    if !o.settings.value.review.value.enabled { return }
+    let (next, keys): (Vec<data.Pull>, Set<str>) = ([], Set.new())
+    for p in pulls {
+        if p.state != .Open || p.draft || p.mine { continue }
+        // GitHub's `review-requested:@me` includes team review requests where GraphQL `viewerLatestReviewRequest` is null.
+        let item: data.Pull = data.Pull { reviewed: false, review_requested: true, ..p.clone() }
+        let _ = o.patch_stale_pull(mut item, started_at, at)
+        if !item.asks_review() { continue }
+        if keys.insert(data.pull_key(item.url)) { next.push(item) }
+    }
+    let topics: Vec<data.Topic> = []
+    for list in mut o.lists {
+        if list.at.ms > started_at.ms { continue }
+        let changed: bool = false
+        for repo in mut list.page.repos {
+            for row in mut repo.pulls {
+                if sync_requested_flag(mut row.pull, keys) { changed = true }
+            }
+        }
+        for row in mut list.page.rest {
+            if sync_requested_flag(mut row.pull, keys) { changed = true }
+        }
+        if changed {
+            let topic: data.Topic = if list.what is .Pulls(board) { .Pulls(board) } else { .AllPulls }
+            if !topics.contains(topic) { topics.push(topic) }
+        }
+    }
+    let changed_set: bool = o.requested_reviews != next
+    if !o.has_requested_reviews || changed_set || !topics.is_empty() {
+        o.requested_reviews = next
+        o.has_requested_reviews = true
+        if changed_set && !topics.contains(.AllPulls) { topics.push(.AllPulls) }
+        o.revision += 1
+        if !topics.is_empty() { o.tell(topics) }
+        o.tell_waits()
+    }
+}
+
+priv fn sync_requested_flag(mut p: data.Pull, keys: Set<str>) -> bool {
+    let want: bool = p.state == .Open && !p.draft && !p.mine && keys.contains_str(data.pull_key(p.url))
+    if want && !p.review_requested {
+        p.review_requested = true
+        p.reviewed = false
+        return true
+    }
+    if !want && p.review_requested {
+        p.review_requested = false
+        return true
+    }
+    false
+}

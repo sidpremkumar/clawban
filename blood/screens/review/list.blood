@@ -208,7 +208,7 @@ fn List.gather(mut s: List) {
             if item.what is .Review { url, title } {
                 if !have.insert(data.pull_key(url)) { continue }
                 let number = if data.pull_parts(url) is .Some((_, n)) { n } else { 0 }
-                s.all.push(data.PullRow { pull: data.Pull { checks: .None, created_at: item.waiting_since, number, review: .ReviewRequired, state: .Open, title: title.clone(), url: url.clone() } })
+                s.all.push(data.PullRow { pull: data.Pull { checks: .None, created_at: item.waiting_since, number, review: .ReviewRequired, review_requested: true, state: .Open, title: title.clone(), url: url.clone() } })
             }
         }
     }

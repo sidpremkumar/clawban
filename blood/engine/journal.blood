@@ -32,12 +32,37 @@ fn Owner.left_plans(o: Owner) -> Vec<data.BridgeRow> {
     out
 }
 
-/// Of the lists of pull requests that were read, those that may ask the user for a review.
+/// Pull requests actively requesting the user's review. Once the background poller has delivered a snapshot,
+/// `requested_reviews` is the single authoritative set (with active review boards attributing any matching PRs
+/// without adding unrequested ones). Before the first snapshot, falls back to cached lists.
 fn Owner.asked_pulls(o: Owner) -> Vec<data.SeenPull> {
     if !o.settings.value.review.value.enabled { return [] }
     let out: Vec<data.SeenPull> = []
+    if o.has_requested_reviews {
+        let keys: Set<str> = Set.new()
+        for pull in o.requested_reviews {
+            if !pull.asks_review() { continue }
+            let _ = keys.insert(data.pull_key(pull.url))
+            out.push(data.SeenPull { board: .None, pull: pull.clone() })
+        }
+        // Preserve review-board attribution and hidden rules for requested PRs that an active review board also lists.
+        for list in o.lists {
+            let .Pulls(id) = list.what else { continue }
+            if !o.boards.value.boards.any({ b => b.value.id == id && b.value.completed_at.is_none() && b.value.review.is_some() }) { continue }
+            for row in list.page.rest {
+                if keys.contains_str(data.pull_key(row.pull.url)) {
+                    let pull: data.Pull = data.Pull { review_requested: true, ..row.pull.clone() }
+                    if pull.asks_review() { out.push(data.SeenPull { board: .Some(id), pull }) }
+                }
+            }
+        }
+        return out
+    }
     for list in o.lists {
-        let board: Option<base.Id<base.of.Board>> = if list.what is .Pulls(id) { .Some(id) } else { .None }
+        let board: Option<base.Id<base.of.Board>> = if list.what is .Pulls(id) {
+            if !o.boards.value.boards.any({ b => b.value.id == id && b.value.completed_at.is_none() && b.value.review.is_some() }) { continue }
+            .Some(id)
+        } else { .None }
         for repo in list.page.repos { for row in repo.pulls { if row.pull.asks_review() { out.push(data.SeenPull { board, pull: row.pull.clone() }) } } }
         for row in list.page.rest { if row.pull.asks_review() { out.push(data.SeenPull { board, pull: row.pull.clone() }) } }
     }

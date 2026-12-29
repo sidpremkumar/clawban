@@ -96,6 +96,5 @@ pub fn BridgeRow.is_unlinked(row: BridgeRow) -> bool { row.board.uuid == std.Uui
 /// A pull request that may wait for the user's review, and the review board whose list has it. `.None` is the list of all.
 @derive(std.Json, Eq) pub struct SeenPull { pub board: Option<base.Id<base.of.Board>> = .None, pub pull: Pull }
 
-/// A teammate's that waits for the user's review: either they were explicitly requested (or re-requested),
-/// or they haven't reviewed it yet and nobody has decided on it.
-pub fn Pull.asks_review(p: Pull) -> bool { p.state == .Open && !p.draft && !p.mine && (p.review_requested || (!p.reviewed && p.review is .ReviewRequired | .None)) }
+/// A teammate's open, non-draft pull request where the user's review (direct or via a team) is actively requested.
+pub fn Pull.asks_review(p: Pull) -> bool { p.state == .Open && !p.draft && !p.mine && p.review_requested }

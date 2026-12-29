@@ -83,7 +83,7 @@ test "what is for the loops in the engine's process nobody else reads, says or h
         let o: Owner = opened("one")?
         for by in callers { for command in only_kept { assert o.act_all([data.Ask { change: "a", by, command: command.clone() }], AT).answers[0].is_ok() == (by == clawban) } }
         for (event, is_inside) in [
-            (data.Event.SyncNow { board: HOME }, true), (.LabelNow { board: HOME }, true), (.PullsLabelled { board: HOME, went: data.LabelsWent {} }, false), (.Changed(.Pushes(HOME)), true), (.Changed(.Looking), true), (.Changed(.LookAtPull("p")), true), (.Changed(.LookAtThread(text_id("t"))), true)
+            (data.Event.SyncNow { board: HOME }, true), (.LabelNow { board: HOME }, true), (.PullsLabelled { board: HOME, went: data.LabelsWent {} }, false), (.Changed(.Pushes(HOME)), true), (.Changed(.Looking), true), (.Changed(.LookAtPull("p")), true), (.Changed(.LookAtThread(text_id("t"))), true), (.Changed(.LookAtReviews), true)
             (.Changed(.Boards), false), (.Changed(.Board(HOME)), false), (.Changed(.Pull("p")), false), (.Changed(.Chat(text_id("t"))), false), (.Changed(.Health), false)
         ] {
             let before: u64 = o.last()

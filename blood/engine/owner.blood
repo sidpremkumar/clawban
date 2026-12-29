@@ -61,6 +61,10 @@ pub struct Owner {
     looked: Option<(base.Id<base.of.Board>, base.Moment)> = .None
     /// The lists of pull requests that were read last. In memory only.
     lists: Vec<Listed> = []
+    /// Open non-draft PRs across GitHub where the user's review (direct or via a team) is actively requested.
+    /// Populated on startup and refreshed periodically by `keep_reviews`. In memory only.
+    requested_reviews: Vec<data.Pull> = []
+    has_requested_reviews: bool = false
     /// The photos pulled from pull requests that were read last. In memory only.
     pull_photos: Vec<CachedPullPhotos> = []
     /// Recent pull-request reviews and merges that succeeded on GitHub, so cached lists update at once

@@ -42,7 +42,11 @@ priv fn Owner.set(mut o: Owner, key: str, value: str, at: base.Moment) needs { d
         o.needs = []
     }
     if key is "review.enabled" | "review.scope" | "review.filter" | "review.chunkSize" {
-        if !o.settings.value.review.value.enabled { o.lists.clear() } else { for one in mut o.lists { one.is_old = true; one.wants_more = false; one.cursors = [] } }
+        if !o.settings.value.review.value.enabled {
+            o.lists.clear()
+            o.requested_reviews.clear()
+            o.has_requested_reviews = false
+        } else { for one in mut o.lists { one.is_old = true; one.wants_more = false; one.cursors = [] } }
         let topics: Vec<data.Topic> = [.AllPulls]
         for b in o.boards.value.boards { if b.value.review.is_some() { topics.push(.Pulls(b.value.id)) } }
         o.tell(topics)

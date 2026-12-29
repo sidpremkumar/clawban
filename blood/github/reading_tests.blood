@@ -90,17 +90,17 @@ test "every word GitHub has for a pull request is read, and one it adds later lo
     assert one(r#""autoMergeRequest":{"enabledAt":"2026-01-01T00:00:00Z"}"#).auto_merge && !one(r#""autoMergeRequest":null"#).auto_merge
     assert one(r#""headRefOid":"abc123""#).head == .Some("abc123") && one(r#""headRefOid":"  ""#).head.is_none() && one(r#""headRefOid":null"#).head.is_none()
     assert one(r##""labels":{"nodes":[{"name":"bug","color":"D73A4A"},null,{"name":"odd","color":"?"},{"name":""}]}"##).labels == [data.Label { name: "bug", color: .Some("#d73a4a") }, data.Label { name: "odd", color: .None }]
-    // A review counts once it is sent, and until another is asked for. Re-requesting a review brings it back into the inbox
-    // even when GitHub's aggregate reviewDecision is already APPROVED or CHANGES_REQUESTED, while owned PRs never ask.
+    // A PR asks for the user's review only when GitHub has an active review request for them (direct or re-requested);
+    // unrequested open PRs and the user's own PRs never ask.
     for (fields, reviewed, requested, asks) in [
         (r#""reviewDecision":"REVIEW_REQUIRED","viewerLatestReview":{"state":"APPROVED"}"#, true, false, false)
         (r#""reviewDecision":"APPROVED","viewerLatestReview":{"state":"APPROVED"}"#, true, false, false)
-        (r#""reviewDecision":"REVIEW_REQUIRED","viewerLatestReview":{"state":"PENDING"}"#, false, false, true)
+        (r#""reviewDecision":"REVIEW_REQUIRED","viewerLatestReview":{"state":"PENDING"}"#, false, false, false)
         (r#""reviewDecision":"APPROVED","viewerLatestReview":{"state":"APPROVED"},"viewerLatestReviewRequest":{"id":"r2"}"#, false, true, true)
         (r#""reviewDecision":"CHANGES_REQUESTED","viewerLatestReview":{"state":"CHANGES_REQUESTED"},"viewerLatestReviewRequest":{"id":"r3"}"#, false, true, true)
         (r#""reviewDecision":"REVIEW_REQUIRED","viewerLatestReview":{"state":"COMMENTED"},"viewerLatestReviewRequest":{"id":"r"}"#, false, true, true)
         (r#""reviewDecision":"REVIEW_REQUIRED","viewerDidAuthor":true,"viewerLatestReviewRequest":{"id":"r4"}"#, false, true, false)
-        ("", false, false, true)
+        ("", false, false, false)
     ] {
         let p = one(fields)
         assert p.reviewed == reviewed && p.review_requested == requested && p.asks_review() == asks
