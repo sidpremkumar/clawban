@@ -223,8 +223,12 @@ test "a mission mate or captain waiting on a prompt enters NeedsYou and clears i
         o.tell_waits()
         let page: data.NeedsYouPage = o.needs_you()
         assert page.total == 2 && page.on(HOME) == 2
-        assert page.items[0].what is .Seat { seat: .MissionMate(mid), requests, .. } && mid == MISSION && requests == [req]
-        assert page.items[1].what is .Seat { seat: .Captain, requests, .. } && requests == [cap_req]
+        // Raw pages leave coordinator requests empty; `Owner.with_requests` populates them for the App only.
+        assert page.items[0].what is .Seat { seat: .MissionMate(mid), requests, .. } && mid == MISSION && requests.is_empty()
+        assert page.items[1].what is .Seat { seat: .Captain, requests, .. } && requests.is_empty()
+        assert o.with_requests(.Own(.NeedsYou(page))) is .Own(.NeedsYou(app_page))
+            && app_page.items[0].what is .Seat { seat: .MissionMate(mid), requests: mate_reqs, .. } && mid == MISSION && mate_reqs == [req]
+            && app_page.items[1].what is .Seat { seat: .Captain, requests: cap_reqs, .. } && cap_reqs == [cap_req]
         // Answering the mate's request hides it from NeedsYou and clears its seat dot right away.
         assert o.grant(.Answering { thread: text_id("mate"), request: "r-1", went: true }, later(2)) is .Done
         o.tell_waits()

@@ -149,6 +149,7 @@ priv fn Owner.saw(mut o: Owner, found: Vec<crew.Found>) {
         // The chat goes along, so that it, the panel and the title bar say the same.
         if (is_other || before.filled != now.filled) && !topics.contains(.Chat(one.thread.clone())) { topics.push(.Chat(one.thread.clone())) }
         if is_other && seat_of(o.boards.value, one.thread) is .Some((board, _)) && !topics.contains(.Board(board)) { topics.push(.Board(board)) }
+        if before.requests != now.requests && seat_of(o.boards.value, one.thread).is_some() && !topics.contains(.Boards) { topics.push(.Boards) }
     }
     if waits_changed { o.revision += 1 }
     o.tell(topics)
@@ -181,7 +182,7 @@ fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rul
                 o.taken.push(Taken { thread: thread.clone(), request: request.clone(), at })
                 if seat_of(o.boards.value, thread) is .Some((board, _)) {
                     o.revision += 1
-                    o.tell([.Board(board)])
+                    o.tell([.Board(board), .Boards])
                 }
             }
             .Done
