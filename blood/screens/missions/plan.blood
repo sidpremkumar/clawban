@@ -290,18 +290,20 @@ fn draw_scoping(mut v: ui.View<In>, m: data.Mission, room: f32, t: kit.Theme) {
 /// What a control showed more of. A long text scrolls.
 fn draw_peek(mut v: ui.View<In>, key: str, s: Screen, row: data.MissionRow, what: Peek, t: kit.Theme) {
     let m: view data.Mission = row.mission
-    let (name, wide): (str, f32) = match what { .Scope(lens) => (scope_words(lens).0.clone(), 340.0), .Proof(_) => ("Proof", 360.0), .Digest => ("Frozen plan digests", 380.0), .Decision(_) => ("Locked decision", 340.0), .Assumed => ("Assumed by the mate", 320.0), .Settings => ("Mission settings", 380.0) }
+    let (name, wide): (str, f32) = match what { .Scope(lens) => (scope_words(lens).0.clone(), 340.0), .Proof(_) => ("Proof", 360.0), .Digest => ("Frozen plan digests", 380.0), .Decision(_) => ("Locked decision", 340.0), .Assumed => ("Assumed by the mate", 320.0), .Settings => ("Mission settings", 380.0), .Pulls => ("Pull requests waiting for you", 400.0) }
     kit.popover(mut v, key, name.clone(), s.layers.open[0], t.scaled(wide), t, .Layer { what: .Close }) { mut v =>
-        v.col("found", ui.Box { h: kit.pt(std.num.min(s.found.total(), t.scaled(if what is .Settings { 440.0 } else { 300.0 }))) }) { mut v =>
+        v.col("found", ui.Box { h: kit.pt(std.num.min(s.found.total(), t.scaled(if what is .Settings | .Pulls { 440.0 } else { 300.0 }))) }) { mut v =>
             kit.scroll(mut v, "text", name, s.found, kit.ScrollLook {}, t, { what => In.Found { what } }) { mut v, _i =>
                 v.col("all", ui.Box { gap: 6.0, pad: ui.Insets.all(12.0) }) { mut v =>
+                    let room = std.num.min(t.scaled(wide), v.vp().w - 16.0) - 24.0
                     match what {
-                        .Scope(lens) => if scoped(m, lens) is .Some(found) { draw_scope(mut v, found, std.num.min(t.scaled(wide), v.vp().w - 16.0) - 24.0, t) }
+                        .Scope(lens) => if scoped(m, lens) is .Some(found) { draw_scope(mut v, found, room, t) }
                         .Proof(stage) => for one in row.stages { if one.stage.id == stage { draw_proof(mut v, one, t) } }
                         .Digest => draw_digests(mut v, m, s.zone_minutes, t)
                         .Decision(number) => draw_decision(mut v, m, number, t)
                         .Assumed => draw_assumed(mut v, m, t)
-                        .Settings => draw_settings(mut v, s, m, std.num.min(t.scaled(wide), v.vp().w - 16.0) - 24.0, t)
+                        .Settings => draw_settings(mut v, s, m, room, t)
+                        .Pulls => if s.board is .Some(page) { draw_pulls_peek(mut v, row.waiting_pulls(page), is_tight_in(room, t), t) }
                     }
                 }
             }

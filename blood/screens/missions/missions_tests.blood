@@ -388,6 +388,14 @@ test "a folded mission keeps what it waits for in reach, and says what goes on" 
     r.news()
     r.press("Review plan")
     assert r.shows("Approve the plan?")
+    // Without a Continue, waiting PRs stay in reach when folded and pressing unfolds straight to them.
+    r.press("Sort the ropes")
+    r.press("Build: Sort the ropes")
+    r.page.missions[1].next = [.MarkDone]
+    r.news()
+    assert r.shows("1 PR waits")
+    r.press("1 PR waits")
+    assert !r.a.s.folded && r.shows("S1 #12 Count the ropes")
 }
 
 test "a mission's coordinator is asked for its canvas once, and one that is there opens" {

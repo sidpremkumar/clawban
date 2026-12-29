@@ -34,7 +34,7 @@ namespace screens.missions
 priv fn asks_first(act: Act) -> bool { act is .Cancel | .ApproveAnyway | .FinishAnyway | .MarkDone }
 
 /// What a control of the open mission shows more of, beside it.
-@derive(Copy, Eq) pub enum Peek { Scope(data.ScopeLens), Proof(base.Id<base.of.Stage>), Digest, Decision(u32), Assumed, Settings }
+@derive(Copy, Eq) pub enum Peek { Scope(data.ScopeLens), Proof(base.Id<base.of.Stage>), Digest, Decision(u32), Assumed, Settings, Pulls }
 
 pub enum In {
     /// To a mission's tab, or the board's own.
@@ -263,6 +263,7 @@ fn Screen.has_peek(s: Screen, id: base.Id<base.of.Mission>, what: Peek) -> bool 
         .Decision(number) => s.is_at_bench && m.decisions.any({ one => one.value.number == number })
         .Assumed => s.is_at_bench && m.agent_defaults.len() > 0
         .Settings => is_started(m)
+        .Pulls => m.phase == .Build && s.board is .Some(page) && !s.rows[r].waiting_pulls(page).is_empty()
     }
 }
 fn Screen.shows_plan(s: Screen) -> bool { s.on is .Some(id) && !s.is_folded() && s.has_plan(id) }
