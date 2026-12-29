@@ -234,6 +234,14 @@ test "Settings show all that is wrong, and what is with Clawban's files is saved
     // No save mends a message that didn't arrive: it stands there without the button.
     r.brings(.Health, .Health([other]))
     assert r.says("A message didn't reach the captain of Garden.") && !r.says("Check Again") && !r.says("The boards can't be saved.")
+    // Failed outbox messages with letter ids can be retried or cleared in bulk from Settings.
+    let l1 = data.Trouble { since: base.Moment { ms: 2 }, text: "A message didn't reach the minion of PR Review.", letter: .Some(data.FailedLetter { board: number(1), id: "l1" }) }
+    let l2 = data.Trouble { since: base.Moment { ms: 3 }, text: "A message didn't reach the captain of Pier.", letter: .Some(data.FailedLetter { board: number(2), id: "l2" }) }
+    r.brings(.Health, .Health([l1, l2]))
+    assert r.says("Retry All (2)") && r.says("Clear All (2)")
+    let _ = r.commands()
+    r.press("Clear All (2)")
+    assert [one.1.clone() for one in r.commands()] == [data.Command.Crew(.DropLetters { letters: ["l1", "l2"] })]
 }
 
 test "a setting or a key whose saving took too long may have been saved all the same, and Settings say so" {

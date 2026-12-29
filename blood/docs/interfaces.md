@@ -383,7 +383,7 @@ These stay files, each for a reason:
 - Put together, the rows of the boards are the JSON object that `workspace.json` was, and it is read with the same doubts. Keys are in the order of their names.
 - **Messages to captains, minions and mission mates** are `outbox` in the boards, saved with the change they come from.
   After a spell with the older app they are old: one that waited for more than a day, or whose board, mission or thread is gone,
-  is given up and shown, and only the user sends it again (`CrewCommand.SendAgain`) or clears it (`DropGivenUp`, by the ids
+  is given up and shown, and only the user sends it again (`CrewCommand.SendAgain` / `SendGivenUp`) or clears it (`DropGivenUp` / `DropLetters`, by the ids
   that were on screen). A cleared note that a mission or a rule still owes is asked for again, with the words of then. A message's age
   is its own `since`, never the file's.
 - **The older app's unsent messages**, in its `outbox.json`, are taken over once. The import puts the file under `rust-outbox` as it is, and the engine takes it from there when it starts: for each captain, minion and
