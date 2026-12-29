@@ -106,6 +106,8 @@ pub struct Draft {
     pub dropping: bool = false
     pub height: f32 = 0.0
     edits: u64 = 0
+    /// True after `leave` closed the AppKit box, until `set` or `restore` syncs a new one.
+    left: bool = false
     orders: Vec<Order> = []
 }
 
@@ -207,16 +209,18 @@ pub fn Draft.set_caret(mut d: Draft, place: u64) {
 /// picture was about the old text, so it is dropped.
 pub fn Draft.set(mut d: Draft, markdown: str) {
     d.waiting = .None
+    d.left = false
     let end = d.text.len()
     d.edit(0, end, d.parted(markdown), std.u64.MAX, true)
 }
 
 /// For a new box after `leave`, as the words are only here then: they come back, and the caret where it was.
+/// Always sends an edit, even when empty, so a fresh AppKit box (`edit = 0`) catches up to `d.edits` and its `.Text` updates aren't dropped.
 pub fn Draft.restore(mut d: Draft) {
-    if d.text.is_empty() { return }
     let (kept, at) = (d.markdown(), d.caret())
     d.set(kept)
     if at < kept.len() { d.set_caret(at) }
+    if d.list_open { d.orders.push(.List { open: true }) }
 }
 
 /// Puts Markdown in the place of what is selected, with its links as pills: a mention, a quote, or what was pasted.
@@ -245,6 +249,8 @@ pub fn Draft.dress(mut d: Draft, hint: str, t: kit.Theme, role: kit.TextRole = .
         label: d.name.clone(), hint: hint.clone(), points: t.scaled(role.points(t.device))
         colors: [t.shade(.Text), t.shade(.TextFaint), t.shade(.Accent), t.shade(.Hairline), t.shade(.CodeBackground)]
     })
+    // After `leave`, the AppKit box is a fresh one (`edit = 0`): sync its text, caret and edit counter even if the caller didn't call `restore`.
+    if d.left { d.restore() }
     // The letters that are there already take the new colours and size with their looks.
     d.look()
 }
@@ -261,6 +267,7 @@ pub fn Draft.leave(mut d: Draft) {
     d.coming = 0
     for one in std.mem.replace(mut d.drops, []) { d.copying.retain { file => file.id != one.1 } }
     d.waiting = .None
+    d.left = true
     d.orders.push(.Close)
 }
 

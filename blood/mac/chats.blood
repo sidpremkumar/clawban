@@ -159,9 +159,7 @@ fn Chats.moves(mut c: Chats, from: str, to: str, sent: str) {
 priv fn Chats.carries(mut c: Chats, a: u64, b: u64, sent: str) {
     let words: str = if sent == "" { c.screen.talks[a].draft.markdown() } else { unsent_of(c.screen.talks[a].draft.markdown(), sent) }
     let pictures = c.screen.talks[a].draft.pictures.clone()
-    c.screen.talks[a].draft.set("")
-    c.screen.talks[a].draft.pictures = []
-    let _ = c.screen.talks[a].draft.take_orders()
+    c.screen.clear_draft(a)
     if words.trim() != "" { c.screen.adds(b, words) }
     c.screen.talks[b].draft.pictures.append_move(move pictures)
 }

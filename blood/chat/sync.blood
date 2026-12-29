@@ -179,6 +179,13 @@ pub fn Screen.adds(mut s: Screen, ix: u64, words: str) {
     if s.talks[ix].dressed is .None { let _ = s.talks[ix].draft.take_orders() }
 }
 
+/// Empties the draft of conversation `ix`, dropping its orders only when it has no box yet.
+pub fn Screen.clear_draft(mut s: Screen, ix: u64) {
+    s.talks[ix].draft.set("")
+    s.talks[ix].draft.pictures = []
+    if s.talks[ix].dressed is .None { let _ = s.talks[ix].draft.take_orders() }
+}
+
 /// The first entry that a page had.
 pub fn Talk.oldest(c: Talk) -> Option<str> { if c.items.is_empty() || c.sent.any({ s => s.id == c.items[0].id }) { .None } else { .Some(c.items[0].id.clone()) } }
 

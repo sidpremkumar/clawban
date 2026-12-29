@@ -3,25 +3,41 @@ namespace kit.composer
 
 priv const CARD: str = "[PLA-1 T](clawban://card/11111111-2222-3333-4444-555555555555)"
 
-priv struct Box { d: Draft = Draft {}, text: str = "", links: Vec<str> = [], edit: u64 = 0, at: u64 = 0, did: Vec<str> = [], listed: bool = false, sendable: bool = true }
+priv struct Box { d: Draft = Draft {}, open: bool = true, text: str = "", links: Vec<str> = [], edit: u64 = 0, at: u64 = 0, did: Vec<str> = [], listed: bool = false, sendable: bool = true }
 
 /// Does the draft's orders, as AppKit does before it hears another key.
 priv fn Box.sync(mut b: Box) {
     for order in move b.d.take_orders() {
         match move order {
-            .Edit { edit, from, to, parts, caret, .. } => {
-                let text = ""
-                for p in parts { text.push(if p.link.is_empty() { p.text } else { PILL }) }
-                b.text = "${b.text[..from]}$text${b.text[to..]}"
-                b.edit = edit
-                b.at = caret
+            .Close => {
+                b.open = false
+                b.text = ""
+                b.links = []
+                b.edit = 0
+                b.at = 0
+                b.listed = false
             }
-            .List { open } => b.listed = open
-            _ => {}
+            .Forget { .. } => {}
+            other => {
+                b.open = true
+                match move other {
+                    .Edit { edit, from, to, parts, caret, .. } => {
+                        let text = ""
+                        for p in parts { text.push(if p.link.is_empty() { p.text } else { PILL }) }
+                        let a = std.num.min(from, b.text.len())
+                        let z = std.num.min(to, b.text.len())
+                        b.text = "${b.text[..a]}$text${b.text[z..]}"
+                        b.edit = edit
+                        b.at = caret
+                    }
+                    .List { open } => b.listed = open
+                    _ => {}
+                }
+            }
         }
     }
     b.links = b.d.links.clone()
-    assert b.text == b.d.text && b.at == b.d.to
+    assert !b.open || (b.text == b.d.text && b.at == b.d.to && b.edit == b.d.edits)
 }
 
 priv fn Box.press(mut b: Box, move key: Heard) {
@@ -121,16 +137,60 @@ test "the caret is told in markdown" {
 test "a new box gets the words back that were in the one before, and the caret where it was" {
     let d = Draft.new("see $CARD now")
     d.set_caret(3)
+    d.open_list(true)
     d.leave()
     let _ = d.take_orders()
     d.restore()
     assert d.markdown() == "see $CARD now" && d.caret() == 3
-    assert d.take_orders().any({ o => o is .Edit { fresh: true, .. } })
-    // Nothing was written.
+    let orders = d.take_orders()
+    assert orders.any({ o => o is .Edit { fresh: true, .. } }) && orders.any({ o => o is .List { open: true } })
+    // Even an empty draft emits a fresh edit so a new AppKit box (`edit = 0`) catches up to `d.edits`.
     let none = Draft.new("")
     let _ = none.take_orders()
     none.restore()
-    assert none.take_orders().is_empty()
+    assert none.take_orders().any({ o => o is .Edit { fresh: true, .. } })
+}
+
+test "typing into an empty box reopened after leave can be sent, with or without restore" {
+    for calls_restore in [true, false] {
+        let b = Box {}
+        b.write("first")
+        b.press(.Return)
+        assert b.did == ["send first"] && b.d.markdown() == ""
+        // The box closes (e.g. >7 chats visited or window closed) and reopens empty.
+        b.d.leave()
+        b.sync()
+        assert !b.open && b.edit == 0
+        if calls_restore { b.d.restore() }
+        b.d.dress("", kit.Theme.new(.Dark))
+        b.sync()
+        // User types into the fresh AppKit box and hits Return.
+        b.write("second")
+        assert b.d.markdown() == "second"
+        b.press(.Return)
+        assert b.did == ["send first", "send second"]
+    }
+    // Dressing after leave without calling restore also brings back non-empty text and edit state.
+    let kept = Box {}
+    kept.write("half written")
+    kept.d.leave()
+    kept.sync()
+    kept.d.dress("", kit.Theme.new(.Dark))
+    kept.sync()
+    kept.write(" more")
+    kept.press(.Return)
+    assert kept.did == ["send half written more"]
+    // Setting new text and selecting all after leave isn't overwritten by dress.
+    let titled = Draft.plain("Title", "Old")
+    titled.leave()
+    let _ = titled.take_orders()
+    titled.set("New")
+    titled.select_all()
+    titled.dress("Title", kit.Theme.new(.Dark))
+    let orders = titled.take_orders()
+    let select_at = orders.view_of().find_index({ o => o is .SelectAll }) ?? 999
+    let edit_after = orders[select_at + 1..].any({ o => o is .Edit { .. } })
+    assert select_at < orders.len() && !edit_after
 }
 
 test "what the box said before an edit reached it is old" {

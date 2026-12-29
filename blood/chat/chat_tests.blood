@@ -1469,3 +1469,52 @@ test "a chat with something under way keeps all its entries" {
         if what == 2 { assert a.s.talks[0].waiting() is .Some(_) && a.s.talks[0].own.value == "Hemp" }
     }
 }
+
+/// Tracks AppKit's `Composer.edit` for slot 1 across `Out.Box` orders: `.Close` destroys the view (resetting `edit` to 0) and `.Edit` updates it.
+priv fn appkit_edit(outs: [Out], slot: u32, start: u64) -> u64 {
+    let edit = start
+    for o in outs {
+        if o is .Box { slot: s, order } && s == slot {
+            match order {
+                .Close => edit = 0
+                .Edit { edit: e, .. } => edit = e
+                _ => {}
+            }
+        }
+    }
+    edit
+}
+
+test "returning to an empty chat whose box was closed lets typed messages send" {
+    for way in ["evicted", "window"] {
+        let (a, w) = staged(ten())
+        let edit = appkit_edit(a.outs, 1, 0)
+        a.outs.clear()
+        // Send one message so the draft is empty with edits > 0.
+        heard(mut a, mut w, .Typed { slot: 1, heard: .Text { edit, text: "First", links: [], from: 5, to: 5, height: 20.0 } })
+        heard(mut a, mut w, .Typed { slot: 1, heard: .Return })
+        edit = appkit_edit(a.outs, 1, edit)
+        assert a.sent() == 1 && a.s.talks[0].draft.is_empty()
+        a.outs.clear()
+        // Close slot 1's AppKit box, either by visiting >7 other chats or by closing the window.
+        if way == "evicted" {
+            for ix in 1..10u64 { a.turns(mut w, ix) }
+            edit = appkit_edit(a.outs, 1, edit)
+            assert a.s.talks[0].dressed is .None && edit == 0
+            a.outs.clear()
+            a.turns(mut w, 0)
+        } else {
+            let left = a.s.leave()
+            edit = appkit_edit(left, 1, edit)
+            assert a.s.talks[0].dressed is .None && edit == 0
+            a.frame(mut w)
+        }
+        edit = appkit_edit(a.outs, 1, edit)
+        a.outs.clear()
+        // Typing with AppKit's real edit counter must be accepted and sendable.
+        heard(mut a, mut w, .Typed { slot: 1, heard: .Text { edit, text: "Second", links: [], from: 6, to: 6, height: 20.0 } })
+        assert a.s.talks[0].draft.markdown() == "Second" && a.s.talks[0].sendable()
+        heard(mut a, mut w, .Typed { slot: 1, heard: .Return })
+        assert a.sent() == 1 && a.outs.any({ o => o is .Send { text, .. } && text == "Second" })
+    }
+}
