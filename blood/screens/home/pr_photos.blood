@@ -23,8 +23,6 @@ priv const MOST_CHAT_THREADS_CACHED: u64 = 32
     source: PhotoSource
 }
 
-priv fn canonical_photo_path(path: str) -> str { kit.text.local_image_path(path) ?? path.clone() }
-
 /// Key used in `s.turned` to track whether all images of a PR are expanded past `PR_PHOTOS_PREVIEW`.
 pub fn photos_turn_key(url: str) -> str { "pr-photos-${data.pull_key(url)}" }
 
@@ -50,7 +48,7 @@ pub fn Home.pull_photos_for(s: Home, url: str) -> Vec<data.PullPhoto> {
     let seen: Vec<str> = []
     for photo in page.photos {
         if !photo.path.starts_with("/") { continue }
-        let canon = canonical_photo_path(photo.path)
+        let canon = screens.sent.canonical_photo_path(photo.path)
         if !seen.contains(canon) {
             seen.push(canon)
             out.push(photo.clone())
@@ -71,7 +69,7 @@ fn Home.item_photos(s: Home, item: data.ActionItem) -> Vec<GalleryPhoto> {
     let seen: Vec<str> = []
     if s.pull_url_for(item) is .Some(url) {
         for photo in s.pull_photos_for(url) {
-            let canon = canonical_photo_path(photo.path)
+            let canon = screens.sent.canonical_photo_path(photo.path)
             if !seen.contains(canon) {
                 seen.push(canon)
                 out.push(GalleryPhoto { path: photo.path.clone(), name: photo.name.clone(), source: .Pull { number: photo.pull_number, from_comment: photo.from_comment } })
@@ -80,7 +78,7 @@ fn Home.item_photos(s: Home, item: data.ActionItem) -> Vec<GalleryPhoto> {
     }
     if s.thread_for(item) is .Some(thread) {
         for pic in s.chat_photos_for(thread) {
-            let canon = canonical_photo_path(pic.path)
+            let canon = screens.sent.canonical_photo_path(pic.path)
             if !seen.contains(canon) {
                 seen.push(canon)
                 out.push(GalleryPhoto { path: pic.path.clone(), name: pic.name.clone(), source: .Chat })
@@ -181,24 +179,7 @@ priv fn gallery_photo_name(photo: GalleryPhoto, i: u64) -> str {
 
 /// Responsive media bounds `(flow_room, max_w, max_h)` for Home's inspector gallery.
 pub fn home_photo_bounds(room: f32, single: bool, t: kit.Theme) -> (f32, f32, f32) {
-    let safe_room = std.num.max(room, t.scaled(180.0))
-    if single {
-        return (safe_room, std.num.min(safe_room, t.scaled(PR_PHOTO_SINGLE.0)), t.scaled(PR_PHOTO_SINGLE.1))
-    }
-    let grid_w = if safe_room >= t.scaled(360.0) {
-        std.num.min(((safe_room - 8.0) / 2.0).floor(), t.scaled(PR_PHOTO_GRID.0))
-    } else {
-        std.num.min(safe_room, t.scaled(PR_PHOTO_GRID.0))
-    }
-    (safe_room, grid_w, t.scaled(PR_PHOTO_GRID.1))
-}
-
-pub fn fit_photo_size(thumb: Option<(ui.ImageId, f32, f32)>, most_w: f32, most_h: f32, placeholder: (f32, f32)) -> (f32, f32) {
-    if thumb is .Some((_, w, h)) {
-        let by = std.num.min(std.num.min(most_w / std.num.max(w, 1.0), most_h / std.num.max(h, 1.0)), 1.0)
-        return (std.num.max((w * by).round(), 24.0), std.num.max((h * by).round(), 24.0))
-    }
-    (std.num.min(most_w, placeholder.0), std.num.min(most_h, placeholder.1))
+    screens.sent.photo_gallery_bounds(room, single, PR_PHOTO_SINGLE, PR_PHOTO_GRID, t)
 }
 
 /// Draws cached PR images and read-only chat-transcript images for `item` inside Home's inspector desk or narrow card.
@@ -215,7 +196,7 @@ fn draw_item_photos(mut v: ui.View<In>, s: Home, item: data.ActionItem, room: f3
     } else {
         (t.scaled(PR_PHOTO_PLACEHOLDER_GRID.0), t.scaled(PR_PHOTO_PLACEHOLDER_GRID.1))
     }
-    let sizes: Vec<(f32, f32)> = [fit_photo_size(s.thumb(one.path), most_w, most_h, placeholder) for one in shown]
+    let sizes: Vec<(f32, f32)> = [screens.sent.fit_photo_size(s.thumb(one.path), most_w, most_h, placeholder) for one in shown]
     let widths: Vec<f32> = [one.0 for one in sizes]
 
     v.col("pr-images", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets { top: 2.0, bottom: 2.0 } }) { mut v =>

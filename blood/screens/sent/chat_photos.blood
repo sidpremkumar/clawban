@@ -1,8 +1,36 @@
-/// Pure extraction of local image attachments and Markdown image references from an agent's chat transcript.
+/// Pure extraction of local image attachments and Markdown image references from an agent's chat transcript,
+/// plus shared gallery canonicalization and responsive photo sizing for Card Photos and Home Inspector.
 namespace screens.sent
 
 /// Maximum chat-transcript photos surfaced per card or inspector gallery so decoding and memory stay bounded.
 pub const MOST_CHAT_PHOTOS: u64 = 20
+
+/// Canonical local path key used to deduplicate photos across local card attachments, PR photos, and chat transcripts.
+pub fn canonical_photo_path(path: str) -> str { kit.text.local_image_path(path) ?? path.clone() }
+
+/// Responsive media bounds `(flow_room, max_w, max_h)` shared by Card Photos and Home Inspector:
+/// a large hero frame for a single image, or a crisp 2-up (>= 360pt) / 1-up gallery grid for multiple images.
+pub fn photo_gallery_bounds(room: f32, single: bool, single_max: (f32, f32), grid_max: (f32, f32), t: kit.Theme) -> (f32, f32, f32) {
+    let safe_room = std.num.max(room, t.scaled(180.0))
+    if single {
+        return (safe_room, std.num.min(safe_room, t.scaled(single_max.0)), t.scaled(single_max.1))
+    }
+    let grid_w = if safe_room >= t.scaled(360.0) {
+        std.num.min(((safe_room - 8.0) / 2.0).floor(), t.scaled(grid_max.0))
+    } else {
+        std.num.min(safe_room, t.scaled(grid_max.0))
+    }
+    (safe_room, grid_w, t.scaled(grid_max.1))
+}
+
+/// Fits a decoded photo's natural aspect ratio inside `(most_w, most_h)` without upscaling past 1:1.
+pub fn fit_photo_size(thumb: Option<(ui.ImageId, f32, f32)>, most_w: f32, most_h: f32, placeholder: (f32, f32)) -> (f32, f32) {
+    if thumb is .Some((_, w, h)) {
+        let by = std.num.min(std.num.min(most_w / std.num.max(w, 1.0), most_h / std.num.max(h, 1.0)), 1.0)
+        return (std.num.max((w * by).round(), 24.0), std.num.max((h * by).round(), 24.0))
+    }
+    (std.num.min(most_w, placeholder.0), std.num.min(most_h, placeholder.1))
+}
 
 /// Collects deduplicated local image paths (with optional caption/alt text) from `page.items`
 /// (both `item.pictures` and Markdown image links). Keeps up to `MOST_CHAT_PHOTOS` (the newest

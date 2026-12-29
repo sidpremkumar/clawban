@@ -293,11 +293,37 @@ test "Home inspector photo bounds use larger hero and grid dimensions" {
     let t = kit.Theme.new(.Dark)
     let (_, sw, sh) = home_photo_bounds(690.0, true, t)
     assert sw == 640.0 && sh == 400.0
-    let (fw, fh) = fit_photo_size(.Some((ui.ImageId { raw: 1 }, 1280.0, 800.0)), sw, sh, (360.0, 225.0))
+    let (fw, fh) = screens.sent.fit_photo_size(.Some((ui.ImageId { raw: 1 }, 1280.0, 800.0)), sw, sh, (360.0, 225.0))
     assert fw == 640.0 && fh == 400.0
 
     let (_, gw, gh) = home_photo_bounds(690.0, false, t)
     assert gw == 341.0 && gh == 250.0
     let (_, wide_gw, wide_gh) = home_photo_bounds(800.0, false, t)
     assert wide_gw == 380.0 && wide_gh == 250.0
+}
+
+test "Home does not subscribe to .Chat when the selected card cannot chat or has an empty thread id" {
+    let a = pr_triage()
+    let f = samples.flow()
+    for item in mut f.needs.items {
+        if item.what is .Card { row, requests } && row.title == "Moor the ferry" {
+            let unchattable = data.CardRow { can_chat: false, ..row.clone() }
+            item.what = .Card { row: unchattable, requests: requests.clone() }
+        }
+    }
+    a.s.take(.Own(.NeedsYou(f.needs)))
+    let _ = a.does(.Select { key: "card-ferry@1" })
+    assert !a.s.reads().any({ one => one is .Chat { .. } })
+
+    // Even if can_chat were true, an empty thread id never subscribes to .Chat.
+    let f2 = samples.flow()
+    for item in mut f2.needs.items {
+        if item.what is .Card { row, requests } && row.title == "Moor the ferry" {
+            let empty_tid = data.CardRow { can_chat: true, thread: .Some(base.TextId { text: "" }), ..row.clone() }
+            item.what = .Card { row: empty_tid, requests: requests.clone() }
+        }
+    }
+    a.s.take(.Own(.NeedsYou(f2.needs)))
+    let _ = a.does(.Select { key: "card-ferry@1" })
+    assert !a.s.reads().any({ one => one is .Chat { .. } })
 }

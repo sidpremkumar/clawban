@@ -376,3 +376,21 @@ test "an open card subscribes to its agent chat transcript, loads chat images at
     let dropped: Vec<u64> = [id for ask in shell.App.asks(mut r.a) if ask is .DropPicture { id, .. }]
     assert dropped.contains(pics[0].0) && dropped.contains(pics[1].0) && !r.a.window.reads.contains(chat_read)
 }
+
+test "an open card does not subscribe to .Chat when its agent is missing, has an empty thread id, or is a settled Rex pane" {
+    let zero = base.Moment { ms: 0 }
+    let rex_pane = data.RexPane { agent_id: base.TextId { text: "a1" }, block_id: base.TextId { text: "b1" }, cli: .Codex, session_id: base.TextId { text: "s1" }, window_id: base.TextId { text: "w1" }, worktree_kind: .Git }
+    let cases: Vec<(str, data.Agent)> = [
+        ("missing", data.Agent { started_at: zero, status: .Missing, thread_id: chat_of("gone") }),
+        ("empty thread", data.Agent { started_at: zero, status: .Idle, thread_id: chat_of("") }),
+        ("settled rex", data.Agent { started_at: zero, status: .Idle, thread_id: chat_of("rex-1"), runtime: .Some(.Rex), rex: .Some(json.keep(rex_pane)), settled: .Some(true) }),
+    ]
+    for (label, ag) in cases {
+        let r = on_board()
+        r.opens_card(21)
+        let p = page_of(21, "Paint the pier")
+        p.card.agent = .Some(json.keep(ag.clone()))
+        r.card(p)
+        std.test.assert_eq(label, r.a.window.reads.any({ one => one is .Chat { .. } }), false)
+    }
+}

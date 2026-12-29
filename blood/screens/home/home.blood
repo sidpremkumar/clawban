@@ -579,15 +579,17 @@ pub fn Home.world_for(s: Home, target: TryTarget) -> Option<data.WorldSummary> {
     .None
 }
 
-/// Linked agent thread for an action item, if any (from its card row, loaded CardPage, or linked PR card).
+/// Linked agent thread for an action item, if its chat can be read (matching `Work.thread`).
 fn Home.thread_for(s: Home, item: data.ActionItem) -> Option<base.TextId<base.of.Thread>> {
-    if item.what is .Card { row, .. } && row.thread is .Some(thread) { return .Some(thread.clone()) }
+    if item.what is .Card { row, .. } {
+        return if row.can_chat && row.thread is .Some(thread) && !thread.text.is_empty() { .Some(thread.clone()) } else { .None }
+    }
     if s.card_id_of(item) is .Some(cid) {
         if s.card_of(cid) is .Some(cp) {
-            if cp.card.agent is .Some(agent) { return .Some(agent.value.thread_id.clone()) }
-            if cp.row.thread is .Some(thread) { return .Some(thread.clone()) }
+            if cp.card.agent is .Some(agent) && agent.value.can_chat() { return .Some(agent.value.thread_id.clone()) }
+            return if cp.row.can_chat && cp.row.thread is .Some(thread) && !thread.text.is_empty() { .Some(thread.clone()) } else { .None }
         }
-        if s.boards.agents.find({ c => c.id == cid }) is .Some(row) && row.thread is .Some(thread) { return .Some(thread.clone()) }
+        if s.boards.agents.find({ c => c.id == cid }) is .Some(row) && row.can_chat && row.thread is .Some(thread) && !thread.text.is_empty() { return .Some(thread.clone()) }
     }
     .None
 }

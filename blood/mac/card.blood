@@ -262,7 +262,7 @@ fn Mac.card_came(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
             a.window.card.screen.take_pull_photos(photos)
         }
         if it.page is .Chat(chat_page) && it.read is .Chat { before: .None, .. } {
-            if a.window.card.on is .Some(card) && a.window.card.page_of(card) is .Some((page, _)) && page.card.agent is .Some(agent) && data.same_thread(agent.value.thread_id, chat_page.thread.id) {
+            if a.window.card.on is .Some(card) && a.window.card.page_of(card) is .Some((page, _)) && page.card.agent is .Some(agent) && agent.value.can_chat() && data.same_thread(agent.value.thread_id, chat_page.thread.id) {
                 a.window.card.chat_page = .Some(chat_page.clone())
                 a.window.card.screen.take_chat_page(chat_page)
             }
@@ -346,7 +346,7 @@ fn Window.card_reads(w: Window) -> Vec<data.Read> {
         out.push(.Card(card))
         if w.card.page_of(card) is .Some((page, _)) {
             out.push(.Hooks { board: page.card.board_id, card: .Some(card) })
-            if page.card.agent is .Some(agent) {
+            if page.card.agent is .Some(agent) && agent.value.can_chat() {
                 let chat_read = data.Read.Chat { thread: agent.value.thread_id.clone(), most: chat.PAGE, before: .None }
                 if !out.contains(chat_read) { out.push(chat_read) }
             }

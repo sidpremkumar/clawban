@@ -154,3 +154,20 @@ test "chat_photos_of collects deduplicated local attachments and Markdown images
     assert capped.len() == MOST_CHAT_PHOTOS
     assert capped[0].path == "/tmp/shot-5.png" && capped[MOST_CHAT_PHOTOS - 1].path == "/tmp/shot-${MOST_CHAT_PHOTOS + 4}.png"
 }
+
+test "shared gallery helpers canonicalize paths and size hero and grid frames without upscaling" {
+    assert canonical_photo_path("file:///tmp//sub/./shot%201.png") == "/tmp/sub/shot 1.png"
+    assert canonical_photo_path("/tmp/already.png") == "/tmp/already.png"
+
+    let t = kit.Theme.new(.Dark)
+    let (hero_room, hw, hh) = photo_gallery_bounds(680.0, true, (600.0, 380.0), (320.0, 220.0), t)
+    assert hero_room == 680.0 && hw == 600.0 && hh == 380.0
+    assert fit_photo_size(.Some((ui.ImageId { raw: 1 }, 1280.0, 800.0)), hw, hh, (320.0, 200.0)) == (600.0, 375.0)
+    assert fit_photo_size(.Some((ui.ImageId { raw: 2 }, 200.0, 120.0)), hw, hh, (320.0, 200.0)) == (200.0, 120.0)
+    assert fit_photo_size(.None, hw, hh, (320.0, 200.0)) == (320.0, 200.0)
+
+    let (_, gw, gh) = photo_gallery_bounds(680.0, false, (600.0, 380.0), (320.0, 220.0), t)
+    assert gw == 320.0 && gh == 220.0
+    let (_, narrow_w, _) = photo_gallery_bounds(300.0, false, (600.0, 380.0), (320.0, 220.0), t)
+    assert narrow_w == 300.0
+}

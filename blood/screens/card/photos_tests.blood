@@ -244,13 +244,13 @@ test "card photo framing gives single images a large hero preview and multiple i
     // Single photo on a wide card pane uses generous hero bounds up to PHOTO_SINGLE (600x380).
     let (hero_room, hero_w, hero_h) = card_photo_bounds(640.0, 1, t)
     assert hero_room == 632.0 && hero_w == 600.0 && hero_h == 380.0
-    let (fw, fh) = fit_card_photo(.Some((ui.ImageId { raw: 1 }, 1280.0, 800.0)), hero_w, hero_h, (320.0, 200.0))
+    let (fw, fh) = screens.sent.fit_photo_size(.Some((ui.ImageId { raw: 1 }, 1280.0, 800.0)), hero_w, hero_h, (320.0, 200.0))
     assert fw == 600.0 && fh == 375.0
 
     // Multiple photos on a wide pane lay out 2-up up to PHOTO_GRID (320x220).
     let (_, grid_w, grid_h) = card_photo_bounds(680.0, 3, t)
     assert grid_w == 320.0 && grid_h == 220.0
-    let (gw, gh) = fit_card_photo(.Some((ui.ImageId { raw: 2 }, 1280.0, 800.0)), grid_w, grid_h, (220.0, 150.0))
+    let (gw, gh) = screens.sent.fit_photo_size(.Some((ui.ImageId { raw: 2 }, 1280.0, 800.0)), grid_w, grid_h, (220.0, 150.0))
     assert gw == 320.0 && gh == 200.0
 
     // Multiple photos on a narrow pane (<360pt) use 1-up full width instead of shrinking into tiny stamps.
