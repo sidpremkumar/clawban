@@ -77,22 +77,16 @@ fn Mac.unseen_toast(a: Mac, why: str) -> kit.Toast {
     kit.Toast { mood: .Error, title: "Nothing was marked as seen", detail: why.clone(), actions: [action], key: CAUGHT_UP }
 }
 
-priv fn after_prefix(name: str, prefix: str) -> Option<str> {
-    if !name.starts_with(prefix) { return .None }
-    let start = name.floor_char_boundary(std.num.min(prefix.len(), name.len()))
-    .Some(name[start..].clone())
-}
-
 /// Runs the recovery action attached to a toast button.
 fn Mac.act_toast(mut a: Mac, name: str, mut cmds: ui.Cmds<Msg>) {
-    if after_prefix(name, TOAST_BOARD_SETTINGS) is .Some(raw) {
+    if (try name.strip_prefix(TOAST_BOARD_SETTINGS)) is .Ok(raw) {
         if base.Id.parse<base.of.Board>(raw) is .Some(bid) {
             a.leave_prefs(mut cmds)
             a.window.board_prefs.to = .Some(bid)
         }
         return
     }
-    if after_prefix(name, TOAST_OPEN_CARD) is .Some(raw) {
+    if (try name.strip_prefix(TOAST_OPEN_CARD)) is .Ok(raw) {
         if base.Id.parse<base.of.Card>(raw) is .Some(cid) {
             a.window.board_prefs.give_way()
             a.leave_prefs(mut cmds)
@@ -100,16 +94,16 @@ fn Mac.act_toast(mut a: Mac, name: str, mut cmds: ui.Cmds<Msg>) {
         }
         return
     }
-    if after_prefix(name, TOAST_OPEN_BOARD) is .Some(raw) {
+    if (try name.strip_prefix(TOAST_OPEN_BOARD)) is .Ok(raw) {
         if base.Id.parse<base.of.Board>(raw) is .Some(bid) {
             a.window.board_prefs.give_way()
             a.leave_prefs(mut cmds)
-            a.window.heads(.Some(.Board(bid)))
+            a.goes(.Project(bid), mut cmds)
         }
         return
     }
-    if after_prefix(name, TOAST_OPEN_SETTINGS) is .Some(section) {
-        a.window.prefs.to = .Some(section)
+    if (try name.strip_prefix(TOAST_OPEN_SETTINGS)) is .Ok(section) {
+        a.goes(.Setting(section), mut cmds)
         return
     }
     if name == TOAST_OPEN_WORKSHOP_REPO {
