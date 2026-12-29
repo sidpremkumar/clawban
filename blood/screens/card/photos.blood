@@ -1,14 +1,17 @@
-/// A card's photos on its page: which files the window reads small, adding them from macOS's panel, opening and removing them.
+/// A card's photos on its page: local attachments, cached PR photos, and read-only images from its agent's chat transcript.
 namespace screens.card
 
-/// The most room for a photo on the page.
-priv const PHOTO: (f32, f32) = (132.0, 96.0)
+/// Max logical point dimensions for a single hero photo vs multi-photo gallery tiles on a card.
+pub const PHOTO_SINGLE: (f32, f32) = (600.0, 380.0)
+pub const PHOTO_GRID: (f32, f32) = (320.0, 220.0)
+priv const PHOTO_PLACEHOLDER_SINGLE: (f32, f32) = (320.0, 200.0)
+priv const PHOTO_PLACEHOLDER_GRID: (f32, f32) = (220.0, 150.0)
 
 /// How long a removed photo can be had back. Nothing has gone from the card until then.
 pub const PHOTO_UNDO_MS: i64 = 8_000
 
-/// The photos' files of the card on show, while the page is there: local card photos in `photos_folder` and
-/// cached photos pulled from attached pull requests.
+/// The photos' files of the card on show, while the page is there: local card photos in `photos_folder`,
+/// cached photos pulled from attached pull requests, and validated local images from its agent's chat transcript.
 priv fn Screen.photo_paths(s: Screen) -> Vec<str> {
     let .Some(k) = s.known else { return [] }
     let out: Vec<str> = []
@@ -21,6 +24,9 @@ priv fn Screen.photo_paths(s: Screen) -> Vec<str> {
         }
     }
     for one in s.pull_photos_shown() {
+        if !out.contains(one.path) { out.push(one.path.clone()) }
+    }
+    for one in s.chat_photos_shown() {
         if !out.contains(one.path) { out.push(one.path.clone()) }
     }
     out
@@ -36,14 +42,63 @@ pub fn Screen.take_pull_photos(mut s: Screen, page: data.PullPhotosPage) {
     s.order_photos()
 }
 
-/// The PR photos to show on this card, ordered to match its pull requests list and deduplicated by path.
+/// Extracts local image attachments and Markdown image links from the card agent's `ChatPage`,
+/// shown read-only beside local and PR photos (keeping the newest `MOST_CHAT_PHOTOS`).
+pub fn Screen.take_chat_page(mut s: Screen, page: data.ChatPage) {
+    let .Some(k) = s.known else { return }
+    let .Some(agent) = k.card.agent else { return }
+    if !agent.value.can_chat() || !data.same_thread(agent.value.thread_id, page.thread.id) { return }
+    let extracted = screens.sent.chat_photos_of(page)
+    if s.chat_photos == extracted { return }
+    s.chat_photos = extracted
+    s.failed_chat_photos.retain({ path => s.chat_photos.any({ one => one.path == path }) })
+    s.order_photos()
+}
+
+/// The PR photos to show on this card, ordered to match its pull requests list and deduplicated by canonical path.
 fn Screen.pull_photos_shown(s: Screen) -> Vec<data.PullPhoto> {
     let out: Vec<data.PullPhoto> = []
+    let seen: Vec<str> = []
+    if s.known is .Some(k) && s.photos_folder != "" {
+        for one in s.photos_left(k) {
+            if is_file_name(one.file_name) { seen.push(screens.sent.canonical_photo_path(s.photo_path(one.file_name))) }
+        }
+    }
     for p in s.pulls.all {
         let key: str = data.pull_key(p.url)
         let .Some(page) = s.pull_photos.find({ one => data.pull_key(one.url) == key }) else { continue }
         for photo in page.photos {
-            if photo.path.starts_with("/") && !out.any({ seen => seen.path == photo.path }) { out.push(photo.clone()) }
+            if !photo.path.starts_with("/") { continue }
+            let canon = screens.sent.canonical_photo_path(photo.path)
+            if !seen.contains(canon) {
+                seen.push(canon)
+                out.push(photo.clone())
+            }
+        }
+    }
+    out
+}
+
+/// The chat-transcript photos to show on this card, deduplicated against local card photos and PR photos.
+fn Screen.chat_photos_shown(s: Screen) -> Vec<data.ChatPicture> {
+    let .Some(k) = s.known else { return [] }
+    let seen: Vec<str> = []
+    if s.photos_folder != "" {
+        for one in s.photos_left(k) {
+            if is_file_name(one.file_name) { seen.push(screens.sent.canonical_photo_path(s.photo_path(one.file_name))) }
+        }
+    }
+    for one in s.pull_photos_shown() {
+        let canon = screens.sent.canonical_photo_path(one.path)
+        if !seen.contains(canon) { seen.push(canon) }
+    }
+    let out: Vec<data.ChatPicture> = []
+    for one in s.chat_photos {
+        if s.failed_chat_photos.contains(one.path) { continue }
+        let canon = screens.sent.canonical_photo_path(one.path)
+        if !seen.contains(canon) {
+            seen.push(canon)
+            out.push(one.clone())
         }
     }
     out
@@ -85,6 +140,9 @@ fn Screen.opens_photo(mut s: Screen, k: Known, name: str) {
 fn Screen.opens_pull_photo(mut s: Screen, path: str) {
     if s.pull_photos_shown().any({ one => one.path == path }) { s.outs.push(.OpenPhoto { path: path.clone() }) }
 }
+fn Screen.opens_chat_photo(mut s: Screen, path: str) {
+    if s.chat_photos_shown().any({ one => one.path == path }) { s.outs.push(.OpenPhoto { path: path.clone() }) }
+}
 /// It goes from the page at once, and the engine hears of it when the time for "Undo" is over or the page goes. The app that ends before
 /// that keeps the photo. Another one meanwhile gives all of them the whole time again.
 fn Screen.removes_photo(mut s: Screen, k: Known, name: str, mut cmds: ui.Cmds<In>) {
@@ -103,18 +161,32 @@ fn Screen.lets_photos_go(mut s: Screen, k: Known) {
 /// Those that the page shows: not one that the user removed, also while the card still has it.
 fn Screen.photos_left(s: Screen, k: Known) -> Vec<data.Photo> { [one.value.clone() for one in k.card.photos if !s.removed.contains(one.value.file_name) && !s.going.any({ it => it.1 == one.value.file_name })] }
 fn Screen.pictured(mut s: Screen, path: str, image: Option<ui.ImageId>, w: f32, h: f32) {
+    if image is .None && s.chat_photos.any({ one => one.path == path }) {
+        if !s.failed_chat_photos.contains(path) { s.failed_chat_photos.push(path.clone()) }
+        s.order_photos()
+        return
+    }
     for one in mut s.thumbs { if one.0 == path { one.1 = if image is .Some(it) { .Some((it, w, h)) } else { .None } } }
 }
 
 /// What a screen reader and a tooltip call it.
 fn photo_name(photo: data.Photo, i: u64) -> str { if photo.name == "" { "Photo ${i + 1}" } else { photo.name.clone() } }
 fn pull_photo_name(photo: data.PullPhoto, i: u64) -> str { if photo.name == "" { "PR #${photo.pull_number} photo ${i + 1}" } else { photo.name.clone() } }
+fn chat_photo_name(photo: data.ChatPicture, i: u64) -> str { if photo.name == "" { "Chat photo ${i + 1}" } else { photo.name.clone() } }
 
-/// The section with the photos: local ones with a remove button, PR ones read-only with their PR badge, and the button that adds more.
+/// Responsive media bounds `(flow_room, max_w, max_h)` for a card's photos section:
+/// a large hero frame for a single image, or a crisp 2-up / 1-up gallery grid for multiple images.
+pub fn card_photo_bounds(room: f32, total: u64, t: kit.Theme) -> (f32, f32, f32) {
+    let avail = if room > 0.0 { room - 8.0 } else { t.scaled(360.0) }
+    screens.sent.photo_gallery_bounds(avail, total <= 1, PHOTO_SINGLE, PHOTO_GRID, t)
+}
+
+/// The section with the photos: local ones with a remove button, PR and chat-transcript ones read-only, and the button that adds more.
 fn draw_photos(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
     let photos: Vec<data.Photo> = s.photos_left(k)
     let pr_photos: Vec<data.PullPhoto> = s.pull_photos_shown()
-    let total: u64 = photos.len() + pr_photos.len()
+    let chat_photos: Vec<data.ChatPicture> = s.chat_photos_shown()
+    let total: u64 = photos.len() + pr_photos.len() + chat_photos.len()
     v.row("head", ui.Box { align: .Center, gap: 6.0, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
         v.text("name", if total == 0 { "Photos" } else { "Photos ($total)" }, t.strong(mut v, .Meta, .TextDim))
         v.space()
@@ -131,25 +203,25 @@ fn draw_photos(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
         v.text("none", "No photos yet. Add a screenshot, a sketch or a picture of the whiteboard.", t.words(mut v, .Meta, .TextFaint))
         return
     }
-    let (most_w, most_h) = (t.scaled(PHOTO.0), t.scaled(PHOTO.1))
+    let (safe_room, most_w, most_h) = card_photo_bounds(s.room, total, t)
+    let placeholder = if total == 1 {
+        (t.scaled(PHOTO_PLACEHOLDER_SINGLE.0), t.scaled(PHOTO_PLACEHOLDER_SINGLE.1))
+    } else {
+        (t.scaled(PHOTO_PLACEHOLDER_GRID.0), t.scaled(PHOTO_PLACEHOLDER_GRID.1))
+    }
     let sizes: Vec<(f32, f32)> = []
-    for one in photos {
-        let (w, h): (f32, f32) = if s.thumb(s.photo_path(one.file_name)) is .Some((_, w, h)) { (w, h) } else { (most_w, most_h) }
-        let by = std.num.min(std.num.min(most_w / std.num.max(w, 1.0), most_h / std.num.max(h, 1.0)), 1.0)
-        sizes.push(((w * by).round(), (h * by).round()))
-    }
-    for one in pr_photos {
-        let (w, h): (f32, f32) = if s.thumb(one.path) is .Some((_, w, h)) { (w, h) } else { (most_w, most_h) }
-        let by = std.num.min(std.num.min(most_w / std.num.max(w, 1.0), most_h / std.num.max(h, 1.0)), 1.0)
-        sizes.push(((w * by).round(), (h * by).round()))
-    }
+    for one in photos { sizes.push(screens.sent.fit_photo_size(s.thumb(s.photo_path(one.file_name)), most_w, most_h, placeholder)) }
+    for one in pr_photos { sizes.push(screens.sent.fit_photo_size(s.thumb(one.path), most_w, most_h, placeholder)) }
+    for one in chat_photos { sizes.push(screens.sent.fit_photo_size(s.thumb(one.path), most_w, most_h, placeholder)) }
     let widths: Vec<f32> = [one.0 for one in sizes]
-    kit.flow(mut v, "photos", std.num.max(s.room - 8.0, most_w), 8.0, widths[..]) { mut v, i =>
+    let pr_end: u64 = photos.len() + pr_photos.len()
+    kit.flow(mut v, "photos", safe_room, 8.0, widths[..]) { mut v, i =>
         let (w, h) = sizes[i]
+        let frame_style = ui.Style { radius: kit.RADIUS_MD, clip_children: true, bg: .Some(t.wash(0.05)), border_w: 1.0, border: .Some(t.color(.Hairline)) }
         if i < photos.len() {
             let photo: data.Photo = photos[i].clone()
             let name = photo_name(photo, i)
-            v.stack("photo$i", ui.Box { w: kit.pt(w), h: kit.pt(h), style: v.style(ui.Style { radius: kit.RADIUS_MD, clip_children: true, bg: .Some(t.wash(0.05)), border_w: 1.0, border: .Some(t.color(.Hairline)) }) }) { mut v =>
+            v.stack("photo$i", ui.Box { w: kit.pt(w), h: kit.pt(h), style: v.style(frame_style) }) { mut v =>
                 kit.pressable(mut v, "Open $name", kit.RowLook { help: "Open it in Preview" }, t, .OpenPhoto { name: photo.file_name.clone() })
                 draw_thumb(mut v, s.thumb(s.photo_path(photo.file_name)), w, h, t)
                 v.row("over", ui.Box { w: kit.pt(w), pad: ui.Insets.all(3.0) }) { mut v =>
@@ -157,21 +229,34 @@ fn draw_photos(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
                     kit.icon_button(mut v, "remove", "Remove $name", "xmark.circle.fill", kit.ButtonLook {}, t, .RemovePhoto { name: photo.file_name.clone() })
                 }
             }
-        } else {
+        } else if i < pr_end {
             let j: u64 = i - photos.len()
             let pr: data.PullPhoto = pr_photos[j].clone()
             let name = pull_photo_name(pr, j)
             let from_where = if pr.from_comment { "PR #${pr.pull_number} comment" } else { "PR #${pr.pull_number}" }
-            v.stack("photo$i", ui.Box { w: kit.pt(w), h: kit.pt(h), style: v.style(ui.Style { radius: kit.RADIUS_MD, clip_children: true, bg: .Some(t.wash(0.05)), border_w: 1.0, border: .Some(t.color(.Hairline)) }) }) { mut v =>
+            v.stack("photo$i", ui.Box { w: kit.pt(w), h: kit.pt(h), style: v.style(frame_style) }) { mut v =>
                 kit.pressable(mut v, "Open $name ($from_where)", kit.RowLook { help: "From $from_where · Open in Preview" }, t, .OpenPullPhoto { path: pr.path.clone() })
                 draw_thumb(mut v, s.thumb(pr.path), w, h, t)
-                v.col("source", ui.Box { w: kit.pt(w), h: kit.pt(h), justify: .End, pad: ui.Insets.all(4.0) }) { mut v =>
-                    v.decorative()
-                    v.row("tag", ui.Box { pad: ui.Insets.xy(5.0, 1.0), style: v.style(ui.Style { bg: .Some(t.laid(t.shade(.Card), 0.85)), border_w: 1.0, border: .Some(t.color(.Hairline)), radius: kit.RADIUS_SM }) }) { mut v =>
-                        v.text("pr", "#${pr.pull_number}", t.words(mut v, .Micro, .Text))
-                    }
-                }
+                draw_source_tag(mut v, w, h, "#${pr.pull_number}", t)
             }
+        } else {
+            let j: u64 = i - pr_end
+            let cp: data.ChatPicture = chat_photos[j].clone()
+            let name = chat_photo_name(cp, j)
+            v.stack("photo$i", ui.Box { w: kit.pt(w), h: kit.pt(h), style: v.style(frame_style) }) { mut v =>
+                kit.pressable(mut v, "Open $name (From chat)", kit.RowLook { help: "From chat · Open in Preview" }, t, .OpenChatPhoto { path: cp.path.clone() })
+                draw_thumb(mut v, s.thumb(cp.path), w, h, t)
+                draw_source_tag(mut v, w, h, "From chat", t)
+            }
+        }
+    }
+}
+
+priv fn draw_source_tag(mut v: ui.View<In>, w: f32, h: f32, label: str, t: kit.Theme) {
+    v.col("source", ui.Box { w: kit.pt(w), h: kit.pt(h), justify: .End, pad: ui.Insets.all(4.0) }) { mut v =>
+        v.decorative()
+        v.row("tag", ui.Box { pad: ui.Insets.xy(5.0, 1.0), style: v.style(ui.Style { bg: .Some(t.laid(t.shade(.Card), 0.85)), border_w: 1.0, border: .Some(t.color(.Hairline)), radius: kit.RADIUS_SM }) }) { mut v =>
+            v.text("src", label, t.words(mut v, .Micro, .Text))
         }
     }
 }

@@ -169,3 +169,91 @@ test "photos pulled from attached pull requests show read-only beside local phot
     r.tell(.Close)
     assert r.outs() == "drop picture $pr_path; drop picture $comment_path; close"
 }
+
+test "chat transcript images load read-only into Card Photos, deduplicate with card and PR photos, open in Preview, and hide failed decodes" {
+    let url = "https://github.com/acme/trips/pull/18"
+    let pr_path = "/made-up/data/renders/pr-photo-dup.png"
+    let shot_attach = "/made-up/chat/attached.png"
+    let shot_md = "/made-up/chat/markdown shot.png"
+    let shot_missing = "/made-up/chat/missing.png"
+    let r = rig({ mut m =>
+        m.page.card.agent = .Some(json.keep(agent(.Idle)))
+        m.page.card.photos = [a_photo("local-1.png", "Local shot")]
+        m.page.row.pulls = [data.Pull { checks: .Passing, number: 18, review: .None, state: .Open, title: "Show map", url: url.clone() }]
+    })
+    r.a.s.photos_folder = FOLDER
+    r.news()
+    r.a.s.take_pull_photos(data.PullPhotosPage {
+        url: url.clone(), number: 18
+        photos: [data.PullPhoto { path: pr_path.clone(), name: "PR shot", pull_url: url.clone(), pull_number: 18 }]
+    })
+    let _ = r.outs()
+
+    // ChatPage contains duplicates of the card photo & PR photo, plus a valid attachment, Markdown image, and a missing image.
+    let chat_page = data.ChatPage {
+        thread: data.Thread { id: base.TextId { text: "t1" }, runtime: .T3, status: .Idle, title: "Share a trip" }
+        items: [
+            data.ChatItem {
+                id: "1", by: .User, text: "Compare with ![Dup local]($FOLDER//local-1.png) and ![Dup PR](file://$pr_path)"
+                pictures: [data.ChatPicture { name: "Before UI", path: shot_attach.clone() }]
+            },
+            data.ChatItem {
+                id: "2", by: .Agent
+                text: "Updated view:\n![After UI](file:///made-up/chat/markdown%20shot.png)\n![Ghost]($shot_missing)\n![Bad](/made-up/../secret.png)"
+            },
+        ]
+    }
+    // Unrelated thread is ignored.
+    let other_thread = data.ChatPage {
+        thread: data.Thread { id: base.TextId { text: "other-thread" }, runtime: .T3, status: .Idle, title: "Other" }
+        items: [data.ChatItem { id: "x", by: .Agent, text: "![Other](/made-up/chat/other.png)" }]
+    }
+    r.a.s.take_chat_page(other_thread)
+    assert r.outs() == ""
+
+    r.a.s.take_chat_page(chat_page)
+    // Only the 3 unique chat photos (deduplicated against local & PR) are requested for decode.
+    assert r.outs() == "picture $shot_attach; picture $shot_md; picture $shot_missing"
+    r.settle()
+    let says = r.says()
+    assert says.contains("Photos (5)")
+    assert says.contains("Open Before UI (From chat)") && says.contains("Open After UI (From chat)")
+    assert !says.contains("Remove Before UI") && !says.contains("Remove After UI")
+
+    // Clicking a chat photo emits Out.OpenPhoto; arbitrary paths are never opened.
+    r.press("Open After UI (From chat)")
+    assert r.outs() == "open photo $shot_md"
+    r.tell(.OpenChatPhoto { path: "/etc/passwd" })
+    assert r.outs() == ""
+
+    // Missing/non-image file returning image: .None hides itself cleanly and drops its thumb.
+    r.tell(.Picture { path: shot_missing.clone(), image: .None, w: 0.0, h: 0.0 })
+    assert r.outs() == "drop picture $shot_missing"
+    r.settle()
+    let after_fail = r.says()
+    assert after_fail.contains("Photos (4)") && !after_fail.contains("Open Ghost (From chat)")
+
+    // Closing the card drops all remaining thumbnails.
+    r.tell(.Close)
+    let close_outs = r.outs()
+    assert close_outs.contains("drop picture $shot_attach") && close_outs.contains("drop picture $shot_md")
+}
+
+test "card photo framing gives single images a large hero preview and multiple images a responsive gallery grid preserving aspect ratio" {
+    let t = kit.Theme.new(.Dark)
+    // Single photo on a wide card pane uses generous hero bounds up to PHOTO_SINGLE (600x380).
+    let (hero_room, hero_w, hero_h) = card_photo_bounds(640.0, 1, t)
+    assert hero_room == 632.0 && hero_w == 600.0 && hero_h == 380.0
+    let (fw, fh) = screens.sent.fit_photo_size(.Some((ui.ImageId { raw: 1 }, 1280.0, 800.0)), hero_w, hero_h, (320.0, 200.0))
+    assert fw == 600.0 && fh == 375.0
+
+    // Multiple photos on a wide pane lay out 2-up up to PHOTO_GRID (320x220).
+    let (_, grid_w, grid_h) = card_photo_bounds(680.0, 3, t)
+    assert grid_w == 320.0 && grid_h == 220.0
+    let (gw, gh) = screens.sent.fit_photo_size(.Some((ui.ImageId { raw: 2 }, 1280.0, 800.0)), grid_w, grid_h, (220.0, 150.0))
+    assert gw == 320.0 && gh == 200.0
+
+    // Multiple photos on a narrow pane (<360pt) use 1-up full width instead of shrinking into tiny stamps.
+    let (_, narrow_w, _) = card_photo_bounds(320.0, 3, t)
+    assert narrow_w == 312.0
+}

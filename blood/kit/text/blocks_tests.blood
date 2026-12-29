@@ -184,3 +184,28 @@ test "very many marks that show nothing stay text, soon" {
         assert parts.len() == 1 && parts[0] == Part.Words(text)
     }
 }
+
+test "local_image_path validates, normalizes, and rejects unsafe or non-photo paths" {
+    assert local_image_path("/tmp/shot.png") == .Some("/tmp/shot.png")
+    assert local_image_path("  file:///tmp//sub/./shot%201.png  ") == .Some("/tmp/sub/shot 1.png")
+    assert local_image_path("file://localhost/tmp/diagram.svg") == .Some("/tmp/diagram.svg")
+    assert local_image_path("~/Desktop//proof.webp") == .Some("~/Desktop/proof.webp")
+    for bad in [
+        "", "./relative.png", "relative/shot.png", "/tmp/../etc/passwd.png", "~/../secret.png",
+        "https://example.com/shot.png", "file://remote-host/tmp/shot.png",
+        "/tmp/video.mp4", "/tmp/doc.pdf", "/tmp/note.txt", "/tmp/noext",
+        "/tmp/app.ico", "/tmp/app.icns", "/tmp/emoji/smile.png", "/tmp/badges/ci.png", "/tmp/badge.svg", "/tmp/favicon.png"
+    ] {
+        std.test.assert_eq(bad, local_image_path(bad), .None)
+    }
+}
+
+test "local_images_in_markdown extracts deduplicated local images from paragraphs, lists, quotes, and tables while skipping code and remote URLs" {
+    let md = "Paragraph ![Hero](/tmp/hero.png) and remote ![Web](https://example.com/web.png).\n\n- List ![Step](file:///tmp//step.jpg)\n> Quote ![Diagram](~/shots/arch.svg)\n\n| Before | After |\n| --- | --- |\n| ![Before](/tmp/hero.png) | ![After](/tmp/after.webp) |\n\n```md\n![InCode](/tmp/code.png)\n```\n\nInline `![Inline](/tmp/inline.png)` and ![Traversal](/tmp/../secret.png) and ![Clip](/tmp/demo.mp4)."
+    let got = local_images_in_markdown(md)
+    assert got.len() == 4
+    assert got[0].at == "/tmp/hero.png" && got[0].alt == "Hero"
+    assert got[1].at == "/tmp/step.jpg" && got[1].alt == "Step"
+    assert got[2].at == "~/shots/arch.svg" && got[2].alt == "Diagram"
+    assert got[3].at == "/tmp/after.webp" && got[3].alt == "After"
+}

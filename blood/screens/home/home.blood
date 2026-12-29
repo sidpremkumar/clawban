@@ -183,10 +183,12 @@ pub struct Home {
     has_boards: bool = false
     inbox: Vec<data.InboxRow> = []
     missions: Vec<(base.Id<base.of.Board>, Vec<data.MissionRow>)> = []
-    /// Loaded CardPages, PullPages, PR photos, board-repo flags/paths, and active Workshop worlds for the inline desk.
+    /// Loaded CardPages, PullPages, PR photos, chat transcript photos, board-repo flags/paths, and active Workshop worlds for the inline desk.
     cards: Vec<data.CardPage> = []
     pulls: Vec<data.PullPage> = []
     pull_photos: Vec<data.PullPhotosPage> = []
+    chat_photos: Vec<(base.TextId<base.of.Thread>, Vec<data.ChatPicture>)> = []
+    failed_chat_photos: Vec<str> = []
     thumbs: Vec<(str, Option<(ui.ImageId, f32, f32)>)> = []
     photos_active: bool = true
     /// On-demand Haiku PR summaries cached in memory only (keyed by pull_key + head sha, never persisted).
@@ -577,8 +579,23 @@ pub fn Home.world_for(s: Home, target: TryTarget) -> Option<data.WorldSummary> {
     .None
 }
 
+/// Linked agent thread for an action item, if its chat can be read (matching `Work.thread`).
+fn Home.thread_for(s: Home, item: data.ActionItem) -> Option<base.TextId<base.of.Thread>> {
+    if item.what is .Card { row, .. } {
+        return if row.can_chat && row.thread is .Some(thread) && !thread.text.is_empty() { .Some(thread.clone()) } else { .None }
+    }
+    if s.card_id_of(item) is .Some(cid) {
+        if s.card_of(cid) is .Some(cp) {
+            if cp.card.agent is .Some(agent) && agent.value.can_chat() { return .Some(agent.value.thread_id.clone()) }
+            return if cp.row.can_chat && cp.row.thread is .Some(thread) && !thread.text.is_empty() { .Some(thread.clone()) } else { .None }
+        }
+        if s.boards.agents.find({ c => c.id == cid }) is .Some(row) && row.can_chat && row.thread is .Some(thread) && !thread.text.is_empty() { return .Some(thread.clone()) }
+    }
+    .None
+}
+
 /// The pages it needs now. A board's missions are read only when something on Home is about one,
-/// and the selected item's card / pull / board repo are read lazily for the inline inspector desk.
+/// and the selected item's card / pull / chat / board repo are read lazily for the inline inspector desk.
 pub fn Home.reads(s: Home) -> Vec<data.Read> {
     let out: Vec<data.Read> = [.NeedsYou, .Journal, .Inbox(.None), .Workshop]
     for board in s.with_missions() { out.push(.Missions(board)) }
@@ -591,6 +608,10 @@ pub fn Home.reads(s: Home) -> Vec<data.Read> {
         if s.pull_url_for(item) is .Some(url) {
             if !out.contains(.Pull(url.clone())) { out.push(.Pull(url.clone())) }
             if !out.contains(.PullPhotos(url.clone())) { out.push(.PullPhotos(url.clone())) }
+        }
+        if s.thread_for(item) is .Some(thread) {
+            let chat_read = data.Read.Chat { thread: thread.clone(), most: 100, before: .None }
+            if !out.contains(chat_read) { out.push(chat_read) }
         }
     }
     out
@@ -641,6 +662,10 @@ pub fn Home.take(mut s: Home, page: data.Page) {
         }
         .Own(.PullPhotos(photos)) => {
             s.take_pull_photos(photos)
+            return
+        }
+        .Chat(chat_page) => {
+            s.take_chat_photos(chat_page)
             return
         }
         .Board(bp) => {
@@ -958,9 +983,10 @@ pub fn Home.relist(mut s: Home) {
         s.lines = lines
     }
     if focused_key != "" && s.lines.view_of().find_index({ line => line == .Need(focused_key.clone()) }) is .Some(i) { s.list.go_to(i) }
-    // Prune cached CardPages, PullPages, and PR photos that no waiting item references anymore.
+    // Prune cached CardPages, PullPages, PR photos, and chat photos that no waiting item references anymore.
     let active_cards: Vec<base.Id<base.of.Card>> = []
     let active_pulls: Vec<str> = []
+    let active_threads: Vec<base.TextId<base.of.Thread>> = []
     for item in s.needs.items {
         if !item.waits(s.now) { continue }
         if s.card_id_of(item) is .Some(cid) && !active_cards.contains(cid) { active_cards.push(cid) }
@@ -970,10 +996,13 @@ pub fn Home.relist(mut s: Home) {
             let pk = data.pull_key(p.url)
             if !active_pulls.contains(pk) { active_pulls.push(pk) }
         }
+        if s.thread_for(item) is .Some(tid) && !active_threads.any({ seen => data.same_thread(seen, tid) }) { active_threads.push(tid) }
     }
     s.cards.retain({ cp => active_cards.contains(cp.card.id) })
     s.pulls.retain({ pp => active_pulls.contains(data.pull_key(pp.pull.url)) })
     s.pull_photos.retain({ pp => active_pulls.contains(data.pull_key(pp.url)) })
+    s.chat_photos.retain({ pair => active_threads.any({ tid => data.same_thread(tid, pair.0) }) })
+    s.failed_chat_photos.retain({ path => s.chat_photos.any({ pair => pair.1.any({ pic => pic.path == path }) }) })
     s.summaries.retain({ one => active_pulls.contains(one.pull_key) })
     if s.selected_item() is .Some(item) {
         if s.pull_page_for(item).is_none() { s.desk_tab = .Overview }

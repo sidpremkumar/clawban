@@ -230,3 +230,100 @@ test "Home PR inspector pulls PR images, decodes visible ones, opens them in Pre
     let resumed: Vec<str> = [path.clone() for out in std.mem.replace(mut a.s.outs, []) if out is .Picture { path }]
     assert resumed.len() == 4
 }
+
+test "Home inspector loads chat transcript images for card and PR items, deduplicates with PR photos, opens in Preview, and hides failed decodes" {
+    let a = pr_triage()
+    // Select the agent card item ("Moor the ferry", linked to thread "flow-114", no PR yet).
+    let _ = a.does(.Select { key: "card-ferry@1" })
+    let thread_id = base.TextId<base.of.Thread> { text: "flow-114" }
+    assert a.s.reads().contains(.Chat { thread: thread_id.clone(), most: 100, before: .None })
+
+    let shot_attach = "/tmp/ferry-attach.png"
+    let shot_md = "/tmp/ferry-md.png"
+    let shot_gone = "/tmp/ferry-gone.png"
+    let chat_page = data.ChatPage {
+        thread: data.Thread { id: thread_id.clone(), runtime: .T3, status: .Waiting, title: "Moor the ferry" }
+        items: [
+            data.ChatItem { id: "c1", by: .User, text: "See attached", pictures: [data.ChatPicture { name: "Dock sketch", path: shot_attach.clone() }] },
+            data.ChatItem { id: "c2", by: .Agent, text: "Built:\n![Live ferry](file://$shot_md)\n![Missing]($shot_gone)" },
+        ]
+    }
+    a.s.take(.Chat(chat_page))
+    let asked: Vec<str> = [path.clone() for out in std.mem.replace(mut a.s.outs, []) if out is .Picture { path }]
+    assert asked == [shot_attach.clone(), shot_md.clone(), shot_gone.clone()]
+
+    let _ = a.does(.Picture { path: shot_attach.clone(), image: .Some(ui.ImageId { raw: 31 }), w: 1280.0, h: 800.0 })
+    let words = a.says()
+    assert words.contains("IMAGES (3)") && words.contains("Open Dock sketch (From chat)") && words.contains("Open Live ferry (From chat)")
+    assert !words.contains("Remove Dock sketch")
+
+    // Clicking a chat photo emits Out.OpenPhoto.
+    let opened = a.does(.OpenPullPhoto { path: shot_md.clone() })
+    assert opened.len() == 1 && opened[0] is .OpenPhoto { path } && path == shot_md
+
+    // Missing/non-image file returning image: .None hides cleanly and drops its thumb.
+    let fail_outs = a.does(.Picture { path: shot_gone.clone(), image: .None, w: 0.0, h: 0.0 })
+    assert fail_outs.len() == 1 && fail_outs[0] is .DropPicture { path } && path == shot_gone
+    assert a.says().contains("IMAGES (2)") && !a.says().contains("Open Missing (From chat)")
+
+    // When the same card ALSO has PR photos sharing a path, deduplication shows that path once.
+    let pr_url = "https://github.com/acme/harbour/pull/44"
+    let f = samples.flow()
+    for item in mut f.needs.items {
+        if item.what is .Card { row, requests } && row.title == "Moor the ferry" {
+            let next_row = row.clone()
+            next_row.pulls = [data.Pull { checks: .Passing, number: 44, review: .None, state: .Open, title: "Moor ferry", url: pr_url.clone() }]
+            item.what = .Card { row: next_row, requests: requests.clone() }
+        }
+    }
+    a.s.take(.Own(.NeedsYou(f.needs)))
+    a.s.take(.Own(.PullPhotos(data.PullPhotosPage {
+        url: pr_url.clone(), number: 44
+        photos: [
+            data.PullPhoto { path: shot_attach.clone(), name: "Dock PR", pull_url: pr_url.clone(), pull_number: 44 },
+            data.PullPhoto { path: "/tmp/pr-only.png", name: "PR only", pull_url: pr_url.clone(), pull_number: 44 },
+        ]
+    })))
+    // 2 PR photos + 1 non-duplicate chat photo = 3 total (not 4).
+    let combined = a.says()
+    assert combined.contains("IMAGES (3)") && combined.contains("Open Dock PR (PR #44)") && combined.contains("Open PR only (PR #44)") && combined.contains("Open Live ferry (From chat)")
+}
+
+test "Home inspector photo bounds use larger hero and grid dimensions" {
+    let t = kit.Theme.new(.Dark)
+    let (_, sw, sh) = home_photo_bounds(690.0, true, t)
+    assert sw == 640.0 && sh == 400.0
+    let (fw, fh) = screens.sent.fit_photo_size(.Some((ui.ImageId { raw: 1 }, 1280.0, 800.0)), sw, sh, (360.0, 225.0))
+    assert fw == 640.0 && fh == 400.0
+
+    let (_, gw, gh) = home_photo_bounds(690.0, false, t)
+    assert gw == 341.0 && gh == 250.0
+    let (_, wide_gw, wide_gh) = home_photo_bounds(800.0, false, t)
+    assert wide_gw == 380.0 && wide_gh == 250.0
+}
+
+test "Home does not subscribe to .Chat when the selected card cannot chat or has an empty thread id" {
+    let a = pr_triage()
+    let f = samples.flow()
+    for item in mut f.needs.items {
+        if item.what is .Card { row, requests } && row.title == "Moor the ferry" {
+            let unchattable = data.CardRow { can_chat: false, ..row.clone() }
+            item.what = .Card { row: unchattable, requests: requests.clone() }
+        }
+    }
+    a.s.take(.Own(.NeedsYou(f.needs)))
+    let _ = a.does(.Select { key: "card-ferry@1" })
+    assert !a.s.reads().any({ one => one is .Chat { .. } })
+
+    // Even if can_chat were true, an empty thread id never subscribes to .Chat.
+    let f2 = samples.flow()
+    for item in mut f2.needs.items {
+        if item.what is .Card { row, requests } && row.title == "Moor the ferry" {
+            let empty_tid = data.CardRow { can_chat: true, thread: .Some(base.TextId { text: "" }), ..row.clone() }
+            item.what = .Card { row: empty_tid, requests: requests.clone() }
+        }
+    }
+    a.s.take(.Own(.NeedsYou(f2.needs)))
+    let _ = a.does(.Select { key: "card-ferry@1" })
+    assert !a.s.reads().any({ one => one is .Chat { .. } })
+}
