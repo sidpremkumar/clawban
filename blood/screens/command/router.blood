@@ -5,8 +5,8 @@ namespace screens.command
 @derive(Copy, Eq) pub enum Pane { Task, Chat }
 /// What of Work shows.
 @derive(Copy, Eq) pub enum Filter { All, Mission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> } }
-/// Time window for opening Catch-Up Mode from the command bar or voice assistant.
-@derive(Copy, Eq) pub enum CatchUpRange { SinceLeft, Last4h, Today, Yesterday }
+/// Time window for journal recap questions from the command bar or voice assistant.
+@derive(Copy, Eq) pub enum CatchUpRange { Last4h, Today, Yesterday }
 
 /// A place in the new flow. The window goes there, and Back leads to where the user was.
 @derive(Eq) pub enum FlowPlace {
@@ -49,8 +49,6 @@ pub struct Known {
     pub boards: data.BoardsPage = data.BoardsPage {}
     pub needs: data.NeedsYouPage = data.NeedsYouPage {}
     pub journal: data.JournalPage = data.JournalPage {}
-    pub caught_at: Option<base.Moment> = .None
-    pub away_since: Option<base.Moment> = .None
     pub zone: base.Span = base.Span { ms: 0 }
     pub pages: Vec<data.BoardPage> = []
     pub missions: Vec<(base.Id<base.of.Board>, Vec<data.MissionRow>)> = []

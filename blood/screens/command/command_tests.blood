@@ -907,15 +907,14 @@ test "creating a card from the bar closes it once done across typed and voice fl
     assert edited.s.is_open() && edited.s.text() == "open reviews"
 }
 
-test "voice catch me up speaks the away journal digest without switching screens" {
+test "voice catch me up speaks a rolling 4h journal digest by default without switching screens" {
     let a = seated()
     a.s.take(.Journal, .Own(.Journal(samples.flow().journal)))
-    a.s.known.away_since = .Some(base.Moment { ms: NOW.ms - 2 * 3_600_000 })
 
-    // Default "catch me up" speaks merged/proved/failure/needs counts directly in the bar.
+    // Default "catch me up" uses the rolling Last4h window (2 recent merges within 4h, excludes 3+ day old history) without navigating.
     let did = a.does(.Voice(.Heard("catch me up")))
     assert did.places.is_empty()
-    assert did.aloud.len() == 1 && did.aloud[0].0.contains("1 merged") && did.aloud[0].0.contains("1 proved") && did.aloud[0].0.contains("failure") && did.aloud[0].0.contains("need you")
+    assert did.aloud.len() == 1 && did.aloud[0].0.starts_with("In the last 4 hours:") && did.aloud[0].0.contains("2 merged") && did.aloud[0].0.contains("1 proved") && did.aloud[0].0.contains("failure") && did.aloud[0].0.contains("need you")
 
     // Window & board scoping: "what shipped today on Harbour" scopes its spoken answer to Today on Harbour.
     let scoped = a.does(.Voice(.Heard("what shipped today on Harbour")))
