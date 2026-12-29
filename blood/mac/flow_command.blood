@@ -201,7 +201,7 @@ fn Mac.goes(mut a: Mac, place: screens.command.FlowPlace, mut cmds: ui.Cmds<Msg>
         a.window.workshop.taking_over = .None
     }
     match place {
-        .Home => { a.window.heads(.None); a.window.side.on = .Home }
+        .Home => { a.window.side.on = .Home; a.window.land_on(.Home) }
         .CatchUp { range, board } => {
             a.window.heads(.None)
             a.window.side.on = .Home
@@ -209,7 +209,7 @@ fn Mac.goes(mut a: Mac, place: screens.command.FlowPlace, mut cmds: ui.Cmds<Msg>
             a.window.home.explicit_open = true
             a.window.home.screen.open_catchup(win, board)
         }
-        .Work(.All) => { a.window.shows_work(.None); a.window.work.screen.project = .None }
+        .Work(.All) => { a.window.side.on = .Work; a.window.land_on(.Work) }
         .Work(.Mission { board, mission }) => a.window.shows_work(.Some(.Mission { board, mission }))
         .Project(id) => a.on_side(.Go(.Board(id)), mut cmds)
         .Task(id, .Task) => a.window.shows_work(.Some(.Card(id)))
@@ -222,7 +222,7 @@ fn Mac.goes(mut a: Mac, place: screens.command.FlowPlace, mut cmds: ui.Cmds<Msg>
         }
         .Reviews(.None) => a.show_pulls(mut cmds)
         .Reviews(.Some(key)) => { a.window.heads(.None); a.open_pull(key.url(), mut cmds) }
-        .Workshop => a.ensure_workshop_route(false)
+        .Workshop => { a.ensure_workshop_route(false); a.window.land_on(.Workshop) }
         .Memory(board) => a.window.shows_memory(board)
         .Setting(id) => a.window.prefs.to = .Some(id.clone())
         .Tour => a.window.tour.to = true

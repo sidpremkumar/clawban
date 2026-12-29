@@ -716,6 +716,21 @@ pub fn Home.open_catchup(mut s: Home, window: CatchUpWindow = .SinceLeft, board:
     s.relist()
 }
 
+/// Resets Home to its default Triage landing state: exits Catch-Up, closes any Still Going graph, and resets PR desk to Overview.
+pub fn Home.land(mut s: Home) {
+    s.is_open = false
+    s.shows_all = false
+    s.window = .SinceLeft
+    s.filter_board = .None
+    s.picked_going = .None
+    s.pending_focus = .None
+    s.desk_tab = .Overview
+    s.is_typing = false
+    s.list.to(0.0)
+    s.relist()
+    s.order_photos()
+}
+
 pub fn Home.look(mut s: Home, now: base.Moment) {
     let was = s.needs.at(s.now).total
     s.now = now

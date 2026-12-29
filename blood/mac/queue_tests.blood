@@ -156,10 +156,12 @@ test "unsent words outlive another board, one that goes, a queue without their p
     assert r.a.window.pulls.has_draft()
     r.lists_boards([GATES])
     assert r.has_gate(7) && r.a.window.pulls.has_draft() && r.a.work().pulls.contains("Half a thought")
-    // They belong to the pull request, and the list over all boards still leads there.
+    // They belong to the pull request, and the list over all boards still leads there (safely parked when landing on Reviews).
     r.lists_boards([1])
     assert r.a.window.pulls.has_draft() && r.a.work().pulls.contains("Half a thought")
     r.hear(.Do { it: .PullRequests })
+    assert r.a.window.pulls.page.is_empty() && r.a.window.pulls.parked.len() == 1 && r.a.work().pulls.contains("Half a thought")
+    r.hear(.Pulls { what: .List { what: .Open { url: gate_url(7) } } })
     assert r.has_gate(7) && r.says("Gate 7 squeaks.") && r.a.window.pulls.asking is .None
 }
 
@@ -222,6 +224,8 @@ test "what is marked viewed goes to the board, and its page shows it" {
     assert r.a.window.pulls.page[0].viewed == .Some(["gate.txt"])
     // No board keeps it under Pull Requests.
     r.hear(.Do { it: .PullRequests })
+    assert r.a.window.pulls.page.is_empty()
+    r.hear(.Pulls { what: .List { what: .Open { url: gate_url(7) } } })
     assert r.a.window.pulls.page[0].viewed is .None
 }
 

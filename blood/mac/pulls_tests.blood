@@ -452,6 +452,9 @@ test "what was typed while a chat starts is in its box when the user comes back,
         if away {
             assert r.draft() == "" && r.a.window.chats.thread == .Some(chat_of("captain-1"))
             r.hear(.Do { it: .PullRequests })
+            assert r.a.window.pulls.page.is_empty()
+            r.opens_pull(7)
+            r.reads_as(.Pull(url(7)), .Pull(a_page(7)))
         }
         assert r.a.window.chats.thread == .Some(chat_of("review-7")) && r.draft().trim() == "`gate.txt`"
         assert r.commands().find({ one => one.1 is .Agent(_) }) is .None
@@ -468,6 +471,9 @@ test "what is in the box of a chat that starts again goes along, also while the 
     r.came(.Ended { n, how: .Did(data.Answer { made: [], notes: [] }) })
     r.shows(review_page([(GARDEN, "new")]))
     r.hear(.Do { it: .PullRequests })
+    assert r.a.window.pulls.page.is_empty()
+    r.opens_pull(7)
+    r.reads_as(.Pull(url(7)), .Pull(a_page(7)))
     assert r.a.window.chats.thread == .Some(chat_of("new")) && r.draft() == "One more thing"
 }
 
@@ -498,6 +504,9 @@ test "a question of the user's whose chat starts while they are elsewhere goes o
             std.test.assert_eq("$way, $again: kept", kept.split("Is it safe?").len() - 1, if way == "arrived" { 0 } else { 1 })
             assert r.draft() == ""
             r.hear(.Do { it: .PullRequests })
+            assert r.a.window.pulls.page.is_empty()
+            r.opens_pull(7)
+            r.reads_as(.Pull(url(7)), .Pull(a_page(7)))
             let stands = if again || way == "arrived" { r.draft() } else if r.a.window.pulls.beside.sent.unsent().is_empty() { "" } else { r.a.window.pulls.beside.sent.unsent()[0].words.clone() }
             std.test.assert_eq("$way, $again: back", stands, if way == "arrived" { "" } else { "Is it safe?" })
             // Nobody knows whether it arrived, and T3 Code can't be asked: the line under the words says so.

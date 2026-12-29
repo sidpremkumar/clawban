@@ -84,6 +84,14 @@ fn Window.home_talk(w: Window) -> Option<HomeChat> {
 /// View id where Home's inline chat mounts `talk` and `foot`.
 fn Window.home_chat_room(w: Window) -> ui.Id { w.home.screen.desk_id().child("going").child("chat").child("room") }
 
+/// Resets Home to its default Triage landing state (exiting Catch-Up, Still Going graph/chat, PR diff, and notification banner).
+fn Window.land_home(mut w: Window) {
+    w.home.chat = .None
+    w.landed = .None
+    w.home.explicit_open = false
+    w.home.screen.land()
+}
+
 /// After each message, with where the window was before it. Home opens Catch-Up automatically only under the Hybrid rule
 /// (Mac sleep/lock/HID idle >= 30m, OR Clawban untouched >= 2h) and never closes it because the window came to the front.
 fn Mac.heed_home(mut a: Mac, msg: Msg, was: sidebar.On, mut cmds: ui.Cmds<Msg>) {

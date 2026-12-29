@@ -109,6 +109,16 @@ pub struct List {
 
 pub fn List.new(at: ui.Id, above: ui.Id) -> List { List { at, above, list: kit.Scroll.new([]), offered: kit.Scroll.new([]), labels: Labels.new() } }
 
+/// Resets the pull requests list to its default landing state: Open tab, empty search, and closed popovers.
+pub fn List.land(mut s: List) {
+    s.over = .Nothing
+    s.layers = kit.Layers.new()
+    s.filter = .Open
+    s.query = ui.TextField {}
+    s.relist()
+    s.list.to(0.0)
+}
+
 /// All that are in it, whatever it is narrowed to.
 pub fn List.pulls(s: List) -> Vec<data.Pull> { [row.pull.clone() for row in s.all] }
 

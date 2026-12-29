@@ -59,6 +59,8 @@ pub struct Pulls {
     in_queue: bool = false
     /// The captain's panel is open beside them and has the chat.
     captain: bool = false
+    /// A recovered PR draft page from `bring_back` waits for the user's first visit to Reviews.
+    recovered: bool = false
 }
 
 priv fn pulls_id() -> ui.Id { ui.key("mac").child("screens").child("rest").child("middle").child("pulls") }
@@ -97,6 +99,7 @@ fn Pulls.bring_back(mut p: Pulls, unsent: str) -> str {
     for kept in words.parked { if screens.review.PullScreen.back(pull_id(), PULL_SLOT, kept) is .Some(page) { p.parked.push(Parked { page }) } }
     let .Some(page) = screens.review.PullScreen.back(pull_id(), PULL_SLOT, words.page) else { return p.says_parked() }
     p.page = [move page]
+    p.recovered = true
     "What you wrote about ${p.name()} isn't on GitHub yet. It is under Board, Pull Requests."
 }
 
@@ -231,10 +234,19 @@ fn Pulls.measured(mut p: Pulls, scene: ui.Scene<Msg>, now_ns: u64) -> bool {
     again
 }
 
+/// Resets Reviews to its PR list landing state, safely parking any unsent review draft so nothing is lost.
+fn Window.land_pulls(mut w: Window) {
+    w.pulls.asking = .None
+    if !std.mem.replace(mut w.pulls.recovered, false) {
+        if w.pulls.has_draft() { w.parks() } else { w.end_pull() }
+    }
+    w.pulls.list.land()
+}
+
 /// From the menu bar.
 fn Mac.show_pulls(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
-    a.window.heads(.None)
     a.window.side.on = .Pulls
+    a.window.land_on(.Pulls)
     a.to_list(mut cmds)
 }
 

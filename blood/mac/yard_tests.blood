@@ -121,16 +121,21 @@ test "with the command key a row is named in the message, and nothing is where n
 
 test "another board is in the yard too, one at a time, and one without a captain ends it" {
     let r = in_yard()
+    // Clicking another board in the sidebar lands directly on its cards and clears Shipping Yard.
     r.hear(.Side { what: .Go(.Board(number(2))) })
     r.shows(board_page(2, true))
-    assert r.is_yard(2) && r.chat_is("captain-2") && !left_of(r, 1).shipping_yard
-    r.hear(.Side { what: .Go(.Board(number(3))) })
-    r.shows(board_page(3, false))
+    assert !r.a.window.has_yard() && r.has_board() && !left_of(r, 1).shipping_yard && !left_of(r, 2).shipping_yard
+    // Entering Shipping Yard on board 2 and re-clicking board 2 also exits Shipping Yard to its cards.
     r.turns()
-    assert !r.a.window.has_yard() && !left_of(r, 2).shipping_yard && !left_of(r, 3).shipping_yard
+    assert r.is_yard(2)
     r.hear(.Side { what: .Go(.Board(number(2))) })
-    r.shows(board_page(2, true))
-    assert !r.a.window.has_yard()
+    assert !r.a.window.has_yard() && r.has_board() && !left_of(r, 2).shipping_yard
+    // A board without a captain cannot stay in Shipping Yard even if restored from saved state.
+    r.a.window.panel.left.shipping_yard = true
+    r.a.window.to_yard = .Some(true)
+    r.a.window.side.on = .Board(number(3))
+    r.shows(board_page(3, false))
+    assert !r.a.window.has_yard() && !left_of(r, 3).shipping_yard
 }
 
 test "Back leaves the yard and Forward opens it again" {

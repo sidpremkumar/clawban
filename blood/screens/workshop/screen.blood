@@ -131,6 +131,8 @@ pub struct Screen {
     pub setup: SetupState = SetupState {}, pub guide_open: bool = false, pub guide_step: u64 = 0
     /// Another place says which World is on the stage: no page of the engine opens one.
     pub is_held: bool = false
+    /// User returned to Workshop's launcher ("What are we opening?") while background Worlds stay alive.
+    pub at_launcher: bool = false
     pub auto_opened_url: str = "", pub now_ms: u64 = 0, priv next_multiverse_run: u64 = 0, priv asked: Option<Asked> = .None
     /// World whose in-stage boot view was explicitly bypassed by opening a manual URL via Address (⌘L).
     priv boot_hidden_world: Option<data.WorldId> = .None
@@ -414,6 +416,7 @@ priv fn Screen.notes_run(mut s: Screen, w: data.WorldSummary) {
 }
 
 pub fn Screen.current_world(s: Screen) -> Option<data.WorldSummary> {
+    if s.at_launcher { return .None }
     if s.active_world is .Some(id) { for w in s.worlds { if w.id == id { return .Some(w.clone()) } } }
     if s.asked.is_none() && !s.worlds.is_empty() { return .Some(s.worlds[s.worlds.len() - 1].clone()) }
     .None
@@ -427,6 +430,7 @@ priv fn Screen.learn_world(s: Screen) -> data.WorldId {
 
 /// Points the screen at a World that may not exist yet. No page swaps in another one until it shows up or is turned down.
 pub fn Screen.ask_for(mut s: Screen, id: data.WorldId, repo: str, worktree: str, branch: str) {
+    s.at_launcher = false
     let (before, before_url) = if s.asked is .Some(a) { (a.before.clone(), a.before_url.clone()) } else { (s.active_world.clone(), s.auto_opened_url.clone()) }
     s.asked = .Some(Asked { id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), branch: branch.clone(), before, before_url })
     s.boot_hidden_world = .None
@@ -489,6 +493,7 @@ priv fn Screen.push_open(mut s: Screen, url: str) {
 }
 
 priv fn Screen.set_surface(mut s: Screen, surface: Surface) {
+    if surface is .Http { s.at_launcher = false }
     s.surface = surface; s.http_mode = surface is .Http; s.http.active = s.http_mode
     if s.http_mode { s.http.webviews_spawned = 0; s.http.tier = s.web.tier.label() }
 }
@@ -530,7 +535,7 @@ pub fn Screen.apply_page(mut s: Screen, page: data.WorkshopPage) {
         if w.pending_approval is .Some(a) && !a.approved && (if s.asked is .Some(q) { q.id == w.id } else { true }) { found_approval = .Some(a.clone()); found_world = .Some((w.id.clone(), w.branch.clone())) }
         if (w.state is .Live) && !w.url.is_empty() { s.remember_target(w.url) } else if !w.repo.is_empty() { s.remember_target(w.repo) }
     }
-    if found_approval is .Some(a) && found_world is .Some((id, branch)) {
+    if !s.at_launcher && found_approval is .Some(a) && found_world is .Some((id, branch)) {
         if s.asked.is_none() { s.ask_for(id, a.repo, a.cwd, branch) }
         s.pending_approval = found_approval; s.transient = .Approval
     }
@@ -608,6 +613,7 @@ pub fn Screen.take_over(mut s: Screen, id: data.WorldId, repo: str, worktree: st
 }
 
 pub fn Screen.reuse_live_world(mut s: Screen, w: data.WorldSummary, title: str = "") {
+    s.at_launcher = false
     s.url_error = ""; s.missing_recipe_repo = ""; s.asked = .None; s.active_world = .Some(w.id.clone()); s.selected_repo = w.repo.clone()
     if !w.branch.is_empty() { s.selected_branch = w.branch.clone() }
     if !title.is_empty() { s.card_title = title.clone() }
@@ -621,6 +627,7 @@ pub fn Screen.reuse_live_world(mut s: Screen, w: data.WorldSummary, title: str =
 /// Attaches to an existing Live or booting World without triggering a duplicate boot.
 /// Clears any previous World's stage when switching to a booting/pending World so the wrong app is never shown while it starts.
 pub fn Screen.reuse_world(mut s: Screen, w: data.WorldSummary, title: str = "") {
+    s.at_launcher = false
     if w.state is .Live { s.reuse_live_world(w, title); return }
     s.url_error = ""; s.missing_recipe_repo = ""; s.asked = .None; s.bar_menu = .None; s.boot_hidden_world = .None; s.outcome_hidden_world = .None
     s.active_world = .Some(w.id.clone()); s.selected_repo = w.repo.clone()
@@ -661,7 +668,34 @@ pub fn Screen.unopens(mut s: Screen) {
     if s.multiverse.active { let _ = s.multiverse.close(); s.set_layout(.Single) }
 }
 
+/// Returns Workshop to its launcher ("What are we opening?") while keeping any running Worlds alive in the background.
+pub fn Screen.land(mut s: Screen) {
+    let had_stage = s.stage_visible() || s.multiverse.active || s.split || !s.auto_opened_url.is_empty()
+    let had_pin = s.pin_mode
+    let had_inspect = s.inspect_mode
+    if s.multiverse.active { s.close_multiverse(false) }
+    s.set_layout(.Single)
+    s.set_surface(.Web)
+    s.web.status = .Empty; s.web.url = ""; s.web.tier = .Foreign; s.web.inspect_mode = false; s.web.pin_mode = false
+    s.web_b.status = .Empty; s.web_b.url = ""; s.web_b.tier = .Foreign
+    s.inspector = .None; s.trace_pinned = false; s.trace_auto_opened = false; s.pinned_xray = .None
+    s.transient = .None; s.bar_menu = .None
+    s.guide_open = false; s.strip_expanded = false
+    s.pin_mode = false; s.inspect_mode = false; s.capsule_composer_open = false; s.show_xray_hint = false
+    s.pending_approval = .None; s.pending_mcp_server = .None; s.pending_mcp_tool = .None
+    s.url_error = ""; s.missing_recipe_repo = ""; s.selected_flow = .None; s.drag_flow = .None; s.scrub = .None
+    s.selected_branch = ""; s.card_title = ""; s.url_field = ui.TextField {}
+    s.setup = SetupState {}
+    s.asked = .None; s.active_world = .None; s.auto_opened_url = ""
+    s.boot_hidden_world = .None; s.outcome_hidden_world = .None
+    s.at_launcher = !s.worlds.is_empty() || had_stage
+    if had_pin { s.outs.push(.SetPinMode { on: false }) }
+    if had_inspect { s.outs.push(.SetInspectMode { on: false }) }
+    if had_stage { s.outs.push(.CloseStage) }
+}
+
 pub fn Screen.switch_to_world(mut s: Screen, id: data.WorldId) {
+    s.at_launcher = false
     s.bar_menu = .None
     s.boot_hidden_world = .None
     s.outcome_hidden_world = .None
@@ -674,6 +708,7 @@ pub fn Screen.switch_to_world(mut s: Screen, id: data.WorldId) {
 }
 
 pub fn Screen.focus_proof(mut s: Screen, capsule_id: str, ac_id: str, stage: str, mission_title: str, repo: str, verdict: Option<data.CapsuleVerdict> = .None, digest: str = "") {
+    s.at_launcher = false
     s.open_inspector(.Proof)
     s.focused_capsule_id = capsule_id.clone()
     s.focused_proof_label = if !ac_id.is_empty() { "$mission_title · $stage · $ac_id" } else if !stage.is_empty() { "$mission_title · $stage" } else { mission_title.clone() }
@@ -749,12 +784,14 @@ priv fn paired_persona_b_url(primary_url: str, personas: [str]) -> str {
 priv fn Screen.submit_url(mut s: Screen, mut cmds: ui.Cmds<In>) {
     let raw = s.url_field.value.trim()
     if raw.starts_with("/") && !raw.contains("..") && !raw.contains("\0") && raw.len() > 1 {
+        s.at_launcher = false
         s.url_error = ""; s.selected_repo = raw.clone(); s.url_field.set(raw); s.remember_target(raw); s.transient = .None; s.bar_menu = .None
         s.outs.push(.LoadRepoRecipe { repo: raw.clone() }); return
     }
     let .Some(clean) = workshop.normalize_url(s.url_field.value) else {
         s.url_error = "Enter a full http:// or https:// URL."; cmds.focus(s.url_field_id()); return
     }
+    s.at_launcher = false
     s.url_error = ""; s.missing_recipe_repo = ""; s.url_field.set(clean); s.remember_target(clean); s.transient = .None; s.bar_menu = .None
     if s.booting_info() is .Some(info) { s.boot_hidden_world = .Some(info.id) }
     if s.current_world() is .Some(w) { s.outcome_hidden_world = .Some(w.id) }
@@ -937,6 +974,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         }
         .RequestBoot => {
             if s.selected_repo.is_empty() { s.outs.push(.PickRepo); return }
+            s.at_launcher = false
             // What booted last may be another worktree's: its steps, folder and branch say nothing about this one.
             s.outs.push(.LoadRepoRecipe { repo: s.selected_repo.clone() })
         }
@@ -1162,6 +1200,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         }
         .RunGauntlet { root } => s.outs.push(.RunGauntlet { root })
         .StartAgentSetup { repo, goal } => {
+            s.at_launcher = false
             s.guide_open = false
             s.bar_menu = .None
             let target = if !repo.trim().is_empty() { repo.trim().clone() }
@@ -1183,6 +1222,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         .RetryBootAfterSetup => {
             let target = if !s.setup.repo.is_empty() { s.setup.repo.clone() } else { s.selected_repo.clone() }
             if target.is_empty() { s.outs.push(.PickRepo); return }
+            s.at_launcher = false
             s.selected_repo = target.clone()
             s.setup.repo = target.clone()
             s.setup.auto_learn = true
@@ -1221,6 +1261,7 @@ priv fn Screen.open_multiverse(mut s: Screen, worlds: Vec<(str, str, str, str)>)
         s.url_error = "Compare needs two running versions. Start another branch first."
         return
     }
+    s.at_launcher = false
     s.url_error = ""
     s.set_layout(.CompareWorlds); let slots: [u32; 3] = [s.slot, s.slot_b, s.slot_c]; s.next_multiverse_run += 1
     let run_id = if s.now_ms > 0 { "mv-${s.now_ms}-${s.next_multiverse_run}" } else { "mv-${s.next_multiverse_run}" }
