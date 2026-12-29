@@ -227,6 +227,10 @@ pub shareable service Posts {
     fn usage(found: data.UsageSnapshot) -> bool;
     /// Whether the app's window is in sight.
     fn is_seen() -> bool;
+    /// Whether Reviews are enabled in settings.
+    fn reviews_enabled() -> bool;
+    /// Delivers a complete `review-requested:@me` snapshot from GitHub. False once the engine is gone.
+    fn requested_reviews(pulls: Vec<data.Pull>, started_at: base.Moment) -> bool;
     /// What the threads used. False once the engine is gone.
     fn spent(found: data.SpentReading) -> bool;
     /// The chat threads currently open and visible in the app. Fails with `Gone` once the engine ends.
@@ -243,6 +247,8 @@ pub layer InPosts(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Posts {
     fn held_back() { let _ = (try wished(desk, bell, .HeldBack)).is_ok() }
     fn usage(found: data.UsageSnapshot) -> bool { (try wished(desk, bell, .Usage(found.clone()))).is_ok() }
     fn is_seen() -> bool { (try asked_of(desk, bell, .Wish(.IsSeen))) is .Ok(.Granted(.Done)) }
+    fn reviews_enabled() -> bool { (try asked_of(desk, bell, .Wish(.ReviewsEnabled))) is .Ok(.Granted(.Done)) }
+    fn requested_reviews(pulls: Vec<data.Pull>, started_at: base.Moment) -> bool { (try wished(desk, bell, .RequestedReviews { pulls: pulls.clone(), started_at })).is_ok() }
     fn spent(found: data.SpentReading) -> bool { (try wished(desk, bell, .Spent(found.clone()))).is_ok() }
     fn watched_chats() -> Vec<base.TextId<base.of.Thread>> fails { data.Gone } {
         match asked_of(desk, bell, .Wish(.WatchedChats))? { .Granted(.Chats(threads)) => threads, _ => [] }

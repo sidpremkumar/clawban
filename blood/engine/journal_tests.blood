@@ -4,7 +4,7 @@ namespace engine
 priv fn a_plan() -> json.Kept<data.Mission> {
     json.keep(data.Mission { goal: "Grow", id: MISSION, phase: .Approve, plan_revision: .Some(2), title: "Pond", created_at: AT, updated_at: AT, stages: [json.keep(data.Stage { id: base.Id<base.of.Stage> { uuid: MISSION.uuid }, title: "Dig", brief: "Dig" })] })
 }
-priv fn a_review(number: u64) -> data.PullRow { pull_row(data.Pull { mine: false, review: .ReviewRequired, ..pull_at(number) }) }
+priv fn a_review(number: u64) -> data.PullRow { pull_row(data.Pull { mine: false, review: .ReviewRequired, review_requested: true, ..pull_at(number) }) }
 /// The number of the sidebar's boards, of the Bridge, of the page and of the Dock.
 priv fn counts(o: Owner) -> (u32, u64, u32, u32) needs { Rules } fails { data.Refused } {
     let on_boards: u32 = 0

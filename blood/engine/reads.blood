@@ -190,8 +190,30 @@ fn Owner.listed(o: Owner, what: data.Read) -> Option<data.Page> needs { Rules } 
     let (cards, titles): (Map<str, base.Id<base.of.Card>>, Map<base.Id<base.of.Card>, str>) = (Map.new(), Map.new())
     for (url, card) in cards_pulls(o.boards.value) { cards.insert(data.pull_key(url), card) }
     for card in o.boards.value.cards { titles.insert(card.value.id, card.value.title.clone()) }
-    for repo in mut page.repos { for row in mut repo.pulls { names_card(mut row, cards, titles) } }
-    for row in mut page.rest { names_card(mut row, cards, titles) }
+    let req_keys: Set<str> = Set.new()
+    for p in o.requested_reviews { if p.asks_review() { let _ = req_keys.insert(data.pull_key(p.url)) } }
+    let have: Set<str> = Set.new()
+    for repo in mut page.repos {
+        for row in mut repo.pulls {
+            let key: str = data.pull_key(row.pull.url)
+            let _ = have.insert(key.clone())
+            if req_keys.contains_str(key) && row.pull.state == .Open && !row.pull.draft && !row.pull.mine { row.pull.review_requested = true }
+            names_card(mut row, cards, titles)
+        }
+    }
+    for row in mut page.rest {
+        let key: str = data.pull_key(row.pull.url)
+        let _ = have.insert(key.clone())
+        if req_keys.contains_str(key) && row.pull.state == .Open && !row.pull.draft && !row.pull.mine { row.pull.review_requested = true }
+        names_card(mut row, cards, titles)
+    }
+    for p in o.requested_reviews {
+        if !p.asks_review() { continue }
+        if !have.insert(data.pull_key(p.url)) { continue }
+        let row: data.PullRow = data.PullRow { pull: p.clone() }
+        names_card(mut row, cards, titles)
+        page.rest.push(row)
+    }
     .Some(.AllPulls(page))
 }
 
@@ -263,7 +285,7 @@ priv fn apply_pull_act(mut p: data.Pull, act: data.PullAct) -> bool {
 }
 
 /// Applies any review/merge that succeeded after `started_at` onto `pull`. True when a stale read was patched.
-priv fn Owner.patch_stale_pull(mut o: Owner, mut pull: data.Pull, started_at: base.Moment, now: base.Moment) -> bool {
+fn Owner.patch_stale_pull(mut o: Owner, mut pull: data.Pull, started_at: base.Moment, now: base.Moment) -> bool {
     o.acted_pulls.retain { one => now.ms >= one.at.ms && now.since(one.at).ms < ALL_FOR.ms }
     let key: str = data.pull_key(pull.url)
     let patched: bool = false
@@ -320,6 +342,14 @@ fn Owner.pull_acted(mut o: Owner, pull: str, act: data.PullAct, at: base.Moment)
         if touched { list.is_old = true }
         if changed { topics.push(if list.what is .Pulls(board) { .Pulls(board) } else { .AllPulls }) }
     }
+    let req_changed: bool = false
+    for p in mut o.requested_reviews {
+        if data.pull_key(p.url) == key && apply_pull_act(mut p, act) { req_changed = true }
+    }
+    if req_changed {
+        o.requested_reviews.retain { p => p.asks_review() }
+        if !topics.contains(.AllPulls) { topics.push(.AllPulls) }
+    }
     for p in mut o.seen.pulls {
         if data.pull_key(p.url) == key { let _ = apply_pull_act(mut p, act) }
     }
@@ -330,7 +360,7 @@ fn Owner.pull_acted(mut o: Owner, pull: str, act: data.PullAct, at: base.Moment)
     }
 }
 
-/// Updates cached lists with a full `Pull` read from `PullPage` (which includes `reviewed` and `review_requested`).
+/// Updates cached lists and `requested_reviews` with a full `Pull` read from `PullPage` (which includes `reviewed` and `review_requested`).
 fn Owner.relist_full(mut o: Owner, pull: data.Pull) -> Vec<data.Topic> {
     let (out, key): (Vec<data.Topic>, str) = ([], data.pull_key(pull.url))
     for list in mut o.lists {
@@ -341,6 +371,28 @@ fn Owner.relist_full(mut o: Owner, pull: data.Pull) -> Vec<data.Topic> {
             out.push(if list.what is .Pulls(board) { .Pulls(board) } else { .AllPulls })
             o.revision += 1
         }
+    }
+    let req_changed: bool = false
+    if o.requested_reviews.find_index({ p => data.pull_key(p.url) == key }) is .Some(i) {
+        if pull.state != .Open || pull.draft || pull.mine || (pull.reviewed && !pull.review_requested) {
+            let _ = o.requested_reviews.try_remove(i)
+            req_changed = true
+        } else {
+            // Preserve `review_requested: true` for team-requested PRs where GraphQL `viewerLatestReviewRequest` is null.
+            let was: data.Pull = o.requested_reviews[i].clone()
+            let now: data.Pull = data.Pull { url: was.url.clone(), review_requested: true, ..pull.clone() }
+            if now != was {
+                o.requested_reviews[i] = now
+                req_changed = true
+            }
+        }
+    } else if pull.asks_review() && o.settings.value.review.value.enabled {
+        o.requested_reviews.push(pull.clone())
+        req_changed = true
+    }
+    if req_changed {
+        if !out.contains(.AllPulls) { out.push(.AllPulls) }
+        o.revision += 1
     }
     out
 }
@@ -362,6 +414,15 @@ fn Owner.relist(mut o: Owner, pull: data.Pull) -> Vec<data.Topic> {
         is_new = renewed(mut list.page.rest, key, pull) || is_new
         if is_new { out.push(if list.what is .Pulls(board) { .Pulls(board) } else { .AllPulls }) }
         if is_new { o.revision += 1 }
+    }
+    if o.requested_reviews.find_index({ p => data.pull_key(p.url) == key }) is .Some(i) {
+        let was: data.Pull = o.requested_reviews[i].clone()
+        let now: data.Pull = data.Pull { by: was.by.clone(), comments: was.comments, mine: was.mine, reviewed: was.reviewed, review_requested: was.review_requested, threads: was.threads.clone(), updated_at: was.updated_at, url: was.url.clone(), ..pull.clone() }
+        if now != was {
+            if now.asks_review() { o.requested_reviews[i] = now } else { let _ = o.requested_reviews.try_remove(i) }
+            if !out.contains(.AllPulls) { out.push(.AllPulls) }
+            o.revision += 1
+        }
     }
     out
 }
@@ -385,6 +446,7 @@ fn Server.reread(mut s: Server) {
         }
     }
     for one in mut s.owner.pull_photos { one.is_old = true }
+    s.owner.tell([.LookAtReviews])
 }
 
 /// `AppCommand.MorePulls`. Marks a cached pull list to fetch its next chunk from saved cursors on the next read.

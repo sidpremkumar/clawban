@@ -9,16 +9,16 @@ const HOUR: i64 = 3_600_000
 
 fn id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
 fn address(n: u64) -> str { "https://github.com/acme/${if n >= 90 { "harbour" } else { "garden" }}/pull/$n" }
-/// An open one that waits on a review.
-fn a_pull(n: u64, title: str) -> data.Pull { data.Pull { checks: .Passing, number: n, review: .ReviewRequired, state: .Open, title: title.clone(), url: address(n), branch: .Some("work/$n") } }
+/// An open one where the user's review is requested.
+fn a_pull(n: u64, title: str) -> data.Pull { data.Pull { checks: .Passing, number: n, review: .ReviewRequired, review_requested: true, state: .Open, title: title.clone(), url: address(n), branch: .Some("work/$n") } }
 priv fn row(move pull: data.Pull, card: u64 = 0) -> data.PullRow { data.PullRow { card: if card > 0 { .Some(id(card)) } else { .None }, pull } }
 
 /// Of the first repository: one of each sort. Then one of a card, in a repository that no board has.
 priv fn garden() -> Vec<data.PullRow> {
     [
         row(data.Pull { state: .Merged, added: .Some(12), removed: .Some(3), merged_at: .Some(base.Moment { ms: NOW - 3 * HOUR }), ..a_pull(41, "Write a trail as text") })
-        row(data.Pull { draft: true, checks: .Pending, ..a_pull(43, "Update the tiles") }), row(data.Pull { review: .Approved, ..a_pull(38, "Ask before deleting a trip") }, 5)
-        row(data.Pull { review: .ChangesRequested, labels: [data.Label { name: "bug", color: .Some("d73a4a") }], ..a_pull(37, "Undo deleting a trip") }, 5)
+        row(data.Pull { draft: true, checks: .Pending, ..a_pull(43, "Update the tiles") }), row(data.Pull { review: .Approved, review_requested: false, ..a_pull(38, "Ask before deleting a trip") }, 5)
+        row(data.Pull { review: .ChangesRequested, review_requested: false, labels: [data.Label { name: "bug", color: .Some("d73a4a") }], ..a_pull(37, "Undo deleting a trip") }, 5)
         row(data.Pull { checks: .Failing, ..a_pull(36, "Save a search and run it again") }, 4), row(data.Pull { checks: .Pending, ..a_pull(42, "Add an Export button") })
         row(data.Pull { state: .Closed, ..a_pull(25, "Sign in twice") }), row(a_pull(31, "Draw the chart"))
     ]
@@ -440,8 +440,8 @@ test "needs your attention matches NeedsYouPage reviews 1:1 in count and members
     assert r.says("Needs you 3") && r.says("Needs your attention (3)")
     r.tab(.NeedsYou)
     std.test.assert_eq("badge matches rows", r.numbers(), "36 95 90")
-    // Already-reviewed PRs do not appear in fallback attention either.
-    let reviewed = rig([row(data.Pull { reviewed: true, ..a_pull(12, "Already seen") }), row(a_pull(13, "Fresh ask"))], [])
+    // Already-reviewed and unrequested open PRs do not appear in fallback attention either.
+    let reviewed = rig([row(data.Pull { reviewed: true, review_requested: false, ..a_pull(12, "Already seen") }), row(data.Pull { review_requested: false, ..a_pull(14, "Not requested") }), row(a_pull(13, "Fresh ask"))], [])
     std.test.assert_eq("reviewed excluded", reviewed.a.s.attention_count(), 1u64)
     std.test.assert_eq("fresh only", reviewed.a.s.attention_urls(), [address(13)])
 }
