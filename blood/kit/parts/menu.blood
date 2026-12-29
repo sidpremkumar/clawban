@@ -115,24 +115,44 @@ pub fn menu_press(e: ui.InputEvent) -> Option<MenuPress> {
 @derive(Copy, Eq, Show)
 pub struct Pick { ix: u64, focus: Option<ui.Id> }
 
+/// A subtle status dot on one choice of a segmented control (e.g. an error or pending-action indicator).
+@derive(Eq)
+pub struct SegmentDot {
+    pub tone: Tone
+    pub pulse: bool = false
+    pub note: str = ""
+}
+
+priv fn dot_room(t: Theme) -> f32 { t.scaled(6.0) + 4.0 }
+
 /// How wide `segmented` is with enough room.
-pub fn segmented_width<Msg>(mut v: ui.View<Msg>, choices: [str], t: Theme) -> f32 {
+pub fn segmented_width<Msg>(mut v: ui.View<Msg>, choices: [str], t: Theme, dots: [Option<SegmentDot>] = []) -> f32 {
     let wide: f32 = t.touch()
-    for c in choices { wide = std.num.max(wide, v.measure_text(c, t.font(.Meta)) + 24.0) }
+    let extra = dot_room(t)
+    for i in 0..choices.len() {
+        let dot = if i < dots.len() && dots[i].is_some() { extra } else { 0.0 }
+        wide = std.num.max(wide, v.measure_text(choices[i], t.font(.Meta)) + dot + 24.0)
+    }
     wide * choices.len().to_f32() + 6.0
 }
 
 /// One of a few choices. The arrow keys move between them. They are all as wide as the longest, but where that is more than `most`
 /// each has its own width and shares what is left, then the words get a little smaller, and at last each has a line of its own.
-pub fn segmented<Msg>(mut v: ui.View<Msg>, key: str, label: str, choices: [str], chosen: u64, t: Theme, pick: |Pick| -> Msg from {}, most: f32 = 0.0, fill: bool = false) {
+pub fn segmented<Msg>(mut v: ui.View<Msg>, key: str, label: str, choices: [str], chosen: u64, t: Theme, pick: |Pick| -> Msg from {}, most: f32 = 0.0, fill: bool = false, dots: [Option<SegmentDot>] = []) {
     let n = choices.len()
     let font = t.font(.Meta)
+    let dot_side = t.scaled(6.0)
+    let dot_gap = 4.0f32
+    let extra = dot_side + dot_gap
     let wide: f32 = t.touch()
     let own = 0.0f32
-    for c in choices {
-        let words = v.measure_text(c, font)
-        own += words
-        wide = std.num.max(wide, words + 24.0)
+    let text_w: Vec<f32> = []
+    for i in 0..n {
+        let words = v.measure_text(choices[i], font)
+        text_w.push(words)
+        let dot = if i < dots.len() && dots[i].is_some() { extra } else { 0.0 }
+        own += words + dot
+        wide = std.num.max(wide, words + dot + 24.0)
     }
     let tight = most > 0.0 && (fill || wide * n.to_f32() + 6.0 > most)
     // What the words can have with two points beside each.
@@ -140,21 +160,28 @@ pub fn segmented<Msg>(mut v: ui.View<Msg>, key: str, label: str, choices: [str],
     let fit = if tight && own > free { free / own } else { 1.0 }
     let stacked = fit < 0.8
     let small = if stacked { std.num.min((most - 14.0) / (wide - 24.0), 1.0) } else { fit }
-    if small < 1.0 { font = ui.Font.sized(font.effective_pt() * small, font.face) }
-    let share = (most - 6.0 - own * fit) / n.to_f32()
+    if small < 1.0 {
+        font = ui.Font.sized(font.effective_pt() * small, font.face)
+        own = 0.0
+        for i in 0..n {
+            text_w[i] = v.measure_text(choices[i], font)
+            own += text_w[i] + (if i < dots.len() && dots[i].is_some() { extra } else { 0.0 })
+        }
+    }
+    let share = std.num.max((most - 6.0 - own) / n.to_f32(), 0.0)
     let h = std.num.max(t.scaled(28.0), t.touch() + 4.0)
     let track = ui.Style { bg: .Some(t.wash(0.05)), border_w: 1.0, border: .Some(t.color(.Hairline)), radius: RADIUS_MD, pad: ui.Insets.all(2.0) }
     let all = if stacked { v.open_col(key, ui.Box { w: .Fill, h: pt(h * n.to_f32()), style: v.style(track) }) } else { v.open_row(key, ui.Box { w: .Hug, h: pt(h), style: v.style(track) }) }
     v.describe(0, label)
     let row = v.scope_id()
-    let wides: Vec<f32> = [if tight { v.measure_text(c, font) + share } else { wide } for c in choices]
+    let wides: Vec<f32> = [if tight { text_w[i] + (if i < dots.len() && dots[i].is_some() { extra } else { 0.0 }) + share } else { wide } for i in 0..n]
     let high = h - 4.0 / n.to_f32()
+    let none = pt(0.0)
     // What the chosen one lies on. It takes no room, so it glides under the others, but only to another choice: with other words
     // or other room it is a new one, and there at once.
     if chosen < n {
         let at = 0.0f32
         for i in 0..chosen { at += if stacked { high } else { wides[i] } }
-        let none = pt(0.0)
         v.col("under", ui.Box { w: if stacked { .Fill } else { none }, h: if stacked { none } else { .Fill }, pad: if stacked { ui.Insets { top: at, ..ui.Insets.zero() } } else { ui.Insets { left: at, ..ui.Insets.zero() } } }) { mut v =>
             let bg = t.color(if t.look is .Dark { .SelectionFill } else { .Card })
             let look = ui.Style { bg: .Some(bg), radius: RADIUS_MD - 2.0, border_w: 1.0, border: .Some(t.color(.HairlineStrong)), animate: true, transition: .Curve(FADE_IN) }
@@ -163,17 +190,38 @@ pub fn segmented<Msg>(mut v: ui.View<Msg>, key: str, label: str, choices: [str],
             v.decorative()
         }
     }
+    // Subtle status dots on choices that carry one: zero-size overlays so button ids and clicks stay untouched.
+    for i in 0..n {
+        if i >= dots.len() { continue }
+        let .Some(d) = dots[i] else { continue }
+        let at = 0.0f32
+        for j in 0..i { at += if stacked { high } else { wides[j] } }
+        if stacked {
+            v.row("mark-$i", ui.Box { w: .Fill, h: none, align: .Center, justify: .End, pad: ui.Insets { top: at + high / 2.0, right: 8.0, ..ui.Insets.zero() } }) { mut v =>
+                v.decorative()
+                if d.pulse { moving(mut v, "dot", .Pulse, d.tone, pt(dot_side), pt(dot_side)) } else { dot(mut v, "dot", dot_side, t.color(d.tone)) }
+            }
+        } else {
+            let dot_x = at + std.num.min((wides[i] - extra + text_w[i]) / 2.0 + dot_gap, std.num.max(wides[i] - dot_side - 3.0, 0.0))
+            v.row("mark-$i", ui.Box { w: none, h: .Fill, align: .Center, pad: ui.Insets { left: dot_x, ..ui.Insets.zero() } }) { mut v =>
+                v.decorative()
+                if d.pulse { moving(mut v, "dot", .Pulse, d.tone, pt(dot_side), pt(dot_side)) } else { dot(mut v, "dot", dot_side, t.color(d.tone)) }
+            }
+        }
+    }
     for i in 0..n {
         let on = i == chosen
         let clear = ui.Color.clear()
+        let has_dot = i < dots.len() && dots[i].is_some()
+        let note = if i < dots.len() && dots[i] is .Some(d) { d.note.clone() } else { "" }
         let style = ui.Style {
-            font, text_align: .Some(.Center), text_trim: .Cap, pad: ui.Insets.zero(), radius: RADIUS_MD - 2.0, border_w: 1.0, focus_for: row.child(choices[i])
+            font, text_align: .Some(.Center), text_trim: .Cap, pad: if has_dot && !stacked { ui.Insets { right: extra, ..ui.Insets.zero() } } else { ui.Insets.zero() }, radius: RADIUS_MD - 2.0, border_w: 1.0, focus_for: row.child(choices[i])
             bg: .Some(clear), hover_bg: if on { .None } else { .Some(t.wash(0.05)) }, pressed_bg: if on { .None } else { .Some(t.wash(0.09)) }, pressed_opacity: .Some(PRESSED)
             border: .Some(clear), color: .Some(t.color(if on { .Text } else { .TextDim }))
         }
         let w: ui.Sizing = if stacked { .Fill } else { pt(wides[i]) }
         v.button_box(choices[i], choices[i], w, .Fill, v.style(style), pick(Pick { ix: i, focus: .None }))
-        v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0u8 }), "")
+        v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0u8 }), note)
         if i + 1 < n { v.on_key(if stacked { .Down } else { .Right }, ui.Mods {}, pick(Pick { ix: i + 1, focus: .Some(row.child(choices[i + 1])) })) }
         if i > 0 { v.on_key(if stacked { .Up } else { .Left }, ui.Mods {}, pick(Pick { ix: i - 1, focus: .Some(row.child(choices[i - 1])) })) }
     }

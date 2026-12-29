@@ -204,7 +204,23 @@ test "the bar has the captain's state, a tab for the minion where there is one, 
     r.p.board.minion = seated("minion")
     r.p.seats = [data.SeatRow { needs_user: true, ..seat(.Captain, .Running) }, seat(.Minion, .Running)]
     r.news()
-    assert r.says().contains("Captain: needs you") && r.says().contains("Minion: working")
+    // Idle or working minion stays quiet on the tab; only unhealthy or waiting states light up a dot.
+    assert r.says().contains("Captain: needs you") && !r.says().contains("Minion: working") && r.rect(r.own(["bar", "tabs", "mark-1"])).h == 0.0
+    for (status, needs, expected) in [
+        (data.AgentStatus.Running, true, "Minion: needs you"),
+        (.Failed, false, "Minion: failed"),
+        (.Cancelled, false, "Minion: interrupted"),
+        (.Missing, false, "Minion: its thread is gone"),
+    ] {
+        r.p.seats = [data.SeatRow { needs_user: true, ..seat(.Captain, .Running) }, data.SeatRow { needs_user: needs, ..seat(.Minion, status) }]
+        r.news()
+        assert r.says().contains(expected) && r.rect(r.own(["bar", "tabs", "mark-1", "dot"])).w > 0.0
+    }
+    r.p.seats = [data.SeatRow { needs_user: true, ..seat(.Captain, .Running) }, seat(.Minion, .Idle)]
+    r.news()
+    assert !r.says().contains("Minion: ready") && r.rect(r.own(["bar", "tabs", "mark-1", "dot"])).w == 0.0
+    // No useless dropdown on the captain bar; Switch to Agent Chat stays in Captain options.
+    assert r.rect(r.own(["bar", "switch"])).w == 0.0 && r.rect(r.own(["crew"])).h == 0.0
     r.click(r.own(["bar", "tabs", "Minion"]))
     assert r.a.s.talk() == .Some(thread("minion")) && r.outs() == "keep"
     r.key(.Left)
@@ -386,57 +402,51 @@ test "the captain's avatar is as the captain is, folded up where there is none, 
     assert r.avatar() == .Some((96.0, 9.0))
 }
 
-test "without effects, or with more contrast, the panel is as it was before the avatar" {
+test "without effects, or with more contrast, the panel uses a compact dot in the single bar" {
     for t in [kit.Theme.of(kit.Palette.plain(.Dark), .Mac, kit.Zoom.actual(), false, false), kit.Theme.new(.Dark, .Mac, kit.Zoom.actual(), true)] {
         let r = rig(crewed())
         r.a.t = t.clone()
         r.settle()
-        // A captain who is alone and well has a dot in the bar, and no line under it.
         assert r.avatar() is .None && r.rect(r.own(["bar", "state"])).w > 0.0 && r.rect(r.own(["crew"])).h == 0.0
         r.p.board.minion = seated("minion")
         r.news()
-        assert r.avatar() is .None && r.rect(r.own(["crew"])).h == 30.0
+        assert r.avatar() is .None && r.rect(r.own(["bar", "state"])).w > 0.0 && r.rect(r.own(["crew"])).h == 0.0
         r.p = page()
         r.news()
         assert r.avatar() is .None && r.says().contains("No captain for this board")
     }
 }
 
-test "a captain without a minion is named in the bar alone, and by the line to a screen reader" {
+test "a captain without a minion is named in the bar and announces its state to a screen reader" {
     let r = rig(crewed())
-    let name = r.own(["crew", "captain", "shown", "name"])
     for effects in [true, false] {
         r.a.t = kit.Theme.of(kit.Palette.plain(.Dark), .Mac, kit.Zoom.actual(), effects, false)
-        // Too full a chat gives the line a reason to be there without the avatar.
         r.a.s.filled = [(thread("captain"), data.Filled { tokens: 170_000, limit: 200_000, exact: false })]
         r.p.board.minion = .None
         r.p.seats = [data.SeatRow { needs_user: false, seat: .Captain, starting: false, status: .Some(.Running) }]
         r.news()
-        assert r.rect(r.own(["crew", "captain"])).w > 0.0 && r.rect(name).w == 0.0 && r.says().contains("Captain: working")
+        assert r.rect(r.own(["bar", "title"])).w > 0.0 && r.rect(r.own(["bar", "full"])).w > 0.0 && r.says().contains("Captain: working")
         r.p.board.minion = seated("minion")
         r.news()
-        assert r.rect(name).w > 0.0 && r.says().contains("Captain: working")
+        assert r.rect(r.own(["bar", "tabs"])).w > 0.0 && r.says().contains("Captain: working")
     }
 }
 
-test "in a narrow panel the avatar gets smaller or goes, and takes no name, tab or button its place" {
-    let names: fn(Rig) -> bool = { r => r.rect(r.own(["crew", "captain", "shown", "name"])).w > 0.0 }
-    let (sides, before) = (Vec<f32>.new(), true)
-    for wide in [380.0f32, 340.0, 320.0, 300.0] { for size in [1.0f64, 1.4, 1.8] {
+test "in a narrow panel the avatar gets smaller or goes, and takes no tab or button its place" {
+    let sides = Vec<f32>.new()
+    for wide in [520.0f32, 380.0, 340.0, 300.0] { for size in [1.0f64, 1.4, 1.8] {
         let p = crewed()
         p.board.minion = seated("minion")
         p.stuck = [.Letter { id: "l1", seat: .Minion, parts: 2, tries: 5, why: "", since: base.Moment { ms: 0 } }]
         let r = rig(move p)
         r.a.s.filled = [(thread("captain"), data.Filled { tokens: 170_000, limit: 200_000, exact: false })]
         r.a.s.width = wide
-        r.a.t = kit.Theme.of(kit.Palette.plain(.Dark), .Mac, kit.Zoom.nearest(size), false, false)
-        r.settle()
-        before = names(r)
         r.a.t = kit.Theme.new(.Dark, .Mac, kit.Zoom.nearest(size))
         r.settle()
-        let (panel, line, full, avatar) = (r.rect(r.a.s.at), r.rect(r.own(["crew"])), r.rect(r.own(["crew", "full"])), r.rect(r.own(["crew", "avatar"])))
-        assert names(r) == before && full.w > 0.0 && full.x + full.w <= panel.x + panel.w && avatar.h <= line.h
-        if avatar.w > 0.0 { assert avatar.x >= panel.x && avatar.x + avatar.w <= r.rect(r.own(["crew", "captain"])).x }
+        let (panel, bar, tabs, close, avatar) = (r.rect(r.a.s.at), r.rect(r.own(["bar"])), r.rect(r.own(["bar", "tabs"])), r.rect(r.own(["bar", "close"])), r.rect(r.own(["bar", "avatar"])))
+        let full = if r.rect(r.own(["bar", "full"])).w > 0.0 { r.rect(r.own(["bar", "full"])) } else { r.rect(r.own(["alerts", "full"])) }
+        assert tabs.w > 0.0 && full.w > 0.0 && full.x + full.w <= panel.x + panel.w && close.x + close.w <= panel.x + panel.w && avatar.h <= bar.h
+        if avatar.w > 0.0 { assert avatar.x >= panel.x && avatar.x + avatar.w <= tabs.x }
         sides.push(avatar.w / r.a.t.scaled(40.0))
     } }
     assert sides[0] == 1.0 && sides.view_of().any({ part => part < 1.0 })

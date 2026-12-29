@@ -117,10 +117,10 @@ test "without effects or with more contrast there is no crew, and its room is th
     }
 }
 
-test "in a narrow panel fewer have a place, the rest are counted, and no name or button gives its place up" {
+test "in a narrow panel fewer have a place, the rest are counted, and no tab or button gives its place up" {
     let (most, least) = (0u64, 9u64)
-    for wide in [380.0f32, 340.0, 320.0, 300.0] { for warns in [false, true] { for size in [1.0f64, 1.4, 1.8] {
-        // Four fit in a panel as wide as at first, and a number needs the room of one.
+    for wide in [540.0f32, 380.0, 340.0, 300.0] { for warns in [false, true] { for size in [1.0f64, 1.4, 1.8] {
+        // Four fit in a roomy unified bar, and a number needs the room of one.
         let all: u64 = if warns { 6 } else { 4 }
         let p = busy([works(n, "Bed $n") for n in 20..20 + all])
         p.board.minion = seated("minion")
@@ -129,8 +129,10 @@ test "in a narrow panel fewer have a place, the rest are counted, and no name or
         r.a.s.width = wide
         r.a.t = kit.Theme.new(.Dark, .Mac, kit.Zoom.nearest(size))
         r.settle()
-        let (panel, crew, last) = (r.rect(r.a.s.at), r.rect(r.a.s.crew_id()), r.rect(r.own(["crew", if warns { "full" } else { "minion" }])))
-        assert last.w > 0.0 && last.x + last.w <= panel.x + panel.w && crew.x + crew.w <= panel.x + panel.w && (!warns || crew.x + crew.w <= last.x)
+        let (panel, crew, tabs, close) = (r.rect(r.a.s.at), r.rect(r.a.s.crew_id()), r.rect(r.own(["bar", "tabs"])), r.rect(r.own(["bar", "close"])))
+        let right = if warns && r.rect(r.own(["bar", "full"])).w > 0.0 { r.rect(r.own(["bar", "full"])) } else { r.rect(r.own(["bar", "options"])) }
+        assert tabs.w > 0.0 && close.x + close.w <= panel.x + panel.w && right.w > 0.0 && right.x + right.w <= panel.x + panel.w
+        if crew.w > 0.0 { assert crew.x >= tabs.x + tabs.w && crew.x + crew.w <= right.x }
         let there: u64 = 0
         for i in 0..4u64 { if r.w.rect_of(r.place(i)) is .Some(at) && at.w > 0.0 { there += 1 } }
         most = std.num.max(most, there)
