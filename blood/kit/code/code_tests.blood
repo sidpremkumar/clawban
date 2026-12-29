@@ -161,3 +161,42 @@ test "draw_line paints distinct syntax colors in Dark and Light themes and wraps
     let box_ = hands.rect(scene, ui.key("window").child("code"))
     assert box_.h > 30.0
 }
+
+priv struct RowPreview { line: DiffLine, runs: Vec<Run>, look: DiffRowLook, t: kit.Theme }
+
+impl ui.App<u8> for RowPreview {
+    fn draw(a: Self, mut v: ui.View<u8>) {
+        v.col("window", ui.Box { w: kit.pt(a.look.pane_w), h: .Fill }) { mut v =>
+            draw_diff_row(mut v, "row", a.line, a.runs, a.look, a.t)
+        }
+    }
+    fn on(mut _a: Self, _msg: u8, mut _cmds: ui.Cmds<u8>) {}
+}
+
+test "DiffLine.spoken, line_fill, code_room and draw_diff_row share diff-row chrome across viewers" {
+    let patch = "@@ -1,2 +1,2 @@\n same\n-let old = 1\n+let next = 2\n\\ No newline at end of file"
+    let all = parse_patch(patch)
+    std.test.assert_eq("part", all[0].spoken(), "@@ -1,2 +1,2 @@")
+    std.test.assert_eq("same", all[1].spoken(), "line 1: same")
+    std.test.assert_eq("removed", all[2].spoken(), "removed line 2: let old = 1")
+    std.test.assert_eq("added", all[3].spoken(), "added line 2: let next = 2")
+    std.test.assert_eq("note", all[4].spoken(), "\\ No newline at end of file")
+
+    let t = kit.Theme.new(.Dark)
+    let plain = DiffRowLook {}
+    let lit = DiffRowLook { lit: true }
+    assert line_fill(all[0].kind, plain, t) == .Some(t.laid(t.shade(.Blue), 0.10))
+    assert line_fill(all[1].kind, plain, t).is_none()
+    assert line_fill(all[2].kind, plain, t) == .Some(t.laid(t.shade(.Red), 0.14))
+    assert line_fill(all[3].kind, plain, t) == .Some(t.laid(t.shade(.Green), 0.14))
+    assert line_fill(all[3].kind, lit, t) == .Some(t.laid(t.shade(.Accent), 0.2))
+    assert code_room(100.0, t) == 0.0 && code_room(500.0, t) > 300.0
+
+    let spans = highlight_diff("src/demo.rs", all)
+    let app = RowPreview { line: all[3].clone(), runs: spans[3].clone(), look: DiffRowLook { pane_w: 500.0 }, t: t.clone() }
+    let scene = ui.Scene.open<u8>(512, 500.0, 200.0)
+    let sh = ui.Window.headless(.Dark)
+    let _ = scene.step_outline(app, mut sh, ui.OutlineText {})
+    let spoken = std.text.join([scene.a11y.speak(n.id) for n in hands.nodes(scene)], "\n")
+    assert spoken.contains("added line 2: let next = 2")
+}

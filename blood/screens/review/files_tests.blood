@@ -39,7 +39,7 @@ test "each line of a diff has its numbers before and after, and says where a wor
     let all = lines_of(PATCH)
     assert [line.kind for line in all] == [kit.code.LineKind.Part, .Same { old: 1, new: 1 }, .Removed { old: 2 }, .Added { new: 2 }, .Added { new: 3 }, .Same { old: 3, new: 4 }, .Note]
     assert [place_of(line) for line in all] == [Option<(data.DiffSide, u32)>.None, .Some((.Right, 1)), .Some((.Left, 2)), .Some((.Right, 2)), .Some((.Right, 3)), .Some((.Right, 4)), .None]
-    assert all[2].text == "let b = 2" && spoken_line(all[3]) == "added line 2: let b = 3" && spoken_line(all[2]) == "removed line 2: let b = 2" && spoken_line(all[1]) == "line 1: let a = 1"
+    assert all[2].text == "let b = 2" && all[3].spoken() == "added line 2: let b = 3" && all[2].spoken() == "removed line 2: let b = 2" && all[1].spoken() == "line 1: let a = 1"
     // A second part counts on from its own head. CRLF endings are normalized by `diff.patch_rows`, and an empty context line without its leading space stays.
     let more = lines_of("@@ -1 +1 @@\n a\r\n\n@@ -12,4 +14,6 @@\n+b\n")
     assert more.len() == 5 && more[1].text == "a" && more[2].kind == .Same { old: 2, new: 2 } && more[4].kind == .Added { new: 14 }

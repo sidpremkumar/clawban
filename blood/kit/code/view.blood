@@ -1,5 +1,80 @@
-/// Draws a syntax-highlighted monospace code line in a `ui.View`, wrapping long lines cleanly across visual rows.
+/// Draws a syntax-highlighted monospace code line and shared diff-row chrome in a `ui.View`, wrapping long lines cleanly.
 namespace kit.code
+
+/// Fixed gutter widths (at 1x zoom) for old/new line numbers and the `+`/`−` sign column.
+priv const NUM_WIDE: f32 = 42.0
+priv const SIGN_WIDE: f32 = 20.0
+priv const ROW_RIGHT_PAD: f32 = 12.0
+priv const ROOM_SCROLL_SLACK: f32 = 12.0
+priv const ROOM_MIN: f32 = 40.0
+
+/// Visual options for one rendered diff row: `pane_w` is the scroll viewport width (`list.cross()`), `lit` tints a selected
+/// line range, and `cursor` swaps the `+`/`−` sign for the inline-comment bubble while the keyboard is on this line.
+@derive(Copy) pub struct DiffRowLook {
+    pub pane_w: f32 = 0.0
+    pub lit: bool = false
+    pub cursor: bool = false
+}
+
+/// Background fill for a diff row, or the accent selection wash when `look.lit` is set.
+pub fn line_fill(kind: LineKind, look: DiffRowLook, t: kit.Theme) -> Option<ui.Color> {
+    if look.lit { return .Some(t.laid(t.shade(.Accent), 0.2)) }
+    match kind {
+        .Added { .. } => .Some(t.laid(t.shade(.Green), 0.14))
+        .Removed { .. } => .Some(t.laid(t.shade(.Red), 0.14))
+        .Part => .Some(t.laid(t.shade(.Blue), 0.10))
+        .Same { .. } | .Note => .None
+    }
+}
+
+/// Available horizontal room for code text inside a diff row of viewport width `pane_w`, or `0.0` when unknown/too narrow.
+pub fn code_room(pane_w: f32, t: kit.Theme) -> f32 {
+    let gutter = 2.0 * t.scaled(NUM_WIDE) + t.scaled(SIGN_WIDE) + ROW_RIGHT_PAD + ROOM_SCROLL_SLACK
+    if pane_w > gutter + ROOM_MIN { pane_w - gutter } else { 0.0 }
+}
+
+/// Draws the decorative interior of a diff row: old/new line numbers, `+`/`−` sign (or comment bubble when `look.cursor`),
+/// and syntax-highlighted code wrapped to `look.pane_w`.
+pub fn draw_diff_row_face<Msg>(mut v: ui.View<Msg>, raw: DiffLine, runs: [Run], look: DiffRowLook, t: kit.Theme) {
+    let (sign, sign_tone, fallback): (str, kit.Tone, kit.Tone) = match raw.kind {
+        .Added { .. } => ("+", .Green, .Text)
+        .Removed { .. } => ("−", .Red, .Text)
+        .Part => ("", .Blue, .Blue)
+        .Note => ("", .TextFaint, .TextFaint)
+        .Same { .. } => ("", .TextFaint, .Text)
+    }
+    let (old_n, new_n): (Option<u32>, Option<u32>) = match raw.kind {
+        .Same { old, new } => (.Some(old), .Some(new))
+        .Added { new } => (.None, .Some(new))
+        .Removed { old } => (.Some(old), .None)
+        .Part | .Note => (.None, .None)
+    }
+    let room = code_room(look.pane_w, t)
+    v.row("over", ui.Box { w: .Fill, pad: ui.Insets { right: ROW_RIGHT_PAD, top: 1.0, bottom: 1.0 } }) { mut v =>
+        v.decorative()
+        for (name, number) in [("old", old_n), ("new", new_n)] {
+            v.row(name, ui.Box { w: kit.pt(t.scaled(NUM_WIDE)), justify: .End }) { mut v =>
+                v.text("n", if number is .Some(n) { "$n" } else { "" }, t.words(mut v, .Mono, .TextFaint))
+            }
+        }
+        v.row("sign", ui.Box { w: kit.pt(t.scaled(SIGN_WIDE)), justify: .Center }) { mut v =>
+            if look.cursor {
+                kit.symbol(mut v, "write", "plus.bubble", t.icon(.Micro), t.color(.Accent))
+            } else {
+                v.text("s", sign, t.words(mut v, .Mono, sign_tone))
+            }
+        }
+        draw_line(mut v, "text", raw.expanded_display(), runs, fallback, room, t)
+    }
+}
+
+/// Draws a complete read-only diff row with background fill, VoiceOver description, gutter, and syntax-highlighted code.
+pub fn draw_diff_row<Msg>(mut v: ui.View<Msg>, key: str, raw: DiffLine, runs: [Run], look: DiffRowLook, t: kit.Theme) {
+    v.stack(key, ui.Box { w: .Fill, style: v.style(ui.Style { bg: line_fill(raw.kind, look, t) }) }) { mut v =>
+        v.describe(ui.READ_ONLY, raw.spoken())
+        draw_diff_row_face(mut v, raw, runs, look, t)
+    }
+}
 
 /// Draws `text` with syntax `runs`. Falls back to a single `v.text_box` when the line has zero or one uniform run,
 /// draws a single `v.row` when it fits within `room`, and wraps runs across stacked rows when it exceeds `room`.

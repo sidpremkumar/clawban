@@ -49,10 +49,7 @@ priv fn Pulls.is_narrowed(p: Pulls) -> bool { p.filter != .All || p.query.value.
 /// `at` is the id of its part of the page.
 fn Pulls.measured<Msg>(mut p: Pulls, w: ui.Scene<Msg>, at: ui.Id) -> bool {
     let again = p.list.measured(w, at.child("place").child("list"))
-    if w.slab.v.decl.find(at.child("place")) is .Some(node) {
-        let wide = w.slab.laid.target[node.to_u64()].w
-        if wide != p.room { p.room = wide; again = true }
-    }
+    if p.list.cross() > 0.0 && p.list.cross() != p.room { p.room = p.list.cross() }
     again
 }
 

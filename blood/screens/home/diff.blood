@@ -13,7 +13,6 @@ const DIFF_AUTO_FOLD_LINES: u64 = 1_500
 const DIFF_LINE_MOST: u64 = kit.code.LINE_MOST
 /// Initial estimated height of a virtualized diff row before `kit.Scroll` measures visible rows.
 priv const DIFF_ROW_GUESS: f32 = 20.0
-priv const DIFF_NUM_WIDE: f32 = 40.0
 
 /// One virtualized row in the inline PR diff list.
 @derive(Copy, Eq) enum DiffSpot {
@@ -33,7 +32,6 @@ struct PullDiff {
     highlights: Vec<Vec<Vec<kit.code.Run>>> = []
     parsed: Vec<bool> = []
     spots: Vec<DiffSpot> = []
-    list_width: f32 = 0.0
     list: kit.Scroll
 }
 
@@ -299,53 +297,13 @@ priv fn draw_diff_empty_file(mut v: ui.View<In>, file: u64, page: data.PullPage,
     }
 }
 
-priv fn spoken_diff_line(kind: kit.code.LineKind, text: str) -> str {
-    match kind {
-        .Added { new } => "added line $new: $text"
-        .Removed { old } => "removed line $old: $text"
-        .Same { new, .. } => "line $new: $text"
-        .Part | .Note => text.clone()
-    }
-}
-
 priv fn draw_diff_code_line(mut v: ui.View<In>, s: Home, file: u64, line_ix: u64, t: kit.Theme) {
     if file >= s.diff.lines.len() || line_ix >= s.diff.lines[file].len() { return }
     let raw: view kit.code.DiffLine = s.diff.lines[file][line_ix]
-    let (sign, tone, fill): (str, kit.Tone, Option<ui.Color>) = match raw.kind {
-        .Added { .. } => ("+", .Green, .Some(t.laid(t.shade(.Green), 0.14)))
-        .Removed { .. } => ("−", .Red, .Some(t.laid(t.shade(.Red), 0.14)))
-        .Part => ("", .Blue, .Some(t.laid(t.shade(.Blue), 0.10)))
-        .Same { .. } | .Note => ("", .TextFaint, .None)
-    }
-    let (old_n, new_n): (Option<u32>, Option<u32>) = match raw.kind {
-        .Same { old, new } => (.Some(old), .Some(new))
-        .Added { new } => (.None, .Some(new))
-        .Removed { old } => (.Some(old), .None)
-        .Part | .Note => (.None, .None)
-    }
-    let shown_text = raw.expanded_display()
-    let gutter = 2.0 * t.scaled(DIFF_NUM_WIDE) + t.scaled(18.0) + 24.0
-    let room = if s.diff.list_width > gutter + 40.0 { s.diff.list_width - gutter } else { 0.0 }
     let runs: [kit.code.Run] = if file < s.diff.highlights.len() && line_ix < s.diff.highlights[file].len() {
         s.diff.highlights[file][line_ix].view_of()
     } else {
         []
     }
-    let fallback: kit.Tone = match raw.kind { .Part => .Blue, .Note => .TextFaint, _ => .Text }
-    v.stack("dl-$file-$line_ix", ui.Box { w: .Fill, style: v.style(ui.Style { bg: fill }) }) { mut v =>
-        v.describe(ui.READ_ONLY, spoken_diff_line(raw.kind, raw.display()))
-        v.row("over", ui.Box { w: .Fill, pad: ui.Insets { right: 12.0, top: 1.0, bottom: 1.0 } }) { mut v =>
-            v.decorative()
-            v.row("old", ui.Box { w: kit.pt(t.scaled(DIFF_NUM_WIDE)), justify: .End }) { mut v =>
-                v.text("n", if old_n is .Some(n) { "$n" } else { "" }, t.words(mut v, .Mono, .TextFaint))
-            }
-            v.row("new", ui.Box { w: kit.pt(t.scaled(DIFF_NUM_WIDE)), justify: .End }) { mut v =>
-                v.text("n", if new_n is .Some(n) { "$n" } else { "" }, t.words(mut v, .Mono, .TextFaint))
-            }
-            v.row("sign", ui.Box { w: kit.pt(t.scaled(18.0)), justify: .Center }) { mut v =>
-                v.text("s", sign, t.words(mut v, .Mono, tone))
-            }
-            kit.code.draw_line(mut v, "text", shown_text, runs, fallback, room, t)
-        }
-    }
+    kit.code.draw_diff_row(mut v, "dl-$file-$line_ix", raw, runs, kit.code.DiffRowLook { pane_w: s.diff.list.cross() }, t)
 }

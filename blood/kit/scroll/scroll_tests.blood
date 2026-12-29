@@ -442,3 +442,15 @@ test "a list that listens for presses on its rows hears nothing of a click besid
         std.test.assert_eq("clicks", std.text.join(a.clicks, " "), want)
     }
 }
+
+test "measured tracks the viewport's cross-axis size for both directions and flags a resize" {
+    let fresh = Scroll.new([40.0f32])
+    assert fresh.cross() == 0.0
+    let (a, w) = opened(5)
+    assert a.down.cross() == 300.0 && a.aside.cross() == HIGH
+    // Resizing the window updates `aside.cross()` (height) and returns true once from `measured`.
+    w.input_with(mut a, .Resize { width: 600.0, height: 520.0 }, view, { _, move _m, move cmds => cmds })
+    let _ = w.step_with(a, mut ui.FakeShell {}, ui.OutlineText {}, view)
+    assert a.aside.measured(w, across_id()) && a.aside.cross() == 520.0
+    assert !a.aside.measured(w, across_id())
+}
