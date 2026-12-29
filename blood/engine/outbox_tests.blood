@@ -409,3 +409,41 @@ test "a turn of the engine without a letter that is due copies no boards" {
         assert few.0 == many.0 && many.1 > few.1 + 498
     }
 }
+
+test "failed outbox troubles carry their letter ids and can be retried or cleared across boards" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        let other: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 9 } }
+        let b2: json.Kept<data.Board> = o.boards.value.boards[0].clone()
+        b2.value.id = other
+        b2.value.name = "Pier"
+        o.boards.value.boards.push(b2)
+        let gone: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 3, lo: 7 } }
+        for (id, board, given_up) in [
+            ("l1", HOME, Option<str>.Some("it was tried 5 times. No answer.")),
+            ("l2", other, .Some("it was tried 5 times. T3 failed.")),
+            ("l3", gone, .Some("the board is gone.")),
+            ("waits", HOME, .None)
+        ] {
+            o.boards.value.outbox.push(json.keep(data.Letter { at: AT, board, given_up: given_up.clone(), id: id.clone(), lines: [json.keep(data.LetterLine { text: id.clone() })], seat: .Captain, since: AT }))
+        }
+        let .Health(all) = o.read(.Health)? else { assert false; return }
+        assert all.len() == 3
+        assert all[0].letter == .Some(data.FailedLetter { board: HOME, id: "l1", can_retry: true })
+        assert all[1].letter == .Some(data.FailedLetter { board: other, id: "l2", can_retry: true })
+        assert all[2].letter == .Some(data.FailedLetter { board: gone, id: "l3", can_retry: false })
+        // Only the user can retry or clear by letter ids.
+        for by in [data.Caller.Agent, .Clawban] {
+            assert why(try o.act(data.Ask { change: "r", by, command: .Crew(.SendGivenUp { letters: ["l1"] }) }, AT)).starts_with("Only the user")
+            assert why(try o.act(data.Ask { change: "d", by, command: .Crew(.DropLetters { letters: ["l3"] }) }, AT)).starts_with("Only the user")
+        }
+        // Bulk retry across boards ignores queued or unknown ids.
+        assert o.act(data.Ask { change: "retry", by: .User, command: .Crew(.SendGivenUp { letters: ["l1", "l2", "waits", "missing"] }) }, AT)?.notes == ["2 messages go out again."]
+        let .Health(left) = o.read(.Health)? else { assert false; return }
+        assert left.len() == 1 && left[0].letter == .Some(data.FailedLetter { board: gone, id: "l3", can_retry: false })
+        // Clearing removes it permanently, including after reopen.
+        assert o.act(data.Ask { change: "drop", by: .User, command: .Crew(.DropLetters { letters: ["l3", "waits"] }) }, AT)?.notes == ["1 message is cleared."]
+        assert troubles(opened("two")?)?.is_empty() && texts(opened("two")?) == ["l1", "l2", "waits"]
+    }
+}

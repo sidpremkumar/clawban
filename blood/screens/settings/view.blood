@@ -294,11 +294,63 @@ priv fn draw_after(mut v: ui.View<In>, s: Screen, section: str, t: kit.Theme) {
             draw_said(mut v, "says", if u.waits is .None { u.says } else { "It waits until you restart." }, false, t)
         }
         "gettingStarted" => v.row("buttons", ui.Box {}) { mut v => kit.button(mut v, "tour", "Show Getting Started…", kit.ButtonLook {}, t, .Wish(.Tour)) }
-        "diagnostics" => if s.around.troubles.len() > 0 {
-            kit.rule(mut v, "line", t)
-            for i in 0..s.around.troubles.len() { draw_said(mut v, "trouble-$i", s.around.troubles[i].text, true, t) }
-            if s.around.troubles.any({ one => one.in_files }) { v.row("buttons", ui.Box {}) { mut v => kit.button(mut v, "again", "Check Again", kit.ButtonLook {}, t, .Wish(.CheckFiles)) } }
-        }
+        "diagnostics" => draw_diagnostics_troubles(mut v, s, t)
         _ => ()
+    }
+}
+
+priv fn draw_diagnostics_troubles(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    if s.around.troubles.is_empty() { return }
+    kit.rule(mut v, "line", t)
+    let has_plain = false
+    for i in 0..s.around.troubles.len() {
+        if s.around.troubles[i].letter.is_some() { continue }
+        has_plain = true
+        draw_said(mut v, "trouble-$i", s.around.troubles[i].text, true, t)
+    }
+    if s.around.troubles.any({ one => one.in_files }) {
+        v.row("buttons", ui.Box {}) { mut v => kit.button(mut v, "again", "Check Again", kit.ButtonLook {}, t, .Wish(.CheckFiles)) }
+    }
+    let failed: Vec<(u64, data.FailedLetter)> = []
+    for i in 0..s.around.troubles.len() {
+        if s.around.troubles[i].letter is .Some(it) { failed.push((i, it.clone())) }
+    }
+    if failed.is_empty() { return }
+    if has_plain { kit.rule(mut v, "letters-line", t) }
+    let all_ids: Vec<str> = [one.1.id.clone() for one in failed]
+    let all_retryable: Vec<str> = [one.1.id.clone() for one in failed if one.1.can_retry]
+    let picked_ids: Vec<str> = [id.clone() for id in all_ids if s.picked_letters.contains(id)]
+    let picked_retryable: Vec<str> = [id.clone() for id in all_retryable if s.picked_letters.contains(id)]
+    let multi = failed.len() > 1
+    if multi {
+        let all_picked = picked_ids.len() == all_ids.len()
+        let has_picked = !picked_ids.is_empty()
+        let retry_ids = if has_picked { picked_retryable } else { all_retryable }
+        let clear_ids = if has_picked { picked_ids } else { all_ids }
+        let retry_label = if has_picked { "Retry Selected (${retry_ids.len()})" } else { "Retry All (${retry_ids.len()})" }
+        let clear_label = if has_picked { "Clear Selected (${clear_ids.len()})" } else { "Clear All (${clear_ids.len()})" }
+        v.row("letters-bulk", ui.Box { w: .Fill, gap: kit.SPACE_SM, align: .Center }) { mut v =>
+            kit.toggle(mut v, "select-all", if all_picked { "Deselect All" } else { "Select All" }, kit.ToggleLook { on: all_picked }, t, .Trouble(.ToggleAll))
+            v.space()
+            if !retry_ids.is_empty() {
+                kit.button(mut v, "retry-bulk", retry_label, kit.ButtonLook { tip: "Send these failed messages again" }, t, .Trouble(.Retry { letters: retry_ids }))
+            }
+            kit.button(mut v, "clear-bulk", clear_label, kit.ButtonLook { tip: "Discard these failed messages permanently" }, t, .Trouble(.Clear { letters: clear_ids }))
+        }
+    }
+    for (i, letter) in failed {
+        let is_picked = s.picked_letters.contains(letter.id)
+        v.row("letter-$i", ui.Box { w: .Fill, gap: kit.SPACE_SM, align: .Center }) { mut v =>
+            if multi {
+                kit.icon_button(mut v, "pick", if is_picked { "Deselect message" } else { "Select message" }, if is_picked { "checkmark.square.fill" } else { "square" }, kit.ButtonLook { tint: if is_picked { .Some(t.shade(.Accent)) } else { .None } }, t, .Trouble(.Toggle { id: letter.id.clone() }))
+            }
+            v.col("words", ui.Box { w: .Fill }) { mut v =>
+                v.text_box("text", s.around.troubles[i].text, .Fill, .Hug, t.words(mut v, .Meta, .RedText))
+            }
+            v.row("acts", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                if letter.can_retry { kit.button(mut v, "retry", "Retry", kit.ButtonLook {}, t, .Trouble(.Retry { letters: [letter.id.clone()] })) }
+                kit.button(mut v, "clear", "Clear", kit.ButtonLook { tip: "Discard this failed message permanently" }, t, .Trouble(.Clear { letters: [letter.id.clone()] }))
+            }
+        }
     }
 }

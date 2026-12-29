@@ -10,14 +10,22 @@ fn uses_of(board: data.Board) -> Uses {
     Uses { t3, rex, is_first: !t3 && !rex && board.linear is .None && board.name == data.FIRST_BOARD }
 }
 
-@derive(Copy, Eq) enum BannerDo { OpenRex, EnableRex, Dismiss, OpenOlder, CloseOlder, OpenTroubles, CloseTroubles, StartNormally, CloseLanding, OpenLanding }
+@derive(Copy, Eq) enum BannerDo { OpenRex, EnableRex, Dismiss, OpenOlder, CloseOlder, OpenTroubles, CloseTroubles, RetryTroubles, ClearTroubles, StartNormally, CloseLanding, OpenLanding }
+
+@derive(Eq) struct BannerAction {
+    id: str, label: str, does: BannerDo
+    kind: kit.Kind = .Plain, tip: str = ""
+}
 
 @derive(Eq) struct Banner {
     id: str, says: str, icon: str, tone: kit.Tone = .Amber
     /// The words of its button.
     button: str = "", does: BannerDo = .OpenRex
+    /// Additional action buttons shown in order before the close cross.
+    actions: Vec<BannerAction> = []
     /// What its cross does, if it has one.
     closes: Option<BannerDo> = .None
+    close_tip: str = ""
 }
 
 fn banners_for(row: data.BoardRow, uses: Uses, known: data.Connections, is_away: bool) -> Vec<Banner> {
@@ -63,7 +71,36 @@ fn Window.heed_banner(mut w: Window, does: BannerDo) {
         // That starts nothing: what waits goes on waiting, and Settings still has it.
         .CloseOlder => w.act(.Crew(.FromBefore(.Close)))
         .OpenTroubles => w.prefs.to = .Some("diagnostics")
-        .CloseTroubles => w.read_troubles = w.troubles.clone()
+        .RetryTroubles => {
+            let ids: Vec<str> = []
+            for one in w.troubles {
+                if w.read_troubles.contains(one) { continue }
+                if one.letter is .Some(it) && it.can_retry {
+                    ids.push(it.id.clone())
+                    w.read_troubles.push(one.clone())
+                }
+            }
+            if !ids.is_empty() { w.act(.Crew(.SendGivenUp { letters: ids })) }
+        }
+        .ClearTroubles => {
+            let ids: Vec<str> = []
+            for one in w.troubles {
+                if w.read_troubles.contains(one) { continue }
+                if one.letter is .Some(it) {
+                    ids.push(it.id.clone())
+                    w.read_troubles.push(one.clone())
+                }
+            }
+            if !ids.is_empty() { w.act(.Crew(.DropLetters { letters: ids })) }
+        }
+        .CloseTroubles => {
+            let ids: Vec<str> = []
+            for one in w.troubles {
+                if !w.read_troubles.contains(one) && one.letter is .Some(it) { ids.push(it.id.clone()) }
+            }
+            w.read_troubles = w.troubles.clone()
+            if !ids.is_empty() { w.act(.Crew(.DropLetters { letters: ids })) }
+        }
         .CloseLanding => w.landed = .None
         .OpenLanding => if std.mem.replace(mut w.landed, .None) is .Some(it) { w.go_direct(it.to) }
         // Until the next engine says how it was started.
@@ -107,16 +144,35 @@ fn quiet_line(why: str) -> Option<Banner> {
 fn Window.trouble_line(w: Window) -> Option<Banner> {
     if !w.quiet.is_empty() { return .None }
     let latest: Option<data.Trouble> = .None
-    let count: u32 = 0
+    let (count, letters, retryable): (u32, u32, u32) = (0, 0, 0)
     for one in w.troubles {
         if w.read_troubles.contains(one) { continue }
         count += 1
+        if one.letter is .Some(it) {
+            letters += 1
+            if it.can_retry { retryable += 1 }
+        }
         if latest is .None || latest is .Some(had) && one.since.ms > had.since.ms { latest = .Some(one.clone()) }
     }
     let .Some(it) = latest else { return .None }
+    let actions: Vec<BannerAction> = []
+    if retryable == 1 {
+        actions.push(BannerAction { id: "retry", label: "Retry", does: .RetryTroubles, tip: "Send this failed message again" })
+    } else if retryable > 1 {
+        actions.push(BannerAction { id: "retry", label: "Retry All ($retryable)", does: .RetryTroubles, tip: "Send all failed messages again" })
+    }
+    if letters == 1 {
+        actions.push(BannerAction { id: "clear", label: "Clear", does: .ClearTroubles, tip: "Discard this failed message permanently" })
+    } else if letters > 1 {
+        actions.push(BannerAction { id: "clear", label: "Clear All ($letters)", does: .ClearTroubles, tip: "Discard all failed messages permanently" })
+    }
+    if count > 1 {
+        actions.push(BannerAction { id: "all", label: "Show All $count…", does: .OpenTroubles })
+    }
+    let close_tip = if letters == 1 { "Dismiss and clear failed message" } else if letters > 1 { "Dismiss and clear $letters failed messages" } else { "" }
     .Some(Banner {
         id: "trouble", says: it.text.clone(), icon: "exclamationmark.triangle.fill", tone: .Red
-        button: if count > 1 { "Show All $count…" } else { "" }, does: .OpenTroubles, closes: .Some(.CloseTroubles)
+        actions, closes: .Some(.CloseTroubles), close_tip
     })
 }
 
@@ -126,6 +182,7 @@ fn draw_banner(b: Banner, t: kit.Theme, mut v: ui.View<Msg>) {
         kit.symbol(mut v, "icon", b.icon, t.icon(.Body), t.color(b.tone))
         v.col("words", ui.Box { w: .Fill }) { mut v => v.text("says", b.says, t.words(mut v, .Body, .Text)) }
         if b.button != "" { kit.button(mut v, "do", b.button, kit.ButtonLook {}, t, .Banner { does: b.does }) }
-        if b.closes is .Some(does) { kit.icon_button(mut v, "dismiss", "Dismiss", "xmark", kit.ButtonLook {}, t, .Banner { does }) }
+        for a in b.actions { kit.button(mut v, a.id, a.label, kit.ButtonLook { kind: a.kind, tip: a.tip.clone() }, t, .Banner { does: a.does }) }
+        if b.closes is .Some(does) { kit.icon_button(mut v, "dismiss", "Dismiss", "xmark", kit.ButtonLook { tip: b.close_tip.clone() }, t, .Banner { does }) }
     }
 }

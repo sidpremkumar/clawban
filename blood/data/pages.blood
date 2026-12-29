@@ -750,9 +750,19 @@ pub fn Connections.listed(all: Connections) -> Vec<ServiceRow> {
     out
 }
 
+/// Identifies a failed outbox message in a [[Trouble]] so the UI can retry or clear it directly.
+@derive(std.Json, Eq) pub struct FailedLetter {
+    pub board: base.Id<base.of.Board>
+    pub id: str
+    /// False when the board, mission or coordinator seat is gone so retrying cannot deliver it.
+    pub can_retry: bool = true
+}
+
 @derive(std.Json, Eq) pub struct Trouble {
     /// Which setting mends it, by its key.
     pub setting: Option<str> = .None, pub since: base.Moment, pub text: str
     /// It is about Clawban's own files.
     pub in_files: bool = false
+    /// Present when this trouble is a given-up outbox message.
+    @std.Json(omit_empty: true) pub letter: Option<FailedLetter> = .None
 }

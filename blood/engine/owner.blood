@@ -208,9 +208,9 @@ priv fn needs_a_hand(command: data.Command) -> Option<str> {
             .ResetLoop { .. } | .Unsend { .. } | .Stop { .. } | .Show { .. } | .SetModel { .. } | .Rename { .. } | .LookAgain { .. } | .Settle { .. } | .Detach { .. } | .Import { .. } => .Some(A_HAND)
         }
         .Crew(what) => match what {
-            .Tell { .. } | .SendAgain { .. } | .SendInbox { .. } | .AskForCanvas { .. } | .Post { .. } => .Some("Only your own press sends that to an agent.")
+            .Tell { .. } | .SendAgain { .. } | .SendGivenUp { .. } | .SendInbox { .. } | .AskForCanvas { .. } | .Post { .. } => .Some("Only your own press sends that to an agent.")
             .Start { .. } | .Replace { .. } | .Review { .. } => .Some("Only your own press starts an agent.")
-            .Seat { .. } | .Reviewing { .. } | .Settle { .. } | .DropGivenUp { .. } | .FromBefore(_) | .NotifyUser { .. } | .Deckhanded { .. } => .Some(A_HAND)
+            .Seat { .. } | .Reviewing { .. } | .Settle { .. } | .DropGivenUp { .. } | .DropLetters { .. } | .FromBefore(_) | .NotifyUser { .. } | .Deckhanded { .. } => .Some(A_HAND)
             .Deckhand { .. } => .Some("Only your own press starts an agent.")
         }
         .Mission(what) => match what {
@@ -480,6 +480,14 @@ priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Sett
         } else if command is .Crew(.DropGivenUp { board, letters }) {
             if i > 0 || ask.by != .User { fail data.Refused { why: "Only the user clears messages that were given up." } }
             answer = drop_given_up(mut kept.value, board, letters)
+            made = true
+        } else if command is .Crew(.SendGivenUp { letters }) {
+            if i > 0 || ask.by != .User { fail data.Refused { why: "Only the user sends given-up messages again." } }
+            answer = send_given_up(mut kept.value, letters, at)
+            made = true
+        } else if command is .Crew(.DropLetters { letters }) {
+            if i > 0 || ask.by != .User { fail data.Refused { why: "Only the user clears messages that were given up." } }
+            answer = drop_letters(mut kept.value, letters)
             made = true
         } else if command is .Crew(.FromBefore(act)) {
             if i > 0 || ask.by != .User { fail data.Refused { why: "Only the user says what becomes of what is from before." } }

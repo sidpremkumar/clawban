@@ -155,3 +155,62 @@ test "what is wrong with the engine is said over every board, the latest first, 
     r.came(.Quiet { why: "So it is quiet now." })
     assert r.says("So it is quiet now.") && !r.says(mail)
 }
+
+priv fn failed_trouble(at: i64, id: str, text: str, can_retry: bool = true) -> data.Trouble {
+    data.Trouble { since: base.Moment { ms: at }, text: text.clone(), letter: .Some(data.FailedLetter { board: number(1), id: id.clone(), can_retry }) }
+}
+
+test "a failed message banner offers retry and permanent clear, and dismiss clears it from the outbox" {
+    let r = rig()
+    let m1 = failed_trouble(10, "l1", "A message didn't reach the minion of PR Review: it was tried 5 times.")
+    r.page(boards(1))
+    r.came(health(1, [m1.clone()]))
+    assert r.says(m1.text) && r.says("Retry") && r.says("Clear") && !r.says("Show All")
+    let _ = r.commands()
+    r.press("Retry")
+    assert [one.1.clone() for one in r.commands()] == [data.Command.Crew(.SendGivenUp { letters: ["l1"] })]
+    assert !r.says(m1.text)
+
+    // Clear removes a single failed message permanently.
+    let m2 = failed_trouble(20, "l2", "A message didn't reach the captain of Pier: it was tried 5 times.")
+    r.came(health(2, [m2.clone()]))
+    assert r.says(m2.text) && r.says("Retry") && r.says("Clear")
+    let _ = r.commands()
+    r.press("Clear")
+    assert [one.1.clone() for one in r.commands()] == [data.Command.Crew(.DropLetters { letters: ["l2"] })]
+    assert !r.says(m2.text)
+
+    // Dismiss (X) also permanently clears the shown failed message(s), and a non-retryable one omits Retry.
+    let m3 = failed_trouble(30, "l3", "A message didn't reach the captain of a board: the board is gone.", false)
+    r.came(health(3, [m3.clone()]))
+    assert r.says(m3.text) && !r.says("Retry") && r.says("Clear")
+    let _ = r.commands()
+    r.press("Dismiss")
+    assert [one.1.clone() for one in r.commands()] == [data.Command.Crew(.DropLetters { letters: ["l3"] })]
+    assert !r.says(m3.text)
+}
+
+test "multiple failed messages offer bulk retry, bulk clear, show all, and keep non-letter troubles separate" {
+    let r = rig()
+    let full = trouble(5, "Your last change isn't saved. The disk is full.")
+    let m1 = failed_trouble(10, "l1", "A message didn't reach the minion of PR Review: failed.")
+    let m2 = failed_trouble(20, "l2", "A message didn't reach the captain of Core: failed.")
+    r.page(boards(1))
+    r.came(health(1, [full.clone(), m1.clone(), m2.clone()]))
+    assert r.says(m2.text) && r.says("Retry All (2)") && r.says("Clear All (2)") && r.says("Show All 3…")
+    let _ = r.commands()
+    r.press("Retry All (2)")
+    assert [one.1.clone() for one in r.commands()] == [data.Command.Crew(.SendGivenUp { letters: ["l1", "l2"] })]
+    // The non-letter trouble stays visible until dismissed.
+    assert r.says(full.text) && !r.says("Retry") && !r.says("Clear")
+
+    // Bulk clear clears all unread failed letters at once.
+    let m3 = failed_trouble(30, "l3", "A message didn't reach the minion of Pier: failed.")
+    let m4 = failed_trouble(40, "l4", "A message didn't reach the captain of Pier: failed.")
+    r.came(health(2, [m3.clone(), m4.clone()]))
+    assert r.says("Retry All (2)") && r.says("Clear All (2)") && r.says("Show All 2…")
+    let _ = r.commands()
+    r.press("Clear All (2)")
+    assert [one.1.clone() for one in r.commands()] == [data.Command.Crew(.DropLetters { letters: ["l3", "l4"] })]
+    assert !r.says(m4.text)
+}

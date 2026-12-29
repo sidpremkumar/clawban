@@ -584,3 +584,49 @@ test "a search finds the same with signs between its words" {
     let plain = [s.id.clone() for s in found(all, "voice")]
     assert !plain.is_empty() && [s.id.clone() for s in found(all, "→ Voice…")] == plain
 }
+
+priv fn failed(at: i64, id: str, text: str, can_retry: bool = true) -> data.Trouble {
+    let board = base.Id.parse<base.of.Board>("00000000-0000-4000-8000-000000000001") ?? base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo: 1 } }
+    data.Trouble { since: base.Moment { ms: at }, text: text.clone(), letter: .Some(data.FailedLetter { board, id: id.clone(), can_retry }) }
+}
+
+test "Diagnostics lets the user retry or clear failed messages individually or in bulk with checkboxes" {
+    let r = rig(1600.0)
+    let m1 = failed(1, "l1", "A message didn't reach the minion of PR Review: timed out.")
+    let m2 = failed(2, "l2", "A message didn't reach the captain of Core: timed out.")
+    let m3 = failed(3, "l3", "A message didn't reach the captain of a board: the board is gone.", false)
+
+    // Single failed message shows inline Retry and Clear without a bulk bar.
+    r.a.s.around.troubles = [m1.clone()]
+    r.go("system")
+    assert r.says().contains("PR Review") && r.says().contains("Retry") && r.says().contains("Clear") && !r.says().contains("Select All")
+    r.press("Retry")
+    let one_retry = r.outs()
+    assert one_retry.contains("SendGivenUp") && one_retry.contains("l1")
+    r.press("Clear")
+    let one_clear = r.outs()
+    assert one_clear.contains("DropLetters") && one_clear.contains("l1")
+
+    // Multiple failed messages show Select All and bulk actions that target selected or all.
+    r.a.s.around.troubles = [m1.clone(), m2.clone(), m3.clone()]
+    r.settle()
+    assert r.says().contains("Select All") && r.says().contains("Retry All (2)") && r.says().contains("Clear All (3)")
+    r.press("Retry All (2)")
+    let bulk_retry = r.outs()
+    assert bulk_retry.contains("SendGivenUp") && bulk_retry.contains("l1") && bulk_retry.contains("l2") && !bulk_retry.contains("l3")
+
+    // Selecting a subset switches bulk buttons to Selected and acts only on the selection.
+    r.tell(.Trouble(.Toggle { id: "l1" }))
+    r.tell(.Trouble(.Toggle { id: "l3" }))
+    assert r.says().contains("Retry Selected (1)") && r.says().contains("Clear Selected (2)")
+    r.press("Clear Selected (2)")
+    let sel_clear = r.outs()
+    assert sel_clear.contains("DropLetters") && sel_clear.contains("l1") && sel_clear.contains("l3") && !sel_clear.contains("l2")
+    assert r.a.s.picked_letters.is_empty()
+
+    // Select All / Deselect All toggles all current failed messages.
+    r.press("Select All")
+    assert r.says().contains("Deselect All") && r.says().contains("Clear Selected (3)")
+    r.press("Deselect All")
+    assert r.says().contains("Select All") && r.says().contains("Clear All (3)")
+}
