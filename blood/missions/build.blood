@@ -85,14 +85,23 @@ fn batch(m: data.Mission, wanted: Vec<u64>, active: Vec<u64>, most: u64) -> Batc
     out
 }
 
-/// The stages that could start, in wave order: not begun, let go by the user, and with all they build on merged.
-priv fn ready(m: data.Mission, stands: Vec<data.Stand>) -> Vec<u64> {
+/// Whether a child stage already got its start instruction for this plan revision.
+priv fn start_told(stage: data.Stage, rev: u32) -> bool {
+    stage.start_note_at.is_some() && (stage.start_note_revision.is_none() || stage.start_note_revision == .Some(rev))
+}
+
+/// The stages that could start, in wave order: not begun, not yet told to start for this plan revision, let go by the user,
+/// and with all they build on really merged.
+priv fn ready(m: data.Mission, site: Site, stands: Vec<data.Stand>) -> Vec<u64> {
+    let rev: u32 = m.plan_revision ?? 0
     let out: Vec<u64> = []
     let all: Vec<Vec<u64>> = waves(m.stages)
     for w in 0..all.len() {
         for i in all[w] {
             let may: bool = w == 0 || m.autonomy == .RunToEnd || m.stages[i].value.continued_at.is_some()
-            if may && stands[i] == .NotStarted && prerequisites(m.stages, i).all({ p => stands[p] == .Merged }) { out.push(i) }
+            if may && stands[i] == .NotStarted && !start_told(m.stages[i].value, rev) && prerequisites(m.stages, i).all({ p => site.is_merged(site.card(m.stages[p].value.card_id)) }) {
+                out.push(i)
+            }
         }
     }
     out
@@ -157,49 +166,81 @@ fn press_continue(mut m: data.Mission, site: Site, name: Option<str>, by: Option
         let what: str = if next.stages.len() > 1 { "wave" } else { "stage" }
         fail no("The $what waiting on Continue is ${next.ask_label()}, not that one.", given)
     }
-    let text: str = continued(m, next, stands, site.active(m), site.most)
+    let active: Vec<u64> = site.active(m)
+    let (text, started): (str, Vec<u64>) = ("", [])
+    if next.stages.len() == 1 && next.before.len() == 1 && next.size == 1 {
+        let i: u64 = next.stages[0]
+        let before: u64 = next.before[0]
+        let is_merged: bool = site.is_merged(site.card(m.stages[before].value.card_id))
+        let fits: bool = is_merged && !batch(m, [i], active, site.most).start.is_empty()
+        if !is_merged || fits {
+            text = continued_one(m, i, before, is_merged)
+            if fits { started.push(i) }
+        } else {
+            let (said, batch_now) = continued_batch(m, site, next, active, site.most)
+            text = said
+            started = batch_now.start
+        }
+    } else {
+        let (said, batch_now) = continued_batch(m, site, next, active, site.most)
+        text = said
+        started = batch_now.start
+    }
+    let rev: u32 = m.plan_revision ?? 0
     for i in next.stages {
         if m.stages[i].value.continued_at.is_some() { continue }
         m.stages[i].value.continued_at = .Some(now)
         m.stages[i].value.continued_by = by
+    }
+    for i in started {
+        m.stages[i].value.start_note_at = .Some(now)
+        m.stages[i].value.start_note_revision = .Some(rev)
     }
     m.updated_at = now
     text
 }
 
 /// Something the coordinator is owed about the build, until it is told.
-struct Due { note: data.MissionNote, text: str, for_user: Option<str> = .None }
+struct Due { notes: Vec<data.MissionNote>, text: str, for_user: Option<str> = .None }
 
-/// All that is owed now: nothing while a decision waits on the user. A pull request that came up and whose agent stopped is
-/// a checkpoint; in a paused mission the one that completes a wave asks for the Continue. A stage that merged says what may
-/// start. A start or a Continue is only ever in one of them.
+/// Newly merged stages to narrate alongside `starts`, preferring direct prerequisites, then same wave, then any newly merged stage.
+priv fn newly_merged_for(m: data.Mission, site: Site, numbers: Vec<u64>, starts: Vec<u64>) -> Vec<u64> {
+    let newly: Vec<u64> = []
+    for i in 0..m.stages.len() {
+        if m.stages[i].value.merged_note_at.is_none() && site.is_merged(site.card(m.stages[i].value.card_id)) { newly.push(i) }
+    }
+    let prereqs: Vec<u64> = newly.filter { p => starts.any({ k => direct(m.stages, k).contains(p) }) }
+    if !prereqs.is_empty() { return prereqs }
+    let same_wave: Vec<u64> = newly.filter { p => starts.any({ k => numbers[k] == numbers[p] }) }
+    if !same_wave.is_empty() { return same_wave }
+    newly
+}
+
+/// All that is owed now: nothing while a decision waits on the user. Newly ready child starts are computed across the whole
+/// ready set and tracked per `(child_stage, plan_revision)`. A pull request that came up and whose agent stopped is a
+/// checkpoint; in a paused mission the one that completes a wave asks for the Continue. A start or a Continue is only ever in one of them.
 fn due(m: data.Mission, site: Site) -> Vec<Due> {
     if m.phase != .Build || m.stages.is_empty() || !m.questions.is_empty() || m.stages.any({ s => s.value.card_id.is_none() }) { return [] }
     let stands: Vec<data.Stand> = site.stands(m)
-    if stands.all({ s => s == .Merged }) { return [Due { note: .AllMerged, text: all_merged(m, site.board.minion.is_some()) }] }
+    if m.stages.all({ s => site.is_merged(site.card(s.value.card_id)) }) { return [Due { notes: [.AllMerged], text: all_merged(m, site.board.minion.is_some()) }] }
+    let rev: u32 = m.plan_revision ?? 0
     let numbers: Vec<u64> = wave_numbers(m.stages)
     let active: Vec<u64> = site.active(m)
-    let left: Vec<u64> = ready(m, stands)
+    let left: Vec<u64> = ready(m, site, stands)
     let next: Option<Next> = waiting_wave(m, stands)
     let out: Vec<Due> = []
+    let merged_emitted: Vec<u64> = []
+    let now: Batch = batch(m, left, active, site.most)
+    if !now.start.is_empty() {
+        let merged_ones: Vec<u64> = newly_merged_for(m, site, numbers, now.start)
+        merged_emitted = merged_ones.clone()
+        let notes: Vec<data.MissionNote> = now.start.map { k => data.MissionNote.Start { stage: m.stages[k].value.id, plan_revision: rev } }
+        for p in merged_ones { notes.push(.Merged(m.stages[p].value.id)) }
+        out.push(Due { notes, text: start_ready(m, merged_ones, now, site.most) })
+    }
     for i in 0..m.stages.len() {
         let stage: view data.Stage = m.stages[i].value
-        if stands[i] == .Merged && stage.merged_note_at.is_none() {
-            // The last of those a stage builds on carries its start. A merge also frees a place for one of the same wave.
-            let wanted: Vec<u64> = left.filter { k => is_last(direct(m.stages, k), i) }
-            for k in left {
-                let before: Vec<u64> = direct(m.stages, k)
-                let was_told: bool = before.is_empty() || before.any({ p => m.stages[p].value.merged_note_at.is_some() })
-                if !wanted.contains(k) && numbers[k] == numbers[i] && was_told { wanted.push(k) }
-            }
-            let now: Batch = batch(m, wanted, active, site.most)
-            if !now.start.is_empty() {
-                left = left.filter { k => !now.start.contains(k) }
-                out.push(Due { note: .Merged(stage.id), text: merged(m, i, now, site.most) })
-                continue
-            }
-        }
-        if stage.checkpoint_at.is_some() || !has_delivered(stands[i]) { continue }
+        if merged_emitted.contains(i) || stage.checkpoint_at.is_some() || !has_delivered(stands[i]) { continue }
         let card: Option<data.Card> = site.card(stage.card_id)
         let is_merged: bool = stands[i] == .Merged
         if !is_merged && card is .Some(there) && there.agent is .Some(agent) && agent.value.status.is_active() { continue }
@@ -208,7 +249,7 @@ fn due(m: data.Mission, site: Site) -> Vec<Due> {
         if is_merged && asked.is_none() { continue }
         let head: Option<str> = if is_merged { .None } else { site.open_head(stage) }
         out.push(Due {
-            note: .Checkpoint(stage.id), text: checkpoint(m, i, stands, asked, shown_pull(card), head)
+            notes: [.Checkpoint(stage.id)], text: checkpoint(m, i, stands, asked, shown_pull(card), head)
             for_user: if asked is .Some(wave) { .Some(continue_note(m, i, wave, is_merged)) } else { .None }
         })
         if asked.is_some() { next = .None }
@@ -216,26 +257,35 @@ fn due(m: data.Mission, site: Site) -> Vec<Due> {
     out
 }
 
-priv fn is_last(all: Vec<u64>, i: u64) -> bool { !all.is_empty() && all[all.len() - 1] == i }
-
 /// A note got through, so it isn't owed any more. Returns what to tell the user. One about a build that is over, or that a
 /// question holds up since, counts for nothing.
-fn told(mut m: data.Mission, site: Site, note: data.MissionNote, now: base.Moment) -> Option<str> {
-    if note is .ChecksAsked(by) { checks_asked(mut m, by, now) }
+fn told(mut m: data.Mission, site: Site, note: data.MissionNote, now: base.Moment) -> Option<str> needs { outside.Hashes } {
+    if note is .ChecksAsked { by, round } { checks_asked(mut m, by, round, now) }
     if note is .ReviewAsked(revision) && m.phase == .Approve && m.plan_revision == .Some(revision) { m.review_requested_at = .Some(now) }
     if m.phase != .Build { return .None }
-    let owed: Vec<Due> = due(m, site).filter { d => d.note == note }
-    let id: base.Id<base.of.Stage> = match note {
-        .Checkpoint(stage) | .Merged(stage) => stage
-        .AllMerged => {
-            if !owed.is_empty() { m.phase = .Checks; restart_checks(mut m, now) }
-            return .None
+    let owed: Vec<Due> = due(m, site).filter { d => d.notes.contains(note) }
+    match note {
+        .Start { stage, plan_revision } => {
+            if (m.plan_revision ?? 0) != plan_revision { return .None }
+            let .Some(i) = m.stages.find_index({ s => s.value.id == stage }) else { return .None }
+            if !start_told(m.stages[i].value, plan_revision) {
+                m.stages[i].value.start_note_at = .Some(now)
+                m.stages[i].value.start_note_revision = .Some(plan_revision)
+            }
+            m.updated_at = now
+            .None
         }
-        _ => return .None
+        .Checkpoint(stage) | .Merged(stage) => {
+            let .Some(i) = m.stages.find_index({ s => s.value.id == stage }) else { return .None }
+            if m.stages[i].value.checkpoint_at.is_none() { m.stages[i].value.checkpoint_at = .Some(now) }
+            if note is .Merged(_) && m.stages[i].value.merged_note_at.is_none() { m.stages[i].value.merged_note_at = .Some(now) }
+            m.updated_at = now
+            if owed.is_empty() { .None } else { owed[0].for_user.clone() }
+        }
+        .AllMerged => {
+            if !owed.is_empty() { m.phase = .Checks; restart_checks(mut m, site, runner(site.board), now) }
+            .None
+        }
+        _ => .None
     }
-    let .Some(i) = m.stages.find_index({ s => s.value.id == id }) else { return .None }
-    if m.stages[i].value.checkpoint_at.is_none() { m.stages[i].value.checkpoint_at = .Some(now) }
-    if note is .Merged(_) && m.stages[i].value.merged_note_at.is_none() { m.stages[i].value.merged_note_at = .Some(now) }
-    m.updated_at = now
-    if owed.is_empty() { .None } else { owed[0].for_user.clone() }
 }

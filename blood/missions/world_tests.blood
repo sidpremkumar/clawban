@@ -11,10 +11,11 @@ const FILE: str = r#"{"boards":[{"captain":{"startedAt":"2026-03-01T09:00:00Z","
 /// The boards, and what the last command gave back.
 struct World { boards: data.Workspace, last: data.Outcome = data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }, seed: u64 = 1
     pulls: Vec<data.Pull> = [], starting: Vec<base.Id<base.of.Card>> = [], settings: data.Settings = data.Settings {}, files: Option<Vec<str>> = .Some([])
+    at: base.Moment = LATER
 }
 
 fn World.seen(w: World) -> data.Seen {
-    data.Seen { at: LATER, zone_minutes: 0, issues: [], threads: [], pulls: w.pulls.clone(), starting: w.starting.clone(), files: w.files.clone() }
+    data.Seen { at: w.at, zone_minutes: 0, issues: [], threads: [], pulls: w.pulls.clone(), starting: w.starting.clone(), files: w.files.clone() }
 }
 
 fn World.new() -> World fails { std.json.Bad } { World { boards: std.json.decode<data.Workspace>(FILE)? } }
@@ -170,9 +171,13 @@ fn World.looks(mut w: World) -> str {
     if w.notices(.LookAtMissions { board: board_id() }) != "" { return "refused" }
     let out: str = w.told()
     for next in w.last.next.clone() {
-        if next is .Crew(.Tell { notes, .. }) && !notes.is_empty() && notes[0] is .Mission { mission, note } {
-            if w.notices(.NoteTold { mission, note }) != "" { return "refused" }
-            out.push(w.told())
+        if next is .Crew(.Tell { notes, .. }) {
+            for owed in notes {
+                if owed is .Mission { mission, note } {
+                    if w.notices(.NoteTold { mission, note }) != "" { return "refused" }
+                    out.push(w.told())
+                }
+            }
         }
     }
     out

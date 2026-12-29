@@ -94,7 +94,7 @@ test "what is forgotten is in no byte of the folder: not in the archives, not on
             defer BloodDbStore.close(move store)
             let _ = store.create_snapshot(snap, main)?
             let _ = store.create_branch(side, main)?
-            let _ = store.put_fact(redact.clean_memory("m-1", "decision", 1, redact.clean_text("On a branch $SENTINEL", keys.Redactor.new()), "") ?? fail err("ERR_TEST"), side)?
+            let _ = store.put_fact(redact.clean_memory("m-1", "decision", 1, redact.clean_text("On a branch $SENTINEL", keys.Redactor.new()), "", keys.Redactor.new()) ?? fail err("ERR_TEST"), side)?
         }
         // Two archives and the one of older versions, an edge and a vector of it, a line that was cut off, and what was left by a kill.
         let old: str = std.json.encode<OriginalEntry>(.Fact { branch: MAIN_BRANCH, id: "m-1", json: "{\"text\":\"$SENTINEL\"}" })
@@ -152,5 +152,33 @@ test "a store whose files are spoiled is made again from what can be read, so fo
         std.sys.write_text("$at/$ORIGINALS_FILE", "${std.sys.Fs.read_text("$at/$ORIGINALS_FILE")?}{\"Fact\":{\"json\":\"$SENTINEL")?
         std.sys.write_text("$at/$BDB_FILE", "no store, but $SENTINEL")?
         assert told(dir.path(), [forget(POND, 1)]) == ["Stays"] && files_with(dir.path(), SENTINEL)?.is_empty()
+    }
+}
+
+test "live redactor scrubs unprefixed registered secrets split across char 160, JWT, KV, PII, and poisoned evidence from disk and answers" {
+    provide { std.sys.Host, files.NoNotes } {
+        let dir = std.r#test.TempDir.with_prefix("memory-canary")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let secret: str = "unprefixed-graph-canary-160"
+        let jwt: str = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJncmFwaCJ9.graphSigCanary88"
+        let kv: str = "TOKEN_SECRET=graph-kv-canary-88"
+        let email: str = "elena.vance@clinic.example"
+        let ssn: str = "123-45-6789"
+        let redactor = keys.Redactor.new()
+        redactor.register(secret)
+
+        let pad152: str = "m ".repeat(76)
+        let poisoned = data.MemoryEntry {
+            id: "m-1", kind: .Decision, at: base.Moment { ms: 1_772_400_000_000 }
+            text: "$pad152$secret $jwt $kv $email $ssn"
+            evidence: .Some(.Inbox(base.TextId<base.of.InboxItem> { text: secret.clone() }))
+        }
+        let done: Done = remembers(dir.path(), [.Memory(.UpsertMemory { board_id: POND, entry: poisoned })], redactor)
+        assert done.failed.is_empty() && done.answers.len() == 1
+        let encoded_answer: str = std.json.encode<Vec<data.MemoryCall>>(done.answers)
+        for canary in ["unprefixed-graph", "canary-160", "eyJhbGci", "graphSigCanary88", "graph-kv-canary-88", "elena.vance", "123-45-6789"] {
+            assert !encoded_answer.contains(canary)
+            assert files_with(dir.path(), canary)?.is_empty()
+        }
     }
 }
