@@ -345,7 +345,7 @@ priv fn Home.match_focus(s: Home, target: FocusTarget) -> Option<str> {
             return .None
         }
         .Some(.Mission(mid)) => {
-            if waiting.find({ one => match one.what { .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } => mission == mid, _ => false } }) is .Some(found) { return .Some(key_of(found)) }
+            if waiting.find({ one => match one.what { .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } => mission == mid, _ => false } }) is .Some(found) { return .Some(key_of(found)) }
             if waiting.find({ one => one.what is .Card { row, .. } && row.mission == .Some(mid) }) is .Some(found) { return .Some(key_of(found)) }
             return .None
         }
@@ -416,7 +416,7 @@ pub fn Home.is_focused_on(s: Home, place: data.Place) -> bool {
         .Board(bid) | .Inbox(bid) => item.board_id == .Some(bid)
         .Card(cid) => s.card_id_of(item) == .Some(cid)
         .Mission(mid) => match item.what {
-            .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } => mission == mid
+            .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } => mission == mid
             .Card { row, .. } => row.mission == .Some(mid)
             _ => false
         }
@@ -622,7 +622,7 @@ priv fn Home.with_missions(s: Home) -> Vec<base.Id<base.of.Board>> {
     for item in s.needs.items {
         if item.board_id is .Some(board) {
             let needs_mission = match item.what {
-                .Question { .. } | .Continue { .. } | .Approve { .. } | .SendBack { .. } => true
+                .Question { .. } | .Continue { .. } | .Approve { .. } | .SendBack { .. } | .Rerun { .. } => true
                 .Card { row, .. } => row.mission.is_some()
                 _ => false
             }
@@ -1052,7 +1052,7 @@ fn place_of(item: data.ActionItem) -> Place {
     match item.what {
         .Card { row, .. } => if row.needs == .Some(.Answer) && !row.can_chat { .App { card: row.id } } else if row.can_chat { .Chat(row.id) } else { .Card(row.id) }
         .Inbox(one) => if item.board_id is .Some(board) { .Inbox { board, item: one.id.clone() } } else { .Page { url: "" } }
-        .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } => if item.board_id is .Some(board) { .Mission { board, mission } } else { .Page { url: "" } }
+        .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } => if item.board_id is .Some(board) { .Mission { board, mission } } else { .Page { url: "" } }
         .Review { url, .. } => .Pull { url: url.clone() }
     }
 }

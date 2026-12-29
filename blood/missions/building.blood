@@ -99,6 +99,30 @@ fn merged(m: data.Mission, i: u64, now: Batch, most: u64) -> str {
     let stage: view data.Stage = m.stages[i].value
     let s: str = "[Clawban] Mission \"${base.noted(m.title)}\": ${tag(i)} \"${base.noted(stage.title)}\" is merged. "
     if shown_proof(stage).is_none() { s.push(proof_line(stage, tag(i), .None)) }
+    s.push(start_batch_tail(m, now, most))
+    s
+}
+
+/// Newly ready stages across the ready set may start now, after one or more merges or a freed parallel slot.
+fn start_ready(m: data.Mission, merged_ones: Vec<u64>, now: Batch, most: u64) -> str {
+    if merged_ones.len() == 1 { return merged(m, merged_ones[0], now, most) }
+    let s: str = "[Clawban] Mission \"${base.noted(m.title)}\": "
+    if merged_ones.is_empty() {
+        s.push("A parallel slot is free. ")
+    } else {
+        let names: Vec<str> = merged_ones.map { k => "${tag(k)} \"${base.noted(m.stages[k].value.title)}\"" }
+        s.push("${std.text.join(names, ", ")} are merged. ")
+        for k in merged_ones {
+            let stage: view data.Stage = m.stages[k].value
+            if shown_proof(stage).is_none() { s.push(proof_line(stage, tag(k), .None)) }
+        }
+    }
+    s.push(start_batch_tail(m, now, most))
+    s
+}
+
+priv fn start_batch_tail(m: data.Mission, now: Batch, most: u64) -> str {
+    let s: str = ""
     if now.start.len() == 1 {
         let next: view data.Stage = m.stages[now.start[0]].value
         s.push("Start ${tag(now.start[0])} \"${base.noted(next.title)}\"'s agent now with `clawban_start_agent`${card_of(next)}. ")
@@ -112,11 +136,10 @@ fn merged(m: data.Mission, i: u64, now: Batch, most: u64) -> str {
     s
 }
 
-/// The user pressed Continue: start what is ready, and wait for merges for the rest.
-fn continued(m: data.Mission, next: Next, stands: Vec<data.Stand>, active: Vec<u64>, most: u64) -> str {
-    if next.stages.len() == 1 && next.before.len() == 1 && next.size == 1 { return continued_one(m, next.stages[0], next.before[0], stands[next.before[0]] == .Merged) }
+/// The user pressed Continue: start what is ready, and wait for merges for the rest. Returns the message and the batch told to start.
+fn continued_batch(m: data.Mission, site: Site, next: Next, active: Vec<u64>, most: u64) -> (str, Batch) {
     let n: u64 = next.number
-    let is_ready: Vec<u64> = next.stages.filter { i => prerequisites(m.stages, i).all({ p => stands[p] == .Merged }) }
+    let is_ready: Vec<u64> = next.stages.filter { i => prerequisites(m.stages, i).all({ p => site.is_merged(site.card(m.stages[p].value.card_id)) }) }
     let waiting: Vec<u64> = next.stages.filter { i => !is_ready.contains(i) }
     let now: Batch = batch(m, is_ready, active, most)
     let s: str = "[Clawban] The user pressed Continue on mission \"${base.noted(m.title)}\" for Wave $n (${tags(next.stages)}). This authorizes the entire Wave $n (no separate Continue needed for siblings). "
@@ -129,15 +152,15 @@ fn continued(m: data.Mission, next: Next, stands: Vec<data.Stand>, active: Vec<u
         s.push("Queued authorized Wave $n stage${plural(now.queued.len())} (${tags(now.queued)}) wait for a parallel slot (cap $most) and will refill as siblings merge. ")
     }
     if !waiting.is_empty() {
-        let before: Vec<u64> = next.before.filter { p => stands[p] != .Merged && waiting.any({ i => direct(m.stages, i).contains(p) }) }
+        let before: Vec<u64> = next.before.filter { p => !site.is_merged(site.card(m.stages[p].value.card_id)) && waiting.any({ i => direct(m.stages, i).contains(p) }) }
         s.push("${tags(waiting)} wait${if waiting.len() == 1 { "s" } else { "" }} on ${tags(before)} to merge first (merging is the user's call); Clawban tells you as ${if before.len() == 1 { "it merges" } else { "they merge" }}. ")
     }
     s.push("Show the change working in the running app before each PR, $PROOF_LAST")
-    s
+    (s, now)
 }
 
 /// The same for a wave of one stage that builds on one other.
-priv fn continued_one(m: data.Mission, i: u64, before: u64, is_merged: bool) -> str {
+fn continued_one(m: data.Mission, i: u64, before: u64, is_merged: bool) -> str {
     let me: str = tag(i)
     let prev: str = tag(before)
     let start: str = "`clawban_start_agent`${card_of(m.stages[i].value)}"

@@ -171,3 +171,42 @@ test "projects are listed as T3 lists them" {
         db.close()
     }
 }
+
+test "T3 start errors scrub live registered secrets split across char 160 and 300, JWT, KV and PII before clipping" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-canary-")?
+        defer std.r#test.TempDir.close(move home)?
+        std.sys.Fs.make_dir_all(home.join("userdata")?)?
+        write_once(home.join("userdata/statev2.sqlite")?, sample(true)?)?
+        let folder = home.path()
+        let files: Map<str, Vec<u8>> = Map.new()
+        let system = Shared.new_mutex<outside.System>(outside.System { folders: with_models(folder, mut files), files })
+        defer Shared.release_mutex<outside.System>(move system)
+
+        let split_secret: str = "unprefixed-t3-canary-secret-160"
+        let jwt: str = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ0MyJ9.t3SigCanary77"
+        let kv: str = "API_SECRET=t3-kv-canary-77"
+        let email: str = "elena.vance@clinic.example"
+        let ssn: str = "123-45-6789"
+        let redactor: keys.Redactor = keys.Redactor.new()
+        redactor.register(split_secret)
+
+        let pad152: str = "x ".repeat(76)
+        let pad292: str = "y ".repeat(146)
+        let cases: Vec<outside.Ran> = [
+            outside.Ran { status: 0, output: "$pad152$split_secret tail", errors: "" }
+            outside.Ran { status: 0, output: "$pad292$split_secret tail", errors: "" }
+            outside.Ran { status: 0, output: "out $jwt $kv $email $ssn", errors: "" }
+            outside.Ran { status: 1, output: "", errors: "err $pad152$split_secret $jwt $kv $email $ssn" }
+        ]
+        for ran in cases {
+            let world = Shared.new_mutex<World>(World { ran: [ran.clone()] })
+            defer Shared.release_mutex<World>(move world)
+            let got = provide { outside.FakeSystem(system) } { provide { MadeUp(world) } { try start(folder, launch(.None, .None, .None), now(), redactor) } }
+            let failed = failure(got)
+            for canary in ["unprefixed-t3", "canary-secret", "eyJhbGci", "t3SigCanary77", "t3-kv-canary-77", "elena.vance", "123-45-6789"] {
+                assert !failed.quoted.contains(canary)
+            }
+        }
+    }
+}

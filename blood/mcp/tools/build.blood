@@ -97,12 +97,18 @@ fn check_result(call: Call) -> Said needs { data.Engine } fails { data.Refused, 
     let title: str = row.mission.title.clone()
     if call.words("check")?.is_none() && call.words("result")?.is_none() {
         if row.mission.phase != .Checks { fail refused("\"$title\" isn't in Checks (phase: ${row.mission.phase.label()}); the closing checks run once every stage is merged.") }
-        let words: str = "Mission \"$title\": every stage, PR, proof and decision for the closing checks. Run each sweep, then call clawban_check_result once per check with check, result (pass or fail), summary and findings."
+        let words: str = "Mission \"$title\": every stage, PR, proof and decision for the closing checks. Run each sweep, then call clawban_check_result once per check with check, round, request_id, result (pass or fail), summary and findings."
         return said(words, build_info(row, cards_on(page.board.id)?))?
     }
     let kind: data.CheckKind = call.chosen("check", [data.CheckKind.Performance, .Bugs])?
     let passed: bool = match std.text.lower(call.needed("result")?) { "pass" => true, "fail" => false, _ => fail call.wrong("result", "one of pass, fail") }
-    let check: data.CheckDraft = data.CheckDraft { kind, passed, summary: call.or_blank("summary")?, findings: call.texts("findings")? ?? [] }
+    let round: Option<u32> = .None
+    if call.number("round")? is .Some(number) {
+        if number < 1 || number > 1_000_000 { fail call.wrong("round", "the positive round number that clawban_check_result showed") }
+        round = .Some(number.to_u32())
+    }
+    let request_id: Option<str> = call.words("request_id")?
+    let check: data.CheckDraft = data.CheckDraft { kind, passed, summary: call.or_blank("summary")?, findings: call.texts("findings")? ?? [], round, request_id }
     let answer: data.Answer = call.act("check", .Mission(.Check { mission: row.mission.id, check }))?
     let now: data.MissionRow = mission_row(page.board.id, row.mission.id)?
     let is_done: bool = now.mission.phase == .Done

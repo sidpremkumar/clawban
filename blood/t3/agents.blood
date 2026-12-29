@@ -67,7 +67,8 @@ pub layer T3(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mute
     }
     fn news(since: str) -> outside.AgentNews fails { outside.Failed } { with_db(state, folder) { mut db => try db.news(since) } catch { why => fail quietly(secrets, why) } }
     fn start(launch: outside.Launch) -> data.Agent fails { outside.Failed } {
-        start(folder, launch, base.Moment.at(std.sys.Clock.wall())) catch { why => fail quietly(secrets, why) }
+        let redactor: keys.Redactor = Shared.with_mutex(secrets) { mut r => r.clone() }
+        start(folder, launch, base.Moment.at(std.sys.Clock.wall()), redactor) catch { why => fail quietly(secrets, why) }
     }
     fn act(thread: base.TextId<base.of.Thread>, what: outside.AgentAct, by_user: bool) fails { outside.Failed } {
         let done = try act(folder, thread, what, by_user)
@@ -154,7 +155,8 @@ priv fn asked_too(state: Shared<std.sync.Mutex<Known>>, seen: Vec<outside.Sight>
 
 priv fn masked(secrets: Shared<std.sync.Mutex<keys.Redactor>>, text: str) -> str { Shared.with_mutex(secrets) { mut redactor => redactor.clean(text) } }
 
-/// A failure without secrets in what it quotes.
+/// A failure without secrets or PII in what it quotes.
 priv fn quietly(secrets: Shared<std.sync.Mutex<keys.Redactor>>, why: outside.Failed) -> outside.Failed {
-    outside.Failed { fault: why.fault, why: masked(secrets, why.why), quoted: masked(secrets, why.quoted) }
+    let redactor: keys.Redactor = Shared.with_mutex(secrets) { mut r => r.clone() }
+    outside.Failed { fault: why.fault, why: redactor.clean(why.why), quoted: redact.strip_secrets_and_pii(why.quoted, redactor) }
 }
