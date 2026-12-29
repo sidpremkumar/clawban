@@ -566,12 +566,8 @@ fn Window.heed(mut w: Window) {
         match one {
             .Do(command) => w.act(.Board(command.clone()))
             .Menu { .. } => w.side.outs.push(one.clone())
-            // Whoever goes somewhere by hand isn't taken elsewhere by a link from before.
-            .Show(on) => {
-                w.heads(.None)
-                // The board that is on show already shows its cards again.
-                if on is .Board(id) && w.on == .Some(id) && !w.has_yard() { w.panel.show_place(.Cards) }
-            }
+            // Whoever goes somewhere by hand isn't taken elsewhere by a link from before, and lands on that route's default view.
+            .Show(on) => w.land_on(on)
             .Keep => w.keep()
             .Name(id) => w.names_board(id)
             .Unsuggest { project } => {
@@ -594,6 +590,55 @@ fn Window.heed(mut w: Window) {
             // The app opens its form.
             .NewBoard | .NewBoardFor { .. } => ()
             .Browse { url } => w.open_web(url)
+        }
+    }
+}
+
+/// Resets the chosen route to its default landing state, whether navigating from elsewhere or re-clicking the current route.
+fn Window.land_on(mut w: Window, on: sidebar.On) {
+    w.heads(.None)
+    w.tryit.full = false
+    if w.diagnosing.is_open() { w.diagnosing.open.clear() }
+    if !(on is .Workshop) && w.workshop.return_ctx.retracted {
+        w.side.hidden = !w.workshop.return_ctx.restore_sidebar
+        w.workshop.return_ctx.retracted = false
+        w.workshop.taking_over = .None
+    }
+    match on {
+        .Home => w.land_home()
+        .Work => w.work.screen.land()
+        .Pulls => w.land_pulls()
+        .Workshop => w.land_workshop()
+        .Board(id) => w.land_board(id)
+        .Bridge | .Nothing => ()
+    }
+}
+
+/// Lands on a board's cards (or queue for a review board): closes any open Card panel, Inbox/Canvases, Shipping Yard, and filters.
+priv fn Window.land_board(mut w: Window, id: base.Id<base.of.Board>) {
+    if w.card.on.is_some() { w.close_card() }
+    w.panel.show_place(.Cards)
+    w.panel.left.canvas = .None
+    w.canvases.spots[IN_PLACE].screen.to_list()
+    if w.on == .Some(id) {
+        let kept_changed = false
+        if w.panel.left.shipping_yard {
+            w.panel.left.shipping_yard = false
+            kept_changed = true
+        }
+        if w.panel.left.filter_mission.is_some() {
+            w.panel.left.filter_mission = .None
+            kept_changed = true
+        }
+        if kept_changed { w.keep_panel() }
+        w.cards.screen.land(mut ui.Cmds.new<screens.board.In>())
+        if w.on_queue() && !w.pulls.page.is_empty() && !w.pulls.has_draft() && !w.pulls.has_room() { w.end_pull() }
+    } else {
+        w.to_yard = .Some(false)
+        let kept = w.panel_left(id)
+        if kept.value.filter_mission.is_some() {
+            kept.value.filter_mission = .None
+            w.keep_left(id.text(), move kept)
         }
     }
 }

@@ -195,6 +195,16 @@ pub fn Screen.close_lists(mut s: Screen) {
     s.next.on(.More { open: false }, mut ui.Cmds.new<board.NextIn>())
 }
 
+/// Resets the board on show to its landing state: clears the card filter and closes open lists and popovers.
+pub fn Screen.land(mut s: Screen, mut cmds: ui.Cmds<In>) {
+    let had_filter = !s.filter.is_empty() || !s.bar.filter.value.is_empty()
+    s.filter = ""
+    s.bar.clear()
+    s.close_lists()
+    s.shut(mut cmds)
+    if had_filter { s.again(mut cmds) }
+}
+
 /// Shows the page again, as another minute or another theme wants.
 pub fn Screen.again(mut s: Screen, mut cmds: ui.Cmds<In>) {
     let .Some(page) = s.page else { return }

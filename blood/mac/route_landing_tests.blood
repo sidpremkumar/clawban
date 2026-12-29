@@ -1,0 +1,176 @@
+/// Clicking any route in the sidebar (or invoking its shortcut) brings the user to that route's default landing state,
+/// whether coming from another route or re-clicking the route already on show.
+namespace mac
+
+test "clicking Home or pressing ⌘1 lands on Triage even when already on Home in Catch-Up, Still Going graph/chat, or PR Diff" {
+    let r = homely()
+    assert r.a.window.side.on is .Home && r.a.window.home.screen.is_open
+
+    // Re-clicking Home while in Catch-Up exits Catch-Up back to Triage landing.
+    r.press("Home, ")
+    assert r.a.window.side.on is .Home && !r.a.window.home.screen.is_open && r.a.window.home.screen.window == .SinceLeft && r.a.window.home.screen.filter_board.is_none()
+
+    // Open a Still Going board graph and inline agent chat, then re-click Home -> closes both.
+    let board_id = samples.pier()
+    r.press("Harbour, 1 agent working. Open graph in right panel")
+    assert r.a.window.shows_home_graph() && r.a.window.home.screen.picked_going == .Some(board_id)
+    r.a.window.home.chat = .Some(HomeChat { board: board_id, thread: base.TextId { text: "t-inline" }, title: "Captain", who: "The captain", place: "captain" })
+    assert r.a.window.home_talk().is_some()
+    r.press("Home, ")
+    assert r.a.window.side.on is .Home && r.a.window.home.screen.picked_going.is_none() && r.a.window.home_talk().is_none() && !r.a.window.shows_home_graph()
+
+    // Open PR Diff tab + Catch-Up + landed banner, then press ⌘1 -> resets everything back to Triage Overview.
+    r.a.window.home.screen.desk_tab = .Diff
+    r.a.window.home.screen.open_catchup(.Today, .Some(board_id))
+    r.a.window.landed = .Some(Landed { to: Opens { title: "Alert", board: .Some(board_id) } })
+    r.hear(.Do { it: .Home })
+    assert r.a.window.side.on is .Home && !r.a.window.home.screen.is_open && r.a.window.home.screen.desk_tab == .Overview && r.a.window.landed.is_none()
+
+    // Leaving Home with Still Going open and returning via sidebar also lands cleanly on Triage.
+    r.press("Harbour, 1 agent working. Open graph in right panel")
+    r.press("Work, ")
+    r.press("Home, ")
+    assert r.a.window.side.on is .Home && r.a.window.home.screen.picked_going.is_none() && !r.a.window.home.screen.is_open
+}
+
+test "clicking Work or pressing ⌘2 lands on the Work list for All projects even when already inside a task, Columns, or What Clawban Knows" {
+    let r = working()
+    // Drill into a mission, filter to Harbour, and re-click Work -> returns to Work list + All projects.
+    r.press("Project")
+    r.press("Harbour")
+    assert r.a.window.work.screen.project == .Some(samples.pier())
+    r.press("What Clawban Knows")
+    assert r.a.window.work.screen.mode == .Known
+    r.press("Work, ")
+    assert r.a.window.side.on is .Work && r.a.window.work.screen.open.is_none() && r.a.window.work.screen.mode == .List && r.a.window.work.screen.project.is_none()
+
+    // Drill into a mission and re-click Work -> closes the mission page back to the list.
+    r.press("Water the beds by themselves")
+    assert r.a.window.work.screen.open.is_some()
+    r.press("Work, ")
+    assert r.a.window.side.on is .Work && r.a.window.work.screen.open.is_none() && r.a.window.work.screen.mode == .List
+
+    // Switch to Columns + project filter, then press ⌘2 -> returns to Work list + All projects.
+    r.press("Project")
+    r.press("Harbour")
+    r.press("Columns")
+    assert r.a.window.work.screen.mode == .Columns && r.a.window.work.screen.project.is_some()
+    r.hear(.Do { it: .Work })
+    assert r.a.window.side.on is .Work && r.a.window.work.screen.mode == .List && r.a.window.work.screen.project.is_none()
+}
+
+test "clicking Reviews or pressing ⌘3 lands on the PR list, resets search/filter, and safely parks any unsent draft" {
+    let r = rig()
+    let pr_url = "https://github.com/acme/garden/pull/7"
+    let pr = data.Pull { url: pr_url.clone(), number: 7, title: "Mend gate 7", state: .Open, checks: .None, review: .Approved, head: .Some("a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"), by: .Some("ada") }
+    let pr_page = data.PullPage { base: "main", merge: .Clean, text: "Gate 7 squeaks.", pull: pr.clone(), files: [data.PullFile { path: "gate.txt", patch: .Some("@@ -1 +1 @@\n-old\n+new"), added: 1, removed: 1 }], changed: 1 }
+    r.page(boards(2))
+    r.hear(.Do { it: .PullRequests })
+    r.brings(.AllPulls, .AllPulls(data.PullsPage { repos: [data.RepoPulls { repo: "acme/garden", pulls: [data.PullRow { pull: pr.clone() }] }] }))
+    r.hear(.Pulls { what: .List { what: .Open { url: pr_url.clone() } } })
+    r.brings(.Pull(pr_url.clone()), .Pull(pr_page.clone()))
+    assert r.a.window.side.on is .Pulls && r.a.window.pulls.is_on(pr_url)
+
+    // With no draft: re-clicking Reviews closes the PR page and resets filter/search.
+    r.hear(.Pulls { what: .List { what: .Filter { ix: 3, focus: .None } } })
+    r.hear(.Pulls { what: .List { what: .Search { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "gate" } } } } })
+    r.hear(.Side { what: .Go(.Pulls) })
+    assert r.a.window.side.on is .Pulls && r.a.window.pulls.page.is_empty() && r.a.window.pulls.parked.is_empty() && r.a.window.pulls.asking.is_none()
+
+    // With an unsent review comment: re-clicking Reviews (or ⌘3) parks the draft so nothing is lost and lands on the list.
+    r.hear(.Pulls { what: .List { what: .Open { url: pr_url.clone() } } })
+    r.brings(.Pull(pr_url.clone()), .Pull(pr_page.clone()))
+    if shell.App.typed(r.a, Win.Main, PULL_SLOT, .Text { edit: 100_000, text: "Hold this knot", links: [], from: 14, to: 14, height: 20.0 }) is .Some(msg) { r.hear(msg.clone()) }
+    assert r.a.window.pulls.has_draft()
+    r.hear(.Do { it: .PullRequests })
+    assert r.a.window.side.on is .Pulls && r.a.window.pulls.page.is_empty() && r.a.window.pulls.parked.len() == 1 && r.a.window.pulls.asking.is_none()
+    assert r.says("Unsent")
+    // Reopening PR #7 brings back the parked draft untouched.
+    r.hear(.Pulls { what: .List { what: .Open { url: pr_url.clone() } } })
+    assert r.a.window.pulls.is_on(pr_url) && r.a.window.pulls.has_draft() && r.a.window.pulls.page[0].unsent().contains("Hold this knot")
+}
+
+test "clicking Workshop returns to the launcher while keeping live Worlds running in the background" {
+    let host: u64 = 199
+    provide { shell.Stages, ui.WindowHost, std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        let r = rig()
+        r.page(boards(2))
+        r.hear(.Side { what: .Go(.Workshop) })
+        let w = live_world("w-live-land", "/work/demo", "main", 45901)
+        r.worlds(2, [w.clone()])
+        assert r.a.sync_workshop(.Some(host))
+        r.hear(.Workshop { what: .SetInspector { tab: .Trace } })
+        assert r.a.window.workshop.screen.stage_visible() && !(r.a.window.workshop.screen.inspector is .None)
+
+        // Re-clicking Workshop returns to the launcher ("What are we opening?") without stopping the live World.
+        r.a.window.orders.clear()
+        r.hear(.Side { what: .Go(.Workshop) })
+        assert r.a.window.side.on is .Workshop
+        assert r.a.window.workshop.screen.at_launcher && !r.a.window.workshop.screen.stage_visible()
+        assert r.a.window.workshop.screen.inspector is .None && !r.a.window.workshop.screen.guide_open
+        assert r.a.window.workshop.screen.worlds.len() == 1
+        assert !r.a.window.workshop.screen.outs.any({ o => o is .StopWorld { .. } })
+        assert r.a.window.workshop.screen.outs.contains(.CloseStage)
+        assert r.a.sync_workshop(.Some(host))
+        r.hear(.WorkshopTick)
+        assert r.says("What are we opening?")
+
+        // Subsequent WorkshopPage updates keep Workshop at the launcher instead of auto-reopening the background World.
+        r.worlds(3, [w.clone()])
+        assert r.a.window.workshop.screen.at_launcher && !r.a.window.workshop.screen.stage_visible() && r.says("What are we opening?")
+
+        // User can still switch right back into that background World via SwitchWorld.
+        r.hear(.Workshop { what: .SwitchWorld { id: w.id.clone() } })
+        assert !r.a.window.workshop.screen.at_launcher && r.a.window.workshop.screen.active_world == .Some(w.id)
+        assert r.a.sync_workshop(.Some(host))
+        assert r.a.window.workshop.screen.stage_visible()
+        shell.Stages.close_all()
+    }
+}
+
+test "clicking a Board lands on its cards even when already on that board with a Card panel, Inbox, Canvases, Shipping Yard, or filter open" {
+    let r = on_board()
+    assert r.a.window.side.on == .Board(number(1)) && r.a.window.has_cards()
+
+    // 1. Open Card panel -> re-click Board 1 -> closes Card panel.
+    r.a.window.open_card(number(21))
+    r.hear(.Minute)
+    assert r.a.window.card.on == .Some(number(21))
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    assert r.a.window.card.on.is_none() && r.a.window.has_cards()
+
+    // 2. Open Inbox -> re-click Board 1 -> returns to Cards.
+    r.hear(.Panel { what: .Tab { tab: .Inbox, focus: .None } })
+    assert r.a.window.panel.place == .Inbox
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    assert r.a.window.panel.place == .Cards && r.a.window.has_cards()
+
+    // 3. Open Canvases -> re-click Board 1 -> returns to Cards and resets canvas selection.
+    r.hear(.Panel { what: .Tab { tab: .Canvas, focus: .None } })
+    r.a.window.panel.left.canvas = .Some(base.TextId { text: "reef" })
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    assert r.a.window.panel.place == .Cards && r.a.window.panel.left.canvas.is_none() && r.a.window.has_cards()
+
+    // 4. Open Shipping Yard -> re-click Board 1 -> exits Shipping Yard to Cards.
+    r.hear(.Do { it: .ToggleShippingYard })
+    assert r.a.window.has_yard()
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    assert !r.a.window.has_yard() && r.a.window.has_cards()
+
+    // 5. Filter cards + mission filter -> re-click Board 1 -> clears both filters.
+    r.hear(.Cards { what: .Tools(.Filter { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "lamps" } } }) })
+    r.a.window.panel.left.filter_mission = .Some(number(99))
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    assert r.a.window.cards.screen.bar.filter.value == "" && r.a.window.panel.left.filter_mission.is_none()
+}
+
+test "Workshop BackToOrigin preserves the open Work task instead of resetting Work to its landing" {
+    let r = working()
+    r.press("Water the beds by themselves")
+    assert r.a.window.side.on is .Work && r.a.window.work.screen.open.is_some()
+    let opened = r.a.window.work.screen.open
+    r.hear(.Do { it: .ToggleWorkshop })
+    assert r.a.window.side.on is .Workshop
+    r.hear(.Workshop { what: .BackToOrigin })
+    assert r.a.window.side.on is .Work && r.a.window.work.screen.open == opened
+}

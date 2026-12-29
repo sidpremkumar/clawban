@@ -278,6 +278,16 @@ pub fn Work.opens(mut s: Work, subject: Subject) {
     s.relist()
 }
 
+/// Resets Work to its default landing state: closes any open task or mission, returns to List mode, and clears the project filter.
+pub fn Work.land(mut s: Work) {
+    s.open = .None
+    s.mode = .List
+    s.project = .None
+    s.layers = kit.Layers.new()
+    s.list.to(0.0)
+    s.relist()
+}
+
 priv fn Work.new_detail(mut s: Work) { s.detail = kit.Scroll.new([]); s.parts = [] }
 
 /// Whether the list can be another one after it, or the talk of the open page. What is typed or scrolled changes neither, and comes far
