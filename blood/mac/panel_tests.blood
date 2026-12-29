@@ -316,6 +316,16 @@ test "whoever comes to a seat or a card has in the box what was half written to 
         r.presses(.Tab { tab: .Chat, focus: .None })
         assert r.draft() == ""
     }
+    // Carrying a draft out of a live dressed box clears that box in AppKit instead of discarding its Edit order.
+    let r = crewed()
+    r.writes("Light the lamp")
+    let _ = r.a.window.chats.asks
+    r.a.window.chats.asks = []
+    let p = board_page(1, true)
+    p.board.captain = seated("next")
+    r.shows(move p)
+    let old_slot = (r.a.window.chats.screen.talk_of(chat_of("captain-1").text) ?? 0).to_u32() + 1
+    assert old_slot > 1 && r.a.window.chats.asks.any({ ask => ask is .Box { slot, order: .Edit { parts, fresh: true, .. }, .. } && slot == old_slot && parts.is_empty() })
 }
 
 test "after a restart, too, what was written to a captain goes along to the next one" {
