@@ -531,9 +531,7 @@ impl shell.App<Win, Msg> for Mac {
                 if !is { a.window.missions.screen.left_front() }
                 a.window.cards.front(is)
             }
-            .MacAway { ms } => {
-                if ms > a.window.home.mac_away_ms { a.window.home.mac_away_ms = ms }
-            }
+            .MacAway { .. } => ()
             .Now { at, zone } => {
                 a.window.side.now = at
                 a.window.cards.zone = zone
@@ -746,12 +744,12 @@ impl shell.App<Win, Msg> for Mac {
         let had = a.window.orders.len()
         a.window.heed_chat(a.window.chats.screen.take())
         a.window.read()
-        if a.window.orders.len() > had || !a.window.workshop.screen.outs.is_empty() || a.window.home.screen.recess.is_some() || a.window.home.screen.clear_fx.is_some() { a.window.asked += 1 }
+        if a.window.orders.len() > had || !a.window.workshop.screen.outs.is_empty() || a.window.home.screen.clear_fx.is_some() { a.window.asked += 1 }
         moved
     }
 
     /// The engine gets what a frame asked for only after the loop's wait, so there is none then. The loop takes each moment only once.
-    fn due(a: Self) -> Option<u64> { if a.window.orders.is_empty() && a.window.workshop.screen.outs.is_empty() && a.window.home.screen.recess.is_none() && a.window.home.screen.clear_fx.is_none() { a.window.next_due() } else { .Some(a.window.asked) } }
+    fn due(a: Self) -> Option<u64> { if a.window.orders.is_empty() && a.window.workshop.screen.outs.is_empty() && a.window.home.screen.clear_fx.is_none() { a.window.next_due() } else { .Some(a.window.asked) } }
 }
 
 extern service Live {

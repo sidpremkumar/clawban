@@ -15,7 +15,7 @@ pub struct Answer {
     pub is_loading: bool = false
     /// What is said aloud, when that is more than the first fact.
     pub says: str = ""
-    /// Optional place to open automatically when asked by voice (e.g. "catch me up" -> Home Catch-Up).
+    /// Optional place to open automatically when asked by voice.
     pub open_place: Option<FlowPlace> = .None
 }
 
@@ -227,8 +227,8 @@ priv fn catchup_prefix(range: CatchUpRange, k: Known) -> str {
 
 /// Deterministic, zero-LLM Catch-Up summary from `JournalPage`, `NeedsYouPage`, and active non-hands-off cards.
 fn Known.catchup_answer(k: Known, range: CatchUpRange, named: Option<base.Id<base.of.Board>>) -> Answer {
-    let place: FlowPlace = .CatchUp { range, board: named }
-    let out = Answer { project: if named is .Some(b) { k.name_of(b) } else { "" }, open_place: .Some(place.clone()) }
+    let place: FlowPlace = if named is .Some(b) { .Project(b) } else { .Home }
+    let out = Answer { project: if named is .Some(b) { k.name_of(b) } else { "" } }
     let since = if k.caught_at.is_some() { k.caught_at } else { k.away_since }
     let start = catchup_window_start(range, k.now, k.zone, since)
     let rows: Vec<data.JournalRow> = match range {

@@ -1,28 +1,19 @@
-/// What moves as "Caught up" is pressed and taken back, and when Home clears into "Nothing needs you".
-/// The state is the new one at once and Blood draws it at once. What was seen sinks where it stood (`shell/native/recess.m`),
-/// and departing split-pane surfaces or caught-up sweeps dissolve smoothly via Core Animation (`shell_home_clear`).
+/// What moves when Home clears into "Nothing needs you".
+/// The state is the new one at once and Blood draws it at once. Departing split-pane surfaces or narrow cards
+/// dissolve smoothly via Core Animation (`shell_home_clear`).
 namespace screens.home
 
-/// Around what lies over Home: its shadow, and the way it comes in.
-priv const NEAR: f32 = 8.0
-
 /// A line that is laid out, where all of it is, and its row in the list, which goes on until the next one.
-@derive(Eq) struct Stands { key: str, at: ui.Rect, row: ui.Rect, was_seen: bool, is_card: bool }
+@derive(Eq) struct Stands { key: str, at: ui.Rect, row: ui.Rect }
 
-/// The backing of one line: where all of it is, and the pieces of that which nothing else lies on.
-pub struct Backing { pub key: str, pub at: ui.Rect, pub shows: Vec<ui.Rect>, pub is_card: bool }
-
-/// For the window's native side, once. Without rows: what still moves ends now.
-pub struct Recess { pub lifts: bool = false, pub rows: Vec<Backing> = [] }
-
-/// Role of a departing surface in Home's clear-to-calm or caught-up transition (matches `ClearPart.role` in `shell.h`).
+/// Role of a departing surface in Home's clear-to-calm transition (matches `ClearPart.role` in `shell.h`).
 @derive(Copy, Eq) pub enum ClearRole { Queue, Divider, Desk, Card, Sweep }
 
-/// One departing pane, divider, card, or sweep region for `shell_home_clear`.
+/// One departing pane, divider, or card region for `shell_home_clear`.
 @derive(Copy, Eq) pub struct ClearPiece { pub at: ui.Rect, pub radius: f32 = 0.0, pub role: ClearRole }
 
 /// Which native Home clear animation to play, or `Stop` to cancel an in-flight one.
-@derive(Copy, Eq) pub enum ClearKind { Stop, Cleared, CaughtUp }
+@derive(Copy, Eq) pub enum ClearKind { Stop, Cleared }
 
 /// One-shot native dissolution and focal pulse for `shell_home_clear`.
 @derive(Eq) pub struct ClearFx {
@@ -32,44 +23,8 @@ pub struct Recess { pub lifts: bool = false, pub rows: Vec<Backing> = [] }
     pub focus_y: f32 = 0.0
 }
 
-/// What waits for the next layout: these lines sink, or those that are back come up.
-enum Waits { Sinks(Vec<Stands>), Lifts }
-
-/// What clear-to-calm or caught-up transition waits for the next layout to know where the arriving Forge Mark landed.
-enum WaitsClear { Cleared(Vec<ClearPiece>), CaughtUp(Option<ui.Rect>) }
-
-/// What is left of `part` around `hole`.
-priv fn around(part: ui.Rect, hole: ui.Rect) -> Vec<ui.Rect> {
-    let (right, bottom) = (part.x + part.w, part.y + part.h)
-    let (x0, x1) = (std.num.max(part.x, hole.x), std.num.min(right, hole.x + hole.w))
-    let (y0, y1) = (std.num.max(part.y, hole.y), std.num.min(bottom, hole.y + hole.h))
-    if x0 >= x1 || y0 >= y1 { return [part] }
-    let all: Vec<ui.Rect> = [
-        ui.Rect { x: part.x, y: part.y, w: part.w, h: y0 - part.y }, ui.Rect { x: part.x, y: y1, w: part.w, h: bottom - y1 }
-        ui.Rect { x: part.x, y: y0, w: x0 - part.x, h: y1 - y0 }, ui.Rect { x: x1, y: y0, w: right - x1, h: y1 - y0 }
-    ]
-    [one for one in all if one.w > 0.0 && one.h > 0.0]
-}
-
-/// The backings of these lines as far as `view` shows them and none of `holes` lies on them.
-priv fn backings(lines: Vec<Stands>, view: ui.Rect, holes: Vec<ui.Rect>) -> Vec<Backing> {
-    let out: Vec<Backing> = []
-    for line in lines {
-        let part = ui.engine.clip_to(line.at, view)
-        if !(line.at.w > 0.0 && line.at.h > 0.0 && part.w > 0.0 && part.h > 0.0) { continue }
-        let shows: Vec<ui.Rect> = [part]
-        for hole in holes {
-            let left: Vec<ui.Rect> = []
-            for one in shows { left.append_move(around(one, hole)) }
-            shows = left
-        }
-        if !shows.is_empty() { out.push(Backing { key: line.key.clone(), at: line.at, shows, is_card: line.is_card }) }
-    }
-    out
-}
-
-/// The lines that "Caught up" is about, of those on screen.
-fn Home.seen_ones(s: Home) -> Vec<Stands> { [one.clone() for one in s.places if one.was_seen] }
+/// What clear-to-calm transition waits for the next layout to know where the arriving Forge Mark landed.
+enum WaitsClear { Cleared(Vec<ClearPiece>) }
 
 /// The visible Needs-You surfaces standing on screen before they clear away.
 fn Home.departing_needs(s: Home) -> Vec<ClearPiece> {
@@ -80,7 +35,7 @@ priv fn Home.standing<Msg>(s: Home, w: ui.Scene<Msg>) -> Vec<Stands> {
     let out: Vec<Stands> = []
     for line in s.lines {
         let key = line_key(line)
-        if w.rect_of(s.whole_id(key)) is .Some(at) { out.push(Stands { key: key.clone(), at, row: w.rect_of(s.line_id(key)) ?? at, was_seen: line is .Settled(_) | .Happened(_), is_card: line is .Settled(_) }) }
+        if w.rect_of(s.whole_id(key)) is .Some(at) { out.push(Stands { key: key.clone(), at, row: w.rect_of(s.line_id(key)) ?? at }) }
     }
     out
 }
@@ -120,7 +75,6 @@ fn Home.moves<Msg>(mut s: Home, w: ui.Scene<Msg>) {
     s.view = view
     s.capture_depart(w, view)
 
-    // 1. Clear-to-calm / Caught-up sweep overlay.
     match std.mem.replace(mut s.waits_clear, .None) {
         .Some(.Cleared(parts)) => {
             let (fx, fy) = s.cleared_focus(w)
@@ -131,39 +85,8 @@ fn Home.moves<Msg>(mut s: Home, w: ui.Scene<Msg>) {
                 s.stops_clear()
             }
         }
-        .Some(.CaughtUp(prev_view)) => {
-            let area: Option<ui.Rect> = if prev_view.is_some() { prev_view } else { view }
-            let parts: Vec<ClearPiece> = if area is .Some(r) && r.w > 0.0 && r.h > 0.0 { [ClearPiece { at: r, radius: 0.0, role: .Sweep }] } else { [] }
-            let (fx, fy) = s.cleared_focus(w)
-            if !s.is_covered && (!parts.is_empty() || (fx > 0.0 && fy > 0.0)) {
-                s.clear_fx = .Some(ClearFx { kind: .CaughtUp, parts, focus_x: fx, focus_y: fy })
-                s.is_clearing = true
-            } else {
-                s.stops_clear()
-            }
-        }
         .None => { if !is_same { s.stops_clear() } }
     }
-
-    // 2. Caught-up row recess.
-    let (lifts, lines) = match std.mem.replace(mut s.waits, .None) {
-        .Some(.Sinks(lines)) => (false, lines)
-        .Some(.Lifts) => (true, s.seen_ones())
-        .None => { if !is_same { s.stops_recess() }; return }
-    }
-    // A line covers its whole row, or what sinks would show in the gaps between cards.
-    let holes: Vec<ui.Rect> = if lifts { [] } else { [one.row for one in s.places] }
-    if s.over.w > 0.0 && s.over.h > 0.0 { holes.push(ui.Rect { x: s.over.x - NEAR, y: s.over.y - NEAR, w: s.over.w + 2.0 * NEAR, h: s.over.h + 2.0 * NEAR }) }
-    let rows: Vec<Backing> = if s.view is .Some(view) && !s.is_covered { backings(lines, view, holes) } else { [] }
-    if rows.is_empty() { return s.stops_recess() }
-    s.recess = .Some(Recess { lifts, rows })
-    s.is_moving = true
-}
-
-priv fn Home.stops_recess(mut s: Home) {
-    s.waits = .None
-    s.recess = .None
-    if std.mem.replace(mut s.is_moving, false) { s.recess = .Some(Recess {}) }
 }
 
 fn Home.stops_clear(mut s: Home) {
@@ -173,6 +96,5 @@ fn Home.stops_clear(mut s: Home) {
 
 /// Home isn't on screen, or stands elsewhere than what moves on it. Of one that has ended the native side has nothing left to end.
 fn Home.stops(mut s: Home) {
-    s.stops_recess()
     s.stops_clear()
 }

@@ -907,24 +907,23 @@ test "creating a card from the bar closes it once done across typed and voice fl
     assert edited.s.is_open() && edited.s.text() == "open reviews"
 }
 
-test "voice catch me up speaks the away journal digest and switches to Catch-Up Mode with the requested window and board" {
+test "voice catch me up speaks the away journal digest without switching screens" {
     let a = seated()
     a.s.take(.Journal, .Own(.Journal(samples.flow().journal)))
     a.s.known.away_since = .Some(base.Moment { ms: NOW.ms - 2 * 3_600_000 })
 
-    // Default "catch me up" speaks merged/proved/failure/needs counts AND emits Go(.CatchUp { SinceLeft, None }).
+    // Default "catch me up" speaks merged/proved/failure/needs counts directly in the bar.
     let did = a.does(.Voice(.Heard("catch me up")))
-    assert !a.s.is_open()
-    assert did.places == [.CatchUp { range: .SinceLeft, board: .None }]
+    assert did.places.is_empty()
     assert did.aloud.len() == 1 && did.aloud[0].0.contains("1 merged") && did.aloud[0].0.contains("1 proved") && did.aloud[0].0.contains("failure") && did.aloud[0].0.contains("need you")
 
-    // Window & board scoping: "what shipped today on Harbour" routes to Catch-Up(Today, pier).
+    // Window & board scoping: "what shipped today on Harbour" scopes its spoken answer to Today on Harbour.
     let scoped = a.does(.Voice(.Heard("what shipped today on Harbour")))
-    assert scoped.places == [.CatchUp { range: .Today, board: .Some(samples.pier()) }]
+    assert scoped.places.is_empty()
     assert scoped.aloud.len() == 1 && scoped.aloud[0].0.starts_with("Today on Harbour:")
 
-    // "catch me up since yesterday" routes to Catch-Up(Yesterday, None).
+    // "catch me up since yesterday" scopes its spoken answer to Since yesterday.
     let yest = a.does(.Voice(.Heard("catch me up since yesterday")))
-    assert yest.places == [.CatchUp { range: .Yesterday, board: .None }]
+    assert yest.places.is_empty()
     assert yest.aloud.len() == 1 && yest.aloud[0].0.starts_with("Since yesterday:")
 }

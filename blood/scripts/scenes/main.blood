@@ -22,7 +22,7 @@ priv const SCENES: [(Scene, str, str); 19] = [
     (.Worktrees, "worktrees", "The worktrees that agents left, to tick and remove"),
     (.Missions, "missions", "A plan to approve, a build that waits and a proposal, as they stand over the chat"),
     (.Canvases, "canvases", "A board's canvases as a list and one of them open, with their menus and sheets"),
-    (.Home, "home", "Three hours of work to catch up on; the Home menu has its other states"),
+    (.Home, "home", "Needs-You triage workspace; the Home menu has its other states"),
     (.Work, "work", "Work, with the plan of a mission that waits for its approval"),
     (.Reviews, "reviews", "Reviews, with a pull request open and the chat beside it"),
     (.Command, "command", "The Command Bar with a message to confirm, and as it rests"),
@@ -107,7 +107,7 @@ pub struct Scenes {
 }
 
 pub fn Scenes.new(scene: Option<Scene>, move cols: Vec<board.Column>, picks: bool) -> Scenes {
-    let s = Scenes { theme: kit.Theme.new(.Dark), scene: .None, board: board_of(move cols), sidebar: SidebarScene.alone(), both: Both.new(), bridge: BridgeScene.new(), missions: MissionsScene.new(), canvases: CanvasesScene.new(), home: HomeScene.new(.CatchUp), picks }
+    let s = Scenes { theme: kit.Theme.new(.Dark), scene: .None, board: board_of(move cols), sidebar: SidebarScene.alone(), both: Both.new(), bridge: BridgeScene.new(), missions: MissionsScene.new(), canvases: CanvasesScene.new(), home: HomeScene.new(.Triage), picks }
     s.show(scene)
     s
 }
