@@ -20,8 +20,6 @@ namespace screens.command
     Live(base.Id<base.of.Card>, str)
     /// `.None` is the list of them.
     Reviews(Option<data.BarePrKey>)
-    /// Live multi-board agent topology graph.
-    Graph
     /// Workshop view (read-only switch; never boots a world).
     Workshop
     /// What Clawban knows about a project.
@@ -219,7 +217,6 @@ priv fn places() -> Vec<Target> {
         Target { title: "Catch-Up", about: "What shipped, moved, or failed while you were away", icon: "clock.arrow.circlepath", words: "catch up recap away digest", leads: .Place(.CatchUp {}) }
         Target { title: "Work", about: "Every task and mission", shortcut: "⌘2", icon: "list.bullet", words: "tasks missions", leads: .Place(.Work(.All)) }
         Target { title: "Reviews", about: "Pull requests", shortcut: "⌘3", icon: "arrow.triangle.pull", words: "prs", leads: .Place(.Reviews(.None)) }
-        Target { title: "Graph", about: "Live agent topology across boards", shortcut: "⌘4", icon: "point.3.connected.trianglepath.dotted", words: "topology agents fleet tree", leads: .Place(.Graph) }
         Target { title: "Workshop", about: "Live apps and World Graph", icon: "play.rectangle", words: "world graph live", leads: .Place(.Workshop) }
         Target { title: "Settings", about: "How Clawban works and looks", icon: "gearshape", words: "preferences", leads: .Place(.Setting("")) }
         Target { title: "Replay Tour", about: "Four beats, one minute", icon: "play.circle", words: "getting started tutorial help", leads: .Place(.Tour) }
@@ -399,10 +396,6 @@ fn Known.describe_opened(k: Known, place: FlowPlace, target_title: str = "") -> 
                 }
             }
             "Opened pull request #${key.number}."
-        }
-        .Graph => {
-            let active = [true for row in k.cards() if row.agent is .Some(st) && st.is_active()].len()
-            if active > 0 { "Opened Graph — ${kit.counted(active, "agent")} active." } else { "Opened Graph." }
         }
         .Workshop => "Opened Workshop."
         .Memory(board) => {

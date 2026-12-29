@@ -343,10 +343,10 @@ fn Mac.make(mut a: Mac, on_board: bool, project: str, mut cmds: ui.Cmds<Msg>, co
     if why != "" { a.show(kit.Toast { mood: .Info, title: why.clone(), key: "later" }, mut cmds) }
 }
 
-/// Opens New Session for a chosen board and column, prefilled with `prompt`, from the Clawban bar and from Graph.
+/// Opens New Session for a chosen board and column, prefilled with `prompt`, from the Clawban bar and from Home's embedded graph.
 fn Mac.make_session_for(mut a: Mac, board: base.Id<base.of.Board>, column: Option<base.Id<base.of.Column>>, prompt: str, mut cmds: ui.Cmds<Msg>) {
     a.window.finds.close()
-    let page: Option<data.BoardPage> = if a.window.page is .Some((on, _)) && on.board.id == board { .Some(on.clone()) } else if a.window.command.bar.known.pages.find({ p => p.board.id == board }) is .Some(known) { .Some(known.clone()) } else if a.window.graph.screen.board_page(board) is .Some(gp) { .Some(gp) } else { a.window.home.graph.board_page(board) }
+    let page: Option<data.BoardPage> = if a.window.page is .Some((on, _)) && on.board.id == board { .Some(on.clone()) } else if a.window.command.bar.known.pages.find({ p => p.board.id == board }) is .Some(known) { .Some(known.clone()) } else { a.window.home.graph.board_page(board) }
     let why = a.window.new_session_on(page, column, a.theme, prompt)
     if why != "" { a.show(kit.Toast { mood: .Info, title: why.clone(), key: "later" }, mut cmds) }
 }

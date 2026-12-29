@@ -687,16 +687,6 @@ test "Haiku assistant fallback triggers on typed Return when nothing matched, ne
     assert b.does(.AskAssist).assists.is_empty() && b.says().contains(NO_SECRETS)
 }
 
-test "Graph is reachable from the command bar by name and topology keywords" {
-    for words in ["graph", "go to graph", "topology", "fleet"] {
-        let a = seated()
-        let _ = a.does(.Open { text: words.clone() })
-        a.looks(words)
-        let did = a.enter()
-        assert did.places == [.Graph]
-    }
-}
-
 test "Hex conflict hint pill shows in the voice bar and open bar, and 1-click switch clears it" {
     let a = seated()
     a.s.hex_conflict = true
@@ -723,9 +713,6 @@ test "spoken navigation confirms what opened with live details, and multiple or 
 
     let home = a.does(.Voice(.Heard("open home")))
     assert home.places == [.Home] && home.aloud == [("Opened Home — 4 items need you.", false)]
-
-    let graph = a.does(.Voice(.Heard("open graph")))
-    assert graph.places == [.Graph] && graph.aloud == [("Opened Graph — 1 agent active.", false)]
 
     let board = a.does(.Voice(.Heard("open harbour")))
     assert board.places == [.Project(samples.pier())] && board.aloud == [("Opened Harbour — 2 items waiting, 3 open.", false)]
