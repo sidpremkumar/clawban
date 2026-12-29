@@ -448,6 +448,7 @@ fn WorkshopHere.find_active_world(ws: WorkshopHere, repo: str, worktree: str, br
 /// Takes over a card whose branch is known. Returns what to tell the user when Compare can't open yet.
 fn Window.launch_resolved_take_over(mut w: Window, t: TakeOverTarget) -> Option<kit.Toast> {
     let missing = ""
+    let compare_actions: Vec<kit.ToastAction> = []
     let name = screens.workshop.short_repo_name(t.repo)
     if w.workshop.return_ctx.origin is .Card { board_id, board_name, card_id, .. } {
         let bn = board_name.clone()
@@ -467,6 +468,7 @@ fn Window.launch_resolved_take_over(mut w: Window, t: TakeOverTarget) -> Option<
                     w.workshop.screen.on(.OpenMultiverse { worlds: [(bw.id.text(), bw.branch.clone(), bw.url.clone(), bw.auth_token.clone()), (existing.id.text(), existing.branch.clone(), existing.url.clone(), existing.auth_token.clone())] }, mut cmds)
                 } else {
                     missing = "Compare needs ${if base_br.is_empty() { "the base branch" } else { "'$base_br'" }} of $name live too. Boot it from Open repository, then compare again."
+                    compare_actions = [toast_open_workshop_repo()]
                 }
             }
         } else {
@@ -484,7 +486,7 @@ fn Window.launch_resolved_take_over(mut w: Window, t: TakeOverTarget) -> Option<
     w.asked += 1
     if missing.is_empty() { return .None }
     w.workshop.screen.url_error = missing.clone()
-    .Some(kit.Toast { mood: .Info, title: "Compare isn't ready yet", detail: missing })
+    .Some(kit.Toast { mood: .Info, title: "Compare isn't ready yet", detail: missing, actions: compare_actions })
 }
 
 /// The World of a card is always this one.
@@ -516,7 +518,7 @@ fn Window.finish_take_over(mut w: Window, page: data.CardPage) -> Option<kit.Toa
     if repo.is_empty() {
         let msg = "Cannot Take Over \"${page.card.title}\": neither the card nor its board has a repository configured."
         w.workshop.screen.url_error = msg.clone()
-        return .Some(kit.Toast { mood: .Warning, title: "No repository configured", detail: msg })
+        return .Some(kit.Toast { mood: .Warning, title: "No repository configured", detail: msg, actions: [toast_board_settings(page.card.board_id)] })
     }
     let agent_wt: str = if page.card.agent is .Some(a) && a.value.worktree_path is .Some(p) && !p.trim().is_empty() { p.trim().clone() } else { "" }
     let worktree: str = if !agent_wt.is_empty() { agent_wt.clone() } else { repo.clone() }
@@ -530,7 +532,7 @@ fn Window.finish_take_over(mut w: Window, page: data.CardPage) -> Option<kit.Toa
         }
         let msg = "Cannot Take Over \"${page.card.title}\": this card has no agent branch or PR head ref yet. Start an agent or open a branch from Clawban (⌘K)."
         w.workshop.screen.url_error = msg.clone()
-        return .Some(kit.Toast { mood: .Warning, title: "Card has no branch yet", detail: msg })
+        return .Some(kit.Toast { mood: .Warning, title: "Card has no branch yet", detail: msg, actions: [toast_open_card(page.card.id)] })
     }
     w.launch_resolved_take_over(TakeOverTarget { id, repo, worktree, branch, title: page.card.title.clone(), compare_base })
 }

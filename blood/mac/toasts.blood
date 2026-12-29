@@ -1,0 +1,134 @@
+/// Actionable toast helpers and dispatch: warning, error, and blocking toasts offer a direct 1-click next step so
+/// the user never hits a dead end or has to hunt through the app to recover.
+namespace mac
+
+priv const TOAST_BOARD_SETTINGS: str = "toast:board-settings:"
+priv const TOAST_OPEN_CARD: str = "toast:open-card:"
+priv const TOAST_OPEN_BOARD: str = "toast:open-board:"
+priv const TOAST_OPEN_SETTINGS: str = "toast:open-settings:"
+priv const TOAST_OPEN_WORKSHOP_REPO: str = "toast:open-workshop-repo"
+priv const TOAST_OPEN_BAR: str = "toast:open-bar"
+priv const TOAST_NEW_PROJECT: str = "toast:new-project"
+priv const TOAST_SHOW_SWEEP: str = "toast:show-sweep"
+priv const TOAST_RETRY_CAUGHT_UP: str = "toast:retry-caught-up"
+priv const TOAST_RECONNECT: str = "toast:reconnect"
+priv const TOAST_GO_HOME: str = "toast:go-home"
+
+fn toast_board_settings(board: base.Id<base.of.Board>, label: str = "Board Settings") -> kit.ToastAction {
+    kit.ToastAction { name: "$TOAST_BOARD_SETTINGS${board.text()}", label: label.clone() }
+}
+
+fn toast_open_card(card: base.Id<base.of.Card>, label: str = "Open Card") -> kit.ToastAction {
+    kit.ToastAction { name: "$TOAST_OPEN_CARD${card.text()}", label: label.clone() }
+}
+
+fn toast_open_board(board: base.Id<base.of.Board>, label: str) -> kit.ToastAction {
+    kit.ToastAction { name: "$TOAST_OPEN_BOARD${board.text()}", label: label.clone() }
+}
+
+fn toast_open_settings(section: str = "", label: str = "Open Settings") -> kit.ToastAction {
+    kit.ToastAction { name: "$TOAST_OPEN_SETTINGS$section", label: label.clone() }
+}
+
+fn toast_open_workshop_repo(label: str = "Open Repository") -> kit.ToastAction {
+    kit.ToastAction { name: TOAST_OPEN_WORKSHOP_REPO, label: label.clone() }
+}
+
+fn toast_open_bar(label: str = "Pick a board") -> kit.ToastAction {
+    kit.ToastAction { name: TOAST_OPEN_BAR, label: label.clone() }
+}
+
+fn toast_new_project(label: str = "New Project") -> kit.ToastAction {
+    kit.ToastAction { name: TOAST_NEW_PROJECT, label: label.clone() }
+}
+
+fn toast_show_sweep(label: str = "Show progress") -> kit.ToastAction {
+    kit.ToastAction { name: TOAST_SHOW_SWEEP, label: label.clone() }
+}
+
+fn toast_retry_caught_up(label: str = "Try again") -> kit.ToastAction {
+    kit.ToastAction { name: TOAST_RETRY_CAUGHT_UP, label: label.clone() }
+}
+
+fn toast_reconnect(label: str = "Reconnect") -> kit.ToastAction {
+    kit.ToastAction { name: TOAST_RECONNECT, label: label.clone() }
+}
+
+fn toast_go_home(label: str = "Go Home") -> kit.ToastAction {
+    kit.ToastAction { name: TOAST_GO_HOME, label: label.clone() }
+}
+
+/// "Open a board first." with an immediate 1-click next step based on the user's existing boards.
+fn Mac.open_board_first_toast(a: Mac) -> kit.Toast {
+    let open: Vec<data.BoardRow> = [b.clone() for b in a.window.boards.boards if !b.completed && b.review.is_none()]
+    let action: kit.ToastAction = if open.is_empty() {
+        toast_new_project()
+    } else if open.len() == 1 {
+        toast_open_board(open[0].id, "Open ${open[0].name}")
+    } else {
+        toast_open_bar()
+    }
+    kit.Toast { mood: .Info, title: "Open a board first.", actions: [action], key: "later" }
+}
+
+/// Toast shown when Home's "Caught up" mark fails: reconnects if offline, otherwise retries immediately.
+fn Mac.unseen_toast(a: Mac, why: str) -> kit.Toast {
+    let action = if a.window.stand is .Apart { .. } { toast_reconnect() } else { toast_retry_caught_up() }
+    kit.Toast { mood: .Error, title: "Nothing was marked as seen", detail: why.clone(), actions: [action], key: CAUGHT_UP }
+}
+
+priv fn after_prefix(name: str, prefix: str) -> Option<str> {
+    if !name.starts_with(prefix) { return .None }
+    let start = name.floor_char_boundary(std.num.min(prefix.len(), name.len()))
+    .Some(name[start..].clone())
+}
+
+/// Runs the recovery action attached to a toast button.
+fn Mac.act_toast(mut a: Mac, name: str, mut cmds: ui.Cmds<Msg>) {
+    if after_prefix(name, TOAST_BOARD_SETTINGS) is .Some(raw) {
+        if base.Id.parse<base.of.Board>(raw) is .Some(bid) {
+            a.leave_prefs(mut cmds)
+            a.window.board_prefs.to = .Some(bid)
+        }
+        return
+    }
+    if after_prefix(name, TOAST_OPEN_CARD) is .Some(raw) {
+        if base.Id.parse<base.of.Card>(raw) is .Some(cid) {
+            a.window.board_prefs.give_way()
+            a.leave_prefs(mut cmds)
+            a.window.heads(.Some(.Card(cid)))
+        }
+        return
+    }
+    if after_prefix(name, TOAST_OPEN_BOARD) is .Some(raw) {
+        if base.Id.parse<base.of.Board>(raw) is .Some(bid) {
+            a.window.board_prefs.give_way()
+            a.leave_prefs(mut cmds)
+            a.window.heads(.Some(.Board(bid)))
+        }
+        return
+    }
+    if after_prefix(name, TOAST_OPEN_SETTINGS) is .Some(section) {
+        a.window.prefs.to = .Some(section)
+        return
+    }
+    if name == TOAST_OPEN_WORKSHOP_REPO {
+        a.ensure_workshop_route(false)
+        a.on_workshop(.OpenTransient { what: .Address }, mut cmds)
+    } else if name == TOAST_OPEN_BAR {
+        a.open_bar(mut cmds)
+    } else if name == TOAST_NEW_PROJECT {
+        a.make(true, "", mut cmds)
+    } else if name == TOAST_SHOW_SWEEP {
+        if !a.window.board_prefs.sweep.is_empty() { a.window.board_prefs.sweep_hidden = false }
+    } else if name == TOAST_RETRY_CAUGHT_UP {
+        a.on_home(.CaughtUp, mut cmds)
+    } else if name == TOAST_RECONNECT {
+        a.window.stand = .Starting
+        a.window.orders.push(.Again)
+    } else if name == TOAST_GO_HOME {
+        a.window.board_prefs.give_way()
+        a.leave_prefs(mut cmds)
+        a.goes(.Home, mut cmds)
+    }
+}
