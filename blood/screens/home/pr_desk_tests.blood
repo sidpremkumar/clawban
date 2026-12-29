@@ -121,7 +121,7 @@ test "parse_diff_patch parses unified hunks accurately and precomputes long-line
     assert parsed[1].kind == .Same { old: 10, new: 10 } && parsed[1].text == "context"
     assert parsed[2].kind == .Removed { old: 11 } && parsed[2].text == "old line"
     assert parsed[3].kind == .Added { new: 11 } && parsed[3].text == "new line"
-    assert parsed[4].kind == .Added { new: 12 } && !parsed[4].shown.is_empty() && parsed[4].display().contains("+120 chars")
+    assert parsed[4].kind == .Added { new: 12 } && !parsed[4].shown.is_empty() && parsed[4].display().contains("120 more letters")
     assert parsed[5].kind == .Note
 }
 
@@ -149,9 +149,10 @@ test "inline virtualized PR diff viewer supports lazy parsing, auto-folding huge
     assert a.s.diff.shut.contains("src/dialog.blood")
     assert a.says().contains("src/huge.blood") && a.says().contains("3 files")
 
-    // Unfolding the second file lazily parses it and includes its diff lines.
+    // Unfolding the second file lazily parses and syntax-highlights it, and includes its diff lines.
     let _ = a.does(.DiffToggleFile { file: 1 })
     assert a.s.diff.parsed[1] && a.s.diff.lines[1].len() == 4
+    assert a.s.diff.highlights[1].len() == 4 && a.s.diff.highlights[1][1].any({ r => r.tone == .Purple }) && a.s.diff.highlights[1][1].any({ r => r.tone == .Blue })
 
     // Filtering by "dialog" narrows spots strictly to src/dialog.blood and shows its lines.
     let _ = a.does(.DiffFilter { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "dialog" } } })

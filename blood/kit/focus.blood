@@ -12,3 +12,9 @@ pub fn has_in<Msg>(w: ui.Scene<Msg>, view_id: ui.Id, id: ui.Id) -> bool {
     let (.Some(all), .Some(at)) = (decl.find(view_id), decl.find(id)) else { return false }
     at.to_u64() > all.to_u64() && at.to_u64() < decl.end[all.to_u64()].to_u64()
 }
+
+/// The laid-out width of `view_id`, or `0.0` when it isn't on screen yet.
+pub fn box_width<Msg>(w: ui.Scene<Msg>, view_id: ui.Id) -> f32 {
+    let .Some(at) = w.slab.v.decl.find(view_id) else { return 0.0 }
+    w.slab.laid.target[at.to_u64()].w
+}

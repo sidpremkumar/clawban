@@ -1,0 +1,142 @@
+/// Draws a syntax-highlighted monospace code line in a `ui.View`, wrapping long lines cleanly across visual rows.
+namespace kit.code
+
+/// Draws `text` with syntax `runs`. Falls back to a single `v.text_box` when the line has zero or one uniform run,
+/// draws a single `v.row` when it fits within `room`, and wraps runs across stacked rows when it exceeds `room`.
+pub fn draw_line<Msg>(mut v: ui.View<Msg>, key: str, text: str, runs: [Run], fallback: kit.Tone, room: f32, t: kit.Theme) {
+    if text.is_empty() || runs.is_empty() {
+        v.text_box(key, text, .Fill, .Hug, t.words(mut v, .Mono, fallback))
+        return
+    }
+    if runs.len() == 1 && runs[0].start == 0 && runs[0].end.to_u64() == text.len() {
+        v.text_box(key, text, .Fill, .Hug, t.words(mut v, .Mono, runs[0].tone))
+        return
+    }
+    let font = t.font(.Mono)
+    let total = if room > 0.0 { v.measure_text(text, font) } else { 0.0 }
+    if room <= 0.0 || total <= room {
+        v.row(key, ui.Box { w: .Fill, h: .Hug }) { mut v => draw_row_runs(mut v, text, runs, t) }
+        return
+    }
+    let char_w = std.num.max(v.measure_text("M", font), 1.0)
+    let wrapped = wrap_runs(text, runs, room, char_w, { piece => v.measure_text(piece, font) })
+    if wrapped.len() <= 1 {
+        let row: [Run] = if wrapped.len() == 1 { wrapped[0].view_of() } else { runs }
+        v.row(key, ui.Box { w: .Fill, h: .Hug }) { mut v => draw_row_runs(mut v, text, row, t) }
+        return
+    }
+    v.col(key, ui.Box { w: .Fill, h: .Hug }) { mut v =>
+        for r in 0..wrapped.len() {
+            v.row_at("r", r, ui.Box { w: .Fill, h: .Hug }) { mut v => draw_row_runs(mut v, text, wrapped[r].view_of(), t) }
+        }
+    }
+}
+
+priv fn draw_row_runs<Msg>(mut v: ui.View<Msg>, text: str, runs: [Run], t: kit.Theme) {
+    for j in 0..runs.len() {
+        let run = runs[j]
+        let a = text.floor_char_boundary(std.num.min(run.start.to_u64(), text.len()))
+        let b = text.floor_char_boundary(std.num.min(run.end.to_u64(), text.len()))
+        if a >= b { continue }
+        v.text("s-$j", text[a..b], t.words(mut v, .Mono, run.tone))
+    }
+}
+
+/// Splits `runs` into visual lines each fitting within `room` points, breaking long runs cleanly at spaces or char boundaries.
+pub fn wrap_runs(text: str, runs: [Run], room: f32, char_w: f32, measure: |str| -> f32) -> Vec<Vec<Run>> {
+    if text.is_empty() || runs.is_empty() || room <= 0.0 {
+        return [runs.to_vec()]
+    }
+    let lines: Vec<Vec<Run>> = []
+    let cur: Vec<Run> = []
+    let used: f32 = 0.0
+    for run in runs {
+        let pos = text.floor_char_boundary(std.num.min(run.start.to_u64(), text.len()))
+        let end = text.floor_char_boundary(std.num.min(run.end.to_u64(), text.len()))
+        while pos < end {
+            let piece = text[pos..end].clone()
+            let w = measure(piece)
+            if used + w <= room {
+                cur.push(Run { start: pos.to_u32(), end: end.to_u32(), tone: run.tone })
+                used += w
+                break
+            }
+            // If the current row already has content and this whole run fits cleanly on a fresh row, wrap before it.
+            if !cur.is_empty() && w <= room {
+                lines.push(std.mem.replace(mut cur, []))
+                used = 0.0
+                continue
+            }
+            let avail = std.num.max(room - used, 0.0)
+            let cut = fit_prefix(text, pos, end, avail, char_w, cur.is_empty(), measure)
+            if cut <= pos {
+                if !cur.is_empty() {
+                    lines.push(std.mem.replace(mut cur, []))
+                    used = 0.0
+                    continue
+                }
+                cut = next_char_end(text, pos, end)
+            }
+            cur.push(Run { start: pos.to_u32(), end: cut.to_u32(), tone: run.tone })
+            lines.push(std.mem.replace(mut cur, []))
+            used = 0.0
+            pos = cut
+        }
+    }
+    if !cur.is_empty() { lines.push(cur) }
+    if lines.is_empty() { lines.push([]) }
+    lines
+}
+
+/// Finds the largest UTF-8 char boundary in `[pos, end]` whose measured width fits in `avail`, preferring a space break
+/// when one falls in the latter half of the fitted slice.
+priv fn fit_prefix(text: str, pos: u64, end: u64, avail: f32, char_w: f32, force_one: bool, measure: |str| -> f32) -> u64 {
+    if avail < char_w * 0.5 && !force_one { return pos }
+    let est_chars = std.num.max((avail / std.num.max(char_w, 1.0)).floor().to_u64(), 1)
+    let cut = advance_chars(text, pos, end, est_chars)
+    // Shrink if wider than `avail`.
+    while cut > pos && measure(text[pos..cut].clone()) > avail {
+        let prev = prev_char_start(text, pos, cut)
+        if prev == pos && force_one { break }
+        cut = prev
+    }
+    // Grow while the next character still fits.
+    while cut < end {
+        let next = next_char_end(text, cut, end)
+        if measure(text[pos..next].clone()) > avail { break }
+        cut = next
+    }
+    if cut <= pos { return if force_one { next_char_end(text, pos, end) } else { pos } }
+    if cut >= end { return end }
+    // Prefer breaking right after a space in the second half of the slice for cleaner reading.
+    let half = pos + (cut - pos) / 2
+    let scan = cut
+    while scan > half {
+        let prev = prev_char_start(text, pos, scan)
+        if text.byte(prev) == ' ' { return scan }
+        scan = prev
+    }
+    cut
+}
+
+priv fn advance_chars(text: str, from: u64, end: u64, count: u64) -> u64 {
+    let at = from
+    let n: u64 = 0
+    while at < end && n < count {
+        at = next_char_end(text, at, end)
+        n += 1
+    }
+    at
+}
+
+priv fn next_char_end(text: str, at: u64, end: u64) -> u64 {
+    if at >= end { return end }
+    let step = std.text.decode_char(text, at).len
+    std.num.min(at + std.num.max(step, 1), end)
+}
+
+priv fn prev_char_start(text: str, floor: u64, at: u64) -> u64 {
+    if at <= floor { return floor }
+    let prev = std.text.char_start_before(text, at)
+    if prev < floor { floor } else { prev }
+}

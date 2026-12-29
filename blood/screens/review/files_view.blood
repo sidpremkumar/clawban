@@ -102,15 +102,15 @@ priv fn draw_nothing(mut v: ui.View<PageIn>, s: PullScreen, i: u64, file: data.P
 }
 
 /// "added line 12: let x = 1"
-fn spoken_line(line: DiffLine) -> str {
+fn spoken_line(line: kit.code.DiffLine) -> str {
     match line.kind { .Added { new } => "added line $new: ${line.text}", .Removed { old } => "removed line $old: ${line.text}", .Same { new, .. } => "line $new: ${line.text}", .Part | .Note => line.text.clone() }
 }
 
 /// The one that the keyboard is on is pressed for a comment. The others are only words: whatever takes a press is a stop for Tab.
 priv fn draw_diff_line(mut v: ui.View<PageIn>, s: PullScreen, file: u64, at: u64, t: kit.Theme) {
-    let raw: view DiffLine = s.files.lines[file][at]
+    let raw: view kit.code.DiffLine = s.files.lines[file][at]
     let display = raw.display()
-    let line = DiffLine { kind: raw.kind, text: display.clone() }
+    let line = kit.code.DiffLine { kind: raw.kind, text: display.clone() }
     let (is_on, is_lit) = if s.files.cursor is .Some(c) && c.file == file { (c.at == at, at >= std.num.min(c.from, c.at) && at <= std.num.max(c.from, c.at)) } else { (false, false) }
     let (sign, tone, fill): (str, kit.Tone, Option<ui.Color>) = match line.kind {
         .Added { .. } => ("+", .Green, .Some(t.laid(t.shade(.Green), 0.14))), .Removed { .. } => ("−", .Red, .Some(t.laid(t.shade(.Red), 0.14)))
@@ -118,6 +118,20 @@ priv fn draw_diff_line(mut v: ui.View<PageIn>, s: PullScreen, file: u64, at: u64
     }
     let (old, new): (Option<u32>, Option<u32>) = match line.kind { .Same { old, new } => (.Some(old), .Some(new)), .Added { new } => (.None, .Some(new)), .Removed { old } => (.Some(old), .None), .Part | .Note => (.None, .None) }
     if is_lit { fill = .Some(t.laid(t.shade(.Accent), 0.2)) }
+    let pane_w = if s.files.list_width > 0.0 {
+        s.files.list_width
+    } else if s.width > 0.0 {
+        if s.is_stacked() { s.width } else { std.num.max(s.width - TREE_WIDE, 0.0) }
+    } else {
+        0.0
+    }
+    let gutter = 2.0 * t.scaled(NUMBER) + t.scaled(20.0) + 24.0
+    let room = if pane_w > gutter + 40.0 { pane_w - gutter } else { 0.0 }
+    let runs: [kit.code.Run] = if file < s.files.highlights.len() && at < s.files.highlights[file].len() {
+        s.files.highlights[file][at].view_of()
+    } else {
+        []
+    }
     v.stack("line", ui.Box { style: v.style(ui.Style { bg: fill }) }) { mut v =>
         if is_on {
             kit.pressable(mut v, spoken_line(line), kit.RowLook {}, t, .OnLines)
@@ -132,8 +146,9 @@ priv fn draw_diff_line(mut v: ui.View<PageIn>, s: PullScreen, file: u64, at: u64
                 v.row(name, ui.Box { w: kit.pt(t.scaled(NUMBER)), justify: .End }) { mut v => v.text("n", if number is .Some(n) { "$n" } else { "" }, t.words(mut v, .Mono, .TextFaint)) }
             }
             v.row("sign", ui.Box { w: kit.pt(t.scaled(20.0)), justify: .Center }) { mut v => if is_on { kit.symbol(mut v, "write", "plus.bubble", t.icon(.Micro), t.color(.Accent)) } else { v.text("s", sign, t.words(mut v, .Mono, tone)) } }
-            let shown_text = if display.contains("\t") { display.replace("\t", "    ") } else { display }
-            v.text_box("text", shown_text, .Fill, .Hug, t.words(mut v, .Mono, match line.kind { .Part => .Blue, .Note => .TextFaint, _ => .Text }))
+            let shown_text = raw.expanded_display()
+            let fallback: kit.Tone = match line.kind { .Part => .Blue, .Note => .TextFaint, _ => .Text }
+            kit.code.draw_line(mut v, "text", shown_text, runs, fallback, room, t)
         }
     }
 }

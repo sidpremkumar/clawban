@@ -1454,6 +1454,11 @@ pub fn Home.measured<Msg>(mut s: Home, w: ui.Scene<Msg>) -> bool {
     if split && !s.shows_going() {
         if s.shows_pr_diff() {
             if s.diff.list.measured(w, s.diff_list_id()) { again = true }
+            let diff_w = kit.box_width(w, s.diff_list_id())
+            if diff_w > 0.0 && std.f32.abs(diff_w - s.diff.list_width) > 1.0 {
+                s.diff.list_width = diff_w
+                again = true
+            }
         } else if s.pane.measured(w, s.pane_id()) {
             again = true
         }

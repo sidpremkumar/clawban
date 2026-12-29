@@ -150,8 +150,8 @@ pub fn PullScreen.take(mut s: PullScreen, page: data.Page) {
     s.checks_merge(all)
     s.checks_submit(all)
     let held = s.holds()
-    let around: Vec<Vec<DiffLine>> = [s.around(one.on) for one in s.acts.pending]
-    let writes: Vec<DiffLine> = if s.acts.lines is .Some(on) { s.around(on) } else { [] }
+    let around: Vec<Vec<kit.code.DiffLine>> = [s.around(one.on) for one in s.acts.pending]
+    let writes: Vec<kit.code.DiffLine> = if s.acts.lines is .Some(on) { s.around(on) } else { [] }
     s.known = .Some(all.clone())
     s.checks = []
     for end in [data.CheckEnd.Failed, .Pending, .Passed, .Skipped] {
@@ -339,6 +339,11 @@ pub fn PullScreen.measured<Msg>(mut s: PullScreen, w: ui.Scene<Msg>) -> bool {
     let is_new = s.finds_keys(w)
     if s.tab is .Talk { let again = s.list.measured(w, s.at.child("body").child("list")) || is_new; return s.people.is_open && s.people.finder.measured(w) || again }
     let again = s.files.list.measured(w, s.diffs_id()) || is_new
+    let diffs_w = kit.box_width(w, s.diffs_id())
+    if diffs_w > 0.0 && std.f32.abs(diffs_w - s.files.list_width) > 1.0 {
+        s.files.list_width = diffs_w
+        again = true
+    }
     s.files.tree.measured(w) || again
 }
 fn PullScreen.diffs_id(s: PullScreen) -> ui.Id { s.at.child("body").child("diffs").child("list") }
