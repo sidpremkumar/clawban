@@ -53,11 +53,14 @@ static void looks(void) {
     // Tone.Spark = 34, Tone.Live = 35.
     ForgeLook rest_dark = forge_pose(CEREMONY, 0, false, 34, true, 120, FORGE_REACH, 2);
     ForgeLook start_dark = forge_pose(0.01, 0, false, 34, true, 120, FORGE_REACH, 2);
+    ForgeLook clamp_dark = forge_pose(0.24, 0, false, 34, true, 120, FORGE_REACH, 2);
     ForgeLook mid_dark  = forge_pose(0.32, 0, false, 34, true, 120, FORGE_REACH, 2);
     ForgeLook rest_live = forge_pose(CEREMONY, 1.2, true, 35, true, 120, FORGE_REACH, 2);
     ForgeLook rest_light = forge_pose(CEREMONY, 0, false, 34, false, 120, FORGE_REACH, 2);
 
     see(start_dark.disc_scale < 0.95f && fabsf(rest_dark.disc_scale - 1.0f) < 0.001f, @"ceremony scales the glass disc inside Metal and settles at 1.0");
+    see(start_dark.claw_y > 0.05f && start_dark.claw_spread > 0.2f && clamp_dark.claw_spread < 0.0f && fabsf(rest_dark.claw_y) < 0.001f && fabsf(rest_dark.claw_spread) < 0.001f, @"claw drops with open prongs, clamps the kanban core, and settles cleanly to rest");
+    see(clamp_dark.visor_bloom > rest_dark.visor_bloom + 0.5f && fabsf(rest_dark.block_scale - 1.0f) < 0.001f, @"claw visor flashes on clamp ignition and kanban tile settles to scale 1.0");
 
     NSData *a = drawn(rest_dark, SIDE);
     NSData *b = drawn(mid_dark, SIDE);
@@ -66,9 +69,9 @@ static void looks(void) {
 
     const Pixel *pa = a.bytes;
     int center = (SIDE / 2) * SIDE + (SIDE / 2);
-    see(pa[center].a > 200, @"resting Forge Mark draws a solid core in the middle");
+    see(pa[center].a > 200, @"resting Forge Mark draws a solid disc in the middle");
     see(pa[0].a == 0 && pa[SIDE - 1].a == 0, @"corners outside the reach margin stay clean and unclipped");
-    see(differ(a, b) > 500, @"mid-ceremony frame differs visibly from rest (shockwave, sparks, sheen)");
+    see(differ(a, b) > 500, @"mid-ceremony frame differs visibly from rest (claw clamp, shockwave, sparks, sheen)");
     see(differ(a, c) > 80, @"live Forge Mark glows differently from idle rest");
     see(differ(a, d) > 1000, @"light and dark optical plates render distinct palettes");
 }

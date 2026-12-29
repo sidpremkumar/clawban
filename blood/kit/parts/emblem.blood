@@ -14,9 +14,9 @@ pub fn emblem<Msg>(mut v: ui.View<Msg>, key: str, side: f32, ink: ui.Color) {
     v.decorative()
 }
 
-/// Two rings round a peak, for a page with nothing on it. The middle is vermilion only while something is `live`.
+/// Two rings round Clawban's crane claw and cradled kanban core, for cleared and empty pages. The visor and core glow vermilion only while something is `live`.
 /// On Mac with Effects enabled, rendered optically in Metal (`shell/native/forge.m`); when `pulse > 0` advances,
-/// plays the optical ring-sweep, chromatic shockwave and spark-burst ceremony once before resting.
+/// the claw drops on its hoist, clamps the core, and plays the optical ring-sweep, chromatic shockwave and spark-burst ceremony once before resting.
 pub fn forge_mark<Msg>(mut v: ui.View<Msg>, key: str, side: f32, live: bool, t: Theme, pulse: u64 = 0) {
     if t.traits.avatar {
         let seq: f32 = (pulse % 4096).to_f32()
@@ -26,12 +26,28 @@ pub fn forge_mark<Msg>(mut v: ui.View<Msg>, key: str, side: f32, live: bool, t: 
     }
     let by = side / RINGS
     let (ink, soft, middle) = (t.color(.TextDim), t.wash(0.18), at(60.0 * by, 60.0 * by))
+    let core_ink = if live { t.color(.Live) } else { ink }
+    let visor_ink = if live { t.color(.Live) } else { t.color(.Canvas) }
     let turn = 6.2831855f32
     v.canvas_static(key, ui.Size { w: side, h: side }) { mut c =>
         c.arc(middle, 46.0 * by, 0.0, turn, Dashes { line: 1.0, on: 3.0, off: 5.0 }.stroke(soft, 46.0 * by * turn))
-        c.arc(middle, 32.0 * by, 0.0, turn, ui.canvas.StrokeStyle { width: 1.4 * by, ink: soft })
-        for (ax, ay, bx, by_) in [(60.0f32, 22.0f32, 92.0f32, 78.0f32), (92.0, 78.0, 28.0, 78.0), (28.0, 78.0, 60.0, 22.0)] { c.line(at(ax * by, ay * by), at(bx * by, by_ * by), ui.canvas.StrokeStyle { width: 2.0 * by, ink }) }
-        c.arc(middle, 2.5 * by, 0.0, turn, ui.canvas.StrokeStyle { width: 5.0 * by, ink: if live { t.color(.Live) } else { ink } })
+        c.arc(middle, 33.5 * by, 0.0, turn, ui.canvas.StrokeStyle { width: 1.4 * by, ink: soft })
+        // Vertical hoist cable, rounded claw housing, visor slit, and center actuator knuckle.
+        c.line(at(60.0 * by, 26.5 * by), at(60.0 * by, 44.0 * by), ui.canvas.StrokeStyle { width: 3.0 * by, ink })
+        let round_arm = ui.canvas.StrokeStyle { width: 5.0 * by, ink, caps: ui.CAP_ROUND }
+        let round_tip = ui.canvas.StrokeStyle { width: 4.2 * by, ink, caps: ui.CAP_ROUND }
+        for s in [-1.0f32, 1.0] {
+            let shoulder = at((60.0 + 6.5 * s) * by, 50.0 * by)
+            let elbow = at((60.0 + 22.5 * s) * by, 60.5 * by)
+            let tip = at((60.0 + 11.5 * s) * by, 76.0 * by)
+            c.line(shoulder, elbow, round_arm)
+            c.line(elbow, tip, round_tip)
+        }
+        c.line(at(60.0 * by, 50.5 * by), at(60.0 * by, 55.5 * by), ui.canvas.StrokeStyle { width: 4.6 * by, ink, caps: ui.CAP_ROUND })
+        c.line(at(54.5 * by, 46.5 * by), at(65.5 * by, 46.5 * by), ui.canvas.StrokeStyle { width: 11.0 * by, ink, caps: ui.CAP_ROUND })
+        c.line(at(55.5 * by, 46.5 * by), at(64.5 * by, 46.5 * by), ui.canvas.StrokeStyle { width: 2.4 * by, ink: visor_ink, caps: ui.CAP_ROUND })
+        // Cradled kanban core nestled between the pincer tips.
+        c.line(at(58.5 * by, 74.5 * by), at(61.5 * by, 74.5 * by), ui.canvas.StrokeStyle { width: 10.5 * by, ink: core_ink, caps: ui.CAP_ROUND })
     }
     v.decorative()
 }
