@@ -623,3 +623,32 @@ test "Home, Work, and Reviews switch via menu commands (⌘1-⌘3), Workshop spl
     r.hear(.Do { it: .Work })
     assert r.a.window.side.on is .Work
 }
+
+test "Home plan approval mounts the plan graph canvas WebView in Main, upgrades to a published canvas, and tears it down on switch" {
+    let r = homely()
+    r.hear(.Home { what: .CatchUp { open: false } })
+    assert r.a.window.side.on is .Home && r.a.window.home.screen.picked == "mission-beds@1"
+
+    // Synthesized interactive clawban.diagram canvas is active in Home's WebView slot range.
+    let pages = shell.App.pages(r.a, Win.Main)
+    assert pages.len() == 1 && pages[0].slot >= HOME_PAGES && pages[0].slot < DRAWN_SLOT
+    let graph_html = shell.App.page_html(r.a, Win.Main, pages[0].slot)
+    assert graph_html.contains("clawban.diagram") && graph_html.contains("Lay the hoses") && shell.App.pages(r.a, Win.Quick).is_empty()
+
+    // When the mission has a published canvas, Home subscribes to Read.Canvas and displays its HTML.
+    let f = samples.flow()
+    let cid = base.TextId<base.of.Canvas> { text: "beds-canvas" }
+    f.missions.missions[0].mission.canvas_id = .Some(cid.clone())
+    r.brings(.Missions(samples.beds_board()), .Missions(f.missions.clone()))
+    assert r.a.window.reads.contains(.Canvas { canvas: cid.clone(), minutes: 0 })
+    r.brings(.Canvas { canvas: cid.clone(), minutes: 0 }, .Canvas(data.CanvasPage {
+        canvas: data.Canvas { id: cid.clone(), title: "Garden flow", updated_at: samples.FLOW_NOW, version: 1 }
+        html: "<section>Garden Graph</section>"
+    }))
+    let pub = shell.App.pages(r.a, Win.Main)
+    assert pub.len() == 1 && shell.App.page_html(r.a, Win.Main, pub[0].slot).contains("<section>Garden Graph</section>")
+
+    // Selecting a non-plan item tears down the Home plan canvas WebView cleanly.
+    r.press("Which paint for the crane?")
+    assert r.a.window.home.screen.picked == "inbox-paint@1" && shell.App.pages(r.a, Win.Main).is_empty()
+}

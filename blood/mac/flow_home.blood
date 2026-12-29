@@ -7,6 +7,8 @@ const CAUGHT_UP: str = "caught-up"
 const UNDO: str = "undo-caught-up"
 /// Max decoded pixels for an image shown in Home's inspector desk (crisp 2x Retina up to ~640×400pt).
 const HOME_PR_PHOTO: (u32, u32) = (1280, 800)
+/// First WebView slot reserved for Home's embedded mission plan canvas cards (between CANVAS_SLOT and DRAWN_SLOT).
+const HOME_PAGES: u32 = 1_200_000
 
 /// Header actions on Home's right-hand Still Going panel (board topology graph or inline agent chat).
 @derive(Copy, Eq) pub enum HomeChatIn { Back, Close, OpenBoard, OpenFull }
@@ -50,7 +52,7 @@ struct AtHome {
 }
 
 fn AtHome.new(at: ui.Id) -> AtHome {
-    let screen = screens.home.Home.new(at.child("rest").child("middle").child("home").child("all"))
+    let screen = screens.home.Home.new(at.child("rest").child("middle").child("home").child("all"), HOME_PAGES)
     let graph = screens.graph.Graph.new(
         screen.desk_id().child("going").child("graph").child("all"),
         ui.key("mac").child("home_graph_over").child("all"),
@@ -181,6 +183,17 @@ fn Mac.heed_home(mut a: Mac, msg: Msg, was: sidebar.On, mut cmds: ui.Cmds<Msg>) 
             }
             .OpenPhoto { path } => a.window.chats.asks.push(.OpenMedia { path: path.clone() })
             .Say { text } => a.window.chats.asks.push(.Say { text: text.clone() })
+        }
+    }
+    for out in std.mem.replace(mut a.window.home.screen.pages.outs, []) {
+        match out {
+            .Follow { url } => a.window.press_link(url)
+            .Quote { .. } => ()
+            .Tell { slot, name, json: said } => a.window.chats.asks.push(.Tell { win: .Main, slot, name: name.clone(), json: said.clone() })
+            .Ask { .. } if !a.window.is_seen => a.window.home.screen.pages.outs.push(out.clone())
+            .Ask { query, minutes } => a.window.pulls.fresh.push(.Query { query: query.clone(), minutes })
+            .Again => ()
+            .Settings => a.window.prefs.to = .Some(section_for(.Grafana))
         }
     }
     if a.window.home.screen.picked_going is .Some(bid) {
@@ -431,13 +444,24 @@ fn Window.home_takes(mut w: Window, came: Came) {
     match came {
         .Page { it } => {
             w.home.graph.take(it.read, it.page)
+            if it.read is .Query { query, minutes } && it.page is .Query(found) {
+                w.home.screen.pages.answered(query, minutes, .Ok(found.clone()))
+                return
+            }
             if it.page is .Missions(page) { if it.read is .Missions(board) { w.home.screen.take_missions(board, page) }; return }
             // An inbox of one board isn't all of them.
             if it.page is .Inbox(_) && it.read != .Inbox(.None) { return }
             if it.page is .Chat(_) && !(it.read is .Chat { before: .None, .. }) { return }
             w.home.screen.take(it.page)
         }
-        .Unread { it } => { let _ = w.home.graph.misses(it.read, in_one(refusal(it.why))) }
+        .Unread { it } => {
+            if it.read is .Canvas { canvas, .. } {
+                w.home.screen.canvas_failed(canvas, "${it.why.why} ${it.why.quoted}".trim().clone())
+            } else if it.read is .Query { query, minutes } {
+                w.home.screen.pages.answered(query, minutes, .Err(it.why.clone()))
+            }
+            let _ = w.home.graph.misses(it.read, in_one(refusal(it.why)))
+        }
         .Fresh { n, it } => {
             if w.home.refreshes.contains(n) {
                 w.home.refreshes.retain({ one => one != n })
@@ -447,6 +471,10 @@ fn Window.home_takes(mut w: Window, came: Came) {
                 }
             }
             if it is .Ok(held) {
+                if held.read is .Query { query, minutes } && held.page is .Query(found) {
+                    w.home.screen.pages.answered(query, minutes, .Ok(found.clone()))
+                    return
+                }
                 if held.page is .Missions(page) { if held.read is .Missions(board) { w.home.screen.take_missions(board, page) }; return }
                 if held.page is .Inbox(_) && held.read != .Inbox(.None) { return }
                 if held.page is .Chat(_) && !(held.read is .Chat { before: .None, .. }) { return }

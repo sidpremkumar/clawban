@@ -48,7 +48,11 @@ fn draw_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
     let checks = s.what_to_test(item)
     let busy = s.sent.is_busy(key)
 
-    v.col("desk-whole", ui.Box { w: .Fill, max_w: DESK_MAX, gap: 14.0 }) { mut v =>
+    let is_plan = is_plan_approval(item)
+    let plan_row: Option<data.MissionRow> = if plan_mission_id(item) is .Some(mid) { s.mission_of(mid) } else { .None }
+    let desk_max = if is_plan && plan_row.is_some() { PLAN_DESK_MAX } else { DESK_MAX }
+
+    v.col("desk-whole", ui.Box { w: .Fill, max_w: desk_max, gap: 14.0 }) { mut v =>
         v.describe(0, "Inspector: $title")
 
         // 1. Header: origin, kind badge, waiting time, and explicit "Open full page" escape hatch.
@@ -91,7 +95,7 @@ fn draw_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
             draw_workshop_card(mut v, s, key, target, ask.is_none() && !(item.what is .Approve { .. } | .Continue { .. } | .SendBack { .. }), t)
         }
 
-        // 3. Inline answer form (agent question, inbox decision, mission question) right on Home!
+        // 3. Inline answer form (agent question, inbox decision, mission question), visual plan canvas + summary, or standard context.
         if ask is .Some(it) && it.kind != .Link {
             desk_well(mut v, "answer-well", "Reply", t) { mut v =>
                 if behind != "" { v.text("brief", behind, t.words(mut v, .Body, .Text)) }
@@ -102,6 +106,8 @@ fn draw_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
                     }
                 }
             }
+        } else if is_plan && plan_row is .Some(mrow) {
+            draw_plan_desk(mut v, s, item, key, mrow, t)
         } else {
             // Context / brief / plan / failure details for non-form items.
             if behind != "" {
@@ -117,7 +123,7 @@ fn draw_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
                     }
                 }
             }
-            // Mission stages summary for Approve / Continue / SendBack items.
+            // Mission stages summary for Continue / Amendment items.
             match item.what {
                 .Approve { mission, .. } | .Continue { mission, .. } | .SendBack { mission, .. } => {
                     if s.mission_of(mission) is .Some(mrow) && !mrow.stages.is_empty() {

@@ -123,6 +123,8 @@ priv fn Home.stage_for_card(s: Home, card_id: base.Id<base.of.Card>) -> Option<(
 
 /// Builds the "What to test" checklist for an action item from mission criteria, card proof/checkpoints, and PR proof.
 pub fn Home.what_to_test(s: Home, item: data.ActionItem) -> Vec<TestItem> {
+    // Plan approval uses the visual canvas + summary; don't dump every acceptance criterion inline.
+    if is_plan_approval(item) { return [] }
     let out: Vec<TestItem> = []
     let card_id = s.card_id_of(item)
     // 1. Mission acceptance criteria and stage proof.

@@ -1,0 +1,351 @@
+/// Plan approval canvas + concise summary for Home: shows the mission's published canvas (or a
+/// live interactive stage-dependency graph synthesized via `clawban.diagram` when no canvas was
+/// published yet) alongside a crisp summary instead of dumping every stage brief and AC inline.
+namespace screens.home
+
+/// Max width of the right-pane inspector when displaying a visual plan canvas with graphs.
+const PLAN_DESK_MAX: f32 = 860.0
+priv const PLAN_SUMMARY_CHARS: u64 = 240
+priv const PLAN_SUMMARY_LINES: u64 = 3
+priv const NODE_DETAIL_CHARS: u64 = 400
+
+@derive(std.Json) priv struct PlanDiagramNode {
+    id: str
+    label: str
+    sub: str = ""
+    detail: str = ""
+    status: str = "todo"
+    group: str = ""
+    card: str = ""
+}
+
+@derive(std.Json) priv struct PlanDiagramEdge {
+    from: str
+    to: str
+}
+
+@derive(std.Json) priv struct PlanDiagram {
+    direction: str = "LR"
+    height: u32 = 300
+    nodes: Vec<PlanDiagramNode> = []
+    edges: Vec<PlanDiagramEdge> = []
+}
+
+/// Whether `item` is a mission plan approval (or blocked plan send-back) that gets the canvas + summary view.
+pub fn is_plan_approval(item: data.ActionItem) -> bool {
+    match item.what {
+        .Approve { amendment: .None, .. } | .SendBack { .. } => true
+        _ => false
+    }
+}
+
+/// Mission id when `item` is a plan approval (or blocked plan).
+pub fn plan_mission_id(item: data.ActionItem) -> Option<base.Id<base.of.Mission>> {
+    match item.what {
+        .Approve { mission, amendment: .None, .. } | .SendBack { mission, .. } => .Some(mission)
+        _ => .None
+    }
+}
+
+/// Key used in `s.pages` for a mission's visual plan canvas (published canvas or synthesized stage graph).
+pub fn Home.plan_canvas_key(s: Home, row: data.MissionRow) -> Option<str> {
+    if row.mission.canvas_id is .Some(cid) {
+        let failed = s.failed_canvases.any({ pair => pair.0 == cid })
+        if !failed || row.stages.is_empty() { return .Some("canvas:${cid.text}") }
+    }
+    if row.stages.is_empty() { return .None }
+    .Some("plan-graph:${row.mission.id.text()}:${row.mission.plan_revision ?? 0}:${row.stages.len()}")
+}
+
+/// Published canvas id that Home should read from the engine for `row`, if any.
+pub fn Home.wanted_plan_canvas(s: Home, row: data.MissionRow) -> Option<base.TextId<base.of.Canvas>> {
+    let .Some(cid) = row.mission.canvas_id else { return .None }
+    if s.failed_canvases.any({ pair => pair.0 == cid }) && !row.stages.is_empty() { return .None }
+    .Some(cid.clone())
+}
+
+/// Title shown in the header of the Home plan canvas card.
+priv fn Home.plan_canvas_title(s: Home, row: data.MissionRow) -> str {
+    if row.mission.canvas_id is .Some(cid) && !s.failed_canvases.any({ pair => pair.0 == cid }) {
+        if s.canvases.find({ cp => cp.canvas.id == cid }) is .Some(cp) && !cp.canvas.title.trim().is_empty() {
+            return cp.canvas.title.clone()
+        }
+        return "Mission canvas"
+    }
+    let waves = plan_wave_count(row)
+    if waves > 1 {
+        "Plan graph · ${kit.counted(row.stages.len(), "stage")} · ${kit.counted(waves, "wave")}"
+    } else {
+        "Plan graph · ${kit.counted(row.stages.len(), "stage")}"
+    }
+}
+
+/// Number of distinct waves across `row.stages`.
+pub fn plan_wave_count(row: data.MissionRow) -> u64 {
+    let max_wave: u64 = 0
+    for st in row.stages { max_wave = std.num.max(max_wave, st.wave.to_u64()) }
+    max_wave
+}
+
+priv fn stage_size_label(size: Option<data.StageSize>) -> str {
+    match size {
+        .Some(.Xs) => "XS"
+        .Some(.S) => "S"
+        .Some(.M) => "M"
+        .Some(.L) => "L"
+        .Some(.Xl) => "XL"
+        .None => ""
+    }
+}
+
+priv fn stage_stand_status(stands: data.Stand) -> str {
+    match stands {
+        .Merged => "done"
+        .PrOpen => "review"
+        .Working => "running"
+        .NotStarted => "todo"
+    }
+}
+
+/// Escapes JSON for safe inline embedding inside a `<script>` tag.
+priv fn script_safe_json(raw: str) -> str {
+    raw.replace("</", "<\\/").replace("<!--", "<\\!--")
+}
+
+/// Builds a self-contained HTML page rendering `row.stages` as an interactive `clawban.diagram` DAG.
+pub fn build_plan_graph_html(row: data.MissionRow) -> str {
+    let waves = plan_wave_count(row)
+    let has_parallel = row.stages.any({ st => row.stages.count({ other => other.wave == st.wave }) > 1 })
+    let show_groups = waves > 1 || has_parallel
+    let has_explicit_deps = row.stages.any({ st => st.stage.deps.is_some() })
+
+    let nodes: Vec<PlanDiagramNode> = []
+    let edges: Vec<PlanDiagramEdge> = []
+    for i in 0..row.stages.len() {
+        let st = row.stages[i]
+        let sz = stage_size_label(st.stage.size)
+        let sub = if sz != "" { "${st.tag} · $sz" } else { st.tag.clone() }
+        let brief = st.stage.brief.trim().clone()
+        let detail = if brief != "" { base.first_chars(brief, NODE_DETAIL_CHARS) } else { "" }
+        let group = if show_groups { "Wave ${st.wave}" } else { "" }
+        let card = if st.stage.card_id is .Some(cid) { cid.text() } else { "" }
+        nodes.push(PlanDiagramNode {
+            id: st.tag.clone()
+            label: st.stage.title.clone()
+            sub
+            detail
+            status: stage_stand_status(st.stands)
+            group
+            card
+        })
+        if has_explicit_deps {
+            for dep_id in st.stage.deps.clone() ?? [] {
+                if row.stages.find({ other => other.stage.id == dep_id }) is .Some(dep) {
+                    edges.push(PlanDiagramEdge { from: dep.tag.clone(), to: st.tag.clone() })
+                }
+            }
+        } else if i > 0 {
+            edges.push(PlanDiagramEdge { from: row.stages[i - 1].tag.clone(), to: st.tag.clone() })
+        }
+    }
+
+    let spec = script_safe_json(std.json.encode(PlanDiagram { direction: "LR", height: 300, nodes, edges }))
+    "<style>body{padding:10px 12px 12px;max-width:none}.cbf-wrap{margin:0}</style><div id=\"plan-graph\"></div><script>clawban.diagram(\"#plan-graph\",$spec);</script>"
+}
+
+/// Short preview of a plan summary so long prose stays compact until expanded.
+pub fn preview_plan_summary(text: str) -> Option<str> {
+    let trimmed = text.trim().clone()
+    if trimmed.is_empty() { return .None }
+    let lines: Vec<str> = trimmed.split("\n")
+    let kept: Vec<str> = []
+    for line in lines {
+        if kept.is_empty() && line.trim().is_empty() { continue }
+        kept.push(line.clone())
+    }
+    let cut_lines = kept.len() > PLAN_SUMMARY_LINES
+    let head = std.text.join(if cut_lines { kept[..PLAN_SUMMARY_LINES].to_vec() } else { kept }, "\n").trim().clone()
+    let cut = base.first_chars(head, PLAN_SUMMARY_CHARS)
+    let cut_chars = cut.len() < head.len()
+    if !cut_lines && !cut_chars { return .None }
+    if cut_chars && head.byte(cut.len()) != ' ' {
+        if (try cut.rfind(" ")).ok() is .Some(sp) && sp > 0 { cut = cut[..sp].clone() }
+    }
+    .Some("${cut.trim_end()}…")
+}
+
+/// Synchronizes `s.pages` (`screens.page.Cards`) with the currently visible plan approval canvas(es).
+pub fn Home.sync_plan_pages(mut s: Home) {
+    let wanted: Vec<screens.page.Wanted> = []
+    let sources: Vec<(str, screens.page.Got)> = []
+    if !s.is_open && !s.shows_going() {
+        let items: Vec<data.ActionItem> = []
+        if s.is_split() {
+            if s.selected_item() is .Some(item) && is_plan_approval(item) { items.push(item) }
+        } else {
+            for key in s.need_keys() {
+                if s.item(key) is .Some(item) && is_plan_approval(item) { items.push(item) }
+            }
+        }
+        for item in items {
+            let .Some(mid) = plan_mission_id(item) else { continue }
+            let .Some(mrow) = s.mission_of(mid) else { continue }
+            let .Some(pkey) = s.plan_canvas_key(mrow) else { continue }
+            if wanted.any({ w => w.key == pkey }) { continue }
+            wanted.push(screens.page.Wanted { key: pkey.clone(), kind: .Canvas, title: s.plan_canvas_title(mrow) })
+            if pkey.starts_with("canvas:") {
+                if mrow.mission.canvas_id is .Some(cid) {
+                    if s.canvases.find({ cp => cp.canvas.id == cid }) is .Some(cp) {
+                        sources.push((pkey.clone(), .Page(screens.page.Source.of(cp))))
+                    } else if s.failed_canvases.find({ pair => pair.0 == cid }) is .Some((_, why)) {
+                        sources.push((pkey.clone(), .Failed { why: why.clone() }))
+                    }
+                }
+            } else {
+                sources.push((pkey.clone(), .Page(screens.page.Source { html: build_plan_graph_html(mrow), kind: .Canvas, name: mrow.mission.title.clone(), version: mrow.mission.plan_revision ?? 1 })))
+            }
+        }
+    }
+    s.pages.shows(wanted)
+    for (pkey, got) in sources {
+        if s.pages.missing().contains(pkey) { s.pages.came(pkey, got) }
+    }
+}
+
+/// Records a loaded `CanvasPage` and refreshes any waiting plan canvas frame on Home.
+pub fn Home.take_canvas(mut s: Home, page: data.CanvasPage) {
+    let cid = page.canvas.id.clone()
+    s.failed_canvases.retain({ pair => pair.0 != cid })
+    s.canvases.retain({ cp => cp.canvas.id != cid })
+    s.canvases.push(page.clone())
+    let pkey = "canvas:${cid.text}"
+    s.pages.came(pkey, .Page(screens.page.Source.of(page)))
+    s.sync_plan_pages()
+}
+
+/// Records a failed canvas read so Home falls back to the synthesized stage graph (or shows the error when empty).
+pub fn Home.canvas_failed(mut s: Home, canvas: base.TextId<base.of.Canvas>, why: str) {
+    s.failed_canvases.retain({ pair => pair.0 != canvas })
+    s.failed_canvases.push((canvas.clone(), why.clone()))
+    s.sync_plan_pages()
+}
+
+priv fn plan_verdict_badge(row: data.MissionRow, t: kit.Theme) -> Option<(str, kit.Tone, Option<kit.Tone>)> {
+    if row.in_review() { return .Some(("Reviewing", .Accent, .Some(.Accent))) }
+    let .Some(verdict) = row.verdict else { return .None }
+    match verdict {
+        .Pass => .Some(("PASS", .Green, .None))
+        .NeedsWork => .Some(("NEEDS WORK", .Amber, .None))
+        .Blocked => .Some(("BLOCKED", .Red, .None))
+    }
+}
+
+/// Renders the visual plan approval desk: concise summary + interactive canvas/graph + collapsed details.
+fn draw_plan_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, key: str, row: data.MissionRow, t: kit.Theme) {
+    let m: view data.Mission = row.mission
+    let waves = plan_wave_count(row)
+    let is_blocked = item.what is .SendBack { .. } || row.verdict == .Some(.Blocked) || m.is_blocked()
+    let summary_text = (m.plan ?? m.goal.clone()).trim().clone()
+    let summary_key = "plan-summary-$key"
+    let details_key = "plan-details-$key"
+
+    // 1. Concise Summary card: stats pills + short summary (+ blocked reason if blocked).
+    desk_well(mut v, "plan-summary", "Plan summary", t) { mut v =>
+        v.row("stats", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+            if !row.stages.is_empty() {
+                let st_label = if waves > 1 {
+                    "${kit.counted(row.stages.len(), "stage")} · ${kit.counted(waves, "wave")}"
+                } else {
+                    kit.counted(row.stages.len(), "stage")
+                }
+                kit.badge(mut v, "stages", st_label, kit.BadgeLook { as_: .Mono }, t)
+            }
+            if plan_verdict_badge(row, t) is .Some((vlabel, vtone, vbusy)) {
+                kit.badge(mut v, "verdict", vlabel, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(vtone)), busy: vbusy }, t)
+            }
+            if !m.agent_defaults.is_empty() {
+                kit.badge(mut v, "assumed", "${m.agent_defaults.len()} assumed", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Amber)) }, t)
+            }
+            if m.plan_revision is .Some(rev) {
+                v.space()
+                v.text("rev", "rev $rev", t.words(mut v, .Mono, .TextFaint))
+            }
+        }
+        if is_blocked {
+            let reason = if m.review is .Some(rev) && !rev.value.summary.trim().is_empty() {
+                "${data.BLOCKED_HELP} ${rev.value.summary.trim()}"
+            } else {
+                data.BLOCKED_HELP.clone()
+            }
+            v.text("blocked", reason, t.words(mut v, .Body, .RedText))
+        }
+        if summary_text != "" {
+            let short = preview_plan_summary(summary_text)
+            let open = s.is_turned(summary_key) || short.is_none()
+            v.text("summary", if open { summary_text } else { short ?? summary_text }, t.words(mut v, .Body, .Text))
+            if short.is_some() {
+                v.row("summary-more", ui.Box { w: .Fill }) { mut v =>
+                    kit.button(mut v, "toggle-summary", if open { "Show less" } else { "Show full summary" }, kit.ButtonLook { kind: .Bare }, t, .Turn { key: summary_key.clone() })
+                }
+            }
+        }
+    }
+
+    // 2. Interactive Canvas / Stage Dependency Graph centerpiece.
+    if s.plan_canvas_key(row) is .Some(pkey) {
+        v.scope("plan-canvas", { move what: screens.page.CardIn => In.PlanPage(move what) }) { mut v =>
+            screens.page.draw_card(mut v, "card", s.pages, pkey, t)
+        }
+    }
+
+    // 3. Collapsed Details fold (stages list, acceptance criteria, review findings — opt-in, never in your face).
+    let active_ac: Vec<data.Acceptance> = [ac.value.clone() for ac in m.acceptance if ac.value.status != .Superseded]
+    let review_notes: Vec<str> = if m.review is .Some(rev) { rev.value.findings.clone() } else { [] }
+    if !row.stages.is_empty() || !active_ac.is_empty() || !review_notes.is_empty() {
+        let parts: Vec<str> = []
+        if !row.stages.is_empty() { parts.push(kit.counted(row.stages.len(), "stage")) }
+        if !active_ac.is_empty() { parts.push(kit.counted(active_ac.len(), "criterion")) }
+        if !review_notes.is_empty() { parts.push(kit.counted(review_notes.len(), "finding")) }
+        let label = "Details · ${std.text.join(parts, " · ")}"
+        let open = s.is_turned(details_key)
+        desk_well(mut v, "plan-details", "Plan details", t) { mut v =>
+            kit.fold(mut v, "fold", label, open, t, .Turn { key: details_key.clone() }) { _ => () }
+            if open {
+                if !row.stages.is_empty() {
+                    v.col("stages", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                        for i in 0..row.stages.len() {
+                            let st = row.stages[i]
+                            let sz = stage_size_label(st.stage.size)
+                            v.row("stage-$i", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                                if waves > 1 { kit.badge(mut v, "w", "W${st.wave}", kit.BadgeLook { as_: .Mono }, t) }
+                                kit.badge(mut v, "tag", st.tag, kit.BadgeLook { as_: .Mono }, t)
+                                kit.one_line(mut v, "title", st.stage.title, t.words(mut v, .Meta, .Text))
+                                if sz != "" { kit.badge(mut v, "sz", sz, kit.BadgeLook { as_: .Mono }, t) }
+                            }
+                        }
+                    }
+                }
+                if !active_ac.is_empty() {
+                    v.col("criteria", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets { top: 4.0 } }) { mut v =>
+                        v.text("label", "ACCEPTANCE CRITERIA (${active_ac.len()})", t.words(mut v, .Micro, .TextFaint))
+                        for i in 0..active_ac.len() {
+                            let ac = active_ac[i]
+                            v.row("ac-$i", ui.Box { w: .Fill, align: .Start, gap: 6.0 }) { mut v =>
+                                kit.badge(mut v, "id", ac.id, kit.BadgeLook { as_: .Mono }, t)
+                                v.text("text", ac.text, t.words(mut v, .Meta, .TextDim))
+                            }
+                        }
+                    }
+                }
+                if !review_notes.is_empty() {
+                    v.col("findings", ui.Box { w: .Fill, gap: 3.0, pad: ui.Insets { top: 4.0 } }) { mut v =>
+                        v.text("label", "REVIEW FINDINGS", t.words(mut v, .Micro, .TextFaint))
+                        for i in 0..review_notes.len() {
+                            v.text("f-$i", "•  ${review_notes[i]}", t.words(mut v, .Meta, .TextDim))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

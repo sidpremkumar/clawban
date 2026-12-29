@@ -128,6 +128,8 @@ pub enum In {
     DiffJumpFile { file: u64 }
     /// Toggle a manual verification check in the "What to test" checklist.
     ToggleCheck { key: str, ix: u64 }
+    /// Interaction inside the embedded plan approval canvas card (Taller/Shrink, Open, Try Again, Refresh).
+    PlanPage(screens.page.CardIn)
     Do { key: str, act: screens.sent.Act }
     /// `ask` is the question that was on screen.
     Form { key: str, ask: str, what: kit.FormIn }
@@ -183,6 +185,11 @@ pub struct Home {
     has_boards: bool = false
     inbox: Vec<data.InboxRow> = []
     missions: Vec<(base.Id<base.of.Board>, Vec<data.MissionRow>)> = []
+    /// Loaded mission canvases and failed canvas reads for Home's inline plan approval view.
+    canvases: Vec<data.CanvasPage> = []
+    failed_canvases: Vec<(base.TextId<base.of.Canvas>, str)> = []
+    /// Embedded plan approval canvas cards (published mission canvas or synthesized stage graph).
+    pub pages: screens.page.Cards
     /// Loaded CardPages, PullPages, PR photos, chat transcript photos, board-repo flags/paths, and active Workshop worlds for the inline desk.
     cards: Vec<data.CardPage> = []
     pulls: Vec<data.PullPage> = []
@@ -253,7 +260,9 @@ pub struct Home {
     sent: screens.sent.Sent = screens.sent.Sent.new()
 }
 
-pub fn Home.new(at: ui.Id) -> Home { Home { at, list: kit.Scroll.new([]), pane: kit.Scroll.new([GUESS]), diff: PullDiff.new() } }
+pub fn Home.new(at: ui.Id, page_slot: u32 = 1_200_000) -> Home {
+    Home { at, list: kit.Scroll.new([]), pane: kit.Scroll.new([GUESS]), diff: PullDiff.new(), pages: screens.page.Cards.new(page_slot) }
+}
 
 /// Tells an item from all others, as long as it waits.
 pub fn key_of(item: data.ActionItem) -> str { "${item.id.subject}@${item.id.generation}" }
@@ -613,6 +622,24 @@ pub fn Home.reads(s: Home) -> Vec<data.Read> {
             let chat_read = data.Read.Chat { thread: thread.clone(), most: 100, before: .None }
             if !out.contains(chat_read) { out.push(chat_read) }
         }
+        if plan_mission_id(item) is .Some(mid) && s.mission_of(mid) is .Some(mrow) {
+            if s.wanted_plan_canvas(mrow) is .Some(cid) {
+                if item.board_id is .Some(bid) && !out.contains(.Board(bid)) { out.push(.Board(bid)) }
+                let cread = data.Read.Canvas { canvas: cid, minutes: 0 }
+                if !out.contains(cread) { out.push(cread) }
+            }
+        }
+    }
+    if !s.is_split() && !s.is_open {
+        for key in s.need_keys() {
+            if s.item(key) is .Some(item) && plan_mission_id(item) is .Some(mid) && s.mission_of(mid) is .Some(mrow) {
+                if s.wanted_plan_canvas(mrow) is .Some(cid) {
+                    if item.board_id is .Some(bid) && !out.contains(.Board(bid)) { out.push(.Board(bid)) }
+                    let cread = data.Read.Canvas { canvas: cid, minutes: 0 }
+                    if !out.contains(cread) { out.push(cread) }
+                }
+            }
+        }
     }
     out
 }
@@ -675,6 +702,13 @@ pub fn Home.take(mut s: Home, page: data.Page) {
             s.board_repos.push((bp.board.id, has))
             s.board_repo_paths.retain({ one => one.0 != bp.board.id })
             if has { s.board_repo_paths.push((bp.board.id, rp)) }
+            if s.selected_item() is .Some(item) && is_plan_approval(item) && item.board_id == .Some(bp.board.id) {
+                s.pages.on_board(.Some(bp.clone()), s.now, s.zone)
+            }
+            return
+        }
+        .Canvas(cp) => {
+            s.take_canvas(cp)
             return
         }
         .Own(.Workshop(ws)) => {
@@ -888,6 +922,7 @@ priv fn Home.pick_key(mut s: Home, key: str) {
     s.pane = kit.Scroll.new([GUESS])
     if s.lines.view_of().find_index({ line => line == .Need(key.clone()) }) is .Some(i) { s.list.go_to(i) }
     s.order_photos()
+    s.sync_plan_pages()
 }
 
 pub fn Home.relist(mut s: Home) {
@@ -987,6 +1022,7 @@ pub fn Home.relist(mut s: Home) {
     let active_cards: Vec<base.Id<base.of.Card>> = []
     let active_pulls: Vec<str> = []
     let active_threads: Vec<base.TextId<base.of.Thread>> = []
+    let active_canvases: Vec<base.TextId<base.of.Canvas>> = []
     for item in s.needs.items {
         if !item.waits(s.now) { continue }
         if s.card_id_of(item) is .Some(cid) && !active_cards.contains(cid) { active_cards.push(cid) }
@@ -997,7 +1033,12 @@ pub fn Home.relist(mut s: Home) {
             if !active_pulls.contains(pk) { active_pulls.push(pk) }
         }
         if s.thread_for(item) is .Some(tid) && !active_threads.any({ seen => data.same_thread(seen, tid) }) { active_threads.push(tid) }
+        if plan_mission_id(item) is .Some(mid) && s.mission_of(mid) is .Some(mrow) && mrow.mission.canvas_id is .Some(cid) && !active_canvases.contains(cid) {
+            active_canvases.push(cid.clone())
+        }
     }
+    s.canvases.retain({ cp => active_canvases.contains(cp.canvas.id) })
+    s.failed_canvases.retain({ pair => active_canvases.contains(pair.0) })
     s.cards.retain({ cp => active_cards.contains(cp.card.id) })
     s.pulls.retain({ pp => active_pulls.contains(data.pull_key(pp.pull.url)) })
     s.pull_photos.retain({ pp => active_pulls.contains(data.pull_key(pp.url)) })
@@ -1010,6 +1051,7 @@ pub fn Home.relist(mut s: Home) {
         s.desk_tab = .Overview
     }
     s.order_photos()
+    s.sync_plan_pages()
 }
 
 // Where things are.
@@ -1130,6 +1172,7 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
                 s.pick_key(key)
                 s.is_typing = false
                 s.order_photos()
+                s.sync_plan_pages()
             }
         }
         .InspectNeed { key } => {
@@ -1172,12 +1215,14 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
             s.picked_going = .None
             s.is_typing = false
             s.order_photos()
+            s.sync_plan_pages()
         }
         .Step { down } => {
             s.pending_focus = .None
             s.picked_going = .None
             s.step(down, mut cmds)
             s.order_photos()
+            s.sync_plan_pages()
         }
         .FocusDesk => s.focus_desk(mut cmds)
         .FocusQueue => {
@@ -1235,6 +1280,19 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
         .ToggleCheck { key, ix } => {
             if s.is_checked(key, ix) { s.checked.retain({ one => !(one.0 == key && one.1 == ix) }) }
             else { s.checked.push((key.clone(), ix)) }
+        }
+        .PlanPage(card_in) => {
+            if card_in.what is .Open {
+                if s.selected_item() is .Some(item) && is_plan_approval(item) {
+                    s.outs.push(.Show(place_of(item)))
+                }
+            } else {
+                if card_in.what is .Again && card_in.key.starts_with("canvas:") {
+                    let cid = base.TextId<base.of.Canvas> { text: card_in.key[7..].clone() }
+                    s.failed_canvases.retain({ pair => pair.0 != cid })
+                }
+                s.pages.on(card_in)
+            }
         }
         .Do { key, act } => { s.pending_focus = .None; s.does(key, act) }
         .Form { key, ask, what } => { s.pending_focus = .None; s.heard(key, ask, move what) }
@@ -1439,6 +1497,7 @@ pub fn Home.measured<Msg>(mut s: Home, w: ui.Scene<Msg>) -> bool {
     if split != s.was_split {
         s.was_split = split
         s.list.kept = .None
+        s.sync_plan_pages()
         return true
     }
     let typing = kit.has_focus_in(w, s.at) && is_field_focused(w)

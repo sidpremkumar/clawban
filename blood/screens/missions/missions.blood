@@ -55,6 +55,9 @@ pub enum In {
     Lens { mission: base.Id<base.of.Mission>, lens: data.Lens }
     Details { mission: base.Id<base.of.Mission> }
     Whole { mission: base.Id<base.of.Mission> }
+    Scoping { mission: base.Id<base.of.Mission> }
+    Chain { mission: base.Id<base.of.Mission> }
+    StageDetails { mission: base.Id<base.of.Mission> }
     Amendments { mission: base.Id<base.of.Mission> }
     /// The newer plan, from its top.
     Newest
@@ -98,6 +101,9 @@ struct Own {
     branch: ui.TextField = ui.TextField {}
     details: bool = false
     whole: bool = false
+    scoping_open: bool = false
+    chain_open: Option<bool> = .None
+    stage_details: bool = false
     picked: Option<Picked> = .None
     /// Whether they opened or folded the amendments, and the newest that waited then: a newer one opens them.
     amendments: Option<(u32, bool)> = .None
@@ -388,6 +394,12 @@ fn Screen.amends(s: Screen, m: data.Mission) -> bool {
     let newest = newest_pending(m)
     if s.own_at(m.id) is .Some(i) && s.own[i].amendments is .Some((then, open)) && newest <= then { open } else { newest > 0 }
 }
+
+fn Screen.scoping_open(s: Screen, id: base.Id<base.of.Mission>) -> bool { s.own_at(id) is .Some(i) && s.own[i].scoping_open }
+fn Screen.chain_open(s: Screen, row: data.MissionRow) -> bool {
+    if s.own_at(row.mission.id) is .Some(i) && s.own[i].chain_open is .Some(open) { open } else { row.stale.len() > 0 }
+}
+fn Screen.stage_details(s: Screen, id: base.Id<base.of.Mission>) -> bool { s.own_at(id) is .Some(i) && s.own[i].stage_details }
 
 /// The lens whose findings show.
 fn Screen.lens(s: Screen, id: base.Id<base.of.Mission>, review: data.Review) -> Option<data.Lens> {
@@ -683,6 +695,12 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         }
         .Details { mission } => if s.own_at(mission) is .Some(i) { s.own[i].details = !s.own[i].details }
         .Whole { mission } => if s.own_at(mission) is .Some(i) { s.own[i].whole = !s.own[i].whole }
+        .Scoping { mission } => if s.own_at(mission) is .Some(i) { s.own[i].scoping_open = !s.own[i].scoping_open }
+        .Chain { mission } => if s.own_at(mission) is .Some(i) && s.row(mission) is .Some(r) {
+            let open = s.chain_open(s.rows[r])
+            s.own[i].chain_open = .Some(!open)
+        }
+        .StageDetails { mission } => if s.own_at(mission) is .Some(i) { s.own[i].stage_details = !s.own[i].stage_details }
         .Amendments { mission } => if s.own_at(mission) is .Some(i) && s.row(mission) is .Some(r) {
             let open = s.amends(s.rows[r].mission)
             s.own[i].amendments = .Some((newest_pending(s.rows[r].mission), !open))

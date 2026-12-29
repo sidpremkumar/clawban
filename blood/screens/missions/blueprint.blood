@@ -156,15 +156,16 @@ priv fn draw_page(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Th
         draw_linear(mut v, s, m, room, t)
     }
     if m.decisions.len() + m.agent_defaults.len() > 0 { v.col("known", ui.Box { gap: 6.0 }) { mut v =>
-        if m.decisions.len() > 0 { label(mut v, "label", "LOCKED DECISIONS", t) }
-        draw_known(mut v, m, t)
+        let open = s.own_at(m.id) is .Some(i) && s.own[i].details
+        kit.fold(mut v, "decisions", details_words(m), open, t, .Details { mission: m.id }) { _ => () }
+        if open { draw_known(mut v, m, t) }
     } }
     if rail != .Approve || row.in_review() {
         if m.plan is .Some(plan) && plan != "" { v.text_box("plan", plan, .Fill, .Hug, t.words(mut v, .Body, .TextDim)) }
         if current(row) is .Some(review) { draw_review(mut v, s, row, review, room, t) }
         if rail != .Build {
-            draw_scoping(mut v, m, room, t)
-            draw_chain(mut v, row, room, t)
+            draw_scoping(mut v, s, m, room, t)
+            draw_chain(mut v, s, row, room, t)
         }
     }
     if row.stages.len() > 0 { draw_stages(mut v, s, row, room, t) }
