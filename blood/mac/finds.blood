@@ -171,6 +171,11 @@ fn Window.goes_to(mut w: Window, place: screens.sent.Place) {
         .Thread { thread, .. } => w.show_thread(thread)
         .Inbox { board, .. } => w.heads(.Some(.Board(board)), .Some(.Tab(.Inbox)))
         .Mission { board, mission } => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))
+        .Seat { board, seat } => match seat {
+            .Captain => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)))
+            .Minion => w.heads(.Some(.Board(board)), .Some(.Tab(.Minion)))
+            .MissionMate(mission) => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))
+        }
         // An agent named the page, so nothing but a web address counts, not even a place in Clawban.
         .Page { url } | .Pull { url } => w.open_web(url)
         .Link { url } => { let _ = w.follow(url) }

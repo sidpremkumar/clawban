@@ -43,16 +43,26 @@ pub fn act_words(act: Act, what: data.Waits) -> str {
     }
 }
 
-/// A mission's question, answered where it stands.
+/// A mission's question or a coordinator's prompt, answered where it stands.
 pub fn question_ask(what: data.Waits) -> Option<Ask> {
-    let .Question { question, .. } = what else { return .None }
-    .Some(Ask { id: question.id.text(), choices: [kit.choice_of(raw) for raw in question.options], text: question.question.clone() })
+    match what {
+        .Question { question, .. } => .Some(Ask { id: question.id.text(), choices: [kit.choice_of(raw) for raw in question.options], text: question.question.clone() })
+        .Seat { thread, requests, .. } => ask_of(requests, .Some(thread.clone()))
+        _ => .None
+    }
 }
 
-/// What answers a mission's question with what was said.
-pub fn answer_of(what: data.Waits, said: Said) -> Option<data.Command> {
-    let .Question { mission, question, .. } = what else { return .None }
-    .Some(.Mission(.Answer { mission, question: question.id, answer: if said.picked.is_empty() { said.text.clone() ?? "" } else { said.picked[0].clone() } }))
+/// What answers a mission's question or a coordinator's prompt with what was said.
+pub fn answer_of(what: data.Waits, said: Said, ask: str = "") -> Option<data.Command> {
+    match what {
+        .Question { mission, question, .. } => .Some(.Mission(.Answer { mission, question: question.id, answer: if said.picked.is_empty() { said.text.clone() ?? "" } else { said.picked[0].clone() } }))
+        .Seat { thread, .. } => if ask != "" { .Some(.Agent(.Answer { thread: thread.clone(), request: ask.clone(), picked: said.picked.clone(), text: said.text.clone(), each: said.each.clone() })) } else { .None }
+        _ => .None
+    }
+}
+
+priv fn seat_role(seat: data.Seat) -> str {
+    match seat { .Captain => "Captain", .Minion => "Minion", .MissionMate(_) => "Mission mate" }
 }
 
 /// What it is, in a line.
@@ -61,6 +71,7 @@ pub fn title_of(what: data.Waits) -> str {
         .Card { row, .. } => if row.issue is .Some(issue) { "$issue ${row.title}" } else { row.title.clone() }
         .Inbox(one) => data.without_tag(one.summary)
         .Question { question, .. } => question.question.clone()
+        .Seat { title, .. } => title.clone()
         .Continue { title, .. } | .Approve { title, .. } | .SendBack { title, .. } | .Review { title, .. } => title.clone()
     }
 }
@@ -71,6 +82,14 @@ pub fn sort_of(what: data.Waits) -> str {
         .Card { row, .. } => row.waits_for()
         .Inbox(one) => one.kind.name()
         .Question { title, .. } => "Decision for $title"
+        .Seat { seat, says, .. } => {
+            let role = seat_role(seat)
+            let words = if says is .Some(s) { s.trim().clone() } else { "" }
+            match seat {
+                .MissionMate(_) => if !words.is_empty() { "$role · $words" } else { "$role waiting" }
+                .Captain | .Minion => if !words.is_empty() { words } else { "$role waiting" }
+            }
+        }
         .Continue { wave, stages, .. } => data.continues(wave, stages)
         .Approve { revision, amendment, .. } => if amendment is .Some(seq) { "Amendment #$seq to approve" } else { "Plan to approve, rev $revision" }
         .SendBack { .. } => data.PLAN_BLOCKED
@@ -84,6 +103,7 @@ pub fn place_of(what: data.Waits, board: base.Id<base.of.Board>) -> Place {
         .Card { row, .. } => .Card(row.id)
         .Inbox(one) => .Inbox { board, item: one.id.clone() }
         .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } => .Mission { board, mission }
+        .Seat { seat, .. } => match seat { .MissionMate(mission) => .Mission { board, mission }, _ => .Seat { board, seat } }
         .Review { url, .. } => .Pull { url: url.clone() }
     }
 }

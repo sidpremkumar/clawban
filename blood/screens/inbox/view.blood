@@ -165,8 +165,8 @@ priv fn draw_agent(mut v: ui.View<In>, s: Inbox, card: data.CardRow, in_tray: bo
 priv fn draw_need(mut v: ui.View<In>, s: Inbox, item: data.ActionItem, in_tray: bool, t: kit.Theme) {
     let (key, ask, acts) = (need_key(item), s.ask(need_key(item)), screens.sent.acts_of(item.what))
     let failed = item.what is .Card { row, .. } && row.needs == .Some(.Failed)
-    let icon: str = match item.what { .Question { .. } => "arrow.triangle.branch", .Approve { .. } => "doc.text", .SendBack { .. } => "arrow.uturn.backward", .Continue { .. } => "play", .Review { .. } => "arrow.triangle.pull", .Card { .. } => if failed { "exclamationmark.triangle" } else { "checkmark.circle" }, _ => "tray" }
-    let behind: str = match item.what { .Question { question, .. } => question.context.clone() ?? "", .SendBack { .. } => data.BLOCKED_HELP, .Card { row, .. } => (if failed { row.failure.clone() } else { row.says.clone() }) ?? "", _ => "" }
+    let icon: str = match item.what { .Question { .. } => "arrow.triangle.branch", .Seat { .. } => "hand.raised", .Approve { .. } => "doc.text", .SendBack { .. } => "arrow.uturn.backward", .Continue { .. } => "play", .Review { .. } => "arrow.triangle.pull", .Card { .. } => if failed { "exclamationmark.triangle" } else { "checkmark.circle" }, _ => "tray" }
+    let behind: str = match item.what { .Question { question, .. } => question.context.clone() ?? "", .Seat { says, .. } => if ask is .Some(it) { it.text.clone() } else { says.clone() ?? "" }, .SendBack { .. } => data.BLOCKED_HELP, .Card { row, .. } => (if failed { row.failure.clone() } else { row.says.clone() }) ?? "", _ => "" }
     let (room, busy) = (s.inside(in_tray), s.sent.is_busy(key))
     draw_well(mut v, false, t) { mut v =>
         v.row("title", ui.Box { gap: 6.0 }) { mut v =>
@@ -176,15 +176,22 @@ priv fn draw_need(mut v: ui.View<In>, s: Inbox, item: data.ActionItem, in_tray: 
         }
         v.text_box("sort", screens.sent.sort_of(item.what), .Fill, .Hug, t.words(mut v, .Meta, if failed { .RedText } else { .TextDim }))
         if behind.trim() != "" { v.text_box("behind", base.cut_after(behind.trim(), 400), .Fill, .Hug, t.words(mut v, .Body, .TextDim)) }
-        if ask is .Some(it) { draw_form(mut v, s, key, it, "Your answer", in_tray, t) } else { draw_trouble(mut v, s, key, t) }
-        let open: str = match item.what { .Question { .. } | .Approve { .. } | .SendBack { .. } | .Continue { .. } => "Open Mission", .Review { .. } => "Open Pull Request", _ => "Open Card" }
+        let has_form = ask is .Some(it) && it.kind != .Link
+        if has_form && ask is .Some(it) { draw_form(mut v, s, key, it, if it.kind == .Secret { "The secret" } else { "Your answer" }, in_tray, t) } else {
+            if item.what is .Seat { runtime, .. } && !has_form { v.text("where", "Answer it in ${if runtime == .Rex { "Rex" } else { "T3 Code" }}", t.words(mut v, .Meta, .TextDim)) }
+            draw_trouble(mut v, s, key, t)
+        }
+        let open: str = match item.what { .Question { .. } | .Approve { .. } | .SendBack { .. } | .Continue { .. } => "Open Mission", .Seat { seat, .. } => match seat { .MissionMate(_) => "Open Mission", .Captain => "Open Captain", .Minion => "Open Minion" }, .Review { .. } => "Open Pull Request", _ => "Open Card" }
         let place = if item.board_id is .Some(board) { screens.sent.place_of(item.what, board) } else { screens.sent.Place.Page { url: "" } }
+        let page: str = if ask is .Some(it) { it.url ?? "" } else { "" }
         let names: Vec<str> = [screens.sent.act_words(act, item.what) for act in acts]
+        if page != "" { names.push("Open Page") }
         names.push(open.clone())
         let widths: Vec<f32> = [kit.button_width(mut v, name, t) for name in names]
         kit.flow(mut v, "buttons", room, 6.0, widths, { mut v, i =>
             if i < acts.len() { kit.button(mut v, "act-$i", names[i], kit.ButtonLook { kind: if i == 0 { .Primary } else { .Plain }, busy: busy && i == 0, disabled: busy, room }, t, .Act { key: key.clone(), act: acts[i] }) }
-            else { kit.button(mut v, "open", open, kit.ButtonLook { kind: if acts.is_empty() && ask.is_none() { .Primary } else { .Plain }, room }, t, .Show(place.clone())) }
+            else if page != "" && i == acts.len() { kit.button(mut v, "page", "Open Page", kit.ButtonLook { tip: page.clone(), room }, t, .Show(.Page { url: page.clone() })) }
+            else { kit.button(mut v, "open", open, kit.ButtonLook { kind: if acts.is_empty() && !has_form { .Primary } else { .Plain }, room }, t, .Show(place.clone())) }
         }, .Whole)
     }
 }

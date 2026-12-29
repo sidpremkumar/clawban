@@ -17,7 +17,13 @@ fn Owner.without_taken(o: Owner, chat: data.ChatPage) -> data.ChatPage {
 /// Lets go of those whose minute is over, also when the clock was set back, and has their threads looked at and their chats read again.
 fn Owner.bring_back(mut o: Owner, at: base.Moment) {
     for one in std.mem.replace(mut o.taken, []) {
-        if at.ms >= one.at.ms && at.since(one.at).ms < HIDDEN_FOR.ms { o.taken.push(one.clone()) } else { o.tell([.LookAtThread(one.thread.clone()), .Chat(one.thread.clone())]) }
+        if at.ms >= one.at.ms && at.since(one.at).ms < HIDDEN_FOR.ms { o.taken.push(one.clone()) } else {
+            o.tell([.LookAtThread(one.thread.clone()), .Chat(one.thread.clone())])
+            if seat_of(o.boards.value, one.thread) is .Some((board, _)) {
+                o.revision += 1
+                o.tell([.Board(board)])
+            }
+        }
     }
 }
 

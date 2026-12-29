@@ -128,6 +128,7 @@ pub fn Home.what_to_test(s: Home, item: data.ActionItem) -> Vec<TestItem> {
     // 1. Mission acceptance criteria and stage proof.
     let mission_id: Option<base.Id<base.of.Mission>> = match item.what {
         .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } => .Some(mission)
+        .Seat { seat: .MissionMate(mission), .. } => .Some(mission)
         .Card { row, .. } => row.mission
         _ => .None
     }

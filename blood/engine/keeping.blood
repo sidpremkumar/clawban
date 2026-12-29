@@ -139,15 +139,18 @@ priv fn Owner.saw(mut o: Owner, found: Vec<crew.Found>) {
     let old: Vec<crew.Found> = o.found.clone()
     o.found = found.clone()
     let topics: Vec<data.Topic> = []
+    let waits_changed: bool = false
     let both: Vec<crew.Found> = old.clone()
     for one in found { both.push(one.clone()) }
     for one in both {
         let (before, now): (crew.Found, crew.Found) = (found_of(old, one.thread), found_of(found, one.thread))
         let is_other: bool = before.status != now.status || before.needs_user != now.needs_user
+        if before.needs_user != now.needs_user || before.waiting_since != now.waiting_since || before.waiting_request != now.waiting_request || before.requests != now.requests { waits_changed = true }
         // The chat goes along, so that it, the panel and the title bar say the same.
         if (is_other || before.filled != now.filled) && !topics.contains(.Chat(one.thread.clone())) { topics.push(.Chat(one.thread.clone())) }
         if is_other && seat_of(o.boards.value, one.thread) is .Some((board, _)) && !topics.contains(.Board(board)) { topics.push(.Board(board)) }
     }
+    if waits_changed { o.revision += 1 }
     o.tell(topics)
 }
 
@@ -174,7 +177,13 @@ fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rul
         .PullActed { pull, act } => { o.pull_acted(pull, act, at); .Done }
         .Answering { thread, request, went } => {
             if !went && o.hides(thread, request) { return .Not(outside.failed(.Refused, "That was answered a moment ago, so nothing was sent again. If the agent still asks in a minute, answer it then.")) }
-            if went { o.taken.push(Taken { thread: thread.clone(), request: request.clone(), at }) }
+            if went {
+                o.taken.push(Taken { thread: thread.clone(), request: request.clone(), at })
+                if seat_of(o.boards.value, thread) is .Some((board, _)) {
+                    o.revision += 1
+                    o.tell([.Board(board)])
+                }
+            }
             .Done
         }
         .SendEnded(turn) => { o.send_ended(turn); .Done }
