@@ -75,7 +75,7 @@ pub enum In {
     /// Forgets these messages, which never arrived.
     Clear { letters: Vec<str> }
     Menu { which: Listed }
-    Open { what: Under }
+    Open { what: Under, from: ui.Id }
     /// Hides the board's canvas in the yard, or shows it again.
     Canvas
     /// Closes what `Open` opened.
@@ -556,8 +556,8 @@ pub fn Panel.on(mut s: Panel, input: In, mut cmds: ui.Cmds<In>) {
             let at = match which { .Options => s.spots.0, .Chats => s.spots.1, .Pulls => s.spots.2 }
             s.outs.push(.Menu { which, x: at.x, y: at.y + at.h + 4.0 })
         }
-        .Open { what } => {
-            s.under = .Some((what, kit.Layer { from: s.under_id(what), at: ui.Rect.zero() }))
+        .Open { what, from } => {
+            s.under = .Some((what, kit.Layer { from, at: ui.Rect.zero() }))
             cmds.focus(s.first_id(what))
         }
         .Shut => s.shuts(mut cmds)

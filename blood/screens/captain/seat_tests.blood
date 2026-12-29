@@ -28,16 +28,16 @@ test "how full a chat is, in words" {
     }
 }
 
-test "a full chat warns in the line, and its captain is replaced once, by whoever is there then" {
+test "a full chat warns in the bar, and its captain is replaced once, by whoever is there then" {
     let r = rig(crewed())
-    assert r.rect(r.own(["crew", "full"])).w == 0.0
+    assert r.rect(r.own(["bar", "full"])).w == 0.0
     r.a.s.filled = [(thread("captain"), filled(170_000, true))]
     r.settle()
-    r.click(r.own(["crew", "full", "press"]))
+    r.click(r.own(["bar", "full", "press"]))
     assert r.says().contains("The captain's chat is 85% full") && r.w.focused() == r.under("replace")
     r.key(.Escape)
-    assert !r.says().contains("85% full") && r.w.focused() == r.own(["crew", "full", "press"]) && r.a.s.left.open
-    r.click(r.own(["crew", "full", "press"]))
+    assert !r.says().contains("85% full") && r.w.focused() == r.own(["bar", "full", "press"]) && r.a.s.left.open
+    r.click(r.own(["bar", "full", "press"]))
     let turn = r.a.s.turn
     r.click(r.under("replace"))
     r.a.s.on(.Run { wish: .Replace, seat: .Captain, turn }, mut ui.Cmds.new<In>())
@@ -55,7 +55,7 @@ test "a full chat warns in the line, and its captain is replaced once, by whoeve
     r.p.board.captain = seated("captain 2")
     r.news()
     // The new one has room, and a late press doesn't hit it.
-    assert r.rect(r.own(["crew", "full"])).w == 0.0
+    assert r.rect(r.own(["bar", "full"])).w == 0.0
     r.a.s.on(.Run { wish: .Leave, seat: .Captain, turn }, mut ui.Cmds.new<In>())
     assert r.outs() == ""
     r.a.s.on(.Run { wish: .Leave, seat: .Captain, turn: r.a.s.turn }, mut ui.Cmds.new<In>())
@@ -69,7 +69,7 @@ test "over a full chat it says who left notes, and how long ago" {
     r.a.s.now = base.Moment { ms: 10_000_000 }
     r.a.s.filled = [(thread("captain"), filled(170_000, true)), (thread("minion"), filled(170_000, true)), (thread("mate"), filled(170_000, true))]
     r.settle()
-    r.click(r.own(["crew", "full", "press"]))
+    r.click(r.own(["bar", "full", "press"]))
     assert r.says().contains("Clawban knows of no notes from it yet.")
     r.p.board.handoff_digest = .Some(json.keep(notes_by("captain", 9_280_000)))
     r.p.board.minion_handoff_digest = .Some(json.keep(notes_by("minion", 1_000_000)))
@@ -137,26 +137,26 @@ test "what never arrived is listed and sent again, once until the page shows it"
     r.p.stuck = [.Letter { id: "l", seat: .Minion, parts: 2, tries: 5, why: "No answer.", since: base.Moment { ms: 0 } }, .Item { item: base.TextId { text: "i1" }, summary: "Which paint?", was_sent: true, since: base.Moment { ms: 0 } }]
     r.news()
     // The item has ten minutes.
-    r.click(r.own(["crew", "stuck", "press"]))
+    r.click(r.own(["bar", "stuck", "press"]))
     assert r.says().contains("2 messages never reached the minion") && r.says().contains("Given up 0s ago after 5 tries: No answer.") && !r.says().contains("Which paint?")
     r.a.s.now = base.Moment { ms: 1_200_000 }
     r.settle()
     assert r.says().contains("Which paint?") && r.says().contains("Sent 20m ago, not looked at yet")
     r.click(r.under("again"))
-    r.click(r.own(["crew", "stuck", "press"]))
+    r.click(r.own(["bar", "stuck", "press"]))
     assert r.outs() == "do 1 again" && !r.a.s.went(1, .Done) && r.says().contains("Sending")
     r.click(r.under("inbox"))
     r.a.s.on(.Run { wish: .SendAgain, seat: .Captain, turn: r.a.s.turn }, mut ui.Cmds.new<In>())
     assert r.outs() == "do 2 inbox" && r.a.s.went(2, no("No."))
     let was = std.mem.replace(mut r.p.stuck, [])
-    r.click(r.own(["crew", "stuck", "press"]))
+    r.click(r.own(["bar", "stuck", "press"]))
     r.news()
     r.p.stuck = move was
     r.news()
     assert !r.says().contains("Still on the way")
     r.p.stuck = []
     r.news()
-    assert r.rect(r.own(["crew", "stuck"])).w == 0.0 && r.a.s.asked.len() == 0
+    assert r.rect(r.own(["bar", "stuck"])).w == 0.0 && r.a.s.asked.len() == 0
 }
 
 test "what never arrived is cleared one by one or all at once, and says how old it is" {
@@ -168,7 +168,7 @@ test "what never arrived is cleared one by one or all at once, and says how old 
     r.p.stuck = all.clone()
     r.a.s.now = base.Moment { ms: 259_200_000 }
     r.news()
-    r.click(r.own(["crew", "stuck", "press"]))
+    r.click(r.own(["bar", "stuck", "press"]))
     assert r.says().contains("Given up 72h ago after 5 tries: No answer.")
     // Both ends of a line and of the head stay inside.
     let room = r.rect(inside)
@@ -181,11 +181,11 @@ test "what never arrived is cleared one by one or all at once, and says how old 
     r.p.stuck = [all[0].clone(), all[2].clone()]
     r.news()
     r.click(clear)
-    assert r.outs() == "do 2 clear l1 l3" && !r.says().contains("Still on the way") && r.w.focused() == r.own(["crew", "stuck", "press"])
+    assert r.outs() == "do 2 clear l1 l3" && !r.says().contains("Still on the way") && r.w.focused() == r.own(["bar", "stuck", "press"])
     // One that is refused can be cleared again.
     assert r.a.s.went(2, no("No."))
     r.settle()
-    r.click(r.own(["crew", "stuck", "press"]))
+    r.click(r.own(["bar", "stuck", "press"]))
     r.click(clear)
     assert r.outs() == "No.; do 3 clear l1 l3"
 }
@@ -193,8 +193,8 @@ test "what never arrived is cleared one by one or all at once, and says how old 
 test "the captain's menu, the chats to switch to, and the app they are in" {
     let r = rig(two())
     r.click(r.own(["bar", "options", "press"]))
-    r.click(r.own(["crew", "switch", "press"]))
-    assert r.outs() == "menu; menu"
+    // No separate switch dropdown on the captain bar; Switch to Agent Chat lives inside Captain options.
+    assert r.rect(r.own(["bar", "switch"])).w == 0.0 && r.outs() == "menu"
     let all = r.a.s.menu(.Options, { move what => what }).lines()
     for words in ["Switch to Agent Chat", "Rotate the lamps — needs you", "Use Another Thread…", "Start New Captain Session", "Open Minion in T3", "Remove Minion", "Copy Board Link", "Copy Debug Info", "Remove Captain"] { assert all.contains(words) }
     assert r.a.s.menu(.Chats, { move what => what }).lines() == "0\tec\t\tCaptain\n0\te\t\tRotate the lamps — needs you\n"
@@ -203,8 +203,9 @@ test "the captain's menu, the chats to switch to, and the app they are in" {
     r.a.s.on(.CopyDebug, mut ui.Cmds.new<In>())
     r.a.s.on(.Switch { card: .Some(id(9)) }, mut ui.Cmds.new<In>())
     r.settle()
+    r.click(r.own(["bar", "switch", "press"]))
     r.click(r.own(["bar", "app", "press"]))
-    assert r.outs() == "open minion; link; debug; keep; opened; open agent" && r.a.s.talk() == .Some(thread("agent"))
+    assert r.outs() == "open minion; link; debug; keep; opened; menu; open agent" && r.a.s.talk() == .Some(thread("agent"))
     r.a.s.on(.Switch { card: .None }, mut ui.Cmds.new<In>())
     // A minion starts by itself, too, and says so if it can't. In Rex no thread can be picked.
     r.p.board.minion = .None
@@ -273,7 +274,7 @@ test "among many threads the picked one still hears the keys and is still said w
     }
 }
 
-test "with both warnings nothing in the line leaves the panel or meets, also at its narrowest and with larger text" {
+test "with both warnings nothing in the bar leaves the panel or meets, also at its narrowest and with larger text" {
     for size in [1.0f64, 1.4, 1.8] {
         let p = two()
         p.stuck = [.Letter { id: "l", seat: .Captain, parts: 1, tries: 1, why: "", since: base.Moment { ms: 0 } }]
@@ -283,11 +284,23 @@ test "with both warnings nothing in the line leaves the panel or meets, also at 
         for wide in [LEAST, 700.0f32] {
             r.a.s.width = wide
             r.settle()
-            let (panel, end) = (r.rect(r.a.s.at), 0.0f32)
-            for key in ["captain", "switch", "minion", "stuck", "full"] {
-                let q = r.rect(r.own(["crew"]).child(key))
+            let panel = r.rect(r.a.s.at)
+            let in_bar = r.rect(r.own(["bar", "stuck"])).w > 0.0
+            let lead = if r.rect(r.own(["bar", "avatar"])).w > 0.0 { "avatar" } else { "state" }
+            let bar_keys: Vec<str> = if in_bar { [lead, "tabs", "stuck", "full", "options", "close"] } else { [lead, "tabs", "options", "close"] }
+            let end = 0.0f32
+            for key in bar_keys {
+                let q = r.rect(r.own(["bar"]).child(key))
                 assert q.w > 0.0 && q.x >= std.num.max(end, panel.x) && q.x + q.w <= panel.x + panel.w
                 end = q.x + q.w
+            }
+            if !in_bar {
+                let alert_end = 0.0f32
+                for key in ["stuck", "full"] {
+                    let q = r.rect(r.own(["alerts"]).child(key))
+                    assert q.w > 0.0 && q.x >= std.num.max(alert_end, panel.x) && q.x + q.w <= panel.x + panel.w
+                    alert_end = q.x + q.w
+                }
             }
         }
     }
