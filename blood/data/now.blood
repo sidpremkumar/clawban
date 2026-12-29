@@ -5,6 +5,21 @@ namespace data
 /// Who a mission waits for, or who works on it.
 @derive(Copy, Eq, Show) pub enum AtIt { You, Mate, Minion, Agents, Nobody }
 
+/// A stage's open pull request that waits for the user to look at and merge.
+@derive(Eq, Show) pub struct WaitingPull {
+    pub stage: str
+    pub stage_title: str
+    pub number: u64
+    pub title: str
+    pub url: str
+    pub checks: PrChecks = .None
+    pub review: PrReview = .None
+    pub stale_proof: bool = false
+    pub conflicts: bool = false
+    pub queued: bool = false
+    pub auto_merge: bool = false
+}
+
 /// The one main button. Everything else that `MissionRow.next` allows stands beside it as a plain one.
 @derive(Eq, Show) pub enum NextStep {
     Plan, Answer, Approve, KeepPlanning, Continue, Rerun, MarkDone
@@ -12,8 +27,8 @@ namespace data
     Talk
     /// The change to the plan with that number.
     TakeChange { seq: u32 }
-    /// A pull request that can be merged, by its address.
-    Look { pull: str }
+    /// Pull requests that can be merged, in stage order.
+    Look { pulls: Vec<WaitingPull> }
 }
 
 /// How whoever leads the mission is: its own mate, or the board's captain. `Unknown` until the engine has seen their thread.
@@ -116,17 +131,39 @@ priv fn MissionRow.approving(row: MissionRow, page: BoardPage, who: str, lead: L
     MissionNow { title: "This plan can't be approved yet", about: "It has no stages. Send it back to be finished.", who: .You, next: .Some(.KeepPlanning) }
 }
 
-/// The open pull requests of its stages, and the first of them that nothing holds up.
-priv fn MissionRow.open_pulls(row: MissionRow, page: BoardPage) -> (u64, Option<str>) {
-    let (count, ready): (u64, Option<str>) = (0, .None)
+/// The open pull requests of its stages that are ready for the user to look at and merge, in stage order.
+pub fn MissionRow.waiting_pulls(row: MissionRow, page: BoardPage) -> Vec<WaitingPull> { row.open_pulls(page).1 }
+
+/// The open-PR stages that aren't ready yet, and every open pull request that nothing holds up.
+priv fn MissionRow.open_pulls(row: MissionRow, page: BoardPage) -> (u64, Vec<WaitingPull>) {
+    let (unready, ready): (u64, Vec<WaitingPull>) = (0, [])
     for one in row.stages {
         if one.stands != .PrOpen { continue }
-        count += 1
+        let found = false
         for card in page.cards { if one.stage.card_id == .Some(card.id) { for pull in card.pulls {
-            if ready.is_none() && pull.state == .Open && !pull.draft && !(pull.checks is .Failing | .Pending) { ready = .Some(pull.url.clone()) }
+            if pull.state == .Open && !pull.draft && !(pull.checks is .Failing | .Pending) {
+                found = true
+                let key = pull_key(pull.url)
+                if !ready.any({ p => pull_key(p.url) == key }) {
+                    ready.push(WaitingPull {
+                        stage: one.tag.clone()
+                        stage_title: one.stage.title.clone()
+                        number: pull.number
+                        title: pull.title.clone()
+                        url: pull.url.clone()
+                        checks: pull.checks
+                        review: pull.review
+                        stale_proof: one.stale_proof
+                        conflicts: pull.conflicts == .Some(true)
+                        queued: pull.queued
+                        auto_merge: pull.auto_merge
+                    })
+                }
+            }
         } } }
+        if !found { unready += 1 }
     }
-    (count, ready)
+    (unready, ready)
 }
 
 priv fn MissionRow.building(row: MissionRow, page: BoardPage, who: str, lead: Lead) -> MissionNow {
@@ -138,15 +175,33 @@ priv fn MissionRow.building(row: MissionRow, page: BoardPage, who: str, lead: Le
     let merged = row.stages.filter({ one => one.stands == .Merged }).len()
     let working = row.stages.filter({ one => one.stands == .Working }).len()
     if all > 0 && merged == all { return MissionNow { title: "Everything is merged", about: "The closing checks come next, by themselves.", who: if page.board.minion.is_some() { .Minion } else { .Mate }, is_busy: true } }
-    let (open, ready) = row.open_pulls(page)
+    let (unready, ready) = row.open_pulls(page)
+    let waiting = ready.len()
     let so_far = "$merged of $all stages merged."
-    let next: Option<NextStep> = if ready is .Some(pull) { .Some(.Look { pull: pull.clone() }) } else { .None }
+    let next: Option<NextStep> = if waiting > 0 { .Some(.Look { pulls: ready.clone() }) } else { .None }
     if working > 0 { return MissionNow {
         title: if working == 1 { "An agent is building" } else { "$working agents are building" }, who: .Agents, next, is_busy: true
-        about: if open > 0 { "$so_far ${if open == 1 { "A pull request is" } else { "$open pull requests are" }} up beside that." } else { so_far.clone() }
+        about: if waiting > 0 {
+            let rest = if unready > 0 { " $unready more ${if unready == 1 { "isn't" } else { "aren't" }} ready yet." } else { "" }
+            "$so_far ${if waiting == 1 { "A pull request waits" } else { "$waiting pull requests wait" }} for you beside that.$rest"
+        } else if unready > 0 {
+            "$so_far ${if unready == 1 { "A pull request is" } else { "$unready pull requests are" }} up beside that."
+        } else { so_far.clone() }
     } }
-    if open > 0 { return if next.is_some() { MissionNow { title: if open == 1 { "A pull request waits for you" } else { "$open pull requests wait for you" }, about: "$so_far Look at it and merge it to go on.", who: .You, next } }
-        else { MissionNow { title: if open == 1 { "A pull request isn't ready yet" } else { "$open pull requests aren't ready yet" }, about: "$so_far Their checks have to pass first, and their agents see to that.", who: .Agents } } }
+    if waiting > 0 {
+        let rest = if unready > 0 { " $unready more ${if unready == 1 { "isn't" } else { "aren't" }} ready yet." } else { "" }
+        let merge = if waiting == 1 { "Look at it and merge it to go on." } else { "Look at them and merge them to go on." }
+        return MissionNow {
+            title: if waiting == 1 { "A pull request waits for you" } else { "$waiting pull requests wait for you" }
+            about: "$so_far$rest $merge", who: .You, next
+        }
+    }
+    if unready > 0 {
+        return MissionNow {
+            title: if unready == 1 { "A pull request isn't ready yet" } else { "$unready pull requests aren't ready yet" }
+            about: "$so_far Their checks have to pass first, and their agents see to that.", who: .Agents
+        }
+    }
     if all == 0 { return MissionNow { title: "It is being built", about: "Its cards are on the board.", who: .Agents } }
     if lead is .Rests | .Broken | .Asks { return MissionNow { title: "Nothing is being built now", about: "$so_far Say in the chat to start the next stage, or ask what holds it up.", who: .You, next: .Some(.Talk) } }
     if lead is .Nobody { return MissionNow { title: "Nobody starts the next stage", about: "$so_far The board has no captain. With one, it goes on.", who: .Nobody } }

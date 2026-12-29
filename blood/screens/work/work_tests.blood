@@ -337,11 +337,20 @@ test "a mission's page in Work says what happens now as its board does, with one
     page.missions[1].mission.phase = .Build
     page.missions[1].mission.questions = [json.keep(data.Question { id: samples.id(70), question: "Hemp or steel?" })]
     let c = harbour()
-    c.s.take(.Missions(board), .Missions(page), 2)
+    c.s.take(.Missions(board), .Missions(page.clone()), 2)
     c.s.opens(.Mission { board, mission })
     c.s.tab = .Plan
     c.s.relist()
     holds(c.says(), ["One decision is yours", "Answer it"])
+    // Open pull requests that wait on the user are listed right under the status.
+    page.missions[1].mission.questions = []
+    page.missions[1].next = [.MarkDone]
+    let d = harbour()
+    d.s.take(.Missions(board), .Missions(page), 2)
+    d.s.opens(.Mission { board, mission })
+    d.s.tab = .Plan
+    d.s.relist()
+    holds(d.says(), ["A pull request waits for you", "S1 #12 Count the ropes"])
     for step in [data.NextStep.Plan, .Approve, .KeepPlanning, .Continue, .Rerun, .MarkDone, .TakeChange { seq: 1 }] { assert act_for(step).is_some() }
 }
 

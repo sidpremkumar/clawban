@@ -280,9 +280,14 @@ priv fn draw_header_menu(mut v: ui.View<In>, row: data.MissionRow, id: base.Id<b
 priv fn Screen.next_words(s: Screen, row: data.MissionRow) -> Option<str> {
     if row.may_approve() { return .Some("Review plan") }
     if s.goes_back(row) { return .Some(data.SEND_BACK) }
-    let .Some(go) = continue_of(row) else { return .None }
-    let of = std.text.join(go.stages, ", ")
-    .Some(if go.shared { "Continue W${go.wave} · $of" } else { "Continue $of" })
+    if continue_of(row) is .Some(go) {
+        let of = std.text.join(go.stages, ", ")
+        return .Some(if go.shared { "Continue W${go.wave} · $of" } else { "Continue $of" })
+    }
+    if s.now(row).next is .Some(.Look { pulls }) {
+        return .Some(if pulls.len() == 1 { "1 PR waits" } else { "${pulls.len()} PRs wait" })
+    }
+    .None
 }
 
 /// Whether its plan is blocked and nobody mends it, so that the user is asked to send it back.
@@ -296,6 +301,8 @@ priv fn draw_next(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Th
     else if s.goes_back(row) { act_button(mut v, "back", words, kit.ButtonLook { kind: .Primary, tip: data.BLOCKED_HELP }, s, id, .SendBack, t) }
     else if continue_of(row) is .Some(go) {
         act_button(mut v, "continue", words, kit.ButtonLook { kind: .Primary, tip: go.titles(row) }, s, id, .Continue, t)
+    } else if s.now(row).next is .Some(.Look { .. }) {
+        kit.button(mut v, "pulls", words, kit.ButtonLook { kind: if s.now(row).who is .You { .Primary } else { .Plain }, tip: "Show pull requests waiting for you" }, t, .Fold)
     }
 }
 

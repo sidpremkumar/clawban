@@ -86,7 +86,7 @@ test "the workbench says which mission it is, and leads to the board and to the 
 priv fn button_for(step: data.NextStep) -> str {
     match step {
         .Plan => "", .Answer => "Hemp", .Approve => "Approve and make 4 cards", .KeepPlanning => data.SEND_BACK, .Continue => "Continue to Wave 2", .Rerun => "Run checks again", .MarkDone => "Mark as done"
-        .Talk => "Open the chat", .TakeChange { .. } => "Approve amendment 2", .Look { .. } => "Look at the pull request"
+        .Talk => "Open the chat", .TakeChange { .. } => "Approve amendment 2", .Look { .. } => "S1 #12 Count the ropes"
     }
 }
 
@@ -111,7 +111,8 @@ priv fn leads_to(step: data.NextStep, mut row: data.MissionRow) {
 test "in every state the one main button is there and can be pressed, and nothing else stands out" {
     // A proposal has no workbench. Of the others, those that the plan's sample is brought to and those of the build's.
     let of_plan: Vec<data.NextStep> = [.Answer, .Approve, .KeepPlanning, .Talk]
-    let of_build: Vec<data.NextStep> = [.Continue, .TakeChange { seq: 2 }, .Look { pull: "https://example.com/harbour/pull/12" }, .Rerun, .MarkDone]
+    let sample_pull = data.WaitingPull { stage: "S1", stage_title: "Count the ropes", number: 12, title: "Count the ropes", url: "https://example.com/harbour/pull/12", checks: .Passing, stale_proof: true }
+    let of_build: Vec<data.NextStep> = [.Continue, .TakeChange { seq: 2 }, .Look { pulls: [sample_pull] }, .Rerun, .MarkDone]
     for (second, steps) in [(false, of_plan), (true, of_build)] { for step in steps {
         let r = at_bench_with(second, false) { mut row => leads_to(step, mut row) }
         // As long as nobody knows how the mate is, a blocked plan is taken for one being mended.
@@ -130,6 +131,48 @@ test "in every state the one main button is there and can be pressed, and nothin
         r.press(button_for(step))
         if r.a.s.outs.is_empty() && r.a.s.over.is_none() && r.a.s.hides_chat() == was { std.test.assert_eq(button_for(step), "nothing", "something") }
     } }
+}
+
+test "waiting pull requests show inline in the Now card, overflow into a popover, and open each PR" {
+    let r = at_bench_with(true, false) { mut row =>
+        row.next = [.MarkDone]
+        row.stages[1].stage.card_id = .Some(samples.id(31))
+        row.stages[1].stands = .PrOpen
+        row.stages[2].stage.card_id = .Some(samples.id(32))
+        row.stages[2].stands = .PrOpen
+    }
+    r.board.cards.push(data.CardRow {
+        board: samples.id(9), column: samples.id(8), id: samples.id(31), order: json.Order { value: 2.0 }, title: "Splice the long ones"
+        pulls: [data.Pull { checks: .Passing, number: 13, review: .Approved, state: .Open, title: "Splice the long ones", url: "https://example.com/harbour/pull/13" }]
+    })
+    r.board.cards.push(data.CardRow {
+        board: samples.id(9), column: samples.id(8), id: samples.id(32), order: json.Order { value: 3.0 }, title: "Label the hooks"
+        pulls: [data.Pull { checks: .Passing, number: 14, review: .ChangesRequested, state: .Open, title: "Label the hooks", url: "https://example.com/harbour/pull/14" }]
+    })
+    r.news()
+    for words in ["3 pull requests wait for you", "Look at them and merge them to go on.", "S1 #12 Count the ropes, Proof stale", "S2 #13 Splice the long ones, Approved", "S3 #14 Label the hooks, Changes"] {
+        if !r.shows(words) { std.test.assert_eq("3 waiting PRs", "missing", words.clone()) }
+    }
+    assert r.play("S2 #13 Splice the long ones; S3 #14 Label the hooks") == "https://example.com/harbour/pull/13, https://example.com/harbour/pull/14"
+    // More than INLINE_PULLS overflow into a scrollable popover listing all of them.
+    for n in 4..7u64 {
+        let card_id = samples.id<base.of.Card>(30 + n)
+        r.page.missions[1].stages.push(data.StageRow {
+            tag: "S$n", stands: .PrOpen, wave: 2, unblocked: true
+            stage: data.Stage { id: samples.id(50 + n), card_id: .Some(card_id), title: "Stage $n", brief: "" }
+        })
+        r.board.cards.push(data.CardRow {
+            board: samples.id(9), column: samples.id(8), id: card_id, order: json.Order { value: n.to_f64() }, title: "Stage $n"
+            pulls: [data.Pull { checks: .Passing, number: 11 + n, review: .None, state: .Open, title: "PR for stage $n", url: "https://example.com/harbour/pull/${11 + n}" }]
+        })
+    }
+    r.news()
+    assert r.shows("6 pull requests wait for you") && r.shows("View all 6 pull requests") && !r.shows("S6 #17 PR for stage 6")
+    r.press("View all 6 pull requests")
+    assert r.shows("PULL REQUESTS WAITING FOR YOU") && r.shows("S6 #17 PR for stage 6")
+    assert r.play("S6 #17 PR for stage 6") == "https://example.com/harbour/pull/17"
+    r.key(.Escape)
+    assert r.a.s.over.is_none()
 }
 
 test "a mission's settings are in one place, and change it at once" {

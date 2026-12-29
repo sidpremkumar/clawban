@@ -30,6 +30,8 @@ priv fn checked(states: Vec<CheckState>, next: Vec<Press>) -> MissionRow {
 }
 priv fn judged(verdict: Verdict, next: Vec<Press>) -> MissionRow { MissionRow { verdict: .Some(verdict), ..row_in(.Approve, next) } }
 
+priv fn waiting_pull(n: u64) -> WaitingPull { WaitingPull { stage: "S$n", stage_title: "Stage $n", number: n, title: "One", url: "https://example.com/pull/$n", checks: .Passing } }
+
 struct State { name: str, row: MissionRow, lead: Lead = .Rests, page: Option<BoardPage> = .None, title: str, who: AtIt, next: Option<NextStep> = .None }
 
 priv fn states() -> Vec<State> {
@@ -66,8 +68,9 @@ priv fn states() -> Vec<State> {
         State { name: "nothing runs", row: row_in(.Build, [], [.Merged, .NotStarted]), title: "Nothing is being built now", who: .You, next: .Some(.Talk) }
         State { name: "nobody starts one", row: row_in(.Build, [], [.Merged, .NotStarted]), lead: .Nobody, title: "Nobody starts the next stage", who: .Nobody }
         State { name: "building", row: row_in(.Build, [], [.Working, .Working]), title: "2 agents are building", who: .Agents }
-        State { name: "building, one to merge", row: row_in(.Build, [], [.PrOpen, .Working]), page: .Some(board_with(true, 1)), title: "An agent is building", who: .Agents, next: .Some(.Look { pull: "https://example.com/pull/1" }) }
-        State { name: "to merge", row: row_in(.Build, [], [.PrOpen, .PrOpen]), page: .Some(board_with(true, 2)), title: "2 pull requests wait for you", who: .You, next: .Some(.Look { pull: "https://example.com/pull/1" }) }
+        State { name: "building, one to merge", row: row_in(.Build, [], [.PrOpen, .Working]), page: .Some(board_with(true, 1)), title: "An agent is building", who: .Agents, next: .Some(.Look { pulls: [waiting_pull(1)] }) }
+        State { name: "to merge", row: row_in(.Build, [], [.PrOpen, .PrOpen]), page: .Some(board_with(true, 2)), title: "2 pull requests wait for you", who: .You, next: .Some(.Look { pulls: [waiting_pull(1), waiting_pull(2)] }) }
+        State { name: "some ready, one still running checks", row: row_in(.Build, [], [.PrOpen, .PrOpen, .PrOpen]), page: .Some(board_with(true, 2)), title: "2 pull requests wait for you", who: .You, next: .Some(.Look { pulls: [waiting_pull(1), waiting_pull(2)] }) }
         State { name: "checks of a pull request", row: row_in(.Build, [], [.PrOpen]), title: "A pull request isn't ready yet", who: .Agents }
         State { name: "all merged", row: row_in(.Build, [], [.Merged, .Merged]), title: "Everything is merged", who: .Minion }
         State { name: "a build without stages", row: row_in(.Build), title: "It is being built", who: .Agents }
@@ -108,6 +111,16 @@ test "how a mission's lead is comes from its own mate's seat, or from the captai
     assert page.lead_of(m) == .Works
     page.board.captain = .None
     assert page.lead_of(m) == .Nobody
+}
+
+test "waiting pull requests use plural copy and note unready ones" {
+    let one = row_in(.Build, [], [.PrOpen]).now(board_with(true, 1), .Rests)
+    assert one.title == "A pull request waits for you" && one.about == "0 of 1 stages merged. Look at it and merge it to go on."
+    let two = row_in(.Build, [], [.PrOpen, .PrOpen]).now(board_with(true, 2), .Rests)
+    assert two.title == "2 pull requests wait for you" && two.about == "0 of 2 stages merged. Look at them and merge them to go on."
+    let mixed = row_in(.Build, [], [.PrOpen, .PrOpen, .PrOpen]).now(board_with(true, 2), .Rests)
+    assert mixed.title == "2 pull requests wait for you" && mixed.about == "0 of 3 stages merged. 1 more isn't ready yet. Look at them and merge them to go on."
+    assert row_in(.Build, [], [.PrOpen, .PrOpen, .PrOpen]).waiting_pulls(board_with(true, 2)) == [waiting_pull(1), waiting_pull(2)]
 }
 
 test "what is still open is counted in words, and nothing is when all is through" {

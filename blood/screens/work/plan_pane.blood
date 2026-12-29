@@ -273,8 +273,8 @@ priv fn draw_controls(mut v: ui.View<In>, s: Work, row: data.MissionRow, t: kit.
         }
         let main: Option<Act> = if now is .Some(it) && it.next is .Some(step) { act_for(step) } else { .None }
         if main.is_none() && now is .Some(it) && it.next is .Some(step) {
-            // Its answer is given somewhere else, so the one main button leads there.
-            if step is .Look { pull } { kit.button(mut v, "next", "Look at the pull request", kit.ButtonLook { kind: .Primary, icon: "arrow.triangle.pull" }, t, .Show(.Page { url: pull.clone() })) }
+            // Its answer is given somewhere else, so the one main action leads there.
+            if step is .Look { pulls } { draw_waiting_pulls(mut v, pulls, t) }
             else if s.open is .Some(.Mission { board, mission }) { kit.button(mut v, "next", if step is .Answer { "Answer it" } else { "Open the chat" }, kit.ButtonLook { kind: .Primary }, t, .Show(.Mission { board, mission })) }
         }
         let busy = s.sent.is_busy(act_key(row))
@@ -288,6 +288,38 @@ priv fn draw_controls(mut v: ui.View<In>, s: Work, row: data.MissionRow, t: kit.
         let open = if row.next.contains(.MarkDone) { row.still_open() } else { [] }
         if !open.is_empty() { v.text("open", "Still open: ${std.text.join(open, " · ")}", t.words(mut v, .Meta, .TextFaint)) }
         if s.sent.trouble_of(act_key(row)) is .Some(it) { v.text("trouble", it.line(), t.words(mut v, .Meta, .RedText)) }
+    }
+}
+
+/// The mission's open pull requests that wait for the user, each opening its PR directly.
+priv fn draw_waiting_pulls(mut v: ui.View<In>, pulls: Vec<data.WaitingPull>, t: kit.Theme) {
+    let shown = std.num.min(pulls.len(), 5)
+    v.col("pulls", ui.Box { gap: 4.0 }) { mut v =>
+        for i in 0..shown {
+            let p = pulls[i]
+            let title = if p.title != "" { p.title.clone() } else if p.stage_title != "" { p.stage_title.clone() } else { "Pull request #${p.number}" }
+            let note = if p.conflicts { "Conflicts" } else if p.review == .ChangesRequested { "Changes" } else if p.stale_proof { "Proof stale" } else if p.review == .Approved { "Approved" } else if p.queued { "Queued" } else if p.auto_merge { "Auto-merge" } else { "" }
+            let label = "${p.stage} #${p.number} $title${if note != "" { ", $note" } else { "" }}"
+            v.stack("pull-${p.stage}-${p.number}", ui.Box { style: v.style(ui.Style { bg: .Some(t.color(.Column)), border_w: 1.0, border: .Some(t.color(.HairlineStrong)), radius: kit.RADIUS_MD }) }) { mut v =>
+                kit.pressable(mut v, label, kit.RowLook { help: "Open pull request #${p.number}" }, t, .Show(.Page { url: p.url.clone() }))
+                v.row("face", ui.Box { align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 5.0) }) { mut v =>
+                    v.decorative()
+                    kit.badge(mut v, "stage", p.stage, kit.BadgeLook { as_: .Mono }, t)
+                    v.text("num", "#${p.number}", t.strong(mut v, .Mono, .Accent))
+                    v.text_box("title", title, .Fill, .Hug, t.words(mut v, .Meta, .Text))
+                    if note != "" {
+                        let tone: kit.Tone = if p.conflicts { .Red } else if p.review == .Approved { .Green } else if p.auto_merge { .Accent } else { .Amber }
+                        kit.badge(mut v, "status", note, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(tone)) }, t)
+                    } else if p.checks == .Passing {
+                        kit.dot(mut v, "ok", 6.0, t.color(.Green))
+                    }
+                    kit.symbol(mut v, "open", "arrow.up.right", t.icon(.Micro), t.color(.TextDim))
+                }
+            }
+        }
+        if pulls.len() > 5 {
+            kit.button(mut v, "all-pulls", "View all ${pulls.len()} in Changes", kit.ButtonLook { kind: .Plain, icon: "arrow.triangle.pull" }, t, .Tab { pick: kit.Pick { ix: 2, focus: .None } })
+        }
     }
 }
 
