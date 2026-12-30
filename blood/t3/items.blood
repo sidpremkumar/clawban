@@ -47,7 +47,8 @@ fn item_of(mut shelf: Shelf, row: Row, is_first: bool, mask: |str| -> str) -> Op
             item.body = .Notice { error: false }
             item.text = mask(words?)
         }
-        _ => {
+        // Its result has what it said to the user, so that is the agent's reply. One that failed or still runs stays a call.
+        _ => if item.state == .Done && told_user(payload) is .Some(words) { item.text = mask(words) } else {
             let call = call_of(shelf.folder, kind, payload, title, mask)
             item.text = call.line
             item.body = .Call { tool: call.tool, input: base.capped(call.input, LONGEST_OUTPUT), output: base.capped(call.output, LONGEST_OUTPUT), drawn: if item.state != .Done && call.drawn is .Some(.Canvas { .. }) { .None } else { call.drawn } }
@@ -93,8 +94,7 @@ priv fn call_of(folder: str, kind: str, payload: std.json.Value, title: Option<s
         }
         "subagent" => Call { tool: .Subagent, line: "Subagent: ${mask(title ?? "task")}", input: mask(json.text_in(payload, "prompt") ?? ""), output: mask(json.text_in(payload, "result") ?? "") },
         _ => {
-            let name = either(json.text_in(payload, "toolName"), title) ?? "tool"
-            for part in name.split("__") { if part != "" { name = part.clone() } }
+            let name = short_name(either(json.text_in(payload, "toolName"), title) ?? "tool")
             let output = payload.get("output") ?? std.json.Value.Null
             let drawn: Option<data.ChatDrawn> = if name == "html_render" { drawn_in(folder, output, mask) } else if data.canvas_drawn(whole_name(payload), mask(output_words(output))) is .Some(canvas) { .Some(.Canvas { canvas }) } else { .None }
             Call {
@@ -117,6 +117,21 @@ priv fn output_words(output: std.json.Value) -> str {
     if texts.is_empty() { as_words(output) } else { std.text.join(texts, "\n") }
 }
 
+/// A tool without its server.
+priv fn short_name(name: str) -> str {
+    let last = name.clone()
+    for part in name.split("__") { if part != "" { last = part.clone() } }
+    last
+}
+
+/// What an agent said to the user with the tool `send_to_user`. Only with `sentMessage` in the result: a tool of the same name could
+/// write to someone else.
+priv fn told_user(payload: std.json.Value) -> Option<str> {
+    if short_name(json.text_in(payload, "toolName") ?? "") != "send_to_user" { return .None }
+    for place in places_in(payload.get("output") ?? std.json.Value.Null) { if json.filled(place, "sentMessage") is .Some(words) { return .Some(words) } }
+    .None
+}
+
 /// A tool with its server, as in `mcp__clawban__clawban_sketch`. T3 has the server in the name, in `toolSource`, or in both. Empty when
 /// it isn't known, or when the two differ.
 priv fn whole_name(payload: std.json.Value) -> str {
@@ -127,14 +142,19 @@ priv fn whole_name(payload: std.json.Value) -> str {
     else if before.is_empty() { "" } else { "$before$name" }
 }
 
-/// The page a call drew. Its result is an object or JSON text, at one of a few depths.
-fn drawn_in(folder: str, output: std.json.Value, mask: |str| -> str) -> Option<data.ChatDrawn> {
+/// A result's objects: it is one or JSON text, at one of a few depths.
+priv fn places_in(output: std.json.Value) -> Vec<std.json.Value> {
     let places: Vec<std.json.Value> = [output.clone()]
     if output.as_str() is .Some(text) { places.push(json.parsed(text)) }
     if output.get_view("structuredContent") is .Some(inside) { places.push(inside.to_owned()) }
     if json.text_in(output, "content") is .Some(text) { places.push(json.parsed(text)) }
     for part in json.objects_in(output, "content") ?? [] { places.push(json.parsed(json.text_in(part, "text") ?? "")) }
-    for place in places {
+    places
+}
+
+/// The page a call drew.
+fn drawn_in(folder: str, output: std.json.Value, mask: |str| -> str) -> Option<data.ChatDrawn> {
+    for place in places_in(output) {
         let .Some(page) = place.get_view("htmlRender") else { continue }
         let id = json.text_in(page, "attachmentId") ?? ""
         // An id can't be a way out of the folder.
