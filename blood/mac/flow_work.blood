@@ -56,12 +56,25 @@ fn Window.shows_home_task(w: Window) -> bool { w.has_home_task() && !w.tryit.ful
 /// True whenever the Work-like task view is drawn on screen (on a board or inside Home's right panel).
 fn Window.shows_work_page(w: Window) -> bool { w.shows_board_task() || w.shows_home_task() }
 
+/// Seeds Work's open card and resolved hooks from `w.card` when `.Card(id)` / `.Hooks { board, card: .Some(id) }`
+/// are already held in `w.reads` (so `data.Pages` will not re-send them until they change on the engine).
+priv fn Window.seed_work_card(mut w: Window, subject: screens.work.Subject) {
+    let .Card(id) = subject else { return }
+    if !w.work.screen.has_card(id) {
+        if w.card.page_of(id) is .Some((page, rev)) { w.work.screen.take(.Card(id), .Card(page), rev) }
+    }
+    if !w.work.screen.has_hooks() {
+        if w.card.hooks_of(id) is .Some((board, eff, rev)) { w.work.screen.take(.Hooks { board, card: .Some(id) }, .Own(.Hooks(eff)), rev) }
+    }
+}
+
 /// Opens `subject` full-pane in the Work-like view over the current board.
 fn Window.open_board_task(mut w: Window, subject: screens.work.Subject) {
     w.work.board_task = .Some(subject)
     if w.card.on.is_some() { w.close_card() }
     w.work.screen.project = match subject { .Mission { board, .. } => .Some(board), .Card(_) => w.on }
     w.work.screen.opens(subject)
+    w.seed_work_card(subject)
 }
 
 /// Closes the full-pane Work-like view on the current board (and any Card details drawer beside it).
@@ -78,6 +91,7 @@ fn Window.open_home_task(mut w: Window, board: base.Id<base.of.Board>, subject: 
     if w.card.on.is_some() { w.close_card() }
     w.work.screen.project = .Some(board)
     w.work.screen.opens(subject)
+    w.seed_work_card(subject)
 }
 
 /// Closes the Work-like view inside Home's right panel (and any Card details drawer beside it).
@@ -110,6 +124,7 @@ fn Window.sync_work_view(mut w: Window) {
         w.work.screen.can_close = true
         w.work.screen.project = w.home.screen.picked_going
         if w.work.screen.open != .Some(subject) { w.work.screen.opens(subject) }
+        w.seed_work_card(subject)
     } else if w.has_board_task() && w.work.board_task is .Some(subject) {
         w.work.screen.at = w.work.board_at
         w.work.screen.back_label = "Back to board"
@@ -118,6 +133,7 @@ fn Window.sync_work_view(mut w: Window) {
         w.work.screen.can_close = false
         w.work.screen.project = match subject { .Mission { board, .. } => .Some(board), .Card(_) => w.on }
         if w.work.screen.open != .Some(subject) { w.work.screen.opens(subject) }
+        w.seed_work_card(subject)
     } else {
         w.work.screen.at = w.work.board_at
         w.work.screen.details_on = .None
@@ -142,6 +158,7 @@ fn Mac.on_work(mut a: Mac, what: screens.work.In, mut cmds: ui.Cmds<Msg>) {
             a.window.work.board_task = .Some(subject)
             if a.window.card.on.is_some() { a.window.close_card() }
         }
+        a.window.seed_work_card(subject)
     }
 }
 
@@ -242,7 +259,10 @@ fn Window.heed_column(mut w: Window, out: screens.board.Out) {
             w.chats.asks.push(.Menu { win: .Main, x, y, menu })
         }
         .Labels { pull } => w.work.labels.push((w.asks_anew(.Sources(.PullLabels { pull: pull.clone() })), pull.clone()))
-        .Go(.Card(id)) => w.work.screen.opens(.Card(id))
+        .Go(.Card(id)) => {
+            w.work.screen.opens(.Card(id))
+            w.seed_work_card(.Card(id))
+        }
         .Go(.Chat(id)) => w.leaves_work(.Chat(id))
         .Go(.Inbox) => w.heads(.Some(.Board(board)), .Some(.Tab(.Inbox)))
         .Go(_) => w.heads(.Some(.Board(board)))

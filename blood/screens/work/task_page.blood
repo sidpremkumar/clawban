@@ -44,7 +44,9 @@ priv fn Work.beside_entries(s: Work) -> Vec<Entry> {
     let Some(subject) = s.open else { return out }
     let settled: Vec<str> = []
     if subject is .Card(id) {
-        for row in s.inbox {
+        let board_opt: Option<base.Id<base.of.Board>> = if s.row_of(id) is .Some(row) { .Some(row.board) } else { s.project }
+        let rows: Vec<data.InboxRow> = if board_opt is .Some(board) && s.board_inbox.find({ one => one.0 == board }) is .Some((_, own)) { own.clone() } else { s.inbox.clone() }
+        for row in rows {
             if row.item.card_id != .Some(id) || row.item.resolved_at.is_none() { continue }
             settled.push(row.item.id.text.clone())
             let mine = row.item.resolved_by is .Some(.User)

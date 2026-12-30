@@ -484,6 +484,7 @@ fn Window.read(mut w: Window) {
     for s in w.prefs.open { for one in s.reads() { if !reads.contains(one) { reads.push(one.clone()) } } }
     if reads != w.reads {
         w.card.known.retain { it => reads.contains(.Card(it.0.card.id)) }
+        w.card.known_hooks.retain { it => reads.contains(.Hooks { board: it.0, card: .Some(it.1) }) }
         w.reads = reads.clone()
         w.orders.push(.Show(move reads))
     }

@@ -581,3 +581,35 @@ test "a loop-paused card shows Reset Loop & Resume in Work's chat view and sends
     assert a.does(.Do { act: .ResetLoop }).is_empty()
     assert a.s.went(1, .Refused(data.Refused { why: "Could not reset." })) && a.says().contains("Could not reset.")
 }
+
+test "a card's page_reads requests Card first with its board's inbox, and reopening its Plan tab shows cached notes immediately" {
+    let a = seated()
+    let cid = ferry()
+    a.s.opens(.Card(cid))
+    let reads = a.s.page_reads()
+    assert reads.len() > 0 && reads[0] == .Card(cid)
+    assert reads.contains(.Inbox(.Some(samples.pier()))) && !reads.contains(.Inbox(.None))
+    // Before any CardPage has ever been seen, the Plan tab shows the loading skeleton.
+    let _ = a.does(.Tab { pick: kit.Pick { ix: 1, focus: .None } })
+    assert a.says().contains("Opening the plan")
+    // Once CardPage arrives, its notes appear and are cached for instant reopen.
+    let .Some(row) = a.s.row_of(cid) else { assert false; return }
+    a.s.take(.Card(cid), .Card(card_page(row, "flow-114", 5)), 1)
+    assert a.says().contains("Tie it to the left bollard.") && !a.says().contains("Opening the plan")
+    // Switch away and reopen the same card: Plan tab renders cached notes immediately before fresh CardPage arrives.
+    a.s.opens(.Card(lamps()))
+    a.s.opens(.Card(cid))
+    let _ = a.does(.Tab { pick: kit.Pick { ix: 1, focus: .None } })
+    assert !a.s.has_card(cid) && a.says().contains("Tie it to the left bollard.") && !a.says().contains("Opening the plan")
+    // Fresh CardPage updates the plan when notes changed.
+    let updated = card_page(row, "flow-114", 5)
+    updated.card.notes = "Tie it to the starboard cleat."
+    a.s.take(.Card(cid), .Card(updated), 2)
+    assert a.says().contains("Tie it to the starboard cleat.")
+    // A missing card clears its cached brief.
+    a.s.misses(.Card(cid), "Gone")
+    a.s.opens(.Card(lamps()))
+    a.s.opens(.Card(cid))
+    let _ = a.does(.Tab { pick: kit.Pick { ix: 1, focus: .None } })
+    assert a.says().contains("Opening the plan")
+}
