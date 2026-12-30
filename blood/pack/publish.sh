@@ -29,6 +29,44 @@ trap 'rm -rf "$work"' EXIT
 upload() {
     if [ -z "$dry" ]; then gh "$@"; else { printf '  gh'; printf ' %q' "$@"; echo; } | sed "s#$out/##g"; fi
 }
+# Replaces appcast.xml on the rolling beta-feed release, creating beta-feed first if needed.
+publish_beta_feed() {
+    if [ -z "$dry" ] && ! gh release view "$beta_feed" --repo "$repo" >/dev/null 2>&1; then
+        gh release create "$beta_feed" --repo "$repo" --target "$sha" --prerelease --latest=false --title "Clawban beta feed" \
+            --notes "The feed that copies opted in to beta updates read. Every build replaces it. Don't delete it." \
+            || gh release view "$beta_feed" --repo "$repo" >/dev/null 2>&1 || return 1
+    fi
+    retrying upload release upload "$beta_feed" "$out/appcast.xml" --repo "$repo" --clobber
+}
+# When $tag already exists, finish updating beta-feed if $tag is still the newest prerelease of this app,
+# was built from HEAD, has a valid signed appcast.xml, and beta-feed is missing it or still behind.
+finish_beta_feed() {
+    gh api "repos/$repo/releases?per_page=30" --jq '[.[] | select(.draft | not) | select(.tag_name | startswith("v"))][0] // {} | {tag: (.tag_name // ""), beta: .prerelease, text: (.body // "")}' \
+        >"$work/newest.json" 2>/dev/null || return 1
+    newest() { plutil -extract "$1" raw "$work/newest.json" 2>/dev/null | tr -d '\r'; }
+    local text built
+    text="$(newest text)"
+    [ "$(newest tag)" = "$tag" ] && [ "$(newest beta)" = true ] || return 1
+    grep -qx "App: blood" <<<"$text" || return 1
+    built="$(sed -n 's/.*Built from `\([0-9a-f]*\)`.*/\1/p' <<<"$text" | head -1)"
+    [ "$built" = "$sha" ] || return 1
+    mkdir -p "$out" && out="$(cd "$out" && pwd -P)" || return 1
+    gh release download "$tag" --repo "$repo" --pattern appcast.xml --dir "$out" >/dev/null 2>&1 || return 1
+    local public was of its_build its_url its_length its_sig
+    public="$(project SUPublicEDKey)" || return 1
+    signed_feed "$public" "$out/appcast.xml" || return 1
+    was="$(offers "$out/appcast.xml")" || return 1
+    { read -r of && read -r its_build && read -r its_url && read -r its_length && read -r its_sig; } <<<"$was" || return 1
+    [ "$of" = "$version" ] && [ "$its_url" = "$url" ] || return 1
+    mkdir -p "$work/beta" || return 1
+    if gh release download "$beta_feed" --repo "$repo" --pattern appcast.xml --dir "$work/beta" >/dev/null 2>&1 \
+        && cmp -s "$out/appcast.xml" "$work/beta/appcast.xml"; then
+        return 1
+    fi
+    the_release_key
+    publish_beta_feed || die "couldn't upload $tag's feed to $beta_feed"
+    echo "$tag's feed is on $beta_feed now."
+}
 
 # 1. Whether it may, and with what.
 certificate="${PACK_SIGN:--}"
@@ -44,7 +82,10 @@ tag="v$version" zip="Clawban-$version.zip" url="https://github.com/$repo/release
 if [ -z "$dry" ]; then
     # 2 is "there is none"; whatever else but 0 says nothing.
     there=0; git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1 || there=$?
-    [ $there != 0 ] || die "$tag is published already"
+    if [ $there = 0 ]; then
+        finish_beta_feed || die "$tag is published already"
+        exit 0
+    fi
     [ $there = 2 ] || die "origin doesn't say whether $tag is published already"
 fi
 mkdir -p "$out" && out="$(cd "$out" && pwd -P)"
@@ -92,9 +133,5 @@ echo "Clawban $version ($build), $((length / 1024)) KB, sha256 $(shasum -a 256 "
 # 5. The upload. The feed of the beta track is last: until then nobody is offered anything.
 [ -z "$dry" ] || echo "It would run:"
 upload release create "$tag" "$out/$zip" "$out/appcast.xml" --repo "$repo" --target "$sha" --prerelease --latest=false --title "Clawban $version" --notes-file "$work/text.md"
-if [ -z "$dry" ] && ! gh release view "$beta_feed" --repo "$repo" >/dev/null 2>&1; then
-    gh release create "$beta_feed" --repo "$repo" --target "$sha" --prerelease --latest=false --title "Clawban beta feed" \
-        --notes "The feed that copies opted in to beta updates read. Every build replaces it. Don't delete it."
-fi
-upload release upload "$beta_feed" "$out/appcast.xml" --repo "$repo" --clobber
+publish_beta_feed
 if [ -n "$dry" ]; then echo "Dry run: nothing left this Mac."; else echo "$tag is out as a beta."; fi

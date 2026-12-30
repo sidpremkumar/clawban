@@ -43,3 +43,14 @@ offers() {
         xmllint --xpath "string($one)" "$1" || return 1
     done
 }
+# Tries an idempotent gh write up to five times, waiting 2, 4, 8 and 16 s between them (CLAWBAN_RETRY_WAIT overrides the first).
+# `gh release upload --clobber` removes the old file before uploading the new one, so a transient error in between leaves no feed at all.
+retrying() {
+    local wait="${CLAWBAN_RETRY_WAIT:-2}" try=1
+    until "$@"; do
+        [ "$try" -lt 5 ] || return 1
+        echo "attempt $try failed; trying again in ${wait}s" >&2
+        sleep "$wait"
+        wait=$((wait * 2)) try=$((try + 1))
+    done
+}

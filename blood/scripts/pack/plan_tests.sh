@@ -122,6 +122,14 @@ is "docs, tests, scripts and the iPhone app" "$(plan Change blood/PLAN.md blood/
 is "the texts of the first beta and of a release" "$(plan Change blood/pack/first-beta.txt blood/pack/release.txt)" none
 is "a change beside blood/" "$(plan Change scripts/a.sh docs/a.md project.yml .github/workflows/a.yml)" none
 is "a change that opts out" "$(plan 'Change [skip release]' blood/mac/main.blood)" none
+cat >"$T/bin/gh" <<END
+#!/bin/bash
+case "\$*" in *releases/tags/beta-feed*) echo "\$FEED" ;; *) echo "Built from \\\`\$(cat "$T/base")\\\`" ;; esac
+END
+chmod +x "$T/bin/gh"
+is "nothing changed, and beta-feed has appcast.xml" "$(FEED=true plan Docs docs/b.md)" none
+is "nothing changed, but beta-feed is missing appcast.xml" "$(FEED=false plan Docs docs/c.md)" release
+printf '#!/bin/bash\necho "Built from \\`$(cat "%s/base")\\`"\n' "$T" >"$T/bin/gh" && chmod +x "$T/bin/gh"
 
 # Releasing. gh gives what GitHub would, out of these files: the page of the newest hundred, the latest release, and the merged PRs with the label.
 cat >"$T/bin/gh" <<END

@@ -67,6 +67,6 @@ echo "$tag, built from ${sha:0:9}, goes to everybody:"
 printf '%s\n' "$notes"
 
 # 5. The feed first, so that the release track never gets the beta's.
-gh release upload "$tag" "$out/appcast.xml" "$out/stable.json" --repo "$repo" --clobber
-gh release edit "$tag" --repo "$repo" --prerelease=false --latest --notes-file "$work/text.md"
+retrying gh release upload "$tag" "$out/appcast.xml" "$out/stable.json" --repo "$repo" --clobber
+retrying gh release edit "$tag" --repo "$repo" --prerelease=false --latest --notes-file "$work/text.md"
 echo "$tag is released."

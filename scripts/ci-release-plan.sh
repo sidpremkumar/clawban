@@ -55,5 +55,10 @@ for c in $(git rev-list --no-merges "$base..HEAD"); do
   say "  ${c:0:7} changes the app: $(git log -1 --format=%s "$c")"
   echo release; exit 0
 done
+feed=$(gh api "repos/$REPO/releases/tags/beta-feed" --jq 'any(.assets[]; .name == "appcast.xml")' 2>/dev/null || true)
+if [ "$feed" = false ]; then
+  say "beta-feed has no appcast.xml → release"
+  echo release; exit 0
+fi
 say "Nothing the app is built from changed (or every such commit opted out)"
 echo none
