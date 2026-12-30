@@ -191,3 +191,50 @@ test "Transcript #2: 40s stalled workflow workers stay capped at <=2 and leave u
         assert verify_transcript_eq(expected, run1).is_ok()
     }
 }
+
+test "workflow_letter_done preserves pass_on to Captain and hands_off line filtering" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        let o: Owner = opened("wf-parity")?
+        o.wf.trial_enabled = true
+        let bid = HOME
+        let mid: base.Id<base.of.Mission> = base.Id { uuid: std.Uuid { hi: 0x3500, lo: 1 } }
+        let cid: base.Id<base.of.Card> = base.Id { uuid: std.Uuid { hi: 0x3500, lo: 2 } }
+        o.boards.value.boards[0].value.workflow = .Some(json.keep(data.BoardWorkflowConfig { mode: .Durable, authority: .Active, epoch: 1u64 }))
+        o.boards.value.boards[0].value.captain = .Some(json.keep(data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: "cap-thread" } }))
+        o.boards.value.missions.insert(bid.text(), [json.keep(data.Mission {
+            id: mid, title: "Parity mission", goal: "g"
+            mate: .Some(json.keep(data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: "mate-thread" } }))
+        })])
+        o.boards.value.cards.push(json.keep(data.Card {
+            id: cid, board_id: bid, column_id: base.Id { uuid: std.Uuid { hi: 0x3500, lo: 9 } }, title: "Manual card"
+            created_at: AT, updated_at: AT, sort_order: json.Order { value: 1.0 }, hands_off: .Some(true)
+        }))
+
+        // 1. hands_off line filtering: non-note line for a hands_off card is dropped on NotNow -> letter removed from outbox & wf.letters!
+        o.boards.value.outbox = [
+            json.keep(data.Letter { id: "ho-1", board: bid, seat: .Captain, at: AT, since: AT, lines: [json.keep(data.LetterLine { card: .Some(cid), text: "nudge hands-off card" })] })
+        ]
+        let clk0 = workflows.ClockReading { mono_ms: 1_000i64, utc_ms: AT.ms }
+        let d0 = o.due_workflow_letters(clk0)
+        assert d0.len() == 1 && d0[0].msg.id == "ho-1"
+        let _ = o.workflow_letter_done_by_id("ho-1", .NotNow, clk0)
+        assert o.boards.value.outbox.is_empty() && !o.wf.letters.contains_str("ho-1")
+
+        // 2. pass_on on MOST_TRIES failure: MissionMate letter with no notes passes on to Captain with a fresh id instead of being given up!
+        o.boards.value.outbox = [
+            json.keep(data.Letter { id: "pm-1", board: bid, seat: .MissionMate(mid), at: AT, since: AT, lines: [json.keep(data.LetterLine { text: "mate-only nudge" })] })
+        ]
+        let clk = workflows.ClockReading { mono_ms: 10_000i64, utc_ms: AT.ms }
+        for attempt in 0..MOST_TRIES {
+            let jobs = o.due_workflow_letters(clk)
+            assert jobs.len() == 1 && jobs[0].msg.id == "pm-1"
+            let _ = o.workflow_letter_done_by_id("pm-1", .Failed { why: "mate offline" }, clk)
+            if attempt + 1 < MOST_TRIES {
+                clk = workflows.ClockReading { mono_ms: clk.mono_ms + 300_000i64, utc_ms: clk.utc_ms + 300_000i64 }
+            }
+        }
+        assert o.boards.value.outbox.len() == 1
+        let handed = o.boards.value.outbox[0].value.clone()
+        assert handed.seat == .Captain && handed.id != "pm-1" && handed.given_up.is_none() && !o.wf.letters.contains_str("pm-1")
+    }
+}

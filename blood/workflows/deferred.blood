@@ -4,7 +4,7 @@
 namespace workflows
 
 /// Canonical inline refusal message shown when a decision gate moved on before resolution.
-pub const STALE_GATE_REASON: str = "This decision already moved on (head or status changed). Refreshing…"
+pub const STALE_GATE_REASON: str = data.STALE_GATE_COPY
 
 /// Lifecycle status of a `DurableDeferred` gate.
 @derive(std.Json, Copy, Eq, Show) @std.Json(rename_all: "camelCase")
@@ -223,34 +223,4 @@ pub fn bump_deferred_generation(current: DeferredGate, new_generation: str) -> (
     }
     let next_ref = data.AttentionGate { generation: new_generation.trim().clone(), ..current.gate.clone() }
     (DeferredGate { gate: next_ref, ..current.clone() }, true)
-}
-
-/// Converts a `DeferredGate` into its shared `data.TrialGateDto` projection.
-pub fn DeferredGate.to_dto(g: DeferredGate) -> data.TrialGateDto {
-    data.TrialGateDto {
-        created_at: base.Moment { ms: g.created_at_ms }
-        deadline_utc_ms: g.deadline_utc_ms
-        gate: g.gate.clone()
-        receipt_id: g.receipt_id.clone()
-        resolved_at: g.resolved_at_ms.map({ move ms => base.Moment { ms } })
-        status: g.status.word()
-        successor_id: g.successor_id.clone()
-        summary: g.summary.clone()
-        title: g.title.clone()
-    }
-}
-
-/// Restores a `DeferredGate` from a persisted `data.TrialGateDto`.
-pub fn deferred_from_dto(dto: data.TrialGateDto) -> DeferredGate {
-    DeferredGate {
-        gate: dto.gate.clone()
-        title: dto.title.clone()
-        summary: dto.summary.clone()
-        status: deferred_status_from_word(dto.status)
-        created_at_ms: dto.created_at.ms
-        deadline_utc_ms: dto.deadline_utc_ms
-        resolved_at_ms: dto.resolved_at.map({ move m => m.ms })
-        receipt_id: dto.receipt_id.clone()
-        successor_id: dto.successor_id.clone()
-    }
 }

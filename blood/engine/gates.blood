@@ -17,25 +17,6 @@ pub fn is_throwaway_home(home: str) -> bool {
     trimmed.starts_with("/tmp/") || trimmed.starts_with("/private/tmp/") || trimmed.starts_with("/var/folders/") || !trimmed.starts_with("/")
 }
 
-/// Stored `wf:gate:` JSON projection decoded on restart so open & resolved trial gates survive `SIGKILL`.
-@derive(std.Json, Eq) priv struct PersistedGateDoc {
-    gate_id: str
-    run_id: str
-    board_id: str
-    kind: str
-    status: str
-    created_at_ms: i64
-    @std.Json(omit_empty: true) resolved_at_ms: Option<i64> = .None
-    @std.Json(omit_empty: true) generation: Option<str> = .None
-    @std.Json(omit_empty: true) target: Option<str> = .None
-    @std.Json(omit_empty: true) title: Option<str> = .None
-    @std.Json(omit_empty: true) summary: Option<str> = .None
-    @std.Json(omit_empty: true) deadline_utc_ms: Option<i64> = .None
-    @std.Json(omit_empty: true) receipt_id: Option<str> = .None
-    @std.Json(omit_empty: true) successor_id: Option<str> = .None
-    @std.Json(omit_empty: true) resolved_change_id: Option<str> = .None
-}
-
 priv fn kind_from_tag(tag: str) -> data.AttentionGateKind {
     match std.text.lower(tag.trim()) {
         "plan_approval" => .PlanApproval
@@ -58,7 +39,7 @@ fn Owner.restore_gates_from_held(mut o: Owner, held: Shared<std.sync.Mutex<store
         out
     }
     for text in docs {
-        let .Ok(doc) = try std.json.decode<PersistedGateDoc>(text) else { continue }
+        let .Ok(doc) = try std.json.decode<redact.CleanGateDoc>(text) else { continue }
         let .Some(board_id) = base.Id.parse<base.of.Board>(doc.board_id) else { continue }
         let gate_ref = data.AttentionGate {
             board: board_id

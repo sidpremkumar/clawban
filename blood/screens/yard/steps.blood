@@ -7,8 +7,8 @@ namespace screens.yard
     Answer { mission: base.Id<base.of.Mission>, title: str, count: u32 }
     /// A mission's plan is ready.
     Approve { mission: base.Id<base.of.Mission>, title: str }
-    /// A review blocked a mission's plan, and nobody mends it.
-    SendBack { mission: base.Id<base.of.Mission>, title: str }
+    /// A review blocked or asked for changes on a mission's plan, and nobody mends it.
+    SendBack { mission: base.Id<base.of.Mission>, title: str, blocked: bool = true }
     /// One or both closing checks timed out without reporting.
     Rerun { mission: base.Id<base.of.Mission>, title: str }
     /// A mission pauses until its next stages may start.
@@ -23,7 +23,7 @@ fn Step.action(s: Step) -> str {
     match s {
         .Answer { count, .. } => "Answer ${kit.counted(count.to_u64(), "question")}"
         .Approve { .. } => "Approve the plan"
-        .SendBack { .. } => "Send the blocked plan back"
+        .SendBack { blocked, .. } => if blocked { "Send the blocked plan back" } else { "Send the plan back to keep planning" }
         .Rerun { .. } => "Run the closing checks again"
         .Continue { wave, stages, .. } => data.continues(wave, stages)
         .Card { says, .. } => says.clone()
@@ -48,7 +48,7 @@ pub fn steps(board: base.Id<base.of.Board>, missions: Vec<data.MissionRow>, wait
             .Continue { mission, title, wave, stages, .. } => paused.push(.Continue { mission, title: title.clone(), wave, stages: stages.clone() })
             .Card { row: card, .. } => if card.can_chat { cards.push(.Card { card: card.id, title: card.title.clone(), says: card.waits_for() }) }
             .Inbox(_) => inbox += 1
-            .SendBack { mission, title, .. } => plans.push(.SendBack { mission, title: title.clone() })
+            .SendBack { mission, title, blocked, .. } => plans.push(.SendBack { mission, title: title.clone(), blocked })
             .Rerun { mission, title, .. } => plans.push(.Rerun { mission, title: title.clone() })
             // The plans to approve come from `missions`, and the yard has no pull requests or trial gates to review.
             .Approve { .. } | .Review { .. } | .Gate { .. } => {}

@@ -2,6 +2,9 @@
 /// Legacy boards keep `Board.workflow = .None` (omitted from JSON) with zero schema migration.
 namespace data
 
+/// Canonical inline refusal message shown when a decision gate moved on before resolution.
+pub const STALE_GATE_COPY: str = "This decision already moved on (head or status changed). Refreshing…"
+
 /// Per-board execution mode. Default is `Legacy` (omitted on `Board`).
 @derive(std.Json, Copy, Eq, Show) @std.Json(rename_all: "camelCase")
 pub enum WorkflowMode {
@@ -144,20 +147,6 @@ pub struct AttentionGate {
 /// Canonical stable identifier for an attention gate (independent of mutable generation).
 pub fn AttentionGate.gate_id(g: AttentionGate) -> str {
     "${g.kind.tag()}:${g.board.text()}:${g.execution}:${g.target}"
-}
-
-/// Persisted / projected trial `DurableDeferred` gate state (strictly gated to throwaway trial mode).
-@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
-pub struct TrialGateDto {
-    pub created_at: base.Moment
-    @std.Json(omit_empty: true) pub deadline_utc_ms: Option<i64> = .None
-    pub gate: AttentionGate
-    @std.Json(omit_empty: true) pub receipt_id: Option<str> = .None
-    @std.Json(omit_empty: true) pub resolved_at: Option<base.Moment> = .None
-    pub status: str = "open"
-    @std.Json(omit_empty: true) pub successor_id: Option<str> = .None
-    pub summary: str
-    pub title: str
 }
 
 /// Live quota usage snapshot for `wf:` rows in `clawban.bdb`.

@@ -279,7 +279,7 @@ priv fn draw_header_menu(mut v: ui.View<In>, row: data.MissionRow, id: base.Id<b
 /// What the button of a folded mission says.
 priv fn Screen.next_words(s: Screen, row: data.MissionRow) -> Option<str> {
     if row.may_approve() { return .Some("Review plan") }
-    if s.goes_back(row) { return .Some(data.SEND_BACK) }
+    if s.goes_back(row) { return .Some(if row.verdict == .Some(.Blocked) { data.SEND_BACK } else { data.KEEP_PLANNING }) }
     if continue_of(row) is .Some(go) {
         let of = std.text.join(go.stages, ", ")
         return .Some(if go.shared { "Continue W${go.wave} · $of" } else { "Continue $of" })
@@ -290,7 +290,7 @@ priv fn Screen.next_words(s: Screen, row: data.MissionRow) -> Option<str> {
     .None
 }
 
-/// Whether its plan is blocked and nobody mends it, so that the user is asked to send it back.
+/// Whether its plan is blocked or needs work and nobody mends it, so that the user is asked to send it back.
 priv fn Screen.goes_back(s: Screen, row: data.MissionRow) -> bool { row.mission.waits_to_go_back(s.lead(row.mission)) }
 
 /// Folded, the one thing the mission needs from the user stays in reach. It says what it starts.
@@ -298,7 +298,7 @@ priv fn draw_next(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Th
     let id = row.mission.id
     let words = s.next_words(row) ?? ""
     if row.may_approve() { kit.button(mut v, "review", words, kit.ButtonLook { kind: if s.now(row).who is .You { .Primary } else { .Plain } }, t, .Fold) }
-    else if s.goes_back(row) { act_button(mut v, "back", words, kit.ButtonLook { kind: .Primary, tip: data.BLOCKED_HELP }, s, id, .SendBack, t) }
+    else if s.goes_back(row) { act_button(mut v, "back", words, kit.ButtonLook { kind: .Primary, tip: if row.verdict == .Some(.Blocked) { data.BLOCKED_HELP } else { data.NEEDS_WORK_HELP } }, s, id, .SendBack, t) }
     else if continue_of(row) is .Some(go) {
         act_button(mut v, "continue", words, kit.ButtonLook { kind: .Primary, tip: go.titles(row) }, s, id, .Continue, t)
     } else if s.now(row).next is .Some(.Look { .. }) {

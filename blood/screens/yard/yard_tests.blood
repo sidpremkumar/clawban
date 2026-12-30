@@ -102,7 +102,7 @@ test "a plan that the minion still reviews or that its review blocked asks for n
     let needs_work = data.MissionRow { next: [.SendBack, .ApproveAnyway], verdict: .Some(.NeedsWork), ..of.clone() }
     assert steps(id(1), [needs_work.clone()], [], base.Moment { ms: NOW }).is_empty()
     let nw_todo = steps(id(1), [needs_work], [waits(.SendBack { mission: of.mission.id, title: "Sharing", revision: 1, blocked: false })], base.Moment { ms: NOW })
-    same(told(nw_todo), "Send the blocked plan back: Sharing")
+    same(told(nw_todo), "Send the plan back to keep planning: Sharing")
     let blocked = data.MissionRow { next: [.SendBack], verdict: .Some(.Blocked), ..of.clone() }
     assert steps(id(1), [blocked.clone()], [], base.Moment { ms: NOW }).is_empty()
     // Nobody mends it, says the engine.
@@ -127,10 +127,13 @@ test "missions that wait on the user come first, in the board's order" {
     let r = rig(all, [card(4, "Rope", .Completed, .Some(.Look), .Some(26))])
     same(r.titles(), "B approve, D replan, F amended, G card, A build, C checks, I review, Rope")
     for row in ["B approve, Approve, approve", "D replan, Plan, asks", "G card, Build, 1 waiting", "A build, Build", "I review, Review, reviewing"] { std.test.assert_eq(row, r.has(row), true) }
-    // One whose plan was blocked and that nobody mends says so.
-    r.a.s.steps = [.SendBack { mission: id(20), title: "A build" }]
+    // One whose plan was blocked and that nobody mends says so; NeedsWork says "needs work" (not "blocked").
+    r.a.s.steps = [.SendBack { mission: id(20), title: "A build", blocked: true }]
     r.settle()
     assert r.has("A build, Build, blocked")
+    r.a.s.steps = [.SendBack { mission: id(20), title: "A build", blocked: false }]
+    r.settle()
+    assert r.has("A build, Build, needs work") && !r.has("A build, Build, blocked")
 }
 
 test "what waits is open, what is in motion or finished is folded, and a press turns it" {

@@ -269,19 +269,28 @@ priv fn reports(l: data.Letter, thread: base.TextId<base.of.Thread>) -> Vec<data
     out
 }
 
-/// How a message went that `due` gave out. The notes of one that arrived count as told in the same save. What follows from that
-/// happens outside.
-pub fn Owner.sent(mut o: Owner, id: str, how: Sent, at: base.Moment) -> Vec<Errand> needs { Rules, Saves } {
-    let way: OnWay = o.on_way.remove(id) ?? return []
+/// Prepared workspace transition for a completed outbox delivery (`Arrived`, `DryRun`, `NotNow`, or `Failed`),
+/// shared by both legacy `Owner.sent` and durable `Owner.workflow_letter_done` so `pass_on` and `hands_off` stay identical.
+struct PreparedLetterFinish {
+    next: json.Kept<data.Workspace>
+    after: Vec<Errand>
+    moves: Moves
+    /// True when the original letter id is no longer in `next.value.outbox` (arrived, dry-run, dropped by `hands_off`, or passed on with a new id).
+    removed_id: bool
+}
+
+/// Applies delivery completion rules (`pull_log.arrived`, `NotNow`, `Failed` with `pass_on`, `hands_off` line filtering,
+/// and `NoteTold`/`Heard` reports) without committing to disk yet.
+fn Owner.prepare_letter_finish(mut o: Owner, id: str, way: OnWay, how: Sent, at: base.Moment) -> Option<PreparedLetterFinish> needs { Rules, Saves } {
     if how is .DryRun { o.held_back(at) }
     let next: json.Kept<data.Workspace> = o.boards.clone()
-    let i: u64 = next.value.outbox.find_index({ l => l.value.id == id }) ?? return []
+    let i: u64 = next.value.outbox.find_index({ l => l.value.id == id }) ?? return .None
     let l: data.Letter = next.value.outbox[i].value.clone()
     if how is .DryRun && !notes_in(l).is_empty() { o.held.push(l.clone()) }
     match how {
         .Arrived | .DryRun => {
             if how is .Arrived { o.pull_log.arrived(l) }
-            next.value.outbox = next.value.outbox.filter({ l => l.value.id != id })
+            next.value.outbox = next.value.outbox.filter({ one => one.value.id != id })
         }
         .NotNow => {
             l.is_out = way.was_out
@@ -315,10 +324,32 @@ pub fn Owner.sent(mut o: Owner, id: str, how: Sent, at: base.Moment) -> Vec<Erra
             } else { moves = before }
         }
     }
+    let removed_id = !next.value.outbox.any({ one => one.value.id == id })
+    .Some(PreparedLetterFinish { next, after, moves, removed_id })
+}
+
+/// Commits a prepared letter finish (optionally with an atomic `wf:` batch), writes moves, and begins follow-up errands.
+/// Returns `(committed, errands)` where `committed` is false if the disk write failed.
+fn Owner.commit_letter_finish(mut o: Owner, move done: PreparedLetterFinish, wf_batch: Option<redact.CleanWorkflowBatch>, at: base.Moment) -> (bool, Vec<Errand>) needs { Rules, Saves } {
+    if wf_batch is .Some(batch) {
+        let put = o.put_with_workflows(.Some(move done.next), batch, at)
+        if put is .Failed(_) { return (false, []) }
+        let _ = done.moves.write(o.home)
+        if put is .ReconciledNew(_) { return (true, []) }
+        return (true, o.begin(move done.after, [], mut [], at))
+    }
     // When this can't be saved the message is asked for once more, as one that may be there.
-    if o.commit(next, at) is .Some(_) { return [] }
-    let _ = moves.write(o.home)
-    o.begin(move after, [], mut [], at)
+    if o.commit(move done.next, at) is .Some(_) { return (false, []) }
+    let _ = done.moves.write(o.home)
+    (true, o.begin(move done.after, [], mut [], at))
+}
+
+/// How a message went that `due` gave out. The notes of one that arrived count as told in the same save. What follows from that
+/// happens outside.
+pub fn Owner.sent(mut o: Owner, id: str, how: Sent, at: base.Moment) -> Vec<Errand> needs { Rules, Saves } {
+    let way: OnWay = o.on_way.remove(id) ?? return []
+    let .Some(fin) = o.prepare_letter_finish(id, way, how, at) else { return [] }
+    o.commit_letter_finish(move fin, .None, at).1
 }
 
 /// The user sends again what was given up on a board. They go before newer ones, and those that may be there say so.

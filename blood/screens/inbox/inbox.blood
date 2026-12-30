@@ -20,6 +20,8 @@ pub enum Out {
     Copy { text: str }
     /// What to do to the box a message is written in.
     Box { slot: u32, order: kit.composer.Order }
+    /// Refresh Inbox / NeedsYou after a stale-generation refusal.
+    Refresh
 }
 
 pub enum In {
@@ -338,6 +340,7 @@ pub fn Inbox.went(mut s: Inbox, n: u64, how: data.How) -> bool {
     s.crew_went()
     let .Some(it) = went else { return false }
     if !s.has(it.key) { return false }
+    if it.stale { s.outs.push(.Refresh) }
     s.outs.push(.Say { text: it.why })
     true
 }

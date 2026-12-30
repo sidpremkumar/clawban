@@ -195,7 +195,7 @@ priv fn clean_wf_status(raw: str) -> str {
     }
 }
 
-priv fn is_terminal_status(status: str) -> bool {
+pub fn is_terminal_status(status: str) -> bool {
     status == "completed" || status == "failed" || status == "canceled" || status == "resolved" || status == "approved" || status == "rejected" || status == "timed_out"
 }
 
@@ -349,22 +349,22 @@ pub struct RawWorkflowProof {
     epoch: u64
 }
 
-@derive(std.Json, Eq) priv struct CleanGateDoc {
-    gate_id: str
-    run_id: str
-    board_id: str
-    kind: str
-    status: str
-    created_at_ms: i64
-    @std.Json(omit_empty: true) resolved_at_ms: Option<i64> = .None
-    @std.Json(omit_empty: true) generation: Option<str> = .None
-    @std.Json(omit_empty: true) target: Option<str> = .None
-    @std.Json(omit_empty: true) title: Option<str> = .None
-    @std.Json(omit_empty: true) summary: Option<str> = .None
-    @std.Json(omit_empty: true) deadline_utc_ms: Option<i64> = .None
-    @std.Json(omit_empty: true) receipt_id: Option<str> = .None
-    @std.Json(omit_empty: true) successor_id: Option<str> = .None
-    @std.Json(omit_empty: true) resolved_change_id: Option<str> = .None
+@derive(std.Json, Eq) pub struct CleanGateDoc {
+    pub gate_id: str
+    pub run_id: str
+    pub board_id: str
+    pub kind: str
+    pub status: str
+    pub created_at_ms: i64
+    @std.Json(omit_empty: true) pub resolved_at_ms: Option<i64> = .None
+    @std.Json(omit_empty: true) pub generation: Option<str> = .None
+    @std.Json(omit_empty: true) pub target: Option<str> = .None
+    @std.Json(omit_empty: true) pub title: Option<str> = .None
+    @std.Json(omit_empty: true) pub summary: Option<str> = .None
+    @std.Json(omit_empty: true) pub deadline_utc_ms: Option<i64> = .None
+    @std.Json(omit_empty: true) pub receipt_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub successor_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub resolved_change_id: Option<str> = .None
 }
 
 @derive(std.Json, Eq) priv struct CleanOpDoc {

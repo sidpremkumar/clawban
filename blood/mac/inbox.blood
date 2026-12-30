@@ -72,6 +72,10 @@ fn Window.heed_inbox(mut w: Window) {
             .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
             .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })
             .Box { slot, order } => w.chats.asks.push(.Box { win: .Main, slot, order: order.clone() })
+            .Refresh => {
+                let _ = w.asks_anew(.NeedsYou)
+                if w.on is .Some(board) { let _ = w.asks_anew(.Inbox(.Some(board))) }
+            }
         }
     }
     // Only a press of the user's in a page gives one out, and it is read like every other link.

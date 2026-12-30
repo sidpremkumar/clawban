@@ -272,60 +272,23 @@ pub fn Owner.workflow_letter_done(mut o: Owner, done: WorkflowLetterDone, readin
         (ns, done.how.clone())
     }
 
-    if effective_how is .DryRun { o.held_back(at) }
-    let next_ws: json.Kept<data.Workspace> = o.boards.clone()
-    let i: u64 = next_ws.value.outbox.find_index({ l => l.value.id == done.letter_id }) ?? {
+    let .Some(fin) = o.prepare_letter_finish(done.letter_id, way, effective_how, at) else {
         let _ = o.wf.letters.remove(done.letter_id)
         return []
     }
-    let l: data.Letter = next_ws.value.outbox[i].value.clone()
-    if effective_how is .DryRun && !notes_in(l).is_empty() { o.held.push(l.clone()) }
-
-    match effective_how {
-        .Arrived | .DryRun => {
-            if effective_how is .Arrived { o.pull_log.arrived(l) }
-            next_ws.value.outbox = next_ws.value.outbox.filter({ one => one.value.id != done.letter_id })
-        }
-        .NotNow => {
-            l.is_out = way.was_out
-            l.at = at.plus(base.Span.seconds(60))
-            next_ws.value.outbox[i].value = l.clone()
-        }
-        .Failed { why } => {
-            l.tries = next_st.tries
-            l.is_out = true
-            if next_st.status == .GivenUp {
-                l.given_up = if next_st.given_up_why.is_some() { next_st.given_up_why.clone() } else { .Some("it was tried $MOST_TRIES times. $why") }
-                l.at = at
-            } else {
-                l.at = at.plus(wait_after(l.tries))
-            }
-            next_ws.value.outbox[i].value = l.clone()
-        }
+    if fin.removed_id && !next_st.status.is_terminal() {
+        // Dropped by `hands_off` line filtering or passed on to Captain under a new letter id.
+        next_st.status = .DroppedStale
     }
 
-    let after: Vec<Errand> = []
-    let moves: Moves = Moves.new(next_ws.value, o.on_way, o.redactor)
-    if effective_how is .Arrived {
-        o.seen.at = at
-        for what in reports(l, way.to) {
-            let (told, made, follows, before): (json.Kept<data.Workspace>, bool, Vec<Errand>, Moves) = (next_ws.clone(), false, [], moves.clone())
-            if (try make(o.home, mut told, o.settings.value, data.Ask { change: "", by: .Clawban, command: .Noticed(what.clone()) }, o.seen, o.is_dry_run, mut made, mut follows, mut moves)).is_ok() {
-                next_ws = told
-                for errand in follows { after.push(errand.clone()) }
-            } else { moves = before }
-        }
-    }
-
+    let removed_id = fin.removed_id
     let wf_batch = letter_wf_batch(next_st, o.redactor, at)
-    let put = o.put_with_workflows(.Some(next_ws), wf_batch, at)
-    if put is .Failed(_) { return [] }
+    let (saved, errands) = o.commit_letter_finish(move fin, .Some(wf_batch), at)
+    if !saved { return [] }
     o.wf.wf_writes += 1u64
-    if next_st.status.is_terminal() { let _ = o.wf.letters.remove(done.letter_id) }
+    if next_st.status.is_terminal() || removed_id { let _ = o.wf.letters.remove(done.letter_id) }
     else { o.wf.letters.insert(done.letter_id.clone(), next_st) }
-    let _ = moves.write(o.home)
-    if put is .ReconciledNew(_) { return [] }
-    o.begin(move after, [], mut [], at)
+    errands
 }
 
 /// Handles an OS sleep/wake or system clock-change wake forwarded from macOS AppKit into `Hub.bell`.
