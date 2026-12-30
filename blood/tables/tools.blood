@@ -474,12 +474,14 @@ pub fn tools() -> Vec<Tool> {
             ])
         }
         Tool {
-            name: "check_result", family: .Missions, who: CREW, about: "A mission's closing checks, by the board's minion (or the captain when there's no minion). Clawban asks for them once every stage is merged: a performance sweep and a bug sweep. They are checks, not PRs: change no code, and never open, merge or push anything. Call it with only `mission` to read everything the sweeps need (stages, cards, PRs, proof, decisions). Then call it once per check with `check`, `result` (pass or fail), a one-line `summary` and `findings`. The user sees each result on the Checks card; the captain hears a failure and proposes fixes. The mission is done when both pass."
+            name: "check_result", family: .Missions, who: CREW, about: "A mission's closing checks, by the board's minion (or the captain when there's no minion). Clawban asks for them once every stage is merged: a performance sweep and a bug sweep. They are checks, not PRs: change no code, and never open, merge or push anything. Call it with only `mission` to read everything the sweeps need (stages, cards, PRs, proof, decisions, `round` and per-check `request_id`). Then call it once per check with `check`, `round`, `request_id`, `result` (pass or fail), a one-line `summary` and `findings`. Uncorrelated or stale-round replies are rejected. The user sees each result on the Checks card; the captain hears a failure and proposes fixes. The mission is done when both pass."
             args: on_board([
                 Arg { name: "check", kind: .OneOf(["performance", "bugs"]), about: "Which sweep: performance (regressions, measured where possible) or bugs (every PR's diff read together, tests run)." }
                 Arg { name: "findings", kind: .ListOf(Box.new(Kind.Text)), about: "Each one sentence, naming the stage (S1, S2...) and the file or the number." }
                 Arg { name: "mission", kind: .Text, about: MISSION }
+                Arg { name: "request_id", kind: .Text, about: "Issued sweep request_id for this check and round, from the check request or from calling clawban_check_result with only `mission`." }
                 Arg { name: "result", kind: .OneOf(["pass", "fail"]), about: "fail only for something that should be fixed before the mission is called done." }
+                Arg { name: "round", kind: .Count { min: .Some(1), max: .None }, about: "Issued sweep round number, from the check request or from calling clawban_check_result with only `mission`." }
                 Arg { name: "summary", kind: .Text, about: "One line: why it passed or failed, with numbers if you have them." }
             ])
         }

@@ -164,8 +164,8 @@ priv fn draw_agent(mut v: ui.View<In>, s: Inbox, card: data.CardRow, in_tray: bo
 /// request. Settled here where a press or an answer does it, else it leads to where it is.
 priv fn draw_need(mut v: ui.View<In>, s: Inbox, item: data.ActionItem, in_tray: bool, t: kit.Theme) {
     let (key, ask, acts) = (need_key(item), s.ask(need_key(item)), screens.sent.acts_of(item.what))
-    let failed = item.what is .Card { row, .. } && row.needs == .Some(.Failed)
-    let icon: str = match item.what { .Question { .. } => "arrow.triangle.branch", .Approve { .. } => "doc.text", .SendBack { .. } => "arrow.uturn.backward", .Continue { .. } => "play", .Review { .. } => "arrow.triangle.pull", .Card { .. } => if failed { "exclamationmark.triangle" } else { "checkmark.circle" }, _ => "tray" }
+    let failed = (item.what is .Card { row, .. } && row.needs == .Some(.Failed)) || item.what is .Rerun { .. }
+    let icon: str = match item.what { .Question { .. } => "arrow.triangle.branch", .Approve { .. } => "doc.text", .SendBack { .. } => "arrow.uturn.backward", .Rerun { .. } => "arrow.clockwise", .Continue { .. } => "play", .Review { .. } => "arrow.triangle.pull", .Card { .. } => if failed { "exclamationmark.triangle" } else { "checkmark.circle" }, _ => "tray" }
     let behind: str = match item.what { .Question { question, .. } => question.context.clone() ?? "", .SendBack { .. } => data.BLOCKED_HELP, .Card { row, .. } => (if failed { row.failure.clone() } else { row.says.clone() }) ?? "", _ => "" }
     let (room, busy) = (s.inside(in_tray), s.sent.is_busy(key))
     draw_well(mut v, false, t) { mut v =>
@@ -177,7 +177,7 @@ priv fn draw_need(mut v: ui.View<In>, s: Inbox, item: data.ActionItem, in_tray: 
         v.text_box("sort", screens.sent.sort_of(item.what), .Fill, .Hug, t.words(mut v, .Meta, if failed { .RedText } else { .TextDim }))
         if behind.trim() != "" { v.text_box("behind", base.cut_after(behind.trim(), 400), .Fill, .Hug, t.words(mut v, .Body, .TextDim)) }
         if ask is .Some(it) { draw_form(mut v, s, key, it, "Your answer", in_tray, t) } else { draw_trouble(mut v, s, key, t) }
-        let open: str = match item.what { .Question { .. } | .Approve { .. } | .SendBack { .. } | .Continue { .. } => "Open Mission", .Review { .. } => "Open Pull Request", _ => "Open Card" }
+        let open: str = match item.what { .Question { .. } | .Approve { .. } | .SendBack { .. } | .Rerun { .. } | .Continue { .. } => "Open Mission", .Review { .. } => "Open Pull Request", _ => "Open Card" }
         let place = if item.board_id is .Some(board) { screens.sent.place_of(item.what, board) } else { screens.sent.Place.Page { url: "" } }
         let names: Vec<str> = [screens.sent.act_words(act, item.what) for act in acts]
         names.push(open.clone())
