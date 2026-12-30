@@ -93,3 +93,8 @@ pub fn resolve_hooks_for(input: HookInput, home: str) -> data.EffectiveHooks nee
         }
     }
 }
+
+/// Validates a frozen base-commit hook policy against a candidate PR's complete changed path list (including renames).
+pub fn check_frozen_base_hooks(frozen: data.FrozenBaseHooks, changed_paths: [str]) fails { data.Refused } {
+    data.verify_frozen_base_hooks(frozen, changed_paths)?
+}

@@ -303,3 +303,47 @@ test "a picture that isn't stored is linked to nowhere, and each failure says at
         } }
     } }
 }
+
+test "read_protection queries classic protection, Rulesets, and GraphQL mergeQueue and fails closed on 403 or missing strict" {
+    let classic_ok = ok(r#"{"required_status_checks":{"strict":true,"contexts":["ci/test"]}}"#)
+    let ruleset_ok = ok(r#"[{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":true,"required_status_checks":[{"context":"rules/build"}]}}]"#)
+    let ruleset_non_strict = ok(r#"[{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":false,"required_status_checks":[{"context":"rules/build"}]}}]"#)
+    let mq_on = ok(r#"{"data":{"repository":{"mergeQueue":{"id":"MQ_1"}}}}"#)
+    let mq_off = ok(r#"{"data":{"repository":{"mergeQueue":null}}}"#)
+    let err_403 = bad("gh: Must have admin rights to Repository. (HTTP 403)")
+    let err_404 = bad("gh: Branch not protected (HTTP 404)")
+
+    // 1. Rulesets strict:true passes even when classic protection returns 404.
+    let d1 = Desk.new([err_404.clone(), ruleset_ok, mq_off.clone()])
+    defer Desk.close(move d1)
+    provide { Desks, Hub(d1.wire), Gh(d1.held) } {
+        let p = outside.GitHub.protection(PULL, "main")?
+        assert p.classic_status == 404u16 && p.ruleset_status == 200u16 && p.ruleset_strict && p.ruleset_required_checks == ["rules/build"] && !p.merge_queue_active
+    }
+
+    // 2. Classic 403 + Rulesets non-strict + no Merge Queue reports 403 / non-strict cleanly.
+    let d2 = Desk.new([err_403, ruleset_non_strict, mq_off])
+    defer Desk.close(move d2)
+    provide { Desks, Hub(d2.wire), Gh(d2.held) } {
+        let p = outside.GitHub.protection(PULL, "main")?
+        assert p.classic_status == 403u16 && !p.classic_strict && !p.ruleset_strict && !p.merge_queue_active
+    }
+
+    // 3. Classic strict:true + active Merge Queue both detected.
+    let d3 = Desk.new([classic_ok, err_404, mq_on])
+    defer Desk.close(move d3)
+    provide { Desks, Hub(d3.wire), Gh(d3.held) } {
+        let p = outside.GitHub.protection(PULL, "main")?
+        assert p.classic_status == 200u16 && p.classic_strict && p.classic_required_checks == ["ci/test"] && p.merge_queue_active
+    }
+
+    // 4. Governed targets strictly refuse --admin merge and custom zsh -lc review actions!
+    let d4 = Desk.new([])
+    defer Desk.close(move d4)
+    provide { Desks, Hub(d4.wire) } {
+        assert failure(try act_on_governed(d4.held, PULL, .Merge { head: HEAD, method: .Squash, as_admin: true }, true)).why.contains("ERR_ADMIN_MERGE_BLOCKED")
+        assert failure(try act_on_governed(d4.held, PULL, .Run { action: "deploy" }, true)).why.contains("ERR_CUSTOM_SHELL_BLOCKED")
+        assert failure(try run_command_governed(d4.held, PULL, "echo hi", true)).why.contains("ERR_CUSTOM_SHELL_BLOCKED")
+    }
+    assert d4.runs().is_empty()
+}

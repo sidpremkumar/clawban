@@ -1,0 +1,375 @@
+/// Pure S4 linked-PR exact-target verification, D3 host visual capture gate, and frozen base-hook enforcement (`caps: []`).
+/// Zero "Skip Proof" waivers: hookless UI/motion repos fail closed into explicit `CaptureRecipeMissing`
+/// with two actionable recovery CTAs ("Configure Capture Recipe" / "Capture Paired Native Proof").
+namespace workflows
+
+/// Positive 40-hex Git SHA equality (case-insensitive; rejects short prefixes and non-hex).
+pub fn is_full_sha(raw: str) -> bool { data.is_hex_40(raw) }
+
+pub fn exact_sha_eq(a: str, b: str) -> bool {
+    data.is_hex_40(a) && data.is_hex_40(b) && std.text.eq_ignore_ascii_case(a, b)
+}
+
+/// One changed file in a linked PR's complete diff, including `previous_path` for renames.
+@derive(std.Json, Eq, Show) @std.Json(rename_all: "camelCase")
+pub struct DiffFileEntry {
+    pub path: str
+    @std.Json(omit_empty: true) pub previous_path: Option<str> = .None
+    pub added: u32 = 0u32
+    pub removed: u32 = 0u32
+    /// True when patch text introduces/edits animations, keyframes, transitions, or springs.
+    pub patch_has_motion: bool = false
+}
+
+/// Snapshot of a single CI check on the frozen target commit.
+@derive(std.Json, Eq, Show) @std.Json(rename_all: "camelCase")
+pub struct CheckSnapshot {
+    pub name: str
+    pub required: bool = false
+    pub passed: bool = false
+}
+
+/// Snapshot of a reviewer verdict on the frozen target commit.
+@derive(std.Json, Eq, Show) @std.Json(rename_all: "camelCase")
+pub struct ReviewSnapshot {
+    pub author: str
+    pub approved: bool = false
+    pub changes_requested: bool = false
+}
+
+/// Immutable frozen target captured before verification starts (repo ID, PR #, full 40-hex base/head SHAs,
+/// complete diff incl. renames, required checks, reviews, exact plan/recipe/capsule/AC IDs, and base hook policy).
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct VerificationTarget {
+    pub repo_id: str
+    pub pr_number: u64
+    pub base_sha: str
+    pub head_sha: str
+    pub diff_files: Vec<DiffFileEntry> = []
+    pub required_checks: Vec<CheckSnapshot> = []
+    pub reviews: Vec<ReviewSnapshot> = []
+    @std.Json(omit_empty: true) pub plan_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub recipe_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub capsule_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub capsule_check_digest: Option<str> = .None
+    pub ac_ids: Vec<str> = []
+    @std.Json(omit_empty: true) pub base_hooks: Option<data.FrozenBaseHooks> = .None
+    /// True when repo has `.clawban/hooks.json` `ui_verify` or Workshop `process-compose.yaml`.
+    pub has_capture_recipe: bool = false
+    /// True when PR diff was truncated (`is_cut == true`), which must fail closed.
+    pub diff_truncated: bool = false
+    /// True when GitHub hid or truncated status checks, which must fail closed.
+    pub checks_truncated: bool = false
+}
+
+/// Host-captured visual media bundle verified by `engine/pictures.blood` inside Clawban's immutable SHA-256 capture root.
+@derive(std.Json, Eq, Show) @std.Json(rename_all: "camelCase")
+pub struct HostMediaBundle {
+    pub bundle_id: str
+    pub base_sha: str
+    pub head_sha: str
+    pub host_root: str
+    pub before_path: str
+    pub before_sha256: str
+    pub after_path: str
+    pub after_sha256: str
+    @std.Json(omit_empty: true) pub motion_video_path: Option<str> = .None
+    @std.Json(omit_empty: true) pub motion_video_sha256: Option<str> = .None
+    /// Host fs checks computed by `engine/pictures.blood` before verification.
+    pub is_symlink: bool = false
+    pub inside_host_root: bool = true
+    pub hashes_match_disk: bool = true
+    pub is_native_capture: bool = false
+}
+
+/// Candidate evidence evaluated against a frozen `VerificationTarget`.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct VerificationEvidence {
+    pub observed_repo_id: str
+    pub observed_pr_number: u64
+    pub observed_base_sha: str
+    pub observed_head_sha: str
+    @std.Json(omit_empty: true) pub plan_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub recipe_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub capsule_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub capsule_verdict: Option<data.CapsuleVerdict> = .None
+    pub verified_ac_ids: Vec<str> = []
+    /// Host-captured paired media bundles (the ONLY media that can satisfy D3).
+    pub host_media: Vec<HostMediaBundle> = []
+    /// MCP / card checkpoints (kept for audit; AgentAnnotation NEVER satisfies D3).
+    pub checkpoints: Vec<data.VisualCheckpoint> = []
+}
+
+/// Classification of UI and motion files across the complete PR diff (including renamed `previous_path`s).
+@derive(Eq, Show)
+pub struct DiffClassification {
+    pub ui_paths: Vec<str> = []
+    pub motion_paths: Vec<str> = []
+    pub all_paths: Vec<str> = []
+}
+
+/// Deterministic outcome of evaluating a linked PR against its frozen `VerificationTarget`.
+@derive(std.Json, Eq, Show) @std.Json(rename_all: "camelCase")
+pub enum VerificationOutcome {
+    Verified {
+        target_digest: str
+        ui_proof_verified: bool
+        motion_proof_verified: bool
+        capsule_verified: bool
+    }
+    /// D3 hookless/native recovery state: UI or motion diff lacks a capture recipe AND host native proof.
+    /// Zero "Skip Proof" waiver exists; user may Configure Capture Recipe or Capture Paired Native Proof.
+    CaptureRecipeMissing {
+        reason: str
+        ui_paths: Vec<str>
+        motion_paths: Vec<str>
+        ctas: Vec<str>
+    }
+    /// Fail-closed refusal with machine-readable code and human explanation.
+    Blocked {
+        code: str
+        reason: str
+    }
+}
+
+/// Computes the canonical 64-hex SHA-256 digest of a frozen `VerificationTarget`.
+pub fn target_digest(t: VerificationTarget) -> str needs { outside.Hashes } {
+    let encoded = std.json.encode<VerificationTarget>(t)
+    std.text.to_hex(outside.Hashes.sha256(std.bytes.of_str(encoded)))
+}
+
+priv fn is_ui_path(raw: str) -> bool {
+    let p = std.text.lower(raw.trim())
+    if p.is_empty() { return false }
+    if p.ends_with(".tsx") || p.ends_with(".jsx") || p.ends_with(".css") || p.ends_with(".scss") || p.ends_with(".sass")
+        || p.ends_with(".less") || p.ends_with(".vue") || p.ends_with(".svelte") || p.ends_with(".html")
+        || p.ends_with(".svg") || p.ends_with(".swift") || p.ends_with(".xib") || p.ends_with(".storyboard")
+        || p.ends_with(".m") && p.contains("native/") {
+        return true
+    }
+    if p.ends_with(".blood") {
+        return p.contains("screens/") || p.contains("kit/") || p.contains("board/") || p.contains("chat/") || p.contains("themes/") || p.contains("sidebar/")
+    }
+    p.contains("/ui/") || p.starts_with("ui/") || p.contains("components/") || p.contains("styles/") || p.contains("design/")
+}
+
+priv fn is_motion_path(raw: str) -> bool {
+    let p = std.text.lower(raw.trim())
+    if p.is_empty() { return false }
+    p.contains("motion") || p.contains("anim") || p.contains("transition") || p.contains("keyframe")
+        || p.contains("spring") || p.contains("lottie") || p.contains("glide") || p.contains("flair")
+        || p.contains("avatar") || p.contains("medallion")
+}
+
+/// Inspects EVERY changed file including rename sources (`previous_path`) so renames never evade UI/motion or hook checks.
+pub fn classify_diff(files: [DiffFileEntry]) -> DiffClassification {
+    let ui_paths: Vec<str> = []
+    let motion_paths: Vec<str> = []
+    let all_paths: Vec<str> = []
+    for f in files {
+        let candidates: Vec<str> = [f.path.trim().clone()]
+        if f.previous_path is .Some(prev) && !prev.trim().is_empty() {
+            candidates.push(prev.trim().clone())
+        }
+        let file_is_ui = false
+        let file_is_motion = f.patch_has_motion
+        for c in candidates {
+            if !c.is_empty() && !all_paths.contains(c) { all_paths.push(c.clone()) }
+            if is_ui_path(c) { file_is_ui = true }
+            if is_motion_path(c) { file_is_motion = true }
+        }
+        if file_is_ui && !ui_paths.contains(f.path) { ui_paths.push(f.path.clone()) }
+        if file_is_motion {
+            if !motion_paths.contains(f.path) { motion_paths.push(f.path.clone()) }
+            if !ui_paths.contains(f.path) { ui_paths.push(f.path.clone()) }
+        }
+    }
+    DiffClassification { ui_paths, motion_paths, all_paths }
+}
+
+/// Validates a single host-captured visual media bundle against exact `base_sha`/`head_sha` and integrity invariants.
+pub fn validate_host_media(bundle: HostMediaBundle, base_sha: str, head_sha: str, require_motion: bool) -> Result<(), (str, str)> {
+    if bundle.is_symlink {
+        return .Err(("ERR_MEDIA_SYMLINK", "Refused symlinked media artifact '${bundle.bundle_id}'; host capture must store regular immutable files."))
+    }
+    if !bundle.inside_host_root {
+        return .Err(("ERR_MEDIA_OUTSIDE_ROOT", "Refused media artifact '${bundle.bundle_id}' outside Clawban's host-owned capture root."))
+    }
+    if !bundle.hashes_match_disk {
+        return .Err(("ERR_MEDIA_HASH_MISMATCH", "Refused tampered or swapped media artifact '${bundle.bundle_id}': on-disk bytes do not match pinned SHA-256."))
+    }
+    if !exact_sha_eq(bundle.base_sha, base_sha) {
+        return .Err(("ERR_MEDIA_BASE_MOVED", "Host visual proof '${bundle.bundle_id}' is stale: base commit moved (${base.first_chars(bundle.base_sha, 7)} != ${base.first_chars(base_sha, 7)})."))
+    }
+    if !exact_sha_eq(bundle.head_sha, head_sha) {
+        return .Err(("ERR_MEDIA_HEAD_MOVED", "Host visual proof '${bundle.bundle_id}' is stale: head commit moved (${base.first_chars(bundle.head_sha, 7)} != ${base.first_chars(head_sha, 7)})."))
+    }
+    if bundle.before_path.trim().is_empty() || bundle.after_path.trim().is_empty() {
+        return .Err(("ERR_MEDIA_UNPAIRED", "D3 visual proof requires paired before and after PNGs."))
+    }
+    if !data.is_hex_64(bundle.before_sha256) || !data.is_hex_64(bundle.after_sha256) {
+        return .Err(("ERR_MEDIA_DIGEST_INVALID", "D3 visual proof requires 64-hex SHA-256 digests for both before and after PNGs."))
+    }
+    if require_motion {
+        let (.Some(mp), .Some(mh)) = (bundle.motion_video_path.clone(), bundle.motion_video_sha256.clone()) else {
+            return .Err(("ERR_MOTION_VIDEO_REQUIRED", "Motion diff detected; D3 requires a host-captured paired motion video (MP4) pinned to base/head SHAs."))
+        }
+        if mp.trim().is_empty() || !data.is_hex_64(mh) {
+            return .Err(("ERR_MOTION_VIDEO_INVALID", "Motion video proof requires a valid path and 64-hex SHA-256 digest."))
+        }
+    }
+    .Ok(())
+}
+
+/// Evaluates all S4 linked-PR verification gates fail-closed against the frozen immutable `target`.
+pub fn evaluate_verification(target: VerificationTarget, ev: VerificationEvidence) -> VerificationOutcome needs { outside.Hashes } {
+    // 1. Target integrity & exact 40-hex base/head SHA pinning (catches short prefixes, head pushes, and base-only pushes!).
+    if target.repo_id.trim().is_empty() || target.pr_number == 0u64 {
+        return .Blocked { code: "ERR_TARGET_INVALID", reason: "Frozen target requires non-empty repo_id and PR number." }
+    }
+    if !is_full_sha(target.base_sha) || !is_full_sha(target.head_sha) {
+        return .Blocked { code: "ERR_SHA_NOT_40HEX", reason: "Frozen target requires full 40-hex base_sha and head_sha." }
+    }
+    if target.repo_id != ev.observed_repo_id || target.pr_number != ev.observed_pr_number {
+        return .Blocked { code: "ERR_TARGET_MISMATCH", reason: "Observed PR (${ev.observed_repo_id}#${ev.observed_pr_number}) does not match frozen target (${target.repo_id}#${target.pr_number})." }
+    }
+    if !exact_sha_eq(target.base_sha, ev.observed_base_sha) {
+        return .Blocked { code: "ERR_BASE_SHA_MOVED", reason: "Base branch moved since verification target froze (${base.first_chars(target.base_sha, 7)} -> ${base.first_chars(ev.observed_base_sha, 7)}). Re-verify on the updated base." }
+    }
+    if !exact_sha_eq(target.head_sha, ev.observed_head_sha) {
+        return .Blocked { code: "ERR_HEAD_SHA_MOVED", reason: "PR head commit moved since verification target froze (${base.first_chars(target.head_sha, 7)} -> ${base.first_chars(ev.observed_head_sha, 7)})." }
+    }
+    if target.diff_truncated {
+        return .Blocked { code: "ERR_DIFF_TRUNCATED", reason: "PR file diff is truncated; cannot verify complete file list fail-closed." }
+    }
+    if target.checks_truncated {
+        return .Blocked { code: "ERR_CHECKS_TRUNCATED", reason: "GitHub status checks are truncated or hidden; cannot verify required checks fail-closed." }
+    }
+
+    // 2. Exact Plan / Recipe / Capsule / AC ID pins.
+    if target.plan_id is .Some(want_plan) && !want_plan.trim().is_empty() {
+        if ev.plan_id != .Some(want_plan.clone()) {
+            return .Blocked { code: "ERR_PLAN_ID_MISMATCH", reason: "Evidence plan_id does not match frozen plan '$want_plan'." }
+        }
+    }
+    if target.recipe_id is .Some(want_recipe) && !want_recipe.trim().is_empty() {
+        if ev.recipe_id != .Some(want_recipe.clone()) {
+            return .Blocked { code: "ERR_RECIPE_ID_MISMATCH", reason: "Evidence recipe_id does not match frozen recipe '$want_recipe'." }
+        }
+    }
+    for ac in target.ac_ids {
+        if !ev.verified_ac_ids.any({ got => got == ac }) {
+            return .Blocked { code: "ERR_AC_MISSING", reason: "Required acceptance criterion '$ac' is not verified on exact head ${base.first_chars(target.head_sha, 7)}." }
+        }
+    }
+
+    // 3. Complete diff classification (including renames) & Frozen Base Hooks check.
+    let diff = classify_diff(target.diff_files)
+    if target.base_hooks is .Some(frozen_hooks) {
+        if (try data.verify_frozen_base_hooks(frozen_hooks, diff.all_paths)) is .Err(why) {
+            let code = if why.why.contains("ERR_BRANCH_EDITED_CHECKER") { "ERR_BRANCH_EDITED_CHECKER" }
+                else if why.why.contains("ERR_BASE_HOOK_MODIFIED") { "ERR_BASE_HOOK_MODIFIED" }
+                else { "ERR_BASE_HOOKS_FAILED" }
+            return .Blocked { code, reason: why.why }
+        }
+    }
+
+    // 4. Required CI checks & Reviews on frozen commit.
+    for chk in target.required_checks {
+        if chk.required && !chk.passed {
+            return .Blocked { code: "ERR_REQUIRED_CHECK_FAILED", reason: "Required check '${chk.name}' has not passed on ${base.first_chars(target.head_sha, 7)}." }
+        }
+    }
+    for rev in target.reviews {
+        if rev.changes_requested {
+            return .Blocked { code: "ERR_CHANGES_REQUESTED", reason: "Reviewer '${rev.author}' requested changes on ${base.first_chars(target.head_sha, 7)}." }
+        }
+    }
+
+    // 5. Workshop Capsule gate (exact 40-hex base_sha & head_sha + 64-hex check_digest + 3x base red -> 3x head green, non-flaky).
+    let capsule_verified = false
+    if target.capsule_id is .Some(want_cap) && !want_cap.trim().is_empty() {
+        if ev.capsule_id != .Some(want_cap.clone()) {
+            return .Blocked { code: "ERR_CAPSULE_ID_MISMATCH", reason: "Capsule verdict id does not match frozen capsule '$want_cap'." }
+        }
+        let .Some(verdict) = ev.capsule_verdict.clone() else {
+            return .Blocked { code: "ERR_CAPSULE_MISSING", reason: "Frozen capsule '$want_cap' has no recorded Clawban verdict." }
+        }
+        if verdict.flaky || verdict.verdict != .Passed || verdict.base_red < 3 || verdict.head_green < 3 {
+            return .Blocked { code: "ERR_CAPSULE_NOT_PASSED", reason: "Capsule '$want_cap' did not pass 3x base-red -> 3x head-green non-flaky (verdict: ${verdict.verdict.label()}, flaky: ${verdict.flaky})." }
+        }
+        if !exact_sha_eq(verdict.base_sha, target.base_sha) {
+            return .Blocked { code: "ERR_CAPSULE_BASE_STALE", reason: "Capsule '$want_cap' base_sha (${base.first_chars(verdict.base_sha, 7)}) does not match target base (${base.first_chars(target.base_sha, 7)})." }
+        }
+        if !exact_sha_eq(verdict.head_sha, target.head_sha) {
+            return .Blocked { code: "ERR_CAPSULE_HEAD_STALE", reason: "Capsule '$want_cap' head_sha (${base.first_chars(verdict.head_sha, 7)}) does not match target head (${base.first_chars(target.head_sha, 7)})." }
+        }
+        if target.capsule_check_digest is .Some(want_digest) && !want_digest.trim().is_empty() {
+            if !data.is_hex_64(verdict.check_digest) || !std.text.eq_ignore_ascii_case(verdict.check_digest, want_digest) {
+                return .Blocked { code: "ERR_CHECK_DIGEST_MISMATCH", reason: "Capsule '$want_cap' check_digest does not match frozen digest." }
+            }
+        }
+        capsule_verified = true
+    }
+
+    // 6. D3 Host Visual Capture gate (zero Skip Proof waiver; MCP AgentAnnotation NEVER counts as proof).
+    let needs_ui = !diff.ui_paths.is_empty()
+    let needs_motion = !diff.motion_paths.is_empty()
+    let ui_proof_verified = false
+    let motion_proof_verified = false
+
+    // Always validate any supplied host_media even if non-UI, so tampered/symlinked media never slips by.
+    let first_media_err: Option<(str, str)> = .None
+    for bundle in ev.host_media {
+        match validate_host_media(bundle, target.base_sha, target.head_sha, needs_motion) {
+            .Ok(()) => {
+                ui_proof_verified = true
+                if needs_motion { motion_proof_verified = true }
+            }
+            .Err(err) => {
+                if first_media_err.is_none() { first_media_err = .Some(err) }
+            }
+        }
+    }
+
+    // Also allow a genuinely host-verified checkpoint (never AgentAnnotation) only if host_media had no tampered items.
+    if !ui_proof_verified && first_media_err.is_none() {
+        for cp in ev.checkpoints {
+            if cp.counts_as_host_proof(target.base_sha, target.head_sha, needs_motion) {
+                ui_proof_verified = true
+                if needs_motion { motion_proof_verified = true }
+                break
+            }
+        }
+    }
+
+    if needs_ui && !ui_proof_verified {
+        if first_media_err is .Some((code, reason)) {
+            return .Blocked { code, reason }
+        }
+        if !target.has_capture_recipe {
+            let kind_word = if needs_motion { "UI and motion" } else { "UI" }
+            return .CaptureRecipeMissing {
+                reason: "Detected $kind_word diff without a .clawban/hooks.json ui_verify or Workshop process-compose.yaml capture recipe. Configure a capture recipe or capture paired native host proof (no Skip Proof waiver)."
+                ui_paths: diff.ui_paths
+                motion_paths: diff.motion_paths
+                ctas: ["Configure Capture Recipe", "Capture Paired Native Proof"]
+            }
+        }
+        return .Blocked {
+            code: if needs_motion { "ERR_MOTION_PROOF_REQUIRED" } else { "ERR_UI_PROOF_REQUIRED" }
+            reason: if needs_motion {
+                "Motion diff requires host-captured paired before/after PNGs and paired motion video pinned to exact base/head SHAs. MCP agent checkpoints are annotation-only."
+            } else {
+                "UI diff requires host-captured paired before/after PNGs pinned to exact base/head SHAs. MCP agent checkpoints are annotation-only."
+            }
+        }
+    }
+
+    .Verified {
+        target_digest: target_digest(target)
+        ui_proof_verified
+        motion_proof_verified
+        capsule_verified
+    }
+}

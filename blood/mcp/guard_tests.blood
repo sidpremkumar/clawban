@@ -87,3 +87,28 @@ test "the Harbour Master is held to its own tools, on every board" {
     assert may.contains("ask_board_mate") && may.contains("tell_captain") && may.contains("board_status") && may.len() == 13
     for name in ["set_pr_labels", "start_agent", "update_card", "delete_board", "set_mate"] { assert !may.contains(name) }
 }
+
+test "single-card scoped MCP bearer token refuses cross-board reads, cross-card access, and coordinator escalation" {
+    let b1 = base.Id<base.of.Board> { uuid: std.Uuid { hi: 10, lo: 1 } }
+    let b2 = base.Id<base.of.Board> { uuid: std.Uuid { hi: 10, lo: 2 } }
+    let c1 = base.Id<base.of.Card> { uuid: std.Uuid { hi: 20, lo: 1 } }
+    let c2 = base.Id<base.of.Card> { uuid: std.Uuid { hi: 20, lo: 2 } }
+    let own_known = is_by(.CardAgent { board: b1, card: c1 }, true)
+
+    let own_req = Request { args: json.parsed("{\"board\":\"${b1.text()}\",\"card\":\"${c1.text()}\"}"), tool: "clawban_get_board", block: pane_id("b-1"), thread: .None }
+    assert (try may_use_card_scoped(own_known, true, own_req, tables.all_tools(), b1, c1)).is_ok()
+
+    // Cross-board read refused immediately!
+    let xboard_req = Request { args: json.parsed("{\"board\":\"${b2.text()}\"}"), tool: "clawban_get_board", block: pane_id("b-1"), thread: .None }
+    let xboard_res = try may_use_card_scoped(own_known, true, xboard_req, tables.all_tools(), b1, c1)
+    assert xboard_res is .Err(d) && d.reason == "cross_board"
+
+    // Cross-card write refused immediately!
+    let xcard_req = Request { args: json.parsed("{\"board\":\"${b1.text()}\",\"card\":\"${c2.text()}\"}"), tool: "clawban_ui_checkpoint", block: pane_id("b-1"), thread: .None }
+    let xcard_res = try may_use_card_scoped(own_known, true, xcard_req, tables.all_tools(), b1, c1)
+    assert xcard_res is .Err(d) && d.reason == "cross_card"
+
+    // Unconfined or Captain identity cannot masquerade under a single-card scoped bearer check.
+    let cap_res = try may_use_card_scoped(is_by(.Captain { board: b1 }, true), true, own_req, tables.all_tools(), b1, c1)
+    assert cap_res is .Err(d) && d.reason == "card_scope_role"
+}

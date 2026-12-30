@@ -1,0 +1,349 @@
+/// Pure S4 D2 opt-in Trivial/Low auto-merge evaluator, classic protection + Rulesets + Merge Queue gate,
+/// kill-switch & lost-reply reconciliation state machines, governed PR guard, and prepaid `wf:` budget/quota gate (`caps: []`).
+namespace workflows
+
+/// Outcome of evaluating a linked PR for D2 opt-in Trivial/Low auto-merge.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub enum AutoMergeDecision {
+    Eligible {
+        method: data.MergeMethod
+        head_sha: str
+        base_sha: str
+        via_merge_queue: bool
+    }
+    /// Fail-closed withheld state rendered in Home & Review UI, routing to `DurableDeferred` for user press.
+    AutoMergeWithheld {
+        code: str
+        reason: str
+        route_to_deferred: bool = true
+    }
+}
+
+/// Persisted merge-intent record written to `wf:op:` BEFORE dispatching `gh pr merge --match-head-commit <40-hex>`.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct MergeIntent {
+    pub intent_id: str
+    pub pr_url: str
+    pub repo: str
+    pub pr_number: u64
+    pub base_sha: str
+    pub head_sha: str
+    pub method: data.MergeMethod
+    pub dispatched: bool = false
+    pub reconciled: bool = false
+    pub merged: bool = false
+    pub created_at_ms: i64
+}
+
+/// Outcome of reconciling a lost/timed-out `gh pr merge` reply against fresh GitHub state.
+@derive(std.Json, Eq, Show) @std.Json(rename_all: "camelCase")
+pub enum MergeReconcileOutcome {
+    /// Remote PR is confirmed merged; emit single Journal audit with 0 duplicate merge calls.
+    ConfirmedMerged { intent_id: str }
+    /// Remote PR is still open at the same commit; withhold to user press (never blind retry).
+    StillOpenWithhold { reason: str }
+    /// Remote PR moved or closed without merging; close intent and refuse retry.
+    MovedOrClosed { reason: str }
+}
+
+/// Returns true iff `p` proves either an active Merge Queue OR `strict: true` with non-empty required checks
+/// across classic branch protection or GitHub Rulesets.
+pub fn has_strict_protection_or_mq(p: data.BranchProtectionStatus) -> bool {
+    if p.error.is_some() { return false }
+    if p.merge_queue_active { return true }
+    let classic_ok = p.classic_status == 200u16 && p.classic_strict && !p.classic_required_checks.is_empty()
+    let ruleset_ok = p.ruleset_status == 200u16 && p.ruleset_strict && !p.ruleset_required_checks.is_empty()
+    classic_ok || ruleset_ok
+}
+
+/// Target PR metadata evaluated by `evaluate_automerge`.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct AutoMergePullInput {
+    pub pr_url: str = ""
+    pub repo: str = ""
+    pub pr_number: u64 = 0u64
+    pub base_sha: str
+    pub head_sha: str
+    pub risk: data.AutoMergeRisk = .Low
+    pub is_draft: bool = false
+    pub has_conflicts: bool = false
+}
+
+/// Evaluates D2 opt-in Trivial/Low auto-merge strictly fail-closed.
+/// Requires:
+/// - Persisted kill-switch NOT tripped
+/// - Explicit per-repo opt-in (`policy.opt_in == true`, strictly default OFF)
+/// - Risk in `{Trivial, Low}` allowed by `policy` (never Medium/High/Sensitive)
+/// - Exact 40-hex `base_sha` & `head_sha`, non-draft, no conflicts, and `.Verified` verification outcome
+/// - Verified classic protection `strict: true` (non-empty checks) OR Rulesets `strict: true` (non-empty checks) OR active Merge Queue
+pub fn evaluate_automerge(
+    policy: data.RepoAutoMergePolicy
+    kill_switch: data.AutoMergeKillSwitch
+    protection: data.BranchProtectionStatus
+    pr: AutoMergePullInput
+    verification: VerificationOutcome
+) -> AutoMergeDecision {
+    if kill_switch.tripped {
+        let why = kill_switch.reason.clone() ?? "Auto-merge kill-switch is tripped."
+        return .AutoMergeWithheld {
+            code: "ERR_KILL_SWITCH_TRIPPED"
+            reason: "Auto-merge withheld: kill-switch tripped ($why). Review and merge manually."
+        }
+    }
+    if !policy.opt_in {
+        return .AutoMergeWithheld {
+            code: "ERR_OPT_IN_DISABLED"
+            reason: "Auto-merge withheld: repository '${policy.repo}' has not opted in (default OFF)."
+        }
+    }
+    let risk_allowed = match pr.risk {
+        .Trivial => policy.allow_trivial
+        .Low => policy.allow_low
+        .Medium | .High | .Sensitive => false
+    }
+    if !risk_allowed {
+        return .AutoMergeWithheld {
+            code: "ERR_RISK_NOT_ELIGIBLE"
+            reason: "Auto-merge withheld: PR risk '${pr.risk}' requires explicit human approval in Home."
+        }
+    }
+    if pr.is_draft {
+        return .AutoMergeWithheld { code: "ERR_PR_DRAFT", reason: "Auto-merge withheld: PR is still a draft." }
+    }
+    if pr.has_conflicts {
+        return .AutoMergeWithheld { code: "ERR_PR_CONFLICTS", reason: "Auto-merge withheld: PR has merge conflicts." }
+    }
+    if !is_full_sha(pr.base_sha) || !is_full_sha(pr.head_sha) {
+        return .AutoMergeWithheld { code: "ERR_SHA_NOT_40HEX", reason: "Auto-merge withheld: full 40-hex base_sha and head_sha required." }
+    }
+    if !(verification is .Verified { .. }) {
+        let why = match verification {
+            .CaptureRecipeMissing { reason, .. } => reason.clone()
+            .Blocked { reason, .. } => reason.clone()
+            .Verified { .. } => ""
+        }
+        return .AutoMergeWithheld { code: "ERR_NOT_VERIFIED", reason: "Auto-merge withheld: verification incomplete ($why)." }
+    }
+    if protection.error is .Some(err) {
+        return .AutoMergeWithheld {
+            code: "ERR_PROTECTION_API_ERROR"
+            reason: "Auto-merge withheld: could not verify remote branch protection ($err)."
+        }
+    }
+    if !has_strict_protection_or_mq(protection) {
+        if protection.classic_status == 403u16 || protection.ruleset_status == 403u16 {
+            return .AutoMergeWithheld {
+                code: "ERR_PROTECTION_FORBIDDEN_403"
+                reason: "Auto-merge withheld: GitHub returned HTTP 403 reading branch protection/rulesets and no active Merge Queue was verified."
+            }
+        }
+        if protection.classic_status == 404u16 && protection.ruleset_status == 404u16 {
+            return .AutoMergeWithheld {
+                code: "ERR_PROTECTION_NOT_FOUND_404"
+                reason: "Auto-merge withheld: base branch '${protection.branch}' has no branch protection, ruleset, or Merge Queue (HTTP 404)."
+            }
+        }
+        return .AutoMergeWithheld {
+            code: "ERR_STRICT_OR_MQ_REQUIRED"
+            reason: "Auto-merge withheld: base branch '${protection.branch}' lacks strict:true required status checks AND has no active Merge Queue."
+        }
+    }
+    .Eligible {
+        method: policy.merge_method
+        head_sha: std.text.lower(pr.head_sha)
+        base_sha: std.text.lower(pr.base_sha)
+        via_merge_queue: protection.merge_queue_active
+    }
+}
+
+/// Constructs a merge intent persisted BEFORE calling `gh pr merge --match-head-commit <head_sha>`.
+pub fn create_merge_intent(
+    pr_url: str
+    repo: str
+    pr_number: u64
+    base_sha: str
+    head_sha: str
+    method: data.MergeMethod
+    at_ms: i64
+) -> MergeIntent {
+    MergeIntent {
+        intent_id: "merge-${repo.replace("/", "_")}-$pr_number-${base.first_chars(std.text.lower(head_sha), 12)}"
+        pr_url: pr_url.clone()
+        repo: repo.clone()
+        pr_number
+        base_sha: std.text.lower(base_sha)
+        head_sha: std.text.lower(head_sha)
+        method
+        dispatched: true
+        reconciled: false
+        merged: false
+        created_at_ms: at_ms
+    }
+}
+
+/// Reconciles an ambiguous / lost `gh pr merge` reply cleanly against GitHub's live PR state.
+pub fn reconcile_lost_merge_reply(
+    intent: MergeIntent
+    observed_state: data.PrState
+    observed_head_sha: Option<str>
+) -> (MergeIntent, MergeReconcileOutcome) {
+    if observed_state == .Merged {
+        let next = MergeIntent { reconciled: true, merged: true, ..intent.clone() }
+        return (next, .ConfirmedMerged { intent_id: intent.intent_id.clone() })
+    }
+    if observed_state == .Open && observed_head_sha is .Some(h) && exact_sha_eq(h, intent.head_sha) {
+        let next = MergeIntent { reconciled: true, merged: false, ..intent.clone() }
+        return (next, .StillOpenWithhold { reason: "Lost merge reply reconciled: PR #${intent.pr_number} is still open; routed to user press (no blind retry)." })
+    }
+    let next = MergeIntent { reconciled: true, merged: false, ..intent.clone() }
+    (next, .MovedOrClosed { reason: "Lost merge reply reconciled: PR #${intent.pr_number} moved or closed without merging." })
+}
+
+/// Trips the persisted D2 auto-merge kill-switch on a detected revert or post-merge regression.
+pub fn trip_kill_switch_on_revert(
+    current: data.AutoMergeKillSwitch
+    revert_pr_url: str
+    reason: str
+    at_ms: i64
+) -> data.AutoMergeKillSwitch {
+    let _ = current
+    data.AutoMergeKillSwitch {
+        tripped: true
+        reason: .Some(reason.clone())
+        tripped_at_ms: .Some(at_ms)
+        revert_pr_url: .Some(revert_pr_url.clone())
+    }
+}
+
+/// Fails closed on governed PRs for `--admin` merge and custom `zsh -lc` `.Run` actions.
+pub fn check_governed_pull_act(governed: bool, act: data.PullAct) -> Option<str> {
+    if !governed { return .None }
+    match act {
+        .Merge { as_admin: true, .. } => .Some("ERR_ADMIN_MERGE_BLOCKED: --admin merge bypass is strictly blocked on governed pull requests.")
+        .Run { .. } => .Some("ERR_CUSTOM_SHELL_BLOCKED: custom zsh -lc review actions are strictly blocked on governed pull requests.")
+        _ => .None
+    }
+}
+
+// ============================================================================
+// Prepaid `wf:` Budget Reservation & ProviderQuota.resets_at Pause/Resume (S4)
+// ============================================================================
+
+/// Outcome of requesting a prepaid `wf:` budget reservation against `ProviderQuota` before launching a task.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub enum BudgetDecision {
+    Reserved {
+        reservation: data.BudgetReservation
+    }
+    /// Provider quota is exhausted; pause workflow until `resets_at_ms` and resume automatically after reset.
+    PausedUntilReset {
+        provider: str
+        resets_at_ms: i64
+        reason: str
+    }
+    /// Budget cap exceeded or quota exhausted without a known reset time.
+    Denied {
+        reason: str
+    }
+}
+
+/// Evaluates `ProviderQuota` + task token/cost limits and creates a prepaid `BudgetReservation`.
+pub fn reserve_task_budget(
+    reservation_id: str
+    board_id: base.Id<base.of.Board>
+    card_id: base.Id<base.of.Card>
+    provider: str
+    estimated_tokens: u64
+    estimated_cost_cents: u64
+    budget: Option<data.TokenBudgetHook>
+    quotas: [data.ProviderQuota]
+    now: base.Moment
+) -> BudgetDecision {
+    if budget is .Some(b) {
+        if b.max_tokens is .Some(max_t) && estimated_tokens > max_t {
+            return .Denied { reason: "ERR_BUDGET_TOKENS: estimated $estimated_tokens tokens exceeds cap $max_t." }
+        }
+        if b.max_cost_cents is .Some(max_c) && estimated_cost_cents > max_c {
+            return .Denied { reason: "ERR_BUDGET_COST: estimated cost ${estimated_cost_cents}c exceeds cap ${max_c}c." }
+        }
+    }
+    let want_prov = data.usage_provider(provider) ?? provider.clone()
+    for q in quotas {
+        let q_prov = data.usage_provider(q.provider) ?? q.provider.clone()
+        if !std.text.eq_ignore_ascii_case(q_prov, want_prov) { continue }
+        if q.is_over(now) { continue }
+        if q.remaining_pct is .Some(rem) && rem == 0u64 {
+            if q.resets_at is .Some(reset) && reset.ms > now.ms {
+                return .PausedUntilReset {
+                    provider: q.provider.clone()
+                    resets_at_ms: reset.ms
+                    reason: "Provider '${q.provider}' quota exhausted (0% left); paused until resets_at."
+                }
+            }
+            return .Denied { reason: "Provider '${q.provider}' quota exhausted with no known resets_at." }
+        }
+    }
+    .Reserved {
+        reservation: data.BudgetReservation {
+            reservation_id: reservation_id.clone()
+            board_id
+            card_id
+            provider: want_prov
+            reserved_tokens: estimated_tokens
+            reserved_cost_cents: estimated_cost_cents
+            settled: false
+            created_at_ms: now.ms
+        }
+    }
+}
+
+/// Settles a prepaid `BudgetReservation` after task completion.
+/// CRITICAL: If final usage is missing (`.None`), KEEPS the full prepaid reservation (never refunds on missing telemetry!).
+pub fn settle_budget_reservation(
+    res: data.BudgetReservation
+    final_tokens: Option<u64>
+    final_cost_cents: Option<u64>
+) -> data.BudgetReservation {
+    match (final_tokens, final_cost_cents) {
+        (.Some(toks), .Some(cents)) => data.BudgetReservation {
+            settled: true
+            final_tokens: .Some(toks)
+            final_cost_cents: .Some(cents)
+            ..res.clone()
+        }
+        // Final usage missing -> keep full prepaid reservation charged!
+        _ => data.BudgetReservation {
+            settled: false
+            final_tokens: .Some(res.reserved_tokens)
+            final_cost_cents: .Some(res.reserved_cost_cents)
+            ..res.clone()
+        }
+    }
+}
+
+/// Post-run host `git diff` write-scope verifier: rejects any file changed outside `allowed_prefixes`
+/// or touching frozen base hooks / checker scripts before push or PR creation.
+pub fn verify_write_scope(
+    changed_paths: [str]
+    allowed_prefixes: [str]
+    frozen_hooks: Option<data.FrozenBaseHooks>
+) -> Result<(), str> {
+    if frozen_hooks is .Some(fh) {
+        if (try data.verify_frozen_base_hooks(fh, changed_paths)) is .Err(why) {
+            return .Err(why.why)
+        }
+    }
+    if allowed_prefixes.is_empty() { return .Ok(()) }
+    for raw in changed_paths {
+        let p = raw.trim().strip_prefix("./") ?? raw.trim()
+        if p.is_empty() { continue }
+        let ok = allowed_prefixes.any({ pref =>
+            let clean_pref = pref.trim().strip_prefix("./") ?? pref.trim()
+            !clean_pref.is_empty() && (p == clean_pref || p.starts_with(clean_pref))
+        })
+        if !ok {
+            return .Err("ERR_WRITE_SCOPE_VIOLATION: path '$p' is outside allowed write scopes.")
+        }
+    }
+    .Ok(())
+}

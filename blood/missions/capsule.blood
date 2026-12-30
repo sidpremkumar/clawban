@@ -33,8 +33,13 @@ fn record_capsule_verdict(mut m: data.Mission, stage: str, ac_id: Option<str>, c
     let digest = checked_capsule_digest(.Some(check_digest.clone()))? ?? { fail no("Missing `check_digest`.", "") }
     let v_digest = checked_capsule_digest(.Some(verdict.check_digest.clone()))? ?? ""
     if v_digest != digest { fail no("ERR_CHECK_DIGEST_MISMATCH: verdict check_digest does not match frozen check_digest; altering checks requires a human Amendment.", digest) }
-    let base_sha = sha_of(.Some(verdict.base_sha.clone())) ?? { fail no("Capsule verdict requires non-empty `base_sha`.", "") }
-    let head_sha = sha_of(.Some(verdict.head_sha.clone())) ?? { fail no("Capsule verdict requires non-empty `head_sha`.", "") }
+    let base_sha = sha_of(.Some(verdict.base_sha.clone())) ?? { fail no("Capsule verdict requires non-empty 40-hex `base_sha`.", "") }
+    let head_sha = sha_of(.Some(verdict.head_sha.clone())) ?? { fail no("Capsule verdict requires non-empty 40-hex `head_sha`.", "") }
+    if !data.is_hex_40(base_sha) { fail no("ERR_SHA_NOT_40HEX: Capsule verdict `base_sha` must be a full 40-hex commit SHA.", base_sha) }
+    if !data.is_hex_40(head_sha) { fail no("ERR_SHA_NOT_40HEX: Capsule verdict `head_sha` must be a full 40-hex commit SHA.", head_sha) }
+    if filled(m.stages[at].value.capsule_id) is .Some(want_stage_cap) {
+        if !same(want_stage_cap, cid) { fail no("ERR_CAPSULE_MISMATCH: stage ${tag(at)} is pinned to capsule `$want_stage_cap`, not `$cid`.", cid) }
+    }
     if filled(m.stages[at].value.capsule_check_digest) is .Some(frozen) {
         if !same(frozen, digest) { fail no("ERR_CHECK_DIGEST_MISMATCH: stage ${tag(at)} check_digest is frozen (${first(frozen, 12)}); altering checks requires a human-approved Amendment.", digest) }
     }

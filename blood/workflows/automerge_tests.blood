@@ -1,0 +1,101 @@
+/// Unit tests for S4 D2 opt-in Trivial/Low auto-merge, classic protection + Rulesets + Merge Queue,
+/// kill-switch, lost-reply reconciliation, governed PR guards, prepaid `wf:` budgets, and write-scope verification.
+namespace workflows
+
+priv fn verified_ok() -> VerificationOutcome {
+    .Verified { target_digest: S4_DIGEST, ui_proof_verified: true, motion_proof_verified: false, capsule_verified: true }
+}
+
+priv fn opt_in_policy() -> data.RepoAutoMergePolicy {
+    data.RepoAutoMergePolicy { repo: "acme/lab", opt_in: true, allow_trivial: true, allow_low: true, merge_method: .Squash }
+}
+
+priv fn pr_in(risk: data.AutoMergeRisk) -> AutoMergePullInput {
+    AutoMergePullInput { pr_url: "https://github.com/acme/lab/pull/42", repo: "acme/lab", pr_number: 42u64, base_sha: S4_BASE, head_sha: S4_HEAD, risk }
+}
+
+test "D2 auto-merge requires opt-in, Trivial/Low risk, strict:true checks or Merge Queue, and fails closed on 403/404/missing strict/kill-switch" {
+    let clean_ks = data.AutoMergeKillSwitch {}
+
+    // 1. Default OFF repo withholds even with Merge Queue!
+    let default_off = data.RepoAutoMergePolicy { repo: "acme/lab" }
+    let mq_prot = data.BranchProtectionStatus { repo: "acme/lab", branch: "main", merge_queue_active: true }
+    assert evaluate_automerge(default_off, clean_ks, mq_prot, pr_in(.Trivial), verified_ok()) is .AutoMergeWithheld { code: "ERR_OPT_IN_DISABLED", .. }
+
+    // 2. Opt-in Trivial/Low PR with active Merge Queue -> Eligible!
+    assert evaluate_automerge(opt_in_policy(), clean_ks, mq_prot, pr_in(.Low), verified_ok()) is .Eligible { via_merge_queue: true, .. }
+
+    // 3. Opt-in with classic protection strict:true + non-empty required checks -> Eligible!
+    let classic_strict = data.BranchProtectionStatus { repo: "acme/lab", branch: "main", classic_status: 200u16, classic_strict: true, classic_required_checks: ["ci"] }
+    assert evaluate_automerge(opt_in_policy(), clean_ks, classic_strict, pr_in(.Trivial), verified_ok()) is .Eligible { via_merge_queue: false, .. }
+
+    // 4. Opt-in with GitHub Ruleset strict:true + non-empty required checks (classic 404) -> Eligible!
+    let ruleset_strict = data.BranchProtectionStatus { repo: "acme/lab", branch: "main", classic_status: 404u16, ruleset_status: 200u16, ruleset_strict: true, ruleset_required_checks: ["build"] }
+    assert evaluate_automerge(opt_in_policy(), clean_ks, ruleset_strict, pr_in(.Low), verified_ok()) is .Eligible { via_merge_queue: false, .. }
+
+    // 5. Classic protection WITHOUT strict:true (or empty required checks) -> AutoMergeWithheld!
+    let non_strict = data.BranchProtectionStatus { repo: "acme/lab", branch: "main", classic_status: 200u16, classic_strict: false, classic_required_checks: ["ci"], ruleset_status: 200u16 }
+    assert evaluate_automerge(opt_in_policy(), clean_ks, non_strict, pr_in(.Trivial), verified_ok()) is .AutoMergeWithheld { code: "ERR_STRICT_OR_MQ_REQUIRED", .. }
+    let empty_checks = data.BranchProtectionStatus { repo: "acme/lab", branch: "main", classic_status: 200u16, classic_strict: true, classic_required_checks: [] }
+    assert evaluate_automerge(opt_in_policy(), clean_ks, empty_checks, pr_in(.Trivial), verified_ok()) is .AutoMergeWithheld { code: "ERR_STRICT_OR_MQ_REQUIRED", .. }
+
+    // 6. HTTP 403 (non-admin token) -> AutoMergeWithheld!
+    let forbidden = data.BranchProtectionStatus { repo: "acme/lab", branch: "main", classic_status: 403u16, ruleset_status: 403u16 }
+    assert evaluate_automerge(opt_in_policy(), clean_ks, forbidden, pr_in(.Trivial), verified_ok()) is .AutoMergeWithheld { code: "ERR_PROTECTION_FORBIDDEN_403", .. }
+
+    // 7. HTTP 404 on both classic & rulesets -> AutoMergeWithheld!
+    let not_found = data.BranchProtectionStatus { repo: "acme/lab", branch: "main", classic_status: 404u16, ruleset_status: 404u16 }
+    assert evaluate_automerge(opt_in_policy(), clean_ks, not_found, pr_in(.Trivial), verified_ok()) is .AutoMergeWithheld { code: "ERR_PROTECTION_NOT_FOUND_404", .. }
+
+    // 8. Sensitive / Medium / High risk -> AutoMergeWithheld!
+    for risk in [data.AutoMergeRisk.Medium, .High, .Sensitive] {
+        assert evaluate_automerge(opt_in_policy(), clean_ks, mq_prot, pr_in(risk), verified_ok()) is .AutoMergeWithheld { code: "ERR_RISK_NOT_ELIGIBLE", .. }
+    }
+
+    // 9. Tripped kill-switch after revert -> AutoMergeWithheld!
+    let tripped = trip_kill_switch_on_revert(clean_ks, "https://github.com/acme/lab/pull/99", "Reverted PR #42", 2_000i64)
+    assert tripped.tripped
+    assert evaluate_automerge(opt_in_policy(), tripped, mq_prot, pr_in(.Trivial), verified_ok()) is .AutoMergeWithheld { code: "ERR_KILL_SWITCH_TRIPPED", .. }
+}
+
+test "D2 lost merge reply reconciles cleanly and governed PR blocks --admin and custom zsh -lc actions" {
+    let intent = create_merge_intent("https://github.com/acme/lab/pull/42", "acme/lab", 42u64, S4_BASE, S4_HEAD, .Squash, 1_000i64)
+    let (m1, r1) = reconcile_lost_merge_reply(intent, .Merged, .Some(S4_HEAD))
+    assert m1.merged && m1.reconciled && r1 is .ConfirmedMerged { .. }
+
+    let (m2, r2) = reconcile_lost_merge_reply(intent, .Open, .Some(S4_HEAD))
+    assert !m2.merged && m2.reconciled && r2 is .StillOpenWithhold { .. }
+
+    assert check_governed_pull_act(true, .Merge { head: S4_HEAD, method: .Squash, as_admin: true }) is .Some(why) && why.contains("ERR_ADMIN_MERGE_BLOCKED")
+    assert check_governed_pull_act(true, .Run { action: "custom-shell" }) is .Some(why) && why.contains("ERR_CUSTOM_SHELL_BLOCKED")
+    assert check_governed_pull_act(true, .Merge { head: S4_HEAD, method: .Squash, as_admin: false }).is_none()
+    assert check_governed_pull_act(false, .Run { action: "custom-shell" }).is_none()
+}
+
+test "prepaid wf: budget reservation pauses on ProviderQuota.resets_at, resumes after reset, and keeps reservation if final usage missing" {
+    let bid = base.Id<base.of.Board> { uuid: std.Uuid { hi: 8, lo: 1 } }
+    let cid = base.Id<base.of.Card> { uuid: std.Uuid { hi: 8, lo: 2 } }
+    let t0 = base.Moment { ms: 100_000i64 }
+    let reset_at = base.Moment { ms: 200_000i64 }
+    let exhausted = [data.ProviderQuota { provider: "Claude", remaining_pct: .Some(0u64), used_pct: .Some(100u64), resets_at: .Some(reset_at), source: .T3Code, fetched_at: t0 }]
+
+    // Exhausted quota pauses until resets_at!
+    assert reserve_task_budget("res-1", bid, cid, "claudeAgent", 50_000u64, 100u64, .None, exhausted, t0) is .PausedUntilReset { resets_at_ms: 200_000i64, .. }
+
+    // After resets_at, quota window is over -> reservation succeeds!
+    let after_reset = base.Moment { ms: 205_000i64 }
+    let got = reserve_task_budget("res-1", bid, cid, "claudeAgent", 50_000u64, 100u64, .None, exhausted, after_reset)
+    let .Reserved { reservation } = got else { assert false; return }
+
+    // Missing final usage keeps full prepaid reservation charged (never refunds).
+    let kept = settle_budget_reservation(reservation, .None, .None)
+    assert !kept.settled && kept.final_tokens == .Some(50_000u64) && kept.final_cost_cents == .Some(100u64)
+
+    // Present final usage settles cleanly.
+    let done = settle_budget_reservation(reservation, .Some(12_000u64), .Some(24u64))
+    assert done.settled && done.final_tokens == .Some(12_000u64) && done.final_cost_cents == .Some(24u64)
+
+    // Host post-run write-scope verifier rejects out-of-scope edits.
+    assert verify_write_scope(["blood/workflows/gates.blood"], ["blood/workflows/"], .None).is_ok()
+    assert verify_write_scope(["blood/workflows/gates.blood", "README.md"], ["blood/workflows/"], .None) is .Err(why) && why.contains("ERR_WRITE_SCOPE_VIOLATION")
+}

@@ -309,3 +309,16 @@ pub layer WorldCapsuleExecutor(repo: str, approved_steps: Vec<data.BootStep>, li
         SingleRun { phase: phase.clone(), index, outcome: evaluate_assertion(capsule.assertion, execute_capsule_steps(capsule, index, world)), duration_ms: elapsed_ms(t0) }
     }
 }
+
+/// Runs `run_red_to_green` after requiring exact 40-hex `base_sha` and `head_sha` (rejects short prefixes or refs).
+pub fn run_red_to_green_exact(capsule: Capsule, base_sha: str, head_sha: str) -> CapsuleResult needs { CapsuleExecutor, outside.Hashes } {
+    if !is_hex_sha(base_sha) || !is_hex_sha(head_sha) {
+        return CapsuleResult {
+            capsule_id: capsule.id.clone()
+            check_digest: capsule.check_digest.clone()
+            verdict: .Blocked
+            reason: "ERR_SHA_NOT_40HEX: exact Capsule verification requires full 40-hex base_sha and head_sha."
+        }
+    }
+    run_red_to_green(capsule, std.text.lower(base_sha), std.text.lower(head_sha))
+}
