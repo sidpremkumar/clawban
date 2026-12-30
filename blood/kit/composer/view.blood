@@ -40,7 +40,7 @@ pub fn stop_id(parent: ui.Id, key: str) -> ui.Id { parent.child(key).child("in")
 pub fn Draft.text_height(d: Draft, t: kit.Theme) -> f32 { std.num.clamp(d.height, t.scaled(LOW), t.scaled(HIGH)) }
 
 /// `tools` draws what is left of the send button: the paperclip, the model.
-pub fn Draft.draw<Msg>(d: Draft, key: str, dress: Dress, t: kit.Theme, mut v: ui.View<Msg>, on: |Press| -> Msg, tools: |mut ui.View<Msg>|) {
+pub fn Draft.draw<Msg: std.Storable>(d: Draft, key: str, dress: Dress, t: kit.Theme, mut v: ui.View<Msg>, on: |Press| -> Msg, tools: |mut ui.View<Msg>|) {
     let (edge, edge_w): (kit.Tone, f32) = if d.dropping { (.Accent, 2.0) } else { (if d.focused { t.focused() } else { .HairlineStrong }, 1.0) }
     let frame = v.style(ui.Style { bg: .Some(t.color(.Card)), border: .Some(t.color(edge)), border_w: edge_w, radius: kit.RADIUS_MD })
     let side = 10.0 - BLOCK_ROOM

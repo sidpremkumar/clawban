@@ -11,7 +11,7 @@ layer Three: outside.Agents needs { outside.Agents } {
 
 test "the token of a pane that is gone ends, and one that can't be read, or is from before, keeps its own, and in a quiet engine each does" {
     provide { std.sys.MemFs, files.NoNotes, std.sys.Random.Live, outside.CommonCrypto, outside.AppleHashes } {
-        for (since, name, left) in [(Since { at: .None }, "usual", 2u64), (Since { at: .Some(base.Moment { ms: 1_000 }) }, "later", 3), (Since { at: .None, is_quiet: true }, "quiet", 3)] {
+        for (since, name, left) in [(engine.order.Since { at: .None }, "usual", 2u64), (engine.order.Since { at: .Some(base.Moment { ms: 1_000 }) }, "later", 3), (engine.order.Since { at: .None, is_quiet: true }, "quiet", 3)] {
             let folder: files.Folder = files.Folder.open("/boards/tokens-$name")?
             let redactor: keys.Redactor = keys.Redactor.new()
             let all: engine.Tokens = engine.Tokens.open(folder, mut redactor)
@@ -42,7 +42,7 @@ test "what was said in Rex goes after a week, but not in a dry run nor from a qu
         let places: rex.Places = rex.Places { states: folder.clone(), prompts: folder.clone(), logs: folder.clone(), home: "/" }
         let later: base.Moment = base.Moment.at(std.sys.Clock.wall()).plus(base.Span.days(8))
         for (is_dry_run, is_quiet) in [(true, false), (false, true), (false, false)] {
-            clear_rex(places, later, is_dry_run, Since { at: .None, is_quiet }, [])
+            engine.order.clear_rex(places, later, is_dry_run, engine.order.Since { at: .None, is_quiet }, [])
             assert folder.load("cb_1.block_1.json", 9)?.is_some() == (is_dry_run || is_quiet)
         }
     }
@@ -60,7 +60,7 @@ test "after a start on an older Clawban's folder its tokens and what was said in
             let dir = std.r#test.TempDir.new_in("/tmp", "tidy")?
             defer std.r#test.TempDir.close_quiet(move dir)
             let home: str = dir.join("data")?
-            let (said, before): (files.Folder, base.Moment) = (files.Folder.open(dir.join("said")?)?, today())
+            let (said, before): (files.Folder, base.Moment) = (files.Folder.open(dir.join("said")?)?, engine.order.today())
             said.save("cb_1.block_1.json", "{}")?
             said.save("cb_1.md", "x")?
             if is_older {
@@ -69,18 +69,18 @@ test "after a start on an older Clawban's folder its tokens and what was said in
             }
             std.sys.Clock.sleep(std.time.Duration { ns: 20_000_000 })
             provide { Told(home, "/made/up"), engine.OnThisMac, engine.NoBearers, Nothing, Nobody } {
-                let b: Begun = begun("7") catch { why => { std.test.fail_msg(why.why); return } }
+                let b: engine.order.Begun = engine.order.begun("7") catch { why => { std.test.fail_msg(why.why); return } }
                 // As `main` does it: there is no other way to one.
-                let start: Since = since(b.server.owner)
+                let start: engine.order.Since = engine.order.since(b.server.owner)
                 assert !start.is_quiet
                 b.server.owner.is_quiet = true
-                assert since(b.server.owner).is_quiet
+                assert engine.order.since(b.server.owner).is_quiet
                 b.release()
                 std.sys.Clock.sleep(std.time.Duration { ns: 20_000_000 })
                 said.save("cb_2.block_2.json", "{}")?
                 let redactor: keys.Redactor = keys.Redactor.new()
                 let all: engine.Tokens = engine.Tokens.open(files.Folder.open(dir.join("tokens")?)?, mut redactor)
-                for (n, at) in [(1u64, before), (2, today())] {
+                for (n, at) in [(1u64, before), (2, engine.order.today())] {
                     let (agent, _) = all.issue(base.Id<base.of.Board> { uuid: std.Uuid { hi: 1, lo: 1 } }, .Seat(.Minion), at, mut redactor)?
                     all.activate(agent, base.TextId<base.of.RexBlock> { text: "block:$n" })?
                 }
@@ -94,7 +94,7 @@ test "after a start on an older Clawban's folder its tokens and what was said in
                 } } }
                 assert Shared.with_mutex(tokens) { mut t => t.blocks() } == (if is_older { [base.TextId<base.of.RexBlock> { text: "block:1" }] } else { [] })
                 let places: rex.Places = rex.Places { states: said.clone(), prompts: said.clone(), logs: said.clone(), home: "/" }
-                clear_rex(places, today().plus(base.Span.days(8)), false, start, [])
+                engine.order.clear_rex(places, engine.order.today().plus(base.Span.days(8)), false, start, [])
                 for name in ["cb_1.block_1.json", "cb_1.md"] { assert said.load(name, 9)?.is_some() == is_older }
                 assert said.load("cb_2.block_2.json", 9)?.is_none()
             }

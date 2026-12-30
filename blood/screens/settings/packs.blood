@@ -91,7 +91,8 @@ fn draw_trusted(mut v: ui.View<In>, s: Screen, title: str, t: kit.Theme) {
     for i in 1..all.len() {
         let (repo, ids) = all[i].clone()
         let on = trusted.contains(repo)
-        v.col(repo, ui.Box { gap: 5.0, pad: ui.Insets { top: 4.0, bottom: 4.0 } }) { mut v =>
+        let key = repo.clone()
+        v.col(key, ui.Box { gap: 5.0, pad: ui.Insets { top: 4.0, bottom: 4.0 } }) { mut v =>
             v.describe(0, repo)
             kit.toggle(mut v, "trust", "Trust ${repo[(repo.rfind("/") ?? 0) + 1..]}", kit.ToggleLook { on }, t, .Flip { key: TRUSTED.clone(), one: repo.clone() })
             kit.one_line(mut v, "path", repo, t.words(mut v, .Mono, .TextDim))

@@ -448,7 +448,7 @@ class Grouped(unittest.TestCase):
 class RealCones(unittest.TestCase):
     """With the real Blood, in a made-up workspace: b's test reaches a only through c. A line of a that breaks it changes its cone, so a PR's check
     runs it, and a test that reaches nothing changed is left out."""
-    FILES = {"workspace.blood": 'Workspace {\n    members: ["a", "b", "c"]\n    toolchain: "0.0.24"\n}\n', "a/package.blood": 'Package { name: "a", caps: [] }\n',
+    FILES = {"workspace.blood": 'Workspace {\n    members: ["a", "b", "c"]\n    toolchain: "0.0.28"\n}\n', "a/package.blood": 'Package { name: "a", caps: [] }\n',
              "a/a.blood": "namespace a\n\npub fn value() -> u64 { 1u64 }\n", "c/package.blood": 'Package { name: "c", caps: [], deps: [Dep { name: "a", source: .Path { path: "../a" } }] }\n',
              "c/c.blood": "namespace c\n\npub fn twice() -> u64 { a.value() * 2u64 }\n", "b/package.blood": 'Package { name: "b", caps: [], deps: [Dep { name: "c", source: .Path { path: "../c" } }] }\n',
              "b/b.blood": "namespace b\n\npub fn more() -> u64 { c.twice() + 1u64 }\n",
@@ -466,6 +466,10 @@ class RealCones(unittest.TestCase):
             for f, text in self.FILES.items():
                 (root / f).parent.mkdir(parents=True, exist_ok=True)
                 (root / f).write_text(text)
+            git = lambda *args: subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True)
+            git("init", "-q", "-b", "base")
+            git("add", "-A")
+            git("-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-qm", "base")
             # main's fill: all pass, and their cones are left for keeping.
             code, said = self.checked(root, "keep")
             self.assertEqual((code, said[-1]), (0, "2 tests in 1 groups, each in exactly one: 2 ran and 0 were reused, failed=0 refused=0"), said)

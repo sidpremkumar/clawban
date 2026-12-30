@@ -170,6 +170,51 @@ def cones_of(step, asks):
     return cones
 
 
+def listed_names_of(step, asks):
+    """Each test's name from Blood 0.0.26+'s plan-only `blood test --list --json`, or None on error."""
+    done = subprocess.run(["blood", "--db", f"build/db/{step}", "--json", "test", "--list", *asks], cwd=facts.ROOT, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    try:
+        said = json.loads(done.stdout.strip().splitlines()[-1])
+        names = [one["name"] for one in said["choices"]]
+    except (IndexError, ValueError, KeyError, TypeError):
+        return None
+    if done.returncode or said["refusals"] or said.get("listing") is not True:
+        return None
+    return names
+
+
+def reaching_of(base, step):
+    """Tests reaching the .blood files changed against BASE via Blood 0.0.26+'s plan-only `--list --all-reaching`,
+    or None when that can't be told (so all reached tests run)."""
+    changed = facts.changed(base)
+    if changed is None:
+        return None
+    blood_files = [f for f in changed if f.endswith(".blood") and not f.startswith("../")]
+    if any(not (facts.ROOT / f).is_file() for f in blood_files):
+        return None
+    if not blood_files:
+        return set()
+    done = subprocess.run(["blood", "--db", f"build/db/{step}", "--json", "test", "--list", "--all-reaching", *blood_files], cwd=facts.ROOT, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    try:
+        said = json.loads(done.stdout.strip().splitlines()[-1])
+        names = {one["name"] for one in said["choices"]}
+    except (IndexError, ValueError, KeyError, TypeError):
+        return None
+    return None if done.returncode or said["refusals"] else names
+
+
+def cones_from(results):
+    """Each test's cone from a completed test run's JSON choices, or None when any choice lacks one."""
+    cones = {}
+    for _, said in results:
+        for one in said.get("choices") or []:
+            cone = one.get("cone")
+            if not isinstance(cone, str) or not cone:
+                return None
+            cones[one["name"]] = cone
+    return cones
+
+
 def listed(groups):
     """The cones of each group's tests, side by side, or None when those of one can't be told."""
     with ThreadPoolExecutor(GROUPS) as pool:
@@ -269,16 +314,30 @@ def main(*names):
                 leave(kept)
             print(f"cones: {said.format(len(kept))}" if kept else "cones: none, as a cone can't be listed")
         return 0
-    by, left, head, cones = os.environ.get("CLAWBAN_TESTS_BY", ""), [], "", None
+    by, left, head, cones, reached_by_list = os.environ.get("CLAWBAN_TESTS_BY", ""), [], "", None, False
     if by == "cone":
         kept, head, why = kept_cones()
-        why = why or facts.whole_why(os.environ.get("CLAWBAN_TESTS_BASE") or "origin/main", have)
+        base_ref = os.environ.get("CLAWBAN_TESTS_BASE") or "origin/main"
+        why = why or facts.whole_why(base_ref, have)
         if not why:
             cones = listed(groups)
-            why = "" if cones is not None else "a cone can't be listed"
+            if cones is None:
+                # Blood 0.0.26+ made `test --list` plan-only (`cone: ""`); filter by `--list --all-reaching` on changed .blood files instead.
+                with ThreadPoolExecutor(GROUPS) as pool:
+                    group_names = list(pool.map(lambda one: listed_names_of(*one), groups))
+                reaching = None if None in group_names else reaching_of(base_ref, groups[0][0])
+                if reaching is not None:
+                    reached_by_list = True
+                    left = sorted(name for one in group_names for name in one if name in kept and name not in reaching)
+                    picked = [(step, asks, [name for name in one if name not in kept or name in reaching], len(one)) for (step, asks), one in zip(groups, group_names)]
+                    groups = [(step, asks) for step, asks, chosen, _ in picked if chosen]
+                    picks = {step: chosen for step, _, chosen, of in picked if chosen and len(chosen) < of}
+                    print(f"left out: {len(left)} tests, as each reaches the same code as main's green run of {head[:9]} (their cones are the same)")
+                else:
+                    why = "a cone can't be listed"
         if why:
             print(f"all that is reached runs: {why}")
-        else:
+        elif not reached_by_list:
             # Those whose cone is main's reach exactly the code that its green run had, and are left out. When in doubt, it runs.
             left = sorted(name for one in cones for name, cone in one.items() if kept.get(name) == cone)
             picked = [(step, asks, [name for name, cone in one.items() if kept.get(name) != cone], len(one)) for (step, asks), one in zip(groups, cones)]
@@ -290,7 +349,7 @@ def main(*names):
     # A PR's check of which all that is reached runs lists cones too, each group's right after its run, while the others still run: green, it offers
     # main its database with them (facts.offer), so that the next PRs run only what they change, without waiting for a --cones. Of what ran, over
     # main's cones, which hold for what the PR doesn't reach; without those, of all tests, and of a group that doesn't run beside the others.
-    whole, base, listing_asks = by == "cone" and cones is None, {}, {}
+    whole, base, listing_asks = by == "cone" and cones is None and not reached_by_list, {}, {}
     if whole and kept and names:
         base, listing_asks = kept, dict(groups)
     elif whole:
@@ -348,6 +407,8 @@ def main(*names):
                 (here / TIMES).write_text(json.dumps(times, sort_keys=True))
                 print(f"times: {len(times)} packages and parts measured; the groups took {', '.join(f'{seconds:.0f} s' for seconds in took)}", file=sys.stderr)
         found = listed(groups) if right and not names else None
+        if found is None and right and not names and (ran_cones := cones_from(results)) is not None:
+            found = [ran_cones]
         if found is not None:
             leave({name: cone for one in found for name, cone in one.items()})
         why = "not all passed" if not right else "not all packages ran" if names else "a cone can't be listed" if found is None else ""
@@ -356,8 +417,14 @@ def main(*names):
     # it didn't list reaches nothing that the PR changed, and has main's cone still.
     elif by == "cone" and cones is not None and right:
         leave({**kept, **{name: cone for one in cones for name, cone in one.items()}})
+    elif by == "cone" and reached_by_list and right:
+        ran_cones = cones_from(results) if groups else {}
+        if ran_cones is not None:
+            leave({**kept, **ran_cones})
     elif whole:
         found = None if not right or listing_asks is None or None in coned else coned
+        if found is None and right and (not names or kept) and (ran_cones := cones_from(results)) is not None:
+            found = [ran_cones]
         if found is not None:
             leave({**base, **{name: cone for one in found for name, cone in one.items()}})
         why = "not all passed" if not right else "a cone can't be listed" if found is None else ""

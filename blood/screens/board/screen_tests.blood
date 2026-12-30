@@ -485,7 +485,7 @@ test "a column gets any colour from the picker under its dot, saved at each choi
     r.click(r.s.board.colour_id(todo))
     assert hands.says(r.w).contains("Color of To Do") && hands.says(r.w).contains("Hex color")
     let edit: fn(mut Rig, kit.ColourIn) -> Vec<Out> = { mut r, what => let outs = r.does(.Colour(what.clone())); r.settle(); outs }
-    assert edit(mut r, .Hex { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "#12AB34" } }).is_empty()
+    assert edit(mut r, .Hex { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "#12AB34" } }).is_empty()
     // What is typed there is no colour yet.
     assert r.s.board.cols[0].color.hex() != "#12AB34"
     if r.s.paints is .Some(_) { r.s.paints = .Some(Painting { column: todo.clone(), custom: .None, picker: kit.ColourPicker.new(kit.parse_hex("#12AB34") ?? kit.white(1.0)) }) }

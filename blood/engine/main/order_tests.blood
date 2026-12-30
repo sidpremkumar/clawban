@@ -18,7 +18,7 @@ priv fn let_it_go(other: Shared<std.sync.Mutex<Option<store.Held>>>) needs { std
 
 test "a folder that another engine is leaving is waited for five seconds, and then refused without its path" {
     provide { std.sys.Host, files.NoNotes } {
-        for (at, gets_it) in [(3_000 * MS, true), (0, false)] {
+        for (at, gets_it) in [(3_000 * engine.order.MS, true), (0, false)] {
             let dir = std.r#test.TempDir.with_prefix("order")?
             defer std.r#test.TempDir.close_quiet(move dir)
             let home: str = dir.join("data")?
@@ -29,12 +29,12 @@ test "a folder that another engine is leaving is waited for five seconds, and th
             let other: Shared<std.sync.Mutex<Option<store.Held>>> = Shared.new_mutex<Option<store.Held>>(.Some(move first))
             defer Shared.release_mutex_with<Option<store.Held>>(move other) { move o => if move o is .Some(held) { held.release() } }
             provide { Naps(night, other) } {
-                match move (try taken(place, LEAVING_MS)) {
+                match move (try engine.order.taken(place, engine.order.LEAVING_MS)) {
                     .Ok(held) => { held.release(); assert gets_it }
-                    .Err(why) => { assert !gets_it && why.why == "Another Clawban is using this data folder." && !said(why).contains("order") && std.json.decode<data.Refused>(said(why))?.kind == .Held }
+                    .Err(why) => { assert !gets_it && why.why == "Another Clawban is using this data folder." && !engine.order.said(why).contains("order") && std.json.decode<data.Refused>(engine.order.said(why))?.kind == .Held }
                 }
             }
-            assert Shared.with_mutex(night) { mut n => n.now } == if gets_it { at } else { LEAVING_MS * MS }
+            assert Shared.with_mutex(night) { mut n => n.now } == if gets_it { at } else { engine.order.LEAVING_MS * engine.order.MS }
         }
     }
 }
@@ -52,10 +52,10 @@ test "a development build gets no home that is the user's own, however it is wri
         for name in ["Someone", "Other"] { std.sys.Fs.make_dir_all("$top/$name")? }
         std.sys.Fs.symlink(real, "$top/link")?
         std.sys.Fs.symlink("$top/link", "$top/again")?
-        for home in [real.clone(), "$real/", "$top//./Other/../Someone", "$top/SOMEONE", "$top/link", "$top/again"] { assert !is_made_for_it(home, real) }
-        assert is_made_for_it("$top/Other", real) && is_made_for_it("$top/none", real)
+        for home in [real.clone(), "$real/", "$top//./Other/../Someone", "$top/SOMEONE", "$top/link", "$top/again"] { assert !engine.order.is_made_for_it(home, real) }
+        assert engine.order.is_made_for_it("$top/Other", real) && engine.order.is_made_for_it("$top/none", real)
         // macOS names none, or one that isn't there.
-        for unknown in ["", "$top/gone"] { assert !is_made_for_it("$top/Other", unknown) && !is_made_for_it("$top/none", unknown) }
+        for unknown in ["", "$top/gone"] { assert !engine.order.is_made_for_it("$top/Other", unknown) && !engine.order.is_made_for_it("$top/none", unknown) }
     }
 }
 
@@ -90,7 +90,7 @@ test "an engine whose app is gone ends half a minute later by itself, with a new
         let nobody: Shared<std.sync.Mutex<Option<store.Held>>> = Shared.new_mutex<Option<store.Held>>(.None)
         defer Shared.release_mutex_with<Option<store.Held>>(move nobody) { move o => if move o is .Some(held) { held.release() } }
         provide { Naps(night, nobody), Told(home, ""), engine.OnThisMac, Nothing } {
-            match move (try begun("7")) { .Ok(b) => { b.release(); assert false }, .Err(why) => { assert why.why.contains("the user's home folder") && !std.sys.Fs.exists(home)? } }
+            match move (try engine.order.begun("7")) { .Ok(b) => { b.release(); assert false }, .Err(why) => { assert why.why.contains("the user's home folder") && !std.sys.Fs.exists(home)? } }
         }
         provide { Naps(night, nobody), Told(home, "/made/up"), Skips(night), engine.OnThisMac, engine.NoBearers, Nothing, Nobody } {
             std.sys.Fs.make_dir_all("$home/renders")?
@@ -99,11 +99,11 @@ test "an engine whose app is gone ends half a minute later by itself, with a new
             let copy = "$home/attachments/0123456789abcdef0123456789abcdef"
             std.sys.Fs.make_dir_all(copy)?
             for name in ["unsent", "image.png"] { std.sys.write_text("$copy/$name", "x")? }
-            let b: Begun = begun("7") catch { why => { std.test.fail_msg(why.why); return } }
+            let b: engine.order.Begun = engine.order.begun("7") catch { why => { std.test.fail_msg(why.why); return } }
             let is_kept: bool = std.sys.Fs.exists("$copy/image.png") ?? false
             let begins: u64 = Shared.with_mutex(night) { mut n => n.now }
             let is_good: bool = provide { std.Log.Null, engine.InStore(b.place, b.held) } { (try b.server.serve(mut b.hub, b.listener, b.desk)).is_ok() }
-            let took: u64 = (Shared.with_mutex(night) { mut n => n.now } - begins) / MS
+            let took: u64 = (Shared.with_mutex(night) { mut n => n.now } - begins) / engine.order.MS
             b.release()
             let boards = kept_at(home)?.value
             assert boards.boards.len() == 1 && boards.boards[0].value.name == data.FIRST_BOARD && boards.boards[0].value.columns.len() == data.FIRST_COLUMNS.len() && boards.cards.len() == 2
@@ -132,7 +132,7 @@ priv struct Left { name: str = "", text: str = "", is_shut: bool = false, is_our
 test "the first board is made once, only in a folder that was read to its end and has nothing of anybody's, and nothing there is written over (timed)" {
     provide { std.sys.Host, std.os.Libc, engine.Limits, engine.Codes, rules.Rules, missions.Rules, linear.Sync, outside.CommonCrypto, outside.AppleHashes, files.NoNotes } {
         let (none, gone, old) = (std.json.encode(json.keep(data.Workspace {})), "aren't in their folder", "from an older Clawban")
-        let done = data.Workspace { boards: [json.keep(data.Board { created_at: today(), id: base.Id { uuid: std.Uuid { hi: 1, lo: 1 } }, name: "Garden", sort_order: json.Order { value: 1.0 }, completed_at: .Some(today()) })] }
+        let done = data.Workspace { boards: [json.keep(data.Board { created_at: engine.order.today(), id: base.Id { uuid: std.Uuid { hi: 1, lo: 1 } }, name: "Garden", sort_order: json.Order { value: 1.0 }, completed_at: .Some(engine.order.today()) })] }
         let half = "Your boards can't be read"
         for it in [
             Left { boards: 1 }
@@ -173,7 +173,7 @@ test "the first board is made once, only in a folder that was read to its end an
             // The second start finds what the first one left, even when that ended before it left its sign beside the folder.
             for turn in 0..2 {
                 provide { Told(home, "/made/up"), engine.OnThisMac, engine.NoBearers, Nothing, Nobody } {
-                    match move (try begun("7")) {
+                    match move (try engine.order.begun("7")) {
                         .Ok(b) => {
                             let all: u64 = b.server.owner.boards.value.boards.len()
                             b.release()
@@ -202,8 +202,8 @@ test "the first steps read the keys and keep nothing" {
     let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
     defer Shared.release_mutex<outside.System>(move system)
     // Without what this gives, `run` serves nobody.
-    let first: Opened = provide { outside.FakeSystem(system) } { open_up() }
-    assert first.is_done && outside.asked(system).is_empty()
+    let first: engine.order.Opened = provide { outside.FakeSystem(system) } { engine.order.open_up() }
+    assert first.done() && outside.asked(system).is_empty()
 }
 
 test "each refused tool is written into the log, also those that wait when the engine ends, but by no quiet engine" {
@@ -218,14 +218,14 @@ test "each refused tool is written into the log, also those that wait when the e
         defer Shared.release_mutex<keys.Redactor>(move secrets)
         for tool in ["clawban_delete_board", "clawban_set_mate"] { assert denials.send(data.Denial { by: .Agent, reason: "interactive_only", tool: tool.clone() }).is_ok() }
         denials.close()
-        write_refusals(denials, panes, secrets, .Some(files.Folder.open(dir.join("logs")?)?))
+        engine.order.write_refusals(denials, panes, secrets, .Some(files.Folder.open(dir.join("logs")?)?))
         let lines: Vec<str> = std.sys.Fs.read_text(dir.join("logs/rex-audit.log")?)?.trim().split("\n")
         assert lines.len() == 2 && lines[0].contains("clawban_delete_board") && lines[1].contains("clawban_set_mate") && lines.all({ line => line.contains("\"reason\":\"interactive_only\"") })
         let more: std.sync.Channel<data.Denial> = std.sync.Channel.new<data.Denial>(4)
         defer std.sync.Channel.release(move more)
         assert more.send(data.Denial { by: .Agent, reason: "interactive_only", tool: "clawban_set_mate" }).is_ok()
         more.close()
-        write_refusals(more, panes, secrets, .None)
+        engine.order.write_refusals(more, panes, secrets, .None)
         assert std.sys.Fs.read_text(dir.join("logs/rex-audit.log")?)?.trim().split("\n") == lines
     }
 }

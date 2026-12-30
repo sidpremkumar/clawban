@@ -166,7 +166,7 @@ test "a page that begins later keeps what was loaded above it, and one with a ga
 test "an approval is answered by what is picked alone, and what is typed goes with it as the reason" {
     let ask = Item { id: "a1", state: .Waiting, body: .Question { text: "Run it?", answer: "", choices: [Choice { label: "Approve" }, Choice { label: "Decline" }], note: true } }
     let (a, w) = staged([talk([ask])])
-    heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: " too broad " } } })
+    heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: " too broad " } } })
     heard(mut a, mut w, .Reply)
     assert !a.outs.any({ o => o is .Answer { .. } }) && a.s.talks[0].waiting() is .Some(_) && hands.nodes(w).any({ n => w.a11y.speak(n.id).contains("Why not") })
     heard(mut a, mut w, .Pick { ix: 1 })
@@ -181,7 +181,7 @@ test "an approval is answered by what is picked alone, and what is typed goes wi
 
 test "an answer stays while the engine takes it, and comes back with its words when it didn't get through" {
     let (a, w) = staged([talk([asks("q1", ["Red"])])])
-    heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Green" } } })
+    heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "Green" } } })
     heard(mut a, mut w, .Reply)
     a.show(mut w, [asks("q1", ["Red"])])
     assert a.s.talks[0].waiting() is .None && a.outs.any({ o => o is .Answer { text, picked, secret: false, .. } && text == "Green" && picked.is_empty() })
@@ -196,7 +196,7 @@ test "a secret is gone once its form is out of sight, whichever way that comes, 
         for way in ["another chat", "the box", "the window"] {
             let ask = Item { id: "k", state: .Waiting, body: .Question { text: "Which?", answer: "", choices: [], secret } }
             let (a, w) = staged([talk([move ask]), Talk.new("other", "Other", "The agent", [])])
-            heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } })
+            heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "made-up-key" } } })
             same(a.s.answer(), "made-up-key")
             if way == "another chat" { a.s.open("other", "Other", "The agent") }
             if way == "the box" { heard(mut a, mut w, .Aside { on: true }) }
@@ -211,7 +211,7 @@ test "a question that comes again word for word, but not as a secret any more, s
     for still in [true, false] {
         let ask = Item { id: "k", state: .Waiting, body: .Question { text: "Which?", answer: "", choices: [], secret: true } }
         let (a, w) = staged([talk([ask.clone()])])
-        heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } })
+        heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "made-up-key" } } })
         if !still { ask.body = .Question { text: "Which?", answer: "", choices: [], secret: false } }
         a.show(mut w, [move ask])
         assert a.s.talks[0].own.value == if still { "made-up-key" } else { "" }
@@ -228,7 +228,7 @@ test "what is typed on when another question comes, or another chat's, goes nowh
         let was = a.s.own_key()
         if how == "another chat" { a.s.open("mate", "Mate", "The mate") } else { a.s.talks[0].show([wants("q2", next_hides)], false) }
         // Before the next frame, as when it was on its way, and after it.
-        ui.dispatch(mut w, mut a, .Own { of: was.clone(), what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "-key" } } })
+        ui.dispatch(mut w, mut a, .Own { of: was.clone(), what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "-key" } } })
         ui.dispatch(mut w, mut a, .Own { of: was, what: .Submit })
         a.frame(mut w)
         play(mut a, mut w, [.Commit { text: "-key" }, .Key { key: .Enter }])
@@ -243,7 +243,7 @@ test "what is typed on when another question comes, or another chat's, goes nowh
 test "the answer to a secret is never shown, said or put back" {
     let secret = Item { id: "k", state: .Waiting, body: .Question { text: "The key?", answer: "", choices: [], secret: true } }
     let (a, w) = staged([talk([move secret])])
-    heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } })
+    heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "made-up-key" } } })
     assert !read_out(w).contains("made-up-key")
     heard(mut a, mut w, .Reply)
     assert a.outs.any({ o => o is .Answer { text, secret: true, .. } && text == "made-up-key" })
@@ -287,7 +287,7 @@ test "a secret is declined with nothing of what was typed, asks again with an em
 test "a question that was answered and is asked again after a while starts empty, a secret too, and nothing of the answer is in the box" {
     for secret in [true, false] {
         let (a, w) = staged([talk([wants("q1", secret)])])
-        heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up" } } })
+        heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "made-up" } } })
         heard(mut a, mut w, .Reply)
         a.s.answer_went(TALK, "q1", .Did)
         // The engine leaves it out for a while.
@@ -297,7 +297,7 @@ test "a question that was answered and is asked again after a while starts empty
         assert a.s.talks[0].waiting() is .Some(_) && a.s.talks[0].own.value == "" && a.s.answer() == "" && a.s.talks[0].draft.is_empty() && !read_out(w).contains("made-up")
         // It takes another answer then.
         a.outs.clear()
-        heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Teal" } } })
+        heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "Teal" } } })
         heard(mut a, mut w, .Reply)
         assert a.outs.any({ o => o is .Answer { item, text, .. } && item == "q1" && text == "Teal" })
     }
@@ -344,7 +344,7 @@ priv fn both(form: str = "k", secret: bool = false) -> Item {
     let parts: Vec<kit.Part> = [kit.Part { text: "Which wood?" }, kit.Part { text: "Which days?", many: true }]
     Item { id: form.clone(), state: .Waiting, body: .Question { text: "1. Which wood?\n\n2. Which days?", answer: "", many: true, secret, parts, choices: [Choice { label: c.clone() } for c in ["1. Oak", "1. Elm", "2. Monday", "2. Friday"]] } }
 }
-priv fn fills(mut a: Stage, mut w: ui.Scene<In>, of: u64, text: str) { heard(mut a, mut w, .Form { of: a.s.own_key(), what: .Words { of, what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } } }) }
+priv fn fills(mut a: Stage, mut w: ui.Scene<In>, of: u64, text: str) { heard(mut a, mut w, .Form { of: a.s.own_key(), what: .Words { of, what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: text.clone() } } } }) }
 priv fn sends(mut a: Stage, mut w: ui.Scene<In>) { heard(mut a, mut w, .Form { of: a.s.own_key(), what: .Send }) }
 priv fn picks(mut a: Stage, mut w: ui.Scene<In>, ix: u64) { heard(mut a, mut w, .Form { of: a.s.own_key(), what: .Pick { ix } }) }
 
@@ -381,7 +381,7 @@ test "each of several questions has its own answer, and nothing goes until all o
 test "what was typed for a question that is gone is in the box when it surely didn't get through, whichever is heard first, and never a secret" {
     for page_first in [true, false] { for elsewhere in [true, false] { for secret in [true, false] { for went in [Went.Not, .Unsure, .Did] {
         let (a, w) = staged([talk([wants("q1", secret)]), Talk.new("mate", "Mate", "The mate", [])])
-        heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Green" } } })
+        heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "Green" } } })
         heard(mut a, mut w, .Reply)
         a.s.talks[0].draft.set("And more\n\n- 1")
         // Whichever chat is on show, it is that one's box.
@@ -399,10 +399,10 @@ test "what was typed for a question that is gone is in the box when it surely di
 test "the box gets a refused answer's words alone, never those for the question on show, and none of a secret form" {
     for secret in [true, false] {
         let (a, w) = staged([talk([wants("q1", false)])])
-        heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Green" } } })
+        heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "Green" } } })
         heard(mut a, mut w, .Reply)
         a.show(mut w, [wants("q1", false), wants("q2", secret)])
-        heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } })
+        heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "made-up-key" } } })
         a.s.answer_went(TALK, "q1", .Not)
         a.frame(mut w)
         assert a.s.talks[0].own.value == "made-up-key" && a.s.talks[0].draft.markdown() == "Green"

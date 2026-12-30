@@ -5,7 +5,7 @@ priv fn reviewers(add: Vec<str>, remove: Vec<str>) -> data.PullAct { .Reviewers 
 priv fn people(names: Vec<str>) -> Result<Vec<data.Named>, str> { .Ok([data.Named { id: name.clone(), name: name.clone() } for name in names]) }
 /// The page with its checks and reviewers unfolded.
 priv fn unfolded() -> Desk { let d = read(); tell(mut d, .Fold); d }
-priv fn search(mut d: Desk, text: str) { tell(mut d, .Seek { what: .Field { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } } }) }
+priv fn search(mut d: Desk, text: str) { tell(mut d, .Seek { what: .Field { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: text.clone() } } } }) }
 priv fn listed(d: Desk) -> str { std.text.join(d.a.s.people.found, " ") }
 priv fn own(id: str, title: str) -> json.Kept<data.ReviewAction> { json.keep(data.ReviewAction { command: "make $id", id: id.clone(), title: title.clone() }) }
 priv fn with_buttons(settings: data.Settings, of_board: Vec<json.Kept<data.ReviewAction>>) -> Desk {

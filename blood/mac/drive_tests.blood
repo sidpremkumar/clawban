@@ -252,7 +252,7 @@ priv fn missed(cases: Vec<str>) -> str needs { std.sys.Host, engine.Codes, std.t
                         r.click_at(at[0], at[1])
                     }
                     if what == "heard" { r.hear(.Voice { what: .Heard(words.clone()) }) }
-                    if what == "type" && (case == "flow-command" || case == "flow-work" && r.a.window.command.bar.is_open()) { r.types_bar(words) } else if what == "type" && case == "flow-memory" { r.types_memory(words) } else if what == "type" && case == "flow-work" { r.hear(.Work { what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: words.clone() } } } }) } else if what == "type" && case == "flow-reviews" { r.writes_review(words) } else if what == "type" { r.writes(words) }
+                    if what == "type" && (case == "flow-command" || case == "flow-work" && r.a.window.command.bar.is_open()) { r.types_bar(words) } else if what == "type" && case == "flow-memory" { r.types_memory(words) } else if what == "type" && case == "flow-work" { r.hear(.Work { what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: words.clone() } } } }) } else if what == "type" && case == "flow-reviews" { r.writes_review(words) } else if what == "type" { r.writes(words) }
                     if what == "size" && (case == "flow-work" || case == "inbox" || case == "panes") { let to = words.split(" "); r.sized((std.num.parse_u64(to[0]) ?? 0).to_f32(), (std.num.parse_u64(to[1]) ?? 0).to_f32()) }
                     if what == "wheel" && is_sized {
                         let at: Vec<f32> = [(std.num.parse_i64(one) ?? 0).to_f32() for one in words.split(" ")]

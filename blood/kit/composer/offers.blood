@@ -202,7 +202,7 @@ priv const ROW: f32 = 29.0
 priv const ROOM: f32 = 4.0
 
 /// The open list, at most `most` high. Without anything to list it draws nothing.
-pub fn Offers.draw<Msg: std.Clone>(o: Offers, key: str, most: f32, t: kit.Theme, mut v: ui.View<Msg>, wrap: |move OfferIn| -> Msg) {
+pub fn Offers.draw<Msg: std.Clone + std.Storable>(o: Offers, key: str, most: f32, t: kit.Theme, mut v: ui.View<Msg>, wrap: |move OfferIn| -> Msg) {
     if !o.is_open() { return }
     let is_skills = o.listed[0].is_command is .Some(_)
     let row = t.control() + 3.0
@@ -217,7 +217,7 @@ pub fn Offers.draw<Msg: std.Clone>(o: Offers, key: str, most: f32, t: kit.Theme,
     }
 }
 
-priv fn Offers.draw_offer<Msg: std.Clone>(o: Offers, i: u64, high: f32, t: kit.Theme, mut v: ui.View<Msg>, wrap: |move OfferIn| -> Msg) {
+priv fn Offers.draw_offer<Msg: std.Clone + std.Storable>(o: Offers, i: u64, high: f32, t: kit.Theme, mut v: ui.View<Msg>, wrap: |move OfferIn| -> Msg) {
     let n = o.listed[i]
     let (on, clear) = (i == o.light, ui.Color.clear())
     v.stack_ix(i, ui.Box { w: .Fill, h: kit.pt(high), pad: ui.Insets { bottom: 1.0 } }) { mut v =>
