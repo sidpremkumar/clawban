@@ -23,21 +23,21 @@ const SLOT_BOARD: u32 = 3
 fn soft(tone: kit.Tone) -> kit.Srgb { hex(if tone is .Purple { "#B897FF" } else { "#7D9DFF" }) }
 
 /// The name of a board or a card, where it is what the screen is about.
-fn headline(mut v: ui.View<In>, key: str, text: str, w: ui.Sizing, t: kit.Theme) {
+fn headline<Msg>(mut v: ui.View<Msg>, key: str, text: str, w: ui.Sizing, t: kit.Theme) {
     v.text_box(key, text, w, .Hug, big(mut v, t))
 }
-priv fn big(mut v: ui.View<In>, t: kit.Theme) -> ui.StyleId { v.style(ui.Style { font: ui.Font.sized(t.scaled(22.0), ui.FACE_BOLD), color: .Some(t.color(.Text)) }) }
+priv fn big<Msg>(mut v: ui.View<Msg>, t: kit.Theme) -> ui.StyleId { t.words(mut v, .Title, .Text) }
 
 /// "NEEDS YOU".
-fn label(mut v: ui.View<In>, key: str, text: str, ink: ui.Color, t: kit.Theme) {
+fn label<Msg>(mut v: ui.View<Msg>, key: str, text: str, ink: ui.Color, t: kit.Theme) {
     v.text(key, std.text.ascii_upper_str(text), v.style(ui.Style { font: t.font_in(.Micro, ui.FACE_BOLD), color: .Some(ink) }))
 }
 
-fn small(mut v: ui.View<In>, key: str, text: str, ink: ui.Color, face: u8, t: kit.Theme) {
+fn small<Msg>(mut v: ui.View<Msg>, key: str, text: str, ink: ui.Color, face: u8, t: kit.Theme) {
     v.text(key, text, v.style(ui.Style { font: t.font_in(.Meta, face), color: .Some(ink) }))
 }
 
-fn sentence(mut v: ui.View<In>, key: str, text: str, tone: kit.Tone, t: kit.Theme) { v.text_box(key, text, .Fill, .Hug, t.words(mut v, .Body, tone)) }
+fn sentence<Msg>(mut v: ui.View<Msg>, key: str, text: str, tone: kit.Tone, t: kit.Theme) { v.text_box(key, text, .Fill, .Hug, t.words(mut v, .Body, tone)) }
 
 /// Something to press that looks like what is drawn in it, and says `name`.
 @inline
@@ -66,7 +66,7 @@ fn checks_of(checks: data.PrChecks) -> Option<(str, str, kit.Tone)> {
 }
 
 /// "#170 · checks pass · +214 −38".
-fn pull_line(mut v: ui.View<In>, pull: data.Pull, t: kit.Theme) {
+fn pull_line<Msg>(mut v: ui.View<Msg>, pull: data.Pull, t: kit.Theme) {
     let (dim, known) = (t.color(.TextDim), checks_of(pull.checks))
     let says = if known is .Some(k) { "${k.0}, " } else { "" }
     let (added, removed) = (pull.added ?? 0, pull.removed ?? 0)
@@ -87,7 +87,7 @@ fn pull_line(mut v: ui.View<In>, pull: data.Pull, t: kit.Theme) {
 /// Over a page that lies over the others: a button that closes it, its title, and what `more` draws at the right.
 @inline
 fn page_bar(mut v: ui.View<In>, title: str, move close: In, t: kit.Theme, more: |mut ui.View<In>| -> ()) {
-    v.row("bar", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)), pad: ui.Insets.xy(8.0, 4.0) }) }) { mut v =>
+    v.row("bar", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)), pad: ui.Insets.xy(8.0, 0.0) }) }) { mut v =>
         kit.icon_button(mut v, "close", "Close", "xmark", kit.ButtonLook {}, t, move close)
         kit.one_line(mut v, "title", title, t.strong(mut v, .Body, .Text))
         more(mut v)
@@ -122,9 +122,12 @@ fn composer(mut v: ui.View<In>, p: Phone, hint: str) {
     let t = p.bars(v.vp().h)
     let empty = p.draft().trim_view().is_empty()
     let high = std.num.max(std.num.min(p.draft_h, t.scaled(120.0)), std.num.max(t.touch(), t.font(.Body).effective_pt() * 1.25 + 14.0))
-    v.row("composer", ui.Box { w: .Fill, gap: 8.0, align: .End, pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
+    // The box is painted less high than a finger can press it, and so is the button, which ends where the box over it does.
+    let less: f32 = if t.is_slim() { (t.touch() - t.drawn()) / 2.0 } else { 0.0 }
+    v.row("composer", ui.Box { w: .Fill, gap: 8.0 - less, align: .End, pad: ui.Insets { left: SIDE, right: SIDE - less, top: 8.0 - less, bottom: 8.0 - less } }) { mut v =>
         let box_ = v.style(ui.Style { bg: .Some(t.color(.CardHover)), border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: kit.RADIUS_MD })
-        v.stack("field", ui.Box { w: .Fill, h: kit.pt(high), style: box_ }) { mut v =>
+        v.stack("field", ui.Box { w: .Fill, h: kit.pt(high) }) { mut v =>
+            v.col("paint", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(0.0, less) }) { mut v => v.rect("face", ui.Box { w: .Fill, h: .Fill, style: box_ }) }
             if p.draft() == "" {
                 v.row("hint", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(14.0, 0.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                     v.decorative()
@@ -161,7 +164,9 @@ pub fn draw(p: Phone, mut v: ui.View<In>) {
     let wide = window.w - r.left - r.right
     let bar = v.style(ui.Style { bg: .Some(t.color(.Toolbar)) })
     v.stack(ROOT, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
-        v.row("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { bottom: r.bottom, left: r.left } }) { mut v =>
+        // The lists go on behind the bar at the foot of the phone's screen, but for what keeps their last lines off its edge.
+        let is_list = p.card.is_none() && !p.is_over && p.wall.is_none() && !(p.place is .Captain) && !r.typing
+        v.row("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { bottom: if is_list { std.num.min(r.bottom, kit.SPACE_LG) } else { r.bottom }, left: r.left } }) { mut v =>
             v.col("main", ui.Box { w: kit.pt(wide), h: .Fill }) { mut v =>
                 // Every screen starts with a bar, whose colour goes on behind the clock.
                 if r.top > 0.0 { v.rect("clock", ui.Box { w: .Fill, h: kit.pt(r.top), style: bar }) }
@@ -203,28 +208,44 @@ pub fn Phone.waiting(p: Phone) -> u64 { data.count_waiting(p.bridge.rows, p.now)
 
 priv const PLACES: [(Place, str, str); 3] = [(.Captain, "Captain", "sparkles"), (.Inbox, "Inbox", "tray"), (.Board, "Board", "rectangle.split.3x1")]
 
-/// The board's name, and under it the three places. The rail has those where there is one.
+/// The board's name, which leads to the others and to Settings, and beside it the three places, or under it where they have no room
+/// there. The rail has the places where there is one.
 priv fn header(mut v: ui.View<In>, p: Phone, board: data.BoardPage, wide: f32, rail: bool) {
-    // A name in the largest text would have room for one letter beside the buttons.
     let places = p.bars(v.vp().h)
+    // A name in the largest text would have room for one letter beside the places.
     let t = p.low
-    let bar = v.style(ui.Style { bg: .Some(t.color(.Toolbar)), pad: ui.Insets { left: SIDE, right: SIDE, top: 4.0, bottom: 10.0 } })
-    v.col("header", ui.Box { w: .Fill, gap: 8.0, style: bar }) { mut v =>
-        v.row("name", ui.Box { w: .Fill, min_h: t.touch(), gap: 9.0, align: .Center }) { mut v =>
-            tap(mut v, "switch", "Switch board, current board ${board.board.name}", .Fill, ui.Box { min_h: t.touch(), gap: 9.0, align: .Center }, t, .Sheet { which: .Some(.Boards) }) { mut v =>
-                kit.board_icon(mut v, "icon", .Symbol { name: board.board.symbol.clone() }, t.scaled(24.0), t.color(.Accent))
-                kit.one_line(mut v, "words", board.board.name, big(mut v, t))
-                kit.symbol(mut v, "more", "chevron.down", t.icon(.Meta), t.color(.TextDim))
-            }
-            if rail { return }
-            if p.place is .Captain { kit.icon_button(mut v, "wall", "Message board", "text.bubble", kit.ButtonLook {}, t, .Wall { on: true }) }
-            if p.place is .Captain && p.canvas_of().is_some() && !p.is_split() { kit.icon_button(mut v, "canvas", "Canvas", "doc.text", kit.ButtonLook {}, t, .Over { on: true }) }
-            kit.icon_button(mut v, "settings", "Settings", "gearshape", kit.ButtonLook {}, t, .Sheet { which: .Some(.Settings) })
-        }
-        if rail { return }
-        let waiting = p.waiting()
-        let chosen: u64 = match p.place { .Captain => 0, .Inbox => 1, .Board => 2 }
-        kit.segmented(mut v, "places", "View", ["Captain", if waiting > 0 { "Inbox $waiting" } else { "Inbox" }, "Board"], chosen, places, { pick => In.Go { place: PLACES[pick.ix].0 } }, wide - 2.0 * SIDE, true)
+    let bar = v.style(ui.Style { bg: .Some(t.color(.Toolbar)), pad: ui.Insets.xy(SIDE, 0.0) })
+    let waiting = p.waiting()
+    let names = ["Captain", if waiting > 0 { "Inbox $waiting" } else { "Inbox" }, "Board"]
+    let (chosen, room): (u64, f32) = (match p.place { .Captain => 0, .Inbox => 1, .Board => 2 }, wide - 2.0 * SIDE)
+    let need: f32 = 0.0
+    for name in names { need += std.num.max(v.measure_text(name, places.font(.Meta)) + 20.0, places.touch()) }
+    let least = t.scaled(18.0) * 1.2 + t.icon(.Micro) * 1.2 + 12.0 + std.num.min(v.measure_text(board.board.name, t.font(.Title)), t.scaled(80.0))
+    let beside = least + 8.0 + need <= room
+    let all = if beside { v.open_row("header", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: bar }) } else { v.open_col("header", ui.Box { w: .Fill, style: bar }) }
+    tap(mut v, "switch", "Switch board, current board ${board.board.name}", .Fill, ui.Box { min_h: t.touch(), gap: 6.0, align: .Center }, t, .Sheet { which: .Some(.Boards) }) { mut v =>
+        kit.board_icon(mut v, "icon", .Symbol { name: board.board.symbol.clone() }, t.scaled(18.0), t.color(.Accent))
+        let title = std.num.min(v.measure_text(board.board.name, t.font(.Title)) + 1.0, (if beside && !rail { room - need - 8.0 } else { room }) - (least - std.num.min(v.measure_text(board.board.name, t.font(.Title)), t.scaled(80.0))))
+        v.col("name", ui.Box { w: kit.pt(title) }) { mut v => kit.one_line(mut v, "words", board.board.name, big(mut v, t)) }
+        kit.symbol(mut v, "more", "chevron.down", t.icon(.Micro), t.color(.TextDim))
+    }
+    if !rail { kit.segmented(mut v, "places", "View", names, chosen, places, { pick => In.Go { place: PLACES[pick.ix].0 } }, if beside { need } else { room }, true) }
+    v.end(move all)
+}
+
+/// How much room the captain's own buttons take: the Shipping Yard, which has the message board too, and its canvas where that isn't beside the chat.
+fn Phone.ways_wide(p: Phone) -> f32 { p.low.icon_button() * (if p.canvas_of().is_some() && !p.is_split() { 2.0 } else { 1.0 }) + SIDE - 12.0 }
+
+/// Those buttons, at the end of the missions' tabs.
+fn draw_ways(mut v: ui.View<In>, p: Phone) {
+    let t = p.low
+    v.row("ways", ui.Box { w: .Fill, h: kit.pt(std.num.max(p.bars(v.vp().h).scaled(34.0), t.touch())), align: .Center, justify: .End, pad: ui.Insets { right: SIDE - 12.0, ..ui.Insets.zero() } }) { mut v =>
+        v.rect("line", ui.Box { w: kit.pt(1.0), h: kit.pt(t.scaled(18.0)), style: v.style(ui.Style { bg: .Some(t.color(.Hairline)) }) })
+        if p.has_yard() {
+            let steps = p.yard_steps()
+            kit.icon_button(mut v, "yard", if steps > 0 { "Shipping Yard, $steps waiting on you" } else { "Shipping Yard" }, "shippingbox", kit.ButtonLook { tint: if steps > 0 { .Some(t.shade(.Amber)) } else { .None } }, t, .Sheet { which: .Some(.Yard) })
+        } else { kit.icon_button(mut v, "wall", "Message board", "text.bubble", kit.ButtonLook {}, t, .Wall { on: true }) }
+        if p.canvas_of().is_some() && !p.is_split() { kit.icon_button(mut v, "canvas", "Canvas", "doc.text", kit.ButtonLook {}, t, .Over { on: true }) }
     }
 }
 
@@ -269,6 +290,7 @@ priv fn draw_rail(mut v: ui.View<In>, p: Phone, wide: f32) {
                             let on = place == p.place
                             rail_button(mut v, icon, name, t.color(if on { .Text } else { .TextDim }), on, if place is .Inbox { p.waiting() } else { 0 }, t, .Go { place })
                         }
+                        if p.place is .Captain && p.has_yard() { rail_button(mut v, "shippingbox", "Yard", dim, false, p.yard_steps(), t, .Sheet { which: .Some(.Yard) }) }
                         if p.place is .Captain { rail_button(mut v, "text.bubble", "Messages", dim, false, 0, t, .Wall { on: true }) }
                         if p.place is .Captain && p.canvas_of().is_some() { rail_button(mut v, "doc.text", "Canvas", dim, false, 0, t, .Over { on: true }) }
                         rail_button(mut v, "square.stack", "Boards", dim, false, 0, t, .Sheet { which: .Some(.Boards) })

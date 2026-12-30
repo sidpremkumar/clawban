@@ -5,14 +5,15 @@ priv const SIDE: f32 = 6.0
 
 /// `key` is the last part of `s.at`.
 pub fn draw(mut v: ui.View<In>, key: str, s: Yard, t: kit.Theme) {
-    v.col(key, ui.Box { w: kit.pt(WIDTH), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
+    v.col(key, ui.Box { w: if s.is_framed { .Fill } else { kit.pt(WIDTH) }, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
         v.describe(0, "Shipping Yard")
         let .Some(page) = s.board else { return }
-        kit.head(mut v, "bar", kit.HeadLook { icon: "shippingbox", title: "Shipping Yard", says: page.board.name.clone() }, t) { _ => () }
+        if !s.is_framed { kit.head(mut v, "bar", kit.HeadLook { icon: "shippingbox", title: "Shipping Yard", says: page.board.name.clone() }, t) { _ => () } }
         v.col("next", ui.Box { pad: ui.Insets { left: 10.0, right: 10.0, top: 10.0, bottom: 8.0 } }) { mut v => draw_next(mut v, s, t) }
         kit.scroll(mut v, "list", "Missions and agents", s.list, kit.ScrollLook { takes_keys: true }, t, { what => In.List { what } }) { mut v, i =>
             v.row(key_of(s, page, s.lines[i]), ui.Box { pad: ui.Insets { left: SIDE, right: SIDE, bottom: 2.0 } }) { mut v => draw_line(mut v, s, page, s.lines[i], t) }
         }
+        if s.is_framed { return }
         kit.rule(mut v, "line", t)
         v.row("foot", ui.Box { justify: .Center, pad: ui.Insets.all(10.0) }) { mut v => kit.button(mut v, "back", "Show board", kit.ButtonLook { icon: "rectangle.split.3x1", shortcut: "⎋", tip: "Back to the board" }, t, .Close) }
     }
@@ -126,7 +127,7 @@ priv fn draw_chat(mut v: ui.View<In>, s: Yard, chat: Chat, f: Face, t: kit.Theme
     let said = f.title.clone()
     for one in [f.under.clone(), f.badge.clone()] { if one != "" { said.push(", $one") } }
     v.stack("line", ui.Box { h: kit.pt(std.num.max(t.scaled(if f.under == "" { 28.0 } else { 40.0 }), t.touch())) }) { mut v =>
-        kit.pressable(mut v, said, kit.RowLook { chosen, help: if can_name { "${f.title}\n⌘-click to mention it in the chat" } else { "" } }, t, .Show { chat, mention: false })
+        kit.pressable(mut v, said, kit.RowLook { chosen, help: if can_name && t.device is .Mac { "${f.title}\n⌘-click to mention it in the chat" } else { "" } }, t, .Show { chat, mention: false })
         if can_name { v.on_input { move e => heard(chat, e) } }
         kit.row_face(mut v, 9.0, 7.0) { mut v =>
             kit.dot(mut v, "dot", 7.0, t.color(f.dot))

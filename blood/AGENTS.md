@@ -142,7 +142,7 @@ blood --db build/db/build build ios.host --emit staticlib --target ios-sim-arm64
 | `update.trial` | `update` | yes | Test only: `update` in an app without a window |
 | `webtest` | `outside`, `web` | yes | Test only: `scripts/web`, a server on this Mac and the tests of `web` against it |
 | `windows` | `kit`, `parts`, `shell`, `ui` | no | Test only: two windows on our own loop, for `scripts/drive/cases/windows` |
-| `ios` | `base`, `chat`, `data`, `files`, `hands`, `json`, `kit`, `screens.bridge`, `screens.inbox`, `screens.missions`, `screens.page`, `screens.sent`, `screens.talk`, `ui` | yes | The iPhone app on made-up boards. `ios.host` has the C functions its UIKit view in `ios/app` calls. `hands` only for its tests. `ios/app/build.sh` builds the app for the simulator, `build.sh test` also runs `PhoneTests.swift` in one of its own |
+| `ios` | `base`, `chat`, `data`, `files`, `hands`, `json`, `kit`, `screens.bridge`, `screens.inbox`, `screens.missions`, `screens.page`, `screens.sent`, `screens.talk`, `screens.yard`, `ui` | yes | The iPhone app on made-up boards. `ios.host` has the C functions its UIKit view in `ios/app` calls. `hands` only for its tests. `ios/app/build.sh` builds the app for the simulator, `build.sh test` also runs `PhoneTests.swift` in one of its own |
 | `signtrial` | nothing | yes | Test only: `scripts/pack/signtrial`, part of a dry run of a release: whether an app loads a Sparkle that the same certificate signed |
 
 - A new package goes in this table and in `workspace.blood`.

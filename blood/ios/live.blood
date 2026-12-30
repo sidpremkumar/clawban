@@ -1,13 +1,13 @@
 /// Under a message of the captain's or of a mission's mate: how the cards and missions that it links to stand now, not when it was
-/// written. What waits for the user is the Bridge's own item, with its form and its drafts. Everything here comes from the engine's pages:
+/// written. What waits for the user is the Bridge's own item, with its form and its drafts, and a card whose agent is done is a short row. Everything here comes from the engine's pages:
 /// of the message only the ids in its links count, since an agent wrote it.
 namespace ios
 
 /// An item of the Bridge by its key, or a card or mission that waits for nothing: what it is, how it stands and its link.
 @derive(Eq) enum Live { Asks { key: str, elsewhere: bool }, Rests { title: str, says: str, url: str } }
 
-/// What stands under one message, and how high it was at the last layout.
-@derive(Eq) struct Under { item: str, rows: Vec<Live>, h: f32 = 0.0 }
+/// What stands under one message, how high it was at the last layout, and the links that lead to the same.
+@derive(Eq) struct Under { item: str, rows: Vec<Live>, h: f32 = 0.0, links: Vec<str> = [] }
 
 /// The cards and missions that a message links to, each once.
 fn links_in(said: str) -> Vec<kit.text.AppLink> {
@@ -79,12 +79,19 @@ fn Phone.hang(mut p: Phone) -> bool {
         for i in 0..said.len() {
             let (item, text) = said[said.len() - 1 - i].clone()
             let rows: Vec<Live> = []
-            for link in links_in(text) { for one in p.stands(link, mut taken) { rows.push(one.clone()) } }
+            let links: Vec<str> = []
+            for link in links_in(text) {
+                let found = p.stands(link, mut taken)
+                if found.is_empty() { continue }
+                links.push(link.url())
+                if link.place is .Card { links.push(kit.text.AppLink.new(.AgentChat, link.id).url()) }
+                for one in found { rows.push(one.clone()) }
+            }
             if rows.is_empty() { continue }
             let h = if was.find({ one => one.item == item }) is .Some(old) { old.h } else { 0.0 }
-            p.live.push(Under { item, rows, h })
+            p.live.push(Under { item, rows, h, links })
         }
-        p.talk.talks[now].hang([one.item.clone() for one in p.live])
+        p.talk.talks[now].hang([one.item.clone() for one in p.live], [(one.item.clone(), one.links.clone()) for one in p.live])
     }
     p.live != was
 }
@@ -146,6 +153,9 @@ fn Phone.in_live(mut p: Phone, move key: str, move ask: str, move what: chat.Liv
     if p.todo.any({ one => one.1 is .Bridge { .. } }) { p.wait(mut cmds) }
 }
 
+/// What `Bridge.width` has beside an item.
+const MARGINS: f32 = 36.0
+
 fn Phone.draw_live(p: Phone, item: str, mut v: ui.View<chat.In>) {
     let .Some(under) = p.live.find({ one => one.item == item }) else { return }
     let t = p.t
@@ -179,8 +189,8 @@ fn Phone.measured_live(mut p: Phone, w: ui.Scene<In>) -> bool {
             again = true
         }
         for one in p.live[i].rows { if one is .Asks { key, .. } { places.push((key.clone(), room.child("live").child(key).child("whole"))) } }
-        // The Bridge's items are drawn for its own list, which has a margin.
-        let wide = std.num.min(at.w + 16.0, screens.bridge.TWO_PANES - 1.0)
+        // The Bridge measures its items for its own list, which has margins. Here there are none.
+        let wide = std.num.min(at.w + MARGINS, screens.bridge.TWO_PANES - 1.0)
         if p.bridge.width != wide {
             p.bridge.width = wide
             again = true

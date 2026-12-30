@@ -2,7 +2,8 @@ namespace ios
 
 test "the message board shows who told whom what, and what is written there goes once to whom it names" {
     let r = rig()
-    r.tap("Message board")
+    r.tap("Shipping Yard")
+    r.tap("Crew")
     assert r.p.wall == .Some("captain") && r.says("The plan is drafted. One question is with the user.") && r.says("Good. Hold the stages until it is answered.")
     // The captain's chat and the tray lie under it, and the box is the board's own.
     assert !r.says("Where are we?") && !r.p.is_with_captain() && r.w.surface(SLOT_TEXT).is_some() && r.p.hint() == "Write to the board's captain"
@@ -20,7 +21,7 @@ test "the message board shows who told whom what, and what is written there goes
     assert r.made.talks[0].items.len() == said + 1 && r.p.draft() == "" && r.says("Ship it")
     // The captain's own box is another one.
     on(mut r, .Wall { on: false })
-    assert r.p.wall is .None && r.p.draft() == "" && r.spot("Message board").is_some() && r.p.hint() == "Message the captain"
+    assert r.p.wall is .None && r.p.draft() == "" && r.spot("Shipping Yard").is_some() && r.p.hint() == "Message the captain"
 }
 
 test "words on the message board go along to whoever is picked, wait there after a restart, and go to nobody who left" {
@@ -60,7 +61,7 @@ test "the message board opens over Captain alone, one step back closes it, and g
     }
     let r = rig(.Board)
     on(mut r, .Wall { on: true })
-    assert r.p.wall is .None && r.spot("Message board") is .None
+    assert r.p.wall is .None && r.spot("Shipping Yard") is .None
     let q = rig()
     on(mut q, .Wall { on: true })
     q.p.back(q.w, mut ui.Cmds.new<In>())

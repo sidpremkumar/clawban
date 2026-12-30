@@ -329,7 +329,7 @@ test "how much waits and the order share the bar at the usual size, and in large
         let waits = r.w.rect_of((if under { parts.child("line").index(0) } else { parts }).child("waits")) ?? ui.Rect.zero()
         let order = r.w.rect_of((if under { parts.child("line").index(1) } else { parts }).child("order")) ?? ui.Rect.zero()
         assert waits.h > 0.0 && order.w > 0.0 && order.x + order.w <= width && order.y + order.h <= all.y + all.h
-        if under { assert order.y >= waits.y + waits.h } else { assert order.x >= waits.x + waits.w && order.x + order.w == width - kit.SPACE_LG && all.h == (if device is .IPhone { 52.0 } else { 36.0 }) }
+        if under { assert order.y >= waits.y + waits.h } else { assert order.x >= waits.x + waits.w && order.x + order.w == width - (if device is .IPhone { kit.SPACE_XL } else { kit.SPACE_LG }) && all.h == (if device is .IPhone { 44.0 } else { 36.0 }) }
     }
 }
 
@@ -345,6 +345,8 @@ test "all of an item stays in its window, just wide enough for two panes or narr
             r.w.input_with(mut r.a, .Resize { width, height: 4000.0 }, draw_shown, hear)
             r.settle()
             for node in hands.nodes(r.w) { if r.w.rect_of(node.id) is .Some(at) { assert at.x >= 0.0 && at.x + at.w <= width } }
+            // On a phone what is done is a row, and what is answered in the list has its button over it.
+            if device is .IPhone && r.w.rect_of(r.button("main")).is_none() { assert hands.nodes(r.w).any({ node => { let at = r.w.rect_of(node.id) ?? ui.Rect.zero(); let said = r.w.a11y.speak(node.id); at.h >= 44.0 && (said.contains("agent finished") || said.starts_with("Open ")) } }); continue }
             let (main, wide) = (r.w.rect_of(r.button("main")) ?? ui.Rect.zero(), text == 1.0)
             assert main.h > 0.0 && r.w.rect_of(r.a.s.main_id(r.a.s.picked)) == .Some(main)
             // Beside each other at the usual size, each under the last at the largest.
@@ -386,4 +388,15 @@ test "a loop-paused card and a loop-paused Inbox item can both be reset directly
     r2.click(r2.button("reset"))
     let sent2: Vec<data.Command> = [command.clone() for out in std.mem.replace(mut r2.a.s.outs, []) if out is .Do { command, .. }]
     assert sent2 == [.Agent(.ResetLoop { card: id(5) })]
+}
+
+test "on a phone a card whose agent is done is a row, and one that is stuck keeps its reasons and its way out" {
+    let guard = data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(base.Moment { ms: NOW }), summary: .Some("PR #5 checks failing") }
+    for stuck in [false, true] {
+        let row = data.CardRow { stuck: if stuck { .Some(guard.clone()) } else { .None }, ..card(5, "Light the lamps", .Look) }
+        let r = rig([waits(1, false, 1, .Card { row, requests: [] })], 393.0)
+        r.a.t = kit.Theme.new(.Dark, .IPhone, kit.Zoom.of_phone(1.0))
+        r.settle()
+        assert r.says().contains("Reset Loop & Resume") == stuck && r.says().contains("agent finished") == !stuck
+    }
 }

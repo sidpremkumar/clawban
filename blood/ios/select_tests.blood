@@ -70,7 +70,7 @@ test "a finger that rests on a message selects in it, whether it pressed or only
 test "a finger that rests on a button or a card selects nothing, and the card is picked up as before" {
     provide { ui.WindowHost, std.sys.Clock.Test } {
         let h = at_chat()
-        let (a, b) = h.middle("Open Chat")
+        let (a, b) = h.middle("Reviewed")
         let (x, y) = (a.to_f32() / 16.0, b.to_f32() / 16.0)
         assert x > 0.0
         for pressed in [true, false] {
@@ -92,7 +92,7 @@ test "VoiceOver copies a message as a whole, as it was written, and nothing else
         assert h.phone.message_of(h.surface.window, node).is_some()
         h.phone.copy_message(h.surface.window, node)
         // Not at what stands under a message, nor in the card of an agent that asks.
-        for other in ["waiting 5m", "PULL REQUESTS", "Agent finished, your turn"] {
+        for other in ["5m", "Move cards to Review when a PR opens", "Reviewed"] {
             let ids = [id for id in h.surface.window.slab.v.decl.id if h.surface.window.a11y.speak(id).starts_with(other)]
             assert ids.len() > 0 && ids.all({ id => h.phone.message_of(h.surface.window, id).is_none() })
         }

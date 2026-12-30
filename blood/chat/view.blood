@@ -18,6 +18,7 @@ pub fn Screen.draw(s: Screen, t: kit.Theme, mut v: ui.View<In>, card: |mut ui.Vi
 }
 
 /// What was said, and in `draw_foot` the box or the question in its place: together they are `draw`.
+/// `card` draws what stands under the message with that id, and for "" what stands over all of them.
 pub fn Screen.draw_talk(s: Screen, t: kit.Theme, mut v: ui.View<In>, card: |mut ui.View<In>, str|) { v.col("chat", ui.Box { w: .Fill, h: .Fill }) { mut v => s.fill_talk(t, mut v, { mut v, item => card(mut v, item) }) } }
 pub fn Screen.draw_foot(s: Screen, t: kit.Theme, mut v: ui.View<In>) { v.col("chat", ui.Box { w: .Fill, h: .Hug }) { mut v => s.fill_foot(t, mut v) } }
 
@@ -81,13 +82,22 @@ priv fn Screen.draw_row(s: Screen, i: u64, t: kit.Theme, mut v: ui.View<In>, car
     let row = c.rows[i]
     let kept = c.near_of(row)
     // Not laid out yet: the pass after this one has it.
-    let h = if kept is .Some(k) { c.near[k].h + c.under(i) } else { c.scroll.size(i) }
+    let h = if kept is .Some(k) { c.over(i) + c.near[k].h + c.under(i) } else { c.scroll.size(i) }
     v.stack_ix(row.key(), ui.Box { w: .Fill, h: kit.pt(h) }) { mut v =>
         if kept is .Some(k) {
             let left = std.num.max(((s.view.w - c.laid_for.w) / 2.0).round(), 0.0)
-            let top = c.scroll.offset() - c.scroll.top(i)
-            s.draw_near(c.near[k], if s.view.w > 0.0 { left } else { EDGE }, top, t, mut v)
-            c.near[k].draw_drawn(if s.view.w > 0.0 { left } else { EDGE }, mut v, { mut v => card(mut v, c.item(row.seq).id) })
+            let top = c.scroll.offset() - c.top(i)
+            let x = if s.view.w > 0.0 { left } else { EDGE }
+            if c.over(i) > 0.0 {
+                v.col("head", ui.Box { pad: at(x, 0.0) }) { mut v => v.col("room", ui.Box { w: kit.pt(c.laid_for.w), h: .Hug }) { mut v => card(mut v, "") } }
+                v.stack("below", ui.Box { w: .Fill, pad: at(0.0, c.over(i)) }) { mut v =>
+                    s.draw_near(c.near[k], x, top, t, mut v)
+                    c.near[k].draw_drawn(x, mut v, { mut v => card(mut v, c.item(row.seq).id) })
+                }
+            } else {
+                s.draw_near(c.near[k], x, top, t, mut v)
+                c.near[k].draw_drawn(x, mut v, { mut v => card(mut v, c.item(row.seq).id) })
+            }
         } else if c.scroll.kept == .Some(i) && c.sel.grip is .Some((_, _, bit)) { s.draw_grip(bit.to_u64(), t, mut v) }
     }
 }

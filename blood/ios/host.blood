@@ -173,6 +173,9 @@ pub fn Host.stops(h: Host, x: f32, y: f32) -> bool {
     listeners(w, w.eph.pointer_x, w.eph.pointer_y).any({ id => there.contains(id) })
 }
 
+/// How far the board's columns have yet to go under a finger that leaves them at that speed. NaN when something else moves.
+pub fn Host.lands(h: Host, speed: f32) -> f32 { if h.phone.lands(speed) is .Some(to) { h.phone.across.offset() - to } else { 0.0 / 0.0 } }
+
 /// All that hear a wheel there, the one in front first.
 priv fn listeners(w: ui.Scene<ios.In>, x: f32, y: f32) -> Vec<u64> {
     let (out, from): (Vec<u64>, u64) = ([], w.pointer_routes_len())
@@ -298,6 +301,26 @@ pub fn Host.pages(h: Host, mut out: [f32]) -> u32 {
     n.to_u32()
 }
 
+/// How many numbers `phone_spins` writes for each spinner on screen: where it is, what isn't cut off, and its colour.
+pub const SPIN_FLOATS: u64 = 12
+
+/// Blood keeps the place of what turns, and Core Animation turns it. Answers how many there are.
+pub fn Host.spins(h: Host, mut out: [f32]) -> u32 {
+    let w: view ui.Scene<ios.In> = h.surface.window
+    if h.phone.is_covered(w) { return 0 }
+    let (n, all) = (0u64, w.vp())
+    for s in w.surfaces() {
+        let .Some(tone) = kit.spinner_tone(s.slot_id) else { continue }
+        if !s.visible || (n + 1) * SPIN_FLOATS > out.len() { continue }
+        let cut = if ui.engine.is_no_clip(s.clip) { ui.Rect { x: 0.0, y: 0.0, w: all.w, h: all.h } } else { s.clip }
+        let c = h.phone.t.shade(tone)
+        let numbers: [f32; 12] = [s.rect.x, s.rect.y, s.rect.w, s.rect.h, cut.x, cut.y, cut.w, cut.h, c.r.to_f32(), c.g.to_f32(), c.b.to_f32(), c.a.to_f32()]
+        for i in 0..SPIN_FLOATS { out[n * SPIN_FLOATS + i] = numbers[i] }
+        n += 1
+    }
+    n.to_u32()
+}
+
 /// iOS lays a page out for a desk unless it says how wide it is. The rest of what goes around a page is the same as on the Mac.
 priv const NARROW: str = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
 
@@ -378,8 +401,20 @@ pub fn due(handle: u64) -> i64 {
 @export("phone_stops")
 pub fn stops(handle: u64, x: f32, y: f32) -> bool { on(handle, true) { mut h => h.stops(x, y) } }
 
+@export("phone_lands")
+pub fn lands(handle: u64, speed: f32) -> f32 { on(handle, 0.0) { mut h => h.lands(speed) } }
+
+@export("phone_has_back")
+pub fn has_back(handle: u64) -> bool { on(handle, false) { mut h => h.phone.has_back(h.surface.window) } }
+
+@export("phone_has_edge")
+pub fn has_edge(handle: u64) -> bool { on(handle, false) { mut h => h.phone.has_back(h.surface.window) || h.phone.leads_to_yard(h.surface.window) } }
+
 @export("phone_pages")
 pub fn pages(handle: u64, mut out: [f32]) -> u32 { on(handle, 0) { mut h => h.pages(mut out) } }
+
+@export("phone_spins")
+pub fn spins(handle: u64, mut out: [f32]) -> u32 { on(handle, 0) { mut h => h.spins(mut out) } }
 
 @export("phone_page_html")
 pub fn page_html(handle: u64, slot: u32, mut out: [u8]) -> u64 { on(handle, 0) { mut h => hand_out(h.page_html(slot), mut out) } }
@@ -507,6 +542,15 @@ pub fn back(handle: u64, t_ns: u64) -> u32 {
     let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
     defer { std.hot.box_put<Host>(handle, move h) }
     h.phone.back(h.surface.window, mut ui.Cmds.new<ios.In>())
+    h.surface.window.invalidate()
+    provide { ui.WindowHost, std.sys.Clock.Live } { h.turn(handle, t_ns) }
+}
+
+@export("phone_edge")
+pub fn edge(handle: u64, t_ns: u64) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    h.phone.from_edge(h.surface.window, mut ui.Cmds.new<ios.In>())
     h.surface.window.invalidate()
     provide { ui.WindowHost, std.sys.Clock.Live } { h.turn(handle, t_ns) }
 }

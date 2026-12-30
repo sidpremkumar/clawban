@@ -128,7 +128,7 @@ test "an answer goes to the agent, which works again and replies a second later"
 priv const ANSWERS: [(str, str, str); 13] = [
     ("agent", "card", "Send answer"), ("agent", "inbox", "Only warn, and let me merge anyway"), ("agent", "tray", "Only warn, and let me merge anyway"), ("agent", "message", "Only warn, and let me merge anyway")
     ("captain", "captain", "Send answer")
-    ("mission", "inbox", "Whole screen"), ("mission", "missions", "Whole screen"), ("mission", "message", "Whole screen")
+    ("mission", "inbox", "Whole screen"), ("mission", "tray", "Whole screen"), ("mission", "message", "Whole screen")
     ("answer", "tray", "Send it like this"), ("own words", "tray", "Send"), ("dismiss", "tray", "Dismiss"), ("discuss", "tray", "Discuss with captain")
     ("mission", "tab", "Whole screen")
 ]
@@ -146,7 +146,7 @@ priv fn asked_at(what: str, place: str) -> (Rig, ui.Id) {
         for id in r.w.slab.v.decl.id { if is_in(r.w, id, tray_id(r.p.at)) && r.w.a11y.speak(id).contains("text field") { r.input(.Focus { id }); break } }
         r.input(.Commit { text: "Not yet" })
     }
-    let part = if place == "tray" { tray_id(r.p.at) } else if place == "message" { captain_id(r.p.at).child("talk").child("chat") } else if place == "missions" || place == "tab" { captain_id(r.p.at).child("missions").child("all") } else { main_id(r.p.at) }
+    let part = if place == "tray" { tray_id(r.p.at) } else if place == "message" { captain_id(r.p.at).child("talk").child("chat") } else if place == "tab" { captain_id(r.p.at).child("top").child("missions").child("all") } else { main_id(r.p.at) }
     (r, part)
 }
 
@@ -199,10 +199,38 @@ test "only a card in review can be approved, and Back leads to where it was open
     r.p.card = .Some(ios.made_up.card_id(208))
     r.settle()
     assert r.says("Want changes? Tell the agent below.")
-    r.tap("Approve & merge")
+    r.tap("Approve")
     assert r.row(208).column == ios.made_up.column_id(ios.made_up.DONE) && r.spot("Approve") is .None && r.chat()[1].text == "Approved. Merging now."
     r.tap("Back")
     assert r.p.place == .Board && r.p.card is .None && r.p.open is .None
+}
+
+/// Where the words `text` stand, which may be out of sight.
+priv fn Rig.line(r: Rig, text: str) -> Option<ui.Rect> {
+    for id in r.w.slab.v.decl.id { if r.w.a11y.speak(id).contains(hands.spoken(text)) && r.w.rect_of(id) is .Some(at) && at.h > 0.0 && at.h < 200.0 { return .Some(at) } }
+    .None
+}
+
+test "a card and its chat are one page: a finger moves both, Approve is there once and stays, and the bar leads back to the top" {
+    let r = rig(.Board, 208)
+    let approves = [id for id in r.w.slab.v.decl.id if r.w.a11y.speak(id).contains("Approve") && r.w.a11y.node(id) is .Some(sem) && sem.role is .Button].len()
+    assert approves == 1 && r.says("READY FOR REVIEW") && r.says("CHAT WITH THE AGENT ON CLW-208")
+    let talk = r.made.talks.view_of().find_index({ x => x.of == ios.made_up.card_thread("CLW-208") }) ?? 0
+    for i in 0..45u64 { r.made.talks[talk].items.push(data.ChatItem { by: .Agent, id: "more-$i", text: "Line $i of what the agent went on to say." }) }
+    r.made.changed(.Chat(r.made.talks[talk].of.clone()))
+    r.settle()
+    // Its newest message is in view, and the card is further up.
+    assert r.p.talk.place().1 && r.says("Line 44 of") && r.line("Want changes?").is_none()
+    let approve = r.spot("Approve") ?? ui.Rect.zero()
+    assert approve.h > 0.0
+    r.tap("CLW-208")
+    r.settle()
+    let (hint, said) = (r.line("Want changes?") ?? ui.Rect.zero(), r.line("PR is up. The lookup") ?? ui.Rect.zero())
+    assert r.p.talk.place().0 == 0.0 && hint.h > 0.0 && said.y > hint.y
+    r.input(.Wheel { x: 200.0, y: 500.0, dx: 0.0, dy: 60.0, precise: true })
+    r.settle()
+    let (after, words) = (r.line("Want changes?") ?? ui.Rect.zero(), r.line("PR is up. The lookup") ?? ui.Rect.zero())
+    assert hint.y - after.y > 50.0 && ((hint.y - after.y) - (said.y - words.y)).abs() < 0.1 && r.spot("Approve") == .Some(approve)
 }
 
 test "what is typed is kept for each chat, and sent without the spaces around it" {
@@ -360,7 +388,7 @@ test "the columns, their colours and what is done are the board's own, and a car
     // Once the coordinator's time is over it is the user's again.
     r.wait()
     assert r.p.waiting() == waiting && r.spot("Approve") is .Some(_)
-    r.tap("Approve & merge")
+    r.tap("Approve")
     assert r.row(208).column == r.p.columns[0].id
     r.made.boards[0].board.columns.remove(0)?
     r.made.changed(.Board(ios.made_up.board_id(0)))
@@ -411,7 +439,7 @@ test "without a connection every screen says so, keeps what it had, and asks aga
     r.lay()
     assert r.says("Clawban doesn't answer.") && r.says("Your boards show as soon as it does.") && r.p.next_look() == .Some(r.now.plus(AGAIN))
     r.settle()
-    assert !r.says("doesn't answer") && r.spot("Message board").is_some() && !r.p.is_away
+    assert !r.says("doesn't answer") && r.spot("Shipping Yard").is_some() && !r.p.is_away
     // What was read stays. On each screen it is said once.
     for n in 0..6u64 {
         let what: In = match n { 0 => .Go { place: .Captain }, 1 => .Go { place: .Inbox }, 2 => .Go { place: .Board }, 3 => .Open { card: ios.made_up.card_id(208) }, 4 => .Wall { on: true }, _ => .Over { on: true } }
@@ -494,7 +522,7 @@ test "in the largest text an empty chat says so between the missions and what wa
     r.settle()
     let at = captain_id(r.p.at)
     let words = r.w.rect_of(at.child("talk").child("chat").child("body").child("nothing").child("words")) ?? ui.Rect.zero()
-    let (over, under) = (r.w.rect_of(at.child("missions").child("all")) ?? ui.Rect.zero(), r.w.rect_of(tray_id(r.p.at)) ?? ui.Rect.zero())
+    let (over, under) = (r.w.rect_of(at.child("top").child("missions").child("all")) ?? ui.Rect.zero(), r.w.rect_of(tray_id(r.p.at)) ?? ui.Rect.zero())
     assert r.says("No messages yet") && over.h > 0.0 && words.y >= over.y + over.h && under.y > 0.0 && words.y + words.h <= under.y
     let _ = r.p.set_room(Room { typing: true, ..r.p.room })
     r.settle()
@@ -719,7 +747,7 @@ test "a mission that comes late is opened, but not once the user went somewhere 
     }
 }
 
-test "a secret that is half typed is gone wherever the user goes, and other words stay" {
+test "a secret that is half typed is gone once its field is out of sight, and other words stay" {
     let ways: Vec<(str, In)> = [
         ("Board", .Go { place: .Board }), ("Captain", .Go { place: .Captain }), ("a card", .Open { card: ios.made_up.card_id(208) })
         ("a mission", .Bridge { what: .Show(.Mission { board: ios.made_up.board_id(1), mission: ios.made_up.mission_id(3) }) }), ("another board", .Bridge { what: .Show(.Board(ios.made_up.board_id(2))) }), ("nowhere", .Look)
@@ -737,10 +765,13 @@ test "a secret that is half typed is gone wherever the user goes, and other word
         assert r.says("The secret, text field, ****") && r.says("text field, Teal")
         r.p.on(way.clone(), mut ui.Cmds.new<In>())
         r.settle()
+        // The captain's chat has the same field under the message about that card.
+        let in_sight = r.says("The secret, text field, ****")
+        assert in_sight == (name == "Captain" || name == "nowhere")
         if name == "a card" { r.p.on(.Back, mut ui.Cmds.new<In>()) }
         r.p.on(.Go { place: .Inbox }, mut ui.Cmds.new<In>())
         r.settle()
-        assert r.says("The secret, text field, ****") == (name == "nowhere") && r.says("The secret, text field") && r.says("text field, Teal")
+        assert r.says("The secret, text field, ****") == in_sight && r.says("The secret, text field") && r.says("text field, Teal")
         // After a fault there is another phone, which never had it.
         r.p = Phone.new(ui.key(ROOT))
         r.p.place = .Inbox
@@ -1066,7 +1097,7 @@ test "the missions leave room for the chat and the box, in landscape and over th
             let r = rig(.Captain, 0, w, h, Room { text, left: sides, right: sides, bottom })
             r.p.on(.OpenMission { mission: ios.made_up.mission_id(0) }, mut ui.Cmds.new<In>())
             r.settle()
-            let (foot, talk, plan) = (r.part(["foot"]), r.part(["talk", "chat"]), r.part(["missions", "all", "body"]))
+            let (foot, talk, plan) = (r.part(["foot"]), r.part(["talk", "chat"]), r.part(["top", "missions", "all", "body"]))
             let ends = foot.y + foot.h <= h - bottom + 0.5
             assert "$w $text ends $ends, chat ${talk.h >= 44.0} of ${talk.h}, plan ${plan.h >= 43.5}" == "$w $text ends true, chat true of ${talk.h}, plan true"
         }
@@ -1116,7 +1147,7 @@ test "what an input method hasn't finished in a secret is neither drawn nor spok
 }
 
 test "VoiceOver gets the text of a chat, and all else on the screen that has a name or a description" {
-    let r = rig(.Captain, 0, 393.0, 1700.0)
+    let r = rig(.Captain, 0, 393.0, 1000.0)
     let all = ios.host.spoken(r.w)
     let is_said = false
     for n in all.nodes {
@@ -1153,7 +1184,7 @@ test "VoiceOver gets the text of a chat, and all else on the screen that has a n
 
 test "a message board too short to scroll is still a list to VoiceOver, with its messages in it" {
     let r = rig(.Captain, 0, 393.0, 1700.0)
-    r.tap("Message board")
+    on(mut r, .Wall { on: true })
     let all = ios.host.spoken(r.w)
     // `PhoneView` says a group's name in the place of its texts, but not where a list is in it.
     let inside: Vec<u64> = [n.id for n in all.nodes if n.role == ui.engine.Role.List.raw()]
@@ -1213,4 +1244,65 @@ test "a missing mission canvas on iOS Bridge falls back to the synthesized plan 
     assert web.len() == 1
     let html = r.p.web_html(web[0].slot)
     assert html.contains("clawban.diagram") && html.contains(mrow.stages[0].stage.title)
+}
+
+test "columns that a finger let go come to rest with one of them at the edge, the way the finger went" {
+    let r = rig(.Board)
+    r.settle()
+    let wide = column_width(393.0)
+    assert r.p.lands(0.0) == .Some(0.0) && r.p.lands(300.0) == .Some(0.0)
+    let .Some(next) = r.p.lands(-900.0) else { assert false; return }
+    assert (next - (wide + 10.0)).abs() < 0.1
+    // A slow finger that went less than half of the way leaves them where they were, and at the end is the last one.
+    r.p.across.to(60.0)
+    assert r.p.lands(0.0) == .Some(0.0) && r.p.lands(-90000.0) == .Some(r.p.across.most())
+    on(mut r, .Open { card: ios.made_up.card_id(208) })
+    assert r.p.lands(0.0).is_none()
+}
+
+test "a finger from the edge leads back one step at a time, and where there is none it moves what is under it" {
+    let r = rig(.Captain)
+    assert !r.p.has_back(r.w)
+    on(mut r, .OpenMission { mission: ios.made_up.mission_id(2) })
+    on(mut r, .Open { card: ios.made_up.card_id(208) })
+    on(mut r, .Sheet { which: .Some(.Settings) })
+    for left in ["sheet", "card", "mission"] {
+        assert r.p.has_back(r.w)
+        if left == "sheet" { assert r.p.sheet.is_some() } else if left == "card" { assert r.p.sheet.is_none() && r.p.card.is_some() } else { assert r.p.card.is_none() && r.p.crew.on.is_some() }
+        r.p.back(r.w, mut ui.Cmds.new<In>())
+        r.settle()
+    }
+    assert !r.p.has_back(r.w) && r.p.crew.on.is_none() && r.p.place == .Captain
+}
+
+test "a mission stands where its cards are, and on a phone its stages are among its details" {
+    let r = rig(.Captain)
+    let stages: fn(Rig) -> bool = { r => r.words().any({ w => w.contains("STAGES") }) }
+    on(mut r, .OpenMission { mission: ios.made_up.mission_id(0) })
+    r.settle()
+    assert r.says("1 of 4 stages merged") && r.spot("4 stages").is_some() && !stages(r)
+    r.tap("4 stages")
+    assert stages(r)
+    r.tap("4 stages")
+    assert !stages(r)
+    on(mut r, .Open { card: ios.made_up.card_id(215) })
+    r.tap("Approve")
+    r.settle()
+    on(mut r, .OpenMission { mission: ios.made_up.mission_id(0) })
+    r.settle()
+    assert r.says("2 of 4 stages merged")
+}
+
+test "the board's name and the three places share one bar as high as a finger, and in large text the places go under it" {
+    for (w, text, beside) in [(375.0f32, 1.0f32, true), (440.0, 1.0, true), (375.0, 3.1, false)] {
+        for place in [Place.Captain, .Inbox, .Board] {
+            let r = rig(place, 0, w, 874.0, Room { top: 59.0, bottom: 34.0, text })
+            let (name, bar) = (r.spot("Switch board, current board Clawban") ?? ui.Rect.zero(), r.w.rect_of(main_id(r.p.at).child("header")) ?? ui.Rect.zero())
+            for one in ["Captain", "Inbox 6", "Board"] {
+                let at = r.spot(one) ?? ui.Rect.zero()
+                assert "$one $w $text ${at.w >= 44.0 && at.h >= 44.0} ${at.x + at.w <= w - 15.5} ${if beside { at.y == name.y && at.x >= name.x + name.w } else { at.y >= name.y + name.h }}" == "$one $w $text true true true"
+            }
+            assert !beside || (bar.h == 44.0 && name.w >= 100.0)
+        }
+    }
 }

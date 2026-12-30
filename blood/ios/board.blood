@@ -5,7 +5,7 @@ pub const ROOT: str = "app"
 /// Two columns are side by side when there is this much room for them; else one, with the next one looking in.
 priv const ROOM_FOR_TWO: f32 = 500.0
 priv const GAP: f32 = 10.0
-priv const EDGE: f32 = 14.0
+priv const EDGE: f32 = SIDE
 /// Beside the cards in a column.
 priv const INSET: f32 = 8.0
 /// This near the edge, a card in hand has the columns go by, so many points a second.
@@ -16,6 +16,21 @@ fn column_width(wide: f32) -> f32 {
     let room = wide - 2.0 * EDGE
     if room >= ROOM_FOR_TWO { (room - GAP) / 2.0 } else { room * 0.86 }
 }
+
+/// Where the columns come to rest after a finger that leaves them at this speed, in points a second: one of them at the left edge.
+/// None where they aren't what moves across.
+pub fn Phone.lands(p: Phone, speed: f32) -> Option<f32> {
+    if p.place != .Board || p.card.is_some() || p.is_over || p.wall.is_some() || p.sheet.is_some() || p.lanes.is_empty() { return .None }
+    let (now, most) = (p.across.offset(), p.across.most())
+    let (aim, best) = (now - speed * AHEAD, 0.0f32)
+    for c in 0..p.lanes.len() {
+        let at = std.num.clamp(p.across.top(c) - EDGE, 0.0, most)
+        if (at - aim).abs() < (best - aim).abs() { best = at }
+    }
+    .Some(best)
+}
+/// It is looked for this far ahead, in seconds.
+priv const AHEAD: f32 = 0.25
 
 fn columns_id(at: ui.Id) -> ui.Id { at.child("page").child("main").child("board").child("columns") }
 fn lane_id(at: ui.Id, col: u64) -> ui.Id { columns_id(at).child("rows").child("strip").child("column-$col").child("body").child("cards") }

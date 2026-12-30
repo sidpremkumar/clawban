@@ -53,11 +53,22 @@ pub fn Phone.copy_message(mut p: Phone, w: ui.Scene<In>, node: ui.Id) {
     p.says.push("Copied")
 }
 
-/// One step back: out of a sheet, the canvas, the message board or a card.
+/// One step back: out of a sheet, the canvas, the message board, a card or a mission.
 pub fn Phone.back(mut p: Phone, w: ui.Scene<In>, mut cmds: ui.Cmds<In>) {
     if p.sheet.is_some() { p.on(.Sheet { which: .None }, mut cmds) }
     else if p.is_covered(w) { p.on(.Missions { what: .Layer { what: .Close } }, mut cmds) }
     else if p.is_over { p.on(.Over { on: false }, mut cmds) }
     else if p.wall.is_some() { p.on(.Wall { on: false }, mut cmds) }
     else if p.card.is_some() { p.on(.Back, mut cmds) }
+    else if p.in_mission() { p.on(.Missions { what: .Tab { mission: .None } }, mut cmds) }
 }
+
+/// Whether there is such a step. Without one, a finger from the edge moves what is under it.
+pub fn Phone.has_back(p: Phone, w: ui.Scene<In>) -> bool { p.is_covered(w) || p.is_over || p.wall.is_some() || p.card.is_some() || p.in_mission() }
+
+/// A finger from the left edge: one step back, and from the captain's chat to the Shipping Yard, which on the Mac stands left of it.
+pub fn Phone.from_edge(mut p: Phone, w: ui.Scene<In>, mut cmds: ui.Cmds<In>) {
+    if p.has_back(w) { p.back(w, mut cmds) } else if p.leads_to_yard(w) { p.on(.Sheet { which: .Some(.Yard) }, mut cmds) }
+}
+pub fn Phone.leads_to_yard(p: Phone, w: ui.Scene<In>) -> bool { !p.has_back(w) && p.place is .Captain && p.has_yard() }
+priv fn Phone.in_mission(p: Phone) -> bool { p.place is .Captain && p.crew.on.is_some() }
