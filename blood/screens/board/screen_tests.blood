@@ -191,8 +191,9 @@ test "a card out of sight is shown: the filter ends, the mission's too, and Done
     p.cards[0].mission = .Some(id(5))
     let r = rig(p)
     r.s.site.mission = .Some(data.MissionRow { done: 0, cards: 1, mission: data.Mission { goal: "", id: id(5), title: "Repaint" } })
+    let _ = r.does(.Option(.ShowDone { is: false }))
     r.filters("pier")
-    assert shown(r)[0] == "Paint the pier"
+    assert shown(r) == ["Paint the pier", "", ""]
     r.s.show_card(id(25), mut ui.Cmds.new<In>())
     assert shown(r) == ["Paint the pier, Rope for the pier, Paint the boat", "Mend the net", "", "Oil the winch"]
     assert r.s.outs == [Out.Go(.AllMissions), Out.Go(.Card(id(25)))] && r.s.board.selected == id<base.of.Card>(25).text()
@@ -289,7 +290,8 @@ test "the board's menu and the menu for new things do what they say" {
     p.board.linked_canvases = [json.keep(data.LinkedCanvas { added_at: ago(1), id: base.TextId { text: "c1" }, title: "Tides" })]
     let r = rig(p)
     let page = p.board.linked_canvases[0].value.address()
-    assert r.does(.Option(.ShowDone { is: true })).is_empty() && shown(r).len() == 4
+    assert shown(r).len() == 4 && r.does(.Option(.ShowDone { is: false })) == [Out.ShowDone { is: false }] && shown(r).len() == 3
+    assert r.does(.Option(.ShowDone { is: true })) == [Out.ShowDone { is: true }] && shown(r).len() == 4
     assert r.does(.Option(.Sync)) == [Out.Do { n: 1, command: .Board(.Sync { board: id(1) }) }]
     assert r.s.next.syncing && r.does(.Option(.Sync)).is_empty()
     r.ends(1, .Done)

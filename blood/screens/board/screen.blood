@@ -17,6 +17,8 @@ namespace screens.board
     Labels { pull: str }
     /// Opens the menu that `Screen.menu` makes, at a point of the window.
     Menu { of: Of, x: f32, y: f32 }
+    /// The user wants the closed columns on show, or out of sight, on every board and from now on.
+    ShowDone { is: bool }
     /// For a screen reader.
     Say { text: str }
     /// For the box in which a card's title is typed.
@@ -137,6 +139,12 @@ priv fn Screen.working_list(mut s: Screen) {
     if !s.wants_working || s.page.is_none() { return }
     s.wants_working = false
     if s.next.working > 0 { s.lists(.Some(.Working), "") }
+}
+
+/// What the user chose on this screen or on another one, or in the file: the next `show` draws it, also for a page that was here already.
+pub fn Screen.shows_done(mut s: Screen, is: bool) {
+    s.site.shows_done = is
+    s.seen = std.u64.MAX
 }
 
 /// Whether the board is ahead of its page. `again` would show what was before the user did something.
@@ -611,6 +619,7 @@ priv fn Screen.option(mut s: Screen, pick: board.OptionPick, mut cmds: ui.Cmds<I
     match pick {
         .ShowDone { is } => {
             s.site.shows_done = is
+            s.outs.push(.ShowDone { is })
             s.again(mut cmds)
         }
         .Sync => if !s.is_syncing() {

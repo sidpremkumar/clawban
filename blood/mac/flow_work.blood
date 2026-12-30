@@ -97,6 +97,7 @@ fn Window.heed_column(mut w: Window, out: screens.board.Out) {
         .Pull { url, on: .GitHub } => w.in_browser(url)
         .Pull { url, on: .Linear } => w.in_linear(url)
         .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })
+        .ShowDone { is } => w.shows_done(is)
         .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
         .Menu { of, x, y } => {
             let menu = w.work.screen.columns.menu(of, { move what => Msg.Work { what: .Board { what: move what } } }).clone()

@@ -93,6 +93,32 @@ test "a board isn't stuck when its page can't be read again" {
     assert r.says("Paint the boat")
 }
 
+test "the Done column is on show, and putting it out of sight holds on every board and after a restart" {
+    let with_done: fn(u64) -> data.BoardPage = { n =>
+        let p = board_page(n, true)
+        p.board.columns = [lane(70, "To Do", .Todo), lane(72, "Done", .Done)]
+        p
+    }
+    let lanes: fn(Rig) -> Vec<str> = { r => [c.title.clone() for c in r.a.window.cards.screen.board.cols] }
+    let r = rig()
+    r.page(boards(2))
+    r.shows(with_done(1))
+    assert lanes(r) == ["To Do", "Done"] && r.a.window.left.value.boards.value.done_hidden is .None
+    let rests = r.a.window.rests
+    r.hear(.Cards { what: .Option(.ShowDone { is: false }) })
+    assert lanes(r) == ["To Do"] && r.a.window.rests > rests && !r.a.window.work.screen.columns.site.shows_done
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    r.shows(with_done(2))
+    assert lanes(r) == ["To Do"]
+    let next = rig()
+    next.a.window.restore(r.a.window.left)
+    next.page(boards(2))
+    next.shows(with_done(1))
+    assert lanes(next) == ["To Do"]
+    next.hear(.Cards { what: .Option(.ShowDone { is: true }) })
+    assert lanes(next) == ["To Do", "Done"] && next.a.window.left.value.boards.value.done_hidden is .None
+}
+
 test "a title that wasn't sent comes back in its field, unless its board is gone" {
     let r = on_board()
     r.titles("Oil the winch")
