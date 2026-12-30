@@ -71,7 +71,7 @@ priv fn draw_head(mut v: ui.View<PageIn>, s: PullScreen, page: data.PullPage, t:
     for i in 0..most { labels += kit.badge_width(mut v, p.labels[i].name, t, .Chip) + (if i > 0 { 8.0 } else { 0.0 }) }
     let n = s.acts.pending.len()
     let review = if s.acts.is_open { "Hide Review" } else if n > 0 { "Submit Review ($n)" } else { "Review" }
-    let does = kit.button_width(mut v, review, t, true) + kit.button_width(mut v, if merges(page) is .Ok(true) { "Merge as Admin" } else { "Merge" }, t, true) + 8.0
+    let does = kit.button_width(mut v, review, t, true) + kit.button_width(mut v, merge_button_label(page), t, true) + 8.0
     let strip: Vec<f32> = [kit.button_width(mut v, fold, t, true)]
     if apart { strip.push(v.measure_text(people, t.font(.Meta))) }
     if most > 0 { strip.push(labels) }
@@ -121,7 +121,7 @@ priv fn facts_of(p: data.Pull, page: data.PullPage, now: base.Moment) -> Vec<Fac
     if screens.pulls.size_of(p) != "" { all.push(Fact { key: "size", words: "${screens.pulls.size_of(p)} in ${kit.counted(page.changed.to_u64(), "file")}" }) }
     if screens.pulls.is_live(p) && p.conflicts == .Some(true) { all.push(Fact { key: "conflicts", words: "Conflicts", tone: .Red }) }
     if p.review is .Approved | .ChangesRequested && screens.pulls.review_of(p) is .Some((words, icon, tone)) { all.push(Fact { key: "verdict", words, icon, tone }) }
-    if screens.pulls.queue_of(p) != "" { all.push(Fact { key: "queue", words: screens.pulls.queue_of(p) }) }
+    if screens.pulls.queue_of(p) != "" { all.push(Fact { key: "queue", words: screens.pulls.queue_of(p), icon: "arrow.triangle.merge", tone: if p.queued { .Amber } else { .Blue } }) }
     if p.updated_at is .Some(at) { all.push(Fact { key: "updated", words: "updated ${long_ago(at, now)}", tone: .TextFaint }) }
     all
 }
@@ -129,7 +129,7 @@ priv fn facts_of(p: data.Pull, page: data.PullPage, now: base.Moment) -> Vec<Fac
 priv fn fact_width(mut v: ui.View<PageIn>, f: Fact, t: kit.Theme) -> f32 {
     match f.key {
         "branch" => kit.badge_width(mut v, f.words, t, .Mono)
-        "conflicts" | "verdict" => kit.badge_width(mut v, f.words, t, .Pill, f.icon != "")
+        "conflicts" | "verdict" | "queue" => kit.badge_width(mut v, f.words, t, .Pill, f.icon != "")
         "by" => v.measure_text(f.words, t.font_in(.Meta, ui.FACE_SEMIBOLD))
         "size" => v.measure_text(f.words, t.font(.Mono))
         _ => v.measure_text(f.words, t.font(.Meta))
@@ -139,7 +139,7 @@ priv fn fact_width(mut v: ui.View<PageIn>, f: Fact, t: kit.Theme) -> f32 {
 priv fn draw_fact(mut v: ui.View<PageIn>, f: Fact, t: kit.Theme) {
     match f.key {
         "branch" => kit.badge(mut v, f.key, f.words, kit.BadgeLook { as_: .Mono, tip: f.tip.clone() }, t)
-        "conflicts" | "verdict" => kit.badge(mut v, f.key, f.words, kit.BadgeLook { as_: .Pill, icon: f.icon.clone(), tint: .Some(t.shade(f.tone)) }, t)
+        "conflicts" | "verdict" | "queue" => kit.badge(mut v, f.key, f.words, kit.BadgeLook { as_: .Pill, icon: f.icon.clone(), tint: .Some(t.shade(f.tone)) }, t)
         "by" => v.text(f.key, f.words, t.strong(mut v, .Meta, .TextDim))
         "size" => v.text(f.key, f.words, t.words(mut v, .Mono, f.tone))
         _ => v.text(f.key, f.words, t.words(mut v, .Meta, f.tone))

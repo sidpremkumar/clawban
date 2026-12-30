@@ -474,7 +474,7 @@ priv fn draw_mission_stages(mut v: ui.View<In>, row: data.MissionRow, t: kit.The
             let st = row.stages[i]
             let (st_label, st_tone): (str, kit.Tone) = match st.stands {
                 .Merged => ("Merged", .Purple)
-                .PrOpen => ("PR open", .Green)
+                .PrOpen => if st.queued { (data.queue_label(st.queue_place), .Amber) } else { ("PR open", .Green) }
                 .Working => ("Working", .Blue)
                 .NotStarted => ("Pending", .TextFaint)
             }
@@ -497,11 +497,11 @@ priv fn checks_badge_info(checks: data.PrChecks) -> (str, kit.Tone, str) {
     }
 }
 
-priv fn review_badge_info(review: data.PrReview) -> Option<(str, kit.Tone, str)> {
-    match review {
+priv fn review_badge_info(p: data.Pull) -> Option<(str, kit.Tone, str)> {
+    match p.review {
         .Approved => .Some(("Approved", .Green, "checkmark"))
         .ChangesRequested => .Some(("Changes requested", .Amber, "arrow.uturn.left"))
-        .ReviewRequired => .Some(("Review required", .Amber, "eye"))
+        .ReviewRequired => if p.queued { .None } else { .Some(("Review required", .Amber, "eye")) }
         .None => .None
     }
 }
@@ -544,10 +544,15 @@ priv fn draw_pr_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, key: st
             v.row("pr-badges", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
                 let (clabel, ctone, cicon) = checks_badge_info(p.checks)
                 kit.badge(mut v, "ci", clabel, kit.BadgeLook { as_: .Pill, icon: cicon, tint: .Some(t.shade(ctone)) }, t)
-                if review_badge_info(p.review) is .Some((rlabel, rtone, ricon)) {
+                if review_badge_info(p) is .Some((rlabel, rtone, ricon)) {
                     kit.badge(mut v, "rev", rlabel, kit.BadgeLook { as_: .Pill, icon: ricon, tint: .Some(t.shade(rtone)) }, t)
                 }
                 if p.draft { kit.badge(mut v, "draft", "Draft", kit.BadgeLook { as_: .Pill }, t) }
+                if p.queued {
+                    kit.badge(mut v, "queue", data.queue_label(p.place), kit.BadgeLook { as_: .Pill, icon: "arrow.triangle.merge", tint: .Some(t.shade(.Amber)) }, t)
+                } else if p.auto_merge {
+                    kit.badge(mut v, "queue", "Auto-merge", kit.BadgeLook { as_: .Pill, icon: "arrow.triangle.merge", tint: .Some(t.shade(.Blue)) }, t)
+                }
                 if p.conflicts == .Some(true) { kit.badge(mut v, "conflicts", "Conflicts", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Red)) }, t) }
                 if p.branch is .Some(br) && br != "" {
                     let base_name = if page is .Some(pp) && pp.base != "" { " → ${pp.base}" } else { "" }
@@ -640,8 +645,9 @@ priv fn draw_pr_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, key: st
                     let (disabled, tip): (bool, str) = match approve_res { .Ok(()) => (s.apart != "" || busy, "Approve this pull request on GitHub"), .Err(why) => (true, why) }
                     kit.button(mut v, "pr-approve", "Approve PR", kit.ButtonLook { kind: if !merge_leads && !disabled { .Primary } else { .Plain }, icon: "checkmark", disabled, busy, tip }, t, .ApprovePull { key: key.clone(), url: url.clone() })
                 }
-                let (m_disabled, m_tip): (bool, str) = match merge_res { .Ok(()) => (s.apart != "" || busy, "Merge this pull request now"), .Err(why) => (true, why) }
-                kit.button(mut v, "pr-merge", "Merge PR", kit.ButtonLook { kind: if merge_leads && !m_disabled { .Primary } else { .Plain }, icon: "arrow.triangle.merge", disabled: m_disabled, busy, tip: m_tip }, t, .MergePull { key: key.clone(), url: url.clone() })
+                let (m_label, ok_tip) = merge_pull_words(pp)
+                let (m_disabled, m_tip): (bool, str) = match merge_res { .Ok(()) => (s.apart != "" || busy, ok_tip), .Err(why) => (true, why) }
+                kit.button(mut v, "pr-merge", m_label, kit.ButtonLook { kind: if merge_leads && !m_disabled { .Primary } else { .Plain }, icon: "arrow.triangle.merge", tint: if pp.pull.queued { .Some(t.shade(.Amber)) } else { .None }, disabled: m_disabled, busy, tip: m_tip }, t, .MergePull { key: key.clone(), url: url.clone() })
                 if !pp.files.is_empty() {
                     kit.button(mut v, "pr-diff", "View Diff (${pp.files.len()})", kit.ButtonLook { kind: .Plain, icon: "doc.plaintext", tip: "Inspect the virtualized diff right inside Home" }, t, .PickDeskTab { tab: .Diff })
                 }

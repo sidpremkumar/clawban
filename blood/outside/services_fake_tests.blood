@@ -8,6 +8,8 @@ pub struct Known {
     pub said: Map<str, data.Typed> = Map.new(), pub runs: Map<str, data.Run> = Map.new(), pub filled: Map<str, data.Filled> = Map.new()
     pub agents: Vec<data.Agent> = [], pub threads: Vec<data.Thread> = [], pub at_work: Vec<AtWork> = [], pub links: Vec<(str, str, str)> = [], pub chats: Vec<data.ChatPage> = []
     pub issues: Vec<data.Issue> = [], pub pulls: Vec<data.PullPage> = []
+    /// Signed raw download URLs returned by `FakeGitHub.raw_url`, keyed by original URL.
+    pub raw_urls: Map<str, str> = Map.new()
     /// Why a search for pull requests finds only some.
     pub pulls_lack: Option<Failed> = .None
     pub names: Vec<(data.Source, Vec<data.Named>)> = [], pub repos: Vec<Repo> = [], pub worktrees: Vec<Worktree> = []
@@ -156,9 +158,16 @@ pub layer FakeGitHub(state: Shared<std.sync.Mutex<Known>>): GitHub {
     }
     fn repo(folder: str) -> str fails { Failed } { let _ = told(state, "github.repo $folder")?; "acme${folder}" }
     fn open(pull: str) -> data.PullPage fails { Failed } { told(state, "github.open $pull")?.pulls.find({ p => p.pull.url == pull }) ?? fail lacks("pull request") }
-    fn act(pull: str, what: data.PullAct) fails { Failed } { let _ = told(state, "github.act $pull ${std.json.encode<data.PullAct>(what)}")? }
-    fn run(pull: str, command: str) -> str fails { Failed } { "${told(state, "github.run $pull $command")?.asked.len()} asked" }
+    fn act(pull: str, what: data.PullAct, governed: bool) fails { Failed } {
+        if data.check_governed_pull_act(governed, what) is .Some(why) { fail refused(why) }
+        let _ = told(state, "github.act $pull ${std.json.encode<data.PullAct>(what)}")?
+    }
+    fn run(pull: str, command: str, governed: bool) -> str fails { Failed } {
+        if data.check_governed_pull_act(governed, .Run { action: command.clone() }) is .Some(why) { fail refused(why) }
+        "${told(state, "github.run $pull $command")?.asked.len()} asked"
+    }
     fn picture(pull: str, picture: Picture, in_text: bool) -> str fails { Failed } { "${told(state, "github.picture $pull ${picture.name} $in_text")?.asked.len()} asked" }
+    fn raw_url(url: str) -> Option<str> fails { Failed } { told(state, "github.raw_url $url")?.raw_urls.lookup(url) }
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "github", what)? }
     fn protection(pull: str, base_branch: str) -> data.BranchProtectionStatus fails { Failed } {
         let k = told(state, "github.protection $pull $base_branch")?
@@ -228,6 +237,10 @@ pub layer FakeRepos(state: Shared<std.sync.Mutex<Known>>): Repos {
         if trust != .Trusted { fail refused("Repository is untrusted; .clawban/hooks.json is ignored until you trust this repository in Board Settings or Settings.") }
         hooks
     }
+    fn run_isolated_hook(req: IsolatedHookRun) -> Ran fails { Failed } {
+        let _ = told(state, "repos.run_isolated_hook ${req.repo_folder} ${req.base_sha} ${req.head_sha} ${req.program}")?
+        Ran { status: 0, output: "isolated-ok", errors: "" }
+    }
 }
 
 test "the fake says what it was asked, finds what it was given and fails where it should" {
@@ -238,7 +251,9 @@ test "the fake says what it was asked, finds what it was given and fails where i
     defer Shared.release_mutex<Known>(move state)
     provide { FakeGitHub(state), FakeLinear(state), FakeRepos(state) } {
         assert GitHub.look(["u/7", "u/8"])?.len() == 1 && GitHub.open("u/7")?.pull.title == "Sow"
-        GitHub.act("u/7", .RerunFailed { check: "c" })?
+        GitHub.act("u/7", .RerunFailed { check: "c" }, false)?
+        assert (try GitHub.act("u/7", .Merge { head: "1".repeat(40), method: .Squash, as_admin: true }, true)) is .Err(why) && why.why.contains("ERR_ADMIN_MERGE_BLOCKED")
+        assert (try GitHub.run("u/7", "echo hi", true)) is .Err(why) && why.why.contains("ERR_CUSTOM_SHELL_BLOCKED")
         assert (try GitHub.open("u/8")).is_err() && (try Linear.archive(base.TextId<base.of.LinearIssue> { text: "i" })).is_err()
         assert Repos.make("/r", "b", "main", .Git, .None)? == made && (try Repos.make("/r", "c", "main", .Git, .None)).is_err()
         assert (try Repos.can_remove("/w/2", .GivenUp)).is_ok() && (try Repos.remove("/w/2", .GivenUp, .None)).is_err()

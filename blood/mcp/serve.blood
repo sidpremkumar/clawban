@@ -165,7 +165,13 @@ priv fn no_entry(known: data.Known) -> str { if known == .NotYet { error(.Unavai
 
 priv fn ran(asked: Request, known: data.Known, has_pane_token: bool) -> str needs { Working } {
     let fence: base.Fence = base.Fence.new(std.Uuid.v4() ?? return error(.Unavailable, "macOS gave no random numbers."))
-    let caller: Caller = may_use(known, has_pane_token, asked, tables.all_tools()) catch {
+    let caller: Caller = try {
+        match known {
+            .Is { by: .CardAgent { board, card }, is_confined: true, .. } =>
+                may_use_card_scoped(known, has_pane_token, asked, tables.all_tools(), board, card)?
+            _ => may_use(known, has_pane_token, asked, tables.all_tools())?
+        }
+    } catch {
         no => {
             note(no.reason, asked, known)
             return if no.status == .Fine { answer(.Fine, content(no.why, true, fence)) } else { error(no.status, no.why) }

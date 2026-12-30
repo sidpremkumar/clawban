@@ -63,7 +63,7 @@ fn draw_harbour_button(mut v: ui.View<In>, s: Bridge, t: kit.Theme) {
 }
 
 /// Its pane, with `talk` in it once there is a thread.
-pub fn draw_harbour<Msg: std.Clone>(mut v: ui.View<Msg>, s: Bridge, t: kit.Theme, send: |move In| -> Msg from {}, talk: |mut ui.View<Msg>| -> ()) {
+pub fn draw_harbour<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, s: Bridge, t: kit.Theme, send: |move In| -> Msg from {}, talk: |mut ui.View<Msg>| -> ()) {
     v.row("harbour", ui.Box { w: kit.pt(s.harbour_wide()), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
         v.rect("line", ui.Box { w: kit.pt(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.HairlineStrong)) }) })
         v.col("room", ui.Box.fill()) { mut v =>
@@ -77,7 +77,7 @@ pub fn draw_harbour<Msg: std.Clone>(mut v: ui.View<Msg>, s: Bridge, t: kit.Theme
 }
 
 /// While there is no Harbour Master: it is starting, or why it can't, and the button that starts it.
-priv fn draw_unmanned<Msg: std.Clone>(mut v: ui.View<Msg>, s: Bridge, t: kit.Theme, send: |move In| -> Msg from {}) {
+priv fn draw_unmanned<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, s: Bridge, t: kit.Theme, send: |move In| -> Msg from {}) {
     let busy = s.sent.is_busy(HARBOUR_ROW)
     let (title, why) = if busy { ("Starting the Harbour Master", "It reads every board, then says what needs you.") }
         else if s.harbour_lost { ("The Harbour Master's chat is gone", "T3 Code doesn't have its thread any more. A new one begins without what was said.") }

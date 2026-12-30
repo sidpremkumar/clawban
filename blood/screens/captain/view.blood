@@ -6,7 +6,7 @@ priv const DOT: f32 = 6.0
 /// `key` is the last part of `s.at`. `wrap` makes the window's own message of one of these. `room` draws what is under the bar, as
 /// `Panel.inside` says: a chat with what stands above it, or the message board. It is called only if there is any. `yard` draws the list of
 /// the Shipping Yard, `Panel.yard` wide.
-pub fn draw<Msg>(mut v: ui.View<Msg>, key: str, s: Panel, t: kit.Theme, wrap: |move In| -> Msg, yard: |mut ui.View<Msg>|, room: |mut ui.View<Msg>|) {
+pub fn draw<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, s: Panel, t: kit.Theme, wrap: |move In| -> Msg, yard: |mut ui.View<Msg>|, room: |mut ui.View<Msg>|) {
     let .Some(k) = s.known else { return }
     let in_yard = s.in_yard()
     let slides: ui.Transition = if s.is_on() { s.slide.slide(s.fold(), v.now_ns) } else { .Snap }

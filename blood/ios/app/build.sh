@@ -11,7 +11,7 @@ cd "$(dirname "$0")/../.."
 export PATH="$PATH:$HOME/.blood/bin"
 scripts/facts.py busy
 # PublicFiles.c is written for exactly this Blood. After an update, build an `archive` too: public.sh looks for calls that Apple doesn't publish.
-want="blood 0.0.24 (store vintage #e480e909)"
+want="blood 0.0.28 (#43475fb3, store vintage #b6a0044a)"
 [ "$(blood --version)" = "$want" ] || { echo "error: this needs $want" >&2; exit 1; }
 
 mode=${1:-} kind=iphonesimulator target=ios-sim-arm64 triple=arm64-apple-ios18.0-simulator version=${2:-} number=${3:-} id=dev.clawban.blood.phone

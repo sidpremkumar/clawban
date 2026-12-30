@@ -7,8 +7,8 @@ namespace screens.pick
 pub fn Filter.title(f: Filter) -> str { match f { .All => "All", .Open => "Open", .NeedsReview => "Needs review", .Failing => "Failing", .Merged => "Merged", .Closed => "Closed" } }
 
 priv fn is_failing(p: data.Pull) -> bool { p.state == .Open && p.checks == .Failing }
-/// Nobody approved it or asked for changes, as far as is known.
-priv fn awaits_review(p: data.Pull) -> bool { p.state == .Open && !p.draft && p.review is .ReviewRequired | .None }
+/// Nobody approved it or asked for changes, and it isn't already in a merge queue.
+priv fn awaits_review(p: data.Pull) -> bool { p.state == .Open && !p.draft && !p.queued && p.review is .ReviewRequired | .None }
 
 pub fn Filter.keeps(f: Filter, p: data.Pull) -> bool {
     match f { .All => true, .Open => p.state == .Open, .NeedsReview => awaits_review(p) && !is_failing(p), .Failing => is_failing(p), .Merged => p.state == .Merged, .Closed => p.state == .Closed }
@@ -16,10 +16,10 @@ pub fn Filter.keeps(f: Filter, p: data.Pull) -> bool {
 
 pub fn Filter.count(f: Filter, all: Vec<data.Pull>) -> u64 { all.count({ p => f.keeps(p) }) }
 
-/// Failing, waiting for a review, changes requested, the rest that is open, drafts, merged, closed.
+/// Failing, waiting for a review, changes requested, the rest that is open, queued, drafts, merged, closed.
 priv fn rank(p: data.Pull) -> u8 {
     if is_failing(p) { return 0 }
-    match p.state { .Merged => 5, .Closed => 6, .Open => if p.draft { 4 } else if awaits_review(p) { 1 } else if p.review == .ChangesRequested { 2 } else { 3 } }
+    match p.state { .Merged => 6, .Closed => 7, .Open => if p.draft { 5 } else if p.queued { 4 } else if awaits_review(p) { 1 } else if p.review == .ChangesRequested { 2 } else { 3 } }
 }
 
 /// Each once, the most urgent first, then the highest number.

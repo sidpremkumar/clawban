@@ -253,7 +253,8 @@ fn Owner.chair(mut o: Owner, command: data.Command, at: base.Moment) -> Chair ne
             }
         }
     } else if command is .Crew(.Replace { .. }) && was.is_none() { fail data.Refused { why: "Nobody sits there any more whose work a new one could take over." } }
-    .Free { launch: crew.seat_launch(o.boards.value, o.settings.value, board, seat, how, prompt)?, was, handoff, has_minion }
+    let seat_base = crew.seat_launch(o.boards.value, o.settings.value, board, seat, how, prompt)?
+    .Free { launch: crew.with_isolation(seat_base, .Interactive, false), was, handoff, has_minion }
 }
 
 /// Asked before every start in Rex: on a card in `ready`, for a seat in `chair`. Whoever runs there already stays.

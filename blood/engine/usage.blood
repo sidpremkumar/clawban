@@ -80,6 +80,7 @@ pub fn Owner.reserve_workflow_budget(
                 epoch: 1u64
                 updated_at_ms: at.ms
                 reserved: false
+                payload_json: .Some(std.json.encode<data.BudgetReservation>(reservation))
             }, o.redactor)
             if o.commit_workflows(redact.CleanWorkflowBatch.of([rec]), at) is .Some(why) {
                 return .Denied { reason: "Could not persist prepaid budget reservation: ${why.why}" }
@@ -114,6 +115,7 @@ pub fn Owner.settle_workflow_budget(
             epoch: 1u64
             updated_at_ms: at.ms
             reserved: true
+            payload_json: .Some(std.json.encode<data.BudgetReservation>(next))
         }, o.redactor)
         let _ = o.commit_workflows(redact.CleanWorkflowBatch.of_reserved([rec]), at)
     }

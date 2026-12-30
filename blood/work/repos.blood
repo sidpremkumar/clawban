@@ -3,7 +3,7 @@ namespace work
 
 /// `home` is what `~` stands for: T3 Code may write a path that way. Every program that would change something, and the change of
 /// `t3.json`, go through the services below, so `outside.DryRun` between them and this holds all of it back.
-pub layer Checkouts(home: str): outside.Repos needs { outside.Programs, outside.Others, std.sys.Clock, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
+pub layer Checkouts(home: str): outside.Repos needs { outside.Programs, outside.Others, outside.Hashes, std.sys.Clock, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
     fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } {
         match what {
             .Repos => clove_repos(home)?
@@ -27,6 +27,22 @@ pub layer Checkouts(home: str): outside.Repos needs { outside.Programs, outside.
     }
     fn hooks(folder: str, trust: data.RepoTrust) -> data.LifecycleHooks fails { outside.Failed } {
         load_repo_hooks(folder, home, trust)?
+    }
+    fn run_isolated_hook(req: outside.IsolatedHookRun) -> outside.Ran fails { outside.Failed } {
+        run_isolated_base_hook(IsolatedBaseHookReq {
+            check: BaseHookCheckReq {
+                repo_folder: at_home(req.repo_folder, home)
+                home: home.clone()
+                base_sha: req.base_sha.clone()
+                head_sha: req.head_sha.clone()
+                trust: req.trust
+            }
+            temp_out_dir: at_home(req.temp_out_dir, home)
+            other_board_worktrees: [at_home(w, home) for w in req.other_board_worktrees]
+            program: req.program.clone()
+            args: req.args.clone()
+            timeout_ms: req.timeout_ms
+        })?
     }
 }
 

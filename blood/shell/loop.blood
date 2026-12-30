@@ -703,7 +703,7 @@ priv fn covered<Msg>(w: ui.Scene<Msg>, node: u64, part: ui.Rect) -> (ui.Rect, f3
 
 /// Runs the timers that are due and draws what changed: how often the newest frame missed the screen, whether something moves, and when the
 /// next timer is due. Every message has all windows laid out anew, also when nothing in them looks different, so `laid_out` always follows.
-pub fn Loop.beat<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, now: u64) -> (u64, bool, Option<u64>) needs { ui.WindowHost, Native } {
+pub fn Loop.beat<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, now: u64) -> (u64, bool, Option<u64>) needs { ui.WindowHost, Native } {
     l.run_timers(now)
     l.look_again(now)
     l.refresh()

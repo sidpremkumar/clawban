@@ -178,7 +178,7 @@ test "an agent that opens a place leaves the user at the queue while a sheet is 
 test "a board that is deleted takes its queue and its sheet with it, and a queue that comes late brings nothing back" {
     let r = at_seven()
     r.hear(.Queue { what: .Add })
-    r.hear(.Queue { what: .Form { what: .Link { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "acme/garden#41" } } } } })
+    r.hear(.Queue { what: .Form { what: .Link { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "acme/garden#41" } } } } })
     assert r.a.window.queue.screen.has_draft()
     r.lists_boards([1])
     assert r.has_no_queue() && r.a.window.side.on is .Home
@@ -268,7 +268,7 @@ test "why a queue can't be read stands in it, and the user's press asks GitHub a
 test "a pull request that nobody asked the user to review opens from its address in the queue's search" {
     let r = at_seven()
     let there = "https://github.com/sea/pond/pull/5"
-    r.hear(.Queue { what: .Find { what: .Field { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: there.clone() } } } } })
+    r.hear(.Queue { what: .Find { what: .Field { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: there.clone() } } } } })
     let read = data.Read.FindPull { text: there.clone(), repos: ["acme/garden"] }
     assert r.a.window.reads.contains(read) && !r.has_gate(5)
     r.heard_of(read, .Pulls(data.PullsPage { rest: [data.PullRow { pull: data.Pull { url: there.clone(), ..gate(5) } }] }))

@@ -154,7 +154,7 @@ test "inline virtualized PR diff viewer supports lazy parsing, auto-folding huge
     assert a.s.diff.highlights[1].len() == 4 && a.s.diff.highlights[1][1].any({ r => r.tone == .Purple }) && a.s.diff.highlights[1][1].any({ r => r.tone == .Blue })
 
     // Filtering by "dialog" narrows spots strictly to src/dialog.blood and shows its lines.
-    let _ = a.does(.DiffFilter { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "dialog" } } })
+    let _ = a.does(.DiffFilter { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "dialog" } } })
     assert a.s.diff.spots.len() == 5
     let filtered_words = a.says()
     assert filtered_words.contains("1 of 3 files") && filtered_words.contains("src/dialog.blood") && filtered_words.contains("fn confirm_delete()")

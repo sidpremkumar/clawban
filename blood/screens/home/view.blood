@@ -30,7 +30,7 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Home, t: kit.Theme) {
 
 /// Draws Home, delegating the right panel to `going_pane` when a "Still Going" board is being inspected,
 /// and to `thread_pane` when the selected Needs-You item is shown in Live-Thread-First mode (`DeskTab.Thread`).
-pub fn draw_with<Msg: std.Clone>(
+pub fn draw_with<Msg: std.Clone + std.Storable>(
     mut v: ui.View<Msg>,
     key: str,
     s: Home,
@@ -329,7 +329,7 @@ priv fn draw_queue_row(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: ki
                             let st_tone: kit.Tone = if guard.paused_at.is_some() { .Red } else { .Amber }
                             kit.badge(mut v, "loop", guard.badge(), kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(st_tone)) }, t)
                         } else if s.pull_for(item) is .Some(p) {
-                            let (_, ctone, _) = checks_badge_info(p.checks)
+                            let ctone = if p.queued { kit.Tone.Amber } else { checks_badge_info(p.checks).1 }
                             kit.badge(mut v, "pr", "#${p.number}", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(ctone)) }, t)
                         } else if s.try_target(item) is .Some(target) {
                             match s.world_for(target) {

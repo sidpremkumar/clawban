@@ -12,12 +12,13 @@ pub fn draw_sweep(mut v: ui.View<SweepIn>, key: str, s: Sweep, t: kit.Theme) {
         title: "Worktrees", icon: "arrow.triangle.branch", w: t.scaled(SWEEP_WIDE), h: t.scaled(SWEEP_HIGH)
         subtitle: if s.rows is .None { "What agents left in this board's repository." } else { "${kit.counted(rows.len(), "worktree")}, $can can go. The branches stay." }
     }
+    let foot_rows = rows.clone()
     kit.sheet(mut v, key, look, t, .Close, { mut v =>
         kit.button(mut v, "all", "Tick All", kit.ButtonLook { disabled: !s.can_tick(), tip: "Tick every worktree that can go. Nothing is removed yet." }, t, .TickAll)
         kit.button(mut v, "look", "Look Again", kit.ButtonLook { busy: s.is_looking, disabled: s.is_sweeping }, t, .Find { what: .Again })
     }, { mut v => draw_trees(mut v, s, rows, t) }, { mut v =>
         let (picks, bytes) = (s.picks(), s.bytes())
-        let waits = rows.filter({ row => may_go(row) && s.finder.ticked.contains(row.path) && !s.goes(row) }).len()
+        let waits = foot_rows.filter({ row => may_go(row) && s.finder.ticked.contains(row.path) && !s.goes(row) }).len()
         let words = if s.failed != "" { s.failed.clone() } else if waits > 0 { "${kit.counted(waits, "worktree")} more only with a yes to the files in it." } else if !picks.is_empty() && bytes > 0 { "Frees ${size(bytes)}." } else { "" }
         let go = if picks.is_empty() { "Remove" } else { "Remove ${kit.counted(picks.len(), "worktree")}" }
         kit.foot(mut v, kit.Foot { words, wrong: s.failed != "", close: "Close", go, key: "sweep", danger: true, can_go: !picks.is_empty() && !s.is_looking, busy: s.is_sweeping }, t, .Close, .Sweep)

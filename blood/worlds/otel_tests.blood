@@ -269,12 +269,16 @@ print("OTEL_CAP_SENT")
 
 test "spans as Blood's own OTLP exporter sends them, gzipped protobuf, keep their SQL, file and function" {
     let ctx = std.log.SpanContext { trace_id: std.log.TraceId.from_u64s(0x0123_4567_89ab_cdef, 0x0fed_cba9_8765_4321) ?? { assert false; return }, span_id: std.log.SpanId.from_u64(0x1122_3344_5566_7788) ?? { assert false; return }, flags: 1 }
-    let fields: Vec<log.OwnedField> = [
-        log.OwnedField.str("code.file.path", "blood/engine/serve.blood"), log.OwnedField.str("code.function.name", "engine.Server.act")
-        log.OwnedField.str("db.query.text", "SELECT title FROM projection_threads WHERE thread_id = 'made-up-thread'"), log.OwnedField.uint("code.line.number", 330)
+    let attrs: Vec<otel.Attribute> = [
+        otel.Attribute.str("code.file.path", "blood/engine/serve.blood"), otel.Attribute.str("code.function.name", "engine.Server.act")
+        otel.Attribute.str("db.query.text", "SELECT title FROM projection_threads WHERE thread_id = 'made-up-thread'"), otel.Attribute.int("code.line.number", 330)
     ]
-    let span = log.OwnedRecord { kind: .SpanEnd, level: .Info, target: "engine", ts_ns: 1_700_000_000_000_000_000, ctx: .Some(ctx), parent_id: .None, msg: "engine.act Card.Edit", fields, duration_ns: 2_500_000, status: .Ok }
-    let body: Vec<u8> = log.otlp.encode_traces("clawban-engine", [span])
+    let span = otel.SpanData {
+        context: otel.TraceContext { span: ctx }, parent_span_id: .None, parent_locality: .Local
+        name: "engine.act Card.Edit", kind: .Internal, start_time_unix_nano: 1_700_000_000_000_000_000 - 2_500_000, end_time_unix_nano: 1_700_000_000_000_000_000
+        attributes: attrs, status: .Ok, scope: otel.Scope.new("engine")
+    }
+    let body: Vec<u8> = otel.encode_spans_proto(otel.Resource.standard().merge(otel.Resource.with_service_name("clawban-engine")), [span])
     let zipped: Vec<u8> = std.compress.gzip.compress(body[..])
     zipped.push(3)
     let ring = OtelRing.new()

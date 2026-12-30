@@ -15,10 +15,13 @@ priv fn lists(rows: u64) -> Lists {
 priv fn view(a: Lists, mut v: ui.View<M>) {
     let t = Theme.new(.Dark)
     t.bars = a.bars
-    scroll(mut v, "aside", "Columns", a.aside, a.look, t, { what => .Aside { what } }) { mut v, i =>
+    let t_in = t.clone()
+    let aside = a.aside.clone()
+    let look = a.look
+    scroll(mut v, "aside", "Columns", aside, look, t, { what => .Aside { what } }) { mut v, i =>
         v.col_ix(i, ui.Box { w: pt(300.0), h: .Fill }) { mut v =>
             if i == 0 {
-                scroll(mut v, "down", "Rows", a.down, ScrollLook { takes_keys: true, inside: true }, t, { what => .S { what } }) { mut v, row =>
+                scroll(mut v, "down", "Rows", a.down, ScrollLook { takes_keys: true, inside: true }, t_in, { what => .S { what } }) { mut v, row =>
                     v.col_ix(row, ui.Box { h: pt(if row == 2 { a.tall } else { 40.0 }) }) { mut v => v.button("go", "Row $row", .Pressed { row }) }
                 }
             }
@@ -273,7 +276,9 @@ priv const KINDS: [str; 7] = ["plain", "listens", "takes", "field", "form", "lon
 
 priv fn draw_kinds(a: Kinds, mut v: ui.View<Heard>) {
     let t = Theme.new(.Dark)
-    scroll(mut v, "list", "Kinds", a.list, ScrollLook {}, t, { what => .List { what } }) { mut v, i =>
+    let t_in = t.clone()
+    let list = a.list.clone()
+    scroll(mut v, "list", "Kinds", list, ScrollLook {}, t, { what => .List { what } }) { mut v, i =>
         v.stack_ix(i, ui.Box { h: pt(80.0) }) { mut v =>
             match if i < KINDS.len() { KINDS[i] } else { "plain" } {
                 "listens" | "takes" => {
@@ -281,10 +286,10 @@ priv fn draw_kinds(a: Kinds, mut v: ui.View<Heard>) {
                     let takes = i == 2
                     v.on_input { move e => if e.kind is .Down { button: .Right, .. } { .Send(.Row) } else if takes && e.kind is .Wheel { .. } { .Take } else { .Pass } }
                 }
-                "field" => field(mut v, "text", "Name", ui.TextField {}, FieldLook { all_keys: true }, t, { move _what => .Field })
-                "form" => form(mut v, "text", "Your answer", ui.TextField {}, FormLook {}, t, { move _what => .Field })
-                "long list" => scroll(mut v, "inner", "Long", a.long, ScrollLook {}, t, { what => .Inner { what } }) { mut v, at => v.stack_ix(at, ui.Box { h: pt(40.0) }) { mut _v => () } }
-                "short list" => scroll(mut v, "inner", "Short", a.short, ScrollLook {}, t, { what => .Inner { what } }) { mut v, at => v.stack_ix(at, ui.Box { h: pt(40.0) }) { mut _v => () } }
+                "field" => field(mut v, "text", "Name", ui.TextField {}, FieldLook { all_keys: true }, t_in, { move _what => .Field })
+                "form" => form(mut v, "text", "Your answer", ui.TextField {}, FormLook {}, t_in, { move _what => .Field })
+                "long list" => scroll(mut v, "inner", "Long", a.long, ScrollLook {}, t_in, { what => .Inner { what } }) { mut v, at => v.stack_ix(at, ui.Box { h: pt(40.0) }) { mut _v => () } }
+                "short list" => scroll(mut v, "inner", "Short", a.short, ScrollLook {}, t_in, { what => .Inner { what } }) { mut v, at => v.stack_ix(at, ui.Box { h: pt(40.0) }) { mut _v => () } }
                 _ => ()
             }
         }

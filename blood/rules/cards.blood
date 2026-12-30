@@ -18,7 +18,7 @@ priv fn together(mut boards: data.Workspace, all: Vec<data.CardCommand>, by: dat
 priv fn card_in(what: data.CardCommand) -> Option<base.Id<base.of.Card>> {
     match what {
         .Edit { card, .. } | .Move { card, .. } | .MoveToBoard { card, .. } | .Delete { card } | .CreateTicket { card } | .LinkIssue { card, .. } => .Some(card)
-        .SetParent { card, .. } | .SetAutoMove { card, .. } | .SetHandsOff { card, .. } | .DismissTurn { card, .. } | .RecordCheckpoint { card, .. } => .Some(card)
+        .SetParent { card, .. } | .SetAutoMove { card, .. } | .SetHandsOff { card, .. } | .DismissTurn { card, .. } | .RecordCheckpoint { card, .. } | .CaptureNativeProof { card, .. } | .RecordHostCheckpoint { card, .. } => .Some(card)
         .MarkRead { card } => card
         .Add { .. } | .ImportIssue { .. } | .MoveIssue { .. } | .PushIssue(_) | .Together(_) => .None
     }
@@ -106,6 +106,21 @@ priv fn card_command(mut boards: data.Workspace, command: data.CardCommand, by: 
         }
         .RecordCheckpoint { card, label, image_path, baseline_path, verdict, summary } => {
             let cid: str = record_checkpoint(mut boards, card, label, image_path, baseline_path, verdict, summary, by, now)?
+            return data.Outcome { answer: data.Answer { made: [.Card(card)], notes: [cid] }, next: [] }
+        }
+        .CaptureNativeProof { .. } => fail no("CaptureNativeProof must be invoked from the Clawban app by the user so host capture verifies media.")
+        .RecordHostCheckpoint { card, checkpoint } => {
+            if by != .Clawban { fail no("Only Clawban host capture can record a host-verified visual checkpoint.") }
+            if checkpoint.source != .HostCapture || !checkpoint.is_host_verified {
+                fail no("Host-verified visual checkpoint requires source=HostCapture and is_host_verified=true.")
+            }
+            let i: u64 = card_at(boards, card)?
+            if boards.cards[i].value.visual_checkpoints.len() >= data.MAX_VISUAL_CHECKPOINTS {
+                fail no("A card can keep at most ${data.MAX_VISUAL_CHECKPOINTS} visual checkpoints.")
+            }
+            let cid: str = checkpoint.id.clone()
+            boards.cards[i].value.visual_checkpoints.push(json.keep(checkpoint.clone()))
+            boards.cards[i].value.updated_at = now.seen.at
             return data.Outcome { answer: data.Answer { made: [.Card(card)], notes: [cid] }, next: [] }
         }
     }

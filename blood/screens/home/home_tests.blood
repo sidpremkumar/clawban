@@ -360,9 +360,32 @@ test "PR and card items show What to test checklist, CI status, inline PR action
     let b = triage()
     let _ = b.does(.Select { key: pr_key.clone() })
     pull_page.pull.review = .Approved
-    b.s.take(.Pull(pull_page))
+    b.s.take(.Pull(pull_page.clone()))
     let merge_outs = b.does(.MergePull { key: pr_key.clone(), url: pr_url.clone() })
-    assert sent(merge_outs) == [.Pull(.Act { pull: pr_url, act: .Merge { head: "abc1234", method: .Squash, as_admin: false } })]
+    assert sent(merge_outs) == [.Pull(.Act { pull: pr_url.clone(), act: .Merge { head: "abc1234", method: .Squash, as_admin: false } })]
+
+    // When the base branch has a merge queue enabled, Home offers "Add to Merge Queue" and sends queue: true.
+    let q = triage()
+    let _ = q.does(.Select { key: pr_key.clone() })
+    let mq_page = pull_page.clone()
+    mq_page.pull.merge_queue = true
+    q.s.take(.Pull(mq_page.clone()))
+    assert q.says().contains("Add to Merge Queue")
+    let queue_outs = q.does(.MergePull { key: pr_key.clone(), url: pr_url.clone() })
+    assert sent(queue_outs) == [.Pull(.Act { pull: pr_url.clone(), act: .Merge { head: "abc1234", method: .Squash, as_admin: false, queue: true } })]
+
+    // Once the PR is already in the merge queue, Home shows its queue badge, suppresses "Review required", and disables merging/approving.
+    let in_q = triage()
+    let _ = in_q.does(.Select { key: pr_key.clone() })
+    let queued_page = mq_page.clone()
+    queued_page.pull.review = .ReviewRequired
+    queued_page.pull.queued = true
+    queued_page.pull.place = .Some(2)
+    in_q.s.take(.Pull(queued_page.clone()))
+    let q_words = in_q.says()
+    assert q_words.contains("In merge queue #2") && q_words.contains("In Merge Queue #2") && !q_words.contains("Review required")
+    assert can_merge_pull(queued_page) is .Err(_) && can_approve_pull(queued_page) is .Err(_)
+    assert sent(in_q.does(.MergePull { key: pr_key, url: pr_url })).is_empty()
 }
 
 test "narrow width collapses cleanly to single-column list mode" {
@@ -656,6 +679,7 @@ test "Home surfaces Missions in Progress with live status, workbench click, and 
     let m_review = samples.id<base.of.Mission>(0xA4)
     let m_draft_pr = samples.id<base.of.Mission>(0xA5)
     let m_ready_pr = samples.id<base.of.Mission>(0xA6)
+    let m_queued_pr = samples.id<base.of.Mission>(0xA7)
     let c_draft = samples.id<base.of.Card>(0xC1)
     let c_ready = samples.id<base.of.Card>(0xC2)
     f.boards.agents.push(data.CardRow {
@@ -684,6 +708,11 @@ test "Home surfaces Missions in Progress with live status, workbench click, and 
                 mission: data.Mission { id: m_ready_pr, title: "Ready PR mission", goal: "Ready", phase: .Build }
                 stages: [data.StageRow { tag: "S1", stands: .PrOpen, unblocked: true, stage: data.Stage { id: samples.id(0xB6), title: "S1", brief: "b", card_id: .Some(c_ready) } }]
             }
+            data.MissionRow {
+                cards: 1, done: 0
+                mission: data.Mission { id: m_queued_pr, title: "Queued PR mission", goal: "Queued", phase: .Build }
+                stages: [data.StageRow { tag: "S1", stands: .PrOpen, queued: true, queue_place: .Some(2), unblocked: true, stage: data.Stage { id: samples.id(0xB7), title: "S1", brief: "b" } }]
+            }
         ]
     })
     let refined = a.s.active_missions()
@@ -693,6 +722,15 @@ test "Home surfaces Missions in Progress with live status, workbench click, and 
     assert dpr.status == "A pull request isn't ready yet" && !dpr.needs_user
     let .Some(rpr) = refined.find({ one => one.id == m_ready_pr }) else { assert false; return }
     assert rpr.status == "A pull request waits for you" && rpr.needs_user
+    let .Some(qpr) = refined.find({ one => one.id == m_queued_pr }) else { assert false; return }
+    assert qpr.status == "A pull request is in the merge queue" && !qpr.needs_user && qpr.is_busy
+    // Mission stage well on Home inspector also renders "In merge queue #2" instead of "PR open".
+    a.s.take(.Own(.NeedsYou(data.NeedsYouPage.of([data.ActionItem {
+        id: data.ActionId { subject: "continue:queued", generation: "2" }, verb: .Unblock, board_id: .Some(samples.pier()), board_name: "Pier"
+        subject_id: m_queued_pr.text(), blocking: true, waiting_since: .Some(NOW)
+        what: .Continue { mission: m_queued_pr, title: "Queued PR mission", wave: 2, stages: ["S2"] }
+    }], NOW))))
+    assert a.says().contains("In merge queue #2")
 }
 
 test "a loop-paused card is reset directly from Home for both Inbox and Card items, in split and narrow Triage, and failed CI checks can rerun" {

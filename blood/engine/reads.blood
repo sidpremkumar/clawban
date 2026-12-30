@@ -202,14 +202,14 @@ fn Owner.listed(o: Owner, what: data.Read) -> Option<data.Page> needs { Rules } 
         for row in mut repo.pulls {
             let key: str = data.pull_key(row.pull.url)
             let _ = have.insert(key.clone())
-            if req_keys.contains_str(key) && row.pull.state == .Open && !row.pull.draft && !row.pull.mine { row.pull.review_requested = true }
+            if req_keys.contains_str(key) && row.pull.state == .Open && !row.pull.draft && !row.pull.queued && !row.pull.mine { row.pull.review_requested = true }
             names_card(mut row, cards, titles)
         }
     }
     for row in mut page.rest {
         let key: str = data.pull_key(row.pull.url)
         let _ = have.insert(key.clone())
-        if req_keys.contains_str(key) && row.pull.state == .Open && !row.pull.draft && !row.pull.mine { row.pull.review_requested = true }
+        if req_keys.contains_str(key) && row.pull.state == .Open && !row.pull.draft && !row.pull.queued && !row.pull.mine { row.pull.review_requested = true }
         names_card(mut row, cards, titles)
     }
     for p in o.requested_reviews {
@@ -279,8 +279,12 @@ priv fn apply_pull_act(mut p: data.Pull, act: data.PullAct) -> bool {
             p.review_requested = false
             if verdict is .RequestChanges { p.review = .ChangesRequested }
         }
-        .Merge { .. } => {
-            p.state = .Merged
+        .Merge { as_admin, queue, .. } => {
+            if queue && !as_admin {
+                p.queued = true
+            } else {
+                p.state = .Merged
+            }
             p.reviewed = true
             p.review_requested = false
         }
@@ -379,7 +383,7 @@ fn Owner.relist_full(mut o: Owner, pull: data.Pull) -> Vec<data.Topic> {
     }
     let req_changed: bool = false
     if o.requested_reviews.find_index({ p => data.pull_key(p.url) == key }) is .Some(i) {
-        if pull.state != .Open || pull.draft || pull.mine || (pull.reviewed && !pull.review_requested) {
+        if pull.state != .Open || pull.draft || pull.queued || pull.mine || (pull.reviewed && !pull.review_requested) {
             let _ = o.requested_reviews.try_remove(i)
             req_changed = true
         } else {
@@ -534,6 +538,9 @@ priv fn Server.keeps_far(mut s: Server, what: data.Read, wants: Needed, came: Re
     }
     if page is .Pull(pull_page) {
         let fresh: data.PullPage = pull_page.clone()
+        let key = data.pull_key(fresh.pull.url)
+        fresh.governed = s.owner.is_governed_pull(fresh.pull.url)
+        fresh.automerge_withheld = s.owner.automerge_withheld.lookup(key)
         let _ = s.owner.patch_stale_pull(mut fresh.pull, started_at, today())
         let topics: Vec<data.Topic> = s.owner.relist_full(fresh.pull)
         if !topics.is_empty() {

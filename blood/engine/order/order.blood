@@ -1,12 +1,74 @@
 /// How the engine's program begins and ends, in one order for `clawban-engine` and for the one that trials start (`scripts/engine/trial`).
 /// Neither can do it otherwise: all that `run` takes only `begun` makes. What is outside the caller brings.
-namespace engine.main
+namespace engine.order
 
 /// How long a folder is waited for that another engine is just leaving.
-const LEAVING_MS: u64 = 5_000
+pub const LEAVING_MS: u64 = 5_000
 const AGAIN_MS: u64 = 50
-const MS: u64 = 1_000_000
+pub const MS: u64 = 1_000_000
 priv const FIRST_IDS: u64 = 6
+
+/// Which sidecar programs `run` supervises beside `clawban-engine`.
+@derive(Copy, Eq) pub struct Sidecars { pub server: bool = false, pub workshop: bool = false }
+
+/// Restores persisted `wf:op:capop-*` reconciliation state from `held` before `clawban-workshop` reconnects
+/// so engine or workshop kills never lose or double-apply Capsule verdicts.
+pub fn reconcile_workshop_on_start(mut owner: engine.Owner, held: Shared<std.sync.Mutex<store.Held>>) needs { std.sys.Fs } {
+    owner.restore_applied_capsule_ops(held)
+}
+
+/// The moment of the first start on an older Clawban's folder. What is there from up to then only the user ends or takes away. Nobody can say
+/// that there was none: only `since` makes one, and it asks the boards.
+/// A quiet engine ends and clears nothing.
+@derive(Copy) pub struct Since { pub at: Option<base.Moment>, pub is_quiet: bool = false }
+pub fn since(o: engine.Owner) -> Since { Since { at: o.since(), is_quiet: o.is_quiet } }
+
+/// What can't be removed stays, and nobody is told. `panes` are those on the boards: what was said there stays.
+pub fn clear_rex(places: rex.Places, at: base.Moment, is_dry_run: bool, since: Since, panes: Vec<data.RexPane>) needs { std.sys.Fs } {
+    if !is_dry_run && !since.is_quiet { let _ = (try rex.clear_old(places, at, since.at, panes)).is_ok() }
+}
+
+/// Whether `program`, which is this one, belongs to the installed app. When nobody can tell, the engine doesn't begin, as in `Place.for_program`.
+pub fn is_real(program: str) -> bool needs { std.sys.Fs } fails { data.Refused } { (store.installed_app(program) catch { e => fail data.Refused { why: e.text() } }).is_some() }
+
+/// The engine's `OTEL_*` lines, for the programs it starts.
+pub fn trace_env() -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    for key in engine.TRACES { if std.sys.Env.var(key) is .Some(value) { out.push("$key=$value") } }
+    out
+}
+
+/// The panes of cards, of coordinators and of chats about pull requests, each with the folder it works in: the card's worktree, or else the repository that the card names,
+/// or its board. The mate of a mission that is over has its pane until it is settled.
+pub fn panes_on(boards: data.Workspace) -> Vec<(data.RexPane, str)> {
+    let out: Vec<(data.RexPane, str)> = []
+    for board in boards.boards {
+        let folder: str = repository(board.value.rex, board.value.t3)
+        for card in boards.cards {
+            if card.value.board_id != board.value.id { continue }
+            if card.value.agent is .Some(agent) && agent.value.rex is .Some(pane) {
+                out.push((pane.value.clone(), agent.value.worktree_path.clone() ?? repository(crew.rex_of(card.value, board.value), crew.t3_of(card.value, board.value))))
+            }
+        }
+        for seat in [board.value.captain.clone(), board.value.minion.clone()] {
+            if seat is .Some(who) && who.value.rex is .Some(pane) { out.push((pane.value.clone(), folder.clone())) }
+        }
+        let chats: Vec<Option<json.Kept<data.Coordinator>>> = [board.value.pull_chats.lookup(key) for key in board.value.pull_chats.keys()]
+        if board.value.review is .Some(review) {
+            for key in review.value.threads.keys() { chats.push(review.value.threads.lookup(key)) }
+            for buddy in review.value.buddies { chats.push(.Some(buddy.value.thread.clone())) }
+        }
+        for chat in chats { if chat is .Some(who) && who.value.rex is .Some(pane) { out.push((pane.value.clone(), folder.clone())) } }
+        for mission in boards.missions.lookup(board.value.id.text()) ?? [] {
+            if mission.value.mate is .Some(mate) && !(mate.value.settled ?? false) && mate.value.rex is .Some(pane) { out.push((pane.value.clone(), folder.clone())) }
+        }
+    }
+    out
+}
+
+priv fn repository(rex: Option<json.Kept<data.RexWorkspace>>, t3: Option<json.Kept<data.T3Workspace>>) -> str {
+    if rex is .Some(place) { place.value.repo_path.clone() } else if t3 is .Some(place) { place.value.workspace_root.clone() } else { "" }
+}
 
 /// What a process has. The rules are the real ones for whoever begins.
 pub bundle Starts = { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, engine.Limits, engine.Codes, engine.Rules, engine.Pictures, engine.Zone, files.Notes }
@@ -58,7 +120,7 @@ pub fn begun(build: str) -> Begun needs { Starts } fails { data.Refused } {
 
 /// Whether `home` is another folder than `real`, the user's own as macOS says it: a development build reads what other apps have there. By what
 /// macOS has on the disk, so no link and no other spelling hides it. When that can't be told, it isn't.
-fn is_made_for_it(home: str, real: str) -> bool needs { std.sys.Fs } {
+pub fn is_made_for_it(home: str, real: str) -> bool needs { std.sys.Fs } {
     let theirs: Option<std.sys.FileId> = if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(real))) is .Ok(there) { there.file_id() } else { .None }
     match (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(home))) {
         .Ok(there) => theirs.is_some() && there.file_id().is_some() && there.file_id() != theirs
@@ -77,11 +139,11 @@ fn first_boards(seen: data.Seen) -> data.Workspace needs { std.sys.Random } fail
 }
 
 priv fn no_room() -> data.Refused { data.Refused { why: "Clawban's engine can't start: macOS has no room for it now." } }
-priv fn today() -> base.Moment needs { std.sys.Clock } { base.Moment.at(std.sys.Clock.wall()) }
-priv fn let_go(move held: Shared<std.sync.Mutex<store.Held>>) needs { std.sys.Fs } { Shared.release_mutex_with<store.Held>(move held) { move h => h.release() } }
+pub fn today() -> base.Moment needs { std.sys.Clock } { base.Moment.at(std.sys.Clock.wall()) }
+pub fn let_go(move held: Shared<std.sync.Mutex<store.Held>>) needs { std.sys.Fs } { Shared.release_mutex_with<store.Held>(move held) { move h => h.release() } }
 
 /// The lock of the folder. An engine that just ended may still have it, or one whose app is gone.
-fn taken(place: store.Place, wait_ms: u64) -> store.Held needs { std.sys.Fs, std.sys.Clock, files.Notes } fails { data.Refused } {
+pub fn taken(place: store.Place, wait_ms: u64) -> store.Held needs { std.sys.Fs, std.sys.Clock, files.Notes } fails { data.Refused } {
     let end: u64 = std.sys.Clock.now() + wait_ms * MS
     loop {
         match move (try store.Held.take(place, .Engine)) {
@@ -104,6 +166,7 @@ pub layer InCarries: monitor.Carries needs { engine.Reach, engine.Posts } {
 /// Only `open_up` makes one, so nothing is served before its steps are done.
 @derive(Copy)
 pub struct Opened { priv is_done: bool }
+pub fn Opened.done(o: Opened) -> bool { o.is_done }
 
 /// The first steps of the program. No start writes into the file of keys.
 pub fn open_up() -> Opened needs { outside.Secrets } {
@@ -155,7 +218,7 @@ pub fn run(
 }
 
 /// Each refused tool, until no more come. The disk may be slow, so the engine doesn't write them itself. Without `logs`, in a quiet engine, nobody does.
-fn write_refusals(denials: std.sync.Channel<data.Denial>, panes: Shared<std.sync.Mutex<rex.Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, logs: Option<files.Folder>) needs { std.sys.Fs, std.sys.Clock, files.Notes } {
+pub fn write_refusals(denials: std.sync.Channel<data.Denial>, panes: Shared<std.sync.Mutex<rex.Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, logs: Option<files.Folder>) needs { std.sys.Fs, std.sys.Clock, files.Notes } {
     loop {
         let one: data.Denial = denials.recv() catch { std.sync.ChannelClosed { .. } => return }
         if logs is .Some(folder) { rex.note_denied(one, panes, secrets, folder) }

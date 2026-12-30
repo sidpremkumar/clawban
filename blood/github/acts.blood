@@ -41,7 +41,7 @@ fn act_on(held: Shared<std.sync.Mutex<Held>>, pull: str, what: data.PullAct) nee
             if !std.text.eq_ignore_ascii_case(repo, id.repo.text()) { fail outside.refused("That check belongs to another repository.") }
             let _ = printed(held, gh(["run", "rerun", "$run", "--failed", "--repo", repo.clone()], false, REVIEWING_MS))?
         }
-        .Merge { head, method, as_admin } => merge(held, id, head, method, as_admin)?
+        .Merge { head, method, as_admin, queue } => merge(held, id, head, method, as_admin, queue)?
         .Run { .. } => fail outside.refused("A command of the user's own is looked up first.")
     }
 }
@@ -73,17 +73,25 @@ priv fn on_line(c: data.AnchoredDraft) -> str {
     object(parts)
 }
 
-/// Its whole name, never the beginning of one.
-priv fn is_commit(head: str) -> bool { head.len() >= 40 && std.bytes.of_str(head).all({ b => std.text.is_ascii_hexdigit(b) }) }
+/// Its exact 40-hex commit SHA, never a prefix or overlong string.
+priv fn is_commit(head: str) -> bool { data.is_hex_40(head) }
 
 /// Only the commit the user saw. GitHub compares it as it merges, so nothing can slip in between.
-priv fn merge(held: Shared<std.sync.Mutex<Held>>, id: PullId, head: str, method: data.MergeMethod, as_admin: bool) needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+/// When `queue && !as_admin`, omits the merge strategy so `gh pr merge` adds the pull request to the base branch's merge queue.
+priv fn merge(held: Shared<std.sync.Mutex<Held>>, id: PullId, head: str, method: data.MergeMethod, as_admin: bool, queue: bool) needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     if !is_commit(head) { fail outside.refused("A pull request is only merged at the commit that was looked at, and none was named.") }
-    let args: Vec<str> = ["pr", "merge", id.url(), match method { .Squash => "--squash", .Merge => "--merge", .Rebase => "--rebase" }, "--match-head-commit", head.clone()]
+    let enqueues: bool = queue && !as_admin
+    let args: Vec<str> = ["pr", "merge", id.url()]
+    if !enqueues { args.push(match method { .Squash => "--squash", .Merge => "--merge", .Rebase => "--rebase" }) }
+    args.push("--match-head-commit")
+    args.push(head.clone())
     // Past rules that aren't met.
     if as_admin { args.push("--admin") }
     let _ = printed(held, gh(args, false, REVIEWING_MS)) catch {
-        why => if why.quoted.contains("Head branch was modified") { fail outside.Failed { fault: .Refused, why: "It wasn't merged: it has other commits than the ones you looked at.", quoted: why.quoted.clone() } } else { fail why }
+        why => if why.quoted.contains("Head branch was modified") {
+            let msg: str = if enqueues { "It wasn't added to the merge queue: it has other commits than the ones you looked at." } else { "It wasn't merged: it has other commits than the ones you looked at." }
+            fail outside.Failed { fault: .Refused, why: msg, quoted: why.quoted.clone() }
+        } else { fail why }
     }
 }
 
@@ -134,15 +142,10 @@ fn missing_in(said: str) -> Vec<str> {
     out
 }
 
-/// Like `act_on`, failing closed on governed PRs when `--admin` merge or custom `zsh -lc` `.Run` is attempted.
+/// Like `act_on`, failing closed on governed PRs via canonical `data.check_governed_pull_act`.
 pub fn act_on_governed(held: Shared<std.sync.Mutex<Held>>, pull: str, what: data.PullAct, governed: bool) needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
-    if governed {
-        if what is .Merge { as_admin: true, .. } {
-            fail outside.refused("ERR_ADMIN_MERGE_BLOCKED: --admin merge bypass is strictly blocked on governed pull requests.")
-        }
-        if what is .Run { .. } {
-            fail outside.refused("ERR_CUSTOM_SHELL_BLOCKED: custom zsh -lc review actions are strictly blocked on governed pull requests.")
-        }
+    if data.check_governed_pull_act(governed, what) is .Some(why) {
+        fail outside.refused(why)
     }
     act_on(held, pull, what)?
 }

@@ -94,7 +94,7 @@ fn Owner.heard_requested_reviews(mut o: Owner, pulls: Vec<data.Pull>, started_at
     if !o.settings.value.review.value.enabled { return }
     let (next, keys): (Vec<data.Pull>, Set<str>) = ([], Set.new())
     for p in pulls {
-        if p.state != .Open || p.draft || p.mine { continue }
+        if p.state != .Open || p.draft || p.queued || p.mine { continue }
         // GitHub's `review-requested:@me` includes team review requests where GraphQL `viewerLatestReviewRequest` is null.
         let item: data.Pull = data.Pull { reviewed: false, review_requested: true, ..p.clone() }
         let _ = o.patch_stale_pull(mut item, started_at, at)
@@ -130,7 +130,7 @@ fn Owner.heard_requested_reviews(mut o: Owner, pulls: Vec<data.Pull>, started_at
 }
 
 priv fn sync_requested_flag(mut p: data.Pull, keys: Set<str>) -> bool {
-    let want: bool = p.state == .Open && !p.draft && !p.mine && keys.contains_str(data.pull_key(p.url))
+    let want: bool = p.state == .Open && !p.draft && !p.queued && !p.mine && keys.contains_str(data.pull_key(p.url))
     if want && !p.review_requested {
         p.review_requested = true
         p.reviewed = false

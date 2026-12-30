@@ -543,7 +543,7 @@ test "an answer typed for an agent waits while nobody knows yet what it asks, fo
     for kind in [data.RequestKind.Secret, .Approval, .Link] {
         let r = rig([], [waits.clone()])
         r.asks(waits, request(kind))
-        r.a.s.on(.Form { key: agent_key(waits), ask: "r-1", what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } } }, mut ui.Cmds.new<In>())
+        r.a.s.on(.Form { key: agent_key(waits), ask: "r-1", what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "made-up-key" } } } }, mut ui.Cmds.new<In>())
         assert r.a.s.sent.written() == ""
         r.takes(.Card(unknown.clone()))
         assert r.a.s.sent.typed.is_empty()

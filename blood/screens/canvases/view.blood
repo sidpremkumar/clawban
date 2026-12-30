@@ -140,7 +140,8 @@ priv fn draw_link(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     let linked = s.linked()
     let look = kit.SheetLook { title: "Link Canvas", icon: "square.stack", w: t.scaled(500.0), fits: s.form.total() }
     let wide = look.wide(v.vp())
-    kit.sheet(mut v, "question", look, t, .Cancel, { mut _v => }, { mut v => kit.sheet_body(mut v, look.title, s.form, t, { what => In.Form { what } }) { mut v =>
+    let title = look.title.clone()
+    kit.sheet(mut v, "question", look, t, .Cancel, { mut _v => }, { mut v => kit.sheet_body(mut v, title, s.form, t, { what => In.Form { what } }) { mut v =>
         v.col("form", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
             v.text("about", "Paste a Vitalize canvas to use as this board's status page. The board's agents can read and update it.", t.words(mut v, .Body, .TextDim))
             kit.field(mut v, "address", "Canvas link", s.address, kit.FieldLook { hint: "https://studio.vitalize.build/c/…", role: .Mono, invalid: s.is_wrong() }, t, { move what => In.Address { what: move what } })

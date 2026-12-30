@@ -287,7 +287,14 @@ priv fn Known.merges(k: Known, words: Vec<str>) -> Reading {
     let name = "${data.pull_repo(pull.url)} #${pull.number}"
     if pull.state != .Open { return .Cannot("$name is ${if pull.state == .Merged { "merged" } else { "closed" }} already.") }
     if pull.draft { return .Cannot("$name is still a draft.") }
+    if pull.queued { return .Cannot("$name is already in the merge queue.") }
     let .Some(head) = pull.head else { return .Cannot("The newest commit of $name isn't known yet. Open it under Reviews first.") }
+    if pull.merge_queue {
+        return .Draft(Draft {
+            to: name, effect: "Adds “${pull.title}” to the merge queue at commit ${base.first_chars(head, 7)}.", button: "Queue #${pull.number}", is_danger: true
+            command: .Pull(.Act { pull: pull.url.clone(), act: .Merge { head, method: k.method, as_admin: false, queue: true } })
+        })
+    }
     let how = match k.method { .Squash => "Squashes and merges", .Merge => "Merges", .Rebase => "Rebases and merges" }
     .Draft(Draft {
         to: name, effect: "$how “${pull.title}” at commit ${base.first_chars(head, 7)}. Nobody can take that back.", button: "Merge #${pull.number}", is_danger: true

@@ -7,7 +7,7 @@ priv fn asks(kind: data.RequestKind) -> Rig {
         m.page.requests = [data.Request { id: "q1", kind, text: "Which map?" }]
     })
 }
-priv fn Rig.answers(mut r: Rig, text: str) { r.tell(.Form { ask: "q1", what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } } }) }
+priv fn Rig.answers(mut r: Rig, text: str) { r.tell(.Form { ask: "q1", what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: text.clone() } } } }) }
 /// To another card of the board and back.
 priv fn Rig.leaves(mut r: Rig) {
     let was = r.page.clone()
@@ -220,7 +220,7 @@ test "the answers to several questions stay each with its own, on the card and w
     let r = asks(.Question)
     two(mut r.page)
     r.news()
-    r.tell(.Form { ask: "q1", what: .Words { of: 1, what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "1. 1:50" } } } })
+    r.tell(.Form { ask: "q1", what: .Words { of: 1, what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "1. 1:50" } } } })
     r.tell(.Form { ask: "q1", what: .Send })
     assert r.outs() == ""
     r.leaves()

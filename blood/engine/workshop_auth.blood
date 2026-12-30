@@ -3,7 +3,7 @@ namespace engine
 
 /// Authenticated caller-scoped Workshop query path enforced inside `clawban-engine`.
 /// Rejects (a) non-agent callers, (b) cross-board access (including guessed IDs from Board B), and (c) agent reads when `workshop_agent_read == false`.
-pub fn Owner.workshop_scoped(mut o: Owner, q: data.WorkshopQuery) -> data.WorkshopQueryResult fails { data.Refused } {
+pub fn Owner.workshop_scoped(mut o: Owner, q: data.WorkshopQuery) -> data.WorkshopQueryResult needs { outside.Hashes } fails { data.Refused } {
     if q.by is .User | .Clawban { fail data.Refused { why: "Workshop agent queries require an authenticated agent caller." } }
     let caller_board: Option<base.Id<base.of.Board>> = match q.by {
         .Captain { board } | .MissionMate { board, .. } | .Minion { board } | .CardAgent { board, .. } => .Some(board)
@@ -165,6 +165,11 @@ pub fn Owner.workshop_scoped(mut o: Owner, q: data.WorkshopQuery) -> data.Worksh
             }
             let candidate_rec = data.WorkshopOpRecord { op_id: op_id.clone(), board_id: q.board, repo: cap_repo.clone(), capsule_id: capsule_id.clone(), base_ref: base_ref.clone(), head_ref: head_ref.clone(), check_digest: check_digest.clone(), mission_id, stage: stage.clone(), ac_id: ac_id.clone(), status: .Queued }
             let req_digest = workshop_op_request_digest(candidate_rec)
+            if o.workshop.restored_ops.lookup(op_id) is .Some(saved_digest) {
+                if !saved_digest.is_empty() && !std.text.eq_ignore_ascii_case(saved_digest, req_digest) {
+                    fail data.Refused { why: "ERR_OP_DIGEST_MISMATCH: duplicate op_id \"$op_id\" does not match persisted request digest." }
+                }
+            }
             if o.workshop.ops.find({ op => op.op_id == op_id }) is .Some(existing) {
                 if existing.board_id != q.board { fail data.Refused { why: "Access denied: operation \"$op_id\" belongs to another board (cross-board access refused)." } }
                 let existing_digest = if !existing.request_digest.is_empty() {
@@ -208,6 +213,14 @@ pub fn Owner.reconcile_capsule_ops(mut o: Owner, at: base.Moment) needs { Rules,
         let op = o.workshop.ops[i].clone()
         if op.applied || op.status != .Completed { continue }
         let (.Some(mid), .Some(verdict)) = (op.mission_id, op.verdict.clone()) else { continue }
+        let req_digest = if !op.request_digest.is_empty() { op.request_digest.clone() } else { workshop_op_request_digest(op) }
+        if o.workshop.restored_ops.lookup(op.op_id) is .Some(saved_digest) {
+            if !saved_digest.is_empty() && !std.text.eq_ignore_ascii_case(saved_digest, req_digest) {
+                o.workshop.ops[i].error = "ERR_OP_DIGEST_MISMATCH: restored op_id \"${op.op_id}\" does not match original request digest."
+            }
+            o.workshop.ops[i].applied = true
+            continue
+        }
         let ac: Option<str> = if op.ac_id.is_empty() { .None } else { .Some(op.ac_id.clone()) }
         let digest = if !op.check_digest.is_empty() { op.check_digest.clone() } else { verdict.check_digest.clone() }
         let cmd: data.Command = .Mission(.RecordCapsuleVerdict { mission: mid, stage: op.stage.clone(), ac_id: ac, capsule_id: op.capsule_id.clone(), check_digest: digest.clone(), verdict: verdict.clone() })
@@ -222,6 +235,7 @@ pub fn Owner.reconcile_capsule_ops(mut o: Owner, at: base.Moment) needs { Rules,
                 epoch: 1u64
                 updated_at_ms: at.ms
                 reserved: true
+                payload_json: .Some(std.json.encode<str>(req_digest))
             }, o.redactor)
             let proof_rec = redact.clean_wf_proof(redact.RawWorkflowProof {
                 proof_id: "${WORKSHOP_OP_WF_PREFIX}${op.op_id}"
@@ -243,6 +257,7 @@ pub fn Owner.reconcile_capsule_ops(mut o: Owner, at: base.Moment) needs { Rules,
             .Ok(_) => {
                 o.workshop.ops[i].applied = true
                 o.workshop.ops[i].error = ""
+                o.workshop.restored_ops.insert(op.op_id.clone(), req_digest)
             }
             .Err(why) => {
                 o.workshop.ops[i].error = why.why.clone()
@@ -258,19 +273,50 @@ pub fn Owner.reconcile_capsule_ops(mut o: Owner, at: base.Moment) needs { Rules,
     }
 }
 
-/// Restores already-applied Workshop capsule op IDs from `wf:op:capop-*` after engine crash/restart
-/// so a reconnecting `clawban-workshop` heartbeat never double-applies or drops verdicts.
+/// Restores already-applied Workshop capsule op IDs (and their request digests) from `wf:op:capop-*`
+/// and `wf:proof:capop-*` after engine crash/restart so a reconnecting `clawban-workshop` heartbeat
+/// arriving after boot never double-applies or accepts a mismatched `op_id` digest.
 pub fn Owner.restore_applied_capsule_ops(mut o: Owner, held: Shared<std.sync.Mutex<store.Held>>) needs { std.sys.Fs } {
     if !o.wf.trial_enabled { return }
-    let keys: Vec<str> = Shared.with_mutex(held) { h =>
-        (try h.wf_keys("wf:op:${WORKSHOP_OP_WF_PREFIX}")).ok() ?? []
+    let op_prefix = "wf:op:${WORKSHOP_OP_WF_PREFIX}"
+    let proof_prefix = "wf:proof:${WORKSHOP_OP_WF_PREFIX}"
+    let (op_docs, proof_docs): (Vec<(str, str)>, Vec<(str, str)>) = Shared.with_mutex(held) { h =>
+        let oks = (try h.wf_keys(op_prefix)).ok() ?? []
+        let od: Vec<(str, str)> = []
+        for ok in oks {
+            if !ok.starts_with(op_prefix) { continue }
+            let text = (try h.wf_inspect(ok)).ok() ?? .None
+            od.push((ok[op_prefix.len()..].clone(), text ?? ""))
+        }
+        let pks = (try h.wf_keys(proof_prefix)).ok() ?? []
+        let pd: Vec<(str, str)> = []
+        for pk in pks {
+            if !pk.starts_with(proof_prefix) { continue }
+            if (try h.wf_inspect(pk)).ok() is .Some(.Some(text)) {
+                pd.push((pk[proof_prefix.len()..].clone(), text))
+            }
+        }
+        (od, pd)
     }
-    let prefix = "wf:op:${WORKSHOP_OP_WF_PREFIX}"
-    for k in keys {
-        if !k.starts_with(prefix) { continue }
-        let op_id = k[prefix.len()..].clone()
+    let digests: Map<str, str> = Map.new()
+    for (op_id, text) in proof_docs {
+        if (try std.json.decode<redact.CleanProofDoc>(text)) is .Ok(doc) {
+            digests.insert(op_id.clone(), doc.digest.clone())
+        }
+    }
+    for (op_id, text) in op_docs {
+        let saved_digest = digests.lookup(op_id) ?? ""
+        if !text.is_empty() && (try std.json.decode<redact.CleanOpDoc>(text)) is .Ok(doc) {
+            if doc.payload_json is .Some(pjson) && (try std.json.decode<str>(pjson)) is .Ok(rd) && !rd.is_empty() {
+                saved_digest = rd
+            }
+        }
+        o.workshop.restored_ops.insert(op_id.clone(), saved_digest.clone())
         if o.workshop.ops.find_index({ op => op.op_id == op_id }) is .Some(i) {
             o.workshop.ops[i].applied = true
+            if o.workshop.ops[i].request_digest.is_empty() && !saved_digest.is_empty() {
+                o.workshop.ops[i].request_digest = saved_digest
+            }
         }
     }
 }
