@@ -77,6 +77,88 @@ test "read_pull_photos downloads valid images, skips non-images and errors, dedu
     }
 }
 
+test "read_pull_photos resolves private-repo GitHub blob/raw images via GitHub.raw_url when unauthenticated fetch fails" {
+    provide { std.sys.Host, Plain } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "pr-photos-private")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home: str = dir.path().clone()
+        let jpg: Vec<u8> = [255, 216, 255, 224, 0, 16, 74, 70, 73, 70]
+        let before_url = "https://github.com/vitalizecare/web-app/blob/d9659e45ebc012b484f889ff550ed1381a456dc5/pr-27963/before.png?raw=true"
+        let after_url = "https://github.com/vitalizecare/web-app/blob/d9659e45ebc012b484f889ff550ed1381a456dc5/pr-27963/after.png?raw=true"
+        let no_raw_url = "https://github.com/vitalizecare/web-app/blob/main/docs/shot.jpg"
+        let signed_before = "https://raw.githubusercontent.com/vitalizecare/web-app/d9659e45ebc012b484f889ff550ed1381a456dc5/pr-27963/before.png?token=TOK1"
+        let signed_after = "https://raw.githubusercontent.com/vitalizecare/web-app/d9659e45ebc012b484f889ff550ed1381a456dc5/pr-27963/after.png?token=TOK2"
+        let signed_no_raw = "https://raw.githubusercontent.com/vitalizecare/web-app/main/docs/shot.jpg?token=TOK3"
+        let body = "## Media\n\n| Before | After |\n| --- | --- |\n| ![Before: Save stays enabled]($before_url) | ![After: Save is disabled]($after_url) |\n"
+        let page = pr_page(body, ["![]($no_raw_url)"])
+        let web: Vec<outside.Response> = [
+            picture(404, std.bytes.of_str("Not Found")),
+            picture(200, PNG[..].to_vec()),
+            picture(404, std.bytes.of_str("Not Found")),
+            picture(200, jpg),
+            // Blob viewer without `?raw=true` returns HTML, fails magic bytes, then succeeds via `raw_url`.
+            picture(200, std.bytes.of_str("<html>viewer</html>")),
+            picture(200, [71, 73, 70, 56, 57, 97, 1, 0, 1, 0]),
+        ]
+        let raw_urls: Map<str, str> = Map.new()
+        let _ = raw_urls.insert(before_url.clone(), signed_before.clone())
+        let _ = raw_urls.insert(after_url.clone(), signed_after.clone())
+        let _ = raw_urls.insert(no_raw_url.clone(), signed_no_raw.clone())
+        let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System { web })
+        defer Shared.release_mutex<outside.System>(move system)
+        let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { pulls: [page], raw_urls })
+        defer Shared.release_mutex<outside.Known>(move known)
+        let got: data.PullPhotosPage = provide { outside.FakeSystem(system), outside.FakeGitHub(known) } {
+            read_pull_photos(home, PR_URL)?
+        }
+        assert got.photos.len() == 3
+        assert got.photos[0].name == "Before: Save stays enabled" && !got.photos[0].from_comment && got.photos[0].path.ends_with(".png")
+        assert got.photos[1].name == "After: Save is disabled" && !got.photos[1].from_comment && got.photos[1].path.ends_with(".jpg")
+        // Display name comes from original URL, never leaking `?token=`.
+        assert got.photos[2].name == "shot.jpg" && !got.photos[2].name.contains("TOK3") && got.photos[2].from_comment
+        let web_asked = outside.asked(system)
+        assert web_asked == [
+            "GET $before_url guarded image/",
+            "GET $signed_before guarded image/",
+            "GET $after_url guarded image/",
+            "GET $signed_after guarded image/",
+            "GET $no_raw_url guarded image/",
+            "GET $signed_no_raw guarded image/",
+        ]
+    }
+}
+
+test "read_pull_photos skips raw_url when direct fetch succeeds and stops calling raw_url after gh auth/rate failure" {
+    provide { std.sys.Host, Plain } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "pr-photos-stop")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home: str = dir.path().clone()
+        let pub_url = "https://private-user-images.githubusercontent.com/1/pub.png?jwt=ok"
+        let priv1 = "https://github.com/acme/private/blob/main/a.png?raw=true"
+        let priv2 = "https://github.com/acme/private/blob/main/b.png?raw=true"
+        let page = pr_page("![Pub]($pub_url)\n![P1]($priv1)\n![P2]($priv2)")
+        let web: Vec<outside.Response> = [
+            picture(200, PNG[..].to_vec()),
+            picture(404, std.bytes.of_str("nope")),
+            picture(404, std.bytes.of_str("nope")),
+        ]
+        let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System { web })
+        defer Shared.release_mutex<outside.System>(move system)
+        let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known {
+            pulls: [page]
+            fails: [("github.raw_url", outside.Failed { fault: .NotReady, why: "gh signed out" })]
+        })
+        defer Shared.release_mutex<outside.Known>(move known)
+        let got: data.PullPhotosPage = provide { outside.FakeSystem(system), outside.FakeGitHub(known) } {
+            read_pull_photos(home, PR_URL)?
+        }
+        assert got.photos.len() == 1 && got.photos[0].name == "Pub"
+        let gh_asked: Vec<str> = Shared.with_mutex(known) { mut k => k.asked.clone() }
+        // Only called `raw_url` once (for priv1), skipped for pub_url (direct success) and priv2 (gh already NotReady).
+        assert gh_asked == ["github.open $PR_URL", "github.raw_url $priv1"]
+    }
+}
+
 test "Owner caches pull photos for 5 minutes and invalidates when Topic.Pull fires" {
     provide { Lists } {
         let o: Owner = opened("one")?

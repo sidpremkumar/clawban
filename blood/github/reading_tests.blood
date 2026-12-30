@@ -140,9 +140,9 @@ test "a private repository's pictures get the addresses that open without signin
     // When the two don't have the same pictures, nobody knows which is which.
     let two = "![a](https://x/a.png) ![b](https://x/b.png \"title\")"
     assert with_signed(two, html) == two && with_signed("a < b, ![open, <img>, é", "") == "a < b, ![open, <img>, é"
-    // Images inside fenced code blocks don't throw off the count for real images below.
-    let fenced = "```md\n![example](https://example.com/fake.png)\n```\n\n![real](https://github.com/user-attachments/assets/abc)"
-    assert with_signed(fenced, html) == "```md\n![example](https://example.com/fake.png)\n```\n\n![real](https://signed.test/2.png?jwt=a&b=c)"
+    // Images inside fenced code blocks, inline code spans, or escaped marks don't throw off the count for real images below.
+    let fenced = "```md\n![example](https://example.com/fake.png)\n```\n\nUse `![inline](https://example.com/inline.png)` or \\![esc](https://example.com/esc.png) and \\é.\n\n![real](https://github.com/user-attachments/assets/abc)"
+    assert with_signed(fenced, html) == "```md\n![example](https://example.com/fake.png)\n```\n\nUse `![inline](https://example.com/inline.png)` or \\![esc](https://example.com/esc.png) and \\é.\n\n![real](https://signed.test/2.png?jwt=a&b=c)"
 }
 
 /// Each is a million bytes and more: a search that began anew at each opening would take minutes or hours.
@@ -453,4 +453,84 @@ test "chunked search respects the limit, returns the next cursor, and omits PR b
         assert numbers(second.pulls) == [3] && !second.has_more && second.next_cursor.is_none()
         assert d.value(1, "first") == "2" && d.value(1, "after") == "\"c1\""
     }
+}
+
+priv fn file_json(dl: str) -> outside.Ran { ok("{\"type\":\"file\",\"name\":\"img.png\",\"download_url\":\"$dl\"}") }
+
+test "raw_url resolves private-repo blob and raw image URLs via Contents API, handles slash branches and large files, and rejects unsafe URLs" {
+    let sha = "d9659e45ebc012b484f889ff550ed1381a456dc5"
+    let signed_before = "https://raw.githubusercontent.com/vitalizecare/web-app/$sha/pr-27963/before.png?token=SIGNED1"
+    let signed_asset = "https://raw.githubusercontent.com/acme/garden/clawban-assets/pr-42/card.png?token=SIGNED2"
+    let signed_raw = "https://raw.githubusercontent.com/acme/garden/main/docs/shot.png?token=SIGNED3"
+    let signed_slash = "https://raw.githubusercontent.com/acme/garden/feat/my-branch/docs/Screen%20Shot.png?token=SIGNED4"
+    let signed_refs = "https://raw.githubusercontent.com/acme/garden/refs/heads/feat/my-branch/docs/shot.png?token=SIGNED5"
+    let signed_large = "https://raw.githubusercontent.com/vitalizecare/web-app/$sha/pr-27963/Screen%20Shot.png?token=SIGNED6"
+    let too_large = bad("gh: This API returns blobs up to 1 MB in size. (HTTP 403)", r#"{"message":"too_large","errors":[{"code":"too_large"}]}"#)
+    let dir_json = ok("[{\"type\":\"file\",\"name\":\"other.png\",\"download_url\":\"https://raw.githubusercontent.com/vitalizecare/web-app/$sha/pr-27963/other.png?token=X\"},{\"type\":\"file\",\"name\":\"Screen Shot.png\",\"download_url\":\"$signed_large\"}]")
+
+    let d = Desk.new([
+        file_json(signed_before),
+        file_json(signed_asset),
+        file_json(signed_raw),
+        file_json(signed_raw),
+        bad("gh: Not Found (HTTP 404)"),
+        file_json(signed_slash),
+        bad("gh: Not Found (HTTP 404)"),
+        file_json(signed_refs),
+        too_large.clone(),
+        dir_json,
+    ])
+    defer Desk.close(move d)
+    provide { Desks, Hub(d.wire), Gh(d.held) } {
+        // Non-GitHub, non-file, insecure, or traversal URLs make zero gh calls.
+        for ignored in [
+            "https://example.com/a.png",
+            "https://private-user-images.githubusercontent.com/1/before.png?jwt=abc",
+            "http://github.com/acme/garden/blob/main/a.png?raw=true",
+            "https://user:pass@github.com/acme/garden/blob/main/a.png?raw=true",
+            "https://github.com:444/acme/garden/blob/main/a.png?raw=true",
+            "https://github.com/acme/garden/pull/42",
+            "https://github.com/acme/garden/blob/main/../secret.png",
+            "https://github.com/acme/garden/blob/main/%2e%2e/secret.png",
+            "https://github.com/acme/../blob/main/a.png",
+            "https://github.com/acme/garden/blob/main",
+            "https://raw.githubusercontent.com/acme/garden/main",
+        ] {
+            assert outside.GitHub.raw_url(ignored)?.is_none()
+        }
+        assert d.runs().is_empty()
+
+        // Commit SHA blob?raw=true, clawban-assets blob?raw=true, /raw/, and raw.githubusercontent.com all resolve.
+        assert outside.GitHub.raw_url("https://github.com/vitalizecare/web-app/blob/$sha/pr-27963/before.png?raw=true")? == .Some(signed_before.clone())
+        assert outside.GitHub.raw_url("https://github.com/acme/garden/blob/clawban-assets/pr-42/card.png?raw=true")? == .Some(signed_asset.clone())
+        assert outside.GitHub.raw_url("https://github.com/acme/garden/raw/main/docs/shot.png")? == .Some(signed_raw.clone())
+        assert outside.GitHub.raw_url("https://raw.githubusercontent.com/acme/garden/main/docs/shot.png?token=EXPIRED")? == .Some(signed_raw.clone())
+        // Branch with `/` tries first split (404), then succeeds on `feat/my-branch`.
+        assert outside.GitHub.raw_url("https://github.com/acme/garden/blob/feat/my-branch/docs/Screen%20Shot.png?raw=true")? == .Some(signed_slash.clone())
+        // `refs/heads/<branch-with-slash>` resolves too.
+        assert outside.GitHub.raw_url("https://raw.githubusercontent.com/acme/garden/refs/heads/feat/my-branch/docs/shot.png")? == .Some(signed_refs.clone())
+        // File > 1 MB (`too_large`) falls back to the parent directory listing and matches the decoded filename.
+        assert outside.GitHub.raw_url("https://github.com/vitalizecare/web-app/blob/$sha/pr-27963/Screen%20Shot.png?raw=true")? == .Some(signed_large.clone())
+
+        // Unsafe download_url from GitHub is rejected, NotFound returns .None, and NotReady / Busy propagate.
+        d.says([file_json("http://insecure.example.com/a.png")])
+        assert outside.GitHub.raw_url("https://github.com/acme/garden/blob/$sha/a.png?raw=true")?.is_none()
+        d.says([bad("gh: Not Found (HTTP 404)")])
+        assert outside.GitHub.raw_url("https://github.com/acme/garden/blob/$sha/missing.png?raw=true")?.is_none()
+        d.says([bad("gh: API rate limit exceeded (HTTP 429)")])
+        assert failure(try outside.GitHub.raw_url("https://github.com/acme/garden/blob/$sha/a.png?raw=true")).fault is .Busy { .. }
+        d.says([bad("gh auth login", "", 4)])
+        assert failure(try outside.GitHub.raw_url("https://github.com/acme/garden/blob/$sha/a.png?raw=true")).fault is .NotReady
+    }
+    let runs = d.runs()
+    assert runs[0].args == ["api", "repos/vitalizecare/web-app/contents/pr-27963/before.png?ref=$sha"]
+    assert runs[1].args == ["api", "repos/acme/garden/contents/pr-42/card.png?ref=clawban-assets"]
+    assert runs[2].args == ["api", "repos/acme/garden/contents/docs/shot.png?ref=main"]
+    assert runs[3].args == ["api", "repos/acme/garden/contents/docs/shot.png?ref=main"]
+    assert runs[4].args == ["api", "repos/acme/garden/contents/my-branch/docs/Screen%20Shot.png?ref=feat"]
+    assert runs[5].args == ["api", "repos/acme/garden/contents/docs/Screen%20Shot.png?ref=feat%2Fmy-branch"]
+    assert runs[6].args == ["api", "repos/acme/garden/contents/my-branch/docs/shot.png?ref=refs%2Fheads%2Ffeat"]
+    assert runs[7].args == ["api", "repos/acme/garden/contents/docs/shot.png?ref=refs%2Fheads%2Ffeat%2Fmy-branch"]
+    assert runs[8].args == ["api", "repos/vitalizecare/web-app/contents/pr-27963/Screen%20Shot.png?ref=$sha"]
+    assert runs[9].args == ["api", "repos/vitalizecare/web-app/contents/pr-27963?ref=$sha"]
 }

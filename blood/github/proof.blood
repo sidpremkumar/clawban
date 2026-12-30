@@ -113,11 +113,11 @@ fn with_signed(markdown: str, html: str) -> str {
     out
 }
 
-/// From where to where the addresses of the pictures are, both `![…](…)` and `<img src="…">`. Fenced code blocks are skipped.
+/// From where to where the addresses of the pictures are, both `![…](…)` and `<img src="…">`. Code blocks and inline code spans are skipped.
 priv fn pictures(text: str) -> Vec<(u64, u64)> {
     let out: Vec<(u64, u64)> = []
     let bytes = std.bytes.of_str(text)
-    let (bracket, paren, tags, nl) = (Ahead { word: "]" }, Ahead { word: ")" }, Ahead { word: ">" }, Ahead { word: "\n" })
+    let (bracket, paren, tags, nl, tick) = (Ahead { word: "]" }, Ahead { word: ")" }, Ahead { word: ">" }, Ahead { word: "\n" }, Ahead { word: "`" })
     // The last bracket that no address follows. All that opened before it have the same end.
     let useless: Option<u64> = .None
     let fence: Option<str> = .None
@@ -148,6 +148,19 @@ priv fn pictures(text: str) -> Vec<(u64, u64)> {
         if bytes[at] == '\n' {
             at_line = true
             at += 1
+            continue
+        }
+        if bytes[at] == '\\' {
+            at += if at + 1 < bytes.len() && bytes[at + 1] < 128 { 2 } else { 1 }
+            continue
+        }
+        if bytes[at] == '`' {
+            let end_open: u64 = at
+            while end_open < bytes.len() && bytes[end_open] == '`' { end_open += 1 }
+            if end_open - at == 1 {
+                if tick.from(text, end_open) is .Some(close) { at = close + 1; continue }
+            }
+            at = end_open
             continue
         }
         if bytes[at] == '!' && at + 1 < bytes.len() && bytes[at + 1] == '[' { if bracket.from(text, at) is .Some(close) { if useless != .Some(close) {

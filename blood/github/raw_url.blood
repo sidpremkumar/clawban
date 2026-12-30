@@ -1,0 +1,139 @@
+/// Resolves GitHub repository file URLs (`github.com/<o>/<r>/blob/...`, `.../raw/...`, and
+/// `raw.githubusercontent.com/<o>/<r>/...`) to signed download URLs via GitHub's Contents API so private-repo
+/// PR media can be fetched through the guarded web client without sending GitHub credentials over `outside.Web`.
+namespace github
+
+const RAW_URL_MS: u64 = 15_000
+/// Most `(ref, path)` splits tried for branches that contain `/`.
+const MAX_REF_SPLITS: u64 = 4
+
+/// Asks GitHub for a signed `download_url` for a repository file URL, or `.None` if `raw` isn't one or isn't found.
+fn raw_url_for(held: Shared<std.sync.Mutex<Held>>, raw: str) -> Option<str> needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let .Some((repo, splits)) = repo_file_candidates(raw) else { return .None }
+    for (ref_name, file_path) in splits {
+        let encoded_ref = encode_ref(ref_name)
+        let endpoint = "repos/${repo.text()}/contents/$file_path?ref=$encoded_ref"
+        match try printed(held, gh(["api", endpoint], true, RAW_URL_MS)) {
+            .Ok(body) => {
+                let obj = json.parsed(body)
+                if json.text_in(obj, "type") == .Some("file") {
+                    if json.text_in(obj, "download_url") is .Some(dl) && is_safe_download_url(dl) { return .Some(dl) }
+                }
+                return .None
+            }
+            .Err(why) => {
+                if why.fault is .NotFound { continue }
+                // Files larger than 1 MB fail the single-file contents endpoint with `too_large`,
+                // but the parent directory listing still carries their signed `download_url`.
+                if is_too_large(why) { return raw_url_from_dir(held, repo, file_path, encoded_ref)? }
+                if why.fault is .NotReady || why.fault is .Busy { .. } { fail why }
+                return .None
+            }
+        }
+    }
+    .None
+}
+
+priv fn raw_url_from_dir(held: Shared<std.sync.Mutex<Held>>, repo: Repo, file_path: str, encoded_ref: str) -> Option<str> needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let slash: Option<u64> = try file_path.rfind("/")
+    let (parent, encoded_name): (str, str) = match slash {
+        .Some(at) => (file_path[..at].clone(), file_path[at + 1..].clone())
+        .None => ("", file_path.clone())
+    }
+    let target_name = decode_seg(encoded_name)?
+    let endpoint = if parent.is_empty() {
+        "repos/${repo.text()}/contents?ref=$encoded_ref"
+    } else {
+        "repos/${repo.text()}/contents/$parent?ref=$encoded_ref"
+    }
+    let body = match try printed(held, gh(["api", endpoint], true, RAW_URL_MS)) {
+        .Ok(text) => text
+        .Err(why) => {
+            if why.fault is .NotReady || why.fault is .Busy { .. } { fail why }
+            return .None
+        }
+    }
+    let .Ok(entries) = (try listed(body)) else { return .None }
+    for entry in entries {
+        if json.text_in(entry, "type") != .Some("file") { continue }
+        if json.text_in(entry, "name") != .Some(target_name.clone()) { continue }
+        if json.text_in(entry, "download_url") is .Some(dl) && is_safe_download_url(dl) { return .Some(dl) }
+    }
+    .None
+}
+
+/// Parses a GitHub blob/raw URL into its repository and ordered `(ref, encoded_file_path)` candidates.
+priv fn repo_file_candidates(raw: str) -> Option<(Repo, Vec<(str, str)>)> {
+    let url = std.url.parse(raw.trim()) catch { std.Malformed { .. } => return .None }
+    if url.scheme != "https" || !url.userinfo.is_empty() || url.port.is_some() { return .None }
+    let host = std.text.ascii_lower_str(url.host)
+    let parts: Vec<str> = [p.clone() for p in url.path.split("/") if !p.is_empty()]
+    let (repo, rest): (Repo, Vec<str>) = match host {
+        "github.com" | "www.github.com" => {
+            if parts.len() < 5 || (parts[2] != "blob" && parts[2] != "raw") { return .None }
+            (Repo.of(parts[0], parts[1])?, parts[3..].to_vec())
+        }
+        "raw.githubusercontent.com" => {
+            if parts.len() < 4 { return .None }
+            (Repo.of(parts[0], parts[1])?, parts[2..].to_vec())
+        }
+        _ => return .None
+    }
+    let decoded_rest: Vec<str> = []
+    for seg in rest {
+        if !is_safe_segment(seg) { return .None }
+        decoded_rest.push(decode_seg(seg)?)
+    }
+    let splits: Vec<(str, str)> = []
+    if rest.len() >= 4 && rest[0] == "refs" && (rest[1] == "heads" || rest[1] == "tags") {
+        let limit = std.num.min(rest.len(), 3 + MAX_REF_SPLITS)
+        for at in 3..limit {
+            splits.push((std.text.join(decoded_rest[..at].to_vec(), "/"), std.text.join(rest[at..].to_vec(), "/")))
+        }
+    } else if is_commit_sha(rest[0]) {
+        splits.push((decoded_rest[0].clone(), std.text.join(rest[1..].to_vec(), "/")))
+    } else {
+        let limit = std.num.min(rest.len(), 1 + MAX_REF_SPLITS)
+        for at in 1..limit {
+            splits.push((std.text.join(decoded_rest[..at].to_vec(), "/"), std.text.join(rest[at..].to_vec(), "/")))
+        }
+    }
+    if splits.is_empty() { return .None }
+    .Some((repo, splits))
+}
+
+priv fn decode_seg(seg: str) -> Option<str> {
+    let out = ""
+    std.url.decode_segment(seg, mut out) catch { std.Malformed { .. } => return .None }
+    .Some(out)
+}
+
+priv fn encode_ref(ref_name: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out, ref_name)
+    out
+}
+
+priv fn is_safe_segment(seg: str) -> bool {
+    if seg.is_empty() || seg == "." || seg == ".." { return false }
+    let .Some(decoded) = decode_seg(seg) else { return false }
+    if decoded.is_empty() || decoded == "." || decoded == ".." { return false }
+    for b in std.bytes.of_str(decoded) {
+        if b < 0x20 || b == 0x7f || b == '/' || b == '\\' { return false }
+    }
+    true
+}
+
+priv fn is_commit_sha(s: str) -> bool {
+    s.len() == 40 && std.bytes.of_str(s).all({ b => std.text.is_ascii_hexdigit(b) })
+}
+
+priv fn is_too_large(why: outside.Failed) -> bool {
+    let low = std.text.ascii_lower_str(why.quoted)
+    low.contains("too_large") || low.contains("too large") || low.contains("blobs up to 1 mb")
+}
+
+priv fn is_safe_download_url(raw: str) -> bool {
+    let url = std.url.parse(raw.trim()) catch { std.Malformed { .. } => return false }
+    url.scheme == "https" && !url.host.is_empty() && url.userinfo.is_empty() && url.port.is_none()
+}

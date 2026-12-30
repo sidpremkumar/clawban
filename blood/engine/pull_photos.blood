@@ -46,19 +46,38 @@ fn read_pull_photos(home: str, url: str) -> data.PullPhotosPage needs { outside.
     let folder: files.Folder = Keeper.folder(home, .Renders) catch {
         data.Refused { why, .. } => fail outside.refused(why)
     }
+    let gh_blocked: bool = false
     for img in found {
         if out.photos.len() >= MOST_PR_PHOTOS { break }
-        let .Ok(got) = (try outside.Web.ask(outside.Request { url: img.url.clone(), guarded: .Some("image/"), timeout_ms: PR_PHOTO_TIMEOUT_MS, max_bytes: data.MOST_PHOTO, redirects: 3 })) else { continue }
-        if got.status < 200 || got.status > 299 { continue }
-        let .Ok(kind) = (try photo_kind(got.body)) else { continue }
-        let file_name: str = "$PR_PHOTO_PREFIX${content_hash(got.body)}.$kind"
+        let fetched: Option<(Vec<u8>, str)> = fetch_photo_bytes(img.url)
+        if fetched.is_none() && !gh_blocked {
+            match try outside.GitHub.raw_url(img.url) {
+                .Ok(.Some(signed_url)) => {
+                    if signed_url != img.url { fetched = fetch_photo_bytes(signed_url) }
+                }
+                .Ok(.None) => {}
+                .Err(why) => {
+                    if why.fault is .NotReady || why.fault is .Busy { .. } { gh_blocked = true }
+                }
+            }
+        }
+        let .Some((body, kind)) = fetched else { continue }
+        let file_name: str = "$PR_PHOTO_PREFIX${content_hash(body)}.$kind"
         let .Ok(path) = (try folder.path_of(file_name)) else { continue }
         if out.photos.any({ one => one.path == path }) { continue }
-        if (try folder.save(file_name, got.body)).is_err() { continue }
+        if (try folder.save(file_name, body)).is_err() { continue }
         let name: str = base.cut(photo_display_name(img.alt, img.url), 200)
         out.photos.push(data.PullPhoto { path, name, pull_url: page.pull.url.clone(), pull_number: page.pull.number, from_comment: img.from_comment })
     }
     out
+}
+
+/// Downloads and validates a single candidate image via the guarded web client.
+priv fn fetch_photo_bytes(url: str) -> Option<(Vec<u8>, str)> needs { outside.Web } {
+    let .Ok(got) = (try outside.Web.ask(outside.Request { url: url.clone(), guarded: .Some("image/"), timeout_ms: PR_PHOTO_TIMEOUT_MS, max_bytes: data.MOST_PHOTO, redirects: 3 })) else { return .None }
+    if got.status < 200 || got.status > 299 { return .None }
+    let .Ok(kind) = (try photo_kind(got.body)) else { return .None }
+    .Some((got.body, kind))
 }
 
 /// Extracts candidate photo URLs from a PR's description and comments, deduplicated by URL.
@@ -144,7 +163,7 @@ priv fn scan_images(raw: str, from_comment: bool, mut out: Vec<FoundImage>, mut 
             continue
         }
         if bytes[at] == '\\' {
-            at = std.num.min(at + 2, bytes.len())
+            at += if at + 1 < bytes.len() && bytes[at + 1] < 128 { 2 } else { 1 }
             continue
         }
         // Skip inline code spans so example markdown/HTML in backticks is ignored.

@@ -8,6 +8,8 @@ pub struct Known {
     pub said: Map<str, data.Typed> = Map.new(), pub runs: Map<str, data.Run> = Map.new(), pub filled: Map<str, data.Filled> = Map.new()
     pub agents: Vec<data.Agent> = [], pub threads: Vec<data.Thread> = [], pub at_work: Vec<AtWork> = [], pub links: Vec<(str, str, str)> = [], pub chats: Vec<data.ChatPage> = []
     pub issues: Vec<data.Issue> = [], pub pulls: Vec<data.PullPage> = []
+    /// Signed raw download URLs returned by `FakeGitHub.raw_url`, keyed by original URL.
+    pub raw_urls: Map<str, str> = Map.new()
     /// Why a search for pull requests finds only some.
     pub pulls_lack: Option<Failed> = .None
     pub names: Vec<(data.Source, Vec<data.Named>)> = [], pub repos: Vec<Repo> = [], pub worktrees: Vec<Worktree> = []
@@ -157,6 +159,7 @@ pub layer FakeGitHub(state: Shared<std.sync.Mutex<Known>>): GitHub {
     fn act(pull: str, what: data.PullAct) fails { Failed } { let _ = told(state, "github.act $pull ${std.json.encode<data.PullAct>(what)}")? }
     fn run(pull: str, command: str) -> str fails { Failed } { "${told(state, "github.run $pull $command")?.asked.len()} asked" }
     fn picture(pull: str, picture: Picture, in_text: bool) -> str fails { Failed } { "${told(state, "github.picture $pull ${picture.name} $in_text")?.asked.len()} asked" }
+    fn raw_url(url: str) -> Option<str> fails { Failed } { told(state, "github.raw_url $url")?.raw_urls.lookup(url) }
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "github", what)? }
 }
 
