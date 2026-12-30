@@ -12,6 +12,7 @@ const METHODS: [(data.MergeMethod, str); 3] = [(.Squash, "Squash and merge"), (.
 fn method_at(method: data.MergeMethod) -> u64 { METHODS[..].find_index({ one => one.0 == method }) ?? 0 }
 
 /// Whether GitHub would take it: `true` only as an admin, past the rules that aren't met. Else why not. An admin can't merge conflicts either.
+/// On governed S4 pull requests (`page.governed == true`), `--admin` bypass is strictly refused.
 fn merges(page: data.PullPage) -> Result<bool, str> {
     let into: str = if page.base == "" { "its base" } else { page.base.clone() }
     if page.pull.queued { return .Err(if page.pull.place is .Some(n) { "Already in the merge queue (#$n)." } else { "Already in the merge queue." }) }
@@ -19,7 +20,8 @@ fn merges(page: data.PullPage) -> Result<bool, str> {
     if page.merge is .Dirty || page.pull.conflicts == .Some(true) { return .Err("It has conflicts with $into.") }
     if (page.pull.head ?? "") == "" { return .Err("GitHub didn't say which commit it is at.") }
     match page.merge {
-        .Behind | .Blocked if page.as_admin => .Ok(true)
+        .Behind | .Blocked if page.as_admin && !page.governed => .Ok(true)
+        .Behind | .Blocked if page.as_admin && page.governed => .Err("Admin merge bypass is disabled on governed pull requests.")
         .Behind => .Err("It is behind $into, and has to be brought up to date first.")
         .Blocked => .Err("The rules of $into aren't met yet, such as a review or a check.")
         _ => .Ok(false)
@@ -107,6 +109,9 @@ fn PullScreen.merging_id(s: PullScreen) -> ui.Id { s.at.child("merging") }
 fn draw_merge_button(mut v: ui.View<PageIn>, s: PullScreen, page: data.PullPage, t: kit.Theme) {
     let is_busy = s.acts.sent.is_busy(MERGE)
     let label = merge_button_label(page)
+    if page.automerge_withheld is .Some(why) && !why.trim().is_empty() {
+        kit.badge(mut v, "am-withheld", "AutoMergeWithheld", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.AmberText)), icon: "hand.raised.fill" }, t)
+    }
     match merges(page) {
         .Err(why) => kit.button(mut v, merge_key(false), label, kit.ButtonLook { icon: "arrow.triangle.merge", disabled: true, busy: is_busy, tint: if page.pull.queued { .Some(t.shade(.Amber)) } else { .None }, tip: why }, t, .Merge { as_admin: false })
         .Ok(as_admin) => {
@@ -123,6 +128,9 @@ fn draw_merging(mut v: ui.View<PageIn>, s: PullScreen, on: Merging, t: kit.Theme
     let into = if on.base == "" { "its base" } else { on.base.clone() }
     v.col("merging", ui.Box { gap: 8.0, pad: ui.Insets.xy(AROUND, 10.0), style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v =>
         v.describe(0, if on.way.queue { "Add this pull request to the merge queue" } else { "Merge this pull request" })
+        if s.known is .Some(page) && page.automerge_withheld is .Some(why) && !why.trim().is_empty() {
+            kit.warning(mut v, "automerge-withheld", "AutoMergeWithheld: $why", t)
+        }
         v.text_box("what", if on.way.queue { "Commit ${short(on.head)} enters the merge queue for $into." } else { "Commit ${short(on.head)} goes into $into." }, .Fill, .Hug, t.strong(mut v, .Meta, .Text))
         if on.way.as_admin { v.text_box("admin", "Its rules aren't met, such as a review or a check. As an admin you merge past them.", .Fill, .Hug, t.words(mut v, .Meta, .RedText)) }
         // Of the page as it is now, so it goes along while the box is open.

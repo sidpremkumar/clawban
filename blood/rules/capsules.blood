@@ -6,8 +6,7 @@ priv fn capsule_stale_diff(verdict: Option<data.CapsuleVerdict>, head: Option<st
     let .Some(b) = head else { return "" }
     let (a, bb) = (v.head_sha.trim(), b.trim())
     if a.is_empty() || bb.is_empty() { return "" }
-    let (la, lb) = (std.text.lower(a), std.text.lower(bb))
-    let same = la == lb || (la.len() >= 7 && lb.starts_with(la)) || (lb.len() >= 7 && la.starts_with(lb))
+    let same = data.is_hex_40(a) && data.is_hex_40(bb) && std.text.eq_ignore_ascii_case(a, bb)
     if same { "" } else { "${base.first_chars(a, 7)} → ${base.first_chars(bb, 7)}" }
 }
 

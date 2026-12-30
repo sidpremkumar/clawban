@@ -10,6 +10,9 @@ namespace mcp.tools
     @std.Json(omit_empty: true) summary: str = ""
     recorded_at: str
     @std.Json(omit_empty: true) recorded_by: str = ""
+    /// True for all MCP agent checkpoints (never satisfies D3 host visual capture gate).
+    annotation_only: bool = true
+    is_host_verified: bool = false
 }
 
 @derive(std.Json, Copy) struct VerdictCountsInfo { match_count: u64, improved_count: u64, drift_count: u64 }
@@ -35,6 +38,8 @@ priv fn checkpoint_info(cp: data.VisualCheckpoint) -> CheckpointInfo {
         summary: cp.summary.clone()
         recorded_at: iso(cp.recorded_at)
         recorded_by: cp.recorded_by.clone()
+        annotation_only: !cp.is_host_verified || cp.source != .HostCapture
+        is_host_verified: cp.is_host_verified && cp.source == .HostCapture
     }
 }
 

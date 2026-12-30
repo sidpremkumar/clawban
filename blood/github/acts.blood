@@ -141,3 +141,105 @@ fn missing_in(said: str) -> Vec<str> {
     for name in names { if !name.is_empty() && !out.any({ o => std.text.lower(o) == std.text.lower(name) }) { out.push(name.clone()) } }
     out
 }
+
+/// Like `act_on`, failing closed on governed PRs when `--admin` merge or custom `zsh -lc` `.Run` is attempted.
+pub fn act_on_governed(held: Shared<std.sync.Mutex<Held>>, pull: str, what: data.PullAct, governed: bool) needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    if governed {
+        if what is .Merge { as_admin: true, .. } {
+            fail outside.refused("ERR_ADMIN_MERGE_BLOCKED: --admin merge bypass is strictly blocked on governed pull requests.")
+        }
+        if what is .Run { .. } {
+            fail outside.refused("ERR_CUSTOM_SHELL_BLOCKED: custom zsh -lc review actions are strictly blocked on governed pull requests.")
+        }
+    }
+    act_on(held, pull, what)?
+}
+
+priv fn http_status_from_err(err: str) -> u16 {
+    if err.contains("HTTP 403") || err.contains("403 Forbidden") { return 403u16 }
+    if err.contains("HTTP 404") || err.contains("404 Not Found") { return 404u16 }
+    if err.contains("HTTP 422") { return 422u16 }
+    0u16
+}
+
+priv fn parse_classic_protection(body: str) -> (bool, Vec<str>) {
+    let root = json.parsed(body)
+    let .Some(rsc) = json.object_in(root, "required_status_checks") else { return (false, []) }
+    let strict = is_true(rsc, "strict")
+    let checks: Vec<str> = []
+    for item in json.items(rsc.get_view("contexts") ?? std.json.Value.Null) {
+        if item.as_str() is .Some(s) && !s.trim().is_empty() && !checks.contains(s.trim()) { checks.push(s.trim().clone()) }
+    }
+    for obj in json.objects_in(rsc, "checks") ?? [] {
+        if json.text_in(obj, "context") is .Some(s) && !s.trim().is_empty() && !checks.contains(s.trim()) { checks.push(s.trim().clone()) }
+    }
+    (strict, checks)
+}
+
+priv fn parse_ruleset_protection(body: str) -> (bool, Vec<str>) {
+    let root = json.parsed(body)
+    let strict = false
+    let checks: Vec<str> = []
+    for rule in json.objects_of(root) ?? [] {
+        if json.text_in(rule, "type") != .Some("required_status_checks") { continue }
+        let .Some(params) = json.object_in(rule, "parameters") else { continue }
+        if is_true(params, "strict_required_status_checks_policy") { strict = true }
+        for chk in json.objects_in(params, "required_status_checks") ?? [] {
+            if json.text_in(chk, "context") is .Some(s) && !s.trim().is_empty() && !checks.contains(s.trim()) { checks.push(s.trim().clone()) }
+        }
+    }
+    (strict, checks)
+}
+
+/// Queries classic branch protection, GitHub Rulesets (`/rules/branches/{branch}`), AND GraphQL `mergeQueue`
+/// for D2 opt-in auto-merge gating. Fails closed on 403/404, missing `strict: true`, or API errors.
+pub fn read_protection(held: Shared<std.sync.Mutex<Held>>, pull: str, base_branch: str) -> data.BranchProtectionStatus needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let id = named_pull(pull)?
+    let branch = base_branch.trim().clone()
+    if branch.is_empty() || !base.is_branch_name(branch) {
+        fail outside.refused("D2 branch protection check requires a valid base branch name.")
+    }
+    let out = data.BranchProtectionStatus { repo: id.repo.text(), branch: branch.clone() }
+
+    // 1. Classic branch protection: GET /repos/{owner}/{repo}/branches/{base}/protection
+    let classic_ran = run_gh(held, gh(["api", "repos/${id.repo.text()}/branches/$branch/protection"], true, READING_MS))?
+    if classic_ran.status == 0 {
+        out.classic_status = 200u16
+        let (c_strict, c_checks) = parse_classic_protection(classic_ran.output)
+        out.classic_strict = c_strict
+        out.classic_required_checks = c_checks
+    } else {
+        let code = http_status_from_err("${classic_ran.errors}\n${classic_ran.output}")
+        out.classic_status = code
+        if code == 0u16 { out.error = .Some(base.start_of(classic_ran.errors.trim(), 160)) }
+    }
+
+    // 2. GitHub Rulesets: GET /repos/{owner}/{repo}/rules/branches/{base}
+    let rules_ran = run_gh(held, gh(["api", "repos/${id.repo.text()}/rules/branches/$branch"], true, READING_MS))?
+    if rules_ran.status == 0 {
+        out.ruleset_status = 200u16
+        let (r_strict, r_checks) = parse_ruleset_protection(rules_ran.output)
+        out.ruleset_strict = r_strict
+        out.ruleset_required_checks = r_checks
+    } else {
+        let code = http_status_from_err("${rules_ran.errors}\n${rules_ran.output}")
+        out.ruleset_status = code
+        if code == 0u16 && out.error.is_none() { out.error = .Some(base.start_of(rules_ran.errors.trim(), 160)) }
+    }
+
+    // 3. GraphQL mergeQueue(branch: $branch)
+    let mq_res = try ask(held, MERGE_QUEUE, [("owner", quoted(id.repo.owner)), ("name", quoted(id.repo.name)), ("branch", quoted(branch))], true, READING_MS)
+    match mq_res {
+        .Ok(answer) => {
+            if answer.data.get_view("repository") is .Some(repo_val) && has(repo_val, "mergeQueue") {
+                out.merge_queue_active = true
+            }
+        }
+        .Err(why) => {
+            if out.error.is_none() && !out.classic_strict && !out.ruleset_strict {
+                out.error = .Some(why.why)
+            }
+        }
+    }
+    out
+}

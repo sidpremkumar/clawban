@@ -9,14 +9,14 @@ const SHA_MOST: u64 = 64
 
 priv fn sha_of(text: Option<str>) -> Option<str> { if filled(text) is .Some(sha) { .Some(first(sha, SHA_MOST)) } else { .None } }
 
-/// The same commit; either may be cut short, to seven characters at least.
+/// Strict positive 40-hex commit equality (rejects short 7-char prefixes, empty strings, and non-hex).
 fn same_commit(a: str, b: str) -> bool {
-    let x: str = std.text.lower(a)
-    let y: str = std.text.lower(b)
-    x == y || (x.len() >= 7 && y.starts_with(x)) || (y.len() >= 7 && x.starts_with(y))
+    let x: str = trimmed(a)
+    let y: str = trimmed(b)
+    data.is_hex_40(x) && data.is_hex_40(y) && std.text.eq_ignore_ascii_case(x, y)
 }
 
-/// `abc1234 → def5678` when the pull request has moved past the commit something was seen on. Unknown is never stale.
+/// `abc1234 → def5678` when the pull request has moved past the commit something was seen on, or when a SHA is not full 40-hex.
 fn moved_on(seen: Option<str>, head: Option<str>) -> Option<str> {
     let .Some(a) = filled(seen) else { return .None }
     moved_on_sha(a, head)

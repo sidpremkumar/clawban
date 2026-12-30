@@ -427,6 +427,9 @@ pub fn CapsuleVerdictKind.label(kind: CapsuleVerdictKind) -> str { match kind { 
     pub stage: str = "", pub ac_id: str = "", pub status: WorkshopOpStatus = .Queued
     @std.Json(omit_empty: true) pub verdict: Option<CapsuleVerdict> = .None
     pub error: str = "", pub applied: bool = false
+    /// Canonical SHA-256 request digest over (board_id, repo, capsule_id, base_ref, head_ref, check_digest, mission_id, stage, ac_id).
+    /// Duplicate `op_id` with a mismatched `request_digest` is rejected fail-closed.
+    @std.Json(omit_empty: true) pub request_digest: str = ""
 }
 
 /// Board-scoped scrubbed evidence or capsule binding owned by `clawban-engine` for cross-board isolation (S11).
