@@ -119,7 +119,7 @@ no limit any more.
 | `screens.talk` | A thread's page as the chat's entries, for the Mac and the phone | `chat`, `data` | 8 | in `screens.captain` | |
 | `screens.tour` | Getting Started, Diagnostics | `data`, `kit`, `screens.settings` | 8 | 500 | 167 |
 | `screens.yard` | The Shipping Yard's list | `data`, `kit` | 8 | 620 | 200 |
-| `screens.home` | Home, where the app opens: what needs the user, what was decided and what happened without them | `base`, `data`, `json`, `kit`, `screens.sent` | F | – | – |
+| `screens.home` | Home, where the app opens: what needs the user and what still goes on | `base`, `data`, `json`, `kit`, `screens.sent` | F | – | – |
 | `screens.work` | Work: tasks and missions in four states or in a project's columns, and the page of one of them with its talk, result, plan and changes | `base`, `data`, `json`, `kit`, `screens.board`, `screens.pulls`, `screens.sent` | F | – | – |
 | `screens.command` | The Clawban bar: goes to a place, answers with its source, or shows what would be done until the user confirms it | `base`, `data`, `kit`, `screens.sent` | F | – | – |
 | `screens.memory` | The screen of a later card of Flow Overhaul, a stub until then | `kit` | F | – | – |
