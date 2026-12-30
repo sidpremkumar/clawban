@@ -59,10 +59,19 @@ class Beside(unittest.TestCase):
 
     def test_who_is_running(self):
         for command, folder, want in (
-            ("/bin/bash scripts/check.sh", "blood", {"a Blood check"}),
+            ("/bin/bash scripts/check.sh", "/made/up/blood", {"a Blood check"}),
             ("/bin/bash /made/up/blood/scripts/check.sh --alone", "", {"a Blood check"}),
             ("/bin/bash ./measure.sh --rounds 1", "", {"a measurement"}),
             ("bash -x blood/scripts/measure/measure.sh", "", {"a measurement"}),
+            ("/bin/bash ./measure.sh --rounds 1", "/made/up/blood/scripts/measure", {"a measurement"}),
+            ("bash scripts/measure/measure.sh", "/made/up/blood", {"a measurement"}),
+            ("bash ../measure/measure.sh", "/made/up/blood/scripts/drive", {"a measurement"}),
+            ("bash /made/up/blood/scripts/measure/measure.sh --app A.app", "/", {"a measurement"}),
+            # Another project's script of that name.
+            ("bash /made/up/another/measure/measure.sh lint -- scripts/lint.sh", "/made/up/another", set()),
+            ("bash another/measure/measure.sh", "/made/up", set()),
+            ("bash another/measure/measure.sh", "", set()),
+            ("/bin/bash ./measure.sh", "/made/up/another/measure", set()),
             ("/tmp/bin/usage run /tmp/app", "", {"a measurement"}),
             ("/bin/bash ./measure.sh --rounds 1 --try", "", set()),
             ("measure-try ./measure.sh --try", "", set()),
