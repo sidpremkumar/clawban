@@ -1,0 +1,149 @@
+/// Shared `clawban.diagram` flow schema, safe `<script>` JSON serialization, and synthesized
+/// mission plan-graph HTML builder used across MCP sketch, Home, Mission Workbench, Bridge, and Work.
+namespace data
+
+priv const NODE_DETAIL_CHARS: u64 = 400
+
+/// A flow diagram as the themed page's `clawban.diagram` runtime takes it.
+@derive(std.Json, Eq) pub struct Diagram {
+    @std.Json(omit_empty: true) pub direction: Option<str> = .None
+    pub edges: Vec<DiagramEdge> = []
+    @std.Json(omit_empty: true) pub height: Option<f64> = .None
+    @std.Json(omit_empty: true) pub legend: Map<str, str> = Map.new()
+    pub nodes: Vec<DiagramNode> = []
+    @std.Json(omit_empty: true) pub steps: Vec<DiagramStep> = []
+}
+
+@derive(std.Json, Eq) pub struct DiagramNode {
+    /// The card it stands for, whose status it shows.
+    @std.Json(omit_empty: true) pub card: Option<str> = .None
+    @std.Json(omit_empty: true) pub detail: Option<str> = .None
+    @std.Json(omit_empty: true) pub group: Option<str> = .None
+    pub id: str
+    pub label: str
+    @std.Json(omit_empty: true) pub status: Option<str> = .None
+    @std.Json(omit_empty: true) pub sub: Option<str> = .None
+}
+
+@derive(std.Json, Eq) pub struct DiagramEdge {
+    @std.Json(omit_empty: true) pub dashed: Option<bool> = .None
+    pub from: str
+    @std.Json(omit_empty: true) pub label: Option<str> = .None
+    @std.Json(omit_empty: true) pub live: Option<bool> = .None
+    pub to: str
+}
+
+/// One step of a walkthrough: along an arrow, or to a node.
+@derive(std.Json, Eq) pub struct DiagramStep {
+    @std.Json(omit_empty: true) pub from: Option<str> = .None
+    @std.Json(omit_empty: true) pub node: Option<str> = .None
+    @std.Json(omit_empty: true) pub payload: Option<str> = .None
+    pub say: str
+    @std.Json(omit_empty: true) pub to: Option<str> = .None
+}
+
+/// Display label of node `id`, falling back to `id` itself.
+pub fn Diagram.label(diagram: Diagram, id: str) -> str {
+    if diagram.nodes.find({ node => node.id == id }) is .Some(node) { node.label.clone() } else { id.clone() }
+}
+
+/// Encodes `diagram` as JSON safe to embed inline inside an HTML `<script>` tag.
+/// Without `<`, nothing can end `</script>` or open `<!--`; U+2028/U+2029 are escaped for older JS engines.
+pub fn diagram_script_json(diagram: Diagram) -> str {
+    std.json.encode<Diagram>(diagram)
+        .replace("<", "\\u003c")
+        .replace("\u{2028}", "\\u2028")
+        .replace("\u{2029}", "\\u2029")
+}
+
+priv fn escape_diagram_html(text: str) -> str {
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+}
+
+/// Renders a `<figure class="nk-fig">` containing `<div id="..."><ul class="nk-flow-fallback">...</ul></div>`
+/// and an inline `<script>` calling `clawban.diagram('#<id>', s)`.
+pub fn diagram_figure_html(diagram: Diagram, id: str, caption: str = "") -> str {
+    let list: str = ""
+    for edge in diagram.edges {
+        let says: str = if edge.label is .Some(label) { " (${escape_diagram_html(label)})" } else { "" }
+        list.push("<li>${escape_diagram_html(diagram.label(edge.from))} → ${escape_diagram_html(diagram.label(edge.to))}$says</li>")
+    }
+    let written: str = diagram_script_json(diagram)
+    let script: str = "(function(){var s=$written;if(window.clawban&&clawban.diagram)clawban.diagram('#$id',s)})()"
+    let cap: str = if caption != "" { "<figcaption>${escape_diagram_html(caption)}</figcaption>" } else { "" }
+    "<figure class=\"nk-fig\"><div id=\"$id\"><ul class=\"nk-flow-fallback\">$list</ul></div><script>$script</script>$cap</figure>"
+}
+
+/// Number of distinct waves across `row.stages`.
+pub fn plan_wave_count(row: MissionRow) -> u64 {
+    let max_wave: u64 = 0
+    for st in row.stages { max_wave = std.num.max(max_wave, st.wave.to_u64()) }
+    max_wave
+}
+
+/// Stable page key for a mission's synthesized stage-dependency graph.
+pub fn plan_graph_key(row: MissionRow) -> str {
+    "plan-graph:${row.mission.id.text()}:${row.mission.plan_revision ?? 0}:${row.stages.len()}:${row.done}:${row.cards}"
+}
+
+/// Header title for a mission's synthesized stage-dependency graph.
+pub fn plan_graph_title(row: MissionRow) -> str {
+    let count = row.stages.len()
+    let st_word = if count == 1 { "1 stage" } else { "$count stages" }
+    let waves = plan_wave_count(row)
+    if waves > 1 { "Plan graph · $st_word · $waves waves" } else { "Plan graph · $st_word" }
+}
+
+priv fn stand_diagram_status(stands: Stand) -> str {
+    match stands {
+        .Merged => "done"
+        .PrOpen => "review"
+        .Working => "running"
+        .NotStarted => "todo"
+    }
+}
+
+/// Builds a `clawban.diagram` spec representing `row.stages` and their wave/dependency DAG.
+pub fn plan_diagram(row: MissionRow, height: Option<f64> = .Some(300.0)) -> Diagram {
+    let waves = plan_wave_count(row)
+    let has_parallel = row.stages.any({ st => row.stages.count({ other => other.wave == st.wave }) > 1 })
+    let show_groups = waves > 1 || has_parallel
+    let has_explicit_deps = row.stages.any({ st => st.stage.deps.is_some() })
+
+    let nodes: Vec<DiagramNode> = []
+    let edges: Vec<DiagramEdge> = []
+    for i in 0..row.stages.len() {
+        let st = row.stages[i]
+        let sub = if st.stage.size is .Some(sz) { "${st.tag} · ${sz.label()}" } else { st.tag.clone() }
+        let brief = st.stage.brief.trim().clone()
+        let detail: Option<str> = if brief != "" { .Some(base.first_chars(brief, NODE_DETAIL_CHARS)) } else { .None }
+        let group: Option<str> = if show_groups { .Some("Wave ${st.wave}") } else { .None }
+        let card: Option<str> = if st.stage.card_id is .Some(cid) { .Some(cid.text()) } else { .None }
+        nodes.push(DiagramNode {
+            card
+            detail
+            group
+            id: st.tag.clone()
+            label: st.stage.title.clone()
+            status: .Some(stand_diagram_status(st.stands))
+            sub: .Some(sub)
+        })
+        if has_explicit_deps {
+            for dep_id in st.stage.deps.clone() ?? [] {
+                if row.stages.find({ other => other.stage.id == dep_id }) is .Some(dep) {
+                    edges.push(DiagramEdge { from: dep.tag.clone(), to: st.tag.clone() })
+                }
+            }
+        } else if i > 0 {
+            edges.push(DiagramEdge { from: row.stages[i - 1].tag.clone(), to: st.tag.clone() })
+        }
+    }
+
+    Diagram { direction: .Some("LR"), edges, height, nodes }
+}
+
+/// Builds a self-contained HTML page rendering `row.stages` as an interactive `clawban.diagram` DAG.
+pub fn plan_graph_html(row: MissionRow, height: Option<f64> = .Some(300.0)) -> str {
+    let fig = diagram_figure_html(plan_diagram(row, height), "plan-graph")
+    "<style>body{padding:10px 12px 12px;max-width:none}.nk-fig{margin:0}.cbf-wrap{margin:0}</style>$fig"
+}

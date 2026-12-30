@@ -336,6 +336,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 w.queue.screen.bots = rev.bots.clone()
                 w.takes_settings(page, it.revision)
             }
+            .Query(found) => if it.read is .Query { query, minutes } { w.pages_answered(query, minutes, .Ok(found.clone())) }
             _ => ()
         }
         .Unread { it } => {
@@ -371,7 +372,8 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
             }
             if was_drawn || w.chats.misses(it.read, in_one(refusal(it.why))) { return .None }
             // Whatever shows one says it in its place, and nobody waits any more for one that comes late.
-            if it.read is .Canvas { .. } | .Query { .. } | .PullPhotos(_) { return .None }
+            if it.read is .Query { query, minutes } { w.pages_answered(query, minutes, .Err(it.why.clone())); return .None }
+            if it.read is .Canvas { .. } | .PullPhotos(_) { return .None }
             if it.read is .Chat { thread, before: .None, .. } && w.chats.thread != .Some(thread.clone()) { return .None }
             return .Some(refusal(it.why))
         }
@@ -379,11 +381,14 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
             if it is .Ok(held) {
                 w.queue.screen.take(held.read, held.page)
                 let _ = w.chats.pages.takes(held.read, .Ok(held.page.clone()))
+                if held.read is .Query { query, minutes } && held.page is .Query(found) { w.pages_answered(query, minutes, .Ok(found.clone())) }
                 if held.page is .Chat(page) { w.chat_came(held.read, page) }
             }
             if w.pulls.is_fresh(n, it) is .Some(read) && it is .Err(why) {
                 let said = in_one(refusal(why))
-                if !w.queue.screen.refused(read, said) && !w.chats.pages.takes(read, .Err(why.clone())) { let _ = w.chats.misses(read, said) }
+                if read is .Query { query, minutes } {
+                    w.pages_answered(query, minutes, .Err(why.clone()))
+                } else if !w.queue.screen.refused(read, said) && !w.chats.pages.takes(read, .Err(why.clone())) { let _ = w.chats.misses(read, said) }
             }
         }
         .Ended { how: .Did(answer), .. } => {

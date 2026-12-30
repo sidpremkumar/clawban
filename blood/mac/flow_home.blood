@@ -3,6 +3,8 @@ namespace mac
 
 /// Max decoded pixels for an image shown in Home's inspector desk (crisp 2x Retina up to ~640×400pt).
 const HOME_PR_PHOTO: (u32, u32) = (1280, 800)
+/// First WebView slot reserved for Home's embedded mission plan canvas cards (between CANVAS_SLOT and DRAWN_SLOT).
+const HOME_PAGES: u32 = 1_200_000
 
 /// Header actions on Home's right-hand Still Going panel (board topology graph or inline agent chat).
 @derive(Copy, Eq) pub enum HomeChatIn { Back, Close, OpenBoard, OpenFull }
@@ -37,7 +39,7 @@ struct AtHome {
 }
 
 fn AtHome.new(at: ui.Id) -> AtHome {
-    let screen = screens.home.Home.new(at.child("rest").child("middle").child("home").child("all"))
+    let screen = screens.home.Home.new(at.child("rest").child("middle").child("home").child("all"), HOME_PAGES)
     let graph = screens.graph.Graph.new(
         screen.desk_id().child("going").child("graph").child("all"),
         ui.key("mac").child("home_graph_over").child("all"),
@@ -106,6 +108,10 @@ fn Mac.heed_home(mut a: Mac, _msg: Msg, _was: sidebar.On, mut cmds: ui.Cmds<Msg>
             .Say { text } => a.window.chats.asks.push(.Say { text: text.clone() })
         }
     }
+    let home_board: Option<data.BoardPage> = if a.window.home.screen.selected_plan_board() is .Some(bid) { a.window.home.graph.board_page(bid) } else { .None }
+    a.window.home.screen.pages.on_board(home_board, a.window.side.now, a.window.cards.zone)
+    let home_outs = std.mem.replace(mut a.window.home.screen.pages.outs, [])
+    a.window.home.screen.pages.outs = a.window.heed_page_outs(home_outs)
     if a.window.home.screen.picked_going is .Some(bid) {
         if a.window.home.graph.project != .Some(bid) {
             a.window.home.chat = .None
@@ -218,7 +224,10 @@ priv fn Window.leaves_home(mut w: Window, place: screens.home.Place) {
         .Card(id) => w.heads(.Some(.Card(id)))
         .Chat(id) => w.heads(.Some(.Card(id)), .Some(.Agent(id)))
         .Inbox { board, .. } => w.heads(.Some(.Board(board)), .Some(.Tab(.Inbox)))
-        .Mission { board, mission } => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))
+        .Mission { board, mission } => {
+            w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))
+            w.missions.to_bench = true
+        }
         .Seat { board, seat } => match seat {
             .Captain => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)))
             .Minion => w.heads(.Some(.Board(board)), .Some(.Tab(.Minion)))
@@ -347,7 +356,12 @@ fn Window.home_takes(mut w: Window, came: Came) {
             if it.page is .Chat(_) && !(it.read is .Chat { before: .None, .. }) { return }
             w.home.screen.take(it.page)
         }
-        .Unread { it } => { let _ = w.home.graph.misses(it.read, in_one(refusal(it.why))) }
+        .Unread { it } => {
+            if it.read is .Canvas { canvas, .. } {
+                w.home.screen.canvas_failed(canvas, "${it.why.why} ${it.why.quoted}".trim().clone())
+            }
+            let _ = w.home.graph.misses(it.read, in_one(refusal(it.why)))
+        }
         .Fresh { n, it } => {
             if w.home.refreshes.contains(n) {
                 w.home.refreshes.retain({ one => one != n })

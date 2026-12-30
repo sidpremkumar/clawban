@@ -18,6 +18,10 @@ fn Mac.ask_bridge(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut screens.bridge.B
 /// What the engine's threads brought, of which the Bridge takes its pages. While it is hidden that is only what waits, and it doesn't get
 /// the keyboard for it.
 fn Mac.bridge_reads(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
+    if came is .Unread { it } && it.read is .Canvas { canvas, .. } {
+        let _ = a.window.bridge.canvas_failed(canvas, in_one(refusal(it.why)))
+        return
+    }
     let .Page { it } = came else { return }
     let (waits, page): (bool, data.Page) = if it.page is .Own(.NeedsYou(needs)) {
         a.window.needs = needs.clone()
@@ -62,6 +66,7 @@ fn Window.heed_bridge(mut w: Window) {
             .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
         }
     }
-    // Only the user's click in a page gives one out, and it is read like every other link.
-    for out in std.mem.replace(mut w.bridge.pages.outs, []) { if out is .Follow { url } { w.press_link(url) } }
+    w.bridge.pages.on_board(w.bridge.open_board(), w.side.now, w.cards.zone)
+    let bridge_outs = std.mem.replace(mut w.bridge.pages.outs, [])
+    w.bridge.pages.outs = w.heed_page_outs(bridge_outs)
 }

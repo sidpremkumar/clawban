@@ -23,6 +23,8 @@ struct Canvases {
     spots: Vec<CanvasSpot>
     /// Whether a screen has one beside it.
     is_beside: bool = false
+    /// When `BESIDE` shows a synthesized plan graph for a mission without a published canvas yet.
+    plan: Option<data.MissionRow> = .None
     page: Option<(base.Id<base.of.Board>, data.CanvasesPage)> = .None
     /// The command that asks the captain for one, by its number, until the engine has passed it on.
     sending: Option<u64> = .None
@@ -67,7 +69,9 @@ fn Canvases.dress(mut c: Canvases, palette: kit.Palette, t: kit.Theme) {
 
 priv fn Window.shows_canvas(w: Window, at: u64) -> bool {
     if at == SHEET { return w.is_open && w.page.is_some() && w.canvases.spots[at].news.is_some() && w.canvases.spots[at].screen.asks() }
-    if !w.is_open || !(w.canvases.page is .Some((board, _)) && w.on == .Some(board)) || w.page.is_none() { return false }
+    if !w.is_open || w.page.is_none() { return false }
+    if at == BESIDE && w.canvases.is_beside && w.canvases.spots[at].screen.place is .Plan { .. } { return true }
+    if !(w.canvases.page is .Some((board, _)) && w.on == .Some(board)) { return false }
     if at == BESIDE { w.canvases.is_beside } else { w.has_canvas_place() }
 }
 fn Window.has_canvas_place(w: Window) -> bool { w.page.is_some() && w.beside() == .Some(.Canvas) && !w.shows_board_task() }
@@ -84,6 +88,9 @@ fn Window.show_canvases(mut w: Window) {
             w.canvases.spots[at].news = .Some(news)
             let all = if at != SHEET && w.canvases.page is .Some((_, page)) { page.clone() } else { data.CanvasesPage {} }
             w.canvases.spots[at].screen.show(board.clone(), all, w.panel.left.canvas)
+            if at == BESIDE && w.canvases.plan is .Some(row) {
+                w.canvases.spots[at].screen.came_plan(data.plan_graph_key(row), screens.page.Source.of_plan(row, .Some(520.0)))
+            }
         }
         if w.canvases.spots[at].turn() is .Some(read) { w.canvases.fresh.push(read) }
     }
@@ -179,7 +186,7 @@ fn Canvases.web_html(c: Canvases, slot: u32) -> str { std.text.join([s.screen.pa
 fn Window.page_heard(mut w: Window, slot: u32, it: kit.WebEvent) {
     if w.drawing_heard(slot, it) { return }
     if !w.is_open || !w.is_seen && it is .Link { .. } | .Picked(_) { return }
-    if slot >= DRAWN_SLOT { let _ = w.chats.pages.cards.heard(slot, it) } else if w.side.on is .Bridge { let _ = w.bridge.pages.heard(slot, it) } else if slot < CANVAS_SLOT { if w.has_inbox_tab() || w.is_with_captain() { let _ = w.inbox.screen.pages.heard(slot, it) } } else { w.canvases.heard(slot, it) }
+    if slot >= DRAWN_SLOT { let _ = w.chats.pages.cards.heard(slot, it) } else if slot >= WORK_PAGES { if w.side.on is .Work { let _ = w.work.screen.pages.heard(slot, it) } } else if slot >= HOME_PAGES { if w.side.on is .Home { let _ = w.home.screen.pages.heard(slot, it) } } else if w.side.on is .Bridge { let _ = w.bridge.pages.heard(slot, it) } else if slot < CANVAS_SLOT { if w.has_inbox_tab() || w.is_with_captain() { let _ = w.inbox.screen.pages.heard(slot, it) } } else { w.canvases.heard(slot, it) }
 }
 
 fn Canvases.heard(mut c: Canvases, slot: u32, it: kit.WebEvent) {

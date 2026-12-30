@@ -286,6 +286,36 @@ test "a mission opens at its plan, where it is approved with the revision on scr
     assert b.does(.Do { act: .KeepPlanning, seen: .Some(1) }) == [data.Command.Mission(.SendBack { mission, plan_revision: .Some(1), note: .None })]
 }
 
+test "a mission's Plan tab in Work renders the shared synthesized plan graph and upgrades to a published canvas" {
+    let a = seated()
+    a.s.opens(beds())
+    let words = a.says()
+    assert words.contains("Plan graph")
+    let pages = a.s.pages.web()
+    assert pages.len() == 1
+    let html = a.s.pages.web_html(pages[0].slot)
+    assert html.contains("clawban.diagram") && html.contains("Lay the hoses") && html.contains("Set the timer")
+
+    // Clicking Open on the plan canvas card navigates to the mission's workbench.
+    let .Some(mrow) = a.s.open_mission() else { assert false; return }
+    a.s.outs = []
+    a.s.on(.PlanPage(screens.page.CardIn { key: data.plan_graph_key(mrow), what: .Open }), mut ui.Cmds.new<In>())
+    assert a.s.outs.any({ out => out is .Show(.Mission { board, mission }) && board == samples.beds_board() && mission == samples.id(0xE3) })
+
+    // When a published canvas is attached, Work reads it, renders it, and falls back to the graph on error.
+    let cid = base.TextId<base.of.Canvas> { text: "beds-work" }
+    let next = samples.flow().missions.clone()
+    next.missions[0].mission.canvas_id = .Some(cid.clone())
+    a.s.take(.Missions(samples.beds_board()), .Missions(next), 2)
+    assert a.s.reads().contains(.Canvas { canvas: cid.clone(), minutes: 0 })
+    a.s.take(.Canvas { canvas: cid.clone(), minutes: 0 }, .Canvas(data.CanvasPage { canvas: data.Canvas { id: cid.clone(), title: "Work blueprint", updated_at: base.Moment { ms: 1 }, version: 1 }, html: "<p>Work Canvas</p>" }), 1)
+    let pub = a.s.pages.web()
+    assert pub.len() == 1 && a.s.pages.web_html(pub[0].slot).contains("<p>Work Canvas</p>")
+    a.s.misses(.Canvas { canvas: cid, minutes: 0 }, "gone")
+    let fb = a.s.pages.web()
+    assert fb.len() == 1 && a.s.pages.web_html(fb[0].slot).contains("clawban.diagram")
+}
+
 test "a press approves the plan that was on screen, also when another one came just before it" {
     let a = seated()
     a.s.opens(beds())

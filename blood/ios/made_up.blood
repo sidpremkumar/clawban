@@ -362,6 +362,7 @@ priv fn MadeUp.waits(m: MadeUp) -> Vec<data.BridgeRow> {
     for (board, row) in m.missions {
         let open = row.mission.questions
         if open.len() > 0 && row.mission.phase.is_open() { out.push(data.BridgeRow { blocking: true, board, board_name: m.name_of(board), since: m.since, what: .Question { mission: row.mission.id, title: row.mission.title.clone(), question: open[0].value.clone(), waiting: open.len().to_u32() } }) }
+        else if row.mission.phase == .Approve { out.push(data.BridgeRow { blocking: true, board, board_name: m.name_of(board), since: m.since, what: .Approve { mission: row.mission.id, title: row.mission.title.clone(), revision: row.mission.plan_revision ?? 1, amendment: .None } }) }
     }
     for want in [data.Needs.Answer, .Review] {
         for p in m.boards {

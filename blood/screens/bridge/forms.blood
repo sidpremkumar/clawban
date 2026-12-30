@@ -98,6 +98,13 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) 
         }
         if row.what is .SendBack { blocked, .. } { v.text_box("blocked", if blocked { data.BLOCKED_HELP } else { data.NEEDS_WORK_HELP }, .Fill, .Hug, t.words(mut v, .Body, .TextDim)) }
         if row.what is .Gate { summary, .. } && !summary.is_empty() { v.text_box("gate-summary", summary, .Fill, .Hug, t.words(mut v, .Body, .TextDim)) }
+        if row.what.plan_mission_id() is .Some(mid) && s.mission_of(mid) is .Some(mrow) {
+            if s.plan_canvas_key(mrow) is .Some(pkey) {
+                v.scope("plan-canvas", { move what: screens.page.CardIn => In.Drawn(move what) }) { mut v =>
+                    screens.page.draw_card(mut v, "page", s.pages, pkey, t)
+                }
+            }
+        }
         if row.what is .Inbox(_) { v.scope("drawn", { move what: screens.page.CardIn => In.Drawn(move what) }) { mut v => screens.page.draw_card(mut v, "page", s.pages, key, t) } }
         if row.what is .Continue { mission, stages, .. } { for words in s.stages_of(mission, stages) { v.text("stage-$words", words, t.words(mut v, .Body, .TextDim)) } }
         if ask is .Some(it) {

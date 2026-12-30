@@ -5,6 +5,9 @@ namespace mac
 /// Width threshold for side-by-side Chat + Details inside Home's right panel.
 const HOME_WORK_SPLIT: f32 = 640.0
 
+/// First WebView slot reserved for Work's embedded mission plan canvas cards (between HOME_PAGES and DRAWN_SLOT).
+const WORK_PAGES: u32 = 1_250_000
+
 /// What the Work-like task view needs of the window besides its own state.
 struct AtWork {
     screen: screens.work.Work
@@ -26,7 +29,7 @@ fn AtWork.new(at: ui.Id, home_desk: ui.Id) -> AtWork {
     let site = screens.board.Site { now: screens.board.Now { at: base.Moment { ms: 0 } }, theme: kit.Theme.new(.Dark) }
     let board_at = at.child("rest").child("middle").child("work").child("all")
     let home_at = home_desk.child("going").child("work").child("all")
-    let screen = screens.work.Work.new(board_at, ui.key("mac").child("work_over").child("all").child("columns").child("all"), site)
+    let screen = screens.work.Work.new(board_at, ui.key("mac").child("work_over").child("all").child("columns").child("all"), site, WORK_PAGES)
     screen.columns.board.slot = TITLE_SLOT + 1
     AtWork { screen: move screen, board_at, home_at }
 }
@@ -167,12 +170,18 @@ fn Mac.heed_work(mut a: Mac, _msg: Msg, mut cmds: ui.Cmds<Msg>) {
             .Try(act) => a.on_tryit(act)
         }
     }
+    a.window.work.screen.pages.on_board(a.window.work.screen.open_board(), a.window.side.now, a.window.cards.zone)
+    let work_outs = std.mem.replace(mut a.window.work.screen.pages.outs, [])
+    a.window.work.screen.pages.outs = a.window.heed_page_outs(work_outs)
     a.window.heed_columns()
 }
 
 /// The app quits: a name that is typed in a column is kept.
 fn Mac.puts_down_columns(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     a.ask_columns(mut cmds) { mut s, mut asked => s.put_down(mut asked) }
+    a.window.work.screen.pages.on_board(a.window.work.screen.open_board(), a.window.side.now, a.window.cards.zone)
+    let work_outs = std.mem.replace(mut a.window.work.screen.pages.outs, [])
+    a.window.work.screen.pages.outs = a.window.heed_page_outs(work_outs)
     a.window.heed_columns()
 }
 

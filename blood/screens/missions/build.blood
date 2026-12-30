@@ -23,13 +23,12 @@ fn draw_build(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme)
                 }
             }, .Apart)
         }
-        draw_scoping(mut v, m, s.inside(), t)
         v.col("stages", ui.Box { gap: 8.0 }) { mut v =>
             let (waves, ordered) = (waves(row), is_ordered(row))
             label(mut v, "label", stages_title(waves, s.most()), t)
             for w in 0..waves.len() { for i in waves[w] { draw_built(mut v, s, row, row.stages[i], if ordered { w + 1 } else { 0 }, t) } }
         }
-        draw_chain(mut v, row, s.inside(), t)
+        draw_chain(mut v, s, row, s.inside(), t)
         draw_changes(mut v, s, row, t)
         if m.questions.len() > 0 { v.row("asks", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
             kit.symbol(mut v, "icon", "questionmark.bubble.fill", t.icon(.Meta), t.color(t.asking_tone(.AmberText)))
@@ -95,7 +94,7 @@ priv fn draw_built(mut v: ui.View<In>, s: Screen, row: data.MissionRow, one: dat
             }
         }
         draw_stage_capsule(mut v, row, one, t)
-        draw_needs(mut v, row, one, s.inside(), t)
+        if one.stands == .NotStarted { draw_needs(mut v, row, one, s.inside(), t, false) }
     }
 }
 

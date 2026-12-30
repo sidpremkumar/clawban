@@ -390,7 +390,32 @@ priv fn draw_need(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.The
                 v.text("pr-summary", sum.text, t.words(mut v, .Body, .Text))
             }
         }
-        if behind != "" { kit.long_text(mut v, "behind", behind, kit.LongLook { open: s.is_turned(key) }, t, .Turn { key: key.clone() }) }
+        if item.what.plan_mission_id() is .Some(mid) && s.mission_of(mid) is .Some(mrow) {
+            let waves = data.plan_wave_count(mrow)
+            let is_blocked = item.what is .SendBack { .. } || mrow.verdict == .Some(.Blocked) || mrow.mission.is_blocked()
+            if !mrow.stages.is_empty() {
+                let st_label = if waves > 1 { "${kit.counted(mrow.stages.len(), "stage")} · ${kit.counted(waves, "wave")}" } else { kit.counted(mrow.stages.len(), "stage") }
+                v.row("plan-meta", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                    kit.badge(mut v, "stages", st_label, kit.BadgeLook { as_: .Mono }, t)
+                    if plan_verdict_badge(mrow, t) is .Some((vlabel, vtone, vbusy)) {
+                        kit.badge(mut v, "verdict", vlabel, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(vtone)), busy: vbusy }, t)
+                    }
+                }
+            }
+            if is_blocked { v.text("blocked", data.BLOCKED_HELP, t.words(mut v, .Body, .RedText)) }
+            let summary_text = (mrow.mission.plan ?? mrow.mission.goal.clone()).trim().clone()
+            if summary_text != "" {
+                let summary_key = "plan-summary-$key"
+                kit.long_text(mut v, "summary", summary_text, kit.LongLook { open: s.is_turned(summary_key), tone: .Text, chars: PLAN_SUMMARY_CHARS, lines: PLAN_SUMMARY_LINES, more: "Show full summary" }, t, .Turn { key: summary_key.clone() })
+            }
+            if s.plan_canvas_key(mrow) is .Some(pkey) {
+                v.scope("plan-canvas", { move what: screens.page.CardIn => In.PlanPage(move what) }) { mut v =>
+                    screens.page.draw_card(mut v, "card", s.pages, pkey, t)
+                }
+            }
+        } else if behind != "" {
+            kit.long_text(mut v, "behind", behind, kit.LongLook { open: s.is_turned(key) }, t, .Turn { key: key.clone() })
+        }
         draw_item_photos(mut v, s, item, s.inside(), t)
         if ask is .Some(it) && it.kind != .Link { draw_form(mut v, s, key, it, if it.kind == .Secret { "The secret" } else { "Your answer" }, t) }
         // The form says itself what went wrong with it.

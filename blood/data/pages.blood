@@ -532,6 +532,14 @@ pub fn count_waiting(rows: [BridgeRow], at: base.Moment) -> u64 { [true for row 
     Review { url: str, title: str }
 }
 
+/// Mission id when `what` is a mission plan approval (not an amendment) or a blocked plan send-back.
+pub fn Waits.plan_mission_id(what: Waits) -> Option<base.Id<base.of.Mission>> {
+    match what {
+        .Approve { mission, amendment: .None, .. } | .SendBack { mission, .. } => .Some(mission)
+        _ => .None
+    }
+}
+
 /// Where a stage is, read off its card.
 @derive(std.Json, Copy, Eq) pub enum Stand { NotStarted, Working, PrOpen, Merged }
 

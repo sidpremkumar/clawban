@@ -167,7 +167,7 @@ priv fn name_of(id: base.Id<base.of.Mission>) -> str { for n in 1..4u64 { if id 
 
 test "a proposal runs as picked or is declined, and nothing begins by itself" {
     let r = rig()
-    for words in ["Start planning a mission?", "The crane can be seen from the harbour's mouth.", "One PR per card, each proven first.", "Merging is always your call, whichever you pick."] { assert r.shows(words) }
+    for words in ["Start planning a mission?", "The crane can be seen from the harbour's mouth.", "Plan › Approve › Build › Checks · merging stays your call"] { assert r.shows(words) }
     assert r.outs() == ""
     r.press("Run to the end")
     // A page that comes in changes nothing of what was picked.
@@ -191,11 +191,20 @@ test "a proposal runs as picked or is declined, and nothing begins by itself" {
 
 test "a plan shows all that the user approves" {
     let r = planned()
+    // By default, verbose briefs, file globs, scoping lenses, and AC proof signals stay folded so the plan is scannable.
     for words in [
-        "Reviewing plan", "rev 2", "In progress", "Minion is vetting rev 2 across 5 lenses", "STAGES · 3 WAVES · UP TO 2 IN PARALLEL", "2 parallel", "Depends on S2, S3", "lamps/b", "+1"
-        "SCOPING · 4 LENSES", "1 covered · 1 empty · 1 unsearched", "Code: Covered, 2 citations", "Related features: nothing said", "AC-1, Failing: Every berth shows a lamp after dark", "Proof: a picture of the pier at night"
-        "0/1 passing", "Performance sweep · Bug sweep", "1 thing is still assumed, not decided.", "Keep planning"
+        "Reviewing plan", "rev 2", "In progress", "Minion is vetting rev 2 across 5 lenses", "STAGES · 3 WAVES · UP TO 2 IN PARALLEL", "2 parallel", "Depends on S2, S3"
+        "Briefs & files", "Scoping · 1 covered · 1 empty · 1 unsearched", "Acceptance criteria · 0/1 passing"
+        "1 thing is still assumed, not decided.", "Keep planning"
     ] { if !r.shows(words) { assert words == "is on screen" } }
+    assert !r.shows("lamps/b") && !r.shows("Code: Covered, 2 citations") && !r.shows("Proof: a picture of the pier at night")
+    // Expanding each fold reveals the underlying briefs, write scopes, scoping lenses, and acceptance criteria on demand.
+    r.press("Briefs & files")
+    for words in ["lamps/b", "+1"] { if !r.shows(words) { assert words == "is on screen" } }
+    r.press("Scoping · ")
+    for words in ["Code: Covered, 2 citations", "Related features: nothing said"] { if !r.shows(words) { assert words == "is on screen" } }
+    r.press("Acceptance criteria · ")
+    for words in ["AC-1, Failing: Every berth shows a lamp after dark", "Proof: a picture of the pier at night"] { if !r.shows(words) { assert words == "is on screen" } }
     // While the minion is reviewing, Approve is hidden instead of tempting an override.
     assert !r.shows("Approve the plan?") && !r.shows("Approve and make 4 cards") && r.find("Approve anyway").is_none()
     r.press("Details · 1 decision · 1 assumed")
@@ -634,7 +643,9 @@ test "Tab reaches all that a build, the checks, a folded mission and the board's
 
 test "every control is reached with Tab, has a name, and gets the focus back" {
     let r = planned()
-    assert r.misses("Board|Light the pier|Review: Light the pier|Make plan canvas|Mission actions|Details|Show all|Code: Covered|What's missing|Keep planning") == ""
+    assert r.misses("Board|Light the pier|Review: Light the pier|Make plan canvas|Mission actions|Details|Show all|Briefs & files|Scoping|Acceptance criteria|What's missing|Keep planning") == ""
+    r.press("Scoping · ")
+    assert r.misses("Code: Covered") == ""
     let code = r.find("Code: Covered")
     r.input(.Focus { id: code })
     r.key(.Enter)

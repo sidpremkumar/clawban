@@ -515,6 +515,81 @@ test "Forge Mark surface stays fixed-size with exact clear_seq across home-calm 
     assert checked == 7
 }
 
+test "plan approval on Home shows the visual canvas graph and concise summary instead of dumping stages and acceptance criteria" {
+    let f = samples.flow()
+    // Attach an acceptance criterion to verify it is NOT dumped as a "What to test" wall during plan approval.
+    f.missions.missions[0].mission.acceptance = [json.keep(data.Acceptance { id: "AC-1", stage_tag: "S1", text: "Every bed waters automatically", proof_signal: "Run morning timer" })]
+    let a = seat_of(f)
+    assert a.s.is_split() && a.s.picked == "mission-beds@1"
+
+    let words = a.says()
+    // Shows summary, stage/wave pills, and the synthesized Plan graph canvas card.
+    assert words.contains("2 stages") && words.contains("2 waves")
+    assert words.contains("First a hose for each bed")
+    assert words.contains("Plan graph")
+    // Does NOT dump individual stage rows or acceptance criteria wall by default.
+    assert !words.contains("What to test")
+    assert !words.contains("Lay the hoses")
+    assert !words.contains("Every bed waters automatically")
+    // Synthesized WebView canvas embeds an interactive clawban.diagram spec with stage nodes, wave groups, and edge.
+    let pages = a.s.pages.web()
+    assert pages.len() == 1
+    let html = a.s.pages.web_html(pages[0].slot)
+    assert html.contains("clawban.diagram") && html.contains("Lay the hoses") && html.contains("Set the timer") && html.contains("Wave 1") && html.contains("Wave 2")
+
+    // Expanding the opt-in Details fold reveals stages and criteria on demand.
+    let _ = a.does(.Turn { key: "plan-details-mission-beds@1" })
+    let expanded = a.says()
+    assert expanded.contains("Lay the hoses") && expanded.contains("Every bed waters automatically")
+
+    // When a mission has a published canvas, Home subscribes to it, renders it in the canvas card, and falls back to the graph on error.
+    let cid = base.TextId<base.of.Canvas> { text: "beds-plan" }
+    f.missions.missions[0].mission.canvas_id = .Some(cid.clone())
+    a.s.take_missions(samples.beds_board(), f.missions)
+    assert a.s.reads().contains(.Canvas { canvas: cid.clone(), minutes: 0 }) && a.s.reads().contains(.Board(samples.beds_board()))
+    let canvas_page = data.CanvasPage {
+        canvas: data.Canvas { id: cid.clone(), title: "Irrigation blueprint", updated_at: NOW, version: 2 }
+        html: "<h1>Irrigation</h1><div id='g'></div>"
+    }
+    a.s.take(.Canvas(canvas_page))
+    let with_canvas = a.says()
+    assert with_canvas.contains("Irrigation blueprint")
+    let pub_pages = a.s.pages.web()
+    assert pub_pages.len() == 1 && a.s.pages.web_html(pub_pages[0].slot).contains("<h1>Irrigation</h1>")
+
+    // Clicking Open on the plan canvas card navigates to the mission.
+    let open_outs = a.does(.PlanPage(screens.page.CardIn { key: "canvas:beds-plan", what: .Open }))
+    assert open_outs.len() == 1 && open_outs[0] is .Show(.Mission { board, mission }) && board == samples.beds_board() && mission == samples.id(0xE3)
+
+    // If a published canvas fails to load, Home gracefully falls back to the synthesized stage graph.
+    a.s.canvas_failed(cid, "Canvas not found")
+    let fallback_pages = a.s.pages.web()
+    assert fallback_pages.len() == 1 && a.s.pages.web_html(fallback_pages[0].slot).contains("clawban.diagram")
+}
+
+test "what_to_test scopes mission acceptance criteria to cards and Continue waves, not Questions or Amendments" {
+    let f = samples.flow()
+    let mid = samples.id<base.of.Mission>(0xE3)
+    f.missions.missions[0].mission.acceptance = [
+        json.keep(data.Acceptance { id: "AC-1", stage_tag: "S1", text: "Hoses reach every bed", proof_signal: "Check corners" })
+        json.keep(data.Acceptance { id: "AC-2", stage_tag: "S2", text: "Timer fires at 06:00", proof_signal: "Watch relay" })
+    ]
+    let a = seat_of(f)
+    let base_item = f.needs.items[0].clone()
+    let q_item = data.ActionItem { what: .Question { mission: mid, title: "Water the beds", question: data.Question { id: samples.id(0x88), question: "Which valve?" }, waiting: 1 }, ..base_item.clone() }
+    let amend_item = data.ActionItem { what: .Approve { mission: mid, title: "Water the beds", revision: 1, amendment: .Some(1) }, ..base_item.clone() }
+    let plan_item = data.ActionItem { what: .Approve { mission: mid, title: "Water the beds", revision: 1, amendment: .None }, ..base_item.clone() }
+    let sendback_item = data.ActionItem { what: .SendBack { mission: mid, title: "Water the beds", revision: 1 }, ..base_item.clone() }
+    let cont_item = data.ActionItem { what: .Continue { mission: mid, title: "Water the beds", wave: 2, stages: ["S2"] }, ..base_item.clone() }
+
+    assert a.s.what_to_test(q_item).is_empty()
+    assert a.s.what_to_test(amend_item).is_empty()
+    assert a.s.what_to_test(plan_item).is_empty()
+    assert a.s.what_to_test(sendback_item).is_empty()
+    let cont_checks = a.s.what_to_test(cont_item)
+    assert cont_checks.len() == 1 && cont_checks[0].text.contains("AC-2") && !cont_checks[0].text.contains("AC-1")
+}
+
 test "a mission mate or captain prompt shows on Home, answers inline via Agent.Answer, and navigates to its chat" {
     let (a, f) = (triage(), samples.flow())
     let mid: base.Id<base.of.Mission> = samples.id(0xE3)

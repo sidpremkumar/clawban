@@ -4,13 +4,13 @@ namespace screens.work
 /// One block of the half. The list draws only those in sight.
 @derive(Eq) enum Part {
     Try, Checks, Hooks, Stages(u32), Brief
-    Controls, Goal, Decided, Assumed, Changes, Text
+    Controls, Goal, Graph, Decided, Assumed, Changes, Text
     Pull(str), NoPull
 }
 
 fn part_key(part: Part) -> str {
     match part {
-        .Try => "try", .Checks => "checks", .Hooks => "hooks", .Stages(wave) => "wave-$wave", .Brief => "brief", .Controls => "controls", .Goal => "goal", .Decided => "decided", .Assumed => "assumed"
+        .Try => "try", .Checks => "checks", .Hooks => "hooks", .Stages(wave) => "wave-$wave", .Brief => "brief", .Controls => "controls", .Goal => "goal", .Graph => "graph", .Decided => "decided", .Assumed => "assumed"
         .Changes => "changes", .Text => "text", .Pull(url) => "pull-$url", .NoPull => "no-pull"
     }
 }
@@ -108,6 +108,7 @@ fn Work.all_parts(s: Work) -> Vec<Part> {
         .Changes => { for p in s.open_pulls() { if !out.contains(.Pull(p.url.clone())) { out.push(.Pull(p.url.clone())) } }; if out.is_empty() { out.push(.NoPull) } }
         .Plan => if s.open_mission() is .Some(row) {
             out.append_move([Part.Controls, .Goal])
+            if s.plan_canvas_key(row).is_some() { out.push(.Graph) }
             let last: u32 = 0
             for stage in row.stages { if stage.wave != last { last = stage.wave; if !out.contains(.Stages(last)) { out.push(.Stages(last)) } } }
             if !row.mission.decisions.is_empty() || !row.mission.questions.is_empty() { out.push(.Decided) }
@@ -146,6 +147,11 @@ priv fn draw_part(mut v: ui.View<In>, s: Work, part: Part, t: kit.Theme) {
     match part {
         .Controls => draw_controls(mut v, s, row, t)
         .Goal => section(mut v, "The goal", t) { mut v => v.text("goal", row.mission.goal, t.words(mut v, .Body, .Text)) }
+        .Graph => if s.plan_canvas_key(row) is .Some(pkey) {
+            v.scope("plan-canvas", { move what: screens.page.CardIn => In.PlanPage(move what) }) { mut v =>
+                screens.page.draw_card(mut v, "card", s.pages, pkey, t)
+            }
+        }
         .Stages(wave) => draw_wave(mut v, s, row, wave, t)
         .Decided => draw_decided(mut v, row, t)
         .Assumed => section(mut v, "Assumed, until you say otherwise", t) { mut v =>

@@ -362,6 +362,8 @@ impl shell.App<Win, Msg> for Mac {
         let look = a.palette()
         a.window.bridge.pages.dress(look, a.theme.scaled(1.0))
         a.window.inbox.screen.pages.dress(look, a.theme.scaled(1.0))
+        a.window.home.screen.pages.dress(look, a.theme.scaled(1.0))
+        a.window.work.screen.pages.dress(look, a.theme.scaled(1.0))
         a.window.missions.screen.room = size.h - kit.TOP_BAR
         a.window.lay_drawn(look, a.theme)
         if a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(a.window.chat_width(), a.theme, measure, stops) } else { a.window.chats.screen.want_pictures() }
@@ -378,13 +380,19 @@ impl shell.App<Win, Msg> for Mac {
         }
     }
 
-    fn pages(a: Self, win: Win) -> Vec<kit.WebPage> { if !(win is .Main) || !a.window.is_open { [] } else if a.window.side.on is .Bridge { a.window.bridge.pages.web() } else {
+    fn pages(a: Self, win: Win) -> Vec<kit.WebPage> { if !(win is .Main) || !a.window.is_open { [] } else if a.window.side.on is .Bridge { a.window.bridge.pages.web() } else if a.window.side.on is .Home {
+        let out = a.window.home.screen.pages.web()
+        if a.window.shows_drawn() { out.append_move(a.window.chats.pages.cards.web()) }
+        out
+    } else if a.window.side.on is .Work {
+        a.window.work.screen.pages.web()
+    } else {
         let out = a.window.pages()
         if a.window.shows_drawn() { out.append_move(a.window.chats.pages.cards.web()) }
         out
     } }
 
-    fn page_html(a: Self, _win: Win, slot: u32) -> str { if slot < INBOX_PAGES { a.window.bridge.pages.web_html(slot) } else if slot < CANVAS_SLOT { a.window.inbox.screen.pages.web_html(slot) } else if slot >= DRAWN_SLOT { a.window.chats.pages.cards.web_html(slot) } else { a.window.canvases.web_html(slot) } }
+    fn page_html(a: Self, _win: Win, slot: u32) -> str { if slot < INBOX_PAGES { a.window.bridge.pages.web_html(slot) } else if slot < CANVAS_SLOT { a.window.inbox.screen.pages.web_html(slot) } else if slot >= DRAWN_SLOT { a.window.chats.pages.cards.web_html(slot) } else if slot >= WORK_PAGES { a.window.work.screen.pages.web_html(slot) } else if slot >= HOME_PAGES { a.window.home.screen.pages.web_html(slot) } else { a.window.canvases.web_html(slot) } }
 
     fn cursor(a: Self, win: Win) -> shell.Cursor {
         if !(win is .Main) || !a.open || !a.window.is_front || a.window.sheets > 0 || a.window.command.bar.is_open() { return .Default }
