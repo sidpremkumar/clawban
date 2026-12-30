@@ -90,7 +90,7 @@ priv fn repo_file_candidates(raw: str) -> Option<(Repo, Vec<(str, str)>)> {
         for at in 3..limit {
             splits.push((std.text.join(decoded_rest[..at].to_vec(), "/"), std.text.join(rest[at..].to_vec(), "/")))
         }
-    } else if is_commit_sha(rest[0]) {
+    } else if data.is_hex_40(rest[0]) {
         splits.push((decoded_rest[0].clone(), std.text.join(rest[1..].to_vec(), "/")))
     } else {
         let limit = std.num.min(rest.len(), 1 + MAX_REF_SPLITS)
@@ -122,10 +122,6 @@ priv fn is_safe_segment(seg: str) -> bool {
         if b < 0x20 || b == 0x7f || b == '/' || b == '\\' { return false }
     }
     true
-}
-
-priv fn is_commit_sha(s: str) -> bool {
-    s.len() == 40 && std.bytes.of_str(s).all({ b => std.text.is_ascii_hexdigit(b) })
 }
 
 priv fn is_too_large(why: outside.Failed) -> bool {
