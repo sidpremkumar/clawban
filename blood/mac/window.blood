@@ -788,6 +788,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     if w.side.on is .Home && w.shows_home_graph() { draw_home_graph_over(w, t, mut v) }
     if w.side.on is .Workshop || w.tryit.has_sheet(w.workshop) { v.scope("workshop_over", { move what: screens.workshop.In => Msg.Workshop { what: move what } }) { mut v => screens.workshop.draw_over(mut v, "sheet", w.workshop.screen, t) } }
     draw_page_over(w, t, mut v)
+    if w.shows_work_page() { draw_work_over(w, t, mut v) }
     draw_canvases_over(w, t, mut v)
     draw_pulls_over(w, t, mut v)
     draw_queue_over(w, mut v, t)

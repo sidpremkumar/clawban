@@ -24,7 +24,7 @@ fn working() -> Rig {
 }
 priv fn Rig.orders_of(mut r: Rig) -> Vec<data.Command> { [one.1.clone() for one in r.commands()] }
 
-test "clicking a card on a board opens the full-pane Work-like view, Card details toggles beside it, and Back returns to the board" {
+test "clicking a card on a board opens the full-pane Work-like view with inline header chips, Notes tab, and Card actions, and Back returns to the board" {
     let r = working()
     let page = samples.board()
     page.board.id = samples.pier()
@@ -34,24 +34,30 @@ test "clicking a card on a board opens the full-pane Work-like view, Card detail
     let card_id = samples.id<base.of.Card>(30)
     assert r.says("Count the ropes") && !r.a.window.shows_board_task()
 
-    // Clicking the card on the board opens the full-pane Work-like view (with Chat + Result/Plan/Changes + Card details button).
+    // Clicking the card on the board opens the full-pane Work-like view (with Chat + Result/Notes/Changes, no Card details drawer button).
     r.a.window.cards.screen.outs.push(.Go(.Card(card_id)))
     r.hear(.Minute)
     assert r.a.window.side.on == .Board(samples.pier()) && r.a.window.shows_board_task()
-    assert r.a.window.reads.contains(.Card(card_id)) && r.says("Back to board") && r.says("Card details") && r.says("Result") && r.says("Plan") && r.says("Changes")
+    assert r.a.window.reads.contains(.Card(card_id)) && r.says("Back to board") && !r.says("Card details") && r.says("Result") && r.says("Notes") && r.says("Changes")
 
-    // Clicking Card details opens the Card inspector drawer beside the Work-like view.
+    // Delivering the CardPage brings inline header chips (Column, Priority, Due), editable title, Card actions menu, and Notes/Photos inline.
     let cpage = data.CardPage {
-        card: data.Card { id: card_id, board_id: samples.pier(), column_id: samples.id(8), created_at: samples.FLOW_NOW, updated_at: samples.FLOW_NOW, title: "Count the ropes", sort_order: json.Order {} }
+        card: data.Card { id: card_id, board_id: samples.pier(), column_id: samples.id(8), created_at: samples.FLOW_NOW, updated_at: samples.FLOW_NOW, title: "Count the ropes", notes: "Check every knot.", sort_order: json.Order {} }
         row: page.cards[0].clone()
     }
     r.brings(.Card(card_id), .Card(cpage))
-    r.press("Card details")
-    assert r.a.window.card.on == .Some(card_id) && r.says("Card: Count the ropes") && r.a.window.shows_board_task()
+    assert r.a.window.card.on.is_none() && r.says("Card title, Count the ropes") && r.says("On the quay") && r.says("Priority") && r.says("Due") && r.says("Card actions")
 
-    // Closing Card details keeps the Work-like view open; pressing Back returns to the board columns.
-    r.press("Close panel")
-    assert r.a.window.card.on.is_none() && r.a.window.shows_board_task()
+    // Clicking Card actions opens the overflow menu inline over the Work-like view.
+    r.press("Card actions")
+    assert r.says("Delete card")
+    r.presses_key(.Escape)
+
+    // Switching to Notes shows editable notes and photos inline without opening a separate drawer.
+    r.press("Notes")
+    assert r.says("Edit notes") && r.says("Add photo…") && r.a.window.card.on.is_none()
+
+    // Pressing Back returns to the board columns.
     r.press("Back to board")
     assert !r.a.window.shows_board_task() && r.a.window.has_cards() && r.says("On the quay") && !r.a.window.reads.contains(.Card(card_id))
 }

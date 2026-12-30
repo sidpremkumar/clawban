@@ -14,7 +14,10 @@ fn Window.ask_folder(mut w: Window, whom: FolderFor) {
 fn Window.took_folder(mut w: Window, path: str) {
     let whom = std.mem.replace(mut w.folder_for, .None)
     match whom {
-        .Some(.Card(card)) => w.card.screen.picked(card, path)
+        .Some(.Card(card)) => {
+            w.card.screen.picked(card, path)
+            w.work.screen.card_ui.picked(card, path)
+        }
         .Some(.Session) => for s in mut w.making.session { s.picked(path) }
         .Some(.NewBoard) => for f in mut w.making.form { f.chose_folder(path) }
         .Some(.Board) => for s in mut w.board_prefs.open { s.chose_folder(path) }

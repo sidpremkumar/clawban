@@ -22,21 +22,35 @@ priv const GUESS: f32 = 44.0
 /// Where the window goes.
 @derive(Eq) pub enum Place { Card(base.Id<base.of.Card>), Chat(base.Id<base.of.Card>), Mission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }, Captain(base.Id<base.of.Board>), Page { url: str } }
 
-pub enum Out { Do { n: u64, command: data.Command }, Show(Place), Say { text: str }, Try(TrialAct), Back, Close, ToggleDetails(base.Id<base.of.Card>) }
+pub enum Out {
+    Do { n: u64, command: data.Command }
+    Show(Place)
+    Say { text: str }
+    Try(TrialAct)
+    Back
+    Close
+    Copy { text: str }
+    Reveal { path: str }
+    Picture { path: str }
+    DropPicture { path: str }
+}
 
 pub enum In {
     List { what: kit.ScrollIn }, Talk { what: kit.ScrollIn }, Detail { what: kit.ScrollIn }
     Layer { what: kit.LayerIn }, Filter { what: kit.MenuIn }
     Mode { pick: kit.Pick }, Tab { pick: kit.Pick }, Half { pick: kit.Pick }
-    Open(Subject), Back, Close, ToggleDetails, Show(Place)
+    Open(Subject), Back, Close, Show(Place)
     Turn { key: str }
     HandsOff
+    CopyProof, ProofCopied { turn: u64 }, OpenProof { path: str }
+    Picture { path: str, image: Option<ui.ImageId>, w: f32, h: f32 }
     Words { what: kit.FieldIn }, Say, Stray { ask: str, how: Stray }
     Form { key: str, ask: str, what: kit.FormIn }
     /// `seen` is what the button stood under: the plan's revision, or the number of the change.
     Do { act: Act, seen: Option<u32> = .None }
     Try { act: TrialAct }
     Board { what: screens.board.In }
+    Card { what: screens.card.In }
     PlanPage(screens.page.CardIn)
 }
 
@@ -62,12 +76,12 @@ pub struct Work {
     pub back_label: str = "Back to Work"
     /// Optional label override for the open-in-full button on an open task page.
     pub open_label: str = ""
-    /// When `.Some(open)`, shows a "Card details" toggle button in the task header and lets Card details take Escape first.
-    pub details_on: Option<bool> = .None
     /// When true, shows a Close panel (`×`) button at the right end of the task header (used in Home's right panel).
     pub can_close: bool = false
     /// The columns of `shown_board`, with the same screen as on the board itself, so that a drag there and here is the same.
     pub columns: screens.board.Screen
+    /// Embedded card-editing screen (header chips, editable title, `⋯` menu, Notes/Photos tab, and Start/Failure controls).
+    pub card_ui: screens.card.Screen
     /// Plan canvas / synthesized plan-graph WebViews shown on the open mission's Plan tab.
     pub pages: screens.page.Cards
     window: f32 = 1280.0
@@ -86,6 +100,15 @@ pub struct Work {
     hooks: Option<data.EffectiveHooks> = .None
     chat: Option<data.ChatPage> = .None
     pulls: Vec<data.PullPage> = []
+    /// Cached PR screenshots loaded via `data.Read.PullPhotos` for the open Result tab.
+    pull_photos: Vec<data.PullPhotosPage> = []
+    /// Decoded local thumbnail textures for visual checkpoints and PR proof screenshots.
+    proof_thumbs: Vec<(str, Option<(ui.ImageId, f32, f32)>)> = []
+    proof_copied: kit.Copied<base.Id<base.of.Card>> = kit.Copied.new<base.Id<base.of.Card>>()
+    /// Monotonic revision passed into `card_ui.show` whenever card or board data refreshes.
+    card_ui_rev: u64 = 0
+    card_theme_rev: u64 = 0
+    card_theme: kit.Theme
     /// The pull requests that couldn't be read, and why.
     unread: Vec<(str, str)> = []
     now: base.Moment = base.Moment { ms: 0 }
@@ -104,9 +127,11 @@ pub struct Work {
     sent: screens.sent.Sent = screens.sent.Sent.new()
 }
 
-pub fn Work.new(at: ui.Id, over: ui.Id, site: screens.board.Site, page_slot: u32 = 1_250_000) -> Work {
-    let columns = screens.board.Screen.new(at.child("columns").child("all"), at.child("bar").child("all"), over, site)
-    Work { at, columns, pages: screens.page.Cards.new(page_slot), list: kit.Scroll.new([]), talk: kit.Scroll.new([]), detail: kit.Scroll.new([]) }
+pub fn Work.new(at: ui.Id, over: ui.Id, site: screens.board.Site, page_slot: u32 = 1_250_000, card_slot: u32 = 700_010) -> Work {
+    let columns = screens.board.Screen.new(at.child("columns").child("all"), at.child("bar").child("all"), over.child("columns").child("all"), site)
+    let card_ui = screens.card.Screen.new(at, over.child("card-over").child("all"), card_slot)
+    card_ui.embedded = true
+    Work { at, columns, card_ui, card_theme: site.theme.clone(), pages: screens.page.Cards.new(page_slot), list: kit.Scroll.new([]), talk: kit.Scroll.new([]), detail: kit.Scroll.new([]) }
 }
 
 // What it reads.
@@ -163,7 +188,12 @@ priv fn Work.append_open_reads(s: Work, mut out: Vec<data.Read>) {
         if s.tab == .Plan && s.open_mission() is .Some(row) && s.plan_pages.wanted_canvas(row) is .Some(cid) { push_read(mut out, .Canvas { canvas: cid, minutes: 0 }) }
     }
     if s.thread() is .Some(thread) { push_read(mut out, .Chat { thread, most: MOST_TALK, before: .None }) }
-    if s.open.is_some() && s.tab != .Plan { for url in s.pull_urls() { push_read(mut out, .Pull(url.clone())) } }
+    if s.open.is_some() && s.tab != .Plan {
+        for url in s.pull_urls() {
+            push_read(mut out, .Pull(url.clone()))
+            if s.tab == .Result && base.is_web(url) { push_read(mut out, .PullPhotos(url.clone())) }
+        }
+    }
 }
 
 /// The thread of the open card's agent, if its chat can be read.
@@ -207,14 +237,33 @@ pub fn Work.take(mut s: Work, read: data.Read, page: data.Page, revision: u64) {
             s.sent.news()
         }
         .Own(.Hooks(eff)) => {
-            if !(read is .Hooks { card: .Some(cid), .. } && s.open == .Some(.Card(cid))) { return }
+            let .Hooks { card: .Some(cid), .. } = read else { return }
+            if s.open != .Some(.Card(cid)) { return }
             s.hooks = .Some(eff.clone())
+            s.card_ui.hooks = .Some((cid, eff.clone()))
         }
-        .Chat(it) => { if s.thread() != .Some(it.thread.id.clone()) || read is .Chat { before: .Some(_), .. } { return }; s.chat = .Some(it.clone()) }
+        .Settings(all) => {
+            s.card_ui.knows(all)
+            return
+        }
+        .Chat(it) => {
+            if s.thread() != .Some(it.thread.id.clone()) || read is .Chat { before: .Some(_), .. } { return }
+            s.chat = .Some(it.clone())
+            s.card_ui.take_chat_page(it)
+        }
         .Pull(it) => {
             s.pulls.retain({ one => one.pull.url != it.pull.url })
             s.unread.retain({ one => one.0 != it.pull.url })
             s.pulls.push(it.clone())
+        }
+        .Own(.PullPhotos(photos)) => {
+            let key = data.pull_key(photos.url)
+            if s.pull_photos.find({ one => data.pull_key(one.url) == key }) == .Some(photos.clone()) { return }
+            s.pull_photos.retain({ one => data.pull_key(one.url) != key })
+            s.pull_photos.push(photos.clone())
+            s.card_ui.take_pull_photos(photos)
+            s.sync_proof_thumbs()
+            return
         }
         .Canvas(cp) => {
             s.plan_pages.take(mut s.pages, cp)
@@ -223,6 +272,8 @@ pub fn Work.take(mut s: Work, read: data.Read, page: data.Page, revision: u64) {
         }
         _ => return
     }
+    s.sync_card_ui()
+    s.sync_proof_thumbs()
     s.relist()
 }
 
@@ -239,15 +290,54 @@ pub fn Work.misses(mut s: Work, read: data.Read, why: str) {
     s.relist()
 }
 
+/// Updates embedded card theme/colors/timezone and keeps `card_ui` synchronized with the active card and board page.
+pub fn Work.sync_card_context(mut s: Work, now: base.Moment, zone: base.Span, theme: kit.Theme, theme_rev: u64, colors: Vec<(base.Id<base.of.Column>, kit.Srgb)>) {
+    s.card_ui.now = now
+    s.card_ui.zone = zone
+    s.card_ui.at = s.at
+    s.card_ui.colors = colors.clone()
+    if s.card_theme_rev != theme_rev {
+        s.card_theme_rev = theme_rev
+        s.card_theme = theme.clone()
+        if s.card_ui.card().is_some() { s.card_ui.dress(theme) }
+    }
+    s.sync_card_ui()
+}
+
+/// Synchronizes the embedded `screens.card.Screen` with the open card and its board page.
+fn Work.sync_card_ui(mut s: Work) {
+    s.card_ui.at = s.at
+    s.card_ui.now = s.now
+    s.card_ui.set_room(std.num.max(s.detail_wide() - 2.0 * INSIDE, 160.0))
+    let .Some(.Card(id)) = s.open else {
+        s.card_ui.close(false)
+        return
+    }
+    let .Some(page) = s.card else { return }
+    if page.card.id != id { return }
+    let .Some(bi) = s.read_at(page.card.board_id) else { return }
+    let board = s.reads_of[bi].page.clone()
+    s.card_ui_rev += 1
+    let mut_cmds = ui.Cmds.new<screens.card.In>()
+    s.card_ui.show(page, board, s.card_ui_rev, s.card_theme.clone(), mut mut_cmds)
+    for pp in s.pull_photos { s.card_ui.take_pull_photos(pp) }
+    if s.chat is .Some(cp) { s.card_ui.take_chat_page(cp) }
+}
+
 pub fn Work.look(mut s: Work, now: base.Moment) {
     let was = s.now
     s.now = now
+    s.card_ui.now = now
     // What a coordinator holds comes back to the user by the clock alone.
     if was.ms / 60_000 != now.ms / 60_000 { s.relist() }
 }
 
 /// The width of the window, and the room Work has in it.
-pub fn Work.sized(mut s: Work, window: f32, room: f32) { s.window = window; s.width = room }
+pub fn Work.sized(mut s: Work, window: f32, room: f32) {
+    s.window = window
+    s.width = room
+    s.card_ui.set_room(std.num.max(s.detail_wide() - 2.0 * INSIDE, 160.0))
+}
 fn Work.is_split(s: Work) -> bool { s.window >= s.split_at }
 /// The words of the draft of another task aren't among them: each keeps its own.
 pub fn Work.unsent(s: Work) -> str { s.sent.written() }
@@ -332,26 +422,31 @@ fn Work.open_pulls(s: Work) -> Vec<data.Pull> {
 /// Opens the page of a task or a mission.
 pub fn Work.opens(mut s: Work, subject: Subject) {
     if s.open == .Some(subject) { return }
+    s.card_ui.close(false)
     s.open = .Some(subject)
     s.card = .None
     s.hooks = .None
     s.chat = .None
     s.hands_off = .None
     s.is_talk = true
+    s.turned.retain({ key => !key.starts_with("checks") && !key.starts_with("proof") })
     s.tab = if subject is .Mission { mission, .. } && s.mission_of(mission) is .Some(row) && !(row.mission.phase is .Checks | .Done) { .Plan } else { .Result }
     s.talk = kit.Scroll.new([])
     s.talk_lines = []
     s.new_detail()
+    s.sync_proof_thumbs()
     s.relist()
 }
 
 /// Resets Work to its default landing state: closes any open task or mission, returns to List mode, and clears the project filter.
 pub fn Work.land(mut s: Work) {
+    s.card_ui.close(false)
     s.open = .None
     s.mode = .List
     s.project = .None
     s.layers = kit.Layers.new()
     s.list.to(0.0)
+    s.sync_proof_thumbs()
     s.sync_plan_pages()
     s.relist()
 }
@@ -366,7 +461,7 @@ fn In.relists(input: In) -> bool {
         .Form { what, .. } => !(what is .Words { .. })
         // `opens` does it, and a tab has parts of its own only.
         .Open(_) | .Tab { .. } => false
-        .Filter { .. } | .Layer { .. } | .List { .. } | .Talk { .. } | .Detail { .. } | .Half { .. } | .Close | .ToggleDetails | .Show(_) | .Words { .. } | .Say | .Try { .. } | .Board { .. } | .PlanPage(_) => false
+        .Filter { .. } | .Layer { .. } | .List { .. } | .Talk { .. } | .Detail { .. } | .Half { .. } | .Close | .Show(_) | .CopyProof | .ProofCopied { .. } | .OpenProof { .. } | .Picture { .. } | .Words { .. } | .Say | .Try { .. } | .Board { .. } | .Card { .. } | .PlanPage(_) => false
     }
 }
 
@@ -394,15 +489,22 @@ pub fn Work.on(mut s: Work, move input: In, mut cmds: ui.Cmds<In>) {
             if pick.focus is .Some(id) { cmds.focus(id) }
             s.tab = match pick.ix { 0 => .Result, 1 => .Plan, _ => .Changes }
             s.new_detail()
+            s.sync_proof_thumbs()
             s.repart()
         }
         .Half { pick } => { if pick.focus is .Some(id) { cmds.focus(id) }; s.is_talk = pick.ix == 0 }
         .Open(subject) => s.opens(subject)
-        .Back => { s.open = .None; s.sync_plan_pages(); s.outs.push(.Back) }
-        .Close => { s.open = .None; s.sync_plan_pages(); s.outs.push(.Close) }
-        .ToggleDetails => if s.open is .Some(.Card(id)) { s.outs.push(.ToggleDetails(id)) }
+        .Back => { s.card_ui.close(false); s.open = .None; s.sync_proof_thumbs(); s.sync_plan_pages(); s.outs.push(.Back) }
+        .Close => { s.card_ui.close(false); s.open = .None; s.sync_proof_thumbs(); s.sync_plan_pages(); s.outs.push(.Close) }
         .Show(place) => if !(place is .Page { url }) || (place is .Page { url } && base.is_web(url)) { s.outs.push(.Show(place.clone())) }
-        .Turn { key } => if s.turned.contains(key) { s.turned.retain({ one => one != key }) } else { s.turned.push(key.clone()) }
+        .Turn { key } => {
+            if s.turned.contains(key) { s.turned.retain({ one => one != key }) } else { s.turned.push(key.clone()) }
+            if key.starts_with("proof-photos-") { s.sync_proof_thumbs() }
+        }
+        .CopyProof => s.copy_proof_table(mut cmds)
+        .ProofCopied { turn } => s.proof_copied.ends(turn)
+        .OpenProof { path } => s.open_proof_artifact(path)
+        .Picture { path, image, w, h } => s.pictured(path, image, w, h)
         .HandsOff => if s.open_card() is .Some(row) {
             let on = !(s.hands_off ?? row.hands_off)
             if s.asks("hands-${row.id.text()}", .Card(.SetHandsOff { card: row.id, on })) { s.hands_off = .Some(on) }
@@ -414,6 +516,7 @@ pub fn Work.on(mut s: Work, move input: In, mut cmds: ui.Cmds<In>) {
         .Do { act, seen } => s.does(act, seen)
         .Try { act } => s.outs.push(.Try(act))
         .Board { what } => kit.hand_on(mut cmds, { move what => In.Board { what: move what } }) { mut asked => s.columns.on(what.clone(), mut asked) }
+        .Card { what } => kit.hand_on(mut cmds, { move what => In.Card { what: move what } }) { mut asked => s.card_ui.on(what.clone(), mut asked) }
         .PlanPage(card_in) => {
             if card_in.what is .Open {
                 if s.open is .Some(.Mission { board, mission }) { s.outs.push(.Show(.Mission { board, mission })) }
@@ -489,6 +592,7 @@ pub fn Work.measured<Msg>(mut s: Work, w: ui.Scene<Msg>, now_ns: u64) -> bool {
     if s.open.is_some() {
         if s.talk.measured(w, halves.child("talk").child("list")) { again = true }
         if s.detail.measured(w, halves.child("detail").child("list")) { again = true }
+        if s.card_ui.measured(w, now_ns) { again = true }
         return again
     }
     if s.mode == .Columns { return s.columns.measured(w, now_ns) || again }

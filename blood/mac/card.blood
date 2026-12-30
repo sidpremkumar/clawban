@@ -130,7 +130,7 @@ priv fn Mac.heed_pages(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
 }
 
 /// The board page for the open card details drawer: the active board's page, or the Still Going board's page on Home.
-priv fn Window.card_board_page(w: Window, card: base.Id<base.of.Card>) -> Option<(data.BoardPage, u64)> {
+fn Window.card_board_page(w: Window, card: base.Id<base.of.Card>) -> Option<(data.BoardPage, u64)> {
     if w.page is .Some(bp) { return .Some(bp.clone()) }
     if w.shows_home_task() && w.home.screen.picked_going is .Some(bid) && w.home.graph.board_page(bid) is .Some(bp) {
         if bp.cards.any({ c => c.id == card }) || w.card.page_of(card) is .Some((cp, _)) && cp.card.board_id == bid {
@@ -161,7 +161,7 @@ priv fn Mac.deletes(mut a: Mac, yes: bool, mut cmds: ui.Cmds<Msg>) {
 }
 
 /// Once, however often it is asked for before the answer is there.
-priv fn CardHere.wants(mut c: CardHere, read: data.Read) { if !c.asks.contains(read) { c.asks.push(read.clone()) } }
+fn CardHere.wants(mut c: CardHere, read: data.Read) { if !c.asks.contains(read) { c.asks.push(read.clone()) } }
 
 fn Window.heed_page(mut w: Window, out: screens.card.Out) {
     match out {
@@ -224,7 +224,7 @@ fn Window.heed_page(mut w: Window, out: screens.card.Out) {
     }
 }
 
-priv fn CardHere.page_of(c: CardHere, card: base.Id<base.of.Card>) -> Option<(data.CardPage, u64)> {
+fn CardHere.page_of(c: CardHere, card: base.Id<base.of.Card>) -> Option<(data.CardPage, u64)> {
     if c.page is .Some(page) && page.0.card.id == card { return .Some(page.clone()) }
     c.known.find({ it => it.0.card.id == card })
 }
@@ -235,7 +235,7 @@ fn Window.wants_sheet(mut w: Window, which: screens.card.SheetFor, card: base.Id
     w.card.sheet = .Some((which, card))
 }
 
-priv fn Mac.open_sheet(mut a: Mac, which: screens.card.SheetFor, card: base.Id<base.of.Card>, mut cmds: ui.Cmds<Msg>) {
+fn Mac.open_sheet(mut a: Mac, which: screens.card.SheetFor, card: base.Id<base.of.Card>, mut cmds: ui.Cmds<Msg>) {
     let (.Some((page, _)), .Some((board, _))) = (a.window.card.page_of(card), a.window.card_board_page(card)) else { return }
     if page.card.board_id != board.board.id { return }
     a.ask_sheets(mut cmds) { mut s, mut asked => s.open(which, page, board, mut asked) }
@@ -283,7 +283,10 @@ fn Mac.card_came(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
         _ => return
     }
     if came is .Page { it } {
-        if it.page is .Settings(all) { a.window.card.screen.knows(all) }
+        if it.page is .Settings(all) {
+            a.window.card.screen.knows(all)
+            a.window.work.screen.card_ui.knows(all)
+        }
         if it.page is .Own(.Hooks(all)) && it.read is .Hooks { card: .Some(card), .. } { a.window.card.screen.hooks = .Some((card, all.clone())) }
         if it.page is .Own(.PullPhotos(photos)) {
             a.window.card.pull_photos.retain { had => data.pull_key(had.url) != data.pull_key(photos.url) }
@@ -314,7 +317,11 @@ fn Mac.card_came(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
     match read {
         .Sources(.Labels { folder }) => a.ask_sheets(mut cmds) { mut s, mut asked => s.labels_came(folder, if page is .Some(.Named(all)) { .Ok(all.clone()) } else { .Err(why.clone()) }, mut asked) }
         .Sources(.Threads { .. }) => a.window.card.sheets.threads_came(if page is .Some(.Threads(all)) { .Ok(all.clone()) } else { .Err(why.clone()) })
-        .Sources(source) => a.window.card.screen.heard(source, if page is .Some(.Named(all)) { .Ok(all.clone()) } else { .Err(why.clone()) })
+        .Sources(source) => {
+            let res: Result<Vec<data.Named>, str> = if page is .Some(.Named(all)) { .Ok(all.clone()) } else { .Err(why.clone()) }
+            a.window.card.screen.heard(source, res)
+            a.window.work.screen.card_ui.heard(source, res)
+        }
         .SearchIssues(words) => a.window.card.sheets.issues_came(words, if page is .Some(.Issues(all)) { .Ok(all.clone()) } else { .Err(why.clone()) })
         .IssueAt(name) => a.ask_sheets(mut cmds) { mut s, mut asked => s.issue_came(name, if page is .Some(.Own(.IssueAt(one))) { .Ok(one.clone()) } else { .Err(why.clone()) }, mut asked) }
         _ => ()
@@ -368,6 +375,7 @@ fn Mac.show_page(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
 /// The app is about to go, or its window. What was typed is on its way to the engine, and the boxes are let go of.
 fn Window.leaves_card(mut w: Window) {
     w.card.screen.close(false)
+    w.work.screen.card_ui.close(false)
     w.card.seen = .None
 }
 

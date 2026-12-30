@@ -80,7 +80,7 @@ priv fn draw_crumbs(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
 }
 
 fn Screen.column(s: Screen, k: Known) -> Option<data.Column> { k.columns.find({ one => one.id == k.card.column_id }) }
-priv fn Screen.color_of(s: Screen, column: base.Id<base.of.Column>, t: kit.Theme) -> ui.Color {
+fn Screen.color_of(s: Screen, column: base.Id<base.of.Column>, t: kit.Theme) -> ui.Color {
     for (id, color) in s.colors { if id == column { return color.color() } }
     t.color(.TextFaint)
 }
@@ -193,7 +193,7 @@ priv fn draw_who(mut v: ui.View<In>, link: data.IssueLink, t: kit.Theme) {
 }
 
 /// Where its agent runs: the pane and since when nothing is new of it, or the branch and for how long it works.
-priv fn draw_runtime(mut v: ui.View<In>, s: Screen, agent: data.Agent, t: kit.Theme) {
+fn draw_runtime(mut v: ui.View<In>, s: Screen, agent: data.Agent, t: kit.Theme) {
     let since: Option<str> = if agent.updated_at is .Some(at) { .Some(s.now.since(at).ago()) } else { .None }
     if agent.rex is .Some(kept) {
         let pane: data.RexPane = kept.value.clone()
@@ -233,7 +233,7 @@ fn checked(text: str) -> str {
     out
 }
 
-priv fn draw_read_notes(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+fn draw_read_notes(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     let wide = std.num.max(s.room - 12.0, 120.0)
     let laid = kit.text.lay_message(kit.text.parse_blocks(checked(s.notes.text)), wide, t.zoom.factor(), kit.text.LinkIndex {}, { words, font => v.measure_text(words, font) })
     let links: Vec<str> = laid.links.clone()

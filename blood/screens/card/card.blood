@@ -59,7 +59,7 @@ pub enum Out {
 @derive(Copy, Eq, Show) pub enum Under { Column, Priority, More, Due, Place, Persona, Model, Thinking }
 
 pub enum In {
-    Close, OpenIssue, ShowParent, EditTitle, Fold, ClearDue
+    Close, OpenIssue, ShowParent, EditTitle, Fold, ClearDue, ToggleChips
     /// The thread of the deckhand's run at that place among the card's.
     OpenRun { ix: u64 }
     /// What was done in a native box, and that Tab came to it: `at` is 0 for the notes, 1 for an agent's extra instructions and 2 for the title.
@@ -154,6 +154,10 @@ pub struct Screen {
     /// The colours of the board's columns, as the board has them.
     pub colors: Vec<(base.Id<base.of.Column>, kit.Srgb)> = []
     pub outs: Vec<Out> = []
+    /// When true, this screen is embedded inside `screens.work` (no own scroll list, notes open by default, no focus steal on show).
+    pub embedded: bool = false
+    /// When true on narrow embedded widths, secondary header chips expand onto a second row.
+    chips_more: bool = false
     /// The lifecycle hooks of a card, as the engine reads them.
     pub hooks: Option<(base.Id<base.of.Card>, data.EffectiveHooks)> = .None
     known: Option<Known> = .None
@@ -272,7 +276,7 @@ pub fn Screen.show(mut s: Screen, page: data.CardPage, board: data.BoardPage, re
         s.takes_up(k)
         s.dress(t)
         s.list = kit.Scroll.new([GUESS; 7])
-        cmds.focus(s.first(k))
+        if s.embedded { s.notes_open = true } else { cmds.focus(s.first(k)) }
         let lost: Vec<Lost> = [it.clone() for it in s.lost if it.one.card == page.card.id]
         s.lost.retain({ it => it.one.card != page.card.id })
         for it in lost {
@@ -349,6 +353,7 @@ pub fn Screen.close(mut s: Screen, gone: bool) {
     s.order_photos()
     s.notes_open = false
     s.notes_edit = false
+    s.chips_more = false
     s.typed = false
     s.trouble = .None
     s.layers = kit.Layers.new()
@@ -445,14 +450,25 @@ fn Trouble.words(t: Trouble) -> str {
     if t.about == .Words { "Not saved: ${t.why}" } else if t.unsure { "${t.why} It may have happened all the same: look before you try again." } else { t.why.clone() }
 }
 
+/// Sets the available logical width for embedded rendering (rendered Markdown notes and photos gallery).
+pub fn Screen.set_room(mut s: Screen, wide: f32) {
+    if wide > 0.0 { s.room = wide }
+}
+
+/// True while a card dropdown, calendar, or model picker popover is open.
+pub fn Screen.has_open_layer(s: Screen) -> bool { s.layers.open.len() > 0 }
+
 /// Takes from a layout what it goes by. The main loop calls it after each, and for true lays out again; `next_due` is for a tooltip.
 pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> bool {
     s.drop_unseen(w)
-    let again = s.list.measured(w, s.at.child("page"))
-    if s.pulls.measured(w, s.part("pulls")) { again = true }
-    if w.slab.v.decl.find(s.part("agent")) is .Some(node) {
-        let wide = w.slab.laid.target[node.to_u64()].w
-        if wide != s.room { s.room = wide; again = true }
+    let again = false
+    if !s.embedded {
+        again = s.list.measured(w, s.at.child("page"))
+        if s.pulls.measured(w, s.part("pulls")) { again = true }
+        if w.slab.v.decl.find(s.part("agent")) is .Some(node) {
+            let wide = w.slab.laid.target[node.to_u64()].w
+            if wide != s.room { s.room = wide; again = true }
+        }
     }
     if s.layers.open.len() > 0 && s.under is .Model && s.combo.measured(w) { again = true }
     s.layers.measured(w, now_ns) || again
@@ -485,7 +501,10 @@ priv fn Screen.ends_title(mut s: Screen) {
     s.title_was = .None
 }
 
-fn Screen.title_id(s: Screen) -> ui.Id { kit.composer.stop_id(s.part("head").child("title"), "field") }
+fn Screen.title_id(s: Screen) -> ui.Id {
+    if s.embedded { kit.composer.stop_id(s.at.child("top").child("words").child("card-title").child("title"), "field") }
+    else { kit.composer.stop_id(s.part("head").child("title"), "field") }
+}
 
 /// Return and Escape are done with it, as in a field of one line.
 priv fn Screen.on_title(mut s: Screen, heard: kit.composer.Heard, mut cmds: ui.Cmds<In>) {
@@ -493,7 +512,8 @@ priv fn Screen.on_title(mut s: Screen, heard: kit.composer.Heard, mut cmds: ui.C
     match heard {
         .Return | .Submit | .Steer | .Escape => {
             s.ends_title()
-            return cmds.focus(s.part("head").child("title").child("press"))
+            let back = if s.embedded { s.at.child("top").child("words").child("card-title").child("title").child("press") } else { s.part("head").child("title").child("press") }
+            return cmds.focus(back)
         }
         .NewLine | .Up | .Down | .Tab | .Files { .. } => return
         .Paste { text } => s.title.insert(base.one_line(text))
@@ -592,6 +612,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             s.save()
             s.sets_due(k, .None)
         }
+        .ToggleChips => s.chips_more = !s.chips_more
         .Under { which, what } => {
             s.layers.on(what, mut cmds)
             if what is .Open { .. } {

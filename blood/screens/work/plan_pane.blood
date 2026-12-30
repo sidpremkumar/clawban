@@ -3,14 +3,14 @@ namespace screens.work
 
 /// One block of the half. The list draws only those in sight.
 @derive(Eq) enum Part {
-    Try, Checks, Hooks, Stages(u32), Brief
+    Try, Proof, Checks, Hooks, Stages(u32), Brief
     Controls, Goal, Graph, Decided, Assumed, Changes, Text
     Pull(str), NoPull
 }
 
 fn part_key(part: Part) -> str {
     match part {
-        .Try => "try", .Checks => "checks", .Hooks => "hooks", .Stages(wave) => "wave-$wave", .Brief => "brief", .Controls => "controls", .Goal => "goal", .Graph => "graph", .Decided => "decided", .Assumed => "assumed"
+        .Try => "try", .Proof => "proof", .Checks => "checks", .Hooks => "hooks", .Stages(wave) => "wave-$wave", .Brief => "brief", .Controls => "controls", .Goal => "goal", .Graph => "graph", .Decided => "decided", .Assumed => "assumed"
         .Changes => "changes", .Text => "text", .Pull(url) => "pull-$url", .NoPull => "no-pull"
     }
 }
@@ -20,7 +20,7 @@ fn part_key(part: Part) -> str {
 fn Proof.word(p: Proof) -> str { match p { .Passed => "passed", .Failed => "failed", .TimedOut => "timed out", .Running => "running", .NotTested => "not tested" } }
 fn Proof.look(p: Proof) -> (str, kit.Tone) { match p { .Passed => ("checkmark.circle", .Green), .Failed => ("xmark.circle", .Red), .TimedOut => ("clock.badge.exclamationmark", .Amber), .Running => ("clock", .Amber), .NotTested => ("circle.dashed", .TextFaint) } }
 
-struct Tested { name: str, proof: Proof, note: str }
+struct Tested { name: str, proof: Proof, note: str, url: Option<str> = .None }
 
 pub fn proof_of(checks: data.PrChecks) -> Proof { match checks { .Passing => .Passed, .Failing => .Failed, .Pending => .Running, .None | .Unknown => .NotTested } }
 
@@ -31,23 +31,6 @@ fn proof_of_criterion(one: data.Acceptance) -> Proof { match one.status { .Passi
 fn Work.stage_of(s: Work, id: base.Id<base.of.Card>) -> Option<(data.MissionRow, str)> {
     for one in s.missions { for row in one.page.missions { for stage in row.stages { if stage.stage.card_id == .Some(id) { return .Some((row.clone(), stage.tag.clone())) } } } }
     .None
-}
-
-/// All that was checked, or should be.
-fn Work.tested(s: Work) -> Vec<Tested> {
-    let out: Vec<Tested> = []
-    for p in s.open_pulls() {
-        let read = s.pulls.find({ one => one.pull.url == p.url })
-        if read is .Some(page) && !page.checks.is_empty() {
-            for check in page.checks { out.push(Tested { name: check.name.clone(), proof: match check.end { .Passed => .Passed, .Failed => .Failed, .Pending => .Running, .Skipped => .NotTested }, note: check.note.clone() ?? "Pull request #${p.number}" }) }
-        } else { out.push(Tested { name: "Checks of pull request #${p.number}", proof: proof_of(p.checks), note: screens.pulls.title_of(p) }) }
-    }
-    let (row, tag): (Option<data.MissionRow>, str) = if s.open_mission() is .Some(row) { (.Some(row), "") } else if s.open is .Some(.Card(id)) && s.stage_of(id) is .Some((row, tag)) { (.Some(row), tag) } else { (.None, "") }
-    if row is .Some(it) {
-        for one in it.mission.acceptance { if one.value.status != .Superseded && (tag == "" || one.value.stage_tag == tag) { out.push(Tested { name: "${one.value.id} ${one.value.text}", proof: proof_of_criterion(one.value), note: one.value.evidence.clone() ?? one.value.proof_signal.clone() }) } }
-        if tag == "" { for one in it.mission.checks { out.push(Tested { name: if one.value.kind is .Performance { "Closing check: performance" } else { "Closing check: bugs" }, proof: match one.value.state { .Pending => .NotTested, .Running => .Running, .Passed => .Passed, .Failed => if one.value.timed_out == .Some(true) { .TimedOut } else { .Failed } }, note: one.value.summary.clone() }) } }
-    }
-    out
 }
 
 fn next_stages(row: data.MissionRow) -> Option<(u32, Vec<str>)> {
@@ -102,7 +85,9 @@ fn Work.all_parts(s: Work) -> Vec<Part> {
     let has_hooks = if s.active_hooks() is .Some(eff) { eff.has_active() || eff.repo_error.is_some() } else { false }
     match s.tab {
         .Result => {
-            out.append_move([Part.Try, .Checks])
+            out.push(.Try)
+            if s.has_proof_section() { out.push(.Proof) }
+            out.push(.Checks)
             if has_hooks { out.push(.Hooks) }
         }
         .Changes => { for p in s.open_pulls() { if !out.contains(.Pull(p.url.clone())) { out.push(.Pull(p.url.clone())) } }; if out.is_empty() { out.push(.NoPull) } }
@@ -127,7 +112,8 @@ fn draw_detail(mut v: ui.View<In>, s: Work, t: kit.Theme) {
     v.col("detail", ui.Box { w: kit.pt(s.detail_wide()), h: .Fill }) { mut v =>
         v.describe(0, "Details")
         v.row("tabs", ui.Box { pad: ui.Insets { left: INSIDE, right: INSIDE, top: INSIDE, bottom: 6.0 } }) { mut v =>
-            kit.segmented(mut v, "tab", "What shows", ["Result", "Plan", "Changes"], match s.tab { .Result => 0, .Plan => 1, .Changes => 2 }, t, { pick => In.Tab { pick } })
+            let second_tab = if s.open is .Some(.Card(_)) { "Notes" } else { "Plan" }
+            kit.segmented(mut v, "tab", "What shows", ["Result", second_tab, "Changes"], match s.tab { .Result => 0, .Plan => 1, .Changes => 2 }, t, { pick => In.Tab { pick } })
         }
         kit.scroll(mut v, "list", "Details", s.detail, kit.ScrollLook {}, t, { what => In.Detail { what } }) { mut v, i =>
             let part = s.parts[i].clone()
@@ -139,7 +125,7 @@ fn draw_detail(mut v: ui.View<In>, s: Work, t: kit.Theme) {
 priv fn draw_part(mut v: ui.View<In>, s: Work, part: Part, t: kit.Theme) {
     if part is .Pull(url) { if s.open_pulls().find({ p => p.url == url }) is .Some(p) { draw_pull(mut v, s, p, t) }; return }
     match part {
-        .Try => return draw_try(mut v, s, t), .Checks => return draw_checks(mut v, s, t), .Hooks => return draw_hooks_meta(mut v, s, t), .Brief => return draw_brief(mut v, s, t)
+        .Try => return draw_try(mut v, s, t), .Proof => return draw_proof_part(mut v, s, t), .Checks => return draw_checks_part(mut v, s, t), .Hooks => return draw_hooks_meta(mut v, s, t), .Brief => return draw_brief(mut v, s, t)
         .NoPull => return kit.empty_state(mut v, "none", .Empty, "arrow.triangle.pull", "No changes yet", "The pull request stands here as soon as there is one.", t) { _ => }
         _ => ()
     }
@@ -166,7 +152,7 @@ priv fn draw_part(mut v: ui.View<In>, s: Work, part: Part, t: kit.Theme) {
 }
 
 @inline
-priv fn section(mut v: ui.View<In>, title: str, t: kit.Theme, body: |mut ui.View<In>| -> ()) {
+fn section(mut v: ui.View<In>, title: str, t: kit.Theme, body: |mut ui.View<In>| -> ()) {
     v.col("section", ui.Box { gap: 8.0 }) { mut v =>
         v.text("title", title, t.strong(mut v, .Meta, .TextDim))
         body(mut v)
@@ -196,14 +182,6 @@ priv fn draw_try(mut v: ui.View<In>, s: Work, t: kit.Theme) {
 }
 
 fn well(t: kit.Theme) -> ui.Style { ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: kit.RADIUS_LG } }
-
-priv fn draw_checks(mut v: ui.View<In>, s: Work, t: kit.Theme) {
-    let all = s.tested()
-    section(mut v, "Checks", t) { mut v =>
-        if all.is_empty() { draw_tested(mut v, "none", Tested { name: "This work", proof: .NotTested, note: "No check has run, and no criterion is written down for it." }, t) }
-        for i in 0..all.len() { draw_tested(mut v, "check-$i", all[i], t) }
-    }
-}
 
 priv fn draw_hooks_meta(mut v: ui.View<In>, s: Work, t: kit.Theme) {
     let .Some(eff) = s.active_hooks() else { return }
@@ -241,24 +219,37 @@ priv fn draw_hooks_meta(mut v: ui.View<In>, s: Work, t: kit.Theme) {
         }
     }
 }
-priv fn draw_tested(mut v: ui.View<In>, key: str, it: Tested, t: kit.Theme) {
+fn draw_tested(mut v: ui.View<In>, key: str, it: Tested, t: kit.Theme) {
     let (icon, tone) = it.proof.look()
-    v.row(key, ui.Box { gap: 10.0 }) { mut v =>
+    v.row(key, ui.Box { align: .Center, gap: 8.0 }) { mut v =>
         kit.symbol(mut v, "icon", icon, t.icon(.Body), t.color(tone))
-        v.col("words", ui.Box { gap: 2.0 }) { mut v =>
-            v.text("name", it.name, t.words(mut v, .Body, .Text))
-            if it.note != "" { v.text("note", base.first_chars(it.note, 200), t.words(mut v, .Meta, .TextDim)) }
+        v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            v.text_box("name", it.name, .Fill, .Hug, t.words(mut v, .Body, .Text))
+            if it.note != "" { v.text_box("note", base.first_chars(it.note, 200), .Fill, .Hug, t.words(mut v, .Meta, .TextDim)) }
         }
         v.text("end", it.proof.word(), t.strong(mut v, .Meta, if it.proof == .Failed { .RedText } else if it.proof == .TimedOut { .AmberText } else { .TextDim }))
+        if it.url is .Some(u) && base.is_web(u) {
+            kit.icon_button(mut v, "open", "Open ${it.name}", "arrow.up.right", kit.ButtonLook { kind: .Bare }, t, .Show(.Page { url: u.clone() }))
+        }
     }
 }
 
-/// What a small task was asked to be: its plan is its notes.
+/// What a plain card has on its Notes tab: mission stage link, editable Markdown notes, photos, and agent runs.
 priv fn draw_brief(mut v: ui.View<In>, s: Work, t: kit.Theme) {
-    let .Some(page) = s.card else { return kit.skeleton(mut v, "brief", "Opening the plan", 3, t.scaled(20.0), s.detail_wide() - 2.0 * INSIDE, t) }
-    section(mut v, "What was asked for", t) { mut v =>
-        if s.stage_of(page.card.id) is .Some((row, tag)) { kit.button(mut v, "mission", "$tag of ${row.mission.title}", kit.ButtonLook { icon: "flag" }, t, .Open(.Mission { board: page.row.board, mission: row.mission.id })) }
-        v.text("notes", if page.card.notes.trim() == "" { "Only its title: ${page.row.title}" } else { page.card.notes.clone() }, t.words(mut v, .Body, .Text))
+    let .Some(page) = s.card else { return kit.skeleton(mut v, "brief", "Opening the notes", 3, t.scaled(20.0), s.detail_wide() - 2.0 * INSIDE, t) }
+    v.col("brief", ui.Box { gap: 10.0 }) { mut v =>
+        if s.stage_of(page.card.id) is .Some((row, tag)) {
+            kit.button(mut v, "mission", "$tag of ${row.mission.title}", kit.ButtonLook { icon: "flag" }, t, .Open(.Mission { board: page.row.board, mission: row.mission.id }))
+        }
+        if s.card_ui.card() == .Some(page.card.id) {
+            v.scope("card-notes", { move what: screens.card.In => In.Card { what: move what } }) { mut v =>
+                screens.card.draw_work_notes(mut v, s.card_ui, t)
+            }
+        } else {
+            section(mut v, "What was asked for", t) { mut v =>
+                v.text("notes", if page.card.notes.trim() == "" { "Only its title: ${page.row.title}" } else { page.card.notes.clone() }, t.words(mut v, .Body, .Text))
+            }
+        }
     }
 }
 

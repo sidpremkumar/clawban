@@ -229,9 +229,9 @@ test "clicking Still Going on Home opens that board's graph in the right panel a
     assert r.a.window.looked == .Some(.Look { at: .Some(.Board(board_id)), chat: .Some(base.TextId { text: "t-h-worker" }), seen: true })
     assert r.a.window.reads.contains(.Card(worker_id))
     assert r.a.window.reads.contains(.Chat { thread: base.TextId { text: "t-h-worker" }, most: 80, before: .None })
-    assert r.says("Back to graph") && r.says("Card details") && r.says("Open on board") && r.says("I'll steer this one myself") && r.says("Result") && r.says("Plan") && r.says("Changes")
+    assert r.says("Back to graph") && !r.says("Card details") && r.says("Open on board") && r.says("I'll steer this one myself") && r.says("Result") && r.says("Notes") && r.says("Changes")
 
-    // Incoming card + chat pages render right inside Home's Work-like task view.
+    // Incoming card + chat pages render right inside Home's Work-like task view with inline chips and Card actions.
     let w_card = data.CardPage {
         card: data.Card {
             id: worker_id, board_id: board_id, column_id: samples.id(0x90), created_at: samples.FLOW_NOW, updated_at: samples.FLOW_NOW
@@ -246,13 +246,7 @@ test "clicking Still Going on Home opens that board's graph in the right panel a
     }
     r.brings(.Card(worker_id), .Card(w_card))
     r.brings(.Chat { thread: base.TextId { text: "t-h-worker" }, most: 80, before: .None }, .Chat(w_chat))
-    assert r.says("Polishing the Fresnel lens now.") && r.says("To: Rotate the lamps · run 1")
-
-    // Card details is one click away from the Work-like view in Home, and Close panel keeps the task view open.
-    r.press("Card details")
-    assert r.a.window.card.on == .Some(worker_id) && r.says("Card: Rotate the lamps")
-    r.press("Close panel")
-    assert r.a.window.card.on.is_none() && r.a.window.shows_home_task()
+    assert r.says("Polishing the Fresnel lens now.") && r.says("To: Rotate the lamps · run 1") && r.says("Card actions") && r.a.window.card.on.is_none()
 
     // Clicking Back ("Back to graph") returns to Harbour's graph in the right panel and stays on Home.
     r.press("Back to graph")
