@@ -4,6 +4,9 @@
 /// Every value is text under one key, wrapped as `{"text": …}`. BloodDB's own numbers and depth are narrower than those of a board's file, and
 /// what a newer Clawban saved has to come back as it was. Bytes that are no text are written as hex.
 ///
+/// The `wf:` prefix is strictly reserved for opaque `redact.CleanWorkflowRecord` writes via `commit_with_workflows` / `rebuild_with_workflows`.
+/// Generic `commit`, `rebuild`, `Held.doc`, and `Held.keep` reject raw `wf:` keys.
+///
 /// A file only grows, so what was replaced or taken away stays in it until it is written anew: see [[AppDb.rebuild]].
 namespace store
 
@@ -12,6 +15,8 @@ pub const APP_DB: str = "clawban.bdb"
 pub const APP_BACKUP: str = "clawban.backup.bdb"
 /// How the window was left. The app writes it, also before there is an engine, so it can't be in a file that only the engine may open.
 pub const WINDOW_DB: str = "clawban-ui.bdb"
+/// Reserved prefix for opaque redacted durable workflow state inside `clawban.bdb`.
+pub const WF_PREFIX: str = redact.WF_PREFIX
 
 /// About the file itself.
 const ABOUT: str = "about"
@@ -27,6 +32,14 @@ const MOST_SPENT: u64 = 32 * 1024 * 1024
 /// Between a key and the number of a part of its value. No key has one.
 const PART: str = "\t"
 
+/// Returns true iff `key` falls inside the reserved `wf:` workflow namespace.
+pub fn is_wf_key(key: str) -> bool { key.starts_with(WF_PREFIX) }
+
+/// Returns true iff a prefix replacement `under` would overlap or touch the reserved `wf:` namespace.
+pub fn touches_wf_prefix(under: str) -> bool {
+    !under.is_empty() && (is_wf_key(under) || WF_PREFIX.starts_with(under))
+}
+
 /// A value to be, or `.None` to take it away.
 @derive(Eq) pub struct Change { pub key: str, pub value: Option<Vec<u8>> = .None }
 
@@ -40,6 +53,10 @@ pub enum NoDb {
     Held { name: str }
     /// A newer Clawban wrote it.
     Newer { name: str }
+    /// Caller attempted to read/write the reserved `wf:` namespace through a generic path.
+    Reserved { key: str }
+    /// A previous ambiguous rename/sync/reopen fault froze writes until reopened cleanly.
+    Frozen { name: str, why: str }
 }
 
 pub fn NoDb.text(e: NoDb) -> str {
@@ -48,7 +65,29 @@ pub fn NoDb.text(e: NoDb) -> str {
         .Broken { name, code } => "$name isn't whole ($code)."
         .Held { name } => "Another program has $name open."
         .Newer { name } => "A newer Clawban saved $name. Update Clawban to open it."
+        .Reserved { key } => "The key prefix for $key is reserved for redacted workflow storage."
+        .Frozen { name, why } => "$name is frozen pending recovery: $why"
     }
+}
+
+/// Explicit 3-way outcome for persistence commits and atomic file replacements.
+/// Eliminates blanket failure ambiguity across rename, dir-sync, reopen, and commit cuts.
+pub enum CommitOutcome {
+    /// Confirmed durable on disk and installed in `AppDb` once (new/new).
+    Installed
+    /// Confirmed NOT applied on disk (old/old); caller rolls back in-memory state.
+    RolledBack(NoDb)
+    /// Ambiguous failure after rename/sync/commit where freeze+reload+compare proved disk has NEW
+    /// (or rename+dir-sync already completed before reopen failed). Caller installs NEW in memory
+    /// (matching disk: new/new), records trouble, and emits zero outside effects.
+    ReconciledNew { why: NoDb }
+}
+
+/// Copy target classification for `copy_to` (both preserve source `About.schema` and strip `journal/` + `wf:` before payload fetch).
+@derive(Copy, Eq)
+pub enum CopyKind {
+    Backup
+    Export
 }
 
 @derive(std.Json, Eq) struct Imported { name: str, hash: str }
@@ -74,6 +113,8 @@ linear struct AppDb {
     about: About = About { schema: DB_SCHEMA }
     /// A commit failed, so what the drive has of it isn't known until the file is opened anew.
     is_doubtful: bool = false
+    /// A post-rename/dir-sync/reopen fault froze writes until a clean reload succeeds.
+    is_frozen: bool = false
 }
 
 priv fn disk(doing: files.Doing, name: str, kind: std.sys.IoKind) -> NoDb {
@@ -97,7 +138,7 @@ fn AppDb.shut(mut d: AppDb) needs { std.sys.Fs } {
 }
 
 /// `h` is the file's handle from now on.
-priv fn AppDb.takes(mut d: AppDb, move h: blooddb.Handle) needs { std.sys.Fs } { if std.mem.replace(mut d.handle, .Some(move h)) is .Some(old) { close_quiet(move old) } }
+fn AppDb.takes(mut d: AppDb, move h: blooddb.Handle) needs { std.sys.Fs } { if std.mem.replace(mut d.handle, .Some(move h)) is .Some(old) { close_quiet(move old) } }
 
 fn AppDb.is_open(d: AppDb) -> bool { d.handle.is_some() }
 
@@ -137,6 +178,8 @@ fn AppDb.open(mut d: AppDb) needs { std.sys.Fs, std.sys.Random } fails { NoDb } 
     }
     if about.schema > DB_SCHEMA { d.shut(); fail .Newer { name } }
     d.about = about
+    d.is_frozen = false
+    d.is_doubtful = false
 }
 
 priv fn handle_at(path: str, name: str) -> (blooddb.Handle, Option<std.sys.FileId>) needs { std.sys.Fs } fails { NoDb } {
@@ -224,23 +267,90 @@ priv fn rows_for(key: str, value: Vec<u8>) -> Vec<(str, std.bytes.Bytes)> {
     out
 }
 
-/// Saves all of `changes` or nothing. When it returns, the drive has them. A key stands in it once.
+/// Rejects any generic change attempting to write or delete a reserved `wf:` key.
+priv fn check_no_raw_wf(changes: [Change]) fails { NoDb } {
+    for one in changes {
+        if is_wf_key(one.key) { fail .Reserved { key: one.key.clone() } }
+    }
+}
+
+/// Converts an opaque `redact.CleanWorkflowBatch` into internal `Change`s after validating every key.
+priv fn wf_changes_of(batch: redact.CleanWorkflowBatch) -> Vec<Change> fails { NoDb } {
+    let out: Vec<Change> = []
+    for rec in batch.records() {
+        let key = rec.key()
+        if !redact.is_valid_wf_key(key) { fail .Reserved { key } }
+        let val: Option<Vec<u8>> = rec.payload().map({ move p => p.as_bytes() })
+        out.push(Change { key, value: val })
+    }
+    out
+}
+
+/// Generic commit: rejects raw `wf:` keys. Saves all of `changes` or nothing.
 fn AppDb.commit(mut d: AppDb, changes: [Change]) needs { std.sys.Fs, std.sys.Random } fails { NoDb } {
-    if d.is_doubtful { d.open()? }
+    match d.commit_outcome(changes, redact.CleanWorkflowBatch.empty()) {
+        .Installed => ()
+        .RolledBack(why) => fail why
+        .ReconciledNew { .. } => ()
+    }
+}
+
+/// Single-commit atomic write of generic `changes` (zero raw `wf:`) + opaque `wf_batch`.
+/// Returns an explicit 3-way `CommitOutcome` (Installed / RolledBack / ReconciledNew).
+fn AppDb.commit_outcome(mut d: AppDb, changes: [Change], wf_batch: redact.CleanWorkflowBatch) -> CommitOutcome needs { std.sys.Fs, std.sys.Random } {
+    if (try check_no_raw_wf(changes)) is .Err(why) { return .RolledBack(why) }
+    let wf_changes = wf_changes_of(wf_batch) catch { why => return .RolledBack(why) }
+    let combined: Vec<Change> = [one.clone() for one in changes]
+    for one in wf_changes { combined.push(one.clone()) }
+    if combined.is_empty() { return .Installed }
+    if d.is_frozen || d.is_doubtful {
+        if (try d.open()) is .Err(why) { return .RolledBack(why) }
+    }
     let (ops, size): (Vec<blooddb.BatchOp>, u64) = ([], 0)
-    for change in changes {
+    for change in combined {
         let rows = if change.value is .Some(value) { rows_for(change.key, value) } else { [] }
-        let had = d.parts(change.key)?
+        let had = d.parts(change.key) catch { why => return .RolledBack(why) }
         for n in rows.len()..had { ops.push(.Delete { id: if n == 0 { change.key.clone() } else { "${change.key}$PART$n" } }) }
         for (id, doc) in rows { size += id.len() + doc.len() + 64; ops.push(.PutJson { id: id.clone(), doc: doc.clone() }) }
     }
-    if ops.is_empty() { return }
+    if ops.is_empty() { return .Installed }
     let end: u64 = if d.handle is .Some(h) { blooddb.file_end(h) } else { 0 }
-    if size > MOST_COMMIT || ops.len() > MOST_ROWS || end + size > MOST_SPENT && end + size > 4 * d.about.used { d.rebuild(changes)?; return }
-    let .Some(h) = std.mem.replace(mut d.handle, .None) else { fail .Broken { name: d.name.clone(), code: "ERR_CLOSED" } }
+    if size > MOST_COMMIT || ops.len() > MOST_ROWS || end + size > MOST_SPENT && end + size > 4 * d.about.used {
+        return d.rebuild_outcome(changes, wf_batch)
+    }
+    let .Some(h) = std.mem.replace(mut d.handle, .None) else {
+        return .RolledBack(.Broken { name: d.name.clone(), code: "ERR_CLOSED" })
+    }
     let done: Result<(), NoDb> = committed(mut h, ops, d.name)
     d.takes(move h)
-    if done is .Err(why) { d.is_doubtful = true; fail why }
+    if done is .Ok(()) { return .Installed }
+    let .Err(why) = done else { return .Installed }
+    // Explicit freeze + reload + compare reconciliation after ambiguous commit failure.
+    d.reconcile_commit(combined, why)
+}
+
+/// Freezes writes, reloads the file (repairing any torn tail), and compares disk against `expected`.
+priv fn AppDb.reconcile_commit(mut d: AppDb, expected: [Change], why: NoDb) -> CommitOutcome needs { std.sys.Fs, std.sys.Random } {
+    d.is_frozen = true
+    d.is_doubtful = true
+    d.shut()
+    if (try d.open()).is_err() {
+        return .RolledBack(why.clone())
+    }
+    let matched: Result<bool, NoDb> = try {
+        for one in expected {
+            if d.get(one.key)? != one.value { break false }
+        } else { true }
+    }
+    if matched is .Ok(true) {
+        d.is_frozen = false
+        d.is_doubtful = false
+        .ReconciledNew { why: why.clone() }
+    } else {
+        d.is_frozen = false
+        d.is_doubtful = false
+        .RolledBack(why.clone())
+    }
 }
 
 priv fn committed(mut h: blooddb.Handle, ops: Vec<blooddb.BatchOp>, name: str) -> Result<(), NoDb> needs { std.sys.Fs } {
@@ -264,31 +374,143 @@ priv fn AppDb.with(d: AppDb, changes: [Change]) -> Vec<Change> needs { std.sys.F
     [Change { key: key.clone(), value: next.lookup(key) } for key in next.keys()]
 }
 
-/// Writes the file anew with `changes`, and nothing that was replaced or taken away before is in it any more.
+/// Generic rebuild: rejects raw `wf:` keys. Writes the file anew with `changes`.
 fn AppDb.rebuild(mut d: AppDb, changes: [Change]) needs { std.sys.Fs, std.sys.Random } fails { NoDb } {
-    if d.is_doubtful { d.open()? }
-    let all = d.with(changes)?
-    d.replace(all, About { is_backup: false, ..d.about.clone() })?
+    match d.rebuild_outcome(changes, redact.CleanWorkflowBatch.empty()) {
+        .Installed => ()
+        .RolledBack(why) => fail why
+        .ReconciledNew { .. } => ()
+    }
 }
 
-/// Another file with all of this one's values but those under `without`.
-fn AppDb.copy_to(d: AppDb, name: str, without: str) needs { std.sys.Fs, std.sys.Random } fails { NoDb } {
-    let all = d.with([])?.filter({ one => !one.key.starts_with(without) })
-    let temp = built(d.folder, name, all, About { schema: DB_SCHEMA, is_backup: true })?
-    placed(d.folder, temp, name)?
+/// Single-step atomic rebuild with generic `changes` + opaque `wf_batch` (optionally stripping all prior `wf:` keys first).
+fn AppDb.rebuild_outcome(mut d: AppDb, changes: [Change], wf_batch: redact.CleanWorkflowBatch, drop_prior_wf: bool = false) -> CommitOutcome needs { std.sys.Fs, std.sys.Random } {
+    if (try check_no_raw_wf(changes)) is .Err(why) { return .RolledBack(why) }
+    let wf_changes = wf_changes_of(wf_batch) catch { why => return .RolledBack(why) }
+    if d.is_frozen || d.is_doubtful {
+        if (try d.open()) is .Err(why) { return .RolledBack(why) }
+    }
+    let next: Map<str, Vec<u8>> = Map.new()
+    let existing = try {
+        let out: Vec<Change> = []
+        for key in d.keys("")? {
+            if key == ABOUT { continue }
+            if drop_prior_wf && is_wf_key(key) { continue }
+            out.push(Change { key: key.clone(), value: d.get(key)? })
+        }
+        out
+    } catch { why => return .RolledBack(why) }
+    for one in existing { if one.value is .Some(value) { next.insert(one.key.clone(), value.clone()) } }
+    for one in changes { if one.value is .Some(value) { next.insert(one.key.clone(), value.clone()) } else { let _ = next.remove(one.key) } }
+    for one in wf_changes { if one.value is .Some(value) { next.insert(one.key.clone(), value.clone()) } else { let _ = next.remove(one.key) } }
+    let all: Vec<Change> = [Change { key: key.clone(), value: next.lookup(key) } for key in next.keys()]
+    d.replace_outcome(all, About { is_backup: false, ..d.about.clone() })
 }
 
-/// Makes a whole new file of `all` and puts it in this one's place, in one step: until then what is there stays as it is.
+/// Copies this file to `name` for backup or export/diagnostic use.
+/// Preserves source `About.schema` and strips `journal/` + ALL `wf:` keys + `without` prefixes BEFORE payload fetch.
+fn AppDb.copy_to(d: AppDb, name: str, without: str, kind: CopyKind = .Backup) needs { std.sys.Fs, std.sys.Random } fails { NoDb } {
+    let all: Vec<Change> = []
+    let used: u64 = 0
+    for key in d.keys("")? {
+        if key == ABOUT { continue }
+        if is_wf_key(key) || key.starts_with("journal/") || (!without.is_empty() && key.starts_with(without)) { continue }
+        let val = d.get(key)?
+        if val is .Some(bytes) { used += bytes.len() }
+        all.push(Change { key: key.clone(), value: val })
+    }
+    let _ = kind
+    let about = About { schema: d.about.schema, imported: [], is_backup: true, used }
+    let temp = built(d.folder, name, all, about)?
+    match placed_stage(d.folder, temp, name) {
+        .Synced => ()
+        .PreRenameFailed(why) => fail why
+        .DirSyncFailed(why) => fail why
+    }
+}
+
+/// Diagnostic / export copy path: preserves source `About.schema` and strips `journal/` + all `wf:` keys BEFORE payload fetch.
+fn AppDb.export_to(d: AppDb, name: str) needs { std.sys.Fs, std.sys.Random } fails { NoDb } {
+    d.copy_to(name, "", .Export)?
+}
+
+/// Makes a whole new file of `all` and puts it in this one's place, in one step.
 fn AppDb.replace(mut d: AppDb, all: Vec<Change>, about: About) needs { std.sys.Fs, std.sys.Random } fails { NoDb } {
+    match d.replace_outcome(all, about) {
+        .Installed => ()
+        .RolledBack(why) => fail why
+        .ReconciledNew { .. } => ()
+    }
+}
+
+/// Explicit 3-outcome atomic replacement:
+/// 1) Pre-rename failure -> `.RolledBack(why)` (old file untouched, temp cleaned up).
+/// 2) Post-rename dir-sync or reopen failure -> freeze + reload + compare against `all`:
+///    - if disk matches `all` and dir-sync/reopen succeeds -> `.Installed` (install once, new/new);
+///    - if disk matches `all` (or dir-sync already completed) and reopen/dir-sync still fails -> stay frozen, `.ReconciledNew { why }` (new/new, no leaked effects);
+///    - if disk does not match `all` -> `.RolledBack(why)` (old/old).
+/// 3) Clean rename + dir-sync + reopen -> `.Installed` (install once, new/new).
+fn AppDb.replace_outcome(mut d: AppDb, all: Vec<Change>, about: About) -> CommitOutcome needs { std.sys.Fs, std.sys.Random } {
     let used: u64 = 0
     for one in all { if one.value is .Some(value) { used += value.len() } }
     let next = About { used, ..about.clone() }
-    let temp = built(d.folder, d.name, all, next)?
-    placed(d.folder, temp, d.name)?
+    let temp = built(d.folder, d.name, all, next) catch { why => return .RolledBack(why) }
+    match placed_stage(d.folder, temp, d.name) {
+        .PreRenameFailed(why) => return .RolledBack(why)
+        .DirSyncFailed(why) => return d.reconcile_replace(all, next, why, false)
+        .Synced => ()
+    }
     d.shut()
-    d.about = next
-    // The new file is in its place by now, so it was saved, whatever comes.
-    if (try handle_at(d.path(), d.name)) is .Ok((h, id)) { d.takes(move h); d.id = id } else { d.is_doubtful = true }
+    d.about = next.clone()
+    match (try handle_at(d.path(), d.name)) {
+        .Ok((h, id)) => {
+            d.takes(move h)
+            d.id = id
+            d.is_frozen = false
+            d.is_doubtful = false
+            .Installed
+        }
+        .Err(why) => d.reconcile_replace(all, next, why, true)
+    }
+}
+
+/// Freeze + reload + compare reconciliation for post-rename dir-sync or post-sync reopen failures.
+priv fn AppDb.reconcile_replace(mut d: AppDb, expected: [Change], expected_about: About, why: NoDb, dir_synced: bool) -> CommitOutcome needs { std.sys.Fs, std.sys.Random } {
+    d.is_frozen = true
+    d.is_doubtful = true
+    d.shut()
+    if (try d.open()).is_err() {
+        // Rename already happened; if dir-sync also succeeded, disk durably has `expected`.
+        d.about = expected_about.clone()
+        return if dir_synced { .ReconciledNew { why: why.clone() } } else { .RolledBack(why.clone()) }
+    }
+    let matched: Result<bool, NoDb> = try {
+        let keys = d.keys("")?
+        let non_about: u64 = 0
+        for k in keys { if k != ABOUT { non_about += 1 } }
+        let header_ok = non_about == expected.len() && d.about.schema == expected_about.schema && d.about.is_backup == expected_about.is_backup
+        if !header_ok { false } else {
+            for one in expected {
+                if d.get(one.key)? != one.value { break false }
+            } else { true }
+        }
+    }
+    if !(matched is .Ok(true)) {
+        d.is_frozen = false
+        d.is_doubtful = false
+        return .RolledBack(why.clone())
+    }
+    if !dir_synced {
+        // Retry dir-sync once now that reload proved the new file is in place.
+        if (try settled(d.folder.place())).is_err() {
+            d.is_frozen = true
+            d.is_doubtful = true
+            return .ReconciledNew { why: why.clone() }
+        }
+    }
+    d.is_frozen = false
+    d.is_doubtful = false
+    .Installed
 }
 
 /// Changes what the file says about itself.
@@ -341,13 +563,28 @@ priv fn AppDb.add(mut d: AppDb, ops: Vec<blooddb.BatchOp>) needs { std.sys.Fs } 
     done?
 }
 
-/// Gives the file at `temp` its name, once the drive has all of it.
-priv fn placed(folder: files.Folder, temp: str, name: str) needs { std.sys.Fs } fails { NoDb } {
-    errdefer { let _ = (try std.sys.Fs.remove(temp)).is_ok() }
-    try {
+priv enum PlacedStage {
+    Synced
+    PreRenameFailed(NoDb)
+    DirSyncFailed(NoDb)
+}
+
+/// Gives the file at `temp` its name, distinguishing pre-rename failures (safe rollback, temp cleaned up)
+/// from post-rename dir-sync failures (new file already placed; caller must reconcile).
+priv fn placed_stage(folder: files.Folder, temp: str, name: str) -> PlacedStage needs { std.sys.Fs } {
+    let renamed: bool = false
+    let pre: Result<(), std.sys.IoError> = try {
         settled(temp)?
         if !folder.is_same() { fail std.sys.io(.NotFound, temp) }
         std.sys.Fs.rename(temp, "${folder.place()}/$name")?
-        settled(folder.place())?
-    } catch { e => fail disk(.Save, name, e.kind) }
+        renamed = true
+    }
+    if pre is .Err(e) {
+        if !renamed { let _ = (try std.sys.Fs.remove(temp)).is_ok() }
+        return .PreRenameFailed(disk(.Save, name, e.kind))
+    }
+    match (try settled(folder.place())) {
+        .Ok(()) => .Synced
+        .Err(e) => .DirSyncFailed(disk(.Save, name, e.kind))
+    }
 }

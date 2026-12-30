@@ -195,6 +195,31 @@ test "a blocked plan that nobody mends says why it waits, and is sent back where
     assert sent(a.does(.Do { key: "mission-beds@1", act: .KeepPlanning })) == [.Mission(.SendBack { mission: id, plan_revision: .Some(1), note: .None })]
 }
 
+test "an overdue closing sweep shows passed sibling green and reruns the mission from Home" {
+    let (a, f) = (triage(), samples.flow())
+    let id: base.Id<base.of.Mission> = samples.id(0xE3)
+    let item = f.needs.items.find({ one => one.id.subject == "mission-beds" })
+    let .Some(it) = item else { assert false; return }
+    it.verb = .Fix
+    it.what = .Rerun { mission: id, title: "Raise the beds", round: 1, checks: [.Bugs] }
+    f.needs = data.NeedsYouPage.of([it], base.Moment { ms: NOW.ms })
+    for row in mut f.missions.missions {
+        if row.mission.id != id { continue }
+        row.mission.phase = .Checks
+        row.mission.check_round = .Some(1)
+        row.mission.check_requested_at = .Some(base.Moment { ms: NOW.ms - 21 * 60 * 1000 })
+        row.mission.checks = [
+            json.keep(data.Check { kind: .Performance, state: .Passed, summary: "60 fps, 14 MB", round: .Some(1), request_id: .Some("sw-1-performance-aaaa") })
+            json.keep(data.Check { kind: .Bugs, state: .Failed, summary: "Timed out after 20 minutes with no reply.", round: .Some(1), request_id: .Some("sw-1-bugs-bbbb"), timed_out: .Some(true) })
+        ]
+    }
+    a.gets(f)
+    for words in ["Bug sweep timed out", "Performance sweep", "Passed", "60 fps, 14 MB", "Timed out", "Run checks again"] {
+        std.test.assert_eq(words, a.says().contains(words), true)
+    }
+    assert sent(a.does(.Do { key: "mission-beds@1", act: .Rerun })) == [.Mission(.Rerun { mission: id })]
+}
+
 test "a decision and an agent's question are answered in their cards" {
     let a = away()
     let picked = sent(a.does(.Form { key: "inbox-paint@1", ask: "paint", what: .Pick { ix: 0 } }))

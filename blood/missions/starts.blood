@@ -8,7 +8,7 @@ fn check_approval(m: data.Mission, board: data.Board, skip_review: bool) fails {
 }
 
 /// Freezes the plan and moves on to Build. Returns the cards to make, one for each stage.
-fn approve(mut m: data.Mission, board: data.Board, skip_review: bool, now: data.Now, at: base.Moment) -> Vec<data.CardDraft> needs { outside.Hashes } fails { data.Refused } {
+fn approve(mut m: data.Mission, board: data.Board, most: u64, skip_review: bool, now: data.Now, at: base.Moment) -> Vec<data.CardDraft> needs { outside.Hashes } fails { data.Refused } {
     check_approval(m, board, skip_review)?
     let column: Option<base.Id<base.of.Column>> = if board.usual_column() is .Some(one) { .Some(one.id) } else { .None }
     if column.is_none() { fail no("The board has no column to put the cards in.", "") }
@@ -21,6 +21,14 @@ fn approve(mut m: data.Mission, board: data.Board, skip_review: bool, now: data.
             title: trimmed(m.stages[i].value.title)
         })
         m.stages[i].value.card_id = .Some(id)
+    }
+    let rev: u32 = m.plan_revision ?? 0
+    let first_waves: Vec<Vec<u64>> = waves(m.stages)
+    if !first_waves.is_empty() {
+        for i in batch(m, first_waves[0], [], most).start {
+            m.stages[i].value.start_note_at = .Some(at)
+            m.stages[i].value.start_note_revision = .Some(rev)
+        }
     }
     m.phase = .Build
     m.original_plan_digest = .Some(digest(m, false))
@@ -44,7 +52,7 @@ fn pull_word(state: Option<data.PrState>) -> str {
 
 /// Whether a stage that others build on has really merged. With pull requests GitHub has to say so: a card dragged to Done
 /// isn't enough. Without any, one in Done is.
-priv fn Site.is_merged(s: Site, card: Option<data.Card>) -> bool {
+fn Site.is_merged(s: Site, card: Option<data.Card>) -> bool {
     let .Some(there) = card else { return false }
     let states: Vec<str> = pulls_of(card).map { p => s.state_word(p) }
     if states.is_empty() { return s.is_done(there) }

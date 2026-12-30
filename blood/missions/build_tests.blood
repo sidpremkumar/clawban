@@ -267,3 +267,78 @@ test "a stage in Rex waits the same way" {
         assert said.contains(why) && said.is_empty() == why.is_empty()
     }
 }
+
+/// Cross-wave fan-in DAG: Wave 1 roots S1 and S2; S3 depends on [S1, S2]; S4 depends on [S2].
+priv fn fan_in_dag() -> Vec<data.StageDraft> {
+    [
+        staged(0, [], ["Sources/One/*.swift"])
+        staged(1, [], ["Sources/Two/*.swift"])
+        staged(2, [0, 1], ["Sources/Three/*.swift"])
+        staged(3, [1], ["Sources/Four/*.swift"])
+    ]
+}
+
+priv fn count_occurrences(text: str, needle: str) -> u64 {
+    let parts: Vec<str> = text.split(needle)
+    if parts.len() == 0 { 0 } else { parts.len() - 1 }
+}
+
+test "cross-wave fan-in S1/S2 -> S3 and S2 -> S4 emits exactly one S3 start in both merge orders" {
+    // Order 1: S2 merges first (unlocks S4), then S1 merges later (must unlock S3 once, never stranding S3).
+    let s2_first: World = World.building(fan_in_dag(), .RunToEnd, [])?
+    s2_first.agent(0, .Running)
+    s2_first.pr(1, .Merged)
+    let after_s2: str = s2_first.looks()
+    assert after_s2.contains("S4") && !after_s2.contains("Start S3") && s2_first.looks() == ""
+    s2_first.agent(3, .Running)
+    s2_first.pr(0, .Merged)
+    let after_s1: str = s2_first.looks()
+    assert after_s1.contains("Start S3") && count_occurrences(after_s1, "S3") == 1 && !after_s1.contains("Start S4")
+    assert s2_first.looks() == ""
+    assert s2_first.m().stages[2].value.start_note_at.is_some() && s2_first.m().stages[2].value.start_note_revision == .Some(1)
+    assert s2_first.m().stages[3].value.start_note_at.is_some() && s2_first.m().stages[3].value.start_note_revision == .Some(1)
+
+    // Order 2: S1 merges first (neither S3 nor S4 ready), then S2 merges (both S3 and S4 become ready once).
+    let s1_first: World = World.building(fan_in_dag(), .RunToEnd, [])?
+    s1_first.agent(1, .Running)
+    s1_first.pr(0, .Merged)
+    assert s1_first.looks() == ""
+    s1_first.pr(1, .Merged)
+    let both: str = s1_first.looks()
+    assert both.contains("S3") && both.contains("S4") && count_occurrences(both, "S3 \"Stage 3\"") == 1 && count_occurrences(both, "S4 \"Stage 4\"") == 1
+    assert s1_first.looks() == ""
+
+    // Under PauseEachStage: wave consent is preserved; Continue starts S4 immediately when S2 already merged,
+    // and S1 merging later emits S3 exactly once without repeating S4.
+    let paused: World = World.building(fan_in_dag(), .PauseEachStage, [])?
+    paused.pr(1, .Merged)
+    paused.pr(0, .Open)
+    let ck: str = paused.looks()
+    assert ck.contains("Continue to Wave 2 (S3, S4)")
+    assert paused.does(.User, go_on(.Some("W2"))) == ""
+    let cont: str = paused.told()
+    assert cont.contains("Start S4") && cont.contains("S3 waits on S1")
+    assert paused.m().stages[3].value.start_note_at.is_some() && paused.m().stages[2].value.start_note_at.is_none()
+    paused.pr(0, .Merged)
+    let unlocked: str = paused.looks()
+    assert unlocked.contains("Start S3") && !unlocked.contains("Start S4") && paused.looks() == ""
+
+    // Slot refill without a new merge: cap 1 starts S3 first and queues S4; when S3 stops holding a slot, S4 starts once.
+    let capped: World = World.building(fan_in_dag(), .RunToEnd, [])?
+    capped.settings.missions.value.max_parallel_stages = 1
+    capped.pr(0, .Merged)
+    capped.pr(1, .Merged)
+    let first_slot: str = capped.looks()
+    assert first_slot.contains("Start S3") && first_slot.contains("Remaining authorized stage (S4)")
+    capped.agent(2, .Running)
+    assert capped.looks() == ""
+    capped.pr(2, .Open)
+    let second_slot: str = capped.looks()
+    assert second_slot.contains("Start S4") && !second_slot.contains("Start S3") && capped.looks() == ""
+
+    // Site.is_merged is preserved: an open PR dragged to Done must NOT emit a child start.
+    let fake_done: World = World.building(fan_in_dag(), .RunToEnd, [])?
+    fake_done.pr(1, .Open)
+    fake_done.finish(1)
+    assert !fake_done.looks().contains("Start S4")
+}

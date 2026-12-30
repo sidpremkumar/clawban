@@ -203,6 +203,29 @@ layer Plain: Keeper needs { std.sys.Fs, std.sys.Random } {
         try { files.Folder.open(home)?.save(FILE, std.bytes.of_str(std.json.encode<json.Kept<data.Workspace>>(boards)))? } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
         .None
     }
+    fn save_with_workflows(
+        home: str
+        boards: Option<json.Kept<data.Workspace>>
+        workflows: redact.CleanWorkflowBatch
+        journal_rows: Vec<data.JournalEntry>
+        _reset: store.WorkflowReset
+    ) -> SaveResult fails { data.Refused } {
+        if (try std.sys.Fs.stat(home)).is_err() { fail data.Refused { why: "Nothing was changed. The folder is gone." } }
+        if boards is .Some(b) {
+            try { files.Folder.open(home)?.save(FILE, std.bytes.of_str(std.json.encode<json.Kept<data.Workspace>>(b)))? } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
+        }
+        let journal_failed: bool = false
+        for row in journal_rows {
+            let name: str = "${row.board.text()}.jsonl"
+            let ok: bool = (try {
+                let folder: files.Folder = files.Folder.open("$home/journal")?
+                folder.save(name, std.bytes.of_str("${std.text.from_utf8_lossy(folder.load(name, MOST_BYTES)? ?? [])}${std.json.encode<data.JournalEntry>(row)}\n"))?
+            }).is_ok()
+            if !ok { journal_failed = true }
+        }
+        let _ = workflows
+        SaveResult { theirs: .None, fate: .Installed, journal_failed }
+    }
     fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused } {
         try { files.Folder.open(home)?.save("settings.json", std.bytes.of_str(std.json.encode<json.Kept<data.Settings>>(settings)))? } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
     }

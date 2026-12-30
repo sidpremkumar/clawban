@@ -190,6 +190,7 @@ test "four pages are read at once, and what the user does never waits for them" 
 
 priv layer NoKeeper: Keeper {
     fn save(home: str, boards: json.Kept<data.Workspace>) -> Option<str> fails { data.Refused } { fail data.Refused { why: "No folder." } }
+    fn save_with_workflows(_home: str, _boards: Option<json.Kept<data.Workspace>>, _workflows: redact.CleanWorkflowBatch, _journal_rows: Vec<data.JournalEntry>, _reset: store.WorkflowReset) -> SaveResult fails { data.Refused } { fail data.Refused { why: "No folder." } }
     fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused } { fail data.Refused { why: "No folder." } }
     fn folder(home: str, which: Which) -> files.Folder fails { data.Refused } { fail data.Refused { why: "No folder." } }
     fn put(home: str, which: Which, name: str, bytes: [u8]) fails { data.Refused } { fail data.Refused { why: "No folder." } }

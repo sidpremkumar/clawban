@@ -76,14 +76,26 @@ priv fn Held.taken_over(h: Held, last: Option<u64>) -> (Vec<Change>, Vec<Importe
 
 fn hash_of(bytes: [u8]) -> str needs { files.Notes } { std.text.to_hex(files.Notes.hash(bytes)) }
 
-/// Makes the file, with these boards and all that the former files have.
-fn Held.create(mut h: Held, docs: Map<str, str>, last: Option<u64>) needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } {
+/// Makes the file, with these boards, optional redacted workflow batch, journal rows, and all that the former files have.
+fn Held.create_with_workflows(
+    mut h: Held
+    docs: Map<str, str>
+    last: Option<u64>
+    workflows: redact.CleanWorkflowBatch
+    journal_rows: [data.JournalEntry]
+) -> SaveOutcome needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } {
     let all: Map<str, Vec<u8>> = Map.new()
     let from: Vec<Imported> = []
     if h.is_replacing {
-        // The user put former boards beside this file. It stays, under another name, and what the former files don't say comes from it.
+        // The user put former boards beside this file. It stays, under another name, and what the former files don't say comes from it (excluding wf:).
         h.set_aside("clawban.aside-") catch { e => fail unsaved(e) }
-        if (try h.db.open()).is_ok() { for one in h.db.all() catch { e => fail no_db(e) } { if !is_of_boards(one.key) { all.insert(one.key.clone(), one.value.clone() ?? continue) } } }
+        if (try h.db.open()).is_ok() {
+            for key in h.db.keys("") catch { e => fail no_db(e) } {
+                if key == ABOUT || is_of_boards(key) || is_wf_key(key) { continue }
+                let val_opt = h.db.get(key) catch { e => fail no_db(e) }
+                if val_opt is .Some(val) { all.insert(key.clone(), val) }
+            }
+        }
     }
     try {
         for name in [BOARDS, BACKUP, SAVED] {
@@ -96,10 +108,30 @@ fn Held.create(mut h: Held, docs: Map<str, str>, last: Option<u64>) needs { std.
         for one in files { from.push(one.clone()) }
     } catch { files.Failed { doing, name, why } => fail unsaved(files.Failed { doing, name, why }), e => fail e }
     for (key, text) in docs.entries() { all.insert(key.clone(), std.bytes.of_str(text)) }
-    h.db.replace([Change { key: key.clone(), value: .Some(value.clone()) } for (key, value) in all.entries()], About { schema: DB_SCHEMA, imported: from }) catch { e => fail no_db(e) }
-    h.is_importing = false
-    h.is_replacing = false
-    h.finish_import()
+    for row in journal_rows {
+        let ch = row_of(row)
+        if ch.value is .Some(v) { all.insert(ch.key, v) }
+    }
+    for rec in workflows.records() {
+        let key = rec.key()
+        if !redact.is_valid_wf_key(key) { fail .Reserved { key } }
+        if rec.payload() is .Some(p) { all.insert(key, p.as_bytes()) } else { let _ = all.remove(key) }
+    }
+    let outcome = h.db.replace_outcome([Change { key: key.clone(), value: .Some(value.clone()) } for (key, value) in all.entries()], About { schema: DB_SCHEMA, imported: from })
+    match outcome {
+        .Installed => {
+            h.is_importing = false
+            h.is_replacing = false
+            h.finish_import()
+            .Installed
+        }
+        .ReconciledNew { why } => {
+            h.is_importing = false
+            h.is_replacing = false
+            .ReconciledNew(no_db(why))
+        }
+        .RolledBack(why) => fail no_db(why)
+    }
 }
 
 /// Takes the former files away that were taken over. One that has something else by now is somebody's, and stays. What can't go is tried again at
@@ -133,7 +165,9 @@ fn Held.set_aside(h: Held, stem: str) -> str needs { std.sys.Fs, std.sys.Random,
 priv fn gone() -> NotSaved { .Disk(files.Failed { doing: .Load, name: APP_DB, why: .Gone }) }
 
 /// The value of `key`, or `.None` when nobody saved one. Where a quiet engine changes nothing, the former files still have them.
+/// Keys under `wf:` are strictly reserved and refused here.
 pub fn Held.doc(h: Held, key: str) -> Option<Vec<u8>> needs { std.sys.Fs, files.Notes } fails { NotSaved } {
+    if is_wf_key(key) { fail .Reserved { key: key.clone() } }
     if !h.folder.is_same() { fail gone() }
     if h.db.is_open() { return h.db.get(key) catch { e => fail no_db(e) } }
     let name: str = if key.starts_with("canvases/") { key.clone() } else { "" }
@@ -143,16 +177,26 @@ pub fn Held.doc(h: Held, key: str) -> Option<Vec<u8>> needs { std.sys.Fs, files.
 }
 
 /// Saves values under these keys, all or none. With `under` it is all there is from now on that begins so, and what was there isn't in the
-/// file any more, not even where nobody looks.
+/// file any more, not even where nobody looks. Rejects any raw `wf:` keys or prefix replacements overlapping `wf:`.
 pub fn Held.keep(mut h: Held, changes: [Change], under: str = "") needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } {
+    for one in changes { if is_wf_key(one.key) { fail .Reserved { key: one.key.clone() } } }
+    if touches_wf_prefix(under) { fail .Reserved { key: under.clone() } }
     if !(h.boards is .Open) || !h.db.is_open() { fail .NotOpened }
     if !h.folder.is_same() { fail .Moved }
     h.stays_ours()?
     if under.is_empty() { h.db.commit(changes) catch { e => fail no_db(e) }; return }
     let all: Vec<Change> = [one.clone() for one in changes]
     let there: Vec<str> = h.db.keys(under) catch { e => fail no_db(e) }
-    for key in there { if !all.any({ one => one.key == key }) { all.push(Change { key: key.clone() }) } }
+    for key in there { if !is_wf_key(key) && !all.any({ one => one.key == key }) { all.push(Change { key: key.clone() }) } }
     h.db.rebuild(all) catch { e => fail no_db(e) }
+}
+
+/// Writes an export/diagnostic copy of `clawban.bdb` under `name`, preserving source `About.schema`
+/// and stripping `journal/` + all `wf:` keys BEFORE payload fetch.
+pub fn Held.export_copy(h: Held, name: str) needs { std.sys.Fs, std.sys.Random } fails { NotSaved } {
+    if !(h.boards is .Open) || !h.db.is_open() { fail .NotOpened }
+    if !h.folder.is_same() { fail .Moved }
+    h.db.export_to(name) catch { e => fail no_db(e) }
 }
 
 /// The journal of these boards as an engine before this one left it, the boards whose rows have to be written anew, and those whose rows can't be
@@ -167,7 +211,7 @@ pub fn Held.journal(h: Held, boards: Vec<base.Id<base.of.Board>>, last: Option<u
                 if rows.len() > 2 * JOURNAL_BYTES { long.push(board) }
                 found.push(JournalFiles { board, newer: .Some(std.bytes.Bytes.into_vec(move rows)) })
             } else { found.push(JournalFiles { board, older: h.former("journal/${journal_file(board)}.1")?, newer: h.former("journal/${journal_file(board)}")? }) }
-        } catch { files.Failed { .. } | NoDb.Disk(_) | NoDb.Broken { .. } | NoDb.Held { .. } | NoDb.Newer { .. } => unread.push(board) }
+        } catch { files.Failed { .. } | NoDb.Disk(_) | NoDb.Broken { .. } | NoDb.Held { .. } | NoDb.Newer { .. } | NoDb.Reserved { .. } | NoDb.Frozen { .. } => unread.push(board) }
     }
     let (journal, torn) = Journal.open(found, (try h.doc(SEEN)).ok() ?? .None, last)
     for board in long { if !torn.contains(board) { torn.push(board) } }

@@ -316,6 +316,9 @@ priv fn names_a_secret(name: str, before_equals: bool, is_quoted: bool) -> bool 
     is_quoted && (last == "authorization" || last == "cookie" || last == "ssn")
 }
 
+/// Package-internal JSON key check reusing `names_a_secret` for quoted JSON object keys (no `=`).
+fn names_a_json_secret(name: str) -> bool { names_a_secret(name, false, true) }
+
 /// Masks keys that say by their first letters whose they are: PostHog, Stripe and webhook secrets.
 priv fn strip_prefixed_keys(text: str) -> str {
     let b: [u8] = text

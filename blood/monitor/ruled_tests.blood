@@ -12,7 +12,13 @@ priv layer Rules(there: Shared<std.sync.Mutex<Ruled>>): data.Engine, data.Boards
         let came: data.Outcome = if is_mission { data.MissionRules.apply(mut boards, data.Settings {}, ask.command, ask.by, now)? } else { data.BoardRules.apply(mut boards, data.Settings {}, ask.command, ask.by, now)? }
         Shared.with_mutex(there) { mut r =>
             r.boards = boards.clone()
-            for next in came.next { if next is .Crew(.Tell { text, notes, .. }) { if notes.get_view(0) is .Some(.Mission { note, .. }) { r.owed.push((note, text.clone())) } else { r.told.push(text.clone()) } } }
+            for next in came.next {
+                if next is .Crew(.Tell { text, notes, .. }) {
+                    let mission_notes: Vec<data.MissionNote> = [note for owed in notes if owed is .Mission { note, .. }]
+                    if !mission_notes.is_empty() { for note in mission_notes { r.owed.push((note, text.clone())) } }
+                    else { r.told.push(text.clone()) }
+                }
+            }
         }
         came.answer
     }
@@ -112,15 +118,15 @@ test "a merged pull request of a wave leads to the next step, also when Clawban 
     let there: Shared<std.sync.Mutex<Ruled>> = Shared.new_mutex<Ruled>(Ruled { boards: building(.Build) })
     defer Shared.release_mutex<Ruled>(move there)
     provide { std.sys.Clock.Test, rules.Rules, NoHashes } { provide { missions.Rules } { provide { Rules(there) } {
-        let (owed, second, first): (Owed, i64, base.Id<base.of.Stage>) = (Owed {}, 0, n<base.of.Stage>(1))
+        let (owed, second, first, child): (Owed, i64, base.Id<base.of.Stage>, base.Id<base.of.Stage>) = (Owed {}, 0, n<base.of.Stage>(1), n<base.of.Stage>(2))
         // What the watcher sees, whether Clawban began anew, whether what is owed gets through, and what is.
-        for (state, is_new, arrives, wanted) in [(data.PrState.Open, false, true, Option<data.MissionNote>.Some(.Checkpoint(first))), (.Merged, false, false, .Some(.Merged(first))), (.Merged, true, true, .Some(.Merged(first))), (.Merged, false, true, .None), (.Merged, true, true, .None)] {
+        for (state, is_new, arrives, wanted) in [(data.PrState.Open, false, true, Option<data.MissionNote>.Some(.Checkpoint(first))), (.Merged, false, false, .Some(.Start { stage: child, plan_revision: 0 })), (.Merged, true, true, .Some(.Start { stage: child, plan_revision: 0 })), (.Merged, false, true, .None), (.Merged, true, true, .None)] {
             second += 1000
             if is_new { owed = Owed {} }
             let _ = tell_engine("", .Agent { card: n<base.of.Card>(1), agent: .Some(with_pull(an_agent("t-1", .Completed), 7, state)), happened: [] })?
             let _ = owed.round(data.of_boards({ all => all.clone() })? ?? data.Workspace {}, at(second))?
             let came: Vec<(data.MissionNote, str)> = Shared.with_mutex(there) { mut r => std.mem.take(mut r.owed) }
-            assert came.len() == (if wanted.is_some() { 1 } else { 0 }) && came.all({ one => wanted == Option<data.MissionNote>.Some(one.0) && one.1.contains("S2") })
+            assert (wanted.is_none() && came.is_empty()) || (wanted is .Some(w) && came.any({ one => one.0 == w && one.1.contains("S2") }))
             if arrives { for (note, _) in came { let _ = tell_engine("", .NoteTold { mission: n<base.of.Mission>(1), note })? } }
         }
     } } }

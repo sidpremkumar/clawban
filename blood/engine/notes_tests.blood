@@ -24,7 +24,7 @@ test "all that a message had to say counts as told once it arrived, in the save 
         provide { std.sys.MemFs, std.sys.Random.Live, Owing } {
             let o: Owner = opened("one")?
             seat_somebody(mut o)
-            owe(mut o, "m", "News.", [of_mission(.AllMerged), a_pull(url), of_mission(.ChecksAsked(.Minion)), items(["a"])])
+            owe(mut o, "m", "News.", [of_mission(.AllMerged), a_pull(url), of_mission(.ChecksAsked { by: .Minion, round: 1 }), items(["a"])])
             for how in [Sent.NotNow, .Failed { why: "" }] {
                 assert o.due(o.next_due() ?? AT).len() == 1 && o.sent("m", how, AT).is_empty() && name(o) == "Garden"
             }
