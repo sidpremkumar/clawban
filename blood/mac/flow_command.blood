@@ -186,14 +186,7 @@ priv fn is_section_lead(word: str) -> bool { ["go", "to", "open", "show", "jump"
 /// not even one whose commands were approved before: then its task shows, with the button that starts it.
 fn Mac.goes(mut a: Mac, place: screens.command.FlowPlace, mut cmds: ui.Cmds<Msg>, is_heard: bool = false) {
     if is_heard { if place is .Live(id, _) { return a.goes(.Task(id, .Task), mut cmds) } }
-    a.window.tryit.full = false
-    if a.window.diagnosing.is_open() { a.window.diagnosing.open.clear() }
-    // Workshop put the sidebar away for itself.
-    if !(place is .Live(_, _) | .Workshop) && a.window.side.on is .Workshop && a.window.workshop.return_ctx.retracted {
-        a.window.side.hidden = !a.window.workshop.return_ctx.restore_sidebar
-        a.window.workshop.return_ctx.retracted = false
-        a.window.workshop.taking_over = .None
-    }
+    a.window.leave_special_views(place is .Live(_, _) | .Workshop)
     match place {
         .Home => { a.window.side.on = .Home; a.window.land_on(.Home) }
         .Mission { board, mission } => a.window.open_subject_on_board(board, .Mission { board, mission })

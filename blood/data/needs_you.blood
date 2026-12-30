@@ -75,12 +75,26 @@ pub fn NeedsYouPage.is_sound(page: NeedsYouPage) -> bool {
 
 /// Gives the sidebar's rows these numbers. `held` has the moments, as `BoardRow.waiting` counts for the screen's own.
 pub fn NeedsYouPage.counts_into(page: NeedsYouPage, mut boards: BoardsPage) {
-    for row in mut boards.boards { row.needs_user = 0; row.held = [] }
+    for row in mut boards.boards {
+        row.needs_user = 0
+        row.held = []
+        for m in mut row.missions { m.needs_user = m.phase == .Proposed }
+    }
     for item in page.items {
         let .Some(board) = item.board_id else { continue }
+        let mission_id: Option<base.Id<base.of.Mission>> = match item.what {
+            .Question { mission, .. } | .Approve { mission, .. } | .Continue { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } | .Seat { seat: .MissionMate(mission), .. } => .Some(mission)
+            .Card { row, .. } => row.mission
+            _ => .None
+        }
         for row in mut boards.boards {
             if row.id != board { continue }
-            if item.held_until is .Some(until) { row.held.push(until) } else { row.needs_user += 1 }
+            if item.held_until is .Some(until) { row.held.push(until) } else {
+                row.needs_user += 1
+                if mission_id is .Some(mid) {
+                    for m in mut row.missions { if m.id == mid { m.needs_user = true } }
+                }
+            }
         }
     }
 }

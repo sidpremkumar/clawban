@@ -309,6 +309,17 @@ pub fn Agent.is_all_merged(agent: Agent) -> bool {
     agent.pull_requests.any({ pull => pull.value.state == .Some(.Merged) }) && agent.pull_requests.all({ pull => pull.value.state is .Some(.Merged | .Closed) })
 }
 
+/// Like `is_all_merged`, overriding each pull request's stored state with live `known` state when present.
+pub fn Agent.is_all_merged_with(agent: Agent, known: Map<str, Pull>) -> bool {
+    let merged = false
+    for pull in agent.pull_requests {
+        let state: Option<PrState> = if known.lookup(pull_key(pull.value.url)) is .Some(live) { .Some(live.state) } else { pull.value.state }
+        if state == .Some(.Merged) { merged = true }
+        else if state != .Some(.Closed) { return false }
+    }
+    merged
+}
+
 /// Labels for GitHub: split at commas, trimmed, and each once whatever its case, as it was first spelled.
 pub fn tidy_labels(labels: Vec<str>) -> Vec<str> {
     let seen: std.Set<str> = std.Set.new()

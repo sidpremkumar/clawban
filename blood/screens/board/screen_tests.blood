@@ -583,3 +583,31 @@ test "Home's way to a board's agents opens its list of those at work once the bo
     r.news()
     assert !r.s.list.is_open() && !r.s.wants_working
 }
+
+test "the toolbar mission dropdown filters cards by mission, by No Mission, or back to All, and show_card clears No Mission" {
+    let m1 = id<base.of.Mission>(51)
+    let p = page([
+        data.CardRow { mission: .Some(m1), ..row(21, 11, "Mission card") }
+        row(22, 11, "Standalone card")
+    ])
+    let r = rig(p)
+    r.s.missions = [data.MissionRow { done: 0, cards: 1, mission: data.Mission { id: m1, title: "Repaint", goal: "Paint", phase: .Build } }]
+    r.news()
+    assert r.s.bar.missions.len() == 1 && r.s.bar.unassigned_cards == 1 && r.s.board.cols[0].cards.len() == 2
+    // Pick mission from toolbar menu.
+    assert r.does(.Mission(.Only { id: m1.text() })) == [Out.Go(.FilterMission(m1))]
+    assert r.s.board.cols[0].cards.len() == 1 && r.s.board.cols[0].cards[0].id == id<base.of.Card>(21).text()
+    assert r.s.next.mission is .Some(shown) && shown.title == "Repaint" && shown.hidden == 1
+    // Pick No Mission from toolbar menu.
+    assert r.does(.Mission(.None)) == [Out.Go(.FilterNoMission)]
+    assert r.s.board.cols[0].cards.len() == 1 && r.s.board.cols[0].cards[0].id == id<base.of.Card>(22).text()
+    assert r.s.next.mission is .Some(shown) && shown.title == "No mission" && shown.cards == 1 && shown.hidden == 1
+    // Revealing a mission card clears the No Mission filter.
+    let cmds = ui.Cmds.new<In>()
+    r.s.show_card(id(21), mut cmds)
+    assert !r.s.site.no_mission && r.s.site.mission.is_none() && r.s.board.cols[0].cards.len() == 2
+    // Picking All explicitly emits AllMissions.
+    let _ = r.does(.Mission(.None))
+    assert r.does(.Mission(.All)) == [Out.Go(.AllMissions)]
+    assert !r.s.site.no_mission && r.s.next.mission.is_none() && r.s.board.cols[0].cards.len() == 2
+}

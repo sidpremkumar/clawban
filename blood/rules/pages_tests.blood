@@ -571,3 +571,62 @@ test "a card's row has the turn that was put aside, the subtasks given up, and a
     w.cards[far].value.linear = .Some(a_link(77))
     assert row_on(w, GARDEN, 4)?.parent_issue.is_none()
 }
+
+test "BoardsPage carries open mission summaries with progress, working and waiting flags, and omits closed missions" {
+    let w: data.Workspace = world()
+    let m1 = n<base.of.Mission>(10)
+    let m2 = n<base.of.Mission>(11)
+    let m_done = n<base.of.Mission>(12)
+    let c1 = with_card(mut w, 1, GARDEN, 3, "Stage 1 done")
+    w.cards[c1].value.mission_id = .Some(m1)
+    let c2 = with_card(mut w, 2, GARDEN, 1, "Stage 2 building")
+    w.cards[c2].value.mission_id = .Some(m1)
+    w.cards[c2].value.agent = .Some(json.keep(an_agent("t-2", .Running)))
+    let build = data.Mission {
+        goal: "Ship it", id: m1, phase: .Build, title: "Auth migration"
+        stages: [
+            json.keep(data.Stage { id: n<base.of.Stage>(1), title: "S1", brief: "b1", card_id: .Some(c(1)) }),
+            json.keep(data.Stage { id: n<base.of.Stage>(2), title: "S2", brief: "b2", card_id: .Some(c(2)) }),
+        ]
+    }
+    let planning = data.Mission {
+        goal: "Decide", id: m2, phase: .Planning, title: "API redesign"
+        questions: [json.keep(data.Question { asked_at: NOW, id: n<base.of.Question>(1), question: "REST or RPC?" })]
+    }
+    let finished = data.Mission { goal: "Old", id: m_done, phase: .Done, title: "Old sweep" }
+    w.missions.insert(n<base.of.Board>(GARDEN).text(), [json.keep(build), json.keep(planning), json.keep(finished)])
+    let .Some(.Boards(page)) = page_for(w, .Boards, now().seen) else { assert false; return }
+    let .Some(garden) = page.boards.find({ b => b.id == n<base.of.Board>(GARDEN) }) else { assert false; return }
+    assert garden.missions.len() == 2
+    assert garden.missions[0] == data.BoardMission {
+        id: m1, title: "Auth migration", phase: .Build, cards: 2, done: 1, stages: 2, merged: 1, needs_user: false, working: true
+    }
+    assert garden.missions[1] == data.BoardMission {
+        id: m2, title: "API redesign", phase: .Planning, cards: 0, done: 0, stages: 0, merged: 0, needs_user: true, working: false
+    }
+
+    // Multi-PR stage card: 1 merged PR + 1 open PR is NOT merged until all non-closed PRs merge (respecting live `seen.pulls`).
+    let m_multi = n<base.of.Mission>(13)
+    let c3 = with_card(mut w, 3, GARDEN, 2, "Multi-PR stage")
+    w.cards[c3].value.mission_id = .Some(m_multi)
+    let agent3 = an_agent("t-3", .Completed)
+    agent3.pull_requests = [
+        json.keep(data.PullRequest { number: 31, url: "https://github.com/acme/garden/pull/31", state: .Some(.Merged) }),
+        json.keep(data.PullRequest { number: 32, url: "https://github.com/acme/garden/pull/32", state: .Some(.Open) }),
+    ]
+    w.cards[c3].value.agent = .Some(json.keep(agent3))
+    let multi = data.Mission {
+        goal: "Two PRs", id: m_multi, phase: .Build, title: "Multi-PR"
+        stages: [json.keep(data.Stage { id: n<base.of.Stage>(3), title: "S1", brief: "b", card_id: .Some(c(3)) })]
+    }
+    w.missions.insert(n<base.of.Board>(GARDEN).text(), [json.keep(multi)])
+    let .Some(.Boards(before_merge)) = page_for(w, .Boards, now().seen) else { assert false; return }
+    let .Some(g1) = before_merge.boards.find({ b => b.id == n<base.of.Board>(GARDEN) }) else { assert false; return }
+    assert g1.missions.len() == 1 && g1.missions[0].merged == 0
+
+    let seen_merged = now().seen
+    seen_merged.pulls = [data.Pull { number: 32, url: "https://github.com/acme/garden/pull/32", title: "PR 32", state: .Merged, checks: .None, review: .None }]
+    let .Some(.Boards(after_merge)) = page_for(w, .Boards, seen_merged) else { assert false; return }
+    let .Some(g2) = after_merge.boards.find({ b => b.id == n<base.of.Board>(GARDEN) }) else { assert false; return }
+    assert g2.missions.len() == 1 && g2.missions[0].merged == 1
+}

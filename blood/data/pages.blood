@@ -379,6 +379,19 @@ pub fn CardRow.has_app(row: CardRow) -> bool { row.runtime is .Some(_) && !(row.
 /// `skipped` agents are left alone, as they aren't done.
 @derive(std.Json, Copy, Eq) pub struct Closing { pub agents: u32 = 0, pub captain: bool = false, pub mates: u32 = 0, pub minion: bool = false, pub panes: u32 = 0, pub skipped: u32 = 0 }
 
+/// Compact summary of an open mission on a board, carried on `BoardRow` for the sidebar and Home.
+@derive(std.Json, Eq) pub struct BoardMission {
+    pub id: base.Id<base.of.Mission>
+    pub title: str
+    pub phase: Phase = .Proposed
+    pub cards: u32 = 0
+    pub done: u32 = 0
+    pub stages: u32 = 0
+    pub merged: u32 = 0
+    pub needs_user: bool = false
+    pub working: bool = false
+}
+
 @derive(std.Json, Eq) pub struct BoardRow {
     pub at_work: u32 = 0
     /// Only on `BoardsPage`, and empty when the board is completed.
@@ -391,6 +404,8 @@ pub fn CardRow.has_app(row: CardRow) -> bool { row.runtime is .Some(_) && !(row.
     pub pull_chats: Vec<str> = []
     pub icon: Option<BoardIcon> = .None, pub id: base.Id<base.of.Board>
     pub linear: bool = false, pub name: str
+    /// Open missions on this board, in board order.
+    @std.Json(omit_empty: true) pub missions: Vec<BoardMission> = []
     /// What waits on the user whatever the time. Screens show `BoardRow.waiting`.
     pub needs_user: u32 = 0, pub open: u32 = 0
     /// Which of the two review boards it is, if either.

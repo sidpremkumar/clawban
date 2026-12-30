@@ -34,7 +34,7 @@ pub fn draw_with<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, s: Home, t: kit.
         v.describe(0, "Home")
         if !s.has_needs && s.apart != "" { return kit.empty_state(mut v, "apart", .Empty, "wifi.slash", "Clawban's engine isn't connected", "Home fills in as soon as it is back. Nothing is lost meanwhile.", t) { _ => } }
         if !s.has_needs || !s.has_boards { return v.row("coming", ui.Box { justify: .Center, pad: ui.Insets.all(AROUND) }) { mut v => v.col("whole", ui.Box { max_w: WHOLE }) { mut v => kit.skeleton(mut v, "rows", "Opening Home", 3, t.scaled(64.0), WHOLE, t) } } }
-        if !s.has_projects() && s.waiting() == 0 && s.going().is_empty() {
+        if !s.has_projects() && s.waiting() == 0 && s.going().is_empty() && s.active_missions().is_empty() {
             return v.scope("own", { move it => wrap(it) }) { mut v => draw_first(mut v, s, t) }
         }
 
@@ -152,6 +152,7 @@ priv fn draw_line(mut v: ui.View<In>, s: Home, i: u64, calm: f32, t: kit.Theme) 
         match line {
             .Heading { .. } => 6.0
             .Need(_) if split => 3.0
+            .Mission { .. } => if split { 4.0 } else { 6.0 }
             .Going(_) => 0.0
             _ => 8.0
         }
@@ -164,6 +165,7 @@ priv fn draw_one(mut v: ui.View<In>, s: Home, line: Line, is_first: bool, calm: 
         match line {
             .Heading { title, count } => draw_heading(mut v, s, title, count, is_first, t)
             .Need(key) => if s.item(key) is .Some(item) { if s.is_split() { draw_queue_row(mut v, s, item, t) } else { draw_need(mut v, s, item, t) } }
+            .Mission { board, mission } => if s.active_missions().find({ one => one.board == board && one.id == mission }) is .Some(m) { draw_mission(mut v, s, m, t) }
             .Going(board) => if s.going_by_board().find({ one => one.0 == board }) is .Some((_, n)) { draw_going(mut v, s, board, n, t) }
             .Cleared => draw_cleared(mut v, s, calm, t)
         }
@@ -471,6 +473,64 @@ priv fn draw_going(mut v: ui.View<In>, s: Home, board: base.Id<base.of.Board>, n
             kit.one_line(mut v, "words", name, if chosen { t.strong(mut v, .Body, .Text) } else { t.words(mut v, .Body, .Text) })
             v.text("working", working, t.words(mut v, .Meta, .TextDim))
             kit.symbol(mut v, "arrow", "chevron.right", t.icon(.Micro), t.color(.TextFaint))
+        }
+    }
+}
+
+priv fn mission_phase_tint(m: HomeMission, t: kit.Theme) -> Option<kit.Srgb> {
+    if m.needs_user { return .Some(t.asking()) }
+    match m.phase {
+        .Build => .Some(t.shade(.Blue))
+        .Checks => .Some(t.shade(.Green))
+        .Approve => .Some(t.shade(.Purple))
+        _ => .None
+    }
+}
+
+/// An open mission surfaced on Home: clicking opens its Shipping Yard workbench, and the secondary filter button opens its board filtered to it.
+priv fn draw_mission(mut v: ui.View<In>, s: Home, m: HomeMission, t: kit.Theme) {
+    let split = s.is_split()
+    let under = if m.board_name != "" { "${m.board_name} · ${m.status}" } else { m.status.clone() }
+    let a11y = "${m.title}, ${m.phase_label}, $under. Open mission workbench"
+    let card_look = ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: kit.RADIUS_MD }
+    let press_style = ui.Style {
+        font: ui.Font.sized(0.0, 0), color: .Some(ui.Color.clear()), radius: kit.RADIUS_MD
+        bg: .Some(ui.Color.clear()), hover_bg: .Some(t.color(.CardHover)), pressed_bg: .Some(t.color(.CardHover))
+        focus_for: v.scope_id().child("whole").child("row").child("press")
+    }
+    let filter_tip = if m.board_name != "" { "Open ${m.board_name} filtered to ${m.title}" } else { "Filter board to ${m.title}" }
+    let action_room = if split { t.icon_button() + 6.0 } else { t.icon_button() + 10.0 }
+    v.col("whole", ui.Box { w: .Fill, max_w: if split { 100_000.0 } else { WHOLE }, style: v.style(card_look) }) { mut v =>
+        v.stack("row", ui.Box { w: .Fill, h: kit.pt(t.scaled(36.0) + 18.0) }) { mut v =>
+            v.button_box("press", a11y, .Fill, .Fill, v.style(press_style), .Show(.MissionBench { board: m.board, mission: m.id }))
+            kit.tip(mut v, "Open ${m.title} in Shipping Yard workbench")
+            v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 9.0, pad: ui.Insets { left: 10.0, right: 10.0 } }) { mut v =>
+                v.decorative()
+                if m.needs_user {
+                    kit.dot(mut v, "dot", 7.0, t.color(t.asking_tone()))
+                } else if m.is_busy {
+                    v.stack("mark", ui.Box { w: kit.pt(12.0), h: kit.pt(12.0) }) { mut v => kit.spinner(mut v, "spin", .TextDim, 10.0) }
+                } else {
+                    kit.symbol(mut v, "icon", "flag", t.icon(.Meta), t.color(.TextDim))
+                }
+                v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                    v.row("first", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                        kit.one_line(mut v, "title", m.title, t.strong(mut v, .Body, .Text))
+                        kit.badge(mut v, "phase", m.phase_label, kit.BadgeLook { as_: .Pill, tint: mission_phase_tint(m, t) }, t)
+                        if m.progress != "" && !split { v.text("progress", m.progress, t.words(mut v, .Mono, .TextFaint)) }
+                    }
+                    v.row("second", ui.Box { w: .Fill, align: .Center, gap: 5.0 }) { mut v =>
+                        if s.icons.view_of().find_index({ one => one.0 == m.board }) is .Some(i) {
+                            kit.board_icon(mut v, "board-icon", s.icons[i].1, t.scaled(11.0), t.color(.TextDim))
+                        }
+                        kit.one_line(mut v, "under", under, t.words(mut v, .Meta, if m.needs_user { .AmberText } else { .TextDim }))
+                    }
+                }
+                v.spacer("room", kit.pt(action_room), .Fill)
+            }
+            v.row("actions", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { right: 8.0 } }) { mut v =>
+                kit.icon_button(mut v, "filter-board", "Filter board to ${m.title}", "line.3.horizontal.decrease", kit.ButtonLook { tip: filter_tip }, t, .Show(.BoardMission { board: m.board, mission: m.id }))
+            }
         }
     }
 }

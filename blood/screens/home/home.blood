@@ -14,6 +14,10 @@ priv const GUESS: f32 = 64.0
     /// The chat of the card's agent.
     Chat(base.Id<base.of.Card>)
     Mission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }
+    /// Opens the mission's workbench in Shipping Yard.
+    MissionBench { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }
+    /// Opens the board filtered down to this mission's cards.
+    BoardMission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }
     /// A board's captain, minion or mission mate chat.
     Seat { board: base.Id<base.of.Board>, seat: data.Seat }
     Inbox { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem> }
@@ -116,7 +120,21 @@ pub enum In {
     Tour
 }
 
-@derive(Eq) enum Line { Heading { title: str, count: u64 }, Need(str), Cleared, Going(base.Id<base.of.Board>) }
+@derive(Eq) enum Line { Heading { title: str, count: u64 }, Need(str), Cleared, Mission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }, Going(base.Id<base.of.Board>) }
+
+/// A live open mission surfaced on Home with its current phase, progress, and live status.
+@derive(Eq) pub struct HomeMission {
+    pub board: base.Id<base.of.Board>
+    pub board_name: str
+    pub id: base.Id<base.of.Mission>
+    pub title: str
+    pub phase: data.Phase
+    pub phase_label: str
+    pub status: str
+    pub progress: str
+    pub needs_user: bool = false
+    pub is_busy: bool = false
+}
 
 pub struct Home {
     /// The id of its view, which `draw` gets the last part of as its key.
@@ -620,6 +638,7 @@ priv fn Home.with_missions(s: Home) -> Vec<base.Id<base.of.Board>> {
         }
     }
     for card in s.boards.agents { if card.mission.is_some() && !out.contains(card.board) { out.push(card.board) } }
+    for b in s.boards.boards { if !b.completed && !b.missions.is_empty() && !out.contains(b.id) { out.push(b.id) } }
     out
 }
 
@@ -627,7 +646,11 @@ pub fn Home.take(mut s: Home, page: data.Page) {
     let got_needs = false
     match page {
         .Own(.NeedsYou(needs)) => { s.needs = needs.clone(); s.has_needs = true; got_needs = true; s.sent.news() }
-        .Boards(boards) => { s.boards = boards.clone(); s.has_boards = true }
+        .Boards(boards) => {
+            s.boards = boards.clone()
+            s.has_boards = true
+            s.missions.retain({ pair => boards.boards.any({ b => !b.completed && b.id == pair.0 }) })
+        }
         .Inbox(rows) => s.inbox = rows.clone()
         .Card(card) => {
             s.cards.retain({ one => one.card.id != card.card.id })
@@ -735,6 +758,92 @@ fn Home.going_by_board(s: Home) -> Vec<(base.Id<base.of.Board>, u64)> {
     out
 }
 
+priv fn mission_progress(stages: u64, merged: u64, cards: u64, done: u64) -> str {
+    if stages > 0 { "$merged/$stages stages" }
+    else if cards > 0 { "$done/$cards cards" }
+    else { "" }
+}
+
+priv fn home_mission_from_row(board: base.Id<base.of.Board>, board_name: str, row: data.MissionRow, summary: Option<data.BoardMission>, cards: [data.CardRow]) -> HomeMission {
+    let m: view data.Mission = row.mission
+    let all = row.stages.len()
+    let merged = row.stages.count({ one => one.stands == .Merged })
+    let working = row.stages.count({ one => one.stands == .Working })
+    let summary_working = summary is .Some(bm) && bm.working
+    let summary_needs = summary is .Some(bm) && bm.needs_user
+    let lead: data.Lead = if summary_working { .Works } else if m.is_blocked() && summary_needs { .Rests } else { .Unknown }
+    let now = row.now_with(.None, lead, cards)
+    HomeMission {
+        board, board_name: board_name.clone(), id: m.id, title: m.title.clone(), phase: m.phase, phase_label: row.phase_label()
+        status: now.title, progress: mission_progress(all, merged, row.cards.to_u64(), row.done.to_u64())
+        needs_user: now.who == .You || summary_needs, is_busy: now.is_busy || working > 0 || summary_working
+    }
+}
+
+priv fn Home.board_agents(s: Home, board: base.Id<base.of.Board>) -> Vec<data.CardRow> {
+    [c.clone() for c in s.boards.agents if c.board == board]
+}
+
+priv fn home_mission_from_summary(board: base.Id<base.of.Board>, board_name: str, m: data.BoardMission) -> HomeMission {
+    let status: str = match m.phase {
+        .Proposed => "Proposed"
+        .Planning => if m.needs_user { "Waiting on your decision" } else if m.working { "Planning…" } else { "Planning" }
+        .Approve => if m.needs_user { "The plan is ready for you" } else { "The minion reviews the plan" }
+        .Build => if m.stages > 0 { "${m.merged} of ${m.stages} stages merged" } else if m.cards > 0 { "${m.done} of ${m.cards} cards done" } else { "It is being built" }
+        .Checks => if m.needs_user { "Closing checks need attention" } else { "Running closing checks…" }
+        .Done => "Done"
+        .Cancelled => "Cancelled"
+    }
+    HomeMission {
+        board, board_name: board_name.clone(), id: m.id, title: m.title.clone(), phase: m.phase, phase_label: m.phase.label()
+        status, progress: mission_progress(m.stages.to_u64(), m.merged.to_u64(), m.cards.to_u64(), m.done.to_u64())
+        needs_user: m.needs_user, is_busy: m.working
+    }
+}
+
+/// All open missions across active boards, waiting-on-you first.
+pub fn Home.active_missions(s: Home) -> Vec<HomeMission> {
+    let out: Vec<HomeMission> = []
+    let seen: Vec<base.Id<base.of.Mission>> = []
+    for b in s.boards.boards {
+        if b.completed { continue }
+        if s.missions.find({ pair => pair.0 == b.id }) is .Some((_, rows)) {
+            let cards = s.board_agents(b.id)
+            for row in rows {
+                if !row.mission.phase.is_open() { continue }
+                let summary = b.missions.find({ bm => bm.id == row.mission.id })
+                let hm = home_mission_from_row(b.id, b.name, row, summary, cards)
+                seen.push(hm.id)
+                out.push(hm)
+            }
+        } else {
+            for bm in b.missions {
+                if !bm.phase.is_open() || seen.contains(bm.id) { continue }
+                seen.push(bm.id)
+                out.push(home_mission_from_summary(b.id, b.name, bm))
+            }
+        }
+    }
+    // Also include missions from loaded `s.missions` before the first `BoardsPage` arrives.
+    if !s.has_boards {
+        for (bid, rows) in s.missions {
+            let bname = s.name_of(bid)
+            let cards = s.board_agents(bid)
+            for row in rows {
+                if !row.mission.phase.is_open() || seen.contains(row.mission.id) { continue }
+                seen.push(row.mission.id)
+                out.push(home_mission_from_row(bid, bname, row, .None, cards))
+            }
+        }
+    }
+    // Waiting on you first, then actively working, preserving board order within each bucket.
+    let ranked: Vec<HomeMission> = []
+    for m in out { if m.needs_user { ranked.push(m.clone()) } }
+    for m in out { if !m.needs_user && m.is_busy { ranked.push(m.clone()) } }
+    for m in out { if !m.needs_user && !m.is_busy { ranked.push(m.clone()) } }
+    ranked
+}
+
 /// Finds the nearest surviving item after `key` in `was` (falling back to before, then first in `now_keys`).
 priv fn next_surviving(was: Vec<str>, now_keys: Vec<str>, key: str) -> str {
     if now_keys.is_empty() { return "" }
@@ -805,6 +914,11 @@ pub fn Home.relist(mut s: Home) {
         lines.push(.Heading { title: "Needs You", count: needs.len() })
         for key in needs { lines.push(.Need(key.clone())) }
     }
+    let active_m = s.active_missions()
+    if !active_m.is_empty() {
+        lines.push(.Heading { title: "Missions in Progress", count: active_m.len() })
+        for m in active_m { lines.push(.Mission { board: m.board, mission: m.id }) }
+    }
     let going = s.going()
     if !going.is_empty() { lines.push(.Heading { title: "Still Going", count: going.len() }) }
     for (board, _) in s.going_by_board() { lines.push(.Going(board)) }
@@ -858,6 +972,7 @@ pub fn Home.relist(mut s: Home) {
 fn line_key(line: Line) -> str {
     match line {
         .Heading { title, .. } => "heading-$title", .Need(key) => key.clone()
+        .Mission { mission, .. } => "mission-${mission.text()}"
         .Cleared => "cleared", .Going(board) => "going-${board.text()}"
     }
 }

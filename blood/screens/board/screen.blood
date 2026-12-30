@@ -44,15 +44,19 @@ namespace screens.board
     Delete(base.Id<base.of.Card>)
     /// The board shows all missions again.
     AllMissions
+    /// Filter this board down to one mission's cards (independent of Captain panel).
+    FilterMission(base.Id<base.of.Mission>)
+    /// Filter this board down to cards that belong to no mission.
+    FilterNoMission
     /// The board is no review board any more. It loses its queries by that, so the window asks the user first.
     EndReviews
     Inbox, Canvases, Sidebar, Review, NewSession, Captain, CaptainsCanvas, Yard, FindAgent, MissingTickets, LinkCanvas, Settings
 }
 
 /// What a menu is about.
-@derive(Copy, Eq) pub enum Of { Card(board.Slot), Move(board.Slot), Column(u64), Row(u64), Options, New }
+@derive(Copy, Eq) pub enum Of { Card(board.Slot), Move(board.Slot), Column(u64), Row(u64), Options, New, Mission }
 
-pub enum In { Board(board.In), Next(board.NextIn), List(board.ListIn), Tools(board.ToolIn), Option(board.OptionPick), New(board.NewPick), Colour(kit.ColourIn), Shut }
+pub enum In { Board(board.In), Next(board.NextIn), List(board.ListIn), Tools(board.ToolIn), Option(board.OptionPick), New(board.NewPick), Mission(board.MissionPick), Colour(kit.ColourIn), Shut }
 
 /// What the user wants of a new agent: nothing in particular.
 const FREELY: data.Start = data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None }
@@ -71,6 +75,8 @@ pub struct Screen {
     pub runtime: data.Runtime = .T3
     /// The boards a card can move to, by id and name. This one may be among them.
     pub boards: Vec<(str, str)> = []
+    /// Open missions on this board, offered in the toolbar mission filter dropdown.
+    pub missions: Vec<data.MissionRow> = []
     pub board: board.Board, pub next: board.NextBar, pub list: board.List
     /// The window gives it the board's icon, and the sidebar's state.
     pub bar: board.Toolbar
@@ -230,6 +236,12 @@ pub fn Screen.again(mut s: Screen, mut cmds: ui.Cmds<In>) {
     if s.paints is .Some(p) && s.board.colour_id(p.column).is_none() { s.shut(mut cmds) }
     s.bar.title = page.board.name.clone()
     s.bar.tools = .Some(tools(page, s.captain_open))
+    s.bar.missions = [board.MissionChoice {
+        id: m.mission.id.text(), title: m.mission.title.clone(), phase: m.mission.phase_label()
+        cards: m.cards.to_u64(), done: m.done.to_u64(), open: m.mission.phase.is_open()
+    } for m in s.missions if m.mission.phase.is_open()]
+    s.bar.mission_filter = if s.site.mission is .Some(only) { .Only { id: only.mission.id.text() } } else if s.site.no_mission { .None } else { .All }
+    s.bar.unassigned_cards = page.cards.count { row => row.mission.is_none() && (s.site.shows_done || !is_closed(role_of(page, row))) }
     let asked = ui.Cmds.new<board.ListIn>()
     s.list.show(s.listed(), mut asked)
     asked.drain({ move effect => cmds.push((move effect).map({ move what => In.List(move what) })) })
@@ -270,7 +282,7 @@ fn Screen.with_settling(s: Screen, page: data.BoardPage, site: Site) -> Vec<boar
 /// What a list can show: all cards, whatever the board leaves out.
 fn Screen.listed(s: Screen) -> Vec<board.Column> {
     let .Some(page) = s.page else { return [] }
-    let all = s.with_settling(page, Site { shows_done: true, mission: .None, ..s.site.clone() })
+    let all = s.with_settling(page, Site { shows_done: true, mission: .None, no_mission: false, ..s.site.clone() })
     if s.about == "" { return all }
     [board.Column { cards: [card.clone() for card in c.cards if card.id == s.about], ..c.clone() } for c in all]
 }
@@ -308,7 +320,7 @@ pub fn Screen.show_card(mut s: Screen, card: base.Id<base.of.Card>, mut cmds: ui
     let .Some(page) = s.page else { return }
     let .Some(row) = s.row(id) else { return }
     if is_closed(role_of(page, row)) { s.site.shows_done = true }
-    if s.site.mission.is_some() { s.all_missions() }
+    if s.site.mission.is_some() || s.site.no_mission { s.all_missions() }
     s.filter = ""
     s.bar.clear()
     s.again(mut cmds)
@@ -387,6 +399,7 @@ priv fn Screen.saves(mut s: Screen, command: data.Command) {
 
 priv fn Screen.all_missions(mut s: Screen) {
     s.site.mission = .None
+    s.site.no_mission = false
     s.list.close()
     s.outs.push(.Go(.AllMissions))
 }
@@ -403,6 +416,26 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             .Card => s.new_card(mut cmds)
             .Import { from } => s.outs.push(.Go(.Import(if from == "Rex" { .Rex } else { .T3 })))
             .Issue => s.outs.push(.Go(.ImportIssue(.None)))
+        }
+        .Mission(pick) => match pick {
+            .All => {
+                s.all_missions()
+                s.again(mut cmds)
+            }
+            .None => {
+                s.site.mission = .None
+                s.site.no_mission = true
+                s.list.close()
+                s.outs.push(.Go(.FilterNoMission))
+                s.again(mut cmds)
+            }
+            .Only { id } => if base.Id.parse<base.of.Mission>(id) is .Some(mid) {
+                s.site.no_mission = false
+                s.site.mission = s.missions.find({ m => m.mission.id == mid })
+                s.list.close()
+                s.outs.push(.Go(.FilterMission(mid)))
+                s.again(mut cmds)
+            }
         }
         .Colour(what) => s.chooses(move what, mut cmds)
         .Shut => s.shut(mut cmds)
@@ -563,6 +596,7 @@ priv fn Screen.hears_bars(mut s: Screen, mut cmds: ui.Cmds<In>) {
         match one {
             .Pressed { what: .Options, x, y } => s.outs.push(.Menu { of: .Options, x, y })
             .Pressed { what: .NewMore, x, y } => s.outs.push(.Menu { of: .New, x, y })
+            .Pressed { what: .MissionFilter, x, y } => s.outs.push(.Menu { of: .Mission, x, y })
             .Pressed { what: .Pulls, .. } => s.lists(.None, "")
             .Pressed { what, .. } => s.outs.push(.Go(match what {
                 .Sidebar => .Sidebar, .Review => .Review, .Captain => .Captain, .Yard => .Yard, .Inbox => .Inbox, .Canvases => .Canvases, .FindAgent => .FindAgent, _ => .NewSession
@@ -651,6 +685,7 @@ pub fn Screen.menu<Msg>(s: Screen, of: Of, send: |move In| -> Msg) -> shell.Menu
         .Row(row) => s.list.menu(row, { what => send(.List(what.clone())) })
         .New => board.new_menu(s.apps(), { what => send(.New(what.clone())) })
         .Options => s.options().menu({ what => send(.Option(what.clone())) })
+        .Mission => s.bar.mission_menu({ what => send(.Mission(what.clone())) })
     }
 }
 

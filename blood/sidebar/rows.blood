@@ -19,14 +19,21 @@ namespace sidebar
     Linear
     Section { at: u64 }
     Board { at: u64, section: Option<base.Id<base.of.Section>> }
+    Mission { board_at: u64, mission_at: u64 }
     Fold { part: Part, count: u64 }
     Offer { at: u64 }
 }
 
-/// The boards of `page` that `fits`, as rows.
+/// The boards of `page` that `fits`, as rows, with each open board's live missions nested directly underneath.
 @inline
 priv fn boards(page: data.BoardsPage, section: Option<base.Id<base.of.Section>>, mut out: Vec<Row>, fits: |data.BoardRow| -> bool) {
-    for at in 0..page.boards.len() { if fits(page.boards[at]) { out.push(.Board { at, section }) } }
+    for at in 0..page.boards.len() {
+        if !fits(page.boards[at]) { continue }
+        out.push(.Board { at, section })
+        if !page.boards[at].completed {
+            for mission_at in 0..page.boards[at].missions.len() { out.push(.Mission { board_at: at, mission_at }) }
+        }
+    }
 }
 
 /// The section a board is listed in. One that is gone counts as none.
@@ -72,6 +79,7 @@ fn lower(page: data.BoardsPage, folded: Folded) -> Vec<Row> {
 }
 
 fn board_key(id: base.Id<base.of.Board>) -> str { "board-${id.text()}" }
+fn mission_key(id: base.Id<base.of.Mission>) -> str { "mission-${id.text()}" }
 fn section_key(id: base.Id<base.of.Section>) -> str { "section-${id.text()}" }
 
 /// A row's name among the others. It stays when the row goes elsewhere, and with it the pointer and the keyboard.
@@ -85,6 +93,7 @@ fn Row.key(r: Row, page: data.BoardsPage) -> str {
         .Linear => "linear"
         .Section { at } => section_key(page.sections[at].id)
         .Board { at, .. } => board_key(page.boards[at].id)
+        .Mission { board_at, mission_at } => mission_key(page.boards[board_at].missions[mission_at].id)
         .Fold { part } => match part { .Completed => "fold-completed", .Suggested => "fold-suggested" }
         .Offer { at } => "offer-${page.suggested[at].id}"
     }
@@ -106,5 +115,14 @@ fn board_words(b: data.BoardRow, now: base.Moment) -> str {
     let waiting = b.waiting(now)
     if waiting > 0 { says.push(", $waiting waiting for you") } else if b.open > 0 { says.push(", ${b.open} open") }
     if b.trouble is .Some(why) { says.push(", sync failed: $why") }
+    says
+}
+
+/// What a screen reader says of a nested mission row.
+fn mission_words(m: data.BoardMission) -> str {
+    let says = "Mission ${m.title}, ${m.phase.label()}"
+    if m.stages > 0 { says.push(", ${m.merged} of ${m.stages} stages merged") }
+    else if m.cards > 0 { says.push(", ${m.done} of ${m.cards} cards done") }
+    if m.needs_user { says.push(", waiting for you") } else if m.working { says.push(", working") }
     says
 }

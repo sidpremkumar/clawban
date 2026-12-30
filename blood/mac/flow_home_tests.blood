@@ -550,3 +550,70 @@ test "clicking Open on Home's synthesized plan graph opens Workbench with the sa
     let bench_html = shell.App.page_html(r.a, Win.Main, CANVAS_SLOT + 1)
     assert bench_html.contains("clawban.diagram") && bench_html.contains("Lay the hoses") && bench_html.contains("Set the timer")
 }
+
+test "Home Missions in Progress and nested sidebar missions jump straight to workbench or filtered board" {
+    let r = homely()
+    let board_id = samples.pier()
+    let mission_id = samples.id<base.of.Mission>(0xD1)
+    let f = samples.flow()
+    f.boards.boards[0].missions = [
+        data.BoardMission { id: mission_id, title: "Lighthouse sweep", phase: .Build, cards: 2, done: 1, stages: 2, merged: 1, working: true }
+    ]
+    r.brings(.Boards, .Boards(f.boards))
+    let mpage = data.MissionsPage {
+        missions: [data.MissionRow {
+            done: 1, cards: 2
+            mission: data.Mission {
+                id: mission_id, title: "Lighthouse sweep", goal: "Keep the light turning", phase: .Build
+                mate: .Some(json.keep(data.Coordinator { started_at: samples.FLOW_NOW, thread_id: base.TextId { text: "t-m-mate" }, runtime: .Some(.T3) }))
+            }
+            stages: [
+                data.StageRow { tag: "S1", stands: .Merged, unblocked: true, stage: data.Stage { id: samples.id(0xD2), title: "S1", brief: "b1" } }
+                data.StageRow { tag: "S2", stands: .Working, unblocked: true, stage: data.Stage { id: samples.id(0xD3), title: "S2", brief: "b2" } }
+            ]
+        }]
+    }
+    let bpage = data.BoardPage {
+        board: data.Board {
+            id: board_id, name: "Harbour", created_at: samples.FLOW_NOW, sort_order: json.Order { value: 1.0 }
+            columns: [json.keep(data.Column { id: samples.id(0x90), name: "Doing", role: .InProgress })]
+            captain: .Some(json.keep(data.Coordinator { started_at: samples.FLOW_NOW, thread_id: base.TextId { text: "t-m-cap" }, runtime: .Some(.T3) }))
+        }
+        cards: [
+            data.CardRow { id: samples.id(0xD4), board: board_id, column: samples.id(0x90), order: json.Order { value: 1.0 }, title: "Mission task", mission: .Some(mission_id) }
+            data.CardRow { id: samples.id(0xD5), board: board_id, column: samples.id(0x90), order: json.Order { value: 2.0 }, title: "Other task" }
+        ]
+    }
+    r.brings(.Missions(board_id), .Missions(mpage.clone()))
+    assert r.says("Missions in Progress") && r.says("Lighthouse sweep") && r.says("An agent is building")
+
+    // Clicking the mission row on Home opens its Shipping Yard workbench and highlights it in the sidebar.
+    r.hear(.Home { what: .Show(.MissionBench { board: board_id, mission: mission_id }) })
+    r.brings(.Board(board_id), .Board(bpage.clone()))
+    r.brings(.Missions(board_id), .Missions(mpage.clone()))
+    assert r.a.window.side.on == .Board(board_id) && r.a.window.has_yard() && r.a.window.panel.left.mission == .Some(mission_id)
+    assert r.a.window.side.active_mission == .Some((board_id, mission_id))
+
+    // Going back to Home and clicking the secondary filter button opens the board in cards view filtered to that mission.
+    r.goes(.Home)
+    r.hear(.Home { what: .Show(.BoardMission { board: board_id, mission: mission_id }) })
+    r.brings(.Board(board_id), .Board(bpage.clone()))
+    r.brings(.Missions(board_id), .Missions(mpage.clone()))
+    assert r.a.window.side.on == .Board(board_id) && !r.a.window.has_yard() && r.a.window.panel.left.filter_mission == .Some(mission_id)
+    assert r.a.window.cards.screen.board.cols[0].cards.len() == 1 && r.a.window.cards.screen.board.cols[0].cards[0].title == "Mission task"
+
+    // Clicking the nested mission directly in the sidebar opens its workbench in Shipping Yard.
+    r.hear(.Side { what: .Give(.Mission { board: board_id, mission: mission_id }) })
+    assert r.a.window.side.on == .Board(board_id) && r.a.window.has_yard() && r.a.window.panel.left.mission == .Some(mission_id)
+
+    // Work's mission jump shares `open_mission_bench` too (closing Try-It / restoring Workshop sidebar and opening workbench).
+    r.goes(.Work)
+    r.a.window.tryit.full = true
+    r.a.window.workshop.return_ctx.retracted = true
+    r.a.window.workshop.return_ctx.restore_sidebar = true
+    r.a.window.side.hidden = true
+    r.hear(.Work { what: .Show(.Mission { board: board_id, mission: mission_id }) })
+    r.brings(.Board(board_id), .Board(bpage.clone()))
+    r.brings(.Missions(board_id), .Missions(mpage.clone()))
+    assert r.a.window.side.on == .Board(board_id) && !r.a.window.tryit.full && !r.a.window.side.hidden && r.a.window.has_yard() && r.a.window.panel.left.mission == .Some(mission_id)
+}

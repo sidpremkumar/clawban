@@ -47,9 +47,9 @@ priv fn Seat.says(mut a: Seat) -> str {
 
 priv fn titles(s: Home) -> Vec<str> { [title.clone() for line in s.lines if line is .Heading { title, .. }] }
 
-test "Home opens directly in Triage with Needs You and Still Going, and no Catch-Up controls" {
+test "Home opens directly in Triage with Needs You, Missions in Progress, and Still Going, and no Catch-Up controls" {
     let a = triage()
-    assert titles(a.s) == ["Needs You", "Still Going"]
+    assert titles(a.s) == ["Needs You", "Missions in Progress", "Still Going"]
     assert a.s.says() == "4 things need you"
     let words = a.says()
     assert words.contains("4 things need you") && words.contains("Needs You") && words.contains("Still Going")
@@ -75,7 +75,7 @@ test "a blocked plan that nobody mends says why it waits, and is sent back where
     f.needs = data.NeedsYouPage.of([it], base.Moment { ms: NOW.ms })
     a.gets(f)
     for words in ["The review blocked this plan", "Send it back to be mended.", "Send it back"] { std.test.assert_eq(words, a.says().contains(words), true) }
-    assert !a.says().contains("Approve")
+    assert !a.says().contains("Approve plan") && !a.says().contains("Approve anyway")
     assert sent(a.does(.Do { key: "mission-beds@1", act: .KeepPlanning })) == [.Mission(.SendBack { mission: id, plan_revision: .Some(1), note: .None })]
 }
 
@@ -588,6 +588,105 @@ test "what_to_test scopes mission acceptance criteria to cards and Continue wave
     assert a.s.what_to_test(sendback_item).is_empty()
     let cont_checks = a.s.what_to_test(cont_item)
     assert cont_checks.len() == 1 && cont_checks[0].text.contains("AC-2") && !cont_checks[0].text.contains("AC-1")
+}
+
+test "Home surfaces Missions in Progress with live status, workbench click, and filtered-board action" {
+    let f = samples.flow()
+    let m_build = samples.id<base.of.Mission>(0xA1)
+    let m_wait = samples.id<base.of.Mission>(0xA2)
+    let m_done = samples.id<base.of.Mission>(0xA3)
+    // Add a second board with an open mission in BoardRow.missions so Home discovers and reads it even without NeedsYou items.
+    f.boards.boards[0].missions = [
+        data.BoardMission { id: m_build, title: "Lighthouse sweep", phase: .Build, cards: 3, done: 1, stages: 3, merged: 1, working: true }
+        data.BoardMission { id: m_wait, title: "Harbour auth", phase: .Planning, needs_user: true }
+    ]
+    let a = Seat { s: Home.new(ui.key("window").child("home")), cmds: ui.Cmds.new<In>() }
+    a.s.look(NOW)
+    a.s.take(.Boards(f.boards.clone()))
+    a.s.take(.Own(.NeedsYou(data.NeedsYouPage {})))
+    assert a.s.reads().contains(.Missions(samples.pier()))
+    // Before MissionsPage arrives, BoardRow.missions already populates Missions in Progress with waiting-on-you first.
+    let initial = a.s.active_missions()
+    assert initial.len() == 2 && initial[0].id == m_wait && initial[0].needs_user && initial[1].id == m_build && initial[1].is_busy
+
+    // Once full MissionsPage arrives, live stage progress & question status replace summary fallbacks, and Done missions are hidden.
+    a.s.take_missions(samples.pier(), data.MissionsPage {
+        missions: [
+            data.MissionRow {
+                cards: 3, done: 1
+                mission: data.Mission { id: m_build, title: "Lighthouse sweep", goal: "Keep light turning", phase: .Build }
+                stages: [
+                    data.StageRow { tag: "S1", stands: .Merged, unblocked: true, stage: data.Stage { id: samples.id(0xB1), title: "S1", brief: "b1" } }
+                    data.StageRow { tag: "S2", stands: .Working, unblocked: true, stage: data.Stage { id: samples.id(0xB2), title: "S2", brief: "b2" } }
+                    data.StageRow { tag: "S3", stands: .NotStarted, unblocked: false, stage: data.Stage { id: samples.id(0xB3), title: "S3", brief: "b3" } }
+                ]
+            }
+            data.MissionRow {
+                cards: 0, done: 0
+                mission: data.Mission {
+                    id: m_wait, title: "Harbour auth", goal: "Add OAuth", phase: .Planning
+                    questions: [json.keep(data.Question { id: samples.id(0xB4), question: "PKCE?" })]
+                }
+            }
+            data.MissionRow {
+                cards: 1, done: 1
+                mission: data.Mission { id: m_done, title: "Already shipped", goal: "Done", phase: .Done }
+            }
+        ]
+    })
+    let live = a.s.active_missions()
+    assert live.len() == 2 && live[0].id == m_wait && live[0].status == "One decision is yours"
+    assert live[1].id == m_build && live[1].status == "An agent is building" && live[1].progress == "1/3 stages"
+    let words = a.says()
+    assert words.contains("Missions in Progress") && words.contains("Harbour auth") && words.contains("Lighthouse sweep") && !words.contains("Already shipped")
+
+    // Clicking the mission row opens its workbench; clicking its filter button opens the board filtered to it.
+    let bench_outs = a.does(.Show(.MissionBench { board: samples.pier(), mission: m_build }))
+    assert bench_outs.len() == 1 && bench_outs[0] is .Show(.MissionBench { board, mission }) && board == samples.pier() && mission == m_build
+    let board_outs = a.does(.Show(.BoardMission { board: samples.pier(), mission: m_build }))
+    assert board_outs.len() == 1 && board_outs[0] is .Show(.BoardMission { board, mission }) && board == samples.pier() && mission == m_build
+
+    // `row.in_review()` shows phase "Review" (not "Approve"), and draft/failing open PRs are not marked needs_user.
+    let m_review = samples.id<base.of.Mission>(0xA4)
+    let m_draft_pr = samples.id<base.of.Mission>(0xA5)
+    let m_ready_pr = samples.id<base.of.Mission>(0xA6)
+    let c_draft = samples.id<base.of.Card>(0xC1)
+    let c_ready = samples.id<base.of.Card>(0xC2)
+    f.boards.agents.push(data.CardRow {
+        id: c_draft, board: samples.pier(), column: samples.id(0x90), order: json.Order { value: 1.0 }, title: "Draft PR stage", mission: .Some(m_draft_pr)
+        pulls: [data.Pull { number: 11, url: "https://github.com/acme/harbour/pull/11", title: "WIP", state: .Open, draft: true, checks: .Failing, review: .None }]
+    })
+    f.boards.agents.push(data.CardRow {
+        id: c_ready, board: samples.pier(), column: samples.id(0x90), order: json.Order { value: 2.0 }, title: "Ready PR stage", mission: .Some(m_ready_pr)
+        pulls: [data.Pull { number: 12, url: "https://github.com/acme/harbour/pull/12", title: "Ready", state: .Open, draft: false, checks: .Passing, review: .None }]
+    })
+    a.s.take(.Boards(f.boards.clone()))
+    a.s.take_missions(samples.pier(), data.MissionsPage {
+        missions: [
+            data.MissionRow {
+                cards: 0, done: 0
+                mission: data.Mission { id: m_review, title: "Minion review", goal: "Review", phase: .Approve, review_requested_at: .Some(NOW) }
+                next: [.SendBack, .ApproveAnyway]
+            }
+            data.MissionRow {
+                cards: 1, done: 0
+                mission: data.Mission { id: m_draft_pr, title: "Draft PR mission", goal: "Draft", phase: .Build }
+                stages: [data.StageRow { tag: "S1", stands: .PrOpen, unblocked: true, stage: data.Stage { id: samples.id(0xB5), title: "S1", brief: "b", card_id: .Some(c_draft) } }]
+            }
+            data.MissionRow {
+                cards: 1, done: 0
+                mission: data.Mission { id: m_ready_pr, title: "Ready PR mission", goal: "Ready", phase: .Build }
+                stages: [data.StageRow { tag: "S1", stands: .PrOpen, unblocked: true, stage: data.Stage { id: samples.id(0xB6), title: "S1", brief: "b", card_id: .Some(c_ready) } }]
+            }
+        ]
+    })
+    let refined = a.s.active_missions()
+    let .Some(rev) = refined.find({ one => one.id == m_review }) else { assert false; return }
+    assert rev.phase_label == "Review" && rev.status == "The minion reviews the plan" && rev.is_busy && !rev.needs_user
+    let .Some(dpr) = refined.find({ one => one.id == m_draft_pr }) else { assert false; return }
+    assert dpr.status == "A pull request isn't ready yet" && !dpr.needs_user
+    let .Some(rpr) = refined.find({ one => one.id == m_ready_pr }) else { assert false; return }
+    assert rpr.status == "A pull request waits for you" && rpr.needs_user
 }
 
 test "a mission mate or captain prompt shows on Home, answers inline via Agent.Answer, and navigates to its chat" {

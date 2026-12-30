@@ -434,3 +434,26 @@ test "Command+F focuses and selects the board's filter, closes open lists, and s
     r.hear(.Do { it: .Home })
     assert flags(shell.App.menus(r.a), "Filter Cards") == .Some("")
 }
+
+test "the toolbar mission dropdown filters the board independently of the Captain panel, including No Mission" {
+    let r = on_board()
+    let m1 = samples.missions().missions[0].mission.id
+    let p = harbour()
+    p.cards[1].mission = .Some(m1)
+    r.shows(p)
+    r.missions(1, samples.missions())
+    // Captain panel is closed.
+    assert !r.a.window.panel.left.open && r.lane_of(21) == "To Do" && r.lane_of(9) == "To Do"
+    // Filter to mission m1 from the board toolbar dropdown: Captain panel stays closed!
+    r.hear(.Cards { what: .Mission(.Only { id: m1.text() }) })
+    assert !r.a.window.panel.left.open && r.a.window.panel.left.filter_mission == .Some(m1) && !r.a.window.panel.left.filter_no_mission
+    assert r.lane_of(21) == "To Do" && r.lane_of(9) == ""
+    // Filter to No Mission from the toolbar dropdown: only standalone card 9 shows, Captain panel stays closed.
+    r.hear(.Cards { what: .Mission(.None) })
+    assert !r.a.window.panel.left.open && r.a.window.panel.left.filter_mission.is_none() && r.a.window.panel.left.filter_no_mission
+    assert r.lane_of(21) == "" && r.lane_of(9) == "To Do" && r.says("Only No mission")
+    // Clear back to All Missions.
+    r.hear(.Cards { what: .Mission(.All) })
+    assert !r.a.window.panel.left.filter_no_mission && r.a.window.panel.left.filter_mission.is_none()
+    assert r.lane_of(21) == "To Do" && r.lane_of(9) == "To Do"
+}

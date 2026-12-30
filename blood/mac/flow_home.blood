@@ -228,6 +228,8 @@ priv fn Window.leaves_home(mut w: Window, place: screens.home.Place) {
             w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))
             w.missions.to_bench = true
         }
+        .MissionBench { board, mission } => w.open_mission_bench(board, mission)
+        .BoardMission { board, mission } => w.open_board_mission(board, mission)
         .Seat { board, seat } => match seat {
             .Captain => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)))
             .Minion => w.heads(.Some(.Board(board)), .Some(.Tab(.Minion)))
