@@ -205,18 +205,21 @@ pub fn load_frozen_base_hooks(
     }
 }
 
+/// Input parameters for freezing and verifying base-commit hooks against a candidate PR branch.
+pub struct BaseHookCheckReq {
+    pub repo_folder: str
+    pub home: str
+    pub base_sha: str
+    pub head_sha: str
+    pub trust: data.RepoTrust = .Untrusted
+}
+
 /// Freezes base hooks at `base_sha` and fails closed if `base_sha..head_sha` modifies `.clawban/hooks.json`
 /// or ANY checker script invoked by an unchanged base hook.
-pub fn verify_candidate_against_base_hooks(
-    repo_folder: str
-    home: str
-    base_sha: str
-    head_sha: str
-    trust: data.RepoTrust
-) -> data.FrozenBaseHooks needs { outside.Programs, outside.Hashes } fails { outside.Failed } {
-    let clean_repo = validate_repo_root(repo_folder, home)?
-    let frozen = load_frozen_base_hooks(clean_repo, home, base_sha, trust)?
-    let changed = git_changed_paths(clean_repo, base_sha, head_sha)?
+pub fn verify_candidate_against_base_hooks(req: BaseHookCheckReq) -> data.FrozenBaseHooks needs { outside.Programs, outside.Hashes } fails { outside.Failed } {
+    let clean_repo = validate_repo_root(req.repo_folder, req.home)?
+    let frozen = load_frozen_base_hooks(clean_repo, req.home, req.base_sha, req.trust)?
+    let changed = git_changed_paths(clean_repo, req.base_sha, req.head_sha)?
     data.verify_frozen_base_hooks(frozen, changed) catch {
         data.Refused { why, .. } => fail outside.refused(why)
     }

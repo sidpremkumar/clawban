@@ -15,6 +15,7 @@ priv fn minimal_mp4(tag: u8) -> Vec<u8> {
 }
 
 /// Fault-injecting `Keeper` wrapper that fails the first `fail_count` `save_with_workflows` calls with a storage error.
+@derive(Copy)
 struct FailFirstSave {
     remaining_fails: u32 = 0
 }
@@ -161,21 +162,60 @@ test "host media capture enforces immutable SHA-256 root and rejects symlinks an
         std.sys.Fs.symlink(before_src, symlink_src)?
 
         // Symlinked source file MUST be refused!
-        assert (try capture_paired_native_proof(root, "b-sym", V_BASE, V_HEAD, symlink_src, after_src)).is_err()
+        assert (try capture_paired_native_proof(NativeProofCaptureReq { capture_root: root.clone(), bundle_id: "b-sym", base_sha: V_BASE, head_sha: V_HEAD, before_src: symlink_src, after_src: after_src.clone() })).is_err()
 
         // Valid paired native capture succeeds and verifies cleanly against disk.
-        let bundle = capture_paired_native_proof(root, "b-ok", V_BASE, V_HEAD, before_src, after_src, .Some(motion_src))?
+        let bundle = capture_paired_native_proof(NativeProofCaptureReq { capture_root: root, bundle_id: "b-ok", base_sha: V_BASE, head_sha: V_HEAD, before_src, after_src, motion_src: .Some(motion_src) })?
         assert !bundle.is_symlink && bundle.inside_host_root && bundle.hashes_match_disk && bundle.is_native_capture
         assert bundle.motion_video_path.is_some() && bundle.motion_video_sha256.is_some()
 
         // Swapping bytes on disk after capture causes inspect_host_media_bundle to report hashes_match_disk == false!
         std.sys.Fs.write(bundle.after_path, minimal_png(99u8))?
-        let tampered = inspect_host_media_bundle(
-            bundle.bundle_id, root, V_BASE, V_HEAD,
-            bundle.before_path, bundle.before_sha256,
-            bundle.after_path, bundle.after_sha256,
-            bundle.motion_video_path, bundle.motion_video_sha256, true
-        )
+        let tampered = inspect_host_media_bundle(bundle)
         assert !tampered.hashes_match_disk
+    }
+}
+
+test "Owner prepaid wf: budget reservation pauses on ProviderQuota.resets_at, keeps reservation on missing usage, and verifies post-run write scope" {
+    provide { std.sys.Host, rules.Rules, missions.Rules, Syncs, files.NoNotes, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "eng-s4-budget")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.path())?
+        let held = Shared.new_mutex<store.Held>(store.Held.take(place, .Engine)?)
+        defer Shared.release_mutex_with<store.Held>(move held) { move h => h.release() }
+        let b1 = base.Id<base.of.Board> { uuid: std.Uuid { hi: 88, lo: 1 } }
+        let c1 = base.Id<base.of.Card> { uuid: std.Uuid { hi: 88, lo: 2 } }
+        let ws = data.Workspace {
+            boards: [json.keep(data.Board { created_at: AT, id: b1, name: "Budget", sort_order: json.Order { value: 1.0 } })]
+        }
+
+        provide { InStore(place, held), OnThisMac } {
+            let o = Owner.start("eng-s4-budget", place, held, data.Seen { at: AT, zone_minutes: 0 }, ws, false, .Throwaway)?
+            let reset_at = AT.plus(base.Span.minutes(30))
+            o.heard_usage(data.UsageSnapshot {
+                quotas: [data.ProviderQuota { provider: "Claude", remaining_pct: .Some(0u64), used_pct: .Some(100u64), resets_at: .Some(reset_at), source: .T3Code, fetched_at: AT }]
+                looked_at: .Some(AT)
+            })
+
+            // Exhausted quota pauses until resets_at.
+            let paused = o.reserve_workflow_budget(b1, c1, "r1", "claudeAgent", 40_000u64, 80u64, .None, AT)
+            assert paused is .PausedUntilReset { resets_at_ms, .. } && resets_at_ms == reset_at.ms
+
+            // After resets_at, reservation succeeds and persists wf:op:budget-r1!
+            let resumed = o.reserve_workflow_budget(b1, c1, "r1", "claudeAgent", 40_000u64, 80u64, .None, reset_at.plus(base.Span.seconds(5)))
+            assert resumed is .Reserved { .. }
+            let has_budget_op = Shared.with_mutex(held) { h =>
+                ((try h.wf_keys("wf:op:budget-")).ok() ?? []).contains("wf:op:budget-r1")
+            }
+            assert has_budget_op
+
+            // Missing final usage keeps full prepaid reservation (40_000 tokens / 80c).
+            let kept = o.settle_workflow_budget(b1, "r1", .None, .None, reset_at.plus(base.Span.seconds(20)))
+            assert kept is .Some(r) && !r.settled && r.final_tokens == .Some(40_000u64) && r.final_cost_cents == .Some(80u64)
+
+            // Post-run host diff write-scope verifier refuses out-of-scope write before push/PR.
+            assert (try verify_post_run_write_scope(["blood/engine/usage.blood"], ["blood/engine/"], .None)).is_ok()
+            assert (try verify_post_run_write_scope(["blood/engine/usage.blood", "CLAUDE.md"], ["blood/engine/"], .None)) is .Err(why) && why.why.contains("ERR_WRITE_SCOPE_VIOLATION")
+        }
     }
 }

@@ -48,7 +48,9 @@ test "S4 proof transcript: hookless UI PR blocks with CaptureRecipeMissing and u
             std.sys.Fs.write(before_src, minimal_png(10u8))?
             std.sys.Fs.write(after_src, minimal_png(20u8))?
             std.sys.Fs.write(motion_src, minimal_mp4(30u8))?
-            let bundle = capture_paired_native_proof(capture_root, "native-901", V_BASE, V_HEAD, before_src, after_src, .Some(motion_src))?
+            let bundle = capture_paired_native_proof(NativeProofCaptureReq {
+                capture_root, bundle_id: "native-901", base_sha: V_BASE, head_sha: V_HEAD, before_src, after_src, motion_src: .Some(motion_src)
+            })?
 
             // 3. Verification succeeds cleanly and persists wf:proof:pr-901-*!
             let ev_verified = workflows.VerificationEvidence { host_media: [bundle.clone()], ..ev_initial.clone() }

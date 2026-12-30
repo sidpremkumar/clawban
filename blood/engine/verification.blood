@@ -60,31 +60,43 @@ pub fn freeze_pull_target(
     }
 }
 
+/// Input parameters for host-side "Capture Paired Native Proof" (D3).
+pub struct NativeProofCaptureReq {
+    pub capture_root: str
+    pub bundle_id: str
+    pub base_sha: str
+    pub head_sha: str
+    pub before_src: str
+    pub after_src: str
+    pub motion_src: Option<str> = .None
+}
+
 /// Host-side "Capture Paired Native Proof" action for hookless/native repos (D3).
 /// Copies/verifies user-triggered before/after PNGs (and optional motion MP4) into Clawban's host-owned
 /// immutable SHA-256 capture root pinned to exact 40-hex `base_sha`/`head_sha`. Never accepts MCP prose.
-pub fn capture_paired_native_proof(
-    capture_root: str
-    bundle_id: str
-    base_sha: str
-    head_sha: str
-    before_src: str
-    after_src: str
-    motion_src: Option<str> = .None
-) -> workflows.HostMediaBundle needs { std.sys.Fs, outside.Hashes } fails { data.Refused } {
-    let before = capture_host_media(capture_root, before_src, base_sha, head_sha, "before", false)?
-    let after = capture_host_media(capture_root, after_src, base_sha, head_sha, "after", false)?
-    let (mp, mh): (Option<str>, Option<str>) = match motion_src {
+pub fn capture_paired_native_proof(req: NativeProofCaptureReq) -> workflows.HostMediaBundle needs { std.sys.Fs, outside.Hashes } fails { data.Refused } {
+    let before = capture_host_media(HostMediaCaptureReq { capture_root: req.capture_root.clone(), source_path: req.before_src.clone(), base_sha: req.base_sha.clone(), head_sha: req.head_sha.clone(), role: "before", expect_video: false })?
+    let after = capture_host_media(HostMediaCaptureReq { capture_root: req.capture_root.clone(), source_path: req.after_src.clone(), base_sha: req.base_sha.clone(), head_sha: req.head_sha.clone(), role: "after", expect_video: false })?
+    let (mp, mh): (Option<str>, Option<str>) = match req.motion_src {
         .Some(src) if !src.trim().is_empty() => {
-            let vid = capture_host_media(capture_root, src, base_sha, head_sha, "motion", true)?
+            let vid = capture_host_media(HostMediaCaptureReq { capture_root: req.capture_root.clone(), source_path: src.clone(), base_sha: req.base_sha.clone(), head_sha: req.head_sha.clone(), role: "motion", expect_video: true })?
             (.Some(vid.path), .Some(vid.sha256))
         }
         _ => (.None, .None)
     }
-    inspect_host_media_bundle(
-        bundle_id, capture_root, base_sha, head_sha,
-        before.path, before.sha256, after.path, after.sha256, mp, mh, true
-    )
+    inspect_host_media_bundle(workflows.HostMediaBundle {
+        bundle_id: req.bundle_id.clone()
+        base_sha: req.base_sha.clone()
+        head_sha: req.head_sha.clone()
+        host_root: req.capture_root.clone()
+        before_path: before.path
+        before_sha256: before.sha256
+        after_path: after.path
+        after_sha256: after.sha256
+        motion_video_path: mp
+        motion_video_sha256: mh
+        is_native_capture: true
+    })
 }
 
 /// Re-verifies all host media bundles on disk and evaluates the frozen `VerificationTarget` fail-closed.
@@ -100,11 +112,7 @@ pub fn Owner.verify_linked_pr(
     let checked_media: Vec<workflows.HostMediaBundle> = []
     for m in ev.host_media {
         if !m.host_root.trim().is_empty() {
-            checked_media.push(inspect_host_media_bundle(
-                m.bundle_id, m.host_root, m.base_sha, m.head_sha,
-                m.before_path, m.before_sha256, m.after_path, m.after_sha256,
-                m.motion_video_path, m.motion_video_sha256, m.is_native_capture
-            ))
+            checked_media.push(inspect_host_media_bundle(m))
         } else {
             checked_media.push(m.clone())
         }
@@ -131,4 +139,169 @@ pub fn Owner.verify_linked_pr(
         let _ = o.commit_workflows(batch, at)
     }
     outcome
+}
+
+/// Evaluates D2 opt-in Trivial/Low auto-merge for a verified linked PR.
+/// On `.AutoMergeWithheld`, records the withheld reason for Home & Review UI and opens a `DurableDeferred`
+/// attention gate for explicit user press (never silently auto-merges!).
+/// On `.Eligible`, persists merge intent (`wf:op:merge-...`) BEFORE dispatching `gh pr merge`!
+pub fn Owner.prepare_d2_automerge(
+    mut o: Owner
+    board_id: base.Id<base.of.Board>
+    pr: workflows.AutoMergePullInput
+    verification: workflows.VerificationOutcome
+    protection: data.BranchProtectionStatus
+    at: base.Moment
+) -> (workflows.AutoMergeDecision, Option<workflows.MergeIntent>) needs { Rules, Saves, outside.Hashes } {
+    o.mark_pull_governed(pr.pr_url)
+    let policy = o.automerge_policies.lookup(pr.repo) ?? data.RepoAutoMergePolicy { repo: pr.repo.clone(), opt_in: false }
+    let decision = workflows.evaluate_automerge(policy, o.automerge_kill_switch, protection, pr, verification)
+    let pr_key = data.pull_key(pr.pr_url)
+    match decision {
+        .AutoMergeWithheld { reason, .. } => {
+            o.automerge_withheld.insert(pr_key, reason.clone())
+            if o.wf.trial_enabled {
+                let gate_ref = data.AttentionGate {
+                    board: board_id
+                    execution: "d2-pr-${pr.pr_number}"
+                    kind: .TrialDecision
+                    generation: base.first_chars(pr.head_sha, 12)
+                    target: "merge:${pr.repo}#${pr.pr_number}"
+                }
+                let opened = workflows.open_deferred(
+                    gate_ref
+                    "Merge withheld: ${pr.repo} #${pr.pr_number}"
+                    reason
+                    at.ms
+                    .None
+                )
+                let rec = redact.clean_wf_gate(redact.RawWorkflowGate {
+                    gate_id: gate_ref.gate_id()
+                    run_id: gate_ref.execution.clone()
+                    board_id: board_id.text()
+                    kind: gate_ref.kind.tag()
+                    status: opened.status.word()
+                    created_at_ms: at.ms
+                    generation: .Some(gate_ref.generation.clone())
+                    target: .Some(gate_ref.target.clone())
+                    title: .Some(opened.title.clone())
+                    summary: .Some(opened.summary.clone())
+                }, o.redactor)
+                let _ = o.commit_workflows(redact.CleanWorkflowBatch.of([rec]), at)
+                o.wf.gates.insert(gate_ref.gate_id(), opened)
+                o.revision += 1
+                o.waits_at = .None
+                o.tell_waits()
+            }
+            (decision, .None)
+        }
+        .Eligible { method, .. } => {
+            let _ = o.automerge_withheld.remove(pr_key)
+            let intent = workflows.create_merge_intent(pr.pr_url, pr.repo, pr.pr_number, pr.base_sha, pr.head_sha, method, at.ms)
+            if o.wf.trial_enabled {
+                let op_rec = redact.clean_wf_op(redact.RawWorkflowOp {
+                    op_id: intent.intent_id.clone()
+                    run_id: "d2-pr-${pr.pr_number}"
+                    board_id: board_id.text()
+                    step: "merge_intent"
+                    status: "running"
+                    attempt: 1u32
+                    epoch: 1u64
+                    updated_at_ms: at.ms
+                    reserved: false
+                }, o.redactor)
+                if o.commit_workflows(redact.CleanWorkflowBatch.of([op_rec]), at) is .Some(why) {
+                    let withheld = workflows.AutoMergeDecision.AutoMergeWithheld {
+                        code: "ERR_INTENT_SAVE_FAILED"
+                        reason: "Auto-merge withheld: could not persist merge intent before gh pr merge (${why.why})."
+                    }
+                    return (withheld, .None)
+                }
+            }
+            o.merge_intents.insert(intent.intent_id.clone(), intent.clone())
+            (decision, .Some(intent))
+        }
+    }
+}
+
+/// Reconciles a persisted merge intent after a lost/timed-out `gh pr merge` reply, persisting completion
+/// and recording a Journal audit entry when GitHub confirms the PR merged (0 duplicate merge calls).
+pub fn Owner.reconcile_merge_intent(
+    mut o: Owner
+    board_id: base.Id<base.of.Board>
+    intent_id: str
+    observed_state: data.PrState
+    observed_head_sha: Option<str>
+    at: base.Moment
+) -> Option<workflows.MergeReconcileOutcome> needs { Rules, Saves, outside.Hashes } {
+    let .Some(intent) = o.merge_intents.lookup(intent_id) else { return .None }
+    let (next, outcome) = workflows.reconcile_lost_merge_reply(intent, observed_state, observed_head_sha)
+    o.merge_intents.insert(intent_id.clone(), next.clone())
+    let next_seq = (o.boards.value.last_seq ?? 0u64) + 1u64
+    let (op_status, journal_row): (str, Option<data.JournalEntry>) = match outcome {
+        .ConfirmedMerged { .. } => {
+            o.boards.value.last_seq = .Some(next_seq)
+            (
+                "completed",
+                .Some(data.JournalEntry {
+                    seq: next_seq
+                    at
+                    board: board_id
+                    kind: .Decision
+                    text: "Auto-merged ${intent.repo}#${intent.pr_number} at ${base.first_chars(intent.head_sha, 7)} (D2 verified & reconciled)."
+                })
+            )
+        }
+        .StillOpenWithhold { reason } => {
+            o.automerge_withheld.insert(data.pull_key(intent.pr_url), reason.clone())
+            ("waiting", .None)
+        }
+        .MovedOrClosed { reason } => {
+            o.automerge_withheld.insert(data.pull_key(intent.pr_url), reason.clone())
+            ("canceled", .None)
+        }
+    }
+    if o.wf.trial_enabled {
+        let op_rec = redact.clean_wf_op(redact.RawWorkflowOp {
+            op_id: intent.intent_id.clone()
+            run_id: "d2-pr-${intent.pr_number}"
+            board_id: board_id.text()
+            step: "merge_reconciled"
+            status: op_status
+            attempt: 1u32
+            epoch: 1u64
+            updated_at_ms: at.ms
+            reserved: true
+        }, o.redactor)
+        let _ = o.commit_workflows(redact.CleanWorkflowBatch.of_reserved([op_rec]), at)
+    }
+    if journal_row is .Some(row) {
+        let _ = (try Keeper.add_rows(o.home, [row])).is_ok()
+    }
+    .Some(outcome)
+}
+
+/// Trips and persists the D2 auto-merge kill-switch on a detected revert or post-merge regression.
+pub fn Owner.trip_automerge_kill_switch(
+    mut o: Owner
+    board_id: base.Id<base.of.Board>
+    revert_pr_url: str
+    reason: str
+    at: base.Moment
+) needs { Rules, Saves, outside.Hashes } {
+    o.automerge_kill_switch = workflows.trip_kill_switch_on_revert(o.automerge_kill_switch, revert_pr_url, reason, at.ms)
+    if o.wf.trial_enabled {
+        let ks_rec = redact.clean_wf_op(redact.RawWorkflowOp {
+            op_id: "d2-kill-switch"
+            run_id: "d2-global"
+            board_id: board_id.text()
+            step: "kill_switch_tripped"
+            status: "failed"
+            attempt: 1u32
+            epoch: 1u64
+            updated_at_ms: at.ms
+            reserved: true
+        }, o.redactor)
+        let _ = o.commit_workflows(redact.CleanWorkflowBatch.of_reserved([ks_rec]), at)
+    }
 }

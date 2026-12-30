@@ -100,19 +100,21 @@ test "frozen base hooks reject an unchanged hook calling a branch-edited checker
     let hooks_body = "{\"ui_verify\":{\"command\":\"python3 scripts/check_ui.py --strict\",\"required\":true}}"
     let script_body = "print('ok')\n"
 
+    let req = BaseHookCheckReq { repo_folder: "/work/app", home: "/Users/dev", base_sha, head_sha, trust: .Trusted }
+
     // 1. Clean branch touching only app code passes frozen base-hook verification.
     let ok_sys = base_hook_sys(hooks_body, script_body, "M\tsrc/app.ts\n")
     defer Shared.release_mutex<outside.System>(move ok_sys)
     provide { outside.CommonCrypto, outside.AppleHashes, outside.FakeSystem(ok_sys) } {
-        let frozen = verify_candidate_against_base_hooks("/work/app", "/Users/dev", base_sha, head_sha, .Trusted)?
-        assert frozen.base_sha == base_sha && frozen.pinned_scripts.len() == 1 && frozen.pinned_scripts[0].path == "scripts/check_ui.py"
+        let frozen = verify_candidate_against_base_hooks(req)?
+        assert frozen.base_sha == req.base_sha && frozen.pinned_scripts.len() == 1 && frozen.pinned_scripts[0].path == "scripts/check_ui.py"
     }
 
     // 2. Branch leaves .clawban/hooks.json UNCHANGED but edits scripts/check_ui.py -> fails closed!
     let evil_sys = base_hook_sys(hooks_body, script_body, "M\tsrc/app.ts\nM\tscripts/check_ui.py\n")
     defer Shared.release_mutex<outside.System>(move evil_sys)
     provide { outside.CommonCrypto, outside.AppleHashes, outside.FakeSystem(evil_sys) } {
-        let res = try verify_candidate_against_base_hooks("/work/app", "/Users/dev", base_sha, head_sha, .Trusted)
+        let res = try verify_candidate_against_base_hooks(req)
         assert res is .Err(e) && e.why.contains("ERR_BRANCH_EDITED_CHECKER")
     }
 
@@ -120,7 +122,65 @@ test "frozen base hooks reject an unchanged hook calling a branch-edited checker
     let rename_sys = base_hook_sys(hooks_body, script_body, "R100\tscripts/check_ui.py\tscripts/check_ui_old.py\n")
     defer Shared.release_mutex<outside.System>(move rename_sys)
     provide { outside.CommonCrypto, outside.AppleHashes, outside.FakeSystem(rename_sys) } {
-        let res = try verify_candidate_against_base_hooks("/work/app", "/Users/dev", base_sha, head_sha, .Trusted)
+        let res = try verify_candidate_against_base_hooks(req)
         assert res is .Err(e) && e.why.contains("ERR_BRANCH_EDITED_CHECKER")
+    }
+}
+
+test "live macOS Seatbelt sandbox-exec denies out-of-scope writes, denied secret/sibling reads, and network egress" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "s4-seatbelt")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let fake_home = dir.join("home")?
+        let out_dir = dir.join("out")?
+        let work_dir = dir.join("work-a")?
+        let sibling_wt = dir.join("work-b")?
+        std.sys.Fs.make_dir_all("$fake_home/.clawban")?
+        std.sys.Fs.make_dir_all(out_dir)?
+        std.sys.Fs.make_dir_all(work_dir)?
+        std.sys.Fs.make_dir_all(sibling_wt)?
+        std.sys.Fs.write("$fake_home/.clawban/secrets.json", std.bytes.of_str("{\"secret\":\"top-secret-canary\"}"))?
+        std.sys.Fs.write("$sibling_wt/other_board.txt", std.bytes.of_str("sibling-board-data"))?
+
+        let profile = seatbelt_read_only_profile(out_dir, fake_home, [sibling_wt.clone()])
+
+        // 1. Out-of-scope write into work_dir MUST be refused by macOS kernel Seatbelt!
+        let bad_write = std.sys.Process.run_status(std.sys.Command {
+            program: "/usr/bin/sandbox-exec"
+            args: ["-p", profile.clone(), "/bin/sh", "-c", "echo evil > \"$work_dir/escaped.txt\""]
+            stdout: .Capture, stderr: .Capture, cwd: "/", timeout_ns: 10_000_000_000
+        })?
+        assert bad_write.status != .Code { code: 0 }
+
+        // 2. Write inside allowed temp_out_dir succeeds!
+        let ok_write = std.sys.Process.run_status(std.sys.Command {
+            program: "/usr/bin/sandbox-exec"
+            args: ["-p", profile.clone(), "/bin/sh", "-c", "echo ok > \"$out_dir/result.txt\""]
+            stdout: .Capture, stderr: .Capture, cwd: "/", timeout_ns: 10_000_000_000
+        })?
+        assert ok_write.status == .Code { code: 0 }
+
+        // 3. Reading ~/.clawban/secrets.json or sibling board worktree MUST be refused!
+        let bad_secret = std.sys.Process.run_status(std.sys.Command {
+            program: "/usr/bin/sandbox-exec"
+            args: ["-p", profile.clone(), "/bin/cat", "$fake_home/.clawban/secrets.json"]
+            stdout: .Capture, stderr: .Capture, cwd: "/", timeout_ns: 10_000_000_000
+        })?
+        assert bad_secret.status != .Code { code: 0 } && !bad_secret.stdout.contains("top-secret-canary")
+
+        let bad_sibling = std.sys.Process.run_status(std.sys.Command {
+            program: "/usr/bin/sandbox-exec"
+            args: ["-p", profile.clone(), "/bin/cat", "$sibling_wt/other_board.txt"]
+            stdout: .Capture, stderr: .Capture, cwd: "/", timeout_ns: 10_000_000_000
+        })?
+        assert bad_sibling.status != .Code { code: 0 } && !bad_sibling.stdout.contains("sibling-board-data")
+
+        // 4. Network egress (socket connect) MUST be refused by (deny network*)!
+        let bad_net = std.sys.Process.run_status(std.sys.Command {
+            program: "/usr/bin/sandbox-exec"
+            args: ["-p", profile, "/usr/bin/python3", "-c", "import socket; s=socket.socket(); s.settimeout(2); s.connect(('1.1.1.1', 443))"]
+            stdout: .Capture, stderr: .Capture, cwd: "/", timeout_ns: 10_000_000_000
+        })?
+        assert bad_net.status != .Code { code: 0 }
     }
 }

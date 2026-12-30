@@ -210,3 +210,26 @@ test "T3 start errors scrub live registered secrets split across char 160 and 30
         }
     }
 }
+
+test "autonomous T3 writer fails closed as IsolationUnverified when target daemon lacks verified process sandboxing" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let told = says("{\"threadId\":\"mcp:auto-1\"}")
+        let unsandboxed = outside.Launch {
+            isolation: .AutonomousWriter
+            t3_sandbox_verified: false
+            ..launch(.None, .None, .Git)
+        }
+        let (said_refused, got_refused) = started(unsandboxed, "", told)?
+        assert said_refused.is_empty()
+        assert failure(got_refused).fault == .Refused && failure(got_refused).why.contains("IsolationUnverified")
+
+        // When process-level sandboxing is verified, autonomous writer launch proceeds cleanly.
+        let sandboxed = outside.Launch {
+            isolation: .AutonomousWriter
+            t3_sandbox_verified: true
+            ..launch(.None, .None, .Git)
+        }
+        let (said_ok, got_ok) = started(sandboxed, "", told)?
+        assert said_ok.len() == 1 && got_ok.is_ok()
+    }
+}

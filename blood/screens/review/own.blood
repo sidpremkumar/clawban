@@ -15,7 +15,12 @@ pub fn PullScreen.settle(mut s: PullScreen, page: data.SettingsPage) {
 }
 
 /// Only the id goes along. A button that was changed in the settings since does what it says there now.
+/// Blocked fail-closed on governed S4 pull requests (no custom `zsh -lc` shell actions).
 fn PullScreen.runs(mut s: PullScreen, id: str) {
+    if s.known is .Some(page) && page.governed {
+        s.acts.sent.fails(own_key(id), "Custom shell actions are blocked on governed pull requests.")
+        return
+    }
     let .Some(one) = s.buttons.find({ one => one.id == id }) else { return }
     if s.acts.sent.is_busy(own_key(id)) { return }
     s.ran.retain({ was => was.id != id })
@@ -56,7 +61,8 @@ fn draw_rerun(mut v: ui.View<PageIn>, s: PullScreen, at: u64, c: data.PullCheck,
 
 /// As many beside each other as fit, and under them what each printed.
 fn draw_own(mut v: ui.View<PageIn>, s: PullScreen, t: kit.Theme) {
-    if !s.buttons.is_empty() {
+    let is_governed = if s.known is .Some(page) { page.governed } else { false }
+    if !s.buttons.is_empty() && !is_governed {
         let wide: Vec<f32> = [kit.button_width(mut v, one.title, t, true) for one in s.buttons]
         kit.flow(mut v, "own", std.num.max(s.width - 2.0 * AROUND, 80.0), 6.0, wide) { mut v, i =>
             let one: view data.ReviewAction = s.buttons[i]

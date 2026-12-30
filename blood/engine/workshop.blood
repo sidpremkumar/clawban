@@ -56,21 +56,11 @@ pub fn WorkshopState.push_op(mut w: WorkshopState, rec: data.WorkshopOpRecord, p
 /// Persisted `wf:op:` key prefix for durable Workshop capsule operation reconciliation.
 pub const WORKSHOP_OP_WF_PREFIX: str = "capop-"
 
-/// Canonical request digest over all immutable parameters of a `WorkshopAction.Run` request.
+/// Canonical request digest over all immutable parameters of a `WorkshopOpRecord`.
 /// Rejects duplicate `op_id` reuse when any target field differs.
-pub fn workshop_op_request_digest(
-    board_id: base.Id<base.of.Board>
-    repo: str
-    capsule_id: str
-    base_ref: str
-    head_ref: str
-    check_digest: str
-    mission_id: Option<base.Id<base.of.Mission>>
-    stage: str
-    ac_id: str
-) -> str {
-    let mid_str = if mission_id is .Some(m) { m.text() } else { "" }
-    let raw = "${board_id.text()}|${repo.trim()}|${capsule_id.trim()}|${base_ref.trim()}|${head_ref.trim()}|${std.text.lower(check_digest.trim())}|$mid_str|${std.text.lower(stage.trim())}|${std.text.lower(ac_id.trim())}"
+pub fn workshop_op_request_digest(op: data.WorkshopOpRecord) -> str {
+    let mid_str = if op.mission_id is .Some(m) { m.text() } else { "" }
+    let raw = "${op.board_id.text()}|${op.repo.trim()}|${op.capsule_id.trim()}|${op.base_ref.trim()}|${op.head_ref.trim()}|${std.text.lower(op.check_digest.trim())}|$mid_str|${std.text.lower(op.stage.trim())}|${std.text.lower(op.ac_id.trim())}"
     let h1 = data.plain_hash(raw)
     let h2 = data.plain_hash("v2:$raw:${raw.len()}")
     "${h1}-${h2}"

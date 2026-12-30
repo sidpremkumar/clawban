@@ -11,6 +11,14 @@ const FACTS: str = "query($$owner:String!,$$name:String!,$$number:Int!){rateLimi
 
 /// What it printed last, also when it failed.
 fn run_command(held: Shared<std.sync.Mutex<Held>>, pull: str, command: str) -> str needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    run_command_governed(held, pull, command, false)?
+}
+
+/// Like `run_command`, failing closed when `governed == true` so custom `zsh -lc` actions never run on governed targets.
+pub fn run_command_governed(held: Shared<std.sync.Mutex<Held>>, pull: str, command: str, governed: bool) -> str needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    if governed {
+        fail outside.refused("ERR_CUSTOM_SHELL_BLOCKED: custom zsh -lc review actions are strictly blocked on governed pull requests.")
+    }
     let id = named_pull(pull)?
     let text = expand(command)
     let known = facts(held, id) catch {

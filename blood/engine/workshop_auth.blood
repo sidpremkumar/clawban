@@ -163,13 +163,14 @@ pub fn Owner.workshop_scoped(mut o: Owner, q: data.WorkshopQuery) -> data.Worksh
                     }
                 }
             }
-            let req_digest = workshop_op_request_digest(q.board, cap_repo, capsule_id, base_ref, head_ref, check_digest, mission_id, stage, ac_id)
+            let candidate_rec = data.WorkshopOpRecord { op_id: op_id.clone(), board_id: q.board, repo: cap_repo.clone(), capsule_id: capsule_id.clone(), base_ref: base_ref.clone(), head_ref: head_ref.clone(), check_digest: check_digest.clone(), mission_id, stage: stage.clone(), ac_id: ac_id.clone(), status: .Queued }
+            let req_digest = workshop_op_request_digest(candidate_rec)
             if o.workshop.ops.find({ op => op.op_id == op_id }) is .Some(existing) {
                 if existing.board_id != q.board { fail data.Refused { why: "Access denied: operation \"$op_id\" belongs to another board (cross-board access refused)." } }
                 let existing_digest = if !existing.request_digest.is_empty() {
                     existing.request_digest.clone()
                 } else {
-                    workshop_op_request_digest(existing.board_id, existing.repo, existing.capsule_id, existing.base_ref, existing.head_ref, existing.check_digest, existing.mission_id, existing.stage, existing.ac_id)
+                    workshop_op_request_digest(existing)
                 }
                 if existing_digest != req_digest {
                     fail data.Refused { why: "ERR_OP_DIGEST_MISMATCH: duplicate op_id \"$op_id\" does not match original request digest." }
@@ -184,7 +185,7 @@ pub fn Owner.workshop_scoped(mut o: Owner, q: data.WorkshopQuery) -> data.Worksh
             if cap_repo.is_empty() {
                 fail data.Refused { why: "Access denied: no repository is bound to board \"${board.name}\" for capsule \"$capsule_id\"." }
             }
-            let rec = data.WorkshopOpRecord { op_id: op_id.clone(), board_id: q.board, repo: cap_repo.clone(), capsule_id: capsule_id.clone(), base_ref: base_ref.clone(), head_ref: head_ref.clone(), check_digest: check_digest.clone(), mission_id, stage: stage.clone(), ac_id: ac_id.clone(), status: .Queued, request_digest: req_digest }
+            let rec = data.WorkshopOpRecord { request_digest: req_digest, ..candidate_rec }
             o.workshop.push_op(rec)
             o.workshop.queue_order(.RunCapsuleOp { op_id: op_id.clone(), board_id: q.board, repo: cap_repo.clone(), capsule_id: capsule_id.clone(), base_ref: base_ref.clone(), head_ref: head_ref.clone(), check_digest, mission_id, stage: stage.clone(), ac_id: ac_id.clone() })
             o.tell([.Workshop])

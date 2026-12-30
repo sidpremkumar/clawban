@@ -124,6 +124,18 @@ pub struct Owner {
     pub workshop: WorkshopState = WorkshopState {}
     /// In-memory S3 workflow host for trial durable letters and `DurableDeferred` gates.
     pub wf: WorkflowHost = WorkflowHost {}
+    /// S4 governed PR URLs (normalized via `data.pull_key`) where `--admin` merge and custom `zsh -lc` actions are blocked.
+    pub governed_pulls: Vec<str> = []
+    /// S4 D2 per-repo opt-in auto-merge policies (strictly default OFF when absent).
+    pub automerge_policies: Map<str, data.RepoAutoMergePolicy> = Map.new()
+    /// S4 D2 persisted kill-switch state (trips on revert / post-merge failure).
+    pub automerge_kill_switch: data.AutoMergeKillSwitch = data.AutoMergeKillSwitch {}
+    /// Explicit D2 withheld reasons per PR key, surfaced to Home & Review UI.
+    pub automerge_withheld: Map<str, str> = Map.new()
+    /// Persisted merge intents written before `gh pr merge` for lost-reply reconciliation.
+    pub merge_intents: Map<str, workflows.MergeIntent> = Map.new()
+    /// Prepaid `wf:` budget reservations keyed by `reservation_id`.
+    pub budget_reservations: Map<str, data.BudgetReservation> = Map.new()
     priv events: Vec<data.Event> = []
     /// How many events went before those in `events`.
     priv gone: u64 = 0
@@ -286,10 +298,30 @@ fn Owner.act_with(mut o: Owner, ask: data.Ask, found: data.Seen, at: base.Moment
     done
 }
 
+/// Whether `pull` is currently governed by an S4 verified workflow (blocks `--admin` and custom `zsh -lc` `.Run`).
+pub fn Owner.is_governed_pull(o: Owner, pull: str) -> bool {
+    o.governed_pulls.contains(data.pull_key(pull))
+}
+
+/// Marks `pull` as governed under S4 verified workflow rules.
+pub fn Owner.mark_pull_governed(mut o: Owner, pull: str) {
+    let k = data.pull_key(pull)
+    if !k.is_empty() && !o.governed_pulls.contains(k) { o.governed_pulls.push(k) }
+}
+
+priv fn governed_act_refusal(act: data.PullAct) -> Option<str> {
+    workflows.check_governed_pull_act(true, act)
+}
+
 /// Why the rules refuse it whatever is read outside for it: whoever may not do it hears nothing from there, and nothing is asked.
 /// It works on a copy, and nothing of it stays.
 fn Owner.refuses(o: Owner, ask: data.Ask, at: base.Moment) -> Option<data.Refused> needs { Rules, Saves } {
     if only_proposed(ask) is .Some(why) { return .Some(why) }
+    if ask.command is .Pull(.Act { pull, act }) && o.is_governed_pull(pull) {
+        if governed_act_refusal(act) is .Some(why) {
+            return .Some(data.Refused { why })
+        }
+    }
     let (next, seen): (json.Kept<data.Workspace>, data.Seen) = (o.boards.clone(), data.Seen { at, ..o.seen.clone() })
     let (made, after, moves): (bool, Vec<Errand>, Moves) = (false, [], Moves.new(next.value, o.on_way, o.redactor))
     let came = try { make(o.home, mut next, o.settings.value, ask, seen, o.is_dry_run, mut made, mut after, mut moves)? }
@@ -327,6 +359,14 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, workflows: redact.CleanW
             if refused.lookup(i) is .Some(why) {
                 answers.push(.Err(why))
                 continue
+            }
+            if asks[i].command is .Pull(.Act { pull, act }) && o.is_governed_pull(pull) {
+                if governed_act_refusal(act) is .Some(why) {
+                    let err = data.Refused { why }
+                    refused.insert(i, err.clone())
+                    answers.push(.Err(err))
+                    continue
+                }
             }
             let made: bool = false
             let came = try { make(o.home, mut next, o.settings.value, asks[i], seen, o.is_dry_run, mut made, mut after, mut moves)? }

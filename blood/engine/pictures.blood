@@ -198,22 +198,25 @@ pub fn read_host_media_strict(path: str, most: u64) -> Vec<u8> needs { std.sys.F
     vec
 }
 
+/// Input parameters for importing one host-verified media artifact into Clawban's SHA-256 capture root.
+pub struct HostMediaCaptureReq {
+    pub capture_root: str
+    pub source_path: str
+    pub base_sha: str
+    pub head_sha: str
+    pub role: str
+    pub expect_video: bool = false
+}
+
 /// Imports a user-triggered or host-captured PNG or MP4 into Clawban's host-owned immutable SHA-256 capture root,
 /// pinned to exact 40-hex `base_sha` + `head_sha`. Rejects symlinks, invalid magic bytes, and path escapes.
-pub fn capture_host_media(
-    capture_root: str
-    source_path: str
-    base_sha: str
-    head_sha: str
-    role: str
-    expect_video: bool
-) -> CapturedHostMedia needs { std.sys.Fs, outside.Hashes } fails { data.Refused } {
-    if !data.is_hex_40(base_sha) || !data.is_hex_40(head_sha) {
+pub fn capture_host_media(req: HostMediaCaptureReq) -> CapturedHostMedia needs { std.sys.Fs, outside.Hashes } fails { data.Refused } {
+    if !data.is_hex_40(req.base_sha) || !data.is_hex_40(req.head_sha) {
         fail data.Refused { why: "ERR_SHA_NOT_40HEX: host visual capture requires full 40-hex base_sha and head_sha." }
     }
-    let limit = if expect_video { MOST_MOTION_VIDEO } else { data.MOST_PHOTO }
-    let bytes = read_host_media_strict(source_path, limit)?
-    let ext: str = if expect_video {
+    let limit = if req.expect_video { MOST_MOTION_VIDEO } else { data.MOST_PHOTO }
+    let bytes = read_host_media_strict(req.source_path, limit)?
+    let ext: str = if req.expect_video {
         if !is_mp4_bytes(bytes) { fail data.Refused { why: "ERR_MEDIA_FORMAT: motion proof must be a valid MP4 video file." } }
         "mp4"
     } else {
@@ -221,14 +224,14 @@ pub fn capture_host_media(
         "png"
     }
     let sha256 = std.text.to_hex(outside.Hashes.sha256(bytes))
-    let clean_role = std.text.lower(role.trim())
+    let clean_role = std.text.lower(req.role.trim())
     if clean_role.is_empty() || !std.bytes.of_str(clean_role).all({ b => std.text.is_ascii_alnum(b) || b == '-' || b == '_' }) {
         fail data.Refused { why: "ERR_MEDIA_ROLE: invalid capture role." }
     }
-    let subdir = std.path.join(capture_root, "${base.first_chars(std.text.lower(base_sha), 12)}-${base.first_chars(std.text.lower(head_sha), 12)}")
+    let subdir = std.path.join(req.capture_root, "${base.first_chars(std.text.lower(req.base_sha), 12)}-${base.first_chars(std.text.lower(req.head_sha), 12)}")
     let _ = std.sys.Fs.make_dir_all(subdir) catch { _ => fail data.Refused { why: "ERR_MEDIA_ROOT: cannot create host capture root." } }
     let dest = std.path.join(subdir, "${clean_role}-${base.first_chars(sha256, 16)}.$ext")
-    if !outside.is_below(dest, capture_root) {
+    if !outside.is_below(dest, req.capture_root) {
         fail data.Refused { why: "ERR_MEDIA_OUTSIDE_ROOT: capture destination escapes host root." }
     }
     let _ = std.sys.Fs.write(dest, bytes) catch { _ => fail data.Refused { why: "ERR_MEDIA_WRITE: cannot persist immutable host capture." } }
@@ -247,40 +250,18 @@ priv fn check_one_media(capture_root: str, p: str, want_h: str, most: u64) -> (b
 }
 
 /// Re-verifies an immutable host capture bundle on disk (no symlinks, inside `capture_root`, exact SHA-256 byte match).
-pub fn inspect_host_media_bundle(
-    bundle_id: str
-    capture_root: str
-    base_sha: str
-    head_sha: str
-    before_path: str
-    before_sha256: str
-    after_path: str
-    after_sha256: str
-    motion_video_path: Option<str>
-    motion_video_sha256: Option<str>
-    is_native_capture: bool
-) -> workflows.HostMediaBundle needs { std.sys.Fs, outside.Hashes } {
-    let (b_sym, b_in, b_ok) = check_one_media(capture_root, before_path, before_sha256, data.MOST_PHOTO)
-    let (a_sym, a_in, a_ok) = check_one_media(capture_root, after_path, after_sha256, data.MOST_PHOTO)
-    let (m_sym, m_in, m_ok) = if motion_video_path is .Some(mp) && motion_video_sha256 is .Some(mh) {
-        check_one_media(capture_root, mp, mh, MOST_MOTION_VIDEO)
+pub fn inspect_host_media_bundle(bundle: workflows.HostMediaBundle) -> workflows.HostMediaBundle needs { std.sys.Fs, outside.Hashes } {
+    let (b_sym, b_in, b_ok) = check_one_media(bundle.host_root, bundle.before_path, bundle.before_sha256, data.MOST_PHOTO)
+    let (a_sym, a_in, a_ok) = check_one_media(bundle.host_root, bundle.after_path, bundle.after_sha256, data.MOST_PHOTO)
+    let (m_sym, m_in, m_ok) = if bundle.motion_video_path is .Some(mp) && bundle.motion_video_sha256 is .Some(mh) {
+        check_one_media(bundle.host_root, mp, mh, MOST_MOTION_VIDEO)
     } else {
         (false, true, true)
     }
     workflows.HostMediaBundle {
-        bundle_id: bundle_id.clone()
-        base_sha: base_sha.clone()
-        head_sha: head_sha.clone()
-        host_root: capture_root.clone()
-        before_path: before_path.clone()
-        before_sha256: before_sha256.clone()
-        after_path: after_path.clone()
-        after_sha256: after_sha256.clone()
-        motion_video_path: motion_video_path.clone()
-        motion_video_sha256: motion_video_sha256.clone()
         is_symlink: b_sym || a_sym || m_sym
         inside_host_root: b_in && a_in && m_in
         hashes_match_disk: b_ok && a_ok && m_ok
-        is_native_capture
+        ..bundle.clone()
     }
 }
