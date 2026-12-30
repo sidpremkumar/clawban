@@ -199,3 +199,78 @@ pub fn Board.rearm_durable(mut b: Board) -> bool {
     b.workflow = .Some(wf)
     true
 }
+
+/// D2 Remote branch protection & Merge Queue verification result across BOTH classic protection AND GitHub Rulesets.
+@derive(std.Json, Eq, Show) @std.Json(rename_all: "camelCase")
+pub struct BranchProtectionStatus {
+    pub repo: str = ""
+    pub branch: str = ""
+    /// HTTP status from classic `/branches/{base}/protection` (`200`, `403`, `404`, or `0` on transport error).
+    pub classic_status: u16 = 0u16
+    pub classic_strict: bool = false
+    pub classic_required_checks: Vec<str> = []
+    /// HTTP status from Rulesets `/rules/branches/{base}` (`200`, `403`, `404`, or `0` on transport error).
+    pub ruleset_status: u16 = 0u16
+    pub ruleset_strict: bool = false
+    pub ruleset_required_checks: Vec<str> = []
+    /// True when GraphQL `repository.mergeQueue(branch: $base)` is present and active.
+    pub merge_queue_active: bool = false
+    @std.Json(omit_empty: true) pub error: Option<str> = .None
+}
+
+/// Risk classification for D2 opt-in auto-merge gating.
+@derive(std.Json, Copy, Eq, Show) @std.Json(rename_all: "lowercase")
+pub enum AutoMergeRisk {
+    Trivial
+    Low
+    Medium
+    High
+    Sensitive
+}
+
+/// Persisted D2 auto-merge kill-switch state (stored in `wf:op:` / `wf:meta`).
+@derive(std.Json, Eq, Show) @std.Json(rename_all: "camelCase")
+pub struct AutoMergeKillSwitch {
+    pub tripped: bool = false
+    @std.Json(omit_empty: true) pub reason: Option<str> = .None
+    @std.Json(omit_empty: true) pub tripped_at_ms: Option<i64> = .None
+    @std.Json(omit_empty: true) pub revert_pr_url: Option<str> = .None
+}
+
+/// Per-repo opt-in D2 auto-merge configuration (strictly default OFF!).
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct RepoAutoMergePolicy {
+    pub repo: str
+    /// Strictly default false: repo must explicitly opt in for Trivial/Low auto-merge.
+    pub opt_in: bool = false
+    pub allow_trivial: bool = true
+    pub allow_low: bool = true
+    pub merge_method: MergeMethod = .Squash
+}
+
+/// Isolation boundary classification for 1-runtime execution (S4).
+@derive(std.Json, Copy, Eq, Show) @std.Json(rename_all: "camelCase")
+pub enum RuntimeIsolationMode {
+    /// Interactive user-initiated launch (existing UX).
+    Interactive
+    /// Zero-tool read-only / verification subprocess wrapped in macOS Seatbelt (`sandbox-exec`).
+    SeatbeltReadOnly
+    /// Autonomous governed writer launch requiring verified process sandboxing; fails closed as `IsolationUnverified` on ambient T3.
+    AutonomousWriter
+}
+
+/// Prepaid `wf:` budget reservation record against `ProviderQuota` (kept on missing final usage).
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct BudgetReservation {
+    pub reservation_id: str
+    pub board_id: base.Id<base.of.Board>
+    pub card_id: base.Id<base.of.Card>
+    pub provider: str
+    pub reserved_tokens: u64
+    pub reserved_cost_cents: u64
+    pub settled: bool = false
+    @std.Json(omit_empty: true) pub final_tokens: Option<u64> = .None
+    @std.Json(omit_empty: true) pub final_cost_cents: Option<u64> = .None
+    @std.Json(omit_empty: true) pub paused_until_ms: Option<i64> = .None
+    pub created_at_ms: i64
+}

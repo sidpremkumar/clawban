@@ -266,3 +266,75 @@ priv fn Followed.finish(mut p: Followed) -> bool {
     p.rest.clear()
     true
 }
+
+/// Escapes a filesystem path for embedding inside a macOS Seatbelt SBPL string literal.
+priv fn sbpl_escape(path: str) -> str {
+    path.replace("\\", "\\\\").replace("\"", "\\\"")
+}
+
+/// Builds a strict macOS Seatbelt (`sandbox-exec`) SBPL profile for zero-tool isolated read-only / verification runs:
+/// - Denies ALL network egress `(deny network*)`.
+/// - Denies ALL file writes outside `temp_out_dir` (and `/dev/null`).
+/// - Denies reads of `~/.ssh`, `~/.aws`, `~/.clawban/secrets.json`, `~/Library/Application Support/Clawban`,
+///   and every sibling board worktree in `denied_worktrees`.
+pub fn seatbelt_read_only_profile(
+    temp_out_dir: str
+    home: str
+    denied_worktrees: [str]
+) -> str {
+    let lines: Vec<str> = [
+        "(version 1)"
+        "(allow default)"
+        "(deny network*)"
+        "(deny file-write*)"
+        "(allow file-write* (literal \"/dev/null\"))"
+    ]
+    let out_clean = temp_out_dir.trim()
+    if !out_clean.is_empty() && out_clean.starts_with("/") {
+        lines.push("(allow file-write* (subpath \"${sbpl_escape(out_clean)}\"))")
+        if out_clean.starts_with("/tmp/") {
+            lines.push("(allow file-write* (subpath \"${sbpl_escape("/private$out_clean")}\"))")
+        }
+    }
+    let home_clean = home.trim()
+    if !home_clean.is_empty() && home_clean.starts_with("/") {
+        for rel in [".ssh", ".aws", ".clawban/secrets.json", "Library/Application Support/Clawban"] {
+            lines.push("(deny file-read* (subpath \"${sbpl_escape("$home_clean/$rel")}\"))")
+            if home_clean.starts_with("/tmp/") {
+                lines.push("(deny file-read* (subpath \"${sbpl_escape("/private$home_clean/$rel")}\"))")
+            }
+        }
+    }
+    for wt in denied_worktrees {
+        let clean = wt.trim()
+        if !clean.is_empty() && clean.starts_with("/") {
+            lines.push("(deny file-read* (subpath \"${sbpl_escape(clean)}\"))")
+            if clean.starts_with("/tmp/") {
+                lines.push("(deny file-read* (subpath \"${sbpl_escape("/private$clean")}\"))")
+            }
+        }
+    }
+    std.text.join(lines, "\n")
+}
+
+/// Constructs an `outside.Run` wrapped in macOS `sandbox-exec -p <profile>` for isolated local verification.
+pub fn sandboxed_read_only_run(
+    temp_out_dir: str
+    home: str
+    denied_worktrees: [str]
+    program: str
+    args: Vec<str>
+    cwd: Option<str> = .None
+    timeout_ms: u64 = 15_000u64
+) -> outside.Run {
+    let profile = seatbelt_read_only_profile(temp_out_dir, home, denied_worktrees)
+    let words: Vec<str> = ["-p", profile, program.clone()]
+    for a in args { words.push(a.clone()) }
+    outside.Run {
+        tool: "sandbox-exec"
+        args: words
+        folder: cwd.clone()
+        timeout_ms
+        reads: true
+    }
+}

@@ -13,6 +13,8 @@ pub struct Known {
     pub names: Vec<(data.Source, Vec<data.Named>)> = [], pub repos: Vec<Repo> = [], pub worktrees: Vec<Worktree> = []
     /// Repo `.clawban/hooks.json` fixtures and explicit hook read errors, keyed by repo folder path.
     pub repo_hooks: Map<str, data.LifecycleHooks> = Map.new(), pub repo_hooks_fails: Map<str, Failed> = Map.new()
+    /// D2 branch protection + rulesets + merge queue fixtures keyed by `"<pull>|<base>"` or `"<base>"`.
+    pub protections: Map<str, data.BranchProtectionStatus> = Map.new()
     /// Exact prompts handed to `FakeAgents.start`, in order.
     pub launched_prompts: Vec<str> = []
     /// What `news` gives, from its front. With none left it doesn't know since when.
@@ -158,6 +160,12 @@ pub layer FakeGitHub(state: Shared<std.sync.Mutex<Known>>): GitHub {
     fn run(pull: str, command: str) -> str fails { Failed } { "${told(state, "github.run $pull $command")?.asked.len()} asked" }
     fn picture(pull: str, picture: Picture, in_text: bool) -> str fails { Failed } { "${told(state, "github.picture $pull ${picture.name} $in_text")?.asked.len()} asked" }
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "github", what)? }
+    fn protection(pull: str, base_branch: str) -> data.BranchProtectionStatus fails { Failed } {
+        let k = told(state, "github.protection $pull $base_branch")?
+        k.protections.lookup("$pull|$base_branch")
+            ?? k.protections.lookup(base_branch)
+            ?? data.BranchProtectionStatus { branch: base_branch.clone(), classic_status: 404u16, ruleset_status: 404u16 }
+    }
 }
 
 pub layer FakeRexStirs(state: Shared<std.sync.Mutex<Known>>): RexStirs needs { std.sys.Clock } {

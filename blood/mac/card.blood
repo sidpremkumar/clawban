@@ -180,7 +180,12 @@ fn Window.heed_page(mut w: Window, out: screens.card.Out) {
                 w.chats.picks_for = CARD_PHOTOS
                 w.chats.asks.push(.PickFiles { win: .Main })
             }
-            .Labels | .LinkIssue | .Delete => ()
+            .CaptureNativeProof => {
+                w.card.photos_for = .Some(card)
+                w.chats.picks_for = CARD_PHOTOS
+                w.chats.asks.push(.PickFiles { win: .Main })
+            }
+            .ConfigureCaptureRecipe | .Labels | .LinkIssue | .Delete => ()
         }
         // A folder is only shown there, never opened.
         .Reveal { path } => w.chats.asks.push(.OpenMedia { path: path.clone() })
