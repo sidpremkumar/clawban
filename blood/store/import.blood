@@ -89,7 +89,13 @@ fn Held.create_with_workflows(
     if h.is_replacing {
         // The user put former boards beside this file. It stays, under another name, and what the former files don't say comes from it (excluding wf:).
         h.set_aside("clawban.aside-") catch { e => fail unsaved(e) }
-        if (try h.db.open()).is_ok() { for one in h.db.all() catch { e => fail no_db(e) } { if !is_of_boards(one.key) && !is_wf_key(one.key) { all.insert(one.key.clone(), one.value.clone() ?? continue) } } }
+        if (try h.db.open()).is_ok() {
+            for key in h.db.keys("") catch { e => fail no_db(e) } {
+                if key == ABOUT || is_of_boards(key) || is_wf_key(key) { continue }
+                let val_opt = h.db.get(key) catch { e => fail no_db(e) }
+                if val_opt is .Some(val) { all.insert(key.clone(), val) }
+            }
+        }
     }
     try {
         for name in [BOARDS, BACKUP, SAVED] {

@@ -493,7 +493,7 @@ pub layer BloodDbMessageStorageLayer(
                 batch.push(redact.clean_wf_due(when_ms, seq, msg.id, msg.entity_id, epoch, redactor))
                 let restored_ms = h.wf.meta.restored_at.map({ move m => m.ms })
                 batch.push(redact.clean_wf_meta(h.wf.meta.version, epoch, seq + 1u64, h.wf.meta.restored_from_backup, restored_ms))
-                let _ = h.save_with_workflows(.None, batch) catch { e => fail to_storage_err(e) }
+                commit_wf_batch(mut h, batch)?
                 .Ok(.Success)
             } catch { e => .Err(e) }
         }
@@ -547,7 +547,7 @@ pub layer BloodDbMessageStorageLayer(
                 if row.due_key is .Some(dk) {
                     if redact.clean_wf_delete(dk) is .Some(del) { batch.push(del) }
                 }
-                let _ = h.save_with_workflows(.None, batch) catch { e => fail to_storage_err(e) }
+                commit_wf_batch(mut h, batch)?
                 .Ok(())
             } catch { e => .Err(e) }
         }
@@ -626,7 +626,7 @@ pub layer BloodDbMessageStorageLayer(
                 }
                 for back in put_back { h.wf.push_due(back) }
                 if !batch.is_empty() {
-                    let _ = h.save_with_workflows(.None, batch) catch { e => fail to_storage_err(e) }
+                    commit_wf_batch(mut h, batch)?
                 }
                 .Ok(out)
             } catch { e => .Err(e) }
@@ -673,7 +673,7 @@ pub layer BloodDbMessageStorageLayer(
                     epoch: row.epoch
                     reserved: true
                 }, redactor))
-                let _ = h.save_with_workflows(.None, batch) catch { e => fail to_storage_err(e) }
+                commit_wf_batch(mut h, batch)?
                 .Ok(.Some(persisted))
             } catch { e => .Err(e) }
         }
@@ -742,16 +742,23 @@ pub layer BloodDbMessageStorageLayer(
                     }, redactor))
                     h.wf.push_due(DueEntry { when_ms: row.deliver_at_ms ?? 0i64, ..entry.clone() })
                     if batch.len() >= WF_MAX_DELTA_OPS {
-                        let _ = h.save_with_workflows(.None, batch) catch { e => fail to_storage_err(e) }
+                        commit_wf_batch(mut h, batch)?
                         batch = redact.CleanWorkflowBatch.reserved_empty()
                     }
                 }
                 if !batch.is_empty() {
-                    let _ = h.save_with_workflows(.None, batch) catch { e => fail to_storage_err(e) }
+                    commit_wf_batch(mut h, batch)?
                 }
                 .Ok(())
             } catch { e => .Err(e) }
         }
         if res is .Err(e) { fail e }
     }
+}
+
+/// Persists a redacted workflow batch and rejects `SaveOutcome.ReconciledNew` so callers never
+/// observe leased/saved workflow state while the underlying BloodDB handle remains frozen.
+priv fn commit_wf_batch(mut h: Held, batch: redact.CleanWorkflowBatch) needs { std.sys.Fs, std.sys.Random, files.Notes } fails { blood_cluster_core.StorageError } {
+    let outcome = h.save_with_workflows(.None, batch) catch { e => fail to_storage_err(e) }
+    if outcome is .ReconciledNew(e) { fail to_storage_err(e) }
 }

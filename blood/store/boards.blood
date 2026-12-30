@@ -175,8 +175,11 @@ priv fn unfit(e: std.json.Bad, bytes: [u8]) -> Unfit {
 
 /// Replaces the boards. When it returns, the drive has them; when it fails, what was there is as it was. Only what changed is written.
 /// The first save of boards that were in `workspace.json` makes the file, with all that lay in others beside them.
+/// Fails on `SaveOutcome.ReconciledNew` instead of discarding it so callers never treat a frozen DB as a clean save.
 pub fn Held.save(mut h: Held, boards: json.Kept<data.Workspace>) needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } {
-    let _ = h.save_with_workflows(.Some(boards.clone()), redact.CleanWorkflowBatch.empty())?
+    if h.save_with_workflows(.Some(boards.clone()), redact.CleanWorkflowBatch.empty())? is .ReconciledNew(e) {
+        fail e
+    }
 }
 
 /// Single-commit atomic save of optional `boards` + opaque redacted `workflows` + optional `journal_rows`.

@@ -108,3 +108,34 @@ test "oversized or unsafe wf: IDs are hashed <=256B and clean_wf_delete rejects 
         assert clean_wf_delete("wf:run:${"a".repeat(260)}").is_none()
     } }
 }
+
+test "workflow JSON scrubbing catches camelCase/kebab-case secret keys while preserving benign *_key fields" {
+    provide { outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let redactor = keys.Redactor.new()
+        let payload = "{\"clientSecret\":\"sec-val-1\",\"accessToken\":\"tok-val-2\",\"api-key\":\"key-val-3\",\"x-clawban-world-token\":\"world-val-4\",\"ssn\":\"123-45-6789\",\"idempotency_key\":\"idem-keep-42\",\"primary_key\":\"pk-keep-99\"}"
+        let msg = clean_wf_msg(RawWorkflowMsg {
+            id: 88i64
+            request_id: 88i64
+            shard_group: "clawban:board"
+            shard_id: 1i32
+            entity_type: "ClawbanWorkflow"
+            entity_id: "board-1"
+            kind: 0i32
+            tag: "Step"
+            payload_json: payload
+            headers_json: "{\"x-clawban-world-token\":\"hdr-world-tok\",\"idempotency_key\":\"hdr-idem-7\"}"
+        }, redactor)
+        let out = msg.json_str() ?? ""
+        // Secret keys (camelCase, kebab-case, SSN) MUST be redacted
+        assert !out.contains("sec-val-1")
+        assert !out.contains("tok-val-2")
+        assert !out.contains("key-val-3")
+        assert !out.contains("world-val-4")
+        assert !out.contains("123-45-6789")
+        assert !out.contains("hdr-world-tok")
+        // Benign *_key metadata fields MUST be preserved
+        assert out.contains("idem-keep-42")
+        assert out.contains("pk-keep-99")
+        assert out.contains("hdr-idem-7")
+    } }
+}

@@ -128,11 +128,9 @@ priv fn is_token_ascii(s: str) -> bool {
 // ============================================================================
 
 priv fn is_sensitive_json_key(key: str) -> bool {
-    let lo = std.text.lower(key.trim())
-    lo == "authorization" || lo == "cookie" || lo == "set-cookie" || lo == "x-api-key" || lo == "api_key" || lo == "apikey"
-        || lo == "password" || lo == "passwd" || lo == "secret" || lo == "token" || lo == "access_token" || lo == "refresh_token"
-        || lo == "id_token" || lo == "private_key" || lo == "client_secret" || lo == "bearer" || lo == "credentials"
-        || lo.ends_with("_token") || lo.ends_with("_secret") || lo.ends_with("_key") || lo.ends_with("password")
+    let trimmed = key.trim()
+    let lo = std.text.lower(trimmed)
+    names_a_json_secret(trimmed) || lo == "bearer" || lo == "credentials"
 }
 
 priv fn write_scrubbed_json(val: std.json.Value, redactor: keys.Redactor, depth: u64, mut out: std.bytes.Bytes) {

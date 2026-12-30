@@ -330,3 +330,58 @@ test "3-outcome reconciliation across pre-rename, post-rename dir-sync, and post
         assert !d.is_frozen && d.get("k")? == .Some(std.bytes.of_str("new"))
     }
 }
+
+test "BloodDbMessageStorage surfaces StorageError and Held.save propagates ReconciledNew when DB stays frozen" {
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let dir = "/home/wf-frozen"
+        let target = "$dir/$APP_DB"
+        let h = open_fresh_held(dir)?
+        let shared = Shared.new_mutex<Held>(move h)
+        defer Shared.release_mutex_with<Held>(move shared) { move h => h.release() }
+        let redactor = keys.Redactor.new()
+        let shard = blood_cluster_core.ShardId { group: "clawban:board", id: 0i32 }
+
+        provide { BloodDbMessageStorageLayer(shared, redactor) } {
+            assert blood_cluster_core.MessageStorage.save_request(wf_msg(101i64, 0i32, "{\"v\":1}"), .None, .Some(WF_NOW_MS))? == .Success
+            assert blood_cluster_core.MessageStorage.save_request(wf_msg(102i64, 0i32, "{\"v\":2}"), .None, .Some(WF_NOW_MS))? == .Success
+        }
+
+        // Force rebuild path via !is_backed_up + persistent post-rename dir-sync failure -> ReconciledNew (frozen DB).
+        let st1 = Shared.new_mutex<FaultState>(FaultState { mode: 1u32, renamed: false, dir_synced: false, fails_left: 9u32, dir_sync_attempts: 0u32, reopen_attempts: 0u32 })
+        defer Shared.release_mutex<FaultState>(move st1)
+        Shared.with_mutex(shared) { mut h => h.is_backed_up = false }
+        let lease_res = provide { FaultFs(st1, target, dir) } {
+            provide { BloodDbMessageStorageLayer(shared, redactor) } {
+                try blood_cluster_core.MessageStorage.unprocessed_messages([shard], WF_NOW_MS, 10i32)
+            }
+        }
+        assert lease_res.is_err()
+        assert Shared.with_mutex(shared) { h => h.db.is_frozen }
+
+        // Recover open handle, then verify unprocessed_message_by_id also fails instead of returning leased work on ReconciledNew.
+        Shared.with_mutex(shared) { mut h => try h.db.open() }?
+        let _ = try std.sys.Fs.remove("$dir/$APP_BACKUP")
+        let st2 = Shared.new_mutex<FaultState>(FaultState { mode: 1u32, renamed: false, dir_synced: false, fails_left: 9u32, dir_sync_attempts: 0u32, reopen_attempts: 0u32 })
+        defer Shared.release_mutex<FaultState>(move st2)
+        Shared.with_mutex(shared) { mut h => h.is_backed_up = false }
+        let by_id_res = provide { FaultFs(st2, target, dir) } {
+            provide { BloodDbMessageStorageLayer(shared, redactor) } {
+                try blood_cluster_core.MessageStorage.unprocessed_message_by_id(101i64, WF_NOW_MS + 60_000i64)
+            }
+        }
+        assert by_id_res.is_err()
+        assert Shared.with_mutex(shared) { h => h.db.is_frozen }
+
+        // Recover handle, then verify Held.save propagates ReconciledNew as an error instead of discarding it.
+        Shared.with_mutex(shared) { mut h => try h.db.open() }?
+        let _ = try std.sys.Fs.remove("$dir/$APP_BACKUP")
+        let st3 = Shared.new_mutex<FaultState>(FaultState { mode: 1u32, renamed: false, dir_synced: false, fails_left: 9u32, dir_sync_attempts: 0u32, reopen_attempts: 0u32 })
+        defer Shared.release_mutex<FaultState>(move st3)
+        Shared.with_mutex(shared) { mut h => h.is_backed_up = false }
+        let save_res = provide { FaultFs(st3, target, dir) } {
+            Shared.with_mutex(shared) { mut h => try h.save(json.keep(data.Workspace { minor: 2 })) }
+        }
+        assert save_res.is_err()
+        assert Shared.with_mutex(shared) { h => h.db.is_frozen }
+    } }
+}
