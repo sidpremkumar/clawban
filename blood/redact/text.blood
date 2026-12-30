@@ -20,11 +20,11 @@ pub fn clean_text(raw: str, redactor: keys.Redactor) -> CleanText {
 
 /// One memory, or `.None` for a kind or an id that isn't known. `evidence` is JSON with ids; anything else in it, such as a title, leaves
 /// it out.
-pub fn clean_memory(id: str, kind: str, at_ms: i64, text: CleanText, evidence: str) -> Option<CleanFact> {
+pub fn clean_memory(id: str, kind: str, at_ms: i64, text: CleanText, evidence: str, redactor: keys.Redactor) -> Option<CleanFact> {
     let digits = id.strip_prefix("m-") ?? return .None
     if digits.is_empty() || digits.len() > 20 || std.bytes.of_str(digits).any({ b => !std.text.is_ascii_digit(b) }) { return .None }
     if !(kind == "decision" || kind == "preference" || kind == "verified_route" || kind == "failed_attempt") { return .None }
     let is_ids: bool = evidence.len() <= MOST_EVIDENCE && !std.bytes.of_str(evidence).any({ b => !(std.text.is_ascii_alnum(b) || std.bytes.of_str("{}[]\":,._-").contains(b)) })
-    let doc = CleanMemoryDoc { kind: kind.clone(), at: at_ms, text: text.as_str(), evidence: if is_ids && strip_secrets_and_pii(evidence, keys.Redactor.new()) == evidence { evidence.clone() } else { "" } }
+    let doc = CleanMemoryDoc { kind: kind.clone(), at: at_ms, text: text.as_str(), evidence: if is_ids && strip_secrets_and_pii(evidence, redactor) == evidence { evidence.clone() } else { "" } }
     .Some(CleanFact { id: CleanId { text: id.clone() }, payload: Clean { json: std.json.encode<CleanMemoryDoc>(doc) } })
 }

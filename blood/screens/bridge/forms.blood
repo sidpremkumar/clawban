@@ -59,14 +59,16 @@ fn Bridge.stages_of(s: Bridge, mission: base.Id<base.of.Mission>, stages: Vec<st
 fn Bridge.submit(mut s: Bridge, mut cmds: ui.Cmds<In>) {
     let .Some(row) = s.item(s.picked) else { return }
     let key = key_of(row)
-    if row.what is .Continue { .. } { s.go_on(key) }
+    if row.what is .Continue { .. } | .Rerun { .. } { s.go_on(key) }
     else if s.asked(row) is .Some(ask) {
         if s.sent.draft(key, ask.id).is_some() && ask.kind is .Question | .Secret { s.heard(key, ask.id, .Send, mut cmds) } else { s.to_form(mut cmds) }
     } else { s.outs.push(.Show(place_of(row))) }
 }
 
 fn Bridge.go_on(mut s: Bridge, key: str) {
-    if s.item(key) is .Some(row) && screens.sent.command_of(.Continue, row.what) is .Some(command) { s.asks(key, command) }
+    let .Some(row) = s.item(key) else { return }
+    let act: screens.sent.Act = if row.what is .Rerun { .. } { .Rerun } else { .Continue }
+    if screens.sent.command_of(act, row.what) is .Some(command) { s.asks(key, command) }
 }
 
 /// To the field, or to the button that only opens something: Return twice answers nothing.
@@ -112,7 +114,8 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) 
         }
         if app != "" && (ask.is_none() || (ask is .Some(it) && it.kind == .Link)) { v.text("where", if on_phone { "Answer it in $app on your Mac" } else { "Answer it in $app" }, t.words(mut v, .Body, .Text)) }
         if ask.is_none() && look.trouble != "" { v.text("trouble", look.trouble, t.words(mut v, .Meta, .RedText)) }
-        let (room, go): (f32, str) = (s.inside(), screens.sent.act_words(.Continue, row.what))
+        let act: screens.sent.Act = if row.what is .Rerun { .. } { .Rerun } else { .Continue }
+        let (room, go): (f32, str) = (s.inside(), screens.sent.act_words(act, row.what))
         let page: str = if ask is .Some(it) { it.url ?? "" } else { "" }
         let names: Vec<str> = [name.clone() for name in [go.clone(), if page == "" { "" } else { "Open Page" }, open.clone()] if name != ""]
         let widths: Vec<f32> = [kit.button_width(mut v, name, t) for name in names]

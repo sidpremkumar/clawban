@@ -52,8 +52,9 @@ test "a mission with everything in it survives a save" {
     m.canvas_id = .Some(base.TextId<base.of.Canvas> { text: "c-1" })
     m.base_branch = .Some("feat/x")
     m.done_from = .Some(.Build)
-    restart_checks(mut m, LATER)
+    let seen: data.Seen = w.seen()
+    provide { Folded } { restart_checks(mut m, site_of(w.boards, 0, w.settings, seen), .Minion, LATER) }
     let text: str = std.json.encode<data.Mission>(m)
     assert std.json.decode<data.Mission>(text)? == m
-    assert missing(text, ["\"depStageIDs\"", "\"writeScopes\"", "\"cardID\"", "\"proofHeadSHA\"", "\"proofPRURL\"", "\"supersedesAC\"", "\"replacementID\"", "\"needs_work\"", "\"not_searched\""]) == []
+    assert missing(text, ["\"depStageIDs\"", "\"writeScopes\"", "\"cardID\"", "\"proofHeadSHA\"", "\"proofPRURL\"", "\"supersedesAC\"", "\"replacementID\"", "\"needs_work\"", "\"not_searched\"", "\"checkRound\"", "\"requestId\""]) == []
 }

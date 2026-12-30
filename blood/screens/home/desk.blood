@@ -34,7 +34,7 @@ priv fn full_page_label(item: data.ActionItem) -> str {
     match item.what {
         .Review { .. } => "Open full review"
         .Card { row, .. } => if row.can_chat { "Open full chat" } else { "Open full card" }
-        .Question { .. } | .Continue { .. } | .Approve { .. } | .SendBack { .. } => "Open mission"
+        .Question { .. } | .Continue { .. } | .Approve { .. } | .SendBack { .. } | .Rerun { .. } => "Open mission"
         .Inbox(_) => "Open in inbox"
     }
 }
@@ -92,7 +92,7 @@ fn draw_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
 
         // 2. Prominent 1-click "Boot & Try in Workshop" card when tied to a card/PR/branch with a repo.
         if try_it is .Some(target) {
-            draw_workshop_card(mut v, s, key, target, ask.is_none() && !(item.what is .Approve { .. } | .Continue { .. } | .SendBack { .. }), t)
+            draw_workshop_card(mut v, s, key, target, ask.is_none() && !(item.what is .Approve { .. } | .Continue { .. } | .SendBack { .. } | .Rerun { .. }), t)
         }
 
         // 3. Inline answer form (agent question, inbox decision, mission question), visual plan canvas + summary, or standard context.
@@ -123,11 +123,16 @@ fn draw_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
                     }
                 }
             }
-            // Mission stages summary for Continue / Amendment items.
+            // Mission stages (Continue / Amendment) or closing checks (Rerun) summary.
             match item.what {
                 .Approve { mission, .. } | .Continue { mission, .. } | .SendBack { mission, .. } => {
                     if s.mission_of(mission) is .Some(mrow) && !mrow.stages.is_empty() {
                         draw_mission_stages(mut v, mrow, t)
+                    }
+                }
+                .Rerun { mission, .. } => {
+                    if s.mission_of(mission) is .Some(mrow) && !mrow.mission.checks.is_empty() {
+                        draw_mission_checks(mut v, mrow, t)
                     }
                 }
                 _ => ()
@@ -237,6 +242,32 @@ priv fn draw_desk_buttons(mut v: ui.View<In>, s: Home, key: str, all: Vec<(str, 
         let sends = does is .Do { .. }
         kit.button(mut v, "button-$i", name, kit.ButtonLook { kind: if i == 0 && leads { .Primary } else { .Plain }, busy: i == 0 && sends && s.sent.is_busy(key), disabled: sends && (s.apart != "" || s.sent.is_busy(key)), room }, t, does)
     }, .Whole)
+}
+
+priv fn draw_mission_checks(mut v: ui.View<In>, row: data.MissionRow, t: kit.Theme) {
+    desk_well(mut v, "checks-well", "Closing checks", t) { mut v =>
+        let round: str = if row.mission.check_round is .Some(r) { " · ROUND $r" } else { "" }
+        v.text("label", "CLOSING CHECKS$round", t.words(mut v, .Micro, .TextFaint))
+        for i in 0..row.mission.checks.len() {
+            let ck = row.mission.checks[i].value
+            let (icon, ck_label, ck_tone): (str, str, kit.Tone) = match ck.state {
+                .Passed => ("checkmark.circle.fill", "Passed", .Green)
+                .Failed => ("xmark.circle.fill", if ck.timed_out == .Some(true) { "Timed out" } else { "Failed" }, .Red)
+                .Running => ("clock", "Running", .Amber)
+                .Pending => ("circle", "Pending", .TextFaint)
+            }
+            v.col("check-$i", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                v.row("head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                    kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.color(ck_tone))
+                    kit.one_line(mut v, "name", ck.kind.label(), t.strong(mut v, .Body, .Text))
+                    kit.badge(mut v, "state", ck_label, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(ck_tone)) }, t)
+                }
+                if !ck.summary.is_empty() {
+                    v.text("summary", ck.summary, t.words(mut v, .Meta, if ck.state == .Failed { .RedText } else { .TextDim }))
+                }
+            }
+        }
+    }
 }
 
 priv fn draw_mission_stages(mut v: ui.View<In>, row: data.MissionRow, t: kit.Theme) {

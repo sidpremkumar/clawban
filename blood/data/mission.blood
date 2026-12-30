@@ -41,6 +41,8 @@ const LONG_AGO: base.Moment = base.Moment { ms: 0 }
     @std.Json(omit_empty: true) pub proof_source: Option<ProofSource> = .None
     @std.Json(omit_empty: true) pub proved_at: Option<base.Moment> = .None
     @std.Json(omit_empty: true) pub size: Option<StageSize> = .None
+    @std.Json(omit_empty: true) pub start_note_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub start_note_revision: Option<u32> = .None
     pub title: str
     @std.Json(omit_empty: true) pub write_scopes: Option<Vec<str>> = .None, @std.Json(omit_empty: true) pub capsule_id: Option<str> = .None, @std.Json(omit_empty: true) pub capsule_check_digest: Option<str> = .None, @std.Json(omit_empty: true) pub capsule_verdict: Option<CapsuleVerdict> = .None
 }
@@ -83,8 +85,11 @@ pub struct LensVerdict { pub findings: Vec<str> = [], pub lens: Lens, pub summar
     @std.Json(omit_empty: true) pub by: Option<RunBy> = .None
     pub findings: Vec<str> = []
     pub kind: CheckKind
+    @std.Json(omit_empty: true) pub request_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub round: Option<u32> = .None
     pub state: CheckState = .Pending
     pub summary: str = ""
+    @std.Json(omit_empty: true) pub timed_out: Option<bool> = .None
 }
 
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Scoping {
@@ -154,7 +159,10 @@ pub struct LensVerdict { pub findings: Vec<str> = [], pub lens: Lens, pub summar
     pub autonomy: Autonomy = .PauseEachStage
     @std.Json(omit_empty: true) pub base_branch: Option<str> = .None
     @std.Json(omit_empty: true, rename: "canvasID") pub canvas_id: Option<base.TextId<base.of.Canvas>> = .None
+    @std.Json(omit_empty: true) pub check_by: Option<RunBy> = .None
+    @std.Json(omit_empty: true) pub check_integration_digest: Option<str> = .None
     @std.Json(omit_empty: true) pub check_requested_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub check_round: Option<u32> = .None
     pub checks: Vec<json.Kept<Check>> = []
     pub created_at: base.Moment = LONG_AGO
     pub decisions: Vec<json.Kept<Decision>> = []

@@ -171,16 +171,17 @@ test "a short text for the journal has no secret, address or number of a person,
 }
 
 test "a memory is only of the known kinds, under its own number, and what it comes from are ids" {
-    let text = clean_text("Use Postgres", keys.Redactor.new())
+    let redactor = keys.Redactor.new()
+    let text = clean_text("Use Postgres", redactor)
     let ids = "{\"Inbox\":\"00000000-0000-0000-0000-00000000000a\"}"
     for kind in ["decision", "preference", "verified_route", "failed_attempt"] {
-        let .Some(fact) = clean_memory("m-7", kind, 1_700_000_000_000, text, ids) else { assert false; return }
+        let .Some(fact) = clean_memory("m-7", kind, 1_700_000_000_000, text, ids, redactor) else { assert false; return }
         assert fact.id().as_str() == "m-7" && fact.json_str().contains("\"kind\":\"$kind\"") && fact.json_str().contains("Use Postgres") && fact.json_str().contains("00000000000a")
     }
-    assert clean_memory("m-7", "chat", 0, text, ids).is_none() && clean_memory("m-", "decision", 0, text, ids).is_none()
-    for id in ["7", "m-x", "../m-7", "m-7 ", "@edge/m-7", "m-${"1".repeat(40)}"] { assert clean_memory(id, "decision", 0, text, ids).is_none() }
+    assert clean_memory("m-7", "chat", 0, text, ids, redactor).is_none() && clean_memory("m-", "decision", 0, text, ids, redactor).is_none()
+    for id in ["7", "m-x", "../m-7", "m-7 ", "@edge/m-7", "m-${"1".repeat(40)}"] { assert clean_memory(id, "decision", 0, text, ids, redactor).is_none() }
     for raw in ["{\"Inbox\":\"Elena Vance\"}", "{\"Inbox\":\"elena@clinic.example\"}", "{\"Inbox\":\"${"a".repeat(600)}\"}"] {
-        assert clean_memory("m-7", "decision", 0, text, raw) is .Some(fact) && !fact.json_str().contains("lena") && !fact.json_str().contains("aaaa") && fact.json_str().contains("Use Postgres")
+        assert clean_memory("m-7", "decision", 0, text, raw, redactor) is .Some(fact) && !fact.json_str().contains("lena") && !fact.json_str().contains("aaaa") && fact.json_str().contains("Use Postgres")
     }
 }
 
@@ -252,5 +253,29 @@ test "a page is cut only after its secrets are out, so no start of one stays" {
     for most in 1..40u64 {
         let fenced = fence_dom("Key: super-secret-clinical-key-999, and more", uuid, redactor, most)
         assert !fenced.body.contains("super")
+    }
+}
+
+test "clean_memory uses the live redactor on evidence and clean_text leaves zero canaries split across char 160" {
+    let secret: str = "unprefixed-memory-canary-160"
+    let jwt: str = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJtZW0ifQ.memSigCanary42"
+    let kv: str = "DB_PASSWORD=mem-kv-canary-42"
+    let email: str = "elena.vance@clinic.example"
+    let redactor = keys.Redactor.new()
+    redactor.register(secret)
+
+    // Registered unprefixed secret in evidence looks like a plain id ([a-z0-9-]) and MUST be dropped via the live redactor.
+    let safe_text = clean_text("Keep the queue durable", redactor)
+    let poisoned_ev = "{\"Inbox\":\"$secret\"}"
+    let .Some(fact) = clean_memory("m-9", "decision", 1_700_000_000_000, safe_text, poisoned_ev, redactor) else { assert false; return }
+    assert fact.json_str().contains("\"evidence\":\"\"") && !fact.json_str().contains("unprefixed-memory") && !fact.json_str().contains("canary-160")
+
+    // Secret split across byte 160 + JWT + KV + PII in text: zero canary bytes survive.
+    let pad152: str = "w ".repeat(76)
+    for raw in ["$pad152$secret tail", "use $jwt and $kv and $email"] {
+        let cleaned = clean_text(raw, redactor).as_str()
+        for canary in ["unprefixed-memory", "canary-160", "eyJhbGci", "memSigCanary42", "mem-kv-canary-42", "elena.vance"] {
+            assert !cleaned.contains(canary)
+        }
     }
 }

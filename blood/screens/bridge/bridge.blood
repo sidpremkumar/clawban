@@ -118,6 +118,7 @@ pub fn key_of(row: data.BridgeRow) -> str {
         .Continue { mission, wave, .. } => "continue-${mission.text()}-$wave"
         .Approve { mission, revision, amendment, .. } => "approve-${mission.text()}-$revision-${amendment ?? 0}"
         .SendBack { mission, revision, .. } => "blocked-${mission.text()}-$revision"
+        .Rerun { mission, round, .. } => "rerun-${mission.text()}-$round"
         .Review { url, .. } => "review-$url"
     }
     "${row.board.text()}-$what"
@@ -191,7 +192,7 @@ pub fn Bridge.reads(s: Bridge) -> Vec<data.Read> {
     for i in 0..s.lines.len() {
         let .Item { at } = s.lines[i] else { continue }
         let row = s.rows[at].clone()
-        if (row.what is .Question { .. } | .Continue { .. } || row.what.plan_mission_id().is_some()) && !out.contains(.Missions(row.board)) { out.push(.Missions(row.board)) }
+        if (row.what is .Question { .. } | .Continue { .. } | .Rerun { .. } || row.what.plan_mission_id().is_some()) && !out.contains(.Missions(row.board)) { out.push(.Missions(row.board)) }
         if s.is_open(i, key_of(row)) {
             if row.what is .Card { row: card, .. } { out.push(.Card(card.id)) }
             if row.what.plan_mission_id() is .Some(mid) && s.mission_of(mid) is .Some(mrow) && s.plan_pages.wanted_canvas(mrow) is .Some(cid) {
@@ -343,7 +344,7 @@ fn place_of(row: data.BridgeRow) -> screens.sent.Place {
     match row.what {
         .Card { row: card, .. } => if card.needs == .Some(.Answer) { .App { card: card.id, is_rex: card.runtime == .Some(.Rex) } } else if card.can_chat { .Chat(card.id) } else { .Card(card.id) }
         .Inbox(item) => .Inbox { board: row.board, item: item.id.clone() }
-        .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } => .Mission { board: row.board, mission }
+        .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } => .Mission { board: row.board, mission }
         .Review { url, .. } => .Pull { url: url.clone() }
     }
 }
