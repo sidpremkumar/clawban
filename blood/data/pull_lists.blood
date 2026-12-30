@@ -7,3 +7,39 @@ namespace data
 /// `rest` are those of cards that no repository here has open. `trouble` says why some of it is missing or old, and `paused_until` when
 /// GitHub's limit ends. `has_more` is true when at least one search has another chunk to load.
 @derive(std.Json, Eq) pub struct PullsPage { pub repos: Vec<RepoPulls> = [], pub rest: Vec<PullRow> = [], pub trouble: Option<str> = .None, pub paused_until: Option<base.Moment> = .None, pub has_more: bool = false }
+
+/// No more are looked up at once: what GitHub answers in one question.
+pub const MOST_LOOKED_UP: u64 = 20
+/// GitHub counts no further.
+priv const LAST_NUMBER: u64 = 2_147_483_647
+
+/// The repository and the number that somebody typed for a pull request: its address, `acme/garden#7`, `garden#7`, `#7` or `7`. The
+/// repository is as it was typed, and "" where there is none. `.None` for any other words.
+pub fn pull_typed(text: str) -> Option<(str, u64)> {
+    let words: str = text.trim().clone()
+    if words.contains(" ") || words.contains("\n") { return .None }
+    let (repo, number): (str, u64) = if pull_parts(words) is .Some(parts) { parts } else {
+        let parts: Vec<str> = words.split("#")
+        if parts.len() > 2 { return .None }
+        let (repo, digits): (str, str) = if parts.len() == 2 { (parts[0].clone(), parts[1].clone()) } else { ("", words.clone()) }
+        if digits.is_empty() || !std.bytes.of_str(digits).all({ b => std.text.is_ascii_digit(b) }) { return .None }
+        if !repo.is_empty() && (repo.split("/").len() > 2 || repo.split("/").any({ part => !is_repo_part(part) })) { return .None }
+        (repo, std.text.parse_u64(digits) ?? { return .None })
+    }
+    if number == 0 || number > LAST_NUMBER { .None } else { .Some((repo, number)) }
+}
+
+/// The addresses that this may mean, where these repositories are known: a number alone may be in each of them. A review link of Linear's
+/// stays as it is, for GitHub is asked for its title.
+pub fn pulls_typed(text: str, repos: Vec<str>) -> Vec<str> {
+    if title_in_review(text).is_some() { return [text.trim().clone()] }
+    let .Some((repo, number)) = pull_typed(text) else { return [] }
+    if repo.contains("/") { return ["https://github.com/$repo/pull/$number"] }
+    let (out, known): (Vec<str>, std.Set<str>) = ([], std.Set.new())
+    for one in repos {
+        let parts: Vec<str> = one.split("/")
+        if parts.len() != 2 || !is_repo_part(parts[0]) || !is_repo_part(parts[1]) || (!repo.is_empty() && !std.text.eq_ignore_ascii_case(parts[1], repo)) { continue }
+        if out.len() < MOST_LOOKED_UP && known.insert(std.text.lower(one)) { out.push("https://github.com/$one/pull/$number") }
+    }
+    out
+}

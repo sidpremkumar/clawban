@@ -27,7 +27,7 @@ pub fn draw_list(mut v: ui.View<ListIn>, key: str, s: List, t: kit.Theme) {
             }
         }
         v.col("filters", ui.Box { gap: SIDE, pad: ui.Insets.xy(12.0, 10.0) }) { mut v =>
-            kit.field(mut v, "search", "Search pull requests", s.query, kit.FieldLook { hint: "Search, or paste the link of any pull request", all_keys: true }, t, { move what => ListIn.Search { what: move what } })
+            kit.field(mut v, "search", "Search pull requests", s.query, kit.FieldLook { hint: "Search, or paste the number or link of any pull request", all_keys: true }, t, { move what => ListIn.Search { what: move what } })
             let on = tab_of(s.filter)
             let tabs: Vec<str> = [if s.counts[i] > 0 && (i == on || FILTERS[i] is .NeedsYou || s.width >= t.scaled(480.0)) { "${FILTERS[i].title()} ${s.counts[i]}" } else { FILTERS[i].title() } for i in 0..FILTERS.len()]
             kit.segmented(mut v, "tabs", "Which ones", tabs, on, t, { pick => ListIn.Filter { ix: pick.ix, focus: pick.focus } }, std.num.max(s.width - 24.0, 200.0))
@@ -44,9 +44,16 @@ pub fn draw_list(mut v: ui.View<ListIn>, key: str, s: List, t: kit.Theme) {
         // A link that isn't one says so at once, whatever else the list has.
         if address_in(s.query.value) is .Some(.Err(why)) { return kit.empty_state(mut v, "empty", .Failed, "", "That isn't a pull request's link", why, t) { mut v => kit.button(mut v, "clear", "Show all", kit.ButtonLook {}, t, .ClearSearch) } }
         if s.trouble() != "" && !s.lines.is_empty() { kit.warning(mut v, "why", s.trouble(), t, ui.Box { pad: ui.Insets { left: 12.0, right: 12.0, bottom: SIDE } }) }
+        if !s.lines.is_empty() {
+            if s.look.is_looking() { draw_note(mut v, "looking", "Looking for ${s.look.name()} on GitHub…", t) }
+            if s.look.why != "" { kit.warning(mut v, "unfound", s.look.why, t, ui.Box { pad: ui.Insets { left: 12.0, right: 12.0, bottom: SIDE } }) }
+        }
         v.row("body", ui.Box.fill()) { mut v =>
             if !s.lines.is_empty() { return kit.scroll(mut v, "list", "Pull requests", s.list, kit.ScrollLook {}, t, { what => ListIn.Scroll { what } }) { mut v, i => draw_line(mut v, s, i, t) } }
             if s.asked() is .Some(url) { kit.empty_state(mut v, "empty", .Empty, "arrow.triangle.pull", "It isn't in this list", "Any pull request that you can read on GitHub opens here.", t) { mut v => kit.button(mut v, "open", "Open ${data.pull_name(url) ?? url}", kit.ButtonLook { kind: .Primary, shortcut: "⏎" }, t, .OpenAsked) } }
+            else if s.look.is_looking() { kit.empty_state(mut v, "empty", .Loading, "", "Looking for ${s.look.name()} on GitHub…", "", t) { _ => } }
+            else if s.look.why != "" { kit.empty_state(mut v, "empty", .Failed, "", "GitHub can't be asked for ${s.look.name()}", s.look.why, t) { mut v => kit.button(mut v, "again", "Try Again", kit.ButtonLook {}, t, .LookAgain) } }
+            else if s.look.words != "" { kit.empty_state(mut v, "empty", .Empty, "magnifyingglass", "${s.look.name()} isn't there", s.look.nothing(), t) { mut v => kit.button(mut v, "clear", "Show all", kit.ButtonLook {}, t, .ClearSearch) } }
             else if s.all.is_empty() && s.trouble() != "" { kit.empty_state(mut v, "empty", .Failed, "", "The pull requests can't be read", s.trouble(), t) { mut v => kit.button(mut v, "again", if s.is_reading { "Trying…" } else { "Try Again" }, kit.ButtonLook { busy: s.is_reading }, t, .Refresh) } }
             else if s.page.is_none() { kit.empty_state(mut v, "empty", .Loading, "", "Reading the pull requests…", "", t) { _ => } }
             else if s.all.is_empty() { kit.empty_state(mut v, "empty", .Empty, "arrow.triangle.pull", "No pull requests", t.dry("No sails in sight.", "The open ones of your boards' repositories show up here, and those of your cards."), t) { _ => } }
@@ -64,6 +71,11 @@ priv fn draw_line(mut v: ui.View<ListIn>, s: List, i: u64, t: kit.Theme) {
             v.text("name", repo, t.words(mut v, .Micro, .TextFaint))
             v.text("count", "$count", t.words(mut v, .Micro, .TextFaint))
         }
+        .OnGitHub { count } => v.row("on-github", ui.Box { gap: 6.0, align: .Center, pad: ui.Insets { left: 2.0 * SIDE, right: 2.0 * SIDE, top: 12.0, bottom: 4.0 } }) { mut v =>
+            v.text("name", "On GitHub", t.words(mut v, .Micro, .TextFaint))
+            v.text("count", "$count", t.words(mut v, .Micro, .TextFaint))
+        }
+        .Found { at } => kit.held(mut v, s.look.found[at].pull.url, s.list, i, ui.Insets.xy(SIDE, 1.0)) { mut v => draw_row(mut v, s, s.look.found[at], t, true) }
         .Nothing { repo } => draw_note(mut v, "none-$repo", if s.filter is .Open | .All { "No open pull requests" } else { "Nothing here" }, t)
         .Cut { repo } => if s.has_more() {
             v.row("cut-$repo", ui.Box { align: .Center, gap: 8.0, pad: ui.Insets.xy(2.0 * SIDE, 6.0) }) { mut v =>
@@ -142,7 +154,7 @@ priv fn draw_note(mut v: ui.View<ListIn>, key: str, words: str, t: kit.Theme) {
 /// What a screen reader says of one.
 fn named(p: data.Pull) -> str { "${if p.title == "" { "" } else { "Pull request #${p.number}, " }}${screens.pulls.title_of(p)}, ${screens.pulls.state_of(p).2}${if screens.pulls.is_live(p) && !(p.checks is .None) { ", ${screens.pulls.checks_of(p).1}" } else { "" }}" }
 
-priv fn draw_row(mut v: ui.View<ListIn>, s: List, row: data.PullRow, t: kit.Theme) {
+priv fn draw_row(mut v: ui.View<ListIn>, s: List, row: data.PullRow, t: kit.Theme, found: bool = false) {
     let p: view data.Pull = row.pull
     let url = p.url.clone()
     let has_words = s.drafts.contains(data.pull_key(p.url))
@@ -156,7 +168,8 @@ priv fn draw_row(mut v: ui.View<ListIn>, s: List, row: data.PullRow, t: kit.Them
             kit.row_face(mut v, 9.0, 7.0) { mut v =>
                 let (icon, tone, _) = screens.pulls.state_of(p)
                 kit.symbol(mut v, "state", icon, t.icon(.Meta), t.color(tone))
-                v.text("number", "#${p.number}", t.words(mut v, .Mono, .TextFaint))
+                // Those that were looked up stand under no repository.
+                v.text("number", if found { named_pull(p) } else { "#${p.number}" }, t.words(mut v, .Mono, .TextFaint))
                 kit.row_name(mut v, screens.pulls.title_of(p), if screens.pulls.is_live(p) { 1.0 } else { 0.7 }, t.words(mut v, .Body, .Text))
                 if s.width > 640.0 { screens.pulls.draw_labels(mut v, p.labels, 2, t) }
                 if s.width > 760.0 && screens.pulls.size_of(p) != "" { v.text("size", screens.pulls.size_of(p), t.words(mut v, .Mono, .TextFaint)) }
