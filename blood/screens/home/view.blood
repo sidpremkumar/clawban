@@ -399,6 +399,10 @@ fn Home.behind(s: Home, item: data.ActionItem) -> str {
         .Card { row, .. } => if row.needs == .Some(.Failed) { row.failure.clone() ?? "" } else if s.asked(item) is .Some(ask) { ask.text.clone() } else { "" }
         .Approve { mission, .. } => if s.mission_of(mission) is .Some(row) { row.mission.plan ?? row.mission.goal.clone() } else { "" }
         .SendBack { .. } => data.BLOCKED_HELP
+        .Rerun { round, checks, .. } => {
+            let names: str = std.text.join([c.label() for c in checks], " and ")
+            "$names timed out after 20 minutes (round $round). Press Run checks again to start a fresh sweep round."
+        }
         .Review { url, .. } => if !s.is_split() && s.pull_of(url) is .Some(pp) { clean_pr_markdown(pp.text) } else { "" }
         _ => ""
     }

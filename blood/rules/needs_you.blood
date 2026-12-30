@@ -127,6 +127,21 @@ priv fn mission_asks(mut ranked: Vec<(u32, data.ActionItem)>, board: data.Board,
         ranked.push((1, action(board, .Approve, "amendment", id, "${a.value.seq}", true, .Some(a.value.proposed_at), .Approve { mission: m.id, title, revision, amendment: .Some(a.value.seq) })))
         return
     }
+    if m.phase == .Checks && m.check_requested_at.is_some() {
+        let overdue: Vec<data.CheckKind> = [c.value.kind for c in m.checks if c.value.state == .Failed && c.value.timed_out == .Some(true)]
+        if !overdue.is_empty() {
+            let round: u32 = m.check_round ?? 1
+            let since: Option<base.Moment> = m.check_requested_at
+            for c in m.checks {
+                if c.value.state == .Failed && c.value.timed_out == .Some(true) && c.value.at.is_some() {
+                    since = c.value.at
+                    break
+                }
+            }
+            ranked.push((2, action(board, .Fix, "checks", id, "$round", true, since, .Rerun { mission: m.id, title, round, checks: overdue })))
+            return
+        }
+    }
 }
 
 /// Pre-indexed hidden repos and PRs for one review board, so `asked_reviews` runs in O(N + B) instead of O(N^2 * B).

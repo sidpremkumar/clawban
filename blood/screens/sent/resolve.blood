@@ -2,7 +2,7 @@
 namespace screens.sent
 
 /// What a button of a waiting item does.
-@derive(Copy, Eq) pub enum Act { Approve, KeepPlanning, Continue, Dismiss }
+@derive(Copy, Eq) pub enum Act { Approve, KeepPlanning, Continue, Rerun, Dismiss }
 
 /// "Wave 2 (S2, S3)", or the one stage that is left of it.
 pub fn wave_name(wave: u32, stages: Vec<str>) -> str { if stages.len() == 1 { stages[0].clone() } else { "Wave $wave (${std.text.join(stages, ", ")})" } }
@@ -14,6 +14,7 @@ pub fn command_of(act: Act, what: data.Waits) -> Option<data.Command> {
         (.KeepPlanning, .Approve { mission, revision, amendment, .. }) => .Some(if amendment is .Some(seq) { .Mission(.ResolveAmendment { mission, seq, approved: false }) } else { .Mission(.SendBack { mission, plan_revision: .Some(revision), note: .None }) })
         (.KeepPlanning, .SendBack { mission, revision, .. }) => .Some(.Mission(.SendBack { mission, plan_revision: .Some(revision), note: .None }))
         (.Continue, .Continue { mission, wave, stages, .. }) => .Some(.Mission(.Continue { mission, stage: .Some(wave_name(wave, stages)) }))
+        (.Rerun, .Rerun { mission, .. }) => .Some(.Mission(.Rerun { mission }))
         // What an agent finished, to try or to review. One that failed is mended on its card.
         (.Dismiss, .Card { row, .. }) => if row.needs is .Some(.Look | .Review) { .Some(.Card(.DismissTurn { card: row.id, dismissed: true })) } else { .None }
         _ => .None
@@ -26,6 +27,7 @@ pub fn acts_of(what: data.Waits) -> Vec<Act> {
         .Approve { .. } => [.Approve, .KeepPlanning]
         .SendBack { .. } => [.KeepPlanning]
         .Continue { .. } => [.Continue]
+        .Rerun { .. } => [.Rerun]
         .Card { row, .. } => if row.needs is .Some(.Look | .Review) { [.Dismiss] } else { [] }
         _ => []
     }
@@ -38,6 +40,7 @@ pub fn act_words(act: Act, what: data.Waits) -> str {
         (.KeepPlanning, .Approve { amendment, .. }) => if amendment.is_some() { "Decline" } else { "Keep planning" }
         (.KeepPlanning, .SendBack { .. }) => data.SEND_BACK
         (.Continue, .Continue { wave, stages, .. }) => "Continue to ${wave_name(wave, stages)}"
+        (.Rerun, .Rerun { .. }) => "Run checks again"
         (.Dismiss, .Card { row, .. }) => if row.needs is .Some(.Look) { "Tried it" } else { "Reviewed" }
         _ => ""
     }
@@ -72,7 +75,7 @@ pub fn title_of(what: data.Waits) -> str {
         .Inbox(one) => data.without_tag(one.summary)
         .Question { question, .. } => question.question.clone()
         .Seat { title, .. } => title.clone()
-        .Continue { title, .. } | .Approve { title, .. } | .SendBack { title, .. } | .Review { title, .. } => title.clone()
+        .Continue { title, .. } | .Approve { title, .. } | .SendBack { title, .. } | .Rerun { title, .. } | .Review { title, .. } => title.clone()
     }
 }
 
@@ -93,6 +96,7 @@ pub fn sort_of(what: data.Waits) -> str {
         .Continue { wave, stages, .. } => data.continues(wave, stages)
         .Approve { revision, amendment, .. } => if amendment is .Some(seq) { "Amendment #$seq to approve" } else { "Plan to approve, rev $revision" }
         .SendBack { .. } => data.PLAN_BLOCKED
+        .Rerun { checks, .. } => if checks.len() == 1 { "${checks[0].label()} timed out" } else { "Closing checks timed out" }
         .Review { .. } => "Pull request to review"
     }
 }
@@ -102,7 +106,7 @@ pub fn place_of(what: data.Waits, board: base.Id<base.of.Board>) -> Place {
     match what {
         .Card { row, .. } => .Card(row.id)
         .Inbox(one) => .Inbox { board, item: one.id.clone() }
-        .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } => .Mission { board, mission }
+        .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } => .Mission { board, mission }
         .Seat { seat, .. } => match seat { .MissionMate(mission) => .Mission { board, mission }, _ => .Seat { board, seat } }
         .Review { url, .. } => .Pull { url: url.clone() }
     }

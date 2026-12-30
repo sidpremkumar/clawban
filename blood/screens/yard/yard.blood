@@ -142,7 +142,7 @@ fn Yard.stage_of(s: Yard, card: data.CardRow) -> str {
 pub fn Yard.on(mut s: Yard, move input: In, mut cmds: ui.Cmds<In>) {
     match move input {
         .Take { step } => s.outs.push(match step {
-            .Answer { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Continue { mission, .. } => .Show(.Mission(mission))
+            .Answer { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } | .Continue { mission, .. } => .Show(.Mission(mission))
             .Card { card, .. } => .Show(.Agent(card)), .Inbox { .. } => .Inbox
         })
         .Show { chat, mention } => s.outs.push(if !mention { .Show(chat) } else { match chat { .Mission(id) => .MentionMission(id), .Agent(id) => .MentionCard(id), _ => .Show(chat) } })

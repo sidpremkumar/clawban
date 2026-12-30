@@ -158,7 +158,7 @@ priv fn about(what: data.Noticed) -> Option<base.Id<base.of.Mission>> {
 }
 
 /// Something the engine saw or did. A mission that is gone by then is no trouble, but for a new mate.
-priv fn notice(mut boards: data.Workspace, settings: data.Settings, what: data.Noticed, now: data.Now) -> data.Outcome fails { data.Refused } {
+priv fn notice(mut boards: data.Workspace, settings: data.Settings, what: data.Noticed, now: data.Now) -> data.Outcome needs { outside.Hashes } fails { data.Refused } {
     let out: data.Outcome = data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
     let places: Vec<Found> = []
     if about(what) is .Some(mission) && (try find(boards, mission)) is .Ok(found) { places.push(found) }
@@ -201,18 +201,25 @@ priv fn notice(mut boards: data.Workspace, settings: data.Settings, what: data.N
 }
 
 /// Takes the proofs that are due, and sends what the coordinator is owed. It stays owed until `NoteTold` says that it got
-/// through, so a message that failed is sent again.
-priv fn Step.poll(mut step: Step, mut m: data.Mission) {
+/// through, so a message that failed is sent again. Also expires overdue closing sweeps after 20 minutes without resending.
+priv fn Step.poll(mut step: Step, mut m: data.Mission) needs { outside.Hashes } {
     capture(mut m, step.site, step.now.seen.at)
-    for one in due(m, step.site) { step.owe(m, false, one.text, one.note) }
+    for one in due(m, step.site) { step.owe_all(m, false, one.text, one.notes) }
     if m.phase == .Approve && m.review.is_none() && m.review_requested_at.is_none() { step.ask_review(m) }
-    if m.phase == .Checks && m.check_requested_at.is_none() { step.ask_checks(m) }
+    if m.phase == .Checks {
+        if m.check_requested_at.is_none() { step.ask_checks(mut m) }
+        else { let _ = expire_overdue_checks(mut m, step.now.seen.at) }
+    }
 }
 
 /// A message that is owed until it got through.
 priv fn Step.owe(mut step: Step, m: data.Mission, to_minion: bool, text: str, note: data.MissionNote) {
+    step.owe_all(m, to_minion, text, [note])
+}
+
+priv fn Step.owe_all(mut step: Step, m: data.Mission, to_minion: bool, text: str, notes: Vec<data.MissionNote>) {
     let seat: data.Seat = if to_minion { .Minion } else if m.has_mate() { .MissionMate(m.id) } else { .Captain }
-    step.next.push(.Crew(.Tell { board: step.board.id, seat, card: .None, text: text.clone(), notes: [.Mission { mission: m.id, note }] }))
+    step.next.push(.Crew(.Tell { board: step.board.id, seat, card: .None, text: text.clone(), notes: [data.Owed.Mission { mission: m.id, note } for note in notes] }))
 }
 
 /// Without a minion the coordinator reviews the plan itself, which it hears when it hands it in.
@@ -220,12 +227,13 @@ priv fn Step.ask_review(mut step: Step, m: data.Mission) {
     if step.board.minion.is_some() { step.owe(m, true, vet_request(m), .ReviewAsked(m.plan_revision ?? 0)) }
 }
 
-priv fn Step.ask_checks(mut step: Step, m: data.Mission) {
+priv fn Step.ask_checks(mut step: Step, mut m: data.Mission) needs { outside.Hashes } {
     if step.now.ids.is_empty() { return }
     // The tags around the proofs have to be unlike anything their writers could guess. No id that is saved is this one.
     let fence: base.Fence = base.Fence.new(step.now.ids[step.now.ids.len() - 1])
     let by: data.RunBy = runner(step.board)
-    step.owe(m, by == .Minion, check_request(m, step.site, by, fence), .ChecksAsked(by))
+    let round: u32 = ensure_sweep_round(mut m, step.site, by)
+    step.owe(m, by == .Minion, check_request(m, step.site, by, fence), .ChecksAsked { by, round })
 }
 
 priv fn act(mut boards: data.Workspace, settings: data.Settings, what: data.MissionCommand, by: data.Caller, now: data.Now) -> data.Outcome needs { outside.Hashes } fails { data.Refused } {
@@ -458,7 +466,7 @@ priv fn Step.take(mut step: Step, mut m: data.Mission, what: data.MissionCommand
         }
         .Approve { skip_review, plan_revision, .. } => {
             same_plan(m, plan_revision)?
-            let cards: Vec<data.CardDraft> = approve(mut m, step.board, skip_review, step.now, step.now.seen.at)?
+            let cards: Vec<data.CardDraft> = approve(mut m, step.board, step.site.most, skip_review, step.now, step.now.seen.at)?
             step.next.push(.Card(.Add { board: step.board.id, cards }))
             step.tell(m, approved(m, step.site.most))
         }
@@ -503,7 +511,7 @@ priv fn Step.take(mut step: Step, mut m: data.Mission, what: data.MissionCommand
         }
         .Check { check, .. } => {
             let by: data.RunBy = if step.by is .Minion { .. } { .Minion } else { .Mate }
-            let result: data.Check = report(mut m, check, by, step.now.seen.at)?
+            let result: data.Check = report(mut m, step.site, check, by, step.now.seen.at)?
             // A coordinator that reports knows it already.
             if by == .Minion { step.tell(m, reported(m, result)) }
         }
@@ -511,9 +519,9 @@ priv fn Step.take(mut step: Step, mut m: data.Mission, what: data.MissionCommand
             need(m, .Checks)?
             // The last request is repeated until it gets through.
             if m.check_requested_at.is_none() { fail no("The closing checks are being asked for already.", m.title) }
-            restart_checks(mut m, step.now.seen.at)
+            restart_checks(mut m, step.site, runner(step.board), step.now.seen.at)
             step.tell(m, asked_again(m, runner(step.board)))
-            step.ask_checks(m)
+            step.ask_checks(mut m)
         }
         .FinishAnyway { .. } => {
             if !can_finish(m) { need(m, .Checks)?; fail no("Both checks passed; there is nothing to finish.", m.title) }

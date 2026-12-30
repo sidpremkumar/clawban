@@ -57,3 +57,45 @@ test "Claude Code hears the words and what the settings are called, and only sec
     // Names alone: neither a key of a setting nor a value it starts with.
     for row in tables.settings() { assert row.section.is_empty() || question().contains(row.title) && !question().contains(row.key) }
 }
+
+test "Find Setting blocks JWT, KV, SaaS key, and PII inputs and redacts registered secrets split across byte 160 before clipping stderr" {
+    let runs: Shared<std.sync.Mutex<Vec<outside.Run>>> = Shared.new_mutex<Vec<outside.Run>>([])
+    defer Shared.release_mutex<Vec<outside.Run>>(move runs)
+    let jwt: str = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyLTEyMyJ9.signatureCanary99"
+    let kv: str = "DB_PASSWORD=canary-kv-secret-99"
+    let saas: str = "phc_CanaryPostHog0123456789"
+    let email: str = "elena.vance@clinic.example"
+    let ssn: str = "123-45-6789"
+    let phone: str = "(415) 555-0132"
+    let split_secret: str = "unprefixed-canary-secret-160"
+
+    provide { files.Fake, Titles, Knows(split_secret) } {
+        provide { Claude(runs, outside.Ran { status: 0, output: "links", errors: "" }) } {
+            for bad in [jwt.clone(), kv.clone(), saas, email.clone(), ssn.clone(), phone.clone(), "check $split_secret please"] {
+                let res = try find_setting(FOLDER, "settings for $bad")
+                assert res is .Err(why) && why.why.contains("Nothing was sent")
+            }
+        }
+        // None of those blocked inputs ever reached Claude.
+        assert Shared.with_mutex(runs) { mut all => all.is_empty() }
+
+        // Stderr with unprefixed registered secret crossing byte 160 (bytes 152..180) + JWT + KV + PII: zero canary leaks!
+        let pad152: str = "a ".repeat(76)
+        assert pad152.len() == 152
+        for raw_err in [
+            "$pad152$split_secret tail"
+            "err $jwt and $kv and $email and $ssn and $phone"
+            "${"b ".repeat(75)}$jwt"
+        ] {
+            provide { Claude(runs, outside.Ran { status: 1, output: "", errors: raw_err.clone() }) } {
+                let res = try find_setting(FOLDER, "dark theme")
+                assert res.is_err()
+                if res is .Err(why) {
+                    for canary in ["unprefixed", "canary-secret", "eyJhbGci", "signatureCanary99", "canary-kv-secret-99", "elena.vance", "123-45-6789", "555-0132"] {
+                        assert !why.quoted.contains(canary)
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1647,7 +1647,7 @@
   "name": "clawban_review_plan"
  },
  {
-  "description": "A mission's closing checks, by the board's minion (or the captain when there's no minion). Clawban asks for them once every stage is merged: a performance sweep and a bug sweep. They are checks, not PRs: change no code, and never open, merge or push anything. Call it with only `mission` to read everything the sweeps need (stages, cards, PRs, proof, decisions). Then call it once per check with `check`, `result` (pass or fail), a one-line `summary` and `findings`. The user sees each result on the Checks card; the captain hears a failure and proposes fixes. The mission is done when both pass.",
+  "description": "A mission's closing checks, by the board's minion (or the captain when there's no minion). Clawban asks for them once every stage is merged: a performance sweep and a bug sweep. They are checks, not PRs: change no code, and never open, merge or push anything. Call it with only `mission` to read everything the sweeps need (stages, cards, PRs, proof, decisions, `round` and per-check `request_id`). Then call it once per check with `check`, `round`, `request_id`, `result` (pass or fail), a one-line `summary` and `findings`. Uncorrelated or stale-round replies are rejected. The user sees each result on the Checks card; the captain hears a failure and proposes fixes. The mission is done when both pass.",
   "inputSchema": {
    "properties": {
     "board": {
@@ -1673,6 +1673,10 @@
      "description": "The mission (id or name). Default: the live one.",
      "type": "string"
     },
+    "request_id": {
+     "description": "Issued sweep request_id for this check and round, from the check request or from calling clawban_check_result with only `mission`.",
+     "type": "string"
+    },
     "result": {
      "description": "fail only for something that should be fixed before the mission is called done.",
      "enum": [
@@ -1680,6 +1684,11 @@
       "fail"
      ],
      "type": "string"
+    },
+    "round": {
+     "description": "Issued sweep round number, from the check request or from calling clawban_check_result with only `mission`.",
+     "minimum": 1,
+     "type": "integer"
     },
     "summary": {
      "description": "One line: why it passed or failed, with numbers if you have them.",
