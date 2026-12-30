@@ -145,22 +145,26 @@ priv fn Owner.mends(mut o: Owner) needs { Saves } {
     o.diary.torn = still
 }
 
-/// Adds the rows for what `next` has and the boards don't, before the boards are saved: `next` gets the number of the last one, and a row
-/// after that never counts. The user's own work doesn't wait for a journal that can't be written.
-fn Owner.writes_rows(mut o: Owner, mut next: data.Workspace, at: base.Moment) -> Vec<data.JournalEntry> needs { Saves } {
+/// Prepares the journal rows for what `next` has and the boards don't, staging them for the same single-commit save
+/// as the boards (`Keeper.save_with_workflows`) so zero phantom journal rows can exist on a failed/cut save.
+fn Owner.stage_rows(mut o: Owner, mut next: data.Workspace, at: base.Moment) -> Vec<data.JournalEntry> {
     let rows: Vec<data.JournalEntry> = []
     for one in learned(o.boards.value, next, o.redactor) { rows.push(o.diary.journal.add(at, one.board, one.kind, one.evidence, one.by, redact.clean_text(one.text, o.redactor), o.redactor, one.ephemeral)) }
     if rows.is_empty() { return rows }
-    let whole: Vec<data.JournalEntry> = rows.filter({ row => !o.diary.torn.contains(row.board) })
-    if !whole.is_empty() && (try Keeper.add_rows(o.home, whole)).is_err() { for row in whole { if !o.diary.torn.contains(row.board) { o.diary.torn.push(row.board) } } }
+    next.last_seq = .Some(o.diary.journal.last())
+    rows
+}
+
+/// Records journal write failure (e.g. non-atomic test layer) and retries any torn boards once boards are saved.
+fn Owner.after_rows_saved(mut o: Owner, rows: Vec<data.JournalEntry>, journal_failed: bool, at: base.Moment) needs { Saves } {
+    if journal_failed {
+        for row in rows { if !o.diary.torn.contains(row.board) { o.diary.torn.push(row.board) } }
+    }
     o.mends()
-    // Not by `failed`, which also sets the time of what was seen: this is in the middle of a save.
     if !o.diary.torn.is_empty() && !o.undone.any({ t => t.text == NOT_WRITTEN && at.since(t.since).ms <= SAID_FOR.ms }) {
         o.undone.push(data.Trouble { since: at, text: NOT_WRITTEN.clone() })
         o.tell([.Health])
     }
-    next.last_seq = .Some(o.diary.journal.last())
-    rows
 }
 
 /// The boards weren't saved, so nothing of it happened.

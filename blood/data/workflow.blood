@@ -1,0 +1,155 @@
+/// Durable workflow board configuration and persistence/inspection DTOs.
+/// Legacy boards keep `Board.workflow = .None` (omitted from JSON) with zero schema migration.
+namespace data
+
+/// Per-board execution mode. Default is `Legacy` (omitted on `Board`).
+@derive(std.Json, Copy, Eq, Show) @std.Json(rename_all: "camelCase")
+pub enum WorkflowMode {
+    Legacy
+    Durable
+}
+
+/// Authority state of a `Durable` board. Restoring a backup drops authority to `Suspended`
+/// and rotates `epoch` until the user explicitly rearms the board.
+@derive(std.Json, Copy, Eq, Show) @std.Json(rename_all: "camelCase")
+pub enum WorkflowAuthority {
+    Active
+    Suspended
+}
+
+/// Optional per-board workflow configuration kept on `Board.workflow`.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct BoardWorkflowConfig {
+    pub authority: WorkflowAuthority = .Active
+    pub epoch: u64 = 1u64
+    pub mode: WorkflowMode = .Legacy
+    @std.Json(omit_empty: true) pub suspended_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub suspended_reason: Option<str> = .None
+}
+
+/// Lifecycle state of a persisted workflow run under `wf:run:`.
+@derive(std.Json, Copy, Eq, Show) @std.Json(rename_all: "camelCase")
+pub enum WorkflowRunStatus {
+    Pending
+    Running
+    Waiting
+    Completed
+    Failed
+    Canceled
+    Suspended
+}
+
+pub fn WorkflowRunStatus.is_terminal(s: WorkflowRunStatus) -> bool {
+    s is .Completed | .Failed | .Canceled
+}
+
+/// Persisted workflow run summary (`wf:run:<id>`).
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct WorkflowRunDto {
+    pub board_id: base.Id<base.of.Board>
+    pub created_at: base.Moment
+    @std.Json(omit_empty: true) pub due_at: Option<base.Moment> = .None
+    pub epoch: u64
+    pub kind: str
+    pub run_id: str
+    pub status: WorkflowRunStatus
+    @std.Json(omit_empty: true) pub terminal_at: Option<base.Moment> = .None
+    pub updated_at: base.Moment
+}
+
+/// Persisted workflow gate record (`wf:gate:<id>`).
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct WorkflowGateDto {
+    pub board_id: base.Id<base.of.Board>
+    pub created_at: base.Moment
+    pub gate_id: str
+    pub kind: str
+    @std.Json(omit_empty: true) pub resolved_at: Option<base.Moment> = .None
+    pub run_id: str
+    pub status: str
+}
+
+/// Persisted workflow step operation record (`wf:op:<id>`).
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct WorkflowOpDto {
+    pub attempt: u32
+    pub board_id: base.Id<base.of.Board>
+    pub epoch: u64
+    pub op_id: str
+    pub run_id: str
+    pub status: str
+    pub step: str
+    pub updated_at: base.Moment
+}
+
+/// Persisted workflow proof digest record (`wf:proof:<id>`).
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct WorkflowProofDto {
+    pub board_id: base.Id<base.of.Board>
+    pub digest: str
+    pub proof_id: str
+    pub recorded_at: base.Moment
+    pub run_id: str
+    pub status: str
+}
+
+/// Singleton durable workflow metadata (`wf:meta`).
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase")
+pub struct WorkflowMetaDto {
+    pub epoch: u64 = 1u64
+    pub next_seq: u64 = 1u64
+    @std.Json(omit_empty: true) pub restored_at: Option<base.Moment> = .None
+    pub restored_from_backup: bool = false
+    pub version: u32 = 1u32
+}
+
+/// Live quota usage snapshot for `wf:` rows in `clawban.bdb`.
+@derive(std.Json, Copy, Eq, Show) @std.Json(rename_all: "camelCase")
+pub struct WorkflowQuotaDto {
+    pub hard_bytes: u64
+    pub hard_rows: u64
+    pub live_bytes: u64
+    pub live_rows: u64
+    pub reserved_bytes: u64
+    pub reserved_rows: u64
+    pub soft_bytes: u64
+    pub soft_rows: u64
+}
+
+/// Whether the board has opted into Durable workflow mode.
+pub fn Board.is_durable(b: Board) -> bool {
+    if b.workflow is .Some(wf) { wf.value.mode == .Durable } else { false }
+}
+
+/// Whether the board is Durable AND currently holds active authority (not suspended on restore).
+pub fn Board.is_durable_active(b: Board) -> bool {
+    if b.workflow is .Some(wf) { wf.value.mode == .Durable && wf.value.authority == .Active } else { false }
+}
+
+/// Current workflow epoch of the board (`0` for Legacy boards).
+pub fn Board.workflow_epoch(b: Board) -> u64 {
+    if b.workflow is .Some(wf) { wf.value.epoch } else { 0u64 }
+}
+
+/// Drops Durable authority on restore and rotates epoch. No-op for Legacy boards.
+pub fn Board.suspend_durable(mut b: Board, at: base.Moment, reason: str) -> bool {
+    let .Some(wf) = b.workflow.clone() else { return false }
+    if wf.value.mode != .Durable { return false }
+    wf.value.authority = .Suspended
+    wf.value.epoch += 1u64
+    wf.value.suspended_at = .Some(at)
+    wf.value.suspended_reason = .Some(reason.clone())
+    b.workflow = .Some(wf)
+    true
+}
+
+/// Explicitly rearms a suspended Durable board, keeping its rotated epoch.
+pub fn Board.rearm_durable(mut b: Board) -> bool {
+    let .Some(wf) = b.workflow.clone() else { return false }
+    if wf.value.mode != .Durable || wf.value.authority != .Suspended { return false }
+    wf.value.authority = .Active
+    wf.value.suspended_at = .None
+    wf.value.suspended_reason = .None
+    b.workflow = .Some(wf)
+    true
+}

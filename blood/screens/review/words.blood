@@ -100,7 +100,7 @@ pub fn PullScreen.shows(mut s: PullScreen, place: str, mut cmds: ui.Cmds<PageIn>
     s.tab = .Files
     s.go_to(file)
     // A line that the diff doesn't have leaves the keyboard on the file.
-    let at = s.files.lines[file].view_of().find_index({ one => one.place() == .Some((data.DiffSide.Right, line)) })
+    let at = s.files.lines[file].view_of().find_index({ one => place_of(one) == .Some((data.DiffSide.Right, line)) })
     if at is .Some(row) { s.picks(file, row, false, mut cmds) } else { cmds.focus(s.head_id(file)) }
     true
 }
@@ -111,7 +111,7 @@ pub fn PullScreen.shows_files(s: PullScreen) -> bool { s.tab is .Files }
 fn PullScreen.lines_named(s: PullScreen, file: u64, at: u64) -> str {
     let path: str = s.paths()[file].clone()
     if s.files.cursor is .Some(c) && c.file == file && at >= std.num.min(c.from, c.at) && at <= std.num.max(c.from, c.at) && s.picked() is .Some(on) { return of_lines(path, on.first, on.last) }
-    if s.files.lines[file][at].place() is .Some((_, n)) { of_lines(path, n, n) } else { of_file(path) }
+    if place_of(s.files.lines[file][at]) is .Some((_, n)) { of_lines(path, n, n) } else { of_file(path) }
 }
 
 /// The comment or the description at `at`.

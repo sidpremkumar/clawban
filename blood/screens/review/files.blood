@@ -16,8 +16,9 @@ pub struct Files {
     folded: Vec<str> = []
     shut: Vec<str> = []
     shown: Vec<str> = []
-    /// Of each file, in the page's order. Folded files are parsed lazily on first unfold.
-    lines: Vec<Vec<DiffLine>> = []
+    /// Of each file, in the page's order. Folded files are parsed and highlighted lazily on first unfold.
+    lines: Vec<Vec<kit.code.DiffLine>> = []
+    highlights: Vec<Vec<Vec<kit.code.Run>>> = []
     parsed: Vec<bool> = []
     talks: Vec<Talk> = []
     spots: Vec<Spot> = []
@@ -38,15 +39,20 @@ const DIFF_LEAST: f32 = 320.0
 fn Files.new(at: ui.Id) -> Files {
     let tree = screens.pick.Finder.new(at)
     tree.clears = true
-    Files { tree: move tree, list: kit.Scroll.new([]) }
+    let list = kit.Scroll.new([])
+    list.tracks_cross = true
+    Files { tree: move tree, list }
 }
 
-/// Parses file `file`'s patch once on demand.
+/// Parses and highlights file `file`'s patch once on demand.
 fn PullScreen.ensure_parsed(mut s: PullScreen, file: u64) {
     if file >= s.files.parsed.len() || s.files.parsed[file] { return }
     let .Some(page) = s.known else { return }
     if file >= page.files.len() { return }
-    s.files.lines[file] = lines_of(page.files[file].patch.clone() ?? "")
+    let parsed = lines_of(page.files[file].patch.clone() ?? "")
+    let spans = kit.code.highlight_diff(page.files[file].path, parsed)
+    s.files.lines[file] = parsed
+    s.files.highlights[file] = spans
     s.files.parsed[file] = true
 }
 
@@ -55,10 +61,11 @@ priv fn place_key(side: data.DiffSide, line: u32) -> u64 { (line.to_u64() << 1) 
 
 /// The page's files, and the threads on them. Those on a file that isn't among them can't be shown. `around` has the part of the diff that
 /// each pending comment stood in until now, and `writes` that of the box for lines.
-fn PullScreen.take_files(mut s: PullScreen, page: data.PullPage, around: Vec<Vec<DiffLine>>, writes: Vec<DiffLine>) {
+fn PullScreen.take_files(mut s: PullScreen, page: data.PullPage, around: Vec<Vec<kit.code.DiffLine>>, writes: Vec<kit.code.DiffLine>) {
     let is_first = s.files.lines.is_empty() && s.files.shut.is_empty()
     if s.acts.lines is .Some(on) && !page.files.any({ one => one.path == on.path }) { s.acts.lines = .None }
     s.files.lines = [Vec.new() for _ in page.files]
+    s.files.highlights = [Vec.new() for _ in page.files]
     s.files.parsed = [false for _ in page.files]
     let need_parse: std.Set<str> = std.Set.new()
     for p in s.acts.pending { let _ = need_parse.insert(p.on.path.clone()) }
@@ -72,7 +79,10 @@ fn PullScreen.take_files(mut s: PullScreen, page: data.PullPage, around: Vec<Vec
             continue
         }
         if !s.files.shut.contains(path) || need_parse.contains(path) {
-            s.files.lines[i] = lines_of(page.files[i].patch.clone() ?? "")
+            let parsed = lines_of(page.files[i].patch.clone() ?? "")
+            let spans = kit.code.highlight_diff(path, parsed)
+            s.files.lines[i] = parsed
+            s.files.highlights[i] = spans
             s.files.parsed[i] = true
             shown_lines += s.files.lines[i].len()
         }
@@ -133,7 +143,7 @@ fn PullScreen.respot(mut s: PullScreen) {
         let (talk_at, draft_at): (Map<u64, Vec<u64>>, Map<u64, Vec<Spot>>) = (Map.new(), Map.new())
         if !here.is_empty() || !mine.is_empty() {
             let present: std.Set<u64> = std.Set.new()
-            for line in s.files.lines[file] { if line.place() is .Some((side, n)) { let _ = present.insert(place_key(side, n)) } }
+            for line in s.files.lines[file] { if place_of(line) is .Some((side, n)) { let _ = present.insert(place_key(side, n)) } }
             for k in here {
                 if s.files.talks[k].place is .Some((side, n)) && present.contains(place_key(side, n)) {
                     let key = place_key(side, n)
@@ -155,7 +165,7 @@ fn PullScreen.respot(mut s: PullScreen) {
         for line in 0..s.files.lines[file].len() {
             spots.push(.Line { file, line })
             if talk_at.is_empty() && draft_at.is_empty() { continue }
-            if s.files.lines[file][line].place() is .Some((side, n)) {
+            if place_of(s.files.lines[file][line]) is .Some((side, n)) {
                 let key = place_key(side, n)
                 if talk_at.get_view(key) is .Some(ks) { for k in ks.view_of() { spots.push(.Talk { talk: k }) } }
                 if draft_at.get_view(key) is .Some(ds) { for spot in ds.view_of() { spots.push(spot) } }

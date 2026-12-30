@@ -103,10 +103,24 @@ priv fn Owner.save_again(mut o: Owner, at: base.Moment) -> Vec<str> needs { Keep
     }
     let failed: Option<data.Refused> = .None
     if o.trouble.is_some() {
-        let came: Result<Option<str>, data.Refused> = try Keeper.save(o.home, o.boards)
-        o.trouble = if came is .Err(why) { .Some(still(o.trouble, why, at)) } else { .None }
-        o.names_theirs(came, at)
-        failed = came.err()
+        let came: Result<SaveResult, data.Refused> = try Keeper.save_with_workflows(o.home, .Some(o.boards.clone()), redact.CleanWorkflowBatch.empty(), [], .KeepPrior)
+        match move came {
+            .Ok(res) => {
+                o.names_theirs(.Ok(res.theirs), at)
+                match res.fate {
+                    .Installed => { o.trouble = .None }
+                    .ReconciledNew(why) => {
+                        o.trouble = .Some(still(o.trouble, why.clone(), at))
+                        failed = .Some(why)
+                    }
+                }
+            }
+            .Err(why) => {
+                o.trouble = .Some(still(o.trouble, why.clone(), at))
+                o.names_theirs(.Err(why.clone()), at)
+                failed = .Some(why)
+            }
+        }
     }
     if o.settings_trouble.is_some() {
         let came = try Keeper.save_settings(o.home, o.settings, at)
