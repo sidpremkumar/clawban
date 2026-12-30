@@ -185,3 +185,12 @@ test "shared Waits resolution handles ResetLoop on stuck Waits.Inbox and skips u
     let plain_inbox = data.Waits.Inbox { item }
     assert stuck_of(plain_inbox).is_none() && acts_of(plain_inbox).is_empty() && command_of(.ResetLoop, plain_inbox).is_none()
 }
+
+test "is_proof_heading recognizes shared Proof, Verification, Evidence, and Test Plan headings consistently" {
+    for yes in ["## Proof", "### Verification", "**UI Proof**", "Evidence:", "## What to test", "### How to Test", "## Test Plan", "Screenshots:", "### Acceptance Criteria", "## Proof of work"] {
+        std.test.assert_eq(yes, is_proof_heading(yes), true)
+    }
+    for no in ["", "Proof without colon or heading", "## Summary", "### Changes", "Motivation:"] {
+        std.test.assert_eq(no, is_proof_heading(no), false)
+    }
+}

@@ -156,6 +156,8 @@ pub struct Screen {
     pub outs: Vec<Out> = []
     /// When true, this screen is embedded inside `screens.work` (no own scroll list, notes open by default, no focus steal on show).
     pub embedded: bool = false
+    /// When false (e.g. embedded in `screens.work` outside the Notes tab), pauses card-photo texture decoding so thumbnails are never decoded twice.
+    pub photos_active: bool = true
     /// When true on narrow embedded widths, secondary header chips expand onto a second row.
     chips_more: bool = false
     /// The lifecycle hooks of a card, as the engine reads them.
@@ -448,6 +450,13 @@ priv fn Screen.takes_back(mut s: Screen, one: Asked, trouble: Trouble) {
 
 fn Trouble.words(t: Trouble) -> str {
     if t.about == .Words { "Not saved: ${t.why}" } else if t.unsure { "${t.why} It may have happened all the same: look before you try again." } else { t.why.clone() }
+}
+
+/// Sets whether the card's photo gallery should decode textures right now (used by `screens.work` when switching tabs).
+pub fn Screen.set_photos_active(mut s: Screen, active: bool) {
+    if s.photos_active == active { return }
+    s.photos_active = active
+    s.order_photos()
 }
 
 /// Sets the available logical width for embedded rendering (rendered Markdown notes and photos gallery).

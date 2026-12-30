@@ -758,3 +758,84 @@ test "card view shows editable header chips, Notes tab, and Card actions without
     let notes = a.says(1280.0)
     holds(notes, ["Notes", "Edit notes", "Photos", "Add photo…"])
 }
+
+test "Result tab decodes checkpoint and PR screenshots once without duplicate card_ui Picture requests, and hands off cleanly to Notes" {
+    let a = harbour()
+    let cid = samples.id<base.of.Card>(30)
+    let bp = a.s.reads_of[0].page.clone()
+    let row = bp.cards[0].clone()
+    let u12 = "https://example.com/harbour/pull/12"
+    a.s.opens(.Card(cid))
+    a.s.outs = []
+    a.s.card_ui.outs = []
+
+    let cp = data.VisualCheckpoint { id: "cp-1", label: "Header", image_path: "/tmp/cp-shot.png", verdict: .Match, recorded_at: NOW }
+    a.s.take(.Card(cid), .Card(data.CardPage {
+        card: data.Card { id: cid, board_id: bp.board.id, column_id: row.column, title: row.title.clone(), notes: "Notes.", created_at: NOW, updated_at: NOW, sort_order: row.order, visual_checkpoints: [json.keep(cp)] }
+        row: row.clone()
+    }), 1)
+    a.s.take(.PullPhotos(u12.clone()), .Own(.PullPhotos(data.PullPhotosPage {
+        url: u12.clone(), number: 12
+        photos: [data.PullPhoto { path: "/tmp/pr-shot.png", name: "PR Shot", pull_url: u12.clone(), pull_number: 12 }]
+    })), 1)
+
+    // On Result tab: Work requests each path once; embedded card_ui requests zero Pictures (no double decoding).
+    let work_pics: Vec<str> = [path.clone() for out in std.mem.replace(mut a.s.outs, []) if out is .Picture { path }]
+    let card_pics: Vec<str> = [path.clone() for out in std.mem.replace(mut a.s.card_ui.outs, []) if out is .Picture { path }]
+    assert work_pics == ["/tmp/cp-shot.png", "/tmp/pr-shot.png"] && card_pics.is_empty()
+
+    // Switching to Notes drops Result thumbs from Work and activates card_ui photo decoding once.
+    a.s.on(.Tab { pick: kit.Pick { ix: 1, focus: .None } }, mut a.cmds)
+    let dropped: Vec<str> = [path.clone() for out in std.mem.replace(mut a.s.outs, []) if out is .DropPicture { path }]
+    let notes_pics: Vec<str> = [path.clone() for out in std.mem.replace(mut a.s.card_ui.outs, []) if out is .Picture { path }]
+    assert dropped.contains("/tmp/cp-shot.png") && dropped.contains("/tmp/pr-shot.png") && notes_pics == ["/tmp/pr-shot.png"]
+}
+
+test "Work.unsent and bring_back preserve embedded card_ui drafts alongside chat drafts, and Work.leave drops embedded secrets" {
+    let a = harbour()
+    let cid = samples.id<base.of.Card>(30)
+    let bp = a.s.reads_of[0].page.clone()
+    let row = bp.cards[0].clone()
+    let secret_req = data.Request { id: "sec-1", kind: .Secret, text: "API key?" }
+    let agent = data.Agent { started_at: NOW, status: .Waiting, thread_id: base.TextId { text: "t-rope" }, waiting_request: .Some("API key?") }
+    a.s.opens(.Card(cid))
+    a.s.take(.Card(cid), .Card(data.CardPage {
+        card: data.Card { id: cid, board_id: bp.board.id, column_id: row.column, title: row.title.clone(), notes: "Old notes", created_at: NOW, updated_at: NOW, sort_order: row.order, agent: .Some(json.keep(agent)) }
+        row: data.CardRow { thread: .Some(base.TextId { text: "t-rope" }), can_chat: true, ..row.clone() }
+        requests: [secret_req]
+    }), 1)
+
+    // Type an unsent note edit and a secret answer into embedded card_ui.
+    a.s.on(.Card { what: .Typed { at: 0, heard: .Text { edit: 1, text: "Unsaved note draft", links: [], from: 18, to: 18, height: 20.0 } } }, mut a.cmds)
+    a.s.on(.Card { what: .Form { ask: "sec-1", what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "sk-live-secret" } } } } }, mut a.cmds)
+    assert a.s.card_ui.has_answer("sk-live-secret")
+
+    // unsent() captures the embedded card note draft and NEVER includes the secret.
+    let kept = a.s.unsent()
+    assert kept.contains("Unsaved note draft") && !kept.contains("sk-live-secret")
+
+    // leave() drops the embedded secret draft.
+    a.s.leave()
+    assert !a.s.card_ui.has_answer("sk-live-secret")
+
+    // Restoring into a fresh Work brings back the unsaved embedded card note draft.
+    let b = harbour()
+    b.s.bring_back(kept)
+    b.s.opens(.Card(cid))
+    b.s.take(.Card(cid), .Card(data.CardPage {
+        card: data.Card { id: cid, board_id: bp.board.id, column_id: row.column, title: row.title.clone(), notes: "Old notes", created_at: NOW, updated_at: NOW, sort_order: row.order }
+        row: row.clone()
+    }), 1)
+    assert b.s.unsent().contains("Unsaved note draft")
+
+    // Legacy JSON array format (chat-only drafts from before WorkKept) still restores cleanly.
+    let c = seated()
+    c.opens(ferry(), "flow-114", 5)
+    let _ = c.does(typing("Legacy chat draft"))
+    let legacy = c.s.unsent()
+    assert legacy.starts_with("[")
+    let d = seated()
+    d.s.bring_back(legacy)
+    d.opens(ferry(), "flow-114", 5)
+    assert d.says().contains("Legacy chat draft")
+}

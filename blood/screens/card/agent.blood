@@ -30,7 +30,13 @@ priv fn Screen.opener(s: Screen, agent: data.Agent) -> ui.Id {
     if agent.can_chat() { open.child("chat").child("press") } else if can_open(agent) { open.child("app").child("press") } else { s.button(.More) }
 }
 
-fn Screen.answer_field(s: Screen) -> ui.Id { kit.form_field(s.part("agent").child("asks").child("ask-${s.ask}")) }
+fn Screen.answer_field(s: Screen) -> ui.Id {
+    if s.embedded {
+        kit.form_field(s.at.child("halves").child("talk").child("agent-ctl").child("controls").child("asks").child("ask-${s.ask}"))
+    } else {
+        kit.form_field(s.part("agent").child("asks").child("ask-${s.ask}"))
+    }
+}
 
 /// What has the keyboard when the card opens. A request with only options has none of it, so that no key meant for the card answers it.
 fn Screen.first(s: Screen, k: Known) -> ui.Id {

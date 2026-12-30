@@ -99,15 +99,23 @@ fn CardHere.unsent(c: CardHere) -> str {
 /// The same, when the app opens.
 fn CardHere.bring_back(mut c: CardHere, unsent: str) { c.screen.bring_back(std.json.decode<Vec<screens.card.Kept>>(unsent) ?? []) }
 
+/// Which host owns a `screens.card.Screen` instance (the standalone drawer or embedded inside Work).
+@derive(Copy, Eq) enum CardHost { Drawer, Work }
+
+/// Column colors for a card's board: live board colors when that board is open, else role colors from the theme.
+fn Window.card_column_colors(w: Window, board: data.BoardPage, t: kit.Theme) -> Vec<(base.Id<base.of.Column>, kit.Srgb)> {
+    if board.board.columns.is_empty() { return [] }
+    if w.page is .Some((open_board, _)) && open_board.board.id == board.board.id && !w.cards.screen.board.cols.is_empty() {
+        let fallback = board.board.columns[0].value.id
+        return [(base.Id.parse<base.of.Column>(c.id) ?? fallback, c.color) for c in w.cards.screen.board.cols]
+    }
+    [(c.value.id, screens.theme.role_colour(c.value.role, w.cards.look, t)) for c in board.board.columns]
+}
+
 /// Does what the page and its sheets gave out. A sheet that opens or closes wants the keyboard.
 priv fn Mac.heed_pages(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     for out in std.mem.replace(mut a.window.card.screen.outs, []) {
-        if out is .Wish { card, wish: .Labels } { a.open_sheet(.Labels, card, mut cmds); continue }
-        if out is .Wish { card, wish: .Delete } { a.asks_delete(card, mut cmds); continue }
-        if out is .Wish { card, wish: .LinkIssue } { a.open_sheet(.Ticket, card, mut cmds); continue }
-        a.window.heed_page(out)
-        // The keyboard goes back to the card on the board.
-        if out is .Close { a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.take_keys(mut asked) } }
+        a.heed_card_out(.Drawer, out, mut cmds)
     }
     for out in std.mem.replace(mut a.window.card.sheets.outs, []) {
         match out {
@@ -163,18 +171,39 @@ priv fn Mac.deletes(mut a: Mac, yes: bool, mut cmds: ui.Cmds<Msg>) {
 /// Once, however often it is asked for before the answer is there.
 fn CardHere.wants(mut c: CardHere, read: data.Read) { if !c.asks.contains(read) { c.asks.push(read.clone()) } }
 
-fn Window.heed_page(mut w: Window, out: screens.card.Out) {
+/// Shared dispatcher for `screens.card.Out` from both the standalone card drawer and Work's embedded `card_ui`.
+fn Mac.heed_card_out(mut a: Mac, host: CardHost, out: screens.card.Out, mut cmds: ui.Cmds<Msg>) {
+    match out {
+        .Wish { card, wish: .Labels } => a.open_sheet(.Labels, card, mut cmds)
+        .Wish { card, wish: .LinkIssue } => a.open_sheet(.Ticket, card, mut cmds)
+        .Wish { card, wish: .Delete } => a.asks_delete(card, mut cmds)
+        .Close => if host == .Drawer {
+            a.window.close_card()
+            // The keyboard goes back to the card on the board.
+            a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.take_keys(mut asked) }
+        } else {
+            if a.window.shows_home_task() { a.window.close_home_task() }
+            else if a.window.shows_board_task() { a.window.close_board_task() }
+        }
+        other => a.window.heed_card_out(host, other)
+    }
+}
+
+fn Window.heed_page(mut w: Window, out: screens.card.Out) { w.heed_card_out(.Drawer, out) }
+
+/// Shared window-level handler for `screens.card.Out` from either the standalone drawer or Work's embedded `card_ui`.
+fn Window.heed_card_out(mut w: Window, host: CardHost, out: screens.card.Out) {
     match out {
         .Do { n, command, secret } => {
             w.act(command.clone(), secret)
-            w.owes(.Card, n)
+            w.owes(if host == .Drawer { .Card } else { .WorkCard }, n)
         }
         .Ask(source) => w.card.wants(.Sources(source.clone()))
         .Wish { card, wish } => match wish {
-            .Folder => {
-                w.ask_folder(.Card(card))
+            .Folder => w.ask_folder(.Card(card))
+            .Look => if w.card.page_of(card) is .Some((page, _)) && page.card.agent is .Some(agent) {
+                w.act(.Agent(.LookAgain { thread: agent.value.thread_id.clone() }))
             }
-            .Look => if w.card.page is .Some((page, _)) && page.card.id == card && page.card.agent is .Some(agent) { w.act(.Agent(.LookAgain { thread: agent.value.thread_id.clone() })) }
             .Photos => {
                 w.card.photos_for = .Some(card)
                 w.chats.picks_for = CARD_PHOTOS
@@ -183,22 +212,24 @@ fn Window.heed_page(mut w: Window, out: screens.card.Out) {
             .Labels | .LinkIssue | .Delete => ()
         }
         // A folder is only shown there, never opened.
-        .Reveal { path } => w.chats.asks.push(.OpenMedia { path: path.clone() })
+        .Reveal { path } | .OpenPhoto { path } => w.chats.asks.push(.OpenMedia { path: path.clone() })
         // Its address, like that of a page an agent named, comes from outside: nothing but a web address opens.
         .OpenIssue { url, .. } | .Page { url } | .Pull { url } => w.open_web(url)
         .Show(card) => {
             if w.shows_home_task() && w.home.screen.picked_going is .Some(bid) {
                 w.open_home_task(bid, .Card(card))
-                w.open_card(card)
+                if host == .Drawer { w.open_card(card) }
             } else if w.shows_board_task() {
                 w.open_board_task(.Card(card))
-                w.open_card(card)
+                if host == .Drawer { w.open_card(card) }
             } else {
                 w.open_card(card)
-                w.cards.find = .Some(card)
+                if host == .Drawer { w.cards.find = .Some(card) }
             }
         }
-        .Chat(card) => if w.shows_home_task() {
+        .Chat(card) => if host == .Work {
+            w.leaves_work(.Chat(card))
+        } else if w.shows_home_task() {
             w.close_card()
         } else {
             w.close_board_task()
@@ -212,15 +243,28 @@ fn Window.heed_page(mut w: Window, out: screens.card.Out) {
         // The shell looks at the file, and only a picture is shown.
         .Picture { path } => {
             w.chats.last_picture += 1
-            w.card.pictures.push((w.chats.last_picture, path.clone()))
+            if host == .Drawer {
+                w.card.pictures.push((w.chats.last_picture, path.clone()))
+            } else {
+                w.work.pictures.push((w.chats.last_picture, path.clone(), true))
+            }
             w.chats.asks.push(.Picture { win: .Main, id: w.chats.last_picture, path: path.clone(), most_w: THUMB.0, most_h: THUMB.1 })
         }
         .DropPicture { path } => {
-            for one in w.card.pictures { if one.1 == path { w.chats.asks.push(.DropPicture { win: .Main, id: one.0 }) } }
-            w.card.pictures.retain({ one => one.1 != path })
+            if host == .Drawer {
+                for one in w.card.pictures { if one.1 == path { w.chats.asks.push(.DropPicture { win: .Main, id: one.0 }) } }
+                w.card.pictures.retain({ one => one.1 != path })
+            } else {
+                for one in w.work.pictures { if one.2 && one.1 == path { w.chats.asks.push(.DropPicture { win: .Main, id: one.0 }) } }
+                w.work.pictures.retain({ one => !one.2 || one.1 != path })
+            }
         }
-        .OpenPhoto { path } => w.chats.asks.push(.OpenMedia { path: path.clone() })
-        .Close => w.close_card()
+        .Close => if host == .Drawer {
+            w.close_card()
+        } else {
+            if w.shows_home_task() { w.close_home_task() }
+            else if w.shows_board_task() { w.close_board_task() }
+        }
     }
 }
 
@@ -350,11 +394,7 @@ fn Mac.show_page(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
         if page.card.board_id != board.board.id { if a.window.goal.is_none() { a.window.close_card() } } else if a.open {
             if is_new || a.window.card.themed != a.window.cards.themed {
                 a.window.card.themed = a.window.cards.themed
-                a.window.card.screen.colors = if a.window.page.is_some() {
-                    [(base.Id.parse<base.of.Column>(c.id) ?? page.card.column_id, c.color) for c in a.window.cards.screen.board.cols]
-                } else {
-                    [(c.value.id, screens.theme.role_colour(c.value.role, a.window.cards.look, a.theme)) for c in board.board.columns]
-                }
+                a.window.card.screen.colors = a.window.card_column_colors(board, a.theme)
             }
             if is_new {
                 a.window.card.seen = .Some((revision, of_board))

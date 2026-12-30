@@ -292,7 +292,7 @@ fn Window.next_due(w: Window) -> Option<u64> {
     for s in w.prefs.open { return s.next_due() }
     for one in w.tour.open { return one.next_due() }
     for s in w.board_prefs.open { return s.next_due() }
-    sooner(w.crane.next_due(), sooner(sooner(sooner(sooner(w.canvases.next_due(), w.making.next_due()), w.inbox.screen.next_due()), if w.card.on.is_some() { w.card.screen.next_due() } else { .None }), sooner(if w.has_missions() { w.missions.screen.next_due() } else { .None }, if w.on_queue() { w.queue.screen.next_due() } else if w.page is .Some(_) && w.has_cards() { w.cards.screen.board.next_due() } else if w.side.on is .Pulls { w.pulls.list.next_due() } else { .None })))
+    sooner(w.crane.next_due(), sooner(sooner(sooner(sooner(w.canvases.next_due(), w.making.next_due()), w.inbox.screen.next_due()), sooner(if w.card.on.is_some() { w.card.screen.next_due() } else { .None }, if w.shows_work_page() { w.work.screen.next_due() } else { .None })), sooner(if w.has_missions() { w.missions.screen.next_due() } else { .None }, if w.on_queue() { w.queue.screen.next_due() } else if w.page is .Some(_) && w.has_cards() { w.cards.screen.board.next_due() } else if w.side.on is .Pulls { w.pulls.list.next_due() } else { .None })))
 }
 
 /// The first to come of two times.

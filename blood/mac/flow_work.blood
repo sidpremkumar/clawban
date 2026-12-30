@@ -9,8 +9,6 @@ const HOME_WORK_SPLIT: f32 = 640.0
 const WORK_PAGES: u32 = 1_250_000
 /// Composer slots reserved for Work's embedded card editor (notes, extra agent instructions, inline title).
 const WORK_CARD_SLOT: u32 = 700_010
-/// Max decoded pixels for Work's Result proof thumbnails and embedded card photos.
-const WORK_THUMB: (u32, u32) = (1280, 800)
 
 /// What the Work-like task view needs of the window besides its own state.
 struct AtWork {
@@ -165,11 +163,7 @@ fn Mac.heed_work(mut a: Mac, _msg: Msg, mut cmds: ui.Cmds<Msg>) {
     a.window.work.screen.apart = if a.window.stand is .Apart { why, .. } { why.why.clone() } else { "" }
     a.window.work.screen.look(now)
     let colors: Vec<(base.Id<base.of.Column>, kit.Srgb)> = if a.window.work.screen.open is .Some(.Card(cid)) && a.window.card_board_page(cid) is .Some((board, _)) {
-        if a.window.page.is_some() && !a.window.cards.screen.board.cols.is_empty() {
-            [(base.Id.parse<base.of.Column>(c.id) ?? board.board.columns[0].value.id, c.color) for c in a.window.cards.screen.board.cols]
-        } else {
-            [(c.value.id, screens.theme.role_colour(c.value.role, a.window.cards.look, a.theme)) for c in board.board.columns]
-        }
+        a.window.card_column_colors(board, a.theme)
     } else { [] }
     a.window.work.screen.sync_card_context(now, a.window.cards.zone, a.theme.clone(), a.window.cards.themed, colors)
     for out in std.mem.replace(mut a.window.work.screen.outs, []) {
@@ -194,7 +188,7 @@ fn Mac.heed_work(mut a: Mac, _msg: Msg, mut cmds: ui.Cmds<Msg>) {
             .Picture { path } => {
                 a.window.chats.last_picture += 1
                 a.window.work.pictures.push((a.window.chats.last_picture, path.clone(), false))
-                a.window.chats.asks.push(.Picture { win: .Main, id: a.window.chats.last_picture, path: path.clone(), most_w: WORK_THUMB.0, most_h: WORK_THUMB.1 })
+                a.window.chats.asks.push(.Picture { win: .Main, id: a.window.chats.last_picture, path: path.clone(), most_w: THUMB.0, most_h: THUMB.1 })
             }
             .DropPicture { path } => {
                 for one in a.window.work.pictures { if !one.2 && one.1 == path { a.window.chats.asks.push(.DropPicture { win: .Main, id: one.0 }) } }
@@ -202,64 +196,13 @@ fn Mac.heed_work(mut a: Mac, _msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
     }
-    a.heed_work_card(mut cmds)
+    for out in std.mem.replace(mut a.window.work.screen.card_ui.outs, []) {
+        a.heed_card_out(.Work, out, mut cmds)
+    }
     a.window.work.screen.pages.on_board(a.window.work.screen.open_board(), a.window.side.now, a.window.cards.zone)
     let work_outs = std.mem.replace(mut a.window.work.screen.pages.outs, [])
     a.window.work.screen.pages.outs = a.window.heed_page_outs(work_outs)
     a.window.heed_columns()
-}
-
-/// Drains outputs from Work's embedded `card_ui` (inline title/notes/chips/photos/agent start/`⋯` menu).
-priv fn Mac.heed_work_card(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
-    for out in std.mem.replace(mut a.window.work.screen.card_ui.outs, []) {
-        match out {
-            .Do { n, command, secret } => {
-                a.window.act(command.clone(), secret)
-                a.window.owes(.WorkCard, n)
-            }
-            .Ask(source) => a.window.card.wants(.Sources(source.clone()))
-            .Wish { card, wish } => match wish {
-                .Labels => a.open_sheet(.Labels, card, mut cmds)
-                .LinkIssue => a.open_sheet(.Ticket, card, mut cmds)
-                .Delete => a.asks_delete(card, mut cmds)
-                .Folder => a.window.ask_folder(.Card(card))
-                .Photos => {
-                    a.window.card.photos_for = .Some(card)
-                    a.window.chats.picks_for = CARD_PHOTOS
-                    a.window.chats.asks.push(.PickFiles { win: .Main })
-                }
-                .Look => if a.window.card.page_of(card) is .Some((page, _)) && page.card.agent is .Some(agent) {
-                    a.window.act(.Agent(.LookAgain { thread: agent.value.thread_id.clone() }))
-                }
-            }
-            .Reveal { path } | .OpenPhoto { path } => a.window.chats.asks.push(.OpenMedia { path: path.clone() })
-            .OpenIssue { url, .. } | .Page { url } | .Pull { url } => a.window.open_web(url)
-            .Show(card) => {
-                if a.window.shows_home_task() && a.window.home.screen.picked_going is .Some(bid) { a.window.open_home_task(bid, .Card(card)) }
-                else if a.window.shows_board_task() { a.window.open_board_task(.Card(card)) }
-                else { a.window.open_card(card) }
-            }
-            .Chat(card) => a.window.leaves_work(.Chat(card))
-            .App { card, .. } => a.window.show_app(card)
-            .TakeOver { card, .. } => a.window.start_take_over(card, false)
-            .Copy { text } => a.window.chats.asks.push(.Copy { text: text.clone() })
-            .Box { slot, order } => a.window.chats.asks.push(.Box { win: .Main, slot, order: order.clone() })
-            .Picture { path } => {
-                a.window.chats.last_picture += 1
-                a.window.work.pictures.push((a.window.chats.last_picture, path.clone(), true))
-                a.window.chats.asks.push(.Picture { win: .Main, id: a.window.chats.last_picture, path: path.clone(), most_w: WORK_THUMB.0, most_h: WORK_THUMB.1 })
-            }
-            .DropPicture { path } => {
-                for one in a.window.work.pictures { if one.2 && one.1 == path { a.window.chats.asks.push(.DropPicture { win: .Main, id: one.0 }) } }
-                a.window.work.pictures.retain({ one => !one.2 || one.1 != path })
-            }
-            .Say { text } => a.window.chats.asks.push(.Say { text: text.clone() })
-            .Close => {
-                if a.window.shows_home_task() { a.window.close_home_task() }
-                else if a.window.shows_board_task() { a.window.close_board_task() }
-            }
-        }
-    }
 }
 
 /// The app quits: a name that is typed in a column is kept.
@@ -273,7 +216,7 @@ fn Mac.puts_down_columns(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
 
 priv fn Window.heed_columns(mut w: Window) { for out in std.mem.replace(mut w.work.screen.columns.outs, []) { w.heed_column(out) } }
 
-priv fn Window.leaves_work(mut w: Window, place: screens.work.Place) {
+fn Window.leaves_work(mut w: Window, place: screens.work.Place) {
     let from_home = w.shows_home_task()
     match place {
         .Card(id) => if from_home {

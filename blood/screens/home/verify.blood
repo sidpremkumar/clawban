@@ -14,16 +14,6 @@ namespace screens.home
 
 priv const MAX_CHECKS: u64 = 12
 
-priv fn is_proof_heading(raw: str) -> bool {
-    let s = raw.trim().clone()
-    if s.is_empty() { return false }
-    let is_header = s.starts_with("#") || (s.starts_with("**") && s.ends_with("**")) || s.ends_with(":")
-    if !is_header { return false }
-    let clean = s.replace("#", "").replace("*", "").replace(":", "").trim().clone()
-    let low = std.text.lower(clean)
-    low == "proof" || low == "verify" || low == "verification" || low == "what to test" || low == "how to test" || low == "test plan" || low == "testing" || low == "manual testing" || low == "acceptance criteria" || low.starts_with("proof ") || low.starts_with("verify ") || low.starts_with("what to test") || low.starts_with("how to test") || low.starts_with("test plan")
-}
-
 priv fn strip_numbered(s: str) -> Option<str> {
     for d in ["1. ", "2. ", "3. ", "4. ", "5. ", "6. ", "7. ", "8. ", "9. ", "1) ", "2) ", "3) ", "4) ", "5) "] {
         if s.starts_with(d) { return .Some(s[d.len()..].trim().clone()) }
@@ -67,7 +57,7 @@ pub fn parse_proof_section(markdown: str) -> Vec<TestItem> {
         let line = raw.trim().clone()
         if line.starts_with("```") { in_fence = !in_fence; continue }
         if in_fence { continue }
-        if is_proof_heading(line) { in_section = true; continue }
+        if screens.sent.is_proof_heading(line) { in_section = true; continue }
         if in_section && line.starts_with("#") { in_section = false; continue }
         if !in_section { continue }
         if line.is_empty() || line == "---" || line == "***" { continue }

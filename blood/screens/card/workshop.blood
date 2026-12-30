@@ -21,16 +21,19 @@ fn Known.take_over_target(k: Known) -> Option<(str, str, str)> {
     .Some((repo, worktree, branch))
 }
 
+/// Shared Capsule verdict pill + short SHA-256 check digest badges (used by both Card details and Work's Result Proof).
+pub fn draw_capsule_badges<Msg>(mut v: ui.View<Msg>, cap: data.CardCapsuleSummary, t: kit.Theme) {
+    let (clbl, ctone): (str, kit.Tone) = match cap.verdict {
+        .Some(ver) => if !cap.stale_diff.is_empty() { ("Stale · ${cap.stale_diff}", .Amber) } else if ver.flaky || ver.verdict == .Inconclusive { ("Flaky", .Amber) } else if ver.verdict == .Passed { ("${ver.base_red}x red -> ${ver.head_green}x green", .Green) } else { (ver.verdict.label(), .Red) }
+        .None => ("Awaiting 3x red -> 3x green", .Purple)
+    }
+    kit.badge(mut v, "cap_state", clbl, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(ctone)) }, t)
+    if !cap.check_digest.is_empty() { kit.badge(mut v, "cap_dig", "sha256:${base.first_chars(cap.check_digest, 8)}", kit.BadgeLook { as_: .Mono }, t) }
+}
+
 fn draw_capsule(mut v: ui.View<In>, k: Known, t: kit.Theme) {
     if k.capsule is .Some(cap) {
         kit.rule(mut v, "after-capsule", t)
-        fact(mut v, "capsule", "Capsule", t) { mut v =>
-            let (clbl, ctone): (str, kit.Tone) = match cap.verdict {
-                .Some(ver) => if !cap.stale_diff.is_empty() { ("Stale · ${cap.stale_diff}", .Amber) } else if ver.flaky || ver.verdict == .Inconclusive { ("Flaky", .Amber) } else if ver.verdict == .Passed { ("${ver.base_red}x red -> ${ver.head_green}x green", .Green) } else { (ver.verdict.label(), .Red) }
-                .None => ("Awaiting 3x red -> 3x green", .Purple)
-            }
-            kit.badge(mut v, "cap_state", clbl, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(ctone)) }, t)
-            if !cap.check_digest.is_empty() { kit.badge(mut v, "cap_dig", "sha256:${base.first_chars(cap.check_digest, 8)}", kit.BadgeLook { as_: .Mono }, t) }
-        }
+        fact(mut v, "capsule", "Capsule", t) { mut v => draw_capsule_badges(mut v, cap, t) }
     }
 }

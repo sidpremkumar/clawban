@@ -148,3 +148,50 @@ test "a board task view hides captain inbox and missions behind it, NewCard clos
     r.came(.Unread { it: data.Unread { read: .Card(card_id), why: data.Refused { why: "Nobody has that one.", kind: .Gone } } })
     assert !r.a.window.shows_board_task() && r.a.window.work.board_task.is_none()
 }
+
+test "embedded Work card_ui flushes unsaved notes on quit, survives crash recovery, drops secrets on Apart, and reports tooltip timers" {
+    let r = working()
+    let page = samples.board()
+    page.board.id = samples.pier()
+    page.board.columns = [json.keep(data.Column { id: samples.id(8), name: "On the quay", role: .Todo })]
+    r.press("Harbour, ")
+    r.brings(.Board(samples.pier()), .Board(page.clone()))
+    let card_id = samples.id<base.of.Card>(30)
+    r.a.window.open_board_task(.Card(card_id))
+    r.hear(.Minute)
+    let sec = data.Request { id: "sec-q", kind: .Secret, text: "Token?" }
+    let agent = data.Agent { started_at: samples.FLOW_NOW, status: .Waiting, thread_id: base.TextId { text: "t-rope" }, waiting_request: .Some("Token?") }
+    let cpage = data.CardPage {
+        card: data.Card { id: card_id, board_id: samples.pier(), column_id: samples.id(8), created_at: samples.FLOW_NOW, updated_at: samples.FLOW_NOW, title: "Count the ropes", notes: "Initial", sort_order: json.Order {}, agent: .Some(json.keep(agent)) }
+        row: data.CardRow { thread: .Some(base.TextId { text: "t-rope" }), can_chat: true, ..page.cards[0].clone() }
+        requests: [sec]
+    }
+    r.brings(.Card(card_id), .Card(cpage.clone()))
+    let _ = r.commands()
+
+    // Type unsaved notes via WORK_CARD_SLOT and a secret answer into embedded card_ui.
+    if shell.App.typed(r.a, Win.Main, WORK_CARD_SLOT, .Text { edit: 100_000, text: "Updated notes before quit", links: [], from: 25, to: 25, height: 20.0 }) is .Some(msg) { r.hear(msg.clone()) }
+    r.hear(.Work { what: .Card { what: .Form { ask: "sec-q", what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "top-secret-tok" } } } } } })
+    assert r.a.window.work.screen.card_ui.has_answer("top-secret-tok")
+
+    // Crash recovery persists embedded card_ui drafts (without secrets) and restores them into a fresh Mac rig.
+    let saved_work = r.a.work()
+    assert saved_work.work.contains("Updated notes before quit") && !saved_work.work.contains("top-secret-tok")
+
+    // Engine disconnect (.Apart -> drop_secrets -> Work.leave) clears embedded card_ui secrets.
+    r.came(.Apart { why: data.Refused { why: "Engine stopped." }, gave_up: false })
+    assert !r.a.window.work.screen.card_ui.has_answer("top-secret-tok")
+    r.came(.Joined)
+
+    // Tooltip timer on embedded card_ui surfaces through Window.next_due().
+    assert r.says("Card actions")
+    let tip_at = hands.rect(r.w, hands.find(r.w, "Card actions"))
+    r.w.input_with(mut r.a, .Move { x: tip_at.x + 4.0, y: tip_at.y + 4.0 }, shown, heard)
+    let _ = r.a.window.work.screen.measured(r.w, 1_000)
+    assert r.a.window.work.screen.next_due().is_some() && r.a.window.next_due().is_some()
+
+    // Quitting flushes unsaved embedded card_ui notes to the engine.
+    r.hear(.Quit)
+    let quit_cmds = r.orders_of()
+    assert quit_cmds.any({ cmd => cmd is .Card(.Edit { card, edits }) && card == card_id && edits == [.Notes("Updated notes before quit")] })
+}

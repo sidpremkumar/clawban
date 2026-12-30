@@ -131,6 +131,7 @@ pub fn Work.new(at: ui.Id, over: ui.Id, site: screens.board.Site, page_slot: u32
     let columns = screens.board.Screen.new(at.child("columns").child("all"), at.child("bar").child("all"), over.child("columns").child("all"), site)
     let card_ui = screens.card.Screen.new(at, over.child("card-over").child("all"), card_slot)
     card_ui.embedded = true
+    card_ui.photos_active = false
     Work { at, columns, card_ui, card_theme: site.theme.clone(), pages: screens.page.Cards.new(page_slot), list: kit.Scroll.new([]), talk: kit.Scroll.new([]), detail: kit.Scroll.new([]) }
 }
 
@@ -310,9 +311,11 @@ fn Work.sync_card_ui(mut s: Work) {
     s.card_ui.now = s.now
     s.card_ui.set_room(std.num.max(s.detail_wide() - 2.0 * INSIDE, 160.0))
     let .Some(.Card(id)) = s.open else {
+        s.card_ui.set_photos_active(false)
         s.card_ui.close(false)
         return
     }
+    s.card_ui.set_photos_active(s.tab == .Plan)
     let .Some(page) = s.card else { return }
     if page.card.id != id { return }
     let .Some(bi) = s.read_at(page.card.board_id) else { return }
@@ -339,10 +342,44 @@ pub fn Work.sized(mut s: Work, window: f32, room: f32) {
     s.card_ui.set_room(std.num.max(s.detail_wide() - 2.0 * INSIDE, 160.0))
 }
 fn Work.is_split(s: Work) -> bool { s.window >= s.split_at }
-/// The words of the draft of another task aren't among them: each keeps its own.
-pub fn Work.unsent(s: Work) -> str { s.sent.written() }
-pub fn Work.bring_back(mut s: Work, unsent: str) { s.sent.read_back(unsent) }
-pub fn Work.leave(mut s: Work) { s.sent.leave() }
+@derive(std.Json) priv struct WorkKept {
+    pub sent: Vec<screens.sent.Kept> = []
+    pub card: Vec<screens.card.Kept> = []
+}
+
+/// The words of the draft of another task aren't among them: each keeps its own (chat drafts plus embedded card title/notes/extra/answers).
+pub fn Work.unsent(s: Work) -> str {
+    let sent = s.sent.unsent()
+    let card = s.card_ui.unsent()
+    if sent.is_empty() && card.is_empty() { return "" }
+    if card.is_empty() { return s.sent.written() }
+    std.json.encode(WorkKept { sent, card })
+}
+
+pub fn Work.bring_back(mut s: Work, unsent: str) {
+    let trimmed = unsent.trim()
+    if trimmed.is_empty() { return }
+    if trimmed.starts_with("{") {
+        if (try std.json.decode<WorkKept>(trimmed)) is .Ok(kept) {
+            s.sent.bring_back(kept.sent)
+            s.card_ui.bring_back(kept.card)
+            return
+        }
+    }
+    s.sent.read_back(unsent)
+}
+
+pub fn Work.leave(mut s: Work) {
+    s.sent.leave()
+    s.card_ui.drop_secrets()
+}
+
+/// Earliest tooltip or popover timer due on Work or its embedded card controls.
+pub fn Work.next_due(s: Work) -> Option<u64> {
+    let a = s.layers.next_due()
+    let b: Option<u64> = if s.open.is_some() && s.card_ui.card().is_some() { s.card_ui.next_due() } else { .None }
+    match (a, b) { (.Some(x), .Some(y)) => .Some(std.num.min(x, y)), (.Some(x), .None) => .Some(x), (.None, .Some(y)) => .Some(y), _ => .None }
+}
 
 // What it finds in them.
 
@@ -489,13 +526,14 @@ pub fn Work.on(mut s: Work, move input: In, mut cmds: ui.Cmds<In>) {
             if pick.focus is .Some(id) { cmds.focus(id) }
             s.tab = match pick.ix { 0 => .Result, 1 => .Plan, _ => .Changes }
             s.new_detail()
+            s.card_ui.set_photos_active(s.open is .Some(.Card(_)) && s.tab == .Plan)
             s.sync_proof_thumbs()
             s.repart()
         }
         .Half { pick } => { if pick.focus is .Some(id) { cmds.focus(id) }; s.is_talk = pick.ix == 0 }
         .Open(subject) => s.opens(subject)
-        .Back => { s.card_ui.close(false); s.open = .None; s.sync_proof_thumbs(); s.sync_plan_pages(); s.outs.push(.Back) }
-        .Close => { s.card_ui.close(false); s.open = .None; s.sync_proof_thumbs(); s.sync_plan_pages(); s.outs.push(.Close) }
+        .Back => { s.card_ui.set_photos_active(false); s.card_ui.close(false); s.open = .None; s.sync_proof_thumbs(); s.sync_plan_pages(); s.outs.push(.Back) }
+        .Close => { s.card_ui.set_photos_active(false); s.card_ui.close(false); s.open = .None; s.sync_proof_thumbs(); s.sync_plan_pages(); s.outs.push(.Close) }
         .Show(place) => if !(place is .Page { url }) || (place is .Page { url } && base.is_web(url)) { s.outs.push(.Show(place.clone())) }
         .Turn { key } => {
             if s.turned.contains(key) { s.turned.retain({ one => one != key }) } else { s.turned.push(key.clone()) }
