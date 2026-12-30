@@ -159,7 +159,7 @@ fn Window.pull_talk(w: Window) -> Option<(base.TextId<base.of.Thread>, str, str)
 /// What the engine read.
 fn Pulls.takes(mut p: Pulls, it: data.Held) {
     match it.page {
-        .AllPulls(_) => p.list.take(it.read, it.page)
+        .AllPulls(_) | .Pulls(_) => p.list.take(it.read, it.page)
         .Pull(_) => for page in mut p.page { page.take(it.page) }
         .Board(page) => if p.board == .Some(page.board.id) { p.beside.on_board(.Some(page.board.clone())) }
         .Chat(page) => p.beside.hears_of(page.thread.id, page.thread.status is .Missing)
@@ -177,6 +177,7 @@ fn Pulls.misses(mut p: Pulls, it: data.Unread) -> bool {
     let why = in_one(refusal(it.why))
     match it.read {
         .AllPulls => p.list.refused(why)
+        .FindPull { .. } => return p.list.unfound(it.read, why)
         .Pull(url) => for page in mut p.page { if page.url == url { page.refused(why) } }
         .Sources(.PullLabels { pull }) => p.list.labels_came(pull, .Err(why))
         .Sources(.Reviewers { pull }) => for page in mut p.page { if page.url == pull { page.people_came(.Err(why.clone())) } }

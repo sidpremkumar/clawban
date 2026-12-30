@@ -671,3 +671,28 @@ test "approving or merging a PR updates cached lists and NeedsYou immediately, r
         assert changed_topics == [.AllPulls] && o.needs_you().total == 0
     }
 }
+
+test "a pull request that is typed is looked up where its number may be, whoever is to review it, and one that isn't there is no failure" {
+    let seven: data.PullPage = data.PullPage { base: "main", merge: .Clean, text: "", pull: data.Pull { url: SEVEN, number: 7, title: "Dig", state: .Merged, checks: .None, review: .None } }
+    let known: outside.Known = outside.Known { pulls: [seven] }
+    // The boards' own repositories count beside those that the screen knows, each once.
+    let (came, asked) = far(.FindPull { text: "7", repos: ["acme/garden"] }, Needed { from: ["/w", "/w"] }, known.clone())
+    let .Ok(.Pulls(page)) = came else { assert false; return }
+    assert page.rest.len() == 1 && page.rest[0].pull.title == "Dig" && page.trouble.is_none() && is_far(.FindPull { text: "7", repos: [] })
+    std.test.assert_eq("asked", asked, ["github.repo /w", "github.repo /w", "github.search $SEVEN https://github.com/acme/w/pull/7"])
+    std.test.assert_eq("an address", far(.FindPull { text: "$SEVEN/files", repos: ["sea/pond"] }, Needed {}, known.clone()).1, ["github.search $SEVEN"])
+    // Without a repository, or for other words, GitHub isn't asked.
+    for text in ["7", "the pond"] {
+        let (none, asked) = far(.FindPull { text: text.clone(), repos: [] }, Needed {}, known.clone())
+        assert none is .Ok(.Pulls(nothing)) && nothing.rest.is_empty() && asked.is_empty()
+    }
+    known.fails = [("github.search", outside.failed(.NotFound, "Not there."))]
+    assert far(.FindPull { text: SEVEN, repos: [] }, Needed {}, known.clone()).0 is .Ok(.Pulls(nothing)) && nothing.rest.is_empty()
+    known.fails = [("github.search", outside.failed(.NotReady, "Signed out."))]
+    assert far(.FindPull { text: SEVEN, repos: [] }, Needed {}, known).0 is .Err(why) && why.why == "Signed out."
+    provide { Lists } {
+        let o: Owner = opened("one")?
+        assert o.wants(.FindPull { text: "7", repos: [] }, AT) == .Some(Needed { from: folders(o.boards.value) })
+        assert o.wants(.FindPull { text: SEVEN, repos: [] }, AT) == .Some(Needed {})
+    }
+}
