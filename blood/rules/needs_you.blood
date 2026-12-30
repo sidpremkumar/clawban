@@ -53,12 +53,38 @@ priv fn needs_you(boards: data.Workspace, seen: data.Seen, paused: [data.BridgeR
         }
     }
     for row in paused {
-        let (kind, mission, generation): (str, base.Id<base.of.Mission>, u32) = match row.what { .Continue { mission, wave, .. } => ("continue", mission, wave), .SendBack { mission, revision, .. } => ("blocked", mission, revision), _ => continue }
-        let one: data.ActionItem = data.ActionItem {
-            id: data.ActionId { subject: "$kind:${mission.text()}", generation: "$generation" }, verb: .Unblock, board_id: .Some(row.board), board_name: row.board_name.clone()
-            subject_id: mission.text(), blocking: true, waiting_since: row.since, what: row.what.clone()
+        match row.what {
+            .Continue { mission, wave, .. } => {
+                let one: data.ActionItem = data.ActionItem {
+                    id: data.ActionId { subject: "continue:${mission.text()}", generation: "$wave" }, verb: .Unblock, board_id: .Some(row.board), board_name: row.board_name.clone()
+                    subject_id: mission.text(), blocking: true, waiting_since: row.since, what: row.what.clone()
+                }
+                ranked.push((2, one))
+            }
+            .SendBack { mission, revision, .. } => {
+                let one: data.ActionItem = data.ActionItem {
+                    id: data.ActionId { subject: "blocked:${mission.text()}", generation: "$revision" }, verb: .Unblock, board_id: .Some(row.board), board_name: row.board_name.clone()
+                    subject_id: mission.text(), blocking: true, waiting_since: row.since, what: row.what.clone()
+                }
+                ranked.push((2, one))
+            }
+            .Seat { seat, says, requests, .. } => {
+                let (subject, subject_id): (str, str) = match seat {
+                    .Captain => ("seat:captain:${row.board.text()}", row.board.text())
+                    .Minion => ("seat:minion:${row.board.text()}", row.board.text())
+                    .MissionMate(mission) => ("seat:mission:${mission.text()}", mission.text())
+                }
+                let generation: str = if !requests.is_empty() { requests[0].id.clone() }
+                    else if says is .Some(words) && !words.is_empty() { "${data.plain_hash(words)}" }
+                    else { "${if row.since is .Some(at) { at.ms } else { 0 }}" }
+                let one: data.ActionItem = data.ActionItem {
+                    id: data.ActionId { subject, generation }, verb: .Unblock, board_id: .Some(row.board), board_name: row.board_name.clone()
+                    subject_id, blocking: true, waiting_since: row.since, what: row.what.clone()
+                }
+                ranked.push((0, one))
+            }
+            _ => continue
         }
-        ranked.push((2, one))
     }
     asked_reviews(mut ranked, boards, pulls)
     ranked.sort_by { a, b => if a.0 == b.0 { since_ms(a.1).cmp(since_ms(b.1)) } else { a.0.cmp(b.0) } }

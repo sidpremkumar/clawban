@@ -300,6 +300,11 @@ priv fn Window.leaves_home(mut w: Window, place: screens.home.Place) {
         .Chat(id) => w.heads(.Some(.Card(id)), .Some(.Agent(id)))
         .Inbox { board, .. } => w.heads(.Some(.Board(board)), .Some(.Tab(.Inbox)))
         .Mission { board, mission } => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))
+        .Seat { board, seat } => match seat {
+            .Captain => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)))
+            .Minion => w.heads(.Some(.Board(board)), .Some(.Tab(.Minion)))
+            .MissionMate(mission) => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))
+        }
         .App { card } => w.show_app(card)
         .Page { url } | .Pull { url } => w.open_web(url)
         .Agents(board) => w.heads(.Some(.Board(board)), .Some(.Working))
