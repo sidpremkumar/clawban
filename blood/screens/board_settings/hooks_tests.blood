@@ -84,3 +84,34 @@ test "board settings blocks saving invalid budgets or untrusted/shell-injected c
     r.tell(.Save)
     assert r.outs().is_empty()
 }
+
+test "board settings D2 auto-merge defaults OFF, validates repo name, and persists opt-in policy and kill-switch" {
+    let r = rig(chores())
+    r.go(.AutoMerge)
+    assert !r.a.s.draft.hooks.auto_merge_opt_in && !r.a.s.draft.hooks.kill_switch_tripped
+    assert r.says().contains("Default OFF")
+
+    // Opting in without a repo blocks save fail-closed.
+    r.tell(.Hooks { what: .AutoMergeOptIn })
+    assert r.a.s.wrong().contains("repository")
+    r.tell(.Save)
+    assert r.outs().is_empty()
+
+    // Providing owner/repo, choosing Rebase, and tripping the kill-switch emits both BoardEdits cleanly.
+    r.tell(.Hooks { what: .AutoMergeRepo { what: field_type("acme/app") } })
+    r.tell(.Hooks { what: .AutoMergeMethod { pick: kit.Pick { ix: 2, focus: .None } } })
+    r.tell(.Hooks { what: .AutoMergeLow })
+    r.tell(.Hooks { what: .KillSwitch })
+    assert r.a.s.wrong() == "" && r.says().contains("Kill-switch tripped")
+    r.tell(.Save)
+    let raw_outs = std.mem.replace(mut r.a.s.outs, [])
+    assert raw_outs.len() == 1
+    let .Do(.Board(.Together(cmds))) = raw_outs[0].clone() else { assert false; return }
+    assert cmds == [.Edit {
+        board: id(1)
+        edits: [
+            .AutoMerge(.Some(data.RepoAutoMergePolicy { repo: "acme/app", opt_in: true, allow_trivial: true, allow_low: false, merge_method: .Rebase }))
+            .AutoMergeKillSwitch { tripped: true, reason: .Some("Tripped in Board Settings.") }
+        ]
+    }]
+}

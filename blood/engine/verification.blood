@@ -211,7 +211,7 @@ pub fn Owner.verify_linked_pr(
             .Blocked { .. } => ()
         }
     }
-    if o.wf.trial_enabled {
+    if o.wf_persistence_enabled() {
         let (status_word, digest): (str, str) = match outcome {
             .Verified { target_digest, .. } => ("passed", target_digest.clone())
             .CaptureRecipeMissing { .. } => ("waiting", workflows.target_digest(target))
@@ -252,7 +252,7 @@ pub fn Owner.prepare_d2_automerge(
     match decision {
         .AutoMergeWithheld { reason, .. } => {
             o.automerge_withheld.insert(pr_key, reason.clone())
-            if o.wf.trial_enabled {
+            if o.wf_persistence_enabled() {
                 let gate_ref = data.AttentionGate {
                     board: board_id
                     execution: "d2-pr-${pr.pr_number}"
@@ -290,7 +290,7 @@ pub fn Owner.prepare_d2_automerge(
         .Eligible { method, .. } => {
             let _ = o.automerge_withheld.remove(pr_key)
             let intent = workflows.create_merge_intent(pr.pr_url, pr.repo, pr.pr_number, pr.base_sha, pr.head_sha, method, at.ms)
-            if o.wf.trial_enabled {
+            if o.wf_persistence_enabled() {
                 let op_rec = redact.clean_wf_op(redact.RawWorkflowOp {
                     op_id: intent.intent_id.clone()
                     run_id: "d2-pr-${pr.pr_number}"
@@ -354,7 +354,7 @@ pub fn Owner.reconcile_merge_intent(
             ("canceled", .None)
         }
     }
-    if o.wf.trial_enabled {
+    if o.wf_persistence_enabled() {
         let op_rec = redact.clean_wf_op(redact.RawWorkflowOp {
             op_id: intent.intent_id.clone()
             run_id: "d2-pr-${intent.pr_number}"
@@ -384,7 +384,7 @@ pub fn Owner.trip_automerge_kill_switch(
     at: base.Moment
 ) needs { Rules, Saves, outside.Hashes } {
     o.automerge_kill_switch = workflows.trip_kill_switch_on_revert(o.automerge_kill_switch, revert_pr_url, reason, at.ms)
-    if o.wf.trial_enabled {
+    if o.wf_persistence_enabled() {
         let ks_rec = redact.clean_wf_op(redact.RawWorkflowOp {
             op_id: "d2-kill-switch"
             run_id: "d2-global"
@@ -405,7 +405,7 @@ pub fn Owner.trip_automerge_kill_switch(
 /// `automerge_kill_switch`, `merge_intents` (+ `governed_pulls`), `budget_reservations`,
 /// and already-applied Workshop capsule op IDs/digests (before any Workshop Heartbeat arrives).
 pub fn Owner.restore_s4_state_from_held(mut o: Owner, held: Shared<std.sync.Mutex<store.Held>>) needs { std.sys.Fs } {
-    if !o.wf.trial_enabled { return }
+    if !o.wf_persistence_enabled() { return }
     o.restore_applied_capsule_ops(held)
     let raw_ops: Vec<(str, str)> = Shared.with_mutex(held) { h =>
         let out: Vec<(str, str)> = []

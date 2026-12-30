@@ -21,10 +21,32 @@ namespace data
     pub is_sent_to_linear: bool = false
     /// The user doesn't want to read of it any more. That starts nothing.
     pub is_closed: bool = false
+    /// The user dismissed the post-restore recovery-hold banner ("Keep Paused") while boards remain suspended.
+    pub hold_dismissed: bool = false
+}
+
+/// Summary of one suspended or stopped Durable board shown in the Review & Rearm sheet and Settings.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct RecoveryHoldBoard {
+    pub board: base.Id<base.of.Board>
+    pub board_name: str
+    pub epoch: u64 = 1u64
+    pub active_threads: u32 = 0u32
+    pub worktrees: u32 = 0u32
+    pub outbox: u32 = 0u32
+    pub prs: u32 = 0u32
+    pub workshop_ops: u32 = 0u32
+    pub reason: str = ""
+    pub stopped: bool = false
 }
 
 /// What of it still waits, and where the copy of the files is as the older Clawban left them.
-@derive(std.Json, Eq) pub struct BeforePage { pub copy: Option<OlderCopy> = .None, pub rows: Vec<BeforeRow> = [], pub is_closed: bool = false }
+@derive(std.Json, Eq) pub struct BeforePage {
+    pub copy: Option<OlderCopy> = .None
+    pub rows: Vec<BeforeRow> = []
+    pub is_closed: bool = false
+    pub holds: Vec<RecoveryHoldBoard> = []
+    pub hold_dismissed: bool = false
+}
 /// Keys and sign-ins aren't in it. Only the user deletes it.
 @derive(std.Json, Eq) pub struct OlderCopy { pub path: str, pub bytes: u64, pub at: base.Moment }
 @derive(std.Json, Eq) pub enum BeforeRow {
@@ -35,7 +57,16 @@ namespace data
     Linear { cards: u32, missions: u32 }
 }
 
-@derive(std.Json, Eq) pub enum BeforeAct { Go(base.Id<base.of.Mission>), Send(str), Drop(str), ToLinear, Close, RearmDurable(base.Id<base.of.Board>) }
+@derive(std.Json, Eq) pub enum BeforeAct {
+    Go(base.Id<base.of.Mission>)
+    Send(str)
+    Drop(str)
+    ToLinear
+    Close
+    RearmDurable(base.Id<base.of.Board>)
+    RearmAllDurable
+    KeepPaused
+}
 
 /// Whether that was before this Clawban had the folder.
 pub fn Workspace.is_old(w: Workspace, at: base.Moment) -> bool { if w.before is .Some(b) { at.ms <= b.value.since.ms } else { false } }

@@ -379,6 +379,81 @@ pub fn Held.wf_keys(h: Held, prefix: str = WF_PREFIX) -> Vec<str> needs { std.sy
     h.db.keys(prefix) catch { e => fail no_db(e) }
 }
 
+/// Builds a reserved cleanup batch that cancels open `wf:run:` rows and removes pending `wf:due:` rows
+/// for `board_id` while retaining all `wf:exit:` and `wf:proof:` receipts intact.
+pub fn Held.wf_plan_board_rollback(
+    h: Held
+    board_id: base.Id<base.of.Board>
+    next_epoch: u64
+    at_ms: i64
+    redactor: keys.Redactor
+) -> redact.CleanWorkflowBatch needs { std.sys.Fs } fails { NotSaved } {
+    let batch = redact.CleanWorkflowBatch.reserved_empty()
+    if !h.db.is_open() { return batch }
+    let bid = board_id.text()
+    let canceled_runs: Set<str> = Set.new()
+    let run_keys = h.wf_keys("wf:run:")?
+    for key in run_keys {
+        let .Some(text) = h.wf_inspect(key)? else { continue }
+        let .Ok(doc) = try std.json.decode<StoredRunProbe>(text) else { continue }
+        if doc.board_id != bid { continue }
+        let _ = canceled_runs.insert(doc.run_id.clone())
+        if redact.is_terminal_status(doc.status) { continue }
+        if redact.clean_wf_cancel_run(key, redact.RawWorkflowRun {
+            run_id: doc.run_id
+            board_id: bid.clone()
+            kind: doc.kind
+            status: "canceled"
+            epoch: next_epoch
+            created_at_ms: doc.created_at_ms
+            updated_at_ms: at_ms
+            due_at_ms: .None
+            terminal_at_ms: .Some(at_ms)
+            reserved: true
+        }, redactor) is .Some(rec) { batch.push(rec) }
+    }
+    let gate_keys = h.wf_keys("wf:gate:")?
+    for key in gate_keys {
+        let .Some(text) = h.wf_inspect(key)? else { continue }
+        let .Ok(doc) = try std.json.decode<redact.CleanGateDoc>(text) else { continue }
+        if doc.board_id != bid || redact.is_terminal_status(doc.status) { continue }
+        if redact.clean_wf_cancel_gate(key, redact.RawWorkflowGate {
+            gate_id: doc.gate_id
+            run_id: doc.run_id
+            board_id: bid.clone()
+            kind: doc.kind
+            status: "canceled"
+            created_at_ms: doc.created_at_ms
+            resolved_at_ms: .Some(at_ms)
+            generation: doc.generation
+            target: doc.target
+            title: doc.title
+            summary: doc.summary
+            reserved: true
+        }, redactor) is .Some(rec) { batch.push(rec) }
+    }
+    let due_keys = h.wf_keys("wf:due:")?
+    for key in due_keys {
+        let .Some(text) = h.wf_inspect(key)? else { continue }
+        let .Ok(due) = try std.json.decode<StoredDueRow>(text) else { continue }
+        if canceled_runs.contains_str(due.run_id) || due.run_id.contains(bid) {
+            if redact.clean_wf_delete(key) is .Some(del) { batch.push(del) }
+        }
+    }
+    if redact.clean_wf_rollback_op(bid, next_epoch, at_ms, redactor) is .Some(rec) { batch.push(rec) }
+    batch
+}
+
+@derive(std.Json, Eq) priv struct StoredRunProbe {
+    run_id: str
+    board_id: str
+    kind: str
+    status: str
+    epoch: u64
+    created_at_ms: i64
+    updated_at_ms: i64
+}
+
 // ============================================================================
 // BloodDbMessageStorage (implements blood_cluster_core.MessageStorage)
 // ============================================================================

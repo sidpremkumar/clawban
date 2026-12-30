@@ -183,10 +183,14 @@ priv fn try_out(boards: data.Workspace, command: data.BoardCommand, by: data.Cal
     }
 }
 
-/// Whether the caller may edit lifecycle hook overrides. Only the user (or internal Clawban) may grant trust or change hooks.
+/// Whether the caller may edit lifecycle hook overrides or workflow mode / D2 auto-merge settings.
+/// Lifecycle hooks allow `.User | .Clawban`; workflow mode, D2 auto-merge, and kill-switch are strictly `.User`-only.
 priv fn check_hooks_caller(edits: Vec<data.BoardEdit>, by: data.Caller) fails { data.Refused } {
     if edits.any({ edit => edit is .LifecycleHooks(_) }) && !(by is .User | .Clawban) {
         fail no("Only the user can change a board's lifecycle hooks.")
+    }
+    if edits.any({ edit => edit is .WorkflowMode(_) | .AutoMerge(_) | .AutoMergeKillSwitch { .. } }) && by != .User {
+        fail no("Only the user can change a board's workflow mode or auto-merge policy.")
     }
 }
 
@@ -339,6 +343,72 @@ priv fn edit_board(mut board: data.Board, edit: data.BoardEdit) fails { data.Ref
             } else {
                 board.lifecycle_hooks = .None
             }
+        }
+        .WorkflowMode(mode) => {
+            let wf: json.Kept<data.BoardWorkflowConfig> = board.workflow.clone() ?? json.keep(data.BoardWorkflowConfig {})
+            let was = wf.value.mode
+            wf.value.mode = mode
+            match mode {
+                .Legacy => {
+                    if was == .Durable {
+                        wf.value.epoch += 1u64
+                        wf.value.authority = .Active
+                        wf.value.stopped = false
+                        wf.value.stopped_at = .None
+                        wf.value.stopped_reason = .None
+                        wf.value.suspended_at = .None
+                        wf.value.suspended_reason = .None
+                    }
+                    let has_policy = wf.value.auto_merge.is_some() || (if wf.value.kill_switch is .Some(ks) { ks.value.tripped } else { false })
+                    if was != .Durable && !has_policy && wf.extras.is_empty() {
+                        board.workflow = .None
+                    } else {
+                        board.workflow = .Some(wf)
+                    }
+                }
+                .Shadow => {
+                    wf.value.authority = .Active
+                    wf.value.stopped = false
+                    board.workflow = .Some(wf)
+                }
+                .Durable => {
+                    if was != .Durable { wf.value.epoch += 1u64 }
+                    wf.value.authority = .Active
+                    wf.value.stopped = false
+                    wf.value.stopped_at = .None
+                    wf.value.stopped_reason = .None
+                    wf.value.suspended_at = .None
+                    wf.value.suspended_reason = .None
+                    board.workflow = .Some(wf)
+                }
+            }
+        }
+        .AutoMerge(policy) => {
+            let wf: json.Kept<data.BoardWorkflowConfig> = board.workflow.clone() ?? json.keep(data.BoardWorkflowConfig {})
+            if policy is .Some(p) {
+                if p.repo.trim().is_empty() { fail no("Auto-merge policy needs a repository name.") }
+                put(mut wf.value.auto_merge, .Some(data.RepoAutoMergePolicy { repo: p.repo.trim().clone(), ..p.clone() }))
+            } else {
+                wf.value.auto_merge = .None
+            }
+            let is_plain = wf.value.mode == .Legacy && wf.value.epoch <= 1u64 && wf.value.auto_merge.is_none()
+                && !(if wf.value.kill_switch is .Some(ks) { ks.value.tripped } else { false }) && wf.extras.is_empty()
+            board.workflow = if is_plain { .None } else { .Some(wf) }
+        }
+        .AutoMergeKillSwitch { tripped, reason } => {
+            let wf: json.Kept<data.BoardWorkflowConfig> = board.workflow.clone() ?? json.keep(data.BoardWorkflowConfig {})
+            if tripped {
+                let ks = data.AutoMergeKillSwitch {
+                    tripped: true
+                    reason: if reason is .Some(r) && !r.trim().is_empty() { .Some(r.trim().clone()) } else { .Some("Manual D2 auto-merge kill-switch enabled.") }
+                }
+                put(mut wf.value.kill_switch, .Some(ks))
+            } else {
+                wf.value.kill_switch = .None
+            }
+            let is_plain = wf.value.mode == .Legacy && wf.value.epoch <= 1u64 && wf.value.auto_merge.is_none()
+                && wf.value.kill_switch.is_none() && wf.extras.is_empty()
+            board.workflow = if is_plain { .None } else { .Some(wf) }
         }
     }
 }

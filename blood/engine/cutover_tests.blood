@@ -1,0 +1,285 @@
+/// S5 controlled board opt-in, `.Shadow` parity mode, D4 atomic Schema-2 upgrade,
+/// interrupted migration recovery, persisted Stop (including disk-full), backup restore hold + rearm,
+/// `.Durable -> .Legacy` rollback keeping `About.schema = 2`, and `.User`-only D2 policy/kill-switch tests.
+namespace engine
+
+const CUT_BOARD: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x4500, lo: 0x8000_0000_0000_0001 } }
+const CUT_LEGACY: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x4500, lo: 0x8000_0000_0000_0002 } }
+const CUT_COL: base.Id<base.of.Column> = base.Id<base.of.Column> { uuid: std.Uuid { hi: 0x4500, lo: 0x8000_0000_0000_0010 } }
+const CUT_CARD: base.Id<base.of.Card> = base.Id<base.of.Card> { uuid: std.Uuid { hi: 0x4500, lo: 0x8000_0000_0000_0020 } }
+
+priv fn cutover_workspace(at: base.Moment) -> data.Workspace {
+    let col = json.keep(data.Column { id: CUT_COL, name: "To Do", role: .Todo })
+    data.Workspace {
+        boards: [
+            json.keep(data.Board {
+                created_at: at
+                id: CUT_BOARD
+                name: "Harbor"
+                sort_order: json.Order { value: 1.0 }
+                columns: [col.clone()]
+                captain: .Some(json.keep(data.Coordinator { started_at: at, thread_id: base.TextId<base.of.Thread> { text: "cap-harbor" } }))
+                minion: .Some(json.keep(data.Coordinator { started_at: at, thread_id: base.TextId<base.of.Thread> { text: "min-harbor" } }))
+            })
+            json.keep(data.Board {
+                created_at: at
+                id: CUT_LEGACY
+                name: "Cove"
+                sort_order: json.Order { value: 2.0 }
+                columns: [col]
+            })
+        ]
+    }
+}
+
+priv fn user_ask(change: str, command: data.Command) -> data.Ask {
+    data.Ask { change: change.clone(), by: .User, command: command.clone() }
+}
+
+priv fn agent_ask(change: str, command: data.Command) -> data.Ask {
+    data.Ask { change: change.clone(), by: .Agent, command: command.clone() }
+}
+
+/// Fault-injecting Keeper layer failing `verified_backup` before Schema-2 upgrade.
+priv layer FailingBackupKeeper: Keeper needs { Keeper } {
+    fn verified_backup(_home: str, _name: str) fails { data.Refused } {
+        fail data.Refused { why: "Simulated backup I/O error (ENOSPC)." }
+    }
+    ..
+}
+
+test "Shadow mode runs in memory only with zero live wf: writes, zero extra effects, and logs redacted parity diffs" {
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, OnThisMac, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "s5-shadow")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.join("data")?)?
+        let held = hold(place)?
+        defer let_go(move held)
+        provide { InStore(place, held) } {
+            let o: Owner = Owner.start("s5-sh", place, held, seen(), cutover_workspace(AT))?
+            o.redactor.register("super-secret-shadow-tok")
+
+            // Untouched Legacy folder stays Schema 1.
+            assert o.wf.schema == store.DB_SCHEMA_LEGACY
+            assert Shared.with_mutex(held) { h => h.db_schema() } == store.DB_SCHEMA_LEGACY
+
+            // Non-user callers are refused from changing workflow mode or D2 auto-merge settings.
+            let deny = o.act_all([
+                agent_ask("a-mode", .Board(.Edit { board: CUT_BOARD, edits: [.WorkflowMode(.Shadow)] }))
+                agent_ask("a-am", .Board(.Edit { board: CUT_BOARD, edits: [.AutoMerge(.Some(data.RepoAutoMergePolicy { repo: "org/repo", opt_in: true }))] }))
+                agent_ask("a-ks", .Board(.Edit { board: CUT_BOARD, edits: [.AutoMergeKillSwitch { tripped: true, reason: .Some("nope") }] }))
+            ], AT)
+            assert deny.answers.all({ a => a.is_err() })
+
+            // Switch board to .Shadow as .User -> DB stays Schema 1, zero wf: keys written.
+            let sh = o.act_all([user_ask("u-shadow", .Board(.Edit { board: CUT_BOARD, edits: [.WorkflowMode(.Shadow)] }))], AT)
+            assert sh.answers[0].is_ok()
+            assert o.wf.schema == store.DB_SCHEMA_LEGACY
+            assert Shared.with_mutex(held) { h => try h.wf_keys("wf:") }?.is_empty()
+
+            // Enqueue a Legacy letter on the .Shadow board and run `o.due(AT)`.
+            let tell = o.act_all([user_ask("u-tell", .Crew(.Tell { board: CUT_BOARD, seat: .Captain, card: .None, text: "Check pier", notes: [] }))], AT)
+            assert tell.answers[0].is_ok()
+            let dispatched = o.due(AT)
+            assert dispatched.len() == 1u64
+            assert o.wf.shadow_runs >= 1u64
+            assert o.wf.wf_writes == 0u64
+            assert Shared.with_mutex(held) { h => try h.wf_keys("wf:") }?.is_empty()
+            assert Shared.with_mutex(held) { h => h.db_schema() } == store.DB_SCHEMA_LEGACY
+
+            // Force a parity diff (pass empty legacy_dispatched while due letter exists) with a secret in letter id -> redacted!
+            o.on_way.clear()
+            o.boards.value.outbox[0].value.id = "ltr-super-secret-shadow-tok"
+            o.observe_shadow_parity([], workflows.ClockReading { mono_ms: 10_000i64, utc_ms: AT.ms + 5_000i64 })
+            assert !o.wf.shadow_diffs.is_empty()
+            let diff = o.wf.shadow_diffs[o.wf.shadow_diffs.len() - 1u64].clone()
+            assert diff.board_id == CUT_BOARD && diff.legacy_due == 0u32 && diff.shadow_due == 1u32
+            assert !diff.summary.contains("super-secret-shadow-tok")
+            // Still zero live wf: writes after parity observation.
+            assert Shared.with_mutex(held) { h => try h.wf_keys("wf:") }?.is_empty()
+        }
+    } }
+}
+
+test "Durable opt-in refuses until Legacy drains, aborts on backup failure, then atomically upgrades Schema 1->2 while prior Schema-1 refuses NoDb.Newer" {
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, OnThisMac, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "s5-optin")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.join("data")?)?
+        let held = hold(place)?
+        defer let_go(move held)
+        provide { InStore(place, held) } {
+            let o: Owner = Owner.start("s5-opt", place, held, seen(), cutover_workspace(AT))?
+
+            // 1. Seed a pending Legacy outbox letter -> Durable opt-in MUST refuse and name the blocker!
+            let _ = o.act_all([user_ask("t-1", .Crew(.Tell { board: CUT_BOARD, seat: .Captain, card: .None, text: "Still pending", notes: [] }))], AT)
+            let blocked1 = o.act_all([user_ask("opt-b1", .Board(.Edit { board: CUT_BOARD, edits: [.WorkflowMode(.Durable)] }))], AT)
+            assert blocked1.answers[0] is .Err(why) && why.why.contains("pending Legacy outbox letter")
+            assert o.wf.schema == store.DB_SCHEMA_LEGACY
+
+            // 2. Mark that letter ambiguous (is_out = true) -> refusal names ambiguous receipt!
+            o.boards.value.outbox[0].value.is_out = true
+            let blocked2 = o.act_all([user_ask("opt-b2", .Board(.Edit { board: CUT_BOARD, edits: [.WorkflowMode(.Durable)] }))], AT)
+            assert blocked2.answers[0] is .Err(why) && why.why.contains("ambiguous Legacy receipt")
+
+            // 3. Clear outbox, add an active Legacy start -> refusal names active Legacy start!
+            o.boards.value.outbox.clear()
+            o.starts.push(Begun { board: CUT_BOARD, seat: .Captain, is_asked: false })
+            let blocked3 = o.act_all([user_ask("opt-b3", .Board(.Edit { board: CUT_BOARD, edits: [.WorkflowMode(.Durable)] }))], AT)
+            assert blocked3.answers[0] is .Err(why) && why.why.contains("active Legacy coordinator start")
+            o.starts.clear()
+
+            // 4. Backup failure aborts migration and keeps Schema 1!
+            let bak_fail = provide { FailingBackupKeeper } {
+                o.act_all([user_ask("opt-bf", .Board(.Edit { board: CUT_BOARD, edits: [.WorkflowMode(.Durable)] }))], AT)
+            }
+            assert bak_fail.answers[0] is .Err(why) && why.why.contains("Verified pre-Schema-2 backup failed")
+            assert o.wf.schema == store.DB_SCHEMA_LEGACY
+            assert Shared.with_mutex(held) { h => h.db_schema() } == store.DB_SCHEMA_LEGACY
+
+            // 5. Interrupted migration #1 (pre-rename rollback) keeps Schema 1 and Legacy mode!
+            let intr1 = provide { RolledBackSave } {
+                o.act_all([user_ask("opt-i1", .Board(.Edit { board: CUT_BOARD, edits: [.WorkflowMode(.Durable)] }))], AT)
+            }
+            assert intr1.answers[0].is_err()
+            assert o.wf.schema == store.DB_SCHEMA_LEGACY
+            assert Shared.with_mutex(held) { h => h.db_schema() } == store.DB_SCHEMA_LEGACY
+            if o.boards.value.board(CUT_BOARD) is .Some(b) { assert !b.is_durable() } else { assert false }
+
+            // 6. Clean opt-in succeeds: verified pre-Schema-2 backup exists at Schema 1, live DB atomically upgraded to Schema 2!
+            let ok = o.act_all([user_ask("opt-ok", .Board(.Edit { board: CUT_BOARD, edits: [.WorkflowMode(.Durable)] }))], AT)
+            assert ok.answers[0].is_ok()
+            assert o.wf.schema == store.DB_SCHEMA_DURABLE
+            assert o.wf.owner_epoch >= 2u64
+            assert Shared.with_mutex(held) { h => h.db_schema() } == store.DB_SCHEMA_DURABLE
+            assert std.sys.Fs.exists("${place.path()}/${store.PRE_SCHEMA2_BACKUP}")?
+
+            // Prior binary (Schema-1 max) MUST refuse Schema-2 DB with NoDb.Newer without mutating bytes!
+            let before_bytes = std.sys.Fs.read("${place.path()}/${store.APP_DB}")?
+            let probe = Shared.with_mutex(held) { mut h => h.probe_schema1_open() }
+            assert probe is .Err(.Newer)
+            let after_bytes = std.sys.Fs.read("${place.path()}/${store.APP_DB}")?
+            assert before_bytes == after_bytes
+        }
+    } }
+}
+
+test "Interrupted migration #2 (post-rename ReconciledNew) converges new/new with Schema 2 and zero leaked effects" {
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, OnThisMac, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "s5-intr2")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.join("data")?)?
+        let held = hold(place)?
+        defer let_go(move held)
+        provide { InStore(place, held) } {
+            let o: Owner = Owner.start("s5-i2", place, held, seen(), cutover_workspace(AT))?
+            let res = provide { ReconciledSave } {
+                o.act_all([user_ask("opt-i2", .Board(.Edit { board: CUT_BOARD, edits: [.WorkflowMode(.Durable)] }))], AT)
+            }
+            assert res.after.is_empty()
+            assert o.wf.schema == store.DB_SCHEMA_DURABLE
+            assert Shared.with_mutex(held) { h => h.db_schema() } == store.DB_SCHEMA_DURABLE
+            if o.boards.value.board(CUT_BOARD) is .Some(b) { assert b.is_durable_active() } else { assert false }
+        }
+    } }
+}
+
+test "StopDurable fences immediately even on disk-full, restore holds with reconciled counts + Keep Paused + Rearm error/success, and RollbackDurable keeps Schema 2 and receipts" {
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, OnThisMac, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "s5-stop-rb")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.join("data")?)?
+        let held = hold(place)?
+        defer let_go(move held)
+        provide { InStore(place, held) } {
+            let ws = cutover_workspace(AT)
+            // Add a card with an active agent, worktree, and PR so reconciled recovery-hold counts are non-zero.
+            ws.cards.push(json.keep(data.Card {
+                board_id: CUT_BOARD, column_id: CUT_COL, created_at: AT, id: CUT_CARD, notes: "", sort_order: json.Order { value: 1.0 }, title: "Ship S5", updated_at: AT
+                agent: .Some(json.keep(data.Agent {
+                    started_at: AT, status: .Running, thread_id: base.TextId<base.of.Thread> { text: "card-thread-1" }
+                    worktree_path: .Some("/tmp/wt-s5")
+                    pull_requests: [json.keep(data.PullRequest { number: 1001u64, repository: .Some("org/repo"), url: "https://github.com/org/repo/pull/1001" })]
+                }))
+            }))
+            let o: Owner = Owner.start("s5-sr", place, held, seen(), ws)?
+
+            // 1. Configure D2 per-repo RepoAutoMergePolicy + opt CUT_BOARD into Durable (Schema 1 -> 2).
+            let am = data.RepoAutoMergePolicy { repo: "org/repo-s5", opt_in: true, allow_trivial: true, allow_low: true, merge_method: .Squash }
+            let setup = o.act_all([
+                user_ask("am-1", .Board(.Edit { board: CUT_BOARD, edits: [.AutoMerge(.Some(am.clone())), .WorkflowMode(.Durable)] }))
+            ], AT)
+            assert setup.answers[0].is_ok()
+            assert o.automerge_policies.lookup("org/repo-s5") == .Some(am)
+
+            // 2. StopDurable under disk-full (RolledBackSave) STILL fences dispatch immediately in memory!
+            let stop_full = provide { RolledBackSave } {
+                try o.stop_durable_board(CUT_BOARD, "Emergency disk-full stop", AT)
+            }
+            assert stop_full.is_err()
+            assert o.wf.stopped_boards.contains(CUT_BOARD)
+            assert !o.is_durable_routing_board(CUT_BOARD) && o.is_durable_fenced_board(CUT_BOARD)
+            // Even if an outbox letter is present on the stopped board, due() dispatches ZERO messages!
+            o.boards.value.outbox.push(json.keep(data.Letter { id: "l-fenced", board: CUT_BOARD, seat: .Captain, lines: [json.keep(data.LetterLine { text: "Must not send" })], at: AT, since: AT }))
+            assert o.due(AT).is_empty()
+
+            // 3. Persisted StopDurable writes stopped state + rotated epoch, and BeforePage.holds shows reconciled counts!
+            let stop_ok = o.stop_durable_board(CUT_BOARD, "Maintenance stop", AT)?
+            assert !stop_ok.notes.is_empty()
+            let bp = o.before_page()
+            assert bp.holds.len() == 1u64 && !bp.hold_dismissed
+            let hold_row = bp.holds[0].clone()
+            assert hold_row.board == CUT_BOARD && hold_row.stopped
+            assert hold_row.active_threads == 3u32 // captain + minion + card agent
+            assert hold_row.worktrees == 1u32 && hold_row.outbox == 1u32 && hold_row.prs == 1u32
+
+            // 4. Keep Paused dismisses banner while board remains paused.
+            let kp = o.act_all([user_ask("kp-1", .Crew(.FromBefore(.KeepPaused)))], AT)
+            assert kp.answers[0].is_ok()
+            assert o.before_page().hold_dismissed && o.before_page().holds.len() == 1u64
+            assert !o.is_durable_routing_board(CUT_BOARD)
+
+            // 5. Failed Rearm leaves hold active and returns error!
+            let rearm_fail = provide { RolledBackSave } {
+                o.act_all([user_ask("rm-fail", .Crew(.FromBefore(.RearmAllDurable)))], AT)
+            }
+            assert rearm_fail.answers[0].is_err()
+            assert !o.is_durable_routing_board(CUT_BOARD) && o.before_page().holds.len() == 1u64
+
+            // 6. Successful Rearm clears hold, reactivates board, and rotates owner_epoch.
+            let epoch_before_rearm = o.wf.owner_epoch
+            let rearm_ok = o.act_all([user_ask("rm-ok", .Crew(.FromBefore(.RearmAllDurable)))], AT)
+            assert rearm_ok.answers[0].is_ok()
+            assert o.wf.owner_epoch > epoch_before_rearm
+            assert o.is_durable_routing_board(CUT_BOARD) && o.before_page().holds.is_empty()
+
+            // 7. Seed open run, open gate, due entry, plus exit & proof receipts; then RollbackDurable!
+            let seed_wf = redact.CleanWorkflowBatch.of_reserved([
+                redact.clean_wf_run(redact.RawWorkflowRun {
+                    run_id: "rb-run-1", board_id: CUT_BOARD.text(), kind: "mission_wave", status: "running", epoch: o.wf.owner_epoch, created_at_ms: AT.ms, updated_at_ms: AT.ms
+                }, o.redactor)
+                redact.clean_wf_due(AT.ms + 500i64, 1u64, 777i64, "rb-run-1", o.wf.owner_epoch, o.redactor)
+                redact.clean_wf_exit(redact.RawWorkflowExit { id: 777i64, request_id: 777i64, exit_json: "{\"done\":true}", recorded_at_ms: AT.ms, epoch: o.wf.owner_epoch }, o.redactor)
+                redact.clean_wf_proof(redact.RawWorkflowProof { proof_id: "rb-proof-1", run_id: "rb-run-1", board_id: CUT_BOARD.text(), digest: "0123456789abcdef", status: "succeeded", recorded_at_ms: AT.ms, reserved: true }, o.redactor)
+            ])
+            let _ = o.act_all_with_workflows([], seed_wf, AT)
+            let _ = o.act_all([user_ask("open-g1", .Workflow(.OpenTrialGate {
+                board: CUT_BOARD, execution: "rb-run-1", generation: "g1", target: "t1", title: "Approve?", summary: "Summary", deadline_utc_ms: .None
+            }))], AT)
+            let epoch_before_rb = o.wf.owner_epoch
+            let rb_ans = o.rollback_durable_board(CUT_BOARD, AT)?
+            assert rb_ans.notes[0].contains("Schema 2")
+            assert o.wf.owner_epoch > epoch_before_rb
+            if o.boards.value.board(CUT_BOARD) is .Some(b) { assert !b.is_durable() && b.workflow_mode() == .Legacy } else { assert false }
+            // Open run & gate canceled, due cleared, receipts retained, AND About.schema stays 2!
+            let run_doc = Shared.with_mutex(held) { h => try h.wf_inspect("wf:run:rb-run-1") }? ?? ""
+            assert run_doc.contains("\"status\":\"canceled\"")
+            assert Shared.with_mutex(held) { h => try h.wf_keys("wf:due:") }?.is_empty()
+            assert Shared.with_mutex(held) { h => try h.wf_inspect("wf:exit:777") }?.is_some()
+            assert Shared.with_mutex(held) { h => try h.wf_inspect("wf:proof:rb-proof-1") }?.is_some()
+            assert o.open_gate_rows().is_empty()
+            assert Shared.with_mutex(held) { h => h.db_schema() } == store.DB_SCHEMA_DURABLE
+            assert Shared.with_mutex(held) { mut h => h.probe_schema1_open() } is .Err(.Newer)
+        }
+    } }
+}
