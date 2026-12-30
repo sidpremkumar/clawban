@@ -70,6 +70,23 @@ priv fn Owner.seat_requests(o: Owner, thread: base.TextId<base.of.Thread>) -> Ve
     []
 }
 
+/// How much of a question and its answer the captain hears.
+const QUESTION_HEARD: u64 = 300
+const ANSWER_HEARD: u64 = 600
+
+/// What the user answered in the chat of a mission's mate or the minion goes to the board's captain too, or it would ask them the same again.
+/// Only a question's: an approval isn't its business, and a secret nobody's. So one whose kind isn't known here isn't passed on either.
+fn Owner.pass_answer(mut o: Owner, thread: base.TextId<base.of.Thread>, request: str, said: str, at: base.Moment) needs { Rules, Saves } {
+    let .Some((board, seat)) = seat_of(o.boards.value, thread) else { return }
+    if seat == .Captain || said.is_empty() || seated(o.boards.value, board, .Captain).0.is_none() { return }
+    let .Some(asked) = o.seat_requests(thread).find({ r => r.id == request && r.kind == .Question }) else { return }
+    let who: str = if seat is .MissionMate(id) && the_mission(o.boards.value, id) is .Some(m) { "the mate of mission \"${base.noted(m.title)}\"" } else { "the board's ${seat.name()}" }
+    let (question, answer): (str, str) = (base.noted(o.redactor.clean(asked.text), QUESTION_HEARD), base.noted(o.redactor.clean(said), ANSWER_HEARD))
+    let text: str = "[Clawban] The user answered a question of $who: \"$question\" -> \"$answer\". Take it as said to you too: don't ask the user the same again, and there is nothing to pass on."
+    // The answer itself is there, whatever becomes of this.
+    let _ = (try o.act(data.Ask { change: "", by: .Clawban, command: .Crew(.Tell { board, seat: .Captain, card: .None, text, notes: [] }) }, at)).is_ok()
+}
+
 /// Has a coordinator, or an agent of T3's on a card, looked at when its chat says something else of waiting requests than the last look at
 /// it. A look may change nothing, as with a request that only one of the two counts or a thread that can't be read, so the same is no
 /// reason again for a while, however often the chat is read.

@@ -26,7 +26,7 @@ pub enum Wish {
     ChatEnded { board: base.Id<base.of.Board>, chat: str }
     Card { card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue> }
     CardEnded(base.Id<base.of.Card>)
-    Acted(data.Topic), PullActed { pull: str, act: data.PullAct }, Answering { thread: base.TextId<base.of.Thread>, request: str, went: bool }
+    Acted(data.Topic), PullActed { pull: str, act: data.PullAct }, Answering { thread: base.TextId<base.of.Thread>, request: str, went: bool, said: str = "" }
     SendEnded(u64), Noted(str)
     /// For `InPosts`: something couldn't be done outside.
     Failed(str), HeldBack
@@ -176,9 +176,10 @@ fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rul
         .CardEnded(card) => { o.end_card(card); .Done }
         .Acted(on) => { o.tell(o.answered(on)); o.tell([on.clone()]); .Done }
         .PullActed { pull, act } => { o.pull_acted(pull, act, at); .Done }
-        .Answering { thread, request, went } => {
+        .Answering { thread, request, went, said } => {
             if !went && o.hides(thread, request) { return .Not(outside.failed(.Refused, "That was answered a moment ago, so nothing was sent again. If the agent still asks in a minute, answer it then.")) }
             if went {
+                o.pass_answer(thread, request, said, at)
                 o.taken.push(Taken { thread: thread.clone(), request: request.clone(), at })
                 if seat_of(o.boards.value, thread) is .Some((board, _)) {
                     o.revision += 1
