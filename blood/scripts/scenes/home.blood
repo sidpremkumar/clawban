@@ -2,10 +2,10 @@
 namespace scenes
 
 /// What the Home menu picks.
-@derive(Copy, Eq) pub enum HomeState { CatchUp, Plan, Overnight, NoProjects, Offline, Cleared }
+@derive(Copy, Eq) pub enum HomeState { Triage, Plan, NoProjects, Offline, Cleared }
 
-priv const HOME_STATES: [(HomeState, str); 6] = [
-    (.CatchUp, "Three Hours Away"), (.Plan, "A Plan Without a Card"), (.Overnight, "A Choice Made Overnight"), (.NoProjects, "No Projects"), (.Offline, "No Engine"), (.Cleared, "Cleared"),
+priv const HOME_STATES: [(HomeState, str); 5] = [
+    (.Triage, "Needs You"), (.Plan, "A Plan Without a Card"), (.NoProjects, "No Projects"), (.Offline, "No Engine"), (.Cleared, "Cleared"),
 ]
 
 pub struct HomeScene { pub s: screens.home.Home, state: HomeState, has: samples.Flow }
@@ -13,15 +13,13 @@ pub struct HomeScene { pub s: screens.home.Home, state: HomeState, has: samples.
 fn HomeScene.new(state: HomeState) -> HomeScene {
     let on = HomeScene { s: screens.home.Home.new(ui.key("window").child("scene").child("home")), state, has: samples.flow() }
     match state {
-        .CatchUp | .Offline => ()
+        .Triage | .Offline => ()
         // One kind of item alone, so that it can be looked at.
-        .Plan => { on.leaves("mission-"); on.has.journal = data.JournalPage {}; on.has.inbox = []; for one in mut on.has.missions.missions[0].mission.default_records { one.value.status = .Dropped } }
-        .Overnight => { on.leaves("no-item"); on.has.journal = data.JournalPage {} }
+        .Plan => { on.leaves("mission-"); on.has.inbox = [] }
         .NoProjects => on.has = samples.Flow { boards: data.BoardsPage {}, needs: data.NeedsYouPage {}, journal: data.JournalPage {}, inbox: [], missions: data.MissionsPage {} }
-        .Cleared => { on.leaves("no-item"); on.has.journal = data.JournalPage {}; on.has.inbox = []; on.has.missions = data.MissionsPage {} }
+        .Cleared => { on.leaves("no-item"); on.has.inbox = []; on.has.missions = data.MissionsPage {} }
     }
     on.shows()
-    on.s.enter(screens.home.IDLE)
     if state == .Offline { on.s.apart = "The engine stopped." }
     on
 }
@@ -34,7 +32,7 @@ priv fn HomeScene.leaves(mut on: HomeScene, subject: str) {
 
 priv fn HomeScene.shows(mut on: HomeScene) {
     on.s.look(samples.FLOW_NOW)
-    for page in [data.Page.Boards(on.has.boards.clone()), .Own(.NeedsYou(on.has.needs.clone())), .Inbox(on.has.inbox.clone()), .Own(.Journal(on.has.journal.clone()))] { on.s.take(page) }
+    for page in [data.Page.Boards(on.has.boards.clone()), .Own(.NeedsYou(on.has.needs.clone())), .Inbox(on.has.inbox.clone())] { on.s.take(page) }
     on.s.take_missions(samples.beds_board(), on.has.missions)
 }
 
@@ -57,9 +55,6 @@ fn HomeScene.on(mut on: HomeScene, move what: screens.home.In, mut cmds: ui.Cmds
         let .Do { n, command, .. } = one else { continue }
         let done: str = match command { .Inbox(_) => "inbox-", .Mission(_) => "mission-", .Agent(_) => "card-", _ => "" }
         if done != "" { on.has.needs = data.NeedsYouPage.of([one.clone() for one in on.has.needs.items if !one.id.subject.starts_with(done)], samples.FLOW_NOW) }
-        if command is .Inbox(.ReviseDecision { item_id, .. }) { on.has.inbox.retain({ row => row.item.id != item_id }) }
-        if command is .Mission(.ReviseDefault { .. }) { on.has.missions = data.MissionsPage {} }
-        if command is .Journal(.MarkSeen { through_seq, .. }) { on.has.journal.seen.through_seq = through_seq; for row in mut on.has.journal.rows { row.is_seen = true } }
         let _ = on.s.went(n, .Done)
     }
     on.shows()

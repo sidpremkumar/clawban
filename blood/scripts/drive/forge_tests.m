@@ -143,8 +143,9 @@ static void moves(void) {
         uint64_t before_relayout = shell_avatar_frames();
         for (int i = 0; i < 10; i++) shell_slots_lay(window.contentView, &at, 1);
         see(shell_avatar_frames() == before_relayout && [one valueForKey:@"_link"] == initial_link, @"steady-size relayouts during ceremony do not stall or recreate CADisplayLink");
+        initial_link.paused = YES;
         ForgeFrames *link = [ForgeFrames new];
-        double now = CACurrentMediaTime(), took = 0;
+        double now = [[one valueForKey:@"_ceremonyBegan"] doubleValue], took = 0;
         while (!link.paused && took < 3.0) {
             took += 1.0 / 60.0;
             link.targetTimestamp = now += 1.0 / 60.0;

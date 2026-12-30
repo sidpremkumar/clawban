@@ -85,12 +85,7 @@ fn Window.tells_bar(mut w: Window, words: str) {
     }
     let pulls: Vec<data.Pull> = w.pulls.list.pulls()
     if !w.pulls.page.is_empty() && w.pulls.page[0].read_page() is .Some(page) && !pulls.any({ one => one.url == page.pull.url }) { pulls.push(page.pull.clone()) }
-    w.command.bar.known.caught_at = w.home.screen.caught_at
-    w.command.bar.known.away_since = w.home.screen.away_since
     w.command.bar.known.zone = w.cards.zone
-    if w.home.screen.journal.last_seq > w.command.bar.known.journal.last_seq || (w.command.bar.known.journal.rows.is_empty() && !w.home.screen.journal.rows.is_empty()) {
-        w.command.bar.known.journal = w.home.screen.journal.clone()
-    }
     w.command.bar.look(w.here(), extras, pulls, w.side.now)
 }
 
@@ -202,13 +197,6 @@ fn Mac.goes(mut a: Mac, place: screens.command.FlowPlace, mut cmds: ui.Cmds<Msg>
     }
     match place {
         .Home => { a.window.side.on = .Home; a.window.land_on(.Home) }
-        .CatchUp { range, board } => {
-            a.window.heads(.None)
-            a.window.side.on = .Home
-            let win: screens.home.CatchUpWindow = match range { .SinceLeft => .SinceLeft, .Last4h => .Last4h, .Today => .Today, .Yesterday => .Yesterday }
-            a.window.home.explicit_open = true
-            a.window.home.screen.open_catchup(win, board)
-        }
         .Work(.All) => { a.window.side.on = .Work; a.window.land_on(.Work) }
         .Work(.Mission { board, mission }) => a.window.shows_work(.Some(.Mission { board, mission }))
         .Project(id) => a.on_side(.Go(.Board(id)), mut cmds)
