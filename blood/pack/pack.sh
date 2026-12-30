@@ -76,7 +76,11 @@ if [ -z "$built" ]; then
     mkdir -p "$built"
     rm -rf "$source"
     mkdir "$source"
-    git -C "$root/.." archive HEAD blood | tar -x -C "$source"
+    # By way of a file: tar stops at the archive's end mark, and a git that still writes the zeros after it into a pipe ends with SIGPIPE, now and then
+    # and without a word.
+    git -C "$root/.." archive -o "$work/source.tar" HEAD blood
+    tar -xf "$work/source.tar" -C "$source"
+    rm "$work/source.tar"
     line='pub const BUILD: str = "dev"'
     [ "$(grep -cxF "$line" "$source/blood/data/engine.blood")" = 1 ] || die "data/engine.blood has no line for the build"
     sed -i '' "s/^$line\$/pub const BUILD: str = \"$version ($build)\"/" "$source/blood/data/engine.blood"
