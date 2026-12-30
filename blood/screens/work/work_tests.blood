@@ -363,6 +363,21 @@ test "a check that nobody ran says so, and only one that was looked at failed" {
     a.s.opens(.Card(samples.id(30)))
     let words = a.says()
     assert words.contains("Checks of pull request #12") && words.contains("passed")
+    // Failed closing check with timed_out == .Some(true) maps to Proof.TimedOut ("timed out"), not Proof.Failed ("failed").
+    let m = seated()
+    let ms = samples.flow().missions
+    ms.missions[0].mission.phase = .Checks
+    ms.missions[0].mission.checks = [
+        json.keep(data.Check { kind: .Bugs, state: .Failed, summary: "No report in 20m", timed_out: .Some(true) })
+        json.keep(data.Check { kind: .Performance, state: .Failed, summary: "Found regression" })
+    ]
+    m.s.take(.Missions(samples.beds_board()), .Missions(ms), 1)
+    m.s.opens(beds())
+    m.s.tab = .Result
+    m.s.relist()
+    let mwords = m.says()
+    assert mwords.contains("Closing check: bugs") && mwords.contains("timed out")
+    assert mwords.contains("Closing check: performance") && mwords.contains("failed")
 }
 
 test "the changes are the pull request's files, or why they can't be read" {

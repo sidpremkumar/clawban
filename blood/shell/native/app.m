@@ -230,7 +230,17 @@ static uint64_t g_display_asked;
 
 // The Mac, its display or the user's session goes to sleep or comes back. The loop looks around each time:
 // macOS may say that the Mac woke while the display is still off, and only the notification after it finds the window seen again.
-static void sleeps_or_wakes(void) {
+// Bit 1 = OS sleep/wake, bit 2 = system clock changed (`NSSystemClockDidChangeNotification`).
+static uint64_t g_system_wake;
+
+uint64_t shell_system_wake_kind(void) {
+    uint64_t kind = g_system_wake;
+    g_system_wake = 0;
+    return kind;
+}
+
+static void sleeps_or_wakes(bool woke) {
+    if (woke) g_system_wake |= 1;
     g_display_asked = 0;
     shell_wake();
 }
@@ -386,10 +396,16 @@ void shell_start(void) {
     NSNotificationCenter *ws = NSWorkspace.sharedWorkspace.notificationCenter;
     for (NSNotificationName name in @[
         NSWorkspaceWillSleepNotification, NSWorkspaceSessionDidResignActiveNotification, NSWorkspaceScreensDidSleepNotification,
+    ]) {
+        [ws addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; sleeps_or_wakes(false); }];
+    }
+    for (NSNotificationName name in @[
         NSWorkspaceDidWakeNotification, NSWorkspaceSessionDidBecomeActiveNotification, NSWorkspaceScreensDidWakeNotification,
     ]) {
-        [ws addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; sleeps_or_wakes(); }];
+        [ws addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; sleeps_or_wakes(true); }];
     }
+    [NSNotificationCenter.defaultCenter addObserverForName:NSSystemClockDidChangeNotification
+        object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; g_system_wake |= 2; shell_wake(); }];
     read_system();
     shell_drain();
 }

@@ -190,13 +190,13 @@ priv fn clean_short_token(raw: str, max_len: u64, fallback: str, redactor: keys.
 
 priv fn clean_wf_status(raw: str) -> str {
     match std.text.lower(raw.trim()) {
-        "pending" | "running" | "waiting" | "completed" | "failed" | "canceled" | "suspended" | "open" | "resolved" | "passed" | "rejected" => std.text.lower(raw.trim())
+        "pending" | "running" | "waiting" | "completed" | "failed" | "canceled" | "suspended" | "open" | "resolved" | "approved" | "timed_out" | "passed" | "rejected" => std.text.lower(raw.trim())
         _ => "pending"
     }
 }
 
-priv fn is_terminal_status(status: str) -> bool {
-    status == "completed" || status == "failed" || status == "canceled" || status == "resolved"
+pub fn is_terminal_status(status: str) -> bool {
+    status == "completed" || status == "failed" || status == "canceled" || status == "resolved" || status == "approved" || status == "rejected" || status == "timed_out"
 }
 
 // ============================================================================
@@ -258,6 +258,14 @@ pub struct RawWorkflowGate {
     pub status: str
     pub created_at_ms: i64
     pub resolved_at_ms: Option<i64> = .None
+    pub generation: Option<str> = .None
+    pub target: Option<str> = .None
+    pub title: Option<str> = .None
+    pub summary: Option<str> = .None
+    pub deadline_utc_ms: Option<i64> = .None
+    pub receipt_id: Option<str> = .None
+    pub successor_id: Option<str> = .None
+    pub resolved_change_id: Option<str> = .None
     pub reserved: bool = false
 }
 
@@ -341,14 +349,22 @@ pub struct RawWorkflowProof {
     epoch: u64
 }
 
-@derive(std.Json, Eq) priv struct CleanGateDoc {
-    gate_id: str
-    run_id: str
-    board_id: str
-    kind: str
-    status: str
-    created_at_ms: i64
-    @std.Json(omit_empty: true) resolved_at_ms: Option<i64> = .None
+@derive(std.Json, Eq) pub struct CleanGateDoc {
+    pub gate_id: str
+    pub run_id: str
+    pub board_id: str
+    pub kind: str
+    pub status: str
+    pub created_at_ms: i64
+    @std.Json(omit_empty: true) pub resolved_at_ms: Option<i64> = .None
+    @std.Json(omit_empty: true) pub generation: Option<str> = .None
+    @std.Json(omit_empty: true) pub target: Option<str> = .None
+    @std.Json(omit_empty: true) pub title: Option<str> = .None
+    @std.Json(omit_empty: true) pub summary: Option<str> = .None
+    @std.Json(omit_empty: true) pub deadline_utc_ms: Option<i64> = .None
+    @std.Json(omit_empty: true) pub receipt_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub successor_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub resolved_change_id: Option<str> = .None
 }
 
 @derive(std.Json, Eq) priv struct CleanOpDoc {
@@ -514,6 +530,14 @@ pub fn clean_wf_gate(raw: RawWorkflowGate, redactor: keys.Redactor) -> CleanWork
         status
         created_at_ms: raw.created_at_ms
         resolved_at_ms: raw.resolved_at_ms
+        generation: raw.generation.clone().map({ move v => clean_short_token(v, 64u64, "g1", redactor) })
+        target: raw.target.clone().map({ move v => clean_short_token(v, 128u64, "target", redactor) })
+        title: raw.title.clone().map({ move v => base.first_chars(strip_secrets_and_pii(v, redactor), 200u64) })
+        summary: raw.summary.clone().map({ move v => base.first_chars(strip_secrets_and_pii(v, redactor), 500u64) })
+        deadline_utc_ms: raw.deadline_utc_ms
+        receipt_id: raw.receipt_id.clone().map({ move v => clean_short_token(v, 64u64, "", redactor) })
+        successor_id: raw.successor_id.clone().map({ move v => clean_short_token(v, 64u64, "", redactor) })
+        resolved_change_id: raw.resolved_change_id.clone().map({ move v => clean_short_token(v, 128u64, "", redactor) })
     }
     CleanWorkflowRecord {
         key

@@ -242,11 +242,22 @@ pub fn Mission.is_reviewed(m: Mission) -> bool {
     m.review is .Some(review) && (m.plan_revision.is_none() || review.value.plan_revision == m.plan_revision)
 }
 
-/// A review blocks its plan. Until there is another one, it can only be mended.
-pub fn Mission.is_blocked(m: Mission) -> bool { m.phase == .Approve && m.review is .Some(review) && review.value.effective() == .Blocked }
+/// The verdict that counts for the plan as it is. One of an earlier plan only does while it blocks.
+pub fn Mission.counted_verdict(m: Mission) -> Option<Verdict> {
+    let .Some(review) = m.review else { return .None }
+    let verdict: Verdict = review.value.effective()
+    if m.is_reviewed() || verdict == .Blocked { .Some(verdict) } else { .None }
+}
 
-/// Why the user can't approve its plan now, or "". `needs_review`: the board has a minion, and the user didn't say to go on without its word. Nobody goes
-/// ahead of one that blocks. What asks the user for it and what does it both go by this.
+/// A review blocks its plan. Until there is another one, it can only be mended.
+pub fn Mission.is_blocked(m: Mission) -> bool { m.phase == .Approve && m.counted_verdict() == .Some(.Blocked) }
+
+/// A review asked for changes on the current plan revision.
+pub fn Mission.needs_work(m: Mission) -> bool { m.phase == .Approve && m.counted_verdict() == .Some(.NeedsWork) }
+
+/// Why the user can't approve its plan, or "". `needs_review`: the board has a minion, and the user didn't pass `skip_review`.
+/// Nobody goes ahead of a review that blocks; `NeedsWork` suppresses Home/Bridge/Dock `.Approve` and demotes Approve via `mission_attention_gate`,
+/// while still permitting explicit user override ("Approve anyway") on the mission panel.
 pub fn Mission.approval_problem(m: Mission, needs_review: bool) -> str {
     if m.phase != .Approve || m.stages.is_empty() { return "There is no plan to approve." }
     if m.is_blocked() { return "The review blocked this plan. It has to be revised first." }

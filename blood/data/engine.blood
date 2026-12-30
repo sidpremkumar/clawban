@@ -132,8 +132,8 @@ pub const REX_BUNDLE: str = "com.superlogical.rex"
 /// `Gone`: what it was about isn't there any more. `HasForks`: a worktree stays, since other clones were made from it. `GrafanaUnset`: it has no
 /// address, or no token for that one. `NoGh`: `gh` isn't installed, and `GhSignedOut`: nobody is signed in with it. `Held`: another Clawban has the data
 /// folder. `Away`: iCloud hasn't brought a file to this Mac yet, so what is in it isn't known.
-@derive(Copy, Eq, Show) pub enum RefusedKind { Other, Gone, HasForks, GrafanaUnset, NoGh, GhSignedOut, Held, Away }
-pub const KINDS: [RefusedKind; 8] = [.Other, .Gone, .HasForks, .GrafanaUnset, .NoGh, .GhSignedOut, .Held, .Away]
+@derive(Copy, Eq, Show) pub enum RefusedKind { Other, Gone, HasForks, GrafanaUnset, NoGh, GhSignedOut, Held, Away, Stale }
+pub const KINDS: [RefusedKind; 9] = [.Other, .Gone, .HasForks, .GrafanaUnset, .NoGh, .GhSignedOut, .Held, .Away, .Stale]
 /// Its bare name: `"$kind"` has the enum's before it.
 priv fn RefusedKind.word(kind: RefusedKind) -> str { "$kind".replace("RefusedKind.", "") }
 impl std.Json for RefusedKind {
@@ -200,6 +200,8 @@ pub fn of_boards<T>(pick: |Workspace| -> T) -> Option<T> needs { Boards } fails 
     News { engine: str, after: u64, wait_ms: u64 }
     /// The chat threads currently open and visible in the app, so the engine watches them live and stops when none are open. Only the app sends it.
     WatchChats { threads: Vec<base.TextId<base.of.Thread>> }
+    /// Forwarded OS sleep/wake or system clock change from macOS AppKit into `Hub.bell`. Only the app sends it.
+    Wake { woke: bool, clock_changed: bool }
     /// The MCP server refused somebody a tool. It is only written down.
     Denied(Denial), Workshop(WorkshopCall), Memory(MemoryCall)
 }

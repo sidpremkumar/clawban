@@ -185,7 +185,8 @@ fn draw_checks(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme
     let m: view data.Mission = row.mission
     let by: Option<data.RunBy> = if m.checks.len() > 0 { m.checks[0].value.by } else { .None }
     let runner = by ?? (if s.board is .Some(page) && page.board.minion.is_some() { data.RunBy.Minion } else { .Mate })
-    let failed = m.checks.any({ c => c.value.state == .Failed })
+    let any_timed_out = m.checks.any({ c => c.value.state == .Failed && c.value.timed_out == .Some(true) })
+    let any_hard_failed = m.checks.any({ c => c.value.state == .Failed && c.value.timed_out != .Some(true) })
     boxed(mut v, "checks", "Closing checks of ${m.title}", .None, t) { mut v =>
         let run = "Run by the ${runner_name(runner)}"
         kit.flow(mut v, "heading", s.inside(), 6.0, [v.measure_text("Closing checks", t.font(.Title)) + 1.0, v.measure_text(run, t.font(.Meta)) + 1.0], { mut v, i =>
@@ -195,7 +196,7 @@ fn draw_checks(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme
             let found: Option<data.Check> = .None
             for c in m.checks { if c.value.kind == kind { found = .Some(c.value.clone()) } }
             let check = found ?? data.Check { kind }
-            let (is, tone) = check_words(check.state)
+            let (is, tone) = check_words_of(check)
             v.col(name, ui.Box { gap: 3.0 }) { mut v =>
                 v.describe(0, "$name: $is")
                 let by = if check.state is .Passed | .Failed && check.by is .Some(by) { "by the ${runner_name(by)}" } else { "" }
@@ -217,7 +218,9 @@ fn draw_checks(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme
             let busy = s.own_at(m.id) is .Some(i) && s.own[i].waits == .Some(.FinishAnyway)
             kit.button(mut v, "finish", "Finish anyway", kit.ButtonLook { busy, disabled: !busy && !s.may(m.id, .FinishAnyway) }, t, .Ask { mission: m.id, act: .FinishAnyway, from })
         }
-        small(mut v, "foot", if failed { "A check failed: the mate proposes fixes as new cards. When their PRs have merged, run the checks again." } else { "Done when both pass. Checks never open or merge anything." }, .TextFaint, t)
+        small(mut v, "foot", if any_hard_failed { "A check failed: the mate proposes fixes as new cards. When their PRs have merged, run the checks again." }
+            else if any_timed_out { "A closing check timed out before reporting. Run checks again to start a fresh sweep round." }
+            else { "Done when both pass. Checks never open or merge anything." }, .TextFaint, t)
     }
 }
 

@@ -33,7 +33,7 @@ test "a plan asks for nothing while the minion reviews it or once the review blo
     let b: u64 = w.boards.find_index({ one => one.value.id == n<base.of.Board>(GARDEN) }) ?? 0
     let cases: Vec<(str, bool, Option<data.Review>, bool)> = [
         ("nobody reviews", false, .None, true), ("it is being reviewed", true, .None, false), ("only the plan before it was", true, .Some(plan_review(.Pass, 1)), false)
-        ("passed", true, .Some(plan_review(.Pass, 2)), true), ("with wishes", true, .Some(plan_review(.NeedsWork, 2)), true), ("blocked", true, .Some(plan_review(.Blocked, 2)), false)
+        ("passed", true, .Some(plan_review(.Pass, 2)), true), ("with wishes", true, .Some(plan_review(.NeedsWork, 2)), false), ("blocked", true, .Some(plan_review(.Blocked, 2)), false)
         ("blocked by the mate", false, .Some(plan_review(.Blocked, 2)), false)
     ]
     for (name, has_minion, review, asks) in cases {
@@ -187,6 +187,62 @@ test "hundreds of review pull requests across multiple boards stay indexed and r
     let page: data.NeedsYouPage = waiting_now(w, [], pulls)
     // PR #5 is hidden on House and acme/noisy#999 is in a hidden repo, leaving 249 unique reviews on House.
     assert page.total == 249 && page.on(n<base.of.Board>(HOUSE)) == 249 && page.unlinked_reviews == 0 && page.is_sound()
+}
+
+test "mission attention-gate matrix: in_review and working NeedsWork/Blocked emit 0 prompts; stopped emits SendBack (never Approve)" {
+    let w: data.Workspace = world()
+    let garden: str = n<base.of.Board>(GARDEN).text()
+    let b: u64 = w.boards.find_index({ one => one.value.id == n<base.of.Board>(GARDEN) }) ?? 0
+    w.boards[b].value.minion = .Some(json.keep(data.Coordinator { started_at: NOW, thread_id: base.TextId<base.of.Thread> { text: "min" } }))
+
+    // 1. in_review: 0 prompts regardless of lead state.
+    let m_rev = planned(.Approve, 2)
+    m_rev.value.review = .None
+    w.missions.insert(garden.clone(), [m_rev.clone()])
+    for lead in [data.Lead.Works, .Starting, .Unknown, .Rests, .Asks, .Broken, .Nobody] {
+        assert m_rev.value.plan_attention(true, lead) == .InReview
+        assert waiting_now(w, [], []).total == 0
+    }
+
+    // 2. NeedsWork: working/starting/unknown -> MateRevising (0 prompts); stopped -> SendBack(blocked: false) (never Approve).
+    let m_nw = planned(.Approve, 2)
+    m_nw.value.review = .Some(json.keep(plan_review(.NeedsWork, 2)))
+    w.missions.insert(garden.clone(), [m_nw.clone()])
+    assert waiting_now(w, [], []).total == 0
+    for lead in [data.Lead.Works, .Starting, .Unknown] {
+        assert m_nw.value.plan_attention(true, lead) == .MateRevising { blocked: false }
+        assert !m_nw.value.waits_to_go_back(lead)
+    }
+    for lead in [data.Lead.Rests, .Asks, .Broken, .Nobody] {
+        assert m_nw.value.plan_attention(true, lead) == .SendBack { blocked: false }
+        assert m_nw.value.waits_to_go_back(lead)
+    }
+    let nw_paused = data.BridgeRow { blocking: true, board: n<base.of.Board>(GARDEN), board_name: "Garden", what: .SendBack { mission: m_nw.value.id, title: m_nw.value.title.clone(), revision: 2, blocked: false } }
+    let nw_page = waiting_now(w, [nw_paused], [])
+    assert nw_page.total == 1 && nw_page.items[0].verb == .Unblock && nw_page.items[0].what is .SendBack { blocked: false, .. }
+
+    // 3. Blocked: working -> MateRevising (0 prompts); stopped -> SendBack(blocked: true) (never Approve).
+    let m_blk = planned(.Approve, 2)
+    m_blk.value.review = .Some(json.keep(plan_review(.Blocked, 2)))
+    w.missions.insert(garden.clone(), [m_blk.clone()])
+    assert waiting_now(w, [], []).total == 0
+    for lead in [data.Lead.Works, .Starting, .Unknown] {
+        assert m_blk.value.plan_attention(true, lead) == .MateRevising { blocked: true }
+    }
+    for lead in [data.Lead.Rests, .Asks, .Broken, .Nobody] {
+        assert m_blk.value.plan_attention(true, lead) == .SendBack { blocked: true }
+    }
+    let blk_paused = data.BridgeRow { blocking: true, board: n<base.of.Board>(GARDEN), board_name: "Garden", what: .SendBack { mission: m_blk.value.id, title: m_blk.value.title.clone(), revision: 2, blocked: true } }
+    let blk_page = waiting_now(w, [blk_paused], [])
+    assert blk_page.total == 1 && blk_page.items[0].verb == .Unblock && blk_page.items[0].what is .SendBack { blocked: true, .. }
+
+    // 4. Pass: emits primary Approve across all surfaces.
+    let m_pass = planned(.Approve, 2)
+    m_pass.value.review = .Some(json.keep(plan_review(.Pass, 2)))
+    w.missions.insert(garden.clone(), [m_pass.clone()])
+    assert m_pass.value.plan_attention(true, .Rests) == .Approve
+    let pass_page = waiting_now(w, [], [])
+    assert pass_page.total == 1 && pass_page.items[0].verb == .Approve && pass_page.items[0].what is .Approve { .. }
 }
 
 test "a waiting mission mate, captain or minion ranks at the top of NeedsYou with per-request ids" {

@@ -33,7 +33,8 @@ test "a plan is approved or sent back, a Continue goes, and finished work is mar
     let r = rig([])
     r.needs([plan(), go_on(), finished(5, "Weed the path", .Look), finished(7, "Paint the hull", .Review)])
     r.press("Approve plan")
-    r.press("Approve plan")
+    // In-flight primary button switches to disabled "Confirming…" and ignores a second press.
+    r.press(screens.sent.CONFIRMING.replace("…", "???"))
     assert r.sent() == [(.Mission(.Approve { mission: id(61), plan_revision: .Some(2), skip_review: false }), false)]
     r.press("Keep planning")
     // The first press still waits for the engine.
@@ -51,6 +52,36 @@ test "a blocked plan that nobody mends stands here too, says so, and is sent bac
     assert r.in_order(["To settle, 1", "Repaint the pier", "The review blocked this plan", "Send it back to be mended."]) && r.a.s.waiting() == 1
     r.press("Send it back")
     assert r.sent() == [(.Mission(.SendBack { mission: id(61), plan_revision: .Some(2), note: .None }), false)]
+}
+
+test "a stopped NeedsWork plan shows Keep planning and NEEDS_WORK_HELP instead of blocked copy" {
+    let r = rig([])
+    r.needs([need(1, "needswork:m-1", .Unblock, .SendBack { mission: id(61), title: "Repaint the pier", revision: 2, blocked: false })])
+    assert r.says().contains(data.PLAN_NEEDS_WORK) && r.says().contains(data.NEEDS_WORK_HELP) && r.says().contains(data.KEEP_PLANNING)
+    assert !r.says().contains(data.BLOCKED_HELP) && !r.says().contains("Approve")
+}
+
+test "Inbox renders DurableDeferred Gate with summary, Confirming in-flight button, no Open Card, and Refresh on stale refusal" {
+    let r = rig([])
+    let gate = data.AttentionGate { board: id(1), execution: "exec-ib", kind: .TrialDecision, generation: "g1", target: "gate-1" }
+    r.needs([need(1, "gate:${gate.gate_id()}", .Decide, .Gate { gate: gate.clone(), title: "Ship S3 rollout?", summary: "Confirm trial gate in Inbox" })])
+    assert r.says().contains("Ship S3 rollout?") && r.says().contains("Confirm trial gate in Inbox") && r.says().contains("Approve") && r.says().contains("Reject")
+    assert !r.says().contains("Open Card")
+    let _ = std.mem.replace(mut r.a.s.outs, [])
+    r.press("Approve")
+    let outs = std.mem.replace(mut r.a.s.outs, [])
+    let found_n: Option<u64> = .None
+    for o in outs {
+        if o is .Do { n, command, .. } && command == .Workflow(.ResolveGate { gate: gate.clone(), approved: true, note: .None }) {
+            found_n = .Some(n)
+        }
+    }
+    let .Some(n) = found_n else { std.test.assert_eq("outs", outs.len(), 999); return }
+    assert r.says().contains(screens.sent.CONFIRMING.replace("…", "???"))
+    let handled = r.a.s.went(n, .Refused(data.Refused { why: "stale", kind: .Stale }))
+    r.settle()
+    assert handled && r.a.s.outs.any({ o => o is .Refresh })
+    assert r.says().contains(screens.sent.STALE_COPY.replace("…", "???"))
 }
 
 test "a mission's question is answered in place, and what only its own place settles leads there" {

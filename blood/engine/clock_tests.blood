@@ -1,0 +1,71 @@
+/// Split monotonic vs UTC clock & OS sleep/wake tests for S3 trial workflows.
+/// Proves wall-clock forward jumps, rollbacks, overnight sleep wakes, and 0 idle workflow writes.
+namespace engine
+
+test "wall-clock forward jump, rollback, overnight sleep wake, and zero idle workflow writes" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        let o: Owner = opened("clock-eng")?
+        o.wf.trial_enabled = true
+        o.boards.value.boards[0].value.workflow = .Some(json.keep(data.BoardWorkflowConfig { mode: .Durable, authority: .Active, epoch: 1u64 }))
+        seat_somebody(mut o)
+
+        let t0 = workflows.ClockReading { mono_ms: 10_000i64, utc_ms: AT.ms }
+        // Idle engine: no pending workflow letters or gates -> next_workflow_wait_ms is .None (indefinite FOREVER poll) and 0 wf writes.
+        assert o.next_workflow_wait_ms(t0).is_none()
+        assert o.due_workflow_letters(t0).is_empty()
+        o.expire_trial_gates(base.Moment { ms: t0.utc_ms })
+        assert o.wf.wf_writes == 0u64
+
+        // Enqueue a trial letter and fail it once so it enters 30s monotonic/sleep-aware backoff.
+        let _ = o.act(asking("c-1", "tell clock-check"), base.Moment { ms: t0.utc_ms })?
+        let dispatched = o.due_workflow_letters(t0)
+        assert dispatched.len() == 1
+        let lid = dispatched[0].msg.id.clone()
+        let _ = o.workflow_letter_done_by_id(lid, .Failed { why: "net glitch" }, t0)
+        let writes_after_fail = o.wf.wf_writes
+        assert o.next_workflow_wait_ms(t0) == .Some(30_000u64)
+
+        // 1. Wall-clock forward jump (+4h) with only +1s monotonic elapsed: backoff must NOT fire early and 0 writes happen.
+        let jump_fwd = workflows.ClockReading { mono_ms: t0.mono_ms + 1_000i64, utc_ms: t0.utc_ms + 14_400_000i64 }
+        o.on_system_wake(data.SystemWake { woke: false, clock_changed: true }, jump_fwd)
+        assert o.due_workflow_letters(jump_fwd).is_empty()
+        assert o.wf.wf_writes == writes_after_fail
+
+        // 2. Wall-clock rollback (-2h) with +30s monotonic elapsed: monotonic retry fires on schedule!
+        let jump_back = workflows.ClockReading { mono_ms: t0.mono_ms + 30_000i64, utc_ms: t0.utc_ms - 7_200_000i64 }
+        let retry_jobs = o.due_workflow_letters(jump_back)
+        assert retry_jobs.len() == 1 && retry_jobs[0].msg.id == lid && retry_jobs[0].msg.may_be_there
+        // Fail again (60s sleep-aware backoff).
+        let _ = o.workflow_letter_done_by_id(lid, .Failed { why: "still down" }, jump_back)
+        assert o.next_workflow_wait_ms(jump_back) == .Some(60_000u64)
+
+        // 3. Overnight sleep (8 hours): monotonic barely moved (+500ms) while UTC advanced +8h and OS emitted wake signal.
+        let after_sleep = workflows.ClockReading { mono_ms: jump_back.mono_ms + 500i64, utc_ms: jump_back.utc_ms + 28_800_000i64 }
+        o.on_system_wake(data.SystemWake { woke: true, clock_changed: false }, after_sleep)
+        assert o.wf.os_wakes_handled == 2u64
+        // Sleep-aware deadline reconciled on genuine OS wake -> due immediately (0ms wait)!
+        assert o.next_workflow_wait_ms(after_sleep) == .Some(0u64)
+        let after_wake_jobs = o.due_workflow_letters(after_sleep)
+        assert after_wake_jobs.len() == 1 && after_wake_jobs[0].msg.id == lid
+        let _ = o.workflow_letter_done_by_id(lid, .Arrived, after_sleep)
+
+        // 4. UTC gate deadline expires on wall-clock forward jump, immune to rollback.
+        let gate_at = base.Moment { ms: AT.ms }
+        let _ = o.act_workflow(data.Ask {
+            change: "open-g-clk", by: .User, origin: .UiGesture
+            command: .Workflow(.OpenTrialGate {
+                board: HOME, execution: "exec-clk", generation: "g1", target: "t1"
+                title: "Deadline gate", summary: "Expires at +1h", deadline_utc_ms: .Some(AT.ms + 3_600_000i64)
+            })
+        }, .Some(.App), false, gate_at)?
+        // Wall rollback: still open, 0 writes.
+        let w_before = o.wf.wf_writes
+        o.expire_trial_gates(base.Moment { ms: AT.ms - 600_000i64 })
+        assert o.open_gate_rows().len() == 1 && o.wf.wf_writes == w_before
+        // Wall jump past +1h deadline: expires first-writer-wins!
+        o.expire_trial_gates(base.Moment { ms: AT.ms + 3_600_001i64 })
+        assert o.open_gate_rows().is_empty()
+        // Once all workflow letters & gates are terminal: next_workflow_wait_ms returns .None (FOREVER poll, 0 idle writes).
+        assert o.next_workflow_wait_ms(workflows.ClockReading { mono_ms: after_sleep.mono_ms + 1_000i64, utc_ms: AT.ms + 3_600_001i64 }).is_none()
+    }
+}

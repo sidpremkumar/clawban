@@ -8,7 +8,7 @@ priv fn bridge(w: data.Workspace) -> str {
     let .Some(.Bridge(rows)) = page_for(w, .Bridge, now().seen) else { return "NO PAGE" }
     let lines: Vec<str> = []
     for row in rows {
-        let what: str = match row.what { .Card { row: card, .. } => card.title.clone(), .Inbox(item) => item.summary.clone(), .Question { question, .. } => question.question.clone(), .Seat { title, .. } => "seat $title", .Continue { .. } => "continue", .Approve { title, .. } => "approve $title", .SendBack { title, .. } => "blocked $title", .Rerun { title, .. } => "rerun $title", .Review { title, .. } => "review $title" }
+        let what: str = match row.what { .Card { row: card, .. } => card.title.clone(), .Inbox(item) => item.summary.clone(), .Question { question, .. } => question.question.clone(), .Seat { title, .. } => "seat $title", .Continue { .. } => "continue", .Approve { title, .. } => "approve $title", .SendBack { title, .. } => "blocked $title", .Rerun { title, .. } => "rerun $title", .Review { title, .. } => "review $title", .Gate { title, .. } => "gate $title" }
         lines.push(if row.blocking { "$what!" } else { what })
     }
     std.text.join(lines, ",")

@@ -396,6 +396,15 @@ test "a folded mission keeps what it waits for in reach, and says what goes on" 
     assert r.shows("1 PR waits")
     r.press("1 PR waits")
     assert !r.a.s.folded && r.shows("S1 #12 Count the ropes")
+    // A folded NeedsWork mission whose mate stopped shows Keep planning + NEEDS_WORK_HELP (not blocked copy).
+    r.press("Light the pier")
+    r.page.missions[0].mission.review = .Some(json.keep(data.Review { by: .Minion, plan_revision: r.page.missions[0].mission.plan_revision, summary: "Tighten error path", verdict: .NeedsWork }))
+    r.page.missions[0].verdict = .Some(.NeedsWork)
+    r.page.missions[0].next = [.SendBack, .ApproveAnyway]
+    r.board.seats = [data.SeatRow { seat: .Captain, status: .Some(.Idle) }]
+    r.a.s.folded = true
+    r.news()
+    assert r.shows(data.KEEP_PLANNING) && r.shows(data.NEEDS_WORK_HELP) && !r.shows(data.SEND_BACK) && !r.shows(data.BLOCKED_HELP)
 }
 
 test "a mission's coordinator is asked for its canvas once, and one that is there opens" {
@@ -789,4 +798,24 @@ test "the wheel over the field for an answer moves the missions" {
     r.input(.Wheel { x: q.x + 20.0, y: q.y + 10.0, dy: -8.0 })
     std.test.assert_eq("and back", r.a.s.list.offset(), was)
     assert r.a.s.own[0].asked[0].words.value == "" && r.outs() == ""
+}
+
+test "NeedsWork plan keeps Keep planning primary and demotes Approve out of primary CTA, and timed-out checks show TIMED OUT" {
+    let r = planned()
+    r.page.missions[0].verdict = .Some(.NeedsWork)
+    r.page.missions[0].next = [.SendBack, .ApproveAnyway, .MarkDone]
+    r.page.missions[0].mission.review = .Some(json.keep(data.Review { by: .Minion, plan_revision: .Some(1), summary: "Fix stage 2", verdict: .NeedsWork }))
+    r.news()
+    assert r.shows("Keep planning") && r.shows("Approve anyway (") && r.shows(data.PLAN_NEEDS_WORK)
+
+    // Timed-out check shows TIMED OUT badge and rerun footer instead of FAIL / proposes fixes as new cards.
+    r.page.missions[0].mission.phase = .Checks
+    r.page.missions[0].next = [.Rerun, .FinishAnyway]
+    r.page.missions[0].mission.check_requested_at = .Some(base.Moment { ms: 1 })
+    r.page.missions[0].mission.checks = [
+        json.keep(data.Check { kind: .Performance, state: .Passed, summary: "ok" })
+        json.keep(data.Check { kind: .Bugs, state: .Failed, timed_out: .Some(true), summary: "Timed out after 20 minutes." })
+    ]
+    r.news()
+    assert r.shows("TIMED OUT") && r.shows("timed out before reporting") && !r.shows("proposes fixes as new cards")
 }

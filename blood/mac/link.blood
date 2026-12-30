@@ -39,6 +39,7 @@ priv enum Order {
     /// How a wish of the engine's went.
     Answer { number: u64, granted: bool, why: str }
     Memory { n: u64, call: data.MemoryCall }
+    Wake { woke: bool, clock_changed: bool }
 }
 
 pub linear struct Link {
@@ -99,6 +100,8 @@ pub shareable service ForApp {
     fn memory(call: data.MemoryCall) fails { data.Refused, data.Gone };
     /// Tells the engine which chat threads are currently open and visible, so it watches them live and rests when none are open.
     fn watch_chats(threads: Vec<base.TextId<base.of.Thread>>) -> bool;
+    /// Forwards OS sleep/wake and system clock-change wakes to `clawban-engine` (`Call.Wake` -> `Hub.bell`).
+    fn wake(woke: bool, clock_changed: bool);
 }
 
 pub bundle Threads = { Copies, data.Engine, data.EngineHost, ForApp, shell.Waker, std.sys.Clock }
@@ -134,6 +137,9 @@ pub fn Link.act(l: Link, n: u64, command: data.Command, hides: bool = false, ori
 
 /// How the wish `number` went. Nothing else that is under way holds it up for long.
 pub fn Link.answer(l: Link, number: u64, granted: bool, why: str) { let _ = l.orders.send(.Answer { number, granted, why: why.clone() }) }
+
+/// Forwards an OS sleep/wake or system clock-change signal to the engine.
+pub fn Link.wake(l: Link, wake: data.SystemWake) { let _ = l.orders.send(.Wake { woke: wake.woke, clock_changed: wake.clock_changed }) }
 
 fn Link.file(l: Link, move need: FileNeed) {
     // Nothing waits for it, so it is heard even while each thread stands at a file.
@@ -625,6 +631,10 @@ priv fn run_order(move order: Order, came: std.sync.Channel<Came>) needs { Copie
         .Ask { n, ask, hides } => (n, ask, hides)
         .Answer { number, granted, why } => {
             ForApp.answer(number, granted, why)
+            return
+        }
+        .Wake { woke, clock_changed } => {
+            ForApp.wake(woke, clock_changed)
             return
         }
         .Memory { n, call } => {

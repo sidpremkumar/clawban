@@ -11,9 +11,15 @@ priv fn presses(m: data.Mission, site: Site, next: Option<Next>) -> Vec<data.Pre
         .Proposed => { return [.Plan, .Decline] }
         .Approve => {
             let may: bool = (try check_approval(m, site.board, false)).is_ok()
-            if may { out.push(.Approve) }
-            out.push(.SendBack)
-            if !may && (try check_approval(m, site.board, true)).is_ok() { out.push(.ApproveAnyway) }
+            let non_pass: bool = m.counted_verdict() is .Some(v) && v != .Pass
+            if may && !non_pass {
+                out.push(.Approve)
+                out.push(.SendBack)
+            } else {
+                out.push(.SendBack)
+                if !may && (try check_approval(m, site.board, true)).is_ok() { out.push(.ApproveAnyway) }
+                else if may { out.push(.ApproveAnyway) }
+            }
         }
         .Build => if next is .Some(wave) && !wave.pressed { out.push(wave.press()) }
         .Checks => {
@@ -30,12 +36,8 @@ priv fn presses(m: data.Mission, site: Site, next: Option<Next>) -> Vec<data.Pre
     out
 }
 
-/// The verdict that counts for the plan as it is. One of an earlier plan only does while it blocks.
-priv fn counted(m: data.Mission) -> Option<data.Verdict> {
-    let .Some(review) = m.review else { return .None }
-    let verdict: data.Verdict = review.value.effective()
-    if m.is_reviewed() || verdict == .Blocked { .Some(verdict) } else { .None }
-}
+/// The verdict that counts for the plan as it is. Delegates to `data.Mission.counted_verdict`.
+priv fn counted(m: data.Mission) -> Option<data.Verdict> { m.counted_verdict() }
 
 fn row(m: data.Mission, site: Site) -> data.MissionRow {
     let stands: Vec<data.Stand> = site.stands(m)

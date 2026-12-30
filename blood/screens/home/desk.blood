@@ -37,6 +37,7 @@ priv fn full_page_label(item: data.ActionItem) -> str {
         .Question { .. } | .Continue { .. } | .Approve { .. } | .SendBack { .. } | .Rerun { .. } => "Open mission"
         .Seat { seat, .. } => match seat { .MissionMate(_) => "Open mission", .Captain => "Open captain", .Minion => "Open minion" }
         .Inbox(_) => "Open in inbox"
+        .Gate { .. } => "Open board"
     }
 }
 
@@ -64,7 +65,7 @@ fn draw_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
                 let (vlabel, vtint) = verb_badge(item, t)
                 kit.badge(mut v, "verb", vlabel, kit.BadgeLook { as_: .Pill, tint: vtint }, t)
                 if item.waiting_since is .Some(since) { v.text("waited", "waiting ${s.now.since(since).compact()}", t.words(mut v, .Mono, .TextFaint)) }
-                if busy { kit.badge(mut v, "busy", "Sending", kit.BadgeLook { as_: .Pill, busy: .Some(.TextDim) }, t) }
+                if busy { kit.badge(mut v, "busy", if item.what is .Gate { .. } | .Approve { .. } { screens.sent.CONFIRMING } else { "Sending" }, kit.BadgeLook { as_: .Pill, busy: .Some(.TextDim) }, t) }
                 v.space()
                 if s.pull_page_for(item) is .Some(pp) && !pp.files.is_empty() {
                     kit.segmented(
@@ -231,11 +232,14 @@ priv fn Home.desk_actions(s: Home, item: data.ActionItem) -> Vec<(str, In)> {
 
 priv fn draw_desk_buttons(mut v: ui.View<In>, s: Home, key: str, all: Vec<(str, In)>, leads: bool, t: kit.Theme) {
     let room = s.desk_inner()
-    let widths: Vec<f32> = [kit.button_width(mut v, one.0, t) for one in all]
+    let busy = s.sent.is_busy(key)
+    let labels: Vec<str> = [if i == 0 && busy && all[i].1 is .Do { act: .Approve | .Reject, .. } { screens.sent.CONFIRMING.clone() } else { all[i].0.clone() } for i in 0..all.len()]
+    let widths: Vec<f32> = [kit.button_width(mut v, label, t) for label in labels]
     kit.flow(mut v, "buttons", room, SIDE, widths, { mut v, i =>
-        let (name, does) = all[i].clone()
+        let (_, does) = all[i].clone()
+        let name = labels[i].clone()
         let sends = does is .Do { .. }
-        kit.button(mut v, "button-$i", name, kit.ButtonLook { kind: if i == 0 && leads { .Primary } else { .Plain }, busy: i == 0 && sends && s.sent.is_busy(key), disabled: sends && (s.apart != "" || s.sent.is_busy(key)), room }, t, does)
+        kit.button(mut v, "button-$i", name, kit.ButtonLook { kind: if i == 0 && leads { .Primary } else { .Plain }, busy: i == 0 && sends && busy, disabled: sends && (s.apart != "" || busy), room }, t, does)
     }, .Whole)
 }
 

@@ -294,7 +294,16 @@ layer InCloud(name: str): Keeper needs { Keeper } {
 
 /// The Mac is two hours and five minutes ahead of UTC.
 layer Ahead: Zone { fn minutes() -> i64 { 125 } }
-bundle Titles = { files.NoNotes, TitleRules, NoMissions, Syncs, Plain, OnThisMac, Ahead }
+layer TestHashes: outside.Hashes {
+    fn sha256(bytes: [u8]) -> Vec<u8> {
+        let out: Vec<u8> = [0u8 for _ in 0..32u64]
+        let h: u64 = data.plain_hash(std.text.from_utf8_lossy(bytes))
+        for i in 0..8u64 { out[i] = ((h >> (i * 8u64)) & 0xffu64).to_u8() }
+        out
+    }
+}
+
+bundle Titles = { files.NoNotes, TestHashes, TitleRules, NoMissions, Syncs, Plain, OnThisMac, Ahead }
 
 fn titled(card: base.Id<base.of.Card>, title: str) -> data.Command { .Card(.Edit { card, edits: [.Title(title.clone())] }) }
 fn asking(change: str, title: str) -> data.Ask { data.Ask { change: change.clone(), by: .User, command: titled(FIRST, title) } }

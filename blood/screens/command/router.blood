@@ -193,7 +193,7 @@ fn title_of(item: data.ActionItem) -> str {
     match item.what {
         .Card { row, .. } => row.title.clone()
         .Inbox(it) => it.summary.clone()
-        .Question { title, .. } | .Continue { title, .. } | .Approve { title, .. } | .SendBack { title, .. } | .Seat { title, .. } | .Rerun { title, .. } | .Review { title, .. } => title.clone()
+        .Question { title, .. } | .Continue { title, .. } | .Approve { title, .. } | .SendBack { title, .. } | .Seat { title, .. } | .Rerun { title, .. } | .Review { title, .. } | .Gate { title, .. } => title.clone()
     }
 }
 
@@ -208,6 +208,7 @@ fn Known.leads_to(k: Known, item: data.ActionItem) -> Option<FlowPlace> {
             _ => .Some(.Project(item.board_id?))
         }
         .Review { url, .. } => .Some(.Reviews(.Some(data.BarePrKey.of(url)?)))
+        .Gate { .. } => .Some(.Home)
     }
 }
 

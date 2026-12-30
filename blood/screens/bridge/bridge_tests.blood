@@ -96,7 +96,7 @@ fn Rig.asked(mut r: Rig) -> str {
     std.text.join([match one {
         .Do { n, command } => if command is .Card(.DismissTurn { dismissed: true, .. }) { "dismiss $n" } else { "?" }
         .Show(.Chat(card)) => if card == id(6) { "chat 6" } else { "chat" }, .Show(.Card(card)) => if card == id(6) { "card 6" } else { "card" }
-        .Show(.Board(board)) => if board == id(2) { "board 2" } else { "board" }, .Show(_) => "elsewhere", .Keep => "keep", .Say { text } => text.clone()
+        .Show(.Board(board)) => if board == id(2) { "board 2" } else { "board" }, .Show(_) => "elsewhere", .Keep => "keep", .Refresh => "refresh", .Say { text } => text.clone()
     } for one in std.mem.replace(mut r.a.s.outs, [])], "; ")
 }
 
@@ -351,4 +351,20 @@ test "all of an item stays in its window, just wide enough for two panes or narr
             if text != 1.8 && r.w.rect_of(r.button("card")) is .Some(at) { assert if wide { at.y == main.y } else { at.y >= main.y + main.h && at.x == main.x } }
         }
     }
+}
+
+test "Bridge renders DurableDeferred gate with Confirming state and explicit stale-generation copy + Refresh" {
+    let gate = data.AttentionGate { board: id(1), execution: "exec-b1", kind: .TrialDecision, generation: "g1", target: "gate-1" }
+    let row = data.BridgeRow { blocking: true, board: id(1), board_name: "Garden", what: .Gate { gate: gate.clone(), title: "Trial gate", summary: "Confirm trial gate" } }
+    let r = rig([row], 1000.0)
+    assert r.says().contains("Trial gate") && r.says().contains("Approve") && r.says().contains("Reject")
+    let key = key_of(r.rows[0])
+    r.does({ mut s, mut cmds => s.on(.Do { key: key.clone(), act: .Approve }, mut cmds) })
+    assert r.says().contains(screens.sent.CONFIRMING.replace("…", "???"))
+    let outs = std.mem.replace(mut r.a.s.outs, [])
+    let .Some(n) = (if !outs.is_empty() && outs[0] is .Do { n, .. } { .Some(n) } else { .None }) else { assert false; return }
+    assert r.a.s.went(n, .Refused(data.Refused { why: "stale", kind: .Stale }))
+    assert r.asked().contains("refresh")
+    r.settle()
+    assert r.says().contains(screens.sent.STALE_COPY.replace("…", "???"))
 }

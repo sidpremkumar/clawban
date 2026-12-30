@@ -1,0 +1,116 @@
+/// Strict Layer-2 leaf-replay transcript #3 for `DurableDeferred` attention gates:
+/// - Open trial gate -> aligned Home / Bridge / Dock badge counts -> MCP sanitization hides raw gates
+/// - Kill + restart restores gate from `clawban.bdb` (`wf:gate:`)
+/// - Unauthorized voice / MCP / forged-peer / non-User / batched attempts cause 0 effects
+/// - Double-click yields 1 receipt + 1 successor + 0 Captain turns
+/// - Stale-generation refusal returns `RefusedKind.Stale` with `STALE_GATE_REASON`
+/// - Schema-1 safety boundary blocks live `Application Support/Clawban` paths from writing `wf:` keys
+namespace engine
+
+priv fn run_gate_replay_transcript() -> LeafTranscript needs { Rules, Pictures, std.sys.Fs, std.sys.Random, files.Notes, outside.Hashes } fails { std.sys.IoError, data.Refused, store.BadPlace, store.NotHeld } {
+    let dir = std.r#test.TempDir.new_in("/tmp", "s3-gate-replay")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let place = store.Place.new(dir.path())?
+    let t = LeafTranscript { name: "transcript-3-deferred-gate-e2e" }
+
+    let bid = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x3200, lo: 1 } }
+    let seed = data.Workspace { boards: [make_durable_board(bid, "TrialGateBoard", "cap-1")] }
+    let gate_ref = data.AttentionGate { board: bid, execution: "exec-s3-gate", kind: .TrialDecision, generation: "g1", target: "decision-1" }
+
+    // Schema-1 safety boundary check.
+    assert !is_throwaway_home("/Users/tanner/Library/Application Support/Clawban")
+    assert is_throwaway_home("/tmp/clawban-s3-trial")
+    t.record("schema1_guard", "throwaway_check", "live_blocked=true,tmp_allowed=true")
+
+    // Boot 1: Open trial gate and verify Home, Bridge, Dock badge alignment + MCP sanitization.
+    if true {
+        let held = Shared.new_mutex<store.Held>(store.Held.take(place, .Engine)?)
+        defer Shared.release_mutex_with<store.Held>(move held) { move h => h.release() }
+        provide { InStore(place, held) } {
+            let o = Owner.start("gate-1", place, held, data.Seen { at: AT, zone_minutes: 0 }, seed, false, .Throwaway)?
+            let _ = o.act_workflow(data.Ask {
+                change: "open-1", by: .User, origin: .UiGesture
+                command: .Workflow(.OpenTrialGate {
+                    board: bid, execution: "exec-s3-gate", generation: "g1", target: "decision-1"
+                    title: "Approve S3 rollout?", summary: "Trial DurableDeferred decision", deadline_utc_ms: .None
+                })
+            }, .Some(.App), false, AT)?
+            let home_total = o.needs_you().at(AT).total
+            let bridge_app = sanitize_bridge_for(o.read(.Bridge)?, .Some(.App))
+            let bridge_mcp = sanitize_bridge_for(o.read(.Bridge)?, .Some(.Server))
+            let app_rows = if bridge_app is .Bridge(r) { r.len() } else { 99u64 }
+            let mcp_rows = if bridge_mcp is .Bridge(r) { r.len() } else { 99u64 }
+            let dock = dock_number(o.settings.value, o.needs_you(), AT)
+            t.record("gate_open", "counts", "home=$home_total,bridge_app=$app_rows,bridge_mcp=$mcp_rows,dock=$dock")
+            // Simulated SIGKILL (drop Owner; gate persisted in wf:gate:).
+        }
+    }
+
+    // Boot 2 (after SIGKILL): verify survival, unauthorized rejections, double-click 1 receipt + 1 successor + 0 Captain turns, and stale-gen refusal.
+    if true {
+        let held = Shared.new_mutex<store.Held>(store.Held.take(place, .Engine)?)
+        defer Shared.release_mutex_with<store.Held>(move held) { move h => h.release() }
+        provide { InStore(place, held) } {
+            let o2 = Owner.start("gate-2", place, held, data.Seen { at: AT, zone_minutes: 0 }, data.Workspace {}, false, .Throwaway)?
+            let survived_home = o2.needs_you().at(AT).total
+            t.record("restart_survive", "wf:gate", "home=$survived_home,open_gates=${o2.open_gate_rows().len()}")
+
+            let resolve_cmd = data.Command.Workflow(.ResolveGate { gate: gate_ref.clone(), approved: true, note: .None })
+            // Unauthorized attempts: VoiceProposed, MCP Server, forged peer (.None), non-User (.Captain), batched (is_batched=true) -> ALL fail with 0 effects!
+            let r_voice = try o2.act_workflow(data.Ask { change: "u1", by: .User, origin: .VoiceProposed, command: resolve_cmd.clone() }, .Some(.App), false, AT)
+            let r_mcp = try o2.act_workflow(data.Ask { change: "u2", by: .User, origin: .UiGesture, command: resolve_cmd.clone() }, .Some(.Server), false, AT)
+            let r_forged = try o2.act_workflow(data.Ask { change: "u3", by: .User, origin: .UiGesture, command: resolve_cmd.clone() }, .None, false, AT)
+            let r_cap = try o2.act_workflow(data.Ask { change: "u4", by: .Captain { board: bid }, origin: .UiGesture, command: resolve_cmd.clone() }, .Some(.App), false, AT)
+            let r_batch = try o2.act_workflow(data.Ask { change: "u5", by: .User, origin: .UiGesture, command: resolve_cmd.clone() }, .Some(.App), true, AT)
+            assert r_voice.is_err() && r_mcp.is_err() && r_forged.is_err() && r_cap.is_err() && r_batch.is_err()
+            assert o2.wf.gate_receipts_emitted == 0u64 && o2.wf.gate_successors_emitted == 0u64 && o2.open_gate_rows().len() == 1
+            t.record("unauth_blocked", "auth_matrix", "rejected=5,receipts=0,successors=0")
+
+            // Double-click Resolve (first click wins; same-change replay is idempotent; second distinct click is Stale).
+            let win = o2.act_workflow(data.Ask { change: "click-1", by: .User, origin: .UiGesture, command: resolve_cmd.clone() }, .Some(.App), false, AT)?
+            let replay = o2.act_workflow(data.Ask { change: "click-1", by: .User, origin: .UiGesture, command: resolve_cmd.clone() }, .Some(.App), false, AT)?
+            let dup_click = try o2.act_workflow(data.Ask { change: "click-2", by: .User, origin: .UiGesture, command: resolve_cmd.clone() }, .Some(.App), false, AT)
+            assert win == replay && dup_click is .Err(e) && e.kind == .Stale
+            assert o2.boards.value.outbox.is_empty()
+            t.record("double_click", "resolved", "receipts=${o2.wf.gate_receipts_emitted},successors=${o2.wf.gate_successors_emitted},captain_turns=${o2.boards.value.outbox.len()},home=${o2.needs_you().at(AT).total}")
+
+            // Stale-generation refusal on bumped open gate.
+            let g2_ref = data.AttentionGate { board: bid, execution: "exec-s3-gate", kind: .TrialDecision, generation: "g1", target: "decision-2" }
+            let _ = o2.act_workflow(data.Ask {
+                change: "open-2", by: .User, origin: .UiGesture
+                command: .Workflow(.OpenTrialGate { board: bid, execution: "exec-s3-gate", generation: "g1", target: "decision-2", title: "Gate 2", summary: "Will move on", deadline_utc_ms: .None })
+            }, .Some(.App), false, AT)?
+            let _ = o2.act_workflow(data.Ask {
+                change: "bump-2", by: .User, origin: .UiGesture
+                command: .Workflow(.BumpTrialGate { gate: g2_ref.clone(), new_generation: "g2" })
+            }, .Some(.App), false, AT)?
+            let stale_try = try o2.act_workflow(data.Ask {
+                change: "stale-click", by: .User, origin: .UiGesture
+                command: .Workflow(.ResolveGate { gate: g2_ref, approved: true, note: .None })
+            }, .Some(.App), false, AT)
+            let is_stale_refused = stale_try is .Err(e) && e.kind == .Stale && e.why == workflows.STALE_GATE_REASON
+            t.record("stale_gen", "decision-2", "refused_stale=$is_stale_refused")
+        }
+    }
+    t
+}
+
+test "Transcript #3: DurableDeferred gate survives kill+restart, blocks unauthorized callers, dedupes double-clicks, and detects stale gen" {
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, files.NoNotes, OnThisMac, Ahead, TestHashes } {
+        let run1 = run_gate_replay_transcript()?
+        let run2 = run_gate_replay_transcript()?
+        assert verify_transcript_eq(run1, run2).is_ok()
+        let expected = LeafTranscript {
+            name: "transcript-3-deferred-gate-e2e"
+            events: [
+                LeafEvent { step: 1u64, kind: "schema1_guard", target: "throwaway_check", detail: "live_blocked=true,tmp_allowed=true" }
+                LeafEvent { step: 2u64, kind: "gate_open", target: "counts", detail: "home=1,bridge_app=1,bridge_mcp=0,dock=1" }
+                LeafEvent { step: 3u64, kind: "restart_survive", target: "wf:gate", detail: "home=1,open_gates=1" }
+                LeafEvent { step: 4u64, kind: "unauth_blocked", target: "auth_matrix", detail: "rejected=5,receipts=0,successors=0" }
+                LeafEvent { step: 5u64, kind: "double_click", target: "resolved", detail: "receipts=1,successors=1,captain_turns=0,home=0" }
+                LeafEvent { step: 6u64, kind: "stale_gen", target: "decision-2", detail: "refused_stale=true" }
+            ]
+        }
+        assert verify_transcript_eq(expected, run1).is_ok()
+    }
+}

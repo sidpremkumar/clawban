@@ -256,7 +256,7 @@ fn answers_to(command: data.Command) -> Option<Asked> {
             .Discuss { board, item, .. } => .Some(.Item { board, item: item.clone() })
             .Add { .. } | .Withdraw { .. } | .ReviseDecision { .. } => .None
         }
-        .Board(_) | .Card(_) | .Crew(_) | .Canvas(_) | .Pull(_) | .App(_) | .Journal(_) | .Noticed(_) => .None
+        .Board(_) | .Card(_) | .Crew(_) | .Canvas(_) | .Pull(_) | .App(_) | .Journal(_) | .Workflow(_) | .Noticed(_) => .None
     }
 }
 
@@ -569,7 +569,7 @@ fn Phone.heed(mut p: Phone) {
             .Show(.Seat { board, seat }) => p.go(.Captain, .Some(board), .None, if seat is .MissionMate(mission) { .Some(mission) } else { .None })
             .Show(.Page { url }) | .Show(.Pull { url }) => p.link(url)
             .Say { text } => p.says.push(text.clone())
-            .Keep | .Show(.Thread { .. } | .Link { .. }) => {}
+            .Keep | .Refresh | .Show(.Thread { .. } | .Link { .. }) => {}
         }
     }
     let wished = std.mem.take(mut p.crew.outs)

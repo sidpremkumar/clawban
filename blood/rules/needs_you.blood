@@ -54,6 +54,13 @@ priv fn needs_you(boards: data.Workspace, seen: data.Seen, paused: [data.BridgeR
     }
     for row in paused {
         match row.what {
+            .Gate { gate, .. } => {
+                let one: data.ActionItem = data.ActionItem {
+                    id: data.ActionId { subject: "gate:${gate.gate_id()}", generation: gate.generation.clone() }, verb: .Decide, board_id: .Some(row.board), board_name: row.board_name.clone()
+                    subject_id: gate.gate_id(), blocking: true, waiting_since: row.since, what: row.what.clone()
+                }
+                ranked.push((1, one))
+            }
             .Continue { mission, wave, .. } => {
                 let one: data.ActionItem = data.ActionItem {
                     id: data.ActionId { subject: "continue:${mission.text()}", generation: "$wave" }, verb: .Unblock, board_id: .Some(row.board), board_name: row.board_name.clone()
@@ -117,8 +124,9 @@ priv fn mission_asks(mut ranked: Vec<(u32, data.ActionItem)>, board: data.Board,
     }
     let revision: u32 = m.plan_revision ?? 0
     if m.phase == .Approve {
-        // Nobody is asked for what would be refused. A blocked plan comes with `paused`, once nobody mends it.
-        if m.approval_problem(board.minion.is_some()) != "" { return }
+        // Single authoritative plan attention-gate rule: only emit `.Approve` when ready to approve.
+        // `in_review` emits 0 prompts; `NeedsWork` / `Blocked` are emitted as `.SendBack` by `left_plans` only when lead stops.
+        if m.plan_attention(board.minion.is_some(), .Works) != .Approve { return }
         ranked.push((1, action(board, .Approve, "plan", id, "$revision", true, .Some(m.review_requested_at ?? m.updated_at), .Approve { mission: m.id, title, revision, amendment: .None })))
         return
     }

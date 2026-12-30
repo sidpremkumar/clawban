@@ -67,7 +67,7 @@ pub struct Server {
     priv wishes: u64 = 0, priv granted: Vec<(u64, Result<bool, outside.Failed>)> = []
 }
 
-pub bundle Serves = { Rules, Saves, files.Notes, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, Who, Outside, Bearers, Zone, std.Log }
+pub bundle Serves = { Rules, Saves, files.Notes, outside.Hashes, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, Who, Outside, Bearers, Zone, std.Log }
 
 pub fn Server.new(move owner: Owner, build: str) -> Server needs { std.sys.Clock } {
     Server { owner, build: build.clone(), guests: Map.new(), alone_ms: uptime_ms(), has_quit: false }
@@ -76,6 +76,7 @@ pub fn Server.new(move owner: Owner, build: str) -> Server needs { std.sys.Clock
 /// Stands still while the Mac sleeps.
 priv fn uptime_ms() -> i64 needs { std.sys.Clock } { (std.sys.Clock.now() / MS).to_i64() }
 fn today() -> base.Moment needs { std.sys.Clock } { base.Moment.at(std.sys.Clock.wall()) }
+fn clock_reading() -> workflows.ClockReading needs { std.sys.Clock } { workflows.ClockReading { mono_ms: uptime_ms(), utc_ms: today().ms } }
 /// For the rules and the log. The user may have come to another zone since the last time, or added a key.
 fn Server.now(mut s: Server) -> base.Moment needs { std.sys.Clock, Zone, Bearers } {
     s.owner.redactor = Bearers.secrets()
@@ -115,9 +116,12 @@ fn Server.turn(mut s: Server, mut hub: Hub, listener: std.os.Fd, end: u64 = FORE
     s.minds_app()
     s.act(mut hub, acts)
     s.send_waiting()
-    let messages: Vec<Message> = s.owner.due(today())
+    let now_moment: base.Moment = today()
+    s.owner.expire_trial_gates(now_moment)
+    let messages: Vec<Message> = s.owner.due(now_moment)
+    for job in s.owner.due_workflow_letters(clock_reading()) { messages.push(job.msg.clone()) }
     if !messages.is_empty() { Outside.send(messages) }
-    s.owner.bring_back(today())
+    s.owner.bring_back(now_moment)
     s.tell_all(mut hub)
 }
 
@@ -144,11 +148,17 @@ fn Server.is_over(s: Server) -> bool needs { std.sys.Clock } {
 
 fn Server.wake(s: Server) -> u64 needs { std.sys.Clock } {
     let alone: u64 = if s.is_connected() { FOREVER } else { (s.alone_ms + if s.had_app { AWAY_MS } else { data.ALONE_MS }).to_u64() * MS }
+    let earliest: u64 = alone
     let first: Option<base.Moment> = s.owner.next_due()
     if s.owner.next_free(today()) is .Some(free) && !(first is .Some(due) && due.ms <= free.ms) { first = .Some(free) }
     for one in s.owner.taken { if !(first is .Some(due) && due.ms <= one.at.plus(HIDDEN_FOR).ms) { first = .Some(one.at.plus(HIDDEN_FOR)) } }
-    let .Some(at) = first else { return alone }
-    std.num.min<u64>(alone, std.sys.Clock.now() + std.num.max<i64>(at.since(today()).ms, 0).to_u64() * MS)
+    if first is .Some(at) {
+        earliest = std.num.min<u64>(earliest, std.sys.Clock.now() + std.num.max<i64>(at.since(today()).ms, 0).to_u64() * MS)
+    }
+    if s.owner.next_workflow_wait_ms(clock_reading()) is .Some(wait_ms) {
+        earliest = std.num.min<u64>(earliest, std.sys.Clock.now() + wait_ms * MS)
+    }
+    earliest
 }
 
 priv fn Server.let_in(mut s: Server, mut hub: Hub, listener: std.os.Fd) needs { Serves } {
@@ -244,6 +254,14 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
             }
             if ask.command is .App(.Open { at }) { return say(mut hub, id, s.opens(at), false) }
             if ask.command is .App(.Navigate { target }) { return say(mut hub, id, s.navigates(target), false) }
+            if ask.command is .Workflow(_) {
+                let at: base.Moment = s.now()
+                let reply: data.Reply = match (try s.owner.act_workflow(ask, guest.peer.program, false, at)) {
+                    .Ok(answer) => .Did(answer)
+                    .Err(why) => .Refused(why)
+                }
+                return say(mut hub, id, reply, false)
+            }
             let .App(.Look { at, chat, seen }) = ask.command else { return acts.push((id, ask)) }
             // Only the app gets here with it, and nothing of it is saved.
             s.owner.look(at, chat, today())
@@ -262,7 +280,8 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
             let span: std.log.Span = read_span(what)
             let page: data.Reply = try {
                 let known: data.Page = with_html(s.owner.home, s.owner.read(what)?)?
-                .Page(if guest.peer.program == .Some(.App) { s.owner.with_requests(known) } else { known })
+                let shaped: data.Page = if guest.peer.program == .Some(.App) { s.owner.with_requests(known) } else { sanitize_bridge_for(known, guest.peer.program) }
+                .Page(shaped)
             } catch { why => .Refused(why) }
             span.end()
             say(mut hub, id, page, false)
@@ -284,6 +303,10 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
         }
         .WatchChats { threads } => {
             s.owner.watch_chats(threads)
+            say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), false)
+        }
+        .Wake { woke, clock_changed } => {
+            s.owner.on_system_wake(data.SystemWake { woke, clock_changed }, clock_reading())
             say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), false)
         }
         .Workshop(what) => s.workshop_called(mut hub, id, what)

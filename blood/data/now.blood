@@ -37,12 +37,42 @@ namespace data
 /// `is_busy`: somebody works, so the user waits.
 @derive(Eq) pub struct MissionNow { pub title: str, pub about: str, pub who: AtIt, pub next: Option<NextStep> = .None, pub is_busy: bool = false }
 
-/// Whether nobody goes on by themselves. As long as nobody has seen the lead, this isn't said of them. What a blocked plan needs then is a
-/// word from the user: the mission's page and what waits on the user both go by this.
+/// Authoritative attention-gate decision for a mission in the `Approve` phase.
+/// Shared by Home Power Inbox (`rules/needs_you.blood`), Bridge, Dock badge, `engine/journal.blood`,
+/// `missions/page.blood`, `screens/sent/resolve.blood`, and the Mission panel so no two surfaces disagree.
+@derive(Copy, Eq, Show) pub enum PlanAttention {
+    /// Not in Approve phase, or a blocking mission question takes precedence.
+    None
+    /// Minion review is still pending: 0 Home/Bridge/Dock prompts.
+    InReview
+    /// Review returned `NeedsWork` or `Blocked` and the lead is still working or has queued mail: 0 prompts.
+    MateRevising { blocked: bool }
+    /// Review returned `NeedsWork` or `Blocked` and the lead has stopped (or plan has no stages): emit `.SendBack`.
+    SendBack { blocked: bool }
+    /// Plan passed review (or board has no minion and no non-Pass review): ready for `.Approve`.
+    Approve
+}
+
+/// Single authoritative turn/gate function for mission plan approval.
+pub fn Mission.plan_attention(m: Mission, has_minion: bool, lead: Lead) -> PlanAttention {
+    if m.phase != .Approve || !m.questions.is_empty() { return .None }
+    if m.counted_verdict() is .Some(verdict) && verdict != .Pass {
+        let blocked = verdict == .Blocked
+        return if !lead.has_stopped() { .MateRevising { blocked } } else { .SendBack { blocked } }
+    }
+    if m.stages.is_empty() { return .None }
+    if has_minion && !m.is_reviewed() { return .InReview }
+    .Approve
+}
+
+/// Whether nobody goes on by themselves. As long as nobody has seen the lead, this isn't said of them. What a blocked or needs-work plan
+/// needs then is a word from the user: the mission's page and what waits on the user both go by this.
 pub fn Lead.has_stopped(lead: Lead) -> bool { lead is .Asks | .Rests | .Broken | .Nobody }
 
-/// Whether its plan is blocked and only the user gets it going again. Its questions come first.
-pub fn Mission.waits_to_go_back(m: Mission, lead: Lead) -> bool { m.is_blocked() && m.questions.is_empty() && lead.has_stopped() }
+/// Whether its plan returned `Blocked` or `NeedsWork` and only the user gets it going again. Its questions come first.
+pub fn Mission.waits_to_go_back(m: Mission, lead: Lead) -> bool {
+    m.plan_attention(true, lead) is .SendBack { .. } && (m.is_blocked() || m.needs_work())
+}
 
 /// How the mission's lead is, as its board has it.
 pub fn BoardPage.lead_of(page: BoardPage, m: Mission) -> Lead { m.lead_in(page.seats, page.board.captain.is_some()) }
@@ -107,24 +137,25 @@ pub fn MissionRow.in_review(row: MissionRow) -> bool {
 
 priv fn MissionRow.approving(row: MissionRow, page: BoardPage, who: str, lead: Lead) -> MissionNow {
     let m: view Mission = row.mission
+    let has_minion: bool = page.board.minion.is_some()
+    let verdict: Option<Verdict> = if row.verdict.is_some() { row.verdict } else { m.counted_verdict() }
     let may = row.may_approve()
-    if row.verdict is .Some(verdict) && verdict != .Pass {
-        let blocks = verdict == .Blocked
-        // One that can be approved as it is waits for the user also while nobody knows how the lead is.
-        if lead is .Works || (blocks && !lead.has_stopped()) { return MissionNow {
+    if verdict is .Some(v) && v != .Pass {
+        let blocks = v == .Blocked
+        if !lead.has_stopped() { return MissionNow {
             title: "$who works on what the review found", who: .Mate, is_busy: !(lead is .Unknown)
-            about: if blocks { "The review blocked this plan. A new one comes to you when it is ready." } else { "A new plan may come. You can also approve this one as it is." }
+            about: if blocks { "The review blocked this plan. A new one comes to you when it is ready." } else { "The review asked for changes. A new plan comes to you when it is ready." }
         } }
         return MissionNow {
-            title: if blocks { PLAN_BLOCKED } else { "The review asks for changes" }, who: .You, next: .Some(.KeepPlanning)
-            about: if blocks { BLOCKED_HELP } else { "Send the plan back to be mended, or approve it as it is." }
+            title: if blocks { PLAN_BLOCKED } else { PLAN_NEEDS_WORK }, who: .You, next: .Some(.KeepPlanning)
+            about: if blocks { BLOCKED_HELP } else { NEEDS_WORK_HELP }
         }
     }
-    if may { return MissionNow {
+    if may && (m.plan_attention(has_minion, lead) == .Approve || m.stages.is_empty()) { return MissionNow {
         title: "The plan is ready for you", who: .You, next: .Some(.Approve)
-        about: "${if row.verdict == .Some(.Pass) { "The review passed it. " } else { "" }}Approving makes its cards. Merging stays your call."
+        about: "${if verdict == .Some(.Pass) { "The review passed it. " } else { "" }}Approving makes its cards. Merging stays your call."
     } }
-    if row.in_review() {
+    if row.in_review() || m.plan_attention(has_minion, lead) == .InReview {
         if m.review_requested_at.is_none() { return MissionNow { title: "The plan goes to the minion for review", about: "Approve unlocks automatically once the 5-lens review is in.", who: .Minion, is_busy: true } }
         return MissionNow { title: "The minion reviews the plan", about: "Approve unlocks automatically once the 5-lens review is in.", who: .Minion, is_busy: true }
     }
@@ -210,8 +241,11 @@ priv fn MissionRow.building(row: MissionRow, page: BoardPage, who: str, lead: Le
 
 priv fn MissionRow.checking(row: MissionRow, page: BoardPage) -> MissionNow {
     let checks: view Vec<json.Kept<Check>> = row.mission.checks
-    if checks.any({ one => one.value.state == .Failed }) { return MissionNow {
+    if checks.any({ one => one.value.state == .Failed && one.value.timed_out != .Some(true) }) { return MissionNow {
         title: "A closing check found something", about: "The fixes are proposed as new cards. Once they are merged, run the checks again.", who: .You, next: if row.next.contains(.Rerun) { .Some(.Rerun) } else { .None }
+    } }
+    if checks.any({ one => one.value.state == .Failed && one.value.timed_out == .Some(true) }) { return MissionNow {
+        title: "A closing check timed out", about: "The sweep didn't report in time. Run the checks again to start a fresh round.", who: .You, next: if row.next.contains(.Rerun) { .Some(.Rerun) } else { .None }
     } }
     if checks.len() >= 2 && checks.all({ one => one.value.state == .Passed }) { return MissionNow { title: "The closing checks passed", about: "Mark the mission as done when you are.", who: .You, next: .Some(.MarkDone) } }
     let is_minions = page.board.minion.is_some()

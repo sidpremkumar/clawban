@@ -274,7 +274,7 @@ test "an agent that begins to wait and what it asks may come together" {
 }
 
 test "over the socket only the app gets what agents ask, and the MCP server doesn't" {
-    provide { std.Log.Null, std.sys.Host, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac, Ahead, Stranger, Quiet, NoBearers } {
+    provide { std.Log.Null, std.sys.Host, TestHashes, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac, Ahead, Stranger, Quiet, NoBearers } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
@@ -293,7 +293,7 @@ test "over the socket only the app gets what agents ask, and the MCP server does
 }
 
 test "over the socket only the app gets what coordinator seats ask on Bridge and NeedsYou, and non-App peers don't" {
-    provide { std.Log.Null, std.sys.Host, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac, Ahead, Stranger, Quiet, NoBearers } {
+    provide { std.Log.Null, std.sys.Host, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac, Ahead, Stranger, Quiet, NoBearers, TestHashes } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?

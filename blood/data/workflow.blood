@@ -2,11 +2,21 @@
 /// Legacy boards keep `Board.workflow = .None` (omitted from JSON) with zero schema migration.
 namespace data
 
+/// Canonical inline refusal message shown when a decision gate moved on before resolution.
+pub const STALE_GATE_COPY: str = "This decision already moved on (head or status changed). Refreshing…"
+
 /// Per-board execution mode. Default is `Legacy` (omitted on `Board`).
 @derive(std.Json, Copy, Eq, Show) @std.Json(rename_all: "camelCase")
 pub enum WorkflowMode {
     Legacy
     Durable
+}
+
+/// OS sleep/wake and system clock-change wake flags forwarded from AppKit into the engine.
+@derive(std.Json, Copy, Eq, Show) @std.Json(rename_all: "camelCase")
+pub struct SystemWake {
+    pub woke: bool = false
+    pub clock_changed: bool = false
 }
 
 /// Authority state of a `Durable` board. Restoring a backup drops authority to `Suspended`
@@ -101,6 +111,42 @@ pub struct WorkflowMetaDto {
     @std.Json(omit_empty: true) pub restored_at: Option<base.Moment> = .None
     pub restored_from_backup: bool = false
     pub version: u32 = 1u32
+}
+
+/// Kind of durable attention gate surfaced in Home Power Inbox, Bridge, and Dock badge.
+@derive(std.Json, Copy, Eq, Hash, Show) @std.Json(rename_all: "camelCase")
+pub enum AttentionGateKind {
+    PlanApproval
+    TrialDecision
+    AmendmentApproval
+    MissionQuestion
+    ContinueWave
+}
+
+pub fn AttentionGateKind.tag(k: AttentionGateKind) -> str {
+    match k {
+        .PlanApproval => "plan_approval"
+        .TrialDecision => "trial_decision"
+        .AmendmentApproval => "amendment_approval"
+        .MissionQuestion => "mission_question"
+        .ContinueWave => "continue_wave"
+    }
+}
+
+/// Explicit immutable reference for every `DurableDeferred` attention gate.
+/// Resolved at most once by authenticated `Program.App + Caller.User + UiGesture/KeyboardShortcut`.
+@derive(std.Json, Eq, Hash) @std.Json(rename_all: "camelCase")
+pub struct AttentionGate {
+    pub board: base.Id<base.of.Board>
+    pub execution: str
+    pub kind: AttentionGateKind
+    pub generation: str
+    pub target: str
+}
+
+/// Canonical stable identifier for an attention gate (independent of mutable generation).
+pub fn AttentionGate.gate_id(g: AttentionGate) -> str {
+    "${g.kind.tag()}:${g.board.text()}:${g.execution}:${g.target}"
 }
 
 /// Live quota usage snapshot for `wf:` rows in `clawban.bdb`.

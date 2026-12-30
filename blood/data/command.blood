@@ -48,6 +48,8 @@ pub enum NavigateTarget {
     Pull(PullCommand)
     App(AppCommand)
     Journal(JournalCommand)
+    /// Durable workflow gate and trial commands (App + User + UiGesture/KeyboardShortcut only).
+    Workflow(WorkflowCommand)
     /// Only from the engine's own watchers.
     Noticed(Noticed)
 }
@@ -78,7 +80,7 @@ pub fn Command.takes_long(command: Command) -> bool {
         // The user's words stay in their box until GitHub has them.
         .Pull(what) => match what { .Act { .. } => true, .Watch { .. } | .Unwatch { .. } => false }
         // The sync makes a ticket later, and the card shows it.
-        .Card(_) | .Mission(_) | .Inbox(_) | .Journal(_) | .Noticed(_) => false
+        .Card(_) | .Mission(_) | .Inbox(_) | .Journal(_) | .Workflow(_) | .Noticed(_) => false
     }
 }
 
@@ -808,4 +810,23 @@ pub struct BarReply {
     Watched { board: base.Id<base.of.Board>, seat: Seat, pulls: Vec<Pull> }
     /// Time went by, for the reminders and for these boards' Inboxes.
     Clock { looks: Vec<InboxLook> }
+}
+
+/// Durable workflow decision-gate and throwaway-trial commands.
+/// Never exposed over MCP (`Command.has_tool == false`); strictly App + User + UiGesture/KeyboardShortcut.
+@derive(std.Json, Eq) pub enum WorkflowCommand {
+    /// Resolves an open `DurableDeferred` gate once (first-writer-wins).
+    ResolveGate { gate: AttentionGate, approved: bool, @std.Json(omit_empty: true) note: Option<str> = .None }
+    /// Opens a throwaway trial `DurableDeferred` gate (strictly refused outside throwaway trial mode).
+    OpenTrialGate {
+        board: base.Id<base.of.Board>
+        execution: str
+        generation: str
+        target: str
+        title: str
+        summary: str
+        @std.Json(omit_empty: true) deadline_utc_ms: Option<i64> = .None
+    }
+    /// Advances a throwaway trial gate's generation to exercise stale-generation refusal in live-app proof.
+    BumpTrialGate { gate: AttentionGate, new_generation: str }
 }
