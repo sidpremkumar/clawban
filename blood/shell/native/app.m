@@ -261,10 +261,19 @@ uint64_t shell_mac_away_ms(void) {
 
 // The Mac, its display or the user's session goes to sleep or comes back. The loop looks around each time, also when nothing was measured:
 // macOS may say that the Mac woke while the display is still off, and only the notification after it finds the window seen again.
+// Bit 1 = OS sleep/wake, bit 2 = system clock changed (`NSSystemClockDidChangeNotification`).
+static uint64_t g_system_wake;
+
+uint64_t shell_system_wake_kind(void) {
+    uint64_t kind = g_system_wake;
+    g_system_wake = 0;
+    return kind;
+}
+
 static void sleeps_or_wakes(bool sleeps) {
     uint64_t now = (uint64_t)(NSDate.date.timeIntervalSince1970 * 1000);
     if (!sleeps && g_away.since && now > g_away.since) shell_away_was(now - g_away.since);
-    if (!sleeps) g_away.since = 0;
+    if (!sleeps) g_away.since = 0, g_system_wake |= 1;
     else if (!g_away.since) g_away.since = now;
     g_display_asked = 0;
     shell_wake();
@@ -425,6 +434,8 @@ void shell_start(void) {
     for (NSNotificationName name in @[NSWorkspaceDidWakeNotification, NSWorkspaceSessionDidBecomeActiveNotification, NSWorkspaceScreensDidWakeNotification]) {
         [ws addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; sleeps_or_wakes(false); }];
     }
+    [NSNotificationCenter.defaultCenter addObserverForName:NSSystemClockDidChangeNotification
+        object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; g_system_wake |= 2; shell_wake(); }];
     read_system();
     shell_drain();
 }

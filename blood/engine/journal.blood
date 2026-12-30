@@ -11,22 +11,24 @@ fn Owner.needs_you(o: Owner) -> data.NeedsYouPage needs { Rules } {
 priv fn Owner.paused_now(o: Owner) -> Vec<data.BridgeRow> needs { Rules } {
     let rows: Vec<data.BridgeRow> = if data.MissionRules.page(o.boards.value, o.settings.value, .Bridge, o.seen) is .Some(.Bridge(rows)) { rows.clone() } else { [] }
     for row in o.left_plans() { rows.push(row.clone()) }
+    for row in o.open_gate_rows() { rows.push(row.clone()) }
     rows
 }
 
-/// The plans that a review blocked and that nobody mends. A mission with a question isn't among them, as that comes first. The engine looks
-/// at it at every turn, so it copies nothing until it has found one.
+/// The plans that a review blocked or returned `NeedsWork` for and whose lead has stopped revising.
+/// Uses the single authoritative `Mission.plan_attention` rule so working leads and `in_review` emit 0 prompts.
 fn Owner.left_plans(o: Owner) -> Vec<data.BridgeRow> {
     let out: Vec<data.BridgeRow> = []
     for all in o.boards.value.missions.values_view() { for one in all {
         let m: view data.Mission = one.value
-        if !m.is_blocked() || !m.questions.is_empty() { continue }
+        if m.phase != .Approve || !m.questions.is_empty() { continue }
         for kept in o.boards.value.boards {
             let board: view data.Board = kept.value
             if board.completed_at.is_some() || !(o.boards.value.missions.lookup(board.id.text()) ?? []).any({ other => other.value.id == m.id }) { continue }
-            if !m.waits_to_go_back(m.lead_in(o.seats(board.id), board.captain.is_some())) { continue }
+            let lead = m.lead_in(o.seats(board.id), board.captain.is_some())
+            let .SendBack { blocked } = m.plan_attention(board.minion.is_some(), lead) else { continue }
             let since: Option<base.Moment> = if m.review is .Some(review) { .Some(review.value.at) } else { .None }
-            out.push(data.BridgeRow { blocking: true, board: board.id, board_name: board.name.clone(), since, what: .SendBack { mission: m.id, title: m.title.clone(), revision: m.plan_revision ?? 0 } })
+            out.push(data.BridgeRow { blocking: true, board: board.id, board_name: board.name.clone(), since, what: .SendBack { mission: m.id, title: m.title.clone(), revision: m.plan_revision ?? 0, blocked } })
         }
     } }
     out

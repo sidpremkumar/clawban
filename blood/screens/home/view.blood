@@ -397,7 +397,8 @@ fn Home.behind(s: Home, item: data.ActionItem) -> str {
         .Inbox(one) => one.detail.clone()
         .Card { row, .. } => if row.needs == .Some(.Failed) { row.failure.clone() ?? "" } else if s.asked(item) is .Some(ask) { ask.text.clone() } else { "" }
         .Approve { mission, .. } => if s.mission_of(mission) is .Some(row) { row.mission.plan ?? row.mission.goal.clone() } else { "" }
-        .SendBack { .. } => data.BLOCKED_HELP
+        .SendBack { blocked, .. } => if blocked { data.BLOCKED_HELP } else { data.NEEDS_WORK_HELP }
+        .Gate { summary, .. } => summary.clone()
         .Rerun { round, checks, .. } => {
             let names: str = std.text.join([c.label() for c in checks], " and ")
             "$names timed out after 20 minutes (round $round). Press Run checks again to start a fresh sweep round."
@@ -470,13 +471,16 @@ priv fn draw_form(mut v: ui.View<In>, s: Home, key: str, ask: screens.sent.Ask, 
 
 priv fn draw_buttons(mut v: ui.View<In>, s: Home, key: str, all: Vec<(str, In)>, leads: bool, t: kit.Theme) {
     let room = s.inside()
-    let widths: Vec<f32> = [kit.button_width(mut v, one.0, t) for one in all]
+    let busy = s.sent.is_busy(key)
+    let labels: Vec<str> = [if i == 0 && busy && all[i].1 is .Do { act: .Approve | .Reject, .. } { screens.sent.CONFIRMING.clone() } else { all[i].0.clone() } for i in 0..all.len()]
+    let widths: Vec<f32> = [kit.button_width(mut v, label, t) for label in labels]
     kit.flow(mut v, "buttons", room, SIDE, widths, { mut v, i =>
-        let (name, does) = all[i].clone()
+        let (_, does) = all[i].clone()
+        let name = labels[i].clone()
         let sends = does is .Do { .. }
         let is_sum_busy = does is .SummarizePull { url } && s.is_summarizing(url)
-        let disabled = is_sum_busy || ((sends || does is .TryInWorkshop { .. } || does is .SummarizePull { .. }) && (s.apart != "" || (sends && s.sent.is_busy(key))))
-        kit.button(mut v, "button-$i", name, kit.ButtonLook { kind: if i == 0 && leads { .Primary } else { .Plain }, busy: is_sum_busy || (i == 0 && sends && s.sent.is_busy(key)), disabled, room }, t, does)
+        let disabled = is_sum_busy || ((sends || does is .TryInWorkshop { .. } || does is .SummarizePull { .. }) && (s.apart != "" || (sends && busy)))
+        kit.button(mut v, "button-$i", name, kit.ButtonLook { kind: if i == 0 && leads { .Primary } else { .Plain }, busy: is_sum_busy || (i == 0 && sends && busy), disabled, room }, t, does)
     }, .Whole)
 }
 

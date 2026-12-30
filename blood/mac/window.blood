@@ -24,6 +24,7 @@ enum ToLink {
     StartNormally
     File(FileNeed)
     Workshop(data.WorkshopCall), Memory { n: u64, call: data.MemoryCall }
+    Wake { woke: bool, clock_changed: bool }
 }
 
 pub struct Window {
@@ -558,6 +559,7 @@ fn Window.hand_over(mut w: Window, link: Link) needs { std.sys.Random } {
             .File(need) => link.file(need.clone())
             .Workshop(call) => link.workshop(call)
             .Memory { n, call } => link.memory(n, call)
+            .Wake { woke, clock_changed } => link.wake(data.SystemWake { woke, clock_changed })
         }
     }
 }

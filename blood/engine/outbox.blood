@@ -19,11 +19,23 @@ const MOST_GIVEN_UP: u64 = 100
 
 /// One message to send now. With `may_be_there` an earlier try may have got through, which its app can't say, and
 /// `MAY_BE_THERE` goes before the text.
-pub struct Message { pub id: str, pub to: data.Coordinator, pub text: str, pub may_be_there: bool }
+@derive(Eq)
+pub struct Message {
+    pub id: str
+    pub to: data.Coordinator
+    pub text: str
+    pub may_be_there: bool
+    /// Optional S3 trial durable-letter routing metadata (`None` for Legacy outbox letters).
+    pub wf_board: Option<base.Id<base.of.Board>> = .None
+    pub wf_seat: str = ""
+    pub wf_epoch: u64 = 0u64
+    pub wf_reconcile: bool = false
+}
 
 /// A message somebody is sending for this engine: to whom, and whether it may have been there before.
 struct OnWay { was_out: bool, to: base.TextId<base.of.Thread> }
 
+@derive(Eq)
 pub enum Sent {
     Arrived
     /// The agent can't take one now, and surely got nothing.
@@ -159,10 +171,12 @@ priv fn hopeless(boards: data.Workspace, l: data.Letter, at: base.Moment) -> Opt
     }
 }
 
-/// Whether nobody has to hear it any more: a plan's review that isn't the one asked for now.
+/// Whether nobody has to hear it any more: a superseded plan review, closing-checks sweep, or stage start.
 priv fn is_stale(boards: data.Workspace, l: data.Letter) -> bool {
     notes_in(l).any({ note => match note {
         .Mission { mission, note: .ReviewAsked(revision) } => !(the_mission(boards, mission) is .Some(m) && m.phase == .Approve && (m.plan_revision ?? 0) == revision && m.review.is_none())
+        .Mission { mission, note: .ChecksAsked { round, .. } } => if the_mission(boards, mission) is .Some(m) { !(m.phase == .Checks && (m.check_round ?? 1) == round && m.check_requested_at.is_none()) } else { false }
+        .Mission { mission, note: .Start { stage, plan_revision } } => if the_mission(boards, mission) is .Some(m) { !(m.phase == .Build && (m.plan_revision ?? 0) == plan_revision && m.stages.any({ s => s.value.id == stage && !(s.value.start_note_at.is_some() && (s.value.start_note_revision.is_none() || s.value.start_note_revision == .Some(plan_revision))) })) } else { false }
         _ => false
     } })
 }
@@ -227,6 +241,7 @@ pub fn Owner.due(mut o: Owner, at: base.Moment) -> Vec<Message> needs { Rules, S
     let (out, before): (Vec<Message>, Vec<(str, OnWay)>) = ([], [])
     for i in first_in_line(letters) {
         let l: data.Letter = letters[i].value.clone()
+        if o.is_trial_durable_board(l.board) { continue }
         if l.at.ms > at.ms || o.on_way.contains_str(l.id) { continue }
         let .Some(to) = seated(o.boards.value, l.board, l.seat).0 else { continue }
         if o.is_busy(to.thread_id, at) { continue }
@@ -365,6 +380,7 @@ pub fn Owner.next_due(o: Owner) -> Option<base.Moment> {
     for i in 0..boards.outbox.len() {
         let l: data.Letter = boards.outbox[i].value.clone()
         if o.on_way.contains_str(l.id) { continue }
+        if l.given_up.is_none() && o.is_trial_durable_board(l.board) { continue }
         let too_old: base.Moment = base.Moment { ms: l.since.plus(MOST_WAIT).ms + 1 }
         let when: base.Moment = if l.given_up.is_some() {
             if seated(boards, l.board, l.seat).1 { continue }

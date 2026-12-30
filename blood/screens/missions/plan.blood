@@ -126,21 +126,33 @@ priv fn draw_acts(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Th
     let id = m.id
     let revision = m.plan_revision ?? 1
     let blocked = row.verdict == .Some(.Blocked)
+    let needs_work = row.verdict == .Some(.NeedsWork)
+    let demote_approve = blocked || needs_work
     if s.reading is .Some(_) && !s.has_read(m) { boxed(mut v, "newer", "A newer plan", .Some(.Amber), t) { mut v =>
         small(mut v, "words", "The plan changed while you were reading. This is rev $revision now.", .AmberText, t)
         v.row("line", ui.Box {}) { mut v => kit.button(mut v, "read", "Read rev $revision", kit.ButtonLook { kind: .Primary }, t, .Newest) }
     } }
     // It does the same as on Home, so it is called the same.
-    let back = if blocked { data.SEND_BACK } else { "Keep planning" }
+    let back = if blocked { data.SEND_BACK } else { data.KEEP_PLANNING }
     if s.own_at(id) is .Some(i) { kit.field(mut v, "note", "What's missing", s.own[i].note, kit.FieldLook { hint: "What's missing? (for $back)" }, t, { move what => In.Note { mission: id, what: move what } }) }
-    let title = "Approve and make ${kit.counted(row.stages.len(), "card")}"
-    draw_pair(mut v, "acts", s.inside(), (title.clone(), back.clone()), t) { mut v, i =>
-        let tip = if blocked { "The review blocked this plan, so it can't be approved." } else { "" }
-        if i == 0 { act_button(mut v, "approve", title, kit.ButtonLook { kind: s.kind(row, .Approve), tip }, s, id, .Approve, t) }
-        else { act_button(mut v, "keep", back, kit.ButtonLook { kind: s.kind(row, .KeepPlanning) }, s, id, .SendBack, t) }
+    let title = if needs_work { "Approve anyway (${kit.counted(row.stages.len(), "card")})" } else { "Approve and make ${kit.counted(row.stages.len(), "card")}" }
+    if demote_approve {
+        // Unified attention-gate rule: whenever verdict != .Pass, keep SendBack / Keep planning primary and demote Approve out of primary CTA.
+        let approve_act: Act = if offers(row, .ApproveAnyway) { .ApproveAnyway } else { .Approve }
+        let tip = if blocked { "The review blocked this plan, so it can't be approved." } else { "The review asked for changes; Keep planning is recommended." }
+        draw_pair(mut v, "acts", s.inside(), (back.clone(), title.clone()), t) { mut v, i =>
+            if i == 0 { act_button(mut v, "keep", back, kit.ButtonLook { kind: s.kind(row, .KeepPlanning) }, s, id, .SendBack, t) }
+            else { act_button(mut v, "approve", title, kit.ButtonLook { kind: .Plain, tip: tip.clone() }, s, id, approve_act, t) }
+        }
+    } else {
+        draw_pair(mut v, "acts", s.inside(), (title.clone(), back.clone()), t) { mut v, i =>
+            if i == 0 { act_button(mut v, "approve", title, kit.ButtonLook { kind: s.kind(row, .Approve) }, s, id, .Approve, t) }
+            else { act_button(mut v, "keep", back, kit.ButtonLook { kind: s.kind(row, .KeepPlanning) }, s, id, .SendBack, t) }
+        }
     }
     let linear = s.board is .Some(page) && page.board.linear is .Some(_)
     small(mut v, "foot", if blocked { "${data.PLAN_BLOCKED}. ${data.SEND_BACK} to fix it." }
+        else if needs_work { "${data.PLAN_NEEDS_WORK}. ${data.NEEDS_WORK_HELP}" }
         else if linear { "The cards sync to Linear as issues. Merging stays your call." } else { "Merging stays your call." }, .TextDim, t)
 }
 

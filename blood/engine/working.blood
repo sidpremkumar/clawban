@@ -35,7 +35,12 @@ pub fn Works.release(move w: Works) {
 
 pub layer InWorks(todo: Shared<std.sync.Mutex<Todo>>, bell: std.sync.Sink<bool>): Outside {
     fn after(errands: Vec<Errand>) { hand_out(todo, bell, lanes(errands)) }
-    fn send(messages: Vec<Message>) { hand_out(todo, bell, [Job { lanes: [data.thread_key(messages[i].to.thread_id)], work: .Letter(messages[i].clone()) } for i in 0..messages.len()]) }
+    fn send(messages: Vec<Message>) {
+        hand_out(todo, bell, [Job {
+            lanes: [if messages[i].wf_board.is_some() { "$WF_LANES${data.thread_key(messages[i].to.thread_id)}" } else { data.thread_key(messages[i].to.thread_id) }]
+            work: .Letter(messages[i].clone())
+        } for i in 0..messages.len()])
+    }
     fn show(wish: data.Wish) { hand_out(todo, bell, [Job { lanes: [NOTICES], work: .Show(wish.clone()) }]) }
     fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses) {
         // A new sign-in doesn't wait for the one before: it ends that.
@@ -113,7 +118,7 @@ priv fn lane_of(command: data.Command) -> str {
             .Voice { .. } => "voice"
             .Look { .. } | .Open { .. } | .Navigate { .. } | .Reread { .. } | .MorePulls { .. } => "window"
         }
-        .Mission(_) | .Inbox(_) | .Journal(_) | .Noticed(_) => "boards"
+        .Mission(_) | .Inbox(_) | .Journal(_) | .Workflow(_) | .Noticed(_) => "boards"
     }
 }
 
@@ -121,11 +126,12 @@ priv fn lane_of(command: data.Command) -> str {
 fn Todo.begin(mut t: Todo) -> Option<Job> {
     let reads_full: bool = t.busy.filter({ lane => lane.starts_with(READS) }).len() >= MOST_READS
     let pulls_full: bool = t.busy.filter({ lane => lane.starts_with(PULL_READS) }).len() >= MOST_PULL_READS
+    let wf_full: bool = t.busy.filter({ lane => lane.starts_with(WF_LANES) }).len() >= MOST_WF_JOBS
     let held: Vec<str> = t.busy.clone()
     for i in 0..t.jobs.len() {
         let is_free: bool = !t.jobs[i].lanes.any({ lane => held.contains(lane) })
         for lane in t.jobs[i].lanes { held.push(lane.clone()) }
-        if !is_free || (reads_full && t.jobs[i].lanes.any({ lane => lane.starts_with(READS) })) || (pulls_full && t.jobs[i].lanes.any({ lane => lane.starts_with(PULL_READS) })) { continue }
+        if !is_free || (reads_full && t.jobs[i].lanes.any({ lane => lane.starts_with(READS) })) || (pulls_full && t.jobs[i].lanes.any({ lane => lane.starts_with(PULL_READS) })) || (wf_full && t.jobs[i].lanes.any({ lane => lane.starts_with(WF_LANES) })) { continue }
         let job: Job = t.jobs.try_remove(i)?
         for lane in job.lanes { t.busy.push(lane.clone()) }
         return .Some(job)
@@ -201,8 +207,20 @@ priv fn do_job(work: Work, homes: Homes) needs { Reach, outside.Grafana, outside
 /// the log has a line.
 fn is_for_health(command: data.Command) -> bool { !(command is .Crew(.Start { .. } | .Replace { .. }) || command is .Agent(.Start { .. }) || command is .Canvas(.Draw { .. }) || command is .Card(.MoveIssue { .. })) }
 
+/// Explicit reconciliation check before retrying a recovered in-flight workflow letter.
+/// Returns `true` ONLY when the receiver's recent chat history proves the text already landed.
+priv fn reconcile_already_delivered(m: Message) -> bool needs { outside.Agents } {
+    if !m.wf_reconcile || m.text.is_empty() { return false }
+    let .Ok(page) = try outside.Agents.chat(m.to.thread_id, 5, .None) else { return false }
+    for item in page.items {
+        if item.text.contains(m.text) { return true }
+    }
+    false
+}
+
 /// Neither app can say whether it has a message already, so the agent is told that it may.
 fn sent_to(m: Message) -> Sent needs { outside.Agents, Passes } {
+    if reconcile_already_delivered(m) { return .Arrived }
     let text: str = if m.may_be_there { "$MAY_BE_THERE\n\n${m.text}" } else { m.text.clone() }
     match (try outside.Agents.act(m.to.thread_id, .Send { text, deliver: .AfterTurn }, false)) {
         .Ok(_) => .Arrived

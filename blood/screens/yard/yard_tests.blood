@@ -96,11 +96,13 @@ test "a plan that the minion still reviews or that its review blocked asks for n
     let looked = data.MissionRow { next: [.ApproveAnyway, .SendBack], ..of.clone() }
     assert steps(id(1), [looked.clone()], [], base.Moment { ms: NOW }).is_empty()
     assert under_way([looked.clone(), mission(22, "Offline", .Planning, 2)], [], base.Moment { ms: NOW }) == [1, 0]
-    // Once the review is in it does, with changes asked for too.
-    for verdict in [data.Verdict.Pass, .NeedsWork] {
-        let row = data.MissionRow { next: [.Approve], verdict: .Some(verdict), ..of.clone() }
-        same(told(steps(id(1), [row], [], base.Moment { ms: NOW })), "Approve the plan: Sharing")
-    }
+    // Once the review passes it asks to approve; NeedsWork suppresses Approve until stopped.
+    let passed = data.MissionRow { next: [.Approve, .SendBack], verdict: .Some(.Pass), ..of.clone() }
+    same(told(steps(id(1), [passed], [], base.Moment { ms: NOW })), "Approve the plan: Sharing")
+    let needs_work = data.MissionRow { next: [.SendBack, .ApproveAnyway], verdict: .Some(.NeedsWork), ..of.clone() }
+    assert steps(id(1), [needs_work.clone()], [], base.Moment { ms: NOW }).is_empty()
+    let nw_todo = steps(id(1), [needs_work], [waits(.SendBack { mission: of.mission.id, title: "Sharing", revision: 1, blocked: false })], base.Moment { ms: NOW })
+    same(told(nw_todo), "Send the blocked plan back: Sharing")
     let blocked = data.MissionRow { next: [.SendBack], verdict: .Some(.Blocked), ..of.clone() }
     assert steps(id(1), [blocked.clone()], [], base.Moment { ms: NOW }).is_empty()
     // Nobody mends it, says the engine.

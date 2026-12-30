@@ -447,3 +447,41 @@ test "failed outbox troubles carry their letter ids and can be retried or cleare
         assert troubles(opened("two")?)?.is_empty() && texts(opened("two")?) == ["l1", "l2", "waits"]
     }
 }
+
+test "is_stale drops superseded ChecksAsked and Start mission letters while keeping current ones" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        let stage_id = base.Id<base.of.Stage> { uuid: std.Uuid { hi: 5, lo: 1 } }
+        let m = data.Mission {
+            id: MISSION, title: "Pier", goal: "Fix", phase: .Checks, plan_revision: .Some(2), check_round: .Some(2), check_requested_at: .None
+            stages: [json.keep(data.Stage { id: stage_id, title: "S1", brief: "b", start_note_at: .None })]
+        }
+        o.boards.value.missions.insert(HOME.text(), [json.keep(m.clone())])
+        // Old check round 1 is stale; current check round 2 (with check_requested_at == None) is NOT stale.
+        let stale_check = data.Letter { at: AT, board: HOME, id: "chk-old", seat: .Captain, since: AT, lines: [json.keep(data.LetterLine { text: "old check", notes: [.Mission { mission: MISSION, note: .ChecksAsked { round: 1, by: .Minion } }] })] }
+        let live_check = data.Letter { at: AT, board: HOME, id: "chk-live", seat: .Captain, since: AT, lines: [json.keep(data.LetterLine { text: "live check", notes: [.Mission { mission: MISSION, note: .ChecksAsked { round: 2, by: .Minion } }] })] }
+        assert is_stale(o.boards.value, stale_check)
+        assert !is_stale(o.boards.value, live_check)
+        // Once check_requested_at is already set, round 2 is also stale.
+        let m_sent = m.clone()
+        m_sent.check_requested_at = .Some(AT)
+        o.boards.value.missions.insert(HOME.text(), [json.keep(m_sent)])
+        assert is_stale(o.boards.value, live_check)
+
+        // Build phase: superseded plan_revision or already-started stage is stale; current unstarted stage is NOT stale.
+        let m_build = m.clone()
+        m_build.phase = .Build
+        m_build.plan_revision = .Some(3)
+        o.boards.value.missions.insert(HOME.text(), [json.keep(m_build.clone())])
+        let stale_start_rev = data.Letter { at: AT, board: HOME, id: "st-old", seat: .Captain, since: AT, lines: [json.keep(data.LetterLine { text: "old start", notes: [.Mission { mission: MISSION, note: .Start { stage: stage_id, plan_revision: 2 } }] })] }
+        let live_start = data.Letter { at: AT, board: HOME, id: "st-live", seat: .Captain, since: AT, lines: [json.keep(data.LetterLine { text: "live start", notes: [.Mission { mission: MISSION, note: .Start { stage: stage_id, plan_revision: 3 } }] })] }
+        assert is_stale(o.boards.value, stale_start_rev)
+        assert !is_stale(o.boards.value, live_start)
+        // Once stage has start_note_at for revision 3, live_start becomes stale too.
+        m_build.stages[0].value.start_note_at = .Some(AT)
+        m_build.stages[0].value.start_note_revision = .Some(3)
+        o.boards.value.missions.insert(HOME.text(), [json.keep(m_build)])
+        assert is_stale(o.boards.value, live_start)
+    }
+}

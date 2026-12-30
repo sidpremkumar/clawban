@@ -180,6 +180,7 @@ fn Mac.heed_home(mut a: Mac, msg: Msg, was: sidebar.On, mut cmds: ui.Cmds<Msg>) 
                 a.window.home.pictures.retain({ one => one.1 != path })
             }
             .OpenPhoto { path } => a.window.chats.asks.push(.OpenMedia { path: path.clone() })
+            .Refresh => { let _ = a.window.asks_anew(.NeedsYou) }
             .Say { text } => a.window.chats.asks.push(.Say { text: text.clone() })
         }
     }

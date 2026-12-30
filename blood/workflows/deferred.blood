@@ -1,0 +1,256 @@
+/// Pure first-writer-wins `DurableDeferred` attention gate state machine (`caps: []`).
+/// Enforces authenticated App+User+UiGesture/KeyboardShortcut resolution, stale-generation fencing,
+/// single receipt + single successor with 0 Captain turns, and answer-vs-timeout-vs-cancel racing.
+namespace workflows
+
+/// Canonical inline refusal message shown when a decision gate moved on before resolution.
+pub const STALE_GATE_REASON: str = "This decision already moved on (head or status changed). Refreshing…"
+
+/// Lifecycle status of a `DurableDeferred` gate.
+@derive(std.Json, Copy, Eq, Show) @std.Json(rename_all: "camelCase")
+pub enum DeferredStatus {
+    Open
+    Approved
+    Rejected
+    TimedOut
+    Canceled
+}
+
+pub fn DeferredStatus.is_terminal(s: DeferredStatus) -> bool { s != .Open }
+
+pub fn DeferredStatus.word(s: DeferredStatus) -> str {
+    match s {
+        .Open => "open"
+        .Approved => "approved"
+        .Rejected => "rejected"
+        .TimedOut => "timed_out"
+        .Canceled => "canceled"
+    }
+}
+
+pub fn deferred_status_from_word(w: str) -> DeferredStatus {
+    match std.text.lower(w.trim()) {
+        "approved" => .Approved
+        "rejected" => .Rejected
+        "timed_out" => .TimedOut
+        "canceled" => .Canceled
+        _ => .Open
+    }
+}
+
+/// Persisted / in-memory state of a single `DurableDeferred` gate.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct DeferredGate {
+    pub gate: data.AttentionGate
+    pub title: str
+    pub summary: str
+    pub status: DeferredStatus = .Open
+    pub created_at_ms: i64
+    @std.Json(omit_empty: true) pub deadline_utc_ms: Option<i64> = .None
+    @std.Json(omit_empty: true) pub resolved_at_ms: Option<i64> = .None
+    @std.Json(omit_empty: true) pub resolved_change_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub receipt_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub successor_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub note: Option<str> = .None
+}
+
+/// Authenticated resolution request evaluated by `resolve_deferred`.
+@derive(Eq)
+pub struct GateResolveInput {
+    pub gate: data.AttentionGate
+    pub approved: bool
+    pub note: str = ""
+    pub change_id: str
+    pub program: Option<data.Program>
+    pub by: data.Caller
+    pub origin: data.CommandOrigin
+    /// True when the request arrived inside a multi-command batch (always rejected for gates).
+    pub is_batched: bool = false
+    pub at_ms: i64
+}
+
+/// Deterministic first-writer-wins outcome of attempting to resolve a `DurableDeferred` gate.
+@derive(Eq)
+pub enum GateResolveOutcome {
+    /// First authenticated writer won: exactly 1 receipt + 1 successor, 0 Captain turns.
+    Won {
+        next: DeferredGate
+        receipt_id: str
+        successor_id: str
+    }
+    /// Exact same `change_id` replayed (e.g. client retry after crash): returns original receipt with 0 extra effects.
+    IdempotentReplay {
+        receipt_id: str
+        successor_id: str
+    }
+    /// Generation or target moved on, or another writer/timeout/cancel already settled this gate.
+    Stale {
+        reason: str
+        expected_generation: str
+        got_generation: str
+    }
+    /// Caller/program/origin/batch failed authentication boundary; causes 0 effects.
+    Unauthorized {
+        reason: str
+    }
+}
+
+/// Opens a new `DurableDeferred` gate.
+pub fn open_deferred(
+    gate: data.AttentionGate
+    title: str
+    summary: str
+    created_at_ms: i64
+    deadline_utc_ms: Option<i64> = .None
+) -> DeferredGate {
+    DeferredGate {
+        gate: gate.clone()
+        title: title.clone()
+        summary: summary.clone()
+        status: .Open
+        created_at_ms
+        deadline_utc_ms
+    }
+}
+
+/// Validates that a resolution request comes strictly from `Program.App + Caller.User + UiGesture/KeyboardShortcut`
+/// and is never batched.
+pub fn gate_auth_problem(input: GateResolveInput) -> Option<str> {
+    if input.program != .Some(.App) {
+        return .Some("Only Clawban's Mac app may resolve a decision gate.")
+    }
+    if input.by != .User {
+        return .Some("Only the user may resolve a decision gate.")
+    }
+    if !(input.origin is .UiGesture | .KeyboardShortcut) {
+        return .Some("Only your own press or shortcut resolves a decision gate.")
+    }
+    if input.is_batched {
+        return .Some("A decision gate must be resolved by itself, never inside a batch.")
+    }
+    if input.change_id.trim().is_empty() {
+        return .Some("A decision gate resolution needs a change id.")
+    }
+    .None
+}
+
+/// Pure deterministic receipt id for a winning gate resolution.
+pub fn gate_receipt_id(gate: data.AttentionGate, approved: bool) -> str needs { outside.Hashes } {
+    let verb = if approved { "approve" } else { "reject" }
+    let raw = "receipt/${gate.gate_id()}/${gate.generation}/$verb"
+    let hex = std.text.to_hex(outside.Hashes.sha256(std.bytes.of_str(raw)))
+    "rcpt-${base.first_chars(hex, 16)}"
+}
+
+/// Pure deterministic successor id emitted exactly once when the first writer wins.
+pub fn gate_successor_id(gate: data.AttentionGate, approved: bool) -> str needs { outside.Hashes } {
+    let verb = if approved { "approve" } else { "reject" }
+    let raw = "successor/${gate.gate_id()}/${gate.generation}/$verb"
+    let hex = std.text.to_hex(outside.Hashes.sha256(std.bytes.of_str(raw)))
+    "succ-${base.first_chars(hex, 16)}"
+}
+
+/// Evaluates an answer/approve/reject attempt against `current` under strict first-writer-wins rules.
+pub fn resolve_deferred(current: DeferredGate, input: GateResolveInput) -> GateResolveOutcome needs { outside.Hashes } {
+    if gate_auth_problem(input) is .Some(reason) {
+        return .Unauthorized { reason }
+    }
+    if current.gate.board != input.gate.board || current.gate.execution != input.gate.execution || current.gate.kind != input.gate.kind || current.gate.target != input.gate.target {
+        return .Stale {
+            reason: STALE_GATE_REASON
+            expected_generation: current.gate.generation.clone()
+            got_generation: input.gate.generation.clone()
+        }
+    }
+    // Same change_id retry after already winning returns exact same receipt/successor (0 duplicate effects).
+    if current.status != .Open && current.resolved_change_id == .Some(input.change_id.clone()) {
+        if current.receipt_id is .Some(rcpt) && current.successor_id is .Some(succ) {
+            return .IdempotentReplay { receipt_id: rcpt.clone(), successor_id: succ.clone() }
+        }
+    }
+    // Generation mismatch or already resolved/timed out/canceled -> explicit Stale refusal.
+    if current.status != .Open || current.gate.generation != input.gate.generation {
+        return .Stale {
+            reason: STALE_GATE_REASON
+            expected_generation: current.gate.generation.clone()
+            got_generation: input.gate.generation.clone()
+        }
+    }
+    let receipt_id = gate_receipt_id(current.gate, input.approved)
+    let successor_id = gate_successor_id(current.gate, input.approved)
+    let trimmed_note = input.note.trim().clone()
+    let next = DeferredGate {
+        status: if input.approved { .Approved } else { .Rejected }
+        resolved_at_ms: .Some(input.at_ms)
+        resolved_change_id: .Some(input.change_id.clone())
+        receipt_id: .Some(receipt_id.clone())
+        successor_id: .Some(successor_id.clone())
+        note: if trimmed_note.is_empty() { .None } else { .Some(trimmed_note) }
+        ..current.clone()
+    }
+    .Won { next, receipt_id, successor_id }
+}
+
+/// First-writer-wins timeout transition (no-op if already resolved or canceled).
+pub fn timeout_deferred(current: DeferredGate, utc_ms: i64) -> (DeferredGate, bool) {
+    if current.status != .Open { return (current.clone(), false) }
+    let .Some(deadline) = current.deadline_utc_ms else { return (current.clone(), false) }
+    if utc_ms < deadline { return (current.clone(), false) }
+    let next = DeferredGate {
+        status: .TimedOut
+        resolved_at_ms: .Some(utc_ms)
+        ..current.clone()
+    }
+    (next, true)
+}
+
+/// First-writer-wins cancel transition (no-op if already resolved or timed out).
+pub fn cancel_deferred(current: DeferredGate, reason: str, at_ms: i64) -> (DeferredGate, bool) {
+    if current.status != .Open { return (current.clone(), false) }
+    let next = DeferredGate {
+        status: .Canceled
+        resolved_at_ms: .Some(at_ms)
+        note: if reason.trim().is_empty() { .None } else { .Some(reason.trim().clone()) }
+        ..current.clone()
+    }
+    (next, true)
+}
+
+/// Advances generation on an open gate (e.g. head moved or plan revised), invalidating older client views.
+pub fn bump_deferred_generation(current: DeferredGate, new_generation: str) -> (DeferredGate, bool) {
+    if current.status != .Open || new_generation.trim().is_empty() || new_generation == current.gate.generation {
+        return (current.clone(), false)
+    }
+    let next_ref = data.AttentionGate { generation: new_generation.trim().clone(), ..current.gate.clone() }
+    (DeferredGate { gate: next_ref, ..current.clone() }, true)
+}
+
+/// Converts a `DeferredGate` into its shared `data.TrialGateDto` projection.
+pub fn DeferredGate.to_dto(g: DeferredGate) -> data.TrialGateDto {
+    data.TrialGateDto {
+        created_at: base.Moment { ms: g.created_at_ms }
+        deadline_utc_ms: g.deadline_utc_ms
+        gate: g.gate.clone()
+        receipt_id: g.receipt_id.clone()
+        resolved_at: g.resolved_at_ms.map({ move ms => base.Moment { ms } })
+        status: g.status.word()
+        successor_id: g.successor_id.clone()
+        summary: g.summary.clone()
+        title: g.title.clone()
+    }
+}
+
+/// Restores a `DeferredGate` from a persisted `data.TrialGateDto`.
+pub fn deferred_from_dto(dto: data.TrialGateDto) -> DeferredGate {
+    DeferredGate {
+        gate: dto.gate.clone()
+        title: dto.title.clone()
+        summary: dto.summary.clone()
+        status: deferred_status_from_word(dto.status)
+        created_at_ms: dto.created_at.ms
+        deadline_utc_ms: dto.deadline_utc_ms
+        resolved_at_ms: dto.resolved_at.map({ move m => m.ms })
+        receipt_id: dto.receipt_id.clone()
+        successor_id: dto.successor_id.clone()
+    }
+}

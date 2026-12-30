@@ -15,6 +15,8 @@ pub enum Out {
     Show(screens.sent.Place)
     /// `by_board` is another: the window keeps it.
     Keep
+    /// Request a fresh Bridge / NeedsYou page after a stale-generation refusal.
+    Refresh
     /// For a screen reader: it stands on the screen already.
     Say { text: str }
 }
@@ -35,6 +37,8 @@ pub enum In {
     More { key: str, ask: str }
     /// Lets the next stages of a mission start.
     Go { key: str }
+    /// Direct resolution action (Approve / Reject / KeepPlanning / Continue / Rerun).
+    Do { key: str, act: screens.sent.Act }
     Pane { what: kit.ScrollIn }
     Drawn(screens.page.CardIn)
     /// Opens or hides the Harbour Master beside the list, and starts one when there is none.
@@ -117,6 +121,7 @@ pub fn key_of(row: data.BridgeRow) -> str {
         .SendBack { mission, revision, .. } => "blocked-${mission.text()}-$revision"
         .Rerun { mission, round, .. } => "rerun-${mission.text()}-$round"
         .Review { url, .. } => "review-$url"
+        .Gate { gate, .. } => "gate-${gate.gate_id()}-${gate.generation}"
     }
     "${row.board.text()}-$what"
 }
@@ -293,6 +298,7 @@ fn place_of(row: data.BridgeRow) -> screens.sent.Place {
         .Inbox(item) => .Inbox { board: row.board, item: item.id.clone() }
         .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } => .Mission { board: row.board, mission }
         .Review { url, .. } => .Pull { url: url.clone() }
+        .Gate { gate, .. } => .Board(gate.board)
     }
 }
 
@@ -308,6 +314,7 @@ pub fn Bridge.went(mut s: Bridge, n: u64, how: data.How) -> bool {
         s.sent.troubles.retain({ t => t.key != it.key })
         return false
     }
+    if it.stale { s.outs.push(.Refresh) }
     s.outs.push(.Say { text: it.why })
     true
 }
@@ -337,6 +344,7 @@ pub fn Bridge.on(mut s: Bridge, move input: In, mut cmds: ui.Cmds<In>) {
             s.sent.typed[i].more = !s.sent.typed[i].more
         }
         .Go { key } => s.go_on(key)
+        .Do { key, act } => if s.item(key) is .Some(row) && screens.sent.command_of(act, row.what) is .Some(command) { s.asks(key, command) }
         .Show(place) => {
             let opens = match place { .Page { url } | .Pull { url } => base.is_web(url), _ => true }
             if opens { s.outs.push(.Show(place.clone())) }

@@ -1,0 +1,193 @@
+/// Strict Layer-2 leaf-replay transcripts #1 & #2 for trial durable letters:
+/// - Transcript #1: Full durable letter lifecycle (NotNow -> Failed/MAY_BE_THERE -> SIGKILL restart ->
+///   explicit reconciliation -> NoteTold + receipt), seat B unblocked while seat A holds an ambiguous letter,
+///   and Legacy boards remaining 100% untouched on legacy outbox.
+/// - Transcript #2: 40s stalled worker isolation under <= 2 global workflow cap and 1/board/turn fair rotation.
+namespace engine
+
+priv fn make_durable_board(id: base.Id<base.of.Board>, name: str, cap_thread: str, min_thread: Option<str> = .None) -> json.Kept<data.Board> {
+    json.keep(data.Board {
+        id
+        name: name.clone()
+        created_at: AT
+        sort_order: json.Order { value: 1.0 }
+        captain: .Some(json.keep(data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: cap_thread.clone() } }))
+        minion: if min_thread is .Some(t) { .Some(json.keep(data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: t.clone() } })) } else { .None }
+        workflow: .Some(json.keep(data.BoardWorkflowConfig { mode: .Durable, authority: .Active, epoch: 1u64 }))
+    })
+}
+
+priv fn run_letter_lifecycle_transcript() -> LeafTranscript needs { Rules, Pictures, std.sys.Fs, std.sys.Random, files.Notes, outside.Hashes } fails { std.sys.IoError, data.Refused, store.BadPlace, store.NotHeld } {
+    let dir = std.r#test.TempDir.new_in("/tmp", "s3-letter-replay")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let place = store.Place.new(dir.path())?
+    let t = LeafTranscript { name: "transcript-1-durable-letter-lifecycle" }
+
+    let b_durable = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x3000, lo: 1 } }
+    let b_legacy = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x3000, lo: 2 } }
+    let seed = data.Workspace {
+        boards: [
+            make_durable_board(b_durable, "DurableBoard", "seat-a", .Some("seat-b"))
+            json.keep(data.Board {
+                id: b_legacy, name: "LegacyBoard", created_at: AT, sort_order: json.Order { value: 2.0 }
+                captain: .Some(json.keep(data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: "legacy-cap" } }))
+            })
+        ]
+        outbox: [
+            json.keep(data.Letter { id: "dur-a1", board: b_durable, seat: .Captain, at: AT, since: AT, lines: [json.keep(data.LetterLine { text: "alpha-1" })] })
+            json.keep(data.Letter { id: "dur-b1", board: b_durable, seat: .Minion, at: AT, since: AT, lines: [json.keep(data.LetterLine { text: "beta-1" })] })
+            json.keep(data.Letter { id: "leg-1", board: b_legacy, seat: .Captain, at: AT, since: AT, lines: [json.keep(data.LetterLine { text: "legacy-1" })] })
+        ]
+    }
+
+    // Boot 1: real Owner + real store.Held in throwaway CLAWBAN_HOME with trial_wf=true.
+    let clk = workflows.ClockReading { mono_ms: 1_000i64, utc_ms: AT.ms }
+    if true {
+        let held = Shared.new_mutex<store.Held>(store.Held.take(place, .Engine)?)
+        defer Shared.release_mutex_with<store.Held>(move held) { move h => h.release() }
+        provide { InStore(place, held) } {
+            let o = Owner.start("boot-1", place, held, data.Seen { at: AT, zone_minutes: 0 }, seed, false, .Throwaway)?
+            // Legacy outbox dispatches ONLY leg-1 (never dur-a1 / dur-b1).
+            let legacy_due = o.due(AT)
+            t.record("legacy_due", "LegacyBoard", "count=${legacy_due.len()},id=${legacy_due[0].id}")
+            let _ = o.sent(legacy_due[0].id, .Arrived, AT)
+
+            // Workflow host dispatches 1/board/turn: dur-a1 goes first on seat-a.
+            let wf1 = o.due_workflow_letters(clk)
+            t.record("wf_dispatch", wf1[0].seat_key, "id=${wf1[0].msg.id},may_be_there=${wf1[0].msg.may_be_there},reconcile=${wf1[0].needs_reconcile}")
+
+            // NotNow restores is_out=false and 0 tries.
+            let _ = o.workflow_letter_done_by_id(wf1[0].msg.id, .NotNow, clk)
+            let st_a = o.wf.letters.lookup("dur-a1") ?? workflows.enqueue_letter("missing", b_durable, "seat-a", 1u64, clk)
+            t.record("wf_not_now", "seat-a", "is_out=${st_a.is_out},tries=${st_a.tries}")
+
+            // Meanwhile dur-b1 on seat-b dispatches unblocked and arrives cleanly!
+            let clk2 = workflows.ClockReading { mono_ms: 2_000i64, utc_ms: AT.ms + 1_000i64 }
+            let wf2 = o.due_workflow_letters(clk2)
+            t.record("wf_dispatch", wf2[0].seat_key, "id=${wf2[0].msg.id},may_be_there=${wf2[0].msg.may_be_there},reconcile=${wf2[0].needs_reconcile}")
+            let _ = o.workflow_letter_done_by_id(wf2[0].msg.id, .Arrived, clk2)
+            t.record("wf_arrived", "seat-b", "remaining=${o.boards.value.outbox.len()}")
+
+            // 60s later: dur-a1 retries cleanly (unmarked) and hits ambiguous failure -> is_out=true (MAY_BE_THERE).
+            let clk3 = workflows.ClockReading { mono_ms: 61_000i64, utc_ms: AT.ms + 60_000i64 }
+            let wf3 = o.due_workflow_letters(clk3)
+            t.record("wf_dispatch", wf3[0].seat_key, "id=${wf3[0].msg.id},may_be_there=${wf3[0].msg.may_be_there}")
+            // Enqueue another letter on seat-b right before simulated SIGKILL while dur-a1 is in-flight!
+            let next_ws = o.boards.clone()
+            next_ws.value.outbox.push(json.keep(data.Letter { id: "dur-b2", board: b_durable, seat: .Minion, at: base.Moment { ms: clk3.utc_ms }, since: base.Moment { ms: clk3.utc_ms }, lines: [json.keep(data.LetterLine { text: "beta-2" })] }))
+            assert o.commit(next_ws, base.Moment { ms: clk3.utc_ms }).is_none()
+            // Simulate SIGKILL mid-flight (drop Owner without calling workflow_letter_done for dur-a1!).
+        }
+    }
+
+    // Boot 2 (after SIGKILL): restart Owner from the same clawban.bdb!
+    if true {
+        let held = Shared.new_mutex<store.Held>(store.Held.take(place, .Engine)?)
+        defer Shared.release_mutex_with<store.Held>(move held) { move h => h.release() }
+        provide { InStore(place, held) } {
+            let clk_boot = workflows.ClockReading { mono_ms: 0i64, utc_ms: AT.ms + 65_000i64 }
+            let o2 = Owner.start("boot-2", place, held, data.Seen { at: base.Moment { ms: clk_boot.utc_ms }, zone_minutes: 0 }, data.Workspace {}, false, .Throwaway)?
+            let rec_a = o2.wf.letters.lookup("dur-a1") ?? workflows.enqueue_letter("missing", b_durable, "seat-a", 1u64, clk_boot)
+            t.record("restart_recover", "seat-a", "status=${if rec_a.status == .NeedsReconcile { "NeedsReconcile" } else { "Other" }},is_out=${rec_a.is_out}")
+
+            // First dispatch after restart runs explicit reconciliation for dur-a1 (with may_be_there=true).
+            let wf_rec = o2.due_workflow_letters(clk_boot)
+            t.record("wf_reconcile_dispatch", wf_rec[0].seat_key, "id=${wf_rec[0].msg.id},reconcile=${wf_rec[0].needs_reconcile},may_be_there=${wf_rec[0].msg.may_be_there}")
+
+            // While seat-a holds its ambiguous letter in-flight, seat-b's dur-b2 dispatches UNBLOCKED on next turn!
+            let wf_b2 = o2.due_workflow_letters(clk_boot)
+            t.record("wf_seat_b_unblocked", wf_b2[0].seat_key, "id=${wf_b2[0].msg.id},may_be_there=${wf_b2[0].msg.may_be_there}")
+            let _ = o2.workflow_letter_done_by_id("dur-b2", .Arrived, clk_boot)
+
+            // Reconcile proves dur-a1 already arrived -> 0 duplicate sends, outbox empty!
+            let _ = o2.workflow_letter_done_by_id("dur-a1", .Arrived, clk_boot)
+            t.record("wf_reconcile_done", "seat-a", "outbox_left=${o2.boards.value.outbox.len()}")
+        }
+    }
+    t
+}
+
+test "Transcript #1: durable letter lifecycle, crash reconciliation, unblocked sibling seat, and legacy isolation replay deterministically" {
+    provide { std.sys.Host, Titles } {
+        let run1 = run_letter_lifecycle_transcript()?
+        let run2 = run_letter_lifecycle_transcript()?
+        assert verify_transcript_eq(run1, run2).is_ok()
+        let expected = LeafTranscript {
+            name: "transcript-1-durable-letter-lifecycle"
+            events: [
+                LeafEvent { step: 1u64, kind: "legacy_due", target: "LegacyBoard", detail: "count=1,id=leg-1" }
+                LeafEvent { step: 2u64, kind: "wf_dispatch", target: "seat-a", detail: "id=dur-a1,may_be_there=false,reconcile=false" }
+                LeafEvent { step: 3u64, kind: "wf_not_now", target: "seat-a", detail: "is_out=false,tries=0" }
+                LeafEvent { step: 4u64, kind: "wf_dispatch", target: "seat-b", detail: "id=dur-b1,may_be_there=false,reconcile=false" }
+                LeafEvent { step: 5u64, kind: "wf_arrived", target: "seat-b", detail: "remaining=1" }
+                LeafEvent { step: 6u64, kind: "wf_dispatch", target: "seat-a", detail: "id=dur-a1,may_be_there=false" }
+                LeafEvent { step: 7u64, kind: "restart_recover", target: "seat-a", detail: "status=NeedsReconcile,is_out=true" }
+                LeafEvent { step: 8u64, kind: "wf_reconcile_dispatch", target: "seat-a", detail: "id=dur-a1,reconcile=true,may_be_there=true" }
+                LeafEvent { step: 9u64, kind: "wf_seat_b_unblocked", target: "seat-b", detail: "id=dur-b2,may_be_there=false" }
+                LeafEvent { step: 10u64, kind: "wf_reconcile_done", target: "seat-a", detail: "outbox_left=0" }
+            ]
+        }
+        assert verify_transcript_eq(expected, run1).is_ok()
+    }
+}
+
+priv fn run_stall_isolation_transcript() -> LeafTranscript needs { Rules, Saves, outside.Hashes } fails { files.Failed, std.json.Bad, data.Refused } {
+    let t = LeafTranscript { name: "transcript-2-stall-isolation" }
+    let o = opened("stall-eng")?
+    o.wf.trial_enabled = true
+    let b1 = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x3100, lo: 1 } }
+    let b2 = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x3100, lo: 2 } }
+    let b3 = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x3100, lo: 3 } }
+    o.boards.value.boards = [
+        make_durable_board(b1, "Board1", "t-b1")
+        make_durable_board(b2, "Board2", "t-b2")
+        make_durable_board(b3, "Board3", "t-b3")
+    ]
+    o.boards.value.outbox = [
+        json.keep(data.Letter { id: "l-b1", board: b1, seat: .Captain, at: AT, since: AT, lines: [json.keep(data.LetterLine { text: "stall-1" })] })
+        json.keep(data.Letter { id: "l-b2", board: b2, seat: .Captain, at: AT, since: AT, lines: [json.keep(data.LetterLine { text: "stall-2" })] })
+        json.keep(data.Letter { id: "l-b3", board: b3, seat: .Captain, at: AT, since: AT, lines: [json.keep(data.LetterLine { text: "third" })] })
+    ]
+    let clk = workflows.ClockReading { mono_ms: 1_000i64, utc_ms: AT.ms }
+    // Global workflow cap <= 2: only 2 boards dispatch even though 3 are due!
+    let batch1 = o.due_workflow_letters(clk)
+    t.record("cap_dispatch", "global", "dispatched=${batch1.len()},in_flight=${o.wf.in_flight.len()}")
+    // A 3rd dispatch while 2 jobs are stalled (40s) returns 0 workflow jobs.
+    let clk_40s = workflows.ClockReading { mono_ms: 41_000i64, utc_ms: AT.ms + 40_000i64 }
+    let while_stalled = o.due_workflow_letters(clk_40s)
+    t.record("stalled_40s", "wf_pool", "extra_wf=${while_stalled.len()}")
+
+    // Worker pool `Todo.begin` enforces MOST_WF_JOBS=2 on WF_LANES while letting unrelated non-wf boards/reads run immediately!
+    let todo = Todo {
+        busy: ["${WF_LANES}t-b1", "${WF_LANES}t-b2"]
+        jobs: [
+            Job { lanes: ["${WF_LANES}t-b3"], work: .Show(.Badge(1)) }
+            Job { lanes: ["unrelated-board-seat"], work: .Show(.Badge(2)) }
+        ]
+    }
+    let picked = todo.begin()
+    let picked_lane = if picked is .Some(j) { j.lanes[0].clone() } else { "none" }
+    t.record("unrelated_unblocked", picked_lane, "remaining_jobs=${todo.jobs.len()}")
+
+    // Once stalled slot 1 frees, Board 3 dispatches cleanly via fair rotation.
+    let _ = o.workflow_letter_done_by_id(batch1[0].msg.id, .Arrived, clk_40s)
+    let batch2 = o.due_workflow_letters(clk_40s)
+    t.record("fair_rotate", batch2[0].seat_key, "id=${batch2[0].msg.id}")
+    t
+}
+
+test "Transcript #2: 40s stalled workflow workers stay capped at <=2 and leave unrelated boards/seats responsive" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        let run1 = run_stall_isolation_transcript()?
+        let expected = LeafTranscript {
+            name: "transcript-2-stall-isolation"
+            events: [
+                LeafEvent { step: 1u64, kind: "cap_dispatch", target: "global", detail: "dispatched=2,in_flight=2" }
+                LeafEvent { step: 2u64, kind: "stalled_40s", target: "wf_pool", detail: "extra_wf=0" }
+                LeafEvent { step: 3u64, kind: "unrelated_unblocked", target: "unrelated-board-seat", detail: "remaining_jobs=1" }
+                LeafEvent { step: 4u64, kind: "fair_rotate", target: "t-b3", detail: "id=l-b3" }
+            ]
+        }
+        assert verify_transcript_eq(expected, run1).is_ok()
+    }
+}

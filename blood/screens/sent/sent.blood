@@ -6,8 +6,8 @@ namespace screens.sent
 struct Asked { n: u64, key: str, ask: str, words: Vec<str>, secret: bool, is_over: bool = false, had_news: bool = false }
 
 /// Why something about a row couldn't be done, where its button is. `quoted` comes from outside.
-/// `unsure` is the draft that may have been sent all the same.
-@derive(Eq) pub struct Trouble { pub key: str, pub why: str, pub quoted: str = "", pub unsure: str = "" }
+/// `unsure` is the draft that may have been sent all the same. `stale` marks stale-generation / head-moved races.
+@derive(Eq) pub struct Trouble { pub key: str, pub why: str, pub quoted: str = "", pub unsure: str = "", pub stale: bool = false }
 
 /// What the user has put into the form of a row and not sent. `ask` is what the row asked then: the words are for nothing else.
 /// `marks` are the choices picked of many, and with `more` all of a long text shows. `who` is the thread that asks, if one does. Only words for a plain
@@ -57,15 +57,17 @@ pub fn Sent.went(mut s: Sent, n: u64, how: data.How) -> Option<Trouble> {
         return .None
     }
     let one = s.asked.try_remove(i)?
+    let is_stale = no.kind == .Stale
     // What is quoted may be the secret itself.
-    s.fails(one.key, if no.may_have_happened { "${no.why} It may have been done all the same." } else { no.why }, if one.secret { "" } else { no.quoted }, if no.may_have_happened { one.ask } else { "" })
+    let why = if is_stale { STALE_COPY.clone() } else if no.may_have_happened { "${no.why} It may have been done all the same." } else { no.why }
+    s.fails(one.key, why, if one.secret || is_stale { "" } else { no.quoted }, if no.may_have_happened { one.ask } else { "" }, is_stale)
     s.trouble_of(one.key)
 }
 
 /// For what the screen itself finds, such as a question that isn't asked any more.
-pub fn Sent.fails(mut s: Sent, key: str, why: str, quoted: str = "", unsure: str = "") {
+pub fn Sent.fails(mut s: Sent, key: str, why: str, quoted: str = "", unsure: str = "", stale: bool = false) {
     s.troubles.retain({ it => it.key != key })
-    s.troubles.push(Trouble { key: key.clone(), why: why.clone(), quoted: quoted.clone(), unsure: unsure.clone() })
+    s.troubles.push(Trouble { key: key.clone(), why: why.clone(), quoted: quoted.clone(), unsure: unsure.clone(), stale })
 }
 
 pub fn Sent.trouble_of(s: Sent, key: str) -> Option<Trouble> { s.troubles.find({ it => it.key == key }) }

@@ -132,3 +132,14 @@ test "what is still open is counted in words, and nothing is when all is through
     assert row.still_open() == ["1 decision waits for you", "1 of 2 stages isn't merged", "3 of 5 cards aren't done", "1 closing check hasn't passed", "1 agent is still running", "2 pull requests are open"]
     assert row_in(.Planning).still_open() == ["There is no plan yet"] && row_in(.Build, [], [.Merged]).still_open().is_empty()
 }
+
+test "timed-out closing checks surface timed-out rerun copy instead of hard-failure fix-cards copy" {
+    let row = row_in(.Checks, [.Rerun, .FinishAnyway])
+    row.mission.check_requested_at = .Some(AT)
+    row.mission.checks = [
+        json.keep(Check { kind: .Performance, state: .Passed })
+        json.keep(Check { kind: .Bugs, state: .Failed, timed_out: .Some(true), summary: "Timed out after 20 minutes." })
+    ]
+    let now = row.now(board_with(true), .Rests)
+    assert now.title == "A closing check timed out" && now.who == .You && now.next == .Some(.Rerun) && !now.about.contains("proposed as new cards") && now.about.contains("Run the checks again")
+}

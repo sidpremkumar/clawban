@@ -152,12 +152,16 @@ priv fn folder_in(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>, 
     match move found { .Ok(folder) => folder, .Err(e) => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
 }
 
+/// Whether the S3 throwaway workflow trial mode is enabled for this engine instance.
+@derive(Copy, Eq, Show)
+pub enum WorkflowTrial { Off, Throwaway }
+
 /// Reads the boards and the settings once, at the start of the engine. Boards in the files of a Clawban before this one are saved at once, which
 /// takes those files over. Where there are none and never were, they are saved at once too, with
 /// `first` unless an older Clawban left something there (`Held.is_bare`): a folder with settings and no boards would be taken for one that
 /// lost them. A quiet one makes no first board, saves nothing, clears nothing away and makes no copy: the next ordinary start does. After any
 /// refusal nothing was written, and nothing can be.
-pub fn Owner.start(name: str, place: store.Place, held: Shared<std.sync.Mutex<store.Held>>, move seen: data.Seen, first: data.Workspace = data.Workspace {}, is_quiet: bool = false) -> Owner needs { Rules, Saves, files.Notes } fails { data.Refused } {
+pub fn Owner.start(name: str, place: store.Place, held: Shared<std.sync.Mutex<store.Held>>, move seen: data.Seen, first: data.Workspace = data.Workspace {}, is_quiet: bool = false, trial_wf: WorkflowTrial = .Off) -> Owner needs { Rules, Saves, files.Notes } fails { data.Refused } {
     let (found, is_bare): (data.Opened, bool) = Shared.with_mutex(held) { mut h => let found = h.open(); (found, h.is_bare()) }
     if found.refusal(place.path()) is .Some(why) { fail why }
     let boards: json.Kept<data.Workspace> = if found is .Boards(there) { there.clone() } else { json.keep(if !is_quiet && is_bare { first.clone() } else { data.Workspace {} }) }
@@ -203,5 +207,10 @@ pub fn Owner.start(name: str, place: store.Place, held: Shared<std.sync.Mutex<st
     o.older = older.copy.clone()
     o.reads_journal()
     o.reads_spent()
+    o.wf.trial_enabled = !is_quiet && trial_wf == .Throwaway && is_throwaway_home(place.path())
+    if o.wf.trial_enabled {
+        o.restore_gates_from_held(held)
+        o.sync_trial_letters(workflows.ClockReading { mono_ms: 0i64, utc_ms: o.seen.at.ms }, true)
+    }
     o
 }

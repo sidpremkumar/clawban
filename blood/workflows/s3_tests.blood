@@ -1,0 +1,127 @@
+/// Pure unit tests for `workflows/{clock,letter,deferred}` (`caps: []`).
+namespace workflows
+
+priv const TEST_BOARD_A: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 10, lo: 1 } }
+priv const TEST_BOARD_B: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 10, lo: 2 } }
+priv const TEST_BOARD_C: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 10, lo: 3 } }
+
+priv fn test_gate(gen: str = "g1") -> data.AttentionGate {
+    data.AttentionGate {
+        board: TEST_BOARD_A
+        execution: "trial-exec-1"
+        kind: .TrialDecision
+        generation: gen.clone()
+        target: "trial-gate-1"
+    }
+}
+
+test "clock splits monotonic retries from wall jumps, rollbacks, and overnight sleep" {
+    let t0 = ClockReading { mono_ms: 10_000i64, utc_ms: 1_760_000_000_000i64 }
+    let d_mono = monotonic_after(t0, 30_000i64)
+    let d_sleep = sleep_aware_after(t0, 30_000i64)
+    let d_wall = wall_after(t0, 30_000i64)
+
+    // +4h NTP forward jump without OS sleep: monotonic & sleep-aware do NOT fire early, wall does.
+    let jump_fwd = ClockReading { mono_ms: 11_000i64, utc_ms: t0.utc_ms + 14_400_000i64 }
+    assert classify_clock_shift(t0, jump_fwd, false) is .WallJumpForward { .. }
+    assert !is_deadline_due(d_mono, jump_fwd)
+    assert !is_deadline_due(d_sleep, jump_fwd)
+    assert is_deadline_due(d_wall, jump_fwd)
+
+    // -2h NTP rollback: monotonic & sleep-aware still fire once mono advances 30s.
+    let rollback = ClockReading { mono_ms: 40_000i64, utc_ms: t0.utc_ms - 7_200_000i64 }
+    assert classify_clock_shift(t0, rollback, false) is .WallRollback { .. }
+    assert is_deadline_due(d_mono, rollback)
+    assert is_deadline_due(d_sleep, rollback)
+    assert !is_deadline_due(d_wall, rollback)
+
+    // 8h overnight OS sleep wake: sleep-aware reconciles and becomes due immediately on wake.
+    let after_sleep = ClockReading { mono_ms: 10_500i64, utc_ms: t0.utc_ms + 28_800_000i64 }
+    let shift = classify_clock_shift(t0, after_sleep, true)
+    let .OsSleepWake { slept_ms } = shift else { assert false; return }
+    assert slept_ms > 28_000_000i64
+    let reconciled = reconcile_after_wake(d_sleep, slept_ms)
+    assert is_deadline_due(reconciled, after_sleep)
+    assert !is_deadline_due(reconcile_after_wake(d_mono, slept_ms), after_sleep)
+
+    // Empty deadlines return None so Hub.next performs an indefinite poll wait (0 idle wakes).
+    assert next_poll_wait_ms([], t0) is .None
+    assert next_poll_wait_ms([d_mono], t0) == .Some(30_000u64)
+}
+
+test "letter state preserves NotNow fencing, MAY_BE_THERE, reconcile-before-retry, and <=2 global / 1-per-board cap" {
+    let t0 = ClockReading { mono_ms: 1_000i64, utc_ms: 1_760_000_000_000i64 }
+    let l1 = enqueue_letter("L1", TEST_BOARD_A, "seat-a", 1u64, t0)
+    let (l1_out, eff1) = begin_letter_step(l1, 1u64, t0)
+    assert eff1 == .DispatchSend { letter_id: "L1", may_be_there: false } && l1_out.is_out && l1_out.status == .InFlight
+
+    // NotNow restores was_out_before_send (false) and does not increment tries.
+    let (l1_notnow, eff_nn) = apply_letter_outcome(l1_out, .NotNow, t0)
+    assert eff_nn is .ScheduleRetry { .. } && !l1_notnow.is_out && l1_notnow.tries == 0u32
+
+    // After 60s monotonic backoff, re-dispatches with may_be_there = false, then crash/restart forces reconcile.
+    let t60 = ClockReading { mono_ms: 61_000i64, utc_ms: t0.utc_ms + 60_000i64 }
+    let (l1_out2, eff2) = begin_letter_step(l1_notnow, 1u64, t60)
+    assert eff2 == .DispatchSend { letter_id: "L1", may_be_there: false }
+    let l1_rec = recover_letter_after_restart(l1_out2, t60)
+    assert l1_rec.status == .NeedsReconcile && l1_rec.is_out
+    let (l1_reconciling, eff_rec) = begin_letter_step(l1_rec, 1u64, t60)
+    assert eff_rec == .RunReconcile { letter_id: "L1", seat_key: "seat-a" }
+    let (l1_retry, _) = apply_letter_reconcile(l1_reconciling, .NotConfirmed, t60)
+    let (l1_out3, eff3) = begin_letter_step(l1_retry, 1u64, t60)
+    assert eff3 == .DispatchSend { letter_id: "L1", may_be_there: true }
+
+    // Concurrency cap <= 2 global, 1/board/turn, fair rotation, and seat B unblocked while seat A is InFlight.
+    let q: Vec<LetterState> = [
+        l1_out3
+        enqueue_letter("L1b", TEST_BOARD_A, "seat-a", 1u64, t60)
+        enqueue_letter("L1c", TEST_BOARD_A, "seat-a2", 1u64, t60)
+        enqueue_letter("L2", TEST_BOARD_B, "seat-b", 1u64, t60)
+        enqueue_letter("L3", TEST_BOARD_C, "seat-c", 1u64, t60)
+    ]
+    let plan = select_dispatchable_letters(q, ["seat-a"], 1u64, 0u64, t60, MAX_WORKFLOW_JOBS)
+    assert plan.letter_ids.len() == 1u64 && plan.letter_ids[0] == "L1c"
+    let plan2 = select_dispatchable_letters(q, ["seat-a"], 0u64, 1u64, t60, MAX_WORKFLOW_JOBS)
+    assert plan2.letter_ids == ["L2", "L3"]
+}
+
+test "deferred gate enforces first-writer-wins, auth boundary, stale generation, and timeout/cancel races" {
+    provide { outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let g = open_deferred(test_gate("g1"), "Approve trial", "Trial decision", 1_000i64, .Some(5_000i64))
+        // Unauthorized: MCP Server, VoiceProposed, Captain, forged peer (None), batched -> all Unauthorized.
+        for bad in [
+            GateResolveInput { gate: test_gate("g1"), approved: true, change_id: "c1", program: .Some(.Server), by: .User, origin: .UiGesture, at_ms: 2_000i64 }
+            GateResolveInput { gate: test_gate("g1"), approved: true, change_id: "c1", program: .None, by: .User, origin: .UiGesture, at_ms: 2_000i64 }
+            GateResolveInput { gate: test_gate("g1"), approved: true, change_id: "c1", program: .Some(.App), by: .User, origin: .VoiceProposed, at_ms: 2_000i64 }
+            GateResolveInput { gate: test_gate("g1"), approved: true, change_id: "c1", program: .Some(.App), by: .Captain { board: TEST_BOARD_A }, origin: .UiGesture, at_ms: 2_000i64 }
+            GateResolveInput { gate: test_gate("g1"), approved: true, change_id: "c1", program: .Some(.App), by: .User, origin: .UiGesture, is_batched: true, at_ms: 2_000i64 }
+        ] {
+            assert resolve_deferred(g, bad) is .Unauthorized { .. }
+        }
+        // Stale generation -> Stale with exact copy.
+        let stale_res = resolve_deferred(g, GateResolveInput { gate: test_gate("g0"), approved: true, change_id: "c2", program: .Some(.App), by: .User, origin: .UiGesture, at_ms: 2_000i64 })
+        assert stale_res is .Stale { reason, .. } && reason == STALE_GATE_REASON
+
+        // First writer wins -> 1 receipt + 1 successor.
+        let win = resolve_deferred(g, GateResolveInput { gate: test_gate("g1"), approved: true, change_id: "c3", program: .Some(.App), by: .User, origin: .UiGesture, at_ms: 2_000i64 })
+        let .Won { next, receipt_id, successor_id } = win else { assert false; return }
+        assert next.status == .Approved && !receipt_id.is_empty() && !successor_id.is_empty()
+
+        // Same change_id replay -> IdempotentReplay with same receipt & successor.
+        let replay = resolve_deferred(next, GateResolveInput { gate: test_gate("g1"), approved: true, change_id: "c3", program: .Some(.App), by: .User, origin: .UiGesture, at_ms: 2_100i64 })
+        assert replay == .IdempotentReplay { receipt_id: receipt_id.clone(), successor_id: successor_id.clone() }
+
+        // Double-click with new change_id -> Stale (0 effects).
+        let second = resolve_deferred(next, GateResolveInput { gate: test_gate("g1"), approved: false, change_id: "c4", program: .Some(.App), by: .User, origin: .KeyboardShortcut, at_ms: 2_200i64 })
+        assert second is .Stale { .. }
+
+        // Timeout or cancel after resolution -> no-op.
+        assert !timeout_deferred(next, 9_999i64).1
+        assert !cancel_deferred(next, "gone", 9_999i64).1
+
+        // Timeout winning before answer -> late answer gets Stale.
+        let (timed, changed) = timeout_deferred(g, 5_000i64)
+        assert changed && timed.status == .TimedOut
+        assert resolve_deferred(timed, GateResolveInput { gate: test_gate("g1"), approved: true, change_id: "c5", program: .Some(.App), by: .User, origin: .UiGesture, at_ms: 5_100i64 }) is .Stale { .. }
+    } }
+}

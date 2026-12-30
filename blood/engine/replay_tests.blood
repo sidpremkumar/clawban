@@ -1,0 +1,65 @@
+/// Strict Layer-2 leaf-layer transcript replay harness for S3 durable letters and `DurableDeferred` gates.
+///
+/// Records every leaf event (`kind`, `target`, `detail`) emitted by real `Owner` transitions and verifies
+/// strict deterministic replay (zero drift). Includes an intentional negative control that MUST turn RED
+/// whenever a single leaf outcome or ordering is mutated.
+namespace engine
+
+@derive(std.Json, Eq)
+struct LeafEvent {
+    step: u64
+    kind: str
+    target: str
+    detail: str
+}
+
+@derive(std.Json, Eq)
+struct LeafTranscript {
+    name: str
+    events: Vec<LeafEvent> = []
+}
+
+fn LeafTranscript.record(mut t: LeafTranscript, kind: str, target: str, detail: str) {
+    let step = t.events.len() + 1u64
+    t.events.push(LeafEvent { step, kind: kind.clone(), target: target.clone(), detail: detail.clone() })
+}
+
+/// Strict bit-for-bit transcript comparison. Returns `.Ok(())` on exact match or `.Err(mismatch_detail)` on any drift.
+fn verify_transcript_eq(expected: LeafTranscript, actual: LeafTranscript) -> Result<(), str> {
+    let n = std.num.min(expected.events.len(), actual.events.len())
+    for i in 0..n {
+        if expected.events[i] != actual.events[i] {
+            return .Err("drift at step ${i + 1}: expected ${std.json.encode(expected.events[i])}, got ${std.json.encode(actual.events[i])}")
+        }
+    }
+    if expected.events.len() != actual.events.len() {
+        return .Err("length drift in ${expected.name}: expected ${expected.events.len()} events, got ${actual.events.len()}")
+    }
+    .Ok(())
+}
+
+test "negative control: mutating a single leaf outcome in a deterministic transcript turns replay RED" {
+    let baseline = LeafTranscript {
+        name: "neg-control-letter"
+        events: [
+            LeafEvent { step: 1u64, kind: "dispatch", target: "seat-a", detail: "may_be_there=false,reconcile=false" }
+            LeafEvent { step: 2u64, kind: "outcome", target: "seat-a", detail: "status=Retrying,is_out=true,tries=1" }
+            LeafEvent { step: 3u64, kind: "restart_recover", target: "seat-a", detail: "status=NeedsReconcile,reconcile=true" }
+            LeafEvent { step: 4u64, kind: "reconcile", target: "seat-a", detail: "status=Arrived,receipt=1,note_told=1" }
+        ]
+    }
+    // Identical replay passes GREEN.
+    assert verify_transcript_eq(baseline, baseline).is_ok()
+
+    // Mutate step 3 (simulating a regression where restart forgot to reconcile and retried unmarked) -> MUST turn RED.
+    let mutated = baseline.clone()
+    mutated.events[2].detail = "status=Pending,reconcile=false"
+    let res = verify_transcript_eq(baseline, mutated)
+    assert res is .Err(msg) && msg.contains("drift at step 3")
+
+    // Mutate length (simulating an extra duplicate send) -> MUST turn RED.
+    let extra = baseline.clone()
+    extra.record("dispatch", "seat-a", "duplicate=true")
+    let res2 = verify_transcript_eq(baseline, extra)
+    assert res2 is .Err(msg) && msg.contains("length drift")
+}

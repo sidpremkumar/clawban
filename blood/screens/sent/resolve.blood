@@ -1,8 +1,13 @@
 /// What settles a thing that waits on the user, wherever it is shown: Home and a board's Inbox send the same command for the same press.
 namespace screens.sent
 
+/// Disabled button label shown immediately while an Approve/Reject command is in flight.
+pub const CONFIRMING: str = "Confirming…"
+/// Explicit inline copy shown on stale-generation / head-moved refusals before refreshing.
+pub const STALE_COPY: str = "This decision already moved on (head or status changed). Refreshing…"
+
 /// What a button of a waiting item does.
-@derive(Copy, Eq) pub enum Act { Approve, KeepPlanning, Continue, Rerun, Dismiss }
+@derive(Copy, Eq) pub enum Act { Approve, Reject, KeepPlanning, Continue, Rerun, Dismiss }
 
 /// "Wave 2 (S2, S3)", or the one stage that is left of it.
 pub fn wave_name(wave: u32, stages: Vec<str>) -> str { if stages.len() == 1 { stages[0].clone() } else { "Wave $wave (${std.text.join(stages, ", ")})" } }
@@ -15,6 +20,8 @@ pub fn command_of(act: Act, what: data.Waits) -> Option<data.Command> {
         (.KeepPlanning, .SendBack { mission, revision, .. }) => .Some(.Mission(.SendBack { mission, plan_revision: .Some(revision), note: .None }))
         (.Continue, .Continue { mission, wave, stages, .. }) => .Some(.Mission(.Continue { mission, stage: .Some(wave_name(wave, stages)) }))
         (.Rerun, .Rerun { mission, .. }) => .Some(.Mission(.Rerun { mission }))
+        (.Approve, .Gate { gate, .. }) => .Some(.Workflow(.ResolveGate { gate: gate.clone(), approved: true, note: .None }))
+        (.Reject, .Gate { gate, .. }) => .Some(.Workflow(.ResolveGate { gate: gate.clone(), approved: false, note: .None }))
         // What an agent finished, to try or to review. One that failed is mended on its card.
         (.Dismiss, .Card { row, .. }) => if row.needs is .Some(.Look | .Review) { .Some(.Card(.DismissTurn { card: row.id, dismissed: true })) } else { .None }
         _ => .None
@@ -28,6 +35,7 @@ pub fn acts_of(what: data.Waits) -> Vec<Act> {
         .SendBack { .. } => [.KeepPlanning]
         .Continue { .. } => [.Continue]
         .Rerun { .. } => [.Rerun]
+        .Gate { .. } => [.Approve, .Reject]
         .Card { row, .. } => if row.needs is .Some(.Look | .Review) { [.Dismiss] } else { [] }
         _ => []
     }
@@ -38,9 +46,11 @@ pub fn act_words(act: Act, what: data.Waits) -> str {
     match (act, what) {
         (.Approve, .Approve { amendment, .. }) => if amendment.is_some() { "Approve change" } else { "Approve plan" }
         (.KeepPlanning, .Approve { amendment, .. }) => if amendment.is_some() { "Decline" } else { "Keep planning" }
-        (.KeepPlanning, .SendBack { .. }) => data.SEND_BACK
+        (.KeepPlanning, .SendBack { blocked, .. }) => if blocked { data.SEND_BACK } else { data.KEEP_PLANNING }
         (.Continue, .Continue { wave, stages, .. }) => "Continue to ${wave_name(wave, stages)}"
         (.Rerun, .Rerun { .. }) => "Run checks again"
+        (.Approve, .Gate { .. }) => "Approve"
+        (.Reject, .Gate { .. }) => "Reject"
         (.Dismiss, .Card { row, .. }) => if row.needs is .Some(.Look) { "Tried it" } else { "Reviewed" }
         _ => ""
     }
@@ -64,7 +74,7 @@ pub fn title_of(what: data.Waits) -> str {
         .Card { row, .. } => if row.issue is .Some(issue) { "$issue ${row.title}" } else { row.title.clone() }
         .Inbox(one) => data.without_tag(one.summary)
         .Question { question, .. } => question.question.clone()
-        .Continue { title, .. } | .Approve { title, .. } | .SendBack { title, .. } | .Rerun { title, .. } | .Review { title, .. } => title.clone()
+        .Continue { title, .. } | .Approve { title, .. } | .SendBack { title, .. } | .Rerun { title, .. } | .Review { title, .. } | .Gate { title, .. } => title.clone()
     }
 }
 
@@ -76,9 +86,10 @@ pub fn sort_of(what: data.Waits) -> str {
         .Question { title, .. } => "Decision for $title"
         .Continue { wave, stages, .. } => data.continues(wave, stages)
         .Approve { revision, amendment, .. } => if amendment is .Some(seq) { "Amendment #$seq to approve" } else { "Plan to approve, rev $revision" }
-        .SendBack { .. } => data.PLAN_BLOCKED
+        .SendBack { blocked, .. } => if blocked { data.PLAN_BLOCKED } else { data.PLAN_NEEDS_WORK }
         .Rerun { checks, .. } => if checks.len() == 1 { "${checks[0].label()} timed out" } else { "Closing checks timed out" }
         .Review { .. } => "Pull request to review"
+        .Gate { .. } => "Decision gate"
     }
 }
 
@@ -89,5 +100,6 @@ pub fn place_of(what: data.Waits, board: base.Id<base.of.Board>) -> Place {
         .Inbox(one) => .Inbox { board, item: one.id.clone() }
         .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } => .Mission { board, mission }
         .Review { url, .. } => .Pull { url: url.clone() }
+        .Gate { gate, .. } => .Board(gate.board)
     }
 }

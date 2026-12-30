@@ -388,3 +388,63 @@ test "hands-off cards never enter the journal or Board Memory, and Capsule/phase
         assert mems.len() == 1 && mems[0].text.contains("Capsule proved")
     }
 }
+
+test "unified mission attention gate aligns Home, Bridge, Dock badge, and left_plans across in_review, NeedsWork, Blocked, and Pass" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac } {
+        let o: Owner = opened("one")?
+        let next: json.Kept<data.Workspace> = o.boards.clone()
+        next.value.boards[0].value.minion = .Some(json.keep(data.Coordinator { started_at: AT, thread_id: text_id("min-1") }))
+        let mate = data.Coordinator { started_at: AT, thread_id: text_id("mate-1") }
+        let m = a_plan()
+        m.value.mate = .Some(json.keep(mate.clone()))
+
+        // 1. in_review: 0 prompts everywhere.
+        m.value.review = .None
+        next.value.missions.insert(HOME.text(), [m.clone()])
+        assert o.commit(next.clone(), AT).is_none()
+        assert counts(o)? == (0, 0, 0, 0) && o.left_plans().is_empty()
+
+        // 2. NeedsWork + mate working: 0 prompts everywhere.
+        m.value.review = .Some(json.keep(data.Review { by: .Minion, plan_revision: .Some(2), summary: "Revise stage 1", verdict: .NeedsWork }))
+        next.value.missions.insert(HOME.text(), [m.clone()])
+        assert o.commit(next.clone(), AT).is_none()
+        o.found = [crew.Found { thread: mate.thread_id.clone(), status: .Some(.Running) }]
+        o.revision += 1
+        assert counts(o)? == (0, 0, 0, 0) && o.left_plans().is_empty()
+
+        // 3. NeedsWork + mate idle BUT has queued outbox mail: 0 prompts everywhere (lead still has mail to read!).
+        o.found = [crew.Found { thread: mate.thread_id.clone(), status: .Some(.Idle) }]
+        next.value.outbox = [json.keep(data.Letter { id: "mail-1", board: HOME, seat: .MissionMate(MISSION), at: AT, since: AT, lines: [json.keep(data.LetterLine { text: "review feedback" })] })]
+        assert o.commit(next.clone(), AT).is_none()
+        o.revision += 1
+        assert counts(o)? == (0, 0, 0, 0) && o.left_plans().is_empty()
+
+        // 4. NeedsWork + mate stopped (idle, no queued mail): emits SendBack (blocked=false), NEVER Approve!
+        next.value.outbox = []
+        assert o.commit(next.clone(), AT).is_none()
+        o.revision += 1
+        assert counts(o)? == (1, 1, 1, 1)
+        let nw_left = o.left_plans()
+        assert nw_left.len() == 1 && nw_left[0].what is .SendBack { blocked: false, .. }
+        let nw_needs = o.needs_you()
+        assert nw_needs.items.len() == 1 && nw_needs.items[0].verb == .Unblock && nw_needs.items[0].what is .SendBack { blocked: false, .. }
+
+        // 5. Blocked + mate working: 0 prompts; Blocked + mate stopped: SendBack (blocked=true), NEVER Approve!
+        m.value.review = .Some(json.keep(data.Review { by: .Minion, plan_revision: .Some(2), summary: "Security hole", verdict: .Blocked }))
+        next.value.missions.insert(HOME.text(), [m.clone()])
+        assert o.commit(next.clone(), AT).is_none()
+        o.found = [crew.Found { thread: mate.thread_id.clone(), status: .Some(.Running) }]
+        o.revision += 1
+        assert counts(o)? == (0, 0, 0, 0)
+        o.found = [crew.Found { thread: mate.thread_id.clone(), status: .Some(.Idle) }]
+        o.revision += 1
+        assert counts(o)? == (1, 1, 1, 1) && o.left_plans()[0].what is .SendBack { blocked: true, .. }
+
+        // 6. Pass: emits primary Approve everywhere (Home, Bridge, Dock badge == 1).
+        m.value.review = .Some(json.keep(data.Review { by: .Minion, plan_revision: .Some(2), summary: "LGTM", verdict: .Pass }))
+        next.value.missions.insert(HOME.text(), [m.clone()])
+        assert o.commit(next, AT).is_none()
+        o.revision += 1
+        assert counts(o)? == (1, 1, 1, 1) && o.left_plans().is_empty() && o.needs_you().items[0].verb == .Approve
+    }
+}

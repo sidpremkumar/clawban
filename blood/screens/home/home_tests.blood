@@ -258,6 +258,38 @@ test "what was decided for the user opens it too, though the journal has nothing
     assert titles(after(IDLE, f).s) == ["Needs You", "Clawban Decided For You", "Moving"] && titles(after(SOON, f).s) == ["Needs You", "Still Going"]
 }
 
+test "trial DurableDeferred gate shows Confirming state on click and explicit stale-generation copy + Refresh on race" {
+    let (a, f) = (triage(), samples.flow())
+    let gate = data.AttentionGate { board: samples.pier(), execution: "exec-s3", kind: .TrialDecision, generation: "g1", target: "gate-1" }
+    let item = data.ActionItem {
+        id: data.ActionId { subject: "gate:${gate.gate_id()}", generation: "g1" }
+        verb: .Decide, board_id: .Some(samples.pier()), board_name: "Pier", subject_id: gate.gate_id(), blocking: true
+        what: .Gate { gate: gate.clone(), title: "Approve S3 rollout?", summary: "Confirm trial gate" }
+    }
+    f.needs = data.NeedsYouPage.of([item], base.Moment { ms: NOW.ms })
+    a.gets(f)
+    assert a.says().contains("Approve S3 rollout?") && a.says().contains("Approve") && a.says().contains("Reject")
+    let key = "gate:${gate.gate_id()}@g1"
+    let outs = a.does(.Do { key: key.clone(), act: .Approve })
+    assert sent(outs) == [.Workflow(.ResolveGate { gate: gate.clone(), approved: true, note: .None })]
+    // In-flight click immediately disables button into "Confirming…" and rejects double-click.
+    assert a.says().contains(screens.sent.CONFIRMING.replace("…", "???")) && a.does(.Do { key: key.clone(), act: .Approve }).is_empty()
+    let .Some(n) = ordered(outs) else { assert false; return }
+    let handled = a.s.went(n, .Refused(data.Refused { why: "stale", kind: .Stale }))
+    assert handled && a.s.outs.any({ o => o is .Refresh })
+    assert a.says().contains(screens.sent.STALE_COPY.replace("…", "???"))
+}
+
+test "NeedsWork SendBack renders Keep planning copy without Approve" {
+    let (a, f) = (away(), samples.flow())
+    let id: base.Id<base.of.Mission> = samples.id(0xE3)
+    let .Some(it) = f.needs.items.find({ one => one.id.subject == "mission-beds" }) else { assert false; return }
+    it.what = .SendBack { mission: id, title: "Raise the beds", revision: 2, blocked: false }
+    f.needs = data.NeedsYouPage.of([it], base.Moment { ms: NOW.ms })
+    a.gets(f)
+    assert a.says().contains(data.PLAN_NEEDS_WORK) && a.says().contains(data.KEEP_PLANNING) && !a.says().contains("Approve")
+}
+
 test "what the user decided themselves is no news" {
     let (a, f) = (away(), samples.flow())
     f.inbox[1].item.resolved_by = .Some(.User)

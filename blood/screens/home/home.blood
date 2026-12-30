@@ -80,6 +80,8 @@ pub enum Out {
     DropPicture { path: str }
     /// Open a cached PR image in macOS Preview.
     OpenPhoto { path: str }
+    /// Request a fresh NeedsYou page after a stale-generation / head-moved refusal.
+    Refresh
     /// For a screen reader: it stands on the screen already.
     Say { text: str }
 }
@@ -1072,6 +1074,7 @@ fn place_of(item: data.ActionItem) -> Place {
         .Inbox(one) => if item.board_id is .Some(board) { .Inbox { board, item: one.id.clone() } } else { .Page { url: "" } }
         .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } => if item.board_id is .Some(board) { .Mission { board, mission } } else { .Page { url: "" } }
         .Review { url, .. } => .Pull { url: url.clone() }
+        .Gate { gate, .. } => .Board(gate.board)
     }
 }
 
@@ -1133,6 +1136,7 @@ pub fn Home.went(mut s: Home, n: u64, how: data.How, notes: Vec<str> = []) -> bo
     }
     // If an optimistic auto-advance moved away from an item whose command failed, bring it back so the user sees why.
     if s.item(it.key).is_some() { s.picked_going = .None; s.pick_key(it.key) }
+    if it.stale { s.outs.push(.Refresh) }
     s.outs.push(.Say { text: it.why })
     true
 }
@@ -1341,7 +1345,7 @@ pub fn Home.undo(mut s: Home) {
 priv fn Home.does(mut s: Home, key: str, act: screens.sent.Act) {
     let .Some(item) = s.item(key) else { return }
     let .Some(command) = screens.sent.command_of(act, item.what) else { return }
-    if s.asks(key, command).is_some() { s.advance_after(key) }
+    if s.asks(key, command).is_some() && !(item.what is .Gate { .. }) { s.advance_after(key) }
 }
 
 /// Whether `page` can be merged cleanly without admin bypass.

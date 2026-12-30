@@ -38,6 +38,8 @@ pub enum Event<Win> {
     Front { is: bool }
     /// The Mac just returned from sleep, screen lock, display sleep, or a stretch without input of `ms` milliseconds, a minute at least.
     MacAway { ms: u64 }
+    /// OS sleep/wake or system clock-change wake signal forwarded to `clawban-engine` -> `Hub.bell`.
+    SystemWake { woke: bool, clock_changed: bool }
     /// A key went down that no text field takes and nothing lies over the window, or any key was let go. Repeats are left out.
     Key { win: Win, key: ui.KeyIn, mods: ui.Mods, down: bool }
     /// First thing, and whenever it changes.

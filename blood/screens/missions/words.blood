@@ -207,6 +207,7 @@ fn Screen.pull_of(s: Screen, one: data.StageRow) -> Option<data.Pull> {
 
 fn stand_words(stand: data.Stand) -> (str, kit.Tone) { match stand { .NotStarted => ("Not started", .TextFaint), .Working => ("Agent working", .Amber), .PrOpen => ("PR open", .Accent), .Merged => ("Merged", .Green) } }
 fn check_words(state: data.CheckState) -> (str, kit.Tone) { match state { .Pending => ("Starting…", .TextFaint), .Running => ("Running…", .Amber), .Passed => ("PASS", .Green), .Failed => ("FAIL", .Red) } }
+fn check_words_of(check: data.Check) -> (str, kit.Tone) { if check.state == .Failed && check.timed_out == .Some(true) { ("TIMED OUT", .Amber) } else { check_words(check.state) } }
 
 /// The stages of a wave that haven't started. `shared` when it has more, started or not.
 struct Go { wave: u32, stages: Vec<str>, shared: bool }

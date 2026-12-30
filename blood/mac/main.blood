@@ -105,6 +105,8 @@ pub enum Msg {
     Front { is: bool }
     /// Completed Mac-wide away gap (sleep, screen lock, display sleep, or HID idle) in milliseconds.
     MacAway { ms: u64 }
+    /// OS sleep/wake or system clock-change signal forwarded to `clawban-engine`.
+    SystemWake { woke: bool, clock_changed: bool }
     Minute
     /// The last look at T3 Code's theme is a while ago.
     Theme
@@ -534,6 +536,9 @@ impl shell.App<Win, Msg> for Mac {
             .MacAway { ms } => {
                 if ms > a.window.home.mac_away_ms { a.window.home.mac_away_ms = ms }
             }
+            .SystemWake { woke, clock_changed } => {
+                a.window.orders.push(.Wake { woke, clock_changed })
+            }
             .Now { at, zone } => {
                 a.window.side.now = at
                 a.window.cards.zone = zone
@@ -663,6 +668,7 @@ impl shell.App<Win, Msg> for Mac {
             .Stepped { back } => .Some(.Do { it: if back { .Back } else { .Forward } })
             .Front { is } => .Some(.Front { is })
             .MacAway { ms } => .Some(.MacAway { ms })
+            .SystemWake { woke, clock_changed } => .Some(.SystemWake { woke, clock_changed })
             .System { is } => .Some(.System { is })
             .Page { slot, it, .. } | .PageApart { slot, it } => .Some(.Page { slot, it: it.clone() })
             .Shot { slot, why } => .Some(.Shot { slot, why: why.clone() })
