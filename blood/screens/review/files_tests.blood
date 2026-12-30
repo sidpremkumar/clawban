@@ -37,12 +37,12 @@ fn spots(d: Desk) -> str { std.text.join([match one { .Head { file } => "H$file"
 
 test "each line of a diff has its numbers before and after, and says where a word about it goes" {
     let all = lines_of(PATCH)
-    assert [line.kind for line in all] == [LineKind.Part, .Same { old: 1, new: 1 }, .Removed { old: 2 }, .Added { new: 2 }, .Added { new: 3 }, .Same { old: 3, new: 4 }, .Note]
-    assert [line.place() for line in all] == [Option<(data.DiffSide, u32)>.None, .Some((.Right, 1)), .Some((.Left, 2)), .Some((.Right, 2)), .Some((.Right, 3)), .Some((.Right, 4)), .None]
-    assert all[2].text == "let b = 2" && spoken_line(all[3]) == "added line 2: let b = 3" && spoken_line(all[2]) == "removed line 2: let b = 2" && spoken_line(all[1]) == "line 1: let a = 1"
-    // A second part counts on from its own head. A `\r` stays, and so does an empty line that lost its space.
+    assert [line.kind for line in all] == [kit.code.LineKind.Part, .Same { old: 1, new: 1 }, .Removed { old: 2 }, .Added { new: 2 }, .Added { new: 3 }, .Same { old: 3, new: 4 }, .Note]
+    assert [place_of(line) for line in all] == [Option<(data.DiffSide, u32)>.None, .Some((.Right, 1)), .Some((.Left, 2)), .Some((.Right, 2)), .Some((.Right, 3)), .Some((.Right, 4)), .None]
+    assert all[2].text == "let b = 2" && all[3].spoken() == "added line 2: let b = 3" && all[2].spoken() == "removed line 2: let b = 2" && all[1].spoken() == "line 1: let a = 1"
+    // A second part counts on from its own head. CRLF endings are normalized by `diff.patch_rows`, and an empty context line without its leading space stays.
     let more = lines_of("@@ -1 +1 @@\n a\r\n\n@@ -12,4 +14,6 @@\n+b\n")
-    assert more.len() == 5 && more[1].text == "a\r" && more[2].kind == .Same { old: 2, new: 2 } && more[4].kind == .Added { new: 14 }
+    assert more.len() == 5 && more[1].text == "a" && more[2].kind == .Same { old: 2, new: 2 } && more[4].kind == .Added { new: 14 }
     assert lines_of("").is_empty() && lines_of("@@ odd @@\n+a")[1].kind == .Added { new: 0 }
 }
 
@@ -197,6 +197,31 @@ test "without room beside it the tree goes above the diffs, and a page without f
     assert none.says("No changed files")
     let cut = on_files(data.PullPage { is_cut: true, ..with_files() })
     assert cut.says("Showing the first 4 files only.")
+}
+
+test "PR review diff highlights code tokens by file language while keeping prose plain" {
+    let d = on_files(with_files())
+    // `src/ui/water.rs` has Rust lines (`let a = 1`, `let b = 3`), while `README.md` stays plain.
+    assert d.a.s.files.highlights[0].len() == d.a.s.files.lines[0].len()
+    assert d.a.s.files.highlights[0][0].is_empty()
+    assert d.a.s.files.highlights[0][1].any({ r => r.tone == .Purple })
+    assert d.a.s.files.highlights[0][1].any({ r => r.tone == .AmberText })
+    assert d.a.s.files.highlights[1].all({ r => r.is_empty() })
+
+    let decl: view ui.engine.Decl = d.w.slab.v.decl
+    let shown: view ui.engine.Shown = d.w.slab.shown
+    let t = d.a.t
+    let saw_let = false
+    let saw_num = false
+    for i in 0..decl.kind.len() {
+        if !(decl.kind[i] is .Text) { continue }
+        let start = decl.text_at[i].to_u64()
+        let len = decl.text_len[i].to_u64()
+        let piece = std.text.from_utf8_lossy(decl.bytes[start..start + len])
+        if piece == "let" && shown.style[i].color == .Some(t.color(.Purple)) { saw_let = true }
+        if piece == "3" && shown.style[i].color == .Some(t.color(.AmberText)) { saw_num = true }
+    }
+    assert saw_let && saw_num
 }
 
 test "on a review board a file is marked viewed, which folds it, and a folder counts and marks all in it" {

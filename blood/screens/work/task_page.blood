@@ -81,6 +81,7 @@ fn Work.asked(s: Work) -> Option<(data.ActionItem, screens.sent.Ask)> {
     let ask: screens.sent.Ask = match item.what {
         .Card { row, requests } => screens.sent.ask_of(if s.card is .Some(page) { page.requests } else { requests }, row.thread)?
         .Question { question, .. } => screens.sent.Ask { id: question.id.text(), choices: [kit.choice_of(raw) for raw in question.options], text: question.question.clone() }
+        .Seat { .. } => screens.sent.question_ask(item.what)?
         .Inbox { item: one, .. } => screens.sent.Ask {
             id: one.id.text.clone(), text: data.without_tag(one.summary)
             choices: [kit.Choice { text: one.options[i].value.label.clone(), title: one.options[i].value.label.clone(), detail: one.options[i].value.detail.clone() ?? "", recommended: if one.pick is .Some(at) { at.to_u64() == i } else { false } } for i in 0..one.options.len()]
@@ -100,6 +101,7 @@ fn Work.heard(mut s: Work, key: str, ask: str, move what: kit.FormIn) {
     let command: data.Command = match item.what {
         .Card { row, .. } => if row.thread is .Some(thread) { .Agent(.Answer { thread: thread.clone(), request: it.id.clone(), picked: said.picked.clone(), text: said.text.clone(), each: said.each.clone() }) } else { return }
         .Question { mission, question, .. } => .Mission(.Answer { mission, question: question.id, answer: words })
+        .Seat { .. } => if screens.sent.answer_of(item.what, said, it.id) is .Some(answer) { answer } else { return }
         .Inbox { item: one, .. } => if item.board_id is .Some(board) { .Inbox(.Answer { board, item: one.id.clone(), answer: words, on_own: false }) } else { return }
         _ => return
     }

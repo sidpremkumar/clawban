@@ -209,3 +209,25 @@ test "loop-paused Inbox items carry the card's LoopGuard on both Waits.Inbox and
     let rows: Vec<data.InboxRow> = inbox_rows(w, .Some(n<base.of.Board>(GARDEN)))
     assert rows.len() == 1 && rows[0].stuck == .Some(expected)
 }
+
+test "a waiting mission mate, captain or minion ranks at the top of NeedsYou with per-request ids" {
+    let w: data.Workspace = world()
+    let req1: data.Request = data.Request { id: "req-1", kind: .Question, text: "Which PRs?" }
+    let req2: data.Request = data.Request { id: "req-2", kind: .Question, text: "Check staging?" }
+    let mate_row: data.BridgeRow = data.BridgeRow {
+        blocking: true, board: n<base.of.Board>(GARDEN), board_name: "Garden", since: .Some(NOW)
+        what: .Seat { seat: .MissionMate(n<base.of.Mission>(9)), title: "Intelligence V1", thread: base.TextId { text: "mm-1" }, says: .Some("Which PRs?"), requests: [req1] }
+    }
+    let cap_row: data.BridgeRow = data.BridgeRow {
+        blocking: true, board: n<base.of.Board>(HOUSE), board_name: "House", since: .Some(NOW.plus(base.Span.seconds(5)))
+        what: .Seat { seat: .Captain, title: "Captain", thread: base.TextId { text: "cap-1" }, says: .Some("Proceed?"), requests: [] }
+    }
+    w.boards[2].value.inbox = [json.keep(an_item("ib-1", .Decision))]
+    let page: data.NeedsYouPage = waiting_now(w, [mate_row.clone(), cap_row.clone()], [])
+    assert shown_as(page) == "Unblock Garden, Unblock House, Decide Eng" && page.total == 3 && page.on(n<base.of.Board>(GARDEN)) == 1 && page.on(n<base.of.Board>(HOUSE)) == 1
+    assert page.items[0].id == data.ActionId { subject: "seat:mission:${n<base.of.Mission>(9).text()}", generation: "req-1" }
+    assert page.items[1].id.subject == "seat:captain:${n<base.of.Board>(HOUSE).text()}"
+    let next_mate: data.BridgeRow = data.BridgeRow { what: .Seat { seat: .MissionMate(n<base.of.Mission>(9)), title: "Intelligence V1", thread: base.TextId { text: "mm-1" }, says: .Some("Check staging?"), requests: [req2] }, ..mate_row }
+    let second: data.NeedsYouPage = waiting_now(w, [next_mate], [])
+    assert second.items[0].id.subject == page.items[0].id.subject && second.items[0].id.generation == "req-2"
+}

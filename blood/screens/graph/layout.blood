@@ -435,7 +435,8 @@ priv fn waiting_sets(needs: data.NeedsYouPage, now: base.Moment) -> (Set<base.Id
             .Card { row, .. } => { let _ = cards.insert(row.id) }
             .Inbox { item: one, .. } => if one.card_id is .Some(cid) { let _ = cards.insert(cid) }
             .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } => { let _ = missions.insert(mission) }
-            .Review { .. } => ()
+            .Seat { seat: .MissionMate(mission), .. } => { let _ = missions.insert(mission) }
+            .Seat { .. } | .Review { .. } => ()
         }
     }
     (cards, missions)

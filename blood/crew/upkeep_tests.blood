@@ -371,17 +371,18 @@ test "a coordinator that is called is looked at once on whichever board it sits,
     let cases: Vec<(str, Vec<(i64, Step)>, bool, Vec<i64>)> = [
         ("between", [(102, .Threads(on_two(true))), (102, .Calls("far"))], true, [102]), ("at the minute", [(120, .Threads(on_two(true))), (120, .Calls("far"))], true, [120])
         ("behind", [(102, .Threads(on_two(true))), (102, .Calls("far"))], false, [102]), ("not called", [(102, .Threads(on_two(true)))], true, [])
-        ("while T3 Code can't be read", [(102, .Threads(on_two(true))), (102, .Away("agents.")), (102, .Calls("far")), (103, .Away(""))], true, [])
+        ("while T3 Code can't be read", [(102, .Threads(on_two(true))), (102, .Away("agents.")), (102, .Calls("far")), (103, .Away(""))], true, [105])
     ]
     for (what, later, shown, told) in cases {
         let e: Evening = provide { std.sys.Clock.Test } { live_on_two(w.clone(), later.clone(), shown) }
         let asks: Vec<i64> = [one.0 for one in e.house.saw if one.1.any({ f => f.thread.text == "far" && f.needs_user })]
         std.test.assert_eq("told ", asks, told)
-        assert !(e.house.saw.any { one => one.1.any({ f => f.thread.text == "beside" }) })
-        if what == "not called" || told.is_empty() { continue }
-        // One look more than without the call, and it stays at that.
+        assert !(e.house.saw.any { one => one.1.any({ f => f.thread.text == "beside" && f.status == .Some(.Waiting) }) })
+        if what == "not called" || what == "while T3 Code can't be read" || told.is_empty() { continue }
+        // One look more than without the call (batched into the minute's look at t=120), and while it waits on the user, news is checked at the waiting pace without extra looks.
         let quiet: Evening = provide { std.sys.Clock.Test } { live_on_two(w.clone(), [(102, .Threads(on_two(true)))], shown) }
-        assert e.count("agents.look") == quiet.count("agents.look") + 1 && e.count("agents.news") == quiet.count("agents.news")
+        let extra: u64 = if what == "at the minute" { 0 } else { 1 }
+        assert e.count("agents.look") == quiet.count("agents.look") + extra && e.count("agents.news") > quiet.count("agents.news")
     }
 }
 
@@ -474,6 +475,31 @@ test "at rest an hour costs a cheap question a minute, and nothing at all withou
     assert shown.count("agents.look") == 60 && shown.count("agents.filled") == 1 && shown.count("agents.news") == 240 && shown.house.reads == 1
     let empty: Evening = provide { std.sys.Clock.Test } { live(House { boards: world(false) }, outside.Known {}, current()) }
     assert empty.house.wakes == 0 && empty.asked.is_empty()
+}
+
+test "a mission mate on an unshown board asking a question is noticed with its requests and cleared when answered" {
+    let w: data.Workspace = at_rest()
+    let other_id: base.Id<base.of.Board> = id_of<base.of.Board>(2)
+    let other: data.Board = data.Board { id: other_id, name: "Analytics v0", captain: .None, minion: .None, ..w.boards[0].value.clone() }
+    w.boards.push(json.keep(other))
+    let mid: base.Id<base.of.Mission> = id_of<base.of.Mission>(9)
+    w.missions.insert(other_id.text(), [json.keep(data.Mission { goal: "Ship", id: mid, phase: .Build, title: "Intelligence V1", mate: knows("mm", .Some(data.INSTRUCTIONS)) })])
+    let req: data.Request = data.Request { id: "req-1", kind: .Question, text: "Which PRs should I approve?", choices: [data.InboxOption { label: "All 5" }, data.InboxOption { label: "Only DDL" }] }
+    let asking_mate: data.Agent = data.Agent { pending_request_count: 1, updated_at: .Some(base.Moment { ms: 70_000 }), waiting_request: .Some("Which PRs should I approve?"), ..thread("mm", .Waiting) }
+    let chat_req: data.ChatPage = data.ChatPage { requests: [req.clone()], thread: data.Thread { id: base.TextId { text: "mm" }, runtime: .T3, status: .Waiting, title: "" } }
+    let later: Vec<(i64, Step)> = [
+        (70, .Threads([thread("cap", .Idle), thread("min", .Idle), asking_mate]))
+        (70, .Says(chat_req))
+        (70, .Writes("mm"))
+        (102, .Threads([thread("cap", .Idle), thread("min", .Idle), thread("mm", .Running)]))
+        (102, .Writes("mm"))
+    ]
+    let e: Evening = provide { std.sys.Clock.Test } { live(House { boards: w, shown: true, ends_s: 150, later }, outside.Known { agents: [thread("cap", .Idle), thread("min", .Idle), thread("mm", .Idle)] }, current()) }
+    let mate_seen: Vec<(i64, bool, Vec<data.Request>)> = []
+    for (at, all) in e.house.saw {
+        if all.find({ f => f.thread.text == "mm" }) is .Some(f) { mate_seen.push((at, f.needs_user, f.requests.clone())) }
+    }
+    assert mate_seen == [(0i64, false, []), (75, true, [req]), (105, false, [])]
 }
 
 /// Board 1 with To Do (col 1) and Doing (col 2), ready for auto-pull tests.

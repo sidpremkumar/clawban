@@ -35,6 +35,7 @@ priv fn full_page_label(item: data.ActionItem) -> str {
         .Review { .. } => "Open full review"
         .Card { row, .. } => if row.can_chat { "Open full chat" } else { "Open full card" }
         .Question { .. } | .Continue { .. } | .Approve { .. } | .SendBack { .. } | .Rerun { .. } => "Open mission"
+        .Seat { seat, .. } => match seat { .MissionMate(_) => "Open mission", .Captain => "Open captain", .Minion => "Open minion" }
         .Inbox { .. } => "Open in inbox"
     }
 }
@@ -228,7 +229,7 @@ priv fn draw_desk_form(mut v: ui.View<In>, s: Home, key: str, ask: screens.sent.
 priv fn Home.desk_actions(s: Home, item: data.ActionItem) -> Vec<(str, In)> {
     let key = key_of(item)
     let out: Vec<(str, In)> = []
-    if item.what is .Card { row, .. } && row.needs == .Some(.Answer) && s.asked(item) is .Some(ask) && ask.kind == .Link && ask.url is .Some(url) {
+    if (item.what is .Card { row, .. } && row.needs == .Some(.Answer) || item.what is .Seat { .. }) && s.asked(item) is .Some(ask) && ask.kind == .Link && ask.url is .Some(url) {
         out.push(("Open Page", .Show(.Page { url: url.clone() })))
     }
     if s.stuck_for(item).is_none() {

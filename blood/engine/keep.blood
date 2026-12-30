@@ -4,9 +4,35 @@ namespace engine
 
 const SETTINGS: str = "settings"
 
+/// Explicit fate of a single-commit `Keeper.save_with_workflows` call.
+@derive(Eq)
+pub enum SaveFate {
+    /// Confirmed durable on disk and installed once (new/new).
+    Installed
+    /// Disk has the new state (verified via freeze+reload+compare after rename/sync/commit fault),
+    /// but durability/handle had an error; install in memory, record trouble, emit zero outside effects.
+    ReconciledNew(data.Refused)
+}
+
+/// Result of `Keeper.save_with_workflows`.
+@derive(Eq)
+pub struct SaveResult {
+    pub theirs: Option<str> = .None
+    pub fate: SaveFate = .Installed
+    pub journal_failed: bool = false
+}
+
 pub shareable service Keeper {
     /// Replaces the boards in the data folder `home`, or leaves them as they are. Gives [[store.Held.theirs]].
     fn save(home: str, boards: json.Kept<data.Workspace>) -> Option<str> fails { data.Refused };
+    /// Single-commit atomic save of optional `boards` + opaque redacted `workflows` + optional `journal_rows`.
+    fn save_with_workflows(
+        home: str
+        boards: Option<json.Kept<data.Workspace>>
+        workflows: redact.CleanWorkflowBatch
+        journal_rows: Vec<data.JournalEntry>
+        reset: store.WorkflowReset
+    ) -> SaveResult fails { data.Refused };
     /// The same for the settings. `at` names a copy of some that can't be read.
     fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused };
     /// The data folder, or the one of the icons, logs, handoffs or pictures in it, made when it isn't there. Everything with it fails once the data
@@ -38,8 +64,37 @@ pub struct Diaries { pub journal: store.Journal = store.Journal.new(), pub torn:
 pub layer InStore(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>): Keeper needs { std.sys.Fs, std.sys.Random, files.Notes } {
     fn save(home: str, boards: json.Kept<data.Workspace>) -> Option<str> fails { data.Refused } {
         if home != place.path() { fail data.Refused { why: "Nothing was changed. These boards are from another folder." } }
-        let saved: Result<Option<str>, store.NotSaved> = Shared.with_mutex(held) { mut h => try { h.save(boards)?; h.theirs.clone() } }
-        match move saved { .Ok(theirs) => theirs, .Err(e) => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
+        let saved: Result<(store.SaveOutcome, Option<str>), store.NotSaved> = Shared.with_mutex(held) { mut h =>
+            try {
+                let outcome = h.save_with_workflows(.Some(boards.clone()), redact.CleanWorkflowBatch.empty())?
+                (outcome, h.theirs.clone())
+            }
+        }
+        match move saved {
+            .Ok((.Installed, theirs)) => theirs
+            .Ok((.ReconciledNew(e), _)) => fail data.Refused { why: e.text() }
+            .Err(e) => fail data.Refused { why: "Nothing was changed. ${e.text()}" }
+        }
+    }
+    fn save_with_workflows(
+        home: str
+        boards: Option<json.Kept<data.Workspace>>
+        workflows: redact.CleanWorkflowBatch
+        journal_rows: Vec<data.JournalEntry>
+        reset: store.WorkflowReset
+    ) -> SaveResult fails { data.Refused } {
+        if home != place.path() { fail data.Refused { why: "Nothing was changed. These boards are from another folder." } }
+        let saved: Result<(store.SaveOutcome, Option<str>), store.NotSaved> = Shared.with_mutex(held) { mut h =>
+            try {
+                let outcome = h.save_with_workflows(boards, workflows, journal_rows, reset)?
+                (outcome, h.theirs.clone())
+            }
+        }
+        match move saved {
+            .Ok((.Installed, theirs)) => SaveResult { theirs, fate: .Installed }
+            .Ok((.ReconciledNew(e), theirs)) => SaveResult { theirs, fate: .ReconciledNew(data.Refused { why: e.text() }) }
+            .Err(e) => fail data.Refused { why: "Nothing was changed. ${e.text()}" }
+        }
     }
     fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused } {
         if home != place.path() { fail data.Refused { why: "Nothing was changed. These settings are from another folder." } }
@@ -112,15 +167,39 @@ pub fn Owner.start(name: str, place: store.Place, held: Shared<std.sync.Mutex<st
         h.keep_older(seen.at, { name => name == RUSTS || (name.contains("/") && !now.contains_str(name.lower())) }) catch { e => fail data.Refused { why: e.text() } }
     } }
     if older.is_first { hold_back(mut boards, seen.at) }
-    let needs_save: bool = Shared.with_mutex(held) { mut h => h.needs_save() }
-    let theirs: Option<str> = if !is_quiet && needs_save { Keeper.save(place.path(), boards)? } else { .None }
+    let (needs_save, had_wf, wf_epoch): (bool, bool, u64) = Shared.with_mutex(held) { mut h =>
+        (h.needs_save(), h.wf_has_any(), h.wf_meta().epoch)
+    }
+    let has_durable: bool = boards.value.boards.any({ b => b.value.is_durable() })
+    let start_res: Option<SaveResult> = if !is_quiet && needs_save {
+        if older.is_first && (has_durable || had_wf) {
+            // Backup restore or workspace.json takeover drops Durable authority (already suspended in hold_back),
+            // strips any stale wf: rows, and rotates wf:meta epoch in the same single-commit rebuild. Starts zero workflows.
+            let next_epoch: u64 = wf_epoch + 1u64
+            for b in boards.value.boards {
+                let be = b.value.workflow_epoch()
+                if be > next_epoch { next_epoch = be }
+            }
+            let restore_wf = redact.CleanWorkflowBatch.of_reserved([
+                redact.clean_wf_meta(1u32, next_epoch, 1u64, true, .Some(seen.at.ms))
+            ])
+            .Some(Keeper.save_with_workflows(place.path(), .Some(boards.clone()), restore_wf, [], .DropPrior)?)
+        } else {
+            .Some(Keeper.save_with_workflows(place.path(), .Some(boards.clone()), redact.CleanWorkflowBatch.empty(), [], .KeepPrior)?)
+        }
+    } else { .None }
     let since: Option<base.Moment> = boards.value.before.clone().map({ move b => b.value.since })
     if !is_quiet { Shared.with_mutex(held) { mut h => h.clear_leftovers(since) } }
     // Only now: nothing is written beside boards that can't be read, not even a copy of the settings.
     let settings: store.Prefs<data.Settings> = Shared.with_mutex(held) { mut h => h.prefs<data.Settings>(SETTINGS, seen.at, !is_quiet) catch { e => fail data.Refused { why: e.text() } } }
     let o: Owner = Owner.new(name, place.path(), boards, settings.file.value.clone(), seen, is_quiet)?
     o.settings = settings.file
-    o.names_theirs(.Ok(theirs), o.seen.at)
+    if start_res is .Some(res) {
+        o.names_theirs(.Ok(res.theirs), o.seen.at)
+        if res.fate is .ReconciledNew(why) {
+            o.trouble = .Some(data.Trouble { since: o.seen.at, text: why.why.clone(), in_files: true })
+        }
+    }
     o.older = older.copy.clone()
     o.reads_journal()
     o.reads_spent()

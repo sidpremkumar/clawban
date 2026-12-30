@@ -465,6 +465,21 @@ def deps():
             if re.fullmatch(r"ios/(?!host|made_up).*(?<!_tests)\.blood", f) and "made_up." in (ROOT / f).read_text()]
     bad += [f"{f}: std.crypto is forbidden in the workspace" for f in files()
             if f.endswith(".blood") and "std.crypto" in (ROOT / f).read_text()]
+    # Stripped blood_cluster_core must stay pure: no pg/http/otel/tls/PubSubHub or implicit clocks.
+    for f in files():
+        if f.startswith("third_party/blood_cluster_core/") and f.endswith(".blood"):
+            text = re.sub(r"//.*", "", (ROOT / f).read_text())
+            for banned in (r"\bpg\.", r"\bhttp\.", r"\botel\b", r"\btls\b", r"\bPubSubHub\b", r"\bstd\.sys\.Clock\b", r"\bstd\.sys\.Net\b"):
+                if re.search(banned, text):
+                    bad.append(f"{f}: stripped blood_cluster_core forbids {banned}")
+    # Raw wf: writes are forbidden outside the opaque redact/store workflow boundary (and tests).
+    wf_writers = {"redact/workflow.blood", "store/workflow_db.blood", "store/app_db.blood", "store/import.blood"}
+    raw_wf_write = re.compile(r'\b(?:put_text|PutJson|put_json)\s*\(\s*"wf:|\bChange\s*\{[^}]*key\s*:\s*"wf:')
+    for f in files():
+        if f.endswith(".blood") and not is_test(f) and f not in wf_writers:
+            text = re.sub(r"//.*", "", (ROOT / f).read_text())
+            if raw_wf_write.search(text):
+                bad.append(f"{f}: raw wf: writes are forbidden; construct redact.CleanWorkflowRecord instead")
     return bad + vendored()
 
 
