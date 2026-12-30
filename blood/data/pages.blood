@@ -505,6 +505,8 @@ pub fn BoardPage.agent_over(page: BoardPage, row: CardRow, place: |base.Id<base.
     pub card: Card, pub children: Vec<CardRow> = []
     /// What the agent waits with.
     pub requests: Vec<Request> = [], pub row: CardRow, @std.Json(omit_empty: true) pub capsule: Option<CardCapsuleSummary> = .None
+    /// D3 visual capture recipe status when the card's linked PR has UI/motion diffs.
+    @std.Json(omit_empty: true) pub capture_recipe: Option<CaptureRecipeState> = .None
 }
 
 /// `card` is the one the item names, also when only a link in its text does. With `in_review` the captain has yet to see it.
@@ -616,11 +618,15 @@ pub fn Waits.plan_mission_id(what: Waits) -> Option<base.Id<base.of.Mission>> {
     /// The user may merge it past rules that aren't met.
     pub as_admin: bool = false
     /// The branch it goes into.
-    pub base: str = "", pub changed: u32 = 0, pub checks: Vec<PullCheck> = []
+    pub base: str = "", @std.Json(omit_empty: true) pub base_sha: Option<str> = .None, pub changed: u32 = 0, pub checks: Vec<PullCheck> = []
     /// Not all of its checks are among `checks`, so nobody can count them.
     pub checks_cut: bool = false
     /// The oldest first; those on a line are in the order of their threads.
     pub comments: Vec<PullComment> = [], pub files: Vec<PullFile> = []
+    /// True when this PR is governed by a verified S4 workflow (blocks `--admin` merge and custom `zsh -lc` actions).
+    pub governed: bool = false
+    /// Explicit D2 withheld reason when auto-merge was withheld (fails closed to user press).
+    @std.Json(omit_empty: true) pub automerge_withheld: Option<str> = .None
     /// There are more files than were read.
     pub is_cut: bool = false
     /// What isn't here though GitHub has it, a line each.

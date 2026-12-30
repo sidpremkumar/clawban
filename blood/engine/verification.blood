@@ -1,0 +1,134 @@
+/// Linked-PR exact-target verification, host-owned D3 media capture, and durable `wf:proof:` persistence inside `engine`.
+namespace engine
+
+/// Builds an immutable `workflows.VerificationTarget` from a fetched `data.PullPage`, pinned mission/plan/capsule IDs,
+/// frozen base hooks, and whether a capture recipe (`.clawban/hooks.json` `ui_verify` or `process-compose.yaml`) exists.
+pub fn freeze_pull_target(
+    repo_id: str
+    page: data.PullPage
+    plan_id: Option<str> = .None
+    recipe_id: Option<str> = .None
+    capsule_id: Option<str> = .None
+    capsule_check_digest: Option<str> = .None
+    ac_ids: Vec<str> = []
+    base_hooks: Option<data.FrozenBaseHooks> = .None
+    has_capture_recipe: bool = false
+) -> workflows.VerificationTarget {
+    let diff_files: Vec<workflows.DiffFileEntry> = []
+    for f in page.files {
+        let patch_motion = if f.patch is .Some(p) {
+            let lo = std.text.lower(p)
+            lo.contains("@keyframes") || lo.contains("transition:") || lo.contains("animation:") || lo.contains("spring(") || lo.contains("cabasicanimation")
+        } else { false }
+        diff_files.push(workflows.DiffFileEntry {
+            path: f.path.clone()
+            previous_path: f.was.clone()
+            added: f.added
+            removed: f.removed
+            patch_has_motion: patch_motion
+        })
+    }
+    let checks: Vec<workflows.CheckSnapshot> = [
+        workflows.CheckSnapshot { name: c.name.clone(), required: c.required, passed: c.end is .Passed }
+        for c in page.checks
+    ]
+    let reviews: Vec<workflows.ReviewSnapshot> = [
+        workflows.ReviewSnapshot {
+            author: r.name.clone()
+            approved: r.verdict == .Some(.Approved)
+            changes_requested: r.verdict == .Some(.ChangesRequested)
+        }
+        for r in page.reviewers
+    ]
+    workflows.VerificationTarget {
+        repo_id: repo_id.clone()
+        pr_number: page.pull.number
+        base_sha: page.base_sha.clone() ?? page.pull.base_sha.clone() ?? ""
+        head_sha: page.pull.head.clone() ?? ""
+        diff_files
+        required_checks: checks
+        reviews
+        plan_id: plan_id.clone()
+        recipe_id: recipe_id.clone()
+        capsule_id: capsule_id.clone()
+        capsule_check_digest: capsule_check_digest.clone()
+        ac_ids: ac_ids.clone()
+        base_hooks: base_hooks.clone()
+        has_capture_recipe
+        diff_truncated: page.is_cut
+        checks_truncated: page.checks_cut || (page.pull.checks is .Unknown)
+    }
+}
+
+/// Host-side "Capture Paired Native Proof" action for hookless/native repos (D3).
+/// Copies/verifies user-triggered before/after PNGs (and optional motion MP4) into Clawban's host-owned
+/// immutable SHA-256 capture root pinned to exact 40-hex `base_sha`/`head_sha`. Never accepts MCP prose.
+pub fn capture_paired_native_proof(
+    capture_root: str
+    bundle_id: str
+    base_sha: str
+    head_sha: str
+    before_src: str
+    after_src: str
+    motion_src: Option<str> = .None
+) -> workflows.HostMediaBundle needs { std.sys.Fs, outside.Hashes } fails { data.Refused } {
+    let before = capture_host_media(capture_root, before_src, base_sha, head_sha, "before", false)?
+    let after = capture_host_media(capture_root, after_src, base_sha, head_sha, "after", false)?
+    let (mp, mh): (Option<str>, Option<str>) = match motion_src {
+        .Some(src) if !src.trim().is_empty() => {
+            let vid = capture_host_media(capture_root, src, base_sha, head_sha, "motion", true)?
+            (.Some(vid.path), .Some(vid.sha256))
+        }
+        _ => (.None, .None)
+    }
+    inspect_host_media_bundle(
+        bundle_id, capture_root, base_sha, head_sha,
+        before.path, before.sha256, after.path, after.sha256, mp, mh, true
+    )
+}
+
+/// Re-verifies all host media bundles on disk and evaluates the frozen `VerificationTarget` fail-closed.
+/// When verified in throwaway workflow mode, atomically persists `wf:proof:<repo>-pr<n>` inside `clawban.bdb`.
+pub fn Owner.verify_linked_pr(
+    mut o: Owner
+    board_id: base.Id<base.of.Board>
+    target: workflows.VerificationTarget
+    ev: workflows.VerificationEvidence
+    at: base.Moment
+) -> workflows.VerificationOutcome needs { Rules, Saves, outside.Hashes } {
+    // Re-check every host media bundle directly against disk (defeats post-capture tampering or symlink swaps).
+    let checked_media: Vec<workflows.HostMediaBundle> = []
+    for m in ev.host_media {
+        if !m.host_root.trim().is_empty() {
+            checked_media.push(inspect_host_media_bundle(
+                m.bundle_id, m.host_root, m.base_sha, m.head_sha,
+                m.before_path, m.before_sha256, m.after_path, m.after_sha256,
+                m.motion_video_path, m.motion_video_sha256, m.is_native_capture
+            ))
+        } else {
+            checked_media.push(m.clone())
+        }
+    }
+    let checked_ev = workflows.VerificationEvidence { host_media: checked_media, ..ev.clone() }
+    let outcome = workflows.evaluate_verification(target, checked_ev)
+    if o.wf.trial_enabled {
+        let (status_word, digest): (str, str) = match outcome {
+            .Verified { target_digest, .. } => ("passed", target_digest.clone())
+            .CaptureRecipeMissing { .. } => ("waiting", workflows.target_digest(target))
+            .Blocked { .. } => ("failed", workflows.target_digest(target))
+        }
+        let proof_id = "pr-${target.pr_number}-${base.first_chars(target.head_sha, 12)}"
+        let rec = redact.clean_wf_proof(redact.RawWorkflowProof {
+            proof_id
+            run_id: "verify-${target.repo_id}-${target.pr_number}"
+            board_id: board_id.text()
+            digest
+            status: status_word
+            recorded_at_ms: at.ms
+            reserved: outcome is .Verified { .. }
+        }, o.redactor)
+        let batch = if outcome is .Verified { .. } { redact.CleanWorkflowBatch.of_reserved([rec]) } else { redact.CleanWorkflowBatch.of([rec]) }
+        let _ = o.commit_workflows(batch, at)
+    }
+    outcome
+}

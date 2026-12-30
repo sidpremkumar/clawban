@@ -83,3 +83,44 @@ test "parse_hooks_json fails closed on unknown fields, duplicates, wrong types, 
     assert minimal.review_flavor == .Some(.Design) && minimal.token_budget.is_none()
     assert minimal.ui_verify is .Some(u) && u.value.recipe == .Some("storybook") && u.value.required.is_none()
 }
+
+priv fn base_hook_sys(hooks_body: str, script_body: str, diff_output: str) -> Shared<std.sync.Mutex<outside.System>> {
+    Shared.new_mutex<outside.System>(outside.System {
+        ran: [
+            outside.Ran { status: 0, output: hooks_body.clone(), errors: "" }
+            outside.Ran { status: 0, output: script_body.clone(), errors: "" }
+            outside.Ran { status: 0, output: diff_output.clone(), errors: "" }
+        ]
+    })
+}
+
+test "frozen base hooks reject an unchanged hook calling a branch-edited checker script" {
+    let base_sha = "1111111111111111111111111111111111111111"
+    let head_sha = "2222222222222222222222222222222222222222"
+    let hooks_body = "{\"ui_verify\":{\"command\":\"python3 scripts/check_ui.py --strict\",\"required\":true}}"
+    let script_body = "print('ok')\n"
+
+    // 1. Clean branch touching only app code passes frozen base-hook verification.
+    let ok_sys = base_hook_sys(hooks_body, script_body, "M\tsrc/app.ts\n")
+    defer Shared.release_mutex<outside.System>(move ok_sys)
+    provide { outside.CommonCrypto, outside.AppleHashes, outside.FakeSystem(ok_sys) } {
+        let frozen = verify_candidate_against_base_hooks("/work/app", "/Users/dev", base_sha, head_sha, .Trusted)?
+        assert frozen.base_sha == base_sha && frozen.pinned_scripts.len() == 1 && frozen.pinned_scripts[0].path == "scripts/check_ui.py"
+    }
+
+    // 2. Branch leaves .clawban/hooks.json UNCHANGED but edits scripts/check_ui.py -> fails closed!
+    let evil_sys = base_hook_sys(hooks_body, script_body, "M\tsrc/app.ts\nM\tscripts/check_ui.py\n")
+    defer Shared.release_mutex<outside.System>(move evil_sys)
+    provide { outside.CommonCrypto, outside.AppleHashes, outside.FakeSystem(evil_sys) } {
+        let res = try verify_candidate_against_base_hooks("/work/app", "/Users/dev", base_sha, head_sha, .Trusted)
+        assert res is .Err(e) && e.why.contains("ERR_BRANCH_EDITED_CHECKER")
+    }
+
+    // 3. Branch renames away from scripts/check_ui.py -> STILL fails closed!
+    let rename_sys = base_hook_sys(hooks_body, script_body, "R100\tscripts/check_ui.py\tscripts/check_ui_old.py\n")
+    defer Shared.release_mutex<outside.System>(move rename_sys)
+    provide { outside.CommonCrypto, outside.AppleHashes, outside.FakeSystem(rename_sys) } {
+        let res = try verify_candidate_against_base_hooks("/work/app", "/Users/dev", base_sha, head_sha, .Trusted)
+        assert res is .Err(e) && e.why.contains("ERR_BRANCH_EDITED_CHECKER")
+    }
+}

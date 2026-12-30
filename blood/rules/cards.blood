@@ -319,6 +319,8 @@ priv fn record_checkpoint(
         fail no("This card already has ${data.MAX_VISUAL_CHECKPOINTS} visual checkpoints.")
     }
     let cid: str = data.checkpoint_id(fresh<base.of.Card>(now, 0)?.uuid)
+    // MCP / agent-recorded checkpoints are strictly annotation-only (`is_host_verified: false`).
+    // Only Clawban's host capture engine (`engine/pictures.blood`) produces verified D3 media proof.
     let checkpoint: data.VisualCheckpoint = data.VisualCheckpoint {
         id: cid.clone()
         label: clean_label
@@ -328,6 +330,8 @@ priv fn record_checkpoint(
         summary: clean_summary
         recorded_at: now.seen.at
         recorded_by: mover(by)
+        source: .AgentAnnotation
+        is_host_verified: false
     }
     boards.cards[i].value.visual_checkpoints.push(json.keep(checkpoint))
     cid

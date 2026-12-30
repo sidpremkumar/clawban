@@ -157,3 +157,68 @@ priv fn parse_ui_verify(raw: str, obj: view std.json.Value) -> data.UiVerifyHook
     }
     out
 }
+
+/// Loads and freezes `.clawban/hooks.json` plus every local checker script referenced by `ui_verify.command`
+/// directly from the trusted base commit (`base_sha`) OUTSIDE the candidate checkout.
+pub fn load_frozen_base_hooks(
+    repo_folder: str
+    home: str
+    base_sha: str
+    trust: data.RepoTrust
+) -> data.FrozenBaseHooks needs { outside.Programs, outside.Hashes } fails { outside.Failed } {
+    let clean_repo = validate_repo_root(repo_folder, home)?
+    if !data.is_hex_40(base_sha) {
+        fail outside.refused("ERR_SHA_NOT_40HEX: freezing base hooks requires a full 40-hex base_sha.")
+    }
+    let norm_base = std.text.lower(base_sha)
+    let raw_hooks = match (try git_show_blob(clean_repo, norm_base, HOOKS_REL_PATH)) {
+        .Ok(text) => text
+        .Err(why) if why.fault == .NotFound => {
+            return data.FrozenBaseHooks { base_sha: norm_base, repo_trust: trust, hooks_sha256: "", hooks: .None, pinned_scripts: [] }
+        }
+        .Err(why) => fail why
+    }
+    if raw_hooks.len() > MOST_HOOKS_BYTES {
+        fail outside.refused(".clawban/hooks.json at base commit is larger than 64 KB.")
+    }
+    if trust != .Trusted {
+        fail outside.refused("Repository is untrusted; base .clawban/hooks.json is ignored until trusted.")
+    }
+    let parsed = parse_hooks_json(raw_hooks, trust, .RepoFile)?
+    let hooks_sha256 = std.text.to_hex(outside.Hashes.sha256(std.bytes.of_str(raw_hooks)))
+    let pinned: Vec<data.HookScriptPin> = []
+    if parsed.ui_verify is .Some(u) && u.value.command is .Some(cmd) {
+        for rel in data.extract_hook_script_paths(cmd) {
+            let script_body = git_show_blob(clean_repo, norm_base, rel) catch {
+                why => fail outside.refused("ERR_UNPINNED_CHECKER_SCRIPT: base hook script '$rel' cannot be loaded from base commit ${base.first_chars(norm_base, 7)}: ${why.why}")
+            }
+            let sha = std.text.to_hex(outside.Hashes.sha256(std.bytes.of_str(script_body)))
+            pinned.push(data.HookScriptPin { path: rel.clone(), sha256: sha })
+        }
+    }
+    data.FrozenBaseHooks {
+        base_sha: norm_base
+        repo_trust: trust
+        hooks_sha256
+        hooks: .Some(parsed)
+        pinned_scripts: pinned
+    }
+}
+
+/// Freezes base hooks at `base_sha` and fails closed if `base_sha..head_sha` modifies `.clawban/hooks.json`
+/// or ANY checker script invoked by an unchanged base hook.
+pub fn verify_candidate_against_base_hooks(
+    repo_folder: str
+    home: str
+    base_sha: str
+    head_sha: str
+    trust: data.RepoTrust
+) -> data.FrozenBaseHooks needs { outside.Programs, outside.Hashes } fails { outside.Failed } {
+    let clean_repo = validate_repo_root(repo_folder, home)?
+    let frozen = load_frozen_base_hooks(clean_repo, home, base_sha, trust)?
+    let changed = git_changed_paths(clean_repo, base_sha, head_sha)?
+    data.verify_frozen_base_hooks(frozen, changed) catch {
+        data.Refused { why, .. } => fail outside.refused(why)
+    }
+    frozen
+}

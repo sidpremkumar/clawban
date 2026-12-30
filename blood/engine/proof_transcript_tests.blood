@@ -1,0 +1,64 @@
+/// End-to-end proof transcript tests for S4 linked-PR verification:
+/// hookless CaptureRecipeMissing -> host native capture unblock, forged checkpoints, swapped media,
+/// base-only pushes, and branch-edited checker scripts.
+namespace engine
+
+test "S4 proof transcript: hookless UI PR blocks with CaptureRecipeMissing and unblocks cleanly via host native capture" {
+    provide { std.sys.Host, rules.Rules, missions.Rules, Syncs, files.NoNotes, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "eng-s4-tx")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.path())?
+        let held = Shared.new_mutex<store.Held>(store.Held.take(place, .Engine)?)
+        defer Shared.release_mutex_with<store.Held>(move held) { move h => h.release() }
+        let b1 = base.Id<base.of.Board> { uuid: std.Uuid { hi: 55, lo: 1 } }
+        let ws = data.Workspace {
+            boards: [json.keep(data.Board { created_at: AT, id: b1, name: "Hookless", sort_order: json.Order { value: 1.0 } })]
+        }
+
+        let page = data.PullPage {
+            base: "main"
+            base_sha: .Some(V_BASE)
+            checks: [data.PullCheck { end: .Passed, name: "ci", required: true }]
+            files: [data.PullFile { added: 14, removed: 2, path: "blood/screens/card/proof.blood", change: .Modified, patch: .Some("+transition: opacity 150ms ease;") }]
+            merge: .Clean
+            pull: data.Pull { checks: .Passing, head: .Some(V_HEAD), number: 901, review: .Approved, state: .Open, title: "Polish card proof", url: "https://github.com/acme/hookless/pull/901" }
+            reviewers: [data.Reviewer { name: "alice", verdict: .Some(.Approved) }]
+        }
+        let target = freeze_pull_target("acme/hookless", page, .Some("plan-9"), .None, .None, .None, [], .None, false)
+        let forged_mcp = data.VisualCheckpoint {
+            id: "cp-mcp-1", label: "MCP agent self-check", image_path: "/tmp/agent.png", baseline_path: .Some("/tmp/base.png")
+            verdict: .Match, recorded_at: AT, recorded_by: "an agent", source: .AgentAnnotation, is_host_verified: false
+        }
+        let ev_initial = workflows.VerificationEvidence {
+            observed_repo_id: "acme/hookless", observed_pr_number: 901, observed_base_sha: V_BASE, observed_head_sha: V_HEAD
+            plan_id: .Some("plan-9"), checkpoints: [forged_mcp]
+        }
+
+        provide { InStore(place, held), OnThisMac } {
+            let o = Owner.start("eng-s4-tx", place, held, data.Seen { at: AT, zone_minutes: 0 }, ws, false, .Throwaway)?
+            // 1. Hookless repo with only MCP AgentAnnotation fails closed with CaptureRecipeMissing (zero Skip Proof).
+            let out1 = o.verify_linked_pr(b1, target, ev_initial, AT)
+            assert out1 is .CaptureRecipeMissing { ctas, .. } && ctas == ["Configure Capture Recipe", "Capture Paired Native Proof"]
+
+            // 2. User triggers host-side Capture Paired Native Proof -> stores immutable PNGs + MP4 in host root.
+            let capture_root = dir.join("host-capture")?
+            let before_src = dir.join("native-before.png")?
+            let after_src = dir.join("native-after.png")?
+            let motion_src = dir.join("native-motion.mp4")?
+            std.sys.Fs.write(before_src, minimal_png(10u8))?
+            std.sys.Fs.write(after_src, minimal_png(20u8))?
+            std.sys.Fs.write(motion_src, minimal_mp4(30u8))?
+            let bundle = capture_paired_native_proof(capture_root, "native-901", V_BASE, V_HEAD, before_src, after_src, .Some(motion_src))?
+
+            // 3. Verification succeeds cleanly and persists wf:proof:pr-901-*!
+            let ev_verified = workflows.VerificationEvidence { host_media: [bundle.clone()], ..ev_initial.clone() }
+            let out2 = o.verify_linked_pr(b1, target, ev_verified, AT.plus(base.Span.seconds(5)))
+            assert out2 is .Verified { ui_proof_verified: true, motion_proof_verified: true, .. }
+
+            // 4. Tampering with the captured PNG on disk causes re-verification to fail closed immediately!
+            std.sys.Fs.write(bundle.after_path, minimal_png(99u8))?
+            let out3 = o.verify_linked_pr(b1, target, ev_verified, AT.plus(base.Span.seconds(10)))
+            assert out3 is .Blocked { code: "ERR_MEDIA_HASH_MISMATCH", .. }
+        }
+    }
+}

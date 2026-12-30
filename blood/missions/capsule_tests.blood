@@ -3,6 +3,7 @@ namespace missions
 
 const CAP_DIGEST_1: str = "1111111111111111111111111111111111111111111111111111111111111111"
 const CAP_DIGEST_2: str = "2222222222222222222222222222222222222222222222222222222222222222"
+const BASE_SHA_40: str = "aaaa111122223333444455556666777788889999"
 
 test "Capsule-backed AC refuses agent prose, flips Passing only on Clawban 3x red->green, goes Stale on new SHA, and requires human Amendment to edit check hash" {
     let cap_ac = data.AcceptanceDraft { id: "AC-1", text: "Stale refetch race fixed", stage_tag: "S1", proof_signal: "Capsule 3x red->green", capsule_id: .Some("cap-race"), capsule_check_digest: .Some(CAP_DIGEST_1) }
@@ -21,17 +22,22 @@ test "Capsule-backed AC refuses agent prose, flips Passing only on Clawban 3x re
     assert w.m().acceptance[1].value.status == .Passing
 
     // 2. Non-Clawban callers cannot forge RecordCapsuleVerdict.
-    let pass_verdict = data.CapsuleVerdict { verdict: .Passed, base_sha: "aaaa1111", head_sha: SHA1, check_digest: CAP_DIGEST_1, base_red: 3, head_green: 3, flaky: false, detail: "3/3 red -> 3/3 green" }
+    let pass_verdict = data.CapsuleVerdict { verdict: .Passed, base_sha: BASE_SHA_40, head_sha: SHA1, check_digest: CAP_DIGEST_1, base_red: 3, head_green: 3, flaky: false, detail: "3/3 red -> 3/3 green" }
     assert w.does(mate(), .RecordCapsuleVerdict { mission: mission_id(), stage: "S1", ac_id: .Some("AC-1"), capsule_id: "cap-race", check_digest: CAP_DIGEST_1, verdict: pass_verdict.clone() }).contains("Only Clawban itself")
     assert w.does(.Agent, .RecordCapsuleVerdict { mission: mission_id(), stage: "S1", ac_id: .Some("AC-1"), capsule_id: "cap-race", check_digest: CAP_DIGEST_1, verdict: pass_verdict.clone() }).contains("Only Clawban itself")
     assert w.m().acceptance[0].value.status == .Failing
+
+    // 2b. Short / non-40-hex base_sha or head_sha and wrong capsule_id fail closed.
+    assert w.does(.Clawban, .RecordCapsuleVerdict { mission: mission_id(), stage: "S1", ac_id: .Some("AC-1"), capsule_id: "cap-race", check_digest: CAP_DIGEST_1, verdict: data.CapsuleVerdict { base_sha: "aaaa1111", ..pass_verdict.clone() } }).contains("ERR_SHA_NOT_40HEX")
+    assert w.does(.Clawban, .RecordCapsuleVerdict { mission: mission_id(), stage: "S1", ac_id: .Some("AC-1"), capsule_id: "cap-race", check_digest: CAP_DIGEST_1, verdict: data.CapsuleVerdict { head_sha: "abc1234", ..pass_verdict.clone() } }).contains("ERR_SHA_NOT_40HEX")
+    assert w.does(.Clawban, .RecordCapsuleVerdict { mission: mission_id(), stage: "S1", ac_id: .Some("AC-1"), capsule_id: "cap-other", check_digest: CAP_DIGEST_1, verdict: pass_verdict.clone() }).contains("ERR_CAPSULE_MISMATCH")
 
     // 3. Tampered / altered check_digest is refused without human Amendment.
     let bad_verdict = data.CapsuleVerdict { check_digest: CAP_DIGEST_2, ..pass_verdict.clone() }
     assert w.does(.Clawban, .RecordCapsuleVerdict { mission: mission_id(), stage: "S1", ac_id: .Some("AC-1"), capsule_id: "cap-race", check_digest: CAP_DIGEST_2, verdict: bad_verdict }).contains("ERR_CHECK_DIGEST_MISMATCH")
 
     // 4. Flaky (Inconclusive / 2/3) verdict does NOT flip AC-1 to Passing.
-    let flaky_verdict = data.CapsuleVerdict { verdict: .Inconclusive, base_sha: "aaaa1111", head_sha: SHA1, check_digest: CAP_DIGEST_1, base_red: 3, head_green: 2, flaky: true, detail: "2/3 flaky" }
+    let flaky_verdict = data.CapsuleVerdict { verdict: .Inconclusive, base_sha: BASE_SHA_40, head_sha: SHA1, check_digest: CAP_DIGEST_1, base_red: 3, head_green: 2, flaky: true, detail: "2/3 flaky" }
     assert w.does(.Clawban, .RecordCapsuleVerdict { mission: mission_id(), stage: "S1", ac_id: .Some("AC-1"), capsule_id: "cap-race", check_digest: CAP_DIGEST_1, verdict: flaky_verdict }) == ""
     assert w.m().acceptance[0].value.status == .Failing && w.last.next.is_empty()
 
@@ -65,7 +71,7 @@ test "Stage Capsule staleness checks capsule_verdict.head_sha so agent prose and
     w.set(m)
 
     // Clawban records a passing Stage-level Capsule verdict pinned to SHA1.
-    let v1 = data.CapsuleVerdict { verdict: .Passed, base_sha: "aaaa1111", head_sha: SHA1, check_digest: CAP_DIGEST_1, base_red: 3, head_green: 3, flaky: false, detail: "3/3 red -> 3/3 green" }
+    let v1 = data.CapsuleVerdict { verdict: .Passed, base_sha: BASE_SHA_40, head_sha: SHA1, check_digest: CAP_DIGEST_1, base_red: 3, head_green: 3, flaky: false, detail: "3/3 red -> 3/3 green" }
     assert w.does(.Clawban, .RecordCapsuleVerdict { mission: mission_id(), stage: "S1", ac_id: .None, capsule_id: "cap-stage-1", check_digest: CAP_DIGEST_1, verdict: v1 }) == ""
     w.read_pr(0, "## Proof\nInitial proof.", .Some(SHA1))
     w.pr(0, .Open)
@@ -90,7 +96,7 @@ test "Stage Capsule staleness checks capsule_verdict.head_sha so agent prose and
     assert w.stale() == .Some("Proof (abc1234 → def5678)")
 
     // Only a fresh Clawban Capsule verdict at SHA2 clears Stale!
-    let v2 = data.CapsuleVerdict { verdict: .Passed, base_sha: "aaaa1111", head_sha: SHA2, check_digest: CAP_DIGEST_1, base_red: 3, head_green: 3, flaky: false, detail: "3/3 red -> 3/3 green" }
+    let v2 = data.CapsuleVerdict { verdict: .Passed, base_sha: BASE_SHA_40, head_sha: SHA2, check_digest: CAP_DIGEST_1, base_red: 3, head_green: 3, flaky: false, detail: "3/3 red -> 3/3 green" }
     assert w.does(.Clawban, .RecordCapsuleVerdict { mission: mission_id(), stage: "S1", ac_id: .None, capsule_id: "cap-stage-1", check_digest: CAP_DIGEST_1, verdict: v2 }) == ""
     assert w.stale().is_none()
 }

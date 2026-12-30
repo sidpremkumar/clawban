@@ -137,15 +137,6 @@ pub fn Owner.workshop_scoped(mut o: Owner, q: data.WorkshopQuery) -> data.Worksh
         }
         .Run { op_id, capsule_id, base_ref, head_ref, mission_id, stage, ac_id } => {
             if op_id.trim().is_empty() || capsule_id.trim().is_empty() { fail data.Refused { why: "workshop_run requires non-empty `op_id` and `capsule_id`." } }
-            if o.workshop.ops.find({ op => op.op_id == op_id }) is .Some(existing) {
-                if existing.board_id != q.board { fail data.Refused { why: "Access denied: operation \"$op_id\" belongs to another board (cross-board access refused)." } }
-                if q.by is .CardAgent { card: caller_card, .. } && existing.mission_id is .Some(emid) {
-                    let on_board = o.boards.value.missions.lookup(q.board.text()) ?? []
-                    let .Some(em) = on_board.find({ m => m.value.id == emid }) else { fail data.Refused { why: "Access denied: mission not in board scope." } }
-                    require_card_stage_scope(em.value, existing.stage, existing.ac_id, caller_card)?
-                }
-                return data.WorkshopQueryResult { board_id: q.board, repo: existing.repo.clone(), summary: "Reconciled existing operation \"$op_id\" (status: ${existing.status}). Merging remains user-only.", data_json: std.json.encode<data.WorkshopOpRecord>(existing), op: .Some(existing) }
-            }
             let cap_repo = primary_repo.clone()
             let check_digest = ""
             if o.workshop.capsules.find({ c => c.id == capsule_id }) is .Some(bound) {
@@ -172,10 +163,28 @@ pub fn Owner.workshop_scoped(mut o: Owner, q: data.WorkshopQuery) -> data.Worksh
                     }
                 }
             }
+            let req_digest = workshop_op_request_digest(q.board, cap_repo, capsule_id, base_ref, head_ref, check_digest, mission_id, stage, ac_id)
+            if o.workshop.ops.find({ op => op.op_id == op_id }) is .Some(existing) {
+                if existing.board_id != q.board { fail data.Refused { why: "Access denied: operation \"$op_id\" belongs to another board (cross-board access refused)." } }
+                let existing_digest = if !existing.request_digest.is_empty() {
+                    existing.request_digest.clone()
+                } else {
+                    workshop_op_request_digest(existing.board_id, existing.repo, existing.capsule_id, existing.base_ref, existing.head_ref, existing.check_digest, existing.mission_id, existing.stage, existing.ac_id)
+                }
+                if existing_digest != req_digest {
+                    fail data.Refused { why: "ERR_OP_DIGEST_MISMATCH: duplicate op_id \"$op_id\" does not match original request digest." }
+                }
+                if q.by is .CardAgent { card: caller_card, .. } && existing.mission_id is .Some(emid) {
+                    let on_board = o.boards.value.missions.lookup(q.board.text()) ?? []
+                    let .Some(em) = on_board.find({ m => m.value.id == emid }) else { fail data.Refused { why: "Access denied: mission not in board scope." } }
+                    require_card_stage_scope(em.value, existing.stage, existing.ac_id, caller_card)?
+                }
+                return data.WorkshopQueryResult { board_id: q.board, repo: existing.repo.clone(), summary: "Reconciled existing operation \"$op_id\" (status: ${existing.status}). Merging remains user-only.", data_json: std.json.encode<data.WorkshopOpRecord>(existing), op: .Some(existing) }
+            }
             if cap_repo.is_empty() {
                 fail data.Refused { why: "Access denied: no repository is bound to board \"${board.name}\" for capsule \"$capsule_id\"." }
             }
-            let rec = data.WorkshopOpRecord { op_id: op_id.clone(), board_id: q.board, repo: cap_repo.clone(), capsule_id: capsule_id.clone(), base_ref: base_ref.clone(), head_ref: head_ref.clone(), check_digest: check_digest.clone(), mission_id, stage: stage.clone(), ac_id: ac_id.clone(), status: .Queued }
+            let rec = data.WorkshopOpRecord { op_id: op_id.clone(), board_id: q.board, repo: cap_repo.clone(), capsule_id: capsule_id.clone(), base_ref: base_ref.clone(), head_ref: head_ref.clone(), check_digest: check_digest.clone(), mission_id, stage: stage.clone(), ac_id: ac_id.clone(), status: .Queued, request_digest: req_digest }
             o.workshop.push_op(rec)
             o.workshop.queue_order(.RunCapsuleOp { op_id: op_id.clone(), board_id: q.board, repo: cap_repo.clone(), capsule_id: capsule_id.clone(), base_ref: base_ref.clone(), head_ref: head_ref.clone(), check_digest, mission_id, stage: stage.clone(), ac_id: ac_id.clone() })
             o.tell([.Workshop])
@@ -190,18 +199,77 @@ pub fn Owner.workshop_scoped(mut o: Owner, q: data.WorkshopQuery) -> data.Worksh
 }
 
 /// Applies completed `RunCapsuleOp` verdicts from `clawban-workshop` onto their target Missions strictly as `Caller.Clawban`.
+/// Commits `op_id` + verdict + `applied` atomically inside `Held.save_with_workflows`.
+/// On storage save error, leaves `applied = false` so the next heartbeat/retry commits the saved verdict WITHOUT rerunning Workshop.
 /// Zero auto-merge paths: never creates or dispatches a Pull.Act(.Merge).
-pub fn Owner.reconcile_capsule_ops(mut o: Owner, at: base.Moment) needs { Rules, Saves } {
+pub fn Owner.reconcile_capsule_ops(mut o: Owner, at: base.Moment) needs { Rules, Saves, outside.Hashes } {
     for i in 0..o.workshop.ops.len() {
         let op = o.workshop.ops[i].clone()
         if op.applied || op.status != .Completed { continue }
         let (.Some(mid), .Some(verdict)) = (op.mission_id, op.verdict.clone()) else { continue }
-        o.workshop.ops[i].applied = true
         let ac: Option<str> = if op.ac_id.is_empty() { .None } else { .Some(op.ac_id.clone()) }
         let digest = if !op.check_digest.is_empty() { op.check_digest.clone() } else { verdict.check_digest.clone() }
-        let cmd: data.Command = .Mission(.RecordCapsuleVerdict { mission: mid, stage: op.stage.clone(), ac_id: ac, capsule_id: op.capsule_id.clone(), check_digest: digest, verdict })
-        if (try o.act(data.Ask { change: "", by: .Clawban, command: cmd }, at)) is .Err(why) {
-            o.workshop.ops[i].error = why.why.clone()
+        let cmd: data.Command = .Mission(.RecordCapsuleVerdict { mission: mid, stage: op.stage.clone(), ac_id: ac, capsule_id: op.capsule_id.clone(), check_digest: digest.clone(), verdict: verdict.clone() })
+        let wf_batch: redact.CleanWorkflowBatch = if o.wf.trial_enabled {
+            let op_rec = redact.clean_wf_op(redact.RawWorkflowOp {
+                op_id: "${WORKSHOP_OP_WF_PREFIX}${op.op_id}"
+                run_id: "mission-${mid.text()}"
+                board_id: op.board_id.text()
+                step: "capsule_applied"
+                status: "completed"
+                attempt: 1u32
+                epoch: 1u64
+                updated_at_ms: at.ms
+                reserved: true
+            }, o.redactor)
+            let proof_rec = redact.clean_wf_proof(redact.RawWorkflowProof {
+                proof_id: "${WORKSHOP_OP_WF_PREFIX}${op.op_id}"
+                run_id: "mission-${mid.text()}"
+                board_id: op.board_id.text()
+                digest: if !digest.is_empty() { digest } else { verdict.check_digest.clone() }
+                status: if verdict.verdict == .Passed && !verdict.flaky { "passed" } else { "failed" }
+                recorded_at_ms: at.ms
+                reserved: true
+            }, o.redactor)
+            redact.CleanWorkflowBatch.of_reserved([op_rec, proof_rec])
+        } else {
+            redact.CleanWorkflowBatch.empty()
+        }
+        let had_trouble_before = o.trouble.is_some()
+        let done: Done = o.act_all_with_workflows([data.Ask { change: "", by: .Clawban, command: cmd }], wf_batch, at)
+        let answer: Result<data.Answer, data.Refused> = done.answers.get_cloned(0) ?? .Err(data.Refused { why: "Capsule verdict save did not return an answer." })
+        match answer {
+            .Ok(_) => {
+                o.workshop.ops[i].applied = true
+                o.workshop.ops[i].error = ""
+            }
+            .Err(why) => {
+                o.workshop.ops[i].error = why.why.clone()
+                // Storage save failure (`o.trouble` newly set or active) is retryable WITHOUT rerunning Workshop:
+                // keep `applied = false` so the already-completed verdict commits cleanly once storage recovers!
+                let is_storage_error = o.trouble.is_some() && (!had_trouble_before || o.trouble is .Some(t) && t.text == why.why)
+                if !is_storage_error {
+                    // Semantic rule refusal (e.g. ERR_CHECK_DIGEST_MISMATCH, ERR_SHA_NOT_40HEX, wrong phase): terminal.
+                    o.workshop.ops[i].applied = true
+                }
+            }
+        }
+    }
+}
+
+/// Restores already-applied Workshop capsule op IDs from `wf:op:capop-*` after engine crash/restart
+/// so a reconnecting `clawban-workshop` heartbeat never double-applies or drops verdicts.
+pub fn Owner.restore_applied_capsule_ops(mut o: Owner, held: Shared<std.sync.Mutex<store.Held>>) needs { std.sys.Fs } {
+    if !o.wf.trial_enabled { return }
+    let keys: Vec<str> = Shared.with_mutex(held) { h =>
+        (try h.wf_keys("wf:op:${WORKSHOP_OP_WF_PREFIX}")).ok() ?? []
+    }
+    let prefix = "wf:op:${WORKSHOP_OP_WF_PREFIX}"
+    for k in keys {
+        if !k.starts_with(prefix) { continue }
+        let op_id = k[prefix.len()..].clone()
+        if o.workshop.ops.find_index({ op => op.op_id == op_id }) is .Some(i) {
+            o.workshop.ops[i].applied = true
         }
     }
 }

@@ -1,0 +1,181 @@
+/// Tests for S4 atomic Workshop persistence, duplicate `op_id` digest rejection, host media integrity,
+/// and linked-PR verification inside `blood/engine`.
+namespace engine
+
+const V_BASE: str = "1111111111111111111111111111111111111111"
+const V_HEAD: str = "2222222222222222222222222222222222222222"
+const V_CAP_DIGEST: str = "1111111111111111111111111111111111111111111111111111111111111111"
+
+priv fn minimal_png(tag: u8) -> Vec<u8> {
+    [137u8, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, tag]
+}
+
+priv fn minimal_mp4(tag: u8) -> Vec<u8> {
+    [0u8, 0, 0, 20, 102, 116, 121, 112, 105, 115, 111, 109, 0, 0, 2, 0, tag]
+}
+
+/// Fault-injecting `Keeper` wrapper that fails the first `fail_count` `save_with_workflows` calls with a storage error.
+struct FailFirstSave {
+    remaining_fails: u32 = 0
+}
+
+layer FailingSaveKeeper(st: Shared<std.sync.Mutex<FailFirstSave>>): Keeper needs { Keeper } {
+    fn save_with_workflows(
+        home: str
+        boards: Option<json.Kept<data.Workspace>>
+        workflows: redact.CleanWorkflowBatch
+        journal_rows: Vec<data.JournalEntry>
+        reset: store.WorkflowReset
+    ) -> SaveResult fails { data.Refused } {
+        let should_fail = Shared.with_mutex(st) { mut s =>
+            if s.remaining_fails > 0 { s.remaining_fails -= 1; true } else { false }
+        }
+        if should_fail {
+            fail data.Refused { why: "Simulated disk I/O failure while committing Workshop verdict." }
+        }
+        Keeper.save_with_workflows(home, boards, workflows, journal_rows, reset)?
+    }
+    ..
+}
+
+test "workshop_run rejects duplicate op_id with mismatched request digest" {
+    provide { std.sys.Host, Titles, Quiet } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "eng-s4-opdig")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let o = two_board_owner(dir.path())?
+        let b1 = o.boards.value.boards[0].value.id
+        let cap_a: data.Caller = .Captain { board: b1 }
+
+        let r1 = o.workshop_scoped(data.WorkshopQuery {
+            by: cap_a, board: b1
+            action: .Run { op_id: "op-dup-1", capsule_id: "cap-1", base_ref: V_BASE, head_ref: V_HEAD }
+        })?
+        assert r1.op is .Some(op) && !op.request_digest.is_empty()
+
+        // Identical retry succeeds idempotently.
+        let r2 = o.workshop_scoped(data.WorkshopQuery {
+            by: cap_a, board: b1
+            action: .Run { op_id: "op-dup-1", capsule_id: "cap-1", base_ref: V_BASE, head_ref: V_HEAD }
+        })?
+        assert r2.op is .Some(_) && o.workshop.ops.len() == 1
+
+        // Same op_id with different head_ref or capsule_id MUST fail closed with ERR_OP_DIGEST_MISMATCH!
+        let bad_head = try o.workshop_scoped(data.WorkshopQuery {
+            by: cap_a, board: b1
+            action: .Run { op_id: "op-dup-1", capsule_id: "cap-1", base_ref: V_BASE, head_ref: "3333333333333333333333333333333333333333" }
+        })
+        assert bad_head is .Err(why) && why.why.contains("ERR_OP_DIGEST_MISMATCH")
+
+        let bad_cap = try o.workshop_scoped(data.WorkshopQuery {
+            by: cap_a, board: b1
+            action: .Run { op_id: "op-dup-1", capsule_id: "cap-2", base_ref: V_BASE, head_ref: V_HEAD }
+        })
+        assert bad_cap is .Err(why) && why.why.contains("ERR_OP_DIGEST_MISMATCH")
+    }
+}
+
+test "reconcile_capsule_ops commits atomically with Held.save_with_workflows and retries storage errors without rerunning Workshop" {
+    provide { std.sys.Host, rules.Rules, missions.Rules, Syncs, files.NoNotes, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "eng-s4-reconcile")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.path())?
+        let held = Shared.new_mutex<store.Held>(store.Held.take(place, .Engine)?)
+        defer Shared.release_mutex_with<store.Held>(move held) { move h => h.release() }
+
+        let b1 = base.Id<base.of.Board> { uuid: std.Uuid { hi: 44, lo: 1 } }
+        let mid = base.Id<base.of.Mission> { uuid: std.Uuid { hi: 44, lo: 2 } }
+        let stage = data.Stage { id: base.Id<base.of.Stage> { uuid: std.Uuid { hi: 44, lo: 3 } }, title: "S1", brief: "S1", capsule_id: .Some("cap-s4"), capsule_check_digest: .Some(V_CAP_DIGEST) }
+        let ac = data.Acceptance { id: "AC-1", text: "Fixed", stage_tag: "S1", proof_signal: "Capsule", capsule_id: .Some("cap-s4"), capsule_check_digest: .Some(V_CAP_DIGEST) }
+        let m = data.Mission { id: mid, title: "S4 Mission", goal: "Atomic capsule persistence", phase: .Build, stages: [json.keep(stage)], acceptance: [json.keep(ac)] }
+        let ws = data.Workspace {
+            boards: [json.keep(data.Board { created_at: AT, id: b1, name: "S4", sort_order: json.Order { value: 1.0 } })]
+        }
+        ws.missions.insert(b1.text(), [json.keep(m)])
+
+        let fault = Shared.new_mutex<FailFirstSave>(FailFirstSave { remaining_fails: 1 })
+        defer Shared.release_mutex<FailFirstSave>(move fault)
+
+        provide { InStore(place, held), OnThisMac } {
+            let o = Owner.start("eng-s4", place, held, data.Seen { at: AT, zone_minutes: 0 }, ws, false, .Throwaway)?
+            let done_op = data.WorkshopOpRecord {
+                op_id: "op-atomic-1"
+                board_id: b1
+                repo: "/work/s4"
+                capsule_id: "cap-s4"
+                base_ref: V_BASE
+                head_ref: V_HEAD
+                check_digest: V_CAP_DIGEST
+                mission_id: .Some(mid)
+                stage: "S1"
+                ac_id: "AC-1"
+                status: .Completed
+                verdict: .Some(data.CapsuleVerdict {
+                    verdict: .Passed, base_sha: V_BASE, head_sha: V_HEAD, check_digest: V_CAP_DIGEST, base_red: 3, head_green: 3
+                })
+            }
+            let _ = o.workshop.on_call(.Heartbeat { pid: 5001, worlds: [], ops: [done_op] })
+            assert o.workshop.has_unapplied_ops()
+
+            // First reconcile hits simulated disk error -> applied MUST STAY false and mission AC stays Failing!
+            provide { FailingSaveKeeper(fault) } {
+                o.reconcile_capsule_ops(AT)
+            }
+            assert !o.workshop.ops[0].applied && o.workshop.has_unapplied_ops()
+            let ms1 = o.boards.value.missions.lookup(b1.text()) ?? []
+            assert !ms1.is_empty() && ms1[0].value.acceptance[0].value.status == .Failing
+
+            // Storage recovers -> retry reconcile commits mission + wf:op: + wf:proof: atomically WITHOUT rerunning Workshop!
+            o.reconcile_capsule_ops(AT.plus(base.Span.seconds(5)))
+            assert o.workshop.ops[0].applied && !o.workshop.has_unapplied_ops() && o.workshop.ops[0].error.is_empty()
+            let ms2 = o.boards.value.missions.lookup(b1.text()) ?? []
+            assert !ms2.is_empty() && ms2[0].value.acceptance[0].value.status == .Passing
+
+            // Verify wf:op:capop-op-atomic-1 and wf:proof:capop-op-atomic-1 are durably persisted in clawban.bdb!
+            let (has_op, has_proof) = Shared.with_mutex(held) { h =>
+                let op_keys = (try h.wf_keys("wf:op:capop-")).ok() ?? []
+                let pf_keys = (try h.wf_keys("wf:proof:capop-")).ok() ?? []
+                (op_keys.contains("wf:op:capop-op-atomic-1"), pf_keys.contains("wf:proof:capop-op-atomic-1"))
+            }
+            assert has_op && has_proof
+
+            // Simulated engine restart: restore_applied_capsule_ops marks op applied so reconnecting workshop won't reapply.
+            o.workshop.ops[0].applied = false
+            o.restore_applied_capsule_ops(held)
+            assert o.workshop.ops[0].applied
+        }
+    }
+}
+
+test "host media capture enforces immutable SHA-256 root and rejects symlinks and tampered bytes" {
+    provide { std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "eng-s4-media")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.join("host-root")?
+        let before_src = dir.join("before.png")?
+        let after_src = dir.join("after.png")?
+        let motion_src = dir.join("motion.mp4")?
+        let symlink_src = dir.join("sym.png")?
+        std.sys.Fs.write(before_src, minimal_png(1u8))?
+        std.sys.Fs.write(after_src, minimal_png(2u8))?
+        std.sys.Fs.write(motion_src, minimal_mp4(3u8))?
+        std.sys.Fs.symlink(before_src, symlink_src)?
+
+        // Symlinked source file MUST be refused!
+        assert (try capture_paired_native_proof(root, "b-sym", V_BASE, V_HEAD, symlink_src, after_src)).is_err()
+
+        // Valid paired native capture succeeds and verifies cleanly against disk.
+        let bundle = capture_paired_native_proof(root, "b-ok", V_BASE, V_HEAD, before_src, after_src, .Some(motion_src))?
+        assert !bundle.is_symlink && bundle.inside_host_root && bundle.hashes_match_disk && bundle.is_native_capture
+        assert bundle.motion_video_path.is_some() && bundle.motion_video_sha256.is_some()
+
+        // Swapping bytes on disk after capture causes inspect_host_media_bundle to report hashes_match_disk == false!
+        std.sys.Fs.write(bundle.after_path, minimal_png(99u8))?
+        let tampered = inspect_host_media_bundle(
+            bundle.bundle_id, root, V_BASE, V_HEAD,
+            bundle.before_path, bundle.before_sha256,
+            bundle.after_path, bundle.after_sha256,
+            bundle.motion_video_path, bundle.motion_video_sha256, true
+        )
+        assert !tampered.hashes_match_disk
+    }
+}

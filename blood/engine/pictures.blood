@@ -150,3 +150,137 @@ fn Moves.drop_pictures(m: Moves, home: str) -> bool needs { Keeper, std.sys.Fs }
         true
     } catch { files.Failed { .. } | data.Refused { .. } => false }
 }
+
+/// Maximum size for host-captured paired motion video (MP4): 25 MB.
+pub const MOST_MOTION_VIDEO: u64 = 26_214_400u64
+
+/// Host-captured immutable media artifact metadata stored under Clawban's host-owned capture root.
+@derive(std.Json, Eq)
+pub struct CapturedHostMedia {
+    pub path: str
+    pub sha256: str
+    pub bytes_len: u64
+    pub kind: str
+}
+
+/// Returns true when `bytes` begins with an ISO Base Media File Format (`ftyp`) header for MP4/MOV video.
+pub fn is_mp4_bytes(bytes: [u8]) -> bool {
+    bytes.len() >= 12 && bytes[4] == 'f' && bytes[5] == 't' && bytes[6] == 'y' && bytes[7] == 'p'
+}
+
+/// Reads a host media file strictly without following symlinks (`lstat` + `ReadNonBlockNoFollow`), failing closed on symlinks/pipes/oversize.
+pub fn read_host_media_strict(path: str, most: u64) -> Vec<u8> needs { std.sys.Fs } fails { data.Refused } {
+    if !path.starts_with("/") || path.contains("..") || path.contains("\0") {
+        fail data.Refused { why: "ERR_MEDIA_PATH_INVALID: host media requires an absolute canonical path.", quoted: path.clone() }
+    }
+    let st = std.sys.Fs.lstat(path) catch { _ => fail data.Refused { why: "ERR_MEDIA_MISSING: host media file does not exist.", quoted: path.clone() } }
+    if !(st.kind is .File) {
+        fail data.Refused { why: "ERR_MEDIA_SYMLINK: refused symlink or non-regular file for host visual proof.", quoted: path.clone() }
+    }
+    if st.len == 0 || st.len > most {
+        fail data.Refused { why: "ERR_MEDIA_SIZE: host media file is empty or exceeds size limit.", quoted: path.clone() }
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    try {
+        let fd: std.os.Fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let fstat = std.sys.Fs.stat_fd(fd)?
+        if !(fstat.kind is .File) { fail data.Refused { why: "ERR_MEDIA_SYMLINK: host media fd is not a regular file." } }
+        while out.len() <= most && std.sys.Fs.read_some(fd, mut out)? > 0 {}
+    } catch {
+        data.Refused { why, quoted, .. } => fail data.Refused { why, quoted }
+        std.sys.IoError { .. } => fail data.Refused { why: "ERR_MEDIA_SYMLINK: cannot open host media without following symlinks.", quoted: path.clone() }
+    }
+    let vec = std.bytes.Bytes.into_vec(move out)
+    if vec.is_empty() || vec.len() > most {
+        fail data.Refused { why: "ERR_MEDIA_SIZE: host media file is empty or exceeds size limit.", quoted: path.clone() }
+    }
+    vec
+}
+
+/// Imports a user-triggered or host-captured PNG or MP4 into Clawban's host-owned immutable SHA-256 capture root,
+/// pinned to exact 40-hex `base_sha` + `head_sha`. Rejects symlinks, invalid magic bytes, and path escapes.
+pub fn capture_host_media(
+    capture_root: str
+    source_path: str
+    base_sha: str
+    head_sha: str
+    role: str
+    expect_video: bool
+) -> CapturedHostMedia needs { std.sys.Fs, outside.Hashes } fails { data.Refused } {
+    if !data.is_hex_40(base_sha) || !data.is_hex_40(head_sha) {
+        fail data.Refused { why: "ERR_SHA_NOT_40HEX: host visual capture requires full 40-hex base_sha and head_sha." }
+    }
+    let limit = if expect_video { MOST_MOTION_VIDEO } else { data.MOST_PHOTO }
+    let bytes = read_host_media_strict(source_path, limit)?
+    let ext: str = if expect_video {
+        if !is_mp4_bytes(bytes) { fail data.Refused { why: "ERR_MEDIA_FORMAT: motion proof must be a valid MP4 video file." } }
+        "mp4"
+    } else {
+        if !has(bytes, 0, [137, 80, 78, 71]) { fail data.Refused { why: "ERR_MEDIA_FORMAT: D3 host visual proof requires PNG images." } }
+        "png"
+    }
+    let sha256 = std.text.to_hex(outside.Hashes.sha256(bytes))
+    let clean_role = std.text.lower(role.trim())
+    if clean_role.is_empty() || !std.bytes.of_str(clean_role).all({ b => std.text.is_ascii_alnum(b) || b == '-' || b == '_' }) {
+        fail data.Refused { why: "ERR_MEDIA_ROLE: invalid capture role." }
+    }
+    let subdir = std.path.join(capture_root, "${base.first_chars(std.text.lower(base_sha), 12)}-${base.first_chars(std.text.lower(head_sha), 12)}")
+    let _ = std.sys.Fs.make_dir_all(subdir) catch { _ => fail data.Refused { why: "ERR_MEDIA_ROOT: cannot create host capture root." } }
+    let dest = std.path.join(subdir, "${clean_role}-${base.first_chars(sha256, 16)}.$ext")
+    if !outside.is_below(dest, capture_root) {
+        fail data.Refused { why: "ERR_MEDIA_OUTSIDE_ROOT: capture destination escapes host root." }
+    }
+    let _ = std.sys.Fs.write(dest, bytes) catch { _ => fail data.Refused { why: "ERR_MEDIA_WRITE: cannot persist immutable host capture." } }
+    CapturedHostMedia { path: dest, sha256, bytes_len: bytes.len(), kind: ext }
+}
+
+priv fn check_one_media(capture_root: str, p: str, want_h: str, most: u64) -> (bool, bool, bool) needs { std.sys.Fs, outside.Hashes } {
+    if !outside.is_below(p, capture_root) { return (false, false, false) }
+    let st_res = try std.sys.Fs.lstat(p)
+    let .Ok(st) = st_res else { return (false, true, false) }
+    if !(st.kind is .File) { return (true, true, false) }
+    let bytes_res = try read_host_media_strict(p, most)
+    let .Ok(bytes) = bytes_res else { return (false, true, false) }
+    let got_h = std.text.to_hex(outside.Hashes.sha256(bytes))
+    (false, true, std.text.eq_ignore_ascii_case(got_h, want_h))
+}
+
+/// Re-verifies an immutable host capture bundle on disk (no symlinks, inside `capture_root`, exact SHA-256 byte match).
+pub fn inspect_host_media_bundle(
+    bundle_id: str
+    capture_root: str
+    base_sha: str
+    head_sha: str
+    before_path: str
+    before_sha256: str
+    after_path: str
+    after_sha256: str
+    motion_video_path: Option<str>
+    motion_video_sha256: Option<str>
+    is_native_capture: bool
+) -> workflows.HostMediaBundle needs { std.sys.Fs, outside.Hashes } {
+    let (b_sym, b_in, b_ok) = check_one_media(capture_root, before_path, before_sha256, data.MOST_PHOTO)
+    let (a_sym, a_in, a_ok) = check_one_media(capture_root, after_path, after_sha256, data.MOST_PHOTO)
+    let (m_sym, m_in, m_ok) = if motion_video_path is .Some(mp) && motion_video_sha256 is .Some(mh) {
+        check_one_media(capture_root, mp, mh, MOST_MOTION_VIDEO)
+    } else {
+        (false, true, true)
+    }
+    workflows.HostMediaBundle {
+        bundle_id: bundle_id.clone()
+        base_sha: base_sha.clone()
+        head_sha: head_sha.clone()
+        host_root: capture_root.clone()
+        before_path: before_path.clone()
+        before_sha256: before_sha256.clone()
+        after_path: after_path.clone()
+        after_sha256: after_sha256.clone()
+        motion_video_path: motion_video_path.clone()
+        motion_video_sha256: motion_video_sha256.clone()
+        is_symlink: b_sym || a_sym || m_sym
+        inside_host_root: b_in && a_in && m_in
+        hashes_match_disk: b_ok && a_ok && m_ok
+        is_native_capture
+    }
+}
