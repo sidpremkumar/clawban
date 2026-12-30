@@ -74,41 +74,45 @@ pub fn Pages.keep(mut pages: Pages, shown: Vec<Read>) {
     pages.rested.retain { r => shown.contains(r.0) }
 }
 
+/// Reads one page if it is new or stale. Returns true when the engine was asked.
+pub fn Pages.refresh_one(mut pages: Pages, what: Read, now: Option<u64> = .None) -> bool needs { Engine } fails { Gone } {
+    let at: Option<u64> = pages.find(what)
+    let is_known: bool = at.is_some() || pages.unread.any({ u => u.read == what })
+    if is_known && (!pages.stale.contains(what) || now is .Some(time) && pages.rest_of(what, time).is_some()) { return false }
+    let came: Result<Page, Refused> = try { .Ok(Engine.read(what)?) } catch {
+        Refused { why, quoted, kind } => .Err(Refused { why, quoted, kind })
+        Gone { may_have_acted } => fail Gone { may_have_acted }
+    }
+    pages.stale.retain { r => r != what }
+    if now is .Some(time) && what.rests() {
+        pages.rested.retain { r => r.0 != what }
+        pages.rested.push((what.clone(), time))
+    }
+    pages.unread.retain { u => u.read != what }
+    let page: Page = match came {
+        .Ok(page) => page
+        .Err(why) => {
+            pages.unread.push(Unread { read: what.clone(), why })
+            return true
+        }
+    }
+    if at is .Some(i) {
+        if pages.held[i].page == page { return true }
+        pages.revision += 1
+        pages.held[i] = Held { read: what.clone(), revision: pages.revision, page }
+    } else {
+        pages.revision += 1
+        pages.held.push(Held { read: what.clone(), revision: pages.revision, page })
+    }
+    true
+}
+
 /// Before a frame: reads what is `shown` and new or old, and lets go of the rest. With no news it asks for nothing. A page that is
 /// refused goes to `unread` and holds up no other; it is asked for again at news of it, or once it was off screen.
 /// With the time in `now`, on the clock of `std.sys.Clock.now`, a search is read again only every `REST`, and `due` says when.
 pub fn Pages.refresh(mut pages: Pages, shown: Vec<Read>, now: Option<u64> = .None) needs { Engine } fails { Gone } {
     pages.keep(shown)
-    for what in shown {
-        let at: Option<u64> = pages.find(what)
-        let is_known: bool = at.is_some() || pages.unread.any({ u => u.read == what })
-        if is_known && (!pages.stale.contains(what) || now is .Some(time) && pages.rest_of(what, time).is_some()) { continue }
-        let came: Result<Page, Refused> = try { .Ok(Engine.read(what)?) } catch {
-            Refused { why, quoted, kind } => .Err(Refused { why, quoted, kind })
-            Gone { may_have_acted } => fail Gone { may_have_acted }
-        }
-        pages.stale.retain { r => r != what }
-        if now is .Some(time) && what.rests() {
-            pages.rested.retain { r => r.0 != what }
-            pages.rested.push((what.clone(), time))
-        }
-        pages.unread.retain { u => u.read != what }
-        let page: Page = match came {
-            .Ok(page) => page
-            .Err(why) => {
-                pages.unread.push(Unread { read: what.clone(), why })
-                continue
-            }
-        }
-        if at is .Some(i) {
-            if pages.held[i].page == page { continue }
-            pages.revision += 1
-            pages.held[i] = Held { read: what.clone(), revision: pages.revision, page }
-        } else {
-            pages.revision += 1
-            pages.held.push(Held { read: what.clone(), revision: pages.revision, page })
-        }
-    }
+    for what in shown { let _ = pages.refresh_one(what, now)? }
 }
 
 /// Whether a page has to be read again when `topic` changed. Lists to choose from, and what is looked for outside, are read when they open.

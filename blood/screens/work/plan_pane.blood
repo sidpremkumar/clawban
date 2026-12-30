@@ -234,23 +234,36 @@ fn draw_tested(mut v: ui.View<In>, key: str, it: Tested, t: kit.Theme) {
     }
 }
 
-/// What a plain card has on its Notes tab: mission stage link, editable Markdown notes, photos, and agent runs.
+/// What a plain card has on its Notes tab: mission stage link, editable Markdown notes, photos, and agent runs
+/// (falling back to cached brief notes immediately while a fresh `CardPage` loads).
 priv fn draw_brief(mut v: ui.View<In>, s: Work, t: kit.Theme) {
-    let .Some(page) = s.card else { return kit.skeleton(mut v, "brief", "Opening the notes", 3, t.scaled(20.0), s.detail_wide() - 2.0 * INSIDE, t) }
-    v.col("brief", ui.Box { gap: 10.0 }) { mut v =>
-        if s.stage_of(page.card.id) is .Some((row, tag)) {
-            kit.button(mut v, "mission", "$tag of ${row.mission.title}", kit.ButtonLook { icon: "flag" }, t, .Open(.Mission { board: page.row.board, mission: row.mission.id }))
-        }
-        if s.card_ui.card() == .Some(page.card.id) {
-            v.scope("card-notes", { move what: screens.card.In => In.Card { what: move what } }) { mut v =>
-                screens.card.draw_work_notes(mut v, s.card_ui, t)
+    if s.card is .Some(page) {
+        v.col("brief", ui.Box { gap: 10.0 }) { mut v =>
+            if s.stage_of(page.card.id) is .Some((row, tag)) {
+                kit.button(mut v, "mission", "$tag of ${row.mission.title}", kit.ButtonLook { icon: "flag" }, t, .Open(.Mission { board: page.row.board, mission: row.mission.id }))
             }
-        } else {
-            section(mut v, "What was asked for", t) { mut v =>
-                v.text("notes", if page.card.notes.trim() == "" { "Only its title: ${page.row.title}" } else { page.card.notes.clone() }, t.words(mut v, .Body, .Text))
+            if s.card_ui.card() == .Some(page.card.id) {
+                v.scope("card-notes", { move what: screens.card.In => In.Card { what: move what } }) { mut v =>
+                    screens.card.draw_work_notes(mut v, s.card_ui, t)
+                }
+            } else {
+                section(mut v, "What was asked for", t) { mut v =>
+                    v.text("notes", if page.card.notes.trim() == "" { "Only its title: ${page.row.title}" } else { page.card.notes.clone() }, t.words(mut v, .Body, .Text))
+                }
             }
         }
+        return
     }
+    if s.open_card() is .Some(row) && s.brief_of(row.id) is .Some(cached) {
+        section(mut v, "What was asked for", t) { mut v =>
+            if s.stage_of(row.id) is .Some((mrow, tag)) {
+                kit.button(mut v, "mission", "$tag of ${mrow.mission.title}", kit.ButtonLook { icon: "flag" }, t, .Open(.Mission { board: row.board, mission: mrow.mission.id }))
+            }
+            v.text("notes", if cached.trim() == "" { "Only its title: ${row.title}" } else { cached }, t.words(mut v, .Body, .Text))
+        }
+        return
+    }
+    kit.skeleton(mut v, "brief", "Opening the notes", 3, t.scaled(20.0), s.detail_wide() - 2.0 * INSIDE, t)
 }
 
 priv fn draw_controls(mut v: ui.View<In>, s: Work, row: data.MissionRow, t: kit.Theme) {

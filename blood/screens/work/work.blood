@@ -9,6 +9,7 @@ priv const MOST_BOARDS: u64 = 24
 /// How many entries of a chat, and how many pull requests of a mission, a page of a task asks for.
 priv const MOST_TALK: u32 = 80
 priv const MOST_PULLS: u64 = 6
+priv const MOST_BRIEFS: u64 = 64
 priv const GUESS: f32 = 44.0
 
 @derive(Copy, Eq) pub enum Subject { Card(base.Id<base.of.Card>), Mission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> } }
@@ -93,10 +94,13 @@ pub struct Work {
     needs: data.NeedsYouPage = data.NeedsYouPage {}
     journal: data.JournalPage = data.JournalPage {}
     inbox: Vec<data.InboxRow> = []
+    board_inbox: Vec<(base.Id<base.of.Board>, Vec<data.InboxRow>)> = []
     reads_of: Vec<Read> = []
     missions: Vec<Missions> = []
     plan_pages: screens.page.PlanPages = screens.page.PlanPages {}
     card: Option<data.CardPage> = .None
+    /// Last-seen card notes by card id so reopening a card's Plan tab renders immediately while the fresh `CardPage` loads.
+    briefs: Vec<(base.Id<base.of.Card>, str)> = []
     hooks: Option<data.EffectiveHooks> = .None
     chat: Option<data.ChatPage> = .None
     pulls: Vec<data.PullPage> = []
@@ -156,9 +160,16 @@ priv fn push_read(mut out: Vec<data.Read>, read: data.Read) {
 }
 
 /// The pages needed for the currently open task or mission alone (without subscribing to every board).
+/// Places the open card/mission reads first so its Plan tab doesn't wait behind Journal or Inbox.
 pub fn Work.page_reads(s: Work) -> Vec<data.Read> {
-    let out: Vec<data.Read> = [.NeedsYou, .Journal, .Inbox(.None)]
+    let out: Vec<data.Read> = []
     s.append_open_reads(mut out)
+    push_read(mut out, .NeedsYou)
+    push_read(mut out, .Journal)
+    if s.open is .Some(.Card(id)) {
+        let board_opt: Option<base.Id<base.of.Board>> = if s.row_of(id) is .Some(row) { .Some(row.board) } else { s.project }
+        if board_opt is .Some(board) { push_read(mut out, .Inbox(.Some(board))) } else { push_read(mut out, .Inbox(.None)) }
+    }
     out
 }
 
@@ -220,7 +231,14 @@ pub fn Work.take(mut s: Work, read: data.Read, page: data.Page, revision: u64) {
         }
         .Own(.NeedsYou(needs)) => { s.needs = needs.clone(); s.sent.news() }
         .Own(.Journal(journal)) => s.journal = journal.clone()
-        .Inbox(rows) => { if read != .Inbox(.None) { return }; s.inbox = rows.clone(); s.sent.news() }
+        .Inbox(rows) => {
+            if read == .Inbox(.None) { s.inbox = rows.clone(); s.sent.news() }
+            else if read is .Inbox(.Some(board)) {
+                s.board_inbox.retain({ one => one.0 != board })
+                s.board_inbox.push((board, rows.clone()))
+                s.sent.news()
+            } else { return }
+        }
         .Board(it) => {
             s.reads_of.retain({ one => one.board != it.board.id })
             s.reads_of.push(Read { board: it.board.id, page: it.clone(), revision })
@@ -233,6 +251,7 @@ pub fn Work.take(mut s: Work, read: data.Read, page: data.Page, revision: u64) {
             s.sent.news()
         }
         .Card(it) => {
+            s.remember_brief(it.card.id, it.card.notes)
             if s.open != .Some(.Card(it.card.id)) { return }
             s.card = .Some(it.clone())
             s.sent.news()
@@ -278,8 +297,12 @@ pub fn Work.take(mut s: Work, read: data.Read, page: data.Page, revision: u64) {
     s.relist()
 }
 
-/// A pull request or mission canvas couldn't be read.
+/// A pull request, card, or mission canvas couldn't be read.
 pub fn Work.misses(mut s: Work, read: data.Read, why: str) {
+    if read is .Card(id) {
+        s.briefs.retain({ one => one.0 != id })
+        return
+    }
     if read is .Canvas { canvas, .. } {
         let _ = s.plan_pages.canvas_failed(canvas, why)
         s.repart()
@@ -402,6 +425,17 @@ pub fn Work.open_board(s: Work) -> Option<data.BoardPage> {
     let .Some(.Mission { board, .. }) = s.open else { return .None }
     if s.read_at(board) is .Some(i) { .Some(s.reads_of[i].page.clone()) } else { .None }
 }
+pub fn Work.has_card(s: Work, id: base.Id<base.of.Card>) -> bool { s.card is .Some(page) && page.card.id == id }
+pub fn Work.has_hooks(s: Work) -> bool { s.hooks.is_some() }
+fn Work.brief_of(s: Work, id: base.Id<base.of.Card>) -> Option<str> {
+    if s.briefs.find({ one => one.0 == id }) is .Some((_, notes)) { .Some(notes.clone()) } else { .None }
+}
+priv fn Work.remember_brief(mut s: Work, id: base.Id<base.of.Card>, notes: str) {
+    s.briefs.retain({ one => one.0 != id })
+    s.briefs.push((id, notes.clone()))
+    if s.briefs.len() > MOST_BRIEFS { let _ = s.briefs.try_remove(0) }
+}
+
 fn Work.open_card(s: Work) -> Option<data.CardRow> { if s.open is .Some(.Card(id)) { s.row_of(id) } else { .None } }
 
 /// The open card's id and loop-guard state if its CI / steer circuit breaker is tripped.

@@ -29,6 +29,8 @@ struct CardHere {
     page: Option<(data.CardPage, u64)> = .None
     /// Those that the engine sent for whatever is on show, such as the inbox: it doesn't send one again because the card opens too.
     known: Vec<(data.CardPage, u64)> = []
+    /// Resolved lifecycle hooks already held in `w.reads`, so `Work` can seed repo-level hooks and errors without waiting for a re-send.
+    known_hooks: Vec<(base.Id<base.of.Board>, base.Id<base.of.Card>, data.EffectiveHooks, u64)> = []
     /// A sheet that opens once the page of its card is there, as that needn't be on show.
     sheet: Option<(screens.card.SheetFor, base.Id<base.of.Card>)> = .None
     /// The card that goes once the user said yes.
@@ -290,6 +292,10 @@ fn CardHere.page_of(c: CardHere, card: base.Id<base.of.Card>) -> Option<(data.Ca
     c.known.find({ it => it.0.card.id == card })
 }
 
+fn CardHere.hooks_of(c: CardHere, card: base.Id<base.of.Card>) -> Option<(base.Id<base.of.Board>, data.EffectiveHooks, u64)> {
+    if c.known_hooks.find({ it => it.1 == card }) is .Some((board, _, eff, rev)) { .Some((board, eff, rev)) } else { .None }
+}
+
 /// Opens a sheet of a card that may not be on show. A page of it that nobody reads any more may be old, so it is read again.
 fn Window.wants_sheet(mut w: Window, which: screens.card.SheetFor, card: base.Id<base.of.Card>) {
     if !w.reads.contains(.Card(card)) { w.card.known.retain { it => it.0.card.id != card } }
@@ -348,7 +354,11 @@ fn Mac.card_came(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
             a.window.card.screen.knows(all)
             a.window.work.screen.card_ui.knows(all)
         }
-        if it.page is .Own(.Hooks(all)) && it.read is .Hooks { card: .Some(card), .. } { a.window.card.screen.hooks = .Some((card, all.clone())) }
+        if it.page is .Own(.Hooks(all)) && it.read is .Hooks { board, card: .Some(card) } {
+            a.window.card.screen.hooks = .Some((card, all.clone()))
+            a.window.card.known_hooks.retain { had => had.1 != card }
+            a.window.card.known_hooks.push((board, card, all.clone(), it.revision))
+        }
         if it.page is .Own(.PullPhotos(photos)) {
             a.window.card.pull_photos.retain { had => data.pull_key(had.url) != data.pull_key(photos.url) }
             a.window.card.pull_photos.push(photos.clone())
