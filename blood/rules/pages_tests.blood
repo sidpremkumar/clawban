@@ -462,6 +462,32 @@ priv fn shown_in(w: data.Workspace, i: u64) -> Option<data.AgentGroup> {
     .None
 }
 
+test "a card whose open pull requests are all in the merge queue leaves To Review" {
+    let w: data.Workspace = world()
+    let i: u64 = with_card(mut w, 1, GARDEN, 1, "Queued PR")
+    let agent: data.Agent = opened(.Completed)
+    // Finished long ago so has_news is false and has_group is false once to_review clears.
+    agent.last_finished_at = .Some(now().seen.at.minus(base.Span.hours(24)))
+    w.cards[i].value.agent = .Some(json.keep(agent.clone()))
+    let queued_pr: data.Pull = data.Pull { checks: .Passing, number: 7, queued: true, place: .Some(2), review: .Approved, state: .Open, title: "Queued", url: "https://github.com/acme/garden/pull/7" }
+    let seen: data.Seen = data.Seen { pulls: [queued_pr.clone()], ..now().seen }
+    let .Some(.Board(page)) = page_for(w, .Board(n<base.of.Board>(GARDEN)), seen) else { assert false; return }
+    assert !page.cards[0].to_review && page.cards[0].group(seen.at).is_none() && !page.cards[0].has_group(seen.at)
+    // BoardsPage.agents still retains the live queued-PR card so Home missions can inspect its PRs.
+    let .Some(.Boards(boards_page)) = page_for(w, .Boards, seen) else { assert false; return }
+    assert boards_page.agents.len() == 1 && boards_page.agents[0].id == w.cards[i].value.id && boards_page.agents[0].pulls[0].queued
+    // Once moved to a closed column (Done), it leaves BoardsPage.agents.
+    w.cards[i].value.column_id = col(GARDEN, 3)
+    let .Some(.Boards(done_page)) = page_for(w, .Boards, seen) else { assert false; return }
+    assert done_page.agents.is_empty()
+    w.cards[i].value.column_id = col(GARDEN, 1)
+    // If a second open PR on the same card is not queued, the card still belongs in To Review.
+    agent.pull_requests.push(a_pull(8, .Some(.Open)))
+    w.cards[i].value.agent = .Some(json.keep(agent))
+    let .Some(.Board(mixed)) = page_for(w, .Board(n<base.of.Board>(GARDEN)), seen) else { assert false; return }
+    assert mixed.cards[0].to_review && mixed.cards[0].group(seen.at) == .Some(.ToReview)
+}
+
 test "the sidebar has the completed boards last, the latest first" {
     let w: data.Workspace = world()
     w.boards[0].value.completed_at = .Some(NOW)

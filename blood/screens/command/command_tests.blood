@@ -188,6 +188,21 @@ test "a draft goes out on the second Return, once, and the bar says what was don
     assert !a.says().contains("Done:")
 }
 
+test "merge command supports merge queues and refuses PRs already in the merge queue" {
+    let a = seated()
+    let mq = data.Pull { merge_queue: true, ..pull(84, "harbour", "Oil the winch", .Some("abc1234def")) }
+    a.s.look(.None, [], [mq.clone()], NOW)
+    let _ = a.does(.Open { text: "merge PR 84" })
+    assert a.enter().sent.is_empty() && a.says().contains("Queue #84") && a.says().contains("merge queue")
+    let did = a.enter()
+    assert did.sent.len() == 1 && did.sent[0].1 == .Pull(.Act { pull: PULL_84, act: .Merge { head: "abc1234def", method: .Squash, as_admin: false, queue: true } })
+
+    let b = seated()
+    b.s.look(.None, [], [data.Pull { queued: true, ..mq }], NOW)
+    let _ = b.does(.Open { text: "merge PR 84" })
+    assert b.enter().sent.is_empty() && b.says().contains("already in the merge queue")
+}
+
 test "a draft that the user read doesn't change, and other words or Esc drop it" {
     let a = seated()
     let _ = a.does(.Open { text: "merge PR 84" })

@@ -99,7 +99,8 @@ fn state_of(agent: data.Agent, needs: Option<data.Needs>, pulls: [data.Pull]) ->
     if agent.has_open_pull() {
         // Which of them is a draft or in the merge queue, only GitHub's answer knows.
         let (icon, tone): (str, kit.Tone) = if pulls.any({ p => p.state is .Open }) { screens.pulls.mark_of(pulls) } else { kit.PullStep.Open.mark() }
-        return (says, tone, icon)
+        let label: str = data.queued_label(pulls) ?? says
+        return (label, tone, icon)
     }
     (says, .TextDim, "checkmark.circle.fill")
 }

@@ -109,6 +109,7 @@ fn Queue.spoken(s: Queue, p: data.Pull) -> str {
     if p.by is .Some(by) { all.push("by $by") }
     if s.flags(p) { all.push("updated since you last looked") }
     if p.draft { all.push("draft") }
+    if screens.pulls.queue_of(p) != "" { all.push(std.text.lower(screens.pulls.queue_of(p))) }
     if screens.pulls.review_of(p) is .Some((words, _, _)) { all.push(std.text.lower(words)) } else if p.reviewed { all.push("reviewed by you") }
     if !(p.checks is .None) { all.push(std.text.lower(screens.pulls.checks_of(p).1)) }
     if s.flagged(p) > 0 { all.push("${kit.counted(s.flagged(p), "unresolved thread")} from ${s.bot_names()}") }
@@ -116,7 +117,7 @@ fn Queue.spoken(s: Queue, p: data.Pull) -> str {
     std.text.join(all, ", ")
 }
 
-priv fn has_chips(p: data.Pull) -> bool { p.draft || screens.pulls.review_of(p).is_some() || p.reviewed || !p.labels.is_empty() }
+priv fn has_chips(p: data.Pull) -> bool { p.draft || screens.pulls.queue_of(p) != "" || screens.pulls.review_of(p).is_some() || p.reviewed || !p.labels.is_empty() }
 
 priv fn draw_facts(mut v: ui.View<QueueIn>, s: Queue, p: data.Pull, chosen: bool, found: bool, t: kit.Theme) {
     let (fresh, badge) = (!found && s.flags(p), screens.pulls.review_of(p))
@@ -140,6 +141,7 @@ priv fn draw_facts(mut v: ui.View<QueueIn>, s: Queue, p: data.Pull, chosen: bool
     }
     if has_chips(p) { v.row("chips", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
         if p.draft { kit.badge(mut v, "draft", "Draft", kit.BadgeLook { as_: .Pill }, t) }
+        if screens.pulls.queue_of(p) != "" { kit.badge(mut v, "queue", screens.pulls.queue_of(p), kit.BadgeLook { as_: .Pill, icon: "arrow.triangle.merge", tint: .Some(t.shade(if p.queued { .Amber } else { .Blue })) }, t) }
         if badge is .Some((words, icon, tone)) { kit.badge(mut v, "review", words, kit.BadgeLook { as_: .Pill, icon, tint: .Some(t.shade(tone)) }, t) } else if p.reviewed { kit.badge(mut v, "reviewed", "Reviewed", kit.BadgeLook { as_: .Pill, icon: "checkmark" }, t) }
         screens.pulls.draw_labels(mut v, p.labels, 2, t)
     } }

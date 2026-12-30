@@ -109,7 +109,7 @@ pub fn Request.over(r: Request) -> str {
 @derive(std.Json, Eq) pub struct Pull {
     pub added: Option<u32> = .None, pub auto_merge: bool = false, @std.Json(omit_empty: true) pub base_sha: Option<str> = .None, pub branch: Option<str> = .None, pub checks: PrChecks
     pub conflicts: Option<bool> = .None, pub created_at: Option<base.Moment> = .None, pub draft: bool = false, pub head: Option<str> = .None, pub labels: Vec<Label> = []
-    pub merged_at: Option<base.Moment> = .None, pub number: u64
+    pub merged_at: Option<base.Moment> = .None, pub merge_queue: bool = false, pub number: u64
     /// Its place in the merge queue.
     pub place: Option<u32> = .None, pub queued: bool = false, pub removed: Option<u32> = .None, pub review: PrReview, pub state: PrState
     /// The proof its description gives, cut to a length.
@@ -127,6 +127,32 @@ pub fn Request.over(r: Request) -> str {
     pub review_requested: bool = false
     /// How many threads aren't resolved, by who began them: in small letters and without the `[bot]` of an app.
     pub threads: Map<str, u32> = Map.new(), pub updated_at: Option<base.Moment> = .None
+}
+
+/// `"In merge queue #2"` when its queue position is known, else `"In merge queue"`.
+pub fn queue_label(place: Option<u32>) -> str { if place is .Some(n) { "In merge queue #$n" } else { "In merge queue" } }
+
+/// Non-empty when this pull request is open, not a draft, and in a merge queue.
+pub fn Pull.queue_label(p: Pull) -> str { if p.state == .Open && !p.draft && p.queued { queue_label(p.place) } else { "" } }
+
+/// True when at least one pull request is open and every open one is in a merge queue (and not a draft).
+pub fn all_open_queued(pulls: [Pull]) -> bool {
+    let has_open = false
+    for p in pulls {
+        if p.state == .Open {
+            has_open = true
+            if !p.queued || p.draft { return false }
+        }
+    }
+    has_open
+}
+
+/// When every open pull request is in a merge queue, returns `"In merge queue #N"` (for one) or `"In merge queue"` (for several).
+pub fn queued_label(pulls: [Pull]) -> Option<str> {
+    if !all_open_queued(pulls) { return .None }
+    let (count, place): (u64, Option<u32>) = (0, .None)
+    for p in pulls { if p.state == .Open { count += 1; place = p.place } }
+    .Some(if count == 1 { queue_label(place) } else { "In merge queue" })
 }
 
 /// The side of a diff: `Left` has the lines that were removed, `Right` the rest.

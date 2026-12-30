@@ -8,12 +8,13 @@ test "one pull request in words" {
         (pull(31, .Open), "Review #31"), (pull(31, .Draft), "Draft #31"), (pull(31, .Merged), "Merged · #31"), (pull(42, .Closed), "Closed · #42")
         (Pull { signal: .Approved, ..pull(31, .Open) }, "Review #31 · approved")
         (Pull { signal: .Changes, ..pull(31, .Open) }, "Review #31 · changes")
-        (Pull { signal: .Queued { place: 2 }, ..pull(31, .Open) }, "Review #31 · queue #2")
+        (Pull { signal: .Queued { place: 2 }, queued: true, ..pull(31, .Open) }, "Queue #2 · #31")
         (Pull { signal: .AutoMerge, ..pull(31, .Open) }, "Review #31 · auto-merge")
         (Pull { signal: .Approved, failing: true, ..pull(31, .Open) }, "Review #31 · failing")
     ]
     for (p, words) in table { assert pull_words([p.clone()], false) == words }
-    assert pull_words([], false) == "" && pull_words([Pull { signal: .Queued { place: 0 }, ..pull(31, .Open) }], false) == "Review #31 · queued"
+    assert pull_words([], false) == "" && pull_words([Pull { signal: .Queued { place: 0 }, queued: true, ..pull(31, .Open) }], false) == "Queued · #31"
+    assert pull_words([Pull { signal: .Queued { place: 0 }, queued: true, failing: true, ..pull(31, .Open) }], false) == "Queued · #31 · failing"
 }
 
 test "several pull requests, the short form, and the icon of the one that is least far" {
@@ -25,6 +26,9 @@ test "several pull requests, the short form, and the icon of the one that is lea
     assert pull_words([pull(1, .Closed), pull(2, .Merged)], false) == "Merged · PR #2"
     assert pull_words([pull(1, .Closed), pull(2, .Closed)], false) == "2 PRs closed"
     let queued = Pull { queued: true, ..pull(3, .Open) }
+    assert pull_words([queued.clone(), pull(4, .Merged)], false) == "Queued · #3 · 1 merged"
+    assert pull_words([queued.clone(), Pull { queued: true, ..pull(4, .Open) }], false) == "2 PRs queued"
+    assert pull_words([pull(2, .Open), queued.clone()], false) == "Review #2 · 1 queued"
     assert pull_icon([pull(1, .Draft), pull(2, .Merged), pull(3, .Merged), pull(4, .Merged)]) == kit.PullStep.Draft.mark()
     assert pull_icon(mixed) == kit.PullStep.Open.mark() && pull_icon([pull(1, .Closed)]) == kit.PullStep.Closed.mark()
     assert pull_icon([pull(1, .Draft), pull(2, .Open)]) == kit.PullStep.Draft.mark() && pull_icon([queued.clone(), failing.clone()]) == kit.PullStep.Open.mark()

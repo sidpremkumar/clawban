@@ -82,10 +82,15 @@ test "every word GitHub has for a pull request is read, and one it adds later lo
     for (word, conflicts) in [("CONFLICTING", Option<bool>.Some(true)), ("MERGEABLE", .Some(false)), ("PERHAPS", .None)] { assert one("\"mergeable\":\"$word\"").conflicts == conflicts }
     let merged = one(r#""state":"MERGED","mergedAt":"2026-12-03T16:15:49Z","additions":21,"deletions":24,"headRefName":"feat/x","isDraft":true,"viewerDidAuthor":true,"author":{"login":"ann"},"comments":{"totalCount":4}"#)
     assert merged.state is .Merged && merged.merged_at == base.Moment.parse("2026-12-03T16:15:49Z") && merged.added == .Some(21) && merged.removed == .Some(24) && merged.branch == .Some("feat/x") && merged.draft && merged.mine && merged.by == .Some("ann") && merged.comments == 4
-    // An entry means that it is queued, whatever the flag says.
-    for (fields, queued, place) in [(r#""isInMergeQueue":true,"mergeQueueEntry":{"position":3}"#, true, Option<u32>.Some(3)), (r#""isInMergeQueue":false,"mergeQueueEntry":{"position":1}"#, true, .Some(1)), (r#""isInMergeQueue":false,"mergeQueueEntry":null"#, false, .None)] {
+    // An entry means that it is queued, whatever the flag says, and implies a merge queue is enabled on the base branch.
+    for (fields, queued, merge_queue, place) in [
+        (r#""isInMergeQueue":true,"isMergeQueueEnabled":true,"mergeQueueEntry":{"position":3}"#, true, true, Option<u32>.Some(3))
+        (r#""isInMergeQueue":false,"mergeQueueEntry":{"position":1}"#, true, true, .Some(1))
+        (r#""isInMergeQueue":false,"isMergeQueueEnabled":true,"mergeQueueEntry":null"#, false, true, .None)
+        (r#""isInMergeQueue":false,"isMergeQueueEnabled":false,"mergeQueueEntry":null"#, false, false, .None)
+    ] {
         let pull = one(fields)
-        assert pull.queued == queued && pull.place == place
+        assert pull.queued == queued && pull.merge_queue == merge_queue && pull.place == place
     }
     assert one(r#""autoMergeRequest":{"enabledAt":"2026-01-01T00:00:00Z"}"#).auto_merge && !one(r#""autoMergeRequest":null"#).auto_merge
     assert one(r#""headRefOid":"abc123""#).head == .Some("abc123") && one(r#""headRefOid":"  ""#).head.is_none() && one(r#""headRefOid":null"#).head.is_none()
@@ -100,6 +105,7 @@ test "every word GitHub has for a pull request is read, and one it adds later lo
         (r#""reviewDecision":"CHANGES_REQUESTED","viewerLatestReview":{"state":"CHANGES_REQUESTED"},"viewerLatestReviewRequest":{"id":"r3"}"#, false, true, true)
         (r#""reviewDecision":"REVIEW_REQUIRED","viewerLatestReview":{"state":"COMMENTED"},"viewerLatestReviewRequest":{"id":"r"}"#, false, true, true)
         (r#""reviewDecision":"REVIEW_REQUIRED","viewerDidAuthor":true,"viewerLatestReviewRequest":{"id":"r4"}"#, false, true, false)
+        (r#""reviewDecision":"REVIEW_REQUIRED","isInMergeQueue":true,"viewerLatestReviewRequest":{"id":"r5"}"#, false, true, false)
         ("", false, false, false)
     ] {
         let p = one(fields)

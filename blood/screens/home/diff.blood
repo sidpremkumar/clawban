@@ -208,8 +208,9 @@ fn draw_pr_diff_pane(mut v: ui.View<In>, s: Home, item: data.ActionItem, page: d
                     let (disabled, tip): (bool, str) = match approve_res { .Ok(()) => (s.apart != "" || busy, "Approve this pull request on GitHub"), .Err(why) => (true, why) }
                     kit.button(mut v, "approve", "Approve PR", kit.ButtonLook { kind: if !merge_leads && !disabled { .Primary } else { .Plain }, icon: "checkmark", disabled, busy, tip }, t, .ApprovePull { key: key.clone(), url: url.clone() })
                 }
-                let (m_disabled, m_tip): (bool, str) = match merge_res { .Ok(()) => (s.apart != "" || busy, "Merge this pull request now"), .Err(why) => (true, why) }
-                kit.button(mut v, "merge", "Merge PR", kit.ButtonLook { kind: if merge_leads && !m_disabled { .Primary } else { .Plain }, icon: "arrow.triangle.merge", disabled: m_disabled, busy, tip: m_tip }, t, .MergePull { key: key.clone(), url: url.clone() })
+                let (m_label, ok_tip) = merge_pull_words(page)
+                let (m_disabled, m_tip): (bool, str) = match merge_res { .Ok(()) => (s.apart != "" || busy, ok_tip), .Err(why) => (true, why) }
+                kit.button(mut v, "merge", m_label, kit.ButtonLook { kind: if merge_leads && !m_disabled { .Primary } else { .Plain }, icon: "arrow.triangle.merge", tint: if page.pull.queued { .Some(t.shade(.Amber)) } else { .None }, disabled: m_disabled, busy, tip: m_tip }, t, .MergePull { key: key.clone(), url: url.clone() })
                 kit.button(mut v, "open-full", "Open Review", kit.ButtonLook { kind: .Bare, icon: "arrow.up.forward.square", tip: "Open the full review screen for inline comments and chat" }, t, .Show(.Pull { url: url.clone() }))
             }
             // Filter bar + file counts + Collapse/Expand all.

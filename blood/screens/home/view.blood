@@ -311,7 +311,7 @@ priv fn draw_queue_row(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: ki
                             let st_tone: kit.Tone = if guard.paused_at.is_some() { .Red } else { .Amber }
                             kit.badge(mut v, "loop", guard.badge(), kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(st_tone)) }, t)
                         } else if s.pull_for(item) is .Some(p) {
-                            let (_, ctone, _) = checks_badge_info(p.checks)
+                            let ctone = if p.queued { kit.Tone.Amber } else { checks_badge_info(p.checks).1 }
                             kit.badge(mut v, "pr", "#${p.number}", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(ctone)) }, t)
                         } else if s.try_target(item) is .Some(target) {
                             match s.world_for(target) {

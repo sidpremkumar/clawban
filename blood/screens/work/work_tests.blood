@@ -114,6 +114,8 @@ test "what is open for the user comes first, and finished work is done only once
     let pull = data.Pull { checks: .Passing, number: 3, review: .None, state: .Open, title: "Rope", url: "https://example.com/pull/3" }
     let done = data.CardRow { pulls: [pull.clone()], ..row(.Some(.Completed)) }
     assert state_of(done) == .InProgress && of_card(done, false, .None, NOW).pill == "Pull request open"
+    let queued = data.CardRow { pulls: [data.Pull { queued: true, place: .Some(2), ..pull.clone() }], ..row(.Some(.Completed)) }
+    assert state_of(queued) == .InProgress && of_card(queued, false, .None, NOW).pill == "In merge queue #2"
     assert of_card(done, true, .Some(.Done), NOW).state == .NeedsYou
     let merged = data.CardRow { says: .Some(data.MERGED), pulls: [data.Pull { state: .Merged, ..pull }], ..row(.Some(.Completed)) }
     assert state_of(merged) == .Done

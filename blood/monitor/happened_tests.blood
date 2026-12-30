@@ -68,7 +68,7 @@ test "what a read of a pull request says is new, and what its agent sees by itse
     let approved: data.Pull = data.Pull { review: .Approved, ..green.clone() }
     let clear: data.Pull = data.Pull { conflicts: .Some(false), ..approved.clone() }
     let sent_back: data.Pull = data.Pull { review: .ChangesRequested, ..green.clone() }
-    assert is_ready(green) && ![red.clone(), approved.clone(), sent_back.clone(), data.Pull { draft: true, ..green.clone() }, data.Pull { checks: .Unknown, ..green.clone() }].any({ pull => is_ready(pull) })
+    assert is_ready(green) && ![red.clone(), approved.clone(), sent_back.clone(), data.Pull { draft: true, ..green.clone() }, data.Pull { queued: true, ..green.clone() }, data.Pull { checks: .Unknown, ..green.clone() }].any({ pull => is_ready(pull) })
     let (merged, closed): (data.Pull, data.Pull) = (a_pull(7, .Merged, .Passing).pull, a_pull(7, .Closed, .Failing).pull)
     // What was read before, what now, whether it was there at the start, whose it is, and what is said.
     let cases: Vec<(Option<data.Pull>, data.Pull, bool, data.Agent, str)> = [

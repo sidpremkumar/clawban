@@ -177,17 +177,19 @@ priv fn MissionRow.approving(row: MissionRow, has_minion: bool, who: str, lead: 
 }
 
 /// The open pull requests of its stages that are ready for the user to look at and merge, in stage order.
-pub fn MissionRow.waiting_pulls(row: MissionRow, page: BoardPage) -> Vec<WaitingPull> { row.open_pulls(page.cards).1 }
+pub fn MissionRow.waiting_pulls(row: MissionRow, page: BoardPage) -> Vec<WaitingPull> { row.open_pulls(page.cards).2 }
 
-/// The open-PR stages that aren't ready yet, and every open pull request that nothing holds up.
-priv fn MissionRow.open_pulls(row: MissionRow, cards: [CardRow]) -> (u64, Vec<WaitingPull>) {
-    let (unready, ready): (u64, Vec<WaitingPull>) = (0, [])
+/// The open-PR stages that aren't ready yet, those already in a merge queue, and every open pull request waiting on the user.
+priv fn MissionRow.open_pulls(row: MissionRow, cards: [CardRow]) -> (u64, u64, Vec<WaitingPull>) {
+    let (unready, queued, ready): (u64, u64, Vec<WaitingPull>) = (0, 0, [])
     for one in row.stages {
         if one.stands != .PrOpen { continue }
-        let found = false
+        let (found_ready, found_queued) = (false, false)
         for card in cards { if one.stage.card_id == .Some(card.id) { for pull in card.pulls {
-            if pull.state == .Open && !pull.draft && !(pull.checks is .Failing | .Pending) {
-                found = true
+            if pull.state != .Open || pull.draft { continue }
+            if pull.queued { found_queued = true; continue }
+            if !(pull.checks is .Failing | .Pending) {
+                found_ready = true
                 let key = pull_key(pull.url)
                 if !ready.any({ p => pull_key(p.url) == key }) {
                     ready.push(WaitingPull {
@@ -206,9 +208,9 @@ priv fn MissionRow.open_pulls(row: MissionRow, cards: [CardRow]) -> (u64, Vec<Wa
                 }
             }
         } } }
-        if !found { unready += 1 }
+        if !found_ready { if found_queued || one.queued { queued += 1 } else { unready += 1 } }
     }
-    (unready, ready)
+    (unready, queued, ready)
 }
 
 priv fn MissionRow.building(row: MissionRow, cards: [CardRow], has_minion: bool, who: str, lead: Lead) -> MissionNow {
@@ -220,25 +222,34 @@ priv fn MissionRow.building(row: MissionRow, cards: [CardRow], has_minion: bool,
     let merged = row.stages.filter({ one => one.stands == .Merged }).len()
     let working = row.stages.filter({ one => one.stands == .Working }).len()
     if all > 0 && merged == all { return MissionNow { title: "Everything is merged", about: "The closing checks come next, by themselves.", who: if has_minion { .Minion } else { .Mate }, is_busy: true } }
-    let (unready, ready) = row.open_pulls(cards)
+    let (unready, queued, ready) = row.open_pulls(cards)
     let waiting = ready.len()
     let so_far = "$merged of $all stages merged."
     let next: Option<NextStep> = if waiting > 0 { .Some(.Look { pulls: ready.clone() }) } else { .None }
+    let queued_tail = if queued > 0 { " $queued ${if queued == 1 { "is" } else { "are" }} in the merge queue." } else { "" }
+    let unready_tail = if unready > 0 { " $unready more ${if unready == 1 { "isn't" } else { "aren't" }} ready yet." } else { "" }
     if working > 0 { return MissionNow {
         title: if working == 1 { "An agent is building" } else { "$working agents are building" }, who: .Agents, next, is_busy: true
         about: if waiting > 0 {
-            let rest = if unready > 0 { " $unready more ${if unready == 1 { "isn't" } else { "aren't" }} ready yet." } else { "" }
-            "$so_far ${if waiting == 1 { "A pull request waits" } else { "$waiting pull requests wait" }} for you beside that.$rest"
+            "$so_far ${if waiting == 1 { "A pull request waits" } else { "$waiting pull requests wait" }} for you beside that.$queued_tail$unready_tail"
+        } else if queued > 0 {
+            "$so_far ${if queued == 1 { "A pull request is" } else { "$queued pull requests are" }} in the merge queue beside that.$unready_tail"
         } else if unready > 0 {
             "$so_far ${if unready == 1 { "A pull request is" } else { "$unready pull requests are" }} up beside that."
         } else { so_far.clone() }
     } }
     if waiting > 0 {
-        let rest = if unready > 0 { " $unready more ${if unready == 1 { "isn't" } else { "aren't" }} ready yet." } else { "" }
         let merge = if waiting == 1 { "Look at it and merge it to go on." } else { "Look at them and merge them to go on." }
         return MissionNow {
             title: if waiting == 1 { "A pull request waits for you" } else { "$waiting pull requests wait for you" }
-            about: "$so_far$rest $merge", who: .You, next
+            about: "$so_far$queued_tail$unready_tail $merge", who: .You, next
+        }
+    }
+    if queued > 0 {
+        let wait_merge = if queued == 1 { "Waiting for GitHub to merge it." } else { "Waiting for GitHub to merge them." }
+        return MissionNow {
+            title: if queued == 1 { "A pull request is in the merge queue" } else { "$queued pull requests are in the merge queue" }
+            about: "$so_far$unready_tail $wait_merge", who: .Nobody, is_busy: true
         }
     }
     if unready > 0 {

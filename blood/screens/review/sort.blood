@@ -26,8 +26,14 @@ struct Attention { reason: str, action: str, icon: str, tone: kit.Tone }
 fn attention_of(p: data.Pull) -> Attention {
     if p.conflicts == .Some(true) { return Attention { reason: "Merge conflict", action: "Review", icon: "exclamationmark.triangle", tone: .Red } }
     if p.checks == .Failing { return Attention { reason: "CI failed", action: "Check CI", icon: "xmark.circle", tone: .Red } }
+    if p.queued {
+        return Attention { reason: data.queue_label(p.place), action: "View", icon: "arrow.triangle.merge", tone: .Amber }
+    }
     if p.review == .ChangesRequested { return Attention { reason: "Changes requested", action: "Review", icon: "arrow.uturn.left", tone: .Amber } }
-    if p.review == .Approved && !p.draft { return Attention { reason: "Ready to merge", action: "Merge", icon: "arrow.triangle.merge", tone: .Green } }
+    if p.review == .Approved && !p.draft {
+        return if p.merge_queue { Attention { reason: "Ready for merge queue", action: "Queue", icon: "arrow.triangle.merge", tone: .Green } }
+        else { Attention { reason: "Ready to merge", action: "Merge", icon: "arrow.triangle.merge", tone: .Green } }
+    }
     Attention { reason: "Review requested", action: "Review", icon: "eye", tone: .Amber }
 }
 
@@ -79,12 +85,12 @@ fn helped(why: str) -> str { if why.contains(data.GH_SIGNED_OUT) && !why.contain
 /// Whoever writes on GitHub picks the address, so nothing but a page of the web is opened: no file, and no other app.
 fn web(url: str) -> Option<Wish> { if base.is_web(url) { .Some(.Web(url.clone())) } else { .None } }
 
-/// Urgency rank matching `screens.pick.listed`: failing, waiting for review, changes requested, other open, draft, merged, closed.
+/// Urgency rank matching `screens.pick.listed`: failing, waiting for review, changes requested, other open, queued, draft, merged, closed.
 priv fn pull_rank(p: data.Pull) -> u8 {
     if p.state == .Open && p.checks == .Failing { return 0 }
     match p.state {
-        .Merged => 5, .Closed => 6
-        .Open => if p.draft { 4 } else if p.review is .ReviewRequired | .None { 1 } else if p.review == .ChangesRequested { 2 } else { 3 }
+        .Merged => 6, .Closed => 7
+        .Open => if p.draft { 5 } else if p.queued { 4 } else if p.review is .ReviewRequired | .None { 1 } else if p.review == .ChangesRequested { 2 } else { 3 }
     }
 }
 

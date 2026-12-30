@@ -65,8 +65,8 @@ fn news_of(old: data.Agent, seen: Option<data.Agent>) -> Option<data.Agent> {
     .Some(data.Agent { background_work: .None, pending_request_count: 0, status: .Missing, waiting_request: .None, ..old.clone() })
 }
 
-/// It waits for a review: open, no draft, and its checks passed.
-fn is_ready(pull: data.Pull) -> bool { pull.state == .Open && !pull.draft && pull.checks == .Passing && pull.review is .ReviewRequired | .None }
+/// It waits for a review: open, no draft, not in a merge queue, and its checks passed.
+fn is_ready(pull: data.Pull) -> bool { pull.state == .Open && !pull.draft && !pull.queued && pull.checks == .Passing && pull.review is .ReviewRequired | .None }
 
 /// Somebody can merge it now. While GitHub works out whether it conflicts, nobody can.
 priv fn can_go_in(pull: data.Pull) -> bool {

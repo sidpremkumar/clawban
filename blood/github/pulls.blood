@@ -203,13 +203,14 @@ fn pull_of(node: std.json.Value, asked: Option<str>, hides_checks: bool = false)
     let place: Option<u32> = if node.get_view("mergeQueueEntry") is .Some(entry) { small_in(entry, "position") } else { .None }
     let review: Option<str> = if node.get_view("viewerLatestReview") is .Some(last) { json.text_in(last, "state") } else { .None }
     let requested: bool = has(node, "viewerLatestReviewRequest")
+    let queued: bool = is_true(node, "isInMergeQueue") || has(node, "mergeQueueEntry")
     .Some(data.Pull {
         added: small_in(node, "additions"), auto_merge: has(node, "autoMergeRequest"), base_sha: json.filled(node, "baseRefOid"), branch: json.text_in(node, "headRefName"), checks: checks_of(node, hides_checks)
         conflicts: match json.text_in(node, "mergeable") ?? "" { "CONFLICTING" => .Some(true), "MERGEABLE" => .Some(false), _ => .None }
         created_at: time_in(node, "createdAt"), draft: is_true(node, "isDraft"), head: json.filled(node, "headRefOid"), labels: labels_of(nodes(node, "labels"))
-        merged_at: time_in(node, "mergedAt"), number: json.number_in(node, "number")?
+        merged_at: time_in(node, "mergedAt"), merge_queue: is_true(node, "isMergeQueueEnabled") || queued, number: json.number_in(node, "number")?
         // An entry means that it waits there, whatever the flag says.
-        place, queued: is_true(node, "isInMergeQueue") || has(node, "mergeQueueEntry"), removed: small_in(node, "deletions")
+        place, queued, removed: small_in(node, "deletions")
         review: match json.text_in(node, "reviewDecision") ?? "" { "APPROVED" => .Approved, "CHANGES_REQUESTED" => .ChangesRequested, "REVIEW_REQUIRED" => .ReviewRequired, _ => .None }
         state: match json.text_in(node, "state") ?? "" { "MERGED" => .Merged, "CLOSED" => .Closed, _ => .Open }
         text: proof_in(json.text_in(node, "body") ?? ""), title: json.text_in(node, "title") ?? "", url: asked.clone() ?? json.text_in(node, "url")?
