@@ -303,8 +303,8 @@ fn Mac.card_came(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
         }
     } else if came is .Unread { it } {
         if a.window.card.sheet is .Some((_, card)) && read == .Card(card) { a.window.card.sheet = .None }
-        if a.window.card.on is .Some(card) && read == .Card(card) && it.why.kind == .Gone {
-            a.window.close_card(true)
+        if read is .Card(card) && it.why.kind == .Gone {
+            if a.window.card.on == .Some(card) { a.window.close_card(true) }
             if a.window.work.board_task == .Some(.Card(card)) { a.window.close_board_task() }
             if a.window.home.task == .Some(.Card(card)) { a.window.close_home_task() }
         }

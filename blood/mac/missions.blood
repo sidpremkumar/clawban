@@ -34,7 +34,7 @@ fn draw_missions(w: Window, t: kit.Theme, mut v: ui.View<Msg>, over: bool) {
 
 /// Whether the panel shows a chat that the missions stand above: not the minion's, nor that of a card's agent.
 fn Window.has_missions(w: Window) -> bool {
-    if w.missions.page.is_none() || !(w.panel.tab() is .Chat) || w.panel.talk().is_none() { return false }
+    if w.shows_board_task() || w.missions.page.is_none() || !(w.panel.tab() is .Chat) || w.panel.talk().is_none() { return false }
     w.page is .Some((page, _)) && !page.cards.any({ c => w.panel.left.agent_card == .Some(c.id) && c.thread.is_some() })
 }
 

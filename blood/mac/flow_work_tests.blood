@@ -121,3 +121,24 @@ test "a narrow window shows the chat or the details of a task, and a wide one bo
     r.press("Details")
     assert !r.says("To: Water the beds by themselves") && r.says("Plan, rev 1")
 }
+
+test "a board task view hides captain inbox and missions behind it, NewCard closes it, and external Gone closes it without Card details open" {
+    let r = in_yard()
+    r.missions(1, samples.missions())
+    let card_id = number<base.of.Card>(21)
+    assert r.a.window.has_missions() && r.a.window.is_with_captain()
+    r.a.window.open_board_task(.Card(card_id))
+    r.hear(.Minute)
+    assert r.a.window.shows_board_task() && !r.a.window.has_missions() && !r.a.window.is_with_captain() && !r.a.window.has_inbox_place() && !r.a.window.has_inbox_tab()
+
+    // NewCard closes the full-pane task view and returns to the board columns.
+    r.hear(.Do { it: .NewCard })
+    assert !r.a.window.shows_board_task() && r.a.window.has_cards()
+
+    // External card deletion (.Gone) closes board_task even when Card details is closed.
+    r.a.window.open_board_task(.Card(card_id))
+    r.hear(.Minute)
+    assert r.a.window.shows_board_task() && r.a.window.card.on.is_none()
+    r.came(.Unread { it: data.Unread { read: .Card(card_id), why: data.Refused { why: "Nobody has that one.", kind: .Gone } } })
+    assert !r.a.window.shows_board_task() && r.a.window.work.board_task.is_none()
+}

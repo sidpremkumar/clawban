@@ -362,9 +362,11 @@ test "clicking Still Going on Home opens that board's graph in the right panel a
     assert r.says("WORKER: Rotate the lamps")
 
     // Clicking the Worker card node opens its Work-like task view inline in Home's right panel instead of navigating away.
+    r.hear(.Front { is: true })
     r.hear(.HomeGraph { what: .Open("card-${worker_id.text()}") })
     assert r.a.window.side.on is .Home && !r.a.window.shows_home_graph() && r.a.window.shows_home_task()
     assert r.a.window.home.task == .Some(.Card(worker_id)) && r.a.window.home_talk().is_none()
+    assert r.a.window.looked == .Some(.Look { at: .Some(.Board(board_id)), chat: .Some(base.TextId { text: "t-h-worker" }), seen: true })
     assert r.a.window.reads.contains(.Card(worker_id))
     assert r.a.window.reads.contains(.Chat { thread: base.TextId { text: "t-h-worker" }, most: 80, before: .None })
     assert r.says("Back to graph") && r.says("Card details") && r.says("Open on board") && r.says("I'll steer this one myself") && r.says("Result") && r.says("Plan") && r.says("Changes")
@@ -386,7 +388,7 @@ test "clicking Still Going on Home opens that board's graph in the right panel a
     r.brings(.Chat { thread: base.TextId { text: "t-h-worker" }, most: 80, before: .None }, .Chat(w_chat))
     assert r.says("Polishing the Fresnel lens now.") && r.says("To: Rotate the lamps · run 1")
 
-    // Card details is one click away from the Work-like view in Home, and Escape closes Card details before leaving the task view.
+    // Card details is one click away from the Work-like view in Home, and Close panel keeps the task view open.
     r.press("Card details")
     assert r.a.window.card.on == .Some(worker_id) && r.says("Card: Rotate the lamps")
     r.press("Close panel")
@@ -395,6 +397,20 @@ test "clicking Still Going on Home opens that board's graph in the right panel a
     // Clicking Back ("Back to graph") returns to Harbour's graph in the right panel and stays on Home.
     r.press("Back to graph")
     assert r.a.window.side.on is .Home && r.a.window.shows_home_graph() && r.a.window.home.task.is_none() && r.a.window.home_talk().is_none() && r.a.window.chats.thread.is_none()
+
+    // External .Gone closes Home's task view even when Card details is closed; .Board refresh without the card also closes it.
+    r.hear(.HomeGraph { what: .Open("card-${worker_id.text()}") })
+    assert r.a.window.shows_home_task() && r.a.window.card.on.is_none()
+    r.came(.Unread { it: data.Unread { read: .Card(worker_id), why: data.Refused { why: "That card no longer exists.", kind: .Gone } } })
+    assert !r.a.window.shows_home_task() && r.a.window.home.task.is_none() && r.a.window.shows_home_graph()
+    r.press("Dismiss notification")
+    r.hear(.HomeGraph { what: .Open("card-${worker_id.text()}") })
+    assert r.a.window.shows_home_task()
+    let pruned = bpage.clone()
+    pruned.cards = []
+    r.brings(.Board(board_id), .Board(pruned))
+    assert !r.a.window.shows_home_task() && r.a.window.home.task.is_none() && r.a.window.shows_home_graph()
+    r.brings(.Board(board_id), .Board(bpage.clone()))
 
     // Home's embedded graph also reports Grab / Grabbing cursors and resets to Default when opening inline chat.
     r.hear(.Front { is: true })

@@ -22,13 +22,14 @@ fn Window.count_inbox(mut w: Window) { w.panel.inbox = if w.on is .Some(board) {
 
 /// Whose chat the tray stands in: the captain's, and nobody else's.
 fn Window.is_with_captain(w: Window) -> bool {
+    if w.shows_board_task() { return false }
     let .Some((page, _)) = w.page else { return false }
     w.panel.tab() is .Chat && page.board.captain is .Some(it) && w.panel.talk() == .Some(it.value.thread_id.clone())
 }
 
-fn Window.has_inbox_place(w: Window) -> bool { w.page.is_some() && w.beside() == .Some(.Inbox) }
+fn Window.has_inbox_place(w: Window) -> bool { !w.shows_board_task() && w.page.is_some() && w.beside() == .Some(.Inbox) }
 /// The message board alone, as the yard has it, counts too.
-fn Window.has_inbox_tab(w: Window) -> bool { w.has_inbox_place() || w.page.is_some() && w.panel.is_on() && w.panel.inside() is .Crew }
+fn Window.has_inbox_tab(w: Window) -> bool { w.has_inbox_place() || !w.shows_board_task() && w.page.is_some() && w.panel.is_on() && w.panel.inside() is .Crew }
 
 /// How wide it gets in the board's place, so that it stays good to read.
 priv const READABLE: f32 = 860.0

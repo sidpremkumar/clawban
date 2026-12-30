@@ -59,6 +59,10 @@ test "assist_bar sends scrubbed workspace context to Haiku and validates returne
             assert (try assist_bar(FOLDER, "   ", .None)).is_err()
             assert (try assist_bar(FOLDER, "make a card about $KEPT", .None)).is_err()
         }
+        // "work" is no longer a valid navigation target for the assistant.
+        assert !assist_prompt().contains("\"work\"")
+        assert parse_bar_reply("{\"kind\":\"go\",\"place\":\"work\"}", .Some(w.clone()), Passes.redactor()).kind == "unknown"
+        assert parse_bar_reply("{\"kind\":\"go\",\"place\":\"home\"}", .Some(w.clone()), Passes.redactor()).place == "home"
         // Dry run refuses to spawn Claude.
         provide { outside.FakeSystem(mac) } {
             provide { outside.DryRun(.Dry) } {

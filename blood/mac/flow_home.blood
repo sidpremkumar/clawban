@@ -428,6 +428,7 @@ fn Window.home_takes(mut w: Window, came: Came) {
     match came {
         .Page { it } => {
             w.home.graph.take(it.read, it.page)
+            if it.page is .Board(page) { w.home_board_prunes_task(page) }
             if it.page is .Missions(page) { if it.read is .Missions(board) { w.home.screen.take_missions(board, page) }; return }
             // An inbox of one board isn't all of them.
             if it.page is .Inbox(_) && it.read != .Inbox(.None) { return }
@@ -439,11 +440,15 @@ fn Window.home_takes(mut w: Window, came: Came) {
             if w.home.refreshes.contains(n) {
                 w.home.refreshes.retain({ one => one != n })
                 match it {
-                    .Ok(held) => w.home.graph.take(held.read, held.page)
+                    .Ok(held) => {
+                        w.home.graph.take(held.read, held.page)
+                        if held.page is .Board(page) { w.home_board_prunes_task(page) }
+                    }
                     .Err(why) => { let _ = w.home.graph.misses(.Importable { from: .Threads { project: .None }, board: .None }, in_one(refusal(why))) }
                 }
             }
             if it is .Ok(held) {
+                if held.page is .Board(page) { w.home_board_prunes_task(page) }
                 if held.page is .Missions(page) { if held.read is .Missions(board) { w.home.screen.take_missions(board, page) }; return }
                 if held.page is .Inbox(_) && held.read != .Inbox(.None) { return }
                 if held.page is .Chat(_) && !(held.read is .Chat { before: .None, .. }) { return }
@@ -451,6 +456,14 @@ fn Window.home_takes(mut w: Window, came: Came) {
             }
         }
         _ => ()
+    }
+}
+
+priv fn Window.home_board_prunes_task(mut w: Window, page: data.BoardPage) {
+    if w.home.task is .Some(.Card(cid))
+        && (w.home.screen.picked_going == .Some(page.board.id) || w.work.screen.project == .Some(page.board.id))
+        && !page.cards.any({ c => c.id == cid }) {
+        w.close_home_task()
     }
 }
 

@@ -170,8 +170,21 @@ fn Window.act(mut w: Window, move command: data.Command, hides: bool = false, or
 
 /// After each message: the engine hears what the user looks at once that is another place, so that nobody is told of what they see.
 fn Window.look(mut w: Window, is_open: bool) {
-    let at: Option<data.Place> = if !w.is_front || !is_open || w.has_setup() || w.board_prefs.is_open() { .None } else if w.side.on is .Board(id) { .Some(if w.beside() == .Some(.Inbox) { .Inbox(id) } else { .Board(id) }) } else if w.home_talk() is .Some(hc) { .Some(.Board(hc.board)) } else { .None }
-    let look = data.AppCommand.Look { chat: if at is .Some(_) { w.chats.thread.clone() } else { .None }, at, seen: is_open && w.is_seen }
+    let (at, chat): (Option<data.Place>, Option<base.TextId<base.of.Thread>>) =
+        if !w.is_front || !is_open || w.has_setup() || w.board_prefs.is_open() { (.None, .None) }
+        else if w.shows_home_task() {
+            let board: Option<base.Id<base.of.Board>> = match w.home.task {
+                .Some(.Mission { board, .. }) => .Some(board)
+                .Some(.Card(id)) => if w.work.screen.open_card() is .Some(row) && row.id == id { .Some(row.board) } else { w.home.screen.picked_going }
+                .None => .None
+            }
+            if board is .Some(id) { (.Some(.Board(id)), w.work.screen.thread()) } else { (.None, .None) }
+        }
+        else if w.shows_board_task() && w.side.on is .Board(id) { (.Some(.Board(id)), w.work.screen.thread()) }
+        else if w.side.on is .Board(id) { (.Some(if w.beside() == .Some(.Inbox) { .Inbox(id) } else { .Board(id) }), w.chats.thread.clone()) }
+        else if w.home_talk() is .Some(hc) { (.Some(.Board(hc.board)), w.chats.thread.clone()) }
+        else { (.None, .None) }
+    let look = data.AppCommand.Look { chat, at, seen: is_open && w.is_seen }
     if !(w.stand is .There) || w.looked == .Some(look.clone()) { return }
     w.looked = .Some(look.clone())
     w.act(.App(move look))

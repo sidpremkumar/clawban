@@ -121,40 +121,48 @@ pub fn Work.shown_board(s: Work) -> Option<base.Id<base.of.Board>> { if s.projec
 /// Where in `reads_of` the page of the board is that Columns shows.
 fn Work.shown_at(s: Work) -> Option<u64> { s.read_at(s.shown_board()?) }
 
+priv fn push_read(mut out: Vec<data.Read>, read: data.Read) {
+    if !out.contains(read) { out.push(read.clone()) }
+}
+
 /// The pages needed for the currently open task or mission alone (without subscribing to every board).
 pub fn Work.page_reads(s: Work) -> Vec<data.Read> {
     let out: Vec<data.Read> = [.NeedsYou, .Journal, .Inbox(.None)]
-    if s.open is .Some(.Card(id)) {
-        out.push(.Card(id))
-        let board_opt: Option<base.Id<base.of.Board>> = if s.row_of(id) is .Some(row) { .Some(row.board) } else { s.project }
-        if board_opt is .Some(board) {
-            out.append_move([data.Read.Board(board), .Missions(board), .Hooks { board, card: .Some(id) }])
-        }
-    }
-    if s.open is .Some(.Mission { board, .. }) {
-        out.append_move([data.Read.Board(board), .Missions(board)])
-    }
-    if s.thread() is .Some(thread) { out.push(.Chat { thread, most: MOST_TALK, before: .None }) }
-    if s.open.is_some() && s.tab != .Plan { for url in s.pull_urls() { out.push(.Pull(url.clone())) } }
+    s.append_open_reads(mut out)
     out
 }
 
 /// The pages it needs now.
 pub fn Work.reads(s: Work) -> Vec<data.Read> {
     let out: Vec<data.Read> = [.NeedsYou, .Journal, .Inbox(.None)]
-    for board in s.listed() { out.append_move([data.Read.Board(board), .Missions(board)]) }
-    if s.open is .Some(.Card(id)) {
-        out.push(.Card(id))
-        if s.row_of(id) is .Some(row) { out.push(.Hooks { board: row.board, card: .Some(id) }) }
+    for board in s.listed() {
+        push_read(mut out, .Board(board))
+        push_read(mut out, .Missions(board))
     }
-    if s.open is .Some(.Mission { board, .. }) && !out.contains(.Missions(board)) { out.append_move([data.Read.Board(board), .Missions(board)]) }
-    if s.thread() is .Some(thread) { out.push(.Chat { thread, most: MOST_TALK, before: .None }) }
-    if s.open.is_some() && s.tab != .Plan { for url in s.pull_urls() { out.push(.Pull(url.clone())) } }
+    s.append_open_reads(mut out)
     out
 }
 
+priv fn Work.append_open_reads(s: Work, mut out: Vec<data.Read>) {
+    if s.open is .Some(.Card(id)) {
+        push_read(mut out, .Card(id))
+        let board_opt: Option<base.Id<base.of.Board>> = if s.row_of(id) is .Some(row) { .Some(row.board) } else { s.project }
+        if board_opt is .Some(board) {
+            push_read(mut out, .Board(board))
+            push_read(mut out, .Missions(board))
+            push_read(mut out, .Hooks { board, card: .Some(id) })
+        }
+    }
+    if s.open is .Some(.Mission { board, .. }) {
+        push_read(mut out, .Board(board))
+        push_read(mut out, .Missions(board))
+    }
+    if s.thread() is .Some(thread) { push_read(mut out, .Chat { thread, most: MOST_TALK, before: .None }) }
+    if s.open.is_some() && s.tab != .Plan { for url in s.pull_urls() { push_read(mut out, .Pull(url.clone())) } }
+}
+
 /// The thread of the open card's agent, if its chat can be read.
-fn Work.thread(s: Work) -> Option<base.TextId<base.of.Thread>> {
+pub fn Work.thread(s: Work) -> Option<base.TextId<base.of.Thread>> {
     let .Some(.Card(id)) = s.open else { return .None }
     let row = s.row_of(id)?
     if row.can_chat { row.thread.clone() } else { .None }
