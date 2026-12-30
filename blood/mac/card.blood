@@ -216,7 +216,9 @@ fn Window.heed_card_out(mut w: Window, host: CardHost, out: screens.card.Out) {
                 w.chats.asks.push(.PickFiles { win: .Main })
             }
             .ConfigureCaptureRecipe => {
-                if w.card.page is .Some((page, _)) && page.card.id == card {
+                if w.card.page_of(card) is .Some((page, _)) {
+                    w.board_prefs.to = .Some(page.card.board_id)
+                } else if w.work.screen.card is .Some(page) && page.card.id == card {
                     w.board_prefs.to = .Some(page.card.board_id)
                 } else if w.side.on is .Board(bid) {
                     w.board_prefs.to = .Some(bid)

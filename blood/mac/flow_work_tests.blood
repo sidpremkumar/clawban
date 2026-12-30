@@ -195,3 +195,35 @@ test "embedded Work card_ui flushes unsaved notes on quit, survives crash recove
     let quit_cmds = r.orders_of()
     assert quit_cmds.any({ cmd => cmd is .Card(.Edit { card, edits }) && card == card_id && edits == [.Notes("Updated notes before quit")] })
 }
+
+test "Result Proof CaptureRecipeMissing banner routes Configure Capture Recipe and Capture Paired Native Proof through Mac.heed_card_out" {
+    let r = working()
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+    let page = samples.board()
+    page.board.id = samples.pier()
+    page.board.columns = [json.keep(data.Column { id: samples.id(8), name: "On the quay", role: .Todo })]
+    r.press("Harbour, ")
+    r.brings(.Board(samples.pier()), .Board(page.clone()))
+    let card_id = samples.id<base.of.Card>(30)
+    r.a.window.open_board_task(.Card(card_id))
+    r.hear(.Minute)
+    r.brings(.Card(card_id), .Card(data.CardPage {
+        card: data.Card { id: card_id, board_id: samples.pier(), column_id: samples.id(8), created_at: samples.FLOW_NOW, updated_at: samples.FLOW_NOW, title: "Count the ropes", notes: "Initial", sort_order: json.Order {} }
+        row: page.cards[0].clone()
+        capture_recipe: .Some(.Missing {
+            reason: "No ui_verify capture recipe configured."
+            ui_paths: ["src/Card.tsx"]
+            motion_paths: []
+        })
+    }))
+    let _ = r.commands()
+
+    assert r.says("CaptureRecipeMissing") && r.says("Configure Capture Recipe") && r.says("Capture Paired Native Proof")
+
+    r.press("Configure Capture Recipe")
+    assert r.a.window.board_prefs.is_open() && r.a.window.board_prefs.page is .Some((bp, _)) && bp.board.id == samples.pier()
+
+    r.press("Cancel")
+    r.press("Capture Paired Native Proof")
+    assert r.a.window.chats.picks_for == CARD_NATIVE_PROOF && r.a.window.card.photos_for == .Some(card_id)
+}

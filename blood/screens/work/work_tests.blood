@@ -839,3 +839,33 @@ test "Work.unsent and bring_back preserve embedded card_ui drafts alongside chat
     d.opens(ferry(), "flow-114", 5)
     assert d.says().contains("Legacy chat draft")
 }
+
+test "Result Proof shows CaptureRecipeMissing recovery banner on a no-PR card and routes both CTAs through card_ui" {
+    let a = harbour()
+    let cid = samples.id<base.of.Card>(30)
+    let bp = a.s.reads_of[0].page.clone()
+    let row = bp.cards[0].clone()
+    a.s.opens(.Card(cid))
+    a.s.take(.Card(cid), .Card(data.CardPage {
+        card: data.Card { id: cid, board_id: bp.board.id, column_id: row.column, title: row.title.clone(), notes: "Notes.", created_at: NOW, updated_at: NOW, sort_order: row.order }
+        row: row.clone()
+        capture_recipe: .Some(.Missing {
+            reason: "No .clawban/hooks.json ui_verify or process-compose.yaml recipe configured."
+            ui_paths: ["src/Button.tsx"]
+            motion_paths: ["src/spring.ts"]
+        })
+    }), 1)
+
+    assert a.s.parts.contains(.Proof)
+    let words = a.says(1280.0)
+    holds(words, ["Proof", "CaptureRecipeMissing", "Host visual capture recipe required", "Configure Capture Recipe", "Capture Paired Native Proof"])
+    assert !words.contains("Skip Proof") && !words.contains("Skip proof")
+
+    a.s.card_ui.outs = []
+    a.s.on(.Card { what: .Proof { what: .ConfigureCaptureRecipe } }, mut a.cmds)
+    assert a.s.card_ui.outs.any({ out => out is .Wish { card, wish: .ConfigureCaptureRecipe } && card == cid })
+
+    a.s.card_ui.outs = []
+    a.s.on(.Card { what: .Proof { what: .CaptureNativeProof } }, mut a.cmds)
+    assert a.s.card_ui.outs.any({ out => out is .Wish { card, wish: .CaptureNativeProof } && card == cid })
+}

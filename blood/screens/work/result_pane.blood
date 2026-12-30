@@ -610,10 +610,10 @@ priv fn stage_proof_matches_pull(sp: StageProof, p: data.Pull, single_pr: bool) 
     single_pr && sp.pr_url.is_none()
 }
 
-/// Whether the Result tab should show a Proof section (any PR exists, or card/stage/capsule proof has been recorded).
+/// Whether the Result tab should show a Proof section (any PR exists, or card/stage/capsule/capture-recipe proof state is present).
 fn Work.has_proof_section(s: Work) -> bool {
     if !s.unique_open_pulls().is_empty() { return true }
-    if s.card is .Some(page) && (!page.card.visual_checkpoints.is_empty() || page.capsule.is_some()) { return true }
+    if s.card is .Some(page) && (!page.card.visual_checkpoints.is_empty() || page.capsule.is_some() || page.capture_recipe is .Some(.Missing { .. })) { return true }
     !s.stage_proofs().is_empty()
 }
 
@@ -622,8 +622,10 @@ fn draw_proof_part(mut v: ui.View<In>, s: Work, t: kit.Theme) {
     let pulls = s.unique_open_pulls()
     let all_cps: Vec<data.VisualCheckpoint> = if s.card is .Some(page) { [one.value.clone() for one in page.card.visual_checkpoints] } else { [] }
     let card_capsule: Option<data.CardCapsuleSummary> = if s.card is .Some(page) { page.capsule.clone() } else { .None }
+    let capture_recipe: Option<data.CaptureRecipeState> = if s.card is .Some(page) { page.capture_recipe.clone() } else { .None }
+    let is_recipe_missing = capture_recipe is .Some(.Missing { .. })
     let stages = s.stage_proofs()
-    if pulls.is_empty() && all_cps.is_empty() && card_capsule.is_none() && stages.is_empty() { return }
+    if pulls.is_empty() && all_cps.is_empty() && card_capsule.is_none() && !is_recipe_missing && stages.is_empty() { return }
 
     let matched_cp_ids: Vec<str> = []
     let capsule_matched = false
@@ -645,6 +647,14 @@ fn draw_proof_part(mut v: ui.View<In>, s: Work, t: kit.Theme) {
                 }, t, .CopyProof)
             }
         }
+        screens.card.draw_capture_recipe_missing(
+            mut v,
+            "recipe-missing",
+            capture_recipe,
+            t,
+            .Card { what: .Proof { what: .ConfigureCaptureRecipe } },
+            .Card { what: .Proof { what: .CaptureNativeProof } },
+        )
         for i in 0..pulls.len() {
             let p = pulls[i]
             let pr_cps: Vec<data.VisualCheckpoint> = []
