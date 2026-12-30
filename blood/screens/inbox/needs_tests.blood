@@ -18,7 +18,7 @@ fn Rig.needs(mut r: Rig, move items: Vec<data.ActionItem>) { r.a.s.take_needs(da
 test "missions, finished work, failed agents and pull requests stand in the Inbox, each once, and nothing of another board does" {
     let r = rig([item(1, 3, "Which colour?", .Decision, ["Teal", "Slate"])], [card(4, "Moor the ferry", .Some(.Answer))])
     let agent: data.ActionItem = need(1, "card:4", .Unblock, .Card { row: card(4, "Moor the ferry", .Some(.Answer)), requests: [] })
-    let minion: data.ActionItem = need(1, "inbox:ib-1", .Decide, .Inbox(item(1, 3, "Which colour?").item))
+    let minion: data.ActionItem = need(1, "inbox:ib-1", .Decide, .Inbox { item: item(1, 3, "Which colour?").item })
     r.needs([agent, plan(), question(), go_on(), finished(5, "Weed the path", .Look), finished(6, "Mend the net", .Failed), pull(), minion, plan(2)])
     assert r.in_order(["Agents waiting, 1", "Moor the ferry", "To settle, 6", "Repaint the pier", "Plan to approve, rev 2", "Which paint for the crane?", "Weed the path", "Mend the net", "Brighter lamps", "From the minion, 1", "Which colour?"])
     // What the inbox shows already isn't there twice, and the tab's number is all of it.
@@ -109,6 +109,27 @@ test "what a coordinator still has comes once its time is over, and the tray ove
     assert r.says().contains("Weed the path") && r.a.s.has_tray()
     r.press("Inbox: 1 to settle")
     assert r.says().split("Weed the path").len() == 3
+}
+
+test "a loop-paused card is reset from both the minion's Inbox item and To settle" {
+    let guard = data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(base.Moment { ms: NOW }), summary: .Some("PR #9 checks failing") }
+    let stuck_card = data.CardRow { stuck: .Some(guard.clone()), ..card(8, "Fix CI", .Some(.Failed)) }
+    // InboxRow carries `stuck` directly from rules, so Reset Loop & Resume works even without BoardPage cards.
+    let loop_row = data.InboxRow {
+        board: id(1), card: .Some(id(8)), needs_user: true, stuck: .Some(guard)
+        item: data.InboxItem { id: base.TextId { text: "loop-8" }, kind: .Action, card_id: .Some(id(8)), created_at: base.Moment { ms: NOW }, reviewed_at: .Some(base.Moment { ms: NOW }), summary: "Loop paused: Fix CI — Loop paused · 3x CI", detail: "3x CI" }
+    }
+    let r = rig([loop_row])
+    assert r.says().contains("Loop paused") && r.says().contains("3x CI") && r.says().contains("Reset Loop & Resume")
+    r.press("Reset Loop & Resume")
+    assert r.sent() == [(.Agent(.ResetLoop { card: id(8) }), false)]
+
+    // Also when surfaced directly as a stuck Card item in To settle.
+    let r2 = rig([], [stuck_card.clone()])
+    r2.needs([need(1, "card:8", .Fix, .Card { row: stuck_card, requests: [] })])
+    assert r2.says().contains("Reset Loop & Resume")
+    r2.press("Reset Loop & Resume")
+    assert r2.sent() == [(.Agent(.ResetLoop { card: id(8) }), false)]
 }
 
 test "a mission mate's question shows in the board Inbox and tray, answers inline, and opens its mission" {

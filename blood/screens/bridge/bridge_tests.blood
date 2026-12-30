@@ -30,7 +30,7 @@ fn one_of_each() -> Vec<data.BridgeRow> {
         waits(1, true, 3, .Card { row: data.CardRow { issue: .Some("HRB-4"), says: .Some("Which rope?"), ..card(4, "Moor the ferry", .Answer) }, requests: [] })
         waits(2, true, 2, .Question { mission: id(20), title: "Pond", question: data.Question { id: id(21), question: "How deep?" }, waiting: 1 })
         waits(2, true, 0, .Continue { mission: id(22), title: "Fence", wave: 2, stages: ["S2", "S3"] })
-        waits(1, true, 1, .Inbox(ask))
+        waits(1, true, 1, .Inbox { item: ask })
         waits(1, false, 30, .Card { row: data.CardRow { says: .Some("The build broke"), ..card(5, "Light the lamps", .Failed) }, requests: [] })
         waits(2, false, 1, .Card { row: data.CardRow { board: id(2), pulls: [data.Pull { checks: .None, number: 41, review: .None, state: .Closed, title: "", url: "https://github.com/acme/garden/pull/41" }], ..card(6, "Weed the path", .Look) }, requests: [] })
     ]
@@ -283,7 +283,7 @@ test "a redraw or an arrow lists nothing again, and a card is the user's once it
 
 /// An item with a page, for each of the numbers.
 priv fn with_pages(all: [(u64, str)]) -> Vec<data.BridgeRow> {
-    [waits(1, true, 1, .Inbox(data.InboxItem { created_at: base.Moment { ms: NOW }, detail: "", html: .Some(html.clone()), id: base.TextId { text: "ib-$n" }, kind: .Decision, summary: "Which map $n?" })) for (n, html) in all]
+    [waits(1, true, 1, .Inbox { item: data.InboxItem { created_at: base.Moment { ms: NOW }, detail: "", html: .Some(html.clone()), id: base.TextId { text: "ib-$n" }, kind: .Decision, summary: "Which map $n?" } }) for (n, html) in all]
 }
 priv fn Rig.pages(r: Rig) -> str { std.text.join([r.a.s.pages.web_html(p.slot).split("</script>")[1].clone() for p in r.a.s.pages.web()], " ") }
 
@@ -367,4 +367,23 @@ test "Bridge renders DurableDeferred gate with Confirming state and explicit sta
     assert r.asked().contains("refresh")
     r.settle()
     assert r.says().contains(screens.sent.STALE_COPY.replace("…", "???"))
+}
+
+test "a loop-paused card and a loop-paused Inbox item can both be reset directly from the Bridge" {
+    let guard = data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(base.Moment { ms: NOW }), summary: .Some("PR #5 checks failing") }
+    let stuck_card = data.CardRow { stuck: .Some(guard.clone()), ..card(5, "Light the lamps", .Failed) }
+    let r = rig([waits(1, true, 1, .Card { row: stuck_card, requests: [] })], 1000.0)
+    assert r.says().contains("Reset Loop & Resume")
+    r.click(r.button("reset"))
+    let sent1: Vec<data.Command> = [command.clone() for out in std.mem.replace(mut r.a.s.outs, []) if out is .Do { command, .. }]
+    assert sent1 == [.Agent(.ResetLoop { card: id(5) })]
+
+    // Loop-paused Inbox item carries `stuck` on Waits.Inbox directly — no extra Card read required.
+    let ask = data.InboxItem { created_at: base.Moment { ms: NOW }, card_id: .Some(id(5)), detail: "", id: base.TextId { text: "loop-5" }, kind: .Action, summary: "Loop paused: Light the lamps — Loop paused · 3x CI" }
+    let r2 = rig([waits(1, true, 1, .Inbox { item: ask, stuck: .Some(guard) })], 1000.0)
+    assert !r2.a.s.reads().contains(.Card(id(5)))
+    assert r2.says().contains("Reset Loop & Resume")
+    r2.click(r2.button("reset"))
+    let sent2: Vec<data.Command> = [command.clone() for out in std.mem.replace(mut r2.a.s.outs, []) if out is .Do { command, .. }]
+    assert sent2 == [.Agent(.ResetLoop { card: id(5) })]
 }

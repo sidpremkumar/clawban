@@ -1704,7 +1704,12 @@ test "a card's menu has what fits its agent, its issue, its pull requests and th
     assert menu_of(Card { dismissed: true, settled: .Some(true), ..at_rest_in(false) }).contains("Restore “Your Turn”")
     // Without an agent, one is offered where it would work.
     let bare = menu_of(Card { id: "x", title: "X", in_rex: true, agent: .None { can_start: true } })
-    assert bare.contains("Start Agent in Rex") && !bare.contains("Auto-move") && !bare.contains("Open Chat") && !bare.contains("Settle")
+    assert bare.contains("Start Agent in Rex") && !bare.contains("Auto-move") && !bare.contains("Open Chat") && !bare.contains("Settle") && !bare.contains("Reset Loop & Resume")
+    // A stuck card's context menu offers Reset Loop & Resume, disabled while already resetting.
+    let stuck = menu_of(Card { stuck: "Loop paused · 3x CI", ..at_rest_in(false) })
+    assert stuck.contains("\te\t\tReset Loop & Resume") && !t3.contains("Reset Loop & Resume")
+    let busy_stuck = menu_of(Card { stuck: "Loop paused · 3x CI", resetting: true, ..at_rest_in(false) })
+    assert busy_stuck.contains("\t\t\tReset Loop & Resume")
 }
 
 test "a column's menu brings sessions in from where the board's agents run, and gives back its usual colour" {

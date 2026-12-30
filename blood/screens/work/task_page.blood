@@ -82,7 +82,7 @@ fn Work.asked(s: Work) -> Option<(data.ActionItem, screens.sent.Ask)> {
         .Card { row, requests } => screens.sent.ask_of(if s.card is .Some(page) { page.requests } else { requests }, row.thread)?
         .Question { question, .. } => screens.sent.Ask { id: question.id.text(), choices: [kit.choice_of(raw) for raw in question.options], text: question.question.clone() }
         .Seat { .. } => screens.sent.question_ask(item.what)?
-        .Inbox(one) => screens.sent.Ask {
+        .Inbox { item: one, .. } => screens.sent.Ask {
             id: one.id.text.clone(), text: data.without_tag(one.summary)
             choices: [kit.Choice { text: one.options[i].value.label.clone(), title: one.options[i].value.label.clone(), detail: one.options[i].value.detail.clone() ?? "", recommended: if one.pick is .Some(at) { at.to_u64() == i } else { false } } for i in 0..one.options.len()]
         }
@@ -102,7 +102,7 @@ fn Work.heard(mut s: Work, key: str, ask: str, move what: kit.FormIn) {
         .Card { row, .. } => if row.thread is .Some(thread) { .Agent(.Answer { thread: thread.clone(), request: it.id.clone(), picked: said.picked.clone(), text: said.text.clone(), each: said.each.clone() }) } else { return }
         .Question { mission, question, .. } => .Mission(.Answer { mission, question: question.id, answer: words })
         .Seat { .. } => if screens.sent.answer_of(item.what, said, it.id) is .Some(answer) { answer } else { return }
-        .Inbox(one) => if item.board_id is .Some(board) { .Inbox(.Answer { board, item: one.id.clone(), answer: words, on_own: false }) } else { return }
+        .Inbox { item: one, .. } => if item.board_id is .Some(board) { .Inbox(.Answer { board, item: one.id.clone(), answer: words, on_own: false }) } else { return }
         _ => return
     }
     let _ = s.asks(key, command, it.id)
@@ -138,6 +138,7 @@ fn Work.detail_wide(s: Work) -> f32 { if s.is_split() { s.width - s.talk_wide() 
 
 fn draw_page(mut v: ui.View<In>, s: Work, t: kit.Theme) {
     if s.details_on != .Some(true) { v.key(.Escape, ui.Mods {}, In.Back) }
+    if s.open_stuck().is_some() { v.key(.Enter, ui.Mods { cmd: true, shift: true }, In.Do { act: .ResetLoop }) }
     draw_page_top(mut v, s, t)
     if s.open_card().is_none() && s.open_mission().is_none() { return kit.empty_state(mut v, "coming", .Loading, "", "Opening it", "", t) { _ => } }
     v.row("halves", ui.Box { h: .Fill, style: v.style(kit.coming(ui.Style {}, kit.COMING, 4.0)) }) { mut v =>
@@ -176,6 +177,7 @@ priv fn draw_page_top(mut v: ui.View<In>, s: Work, t: kit.Theme) {
 priv fn draw_talk(mut v: ui.View<In>, s: Work, t: kit.Theme) {
     v.col("talk", ui.Box { w: kit.pt(s.talk_wide()), h: .Fill }) { mut v =>
         v.describe(0, "Chat")
+        if s.open_stuck() is .Some((card_id, guard)) { draw_stuck_strip(mut v, s, card_id, guard, t) }
         kit.scroll(mut v, "list", "What was said and done", s.talk, kit.ScrollLook {}, t, { what => In.Talk { what } }) { mut v, i =>
             let line = s.talk_lines[i].clone()
             kit.held(mut v, talk_key(line), s.talk, i, ui.Insets { left: INSIDE, right: INSIDE, top: if i == 0 { INSIDE } else { 0.0 }, bottom: 10.0 }) { mut v => draw_talk_line(mut v, s, line, t) }
@@ -183,6 +185,14 @@ priv fn draw_talk(mut v: ui.View<In>, s: Work, t: kit.Theme) {
         if s.open_card() is .Some(row) { draw_steering(mut v, s, row, t) }
         draw_composer(mut v, s, t)
     }
+}
+
+/// Strip over the card's chat when its CI/steer loop circuit breaker is tripped.
+priv fn draw_stuck_strip(mut v: ui.View<In>, s: Work, card_id: base.Id<base.of.Card>, guard: data.LoopGuard, t: kit.Theme) {
+    let key = "reset-${card_id.text()}"
+    let busy = s.sent.is_busy(key)
+    let trouble = if s.sent.trouble_of(key) is .Some(it) { it.line() } else { "" }
+    screens.sent.draw_loop_strip(mut v, guard, screens.sent.LoopStripLook { pad: INSIDE, busy, disabled: s.apart != "" || busy, trouble }, t, .Do { act: .ResetLoop })
 }
 
 /// Only the words are new: it is the card's `hands_off`, and off unless the user turns it on.

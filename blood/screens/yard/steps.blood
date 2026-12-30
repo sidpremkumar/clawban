@@ -48,7 +48,7 @@ pub fn steps(board: base.Id<base.of.Board>, missions: Vec<data.MissionRow>, wait
             .Seat { seat: .MissionMate(mission), title, requests, .. } => asks.push(.Answer { mission, title: title.clone(), count: std.num.max(requests.len().to_u32(), 1) })
             .Continue { mission, title, wave, stages, .. } => paused.push(.Continue { mission, title: title.clone(), wave, stages: stages.clone() })
             .Card { row: card, .. } => if card.can_chat { cards.push(.Card { card: card.id, title: card.title.clone(), says: card.waits_for() }) }
-            .Inbox(_) => inbox += 1
+            .Inbox { .. } => inbox += 1
             .SendBack { mission, title, blocked, .. } => plans.push(.SendBack { mission, title: title.clone(), blocked })
             .Rerun { mission, title, .. } => plans.push(.Rerun { mission, title: title.clone() })
             // The plans to approve come from `missions`, and the yard has no pull requests or trial gates to review.

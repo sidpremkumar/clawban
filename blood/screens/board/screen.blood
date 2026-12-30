@@ -107,6 +107,8 @@ struct Painting { column: str, custom: Option<str>, picker: kit.ColourPicker }
     Syncs(base.Id<base.of.Board>)
     /// The card's agent, or it is brought back.
     Settles(base.Id<base.of.Card>)
+    /// Clears the card's tripped loop circuit breaker.
+    Resets(base.Id<base.of.Card>)
     /// Changes the labels of that pull request.
     Labels(str)
     /// Makes a ticket for the card in Linear.
@@ -272,10 +274,16 @@ pub fn Screen.window_closes(mut s: Screen) {
 }
 pub fn Screen.window_opens(mut s: Screen) { if !s.is_ahead() { s.again(mut ui.Cmds.new<In>()) } }
 
-/// The agent of a card that is being settled can't be settled again meanwhile.
+/// The agent of a card that is being settled or reset can't be asked again meanwhile.
 fn Screen.with_settling(s: Screen, page: data.BoardPage, site: Site) -> Vec<board.Column> {
     let out = columns(page, site)
-    for one in s.going { if one.1 is .Settles(card) { for i in 0..out.len() { for n in 0..out[i].cards.len() { if out[i].cards[n].id == card.text() { out[i].cards[n].settling = true } } } } }
+    for one in s.going {
+        match one.1 {
+            .Settles(card) => for i in 0..out.len() { for n in 0..out[i].cards.len() { if out[i].cards[n].id == card.text() { out[i].cards[n].settling = true } } }
+            .Resets(card) => for i in 0..out.len() { for n in 0..out[i].cards.len() { if out[i].cards[n].id == card.text() { out[i].cards[n].resetting = true } } }
+            _ => ()
+        }
+    }
     out
 }
 
@@ -361,7 +369,7 @@ pub fn Screen.went(mut s: Screen, n: u64, how: data.How, mut cmds: ui.Cmds<In>) 
         s.awaits = .None
     } else if s.going.view_of().find_index({ one => one.0 == n }) is .Some(i) && s.going.try_remove(i) is .Some((_, what)) {
         match what {
-            .Syncs(_) | .Settles(_) => shows = true
+            .Syncs(_) | .Settles(_) | .Resets(_) => shows = true
             .Labels(url) => {
                 s.list.labelling.retain({ one => one != url })
                 // The board has them once GitHub was looked at again.
@@ -561,6 +569,7 @@ priv fn Screen.pressed(mut s: Screen, card: str, what: board.Press, mut cmds: ui
         .HandsOff => if s.row(card) is .Some(row) { let _ = s.asks(.Card(.SetHandsOff { card: id, on: !row.hands_off })) }
         .Dismiss => if s.row(card) is .Some(row) { let _ = s.asks(.Card(.DismissTurn { card: id, dismissed: !row.turn_dismissed })) }
         .Settle => if s.row(card) is .Some(row) { s.settles_it(id, !row.settled, mut cmds) }
+        .ResetLoop => if s.row(card) is .Some(row) && row.stuck.is_some() { s.resets_it(id, mut cmds) }
     }
 }
 
@@ -568,6 +577,13 @@ priv fn Screen.pressed(mut s: Screen, card: str, what: board.Press, mut cmds: ui
 priv fn Screen.settles_it(mut s: Screen, card: base.Id<base.of.Card>, is: bool, mut cmds: ui.Cmds<In>) {
     if s.is_going(.Settles(card)) { return }
     s.going.push((s.asks(.Agent(.Settle { card, settled: is, remove_worktree: false })), .Settles(card)))
+    if !s.is_ahead() { s.again(mut cmds) }
+}
+
+/// Once, until it is known how that went.
+priv fn Screen.resets_it(mut s: Screen, card: base.Id<base.of.Card>, mut cmds: ui.Cmds<In>) {
+    if s.is_going(.Resets(card)) { return }
+    s.going.push((s.asks(.Agent(.ResetLoop { card })), .Resets(card)))
     if !s.is_ahead() { s.again(mut cmds) }
 }
 

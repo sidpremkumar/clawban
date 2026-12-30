@@ -221,6 +221,10 @@ pub fn Panel.menu<Msg>(s: Panel, which: Listed, send: |move In| -> Msg) -> shell
     }
     // Over an agent's chat and in the yard the menu is about the board: what is done with whoever has the chat has buttons there.
     if k.agent.is_some() || s.in_yard() {
+        if s.row_on_show(k) is .Some(row) && row.stuck.is_some() {
+            m.item_if(!s.is_busy_with(k, row.id), "Reset Loop & Resume", send(.Agent { what: .ResetLoop }))
+            m.line()
+        }
         m.item("Copy Board Link", send(.CopyLink))
         m.item("Copy Debug Info", send(.CopyDebug))
         return m

@@ -245,6 +245,27 @@ test "mission attention-gate matrix: in_review and working NeedsWork/Blocked emi
     assert pass_page.total == 1 && pass_page.items[0].verb == .Approve && pass_page.items[0].what is .Approve { .. }
 }
 
+test "loop-paused Inbox items carry the card's LoopGuard on both Waits.Inbox and InboxRow" {
+    let w: data.Workspace = world()
+    waiting_card(mut w, 1, GARDEN, "Fix CI", .Failed, 10)
+    let cid = n<base.of.Card>(1)
+    let guard = data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(NOW), seen_attempt_keys: ["k1"], last_failure_signature: .Some("sig"), summary: .Some("PR #9 checks failing") }
+    if w.cards[0].value.agent is .Some(kept) {
+        let agent = kept.value.clone()
+        agent.loop_guard = .Some(json.keep(guard))
+        w.cards[0].value.agent = .Some(json.keep(agent))
+    }
+    let item = data.InboxItem { id: base.TextId { text: "loop-1" }, kind: .Action, card_id: .Some(cid), created_at: NOW, reviewed_at: .Some(NOW), summary: "Loop paused: Fix CI — Loop paused · 3x CI", detail: "3x CI" }
+    w.boards[0].value.inbox = [json.keep(item)]
+
+    let expected = data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(NOW), summary: .Some("PR #9 checks failing") }
+    let page: data.NeedsYouPage = waiting_now(w, [], [])
+    assert page.items.len() == 1 && page.items[0].what is .Inbox { stuck, .. } && stuck == .Some(expected.clone())
+
+    let rows: Vec<data.InboxRow> = inbox_rows(w, .Some(n<base.of.Board>(GARDEN)))
+    assert rows.len() == 1 && rows[0].stuck == .Some(expected)
+}
+
 test "a waiting mission mate, captain or minion ranks at the top of NeedsYou with per-request ids" {
     let w: data.Workspace = world()
     let req1: data.Request = data.Request { id: "req-1", kind: .Question, text: "Which PRs?" }

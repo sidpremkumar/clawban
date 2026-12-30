@@ -116,3 +116,20 @@ test "a row counts as merged by what its agent says, not by the pull requests th
         assert row.is_merged() == merged
     }
 }
+
+test "LoopGuard.icon maps every kind and CardPage.stuck prefers the full agent record over the summary row" {
+    for (kind, icon) in [(LoopKind.CiLoop, "arrow.clockwise"), (.SteerLoop, "pause.fill"), (.AuthExpired, "lock.fill"), (.MissingExe, "terminal"), (.BadArgs, "exclamationmark.triangle.fill")] {
+        assert (LoopGuard { bounce_count: 1, kind }).icon() == icon
+    }
+    let cid = base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 42 } }
+    let bid = base.Id<base.of.Board> { uuid: std.Uuid { hi: 1, lo: 1 } }
+    let col = base.Id<base.of.Column> { uuid: std.Uuid { hi: 1, lo: 2 } }
+    let now = base.Moment { ms: 1_800_000_000_000 }
+    let row_guard = LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(now), summary: .Some("row") }
+    let agent_guard = LoopGuard { bounce_count: 4, kind: .CiLoop, paused_at: .Some(now), summary: .Some("agent") }
+    let row = CardRow { id: cid, board: bid, column: col, title: "Fix CI", order: json.Order { value: 1.0 }, stuck: .Some(row_guard.clone()) }
+    let card = Card { id: cid, board_id: bid, column_id: col, title: "Fix CI", created_at: now, updated_at: now, sort_order: json.Order { value: 1.0 } }
+    assert (CardPage { card: card.clone(), row: row.clone() }).stuck() == .Some(row_guard)
+    let with_agent = Card { agent: .Some(json.keep(Agent { started_at: now, status: .Failed, thread_id: base.TextId { text: "t-1" }, loop_guard: .Some(json.keep(agent_guard.clone())) })), ..card }
+    assert (CardPage { card: with_agent, row }).stuck() == .Some(agent_guard)
+}

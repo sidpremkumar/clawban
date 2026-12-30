@@ -41,6 +41,7 @@ pub fn Board.card_menu<Msg>(b: Board, at: Slot, send: |In| -> Msg) -> shell.Menu
         m.item("Open in ${card.app()}", send(press(card.id, .OpenApp)))
         if !card.in_rex { m.item("Switch Thread…", send(press(card.id, .Thread))) }
         if card.your_turn { m.item("Dismiss “Your Turn”", send(press(card.id, .Dismiss))) } else if card.dismissed { m.item("Restore “Your Turn”", send(press(card.id, .Dismiss))) }
+        if card.stuck != "" { m.item_if(!card.resetting, "Reset Loop & Resume", send(press(card.id, .ResetLoop))) }
         if card.settled is .Some(is) {
             m.item_if(!card.settling && (is || !card.agent.works()), if is { "Unsettle Thread" } else if card.in_rex { "Settle Pane" } else { "Settle Thread" }, send(press(card.id, .Settle)))
         }

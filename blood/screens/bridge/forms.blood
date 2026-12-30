@@ -105,7 +105,7 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) 
                 }
             }
         }
-        if row.what is .Inbox(_) { v.scope("drawn", { move what: screens.page.CardIn => In.Drawn(move what) }) { mut v => screens.page.draw_card(mut v, "page", s.pages, key, t) } }
+        if row.what is .Inbox { .. } { v.scope("drawn", { move what: screens.page.CardIn => In.Drawn(move what) }) { mut v => screens.page.draw_card(mut v, "page", s.pages, key, t) } }
         if row.what is .Continue { mission, stages, .. } { for words in s.stages_of(mission, stages) { v.text("stage-$words", words, t.words(mut v, .Body, .TextDim)) } }
         if ask is .Some(it) {
             if row.what is .Card { .. } | .Seat { .. } { v.text("asks", it.text, t.words(mut v, .Body, .Text)) }
@@ -131,12 +131,14 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) 
             let act: screens.sent.Act = if row.what is .Rerun { .. } { .Rerun } else if row.what is .SendBack { .. } { .KeepPlanning } else { .Continue }
             let (room, go): (f32, str) = (s.inside(), screens.sent.act_words(act, row.what))
             let page: str = if ask is .Some(it) { it.url ?? "" } else { "" }
-            let names: Vec<str> = [name.clone() for name in [go.clone(), if page == "" { "" } else { "Open Page" }, open.clone()] if name != ""]
-            let widths: Vec<f32> = [kit.button_width(mut v, name, t) for name in names]
+            let has_reset = screens.sent.acts_of(row.what).contains(.ResetLoop)
+            let names: Vec<str> = [name.clone() for name in [if has_reset { "Reset Loop & Resume" } else { "" }, go.clone(), if page == "" { "" } else { "Open Page" }, open.clone()] if name != ""]
+            let widths: Vec<f32> = [kit.button_width(mut v, name, t, name == "Reset Loop & Resume") for name in names]
             let busy = s.sent.is_busy(key)
             kit.flow(mut v, "buttons", room, SIDE, widths, { mut v, i =>
-                if i + 1 == names.len() { kit.button(mut v, "main", open, kit.ButtonLook { kind: if ask.is_none() && go == "" { .Primary } else { .Plain }, room }, t, .Show(place.clone())) }
-                else if i == 0 && go != "" { kit.button(mut v, "go", go, kit.ButtonLook { kind: .Primary, busy, disabled: busy, room }, t, if row.what is .SendBack { .. } { .Do { key: key.clone(), act: .KeepPlanning } } else { .Go { key: key.clone() } }) }
+                if names[i] == "Reset Loop & Resume" { kit.button(mut v, "reset", names[i], kit.ButtonLook { kind: .Primary, icon: "arrow.counterclockwise", busy, disabled: busy, room, tip: "Clear the loop circuit breaker, resolve its linked Inbox item, and resume automated steering" }, t, .Do { key: key.clone(), act: .ResetLoop }) }
+                else if i + 1 == names.len() { kit.button(mut v, "main", open, kit.ButtonLook { kind: if ask.is_none() && go == "" && !has_reset { .Primary } else { .Plain }, room }, t, .Show(place.clone())) }
+                else if names[i] == go && go != "" { kit.button(mut v, "go", go, kit.ButtonLook { kind: .Primary, busy, disabled: busy, room }, t, if row.what is .SendBack { .. } { .Do { key: key.clone(), act: .KeepPlanning } } else { .Go { key: key.clone() } }) }
                 else { kit.button(mut v, "page", "Open Page", kit.ButtonLook { tip: page.clone(), room }, t, .Show(.Page { url: page.clone() })) }
             }, .Whole)
         }

@@ -171,3 +171,17 @@ test "shared gallery helpers canonicalize paths and size hero and grid frames wi
     let (_, narrow_w, _) = photo_gallery_bounds(300.0, false, (600.0, 380.0), (320.0, 220.0), t)
     assert narrow_w == 300.0
 }
+
+test "shared Waits resolution handles ResetLoop on stuck Waits.Inbox and skips unstuck ones" {
+    let cid = base.Id<base.of.Card> { uuid: std.Uuid { hi: 0x4000, lo: 42 } }
+    let now = base.Moment { ms: 1_800_000_000_000 }
+    let guard = data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(now), summary: .Some("CI failed") }
+    let item = data.InboxItem { id: base.TextId { text: "loop-42" }, kind: .Action, card_id: .Some(cid), created_at: now, summary: "Loop paused", detail: "" }
+    let stuck_inbox = data.Waits.Inbox { item: item.clone(), stuck: .Some(guard.clone()) }
+    assert stuck_of(stuck_inbox) == .Some((cid, guard))
+    assert acts_of(stuck_inbox) == [.ResetLoop]
+    assert command_of(.ResetLoop, stuck_inbox) == .Some(.Agent(.ResetLoop { card: cid }))
+
+    let plain_inbox = data.Waits.Inbox { item }
+    assert stuck_of(plain_inbox).is_none() && acts_of(plain_inbox).is_empty() && command_of(.ResetLoop, plain_inbox).is_none()
+}

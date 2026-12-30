@@ -36,7 +36,7 @@ priv fn full_page_label(item: data.ActionItem) -> str {
         .Card { row, .. } => if row.can_chat { "Open full chat" } else { "Open full card" }
         .Question { .. } | .Continue { .. } | .Approve { .. } | .SendBack { .. } | .Rerun { .. } => "Open mission"
         .Seat { seat, .. } => match seat { .MissionMate(_) => "Open mission", .Captain => "Open captain", .Minion => "Open minion" }
-        .Inbox(_) => "Open in inbox"
+        .Inbox { .. } => "Open in inbox"
         .Gate { .. } => "Open board"
     }
 }
@@ -49,6 +49,7 @@ fn draw_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
     let try_it = s.try_target(item)
     let checks = s.what_to_test(item)
     let busy = s.sent.is_busy(key)
+    let stuck = s.stuck_for(item)
 
     let is_plan = is_plan_approval(item)
     let plan_row: Option<data.MissionRow> = if item.what.plan_mission_id() is .Some(mid) { s.mission_of(mid) } else { .None }
@@ -56,6 +57,9 @@ fn draw_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
 
     v.col("desk-whole", ui.Box { w: .Fill, max_w: desk_max, gap: 14.0 }) { mut v =>
         v.describe(0, "Inspector: $title")
+        if stuck.is_some() {
+            v.key(.Enter, ui.Mods { cmd: true, shift: true }, .Do { key: key.clone(), act: .ResetLoop })
+        }
 
         // 1. Header: origin, kind badge, waiting time, and explicit "Open full page" escape hatch.
         v.col("head", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
@@ -92,9 +96,14 @@ fn draw_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
             }
         }
 
+        // 1b. Prominent loop-guard callout when the card's CI/steer circuit breaker is tripped.
+        if stuck is .Some(guard) {
+            screens.sent.draw_loop_callout(mut v, "loop-callout", guard, screens.sent.LoopCalloutLook { pad: DESK_INSIDE, busy, disabled: s.apart != "" || busy }, t, .Do { key: key.clone(), act: .ResetLoop })
+        }
+
         // 2. Prominent 1-click "Boot & Try in Workshop" card when tied to a card/PR/branch with a repo.
         if try_it is .Some(target) {
-            draw_workshop_card(mut v, s, key, target, ask.is_none() && !(item.what is .Approve { .. } | .Continue { .. } | .SendBack { .. } | .Rerun { .. }), t)
+            draw_workshop_card(mut v, s, key, target, stuck.is_none() && ask.is_none() && !(item.what is .Approve { .. } | .Continue { .. } | .SendBack { .. } | .Rerun { .. }), t)
         }
 
         // 3. Inline answer form (agent question, inbox decision, mission question), visual plan canvas + summary, or standard context.
@@ -223,15 +232,17 @@ priv fn draw_desk_form(mut v: ui.View<In>, s: Home, key: str, ask: screens.sent.
     kit.form(mut v, "ask-${ask.id}", label, words, look, t, { move what => In.Form { key: key.clone(), ask: ask.id.clone(), what: move what } })
 }
 
-/// Direct resolution buttons for the right-pane desk (Open full page lives in the header).
+/// Direct resolution buttons for the right-pane desk (Open full page lives in the header; loop reset lives in the callout above).
 priv fn Home.desk_actions(s: Home, item: data.ActionItem) -> Vec<(str, In)> {
     let key = key_of(item)
     let out: Vec<(str, In)> = []
     if (item.what is .Card { row, .. } && row.needs == .Some(.Answer) || item.what is .Seat { .. }) && s.asked(item) is .Some(ask) && ask.kind == .Link && ask.url is .Some(url) {
         out.push(("Open Page", .Show(.Page { url: url.clone() })))
     }
-    for act in screens.sent.acts_of(item.what) {
-        out.push((screens.sent.act_words(act, item.what), .Do { key: key.clone(), act }))
+    if s.stuck_for(item).is_none() {
+        for act in screens.sent.acts_of(item.what) {
+            out.push((screens.sent.act_words(act, item.what), .Do { key: key.clone(), act }))
+        }
     }
     out
 }
@@ -423,6 +434,16 @@ priv fn draw_pr_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, key: st
                         kit.symbol(mut v, "icon", icon, t.icon(.Micro), t.color(tone))
                         kit.one_line(mut v, "name", ck.name, t.words(mut v, .Meta, .Text))
                         if ck.note is .Some(note) && note != "" { v.text("note", base.first_chars(note, 48), t.words(mut v, .Micro, .TextFaint)) }
+                        if ck.end is .Failed && ck.url is .Some(check_url) && data.actions_run(check_url) is .Some((_, run_id)) {
+                            let rkey = "rerun-$run_id"
+                            let rbusy = s.sent.is_busy(rkey)
+                            kit.button(mut v, "rerun", "Rerun Failed", kit.ButtonLook { kind: .Plain, icon: "arrow.clockwise", busy: rbusy, disabled: s.apart != "" || rbusy, tip: "Runs the failed jobs of ${ck.name} again" }, t, .RerunFailed { key: rkey.clone(), pull: url.clone(), check: check_url.clone() })
+                        }
+                    }
+                    if ck.end is .Failed && ck.url is .Some(check_url) && data.actions_run(check_url) is .Some((_, run_id)) {
+                        if s.sent.trouble_of("rerun-$run_id") is .Some(err) {
+                            v.text("ck-err-$i", err.line(), t.words(mut v, .Micro, .RedText))
+                        }
                     }
                 }
                 if pp.checks.len() > 6 { v.text("more-ci", "+${pp.checks.len() - 6} more checks", t.words(mut v, .Micro, .TextFaint)) }

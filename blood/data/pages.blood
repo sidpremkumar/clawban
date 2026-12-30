@@ -510,6 +510,7 @@ pub fn BoardPage.agent_over(page: BoardPage, row: CardRow, place: |base.Id<base.
 /// `card` is the one the item names, also when only a link in its text does. With `in_review` the captain has yet to see it.
 @derive(std.Json, Eq) pub struct InboxRow {
     pub board: base.Id<base.of.Board>, pub card: Option<base.Id<base.of.Card>> = .None, pub in_review: bool = false, pub item: InboxItem, pub needs_user: bool
+    @std.Json(omit_empty: true) pub stuck: Option<LoopGuard> = .None
 }
 
 /// One thing that waits on the user. They come in the order to take them: what holds up an agent or a mission, then finished
@@ -528,7 +529,7 @@ pub fn count_waiting(rows: [BridgeRow], at: base.Moment) -> u64 { [true for row 
 @derive(std.Json, Eq) pub enum Waits {
     /// `requests` are those of its agent that can be answered in place.
     Card { row: CardRow, requests: Vec<Request> }
-    Inbox(InboxItem)
+    Inbox { item: InboxItem, @std.Json(omit_empty: true) stuck: Option<LoopGuard> = .None }
     /// The mission's next question. `waiting` counts all its open ones.
     Question { mission: base.Id<base.of.Mission>, title: str, question: Question, waiting: u32 }
     /// The mission pauses until the user lets these stages start.

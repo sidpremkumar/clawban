@@ -240,6 +240,11 @@ pub fn LoopKind.is_of_the_mac(kind: LoopKind) -> bool { kind is .AuthExpired | .
 pub fn Agent.stuck(agent: Agent) -> Option<LoopGuard> {
     if agent.loop_guard is .Some(guard) && (guard.value.paused_at.is_some() || guard.value.kind.is_of_the_mac()) { .Some(guard.value.clone()) } else { .None }
 }
+/// The loop a loaded card page's agent is stuck in, preferring the full agent record over the summary row.
+pub fn CardPage.stuck(page: CardPage) -> Option<LoopGuard> {
+    if page.card.agent is .Some(agent) && agent.value.stuck() is .Some(guard) { return .Some(guard) }
+    page.row.stuck.clone()
+}
 /// The worktree Clawban made for an agent in Rex. T3 Code looks after its own, and an agent may work in the project's folder.
 pub fn Agent.own_worktree(agent: Agent) -> Option<str> {
     if agent.runs_in() == .Rex && agent.rex is .Some(pane) && pane.value.worktree_kind != .None { agent.worktree_path.clone() } else { .None }
@@ -374,6 +379,17 @@ pub fn LoopGuard.badge(guard: LoopGuard) -> str {
         .AuthExpired => "Auth expired"
         .MissingExe => "Missing CLI"
         .BadArgs => "Bad CLI args"
+    }
+}
+
+/// SF Symbol for this loop-guard kind.
+pub fn LoopGuard.icon(guard: LoopGuard) -> str {
+    match guard.kind {
+        .CiLoop => "arrow.clockwise"
+        .SteerLoop => "pause.fill"
+        .AuthExpired => "lock.fill"
+        .MissingExe => "terminal"
+        .BadArgs => "exclamationmark.triangle.fill"
     }
 }
 
