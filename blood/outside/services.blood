@@ -38,6 +38,11 @@ pub struct Launch {
     pub branch: Option<str>
     pub worktree: data.WorktreeKind
     pub packs: Packs = Packs {}
+    /// S4 1-runtime isolation mode. Defaults to `.Interactive` so user starts remain unaffected.
+    pub isolation: data.RuntimeIsolationMode = .Interactive
+    /// True ONLY when the target T3 runtime has verified process-level sandboxing.
+    /// Ambient external T3 daemons keep `false`, failing closed as `IsolationUnverified` for `.AutonomousWriter`.
+    pub t3_sandbox_verified: bool = false
 }
 
 /// The skill packs the user picked for new agents, and the repository this one works in, or empty. Only a repository in `trusted` brings its own.
@@ -265,6 +270,9 @@ pub shareable service GitHub {
     fn raw_url(url: str) -> Option<str> fails { Failed };
     /// Labels, and who can be asked for a review.
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
+    /// Queries classic branch protection, GitHub Rulesets (`/rules/branches/{base}`), and GraphQL `mergeQueue`
+    /// for D2 auto-merge verification. Never fails open on 403/404 or missing strict status checks.
+    fn protection(pull: str, base_branch: str) -> data.BranchProtectionStatus fails { Failed };
 }
 
 /// Only read, never written.

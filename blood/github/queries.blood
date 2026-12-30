@@ -2,7 +2,7 @@
 namespace github
 
 /// What both of the next two read, after the title.
-priv const PULL_FIELDS: str = "state isDraft reviewDecision additions deletions headRefName headRefOid createdAt mergedAt mergeable isInMergeQueue mergeQueueEntry{position} autoMergeRequest{enabledAt} labels(first:100){nodes{name color}} commits(last:1){nodes{commit{statusCheckRollup{state}}}}"
+priv const PULL_FIELDS: str = "state isDraft reviewDecision additions deletions baseRefOid headRefName headRefOid createdAt mergedAt mergeable isInMergeQueue mergeQueueEntry{position} autoMergeRequest{enabledAt} labels(first:100){nodes{name color}} commits(last:1){nodes{commit{statusCheckRollup{state}}}}"
 
 /// What is read of each pull request, however often. A whole batch costs one point of the hour's 5,000.
 const F: str = "fragment F on PullRequest{number url title body $PULL_FIELDS}"
@@ -19,9 +19,12 @@ const SEARCH: str = "query($$q:String!,$$first:Int!,$$after:String){$LIMIT searc
 
 const REVIEWERS: str = "query($$owner:String!,$$name:String!,$$after:String){$LIMIT repository(owner:$$owner,name:$$name){assignableUsers(first:100,after:$$after){nodes{login} pageInfo{hasNextPage endCursor}}}}"
 
+/// Queries whether the repository has an active GitHub Merge Queue for `branch`.
+const MERGE_QUEUE: str = "query($$owner:String!,$$name:String!,$$branch:String!){$LIMIT repository(owner:$$owner,name:$$name){mergeQueue(branch:$$branch){id}}}"
+
 /// All that a page of its own shows but the files, whose diffs aren't in GraphQL. Of a conversation longer than this it is the newest part.
 const PAGE: str = r#"query($owner:String!,$name:String!,$number:Int!){rateLimit{remaining resetAt} repository(owner:$owner,name:$name){pullRequest(number:$number){
-number url title body bodyHTML state isDraft baseRefName headRefName headRefOid createdAt mergedAt additions deletions changedFiles reviewDecision mergeable mergeStateStatus
+number url title body bodyHTML state isDraft baseRefName baseRefOid headRefName headRefOid createdAt mergedAt additions deletions changedFiles reviewDecision mergeable mergeStateStatus
 viewerCanMergeAsAdmin viewerDidAuthor updatedAt isInMergeQueue mergeQueueEntry{position} autoMergeRequest{enabledAt} author{login} labels(first:100){nodes{name color}}
 reviewRequests(first:100){totalCount nodes{requestedReviewer{__typename ...on User{login} ...on Team{name}}}} viewerLatestReview{state} viewerLatestReviewRequest{id}
 latestReviews(first:100){totalCount nodes{state author{login}}} comments(last:100){totalCount nodes{body bodyHTML createdAt url author{login}}}

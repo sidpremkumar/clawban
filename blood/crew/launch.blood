@@ -81,6 +81,12 @@ pub fn with_hooks(launch: outside.Launch, hooks: data.EffectiveHooks) -> outside
     outside.Launch { prompt: "${launch.prompt}\n\n$section", ..launch.clone() }
 }
 
+/// Applies S4 1-runtime isolation settings to a launch (ambient T3 keeps `t3_sandbox_verified: false`,
+/// so `.AutonomousWriter` fails closed as `IsolationUnverified`).
+pub fn with_isolation(launch: outside.Launch, isolation: data.RuntimeIsolationMode, t3_sandbox_verified: bool = false) -> outside.Launch {
+    outside.Launch { isolation, t3_sandbox_verified, ..launch.clone() }
+}
+
 /// The repository folder that a card's agent works in, regardless of worktree mode.
 pub fn card_repo_path(card: data.Card, board: data.Board) -> Option<str> {
     if card.runs_in(board) == .Rex {

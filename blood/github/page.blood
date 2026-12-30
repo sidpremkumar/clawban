@@ -23,7 +23,7 @@ fn read_page(held: Shared<std.sync.Mutex<Held>>, url: str) -> data.PullPage need
     // A name that isn't there, such as a team's, is no loss.
     if answer.refused is .Some(why) { if why.fault != .NotFound { lacks.push("GitHub kept something back: ${base.noted(if why.quoted.is_empty() { why.why } else { why.quoted }, MOST_LACKS)}") } }
     data.PullPage {
-        as_admin: is_true(node, "viewerCanMergeAsAdmin"), base: json.text_in(node, "baseRefName") ?? "", changed: small_in(node, "changedFiles") ?? 0
+        as_admin: is_true(node, "viewerCanMergeAsAdmin"), base: json.text_in(node, "baseRefName") ?? "", base_sha: json.filled(node, "baseRefOid"), changed: small_in(node, "changedFiles") ?? 0
         checks: page_checks(node), checks_cut: answer.hides_checks || more_checks.is_some(), comments: page_comments(node), files, is_cut, lacks
         merge: match json.text_in(node, "mergeStateStatus") ?? "" {
             "BEHIND" => .Behind, "BLOCKED" => .Blocked, "CLEAN" => .Clean, "DIRTY" => .Dirty, "DRAFT" => .Draft, "HAS_HOOKS" => .HasHooks, "UNSTABLE" => .Unstable, _ => .Unknown

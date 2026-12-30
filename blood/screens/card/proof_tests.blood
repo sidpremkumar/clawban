@@ -97,3 +97,23 @@ test "Copy PR Proof Table copies formatted markdown and opening artifacts routes
     assert dropped.contains("/made-up/wireframes/header-wf.png")
     assert dropped.contains("/made-up/proof/narrow.png")
 }
+
+test "CaptureRecipeMissing renders Configure Capture Recipe and Capture Paired Native Proof CTAs with zero Skip Proof waiver" {
+    let r = rig { mut m =>
+        m.page.capture_recipe = .Some(.Missing {
+            reason: "No .clawban/hooks.json ui_verify or process-compose.yaml recipe configured."
+            ui_paths: ["src/Button.tsx"]
+            motion_paths: ["src/spring.ts"]
+        })
+    }
+    let says: str = r.says()
+    assert says.contains("CaptureRecipeMissing")
+    assert says.contains("Configure Capture Recipe")
+    assert says.contains("Capture Paired Native Proof")
+    assert !says.contains("Skip Proof") && !says.contains("Skip proof")
+
+    r.press("Configure Capture Recipe")
+    assert r.outs() == "Wish.ConfigureCaptureRecipe"
+    r.press("Capture Paired Native Proof")
+    assert r.outs() == "Wish.CaptureNativeProof"
+}
