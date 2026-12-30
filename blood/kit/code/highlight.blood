@@ -1,0 +1,152 @@
+/// Syntax highlighting for diff lines backed by Blood's `syntax` package, mapped onto Clawban's theme tones.
+namespace kit.code
+
+/// A byte range `[start, end)` within a line's expanded display text, painted in `tone`.
+@derive(Copy, Eq, Show) pub struct Run {
+    pub start: u32
+    pub end: u32
+    pub tone: kit.Tone
+}
+
+/// Maps a file path (from a pull request diff) to a language name accepted by `syntax.start`.
+/// Returns `""` for prose or unknown formats so plain text is never falsely colored.
+pub fn language_for_path(path: str) -> str {
+    let base_name = last_segment(path)
+    if base_name.is_empty() { return "" }
+    let lower_name = std.text.lower(base_name)
+    match lower_name {
+        "makefile" | "gnumakefile" | "justfile" | "dockerfile" | "containerfile" | ".bashrc" | ".zshrc" | ".profile" | ".bash_profile" | ".zprofile" => return "shell"
+        ".env" | ".env.local" | ".env.example" | ".env.development" | ".env.production" | ".gitignore" | ".dockerignore" | ".editorconfig" => return "toml"
+        "podfile" | "gemfile" | "rakefile" | "brewfile" | "fastfile" | "vagrantfile" | "cmakelists.txt" => return "generic"
+        _ => ()
+    }
+    let ext = extension_of(lower_name)
+    if ext.is_empty() { return "" }
+    if !(syntax.lang_from_name(ext) is .Plain) { return ext }
+    match ext {
+        "metal" | "glsl" | "hlsl" | "cu" | "ino" | "frag" | "vert" => "c"
+        "pyi" | "pyw" | "bzl" | "star" => "python"
+        "command" | "bats" | "ash" | "dash" => "shell"
+        "jsonl" | "ndjson" | "webmanifest" | "arb" => "json"
+        "ini" | "cfg" | "conf" | "properties" => "toml"
+        "go" | "java" | "cs" | "zig" | "dart" | "scala" | "groovy" | "php" | "rb" | "lua" | "pl" | "r" | "ex" | "exs" | "erl" | "hs" | "ml" | "mli" | "fs" | "nix" | "proto" | "graphql" | "gql" | "css" | "scss" | "less" | "sass" | "wgsl" | "tf" | "hcl" | "vue" | "svelte" | "astro" => "generic"
+        _ => ""
+    }
+}
+
+/// Maps a Blood `syntax.Tone` onto Clawban's semantic theme tones so every dark, light, and high-contrast theme stays legible.
+pub fn tone_of(t: syntax.Tone) -> kit.Tone {
+    match t {
+        .Keyword => .Purple
+        .StringLit => .Green
+        .Comment => .TextDim
+        .Number | .Constant => .AmberText
+        .Type => .Cyan
+        .Function => .Blue
+        .Property => .Indigo
+        .Operator | .Punctuation => .TextDim
+        .Addition => .Green
+        .Deletion => .RedText
+        .Info => .Blue
+        .Plain | .Space | .Parameter | .Variable => .Text
+    }
+}
+
+/// Lexes every code line of a file's parsed diff into merged theme-toned `Run`s.
+/// Maintains separate `old` and `new` lexers within each hunk so removed lines never corrupt multiline string or comment state
+/// on added lines, and resets both at every hunk boundary (`@@`).
+pub fn highlight_diff(path: str, lines: [DiffLine]) -> Vec<Vec<Run>> {
+    let lang = language_for_path(path)
+    if lang.is_empty() || lines.is_empty() { return [Vec.new() for _ in lines] }
+    let old_lex = syntax.start(lang)
+    let new_lex = syntax.start(lang)
+    let raw: Vec<syntax.Span> = Vec.with_capacity(64)
+    let out: Vec<Vec<Run>> = Vec.with_capacity(lines.len())
+    for line in lines {
+        match line.kind {
+            .Part => {
+                old_lex.reset()
+                new_lex.reset()
+                out.push([])
+            }
+            .Note => out.push([])
+            .Same { .. } => {
+                let shown = line.expanded_display()
+                if shown.is_empty() { out.push([]); continue }
+                let synced = old_lex == new_lex
+                raw.clear()
+                syntax.lex_line(mut new_lex, shown, mut raw)
+                if synced {
+                    old_lex = new_lex
+                } else {
+                    let scratch: Vec<syntax.Span> = []
+                    syntax.lex_line(mut old_lex, shown, mut scratch)
+                }
+                out.push(merge_runs(shown.len(), raw))
+            }
+            .Removed { .. } => {
+                let shown = line.expanded_display()
+                if shown.is_empty() { out.push([]); continue }
+                raw.clear()
+                syntax.lex_line(mut old_lex, shown, mut raw)
+                out.push(merge_runs(shown.len(), raw))
+            }
+            .Added { .. } => {
+                let shown = line.expanded_display()
+                if shown.is_empty() { out.push([]); continue }
+                raw.clear()
+                syntax.lex_line(mut new_lex, shown, mut raw)
+                out.push(merge_runs(shown.len(), raw))
+            }
+        }
+    }
+    out
+}
+
+/// Converts raw lexer spans into contiguous, non-overlapping, same-tone-merged `Run`s covering `[0, len)`.
+/// Returns an empty list when the entire line is plain `.Text` so rendering takes the single-node fast path.
+priv fn merge_runs(len: u64, raw: [syntax.Span]) -> Vec<Run> {
+    if len == 0 || raw.is_empty() || len > std.u32.MAX.to_u64() { return [] }
+    let out: Vec<Run> = []
+    let cursor: u64 = 0
+    for s in raw {
+        let a = std.num.min(s.start, len)
+        let b = std.num.min(s.end, len)
+        if b <= a { continue }
+        if a > cursor { push_run(mut out, cursor.to_u32(), a.to_u32(), .Text) }
+        let start = std.num.max(a, cursor)
+        if b > start {
+            push_run(mut out, start.to_u32(), b.to_u32(), tone_of(s.tone))
+            cursor = b
+        }
+    }
+    if cursor < len { push_run(mut out, cursor.to_u32(), len.to_u32(), .Text) }
+    if out.len() == 1 && out[0].tone == .Text { return [] }
+    out
+}
+
+priv fn push_run(mut out: Vec<Run>, start: u32, end: u32, tone: kit.Tone) {
+    if start >= end { return }
+    let n = out.len()
+    if n > 0 && out[n - 1].tone == tone && out[n - 1].end == start {
+        out[n - 1].end = end
+    } else {
+        out.push(Run { start, end, tone })
+    }
+}
+
+priv fn last_segment(path: str) -> str {
+    let slash: Option<u64> = try path.rfind("/")
+    match slash {
+        .Some(at) => if at + 1 < path.len() { path[at + 1..].clone() } else { "" }
+        .None => path.clone()
+    }
+}
+
+priv fn extension_of(name: str) -> str {
+    let dot: Option<u64> = try name.rfind(".")
+    match dot {
+        .Some(at) => if at > 0 && at + 1 < name.len() { name[at + 1..].clone() } else { "" }
+        .None => ""
+    }
+}
