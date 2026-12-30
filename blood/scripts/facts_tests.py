@@ -1350,10 +1350,11 @@ class Kept(unittest.TestCase):
 
     def test_once_a_day_keep_begins_from_nothing_and_a_line_that_did_is_kept_as_one_that_began_then(self):
         self.made(self.main, "of main")
-        (self.main / "began").write_text(f"{int(time.time())}\n")
+        began = int(time.time())
+        (self.main / "began").write_text(f"{began}\n")
         self.said(facts.keep, self.HEAD, of=self.main)
         fresh = (self.kept / os.readlink(self.kept / "now") / "fresh").read_text()
-        self.assertAlmostEqual(int(fresh), time.time(), delta=5)
+        self.assertEqual(int(fresh), began)
         # A PR's check and --keep within the hours begin from the copy, and say when its line began.
         said, into = self.taken()
         self.assertTrue(said.startswith("from main's database of 111111111,"), said)
@@ -1366,7 +1367,9 @@ class Kept(unittest.TestCase):
         # 21 hours later, --keep begins from nothing, and a PR's check doesn't.
         old = int(time.time()) - 21 * 3600
         (later / "fresh").write_text(f"{old}\n")
+        before = int(time.time())
         said = self.said(facts.take, into=self.at / "keep2", fresh_hours=20)
+        after = time.time()
         self.assertEqual((said, sorted(one.name for one in (self.at / "keep2").iterdir())), ("from nothing: once in 20 hours main's check begins from nothing, and what is kept began so 21 h 0 min ago", ["began"]))
         self.assertTrue(self.taken()[0].startswith("from main's database"))
         # What is kept without when its line began counts as old.
@@ -1375,7 +1378,8 @@ class Kept(unittest.TestCase):
         # Green from nothing, the line begins again then.
         self.made(self.at / "keep2", "fresh")
         self.said(facts.keep, "3" * 40, of=self.at / "keep2")
-        self.assertAlmostEqual(int((self.kept / os.readlink(self.kept / "now") / "fresh").read_text()), time.time(), delta=5)
+        again = int((self.kept / os.readlink(self.kept / "now") / "fresh").read_text())
+        self.assertTrue(before <= again <= after, (before, again, after))  # When that take was, however long this Mac took since.
 
     def test_drop_takes_away_what_is_kept_but_the_lock_and_checks_begin_from_nothing(self):
         self.made(self.main, "of main")
