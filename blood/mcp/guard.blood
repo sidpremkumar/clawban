@@ -26,12 +26,37 @@ pub fn may_use(known: data.Known, has_pane_token: bool, asked: Request, tools: V
     Caller { by, is_confined }
 }
 
-priv fn extract_scoped_id(raw: str, prefix: str) -> Option<str> {
+/// Parsed target of a `board`, `card`, or `clawban://` link argument using `data.address_parts`.
+priv enum ScopedTarget {
+    Board(str)
+    Card(str)
+    BareUuid(str)
+    Named
+}
+
+/// Parses bare UUIDs and `clawban://` links (`board/<id>`, `board/<id>/inbox`, `board/<id>/mate`,
+/// `canvas/<board_id>/<canvas_id>`, `card/<id>`) consistently via `data.address_parts`.
+priv fn parse_scoped_target(raw: str) -> Option<ScopedTarget> {
     let clean = raw.trim()
     if clean.is_empty() { return .None }
-    if clean.starts_with(prefix) { return .Some(clean[prefix.len()..].trim().clone()) }
-    if base.Id.parse<base.of.Board>(clean).is_some() { return .Some(clean.clone()) }
-    .None
+    if base.Id.parse<base.of.Board>(clean).is_some() { return .Some(.BareUuid(clean.clone())) }
+    let parts: Vec<str> = data.address_parts(clean)
+    if parts.len() >= 3 && std.text.lower(parts[0]) == "clawban:" {
+        match std.text.lower(parts[1]) {
+            "board" | "canvas" => {
+                if base.Id.parse<base.of.Board>(parts[2]).is_some() {
+                    return .Some(.Board(parts[2].clone()))
+                }
+            }
+            "card" => {
+                if base.Id.parse<base.of.Card>(parts[2]).is_some() {
+                    return .Some(.Card(parts[2].clone()))
+                }
+            }
+            _ => ()
+        }
+    }
+    .Some(.Named)
 }
 
 /// Enforces S4 single-card, single-board scoped MCP bearer token isolation on top of `may_use`.
@@ -53,28 +78,53 @@ pub fn may_use_card_scoped(
     }
     let has_named_board: bool = false
     for key in ["board", "board_id"] {
-        if json.text_in(asked.args, key) is .Some(raw) && !raw.trim().is_empty() {
-            if raw.trim().starts_with("clawban://card/") {
-                let cid = raw.trim()["clawban://card/".len()..].trim()
-                if !std.text.eq_ignore_ascii_case(cid, bound_card.text()) {
-                    fail Denied { reason: "cross_board", why: "Access denied: this card caller is scoped to its own board. Cross-board access refused." }
+        if json.text_in(asked.args, key) is .Some(raw) {
+            match parse_scoped_target(raw) {
+                .Some(.Board(req_board)) | .Some(.BareUuid(req_board)) => {
+                    if !std.text.eq_ignore_ascii_case(req_board, bound_board.text()) {
+                        fail Denied { reason: "cross_board", why: "Access denied: this card caller is scoped to its own board. Cross-board access refused." }
+                    }
                 }
-            } else if extract_scoped_id(raw, "clawban://board/") is .Some(req_board) {
+                .Some(.Card(req_card)) => {
+                    if !std.text.eq_ignore_ascii_case(req_card, bound_card.text()) {
+                        fail Denied { reason: "cross_board", why: "Access denied: this card caller is scoped to its own board. Cross-board access refused." }
+                    }
+                }
+                .Some(.Named) => { has_named_board = true }
+                .None => ()
+            }
+        }
+    }
+    if json.text_in(asked.args, "id") is .Some(raw) {
+        match parse_scoped_target(raw) {
+            .Some(.Board(req_board)) => {
                 if !std.text.eq_ignore_ascii_case(req_board, bound_board.text()) {
                     fail Denied { reason: "cross_board", why: "Access denied: this card caller is scoped to its own board. Cross-board access refused." }
                 }
-            } else {
-                has_named_board = true
             }
+            .Some(.Card(req_card)) => {
+                if !std.text.eq_ignore_ascii_case(req_card, bound_card.text()) {
+                    fail Denied { reason: "cross_card", why: "Access denied: a card agent can only access its own card. Cross-card access refused." }
+                }
+            }
+            _ => ()
         }
     }
     if !has_named_board {
         for key in ["card", "card_id"] {
             if json.text_in(asked.args, key) is .Some(raw) {
-                if extract_scoped_id(raw, "clawban://card/") is .Some(req_card) {
-                    if !std.text.eq_ignore_ascii_case(req_card, bound_card.text()) {
-                        fail Denied { reason: "cross_card", why: "Access denied: a card agent can only access its own card. Cross-card access refused." }
+                match parse_scoped_target(raw) {
+                    .Some(.Card(req_card)) | .Some(.BareUuid(req_card)) => {
+                        if !std.text.eq_ignore_ascii_case(req_card, bound_card.text()) {
+                            fail Denied { reason: "cross_card", why: "Access denied: a card agent can only access its own card. Cross-card access refused." }
+                        }
                     }
+                    .Some(.Board(req_board)) => {
+                        if !std.text.eq_ignore_ascii_case(req_board, bound_board.text()) {
+                            fail Denied { reason: "cross_board", why: "Access denied: this card caller is scoped to its own board. Cross-board access refused." }
+                        }
+                    }
+                    _ => ()
                 }
             }
         }

@@ -214,6 +214,20 @@ pub fn is_web(path: str) -> bool { path.starts_with("https://") }
         verdict: UiCheckVerdict
         summary: str = ""
     }
+    /// User-triggered host capture of paired before/after PNGs (and optional motion MP4) for hookless/native repos (D3).
+    /// Strictly restricted to `Program.App` + `Caller.User`; never callable by MCP agents.
+    CaptureNativeProof {
+        card: base.Id<base.of.Card>
+        before_path: str
+        after_path: str
+        motion_path: Option<str> = .None
+    }
+    /// Engine-internal command committing a host-verified `.HostCapture` visual checkpoint after SHA-256 ingestion.
+    /// Strictly restricted to `Caller.Clawban`.
+    RecordHostCheckpoint {
+        card: base.Id<base.of.Card>
+        checkpoint: VisualCheckpoint
+    }
     /// One tool call that does several things to one card: all of them, in this order, or none. None of them is a `Together`.
     Together(Vec<CardCommand>)
 }

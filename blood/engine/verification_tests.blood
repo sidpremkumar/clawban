@@ -330,3 +330,90 @@ test "S4 boot-restore reloads kill-switch, merge intents, budget reservations, a
         }
     }
 }
+
+test "CaptureNativeProof records host-verified media with motion_video_path, clears CaptureRecipeMissing, and deckhand_chair isolates Durable boards" {
+    provide { std.sys.Host, rules.Rules, missions.Rules, Syncs, files.NoNotes, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "eng-s4-native")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.path())?
+        let held = Shared.new_mutex<store.Held>(store.Held.take(place, .Engine)?)
+        defer Shared.release_mutex_with<store.Held>(move held) { move h => h.release() }
+
+        let b_dur = base.Id<base.of.Board> { uuid: std.Uuid { hi: 101, lo: 1 } }
+        let c1 = base.Id<base.of.Card> { uuid: std.Uuid { hi: 101, lo: 2 } }
+        let col1 = base.Id<base.of.Column> { uuid: std.Uuid { hi: 101, lo: 3 } }
+        let hand_id = base.Id<base.of.Deckhand> { uuid: std.Uuid { hi: 101, lo: 4 } }
+        let pr_url = "https://github.com/acme/ui/pull/55"
+        let base_sha = "1111111111111111111111111111111111111111"
+        let head_sha = "2222222222222222222222222222222222222222"
+
+        let hand = data.Deckhand {
+            id: hand_id, name: "Auto Reviewer", column: col1, instructions: "Check PR", since: AT
+        }
+        let card = data.Card {
+            id: c1, board_id: b_dur, column_id: col1, title: "Modal motion", created_at: AT, updated_at: AT, sort_order: json.Order { value: 1.0 }
+            agent: .Some(json.keep(data.Agent {
+                thread_id: base.TextId<base.of.Thread> { text: "t-55" }, runtime: .Some(.T3), status: .Completed, started_at: AT
+                pull_requests: [json.keep(data.PullRequest { url: pr_url.clone(), number: 55u64, state: .Some(.Open) })]
+            }))
+            deckhand_runs: [json.keep(data.DeckhandRun { arrived: AT, column: col1, deckhand: hand_id, name: "Auto Reviewer", started_at: AT, state: .Starting })]
+        }
+        let ws = data.Workspace {
+            boards: [json.keep(data.Board {
+                created_at: AT, id: b_dur, name: "DurableUI", sort_order: json.Order { value: 1.0 }
+                columns: [json.keep(data.Column { id: col1, name: "Review", role: .Review })]
+                t3: .Some(json.keep(data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "p-ui" }, project_title: "UI", workspace_root: "/tmp/ui", base_branch: "main" }))
+                deckhands: [json.keep(hand)]
+                workflow: .Some(json.keep(data.BoardWorkflowConfig { mode: .Durable, authority: .Active }))
+            })]
+            cards: [json.keep(card)]
+        }
+
+        // Write valid PNG + MP4 source files in temp dir.
+        let before_src = "${dir.path()}/before.png"
+        let after_src = "${dir.path()}/after.png"
+        let motion_src = "${dir.path()}/motion.mp4"
+        std.sys.Fs.write(before_src, [137u8, 80, 78, 71, 13, 10, 26, 10, 1, 2])?
+        std.sys.Fs.write(after_src, [137u8, 80, 78, 71, 13, 10, 26, 10, 3, 4])?
+        std.sys.Fs.write(motion_src, [0u8, 0, 0, 24, 102, 116, 121, 112, 105, 115, 111, 109])?
+
+        provide { InStore(place, held), OnThisMac } {
+            let o = Owner.start("eng-s4-native", place, held, data.Seen { at: AT, zone_minutes: 0 }, ws, false, .Throwaway)?
+            o.seen.pulls = [data.Pull { url: pr_url.clone(), number: 55u64, title: "Modal motion", state: .Open, checks: .Passing, review: .None, base_sha: .Some(base_sha.clone()), head: .Some(head_sha.clone()) }]
+
+            // 1. Wire-level guard: MCP server cannot call CaptureNativeProof or RecordHostCheckpoint.
+            assert !data.Call.Act(data.Ask { change: "", by: .Agent, command: .Card(.CaptureNativeProof { card: c1, before_path: before_src.clone(), after_path: after_src.clone(), motion_path: .Some(motion_src.clone()) }) }).may_come_from(.Some(.Server))
+            assert data.Call.Act(data.Ask { change: "", by: .User, command: .Card(.CaptureNativeProof { card: c1, before_path: before_src.clone(), after_path: after_src.clone(), motion_path: .Some(motion_src.clone()) }) }).may_come_from(.Some(.App))
+
+            // 2. Owner.verify_linked_pr populates o.card_capture_recipes with CaptureRecipeMissing -> Owner.read(.Card) exposes it!
+            let target = workflows.VerificationTarget {
+                repo_id: "acme/ui", pr_number: 55u64, base_sha: base_sha.clone(), head_sha: head_sha.clone()
+                diff_files: [workflows.DiffFileEntry { path: "src/Modal.tsx", patch_has_motion: true }]
+                has_capture_recipe: false
+            }
+            let ev = workflows.VerificationEvidence { observed_repo_id: "acme/ui", observed_pr_number: 55u64, observed_base_sha: base_sha, observed_head_sha: head_sha.clone() }
+            let missing = o.verify_linked_pr(b_dur, target, ev, AT)
+            assert missing is .CaptureRecipeMissing { .. }
+            let p_before = o.read(.Card(c1))?
+            assert p_before is .Card(cp_b) && cp_b.capture_recipe is .Some(.Missing { .. })
+
+            // 3. Non-User caller cannot invoke Owner.capture_native_proof!
+            assert (try o.capture_native_proof(NativeProofCardReq { card: c1, before_path: before_src.clone(), after_path: after_src.clone(), motion_path: .Some(motion_src.clone()) }, .Agent, AT)).is_err()
+
+            // 4. User-triggered host capture ingests PNGs + 3rd file as motion_video_path, records HostCapture checkpoint, and clears CaptureRecipeMissing!
+            let _ = o.capture_native_proof(NativeProofCardReq { card: c1, before_path: before_src, after_path: after_src, motion_path: .Some(motion_src) }, .User, AT)?
+            let p_after = o.read(.Card(c1))?
+            let .Card(cp_a) = p_after else { assert false; return }
+            assert cp_a.capture_recipe == .Some(.Ready)
+            assert cp_a.card.visual_checkpoints.len() == 1
+            let vcp = cp_a.card.visual_checkpoints[0].value.clone()
+            assert vcp.source == .HostCapture && vcp.is_host_verified
+            assert vcp.motion_video_path.is_some() && vcp.motion_video_sha256 is .Some(mh) && data.is_hex_64(mh)
+            assert vcp.head_sha == .Some(head_sha)
+
+            // 5. Unattended deckhand_chair on Durable board gets AutonomousWriter (t3_sandbox_verified=false) -> fails closed as IsolationUnverified!
+            let chair = o.deckhand_chair(c1, hand_id, AT)?
+            assert chair is .Free { launch, .. } && launch.isolation == .AutonomousWriter && !launch.t3_sandbox_verified
+        }
+    }
+}

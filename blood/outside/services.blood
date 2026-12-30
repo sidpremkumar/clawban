@@ -317,6 +317,19 @@ pub enum Going {
     pub used_by: Option<str> = .None
 }
 
+/// Parameters for executing a frozen base-commit verification hook inside a macOS Seatbelt sandbox.
+@derive(Eq) pub struct IsolatedHookRun {
+    pub repo_folder: str
+    pub base_sha: str
+    pub head_sha: str
+    pub trust: data.RepoTrust = .Untrusted
+    pub temp_out_dir: str
+    pub other_board_worktrees: Vec<str> = []
+    pub program: str
+    pub args: Vec<str> = []
+    pub timeout_ms: u64 = 60_000u64
+}
+
 /// Git and Clove on this Mac.
 pub shareable service Repos {
     /// The repositories Clove knows; a repository's branches, the newest first; the files it tracks.
@@ -340,4 +353,6 @@ pub shareable service Repos {
     /// Reads and strictly validates `.clawban/hooks.json` inside `folder` (no symlinks, bounded size, fail-closed schema & trust gate).
     /// Fails with `NotFound` when no `.clawban/hooks.json` exists, or `Refused` / `Unreadable` when invalid or untrusted.
     fn hooks(folder: str, trust: data.RepoTrust) -> data.LifecycleHooks fails { Failed };
+    /// Verifies frozen base-commit hooks against `base_sha..head_sha` and runs `req.program` inside a macOS Seatbelt sandbox.
+    fn run_isolated_hook(req: IsolatedHookRun) -> Ran fails { Failed };
 }

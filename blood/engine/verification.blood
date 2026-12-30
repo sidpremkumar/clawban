@@ -99,6 +99,81 @@ pub fn capture_paired_native_proof(req: NativeProofCaptureReq) -> workflows.Host
     })
 }
 
+/// Request for user-triggered host native proof capture on a specific card (`Program.App` + `Caller.User`).
+pub struct NativeProofCardReq {
+    pub card: base.Id<base.of.Card>
+    pub before_path: str
+    pub after_path: str
+    pub motion_path: Option<str> = .None
+}
+
+/// Host-side "Capture Paired Native Proof" handler invoked from `Program.App` by `Caller.User`.
+/// Copies/verifies paired before/after PNGs (and optional 3rd file as `motion_video_path`) into Clawban's
+/// host-owned immutable SHA-256 capture root, records a `.HostCapture` (`is_host_verified: true`) checkpoint
+/// as `Caller.Clawban`, and clears `CaptureRecipeMissing` on the card (`o.card_capture_recipes`).
+pub fn Owner.capture_native_proof(
+    mut o: Owner
+    req: NativeProofCardReq
+    by: data.Caller
+    at: base.Moment
+) -> data.Answer needs { Rules, Saves, outside.Hashes } fails { data.Refused } {
+    if by != .User { fail data.Refused { why: ONLY_THE_USER } }
+    let .Some(card_kept) = o.boards.value.cards.find({ c => c.value.id == req.card && !c.value.pending_archive }) else {
+        fail data.card_gone()
+    }
+    // Pin to the card's linked PR head_sha when available, else deterministic 40-hex local capture anchor.
+    let head_sha: str = "0".repeat(40)
+    let base_sha: str = "0".repeat(40)
+    if card_kept.value.agent is .Some(agent) {
+        for pr in agent.value.pull_requests {
+            let key = data.pull_key(pr.value.url)
+            if o.seen.pulls.find({ known => data.pull_key(known.url) == key }) is .Some(full) {
+                if full.base_sha is .Some(b) && data.is_hex_40(b) { base_sha = std.text.lower(b) }
+                if full.head is .Some(h) && data.is_hex_40(h) {
+                    head_sha = std.text.lower(h)
+                    break
+                }
+            }
+        }
+    }
+    let bundle = capture_paired_native_proof(NativeProofCaptureReq {
+        capture_root: "${o.home}/captures"
+        bundle_id: "native-${req.card.text()}-${at.ms}"
+        base_sha
+        head_sha
+        before_src: req.before_path.clone()
+        after_src: req.after_path.clone()
+        motion_src: req.motion_path.clone()
+    })?
+    let summary: str = if bundle.motion_video_path.is_some() {
+        "Host-captured paired before/after PNGs + motion video (SHA-256 verified)."
+    } else {
+        "Host-captured paired before/after PNGs (SHA-256 verified)."
+    }
+    let checkpoint = data.VisualCheckpoint {
+        id: bundle.bundle_id.clone()
+        label: "Paired native proof"
+        image_path: bundle.after_path.clone()
+        baseline_path: .Some(bundle.before_path.clone())
+        verdict: .Match
+        summary
+        recorded_at: at
+        recorded_by: "clawban-host"
+        source: .HostCapture
+        is_host_verified: true
+        media_sha256: .Some(bundle.after_sha256.clone())
+        baseline_sha256: .Some(bundle.before_sha256.clone())
+        motion_video_path: bundle.motion_video_path.clone()
+        motion_video_sha256: bundle.motion_video_sha256.clone()
+        base_sha: .Some(bundle.base_sha.clone())
+        head_sha: .Some(bundle.head_sha.clone())
+    }
+    let ans = o.act(data.Ask { change: "", by: .Clawban, command: .Card(.RecordHostCheckpoint { card: req.card, checkpoint }) }, at)?
+    o.card_capture_recipes.insert(req.card.text(), .Ready)
+    o.tell([.Card(req.card)])
+    ans
+}
+
 /// Re-verifies all host media bundles on disk and evaluates the frozen `VerificationTarget` fail-closed.
 /// When verified in throwaway workflow mode, atomically persists `wf:proof:<repo>-pr<n>` inside `clawban.bdb`.
 pub fn Owner.verify_linked_pr(
@@ -119,6 +194,23 @@ pub fn Owner.verify_linked_pr(
     }
     let checked_ev = workflows.VerificationEvidence { host_media: checked_media, ..ev.clone() }
     let outcome = workflows.evaluate_verification(target, checked_ev)
+    let pr_key = data.pull_key("https://github.com/${target.repo_id}/pull/${target.pr_number}")
+    for c in o.boards.value.cards {
+        if c.value.board_id != board_id { continue }
+        let linked = c.value.agent is .Some(a) && a.value.pull_requests.any({ p => data.pull_key(p.value.url) == pr_key })
+        if !linked { continue }
+        match outcome {
+            .CaptureRecipeMissing { reason, ui_paths, motion_paths } => {
+                o.card_capture_recipes.insert(c.value.id.text(), .Missing { reason: reason.clone(), ui_paths: ui_paths.clone(), motion_paths: motion_paths.clone() })
+                o.tell([.Card(c.value.id)])
+            }
+            .Verified { .. } => {
+                o.card_capture_recipes.insert(c.value.id.text(), .Ready)
+                o.tell([.Card(c.value.id)])
+            }
+            .Blocked { .. } => ()
+        }
+    }
     if o.wf.trial_enabled {
         let (status_word, digest): (str, str) = match outcome {
             .Verified { target_digest, .. } => ("passed", target_digest.clone())

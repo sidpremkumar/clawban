@@ -234,6 +234,10 @@ pub layer FakeRepos(state: Shared<std.sync.Mutex<Known>>): Repos {
         if trust != .Trusted { fail refused("Repository is untrusted; .clawban/hooks.json is ignored until you trust this repository in Board Settings or Settings.") }
         hooks
     }
+    fn run_isolated_hook(req: IsolatedHookRun) -> Ran fails { Failed } {
+        let _ = told(state, "repos.run_isolated_hook ${req.repo_folder} ${req.base_sha} ${req.head_sha} ${req.program}")?
+        Ran { status: 0, output: "isolated-ok", errors: "" }
+    }
 }
 
 test "the fake says what it was asked, finds what it was given and fails where it should" {
