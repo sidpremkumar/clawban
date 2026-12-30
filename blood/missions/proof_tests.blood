@@ -95,7 +95,12 @@ test "proof stays with the commit it was seen on, and goes stale when that moves
     assert w.sha(0) == SHA1 && w.stale() == old && w.respelt(.Open).stale() == old
     w.pr(0, .Merged)
     assert w.stale().is_none()
-    for (a, b, want) in [(SHA1, SHA1, ""), (SHA1, "ABC1234", ""), ("abc123", SHA1, "abc123 → abc1234"), ("", SHA2, ""), (SHA1, " ", ""), (SHA1, SHA2, "abc1234 → def5678")] {
+    // Positive 40-hex equality: short prefixes ("ABC1234", "abc123") NEVER match a full 40-hex SHA.
+    for (a, b, want) in [
+        (SHA1, SHA1, ""), (SHA1, std.text.upper(SHA1), "")
+        (SHA1, "ABC1234", "abc1234 → ABC1234"), ("abc123", SHA1, "abc123 → abc1234")
+        ("", SHA2, ""), (SHA1, " ", ""), (SHA1, SHA2, "abc1234 → def5678")
+    ] {
         assert (moved_on(.Some(a.clone()), .Some(b.clone())) ?? "") == want
     }
 

@@ -26,6 +26,46 @@ pub fn may_use(known: data.Known, has_pane_token: bool, asked: Request, tools: V
     Caller { by, is_confined }
 }
 
+/// Enforces S4 single-card, single-board scoped MCP bearer token isolation on top of `may_use`.
+/// Rejects cross-board reads/writes, cross-card reads/writes, and unconfined/coordinator callers.
+pub fn may_use_card_scoped(
+    known: data.Known
+    has_pane_token: bool
+    asked: Request
+    tools: Vec<tables.Tool>
+    bound_board: base.Id<base.of.Board>
+    bound_card: base.Id<base.of.Card>
+) -> Caller fails { Denied } {
+    let caller = may_use(known, has_pane_token, asked, tools)?
+    let .CardAgent { board, card } = caller.by else {
+        fail Denied { reason: "card_scope_role", why: "Access denied: single-card MCP bearer token requires a confined CardAgent identity.", status: .Unauthorized }
+    }
+    if !caller.is_confined || board != bound_board || card != bound_card {
+        fail Denied { reason: "card_scope_mismatch", why: "Access denied: MCP bearer token is pinned to a different board or card.", status: .Unauthorized }
+    }
+    if json.text_in(asked.args, "board") is .Some(req_board) && !req_board.trim().is_empty() {
+        if !std.text.eq_ignore_ascii_case(req_board.trim(), bound_board.text()) {
+            fail Denied { reason: "cross_board", why: "Access denied: single-card MCP token cannot read or write board \"$req_board\" (cross-board refused)." }
+        }
+    }
+    if json.text_in(asked.args, "board_id") is .Some(req_board) && !req_board.trim().is_empty() {
+        if !std.text.eq_ignore_ascii_case(req_board.trim(), bound_board.text()) {
+            fail Denied { reason: "cross_board", why: "Access denied: single-card MCP token cannot read or write board \"$req_board\" (cross-board refused)." }
+        }
+    }
+    if json.text_in(asked.args, "card") is .Some(req_card) && !req_card.trim().is_empty() {
+        if !std.text.eq_ignore_ascii_case(req_card.trim(), bound_card.text()) {
+            fail Denied { reason: "cross_card", why: "Access denied: single-card MCP token cannot access card \"$req_card\" (cross-card refused)." }
+        }
+    }
+    if json.text_in(asked.args, "card_id") is .Some(req_card) && !req_card.trim().is_empty() {
+        if !std.text.eq_ignore_ascii_case(req_card.trim(), bound_card.text()) {
+            fail Denied { reason: "cross_card", why: "Access denied: single-card MCP token cannot access card \"$req_card\" (cross-card refused)." }
+        }
+    }
+    caller
+}
+
 /// The user and Clawban itself never come through here, so a word that says so is wrong, and opens nothing.
 fn is_agent(known: data.Known) -> bool { known is .Is { by, .. } && by != .User && by != .Clawban }
 

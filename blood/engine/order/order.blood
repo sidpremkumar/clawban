@@ -11,6 +11,12 @@ priv const FIRST_IDS: u64 = 6
 /// Which sidecar programs `run` supervises beside `clawban-engine`.
 @derive(Copy, Eq) pub struct Sidecars { pub server: bool = false, pub workshop: bool = false }
 
+/// Restores persisted `wf:op:capop-*` reconciliation state from `held` before `clawban-workshop` reconnects
+/// so engine or workshop kills never lose or double-apply Capsule verdicts.
+pub fn reconcile_workshop_on_start(mut owner: engine.Owner, held: Shared<std.sync.Mutex<store.Held>>) needs { std.sys.Fs } {
+    owner.restore_applied_capsule_ops(held)
+}
+
 /// The moment of the first start on an older Clawban's folder. What is there from up to then only the user ends or takes away. Nobody can say
 /// that there was none: only `since` makes one, and it asks the boards.
 /// A quiet engine ends and clears nothing.
@@ -102,6 +108,7 @@ pub fn begun(build: str) -> Begun needs { Starts } fails { data.Refused } {
         let trial_wf: engine.WorkflowTrial = if (trial_flag == "1" || trial_flag == "true") && engine.is_throwaway_home(place.path()) { .Throwaway } else { .Off }
         let first: data.Workspace = if is_quiet { data.Workspace {} } else { first_boards(seen)? }
         let owner: engine.Owner = engine.Owner.start("${std.os.current_pid()}-${today().ms}", place, held, seen, first, is_quiet, trial_wf)?
+        reconcile_workshop_on_start(mut owner, held)
         if !is_quiet { engine.clear_renders(place.path(), today(), owner.since()) }
         let listener: std.os.Fd = engine.listen(place, owner.folder)?
         errdefer std.sys.Net.close_quiet(move listener)

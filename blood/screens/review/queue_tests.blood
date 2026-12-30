@@ -64,7 +64,7 @@ priv fn stocked() -> Pier {
 /// The names of what the lines show: a repository has its own, and a pull request its number.
 priv fn Pier.lines(p: Pier) -> str {
     let rows = p.a.s.rows()
-    std.text.join([match one { .Repo { repo, folded, .. } => if folded { "[$repo]" } else { repo.clone() }, .Pull { at } => "${rows[at].pull.number}" } for one in p.a.s.lines], " ")
+    std.text.join([match one { .Repo { repo, folded, .. } => if folded { "[$repo]" } else { repo.clone() }, .Pull { at } => "${rows[at].pull.number}", .OnGitHub { .. } => "GitHub", .Found { at } => named_pull(p.a.s.look.found[at].pull) } for one in p.a.s.lines], " ")
 }
 /// What the board was told, and what else was wished.
 priv fn Pier.edits(mut p: Pier) -> (Vec<data.ReviewEdit>, str) {
@@ -383,4 +383,100 @@ test "a review queue handles disabled reviews and loading more chunks" {
     assert p.a.s.reads().is_empty() && p.a.s.row_count() == 0 && p.says("Reviews are turned off")
     p.press("Enable Reviews")
     assert p.edits().1 == "do 0"
+}
+
+priv fn Pier.searches(mut p: Pier, words: str) {
+    let at = p.a.s.find.field_id()
+    p.input(.Focus { id: at })
+    p.input(.Commit { text: words.clone() })
+}
+/// The pause after the last key is over.
+priv fn Pier.waits(mut p: Pier) {
+    let turn = p.a.s.look.turn
+    p.a.s.on(.LookUp { turn }, mut ui.Cmds.new<QueueIn>())
+    p.settle()
+}
+/// GitHub answers what the search asked.
+priv fn Pier.answers(mut p: Pier, pulls: Vec<data.Pull>) {
+    let read = p.a.s.look.read.clone() ?? return
+    p.a.s.take(read, .Pulls(data.PullsPage { rest: [data.PullRow { pull: one.clone() } for one in pulls] }))
+    p.settle()
+}
+
+test "a number that is in no queue is looked up on GitHub after a pause, and a press takes it into the queue" {
+    let p = stocked()
+    p.searches("412")
+    assert p.a.s.reads() == [data.Read.Pulls(id(BOARD))] && p.says("Looking for #412 on GitHub…")
+    // A pause that another key ended asks nothing.
+    p.a.s.on(.LookUp { turn: p.a.s.look.turn - 1 }, mut ui.Cmds.new<QueueIn>())
+    assert p.a.s.reads().len() == 1
+    p.waits()
+    assert p.a.s.reads() == [data.Read.Pulls(id(BOARD)), .FindPull { text: "412", repos: ["acme/garden", "acme/harbour"] }]
+    p.answers([data.Pull { review_requested: false, by: .Some("grace"), url: "https://github.com/acme/garden/pull/412", ..a_pull(412, "Dig a pond") }])
+    std.test.assert_eq("found", (p.lines(), p.edits()), ("GitHub acme/garden#412", ([], "")))
+    assert p.says("acme/garden#412, Dig a pond") && !p.says("Looking for")
+    p.press("acme/garden#412")
+    let one = data.ReviewPr { number: 412, repo: "acme/garden" }
+    std.test.assert_eq("taken", p.edits(), ([data.ReviewEdit.Pinned([one.clone()]), .Hidden([]), .Selected(.Some(one))], "pull https://github.com/acme/garden/pull/412"))
+    // Once the queue has it, it stands there and not twice.
+    let page = queued([37, 38, 36, 90])
+    page.rest.push(data.PullRow { group: "acme/garden", pull: data.Pull { url: "https://github.com/acme/garden/pull/412", ..a_pull(412, "Dig a pond") } })
+    p.takes(page)
+    std.test.assert_eq("in the queue", p.lines(), "acme/garden 412")
+    let at = p.a.s.find.field_id()
+    p.input(.Focus { id: at })
+    p.key(.Escape)
+    assert p.a.s.look.words == "" && p.a.s.reads().len() == 1 && p.lines().contains("412")
+}
+
+test "an address that is pasted opens as soon as GitHub has it, and at once when the queue does" {
+    let p = stocked()
+    p.searches("${address(38)}/files")
+    std.test.assert_eq("in the queue already", (p.lines(), p.edits().1, p.a.s.reads().len()), ("acme/garden 38", "pull ${address(38)}", 1u64))
+    p.key(.Escape)
+    let there = "https://github.com/sea/pond/pull/5"
+    p.searches(there)
+    assert p.a.s.reads().contains(.FindPull { text: there.clone(), repos: ["acme/garden", "acme/harbour"] })
+    let _ = p.edits()
+    // One that is merged is only shown: a queue holds open ones.
+    p.answers([data.Pull { state: .Merged, url: there.clone(), number: 5, ..a_pull(5, "Fill the pond") }])
+    std.test.assert_eq("opened", p.edits(), ([data.ReviewEdit.Selected(.Some(data.ReviewPr { number: 5, repo: "sea/pond" }))], "pull $there"))
+    assert p.a.s.on_show() == there
+}
+
+test "Return takes a number that only one repository has, and more of them are picked from" {
+    let p = stocked()
+    p.searches("7")
+    p.key(.Enter)
+    // The queue has 37, so Return goes there, as for any other words.
+    assert p.edits().1 == "" && !p.a.s.look.opens
+    p.key(.Escape)
+    p.searches("#412")
+    p.key(.Enter)
+    assert p.a.s.look.read.is_some()
+    p.answers([a_pull(412, "Dig"), data.Pull { url: "https://github.com/acme/garden/pull/412", ..a_pull(412, "Fill") }])
+    assert p.edits().0.is_empty() && p.says("Dig") && p.says("Fill")
+}
+
+test "a number that isn't there, and GitHub that can't be asked, say so" {
+    let p = stocked()
+    p.searches("412")
+    p.waits()
+    p.answers([])
+    assert p.says("#412 isn't there") && p.says("Paste its link to open one from anywhere else.")
+    p.key(.Escape)
+    p.searches("413")
+    p.waits()
+    let read = p.a.s.look.read.clone() ?? { assert false; return }
+    assert p.a.s.refused(read, "GitHub didn't answer.")
+    p.settle()
+    assert p.says("GitHub can't be asked for #413") && p.says("GitHub didn't answer.")
+    let _ = p.edits()
+    p.press("Try Again")
+    assert p.edits().1 == "anew" && p.says("Looking for #413 on GitHub…")
+    // An answer to other words is for nobody.
+    p.a.s.take(.FindPull { text: "412", repos: [] }, .Pulls(queued([90])))
+    assert p.a.s.look.is_looking()
+    p.a.s.turn(false)
+    assert p.a.s.reads().is_empty() && p.a.s.look.words == ""
 }

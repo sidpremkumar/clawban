@@ -18,8 +18,15 @@ test "card_capsule derives stale_diff from capsule_verdict.head_sha and cannot b
     let .Some(.Card(page)) = page_for(w, .Card(c(1)), seen) else { assert false; return }
     assert page.capsule is .Some(cs) && cs.stale_diff == "abc1234 → def5678"
 
-    // Only when capsule_verdict.head_sha matches sha2 does stale_diff clear.
-    let v2 = data.CapsuleVerdict { verdict: .Passed, base_sha: "aaaa1111", head_sha: sha2.clone(), check_digest: "1111111111111111111111111111111111111111111111111111111111111111", base_red: 3, head_green: 3 }
+    // Only when capsule_verdict.head_sha matches exact 40-hex sha2 does stale_diff clear (short 7-char prefix stays stale!).
+    let v_short = data.CapsuleVerdict { verdict: .Passed, base_sha: "aaaa111122223333444455556666777788889999", head_sha: "def5678", check_digest: "1111111111111111111111111111111111111111111111111111111111111111", base_red: 3, head_green: 3 }
+    let stage_short = data.Stage { id: n<base.of.Stage>(1), title: "S1", brief: "S1", card_id: .Some(c(1)), capsule_id: .Some("cap-1"), proof_head_sha: .Some(sha2.clone()), capsule_verdict: .Some(v_short) }
+    let m_short = data.Mission { goal: "Verify capsule staleness", id: n<base.of.Mission>(1), phase: .Build, title: "CapStale", stages: [json.keep(stage_short)] }
+    w.missions.insert(n<base.of.Board>(GARDEN).text(), [json.keep(m_short)])
+    let .Some(.Card(page_short)) = page_for(w, .Card(c(1)), seen) else { assert false; return }
+    assert page_short.capsule is .Some(cs_short) && !cs_short.stale_diff.is_empty()
+
+    let v2 = data.CapsuleVerdict { verdict: .Passed, base_sha: "aaaa111122223333444455556666777788889999", head_sha: sha2.clone(), check_digest: "1111111111111111111111111111111111111111111111111111111111111111", base_red: 3, head_green: 3 }
     let stage2 = data.Stage { id: n<base.of.Stage>(1), title: "S1", brief: "S1", card_id: .Some(c(1)), capsule_id: .Some("cap-1"), proof_head_sha: .Some(sha1.clone()), capsule_verdict: .Some(v2) }
     let m2 = data.Mission { goal: "Verify capsule staleness", id: n<base.of.Mission>(1), phase: .Build, title: "CapStale", stages: [json.keep(stage2)] }
     w.missions.insert(n<base.of.Board>(GARDEN).text(), [json.keep(m2)])
