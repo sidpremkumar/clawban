@@ -36,7 +36,7 @@ struct TryIt {
 fn TryIt.has_sheet(it: TryIt, ws: WorkshopHere) -> bool { it.full || it.wanted.is_some() && ws.screen.transient is .Approval }
 
 fn Window.tried(w: Window) -> Option<Tried> {
-    if w.side.on is .Work { return if w.work.screen.open is .Some(.Card(id)) { .Some(Tried { card: .Some(id) }) } else { .None } }
+    if w.has_work_page() { return if w.work.screen.open is .Some(.Card(id)) { .Some(Tried { card: .Some(id) }) } else { .None } }
     if !w.shows_pulls() || w.pulls.page.is_empty() { return .None }
     let page = w.pulls.page[0]
     let head = if page.read_page() is .Some(known) { known.pull.head.clone() ?? "" } else { "" }

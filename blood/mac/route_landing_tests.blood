@@ -23,38 +23,12 @@ test "clicking Home or pressing ⌘1 lands on Triage even when already on Home i
 
     // Leaving Home with Still Going open and returning via sidebar also lands cleanly on Triage.
     r.press("Harbour, 1 agent working. Open graph in right panel")
-    r.press("Work, ")
+    r.press("Reviews, ")
     r.press("Home, ")
     assert r.a.window.side.on is .Home && r.a.window.home.screen.picked_going.is_none()
 }
 
-test "clicking Work or pressing ⌘2 lands on the Work list for All projects even when already inside a task, Columns, or What Clawban Knows" {
-    let r = working()
-    // Drill into a mission, filter to Harbour, and re-click Work -> returns to Work list + All projects.
-    r.press("Project")
-    r.press("Harbour")
-    assert r.a.window.work.screen.project == .Some(samples.pier())
-    r.press("What Clawban Knows")
-    assert r.a.window.work.screen.mode == .Known
-    r.press("Work, ")
-    assert r.a.window.side.on is .Work && r.a.window.work.screen.open.is_none() && r.a.window.work.screen.mode == .List && r.a.window.work.screen.project.is_none()
-
-    // Drill into a mission and re-click Work -> closes the mission page back to the list.
-    r.press("Water the beds by themselves")
-    assert r.a.window.work.screen.open.is_some()
-    r.press("Work, ")
-    assert r.a.window.side.on is .Work && r.a.window.work.screen.open.is_none() && r.a.window.work.screen.mode == .List
-
-    // Switch to Columns + project filter, then press ⌘2 -> returns to Work list + All projects.
-    r.press("Project")
-    r.press("Harbour")
-    r.press("Columns")
-    assert r.a.window.work.screen.mode == .Columns && r.a.window.work.screen.project.is_some()
-    r.hear(.Do { it: .Work })
-    assert r.a.window.side.on is .Work && r.a.window.work.screen.mode == .List && r.a.window.work.screen.project.is_none()
-}
-
-test "clicking Reviews or pressing ⌘3 lands on the PR list, resets search/filter, and safely parks any unsent draft" {
+test "clicking Reviews or pressing ⌘2 lands on the PR list, resets search/filter, and safely parks any unsent draft" {
     let r = rig()
     let pr_url = "https://github.com/acme/garden/pull/7"
     let pr = data.Pull { url: pr_url.clone(), number: 7, title: "Mend gate 7", state: .Open, checks: .None, review: .Approved, head: .Some("a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"), by: .Some("ada") }
@@ -127,12 +101,13 @@ test "clicking a Board lands on its cards even when already on that board with a
     let r = on_board()
     assert r.a.window.side.on == .Board(number(1)) && r.a.window.has_cards()
 
-    // 1. Open Card panel -> re-click Board 1 -> closes Card panel.
+    // 1. Open Card Work-like view + Card details panel -> re-click Board 1 -> closes both and returns to columns.
+    r.a.window.open_board_task(.Card(number(21)))
     r.a.window.open_card(number(21))
     r.hear(.Minute)
-    assert r.a.window.card.on == .Some(number(21))
+    assert r.a.window.shows_board_task() && r.a.window.card.on == .Some(number(21))
     r.hear(.Side { what: .Go(.Board(number(1))) })
-    assert r.a.window.card.on.is_none() && r.a.window.has_cards()
+    assert !r.a.window.shows_board_task() && r.a.window.card.on.is_none() && r.a.window.has_cards()
 
     // 2. Open Inbox -> re-click Board 1 -> returns to Cards.
     r.hear(.Panel { what: .Tab { tab: .Inbox, focus: .None } })
@@ -159,13 +134,14 @@ test "clicking a Board lands on its cards even when already on that board with a
     assert r.a.window.cards.screen.bar.filter.value == "" && r.a.window.panel.left.filter_mission.is_none()
 }
 
-test "Workshop BackToOrigin preserves the open Work task instead of resetting Work to its landing" {
+test "Workshop BackToOrigin preserves the open Board task instead of resetting the Board to its landing" {
     let r = working()
-    r.press("Water the beds by themselves")
-    assert r.a.window.side.on is .Work && r.a.window.work.screen.open.is_some()
-    let opened = r.a.window.work.screen.open
+    let subj: screens.work.Subject = .Mission { board: samples.beds_board(), mission: samples.id(0xE3) }
+    r.a.window.open_subject_on_board(samples.beds_board(), subj)
+    r.hear(.Minute)
+    assert r.a.window.side.on == .Board(samples.beds_board()) && r.a.window.work.board_task == .Some(subj)
     r.hear(.Do { it: .ToggleWorkshop })
     assert r.a.window.side.on is .Workshop
     r.hear(.Workshop { what: .BackToOrigin })
-    assert r.a.window.side.on is .Work && r.a.window.work.screen.open == opened
+    assert r.a.window.side.on == .Board(samples.beds_board()) && r.a.window.work.board_task == .Some(subj)
 }

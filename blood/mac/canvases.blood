@@ -70,7 +70,7 @@ priv fn Window.shows_canvas(w: Window, at: u64) -> bool {
     if !w.is_open || !(w.canvases.page is .Some((board, _)) && w.on == .Some(board)) || w.page.is_none() { return false }
     if at == BESIDE { w.canvases.is_beside } else { w.has_canvas_place() }
 }
-fn Window.has_canvas_place(w: Window) -> bool { w.page.is_some() && w.beside() == .Some(.Canvas) }
+fn Window.has_canvas_place(w: Window) -> bool { w.page.is_some() && w.beside() == .Some(.Canvas) && !w.shows_board_task() }
 
 /// After each message: whatever is on show has the board's pages, and what isn't any more lets go of its own.
 fn Window.show_canvases(mut w: Window) {
@@ -202,11 +202,12 @@ fn Mac.link_canvas(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
 
 /// From the board's toolbar: the captain's canvas, whichever was open before.
 fn Window.show_captains_canvas(mut w: Window) {
-    if w.page is .Some((board, _)) && board.main_canvas is .Some(canvas) { w.show_canvas(canvas) } else { w.panel.open(.Canvas) }
+    if w.page is .Some((board, _)) && board.main_canvas is .Some(canvas) { w.show_canvas(canvas) } else { w.close_board_task(); w.panel.open(.Canvas) }
 }
 
 /// That canvas in the board's place.
 fn Window.show_canvas(mut w: Window, canvas: base.TextId<base.of.Canvas>) {
+    w.close_board_task()
     w.led.went = true
     w.panel.open(.Canvas)
     // The one for the first look at this board's, the other for every later one.

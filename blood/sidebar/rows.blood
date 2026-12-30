@@ -9,7 +9,6 @@ namespace sidebar
 /// A row. Numbers are places in the page it was made from, which `Sidebar` keeps beside it.
 @derive(Copy, Eq) pub enum Row {
     Home
-    Work
     /// Every pull request to review.
     Pulls
     /// Live app workbench with Option X-Ray and checks.
@@ -40,7 +39,7 @@ priv fn is_loose(page: data.BoardsPage, b: data.BoardRow) -> bool { !b.completed
 
 /// The rows that scroll: the top places, and the open boards in their groups.
 fn upper(page: data.BoardsPage, reviews_enabled: bool = true) -> Vec<Row> {
-    let out: Vec<Row> = if reviews_enabled { [.Home, .Work, .Pulls, .Workshop, .Boards] } else { [.Home, .Work, .Workshop, .Boards] }
+    let out: Vec<Row> = if reviews_enabled { [.Home, .Pulls, .Workshop, .Boards] } else { [.Home, .Workshop, .Boards] }
     boards(page, .None, mut out, { b => is_loose(page, b) && !b.linear })
     out.push(.Add)
     let before = out.len()
@@ -79,7 +78,6 @@ fn section_key(id: base.Id<base.of.Section>) -> str { "section-${id.text()}" }
 fn Row.key(r: Row, page: data.BoardsPage) -> str {
     match r {
         .Home => "home"
-        .Work => "work"
         .Pulls => "pulls"
         .Workshop => "workshop"
         .Add => "add"

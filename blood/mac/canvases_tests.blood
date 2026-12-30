@@ -294,23 +294,23 @@ test "a card that is gone to is on the board, and a canvas opens beside its page
     let r = at_canvas()
     r.a.window.panel.outs.push(.ShowCard(number(9)))
     r.hear(.Minute)
-    assert r.web() == "" && r.says("Card panel") && !r.says("Map quay")
+    assert r.web() == "" && r.a.window.shows_board_task() && !r.says("Map quay")
     assert !r.a.window.reads.contains(canvas_read("reef")) && !r.a.window.reads.contains(.Canvases { board: number(1) })
-    r.press("Close panel")
+    r.press("Back to board")
     r.hear(.Cards { what: .Tools(.Press { what: .Canvases }) })
     r.has_page("reef")
-    assert r.web() == "reef $CANVAS_SLOT" && !r.says("Card panel")
-    // The toolbar is there beside a card's page. Its sheet lies over the page, and the captain's canvas stands beside it.
+    assert r.web() == "reef $CANVAS_SLOT" && !r.a.window.shows_board_task()
+    // The toolbar is there over a card's task view. Its sheet lies over the view, and the captain's canvas opens in its place.
     r.a.window.panel.outs.push(.ShowCard(number(9)))
     r.hear(.Minute)
     r.hear(.Cards { what: .Option(.LinkCanvas) })
-    assert r.says("Canvas link") && r.a.window.card.on == .Some(number(9))
+    assert r.says("Canvas link") && r.a.window.work.board_task == .Some(.Card(number(9)))
     r.press("Close")
-    assert !r.says("Canvas link") && r.says("Card panel") && r.web() == ""
+    assert !r.says("Canvas link") && r.a.window.shows_board_task() && r.web() == ""
     r.hear(.Cards { what: .Option(.CaptainsCanvas) })
     r.does_there(.Go(cv("reef")))
     r.has_page("reef")
-    assert r.web() == "reef $CANVAS_SLOT" && r.a.window.card.on == .Some(number(9)) && r.says("Card panel")
+    assert r.web() == "reef $CANVAS_SLOT" && !r.a.window.shows_board_task()
 }
 
 test "a canvas has the colours of T3 Code's theme, as the window around it" {
