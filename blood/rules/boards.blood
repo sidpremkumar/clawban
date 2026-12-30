@@ -77,7 +77,8 @@ priv fn board_command(mut boards: data.Workspace, settings: data.Settings, comma
             let b: u64 = board_at(boards, board)?
             // A chat can be on any board.
             if edit is .DropChat { pull } && data.BarePrKey.of(pull) is .Some(key) { let _ = boards.boards[b].value.pull_chats.shift_remove(key.text()) }
-            if boards.boards[b].value.review.clone() is .Some(review) {
+            if edit is .KeepChat { pull, thread, emoji, name } { keep_chat(mut boards.boards[b].value, pull, thread, emoji, name, now)? }
+            else if boards.boards[b].value.review.clone() is .Some(review) {
                 edit_review(mut review.value, edit, now.seen.at)
                 boards.boards[b].value.review = .Some(review)
             } else if !(edit is .DropChat { .. }) { fail no("This board isn't a review board.") }
@@ -433,6 +434,8 @@ priv fn edit_review(mut review: data.ReviewConfig, edit: data.ReviewEdit, at: ba
             if files.is_empty() { let _ = review.viewed.shift_remove(pull) } else { review.viewed.insert(pull.clone(), files.clone()) }
         }
         .Seen { pulls } => { for pull in pulls { review.seen.insert(pull.clone(), at) } }
+        // `keep_chat` has made the buddy.
+        .KeepChat { .. } => {}
     }
 }
 

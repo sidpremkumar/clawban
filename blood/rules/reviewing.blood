@@ -6,6 +6,11 @@ const NO_REVIEW: str = "This board isn't a review board."
 const FACE_LETTERS: u64 = 4
 const FACE_LIMIT: u64 = 64
 const BUDDY_LIMIT: u64 = 60
+const UNNAMED: str = "A buddy needs an emoji and a short name."
+
+priv fn can_be_called(emoji: str, name: str) -> bool {
+    !(emoji.trim().is_empty() || name.trim().is_empty() || base.end_of_letters(emoji, FACE_LETTERS) != emoji.len() || base.first_chars(emoji, FACE_LIMIT) != emoji || base.first_chars(name, BUDDY_LIMIT) != name)
+}
 
 /// Clawban itself is refused too: a thread that nobody asked for costs the user money.
 priv fn may_review(boards: data.Workspace, board: base.Id<base.of.Board>, with: data.ReviewChat, text: data.PrivateNote, by: data.Caller) fails { data.Refused } {
@@ -17,7 +22,7 @@ priv fn may_review(boards: data.Workspace, board: base.Id<base.of.Board>, with: 
     match with {
         .Pull { pull, .. } => if data.pull_parts(pull).is_none() { fail no("That isn't a pull request on GitHub.") }
         .NewBuddy { emoji, name } => {
-            if emoji.trim().is_empty() || name.trim().is_empty() || base.end_of_letters(emoji, FACE_LETTERS) != emoji.len() || base.first_chars(emoji, FACE_LIMIT) != emoji || base.first_chars(name, BUDDY_LIMIT) != name { fail no("A buddy needs an emoji and a short name.") }
+            if !can_be_called(emoji, name) { fail no(UNNAMED) }
         }
         .Buddy(id) => if !(there.review is .Some(review) && review.value.buddies.any({ b => b.value.id == id })) { fail no("This buddy isn't on the board any more.") }
         // `harbour.blood` has its own.
@@ -56,4 +61,21 @@ priv fn chat_came(mut boards: data.Workspace, board: base.Id<base.of.Board>, wit
         .Harbour => fail no("The Harbour Master sits over all boards, not on one.")
     }
     boards.boards[b].value.review = .Some(review)
+}
+
+/// The pull request's own chat goes on as a new buddy's: the same thread, so nothing is started and nothing said is lost.
+fn keep_chat(mut board: data.Board, pull: str, thread: base.TextId<base.of.Thread>, emoji: str, name: str, now: data.Now) fails { data.Refused } {
+    let .Some(review) = board.review.clone() else { fail no(NO_REVIEW) }
+    if !can_be_called(emoji, name) { fail no(UNNAMED) }
+    let with: data.ReviewChat = .Pull { pull: pull.clone(), title: "" }
+    let .Some(key) = with.key() else { fail no("That isn't a pull request on GitHub.") }
+    let .Some(who) = board.pull_chat(with) else { fail no("This pull request has no chat any more.") }
+    if !data.same_thread(who.thread_id, thread) { fail no("That chat has another thread by now.") }
+    let id: base.Id<base.of.Buddy> = fresh<base.of.Buddy>(now, 0)?
+    let _ = review.value.threads.shift_remove(key)
+    if data.BarePrKey.of(pull) is .Some(bare) { let _ = board.pull_chats.shift_remove(bare.text()) }
+    review.value.buddies.push(json.keep(data.ReviewBuddy { created_at: now.seen.at, emoji: emoji.trim().clone(), id, name: name.trim().clone(), prs: [key], thread: json.keep(who.clone()) }))
+    review.value.active_buddy = .Some(id)
+    review.value.chat_hidden = .None
+    board.review = .Some(review)
 }
