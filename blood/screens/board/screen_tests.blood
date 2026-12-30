@@ -540,6 +540,29 @@ test "a card can be marked done while the Done column is hidden, and comes back 
     r.news()
     let _ = r.does(.Option(.ShowDone { is: true }))
     assert shown(r).len() == 4 && !r.s.menu<In>(.Card(board.Slot { col: 3, ix: 0 }), { move what => what }).lines().contains("Mark as Done")
+    // With two Done columns, around.done_column resolves via board.column_for(.Done): unhidden beats hidden.
+    r.p.board.columns.insert(3, json.keep(data.Column { hidden: true, ..lane(15, "Archived Done", .Done) })) catch { std.NotFound { .. } => assert false }
+    r.news()
+    assert r.s.board.around.done_column == .Some(done_col.text())
+}
+
+test "a card moved to a hidden Done column keeps its parting stamp across Fresh even when shows_done is on" {
+    let r = rig(few())
+    if kit.built_in_theme("blood") is .Some(s) { r.s.site.theme = kit.Theme.of(s.palette(.Dark), .Mac, kit.Zoom.actual(), false, true) }
+    let done_col = id<base.of.Column>(14)
+    r.p.board.columns[3].value.hidden = true
+    r.s.site.shows_done = true
+    r.news()
+    assert r.s.board.moments && shown(r).len() == 3
+    let outs = r.picks(21, .MoveTo { column: done_col.text() })
+    assert outs == [Out.Do { n: 1, command: .Card(.Move { card: id(21), column: done_col, before: .None }) }]
+    // Still in its column for the stamp while the Fresh page arrives with the card now in the hidden Done column.
+    assert shown(r)[0].contains("Paint the pier")
+    r.ends(1, .Done)
+    let .Some(fresh) = r.wants() else { assert false; return }
+    r.p.cards[0].column = done_col
+    r.fresh(fresh)
+    assert shown(r)[0].contains("Paint the pier")
 }
 
 test "Home's way to a board's agents opens its list of those at work once the board is on show, and only once" {

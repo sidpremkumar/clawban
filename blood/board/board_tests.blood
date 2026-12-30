@@ -1828,16 +1828,17 @@ test "a card can move to a hidden Done column from either menu or Mark as Done, 
     let r = rig(cols([2, 1]))
     r.a.b.around.columns = [
         MoveColumn { id: "a", title: "Column a" }, MoveColumn { id: "b", title: "Column b" }
-        MoveColumn { id: "done-hidden", title: "Archived Done", done: true, hidden: true }
+        MoveColumn { id: "done-alt", title: "Archived Done", done: true }
         MoveColumn { id: "done", title: "Done", done: true }
         MoveColumn { id: "canceled", title: "Canceled" }
     ]
+    r.a.b.around.done_column = .Some("done")
     let at = Slot { col: 0, ix: 0 }
     let card_menu = r.a.b.card_menu<In>(at, { what => what.clone() })
     let move_menu = r.a.b.move_menu<In>(at, { what => what.clone() })
     for words in ["Mark as Done", "Column a", "Column b", "Done", "Canceled"] { assert card_menu.lines().contains(words) }
     for words in ["Column a", "Column b", "Done", "Canceled"] { assert move_menu.lines().contains(words) }
-    // "Mark as Done" is line 1 (after "Rename") and prefers the unhidden Done column over a hidden Done column.
+    // "Mark as Done" is line 1 (after "Rename") and uses around.done_column when provided.
     let .Some(mark_done) = shell.sent_by(card_menu, 1) else { assert false; return }
     r.tell(mark_done)
     assert r.ids(0) == "a1 " && r.outs() == [Out.Moved { card: "a0", column: "done", at: 0 }]
@@ -1846,10 +1847,16 @@ test "a card can move to a hidden Done column from either menu or Mark as Done, 
     // Unknown columns still do nothing.
     r.tell(.Picked { id: "a1", what: .MoveTo { column: "gone" } })
     assert r.outs().is_empty() && r.ids(0) == "a1 "
-    // A card already in a Done column is not offered Mark as Done.
+    // Without around.columns, Mark as Done falls back to visible b.cols and is hidden on Done cards.
+    let todo_col = Column { id: "todo", title: "To Do", color: kit.white(0.5), cards: [Card { id: "t0", title: "T0" }] }
     let done_col = Column { id: "done", title: "Done", color: kit.white(0.5), done: true, cards: [Card { id: "d0", title: "D0" }] }
-    let on_done = rig([done_col])
-    assert !on_done.a.b.card_menu<In>(Slot { col: 0, ix: 0 }, { what => what.clone() }).lines().contains("Mark as Done")
+    let visible = rig([todo_col, done_col])
+    let vis_menu = visible.a.b.card_menu<In>(Slot { col: 0, ix: 0 }, { what => what.clone() })
+    assert vis_menu.lines().contains("Mark as Done")
+    let .Some(vis_done) = shell.sent_by(vis_menu, 1) else { assert false; return }
+    visible.tell(vis_done)
+    assert visible.outs() == [Out.Moved { card: "t0", column: "done", at: 1 }]
+    assert !visible.a.b.card_menu<In>(Slot { col: 1, ix: 0 }, { what => what.clone() }).lines().contains("Mark as Done")
     // In a theme with moments, marking a card done via a hidden Done column stamps it before it leaves.
     let blood = themed("blood", cols([2]))
     blood.a.b.around.columns = [MoveColumn { id: "a", title: "Column a" }, MoveColumn { id: "done", title: "Done", done: true }]

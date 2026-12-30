@@ -13,7 +13,7 @@ pub fn Board.card_menu<Msg>(b: Board, at: Slot, send: |In| -> Msg) -> shell.Menu
     let card = b.cols[at.col].cards[at.ix]
     m.item("Rename", send(about(card.id, .Rename)))
     if !(b.cols[at.col].done && !b.cols[at.col].canceled) {
-        if b.done_column() is .Some(done) { m.item("Mark as Done", send(about(card.id, .MoveTo { column: done.id }))) }
+        if b.done_column() is .Some(done) { m.item("Mark as Done", send(about(card.id, .MoveTo { column: done }))) }
     }
     m.begin("Move to")
     b.columns_for(mut m, at, send)
@@ -72,11 +72,14 @@ priv fn Board.move_columns(b: Board) -> Vec<MoveColumn> {
     [MoveColumn { id: c.id.clone(), title: c.title.clone(), done: c.done && !c.canceled } for c in b.cols]
 }
 
-/// The column "Mark as Done" sends a card to: an unhidden Done column first, else any Done column.
-priv fn Board.done_column(b: Board) -> Option<MoveColumn> {
-    let all = b.move_columns()
-    if all.find({ c => c.done && !c.hidden }) is .Some(shown) { return .Some(shown) }
-    all.find({ c => c.done })
+/// The column "Mark as Done" sends a card to: `around.done_column` when set, else the first Done column in `around.columns`,
+/// or in `cols` when `around.columns` is empty.
+priv fn Board.done_column(b: Board) -> Option<str> {
+    if b.around.done_column is .Some(id) { return .Some(id.clone()) }
+    if !b.around.columns.is_empty() {
+        return if b.around.columns.find({ c => c.done }) is .Some(c) { .Some(c.id.clone()) } else { .None }
+    }
+    if b.cols.find({ c => c.done && !c.canceled }) is .Some(c) { .Some(c.id.clone()) } else { .None }
 }
 
 /// The columns, of which the card is in one.

@@ -18,6 +18,10 @@ priv const STAYS: str = "Auto-move off: this card stays where you put it"
 priv const REOPENED: str = "Auto-move off: this card was reopened out of Done, so it goes back to Done only by hand"
 
 priv fn is_closed(role: data.ColumnRole) -> bool { role is .Done | .Canceled }
+priv fn is_hidden_done(page: data.BoardPage, card: data.CardRow, site: Site) -> bool {
+    for c in page.board.columns { if c.value.id == card.column { return c.value.role == .Done && (c.value.hidden || !site.shows_done) } }
+    false
+}
 priv fn role_of(page: data.BoardPage, card: data.CardRow) -> data.ColumnRole {
     for c in page.board.columns { if c.value.id == card.column { return c.value.role } }
     .Todo

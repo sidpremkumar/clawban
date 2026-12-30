@@ -208,13 +208,14 @@ pub fn Screen.land(mut s: Screen, mut cmds: ui.Cmds<In>) {
 /// Shows the page again, as another minute or another theme wants.
 pub fn Screen.again(mut s: Screen, mut cmds: ui.Cmds<In>) {
     let .Some(page) = s.page else { return }
-    let all_columns: Vec<board.MoveColumn> = [board.MoveColumn { id: c.value.id.text(), title: c.value.name.clone(), done: c.value.role == .Done, hidden: c.value.hidden } for c in page.board.columns]
-    s.board.around = board.Around { columns: all_columns, boards: [one.clone() for one in s.boards if one.0 != page.board.id.text()], apps: s.apps() }
+    let all_columns: Vec<board.MoveColumn> = [board.MoveColumn { id: c.value.id.text(), title: c.value.name.clone(), done: c.value.role == .Done } for c in page.board.columns]
+    let done_column: Option<str> = if page.board.column_for(.Done) is .Some(i) { .Some(page.board.columns[i].value.id.text()) } else { .None }
+    s.board.around = board.Around { columns: all_columns, done_column, boards: [one.clone() for one in s.boards if one.0 != page.board.id.text()], apps: s.apps() }
     s.board.scale = s.site.theme.scaled(1.0)
     s.board.tint = s.site.look.status_colors
     s.board.loud = s.site.look.loud_working_cards
     s.board.moments = s.site.theme.traits.moments
-    s.board.sees_off(if s.board.moments && !s.site.shows_done { [row.id.text() for row in page.cards if role_of(page, row) is .Done] } else { [] })
+    s.board.sees_off(if s.board.moments { [row.id.text() for row in page.cards if is_hidden_done(page, row, s.site)] } else { [] })
     s.board.show(board.narrowed(s.with_settling(page, s.site), s.filter))
     fill_next(mut s.next, page, s.inbox, s.is_syncing(), s.site)
     // Its column may be gone, or hidden.
