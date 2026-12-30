@@ -721,9 +721,21 @@ at_once do
   if file == "slow.yml"
     keep, cones, gave = %w[keep cones gave].map { |name| steps.find { |one| one["id"] == name } }
     at = ->(one) { steps.index(one) }
-    watch = ->(one) { one["run"].lines.map(&:strip) & ['scripts/ci-gives-way.sh $$ "$CLAWBAN_CHECK_GIVES_WAY" </dev/null >/dev/null 2>&1 &'] }
-    ok("  keeping and the cones watch for a run that waits for a runner, with a token, beside their first program, and end when one does",
-       keep && cones && [keep, cones].all? { |one| watch[one].size == 1 && one["env"]["GH_TOKEN"] == "${{ github.token }}" && one["run"].lines.index { |line| line.include?("ci-gives-way.sh") } == one["run"].lines.index { |line| line.include?("exec scripts/ci-bundle.sh") } - 1 }, [keep, cones])
+    ok("  the cones watch for a run that waits for a runner, with a token, beside their first program, and end when one does",
+       cones && cones["run"].lines.map(&:strip).last(2) == ['scripts/ci-gives-way.sh $$ "$CLAWBAN_CHECK_GIVES_WAY" </dev/null >/dev/null 2>&1 &', "exec scripts/ci-bundle.sh --cones"] &&
+       cones["env"]["GH_TOKEN"] == "${{ github.token }}", cones)
+    # All of it: one that is overdue has its turn, which ends after 50 minutes, before the step's own limit, and each other gives way as the cones do.
+    ok("  and so does keeping, but for a fill that is overdue: that gives way to no one, for 50 minutes at most",
+       keep && keep["env"]["GH_TOKEN"] == "${{ github.token }}" && keep["timeout-minutes"] > 50 && keep["run"].lines.map(&:strip) == [
+         'file="$CLAWBAN_CHECK_GIVES_WAY"',
+         'if [ "$HOW" = --keep ] && why="$(scripts/ci-turn.sh)"; then',
+         'echo "Keeping has its turn, and gives way to nobody for 50 minutes: $why"',
+         "unset CLAWBAN_CHECK_GIVES_WAY",
+         'scripts/ci-gives-way.sh --after 3000 $$ "$file" </dev/null >/dev/null 2>&1 &',
+         "else",
+         'scripts/ci-gives-way.sh $$ "$file" </dev/null >/dev/null 2>&1 &',
+         "fi",
+         'exec scripts/ci-bundle.sh "$HOW"'], keep)
     ok("  main's database is kept first, or a PR's check of this tree taken, in a step that gives way to any check, then the cones alone, and the slow steps begin from nothing after them, only when neither gave way",
        keep && keep["run"].lines.last.strip == 'exec scripts/ci-bundle.sh "$HOW"' && keep["if"] == "needs.whether.outputs.keep != ''" && keep["env"]["HOW"] == "${{ needs.whether.outputs.keep == 'yes' && '--keep' || '--adopt' }}" &&
        cones && cones["run"].lines.last.strip == "exec scripts/ci-bundle.sh --cones" && cones["run"].include?('[ -s "$FOLDER/keep-gave-way" ]') && gave && gave["if"].start_with?("always()") &&
