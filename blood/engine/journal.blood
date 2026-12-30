@@ -11,7 +11,35 @@ fn Owner.needs_you(o: Owner) -> data.NeedsYouPage needs { Rules } {
 priv fn Owner.paused_now(o: Owner) -> Vec<data.BridgeRow> needs { Rules } {
     let rows: Vec<data.BridgeRow> = if data.MissionRules.page(o.boards.value, o.settings.value, .Bridge, o.seen) is .Some(.Bridge(rows)) { rows.clone() } else { [] }
     for row in o.left_plans() { rows.push(row.clone()) }
+    for row in o.seat_asks() { rows.push(row.clone()) }
     rows
+}
+
+/// The coordinators (mission mates, captains, minions) on open boards waiting on user input in their own chat.
+fn Owner.seat_asks(o: Owner) -> Vec<data.BridgeRow> {
+    let out: Vec<data.BridgeRow> = []
+    for kept in o.boards.value.boards {
+        let board: view data.Board = kept.value
+        if board.completed_at.is_some() { continue }
+        for (seat, who) in o.boards.value.seats_on(board.id) {
+            let last: crew.Found = found_of(o.found, who.thread_id)
+            if !last.needs_user { continue }
+            let requests: Vec<data.Request> = [r.clone() for r in last.requests if !o.hides(who.thread_id, r.id)]
+            // Every request this thread was waiting on was just answered: hide it until T3 catches up.
+            if !last.requests.is_empty() && requests.is_empty() { continue }
+            let title: str = match seat {
+                .Captain => "Captain"
+                .Minion => "Minion"
+                .MissionMate(id) => if o.boards.value.mission(board.id, id) is .Some(m) { m.title.clone() } else { "Mission" }
+            }
+            let says: Option<str> = if !requests.is_empty() { .Some(requests[0].over()) } else { last.waiting_request.clone() }
+            out.push(data.BridgeRow {
+                blocking: true, board: board.id, board_name: board.name.clone(), since: last.waiting_since
+                what: .Seat { seat, title, thread: who.thread_id.clone(), runtime: who.runs_in(), says, requests: [] }
+            })
+        }
+    }
+    out
 }
 
 /// The plans that a review blocked and that nobody mends. A mission with a question isn't among them, as that comes first. The engine looks
@@ -73,6 +101,7 @@ fn Owner.asked_pulls(o: Owner) -> Vec<data.SeenPull> {
 fn Owner.tell_waits(mut o: Owner) needs { Rules } {
     // How a mate is and what is on its way to them aren't in the boards, so no revision says that they changed.
     let left: Vec<data.BridgeRow> = o.left_plans()
+    for row in o.seat_asks() { left.push(row.clone()) }
     if o.left != left {
         o.left = left
         o.revision += 1
@@ -145,22 +174,26 @@ priv fn Owner.mends(mut o: Owner) needs { Saves } {
     o.diary.torn = still
 }
 
-/// Adds the rows for what `next` has and the boards don't, before the boards are saved: `next` gets the number of the last one, and a row
-/// after that never counts. The user's own work doesn't wait for a journal that can't be written.
-fn Owner.writes_rows(mut o: Owner, mut next: data.Workspace, at: base.Moment) -> Vec<data.JournalEntry> needs { Saves } {
+/// Prepares the journal rows for what `next` has and the boards don't, staging them for the same single-commit save
+/// as the boards (`Keeper.save_with_workflows`) so zero phantom journal rows can exist on a failed/cut save.
+fn Owner.stage_rows(mut o: Owner, mut next: data.Workspace, at: base.Moment) -> Vec<data.JournalEntry> {
     let rows: Vec<data.JournalEntry> = []
     for one in learned(o.boards.value, next, o.redactor) { rows.push(o.diary.journal.add(at, one.board, one.kind, one.evidence, one.by, redact.clean_text(one.text, o.redactor), o.redactor, one.ephemeral)) }
     if rows.is_empty() { return rows }
-    let whole: Vec<data.JournalEntry> = rows.filter({ row => !o.diary.torn.contains(row.board) })
-    if !whole.is_empty() && (try Keeper.add_rows(o.home, whole)).is_err() { for row in whole { if !o.diary.torn.contains(row.board) { o.diary.torn.push(row.board) } } }
+    next.last_seq = .Some(o.diary.journal.last())
+    rows
+}
+
+/// Records journal write failure (e.g. non-atomic test layer) and retries any torn boards once boards are saved.
+fn Owner.after_rows_saved(mut o: Owner, rows: Vec<data.JournalEntry>, journal_failed: bool, at: base.Moment) needs { Saves } {
+    if journal_failed {
+        for row in rows { if !o.diary.torn.contains(row.board) { o.diary.torn.push(row.board) } }
+    }
     o.mends()
-    // Not by `failed`, which also sets the time of what was seen: this is in the middle of a save.
     if !o.diary.torn.is_empty() && !o.undone.any({ t => t.text == NOT_WRITTEN && at.since(t.since).ms <= SAID_FOR.ms }) {
         o.undone.push(data.Trouble { since: at, text: NOT_WRITTEN.clone() })
         o.tell([.Health])
     }
-    next.last_seq = .Some(o.diary.journal.last())
-    rows
 }
 
 /// The boards weren't saved, so nothing of it happened.

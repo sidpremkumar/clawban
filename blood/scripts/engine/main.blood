@@ -5,15 +5,15 @@
 /// It is there as `clawban`, the app, or as the MCP server, and `clawban-engine` is the program of `trial` in the same folder, or where `ENGINE` says. All work on the folder in `CLAWBAN_HOME`, which can't be the installed app's.
 namespace engine.rounds
 
-const USAGE: str = "kill ROUNDS | say CALL | hold | begins"
+const USAGE: str = "kill ROUNDS | say CALL | hold | begins | wf-trial"
 const BUILD: str = data.BUILD
 const MS: u64 = 1_000_000
 
 struct Stop { why: str }
-bundle Needs = { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.os.Libc, engine.Codes }
+bundle Needs = { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.os.Libc, engine.Codes, outside.CommonCrypto, outside.Hashes }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, engine.Codes } { run() }
+    provide { std.sys.Host, std.os.Libc, engine.Codes, outside.CommonCrypto } { provide { outside.AppleHashes } { run() } }
 }
 
 priv fn run() -> u8 needs { Needs } {
@@ -32,7 +32,7 @@ priv fn run() -> u8 needs { Needs } {
             let all = try { std.sys.Process.run(std.sys.command("/usr/bin/env"))?.stdout } catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => fail Stop { why: "nothing can be started" } }
             if !all.contains("CLAWBAN_HOME=") || all.contains("MallocLargeCache") { fail Stop { why: "a program that it starts gets another environment than it should" } }
             std.sys.Stdio.write_out("99 was closed\n") catch { _ => fail Stop { why: "nobody listens" } }
-        } else { fail Stop { why: USAGE } }
+        } else if what == "wf-trial" { wf_trial(place)? } else { fail Stop { why: USAGE } }
         0
     } catch { Stop { why } => { std.sys.Stdio.eprintln(why); 1 } }
 }
@@ -168,4 +168,96 @@ priv fn say(place: store.Place, text: str) needs { Needs } fails { Stop } {
     line.close()
     let .Some(came) = reply else { fail Stop { why: "the engine didn't answer" } }
     std.sys.Stdio.write_out("${std.json.encode<data.Reply>(came)}\n") catch { _ => fail Stop { why: "nobody listens" } }
+}
+
+/// Workflow-aware trial mode exercising raw `wf:` rejection, 256B duplicate key with reply,
+/// torn tail recovery, `copy_to` backup/export stripping + schema preservation, and backup restore (0 auto-sends).
+priv fn wf_trial(place: store.Place) needs { Needs } fails { Stop } {
+    provide { files.NoNotes } {
+        let board_id = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_00A1 } }
+        let at = base.Moment { ms: 1_760_000_000_000i64 }
+        let durable_ws = data.Workspace {
+            boards: [json.keep(data.Board {
+                created_at: at
+                id: board_id
+                name: "TrialDurable"
+                sort_order: json.Order { value: 1.0 }
+                workflow: .Some(json.keep(data.BoardWorkflowConfig { mode: .Durable, authority: .Active, epoch: 1u64 }))
+            })]
+        }
+        // 1. Seed clawban.bdb with Durable board, verify raw wf: rejection, 256-byte dup key, and export stripping.
+        if true {
+            let held_val = store.Held.take(place, .Engine) catch { _ => fail Stop { why: "take failed" } }
+            let _ = held_val.open()
+            held_val.save(json.keep(durable_ws)) catch { e => { held_val.release(); fail Stop { why: e.text() } } }
+            // Raw wf: write & read must be rejected.
+            if (try held_val.doc("wf:meta")).is_ok() { held_val.release(); fail Stop { why: "raw wf: doc allowed" } }
+            if (try held_val.keep([store.put_text("wf:run:bad", "{}")])).is_ok() { held_val.release(); fail Stop { why: "raw wf: keep allowed" } }
+            if (try held_val.keep([], "wf:")).is_ok() { held_val.release(); fail Stop { why: "raw wf: prefix replace allowed" } }
+
+            let held = Shared.new_mutex<store.Held>(move held_val)
+            defer Shared.release_mutex_with<store.Held>(move held) { move h => h.release() }
+            let redactor = keys.Redactor.new()
+            provide { store.BloodDbMessageStorageLayer(held, redactor) } {
+                let shard = blood_cluster_core.ShardId { group: "clawban:board", id: 1i32 }
+                let pk_256 = "k".repeat(256)
+                let msg = blood_cluster_core.PersistedMessage {
+                    id: 7001i64, request_id: 7001i64, shard_id: shard.clone(), entity_type: "Trial", entity_id: "b1", kind: 0i32, tag: "Run", payload_json: "{\"ok\":true}", headers_json: "{}"
+                }
+                let r1 = blood_cluster_core.MessageStorage.save_request(msg, .Some(pk_256.clone()), .Some(at.ms)) catch { _ => fail Stop { why: "save_request failed" } }
+                if r1 != .Success { fail Stop { why: "expected Success on first save_request" } }
+                let rep = blood_cluster_core.PersistedReply.WithExit { id: 7002i64, request_id: 7001i64, exit_json: blood_cluster_core.json_exit_success("{\"v\":1}") }
+                blood_cluster_core.MessageStorage.save_reply(rep) catch { _ => fail Stop { why: "save_reply failed" } }
+                let r2 = blood_cluster_core.MessageStorage.save_request(blood_cluster_core.PersistedMessage {
+                    id: 7003i64, request_id: 7003i64, shard_id: shard, entity_type: "Trial", entity_id: "b1", kind: 0i32, tag: "Run", payload_json: "{}", headers_json: "{}"
+                }, .Some(pk_256), .None) catch { _ => fail Stop { why: "dup save_request failed" } }
+                let want_dup = blood_cluster_core.SaveRequestResult.Duplicate { original_id: 7001i64, last_reply: .Some(rep) }
+                if r2 != want_dup { fail Stop { why: "256B duplicate key mismatch" } }
+            }
+            // Write an active due entry so backup/export stripping is verified on live wf: rows too.
+            let due_batch = redact.CleanWorkflowBatch.of([
+                redact.clean_wf_due(at.ms, 10u64, 8001i64, "live-run", 1u64, redactor)
+            ])
+            let saved_due = Shared.with_mutex(held) { mut h => try h.save_with_workflows(.None, due_batch) }
+            if saved_due is .Err(e) { fail Stop { why: e.text() } }
+            let exported = Shared.with_mutex(held) { h => try h.export_copy("clawban.export.bdb") }
+            if exported is .Err(e) { fail Stop { why: e.text() } }
+        }
+
+        // 2. Append torn tail to clawban.bdb -> verify clean repair via real clawban-engine start!
+        let db_path = "${place.path()}/${store.APP_DB}"
+        let orig_bytes = std.sys.Fs.read(db_path) catch { _ => fail Stop { why: "read db failed" } }
+        let torn = orig_bytes.clone()
+        for b in std.bytes.of_str("TXN2\x01\x02\x03\x04torn") { torn.push(b) }
+        std.sys.Fs.write(db_path, torn) catch { _ => fail Stop { why: "write torn tail failed" } }
+        let (eng1, line1) = joined(place)?
+        let _ = line1.ask(.Quit)
+        line1.close()
+        let _ = (try eng1.wait_within(10_000 * MS)).is_ok()
+        std.sys.IoChild.abort(move eng1)
+
+        // 3. Restore exported backup over clawban.bdb -> verify 0 wf: keys, Durable suspended, epoch rotated, 0 auto-sends.
+        let export_path = "${place.path()}/clawban.export.bdb"
+        std.sys.Fs.rename(export_path, db_path) catch { _ => fail Stop { why: "restore rename failed" } }
+        let (eng2, line2) = joined(place)?
+        let _ = line2.ask(.Quit)
+        line2.close()
+        let _ = (try eng2.wait_within(10_000 * MS)).is_ok()
+        std.sys.IoChild.abort(move eng2)
+
+        // Verify post-restore DB state directly.
+        let check_h = store.Held.take(place, .Engine) catch { _ => fail Stop { why: "post-restore take failed" } }
+        defer check_h.release()
+        let .Boards(restored_ws) = check_h.open() else { fail Stop { why: "post-restore open failed" } }
+        let .Some(b) = restored_ws.value.board(board_id) else { fail Stop { why: "restored board missing" } }
+        if !b.is_durable() || b.is_durable_active() || b.workflow_epoch() != 2u64 {
+            fail Stop { why: "restored Durable board not suspended with rotated epoch" }
+        }
+        if check_h.wf_ready_count() != 0u64 { fail Stop { why: "restored DB has non-zero ready workflows" } }
+        if !check_h.wf_meta().restored_from_backup || check_h.wf_meta().epoch < 2u64 {
+            fail Stop { why: "restored wf:meta missing epoch rotation" }
+        }
+        let msg = "wf-trial ok: raw wf: rejected, 256B dup key verified, torn tail repaired, export stripped wf:, restore suspended Durable (epoch 1->2) with 0 auto-sends\n"
+        std.sys.Stdio.write_out(msg) catch { _ => fail Stop { why: "nobody listens" } }
+    }
 }

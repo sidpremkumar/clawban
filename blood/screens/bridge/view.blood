@@ -142,6 +142,7 @@ fn Bridge.sort_of(s: Bridge, row: data.BridgeRow) -> str {
         .Continue { wave, stages, .. } => data.continues(wave, stages)
         .Approve { amendment, .. } => if amendment is .Some(seq) { "Approve Amendment #$seq" } else { "Approve the plan" }
         .SendBack { .. } => data.PLAN_BLOCKED
+        .Seat { .. } => screens.sent.sort_of(row.what)
         .Rerun { checks, .. } => if checks.len() == 1 { "${checks[0].label()} timed out" } else { "Closing checks timed out" }
         .Review { .. } => "Review the pull request"
     }

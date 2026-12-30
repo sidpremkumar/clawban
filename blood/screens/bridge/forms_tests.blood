@@ -378,3 +378,15 @@ test "a mission plan approval in Bridge shows the shared synthesized plan graph 
     let fb = r.a.s.pages.web()
     assert fb.len() == 1 && r.a.s.pages.web_html(fb[0].slot).contains("clawban.diagram")
 }
+
+test "a mission mate's prompt on the Bridge answers inline via Agent.Answer and opens its mission" {
+    let req: data.Request = data.Request { id: "r-mate", kind: .Question, text: "Which PRs should I approve?", choices: [data.InboxOption { label: "All 5" }, data.InboxOption { label: "Only DDL" }] }
+    let r = rig([waits(1, true, 3, .Seat {
+        seat: .MissionMate(id(20)), title: "Intelligence V1", thread: base.TextId { text: "mm-1" }, says: .Some("Which PRs should I approve?"), requests: [req]
+    })], 1000.0)
+    assert r.says().contains("Intelligence V1") && r.says().contains("Which PRs should I approve?") && r.says().contains("All 5")
+    r.click(r.option("r-mate", 0))
+    assert r.sent() == [.Agent(.Answer { thread: base.TextId { text: "mm-1" }, request: "r-mate", picked: ["All 5"], text: .None })]
+    r.click(r.button("main"))
+    assert r.a.s.outs.view_of().any({ one => one is .Show(.Mission { board, mission }) && board == id(1) && mission == id(20) })
+}

@@ -1,141 +1,22 @@
-/// What GitHub gives about the files of a pull request, as rows: the lines of a diff, and the files in their folders.
+/// What GitHub gives about the files of a pull request, as rows: the lines of a diff (parsed via `kit.code` / Blood's `diff`),
+/// and the files in their folders.
 namespace screens.review
 
-/// A line of a diff, without its `+`, `-` or space. `shown` holds precomputed display text only when `text` exceeds `LINE_MOST`.
-@derive(Eq) struct DiffLine { kind: LineKind, text: str, shown: str = "" }
-
-/// The display text for this line: precomputed truncated text for huge lines, otherwise `text`.
-fn DiffLine.display(l: DiffLine) -> str { if l.shown.is_empty() { l.text.clone() } else { l.shown.clone() } }
-
-@derive(Copy, Eq) enum LineKind {
-    /// `@@ -1,4 +1,5 @@`
-    Part
-    Same { old: u32, new: u32 }
-    Added { new: u32 }
-    Removed { old: u32 }
-    /// `\ No newline at end of file`
-    Note
-}
-
 /// The side and the number that somebody means who writes about this line. Nobody writes about a part's heading or a note.
-fn DiffLine.place(l: DiffLine) -> Option<(data.DiffSide, u32)> {
+fn place_of(l: kit.code.DiffLine) -> Option<(data.DiffSide, u32)> {
     match l.kind { .Removed { old } => .Some((.Left, old)), .Added { new } => .Some((.Right, new)), .Same { new, .. } => .Some((.Right, new)), .Part | .Note => .None }
 }
 
-/// Parses a GitHub unified diff patch in a single pass over byte offsets (no full-patch clone or intermediate `split` vectors),
-/// and precomputes display truncation for very long lines once at parse time rather than on every draw frame.
-fn lines_of(patch: str) -> Vec<DiffLine> {
-    if patch.is_empty() { return [] }
-    let end_all: u64 = if patch.ends_with("\n") { patch.len() - 1 } else { patch.len() }
-    let out: Vec<DiffLine> = []
-    let (old, new): (u32, u32) = (0, 0)
-    let has_long: bool = false
-    let pos: u64 = 0
-    loop {
-        let nl: Option<u64> = try patch.find_from("\n", pos)
-        let stop: u64 = if nl is .Some(at) && at < end_all { at } else { end_all }
-        let line = patch[pos..stop]
-        if line.starts_with("@@") {
-            if starts_of(line) is .Some(at) { old = at.0; new = at.1 }
-            let text = line.clone()
-            if text.len() > LINE_MOST { has_long = true }
-            out.push(DiffLine { kind: .Part, text })
-        } else if line.starts_with("+") {
-            let text = line[1..].clone()
-            if text.len() > LINE_MOST { has_long = true }
-            out.push(DiffLine { kind: .Added { new }, text })
-            new = new.saturating_add(1)
-        } else if line.starts_with("-") {
-            let text = line[1..].clone()
-            if text.len() > LINE_MOST { has_long = true }
-            out.push(DiffLine { kind: .Removed { old }, text })
-            old = old.saturating_add(1)
-        } else if line.starts_with("\\") {
-            let text = line.clone()
-            if text.len() > LINE_MOST { has_long = true }
-            out.push(DiffLine { kind: .Note, text })
-        } else if !line.is_empty() || !out.is_empty() {
-            let text = if line.starts_with(" ") { line[1..].clone() } else { line.clone() }
-            if text.len() > LINE_MOST { has_long = true }
-            out.push(DiffLine { kind: .Same { old, new }, text })
-            old = old.saturating_add(1)
-            new = new.saturating_add(1)
-        }
-        if stop >= end_all { break }
-        pos = stop + 1
-    }
-    if has_long { precompute_shown(mut out) }
-    out
-}
-
-/// The most letters of a line that are drawn. What a tool wrote may have a hundred thousand in one, which takes over a second to measure at
-/// each layout. Picking and copying go by the whole line.
-priv const LINE_MOST: u64 = 1_000
+/// Parses a GitHub unified diff patch via Blood's `diff.patch_rows` (`kit.code.parse_patch`).
+fn lines_of(patch: str) -> Vec<kit.code.DiffLine> { kit.code.parse_patch(patch) }
 
 /// The first `most` letters, and how many more there are.
-fn beginning(text: str, most: u64) -> str {
-    let at = base.end_of_letters(text, most)
-    if at >= text.len() { text.clone() } else { "${text[..at]}… and ${kit.counted(text[at..].char_count(), "more letter")}" }
-}
-
-/// Precomputes `shown` for lines exceeding `LINE_MOST` bytes, checking paired hunk lines once at parse time.
-priv fn precompute_shown(mut all: Vec<DiffLine>) {
-    let i: u64 = 0
-    while i < all.len() {
-        if all[i].text.len() <= LINE_MOST { i += 1; continue }
-        let text = beginning(all[i].text, LINE_MOST)
-        if text != all[i].text {
-            if (all[i].kind is .Removed { .. } | .Added { .. }) && other_of(all, i) is .Some(k) {
-                let end = base.end_of_letters(all[i].text, LINE_MOST)
-                if all[k].text.starts_with(all[i].text[..end]) { text.push(". The change is further along") }
-            }
-            all[i].shown = text
-        }
-        i += 1
-    }
-}
+fn beginning(text: str, most: u64) -> str { kit.code.beginning(text, most) }
 
 /// A line as it is drawn. O(1): returns the precomputed display text from `lines_of`.
-fn shown_line(all: Vec<DiffLine>, at: u64) -> DiffLine {
-    let line: view DiffLine = all[at]
-    DiffLine { kind: line.kind, text: line.display() }
-}
-
-/// The added line that takes the place of a removed one, or the other way round: they stand in the same order.
-priv fn other_of(all: Vec<DiffLine>, at: u64) -> Option<u64> {
-    let (from, removed, added): (u64, Vec<u64>, Vec<u64>) = (at, [], [])
-    while from > 0 && !(all[from - 1].kind is .Same { .. } | .Part) { from -= 1 }
-    for i in from..all.len() { match all[i].kind { .Removed { .. } => removed.push(i), .Added { .. } => added.push(i), .Note => (), _ => break } }
-    let (mine, others) = if all[at].kind is .Removed { .. } { (removed, added) } else { (added, removed) }
-    let k = mine.view_of().find_index({ i => i == at })?
-    if k < others.len() { .Some(others[k]) } else { .None }
-}
-
-/// Parses unsigned decimal digits starting at `from`, stopping at the first non-digit byte.
-priv fn parse_u32_at(head: str, from: u64) -> Option<(u32, u64)> {
-    let n: u64 = 0
-    let i: u64 = from
-    while i < head.len() {
-        let b = head.byte(i)
-        if b < '0' || b > '9' { break }
-        n = n * 10 + (b - '0').to_u64()
-        if n > std.u32.MAX.to_u64() { return .None }
-        i += 1
-    }
-    if i == from { .None } else { .Some((n.to_u32(), i)) }
-}
-
-/// The first old and the first new line of `@@ -12,4 +14,6 @@`, parsed without allocating `split` vectors.
-priv fn starts_of(head: str) -> Option<(u32, u32)> {
-    let sp1: u64 = (try head.find(" ")).ok()?
-    let minus: u64 = sp1 + 1
-    if minus >= head.len() || head.byte(minus) != '-' { return .None }
-    let (old, after_old) = parse_u32_at(head, minus + 1)?
-    let sp2: u64 = (try head.find_from(" ", after_old)).ok()?
-    let plus: u64 = sp2 + 1
-    if plus >= head.len() || head.byte(plus) != '+' { return .None }
-    let (new, _) = parse_u32_at(head, plus + 1)?
-    .Some((old, new))
+fn shown_line(all: Vec<kit.code.DiffLine>, at: u64) -> kit.code.DiffLine {
+    let line: view kit.code.DiffLine = all[at]
+    kit.code.DiffLine { kind: line.kind, text: line.display() }
 }
 
 /// A row of the files: a folder, or the file at `file` in the page's list.

@@ -913,6 +913,32 @@ test "what_to_test scopes mission acceptance criteria to cards and Continue wave
     assert cont_checks.len() == 1 && cont_checks[0].text.contains("AC-2") && !cont_checks[0].text.contains("AC-1")
 }
 
+test "a mission mate or captain prompt shows on Home, answers inline via Agent.Answer, and navigates to its chat" {
+    let (a, f) = (triage(), samples.flow())
+    let mid: base.Id<base.of.Mission> = samples.id(0xE3)
+    let bid: base.Id<base.of.Board> = samples.beds_board()
+    let req: data.Request = data.Request { id: "r-mate", kind: .Question, text: "Which green PRs should I approve?", choices: [data.InboxOption { label: "All 5 PRs" }, data.InboxOption { label: "Only DDL" }] }
+    let mate_item: data.ActionItem = data.ActionItem {
+        id: data.ActionId { subject: "seat:mission:${mid.text()}", generation: "r-mate" }, verb: .Unblock, board_id: .Some(bid), board_name: "Analytics v0"
+        subject_id: mid.text(), blocking: true, waiting_since: .Some(NOW)
+        what: .Seat { seat: .MissionMate(mid), title: "Intelligence V1", thread: base.TextId { text: "mm-1" }, says: .Some("Which green PRs should I approve?"), requests: [req] }
+    }
+    let cap_item: data.ActionItem = data.ActionItem {
+        id: data.ActionId { subject: "seat:captain:${bid.text()}", generation: "r-cap" }, verb: .Unblock, board_id: .Some(bid), board_name: "Analytics v0"
+        subject_id: bid.text(), blocking: true, waiting_since: .Some(NOW)
+        what: .Seat { seat: .Captain, title: "Captain", thread: base.TextId { text: "cap-1" }, says: .Some("Ship beta?"), requests: [data.Request { id: "r-cap", kind: .Question, text: "Ship beta?", choices: [data.InboxOption { label: "Yes" }] }] }
+    }
+    f.needs = data.NeedsYouPage.of([mate_item.clone(), cap_item.clone()], NOW)
+    a.gets(f)
+    let words = a.says()
+    assert words.contains("Intelligence V1") && words.contains("Which green PRs should I approve?") && words.contains("All 5 PRs")
+    let key = key_of(mate_item)
+    let told = sent(a.does(.Form { key, ask: "r-mate", what: .Pick { ix: 0 } }))
+    assert told == [.Agent(.Answer { thread: base.TextId { text: "mm-1" }, request: "r-mate", picked: ["All 5 PRs"], text: .None })]
+    assert place_of(mate_item) == .Mission { board: bid, mission: mid }
+    assert place_of(cap_item) == .Seat { board: bid, seat: .Captain }
+}
+
 test "unlinked PR reviews and review-board PRs never offer Boot & Try in Workshop on Home, while PRs on a repo board or linked card do" {
     let a = triage()
     let pr_url = "https://github.com/acme/garden/pull/38"

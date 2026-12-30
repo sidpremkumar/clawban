@@ -220,6 +220,12 @@ pub fn Scroll.measured<Msg>(mut s: Scroll, w: ui.Scene<Msg>, id: ui.Id) -> bool 
     let box_ = laid.target[node.to_u64()]
     let was = s.view()
     let changed = s.sized(if s.way is .Down { box_.h } else { box_.w })
+    let cross = if s.way is .Down { box_.w } else { box_.h }
+    if cross > 0.0 {
+        let prev = s.across
+        s.across = cross
+        if s.tracks_cross && std.f32.abs(cross - prev) > 1.0 { changed = true }
+    }
     match s.way {
         .Down => if s.list.measured(w.slab.v.decl, laid, rows) { changed = true }
         .Across => if s.measured_across(w.slab.v.decl, laid, rows.to_u64()) { changed = true }

@@ -572,6 +572,7 @@ fn Phone.heed(mut p: Phone) {
                 p.go(place, board, .Some(id))
             }
             .Show(.Mission { board, mission }) => p.go(.Captain, .Some(board), .None, .Some(mission))
+            .Show(.Seat { board, seat }) => p.go(.Captain, .Some(board), .None, if seat is .MissionMate(mission) { .Some(mission) } else { .None })
             .Show(.Page { url }) | .Show(.Pull { url }) => p.link(url)
             .Say { text } => p.says.push(text.clone())
             .Keep | .Show(.Thread { .. } | .Link { .. }) => {}

@@ -118,6 +118,11 @@ pub fn key_of(row: data.BridgeRow) -> str {
         .Continue { mission, wave, .. } => "continue-${mission.text()}-$wave"
         .Approve { mission, revision, amendment, .. } => "approve-${mission.text()}-$revision-${amendment ?? 0}"
         .SendBack { mission, revision, .. } => "blocked-${mission.text()}-$revision"
+        .Seat { seat, thread, .. } => match seat {
+            .Captain => "seat-captain-${thread.text}"
+            .Minion => "seat-minion-${thread.text}"
+            .MissionMate(mission) => "seat-mission-${mission.text()}-${thread.text}"
+        }
         .Rerun { mission, round, .. } => "rerun-${mission.text()}-$round"
         .Review { url, .. } => "review-$url"
     }
@@ -345,6 +350,7 @@ fn place_of(row: data.BridgeRow) -> screens.sent.Place {
         .Card { row: card, .. } => if card.needs == .Some(.Answer) { .App { card: card.id, is_rex: card.runtime == .Some(.Rex) } } else if card.can_chat { .Chat(card.id) } else { .Card(card.id) }
         .Inbox(item) => .Inbox { board: row.board, item: item.id.clone() }
         .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } => .Mission { board: row.board, mission }
+        .Seat { seat, .. } => match seat { .MissionMate(mission) => .Mission { board: row.board, mission }, _ => .Seat { board: row.board, seat } }
         .Review { url, .. } => .Pull { url: url.clone() }
     }
 }

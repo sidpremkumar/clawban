@@ -17,7 +17,13 @@ fn Owner.without_taken(o: Owner, chat: data.ChatPage) -> data.ChatPage {
 /// Lets go of those whose minute is over, also when the clock was set back, and has their threads looked at and their chats read again.
 fn Owner.bring_back(mut o: Owner, at: base.Moment) {
     for one in std.mem.replace(mut o.taken, []) {
-        if at.ms >= one.at.ms && at.since(one.at).ms < HIDDEN_FOR.ms { o.taken.push(one.clone()) } else { o.tell([.LookAtThread(one.thread.clone()), .Chat(one.thread.clone())]) }
+        if at.ms >= one.at.ms && at.since(one.at).ms < HIDDEN_FOR.ms { o.taken.push(one.clone()) } else {
+            o.tell([.LookAtThread(one.thread.clone()), .Chat(one.thread.clone())])
+            if seat_of(o.boards.value, one.thread) is .Some((board, _)) {
+                o.revision += 1
+                o.tell([.Board(board), .Boards])
+            }
+        }
     }
 }
 
@@ -56,13 +62,27 @@ const DIFFERS: base.Span = base.Span { ms: 60_000 }
 /// What a chat said of waiting requests, and what was known of them, when it was the reason for a look.
 struct Differs { said: Vec<data.Request>, known: Vec<data.Request>, at: base.Moment }
 
+/// The pending requests of a coordinator seat, excluding any just answered and hidden in `o.taken`.
+priv fn Owner.seat_requests(o: Owner, thread: base.TextId<base.of.Thread>) -> Vec<data.Request> {
+    for one in o.found {
+        if data.same_thread(one.thread, thread) { return [r.clone() for r in one.requests if !o.hides(thread, r.id)] }
+    }
+    []
+}
+
 /// Has a coordinator, or an agent of T3's on a card, looked at when its chat says something else of waiting requests than the last look at
 /// it. A look may change nothing, as with a request that only one of the two counts or a thread that can't be read, so the same is no
 /// reason again for a while, however often the chat is read.
 fn Owner.compare_chat(mut o: Owner, chat: data.ChatPage, at: base.Moment) {
     let (key, asks): (str, bool) = (data.thread_key(chat.thread.id), !chat.requests.is_empty())
     let known: Vec<data.Request> = o.requests.lookup(key) ?? []
-    let is_other: bool = o.found.any({ one => one.status.is_some() && one.needs_user != asks && data.same_thread(one.thread, chat.thread.id) })
+    let is_other: bool = false
+    for one in o.found {
+        if !one.status.is_some() || !data.same_thread(one.thread, chat.thread.id) { continue }
+        let seat_known: Vec<data.Request> = [r.clone() for r in one.requests if !o.hides(chat.thread.id, r.id)]
+        if known.is_empty() { known = seat_known.clone() }
+        if one.needs_user != asks || (asks && seat_known != chat.requests) { is_other = true }
+    }
     for c in o.boards.value.cards {
         let .Some(agent) = c.value.agent else { continue }
         if agent.value.runs_in() != .T3 || !data.same_thread(agent.value.thread_id, chat.thread.id) { continue }
@@ -85,14 +105,22 @@ fn Owner.with_requests(o: Owner, page: data.Page) -> data.Page {
         .Bridge(rows) => {
             let out: Vec<data.BridgeRow> = rows.clone()
             for i in 0..out.len() {
-                if out[i].what is .Card { row, .. } && row.thread is .Some(thread) { out[i].what = .Card { row: row.clone(), requests: o.requests.lookup(data.thread_key(thread)) ?? [] } }
+                match out[i].what {
+                    .Card { row, .. } => if row.thread is .Some(thread) { out[i].what = .Card { row: row.clone(), requests: o.requests.lookup(data.thread_key(thread)) ?? [] } }
+                    .Seat { seat, title, thread, runtime, says, .. } => out[i].what = .Seat { seat, title: title.clone(), thread: thread.clone(), runtime, says: says.clone(), requests: o.seat_requests(thread) }
+                    _ => {}
+                }
             }
             .Bridge(out)
         }
         .Own(.NeedsYou(all)) => {
             let own: data.NeedsYouPage = all.clone()
             for item in mut own.items {
-                if item.what is .Card { row, .. } && row.thread is .Some(thread) { item.what = .Card { row: row.clone(), requests: o.requests.lookup(data.thread_key(thread)) ?? [] } }
+                match item.what {
+                    .Card { row, .. } => if row.thread is .Some(thread) { item.what = .Card { row: row.clone(), requests: o.requests.lookup(data.thread_key(thread)) ?? [] } }
+                    .Seat { seat, title, thread, runtime, says, .. } => item.what = .Seat { seat, title: title.clone(), thread: thread.clone(), runtime, says: says.clone(), requests: o.seat_requests(thread) }
+                    _ => {}
+                }
             }
             .Own(.NeedsYou(own))
         }
