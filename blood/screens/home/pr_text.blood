@@ -134,44 +134,70 @@ pub fn Home.is_summarizing(s: Home, url: str) -> bool {
     s.sent.is_busy(summary_sent_key(url))
 }
 
-/// Lays out expanded PR descriptions and AI summaries once per `(key, text, width, zoom)`.
+/// Lays out Markdown documents (PR descriptions, AI summaries, Inbox details, agent messages) once per `(key, text, width, zoom)`.
 /// Called by `mac` before drawing; tests that don't call `prepare` still render cleanly via inline fallback.
 pub fn Home.prepare(mut s: Home, t: kit.Theme, measure: |str, ui.Font| -> f32) {
     let zoom = t.zoom.factor()
     let wide = std.num.max(s.desk_form_room(), DESC_MIN_WIDE)
-    let want: Vec<(str, str)> = []
-    if s.selected_item() is .Some(item) && s.pull_page_for(item) is .Some(pp) {
-        let pk = data.pull_key(pp.pull.url)
-        let cleaned = clean_pr_markdown(pp.text)
-        if !cleaned.is_empty() && (s.is_turned(desc_turn_key(pp.pull.url)) || preview_pr_description(cleaned).is_none()) {
-            want.push(("desc-$pk", cleaned))
+    let want: Vec<(str, str, f32)> = []
+    if s.selected_item() is .Some(item) {
+        let key = key_of(item)
+        if s.pull_page_for(item) is .Some(pp) {
+            let pk = data.pull_key(pp.pull.url)
+            let cleaned = clean_pr_markdown(pp.text)
+            if !cleaned.is_empty() && (s.is_turned(desc_turn_key(pp.pull.url)) || preview_pr_description(cleaned).is_none()) {
+                want.push(("desc-$pk", cleaned, wide))
+            }
+            if s.summary_of(pp.pull.url) is .Some(sum) && !sum.text.trim().is_empty() {
+                want.push(("sum-$pk", clean_pr_markdown(sum.text), std.num.max(wide - 22.0, DESC_MIN_WIDE)))
+            }
         }
-        if s.summary_of(pp.pull.url) is .Some(sum) && !sum.text.trim().is_empty() {
-            want.push(("sum-$pk", clean_pr_markdown(sum.text)))
+        if item.what is .Inbox { item: one, .. } {
+            let detail = one.extra_detail()
+            if !detail.is_empty() {
+                want.push(("inbox-detail-$key", detail, wide))
+            }
+        }
+        let msgs = s.agent_messages_for(item)
+        if !msgs.is_empty() {
+            let joined = std.text.join(msgs, "\n\n---\n\n")
+            want.push(("agent-msgs-$key", joined, wide))
         }
     }
     let next: Vec<LaidDoc> = []
-    for (key, text) in want {
-        if s.laid_docs.view_of().find_index({ d => d.key == key && d.text == text && d.wide == wide && d.zoom == zoom }) is .Some(i) {
+    for (key, text, doc_wide) in want {
+        if s.laid_docs.view_of().find_index({ d => d.key == key && d.text == text && d.wide == doc_wide && d.zoom == zoom }) is .Some(i) {
             if s.laid_docs.try_remove(i) is .Some(existing) { next.push(move existing) }
             continue
         }
-        let laid = kit.text.lay_message(kit.text.parse_blocks(text), wide, zoom, kit.text.LinkIndex {}, { words, font => s.sizes.of(words, font, measure) })
-        next.push(LaidDoc { key: key.clone(), text: text.clone(), wide, zoom, laid: move laid })
+        let laid = kit.text.lay_message(kit.text.parse_blocks(text), doc_wide, zoom, kit.text.LinkIndex {}, { words, font => s.sizes.of(words, font, measure) })
+        next.push(LaidDoc { key: key.clone(), text: text.clone(), wide: doc_wide, zoom, laid: move laid })
     }
     s.laid_docs = move next
 }
 
-priv fn link_at(links: [str], link: u32) -> str {
-    if link > 0 && link.to_u64() <= links.len() { links[link.to_u64() - 1].clone() } else { "" }
+/// Slides a wide code block inside a cached Markdown document on horizontal wheel input.
+fn Home.slide_doc(mut s: Home, cache_key: str, x: f32, y: f32, by: f32) {
+    if s.laid_docs.view_of().find_index({ d => d.key == cache_key }) is .Some(i) {
+        let _ = s.laid_docs[i].laid.slide(x, y, by)
+    }
 }
 
-priv fn hears_doc_click(l: kit.text.Laid, e: ui.InputEvent) -> ui.Reply<In> {
+/// Resolves a Markdown link in Home Overview to either an external web page or an in-app `clawban://` link.
+priv fn doc_link_place(url: str) -> Option<Place> {
+    if base.is_web(url) { .Some(.Page { url: url.clone() }) }
+    else if kit.text.AppLink.parse(url) is .Some(_) { .Some(.Link { url: url.clone() }) }
+    else { .None }
+}
+
+priv fn hears_doc_input(cache_key: str, l: kit.text.Laid, e: ui.InputEvent) -> ui.Reply<In> {
+    if kit.text.slide_wheel(e) is .Some(dx) {
+        return .Send(.SlideDoc { cache_key: cache_key.clone(), x: e.x, y: e.y, by: dx })
+    }
     if e.kind is .Down { button: .Left, .. } {
         let link = l.link_under(e.x, e.y)
-        if link > 0 {
-            let url = link_at(l.links, link)
-            if base.is_web(url) { return .Send(.Show(.Page { url })) }
+        if l.link_at(link) is .Some(url) && doc_link_place(url) is .Some(place) {
+            return .Send(.Show(place))
         }
     }
     .Pass
@@ -186,19 +212,15 @@ fn draw_markdown_doc(mut v: ui.View<In>, s: Home, key: str, cache_key: str, text
     } else {
         kit.text.lay_message(kit.text.parse_blocks(text), room, zoom, kit.text.LinkIndex {}, { words, font => v.measure_text(words, font) })
     }
-    let links: Vec<str> = laid.links.clone()
     v.col(key, ui.Box { w: .Fill }) { mut v =>
         laid.draw(
             kit.text.Paint { bands: [], top: 0.0, bottom: laid.h + 1.0 },
             t, room, mut v,
             { act => match act {
-                .Open { link } => {
-                    let url = link_at(links, link)
-                    if base.is_web(url) { In.Show(.Page { url }) } else { In.FocusQueue }
-                }
-                .CopyCode { .. } => In.FocusQueue
+                .Open { link } => if laid.link_at(link) is .Some(url) && doc_link_place(url) is .Some(place) { In.Show(place) } else { In.FocusQueue }
+                .CopyCode { pane } => if laid.code_at(pane) is .Some(code) && code != "" { In.CopyText { text: code } } else { In.FocusQueue }
             } },
-            { move e => hears_doc_click(laid, e) },
+            { move e => hears_doc_input(cache_key, laid, e) },
         )
     }
 }

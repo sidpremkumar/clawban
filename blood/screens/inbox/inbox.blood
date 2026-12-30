@@ -85,6 +85,8 @@ pub struct Inbox {
     settled: bool = false
     /// The item whose form was used last. Its line stays when it is scrolled out of sight, and with it the keyboard.
     used: str = ""
+    /// An inbox item asked to be revealed once items are loaded (scrolls to it and opens its full message).
+    pending_reveal: Option<base.TextId<base.of.InboxItem>> = .None
     tab: List
     tray: List
     /// By the items' keys, of every board.
@@ -139,6 +141,34 @@ pub fn Inbox.show(mut s: Inbox, board: Option<base.Id<base.of.Board>>) {
     s.tray.scroll.to(0.0)
     s.crew_shows()
     s.relist()
+}
+
+/// Scrolls to `item` in the board's Inbox tab and expands its full message once loaded (opening Resolved if already settled).
+pub fn Inbox.reveal(mut s: Inbox, item: base.TextId<base.of.InboxItem>) {
+    if item.text.is_empty() { return }
+    s.has_crew = false
+    s.pending_reveal = .Some(item.clone())
+    s.apply_reveal()
+}
+
+priv fn Inbox.apply_reveal(mut s: Inbox) {
+    if !s.has_items { return }
+    let .Some(target) = std.mem.replace(mut s.pending_reveal, .None) else { return }
+    let .Some(row_ix) = s.rows.view_of().find_index({ r => r.item.id == target }) else { return }
+    let row = s.rows[row_ix].clone()
+    if row.item.resolved_at.is_some() {
+        if !s.settled {
+            s.settled = true
+            s.relist()
+        }
+        if s.tab.lines.view_of().find_index({ l => l == .Settled { at: row_ix } }) is .Some(i) { s.tab.scroll.go_to(i) }
+        return
+    }
+    if has_more(row) {
+        let i = s.sent.typing(item_key(row), row.item.id.text)
+        s.sent.typed[i].more = true
+    }
+    if s.tab.lines.view_of().find_index({ l => l == .Item { at: row_ix } }) is .Some(i) { s.tab.scroll.go_to(i) }
 }
 
 /// The pages it needs now. The window reads them, and gives it each new one with `take`.
@@ -285,6 +315,7 @@ priv fn Inbox.relist(mut s: Inbox) {
     let over: Vec<str> = [it.key.clone() for it in s.sent.troubles if !s.is_elsewhere(it.key) && !s.has(it.key)]
     s.sent.troubles.retain({ it => !over.contains(it.key) })
     s.forget()
+    if s.has_items && s.pending_reveal.is_some() { s.apply_reveal() }
 }
 
 priv fn List.fill(mut l: List, move lines: Vec<Line>) {

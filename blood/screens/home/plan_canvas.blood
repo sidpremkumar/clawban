@@ -30,24 +30,40 @@ pub fn Home.selected_plan_board(s: Home) -> Option<base.Id<base.of.Board>> {
     .None
 }
 
-/// Synchronizes `s.pages` (`screens.page.Cards`) with the currently visible plan approval canvas(es).
+/// Key used in `s.pages` for an Inbox item's embedded HTML page (`InboxItem.html`), if non-empty.
+pub fn inbox_html_key(item: data.ActionItem) -> Option<str> {
+    if item.what is .Inbox { item: one, .. } && one.html is .Some(html) && !html.trim_view().is_empty() {
+        return .Some("inbox-html:${key_of(item)}")
+    }
+    .None
+}
+
+/// Synchronizes `s.pages` (`screens.page.Cards`) with the currently visible plan approval canvases and Inbox HTML pages.
 pub fn Home.sync_plan_pages(mut s: Home) {
-    let rows: Vec<data.MissionRow> = []
+    let wanted: Vec<screens.page.Wanted> = []
+    let sources: Vec<(str, screens.page.Got)> = []
     if !s.shows_going() {
         let items: Vec<data.ActionItem> = []
         if s.is_split() {
-            if s.selected_item() is .Some(item) && item.what.plan_mission_id().is_some() { items.push(item) }
+            if !s.shows_item_thread() && !s.shows_pr_diff() && s.selected_item() is .Some(item) { items.push(item) }
         } else {
             for key in s.need_keys() {
-                if s.item(key) is .Some(item) && item.what.plan_mission_id().is_some() { items.push(item) }
+                if s.item(key) is .Some(item) { items.push(item) }
             }
         }
         for item in items {
-            let .Some(mid) = item.what.plan_mission_id() else { continue }
-            if s.mission_of(mid) is .Some(mrow) { rows.push(mrow) }
+            if item.what.plan_mission_id() is .Some(mid) && s.mission_of(mid) is .Some(mrow) {
+                s.plan_pages.collect(mrow, mut wanted, mut sources)
+            } else if inbox_html_key(item) is .Some(hkey) && item.what is .Inbox { item: one, .. } && one.html is .Some(html) {
+                if !wanted.any({ w => w.key == hkey }) {
+                    wanted.push(screens.page.Wanted { key: hkey.clone(), kind: .Item, title: data.without_tag(one.summary) })
+                    sources.push((hkey, .Page(screens.page.Source.of_item(html))))
+                }
+            }
         }
     }
-    s.plan_pages.sync(mut s.pages, rows)
+    s.pages.shows(wanted)
+    screens.page.deliver(mut s.pages, sources)
 }
 
 /// Records a loaded `CanvasPage` and refreshes any waiting plan canvas frame on Home.

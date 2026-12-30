@@ -251,3 +251,12 @@ test "code that names a file and a line links to that place, only where the scre
     // The words of another link stay that link's.
     assert Inline.parse("[`app/gate.txt:7`](https://example.com)", LinkIndex { places: true }).links == ["https://example.com"]
 }
+
+test "Laid.link_at, Laid.code_at, and slide_wheel return shared lookup and horizontal scroll values" {
+    let laid = lay_message(parse_blocks("See [doc](https://example.com)\n```\nlet x = 1\n```"), 400.0, 1.0, LinkIndex {}, { s, _ => s.len().to_f32() * 7.0 })
+    assert laid.link_at(0) is .None && laid.link_at(1) == .Some("https://example.com") && laid.link_at(2) is .None
+    assert laid.code_at(0) is .None && laid.code_at(1) == .Some("let x = 1") && laid.code_at(9) is .None
+    let horiz = ui.InputEvent { kind: .Wheel { dx: 12.0, dy: 2.0, precise: true }, x: 0.0, y: 0.0, mods: ui.Mods {}, rect: ui.Rect.zero(), time_ns: 0 }
+    let vert = ui.InputEvent { kind: .Wheel { dx: 1.0, dy: 14.0, precise: true }, x: 0.0, y: 0.0, mods: ui.Mods {}, rect: ui.Rect.zero(), time_ns: 0 }
+    assert slide_wheel(horiz) == .Some(12.0) && slide_wheel(vert) is .None
+}

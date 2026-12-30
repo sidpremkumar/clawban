@@ -185,3 +185,18 @@ test "shared Waits resolution handles ResetLoop on stuck Waits.Inbox and skips u
     let plain_inbox = data.Waits.Inbox { item }
     assert stuck_of(plain_inbox).is_none() && acts_of(plain_inbox).is_empty() && command_of(.ResetLoop, plain_inbox).is_none()
 }
+
+test "shared place_of keeps card_id on Inbox, Seat on MissionMate, and Gate on Gate" {
+    let bid = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x4000, lo: 10 } }
+    let cid = base.Id<base.of.Card> { uuid: std.Uuid { hi: 0x4000, lo: 42 } }
+    let mid = base.Id<base.of.Mission> { uuid: std.Uuid { hi: 0x4000, lo: 99 } }
+    let now = base.Moment { ms: 1_800_000_000_000 }
+    let with_card = data.InboxItem { id: base.TextId { text: "ib-c" }, kind: .Decision, card_id: .Some(cid), created_at: now, summary: "Pick", detail: "Pick" }
+    let no_card = data.InboxItem { id: base.TextId { text: "ib-b" }, kind: .Decision, created_at: now, summary: "[Decision] Pick", detail: "More detail" }
+    assert with_card.extra_detail() == "" && no_card.extra_detail() == "More detail"
+    assert place_of(.Inbox { item: with_card }, bid) == .Inbox { board: bid, item: base.TextId { text: "ib-c" }, card: .Some(cid) }
+    assert place_of(.Inbox { item: no_card }, bid) == .Inbox { board: bid, item: base.TextId { text: "ib-b" }, card: .None }
+    assert place_of(.Seat { seat: .MissionMate(mid), title: "M", thread: base.TextId { text: "t-m" } }, bid) == .Seat { board: bid, seat: .MissionMate(mid) }
+    let gate = data.AttentionGate { board: bid, execution: "wf-1", kind: .TrialDecision, generation: "g1", target: "s1" }
+    assert place_of(.Gate { gate, title: "Gate", summary: "Go?" }, bid) == .Gate { board: bid }
+}
