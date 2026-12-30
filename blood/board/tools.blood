@@ -45,7 +45,20 @@ pub struct Tools {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Tool { Sidebar, Options, Review, Pulls, NewSession, NewMore, Captain, Inbox, Canvases, Yard, FindAgent }
+pub enum Tool { Sidebar, Options, Review, Pulls, MissionFilter, NewSession, NewMore, Captain, Inbox, Canvases, Yard, FindAgent }
+
+/// One mission offered in the board toolbar's mission filter dropdown.
+@derive(Eq) pub struct MissionChoice {
+    pub id: str
+    pub title: str
+    pub phase: str
+    pub cards: u64 = 0
+    pub done: u64 = 0
+    pub open: bool = true
+}
+
+/// Selected mission filter on the board toolbar.
+@derive(Eq, Show) pub enum MissionPick { All, Only { id: str }, None }
 
 @derive(Eq, Show)
 pub enum ToolOut {
@@ -69,11 +82,16 @@ pub struct Toolbar {
     pub tools: Option<Tools> = .None
     /// Something else has the board's place, so what is only for its cards isn't there.
     pub is_away: bool = false
+    /// Open missions on this board for the toolbar filter dropdown, and the active selection.
+    pub missions: Vec<MissionChoice> = []
+    pub mission_filter: MissionPick = .All
+    pub unassigned_cards: u64 = 0
     pub outs: Vec<ToolOut> = []
     filter: ui.TextField = ui.TextField {}
     /// Where the menus open.
     options: Pt = Pt {}
     more: Pt = Pt {}
+    mission_at: Pt = Pt {}
 }
 
 pub fn Toolbar.new(at: ui.Id) -> Toolbar { Toolbar { at } }
@@ -98,7 +116,7 @@ pub fn Toolbar.clear(mut b: Toolbar) { b.filter = ui.TextField {} }
 pub fn Toolbar.on(mut b: Toolbar, move what: ToolIn) {
     match move what {
         .Press { what: tool } => {
-            let at = match tool { .Options => b.options, .NewMore => b.more, _ => Pt {} }
+            let at = match tool { .Options => b.options, .NewMore => b.more, .MissionFilter => b.mission_at, _ => Pt {} }
             b.outs.push(.Pressed { what: tool, x: at.x, y: at.y })
         }
         .Filter { what: .Change { change } } => {
@@ -119,6 +137,7 @@ pub fn Toolbar.on(mut b: Toolbar, move what: ToolIn) {
 pub fn Toolbar.measured<Msg>(mut b: Toolbar, w: ui.Scene<Msg>) {
     if w.rect_of(b.at.child("options")) is .Some(r) { b.options = Pt { x: r.x, y: r.y + r.h } }
     if w.rect_of(b.at.child("new").child("more")) is .Some(r) { b.more = Pt { x: r.x, y: r.y + r.h } }
+    if w.rect_of(b.at.child("mission")) is .Some(r) { b.mission_at = Pt { x: r.x, y: r.y + r.h } }
 }
 
 /// Whether the filter finds a card: by its title, its issue or a label.
@@ -148,9 +167,10 @@ pub fn draw_toolbar(mut v: ui.View<ToolIn>, key: str, b: Toolbar, wide: f32, t: 
         }
         let find = kit.ButtonLook { tip: "Find an agent (⇧⌘K)" }
         let .Some(tools) = b.tools else { return kit.icon_button(mut v, "find", "Find Agent", "magnifyingglass", find, t, .Press { what: .FindAgent }) }
-        let has = words_for(mut v, tools, wide, t)
+        let has = words_for(mut v, b, tools, wide, t)
         if !b.is_away { draw_board_tools(mut v, tools, t) }
         // Left of what turns to another place, as it goes with the cards: what was pressed stays under the pointer.
+        if b.has_mission_filter(tools) { draw_mission_filter(mut v, b, has.views || !(b.mission_filter is .All), t) }
         if b.has_filter(tools) {
             v.row("filter", ui.Box { w: kit.pt(t.scaled(if has.filter { FIELD } else { FIELD_LEAST })) }) { mut v =>
                 kit.field(mut v, "field", "Filter", b.filter, kit.FieldLook { hint: "Filter", all_keys: true }, t, { move what => ToolIn.Filter { what: move what } })
@@ -167,6 +187,33 @@ pub fn draw_toolbar(mut v: ui.View<ToolIn>, key: str, b: Toolbar, wide: f32, t: 
 }
 
 priv fn Toolbar.has_filter(b: Toolbar, tools: Tools) -> bool { !b.is_away && !tools.queue }
+priv fn Toolbar.has_mission_filter(b: Toolbar, tools: Tools) -> bool { b.has_filter(tools) && (!b.missions.is_empty() || !(b.mission_filter is .All)) }
+
+priv fn cut_title(text: str, limit: u64) -> str {
+    if text.len() <= limit { return text.clone() }
+    let end = text.floor_char_boundary(limit)
+    "${text[..end]}…"
+}
+
+priv fn Toolbar.mission_button_label(b: Toolbar) -> str {
+    match b.mission_filter {
+        .All => "All missions"
+        .None => "No mission"
+        .Only { id } => if b.missions.find({ m => m.id == id }) is .Some(m) { cut_title(m.title, 18) } else { "Mission" }
+    }
+}
+
+priv fn draw_mission_filter(mut v: ui.View<ToolIn>, b: Toolbar, roomy: bool, t: kit.Theme) {
+    let active = !(b.mission_filter is .All)
+    let label = b.mission_button_label()
+    let tip = match b.mission_filter {
+        .All => "Filter board cards by mission"
+        .None => "Showing only cards with no mission — click to change"
+        .Only { .. } => "Filtering board by mission: $label — click to change"
+    }
+    let look = kit.ButtonLook { icon: if active { "line.3.horizontal.decrease" } else { "flag" }, tip, on: .Some(active) }
+    worded(mut v, "mission", label, roomy, look, t, .MissionFilter)
+}
 
 priv fn divider(mut v: ui.View<ToolIn>, key: str, t: kit.Theme) {
     v.rect(key, ui.Box { w: kit.pt(1.0), h: kit.pt(t.scaled(18.0)), style: v.style(ui.Style { bg: .Some(t.color(.HairlineStrong)) }) })
@@ -179,13 +226,17 @@ priv fn divider(mut v: ui.View<ToolIn>, key: str, t: kit.Theme) {
 priv fn more_for(mut v: ui.View<ToolIn>, label: str, t: kit.Theme) -> f32 { std.num.max(kit.button_width(mut v, label, t, true) - t.icon_button(), 0.0) }
 
 /// The same whether the cards show or something else, so that no button moves when it is pressed.
-priv fn words_for(mut v: ui.View<ToolIn>, tools: Tools, wide: f32, t: kit.Theme) -> Worded {
+priv fn words_for(mut v: ui.View<ToolIn>, b: Toolbar, tools: Tools, wide: f32, t: kit.Theme) -> Worded {
     let (one, rule) = (t.icon_button(), GAP_WIDE + 1.0)
     let count: f32 = if tools.inbox > 0 { more_for(mut v, counted(tools.inbox), t) } else { 0.0 }
     // The sidebar's button, the title, the views, Find, New Session with its menu, and the captain.
     let least = 2.0 * kit.SPACE_LG + 7.0 * one + t.scaled(TITLE_LEAST) + count + 2.0 * GAP_NEAR + 5.0 * GAP_WIDE + 3.0 * rule
     if tools.yard is .Some(_) { least += one + GAP_NEAR }
     if !tools.queue { least += t.scaled(FIELD_LEAST) + GAP_WIDE }
+    let has_mission = b.has_mission_filter(tools)
+    if has_mission {
+        least += (if !(b.mission_filter is .All) { kit.button_width(mut v, b.mission_button_label(), t, true) } else { one }) + GAP_WIDE
+    }
     least += one + GAP_WIDE
     if tools.pulls is .Some(n) { least += kit.button_width(mut v, "${n.open}", t, true) + GAP_WIDE }
     if tools.review && !tools.queue { least += kit.segmented_width(mut v, ["Review", "Cards"], t) + GAP_WIDE }
@@ -195,6 +246,7 @@ priv fn words_for(mut v: ui.View<ToolIn>, tools: Tools, wide: f32, t: kit.Theme)
     out.captain = left >= 0.0
     left -= more_for(mut v, tools.inbox_words(), t) - count + more_for(mut v, CANVASES, t)
     if tools.yard is .Some(_) { left -= more_for(mut v, tools.yard_words(), t) }
+    if has_mission && b.mission_filter is .All { left -= more_for(mut v, "All missions", t) }
     out.views = left >= 0.0
     out.filter = left >= t.scaled(FIELD - FIELD_LEAST)
     out
@@ -346,5 +398,22 @@ pub fn new_menu<Msg>(apps: [str], send: |NewPick| -> Msg) -> shell.Menu<Msg> {
     m.line()
     for from in apps { m.item("Import $from Session…", send(.Import { from: from.clone() })) }
     m.item("Import Linear Issue…", send(.Issue))
+    m
+}
+
+/// The mission filter dropdown menu under the toolbar's Missions button: All / each mission / No Mission.
+pub fn Toolbar.mission_menu<Msg>(b: Toolbar, send: |MissionPick| -> Msg) -> shell.Menu<Msg> {
+    let m = shell.Menu.new<Msg>()
+    m.choice("All Missions", send(.All), b.mission_filter is .All)
+    if !b.missions.is_empty() {
+        m.line()
+        for one in b.missions {
+            let label = "${one.title} · ${one.phase}${if one.cards > 0 { " (${one.done}/${one.cards})" } else { "" }}"
+            m.choice(label, send(.Only { id: one.id.clone() }), b.mission_filter == .Only { id: one.id.clone() })
+        }
+    }
+    m.line()
+    let none_label = if b.unassigned_cards > 0 { "No Mission (${b.unassigned_cards})" } else { "No Mission" }
+    m.choice(none_label, send(.None), b.mission_filter is .None)
     m
 }

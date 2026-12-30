@@ -418,7 +418,8 @@ fn Window.read(mut w: Window) {
     w.show_canvases()
     w.heed_drawn()
     if on is .Some(board) { reads.append_move([data.Read.Board(board), .Inbox(.Some(board))]) }
-    if on is .Some(board) && (w.panel.has_captain() || w.panel.left.open || w.panel.left.filter_mission.is_some()) { reads.push(.Missions(board)) }
+    if on is .Some(board) && (w.panel.has_captain() || w.panel.left.open || w.panel.left.filter_mission.is_some() || w.panel.left.filter_no_mission || (w.board() is .Some(b) && !b.missions.is_empty())) { reads.push(.Missions(board)) }
+    w.side.active_mission = if w.has_yard() && w.on is .Some(board) && w.panel.left.mission is .Some(mid) { .Some((board, mid)) } else { .None }
     if w.side.on is .Home {
         for one in w.home.screen.reads() { if (w.is_open && w.is_seen || !(one is .Chat { .. })) && !reads.contains(one) { reads.push(one.clone()) } }
         if w.home.screen.shows_going() {
@@ -569,6 +570,8 @@ fn Window.heed(mut w: Window) {
             .Menu { .. } => w.side.outs.push(one.clone())
             // Whoever goes somewhere by hand isn't taken elsewhere by a link from before, and lands on that route's default view.
             .Show(on) => w.land_on(on)
+            .Mission { board, mission } => w.open_mission_bench(board, mission)
+            .FilterMission { board, mission } => w.open_board_mission(board, mission)
             .Keep => w.keep()
             .Name(id) => w.names_board(id)
             .Unsuggest { project } => {
@@ -627,8 +630,9 @@ priv fn Window.land_board(mut w: Window, id: base.Id<base.of.Board>) {
             w.panel.left.shipping_yard = false
             kept_changed = true
         }
-        if w.panel.left.filter_mission.is_some() {
+        if w.panel.left.filter_mission.is_some() || w.panel.left.filter_no_mission {
             w.panel.left.filter_mission = .None
+            w.panel.left.filter_no_mission = false
             kept_changed = true
         }
         if kept_changed { w.keep_panel() }
@@ -637,10 +641,53 @@ priv fn Window.land_board(mut w: Window, id: base.Id<base.of.Board>) {
     } else {
         w.to_yard = .Some(false)
         let kept = w.panel_left(id)
-        if kept.value.filter_mission.is_some() {
+        if kept.value.filter_mission.is_some() || kept.value.filter_no_mission {
             kept.value.filter_mission = .None
+            kept.value.filter_no_mission = false
             w.keep_left(id.text(), move kept)
         }
+    }
+}
+
+priv fn Window.leave_special_views(mut w: Window) {
+    w.tryit.full = false
+    if w.diagnosing.is_open() { w.diagnosing.open.clear() }
+    if w.workshop.return_ctx.retracted {
+        w.side.hidden = !w.workshop.return_ctx.restore_sidebar
+        w.workshop.return_ctx.retracted = false
+        w.workshop.taking_over = .None
+    }
+}
+
+/// Opens a mission's workbench in Shipping Yard (or the board's Captain chat if still Proposed or without a captain).
+fn Window.open_mission_bench(mut w: Window, board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission>) {
+    w.leave_special_views()
+    if w.card.on.is_some() { w.close_card() }
+    w.panel.show_place(.Cards)
+    w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))
+    w.missions.to_bench = true
+}
+
+/// Opens a board in cards view filtered down to `mission`'s cards without opening or switching the Captain panel.
+fn Window.open_board_mission(mut w: Window, board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission>) {
+    w.leave_special_views()
+    if w.card.on.is_some() { w.close_card() }
+    w.heads(.Some(.Board(board)))
+    w.to_yard = .Some(false)
+    w.panel.covered = false
+    w.panel.show_place(.Cards)
+    if w.on == .Some(board) {
+        w.panel.left.shipping_yard = false
+        w.panel.left.filter_mission = .Some(mission)
+        w.panel.left.filter_no_mission = false
+        w.missions.screen.filter = .Some(mission)
+        w.keep_panel()
+    } else {
+        let kept = w.panel_left(board)
+        kept.value.shipping_yard = false
+        kept.value.filter_mission = .Some(mission)
+        kept.value.filter_no_mission = false
+        w.keep_left(board.text(), move kept)
     }
 }
 

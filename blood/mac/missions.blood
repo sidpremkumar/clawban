@@ -52,12 +52,25 @@ fn Window.show_missions(mut w: Window) {
         } else if is_new { w.missions.screen.filter = w.panel.left.filter_mission }
         if goal is .Some((board, id)) && w.on == .Some(board) {
             w.missions.goal = .None
+            let to_bench = std.mem.replace(mut w.missions.to_bench, false)
             // What was only proposed is on the board's own tab.
             let begun = them.missions.any({ row => row.mission.id == id && row.mission.phase != .Proposed })
             w.missions.screen.open(if begun { .Some(id) } else { .None })
-            if begun && w.missions.to_bench {
+            if begun && to_bench {
                 w.missions.screen.fold(false)
-                if !w.has_yard() { w.turn_yard() }
+                if page.board.captain.is_some() {
+                    w.panel.covered = false
+                    w.panel.left.shipping_yard = true
+                    w.panel.left.crew_open = false
+                    w.panel.left.agent_card = .None
+                    w.panel.left.tab = .Chat
+                    w.keep_panel()
+                } else {
+                    w.panel.open(.Chat)
+                }
+            } else if !begun && to_bench {
+                w.panel.left.shipping_yard = false
+                w.panel.open(.Chat)
             }
         }
         w.panel.mates = []
@@ -104,6 +117,7 @@ fn Window.heed_missions(mut w: Window) {
                 // The cards are on the board. That it shows all of them again, as another mission is open now, leaves the user in the yard.
                 if wanted.is_some() { w.leave_yard() }
                 w.panel.left.filter_mission = wanted
+                w.panel.left.filter_no_mission = false
                 w.keep_panel()
             }
             .Wish(.Board) => w.leave_yard()

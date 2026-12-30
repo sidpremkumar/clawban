@@ -8,6 +8,8 @@ pub struct Site {
     pub shows_done: bool = false
     /// The mission whose cards are shown alone.
     pub mission: Option<data.MissionRow> = .None
+    /// Show only cards that belong to no mission (when `mission` is `.None`).
+    pub no_mission: bool = false
     pub look: data.SettingsAppearance = data.SettingsAppearance {}
     pub theme: kit.Theme
 }
@@ -47,6 +49,7 @@ pub fn columns(page: data.BoardPage, site: Site) -> Vec<board.Column> {
     for i in 0..page.cards.len() { places.insert(page.cards[i].id.text(), i) }
     for row in page.cards {
         if site.mission is .Some(only) { if row.mission != .Some(only.mission.id) { continue } }
+        else if site.no_mission { if row.mission.is_some() { continue } }
         if at.lookup(row.column.text()) is .Some(ix) { out[ix].cards.push(card(page, row, places, site)) }
     }
     out
@@ -150,6 +153,11 @@ priv fn hidden_by(only: data.MissionRow, page: data.BoardPage, site: Site) -> u6
     page.cards.count { row => row.mission != .Some(only.mission.id) && page.board.columns.view_of().any({ c => c.value.id == row.column && !c.value.hidden && (site.shows_done || !is_closed(c.value.role)) }) }
 }
 
+/// How many cards the "No mission" filter keeps out of the columns on show.
+priv fn hidden_by_no_mission(page: data.BoardPage, site: Site) -> u64 {
+    page.cards.count { row => row.mission.is_some() && page.board.columns.view_of().any({ c => c.value.id == row.column && !c.value.hidden && (site.shows_done || !is_closed(c.value.role)) }) }
+}
+
 /// Fills in what the page knows of the line over the board. Its lists stay open. `inbox` is how many items wait for the user.
 pub fn fill_next(mut bar: board.NextBar, page: data.BoardPage, inbox: u64, syncing: bool, site: Site) {
     // Failed ones first, then questions, then what is the user's turn; each as the board has them.
@@ -175,7 +183,18 @@ pub fn fill_next(mut bar: board.NextBar, page: data.BoardPage, inbox: u64, synci
     bar.inbox = inbox
     bar.working = working
     bar.open = open
-    bar.mission = if site.mission is .Some(m) { .Some(board.MissionShown { id: m.mission.id.text(), title: m.mission.title.clone(), cards: m.cards.to_u64(), done: m.done.to_u64(), hidden: hidden_by(m, page, site) }) } else { .None }
+    bar.mission = if site.mission is .Some(m) {
+        .Some(board.MissionShown { id: m.mission.id.text(), title: m.mission.title.clone(), cards: m.cards.to_u64(), done: m.done.to_u64(), hidden: hidden_by(m, page, site) })
+    } else if site.no_mission {
+        let (cards, done): (u64, u64) = (0, 0)
+        for row in page.cards {
+            if row.mission.is_none() {
+                cards += 1
+                if role_of(page, row) == .Done { done += 1 }
+            }
+        }
+        .Some(board.MissionShown { id: "", title: "No mission", cards, done, hidden: hidden_by_no_mission(page, site) })
+    } else { .None }
     let (project, branch, moves) = if page.board.t3 is .Some(w) { (w.value.project_title.clone(), w.value.base_branch.clone(), w.value.auto_move_cards) }
         else if page.board.rex is .Some(w) { (w.value.repo_title.clone(), w.value.base_branch.clone(), w.value.auto_move_cards) } else { ("", "", false) }
     bar.repo = where_agents_work(page.board.name, project, branch)

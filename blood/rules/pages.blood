@@ -59,7 +59,10 @@ priv fn boards_page(boards: data.Workspace, seen: data.Seen) -> data.BoardsPage 
         let there: Vec<u64> = cards.lookup(board.value.id.text()) ?? []
         let turns: Vec<(u64, Turn)> = turns_on(boards, board.value, there)
         let row: data.BoardRow = board_row(boards, board.value, turns)
-        if !row.completed { row.closing = closing_of(boards, crew, board.value.id, there) }
+        if !row.completed {
+            row.closing = closing_of(boards, crew, board.value.id, there)
+            row.missions = board_missions(boards, board.value, turns, known, seen)
+        }
         page.boards.push(row)
         for row in agents_on(boards, board.value, turns, known, seen.at) { page.agents.push(row.clone()) }
     }
@@ -110,6 +113,61 @@ priv fn board_row(boards: data.Workspace, board: data.Board, turns: Vec<(u64, Tu
         if card.agent is .Some(agent) { if agent.value.status.is_active() { row.at_work += 1 } }
     }
     row
+}
+
+priv fn is_done_column(board: data.Board, column: base.Id<base.of.Column>) -> bool {
+    let .Some(i) = column_at(board, column) else { return false }
+    board.columns[i].value.role == .Done
+}
+
+priv fn card_is_merged(card: data.Card, known: Map<str, data.Pull>) -> bool {
+    let .Some(agent) = card.agent else { return false }
+    for pull in agent.value.pull_requests {
+        if known.lookup(data.pull_key(pull.value.url)) is .Some(live) {
+            if live.state == .Merged { return true }
+        } else if pull.value.state == .Some(.Merged) {
+            return true
+        }
+    }
+    false
+}
+
+/// Open missions on `board`, in board order, with progress and active/waiting flags for the sidebar and Home.
+priv fn board_missions(boards: data.Workspace, board: data.Board, turns: Vec<(u64, Turn)>, known: Map<str, data.Pull>, seen: data.Seen) -> Vec<data.BoardMission> {
+    let .Some(list) = boards.missions.lookup(board.id.text()) else { return [] }
+    let out: Vec<data.BoardMission> = []
+    for kept in list {
+        let m: view data.Mission = kept.value
+        if !m.phase.is_open() { continue }
+        let (cards, done, working): (u32, u32, bool) = (0, 0, false)
+        for (i, _) in turns {
+            let card: view data.Card = boards.cards[i].value
+            if card.mission_id != .Some(m.id) { continue }
+            cards += 1
+            if is_done_column(board, card.column_id) { done += 1 }
+            if card.agent is .Some(agent) && agent.value.status.is_active() { working = true }
+        }
+        if !working && m.mate is .Some(mate) {
+            if seen.threads.find({ t => data.same_thread(t.id, mate.value.thread_id) }) is .Some(t) && t.status.is_active() { working = true }
+        }
+        let merged: u32 = 0
+        for stage in m.stages {
+            let .Some(cid) = stage.value.card_id else { continue }
+            for (i, _) in turns {
+                let card: view data.Card = boards.cards[i].value
+                if card.id == cid && (is_done_column(board, card.column_id) || card_is_merged(card, known)) {
+                    merged += 1
+                    break
+                }
+            }
+        }
+        out.push(data.BoardMission {
+            id: m.id, title: m.title.clone(), phase: m.phase, cards, done, stages: m.stages.len().to_u32(), merged
+            needs_user: m.phase == .Proposed || !m.questions.is_empty() || m.amendments.any({ a => a.value.status == .Pending })
+            working
+        })
+    }
+    out
 }
 
 /// By the column's place, then by the card's: only cards that aren't on their way out. The engine adds the seats.

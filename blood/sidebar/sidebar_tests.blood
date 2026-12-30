@@ -730,3 +730,33 @@ test "the wheel over a completed board moves the list it is in, and leaves the o
     r.input(.Wheel { x: over.x, y: over.y, dy: 20.0 })
     assert r.a.s.lower.offset() == 30.0 && r.a.s.upper.offset() == 20.0
 }
+
+test "open missions nest under their board in the sidebar, click to open workbench, and offer filter in context menu" {
+    let p = page()
+    let m1 = id<base.of.Mission>(41)
+    let m2 = id<base.of.Mission>(42)
+    p.boards[0].missions = [
+        data.BoardMission { id: m1, title: "Auth migration", phase: .Build, cards: 4, done: 2, stages: 4, merged: 2, working: true }
+        data.BoardMission { id: m2, title: "API redesign", phase: .Planning, needs_user: true }
+    ]
+    // Completed boards never show nested missions.
+    p.boards[4].missions = [data.BoardMission { id: id<base.of.Mission>(43), title: "Old mission", phase: .Build }]
+    let r = rig(move p)
+    let spoken = r.says()
+    assert spoken.contains("Mission Auth migration, Build, 2 of 4 stages merged, working")
+    assert spoken.contains("Mission API redesign, Plan, waiting for you")
+    assert !spoken.contains("Old mission")
+    // Clicking a nested mission opens its Shipping Yard workbench.
+    r.click(r.a.s.mission_id(m1))
+    assert r.outs() == [Out.Mission { board: id(1), mission: m1 }]
+    // Right-click menu offers both Open Workbench and Filter Board to Mission.
+    let menu = r.a.s.menu(.Mission { board: id(1), mission: m2 }, { what => what.clone() })
+    assert menu.lines().contains("Open Workbench") && menu.lines().contains("Filter Board to Mission")
+    r.pick(.Give(.FilterMission { board: id(1), mission: m2 }))
+    assert r.outs() == [Out.FilterMission { board: id(1), mission: m2 }]
+    // Highlighting active_mission selects the mission row cleanly without crashing layout.
+    r.a.s.on = .Board(id(1))
+    r.a.s.active_mission = .Some((id(1), m1))
+    r.settle()
+    assert r.has(r.a.s.mission_id(m1))
+}

@@ -278,3 +278,27 @@ test "the board's menu offers what the board has" {
     let more = new_menu(["Rex", "T3"], { p => p.clone() }).lines()
     for has in ["New Rex Session…", "Import Rex Session…", "Import T3 Session…", "New Card", "Import Linear Issue…"] { assert more.contains(has) }
 }
+
+test "the toolbar mission filter dropdown shows beside Filter when missions exist, builds All / missions / No Mission menu, and reflects selection" {
+    let r = bars(1300.0)
+    assert !r.shows(r.tool(["mission"]))
+    r.a.tools.missions = [
+        MissionChoice { id: "m1", title: "Auth migration", phase: "Build", cards: 4, done: 2 }
+        MissionChoice { id: "m2", title: "API redesign", phase: "Plan", cards: 0, done: 0 }
+    ]
+    r.a.tools.unassigned_cards = 3
+    r.settle()
+    assert r.shows(r.tool(["mission"])) && r.spoken().contains("All missions")
+    let (mission_r, filter_r) = (r.w.rect_of(r.tool(["mission"])) ?? ui.Rect.zero(), r.w.rect_of(r.tool(["filter"])) ?? ui.Rect.zero())
+    assert mission_r.x + mission_r.w < filter_r.x
+    r.click(r.tool(["mission", "press"]))
+    assert r.a.tools.outs == [ToolOut.Pressed { what: .MissionFilter, x: mission_r.x, y: mission_r.y + mission_r.h }]
+    let lines = r.a.tools.mission_menu({ p => p.clone() }).lines()
+    assert lines.contains("All Missions") && lines.contains("Auth migration · Build (2/4)") && lines.contains("API redesign · Plan") && lines.contains("No Mission (3)")
+    r.a.tools.mission_filter = .Only { id: "m1" }
+    r.settle()
+    assert r.spoken().contains("Auth migration")
+    r.a.tools.mission_filter = .None
+    r.settle()
+    assert r.spoken().contains("No mission")
+}

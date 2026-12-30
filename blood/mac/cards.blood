@@ -8,7 +8,7 @@ const TITLE_SLOT: u32 = 720_000
 /// What the board is told besides its page.
 @derive(Eq) priv struct Given {
     at: base.Moment, zone: base.Span, inbox: u64, open: bool, can_sync: bool, runtime: data.Runtime, themed: u64
-    mission: Option<data.MissionRow>, look: data.SettingsAppearance, boards: Vec<(str, str)>
+    mission: Option<data.MissionRow>, no_mission: bool, missions: Vec<data.MissionRow>, look: data.SettingsAppearance, boards: Vec<(str, str)>
 }
 
 struct Cards {
@@ -126,15 +126,19 @@ fn Window.show_cards(mut w: Window, mut asked: ui.Cmds<screens.board.In>) {
         w.cards.screen.bar.title = if w.side.on is .Home { "Home" } else if w.side.on is .Work { "Work" } else if w.side.on is .Bridge { "The Bridge" } else if w.side.on is .Pulls { "Reviews" } else if w.side.on is .Workshop { "Workshop" } else if w.diagnosing.is_open() { "Diagnostics" } else if row is .Some(b) { b.name.clone() } else { "" }
         return
     }
+    let missions: Vec<data.MissionRow> = if w.missions.page is .Some(them) { them.missions.clone() } else { [] }
     let mission: Option<data.MissionRow> = .None
-    if w.panel.left.filter_mission is .Some(id) && w.missions.page is .Some(them) { mission = them.missions.find({ one => one.mission.id == id }) }
+    if w.panel.left.filter_mission is .Some(id) { mission = missions.find({ one => one.mission.id == id }) }
+    let no_mission = w.panel.left.filter_no_mission && mission.is_none()
     // A completed one takes nothing, and the board of a day gets its cards from that day.
     let boards: Vec<(str, str)> = [(b.id.text(), b.name.clone()) for b in w.side.page.boards if !b.completed && !b.today]
-    let given = Given { at: w.side.now, zone: w.cards.zone, inbox: w.panel.inbox, open: w.panel.is_on(), can_sync: w.side.can_sync, runtime: w.cards.runtime, themed: w.cards.themed, mission, look: w.cards.look.clone(), boards }
+    let given = Given { at: w.side.now, zone: w.cards.zone, inbox: w.panel.inbox, open: w.panel.is_on(), can_sync: w.side.can_sync, runtime: w.cards.runtime, themed: w.cards.themed, mission, no_mission, missions, look: w.cards.look.clone(), boards }
     let is_other = w.cards.given != .Some(given.clone())
     if is_other {
         w.cards.screen.site.now = screens.board.Now { at: given.at, zone: given.zone }
         w.cards.screen.site.mission = given.mission.clone()
+        w.cards.screen.site.no_mission = given.no_mission
+        w.cards.screen.missions = given.missions.clone()
         w.cards.screen.site.look = given.look.clone()
         w.cards.screen.inbox = given.inbox
         w.cards.screen.captain_open = given.open
@@ -221,6 +225,19 @@ priv fn Window.goes(mut w: Window, to: screens.board.Goes) {
         .Canvases => w.panel.turn_place(.Canvas)
         .AllMissions => {
             w.panel.left.filter_mission = .None
+            w.panel.left.filter_no_mission = false
+            w.missions.screen.filter = .None
+            w.keep_panel()
+        }
+        .FilterMission(id) => {
+            w.panel.left.filter_mission = .Some(id)
+            w.panel.left.filter_no_mission = false
+            w.missions.screen.filter = .Some(id)
+            w.keep_panel()
+        }
+        .FilterNoMission => {
+            w.panel.left.filter_mission = .None
+            w.panel.left.filter_no_mission = true
             w.missions.screen.filter = .None
             w.keep_panel()
         }
