@@ -99,7 +99,7 @@ test "settling a card with its worktree keeps the worktree and its agent while a
         let cloves: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
         defer Shared.release_mutex<Vec<str>>(move cloves)
         let mac: work.Mac = provide { Told("", top) } { work.Mac.here() }
-        provide { work.ThisMac(mac, followed), work.OtherFiles } { provide { OnlyGit(cloves) } { provide { work.Checkouts(top) } {
+        provide { work.ThisMac(mac, followed), work.OtherFiles, outside.CommonCrypto, outside.AppleHashes } { provide { OnlyGit(cloves) } { provide { work.Checkouts(top) } {
             for folder in [app.clone(), "$top/remote.git"] { std.sys.Fs.make_dir_all(folder)? }
             git("$top/remote.git", "init -q --bare -b main")
             git(app, "init -q -b main")

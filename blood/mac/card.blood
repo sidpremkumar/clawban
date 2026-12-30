@@ -6,6 +6,7 @@ namespace mac
 const CARD_SLOT: u32 = 700_000
 /// Whom macOS's panel for files is open for: a card's photos.
 const CARD_PHOTOS: str = "card photos"
+const CARD_NATIVE_PROOF: str = "card native proof"
 /// Max decoded pixels for a card photo preview: crisp 2x Retina up to ~640×400pt, bounded by per-card image caps.
 const THUMB: (u32, u32) = (1280, 800)
 /// Most attached pull requests whose photos are fetched for a single open card.
@@ -211,10 +212,19 @@ fn Window.heed_card_out(mut w: Window, host: CardHost, out: screens.card.Out) {
             }
             .CaptureNativeProof => {
                 w.card.photos_for = .Some(card)
-                w.chats.picks_for = CARD_PHOTOS
+                w.chats.picks_for = CARD_NATIVE_PROOF
                 w.chats.asks.push(.PickFiles { win: .Main })
             }
-            .ConfigureCaptureRecipe | .Labels | .LinkIssue | .Delete => ()
+            .ConfigureCaptureRecipe => {
+                if w.card.page is .Some((page, _)) && page.card.id == card {
+                    w.board_prefs.to = .Some(page.card.board_id)
+                } else if w.side.on is .Board(bid) {
+                    w.board_prefs.to = .Some(bid)
+                } else {
+                    w.side.on = .Workshop
+                }
+            }
+            .Labels | .LinkIssue | .Delete => ()
         }
         // A folder is only shown there, never opened.
         .Reveal { path } | .OpenPhoto { path } => w.chats.asks.push(.OpenMedia { path: path.clone() })
@@ -450,6 +460,25 @@ fn Window.card_reads(w: Window) -> Vec<data.Read> {
     }
     if w.card.sheet is .Some((_, card)) && w.card.on != .Some(card) { out.push(.Card(card)) }
     out
+}
+
+/// Routes user-selected files from "Capture Paired Native Proof" into the engine's host-verified
+/// `CaptureNativeProof` path (never `CARD_PHOTOS` or agent-annotation `RecordCheckpoint`), requiring
+/// paired before + after screenshots and wiring an optional 3rd file as `motion_path`.
+fn Window.capture_native_proof(mut w: Window, card: base.Id<base.of.Card>, paths: Vec<str>) {
+    if paths.len() < 2 {
+        w.chats.asks.push(.Say { text: "Select paired before and after screenshots (and optional motion video) for native proof." })
+        return
+    }
+    let before_path: str = paths[0].trim().clone()
+    let after_path: str = paths[1].trim().clone()
+    if before_path.is_empty() || after_path.is_empty() { return }
+    let motion_path: Option<str> = if paths.len() >= 3 && !paths[2].trim().is_empty() {
+        .Some(paths[2].trim().clone())
+    } else {
+        .None
+    }
+    w.act(.Card(.CaptureNativeProof { card, before_path, after_path, motion_path }))
 }
 
 fn draw_page(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {

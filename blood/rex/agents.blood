@@ -53,6 +53,10 @@ pub layer Rex(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mut
 /// the worktree, if there is one, and takes it away again when this fails.
 fn start(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places, launch: outside.Launch) -> data.Agent
     needs { outside.Programs, std.sys.Clock, std.sys.Fs, std.sys.Random, files.Notes } fails { outside.Failed } {
+    // S4 fail-closed writer isolation gate: ambient Rex lacks OS/host process-level sandboxing.
+    if launch.isolation == .AutonomousWriter && !launch.t3_sandbox_verified {
+        fail outside.refused("IsolationUnverified: unattended autonomous writer launch refused because ambient Rex lacks OS/host process-level sandboxing.")
+    }
     let .Rex { folder, cli, args, owner } = launch.works_in else { fail outside.refused("That is no place in Rex.") }
     let agent = owner.agent.text.clone()
     let model = (launch.model.clone() ?? "").trim().clone()

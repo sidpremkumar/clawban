@@ -474,3 +474,45 @@ test "a request that stands still is dropped" {
         assert before == 1 && gone == 1 && all_of(slow) == ""
     } }
 }
+
+priv layer CountRuns(calls: Shared<std.sync.Mutex<u64>>): Runs {
+    fn run(_asked: Request, _caller: Caller, _fence: base.Fence) -> Ran {
+        Shared.with_mutex(calls) { mut n => n += 1 }
+        Ran { text: "ok", is_error: false }
+    }
+}
+
+priv layer SilentNotes: Notes { fn denied(_what: data.Denial) {} }
+
+priv layer UnusedEngine: data.Engine {
+    fn read(_what: data.Read) -> data.Page fails { data.Refused, data.Gone } { fail data.Refused { why: "unused" } }
+    fn act(_ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } { fail data.Refused { why: "unused" } }
+    fn news(_engine: str, _after: u64, _wait_ms: u64) -> data.News fails { data.Gone } { fail data.Gone { may_have_acted: false } }
+}
+
+test "serve.ran enforces single-card scoped MCP bearer token before invoking any tool" {
+    provide { std.sys.Host, std.Log.Null, SilentNotes, UnusedEngine } {
+        let calls = Shared.new_mutex<u64>(0u64)
+        defer Shared.release_mutex<u64>(move calls)
+        provide { CountRuns(calls) } {
+            let b1 = base.Id<base.of.Board> { uuid: std.Uuid { hi: 31, lo: 1 } }
+            let b2 = base.Id<base.of.Board> { uuid: std.Uuid { hi: 31, lo: 2 } }
+            let c1 = base.Id<base.of.Card> { uuid: std.Uuid { hi: 32, lo: 1 } }
+            let c2 = base.Id<base.of.Card> { uuid: std.Uuid { hi: 32, lo: 2 } }
+            let blk: Option<base.TextId<base.of.RexBlock>> = .Some(base.TextId<base.of.RexBlock> { text: "blk-card-1" })
+            let known = data.Known.Is { by: .CardAgent { board: b1, card: c1 }, agent: .None, block: blk.clone(), is_confined: true }
+
+            // Cross-board request is refused by may_use_card_scoped inside serve.ran BEFORE Runs.run!
+            let xboard = ran(Request { args: json.parsed("{\"board\":\"${b2.text()}\"}"), tool: "clawban_get_board", block: blk.clone(), thread: .None }, known, true)
+            assert xboard.contains("scoped to its own board") && Shared.with_mutex(calls) { n => n } == 0
+
+            // Cross-card request is refused BEFORE Runs.run!
+            let xcard = ran(Request { args: json.parsed("{\"board\":\"${b1.text()}\",\"card\":\"${c2.text()}\"}"), tool: "clawban_ui_checkpoint", block: blk.clone(), thread: .None }, known, true)
+            assert xcard.contains("only access its own card") && Shared.with_mutex(calls) { n => n } == 0
+
+            // Own-board, own-card request passes through to Runs.run!
+            let own = ran(Request { args: json.parsed("{\"board\":\"${b1.text()}\",\"card\":\"${c1.text()}\"}"), tool: "clawban_ui_checkpoint", block: blk, thread: .None }, known, true)
+            assert own.contains("ok") && Shared.with_mutex(calls) { n => n } == 1
+        }
+    }
+}
