@@ -69,14 +69,10 @@ void shell_slot_fly(uint64_t host, uint32_t slot, uint64_t grows);
 void shell_slot_uncover(uint64_t host, uint32_t slot, uint64_t edge);
 // The Time Strip's tab is in that slot, says this and is held up or not (playhead.m). `face`, `edge` and `words` are tones for shell_tint.
 void shell_playhead(uint64_t host, uint32_t slot, const uint8_t *text, size_t len, uint64_t up, uint32_t face, uint32_t edge, uint32_t words);
-// All of a line on Home, and a piece of it that nothing lies on, as `RecessAt` in shell/stage.blood says it: points from the content's top left.
-typedef struct { float x, y, w, h, part_x, part_y, part_w, part_h, radius; } RecessAt;
-// The backings of these lines sink into the page, or with `lifts` come up out of it. What still moves ends first. `face` is a tone for shell_tint (recess.m).
-void shell_recess(uint64_t host, uint64_t lifts, const RecessAt *rows, size_t count, uint32_t face);
-// Departing pane/card/region piece for Home's transition into "Nothing needs you" or "Caught up" sweep (`ClearPart` in shell/stage.blood).
-// role: 0 = left queue, 1 = vertical divider, 2 = right inspector desk, 3 = narrow card, 4 = caught-up sweep region.
+// Departing pane/card piece for Home's transition into "Nothing needs you" (`ClearPart` in shell/stage.blood).
+// role: 0 = left queue, 1 = vertical divider, 2 = right inspector desk, 3 = narrow card.
 typedef struct { float x, y, w, h, radius; uint32_t role; } ClearPart;
-// Plays Home's clearing dissolution or caught-up horizon sweep over `host` (recess.m). kind: 0 = cancel, 1 = cleared Needs-You, 2 = caught-up sweep.
+// Plays Home's clearing dissolution over `host` (recess.m). kind: 0 = cancel, 1 = cleared Needs-You.
 void shell_home_clear(uint64_t host, uint32_t kind, const ClearPart *parts, size_t count, float focus_x, float focus_y, uint32_t card, uint32_t column, uint32_t border, uint32_t accent, uint32_t spark);
 // Whether a dialog or the like lies over what fills a slot.
 bool shell_slot_covered(NSView *view);
