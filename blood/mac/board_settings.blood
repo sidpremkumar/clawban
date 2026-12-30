@@ -137,7 +137,10 @@ priv fn BoardPrefs.swept(mut p: BoardPrefs, how: Ended) {
     }
     for s in mut p.sweep {
         s.answered(came)
-        if p.sweep_hidden { p.says.push(kit.Toast { mood: if s.is_clean() { .Info } else { .Warning }, title: "Worktrees", detail: s.said(), stays: true }) }
+        if p.sweep_hidden {
+            let acts: Vec<kit.ToastAction> = if s.is_clean() { [] } else { [toast_board_settings(s.board)] }
+            p.says.push(kit.Toast { mood: if s.is_clean() { .Info } else { .Warning }, title: "Worktrees", detail: s.said(), actions: acts, stays: true })
+        }
     }
     if p.sweep_hidden { p.end_sweep() }
 }
@@ -165,7 +168,8 @@ fn Window.labelled(mut w: Window, what: Option<(base.Id<base.of.Board>, data.Lab
         let went: Option<data.LabelsWent> = if what is .Some((_, went)) { .Some(went.clone()) } else { .None }
         if w.board_prefs.is_now(turn) { for s in mut w.board_prefs.open { s.labelled(went) }; continue }
         let name = w.boards.boards.find({ b => b.id == board })
-        w.board_prefs.says.push(kit.Toast { mood: if went is .Some(_) { .Info } else { .Warning }, title: if name is .Some(b) { "Labels on ${b.name}" } else { "Labels" }, detail: screens.board_settings.labels_words(went), stays: true })
+        let acts: Vec<kit.ToastAction> = if went is .Some(_) { [] } else { [toast_board_settings(board)] }
+        w.board_prefs.says.push(kit.Toast { mood: if went is .Some(_) { .Info } else { .Warning }, title: if name is .Some(b) { "Labels on ${b.name}" } else { "Labels" }, detail: screens.board_settings.labels_words(went), actions: acts, stays: true })
     }
 }
 
@@ -186,7 +190,7 @@ priv fn BoardPrefs.hide_sweep(mut p: BoardPrefs) { if p.sweeps is .Some(_) { p.s
 priv fn Mac.open_sweep(mut a: Mac, board: base.Id<base.of.Board>, mut cmds: ui.Cmds<Msg>) {
     if a.window.board_prefs.sweeps is .Some(_) {
         if a.window.board_prefs.sweep.view_of().any({ s => s.board == board }) { a.window.board_prefs.sweep_hidden = false; return }
-        return a.show(kit.Toast { mood: .Info, title: "Worktrees of another board are still being removed.", key: "later" }, mut cmds)
+        return a.show(kit.Toast { mood: .Info, title: "Worktrees of another board are still being removed.", actions: [toast_show_sweep()], key: "later" }, mut cmds)
     }
     let s = screens.board_settings.Sweep.new(board_prefs_id().child("trees").child("sheet"), board)
     a.window.board_prefs.end_sweep()
