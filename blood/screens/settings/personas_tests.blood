@@ -18,9 +18,9 @@ test "Agent Personas page shows starter presets, supports create, edit, lifecycl
     // Edit its name, role, prompt core, lifecycle, and seed.
     let at: u64 = 3
     r.a.s.personas[at].name.set("")
-    r.tell(.Persona(.Type { at, field: .Name, what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Security" } } }))
-    r.tell(.Persona(.Type { at, field: .Role, what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Threat modeler" } } }))
-    r.tell(.Persona(.Type { at, field: .PromptCore, what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Check OWASP and auth boundaries." } } }))
+    r.tell(.Persona(.Type { at, field: .Name, what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "Security" } } }))
+    r.tell(.Persona(.Type { at, field: .Role, what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "Threat modeler" } } }))
+    r.tell(.Persona(.Type { at, field: .PromptCore, what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "Check OWASP and auth boundaries." } } }))
     r.waits()
     let edited = r.outs()
     assert edited.contains("\"name\":\"Security\"") && edited.contains("\"role\":\"Threat modeler\"") && edited.contains("Check OWASP")
@@ -58,7 +58,7 @@ test "a persona whose words can't be saved stays as it was, and says why" {
     let r = rig(1600.0)
     r.go("personas")
     r.tell(.Persona(.ToggleEdit { id: "architect" }))
-    r.tell(.Persona(.Type { at: 0, field: .Name, what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: std.text.repeat("long ", 30) } } }))
+    r.tell(.Persona(.Type { at: 0, field: .Name, what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: std.text.repeat("long ", 30) } } }))
     r.waits()
     r.tell(.Persona(.ShuffleSeed { at: 1 }))
     let out = r.outs()

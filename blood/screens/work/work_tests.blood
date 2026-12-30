@@ -51,7 +51,7 @@ priv fn Seat.opens(mut a: Seat, id: base.Id<base.of.Card>, thread: str, started:
     a.s.opens(.Card(id))
     if a.s.row_of(id) is .Some(row) { a.s.take(.Card(id), .Card(card_page(row, thread, started, past)), 1) }
 }
-priv fn typing(text: str) -> In { .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } } }
+priv fn typing(text: str) -> In { .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: text.clone() } } } }
 
 impl ui.App<In> for Seat {
     fn draw(a: Self, mut v: ui.View<In>) { v.stack("window", ui.Box.fill()) { mut v => draw(mut v, "work", a.s, kit.Theme.new(.Dark)) } }

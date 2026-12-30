@@ -2157,7 +2157,7 @@ class Cones(unittest.TestCase):
             top = pathlib.Path(folder)
             git = lambda *args: subprocess.run(["git", *args], cwd=top, check=True, capture_output=True, text=True)
             git("init", "-q", "-b", "main")
-            files = {"blood/workspace.blood": 'Workspace { toolchain: "0.0.24" members: ["a"] }\n', "blood/a/package.blood": 'Package { name: "a" }\n', "blood/a/a.blood": "namespace a\n",
+            files = {"blood/workspace.blood": 'Workspace { toolchain: "0.0.28" members: ["a"] }\n', "blood/a/package.blood": 'Package { name: "a" }\n', "blood/a/a.blood": "namespace a\n",
                      "blood/a/a_tests.blood": "namespace a\n", "blood/a/native/x.m": "int x;\n", "blood/package.lock": "Lock {}\n", "blood/scripts/s.py": "", "project.yml": "", "docs/d.md": "", "README.md": "", "blood/docs/notes.md": "", "blood/AGENTS.md": "", "blood/PLAN.md": "", "blood/tables/generated/t.md": ""}
             for f, text in files.items():
                 (top / f).parent.mkdir(parents=True, exist_ok=True)

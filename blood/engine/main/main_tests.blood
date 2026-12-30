@@ -7,16 +7,16 @@ test "only a program of the installed app acts for real, and one that can't tell
             std.sys.Fs.make_dir_all("/A.app/Contents/MacOS")?
             std.sys.write_text("/A.app/Contents/MacOS/clawban-engine", "")?
             std.sys.write_text("/A.app/Contents/Info.plist", "<key>CFBundleIdentifier</key><string>$id</string>")?
-            assert is_real("/A.app/Contents/MacOS/clawban-engine")? == wants
+            assert engine.order.is_real("/A.app/Contents/MacOS/clawban-engine")? == wants
         }
         // When nobody can tell which app it is, it isn't a dry run either: it doesn't begin, and gets no folder.
         std.sys.write_text("/A.app/Contents/Info.plist", "half a <key>CFBundleId")?
         for program in ["/A.app/Contents/MacOS/clawban-engine", ""] {
-            assert (try is_real(program)) == .Err(data.Refused { why: store.BadPlace.NoInfo.text() }) && (try store.Place.for_program(program, .Some("/data"), "/me")).is_err()
+            assert (try engine.order.is_real(program)) == .Err(data.Refused { why: store.BadPlace.NoInfo.text() }) && (try store.Place.for_program(program, .Some("/data"), "/me")).is_err()
         }
         std.sys.Fs.make_dir_all("/work/build")?
         std.sys.write_text("/work/build/clawban-engine", "")?
-        assert !is_real("/work/build/clawban-engine")?
+        assert !engine.order.is_real("/work/build/clawban-engine")?
     }
 }
 
@@ -41,8 +41,8 @@ test "a list of tokens that can't be read stops the start with a sentence, and s
         let dir = std.r#test.TempDir.with_prefix("main")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let place: store.Place = store.Place.new(dir.join("data")?)?
-        let held: Shared<std.sync.Mutex<store.Held>> = Shared.new_mutex<store.Held>(taken(place, 0)?)
-        defer let_go(move held)
+        let held: Shared<std.sync.Mutex<store.Held>> = Shared.new_mutex<store.Held>(engine.order.taken(place, 0)?)
+        defer engine.order.let_go(move held)
         provide { Told(place.path(), dir.path()) } {
             let own: Own = Own.of(place, held)?
             let (is_real, bridge): (bool, Option<str>) = (own.is_real, own.bridge.clone())
@@ -134,13 +134,13 @@ test "a first start makes no file of keys" {
         let folder: files.Folder = files.Folder.open("/data")?
         let redactor: Shared<std.sync.Mutex<keys.Redactor>> = Shared.new_mutex<keys.Redactor>(keys.Redactor.new())
         defer Shared.release_mutex<keys.Redactor>(move redactor)
-        let first: Opened = provide { keys.Stored(folder, redactor) } { open_up() }
-        assert first.is_done && folder.load("secrets.json", 10)? is .None
+        let first: engine.order.Opened = provide { keys.Stored(folder, redactor) } { engine.order.open_up() }
+        assert first.done() && folder.load("secrets.json", 10)? is .None
     }
 }
 
 priv fn opened_and_read() -> str needs { System, std.sys.Clock } {
-    let _ = open_up()
+    let _ = engine.order.open_up()
     provide { linear.Live } { match (try outside.Linear.who()) { .Ok(who) => who, .Err(why) => why.why } }
 }
 
@@ -153,7 +153,7 @@ layer Hushes: std.sys.Env needs { std.sys.Env } {
 /// Starts as the program does, up to where it would serve, and gives how many boards there are.
 priv fn boards_after_a_start() -> u64 needs { std.sys.Host, engine.Limits, engine.Codes, work.Sys, t3.Sqlite, engine.Rules, files.Notes } fails { data.Refused } {
     provide { engine.OnThisMac, engine.NoBearers, Nothing, Nobody } {
-        let b: Begun = begun("7")?
+        let b: engine.order.Begun = engine.order.begun("7")?
         let own: Own = Own.of(b.place, b.held) catch { why => { b.release(); fail why } }
         let all: u64 = b.server.owner.boards.value.boards.len()
         own.release()

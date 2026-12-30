@@ -26,7 +26,7 @@ pub struct ScrollLook {
 /// A scrolling list. `label` is what a screen reader calls it. `row` draws one row of the list, as one node with a key of
 /// its own; the layout measures it, so its height (or width, across) may be anything.
 @inline
-pub fn scroll<Msg: std.Clone>(
+pub fn scroll<Msg: std.Clone + std.Storable>(
     mut v: ui.View<Msg>, key: str, label: str, s: Scroll, look: ScrollLook, t: Theme,
     send: |ScrollIn| -> Msg, row: |mut ui.View<Msg>, u64| -> (),
 ) {
@@ -55,7 +55,7 @@ pub fn scroll<Msg: std.Clone>(
 /// what lies under it. So the list looks before its rows whether the wheel is asked for, and after them whether one of them let it go by.
 /// Blood doesn't promise these fields. The tests of this list and of `yard` fail when they change.
 fn wheel_asked<Msg>(v: ui.View<Msg>) -> Option<Turn> {
-    if v.input_request is .Some(one) && one.event.kind is .Wheel { dx, dy, precise } { .Some(Turn { dx, dy, precise, t_ns: one.event.time_ns }) } else { .None }
+    if v.input_request is .Some(one) && one.event.kind is .Wheel { dx, dy, precise, .. } { .Some(Turn { dx, dy, precise, t_ns: one.event.time_ns }) } else { .None }
 }
 fn was_let_by<Msg>(v: ui.View<Msg>) -> bool { v.input_request is .None && v.input_reply == ui.engine.INPUT_REPLY_PASS }
 fn answers<Msg>(mut v: ui.View<Msg>, move msg: Msg) {
@@ -134,7 +134,7 @@ priv fn listens<Msg>(mut v: ui.View<Msg>, label: str, s: Scroll, look: ScrollLoo
     v.spacer(LISTENS, .Fill, .Fill)
     v.describe(0, label)
     v.on_input { move e => match e.kind {
-        .Wheel { dx, dy, precise } => if s.takes(look, Turn { dx, dy, precise, t_ns: e.time_ns }) is .Some(what) { .Send(send(what)) } else { .Pass }
+        .Wheel { dx, dy, precise, .. } => if s.takes(look, Turn { dx, dy, precise, t_ns: e.time_ns }) is .Some(what) { .Send(send(what)) } else { .Pass }
         .Down { button: .Left, .. } if look.presses_rows => .Send(send(.PressRow { y: e.y, more: e.mods.shift, names: e.mods.cmd }))
         .Move => if s.near || !s.can_move() { .Pass } else { .Send(send(.Near)) }
         .Down { button: .Left, .. } => if look.presses { .Send(send(.Press { x: e.rect.x + e.x, y: e.rect.y + e.y, up: false })) } else { .Pass }

@@ -5,10 +5,10 @@ layer Quotas(redactor: Shared<std.sync.Mutex<keys.Redactor>>, threads: Shared<st
     needs { outside.Secrets, outside.Programs, outside.Sockets, outside.Others, std.sys.Clock, t3.Sqlite, engine.Zone } {
     fn look() -> data.UsageSnapshot {
         let said: Result<Vec<data.UsageReading>, outside.Failed> = try t3.usage(folder)
-        usage.round(said, today(), { text => cleaned(redactor, text) })
+        usage.round(said, engine.order.today(), { text => cleaned(redactor, text) })
     }
     fn used(mark: str) -> data.SpentReading {
-        t3.spent(threads, folder, mark, today(), engine.Zone.minutes()) catch { why => data.SpentReading { trouble: .Some(no_numbers(why.fault)) } }
+        t3.spent(threads, folder, mark, engine.order.today(), engine.Zone.minutes()) catch { why => data.SpentReading { trouble: .Some(no_numbers(why.fault)) } }
     }
 }
 priv fn cleaned(redactor: Shared<std.sync.Mutex<keys.Redactor>>, text: str) -> str { Shared.with_mutex(redactor) { mut r => r.clean(text) } }
