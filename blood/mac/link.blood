@@ -369,6 +369,24 @@ priv fn Reader.hears(mut r: Reader, need: Need) {
 /// The next to hear, once there is one or an old page has rested.
 priv fn Reader.waits(r: Reader, from: std.sync.Channel<Need>) -> Option<Need> { if r.due is .Some(wait) { from.recv_timeout(wait).ok() } else { (try from.recv()).ok() } }
 
+/// Reads what is new or stale in `r.shown`, prioritizing open card pages and flushing each page to the UI as soon as it arrives
+/// so opening a card's Plan tab never waits behind Journal, Inbox, or Missions reads.
+priv fn Reader.reads_near(mut r: Reader, came: std.sync.Channel<Came>) -> bool needs { data.Engine, shell.Waker, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    r.pages.keep(r.shown)
+    let ordered: Vec<data.Read> = [one.clone() for one in r.shown if one is .Card(_)]
+    for one in r.shown { if !(one is .Card(_)) { ordered.push(one.clone()) } }
+    for what in ordered {
+        let asked = r.pages.refresh_one(what, .Some(now)) catch { data.Gone { .. } => {
+            r.due = r.pages.due(now)
+            return false
+        } }
+        if asked { r.tells(came, true, []) }
+    }
+    r.due = r.pages.due(now)
+    true
+}
+
 /// Without an engine all stays old, and the next one's first news has it read again.
 priv fn Reader.reads(mut r: Reader) -> bool needs { data.Engine, std.sys.Clock } {
     let now = std.sys.Clock.now()
@@ -472,7 +490,8 @@ priv fn read_near(
             next = wants.try_recv().ok()
         }
         let fresh = std.mem.replace(mut r.fresh, [])
-        r.tells(came, r.reads(), fresh)
+        let is_read = r.reads_near(came)
+        r.tells(came, is_read, fresh)
     }
 }
 

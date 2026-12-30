@@ -142,3 +142,34 @@ test "a board task view hides captain inbox and missions behind it, NewCard clos
     r.came(.Unread { it: data.Unread { read: .Card(card_id), why: data.Refused { why: "Nobody has that one.", kind: .Gone } } })
     assert !r.a.window.shows_board_task() && r.a.window.work.board_task.is_none()
 }
+
+test "opening a card via a link or when its CardPage is already held shows its Plan tab immediately without waiting for another read" {
+    let r = working()
+    let page = samples.board()
+    page.board.id = samples.pier()
+    page.board.columns = [json.keep(data.Column { id: samples.id(8), name: "On the quay", role: .Todo }), json.keep(data.Column { id: samples.id(7), name: "At sea", role: .InProgress })]
+    let card_id = samples.id<base.of.Card>(30)
+    let cpage = data.CardPage {
+        card: data.Card { id: card_id, board_id: samples.pier(), column_id: samples.id(8), created_at: samples.FLOW_NOW, updated_at: samples.FLOW_NOW, title: "Count the ropes", notes: "Check every coil against the manifest.", sort_order: json.Order {} }
+        row: data.CardRow { board: samples.pier(), ..page.cards[0].clone() }
+    }
+    // Navigating to a card via goal (`heads(.Some(.Card(id)))`) delivers CardPage before `arrive()` opens `board_task`.
+    // `data.Pages` keeps `.Card(id)` in `reads` and does not re-send it, so Work must seed from `w.card.known` immediately.
+    r.a.window.heads(.Some(.Card(card_id)))
+    r.hear(.Minute)
+    assert r.a.window.reads.contains(.Card(card_id))
+    r.brings(.Card(card_id), .Card(cpage.clone()))
+    r.brings(.Board(samples.pier()), .Board(page.clone()))
+    assert r.a.window.shows_board_task() && r.a.window.work.screen.has_card(card_id)
+    r.press("Plan")
+    assert r.says("Check every coil against the manifest.") && !r.says("Opening the plan")
+
+    // Pressing Back and reopening the card shows the cached plan immediately before any fresh CardPage arrives.
+    r.press("Back to board")
+    assert !r.a.window.shows_board_task() && !r.a.window.reads.contains(.Card(card_id))
+    r.a.window.open_board_task(.Card(card_id))
+    r.hear(.Minute)
+    r.press("Plan")
+    assert !r.a.window.work.screen.has_card(card_id)
+    assert r.says("Check every coil against the manifest.") && !r.says("Opening the plan")
+}

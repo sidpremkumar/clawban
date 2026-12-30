@@ -255,10 +255,16 @@ priv fn draw_tested(mut v: ui.View<In>, key: str, it: Tested, t: kit.Theme) {
 
 /// What a small task was asked to be: its plan is its notes.
 priv fn draw_brief(mut v: ui.View<In>, s: Work, t: kit.Theme) {
-    let .Some(page) = s.card else { return kit.skeleton(mut v, "brief", "Opening the plan", 3, t.scaled(20.0), s.detail_wide() - 2.0 * INSIDE, t) }
+    let (id, board, title, notes): (base.Id<base.of.Card>, base.Id<base.of.Board>, str, str) = if s.card is .Some(page) {
+        (page.card.id, page.row.board, page.row.title.clone(), page.card.notes.clone())
+    } else if s.open_card() is .Some(row) && s.brief_of(row.id) is .Some(cached) {
+        (row.id, row.board, row.title.clone(), cached)
+    } else {
+        return kit.skeleton(mut v, "brief", "Opening the plan", 3, t.scaled(20.0), s.detail_wide() - 2.0 * INSIDE, t)
+    }
     section(mut v, "What was asked for", t) { mut v =>
-        if s.stage_of(page.card.id) is .Some((row, tag)) { kit.button(mut v, "mission", "$tag of ${row.mission.title}", kit.ButtonLook { icon: "flag" }, t, .Open(.Mission { board: page.row.board, mission: row.mission.id })) }
-        v.text("notes", if page.card.notes.trim() == "" { "Only its title: ${page.row.title}" } else { page.card.notes.clone() }, t.words(mut v, .Body, .Text))
+        if s.stage_of(id) is .Some((row, tag)) { kit.button(mut v, "mission", "$tag of ${row.mission.title}", kit.ButtonLook { icon: "flag" }, t, .Open(.Mission { board, mission: row.mission.id })) }
+        v.text("notes", if notes.trim() == "" { "Only its title: $title" } else { notes }, t.words(mut v, .Body, .Text))
     }
 }
 
